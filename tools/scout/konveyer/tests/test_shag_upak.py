@@ -180,7 +180,7 @@ def test_shag_proshla_predel_5_000_000_i_telefon(tmp_path):
     assert f.shrink_calls == [5_000_000]                        # сторожу детали отдан именно предел плана, не 5 МиБ
     assert r['vyhod']['glb'][0] == str(dst) and len(r['vyhod']['glb'][1]) == 64
     assert 'glb_tel' in r['vyhod'] and r['chisla']['bytes_tel'] == 1000 and r['chisla']['ssim_min'] == 0.98
-    assert 'KTX2' in r['chisla']['ssim_tel']                    # SSIM телефонной копии не считается — записано, не замолчано
+    assert 'кадр не снимался' in r['chisla']['ssim_tel']        # подменённый телефон без кадров: записано, не замолчано
 
 
 def test_shag_deltal_poteryana_ne_proshla_bez_vyhoda(tmp_path):
@@ -319,3 +319,33 @@ def test_nastoyashchiy_phone_i_shrink_podklyucheny_po_umolchaniyu():
     import phone_copy as PC
     assert callable(DG.shrink_keep_details) and callable(PC.make) and callable(RM.optimise)
     assert json.dumps(U.STUPENI)                                # лестница — кортежи (сторона, качество)
+
+
+def _snyat(tsveta):
+    """Вместо Chromium: кадры «основной» и «телефонной» — квадрат-предмет на прозрачном фоне заданной картинкой."""
+    def f(spec_path, timeout):
+        spec = json.load(open(spec_path, encoding='utf-8'))
+        for v, kartinka in zip(spec['views'], tsveta):
+            kadr = Image.new('RGBA', (480, 520), (0, 0, 0, 0))
+            kadr.paste(kartinka.convert('RGBA'), (100, 100))
+            kadr.save(os.path.join(spec['out'], v['tag'] + '.png'))
+        return {'rc': 0, 'tail': ''}
+    return f
+
+
+def test_kadr_telefona_ssim_po_siluetu():
+    tkan = _gladkaya(256)
+    r = U.kadr_tel('a.glb', 'b.glb', snyat=_snyat([tkan, tkan]))
+    assert r == {'status': U.PROSHLA, 'ssim': 1.0, 'prichina': ''}
+    r = U.kadr_tel('a.glb', 'b.glb', snyat=_snyat([tkan, _noise(3, 256)]))
+    assert r['status'] == U.NE_PROSHLA and r['ssim'] < 0.5 and r['prichina'] == U.P_SSIM_TEL
+    r = U.kadr_tel('a.glb', 'b.glb', snyat=lambda s, t: {'rc': 124, 'tail': 'таймаут'})
+    assert r['status'] == U.NE_PROVERENO and r['ssim'] is None and 'rc=124' in r['prichina']
+
+
+@pytest.mark.parametrize('val,pometka', [(0.99, None), (0.42, 'ssim_tel_nizkiy')])
+def test_nizkiy_kadr_telefona_pometka_ne_stop(tmp_path, val, pometka):
+    status = U.NE_PROSHLA if pometka else U.PROSHLA
+    r, _ = _go(tmp_path, Fakes(), kadr=lambda a, b: {'status': status, 'ssim': val, 'prichina': ''})
+    assert r['status'] == U.PROSHLA and 'glb_tel' in r['vyhod']
+    assert r['chisla']['ssim_tel'] == val and r['chisla'].get('tel_pometka') == pometka

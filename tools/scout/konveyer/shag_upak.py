@@ -6,7 +6,7 @@
      копия берётся, только если влезла в предел И сторож не нашёл пропавшей детали;
   3. SSIM цветовых текстур несжатой и сжатой копии (по каждой, берём худшую) ≥ `SSIM_MIN` — иначе «не прошла»; не сошлось число текстур или нет их — «не проверено»/«не применяется»,
      «не проверено» НЕ равно «прошла» (договор частей);
-  4. телефонная копия (`phone_copy.make`, ≤ 150 тыс. граней, KTX2): её габариты и детали проверяет сам `phone_copy`; SSIM по KTX2 здесь не считается (нет декодера) — это записано, не замалчивается.
+  4. телефонная копия (`phone_copy.make`, ≤ 150 тыс. граней, KTX2): её габариты и детали проверяет сам `phone_copy`; кадр копии сверяется с кадром основной (`kadr_tel`, тот же рендер и ракурс) — ниже порога пометка, не стоп.
 
 Статус шага — одно из четырёх (`proshla` / `ne_proshla` / `ne_provereno` / `ne_primenyaetsya`), причина — слово из таблицы «дефект → действие» плана P0-8
 («ручка пропала после сжатия → другая ступень упаковки»). Шаг НЕ пишет паспорт и не зовёт другие шаги: возвращает словарь; `run(tovar, kontekst)` — тонкая обёртка под договор `kontrakt.py`.
@@ -45,6 +45,7 @@ PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = 'proshla', 'ne_proshla', '
 P_DETAL = 'detal_poteryana_pri_szhatii'       # → другая ступень упаковки
 P_RAZMER = 'bolshe_predela'                   # не влезло даже при самом редком упрощении
 P_SSIM = 'ssim_nizkiy'                        # ткань испорчена сжатием
+P_SSIM_TEL = 'ssim_tel_nizkiy'              # кадр телефонной копии заметно не тот: пометка, не стоп
 P_VHOD = 'net_vhoda'
 
 
@@ -139,15 +140,54 @@ def ssim_glb(before: str, after: str) -> dict:
 
 # ---------- упаковка ----------
 
+def ssim_kadrov(a, b) -> float:
+    """SSIM двух кадров на прозрачном фоне: обрезка по общему силуэту (пустой фон не завышает число), дальше — `ssim_images`."""
+    a, b = a.convert('RGBA'), b.convert('RGBA')
+    ramki = [x.getchannel('A').getbbox() for x in (a, b)]
+    if a.size != b.size or not all(ramki):
+        return 0.0
+    r = (min(k[0] for k in ramki), min(k[1] for k in ramki), max(k[2] for k in ramki), max(k[3] for k in ramki))
+    return round(ssim_images(a.crop(r), b.crop(r), side=max(r[2] - r[0], r[3] - r[1])), 4)
+
+
+def kadr_tel(main: str, tel: str, rule: dict | None = None, snyat=None) -> dict:
+    """Кадр телефонной копии против кадра основной: один рендер (`render_frames.js`, model-viewer — KTX2 декодирует он), один ракурс.
+    Ракурс и порог — `rt-phone.json:kadr`; свет и библиотеки — `material-recipes.json:frame_render`. `snyat(spec_path, timeout)` подменяется тестами.
+    → {status: proshla|ne_proshla|ne_provereno, ssim, prichina}."""
+    try:
+        from PIL import Image
+
+        import frames_stage as FS
+        import phone_copy as PC
+        kad = (rule or PC.rule())['kadr']
+        fr = FS.load_rules()
+        with tempfile.TemporaryDirectory(prefix='kadr-tel-', dir=_tmp_dir()) as td:
+            spec = {'out': td, 'orbit': kad['orbit'], 'light': fr['light'], 'viewer': fr['viewer'], 'chromium_args': fr['chromium_args'],
+                    'libs': {k: v for k, v in fr['libs'].items() if not k.startswith('_')},
+                    'views': [{'tag': t, 'glb': os.path.abspath(g), 'transparent': True} for t, g in (('osn', main), ('tel', tel))]}
+            put = os.path.join(td, 'spec.json')
+            with open(put, 'w', encoding='utf-8') as f:
+                json.dump(spec, f)
+            run = (snyat or FS.run_node)(put, int(kad['timeout_s']))
+            kadry = [os.path.join(td, t + '.png') for t in ('osn', 'tel')]
+            if not all(os.path.isfile(k) for k in kadry):
+                return {'status': NE_PROVERENO, 'ssim': None, 'prichina': f"кадры не сняты: rc={run.get('rc')} {str(run.get('tail'))[-100:]}"}
+            val = ssim_kadrov(*(Image.open(k) for k in kadry))
+    except Exception as e:  # noqa: BLE001 — проверка не имеет права ронять упаковку
+        return {'status': NE_PROVERENO, 'ssim': None, 'prichina': f'{type(e).__name__}: {e}'[:160]}
+    ok = val >= kad['ssim_min']
+    return {'status': PROSHLA if ok else NE_PROSHLA, 'ssim': val, 'prichina': '' if ok else P_SSIM_TEL}
+
+
 def _tmp_dir():
     """Где лежит промежуточный файл упаковки (≈ размер несжатой модели): SLIM_TMP, иначе TMPDIR. Не папка товара — там остаются только файлы шага."""
     return os.environ.get('SLIM_TMP') or None
 
 
-def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, stupeni: tuple = STUPENI, optimise=None, shrink=None, ssim=None, phone=None) -> dict:
+def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, stupeni: tuple = STUPENI, optimise=None, shrink=None, ssim=None, phone=None, kadr=None) -> dict:
     """Обёртка: считает `_upakovat`, потом убирает свой промежуточный файл `<dst>.try.glb`."""
     try:
-        return _upakovat(src, dst, limit, stupeni, optimise, shrink, ssim, phone)
+        return _upakovat(src, dst, limit, stupeni, optimise, shrink, ssim, phone, kadr)
     finally:
         try:
             os.remove(dst + '.try.glb')
@@ -155,7 +195,7 @@ def upakovat(src: str, dst: str, limit: int = LIMIT_BYTES, stupeni: tuple = STUP
             pass
 
 
-def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone) -> dict:
+def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone, kadr=None) -> dict:
     """Основная копия + SSIM + телефон. Параметры `optimise`, `shrink`, `ssim`, `phone` — подмена для тестов (по умолчанию настоящие `runtime_mesh.optimise`,
     `detail_guard.shrink_keep_details`, `ssim_glb`, `phone_copy.make`). Возврат: {status, prichina, chisla{}, vyhod{}, popytki[], detali[]}."""
     t0 = time.time()
@@ -163,6 +203,7 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone)
     if not os.path.exists(src):
         res.update(prichina=P_VHOD)
         return res
+    kadr = kadr or (kadr_tel if phone is None else None)          # с подменённым телефоном (тесты) кадры снимает только подменённый `kadr`
     if optimise is None or shrink is None or phone is None:
         import detail_guard as DG
         import phone_copy as PC
@@ -219,7 +260,10 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone)
         if p.get('used') == 'phone' and p.get('path') and os.path.exists(p['path']):
             res['vyhod']['glb_tel'] = [p['path'], sha256_file(p['path'])]
             res['chisla'].update(bytes_tel=os.path.getsize(p['path']), granej_tel=p.get('phone_tris'))
-            res['chisla']['ssim_tel'] = 'ne_provereno: KTX2, декодера нет (габариты и детали проверил phone_copy)'
+            k = kadr(dst, p['path']) if kadr else {'status': NE_PROVERENO, 'ssim': None, 'prichina': 'кадр не снимался'}
+            res['chisla']['ssim_tel'] = k['ssim'] if k['ssim'] is not None else f"ne_provereno: {k['prichina']}"
+            if k['status'] == NE_PROSHLA:
+                res['chisla']['tel_pometka'] = P_SSIM_TEL          # пометка, не стоп: статус шага и копия остаются
         else:
             res['chisla']['telefon_prichina'] = p.get('reason') or ''
     res['chisla']['vremya_s'] = round(time.time() - t0, 1)
