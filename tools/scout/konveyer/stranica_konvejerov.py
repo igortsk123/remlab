@@ -462,13 +462,18 @@ def postavka_versii(v: dict) -> None:
 
 
 def podpis_postavki(v: dict) -> str:
+    """Подпись о постановке. Принятую (vid ok) браком не называет; «проверено глазом» — только если смотрел человек."""
     R = PS.pravila()
+    ok = v.get('vid') == 'ok'
+    glaz = 'проверено глазом' if ok and str(v.get('proverka') or '').startswith('глазами') else 'проверить глазом'
     if v.get('opora') is False:
-        return '<div class=help>опора не определена (середина модели мимо основания) — проверить глазом</div>'
+        return f'<div class=help>опора не определена (середина модели мимо основания) — {glaz}</div>'
     if v.get('naklon', 0) > R['brak_grad']:
+        if ok:
+            return f'<div class=help>наклон {round(v["naklon"])}° — {glaz}</div>'
         return f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
     if (v.get('naklon_do') or 0) > R['proverit_grad']:
-        return f'<div class=help>повёрнута до пола на {round(v["naklon_do"])}° — больше обычной позы камеры, проверить глазом</div>'
+        return f'<div class=help>повёрнута до пола на {round(v["naklon_do"])}° — больше обычной позы камеры, {glaz}</div>'
     return ''
 
 

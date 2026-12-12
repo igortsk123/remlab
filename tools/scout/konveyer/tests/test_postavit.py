@@ -76,6 +76,14 @@ def test_vtoraya_sborka_zhdet(tmp_path):
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def test_prinyataya_glazom_ne_brak():
+    v = {'naklon': 8.0, 'vid': 'ok', 'proverka': 'глазами (директор)'}
+    assert 'наклон 8° — проверено глазом' in P.podpis_postavki(v) and 'брак' not in P.podpis_postavki(v)
+    assert 'проверить глазом' in P.podpis_postavki({'naklon': 8.0, 'vid': 'ok', 'proverka': ''})             # человек не смотрел — не выдумываем
+    assert 'брак формы' in P.podpis_postavki({'naklon': 8.0, 'vid': 'brak', 'proverka': 'глазами (директор)'})
+    assert 'проверено глазом' in P.podpis_postavki({'opora': False, 'vid': 'ok', 'proverka': 'глазами (владелец)'})
+
+
 def test_podpis():
     assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
     assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})
