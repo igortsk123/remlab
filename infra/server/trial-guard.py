@@ -3,7 +3,7 @@
 
 Зачем. Драйвер проб (`trellis_trial.py`) живёт на pakardev; сбой DNS/убитый процесс там — и платная группа остаётся без хозяина (12.12 ≈ 2 долл.). Сторож pakardev (`salad_live.py`) в этот момент
 слеп тоже, поэтому гасит ещё и СЕРВЕР: драйвер раз в минуту кладёт на приёмник отметку «группу веду я» (`holder-<группа>.json`, `kit_driver.server_beat`), сервер читает её по mtime.
-Правило: живая (платная) группа `trial-*`, у которой ОТМЕТКА ЕСТЬ, но старше `TRIAL_GUARD_STALE_MIN` (3) минут, — сирота → `/stop` (повтор на каждом заходе крона, пока группа живая).
+Правило: живая (платная) группа `trial-*`, у которой ОТМЕТКА ЕСТЬ, но старше `TRIAL_GUARD_STALE_MIN` (10, не меньше 10) минут, — сирота → `/stop` (повтор на каждом заходе крона, пока группа живая).
 Группа БЕЗ отметки (старый драйвер, ручной запуск) НЕ трогается — этим сторож отличается от «нет отметки → стоп»: иначе он убил бы живые прогоны на прежнем коде. Такие ловит pakardev-сторож по реестру.
 Отметка остановленной группы стирается (мусор). Остановка → ❗ владельцу в Telegram (как render-guard).
 
@@ -22,7 +22,7 @@ API = 'https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/
 KEY_FILE = os.environ.get('SALAD_KEY_FILE', '/etc/remlab/salad.key')
 MARK_DIR = os.environ.get('TRIAL_GUARD_DIR', '/opt/remlab/meshes/trialguard')
 OFF = os.environ.get('TRIAL_GUARD_OFF', '/opt/remlab/trial-guard-off-until')
-STALE_S = int(os.environ.get('TRIAL_GUARD_STALE_MIN', '3')) * 60
+STALE_S = max(10, int(os.environ.get('TRIAL_GUARD_STALE_MIN', '10'))) * 60      # не меньше 10 мин: драйвер терпит сбой связи 300 с (совет 305 п.5)
 TG_ENV = '/opt/remlab/catalog-watchdog/.env'
 PREFIX = 'trial-'
 DOWN = ('stopped', 'failed')
@@ -145,8 +145,10 @@ def _selftest() -> int:
     now = 1_000_000.0
     run = {'trial-a': ('running', 1)}
     ok('отметка свежая → не гасим', decide(run, {'trial-a': 60}, None, now) == [])
-    ok('отметка старше 3 мин → гасим', decide(run, {'trial-a': 181}, None, now) == ['trial-a'])
-    ok('граница 3 мин → гасим', decide(run, {'trial-a': 180}, None, now) == ['trial-a'])
+    ok('отметка 9 мин (драйвер терпит сбой связи 300 с) → не гасим', decide(run, {'trial-a': 540}, None, now) == [])
+    ok('отметка старше 10 мин → гасим', decide(run, {'trial-a': 601}, None, now) == ['trial-a'])
+    ok('граница 10 мин → гасим', decide(run, {'trial-a': 600}, None, now) == ['trial-a'])
+    ok('порог не ниже 10 мин', STALE_S >= 600)
     ok('отметки НЕТ (старый драйвер) → не трогаем', decide(run, {}, None, now) == [])
     ok('ручное отключение → молчим', decide(run, {'trial-a': 999}, now + 100, now) == [])
     ok('отключение истекло → гасим', decide(run, {'trial-a': 999}, now - 1, now) == ['trial-a'])
@@ -154,7 +156,7 @@ def _selftest() -> int:
     ok('pending без машин → не платим', decide({'trial-a': ('pending', 0)}, {'trial-a': 999}, None, now) == [])
     ok('deploying с машиной, отметка старая → гасим', decide({'trial-a': ('deploying', 1)}, {'trial-a': 999}, None, now) == ['trial-a'])
     ok('чужие префиксы (mesh-, render-) не трогаем', decide({'mesh-q': ('running', 3), 'render-x': ('running', 1)}, {'mesh-q': 999, 'render-x': 999}, None, now) == [])
-    ok('смесь: гасим только протухшую', decide({'trial-a': ('running', 1), 'trial-b': ('running', 1)}, {'trial-a': 10, 'trial-b': 500}, None, now) == ['trial-b'])
+    ok('смесь: гасим только протухшую', decide({'trial-a': ('running', 1), 'trial-b': ('running', 1)}, {'trial-a': 10, 'trial-b': 900}, None, now) == ['trial-b'])
     ok('machines: счётчики', machines({'instance_status_counts': {'running_count': 1, 'creating_count': 0}}) == 1 and machines({}) is None)
     import tempfile
     with tempfile.TemporaryDirectory() as d:

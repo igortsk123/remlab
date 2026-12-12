@@ -993,6 +993,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
         say('ИТОГ', json.dumps({'group': name, 'stopped_by': summary['stopped_by'], 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
         return 1
+    beater = KD.ServerBeater(name).start()               # отметка «веду я» потоком (раз в 30 с): живёт и пока главный цикл стоит на скачивании GLB/ожидании задания (совет 305 п.5)
     KD.holder_do('write', name)                          # кто держит группу (pid, задача, время): по записи сторож брошенных групп (tools/ops/salad_live.py) отличает сироту (T-20261212-17 п.2)
     ok_stop = False
     os.makedirs(a.out, exist_ok=True)
@@ -1335,7 +1336,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say('последний /health перед стопом не получен:', repr(exc)[:160])
         if prof_name:
             summary['work_type'] = prof_name
-        ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)      # сбой сети при гашении — повтор до подтверждения «0 нод» (T-20261212-17 п.1)
+        ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)
+        if ok_stop:
+            beater.stop()                                  # отметку не обновляем — сторож на сервере уберёт её по остановленной группе; пока не подтверждено — продолжаем отмечать      # сбой сети при гашении — повтор до подтверждения «0 нод» (T-20261212-17 п.1)
         if ok_stop:
             KD.holder_do('clear', name)
         summary['stop_verified'] = ok_stop

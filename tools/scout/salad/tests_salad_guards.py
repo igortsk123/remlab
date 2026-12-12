@@ -343,5 +343,22 @@ def mk_deploy(c, mg):
 rc, mg, br, summ, c = run_with('done', None, mk=mk_deploy, stuck_min=0)
 ok('deploy_restarts=1, второй /start, группа гасилась между ними, итог done', summ and summ.get('deploy_restarts') == 1 and br.starts() == 2 and summ['stopped_by'] == 'done', str(summ and (summ.get('deploy_restarts'), br.starts(), summ['stopped_by'])))
 
+# --- совет 305 п.5: отметка идёт потоком, пока главный цикл занят ---
+import time as _t
+_calls = []
+_b = KD.ServerBeater('trial-x', every_s=0.05, beat=lambda n: _calls.append(n)).start()
+_t.sleep(0.4)
+_b.stop()
+_n = len(_calls)
+_t.sleep(0.2)
+assert _n >= 3, f'поток отметил мало раз: {_n}'
+assert len(_calls) <= _n + 1, 'после stop() отметки не прекратились'
+_b2 = KD.ServerBeater('trial-y', every_s=0.05, beat=lambda n: 1 / 0).start()
+_t.sleep(0.2)
+assert _b2.t.is_alive(), 'ошибка отметки уронила поток'
+_b2.stop()
+print('[5] поток отметки: ок')
+
 print('ИТОГО:', 'всё в норме' if not bad else f'ПРОВАЛЕНО {bad}')
 sys.exit(1 if bad else 0)
+
