@@ -36,6 +36,7 @@ SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import views_gate as VG  # noqa: E402  ворота ракурсов (ветка p6)
+from . import klass_foto as KF  # noqa: E402
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — единственный список ролей «рисует код»
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
@@ -135,6 +136,20 @@ def _forma_dostroit(kontekst, nomer: str) -> bool:
     return bool(F.kartochka(SimpleNamespace(nomer=nomer, papka=os.path.join(os.sep, 'nonexistent-put-probe')), kontekst).get('card_cm'))
 
 
+def _kak_est(path: str, row: dict, r: dict) -> str:
+    """'' — вход не «как есть» (резали сетью) или чистая родная альфа класса «готово»; иначе причина."""
+    if ((row.get('origin') or {}).get('mask') or {}).get('source') != 'divan-mcp-alpha':
+        return ''
+    if row.get('klass') != 'gotovo':
+        return f'класс кадра «{row.get("klass") or "не определён"}», а не «готово»'
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return KF.kak_est_mozhno(im, r)
+    except OSError as e:
+        return f'вырезка не читается ({type(e).__name__})'
+
+
 def _vyrezka_pusta(path: str) -> bool:
     """Вырезка без единого непрозрачного пикселя — генерировать нечего (рычаг `следующее фото`, 0 долл.)."""
     try:
@@ -217,6 +232,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         r = _rules(kontekst)
     except (OSError, ValueError) as e:
         return K.ne_provereno(f'правила ворот не читаются: {type(e).__name__}: {str(e)[:100]}')
+    kak_est = _kak_est(cut, row, r)                                                  # классы кадра (TG 5608–5611): родная альфа «как есть» — только класс «готово» и чистая на деле
+    if kak_est:
+        return K.ne_provereno(f'вход «как есть» не принят: {kak_est} — при сомнении нужна вырезка сетью (шаг входа пересобрать)')
     pv = VG.product_views(nomer, row, r)
     r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)           # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
     n_av = len(pv['usable'])

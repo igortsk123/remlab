@@ -39,7 +39,7 @@ for d in (F75, VYR, MVV):
 A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
 CARPET, NODIM, EMPTY = '112923_2000000000000000' + '91', '112923_2000000000000000' + '92', '112923_2000000000000000' + '93'   # ковёр (роль не 3D) · нет размеров · пустая маска
 PACK = [f'112923_3000000000000000{i:02d}' for i in range(8)]                 # 8 товаров с одним фото — пачка
-ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр — «прямоугольный, без вырезки» (правило ошиблось; вердикт директора)
+ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр пуст (v0 divan.ru отсеивает только это, TG 5604)
 SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, ZERO, *PACK)}
 RAZ = {'sh': 80, 'g': 40, 'v': 70, 'istochnik': 'тест'}
 
@@ -58,7 +58,7 @@ for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 
     os.makedirs(os.path.join(F75, key))
     for n, shp in files:
         png(os.path.join(F75, key, n), shp)
-    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO} for n, _ in files]})
+    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO, 'empty': key == ZERO} for n, _ in files]})
     v1.append({'id': SK[key], 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in vp.items()]})
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
@@ -413,14 +413,14 @@ def test_vorota_pustoj_mcp_ne_otkaz_a_foto_kartochki():
     f75 = tempfile.mkdtemp(prefix='f75-', dir=TMP)
     pusto, est = '112923_200000000000000501', '112923_200000000000000502'
     json.dump([{'id': '112923:200000000000000501', 'files': []},
-               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
+               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'empty': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
     json.dump({'products': []}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
     rules = S.VG.rules(None)
     rules.update(foto75_dir=f75, mcp_shops=['112923'], verdicts={})
     row = {'role': 'лампа', 'image_url': 'https://x/lamp.jpg', 'input_png_sha256': 'abc'}
     pv = S.VG.product_views(pusto.replace('_', ':', 1), row, rules)
     assert pv['known'] and [u['view'] for u in pv['usable']] == ['card'] and 'MCP не отдал' in pv['note'], pv
-    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но отвергнут: это настоящее «не прошёл ворота»
+    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но пуст: это настоящее «не прошёл ворота»
     assert pv2['known'] and not pv2['usable'] and pv2['rejected'], pv2
     pv3 = S.VG.product_views(pusto.replace('_', ':', 1), {'role': 'лампа'}, rules)                   # у карточки нет и своего фото — путь не придумываем
     assert not pv3['usable'], pv3

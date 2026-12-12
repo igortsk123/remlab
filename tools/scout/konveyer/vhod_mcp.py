@@ -7,10 +7,11 @@
      Товара вообще нет в MCP (нет его записи) → тоже не входит: «нет в MCP».
   3. Исключение — текстиль без высоты по природе (`dimless.TEKSTIL_BEZ_VYSOTY`: подушка, плед, шторы): две меры достаточны, третью даёт модель на шаге «форма». Подставных размеров нет:
      приор роли, пропорция меша и правило формы (`dimless.NOT_REFERENCE_RX`) в конвейер не идут.
-  4. Фото входа у divan.ru — СНАЧАЛА из MCP (ADR-0452 «фото для меша — всегда самое крупное», TG 5432/5436): первый кадр, прошедший ворота ракурсов (`views_gate`: v0, если годен),
-     с РОДНОЙ альфой магазина, без повторной вырезки сетью — штатный путь `divan_alpha.native_cut` → `cutout_one.make_input(native=…)`, метка `divan-mcp-alpha`, свой холст кадра.
-     Кадр не вырезка / все кадры отсеяны воротами / сторож размера или метка роли не пропустили → прежняя вырезка каталога, причина в `itog['staraya_iz_kataloga']`.
-     Нет и каталога → `--sdelannye` (вход ЕДИНОГО модуля `salad/trellis/make_inputs.py`); сырой `foto75/<ключ>/v0.png` без метки `origin` не берётся (gen отказывает всю пачку).
+  4. Фото входа у divan.ru — первый кадр MCP, v0 (владелец TG 5604/5605; ADR-0452 «фото для меша — всегда самое крупное»): ворота ракурсов его не отвергают.
+     Как его брать, решает КЛАСС кадра (`klass_foto.py`, TG 5608–5611): `gotovo` → родная альфа магазина без повторной вырезки (`divan_alpha.native_cut`, метка `divan-mcp-alpha`);
+     `studiya` → наша вырезка сетью по тому же кадру (`cutout_one.make_input`); `interyer` → главным не идёт, товар в список «найти другие фото» (`itog['nayti_drugie_foto']`),
+     прежней вырезкой не подменяем. При сомнении — строже, никогда «как есть»; роль со своим шагом вырезки (зеркало) родную альфу не берёт.
+     Вырезка не вышла (сторож размера, негодная маска) / кадров в MCP нет → прежняя вырезка каталога, причина в `itog['staraya_iz_kataloga']`.
   5. Роли из канона `no_3d_roles` (`rules/asset-strategies.json`: ковёр, картина) — не нейросеть: плоскость рисует код (`procedural_plane` / `wall_art`; TG 4964/4611, 4349, 5056). Это не «не годен»,
      а «рисует код» — на входе не нужны; строка — `asset_strategy.NO_3D_LINE` + «плоскость рисует код». Своего списка ролей и своей строки здесь нет.
   6. Магазины MCP — из `rules/views-gate.json` (`mcp_shops`), не из кода; `--magaziny` только переопределяет для пробы.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,12 +36,14 @@ if SCOUT not in sys.path:
 import dimless as DL  # noqa: E402
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles`
 import views_gate as VG  # noqa: E402  канон `mcp_shops`
+from . import klass_foto as KF  # noqa: E402
 
 LINE_NET_RAZMEROV = 'нет размеров в MCP'
 LINE_NET_V_MCP = 'нет в MCP'
 LINE_NET_V_KARTE = 'нет размеров в карточке'            # магазин без MCP: 2 меры из 3 (не текстиль) — не входит
 LINE_NET_VYREZKI = 'нет вырезки: ни в каталоге, ни в MCP'
 LINE_NET_METKI = 'нет вырезки с меткой происхождения: в MCP кадры есть, вход единым модулем (make_inputs.py) не сделан'
+LINE_NUZHNO_FOTO = 'нужно другое фото'
 OSI = ('sh', 'g', 'v')
 
 
@@ -126,49 +130,76 @@ def _sdelannyj(papka, nomer: str, k: str):
     return (p, row) if sha_fayla(p) == row['input_png_sha256'] else None
 
 
+def _dlya_seti(raw: bytes, r: dict) -> bytes:
+    """Кадр для вырезки сетью, прозрачное — на белом. Снимок с фоном (прямоугольник) — только сам снимок, без полей вокруг; предмет с уже снятым фоном поля сохраняет (сети нужен фон вокруг)."""
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as src:
+        im = src.convert('RGBA')
+    a = im.getchannel('A')
+    if KF.zapolnenie(a) >= KF.pravila(r)['pryamougolnik_ot']:
+        im = im.crop(a.point(lambda v: 255 if v >= KF.ALFA else 0).getbbox())
+    fon = Image.new('RGBA', im.size, (255, 255, 255, 255))
+    fon.alpha_composite(im)
+    out = io.BytesIO()
+    fon.convert('RGB').save(out, 'PNG')
+    return out.getvalue()
+
+
 def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pravila_vorot=None):
-    """Вход из кадра MCP с родной альфой → (строка inputs.json, '') и PNG в `dst`; не вышло → (None, причина простыми словами). Без сети: кадры уже скачаны в `foto75`."""
-    k = nomer.replace(':', '_', 1)
-    papka = os.path.join(foto75, k)
-    if not os.path.isdir(papka):
-        return None, 'в MCP нет фото'
-    pv = VG.product_views(nomer, {'image_url': '-'}, dict(VG.rules(pravila_vorot), foto75_dir=foto75))
-    godnye = [u['view'] for u in pv['usable'] if u['view'] != 'card']
-    if pv['known'] and not pv['usable']:
-        return None, 'ни один кадр MCP не прошёл ворота ракурсов'
-    kadr = godnye[0] if godnye else 'v0.png'
-    foto = os.path.join(papka, kadr)
+    """Вход из v0 MCP → (строка inputs.json, '') и PNG в `dst`; не вышло → (None, причина простыми словами). Без сети: кадры уже скачаны в `foto75`."""
+    foto = os.path.join(foto75, nomer.replace(':', '_', 1), 'v0.png')
     if not os.path.isfile(foto):
         return None, 'в MCP нет фото'
     for d in ('salad', os.path.join('salad', 'trellis')):
         if os.path.join(SCOUT, d) not in sys.path:
             sys.path.append(os.path.join(SCOUT, d))
+    from PIL import Image
     import divan_alpha as DA
     with open(foto, 'rb') as f:
         raw = f.read()
-    got = DA.native_cut(raw, DA.load_rules())
-    if got is None:
-        return None, 'кадр MCP не вырезка (непрозрачные края)'
+    r = VG.rules(pravila_vorot)
+    orig = os.path.join(os.path.dirname(os.path.abspath(foto75)), 'raw', nomer.replace(':', '_', 1), 'v0.png')      # тот же снимок до обрезки: только по нему видно касание рамки
+    with Image.open(io.BytesIO(raw)) as kadr_im:
+        kl, pochemu_kl, zamery = KF.klass(kadr_im, Image.open(orig) if os.path.isfile(orig) else None, r)
+    if kl == 'interyer':
+        return None, f'{LINE_NUZHNO_FOTO}: кадр v0 — интерьер ({pochemu_kl})'
     import cutout_one as CO1                  # numpy — только когда вырезка действительно есть
     import cutout_origin as CO
     import mesh_photo as MP
-    shape, meta = got
-    shape, cut, info, origin = CO1.make_input(None, role, native=(raw, shape, meta))
-    goden, pochemu = MP.check_size(list(cut.size), MP.load_rules())
-    if not goden:
-        return None, f'сторож размера: {pochemu}'
-    if info.get('verdict') == 'bad':
-        return None, f'маска не годна: {info.get("reason")}'
-    oshibki = CO.check(origin, role=role)
-    if oshibki:                               # роли со своим шагом вырезки (зеркало: стекло) родная альфа не заменяет
-        return None, f'метка для роли не проходит: {oshibki[0]}'
+
+    def proverit(shape, cut, info, origin):
+        goden, pochemu = MP.check_size(list(cut.size), MP.load_rules())
+        if not goden:
+            return f'сторож размера: {pochemu}'
+        if info.get('verdict') == 'bad':
+            return f'маска не годна: {info.get("reason")}'
+        oshibki = CO.check(origin, role=role)
+        return f'метка для роли не проходит: {oshibki[0]}' if oshibki else ''
+
+    res, metod = None, 'mcp_alpha'
+    got = DA.native_cut(raw, DA.load_rules()) if kl == 'gotovo' else None
+    if got is not None:
+        res = CO1.make_input(None, role, native=(raw, *got))
+        if proverit(*res):                    # роли со своим шагом вырезки (зеркало: стекло) родная альфа не заменяет — режем сетью
+            res = None
+    if res is None:
+        metod = 'mcp_set'
+        res = CO1.make_input(_dlya_seti(raw, r), role)
+        pochemu = proverit(*res)
+        if pochemu:
+            return None, pochemu
+        kl2, pochemu2 = KF.posle_vyrezki(res[0], r)
+        if kl2 == 'interyer':
+            return None, f'{LINE_NUZHNO_FOTO}: кадр v0 — интерьер ({pochemu2})'
+        kl, pochemu_kl = 'studiya', pochemu_kl if kl == 'studiya' else f'{pochemu_kl}; родную альфу роль не берёт'
+    shape, _cut, info, origin = res
     data = CO.png_bytes(shape, origin)
     _ubrat(dst)
     with open(dst, 'wb') as f:
         f.write(data)
     return {**{x: staraya[x] for x in ('name', 'hard', 'image_url') if x in staraya}, 'role': role, 'input_png_sha256': hashlib.sha256(data).hexdigest(),
             'input_hash_generator': origin['photo_sha256'][:16], 'size': list(shape.size), 'origin': origin,
-            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': 'mcp_alpha', 'kadr': kadr}, ''
+            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': metod, 'kadr': 'v0.png', 'klass': kl, 'klass_prichina': pochemu_kl, 'klass_zamery': zamery}, ''
 
 
 def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=None, sdelannye=None) -> dict:
@@ -186,7 +217,7 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             inputs = json.load(f)
     os.makedirs(vyrezki_v, exist_ok=True)
     from . import kodom as KD
-    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'staraya_iz_kataloga': {}, 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
+    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'staraya_iz_kataloga': {}, 'nayti_drugie_foto': {}, 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
     ostalis, otsev, novye_razmery, novye_inputs = [], {}, {}, {}
     for n in nomera:
         k = n.replace(':', '_', 1)
@@ -220,6 +251,11 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         if divan:
             opis = {'name': (kart.get(n) or {}).get('name'), 'image_url': (kart.get(n) or {}).get('image_url'), **(row or {})}
             novaya, pochemu = vhod_iz_mcp(n, role, {a: b for a, b in opis.items() if b is not None}, foto75, dst, dop.get('views_rules'))
+        if pochemu.startswith(LINE_NUZHNO_FOTO):
+            otsev[n] = pochemu
+            itog['nayti_drugie_foto'][n] = pochemu
+            itog['otsev'][LINE_NUZHNO_FOTO] = itog['otsev'].get(LINE_NUZHNO_FOTO, 0) + 1
+            continue
         if novaya:
             novye_inputs[n] = novaya
             itog['vyrezka_iz_mcp'].append(n)
