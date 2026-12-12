@@ -56,6 +56,16 @@ def test_process_s_imenem_ili_suffix_zhivaya_gruppa():
     assert rows['trial-pixal3d-tex-c2g12'].startswith('❗'), 'суффикс c2g1 не должен совпадать с c2g12'
 
 
+def test_trellis_trial_s_lyuboj_model_derzhit_gruppu_trial_model_metka():
+    procs = [('pakardev', 2709113, 40, 'python3 tools/scout/salad/trellis/trellis_trial.py --model hunyuan21 --skus 1:2 --out x')]
+    t = run([grp('trial-hunyuan21-1212140102-e222', upd=900), grp('trial-hunyuan3-1212140102-e222', upd=900), grp('trial-hunyuan21')], procs=procs)
+    rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
+    r = rows['trial-hunyuan21-1212140102-e222']
+    assert not r.startswith('❗') and 'pakardev pid 2709113' in r and 'trellis_trial hunyuan21' in r
+    assert rows['trial-hunyuan3-1212140102-e222'].startswith('❗'), 'другая модель — не наш держатель'
+    assert rows['trial-hunyuan21'].startswith('❗'), 'без метки после модели — не совпадение'
+
+
 def test_stroka_hoda_zhivaya_tolko_do_10_min_i_ne_pro_shablon():
     hod = [('common-8', 4.0, 'группа trial-a-fresh-1 запущена'), ('common-8', 30.0, 'группа trial-b-old-1 запущена'),
            ('algor-2', 1.0, 'obhod-shablon: строка про trial-c-self-1')]
