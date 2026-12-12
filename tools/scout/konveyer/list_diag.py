@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -74,6 +74,10 @@ def main(argv=None):
     H = (VYSOTA + lh * 2 + sh) * len(ms)
     sheet = Image.new('RGB', (W, H), 'white')
     d = ImageDraw.Draw(sheet)
+    try:
+        d.font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 13)     # кириллица: шрифт по умолчанию её не рисует
+    except OSError:
+        pass
     for r, (m, ryad) in enumerate(plitki):
         y0 = r * (VYSOTA + lh * 2 + sh)
         if r == 0:
