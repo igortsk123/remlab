@@ -5,6 +5,13 @@
 name: build-pixal3d-mv-weights
 
 on:
+  push:                                    # workflow, которого нет в main, вручную не запустить (API: 404) — собираем пушем в trial/pixal3d-mv*; base — digest по умолчанию ниже
+    branches: ['trial/pixal3d-mv**']
+    paths:
+      - '.github/workflows/build-pixal3d-mv-weights.yml'
+      - 'tools/scout/salad/trellis/Dockerfile.pixal3d-mv'
+      - 'tools/scout/salad/trellis/worker_trellis.py'
+      - 'tools/scout/salad/trellis/mv_weights_fetch.py'
   workflow_dispatch:
     inputs:
       base:
@@ -34,7 +41,7 @@ jobs:
 
       - name: Вход образа по digest и токен на месте
         env:
-          BASE: ${{ inputs.base }}
+          BASE: ${{ inputs.base || 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           echo "$BASE" | grep -Eq '^[A-Za-z0-9._/:-]+@sha256:[0-9a-f]{64}$' || { echo "::error::base не по digest (ADR-0137)"; exit 1; }
@@ -56,7 +63,7 @@ jobs:
 
       - name: Сборка и пуш (слои ≤ ~5,2 ГиБ, без атрибуций)
         env:
-          BASE: ${{ inputs.base }}
+          BASE: ${{ inputs.base || 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set +e
