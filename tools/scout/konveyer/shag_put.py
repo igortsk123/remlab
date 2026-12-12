@@ -169,6 +169,16 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     return sha
 
 
+def _pozy(nomer: str, usable: list, cut: str, row: dict, mv_papka: str, dop: dict) -> dict:
+    """Позы для входа mv (`pozy.py`): numpy/torch подгружаются только здесь — без них шаг работает как раньше (отказ «нет входа mv» с причиной)."""
+    try:
+        from . import pozy as P
+        r = P.pravila(dop.get('pozy_pravila'))
+        return P.posty(nomer, usable, cut, row, mv_papka, r, forma_glb=((dop.get('pozy_forma') or {}).get(nomer) or ''), zapusk=dop.get('pozy_zapusk'))
+    except Exception as e:                       # нет numpy/правил — позы не посчитаны, причина в отказе
+        return {'status': 'ne_poschitano', 'istochnik': '', 'vidy': [], 'vhod': '', 'prichina': f'позы не посчитаны: {type(e).__name__}: {str(e)[:120]}'}
+
+
 def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     dop = kontekst.dop or {}
     k, nomer = _key(tovar.nomer), tovar.nomer
@@ -260,6 +270,11 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         multi = False
     elif multi and mv_file and os.path.isfile(mv_file):
         inputs_dir, ist = mv_papka, mv_file
+    pozy_otvet = None
+    if multi and mv_file and not os.path.isfile(mv_file) and inputs_dir == vyrezki and dop.get('pozy') is not False:     # позы САМИ (T-20261212-pozy): VGGT по фото, силуэт формы — запасной
+        pozy_otvet = _pozy(nomer, pv['usable'], cut, row, mv_papka, dop)
+        if pozy_otvet['status'] == 'ok' and os.path.isfile(mv_file):
+            inputs_dir, ist = mv_papka, mv_file
     log = []
     errs, rep = VG.check_launch([nomer], {nomer: row}, bypass_items=bypass, r=r, say=lambda *a: log.append(' '.join(str(x) for x in a)), inputs_dir=inputs_dir)
     rep = rep[0] if rep else {}
@@ -271,6 +286,8 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         prichina = rep.get('reason') or '; '.join(errs) or 'ворота ракурсов отказали'
         if multi and not os.path.isfile(mv_file or '/nonexistent') and verdikt == 'refused':
             prichina += f'; готового входа mv нет ({mv_file or "папка mv_vhody не задана"}) — позы не посчитаны, форму по одному фото вместо mv не подставляем'
+        if pozy_otvet and pozy_otvet['status'] != 'ok':
+            prichina += f'; {pozy_otvet["prichina"]}'
         return K.ne_provereno(prichina, chisla=chisla)
     if verdikt == 'zagotovka_mv':                                                   # ключа --zagotovka-mv конвейер не передаёт; на всякий случай — не принимаем
         return K.ne_provereno('ворота вернули «заготовка для mv»: итоговую форму по одному фото конвейер не принимает', chisla=chisla)
@@ -295,7 +312,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     shutil.copyfile(ist, dst)
     foto = _foto_shas(dst)
     vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
-    return K.Rezultat(status='proshla', chisla=chisla, vyhod={'rgba': dst},
-                      pasport={'vhod': vhod, 'put': {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
-                                                      'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
-                                                      'vrashchayushcheesya': bool(row.get('vrashchayushcheesya')), 'popytka': pop}})
+    pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
+                   'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
+                   'vrashchayushcheesya': bool(row.get('vrashchayushcheesya')), 'popytka': pop}
+    if pozy_otvet and pozy_otvet['status'] == 'ok':
+        pasport_put['pozy'] = {'istochnik': pozy_otvet['istochnik'], 'prichina': pozy_otvet['prichina'], 'vidy': pozy_otvet['vidy']}
+    return K.Rezultat(status='proshla', chisla=chisla, vyhod={'rgba': dst}, pasport={'vhod': vhod, 'put': pasport_put})
