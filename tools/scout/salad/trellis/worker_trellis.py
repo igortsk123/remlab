@@ -461,6 +461,7 @@ try:
         _MVW = json.load(_f)
 except OSError:      # образы без пути mv (bw, comfy, pose…) копируют воркер без списка: путь mv там не выбирается, а при выборе — отказ в `mv_weights_missing`
     _MVW = {'repo': '', 'ckpts': [], 'dino': ''}
+MV_REV = dict(_MVW.get('revision') or {})       # {репозиторий: коммит}: образ собран с закреплённой revision (совет 305, 4.3); офлайн ищем именно её снимок
 MV_REPO = _MVW['repo']
 MV_CKPTS = tuple(_MVW['ckpts'])
 MV_DINO = _MVW['dino']
@@ -480,7 +481,7 @@ def mv_weights_missing(local_files_only: bool = True) -> list:
     miss = []
     for repo, fn in MV_WEIGHTS:
         try:
-            if os.path.getsize(hf_hub_download(repo, fn, local_files_only=local_files_only)) <= 0:
+            if os.path.getsize(hf_hub_download(repo, fn, revision=MV_REV.get(repo), local_files_only=local_files_only)) <= 0:
                 miss.append(f'{repo}/{fn}')
         except Exception:  # noqa: BLE001 — нет файла в кэше, нет кэша, пустой файл — всё это «нет»
             miss.append(f'{repo}/{fn}')

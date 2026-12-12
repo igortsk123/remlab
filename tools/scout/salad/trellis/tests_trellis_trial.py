@@ -920,6 +920,62 @@ ok('Dockerfile mv (совет 302, 4.4): код — ПОСЛЕДНИМ слое�
 _off = [i for i, l in enumerate(_lines) if l.startswith('ENV') and 'HF_HUB_OFFLINE=1' in l]
 ok('Dockerfile mv (совет 302, 4.2): ENV HF_HUB_OFFLINE=1 есть и стоит ПОСЛЕ скачивания весов (до этого сети нужна), до запуска', _off and min(_off) > _last_w)
 ok('единый список: mv_weights_fetch.WEIGHTS == worker_trellis.MV_WEIGHTS (оба из mv_weights.json)', _FETCH.WEIGHTS == _WT.MV_WEIGHTS and len(_WT.MV_WEIGHTS) > 0)
+import ast as _ast
+# совет 305, 4.3: КАЖДЫЙ hf_hub_download с revision (коммит из mv_weights.json); в Dockerfile сеть закрыта после весов, образ воспроизводим
+_calls = []
+for _fn_name in ('mv_weights_fetch.py', 'worker_trellis.py'):
+    _tree = _ast.parse(open(os.path.join(HERE, _fn_name), encoding='utf-8').read())
+    # в worker_trellis — только mv_weights_missing (прочие вызовы — другие пути, не mv)
+    _scope = [_tree] if _fn_name == 'mv_weights_fetch.py' else [_n for _n in _ast.walk(_tree) if isinstance(_n, _ast.FunctionDef) and _n.name == 'mv_weights_missing']
+    for _s in _scope:
+        for _n in _ast.walk(_s):
+            if isinstance(_n, _ast.Call) and getattr(_n.func, 'id', getattr(_n.func, 'attr', '')) == 'hf_hub_download':
+                _calls.append((_fn_name, _n.lineno, 'revision' in [k.arg for k in _n.keywords]))
+_mv_calls = _calls
+ok('revision (4.3): все вызовы hf_hub_download в mv_weights_fetch.py и в mv_weights_missing воркера — с revision', len(_mv_calls) >= 3 and all(c[2] for c in _mv_calls))
+ok('revision (4.3): в mv_weights.json коммиты (40 hex) для Pixal3D и DINOv3; воркер и скрипт читают один и тот же словарь',
+   set(_WT.MV_REV) == {_WT.MV_REPO, _WT.MV_DINO} and all(_re.fullmatch(r'[0-9a-f]{40}', v) for v in _WT.MV_REV.values()) and _FETCH.REV == _WT.MV_REV)
+ok('bf16 (305): каждая bf16-точка — из списка ckpts, у каждой закреплён sha256 исходника (64 hex), точек четыре (все DiT)',
+   len(_FETCH.BF16) == 4 and set(_FETCH.BF16) <= set(_WT.MV_CKPTS) and all(_re.fullmatch(r'[0-9a-f]{64}', _FETCH.SRC_SHA256.get(c, '')) for c in _FETCH.BF16) and all('_dit_' in c for c in _FETCH.BF16))
+ok('bf16 (305): CAST_RE — линейные слои блоков (веса и смещения); нормы, modulation, вход/выход, t_embedder и adaLN остаются fp32',
+   all(_FETCH.CAST_RE.match(k) for k in ('blocks.3.self_attn.to_qkv.weight', 'blocks.29.cross_attn.cross_attn_block.to_kv.bias', 'blocks.0.cross_attn.proj_linear.weight', 'blocks.7.mlp.mlp.2.bias'))
+   and not any(_FETCH.CAST_RE.match(k) for k in ('blocks.3.modulation', 'blocks.3.norm2.weight', 'blocks.3.self_attn.q_rms_norm.gamma', 'input_layer.weight', 'out_layer.bias', 't_embedder.mlp.0.weight', 'adaLN_modulation.1.weight', 'rope_phases')))
+try:
+    import torch as _torch
+    from safetensors.torch import save_file as _save
+    with tempfile.TemporaryDirectory() as _d:
+        _p = os.path.join(_d, 'a.safetensors')
+        _t = {'blocks.0.self_attn.to_qkv.weight': _torch.randn(4, 4), 'blocks.0.self_attn.to_qkv.bias': _torch.randn(4), 'blocks.0.modulation': _torch.randn(4), 'input_layer.weight': _torch.randn(2, 2)}
+        _save(_t, _p, metadata={'format': 'pt'})
+        _q = os.path.join(_d, 'x', 'b.safetensors')
+        _st = _FETCH.convert_file(_p, _q)
+        _dt = _FETCH.header_dtypes(_q)
+        ok('bf16 (305): convert_file приводит ровно линейные слои блоков, остальное fp32 без изменений (байты), значение = исходное.to(bf16)',
+           _st == {'cast': 2, 'total': 4} and _dt['blocks.0.self_attn.to_qkv.weight'] == 'BF16' and _dt['blocks.0.self_attn.to_qkv.bias'] == 'BF16' and _dt['blocks.0.modulation'] == 'F32' and _dt['input_layer.weight'] == 'F32'
+           and _FETCH.blocks_in_bf16(_q) and not _FETCH.blocks_in_bf16(_p))
+        from safetensors.torch import load_file as _load
+        _l = _load(_q)
+        ok('bf16 (305): преобразованный файл читается как state_dict: bf16 == fp32.to(bf16) побайтно, fp32-тензоры равны', all(_torch.equal(_l[k], _t[k].to(_l[k].dtype)) for k in _t))
+except ImportError:
+    ok('bf16: пропуск — нет torch/safetensors (проверка на CPU — bf16_proverka.py на реальных файлах)', True)
+try:
+    from huggingface_hub import constants as _hc
+    with tempfile.TemporaryDirectory() as _hf:
+        _old_c = _hc.HF_HUB_CACHE
+        _hc.HF_HUB_CACHE = _hf
+        try:
+            _rv = _WT.MV_REV[_WT.MV_REPO]
+            _snap = _FETCH.snapshot_dir(_WT.MV_REPO, _rv)
+            os.makedirs(os.path.join(_snap, 'ckpts'), exist_ok=True)
+            open(os.path.join(_snap, 'pipeline_mv.json'), 'w').write('{}')
+            _FETCH.pin_main_ref(_WT.MV_REPO, _rv)
+            from huggingface_hub import hf_hub_download as _hd
+            ok('revision (4.3): файл в снимке коммита находится офлайн и по revision, и по «main» (refs/main закреплён на тот же коммит) — как ищет воркер и код Pixal3D',
+               _hd(_WT.MV_REPO, 'pipeline_mv.json', revision=_rv, local_files_only=True) == _hd(_WT.MV_REPO, 'pipeline_mv.json', local_files_only=True))
+        finally:
+            _hc.HF_HUB_CACHE = _old_c
+except ImportError:
+    ok('revision: пропуск — нет huggingface_hub (проверится в образе: --check)', True)
 _old_ck = _WT.MV_CKPTS
 _WT.MV_CKPTS = ()
 ok('воркер без mv_weights.json: mv_weights_missing отказывает (список не найден), а не считает комплект полным', bool(_WT.mv_weights_missing()) and 'не найден' in _WT.mv_weights_missing()[0])
@@ -931,8 +987,15 @@ with tempfile.TemporaryDirectory() as _hf:
     os.environ.pop('HF_HUB_CACHE', None)
     os.environ.pop('HUGGINGFACE_HUB_CACHE', None)
     try:
-        _miss = _WT.mv_weights_missing()
-        ok('пустой кэш HF → mv_weights_missing называет ВСЕ файлы (без сети)', len(_miss) == len(_WT.MV_WEIGHTS))
+        from huggingface_hub import constants as _hc2
+        _old_c2 = _hc2.HF_HUB_CACHE
+        _hc2.HF_HUB_CACHE = os.path.join(_hf, 'hub')         # env после импорта кэш не меняет — подменяем константу (иначе тест видел бы реальный кэш машины)
+        try:
+            _miss = _WT.mv_weights_missing()
+            _miss2 = _FETCH.missing()
+        finally:
+            _hc2.HF_HUB_CACHE = _old_c2
+        ok('пустой кэш HF → mv_weights_missing (воркер) и mv_weights_fetch.missing() (--check сборки) называют ВСЕ файлы (без сети)', len(_miss) == len(_WT.MV_WEIGHTS) and len(_miss2) == len(_WT.MV_WEIGHTS))
     except ImportError:
         ok('пустой кэш HF: пропуск — нет huggingface_hub (проверится в образе: --check)', True)
     finally:
