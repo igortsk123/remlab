@@ -529,10 +529,22 @@ def _prichiny_porozn(tekst: str) -> list[str]:
     return [x.strip() for x in out if x.strip()]
 
 
+# Спорные коды: пропорции меряются на непоставленной (наклонённой) форме — возможна ложная растяжка (директор 19:4x, совет 312 В); переделка — только по жёстким кодам
+MYAGKIE_KODY = ('proporcii', 'neverna_glubina', 'perekos', 'forma_drugoe', 'net_polki', 'trapeciya')
+
+
 def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
     """→ (статус, причина, числа). Полоса — в числах `polosa`: godna (proshla) · glazom (ne_provereno, ждёт глаза, 0 долл.) · brak (ne_proshla).
     При ne_proshla причина начинается с кода («proporcii: …»); в числах — prichina_kod, prichiny_kody, gruppa_peredelki (A/B/V). У «глазом» код тоже в числах, переделки нет."""
     st, why, chisla = _vypolnit(glb_syroy, rgba, dst, kar, R, force_level)
+    if st == NE_PROSHLA and kod_prichiny(why) in MYAGKIE_KODY:          # сомнение, не жёсткий брак: решает глаз, автопеределки нет (совет 312 путь В)
+        kod = kod_prichiny(why)
+        chisla['polosa'] = 'glazom'
+        chisla['prichina_kod'] = kod
+        chisla['prichiny_kody'] = sorted({kod_prichiny(x) for x in _prichiny_porozn(why)} | {kod})
+        chisla['glazom'] = list(chisla.get('glazom') or []) + [why]
+        chisla['myagkij_brak'] = True
+        return NE_PROVERENO, f'решает глаз ({kod}): {why}', chisla
     if st == PROSHLA:
         chisla['polosa'] = 'godna'
     elif st == NE_PROSHLA:

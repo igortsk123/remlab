@@ -202,8 +202,8 @@ def test_rastyazhka_bolshe_75_pct_peredelka():
     v, f = stol()
     t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])               # высота карточки вчетверо больше формы: размер маскировал бы кривую форму
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_proshla' and 'растяжка' in r.prichina and not r.vyhod, (r.status, r.prichina)
-    assert not os.path.exists(t.novyj_put('glb_forma')), 'glb_forma не должен писаться при ne_proshla'
+    assert r.status == 'ne_provereno' and 'растяжка' in r.prichina and r.chisla['polosa'] == 'glazom' and r.chisla['myagkij_brak'] and not r.vyhod, (r.status, r.prichina)   # совет 312 В: сомнение, не брак
+    assert not os.path.exists(t.novyj_put('glb_forma')), 'glb_forma не должен писаться без proshla'
     assert r.chisla['rastyazhka_max_pct'] > 75 and r.chisla['syroj_sm'] and r.chisla['ravnyj_sm']          # числа до растяжки — есть и при отказе
 
 
@@ -264,7 +264,7 @@ def test_siluet_i_malyj_perekos_glazom():
     kosye = ['углы формы косые: перед–бок 87.45° (нужно 90 ± 2) (forma_pryamo.py)']
     for prichiny, gr, status, kod in ((['в модели лишнее вне силуэта фото: кусок 0.06 площади'], 90.0, 'ne_provereno', 'lishnij_kusok'),
                                       (['силуэт не совпадает с фото: IoU с допуском 0.7 < 0.85'], 90.0, 'ne_provereno', 'proporcii'),
-                                      (kosye, 87.45, 'ne_provereno', 'perekos'), (kosye, 84.0, 'ne_proshla', 'perekos'),
+                                      (kosye, 87.45, 'ne_provereno', 'perekos'), (kosye, 84.0, 'ne_provereno', 'perekos'),
                                       (['дыра в задней стенке: сквозное окно 0.02 силуэта'], 90.0, 'ne_proshla', 'dyra')):
         t, k = mk_tovar(v, f)
         r = s_zaglushkoj(fake_forma_check('огрех', причины=prichiny, углы=ugly(gr)), lambda: SF.run(t, k))
@@ -433,7 +433,7 @@ def test_kod_prichiny_v_rezultate():
     v, f = stol()
     t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])                              # растяжка > 75 %
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_proshla' and r.prichina.startswith('proporcii: ') and r.chisla['prichina_kod'] == 'proporcii' and r.chisla['gruppa_peredelki'] == 'A', r.prichina
+    assert r.status == 'ne_provereno' and r.prichina.startswith('решает глаз (proporcii): ') and r.chisla['prichina_kod'] == 'proporcii' and 'gruppa_peredelki' not in r.chisla, r.prichina
     v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
