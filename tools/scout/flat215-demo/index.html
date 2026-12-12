@@ -1549,6 +1549,9 @@ button.tr-acc-st{cursor:pointer}
 /* телефон: «Окна и двери» на своём месте справа, под ней «Подтвердить планировку» во всю ширину одной строкой */
 @media(max-width:700px){.tcf-bar [data-tr-op="open"]{order:-1;margin-left:auto}
   .tcf-bar .tcf-go{flex:1 1 100%;min-height:44px}}
+/* /try «как на этажах» (TG 5350): кнопок и подписей, которых нет на странице этажей, не видно */
+body.tr-kak-etazhi :is([data-tr-op="open"],[data-tr-walk],[data-tcf-walk-row],[data-tr-add-bar],#trPlan2d,#trHead .tr-scale,#planFoot .ar-hint){display:none!important}
+body.tr-kak-etazhi .tr-op-open:empty{display:none}
 /* чертёж агента рядом с нашим планом (T-20261112-52, `trSrcPlan`): компьютер — две колонки одной высоты, телефон — переключатель в полосе */
 .tr-src2{flex:0 0 100%;display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;min-width:0}
 .tr-src2>.c{min-width:0}.tr-src2>.c.s{order:-1}.tr-src1{flex:0 0 100%;min-width:0}
@@ -2599,12 +2602,21 @@ const trKey=()=>TRIAL()&&!trBuyer()?((location.search.match(/[?&]k=([A-Za-z0-9_-
 const trJobId=()=>(location.pathname.match(/\/try\/([A-Za-z0-9_-]{22})\/tour\//)||[])[1]||'';
 // «КАК НА ЭТАЖАХ» (try-kak-etazhi-01, владелец TG 5343–5352): результат /try — тот же экран, что страница этажей. Выключатель — `tur-ekran.json:try_kak_etazhi`
 const trKakEtazhi=()=>TRIAL()&&!window.__EMBED&&!!trJobId()&&(window.__TOUR_EKRAN||{}).try_kak_etazhi===true;
-// то, чего на этажах нет («Подтвердить», «Окна и двери», «Добавить…», заметки о размерах), прячем, только когда мебель уже расставлена: без неё «Подтвердить» —
-// единственный способ её получить. Идущий или законченный пересчёт и несохранённые правки показываем как раньше
-const trLishnee=()=>!(trKakEtazhi()&&(D.trial||{}).furniture==='ready'&&TCF.st==='idle'&&!tcfCount());
+// «КАК НА ЭТАЖАХ — ВСЁ ЛИШНЕЕ УБРАТЬ» (владелец TG 5350): «Окна и двери», «Пройтись в 3D», «Добавить …», заметки под планом, масштаб в шапке и подсказку
+// «Нажмите на площадь» на /try не показываем (кнопки и подписи — стилями по `body.tr-kak-etazhi`, заметки не строим). Остаётся «Подтвердить планировку» (❓ владельцу),
+// пока мебель не расставлена ЦЕЛИКОМ: есть комната в ожидании или несохранённая правка — полоса на месте
+const trPodtverdit=()=>!(trKakEtazhi()&&(D.trial||{}).furniture==='ready'&&TCF.st==='idle'&&!tcfCount()&&!trAwaiting().length);
+// «Обустроить» для комнат в ожидании — одна кнопка без строк про неподтверждённые размеры (подпись на плане может не уместиться в маленькой комнате)
+function trObustroit(box){
+  if(!trCanFurnish())return; const w=trAwaiting().filter(id=>!trRebuilding(id)); if(!w.length)return;
+  const EN=TR_EN(), one=w.length===1, r=one?trRoom(w[0])||{}:null, name=r&&((EN?r.titleEn:r.titleRu)||r.title);
+  box.insertAdjacentHTML('beforeend',`<div class="tr-op-open" data-tr-obustroit="1"><button class="btn cta" type="button" data-tr-furnish="${one?escHtml(w[0]):'*'}">`+
+    `${one?(EN?'Furnish':'Обустроить')+(name?': '+escHtml(name):''):(EN?'Furnish all':'Обустроить всё')}</button></div>`);
+}
 // панель «Исходный лист | Планировка» — та же сборка, что у листалки этажей (`window.__pgPanel`, блок «ЛИСТАЛКА СОТНИ»): зовётся после каждой отрисовки плана.
 // Картинка листа — та же, что у прежних «двух планировок» (`trSrcNow`: вырезы или лист); без ключа её нет — одна колонка
 function trEtazhiPanel(){
+  if(trKakEtazhi())document.body.classList.add('tr-kak-etazhi');
   if(!trKakEtazhi()||!window.__pgPanel||!document.querySelector('#flatRooms svg'))return;
   const m=trEditable()?trSrcNow():'none'; if(m!=='none')trSrcLoad();
   window.__pgPanel(m!=='none'&&TR_SRC.mode===m?TR_SRC.url:'', m!=='none', m!=='none'?trSrcNote():'');
@@ -4964,7 +4976,7 @@ function flatPlan(){
   if(!R.length){box.innerHTML=`<div class="hint">${LANG==='en'?'The floor plan is not loaded.':'План не загружен.'}</div>`;return;}
   if(TRIAL()&&TRE.state!=='idle')box.insertAdjacentHTML('beforeend',trBanner());   // правка комнаты: «пересобираю» / «не получилось» — и над планом, где правили
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
-  if(TRIAL()&&(trLishnee()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());
+  if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());
   const LB=P.labels||[];                              // подписи этажей (план пробы из этажей распознавания, `trialPlanFromPanels`)
   const PAD=0.5, ns='http://www.w3.org/2000/svg';
   const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
@@ -5123,12 +5135,11 @@ function flatPlan(){
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
-  if(!trLishnee())box.querySelectorAll('[data-tr-add-bar]').forEach(n=>n.remove());
   if(TRIAL()&&!trKakEtazhi())trSrcPlan(box,svg,TRO_ON);   // агент: его чертёж рядом (T-20261112-52); «как на этажах» — панелью `trEtazhiPanel`, ниже
   if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){if(trLishnee()){trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(trLishnee()){trPlanPometki(box); trPlanInfo(box,R);}}
+  if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(!kak){trPlanPometki(box); trPlanInfo(box,R);}}
   if(LBL.length){
     const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
       wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),

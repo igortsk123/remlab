@@ -12,23 +12,30 @@ const cut = (from: string, to: string, src = html): string => {
 const pager = html.slice(html.indexOf("ЛИСТАЛКА СОТНИ BEGIN"));
 const gates = cut("const trKakEtazhi=", "const TRB_KEY=");
 
-type Env = { trial?: boolean; job?: string; vkl?: unknown; embed?: boolean; furniture?: string; st?: string; drafts?: number; key?: boolean; url?: string; mode?: string; svg?: boolean; panel?: boolean };
+type Env = { trial?: boolean; job?: string; vkl?: unknown; embed?: boolean; furniture?: string; st?: string; drafts?: number; key?: boolean; url?: string; mode?: string; svg?: boolean; panel?: boolean;
+  wait?: string[]; canFurnish?: boolean; rebuilding?: string; en?: boolean };
 function page(e: Env) {
-  const calls: unknown[][] = [];
+  const calls: unknown[][] = [], body: string[] = [], added: string[] = [];
   let loads = 0;
   const win = { ...(e.embed ? { __EMBED: {} } : {}), __TOUR_EKRAN: { try_kak_etazhi: e.vkl ?? true }, ...(e.panel === false ? {} : { __pgPanel: (...a: unknown[]) => calls.push(a) }) };
   const api = new Function("window", "document", "TRIAL", "trJobId", "trEditable", "trSrcNow", "trSrcLoad", "trSrcNote", "TR_SRC", "TCF", "tcfCount", "D",
-    `${gates}\nreturn {trKakEtazhi, trLishnee, trEtazhiPanel};`)(
-    win, { querySelector: () => (e.svg === false ? null : {}) }, () => e.trial !== false, () => e.job ?? "j".repeat(22), () => e.key !== false,
+    "trAwaiting", "trCanFurnish", "trRebuilding", "TR_EN", "trRoom", "escHtml",
+    `${gates}\nreturn {trKakEtazhi, trPodtverdit, trObustroit, trEtazhiPanel};`)(
+    win, { querySelector: () => (e.svg === false ? null : {}), body: { classList: { add: (c: string) => body.push(c) } } },
+    () => e.trial !== false, () => e.job ?? "j".repeat(22), () => e.key !== false,
     () => e.mode ?? "sheet", () => { loads++; }, () => "Показана первая страница из 3", { url: e.url ?? "", mode: e.url ? (e.mode ?? "sheet") : null },
-    { st: e.st ?? "idle" }, () => e.drafts ?? 0, { trial: { furniture: e.furniture ?? "ready" } }) as { trKakEtazhi(): boolean; trLishnee(): boolean; trEtazhiPanel(): void };
-  return { api, calls, loads: () => loads };
+    { st: e.st ?? "idle" }, () => e.drafts ?? 0, { trial: { furniture: e.furniture ?? "ready" } },
+    () => e.wait ?? [], () => e.canFurnish !== false, (id: string) => id === e.rebuilding, () => e.en === true,
+    (id: string) => ({ titleRu: id === "r1" ? "Спальня <1>" : "Гостиная", titleEn: "Bedroom" }), (x: string) => x.replace(/</g, "&lt;").replace(/>/g, "&gt;")) as {
+      trKakEtazhi(): boolean; trPodtverdit(): boolean; trObustroit(box: unknown): void; trEtazhiPanel(): void };
+  const box = { insertAdjacentHTML: (_: string, h: string) => added.push(h) };
+  return { api, calls, body, added, box, loads: () => loads };
 }
 
 describe("выключатель try_kak_etazhi", () => {
-  it("в правилах, выключен (включает директор), с объяснением", () => {
+  it("в правилах есть (значение меняет директор), с объяснением", () => {
     const r = TUR_EKRAN as Record<string, unknown>;
-    expect(r.try_kak_etazhi).toBe(false);
+    expect(typeof r.try_kak_etazhi).toBe("boolean");
     expect(String(r._try_kak_etazhi_why).length).toBeGreaterThan(30);
   });
   it("действует только на /try: не на этажах (нет номера задания), не во встройке, не в /demo", () => {
@@ -41,21 +48,54 @@ describe("выключатель try_kak_etazhi", () => {
   });
 });
 
-describe("«Подтвердить», «Окна и двери», «Добавить…», заметки о размерах", () => {
-  it("прячутся, когда выключатель включён и мебель уже расставлена", () => {
-    expect(page({}).api.trLishnee()).toBe(false);
+describe("лишнее под «Планировкой» убрано, «Подтвердить» и «Обустроить» — пока есть что расставить", () => {
+  it("«Подтвердить» прячется, только когда мебель расставлена целиком", () => {
+    expect(page({}).api.trPodtverdit()).toBe(false);
   });
-  it("остаются: выключатель снят; мебели ещё нет или она не получилась (иначе её нечем получить); идёт пересчёт; есть несохранённые правки", () => {
-    expect(page({ vkl: false }).api.trLishnee()).toBe(true);
-    for (const furniture of ["awaiting_confirm", "pending", "failed"]) expect(page({ furniture }).api.trLishnee(), furniture).toBe(true);
-    for (const st of ["run", "done", "fail"]) expect(page({ st }).api.trLishnee(), st).toBe(true);
-    expect(page({ drafts: 1 }).api.trLishnee()).toBe(true);
+  it("«Подтвердить» остаётся: часть комнат без мебели; выключатель снят; мебели нет или не получилась; идёт пересчёт; есть правки", () => {
+    expect(page({ wait: ["r1"] }).api.trPodtverdit()).toBe(true);
+    expect(page({ vkl: false }).api.trPodtverdit()).toBe(true);
+    for (const furniture of ["awaiting_confirm", "pending", "failed"]) expect(page({ furniture }).api.trPodtverdit(), furniture).toBe(true);
+    for (const st of ["run", "done", "fail"]) expect(page({ st }).api.trPodtverdit(), st).toBe(true);
+    expect(page({ drafts: 1 }).api.trPodtverdit()).toBe(true);
   });
-  it("план: всё перечисленное спрошено у одного условия, отказ расстановки виден всегда", () => {
+  it("при частичной обстановке кнопка «Обустроить» есть — одной комнате с именем, нескольким «всё», без строк про размеры", () => {
+    const odna = page({ wait: ["r1"] });
+    odna.api.trObustroit(odna.box);
+    expect(odna.added).toHaveLength(1);
+    expect(odna.added[0]).toContain('data-tr-furnish="r1">Обустроить: Спальня &lt;1&gt;</button>');
+    expect(odna.added[0]).not.toContain("подтвержд");
+    const dve = page({ wait: ["r1", "r2"] });
+    dve.api.trObustroit(dve.box);
+    expect(dve.added[0]).toContain('data-tr-furnish="*">Обустроить всё</button>');
+    const en = page({ wait: ["r2"], en: true });
+    en.api.trObustroit(en.box);
+    expect(en.added[0]).toContain(">Furnish: Bedroom</button>");
+  });
+  it("кнопки «Обустроить» нет: ждать нечего, комната уже пересобирается, или «Обустроить» на сайте выключена", () => {
+    for (const e of [{ wait: [] }, { wait: ["r1"], rebuilding: "r1" }, { wait: ["r1"], canFurnish: false }] as Env[]) {
+      const p = page(e);
+      p.api.trObustroit(p.box);
+      expect(p.added, JSON.stringify(e)).toHaveLength(0);
+    }
+  });
+  it("кнопки и подписи, которых нет у этажей, скрыты стилями — по тем же меткам, что ставит сама страница; «Подтвердить» не скрыта", () => {
+    const rule = cut("body.tr-kak-etazhi :is(", "{display:none!important}");
+    for (const sel of ['[data-tr-op="open"]', "[data-tr-walk]", "[data-tcf-walk-row]", "[data-tr-add-bar]", "#trPlan2d", "#trHead .tr-scale", "#planFoot .ar-hint"]) expect(rule).toContain(sel);
+    for (const mark of ['data-tr-op="open"', 'data-tr-walk="1"', 'data-tr-walk="soft"', 'data-tcf-walk-row="1"', "data-tr-add-bar", "box.id='trPlan2d'", "scaleNoteHtml(['p','tr-scale'])", 'class="ar-hint"'])
+      expect(html).toContain(mark);
+    expect(rule).not.toMatch(/tcf-go|data-tcf-act|data-tr-furnish|ar-note|plan3d/);
+    const p = page({});
+    p.api.trEtazhiPanel();
+    expect(p.body).toEqual(["tr-kak-etazhi"]);
+    const vykl = page({ vkl: false });
+    vykl.api.trEtazhiPanel();
+    expect(vykl.body).toHaveLength(0);
+  });
+  it("план: заметки о размерах под выключателем не строятся, отказ расстановки виден всегда", () => {
     const plan = cut("function flatPlan(){", "\n// ЧЕРТЁЖ АГЕНТА");
-    expect(plan).toContain("if(TRIAL()&&(trLishnee()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());");
-    expect(plan).toContain("if(!trLishnee())box.querySelectorAll('[data-tr-add-bar]').forEach(n=>n.remove());");
-    expect(plan).toContain("if(TRIAL()){if(trLishnee()){trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(trLishnee()){trPlanPometki(box); trPlanInfo(box,R);}}");
+    expect(plan).toContain("if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());");
+    expect(plan).toContain("if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(!kak){trPlanPometki(box); trPlanInfo(box,R);}}");
   });
 });
 
