@@ -42,6 +42,7 @@ if SCOUT not in sys.path:
 import no_3d_gate as NG  # noqa: E402 — единый разрешатель роли и сторож «ковёр — не 3D» (ключи всех источников нормализованы; роли нет → в 3D не отправляем)
 import views_gate as VG  # noqa: E402 — ворота «несколько фото» (TG 5377): есть ≥2 пригодных ракурса, а в задании одно фото — запуск не стартует
 import kit_driver as KD  # noqa: E402 — общий вход «отправить задание» (post_job: таймаут по размеру тела, POST без ответа → вопрос воркеру)
+import group_reuse as GR  # noqa: E402 — взять готовую stopped-группу вместо новой (--reuse; новые группы Salad часами pending, 12.12)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
 WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d', 'localmesh': 'mesh_localmesh'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
@@ -1057,10 +1058,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if live:
         say(f'живые чужие группы {live} — стоп')
         return 2
-    code, g = MG.api(f'/{name}')
-    if code == 200:
-        say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
-        return 2
+    reuse = getattr(a, 'reuse', None)
+    if not reuse:
+        code, g = MG.api(f'/{name}')
+        if code == 200:
+            say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
+            return 2
     if image_check is not None:                        # digest, размер и метка рецепта — ДО группы (T-20261212-14); `main` передаёт KD.check_image
         ok_img, why_img, gib = image_check(a.image, MG.ghcr_auth())
         say('образ:', why_img)
@@ -1072,8 +1075,20 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                'stop_verified': False, 'stopped_by': None, 'views': _views, 'zagotovka_mv': _prep, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
         result['summary'] = summary
-    code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)       # общий вход: 504 → ищем группу по имени, 503 → повтор; счётчики — в итог (T-20261123-03/1)
-    say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
+    code, resp, _n = 200, {}, 0
+    if reuse:                                          # готовая группа под замком: окружение и команда — наши; после работы stop, НЕ delete
+        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say)
+        if not picked:
+            say(f'готовой группы нет ({why_not}) — новую НЕ создаю (встанет в очередь Salad); без --reuse — создаст новую')
+            return 2
+        name = summary['group'] = picked
+        summary['reused'] = True
+        a.tier_fallback = False                        # лестница тарифов создаёт НОВЫЕ группы — они в той же очереди
+    else:
+        code, resp, _n = KD.api_retry(MG, '', 'POST', body, name, say, sleep, None, summary)       # общий вход: 504 → ищем группу по имени, 503 → повтор; счётчики — в итог (T-20261123-03/1)
+        say('POST создание', code, str(resp)[:200] if code >= 300 else 'ok')
+        if code < 300:
+            GR.claim(name)                             # свою новую группу тоже занимаем: чужой --reuse не заберёт её до /start
     if code >= 300:
         v = KD.orphan_check(MG, BR, name, say, summary, create_result=(code, resp, _n))          # create отказал, а группа могла появиться — свою сироту гасим; name_conflict с первой попытки — чужая, не гасим (T-20261205-26)
         summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
@@ -1508,6 +1523,8 @@ def main() -> int:
     ap.add_argument('--post-timeout', type=int, default=0, help='секунд ждать ответ на POST /generate; 0 (по умолчанию) — по размеру тела: base_s + per_mb_s × МБ, не больше max_s '
                     '(`rules/salad-groups.json` → gateway_post). T-178 22.11: шлюз Salad отвечает 76–90+ с на холодной ноде, при зашитых 90 с первое задание сорвалось')
     ap.add_argument('--suffix', default=KD.new_suffix())
+    ap.add_argument('--reuse', nargs='?', const='auto', default=None, metavar='ГРУППА', help='не создавать группу, а взять готовую stopped с тем же образом и ресурсами (без имени — подобрать; замок flock; '
+                    'после работы stop, не delete). Без лестницы тарифов')
     ap.add_argument('--out', default=None, help='папка результатов; по умолчанию — ~/remlab-logs/mesh-models-1118/<модель>/')
     ap.add_argument('--force-out', action='store_true', help='писать, даже если там лежат файлы от другой модели (не нужно)')
     ap.add_argument('--worker-env', action='append', default=[], metavar='ИМЯ=ЗНАЧЕНИЕ', help='pixal3d-tex / mvadapter-i2tex / mvpainter: переменная окружения воркера (повторяемая), только PIXTEX_* (ALLOC_CONF, LOW_VRAM, INFERENCE_MODE, OOM_PROBE512), MVTEX_* (ALLOC_CONF, OFFLOAD), MVP_* (CKPT, LOAD_CPU, STAGE_TIMEOUT, PREFETCH), '
@@ -1534,7 +1551,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, a.reuse if a.reuse and a.reuse != 'auto' else f'trial-{a.model}-{a.suffix}') else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
     if a.image and not KD.DIGEST_RE.match(a.image):
