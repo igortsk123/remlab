@@ -262,7 +262,9 @@ def legkaya_kopiya(src: str, dst: str) -> tuple[bool, str]:
 def vyrezat_kadry(list_put: str, dst: str) -> None:
     from PIL import Image
     im = Image.open(list_put).convert('RGB')
-    im = im.crop((0, im.height // 2, im.width, im.height))
+    from .list import ryad_sveta_tura
+    y0, y1 = ryad_sveta_tura(im.width, im.height)
+    im = im.crop((0, y0, im.width, y1))
     pw = im.width / 7
     chasti = [im.crop((round(pw * i), 0, round(pw * (i + 1)), im.height)) for i in VIEWS]
     out = Image.new('RGB', (sum(c.width for c in chasti), im.height), 'white')

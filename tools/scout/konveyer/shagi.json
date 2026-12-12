@@ -15,6 +15,6 @@
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"},
   "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
-           "_about": "лист для глаза на three.js тура: 6 сторон без света, свет сайта, вид спереди; кладёт list"}
+           "_about": "лист для глаза на three.js тура: кадр в комнате и числа цвета ΔL/ΔE, 6 сторон без света и при свете тура, стыки крупно; кладёт list"}
  }
 }

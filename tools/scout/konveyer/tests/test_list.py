@@ -21,16 +21,17 @@ _spec.loader.exec_module(L)
 class FakeBatch:
     """Вместо Chromium: пишет <out>/m.png нужного размера и отвечает как sides_sheet.batch; помнит, с каким светом и правилами его звали."""
 
-    def __init__(self, fail_light=None, size=(2940, 444)):
-        self.calls, self.fail_light, self.size = [], fail_light, size
+    def __init__(self, fail_light=None, gabarit=(2.0, 0.75, 0.9)):
+        self.calls, self.fail_light, self.gabarit = [], fail_light, gabarit
 
     def __call__(self, items, out, node='node', rules=None, light=None, **kw):
         self.calls.append({'light': light, 'rules': rules, 'items': items, 'out': out})
         os.makedirs(out, exist_ok=True)
         if light == self.fail_light:
             return {'m': {'ok': False, 'seconds': 1, 'notes': ['нет playwright']}}
-        Image.new('RGB', self.size, (200, 100 if light == 'fit' else 50, 0)).save(os.path.join(out, 'm.png'))
-        return {'m': {'ok': True, 'seconds': 1, 'notes': []}}
+        razmer = (rules['size'] * (len(rules['views']) + 1), rules['size'] + rules['header_px'])
+        Image.new('RGB', razmer, (200, 100 if light == 'fit' else 50, 0)).save(os.path.join(out, 'm.png'))
+        return {'m': {'ok': True, 'seconds': 1, 'notes': [], 'gabarit': list(self.gabarit)}}
 
 
 def _glb(tmp_path):
@@ -59,17 +60,22 @@ def test_svet_sayta_tur_09_v_pravilah():
     assert site['light']['exposure'] == 0.9                      # свет тура (владелец TG 5433): экспозиция 0,9
 
 
-def test_list_dva_ryada_bez_sveta_i_svet_sayta(tmp_path):
+def test_list_komnata_dva_ryada_storon_i_styki(tmp_path):
     fb = FakeBatch()
     r = L.sdelat_list(_glb(tmp_path), None, str(tmp_path / 'o'), az=15.0, batch=fb)
-    assert r['status'] == L.PROSHLA and [c['light'] for c in fb.calls] == ['fit', 'site']
+    komnata, bez, svet, styki = fb.calls
+    assert r['status'] == L.PROSHLA and [c['light'] for c in fb.calls] == ['site', 'fit', 'site', 'site']
     assert all(c['items'][0]['az'] == 15.0 for c in fb.calls)
-    assert all(next(v for v in c['rules']['views'] if v['name'] == 'перед')['elev'] == 0 for c in fb.calls)    # оба ряда: перед строго спереди
+    assert all(next(v for v in c['rules']['views'] if v['name'] == 'перед')['elev'] == 0 for c in (bez, svet))    # оба ряда: перед строго спереди
+    assert komnata['rules']['room']['door_m'] == [0.9, 2.0] and [v['name'] for v in komnata['rules']['views']] == ['в комнате']
+    assert len(styki['rules']['views']) == 6 and all(len(v['target']) == 3 and max(map(abs, v['target'])) <= 0.5 for v in styki['rules']['views'])
+    assert all('room' not in c['rules'] for c in (bez, svet, styki))
     png = r['vyhod']['list'][0]
     im = Image.open(png)
-    assert im.size == (2940, 888) and os.path.basename(png) == 'list.png' and len(r['vyhod']['list'][1]) == 64
+    assert im.size == (2940, 864 + 3 * 444) and os.path.basename(png) == 'list.png' and len(r['vyhod']['list'][1]) == 64
+    assert r['chisla']['stykov'] == 6 and r['chisla']['gabarit_m'] == [2.0, 0.75, 0.9]
     assert r['chisla']['vidov_v_ryadu'] == 6 and r['chisla']['three'] == '0.186.1' and r['chisla']['svet_sayta']['exposure'] == 0.9
-    top, bottom = im.getpixel((10, 10)), im.getpixel((10, 600))
+    top, bottom = im.getpixel((10, 864 + 10)), im.getpixel((10, 864 + 444 + 10))
     assert top != bottom                                         # верхний ряд — свет подгонки, нижний — свет сайта
 
 
@@ -98,3 +104,79 @@ def test_list_foto_peredaetsya_v_batch(tmp_path):
     Image.new('RGBA', (10, 10)).save(foto)
     L.sdelat_list(_glb(tmp_path), str(foto), str(tmp_path / 'o'), batch=fb)
     assert fb.calls[0]['items'][0]['photo'] == str(foto)
+
+
+# ---------- З9: числа цвета на листе, стыки и комната в спецификации съёмки ----------
+
+CVET = {'status': 'ne_proshla', 'prichina': 'брак: цвет — часть вне мерки: ножки', 'chisla': {'svet_tura': 'izmereno', 'части': [
+    {'имя': 'обивка', 'статус': 'ok', 'ΔL': -1.2, 'ΔE': 3.4, 'доля': 0.8}, {'имя': 'ножки', 'статус': 'ne_ok', 'ΔL': -9.0, 'ΔE': 11.0, 'доля': 0.15},
+    {'имя': 'дно', 'статус': 'ne_provereno', 'доля': 0.05}]}}
+
+
+def test_stroki_cveta_chisla_porogi_i_svet():
+    t = L.stroki_cveta(CVET, [2.0, 0.75, 0.9])
+    s = '\n'.join(x for x, _ in t)
+    assert '2,00 × 0,75 × 0,90 м' in s and '≥ -5' in s and '≤ 5' in s and 'свет тура 0,9' in s
+    assert '✓ обивка: ΔL -1,2   ΔE 3,4, 80 % площади' in s and '✗ ножки: ΔL -9,0   ΔE 11,0' in s and '? дно: не измерено' in s
+    assert 'НЕ прошёл — брак: цвет' in s and next(c for x, c in t if x.startswith('✗')) == L.KRASNYJ
+    bez = '\n'.join(x for x, _ in L.stroki_cveta({**CVET, 'chisla': {**CVET['chisla'], 'svet_tura': 'ne_provereno'}}))
+    assert 'БЕЗ света' in bez
+
+
+def test_stroki_cveta_net_zapisi_i_ne_otnositsya():
+    assert 'не измерен' in L.stroki_cveta(None)[-1][0]
+    assert 'не меряется: модель кодом' in L.stroki_cveta({'status': 'ne_primenyaetsya', 'prichina': 'модель кодом'})[-1][0]
+
+
+def test_cvet_viden_na_liste(tmp_path):
+    bez = L.sdelat_list(_glb(tmp_path), None, str(tmp_path / 'a'), batch=FakeBatch())
+    s = L.sdelat_list(_glb(tmp_path), None, str(tmp_path / 'b'), batch=FakeBatch(), cvet=CVET)
+    a, b = (Image.open(x['vyhod']['list'][0]).crop((1680, 0, 2940, 864)).tobytes() for x in (bez, s))
+    assert a != b
+
+
+def test_zapis_cveta_iz_pasporta_menyaet_vhod_lista(tmp_path):
+    from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
+    from tools.scout.konveyer import list as LP  # noqa: PLC0415
+    from tools.scout.konveyer import pasport as P  # noqa: PLC0415
+    nomer = '112923:10588882839817258221'
+    t = K.Tovar(nomer, str(tmp_path), {})
+    assert LP.zapis_cveta(t) is None
+    pas = P.Pasport.otkryt(str(tmp_path), nomer, 't')
+    pas.zapisat_shag('cvet', K.ne_provereno('кадра тура нет', chisla={'svet_tura': 'ne_provereno'}), 'x', ['cvet', 'list'])
+    z = LP.zapis_cveta(t)
+    assert z['status'] == 'ne_provereno' and z['chisla']['svet_tura'] == 'ne_provereno'
+    v1 = LP.vneshnij_vhod(t)
+    pas.zapisat_shag('cvet', K.Rezultat('proshla', chisla={'svet_tura': 'izmereno'}), 'y', ['cvet', 'list'])
+    assert v1 != LP.vneshnij_vhod(t)
+
+
+def test_spec_syomki_nesyot_komnatu_i_tochki_stykov():
+    sh = SS.load_rules()
+    it = [{'id': 'm', 'glb': 'm.glb', '_az': 90.0}]
+    sp = SS.build_spec(L.rules_for_styki(sh), '/x', it)
+    assert sp['room'] is None and sp['items'][0]['az'] == 90.0 and sp['items'][0]['orbits'][0]['target'] == sh['list_styki']['views'][0]['target']
+    assert SS.build_spec(L.rules_for_komnata(sh), '/x', it)['room'] == sh['list_komnata']
+    assert SS.build_spec(sh, '/x', it)['room'] is None and all('target' not in o for o in SS.build_spec(sh, '/x', it)['items'][0]['orbits'])
+
+
+def test_stranica_berot_ryad_sveta_tura_iz_novogo_i_starogo_lista(tmp_path):
+    from tools.scout.konveyer import stranica as ST  # noqa: PLC0415
+    novyj = L.sdelat_list(_glb(tmp_path), None, str(tmp_path / 'o'), batch=FakeBatch())['vyhod']['list'][0]
+    staryj = tmp_path / 'staryj.png'
+    im = Image.new('RGB', (2940, 888), (200, 100, 0))
+    im.paste((200, 50, 0), (0, 444, 2940, 888))
+    im.save(staryj)
+    for put, polosa in ((novyj, 0), (str(staryj), 0), (novyj, 80)):
+        if polosa:                                                                  # полоса со словом владельца сверху
+            i = Image.open(put)
+            v = Image.new('RGB', (i.width, i.height + polosa), 'white')
+            v.paste(i, (0, polosa))
+            put = str(tmp_path / 'polosa.png')
+            v.save(put)
+        dst = str(tmp_path / 'kadry.jpg')
+        ST.vyrezat_kadry(put, dst)
+        k = Image.open(dst).convert('RGB')
+        for y in (40, k.height - 3):
+            r, g, _b = k.getpixel((k.width // 2, y))
+            assert abs(g - 50) < 12 and r > 180, (put, y, r, g)                     # ряд света сайта, а не «без света» и не стыки
