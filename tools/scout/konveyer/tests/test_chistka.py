@@ -100,3 +100,16 @@ def test_chuzhoj_i_izmenyonnyj_fajl_ne_trogaem(tmp_path):
 def test_pravila_ne_dayut_ubrat_platnoe_i_itog():
     P_ = CH.pravila()
     assert not {'rgba', 'glb_syroy', 'glb', 'glb_tel', 'list'} & set(P_['ubirat']) and set(P_['ubirat']) <= set(K.FAYLY) | {'glb_shvy'}
+
+
+def test_chto_ubiraetsya_po_konvejeram():
+    """Правило по конвейерам: имя уходит, только если его делает бесплатный шаг. Файл шагов ещё не влит (к4) — строка проверится, когда появится."""
+    zhdem = {'shagi': {'glb_forma'}, 'shagi-k2': {'glb_forma', 'glb_cvet'}, 'shagi-k3': {'glb_forma'}, 'shagi-k4': {'glb_forma'}}
+    papka = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ubirat = set(CH.pravila()['ubirat'])
+    fajly = [f[:-5] for f in os.listdir(papka) if f.startswith('shagi') and f.endswith('.json')]
+    assert {'shagi', 'shagi-k2', 'shagi-k3'} <= set(fajly) and set(fajly) <= set(zhdem), 'новый файл шагов — впиши в правило, что у него убирается'
+    for imya in fajly:
+        cfg = R.zagruzit_konfig(os.path.join(papka, imya + '.json'))
+        uhodit = {f'glb_{s}' for s, sh in cfg['shagi'].items() if not sh.get('mashina') and f'glb_{s}' in ubirat}
+        assert uhodit - {'glb_shvy'} == zhdem[imya], imya
