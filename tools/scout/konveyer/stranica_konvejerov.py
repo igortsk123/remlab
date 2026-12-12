@@ -222,6 +222,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         return
     if z.get('etap'):
         v['etap'] = str(z['etap'])
+    if z.get('povorot_pod_foto'):                                                   # повёрнута под ракурс фото нарочно — это не наклон формы
+        v['naklon'] = -1
     if not chelovek and v['iz_pasporta']:
         return
     if not z.get('itog'):
@@ -359,7 +361,7 @@ CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;backgro
        '.tabs button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #999;border-radius:8px;background:#eee}.tabs button.on{background:#222;color:#fff}'
        '.sum{font-weight:600;margin:8px 0}.help{color:#555;font-size:13px}.row{background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}'
        '.h{display:flex;justify-content:space-between;gap:8px;align-items:center}.v{font-weight:700;border-radius:6px;padding:3px 10px;white-space:nowrap}'
-       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
+       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px;white-space:normal}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
        '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.foto{display:block;cursor:zoom-in}.foto img{display:block;width:360px;max-width:100%;height:auto;border-radius:6px}#big{position:fixed;inset:0;background:#000e;z-index:9;overflow:auto;cursor:zoom-out;display:flex}#big img{margin:auto;max-width:100vw;max-height:100vh}#big.full img{max-width:none;max-height:none}.ver{flex:1;min-width:300px}'
        '.mv{height:380px;background:#f1f1f1;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}'
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
