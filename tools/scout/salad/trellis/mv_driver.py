@@ -28,7 +28,7 @@ def _patch(TT, MG, sleep=time.sleep) -> None:
     """Подмены общего драйвера (вынесены, чтобы тестировать без сети): повтор опроса, второе зерно, тело группы mv."""
     raw_api = MG.api
 
-    def api_retry(path, method='GET', body=None):
+    def api_s_povtorom(path, method='GET', body=None):
         tries = 8 if method == 'GET' or path.endswith(('/start', '/stop')) else 1      # создание группы не повторяем
         for i in range(tries):
             try:
@@ -39,7 +39,7 @@ def _patch(TT, MG, sleep=time.sleep) -> None:
                 print(f'обрыв связи с Salad ({type(e).__name__}), повтор {i + 1}', flush=True)
                 sleep(15)
 
-    MG.api = api_retry
+    MG.api = api_s_povtorom
     jobs_of = TT.build_jobs
 
     def jobs_retry(skus, plan, inputs, seed=42):          # повтор огрехов формы: товарам из MV_RETRY — зерно на 1 больше
