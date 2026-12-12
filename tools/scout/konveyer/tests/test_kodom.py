@@ -192,3 +192,59 @@ def test_tonkaya_rama_pri_neprozrachnom_stekle(tmp_path):
     cv2.circle(im, (260, 260), 252, (246, 248, 246, 255), -1)
     Image.fromarray(im).save(f)
     assert mp.analyse(f, 80, 80, 2.5, 'черный')['color_conflict'], 'край не сходится с карточкой — отказ остаётся'
+
+
+def test_figurnaya_rama_steklo_po_konturu_ramy_a_ne_po_blikam(tmp_path, monkeypatch):
+    """Фигурная рама (талия узкая, концы широкие) с бликом, «съевшим» край: стекло = контур рамы внутрь на плавную ширину, рваного выступа в модели нет (T-20261212-11)."""
+    cv2, np = pytest.importorskip('cv2'), pytest.importorskip('numpy')
+    pytest.importorskip('scipy'), pytest.importorskip('shapely')
+    from PIL import Image
+    from shapely.geometry import Point, Polygon
+    from tools.scout import mirror_plane as mp
+    y = np.linspace(5, 1695, 240)
+    x = 395 - 90 * np.sin(np.pi * (y - 5) / 1690)                              # внешняя полуширина: талия посередине
+    w = 40 + 110 * ((y - 850) / 850) ** 2                                      # ширина рамы: узкая в талии, широкая у концов
+    yi = np.clip(y, 150, 1550)
+    xi = np.interp(yi, y, x - w)
+    kontur = lambda hx, hy: np.concatenate([np.stack([400 - hx, hy], 1), np.stack([400 + hx, hy], 1)[::-1]]).astype(np.int32)  # noqa: E731
+    im = np.zeros((1700, 800, 4), np.uint8)
+    cv2.fillPoly(im, [kontur(x, y)], (80, 45, 30, 255))
+    cv2.fillPoly(im, [kontur(xi, yi)], (235, 240, 240, 255))
+    r0 = int(400 + np.interp(850, y, x - w))                                  # правый край стекла в талии
+    cv2.fillPoly(im, [np.array([[r0 - 9, 780], [r0 + 34, 815], [r0 - 5, 850], [r0 + 36, 885], [r0 - 9, 920]], np.int32)], (205, 180, 150, 255))
+    f = str(tmp_path / 'f.png')
+    Image.fromarray(im).save(f)
+
+    def vystup(r):
+        """Насколько стекло модели в талии справа заходит за настоящее отверстие, см."""
+        from shapely.geometry import box
+        talia = max(Polygon(r['glass']).intersection(box(0, -h, 60, h)).bounds[2] for h in (2, 6, 10))
+        nastoyashchij = float(np.interp(850, y, x - w)) * 80 / 790               # полуширина отверстия в талии, см (80 см = 790 px в концах)
+        return float(talia - nastoyashchij)
+    r = mp.analyse(f, 80, 170, 4.5, 'коричневый')
+    assert r['outer_kind'] == 'свободный' and r['glass_kind'] == 'отступ по месту', (r['outer_kind'], r['glass_kind'])
+    monkeypatch.setattr(mp, 'inset_glass', lambda *a, **k: None)              # − контроль: без правила блик остаётся в контуре стекла
+    staroe = mp.analyse(f, 80, 170, 4.5, 'коричневый')
+    assert vystup(r) < 1.3 and vystup(staroe) - vystup(r) > 1.5, (vystup(staroe), vystup(r))
+    kraj = Polygon(r['outer']).exterior
+    obhod = Polygon(r['glass']).exterior
+    d = [kraj.distance(obhod.interpolate(i / 400, normalized=True)) for i in range(400)]
+    assert min(d) > 0.6 * 40 * 80 / 790 and max(d) > 2 * min(d), (min(d), max(d))     # талия не вмята бликом и осталась уже концов
+
+
+def test_ovalnoe_steklo_v_volne_ne_perekraivaetsya(tmp_path):
+    """− контроль: стекло образцовой формы (овал) внутри волнистой рамы остаётся овалом, а не повторяет волну."""
+    cv2, np = pytest.importorskip('cv2'), pytest.importorskip('numpy')
+    pytest.importorskip('scipy'), pytest.importorskip('shapely')
+    from PIL import Image
+    from tools.scout import mirror_plane as mp
+    a = np.linspace(0, 2 * np.pi, 400, endpoint=False)
+    k = 1 + 0.12 * np.sin(6 * a)
+    volna = np.stack([450 + 390 * k * np.cos(a), 450 + 390 * k * np.sin(a)], 1).astype(np.int32)
+    im = np.zeros((900, 900, 4), np.uint8)
+    cv2.fillPoly(im, [volna], (80, 45, 30, 255))
+    cv2.ellipse(im, (450, 450), (250, 190), 0, 0, 360, (235, 240, 240, 255), -1)
+    f = str(tmp_path / 'f.png')
+    Image.fromarray(im).save(f)
+    r = mp.analyse(f, 90, 90, 3.0, 'коричневый')
+    assert r['glass_kind'] == 'эллипс', r['glass_kind']

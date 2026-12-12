@@ -43,6 +43,7 @@ FRAME_KEEP = 0.8            # доля нижнего предела ширин�
 GLASS_EDGE_KEEP_CM = FRAME_KEEP * FRAME_PHOTO_MIN_CM   # общий запас стекла у края, см (ширина рамы дальше — по месту, по фото)
 DEFAULT_FRAME_RGB = (60, 60, 60)
 FRAME_BAND_NARROW = 0.012       # полоса у самого края для тонкой рамы (когда широкая 4 % не сходится с цветом карточки)
+WIDTH_HARMONICS = 12         # гармоник в плавной ширине рамы по обходу (свободный контур стекла)
 CONTOUR_POINTS = 240         # точек свободного контура после выравнивания
 SMOOTH_LADDER = (1.0, 1.5, 2.0, 3.0)   # лестница сглаживания свободного контура (σ в точках); берётся первая ступень, где контур без изломов
 RADIUS_MIN_FRAC = 0.08       # цель: наименьший радиус кривизны контура ≥ 8 % меньшей стороны (иначе на кадре видна «ступенька»)
@@ -564,6 +565,14 @@ def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float, col: tuple | None 
                     gl_poly, gl_kind, gl_iou = np.array(off.exterior.coords)[:-1], 'отступ от внешнего', iou_off
         except Exception:                                      # ровный отступ — улучшение; нет — остаётся контур с фото
             pass
+        # свободный (не образцовый) контур стекла с фото не берём никогда: блик на раме делает его рваным (фигурная рама Онежец). Круг, овал, прямоугольник — остаются.
+        if gl_kind == 'свободный':
+            inner = inset_glass(out_poly, gl_poly, RADIUS_MIN_FRAC * min(bb[2] - bb[0], bb[3] - bb[1]), GLASS_EDGE_KEEP_CM * px_per_cm)
+            if inner is None:
+                notes.append('контур стекла взят с фото: сдвиг контура рамы внутрь не дал одной фигуры')
+            else:
+                gl_poly = smooth_closed(inner, DEV_MAX_FRAC * min(bb[2] - bb[0], bb[3] - bb[1]))
+                gl_kind, gl_iou = 'отступ по месту', _poly_iou(gl_poly, g)
 
     def to_cm(p):
         x = (p[:, 0] - bb[0]) / (bb[2] - bb[0]) * w_cm - w_cm / 2
@@ -572,6 +581,71 @@ def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float, col: tuple | None 
     return {'outer': to_cm(out_poly), 'glass': to_cm(gl_poly), 'outer_kind': out_kind, 'outer_iou': round(out_iou, 3), 'glass_kind': gl_kind, 'glass_iou': round(gl_iou, 3),
             'frame_rgb': col, 'frame_cm': round(fc, 2), 'w_cm': w_cm, 'h_cm': h_cm, 'swapped': swapped, 'notes': notes, 'gap_share': round(float((sil & ~(g0 if g0.sum() >= 0.05 * sil.sum() else g) & (rgba[..., 3] <= 127)).sum() / max(1, sil.sum())), 3), 'decor_share': round(float(decor), 3), 'decor_depth': round(float(decor_depth), 3),
             'glass_share': round(float(g.sum() / max(1, sil.sum())), 3), 'contour': cinfo, 'aspect_photo': round((bb[2] - bb[0]) / (bb[3] - bb[1]), 3)}
+
+
+def smooth_width(w: np.ndarray) -> np.ndarray:
+    """Ширина рамы по обходу контура → плавная: ряд из `WIDTH_HARMONICS` гармоник с отбрасыванием выбросов (веса Тьюки). Плавные изменения (узкая талия, широкие концы)
+    остаются, местный выступ стекла (блик, дыра вырезки) выпадает."""
+    t = np.arange(len(w)) * 2 * math.pi / len(w)
+    A = np.column_stack([np.ones(len(w))] + [f(k * t) for k in range(1, WIDTH_HARMONICS + 1) for f in (np.cos, np.sin)])
+    wt = np.ones(len(w))
+    for _ in range(10):
+        c = np.linalg.lstsq(A * wt[:, None] ** 0.5, w * wt ** 0.5, rcond=None)[0]
+        res = w - A @ c
+        u = res / (4.685 * max(1.4826 * float(np.median(np.abs(res))), 0.03 * float(np.median(w)), 0.5))
+        wt = np.where(np.abs(u) < 1, (1 - u ** 2) ** 2, 0.0)
+    return A @ c
+
+
+def smooth_closed(poly, limit_px: float) -> np.ndarray:
+    """Замкнутая ломаная → плавная кривая: равный шаг по длине (`CONTOUR_POINTS`) и гауссово сглаживание по обходу (без «звона» на углах). Берётся самая сильная ступень,
+    уводящая контур не дальше `limit_px`."""
+    from shapely.geometry import LinearRing, Point
+    ring = LinearRing(poly)
+    n = CONTOUR_POINTS
+    pts = [ring.interpolate(i / n, normalized=True) for i in range(n)]
+    z = np.array([complex(p.x, p.y) for p in pts])
+    for sigma in (5.0, 3.5, 2.0, 1.0):
+        q = np.fft.ifft(np.fft.fft(z) * np.exp(-0.5 * (2 * math.pi * np.fft.fftfreq(n) * sigma) ** 2))
+        out = np.column_stack([q.real, q.imag])
+        if max(ring.distance(Point(p)) for p in out) <= limit_px:
+            return out
+    return np.column_stack([z.real, z.imag])
+
+
+def inset_glass(outer, glass, radius_px: float, floor_px: float):
+    """Стекло = контур рамы внутрь на ширину рамы. Ширина — по месту (расстояние от внешнего контура до отверстия на фото), но только плавная часть (`smooth_width`):
+    сам контур с фото не берётся. Выпуклые углы скругляются радиусом до `radius_px`. None — одной фигуры не получается."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    base, hole = Polygon(outer).buffer(0), Polygon(glass).buffer(0)
+    if base.geom_type != 'Polygon' or hole.is_empty:
+        return None
+    ring, edge, n = base.exterior, hole.boundary, 360
+    at = np.arange(n + 1) * ring.length / n
+    w = np.maximum(smooth_width(np.array([ring.interpolate(d).distance(edge) for d in at[:-1]])), floor_px)
+    m = int(max(n, ring.length / max(1.0, float(w.min()) / 2)))
+    d = np.arange(m) * ring.length / m
+    strip = unary_union([ring.interpolate(x).buffer(r, 8) for x, r in zip(d, np.interp(d, at, np.r_[w, w[0]]))])
+    inner = base.difference(strip)
+    if inner.geom_type == 'MultiPolygon':
+        inner = max(inner.geoms, key=lambda p: p.area)
+    if inner.geom_type != 'Polygon' or inner.is_empty:
+        return None
+    for r in (radius_px, radius_px / 2, radius_px / 4):
+        q = inner.buffer(-r).buffer(r)
+        if q.geom_type == 'Polygon' and q.area >= 0.97 * inner.area:
+            inner = q
+            break
+    return np.array(inner.exterior.coords)[:-1]
+
+
+def _poly_iou(poly, mask) -> float:
+    import cv2
+    om = np.zeros(mask.shape, np.uint8)
+    cv2.fillPoly(om, [np.round(poly).astype(np.int32)], 1)
+    om = om.astype(bool)
+    return float((om & mask).sum() / max(1, (om | mask).sum()))
 
 
 def hole_ring(sil, g, hole_poly, hole_kind):
