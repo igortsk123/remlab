@@ -2250,7 +2250,7 @@ const trIconsOn=()=>!!(typeof D!=='undefined'&&D&&D.trial&&D.trial.mebel_znachki
 function trIconLayer(g,items){ items.slice().sort((a,b)=>trIconRank(a)-trIconRank(b)).forEach(it=>{
   const n=it.node=g.appendChild(el('g',{transform:`translate(${it.c[0]} ${it.c[1]}) rotate(${it.rot})`, 'data-furn':it.goods?'goods':'none', 'data-furn-icon':it.type||''}));
   n.appendChild(el('rect',{x:-it.w/2, y:-it.d/2, width:it.w, height:it.d, fill:'transparent'}));
-  const pal=trIconPal(it.goods,trIconsOn());
+  const pal=trKakEtazhi()?TRI_DEF:trIconPal(it.goods,trIconsOn());
   trIconShapes(it.type,it.w,it.d,pal).forEach(([tag,a])=>n.appendChild(el(tag,Object.assign({stroke:pal.line, 'stroke-width':1, 'vector-effect':'non-scaling-stroke'},a))));
 }); }
 function trFurnLayer(svg,items){ return trIconLayer(svg.appendChild(el('g',{'data-tr-furn':'1'})),items); }
@@ -2262,14 +2262,14 @@ function trFurnDraw(svg,items,VB){
   let open=null;
   const hide=()=>{while(tipG.firstChild)tipG.removeChild(tipG.firstChild); open=null;};
   const show=it=>{const was=open===it; hide(); if(was)return; open=it;
-    const t=String((en?it.en:it.ru)||'')+(it.goods||trIconsOn()?'':(en?' — no product yet':' — товара пока нет')), fs=12/S, w=trTextEm(t,500)*fs+fs, h=fs*1.7;
+    const t=String((en?it.en:it.ru)||'')+(it.goods||trIconsOn()||trKakEtazhi()?'':(en?' — no product yet':' — товара пока нет')), fs=12/S, w=trTextEm(t,500)*fs+fs, h=fs*1.7;
     const x=Math.max(VB.x+w/2, Math.min(VB.x+VB.w-w/2, it.c[0])), y=Math.max(VB.y+h, it.c[1]-h*0.9);
     tipG.appendChild(el('rect',{x:x-w/2, y:y-h/2, width:w, height:h, rx:h*0.25, fill:'#2A2F2C'}));
     tipG.appendChild(el('text',{x, y:y+fs*0.35, 'text-anchor':'middle', 'font-size':fs, fill:'#fff'})).textContent=t;};
   const tap=(node,it)=>{node.style.cursor='pointer'; node.addEventListener('click',e=>{e.stopPropagation(); show(it);});};
   items.forEach(it=>{ if(it.node){ it.node.appendChild(el('title',{})).textContent=String((en?it.en:it.ru)||''); tap(it.node,it); } });
   svg.addEventListener('click',hide); }
-function trFurnLegend(){ if(trIconsOn())return ''; const en=TR_EN(), sw=(f,l)=>`<span style="display:inline-block;width:16px;height:12px;border-radius:3px;border:1.5px solid ${l};background:${f};margin-right:6px;vertical-align:-1px"></span>`;
+function trFurnLegend(){ if(trIconsOn()||trKakEtazhi())return ''; const en=TR_EN(), sw=(f,l)=>`<span style="display:inline-block;width:16px;height:12px;border-radius:3px;border:1.5px solid ${l};background:${f};margin-right:6px;vertical-align:-1px"></span>`;
   return `<div class="hint" data-tr-furn-legend="1" style="display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;margin-top:8px">`+
     `<span>${sw('#F6E7DC','#B06A4A')}${en?'we have such products':'такой товар есть'}</span><span>${sw('#C4C4C2','#8C8C8A')}${en?'no product yet':'товара пока нет'}</span>`+
     `</div>`; }
@@ -2597,6 +2597,18 @@ const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'',
 const trBuyer=()=>/[?&]buyer=1(?:&|$)/.test(location.search);
 const trKey=()=>TRIAL()&&!trBuyer()?((location.search.match(/[?&]k=([A-Za-z0-9_-]{22})(?:&|$)/)||[])[1]||''):'';
 const trJobId=()=>(location.pathname.match(/\/try\/([A-Za-z0-9_-]{22})\/tour\//)||[])[1]||'';
+// «КАК НА ЭТАЖАХ» (try-kak-etazhi-01, владелец TG 5343–5352): результат /try — тот же экран, что страница этажей. Выключатель — `tur-ekran.json:try_kak_etazhi`
+const trKakEtazhi=()=>TRIAL()&&!window.__EMBED&&!!trJobId()&&(window.__TOUR_EKRAN||{}).try_kak_etazhi===true;
+// то, чего на этажах нет («Подтвердить», «Окна и двери», «Добавить…», заметки о размерах), прячем, только когда мебель уже расставлена: без неё «Подтвердить» —
+// единственный способ её получить. Идущий или законченный пересчёт и несохранённые правки показываем как раньше
+const trLishnee=()=>!(trKakEtazhi()&&(D.trial||{}).furniture==='ready'&&TCF.st==='idle'&&!tcfCount());
+// панель «Исходный лист | Планировка» — та же сборка, что у листалки этажей (`window.__pgPanel`, блок «ЛИСТАЛКА СОТНИ»): зовётся после каждой отрисовки плана.
+// Картинка листа — та же, что у прежних «двух планировок» (`trSrcNow`: вырезы или лист); без ключа её нет — одна колонка
+function trEtazhiPanel(){
+  if(!trKakEtazhi()||!window.__pgPanel||!document.querySelector('#flatRooms svg'))return;
+  const m=trEditable()?trSrcNow():'none'; if(m!=='none')trSrcLoad();
+  window.__pgPanel(m!=='none'&&TR_SRC.mode===m?TR_SRC.url:'', m!=='none', m!=='none'?trSrcNote():'');
+}
 const TRB_KEY='tr-rebuild';
 function trSave(v){ try{ if(v)sessionStorage.setItem(TRB_KEY,JSON.stringify(v)); else sessionStorage.removeItem(TRB_KEY); }catch(e){} }
 function trLoad(){ try{ return JSON.parse(sessionStorage.getItem(TRB_KEY)||'null'); }catch(e){ return null; } }
@@ -4952,7 +4964,7 @@ function flatPlan(){
   if(!R.length){box.innerHTML=`<div class="hint">${LANG==='en'?'The floor plan is not loaded.':'План не загружен.'}</div>`;return;}
   if(TRIAL()&&TRE.state!=='idle')box.insertAdjacentHTML('beforeend',trBanner());   // правка комнаты: «пересобираю» / «не получилось» — и над планом, где правили
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
-  if(TRIAL())box.insertAdjacentHTML('beforeend',troBarHtml());
+  if(TRIAL()&&(trLishnee()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());
   const LB=P.labels||[];                              // подписи этажей (план пробы из этажей распознавания, `trialPlanFromPanels`)
   const PAD=0.5, ns='http://www.w3.org/2000/svg';
   const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
@@ -5034,7 +5046,7 @@ function flatPlan(){
     for(let i=L.length-1;i>0;i--)if(!L[i])L.splice(i,1);   // тур одним экраном: «3D →» у комнат нет — открывает сама комната, общая кнопка под планом
     if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
-    if(TRIAL()&&br&&trCanEdit()&&!TRO_ON&&trPanelRoom(br.id)){L[0].t+=TRE_PAD; L[0].a=Object.assign({},L[0].a,{'data-tr-ic':'pen','data-tr-room':br.id});}
+    if(TRIAL()&&br&&trCanEdit()&&!trKakEtazhi()&&!TRO_ON&&trPanelRoom(br.id)){L[0].t+=TRE_PAD; L[0].a=Object.assign({},L[0].a,{'data-tr-ic':'pen','data-tr-room':br.id});}
     // «Подтвердить планировку»: черновик — «не подтверждено», пересчёт — «считаем · ≈ 0:45», готово — «✓ готово» (вместо «скорректировано»)
     const TCL=TRIAL()&&br&&trEditable()?tcfPlanLine(br.id):null;
     if(TCL)L.splice(f?1:2,0,TCL);
@@ -5111,11 +5123,12 @@ function flatPlan(){
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
-  if(TRIAL())trSrcPlan(box,svg,TRO_ON);               // агент: его чертёж рядом (T-20261112-52)
+  if(!trLishnee())box.querySelectorAll('[data-tr-add-bar]').forEach(n=>n.remove());
+  if(TRIAL()&&!trKakEtazhi())trSrcPlan(box,svg,TRO_ON);   // агент: его чертёж рядом (T-20261112-52); «как на этажах» — панелью `trEtazhiPanel`, ниже
   if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}
+  if(TRIAL()){if(trLishnee()){trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(trLishnee()){trPlanPometki(box); trPlanInfo(box,R);}}
   if(LBL.length){
     const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
       wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),
@@ -5125,6 +5138,7 @@ function flatPlan(){
   // зоны правки — после подписей: наблюдатель заведён вторым и при смене размера идёт за `planTypo`
   if(vidOdin()){const zones=()=>areaZones(svg); zones(); if(window.ResizeObserver)new ResizeObserver(zones).observe(svg);}
   planFoot();
+  trEtazhiPanel();
 
 }
 // ЧЕРТЁЖ АГЕНТА РЯДОМ С НАШИМ ПЛАНОМ (T-20261112-52; владелец TG 855, выбор TG 1000 вариант А, TG 1002): «2D-планировка» — загруженный
@@ -5178,6 +5192,12 @@ function trSrcZoom(){
   document.body.appendChild(bk);
   bk.querySelector('[data-z="x"]').focus();
 }
+// подпись под листом: из PDF разобраны не все страницы — одна строка на оба вида (`trSrcPlan` и панель «как на этажах»)
+function trSrcNote(){
+  const S=(D.trial||{}).source||{}, used=+S.used||0, all=+S.pages||0, EN=TR_EN(), T=(ru,en)=>EN?en:ru;
+  return S.pdf&&all>used&&used>0?(used===1?T('Показана первая страница из '+all,'Showing the first page of '+all)
+    :T(`Показаны первые ${used} страницы из ${all}`,`Showing the first ${used} pages of ${all}`)):'';
+}
 function trSrcPlan(box,svg,edit){
   const S=(D.trial||{}).source, TF=(D.plan||{}).trTf||[], EN=TR_EN(), T=(ru,en)=>EN?en:ru;
   const mode=trSrcNow();
@@ -5197,9 +5217,7 @@ function trSrcPlan(box,svg,edit){
     if(have)mk('image',{href:TR_SRC.url, width:S.w, height:S.h},v); n++;});
   if(!n)return;
   if(mode==='crop')((D.plan||{}).labels||[]).forEach(l=>{mk('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'},src).textContent=l.t;});
-  const used=+S.used||0, all=+S.pages||0;
-  const note=S.pdf&&all>used&&used>0?`<p class="tr-src-note">${used===1?T('Показана первая страница из '+all,'Showing the first page of '+all)
-    :T(`Показаны первые ${used} страницы из ${all}`,`Showing the first ${used} pages of ${all}`)}</p>`:'';
+  const nt=trSrcNote(), note=nt?`<p class="tr-src-note">${nt}</p>`:'';
   const cap=(a,b)=>`<p class="tr-src-cap"><span>${a}</span>${b||''}</p>`;
   // отдельной ссылки на исходный файл нет (владелец TG 2369): нажатие на сам лист — он увеличивается на весь экран (`trSrcZoom`)
   if(TR_SRC.url){src.style.cursor='zoom-in'; src.setAttribute('tabindex','0'); src.setAttribute('data-tr-zoom','1');
@@ -16245,6 +16263,8 @@ function quizPick(rule, answers, available, styleColours){
 .pg-win{position:relative;min-width:0}
 .pg-zb{position:absolute;top:8px;right:8px;z-index:1;width:32px;height:32px;padding:0;border:1px solid #e4dbd1;border-radius:8px;background:rgba(255,255,255,.82);color:#292524;font-size:17px;line-height:1;cursor:pointer}
 .pg-our #flatRooms{margin-top:0}
+/* на /try над планом бывает полоса кнопок («Подтвердить», «Окна и двери») или ход пересчёта: ⤢ в углу окна их не накрывает (на этажах первым стоит сам план) */
+.pg-our #flatRooms>:first-child:not(svg){margin-right:40px}
 @media(min-width:701px){.pg-src .pg-win{display:flex;align-items:center;justify-content:center;height:640px}.pg-our #flatRooms>svg{height:640px;max-height:none!important}}
 .pg-two .pg-col{min-width:0}
 .pg-cap{margin:0 0 8px;font-size:14px;font-weight:400;color:#6d655e}
@@ -16475,7 +16495,7 @@ function quizPick(rule, answers, available, styleColours){
     var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='async';
     im.addEventListener('error',function(){ two.classList.add('nosrc'); });
     im.addEventListener('click',function(){ zoomOpen('sheet'); });
-    im.src=new URL(cur.list,document.baseURI).href; var ws=win('sheet'); ws.appendChild(im); left.appendChild(ws);
+    if(cur.list)im.src=new URL(cur.list,document.baseURI).href; var ws=win('sheet'); ws.appendChild(im); left.appendChild(ws);
     var right=document.createElement('div'); right.className='pg-col pg-our'; right.appendChild(cap(T('Планировка','Floor plan'))); var wp=win('plan'); right.appendChild(wp);
     panel.appendChild(two); two.appendChild(seg); two.appendChild(left); two.appendChild(right); wp.appendChild(fr);
     var ft=$('planFoot'); if(ft)two.appendChild(ft);
@@ -16492,6 +16512,17 @@ function quizPick(rule, answers, available, styleColours){
     // «Доработать» (T-20261211-dorabotka): скрипт грузится только по ссылке владельца (`?o=`), при включённом выключателе и не во встройке; кнопка появляется, лишь когда ручка сервера включена
     if(RU.dorabotka===true&&!window.__EMBED&&new URLSearchParams(location.search).has('o')){ var ds=document.createElement('script'); ds.src='dorabotka-sotni.js'; document.body.appendChild(ds); }
   }
+  // ТА ЖЕ ПАНЕЛЬ НА /try («как на этажах», try-kak-etazhi-01, владелец TG 5343–5352): без полосы листов и «Все листы», сборка — тот же `mount`. Зовётся после каждой
+  // отрисовки плана (`trEtazhiPanel`): `url` — картинка листа (blob; пока грузится — пусто), `has` — нужна ли колонка листа, `note` — подпись под листом (не все страницы PDF)
+  window.__pgPanel=function(url,has,note){
+    if(!$('pgTwo')){ cur={list:url}; mount(); }
+    var two=$('pgTwo'); if(!two)return;
+    var im=$('pgImg'); if(url&&im.getAttribute('src')!==url)im.src=url;
+    two.classList.toggle('nosrc',!RU.sheet_beside||!has);
+    var p=$('pgNote'); if(note&&!p){ p=document.createElement('p'); p.id='pgNote'; p.className='tr-src-note'; im.parentNode.parentNode.appendChild(p); } if(p)p.textContent=note||'';
+    furInit(); furApply();
+  };
+  if(typeof trEtazhiPanel==='function')trEtazhiPanel();   // план мог отрисоваться раньше этого блока
   if(RU.pager&&PL){ fetch('sheets.json',{cache:'no-cache'}).then(function(r){ return r.ok?r.json():null; }).then(start).catch(function(){}); }
 })();
 </script>
