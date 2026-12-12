@@ -18,6 +18,7 @@ from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pamyat as PM  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
 from tools.scout.konveyer import shag_gen as G  # noqa: E402
+from tools.scout.konveyer import storozh_loga as SL  # noqa: E402
 from tools.scout.konveyer import zamok as ZT  # noqa: E402
 
 N1 = '112923:10588882839817258221'
@@ -172,3 +173,76 @@ def test_drajver_salad_lyogkij_derzhatel_a_gashenie_bez_ocheredi(tmp_path, monke
     assert start[start.index('--min-gb') + 1] == '0.3' and start[start.index('--prio') + 1] == '2' and start[start.index('--cores') + 1] == '1'
     assert start[start.index('--') + 1:] == ['py', 'trial.py', '--apply'] and stop == ['py', 'trial.py', '--stop-only']
     assert vyzovy[0][1]['pass_fds'] == fd and fd
+
+
+# ---------- З10: предохранитель «< 90 % картинок» ----------
+
+SPISOK = [f'112923:1058888283981725{i:04d}' for i in range(10)]
+
+
+def _s_kartinkami(skolko, bylo, **gen):
+    def put(t, k):
+        if SPISOK.index(t.nomer) >= skolko:
+            return K.ne_provereno('нет фото')
+        p = t.novyj_put('rgba')
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write('x')
+        return K.Rezultat('proshla', vyhod={'rgba': p})
+
+    def paket(tovary, k):
+        bylo.append(len(tovary))
+        return {t.nomer: K.Rezultat('proshla') for t in tovary}
+    cfg = {'poryadok': ['put', 'gen'], 'obyazatelnye': ['put', 'gen'], 'shagi': {
+        'put': {'modul': 'x.put', 'vhod': [], 'versiya': '1'},
+        'gen': {'modul': 'x.gen', 'vhod': ['rgba'], 'versiya': '1', 'mashina': True, 'ocenka_dollary': 0.01, **gen}}}
+    return cfg, {'put': (put, '1'), 'gen': (lambda t, k: K.Rezultat('proshla'), '1', None, paket)}
+
+
+def test_menshe_90_procentov_kartinok_platnyj_shag_ne_idyot(tmp_path):
+    bylo, log = [], []
+    cfg, pm = _s_kartinkami(8, bylo)
+    R.vypolnit(SPISOK, _k(tmp_path, 'p', potolok=5), cfg, pm, log=log.append)
+    assert bylo == [] and any('8 из 10 товаров (80 %)' in s for s in log)
+    R.vypolnit(SPISOK, _k(tmp_path, 'p', potolok=5, dop={'porog_kartinok': 0}), cfg, pm, log=log.append)     # осознанно: досчитывает
+    assert bylo == [8]
+
+
+def test_90_procentov_i_malyj_doschyot_idut(tmp_path):
+    bylo = []
+    cfg, pm = _s_kartinkami(9, bylo)
+    R.vypolnit(SPISOK, _k(tmp_path, 'p', potolok=5), cfg, pm, log=lambda s: None)
+    assert bylo == [9]
+    cfg, pm = _s_kartinkami(1, bylo)
+    R.vypolnit(SPISOK[:2], _k(tmp_path, 'malo', potolok=5), cfg, pm, log=lambda s: None)
+    assert bylo == [9, 1]
+
+
+def test_suho_tozhe_govorit_o_predohranitele(tmp_path):
+    log = []
+    cfg, pm = _s_kartinkami(5, [])
+    R.vypolnit(SPISOK, _k(tmp_path, 'p', suho=True), cfg, pm, log=log.append)
+    assert any('предохранитель' in s and '5 из 10' in s for s in log)
+
+
+# ---------- З10: сторож «лог молчит» ----------
+
+def test_storozh_loga_molchit_i_ozhil(tmp_path):
+    log, t, skazano = tmp_path / 'salad-x.log', [0.0], []
+    log.write_text('старт\n', encoding='utf-8')
+    s = SL.StorozhLoga(str(log), say=skazano.append, clock=lambda: t[0])
+    t[0] = 599
+    assert not s.proverit()
+    t[0] = 600
+    assert s.proverit() and 'молчит 10 мин' in skazano[0] and '--stop-only' in skazano[0]
+    t[0] = 700
+    assert not s.proverit()                                     # повтор — не чаще чем раз в порог
+    t[0] = 1200
+    assert s.proverit() and 'молчит 20 мин' in skazano[-1]
+    log.write_text('старт\nещё строка\n', encoding='utf-8')
+    t[0] = 1230
+    assert not s.proverit() and 'снова пишет' in skazano[-1]
+    assert 'молчит 20 мин' in (tmp_path / 'salad-x.log.molchit').read_text(encoding='utf-8')
+    with s:
+        pass
+    assert not s.potok.is_alive()

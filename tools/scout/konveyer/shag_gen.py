@@ -36,6 +36,7 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
 from . import shag_put as PUT
+from . import storozh_loga as SL
 from . import zamok as ZT
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -134,7 +135,7 @@ def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str
     os.makedirs(os.path.dirname(log), exist_ok=True)
     if '--stop-only' not in cmd and PM.vklyucheno():          # гашение группы очередь не ждёт никогда: это деньги
         cmd = PM.cherez_slot(cmd, 'konv-salad-' + os.path.splitext(os.path.basename(log))[0].removeprefix('salad-'))
-    with open(log, 'ab') as f:                                # pass_fds: пока драйвер жив, замок по списку держится и без run.py
+    with open(log, 'ab') as f, SL.StorozhLoga(log):           # pass_fds: пока драйвер жив, замок по списку держится и без run.py
         return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env, pass_fds=ZT.fd_dlya_drajverov()).returncode
 
 

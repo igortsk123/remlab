@@ -354,6 +354,31 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     _ne_prim_zapomnit(st, imya, rez.status, rez.prichina, cfg)
 
 
+POROG_KARTINOK = 0.9             # канва, шаг 3: картинки есть меньше чем у 90 % товаров — платную генерацию не отправлять
+PREDOHRANITEL_OT = 10            # на досчёте нескольких товаров доля ничего не значит: 1 из 2 — это не «вход сломан»
+
+
+def predohranitel_kartinok(R: dict, sostoyaniya: list, kontekst: K.Kontekst) -> str:
+    """'' — отправлять можно; иначе причина. Только пакетный платный шаг, чей вход — одна картинка (`vhod` == ['rgba'], генерация): на следующих
+    шагах брак формы ожидаем и пачку не держит. Считаются все товары списка, кому модель делает нейросеть; уже прошедшие шаг — «с картинкой».
+    Порог: `porog_kartinok` в dop (0 — выключить осознанно), иначе `porog_vhoda` шага в shagi.json, иначе 0,9."""
+    sh = R['sh']
+    if not sh.get('mashina') or sh.get('vhod') != ['rgba']:
+        return ''
+    porog = (kontekst.dop or {}).get('porog_kartinok', sh.get('porog_vhoda', POROG_KARTINOK))
+    vsego = est = 0
+    for st in sostoyaniya:
+        if st.ne_prim is not None or (R.get('bez') and R['bez'](st.tovar)):
+            continue
+        vsego += 1
+        z = st.pas.zapis(R['imya'])
+        est += bool((z and z['status'] == 'proshla') or ('rgba' in st.tovar.fayly and os.path.isfile(st.tovar.fayly['rgba'])))
+    if vsego < PREDOHRANITEL_OT or est >= float(porog) * vsego:
+        return ''
+    return (f'предохранитель: картинки есть только у {est} из {vsego} товаров ({100 * est // vsego} %) при пороге {float(porog):.0%} — платный шаг не запускал; '
+            f'почините вход и повторите команду или, осознанно, --dop с {{"porog_kartinok": 0}}')
+
+
 def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
     """Один круг: ВСЕ товары шаг за шагом (не товар за товаром). Шаг с машиной и `run_paket` — один вызов на всех, кому он нужен (совет 92, P1-А:
     75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
@@ -385,6 +410,16 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
             elif vid == 'vyzvat':
                 nuzhny.append((st, vsha))
                 rezerv += ocenka if nuzhna_mashina(R, st.tovar) else 0.0             # деньги под каждого отложены, пока пачка не вернётся
+        stop = predohranitel_kartinok(R, sostoyaniya, kontekst)
+        if stop and (nuzhny or kontekst.suho):
+            log(f'   ❗ шаг {imya}: {stop}')
+            kodom = []
+            for st, vsha in nuzhny:                                          # модели кодом машины не берут — идут дальше
+                if nuzhna_mashina(R, st.tovar):
+                    _zapisat_rez(st, imya, K.ne_provereno(stop), vsha, t0, cfg, kontekst)
+                else:
+                    kodom.append((st, vsha))
+            nuzhny = kodom
         if not nuzhny:
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
