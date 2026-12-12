@@ -161,6 +161,14 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
             sha_vhodov['vneshnij'] = f'oshibka:{type(e).__name__}'
     else:
         sha_vhodov['nomer'] = tovar.nomer
+    f_dop = getattr(sys.modules.get(cfg_shaga.get('modul', '')), 'dop_vhod', None)  # необязательный вход сверх файлов (части для цвета): пусто/нет — в хеш не входит, прежние записи не пересчитываются
+    if callable(f_dop):
+        try:
+            dv = f_dop(tovar, kontekst)
+        except Exception as e:  # noqa: BLE001 — как у внешнего входа: хеш стабилен, шаг ответит сам
+            dv = f'oshibka:{type(e).__name__}'
+        if dv:
+            sha_vhodov['dop'] = K.sha_dannyh(dv)
     return K.vhod_sha_shaga(imya, str(cfg_shaga.get('versiya', '0')) if bez_koda else versiya, sha_vhodov)     # «данные»: версия из shagi.json остаётся (рычаг «результат шага изменился»), sha модуля — нет
 
 

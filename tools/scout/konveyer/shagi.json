@@ -1,6 +1,6 @@
 {
  "_about": "ЕДИНСТВЕННОЕ место порядка шагов конвейера (P0-1, konveyer-noch-razbivka.md § 2): put → gen → forma → cvet → upak → list. Цвет — до упаковки, на несжатом файле. Порядок и составы читает run.py; в коде шагов порядка нет. Шаг — модуль с функцией run(tovar, kontekst) -> Rezultat (kontrakt.py). Модуля нет — шаг не подключён: ne_provereno «шаг не подключён», а не «прошла».",
- "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
+ "poryadok": ["put", "gen", "forma", "chasti", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": true,
  "shagi": {
@@ -10,6 +10,8 @@
           "_about": "генерация формы и цвета одним воркфлоу ComfyUI на Salad; кладёт glb_syroy и поле паспорта gen"},
   "forma": {"modul": "tools.scout.konveyer.shag_forma", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
             "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"},
+  "chasti": {"modul": "tools.scout.konveyer.shag_chasti", "vhod": ["glb_forma"], "popytka": [], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1",
+            "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"},
   "cvet": {"modul": "tools.scout.konveyer.shag_cvet", "vhod": ["glb_forma", "rgba"], "popytka": ["chasti_po_materialam", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1",
            "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",

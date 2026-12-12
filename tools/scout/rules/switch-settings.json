@@ -73,6 +73,7 @@
   "tools/scout/rules/color-fidelity.json"
  ],
  "skip_files": {
+  "tools/scout/rules/chasti.json": "шаг chasti (konveyer/shag_chasti.py, З6 плана konveyer-75-vse-01, директор 12.12): образ PartLLM (digest), потолки денег и размер пачки — числа и адрес образа, выключателей покраски нет; меры проверки меток — part-llm-check.json; шаг не обязательный: нет частей — «цвет не по частям», товар идёт дальше",
   "tools/scout/rules/salad-image-recipe.json": "машинный рецепт образа Salad (T-20261212-14, владелец TG 5157, ответ советника 299): пункты и пределы с печатью, выключателей нет — инфраструктура Salad (P-072), не правило товара; режим отказа драйвера лежит в salad-groups.json → image_recipe",
   "tools/scout/rules/mesh-razmer.json":"пороги шага «ровно → в плане → размер по карточке» (T-20261211-razmer, директор 11.12, совет 71 В P2): растяжка, допуски сторожа — только числа, выключателей нет; модуль tools/scout/mesh_rovno_razmer.py с самотестом в CI; вызывается шагом forma конвейера tools/scout/konveyer (ночь 11.12, приёмка 90)",
   "tools/scout/rules/acceptance-limits.json": "пределы одного solver_run приёмочного прогона расстановки (T-20261211-snimok-238/3, директор 11.12 16:28): 900 с по ПРОЦЕССОРУ и 1800 с по часам как страховка (плюс общий бюджет шага 7200 с, один поток BLAS) — только числа, выключателей нет; расстановка мебели, не покраска и не конвейер мешей; читает tools/scout/acceptance_limits.py, тест tools/scout/tests_acceptance_limits.py в CI",

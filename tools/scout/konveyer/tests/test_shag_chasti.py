@@ -1,0 +1,177 @@
+"""`tools/scout/konveyer/shag_chasti.py` — шаг «chasti» (З6): части PartLLM для цвета по частям, без Salad (запуск подменяется `dop['chasti_zapusk']`).
+Нужны numpy и trimesh (job конвейера с шагом цвета)."""
+import json
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, REPO)
+np = pytest.importorskip('numpy')
+trimesh = pytest.importorskip('trimesh')
+
+from tools.scout.konveyer import kodom as KD  # noqa: E402
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import run as RUN  # noqa: E402
+from tools.scout.konveyer import shag_chasti as S  # noqa: E402
+from tools.scout.konveyer import shag_cvet as CV  # noqa: E402
+
+N_GRANEJ = 12                                                    # коробка trimesh: 12 треугольников
+
+
+def _tovar(tmp_path, nomer='112923:123456'):
+    d = tmp_path / nomer.replace(':', '_')
+    d.mkdir()
+    glb = str(d / 'glb_forma.glb')
+    trimesh.creation.box((1, 1, 1)).export(glb)
+    return K.Tovar(nomer=nomer, papka=str(d), fayly={'glb_forma': glb})
+
+
+def _kont(tmp_path, **dop):
+    return K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'chasti_obraz': 'ghcr.io/x/mesh-parts-trial@sha256:test', 'chasti_stop_pauza_s': 0, **dop})
+
+
+class Zapusk:
+    """Подмена драйвера: на «start» кладёт faces.npy и meta.json по номерам из items.json, на «--stop-only» считает гашение."""
+    def __init__(self, metki=None, rc=0, kladyom=True, names=('seat', 'leg'), cost=0.03):
+        self.vyzovy, self.metki, self.rc, self.kladyom, self.names, self.cost = [], metki, rc, kladyom, list(names), cost
+
+    def __call__(self, cmd, log, env=None, cwd=None):
+        self.vyzovy.append(cmd)
+        if '--stop-only' in cmd:
+            return 0
+        out = cmd[cmd.index('--out') + 1]
+        items = json.load(open(cmd[cmd.index('--items') + 1], encoding='utf-8'))
+        if self.kladyom:
+            for it in items:
+                d = os.path.join(out, it['sid'])
+                os.makedirs(d, exist_ok=True)
+                lab = self.metki if self.metki is not None else np.array([0] * 6 + [1] * 6, np.int32)
+                np.save(os.path.join(d, 'faces.npy'), lab)
+                json.dump({'names': self.names, 'rc': 0}, open(os.path.join(d, 'meta.json'), 'w'))
+        json.dump({'cost_usd_est': self.cost, 'group': 'g'}, open(os.path.join(out, 'summary.json'), 'w'))
+        return self.rc
+
+
+def _otmetka(t):
+    return json.load(open(os.path.join(t.papka, 'chasti', 'chasti.json'), encoding='utf-8'))
+
+
+def test_uspeh_chasti_lozhatsya_v_papku_tovara_a_vtoroj_raz_iz_kesha(tmp_path):
+    t, z = _tovar(tmp_path), Zapusk()
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=z)).proverit()
+    assert r.status == 'proshla' and r.chisla['chastej'] == 2 and r.dollary == pytest.approx(0.03), r
+    d = os.path.join(t.papka, 'chasti')
+    assert sorted(os.listdir(d)) == ['chasti.json', 'faces.npy', 'mesh.glb', 'names.json']
+    assert json.load(open(os.path.join(d, 'names.json'), encoding='utf-8')) == {'0': 'seat', '1': 'leg'}
+    assert _otmetka(t)['po_chastyam'] is True
+    start, stop = z.vyzovy
+    assert '--apply' in start and '--stop-only' in stop and start[start.index('--model') + 1] == 'partllm' and '--cap' in start
+    assert CV._chasti_tovara(t, _kont(tmp_path)) == {'mesh': os.path.join(d, 'mesh.glb'), 'faces': os.path.join(d, 'faces.npy'), 'names': os.path.join(d, 'names.json')}
+    z2 = Zapusk()
+    r2 = S.run(t, _kont(tmp_path, chasti_zapusk=z2)).proverit()
+    assert r2.status == 'proshla' and r2.chisla.get('iz_kesha') and not z2.vyzovy and r2.dollary == 0.0, r2
+
+
+def test_forma_izmenilas_chasti_schitayutsya_zanovo(tmp_path):
+    t = _tovar(tmp_path)
+    S.run(t, _kont(tmp_path, chasti_zapusk=Zapusk()))
+    trimesh.creation.box((2, 1, 1)).export(t.fayly['glb_forma'])                     # форма другая — старые метки не годятся
+    z = Zapusk()
+    assert S.run(t, _kont(tmp_path, chasti_zapusk=z)).status == 'proshla' and z.vyzovy
+
+
+def test_obraz_ne_zadan_salad_ne_zapuskaem_cvet_ne_po_chastyam(tmp_path):
+    t, z = _tovar(tmp_path), Zapusk()
+    k = K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'chasti_zapusk': z})
+    r = S.run(t, k).proverit()
+    assert r.status == 'ne_provereno' and r.prichina.startswith('цвет не по частям: образ PartLLM не задан') and not z.vyzovy and r.dollary == 0.0, r
+    assert _otmetka(t)['po_chastyam'] is False
+    assert CV._pometka_bez_chastej(t).startswith('цвет не по частям: образ')
+
+
+@pytest.mark.parametrize('metki, chast', [(np.zeros(N_GRANEJ, np.int32), 'частей 1'), (np.array([0] * 2 + [1] * 2 + [-1] * 8, np.int32), 'грани с частью'), (np.zeros(5, np.int32), 'меток 5, граней в форме 12')])
+def test_plohie_metki_ne_brak_tovara_a_cvet_ne_po_chastyam(tmp_path, metki, chast):
+    t = _tovar(tmp_path)
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=Zapusk(metki=metki))).proverit()
+    assert r.status == 'ne_provereno' and r.prichina.startswith('цвет не по частям:') and chast in r.prichina, r.prichina        # НЕ ne_proshla: иначе run.py остановит товар
+    assert not os.path.exists(os.path.join(t.papka, 'chasti', 'faces.npy')) and _otmetka(t)['po_chastyam'] is False
+
+
+def test_driver_ne_otdal_metok_gashenie_vse_ravno(tmp_path):
+    t, z = _tovar(tmp_path), Zapusk(kladyom=False, rc=2, cost=0.0)
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=z)).proverit()
+    assert r.status == 'ne_provereno' and 'PartLLM не отдал метки' in r.prichina and '(rc=2)' in r.prichina
+    assert '--stop-only' in z.vyzovy[-1]
+
+
+def test_driver_upal_gashenie_vse_ravno(tmp_path):
+    t, vyzovy = _tovar(tmp_path), []
+
+    def zapusk(cmd, log, env=None, cwd=None):
+        vyzovy.append(cmd)
+        if '--stop-only' in cmd:
+            return 0
+        raise RuntimeError('сеть')
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=zapusk)).proverit()
+    assert r.status == 'ne_provereno' and 'драйвер упал: RuntimeError' in r.prichina and '--stop-only' in vyzovy[-1]
+
+
+def test_model_iz_koda_chastej_net_ne_primenyaetsya(tmp_path):
+    t = _tovar(tmp_path)
+    json.dump({'role': 'картина', 'sm': [60, 80, 2.5]}, open(os.path.join(t.papka, KD.ZAPIS), 'w'))
+    z = Zapusk()
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=z)).proverit()
+    assert r.status == 'ne_primenyaetsya' and not z.vyzovy and S.bez_mashiny(t)
+
+
+def test_pachki_po_pachka_max_i_potolok_na_pachku(tmp_path, monkeypatch):
+    R = {**S.pravila(), 'pachka_max': 2}
+    monkeypatch.setattr(S, 'pravila', lambda path=None: R)
+    ts = [_tovar(tmp_path, f'112923:12345{i}') for i in range(5)]
+    z = Zapusk()
+    rez = S.run_paket(ts, _kont(tmp_path, chasti_zapusk=z))
+    assert all(r.status == 'proshla' for r in rez.values()) and len(rez) == 5
+    starty = [c for c in z.vyzovy if '--apply' in c]
+    assert len(starty) == 3 and all(float(c[c.index('--cap') + 1]) <= R['potolok_paketa'] + 1e-9 for c in starty)
+    assert sorted(int(c[c.index('--max-meshes') + 1]) for c in starty) == [1, 2, 2]
+
+
+def test_potolok_denciej_ne_hvataet_cvet_ne_po_chastyam_bez_zapuska(tmp_path):
+    t, z = _tovar(tmp_path), Zapusk()
+    k = _kont(tmp_path, chasti_zapusk=z)
+    k.potracheno = 4.99
+    r = S.run(t, k)
+    assert r.status == 'ne_provereno' and 'потолок денег' in r.prichina and not z.vyzovy
+
+
+def test_obertka_heavy_slot_v_komande_i_ne_v_gashenii(tmp_path):
+    z = Zapusk()
+    S.run(_tovar(tmp_path), _kont(tmp_path, chasti_zapusk=z))
+    start, stop = z.vyzovy
+    assert start[:2] == ['bash', 'tools/ops/heavy-slot.sh'] and start[2].startswith('chasti-') and '--prio' in start and '--' in start
+    assert 'heavy-slot.sh' not in ' '.join(stop)
+
+
+def test_cvet_pishet_pometku_i_hesh_chastej_menyaet_vhod_tolko_kogda_oni_est(tmp_path):
+    t = _tovar(tmp_path)
+    k = _kont(tmp_path)
+    cfg = {'modul': 'tools.scout.konveyer.shag_cvet', 'vhod': ['glb_forma'], 'versiya': '1'}
+    sys.modules.pop('tools.scout.konveyer.shag_cvet', None)
+    import tools.scout.konveyer.shag_cvet as CV2                                       # noqa: F401 — run.py ищет модуль шага в sys.modules
+    bez = RUN.vhod_shaga('cvet', cfg, '1', t, None, k)
+    assert CV2.dop_vhod(t, k) is None
+    S.run(t, _kont(tmp_path, chasti_zapusk=Zapusk()))
+    s_chastyami = RUN.vhod_shaga('cvet', cfg, '1', t, None, k)
+    assert s_chastyami != bez and CV2.dop_vhod(t, k)
+    cfg2 = {**cfg, 'modul': 'tools.scout.konveyer.net_takogo'}
+    assert RUN.vhod_shaga('cvet', cfg2, '1', t, None, k) == RUN.vhod_shaga('cvet', cfg2, '1', t, None, k)
+
+
+def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
+    cfg = json.load(open(os.path.join(HERE, '..', 'shagi.json'), encoding='utf-8'))
+    p = cfg['poryadok']
+    assert p.index('forma') < p.index('chasti') < p.index('cvet')
+    assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_forma']
