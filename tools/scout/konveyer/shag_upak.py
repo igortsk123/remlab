@@ -253,8 +253,8 @@ def run(tovar, kontekst=None):
 
 
 def _s_metkoj(rez, tovar, kontekst):
-    """Метка происхождения в каждый отданный GLB (основной и телефонный). Не GLB или метка не влезла — ne_provereno: файл без метки дальше не идёт."""
-    from . import kontrakt as K  # noqa: PLC0415
+    """Метка происхождения в каждый отданный GLB (основной и телефонный). Не записалась — файл всё равно идёт дальше с пометкой «без метки» (совет 315 P2):
+    метка не ворота, «готово» считается по sha файла в паспорте."""
     from . import proishozhdenie as PR  # noqa: PLC0415
     if not rez.vyhod:
         return rez
@@ -262,8 +262,10 @@ def _s_metkoj(rez, tovar, kontekst):
         m = PR.metka(tovar, kontekst)
         for put in set(rez.vyhod.values()):
             PR.postavit(put, m)
-    except (OSError, ValueError) as e:
-        return K.ne_provereno(f'метка происхождения не записана: {str(e)[:160]}', chisla=rez.chisla, vremya_s=rez.vremya_s)
+    except Exception as e:  # noqa: BLE001 — товар из-за метки не теряем
+        pometka = f'без метки: {type(e).__name__}: {str(e)[:160]}'
+        rez.chisla['метка'] = pometka
+        rez.prichina = ' | '.join(x for x in (rez.prichina, pometka) if x)
     for imya, kluch in (('glb', 'bytes'), ('glb_tel', 'bytes_tel')):
         if kluch in rez.chisla and imya in rez.vyhod:
             rez.chisla[kluch] = os.path.getsize(rez.vyhod[imya])

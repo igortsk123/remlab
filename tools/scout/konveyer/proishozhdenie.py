@@ -55,9 +55,13 @@ def postavit(put: str, metka: dict) -> None:
     if len(vyhod) - len(data) > ZAPAS_METKI:
         raise ValueError(f'метка тяжелее запаса: {len(vyhod) - len(data)} байт из {ZAPAS_METKI}')
     tmp = f'{put}.{os.getpid()}.metka'
-    with open(tmp, 'wb') as f:
-        f.write(vyhod)
-    os.replace(tmp, put)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(vyhod)
+        os.replace(tmp, put)
+    finally:
+        if os.path.exists(tmp):                                                     # запись не удалась (диск полон): обрезка рядом с товаром не нужна
+            os.unlink(tmp)
 
 
 def prochitat(put: str) -> dict | None:

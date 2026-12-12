@@ -64,13 +64,14 @@ def test_upak_proshla_imena_iz_dogovora(tmp_path, monkeypatch):
     assert metki[0] == metki[1] and metki[0]['tovar'] == NOMER and r.chisla['bytes'] == os.path.getsize(r.vyhod['glb'])
 
 
-def test_upak_ne_glb_bez_metki_ne_idet_dalshe(tmp_path, monkeypatch):
+def test_upak_ne_glb_bez_metki_idet_s_pometkoj(tmp_path, monkeypatch):
     def ne_glb(src, dst, **kw):
         open(dst, 'wb').write(b'g' * 10)
-        return {'status': U.PROSHLA, 'prichina': '', 'chisla': {}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
+        return {'status': U.PROSHLA, 'prichina': '', 'chisla': {'bytes': 0}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
     monkeypatch.setattr(U, 'upakovat', ne_glb)
     r = U.run(_tovar(tmp_path, glb_cvet=b'c'), K.Kontekst(str(tmp_path)))
-    assert r.status == 'ne_provereno' and 'метка' in r.prichina and not r.vyhod
+    assert r.status == 'proshla' and 'без метки' in r.prichina and r.chisla['метка'] == r.prichina
+    assert open(r.vyhod['glb'], 'rb').read() == b'g' * 10 and r.chisla['bytes'] == 10
 
 
 def test_upak_stupeni_iz_konteksta_dohodyat_do_upakovat(tmp_path, monkeypatch):

@@ -163,14 +163,15 @@ def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | Non
     return PROSHLA, '', nums
 
 
-def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | None = None, P: dict | None = None) -> tuple[str, str, dict]:
-    """Ворота шага: мерка по частям ПРИ СВЕТЕ ТУРА. Не прошло — ne_proshla «брак: цвет …». Кадра тура нет — ne_provereno (если только
-    paint_color_check уже не нашёл брак: он от света не зависит). В числах — худшие ΔL и ΔE по видимым частям при свете тура."""
-    status, why, nums = itog_shaga(tur or {}, share, pcc, P)
+def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | None = None, P: dict | None = None,
+                    bez_sveta: dict | None = None) -> tuple[str, str, dict]:
+    """Ворота шага: мерка по частям ПРИ СВЕТЕ ТУРА. Не прошло — ne_proshla «брак: цвет …». Кадра тура нет — статус по мерке без света (`bez_sveta`) с пометкой
+    «цвет при свете тура не измерен: причина»: сбой съёмки — не брак и не повод терять модель (совет 315 P1). В числах — худшие ΔL и ΔE при свете тура."""
+    status, why, nums = itog_shaga(tur if tur is not None else (bez_sveta or {}), share, pcc, P)
+    pometka = ''
     if tur is None:
-        nums = {'paint_color_check': nums['paint_color_check'], 'свет_тура': 'не измерен', 'сбой_кадра_тура': oshibka}
-        if status != NE_PROSHLA:
-            return NE_PROVERENO, f'цвет при свете тура не измерен: {oshibka or "нет кадра"}', nums
+        pometka = f'цвет при свете тура не измерен: {oshibka or "нет кадра"}'
+        nums.update({'свет_тура': 'не измерен', 'сбой_кадра_тура': oshibka, 'пометка': pometka})
     else:
         izm = [c for c in tur.values() if c['статус'] in ('ok', 'ne_ok')]
         nums['свет_тура'] = 'измерен'
@@ -179,7 +180,7 @@ def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | Non
             nums['ΔE_тур_худшая'] = max(c['ΔE'] for c in izm)
     if status == NE_PROSHLA:
         why = 'брак: цвет — ' + why
-    return status, why, nums
+    return status, ' | '.join(x for x in (why, pometka) if x), nums
 
 
 # ───────────────────────────── геометрия: перенос var_b_ch.py ─────────────────────────────
@@ -493,7 +494,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         tur_rep, tur_oshibka = merka_vseh(kadry=kadry), ''
     except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
         tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
-    status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P)
+    status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P, bez_sveta=bez_sveta)
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
             'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
             'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb,

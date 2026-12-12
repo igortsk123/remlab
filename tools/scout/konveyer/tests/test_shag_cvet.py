@@ -174,11 +174,17 @@ def test_itog_tura_brak_nazyvaet_cvet_i_daet_hudshie_chisla():
     assert n['ΔL_тур_худшая'] == -17.8 and n['ΔE_тур_худшая'] == 18.5 and n['свет_тура'] == 'измерен'
 
 
-def test_itog_tura_bez_kadra_ne_provereno():
-    st, why, n = S.itog_shaga_tura(None, 'RuntimeError: нет chromium', {0: 1.0})
-    assert st == S.NE_PROVERENO and 'не измерен' in why and 'chromium' in why and n['свет_тура'] == 'не измерен'
-    st2, why2, _ = S.itog_shaga_tura(None, 'x', {0: 1.0}, {'итог': 'брак', 'причины': ['серое место']})
-    assert st2 == S.NE_PROSHLA and why2.startswith('брак: цвет')            # чужой цвет виден и без кадра тура
+def test_itog_tura_bez_kadra_status_po_merke_bez_sveta():
+    ok, plohaya = {0: _part('ok', 'seat', -1.0, 2.0)}, {0: _part('ne_ok', 'seat', -9.0, 9.5)}
+    st, why, n = S.itog_shaga_tura(None, 'RuntimeError: нет chromium', {0: 1.0}, bez_sveta=ok)
+    assert st == S.PROSHLA and why == 'цвет при свете тура не измерен: RuntimeError: нет chromium'
+    assert n['свет_тура'] == 'не измерен' and n['пометка'] == why and 'ΔE_тур_худшая' not in n
+    st2, why2, _ = S.itog_shaga_tura(None, 'x', {0: 1.0}, bez_sveta=plohaya)
+    assert st2 == S.NE_PROSHLA and why2.startswith('брак: цвет') and why2.endswith('не измерен: x')
+    st3, why3, _ = S.itog_shaga_tura(None, 'x', {0: 1.0}, {'итог': 'брак', 'причины': ['серое место']}, bez_sveta=ok)
+    assert st3 == S.NE_PROSHLA and why3.startswith('брак: цвет')            # чужой цвет виден и без кадра тура
+    st4, why4, _ = S.itog_shaga_tura(None, 'x', {0: 1.0})                   # не измерено вообще ничего
+    assert st4 == S.NE_PROVERENO and 'не измерен: x' in why4
 
 
 def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
@@ -197,18 +203,26 @@ def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
         assert os.path.getsize(out) > 0
 
 
-def test_e2e_tour_frame_failed_is_ne_provereno():
+def test_tour_frame_failed_file_goes_on_with_note():
+    import kontrakt as K
     if not _have_geo():
         return
 
     def slom(*_a):
-        raise RuntimeError('нет chromium')
+        raise RuntimeError('нет playwright')
     with remlab_tmp.tmpdir('cvet-') as d:
         foto = _photo_of((170, 115, 90), d)
+        t = K.Tovar('99272:10883900372479286161', d, {})
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))
-        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=slom)
-        assert rep['статус'] == S.NE_PROVERENO and rep['svet_tura'] == 'ne_provereno' and 'chromium' in rep['причина']
+        t.fayly = {'glb_forma': glb, 'rgba': foto}
+        pcc, S._pcc_na_foto = S._pcc_na_foto, lambda *_a: None                 # «чужой цвет» — отдельные ворота, здесь проверяем только сбой кадра
+        try:
+            r = S.run(t, K.Kontekst(papka_progona=d, dop={'kadry_tura': slom}))
+        finally:
+            S._pcc_na_foto = pcc
+        assert r.status == 'proshla' and 'не измерен' in r.prichina and 'playwright' in r.prichina, (r.status, r.prichina)
+        assert os.path.getsize(r.vyhod['glb_cvet']) > 0 and r.chisla['svet_tura'] == 'ne_provereno' and r.chisla['свет_тура'] == 'не измерен'
 
 
 def test_kadry_tura_svet_sayta_i_kamera_kak_u_mercki():
