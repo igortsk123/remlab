@@ -1616,6 +1616,10 @@ class ComfyBackend:
         """Веса режима: (репозиторий, файл, ревизия) — ревизии рецепта образа."""
         return [(r, f, COMFY_REVS[r]) for r, f in COMFY_COMMON + COMFY_WEIGHTS[quant]]
 
+    def _download(self, repo: str, fn: str, rev: str) -> str:
+        from huggingface_hub import hf_hub_download
+        return hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None, revision=rev)
+
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if params.get('d3d'):
             raise ValueError('параметр d3d (токены d3…) — только в режиме PIXTEX_SHAPE_FROM=comfy-d3d')
@@ -1634,13 +1638,12 @@ class ComfyBackend:
         t_install = time.time() - t0
         STATE['phase'] = 'comfy_weights'
         t = time.time()
-        from huggingface_hub import hf_hub_download
         for sub in ('diffusion_models', 'vae', 'clip_vision', 'geometry_estimation', 'background_removal'):
             os.makedirs(os.path.join(self.base, 'models', sub), exist_ok=True)
         for sub in ('input', 'output', 'temp', 'user', 'custom_nodes'):
             os.makedirs(os.path.join(self.base, sub), exist_ok=True)
         for repo, fn, rev in self._models(quant):
-            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None, revision=rev)
+            cached = self._download(repo, fn, rev)
             link = os.path.join(self.base, 'models', fn)
             if not os.path.lexists(link):
                 os.symlink(cached, link)
@@ -1805,16 +1808,60 @@ class ComfyBackend:
 
 
 class ComfyD3DBackend(ComfyBackend):
-    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-d3d — проба T-20261212-12: тот же шаблон + уточнение формы Direct3D-V3 (`comfy_d3d_graph`). Только образ pixal3d-comfy-d3d и int8."""
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-d3d — проба T-20261212-12: тот же шаблон + уточнение формы Direct3D-V3 (`comfy_d3d_graph`). Только int8.
+    Образ pixal3d-comfy-d3d несёт ComfyUI и веса в себе. Salad 12.12 не принимает новые образы, поэтому есть обход: PIXTEX_D3D_FETCH=1 — на прежнем образе конвейера 1
+    ComfyUI v0.48.0 и веса Direct3D-V3 докачиваются на машину при прогреве (с повторами). Без этой переменной чужой образ — отказ, как раньше."""
     ref_default = COMFY_D3D_REF
     src_image = COMFY_D3D_SRC
+    povtory = 5                                                                              # попыток на файл весов и на pip
+    pauza_s = 10
+
+    def _povtor(self, chto: str, fn):
+        for i in range(1, self.povtory + 1):
+            try:
+                return fn()
+            except Exception as e:  # noqa: BLE001 — сетевой сбой на ноде любого вида: повторяем, последний — наружу
+                print(f'[докачка] {chto}: попытка {i} из {self.povtory} не удалась: {type(e).__name__}: {str(e)[:200]}', flush=True)
+                if i == self.povtory:
+                    raise
+                time.sleep(self.pauza_s * i)
 
     def _install(self) -> None:
         mark = os.path.join(self.src_image, 'REF')
         got = open(mark, encoding='utf-8').read().strip() if os.path.isfile(mark) else ''
-        if got != self.ref or not os.path.isfile(os.path.join(self.src_image, 'main.py')):
-            raise RuntimeError(f'нужен образ pixal3d-comfy-d3d: в {self.src_image} нет ComfyUI {self.ref[:12]} (есть: {got[:12] or "ничего"}); докачки в пробе нет')
-        self.src = self.src_image
+        if got == self.ref and os.path.isfile(os.path.join(self.src_image, 'main.py')):
+            self.src = self.src_image
+            return
+        if os.environ.get('PIXTEX_D3D_FETCH') != '1':
+            raise RuntimeError(f'нужен образ pixal3d-comfy-d3d: в {self.src_image} нет ComfyUI {self.ref[:12]} (есть: {got[:12] or "ничего"}); докачка — только по PIXTEX_D3D_FETCH=1')
+        self._fetch_src()
+
+    def _fetch_src(self) -> None:
+        """Исходники ComfyUI и его зависимости на машину. curl пишет в файл и повторяет при любом сбое (у соседней пробы падало кодом 56); распаковка — отдельно, после
+        целого файла. torch образа меняться не должен (расширения собраны под него) — иначе отказ, а не тихо сломанная машина."""
+        import importlib.metadata as md
+        os.makedirs(self.src, exist_ok=True)
+        tgz = self.src + '.tar.gz'
+        self._sh(['curl', '-fsSL', '--retry', '8', '--retry-delay', '5', '--retry-all-errors', '--connect-timeout', '30', '-o', tgz,
+                  f'https://github.com/Comfy-Org/ComfyUI/archive/{self.ref}.tar.gz'], 'исходники ComfyUI')
+        self._sh(['tar', 'xzf', tgz, '--strip-components=1', '-C', self.src], 'распаковка ComfyUI')
+
+        def torch_ver():
+            try:
+                return md.version('torch')
+            except md.PackageNotFoundError:
+                return None
+
+        do = torch_ver()
+        self._povtor('pip install requirements ComfyUI', lambda: self._sh(
+            [sys.executable, '-m', 'pip', 'install', '-q', '--retries', '10', '-r', os.path.join(self.src, 'requirements.txt'), 'huggingface_hub==0.35.3'],
+            'pip install requirements ComfyUI'))
+        posle = torch_ver()
+        if do != posle:
+            raise RuntimeError(f'pip сменил torch образа: {do} → {posle}')
+
+    def _download(self, repo: str, fn: str, rev: str) -> str:
+        return self._povtor(f'веса {fn}', lambda: ComfyBackend._download(self, repo, fn, rev))
 
     def _models(self, quant: str) -> list:
         if quant != 'int8':

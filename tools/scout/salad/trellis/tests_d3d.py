@@ -213,7 +213,30 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, 'main.py'), 'w').write('')
     be._install()
     ok('ComfyUI берётся из образа, ничего не скачивается', be.src == d and len(calls) == before)
-own = [m for m in W.ComfyD3DBackend()._models('int8') if m[0] == W.D3D_REPO]
+# докачка на машину (обход «Salad не принимает новые образы», 12.12): только по явной переменной, curl с повторами в файл, потом tar и pip
+with tempfile.TemporaryDirectory() as d:
+    be = W.ComfyD3DBackend()
+    be.src_image, be.src = os.path.join(d, 'net'), os.path.join(d, 'src')
+    sdelano = []
+    be._sh = lambda cmd, what, **kw: sdelano.append(cmd)
+    os.environ['PIXTEX_D3D_FETCH'] = '1'
+    try:
+        be._install()
+    finally:
+        del os.environ['PIXTEX_D3D_FETCH']
+    curl, tar, pip = (sdelano + [[], [], []])[:3]
+    ok('докачка: curl с повторами при любом сбое, в файл; потом tar и pip', len(sdelano) == 3 and curl[0] == 'curl' and '--retry-all-errors' in curl and '-o' in curl and W.COMFY_D3D_REF in curl[-1]
+       and tar[0] == 'tar' and 'pip' in pip and '--retries' in pip and be.src == os.path.join(d, 'src'), sdelano)
+    be.pauza_s, shagi = 0, []
+
+    def dva_sboya():
+        shagi.append(1)
+        if len(shagi) < 3:
+            raise ConnectionError('curl 56')
+        return 'ok'
+
+    ok('веса: два сбоя сети подряд → третья попытка проходит', be._povtor('проба', dva_sboya) == 'ok' and len(shagi) == 3, shagi)
+own =[m for m in W.ComfyD3DBackend()._models('int8') if m[0] == W.D3D_REPO]
 every = W.ComfyD3DBackend()._models('int8')
 ok('веса: 3 стадии Direct3D + DINOv3 ViT-H, без TRELLIS.2', len(own) == 4 and all(m[2] == W.D3D_REV for m in own) and not any(m[0] == 'Comfy-Org/TRELLIS.2' for m in every), own)
 ok('у КАЖДОГО файла ревизия — хеш коммита (нода за весами в сеть не ходит)', len(every) == 10 and all(m[2] and len(m[2]) == 40 for m in every), every)
