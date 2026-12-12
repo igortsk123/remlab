@@ -537,8 +537,8 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
     """→ (статус, причина, числа). Полоса — в числах `polosa`: godna (proshla) · glazom (ne_provereno, ждёт глаза, 0 долл.) · brak (ne_proshla).
     При ne_proshla причина начинается с кода («proporcii: …»); в числах — prichina_kod, prichiny_kody, gruppa_peredelki (A/B/V). У «глазом» код тоже в числах, переделки нет."""
     st, why, chisla = _vypolnit(glb_syroy, rgba, dst, kar, R, force_level)
-    if st == NE_PROSHLA and kod_prichiny(why) in MYAGKIE_KODY:          # сомнение, не жёсткий брак: решает глаз, автопеределки нет (совет 312 путь В)
-        kod = kod_prichiny(why)
+    if st == NE_PROSHLA and (chisla.get('postanovka_kod') or kod_prichiny(why)) in MYAGKIE_KODY:          # сомнение, не жёсткий брак: решает глаз, автопеределки нет (совет 312 путь В)
+        kod = chisla.get('postanovka_kod') or kod_prichiny(why)                                    # код твёрдого брака постановки главнее слов причины
         chisla['polosa'] = 'glazom'
         chisla['prichina_kod'] = kod
         chisla['prichiny_kody'] = sorted({kod_prichiny(x) for x in _prichiny_porozn(why)} | {kod})
