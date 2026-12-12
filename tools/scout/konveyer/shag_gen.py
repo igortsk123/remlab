@@ -135,7 +135,7 @@ def _suffix(k: str, i: int = 0) -> str:
     return f'kv{time.strftime("%d%H%M")}p{os.getpid() % 1000}{i}{k[-3:]}'
 
 
-def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED) -> tuple[list, list]:
+def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED, obhod: dict | None = None) -> tuple[list, list]:
     """→ (команда запуска, команда гашения той же группы). `skus` — один номер или список (пачка: один запуск, одна прогретая машина). Гашение — тот же драйвер
     с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
     skus = [skus] if isinstance(skus, str) else list(skus)
@@ -150,6 +150,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
     start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', '100', '--ready-min', '45',
              '--suffix', suf, '--out', out, '--apply']
+    for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
+        start += ['--views-bypass', f'{VG.norm(nom)}={prichina}']
     stop = [py, '-u', skript, *obshchie_vse, '--stop-only', '--suffix', suf]
     return start, stop
 
@@ -164,10 +166,20 @@ def _svodki(out: str) -> list:
     return res
 
 
+def obhod_iz_pasporta(tovar: K.Tovar) -> str:
+    """Причина обхода ворот, записанная шагом put (`put.obhod` и `put.prichina` в паспорте товара); нет обхода — ''. Читается так же, как шаг «форма» читает размеры."""
+    try:
+        with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
+            p = json.load(f).get('put') or {}
+    except (OSError, ValueError):
+        return ''
+    return str(p.get('prichina') or 'обход ворот (причина в паспорте put)').replace('\n', ' ') if p.get('obhod') else ''
+
+
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     """Что ещё, кроме `rgba`, меняет результат: вариант зерна, образ, путь mv-скрипта и ПОПЫТКА товара (зерно формы/текстуры из `povtor.py`) — сменилась, шаг пересчитывается."""
     dop = kontekst.dop or {}
-    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or ''}
+    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '', 'obhod': obhod_iz_pasporta(tovar)}
 
 
 def _porcii(spisok: list, dop: dict) -> list:
@@ -223,7 +235,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     pop = PUT.popytka_tovara(tovar)
     base = dop.get('gen_tex_align', 'fit')
     variant = base if not pop['seed'] else f'{base}+d{pop["seed"]}'
-    return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'put': put, 'n_foto': n_foto, 'variant': variant,
+    return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'put': put, 'n_foto': n_foto, 'variant': variant, 'obhod': obhod_iz_pasporta(tovar),
             'seed': SEED + int(pop['seed_tex']), 'popytka': pop}
 
 
@@ -250,7 +262,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     with open(os.path.join(stage, 'inputs.json'), 'w', encoding='utf-8') as f:
         json.dump(rows, f, ensure_ascii=False, indent=1)
     nomera = [x['nomer'] for x in spisok]
-    cmd, stop_cmd = komanda(put, dop, stage, nomera, out, suf, potolok, variant, seed)
+    cmd, stop_cmd = komanda(put, dop, stage, nomera, out, suf, potolok, variant, seed, obhod={x['nomer']: x['obhod'] for x in spisok if x.get('obhod')})
     zapusk = dop.get('zapusk') or zapusk_po_umolchaniyu
     log = os.path.join(root, f'salad-{suf}.log')
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}

@@ -260,6 +260,26 @@ def test_gen_odno_komanda_dengi_gashenie():
     assert os.path.isfile(os.path.join(stage, 'forma-c', f'{B}-1024-42-0.clean.glb')), 'куб-заглушка для --shape-dir'
 
 
+def test_gen_obhod_put_peredaetsya_drajveru_views_bypass():
+    """Обход ворот принят шагом put (паспорт put.obhod) — драйвер проверяет ворота сам и без `--views-bypass АРТИКУЛ=причина` откажет «в задании одно фото» (р.1, 12.12)."""
+    z = Zapusk()
+    kt, t = put_i_gen(F, zapusk=z, obhod={F: 'тест: второй кадр — открытые дверцы'})
+    rp = S.run(t, kt).proverit()
+    assert rp.pasport['put']['obhod'] is True
+    with open(os.path.join(t.papka, 'pasport.json'), 'w', encoding='utf-8') as f:       # run.py пишет паспорт после каждого шага; здесь — как он лежит к началу gen
+        json.dump({'put': rp.pasport['put']}, f, ensure_ascii=False)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'proshla', r
+    start, stop = z.calls
+    i = start.index('--views-bypass')
+    assert start[i + 1].startswith(f'{F}=') and 'открытые дверцы' in start[i + 1] and '--views-bypass' not in stop
+    assert G.vneshnij_vhod(t, kt)['obhod'] and 'открытые дверцы' in G.vneshnij_vhod(t, kt)['obhod']
+    z2 = Zapusk()
+    kt2, t2 = put_i_gen(B, zapusk=z2)
+    G.run(t2, kt2).proverit()
+    assert '--views-bypass' not in z2.calls[0], 'без обхода ключа нет'
+
+
 def test_gen_gruppa_gasitsya_dazhe_pri_padenii_i_net_glb():
     z = Zapusk(upast=True)
     kt, t = put_i_gen(B, zapusk=z)
