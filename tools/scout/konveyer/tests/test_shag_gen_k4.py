@@ -125,7 +125,7 @@ def test_drajver_upal_gashenie_est():
 
 
 def test_otkazy_bez_zapuska():
-    for dop, chto in (({'gen_image': ''}, 'образ'), ({'gen_gruppy': []}, 'группа'), ({'vyrezki': TMP}, 'inputs.json')):
+    for dop, chto in (({'gen_gruppy': []}, 'группа'), ({'vyrezki': TMP}, 'inputs.json')):
         d = Drajver()
         kt = kontekst(d, **dop)
         r = G4.run_paket(tovary(kt, NOMERA[:1]), kt)[NOMERA[0]]

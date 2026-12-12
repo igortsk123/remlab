@@ -21,7 +21,7 @@ from . import kontrakt as K
 from . import shag_gen as G
 from . import shag_put as PUT
 
-IMAGE = ''                 # образ WanGP по digest — появится после сборки `build-wangp-trial` (пока пусто: берётся только из dop["gen_image"])
+IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'   # образ к1; WanGP ставится на прогреве
 MODEL = 'wangp'
 SEED = 42
 MAX_MIN = 300              # один запуск: 75 товаров по две стадии на одной машине
@@ -43,7 +43,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     dop = kontekst.dop or {}
     nomer, k = tovar.nomer, tovar.nomer.replace(':', '_', 1)
     if not _image(dop):
-        return K.ne_provereno('образ WanGP ещё не задан (kontekst.dop["gen_image"]) — сборка не закончена')
+        return K.ne_provereno('образ не задан (kontekst.dop["gen_image"])')
     if not dop.get('gen_gruppy'):
         return K.ne_provereno('не названа остановленная группа Salad (kontekst.dop["gen_gruppy"]) — новые группы не создаём')
     try:
