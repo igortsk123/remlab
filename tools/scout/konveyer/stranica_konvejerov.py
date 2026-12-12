@@ -2,12 +2,17 @@
 
     python3 -m tools.scout.konveyer.stranica_konvejerov --vyhod <папка> [--bez-szhatiya] [--publikovat] [--sledit МИН --chasov Ч]
 
+ПРАВИЛО ПОКАЗА (владелец TG 5266/5268 — он перепроверяет наши браки): бракованная модель крутится с причиной, пока новую модель того же товара не одобрит человек;
+пока одобрения нет — видны обе (прежний брак и новая «на проверке»); одобрили новую — прежние убираются. Одобрение = строка `itogi` с "itog": "годен" и "kto": "директор"
+или "владелец"; проверки программы одобрением не считаются. Показанное однажды страница помнит (`<vyhod>/versii.json`), даже если прогон затёр файл переделкой.
+
 Откуда берётся — `konvejery.json` рядом (пути можно с ~ и *):
   progony — папки прогонов с паспортами `<товар>/pasport.json`: итог и причина из паспорта, тот же разбор, что на странице 75;
-  modeli  — маски файлов .glb пробных запусков: номер товара берётся из имени файла или папки («112923_1058…»);
-  itogi   — файлы .jsonl, строка на товар: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь};
-            решение человека главнее паспорта, по товару действует последняя строка; все поля, кроме nomer, необязательны.
-  pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека (itogi) главнее обоих.
+  modeli  — маски файлов .glb (ответы нейросети, пробные запуски): номер товара берётся из имени файла или папки («112923_1058…»);
+  itogi   — файлы .jsonl: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь, "kto": "директор"};
+            решение человека главнее паспорта; с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
+            все поля, кроме nomer, необязательны;
+  pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека главнее обоих.
 Источники только читаются. 0 денег, нейросеть не вызывается. Сжатие тяжёлых моделей — под `tools/ops/heavy-slot.sh`.
 """
 import argparse
@@ -28,8 +33,13 @@ from . import stranica as S
 HERE = os.path.dirname(os.path.abspath(__file__))
 NASTROJKA = os.path.join(HERE, 'konvejery.json')
 NOMER = re.compile(r'(?<!\d)(\d{4,6})_(\d{10,25})(?!\d)')
-VIDY = (('ok', 'ГОДЕН'), ('brak', 'БРАК'), ('?', 'НЕ ПРОВЕРЕН'), ('net', 'НЕТ МОДЕЛИ'))
-ITOG_SLOVOM = {'годен': 'ok', 'брак': 'brak'}
+VIDY = ('ok', 'proverka', 'brak', '?', 'net')
+SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НЕ ПРОВЕРЕН', 'net': 'НЕТ МОДЕЛИ'}
+ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak'}
+ODOBRYAYUT = ('директор', 'владелец')
+NE_PROVERENA = 'Ещё не проверена.'
+PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -45,8 +55,8 @@ def est_model(put: str) -> bool:
     return bool(put) and os.path.isfile(put) and os.path.getsize(put) > 5000
 
 
-def chitat_itogi(fajly: list[str]) -> dict:
-    out = {}
+def chitat_stroki(fajly: list[str]) -> list[dict]:
+    out = []
     for put in fajly:
         with open(put, encoding='utf-8') as f:
             for s in f:
@@ -55,93 +65,212 @@ def chitat_itogi(fajly: list[str]) -> dict:
                 except ValueError:
                     continue
                 if isinstance(z, dict) and z.get('nomer'):
-                    out.setdefault(z['nomer'], {}).update({k: v for k, v in z.items() if v})
+                    out.append(z)
     return out
 
 
-def iz_pasportov(progony: list[str], kart: dict) -> dict:
+class Otpechatki:
+    """sha файла модели с памятью по (путь, время, размер): модели по 40 МБ не перечитываются при каждой сборке."""
+
+    def __init__(self, byli: dict):
+        self.byli, self.novye = byli, {}
+
+    def __call__(self, put: str) -> str:
+        st = os.stat(put)
+        k = f'{put}|{st.st_mtime_ns}|{st.st_size}'
+        self.novye[k] = self.byli.get(k) or K.sha_fayla(put)[:12]
+        return self.novye[k]
+
+
+def pustoj_tovar() -> dict:
+    return {'foto': None, 'pochemu': '', 'versii': {}, 'popytki': []}
+
+
+def versiya(t: dict, put: str, sha: str) -> dict:
+    """Версия модели товара по содержимому файла: копия того же файла — та же версия, время — первое появление."""
+    kogda = os.path.getmtime(put)
+    v = t['versii'].get(sha)
+    if v is None:
+        v = t['versii'][sha] = {'sha': sha, 'src': put, 'kogda': kogda, 'vid': '?', 'pochemu': NE_PROVERENA, 'proverka': '', 'gruppa': '', 'odobrena': False,
+                                'gotovaya': '', 'iz_pasporta': False}
+    v['kogda'] = min(v['kogda'], kogda)
+    v['src'] = v['src'] or put
+    return v
+
+
+def po_poryadku(t: dict) -> list[dict]:
+    return sorted(t['versii'].values(), key=lambda v: (v['kogda'], v['sha']))
+
+
+def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, str]:
+    """Паспорт → (вид, причина, группа)."""
+    g, nadpis = S.razobrat(d, (kart.get(nomer) or {}).get('role') or '')
+    if g == 'gen' and est:
+        g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
+    if g == 'gotovo' or (g in ('zerkalo', 'ne3d') and d['itog']['status'] == 'gotovo'):
+        vid, pochemu = 'ok', 'Прошёл проверки программы.' if g == 'gotovo' else nadpis
+    elif g in ('forma', 'cvet'):
+        vid, pochemu = 'brak', nadpis.removeprefix('Брак: ')
+    else:
+        vid, pochemu = ('?' if est else 'net'), nadpis
+    return vid, pochemu[:1].upper() + pochemu[1:], g
+
+
+def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
         print('паспорт не читается:', p, flush=True)
-    out = {}
     for nomer, spisok in vse.items():
-        _, d, _ = S.vybrat_pasport(spisok)
-        g, nadpis = S.razobrat(d, (kart.get(nomer) or {}).get('role') or '')
-        syraya = next((p for papka, _ in reversed(spisok) if est_model(p := os.path.join(papka, 'glb_syroy.glb'))), '')
-        m = S.model_tovara(spisok)
-        syraya = syraya or (m[1] if m else '')
-        gotovaya = m[1] if m and m[0] == 'glb' and m[1] != syraya else ''
-        if g == 'gen' and syraya:
-            g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
-        if g == 'gotovo' or (g in ('zerkalo', 'ne3d') and d['itog']['status'] == 'gotovo'):
-            vid, pochemu = 'ok', 'Прошёл проверки программы.' if g == 'gotovo' else nadpis
-        elif g in ('forma', 'cvet'):
-            vid, pochemu = 'brak', nadpis.removeprefix('Брак: ')
-        else:
-            vid, pochemu = ('?' if syraya else 'net'), nadpis
-        out[nomer] = {'vid': vid, 'pochemu': pochemu[:1].upper() + pochemu[1:], 'model': syraya, 'gotovaya': gotovaya, 'foto': S.foto_tovara(nomer, spisok, None),
-                      'gruppa': g}
-    return out
+        t = tovary.setdefault(nomer, pustoj_tovar())
+        t['foto'] = S.foto_tovara(nomer, spisok, None)
+        _, vybrannyj, _ = S.vybrat_pasport(spisok)
+        t['popytki'] = [p['otkaz'] for p in vybrannyj.get('popytki') or [] if p.get('otkaz')]
+        for papka, d in spisok:                                                  # от старого к свежему: свежий вердикт той же модели главнее
+            put = os.path.join(papka, 'glb_syroy.glb')
+            m = S.model_tovara([(papka, d)])
+            put = put if est_model(put) else (m[1] if m else '')                 # модель кодом (зеркало, картина) сырой копии не имеет
+            if not put:
+                continue
+            v = versiya(t, put, sha(put))
+            vid, pochemu, g = sut_pasporta(nomer, d, kart, True)
+            v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
+            if m and m[0] == 'glb' and m[1] != put:
+                v['gotovaya'] = m[1]
+        _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
 
-def novaya_proverka(t: dict, z: dict) -> None:
+def prichina_otkaza(o: dict) -> str:
+    if o.get('shag') == 'cvet':
+        return 'Цвет не как на фото.'
+    s = S.nadpis_formy(o.get('kod') or 'forma_drugoe')
+    return s[:1].upper() + s[1:] + '.'
+
+
+def brak_peredelannyh(t: dict) -> None:
+    """Модель без своего паспорта, после которой пошла переделка, — прежний брак: причина из записанных отказов по порядку."""
+    if not t['popytki']:
+        return
+    starye = [v for v in po_poryadku(t)[:-1] if not v['iz_pasporta']]
+    for i, v in enumerate(starye):
+        o = t['popytki'][i] if i < len(t['popytki']) else None
+        v.update(vid='brak', pochemu=prichina_otkaza(o) if o else PEREDELYVALI, gruppa=('cvet' if o.get('shag') == 'cvet' else 'forma') if o else '')
+
+
+def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict) -> dict | None:
+    """Модель, о которой строка решения: названная в `glb`; иначе самая новая из тех, что уже были на странице (человек судил о виденном). Привязка запоминается —
+    строка без `glb` не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели, которую никто не смотрел."""
+    put = os.path.expanduser(z.get('glb') or '')
+    if est_model(put):
+        return versiya(t, put, sha(put))
+    klyuch = json.dumps(z, ensure_ascii=False, sort_keys=True)
+    if klyuch not in privyazki:
+        ryad = po_poryadku(t)
+        videl = [v for v in ryad if v['sha'] in vidennye] or ryad
+        if not videl:
+            return None
+        privyazki[klyuch] = videl[-1]['sha']
+    return t['versii'].get(privyazki[klyuch])
+
+
+def novaya_proverka(v: dict, z: dict) -> None:
     """Пересчёт ФОРМЫ новой проверкой поверх паспорта. «Форма годна» не делает товар годным, если дальше формы он не шёл; брак по цвету пересчёт формы не снимает."""
     itog = str(z.get('itog') or '').strip().lower()
     pochemu = z.get('pochemu') or (S.nadpis_formy(z['kod']) if z.get('kod') else '')
     pochemu = pochemu[:1].upper() + pochemu[1:]
     if itog == 'брак':
-        t.update(vid='brak', pochemu=pochemu or 'Форма не как у товара.')
+        v.update(vid='brak', pochemu=pochemu or 'Форма не как у товара.')
     elif itog in ('годна', 'годен'):
-        if t.get('gruppa') in ('forma', 'forma_glaz'):
-            t.update(vid='?', pochemu='Форма годна, цвет ещё не проверялся.')
+        if v['gruppa'] != 'cvet' and v['vid'] != 'ok':
+            v.update(vid='?', pochemu='Форма годна, цвет ещё не проверялся.', gruppa='forma')
     elif itog == 'на глаз':
-        if t.get('gruppa') != 'cvet':
-            t.update(vid='?', pochemu='Программа не уверена в форме — нужно посмотреть глазами.' + (f' {pochemu}' if pochemu else ''))
+        if v['gruppa'] != 'cvet':
+            v.update(vid='?', pochemu='Программа не уверена в форме — нужно посмотреть глазами.' + (f' {pochemu}' if pochemu else ''))
     else:
         return
-    t['proverka'] = 'новая'
+    v['proverka'] = 'новая'
 
 
-def tovary_konvejera(k: dict, kart: dict) -> dict:
-    """→ {номер: {vid, pochemu, model, gotovaya, foto}} по всем источникам вкладки."""
-    out = iz_pasportov(razvernut(k.get('progony')), kart)
-    if k.get('pereschet'):
-        for t in out.values():
-            if t['model']:
-                t['proverka'] = 'старая'
-        for nomer, z in chitat_itogi(razvernut(k['pereschet'])).items():
-            if nomer in out and out[nomer]['model']:
-                novaya_proverka(out[nomer], z)
-    for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):          # свежий файл — поверх старого
+def reshenie(t: dict, v: dict | None, z: dict) -> None:
+    """Решение человека поверх всего. Причина без `itog` только уточняет текст."""
+    if v is None:
+        t['pochemu'] = z.get('pochemu') or t['pochemu']
+        return
+    if not z.get('itog'):
+        v['pochemu'] = z.get('pochemu') or v['pochemu']
+        return
+    vid = ITOG_SLOVOM.get(z['itog'], '?')
+    v.update(vid=vid, proverka='глазами', pochemu=z.get('pochemu') or ('Принят глазами.' if vid == 'ok' else 'Причина не записана.'),
+             odobrena=vid == 'ok' and str(z.get('kto') or '').lower() in ODOBRYAYUT)
+
+
+def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
+    """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
+    tovary = {}
+    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha)
+    for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):
         nomer = nomer_iz_puti(put)
-        if not nomer or not est_model(put):
-            continue
-        t = out.setdefault(nomer, {'vid': '?', 'pochemu': 'Ещё не оценена.', 'model': '', 'gotovaya': '', 'foto': None})
-        t['model'] = put
-        if t['vid'] == 'net':
-            t.update(vid='?', pochemu='Ещё не оценена.')
-    for nomer, z in chitat_itogi(razvernut(k.get('itogi'))).items():
-        t = out.setdefault(nomer, {'vid': '?', 'pochemu': 'Ещё не оценена.', 'model': '', 'gotovaya': '', 'foto': None})
-        if est_model(os.path.expanduser(z.get('glb') or '')):
-            t['model'] = os.path.expanduser(z['glb'])
+        if nomer and est_model(put):
+            versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
+    vspomnit(tovary, byli, out)
+    for t in tovary.values():
+        brak_peredelannyh(t)
+        if k.get('pereschet'):
+            for v in t['versii'].values():
+                v['proverka'] = 'старая'
+    for z in chitat_stroki(razvernut(k.get('pereschet'))):
+        t = tovary.get(z['nomer'])
+        v = versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki) if t else None
+        if v:
+            novaya_proverka(v, z)
+    for z in chitat_stroki(razvernut(k.get('itogi'))):
+        t = tovary.setdefault(z['nomer'], pustoj_tovar())
+        reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
-        if z.get('itog'):
-            t['proverka'] = 'глазами'
-            t['vid'] = ITOG_SLOVOM.get(z['itog'], '?')
-            t['pochemu'] = z.get('pochemu') or ('Принят глазами.' if t['vid'] == 'ok' else 'Причина не записана.')
-        elif t['vid'] == 'net' and t['model']:
-            t.update(vid='?', pochemu=z.get('pochemu') or 'Ещё не оценена.')
-    return out
+    return tovary
 
 
-def model_na_stranitsu(src: str, nomer: str, out: str, kesh: list[str], szhimat: bool) -> str:
+def vspomnit(tovary: dict, pamyat: dict, out: str) -> None:
+    """Вернуть показанные раньше модели, которых в источниках больше нет (переделка затёрла файл): копия на странице цела."""
+    for nomer, versii in pamyat.items():
+        for sha, m in versii.items():
+            t = tovary.setdefault(nomer, pustoj_tovar())
+            v = t['versii'].get(sha)
+            if v is None:
+                if os.path.isfile(os.path.join(out, m.get('fajl') or '-')):
+                    t['versii'][sha] = dict(m, sha=sha, src='', gotovaya='', iz_pasporta=True)
+                continue
+            v['kogda'] = min(v['kogda'], m.get('kogda') or v['kogda'])
+            if v['pochemu'] == NE_PROVERENA and m.get('pochemu'):                   # паспорт той модели уже переписан — вердикт помним
+                v.update({a: m[a] for a in ('vid', 'pochemu', 'proverka', 'gruppa') if a in m})
+
+
+def pokazat(t: dict) -> list[dict]:
+    """Что видно по товару: пока нет одобрения — все модели; одобрили — последняя одобренная и те, что пришли после неё."""
+    ryad = po_poryadku(t)
+    odobrennye = [i for i, v in enumerate(ryad) if v['odobrena']]
+    return ryad[odobrennye[-1]:] if odobrennye else ryad
+
+
+def vid_tovara(vidimye: list[dict]) -> str:
+    """Значок товара: одна модель — её вердикт; есть прежняя, а новая без брака и без одобрения — «на проверке»."""
+    if not vidimye:
+        return 'net'
+    v = vidimye[-1]
+    if len(vidimye) > 1 and not v['odobrena'] and v['vid'] != 'brak' and not vidimye[0]['odobrena']:
+        return 'proverka'
+    return v['vid']
+
+
+def model_na_stranitsu(src: str, nomer: str, sha: str, out: str, kesh: list[str], szhimat: bool) -> str:
     """→ относительный путь копии ≤5 МБ; '' — ещё не сжата или не сжимается."""
-    imya = f'{nomer.replace(":", "_", 1)}-{K.sha_fayla(src)[:12]}.glb'
+    imya = f'{nomer.replace(":", "_", 1)}-{sha}.glb'
     rel = f'modeli/{imya}'
     dst = os.path.join(out, rel)
     if os.path.exists(dst):
         return rel
+    if not src:
+        return ''
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     gotovaya = next((p for d in kesh if os.path.isfile(p := os.path.join(d, imya))), '')
     if gotovaya:
@@ -156,28 +285,27 @@ def model_na_stranitsu(src: str, nomer: str, out: str, kesh: list[str], szhimat:
 
 
 def foto_na_stranitsu(src: str | None, nomer: str, out: str) -> str:
-    if not src:
-        return ''
     rel = f'foto/{nomer.replace(":", "_", 1)}.jpg'
-    os.makedirs(os.path.join(out, 'foto'), exist_ok=True)
-    try:
-        S.foto_jpg(src, os.path.join(out, rel), 480)
-    except OSError as e:
-        print('фото не читается:', src, e, flush=True)
-        return ''
-    return rel
+    if src:
+        os.makedirs(os.path.join(out, 'foto'), exist_ok=True)
+        try:
+            S.foto_jpg(src, os.path.join(out, rel), 480)
+        except OSError as e:
+            print('фото не читается:', src, e, flush=True)
+    return rel if os.path.isfile(os.path.join(out, rel)) else ''
 
 
-CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;background:#fafafa;color:#222;max-width:1100px}h1{font-size:21px;margin:4px 0}'
+CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;background:#fafafa;color:#222;max-width:1200px}h1{font-size:21px;margin:4px 0}'
        '.tabs{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;background:#fafafa;padding:8px 0;z-index:2}'
        '.tabs button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #999;border-radius:8px;background:#eee}.tabs button.on{background:#222;color:#fff}'
        '.sum{font-weight:600;margin:8px 0}.help{color:#555;font-size:13px}.row{background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}'
        '.h{display:flex;justify-content:space-between;gap:8px;align-items:center}.v{font-weight:700;border-radius:6px;padding:3px 10px;white-space:nowrap}'
-       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.net{background:#e5e5e5}.why{margin:4px 0}'
-       '.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;align-items:center}img{max-width:100%;height:auto;border-radius:6px}'
+       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
+       '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.pair>img{width:260px;max-width:100%;height:auto;border-radius:6px}.ver{flex:1;min-width:300px}'
        '.mv{height:380px;background:#f1f1f1;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}'
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
-       '@media(max-width:600px){.tabs{flex-wrap:nowrap}.tabs button{flex:1;min-width:0;padding:6px 4px;font-size:12px;line-height:1.2}.pair{grid-template-columns:1fr}.pair img{max-height:220px;margin:auto}.mv{height:320px}}')
+       '@media(max-width:600px){.tabs{flex-wrap:nowrap}.tabs button{flex:1;min-width:0;padding:6px 4px;font-size:12px;line-height:1.2}.pair>img{width:auto;max-height:220px;margin:auto}'
+       '.ver{min-width:100%}.mv{height:320px}}')
 JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg"') + ';'
       'function on(b){if(!b.firstElementChild||b.firstElementChild.tagName!=="MODEL-VIEWER")b.innerHTML=\'<model-viewer src="\'+b.dataset.src+\'" \'+A+\'></model-viewer>\'}'
       'function off(b){b.textContent="3D-модель загружается…"}'
@@ -190,64 +318,109 @@ JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0
       'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
 
 
+def znachok(vid: str) -> str:
+    return f'<span class="v {"q" if vid == "?" else vid}">{SLOVA[vid]}</span>'
+
+
+def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szhimat: bool) -> str:
+    rel = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
+    v['fajl'] = rel
+    rel2 = v.get('gotovaya_fajl') or ''
+    if rel and v.get('gotovaya'):
+        rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat)
+    v['gotovaya_fajl'] = rel2
+    h = '<div class=ver>'
+    if podpis:
+        h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"])} {S.esc(v["pochemu"])}</div>'
+    else:
+        h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
+    if v.get('proverka'):
+        h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
+    h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
+    if rel2:
+        h += f'<button class=alt type=button data-src="{rel2}" data-t="Показать исходную модель">Показать после обработки</button>'
+    return h + '</div>'
+
+
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool) -> str:
-    slovo = dict(VIDY)[t['vid']]
-    cls = 'q' if t['vid'] == '?' else t['vid']
+    vidimye = pokazat(t)
+    vid = vid_tovara(vidimye)
     foto = foto_na_stranitsu(t.get('foto'), nomer, out)
     pic = f'<img src="{foto}" alt="фото товара" loading=lazy>' if foto else '<div class=help>фото нет</div>'
-    mv = ''
-    if t['model']:
-        rel = model_na_stranitsu(t['model'], nomer, out, kesh, szhimat)
-        mv = f'<div><div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div><div class=mv>модель ещё готовится</div>'
-        rel2 = model_na_stranitsu(t['gotovaya'], nomer, out, kesh, szhimat) if rel and t['gotovaya'] else ''
-        if rel2:
-            mv += f'<button class=alt type=button data-src="{rel2}" data-t="Показать исходную модель">Показать после обработки</button>'
-        mv += '</div>'
-    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{cls}"><div class=h><b>{S.esc(imya or nomer)}</b><span class="v {cls}">{slovo}</span></div>'
-            f'<div class=why>{S.esc(t["pochemu"])}</div>'
-            + (f'<div class=help>проверка: {S.esc(t["proverka"])}</div>' if t.get('proverka') else '') + f'<div class=pair>{pic}{mv}</div></div>')
+    bloki = ''
+    for i, v in enumerate(vidimye):
+        podpis = ''
+        if len(vidimye) > 1:
+            podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
+        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat)
+    pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
+    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid)}</div>'
+            f'{pochemu}<div class=pair>{pic}{bloki}</div></div>')
 
 
-def sobrat(nastrojka: dict, out: str, szhimat: bool = True) -> dict:
-    """Пишет `out/index.html` (+ foto/, modeli/). → {ключ вкладки: {всего, ok, brak, ?, net, моделей, не_сжато}}."""
+def chitat_pamyat(out: str) -> dict:
+    d = S.chitat_json(os.path.join(out, 'versii.json'))
+    return d if isinstance(d, dict) else {}
+
+
+def zapisat_zamenoj(put: str, tekst: str) -> None:
+    with open(put + '.new', 'w', encoding='utf-8') as f:
+        f.write(tekst)
+    os.replace(put + '.new', put)
+
+
+def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
+    """Пишет `out/index.html` (+ foto/, modeli/, versii.json). `tolko_novye` — сжимать лишь самую новую модель товара (быстрый первый проход).
+    → {ключ вкладки: {всего, моделей, версий, не_сжато, ok, proverka, brak, ?, net}}."""
     os.makedirs(out, exist_ok=True)
     kart = S.chitat_kartochki(razvernut(nastrojka.get('kartochki')))
     kesh = razvernut(nastrojka.get('kesh'))
-    vkladki = [(k, tovary_konvejera(k, kart)) for k in nastrojka['konvejery']]
+    pamyat = chitat_pamyat(out)
+    sha = Otpechatki(pamyat.get('sha') or {})
+    privyazki = pamyat.get('privyazki') or {}
+    vkladki = [(k, tovary_konvejera(k, kart, sha, (pamyat.get('pomnim') or {}).get(k['klyuch']) or {}, privyazki.setdefault(k['klyuch'], {}), out))
+               for k in nastrojka['konvejery']]
     obshchie_foto = {}
     for _, tovary in vkladki:
         for n, t in tovary.items():
             if t.get('foto'):
                 obshchie_foto.setdefault(n, t['foto'])
-    itog, knopki, sekcii = {}, [], []
+    imya = lambda n: (kart.get(n) or {}).get('name') or ''  # noqa: E731
+    if szhimat:                                                                      # сперва новые модели всех товаров: их ждут первыми
+        for _, tovary in vkladki:
+            for n, t in tovary.items():
+                if pokazat(t):
+                    v = pokazat(t)[-1]
+                    model_na_stranitsu(v['src'], n, v['sha'], out, kesh, True)
+    itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
         key = k['klyuch']
         for n, t in tovary.items():
             t['foto'] = t.get('foto') or obshchie_foto.get(n)
-        poryadok = [v for v, _ in VIDY]
-        ryady = sorted(tovary.items(), key=lambda x: (not x[1]['model'], poryadok.index(x[1]['vid']), (kart.get(x[0]) or {}).get('name') or x[0]))
-        s_modelyu = [(n, t) for n, t in ryady if t['model']]
-        bez = [(n, t) for n, t in ryady if not t['model']]
-        schet = {v: sum(t['vid'] == v for t in tovary.values()) for v in poryadok}
-        html_ryady = [stroka(n, t, (kart.get(n) or {}).get('name') or '', out, kesh, szhimat) for n, t in s_modelyu]
-        ne_szhato = sum('модель ещё готовится' in r for r in html_ryady)
-        itog[key] = dict(schet, всего=len(tovary), моделей=len(s_modelyu), не_сжато=ne_szhato)
+        vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
+        ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
+        s_modelyu = [(n, t) for n, t in ryady if t['versii']]
+        bez = [(n, t) for n, t in ryady if not t['versii']]
+        schet = {v: sum(x == v for x in vidy.values()) for v in VIDY}
+        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye) for n, t in s_modelyu]
+        versii = [v for _, t in s_modelyu for v in pokazat(t)]
+        itog[key] = dict(schet, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v['fajl'] for v in versii))
+        pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in s_modelyu}
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (f'<div class=sum>Моделей: {len(s_modelyu)} · годен {schet["ok"]} · брак {schet["brak"]} · не проверен {schet["?"]}</div>'
+        telo = (f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]} · не проверен {schet["?"]}</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'
-                     + ''.join(stroka(n, t, (kart.get(n) or {}).get('name') or '', out, kesh, szhimat) for n, t in bez) + '</details>')
+                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat) for n, t in bez) + '</details>')
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
-            f'<div class=help>Обновлено {now} (Лондон). «Годен» и «брак» — по проверкам программы, если рядом нет решения человека. Модель крутится сама; пальцем или мышью — повернуть.</div>'
+            f'<div class=help>Обновлено {now} (Лондон). «Годен» и «брак» — по проверкам программы, если рядом нет решения человека. '
+            f'Брак не убираем, пока новую модель не примут. Модель крутится сама; пальцем или мышью — повернуть.</div>'
             f'<div class=tabs>{"".join(knopki)}</div>{"".join(sekcii)}{S.VIEWER}{JS}</body></html>')
-    tmp = os.path.join(out, 'index.html.new')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        f.write(html)
-    os.replace(tmp, os.path.join(out, 'index.html'))
+    zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
+    zapisat_zamenoj(os.path.join(out, 'index.html'), html)
     return itog
 
 
@@ -288,10 +461,11 @@ def main(argv: list[str] | None = None) -> int:
         if est != byl:
             byl = est
             try:
-                print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya), ensure_ascii=False), flush=True)
-                if a.publikovat:
-                    publikovat(a.vyhod, nastrojka['sayt'])
-                    print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
+                for tolko_novye in ((True, False) if not a.bez_szhatiya else (False,)):      # новые модели — на сайт, не дожидаясь сжатия прежних
+                    print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya, tolko_novye), ensure_ascii=False), flush=True)
+                    if a.publikovat:
+                        publikovat(a.vyhod, nastrojka['sayt'])
+                        print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
             except (OSError, ValueError, subprocess.CalledProcessError) as e:
                 if not a.sledit:
                     raise
