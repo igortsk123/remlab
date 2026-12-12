@@ -17,10 +17,11 @@ review_after: 2026-12-25
 
 ## Как устроено сейчас (ADR-0543, 08.12)
 - /try = ТОЛЬКО ответ нейросети: наши чистки ВЫКЛ (`tools/floorplan/etazhi/*.json`); правила имён (`tools/floorplan/etazhi/rules/imena.json`) ВЫКЛ, кроме оформления и `imena_v3_kak_u_opus` (имена Opus не менять); остаются 2 защиты 3D. Живое — снимок voronka/ZHIVOY (1256).
-- Читает агент Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`tools/floorplan/uchetki.py`, 1253); неделя ≥60 % — стоп, выше — по допуску владельца (1316).
-- Двери 2D — полотно 30° (`plan-editor.json#door_leaf_deg`); сторона — от нейросети, нет — `door-side.ts`: внутрь комнаты, но не в прихожую; кладовка < 1 м² (TG 4541, `plan-editor.json`) и санузел — наружу; вход — всегда наружу (`tools/floorplan/etazhi/vhod_naruzhu.json` vsegda, TG 4267).
+- Читает Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`uchetki.py`); неделя ≥60 % — стоп (1316).
+- Двери 2D — полотно 30°; сторона — от нейросети, нет — `door-side.ts` (кладовка < 1 м² и санузел — наружу, вход — всегда наружу; TG 4541/4267).
 - Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (Opus v10, Gemini v3-3; ADR-0544/0547); замена — `tools/ops/prompt_swap.py`. Таблицу Gemini /try берёт из рабочей копии (1247).
 - Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`tools/scout/opus_mebel_tur.py`); на живом /try выключено до слова владельца (`TRIAL_ETAZHI_FURNISH`: 1 — старый путь, 2 — новый).
+- /try = этажи (TG 5339–5353): страница одна (`tools/scout/flat215-demo/index.html`), сведение — `plans/try-kak-etazhi-01.md`; лист по API — 0,38 долл.
 - «Хорошие планы» кодом не считать. Ссылка сотни (ADR-0550): лист = фото | 2D; нажатие на комнату — 3D, на площадь — правка названия и площади (`lib/etazhi/ruchnaya-pravka.ts`).
 - Площадь — как на листе, без округления (ADR-0541); контур по осям стен (1172).
 
