@@ -131,6 +131,15 @@ def test_svezhij_sboj_generacii_ne_stiraet_reshenie(tmp_path):
     assert not bitye and povtor and d['itog']['status'] == 'ne_gotovo' and papka.startswith(str(tmp_path / 'a'))
 
 
+def test_staryj_otkaz_na_vhode_ne_pryachet_svezhij_sboj_generacii(tmp_path):
+    polozhit(tmp_path, 'a', stop('put', 'ne_proshla', 'нет размеров в карточке: известно 2 из 3', 'ne_gotovo'), mtime=1000)
+    polozhit(tmp_path, 'b', stop('gen', 'ne_provereno', 'драйвер не оставил сводки (код выхода 1); лог x'), mtime=2000)
+    vse, _ = S.chitat_progony([str(tmp_path / 'a'), str(tmp_path / 'b')])
+    papka, d, povtor = S.vybrat_pasport(vse['9:100001'])
+    assert not povtor and papka.startswith(str(tmp_path / 'b'))
+    assert S.razobrat(d)[0] == 'gen' and 'запуск сорвался' in S.razobrat(d)[1]
+
+
 def test_sboj_povtora_ne_pryachet_uzhe_sgenerirovannoe(tmp_path):
     polozhit(tmp_path, 'a', pasport('ne_provereno', shag('put'), shag('gen')), mtime=1000)
     polozhit(tmp_path, 'b', stop('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), mtime=2000)

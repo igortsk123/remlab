@@ -124,7 +124,7 @@ def vybrat_pasport(spisok: list) -> tuple[str, dict, bool]:
     papka, d = spisok[-1]
     if d['itog']['status'] == 'ne_provereno' and shag_stop(d).get('imya') in ('gen', None) and not doshel(d):
         for p2, d2 in reversed(spisok[:-1]):
-            if doshel(d2):
+            if doshel(d2) and shag_stop(d2).get('imya') != 'put':               # отказ на входе (нет размеров/фото) свежий прогон уже прошёл — старую причину не показываем
                 return p2, d2, True
     return papka, d, False
 

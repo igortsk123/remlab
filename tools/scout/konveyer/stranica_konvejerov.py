@@ -225,8 +225,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     vid = ITOG_SLOVOM.get(z['itog'], '?')
     zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
     v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
-    if chelovek and z.get('nastoyashchij'):                                         # директор: брак настоящий — подписи «перепроверяем» не будет
-        t['nastoyashchij'] = True
+    if chelovek and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
+        v['nastoyashchij'] = True
 
 
 def maski_itogov(k: dict) -> list[str]:
@@ -359,6 +359,13 @@ JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0
       'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
 
 
+def metka_versii(v: dict, k: dict) -> str:
+    """Подпись брака версии: конвейер под перепроверкой (`brak_podpis`), версия — брак, директор не назвал его настоящим, модель сделана до метки `brak_podpis_do` (новые модели — без подписи)."""
+    do = k.get('brak_podpis_do')
+    return PEREPROVERKA if (k.get('brak_podpis') and v['vid'] == 'brak' and not v.get('nastoyashchij')
+                            and (not do or v['kogda'] <= datetime.fromisoformat(do).timestamp())) else ''
+
+
 def znachok(vid: str, metka: str = '') -> str:
     if metka and vid == 'brak':
         return f'<span class="v brak pere">{S.esc(metka.upper())}</span>'
@@ -397,7 +404,7 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         podpis = ''
         if len(vidimye) > 1:
             podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
-        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, metka)
+        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, v.get('metka', ''))
     pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
             f'{pochemu}<div class=pair>{pic}{bloki}</div></div>')
@@ -447,8 +454,10 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         s_modelyu = [(n, t) for n, t in ryady if t['versii']]
         bez = [(n, t) for n, t in ryady if not t['versii']]
         schet = {v: sum(x == v for x in vidy.values()) for v in VIDY}
-        metka_k = PEREPROVERKA if k.get('brak_podpis') else ''                       # конвейер, где брак без слова директора «настоящий» — под перепроверкой
-        metka = lambda n, t: metka_k if vidy[n] == 'brak' and not t.get('nastoyashchij') else ''  # noqa: E731
+        for t in tovary.values():
+            for v in t['versii'].values():
+                v['metka'] = metka_versii(v, k)
+        metka = lambda n, t: (pokazat(t)[-1].get('metka') or '') if vidy[n] == 'brak' else ''  # noqa: E731  значок товара — как у показанной (последней) модели
         perepr = sum(bool(metka(n, t)) for n, t in tovary.items())
         html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n, t)) for n, t in s_modelyu]
         versii = [v for _, t in s_modelyu for v in pokazat(t)]
