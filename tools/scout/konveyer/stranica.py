@@ -55,6 +55,7 @@ GRUPPY = (  # порядок на странице; (ключ, заголово�
     ('netvhoda', 'Фото без фона не подготовлено', 'Модель не из чего строить, пока фото не вырезано.'),
     ('mv', 'Нужна модель по нескольким фото', 'У товара несколько фото; по одному фото модель не подменяем.'),
     ('gen', 'Платная машина не дала модель', 'К самому товару претензий нет — нужен повтор.'),
+    ('vrabote', 'Проверки не закончены', 'Товар не доведён до конца: ещё ни годен, ни брак.'),
     ('prochee', 'Остановились по другой причине', ''),
     ('ne3d', 'Не 3D — ковры и картины', 'Так решено: в 3D их не делаем.'),
     ('zerkalo', 'Зеркала', 'Делаются кодом, а не генерацией по фото.'),
@@ -67,6 +68,19 @@ def chitat_json(put: str):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def chitat_kartochki(fajly: list[str] | None) -> dict:
+    """Названия и типы товаров из входов прогона (`{номер: {…}}` или dop с ключом kartochki); несколько файлов дополняют друг друга."""
+    out = {}
+    for put in fajly or []:
+        d = chitat_json(put)
+        if not isinstance(d, dict):
+            raise SystemExit(f'не читается {put}')
+        for k, v in (d.get('kartochki') or d).items():
+            if isinstance(v, dict):
+                out.setdefault(k, {}).update({a: b for a, b in v.items() if b})
+    return out
 
 
 def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
@@ -91,12 +105,17 @@ def otkazy_formy(d: dict) -> list[dict]:
     return [p['otkaz'] for p in d.get('popytki') or [] if (p.get('otkaz') or {}).get('shag') == 'forma']
 
 
+def doshel(d: dict) -> bool:
+    """Прогон по товару дал результат: решение (готово / отказ) или хотя бы модель (шаг gen пройден)."""
+    return d['itog']['status'] in ('gotovo', 'ne_gotovo') or any(z.get('imya') == 'gen' and z.get('status') == 'proshla' for z in d['shagi'])
+
+
 def vybrat_pasport(spisok: list) -> tuple[str, dict, bool]:
-    """Свежий паспорт; но сбой генерации в свежем повторе не стирает уже принятое решение (готово / отказ) старого. → (папка, паспорт, повтор_не_дошёл)."""
+    """Свежий паспорт; но свежий повтор, не дошедший из-за машины или оборванный, не стирает прежний результат. → (папка, паспорт, показан_прежний)."""
     papka, d = spisok[-1]
-    if d['itog']['status'] == 'ne_provereno' and shag_stop(d).get('imya') == 'gen':
+    if d['itog']['status'] == 'ne_provereno' and shag_stop(d).get('imya') in ('gen', None) and not doshel(d):
         for p2, d2 in reversed(spisok[:-1]):
-            if d2['itog']['status'] in ('gotovo', 'ne_gotovo'):
+            if doshel(d2):
                 return p2, d2, True
     return papka, d, False
 
@@ -166,6 +185,9 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if re.search(r'драйвер mv|нужен вход mv|входа mv нет', pr):
         return 'mv', 'модель по нескольким фото ещё не подключена'
     imya, st = z.get('imya'), z.get('status')
+    if not imya:
+        posl = d['shagi'][-1].get('imya') if d['shagi'] else None
+        return 'vrabote', f'пройден шаг «{SHAG_RU.get(posl, posl)}», дальше ещё не проверяли' if posl else 'ещё не проверяли'
     if imya == 'gen':
         return 'gen', nadpis_generacii(pr)
     if imya == 'forma':
@@ -351,7 +373,7 @@ def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, povtor: 
         pic = f'<img class=foto src="{kd}-foto.jpg" alt="фото товара" loading=lazy>'
     dop = []
     if povtor:
-        dop.append('свежий повтор не дошёл, показано прежнее решение')
+        dop.append('свежий повтор не дошёл, показан прежний результат')
     if gruppa == 'forma':
         dop.append(chisla_formy(d))
     if gruppa == 'razmery':
@@ -407,6 +429,8 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
             continue
         papka, d, povtor = vybrat_pasport(vse[k])
         g, nadpis = razobrat(d, kart.get('role') or '')
+        if g == 'gen' and model_tovara(vse[k]):                       # «машина не дала модель» при лежащей модели прежней попытки — неправда
+            g, nadpis = 'vrabote', f'модель есть от прежней попытки, её не проверяли; повтор: {nadpis}'
         otkaz += d['itog']['status'] == 'ne_gotovo' and g not in ('ne3d', 'zerkalo')
         gr[g].append(stroka(k, g, nadpis, vse[k], d, povtor, kart, out, vyrezki, kadry))
     n = len(nomera)
@@ -431,19 +455,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description='Страница прогона конвейера из паспортов')
     ap.add_argument('--progon', action='append', required=True, help='папка прогона (можно несколько)')
     ap.add_argument('--vyhod', required=True, help='папка страницы')
-    ap.add_argument('--kartochki', help='json {номер: {role, name, params}} или dop прогона с ключом kartochki')
+    ap.add_argument('--kartochki', action='append', help='json {номер: {role, name, params}} или dop прогона с ключом kartochki (можно несколько)')
     ap.add_argument('--spisok', help='файл номеров, по одному в строке')
     ap.add_argument('--vyrezki', help='папка фото товаров без фона (для тех, у кого в паспорте фото нет)')
     ap.add_argument('--kadry', action='store_true', help='дорисовать кадры моделей без листа (Chromium, под heavy-slot)')
     a = ap.parse_args(argv)
-    kart = {}
-    if a.kartochki:
-        kart = chitat_json(a.kartochki)
-        if not isinstance(kart, dict):
-            ap.error(f'не читается {a.kartochki}')
-        kart = kart.get('kartochki') or kart
     spisok = K.chitat_spisok(a.spisok) if a.spisok else None
-    res = sobrat(a.progon, a.vyhod, kart, spisok, a.vyrezki, a.kadry)
+    res = sobrat(a.progon, a.vyhod, chitat_kartochki(a.kartochki), spisok, a.vyrezki, a.kadry)
     print(json.dumps(res, ensure_ascii=False))
     return 1 if res['bitye'] or not res['n'] else 0
 

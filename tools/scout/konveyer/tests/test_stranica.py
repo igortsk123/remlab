@@ -45,6 +45,7 @@ SLUCHAI = [
      'mv', 'фото несколько, их ещё не проверили глазом'),
     ('mv-drajver', stop('gen', 'ne_provereno', 'путь «несколько фото»: драйвер mv не подключён'), '', 'mv', 'модель по нескольким фото ещё не подключена'),
     ('gen', stop('gen', 'ne_provereno', 'драйвер не оставил сводки (код выхода 2); лог /a/b/c.log'), '', 'gen', 'запуск на платной машине сорвался'),
+    ('vrabote', pasport('ne_provereno', shag('put'), shag('gen')), '', 'vrabote', 'пройден шаг «генерация», дальше ещё не проверяли'),
     ('prochee', stop('upak', 'ne_proshla', 'больше 5 МБ', 'ne_gotovo'), '', 'prochee', 'остановился на шаге «сжатие»: больше 5 МБ'),
     ('ne3d', stop('put', 'ne_proshla', 'тип не 3D: роль «ковёр» — в 3D не делаем', 'ne_gotovo'), 'ковёр', 'ne3d', 'ковёр: в 3D не делаем'),
     ('zerkalo', stop('put', 'ne_provereno', 'нет вырезки товара: x'), 'зеркало', 'zerkalo', 'зеркало делается кодом; в этом прогоне модели нет'),
@@ -99,6 +100,20 @@ def test_svezhij_sboj_generacii_ne_stiraet_reshenie(tmp_path):
     vse, bitye = S.chitat_progony([str(tmp_path / 'a'), str(tmp_path / 'b')])
     papka, d, povtor = S.vybrat_pasport(vse['9:100001'])
     assert not bitye and povtor and d['itog']['status'] == 'ne_gotovo' and papka.startswith(str(tmp_path / 'a'))
+
+
+def test_sboj_povtora_ne_pryachet_uzhe_sgenerirovannoe(tmp_path):
+    polozhit(tmp_path, 'a', pasport('ne_provereno', shag('put'), shag('gen')), mtime=1000)
+    polozhit(tmp_path, 'b', stop('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), mtime=2000)
+    vse, _ = S.chitat_progony([str(tmp_path / 'a'), str(tmp_path / 'b')])
+    assert S.vybrat_pasport(vse['9:100001'])[2] is True
+
+
+def test_model_prezhnej_popytki_ne_nazyvaetsya_otsutstvuyushchej(tmp_path):
+    polozhit(tmp_path, 'a', stop('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), {'glb_syroy.glb': b'g' * 6000})
+    res = S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'))
+    assert res['gruppy'] == {'vrabote': 1}
+    assert 'модель есть от прежней попытки' in (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8')
 
 
 def test_svezhij_otkaz_na_vhode_zamenyaet_staroe(tmp_path):
