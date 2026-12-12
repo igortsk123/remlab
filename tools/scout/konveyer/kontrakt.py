@@ -32,6 +32,7 @@ IMYA_FAYLA = {
     'rgba': 'rgba.png',
     'glb_syroy': 'glb_syroy.glb',
     'glb_forma': 'glb_forma.glb',
+    'glb_shvy': 'glb_shvy.glb',
     'glb_cvet': 'glb_cvet.glb',
     'glb': 'glb.glb',
     'glb_tel': 'glb-tel.glb',

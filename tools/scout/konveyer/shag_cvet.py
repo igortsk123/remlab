@@ -461,6 +461,18 @@ def bez_mashiny(tovar) -> bool:
     return KD.est(tovar)
 
 
+def _forma_vhod(tovar, K):
+    """Форма для цвета: `glb_shvy` (после шага швов кодом, З15), если он объявлен в `vhod` шага (к2–к4) и записан; иначе `glb_forma` (к1: шаг швов не стоит)."""
+    for imya in ('glb_shvy', 'glb_forma'):
+        if tovar.razresheno is not None and imya not in tovar.razresheno:
+            continue
+        try:
+            return tovar.fayl(imya)
+        except K.NetFayla:
+            continue
+    raise K.NetFayla('нет файла формы (glb_forma / glb_shvy) от предыдущих шагов')
+
+
 def run(tovar, kontekst):
     """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
     ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
@@ -472,7 +484,7 @@ def run(tovar, kontekst):
         return KD.propustit(tovar, 'glb_forma', 'glb_cvet', 'цвет')
     t0 = time.time()
     try:
-        glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+        glb, foto = _forma_vhod(tovar, K), tovar.fayl('rgba')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     dop = getattr(kontekst, 'dop', None) or {}

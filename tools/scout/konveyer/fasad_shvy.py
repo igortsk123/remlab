@@ -247,12 +247,17 @@ def shvy_foto(gray, al, R):
     inside = cv2.erode((al > 0.95).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     binr = (dark > R['kontrast_min']) & inside
     binr = cv2.morphologyEx(binr.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
-    return linii(binr, R), binr
+    light = (-dark > R['kontrast_min']) & inside                                   # светлее локального фона: край ниши/торец — только опора шва
+    light = cv2.morphologyEx(light.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
+    ny = gray.shape[0]
+    sv = [t for t in linii(light, R) if t['vid'] == 'v' and (t['hi'] - t['lo']) / ny >= R['opora_svetlaya_dlina_dolya']]     # только ВЕРТИКАЛИ достаточной длины: стенка ниши, торец ящика (ящичные швы упираются в них); светлые горизонтальные кромки и блики по дереву швы не держат
+    return linii(binr, R), binr, sv
 
 
-def opora(sh, nx, ny, R):
+def opora(sh, nx, ny, R, extra=()):
     """Шов конструктивный, если оба конца упираются в кромку фасада или в другой (перпендикулярный) шов; отрезок посреди панели — рисунок дерева, тень, ручка, не шов.
-    Повторяется до устойчивости (шов без опоры снимает опору у соседей). → (оставшиеся, отброшенные)."""
+    Повторяется до устойчивости (шов без опоры снимает опору у соседей). `extra` — опорные линии, которые сами не режутся и не снимаются (светлые края: стенка ниши, торец ящика — на фото
+    они светлее фона, а не темнее, поэтому швом не видны, но ящичный шов в них упирается; 96864005, r4 12.12). → (оставшиеся, отброшенные)."""
     tol = R['opora_dolya'] * nx
     keep = list(sh)
     out = []
@@ -264,7 +269,7 @@ def opora(sh, nx, ny, R):
                 if x < tol or x > nx - tol or y < tol or y > ny - tol:
                     continue
                 sup = False
-                for t in keep:
+                for t in keep + list(extra):
                     if t is s or t['vid'] == s['vid']:
                         continue
                     if t['vid'] == 'v':
@@ -394,6 +399,48 @@ def shvy_modeli(V, pl, R, nx):
     return linii(binr, R), hm
 
 
+def glubokie_linii(V, pl, R, nx):
+    """Прямые ступени формы ДО прорезки: впадины глубже 2,5 глубин канавки (стенка ниши, торец ящика). Шов фото, совпавший с такой ступенью, уже есть в геометрии — канавку рядом
+    не режем (24 px параллакса между краем ниши на фото и на форме давали двойную линию: ТВ-тумба 96864005, r4 12.12). → список линий в пикселях кадра."""
+    import cv2
+    from scipy.interpolate import griddata
+    Wf, Hf = pl['a1'] - pl['a0'], pl['b1'] - pl['b0']
+    ny = max(8, int(round(nx * Hf / Wf)))
+    a, b, h = V @ pl['ex'], V @ pl['ey'], V @ pl['nf'] - pl['off']
+    d = R['glubina_dolya'] * Wf
+    keep = (h > -3 * d) & (h < _tolh(pl, R)) & (a > pl['a0']) & (a < pl['a1']) & (b > pl['b0']) & (b < pl['b1'])
+    if keep.sum() < 10:
+        return []
+    ga = pl['a0'] + (np.arange(nx) + 0.5) / nx * Wf
+    gb = pl['b1'] - (np.arange(ny) + 0.5) / ny * Hf
+    GA, GB = np.meshgrid(ga, gb)
+    hm = griddata(np.stack([a[keep], b[keep]], 1), h[keep], (GA, GB), method='linear', fill_value=0.0)
+    deep = (hm < -2.5 * d).astype(np.uint8)
+    # ниша/проём: вершины глубже 3 глубин канавки отброшены выше (keep) — на их месте «дыра» без вершин; её тоже считаем глубокой (иначе линейная интерполяция заливает нишу ровным склоном)
+    cover = np.zeros((ny, nx), np.uint8)
+    ix = np.clip(((a[keep] - pl['a0']) / Wf * nx).astype(int), 0, nx - 1)
+    iy = np.clip(((pl['b1'] - b[keep]) / Hf * ny).astype(int), 0, ny - 1)
+    cover[iy, ix] = 1
+    cover = cv2.dilate(cover, np.ones((9, 9), np.uint8))
+    hole = cv2.morphologyEx((cover == 0).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+    deep = deep | hole
+    deep = cv2.morphologyEx(deep, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    kraj = deep & ~cv2.erode(deep, np.ones((3, 3), np.uint8), iterations=2)                    # край впадины — тонкая линия: ступень формы
+    return linii(kraj > 0, R)
+
+
+def sovpal_s_geometriej(s, gl, nx, ny, R):
+    """Шов фото s лежит на ступени формы (та же ориентация, ≤ `est_v_modeli_dolya` ширины, перекрытие по длине ≥ 70 % шва) → (линия | None)."""
+    lim = R['est_v_modeli_dolya'] * nx
+    for g in gl:
+        if g['vid'] != s['vid'] or abs(g['pos'] - s['pos']) > lim:
+            continue
+        ov = min(g['hi'], s['hi']) - max(g['lo'], s['lo'])
+        if ov >= 0.7 * (s['hi'] - s['lo']):
+            return g
+    return None
+
+
 def v_ploskost(sh, pl, nx):
     """Швы в пикселях выпрямленного кадра → отрезки в плоскости (a0,b0,a1,b1) и доли для паспорта."""
     Wf, Hf = pl['a1'] - pl['a0'], pl['b1'] - pl['b0']
@@ -492,7 +539,7 @@ def shag(V, F, square, R=None, preview=None):
     pas['fasad'] = {'kren_grad': round(pl['kren_grad'], 2), 'yaw_grad': round(pl['yaw_grad'], 2), 'pitch_grad': round(pl['pitch_grad'], 2), 'shirina_kuba': round(pl['a1'] - pl['a0'], 4), 'vysota_kuba': round(pl['b1'] - pl['b0'], 4),
                     'sigma_ploskosti_dolya': round(pl['sigma_h'] / (pl['a1'] - pl['a0']), 5)}
     gray, al = vypryamit(square, pl, cam, nx)
-    sh, binr = shvy_foto(gray, al, R)
+    sh, binr, sv = shvy_foto(gray, al, R)
     # уточнение крена по самим швам: габарит формы (волнистый борт) может ошибиться на градусы; швы на выпрямленном фото должны лечь по осям
     naklon, nl = _naklon_linij(binr, R)
     pas['naklon_shvov_grad'] = None if naklon is None else round(naklon, 2)
@@ -501,18 +548,30 @@ def shag(V, F, square, R=None, preview=None):
         for sgn in (-1.0, 1.0):
             pl2 = povernut_ploskost(pl, sgn * naklon)
             g2, a2 = vypryamit(square, pl2, cam, nx)
-            s2, b2 = shvy_foto(g2, a2, R)
+            s2, b2, sv2 = shvy_foto(g2, a2, R)
             n2, _ = _naklon_linij(b2, R)
             if n2 is not None and (best is None or abs(n2) < best[0]):
-                best = (abs(n2), pl2, g2, a2, s2, b2)
+                best = (abs(n2), pl2, g2, a2, s2, b2, sv2)
         if best is not None and best[0] < abs(naklon):
-            _, pl, gray, al, sh, binr = best
+            _, pl, gray, al, sh, binr, sv = best
             pas['fasad']['kren_grad'] = round(pl['kren_grad'], 2)
             pas['naklon_posle_grad'] = round(best[0], 2)
     ny = gray.shape[0]
     pas['shvov_foto_syryh'] = len(sh)
-    sh, otbr = opora(sh, nx, ny, R)
+    pas['syrye_spisok'] = [{'vid': o['vid'], 'pos': round(o['pos'], 1), 'lo': round(o['lo'], 1), 'hi': round(o['hi'], 1)} for o in sh]              # пиксели кадра nx×ny — для разбора отбросов
+    pas['svetlye_opory'] = [{'vid': o['vid'], 'pos': round(o['pos'], 1), 'lo': round(o['lo'], 1), 'hi': round(o['hi'], 1)} for o in sv]
+    pas['kadr_px'] = [nx, ny]
+    sh, otbr = opora(sh, nx, ny, R, extra=sv)
     pas['otbrosheno_bez_opory'] = len(otbr)
+    pas['opor_svetlyh'] = len(sv)
+    # отброшенные швы — поимённо (вид, положение, длина — доли кадра): проверка идёт по списку после опоры, поэтому отброс виден отдельно и глазом (r4, 12.12)
+    pas['otbrosheno_spisok'] = [{'vid': o['vid'], 'pos_dolya': round(o['pos'] / (nx if o['vid'] == 'v' else ny), 3),
+                                 'dlina_dolya': round((o['hi'] - o['lo']) / (ny if o['vid'] == 'v' else nx), 3)} for o in otbr]
+    korotkie = [t for t in sh if (t['hi'] - t['lo']) / (ny if t['vid'] == 'v' else nx) < R['shov_min_dolya']]
+    sh = [t for t in sh if t not in korotkie]
+    pas['korotkih_ne_rezhem'] = len(korotkie)                                                # обрезки у кромки (< 30 % стороны) — тень/кромка, не шов
+    dlinnye = [o for o in pas['otbrosheno_spisok'] if o['dlina_dolya'] >= R['dlinnyj_otbros_dolya']]
+    pas['otbrosheno_dlinnyh'] = len(dlinnye)
     pas['shvov_foto'] = len(sh)
     if preview:
         _preview(preview, gray, binr, sh, None)
@@ -522,7 +581,16 @@ def shag(V, F, square, R=None, preview=None):
     if len(sh) > R['max_shvov']:
         pas['prichina'] = f'швов на фото {len(sh)} > {R["max_shvov"]} — похоже на узор, не режем'
         return None, None, pas
-    seg, dol = v_ploskost(sh, pl, nx)
+    gl = glubokie_linii(p, pl, R, nx)
+    est = [(t, sovpal_s_geometriej(t, gl, nx, ny, R)) for t in sh]
+    est = [(t, g) for t, g in est if g is not None]
+    est_ids = {id(t) for t, _g in est}
+    rezat = [t for t in sh if id(t) not in est_ids]
+    pas['est_v_geometrii'] = [{'vid': t['vid'], 'pos_foto_dolya': round(t['pos'] / (nx if t['vid'] == 'v' else ny), 4), 'pos_formy_dolya': round(g['pos'] / (nx if g['vid'] == 'v' else ny), 4)} for t, g in est]
+    if not rezat:
+        pas['prichina'] = 'все швы фото уже есть в геометрии формы — не режем'
+        return None, None, pas
+    seg, dol = v_ploskost(rezat, pl, nx)
     pas['shvy'] = dol
     p2, F2, rep = prorezat(p, F, pl, seg, R)
     pas['prorezka'] = rep
@@ -537,7 +605,8 @@ def shag(V, F, square, R=None, preview=None):
         import cv2
         hv = np.clip(hm / (2.0 * pas['prorezka']['glubina_d']) * 127 + 128, 0, 255).astype(np.uint8)
         cv2.imwrite(preview.replace('.png', '-hm.png'), cv2.applyColorMap(hv, cv2.COLORMAP_JET))
-    pv = proverka(sh, sm, hm, pas['prorezka']['glubina_d'], nx, ny, R)
+    pv = proverka(rezat, sm, hm, pas['prorezka']['glubina_d'], nx, ny, R)
+    pv['est_v_geometrii'] = len(est)                                                           # эти швы фото совпали со ступенью формы — реализованы геометрией, не канавкой
     pas['proverka'] = pv
     ok = pv['ok']
     pas['sovpalo_foto_forma'] = bool(ok)
@@ -548,6 +617,8 @@ def shag(V, F, square, R=None, preview=None):
         return None, None, pas
     V2 = p2 / cam['s'] + cam['c']
     pas['status'] = 'rezano'
+    if dlinnye:
+        pas['somnenie'] = f'отброшено {len(dlinnye)} длинных линий без опоры (рисунок дерева или потерянный шов) — смотрит глаз: {dlinnye}'
     pas['vremya_s'] = round(time.time() - t0, 1)
     return V2, F2, pas
 
