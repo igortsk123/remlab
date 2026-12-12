@@ -300,6 +300,12 @@ back = SA.restore(turned, pose)
 ok('возврат в свои оси — вершины на месте', float(np.abs(np.asarray(back.vertices) - np.asarray(shape.vertices)).max()) < 1e-6)
 thin = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
 thin.paste((10, 10, 10, 255), (124, 8, 132, 248))
+cube = W.to_cube(np.asarray(shape.vertices), 16.0, 8.0)[0]     # фото под углом: поворот и наклон вместе (тумба Дигарс: пошаговый поиск оставлял «в лоб»)
+u, v, _d = W.project_cube(cube, SA.FOV_RAD, dist, 1.3)
+mask = W.surface_mask(u, v, shape.faces, 512) > 0
+slant = Image.fromarray(np.dstack([np.full(mask.shape + (3,), 120, np.uint8), (mask * 255).astype(np.uint8)]), 'RGBA')
+_t, p16 = SA.align(shape, slant)
+ok('фото под углом 16°/8° — поза найдена', abs(p16['yaw_deg'] - 16) <= 5 and abs(p16['pitch_deg'] - 8) <= 5, (p16['yaw_deg'], p16['pitch_deg'], p16['iou'], p16['iou_stepwise']))
 none, bad_pose = SA.align(shape, thin)
 ok('силуэт не совпал → сетка не отдаётся', none is None and bad_pose['iou'] < W.MIN_FIT_IOU, bad_pose['iou'])
 
