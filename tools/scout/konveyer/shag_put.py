@@ -38,6 +38,7 @@ import views_gate as VG  # noqa: E402  ворота ракурсов (ветка
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — единственный список ролей «рисует код»
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
+import views_glaz as VGL  # noqa: E402  «глаз» нейросетью вместо ручных записей verdicts (T-20261212-06): одна точка вызова ниже
 
 
 def _key(nomer: str) -> str:
@@ -161,6 +162,8 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     except OSError:
         sha['pravila'] = 'net'
     sha['obhod'] = (dop.get('obhod') or {}).get(VG.norm(tovar.nomer), '')
+    if VGL.aktiven(dop, VGL.config(dop.get('glaz_pravila'))):                  # глаз выключен — хеш прежний байт в байт; включён — смена настройки пересчитывает шаг
+        sha['glaz'] = K.sha_dannyh(VGL.config(dop.get('glaz_pravila')))
     sha['razmery'] = (dop.get('razmery') or {}).get(tovar.nomer) if isinstance(dop.get('razmery'), dict) else None
     return sha
 
@@ -209,9 +212,14 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     except (OSError, ValueError) as e:
         return K.ne_provereno(f'правила ворот не читаются: {type(e).__name__}: {str(e)[:100]}')
     pv = VG.product_views(nomer, row, r)
+    r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)           # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
     n_av = len(pv['usable'])
     zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note']}
-    chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz)}
+    chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz), **VGL.chisla(glaz)}
+    if glaz:
+        zhurnal['glaz'] = glaz
+    if pv.get('kto'):
+        zhurnal['kto_smotrel'] = pv['kto']
     if tekstil2:
         chisla['tretij_s_modeli'] = 'высота: текстиль без высоты по природе — берётся с модели на шаге «форма», не выдумывается'
     if not pv['known']:

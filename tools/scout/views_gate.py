@@ -166,6 +166,8 @@ def product_views(sku: str, row: dict | None = None, r: dict | None = None) -> d
             v1 = {c.get('view'): c for c in p.get('v1plus_cutouts', [])}
     verd = r['verdicts'].get(key) or {}
     out['eye'] = bool(verd)               # запись в verdicts = товар смотрели глазом (годные кадры — `seen`, негодные — `reject`/`extra_rejected`)
+    if verd:
+        out['kto'] = 'нейросеть' if verd.get('nejroset') else 'человек'      # кто смотрел (T-20261212-06: нейросеть пишет вердикт в том же формате, что человек)
     taken_sil = []
     for f in sorted(ent.get('files', []), key=lambda f: (f['file'] != 'v0.png', f['file'])):
         name = f['file']
@@ -279,6 +281,8 @@ def check_launch(skus: list[str], inputs: dict, bypass_items=None, r: dict | Non
         rep = {'sku': sku, 'available': n_av, 'taken': n_job, 'taken_from': jnote, 'usable': [u['view'] for u in pv['usable']], 'rejected': pv['rejected'],
                'known': pv['known'], 'eye': pv['eye'], 'verdict': 'ok', 'reason': '', 'final': True}
         key = norm(sku)
+        if pv.get('kto'):
+            rep['kto'] = pv['kto']
         why_bypass = bypass.get(key, '')
         multi = pv['known'] and n_av >= r['min_usable']
         zag = key in prep

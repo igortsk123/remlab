@@ -1,0 +1,13 @@
+{
+  "_why": "Настройка «глаза» (tools/scout/views_glaz.py, план views-glaz-avto-01, T-20261212-06, слово владельца TG 5046): нейросеть по подписке Claude вместо ручных записей verdicts при ≥ 2 пригодных кадрах. on=false возвращает ручные записи (ворота views_gate остаются жёсткими, глаз только пишет вердикт). Ручная запись в views-gate.json → verdicts всегда главнее нейросети.",
+  "on": true,
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_kadrov": 8,
+  "px": 1024,
+  "fon": 214,
+  "prompt_version": "v1",
+  "min_uverennost": "srednyaya",
+  "kesh_dir": "~/remlab-logs/glaz-kesh",
+  "timeout_s": 600
+}
