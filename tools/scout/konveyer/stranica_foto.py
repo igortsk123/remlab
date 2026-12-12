@@ -18,29 +18,33 @@ SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 
-PRICHINY = (  # (начало причины ворот, код, словами)
-    ('нет вырезки', 'interer', 'интерьер или фон: товар не вырезается'),
-    ('не прошёл правило альфы', 'net_vyrezki', 'нет чистой вырезки (например, крупный план детали)'),
-    ('вырезка касается рамки', 'obrezan', 'товар касается края кадра (обрезан)'),
-    ('пусто после снятия тени', 'pusto', 'пустой кадр'),
-    ('повтор того же угла', 'tot_zhe_ugol', 'тот же ракурс, что уже есть'),
+PRICHINY = (  # (начало причины ворот, код для счёта, словами для листа)
+    ('нет вырезки', 'interer', 'вокруг комната, товар не отделить от фона'),
+    ('не прошёл правило альфы', 'net_vyrezki', 'фон не убирается начисто (часто это крупный план)'),
+    ('вырезка касается рамки', 'obrezan', 'товар обрезан краем кадра'),
+    ('пусто после снятия тени', 'pusto', 'пустое фото'),
+    ('повтор того же угла', 'tot_zhe_ugol', 'такой же ракурс уже есть'),
+)
+GLAZOM = (  # вердикт глазом пишут для себя — на лист идут только эти слова
+    (r'дверц|ящик|ярус', 'открыты дверцы или ящики'),
+    (r'лежа', 'на фото товар лежит'),
 )
 GRUPPY = (
-    ('odin_kadr', 'В карточке одно фото', 'Добавить в MCP ещё хотя бы один ракурс: сбоку или сзади, товар целиком, двери и ящики закрыты, на чистом фоне.'),
-    ('odin_godnyj', 'Фото несколько, годится одно', 'Нужен ещё один ракурс целиком, двери и ящики закрыты, на чистом фоне. Под каждым кадром — почему не подошёл.'),
-    ('ni_odnogo', 'Годных фото нет', 'Ни один кадр карточки не прошёл проверку: нужен ракурс целиком, двери и ящики закрыты, на чистом фоне.'),
-    ('uzhe_dva', 'Годных уже два и больше', 'По нынешним правилам эти товары идут по нескольким фото: в MCP добавлять нечего.'),
-    ('net_foto', 'Фото нет', 'У нас нет ни одного кадра этого товара.'),
-    ('ne_provereno', 'Кадры не проверены', 'У нас нет списка кадров этого товара.'),
+    ('odin_kadr', 'В карточке одно фото', 'Нужно ещё хотя бы одно: сбоку или сзади, товар целиком, двери и ящики закрыты, фон чистый.'),
+    ('odin_godnyj', 'Фото несколько, подходит одно', 'Нужно ещё одно: товар целиком, двери и ящики закрыты, фон чистый. Под каждым фото — почему не подошло.'),
+    ('ni_odnogo', 'Подходящих фото нет', 'Нужно фото: товар целиком, двери и ящики закрыты, фон чистый.'),
+    ('uzhe_dva', 'Фото уже хватает', 'Добавлять ничего не нужно.'),
+    ('net_foto', 'Фото нет', 'У нас нет ни одного фото этого товара.'),
+    ('ne_provereno', 'Фото не проверены', 'У нас нет списка фото этого товара.'),
 )
 
 
 def kod_otkaza(prichina: str) -> tuple[str, str]:
-    """Причина ворот → (код, словами). Всё, что не из кода ворот, — вердикт глазом: его текст как есть."""
+    """Причина ворот → (код, словами). Всё, что не из кода ворот, — вердикт глазом."""
     for nachalo, kod, slovami in PRICHINY:
         if prichina.startswith(nachalo):
             return kod, slovami
-    return 'glaz', S.chistaya(re.sub(r'^вердикт .*?\d\d:\d\d(?: \(глазом\))?:\s*', '', prichina), 160)   # кто и когда смотрел — не для листа
+    return 'glaz', next((slovami for obr, slovami in GLAZOM if re.search(obr, prichina)), 'не подходит для модели')
 
 
 def gruppa(kadrov: int, godnyh: int, izvestno: bool) -> str:
@@ -60,7 +64,7 @@ def prinyat_vruchnuyu(kadry_: list[dict], put: dict) -> None:
     m = re.search(r'\b(v\d+) годен, правило', str(put.get('prichina') or '')) if put.get('obhod') else None
     for x in kadry_:
         if m and x['view'].rsplit('.', 1)[0] == m.group(1):
-            x.update(godnyj=True, kod='', slovami='проверка ошиблась, кадр принят вручную')
+            x.update(godnyj=True, kod='', slovami='проверили глазами')
 
 
 def put_odno(vse: dict) -> list[str]:
@@ -97,7 +101,7 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
     vse, _ = S.chitat_progony(progony)
     os.makedirs(os.path.join(out, 'foto-kadry'), exist_ok=True)
     gr = {g: [] for g, _, _ in GRUPPY}
-    prichiny = collections.Counter()
+    prichiny, slovami = collections.Counter(), collections.Counter()
     nomera = put_odno(vse)
     for k in nomera:
         kart = kartochki.get(k) or {}
@@ -110,22 +114,23 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
             imya = f'foto-kadry/{k.replace(":", "_", 1)}-{x["view"].rsplit(".", 1)[0]}.jpg'
             S.foto_jpg(x['path'], os.path.join(out, imya), 260)
             if x['godnyj']:
-                podpis = '<b class=ok>годен</b>' + (f'<br>{S.esc(x["slovami"])}' if x['slovami'] else '')
+                podpis = '<b class=ok>подходит</b>' + (f'<br>{S.esc(x["slovami"])}' if x['slovami'] else '')
             else:
                 prichiny[x['kod']] += 1
-                podpis = f'<b class=no>не годен · {S.esc(x["kod"])}</b><br>{S.esc(x["slovami"])}'
-            cells += f'<figure><a href="{imya}"><img src="{imya}" alt="кадр {S.esc(x["view"])}" loading=lazy></a><figcaption>{podpis}</figcaption></figure>'
-        gr[g].append(f'<div class=row><div class=h><b>{S.esc(kart.get("name") or k)}</b><span class=id>{S.esc(kart.get("role") or "")} · …{k[-6:]}</span></div>'
-                     f'<div class=s>кадров: {len(spisok)}, годных: {godnyh}</div><div class=kadry>{cells}</div></div>')
+                slovami[x['slovami']] += 1
+                podpis = f'<b class=no>не подходит</b><br>{S.esc(x["slovami"])}'
+            cells += f'<figure><a href="{imya}"><img src="{imya}" alt="фото товара" loading=lazy></a><figcaption>{podpis}</figcaption></figure>'
+        gr[g].append(f'<div class=row><div class=h><b>{S.esc(kart.get("name") or k)}</b><span class=id>{S.esc(kart.get("role") or "")}</span></div>'
+                     f'<div class=s>фото: {len(spisok)}, подходит: {godnyh}</div><div class=kadry>{cells}</div></div>')
     kol = {g: len(v) for g, v in gr.items() if v}
     css = (S.CSS + '.kadry{display:flex;flex-wrap:wrap;gap:8px}figure{margin:0;width:200px;font-size:12px;color:#444}figure img{width:100%;max-height:220px;object-fit:contain}'
            '.ok{color:#070}.no{color:#a00}@media(max-width:480px){figure{width:calc(50% - 4px)}}')
-    svod = ''.join(f'<li>{S.esc(next((s for _, c, s in PRICHINY if c == kod), "отвергнут глазом"))}: <b>{n}</b></li>' for kod, n in prichiny.most_common())
-    head = (f'<h1>Чего не хватает в фото: {len(nomera)} товаров, которые идут по одному фото</h1><div class=s><a href="./">← итог по всем товарам</a></div>'
-            + (f'<div class=s>Почему не подошли кадры (считаны кадры, не товары):</div><ul>{svod}</ul>' if svod else ''))
+    svod = ''.join(f'<li>{S.esc(t)}: <b>{n}</b></li>' for t, n in slovami.most_common())
+    head = (f'<h1>Каких фото не хватает: {len(nomera)} товаров с одним подходящим фото или без него</h1><div class=s><a href="./">← все товары</a></div>'
+            + (f'<div class=s>Почему фото не подошли (сколько фото):</div><ul>{svod}</ul>' if svod else ''))
     body = ''.join(f'<section><h2>{S.esc(t)} — {len(gr[g])}</h2><p class=help>{S.esc(h)}</p>{"".join(gr[g])}</section>' for g, t, h in GRUPPY if gr[g])
     with open(os.path.join(out, 'foto.html'), 'w', encoding='utf-8') as f:
-        f.write(f'{S.HEAD}<title>Чего не хватает в фото</title><style>{css}</style></head><body>{head}{body}</body></html>')
+        f.write(f'{S.HEAD}<title>Каких фото не хватает</title><style>{css}</style></head><body>{head}{body}</body></html>')
     return {'n': len(nomera), 'gruppy': kol, 'prichiny': dict(prichiny)}
 
 

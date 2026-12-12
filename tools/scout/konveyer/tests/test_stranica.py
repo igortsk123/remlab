@@ -2,6 +2,7 @@
 import glob
 import json
 import os
+import re
 
 import pytest
 
@@ -26,29 +27,29 @@ def stop(imya, st, pr, itog='ne_provereno'):
 OTKAZ_DYRA = {'nomer': 1, 'prichina': 'после отказа', 'otkaz': {'shag': 'forma', 'kod': 'dyra', 'rychag': 'zerno_plus1'}}
 
 SLUCHAI = [
-    ('gotovo', pasport('gotovo', shag('put')), '', 'gotovo', 'все машинные проверки пройдены, ждёт приёмки глазом'),
+    ('gotovo', pasport('gotovo', shag('put')), '', 'gotovo', 'Прошёл проверки.'),
     ('forma-kody', pasport('ne_gotovo', shag('put'), shag('forma', 'ne_proshla', 'proporcii: …', chisla={'prichiny_kody': ['proporcii', 'dyra']})), '',
-     'forma', 'пропорции не сходятся с карточкой; в модели дыра там, где на фото предмет'),
+     'forma', 'Брак: пропорции не как у товара, в модели дыра.'),
     ('forma-povtor', pasport('ne_provereno', shag('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), popytki=[OTKAZ_DYRA]), '',
-     'forma', 'в модели дыра там, где на фото предмет; повтор: платная машина не закончила за 30 мин'),
-    ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом: слабый клин'), '', 'forma_glaz', 'проверить не смогли: слабый клин'),
-    ('cvet', stop('cvet', 'ne_proshla', 'часть вне мерки', 'ne_gotovo'), '', 'cvet', 'цвет модели не сходится с фото'),
+     'forma', 'Брак: в модели дыра. Повторить не получилось: сервер не успел.'),
+    ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом: слабый клин'), '', 'forma_glaz', 'Форму проверить не смогли.'),
+    ('cvet', stop('cvet', 'ne_proshla', 'часть вне мерки', 'ne_gotovo'), '', 'cvet', 'Брак: цвет не как на фото.'),
     ('razmery', stop('put', 'ne_proshla', 'нет размеров в карточке: известно 2 из 3 габаритов (ширина, высота, глубина)'), '',
-     'razmery', 'в карточке не хватает размера: известно 2 из 3'),
+     'razmery', 'Не запускали: в карточке нет всех размеров.'),
     ('netfoto', stop('put', 'ne_proshla', 'нет пригодного фото: ни один кадр карточки не прошёл ворота ракурсов', 'ne_gotovo'), '',
-     'netfoto', 'ни один кадр карточки не подошёл'),
+     'netfoto', 'Не запускали: нет подходящего фото.'),
     ('netvhoda', stop('put', 'ne_provereno', 'нет вырезки товара: /a/b/9_1.rgba.png (шаг входа не подготовлен)'), '',
-     'netvhoda', 'фото товара без фона не подготовлено'),
+     'netvhoda', 'Не запускали: с фото не убран фон.'),
     ('mv-vhod', stop('put', 'ne_provereno', '9:1: в задании одно фото (одиночная вырезка), а пригодных ракурсов 4: v0.png'), '',
-     'mv', 'подходящих фото 4, а вход для модели по нескольким фото не собран'),
+     'mv', 'Не запускали: модель по нескольким фото пока не делаем.'),
     ('mv-glaz', stop('put', 'ne_provereno', '9:1: пригодных ракурсов 2 (v0.png, v2.png), но ракурсы не проверены глазом'), '',
-     'mv', 'фото несколько, их ещё не проверили глазом'),
-    ('mv-drajver', stop('gen', 'ne_provereno', 'путь «несколько фото»: драйвер mv не подключён'), '', 'mv', 'модель по нескольким фото ещё не подключена'),
-    ('gen', stop('gen', 'ne_provereno', 'драйвер не оставил сводки (код выхода 2); лог /a/b/c.log'), '', 'gen', 'запуск на платной машине сорвался'),
-    ('vrabote', pasport('ne_provereno', shag('put'), shag('gen')), '', 'vrabote', 'пройден шаг «генерация», дальше ещё не проверяли'),
-    ('prochee', stop('upak', 'ne_proshla', 'больше 5 МБ', 'ne_gotovo'), '', 'prochee', 'остановился на шаге «сжатие»: больше 5 МБ'),
-    ('ne3d', stop('put', 'ne_proshla', 'тип не 3D: роль «ковёр» — в 3D не делаем', 'ne_gotovo'), 'ковёр', 'ne3d', 'ковёр: в 3D не делаем'),
-    ('zerkalo', stop('put', 'ne_provereno', 'нет вырезки товара: x'), 'зеркало', 'zerkalo', 'зеркало делается кодом; в этом прогоне модели нет'),
+     'mv', 'Не запускали: фото несколько, их ещё не посмотрели.'),
+    ('mv-drajver', stop('gen', 'ne_provereno', 'путь «несколько фото»: драйвер mv не подключён'), '', 'mv', 'Не запускали: модель по нескольким фото пока не делаем.'),
+    ('gen', stop('gen', 'ne_provereno', 'драйвер не оставил сводки (код выхода 2); лог /a/b/c.log'), '', 'gen', 'Генерации нет: запуск сорвался.'),
+    ('vrabote', pasport('ne_provereno', shag('put'), shag('gen')), '', 'vrabote', 'Дошли до шага «генерация», дальше не проверяли.'),
+    ('prochee', stop('upak', 'ne_proshla', 'больше 5 МБ', 'ne_gotovo'), '', 'prochee', 'Остановились на шаге «сжатие».'),
+    ('ne3d', stop('put', 'ne_proshla', 'тип не 3D: роль «ковёр» — в 3D не делаем', 'ne_gotovo'), 'ковёр', 'ne3d', 'Ковёр: кладём плоской картинкой.'),
+    ('zerkalo', stop('put', 'ne_provereno', 'нет вырезки товара: x'), 'зеркало', 'zerkalo', 'Зеркало делаем без генерации. Модели пока нет.'),
 ]
 
 
@@ -58,30 +59,25 @@ def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
 
 
 @pytest.mark.parametrize('prichina,slovami', [
-    ('форма не получена: pull_slow (код выхода 1); лог /a/b/c.log', 'платная машина слишком долго скачивала программу модели'),
-    ('форма не получена: причина не указана (код выхода 1); лог /a/b/c.log', 'платная машина не дала модель, причина в прогоне не записана'),
-    ('форма не получена: novyj_ishod (код выхода 1); лог /a/b/c.log', 'платная машина не дала модель'),
-    ('что-то новое; лог /a/b/c.log', 'генерация не прошла: что-то новое'),
+    ('форма не получена: pull_slow (код выхода 1); лог /a/b/c.log', 'сервер не успел'),
+    ('форма не получена: причина не указана (код выхода 1); лог /a/b/c.log', 'причина не записана'),
+    ('форма не получена: novyj_ishod (код выхода 1); лог /a/b/c.log', 'причина не записана'),
+    ('что-то новое; лог /a/b/c.log', 'причина не записана'),
 ])
 def test_nadpis_generacii_bez_putej_i_kodov(prichina, slovami):
     assert S.nadpis_generacii(prichina) == slovami
 
 
-def test_popytki_slovami_i_povtory_odnoj_strokoj():
-    d = {'popytki': [{'prichina': 'odno: fit'}, {'prichina': 'odno: fit+d1'},
-                     {'otkaz': {'shag': 'cvet', 'kod': 'cvet', 'rychag': 'pereschet_chastej'}},
-                     {'otkaz': {'shag': 'forma', 'kod': 'dyra', 'rychag': 'zerno_plus1'}}]}
-    assert S.popytki_slovami(d) == ['генерация по одному фото ×2', 'после отказа на шаге «цвет» — пересчёт цвета по частям',
-                                    'после отказа «в модели дыра там, где на фото предмет» — другое зерно генерации']
-
-
-def test_rychagi_vse_nazvany():
-    """Новый рычаг в `povtor.py` без слова здесь читался бы как «повтор» — тогда тест падает."""
-    from tools.scout.konveyer import povtor
-    with open(povtor.__file__, encoding='utf-8') as f:
-        src = f.read()
-    for r in S.RYCHAGI:
-        assert f"'{r}'" in src, r
+def test_na_stranice_net_kodov_i_chisel_merki(tmp_path):
+    """TG 5183: страницу читает владелец — ни кода причины, ни чисел мерки, ни номера товара, ни истории повторов в видимом тексте нет."""
+    d = pasport('ne_gotovo', shag('put'), shag('forma', 'ne_proshla', 'novyj_kod: IoU 0,34; ΔE 4,9', chisla={'karta_sm': [1, 2, 3], 'syroj_sm': [4, 5, 6]}),
+                popytki=[OTKAZ_DYRA, {'prichina': 'odno: fit'}], dollary_vsego=0.0)
+    polozhit(tmp_path, 'a', d)
+    S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'), {'9:100001': {'name': 'Стул', 'role': 'стул'}})
+    vidno = re.sub(r'<style>.*?</style>|<script.*?</script>|<[^>]+>', ' ', (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8'), flags=re.S)
+    assert 'Брак: форма не похожа на товар.' in vidno and 'Шаг «цвет» не запускался.' in vidno
+    for musor in ('novyj_kod', 'IoU', 'ΔE', '100001', 'пробовали', 'зерно', '1×2×3', 'паспорт'):
+        assert musor not in vidno, musor
 
 
 def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
@@ -90,7 +86,7 @@ def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
 
 def test_zerkalo_s_modelyu_iz_konveyera():
     d = pasport('ne_provereno', shag('forma', 'ne_primenyaetsya', 'зеркало: плоскость с фото', vyhod={'glb': ['glb.glb', 'x']}))
-    assert S.razobrat(d) == ('zerkalo', 'зеркало делается кодом')
+    assert S.razobrat(d) == ('zerkalo', 'Зеркало делаем без генерации.')
 
 
 def test_slova_prichin_iz_koda_konveyera():
@@ -101,7 +97,7 @@ def test_slova_prichin_iz_koda_konveyera():
         if os.path.basename(p) != 'stranica.py' and os.path.isfile(p):
             src += open(p, encoding='utf-8').read()
     for slova in ('тип не 3D', 'нет размеров', 'нет пригодного фото', 'нет вырезки', 'не проверены глазом', 'в задании одно фото', 'пригодных ракурсов',
-                  'драйвер mv', 'не закончилось за', 'не оставил сводки', 'известно'):
+                  'драйвер mv', 'не закончилось за', 'не оставил сводки'):
         assert slova in src, slova
 
 
@@ -140,7 +136,7 @@ def test_model_prezhnej_popytki_ne_nazyvaetsya_otsutstvuyushchej(tmp_path):
     polozhit(tmp_path, 'a', stop('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), {'glb_syroy.glb': b'g' * 6000})
     res = S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'))
     assert res['gruppy'] == {'vrabote': 1}
-    assert 'модель есть от прежней попытки' in (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8')
+    assert 'Модель есть от прежней попытки' in (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8')
 
 
 def test_svezhij_otkaz_na_vhode_zamenyaet_staroe(tmp_path):
@@ -175,6 +171,6 @@ def test_stranica_iz_pasportov(tmp_path):
     res = S.sobrat([str(tmp_path / 'a')], str(out), {'9:100002': {'name': 'Стул <x>', 'role': 'стул'}}, ['9:100001', '9:100002', '9:100003'])
     page = (out / 'index.html').read_text(encoding='utf-8')
     assert res['n'] == 3 and res['gruppy'] == {'gotovo': 1, 'netfoto': 1, 'prochee': 1}
-    assert 'прошли все проверки: 1' in page and 'отказ: 1' in page and 'не обработано: 1' in page
-    assert 'Стул &lt;x&gt;' in page and 'паспорта нет' in page and 'годен 1' not in page
+    assert 'прошли проверки: 1' in page and 'брак: 0' in page and 'не доделаны: 2' in page
+    assert 'Стул &lt;x&gt;' in page and 'Не запускали.' in page and 'годен' not in page
     assert (out / 'view.html').exists() and len(list((out / 'modeli').glob('*.glb'))) == 1

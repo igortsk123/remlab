@@ -4,9 +4,10 @@
         [--kartochki <json номер: {role, name, params}>] [--spisok <номера>] [--vyrezki <папка>] [--kadry]
 
 Группа и надпись товара — функция `razobrat(паспорт, роль)`: статусы, причины, коды, числа и попытки паспорта. Журналов, заметок и ручных подписей сборщик не читает.
+Текст — для владельца: простыми словами, без кодов, чисел мерки и истории повторов (TG 5183); подробности остаются в паспорте.
 Вне паспорта берётся только то, что не меняет вывод: название и тип товара (`--kartochki`, вход прогона), фото (`--vyrezki`), список номеров (`--spisok`: товар
 без паспорта не пропадает молча). Модели и кадры — файлы из папок паспортов (зеркала тоже: что отдал конвейер, то и видно).
-Вердикта глазом в паспорте нет, поэтому слова «годен» на странице нет: «прошли все проверки — ждут приёмки глазом».
+Вердикта глазом в паспорте нет, поэтому слова «годен» на странице нет: «прошли проверки — посмотреть глазами».
 """
 import argparse
 import collections
@@ -30,50 +31,43 @@ LIM = 5 * 1024 * 1024          # модель на странице ≤5 МБ (P
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_syroy')
 FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_syroy': 'glb_syroy.glb'}
-MODEL_SLOVAMI = {'glb': 'готовая, прошла все шаги и сжата', 'glb_cvet': 'после шага «цвет»', 'glb_forma': 'после шага «форма»',
-                 'glb_syroy': 'сырая, форму не принимали'}
-SHAG_RU = {'put': 'вход и фото', 'gen': 'генерация', 'forma': 'форма', 'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
+SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
 KOD_FORMY = {
-    'proporcii': 'пропорции не сходятся с карточкой',
-    'dyra': 'в модели дыра там, где на фото предмет',
-    'visyashchaya_nozhka': 'ножка повисла в воздухе',
+    'proporcii': 'пропорции не как у товара',
+    'dyra': 'в модели дыра',
+    'visyashchaya_nozhka': 'ножка висит в воздухе',
     'povorot_v_plane': 'модель повёрнута',
-    'neverna_glubina': 'глубина не как в карточке',
-    'trapeciya': 'корпус сходится клином (трапеция)',
+    'neverna_glubina': 'глубина не та',
+    'trapeciya': 'корпус сходится клином',
     'naklon': 'стойки или низ наклонены',
-    'perekos': 'углы косые',
-    'lishnij_kusok': 'лишний кусок у модели',
-    'net_polki': 'пропали полки, ниши или спинка',
-    'forma_drugoe': 'форма не похожа на предмет',
+    'perekos': 'углы кривые',
+    'lishnij_kusok': 'у модели лишний кусок',
+    'net_polki': 'пропали полки или спинка',
+    'forma_drugoe': 'форма не похожа на товар',
 }
 ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_driver.py`), словами
-    'pull_slow': 'платная машина слишком долго скачивала программу модели',
-    'download_stalled': 'скачивание на платной машине встало',
-    'no_machine': 'свободной платной машины не нашлось',
-    'no_start': 'платная машина не поднялась',
-    'no_health': 'платная машина не поднялась',
-    'warm_failed': 'платная машина не прогрелась',
-    'not_ready': 'платная машина не успела подготовиться',
-}
-RYCHAGI = {  # что меняли при повторе (`povtor.py`), словами
-    'mv': 'по нескольким фото', 'drugoe_foto': 'другое фото', 'sleduyushchee_foto': 'следующее фото', 'zerno_plus1': 'другое зерно генерации',
-    'zerno_tekstury': 'другая раскраска', 'pereschet_chastej': 'пересчёт цвета по частям', 'povtor_koda': 'повторный расчёт',
-    'stupen_upak': 'другая степень сжатия', 'povtor_zadaniya': 'повтор задания',
+    'pull_slow': 'сервер не успел',
+    'download_stalled': 'сервер не успел',
+    'no_machine': 'свободного сервера не нашлось',
+    'no_start': 'сервер не запустился',
+    'no_health': 'сервер не запустился',
+    'warm_failed': 'сервер не запустился',
+    'not_ready': 'сервер не запустился',
 }
 GRUPPY = (  # порядок на странице; (ключ, заголовок, пояснение)
-    ('gotovo', 'Прошли все проверки — ждут приёмки глазом', 'Машинные проверки пройдены. Годен или нет — решает приёмка глазом, в паспорте её ещё нет.'),
-    ('forma', 'Форма — брак', 'Модель есть, но её форма не как у предмета.'),
-    ('forma_glaz', 'Форма под вопросом', 'Машина не смогла решить, нужен глаз.'),
-    ('cvet', 'Цвет не как на фото', 'Форма прошла, цвет модели не сошёлся с фото.'),
-    ('razmery', 'В карточке не хватает размера', 'Нужны все три: ширина, высота, глубина. Допишут размер — товар пойдёт дальше.'),
-    ('netfoto', 'Нет подходящего фото', 'Ни один кадр карточки не годится для модели.'),
-    ('netvhoda', 'Фото без фона не подготовлено', 'Модель не из чего строить, пока фото не вырезано.'),
-    ('mv', 'Нужна модель по нескольким фото', 'У товара несколько фото; по одному фото модель не подменяем.'),
-    ('gen', 'Платная машина не дала модель', 'К самому товару претензий нет — нужен повтор.'),
-    ('vrabote', 'Проверки не закончены', 'Товар не доведён до конца: ещё ни годен, ни брак.'),
-    ('prochee', 'Остановились по другой причине', ''),
-    ('ne3d', 'Не 3D — ковры и картины', 'Так решено: в 3D их не делаем.'),
-    ('zerkalo', 'Зеркала', 'Делаются кодом, а не генерацией по фото.'),
+    ('gotovo', 'Прошли проверки — посмотреть глазами', 'Программа ошибок не нашла. Годится или нет — решаем глазами.'),
+    ('forma', 'Брак: форма', 'Модель есть, но она не похожа на товар.'),
+    ('forma_glaz', 'Форму проверить не смогли', 'Нужно посмотреть глазами.'),
+    ('cvet', 'Брак: цвет', 'Цвет модели не как на фото.'),
+    ('razmery', 'Нет размеров', 'Без всех размеров модель не делаем.'),
+    ('netfoto', 'Нет подходящего фото', 'Ни одно фото товара не годится.'),
+    ('netvhoda', 'Фото не подготовлено', 'С фото не убран фон.'),
+    ('mv', 'Нужна модель по нескольким фото', 'Это мы пока не запускаем.'),
+    ('gen', 'Генерации нет', 'Товар тут ни при чём — надо запустить ещё раз.'),
+    ('vrabote', 'Проверки не закончены', 'Пока неизвестно, годится или брак.'),
+    ('prochee', 'Другое', ''),
+    ('ne3d', 'Ковры и картины', 'Объёмную модель им не делаем.'),
+    ('zerkalo', 'Зеркала', 'Делаем без генерации.'),
 )
 
 
@@ -142,27 +136,22 @@ def chistaya(s, n: int = 200) -> str:
 
 
 def nadpis_generacii(pr: str) -> str:
-    m = re.search(r'не закончилось за (\d+) мин', pr)
-    if m:
-        return f'платная машина не закончила за {m.group(1)} мин'
+    if 'не закончилось за' in pr:
+        return 'сервер не успел'
     if 'не оставил сводки' in pr:
-        return 'запуск на платной машине сорвался'
+        return 'запуск сорвался'
     if 'no_health' in pr:
-        return 'платная машина не поднялась'
+        return 'сервер не запустился'
     if 'нужна машина' in pr:
-        return 'платную машину ещё не запускали'
+        return 'ещё не запускали'
     if 'потолок' in pr:
-        return 'не запускали: кончился лимит денег на запуск'
+        return 'кончились деньги на запуск'
     m = re.search(r'форма не получена: ([a-z_]+)', pr)
-    if m:
-        return ISHODY_MASHINY.get(m.group(1), 'платная машина не дала модель')
-    if 'форма не получена' in pr:
-        return 'платная машина не дала модель, причина в прогоне не записана'
-    return 'генерация не прошла: ' + chistaya(pr.split('; лог')[0], 140)
+    return ISHODY_MASHINY.get(m.group(1) if m else '', 'причина не записана')
 
 
 def nadpis_formy(kod_ili_tekst: str) -> str:
-    return KOD_FORMY.get(kod_ili_tekst, chistaya(kod_ili_tekst, 140))
+    return KOD_FORMY.get(kod_ili_tekst, KOD_FORMY['forma_drugoe'])
 
 
 def kody_formy(z: dict) -> list[str]:
@@ -170,8 +159,12 @@ def kody_formy(z: dict) -> list[str]:
     kody = list(ch.get('prichiny_kody') or []) or ([ch['prichina_kod']] if ch.get('prichina_kod') else [])
     if not kody:
         m = re.match(r'([a-z_]+):', str(z.get('prichina') or ''))
-        kody = [m.group(1) if m else str(z.get('prichina') or 'forma_drugoe')]
+        kody = [m.group(1) if m else 'forma_drugoe']
     return kody
+
+
+def brak_formy(kody: list[str]) -> str:
+    return 'Брак: ' + ', '.join(dict.fromkeys(nadpis_formy(k) for k in kody)) + '.'
 
 
 def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
@@ -180,61 +173,45 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     pr = str(z.get('prichina') or d['itog'].get('prichina') or '')
     if rol == 'зеркало' or any(s.get('status') == 'ne_primenyaetsya' and 'зеркало' in str(s.get('prichina')) for s in d['shagi']):
         est = any((s.get('vyhod') or {}).get(m) for s in d['shagi'] for m in MODELI)
-        return 'zerkalo', 'зеркало делается кодом' + ('' if est else '; в этом прогоне модели нет')
+        return 'zerkalo', 'Зеркало делаем без генерации.' + ('' if est else ' Модели пока нет.')
     if d['itog']['status'] == 'gotovo':
-        return 'gotovo', 'все машинные проверки пройдены, ждёт приёмки глазом'
+        return 'gotovo', 'Прошёл проверки.'
     if 'тип не 3D' in pr:
-        m = re.search(r'роль «([^»]+)»', pr)
-        return 'ne3d', f'{m.group(1) if m else "такой товар"}: в 3D не делаем'
+        if 'картин' in pr:
+            return 'ne3d', 'Картина плоская — без генерации. Пока не сделана.'
+        return 'ne3d', 'Ковёр: кладём плоской картинкой.' if 'ков' in pr else 'Объёмную модель не делаем.'
     otk = otkazy_formy(d)
     if otk and not (z.get('imya') == 'forma' and z.get('status') == 'ne_proshla'):
-        povtor = nadpis_generacii(pr) if z.get('imya') == 'gen' else f'остановился на шаге «{SHAG_RU.get(z.get("imya"), z.get("imya"))}»'
-        return 'forma', f'{nadpis_formy(otk[-1].get("kod") or "forma_drugoe")}; повтор: {povtor}'
+        povtor = 'Повторить не получилось' if z.get('imya') == 'gen' else 'Повтор не закончен'
+        hvost = f': {nadpis_generacii(pr)}' if z.get('imya') == 'gen' else ''
+        return 'forma', f'{brak_formy([otk[-1].get("kod") or "forma_drugoe"])} {povtor}{hvost}.'
     if 'нет размеров' in pr:
-        m = re.search(r'известно (\d) из (\d)', pr)
-        return 'razmery', f'в карточке не хватает размера: известно {m.group(1)} из {m.group(2)}' if m else 'в карточке нет размеров'
+        return 'razmery', 'Не запускали: в карточке нет всех размеров.'
     if 'нет пригодного фото' in pr:
-        return 'netfoto', 'ни один кадр карточки не подошёл'
+        return 'netfoto', 'Не запускали: нет подходящего фото.'
     if 'нет вырезки' in pr:
-        return 'netvhoda', 'фото товара без фона не подготовлено'
+        return 'netvhoda', 'Не запускали: с фото не убран фон.'
     if 'не проверены глазом' in pr:
-        return 'mv', 'фото несколько, их ещё не проверили глазом'
-    if 'в задании одно фото' in pr:
-        m = re.search(r'пригодных ракурсов (\d+)', pr)
-        return 'mv', f'подходящих фото {m.group(1) if m else "несколько"}, а вход для модели по нескольким фото не собран'
-    if re.search(r'драйвер mv|нужен вход mv|входа mv нет', pr):
-        return 'mv', 'модель по нескольким фото ещё не подключена'
+        return 'mv', 'Не запускали: фото несколько, их ещё не посмотрели.'
+    if 'в задании одно фото' in pr or re.search(r'драйвер mv|нужен вход mv|входа mv нет', pr):
+        return 'mv', 'Не запускали: модель по нескольким фото пока не делаем.'
     imya, st = z.get('imya'), z.get('status')
     if not imya:
         posl = d['shagi'][-1].get('imya') if d['shagi'] else None
-        return 'vrabote', f'пройден шаг «{SHAG_RU.get(posl, posl)}», дальше ещё не проверяли' if posl else 'ещё не проверяли'
+        return 'vrabote', f'Дошли до шага «{SHAG_RU.get(posl, posl)}», дальше не проверяли.' if posl else 'Ещё не проверяли.'
     if imya == 'gen':
-        return 'gen', nadpis_generacii(pr)
+        return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':
         if st == 'ne_proshla':
-            return 'forma', '; '.join(dict.fromkeys(nadpis_formy(k) for k in kody_formy(z)))
-        return 'forma_glaz', 'проверить не смогли: ' + chistaya(pr.replace('форма не проверена: ', '').replace('углы: глазом: ', ''), 160)
+            return 'forma', brak_formy(kody_formy(z))
+        return 'forma_glaz', 'Форму проверить не смогли.'
     if imya == 'cvet' and st == 'ne_proshla':
-        return 'cvet', 'цвет модели не сходится с фото'
-    gde = SHAG_RU.get(imya, imya or 'итог')
-    return 'prochee', f'остановился на шаге «{gde}»: {chistaya(pr, 160)}'
+        return 'cvet', 'Брак: цвет не как на фото.'
+    return 'prochee', f'Остановились на шаге «{SHAG_RU.get(imya, "проверка")}».'
 
 
-def popytki_slovami(d: dict) -> list[str]:
-    """Попытки словами; одинаковые — один раз с «×N»."""
-    res = []
-    for p in d.get('popytki') or []:
-        o, t = p.get('otkaz'), str(p.get('prichina') or '')
-        if o:
-            chto = f'«{nadpis_formy(o.get("kod") or "forma_drugoe")}»' if o.get('shag') == 'forma' else f'на шаге «{SHAG_RU.get(o.get("shag"), o.get("shag"))}»'
-            res.append(f'после отказа {chto} — {RYCHAGI.get(o.get("rychag"), "повтор")}')
-        elif t.startswith('odno: '):
-            res.append('генерация по одному фото')
-        elif t.startswith('ступень'):
-            res.append('сжатие текстур')
-        elif t:
-            res.append(chistaya(t, 100))
-    return [f'{x} ×{n}' if n > 1 else x for x, n in collections.Counter(res).items()]
+def cvet_ne_zapuskalsya(d: dict) -> bool:
+    return not any(z.get('imya') == 'cvet' and z.get('status') in ('proshla', 'ne_proshla') for z in d['shagi'])
 
 
 def fajly_pasporta(papka: str, d: dict) -> dict:
@@ -349,21 +326,6 @@ def esc(s) -> str:
     return html.escape(str(s))
 
 
-def chisla_formy(d: dict) -> str:
-    z = next((z for z in d['shagi'] if z.get('imya') == 'forma' and z.get('status') == 'ne_proshla'), None)
-    ch = (z or {}).get('chisla') or {}
-    if not (ch.get('karta_sm') and ch.get('syroj_sm')):
-        return ''
-    sm = lambda v: '×'.join(f'{x:g}' for x in v)  # noqa: E731
-    return f'карточка Ш×В×Г {sm(ch["karta_sm"])} см, модель {sm(ch["syroj_sm"])} см'
-
-
-def razmery_kartochki(kart: dict) -> str:
-    p = kart.get('params') or {}
-    est = [f'{re.sub(r"^Размеры: | габаритная$", "", k).lower()} {v}' for k, v in p.items() if v and re.search(r'длина|ширина|глубина|высота', k, re.I)]
-    return 'в карточке есть — ' + '; '.join(est[:6]) if est else ''
-
-
 def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: bool) -> str:
     m = model_tovara(spisok)
     if not m:
@@ -384,35 +346,24 @@ def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: boo
     glb = f'modeli/{baza}.glb'
     ok, msg = (True, '') if os.path.exists(os.path.join(out, glb)) else legkaya_kopiya(src, os.path.join(out, glb))
     if not ok:
-        return h + f'<div class=s>Модель есть ({MODEL_SLOVAMI[vid]}), но сжать до 5 МБ не вышло: {esc(msg)}</div>'
-    mb = os.path.getsize(os.path.join(out, glb)) / 1e6
+        print('модель не сжалась до 5 МБ:', src, msg, flush=True)
+        return h + '<div class=s>Модель есть, но слишком тяжёлая для страницы.</div>'
     return (h + f'<div class=mvbox data-src="{glb}"><button class=mvgo type=button>▶ Крутить модель</button></div>'
-            f'<div class=s>Модель: {MODEL_SLOVAMI[vid]} · <a href="view.html?m={glb}">в отдельном окне</a> · {mb:.1f} МБ</div>')
+            f'<div class=s><a href="view.html?m={glb}">открыть модель отдельно</a></div>')
 
 
-def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, povtor: bool, kart: dict, out: str, vyrezki: str | None, kadry: bool) -> str:
+def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: dict, out: str, vyrezki: str | None, kadry: bool) -> str:
     kd = nomer.replace(':', '_', 1)
     foto = foto_tovara(nomer, spisok, vyrezki)
     pic = ''
     if foto:
         foto_jpg(foto, os.path.join(out, f'{kd}-foto.jpg'))
         pic = f'<img class=foto src="{kd}-foto.jpg" alt="фото товара" loading=lazy>'
-    dop = []
-    if povtor:
-        dop.append('свежий повтор не дошёл, показан прежний результат')
-    if gruppa == 'forma':
-        dop.append(chisla_formy(d))
-    if gruppa == 'razmery':
-        dop.append(razmery_kartochki(kart))
-    pop = popytki_slovami(d)
-    if pop and gruppa not in ('gotovo', 'ne3d'):
-        dop.append('пробовали: ' + '; '.join(pop))
+    dop = '<div class=s>Шаг «цвет» не запускался.</div>' if gruppa in ('forma', 'forma_glaz') and cvet_ne_zapuskalsya(d) else ''
     cls = 's' if gruppa in ('gotovo', 'ne3d', 'zerkalo') else 'r'
-    cena = max((x.get('dollary_vsego') or 0 for _, x in spisok), default=0)
-    return (f'<div class=row data-g={gruppa}><div class=h><b>{esc(kart.get("name") or nomer)}</b><span class=id>{esc(kart.get("role") or "")} · …{nomer[-6:]}</span></div>'
-            f'<div class={cls}>{esc(nadpis)}</div>' + ''.join(f'<div class=s>{esc(x)}</div>' for x in dop if x)
-            + f'<div class=pair>{pic}{blok_modeli(nomer, spisok, out, foto, kadry) if gruppa != "ne3d" else ""}</div>'
-            + (f'<div class=s>стоило: {usd(cena)} долл.</div>' if cena else '') + '</div>')
+    return (f'<div class=row data-g={gruppa} data-n="{esc(nomer)}"><div class=h><b>{esc(kart.get("name") or nomer)}</b><span class=id>{esc(kart.get("role") or "")}</span></div>'
+            f'<div class={cls}>{esc(nadpis)}</div>{dop}'
+            f'<div class=pair>{pic}{blok_modeli(nomer, spisok, out, foto, kadry) if gruppa != "ne3d" else ""}</div></div>')
 
 
 CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:12px;background:#fafafa;color:#222;max-width:1200px}'
@@ -447,28 +398,27 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
     nomera = list(dict.fromkeys(list(spisok or []) + sorted(vse)))
     os.makedirs(out, exist_ok=True)
     gr = {g: [] for g, _, _ in GRUPPY}
-    otkaz = 0
     for k in nomera:
         kart = kartochki.get(k) or {}
         if k not in vse:
-            gr['prochee'].append(f'<div class=row data-g=prochee><b>{esc(kart.get("name") or k)}</b><div class=r>паспорта нет — товар не обрабатывали</div></div>')
+            gr['prochee'].append(f'<div class=row data-g=prochee data-n="{esc(k)}"><b>{esc(kart.get("name") or k)}</b><div class=r>Не запускали.</div></div>')
             continue
-        papka, d, povtor = vybrat_pasport(vse[k])
+        _, d, _ = vybrat_pasport(vse[k])
         g, nadpis = razobrat(d, kart.get('role') or '')
         if g == 'gen' and model_tovara(vse[k]):                       # «машина не дала модель» при лежащей модели прежней попытки — неправда
-            g, nadpis = 'vrabote', f'модель есть от прежней попытки, её не проверяли; повтор: {nadpis}'
-        otkaz += d['itog']['status'] == 'ne_gotovo' and g not in ('ne3d', 'zerkalo')
-        gr[g].append(stroka(k, g, nadpis, vse[k], d, povtor, kart, out, vyrezki, kadry))
+            g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
+        gr[g].append(stroka(k, g, nadpis, vse[k], d, kart, out, vyrezki, kadry))
     n = len(nomera)
     kol = {g: len(v) for g, v in gr.items()}
     proshli, zerk, ne3d = kol['gotovo'], kol['zerkalo'], kol['ne3d']
     rashod = potracheno(vse)
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
-    head = (f'<h1>Итог по {n} товарам</h1><div class=big><span class="n ok">прошли все проверки: {proshli}</span><span class=n>отказ: {otkaz}</span>'
-            f'<span class=n>не обработано: {n - proshli - otkaz - zerk - ne3d}</span><span class=n>не 3D: {ne3d}</span><span class=n>зеркала: {zerk}</span></div>'
-            f'<div class=s>Потрачено по паспортам: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон).</div>'
-            + ('<div class=s><a href="foto.html">Чего не хватает в фото товаров →</a></div>' if os.path.exists(os.path.join(out, 'foto.html')) else '')
-            + (f'<div class=r>Не прочитано паспортов: {len(bitye)}</div>' if bitye else ''))
+    brak = kol['forma'] + kol['cvet']
+    head = (f'<h1>Итог по {n} товарам</h1><div class=big><span class="n ok">прошли проверки: {proshli}</span><span class=n>брак: {brak}</span>'
+            f'<span class=n>не доделаны: {n - proshli - brak - zerk - ne3d}</span><span class=n>ковры и картины: {ne3d}</span><span class=n>зеркала: {zerk}</span></div>'
+            f'<div class=s>Потрачено: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон).</div>'
+            + ('<div class=s><a href="foto.html">Каких фото не хватает →</a></div>' if os.path.exists(os.path.join(out, 'foto.html')) else '')
+            + (f'<div class=r>Не прочитались данные по товарам: {len(bitye)}</div>' if bitye else ''))
     body = ''.join(f'<section id={g}><h2>{esc(t)} — {kol[g]}</h2><p class=help>{esc(h)}</p>{"".join(gr[g])}</section>' for g, t, h in GRUPPY if gr[g])
     with open(os.path.join(out, 'index.html'), 'w', encoding='utf-8') as f:
         f.write(f'{HEAD}<title>Итог по {n} товарам</title><style>{CSS}</style></head><body>{head}{body}{VIEWER}{JS}</body></html>')

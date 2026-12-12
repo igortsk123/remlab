@@ -26,7 +26,7 @@ def test_prichina_v_kod(prichina, kod):
     'вердикт директора 11.12 23:30: тот же угол, открыты дверцы',
 ])
 def test_na_liste_net_kto_i_kogda_smotrel(prichina):
-    assert F.kod_otkaza(prichina) == ('glaz', 'тот же угол, открыты дверцы')
+    assert F.kod_otkaza(prichina) == ('glaz', 'открыты дверцы или ящики')
 
 
 @pytest.mark.parametrize('put,godnye', [
@@ -97,4 +97,4 @@ def test_stranica_tolko_odno_foto(tmp_path, monkeypatch):
     res = F.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'), {'9:100001': {'name': 'Комод'}}, kadry)
     page = (tmp_path / 'str' / 'foto.html').read_text(encoding='utf-8')
     assert res == {'n': 1, 'gruppy': {'odin_godnyj': 1}, 'prichiny': {'obrezan': 1}}
-    assert 'Комод' in page and 'не годен · obrezan' in page and '100002' not in page
+    assert 'Комод' in page and 'не подходит' in page and 'obrezan' not in page and '100001' not in page.replace('9_100001', '') and '100002' not in page
