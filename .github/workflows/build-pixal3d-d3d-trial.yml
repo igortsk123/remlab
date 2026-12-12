@@ -57,6 +57,7 @@ jobs:
             exit "$rc"
           fi
           docker run --rm --entrypoint cat "$IMAGE" /opt/BUILD_INFO_PIXAL3D_BW.txt
+          echo "::notice::du в образе (без разыменования ссылок): $(docker run --rm --entrypoint du "$IMAGE" -sh /data/hf /opt/comfy-d3d | tr '\n\t' '  ')"
           df -h /
 
       - name: ComfyUI образа принимает графы пробы (без сети и видеокарты; веса — из кэша образа)
@@ -82,8 +83,8 @@ jobs:
             echo "### Образ пробы Pixal3D + Direct3D-V3"
             echo "- адрес: \`$IMAGE\`"
             echo "- digest: \`$DIGEST\`"
-            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел Salad 35 ГБ, наш порог 28 ГиБ)"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел 35 ГиБ, ADR-0137)"
             echo "- коммит: \`${GITHUB_SHA}\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::notice::образ $IMAGE digest $DIGEST сжатый ${GB} ГиБ"
-          python3 -c "import sys; sys.exit(1 if $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::образ больше 28 ГиБ сжатого"; exit 1; }
+          python3 -c "import sys; sys.exit(1 if not 0 < $COMPRESSED/2**30 <= 35 else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: вне 0…35 (ADR-0137) или не измерен"; exit 1; }

@@ -1272,6 +1272,9 @@ COMFY_D3D_REF = '96489a738aa2b10cf8505d63348543d5d9e0595a'      # ComfyUI v0.48.
 COMFY_D3D_SRC = '/opt/comfy-d3d'                                 # исходники и зависимости лежат В ОБРАЗЕ (Dockerfile.pixal3d-comfy-d3d), на машине не докачиваются
 D3D_REPO, D3D_REV = 'Comfy-Org/Direct3D-v3', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'
 D3D_VIT = 'clip_vision/dino_v3_vit_h_bf16.safetensors'
+# ревизии ВСЕХ весов режима = те, что вшиты в образ: с хешем коммита huggingface_hub берёт файл из кэша и в сеть не ходит (урок ADR-0173: нода не качает)
+D3D_REVS = {'Comfy-Org/Pixal3D': '18e1dedea2294d98e81a74897e6e760fb268ac07', 'Comfy-Org/MoGe': '1484985258ba7ef45c314144fcf0e90924ffbf44',
+            'Comfy-Org/BiRefNet': '884af709e9b795d89dafbf97f29c8d6a2386f5c6', D3D_REPO: D3D_REV}
 D3D_STAGES = {1024: (512, 1024), 1536: (512, 1024, 1536)}        # официальный каскад; верхняя стадия: 1024 — проба C, 1536 — проба D
 D3D_MESHES = {'d3dpre': '92', 'd3dnew': 'D3Dec', 'd3drm': '241'}  # сетки «до Direct3D», «после Direct3D», «после Remesh» — отдельными GLB
 D3D_MESH_FACES = 2_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); итоговая модель — как в шаблоне
@@ -1570,9 +1573,9 @@ class ComfyD3DBackend(ComfyBackend):
     def _models(self, quant: str) -> list:
         if quant != 'int8':
             raise RuntimeError(f'comfy-d3d: в образе только int8, запрошено {quant}')
-        base = [(r, f, None) for r, f in COMFY_COMMON + COMFY_WEIGHTS['int8'] if r != 'Comfy-Org/TRELLIS.2']
-        own = [f'diffusion_models/direct3d_v3_{r}_int8_convrot.safetensors' for r in (512, 1024, 1536)] + [D3D_VIT]
-        return base + [(D3D_REPO, f, D3D_REV) for f in own]
+        base = [(r, f) for r, f in COMFY_COMMON + COMFY_WEIGHTS['int8'] if r != 'Comfy-Org/TRELLIS.2']
+        own = [(D3D_REPO, f'diffusion_models/direct3d_v3_{r}_int8_convrot.safetensors') for r in (512, 1024, 1536)] + [(D3D_REPO, D3D_VIT)]
+        return [(r, f, D3D_REVS[r]) for r, f in base + own]
 
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if t2:

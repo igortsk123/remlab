@@ -173,8 +173,9 @@ with tempfile.TemporaryDirectory() as d:
     be._install()
     ok('ComfyUI берётся из образа, ничего не скачивается', be.src == d and len(calls) == before)
 own = [m for m in W.ComfyD3DBackend()._models('int8') if m[0] == W.D3D_REPO]
-ok('веса: 3 стадии Direct3D + DINOv3 ViT-H с закреплённой ревизией, без TRELLIS.2', len(own) == 4 and all(m[2] == W.D3D_REV for m in own)
-   and not any(m[0] == 'Comfy-Org/TRELLIS.2' for m in W.ComfyD3DBackend()._models('int8')), own)
+every = W.ComfyD3DBackend()._models('int8')
+ok('веса: 3 стадии Direct3D + DINOv3 ViT-H, без TRELLIS.2', len(own) == 4 and all(m[2] == W.D3D_REV for m in own) and not any(m[0] == 'Comfy-Org/TRELLIS.2' for m in every), own)
+ok('у КАЖДОГО файла ревизия — хеш коммита (нода за весами в сеть не ходит)', len(every) == 10 and all(m[2] and len(m[2]) == 40 for m in every), every)
 try:
     W.ComfyD3DBackend()._models('bf16')
     ok('bf16 → отказ (в образе только int8)', False)
@@ -182,8 +183,11 @@ except RuntimeError:
     ok('bf16 → отказ (в образе только int8)', True)
 docker = os.path.join(HERE, 'Dockerfile.pixal3d-comfy-d3d')
 text = open(docker, encoding='utf-8').read() if os.path.isfile(docker) else ''
-ok('Dockerfile: тот же ComfyUI, ревизия весов и все файлы, что ждёт воркер', W.COMFY_D3D_REF in text and W.D3D_REV in text and W.COMFY_D3D_SRC in text
-   and all(os.path.basename(f) in text for _, f, _ in W.ComfyD3DBackend()._models('int8')), [os.path.basename(f) for _, f, _ in W.ComfyD3DBackend()._models('int8') if os.path.basename(f) not in text])
+runs = [ln for ln in text.replace('\\\n', ' ').split('\n') if ln.startswith('RUN ') and 'hf_hub_download' in ln]
+lost = [f for r, f, rev in every if not any(f"'{r}'" in ln and f"'{f}'" in ln and rev in ln for ln in runs)]
+ok('Dockerfile: тот же ComfyUI и каждый файл воркера с той же ревизией', W.COMFY_D3D_REF in text and W.COMFY_D3D_SRC in text and not lost, lost)
+ok('Dockerfile: основа по digest, huggingface_hub не сдвигается, размер по du без разыменования ссылок',
+   '@sha256:' in text and "huggingface_hub==0.35.3" in text and 'du -sh /data/hf' in text and 'du -shL' not in text)
 
 print('[4] драйвер: токены и сторож')
 plain = T.parse_tex_variant('fit')
