@@ -1933,6 +1933,17 @@ VBMV_WEIGHTS = (                                                     # оста�
 )
 
 
+def patch_vbmv_sdpa(ext: str) -> None:
+    """Разреженное внимание узлов — torch sdpa: xformers на RTX 5090 (sm_120) не бросает исключение, а убивает ComfyUI («CUDA error … flash_fwd … invalid argument», проба 12.12),
+    и запасная ветка самих узлов не срабатывает. Узел принимает только xformers/flash_attn, поэтому правим его вызов; расчёт тот же. Не нашёл строку — RuntimeError."""
+    p = os.path.join(ext, 'nodes.py')
+    t = open(p, encoding='utf-8').read()
+    a = 'sparseconfig.set_attn_backend(sparse_backend)'
+    if t.count(a) != 1:
+        raise RuntimeError('ComfyUI-Trellis2/nodes.py: нет ожидаемой строки выбора разреженного внимания — патч sdpa не применён')
+    open(p, 'w', encoding='utf-8').write(t.replace(a, "sparseconfig.set_attn_backend('sdpa')"))
+
+
 def comfy_vbmv_graph(jid: str) -> dict:
     """Граф файла владельца в API-форме (номера узлов — как в файле; узел предпросмотра 30 не нужен)."""
     node = lambda cls, **inputs: {'class_type': cls, 'inputs': inputs}
@@ -1963,6 +1974,7 @@ class ComfyVBBackend(ComfyBackend):
         ext = os.path.join(self.base, 'custom_nodes', 'ComfyUI-Trellis2')
         os.makedirs(ext, exist_ok=True)
         self._sh(['bash', '-c', f'set -o pipefail; curl -fsSL {VBMV_EXT}/archive/{VBMV_EXT_REF}.tar.gz | tar xz --strip-components=1 -C {ext}'], 'расширение ComfyUI-Trellis2')
+        patch_vbmv_sdpa(ext)
         pip = [sys.executable, '-m', 'pip', 'install', '-q']
         self._sh(pip + ['einops==0.8.1', 'meshlib', 'pymeshlab', 'requests', 'huggingface_hub==0.35.3'], 'pip install пакеты расширения')
         self._sh(pip + ['--no-deps', 'xformers==0.0.32.post2', '--index-url', 'https://download.pytorch.org/whl/cu128'], 'pip install xformers')

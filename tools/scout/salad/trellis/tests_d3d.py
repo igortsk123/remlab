@@ -359,6 +359,10 @@ ok('vbmv: сетка задания и фото — входы графа', g['1
 ok('vbmv: значения файла владельца', (g['27']['inputs']['seed'], g['27']['inputs']['texture_steps'], g['27']['inputs']['resolution'], g['27']['inputs']['texture_size']) == (12345, 12, 1024, 2048))
 os.environ.update(MODEL='pixal3d-tex', PIXTEX_SHAPE_FROM='comfy-vbmv')
 ok('vbmv: режим выбирается переменной', type(W.backend()).__name__ == 'ComfyVBBackend')
+_ext = tempfile.mkdtemp()
+open(os.path.join(_ext, 'nodes.py'), 'w', encoding='utf-8').write('    sparseconfig.set_attn_backend(sparse_backend)\n')
+W.patch_vbmv_sdpa(_ext)
+ok('vbmv: разреженное внимание — sdpa, не xformers', open(os.path.join(_ext, 'nodes.py'), encoding='utf-8').read() == "    sparseconfig.set_attn_backend('sdpa')\n")
 for k in ('MODEL', 'PIXTEX_SHAPE_FROM'):
     os.environ.pop(k, None)
 
