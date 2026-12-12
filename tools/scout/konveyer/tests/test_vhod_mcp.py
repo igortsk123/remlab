@@ -11,6 +11,9 @@ from PIL import Image
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..')))
 
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use("test_vhod_mcp")
 from tools.scout.konveyer import vhod_mcp as V  # noqa: E402
 from tools.scout.konveyer import shag_forma as F  # noqa: E402
 from tools.scout import dimless as DL  # noqa: E402
