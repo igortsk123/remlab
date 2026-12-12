@@ -162,6 +162,14 @@ try:
 except ValueError:
     ok('фото без предмета — отказ', True)
 
+# «верх» чужой сетки (T-20261212-18, TG 5257): та же форма, но «лёжа» (верх по Z) — поворотом вокруг вертикали не чинится
+Vz = V @ W.rot_x(90).T
+fz = W.fit_photo(Vz, F, ph, FOV, DIST)
+ok('форма «лёжа»: найден другой «верх», поворот 90°, IoU ≥ 0,93; стоя было хуже', fz['up_deg'] == -90 and fz['yaw_deg'] == 90 and fz['iou'] >= 0.93 and fz['iou_by_up']['0'] < fz['iou'] - 0.05, str(fz))
+pz = W.to_cube(Vz, fz['yaw_deg'], fz['pitch_deg'], 1.0, fz['up_deg'])
+ok('to_cube с up_deg ставит лежащую форму так же, как стоящую; обратное преобразование возвращает вершины', np.allclose(pz[0], W.to_cube(V, fz['yaw_deg'], fz['pitch_deg'])[0], atol=1e-9) and np.allclose(W.from_cube(pz[0], *pz[1:]), Vz, atol=1e-9))
+ok('стоящая форма остаётся как в GLB: up_deg 0, другие «верхи» даже не пробуются', fit['up_deg'] == 0 and list(fit['iou_by_up']) == ['0'], str(fit))
+
 # перенос фото тем же преобразованием, что и маски
 sq = Image.new('RGBA', (80, 80), (0, 0, 0, 0))
 sq.paste(Image.new('RGBA', (40, 40), (255, 255, 255, 255)), (20, 20))
@@ -294,6 +302,18 @@ if have_tm:
         final.export(out_glb)
         back = trimesh.load(out_glb, force='mesh')
         ok(f'[{align}] GLB пишется и читается: те же грани, габарит как у входа', len(back.faces) == len(F) and np.allclose(back.extents, mesh_in.extents, atol=1e-5))
+
+    # ворота ДО краски (TG 5257): фото с другим силуэтом (узкая вертикальная полоса) — не красить, кодировщик не зовётся
+    bar = np.zeros((n, n), dtype=bool)
+    bar[20:380, 190:202] = True
+    bad_photo = Image.fromarray(np.stack([bar * 200, bar * 90, bar * 40, bar * 255], axis=-1).astype(np.uint8), 'RGBA')
+    for align in ('fit', 'official'):
+        fp = FakePipe()
+        try:
+            W.texture_on_shape(fp, mesh_in, bad_photo, cam, {'align': align, 'sampler': {}})
+            ok(f'[{align}] силуэт не совпал — отказ FitTooLow', False)
+        except W.FitTooLow as e:
+            ok(f'[{align}] силуэт не совпал (IoU < 0,5) — отказ FitTooLow с числом, краска не считалась', 'IoU' in str(e) and fp.calls == [], str(e))
 
     # между стадиями: синхронизация → освобождение памяти → замер (T-20261119-05/3, ❷); вход кодировщика отдаётся для диагностики 512
     ev: list = []

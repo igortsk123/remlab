@@ -463,10 +463,19 @@ FINE_YAW_MAX = 25                     # предел отклонения от �
 FINE_PITCH_MAX = 20
 FINE_GAIN = 0.01                      # принимаем отклонение, только если IoU силуэта растёт хотя бы на столько (иначе поза «в лоб»)
 FIT_N = 192                           # разрешение масок для подгонки фото к форме
+# Внешняя сетка (T-20261212-18, владелец TG 5257): чужой генератор может отдать «верх» по другой оси — поворотом вокруг вертикали это не чинится.
+UP_ALT_DEG = (-90, 90)                # другие «верхи»: поворот вокруг X ДО подгонки
+UP_TRY_BELOW = 0.8                    # пробуем их, только если стоя (как в GLB) силуэт совпал хуже
+UP_GAIN = 0.05                        # и берём, только если IoU выше хотя бы на столько (иначе остаётся «как в GLB»)
+MIN_FIT_IOU = 0.5                     # ворота ДО краски: силуэт совпал хуже — не красить
 
 
 class ShapeChanged(RuntimeError):
     """После краски форма отличается от входной (число треугольников или положение вершин) — результат не отдаём."""
+
+
+class FitTooLow(RuntimeError):
+    """Силуэт формы не совпал с вырезкой фото — краска пошла бы мимо поверхности; задание не красим."""
 
 
 def rot_y(deg: float):
@@ -489,14 +498,14 @@ def rot_x(deg: float):
     return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]], dtype=np.float64)
 
 
-def to_cube(verts, yaw_deg: float = 0.0, pitch_deg: float = 0.0, fill: float = 1.0):
+def to_cube(verts, yaw_deg: float = 0.0, pitch_deg: float = 0.0, fill: float = 1.0, up_deg: float = 0.0):
     """Вершины входного GLB (Y вверх) → кадр сетки Pixal3D: поворот на yaw, центр габарита в ноль, наибольшая сторона = 0,99999 (как `preprocess_mesh` апстрима, без его
     обмена осей: сетка Pixal3D — это Y вверх, лицом +Z, то есть кадр GLB; обмен осей апстрима для TRELLIS.2 даёт Z вверх, ComfyUI компенсирует его опцией «90 degrees»).
     `pitch_deg` — наклон формы вокруг X (после поворота на yaw). `fill` (0 < fill ≤ 1, T-20261119-92) — доля куба: форма вписывается не на весь куб, а на `fill` его стороны
     (активных вокселей — ≈ fill² от прежнего; сама форма не меняется — это только масштаб, `from_cube` его возвращает). Возвращает (p, center, scale, R); обратное — `from_cube`."""
     import numpy as np
     v = np.asarray(verts, dtype=np.float64)
-    R = rot_x(pitch_deg) @ rot_y(yaw_deg)
+    R = rot_x(pitch_deg) @ rot_y(yaw_deg) @ rot_x(up_deg)       # up_deg — сперва поставить «верх» формы на Y
     vr = v @ R.T
     lo, hi = vr.min(axis=0), vr.max(axis=0)
     c = (lo + hi) / 2.0
@@ -659,6 +668,23 @@ def fit_similarity(A, M, max_iter: int = 120, fix_sigma: bool = False):
 
 
 def fit_photo(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N) -> dict:
+    """Поза формы под фото (`_fit_pose`) с проверкой «верха»: если стоя силуэт совпал хуже UP_TRY_BELOW, пробуем повороты вокруг X на ±90°
+    и берём другой «верх» только при выигрыше IoU ≥ UP_GAIN. В ответе `up_deg` и `iou_by_up`; дальше форму ставить `to_cube(..., up_deg=…)`."""
+    import numpy as np
+    v = np.asarray(verts, dtype=np.float64)
+    best = dict(_fit_pose(v, faces, rgba, fov, dist, mesh_scale, n), up_deg=0)
+    upright, by_up = best['iou'], {'0': best['iou']}
+    if upright < UP_TRY_BELOW:
+        for up in UP_ALT_DEG:
+            cand = _fit_pose(v @ rot_x(up).T, faces, rgba, fov, dist, mesh_scale, n)
+            by_up[str(up)] = cand['iou']
+            if cand['iou'] >= upright + UP_GAIN and cand['iou'] > best['iou']:
+                best = dict(cand, up_deg=up)
+    best['iou_by_up'] = by_up
+    return best
+
+
+def _fit_pose(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N) -> dict:
     """Поворот формы (0/90/180/270° вокруг вертикали), `mesh_scale` и сдвиг фото, при которых силуэт формы в камере Pixal3D лучше всего совпадает с вырезкой фото.
     ЗАЧЕМ. Краска читает фото по проекции сетки: форма из TRELLIS.2 обязана стоять в кадре так, как её видит камера (иначе текстура уходит в чёрный фон), а апстрим кадрирует
     фото с полем 1,1 (предмет занимает 0,909 кадра), тогда как куб формы заполнен целиком. Фото НЕ масштабируем (иначе его края срежет рамка кадра): масштаб подгоняется
@@ -823,13 +849,16 @@ def texture_on_shape(pipe, mesh, image, cam: dict, params: dict, hooks: dict | N
     rgba = crop_square_rgba(image)
     fit = fit_photo(verts, faces, rgba, float(cam['camera_angle_x']), float(cam['distance']), mscale)
     lap('fit')
+    min_iou = float(params.get('min_fit_iou', MIN_FIT_IOU))
+    if fit['iou'] < min_iou:
+        raise FitTooLow(f'силуэт формы не совпал с фото: IoU {fit["iou"]:.2f} < {min_iou:.2f} (поворот {fit["yaw_deg"]}°, «верх» {fit["up_deg"]}°, по поворотам {fit["iou_by_yaw"]}) — не красим, сперва совмещение')
     cond_img = warp_photo(rgba, fit['sigma'], fit['tx'], fit['ty'], 1024) if align == 'fit' else compose_black(rgba)
     cam_scale = float(fit['mesh_scale']) if align == 'fit' else mscale                 # «fit»: форма подогнана к фото масштабом камеры; «official» — камера как дала MoGe
     fill = float(params.get('shape_fill') or 1.0)                                      # доля куба (по умолчанию весь): ниже 1 — форма меньше в сетке → меньше активных вокселей (память), форма не меняется
     if not 0.2 <= fill <= 1.0:
         raise ValueError(f'shape_fill: от 0,2 до 1, получено {fill!r}')
     cam_scale *= fill                                                                  # мир = куб / mesh_scale (ProjGrid): форма в кубе в fill раз меньше → mesh_scale во столько же раз меньше, проекция фото та же
-    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], fill) if align == 'fit' else to_cube(verts, fit['yaw_base_deg'], 0.0, fill)          # «official» — только поворот, кратный 90°, как в апстриме
+    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], fill, fit['up_deg']) if align == 'fit' else to_cube(verts, fit['yaw_base_deg'], 0.0, fill, fit['up_deg'])          # «official» — только поворот, кратный 90°, как в апстриме
     m_in = trimesh.Trimesh(vertices=p, faces=faces, process=False)
     if has_uv:
         m_in.visual = trimesh.visual.TextureVisuals(uv=np.asarray(uv, dtype=np.float64).copy())
@@ -2731,7 +2760,7 @@ def supra_texture_on_shape(runner, mesh, image, params: dict, hooks: dict | None
     fit = fit_photo(verts, faces, cond, fov, dist, float(cam.get('mesh_scale', 1.0)))
     lap('fit')
     shift = supra_prepare_case(case, fit)
-    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'])
+    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], up_deg=fit['up_deg'])
     np.savez(os.path.join(case, 'geometry.npz'), verts=p.astype(np.float32), faces=faces.astype(np.int32))
     lap('write_case')
     glb = os.path.join(work, 'supra.glb')
