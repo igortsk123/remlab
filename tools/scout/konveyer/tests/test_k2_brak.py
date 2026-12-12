@@ -24,7 +24,8 @@ def _zap(put, tekst):
 def test_konfig_k2_chitaetsya():
     c = R.zagruzit_konfig(SHAGI_K2)
     assert c['ostanovka_posle_otkaza'] is False and c['shagi']['forma']['modul'].endswith('shag_forma_post')
-    assert c['poryadok'] == R.zagruzit_konfig()['poryadok']
+    # шага chasti (части PartLLM, З6) у к2 нет: его цвет (shag_cvet_k2) частями не пользуется — платить за них незачем
+    assert c['poryadok'] == [x for x in R.zagruzit_konfig()['poryadok'] if x != 'chasti']
 
 
 def test_posle_braka_idyom_s_predydushchim_fajlom(tmp_path):
