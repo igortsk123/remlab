@@ -38,6 +38,7 @@ import time
 
 from . import kontrakt as K
 from . import pasport as P
+from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
@@ -185,7 +186,7 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
     """Всё о шаге для одного круга: функция, версия, внешний вход, пакетный вход `run_paket` (необязателен; подмена — 4-й элемент кортежа)."""
     sh = cfg['shagi'][imya]
     f, versiya, net = najti_shag(imya, sh, podmena)
-    f_vnesh = f_paket = None
+    f_vnesh = f_paket = bez = None
     if f is not None:
         if podmena and imya in podmena:
             p = podmena[imya]
@@ -195,9 +196,15 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
             mod = sys.modules.get(sh['modul'])
             f_vnesh = getattr(mod, 'vneshnij_vhod', None) if mod else None
             f_paket = getattr(mod, 'run_paket', None) if mod else None
+            bez = getattr(mod, 'bez_mashiny', None) if mod else None
         if not callable(f_paket):
             f_paket = None
-    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket}
+    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket, 'bez': bez}
+
+
+def nuzhna_mashina(R: dict, tovar: K.Tovar) -> bool:
+    """Шаг с машиной в shagi.json, но модуль сам говорит, что этому товару она не нужна (`bez_mashiny`: модель из кода)."""
+    return bool(R['sh'].get('mashina')) and not (R.get('bez') and R['bez'](tovar))
 
 
 def _kod_bez_novogo_vhoda(st: Sostoyanie, sh: dict, z: dict | None, dsha: str, kontekst: K.Kontekst) -> bool:
@@ -234,9 +241,10 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
     if net_f:
         return 'rez', K.ne_provereno(f'нет входа от предыдущих шагов: {", ".join(net_f)}'), vsha
-    if kontekst.suho and sh.get('mashina'):
+    mashina = nuzhna_mashina(R, tovar)
+    if kontekst.suho and mashina:
         return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
-    if sh.get('mashina') and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
+    if mashina and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
         return 'rez', K.ne_provereno(f'потолок денег: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
                                      + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
     return 'vyzvat', None, vsha
@@ -334,7 +342,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                 _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
             elif vid == 'vyzvat':
                 nuzhny.append((st, vsha))
-                rezerv += ocenka                                                     # деньги под каждого отложены, пока пачка не вернётся
+                rezerv += ocenka if nuzhna_mashina(R, st.tovar) else 0.0             # деньги под каждого отложены, пока пачка не вернётся
         if not nuzhny:
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
@@ -505,6 +513,10 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             itog = pas.d['itog']
         rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
                           'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno})
+        try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
+            ZH.dopisat(st.tovar.papka, pas.d)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
     return rezultaty
 
 

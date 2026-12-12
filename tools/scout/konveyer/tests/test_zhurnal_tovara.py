@@ -1,0 +1,152 @@
+"""Журнал товара (T-20261212-15) на трёх товарах, о которых спорили по памяти: 196107, 091088, 258224. Паспорта — по образцу настоящих прогонов, без сети и денег."""
+import json
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+sys.path.insert(0, ROOT)
+from tools.scout.konveyer import stranica as S  # noqa: E402
+from tools.scout.konveyer import zhurnal_tovara as Z  # noqa: E402
+
+MORRIS, TRIKSI, TUMBA = '112923:16949424525961196107', '112923:1723330863028091088', '112923:10588882839817258224'
+
+
+def pasport(progon, nomer, sha, shagi, itog, t, vetka='pixal3d-tex/comfy'):
+    papka = progon / nomer.replace(':', '_')
+    papka.mkdir(parents=True, exist_ok=True)
+    d = {'nomer': nomer, 'put': {'put': 'odno'}, 'gen': {'vetka': vetka, 'seed': 42}, 'popytki': [], 'dollary_vsego': 0.1, 'itog': {'status': itog, 'prichina': ''},
+         'shagi': [{'imya': 'gen', 'status': 'proshla', 'prichina': '', 'chisla': {'sha_glb_syroy': sha}}]
+         + [{'imya': i, 'status': s, 'prichina': p, 'chisla': {}} for i, s, p in shagi]}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    (papka / 'glb.glb').write_bytes(b'glTF')
+    (papka / 'list.jpg').write_bytes(b'jpg')
+    os.utime(papka / 'pasport.json', (t, t))
+    return str(papka), d
+
+
+@pytest.fixture
+def zhurnal(tmp_path, monkeypatch):
+    monkeypatch.setenv('REMLAB_ZHURNAL', str(tmp_path / 'progony.jsonl'))
+    monkeypatch.setenv('REMLAB_VLADELEC', str(tmp_path / 'fajly.json'))
+    monkeypatch.setattr(Z, 'SLOVA', str(tmp_path / 'slova.jsonl'))
+    (tmp_path / 'fajly.json').write_text(json.dumps([{'tg': '9001', 'data': '2026-12-12 09:00', 'fajl': '/x/foto.jpg', 'chto': 'тумба 258224: прорези почти не видно'}],
+                                                    ensure_ascii=False), encoding='utf-8')
+    progon = tmp_path / 'progon-noch'
+    pasport(progon, MORRIS, 'a1', [('forma', 'ne_proshla', 'dyra: форма: в модели провал')], 'ne_gotovo', 1_700_000_000)
+    pasport(progon, TRIKSI, 'b1', [('forma', 'ne_proshla', 'visyashchaya_nozhka: опоры: ножки не касаются пола')], 'ne_gotovo', 1_700_000_100)
+    pasport(progon, TUMBA, 'c1', [('forma', 'proshla', ''), ('cvet', 'proshla', '')], 'gotovo', 1_700_000_200)
+    assert Z.sobrat([str(progon)]) == 3
+    return tmp_path
+
+
+def test_zhurnal_sobiraetsya_i_slovo_vladelca_vidno(zhurnal, capsys):
+    for korotkij, slovo, kod in (('196107', 'дыры не вижу', 'dyra'), ('091088', 'отличный стол', 'visyashchaya_nozhka'), ('258224', 'прорезей', 'gotovo')):
+        assert Z.main([korotkij]) == 0
+        out = capsys.readouterr().out
+        assert slovo in out and kod in out and 'Pixal3D (Comfy), seed 42' in out, out
+        assert 'glb.glb' in out and 'list.jpg' in out
+    assert Z.main(['258224']) == 0
+    assert '/x/foto.jpg' in capsys.readouterr().out                                  # файл владельца с номером в подписи — в журнале с кадром
+
+
+def test_rashozhdenie_lovitsya_i_snimaetsya(zhurnal, capsys):
+    assert Z.main(['--list']) == 0
+    out = capsys.readouterr().out
+    assert all(n in out for n in (MORRIS, TRIKSI, TUMBA)) and 'расхождений: 3' in out, out
+    assert 'цвет не проверялся' in out and 'проверки прорезей в паспорте нет' in out
+    papka, d = pasport(zhurnal / 'progon-2', TRIKSI, 'b2', [('forma', 'proshla', '')], 'gotovo', 1_700_001_000)
+    assert Z.dopisat(papka, d)                                                       # − контроль: новая проба отвечает слову — из списка ушёл
+    assert {x['nomer'] for x in Z.rashozhdeniya()} == {MORRIS, TUMBA}
+    assert [p['sha'] for p in Z.proby(TRIKSI)] == ['b1', 'b2']                       # прежняя проба не стёрта
+
+
+def test_povtor_bez_novoj_modeli_ne_dvoit(zhurnal):
+    papka, d = pasport(zhurnal / 'progon-povtor', TUMBA, 'c1', [('forma', 'proshla', ''), ('cvet', 'proshla', '')], 'gotovo', 1_700_002_000)
+    assert not Z.dopisat(papka, d) and len(Z.proby(TUMBA)) == 1
+
+
+def test_bez_modeli_i_deneg_ne_proba(zhurnal):
+    papka, d = pasport(zhurnal / 'progon-suho', MORRIS, '', [], 'ne_provereno', 1_700_003_000)
+    d.update(dollary_vsego=0, shagi=[{'imya': 'put', 'status': 'ne_provereno', 'prichina': 'нет вырезки', 'chisla': {}}])
+    assert not Z.dopisat(papka, d)
+
+
+def test_novyj_progon_dopisyvaet_sam(tmp_path, monkeypatch):
+    """Конец прогона `run.py` зовёт журнал на каждый товар; сбой записи прогон не роняет."""
+    from tools.scout.konveyer import run as R
+    vyzovy, stroki = [], []
+
+    def dopisat(papka, d):
+        vyzovy.append((os.path.basename(papka), d['nomer']))
+        raise OSError('диск')
+    monkeypatch.setattr(R.ZH, 'dopisat', dopisat)
+    kontekst = R.K.Kontekst(papka_progona=str(tmp_path), suho=True, potolok=0.0)
+    cfg = R.zagruzit_konfig()
+    r = R.vypolnit_tovary([TRIKSI], kontekst, cfg, log=stroki.append)
+    assert r[0]['nomer'] == TRIKSI and vyzovy == [(TRIKSI.replace(':', '_'), TRIKSI)]
+    assert any('в журнал товара не записано' in s for s in stroki)
+
+
+def test_vremennaya_papka_v_obshchij_zhurnal_ne_pishet(tmp_path, monkeypatch):
+    monkeypatch.delenv('REMLAB_ZHURNAL', raising=False)
+    monkeypatch.setenv('REMLAB_TMP', str(tmp_path))
+    pisali = []
+    monkeypatch.setattr(Z, '_dopisat_stroku', lambda *a: pisali.append(a))
+    papka, d = pasport(tmp_path / 'progon', MORRIS, 'a1', [], 'gotovo', 1_700_000_000)
+    assert not Z.dopisat(papka, d) and not pisali
+
+
+def test_slovo_direktora_i_posledneye_slovo_vladelca(zhurnal):
+    Z.zapisat_slovo(TRIKSI, 'директор', 'ножки висят, смотрел кадр', kadr='/x/k.jpg')
+    assert Z.poslednee_slovo(TRIKSI)['slova'].startswith('не вижу проблемы')          # директор не перекрывает слово владельца
+    Z.zapisat_slovo(TRIKSI, 'владелец', 'теперь хорошо', tg='9100')
+    assert Z.poslednee_slovo(TRIKSI)['tg'] == 'TG 9100'
+    assert 'директор: «ножки висят' in Z.tekst_tovara(TRIKSI)
+    with pytest.raises(ValueError):
+        Z.zapisat_slovo(TRIKSI, 'владелец', 'x', zhdem=['net_takoj'])
+    Z.zapisat_slovo(MORRIS, 'владелец', 'цвет не тот', tg='9101', zhdem=['cvet_provereno'])
+    assert any(e['nomer'] == MORRIS and e['istochnik'] == 'TG 9101' for e in Z.etalony())
+
+
+def test_slovo_direktora_iz_etalonov_ne_vydaetsya_za_vladelca(zhurnal):
+    direktorskie = [e for e in Z.etalony() if 'TG' not in e['istochnik']]
+    assert direktorskie, 'в эталонах нет записи директора — проверять нечего'
+    for e in direktorskie:
+        assert Z.poslednee_slovo(e['nomer']) is None
+        assert [z['kto'] for z in Z.slova(e['nomer'])] == ['директор']
+
+
+def test_na_list_jpg_slovo_vladelca(zhurnal, monkeypatch):
+    from PIL import Image
+
+    from tools.scout.konveyer import kontrakt as K
+    from tools.scout.konveyer import list as L
+
+    def fake(glb, foto, papka, az=0.0, **kw):
+        png = os.path.join(papka, 'list.png')
+        Image.new('RGB', (900, 200), (10, 200, 30)).save(png)
+        return {'status': L.PROSHLA, 'prichina': '', 'chisla': {}, 'vyhod': {'list': [png, 'x']}}
+    monkeypatch.setattr(L, 'sdelat_list', fake)
+    listy = {}
+    for nomer in (TRIKSI, '112923:1'):
+        papka = zhurnal / 'l' / nomer.replace(':', '_')
+        papka.mkdir(parents=True)
+        fayly = {}
+        for imya, fajl in (('glb', 'glb.glb'), ('rgba', 'rgba.png')):
+            (papka / fajl).write_bytes(b'x')
+            fayly[imya] = str(papka / fajl)
+        r = L.run(K.Tovar(nomer=nomer, papka=str(papka), fayly=fayly), K.Kontekst(str(zhurnal)))
+        listy[nomer] = Image.open(r.vyhod['list']).convert('L')
+    assert listy['112923:1'].size == (900, 200)                                      # − контроль: про товар не говорили — лист как был
+    s_podpisyu = listy[TRIKSI]
+    assert s_podpisyu.width == 900 and s_podpisyu.height > 200
+    assert s_podpisyu.crop((0, 0, 900, s_podpisyu.height - 200)).getextrema()[0] < 100   # в полосе есть буквы
+
+
+def test_na_liste_pokaza_slovo_vladelca(zhurnal):
+    out = zhurnal / 'stranica'
+    S.sobrat([str(zhurnal / 'progon-noch')], str(out))
+    html = (out / 'index.html').read_text(encoding='utf-8')
+    assert 'не вижу проблемы; отличный стол' in html and 'TG 5032' in html

@@ -120,9 +120,9 @@ def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom():
     json.dump({ids['tab']: {'role': 'кровать детская', 'name': 'tab', 'image_url': 'https://cdn/x', 'origin': {'method': 'cutout_one'},
                             'input_png_sha256': sha_fayla(os.path.join(sd, '112923_2.rgba.png'))}}, open(os.path.join(sd, 'inputs.json'), 'w'))
     res = V.sobrat(list(ids.values()), dop, mcp, f75, iz, out, sdelannye=sd)
-    assert res['ostalis'] == [ids[x] for x in ('dom', 'tab', 'pil', 'oth', 'lamp')], res['ostalis']
+    assert res['ostalis'] == [ids[x] for x in ('dom', 'tab', 'pil', 'art', 'oth', 'lamp')], res['ostalis']
     assert res['otsev'][ids['bed']].startswith(V.LINE_NET_RAZMEROV) and res['otsev'][ids['net']] == V.LINE_NET_V_MCP, res['otsev']
-    assert ids['rug'] in res['otsev'] and ids['art'] in res['otsev']
+    assert ids['rug'] in res['otsev'] and ids['art'] not in res['otsev'], 'картину делает код — она идёт в прогон без вырезки и размеров входа; ковёр — нет'
     it = res['itog']
     assert it['vhod'] == 9 and it['tekstil'] == 1 and 'kover' not in it and it['kodom'] == [ids['rug'], ids['art']] and it['vyrezka_iz_mcp'] == [ids['tab']], it
     assert it['ok_iz_mcp'] == 3 and it['razmer_iz_mcp_polnyj'] == 2 and it['razmer_dopolnen_kartoy'] == 1 and it['ok_kartochka_magazin_bez_mcp'] == 1, it

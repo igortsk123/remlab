@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from . import kodom as KD
 from . import kontrakt as K
 from . import shag_put as PUT
 
@@ -201,6 +202,8 @@ def _porcii(spisok: list, dop: dict) -> list:
 
 def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     """Всё, что нужно до запуска: вход, строка товара, путь, вариант зерна. → словарь задания или готовый `Rezultat` (отказ без трат)."""
+    if KD.est(tovar):                                                           # зеркало, картина: модель кодом, машина не нужна
+        return KD.model(tovar, kontekst)
     dop = kontekst.dop or {}
     nomer, k = tovar.nomer, tovar.nomer.replace(':', '_', 1)
     try:
@@ -322,6 +325,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
                                 chisla={'dollary': d, 'put': put, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': x['n_foto'], 'paket': len(spisok)})
     return res
+
+
+bez_mashiny = KD.est                                                            # run.py: таким товарам ни --suho, ни потолок денег не помеха
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
