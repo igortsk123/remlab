@@ -183,6 +183,22 @@ def test_pravila_v_json_a_ne_v_kode():
     assert r['iou_min'] == 0.85 and r['heavy_gb'] == 4 and r['vggt_dir'].endswith('models/vggt') and not r['vggt_dir'].startswith('~')
 
 
+def test_kesh_vggt_povtor_ne_gonyaet_vggt():
+    pp = papka('kesh')
+    views, vg, _ = scena(pp, [0, 40])
+    vdir = papka('kesh-vggt-dir')
+    os.makedirs(os.path.join(vdir, 'code', 'vggt'), exist_ok=True)
+    r = dict(RUL, vggt_dir=vdir, kesh_dir=papka('kesh-dir'))
+    paths = [v['path'] for v in views]
+    f = P.kesh_put(paths, r)
+    assert f.startswith(r['kesh_dir']) and f == P.kesh_put(paths, r)                 # ключ стабилен
+    np.savez_compressed(f, **vg)
+    got = P.zapusk_vggt(paths, r)                                                    # файл кэша есть — heavy-slot не зовётся (его в тесте нет)
+    assert np.allclose(got['R'], vg['R']) and got['pts'].shape == vg['pts'].shape
+    assert P.kesh_put(paths[::-1], r) != f                                           # другой набор/порядок кадров — другой ключ
+    assert P.kesh_put(paths, dict(r, kesh_dir='')) == ''
+
+
 def test_net_vesov_prichina_a_ne_traceback():
     r = dict(RUL, vggt_dir=os.path.join(TMP, 'net-takoj-papki'))
     with pytest.raises(RuntimeError, match='нет весов'):

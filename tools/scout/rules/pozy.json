@@ -3,16 +3,19 @@
  "vggt_dir": "~/models/vggt",
  "_vggt_dir": "папка вне репозитория: code/ (репозиторий VGGT) и hf/hub/models--facebook--VGGT-1B/snapshots/*/model.safetensors. На pakardev ~/models/vggt — ссылка на /mnt/hdd/remlab-logs/T-20261210-a3-c75/vggt (4,9 ГБ, скачано один раз).",
  "python": "~/venvs/scout/bin/python",
+ "kesh_dir": "~/.cache/remlab-pozy/vggt",
  "heavy_gb": 4,
- "yadra": 4,
+ "yadra": 2,
  "taim_s": 1800,
  "iou_min": 0.85,
  "_iou_min": "кадр берётся, если силуэт облака (сведённого по всем кадрам) его камерой совпал с маской фото не хуже (тот же порог и счёт, что у solve.py T-20261211-vhod)",
  "min_ugol": 6,
  "max_vidov": 4,
- "conf_kvantil": 0.3,
+ "conf_kvantil": 0.0,
+ "_conf_kvantil": "доля точек с низкой уверенностью, которую отбрасываем: замер на кэше VGGT 12.12 — 0,3 даёт дыры в облаке (низкая уверенность = гладкие области предмета) и IoU 0,84, без отсева 0,97",
+ "zakr": 1,
  "kraj_px": 3,
  "tochek_max": 120000,
  "tilt_umolch": 10,
- "fov_probnye": [12, 20, 30]
+ "fov_probnye": [12, 20, 30, 45]
 }

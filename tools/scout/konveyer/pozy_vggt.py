@@ -39,8 +39,8 @@ def weights(vggt_dir: str) -> tuple:
     return got[0], os.path.join(vggt_dir, 'code')
 
 
-def main(argv: list) -> int:
-    spec = json.load(open(argv[0], encoding='utf-8'))
+def zagruzit(spec: dict):
+    """Модель VGGT (агрегатор, камеры, глубина) на процессоре. → (model, torch, unproject, pose_encoding_to_extri_intri)."""
     import torch
     from safetensors.torch import load_file
     wfile, code = weights(os.path.expanduser(spec['vggt_dir']))
@@ -53,21 +53,37 @@ def main(argv: list) -> int:
     sd = {k: v for k, v in load_file(wfile).items() if k.startswith(('aggregator.', 'camera_head.', 'depth_head.'))}
     model.load_state_dict(sd, strict=True, assign=True)
     model.eval()
-    pairs = [kvadrat(p) for p in spec['paths']]
+    return model, torch, unproject_depth_map_to_point_map, pose_encoding_to_extri_intri
+
+
+def raschet(M, paths: list, out: str) -> None:
+    model, torch, unproject, to_extri = M
+    pairs = [kvadrat(p) for p in paths]
     batch = torch.stack([torch.from_numpy(rgb).permute(2, 0, 1) for rgb, _ in pairs])
     with torch.inference_mode():
         pred = model(batch)
-    ex, intr = pose_encoding_to_extri_intri(pred['pose_enc'], (SZ, SZ))
+    ex, intr = to_extri(pred['pose_enc'], (SZ, SZ))
     ex, intr = ex[0].float().numpy(), intr[0].float().numpy()
     depth = pred['depth'][0].float().numpy()
     conf = pred['depth_conf'][0].float().numpy()
-    pts = unproject_depth_map_to_point_map(depth, ex, intr)
+    pts = unproject(depth, ex, intr)
     fov = [2 * math.degrees(math.atan(SZ / 2 / float(intr[i, 0, 0]))) for i in range(len(pairs))]
     if not np.allclose(ex[0], np.eye(4)[:3], atol=1e-3):        # у VGGT кадр 0 — начало координат; иначе точки не в системе кадра 0
         raise SystemExit('vggt: extrinsic кадра 0 не единичный — точки не в системе кадра 0, позы не считаем')
-    np.savez_compressed(argv[1], R=ex[:, :3, :3], fov=np.array(fov), pts=pts.astype(np.float32), conf=conf.astype(np.float32),
-                        kv=np.stack([m for _, m in pairs]))
-    print('vggt: кадров', len(pairs), 'fov', [round(f, 1) for f in fov])
+    np.savez_compressed(out, R=ex[:, :3, :3], fov=np.array(fov), pts=pts.astype(np.float32), conf=conf.astype(np.float32), kv=np.stack([m for _, m in pairs]))
+    print('vggt: кадров', len(pairs), 'fov', [round(f, 1) for f in fov], flush=True)
+
+
+def main(argv: list) -> int:
+    """Вход: либо {"paths", "vggt_dir"} + выход argv[1], либо пакет {"zadaniya": [{"paths", "out"}…], "vggt_dir"} — модель грузится один раз."""
+    spec = json.load(open(argv[0], encoding='utf-8'))
+    M = zagruzit(spec)
+    if spec.get('zadaniya'):
+        for z in spec['zadaniya']:
+            if not os.path.isfile(z['out']):
+                raschet(M, z['paths'], z['out'])
+        return 0
+    raschet(M, spec['paths'], argv[1])
     return 0
 
 

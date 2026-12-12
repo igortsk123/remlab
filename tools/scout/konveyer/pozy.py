@@ -12,8 +12,10 @@
 Не сошлось ни тем, ни другим — `ne_poschitano` с причиной: вход mv не создаётся (форму по одному фото вместо mv шаг `put` не подставляет — ворота ракурсов).
 Числа и пороги — в `rules/pozy.json`, не в коде. Тяжёлое (VGGT) — отдельным процессом через heavy-slot; импорт этого модуля torch не тянет.
 """
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,10 +41,23 @@ def pravila(path: str | None = None) -> dict:
     return r
 
 
+def kesh_put(paths: list, r: dict) -> str:
+    """Файл кэша ответа VGGT для набора кадров ('' — кэш выключен: нет `kesh_dir` в правилах)."""
+    if not r.get('kesh_dir'):
+        return ''
+    h = hashlib.sha256(('|'.join(G.sha(open(p, 'rb').read()) for p in paths) + '|' + os.path.basename(os.path.realpath(r['vggt_dir']))).encode()).hexdigest()[:24]
+    return os.path.join(os.path.expanduser(r['kesh_dir']), h + '.npz')
+
+
 def zapusk_vggt(paths: list, r: dict) -> dict:
     """VGGT отдельным процессом через heavy-slot (очередь по памяти/ядрам). Возвращает словарь numpy-массивов (R, fov, pts, conf, kv)."""
     if not os.path.isdir(os.path.join(r['vggt_dir'], 'code', 'vggt')):
         raise RuntimeError(f'нет весов/кода VGGT: {r["vggt_dir"]} (правила pozy.json: vggt_dir)')
+    kesh = kesh_put(paths, r)                   # тот же набор кадров — тот же ответ VGGT: повтор шага и подбор порогов не гонят 5 минут процессора заново
+    if kesh:
+        if os.path.isfile(kesh):
+            with np.load(kesh) as z:
+                return {k: z[k] for k in z.files}
     with tempfile.TemporaryDirectory(prefix='pozy-') as tmp:
         spec, out = os.path.join(tmp, 'vhod.json'), os.path.join(tmp, 'vyhod.npz')
         with open(spec, 'w', encoding='utf-8') as f:
@@ -52,6 +67,10 @@ def zapusk_vggt(paths: list, r: dict) -> dict:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=r['taim_s'] + 600)
         if p.returncode != 0 or not os.path.isfile(out):
             raise RuntimeError(f'VGGT rc={p.returncode}: {(p.stderr or p.stdout)[-200:].strip()}')
+        if kesh:
+            os.makedirs(os.path.dirname(kesh), exist_ok=True)
+            shutil.copyfile(out, kesh + '.tmp')
+            os.replace(kesh + '.tmp', kesh)
         with np.load(out) as z:
             return {k: z[k] for k in z.files}
 
@@ -81,15 +100,20 @@ def oblako_vggt(vg: dict, r: dict) -> np.ndarray:
 def provesti_vggt(names: list, fotos: dict, vg: dict, r: dict) -> dict:
     """Позы по VGGT + проверка согласия по маскам. → {'ok': [имена], 'poses', 'pts', 'd', 'vidy': [...]}"""
     pts = oblako_vggt(vg, r)
-    d = G.d_from_fov(float(vg['fov'][0]))
-    poses, vidy = {}, []
-    for i, n in enumerate(names):
-        B = G.rel_pose(vg['R'][0], vg['R'][i])
-        v = G.iou(fotos[n]['mask'], G.silhouette(pts, B, d))
-        az, el = G.az_el(B)
-        poses[n] = B
-        vidy.append({'view': n, 'iou': round(v, 3), 'az': round(az), 'el': round(el), 'vzyat': v >= r['iou_min']})
-    return {'poses': poses, 'pts': pts, 'd': d, 'vidy': vidy}
+    poses = {n: G.rel_pose(vg['R'][0], vg['R'][i]) for i, n in enumerate(names)}
+    best = None
+    for fov in [float(vg['fov'][0]), *r['fov_probnye']]:             # перспективу камеры орбиты подбираем (как solve.py): fov нейросети для облака сведённых кадров часто не лучший
+        d = G.d_from_fov(fov)
+        ious = {n: G.iou(fotos[n]['mask'], G.silhouette(pts, poses[n], d, int(r['zakr']))) for n in names}
+        mean = float(np.mean(list(ious.values())))
+        if best is None or mean > best[0]:
+            best = (mean, d, fov, ious)
+    _, d, fov, ious = best
+    vidy = []
+    for n in names:
+        az, el = G.az_el(poses[n])
+        vidy.append({'view': n, 'iou': round(ious[n], 3), 'az': round(az), 'el': round(el), 'vzyat': ious[n] >= r['iou_min']})
+    return {'poses': poses, 'pts': pts, 'd': d, 'fov': round(fov), 'vidy': vidy}
 
 
 def vzyat_vidy(vidy: list, poses: dict, r: dict) -> list:

@@ -77,12 +77,17 @@ def _morph(m: np.ndarray, op, pad: int) -> np.ndarray:
     return out
 
 
-def _close3(m: np.ndarray) -> np.ndarray:
-    """Замыкание 3×3 (как `cv2.morphologyEx(CLOSE)` в solve.py): дырки между точками закрываются."""
-    return _morph(_morph(m.astype(np.uint8), np.maximum, 0), np.minimum, 1) > 0
+def _close3(m: np.ndarray, raz: int = 1) -> np.ndarray:
+    """Замыкание 3×3, raz раз (как `cv2.morphologyEx(CLOSE)` в solve.py при raz=1): дырки между точками закрываются."""
+    a = m.astype(np.uint8)
+    for _ in range(raz):
+        a = _morph(a, np.maximum, 0)
+    for _ in range(raz):
+        a = _morph(a, np.minimum, 1)
+    return a > 0
 
 
-def silhouette(pts: np.ndarray, B: np.ndarray, d: float) -> np.ndarray:
+def silhouette(pts: np.ndarray, B: np.ndarray, d: float, zakr: int = 1) -> np.ndarray:
     x, y, _ = project(pts, B, d)
     x0, x1, y0, y1 = x.min(), x.max(), y.min(), y.max()
     s = FIT / max(float(x1 - x0), float(y1 - y0), 1e-9)
@@ -91,7 +96,7 @@ def silhouette(pts: np.ndarray, B: np.ndarray, d: float) -> np.ndarray:
     iy = ((y1 - y) * s + (SIDE - h) / 2).astype(np.int32).clip(0, SIDE - 1)
     m = np.zeros((SIDE, SIDE), np.uint8)
     m[iy, ix] = 1
-    return _close3(m)
+    return _close3(m, zakr)
 
 
 def norm_mask(m: np.ndarray) -> np.ndarray:
