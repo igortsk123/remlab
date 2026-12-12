@@ -132,6 +132,15 @@ class Pasport:
                     out[imya] = self.abs_put(put)
         return out
 
+    def ubrannye(self) -> dict:
+        """Файлы, убранные чисткой после листа (`chistka.py`): абсолютный путь → sha из записи. Для хеша входа следующего шага."""
+        out = {}
+        for z in self.d['shagi']:
+            for imya_f, (put, sha) in (z.get('vyhod') or {}).items():
+                if imya_f in z.get('ubrano', ()) and not os.path.isfile(self.abs_put(put)):
+                    out[self.abs_put(put)] = sha
+        return out
+
     def sha_vyhoda(self, imya_fayla: str) -> str | None:
         for z in reversed(self.d['shagi']):
             pair = (z.get('vyhod') or {}).get(imya_fayla)
@@ -146,8 +155,10 @@ class Pasport:
             return True
         if z['status'] == 'ne_provereno' and not suho:
             return True
-        for _imya, (put, sha) in (z.get('vyhod') or {}).items():
+        for imya_f, (put, sha) in (z.get('vyhod') or {}).items():
             p = self.abs_put(put)
+            if not os.path.isfile(p) and imya_f in z.get('ubrano', ()):
+                continue
             if not os.path.isfile(p) or K.sha_fayla(p) != sha:
                 return True
         return False
@@ -201,8 +212,10 @@ class Pasport:
         z = self.zapis(imya)
         if z is None:
             return False
-        for put, sha in (z.get('vyhod') or {}).values():
+        for imya_f, (put, sha) in (z.get('vyhod') or {}).items():
             p = self.abs_put(put)
+            if not os.path.isfile(p) and imya_f in z.get('ubrano', ()):
+                continue
             if not os.path.isfile(p) or K.sha_fayla(p) != sha:
                 return False
         return True
@@ -253,6 +266,8 @@ class Pasport:
             for imya_f, (put, sha) in (z.get('vyhod') or {}).items():
                 p = self.abs_put(put)
                 if not os.path.isfile(p):
+                    if imya_f in z.get('ubrano', ()):
+                        continue
                     nashli.append((z['imya'], f'файла {imya_f} нет'))
                     break
                 if K.sha_fayla(p) != sha:
