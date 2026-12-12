@@ -111,5 +111,31 @@ ok('экспорт: подвес 97 см укорочен до нормы — н
 ok('экспорт: в цене каталог, в сцене — меш', ent and ent['sku']['h'] == 32 and ent['sku']['hang']['h'] == 97.2, ent)
 ok('экспорт: своего числа нормы в строке нет', ent and 'bottom_min_cm' not in ent, ent)
 
+
+# 6) ЗАБРАКОВАННАЯ МОДЕЛЬ В ДЕКОР НЕ ИДЁТ (огрех фото 12.12: у люстры в модель впечатались вставки коллажа — цветные кольца под
+#    потолком). Журнал решений читается и без базы; берётся следующая люстра того же стиля
+import mesh_decisions as MD  # noqa: E402
+
+real_load = MD.load
+
+
+def no_db(with_db=True):
+    if with_db:
+        raise RuntimeError('нет базы')
+    return real_load(with_db=False)
+
+
+MD.load = no_db
+F._mesh_rejected.cache_clear()
+ok('брак: люстра со вставками коллажа записана в журнале, без базы тоже читается',
+   '99272:1338617359731195595' in F._mesh_rejected())
+MD.load = lambda with_db=True: {'1:1': {'decision': 'reject'}}
+F._mesh_rejected.cache_clear()
+two = [{'style': 'сканди', 'items': {'люстра': lamp(n, 32, dia=64, name=f'Люстра {n}')}} for n in (1, 2)]
+ent = F.chandelier_decor(two, 0, 'set1', VARIANT, WD)
+ok('брак: забракованная своя люстра набора — берётся следующая', ent and ent['sku']['name'] == 'Люстра 2', ent)
+MD.load = real_load
+F._mesh_rejected.cache_clear()
+
 print('test_chandelier:', 'FAIL' if fails else 'OK')
 sys.exit(1 if fails else 0)

@@ -438,8 +438,22 @@ def soft_role(role: str | None) -> bool:
     return feed_base(role or '') in soft_roles()
 
 
+@functools.lru_cache(maxsize=1)
+def _mesh_rejected() -> frozenset:
+    """SKU («<mid>:<eid>»), чья модель забракована журналом решений (`mesh_decisions`: redo, replace_needed, reject)."""
+    import mesh_decisions as MD
+    try:
+        return frozenset(MD.load())
+    except Exception as e:  # noqa: BLE001 — без базы (CI, проба) хватает файла и журнала
+        print(f'  ⚠ журнал решений по мешам — без базы: {str(e)[:120]}', file=sys.stderr)
+        return frozenset(MD.load(with_db=False))
+
+
 def decor_model(it: dict) -> tuple:
-    """Годная модель декора паспорта (люстра, лампа): на сервере, цвета как на фото → (габариты меша, None) или (None, причина)."""
+    """Годная модель декора паспорта (люстра, лампа): не забракована, на сервере, цвета как на фото → (габариты меша, None)
+    или (None, причина)."""
+    if f"{it['mid']}:{it['eid']}" in _mesh_rejected():
+        return None, 'модель забракована (журнал решений)'
     sid = f"{it['mid']}_{it['eid']}"
     m = _msid(sid)
     if not m or m not in _mesh_index():
