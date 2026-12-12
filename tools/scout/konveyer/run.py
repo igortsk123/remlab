@@ -9,6 +9,8 @@
 • После отказа шага (ne_proshla) следующие не запускаются (`ostanovka_posle_otkaza`): деньги не тратим на отклонённую форму; у них ne_provereno.
   Ключ `posle_otkaza` (список имён) — кроме этих шагов: они идут и после брака (упаковка и лист — модель у бракованного тоже есть);
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
+• МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
+• ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
@@ -49,6 +51,8 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
 from . import pasport as P
+from . import vorota as VR
+from . import zapas as ZP
 from . import zamok as ZT
 from . import zhurnal_tovara as ZH
 
@@ -414,6 +418,8 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                     if vid == 'vyzvat':
                         rez = _vyzvat_odin(R, slot, st, kontekst)
                     _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+                    if vid == 'vyzvat' and not kontekst.suho:
+                        ZP.schitat_sboj(st.pas, imya, rez.status)
             finally:
                 slot.otpustit()
             continue
@@ -443,6 +449,8 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
         otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst)
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
+            if not kontekst.suho:
+                ZP.schitat_sboj(st.pas, imya, otvety[st.nomer].status)
 
 
 # ---------- петля переделки (совет 91, § 6 разбивки; владелец TG 5545: «не прошёл — конвейер сам заворачивает на переделку») ----------
@@ -598,6 +606,8 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
     rezultaty = []
     for st in sostoyaniya:
         pas = st.pas
+        if not kontekst.suho:
+            ZP.zakryt(st.tovar, pas, kontekst.dop, kontekst.potolok, log)
         itog = pas.zapisat_itog(cfg['obyazatelnye'])
         if st.prichina_ne_godem and itog['status'] == 'ne_gotovo':
             nachalo = 'не годен' if st.ne_godem else 'отказ без переделки'
@@ -605,7 +615,8 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             pas.zapisat()
             itog = pas.d['itog']
         rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
-                          'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno})
+                          'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno,
+                          'zapas': (pas.d.get('zapas') or {}).get('pochemu', '')})
         try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
             ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -616,6 +627,16 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
 def vypolnit_tovar(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
     """Один товар (тот же код, список из одного)."""
     return vypolnit_tovary([nomer], kontekst, cfg, podmena, log)[0]
+
+
+def _dlya_vorot(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> tuple:
+    """Один товар для ворот → (путь листа | None, модель сделана кодом, платили ли)."""
+    r = vypolnit_tovar(nomer, kontekst, cfg, podmena, log)
+    papka = K.papka_tovara(kontekst.papka_progona, nomer)
+    pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
+    fayly = pas.fayly()
+    list_ = fayly.get('list') if os.path.isfile(fayly.get('list') or '') else None
+    return list_, KD.est(K.Tovar(nomer, papka, fayly)), r['dollary'] > 0 or 'gen' in r['schitano']
 
 
 def potracheno_v_papke(papka: str) -> float:
@@ -685,6 +706,8 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         kontekst.dop.setdefault('paket', {'min': 4, 'max': 20, 'grupp': 4})      # пачка для шагов с машиной: 4–20 товаров, до 4 групп одновременно (совет 92); шаг читает kontekst.dop['paket']
+        if kontekst.dop.get('vorota') and not kontekst.suho:
+            VR.projti(nomera, kontekst.papka_progona, lambda n: _dlya_vorot(n, kontekst, cfg, podmena, log), log)
         rezultaty = vypolnit_tovary(nomera, kontekst, cfg, podmena, log)
         for i, r in enumerate(rezultaty, 1):
             log(f'[{i}/{len(nomera)}] {K.korotkij_nomer(r["nomer"])}  ' + ' '.join(f'{k}:{v}' for k, v in r['shagi'].items()) +
@@ -699,6 +722,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
         svodka = {'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
                   'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
+                  'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
@@ -741,6 +765,7 @@ def main(argv=None) -> int:
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
+    ap.add_argument('--vorota', action='store_true', help='ворота «первая модель»: после первой модели ждать <папка>/vorota-otvet.txt («годна» / «брак: …»)')
     a = ap.parse_args(argv)
     try:
         cfg = zagruzit_konfig(a.shagi)
@@ -753,6 +778,8 @@ def main(argv=None) -> int:
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
+    if a.vorota:
+        dop['vorota'] = True
     glaz_v_dop(dop, a.suho)
     if dop.get('glaz') and not a.suho:                                           # глаз включён: учётка задана явно и видна в журнале прогона (приёмка советника 293, R2)
         from . import shag_put as _put
@@ -767,6 +794,9 @@ def main(argv=None) -> int:
     except (ZamokError, ZT.ZanyatoError) as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 3
+    except VR.VorotaStop as e:
+        print('СТОП:', e, file=sys.stderr)
+        return 4
     print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл., '
           f'{"--suho " if a.suho else ""}сводка {os.path.join(kontekst.papka_progona, "svodka.json")}')
     return 0

@@ -55,7 +55,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -152,6 +152,13 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
             v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
             if m and m[0] == 'glb' and m[1] != put:
                 v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
+        if all(v.get('zapas') for v in t['versii'].values()):              # моделей нет — коробка по карточке с пометкой «не дошёл» (zapas.py)
+            for papka, d in reversed(spisok):
+                z = d.get('zapas') or {}
+                put = os.path.join(papka, z.get('fayl') or '')
+                if z and os.path.isfile(put):
+                    versiya(t, put, sha(put)).update(vid='brak', pochemu=z['pochemu'], zapas=True, iz_pasporta=True)
+                    break
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
 
@@ -326,6 +333,7 @@ def promezhutochnaya(v: dict) -> bool:
 def pokazat(t: dict) -> list[dict]:
     """ОДНА окончательная модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе самая новая. Промежуточные не показываем."""
     ryad = [v for v in po_poryadku(t) if not promezhutochnaya(v)]
+    ryad = [v for v in ryad if not v.get('zapas')] or ryad            # настоящая модель главнее коробки
     return ([v for v in ryad if v['odobrena']] or ryad)[-1:]
 
 

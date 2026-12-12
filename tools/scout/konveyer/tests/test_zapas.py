@@ -1,0 +1,156 @@
+"""Модель кодом при отказе (`zapas.py`) и ворота «первая модель» (`vorota.py`). Шаги подменные: без сети, Salad и денег."""
+import json
+import os
+
+import pytest
+
+from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import run as R
+from tools.scout.konveyer import vorota as VR
+from tools.scout.konveyer import zapas as ZP
+
+NOMERA = ['112923:1111111111111111111', '112923:2222222222222222222', '112923:3333333333333333333']
+IMENA = ['put', 'gen', 'list']
+DOP = {'razmery': {n: {'sh': 80, 'v': 90, 'g': 40} for n in NOMERA}, 'zamok_tovarov': False}
+
+
+def _zap(put, tekst):
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    with open(put, 'w', encoding='utf-8') as f:
+        f.write(tekst)
+    return put
+
+
+def _cfg_i_podmena(vyzovy, put_ok=True, gen_ok=True):
+    def put(t, k):
+        if not put_ok:
+            return K.Rezultat('ne_proshla', prichina='нет фото товара')
+        return K.Rezultat('proshla', vyhod={'rgba': _zap(t.novyj_put('rgba'), 'foto')})
+
+    def gen(t, k):
+        vyzovy.append(t.nomer)
+        if not gen_ok:
+            return K.ne_provereno('машина не поднялась')
+        return K.Rezultat('proshla', vyhod={'glb_syroy': _zap(t.novyj_put('glb_syroy'), 'syroy')})
+
+    def lst(t, k):
+        return K.Rezultat('proshla', vyhod={'list': _zap(t.novyj_put('list'), 'list')})
+
+    vhody = {'put': [], 'gen': ['rgba'], 'list': ['glb_syroy']}
+    cfg = {'poryadok': IMENA, 'obyazatelnye': IMENA, 'ostanovka_posle_otkaza': True,
+           'shagi': {i: {'modul': 'x.' + i, 'vhod': vhody[i], 'popytka': [], 'mashina': False, 'versiya': '1'} for i in IMENA}}
+    return cfg, {i: (f, '1') for i, f in zip(IMENA, (put, gen, lst))}
+
+
+def _korobka(monkeypatch):
+    """Коробку не строим по-настоящему там, где проверяется только решение (numpy/trimesh в окружении теста могут не стоять)."""
+    monkeypatch.setattr(ZP, 'korobka_glb', lambda foto, dst, sh, v, g: _zap(dst, f'korobka {sh} {v} {g}'))
+
+
+def _odin(tmp_path, suho=False, dop=DOP, potolok=14.0, **kw):
+    cfg, podmena = _cfg_i_podmena(kw.pop('vyzovy', []), **kw)
+    kontekst = K.Kontekst(papka_progona=str(tmp_path), versiya_koda='test', suho=suho, potolok=potolok, dop=dict(dop))
+    R.vypolnit_tovar(NOMERA[0], kontekst, cfg, podmena, log=lambda *a: None)
+    papka = tmp_path / NOMERA[0].replace(':', '_')
+    return papka, json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+
+
+def test_otkaz_put_daet_korobku_s_pometkoj(tmp_path, monkeypatch):
+    _korobka(monkeypatch)
+    papka, p = _odin(tmp_path, put_ok=False)
+    assert p['zapas']['pochemu'] == 'не дошёл: put — нет фото товара' and (papka / 'kodom' / 'zapas.glb').is_file()
+    assert p['itog']['status'] != 'gotovo'
+
+
+def test_gen_korobka_tolko_posle_dvuh_sboev_i_snimaetsya_s_nastoyashchej(tmp_path, monkeypatch):
+    _korobka(monkeypatch)
+    _, p = _odin(tmp_path, gen_ok=False)
+    assert 'zapas' not in p and p['sboi'] == {'gen': 1}
+    _, p = _odin(tmp_path, gen_ok=False)
+    assert p['zapas']['pochemu'].startswith('не дошёл: gen — машина не поднялась')
+    _, p = _odin(tmp_path)
+    assert 'zapas' not in p and not p['sboi'] and [z['status'] for z in p['shagi']] == ['proshla'] * 3
+
+
+@pytest.mark.parametrize('kw', [{'suho': True, 'put_ok': False}, {'put_ok': False, 'dop': {'razmery': {NOMERA[0]: {'sh': 80, 'v': 0, 'g': 40}}}}])
+def test_bez_korobki_vholostuyu_i_bez_treh_mer(tmp_path, monkeypatch, kw):
+    _korobka(monkeypatch)
+    papka, p = _odin(tmp_path, **kw)
+    assert 'zapas' not in p and not (papka / 'kodom').exists()
+
+
+def test_korobka_nastoyashchaya(tmp_path):
+    for m in ('numpy', 'PIL', 'trimesh'):
+        pytest.importorskip(m)
+    import trimesh
+    from PIL import Image
+    foto = str(tmp_path / 'foto.png')
+    Image.new('RGBA', (100, 200), (120, 60, 30, 255)).save(foto)
+    ZP.korobka_glb(foto, str(tmp_path / 'k.glb'), 80, 90, 40)
+    sc = trimesh.load(str(tmp_path / 'k.glb'))
+    assert [round(float(x), 2) for x in sc.extents] == [0.8, 0.9, 0.4] and set(sc.geometry) == {'korobka', 'foto'}
+
+
+def _spisok(tmp_path, vyzovy, gen_ok=True, otvet=None):
+    cfg, podmena = _cfg_i_podmena(vyzovy, gen_ok=gen_ok)
+    if otvet:
+        (tmp_path / VR.OTVET).write_text(otvet, encoding='utf-8')
+    kontekst = K.Kontekst(papka_progona=str(tmp_path), versiya_koda='test', potolok=14.0, dop={**DOP, 'vorota': True})
+    return R.vypolnit(NOMERA, kontekst, cfg, podmena, log=lambda *a: None)
+
+
+def test_vorota_zhdut_otvet_i_propuskayut_godnuyu(tmp_path, monkeypatch):
+    vyzovy = []
+
+    def spat(_s):
+        assert vyzovy == NOMERA[:1], 'до ответа идёт только первый товар'
+        assert json.loads((tmp_path / VR.ZAPROS).read_text(encoding='utf-8'))['nomer'] == NOMERA[0]
+        (tmp_path / VR.OTVET).write_text('годна\n', encoding='utf-8')
+
+    projti = VR.projti
+    monkeypatch.setattr(VR, 'projti', lambda *a, **k: projti(*a, spat=spat, **k))
+    _spisok(tmp_path, vyzovy)
+    assert vyzovy == NOMERA
+
+
+def test_vorota_brak_i_tishina_ne_puskayut_ostalnyh(tmp_path, monkeypatch):
+    vyzovy, chas = [], [0.0]
+    projti = VR.projti
+    monkeypatch.setattr(VR, 'projti', lambda *a, **k: projti(*a, spat=lambda s: chas.__setitem__(0, chas[0] + 600), chasy=lambda: chas[0], **k))
+    with pytest.raises(VR.VorotaStop, match='без ответа'):
+        _spisok(tmp_path, vyzovy)
+    with pytest.raises(VR.VorotaStop, match='без ответа'):                       # прежний «брак» отложен в сторону, ждём новый ответ; первый товар из кэша
+        _spisok(tmp_path, vyzovy, otvet='брак: дыра\n')
+    assert vyzovy == NOMERA[:1] and (tmp_path / (VR.OTVET + '.bylo-1')).is_file()
+
+
+def test_vorota_stop_po_braku(tmp_path, monkeypatch):
+    vyzovy = []
+    projti = VR.projti
+    monkeypatch.setattr(VR, 'projti', lambda *a, **k: projti(*a, spat=lambda s: (tmp_path / VR.OTVET).write_text('брак: дыра', encoding='utf-8'), **k))
+    with pytest.raises(VR.VorotaStop, match='дыра'):
+        _spisok(tmp_path, vyzovy)
+    assert vyzovy == NOMERA[:1]
+
+
+def test_vorota_tri_neudachi_podryad(tmp_path):
+    assert VR.NEUDACH_PODRYAD == 3
+    with pytest.raises(VR.VorotaStop, match='без модели'):
+        VR.projti(['a', 'b', 'c', 'd'], str(tmp_path), lambda n: (None, False, True), log=lambda *a: None)
+
+
+def test_stranica_pokazyvaet_korobku_s_pometkoj_i_pryachet_pri_nastoyashchej(tmp_path, monkeypatch):
+    SK = pytest.importorskip('tools.scout.konveyer.stranica_konvejerov')
+    _korobka(monkeypatch)
+    papka, _ = _odin(tmp_path, put_ok=False)
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path)], {}, SK.Otpechatki({}))
+    [v] = SK.pokazat(tovary[NOMERA[0]])
+    assert v['zapas'] and v['vid'] == 'brak' and v['pochemu'].startswith('не дошёл: put')
+    s = SK.schet_spiska(NOMERA[:2], tovary)
+    assert (s['modelej'], s['brak'], s['kodom'], s['ne_doshel']) == (1, 1, 1, 1)
+    _zap(str(papka / 'glb_syroy.glb'), 'm' * 6000)
+    SK.iz_pasportov(tovary, [str(tmp_path)], {}, SK.Otpechatki({}))
+    [v] = SK.pokazat(tovary[NOMERA[0]])
+    assert not v.get('zapas') and v['src'] == str(papka / 'glb_syroy.glb')
+    assert SK.schet_spiska(NOMERA[:1], tovary)['kodom'] == 0
