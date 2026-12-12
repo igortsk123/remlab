@@ -369,6 +369,7 @@ def test_nepolnaya_kartochka_s_pereputannymi_osyami():
 
 
 def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
+    import io
     from PIL import Image, ImageDraw
     from tools.scout.konveyer import klass_foto as KF
     chistyj = Image.new('RGBA', (800, 600), (0, 0, 0, 0))
@@ -380,3 +381,8 @@ def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
     assert KF.klass(chistyj, chistyj)[0] == 'gotovo' and KF.ten(chistyj) < 0.05
     kl, pochemu, m = KF.klass(s_tenyu, s_tenyu)
     assert kl == 'studiya' and 'тень' in pochemu and m['ten'] > 0.15, (kl, pochemu, m)
+    b = io.BytesIO()
+    s_tenyu.save(b, 'PNG')
+    dlya_seti = Image.open(io.BytesIO(V._dlya_seti(b.getvalue(), None))).convert('RGB')
+    assert dlya_seti.getpixel((400, 470)) == (255, 255, 255), 'тень до сети не доходит'
+    assert dlya_seti.getpixel((400, 250)) == (120, 60, 60) and dlya_seti.getpixel((180, 470)) == (20, 20, 20), 'сам предмет и ножки на месте'
