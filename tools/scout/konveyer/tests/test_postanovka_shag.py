@@ -64,3 +64,18 @@ def test_vypolnit_zovyot_postanovku_i_kod_tverdogo_braka(monkeypatch, tmp_path):
     monkeypatch.setattr(SF, '_vypolnit', lambda *a, **k: (SF.NE_PROSHLA, 'оторванный кусок 8 %', {'postanovka_kod': 'lishnij_kusok'}))
     st, why, ch = SF.vypolnit('x.glb', 'x.png', str(tmp_path / 'o.glb'), {}, SF.DEFAULTS)
     assert st == SF.NE_PROSHLA and ch['prichina_kod'] == 'lishnij_kusok' and ch['gruppa_peredelki'] == 'B' and why.startswith('lishnij_kusok:')
+
+
+def test_vybor_180_nichya_ostavlyaet_povorot_vhoda_a_ne_shum():
+    R = PO.DEFAULTS
+    # Дигарс (r3, 12.12): силуэт 0,964 / 0,969 — ничья; раньше разворачивало на 180° по шуму, тумба вставала задом
+    assert PO.vybor_180(0, 0.964, 0.969, R) == (0, True)
+    assert PO.vybor_180(2, 0.964, 0.969, R) == (0, True)               # ничья, k=2 — возвращаем к входному 0
+    assert PO.vybor_180(1, 0.9, 0.905, R) == (1, True)                 # 1 и 3 равноудалены — остаётся как есть, но спорный
+    assert PO.vybor_180(3, 0.9, 0.905, R) == (3, True)
+
+
+def test_vybor_180_yasnaya_raznica_ne_trogaet_vybor():
+    R = PO.DEFAULTS
+    assert PO.vybor_180(2, 0.95, 0.80, R) == (2, False)                # разница ≥ порога — силуэт решил, k0 остаётся
+    assert PO.vybor_180(0, 0.80, 0.95, R) == (0, False)

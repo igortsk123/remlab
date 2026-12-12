@@ -209,6 +209,17 @@ def _dev(razmer_sm, karta):
     return max(r) / min(r) - 1.0 if r and min(r) > 0 else 9.9
 
 
+def vybor_180(k0: int, iou0: float, iou_protiv: float, R: dict) -> tuple[int, bool]:
+    """Выбор между перёдом k0 и противоположным (k0+2) при почти равных силуэтах. → (k, спорный).
+    Разница IoU ≥ порога силуэта — берём k0 (его IoU выше). Меньше — ничья: оставляем поворот входа (ближний к k=0: 0 лучше 2; 1 и 3 равны — остаётся k0) и помечаем спорным.
+    Раньше при ничьей перёд решали проверки «зад/перёд» и выбор шёл по шуму (Дигарс, 12.12: 0,964 против 0,969 — тумба встала задом).
+    """
+    if abs(iou0 - iou_protiv) >= R["siluet_raznica"]:
+        return k0, False
+    kb = (k0 + 2) % 4
+    return (k0 if min(k0, 4 - k0) <= min(kb, 4 - kb) else kb), True
+
+
 def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
     """→ (k, отчёт, причина «не проверено» или None). k — сколько раз повернуть на 90° от кандидата."""
     res = _sil_po_chetyrem(V, F, foto, Rs, FC, kandidat_grad)
@@ -456,23 +467,20 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             h['brak'].append(('visyashchaya_nozhka', 'опоры: ' + why_o))
         return h
 
-    def ocenka(h):
-        return (len(h['brak']), len(h['ne_provereno']))
     k0 = best['k']
-    V3, Mfull, prep2 = pozu(k0)
-    h = hvost(V3)
-    # 180°: силуэт спереди и сзади почти одинаков — тогда перёд решают проверки «зад/перёд» (спинка, задняя стенка, трапеция): берём сторону, где их меньше
     me = [r for r in best['res'] if r['k'] == k0][0]
     sosed = [r for r in best['res'] if r['k'] == (k0 + 2) % 4][0]
-    if abs(me['iou_dop'] - sosed['iou_dop']) < 2 * R['siluet_raznica']:
-        V3b, Mb, prepb = pozu((k0 + 2) % 4)
-        hb = hvost(V3b)
-        out['shagi']['pered_180'] = {'iou_osnovnoj': me['iou_dop'], 'iou_protivopolozhnyj': sosed['iou_dop'], 'ocenka_osnovnoj': ocenka(h), 'ocenka_protivopolozhnyj': ocenka(hb)}
-        if ocenka(hb) < ocenka(h):
-            k0, V3, Mfull, prep2, h, me = (k0 + 2) % 4, V3b, Mb, prepb, hb, sosed
-            out['shagi']['pered_180']['vybran'] = 'протиположный (проверки зад/перёд лучше)'
-        else:
-            out['shagi']['pered_180']['vybran'] = 'основной'
+    # 180°: силуэт спереди и сзади почти не различается (разница IoU < siluet_raznica) — это шум, а не довод (Дигарс 0,964 против 0,969 встал задом, r3 12.12):
+    # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
+    iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
+    k_vybran, spornyj = vybor_180(k0, iou_a, iou_b, R)
+    if k_vybran != k0:
+        k0, me = k_vybran, sosed
+    V3, Mfull, prep2 = pozu(k0)
+    h = hvost(V3)
+    if spornyj:
+        out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_vybran, 'vybran': 'оставлен поворот входа (ничья силуэта)', 'spornyj': True}
+        out['ne_provereno'].append(f'перёд спорный: силуэт спереди и сзади одинаков (IoU {iou_a:.3f} / {iou_b:.3f}) — решает нейросеть ориентации')
     out['shagi']['povorot']['plan_fix'] = prep2
     out["M"] = Mfull
     out["shift"] = (V3[0] - V1[0] @ Mfull.T)          # сырая вершина (тела) → поставленная: v @ M.T + shift (для P.bake по сырому файлу)
