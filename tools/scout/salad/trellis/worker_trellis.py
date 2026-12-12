@@ -1610,7 +1610,9 @@ class ComfyBackend:
                     dumpres['n93_voxel_colors'] = {'error': 'GLB вокселей не появился'}
             except Exception as e:  # noqa: BLE001
                 dumpres['error'] = f'{type(e).__name__}: {str(e)[:300]}'
-        if params.get('forma_only') and 'sraw' in stage_names:                 # только форма: итоговый файл задания — сырая сетка до Remesh
+        if params.get('forma_only'):                                           # только форма: итоговый файл задания — сырая сетка до Remesh
+            if 'sraw' not in stage_names:                                      # x2 без sraw — не молчим и не отдаём чужой файл (в output/3d нет `<job>-stg_sraw_*.glb`): задание падает с причиной
+                raise RuntimeError('x2: этап sraw (сырая сетка, узел 92) не получен; файлы этапов: ' + ', '.join(os.path.basename(x) for x in allouts[-6:]))
             outs = [path[:-4] + '.sraw.glb']
         if not outs:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
