@@ -422,7 +422,9 @@ def metka_versii(v: dict, k: dict) -> str:
                             and (not do or v['kogda'] <= datetime.fromisoformat(do).timestamp())) else ''
 
 
-def znachok(vid: str) -> str:
+def znachok(vid: str, metka: str = '') -> str:
+    if metka and vid == 'brak':
+        return f'<span class="v brak pere">{S.esc(metka.upper())}</span>'
     return f'<span class="v {"q" if vid == "?" else vid}">{SLOVA[vid]}</span>'
 
 
@@ -525,15 +527,13 @@ def podpis_postavki(v: dict) -> str:
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     """Карточка: фото товара + одна окончательная модель + пометка «годен / брак: почему / на проверке»."""
     vidimye = pokazat(t)
-    vid = 'proverka' if metka else vid_tovara(vidimye)
+    vid = vid_tovara(vidimye)
     foto, krupno = foto_na_stranitsu(t.get('foto'), nomer, out, t.get('original'))
     pic = f'<a class=foto href="{krupno}"><img src="{foto}" alt="фото товара — нажмите, чтобы увеличить" loading=lazy></a>' if foto else '<div class=help>фото нет</div>'
     model, pochemu = '', t['pochemu']
     if vidimye:
         v = vidimye[-1]
         pochemu = v['pochemu']
-        if metka:
-            pochemu = f'Старая проверка браковала: {pochemu[:1].lower()}{pochemu[1:]} Перепроверяем новым правилом.'
         rel = v.get('pokaz') or ''
         mv = f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
@@ -541,7 +541,7 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
     elif t['versii']:
         pochemu = 'Не дошёл: готова только форма, покраски нет.'
     slovo = f'{"Брак: " if vid == "brak" else ""}'
-    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid)}</div>'
+    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
 
@@ -670,7 +670,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             for v in pokazat(t):
                 gotovit(n, v, out, kesh, szhimat and not tolko_novye)
         metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') else ''  # noqa: E731
-        vidy = {n: 'proverka' if metka(n) else vid_tovara(pokazat(t)) for n, t in tovary.items()}
+        vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
         bez = [(n, t) for n, t in ryady if not pokazat(t)]
