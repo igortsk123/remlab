@@ -1327,6 +1327,7 @@ D3D_VIT = 'clip_vision/dino_v3_vit_h_bf16.safetensors'
 D3D_REVS = {'Comfy-Org/Pixal3D': '18e1dedea2294d98e81a74897e6e760fb268ac07', 'Comfy-Org/MoGe': '1484985258ba7ef45c314144fcf0e90924ffbf44',
             'Comfy-Org/BiRefNet': '884af709e9b795d89dafbf97f29c8d6a2386f5c6', D3D_REPO: D3D_REV}
 D3D_SAVE = '322'                                                  # узел шаблона, сохраняющий итоговый GLB
+D3D_EXT_FACES = 700_000                                            # `d3ext`: уточнённая ВНЕШНЯЯ сетка уходит в покраску не плотнее этого (рецепт владельца §4, T-20261212-18)
 D3D_MESH_FACES = 1_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); цветные модели — как в шаблоне
 
 
@@ -1443,6 +1444,17 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
         rn = _clone(api, {new[i] for i in bake}, 'rn')                                     # та же низкополигональная сетка, цвет с новой поверхности
         api[rn[new['147']]]['inputs']['reference_mesh'] = [f'D3Dec{res}', 0]
         save(rn[new[D3D_SAVE]], f'{x}-rn')
+    if d3d.get('ext'):                                                  # T-20261212-18 (конвейер 3): уточняем ЧУЖУЮ сетку (Hunyuan), в графе остаётся только то, что нужно Direct3D
+        add('EXT1', 'Load3DAdvanced', model_file=f'3d/{jid}.glb', viewport_state='', width=1024, height=1024)
+        add('EXT2', 'Get3DComponents', model_3d=['EXT1', 0])
+        api['D3Cond']['inputs']['mesh'] = ['EXT2', 0]
+        add('EXTd', 'DecimateMesh', mesh=[f'D3Dec{top}', 0], target_face_count=D3D_EXT_FACES, placement_mode='midpoint')
+        add('EXTf', 'MeshToFile3D', mesh=['EXTd', 0])
+        add('EXTs', 'Save3DAdvanced', filename_prefix=f'3d/{jid}-ext', width=1024, height=1024, viewport_state='', model_3d=['EXTf', 0])
+        keep = _nodes_up(api, 'EXTs')
+        for k in [k for k in api if k not in keep]:
+            del api[k]
+        return
     for nm, nid in comfy_d3d_outputs(d3d)[1].items():
         add(f'D3d_{nm}', 'DecimateMesh', mesh=[nid, 0], target_face_count=D3D_MESH_FACES, placement_mode='midpoint')
         add(f'D3f_{nm}', 'MeshToFile3D', mesh=[f'D3d_{nm}', 0])
@@ -1676,7 +1688,8 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        res = {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        gone = {'inputs': {}}                                              # `d3ext`: граф обрезан до Direct3D, узлов шаблона в нём нет
+        res = {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api.get('12', gone)['inputs'].get('steps'), 'tex_seed': api.get('12', gone)['inputs'].get('seed'), 'shape_seeds': [api.get(k_, gone)['inputs'].get('seed') for k_ in ('18', '3', '23')], 'remesh_smooth': api.get('241', gone)['inputs'].get('smooth_iters'), 'graph_sha': graph_sha, 'dump': dumpres, 'up': api.get('94', gone)['inputs'].get('target_resolution'), 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
         res.update(self._extra_result(params, jid, path))
         return res
@@ -1708,12 +1721,22 @@ class ComfyD3DBackend(ComfyBackend):
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if t2:
             raise ValueError('comfy-d3d: только вариант fit (Pixal3D)')
-        comfy_d3d_graph(api, params.get('d3d') or {}, jid)
+        d3d = params.get('d3d') or {}
+        if d3d.get('ext'):                                                  # внешняя сетка задания (`--shape-dir`, уже в кадре фото — `shape_align.py`) → во вход ComfyUI
+            if not params.get('texture_mesh'):
+                raise ValueError('d3ext: нужна готовая форма (--shape-dir), повёрнутая в кадр фото')
+            import shutil
+            os.makedirs(os.path.join(self.base, 'input', '3d'), exist_ok=True)
+            shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.mesh.glb'), os.path.join(self.base, 'input', '3d', f'{jid}.glb'))
+        comfy_d3d_graph(api, d3d, jid)
 
     def _extra_result(self, params: dict, jid: str, path: str) -> dict:
         import glob
         import shutil
         d3d = params.get('d3d') or {}
+        if d3d.get('ext'):
+            return {'mode': 'comfy_d3d_ext', 'variant_files': [],
+                    'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'faces': D3D_EXT_FACES}}
         colored, stages = comfy_d3d_outputs(d3d)
         names, lost = [], []
         for kind, nm in [('d3dvar', x) for x in colored] + [('d3dstg', x) for x in stages]:

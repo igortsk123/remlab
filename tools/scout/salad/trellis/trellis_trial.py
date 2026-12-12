@@ -395,6 +395,8 @@ def parse_tex_variant(tok: str) -> dict | None:
                     d['b'] = sorted(set(d.get('b') or []) | {int(p[1:])})
                 elif p == 'rgb':
                     d['rgb'] = True
+                elif p == 'ext':                                  # T-20261212-18: уточнить внешнюю сетку из --shape-dir (уже в кадре фото), итог — одна форма без краски
+                    d['ext'] = True
                 elif p[:1] == 's' and 0 <= int(p[1:]) <= 20:
                     d['smooth'] = int(p[1:])
                 elif p[:1] == 'm' and int(p[1:]) in (768, 1024, 1536):

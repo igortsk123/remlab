@@ -256,5 +256,52 @@ with tempfile.TemporaryDirectory() as d:
     ok('в пробе граф-шаблон тоже обязан совпадать', 'не совпадает' in (T.put_c_guard(a, {}, None, w) or ''), T.put_c_guard(a, {}, None, w))
 ok('сверка итога считает пробу «не по шаблону»', len(T.put_c_summary_errors({'jobs': [{'sku': 'a', 'status': 'done', 'metrics': {'mode': 'comfy_d3d'}}]})) == 1)
 
+print('[5] конвейер 3 (T-20261212-18): уточнение внешней сетки и совмещение с фото')
+tok = T.parse_tex_variant('fit+d3ext+d3from512+d3rgb')
+ok('токен d3ext — внешняя сетка', bool(tok) and tok['d3d'] == {'ext': True, 'from512': True, 'rgb': True}, tok)
+with tempfile.TemporaryDirectory() as jd:
+    old_jobs, W.JOBS_DIR = W.JOBS_DIR, jd
+    try:
+        with open(os.path.join(jd, 'e1.mesh.glb'), 'w') as fh:
+            fh.write('mesh')
+        d3x = {'ext': True, 'from512': True, 'rgb': True}
+        api, res, _glb, _files = run_job(W.ComfyD3DBackend, {'job_id': 'e1', 'align': 'fit', 'texture_mesh': True, 'd3d': d3x})
+        kinds = [n['class_type'] for n in api.values()]
+        ok('сохраняется один файл — уточнённая сетка', kinds.count('Save3DAdvanced') == 1 and api['EXTs']['inputs']['filename_prefix'] == '3d/e1-ext', kinds.count('Save3DAdvanced'))
+        ok('Direct3D читает чужую сетку из файла', api['D3Cond']['inputs']['mesh'] == ['EXT2', 0] and api['EXT1']['inputs']['model_file'] == '3d/e1.glb')
+        ok('вход картинки — вырезка (RGB, рецепт §3)', api['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api)
+        unets = sorted(n['inputs']['unet_name'] for n in api.values() if n['class_type'] == 'UNETLoader')
+        ok('из моделей грузится только Direct3D 512 → 1024', unets == ['direct3d_v3_1024_int8_convrot.safetensors', 'direct3d_v3_512_int8_convrot.safetensors'], unets)
+        ok('формы и краски шаблона в графе нет', not ({'92', '93', '322', '23', '18', '3', '12'} & set(api)), sorted({'92', '93', '322', '23', '18', '3', '12'} & set(api)))
+        ok('все ссылки графа ведут на существующие узлы', all(v[0] in api for n in api.values() for v in n['inputs'].values() if isinstance(v, list)))
+        ok('ответ: режим comfy_d3d_ext', res['mode'] == 'comfy_d3d_ext' and res['variant_files'] == [], res.get('mode'))
+        try:
+            run_job(W.ComfyD3DBackend, {'job_id': 'e2', 'align': 'fit', 'd3d': d3x})
+            ok('d3ext без формы → отказ', False)
+        except ValueError:
+            ok('d3ext без формы → отказ', True)
+    finally:
+        W.JOBS_DIR = old_jobs
+
+import numpy as np  # noqa: E402
+import trimesh  # noqa: E402
+import shape_align as SA  # noqa: E402
+# несимметричная форма: брус и куб на одном его краю
+shape = trimesh.util.concatenate([trimesh.creation.box((1.0, 0.4, 0.3)), trimesh.creation.box((0.3, 0.4, 0.3), trimesh.transformations.translation_matrix((0.35, 0.4, 0.0)))])
+shape = shape.subdivide().subdivide()
+dist = float(0.5 / np.tan(SA.FOV_RAD / 2))
+cube, _c, _s, _R = W.to_cube(shape.vertices, 90.0, 0.0)
+u, v, _d = W.project_cube(cube, SA.FOV_RAD, dist, 1.3)
+mask = W.surface_mask(u, v, shape.faces, 512)
+rgba = Image.fromarray(np.dstack([np.full(mask.shape + (3,), 120, np.uint8), (mask * 255).astype(np.uint8)]), 'RGBA')
+turned, pose = SA.align(shape, rgba)
+ok('поза найдена: поворот 90° и силуэт совпал', turned is not None and abs(((pose['yaw_deg'] - 90) + 180) % 360 - 180) <= 6 and pose['iou'] > 0.85, (pose['yaw_deg'], pose['iou']))
+back = SA.restore(turned, pose)
+ok('возврат в свои оси — вершины на месте', float(np.abs(np.asarray(back.vertices) - np.asarray(shape.vertices)).max()) < 1e-6)
+thin = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+thin.paste((10, 10, 10, 255), (124, 8, 132, 248))
+none, bad_pose = SA.align(shape, thin)
+ok('силуэт не совпал → сетка не отдаётся', none is None and bad_pose['iou'] < W.MIN_FIT_IOU, bad_pose['iou'])
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
