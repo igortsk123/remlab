@@ -97,23 +97,52 @@ def oblako_vggt(vg: dict, r: dict) -> np.ndarray:
     return G.normalize_cloud(pts)
 
 
-def provesti_vggt(names: list, fotos: dict, vg: dict, r: dict) -> dict:
-    """Позы по VGGT + проверка согласия по маскам. → {'ok': [имена], 'poses', 'pts', 'd', 'vidy': [...]}"""
-    pts = oblako_vggt(vg, r)
-    poses = {n: G.rel_pose(vg['R'][0], vg['R'][i]) for i, n in enumerate(names)}
+def _proverit(names: list, fotos: dict, vg: dict, r: dict, idx: list) -> dict:
+    """Позы и проверка по маскам для подмножества кадров `idx` (кадр 0 — всегда первый: от него считаются позы). → {'poses','pts','d','fov','vidy'}"""
+    sub = {k: vg[k][idx] for k in ('R', 'fov', 'pts', 'conf', 'kv')}
+    nm = [names[i] for i in idx]
+    pts = oblako_vggt(sub, r)
+    poses = {n: G.rel_pose(sub['R'][0], sub['R'][j]) for j, n in enumerate(nm)}
     best = None
-    for fov in [float(vg['fov'][0]), *r['fov_probnye']]:             # перспективу камеры орбиты подбираем (как solve.py): fov нейросети для облака сведённых кадров часто не лучший
+    for fov in [float(sub['fov'][0]), *r['fov_probnye']]:             # перспективу камеры орбиты подбираем (как solve.py): fov нейросети для облака сведённых кадров часто не лучший
         d = G.d_from_fov(fov)
-        ious = {n: G.iou(fotos[n]['mask'], G.silhouette(pts, poses[n], d, int(r['zakr']))) for n in names}
+        ious = {n: G.iou(fotos[n]['mask'], G.silhouette(pts, poses[n], d, int(r['zakr']))) for n in nm}
         mean = float(np.mean(list(ious.values())))
         if best is None or mean > best[0]:
             best = (mean, d, fov, ious)
     _, d, fov, ious = best
     vidy = []
-    for n in names:
+    for n in nm:
         az, el = G.az_el(poses[n])
         vidy.append({'view': n, 'iou': round(ious[n], 3), 'az': round(az), 'el': round(el), 'vzyat': ious[n] >= r['iou_min']})
     return {'poses': poses, 'pts': pts, 'd': d, 'fov': round(fov), 'vidy': vidy}
+
+
+def provesti_vggt(names: list, fotos: dict, vg: dict, r: dict) -> dict:
+    """Позы по VGGT + проверка согласия по маскам. Все кадры вместе не сошлись (меньше двух годных) — ПОДБОР: кадр 0 + каждый другой, потом добавляем кадры, пока все остаются годными
+    (один плохой кадр портил облако всем). → {'poses', 'pts', 'd', 'fov', 'vidy': [...]}; выброшенные подбором кадры — в vidy с `vybroshen`."""
+    vse = list(range(len(names)))
+    res = _proverit(names, fotos, vg, r, vse)
+    if len(names) <= 2 or sum(v['vzyat'] for v in res['vidy']) >= 2:
+        return res
+    luchshij = None
+    for j in vse[1:]:
+        if not all(v['vzyat'] for v in _proverit(names, fotos, vg, r, [0, j])['vidy']):
+            continue
+        cur = [0, j]
+        for m in vse[1:]:
+            if m not in cur and all(v['vzyat'] for v in _proverit(names, fotos, vg, r, cur + [m])['vidy']):
+                cur.append(m)
+        if luchshij is None or len(cur) > len(luchshij):
+            luchshij = cur
+    if luchshij is None:
+        return res
+    res2 = _proverit(names, fotos, vg, r, luchshij)
+    for i in vse:
+        if i not in luchshij:
+            res2['vidy'].append({'view': names[i], 'iou': 0.0, 'az': 0, 'el': 0, 'vzyat': False, 'vybroshen': True, 'prichina': 'выброшен подбором: с остальными кадрами в одно облако не сходится'})
+    res2['podbor'] = [names[i] for i in luchshij]
+    return res2
 
 
 def vzyat_vidy(vidy: list, poses: dict, r: dict) -> list:
@@ -121,6 +150,8 @@ def vzyat_vidy(vidy: list, poses: dict, r: dict) -> list:
     got = []
     for v in vidy:
         if not v['vzyat']:
+            if v.get('vybroshen'):
+                continue
             v['prichina'] = f'IoU {v["iou"]:.2f} < {r["iou_min"]}'
             continue
         if any(G.angle_between(poses[v['view']], poses[n]) < r['min_ugol'] for n in got):

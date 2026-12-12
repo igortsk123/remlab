@@ -207,3 +207,17 @@ def test_net_vesov_prichina_a_ne_traceback():
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
+
+
+def test_podbor_vybrasyvaet_kadr_kotoryj_portit_oblako():
+    pp = papka("podbor")
+    views, vg, _ = scena(pp, [0, 40, -50])
+    vg = dict(vg)
+    vg["pts"] = vg["pts"].copy()
+    vg["pts"][2] = vg["pts"][2] + 2.0                                              # третий кадр: облако уехало (глубина не в масштабе остальных)
+    names = [v["view"] for v in views]
+    fotos = {v["view"]: G.photo(v["path"]) for v in views}
+    res = P.provesti_vggt(names, fotos, vg, RUL)
+    got = P.vzyat_vidy(res["vidy"], res["poses"], RUL)
+    assert got == names[:2] and res.get("podbor") == names[:2], (got, res["vidy"])
+    assert [v for v in res["vidy"] if v.get("vybroshen")][0]["view"] == names[2]
