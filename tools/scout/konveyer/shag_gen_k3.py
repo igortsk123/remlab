@@ -1,18 +1,42 @@
-"""Шаг gen конвейера 3 (T-20261212-18): форма Hunyuan покрашена графом ComfyUI-Trellis2 (режим воркера comfy-vbmv) В ПОЗЕ КАМЕРЫ ФОТО (`poza_k3.pod_kameru`).
-Шаг: порог совмещения (IoU довёрнутой формы < 0,90 → брак `sovmeshchenie`, TG 5602) → обратный доворот покрашенной сетки в комнатную позу (`poza_k3.v_komnatu`,
-TG 5597) → `glb_syroy`. Дальше общие шаги forma → cvet → upak → list (TG 5585–5587). Откуда брать: `kontekst.dop['k3_glb'][номер]` — покрашенный GLB,
-`kontekst.dop['k3_forma'][номер]` — довёрнутая форма (рядом `.poza.json`). Порядок шагов — `shagi-k3.json`."""
+"""Шаг gen конвейера 3 (T-20261212-18), одной командой по списку как к1: `run.py --shagi shagi-k3.json`.
+
+Внутри шага, пачкой (`run_paket`):
+  1) форма Hunyuan 2.1 — готовая из `dop['k3_formy_hy']` (`<магазин_хеш>*.glb`), иначе один запуск `trellis_trial.py --model hunyuan21` на все товары без формы;
+  2) поза по фото (`shape_align.py`) → швы фасада кодом a1 (`fasad_shvy.py`; «не резали» — форма без изменений);
+  3) постановка a1 (`postanovka.postanovka`, ровно: низ, поворот, перёд) — одна на все конвейеры;
+  4) доворот под камеру фото и порог совмещения 0,90 (`poza_k3.pod_kameru`; ниже — брак `sovmeshchenie`, в покраску не идёт, TG 5602);
+  5) покраска графом владельца ComfyUI-Trellis2 (`comfy-vbmv`) одним запуском на все годные;
+  6) обратный доворот в комнатную позу (`poza_k3.v_komnatu`) → `glb_syroy`. Дальше общие forma → cvet → upak → list (TG 5585–5587).
+Готовое не считается заново: `dop['k3_forma'][номер]` (довёрнутая форма с `.poza.json`) и `dop['k3_glb'][номер]` (покрашенная) берутся как есть — без машины."""
 from __future__ import annotations
 
+import glob
 import json
 import os
+import re
+import shutil
+import sys
 
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import poza_k3 as Z
+from tools.scout.konveyer import shag_gen as G
+
+PAINT_POTOLOK = 0.25          # долл. на товар, покраска (образ тянется бесплатно, платим за running)
+FORMA_POTOLOK = 0.08          # долл. на товар, форма Hunyuan
+SEED_FORMY = 42
+SEED_KRASKI = 43
+KARTA_PAINT = 'RTX 5090 (32 GB)'
+IMAGE_PAINT = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'
+ENV_PAINT = ('PIXTEX_SHAPE_FROM=comfy-vbmv', 'PIXTEX_COMFY_QUANT=int8')
+GRAF = 'visualbruno/ComfyUI-Trellis2@4c117c3 MeshTexturing with Pixal3D'
+
+
+def _dop(kontekst) -> dict:
+    return getattr(kontekst, 'dop', None) or {}
 
 
 def _put(kontekst, klyuch, nomer) -> str | None:
-    p = ((getattr(kontekst, 'dop', None) or {}).get(klyuch) or {}).get(nomer)
+    p = (_dop(kontekst).get(klyuch) or {}).get(nomer)
     return os.path.expanduser(p) if p else None
 
 
@@ -23,25 +47,236 @@ def vneshnij_vhod(tovar, kontekst):
     return out
 
 
-def run(tovar, kontekst):
-    forma = _put(kontekst, 'k3_forma', tovar.nomer)
-    if not forma or not os.path.isfile(forma) or not os.path.isfile(forma + '.poza.json'):
-        return K.ne_provereno('gen к3: нет довёрнутой формы с позой (dop.k3_forma[номер] + .poza.json)')
+def _zapusk(kontekst):
+    return _dop(kontekst).get('zapusk') or G.zapusk_po_umolchaniyu
+
+
+def _env() -> dict:
+    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+    env.pop('TMPDIR', None)
+    return env
+
+
+def _otkaz(status, prichina, **kw):
+    return K.Rezultat(status=status, prichina=prichina, **kw)
+
+
+# ---------- 1. форма ----------
+def _gotovaya_forma_hy(kontekst, k: str) -> str | None:
+    d = _dop(kontekst).get('k3_formy_hy')
+    if not d:
+        return None
+    hits = sorted(glob.glob(os.path.join(os.path.expanduser(d), '**', k + '*.glb'), recursive=True))
+    return hits[-1] if hits else None
+
+
+def _stage(root: str, tovary: list) -> str:
+    """Папка входа драйвера: вырезки и строки товаров (роль, название)."""
+    os.makedirs(root, exist_ok=True)
+    rows = {}
+    for x in tovary:
+        shutil.copyfile(x['rgba'], os.path.join(root, x['k'] + '.rgba.png'))
+        rows[x['nomer']] = x['row']
+    with open(os.path.join(root, 'inputs.json'), 'w', encoding='utf-8') as f:
+        json.dump(rows, f, ensure_ascii=False, indent=1)
+    return root
+
+
+def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok: float, out: str) -> float:
+    """Один запуск `trellis_trial.py` на пачку + гашение группы в любом случае. → потрачено по сводкам, долл."""
+    py = _dop(kontekst).get('gen_python') or sys.executable
+    obshchie = [py, '-u', G.TRELLIS, *klyuchi]
+    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{potolok:.2f}', '--reuse', '--out', out, '--apply']
+    log = os.path.join(root, f'salad-{suf}.log')
+    zapusk = _zapusk(kontekst)
+    try:
+        zapusk(cmd, log, _env(), G.TRELLIS_DIR)
+    except Exception:  # noqa: BLE001 — гашение всё равно
+        pass
+    finally:
+        for gruppa in sorted(_vzyatye(log, out)):
+            for _ in range(G.STOP_TRIES):
+                try:
+                    if zapusk([*obshchie, '--stop-only', '--suffix', suf, '--reuse', gruppa], log, _env(), G.TRELLIS_DIR) == 0:
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+    return round(sum(float(s.get('cost_usd_est') or 0) for s in G._svodki(out)), 4)
+
+
+def _vzyatye(log: str, out: str) -> set:
+    """Группы, взятые ЭТИМ запуском (по сводке и строке замка в его журнале). Гасить можно только их: прочие имена в журнале — чужие живые прогоны."""
+    imena = {s['group'] for s in G._svodki(out) if s.get('reused') and s.get('group')}
+    try:
+        with open(log, encoding='utf-8', errors='replace') as f:
+            imena.update(re.findall(r'готовая группа (\S+): взята под замок', f.read()))
+    except OSError:
+        pass
+    return imena
+
+
+def _formy_hy(kontekst, tovary: list) -> None:
+    """Дописывает `x['hy']` (сырая форма) всем, у кого её можно взять или сгенерировать; `x['dollary']` — доля расхода."""
+    nado = []
+    for x in tovary:
+        x['hy'] = _gotovaya_forma_hy(kontekst, x['k'])
+        if not x['hy']:
+            nado.append(x)
+    if not nado:
+        return
+    root = os.path.join(kontekst.papka_progona, 'k3-forma')
+    suf = G._suffix(nado[0]['k'], 1)
+    stage, out = _stage(os.path.join(root, f'vhod-{suf}'), nado), os.path.join(root, f'out-{suf}')
+    potolok = min(FORMA_POTOLOK * len(nado) + 0.2, max(kontekst.ostatok(), 0.0))
+    vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(SEED_FORMY), '--max-min', '90'], nado, potolok, out)
+    for x in nado:
+        x['dollary'] += vsego / len(nado)
+        hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
+        x['hy'] = hits[-1] if hits else None
+
+
+# ---------- 2–4. поза, швы, постановка, доворот ----------
+def _kod(kontekst, cmd: list, log: str) -> int:
+    try:
+        return _zapusk(kontekst)(cmd, log, _env(), G.TRELLIS_DIR)
+    except Exception:  # noqa: BLE001
+        return -1
+
+
+def _ustavit(kontekst, x: dict):
+    """Сырая форма → довёрнутая под камеру (`x['forma']`) или готовый отказ `Rezultat`."""
+    from tools.scout.konveyer import postanovka as PS
+    from tools.scout.konveyer import shag_forma as F
+    papka = os.path.join(x['tovar'].papka, 'k3')
+    os.makedirs(papka, exist_ok=True)
+    log = os.path.join(papka, 'k3.log')
+    py = _dop(kontekst).get('gen_python') or sys.executable
+    aligned = os.path.join(papka, x['k'] + '.aligned.glb')
+    rc = _kod(kontekst, [py, os.path.join(G.TRELLIS_DIR, 'shape_align.py'), '--mesh', x['hy'], '--photo', x['rgba'], '--out', aligned,
+                         '--pose', os.path.join(papka, 'align.json'), '--min-iou', '0.5'], log)
+    if rc != 0 or not os.path.isfile(aligned):
+        return K.ne_provereno(f'gen к3: поза формы по фото не найдена (shape_align rc={rc}, журнал k3/k3.log)')
+    kar = F.kartochka(x['tovar'], kontekst)
+    shvy, shvy_json = os.path.join(papka, x['k'] + '.shvy.glb'), os.path.join(papka, 'shvy.json')
+    cmd = [py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fasad_shvy.py'), '--mesh', aligned, '--photo', x['rgba'], '--out', shvy, '--json', shvy_json]
+    rc = _kod(kontekst, cmd + (['--rol', kar['role']] if kar['role'] else []), log)
+    x['shvy'] = 'прорезаны' if rc == 0 and os.path.isfile(shvy) else ('не резали' if rc == 3 else f'не проверено (rc={rc})')
+    osnova = shvy if x['shvy'] == 'прорезаны' else aligned
+    kar.setdefault('params', None)
+    kar['params'] = kar['params'] or (F._fake_params(kar['card_cm']) if kar.get('card_cm') else {})
+    h = PS.postanovka(osnova, x['rgba'], kar)
+    if h['status'] == 'brak':
+        return _otkaz('ne_proshla', '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])[:300], chisla={'shvy': x['shvy'], 'dollary': x['dollary']}, dollary=x['dollary'])
+    if h.get('telo') is None:
+        return K.ne_provereno('gen к3: постановка формы: ' + '; '.join(h.get('ne_provereno') or ['нет тела'])[:250])
+    rovno = os.path.join(papka, x['k'] + '.rovno.glb')
+    P, _ = Z._libs()
+    P._glb(rovno, h['telo'][0], h['telo'][1])
+    forma = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
+    Z.pod_kameru(rovno, x['rgba'], forma)
+    x['forma'] = forma
+    return None
+
+
+def _porog(forma: str):
     with open(forma + '.poza.json', encoding='utf-8') as f:
         poza = json.load(f)
     chisla = {'iou_sovmeshcheniya': poza['iou'], 'iou_porog': Z.IOU_MIN, 'iou_rovnoj_formy': poza.get('iou_rovno'), 'azimut_kamery': poza['az'], 'vysota_kamery': poza['el']}
     if poza['iou'] < Z.IOU_MIN:
-        return K.Rezultat(status='ne_proshla', prichina=f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
-    p = _put(kontekst, 'k3_glb', tovar.nomer)
-    if not p or not os.path.isfile(p):
-        return K.ne_provereno('gen к3: нет покрашенного GLB (dop.k3_glb[номер])')
+        return chisla, _otkaz('ne_proshla', f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
+    return chisla, None
+
+
+# ---------- 5. покраска ----------
+def _krasit(kontekst, tovary: list) -> None:
+    """Дописывает `x['pokr']` (покрашенный GLB) — один запуск на все товары."""
+    root = os.path.join(kontekst.papka_progona, 'k3-kraska')
+    suf = G._suffix(tovary[0]['k'], 2)
+    stage, out = _stage(os.path.join(root, f'vhod-{suf}'), tovary), os.path.join(root, f'out-{suf}')
+    formy = os.path.join(stage, 'forma-k3')
+    os.makedirs(formy, exist_ok=True)
+    for x in tovary:
+        shutil.copyfile(x['forma'], os.path.join(formy, os.path.basename(x['forma'])))
+    potolok = min(PAINT_POTOLOK * len(tovary), max(kontekst.ostatok(), 0.0))
+    klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
+               '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', '100', '--ready-min', '45']
+    for e in ENV_PAINT:
+        klyuchi += ['--worker-env', e]
+    vsego = _drajver(kontekst, root, suf, klyuchi, tovary, potolok, out)
+    for x in tovary:
+        x['dollary'] += vsego / len(tovary)
+        hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
+        x['pokr'] = hits[-1] if hits else None
+
+
+# ---------- 6. в комнату ----------
+def _v_komnatu(x: dict):
+    chisla, brak = _porog(x['forma'])
+    if brak:
+        return brak
+    tovar = x['tovar']
     dst = tovar.novyj_put('glb_syroy')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    r = Z.v_komnatu(p, forma, dst)
+    r = Z.v_komnatu(x['pokr'], x['forma'], dst)
     if not r['ok']:
         return K.ne_provereno('gen к3: ' + r['prichina'])
-    chisla['nevyazka_osej'] = r['nevyazka']
-    chisla['sha_glb_syroy'] = K.sha_fayla(dst)[:16]
-    gen = {'graf_sha': 'visualbruno/ComfyUI-Trellis2@4c117c3 MeshTexturing with Pixal3D', 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing',
-           'seed': 12345, 'kamera': 'mv-config', 'gpu': '', 'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(p), 'forma': K.sha_fayla(forma)})}
-    return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla)
+    d = round(x.get('dollary', 0.0), 4)
+    chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
+    gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,
+           'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(x['pokr']), 'forma': K.sha_fayla(x['forma'])})}
+    return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla, dollary=d)
+
+
+def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
+    """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
+    rez, novye, krasit, gotovye = {}, [], [], []
+    for t in tovary:
+        nomer, k = t.nomer, t.nomer.replace(':', '_', 1)
+        forma, pokr = _put(kontekst, 'k3_forma', nomer), _put(kontekst, 'k3_glb', nomer)
+        x = {'tovar': t, 'nomer': nomer, 'k': k, 'dollary': 0.0, 'forma': forma, 'pokr': pokr}
+        if forma and os.path.isfile(forma + '.poza.json'):
+            _, brak = _porog(forma)
+            if brak:
+                rez[nomer] = brak
+                continue
+            if pokr and os.path.isfile(pokr):
+                gotovye.append(x)
+                continue
+        try:
+            x['rgba'] = t.fayl('rgba')
+            with open(os.path.join(_dop(kontekst).get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
+                x['row'] = json.load(f)[nomer]
+        except (K.NetFayla, OSError, ValueError, KeyError) as e:
+            rez[nomer] = K.ne_provereno(f'gen к3: нет вырезки или строки товара в inputs.json: {str(e)[:150]}')
+            continue
+        (krasit if forma and os.path.isfile(forma + '.poza.json') else novye).append(x)
+    if novye:
+        _formy_hy(kontekst, novye)
+    for x in novye:
+        try:
+            otkaz = K.ne_provereno('gen к3: форма Hunyuan не получена (журнал k3-forma)') if not x['hy'] else _ustavit(kontekst, x)
+            if otkaz is None:
+                _, otkaz = _porog(x['forma'])
+        except Exception as e:  # noqa: BLE001 — сбой одного товара не роняет пачку
+            otkaz = K.ne_provereno(f'gen к3: {type(e).__name__}: {str(e)[:180]}')
+        if otkaz:
+            rez[x['nomer']] = otkaz
+        else:
+            krasit.append(x)
+    if krasit:
+        _krasit(kontekst, krasit)
+    for x in krasit:
+        if not x.get('pokr'):
+            rez[x['nomer']] = K.ne_provereno('gen к3: покраска не вернула модель (журнал k3-kraska)', dollary=round(x['dollary'], 4))
+        else:
+            gotovye.append(x)
+    for x in gotovye:
+        try:
+            rez[x['nomer']] = _v_komnatu(x)
+        except Exception as e:  # noqa: BLE001
+            rez[x['nomer']] = K.ne_provereno(f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}')
+    return rez
+
+
+def run(tovar, kontekst):
+    return run_paket([tovar], kontekst)[tovar.nomer]

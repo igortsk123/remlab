@@ -1,5 +1,6 @@
 """Конвейер 3: доворот под камеру фото, обратный доворот в комнату и порог совмещения (TG 5597/5602). Без сети и денег."""
 import json
+import os
 import types
 
 import numpy as np
@@ -76,3 +77,51 @@ def test_porog_sovmeshcheniya_brak_i_kod(tmp_path):
     assert r.status == 'ne_proshla' and r.chisla['iou_sovmeshcheniya'] == 0.87 and r.chisla['iou_porog'] == 0.90
     assert povtor.PRICHINY['sovmeshchenie']['shag'] == 'gen'
     assert any(s in r.prichina.lower() for s in povtor.PRICHINY['sovmeshchenie']['slova'])
+
+
+def _fake_tovar(tmp_path, nomer):
+    papka = tmp_path / nomer.replace(':', '_')
+    papka.mkdir()
+    (papka / 'rgba.png').write_bytes(b'png')
+    return types.SimpleNamespace(nomer=nomer, papka=str(papka), fayl=lambda imya: str(papka / 'rgba.png'),
+                                 novyj_put=lambda imya: str(papka / 'gen' / 'syroy.glb'))
+
+
+def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch):
+    """Два годных товара — один запуск покраски на оба; брак по порогу в покраску не идёт; гасится только взятая этим запуском группа."""
+    komandy = []
+
+    def zapusk(cmd, log, env, cwd):
+        komandy.append(cmd)
+        if '--stop-only' not in cmd:
+            out = cmd[cmd.index('--out') + 1]
+            os.makedirs(out, exist_ok=True)
+            for k in cmd[cmd.index('--skus') + 1:cmd.index('--suffix')]:
+                open(os.path.join(out, k.replace(':', '_', 1) + '-1024-43-0-tex.glb'), 'wb').write(b'g')
+            with open(log, 'a', encoding='utf-8') as f:
+                f.write('группа trial-chuzhaya занята\nготовая группа trial-moya: взята под замок, окружение переписано\n')
+        return 0
+
+    def v_komnatu(pokr, forma, dst):
+        open(dst, 'wb').write(b'k')
+        return {'ok': True, 'nevyazka': 0.001}
+
+    monkeypatch.setattr(Z, 'v_komnatu', v_komnatu)
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    nomera = ['1:11', '1:22', '1:33']
+    (vyr / 'inputs.json').write_text(json.dumps({n: {'role': 'tumba'} for n in nomera}), encoding='utf-8')
+    formy = {}
+    for n, iou in zip(nomera, (0.95, 0.96, 0.87)):
+        p = tmp_path / (n.replace(':', '_') + '-1024-43-0.clean.glb')
+        p.write_bytes(b'f')
+        (tmp_path / (p.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, 'iou': iou}), encoding='utf-8')
+        formy[n] = str(p)
+    kontekst = types.SimpleNamespace(dop={'zapusk': zapusk, 'k3_forma': formy, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    rez = G.run_paket([_fake_tovar(tmp_path, n) for n in nomera], kontekst)
+    assert [rez[n].status for n in nomera] == ['proshla', 'proshla', 'ne_proshla']
+    zapuski = [c for c in komandy if '--stop-only' not in c]
+    gashenie = [c for c in komandy if '--stop-only' in c]
+    assert len(zapuski) == 1 and '--apply' in zapuski[0] and zapuski[0][zapuski[0].index('--skus') + 1:zapuski[0].index('--suffix')] == nomera[:2]
+    assert 'PIXTEX_SHAPE_FROM=comfy-vbmv' in zapuski[0]
+    assert [c[c.index('--reuse', c.index('--stop-only')) + 1] for c in gashenie] == ['trial-moya'] and '--shape-dir' in gashenie[0]
