@@ -324,8 +324,8 @@ print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')
 R = VG.rules()
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
-ok('вердикты глазом: 20 «двухфотных» без новых ракурсов (а3) + 23 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2, директор 12.12 — Неста 404411 и кресло 567751) + 1 «не годен» (316319) = 44',
-   len(R['verdicts']) == 44 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 23 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20
+ok('вердикты глазом: 17 «двухфотных» без новых ракурсов (а3) + 26 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2, директор 12.12 — Неста 404411, кресло 567751 и по листу расхождений глаза: зеркало, 2 подушки, шкаф) + 1 «не годен» (316319) = 44',
+   len(R['verdicts']) == 44 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 26 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 17
    and sum(1 for v in R['verdicts'].values() if 'ne_goden' in v) == 1, len(R['verdicts']))
 ok('директор router 12.12: accept записан для Несты 404411 (v0) и кресла 567751 (v0); открытые v2/v6/v7 Несты остались в reject',
    'v0.png' in R['verdicts']['112923_17216640032394404411'].get('accept', {}) and 'v0.png' in R['verdicts']['112923_5797944114757567751'].get('accept', {})
