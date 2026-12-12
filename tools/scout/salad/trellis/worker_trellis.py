@@ -21,7 +21,7 @@
   GET  /job/<id>      состояние: queued|running|done|failed + замеры (секунды по стадиям, пик VRAM, треугольники, карты, МБ) или трассировка
   GET  /glb/<id>      байты `model.glb` (`?v=ai` — localmesh: текстура до проекции фото; `?v=stages` — mvadapter-i2tex с `mv_keep_stages=1`: архив стадий `stages.zip`, А0)
 
-Бэкенд модели — по `MODEL` (`trellis2` | `pixal3d` | `pixal3d-tex` (краска Pixal3D по готовой форме) | `mvadapter-i2tex` (краска MV-Adapter по готовой форме) | `mvpainter` (краска MVPainter по готовой форме; форму упрощает штатно) | `supratex` (краска SUPRA-Tex с Qwen-Image-2.1 по готовой форме; форму и развёртку выпуск меняет) | `hunyuan21`); `MODEL=fake` — для теста без видеокарты (`tests_trellis_trial.py`). Токена Hugging Face в логи не пишем.
+Бэкенд модели — по `MODEL` (`trellis2` | `pixal3d` (при `PIXAL3D_MV=1` — по нескольким фото, `Pixal3DMVBackend`, образ `Dockerfile.pixal3d-mv`) | `pixal3d-tex` (краска Pixal3D по готовой форме) | `mvadapter-i2tex` (краска MV-Adapter по готовой форме) | `mvpainter` (краска MVPainter по готовой форме; форму упрощает штатно) | `supratex` (краска SUPRA-Tex с Qwen-Image-2.1 по готовой форме; форму и развёртку выпуск меняет) | `hunyuan21`); `MODEL=fake` — для теста без видеокарты (`tests_trellis_trial.py`). Токена Hugging Face в логи не пишем.
 """
 from __future__ import annotations
 
@@ -448,6 +448,130 @@ class Pixal3DBackend:
         return {'stage_s': stage, 'peak_vram_gb': round(max(peak_run, torch.cuda.max_memory_allocated() / 2 ** 30), 2),
                 'peak_reserved_gb': round(torch.cuda.max_memory_reserved() / 2 ** 30, 2),
                 'camera': {'fov_rad': round(float(cam['camera_angle_x']), 4), 'distance': round(float(cam['distance']), 3)}}
+
+
+# ——— `pixal3d-mv`: Pixal3D по НЕСКОЛЬКИМ фото с известными камерами (T-20261212-09; прежде — `build_mv.py`, три копии вне репозитория) ———
+# Веса _mv: 7 потоков/декодеров Pixal3D (≈ 22,4 ГиБ) + DINOv3 (≈ 1,1 ГиБ, закрытый репозиторий) лежат В ОБРАЗЕ (`Dockerfile.pixal3d-mv`, кэш HF `/data/hf`);
+# список — единый: образ собирается по нему же (`tests_trellis_trial.py` сверяет Dockerfile со списком). На машине НЕ докачиваем и НЕ ставим пакеты:
+# нет файла или einops — отказ в первые секунды прогрева (ночью 12.12 докачка весов и `pip install einops` на машине уронили 7 запусков из 10).
+MV_REPO = 'TencentARC/Pixal3D'
+MV_CKPTS = ('ss_dec_conv3d_16l8_fp16', 'ss_flow_img_dit_1_3B_64_bf16_mv', 'shape_dec_next_dc_f16c32_fp16', 'slat_flow_img2shape_dit_1_3B_512_bf16_mv',
+            'slat_flow_img2shape_dit_1_3B_1024_bf16_mv', 'tex_dec_next_dc_f16c32_fp16', 'slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv')
+MV_DINO = 'facebook/dinov3-vitl16-pretrain-lvd1689m'
+MV_WEIGHTS = ((MV_REPO, 'pipeline_mv.json'),
+              *[(MV_REPO, f'ckpts/{c}.{e}') for c in MV_CKPTS for e in ('json', 'safetensors')],
+              (MV_DINO, 'config.json'), (MV_DINO, 'model.safetensors'))
+MV_SAMPLERS = {'ss': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.7, 'rescale_t': 5.0},
+               'shape': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.5, 'rescale_t': 3.0},
+               'tex': {'steps': 12, 'guidance_strength': 1.0, 'guidance_rescale': 0.0, 'rescale_t': 3.0}}
+
+
+def mv_weights_missing(local_files_only: bool = True) -> list:
+    """Файлы весов _mv, которых нет в кэше HF (без сети). Пусто — образ комплектный."""
+    from huggingface_hub import hf_hub_download
+    miss = []
+    for repo, fn in MV_WEIGHTS:
+        try:
+            if os.path.getsize(hf_hub_download(repo, fn, local_files_only=local_files_only)) <= 0:
+                miss.append(f'{repo}/{fn}')
+        except Exception:  # noqa: BLE001 — нет файла в кэше, нет кэша, пустой файл — всё это «нет»
+            miss.append(f'{repo}/{fn}')
+    return miss
+
+
+class Pixal3DMVBackend(Pixal3DBackend):
+    """Pixal3D по нескольким ракурсам (`inference_mv.py` апстрима, коммит образа f7cf384; камеры известны — MoGe не нужен). Вход задания — PNG первого ракурса с ПРИКЛЕЕННЫМ zip
+    (`transforms.json` + все ракурсы): PNG читается как обычно, zip — по тому же файлу. Образ — `Dockerfile.pixal3d-mv`."""
+    name = 'pixal3d-mv'
+
+    def load(self) -> dict:
+        os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+        os.environ.setdefault('OPENCV_IO_ENABLE_OPENEXR', '1')
+        sys.path.insert(0, os.environ.get('PIXAL3D_DIR', '/opt/Pixal3D'))
+        STATE['phase'] = 'importing'
+        t_imp = time.time()
+        try:
+            import einops  # noqa: F401 — NAF требует; ставится ТОЛЬКО при сборке образа, на машине pip не запускаем
+        except ImportError as e:
+            raise RuntimeError('в образе нет einops: образ pixal3d-mv собирается с einops==0.8.1 (Dockerfile.pixal3d-mv); на машине пакеты не ставим') from e
+        if os.environ.get('MV_ALLOW_DOWNLOAD') != '1':           # проба старым способом (докачка весов) — только явным ключом
+            miss = mv_weights_missing()
+            if miss:
+                raise RuntimeError(f'в образе нет весов _mv ({len(miss)} из {len(MV_WEIGHTS)}): {", ".join(miss[:4])}… — образ pixal3d-mv; докачку на машине не делаем')
+            os.environ.setdefault('HF_HUB_OFFLINE', '1')
+        import torch
+        torch.hub.load('valeoai/NAF', 'naf', pretrained=False, trust_repo=True)      # апсемплер собирается ДО загрузки весов: недостающее видно за секунды
+        from pixal3d.pipelines import rembg
+
+        class NoRembg:                                            # вход — RGBA с настоящей альфой
+            def __init__(self, **_kw):
+                pass
+
+            def to(self, *_a):
+                return self
+
+            def cpu(self):
+                return self
+
+            def __call__(self, *_a, **_k):
+                raise RuntimeError('вырезка фона отключена: вход должен быть RGBA с настоящей альфой')
+        rembg.BiRefNet = NoRembg
+        import inference_mv as MV
+        self.MV = MV
+        STATE['timings']['import_s'] = round(time.time() - t_imp, 1)
+        STATE['phase'] = 'weights'
+        t = time.time()
+        self.pipe = MV.init_pipeline(low_vram=True)
+        for _name in ('decode_tex_slat', 'decode_shape_slat', 'sample_tex_slat', 'sample_shape_slat'):
+            _f = getattr(self.pipe, _name, None)
+            if callable(_f):
+                def _w(*a, _f=_f, **k):
+                    torch.cuda.empty_cache()
+                    return _f(*a, **k)
+                setattr(self.pipe, _name, _w)
+        return {'weights_s': round(time.time() - t, 1)}
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import shutil
+        import tempfile
+        import zipfile
+        import numpy as np
+        import o_voxel
+        import torch
+        torch.cuda.reset_peak_memory_stats()
+        stage = {}
+        seed = int(params.get('seed', 42))
+        torch.cuda.empty_cache()
+        t = time.time()
+        os.makedirs(OUT, exist_ok=True)
+        d = tempfile.mkdtemp(dir=OUT, prefix='_mv_')
+        try:
+            with zipfile.ZipFile(image.filename) as z:
+                z.extractall(d)
+            views = self.MV.load_views(d)
+            self.MV.check_main_view(views)
+            n_views = len(views['view_names'])
+            stage['views'] = round(time.time() - t, 2)
+            t = time.time()
+            torch.manual_seed(seed)
+            mesh_list, (_s, _t, res) = self.pipe.run_mv(
+                views, seed=seed, sparse_structure_sampler_params=MV_SAMPLERS['ss'], shape_slat_sampler_params=MV_SAMPLERS['shape'], tex_slat_sampler_params=MV_SAMPLERS['tex'],
+                return_latent=True, pipeline_type='1024_cascade', max_num_tokens=49152)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        torch.cuda.synchronize()
+        stage['run'] = round(time.time() - t, 2)
+        peak = torch.cuda.max_memory_allocated() / 2 ** 30
+        mesh = mesh_list[0]
+        t = time.time()
+        glb = o_voxel.postprocess.to_glb(
+            vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs, coords=mesh.coords, attr_layout=self.pipe.pbr_attr_layout,
+            grid_size=res, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=int(params.get('decimation_target', 500000)),
+            texture_size=int(params.get('texture_size', 2048)), remesh=True, remesh_band=1, remesh_project=0, use_tqdm=False)
+        glb.apply_transform(np.array([[-1, 0, 0, 0], [0, 0, -1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64))
+        stage['to_glb'] = round(time.time() - t, 2)
+        glb.export(path, extension_webp=False)
+        return {'stage_s': stage, 'views': n_views, 'peak_vram_gb': round(max(peak, torch.cuda.max_memory_allocated() / 2 ** 30), 2)}
 
 
 # ——— `pixal3d-tex`: КРАСКА Pixal3D ПО ГОТОВОЙ ФОРМЕ (T-20261119-05, П1.91) ———
@@ -2913,7 +3037,9 @@ class SupraTexBackend:
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
-    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
+    if os.environ.get('MODEL') == 'pixal3d' and os.environ.get('PIXAL3D_MV') == '1':      # путь «несколько фото»: драйвер `mv_driver.py` кладёт PIXAL3D_MV=1 в окружение группы; драйвер и список аргументов — как у `pixal3d`
+        return Pixal3DMVBackend()
+    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-mv': Pixal3DMVBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
 
 
 def versions() -> dict:

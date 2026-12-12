@@ -888,5 +888,49 @@ finally:
     T.CARD.update(_SAVE_CARD)
     _RG.pick_gpu_exact, _RG.gpu_classes = _SAVE_PICK, _SAVE_GPUC
 
+# ---- Pixal3D «несколько фото» (mv) в репозитории (T-20261212-09): без pip и докачки на машине, веса — в образе, драйвер без зашитых путей ----
+import re as _re
+import worker_trellis as _WT
+import mv_weights_fetch as _FETCH
+mvb = T.build_body('trial-pixal3d-mv', 'ghcr.io/x/y@sha256:' + 'd' * 64, 'low', 'pixal3d', 'hf_SECRET', 'n', {'basic': {}}, mv=True)
+mvc, mve = mvb['container']['command'], mvb['container']['environment_variables']
+ok('mv: воркер через command без pip/докачки (ни pip, ни huggingface_hub-пина на машине), бэкенд по PIXAL3D_MV=1, MODEL=pixal3d',
+   mve['MODEL'] == 'pixal3d' and mve['PIXAL3D_MV'] == '1' and 'pip' not in json.dumps(mvc) and 'MV_ALLOW_DOWNLOAD' not in mve and mvc[:3] == ['python3', '-u', '-c'])
+ok('контроль: без mv прежний Pixal3D ставит пин hub при старте и не выбирает бэкенд mv', 'PIXAL3D_MV' not in pb['container']['environment_variables'] and 'huggingface_hub==0.35.3' in json.dumps(pb['container']['command']))
+os.environ['PIXAL3D_MV'] = '1'
+os.environ['MODEL'] = 'pixal3d'
+ok('backend(): MODEL=pixal3d + PIXAL3D_MV=1 → Pixal3DMVBackend', type(_WT.backend()).__name__ == 'Pixal3DMVBackend')
+del os.environ['PIXAL3D_MV']
+ok('backend(): без PIXAL3D_MV — не mv', type(_WT.backend()).__name__ == 'Pixal3DBackend')
+os.environ.pop('MODEL', None)
+_dock = open(os.path.join(HERE, 'Dockerfile.pixal3d-mv'), encoding='utf-8').read()
+ok('Dockerfile.pixal3d-mv: einops закреплён, веса — по группам из единого списка, проверка комплекта без сети, токен только секретом сборки',
+   'einops==0.8.1' in _dock and 'huggingface_hub==0.35.3' in _dock and _dock.count('--mount=type=secret,id=hf_token') == len(_WT.MV_CKPTS) + 1 and 'HF_HUB_OFFLINE=1 python3 /app/mv_weights_fetch.py --check' in _dock
+   and 'ARG BASE=' in _dock and 'sha256:' in _dock.split('ARG BASE=')[1].split('\n')[0] and 'ARG HF_TOKEN' not in _dock and 'ENV HF_TOKEN' not in _dock)
+ok('группы Dockerfile (0…N) = группы скрипта: каждая группа есть в Dockerfile и вместе они покрывают MV_WEIGHTS',
+   sorted(int(g) for g in _re.findall(r'mv_weights_fetch\.py --group (\d+)', _dock)) == list(range(len(_WT.MV_CKPTS) + 1)) and _FETCH.all_groups_cover_list() and len(_WT.MV_WEIGHTS) == 1 + 2 * len(_WT.MV_CKPTS) + 2)
+ok('MV_WEIGHTS: каждая контрольная точка — и json, и safetensors; 7 точек; DINOv3 и pipeline_mv.json на месте', len(_WT.MV_CKPTS) == 7 and (_WT.MV_REPO, 'pipeline_mv.json') in _WT.MV_WEIGHTS
+   and all((_WT.MV_REPO, f'ckpts/{c}.{e}') in _WT.MV_WEIGHTS for c in _WT.MV_CKPTS for e in ('json', 'safetensors')) and (_WT.MV_DINO, 'model.safetensors') in _WT.MV_WEIGHTS)
+# отказ без весов в кэше: пустой HF_HOME → воркер перечисляет недостающее, а не качает
+with tempfile.TemporaryDirectory() as _hf:
+    _old = os.environ.get('HF_HOME'), os.environ.get('HF_HUB_CACHE'), os.environ.get('HUGGINGFACE_HUB_CACHE')
+    os.environ['HF_HOME'] = _hf
+    os.environ.pop('HF_HUB_CACHE', None)
+    os.environ.pop('HUGGINGFACE_HUB_CACHE', None)
+    try:
+        _miss = _WT.mv_weights_missing()
+        ok('пустой кэш HF → mv_weights_missing называет ВСЕ файлы (без сети)', len(_miss) == len(_WT.MV_WEIGHTS))
+    except ImportError:
+        ok('пустой кэш HF: пропуск — нет huggingface_hub (проверится в образе: --check)', True)
+    finally:
+        for _k, _v in zip(('HF_HOME', 'HF_HUB_CACHE', 'HUGGINGFACE_HUB_CACHE'), _old):
+            if _v is None:
+                os.environ.pop(_k, None)
+            else:
+                os.environ[_k] = _v
+import mv_driver as _MVD
+_src = open(os.path.join(HERE, 'mv_driver.py'), encoding='utf-8').read()
+ok('mv_driver: без путей к remlab-logs и рабочим копиям, без pip', 'remlab-logs' not in _src and '/home/' not in _src and 'pip install' not in _src and hasattr(_MVD, 'main') and hasattr(_MVD, '_patch'))
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

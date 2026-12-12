@@ -306,9 +306,9 @@ def test_gen_ne_pogashena_vidno():
 
 def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     z = Zapusk()
-    kt, t = put_i_gen(A, zapusk=z)
+    kt, t = put_i_gen(A, zapusk=z, mv_skript=os.path.join(TMP, 'net-takogo-drivera.py'))
     r = G.run(t, kt)
-    assert r.status == 'ne_provereno' and 'не подключён' in r.prichina and z.calls == [], 'без драйвера mv — ни запуска, ни подмены одним фото'
+    assert r.status == 'ne_provereno' and 'нет файла драйвера mv' in r.prichina and z.calls == [], 'нет драйвера mv — ни запуска, ни подмены одним фото'
     skript = os.path.join(TMP, 'build_mv_fake.py')
     open(skript, 'w').write('# подставной драйвер\n')
     kt, t = put_i_gen(A, zapusk=z, mv_skript=skript)
@@ -321,6 +321,44 @@ def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     raw =open(os.path.join(z.calls[0][z.calls[0].index('--out') + 1], f'{A}-1024-42-0.glb'), 'rb').read()
     pos_raw, pos_new = _positions(raw), _positions(open(r.vyhod['glb_syroy'], 'rb').read())
     assert np.allclose(pos_new[:, 0], -pos_raw[:, 0]) and np.allclose(pos_new[:, 2], -pos_raw[:, 2]) and np.allclose(pos_new[:, 1], pos_raw[:, 1])
+
+
+def test_gen_mv_drajver_po_umolchaniyu_iz_repo_i_obraz_mv():
+    """T-20261212-09: ≥ 2 пригодных ракурса → драйвер из РЕПОЗИТОРИЯ без ключа mv_skript, образ mv (с весами _mv), одно фото → trellis_trial и образ шаблона."""
+    assert os.path.isfile(G.MV_DRIVER) and G.MV_DRIVER.startswith(ROOT) and G.MV_DRIVER.endswith(os.path.join('salad', 'trellis', 'mv_driver.py')), G.MV_DRIVER
+    z = Zapusk()
+    kt, t = put_i_gen(A, zapusk=z)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'proshla' and r.chisla['put'] == 'mv', r
+    start, stop = z.calls
+    assert start[2] == G.MV_DRIVER and stop[2] == G.MV_DRIVER, 'драйвер mv — из репозитория, подмена не нужна'
+    assert start[start.index('--image') + 1] == G.MV_IMAGE and stop[stop.index('--image') + 1] == G.MV_IMAGE
+    assert start[start.index('--model') + 1] == 'pixal3d' and '--apply' in start and '--stop-only' in stop
+    z1 = Zapusk()
+    kt1, t1 = put_i_gen(B, zapusk=z1)
+    G.run(t1, kt1).proverit()
+    assert z1.calls[0][2] == G.TRELLIS and z1.calls[0][z1.calls[0].index('--image') + 1] == G.IMAGE, 'одно фото — прежний драйвер и образ'
+    # образ mv: боевой dop дал digest — берём его; хеш входа шага меняется только у товаров пути mv
+    dg = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:' + 'a' * 64
+    z2 = Zapusk()
+    kt2, t2 = put_i_gen(A, zapusk=z2, mv_image=dg)
+    G.run(t2, kt2).proverit()
+    assert z2.calls[0][z2.calls[0].index('--image') + 1] == dg
+    for tv, put in ((t2, 'mv'), (t1, 'odno')):      # паспорт пишет run.py после шага put; здесь — как он
+        os.makedirs(tv.papka, exist_ok=True)
+        json.dump({'put': {'put': put}}, open(os.path.join(tv.papka, 'pasport.json'), 'w'))
+    assert G.vneshnij_vhod(t2, kt2)['mv_image'] == dg and 'mv_image' not in G.vneshnij_vhod(t1, kont(mv_image=dg)), 'готовые «одно фото» от смены образа mv не пересчитываются'
+
+
+def test_mv_drajver_bez_zashityh_putej_i_bez_pip():
+    """Драйвер и бэкенд mv в репо: нет путей к remlab-logs/рабочим копиям, на машине нет pip и докачки, список весов образа = список воркера."""
+    trellis = os.path.join(ROOT, 'tools', 'scout', 'salad', 'trellis')
+    drv = open(os.path.join(trellis, 'mv_driver.py'), encoding='utf-8').read()
+    assert 'remlab-logs' not in drv and '/home/' not in drv and '/mnt/' not in drv, 'в драйвере зашитых путей быть не должно'
+    wk = open(os.path.join(trellis, 'worker_trellis.py'), encoding='utf-8').read()
+    cls = wk[wk.index('class Pixal3DMVBackend'):wk.index('# ——— `pixal3d-tex`: КРАСКА')]
+    assert 'subprocess' not in cls and "'install'" not in cls, 'бэкенд mv не ставит пакеты на машине'
+    assert 'MV_ALLOW_DOWNLOAD' in cls and 'mv_weights_missing' in cls, 'веса _mv проверяются в кэше образа; докачка только явным ключом'
 
 
 def _positions(glb: bytes):

@@ -615,7 +615,7 @@ def worker_command(path: str | None = None, python: str = 'python', pre: str = '
 
 
 def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_note: str, auth: dict, donor: dict | None = None,
-               extra_env: dict | None = None) -> dict:
+               extra_env: dict | None = None, mv: bool = False) -> dict:
     """Тело группы Salad. `auth` — доступ к приватному реестру (`migrate_groups.ghcr_auth()`); приёмника на проде (`MESH_SINK_*`) в окружении НЕТ.
     `donor` (только hunyuan21) — боевая группа-образец: берём её переменные окружения (STAGED, PIPELINE_VERSION, …) БЕЗ секретов приёмника и очереди."""
     env = {'MODEL': model, 'IMAGE_NOTE': run_note, 'HF_TOKEN': hf_token, 'HF_HOME': '/data/hf', 'OUT_DIR': '/data/out',
@@ -632,7 +632,12 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
             raise KD.ProfileRefused(bad)
         res = {}
     command = None
-    if donor is None and model in ('pixal3d', 'pixal3d-tex'):        # образ Pixal3D: transformers 4.57.3 требует huggingface-hub <1.0, а в образе оказался 2.4.0 (px0, 19.11: ImportError на прогреве) — пин при старте, пересборка не нужна
+    if donor is None and model == 'pixal3d' and mv:       # путь «несколько фото» (`mv_driver.py`): образ `Dockerfile.pixal3d-mv` — веса _mv, einops и пин huggingface_hub уже В ОБРАЗЕ; на старте ни pip, ни докачки (ночь 12.12: из 10 запусков упали 7)
+        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
+        env.update(PIXAL3D_MV='1', PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', HF_HUB_DISABLE_XET='1', HF_HUB_DOWNLOAD_TIMEOUT='60')
+        if os.environ.get('MV_ALLOW_DOWNLOAD') == '1':    # проба старым способом: докачка весов на машине (только явным ключом; нужен pip-пин hub и сеть)
+            env['MV_ALLOW_DOWNLOAD'] = '1'
+    elif donor is None and model in ('pixal3d', 'pixal3d-tex'):        # образ Pixal3D: transformers 4.57.3 требует huggingface-hub <1.0, а в образе оказался 2.4.0 (px0, 19.11: ImportError на прогреве) — пин при старте, пересборка не нужна
         pre = ('for i in 1 2 3; do python3 -m pip install -q "huggingface_hub==0.35.3" && break; echo "[pip] попытка $i не удалась"; sleep 5; done; '
                'python3 -m pip list 2>/dev/null | grep -i -E "^(transformers|huggingface|tokenizers|safetensors|torch|diffusers|natten) " | tr -s " " | tr "\\n" ";"; echo')
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', pre=pre)

@@ -2,8 +2,8 @@
 
 Это тонкая обвязка над боевыми драйверами, а не новый драйвер:
   • одно фото  → `salad/trellis/trellis_trial.py` по шаблону владельца (`--model pixal3d-tex`, форма и цвет одним заданием, `PIXTEX_SHAPE_FROM=comfy`);
-  • несколько  → драйвер mv (`kontekst.dop["mv_skript"]`: `build_mv` с повтором опроса и воротами p6; в репозитории его пока нет — нет пути = `ne_provereno`,
-    по одному фото вместо mv форму НЕ подставляем), выход разворачивается на 180° вокруг вертикали (`turn_mv`: выход mv смотрит назад).
+  • несколько  → драйвер mv (`salad/trellis/mv_driver.py` — в репозитории, T-20261212-09: повтор опроса, бэкенд Pixal3D MV в `worker_trellis.py`; образ `mv_image` с весами _mv;
+    `dop.mv_skript` — только подмена в тестах; нет файла драйвера = `ne_provereno`, по одному фото вместо mv форму НЕ подставляем), выход разворачивается на 180° вокруг вертикали (`turn_mv`: выход mv смотрит назад).
 Путь выбирает не этот шаг, а `put`: сколько видов реально лежит в файле входа `rgba` (`views_gate.job_photos`) — столько и берём. Ворота внутри драйверов — вторая линия.
 
 ПАЧКА (совет 92, P1-А): `run_paket(tovary, kontekst) -> {номер: Rezultat}` — все товары одним запуском драйвера (`--skus a b c …`) на одной прогретой машине: холодный старт 7–25 мин
@@ -44,6 +44,8 @@ import views_gate as VG  # noqa: E402
 
 IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-bw'                          # образ шаблона владельца (T-20261211-vhod)
 TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--worker-env', 'PIXTEX_COMFY_QUANT=int8']
+MV_DRIVER = os.path.join(TRELLIS_DIR, 'mv_driver.py')                                # драйвер «несколько фото» — в репозитории (T-20261212-09); `dop.mv_skript` — только подмена (тесты)
+MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-mv'                         # образ с весами _mv и einops (Dockerfile.pixal3d-mv); в боевом dop — digest (`mv_image`)
 MV_ARGS = ['--model', 'pixal3d', '--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
 STOP_TRIES = 3
@@ -142,7 +144,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     py = dop.get('gen_python') or sys.executable
     obshchie = ['--image', dop.get('gen_image') or IMAGE]
     if put == 'mv':
-        skript, model = dop.get('mv_skript'), MV_ARGS
+        skript, model = dop.get('mv_skript') or MV_DRIVER, MV_ARGS
+        obshchie = ['--image', dop.get('mv_image') or MV_IMAGE]      # веса _mv — в своём образе (Dockerfile.pixal3d-mv); боевой запуск — по digest (ключ mv_image)
         dop_klyuchi = ['--inputs', stage]
     else:
         skript, model = TRELLIS, TEX
@@ -179,7 +182,19 @@ def obhod_iz_pasporta(tovar: K.Tovar) -> str:
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     """Что ещё, кроме `rgba`, меняет результат: вариант зерна, образ, путь mv-скрипта и ПОПЫТКА товара (зерно формы/текстуры из `povtor.py`) — сменилась, шаг пересчитывается."""
     dop = kontekst.dop or {}
-    return {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '', 'obhod': obhod_iz_pasporta(tovar)}
+    res = {'variant': dop.get('gen_tex_align', 'fit'), 'image': dop.get('gen_image') or IMAGE, 'mv_skript': dop.get('mv_skript') or '', 'obhod': obhod_iz_pasporta(tovar)}
+    if dop.get('mv_image') and put_iz_pasporta(tovar) == 'mv':        # образ mv меняет только товары пути mv: готовые «одно фото» от него не пересчитываются
+        res['mv_image'] = dop['mv_image']
+    return res
+
+
+def put_iz_pasporta(tovar: K.Tovar) -> str:
+    """Путь, выбранный шагом put (`put.put` в паспорте товара): 'mv' | 'odno' | ''."""
+    try:
+        with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
+            return str((json.load(f).get('put') or {}).get('put') or '')
+    except (OSError, ValueError):
+        return ''
 
 
 def _porcii(spisok: list, dop: dict) -> list:
@@ -219,10 +234,8 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     if n_foto < 1:
         return K.ne_provereno(f'во входе нет фото: {jnote}')
     put = 'mv' if n_foto >= 2 else 'odno'
-    if put == 'mv' and not dop.get('mv_skript'):
-        return K.ne_provereno('путь «несколько фото»: драйвер mv не подключён (kontekst.dop["mv_skript"]; build_mv ещё не в репозитории) — форму по одному фото не подставляем')
-    if put == 'mv' and not os.path.isfile(dop['mv_skript']):
-        return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop["mv_skript"]}')
+    if put == 'mv' and not os.path.isfile(dop.get('mv_skript') or MV_DRIVER):
+        return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop.get("mv_skript") or MV_DRIVER} — форму по одному фото не подставляем')
     if put == 'mv':          # файл mv — не одиночная вырезка (к PNG приклеен zip): метка происхождения у него своя, в inputs.json папки mv_vhody
         try:
             with open(os.path.join(dop.get('mv_vhody') or '', 'inputs.json'), encoding='utf-8') as f:

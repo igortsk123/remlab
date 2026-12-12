@@ -1,0 +1,34 @@
+# ОБРАЗ «Pixal3D ПО НЕСКОЛЬКИМ ФОТО» (`mv`) С ВЕСАМИ ВНУТРИ — T-20261212-09 (конвейер 75, шаг gen, путь «несколько фото»).
+# Зачем: ночью 12.12 веса _mv докачивались, а einops ставился pip'ом ПРЯМО НА МАШИНЕ Salad — это уронило 7 запусков из 10. Теперь всё при сборке; на машине — ни pip, ни докачки
+# (воркер `Pixal3DMVBackend` без весов/einops отказывает в первые секунды прогрева, не тратя деньги).
+# Поверх образа кода `pixal3d-bw` (ввод BASE — его digest, ADR-0137); веса — слоями по одной контрольной точке (≤ ~5,2 ГиБ слой), список — единый (`worker_trellis.MV_WEIGHTS`,
+# качает `mv_weights_fetch.py`). Итого ≈ 23,5 ГиБ весов. Отдельно от `pixal3d-comfy` (там int8-веса ~14 ГиБ: вместе не влезают в лимит образа 35 ГиБ).
+# Токен HF (DINOv3 — закрытый репозиторий) — ТОЛЬКО секретом сборки `--secret id=hf_token`, в слои и историю не попадает. Образ ПРИВАТНЫЙ; запуск — по digest.
+# Сборка — только на GitHub Actions (`build-pixal3d-mv-trial.yml`), НЕ на pakardev.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+
+# einops — требует NAF; в образе bw его нет (на машине его ставил pip — больше нельзя). Версия закреплена.
+RUN pip install -q "einops==0.8.1" "huggingface_hub==0.35.3" && python3 -c "import einops; print('einops', einops.__version__)"
+
+# воркер и скрипт скачивания — до весов: список файлов берётся из воркера
+COPY worker_trellis.py /app/worker_trellis.py
+COPY mv_weights_fetch.py /app/mv_weights_fetch.py
+ENV HF_HOME=/data/hf HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=60
+
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 0 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 1 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 2 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 3 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 4 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 5 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 6 --token-file /run/secrets/hf_token
+RUN --mount=type=secret,id=hf_token python3 /app/mv_weights_fetch.py --group 7 --token-file /run/secrets/hf_token
+
+# комплектность БЕЗ СЕТИ (как на машине: HF_HUB_OFFLINE) — иначе сборка падает, а не образ с дырой
+RUN HF_HUB_OFFLINE=1 python3 /app/mv_weights_fetch.py --check && echo "pixal3d-mv: веса _mv и einops в образе" >> /opt/BUILD_INFO_PIXAL3D_BW.txt
+
+WORKDIR /app
+ENV MODEL=pixal3d PIXAL3D_MV=1 PIXAL3D_DIR=/opt/Pixal3D ATTN_BACKEND=sdpa PORT=8000 OUT_DIR=/data/out
+EXPOSE 8000
+CMD ["python3", "/app/worker_trellis.py"]
