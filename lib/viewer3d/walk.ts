@@ -500,6 +500,7 @@ export function frameDistCm(it: Pick<Obstacle, "w" | "d" | "h">, hfovDeg = 72): 
  * ОТКУДА СМОТРЕТЬ НА ПРЕДМЕТ (demo-15, критика Codex п.5; demo-20 Б5 — дистанция по размеру): `turn` — текущая точка уже на нужном
  * расстоянии (0,7–1,4 от `frameDistCm`) и взгляд не закрыт высоким, только поворот; `move` — ближайшая к текущей точка колец
  * [нужное, +30, +60 см] вокруг следа, где можно стоять, предмет виден и прямой путь проходим; `none` — такой нет, только поворот.
+ * Шкаф и стеллаж (высокие и плоские) — только с лица: тесно на нужном расстоянии — ближе (0,75 и 0,55 от него), но не сбоку.
  * `rot` — взгляд позы на предмет: (sin rot, −cos rot); `item` — след предмета (по нему наклон взгляда).
  */
 export function frameSpot(area: WalkArea, cur: { x: number; y: number }, at: { x: number; y: number }, hfovDeg = 72): { x: number; y: number; rot: number; kind: "turn" | "move" | "none"; item: Obstacle } {
@@ -526,19 +527,37 @@ export function frameSpot(area: WalkArea, cur: { x: number; y: number }, at: { x
     }
     return true;
   };
+  // ВЫСОКОЕ И ПЛОСКОЕ (шкаф, стеллаж) — СМОТРИМ С ЛИЦА, не дальше 60° от его нормали: сбоку в кадр встаёт одна боковина на полкадра
+  // (спальня демо 12.12: шкаф до кровати 140 см, нужных 180 см нет — камера только поворачивалась там, где стояла, у торца шкафа)
+  const flat = (it.h ?? 0) >= FRAME_TALL_CM && it.w >= it.d * 1.5;
+  const face = (px: number, py: number) => {
+    if (!flat) return true;
+    const r = (it.rot * Math.PI) / 180, dx = px - it.x, dy = py - it.y;
+    return dx * Math.sin(r) + dy * Math.cos(r) >= Math.hypot(dx, dy) * 0.5;
+  };
   const now = obstacleDistanceCm(it, cur.x, cur.y);
-  if (now >= want * 0.7 && now <= want * 1.4 && seen(cur.x, cur.y)) return { x: cur.x, y: cur.y, rot: aim(cur.x, cur.y), kind: "turn", item: it };
-  let best: { x: number; y: number; cost: number } | null = null;
-  for (let a = 0; a < 360; a += 15) {
-    const dx = Math.sin((a * Math.PI) / 180), dy = -Math.cos((a * Math.PI) / 180);
-    for (const ring of [want, want + 30, want + 60]) {
-      let r = 5;
-      while (r < 700 && obstacleDistanceCm(it, it.x + dx * r, it.y + dy * r) < ring) r += 5;
-      const px = it.x + dx * r, py = it.y + dy * r;
-      if (!canStand(area, px, py) || !seen(px, py) || !path(px, py)) continue;
-      const cost = Math.hypot(px - cur.x, py - cur.y);
-      if (!best || cost < best.cost) best = { x: px, y: py, cost };
+  if (now >= want * 0.7 && now <= want * 1.4 && face(cur.x, cur.y) && seen(cur.x, cur.y)) return { x: cur.x, y: cur.y, rot: aim(cur.x, cur.y), kind: "turn", item: it };
+  const nearest = (rings: number[], front: boolean) => {
+    let best: { x: number; y: number; cost: number } | null = null;
+    for (let a = 0; a < 360; a += 15) {
+      const dx = Math.sin((a * Math.PI) / 180), dy = -Math.cos((a * Math.PI) / 180);
+      for (const ring of rings) {
+        let r = 5;
+        while (r < 700 && obstacleDistanceCm(it, it.x + dx * r, it.y + dy * r) < ring) r += 5;
+        const px = it.x + dx * r, py = it.y + dy * r;
+        if ((front && !face(px, py)) || !canStand(area, px, py) || !seen(px, py) || !path(px, py)) continue;
+        const cost = Math.hypot(px - cur.x, py - cur.y);
+        if (!best || cost < best.cost) best = { x: px, y: py, cost };
+      }
     }
+    return best;
+  };
+  const rings = [want, want + 30, want + 60];
+  let best = nearest(rings, true);
+  // с лица на нужном расстоянии тесно — подходим ближе (дальнее из возможных); и лишь потом, как прежде, любая сторона
+  if (flat) {
+    for (const k of [0.75, 0.55]) best ??= nearest([Math.max(FRAME_NEAR_CM, want * k)], true);
+    best ??= nearest(rings, false);
   }
   if (best) return { x: best.x, y: best.y, rot: aim(best.x, best.y), kind: "move", item: it };
   return { x: cur.x, y: cur.y, rot: aim(cur.x, cur.y), kind: "none", item: it };

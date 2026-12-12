@@ -12,6 +12,7 @@
   itogi   — файлы .jsonl: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь, "kto": "директор"};
             строка с "kto": "директор|владелец" — решение человека, главнее всего; без "kto" — запись программы конвейера (берётся, только если у модели нет паспорта; технический текст переводится в простые слова);
             с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
+            "etap" — модели не переделки, а этапы одного конвейера (P-065): подпись этапа вместо «Прежняя/Новая», значок товара — по последнему этапу;
             все поля, кроме nomer, необязательны;
   записи itogi вида {"fajly": маска, "glb_iz": список.jsonl}: решения без "glb" — про модели из этого списка (человек смотрел именно их).
   pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека главнее обоих.
@@ -32,6 +33,8 @@ from zoneinfo import ZoneInfo
 
 from . import kontrakt as K
 from . import stranica as S
+from . import foto_mcp as FM
+from . import na_polu as NP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -46,7 +49,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -217,6 +220,10 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if v is None:
         t['pochemu'] = pochemu or t['pochemu']
         return
+    if z.get('etap'):
+        v['etap'] = str(z['etap'])
+    if z.get('povorot_pod_foto'):                                                   # повёрнута под ракурс фото нарочно — это не наклон формы
+        v['naklon'] = -1
     if not chelovek and v['iz_pasporta']:
         return
     if not z.get('itog'):
@@ -298,7 +305,7 @@ def vid_tovara(vidimye: list[dict]) -> str:
     if any(v['odobrena'] for v in vidimye):
         return 'ok'
     v = vidimye[-1]
-    if len(vidimye) > 1 and v['vid'] != 'brak':
+    if len(vidimye) > 1 and v['vid'] != 'brak' and not v.get('etap'):
         return 'proverka'
     return v['vid']
 
@@ -325,15 +332,28 @@ def model_na_stranitsu(src: str, nomer: str, sha: str, out: str, kesh: list[str]
     return rel if ok else ''
 
 
-def foto_na_stranitsu(src: str | None, nomer: str, out: str) -> str:
-    rel = f'foto/{nomer.replace(":", "_", 1)}.jpg'
-    if src:
+PREVYU = 1200                                                                        # фото в карточке; по клику — оригинал
+
+
+def foto_na_stranitsu(src: str | None, nomer: str, out: str, original: str | None = None) -> tuple[str, str]:
+    """→ (фото в карточке, файл по клику). Оригинал из MCP копируется байт в байт; вырезка конвейера — только пока оригинала нет, тоже в полном размере."""
+    kl = nomer.replace(':', '_', 1)
+    rel = f'foto/{kl}.jpg'
+    krupno = f'foto/{kl}-o{os.path.splitext(original)[1]}' if original else ''
+    if original or src:
         os.makedirs(os.path.join(out, 'foto'), exist_ok=True)
-        try:
-            S.foto_jpg(src, os.path.join(out, rel), 480)
-        except OSError as e:
-            print('фото не читается:', src, e, flush=True)
-    return rel if os.path.isfile(os.path.join(out, rel)) else ''
+    try:
+        if original:
+            dst = os.path.join(out, krupno)
+            if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(original)):
+                shutil.copyfile(original, dst)
+            S.foto_jpg(original, os.path.join(out, rel), PREVYU)
+        elif src:
+            S.foto_jpg(src, os.path.join(out, rel), 100000)
+    except OSError as e:
+        print('фото не читается:', original or src, e, flush=True)
+    rel = rel if os.path.isfile(os.path.join(out, rel)) else ''
+    return rel, krupno if krupno and os.path.isfile(os.path.join(out, krupno)) else rel
 
 
 CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;background:#fafafa;color:#222;max-width:1200px}h1{font-size:21px;margin:4px 0}'
@@ -341,13 +361,17 @@ CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;backgro
        '.tabs button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #999;border-radius:8px;background:#eee}.tabs button.on{background:#222;color:#fff}'
        '.sum{font-weight:600;margin:8px 0}.help{color:#555;font-size:13px}.row{background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}'
        '.h{display:flex;justify-content:space-between;gap:8px;align-items:center}.v{font-weight:700;border-radius:6px;padding:3px 10px;white-space:nowrap}'
-       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
-       '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.pair>img{width:260px;max-width:100%;height:auto;border-radius:6px}.ver{flex:1;min-width:300px}'
+       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px;white-space:normal}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
+       '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.foto{display:block;cursor:zoom-in}.foto img{display:block;width:360px;max-width:100%;height:auto;border-radius:6px}#big{position:fixed;inset:0;background:#000e;z-index:9;overflow:auto;cursor:zoom-out;display:flex}#big img{margin:auto;max-width:100vw;max-height:100vh}#big.full img{max-width:none;max-height:none}.ver{flex:1;min-width:300px}'
        '.mv{height:380px;background:#f1f1f1;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}'
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
-       '@media(max-width:600px){.tabs{flex-wrap:nowrap}.tabs button{flex:1;min-width:0;padding:6px 4px;font-size:12px;line-height:1.2}.pair>img{width:auto;max-height:220px;margin:auto}'
+       '@media(max-width:600px){.tabs{flex-wrap:nowrap}.tabs button{flex:1;min-width:0;padding:6px 4px;font-size:12px;line-height:1.2}.foto{width:100%}.foto img{width:100%}'
        '.ver{min-width:100%}.mv{height:320px}}')
-JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg"') + ';'
+# вращение — только вокруг вертикальной оси: наклон камеры зажат на 75°, сдвиг выключен, под моделью тень-пол (TG 5453)
+ATRIBUTY = (S.ATTRS.replace('shadow-intensity="0.6"', 'shadow-intensity="1.4" shadow-softness="0.7"')
+            + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg" camera-orbit="30deg 75deg auto"'
+            + ' min-camera-orbit="auto 75deg auto" max-camera-orbit="auto 75deg auto" disable-pan')
+JS = ('<script>var A=' + json.dumps(ATRIBUTY) + ';'
       'function on(b){if(!b.firstElementChild||b.firstElementChild.tagName!=="MODEL-VIEWER")b.innerHTML=\'<model-viewer src="\'+b.dataset.src+\'" \'+A+\'></model-viewer>\'}'
       'function off(b){b.textContent="3D-модель загружается…"}'
       'var io=new IntersectionObserver(function(es){es.forEach(function(e){e.isIntersecting?on(e.target):off(e.target)})},{rootMargin:"300px"});'
@@ -355,6 +379,8 @@ JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0
       'function tab(k){document.querySelectorAll("section,.tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.k===k)})}'
       'document.querySelectorAll(".tabs button").forEach(function(b){b.addEventListener("click",function(){history.replaceState(null,"","#"+b.dataset.k);tab(b.dataset.k);window.scrollTo(0,0)})});'
       'var h=location.hash.slice(1),first=document.querySelector(".tabs button");tab(document.querySelector(\'section[data-k="\'+h+\'"]\')?h:first.dataset.k);'
+      'document.addEventListener("click",function(e){var f=e.target.closest("a.foto");if(!f)return;e.preventDefault();var d=document.createElement("div");d.id="big";'
+      'd.innerHTML=\'<img alt="фото товара крупно" src="\'+f.getAttribute("href")+\'">\';d.onclick=function(ev){if(ev.target.tagName==="IMG"&&!d.classList.contains("full"))d.classList.add("full");else d.remove()};document.body.appendChild(d)});'
       'document.addEventListener("click",function(e){var a=e.target.closest(".alt");if(!a)return;var b=a.previousElementSibling,was=b.dataset.src;'
       'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
 
@@ -379,6 +405,12 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
     if rel and v.get('gotovaya'):
         rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat)
     v['gotovaya_fajl'] = rel2
+    for kopiya in (rel, rel2):
+        if kopiya:
+            NP.postavit(os.path.join(out, kopiya))
+    if 'naklon' not in v and v['src'] and os.path.isfile(v['src']):
+        ugol = NP.naklon(v['src'])
+        v['naklon'] = -1 if ugol is None else round(ugol, 1)
     h = '<div class=ver>'
     if podpis:
         h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"], metka)} {S.esc(v["pochemu"])}</div>'
@@ -386,6 +418,8 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
         h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
     if metka and v['vid'] == 'brak':
         h += f'<div class=help><b>{S.esc(metka[:1].upper() + metka[1:])}</b></div>'
+    if v.get('naklon', 0) > NP.POROG:
+        h += f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
     if v.get('proverka'):
         h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
     h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
@@ -395,14 +429,19 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
 
 
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
+    if NP.myagkij(imya):
+        for v in t['versii'].values():
+            v['naklon'] = -1
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
-    foto = foto_na_stranitsu(t.get('foto'), nomer, out)
-    pic = f'<img src="{foto}" alt="фото товара" loading=lazy>' if foto else '<div class=help>фото нет</div>'
+    foto, krupno = foto_na_stranitsu(t.get('foto'), nomer, out, t.get('original'))
+    pic = f'<a class=foto href="{krupno}"><img src="{foto}" alt="фото товара — нажмите, чтобы увеличить" loading=lazy></a>' if foto else '<div class=help>фото нет</div>'
     bloki = ''
     for i, v in enumerate(vidimye):
         podpis = ''
-        if len(vidimye) > 1:
+        if v.get('etap'):
+            podpis = S.esc(v['etap']) + ':'
+        elif len(vidimye) > 1:
             podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
         bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, v.get('metka', ''))
     pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
@@ -444,6 +483,16 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 if pokazat(t):
                     v = pokazat(t)[-1]
                     model_na_stranitsu(v['src'], n, v['sha'], out, kesh, True)
+    foto_kesh = nastrojka.get('foto_mcp') and os.path.expanduser(nastrojka['foto_mcp'])
+    if foto_kesh:
+        vse = [n for _, tovary in vkladki for n in tovary]
+        try:
+            FM.dokachat(vse, foto_kesh)
+        except Exception as e:  # noqa: BLE001  без оригиналов страница всё равно собирается
+            print('оригиналы фото не скачаны:', repr(e)[:200], flush=True)
+        for _, tovary in vkladki:
+            for n, t in tovary.items():
+                t['original'] = FM.original(n, foto_kesh)
     itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
         key = k['klyuch']
