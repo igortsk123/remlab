@@ -275,3 +275,12 @@ def test_forma_dlya_kraski_nazvana_kak_ishchet_drajver(tmp_path, monkeypatch):
     x = {'nomer': 'd:1', 'k': 'd_1', 'forma': str(forma), 'rgba': str(rgba), 'row': {}, 'dollary': 0.0, 'tovar': types.SimpleNamespace(papka=str(tmp_path / 't'))}
     G._krasit(types.SimpleNamespace(dop={}, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
     assert vidno == ['d_1-1024-42-0.clean.glb'] and x['pokr'] is None
+
+
+def test_shagi_k3_chasti_posle_formy_pered_cvetom_kak_v_obshchih():
+    """Цвет по частям берёт части из шага chasti: без него цвет к3 правится одним сдвигом на модель (r4, 12.12)."""
+    koren = os.path.join(os.path.dirname(__file__), '..')
+    k3, obshchie = (json.load(open(os.path.join(koren, f), encoding='utf-8')) for f in ('shagi-k3.json', 'shagi.json'))
+    assert k3['poryadok'] == obshchie['poryadok'] == ['put', 'gen', 'forma', 'chasti', 'cvet', 'upak', 'list']
+    assert k3['shagi']['chasti'] == obshchie['shagi']['chasti']
+    assert 'chasti' not in k3['obyazatelnye']                 # нет частей — не брак, товар идёт дальше
