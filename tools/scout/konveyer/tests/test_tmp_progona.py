@@ -8,6 +8,9 @@ for p in (ROOT, os.path.join(ROOT, 'tools', 'scout')):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_tmp_progona')
+
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
 from tools.scout.konveyer import shag_upak as U  # noqa: E402
