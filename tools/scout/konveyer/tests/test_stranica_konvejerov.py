@@ -121,7 +121,7 @@ def test_etap_bez_pokraski_ne_model(tmp_path):
     n['konvejery'][2].update(itogi=[str(tmp_path / 'itogi3.jsonl')])
     itog, html = sobrat(n, tmp_path)
     r = ryad(html.split('<section data-k=k3>')[1], PROBA)
-    assert not modeli_ryada(r) and 'только форма' in r and itog['k3']['моделей'] == 0, r
+    assert len(modeli_ryada(r)) == 1 and 'покраски нет' in r and 'data-v="brak"' in r and itog['k3']['моделей'] == 1, r      # приёмка 316
 
 
 def test_reshenie_po_spisku_bez_glb_prikhoditsya_na_model_iz_spiska_a_ne_na_novuyu(tmp_path):
