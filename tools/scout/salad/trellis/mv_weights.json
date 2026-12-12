@@ -1,0 +1,30 @@
+{
+  "_": "ЕДИНЫЙ список весов пути «несколько фото» (mv) Pixal3D — T-20261212-09, совет 302 (FAIL 4.4) и 305 (4.3 + размер). Его читают: воркер на старте (worker_trellis.MV_WEIGHTS, проверка комплекта без сети) и mv_weights_fetch.py при сборке образа (Dockerfile.pixal3d-mv, слой на контрольную точку ≤ ~5,2 ГиБ). Код в образе копируется ПОСЛЕДНИМ слоем: правка воркера не пересобирает слои весов, ноды Salad не качают их заново. revision — коммиты репозиториев HF, с которых качаем (рецепт 4.3: веса закреплены; проверено 12.12 — TencentARC/Pixal3D менялся 31.08.2026, DINOv3 — 19.08.2025, т.е. до сборки 48961615337). bf16 — контрольные точки, у которых при сборке тензоры блоков-линейных слоёв (CAST_RE в mv_weights_fetch.py) хранятся в bf16: код Pixal3D (structured_latent_flow/sparse_structure_flow.convert_to) и так переводит их в bf16 при загрузке, значения на GPU те же байт в байт (проверка — bf16_proverka.py); остальные тензоры (нормы, modulation, вход/выход, t_embedder) остаются fp32. src_sha256 — sha256 ИСХОДНЫХ fp32-файлов (LFS-oid HF на этом revision): скачанное сверяется до преобразования.",
+  "repo": "TencentARC/Pixal3D",
+  "revision": {
+    "TencentARC/Pixal3D": "b0cb2e1b794cab9aa0ac38a95d794a4d9337437f",
+    "facebook/dinov3-vitl16-pretrain-lvd1689m": "ea8dc2863c51be0a264bab82070e3e8836b02d51"
+  },
+  "ckpts": [
+    "ss_dec_conv3d_16l8_fp16",
+    "ss_flow_img_dit_1_3B_64_bf16_mv",
+    "shape_dec_next_dc_f16c32_fp16",
+    "slat_flow_img2shape_dit_1_3B_512_bf16_mv",
+    "slat_flow_img2shape_dit_1_3B_1024_bf16_mv",
+    "tex_dec_next_dc_f16c32_fp16",
+    "slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv"
+  ],
+  "bf16": [
+    "ss_flow_img_dit_1_3B_64_bf16_mv",
+    "slat_flow_img2shape_dit_1_3B_512_bf16_mv",
+    "slat_flow_img2shape_dit_1_3B_1024_bf16_mv",
+    "slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv"
+  ],
+  "src_sha256": {
+    "ss_flow_img_dit_1_3B_64_bf16_mv": "e7ce63050e317cff70ed2c6dfcc549e668cd948c47347f31985fd4996b4ce5a6",
+    "slat_flow_img2shape_dit_1_3B_512_bf16_mv": "043a0d7fc7ee81792fcb22f836c91f5aaf69f4fda15e25c38488db13dd7b77ec",
+    "slat_flow_img2shape_dit_1_3B_1024_bf16_mv": "37b75c8f0f089a7e3e825dec035ac83b9c989efd14d0c8ada6a620d2be561c71",
+    "slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv": "887fed6155fea44afbdab7130858984765d04a5b809b0993db0d3f0195060d86"
+  },
+  "dino": "facebook/dinov3-vitl16-pretrain-lvd1689m"
+}

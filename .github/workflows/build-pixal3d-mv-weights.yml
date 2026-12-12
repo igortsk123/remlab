@@ -1,0 +1,121 @@
+# СБОРКА ОБРАЗА Pixal3D «НЕСКОЛЬКО ФОТО» С ВЕСАМИ _mv ВНУТРИ — GitHub Actions, НЕ pakardev (T-20261212-09, конвейер 75; урок 722).
+# Поверх образа кода `pixal3d-bw` (ввод `base` — его digest) кладёт einops и веса _mv (≈ 23,5 ГиБ) слоями — `Dockerfile.pixal3d-mv`; на машине Salad больше нет ни pip, ни докачки.
+# Токен HF — секрет репозитория `HF_TOKEN` (аккаунт с принятыми условиями DINOv3), в образ и логи не попадает (BuildKit secret). Образ ПРИВАТНЫЙ (метки source нет).
+# Запуск — только вручную (workflow_dispatch) из ветки `trial/pixal3d-mv*`. Выход: digest и сжатый размер (лимит образа 35 ГиБ, ADR-0137), проверка комплекта весов без сети. Деплоя нет.
+name: build-pixal3d-mv-weights
+
+on:
+  push:                                    # workflow, которого нет в main, вручную не запустить (API: 404) — собираем пушем в trial/pixal3d-mv*; base — digest по умолчанию ниже
+    branches: ['trial/pixal3d-mv**']
+    paths:
+      - '.github/workflows/build-pixal3d-mv-weights.yml'
+      - 'tools/scout/salad/trellis/Dockerfile.pixal3d-mv'
+      - 'tools/scout/salad/trellis/worker_trellis.py'
+      - 'tools/scout/salad/trellis/mv_weights_fetch.py'
+      - 'tools/scout/salad/trellis/mv_weights.json'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Образ кода pixal3d-bw по digest (имя@sha256:…)'
+        required: true
+        default: 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec'
+
+concurrency:
+  group: build-pixal3d-mv-weights
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-pixal3d-trial:pixal3d-mv
+  CTX: tools/scout/salad/trellis
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/trial/pixal3d-mv')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Вход образа по digest и токен на месте
+        env:
+          BASE: ${{ inputs.base || 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          echo "$BASE" | grep -Eq '^[A-Za-z0-9._/:-]+@sha256:[0-9a-f]{64}$' || { echo "::error::base не по digest (ADR-0137)"; exit 1; }
+          [ -n "$HF_TOKEN" ] || { echo "::error::нет секрета репозитория HF_TOKEN (токен HF с принятыми условиями DINOv3)"; exit 1; }
+
+      - name: Освободить диск сборщика (нужно ≥ 45 ГБ)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          [ "$FREE_GB" -ge 45 ] || { echo "::error::после очистки меньше 45 ГБ ($FREE_GB)"; exit 1; }
+
+      - name: Группы скачивания покрывают список весов воркера (без сети)
+        run: python3 -c "import sys; sys.path.insert(0, '$CTX'); import mv_weights_fetch as F; assert F.all_groups_cover_list(), 'группы не покрывают MV_WEIGHTS'; print('групп', len(F.CKPTS) + 1, 'файлов', len(F.WEIGHTS))"
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157; совет 305, 4.8): нарушение — образ не собирается и не публикуется; правит рецепт только советник
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.pixal3d-mv" --workflow .github/workflows/build-pixal3d-mv-weights.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка (слои ≤ ~5,2 ГиБ; веса DiT в bf16 — преобразование внутри RUN; токен — секретом сборки)
+        env:
+          BASE: ${{ inputs.base || 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set +e
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain \
+            --secret id=hf_token,env=HF_TOKEN --build-arg BASE="$BASE" \
+            -f "$CTX/Dockerfile.pixal3d-mv" -t "$IMAGE" "$CTX" > build.log 2>&1
+          rc=$?
+          tail -60 build.log
+          if [ "$rc" -ne 0 ]; then
+            python3 tools/scout/salad/trellis/ci_annotate.py build.log 96 12
+            exit "$rc"
+          fi
+          grep -q "$HF_TOKEN" build.log && { echo "::error::токен HF попал в лог сборки"; exit 1; }
+          df -h / | tail -1
+          true
+
+      - name: Рецепт образа Salad — слои весов (после сборки, до push)
+        run: |
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Запуск образа без сети — комплект весов (revision, блоки DiT в bf16) и einops на месте
+        run: |
+          docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "$IMAGE" -c "import einops; print('einops', einops.__version__)"
+          # скрипт и список в образе — не слоем кода (bind при сборке): для проверки подключаем те же файлы из репозитория
+          docker run --rm --network none -e HF_HUB_OFFLINE=1 -v "$PWD/$CTX/mv_weights_fetch.py:/mvw/mv_weights_fetch.py:ro" -v "$PWD/$CTX/mv_weights.json:/mvw/mv_weights.json:ro" \
+            --entrypoint python3 "$IMAGE" /mvw/mv_weights_fetch.py --check
+
+      - name: Публикация в GHCR
+        run: docker push "$IMAGE" | tee push.log
+
+      - name: Digest, размер, слои
+        run: |
+          REF=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          docker manifest inspect "$REF" > manifest.json
+          python3 - "$REF" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          m = json.load(open('manifest.json'))
+          L = m.get('layers', [])
+          tot = sum(l['size'] for l in L)
+          print('### Образ Pixal3D «несколько фото» с весами _mv')
+          print(f'- по digest: `{sys.argv[1]}`  → в dop конвейера: `mv_image`')
+          print(f'- слоёв: {len(L)}, сжатый размер: **{tot / 2**30:.2f} ГиБ** (гейт 28, лимит образа 35)')
+          print('- крупнейшие слои, ГиБ:', sorted((round(l["size"] / 2**30, 2) for l in L), reverse=True)[:8])
+          if tot / 2**30 > 28:
+              raise SystemExit('образ больше 28 ГиБ сжатого (рецепт 4.6)')
+          PY
