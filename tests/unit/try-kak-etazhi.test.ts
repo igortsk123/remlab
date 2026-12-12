@@ -92,10 +92,10 @@ describe("лишнее под «Планировкой» убрано, «Под�
     vykl.api.trEtazhiPanel();
     expect(vykl.body).toHaveLength(0);
   });
-  it("план: заметки о размерах под выключателем не строятся, отказ расстановки виден всегда", () => {
+  it("план: под выключателем не строится ни одна заметка — ни о размерах, ни «Мебель не получилось расставить»", () => {
     const plan = cut("function flatPlan(){", "\n// ЧЕРТЁЖ АГЕНТА");
     expect(plan).toContain("if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());");
-    expect(plan).toContain("if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(!kak){trPlanPometki(box); trPlanInfo(box,R);}}");
+    expect(plan).toContain("if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}}");
   });
 });
 

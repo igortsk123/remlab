@@ -5139,7 +5139,7 @@ function flatPlan(){
   if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
   // расшифровка меток отказа — в подробностях, поле «Уточнить размеры»), T-20261111-05 п.4
-  if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box);} trPlanFurnFail(box); if(!kak){trPlanPometki(box); trPlanInfo(box,R);}}
+  if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}}
   if(LBL.length){
     const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
       wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),
