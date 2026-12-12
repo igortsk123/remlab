@@ -232,7 +232,8 @@ def _ustavit(kontekst, x: dict):
     rc = _kod(kontekst, [py, os.path.join(G.TRELLIS_DIR, 'shape_align.py'), '--mesh', x['hy'], '--photo', x['rgba'], '--out', aligned,
                          '--pose', os.path.join(papka, 'align.json'), '--min-iou', '0.5'], log)
     if rc != 0 or not os.path.isfile(aligned):
-        return K.ne_provereno(f'gen к3: поза формы по фото не найдена (shape_align rc={rc}, журнал k3/k3.log)')
+        d = round(x.get('dollary', 0.0), 4)
+        return _model_bez_kraski(x, _otkaz('ne_proshla', f'поза формы по фото не найдена (shape_align rc={rc}, журнал k3/k3.log)', chisla={'dollary': d}, dollary=d))
     try:
         with open(os.path.join(papka, 'align.json'), encoding='utf-8') as f:
             povorot_pozy = json.load(f)['R']
@@ -292,21 +293,35 @@ def _porog(forma: str):
     return chisla, None
 
 
+def _model_bez_kraski(x: dict, rez):
+    """К отказу или сбою прикладывает модель без краски (`glb_syroy`): довёрнутая форма в комнатной позе, иначе сама форма, иначе сырая форма генератора."""
+    try:
+        iz = next((f for f in (x.get('forma'), x.get('hy')) if f and os.path.isfile(f)), None)
+        if not iz:
+            return rez
+        dst = x['tovar'].novyj_put('glb_syroy')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try:
+            v_komnate = os.path.isfile(iz + '.poza.json') and Z.v_komnatu(iz, iz, dst)['ok']
+        except Exception:  # noqa: BLE001 — не вернулась в комнату — отдаём как есть
+            v_komnate = False
+        if not v_komnate:
+            shutil.copyfile(iz, dst)
+        rez.vyhod = {'glb_syroy': dst}
+        rez.pasport = _pasport_bez_kraski(dst, 'без покраски', x['seed'])
+        rez.prichina += '; модель без краски'
+    except Exception as e:  # noqa: BLE001 — пометка важнее модели
+        rez.prichina += f'; модель без краски не записана: {str(e)[:80]}'
+    return rez
+
+
 def _brak_s_modelyu(x: dict):
     """Брак по совмещению: в покраску не идёт, но модель остаётся — ровная форма без краски (`glb_syroy`) с пометкой."""
     chisla, brak = _porog(x['forma'])
     d = round(x.get('dollary', 0.0), 4)
     brak.dollary = d
     brak.chisla = {**chisla, 'dollary': d}
-    try:
-        dst = x['tovar'].novyj_put('glb_syroy')
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if Z.v_komnatu(x['forma'], x['forma'], dst)['ok']:
-            brak.vyhod = {'glb_syroy': dst}
-            brak.pasport = _pasport_bez_kraski(x['forma'], 'брак совмещения', x['seed'])
-    except Exception as e:  # noqa: BLE001 — пометка брака важнее модели
-        brak.prichina += f'; модель без краски не записана: {str(e)[:80]}'
-    return brak
+    return _model_bez_kraski(x, brak)
 
 
 # ---------- 5. покраска ----------
@@ -373,7 +388,8 @@ def _v_komnatu(x: dict):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     r = Z.v_komnatu(x['pokr'], x['forma'], dst)
     if not r['ok']:
-        return K.ne_provereno('gen к3: ' + r['prichina'])
+        d = round(x.get('dollary', 0.0), 4)
+        return _model_bez_kraski(x, _otkaz('ne_proshla', 'возврат в комнату: ' + r['prichina'], chisla={**chisla, 'dollary': d}, dollary=d))
     d = round(x.get('dollary', 0.0), 4)
     chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
     if x.get('postanovka'):
@@ -423,7 +439,7 @@ def _odna_poza(kontekst, x: dict):
             return _brak_s_modelyu(x)
         return otkaz
     except Exception as e:  # noqa: BLE001 — сбой одного товара не роняет пачку
-        return K.ne_provereno(f'gen к3: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4))
+        return _model_bez_kraski(x, K.ne_provereno(f'gen к3: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4)))
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
@@ -450,14 +466,14 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
         if not x.get('pokr'):
-            rez[x['nomer']] = K.ne_provereno('gen к3: покраска не вернула модель (журнал k3-kraska)', dollary=round(x['dollary'], 4))
+            rez[x['nomer']] = _model_bez_kraski(x, K.ne_provereno('gen к3: покраска не вернула модель (журнал k3-kraska)', dollary=round(x['dollary'], 4)))
         else:
             gotovye.append(x)
     for x in gotovye:
         try:
             rez[x['nomer']] = _v_komnatu(x)
         except Exception as e:  # noqa: BLE001
-            rez[x['nomer']] = K.ne_provereno(f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4))
+            rez[x['nomer']] = _model_bez_kraski(x, K.ne_provereno(f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4)))
     return rez
 
 

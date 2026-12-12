@@ -174,3 +174,32 @@ def test_stranica_pokazyvaet_sovpadenie_s_foto():
 def test_porcii_po_mashinam_ne_melche_chetyreh():
     assert [len(p) for p in G._porcii(list(range(73)), 3)] == [25, 24, 24]
     assert [len(p) for p in G._porcii(list(range(5)), 3)] == [5] and G._porcii([], 3) == []
+
+
+def test_sboj_posle_formy_i_vozvrata_dayot_model(tmp_path, monkeypatch):
+    from tools.scout.konveyer import shag_gen_k3 as S
+
+    class Tovar:
+        nomer = 'd:1'
+
+        def novyj_put(self, imya):
+            return str(tmp_path / 'out' / f'{imya}.glb')
+
+    hy = tmp_path / 'hy.glb'
+    hy.write_bytes(b'forma')
+    x = {'tovar': Tovar(), 'nomer': 'd:1', 'k': 'd_1', 'dollary': 0.0, 'forma': None, 'hy': str(hy), 'seed': 42, 'var': ''}
+
+    def upal(kontekst, x):
+        raise RuntimeError('упал')
+
+    monkeypatch.setattr(S, '_ustavit', upal)
+    r = S._odna_poza(None, x)
+    assert r.status == 'ne_provereno'                                   # сбой кода — не брак, повтор пересчитает
+    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma' and r.pasport['gen']['seed'] == 42
+
+    monkeypatch.setattr(S, '_porog', lambda forma: ({}, None))
+    monkeypatch.setattr(S.Z, 'v_komnatu', lambda *a: {'ok': False, 'prichina': 'оси не сошлись'})
+    x.update(forma=str(hy), pokr=str(hy))
+    r = S._v_komnatu(x)
+    assert r.status == 'ne_proshla' and 'оси не сошлись' in r.prichina and 'без краски' in r.prichina
+    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma'
