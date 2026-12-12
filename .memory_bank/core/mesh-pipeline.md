@@ -18,9 +18,10 @@ review_after: 2027-01-09
 
 **Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
 ворота `tools/scout/rules/circle-origin.json:20` allowed trellis / denied hunyuan). Путь сейчас: вырезка → форма TRELLIS.2 → Ш0 → покраска
-(канон `plans/paint-photo-fill-01.md`). Hunyuan3D 2.1 (ADR-0131) — старый каталог, волн нет (`wave_guard: stopped_by_owner`, 02.12), не показывать (TG 2029).
+(канон `plans/paint-photo-fill-01.md`). Hunyuan3D 2.1 старого каталога (ADR-0131) — волн нет, не показывать (TG 2029).
 Пул — [[mesh-pool]]; приёмка — [[mesh-owner-audit]]; прогон — [[mesh-run]]; цвет — [[mesh-color]].
-**Вход** — крупное фото, сторож 512 px (ADR-0452). Вход в пакет — только свежей вырезки с чисткой тени (ADR-0547). Покраска и вырезка (пробы) — ADR-0454, уроки 765–768.
+**С 12.12 — три конвейера на одних 51 товарах** (ADR-0557), страница всех моделей с причиной брака; образы — по машинному рецепту (T-14).
+**Вход** — крупное фото, сторож 512 px (ADR-0452). Вход в пакет — только свежей вырезки с чисткой тени (ADR-0547). Пробы покраски и вырезки — ADR-0454.
 
 **`shape.glb`** (продукт — `model.glb`) полется у принятых (ADR-0233) или старше 14 сут (`dev-disk.json`; условия — `prune_shapes.py:classify`), кроме стоящих в перегон/перекраску.
 **Ориентация:** на прод — только решённые (`tools/scout/orient_policy.py`; Tier 2 § «Ориентация мешей»).
@@ -33,11 +34,9 @@ review_after: 2027-01-09
 варианты получают его меш и готовность (`tools/scout/mesh_bind.py`). `products.mesh_uri` =
 `file://`-путь поколения; отказ владельца → товар без меша (ADR-0190).
 
-**Очередь и старт волны.** Снимок пишет `mesh_priority.py --build-queue` атомарно, курсор —
-`<снимок>.progress.json`; пересборка — только `tools/scout/mesh_wave_start.sh`;
-профиль демо — `MESH_QUEUE_PROFILE=demo` (ADR-0241). Подробно — [[mesh-run]].
+**Очередь и старт волны** — [[mesh-run]]: снимок `mesh_priority.py --build-queue`, пересборка — только `tools/scout/mesh_wave_start.sh` (ADR-0241).
 
-**Публикация (ADR-0243):** `mesh_publish.py` перед витриной; индекс `/test/mesh-pilot10/mesh-index.json` — живой, не переносить.
+**Публикация (ADR-0243):** `mesh_publish.py`; индекс `/test/mesh-pilot10/mesh-index.json` живой.
 
 **Автобрак:** `tools/scout/mesh_ready.py`; `ALIEN_CUT=0` в `tools/scout/salad/pipeline.py`.
 
