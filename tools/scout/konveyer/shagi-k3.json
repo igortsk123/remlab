@@ -35,7 +35,10 @@
    "vhod": [
     "rgba"
    ],
-   "popytka": [],
+   "popytka": [
+    "seed_formy_plus",
+    "foto_glavnoe"
+   ],
    "mashina": true,
    "ocenka_dollary": 0.07,
    "versiya": "1",

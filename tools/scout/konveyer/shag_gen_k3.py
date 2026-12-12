@@ -24,6 +24,7 @@ from tools.scout.konveyer import kodom as KD
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import poza_k3 as Z
 from tools.scout.konveyer import shag_gen as G
+from tools.scout.konveyer import shag_put as PUT
 
 GRUPP = 3                     # машин параллельно на шаг (план konveyer-75-vse-01 § 4)
 YADER = 4                     # процессов позы и постановки на наших ядрах
@@ -70,10 +71,17 @@ def _otkaz(status, prichina, **kw):
 
 
 # ---------- 1. форма ----------
-def _gotovaya_forma_hy(kontekst, k: str) -> str | None:
+def _variant(tovar) -> tuple[int, str]:
+    """→ (зерно формы, метка попытки). Первая попытка — (42, ''); переделка (`povtor.py`: зерно +N или другое главное фото) — своя метка: прежнюю форму не берём."""
+    p = PUT.popytka_tovara(tovar)
+    seed = SEED_FORMY + p['seed']
+    return seed, (f'z{seed}f{p["foto"]}' if (p['seed'] or p['foto']) else '')
+
+
+def _gotovaya_forma_hy(kontekst, k: str, var: str = '') -> str | None:
     """Форма Hunyuan из прежнего запуска этого прогона или из `dop['k3_formy_hy']` — второй раз не платим."""
-    mesta = [os.path.join(kontekst.papka_progona, 'k3-forma', 'out-*', k + '-*.glb')]
-    d = _dop(kontekst).get('k3_formy_hy')
+    mesta = [os.path.join(kontekst.papka_progona, 'k3-forma', var, 'out-*', k + '-*.glb')]
+    d = None if var else _dop(kontekst).get('k3_formy_hy')
     if d:
         mesta.append(os.path.join(os.path.expanduser(d), '**', k + '*.glb'))
     for m in mesta:
@@ -151,28 +159,56 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
     """Дописывает `x['hy']` (сырая форма) всем, у кого её можно взять или сгенерировать; `x['dollary']` — доля расхода. → потрачено."""
     nado = []
     for x in tovary:
-        x['hy'] = _gotovaya_forma_hy(kontekst, x['k'])
+        x['hy'] = _gotovaya_forma_hy(kontekst, x['k'], x['var'])
         if not x['hy']:
             nado.append(x)
     if not nado:
         return 0.0
-    root = os.path.join(kontekst.papka_progona, 'k3-forma')
+    vsego_nado = len(nado)
 
     def odna(i, pachka):
+        seed, root = pachka[0]['seed'], os.path.join(kontekst.papka_progona, 'k3-forma', pachka[0]['var'])
         suf = G._suffix(pachka[0]['k'], 10 + i)
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
-        potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / len(nado) if len(nado) > 3 else ostatok)
-        vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(SEED_FORMY), '--max-min', MAX_MIN],
+        potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok)
+        vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN],
                          pachka, potolok, out)
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['hy'] = hits[-1] if hits else None
         return vsego
-    return _po_mashinam(kontekst, nado, odna)
+    # зерно задаётся на запуск драйвера — переделки идут своими пачками
+    return sum(_po_mashinam(kontekst, [x for x in nado if x['var'] == v], odna) for v in sorted({x['var'] for x in nado}))
 
 
 # ---------- 2–4. поза, швы, постановка, доворот ----------
+def _pered_otvernut(*povoroty) -> bool:
+    """Перёд Hunyuan — ось +Z сырой формы (сторона, с которой снято фото). True — после поворотов `povoroty` (по порядку) он смотрит от камеры.
+
+    Силуэт корпуса спереди и сзади одинаков: поза по фото и постановка решают 180° наугад, и фасад с ящиками уезжал назад (Дигарс, 12.12)."""
+    import numpy as np
+    d = np.array([0.0, 0.0, 1.0])
+    for m in povoroty:
+        d = np.asarray(m, dtype=np.float64)[:3, :3] @ d
+    return bool(d[2] < -0.5 * np.linalg.norm(d))
+
+
+def _na_180(V):
+    """Вершины, повёрнутые на 180° вокруг вертикали через центр габарита."""
+    c = (V.min(axis=0) + V.max(axis=0)) / 2.0
+    W = V.copy()
+    W[:, 0], W[:, 2] = 2 * c[0] - V[:, 0], 2 * c[2] - V[:, 2]
+    return W
+
+
+def _povernut_fayl(glb: str) -> None:
+    import numpy as np
+    import trimesh
+    m = trimesh.load(glb, force='mesh', process=False)
+    trimesh.Trimesh(vertices=_na_180(np.asarray(m.vertices)), faces=m.faces, process=False).export(glb)
+
+
 def _kod(kontekst, cmd: list, log: str) -> int:
     try:
         return _zapusk(kontekst)(cmd, log, _env(), G.TRELLIS_DIR)
@@ -184,7 +220,7 @@ def _ustavit(kontekst, x: dict):
     """Сырая форма → довёрнутая под камеру (`x['forma']`) или готовый отказ `Rezultat`."""
     from tools.scout.konveyer import postanovka as PS
     from tools.scout.konveyer import shag_forma as F
-    papka = os.path.join(x['tovar'].papka, 'k3')
+    papka = os.path.join(x['tovar'].papka, 'k3', x['var'])
     os.makedirs(papka, exist_ok=True)
     gotovaya = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
     if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']):
@@ -197,6 +233,14 @@ def _ustavit(kontekst, x: dict):
                          '--pose', os.path.join(papka, 'align.json'), '--min-iou', '0.5'], log)
     if rc != 0 or not os.path.isfile(aligned):
         return K.ne_provereno(f'gen к3: поза формы по фото не найдена (shape_align rc={rc}, журнал k3/k3.log)')
+    try:
+        with open(os.path.join(papka, 'align.json'), encoding='utf-8') as f:
+            povorot_pozy = json.load(f)['R']
+    except (OSError, ValueError, KeyError):
+        povorot_pozy = None
+    if povorot_pozy is not None and _pered_otvernut(povorot_pozy):               # поза по фото взяла зад — разворачиваем до швов: прорези режутся со стороны камеры
+        _povernut_fayl(aligned)
+        povorot_pozy = [[-v for v in povorot_pozy[0]], povorot_pozy[1], [-v for v in povorot_pozy[2]]]
     kar = F.kartochka(x['tovar'], kontekst)
     shvy, shvy_json = os.path.join(papka, x['k'] + '.shvy.glb'), os.path.join(papka, 'shvy.json')
     cmd = [py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fasad_shvy.py'), '--mesh', aligned, '--photo', x['rgba'], '--out', shvy, '--json', shvy_json]
@@ -209,7 +253,11 @@ def _ustavit(kontekst, x: dict):
     rovno = os.path.join(papka, x['k'] + '.rovno.glb')
     P, _ = Z._libs()
     if h.get('telo') is not None:
-        P._glb(rovno, h['telo'][0], h['telo'][1])
+        V = h['telo'][0]
+        if povorot_pozy is not None and h.get('M') is not None and _pered_otvernut(povorot_pozy, h['M']):
+            V = _na_180(V)                                                      # постановка развернула корпус ничьей «перёд/зад» — возвращаем перёд генератора
+            x['pered_vozvrashchen'] = True
+        P._glb(rovno, V, h['telo'][1])
     else:                                                                       # низ не определён: форма генератора и так стоит ровно — не теряем товар
         shutil.copyfile(x['hy'], rovno)
         x['postanovka'] = 'не поставлена, форма как от генератора: ' + '; '.join(h.get('ne_provereno') or ['нет тела'])[:200]
@@ -221,8 +269,8 @@ def _ustavit(kontekst, x: dict):
     return None
 
 
-def _pasport_bez_kraski(fayl: str, pochemu: str) -> dict:
-    return {'gen': {'graf_sha': GRAF, 'vesa': 'tencent/Hunyuan3D-2.1', 'vetka': f'hunyuan-forma без покраски ({pochemu})', 'seed': SEED_FORMY, 'kamera': 'net', 'gpu': '',
+def _pasport_bez_kraski(fayl: str, pochemu: str, seed: int = SEED_FORMY) -> dict:
+    return {'gen': {'graf_sha': GRAF, 'vesa': 'tencent/Hunyuan3D-2.1', 'vetka': f'hunyuan-forma без покраски ({pochemu})', 'seed': seed, 'kamera': 'net', 'gpu': '',
                     'zapros_sha': K.sha_dannyh({'forma': K.sha_fayla(fayl)})}}
 
 
@@ -232,7 +280,7 @@ def _brak_postanovki(x: dict, rovno: str, prichina: str):
     dst = x['tovar'].novyj_put('glb_syroy')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(rovno, dst)
-    return _otkaz('ne_proshla', prichina, chisla={'shvy': x.get('shvy', ''), 'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки'))
+    return _otkaz('ne_proshla', prichina, chisla={'shvy': x.get('shvy', ''), 'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки', x['seed']))
 
 
 def _porog(forma: str):
@@ -255,7 +303,7 @@ def _brak_s_modelyu(x: dict):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if Z.v_komnatu(x['forma'], x['forma'], dst)['ok']:
             brak.vyhod = {'glb_syroy': dst}
-            brak.pasport = _pasport_bez_kraski(x['forma'], 'брак совмещения')
+            brak.pasport = _pasport_bez_kraski(x['forma'], 'брак совмещения', x['seed'])
     except Exception as e:  # noqa: BLE001 — пометка брака важнее модели
         brak.prichina += f'; модель без краски не записана: {str(e)[:80]}'
     return brak
@@ -292,7 +340,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
 
     def odna(i, pachka):
         suf = G._suffix(pachka[0]['k'], 50 + i)
-        stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
+        metka = K.sha_dannyh({x['nomer']: K.sha_fayla(x['forma']) for x in pachka})[:8]      # другая форма — другая папка: прежняя краска под неё не подставится
+        stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}-{metka}')
         formy = os.path.join(stage, 'forma-k3')
         os.makedirs(formy, exist_ok=True)
         for x in pachka:
@@ -329,6 +378,8 @@ def _v_komnatu(x: dict):
     chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
     if x.get('postanovka'):
         chisla['postanovka'] = x['postanovka']
+    if x.get('pered_vozvrashchen'):
+        chisla['pered_vozvrashchen'] = True
     gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,
            'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(x['pokr']), 'forma': K.sha_fayla(x['forma'])})}
     return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla, dollary=d)
@@ -343,7 +394,10 @@ def _podgotovit(t, kontekst):
         return KD.model(t, kontekst)
     nomer, k = t.nomer, t.nomer.replace(':', '_', 1)
     forma, pokr = _put(kontekst, 'k3_forma', nomer), _put(kontekst, 'k3_glb', nomer)
-    x = {'tovar': t, 'nomer': nomer, 'k': k, 'dollary': 0.0, 'forma': None, 'pokr': None}
+    seed, var = _variant(t)
+    x = {'tovar': t, 'nomer': nomer, 'k': k, 'dollary': 0.0, 'forma': None, 'pokr': None, 'seed': seed, 'var': var}
+    if var:                                                                     # переделка: заранее заготовленные форма и краска первой попытки не годятся
+        forma = pokr = None
     if forma and os.path.isfile(forma + '.poza.json'):
         x['forma'] = forma
         if _porog(forma)[1]:

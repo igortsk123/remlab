@@ -133,6 +133,35 @@ def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch
     assert [r.status for r in G.run_paket(tovary, kontekst).values()] == ['proshla', 'proshla'] and komandy == []
 
 
+def test_peredelka_berjot_novoe_zerno_i_ne_berjot_staruyu_formu(tmp_path):
+    """Зерно +1 (povtor.py): своё зерно и своя папка; форма первой попытки и заготовки из dop не берутся."""
+    staraya = tmp_path / 'k3-forma' / 'out-a'
+    staraya.mkdir(parents=True)
+    (staraya / '1_11-1024-42-0.glb').write_bytes(b'a')
+    kontekst = types.SimpleNamespace(papka_progona=str(tmp_path), dop={'k3_formy_hy': str(tmp_path / 'k3-forma')})
+    assert G._variant(types.SimpleNamespace()) == (42, '')
+    seed, var = G._variant(types.SimpleNamespace(popytka={'seed_formy_plus': 1}))
+    assert (seed, var) == (43, 'z43f0')
+    assert G._gotovaya_forma_hy(kontekst, '1_11').endswith('1_11-1024-42-0.glb')
+    assert G._gotovaya_forma_hy(kontekst, '1_11', var) is None
+    novaya = tmp_path / 'k3-forma' / var / 'out-b'
+    novaya.mkdir(parents=True)
+    (novaya / '1_11-1024-43-0.glb').write_bytes(b'b')
+    assert G._gotovaya_forma_hy(kontekst, '1_11', var).endswith('1_11-1024-43-0.glb')
+
+
+def test_pered_generatora_ne_razvorachivaetsya():
+    """Поза 18° оставляет перёд к камере; разворот постановки на 180° распознаётся и снимается."""
+    a = np.radians(18.0)
+    poza = [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
+    krugom = [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]
+    assert not G._pered_otvernut(poza)
+    assert G._pered_otvernut(poza, krugom)
+    V = np.array([[0.0, 0.0, 0.0], [2.0, 1.0, 4.0], [0.5, 0.0, 3.0]])
+    W = G._na_180(V)
+    assert np.allclose(W[2], [1.5, 0.0, 1.0]) and np.allclose(G._na_180(W), V)
+
+
 def test_stranica_pokazyvaet_sovpadenie_s_foto():
     from tools.scout.konveyer import stranica as S
     z = {'imya': 'gen', 'status': 'ne_proshla', 'prichina': 'совмещение формы с фото: IoU 87 % < 90 %', 'chisla': {'iou_sovmeshcheniya': 0.87, 'iou_porog': 0.9}}
