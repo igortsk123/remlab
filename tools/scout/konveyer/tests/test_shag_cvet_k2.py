@@ -57,6 +57,13 @@ def test_rovnyj_blesk_tolko_v_materiale(monkeypatch):
     assert ok and tuple(out[1, 1]) == (255, 150, 0) and tuple(out[0, 0]) == (255, 40, 250)
 
 
+def test_tablica_cvetov_vozvrashaet_te_zhe_pikseli():
+    rng = np.random.default_rng(1)
+    tex = rng.integers(0, 4, (32, 16, 3)).astype(np.uint8) * 80
+    cveta, nomer = K2.tablica_cvetov(tex)
+    assert len(cveta) <= 64 and nomer.shape == (32, 16) and np.array_equal(cveta[nomer], tex)
+
+
 def test_merka_vladelca_i_predel_sdviga():
     foto = np.array([48.0, 16.0, 20.0])
     assert K2.merka(foto, foto + [-4, 1, 1], P)['ok']

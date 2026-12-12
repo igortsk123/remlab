@@ -112,6 +112,26 @@ def rovnyj_blesk(j: dict, binc: bytes, maska: np.ndarray) -> tuple[dict, bytes, 
     return nj, bytes(out), True
 
 
+def tablica_cvetov(tex: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """→ (разные цвета картинки [N,3], номер цвета у каждого пикселя). Всё, что зависит только от цвета пикселя (Lab, принадлежность материалу, выравнивание, сдвиг),
+    считается по таблице один раз на цвет: картинка 4096×4096 — это 16,7 млн пикселей и лишь тысячи разных цветов; результат тот же, что по пикселям."""
+    klyuch = (tex[..., 0].astype(np.uint32) << 16) | (tex[..., 1].astype(np.uint32) << 8) | tex[..., 2]
+    cveta = np.flatnonzero(np.bincount(klyuch.ravel(), minlength=1 << 24))
+    nomer = np.zeros(1 << 24, np.int32)
+    nomer[cveta] = np.arange(len(cveta), dtype=np.int32)
+    return np.stack([(cveta >> 16) & 255, (cveta >> 8) & 255, cveta & 255], axis=1).astype(np.uint8), nomer[klyuch]
+
+
+def png_bystro(rgb: np.ndarray) -> bytes:
+    """Картинка промежуточного кадра: те же пиксели, слабое сжатие (быстро). Итоговый файл пишется обычным `color_fidelity.texture_png`."""
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, 'PNG', compress_level=1)
+    return buf.getvalue()
+
+
 def merka(foto: np.ndarray, model: np.ndarray, P: dict) -> dict:
     d = model - foto
     dl, de = float(d[0]), float(np.sqrt((d ** 2).sum()))
@@ -146,7 +166,6 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None)
     prgb, pmask = CF.load_photo(foto)
     (yaw, el), iou = CF.camera(V, F, pmask, R)
     PX = CF.VIEW_PX
-    tex_lab = CF.rgb_to_lab(tex.reshape(-1, 3)).reshape(tex.shape).astype(np.float64)
     fa = CF.face_colors(tex, uvc)
     plosh = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
     fa_lab = CF.rgb_to_lab(np.asarray(fa, np.uint8))
@@ -172,16 +191,20 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None)
     cel = np.asarray(svet_foto[0], float)
 
     mad = rovnost_foto(pr_lab, pm, P)
-    tm = v_materiale(tex_lab, c, P)
-    baza = vyrovnyat(tex_lab, tm, c, P) if mad < P['rovno_mad'] else tex_lab
+    cveta, nomer = tablica_cvetov(tex)
+    cveta_lab = CF.rgb_to_lab(cveta).astype(np.float64)
+    tm_c = v_materiale(cveta_lab, c, P)
+    baza = vyrovnyat(cveta_lab, tm_c, c, P) if mad < P['rovno_mad'] else cveta_lab
     chisla.update(разброс_фото=round(mad, 2), выровнено=bool(mad < P['rovno_mad']), фото_Lab=[round(float(x), 1) for x in cel])
+    jb, bb = j, binc
+    if chisla['выровнено']:                                     # карта блеска от сдвига не зависит — один раз на товар
+        jb, bb, chisla['блеск_выровнен'] = rovnyj_blesk(j, binc, tm_c[nomer])
 
-    def zapisat(sdvig):
+    def zapisat(sdvig, png=None):
         t = baza.copy()
-        t[tm] += sdvig
-        nj, nb = A.swap_texture(j, binc, CF.texture_png(np.round(CF.lab_to_rgb(t)[0]).astype(np.uint8)))
-        if chisla['выровнено']:
-            nj, nb, chisla['блеск_выровнен'] = rovnyj_blesk(nj, nb, tm)
+        t[tm_c] += sdvig
+        rgb = np.round(CF.lab_to_rgb(t)[0]).astype(np.uint8)[nomer]
+        nj, nb = A.swap_texture(jb, bb, (png or png_bystro)(rgb))
         A.write_glb(out_glb, nj, nb)
 
     sdvig, luchshij, ist = np.zeros(3), None, []
@@ -206,7 +229,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None)
             break
         sdvig = sleduyushchij
     m, sdvig = luchshij
-    zapisat(sdvig)
+    zapisat(sdvig, CF.texture_png)
     chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
     if m['ok']:
         return {'статус': C.PROSHLA, 'причина': '', 'числа': chisla}
