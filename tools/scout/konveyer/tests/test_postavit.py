@@ -84,6 +84,17 @@ def test_prinyataya_glazom_ne_brak():
     assert 'проверено глазом' in P.podpis_postavki({'opora': False, 'vid': 'ok', 'proverka': 'глазами (владелец)'})
 
 
+def test_schet_spiska(tmp_path):
+    a, b, c = ('112923:1000000000000000000%d' % i for i in (1, 2, 3))
+    v = lambda vid, src, odobrena=False: {'sha': src, 'vid': vid, 'src': src, 'odobrena': odobrena, 'kogda': 1.0}                 # noqa: E731
+    tovary = {a: {'versii': {'x': v('brak', '/p/kodom/m.glb')}}, b: {'versii': {'y': v('ok', '/p/k1/m.glb', True)}}, c: {'versii': {}}}
+    s = P.schet_spiska([a, b, c], tovary)
+    assert (s['modelej'], s['goden'], s['brak'], s['proverka'], s['kodom'], s['nedostayet']) == (2, 1, 1, 0, 1, [c])
+    P.pisat_schet(str(tmp_path), {'k1': s}, 3)
+    assert (tmp_path / 'schet.txt').read_text(encoding='utf-8') == 'к1 2/3 · годен 1 · брак 1 · на проверке 0 · не дошёл 1 · кодом 1\n'
+    assert (tmp_path / 'nedostayet-k1.txt').read_text() == c + '\n'
+
+
 def test_podpis():
     assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
     assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})

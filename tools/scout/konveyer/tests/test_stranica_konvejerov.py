@@ -231,4 +231,4 @@ def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
-    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4'] and n['sayt']['papka'].startswith('/opt/remlab/test/')

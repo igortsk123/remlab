@@ -551,6 +551,47 @@ def chitat_peredy(maski) -> dict:
     return out
 
 
+def chitat_spisok(put) -> list[str]:
+    """Список товаров цели («112923:…» по строке)."""
+    if not put:
+        return []
+    try:
+        with open(os.path.expanduser(put), encoding='utf-8') as f:
+            return [s.strip() for s in f if NOMER.search(s)]
+    except OSError:
+        return []
+
+
+def schet_spiska(spisok: list[str], tovary: dict) -> dict:
+    """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
+    out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[])
+    for n in spisok:
+        t = tovary.get(n)
+        vidimye = pokazat(t) if t else []
+        if not vidimye:
+            out['nedostayet'].append(n)
+            continue
+        out['modelej'] += 1
+        vid = vid_tovara(vidimye)
+        out['goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'] += 1
+        out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
+    out['ne_doshel'] = len(out['nedostayet'])
+    return out
+
+
+def stroka_scheta(key: str, s: dict, vsego: int) -> str:
+    return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · брак {s["brak"]} · на проверке {s["proverka"]} '
+            f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}')
+
+
+def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
+    """`schet.txt` (строка на конвейер) и `nedostayet-kN.txt` — их читают обход директора и прогоны."""
+    os.makedirs(papka, exist_ok=True)
+    for key, s in scheta.items():
+        zapisat_zamenoj(os.path.join(papka, f'nedostayet-{key}.txt'), ''.join(n + '\n' for n in s['nedostayet']))
+    zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
+
+
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
     """Пишет `out/index.html` (+ foto/, modeli/, versii.json). `tolko_novye` — сжимать лишь самую новую модель товара (быстрый первый проход).
     → {ключ вкладки: {всего, моделей, версий, не_сжато, ok, proverka, brak, ?, net}}."""
@@ -590,9 +631,14 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         for _, tovary in vkladki:
             for n, t in tovary.items():
                 t['original'] = FM.original(n, foto_kesh)
+    spisok = chitat_spisok(nastrojka.get('spisok'))
+    scheta = {}
     itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
         key = k['klyuch']
+        for n in spisok:                                                             # каждый товар цели виден в каждом конвейере: не дошёл — так и написано
+            if n not in tovary:
+                tovary[n] = dict(pustoj_tovar(), pochemu='Не дошёл: в этом конвейере ещё не запускали.', original=FM.original(n, foto_kesh) if foto_kesh else None)
         for n, t in tovary.items():
             t['foto'] = t.get('foto') or obshchie_foto.get(n)
         vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
@@ -609,8 +655,13 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         versii = [v for _, t in s_modelyu for v in pokazat(t)]
         itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v['fajl'] for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in s_modelyu}
+        stroka75 = ''
+        if spisok:
+            scheta[key] = schet_spiska(spisok, tovary)
+            itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a != 'nedostayet'}
+            stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}' + (f' (из них перепроверяем новым правилом — {perepr})' if perepr else '') + f' · не проверен {schet["?"]}</div>'
+        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}' + (f' (из них перепроверяем новым правилом — {perepr})' if perepr else '') + f' · не проверен {schet["?"]}</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
@@ -624,6 +675,8 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             f'<div class=tabs>{"".join(knopki)}</div>{"".join(sekcii)}{S.VIEWER}{JS}</body></html>')
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
     zapisat_zamenoj(os.path.join(out, 'index.html'), html)
+    if spisok and nastrojka.get('schet_papka'):
+        pisat_schet(os.path.expanduser(nastrojka['schet_papka']), scheta, len(spisok))
     return itog
 
 
@@ -646,7 +699,7 @@ def otpechatok(nastrojka: dict) -> tuple:
     for k in nastrojka['konvejery']:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
-    puti += razvernut(nastrojka.get('pered'))
+    puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
     puti += [p for k in nastrojka['konvejery'] for p in razvernut(k.get('formy'))]
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))

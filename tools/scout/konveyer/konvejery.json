@@ -14,32 +14,41 @@
       "klyuch": "k1",
       "nazvanie": "Конвейер 1: Pixal3D",
       "pro": "Нейросеть Pixal3D по одному фото; зеркала и картины — кодом.",
-      "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon2", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5"],
+      "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon2", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5", "~/remlab-logs/konveyer-75/k1", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
-      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl",
-                {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"},
-                "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl"],
-      "brak_podpis": true, "brak_podpis_do": "2026-12-12T16:29:00+00:00"
+      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl"],
+      "brak_podpis": true,
+      "brak_podpis_do": "2026-12-12T16:29:00+00:00"
     },
     {
       "klyuch": "k2",
       "nazvanie": "Конвейер 2: Pixal3D + Direct3D",
       "pro": "Сначала Pixal3D, потом уточнение формы Direct3D.",
-      "progony": ["~/remlab-logs/T-20261212-12/priemka"],
+      "progony": ["~/remlab-logs/T-20261212-12/priemka", "~/remlab-logs/konveyer-75/k2", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-12/*.glb", "/mnt/hdd/remlab-proby-T-20261212-12/c2g*/*.c.glb"],
-      "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl",
-                "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k2.jsonl"],
-      "brak_podpis": true, "brak_podpis_do": "2026-12-12T16:29:00+00:00"
+      "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl", "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k2.jsonl"],
+      "brak_podpis": true,
+      "brak_podpis_do": "2026-12-12T16:29:00+00:00"
     },
     {
       "klyuch": "k3",
       "nazvanie": "Конвейер 3: по вашему рецепту",
       "pro": "Hunyuan 2.1 → Direct3D → покраска Pixal3D.",
-      "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*"],
+      "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
       "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"],
       "formy": ["~/remlab-logs/T-20261212-08/hunyuan-formy.txt"]
+    },
+    {
+      "klyuch": "k4",
+      "nazvanie": "Конвейер 4: WanGP",
+      "pro": "Hunyuan 2.1 → покраска Pixal3D в программе WanGP, до 4 фото.",
+      "progony": ["~/remlab-logs/konveyer-75/k4", "~/remlab-logs/konveyer-75/kodom"],
+      "modeli": [],
+      "itogi": ["~/remlab-logs/konveyer-75/k4/itogi.jsonl"]
     }
-  ]
+  ],
+  "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
+  "schet_papka": "~/remlab-logs/konveyer-75"
 }
