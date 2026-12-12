@@ -36,10 +36,10 @@
     "rgba"
    ],
    "popytka": [],
-   "mashina": false,
-   "ocenka_dollary": 0.0,
+   "mashina": true,
+   "ocenka_dollary": 0.07,
    "versiya": "1",
-   "_about": "к3: порог совмещения 0,90 на довёрнутой форме → обратный доворот покрашенной сетки в комнату → glb_syroy (poza_k3.py)"
+   "_about": "к3: форма Hunyuan → швы → постановка → доворот под камеру фото (порог 0,90) → покраска графом → обратно в комнату (shag_gen_k3.py)"
   },
   "forma": {
    "modul": "tools.scout.konveyer.shag_forma",

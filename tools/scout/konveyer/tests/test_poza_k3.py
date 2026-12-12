@@ -122,9 +122,15 @@ def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch
     assert [rez[n].status for n in nomera] == ['proshla', 'proshla', 'ne_proshla']
     zapuski = [c for c in komandy if '--stop-only' not in c]
     gashenie = [c for c in komandy if '--stop-only' in c]
+    assert rez['1:33'].vyhod['glb_syroy'].endswith('syroy.glb') and 'без покраски' in rez['1:33'].pasport['gen']['vetka']   # брак — модель с пометкой
     assert len(zapuski) == 1 and '--apply' in zapuski[0] and zapuski[0][zapuski[0].index('--skus') + 1:zapuski[0].index('--suffix')] == nomera[:2]
     assert 'PIXTEX_SHAPE_FROM=comfy-vbmv' in zapuski[0]
     assert [c[c.index('--reuse', c.index('--stop-only')) + 1] for c in gashenie] == ['trial-moya'] and '--shape-dir' in gashenie[0]
+    # повтор того же прогона: покрашенное берётся с диска, машина не запускается
+    komandy.clear()
+    tovary = [types.SimpleNamespace(nomer=n, papka=str(tmp_path / n.replace(':', '_')), fayl=lambda imya: 'x', novyj_put=lambda imya, n=n: str(tmp_path / n.replace(':', '_') / 'gen' / 'syroy.glb'))
+              for n in nomera[:2]]
+    assert [r.status for r in G.run_paket(tovary, kontekst).values()] == ['proshla', 'proshla'] and komandy == []
 
 
 def test_stranica_pokazyvaet_sovpadenie_s_foto():
@@ -134,3 +140,8 @@ def test_stranica_pokazyvaet_sovpadenie_s_foto():
     assert S.razobrat(d, 'тв-тумба') == ('forma', 'Брак: форма не совпала с фото — не красили.')
     assert '87 %' in S.stroka_sovmeshcheniya(d) and '90 %' in S.stroka_sovmeshcheniya(d)
     assert S.stroka_sovmeshcheniya({'shagi': []}) == ''
+
+
+def test_porcii_po_mashinam_ne_melche_chetyreh():
+    assert [len(p) for p in G._porcii(list(range(73)), 3)] == [25, 24, 24]
+    assert [len(p) for p in G._porcii(list(range(5)), 3)] == [5] and G._porcii([], 3) == []
