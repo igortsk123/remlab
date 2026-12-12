@@ -485,6 +485,44 @@ def main():
     ok(r.returncode == 0 and 'выкладывать нечего' in out, f'повтор того же экрана: нечего выкладывать: {out.strip()[-120:]}')
     ok(not [x for x in os.listdir(os.path.dirname(src)) if x.startswith('.ekran.')], 'временная папка убрана')
 
+    # 19. ЭКРАН — ТОЛЬКО ИЗ ПРОВЕРЕННОГО КОММИТА (приёмка 313): без зелёного «CI gate» и не из main — отказ, сайт цел
+    shim = os.path.join(base, 'bin-ci')
+    put(os.path.join(shim, 'git'), '#!/usr/bin/env bash\nshift 2\ncase "$1" in\n  fetch) exit 0 ;;\n'
+        '  rev-parse) w=${4%^*}; [ "$w" = origin/main ] && w=headsha11; echo "$w" ;;\n'
+        '  merge-base) exit "${FAKE_NOT_IN_MAIN:-0}" ;;\n'
+        '  show) printf "<!doctype html>экран из %s" "${2%%:*}" ;;\n  *) exit 9 ;;\nesac\n')
+    put(os.path.join(shim, 'gh'), '#!/usr/bin/env bash\necho "gh $*" >> "$SHIM_LOG"\nprintf %s "${FAKE_GATE-success}"\n')
+    for name in ('git', 'gh'):
+        os.chmod(os.path.join(shim, name), 0o755)
+    put(os.path.join(src, 'lib', 'only-local.js'), '// есть только в локальной сборке')
+    seen_lib = os.path.join(base, 'check.lib')
+    pc2 = os.path.join(base, 'page-check-lib.sh')
+    put(pc2, '#!/usr/bin/env bash\nls "$2/lib" > "$SHIM_SEEN_LIB"\n')
+    os.chmod(pc2, 0o755)
+    ci = {k: v for k, v in ek.items() if k != 'PUB_EKRAN_SRC'}
+    ci.update(PATH=bin_dir + os.pathsep + shim + os.pathsep + os.environ['PATH'], PUB_PAGE_CHECK_CMD=pc2, SHIM_SEEN_LIB=seen_lib)
+    for why, more, said in (('«CI gate» красный', {'FAKE_GATE': 'failure'}, 'нет зелёного'),
+                            ('«CI gate» ещё идёт', {'FAKE_GATE': ''}, 'прогона нет или он идёт'),
+                            ('заданный коммит красный', {'PUB_EKRAN_SHA': 'abc123456', 'FAKE_GATE': 'failure'}, 'abc123456'),
+                            ('коммит не влит в main', {'PUB_EKRAN_SHA': 'abc123456', 'FAKE_NOT_IN_MAIN': '1'}, 'не влит в main')):
+        before = tree(live)
+        r = run('--ekran', **ci, **more)
+        out = r.stdout + r.stderr
+        ok(r.returncode == 1 and tree(live) == before and said in out,
+           f'только экран, {why}: отказ (код {r.returncode}), витрина цела: {out.strip()[-160:]}')
+    for want, more in (('headsha11', {}), ('abc123456', {'PUB_EKRAN_SHA': 'abc123456'})):
+        r = run('--ekran', **ci, **more)
+        out = r.stdout + r.stderr
+        got = open(os.path.join(live, 'index.html'), encoding='utf-8').read()
+        ok(r.returncode == 0 and got == f'<!doctype html>экран из {want}',
+           f'только экран, зелёный коммит {want}: на сайте его экран ({r.returncode}: {out.strip()[-160:]})')
+    checked = open(seen_lib, encoding='utf-8').read().split()
+    ok('only-local.js' not in checked and 'camfit.bbb.js' in checked and 'scene.js' in checked,
+       f'в проверку идёт lib сайта и новый файл ракурсов, без локальных лишних: {checked}')
+    ok(os.path.isfile(os.path.join(src, 'lib', 'only-local.js')), 'локальная сборка: свой файл lib на месте')
+    r = run('--ekran', PUB_EKRAN_SRC=screen, PUB_ROOT='/opt/remlab')
+    ok(r.returncode == 1 and 'только для пробы' in r.stdout + r.stderr, 'файл вместо коммита на главную витрину — отказ')
+
     print('итог:', 'OK' if not BAD else f'FAIL ({len(BAD)})')
     if BAD:
         remlab_tmp.keep('провал test_publish_demo')   # папка случая — для разбора (успех — убирается, T-20261107-13)

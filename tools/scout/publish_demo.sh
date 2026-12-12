@@ -7,7 +7,10 @@
 #   publish_demo.sh --rollback [метка] — вернуть копию (без метки — самую свежую обычную; повтор — ещё на шаг назад);
 #                                        то, что было до отката, ложится в `<папка>.prev-<метка>-undo` — отмена отката —
 #                                        `--rollback <метка>-undo`, он её напечатает
-#   publish_demo.sh --ekran            — ТОЛЬКО ЭКРАН: `index.html` из origin/main (сжатый `page_build.mjs`) и файл потока ракурсов;
+#   publish_demo.sh --ekran            — ТОЛЬКО ЭКРАН: `index.html` из проверенного коммита main (сжатый `page_build.mjs`) и файл
+#                                        потока ракурсов. Коммит — голова origin/main или `PUB_EKRAN_SHA`; у него должен быть
+#                                        ЗЕЛЁНЫЙ «CI gate», иначе отказ (приёмка 313). `PUB_EKRAN_SRC=файл` — только для пробы,
+#                                        на главную витрину не принимается;
 #                                        наборы, картинки и движок на сайте не меняются, сборка витрины и замок ночи не нужны
 #                                        (P-071, владелец TG 5506: мелкая доработка — на сайт сразу). Перед выкладкой новый экран
 #                                        открывается браузером (`page-check.mjs`) на наборах, что СЕЙЧАС на сайте; не прошёл — отказ.
@@ -265,17 +268,32 @@ page_check() {  # page_check <папка сборки> — без `--src`: не 
   if [ -n "${PUB_PAGE_CHECK_CMD:-}" ]; then "$PUB_PAGE_CHECK_CMD" --stage "$1"
   else bash -c '. "$0/../ops/node-env.sh" && exec node "$0/../ops/demo-walk/page-check.mjs" --stage "$1"' "$HERE" "$1"; fi
 }
+ekran_sha() {  # печатает коммит, экран которого можно выкладывать: влит в main и «CI gate» зелёный; иначе отказ (приёмка 313)
+  local want=${PUB_EKRAN_SHA:-origin/main} sha res
+  git -C "$HERE" fetch -q origin main || { echo "ОТКАЗ: origin/main не прочитан" >&2; return 1; }
+  sha=$(git -C "$HERE" rev-parse --verify -q "$want^{commit}") || { echo "ОТКАЗ: нет коммита $want" >&2; return 1; }
+  git -C "$HERE" merge-base --is-ancestor "$sha" origin/main || { echo "ОТКАЗ: коммит ${sha:0:9} не влит в main" >&2; return 1; }
+  res=$(cd "$HERE" && gh run list --commit "$sha" --workflow "CI gate" --limit 1 --json conclusion -q '.[0].conclusion') || res=
+  [ "$res" = success ] || {
+    echo "ОТКАЗ: у коммита ${sha:0:9} нет зелёного «CI gate» (сейчас: ${res:-прогона нет или он идёт}) — дождись или задай PUB_EKRAN_SHA" >&2
+    return 1; }
+  printf '%s\n' "$sha"
+}
 ekran_publish() {
-  local src=${PUB_EKRAN_SRC:-} old new f
+  local src=${PUB_EKRAN_SRC:-} old new f sha
+  if [ -n "$src" ] && [ "$PUB_ROOT" = /opt/remlab ] && [ "$PUB_DIR" = demo ]; then
+    echo "ОТКАЗ: PUB_EKRAN_SRC (файл вместо коммита) — только для пробы: PUB_DIR=test/<имя>"; exit 1
+  fi
   [ -d "$PUB_SRC" ] || { echo "нет локальной сборки $PUB_SRC (картинки для проверки в браузере)"; exit 1; }
   EKRAN_W=$(mktemp -d "$(dirname "$PUB_SRC")/.ekran.XXXXXX")
   trap 'rm -rf -- "$EKRAN_W"' EXIT
   local stage=$EKRAN_W/stage live=$EKRAN_W/live
   if [ -z "$src" ]; then
-    # экран берётся прямо из origin/main, а не из рабочей копии: влитое — на сайт, а копию (во время ночи её не трогают) менять не надо
+    # экран берётся из проверенного коммита, а не из рабочей копии: влитое — на сайт, а копию (во время ночи её не трогают) менять не надо
+    sha=$(ekran_sha) || exit 1
     src=$EKRAN_W/index.html
-    git -C "$HERE" fetch -q origin main && git -C "$HERE" show origin/main:./flat215-demo/index.html > "$src" \
-      || { echo "ОТКАЗ: экран из origin/main не прочитан"; exit 1; }
+    git -C "$HERE" show "$sha:./flat215-demo/index.html" > "$src" || { echo "ОТКАЗ: экран из ${sha:0:9} не прочитан"; exit 1; }
+    echo "экран из коммита ${sha:0:9} («CI gate» зелёный)"
   fi
   [ -s "$src" ] || { echo "нет экрана $src"; exit 1; }
   cp -al "$PUB_SRC" "$stage"              # картинки — жёсткими ссылками, без копии сотен мегабайт
@@ -292,6 +310,13 @@ a, b = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
 a.pop("camfit", None); b.pop("camfit", None)
 sys.exit(0 if a == b else 1)' "$live/lib/scene.json" "$stage/lib/scene.json" \
     || { echo "ОТКАЗ: сборка экрана поменяла не только поток ракурсов в lib/scene.json — нужна полная выкладка"; exit 1; }
+  # в stage/lib — и файлы локальной сборки, которых на сайте нет: проверка прошла бы с ними, а сайт без них сломался бы (приёмка 313)
+  local camfit rel
+  camfit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("camfit") or "")' "$stage/lib/scene.json")
+  while IFS= read -r rel; do
+    rel=${rel#./}
+    [ "$rel" = "$camfit" ] || [ -e "$live/lib/$rel" ] || rm -f -- "$stage/lib/$rel"
+  done < <(cd "$stage/lib" && find . \( -type f -o -type l \))
   echo "проверка нового экрана на наборах, что сейчас на сайте (браузер)"
   page_check "$stage" || { echo "ОТКАЗ: новый экран с наборами сайта не прошёл проверку — сайт не тронут, нужна полная выкладка"; exit 1; }
   if ! "${PRECOMPRESS[@]}" "$stage"; then
