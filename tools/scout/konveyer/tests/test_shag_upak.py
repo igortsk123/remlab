@@ -336,7 +336,7 @@ def _snyat(tsveta):
 def test_kadr_telefona_ssim_po_siluetu():
     tkan = _gladkaya(256)
     r = U.kadr_tel('a.glb', 'b.glb', snyat=_snyat([tkan, tkan]))
-    assert r == {'status': U.PROSHLA, 'ssim': 1.0, 'prichina': ''}
+    assert r == {'status': U.PROSHLA, 'ssim': 1.0, 'ssim_vnutri': 1.0, 'prichina': ''}
     r = U.kadr_tel('a.glb', 'b.glb', snyat=_snyat([tkan, _noise(3, 256)]))
     assert r['status'] == U.NE_PROSHLA and r['ssim'] < 0.5 and r['prichina'] == U.P_SSIM_TEL
     r = U.kadr_tel('a.glb', 'b.glb', snyat=lambda s, t: {'rc': 124, 'tail': 'таймаут'})
@@ -349,3 +349,19 @@ def test_nizkiy_kadr_telefona_pometka_ne_stop(tmp_path, val, pometka):
     r, _ = _go(tmp_path, Fakes(), kadr=lambda a, b: {'status': status, 'ssim': val, 'prichina': ''})
     assert r['status'] == U.PROSHLA and 'glb_tel' in r['vyhod']
     assert r['chisla']['ssim_tel'] == val and r['chisla'].get('tel_pometka') == pometka
+
+
+def test_porcha_tekstury_vnutri_silueta_ne_razbavlyaetsya_fonom():
+    """Две узкие стойки по краям (между ними пусто): по рамке число высокое из-за фона, внутри силуэта порча видна."""
+    def stojki(kartinka):
+        im = Image.new('RGBA', (400, 300), (0, 0, 0, 0))
+        for x in (0, 372):
+            im.paste(kartinka.crop((0, 0, 28, 300)).convert('RGBA'), (x, 0))
+        return im
+    tkan = _gladkaya(512)
+    a = np.asarray(tkan.convert('RGB')).astype(np.int16)
+    porcha = Image.fromarray(np.clip(a + np.random.default_rng(5).integers(-25, 26, a.shape[:2])[..., None], 0, 255).astype(np.uint8))
+    celaya, isporchena = stojki(tkan), stojki(porcha)
+    po_ramke, vnutri = U.ssim_kadrov(celaya, isporchena), U.ssim_vnutri(celaya, isporchena)
+    assert U.ssim_vnutri(celaya, celaya) == 1.0 and vnutri < po_ramke - 0.3, (po_ramke, vnutri)
+    assert U.ssim_vnutri(Image.new('RGBA', (50, 50)), Image.new('RGBA', (50, 50))) is None

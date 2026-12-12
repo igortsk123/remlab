@@ -59,8 +59,8 @@ def sha256_file(path: str) -> str:
 
 # ---------- SSIM ----------
 
-def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
-    """Средний SSIM двух серых картинок одного размера (0..255), равномерное окно `SSIM_WIN`, K1=0,01, K2=0,03 — как skimage по умолчанию (без skimage в venv scout)."""
+def _ssim_karta(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """SSIM в каждой точке двух серых картинок одного размера (0..255), равномерное окно `SSIM_WIN`, K1=0,01, K2=0,03 — как skimage по умолчанию (без skimage в venv scout)."""
     from scipy.ndimage import uniform_filter
     a = a.astype(np.float64)
     b = b.astype(np.float64)
@@ -70,7 +70,12 @@ def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
     uxx, uyy, uxy = uniform_filter(a * a, SSIM_WIN), uniform_filter(b * b, SSIM_WIN), uniform_filter(a * b, SSIM_WIN)
     vx, vy, vxy = cov_norm * (uxx - ux * ux), cov_norm * (uyy - uy * uy), cov_norm * (uxy - ux * uy)
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
-    s = ((2 * ux * uy + c1) * (2 * vxy + c2)) / ((ux ** 2 + uy ** 2 + c1) * (vx + vy + c2))
+    return ((2 * ux * uy + c1) * (2 * vxy + c2)) / ((ux ** 2 + uy ** 2 + c1) * (vx + vy + c2))
+
+
+def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
+    """Средний SSIM двух серых картинок (без кромки в полокна)."""
+    s = _ssim_karta(a, b)
     pad = (SSIM_WIN - 1) // 2
     return float(s[pad:-pad, pad:-pad].mean()) if min(s.shape) > 2 * pad else float(s.mean())
 
@@ -150,10 +155,25 @@ def ssim_kadrov(a, b) -> float:
     return round(ssim_images(a.crop(r), b.crop(r), side=max(r[2] - r[0], r[3] - r[1])), 4)
 
 
+def ssim_vnutri(a, b) -> float | None:
+    """SSIM по яркости только внутри общего силуэта (окно целиком на предмете в обоих кадрах): фон и кромка не разбавляют порчу текстуры.
+    Предмет тоньше окна (проволока) — мерить нечего, None."""
+    from scipy.ndimage import binary_erosion
+    x, y = (np.asarray(k.convert('RGBA')).astype(np.float64) for k in (a, b))
+    if x.shape != y.shape:
+        return 0.0
+    maska = binary_erosion((x[..., 3] > 250) & (y[..., 3] > 250), np.ones((SSIM_WIN, SSIM_WIN)))
+    if maska.sum() < 4 * SSIM_WIN * SSIM_WIN:
+        return None
+    ves = np.array([0.299, 0.587, 0.114])
+    return round(float(_ssim_karta(x[..., :3] @ ves, y[..., :3] @ ves)[maska].mean()), 4)
+
+
 def kadr_tel(main: str, tel: str, rule: dict | None = None, snyat=None) -> dict:
     """Кадр телефонной копии против кадра основной: один рендер (`render_frames.js`, model-viewer — KTX2 декодирует он), один ракурс.
     Ракурс и порог — `rt-phone.json:kadr`; свет и библиотеки — `material-recipes.json:frame_render`. `snyat(spec_path, timeout)` подменяется тестами.
-    → {status: proshla|ne_proshla|ne_provereno, ssim, prichina}."""
+    Два числа: по рамке предмета (яркость и R, G, B) и по яркости внутри силуэта; любое ниже своего порога — пометка.
+    → {status: proshla|ne_proshla|ne_provereno, ssim, ssim_vnutri, prichina}."""
     try:
         from PIL import Image
 
@@ -172,11 +192,12 @@ def kadr_tel(main: str, tel: str, rule: dict | None = None, snyat=None) -> dict:
             kadry = [os.path.join(td, t + '.png') for t in ('osn', 'tel')]
             if not all(os.path.isfile(k) for k in kadry):
                 return {'status': NE_PROVERENO, 'ssim': None, 'prichina': f"кадры не сняты: rc={run.get('rc')} {str(run.get('tail'))[-100:]}"}
-            val = ssim_kadrov(*(Image.open(k) for k in kadry))
+            para = [Image.open(k) for k in kadry]
+            val, vnutri = ssim_kadrov(*para), ssim_vnutri(*para)
     except Exception as e:  # noqa: BLE001 — проверка не имеет права ронять упаковку
         return {'status': NE_PROVERENO, 'ssim': None, 'prichina': f'{type(e).__name__}: {e}'[:160]}
-    ok = val >= kad['ssim_min']
-    return {'status': PROSHLA if ok else NE_PROSHLA, 'ssim': val, 'prichina': '' if ok else P_SSIM_TEL}
+    ok = val >= kad['ssim_min'] and (vnutri is None or vnutri >= kad['ssim_vnutri_min'])
+    return {'status': PROSHLA if ok else NE_PROSHLA, 'ssim': val, 'ssim_vnutri': vnutri, 'prichina': '' if ok else P_SSIM_TEL}
 
 
 def _tmp_dir():
@@ -262,6 +283,8 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone,
             res['chisla'].update(bytes_tel=os.path.getsize(p['path']), granej_tel=p.get('phone_tris'))
             k = kadr(dst, p['path']) if kadr else {'status': NE_PROVERENO, 'ssim': None, 'prichina': 'кадр не снимался'}
             res['chisla']['ssim_tel'] = k['ssim'] if k['ssim'] is not None else f"ne_provereno: {k['prichina']}"
+            if k.get('ssim_vnutri') is not None:
+                res['chisla']['ssim_tel_vnutri'] = k['ssim_vnutri']
             if k['status'] == NE_PROSHLA:
                 res['chisla']['tel_pometka'] = P_SSIM_TEL          # пометка, не стоп: статус шага и копия остаются
         else:
