@@ -251,6 +251,24 @@ def stroki_itogov(k: dict):
             yield z, po.get(z['nomer'])
 
 
+FORMA_ETAP = 'Этап 1: форма (Hunyuan 2.1)'
+
+
+def stroki_form(maski):
+    """Списки найденных форм (`formy` вкладки): любой путь *.glb в тексте, номер товара — из пути."""
+    for put in razvernut(maski):
+        try:
+            with open(put, encoding='utf-8') as f:
+                tekst = f.read()
+        except OSError:
+            continue
+        for m in re.finditer(r'(?<![\w*])[~/][^\s"«»*]*\.glb', tekst):
+            glb = os.path.expanduser(m.group(0))
+            nomer = nomer_iz_puti(glb)
+            if nomer and os.path.isfile(glb):
+                yield {'nomer': nomer, 'glb': glb, 'etap': FORMA_ETAP, 'itog': 'не проверен', 'pochemu': 'Форма, ещё не проверена.'}
+
+
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
@@ -275,6 +293,10 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
+    for z in stroki_form(k.get('formy')):
+        t = tovary.setdefault(z['nomer'], pustoj_tovar())
+        if not any(str(v.get('etap', '')).startswith('Этап 1') for v in t['versii'].values()):    # форма товара уже показана — вторую не добавляем
+            reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki), z)
     return tovary
 
 
@@ -615,6 +637,7 @@ def otpechatok(nastrojka: dict) -> tuple:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
     puti += razvernut(nastrojka.get('pered'))
+    puti += [p for k in nastrojka['konvejery'] for p in razvernut(k.get('formy'))]
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
 

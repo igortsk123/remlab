@@ -38,7 +38,8 @@
       "pro": "Hunyuan 2.1 → Direct3D → покраска Pixal3D.",
       "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
-      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"]
+      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"],
+      "formy": ["~/remlab-logs/T-20261212-08/hunyuan-formy.txt"]
     }
   ]
 }
