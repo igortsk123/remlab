@@ -43,11 +43,17 @@ jobs:
       - name: Вход в GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157): нарушение — образ не собирается и не публикуется; правит рецепт только советник
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.pose" --workflow .github/workflows/build-pose-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
       - name: Сборка
         run: |
           set +e
           cp "$CTX/Dockerfile.pose" "$RUNNER_TEMP/ctx/Dockerfile.pose"
-          docker build --progress=plain --build-arg GIT_SHA="${GITHUB_SHA}" -f "$RUNNER_TEMP/ctx/Dockerfile.pose" -t "$IMAGE" "$RUNNER_TEMP/ctx" > build.log 2>&1
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain --build-arg GIT_SHA="${GITHUB_SHA}" -f "$RUNNER_TEMP/ctx/Dockerfile.pose" -t "$IMAGE" "$RUNNER_TEMP/ctx" > build.log 2>&1
           rc=$?
           tail -40 build.log
           if [ "$rc" -ne 0 ]; then

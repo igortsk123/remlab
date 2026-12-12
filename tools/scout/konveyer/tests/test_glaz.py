@@ -10,6 +10,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.abspath(os.path.join(HERE, '..', '..')))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_glaz')
 import test_shag_put_gen as T  # noqa: E402  — фикстуры шага put (foto75, вырезки, вход mv), как у соседних тестов
 
 import views_glaz as VGL  # noqa: E402

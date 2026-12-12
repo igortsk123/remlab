@@ -100,6 +100,31 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
     return res
 
 
+def podpisat(img, tekst: str, shrift: str):
+    """Белая полоса над листом с переносом по словам: лист не уходит на показ без последнего слова владельца по товару (T-20261212-15)."""
+    from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
+    px = max(14, img.width // 80)
+    try:
+        font = ImageFont.truetype(shrift, px)
+    except OSError:
+        font = ImageFont.load_default()
+    mera = ImageDraw.Draw(img).textlength
+    stroki = ['']
+    for slovo in tekst.split():
+        proba = f'{stroki[-1]} {slovo}'.strip()
+        if stroki[-1] and mera(proba, font=font) > img.width - 2 * px:
+            stroki.append(slovo)
+        else:
+            stroki[-1] = proba
+    vysota = int(px * 1.4) * len(stroki) + px
+    out = Image.new('RGB', (img.width, img.height + vysota), 'white')
+    d = ImageDraw.Draw(out)
+    for i, s in enumerate(stroki):
+        d.text((px, px // 2 + i * int(px * 1.4)), s, fill='black', font=font)
+    out.paste(img, (0, vysota))
+    return out
+
+
 def run(tovar, kontekst=None):
     """Шаг по договору частей (`kontrakt.py`): вход — `glb` (основная копия после упаковки) и `rgba` (фото-вырезка), выход — `list` (JPEG, имя из договора). Паспорт не пишет.
     Рисует во временной папке, в папку товара кладёт один файл; не нарисовалось — `ne_provereno` без файлов."""
@@ -114,7 +139,13 @@ def run(tovar, kontekst=None):
         vyhod = {}
         if r['status'] == PROSHLA:
             dst = tovar.novyj_put('list')
-            Image.open(r['vyhod']['list'][0]).convert('RGB').save(dst, 'JPEG', quality=JPEG_Q)
+            img = Image.open(r['vyhod']['list'][0]).convert('RGB')
+            from . import zhurnal_tovara as ZH  # noqa: PLC0415
+            slovo = ZH.poslednee_slovo(tovar.nomer)
+            if slovo:
+                import sides_sheet as SS  # noqa: PLC0415
+                img = podpisat(img, f'Владелец: «{slovo["slova"]}»' + (f' ({slovo["tg"]})' if slovo['tg'] else ''), SS.load_rules()['font'])
+            img.save(dst, 'JPEG', quality=JPEG_Q)
             vyhod = {'list': dst}
     return K.Rezultat(status=r['status'], prichina=r['prichina'], chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0).proverit()
 

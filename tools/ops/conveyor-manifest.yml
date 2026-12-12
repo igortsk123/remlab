@@ -12,6 +12,9 @@
 #   writers[].legacy: true — устаревший писатель: не стоп, но WARN каждый прогон, пока не уберут.
 
 tracked:
+  - path: tools/scout/rules/salad-image-recipe.json
+    generator: tools/ops/recipe_seal.py             # рецепт образа Salad (T-20261212-14, владелец TG 5157): правит только советник — печать по его ответу otvet-NNN
+    check: seal
   - path: data/flat3d/furniture.json
     generator: tools/flat3d/build-catalogue.mjs     # вход — живая витрина ~/scout-scenes/flat215-demo/demo-data.json (в CI нет)
     check: seal

@@ -134,6 +134,21 @@ def _silhouette(path: str, side: int = 64):
         return None
 
 
+def _fon_snyat(path: str, r: dict) -> bool:
+    """Внутри рамки непрозрачного есть прозрачные пиксели → фон снят, это не прямоугольный кадр интерьера. Признак `rect_no_cutout` у товара-коробки ошибается.
+    Порог — `v0_fill_max` в правилах (нет порога / кадр не прочитан — False, остаётся отказ)."""
+    try:
+        from PIL import Image
+        a = Image.open(path).convert('RGBA').getchannel('A')
+        bb = a.point(lambda v: 255 if v >= 96 else 0).getbbox()
+        if not bb:
+            return False
+        c = a.crop(bb)
+        return sum(c.histogram()[96:]) / (c.width * c.height) < float(r.get('v0_fill_max', 0.0))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _iou(a, b) -> float:
     inter = sum(1 for x, y in zip(a, b) if x and y)
     union = sum(1 for x, y in zip(a, b) if x or y)
@@ -180,7 +195,7 @@ def product_views(sku: str, row: dict | None = None, r: dict | None = None) -> d
             why = verd['reject'][name]
         elif accepted and (f.get('rect_no_cutout') or name != 'v0.png'):
             why = ''
-        elif f.get('rect_no_cutout'):
+        elif f.get('rect_no_cutout') and not (name == 'v0.png' and _fon_snyat(path, r)):
             why = 'нет вырезки (прямоугольный кадр — интерьер/фон)'
         elif name != 'v0.png' and name not in v1:
             why = 'не прошёл правило альфы (v1plus): нет чистой вырезки'

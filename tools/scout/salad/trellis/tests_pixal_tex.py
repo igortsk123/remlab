@@ -459,6 +459,68 @@ W.comfy_tex_overrides(G2, {'shape_seed': 2}, 0, 1.0)
 ok('comfy_tex_overrides: shape_seed 2 — меняются ТОЛЬКО KSampler 18/3/23 (42/56/42 → 44/58/44)', sorted(k for k in G0 if G0[k] != G2[k]) == ['18', '23', '3']
    and (G2['18']['inputs']['seed'], G2['3']['inputs']['seed'], G2['23']['inputs']['seed']) == (44, 58, 44))
 
+# T-20261212-08 шаг 0 (план владельца TG 5095): ручки графа шаблона токенами варианта, по умолчанию граф как есть
+vc = T.parse_tex_variant('fit+m0+r512+q1+w0.5+u1024+h20+e300000+v35+x1')
+ok('токены m/r/q/w/u/h/e/v/x разбираются в comfy_set/fov/stages', vc and vc['comfy_set'] == {'241': {'smooth_iters': 0, 'resolution': 512, 'sign_mode.qef': True, 'band': 0.5}, '94': {'target_resolution': 1024}, '12': {'steps': 20}, '186': {'target_face_count': 300000}}
+   and vc['fov'] == 35.0 and vc['stages'] is True)
+ok('токены: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+m201', 'fit+m-1', 'fit+r500', 'fit+r2048', 'fit+q2', 'fit+w5', 'fit+u1200', 'fit+h0', 'fit+h51', 'fit+e1000', 'fit+v5', 'fit+v91', 'fit+x3', 'fit+rabc')))
+vj = T.expand_align_jobs([{'job_id': 'a'}], [T.parse_tex_variant('fit+m0')])
+ok('+m0: суффикс в имени всегда и comfy_set едет в задание', vj[0]['job_id'] == 'a-fit-m0' and vj[0]['comfy_set'] == {'241': {'smooth_iters': 0}} and vj[0]['fov'] is None and vj[0]['stages'] is None)
+vx2 = T.parse_tex_variant('fit+x2+m5')
+ok('+x2: только форма (stages + forma_only), +m5 рядом', vx2 and vx2['stages'] is True and vx2['forma_only'] is True and vx2['comfy_set'] == {'241': {'smooth_iters': 5}})
+ok('+x2: forma_only едет в задание, суффикс в имени', T.expand_align_jobs([{'job_id': 'a'}], [vx2])[0]['forma_only'] is True and T.expand_align_jobs([{'job_id': 'a'}], [vx2])[0]['job_id'] == 'a-fit-x2-m5')
+GF = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_add_stages(GF, 'j')
+W.comfy_forma_only(GF)
+ok('forma_only: остаются форма и этапные выходы; узлов текстуры (KSampler 12, VaeDecodeTexture 93) нет, ссылок в пустоту нет, 241 на месте',
+   {'S_sraw', 'S_sremesh', 'S_sdecim', '241', '186', '92'} <= set(GF) and '12' not in GF and '93' not in GF and '322' not in GF
+   and not [1 for k in GF for v in GF[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GF])
+ok('m<N>: только 0–20 (узел 241 больше не принимает), m21 отвергается', T.parse_tex_variant('fit+m20') and T.parse_tex_variant('fit+m0') and T.parse_tex_variant('fit+m21') is None)
+ok('белый список ручек: project_back у 241 и seed у KSampler 3 (план v3 №3/№4)', ('241', 'project_back') in W.COMFY_SET_OK and ('3', 'seed') in W.COMFY_SET_OK)
+vb = T.parse_tex_variant('fit+x2+k3+k0+kroff+kpb50+c1')
+ok('ветки постобработки k<N>/kroff/kpb<N> и камера c1 разбираются', vb and vb['branches'] == [{'name': 's3', 'set': {'smooth_iters': 3}}, {'name': 's0', 'set': {'smooth_iters': 0}}, {'name': 'roff', 'remesh': False},
+   {'name': 'pb50', 'set': {'project_back': 0.5}}] and vb['cam'] is True and vb['forma_only'] is True)
+ok('ветки: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+k21', 'fit+k-1', 'fit+kpb0', 'fit+kpb101', 'fit+kx')))
+vbj = T.expand_align_jobs([{'job_id': 'a'}], [vb])[0]
+ok('ветки и камера едут в задание, суффикс в имени', vbj['branches'] == vb['branches'] and vbj['cam'] is True and vbj['job_id'] == 'a-fit-x2-k3-k0-kroff-kpb50-c1')
+GB = json.loads(json.dumps(W.COMFY_PROMPT))
+bn = W.comfy_add_branches(GB, 'j', vb['branches'])
+ok('ветки: имена выходов, у каждой копия 241/186 со своими ручками, ВЕРХ графа общий (одна генерация)',
+   bn == ['rs3', 'ds3', 'rs0', 'ds0', 'droff', 'rpb50', 'dpb50'] and GB['R_s3']['inputs']['smooth_iters'] == 3 and GB['R_s0']['inputs']['smooth_iters'] == 0 and GB['R_pb50']['inputs']['project_back'] == 0.5
+   and GB['R_s3']['inputs']['band'] == W.COMFY_PROMPT['241']['inputs']['band'] and GB['D_s3']['inputs']['mesh'] == ['R_s3', 0] and GB['D_roff']['inputs']['mesh'] == W.COMFY_PROMPT['241']['inputs']['mesh']
+   and 'R_roff' not in GB and all(GB[k] == W.COMFY_PROMPT[k] for k in W.COMFY_PROMPT) and GB['241'] == W.COMFY_PROMPT['241'] and GB['186'] == W.COMFY_PROMPT['186'])
+GB2 = json.loads(json.dumps(GB))
+W.comfy_add_stages(GB2, 'j')
+W.comfy_forma_only(GB2)
+ok('forma_only с ветками: остаются ветки, текстуры нет, ссылок в пустоту нет',
+   {'S_rs3', 'S_dpb50', 'S_droff', 'R_s0', 'D_roff'} <= set(GB2) and '12' not in GB2 and not [1 for k in GB2 for v in GB2[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GB2])
+try:
+    W.comfy_add_branches(json.loads(json.dumps(W.COMFY_PROMPT)), 'j', [{'name': 'x', 'set': {'resolution_x': 1}}])
+    ok('ветка с ручкой вне белого списка — ValueError', False)
+except ValueError:
+    ok('ветка с ручкой вне белого списка — ValueError', True)
+G3 = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_tex_overrides(G3, {'comfy_set': {'241': {'smooth_iters': 0, 'resolution': 512, 'sign_mode.qef': True}, '94': {'target_resolution': 1024}}}, 0, 1.0)
+ok('comfy_set: меняются ТОЛЬКО RemeshMesh 241 (smooth 0, разрешение 512, qef) и Upsample 94 (1024)', sorted(k for k in G0 if G0[k] != G3[k]) == ['241', '94']
+   and (G3['241']['inputs']['smooth_iters'], G3['241']['inputs']['resolution'], G3['241']['inputs']['sign_mode.qef'], G3['94']['inputs']['target_resolution']) == (0, 512, True, 1024)
+   and G3['241']['inputs']['band'] == G0['241']['inputs']['band'])
+G4 = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_tex_overrides(G4, {'fov': 35}, 0, 1.0)
+ok('fov: меняется ТОЛЬКО камера узла 298 (число вместо вывода MoGe)', sorted(k for k in G0 if G0[k] != G4[k]) == ['298'] and G4['298']['inputs']['camera_angle_x'] == 35.0)
+bad_set = 0
+for bs in ({'18': {'seed': 1}}, {'241': {'precluster_max_verts': 1}}, {'12': {'cfg': 9}}):
+    try:
+        W.comfy_tex_overrides(json.loads(json.dumps(W.COMFY_PROMPT)), {'comfy_set': bs}, 0, 1.0)
+    except ValueError:
+        bad_set += 1
+ok('comfy_set: ручки вне белого списка — отказ (форма, seed, прочее не трогаем)', bad_set == 3)
+G5 = json.loads(json.dumps(W.COMFY_PROMPT))
+W.comfy_add_stages(G5, 'j1')
+nw = sorted(set(G5) - set(G0))
+ok('этапы формы: добавлены только узлы вывода (MeshToFile3D+Save3DAdvanced на 92/241/186), старые узлы не тронуты', nw == ['M_sdecim', 'M_sraw', 'M_sremesh', 'S_sdecim', 'S_sraw', 'S_sremesh']
+   and all(G5[k] == G0[k] for k in G0) and G5['M_sraw']['inputs']['mesh'] == ['92', 0] and G5['M_sremesh']['inputs']['mesh'] == ['241', 0] and G5['M_sdecim']['inputs']['mesh'] == ['186', 0]
+   and G5['S_sraw']['inputs']['filename_prefix'] == '3d/j1-stg_sraw')
+
 # лесенка формы TRELLIS.2 (T-20261119-94): в `run` уходит только заданное, остальное — по умолчанию апстрима
 ok('trellis2_run_kwargs: пусто → ничего не меняем (прежние задания работают как раньше)', W.trellis2_run_kwargs({'job_id': 'x', 'seed': 1}) == {})
 ok('trellis2_run_kwargs: шаги ×2 и rescale формы → только `shape_slat_sampler_params`, steps целое', W.trellis2_run_kwargs({'shape_steps': 24, 'shape_rescale': 0.7}) == {'shape_slat_sampler_params': {'steps': 24, 'guidance_rescale': 0.7}})
@@ -496,6 +558,41 @@ for bv in ([{'name': 'raw'}], [{'name': 'a b'}], [{'name': 'a'}, {'name': 'a'}],
     except ValueError:
         bad_pv += 1
 ok('trellis2_pack_variants: имя raw/ai/повтор/пробел и значения вне диапазона → ValueError', bad_pv == 6, str(bad_pv))
+
+# T-20261212-08 шаг 0, план v2 (TG 5109): Python-путь pixal3d — шаги/CFG текстуры и упаковка в параметрах; без параметров — baseline прогона 52
+ok('pixal_samp без параметров = baseline (12/12/12, CFG формы 7,5, текстуры 1,0)', W.pixal_samp({}) == W.PIXAL_BASE and W.pixal_samp({'tex_steps': None, 'tex_guidance': None}) == W.PIXAL_BASE
+   and (W.PIXAL_BASE['ss']['steps'], W.PIXAL_BASE['shape']['steps'], W.PIXAL_BASE['tex']['steps'], W.PIXAL_BASE['shape']['guidance_strength'], W.PIXAL_BASE['tex']['guidance_strength']) == (12, 12, 12, 7.5, 1.0))
+ps = W.pixal_samp({'tex_steps': 20, 'tex_guidance': 1.5})
+ok('pixal_samp: меняется ТОЛЬКО текстура (шаги 20, CFG 1,5); структура и форма — как в baseline', ps['tex']['steps'] == 20 and ps['tex']['guidance_strength'] == 1.5 and ps['ss'] == W.PIXAL_BASE['ss'] and ps['shape'] == W.PIXAL_BASE['shape']
+   and W.PIXAL_BASE['tex']['steps'] == 12)
+bad_ps = 0
+for bp in ({'tex_steps': 0}, {'tex_steps': 51}, {'tex_guidance': 11}, {'tex_guidance': -1}, {'shape_steps': 99}):
+    try:
+        W.pixal_samp(bp)
+    except ValueError:
+        bad_ps += 1
+ok('pixal_samp: значения вне диапазона → ValueError', bad_ps == 5, str(bad_ps))
+ok('pixal_pack без параметров = baseline (remesh вкл., band 1, project 0, упрощение 500 тыс.)', W.pixal_pack({}) == {'remesh': True, 'remesh_band': 1.0, 'remesh_project': 0.0, 'decimation_target': 500000})
+pk = W.pixal_pack({'remesh': 0, 'remesh_band': 2, 'remesh_project': 1, 'decimation_target': W.PIXAL_DEC_MAX})
+ok('pixal_pack: Remesh OFF, band 2, project 1, «без упрощения» (20 млн)', pk == {'remesh': False, 'remesh_band': 2.0, 'remesh_project': 1.0, 'decimation_target': 20000000})
+bad_pk = 0
+for bp in ({'remesh_band': 9}, {'remesh_project': 2}, {'decimation_target': 100}, {'decimation_target': 30000000}):
+    try:
+        W.pixal_pack(bp)
+    except ValueError:
+        bad_pk += 1
+ok('pixal_pack: значения вне диапазона → ValueError', bad_pk == 4, str(bad_pk))
+pv2 = W.trellis2_pack_variants({'variants': [{'name': 'remesh-off', 'remesh': False}, {'name': 'dec-none', 'decimation_target': 20000000}]}, dmax=W.PIXAL_DEC_MAX)
+ok('варианты Pixal3D: Remesh OFF и «без упрощения» одной генерацией (диапазон до 20 млн); у TRELLIS.2 потолок прежний 2 млн', pv2[0]['remesh'] is False and pv2[1]['decimation_target'] == 20000000)
+try:
+    W.trellis2_pack_variants({'variants': [{'name': 'x', 'decimation_target': 20000000}]})
+    lim2 = False
+except ValueError:
+    lim2 = True
+ok('trellis2_pack_variants без dmax: потолок 2 млн (поведение не менялось)', lim2)
+json.dump([{'name': 'b', 'res': 1024, 'remesh': 0, 'export_raw': True}, {'name': 'g', 'res': 1536, 'tex_steps': 20, 'tex_guidance': 1.5, 'seed': 43}], open(lad_path, 'w'))
+lad2 = T.parse_ladder(lad_path)
+ok('parse_ladder: ключи pixal3d (remesh, tex_steps, tex_guidance) и res 1536 принимаются', lad2[0]['params'] == {'remesh': 0, 'export_raw': True} and lad2[1]['params'] == {'tex_steps': 20, 'tex_guidance': 1.5, 'seed': 43} and lad2[1]['res'] == 1536)
 
 # патч sdpa для разреженного внимания TRELLIS.2 (T-20261119-94, flash_attn под sm_120 нет): якоря — как в microsoft/TRELLIS.2 @75fbf018
 sd = tempfile.mkdtemp(prefix='sdpa-')

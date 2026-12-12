@@ -2,7 +2,7 @@
 """ЗАМЕР ГЕНЕРАТОРА МЕШЕЙ НА SALAD (T-20261118-91, план `mesh-models-trial-01`): своя ВРЕМЕННАЯ группа `trial-<модель>-<метка>` (4090, 1 нода), без очереди
 и БЕЗ приёмника на проде — результат забирается по HTTP через шлюз группы. Боевые группы и очередь мешей не трогает.
 
-    ~/venvs/scout/bin/python trellis_trial.py --model trellis2 --image <digest|тег> --inputs <папка inputs/> \\
+    ~/venvs/scout/bin/python trellis_trial.py --model trellis2 --image <имя@sha256:…> --inputs <папка inputs/> \\
         --skus 112923:13224664101879413845 [...] --plan 1024:1,1536:1            # разбор: печатает тело группы без секретов, ничего не создаёт
     ... --apply                                                                    # создать, запустить, прогнать план, забрать GLB, ПОГАСИТЬ
     ... --stop-only --suffix <метка>                                               # просто /stop и проверка stopped
@@ -26,6 +26,7 @@ import os
 import re
 import sys
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -411,6 +412,35 @@ def parse_tex_variant(tok: str) -> dict | None:
                 v['tex_seed'] = int(q[1:])
             elif q[:1] == 'd' and 1 <= int(q[1:]) <= 99:         # T-20261210-forma75: сдвиг зерна ФОРМЫ (KSampler 18/3/23 = 42/56/42 шаблона + N) — перегенерация формы с огрехом
                 v['shape_seed'] = int(q[1:])
+            elif q[:1] == 'm' and 0 <= int(q[1:]) <= 20:        # T-20261212-08 шаг 0: сглаживание RemeshMesh 241 ТОЧНО N (0 — без сглаживания; шаблон — 20; узел 241 принимает 0–20, советник 297)
+                v.setdefault('comfy_set', {}).setdefault('241', {})['smooth_iters'] = int(q[1:])
+            elif q[:1] == 'r' and 256 <= int(q[1:]) <= 1536 and int(q[1:]) % 64 == 0:    # разрешение перестройки RemeshMesh 241 (шаблон — 768)
+                v.setdefault('comfy_set', {}).setdefault('241', {})['resolution'] = int(q[1:])
+            elif q == 'q1':                                       # QEF RemeshMesh 241 (шаблон — выкл.)
+                v.setdefault('comfy_set', {}).setdefault('241', {})['sign_mode.qef'] = True
+            elif q[:1] == 'w' and 0.5 <= float(q[1:]) <= 4:       # band RemeshMesh 241 (шаблон — 1)
+                v.setdefault('comfy_set', {}).setdefault('241', {})['band'] = float(q[1:])
+            elif q[:1] == 'u' and int(q[1:]) in (1024, 1536):     # целевое разрешение формы Trellis2UpsampleStage 94 (шаблон — 1536)
+                v.setdefault('comfy_set', {}).setdefault('94', {})['target_resolution'] = int(q[1:])
+            elif q[:1] == 'h' and 1 <= int(q[1:]) <= 50:          # шаги текстурного KSampler 12 (шаблон — 12)
+                v.setdefault('comfy_set', {}).setdefault('12', {})['steps'] = int(q[1:])
+            elif q[:1] == 'e' and 50000 <= int(q[1:]) <= 2000000:  # число граней DecimateMesh 186 (шаблон — 700000)
+                v.setdefault('comfy_set', {}).setdefault('186', {})['target_face_count'] = int(q[1:])
+            elif q[:1] == 'v' and 10 <= float(q[1:]) <= 90:       # FOV камеры, градусы, вместо вывода MoGe
+                v['fov'] = float(q[1:])
+            elif q == 'kroff':                                  # ветка постобработки ТОЙ ЖЕ генерации: упрощение прямо от сырой сетки, без Remesh (план v3 №2)
+                v.setdefault('branches', []).append({'name': 'roff', 'remesh': False})
+            elif q[:3] == 'kpb' and 1 <= int(q[3:]) <= 100:        # ветка: Remesh 241 с project_back = N/100 (план v3 №3; шаблон — 0)
+                v.setdefault('branches', []).append({'name': 'pb' + q[3:], 'set': {'project_back': int(q[3:]) / 100.0}})
+            elif q[:1] == 'k' and 0 <= int(q[1:]) <= 20:           # ветка: Remesh 241 со сглаживанием N, остальное как в шаблоне (план v3 №1; сглаживание 20 — сам baseline)
+                v.setdefault('branches', []).append({'name': 's' + q[1:], 'set': {'smooth_iters': int(q[1:])}})
+            elif q == 'c1':                                       # записать FOV камеры (MoGe-2) в метрики задания
+                v['cam'] = True
+            elif q == 'x1':                                       # промежуточные сетки: после VaeDecodeShapeTrellis · RemeshMesh · DecimateMesh отдельными GLB
+                v['stages'] = True
+            elif q == 'x2':                                       # то же, но ТОЛЬКО форма: узлы текстуры не выполняются (дешевле), итоговый GLB = сырая сетка до Remesh (T-20261212-08, TG 5124)
+                v['stages'] = True
+                v['forma_only'] = True
             else:
                 return None
         except ValueError:
@@ -483,12 +513,13 @@ def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | 
 def expand_align_jobs(jobs: list[dict], variants: list[dict]) -> list[dict]:
     """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`); один — id как был, КРОМЕ варианта со сдвигом
     зерна (`+d<N>`, `+t<N>`): его суффикс в имени всегда, иначе повтор записал бы файл поверх прежней формы (приёмка 11.12)."""
-    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('d3d')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'),
+    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('comfy_set') or v.get('fov') or v.get('stages') or v.get('forma_only') or v.get('branches') or v.get('cam') or v.get('d3d')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'), comfy_set=v.get('comfy_set'), fov=v.get('fov'), stages=v.get('stages'), forma_only=v.get('forma_only'), branches=v.get('branches'), cam=v.get('cam'),
                  **({'d3d': v['d3d']} if v.get('d3d') else {}))
             for j in jobs for v in variants]
 
 
-LADDER_KEYS = ('ss_steps', 'ss_guidance', 'ss_rescale', 'ss_rescale_t', 'shape_steps', 'shape_guidance', 'shape_rescale', 'shape_rescale_t', 'max_num_tokens', 'export_raw', 'variants', 'seed')
+LADDER_KEYS = ('ss_steps', 'ss_guidance', 'ss_rescale', 'ss_rescale_t', 'shape_steps', 'shape_guidance', 'shape_rescale', 'shape_rescale_t', 'max_num_tokens', 'export_raw', 'variants', 'seed',
+               'remesh', 'remesh_band', 'remesh_project', 'decimation_target', 'tex_steps', 'tex_guidance')      # последние шесть — pixal3d (T-20261212-08 шаг 0, план v2)
 
 
 def parse_ladder(path: str) -> list[dict]:
@@ -811,8 +842,10 @@ class Gateway:
             return -1, {}
 
 
-def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None) -> int:
+def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
+        image_check=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
+    BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
     _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
@@ -976,8 +1009,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if a.model == 'pixal3d-tex':                          # варианты кадрирования фото (fit — подгонка по силуэту формы, official — как в апстриме): по заданию на вариант, id с суффиксом
         jobs = expand_align_jobs(jobs, aligns)
     if getattr(a, 'ladder', None):                         # лесенка формы TRELLIS.2 (T-20261119-94): по заданию на ступень; HD-фото — файл `<товар>.hd.rgba.png` рядом с обычным
-        if a.model != 'trellis2':
-            say('--ladder только для --model trellis2 — группа не создаётся')
+        if a.model not in ('trellis2', 'pixal3d'):
+            say('--ladder только для --model trellis2 и pixal3d — группа не создаётся')
             return 2
         try:
             ladder = parse_ladder(a.ladder)
@@ -1001,6 +1034,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         safe_print(body)
         for j in jobs:
             print('  задание', j['job_id'])
+        if image_check is not None:
+            ok_img, why_img, _g = image_check(a.image, MG.ghcr_auth())
+            say('образ:', why_img if ok_img else f'НЕ ГОДИТСЯ — {why_img}')
         return 0
     if price is None:
         say('цены группы нет в rules/salad-groups.json — стоп (деньги без цены не считаем)')
@@ -1025,6 +1061,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if code == 200:
         say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
         return 2
+    if image_check is not None:                        # digest, размер и метка рецепта — ДО группы (T-20261212-14); `main` передаёт KD.check_image
+        ok_img, why_img, gib = image_check(a.image, MG.ghcr_auth())
+        say('образ:', why_img)
+        if not ok_img:
+            say('группу НЕ создаю, денег не потрачено')
+            return 3
+        image_gib = gib if image_gib is None else image_gib
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
                'stop_verified': False, 'stopped_by': None, 'views': _views, 'zagotovka_mv': _prep, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
@@ -1036,10 +1079,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
         say('ИТОГ', json.dumps({'group': name, 'stopped_by': summary['stopped_by'], 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
         return 1
+    beater = KD.ServerBeater(name).start()               # отметка «веду я» потоком (раз в 30 с): живёт и пока главный цикл стоит на скачивании GLB/ожидании задания (совет 305 п.5)
+    KD.holder_do('write', name)                          # кто держит группу (pid, задача, время): по записи сторож брошенных групп (tools/ops/salad_live.py) отличает сироту (T-20261212-17 п.2)
     ok_stop = False
     os.makedirs(a.out, exist_ok=True)
     VG.write_marker(a.out, _prep, say=say)      # заготовка для mv: метка рядом с результатом — галерея не поставит такую форму на страницу до шага mv (приёмка 83, P1-а)
     t_start = run_since = None
+    banked_s = 0.0                                        # секунды running на прежних (потерянных) нодах
     guard = (pull_guard or KD.PullGuard)(name) if getattr(a, 'pull_guard', True) else None     # сторож докачки образа до running (общий, kit_driver; числа — rules/salad-groups.json → pull_guard)
     if guard is not None:
         if image_gib is None:
@@ -1088,6 +1134,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         last_hc = 0.0                                                             # последний опрос /health во время задания (воркер «сломан» после фатальной ошибки CUDA)
         pending = list(jobs)
         last_wait_say = -1e9
+        dep_guard = KD.DeployGuard.from_rules(None, t_start)           # deploying без единой ноды дольше N мин → стоп с проверкой и новый /start (правило deploy_guard)
+        stall = KD.JobStall(getattr(a, 'stuck_min', KD.STUCK_MIN))      # шаг задания не меняется и GPU < порога дольше N мин → стоп
+        w = types.SimpleNamespace(ready_at=None, run_since=None, started_since=None, ever_ok=False, gb_hist=[], last_cull=0.0, banked=0.0, cost=lambda _t: 0.0)
+        lost_obs = node_restarts = 0                                    # нода пропала у прогретой группы (`KD.node_lost_step`)
+        inflight_src = None
+        last_beat_say = 0.0
+        job_limit_s = KD.job_timeout_s(a.normal_job_s) if getattr(a, 'normal_job_s', 0) else a.job_timeout * 60      # потолок задания: 2,5 × норма модели, нет нормы — ручной --job-timeout
         hold_t0 = None                                                        # пауза «проба → ок → партия» на ТЁПЛОЙ ноде (T-20261121-172): момент начала ожидания файла-разрешения
         while True:
             t = clock()
@@ -1097,7 +1150,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)
                 say(f'первый running: t+{t - t_start:.0f} с от /start')
-            running_s = (t - run_since) if run_since is not None else 0.0
+            node_s = (t - run_since) if run_since is not None else 0.0
+            running_s = banked_s + node_s
+            KD.server_beat(name)                                         # отметка «веду я» на приёмнике (раз в минуту): серверный сторож гасит группу, если отметка протухла
+            if t - last_beat_say >= 60:
+                last_beat_say = t
+                KD.holder_do('beat', name)
             if guard is not None and run_since is None:
                 if guard.step(t, ins):                                   # образ качается слишком медленно (T-178 22.11: 2 % на 15-й минуте) → экземпляр пересажен (бесплатно: до running не списывается)
                     summary['pull_culls'] = guard.culls
@@ -1106,6 +1164,27 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     say(f'!! {guard.give_up} — гашу')
                     summary['stopped_by'] = 'pull_slow'
                     break
+            if dep_guard.step(t, st, ins, run_since):
+                n_dep = dep_guard.restarts + 1
+                say(f'!! группа {name} {dep_guard.waited_min(t):.0f} мин в deploying, Salad не выдал машину — гашу и стартую снова ({n_dep} из {dep_guard.max_restarts})')
+                summary['deploy_restarts'] = n_dep
+                if not BR.stop_and_verify(name):
+                    say('!! остановка не подтверждена — повторный старт не делаю')
+                    summary['stopped_by'] = 'deploy_stop_unverified'
+                    break
+                code_r = 0
+                for _at in range(1 + START_RETRIES):
+                    code_r, _, _ = KD.api_retry(MG, f'/{name}/start', 'POST', None, name, say, sleep, None, summary)
+                    if code_r < 300:
+                        break
+                    sleep(START_RETRY_S)
+                if code_r >= 300:
+                    say(f'!! повторный /start не принят: HTTP {code_r} — гашу')
+                    summary['stopped_by'] = 'start_failed'
+                    break
+                dep_guard.restarted(clock())
+                held_t = clock()
+                continue
             if run_since is None and t - last_wait_say >= 120:          # до первого running лог молчал 15–25 мин (образ тянется): строка хода раз в 2 мин, P-039
                 last_wait_say = t
                 i0 = ins[0] if ins else {}
@@ -1140,6 +1219,25 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     gw = gw_factory(f'https://{dns}', os.environ['SALAD_API_KEY'])
                     gw.counters = summary                                          # post_job кладёт сюда retries_post
                     say('шлюз группы получен')
+            if ready_at is not None and run_since is not None:           # нода пропала у прогретой группы (Salad перезапустил экземпляр): задание — в начало очереди, ждём новую
+                w.ready_at = ready_at
+                cur_lost = {'key': inflight_src} if (inflight is not None and inflight_src is not None and inflight.get('status') not in ('done', 'failed')) else None
+                lost_obs, node_restarts, lost_act = KD.node_lost_step(w, t, ins, lost_obs, cur_lost, pending, int(getattr(a, 'max_node_restarts', 3)), node_restarts)
+                if lost_act == 'restart':
+                    say(f'!! нода пропала у прогретой группы (перезапуск №{node_restarts}) — прерванное задание в начало очереди, жду новую ноду')
+                    banked_s += node_s
+                    run_since = ready_at = gw = None
+                    ever_ok = False
+                    last_gb = last_gb_t = None
+                    held_t = t
+                    if cur_lost is not None:
+                        inflight = inflight_src = None
+                    summary['node_restarts'] = node_restarts
+                    continue
+                if lost_act == 'stop':
+                    say(f'!! нода пропала снова — перезапусков уже {node_restarts} — гашу')
+                    summary['stopped_by'] = 'node_lost'
+                    break
             if gw is not None and ready_at is None:
                 c, h = gw.call('GET', '/health', timeout=20)
                 if c == 200:
@@ -1174,11 +1272,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         c2, info = gw.call('GET', '/info', timeout=30)
                         summary['info'] = info if c2 == 200 else None
                         say(f'нода готова: t+{t - t_start:.0f} с от /start', (summary.get('info') or {}).get('gpu'))
-                if run_since is not None and not ever_ok and running_s > a.health_min * 60:
+                if run_since is not None and not ever_ok and node_s > a.health_min * 60:
                     say(f'!! {a.health_min} мин после running воркер не отвечает на /health — гашу (процесс мёртв или недоступен)')
                     summary['stopped_by'] = 'no_health'
                     break
-                if run_since is not None and ready_at is None and running_s > a.ready_min * 60:
+                if run_since is not None and ready_at is None and node_s > a.ready_min * 60:
                     say(f'!! {a.ready_min} мин после running модель не прогрелась — гашу')
                     summary['stopped_by'] = 'not_ready'
                     break
@@ -1197,7 +1295,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), 'branches': j.get('branches'), 'cam': j.get('cam'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
@@ -1207,6 +1305,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         sleep(10)
                         continue
                     inflight = {**j, 'submitted': t, 'http': c}
+                    inflight_src = j
                     say('задание', j['job_id'], '→ HTTP', c)
                     if c not in (202, 409):
                         inflight.update(status='failed', error=f'{(pt or {}).get("reason") or "POST"} {c} {str(r)[:120]}')      # reason=gateway_503 — шлюз не принял ноду за все паузы (T-20261123-04/1)
@@ -1214,6 +1313,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     if inflight.get('status') != 'failed' and t - last_hc >= 30:
                         last_hc = t
                         ch, hh = gw.call('GET', '/health', timeout=20)
+                        why_stuck = stall.step(t, (hh or {}).get('job') if ch == 200 else None)
+                        if why_stuck:
+                            say(f'!! {why_stuck} — гашу')
+                            inflight.update(status='failed', error=why_stuck, seconds=round(t - inflight['submitted'], 1))
+                            summary['jobs'].append(inflight)
+                            summary['failed'] += 1
+                            summary['stopped_by'] = 'job_stuck'
+                            break
                         if ch == 200 and (hh.get('broken') or hh.get('ok') is False):
                             cj, rj = gw.call('GET', '/job/' + inflight['job_id'], timeout=30)          # последний ответ задания (диагностика) — до остановки
                             if cj == 200 and rj.get('status') in ('done', 'failed'):
@@ -1275,8 +1382,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                                             inflight['glb_ai_path'] = fp_ai
                                 else:
                                     inflight.update(status='failed', error=f'GLB не скачался: HTTP {cg}')
-                        elif t - inflight['submitted'] > a.job_timeout * 60:
-                            inflight.update(status='failed', error=f'задание не закончилось за {a.job_timeout} мин', last_job=slim_job(r) if c == 200 else {'http': c})
+                        elif t - inflight['submitted'] > job_limit_s:
+                            inflight.update(status='failed', error=f'задание не закончилось за {job_limit_s / 60:.0f} мин', last_job=slim_job(r) if c == 200 else {'http': c})
                     if inflight.get('status') in ('done', 'failed'):
                         inflight['seconds'] = round(t - inflight['submitted'], 1)
                         summary['jobs'].append(inflight)
@@ -1297,6 +1404,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     summary['stopped_by'] = 'done'
                     break
             sleep(10)
+    except KD.NetLost as exc:
+        summary['stopped_by'] = 'net_lost'
+        KD.alert(f'группа {name}: {exc} — гашу, повторяю гашение до подтверждения', say)
+        return 1
     finally:
         if gw is not None and inflight is not None and inflight.get('status') not in ('done', 'failed'):
             summary['unfinished'] = unfinished_snapshot(gw, inflight, clock())   # потолок/таймаут/исключение посреди задания: что видел воркер — ДО остановки группы
@@ -1311,7 +1422,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say('последний /health перед стопом не получен:', repr(exc)[:160])
         if prof_name:
             summary['work_type'] = prof_name
-        ok_stop = BR.stop_and_verify(name)
+        ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)
+        if ok_stop:
+            beater.stop()                                  # отметку не обновляем — сторож на сервере уберёт её по остановленной группе; пока не подтверждено — продолжаем отмечать      # сбой сети при гашении — повтор до подтверждения «0 нод» (T-20261212-17 п.1)
+        if ok_stop:
+            KD.holder_do('clear', name)
         summary['stop_verified'] = ok_stop
         if tex_by_sku:                                    # итог по товару (в группе их может быть несколько): статус, секунды, GLB, причина отказа; не дошедшие до запуска — not_run
             done_jobs = {x['job_id']: x for x in summary['jobs']}
@@ -1334,7 +1449,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 fc[classify_failure(x.get('error'), x.get('diag'))] += 1
         fc['not_run'] = max(0, len(jobs) - len(summary['jobs']))
         summary['fail_classes'] = fc
-        summary['running_s'] = round((clock() - run_since), 1) if run_since is not None else 0.0
+        summary['running_s'] = round(banked_s + ((clock() - run_since) if run_since is not None else 0.0), 1)
         summary['cost_usd_est'] = round(cost_usd(summary['running_s'], price), 3)
         json.dump(summary, open(os.path.join(a.out, f'summary-{name}.json'), 'w'), ensure_ascii=False, indent=1)
         say('ИТОГ', json.dumps({k: summary.get(k) for k in ('group', 'stopped_by', 'stop_verified', 'failed', 'fail_classes', 'running_s', 'cost_usd_est', *KD.API_COUNTERS)}, ensure_ascii=False))
@@ -1347,7 +1462,7 @@ def main() -> int:
     ap.add_argument('--donor', default='mesh-q-low-1', help='hunyuan21: боевая группа-образец (образ, ресурсы, env без секретов приёмника)')
     ap.add_argument('--set', default=None, help='JSON набора (роль, габариты); по умолчанию set30.json рядом с папкой inputs')
     ap.add_argument('--fail-streak', type=int, default=NO_FAIL_STREAK, help='сколько упавших заданий подряд гасят замер (контролю Hunyuan — больше: боевые ворота брака)')
-    ap.add_argument('--image', help='образ группы: тег или digest в ghcr.io/igortsk123/mesh-hunyuan')
+    ap.add_argument('--image', help='образ группы ТОЛЬКО по digest: имя@sha256:<64 hex> (тег — отказ)')
     ap.add_argument('--inputs', default=os.path.expanduser('~/remlab-logs/mesh-models-1118/trellis/inputs30'))
     ap.add_argument('--skus', nargs='*', default=[])
     ap.add_argument('--plan', default='1024:1', help='разрешения × повторов: 1024:1,1536:1')
@@ -1388,6 +1503,9 @@ def main() -> int:
     ap.add_argument('--no-pull-guard', dest='pull_guard', action='store_false', help='выключить сторож докачки образа до running (по умолчанию включён: медленная докачка → пересадка экземпляра)')
     ap.add_argument('--stall-min', type=int, default=10, help='сколько минут докачка весов может не расти, иначе стоп')
     ap.add_argument('--job-timeout', type=int, default=15)
+    ap.add_argument('--normal-job-s', type=float, default=0.0, help='обычное время ОДНОГО задания модели, с: потолок = 2,5 × норма (kit_driver.job_timeout_s, урок 1040); 0 — по --job-timeout (мин)')
+    ap.add_argument('--stuck-min', type=float, default=KD.STUCK_MIN, help='задание «зависло»: шаг не меняется и GPU < порога дольше N мин → стоп (kit_driver.JobStall); 0 — выключено')
+    ap.add_argument('--max-node-restarts', type=int, default=3, help='сколько раз терпеть потерю ноды у прогретой группы (Salad перезапустил экземпляр), дальше стоп node_lost')
     ap.add_argument('--post-timeout', type=int, default=0, help='секунд ждать ответ на POST /generate; 0 (по умолчанию) — по размеру тела: base_s + per_mb_s × МБ, не больше max_s '
                     '(`rules/salad-groups.json` → gateway_post). T-178 22.11: шлюз Salad отвечает 76–90+ с на холодной ноде, при зашитых 90 с первое задание сорвалось')
     ap.add_argument('--suffix', default=KD.new_suffix())
@@ -1420,9 +1538,9 @@ def main() -> int:
         return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}') else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
-    if a.image and '@' not in a.image and ':' not in a.image:
-        sys.exit('--image: тег или digest с именем репозитория')
-    return run_auto(a, MG, BR)
+    if a.image and not KD.DIGEST_RE.match(a.image):
+        sys.exit('--image: только по digest — имя@sha256:<64 hex> (тег может уехать; рецепт образа, ADR-0137)')
+    return run_auto(a, MG, BR, image_check=KD.check_image)
 
 
 if __name__ == '__main__':

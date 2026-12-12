@@ -226,12 +226,12 @@ def one(name, st='running', **counts):
 
 P = SL.ORPHAN_PREFIX
 lst = {'items': [one(P + 'a', running_count=1), one(P + 'b', running_count=1), one(P + 'c', 'pending'), one(P + 'd', running_count=1), one(P + 'old', 'stopped'),
-                 one('trial-ok', running_count=1), one('mesh-low-1', running_count=2)]}
-reg = {P + 'a': rec(P + 'a', 200), P + 'b': rec(P + 'b', 100), P + 'd': rec(P + 'd', 400, host='common'), P + 'old': rec(P + 'old', 200), 'trial-ok': rec('trial-ok', 200)}
+                 one('trial-ok', running_count=1), one('trial-dead', running_count=1), one('trial-norec', running_count=1), one('mesh-low-1', running_count=2)]}
+reg = {P + 'a': rec(P + 'a', 200), P + 'b': rec(P + 'b', 100), P + 'd': rec(P + 'd', 400, host='common'), P + 'old': rec(P + 'old', 200), 'trial-ok': rec('trial-ok', 100), 'trial-dead': rec('trial-dead', 200)}
 stopped = []
 lines, rc = SL.stop_orphans(lst, reg, NOW, stopped.append, HOST, alive_map({100: '111'}))
-ok(stopped == [P + 'a', P + 'c'], f'гасим только пересчёты с мёртвым держателем и без записи; живой держатель, чужая машина, остановленная, пробы и меши — нет: {stopped}')
-ok(rc == 3 and len(lines) == 2 and 'МЁРТВ' in lines[0] and 'машин 1' in lines[0], 'погасили с машинами → код 3, строка на группу')
+ok(stopped == [P + 'a', P + 'c', 'trial-dead'], f'гасим пересчёты с мёртвым держателем и без записи и ЛЮБУЮ пробу trial-* с мёртвым держателем; живой держатель, чужая машина, остановленная, проба БЕЗ записи и меши — нет: {stopped}')
+ok(rc == 3 and len(lines) == 3 and 'МЁРТВ' in lines[0] and 'машин 1' in lines[0], 'погасили с машинами → код 3, строка на группу')
 
 
 def refuse(name):

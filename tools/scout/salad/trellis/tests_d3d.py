@@ -87,8 +87,8 @@ import trellis_trial as T  # noqa: E402
 print('[1] режим comfy (прогон 52) не изменился')
 ok('граф задания — тот же, что до задачи (sha)', base_res['graph_sha'] == BASE_JOB_SHA, base_res['graph_sha'])
 ok('граф-шаблон в воркере — прежний (канонический sha правила пути С)', T.graph_canon_sha(W.COMFY_PROMPT) == SHABLON_KANON, T.graph_canon_sha(W.COMFY_PROMPT))
-ok('ответ: mode comfy_template, без доп. файлов', base_res['mode'] == 'comfy_template' and 'variant_files' not in base_res and 'd3d' not in base_res and base_files == ['t1.glb'], (base_res.get('mode'), base_files))
-ok('веса режима comfy — прежний список', W.ComfyBackend()._models('int8') == [(r, f, None) for r, f in W.COMFY_COMMON + W.COMFY_WEIGHTS['int8']])
+ok('ответ: mode comfy_template, без доп. файлов', base_res['mode'] == 'comfy_template' and not base_res.get('variant_files') and 'd3d' not in base_res and base_files == ['t1.glb'], (base_res.get('mode'), base_files))
+ok('веса режима comfy — прежний список, ревизии рецепта образа', W.ComfyBackend()._models('int8') == [(r, f, W.COMFY_REVS[r]) for r, f in W.COMFY_COMMON + W.COMFY_WEIGHTS['int8']])
 calls = []
 with tempfile.TemporaryDirectory() as d:
     be = W.ComfyBackend()
@@ -98,6 +98,22 @@ with tempfile.TemporaryDirectory() as d:
 ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend().ref == W.COMFY_REF and len(calls) == 2 and W.COMFY_REF in calls[0], calls)
 os.environ['PIXTEX_COMFY_REF'] = W.COMFY_D3D_REF
 ok('PIXTEX_COMFY_REF переносит режим comfy на другой коммит', W.ComfyBackend().ref == W.COMFY_D3D_REF)
+baked, W.comfy_baked = W.comfy_baked, lambda src=None: True          # образ по рецепту: ComfyUI коммита COMFY_REF уже внутри
+try:
+    calls.clear()
+    with tempfile.TemporaryDirectory() as d:
+        be = W.ComfyBackend()
+        be.src = os.path.join(d, 'src')
+        be._sh = lambda cmd, what, **kw: calls.append(' '.join(cmd))
+        be._install()
+    ok('образ по рецепту + другой PIXTEX_COMFY_REF → код образа не берём, ставим заданный коммит', be.src != W.COMFY_SRC and len(calls) == 2 and W.COMFY_D3D_REF in calls[0], (be.src, calls))
+    del os.environ['PIXTEX_COMFY_REF']
+    calls.clear()
+    be._install()
+    ok('образ по рецепту, коммит по умолчанию → код из образа, без докачки', be.src == W.COMFY_SRC and not calls, (be.src, calls))
+finally:
+    W.comfy_baked = baked
+os.environ['PIXTEX_COMFY_REF'] = W.COMFY_D3D_REF
 os.environ['PIXTEX_COMFY_REF'] = 'main; rm -rf /'
 try:
     W.ComfyBackend().ref
