@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Проверка «сплющивание» (T-20261212-01; брак ночи 11→12.12: генератор сплющил модель по одной оси против размеров карточки).
 
-Мера — та же, что у шага «форма» (`shag_forma`, порог `rastyazhka_peredelka` = 20 %), но отдельная от него и лёгкая: читает только сырой GLB
+Мера — та же, что у шага «форма» (`shag_forma`, порог `rastyazhka_glazom` = 20 %), но отдельная от него и лёгкая: читает только сырой GLB
 (`glb_syroy`) и карточку Ш×В×Г, ничего не пишет, ничего не масштабирует, не зовёт forma_check/фото/сеть. Нужна, потому что у шага «форма» растяжка
 считается внутри `mesh_rovno_razmer.apply` и до неё дело доходит не всегда (отказ раньше — «дыра», «низ неясен»; у части товаров ночи в паспорте
 «нет входа» вовсе), а владельцу и директору нужен ответ «какая ось сплющена и на сколько» по ЛЮБОЙ готовой сырой модели и по папке прогона.
@@ -41,7 +41,7 @@ from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import shag_forma as SF  # noqa: E402
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
-POROG = SF.DEFAULTS['rastyazhka_peredelka']            # один источник порога с шагом «форма»
+POROG = SF.DEFAULTS['rastyazhka_glazom']               # один источник порога с шагом «форма» (нижняя полоса, 20 %)
 PLOSKIE = SF.DEFAULTS['ploskie_roli']
 OSI = ('Ш', 'В', 'Г')
 
@@ -240,7 +240,7 @@ def selftest():
     chk('Ш < Г в карточке (законно) — без перестановки', not izmerit(MP._box([0.4, 0.5, 1.0])[0], [40, 50, 100], faces=f)['chisla']['osi_pereputany'])
     chk('нет карточки — ne_provereno', izmerit(v, None)['status'] == NE_PROVERENO)
     chk('ковёр — ne_primenyaetsya', izmerit(v, [100, 50, 40], 'ковёр')['status'] == NE_PRIMENYAETSYA)
-    chk('порог из шага «форма» (один источник)', POROG == SF.DEFAULTS['rastyazhka_peredelka'])
+    chk('порог из шага «форма» (один источник)', POROG == SF.DEFAULTS['rastyazhka_glazom'])
     return 0 if ok else 1
 
 

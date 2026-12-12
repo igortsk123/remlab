@@ -98,7 +98,7 @@ def test_povernutyj_korob_ne_lozhnyj_otkaz():
 
 def test_porog_odin_istochnik_s_shagom_forma():
     from tools.scout.konveyer import shag_forma as SF
-    assert SP.POROG == SF.DEFAULTS['rastyazhka_peredelka'] == 0.20
+    assert SP.POROG == SF.DEFAULTS['rastyazhka_glazom'] == 0.20
 
 
 def test_samotest_modulya():
