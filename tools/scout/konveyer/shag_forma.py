@@ -4,7 +4,7 @@
 Что делает. Берёт сырой GLB от генерации (`glb_syroy`) и по порядку: ПОВОРОТ в плане → РОВНО (низ горизонтален) → РАЗМЕР по карточке
 (всё это — `tools/scout/mesh_rovno_razmer.apply`, без упаковки: упаковка — отдельный шаг `upak`), потом ПРОВЕРКИ как ворота:
   1. габариты ДО растяжки пишутся в числа шага (сырой как есть; после поворота и «ровно»; карточка; растяжка по каждой оси). Растяжка по оси > `rastyazhka_peredelka`
-     (20 % от равного масштаба) — форма переделывается, размер её не маскирует (`ne_proshla`);
+     (75 % от равного масштаба) — форма переделывается, размер её не маскирует (`ne_proshla`); от `rastyazhka_glazom` (20 %) — решает глаз (`ne_provereno`);
   2. сторож `mesh_rovno_razmer.check` (габарит ±3 % карточки, низ ≤ 1°, поворот и прямые углы в плане) и сторож углов формы — внутри `apply`;
   3. форма против фото — `forma_check.check` (подложка, лишние куски, дыры, углы, силуэт, пропорции по карточке, ниши, задняя стенка, спинка);
   4. ОПОРЫ: каждая ожидаемая ножка касается пола (допуск `noga_dopusk_mm`, исключения — подвесное, колёса, консоль) — `nozhki_kasayutsya` ниже;
@@ -43,8 +43,10 @@ except ImportError:                                    # pragma: no cover
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
 
 DEFAULTS = {
-    'rastyazhka_peredelka': 0.20,      # растяжка по оси от равного масштаба ≤ 20 % — годна; больше — глазом (до rastyazhka_brak). Это же число читает splyushch.py
-    'rastyazhka_brak': 0.75,           # > 75 % — брак: на годных по глазу доходит до 72 % (консоль 228055), негодные — 82 % и 202 %
+    # растяжка по оси от равного масштаба. Единственное место полос шага: тот же предел получает apply (60 % из mesh-razmer.json — только для ручного mesh_rovno_razmer),
+    # иначе на 60–75 % файла нет и смотреть глазу нечего
+    'rastyazhka_glazom': 0.20,         # ≤ 20 % — годна; больше — глазом
+    'rastyazhka_peredelka': 0.75,      # > 75 % — брак, платная переделка (то же имя читает splyushch.py как порог брака). Годные по глазу — до 72 % (228055), негодные — 82 и 202 %; гипотеза по 3 точкам
     # ── три полосы вместо одного порога (план konveyer-dorabotka-02 § 4.1; замеры — T-20261212-10): «годна» — идёт дальше; «глазом» — ne_provereno, 0 долл.;
     # «брак» — ne_proshla, платная переделка. Все числа полос — только здесь (клин передаётся в forma_check через её правила).
     'noga_dopusk_mm': 4.0,             # нога «касается пола», если зазор ≤ max(noga_dopusk_mm, noga_dopusk_dolya × высота): у стола 76 см это 7,6 мм (TG 5032)
@@ -62,6 +64,8 @@ DEFAULTS = {
     'ugol_brak_grad': 5.0,             # углы коробки косые: отклонение от 90° ≤ 5° — глазом (годные глазом: 2,1°, 2,6°, 3,5°), больше — брак
     # силуэт против фото целиком глазом: у годных по глазу «провал» до 4,9 % и «лишнее» до 34 % (182805, 074255, 122989, 138496), у настоящей дыры — 0,9–3,6 %: числом не разделить
     'glazom_proverki': ('силуэт не совпадает', 'в модели провал', 'в модели лишнее'),
+    # только у растянутой (> rastyazhka_glazom): эти проверки смотрят на деформированную нами модель (годные 256505, 030238, 211918). Дыры и прочее — брак, как без растяжки
+    'glazom_proverki_rastyanutoj': ('пропорции не сходятся', 'лишние куски', 'нет задней стенки'),
     'noga_zona': 0.12,                 # ножки ищем в нижней полосе такой доли высоты предмета
     'noga_max_dolya': 0.35,            # пятно шире этой доли габарита в плане — цоколь/корпус, не ножка
     'noga_min_nozhek': 2,              # меньше двух раздельных ножек — проверка не применима (цоколь, одна опора)
@@ -326,10 +330,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['karta_sm'] = card
             chisla['vysota_s_modeli'] = {'sm': vys, 'syroj_sm': chisla.get('syroj_bez_masshtaba_sm'), 'istochnik': 'dimless: текстиль без высоты по природе'}
         out = os.path.join(td, 'glb_forma.glb')
-        rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=RR.STRETCH_LIMIT)
+        rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=R['rastyazhka_peredelka'])
         if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:
             chisla['nizy_neyasen'] = rep.get('причина')                                   # мягкое/круглое: нижней грани нет — ровняем по главной нижней, итог судят сторожа ниже
-            rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=True, pack=False, stretch_limit=RR.STRETCH_LIMIT)
+            rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'])
         chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
         chisla['povernuto_nizom_grad'] = rep.get('наклон_до_град')
         iskaz = rep.get('искажение_формы')
@@ -339,20 +343,19 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         chisla['apply_status'] = rep.get('статус')
         glazom: list[str] = []                                                                     # полоса «глазом»: не брак и не «годна» — ждёт вердикта, 0 долл.
         pct = rep.get('растяжка_макс_%')
-        if pct is not None and pct > 100 * R['rastyazhka_peredelka']:
-            tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_peredelka"]:g} % (брак от {100 * R["rastyazhka_brak"]:g} %), сырая без прежней растяжки '
+        if pct is not None and pct > 100 * R['rastyazhka_glazom']:
+            tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_glazom"]:g} % (брак от {100 * R["rastyazhka_peredelka"]:g} %), сырая без прежней растяжки '
                      f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')
-            if pct > 100 * R['rastyazhka_brak']:
+            if pct > 100 * R['rastyazhka_peredelka']:
                 return NE_PROSHLA, tekst, chisla
             glazom.append(tekst + ' — решает глаз')
         if not rep.get('готово'):
             why = str(rep.get('причина') or 'apply без причины')
             if any(s in why for s in NE_MERIT_PRICHINY):
                 return NE_PROVERENO, why, chisla
-            if not glazom:                                                                         # растяжка в полосе «глазом» — отказ «> 60 %, файла нет» это она же
-                if _otkaz_brak(why, rep, R):
-                    return NE_PROSHLA, why, chisla
-                glazom.append(why.split(': форма')[0] + ' — решает глаз')
+            if _otkaz_brak(why, rep, R):                                                           # растяжка не прощает чужой отказ: отказ по самой растяжке сюда не доходит
+                return NE_PROSHLA, why, chisla
+            glazom.append(why.split(': форма')[0] + ' — решает глаз')
             chisla['glazom'] = glazom
             return NE_PROVERENO, 'глазом: ' + '; '.join(glazom), chisla
         chisla['zamer_posle'] = rep.get('замер_после')
@@ -368,11 +371,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
                                  'siluet': {k: v for k, v in (fc.get('силуэт') or {}).items() if not k.startswith('_')}}
         zhestkie = [p for p in (fc.get('причины') or []) if not any(m in p for m in R['myagkie_prichiny'])]
         chisla['forma_myagkie'] = [p for p in (fc.get('причины') or []) if p not in zhestkie]       # рябь граней: лечится выравниванием (forma_flat.py), глазом годной не видна — в заметки
-        # glazom здесь непуст только из-за растяжки: проверки смотрят на деформированную нами модель — их отказы идут глазу, а не в платную переделку
-        # (годные глазом 256505, 211918, 030238 получали «лишнее вне силуэта», «лишние куски», «нет задней стенки», «провал»)
+        glaz_proverki = R['glazom_proverki'] + (R['glazom_proverki_rastyanutoj'] if glazom else ())      # glazom здесь непуст только из-за растяжки
         ugly = fc.get('углы') or {}
         otkl = max([abs(ugly[a] - 90.0) for a in ('перед_бок', 'перед_верх', 'бок_верх') if ugly.get(a) is not None] or [90.0])
-        na_glaz = [p for p in zhestkie if glazom or any(m in p for m in R['glazom_proverki']) or ('углы формы косые' in p and otkl <= R['ugol_brak_grad'])]
+        na_glaz = [p for p in zhestkie if any(m in p for m in glaz_proverki) or ('углы формы косые' in p and otkl <= R['ugol_brak_grad'])]
         zhestkie = [p for p in zhestkie if p not in na_glaz]
         glazom.extend(p + ' — решает глаз' for p in na_glaz)
         if fc.get('итог') == 'огрех' and zhestkie:
@@ -399,6 +401,9 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             return NE_PROSHLA, f'ножки не как на фото: {lg.get("prichina") or "legs_match"}', chisla
         if ne_prov or glazom:                                                                      # опоры меряются и тут: сомнение по форме не прячет висящую ногу
             chisla['glazom'] = ne_prov + glazom
+            kandidat = os.path.join(os.path.dirname(dst), 'glb_forma_glazom.glb')                  # глазу есть что смотреть; «годна» — брать этот файл
+            shutil.copyfile(out, kandidat)
+            chisla['glb_na_glaz'] = kandidat
             return NE_PROVERENO, ('форма не проверена: ' if ne_prov else 'глазом: ') + '; '.join(chisla['glazom']), chisla
         os.replace(out, dst + '.tmp')
     os.replace(dst + '.tmp', dst)
