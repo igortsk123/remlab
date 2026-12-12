@@ -97,6 +97,17 @@ for name, getter, word in (('нет метки', labelled(None), 'нет мет�
     refused, warned = recipe(getter, 'refuse'), recipe(getter, 'warn')
     ok(not refused[0] and word in refused[1], f'{name}: при refuse — отказ')
     ok(warned[0] and word in warned[1] and 'ПРЕДУПРЕЖДЕНИЕ' in warned[1], f'{name}: при warn — запуск с предупреждением')
+import tempfile as _tf  # noqa: E402
+with _tf.TemporaryDirectory() as _d:                        # прежняя печать из _godnye (совет 302 P2) — не «старая»
+    _r = dict(json.load(open(KD.RECIPE_PATH, encoding='utf-8')), _godnye=['1' * 64])
+    _p = os.path.join(_d, 'r.json')
+    json.dump(_r, open(_p, 'w', encoding='utf-8'), ensure_ascii=False)
+    _old, KD.RECIPE_PATH = KD.RECIPE_PATH, _p
+    try:
+        ok(recipe(labelled('1' * 64), 'refuse')[0], 'печать из _godnye — годится')
+        ok(not recipe(labelled('2' * 64), 'refuse')[0], 'печать не из списка — старая, отказ')
+    finally:
+        KD.RECIPE_PATH = _old
 ok(not recipe(labelled(None), 'refuze')[0], 'опечатка в режиме не выключает замок: всё, что не warn, — отказ')
 ok(KD.salad_rules('image_recipe').get('mode') in ('warn', 'refuse'), 'режим замка задан в rules/salad-groups.json')
 
