@@ -914,5 +914,72 @@ finally:
     T.CARD.update(_SAVE_CARD)
     _RG.pick_gpu_exact, _RG.gpu_classes = _SAVE_PICK, _SAVE_GPUC
 
+# ——— готовая группа вместо новой (--reuse, group_reuse): замок, отбор, PATCH, без delete ———
+import tempfile as _tf
+import group_reuse as GR
+
+os.environ['SALAD_REUSE_LOCKS'] = _tf.mkdtemp(prefix='reuse-locks-')
+_NOW = GR._ts('2026-12-12T17:00:00')
+
+
+def _grp(name, image='img@sha256:a', status='stopped', pc=False, made='2026-12-12T10:00:00', started='2026-12-12T10:05:00', env=None, mem=32768):
+    return {'name': name, 'create_time': made, 'pending_change': pc, 'current_state': {'status': status, 'start_time': started},
+            'container': {'image': image, 'resources': {'cpu': 8, 'memory': mem, 'gpu_classes': ['g'], 'storage_amount': 1}, 'environment_variables': env or {'OLD': '1', 'MODEL': 'x'}, 'command': ['old']}}
+
+
+def _body(name='trial-new'):
+    return {'name': name, 'display_name': name, 'priority': 'low',
+            'container': {'image': 'img@sha256:a', 'priority': 'low', 'command': ['new'], 'resources': {'cpu': 8, 'memory': 32768, 'gpu_classes': ['g'], 'storage_amount': 1},
+                          'environment_variables': {'MODEL': 'x', 'DEPLOYMENT_EPOCH': f'20261118-{name}'}}}
+
+
+class _Salad:
+    def __init__(self, groups):
+        self.groups, self.calls, self.patches = {g['name']: g for g in groups}, [], []
+
+    def api(self, path, method='GET', body=None):
+        self.calls.append((method, path))
+        if path == '':
+            return 200, {'items': list(self.groups.values())}
+        return 200, self.groups[path[1:]]
+
+    def patch(self, MG, name, doc):
+        self.patches.append((name, doc))
+        c, d = self.groups[name]['container'], doc['container']
+        env = dict(c['environment_variables'], **d['environment_variables'])
+        c['environment_variables'] = {k: v for k, v in env.items() if v is not None}
+        if 'command' in d:
+            c['command'] = d['command']
+        return 200, ''
+
+
+def _pick(mg, body, explicit=None):
+    return GR.pick(mg, body, explicit, say_fn=lambda *a: None, now=_NOW, patch=mg.patch, sleep=lambda s: None)
+
+
+mg = _Salad([_grp('trial-a', made='2026-12-12T11:00:00', started='2026-12-12T11:05:00'), _grp('trial-b')])
+b1, b2, b3 = _body('trial-n1'), _body('trial-n2'), _body('trial-n3')
+first, second, third = _pick(mg, b1), _pick(mg, b2), _pick(mg, b3)
+ok('reuse: двое не берут одну группу, третьему не хватает', first[0] == 'trial-a' and second[0] == 'trial-b' and third[0] is None)
+ok('reuse: окружение переписано, лишний ключ убран null, команда новая, эпоха с именем взятой группы',
+   mg.patches[0][1]['container']['environment_variables']['OLD'] is None and mg.groups['trial-a']['container']['command'] == ['new']
+   and mg.groups['trial-a']['container']['environment_variables'] == {'MODEL': 'x', 'DEPLOYMENT_EPOCH': '20261118-trial-a'} and b1['name'] == 'trial-a')
+ok('reuse: ни создания, ни удаления групп', all(m == 'GET' for m, _ in mg.calls))
+GR.release('trial-a')
+GR.release('trial-b')
+negodnye = [_grp('mesh-q'), _grp('trial-img', image='img@sha256:b'), _grp('trial-pend', status='pending', pc=True), _grp('trial-mem', mem=16384),
+       _grp('trial-young', made='2026-12-12T16:00:00', started='2026-12-12T16:00:01'), _grp('trial-warm', started='2026-12-12T16:55:00')]
+mg = _Salad(negodnye)
+ok('reuse: боевую, чужой образ, pending, другие ресурсы, свежую не стартовавшую и только что остановленную не берёт', _pick(mg, _body())[0] is None and not mg.patches)
+ok('reuse: по имени — только она', _pick(_Salad([_grp('trial-a'), _grp('trial-b')]), _body(), 'trial-b')[0] == 'trial-b')
+GR.release('trial-b')
+ok('reuse: названную по имени свежую берёт, чужой образ и по имени нет', _pick(_Salad(negodnye), _body(), 'trial-young')[0] == 'trial-young' and _pick(_Salad(negodnye), _body(), 'trial-img')[0] is None)
+GR.release('trial-young')
+mg = _Salad([_grp('trial-a')])
+mg.patch = lambda MG, name, doc: (400, 'нет')
+ok('reuse: PATCH отказан — причина и замок снят', _pick(mg, _body())[0] is None and GR.claim('trial-a'))
+GR.release('trial-a')
+
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
