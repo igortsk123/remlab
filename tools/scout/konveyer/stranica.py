@@ -174,6 +174,9 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if rol == 'зеркало' or any(s.get('status') == 'ne_primenyaetsya' and 'зеркало' in str(s.get('prichina')) for s in d['shagi']):
         est = any((s.get('vyhod') or {}).get(m) for s in d['shagi'] for m in MODELI)
         return 'zerkalo', 'Зеркало делаем без генерации.' + ('' if est else ' Модели пока нет.')
+    if rol == 'картина' or any(s.get('status') == 'ne_primenyaetsya' and str(s.get('prichina')).startswith('картина') for s in d['shagi']):
+        est = any((s.get('vyhod') or {}).get(m) for s in d['shagi'] for m in MODELI)
+        return 'ne3d', 'Картина плоская — сделана по фото без генерации.' if est else 'Картина плоская — без генерации. Пока не сделана.'
     if d['itog']['status'] == 'gotovo':
         return 'gotovo', 'Прошёл проверки.'
     if 'тип не 3D' in pr:

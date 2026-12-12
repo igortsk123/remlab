@@ -372,6 +372,9 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
 
 def run(tovar, kontekst):
     t0 = time.time()
+    from tools.scout.konveyer import kodom as KD        # внутри функции: файл запускают и скриптом
+    if KD.est(tovar):
+        return KD.propustit(tovar, 'glb_syroy', 'glb_forma', 'форма')
     R = _rules(kontekst)
     kar = kartochka(tovar, kontekst)
     if any(w == (kar['role'] or '').lower() for w in R['ploskie_roli']):

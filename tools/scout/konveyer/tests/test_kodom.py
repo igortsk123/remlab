@@ -1,0 +1,194 @@
+"""Картина и настенное зеркало кодом в конвейере (kodom.py): на каждой роли — модель и причина в паспорте, без машины и денег.
+
+Первые проверки без тяжёлых библиотек (job конвейера ставит только pytest), остальные — там, где есть numpy/PIL/trimesh/shapely/opencv (CI: job с mirror_step)."""
+import importlib
+import json
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, REPO)
+
+from tools.scout.konveyer import kodom as KD  # noqa: E402
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import run as RUN  # noqa: E402
+
+ZERK, KART, KOVER, NAPOL, DYRY = ('9:100001', '9:100002', '9:100003', '9:100004', '9:100005')
+
+
+def test_kakie_roli_delaet_kod():
+    assert KD.mozhet('картина') and KD.mozhet('зеркало', 'Зеркало настенное Ири 80') and KD.mozhet(' Зеркало ')
+    for role, name in (('ковёр', ''), ('шкаф', 'Шкаф с зеркалом'), ('зеркало', 'Зеркало напольное в раме'), ('зеркало', 'Зеркало настольное'), ('', ''), (None, '')):
+        assert not KD.mozhet(role, name), (role, name)
+
+
+def test_platnyj_shag_tovaru_kodom_mashina_ne_nuzhna(tmp_path):
+    """run.py: у «кодового» товара платный шаг идёт при --suho и пустом кошельке; у обычного — нет; метка чужой роли не считается."""
+    kod, obych, chuzhaya = (K.Tovar(n, str(tmp_path / n[-1])) for n in (KART, ZERK, KOVER))
+    for t in (kod, obych, chuzhaya):
+        os.makedirs(t.papka)
+    json.dump({'role': 'картина', 'sm': [60, 80, 2.5]}, open(os.path.join(kod.papka, KD.ZAPIS), 'w'))
+    json.dump({'role': 'ковёр'}, open(os.path.join(chuzhaya.papka, KD.ZAPIS), 'w'))
+    R = {'sh': {'mashina': True}, 'bez': KD.est}
+    assert not RUN.nuzhna_mashina(R, kod) and RUN.nuzhna_mashina(R, obych) and RUN.nuzhna_mashina(R, chuzhaya)
+    assert RUN.nuzhna_mashina({'sh': {'mashina': True}, 'bez': None}, kod) and not RUN.nuzhna_mashina({'sh': {}, 'bez': None}, obych)
+    KD.zabyt(kod)
+    KD.zabyt(kod)
+    assert RUN.nuzhna_mashina(R, kod), 'роль сменилась — метка снята, товар снова идёт в нейросеть'
+
+
+# ---------- с библиотеками ----------
+
+def _libs():
+    for m in ('numpy', 'PIL', 'trimesh', 'shapely', 'cv2', 'scipy', 'mapbox_earcut'):
+        pytest.importorskip(m)
+
+
+def _vyrezki(papka):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    os.makedirs(papka, exist_ok=True)
+
+    def png(sha, im):
+        Image.fromarray(im).save(os.path.join(papka, sha + '.png'))
+    for sha, dyra in (('zerk', True), ('sploshnoe', False)):
+        im = np.zeros((600, 400, 4), np.uint8)
+        cv2.rectangle(im, (2, 2), (397, 597), (70, 40, 20, 255), -1)
+        if dyra:
+            cv2.rectangle(im, (30, 30), (369, 569), (225, 230, 235, 255), -1)
+        png(sha, im)
+    im = np.zeros((600, 480, 4), np.uint8)                                     # картина 60×80 в тёмной раме на прозрачном поле
+    cv2.rectangle(im, (30, 20), (419, 539), (20, 20, 20, 255), -1)
+    cv2.rectangle(im, (42, 32), (407, 527), (215, 180, 170, 255), -1)
+    cv2.circle(im, (224, 280), 90, (10, 10, 10, 255), -1)
+    png('kart', im)
+
+
+def _karta(role, sha, name, params=None, verdict='ok'):
+    return {'role': role, 'name': name, 'params': params or {}, 'sha': sha, 'verdict': verdict}
+
+
+KARTY = {
+    ZERK: _karta('зеркало', 'zerk', 'Зеркало настенное Тест 50x75', {'Цвет рамы': 'Коричневый'}),
+    KART: _karta('картина', 'kart', 'Картина Тест 60x80', {'Размеры': '60x80'}),
+    DYRY: _karta('зеркало', 'sploshnoe', 'Зеркало настенное Сплошное 50x75', {'Цвет рамы': 'Коричневый'}),
+}
+ROLI = {ZERK: 'зеркало', KART: 'картина', KOVER: 'ковёр', NAPOL: 'зеркало', DYRY: 'зеркало'}
+
+
+def _list(tovar, kontekst):
+    """Подмена листа для глаза (настоящий рисует node): проверяет, что ему дали итоговый glb."""
+    tovar.fayl('glb')
+    dst = tovar.novyj_put('list')
+    open(dst, 'wb').write(b'jpg')
+    return K.Rezultat(status='proshla', vyhod={'list': dst})
+
+
+@pytest.fixture(scope='module')
+def progon(tmp_path_factory):
+    """Один прогон настоящими шагами run.py: потолок 0 долл. и --suho — всё «кодовое» обязано пройти без денег и машины."""
+    _libs()
+    d = tmp_path_factory.mktemp('kodom')
+    _vyrezki(str(d / 'vyr'))
+    dop = {'roli': ROLI, 'kod_karty': {**KARTY, NAPOL: _karta('зеркало', 'zerk', 'Зеркало напольное Тест 50x170')}, 'kod_vyrezki': str(d / 'vyr'), 'vyrezki': str(d / 'net')}
+    kontekst = K.Kontekst(papka_progona=str(d / 'progon'), suho=True, potolok=0.0, dop=dop)
+    cfg = RUN.zagruzit_konfig()
+    res = RUN.vypolnit_tovary([ZERK, KART, KOVER, NAPOL, DYRY], kontekst, cfg, podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    pas = {}
+    for n in (ZERK, KART, KOVER, NAPOL, DYRY):
+        papka = K.papka_tovara(kontekst.papka_progona, n)
+        pas[n] = (papka, json.load(open(os.path.join(papka, 'pasport.json'), encoding='utf-8')))
+    return kontekst, res, pas
+
+
+def _shagi(p):
+    return {s['imya']: s for s in p['shagi']}
+
+
+@pytest.mark.parametrize('nomer,model,slovo', [(ZERK, 'mirror_plane', 'TG 4348'), (KART, 'wall_art', 'TG 4349')], ids=['zerkalo', 'kartina'])
+def test_model_i_prichina_v_pasporte(progon, nomer, model, slovo):
+    kontekst, _, pas = progon
+    papka, p = pas[nomer]
+    s = _shagi(p)
+    assert p['itog']['status'] == 'gotovo', (p['itog'], {k: (v['status'], v.get('prichina')) for k, v in s.items()})
+    assert [s[x]['status'] for x in ('put', 'gen', 'forma', 'cvet', 'upak')] == ['ne_primenyaetsya', 'proshla', 'ne_primenyaetsya', 'ne_primenyaetsya', 'ne_primenyaetsya']
+    assert p['gen']['model'] == model and slovo in p['gen']['prichina'] and p['gen']['vetka'] == 'kod', p['gen']
+    assert model in s['gen']['prichina'] and p['dollary_vsego'] == 0 and kontekst.potracheno == 0
+    glb = os.path.join(papka, 'glb.glb')
+    assert open(glb, 'rb').read(4) == b'glTF' and 0 < os.path.getsize(glb) <= 5_000_000
+    assert os.path.getsize(os.path.join(papka, 'glb-tel.glb')) == os.path.getsize(glb)
+
+
+def test_zerkalo_razmer_i_materialy(progon):
+    import trimesh
+    _, _, pas = progon
+    sc = trimesh.load(os.path.join(pas[ZERK][0], 'glb.glb'))
+    assert [round(float(x), 2) for x in sc.extents[:2]] == [0.5, 0.75]
+    assert 'mirror_glass' in {g.visual.material.name for g in sc.geometry.values()}
+
+
+def test_kartina_podramnik_i_foto(progon):
+    import trimesh
+    _, _, pas = progon
+    sc = trimesh.load(os.path.join(pas[KART][0], 'glb.glb'))
+    assert [round(float(x), 3) for x in sc.extents] == [0.6, 0.8, 0.027]
+    mats = {g.visual.material.name: g.visual.material for g in sc.geometry.values()}
+    assert set(mats) == {'podramnik', 'polotno'}
+    tex = mats['polotno'].baseColorTexture
+    assert tex.format == 'JPEG' and abs(tex.width / tex.height - 0.75) < 0.01, (tex.format, tex.size)
+    r, g, b = tex.convert('RGB').getpixel((tex.width // 2, tex.height // 2))
+    assert max(r, g, b) < 60, 'в центре полотна — тёмный круг товара, не белое поле фото'
+    assert max(tex.convert('RGB').getpixel((2, 2))) < 70, 'срезано по раме товара, прозрачного поля вокруг нет'
+
+
+def test_kover_ne_mesh(progon):
+    _, _, pas = progon
+    papka, p = pas[KOVER]
+    assert 'gen' not in p or not p['gen']
+    assert not [f for f in os.listdir(papka) if f.endswith('.glb')] and not os.path.exists(os.path.join(papka, KD.ZAPIS))
+
+
+def test_napolnoe_zerkalo_kodom_ne_delaetsya(progon):
+    _, _, pas = progon
+    papka, p = pas[NAPOL]
+    assert not os.path.exists(os.path.join(papka, KD.ZAPIS)) and not [f for f in os.listdir(papka) if f.endswith('.glb')]
+    assert p['itog']['status'] != 'gotovo'
+
+
+def test_otkaz_koda_bez_modeli_i_bez_platnoj_peredelki(progon):
+    """Рама без отверстия: зеркало «не годно» с причиной кода, нейросеть за ним не зовут."""
+    kontekst, _, pas = progon
+    papka, p = pas[DYRY]
+    s = _shagi(p)
+    assert s['gen']['status'] == 'ne_proshla' and 'отверстие' in s['gen']['prichina'] and p['itog']['status'] == 'ne_gotovo', (s['gen'], p['itog'])
+    assert not os.path.exists(os.path.join(papka, 'glb.glb')) and p['dollary_vsego'] == 0 and kontekst.potracheno == 0
+    assert not p.get('popytki'), p.get('popytki')
+
+
+def test_tonkaya_rama_pri_neprozrachnom_stekle(tmp_path):
+    """Рама уже полосы замера: код брал стекло и называл раму белой. Мерим по краю — и только если так сходится с карточкой."""
+    _libs()
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    mp = importlib.import_module('mirror_plane') if 'mirror_plane' in sys.modules else None
+    if mp is None:
+        sys.path.insert(0, os.path.join(REPO, 'tools', 'scout'))
+        mp = importlib.import_module('mirror_plane')
+    im = np.zeros((520, 520, 4), np.uint8)
+    cv2.circle(im, (260, 260), 256, (104, 106, 92, 255), -1)
+    cv2.circle(im, (260, 260), 252, (246, 248, 246, 255), -1)
+    f = str(tmp_path / 'tonkaya.png')
+    Image.fromarray(im).save(f)
+    r = mp.analyse(f, 80, 80, 2.5, 'оливковый')
+    assert not r['color_conflict'] and max(abs(a - b) for a, b in zip(r['frame_rgb'], (104, 106, 92))) < 12 and r['frame_cm'] < 3, r['frame_rgb']
+    assert any('по самому краю' in n for n in r['notes'])
+    cv2.circle(im, (260, 260), 256, (215, 215, 212, 255), -1)                  # − контроль: по самому краю тоже светлое
+    cv2.circle(im, (260, 260), 252, (246, 248, 246, 255), -1)
+    Image.fromarray(im).save(f)
+    assert mp.analyse(f, 80, 80, 2.5, 'черный')['color_conflict'], 'край не сходится с карточкой — отказ остаётся'

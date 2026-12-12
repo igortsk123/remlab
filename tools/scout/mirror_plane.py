@@ -42,6 +42,7 @@ PROFILE_LEVELS, PROFILE_BEVEL, PROFILE_BEVEL_DEPTH = 5, 0.45, 0.4     # проф
 FRAME_KEEP = 0.8            # доля нижнего предела ширины рамы (FRAME_PHOTO_MIN_CM): стекло не ближе к краю — рама видна и там, где в вырезке разрыв
 GLASS_EDGE_KEEP_CM = FRAME_KEEP * FRAME_PHOTO_MIN_CM   # общий запас стекла у края, см (ширина рамы дальше — по месту, по фото)
 DEFAULT_FRAME_RGB = (60, 60, 60)
+FRAME_BAND_NARROW = 0.012       # полоса у самого края для тонкой рамы (когда широкая 4 % не сходится с цветом карточки)
 CONTOUR_POINTS = 240         # точек свободного контура после выравнивания
 SMOOTH_LADDER = (1.0, 1.5, 2.0, 3.0)   # лестница сглаживания свободного контура (σ в точках); берётся первая ступень, где контур без изломов
 RADIUS_MIN_FRAC = 0.08       # цель: наименьший радиус кривизны контура ≥ 8 % меньшей стороны (иначе на кадре видна «ступенька»)
@@ -256,10 +257,10 @@ def _ring_ellipse(a):
     return m.astype(bool)
 
 
-def frame_rgb(rgba, sil) -> tuple[int, int, int]:
-    """Цвет рамы — медиана непрозрачных пикселей у границы силуэта (полоса ≈4 % меньшей стороны)."""
+def frame_rgb(rgba, sil, band_frac: float = 0.04) -> tuple[int, int, int]:
+    """Цвет рамы — медиана непрозрачных пикселей у границы силуэта (полоса `band_frac` меньшей стороны, обычно ≈4 %)."""
     import cv2
-    k = max(3, int(min(sil.shape) * 0.04)) | 1
+    k = max(3, int(min(sil.shape) * band_frac)) | 1
     inner = cv2.erode(sil.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)), borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)   # край кадра — тоже край
     band = sil & ~inner & (rgba[..., 3] > 127)
     if band.sum() < 20:
@@ -489,19 +490,30 @@ def analyse(photo_path: str, w_cm: float, h_cm: float, depth_cm: float, colors: 
         else:
             pe, px = peel_halo(raw)
             cut = _crop(pe) if px else raw
+    src = cut
     r = _analyse(cut, w_cm, h_cm, depth_cm)
     if px and any('отверстие рамы на фото не найдено' in n for n in r['notes']):          # после среза отверстия нет — резали зря (тонкая светлая рама), берём вырезку как есть
-        r = _analyse(raw, w_cm, h_cm, depth_cm)
+        src, r = raw, _analyse(raw, w_cm, h_cm, depth_cm)
         r['notes'].append(f'кайма {px} px не срезана: после среза отверстие не находится')
         px = 0
     r['halo_px'] = px
     r['frame_disputed'] = disputed
     r['colors'] = colors
     r['color_conflict'] = frame_color_conflict(r['frame_rgb'], colors)
+    if r['color_conflict']:
+        # Рама тоньше полосы замера, а стекло на фото непрозрачное: полоса 4 % берёт стекло и называет раму белой (зеркало с рамой 2 см при 80 см). Меряем по самому краю и принимаем
+        # замер, только если он сходится с «Цветом рамы» карточки; иначе отказ остаётся.
+        col = frame_rgb(src, silhouette(src), FRAME_BAND_NARROW)
+        if not frame_color_conflict(col, colors):
+            notes = [n for n in r['notes']]
+            r2 = _analyse(src, w_cm, h_cm, depth_cm, col)
+            r2.update(halo_px=r['halo_px'], frame_disputed=disputed, colors=colors, color_conflict='')
+            r2['notes'] = r2['notes'] + [n for n in notes if n not in r2['notes']] + [f'рама тонкая: цвет {col} взят по самому краю, широкая полоса захватывала стекло']
+            return r2
     return r
 
 
-def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float) -> dict:
+def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float, col: tuple | None = None) -> dict:
     """Фото → контуры в сантиметрах (центр в нуле, y вверх) + разбор. Ш/В из карточки подгоняются под ориентацию фото."""
     H, W = rgba.shape[:2]
     sil = silhouette(rgba)
@@ -510,7 +522,7 @@ def _analyse(rgba, w_cm: float, h_cm: float, depth_cm: float) -> dict:
     w_cm, h_cm, swapped = orient(w_cm, h_cm, (bb[2] - bb[0]) / (bb[3] - bb[1]))
     fc_rule = frame_cm(w_cm, h_cm)
     px_per_cm = (bb[2] - bb[0]) / w_cm
-    col = frame_rgb(rgba, sil)
+    col = col or frame_rgb(rgba, sil)
     g0 = glass_mask(rgba, sil, col, 1)                      # отверстие без запаса — по нему мерим ширину рамы на фото: площадь рамы / длина контура
     if g0.sum() >= 0.05 * sil.sum():
         import cv2

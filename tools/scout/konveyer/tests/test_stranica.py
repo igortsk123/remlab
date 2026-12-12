@@ -89,6 +89,12 @@ def test_zerkalo_s_modelyu_iz_konveyera():
     assert S.razobrat(d) == ('zerkalo', 'Зеркало делаем без генерации.')
 
 
+def test_kartina_s_modelyu_i_bez():
+    d = pasport('gotovo', shag('gen', vyhod={'glb': ['glb.glb', 'x']}))
+    assert S.razobrat(d, 'картина') == ('ne3d', 'Картина плоская — сделана по фото без генерации.')
+    assert S.razobrat(pasport('ne_provereno', shag('put', 'ne_provereno', 'картина: нет вырезки')), 'картина') == ('ne3d', 'Картина плоская — без генерации. Пока не сделана.')
+
+
 def test_slova_prichin_iz_koda_konveyera():
     """Надписи разбирают причины шагов: переписали причину в коде шага — этот тест падает, а не страница молча уезжает в «прочее»."""
     scout = os.path.dirname(os.path.dirname(HERE))
