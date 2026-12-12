@@ -53,6 +53,8 @@ def zagruzit(spec: dict):
     sd = {k: v for k, v in load_file(wfile).items() if k.startswith(('aggregator.', 'camera_head.', 'depth_head.'))}
     model.load_state_dict(sd, strict=True, assign=True)
     model.eval()
+    if torch.cuda.is_available():                                # на машине с видеокартой (Salad) — на ней, иначе процессор
+        model = model.cuda()
     return model, torch, unproject_depth_map_to_point_map, pose_encoding_to_extri_intri
 
 
@@ -60,12 +62,14 @@ def raschet(M, paths: list, out: str) -> None:
     model, torch, unproject, to_extri = M
     pairs = [kvadrat(p) for p in paths]
     batch = torch.stack([torch.from_numpy(rgb).permute(2, 0, 1) for rgb, _ in pairs])
+    if next(model.parameters()).is_cuda:
+        batch = batch.cuda()
     with torch.inference_mode():
         pred = model(batch)
     ex, intr = to_extri(pred['pose_enc'], (SZ, SZ))
-    ex, intr = ex[0].float().numpy(), intr[0].float().numpy()
-    depth = pred['depth'][0].float().numpy()
-    conf = pred['depth_conf'][0].float().numpy()
+    ex, intr = ex[0].float().cpu().numpy(), intr[0].float().cpu().numpy()
+    depth = pred['depth'][0].float().cpu().numpy()
+    conf = pred['depth_conf'][0].float().cpu().numpy()
     pts = unproject(depth, ex, intr)
     fov = [2 * math.degrees(math.atan(SZ / 2 / float(intr[i, 0, 0]))) for i in range(len(pairs))]
     if not np.allclose(ex[0], np.eye(4)[:3], atol=1e-3):        # у VGGT кадр 0 — начало координат; иначе точки не в системе кадра 0
