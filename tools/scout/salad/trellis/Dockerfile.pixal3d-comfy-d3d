@@ -1,0 +1,30 @@
+# ОБРАЗ ПРОБЫ «Pixal3D + Direct3D-V3» (T-20261212-12, план владельца TG 5135; рецепт Hunyuan: TG 5152, советы 298/299 — веса в образе, digest, ADR-0137/0168/0173/0200).
+# Только для пробы: режим воркера PIXTEX_SHAPE_FROM=comfy-d3d. Образы прогона 52 (`…:pixal3d-comfy`, `…:pixal3d-bw`) НЕ ТРОГАЮТСЯ: здесь свой тег `…:pixal3d-comfy-d3d`.
+# Основа — образ ПРОГОНА 52 по digest (совет 299): torch, расширения и общие веса пути С — те же слои (на ноде, видевшей прогон 52, они уже есть; TRELLIS.2 в основе не мешает).
+# Сверху только: ComfyUI v0.48.0 (нативные узлы Direct3D-V3) с зависимостями и веса Direct3D-V3 (3 стадии int8 + DINOv3 ViT-H, ≈5,3 ГиБ). На машине ничего не докачивается.
+# Ревизии весов = worker_trellis.py D3D_REVS (сверяет tests_d3d.py): с хешем коммита и HF_HUB_OFFLINE=1 воркер берёт файл из кэша образа и в сеть не ходит.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204
+FROM ${BASE}
+ARG BASE
+ENV HF_HUB_ENABLE_HF_TRANSFER=0
+# ComfyUI: коммит = worker_trellis.py COMFY_D3D_REF, папка = COMFY_D3D_SRC (воркер проверяет файл REF). huggingface_hub — тот же пин, что ставит драйвер при старте.
+# torch основы сменяться НЕ должен (совет 299): строки `^torch` из pip freeze до установки обязаны остаться после неё, иначе сборка падает
+RUN mkdir -p /opt/comfy-d3d \
+    && curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/96489a738aa2b10cf8505d63348543d5d9e0595a.tar.gz | tar xz --strip-components=1 -C /opt/comfy-d3d \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.before && test -s /tmp/torch.before \
+    && python3 -m pip install --no-cache-dir -q -r /opt/comfy-d3d/requirements.txt 'huggingface_hub==0.35.3' \
+    && python3 -m pip freeze | grep -iE '^torch' | sort > /tmp/torch.after \
+    && if [ -n "$(comm -23 /tmp/torch.before /tmp/torch.after)" ]; then echo "torch основы сменился:"; diff /tmp/torch.before /tmp/torch.after; exit 1; fi \
+    && cp /tmp/torch.after /opt/comfy-d3d/torch.freeze && rm /tmp/torch.before /tmp/torch.after \
+    && echo 96489a738aa2b10cf8505d63348543d5d9e0595a > /opt/comfy-d3d/REF
+# Direct3D-V3: по слою на файл
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_512_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'),)]"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'),)]"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1536_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'),)]"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'),)]"
+# дальше сети за весами нет: ни при проверке ниже, ни на ноде
+ENV HF_HUB_OFFLINE=1
+# все 10 файлов режима (6 общих из основы + 4 выше) лежат в образе именно этих ревизий — иначе сборка падает
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors', '1484985258ba7ef45c314144fcf0e90924ffbf44'), ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors', '884af709e9b795d89dafbf97f29c8d6a2386f5c6'), ('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'), ('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_512_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1536_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'),)]"
+# размер: du БЕЗ разыменования ссылок (урок 802: кэш HF = blobs + ссылки, двойной счёт даёт лишние гигабайты)
+RUN { echo "Проба Direct3D-V3 (T-20261212-12): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; веса в /data/hf; основа ${BASE}"; du -sh /data/hf /opt/comfy-d3d; cat /opt/comfy-d3d/torch.freeze; } | tee -a /opt/BUILD_INFO_PIXAL3D_BW.txt

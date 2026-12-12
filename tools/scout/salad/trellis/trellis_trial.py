@@ -81,6 +81,17 @@ def say(*a) -> None:
 PUT_C_RULES = os.path.join(SCOUT, 'rules', 'put-c-shablon.json')      # сторож пути С (T-20261209-02-g, владелец TG 4338/4340/4341/4349)
 
 
+PUT_C_D3D_RULES = os.path.join(SCOUT, 'rules', 'put-c-d3d-opyt.json')  # допуск пробы Pixal3D + Direct3D-V3 (T-20261212-12, план владельца TG 5135); правило пути С не меняется
+
+
+def put_c_d3d_opyt(a) -> bool:
+    """Запрошен режим пробы из `put-c-d3d-opyt.json` (действует последнее значение PIXTEX_SHAPE_FROM) для разрешённой ей модели."""
+    r = json.load(open(PUT_C_D3D_RULES, encoding='utf-8'))
+    name = r['comfy_env'].split('=', 1)[0] + '='
+    vals = [str(x).strip() for x in (getattr(a, 'worker_env', None) or []) if str(x).strip().startswith(name)]
+    return getattr(a, 'model', None) in r['models'] and bool(vals) and vals[-1] == r['comfy_env']
+
+
 def put_c_rules() -> dict:
     return json.load(open(PUT_C_RULES, encoding='utf-8'))
 
@@ -138,6 +149,7 @@ def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = 
         say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
         return None
     comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
+    comfy = comfy or put_c_d3d_opyt(a)                                   # проба Direct3D строится из того же графа шаблона — он обязан совпадать так же
     if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
         err = put_c_graph_error(r, worker_py)
         return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 4338)" if err else None
@@ -373,7 +385,23 @@ def parse_tex_variant(tok: str) -> dict | None:
     v = {'tok': tok.strip(), 'align': parts[0], 'guidance': 1.0, 'smooth': 0, 'fill': 1.0, 'tex_seed': None, 'shape_seed': None}
     for q in parts[1:]:
         try:
-            if q[:1] == 'g' and 0 < float(q[1:]) <= 10:
+            if q[:2] == 'd3' and not q[1:].isdigit():            # T-20261212-12, только comfy-d3d (префикс d3 — совет 302, не пересекается с токенами a1): d3r1024|d3r1536 — верхняя стадия Direct3D, d3rgb — вырезка вместо нормалей, d3s<N> — сглаживание, d3m<N> — разрешение Remesh, d3b<N> — ветка B, d3from512; d<число> — зерно формы, ниже
+                d, p = v.setdefault('d3d', {}), q[2:]
+                if p in ('r1024', 'r1536'):
+                    d['res'] = int(p[1:])
+                elif p == 'from512':                              # каскад автора: начать со стадии 512
+                    d['from512'] = True
+                elif p[:1] == 'b' and 0 <= int(p[1:]) <= 20:      # ветка B: шаблон со сглаживанием N (повторяемый)
+                    d['b'] = sorted(set(d.get('b') or []) | {int(p[1:])})
+                elif p == 'rgb':
+                    d['rgb'] = True
+                elif p[:1] == 's' and 0 <= int(p[1:]) <= 20:
+                    d['smooth'] = int(p[1:])
+                elif p[:1] == 'm' and int(p[1:]) in (768, 1024, 1536):
+                    d['remesh'] = int(p[1:])
+                else:
+                    return None
+            elif q[:1] == 'g' and 0 < float(q[1:]) <= 10:
                 v['guidance'] = float(q[1:])
             elif q[:1] == 's' and 0 < int(q[1:]) <= 500:
                 v['smooth'] = int(q[1:])
@@ -440,10 +468,23 @@ def supra_options(a) -> dict | None:
     return {'supra_refine': bool(getattr(a, 'supra_refine', False)), 'supra_texture_size': ts, 'supra_decimation': dec}
 
 
+def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
+    """Токены d3… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
+    d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
+    if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
+        return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
+    if not d3d_mode and any(x.get('d3d') for x in aligns):
+        return 'pixal3d-tex: токены d3… (Direct3D) — только с --worker-env PIXTEX_SHAPE_FROM=comfy-d3d'
+    if d3d_mode and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
+        return 'comfy-d3d: только вариант fit и PIXTEX_COMFY_QUANT=int8'
+    return None
+
+
 def expand_align_jobs(jobs: list[dict], variants: list[dict]) -> list[dict]:
     """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`); один — id как был, КРОМЕ варианта со сдвигом
     зерна (`+d<N>`, `+t<N>`): его суффикс в имени всегда, иначе повтор записал бы файл поверх прежней формы (приёмка 11.12)."""
-    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'))
+    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('d3d')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'),
+                 **({'d3d': v['d3d']} if v.get('d3d') else {}))
             for j in jobs for v in variants]
 
 
@@ -844,6 +885,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if wenv is None or (wenv and a.model not in WENV_MODELS):          # переменные воркера — только пробам краски и только из белого списка; иначе отказ ДО группы и денег
         say('--worker-env: только ИМЯ=ЗНАЧЕНИЕ из PIXTEX_*, MVTEX_*, MVP_*, CUDA_LAUNCH_BLOCKING, TORCH_SHOW_CPP_STACKTRACES и только для --model pixal3d-tex / mvadapter-i2tex / mvpainter / supratex; --debug-cuda — тоже только для них — группа не создаётся')
         return 2
+    d3d_err = d3d_flags_error(aligns, wenv, a.image) if a.model == 'pixal3d-tex' else None          # отказ ДО группы и денег
+    if d3d_err:
+        say(d3d_err + ' — группа не создаётся')
+        return 2
     MG.env_from_file()
     card = getattr(a, 'card', None) or CARD['class_name']
     gpu = getattr(a, 'gpu', None)
@@ -1167,7 +1212,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
