@@ -1,0 +1,124 @@
+{
+ "_about": "Конвейер 4 (WanGP, план konveyer4-wangp-01): те же шаги, что в shagi.json, отличается только gen — форма Hunyuan3D 2.1 и покраска Pixal3D (shag_gen_k4). Правки общих шагов в shagi.json переносить сюда (следит test_shag_gen_k4).",
+ "poryadok": [
+  "put",
+  "gen",
+  "forma",
+  "chasti",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "obyazatelnye": [
+  "put",
+  "gen",
+  "forma",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "ostanovka_posle_otkaza": true,
+ "posle_otkaza": [
+  "upak",
+  "list"
+ ],
+ "zamena_vhoda": {
+  "glb_forma": "glb_syroy",
+  "glb_cvet": "glb_forma",
+  "glb": "glb_cvet"
+ },
+ "shagi": {
+  "put": {
+   "modul": "tools.scout.konveyer.shag_put",
+   "vhod": [],
+   "popytka": [
+    "put",
+    "foto_glavnoe"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"
+  },
+  "gen": {
+   "modul": "tools.scout.konveyer.shag_gen_k4",
+   "vhod": [
+    "rgba"
+   ],
+   "popytka": [
+    "put",
+    "foto_glavnoe",
+    "seed_formy_plus",
+    "seed_tekstury_plus"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.07,
+   "versiya": "1",
+   "_about": "WanGP на Salad: форма Hunyuan3D 2.1 по одному фото → покраска Pixal3D; кладёт glb_syroy, в паспорте gen.forma_glb; сетка в кадре Hunyuan"
+  },
+  "forma": {
+   "modul": "tools.scout.konveyer.shag_forma",
+   "vhod": [
+    "glb_syroy",
+    "rgba"
+   ],
+   "popytka": [
+    "povorot_kodom"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
+  },
+  "chasti": {
+   "modul": "tools.scout.konveyer.shag_chasti",
+   "vhod": [
+    "glb_forma"
+   ],
+   "popytka": [],
+   "mashina": true,
+   "ocenka_dollary": 0.02,
+   "versiya": "1",
+   "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"
+  },
+  "cvet": {
+   "modul": "tools.scout.konveyer.shag_cvet",
+   "vhod": [
+    "glb_forma",
+    "rgba"
+   ],
+   "popytka": [
+    "chasti_po_materialam",
+    "seed_tekstury_plus"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.02,
+   "versiya": "1",
+   "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"
+  },
+  "upak": {
+   "modul": "tools.scout.konveyer.shag_upak",
+   "vhod": [
+    "glb_cvet"
+   ],
+   "popytka": [
+    "stupen_upak"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"
+  },
+  "list": {
+   "modul": "tools.scout.konveyer.list",
+   "vhod": [
+    "glb",
+    "rgba"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "лист для глаза на three.js тура: кадр в комнате и числа цвета ΔL/ΔE, 6 сторон без света и при свете тура, стыки крупно; кладёт list"
+  }
+ }
+}
