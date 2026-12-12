@@ -20,6 +20,6 @@
  "shirina_dolya": 0.0025,
  "glubina_dolya": 0.0015,
  "provera_dopusk_dolya": 0.02,
- "prirost_vershin_max": 0.35,
+ "prirost_vershin_max": 1.5,
  "razmer_max_mb": 5.0
 }

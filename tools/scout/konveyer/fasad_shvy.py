@@ -670,6 +670,8 @@ def main(argv=None) -> int:
     pas['vershin_vhod'] = int(len(V))
     if V2 is not None:
         if Rm is not None:
+            trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(a.out.replace(".glb", "-kadr.glb"))      # форма с канавками в ракурсе фото — для листа
+            trimesh.Trimesh(vertices=V, faces=F, process=False).export(a.out.replace(".glb", "-do-kadr.glb"))   # она же до прорезки
             V2 = turn(V2, Rm.T)
         trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(a.out)
         pas['razmer_mb'] = round(os.path.getsize(a.out) / 1048576, 2)
