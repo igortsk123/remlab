@@ -43,6 +43,7 @@ except ImportError:                                    # pragma: no cover
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
 
 DEFAULTS = {
+    'postanovka_obshchaya': True,      # общая постановка (postanovka.py, пороги и коды — rules/forma-postanovka.json) первым шагом; False — прежний путь (откат одной строкой)
     # растяжка по оси от равного масштаба. Единственное место полос шага: тот же предел получает apply (60 % из mesh-razmer.json — только для ручного mesh_rovno_razmer),
     # иначе на 60–75 % файла нет и смотреть глазу нечего
     'rastyazhka_glazom': 0.20,         # ≤ 20 % — годна; больше — глазом (то же имя читает splyushch.py как порог флага)
@@ -324,6 +325,39 @@ def _otkaz_brak(why: str, rep: dict, R: dict) -> bool:
     return True
 
 
+def _postavit(glb_syroy: str, rgba: str, kar: dict, flat0: str, td: str, chisla: dict):
+    """ОБЩАЯ постановка (postanovka.py — одна на все конвейеры, совет 307/312, владелец TG 5646): очистка → низ → поворот в плане → перёд к камере фото → мерки в своих осях.
+    → (статус, причина, поставленный_glb, сомнения). Статус None — идём дальше (растяжка и ворота) по поставленному файлу; твёрдый брак — NE_PROSHLA; не измерить — NE_PROVERENO.
+    Сомнения (коды из rules/forma-postanovka.json «somnenie») — не брак, «решает глаз». Поставленный файл — тот же сырой GLB с впечатанной матрицей (карты и UV целы)."""
+    try:
+        from tools.scout.konveyer import postanovka as PO
+    except ImportError:                                        # pragma: no cover
+        import postanovka as PO  # type: ignore
+    import mesh_rovno_razmer as RR
+    rabota = os.path.join(td, 'postanovka')
+    os.makedirs(rabota, exist_ok=True)
+    try:
+        po = PO.postanovka(glb_syroy, rgba, kar, rabota=rabota)
+    except Exception as e:  # noqa: BLE001
+        chisla['postanovka'] = {'status': 'upala', 'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return NE_PROVERENO, f'постановка формы упала: {type(e).__name__}: {str(e)[:160]}', None, []
+    chisla['postanovka'] = {k: v for k, v in PO._bez_massivov(po).items() if k in ('status', 'prichiny', 'glazom', 'ne_provereno', 'zametki', 'shagi', 'vremya_s')}
+    tverd, somn = PO.razdelit(po.get('prichiny') or [], PO.DEFAULTS)
+    chisla['postanovka_kody'] = sorted({p['kod'] for p in po.get('prichiny') or []})
+    if tverd:
+        chisla['postanovka_kod'] = tverd[0]['kod']
+        return NE_PROSHLA, '; '.join(p['tekst'] for p in tverd), None, []
+    if po.get('telo') is None or po.get('M') is None:
+        return NE_PROVERENO, 'постановка: ' + '; '.join(po.get('ne_provereno') or ['тело не получено']), None, []
+    posed = os.path.join(td, 'postavlen.glb')
+    try:
+        RR.P.bake(flat0, posed, po['M'], po['shift'])
+    except Exception as e:  # noqa: BLE001
+        return NE_PROVERENO, f'постановка: поставленный файл не записан ({type(e).__name__}: {str(e)[:120]})', None, []
+    glazom = [f'{p["kod"]}: {p["tekst"]} — решает глаз' for p in somn] + [str(x) for x in (po.get('glazom') or [])] + [str(x) for x in (po.get('ne_provereno') or [])]
+    return None, '', posed, glazom
+
+
 def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
     """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
     import mesh_rovno_razmer as RR
@@ -347,10 +381,16 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['karta_sm'] = card
             chisla['vysota_s_modeli'] = {'sm': vys, 'syroj_sm': chisla.get('syroj_bez_masshtaba_sm'), 'istochnik': 'dimless: текстиль без высоты по природе'}
         out = os.path.join(td, 'glb_forma.glb')
-        rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=R['rastyazhka_peredelka'])
+        src_apply, glazom_po = glb_syroy, []
+        if R.get('postanovka_obshchaya', True):                                                    # ОБЩАЯ постановка — первым шагом: боком/задом не оставляет (TG 5646)
+            st_po, why_po, posed, glazom_po = _postavit(glb_syroy, rgba, kar, flat0, td, chisla)
+            if st_po is not None:
+                return st_po, why_po, chisla
+            src_apply = posed
+        rep = RR.apply(src_apply, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=R['rastyazhka_peredelka'])
         if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:
             chisla['nizy_neyasen'] = rep.get('причина')                                   # мягкое/круглое: нижней грани нет — ровняем по главной нижней, итог судят сторожа ниже
-            rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'])
+            rep = RR.apply(src_apply, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'])
         chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
         chisla['povernuto_nizom_grad'] = rep.get('наклон_до_град')
         iskaz = rep.get('искажение_формы')
@@ -392,6 +432,16 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         zhestkie = [p for p in (fc.get('причины') or []) if not any(m in p for m in R['myagkie_prichiny'])]
         chisla['forma_myagkie'] = [p for p in (fc.get('причины') or []) if p not in zhestkie]       # рябь граней: лечится выравниванием (forma_flat.py), глазом годной не видна — в заметки
         glaz_proverki = R['glazom_proverki'] + (R['glazom_proverki_rastyanutoj'] if glazom else ())      # glazom здесь непуст только из-за растяжки
+        perenos: list[str] = []
+        if R.get('postanovka_obshchaya', True):                                                    # совет 312: спорные коды (пропорции, зад, перекос…) — сомнение, не брак; твёрдые уже отсеяла постановка
+            try:
+                from tools.scout.konveyer import postanovka as PO
+            except ImportError:                                # pragma: no cover
+                import postanovka as PO  # type: ignore
+            somn = set(PO.DEFAULTS.get('somnenie') or ())
+            perenos = [p for p in zhestkie if kod_prichiny(p) in somn]
+            zhestkie = [p for p in zhestkie if p not in perenos]
+            glazom.extend(p + ' — решает глаз (сомнение по правилам постановки)' for p in perenos)
         ugly = fc.get('углы') or {}
         otkl = max([abs(ugly[a] - 90.0) for a in ('перед_бок', 'перед_верх', 'бок_верх') if ugly.get(a) is not None] or [90.0])
         na_glaz = [p for p in zhestkie if any(m in p for m in glaz_proverki) or ('углы формы косые' in p and otkl <= R['ugol_brak_grad'])]
@@ -399,7 +449,7 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         glazom.extend(p + ' — решает глаз' for p in na_glaz)
         if fc.get('итог') == 'огрех' and zhestkie:
             return NE_PROSHLA, 'форма: ' + '; '.join(zhestkie), chisla
-        if fc.get('итог') != 'ok' and not (fc.get('итог') == 'огрех' and (chisla['forma_myagkie'] or na_glaz) and not zhestkie):
+        if fc.get('итог') != 'ok' and not (fc.get('итог') == 'огрех' and (chisla['forma_myagkie'] or na_glaz or perenos) and not zhestkie):
             ne_prov = list(fc.get('не_проверено') or []) or ['огрех без причины' if fc.get('итог') == 'огрех' else 'нет причины']      # ждёт глаза, 0 долл., не переделка
         else:
             ne_prov = []
@@ -419,6 +469,7 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         chisla['nozhki_s_foto'] = lg
         if R['legs_match_zhestko'] and lg.get('primenimo') and lg.get('mismatch'):
             return NE_PROSHLA, f'ножки не как на фото: {lg.get("prichina") or "legs_match"}', chisla
+        glazom.extend(glazom_po)                                                                   # сомнения общей постановки — к тем, что ждут глаза
         if ne_prov or glazom:                                                                      # опоры меряются и тут: сомнение по форме не прячет висящую ногу
             chisla['glazom'] = ne_prov + glazom
             kandidat = os.path.join(os.path.dirname(dst), 'glb_forma_glazom.glb')                  # глазу есть что смотреть; «годна» — брать этот файл
@@ -485,7 +536,7 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
     if st == PROSHLA:
         chisla['polosa'] = 'godna'
     elif st == NE_PROSHLA:
-        kod = kod_prichiny(why)
+        kod = chisla.get('postanovka_kod') or kod_prichiny(why)                                  # код твёрдого брака постановки уже известен — по словам не гадаем
         chisla['polosa'] = 'brak'
         chisla['prichina_kod'] = kod
         chisla['prichiny_kody'] = sorted({kod_prichiny(x) for x in _prichiny_porozn(why)} | {kod})
