@@ -3,7 +3,7 @@ tier: 1
 topic: stock-and-dims
 scope: Размеры: наличие, честность, парсер, footprint
 tier2: "../domain/stock-and-dims.md"
-updated: 2026-11-18
+updated: 2026-12-12
 importance: high
 source: manual
 status: working
@@ -29,7 +29,6 @@ review_after: 2027-01-09
 Орматека по спальному месту (`dim_resolver.py:transformer_dims`, доказано для `bank_ready.py`); `drawing` — глубина
 диванов mnogomebeli/divanboss с чертежа (`drawing_dims.py` → `load3.py:_drawing_overlay`, ADR-0331): доказано, в приоры не идёт. Свет: порог высоты 1 см у люстры и бра.
 Категория без размеров — карантин, роль остаётся (ADR-0309, `dimless.py`).
-
 **Вылет люстры (ADR-0311):** подвеска ≤ потолок − 210 (`compose_gates.py:pendant_out`, `dim_resolver.py:pendant_drop`); потолок —
 `ceilingCm` квартиры, нет — 270 (`contracts/apartment.ts:DEFAULT_CEILING_CM`).
 

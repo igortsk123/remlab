@@ -6,6 +6,9 @@ import shutil
 import sys
 import tempfile
 import atexit
+import types
+
+import pytest
 
 from PIL import Image
 
@@ -184,3 +187,83 @@ def test_kartochka_tekstil_dve_mery_iz_pasporta_a_mebel_net():
 def test_dimless_odin_istochnik_tekstilya():
     assert DL.TEKSTIL_BEZ_VYSOTY == ('подушка', 'плед', 'шторы') and DL.bez_vysoty_po_prirode('Подушка')
     assert not DL.bez_vysoty_po_prirode('ковёр'), 'ковёр — не текстиль-исключение: он не 3D'
+
+
+@pytest.fixture
+def bez_torch(monkeypatch):
+    """Цепочка вырезки берёт torch только внутри функций: в CI без него подставляется пустой модуль (как в tests_cutout_one), после теста убирается."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        monkeypatch.setitem(sys.modules, 'torch', types.ModuleType('torch'))
+
+
+def _kadr(path, a_kraj=0, w=900, h=700, box=(100, 80, 800, 640)):
+    """Кадр MCP: предмет прямоугольником внутри прозрачного поля (a_kraj=0) или на сплошном фоне (a_kraj=255 — интерьер)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    im = Image.new('RGBA', (w, h), (210, 210, 210, a_kraj))
+    im.paste(Image.new('RGBA', (box[2] - box[0], box[3] - box[1]), (150, 90, 50, 255)), box[:2])
+    im.save(path)
+
+
+def _katalog(iz, nomera, rol):
+    from tools.scout.konveyer.kontrakt import sha_fayla
+    rows = {}
+    for n in nomera:
+        p = os.path.join(iz, n.replace(':', '_') + '.rgba.png')
+        _png(p)
+        rows[n] = {'role': rol, 'name': n, 'image_url': 'u', 'input_png_sha256': sha_fayla(p)}
+    json.dump(rows, open(os.path.join(iz, 'inputs.json'), 'w'))
+    return rows
+
+
+def test_sobrat_foto_vhoda_iz_mcp_glavnee_kataloga_i_bez_vyrezki_setyu(bez_torch):
+    """ADR-0452: у divan.ru на вход идёт кадр MCP с родной альфой (свой холст), а не прежняя вырезка каталога; интерьер и чужой магазин — каталог; повторный запуск каталог не портит."""
+    from tools.scout.konveyer.kontrakt import sha_fayla
+    from tools.scout.salad import cutout_origin as CO
+    iz, f75, out = (tempfile.mkdtemp(prefix='n-', dir=TMP) for _ in range(3))
+    ids = ['112923:1', '112923:2', '93965:3']
+    _katalog(iz, ids, 'стол')
+    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
+    _kadr(os.path.join(f75, '112923_2', 'v0.png'), a_kraj=255)
+    _kadr(os.path.join(f75, '93965_3', 'v0.png'))
+    dop = {'vyrezki': iz, 'roli': {n: 'стол' for n in ids}, 'razmery': {n: OK3 for n in ids}}
+    bylo = sha_fayla(os.path.join(iz, '112923_1.rgba.png'))
+    V.sobrat(ids, dop, {n: OK3 for n in ids}, os.path.join(f75, 'net'), iz, out)          # первый проход: фото MCP нет — в новой папке ссылки на каталог
+    res = V.sobrat(ids, dop, {n: OK3 for n in ids}, f75, iz, out)
+    assert res['ostalis'] == ids and res['itog']['vyrezka_iz_mcp'] == ['112923:1'], res
+    assert res['itog']['staraya_iz_kataloga'] == {'112923:2': 'кадр MCP не вырезка (непрозрачные края)'}, res['itog']
+    rows = json.load(open(os.path.join(out, 'inputs.json')))
+    row = rows['112923:1']
+    put = os.path.join(out, '112923_1.rgba.png')
+    assert (row['metod'], row['kadr'], row['size']) == ('mcp_alpha', 'v0.png', [900, 700]) and 'divan-mcp-alpha' in json.dumps(row['origin']), row
+    assert not os.path.islink(put) and row['input_png_sha256'] == sha_fayla(put) and CO.check_png(put, row) == [], CO.check_png(put, row)
+    assert sha_fayla(os.path.join(iz, '112923_1.rgba.png')) == bylo, 'вырезка каталога не переписана через ссылку'
+    assert 'metod' not in rows['93965:3'] and os.path.islink(os.path.join(out, '93965_3.rgba.png')), 'не MCP-магазин — каталог'
+
+
+def test_vhod_iz_mcp_beret_pervyj_godnyj_po_vorotam_kadr(monkeypatch, bez_torch):
+    """Главный кадр отвергнут воротами (выдвинут ящик) — на вход идёт следующий годный; все отвергнуты — из MCP ничего не берём."""
+    import views_gate as VG
+    f75 = tempfile.mkdtemp(prefix='g-', dir=TMP)
+    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
+    _kadr(os.path.join(f75, '112923_1', 'v1.png'), box=(100, 300, 800, 500))
+    json.dump([{'id': '112923_1', 'files': [{'file': 'v0.png'}, {'file': 'v1.png'}]}], open(os.path.join(f75, 'index.json'), 'w'))
+    json.dump({'products': [{'id': '112923_1', 'v1plus_cutouts': [{'view': 'v1.png', 'tier': 'whole'}]}]}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
+    pravila = os.path.join(f75, 'pravila.json')
+    monkeypatch.delenv('VIEWS_GATE_FOTO75', raising=False)
+    json.dump({'verdicts': {'112923_1': {'reject': {'v0.png': 'выдвинут ящик'}}}}, open(pravila, 'w'))
+    dst = os.path.join(f75, 'vhod.png')
+    row, pochemu = V.vhod_iz_mcp('112923:1', 'комод', {}, f75, dst, pravila)
+    assert row and row['kadr'] == 'v1.png', (row, pochemu)
+    json.dump({'verdicts': {'112923_1': {'reject': {'v0.png': 'ящик', 'v1.png': 'деталь'}}}}, open(pravila, 'w'))
+    row, pochemu = V.vhod_iz_mcp('112923:1', 'комод', {}, f75, dst + '2', pravila)
+    assert row is None and pochemu == 'ни один кадр MCP не прошёл ворота ракурсов' and not os.path.exists(dst + '2'), pochemu
+
+
+def test_vhod_iz_mcp_rol_so_svoim_shagom_vyrezki_ostaetsya_kak_byla(bez_torch):
+    """Зеркалу правило требует шаг «стекло» (cutout-role-steps.json) — родная альфа его не заменяет."""
+    f75 = tempfile.mkdtemp(prefix='z-', dir=TMP)
+    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
+    row, pochemu = V.vhod_iz_mcp('112923:1', 'зеркало', {}, f75, os.path.join(f75, 'vhod.png'))
+    assert row is None and pochemu.startswith('метка для роли не проходит'), (row, pochemu)

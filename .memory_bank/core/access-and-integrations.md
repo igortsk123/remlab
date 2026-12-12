@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: access-and-integrations
-scope: Интеграции/доступы — ключи, клиенты
+scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
 updated: 2026-11-30
 importance: high

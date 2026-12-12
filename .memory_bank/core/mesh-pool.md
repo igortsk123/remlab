@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: mesh-pool
-scope: Пул нод Salad — группы, тарифы, деньги, стопоры
+scope: Пул нод Salad — тарифы, деньги
 tier2: "../domain/mesh-pool-ops.md"
 updated: 2026-12-05
 importance: high
