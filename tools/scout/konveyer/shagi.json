@@ -3,6 +3,8 @@
  "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": true,
+ "posle_otkaza": ["upak", "list"],
+ "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_cvet": "glb_forma", "glb": "glb_cvet"},
  "shagi": {
   "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
           "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"},

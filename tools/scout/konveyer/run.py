@@ -7,6 +7,8 @@
 • Повтор той же команды пересчитывает ТОЛЬКО шаги, у которых сменился хеш входа (имя шага, версия его кода, sha входных файлов): стоит 0.
 • `--suho` — без Salad: шаги с «mashina: true» не вызываются, ответ ne_provereno «нужна машина (--suho)»; они не бывают «прошла».
 • После отказа шага (ne_proshla) следующие не запускаются (`ostanovka_posle_otkaza`): деньги не тратим на отклонённую форму; у них ne_provereno.
+  Ключ `posle_otkaza` (список имён) — кроме этих шагов: они идут и после брака (упаковка и лист — модель у бракованного тоже есть);
+  только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
@@ -231,27 +233,35 @@ def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
+    zamena = cfg.get('zamena_vhoda') or {}                                        # брак не останавливает (shagi-k2.json): шаг не дал файла — дальше идёт предыдущий
+    for imya_f in sh.get('vhod', []):
+        zapas = zamena.get(imya_f)
+        while zapas and imya_f not in tovar.fayly:
+            if zapas in tovar.fayly:
+                tovar.fayly[imya_f] = tovar.fayly[zapas]
+            zapas = zamena.get(zapas)
     vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
+    stop = None if imya in (cfg.get('posle_otkaza') or ()) and not sh.get('mashina') else st.stop   # брак выше этому шагу не помеха
     z = pas.zapis(imya)
     dsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst, bez_koda=True)
     st.dannye[imya] = dsha
-    if st.stop is None and pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho) and _kod_bez_novogo_vhoda(st, sh, z, dsha, kontekst):
+    if stop is None and pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho) and _kod_bez_novogo_vhoda(st, sh, z, dsha, kontekst):
         if z:
             _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)
         return 'propusk', None, vsha                                                # сменился только код шага, вход тот же, результат цел — не пересчитываем
-    if st.stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
+    if stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
         if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
-            st.stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'            # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
+            st.stop = st.stop or f'шаг {imya} не прошёл: {z.get("prichina", "")}'  # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
         if z:
             _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)   # шаг не менялся, «не относится» всё равно ведёт дальше
         return 'propusk', None, vsha                                                # ничего не изменилось — стоит 0
-    if st.stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
+    if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
         return 'propusk', None, vsha                                                # «не запускался» уже записано при том же входе — повтор стоит 0
     tovar.razresheno = frozenset(sh.get('vhod', []))                               # шаг читает ТОЛЬКО объявленные в shagi.json входы
-    if st.ne_prim is not None and st.stop is None:
+    if st.ne_prim is not None and stop is None:
         return 'rez', K.ne_primenyaetsya(st.ne_prim), vsha                       # не ne_provereno: шаг к товару не относится, а не «не успели»
-    if st.stop is not None:
-        return 'rez', K.ne_provereno(f'не запускался: {st.stop}'), vsha
+    if stop is not None:
+        return 'rez', K.ne_provereno(f'не запускался: {stop}'), vsha
     if R['f'] is None:
         return 'rez', K.ne_provereno(R['net']), vsha
     net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
@@ -330,7 +340,7 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     st.dollary += rez.dollary
     st.schitano.append(imya)
     if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
-        st.stop = f'шаг {imya} не прошёл: {rez.prichina}'
+        st.stop = st.stop or f'шаг {imya} не прошёл: {rez.prichina}'       # причина — первого брака
     _ne_prim_zapomnit(st, imya, rez.status, rez.prichina, cfg)
 
 
