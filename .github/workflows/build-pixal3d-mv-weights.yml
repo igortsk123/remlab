@@ -62,18 +62,22 @@ jobs:
       - name: Вход в GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Сборка и пуш (слои ≤ ~5,2 ГиБ, без атрибуций)
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157; совет 305, 4.8): нарушение — образ не собирается и не публикуется; правит рецепт только советник
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.pixal3d-mv" --workflow .github/workflows/build-pixal3d-mv-weights.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка (слои ≤ ~5,2 ГиБ; веса DiT в bf16 — преобразование внутри RUN; токен — секретом сборки)
         env:
           BASE: ${{ inputs.base || 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DOCKER_BUILDKIT: '1'
         run: |
           set +e
-          docker buildx create --name mvw --driver docker-container --use >/dev/null
-          docker buildx build --progress=plain --provenance=false --sbom=false \
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain \
             --secret id=hf_token,env=HF_TOKEN --build-arg BASE="$BASE" \
-            -f "$CTX/Dockerfile.pixal3d-mv" -t "$IMAGE" "$CTX" \
-            --metadata-file meta.json \
-            --output "type=image,name=$IMAGE,push=true,compression=gzip,compression-level=1" > build.log 2>&1
+            -f "$CTX/Dockerfile.pixal3d-mv" -t "$IMAGE" "$CTX" > build.log 2>&1
           rc=$?
           tail -60 build.log
           if [ "$rc" -ne 0 ]; then
@@ -81,13 +85,28 @@ jobs:
             exit "$rc"
           fi
           grep -q "$HF_TOKEN" build.log && { echo "::error::токен HF попал в лог сборки"; exit 1; }
+          df -h / | tail -1
           true
+
+      - name: Рецепт образа Salad — слои весов (после сборки, до push)
+        run: |
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Запуск образа без сети — комплект весов (revision, блоки DiT в bf16) и einops на месте
+        run: |
+          docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "$IMAGE" -c "import einops; print('einops', einops.__version__)"
+          # скрипт и список в образе — не слоем кода (bind при сборке): для проверки подключаем те же файлы из репозитория
+          docker run --rm --network none -e HF_HUB_OFFLINE=1 -v "$PWD/$CTX/mv_weights_fetch.py:/mvw/mv_weights_fetch.py:ro" -v "$PWD/$CTX/mv_weights.json:/mvw/mv_weights.json:ro" \
+            --entrypoint python3 "$IMAGE" /mvw/mv_weights_fetch.py --check
+
+      - name: Публикация в GHCR
+        run: docker push "$IMAGE" | tee push.log
 
       - name: Digest, размер, слои
         run: |
-          DIGEST=$(python3 -c "import json; print(json.load(open('meta.json'))['containerimage.digest'])")
-          REF="${IMAGE%:*}@$DIGEST"
-          docker buildx imagetools inspect "$REF" --raw > manifest.json
+          REF=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          docker manifest inspect "$REF" > manifest.json
           python3 - "$REF" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json, sys
           m = json.load(open('manifest.json'))
@@ -95,17 +114,8 @@ jobs:
           tot = sum(l['size'] for l in L)
           print('### Образ Pixal3D «несколько фото» с весами _mv')
           print(f'- по digest: `{sys.argv[1]}`  → в dop конвейера: `mv_image`')
-          print(f'- слоёв: {len(L)}, сжатый размер: **{tot / 2**30:.2f} ГиБ** (лимит образа 35)')
+          print(f'- слоёв: {len(L)}, сжатый размер: **{tot / 2**30:.2f} ГиБ** (гейт 28, лимит образа 35)')
           print('- крупнейшие слои, ГиБ:', sorted((round(l["size"] / 2**30, 2) for l in L), reverse=True)[:8])
-          assert tot / 2**30 <= 35, 'образ больше 35 ГиБ'
+          if tot / 2**30 > 28:
+              raise SystemExit('образ больше 28 ГиБ сжатого (рецепт 4.6)')
           PY
-
-      - name: Запуск образа без сети — комплект весов и einops на месте
-        run: |
-          DIGEST=$(python3 -c "import json; print(json.load(open('meta.json'))['containerimage.digest'])")
-          docker buildx rm mvw --force >/dev/null 2>&1 || true      # кэш сборки (≈ весь образ) держит диск: без этого pull 31 ГиБ упал «no space left» (прогон 48959813775)
-          docker system prune -af --volumes >/dev/null 2>&1 || true
-          df -h / | tail -1
-          docker pull "${IMAGE%:*}@$DIGEST" >/dev/null
-          docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "${IMAGE%:*}@$DIGEST" -c "import einops; print('einops', einops.__version__)"
-          docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "${IMAGE%:*}@$DIGEST" /app/mv_weights_fetch.py --check
