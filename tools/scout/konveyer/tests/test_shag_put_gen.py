@@ -484,6 +484,14 @@ def test_skvoznoj_progon_povtor_stoit_nol_i_suho():
     assert rs['shagi'] == {'put': 'proshla', 'gen': 'ne_provereno'} and z2.calls == [], rs
 
 
+def test_gen_komanda_create_wait_min_iz_dop():
+    """Образ с весами (≈23,5 ГиБ) создаётся дольше 10 мин: dop.gen_create_wait_min → `--create-wait-min` драйверу пробы; без ключа команда прежняя, гашение ключа не получает."""
+    s0, _ = G.komanda('odno', {}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    s1, p1 = G.komanda('odno', {'gen_create_wait_min': 40}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    assert '--create-wait-min' not in s0 and s1[s1.index('--create-wait-min') + 1] == '40' and '--create-wait-min' not in p1
+    assert [x for x in s1 if x not in ('--create-wait-min', '40')] == s0
+
+
 def main() -> int:
     n = 0
     for name, fn in sorted(globals().items()):
