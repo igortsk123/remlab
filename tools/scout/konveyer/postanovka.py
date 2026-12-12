@@ -342,6 +342,23 @@ def merki(V, F, kar, R, RR):
     return rep, brak, glazom
 
 
+# ---------- 5б. волны плоского фасада (З21) ----------
+def volny_fasada(V, F, kar, R):
+    """Волнистость плоского фасада корпусной мебели воротами (план konveyer-75-vse-01 З21): мерка `volnistost.izmerit_vershiny`, порог `max_volna_mm` — в rules/forma-check.json:volnistost.
+    → (шаг для паспорта, строка «глазом» | None). Это пометка, не брак и не стоп: порог — гипотеза, сверять с глазом; не корпусная или не измерить — шаг без пометки."""
+    if not R.get('volny_vorota', True):
+        return {'status': 'vyklyuchen'}, None
+    try:
+        import volnistost as VO
+        r = VO.izmerit_vershiny(V, F, kar.get('role') or '')
+    except Exception as e:  # noqa: BLE001 — мерка косметическая: сбой не рушит постановку
+        return {'status': 'ne_provereno', 'prichina': f'{type(e).__name__}: {str(e)[:100]}'}, None
+    shag = {'status': r['status'], 'prichina': r.get('prichina') or '', 'chisla': r.get('chisla') or {}}
+    if r['status'] == 'ne_proshla':
+        return shag, f'волны фасада: {r["prichina"]} — смотрит глаз (пометка, не брак)'
+    return shag, None
+
+
 # ---------- 6. опоры ----------
 def opory(V, F, kar, R):
     import shag_forma as SF
@@ -496,6 +513,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
                 h['brak'].append((SF.kod_prichiny(p_), 'форма: ' + p_))
         if fc.get('итог') == 'не проверено':
             h['ne_provereno'] += ['сторож формы: ' + x for x in (fc.get('не_проверено') or ['нет причины'])]
+        vf, vf_txt = volny_fasada(V3, F1, kar, R)
+        h['shagi']['volny'] = vf
+        if vf_txt:
+            h['glazom'].append(vf_txt)
         o, why_o = opory(V3, F1, kar, R)
         h['shagi']['opory'] = o
         if why_o:

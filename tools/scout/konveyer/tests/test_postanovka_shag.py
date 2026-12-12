@@ -79,3 +79,26 @@ def test_vybor_180_yasnaya_raznica_ne_trogaet_vybor():
     R = PO.DEFAULTS
     assert PO.vybor_180(2, 0.95, 0.80, R) == (2, False)                # разница ≥ порога — силуэт решил, k0 остаётся
     assert PO.vybor_180(0, 0.80, 0.95, R) == (0, False)
+
+
+def test_volny_fasada_vorota_pometka_ne_brak(monkeypatch):
+    """З21: волна выше порога — пометка «глазом» (не брак, не стоп); ровный фасад и сбой мерки — без пометки; выключатель в rules."""
+    import sys
+    import types
+    import numpy as np
+    vo = types.ModuleType('volnistost')
+    vo.izmerit_vershiny = lambda v, f, role='': {'status': 'ne_proshla', 'prichina': 'волнистость фасада 2.4 мм (95-й процентиль) > 1 мм', 'chisla': {'vol_p95_mm': 2.4}}
+    monkeypatch.setitem(sys.modules, 'volnistost', vo)
+    V, F = np.zeros((3, 3)), np.array([[0, 1, 2]])
+    sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)
+    assert sh['status'] == 'ne_proshla' and sh['chisla']['vol_p95_mm'] == 2.4 and 'смотрит глаз' in txt and 'не брак' in txt
+    vo.izmerit_vershiny = lambda v, f, role='': {'status': 'proshla', 'prichina': '', 'chisla': {'vol_p95_mm': 0.3}}
+    assert PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)[1] is None
+
+    def boom(*a, **k):
+        raise ValueError('нет карты глубины')
+    vo.izmerit_vershiny = boom
+    sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)
+    assert sh['status'] == 'ne_provereno' and txt is None
+    sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, dict(PO.DEFAULTS, volny_vorota=False))
+    assert sh['status'] == 'vyklyuchen' and txt is None
