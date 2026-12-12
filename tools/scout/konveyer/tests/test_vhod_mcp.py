@@ -89,8 +89,10 @@ def test_sobrat_karta_iz_kartochki_razmery_sm_zachityvaetsya():
     _png(os.path.join(iz, '93965_8.rgba.png'))
     json.dump({'93965:8': {'role': 'стенка', 'name': 'x', 'image_url': 'u', 'input_png_sha256': sha_fayla(os.path.join(iz, '93965_8.rgba.png'))}}, open(os.path.join(iz, 'inputs.json'), 'w'))
     dop = {'vyrezki': iz, 'roli': {'93965:8': 'стенка'}, 'razmery': {'93965:8': {'sh': 0, 'g': 143, 'v': 45}}, 'kartochki': {'93965:8': {'razmery_sm': [200, 45, 143]}}}
+    dop['razmery_stranicy'] = {'93965:8': {'pometka': 'на фото декор — в модели'}}          # замечание со страницы товара доходит до пометок входа
     res = V.sobrat(['93965:8'], dop, {}, f75, iz, out)
     assert res['ostalis'] == ['93965:8'] and res['dop']['razmery']['93965:8']['sh'] == 200, res
+    assert 'на фото декор — в модели' in res['itog']['pometki']['93965:8'], res['itog']
     dop['kartochki'] = {}
     res2 = V.sobrat(['93965:8'], dop, {}, f75, iz, tempfile.mkdtemp(prefix='k2-', dir=TMP))
     assert res2['ostalis'] == [] and res2['otsev']['93965:8'].startswith(V.LINE_NET_V_KARTE), res2
