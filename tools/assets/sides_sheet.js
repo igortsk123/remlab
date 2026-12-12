@@ -35,7 +35,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-const L = ${JSON.stringify(site.light)}, FOV = ${JSON.stringify(site.fov)};
+const L = ${JSON.stringify(site.light)}, FOV = ${JSON.stringify(site.fov)}, ROOM = ${JSON.stringify(spec.room || null)}, AZ = THREE.MathUtils.degToRad(${JSON.stringify(it.az || 0)});
 const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
 r.setSize(${viewer.width}, ${viewer.height}, false); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = L.exposure;
 const sc = new THREE.Scene(); sc.background = new THREE.Color(0xffffff);
@@ -47,10 +47,39 @@ const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
 loader.load('https://models.local/m.glb', (g) => {
   sc.add(g.scene);
   const box = new THREE.Box3().setFromObject(g.scene); const c = box.getCenter(new THREE.Vector3()); const rad = box.getBoundingSphere(new THREE.Sphere()).radius;
-  const cam = new THREE.PerspectiveCamera(FOV, 1, 0.01, 100);
-  window.__shot = (th, polar, k) => {
+  const cam = new THREE.PerspectiveCamera(ROOM ? ROOM.fov : FOV, 1, 0.01, 100);
+  // габарит в осях модели «перёд = +z» (az — азимут переда)
+  g.scene.rotation.y = -AZ; g.scene.updateMatrixWorld(true);
+  const fb = new THREE.Box3().setFromObject(g.scene), size = fb.getSize(new THREE.Vector3()), fc = fb.getCenter(new THREE.Vector3());
+  window.__gabarit = [size.x, size.y, size.z];
+  if (ROOM) {                                                                    // модель на полу у дальней стены, передом к камере
+    g.scene.position.set(-fc.x, -fb.min.y, -fc.z);
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    const ext = Math.max(4, rad * 2), s = sun.shadow;
+    sun.castShadow = true; s.mapSize.set(1024, 1024); s.bias = -0.0005;
+    Object.assign(s.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 0.5, far: 40 }); s.camera.updateProjectionMatrix();
+    g.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const back = -size.z / 2 - ROOM.wall_gap_m, left = -(size.x / 2 + ROOM.side_gap_m), H = ROOM.wall_h_m;
+    const plane = (w, h, color, x, y, z, rx, ry) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }));
+      m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.receiveShadow = true; sc.add(m);
+    };
+    plane(12, 8, ROOM.floor, left + 6, 0, back + 4, -Math.PI / 2, 0);
+    plane(12, H, ROOM.wall, left + 6, H / 2, back, 0, 0);
+    plane(8, H, ROOM.side_wall, left, H / 2, back + 4, 0, Math.PI / 2);
+    plane(ROOM.door_m[0], ROOM.door_m[1], ROOM.door, -(size.x / 2 + 0.25 + ROOM.door_m[0] / 2), ROOM.door_m[1] / 2, back + 0.003, 0, 0);
+    const grid = new THREE.GridHelper(16, Math.round(16 / ROOM.cell_m), ROOM.grid, ROOM.grid); grid.position.set(left + 8, 0.002, back + 8); sc.add(grid);
+  } else { g.scene.rotation.y = 0; g.scene.updateMatrixWorld(true); }
+  window.__shot = (th, polar, k, target) => {
+    if (ROOM) {
+      const t = THREE.MathUtils.degToRad(th) - AZ, cy = size.y / 2;
+      const dist = Math.max(ROOM.min_dist_m, size.length() / 2 / Math.sin(THREE.MathUtils.degToRad(ROOM.fov / 2)) * ROOM.fit_k);
+      cam.position.set(dist * Math.sin(t), Math.max(ROOM.eye_m, cy + 0.2), dist * Math.cos(t)); cam.lookAt(0, cy, 0); r.render(sc, cam); return;
+    }
     const d = rad / Math.sin(THREE.MathUtils.degToRad(FOV / 2)) * k, t = THREE.MathUtils.degToRad(th), p = THREE.MathUtils.degToRad(polar);
-    cam.position.set(c.x + d * Math.sin(p) * Math.sin(t), c.y + d * Math.cos(p), c.z + d * Math.sin(p) * Math.cos(t)); cam.lookAt(c); r.render(sc, cam);
+    const a = c.clone();                                                         // крупный план: смотрим в точку габарита, а не в центр
+    if (target) a.add(new THREE.Vector3(Math.cos(AZ), 0, -Math.sin(AZ)).multiplyScalar(target[0] * size.x)).add(new THREE.Vector3(Math.sin(AZ), 0, Math.cos(AZ)).multiplyScalar(target[2] * size.z)).add(new THREE.Vector3(0, target[1] * size.y, 0));
+    cam.position.set(a.x + d * Math.sin(p) * Math.sin(t), a.y + d * Math.cos(p), a.z + d * Math.sin(p) * Math.cos(t)); cam.lookAt(a); r.render(sc, cam);
   };
   window.__clay = (cl) => g.scene.traverse((o) => { if (o.isMesh) { o.material = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: cl.metallic, roughness: cl.roughness }); } });
   window.__ready = true;
@@ -61,10 +90,11 @@ loader.load('https://models.local/m.glb', (g) => {
     const err = await page.evaluate(() => window.__err);
     if (err) throw new Error('загрузка модели: ' + err);
     fs.mkdirSync(`${spec.out}/${it.id}`, { recursive: true });
+    rep.gabarit = await page.evaluate(() => window.__gabarit);
     const shoot = async (suffix) => {
       for (const o of it.orbits) {
         const [th, polar, rad] = o.orbit.split(' ').map((x) => parseFloat(x));
-        await page.evaluate(([a, b, k]) => window.__shot(a, b, k), [th, polar, (rad / 100) * site.distance_k]);
+        await page.evaluate(([a, b, k, tg]) => window.__shot(a, b, k, tg), [th, polar, (rad / 100) * site.distance_k, o.target || null]);
         await page.waitForTimeout(viewer.settle_ms);
         await page.locator('#c').screenshot({ path: `${spec.out}/${it.id}/${o.tag}${suffix}.png` });
         if (!suffix) rep.tags.push(o.tag);
