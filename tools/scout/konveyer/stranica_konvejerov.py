@@ -505,6 +505,20 @@ def zapisat_zamenoj(put: str, tekst: str) -> None:
     os.replace(put + '.new', put)
 
 
+def chitat_peredy(maski) -> dict:
+    """{sha версии: угол вокруг вертикали, градусы} из записей прогона «перёд к камере» (`pered` в настройке); не решённый перёд не берём."""
+    out = {}
+    for put in razvernut(maski):
+        try:
+            with open(put, encoding='utf-8') as f:
+                z = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if z.get('sha') and z.get('pered') and z.get('yaw_grad') is not None:
+            out[z['sha']] = float(z['yaw_grad'])
+    return out
+
+
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
     """Пишет `out/index.html` (+ foto/, modeli/, versii.json). `tolko_novye` — сжимать лишь самую новую модель товара (быстрый первый проход).
     → {ключ вкладки: {всего, моделей, версий, не_сжато, ok, proverka, brak, ?, net}}."""
@@ -516,6 +530,12 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     privyazki = pamyat.get('privyazki') or {}
     vkladki = [(k, tovary_konvejera(k, kart, sha, (pamyat.get('pomnim') or {}).get(k['klyuch']) or {}, privyazki.setdefault(k['klyuch'], {}), out))
                for k in nastrojka['konvejery']]
+    peredy = chitat_peredy(nastrojka.get('pered'))
+    for _, tovary in vkladki:
+        for t in tovary.values():
+            for s, v in t['versii'].items():
+                if s in peredy:
+                    v['yaw_novyj'] = peredy[s]
     obshchie_foto = {}
     for _, tovary in vkladki:
         for n, t in tovary.items():
@@ -594,6 +614,7 @@ def otpechatok(nastrojka: dict) -> tuple:
     for k in nastrojka['konvejery']:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
+    puti += razvernut(nastrojka.get('pered'))
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
 
