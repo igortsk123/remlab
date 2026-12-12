@@ -60,6 +60,30 @@ describe("навести камеру на предмет", () => {
     expect(Math.abs(s.x - 155)).toBeGreaterThan(90);                               // ушли в сторону от шкафа
   });
 
+  // спальня демо 597×293, заказ фото 12.12: шкаф у западной стены, между ним и кроватью 140 см; камера стояла у торца шкафа
+  it("шкаф в тесноте — подходим с лица, а не поворачиваемся к боковине (спальня демо 12.12)", () => {
+    const bedroom = { id: "bedroom-1", x: 0, y: 0, w: 597, d: 293 } as unknown as Room;
+    const wardrobe: Obstacle = { x: 25, y: 164.5, w: 137, d: 50, h: 212, rot: 90 };
+    const bed: Obstacle = { x: 298.5, y: 110, w: 177, d: 220, h: 115, rot: 0 };
+    const ar: WalkArea = { rooms: [bedroom], passages: [], marginCm: 28, obstacles: [bed, wardrobe], bodyCm: 20 };
+    for (const from of [{ x: 64, y: 45 }, { x: 523, y: 243 }]) {
+      const s = frameSpot(ar, from, wardrobe);
+      expect(s.kind).toBe("move");
+      expect(canStand(ar, s.x, s.y)).toBe(true);
+      expect(obstacleDistanceCm(wardrobe, s.x, s.y)).toBeGreaterThanOrEqual(90);
+      expect(s.x - wardrobe.x).toBeGreaterThanOrEqual(Math.hypot(s.x - wardrobe.x, s.y - wardrobe.y) * 0.5);   // лицо шкафа смотрит на +x
+    }
+  });
+
+  it("шкаф: стоим сбоку на нужном расстоянии — переходим к лицу; диван сбоку — только поворот, как прежде", () => {
+    const wardrobe: Obstacle = { x: 220, y: 40, w: 100, d: 50, h: 210, rot: 0 };
+    const s = frameSpot(area([wardrobe]), { x: 40, y: 45 }, wardrobe);
+    expect(s.kind).toBe("move");
+    expect(s.y - wardrobe.y).toBeGreaterThanOrEqual(Math.hypot(s.x - wardrobe.x, s.y - wardrobe.y) * 0.5);
+    const low: Obstacle = { ...wardrobe, h: 80 };
+    expect(frameSpot(area([low]), { x: 40, y: 45 }, low).kind).toBe("turn");
+  });
+
   it("встать негде — только поворот на месте", () => {
     const tiny = { id: "living", x: 0, y: 0, w: 120, d: 120 } as unknown as Room;
     const box: Obstacle = { x: 60, y: 60, w: 40, d: 40, rot: 0, h: 80 };
