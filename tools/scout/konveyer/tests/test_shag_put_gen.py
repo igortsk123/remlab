@@ -335,9 +335,13 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     assert r.status == 'ne_proshla' and 'нет размеров' in r.prichina, r
     r = S.run(tovar(EMPTY, kt), kt).proverit()
     assert r.status == 'ne_proshla' and 'вырезка пустая' in r.prichina, r             # слова словаря povtor.py: «вырезка пуст» → рычаг «следующее фото»
-    kd = kont(razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 30}})                         # подушка: в карточке два габарита — это не «нет размеров»
+    kd = kont(razmery={SK[B]: {'sh': 50, 'g': 30, 'v': 0}})                         # как 112923:17736135220876328671 (прогон A 12.12): два габарита из трёх — форма откажет «нет размеров карточки»
     rd = S.run(tovar(B, kd), kd).proverit()
-    assert rd.status == 'proshla' and rd.chisla['razmerov_iz_3'] == 2, rd
+    assert rd.status == 'ne_proshla' and 'нет размеров в карточке' in rd.prichina and 'известно 2 из 3' in rd.prichina and not rd.vyhod, rd
+    kk = kont(razmery={SK[B]: {'sh': 50, 'g': 30, 'v': 0}}, kartochki={SK[B]: {'razmery_sm': [50, 40, 30]}})   # форма достроит габариты из kartochki — put пропускает
+    assert S.run(tovar(B, kk), kk).proverit().status == 'proshla'
+    kt3 = kont(razmery={SK[B]: {'sh': 50, 'g': 30, 'v': 40}})
+    assert S.run(tovar(B, kt3), kt3).proverit().chisla['razmerov_iz_3'] == 3
     k2 = kont(razmery=None)
     del k2.dop['razmery']
     r = S.run(tovar(B, k2), k2)

@@ -14,7 +14,8 @@
 
 Отказы ДО генерации (совет 91 § 3, 0 долл.): тип не 3D (ковёр, картина — `no_3d_gate`), нет ни одного размера, пустая маска, нет пригодного фото → `ne_proshla` с причиной
 словами словаря `povtor.py` (пустая вырезка → рычаг «следующее фото»; остальное — стоп без трат). Нет данных (роль, размеры не переданы, ракурсы не проверены) → `ne_provereno`.
-Неполные размеры (в карточке два из трёх габаритов — подушка, полка) — не отказ: число пишется в `chisla.razmerov_iz_3`.
+Размеры — тем же критерием, что у шага «форма» (ей нужны все три габарита: ширина, высота, глубина; иначе «нет размеров карточки» уже ПОСЛЕ платной генерации — прогон A 12.12, 112923:17736135220876328671, 0,023 долл.):
+меньше трёх габаритов и нет `dop['kartochki'][номер]` (razmery_sm или params), из которых форма их достроит → `ne_proshla` «нет размеров в карточке» до генерации.
 Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`; читаем foto_glavnoe, seed_formy_plus, seed_tekstury_plus, put): `foto_glavnoe` > 0 берёт `<вырезки>/<товар>.f<N>.rgba.png` (метка — `inputs.json[товар].foto_dop[N].input_png_sha256`),
 `put: "mv"` без второго ракурса — `ne_proshla`; попытка в хеш входа идёт через `shagi.json` (`popytka`), в `vneshnij_vhod` — только размеры. В паспорт `put` для `povtor.py`: `rakursov_raznyh`, `foto_vsego`, `vrashchayushcheesya` (из строки входа).
 
@@ -103,6 +104,13 @@ def _razmerov(rz) -> int:
     return n
 
 
+def _forma_dostroit(kontekst, nomer: str) -> bool:
+    """Достроит ли шаг «форма» габариты сам — по ЕГО же коду (`shag_forma.kartochka`): из dop["kartochki"][номер] (razmery_sm / params). Паспорт put ещё не записан — подставной товар без паспорта."""
+    from types import SimpleNamespace
+    from . import shag_forma as F
+    return bool(F.kartochka(SimpleNamespace(nomer=nomer, papka=os.path.join(os.sep, 'nonexistent-put-probe')), kontekst).get('card_cm'))
+
+
 def _vyrezka_pusta(path: str) -> bool:
     """Вырезка без единого непрозрачного пикселя — генерировать нечего (рычаг `следующее фото`, 0 долл.)."""
     try:
@@ -163,10 +171,10 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
             return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
         return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
     rz, est_dannye = _razmery(dop, row, nomer)
-    if not _razmerov(rz):
-        if not est_dannye:
-            return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
-        return _ne_proshla('нет размеров в карточке: пропорции не проверить — генерацию не запускаем')
+    if not _razmerov(rz) and not est_dannye:
+        return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
+    if _razmerov(rz) < 3 and not _forma_dostroit(kontekst, nomer):
+        return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — шагу «форма» нужны все три, пропорции не проверить; генерацию не запускаем')
     if _vyrezka_pusta(cut):
         return _ne_proshla('вырезка пустая: на маске нет ни одного пикселя товара', chisla={'foto_glavnoe': pop['foto']})
     try:
