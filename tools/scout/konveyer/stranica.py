@@ -421,9 +421,10 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
     rashod = potracheno(vse)
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     brak = kol['forma'] + kol['cvet']
+    from . import zhurnal_tovara as ZH
     head = (f'<h1>Итог по {n} товарам</h1><div class=big><span class="n ok">прошли проверки: {proshli}</span><span class=n>брак: {brak}</span>'
             f'<span class=n>не доделаны: {n - proshli - brak - zerk - ne3d}</span><span class=n>ковры и картины: {ne3d}</span><span class=n>зеркала: {zerk}</span></div>'
-            f'<div class=s>Потрачено: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон).</div>'
+            f'<div class=s>Потрачено: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон) · {esc(ZH.uchet_ot())}.</div>'
             + ('<div class=s><a href="foto.html">Каких фото не хватает →</a></div>' if os.path.exists(os.path.join(out, 'foto.html')) else '')
             + (f'<div class=r>Не прочитались данные по товарам: {len(bitye)}</div>' if bitye else ''))
     body = ''.join(f'<section id={g}><h2>{esc(t)} — {kol[g]}</h2><p class=help>{esc(h)}</p>{"".join(gr[g])}</section>' for g, t, h in GRUPPY if gr[g])
