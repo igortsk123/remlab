@@ -84,6 +84,9 @@ ok('пороги проб в пределах API Salad (failure_threshold ≤ 2
 donor = {'container': {'image': 'ghcr.io/igortsk123/mesh-hunyuan@sha256:' + 'a' * 64, 'resources': {'cpu': 4, 'memory': 24576, 'storage_amount': 64424509440, 'shm_size': 64, 'gpu_classes': ['x', 'y']},
                        'environment_variables': {'STAGED': '1', 'PIPELINE_VERSION': 'v2', 'MESH_SINK_URL': 'https://sink', 'MESH_SINK_TOKEN': 'SINKSECRET',
                                                  'STORAGE_BACKEND': 'http', 'TQDM_DISABLE': '1'}}}
+# «только форма» Hunyuan (T-20261212-18): параметры — по рецепту владельца
+import worker_trellis as _WT
+ok('hunyuan21 только форма: 50 шагов, guidance 5, octree 384', _WT.Hunyuan21Backend.SHAPE_ONLY == {'num_inference_steps': 50, 'guidance_scale': 5.0, 'octree_resolution': 384})
 hb = T.build_body('trial-hunyuan21-x', donor['container']['image'], 'low', 'hunyuan21', '', 'note', {'basic': {}}, donor)
 henv = hb['container']['environment_variables']
 ok('контроль: приёмник и очередь боевой группы НЕ попадают в пробную (ни URL, ни токен)', not any(k.startswith('MESH_SINK') for k in henv) and 'SINKSECRET' not in json.dumps(hb))
@@ -983,6 +986,126 @@ mg.patch = lambda MG, name, doc: (400, 'нет')
 ok('reuse: PATCH отказан — причина и замок снят', _pick(mg, _body())[0] is None and GR.claim('trial-a'))
 GR.release('trial-a')
 
+
+# ---- Pixal3D «несколько фото» (mv) в репозитории (T-20261212-09): без pip и докачки на машине, веса — в образе, драйвер без зашитых путей ----
+import re as _re
+import worker_trellis as _WT
+import mv_weights_fetch as _FETCH
+mvb = T.build_body('trial-pixal3d-mv', 'ghcr.io/x/y@sha256:' + 'd' * 64, 'low', 'pixal3d', 'hf_SECRET', 'n', {'basic': {}}, mv=True)
+mvc, mve = mvb['container']['command'], mvb['container']['environment_variables']
+ok('mv: воркер через command без pip/докачки (ни pip, ни huggingface_hub-пина на машине), бэкенд по PIXAL3D_MV=1, MODEL=pixal3d',
+   mve['MODEL'] == 'pixal3d' and mve['PIXAL3D_MV'] == '1' and 'pip' not in json.dumps(mvc) and 'MV_ALLOW_DOWNLOAD' not in mve and mvc[:3] == ['python3', '-u', '-c'])
+ok('контроль: без mv прежний Pixal3D ставит пин hub при старте и не выбирает бэкенд mv', 'PIXAL3D_MV' not in pb['container']['environment_variables'] and 'huggingface_hub==0.35.3' in json.dumps(pb['container']['command']))
+os.environ['PIXAL3D_MV'] = '1'
+os.environ['MODEL'] = 'pixal3d'
+ok('backend(): MODEL=pixal3d + PIXAL3D_MV=1 → Pixal3DMVBackend', type(_WT.backend()).__name__ == 'Pixal3DMVBackend')
+del os.environ['PIXAL3D_MV']
+ok('backend(): без PIXAL3D_MV — не mv', type(_WT.backend()).__name__ == 'Pixal3DBackend')
+os.environ.pop('MODEL', None)
+_dock = open(os.path.join(HERE, 'Dockerfile.pixal3d-mv'), encoding='utf-8').read()
+ok('Dockerfile.pixal3d-mv: einops закреплён, веса — по группам из единого списка, проверка комплекта без сети, токен только секретом сборки',
+   'einops==0.8.1' in _dock and 'huggingface_hub==0.35.3' in _dock and _dock.count('--mount=type=secret,id=hf_token') == len(_WT.MV_CKPTS) + 1 and 'python3 /mvw/mv_weights_fetch.py --check' in _dock
+   and 'ARG BASE=' in _dock and 'sha256:' in _dock.split('ARG BASE=')[1].split('\n')[0] and 'ARG HF_TOKEN' not in _dock and 'ENV HF_TOKEN' not in _dock)
+ok('группы Dockerfile (0…N) = группы скрипта: каждая группа есть в Dockerfile и вместе они покрывают MV_WEIGHTS',
+   sorted(int(g) for g in _re.findall(r'mv_weights_fetch\.py --group (\d+)', _dock)) == list(range(len(_WT.MV_CKPTS) + 1)) and _FETCH.all_groups_cover_list() and len(_WT.MV_WEIGHTS) == 1 + 2 * len(_WT.MV_CKPTS) + 2)
+ok('MV_WEIGHTS: каждая контрольная точка — и json, и safetensors; 7 точек; DINOv3 и pipeline_mv.json на месте', len(_WT.MV_CKPTS) == 7 and (_WT.MV_REPO, 'pipeline_mv.json') in _WT.MV_WEIGHTS
+   and all((_WT.MV_REPO, f'ckpts/{c}.{e}') in _WT.MV_WEIGHTS for c in _WT.MV_CKPTS for e in ('json', 'safetensors')) and (_WT.MV_DINO, 'model.safetensors') in _WT.MV_WEIGHTS)
+_lines = _dock.splitlines()
+_last_w = max(i for i, l in enumerate(_lines) if l.startswith('RUN') and 'mv_weights_fetch.py --group' in l)
+_copies = [i for i, l in enumerate(_lines) if l.startswith('COPY')]
+ok('Dockerfile mv (совет 302, 4.4): код — ПОСЛЕДНИМ слоем: ни одного COPY до слоёв весов, воркер и список копируются после них; скрипт скачивания — bind-монтированием',
+   _copies and min(_copies) > _last_w and any('COPY worker_trellis.py' in _lines[i] for i in _copies) and any('COPY mv_weights.json' in _lines[i] for i in _copies)
+   and 'type=bind,source=mv_weights_fetch.py' in _dock and not any('mv_weights_fetch.py /app' in l for l in _lines if l.startswith('COPY')))
+_off = [i for i, l in enumerate(_lines) if l.startswith('ENV') and 'HF_HUB_OFFLINE=1' in l]
+ok('Dockerfile mv (совет 302, 4.2): ENV HF_HUB_OFFLINE=1 есть и стоит ПОСЛЕ скачивания весов (до этого сети нужна), до запуска', _off and min(_off) > _last_w)
+ok('единый список: mv_weights_fetch.WEIGHTS == worker_trellis.MV_WEIGHTS (оба из mv_weights.json)', _FETCH.WEIGHTS == _WT.MV_WEIGHTS and len(_WT.MV_WEIGHTS) > 0)
+import ast as _ast
+# совет 305, 4.3: КАЖДЫЙ hf_hub_download с revision (коммит из mv_weights.json); в Dockerfile сеть закрыта после весов, образ воспроизводим
+_calls = []
+for _fn_name in ('mv_weights_fetch.py', 'worker_trellis.py'):
+    _tree = _ast.parse(open(os.path.join(HERE, _fn_name), encoding='utf-8').read())
+    # в worker_trellis — только mv_weights_missing (прочие вызовы — другие пути, не mv)
+    _scope = [_tree] if _fn_name == 'mv_weights_fetch.py' else [_n for _n in _ast.walk(_tree) if isinstance(_n, _ast.FunctionDef) and _n.name == 'mv_weights_missing']
+    for _s in _scope:
+        for _n in _ast.walk(_s):
+            if isinstance(_n, _ast.Call) and getattr(_n.func, 'id', getattr(_n.func, 'attr', '')) == 'hf_hub_download':
+                _calls.append((_fn_name, _n.lineno, 'revision' in [k.arg for k in _n.keywords]))
+_mv_calls = _calls
+ok('revision (4.3): все вызовы hf_hub_download в mv_weights_fetch.py и в mv_weights_missing воркера — с revision', len(_mv_calls) >= 3 and all(c[2] for c in _mv_calls))
+ok('revision (4.3): в mv_weights.json коммиты (40 hex) для Pixal3D и DINOv3; воркер и скрипт читают один и тот же словарь',
+   set(_WT.MV_REV) == {_WT.MV_REPO, _WT.MV_DINO} and all(_re.fullmatch(r'[0-9a-f]{40}', v) for v in _WT.MV_REV.values()) and _FETCH.REV == _WT.MV_REV)
+ok('bf16 (305): каждая bf16-точка — из списка ckpts, у каждой закреплён sha256 исходника (64 hex), точек четыре (все DiT)',
+   len(_FETCH.BF16) == 4 and set(_FETCH.BF16) <= set(_WT.MV_CKPTS) and all(_re.fullmatch(r'[0-9a-f]{64}', _FETCH.SRC_SHA256.get(c, '')) for c in _FETCH.BF16) and all('_dit_' in c for c in _FETCH.BF16))
+ok('bf16 (305): CAST_RE — линейные слои блоков (веса и смещения); нормы, modulation, вход/выход, t_embedder и adaLN остаются fp32',
+   all(_FETCH.CAST_RE.match(k) for k in ('blocks.3.self_attn.to_qkv.weight', 'blocks.29.cross_attn.cross_attn_block.to_kv.bias', 'blocks.0.cross_attn.proj_linear.weight', 'blocks.7.mlp.mlp.2.bias'))
+   and not any(_FETCH.CAST_RE.match(k) for k in ('blocks.3.modulation', 'blocks.3.norm2.weight', 'blocks.3.self_attn.q_rms_norm.gamma', 'input_layer.weight', 'out_layer.bias', 't_embedder.mlp.0.weight', 'adaLN_modulation.1.weight', 'rope_phases')))
+try:
+    import torch as _torch
+    from safetensors.torch import save_file as _save
+    with tempfile.TemporaryDirectory() as _d:
+        _p = os.path.join(_d, 'a.safetensors')
+        _t = {'blocks.0.self_attn.to_qkv.weight': _torch.randn(4, 4), 'blocks.0.self_attn.to_qkv.bias': _torch.randn(4), 'blocks.0.modulation': _torch.randn(4), 'input_layer.weight': _torch.randn(2, 2)}
+        _save(_t, _p, metadata={'format': 'pt'})
+        _q = os.path.join(_d, 'x', 'b.safetensors')
+        _st = _FETCH.convert_file(_p, _q)
+        _dt = _FETCH.header_dtypes(_q)
+        ok('bf16 (305): convert_file приводит ровно линейные слои блоков, остальное fp32 без изменений (байты), значение = исходное.to(bf16)',
+           _st == {'cast': 2, 'total': 4} and _dt['blocks.0.self_attn.to_qkv.weight'] == 'BF16' and _dt['blocks.0.self_attn.to_qkv.bias'] == 'BF16' and _dt['blocks.0.modulation'] == 'F32' and _dt['input_layer.weight'] == 'F32'
+           and _FETCH.blocks_in_bf16(_q) and not _FETCH.blocks_in_bf16(_p))
+        from safetensors.torch import load_file as _load
+        _l = _load(_q)
+        ok('bf16 (305): преобразованный файл читается как state_dict: bf16 == fp32.to(bf16) побайтно, fp32-тензоры равны', all(_torch.equal(_l[k], _t[k].to(_l[k].dtype)) for k in _t))
+except ImportError:
+    ok('bf16: пропуск — нет torch/safetensors (проверка на CPU — bf16_proverka.py на реальных файлах)', True)
+try:
+    from huggingface_hub import constants as _hc
+    with tempfile.TemporaryDirectory() as _hf:
+        _old_c = _hc.HF_HUB_CACHE
+        _hc.HF_HUB_CACHE = _hf
+        try:
+            _rv = _WT.MV_REV[_WT.MV_REPO]
+            _snap = _FETCH.snapshot_dir(_WT.MV_REPO, _rv)
+            os.makedirs(os.path.join(_snap, 'ckpts'), exist_ok=True)
+            open(os.path.join(_snap, 'pipeline_mv.json'), 'w').write('{}')
+            _FETCH.pin_main_ref(_WT.MV_REPO, _rv)
+            from huggingface_hub import hf_hub_download as _hd
+            ok('revision (4.3): файл в снимке коммита находится офлайн и по revision, и по «main» (refs/main закреплён на тот же коммит) — как ищет воркер и код Pixal3D',
+               _hd(_WT.MV_REPO, 'pipeline_mv.json', revision=_rv, local_files_only=True) == _hd(_WT.MV_REPO, 'pipeline_mv.json', local_files_only=True))
+        finally:
+            _hc.HF_HUB_CACHE = _old_c
+except ImportError:
+    ok('revision: пропуск — нет huggingface_hub (проверится в образе: --check)', True)
+_old_ck = _WT.MV_CKPTS
+_WT.MV_CKPTS = ()
+ok('воркер без mv_weights.json: mv_weights_missing отказывает (список не найден), а не считает комплект полным', bool(_WT.mv_weights_missing()) and 'не найден' in _WT.mv_weights_missing()[0])
+_WT.MV_CKPTS = _old_ck
+# отказ без весов в кэше: пустой HF_HOME → воркер перечисляет недостающее, а не качает
+with tempfile.TemporaryDirectory() as _hf:
+    _old = os.environ.get('HF_HOME'), os.environ.get('HF_HUB_CACHE'), os.environ.get('HUGGINGFACE_HUB_CACHE')
+    os.environ['HF_HOME'] = _hf
+    os.environ.pop('HF_HUB_CACHE', None)
+    os.environ.pop('HUGGINGFACE_HUB_CACHE', None)
+    try:
+        from huggingface_hub import constants as _hc2
+        _old_c2 = _hc2.HF_HUB_CACHE
+        _hc2.HF_HUB_CACHE = os.path.join(_hf, 'hub')         # env после импорта кэш не меняет — подменяем константу (иначе тест видел бы реальный кэш машины)
+        try:
+            _miss = _WT.mv_weights_missing()
+            _miss2 = _FETCH.missing()
+        finally:
+            _hc2.HF_HUB_CACHE = _old_c2
+        ok('пустой кэш HF → mv_weights_missing (воркер) и mv_weights_fetch.missing() (--check сборки) называют ВСЕ файлы (без сети)', len(_miss) == len(_WT.MV_WEIGHTS) and len(_miss2) == len(_WT.MV_WEIGHTS))
+    except ImportError:
+        ok('пустой кэш HF: пропуск — нет huggingface_hub (проверится в образе: --check)', True)
+    finally:
+        for _k, _v in zip(('HF_HOME', 'HF_HUB_CACHE', 'HUGGINGFACE_HUB_CACHE'), _old):
+            if _v is None:
+                os.environ.pop(_k, None)
+            else:
+                os.environ[_k] = _v
+import mv_driver as _MVD
+_src = open(os.path.join(HERE, 'mv_driver.py'), encoding='utf-8').read()
+ok('mv_driver: без путей к remlab-logs и рабочим копиям, без pip', 'remlab-logs' not in _src and '/home/' not in _src and 'pip install' not in _src and hasattr(_MVD, 'main') and hasattr(_MVD, '_patch'))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

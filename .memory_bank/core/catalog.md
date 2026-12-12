@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: catalog
-scope: Каталог — загрузка из фидов/API, свежесть, сторожа
+scope: Каталог — фиды, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
 updated: 2026-12-10
 importance: high

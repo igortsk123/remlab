@@ -1,0 +1,102 @@
+# ОБРАЗ ПОКРАСКИ PIXAL3D ПО ВНЕШНЕЙ СЕТКЕ (Dockerfile.pixal3d-texext; T-20261212-18, владелец TG 5239). По машинному рецепту образа.
+# Запускается ТОЛЬКО пушем в ветку `trial/pixal3d-texext-r299` (или вручную из неё). Пакет `mesh-pixal3d-texext` — ЗАКРЫТЫЙ (в образе веса, что выдаются по запросу).
+# Токен HF — секрет репозитория `HF_TOKEN`, секретом BuildKit. Шаги: диск → линтер → сборка с меткой → без сети → слои → push → размер. Деплоя нет.
+name: build-pixal3d-texext-trial
+
+on:
+  push:
+    branches: ['trial/pixal3d-texext-r299']
+    paths:
+      - 'tools/scout/salad/trellis/Dockerfile.pixal3d-texext'
+      - 'tools/scout/salad/trellis/texext_image_check.py'
+      - '.github/workflows/build-pixal3d-texext-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-pixal3d-texext-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-pixal3d-texext:v1
+  CTX: tools/scout/salad/trellis
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/trial/pixal3d-texext-r299'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить диск сборщика
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          sudo apt-get clean || true
+          df -h /
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          [ "$FREE_GB" -ge 45 ] || { echo "::error::после очистки меньше 45 ГБ — образ может не поместиться"; exit 1; }
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.pixal3d-texext" --workflow .github/workflows/build-pixal3d-texext-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set +e
+          [ -n "$HF_TOKEN" ] || { echo "::error::нет секрета репозитория HF_TOKEN"; exit 1; }
+          DOCKER_BUILDKIT=1 docker build --secret id=hf_token,env=HF_TOKEN --label "remlab.recipe=$RECIPE_SEAL" --progress=plain \
+            -f "$CTX/Dockerfile.pixal3d-texext" -t "$IMAGE" "$CTX" > build.log 2>&1
+          rc=$?
+          grep -q "$HF_TOKEN" build.log && { echo "::error::токен HF попал в лог сборки"; exit 1; }
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" build.log 96 12
+            exit "$rc"
+          fi
+          df -h /
+
+      - name: Веса и модели без сети (docker run --network none)
+        run: |
+          set +e
+          docker run --rm --network none -v "$PWD/$CTX:/w:ro" --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" /w/texext_image_check.py > check.log 2>&1
+          rc=$?
+          tail -60 check.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" check.log 96 12
+            exit "$rc"
+          fi
+          echo "::notice::проверка без сети: $(grep -E '✗|⚠|ИТОГО|собраны' check.log | tr '\n' ' ')"
+
+      - name: Слои весов — по рецепту
+        run: |
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Публикация в GHCR и порог размера
+        run: |
+          set -e
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          {
+            echo "### Образ покраски по внешней сетке"
+            echo "- digest: \`$DIGEST\`"
+            echo "- метка рецепта: \`$RECIPE_SEAL\`"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел рецепта 28)"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::образ $DIGEST сжатый ${GB} ГиБ"
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED <= 0 or $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::размер сжатого образа ${GB} ГиБ: больше 28 или не измерен"; exit 1; }

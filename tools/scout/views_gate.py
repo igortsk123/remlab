@@ -14,6 +14,10 @@
 лежащая подушка, интерьер без вырезки (прямоугольник), другое состояние товара. Автопроверки «дверцы открыты» нет — это вердикты глазом,
 по артикулу, в `verdicts`; повтор угла и «касается рамки» считает код.
 
+ГЛАВНОЕ ФОТО divan.ru (владелец TG 5604/5605, 12.12): первый кадр MCP (v0) идёт на вход ВСЕГДА — ни автомат, ни `reject` глазом его не отвергают (только пустой кадр);
+фон срезает сам конвейер (`konveyer/vhod_mcp.py`: родная альфа, а если фон не снят — вырезка сетью). ДОПОЛНИТЕЛЬНЫЕ кадры (v1+) для «нескольких фото» —
+только те, что прошли КОД: `accept` глазом их не добавляет, `reject` глазом по-прежнему убирает.
+
 Источники: скачанное у divan.ru (`foto75/index.json` + `v1plus-vyrezki.json`, папка — `foto75_dir` в настройке или `VIEWS_GATE_FOTO75`)
 и фото карточки (`inputs.json` → `image_url`: у чужих магазинов карточка — единственное фото, их данные известны сразу).
 Фото «в задании» считаются по ФАЙЛУ, который реально уходит воркеру (`<каталог входов>/<товар>.rgba.png`): вырезка с приклеенным zip
@@ -188,21 +192,18 @@ def product_views(sku: str, row: dict | None = None, r: dict | None = None) -> d
         name = f['file']
         path = os.path.join(base, key, name)
         why = ''
-        accepted = (verd.get('accept') or {}).get(name)          # кадр ГОДЕН ГЛАЗОМ (вердикт директора): снимает только автоматическое «нет вырезки/интерьер» — не пустой кадр и не явный `reject`
         if f.get('empty'):
             why = 'пусто после снятия тени'
+        elif name == 'v0.png' and shop in [str(s) for s in r['mcp_shops']]:
+            why = ''                                             # главное фото MCP — всегда (TG 5604): фон, если не снят, срежет шаг вырезки
         elif (verd.get('reject') or {}).get(name):
             why = verd['reject'][name]
-        elif accepted and (f.get('rect_no_cutout') or name != 'v0.png'):
-            why = ''
-        elif f.get('rect_no_cutout') and not (name == 'v0.png' and _fon_snyat(path, r)):
+        elif f.get('rect_no_cutout'):
             why = 'нет вырезки (прямоугольный кадр — интерьер/фон)'
         elif name != 'v0.png' and name not in v1:
             why = 'не прошёл правило альфы (v1plus): нет чистой вырезки'
         elif name != 'v0.png' and v1[name].get('tier') != 'whole':
             why = 'вырезка касается рамки кадра (предмет обрезан)'
-        elif (verd.get('reject') or {}).get(name):
-            why = verd['reject'][name]
         elif name != 'v0.png' and verd.get('extra_rejected'):
             why = verd['extra_rejected']
         if not why:

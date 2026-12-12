@@ -21,7 +21,7 @@
   GET  /job/<id>      состояние: queued|running|done|failed + замеры (секунды по стадиям, пик VRAM, треугольники, карты, МБ) или трассировка
   GET  /glb/<id>      байты `model.glb` (`?v=ai` — localmesh: текстура до проекции фото; `?v=stages` — mvadapter-i2tex с `mv_keep_stages=1`: архив стадий `stages.zip`, А0)
 
-Бэкенд модели — по `MODEL` (`trellis2` | `pixal3d` | `pixal3d-tex` (краска Pixal3D по готовой форме) | `mvadapter-i2tex` (краска MV-Adapter по готовой форме) | `mvpainter` (краска MVPainter по готовой форме; форму упрощает штатно) | `supratex` (краска SUPRA-Tex с Qwen-Image-2.1 по готовой форме; форму и развёртку выпуск меняет) | `hunyuan21`); `MODEL=fake` — для теста без видеокарты (`tests_trellis_trial.py`). Токена Hugging Face в логи не пишем.
+Бэкенд модели — по `MODEL` (`trellis2` | `pixal3d` (при `PIXAL3D_MV=1` — по нескольким фото, `Pixal3DMVBackend`, образ `Dockerfile.pixal3d-mv`) | `pixal3d-tex` (краска Pixal3D по готовой форме) | `mvadapter-i2tex` (краска MV-Adapter по готовой форме) | `mvpainter` (краска MVPainter по готовой форме; форму упрощает штатно) | `supratex` (краска SUPRA-Tex с Qwen-Image-2.1 по готовой форме; форму и развёртку выпуск меняет) | `hunyuan21`); `MODEL=fake` — для теста без видеокарты (`tests_trellis_trial.py`). Токена Hugging Face в логи не пишем.
 """
 from __future__ import annotations
 
@@ -361,6 +361,8 @@ class Hunyuan21Backend:
     RGBA-вырезка (то же `shape_img`, что у боевого пути), для покраски — `preprocess._paint_crop(shape_img)`, роль и габариты — из задания. Код воркера
     передаётся в боевой образ через `command` (как у боевых групп), образ не пересобирается. Модули `pipeline`/`preprocess`/`fetch_weights` — из /app образа."""
     name = 'hunyuan21'
+    # «только форма» (T-20261212-18, рецепт владельца TG 5239 §2): без ножей боевого пути и без покраски; num_chunks 8000 — умолчание пайплайна
+    SHAPE_ONLY = {'num_inference_steps': 50, 'guidance_scale': 5.0, 'octree_resolution': 384}
 
     def load(self) -> dict:
         import fetch_weights
@@ -376,7 +378,10 @@ class Hunyuan21Backend:
         ImageDraw.Draw(img).ellipse((128, 128, 384, 384), fill=(200, 180, 160, 255))
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            P.generate(img, d, seed=0, params={'num_inference_steps': 5, 'octree_resolution': 128})
+            if os.environ.get('HY_SHAPE_ONLY') == '1':                       # краска не нужна — не грузим и не греем её
+                P._shape_stage(img, os.path.join(d, 'w.glb'), 0, {**self.SHAPE_ONLY, 'num_inference_steps': 5, 'octree_resolution': 128})
+            else:
+                P.generate(img, d, seed=0, params={'num_inference_steps': 5, 'octree_resolution': 128})
         return {'weights_s': round(t_w, 1), 'weights_fetch': fw, 'warmup_gen_s': round(time.time() - t, 1)}
 
     def generate(self, image, params: dict, path: str) -> dict:
@@ -385,6 +390,9 @@ class Hunyuan21Backend:
         import pipeline as P
         import preprocess as PRE
         shape_img = image.convert('RGBA')
+        if params.get('shape_only'):
+            sh = P._shape_stage(shape_img, path, int(params.get('seed', 42)), dict(self.SHAPE_ONLY))
+            return {'stage_s': {'shape': sh['s']}, 'peak_vram_gb': sh['vram_gb'], 'mode': 'shape_only', 'shape_params': dict(self.SHAPE_ONLY)}
         dims = params.get('dims_cm') or []
         pp = {'_dims': {'w': dims[0], 'd': dims[1], 'h': dims[2], 'dia': None} if len(dims) == 3 else {},
               '_square_role': params.get('role') in ('кашпо', 'ваза', 'торшер', 'лампа', 'пуф')}
@@ -508,6 +516,139 @@ class Pixal3DBackend:
                 'to_glb_sig': pixal_to_glb_sig()}
 
 
+# ——— `pixal3d-mv`: Pixal3D по НЕСКОЛЬКИМ фото с известными камерами (T-20261212-09; прежде — `build_mv.py`, три копии вне репозитория) ———
+# Веса _mv: 7 потоков/декодеров Pixal3D (≈ 22,4 ГиБ) + DINOv3 (≈ 1,1 ГиБ, закрытый репозиторий) лежат В ОБРАЗЕ (`Dockerfile.pixal3d-mv`, кэш HF `/data/hf`);
+# список — единый: образ собирается по нему же (`tests_trellis_trial.py` сверяет Dockerfile со списком). На машине НЕ докачиваем и НЕ ставим пакеты:
+# нет файла или einops — отказ в первые секунды прогрева (ночью 12.12 докачка весов и `pip install einops` на машине уронили 7 запусков из 10).
+# список лежит в `mv_weights.json` рядом (его же читает `mv_weights_fetch.py` при сборке: код в образе — последним слоем, до весов воркера нет — совет 302, 4.4)
+MV_WEIGHTS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mv_weights.json')
+try:
+    with open(MV_WEIGHTS_JSON, encoding='utf-8') as _f:
+        _MVW = json.load(_f)
+except OSError:      # образы без пути mv (bw, comfy, pose…) копируют воркер без списка: путь mv там не выбирается, а при выборе — отказ в `mv_weights_missing`
+    _MVW = {'repo': '', 'ckpts': [], 'dino': ''}
+MV_REV = dict(_MVW.get('revision') or {})       # {репозиторий: коммит}: образ собран с закреплённой revision (совет 305, 4.3); офлайн ищем именно её снимок
+MV_REPO = _MVW['repo']
+MV_CKPTS = tuple(_MVW['ckpts'])
+MV_DINO = _MVW['dino']
+MV_WEIGHTS = ((MV_REPO, 'pipeline_mv.json'),
+              *[(MV_REPO, f'ckpts/{c}.{e}') for c in MV_CKPTS for e in ('json', 'safetensors')],
+              (MV_DINO, 'config.json'), (MV_DINO, 'model.safetensors'))
+MV_SAMPLERS = {'ss': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.7, 'rescale_t': 5.0},
+               'shape': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.5, 'rescale_t': 3.0},
+               'tex': {'steps': 12, 'guidance_strength': 1.0, 'guidance_rescale': 0.0, 'rescale_t': 3.0}}
+
+
+def mv_weights_missing(local_files_only: bool = True) -> list:
+    """Файлы весов _mv, которых нет в кэше HF (без сети). Пусто — образ комплектный."""
+    if not MV_CKPTS:
+        return [f'{MV_WEIGHTS_JSON} (список весов mv не найден — образ без пути mv)']
+    from huggingface_hub import hf_hub_download
+    miss = []
+    for repo, fn in MV_WEIGHTS:
+        try:
+            if os.path.getsize(hf_hub_download(repo, fn, revision=MV_REV.get(repo), local_files_only=local_files_only)) <= 0:
+                miss.append(f'{repo}/{fn}')
+        except Exception:  # noqa: BLE001 — нет файла в кэше, нет кэша, пустой файл — всё это «нет»
+            miss.append(f'{repo}/{fn}')
+    return miss
+
+
+class Pixal3DMVBackend(Pixal3DBackend):
+    """Pixal3D по нескольким ракурсам (`inference_mv.py` апстрима, коммит образа f7cf384; камеры известны — MoGe не нужен). Вход задания — PNG первого ракурса с ПРИКЛЕЕННЫМ zip
+    (`transforms.json` + все ракурсы): PNG читается как обычно, zip — по тому же файлу. Образ — `Dockerfile.pixal3d-mv`."""
+    name = 'pixal3d-mv'
+
+    def load(self) -> dict:
+        os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+        os.environ.setdefault('OPENCV_IO_ENABLE_OPENEXR', '1')
+        sys.path.insert(0, os.environ.get('PIXAL3D_DIR', '/opt/Pixal3D'))
+        STATE['phase'] = 'importing'
+        t_imp = time.time()
+        try:
+            import einops  # noqa: F401 — NAF требует; ставится ТОЛЬКО при сборке образа, на машине pip не запускаем
+        except ImportError as e:
+            raise RuntimeError('в образе нет einops: образ pixal3d-mv собирается с einops==0.8.1 (Dockerfile.pixal3d-mv); на машине пакеты не ставим') from e
+        if os.environ.get('MV_ALLOW_DOWNLOAD') != '1':           # проба старым способом (докачка весов) — только явным ключом
+            miss = mv_weights_missing()
+            if miss:
+                raise RuntimeError(f'в образе нет весов _mv ({len(miss)} из {len(MV_WEIGHTS)}): {", ".join(miss[:4])}… — образ pixal3d-mv; докачку на машине не делаем')
+            os.environ.setdefault('HF_HUB_OFFLINE', '1')
+        import torch
+        torch.hub.load('valeoai/NAF', 'naf', pretrained=False, trust_repo=True)      # апсемплер собирается ДО загрузки весов: недостающее видно за секунды
+        from pixal3d.pipelines import rembg
+
+        class NoRembg:                                            # вход — RGBA с настоящей альфой
+            def __init__(self, **_kw):
+                pass
+
+            def to(self, *_a):
+                return self
+
+            def cpu(self):
+                return self
+
+            def __call__(self, *_a, **_k):
+                raise RuntimeError('вырезка фона отключена: вход должен быть RGBA с настоящей альфой')
+        rembg.BiRefNet = NoRembg
+        import inference_mv as MV
+        self.MV = MV
+        STATE['timings']['import_s'] = round(time.time() - t_imp, 1)
+        STATE['phase'] = 'weights'
+        t = time.time()
+        self.pipe = MV.init_pipeline(low_vram=True)
+        for _name in ('decode_tex_slat', 'decode_shape_slat', 'sample_tex_slat', 'sample_shape_slat'):
+            _f = getattr(self.pipe, _name, None)
+            if callable(_f):
+                def _w(*a, _f=_f, **k):
+                    torch.cuda.empty_cache()
+                    return _f(*a, **k)
+                setattr(self.pipe, _name, _w)
+        return {'weights_s': round(time.time() - t, 1)}
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import shutil
+        import tempfile
+        import zipfile
+        import numpy as np
+        import o_voxel
+        import torch
+        torch.cuda.reset_peak_memory_stats()
+        stage = {}
+        seed = int(params.get('seed', 42))
+        torch.cuda.empty_cache()
+        t = time.time()
+        os.makedirs(OUT, exist_ok=True)
+        d = tempfile.mkdtemp(dir=OUT, prefix='_mv_')
+        try:
+            with zipfile.ZipFile(image.filename) as z:
+                z.extractall(d)
+            views = self.MV.load_views(d)
+            self.MV.check_main_view(views)
+            n_views = len(views['view_names'])
+            stage['views'] = round(time.time() - t, 2)
+            t = time.time()
+            torch.manual_seed(seed)
+            mesh_list, (_s, _t, res) = self.pipe.run_mv(
+                views, seed=seed, sparse_structure_sampler_params=MV_SAMPLERS['ss'], shape_slat_sampler_params=MV_SAMPLERS['shape'], tex_slat_sampler_params=MV_SAMPLERS['tex'],
+                return_latent=True, pipeline_type='1024_cascade', max_num_tokens=49152)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        torch.cuda.synchronize()
+        stage['run'] = round(time.time() - t, 2)
+        peak = torch.cuda.max_memory_allocated() / 2 ** 30
+        mesh = mesh_list[0]
+        t = time.time()
+        glb = o_voxel.postprocess.to_glb(
+            vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs, coords=mesh.coords, attr_layout=self.pipe.pbr_attr_layout,
+            grid_size=res, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=int(params.get('decimation_target', 500000)),
+            texture_size=int(params.get('texture_size', 2048)), remesh=True, remesh_band=1, remesh_project=0, use_tqdm=False)
+        glb.apply_transform(np.array([[-1, 0, 0, 0], [0, 0, -1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64))
+        stage['to_glb'] = round(time.time() - t, 2)
+        glb.export(path, extension_webp=False)
+        return {'stage_s': stage, 'views': n_views, 'peak_vram_gb': round(max(peak, torch.cuda.max_memory_allocated() / 2 ** 30), 2)}
+
+
 # ——— `pixal3d-tex`: КРАСКА Pixal3D ПО ГОТОВОЙ ФОРМЕ (T-20261119-05, П1.91) ———
 # Геометрия ниже — чистый numpy/PIL (без видеокарты, без torch): ровно она проверяется тестами в CI (`tests_pixal_tex.py`). Видеокарта нужна только классу `PixalTexBackend`.
 # Источник схемы — `texture_mesh_pixal3d` из github.com/visualbruno/ComfyUI-Trellis2 (MIT, коммит b0e84c0f, source: external:github): форма кодируется VAE формы TRELLIS.2,
@@ -521,10 +662,19 @@ FINE_YAW_MAX = 25                     # предел отклонения от �
 FINE_PITCH_MAX = 20
 FINE_GAIN = 0.01                      # принимаем отклонение, только если IoU силуэта растёт хотя бы на столько (иначе поза «в лоб»)
 FIT_N = 192                           # разрешение масок для подгонки фото к форме
+# Внешняя сетка (T-20261212-18, владелец TG 5257): чужой генератор может отдать «верх» по другой оси — поворотом вокруг вертикали это не чинится.
+UP_ALT_DEG = (-90, 90)                # другие «верхи»: поворот вокруг X ДО подгонки
+UP_TRY_BELOW = 0.8                    # пробуем их, только если стоя (как в GLB) силуэт совпал хуже
+UP_GAIN = 0.05                        # и берём, только если IoU выше хотя бы на столько (иначе остаётся «как в GLB»)
+MIN_FIT_IOU = 0.5                     # ворота ДО краски: силуэт совпал хуже — не красить
 
 
 class ShapeChanged(RuntimeError):
     """После краски форма отличается от входной (число треугольников или положение вершин) — результат не отдаём."""
+
+
+class FitTooLow(RuntimeError):
+    """Силуэт формы не совпал с вырезкой фото — краска пошла бы мимо поверхности; задание не красим."""
 
 
 def rot_y(deg: float):
@@ -547,14 +697,14 @@ def rot_x(deg: float):
     return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]], dtype=np.float64)
 
 
-def to_cube(verts, yaw_deg: float = 0.0, pitch_deg: float = 0.0, fill: float = 1.0):
+def to_cube(verts, yaw_deg: float = 0.0, pitch_deg: float = 0.0, fill: float = 1.0, up_deg: float = 0.0):
     """Вершины входного GLB (Y вверх) → кадр сетки Pixal3D: поворот на yaw, центр габарита в ноль, наибольшая сторона = 0,99999 (как `preprocess_mesh` апстрима, без его
     обмена осей: сетка Pixal3D — это Y вверх, лицом +Z, то есть кадр GLB; обмен осей апстрима для TRELLIS.2 даёт Z вверх, ComfyUI компенсирует его опцией «90 degrees»).
     `pitch_deg` — наклон формы вокруг X (после поворота на yaw). `fill` (0 < fill ≤ 1, T-20261119-92) — доля куба: форма вписывается не на весь куб, а на `fill` его стороны
     (активных вокселей — ≈ fill² от прежнего; сама форма не меняется — это только масштаб, `from_cube` его возвращает). Возвращает (p, center, scale, R); обратное — `from_cube`."""
     import numpy as np
     v = np.asarray(verts, dtype=np.float64)
-    R = rot_x(pitch_deg) @ rot_y(yaw_deg)
+    R = rot_x(pitch_deg) @ rot_y(yaw_deg) @ rot_x(up_deg)       # up_deg — сперва поставить «верх» формы на Y
     vr = v @ R.T
     lo, hi = vr.min(axis=0), vr.max(axis=0)
     c = (lo + hi) / 2.0
@@ -717,6 +867,23 @@ def fit_similarity(A, M, max_iter: int = 120, fix_sigma: bool = False):
 
 
 def fit_photo(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N) -> dict:
+    """Поза формы под фото (`_fit_pose`) с проверкой «верха»: если стоя силуэт совпал хуже UP_TRY_BELOW, пробуем повороты вокруг X на ±90°
+    и берём другой «верх» только при выигрыше IoU ≥ UP_GAIN. В ответе `up_deg` и `iou_by_up`; дальше форму ставить `to_cube(..., up_deg=…)`."""
+    import numpy as np
+    v = np.asarray(verts, dtype=np.float64)
+    best = dict(_fit_pose(v, faces, rgba, fov, dist, mesh_scale, n), up_deg=0)
+    upright, by_up = best['iou'], {'0': best['iou']}
+    if upright < UP_TRY_BELOW:
+        for up in UP_ALT_DEG:
+            cand = _fit_pose(v @ rot_x(up).T, faces, rgba, fov, dist, mesh_scale, n)
+            by_up[str(up)] = cand['iou']
+            if cand['iou'] >= upright + UP_GAIN and cand['iou'] > best['iou']:
+                best = dict(cand, up_deg=up)
+    best['iou_by_up'] = by_up
+    return best
+
+
+def _fit_pose(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N) -> dict:
     """Поворот формы (0/90/180/270° вокруг вертикали), `mesh_scale` и сдвиг фото, при которых силуэт формы в камере Pixal3D лучше всего совпадает с вырезкой фото.
     ЗАЧЕМ. Краска читает фото по проекции сетки: форма из TRELLIS.2 обязана стоять в кадре так, как её видит камера (иначе текстура уходит в чёрный фон), а апстрим кадрирует
     фото с полем 1,1 (предмет занимает 0,909 кадра), тогда как куб формы заполнен целиком. Фото НЕ масштабируем (иначе его края срежет рамка кадра): масштаб подгоняется
@@ -881,13 +1048,16 @@ def texture_on_shape(pipe, mesh, image, cam: dict, params: dict, hooks: dict | N
     rgba = crop_square_rgba(image)
     fit = fit_photo(verts, faces, rgba, float(cam['camera_angle_x']), float(cam['distance']), mscale)
     lap('fit')
+    min_iou = float(params.get('min_fit_iou', MIN_FIT_IOU))
+    if fit['iou'] < min_iou:
+        raise FitTooLow(f'силуэт формы не совпал с фото: IoU {fit["iou"]:.2f} < {min_iou:.2f} (поворот {fit["yaw_deg"]}°, «верх» {fit["up_deg"]}°, по поворотам {fit["iou_by_yaw"]}) — не красим, сперва совмещение')
     cond_img = warp_photo(rgba, fit['sigma'], fit['tx'], fit['ty'], 1024) if align == 'fit' else compose_black(rgba)
     cam_scale = float(fit['mesh_scale']) if align == 'fit' else mscale                 # «fit»: форма подогнана к фото масштабом камеры; «official» — камера как дала MoGe
     fill = float(params.get('shape_fill') or 1.0)                                      # доля куба (по умолчанию весь): ниже 1 — форма меньше в сетке → меньше активных вокселей (память), форма не меняется
     if not 0.2 <= fill <= 1.0:
         raise ValueError(f'shape_fill: от 0,2 до 1, получено {fill!r}')
     cam_scale *= fill                                                                  # мир = куб / mesh_scale (ProjGrid): форма в кубе в fill раз меньше → mesh_scale во столько же раз меньше, проекция фото та же
-    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], fill) if align == 'fit' else to_cube(verts, fit['yaw_base_deg'], 0.0, fill)          # «official» — только поворот, кратный 90°, как в апстриме
+    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], fill, fit['up_deg']) if align == 'fit' else to_cube(verts, fit['yaw_base_deg'], 0.0, fill, fit['up_deg'])          # «official» — только поворот, кратный 90°, как в апстриме
     m_in = trimesh.Trimesh(vertices=p, faces=faces, process=False)
     if has_uv:
         m_in.visual = trimesh.visual.TextureVisuals(uv=np.asarray(uv, dtype=np.float64).copy())
@@ -1407,6 +1577,7 @@ D3D_VIT = 'clip_vision/dino_v3_vit_h_bf16.safetensors'
 D3D_REVS = {'Comfy-Org/Pixal3D': '18e1dedea2294d98e81a74897e6e760fb268ac07', 'Comfy-Org/MoGe': '1484985258ba7ef45c314144fcf0e90924ffbf44',
             'Comfy-Org/BiRefNet': '884af709e9b795d89dafbf97f29c8d6a2386f5c6', D3D_REPO: D3D_REV}
 D3D_SAVE = '322'                                                  # узел шаблона, сохраняющий итоговый GLB
+D3D_EXT_FACES = 700_000                                            # `d3ext`: уточнённая ВНЕШНЯЯ сетка уходит в покраску не плотнее этого (рецепт владельца §4, T-20261212-18)
 D3D_MESH_FACES = 1_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); цветные модели — как в шаблоне
 
 
@@ -1458,6 +1629,11 @@ def comfy_d3d_outputs(d3d: dict) -> tuple:
     return colored, stages
 
 
+def d3d_cond(d3d: dict) -> str:
+    """Что получил Direct3D образцом: присланную картинку, вырезку фото или нормали MoGe."""
+    return f"ref:{d3d['ref']}" if d3d.get('ref') else 'rgb' if d3d.get('rgb') else 'moge_normal'
+
+
 def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
     """Граф пробы COMFY_PROMPT_D3D из копии шаблона (совет 298): одно задание на товар — все ветки разом, каркас и форма Pixal3D считаются один раз.
     Цепочка шаблона 241 → … → 322 НЕ меняется: итог задания = A (как прогон 52). К ней копии цепочки:
@@ -1484,7 +1660,10 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
 
     add('D3Vit', 'CLIPVisionLoader', clip_name=os.path.basename(D3D_VIT))
     add('D3Mask', 'RemoveBackground', bg_removal_model=['193', 0], image=['302', 0])        # маска в том же кадре, что и вход Pixal3D (вырезка 302)
-    if d3d.get('rgb'):
+    if d3d.get('ref'):                                                                       # `d3ref<имя>`: готовая карта нормалей / White Clay в кадре вырезки 302
+        add('D3Ref', 'LoadImage', image=f'ref_{jid}.png')
+        front = ['D3Ref', 0]
+    elif d3d.get('rgb'):
         front = ['302', 0]
     else:
         add('D3Nrm', 'MoGeRender', moge_geometry=['56', 0], output='normal_opengl')          # MoGe-2 считается один раз (узел 56): FOV — в Pixal3D, нормали — сюда
@@ -1528,6 +1707,17 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
         rn = _clone(api, {new[i] for i in bake}, 'rn')                                     # та же низкополигональная сетка, цвет с новой поверхности
         api[rn[new['147']]]['inputs']['reference_mesh'] = [f'D3Dec{res}', 0]
         save(rn[new[D3D_SAVE]], f'{x}-rn')
+    if d3d.get('ext'):                                                  # T-20261212-18 (конвейер 3): уточняем ЧУЖУЮ сетку (Hunyuan), в графе остаётся только то, что нужно Direct3D
+        add('EXT1', 'Load3DAdvanced', model_file=f'3d/{jid}.glb', viewport_state='', width=1024, height=1024)
+        add('EXT2', 'Get3DComponents', model_3d=['EXT1', 0])
+        api['D3Cond']['inputs']['mesh'] = ['EXT2', 0]
+        add('EXTd', 'DecimateMesh', mesh=[f'D3Dec{top}', 0], target_face_count=D3D_EXT_FACES, placement_mode='midpoint')
+        add('EXTf', 'MeshToFile3D', mesh=['EXTd', 0])
+        add('EXTs', 'Save3DAdvanced', filename_prefix=f'3d/{jid}-ext', width=1024, height=1024, viewport_state='', model_3d=['EXTf', 0])
+        keep = _nodes_up(api, 'EXTs')
+        for k in [k for k in api if k not in keep]:
+            del api[k]
+        return
     for nm, nid in comfy_d3d_outputs(d3d)[1].items():
         add(f'D3d_{nm}', 'DecimateMesh', mesh=[nid, 0], target_face_count=D3D_MESH_FACES, placement_mode='midpoint')
         add(f'D3f_{nm}', 'MeshToFile3D', mesh=[f'D3d_{nm}', 0])
@@ -1714,7 +1904,7 @@ class ComfyBackend:
         if dump:                                                              # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
             api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
         self._patch_graph(api, params, jid, t2)
-        tex12 = dict(api['12']['inputs'])                                     # текстурный KSampler для отчёта (при `forma_only` узла в графе уже нет)
+        tex12 = dict(api.get('12', {'inputs': {}})['inputs'])                                  # текстурный KSampler для отчёта (при `forma_only` узла в графе уже нет)
         if params.get('forma_only'):
             comfy_forma_only(api)
         import hashlib
@@ -1799,7 +1989,8 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        res = {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': tex12['steps'], 'tex_seed': tex12['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'variant_files': stage_names, 'fov': params.get('fov'), 'camera_fov_deg': cam_fov, 'branches': [b.get('name') for b in (params.get('branches') or [])], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        gone = {'inputs': {}}                                              # `d3ext`: граф обрезан до Direct3D, узлов шаблона в нём нет
+        res = {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': tex12.get('steps'), 'tex_seed': tex12.get('seed'), 'shape_seeds': [api.get(k_, gone)['inputs'].get('seed') for k_ in ('18', '3', '23')], 'remesh_smooth': api.get('241', gone)['inputs'].get('smooth_iters'), 'remesh': {k: api.get('241', gone)['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'variant_files': stage_names, 'fov': params.get('fov'), 'camera_fov_deg': cam_fov, 'branches': [b.get('name') for b in (params.get('branches') or [])], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api.get('94', gone)['inputs'].get('target_resolution'), 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
         extra = self._extra_result(params, jid, path)
         if 'variant_files' in extra:                                           # этапы и ветки постобработки и файлы пробы Direct3D — одним списком
@@ -1878,12 +2069,28 @@ class ComfyD3DBackend(ComfyBackend):
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if t2:
             raise ValueError('comfy-d3d: только вариант fit (Pixal3D)')
-        comfy_d3d_graph(api, params.get('d3d') or {}, jid)
+        d3d = params.get('d3d') or {}
+        if d3d.get('ext'):                                                  # внешняя сетка задания (`--shape-dir`, уже в кадре фото — `shape_align.py`) → во вход ComfyUI
+            if not params.get('texture_mesh'):
+                raise ValueError('d3ext: нужна готовая форма (--shape-dir), повёрнутая в кадр фото')
+            import shutil
+            os.makedirs(os.path.join(self.base, 'input', '3d'), exist_ok=True)
+            shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.mesh.glb'), os.path.join(self.base, 'input', '3d', f'{jid}.glb'))
+        if d3d.get('ref'):
+            if not params.get('ref_image'):
+                raise ValueError('d3ref: нужна картинка-образец задания (--d3d-ref)')
+            import shutil
+            os.makedirs(os.path.join(self.base, 'input'), exist_ok=True)
+            shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.ref.png'), os.path.join(self.base, 'input', f'ref_{jid}.png'))
+        comfy_d3d_graph(api, d3d, jid)
 
     def _extra_result(self, params: dict, jid: str, path: str) -> dict:
         import glob
         import shutil
         d3d = params.get('d3d') or {}
+        if d3d.get('ext'):
+            return {'mode': 'comfy_d3d_ext', 'variant_files': [],
+                    'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': d3d_cond(d3d), 'faces': D3D_EXT_FACES}}
         colored, stages = comfy_d3d_outputs(d3d)
         names, lost = [], []
         for kind, nm in [('d3dvar', x) for x in colored] + [('d3dstg', x) for x in stages]:
@@ -1894,8 +2101,126 @@ class ComfyD3DBackend(ComfyBackend):
             else:
                 lost.append(nm)
         return {'mode': 'comfy_d3d', 'variant_files': names,
-                'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'b': list(d3d.get('b') or []),
+                'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': d3d_cond(d3d), 'b': list(d3d.get('b') or []),
                         'smooth': int(d3d.get('smooth') or 0), 'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
+
+
+# Граф владельца (TG 5495, T-20261212-18): visualbruno/ComfyUI-Trellis2, `example_workflows/MeshTexturing with Pixal3D.json` — покраска ГОТОВОЙ сетки задания
+# (`texture_mesh_b64`) по фото. Узлы и значения — из файла; вынужденные отличия: ракурсов столько, сколько годных фото (одно, азимут 0 — сетка уже в кадре фото);
+# внимание sdpa/xformers вместо flash_attn (в образе его нет); фото — квадратная вырезка с альфой самой вырезки.
+VBMV_EXT = 'https://github.com/visualbruno/ComfyUI-Trellis2'
+VBMV_EXT_REF = '4c117c323351b9cfbd6fcaa7e9027da10a9b8011'
+VBMV_WEIGHTS = (                                                     # остальное (DINOv3, NAF) узлы качают сами; весь репозиторий Pixal3D (46 ГБ) не нужен
+    ('TencentARC/Pixal3D', 'b0cb2e1b794cab9aa0ac38a95d794a4d9337437f', ('pipeline.json', 'pipeline_mv.json', 'ckpts/shape_dec_next_dc_f16c32_fp16.json',
+     'ckpts/shape_dec_next_dc_f16c32_fp16.safetensors', 'ckpts/tex_dec_next_dc_f16c32_fp16.json', 'ckpts/tex_dec_next_dc_f16c32_fp16.safetensors',
+     'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv.json', 'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv.safetensors')),
+    ('microsoft/TRELLIS.2-4B', 'af44b45f2e35a493886929c6d786e563ec68364d', ('ckpts/shape_enc_next_dc_f16c32_fp16.json', 'ckpts/shape_enc_next_dc_f16c32_fp16.safetensors')),
+)
+
+
+def patch_vbmv_sdpa(ext: str) -> None:
+    """Разреженное внимание узлов — torch sdpa: xformers на RTX 5090 (sm_120) не бросает исключение, а убивает ComfyUI («CUDA error … flash_fwd … invalid argument», проба 12.12),
+    и запасная ветка самих узлов не срабатывает. Узел принимает только xformers/flash_attn, поэтому правим его вызов; расчёт тот же. Не нашёл строку — RuntimeError."""
+    p = os.path.join(ext, 'nodes.py')
+    t = open(p, encoding='utf-8').read()
+    a = 'sparseconfig.set_attn_backend(sparse_backend)'
+    if t.count(a) != 1:
+        raise RuntimeError('ComfyUI-Trellis2/nodes.py: нет ожидаемой строки выбора разреженного внимания — патч sdpa не применён')
+    open(p, 'w', encoding='utf-8').write(t.replace(a, "sparseconfig.set_attn_backend('sdpa')"))
+
+
+def comfy_vbmv_graph(jid: str) -> dict:
+    """Граф файла владельца в API-форме (номера узлов — как в файле; узел предпросмотра 30 не нужен)."""
+    node = lambda cls, **inputs: {'class_type': cls, 'inputs': inputs}
+    return {
+        '10': node('Trellis2LoadMesh', glb_path=f'{jid}.glb', only_vertices_and_faces=False),
+        '14': node('Trellis2LoadImageWithTransparency', image=f'in_{jid}.png'),
+        '17': node('BatchImagesNode', **{'images.image0': ['14', 2]}),
+        '13': node('Trellis2Pixal3DMultiViewConfig', images=['17', 0], azimuths='0', elevations='0', fov=0.1, fov_unit='rad', mesh_scale=1.0, distance=0.0,
+                   remove_background=False, invert_mask=False, framing='auto'),
+        '12': node('Trellis2LoadModel', modelname='TencentARC/Pixal3D', backend='sdpa', device='cuda', low_vram=True, keep_models_loaded=False, conv_backend='flex_gemm',
+                   sparse_backend='xformers', use_reconviagen=False, pixal3d_multiview=True),
+        '27': node('Trellis2MeshTexturingPixal3DMultiView', pipeline=['12', 0], trimesh=['10', 0], seed=12345, texture_steps=12, texture_guidance_strength=1.0,
+                   texture_guidance_rescale=0.5, texture_rescale_t=3.0, resolution=1024, texture_size=2048, texture_alpha_mode='OPAQUE', double_side_material=False,
+                   texture_guidance_interval_start=0.6, texture_guidance_interval_end=0.9, bake_on_vertices=False, use_custom_normals=False,
+                   mesh_cluster_threshold_cone_half_angle_rad=60.0, mesh_orientation='auto', sampler='euler', inpainting='telea', verbose=False, dino_lock=0.0,
+                   dino_substeps=5, dino_foundation_cap=1.0, pixal3d_mv_views=['13', 0], image=['14', 2], moge_camera_config=['13', 1]),
+        '19': node('Trellis2ExportMesh', trimesh=['27', 0], filename_prefix=f'3d/{jid}', file_format='glb'),
+    }
+
+
+class ComfyVBBackend(ComfyBackend):
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-vbmv: граф владельца `comfy_vbmv_graph` поверх образа прогона 52 (в нём уже o_voxel, CuMesh, FlexGEMM, nvdiffrast из форков того же автора)."""
+
+    def _install(self) -> None:
+        os.environ.update(PYTHONUNBUFFERED='1', PYTHONFAULTHANDLER='1')   # падение без исключения (segfault, OOM): стек и последние строки не теряются в буфере
+        subprocess.run('command -v apt-get && (apt-get update -qq; apt-get install -y -qq libgl1 libopengl0 libglib2.0-0)', shell=True, capture_output=True, text=True, timeout=600)
+        super()._install()
+        ext = os.path.join(self.base, 'custom_nodes', 'ComfyUI-Trellis2')
+        os.makedirs(ext, exist_ok=True)
+        self._sh(['bash', '-c', f'set -o pipefail; curl -fsSL {VBMV_EXT}/archive/{VBMV_EXT_REF}.tar.gz | tar xz --strip-components=1 -C {ext}'], 'расширение ComfyUI-Trellis2')
+        patch_vbmv_sdpa(ext)
+        pip = [sys.executable, '-m', 'pip', 'install', '-q']
+        self._sh(pip + ['einops==0.8.1', 'meshlib', 'pymeshlab', 'requests', 'huggingface_hub==0.35.3'], 'pip install пакеты расширения')
+        self._sh(pip + ['--no-deps', 'xformers==0.0.32.post2', '--index-url', 'https://download.pytorch.org/whl/cu128'], 'pip install xformers')
+
+    def _models(self, quant: str) -> list:
+        from huggingface_hub import hf_hub_download
+        for repo, rev, files in VBMV_WEIGHTS:
+            for fn in files:
+                hf_hub_download(repo, fn, revision=rev, local_dir=os.path.join(self.base, 'models', *repo.split('/')), token=os.environ.get('HF_TOKEN') or None)
+        return []                                                    # шаблонные веса Comfy-Org этому графу не нужны
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import hashlib
+        import shutil
+        import urllib.request
+        jid = os.path.basename(str(params.get('job_id') or int(time.time())))
+        if not params.get('texture_mesh'):
+            raise ValueError('comfy-vbmv: нужна готовая сетка (--shape-dir)')
+        inp = os.path.join(self.base, 'input')
+        shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.mesh.glb'), os.path.join(inp, f'{jid}.glb'))
+        rgba = crop_square_rgba(image)
+        rgba.save(os.path.join(inp, f'in_{jid}.png'))
+        api = comfy_vbmv_graph(jid)
+        t = time.time()
+        stop, box = threading.Event(), {}
+        th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
+        th.start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
+            try:
+                r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            except urllib.error.HTTPError as e:                      # 400 = узла нет (расширение не импортировалось) или вход не принят: причина — в журнале ComfyUI
+                log = open(self.log.name, errors='replace').read()
+                i = log.find('Traceback')
+                raise RuntimeError(f'граф не принят: {e.read()[:300]!r} | comfy.log: {log[i:i + 900] if i >= 0 else log[-900:]}') from None
+            pid = r['prompt_id']
+            hist = None
+            for _ in range(2400):
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f'ComfyUI упал во время задания, код {self.proc.returncode}: ' + open(self.log.name, errors='replace').read()[-2500:])
+                h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
+                if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
+                    hist = h[pid]
+                    break
+                time.sleep(1)
+            if hist is None:
+                raise RuntimeError('ComfyUI: задание не завершилось')
+            st = hist.get('status') or {}
+            if st.get('status_str') != 'success':
+                errs = [{k: m[1].get(k) for k in ('node_type', 'exception_type', 'exception_message')} for m in st.get('messages', []) if m and m[0] == 'execution_error']
+                raise RuntimeError('ComfyUI: ' + json.dumps(errs, ensure_ascii=False, default=str)[:900])
+        finally:
+            stop.set()
+            th.join(timeout=3)
+        out = os.path.join(self.base, 'output', '3d')
+        outs = sorted((os.path.join(out, n) for n in os.listdir(out) if n.startswith(jid) and n.endswith('.glb')), key=os.path.getmtime)
+        if not outs:
+            raise RuntimeError('ComfyUI: GLB в output/3d не появился')
+        shutil.copyfile(outs[-1], path)
+        return {'mode': 'comfy_vbmv', 'variant': 'pixal3d', 'ext_ref': VBMV_EXT_REF, 'graph_sha': hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest(),
+                'gen_s': round(time.time() - t, 1), 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
 
 class LocalMeshBackend:
@@ -3137,7 +3462,7 @@ def supra_texture_on_shape(runner, mesh, image, params: dict, hooks: dict | None
     fit = fit_photo(verts, faces, cond, fov, dist, float(cam.get('mesh_scale', 1.0)))
     lap('fit')
     shift = supra_prepare_case(case, fit)
-    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'])
+    p, c, s, R = to_cube(verts, fit['yaw_deg'], fit['pitch_deg'], up_deg=fit['up_deg'])
     np.savez(os.path.join(case, 'geometry.npz'), verts=p.astype(np.float32), faces=faces.astype(np.int32))
     lap('write_case')
     glb = os.path.join(work, 'supra.glb')
@@ -3336,9 +3661,13 @@ class SupraTexBackend:
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
+    if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-vbmv':
+        return ComfyVBBackend()
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d':
         return ComfyD3DBackend()
-    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
+    if os.environ.get('MODEL') == 'pixal3d' and os.environ.get('PIXAL3D_MV') == '1':      # путь «несколько фото»: драйвер `mv_driver.py` кладёт PIXAL3D_MV=1 в окружение группы; драйвер и список аргументов — как у `pixal3d`
+        return Pixal3DMVBackend()
+    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-mv': Pixal3DMVBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
 
 
 def versions() -> dict:
@@ -3740,6 +4069,7 @@ class H(BaseHTTPRequestHandler):
             jid = os.path.basename(str(body['job_id']))
             png = base64.b64decode(body.pop('image_b64'))
             mesh_glb = base64.b64decode(body.pop('texture_mesh_b64')) if body.get('texture_mesh_b64') else None      # контроль «перекраска готовой формы»
+            ref_png = base64.b64decode(body.pop('ref_image_b64')) if body.get('ref_image_b64') else None              # `d3ref`: образец Direct3D
         except (ValueError, KeyError):
             return self._json(400, {'error': 'нужны job_id и image_b64'})
         h = health()
@@ -3754,6 +4084,9 @@ class H(BaseHTTPRequestHandler):
         if mesh_glb:
             atomic_write(base + '.mesh.glb', mesh_glb)
             body['texture_mesh'] = True
+        if ref_png:
+            atomic_write(base + '.ref.png', ref_png)
+            body['ref_image'] = True
         atomic_write(base + '.req.json', json.dumps(body, ensure_ascii=False).encode())
         self._json(202, {'job_id': jid, 'status': 'queued'})
 

@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: demo-planner
-scope: Демо-планировщик для партнёра — расстановка и кадр
+scope: Демо для партнёра
 tier2: "../domain/demo-planner-ui.md"
 updated: 2026-11-18
 importance: high

@@ -55,13 +55,14 @@ def az_of(item: dict) -> float | None:
 def orbits_for(sh: dict, az: float, radius: str | None = None) -> list:
     """Орбиты видов листа: theta = азимут фото + dtheta, polar = 90 − высота камеры."""
     radius = radius or sh['radius']
-    return [{'tag': f'{i}', 'orbit': f"{(az + v['dtheta']) % 360:.1f}deg {90 - v['elev']:g}deg {radius}"} for i, v in enumerate(sh['views'])]
+    return [{'tag': f'{i}', 'orbit': f"{(az + v['dtheta']) % 360:.1f}deg {90 - v['elev']:g}deg {radius}", **({'target': v['target']} if v.get('target') else {})}
+            for i, v in enumerate(sh['views'])]
 
 
 def build_spec(sh: dict, out: str, items: list, clay: bool = False) -> dict:
     return {'out': out, 'clay': dict(sh['clay']) if clay else None, 'site': dict(sh['site']) if sh.get('site', {}).get('enabled') else None, 'light': sh['light'], 'viewer': {'width': sh['size'], 'height': sh['size'], 'settle_ms': sh['settle_ms'], 'load_timeout_s': sh['load_timeout_s']},
-            'libs': dict(sh['libs']), 'chromium_args': sh['chromium_args'],
-            'items': [{'id': it['id'], 'glb': it['glb'], 'orbits': orbits_for(sh, it['_az'])} for it in items]}
+            'libs': dict(sh['libs']), 'chromium_args': sh['chromium_args'], 'room': sh.get('room'),
+            'items': [{'id': it['id'], 'glb': it['glb'], 'az': it['_az'], 'orbits': orbits_for(sh, it['_az'])} for it in items]}
 
 
 def assemble(sh: dict, photo_path: str | None, views_dir: str, dst: str, suffix: str = '') -> None:
@@ -144,7 +145,7 @@ def batch(items: list, out: str, node: str = 'node', rules: dict | None = None, 
             assemble(sh, it.get('photo'), os.path.join(work, it['id']), os.path.join(out, it['id'] + '.png'))
             if clay:                                                     # второй лист — «глина» (те же виды, белый материал): рядом, <id>.clay.png
                 assemble(sh, None, os.path.join(work, it['id']), os.path.join(out, it['id'] + '.clay.png'), '.clay')
-        times[it['id']] = {'ok': bool(r_.get('ok')), 'seconds': r_.get('seconds'), 'notes': r_.get('notes', [])[:3]}
+        times[it['id']] = {'ok': bool(r_.get('ok')), 'seconds': r_.get('seconds'), 'notes': r_.get('notes', [])[:3], **({'gabarit': r_['gabarit']} if r_.get('gabarit') else {})}
     times['_total'] = {'seconds': round(time.time() - t0, 1), 'items': len(items)}
     tp = os.path.join(out, 'times.json')
     prev = {}

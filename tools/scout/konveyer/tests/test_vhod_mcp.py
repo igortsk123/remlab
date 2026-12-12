@@ -10,7 +10,7 @@ import types
 
 import pytest
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..')))
 
@@ -20,6 +20,8 @@ remlab_tmp.use("test_vhod_mcp")
 from tools.scout.konveyer import vhod_mcp as V  # noqa: E402
 from tools.scout.konveyer import shag_forma as F  # noqa: E402
 from tools.scout import dimless as DL  # noqa: E402
+from tools.scout.konveyer import klass_foto as KF  # noqa: E402
+from tools.scout.konveyer import shag_put as SP  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix='vhod-mcp-')
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)
@@ -54,7 +56,8 @@ def test_reshit_tekstil_dve_mery_dostatochno_mebel_net_podstavnyh_net():
     t = V.reshit('подушка', {'sh': 50, 'g': 30, 'v': 0}, {'sh': 50, 'g': 30, 'v': 0}, True)
     assert t['reshenie'] == 'tekstil' and t['razmery']['v'] == 0.0, t                                 # третья мера НЕ выдумана: ноль, высоту даст модель
     assert V.reshit('плед', {}, {'sh': 150, 'g': 130, 'v': 0}, True)['reshenie'] == 'tekstil'
-    assert V.reshit('подушка', {}, {'sh': 50, 'g': 0, 'v': 0}, True)['reshenie'] == 'otsev', 'одной меры у текстиля мало'
+    d = V.reshit('подушка', {}, {'sh': 50, 'g': 0, 'v': 0}, True)                                    # декор идёт и без размеров — с пометкой (TG 5663)
+    assert d['reshenie'] == 'ok' and d['pometka'] == V.POMETKA_BEZ_RAZMERA, d
     assert V.reshit('стол', {}, {'sh': 120, 'g': 60, 'v': 0}, True)['reshenie'] == 'otsev'
     assert 'role_prior' not in json.dumps(t) and 'mesh_ratio' not in json.dumps(t), 'приоры/пропорции меша для конвейера не используются'
 
@@ -86,8 +89,10 @@ def test_sobrat_karta_iz_kartochki_razmery_sm_zachityvaetsya():
     _png(os.path.join(iz, '93965_8.rgba.png'))
     json.dump({'93965:8': {'role': 'стенка', 'name': 'x', 'image_url': 'u', 'input_png_sha256': sha_fayla(os.path.join(iz, '93965_8.rgba.png'))}}, open(os.path.join(iz, 'inputs.json'), 'w'))
     dop = {'vyrezki': iz, 'roli': {'93965:8': 'стенка'}, 'razmery': {'93965:8': {'sh': 0, 'g': 143, 'v': 45}}, 'kartochki': {'93965:8': {'razmery_sm': [200, 45, 143]}}}
+    dop['razmery_stranicy'] = {'93965:8': {'pometka': 'на фото декор — в модели'}}          # замечание со страницы товара доходит до пометок входа
     res = V.sobrat(['93965:8'], dop, {}, f75, iz, out)
     assert res['ostalis'] == ['93965:8'] and res['dop']['razmery']['93965:8']['sh'] == 200, res
+    assert 'на фото декор — в модели' in res['itog']['pometki']['93965:8'], res['itog']
     dop['kartochki'] = {}
     res2 = V.sobrat(['93965:8'], dop, {}, f75, iz, tempfile.mkdtemp(prefix='k2-', dir=TMP))
     assert res2['ostalis'] == [] and res2['otsev']['93965:8'].startswith(V.LINE_NET_V_KARTE), res2
@@ -97,7 +102,7 @@ def _png(path, a=255):
     Image.new('RGBA', (40, 30), (200, 50, 50, a)).save(path)
 
 
-def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom():
+def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom(set_vyrezki):
     iz, f75, out = (os.path.join(TMP, d) for d in ('katalog', 'foto75', 'novyj'))
     os.makedirs(iz)
     ids = {'dom': '112923:1', 'tab': '112923:2', 'bed': '112923:3', 'pil': '112923:4', 'net': '112923:5', 'rug': '112923:6', 'art': '112923:7', 'oth': '93965:8', 'lamp': '112923:9'}
@@ -198,12 +203,27 @@ def bez_torch(monkeypatch):
         monkeypatch.setitem(sys.modules, 'torch', types.ModuleType('torch'))
 
 
-def _kadr(path, a_kraj=0, w=900, h=700, box=(100, 80, 800, 640)):
-    """Кадр MCP: предмет прямоугольником внутри прозрачного поля (a_kraj=0) или на сплошном фоне (a_kraj=255 — интерьер)."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    im = Image.new('RGBA', (w, h), (210, 210, 210, a_kraj))
-    im.paste(Image.new('RGBA', (box[2] - box[0], box[3] - box[1]), (150, 90, 50, 255)), box[:2])
-    im.save(path)
+def _kadr(f75, k, fon=None, box=(100, 80, 800, 640), pole=45, w=900, h=700, vtoroj=None, v='v0.png'):
+    """Кадр MCP как после скачивания: оригинал в raw/ и обрезка с прозрачным полем в foto75/. fon=None — фон снят; цвет — однотонный фон; 'komnata' — пёстрый."""
+    im = Image.new('RGBA', (w, h), (0, 0, 0, 0) if fon is None else (210, 210, 210, 255) if fon == 'komnata' else (*fon, 255))
+    d = ImageDraw.Draw(im)
+    if fon == 'komnata':
+        for x in range(0, w, 30):
+            d.rectangle([x, 0, x + 29, h], fill=((x * 7) % 256, (x * 3) % 256, (x * 11) % 256, 255))
+    d.rounded_rectangle([box[0], box[1], box[2] - 1, box[3] - 1], radius=90, fill=(150, 90, 50, 255))          # углы скруглены: настоящий предмет свою рамку целиком не заполняет
+    if vtoroj:
+        d.rectangle([vtoroj[0], vtoroj[1], vtoroj[2] - 1, vtoroj[3] - 1], fill=(40, 40, 40, 255))
+    obrez = im if fon is not None else im.crop(im.getchannel('A').getbbox())
+    holst = Image.new('RGBA', (obrez.width + 2 * pole, obrez.height + 2 * pole), (0, 0, 0, 0))
+    holst.paste(obrez, (pole, pole))
+    for koren, img in (('raw', im), (os.path.basename(f75), holst)):
+        p = os.path.join(os.path.dirname(f75), koren, k, v)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        img.save(p)
+
+
+def _f75():
+    return os.path.join(tempfile.mkdtemp(prefix='k-', dir=TMP), 'foto75')
 
 
 def _katalog(iz, nomera, rol):
@@ -217,53 +237,146 @@ def _katalog(iz, nomera, rol):
     return rows
 
 
-def test_sobrat_foto_vhoda_iz_mcp_glavnee_kataloga_i_bez_vyrezki_setyu(bez_torch):
-    """ADR-0452: у divan.ru на вход идёт кадр MCP с родной альфой (свой холст), а не прежняя вырезка каталога; интерьер и чужой магазин — каталог; повторный запуск каталог не портит."""
+@pytest.fixture
+def set_vyrezki(monkeypatch, bez_torch):
+    """Вместо BiRefNet: непрозрачно всё, что отличается от цвета угла. Считаем вызовы — видно, резали ли сетью."""
+    monkeypatch.delenv('VIEWS_GATE_FOTO75', raising=False)
+    sys.path.append(os.path.join(V.SCOUT, 'salad'))
+    import cutout_one as CO1
+    import cutout_origin as CO
+    vyzovy = []
+
+    def mask_net(img):
+        vyzovy.append(img.size)
+        src = img.convert('RGB')
+        m = ImageChops.difference(src, Image.new('RGB', src.size, src.getpixel((0, 0)))).convert('L').point(lambda x: 255 if x > 12 else 0)
+        out = src.convert('RGBA')
+        out.putalpha(m)
+        return out, CO.MASK_SOURCE, None
+
+    monkeypatch.setattr(CO1, 'mask_net', mask_net)
+    return vyzovy
+
+
+def test_napolnoe_tolko_s_razmerami_dekor_mozhno_bez():
+    """Владелец TG 5663: напольное без всех трёх мер не пускаем («ждёт размера»), без них идёт лишь декор — и с пометкой."""
+    dve = {'sh': 0.0, 'g': 30.0, 'v': 45.0}
+    for role in ('шкаф', 'стенка', 'кровать', 'тв-тумба', 'неведомое', ''):
+        for divan in (True, False):
+            res = V.reshit(role, dve, dve, divan)
+            assert res['reshenie'] == 'otsev' and res['prichina'].endswith('ждёт размера'), (role, divan, res)
+    for role in ('ваза', 'картина', 'Подушка'):
+        assert V.DL.mozhno_bez_razmerov(role), role
+    res = V.reshit('ваза', dve, dve, False)
+    assert res['reshenie'] == 'ok' and res['pometka'] == V.POMETKA_BEZ_RAZMERA, res
+    svoi = {'sh': 143.0, 'g': 40.0, 'v': 45.0, 'istochnik': {'g': 'чертёж на странице товара'}}
+    assert V.reshit('стенка', svoi, None, False)['razmery']['istochnik'] == {'sh': 'karta', 'g': 'чертёж на странице товара', 'v': 'karta'}
+
+
+def test_nedostayushij_razmer_po_poryadku_istochnikov():
+    """Канва владельца (TG 5667): вторая таблица каталога → MCP → страница магазина; известное не перебиваем, чего нигде нет — не выдумываем."""
+    from tools.scout.konveyer import razmery_istochniki as RI
+    dop = {'razmery_vtoraya': {'1:1': {'g': 40, 'sh': 999}}, 'razmery_mcp': {'1:1': {'g': 41, 'v': 45}},
+           'razmery_stranicy': {'1:1': {'v': 50}, '1:2': {'g': 30, 'istochnik': 'чертёж https://x/1'}}}
+    a = RI.dobrat({'sh': 143, 'g': 0, 'v': 0, 'istochnik': 'карточка'}, '1:1', dop)
+    assert (a['sh'], a['g'], a['v']) == (143, 40, 45), a
+    assert a['istochnik'] == {'sh': 'карточка', 'g': 'вторая таблица каталога', 'v': 'MCP divan.ru'}, a
+    b = RI.dobrat({'sh': 138, 'v': 30}, '1:2', dop)
+    assert b['g'] == 30 and b['istochnik'] == {'g': 'чертёж https://x/1'}, b
+    assert RI.dobrat({'sh': 23, 'v': 220}, '1:3', dop) == {'sh': 23, 'v': 220}
+    zaprosy = []
+    t = RI.vtoraya_tablica(['1:1', "x' or 1=1"], db=lambda s: zaprosy.append(s) or [['1:1', '221', '217', '']])
+    assert t == {'1:1': {'sh': 221.0, 'g': 217.0, 'v': 0.0}} and ' or ' not in zaprosy[0], (t, zaprosy)
+
+
+def test_klass_kadra_gotovo_studiya_interyer_i_somnenie_strozhe():
+    f75 = _f75()
+    _kadr(f75, 'chisto', None)
+    _kadr(f75, 'lampa', (242, 241, 239))
+    _kadr(f75, 'komnata', 'komnata')
+    _kadr(f75, 'kasanie', None, box=(100, 0, 800, 640), vtoroj=None)
+    _kadr(f75, 'dva', None, box=(60, 80, 380, 640), vtoroj=(520, 80, 840, 640))
+    kl = {}
+    for k in ('chisto', 'lampa', 'komnata', 'kasanie', 'dva'):
+        kl[k] = KF.klass(Image.open(os.path.join(f75, k, 'v0.png')), Image.open(os.path.join(os.path.dirname(f75), 'raw', k, 'v0.png')))[:2]
+    assert {k: v[0] for k, v in kl.items()} == {'chisto': 'gotovo', 'lampa': 'studiya', 'komnata': 'interyer', 'kasanie': 'interyer', 'dva': 'interyer'}, kl
+    assert KF.klass(Image.open(os.path.join(f75, 'chisto', 'v0.png')), None)[0] == 'studiya', 'касание проверить нечем — «как есть» не берём'
+    somnenie = Image.new('RGB', (400, 400), (200, 200, 200))
+    ImageDraw.Draw(somnenie).rectangle([0, 0, 150, 45], fill=(20, 20, 20))                  # полоса по краю однотонна на ≈0,86: между порогами
+    k, why, m = KF.klass(somnenie, None)
+    assert k == 'interyer' and 0.8 < m['odnoton'] < 0.95 and 'сомнение' in why, (k, why, m)
+
+
+def test_sobrat_klass_reshaet_kak_brat_v0(set_vyrezki):
+    """готово → родная альфа без сети; прямоугольник на ровном фоне (лампа) → вырезка сетью; комната → берём сетью с пометкой «брак» (директор 12.12, TG 5625); чужой магазин → каталог."""
     from tools.scout.konveyer.kontrakt import sha_fayla
     from tools.scout.salad import cutout_origin as CO
-    iz, f75, out = (tempfile.mkdtemp(prefix='n-', dir=TMP) for _ in range(3))
-    ids = ['112923:1', '112923:2', '93965:3']
+    iz, out = (tempfile.mkdtemp(prefix='n-', dir=TMP) for _ in range(2))
+    f75 = _f75()
+    ids = ['112923:1', '112923:2', '112923:4', '93965:3']
     _katalog(iz, ids, 'стол')
-    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
-    _kadr(os.path.join(f75, '112923_2', 'v0.png'), a_kraj=255)
-    _kadr(os.path.join(f75, '93965_3', 'v0.png'))
+    _kadr(f75, '112923_1', None)
+    _kadr(f75, '112923_2', (242, 241, 239))
+    _kadr(f75, '112923_4', None, box=(100, 0, 800, 640))                            # кадр касается рамки
+    _kadr(f75, '93965_3', None)
     dop = {'vyrezki': iz, 'roli': {n: 'стол' for n in ids}, 'razmery': {n: OK3 for n in ids}}
     bylo = sha_fayla(os.path.join(iz, '112923_1.rgba.png'))
     V.sobrat(ids, dop, {n: OK3 for n in ids}, os.path.join(f75, 'net'), iz, out)          # первый проход: фото MCP нет — в новой папке ссылки на каталог
     res = V.sobrat(ids, dop, {n: OK3 for n in ids}, f75, iz, out)
-    assert res['ostalis'] == ids and res['itog']['vyrezka_iz_mcp'] == ['112923:1'], res
-    assert res['itog']['staraya_iz_kataloga'] == {'112923:2': 'кадр MCP не вырезка (непрозрачные края)'}, res['itog']
+    assert res['ostalis'] == ids and res['itog']['vyrezka_iz_mcp'] == ['112923:1', '112923:2', '112923:4'] and not res['otsev'], res
+    assert res['itog']['pometki']['112923:4'] == 'брак: кадр касается рамки' and list(res['itog']['pometki']) == list(res['itog']['nayti_drugie_foto']) == ['112923:4'], res
     rows = json.load(open(os.path.join(out, 'inputs.json')))
-    row = rows['112923:1']
-    put = os.path.join(out, '112923_1.rgba.png')
-    assert (row['metod'], row['kadr'], row['size']) == ('mcp_alpha', 'v0.png', [900, 700]) and 'divan-mcp-alpha' in json.dumps(row['origin']), row
-    assert not os.path.islink(put) and row['input_png_sha256'] == sha_fayla(put) and CO.check_png(put, row) == [], CO.check_png(put, row)
+    for n, metod, klass in (('112923:1', 'mcp_alpha', 'gotovo'), ('112923:2', 'mcp_set', 'studiya')):
+        row, put = rows[n], os.path.join(out, n.replace(':', '_') + '.rgba.png')
+        assert (row['metod'], row['kadr'], row['klass']) == (metod, 'v0.png', klass), row
+        assert not os.path.islink(put) and row['input_png_sha256'] == sha_fayla(put) and CO.check_png(put, row) == [], CO.check_png(put, row)
+        assert SP._kak_est(put, row, {}) == '', (n, SP._kak_est(put, row, {}))
+    brak = rows['112923:4']                                                          # брак «как есть» не идёт: вырезан сетью и помечен
+    assert (brak['metod'], brak['klass']) == ('mcp_set', 'interyer') and brak['pometka'] == res['itog']['pometki']['112923:4'], brak
+    assert ('divan-mcp-alpha' in json.dumps(rows['112923:1']['origin'])) and 'divan-mcp-alpha' not in json.dumps(rows['112923:2']['origin'])
+    assert len(set_vyrezki) == 2 and set_vyrezki[0] == (900, 700), 'сетью режем лампу (кадр с фоном) и брак, «готово» — никогда'
     assert sha_fayla(os.path.join(iz, '112923_1.rgba.png')) == bylo, 'вырезка каталога не переписана через ссылку'
     assert 'metod' not in rows['93965:3'] and os.path.islink(os.path.join(out, '93965_3.rgba.png')), 'не MCP-магазин — каталог'
+    put = os.path.join(out, '112923_1.rgba.png')                                            # шаг put: «как есть» без класса «готово» или прямоугольник не проходит
+    assert 'не «готово»' in SP._kak_est(put, {**rows['112923:1'], 'klass': None}, {}) or 'а не «готово»' in SP._kak_est(put, {**rows['112923:1'], 'klass': None}, {})
+    plohoj = os.path.join(out, 'pryamougolnik.png')
+    Image.open(os.path.join(f75, '112923_2', 'v0.png')).save(plohoj)
+    assert 'прямоугольник' in SP._kak_est(plohoj, rows['112923:1'], {})
 
 
-def test_vhod_iz_mcp_beret_pervyj_godnyj_po_vorotam_kadr(monkeypatch, bez_torch):
-    """Главный кадр отвергнут воротами (выдвинут ящик) — на вход идёт следующий годный; все отвергнуты — из MCP ничего не берём."""
-    import views_gate as VG
-    f75 = tempfile.mkdtemp(prefix='g-', dir=TMP)
-    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
-    _kadr(os.path.join(f75, '112923_1', 'v1.png'), box=(100, 300, 800, 500))
-    json.dump([{'id': '112923_1', 'files': [{'file': 'v0.png'}, {'file': 'v1.png'}]}], open(os.path.join(f75, 'index.json'), 'w'))
-    json.dump({'products': [{'id': '112923_1', 'v1plus_cutouts': [{'view': 'v1.png', 'tier': 'whole'}]}]}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
-    pravila = os.path.join(f75, 'pravila.json')
-    monkeypatch.delenv('VIEWS_GATE_FOTO75', raising=False)
-    json.dump({'verdicts': {'112923_1': {'reject': {'v0.png': 'выдвинут ящик'}}}}, open(pravila, 'w'))
-    dst = os.path.join(f75, 'vhod.png')
-    row, pochemu = V.vhod_iz_mcp('112923:1', 'комод', {}, f75, dst, pravila)
-    assert row and row['kadr'] == 'v1.png', (row, pochemu)
-    json.dump({'verdicts': {'112923_1': {'reject': {'v0.png': 'ящик', 'v1.png': 'деталь'}}}}, open(pravila, 'w'))
-    row, pochemu = V.vhod_iz_mcp('112923:1', 'комод', {}, f75, dst + '2', pravila)
-    assert row is None and pochemu == 'ни один кадр MCP не прошёл ворота ракурсов' and not os.path.exists(dst + '2'), pochemu
+def test_vhod_iz_mcp_v0_i_pri_reject_glazom_i_zerkalo_setyu(set_vyrezki):
+    """v0 берётся всегда (TG 5604), даже отвергнутый глазом; роли со своим шагом вырезки (зеркало: стекло) родную альфу не берут — режем сетью."""
+    f75 = _f75()
+    _kadr(f75, '112923_1', None)
+    _kadr(f75, '112923_1', None, box=(100, 300, 800, 500), v='v1.png')
+    pravila = os.path.join(os.path.dirname(f75), 'pravila.json')
+    json.dump({'mcp_shops': ['112923'], 'verdicts': {'112923_1': {'reject': {'v0.png': 'выдвинут ящик'}}}}, open(pravila, 'w'))
+    row, pochemu = V.vhod_iz_mcp('112923:1', 'комод', {}, f75, os.path.join(f75, 'vhod.png'), pravila)
+    assert row and (row['kadr'], row['metod']) == ('v0.png', 'mcp_alpha') and not set_vyrezki, (row, pochemu)
+    row, pochemu = V.vhod_iz_mcp('112923:1', 'зеркало', {}, f75, os.path.join(f75, 'zerk.png'), pravila)
+    assert row and row['metod'] == 'mcp_set' and set_vyrezki and 'роль не берёт' in row['klass_prichina'], (row, pochemu)
 
 
-def test_vhod_iz_mcp_rol_so_svoim_shagom_vyrezki_ostaetsya_kak_byla(bez_torch):
-    """Зеркалу правило требует шаг «стекло» (cutout-role-steps.json) — родная альфа его не заменяет."""
-    f75 = tempfile.mkdtemp(prefix='z-', dir=TMP)
-    _kadr(os.path.join(f75, '112923_1', 'v0.png'))
-    row, pochemu = V.vhod_iz_mcp('112923:1', 'зеркало', {}, f75, os.path.join(f75, 'vhod.png'))
-    assert row is None and pochemu.startswith('метка для роли не проходит'), (row, pochemu)
+def test_nepolnaya_kartochka_s_pereputannymi_osyami():
+    from tools.scout.konveyer import razmery_istochniki as RI
+    karta = {'sh': 0.0, 'g': 143.0, 'v': 45.0, 'istochnik': 'карточка'}            # ширина записана в глубину (живой случай: стенка, ТВ-тумба)
+    r = RI.dobrat(karta, '1:2', {'razmery_stranicy': {'1:2': {'sh': 143, 'g': 40, 'v': 45, 'istochnik': 'чертёж'}}})
+    assert (r['sh'], r['g'], r['v']) == (143.0, 40.0, 45.0) and r['istochnik'] == {x: 'чертёж' for x in ('sh', 'g', 'v')}
+    r = RI.dobrat({'sh': 0, 'g': 23, 'v': 220}, '1:2', {'razmery_vtoraya': {'1:2': {'sh': 23, 'g': 0, 'v': 220}}})      # стеллаж: одно число — не две меры
+    assert (r['sh'], r['g'], r['v']) == (23.0, 0.0, 220.0) and 'g' not in r['istochnik']
+    r = RI.dobrat(karta, '1:2', {'razmery_stranicy': {'1:2': {'g': 40}}})          # неполный источник чужую меру не перебивает
+    assert (r['sh'], r['g'], r['v']) == (0.0, 143.0, 45.0)
+
+
+def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import klass_foto as KF
+    chistyj = Image.new('RGBA', (800, 600), (0, 0, 0, 0))
+    ImageDraw.Draw(chistyj).rectangle([150, 100, 650, 420], fill=(120, 60, 60, 255))
+    for x in (170, 610):                                                          # ножки
+        ImageDraw.Draw(chistyj).rectangle([x, 420, x + 20, 500], fill=(20, 20, 20, 255))
+    s_tenyu = chistyj.copy()
+    ImageDraw.Draw(s_tenyu).rectangle([191, 440, 609, 505], fill=(0, 0, 0, 90))   # полупрозрачная тень под диваном
+    assert KF.klass(chistyj, chistyj)[0] == 'gotovo' and KF.ten(chistyj) < 0.05
+    kl, pochemu, m = KF.klass(s_tenyu, s_tenyu)
+    assert kl == 'studiya' and 'тень' in pochemu and m['ten'] > 0.15, (kl, pochemu, m)

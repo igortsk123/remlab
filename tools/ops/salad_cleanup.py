@@ -7,7 +7,9 @@
   1. не `stopped` (живая, поднимается, останавливается, failed — любое иное состояние);
   2. её имя целиком есть в коде/rules репозитория (`git grep`: постоянные пулы — драйверы их СТАРТУЮТ, а не создают; имя ищется как отдельное слово, `trial-q` не совпадёт с `trial-q-2`);
   3. у неё есть держатель в реестре `~/.local/state/remlab/salad-holders`: живой или с другой машины (проверить нельзя — не рискуем);
-  4. обновлена менее `--hold-hours` (24) ч назад: самое позднее из `update_time`, начала и конца последнего состояния.
+  4. обновлена менее `--hold-hours` (24) ч назад: самое позднее из `update_time`, начала и конца последнего состояния;
+  5. образ или имя — живого конвейера (`tools/scout/rules/konvejery-75.json`, единственный список): 12.12 чистка удалила 13 групп образа к2.
+     Списка нет или он битый — ничего не удаляется (код 2).
 Остальное — на удаление. По умолчанию ВСЁ БЕЗ ДЕЙСТВИЙ (`--dry-run`): таблица «оставить/удалить», причины, счёт, число РАЗНЫХ образов у оставляемых групп.
 
     set -a; . ~/scout-scenes/salad.env; set +a                                   # ключ — в окружение, НЕ печатается
@@ -39,6 +41,31 @@ ENVF = os.path.expanduser('~/scout-scenes/salad.env')
 HUNYUAN = 'hunyuan'                                                                     # правило владельца «Hunyuan никогда не удалять»: группа с этим словом в имени остаётся всегда
 SELF_PATHS = ('tools/ops/salad_cleanup.py', 'tools/ops/tests/test_salad_cleanup.py')   # сами не считаются «упоминанием в коде»
 SKIP_DIRS = ('.memory_bank', 'docs')                                                    # заметки и история — не код и не rules
+ZASHCHITA = os.path.join(HERE, '..', 'scout', 'rules', 'konvejery-75.json')             # образы живых конвейеров
+
+
+def chitat_zashchitu(put: str = ZASHCHITA) -> dict:
+    """Список образов живых конвейеров. Нет файла, не JSON или пустой — исключение: без списка не удаляем."""
+    with open(put, encoding='utf-8') as f:
+        z = json.load(f)
+    if not isinstance(z, dict) or not z.get('digest8'):
+        raise ValueError(f'{put}: нет списка образов digest8')
+    return z
+
+
+def prichina_zashchity(name: str, image: str, z: dict) -> str:
+    """Почему группу нельзя удалять из-за образа/имени; '' — защиты нет."""
+    image, low = image or '', f'{image} {name}'.lower()
+    m = re.search(r'@sha256:([0-9a-f]{8})', image)
+    if m and m.group(1) in z['digest8']:
+        return f'образ {m.group(1)} — {z["digest8"][m.group(1)]}'
+    for s in z.get('v_obraze_ili_imeni', []):
+        if s in low:
+            return f'живой конвейер: «{s}» в образе или имени'
+    for s in z.get('imya_nachinaetsya', []):
+        if name.startswith(s):
+            return f'боевая группа {s}…'
+    return ''
 
 
 def api_key() -> str:
@@ -135,8 +162,10 @@ def names_in_code(names, repo: str, base: str = 'origin/main', refs: bool = True
     return found & set(names)
 
 
-def classify(items: list, repo: str, holders_dir, hold_hours: float, now: float, in_code: set | None = None, holders: dict | None = None) -> list:
-    """[{name, status, image, age_h, keep, why}] — по одной строке на группу. `why`: не stopped / в коде / держатель / свежая / '' (удалить)."""
+def classify(items: list, repo: str, holders_dir, hold_hours: float, now: float, in_code: set | None = None, holders: dict | None = None,
+             zashchita: dict | None = None) -> list:
+    """[{name, status, image, age_h, keep, why}] — по одной строке на группу. `why`: не stopped / образ конвейера / в коде / держатель / свежая / '' (удалить)."""
+    zashchita = chitat_zashchitu() if zashchita is None else zashchita
     if in_code is None:
         in_code = names_in_code([str(x.get('name')) for x in items], repo)
     if holders is None:
@@ -150,10 +179,14 @@ def classify(items: list, repo: str, holders_dir, hold_hours: float, now: float,
         age_h = (now - lc) / 3600 if lc else None
         rec = holders.get(name)
         hs = HR.holder_state(rec) if rec else None
+        image = (x.get('container') or {}).get('image') or ''
+        zash = prichina_zashchity(name, image, zashchita)
         if st != 'stopped':
             why = f'не stopped ({st})'
         elif HUNYUAN in name.lower():
             why = 'hunyuan (не удаляем никогда)'
+        elif zash:
+            why = zash
         elif name in in_code:
             why = 'имя в коде/rules'
         elif hs in ('alive', 'foreign'):
@@ -164,7 +197,7 @@ def classify(items: list, repo: str, holders_dir, hold_hours: float, now: float,
             why = 'нет времени обновления (не рискуем)'
         else:
             why = ''
-        rows.append({'name': name, 'status': st, 'image': (x.get('container') or {}).get('image') or '', 'age_h': age_h, 'keep': bool(why), 'why': why})
+        rows.append({'name': name, 'status': st, 'image': image, 'age_h': age_h, 'keep': bool(why), 'why': why})
     return rows
 
 
@@ -205,6 +238,7 @@ def apply_delete(key: str, drop: list, sleep_s: float, log_path: str | None) -> 
     """DELETE записей групп. Перед каждой — свежее чтение: всё ещё stopped и 0 машин, иначе пропуск. 10 ошибок подряд — стоп. → (удалено, пропущено, ошибок)."""
     done = skipped = errs = streak = 0
     log = open(log_path, 'a', encoding='utf-8') if log_path else None
+    z = chitat_zashchitu()
     try:
         for r in drop:
             n = r['name']
@@ -220,7 +254,11 @@ def apply_delete(key: str, drop: list, sleep_s: float, log_path: str | None) -> 
                 cs = cur.get('current_state') or {}
                 ic = cs.get('instance_status_counts') or {}
                 live = sum(int(ic.get(k) or 0) for k in ('allocating_count', 'creating_count', 'running_count', 'stopping_count'))
-                if cs.get('status') != 'stopped' or live:
+                zash = prichina_zashchity(n, (cur.get('container') or {}).get('image') or '', z)      # по свежему чтению: образ группы могли сменить после разбора
+                if zash:
+                    skipped += 1
+                    line = f'{n}: ОТКАЗ, защита — {zash}'
+                elif cs.get('status') != 'stopped' or live:
                     skipped += 1
                     line = f'{n}: уже не stopped ({cs.get("status")}, машин {live}) — пропуск'
                 else:
@@ -271,7 +309,12 @@ def main(argv=None) -> int:
             print(f'список групп не получен: HTTP {code}')
             return 2
     items = listing.get('items') or []
-    rows = classify(items, a.repo, a.holders, a.hold_hours, time.time())
+    try:
+        zashchita = chitat_zashchitu()
+    except (OSError, ValueError) as e:
+        print(f'список образов живых конвейеров не прочитан ({ZASHCHITA}): {type(e).__name__} — без него ничего не удаляю')
+        return 2
+    rows = classify(items, a.repo, a.holders, a.hold_hours, time.time(), zashchita=zashchita)
     print(report(rows, a.table_out))
     drop = [r for r in rows if not r['keep']]
     if not a.apply:

@@ -39,7 +39,7 @@ for d in (F75, VYR, MVV):
 A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
 CARPET, NODIM, EMPTY = '112923_2000000000000000' + '91', '112923_2000000000000000' + '92', '112923_2000000000000000' + '93'   # ковёр (роль не 3D) · нет размеров · пустая маска
 PACK = [f'112923_3000000000000000{i:02d}' for i in range(8)]                 # 8 товаров с одним фото — пачка
-ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр — «прямоугольный, без вырезки» (правило ошиблось; вердикт директора)
+ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр пуст (v0 divan.ru отсеивает только это, TG 5604)
 SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, ZERO, *PACK)}
 RAZ = {'sh': 80, 'g': 40, 'v': 70, 'istochnik': 'тест'}
 
@@ -58,7 +58,7 @@ for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 
     os.makedirs(os.path.join(F75, key))
     for n, shp in files:
         png(os.path.join(F75, key, n), shp)
-    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO} for n, _ in files]})
+    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO, 'empty': key == ZERO} for n, _ in files]})
     v1.append({'id': SK[key], 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in vp.items()]})
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
@@ -132,11 +132,17 @@ def test_put_bez_verdikta_glazom_ne_provereno():
     assert r.status == 'ne_provereno' and 'глазом' in r.prichina and not r.vyhod, r
 
 
-def test_put_mv_bez_gotovogo_vhoda_ne_podstavlyaet_odno_foto():
+def test_put_mv_bez_gotovogo_vhoda_poza_ne_poschitana_modelj_po_odnomu_foto_s_pometkoj():
+    """Совет 315 P1 (TG 5625: брак до модели): 2+ годных кадра, вердикт глазом есть, позы не посчитались → модель по ОДНОМУ фото с пометкой «не mv: причина»; в счёт mv не идёт."""
     kt = kont()
     r = S.run(tovar(G_, kt), kt).proverit()
-    assert r.status == 'ne_provereno' and not r.vyhod, r
-    assert 'вместо mv' in r.prichina and 'одно фото' in r.prichina.lower(), r.prichina
+    assert r.status == 'proshla' and r.vyhod.get('rgba'), r
+    put = r.pasport['put']
+    assert put['put'] == 'odno' and put['ne_mv'] and put['prichina'].startswith('не mv: ') and put['rakursov_raznyh'] == put['foto_vsego'], put
+    kt2 = kont()
+    kt2.dop['pozy'] = False                                                       # позы не считали вовсе (папка mv есть, входа нет)
+    r2 = S.run(tovar(G_, kt2), kt2).proverit()
+    assert r2.pasport['put']['put'] == 'odno' and 'готового входа mv нет' in r2.pasport['put']['ne_mv'], r2.pasport['put']
 
 
 def test_put_net_vyrezki_net_metki_metka_ne_sovpala_net_dannyh():
@@ -307,9 +313,9 @@ def test_gen_ne_pogashena_vidno():
 
 def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     z = Zapusk()
-    kt, t = put_i_gen(A, zapusk=z)
+    kt, t = put_i_gen(A, zapusk=z, mv_skript=os.path.join(TMP, 'net-takogo-drivera.py'))
     r = G.run(t, kt)
-    assert r.status == 'ne_provereno' and 'не подключён' in r.prichina and z.calls == [], 'без драйвера mv — ни запуска, ни подмены одним фото'
+    assert r.status == 'ne_provereno' and 'нет файла драйвера mv' in r.prichina and z.calls == [], 'нет драйвера mv — ни запуска, ни подмены одним фото'
     skript = os.path.join(TMP, 'build_mv_fake.py')
     open(skript, 'w').write('# подставной драйвер\n')
     kt, t = put_i_gen(A, zapusk=z, mv_skript=skript)
@@ -322,6 +328,44 @@ def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     raw =open(os.path.join(z.calls[0][z.calls[0].index('--out') + 1], f'{A}-1024-42-0.glb'), 'rb').read()
     pos_raw, pos_new = _positions(raw), _positions(open(r.vyhod['glb_syroy'], 'rb').read())
     assert np.allclose(pos_new[:, 0], -pos_raw[:, 0]) and np.allclose(pos_new[:, 2], -pos_raw[:, 2]) and np.allclose(pos_new[:, 1], pos_raw[:, 1])
+
+
+def test_gen_mv_drajver_po_umolchaniyu_iz_repo_i_obraz_mv():
+    """T-20261212-09: ≥ 2 пригодных ракурса → драйвер из РЕПОЗИТОРИЯ без ключа mv_skript, образ mv (с весами _mv), одно фото → trellis_trial и образ шаблона."""
+    assert os.path.isfile(G.MV_DRIVER) and G.MV_DRIVER.startswith(ROOT) and G.MV_DRIVER.endswith(os.path.join('salad', 'trellis', 'mv_driver.py')), G.MV_DRIVER
+    z = Zapusk()
+    kt, t = put_i_gen(A, zapusk=z)
+    r = G.run(t, kt).proverit()
+    assert r.status == 'proshla' and r.chisla['put'] == 'mv', r
+    start, stop = z.calls
+    assert start[2] == G.MV_DRIVER and stop[2] == G.MV_DRIVER, 'драйвер mv — из репозитория, подмена не нужна'
+    assert start[start.index('--image') + 1] == G.MV_IMAGE and stop[stop.index('--image') + 1] == G.MV_IMAGE
+    assert start[start.index('--model') + 1] == 'pixal3d' and '--apply' in start and '--stop-only' in stop
+    z1 = Zapusk()
+    kt1, t1 = put_i_gen(B, zapusk=z1)
+    G.run(t1, kt1).proverit()
+    assert z1.calls[0][2] == G.TRELLIS and z1.calls[0][z1.calls[0].index('--image') + 1] == G.IMAGE, 'одно фото — прежний драйвер и образ'
+    # образ mv: боевой dop дал digest — берём его; хеш входа шага меняется только у товаров пути mv
+    dg = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:' + 'a' * 64
+    z2 = Zapusk()
+    kt2, t2 = put_i_gen(A, zapusk=z2, mv_image=dg)
+    G.run(t2, kt2).proverit()
+    assert z2.calls[0][z2.calls[0].index('--image') + 1] == dg
+    for tv, put in ((t2, 'mv'), (t1, 'odno')):      # паспорт пишет run.py после шага put; здесь — как он
+        os.makedirs(tv.papka, exist_ok=True)
+        json.dump({'put': {'put': put}}, open(os.path.join(tv.papka, 'pasport.json'), 'w'))
+    assert G.vneshnij_vhod(t2, kt2)['mv_image'] == dg and 'mv_image' not in G.vneshnij_vhod(t1, kont(mv_image=dg)), 'готовые «одно фото» от смены образа mv не пересчитываются'
+
+
+def test_mv_drajver_bez_zashityh_putej_i_bez_pip():
+    """Драйвер и бэкенд mv в репо: нет путей к remlab-logs/рабочим копиям, на машине нет pip и докачки, список весов образа = список воркера."""
+    trellis = os.path.join(ROOT, 'tools', 'scout', 'salad', 'trellis')
+    drv = open(os.path.join(trellis, 'mv_driver.py'), encoding='utf-8').read()
+    assert 'remlab-logs' not in drv and '/home/' not in drv and '/mnt/' not in drv, 'в драйвере зашитых путей быть не должно'
+    wk = open(os.path.join(trellis, 'worker_trellis.py'), encoding='utf-8').read()
+    cls = wk[wk.index('class Pixal3DMVBackend'):wk.index('# ——— `pixal3d-tex`: КРАСКА')]
+    assert 'subprocess' not in cls and "'install'" not in cls, 'бэкенд mv не ставит пакеты на машине'
+    assert 'MV_ALLOW_DOWNLOAD' in cls and 'mv_weights_missing' in cls, 'веса _mv проверяются в кэше образа; докачка только явным ключом'
 
 
 def _positions(glb: bytes):
@@ -379,16 +423,24 @@ def _vhod_s_rolyu(role):
 
 
 def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
-    """Слово владельца TG 5048: подушка/плед/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
+    """Слово владельца TG 5048: подушка/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
     dva = {'sh': 50, 'g': 30, 'v': 0}
-    for role in ('подушка', 'плед', 'шторы'):
+    kt = kont(vyrezki=_vhod_s_rolyu('плед'), razmery={SK[B]: dva})                  # плед с 12.12 — только плоскостью (TG 5589): без кадра для неё в 3D не идёт
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'плоскостью' in r.prichina and not r.vyhod, r
+    for role in ('подушка', 'шторы'):
         kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
         r = S.run(tovar(B, kt), kt).proverit()
         assert r.status == 'proshla' and r.chisla['razmerov_iz_3'] == 2 and 'tretij_s_modeli' in r.chisla, (role, r)
     kt = kont(vyrezki=_vhod_s_rolyu('диван'), razmery={SK[B]: dva})
     assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
-    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # у текстиля тоже нужны две меры: одной мало
-    assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
+    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # декор идёт и без размеров — с пометкой (TG 5663)
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'proshla' and 'не сверен' in r.chisla['pometka'], r
+    for role in ('стенка', 'кровать', 'шкаф'):                                                          # напольное с двумя мерами не идёт
+        kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
+        r = S.run(tovar(B, kt), kt).proverit()
+        assert r.status == 'ne_proshla' and 'ждёт размера' in r.prichina, (role, r)
 
 
 def test_put_kartina_i_kover_kodom_po_kanonu_no_3d_roles():
@@ -413,14 +465,14 @@ def test_vorota_pustoj_mcp_ne_otkaz_a_foto_kartochki():
     f75 = tempfile.mkdtemp(prefix='f75-', dir=TMP)
     pusto, est = '112923_200000000000000501', '112923_200000000000000502'
     json.dump([{'id': '112923:200000000000000501', 'files': []},
-               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
+               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'empty': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
     json.dump({'products': []}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
     rules = S.VG.rules(None)
     rules.update(foto75_dir=f75, mcp_shops=['112923'], verdicts={})
     row = {'role': 'лампа', 'image_url': 'https://x/lamp.jpg', 'input_png_sha256': 'abc'}
     pv = S.VG.product_views(pusto.replace('_', ':', 1), row, rules)
     assert pv['known'] and [u['view'] for u in pv['usable']] == ['card'] and 'MCP не отдал' in pv['note'], pv
-    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но отвергнут: это настоящее «не прошёл ворота»
+    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но пуст: это настоящее «не прошёл ворота»
     assert pv2['known'] and not pv2['usable'] and pv2['rejected'], pv2
     pv3 = S.VG.product_views(pusto.replace('_', ':', 1), {'role': 'лампа'}, rules)                   # у карточки нет и своего фото — путь не придумываем
     assert not pv3['usable'], pv3

@@ -44,8 +44,11 @@ def check_switch(sw: dict, on_value: str, code: str, unit: str | None) -> list:
             out.append(f'{env}: сравнение с «{lit}», а включает только «{on_value}» (форма `{op} \'{lit}\'` — не «включает только явная»: пустая переменная попадает в ветку «вкл»/умолчание не спасает)')
         if d.lower() in TRUTHY:
             out.append(f'{env}: умолчание в коде «{d}» — машина включится без переменной')
-    if unit is not None and not re.search(r'^\s*Environment=.*\b' + re.escape(env) + '=' + re.escape(on_value) + r'(\s|$)', unit, re.M):
-        out.append(f'{env}: в исходнике юнита {sw["unit"]} нет `Environment=… {env}={on_value}` — служба останется без включателя')
+    want = sw.get('unit_value', on_value)          # что ставит боевая служба: по умолчанию «вкл»; «0» — выключено решением владельца (поле `unit_why`)
+    if want != on_value and not sw.get('unit_why'):
+        out.append(f'{env}: боевая служба держит «{want}» без `unit_why` — кто и когда так решил?')
+    if unit is not None and re.findall(r'^\s*Environment=.*\b' + re.escape(env) + r'=(\S*)', unit, re.M) != [want]:
+        out.append(f'{env}: в исходнике юнита {sw["unit"]} нет ровно одной строки `Environment=… {env}={want}`')
     return out
 
 
@@ -83,6 +86,19 @@ def test_control_default_on_is_red():
     assert check_switch(sw, '1', "x = 1\n", unit)                                                               # чтения нет — красный (переменную переименовали, список устарел)
     assert check_switch(sw, '1', "if os.environ.get('X_PAID', '0') == '1':\n", '# Environment=X_PAID=1\n')    # в юните только комментарий — красный
     assert check_switch(sw, '1', "if os.environ.get('X_PAID', '0') == '1':\n", 'Environment=OTHER=1\n')        # юнит без переменной — красный
+
+
+def test_control_unit_value_off():
+    sw = {'env': 'X_PAID', 'file': 'f.py', 'unit': 'u.service', 'unit_value': '0', 'unit_why': 'только по нажатию'}
+    code = "if os.environ.get('X_PAID', '0') == '1':\n"
+    assert check_switch(sw, '1', code, 'Environment=X_PAID=0\n') == []
+    assert check_switch(sw, '1', code, 'Environment=X_PAID=1\n')                                    # служба снова включает — красный
+    assert check_switch(sw, '1', code, 'Environment=X_PAID=0\nEnvironment=X_PAID=1\n')             # вторая строка перебивает — красный
+    assert check_switch({**sw, 'unit_why': ''}, '1', code, 'Environment=X_PAID=0\n')                # выключено без причины — красный
+
+
+def test_photo_machine_only_by_button():
+    assert {s['env']: s.get('unit_value') for s in load()['switches']} == {'TRIAL_TOUR_WARM': '0', 'RENDER_PREWARM': '0'}
 
 
 # ——— служба кадров: заготовка и гасилка стартуют вместе и только по «1»

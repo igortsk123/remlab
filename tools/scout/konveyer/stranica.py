@@ -202,6 +202,8 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if not imya:
         posl = d['shagi'][-1].get('imya') if d['shagi'] else None
         return 'vrabote', f'Дошли до шага «{SHAG_RU.get(posl, posl)}», дальше не проверяли.' if posl else 'Ещё не проверяли.'
+    if imya == 'gen' and 'совмещение формы с фото' in pr:
+        return 'forma', 'Брак: форма не совпала с фото — не красили.'
     if imya == 'gen':
         return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':
@@ -262,7 +264,9 @@ def legkaya_kopiya(src: str, dst: str) -> tuple[bool, str]:
 def vyrezat_kadry(list_put: str, dst: str) -> None:
     from PIL import Image
     im = Image.open(list_put).convert('RGB')
-    im = im.crop((0, im.height // 2, im.width, im.height))
+    from .list import ryad_sveta_tura
+    y0, y1 = ryad_sveta_tura(im.width, im.height)
+    im = im.crop((0, y0, im.width, y1))
     pw = im.width / 7
     chasti = [im.crop((round(pw * i), 0, round(pw * (i + 1)), im.height)) for i in VIEWS]
     out = Image.new('RGB', (sum(c.width for c in chasti), im.height), 'white')
@@ -355,6 +359,15 @@ def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: boo
             f'<div class=s><a href="view.html?m={glb}">открыть модель отдельно</a></div>')
 
 
+def stroka_sovmeshcheniya(d: dict) -> str:
+    """Конвейер 3 (TG 5602): на сколько форма совпала с силуэтом фото — число и порог из шага gen."""
+    for z in d.get('shagi') or []:
+        ch = z.get('chisla') or {}
+        if z.get('imya') == 'gen' and ch.get('iou_sovmeshcheniya') is not None:
+            return f'<div class=s>Форма совпала с фото на {ch["iou_sovmeshcheniya"] * 100:.0f} % (нужно не меньше {ch.get("iou_porog", 0.9) * 100:.0f} %).</div>'
+    return ''
+
+
 def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: dict, out: str, vyrezki: str | None, kadry: bool) -> str:
     kd = nomer.replace(':', '_', 1)
     foto = foto_tovara(nomer, spisok, vyrezki)
@@ -364,6 +377,7 @@ def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: di
         pic = f'<img class=foto src="{kd}-foto.jpg" alt="фото товара" loading=lazy>'
     dop = '<div class=s>Шаг «цвет» не запускался.</div>' if gruppa in ('forma', 'forma_glaz') and cvet_ne_zapuskalsya(d) else ''
     cls = 's' if gruppa in ('gotovo', 'ne3d', 'zerkalo') else 'r'
+    dop += stroka_sovmeshcheniya(d)
     from . import zhurnal_tovara as ZH
     slovo = ZH.poslednee_slovo(nomer)                                          # лист показа: последнее слово владельца по товару — рядом с фото и моделью
     if slovo:

@@ -1,0 +1,75 @@
+{
+  "_about": "Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка считает ТОЛЬКО tools/scout/konveyer/proishozhdenie.py --reestr (одно место истины): модель = файл .glb из масок modeli, sha которого записан в паспорте товара рядом (промежуточные и подменённые файлы без записи не в счёте; брак с пометкой — тоже модель); «готово» — итог паспорта и sha итогового файла. Стадию, срок и потолок правит директор.",
+  "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
+  "zhdut_razmera": ["~/remlab-logs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
+  "pasporta_mv": ["~/remlab-logs/T-20261211-konveyer/**/pasport.json", "~/remlab-logs/konveyer-75/**/pasport.json"],
+  "konvejery": [
+    {
+      "klyuch": "k1",
+      "nazvanie": "к1 Pixal3D",
+      "kto": "r2",
+      "stadiya": "salad",
+      "srok": null,
+      "den": null,
+      "potolok_dollary": 3.0,
+      "papka": "~/remlab-logs/T-20261211-konveyer",
+      "modeli": [
+        "~/remlab-logs/T-20261211-konveyer/progon-*/**/*.glb",
+        "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon*/**/*.glb",
+        "~/remlab-logs/konveyer-75/k1/**/*.glb",
+        "~/remlab-logs/konveyer-75/kodom/**/*.glb"
+      ]
+    },
+    {
+      "klyuch": "k2",
+      "nazvanie": "к2 Pixal3D + Direct3D",
+      "kto": "r7",
+      "stadiya": "peredelka",
+      "srok": "21:30",
+      "den": "2026-12-12",
+      "potolok_dollary": 3.0,
+      "papka": "~/remlab-logs/T-20261212-12",
+      "modeli": [
+        "/mnt/hdd/remlab-proby-T-20261212-12/**/*.glb",
+        "~/remlab-logs/T-20261212-12/priemka/**/*.glb",
+        "~/remlab-logs/konveyer-75/k2/**/*.glb",
+        "~/remlab-logs/konveyer-75/kodom/**/*.glb"
+      ]
+    },
+    {
+      "klyuch": "k3",
+      "nazvanie": "к3 по рецепту владельца",
+      "kto": "r3",
+      "stadiya": "peredelka",
+      "srok": "21:30",
+      "den": "2026-12-12",
+      "potolok_dollary": 3.0,
+      "papka": "~/remlab-logs/T-20261212-18",
+      "modeli": [
+        "/mnt/hdd/remlab-proby-T-20261212-18/**/*.glb",
+        "~/remlab-logs/T-20261212-18/priemka/**/*.glb",
+        "~/remlab-logs/T-20261212-18/progon*/**/*.glb",
+        "~/remlab-logs/konveyer-75/k3/**/*.glb",
+        "~/remlab-logs/konveyer-75/kodom/**/*.glb"
+      ]
+    },
+    {
+      "klyuch": "k4",
+      "nazvanie": "к4 WanGP",
+      "kto": "r5",
+      "stadiya": "peredelka",
+      "srok": "21:15",
+      "den": "2026-12-12",
+      "potolok_dollary": 3,
+      "papka": "~/remlab-logs/konveyer-75/k4",
+      "modeli": [
+        "~/remlab-logs/konveyer-75/k4/**/*.glb",
+        "~/remlab-logs/konveyer-75/kodom/**/*.glb"
+      ]
+    }
+  ],
+  "_about_obrazy": "Образы живых конвейеров 75 (T-20261212-z11, З11; 12.12 чистка удалила 13 групп образа к2). ЕДИНСТВЕННЫЙ список: tools/ops/salad_cleanup.py группу с таким образом не удаляет, даже stopped и старую. Новый образ конвейера — сюда же тем же коммитом (тест test_salad_cleanup.py сверяет образы из tools/scout/konveyer/*.py).",
+  "digest8": {"3d554a2a": "к1 pixal3d (Pixal3D + текстура)", "46478ae2": "к2 Direct3D (r7)", "63e09c65": "к2, новый образ r7", "18f58234": "несколько фото (mv) / pixal3d-bw", "bb42eb56": "Hunyuan"},
+  "v_obraze_ili_imeni": ["comfy", "vbmv", "pixal3d-bw", "hunyuan", "direct3d", "wangp"],
+  "imya_nachinaetsya": ["mesh-", "render-"]
+}

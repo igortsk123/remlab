@@ -4,6 +4,8 @@
   "switches": [
     {
       "env": "TRIAL_TOUR_WARM",
+      "unit_value": "0",
+      "unit_why": "машина фото включается только по нажатию и гаснет сама (владелец 12.12, TG 5646)",
       "enables": "крючки воркера /try (`render_tour.begin` → `render_machine.py on --by tour-<id>`): включает общую платную машину рендера, как только задание взято",
       "file": "tools/floorplan/worker.py",
       "unit": "tools/floorplan/systemd/remlab-trial-worker.service",
@@ -11,6 +13,8 @@
     },
     {
       "env": "RENDER_PREWARM",
+      "unit_value": "0",
+      "unit_why": "машина фото включается только по нажатию и гаснет сама (владелец 12.12, TG 5646)",
       "enables": "заготовка кадров `Prewarmer` (`turn_on('prewarm')` → `render_machine.py on --by prewarm`) и гасилка/постановщик тура `TourWarmer` (одним флагом, решение Fable 28.11: DEV с гасилкой не должен гасить машину, на которой рендерит прод)",
       "file": "tools/scout/draft_service.py",
       "unit": "tools/scout/systemd/remlab-render.service",

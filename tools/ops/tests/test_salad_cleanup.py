@@ -3,6 +3,7 @@
 Что держим: не stopped · имя ЦЕЛИКОМ в коде · держатель (жив / чужая машина) · обновлена < 24 ч · нет времени. Остальное — удалить ЗАПИСЬ группы; образов скрипт не трогает (к реестру не обращается)."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -147,3 +148,55 @@ def test_imena_iz_origin_main_i_vetok_a_ne_rabochego_dereva(tmp_path):
     got = SC.names_in_code(["pool-in-main", "pool-in-branch", "pool-in-branch-2", "pool-only-worktree", "pool-nowhere"], r)
     assert got == {"pool-in-main", "pool-in-branch", "pool-in-branch-2", "pool-only-worktree"}, got
     assert SC.names_in_code(["pool-in-branch"], r, refs=False) == set()
+
+
+def _obraz(d8, repo='mesh-pixal3d-trial'):
+    return f'ghcr.io/igortsk123/{repo}@sha256:{d8}' + '0' * 56
+
+
+def test_obrazy_zhivyh_konvejerov_ne_udalyaem(repo, tmp_path):
+    z = SC.chitat_zashchitu()
+    zhivye = [grp(f'trial-pixal3d-tex-{d}', hours=900.0, image=_obraz(d)) for d in ('3d554a2a', '46478ae2', '63e09c65', '18f58234', 'bb42eb56')]
+    zhivye += [grp('trial-vbmv-1', hours=900.0, image=_obraz('12345678', 'x')), grp('g1', hours=900.0, image=_obraz('12345678', 'mesh-comfy-trial')),
+               grp('g2', hours=900.0, image='ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-bw'), grp('render-4090m9', hours=900.0, image=_obraz('e3ecc53b', 'render-blender'))]
+    chuzhie = [grp('trial-recount-1', hours=900.0, image=_obraz('54515998', 'mesh-try-recount')), grp('trial-pixal3d-tex-old', hours=900.0, image=_obraz('d5296109'))]
+    rows = by_name(SC.classify(zhivye + chuzhie, repo, str(tmp_path / 'пусто'), 24.0, NOW, zashchita=z))
+    assert all(rows[g['name']]['keep'] for g in zhivye), {n: r['why'] for n, r in rows.items()}
+    assert not any(rows[g['name']]['keep'] for g in chuzhie)
+    assert 'к2' in rows['trial-pixal3d-tex-46478ae2']['why']
+
+
+def test_apply_perecheryvaet_obraz_po_svezhemu_chteniyu(monkeypatch, capsys):
+    """В разборе группа «чужая», а к удалению на ней уже образ к2 — DELETE не шлём."""
+    calls = []
+
+    def fake(key, path='', method='GET', timeout=60):
+        calls.append(method)
+        return 200, grp('trial-x', image=_obraz('46478ae2'))
+    monkeypatch.setattr(SC, '_req', fake)
+    assert SC.apply_delete('k', [{'name': 'trial-x'}], 0, None) == (0, 1, 0)
+    assert calls == ['GET'] and 'защита' in capsys.readouterr().out
+
+
+def test_bez_spiska_obrazov_nichego_ne_udalyaem(repo, tmp_path, monkeypatch, capsys):
+    lst = tmp_path / 'g.json'
+    lst.write_text(json.dumps({'items': [grp('trial-old1', hours=300.0)]}), encoding='utf-8')
+    bitый = tmp_path / 'z.json'
+    bitый.write_text('{}', encoding='utf-8')
+    orig = SC.chitat_zashchitu
+    monkeypatch.setattr(SC, 'chitat_zashchitu', lambda put=None: orig(str(bitый)))
+    assert SC.main(['--groups-file', str(lst), '--repo', repo]) == 2 and 'ничего не удаляю' in capsys.readouterr().out
+
+
+def test_obrazy_iz_koda_konvejera_est_v_spiske():
+    """Конвейер завёл новый образ — тем же коммитом строка в konvejery-75.json, иначе чистка его снесёт."""
+    z = SC.chitat_zashchitu()
+    d = os.path.join(HERE, '..', '..', 'scout', 'konveyer')
+    obrazy = []
+    for f in sorted(os.listdir(d)):
+        if f.endswith(('.py', '.json')):
+            with open(os.path.join(d, f), encoding='utf-8') as fh:
+                obrazy += [(f, m) for m in re.findall(r'ghcr\.io/[a-z0-9/_-]+@sha256:[0-9a-f]{64}', fh.read())]
+    assert obrazy, 'в коде конвейера не нашлось ни одного образа — проверка пуста'
+    bez = [(f, i) for f, i in obrazy if not SC.prichina_zashchity('trial-x', i, z)]
+    assert not bez, bez

@@ -235,7 +235,7 @@ def test_put_mv_s_glazom_neirosety():
     assert 'вердикт глазом есть' in res.pasport['put']['prichina']
 
 
-def test_put_odin_godnyj_kadr_odno_foto_i_nol_kadrov_net_foto():
+def test_put_odin_godnyj_kadr_odno_foto_i_glavnoe_foto_glaz_ne_ubiraet():
     rules_p = _rules_bez_vkerdikta_A('odno')
     orig = VGL.primenit
     try:
@@ -248,7 +248,7 @@ def test_put_odin_godnyj_kadr_odno_foto_i_nol_kadrov_net_foto():
         VGL.primenit = lambda *a, **k: orig(*a, runner=f, limits=OK_LIMITS, **k)
         k = kt(True, views_rules=rules_p)
         res = S.run(T.tovar(T.A, k), k).proverit()
-        assert res.status == 'ne_proshla' and 'нет пригодного фото' in res.prichina, res
+        assert res.status == 'proshla' and res.pasport['put']['rakursy']['prigodnye'] == ['v0.png'], res      # TG 5604: главное фото divan.ru глаз не убирает
     finally:
         VGL.primenit = orig
 
