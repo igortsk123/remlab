@@ -443,6 +443,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--vyrezki', help='папка фото товаров без фона (для тех, у кого в паспорте фото нет)')
     ap.add_argument('--kadry', action='store_true', help='дорисовать кадры моделей без листа (Chromium, под heavy-slot)')
     a = ap.parse_args(argv)
+    from . import zhurnal_tovara as ZH
+    if not ZH.vremennaya(a.vyhod):                                              # настоящая страница, не проба во временной папке: слова — свежие
+        ZH.obnovit_uchet()
     spisok = K.chitat_spisok(a.spisok) if a.spisok else None
     res = sobrat(a.progon, a.vyhod, chitat_kartochki(a.kartochki), spisok, a.vyrezki, a.kadry)
     print(json.dumps(res, ensure_ascii=False))

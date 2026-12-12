@@ -5,15 +5,25 @@
     python3 -m tools.scout.konveyer.zhurnal_tovara --sobrat <папка прогона> […]    # дописать прежние прогоны (повторы пропускаются, ничего не удаляется)
     python3 -m tools.scout.konveyer.zhurnal_tovara --zapis <номер> --kto директор --slova '…' [--tg N] [--kadr путь] [--zhdem проверка,проверка]
 
-Откуда строки: пробы — из паспортов прогонов (новый прогон дописывает сам, `run.py`) в `~/remlab-logs/zhurnal-tovara/progony.jsonl` (вне репозитория: прогоны не пачкают
-рабочую копию; `REMLAB_ZHURNAL` меняет путь); слова владельца — `etalony-vladelca.json`, `zhurnal-slova.jsonl` рядом и реестр его файлов (`vladelec-fajl`);
-вердикты директора — `zhurnal-slova.jsonl` (пишет `--zapis`). Журнал только дописывается.
+Откуда пробы: паспорта прогонов (новый прогон дописывает сам, `run.py`) → `~/remlab-logs/zhurnal-tovara/progony.jsonl` (вне репозитория: прогоны не пачкают
+рабочую копию; `REMLAB_ZHURNAL` меняет путь).
+
+ОТКУДА СЛОВА ВЛАДЕЛЬЦА:
+  1. учёт слов директора — `~/.local/state/remlab/slova-uchet.txt` на машине директора, строка на каждое сообщение: «номер TG · что сказано · что сделано». Копия —
+     `~/remlab-logs/zhurnal-tovara/slova-uchet.txt`, её обновляют запросы этой команды и сборка страницы 75 (`REMLAB_SLOVA_ISTOCHNIK` — откуда, пусто — не брать;
+     `REMLAB_SLOVA_UCHET` — где копия). В журнал идут строки с номером товара. Подписью «ваши слова» — только строка, где вся вторая часть — цитата с номером;
+     остальное — пересказ директора («учёт слов»). Товар, названный только словами («тумба у окна»), так не находится;
+  2. `etalony-vladelca.json` — разобранные слова с проверками;
+  3. реестр файлов владельца (`vladelec-fajl`);
+  4. `zhurnal-slova.jsonl` — записанное вручную (`--zapis`): вердикты директора и слова, которых нет в учёте. Пока `--zapis` не вызывали, строк там нет.
+Журнал только дописывается.
 """
 import argparse
 import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from zoneinfo import ZoneInfo
@@ -22,6 +32,8 @@ ZDES = os.path.dirname(os.path.abspath(__file__))
 ETALONY = os.path.join(ZDES, 'etalony-vladelca.json')
 SLOVA = os.path.join(ZDES, 'zhurnal-slova.jsonl')
 KTO = ('владелец', 'директор')
+UCHET_ISTOCHNIK = 'common@192.168.0.195:.local/state/remlab/slova-uchet.txt'
+UCHET_STROKA = re.compile(r'^\s*(\d{3,5}(?:/\d{3,5})*)\s*(?:\([^)]*\))?\s*·\s*(.+)$')
 LONDON = ZoneInfo('Europe/London')
 
 
@@ -31,6 +43,28 @@ def hranilishche() -> str:
 
 def reestr_fajlov() -> str:
     return os.environ.get('REMLAB_VLADELEC') or os.path.expanduser('~/remlab-logs/vladelec-fajly/index.json')
+
+
+def uchet_put() -> str:
+    return os.environ.get('REMLAB_SLOVA_UCHET') or os.path.expanduser('~/remlab-logs/zhurnal-tovara/slova-uchet.txt')
+
+
+def obnovit_uchet(run=subprocess.run) -> str:
+    """Свежая копия учёта слов с машины директора. '' — обновлена (или источник выключен); иначе — почему читается прежняя."""
+    otkuda = os.environ.get('REMLAB_SLOVA_ISTOCHNIK', UCHET_ISTOCHNIK)
+    if not otkuda:
+        return ''
+    put = uchet_put()
+    novyj = put + '.new'
+    try:
+        os.makedirs(os.path.dirname(put) or '.', exist_ok=True)
+        run(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', otkuda, novyj], check=True, timeout=30, capture_output=True)
+        if not os.path.getsize(novyj):
+            return 'учёт слов у источника пуст — читаю прежнюю копию'
+        os.replace(novyj, put)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f'учёт слов не обновился ({type(e).__name__}) — читаю прежнюю копию {put}'
+    return ''
 
 
 def _stroki(put: str) -> list[dict]:
@@ -153,8 +187,44 @@ def etalony(put: str | None = None, slova_put: str | None = None) -> list[dict]:
     return list(po_nomeru.values())
 
 
+def tolko_citata(s: str) -> bool:
+    """Всё поле — одна цитата «…» (вложенные кавычки можно): прямая речь, а не пересказ с цитатой причины внутри."""
+    glubina = 0
+    for i, ch in enumerate(s):
+        glubina += (ch == '«') - (ch == '»')
+        if not glubina:
+            return ch == '»' and i == len(s) - 1
+    return False
+
+
+def iz_uchjota(kak: re.Pattern) -> list[dict]:
+    """Строки учёта слов, где назван номер товара."""
+    try:
+        with open(uchet_put(), encoding='utf-8', errors='replace') as f:
+            stroki = f.read().split('\n')
+    except OSError:
+        return []
+    out = []
+    for s in stroki:
+        m = UCHET_STROKA.match(s)
+        if not m or not kak.search(m[2]):
+            continue
+        skazano = m[2].split(' · ')[0].strip()
+        rech = tolko_citata(skazano) and kak.search(skazano)
+        out.append({'kto': 'владелец' if rech else 'учёт слов', 'slova': skazano[1:-1] if rech else m[2].strip(), 'tg': f'TG {m[1]}', 'data': '', 'kadr': ''})
+    return out
+
+
+def nomer_tg(z: dict) -> int:
+    """Порядок слов — по номеру сообщения; запись `--zapis` без номера — самая новая; эталон без номера — самый старый."""
+    m = re.search(r'TG ([\d/, ]+)', z['tg'])
+    if m:
+        return max(int(x) for x in re.findall(r'\d+', m[1]))
+    return 10 ** 9 if z['data'] else 0
+
+
 def slova(nomer: str) -> list[dict]:
-    """Что сказали про товар, по порядку появления: эталоны, файлы владельца, где назван номер, записи `--zapis`. → [{'kto','slova','tg','data','kadr'}]."""
+    """Что сказали про товар, по номерам сообщений: эталоны, учёт слов, файлы владельца с номером, записи `--zapis`. → [{'kto','slova','tg','data','kadr'}]."""
     out = []
     with open(ETALONY, encoding='utf-8') as f:
         for e in json.load(f)['etalony']:
@@ -171,10 +241,11 @@ def slova(nomer: str) -> list[dict]:
     for z in fajly:
         if kak.search(str(z.get('chto') or '')):
             out.append({'kto': 'файл владельца', 'slova': z['chto'], 'tg': f'TG {z.get("tg")}', 'data': z.get('data') or '', 'kadr': z.get('fajl') or ''})
+    out += iz_uchjota(kak)
     for z in _stroki(SLOVA):
         if z['nomer'] == nomer:
             out.append({'kto': z.get('kto'), 'slova': z.get('slova') or '', 'tg': f'TG {z["tg"]}' if z.get('tg') else '', 'data': z.get('data') or '', 'kadr': z.get('kadr') or ''})
-    return out
+    return sorted(out, key=nomer_tg)
 
 
 def poslednee_slovo(nomer: str) -> dict | None:
@@ -245,7 +316,7 @@ def tekst_tovara(nomer: str) -> str:
     s = [f'{nomer} {imya}'.rstrip(), 'Сказано:']
     for z in slova(nomer):
         hvost = ', '.join(x for x in (z['data'], z['tg']) if x)
-        s.append(f'  {z["kto"]}: «{z["slova"]}»' + (f' ({hvost})' if hvost else ''))
+        s.append(f'  {z["kto"]}: ' + (z['slova'] if z['kto'] == 'учёт слов' else f'«{z["slova"]}»') + (f' ({hvost})' if hvost else ''))
         if z['kadr']:
             s.append(f'    кадр: {z["kadr"]}')
     if len(s) == 2:
@@ -273,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--kadr', default='')
     ap.add_argument('--zhdem', default='')
     a = ap.parse_args(argv)
+    if not (a.sobrat or a.zapis):
+        pochemu = obnovit_uchet()
+        if pochemu:
+            print(pochemu, file=sys.stderr)
     try:
         if a.sobrat:
             print(f'добавлено строк: {sobrat(a.sobrat)} → {hranilishche()}')

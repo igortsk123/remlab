@@ -1,6 +1,8 @@
 """Журнал товара (T-20261212-15) на трёх товарах, о которых спорили по памяти: 196107, 091088, 258224. Паспорта — по образцу настоящих прогонов, без сети и денег."""
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -30,6 +32,8 @@ def pasport(progon, nomer, sha, shagi, itog, t, vetka='pixal3d-tex/comfy'):
 def zhurnal(tmp_path, monkeypatch):
     monkeypatch.setenv('REMLAB_ZHURNAL', str(tmp_path / 'progony.jsonl'))
     monkeypatch.setenv('REMLAB_VLADELEC', str(tmp_path / 'fajly.json'))
+    monkeypatch.setenv('REMLAB_SLOVA_UCHET', str(tmp_path / 'uchet-kopiya.txt'))
+    monkeypatch.setenv('REMLAB_SLOVA_ISTOCHNIK', '')                                 # без сети
     monkeypatch.setattr(Z, 'SLOVA', str(tmp_path / 'slova.jsonl'))
     (tmp_path / 'fajly.json').write_text(json.dumps([{'tg': '9001', 'data': '2026-12-12 09:00', 'fajl': '/x/foto.jpg', 'chto': 'тумба 258224: прорези почти не видно'}],
                                                     ensure_ascii=False), encoding='utf-8')
@@ -49,6 +53,36 @@ def test_zhurnal_sobiraetsya_i_slovo_vladelca_vidno(zhurnal, capsys):
         assert 'glb.glb' in out and 'list.jpg' in out
     assert Z.main(['258224']) == 0
     assert '/x/foto.jpg' in capsys.readouterr().out                                  # файл владельца с номером в подписи — в журнале с кадром
+
+
+def test_slova_iz_uchjota_direktora(zhurnal, monkeypatch, capsys):
+    u_direktora = zhurnal / 'slova-uchet.txt'
+    u_direktora.write_text('# Учёт слов владельца: «N · что · куда»\n'
+                           '9100 (голос) · «тумба 258224: ящиков «вообще» не видно» · c8 перекрасить\n'
+                           '9101 · «скок покрасил» · 2 (258224 в мерке)\n'
+                           '9102 · стол Трикси 091088 — брака не видит (отказ «ножка в воздухе») · a2\n'
+                           '9103/9104 · «покажи ссылку» · отправил\n', encoding='utf-8')
+    monkeypatch.setenv('REMLAB_SLOVA_ISTOCHNIK', 'h:slova-uchet.txt')
+    vyzovy = []
+
+    def scp(cmd, **k):
+        vyzovy.append(cmd)
+        shutil.copyfile(u_direktora, cmd[-1])
+
+    assert Z.obnovit_uchet(run=scp) == '' and vyzovy[0][0] == 'scp' and vyzovy[0][-2] == 'h:slova-uchet.txt'
+
+    def net_svyazi(cmd, **k):
+        raise subprocess.CalledProcessError(255, cmd)
+
+    assert 'прежнюю копию' in Z.obnovit_uchet(run=net_svyazi)                          # нет связи — копия цела
+    tumba = {z['tg']: z for z in Z.slova(TUMBA)}
+    assert tumba['TG 9100']['kto'] == 'владелец' and tumba['TG 9100']['slova'] == 'тумба 258224: ящиков «вообще» не видно'
+    assert tumba['TG 9101']['kto'] == 'учёт слов' and 'TG 9103/9104' not in tumba       # номер только в «что сделано» — не подпись
+    assert Z.poslednee_slovo(TUMBA)['tg'] == 'TG 9100'                                  # новее эталона
+    assert Z.poslednee_slovo(TRIKSI)['slova'].startswith('не вижу проблемы')            # пересказ с цитатой причины — не слова владельца
+    monkeypatch.setenv('REMLAB_SLOVA_ISTOCHNIK', '')
+    assert Z.main(['091088']) == 0
+    assert 'учёт слов: стол Трикси 091088' in capsys.readouterr().out
 
 
 def test_rashozhdenie_lovitsya_i_snimaetsya(zhurnal, capsys):
