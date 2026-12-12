@@ -10,6 +10,9 @@
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
+• Замок по СПИСКУ (`zamok.py`): товар того же конвейера (имя файла шагов) не считается двумя прогонами сразу даже из разных папок — отказ, код выхода 3.
+  Без замка: `--suho`, `--potolok 0` (платить нечем) и `dop.zamok_tovarov = false`.
+• Память (`pamyat.py`): тяжёлые шаги — под heavy-slot с заявкой `pamyat_gb` и по товару в отдельном процессе; драйвер Salad — лёгкий держатель 0,3 ГБ.
 • ПАЧКИ (совет 92, P1-А): шаги идут «все товары → шаг», не «товар → все шаги». Если у модуля шага с машиной есть `run_paket(tovary: list[Tovar], kontekst) -> {номер: Rezultat}`,
     run.py зовёт его ОДИН раз на всех, кому шаг нужен (кто уже посчитан, отказан или без входа — не входит); нет `run_paket` — по одному, как раньше. Пачки внутри
     (4–20 товаров, до 4 групп) режет сам шаг по `kontekst.dop['paket'] = {'min': 4, 'max': 20, 'grupp': 4}`. Деньги под пачку откладываются заранее (оценка × товаров),
@@ -29,6 +32,7 @@
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
 """
 import argparse
+import contextlib
 import importlib
 import inspect
 import json
@@ -38,7 +42,9 @@ import time
 
 from . import kodom as KD
 from . import kontrakt as K
+from . import pamyat as PM
 from . import pasport as P
+from . import zamok as ZT
 from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +73,7 @@ def zagruzit_konfig(put: str = SHAGI_JSON) -> dict:
         if imya not in poryadok:
             raise K.KontraktError(f'{put}: обязательный шаг {imya} не в порядке')
     c.setdefault('obyazatelnye', list(poryadok))
+    c.setdefault('konvejer', os.path.splitext(os.path.basename(put))[0])        # ключ замка по списку: к1–к4 считают те же товары и друг другу не мешают
     return c
 
 
@@ -201,7 +208,8 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
             bez = getattr(mod, 'bez_mashiny', None) if mod else None
         if not callable(f_paket):
             f_paket = None
-    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket, 'bez': bez}
+    pamyat = 0.0 if (podmena and imya in podmena) or f is None or f_paket is not None else PM.gb_shaga(sh)      # подменная функция (тесты) в отдельный процесс не передаётся
+    return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket, 'bez': bez, 'pamyat': pamyat}
 
 
 def nuzhna_mashina(R: dict, tovar: K.Tovar) -> bool:
@@ -279,15 +287,27 @@ def _otvet_shaga(rez) -> K.Rezultat:
         return K.ne_provereno(f'шаг нарушил договор: {e}')
 
 
-def _vyzvat_odin(f, st: Sostoyanie, kontekst: K.Kontekst) -> K.Rezultat:
+def _vyzvat(f, tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     try:
-        return _otvet_shaga(f(st.tovar, kontekst))
+        return _otvet_shaga(f(tovar, kontekst))
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     except K.KontraktError as e:
         return K.ne_provereno(f'шаг нарушил договор: {e}')
     except Exception as e:  # noqa: BLE001
         return K.ne_provereno(f'сбой шага: {type(e).__name__}: {str(e)[:200]}')
+
+
+def _vyzvat_odin(R: dict, slot: PM.Slot, st: Sostoyanie, kontekst: K.Kontekst) -> K.Rezultat:
+    """Шаг по одному товару; тяжёлый (`pamyat` > 0) — под слотом и в отдельном процессе."""
+    if R['pamyat'] > 0:
+        otkaz = slot.vzyat()
+        if otkaz:
+            return K.ne_provereno(otkaz)
+        rez = PM.v_processe(R['sh']['modul'], st.tovar, kontekst)
+        if rez is not None:
+            return rez
+    return _vyzvat(R['f'], st.tovar, kontekst)
 
 
 def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
@@ -343,14 +363,18 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
     for imya in cfg['poryadok']:
         R = razobrat_shag(imya, cfg, podmena)
         if R['f_paket'] is None:
-            for st in sostoyaniya:
-                t0 = time.time()
-                vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst)
-                if vid == 'propusk':
-                    continue
-                if vid == 'vyzvat':
-                    rez = _vyzvat_odin(R['f'], st, kontekst)
-                _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+            slot = PM.Slot(imya, R['pamyat'], log)
+            try:
+                for st in sostoyaniya:
+                    t0 = time.time()
+                    vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst)
+                    if vid == 'propusk':
+                        continue
+                    if vid == 'vyzvat':
+                        rez = _vyzvat_odin(R, slot, st, kontekst)
+                    _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+            finally:
+                slot.otpustit()
             continue
         t0 = time.time()
         nuzhny, rezerv, ocenka = [], 0.0, float(R['sh'].get('ocenka_dollary', 0)) if R['sh'].get('mashina') else 0.0
@@ -566,11 +590,14 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     itogi = [0, {}]
     if kontekst.dop is None:
         kontekst.dop = {}
-    with Zamok(kontekst.papka_progona):
+    nomera = list(nomera)
+    platnyj = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('zamok_tovarov', True)
+    zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
+    with Zamok(kontekst.papka_progona), zamok_spiska:
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         kontekst.dop.setdefault('paket', {'min': 4, 'max': 20, 'grupp': 4})      # пачка для шагов с машиной: 4–20 товаров, до 4 групп одновременно (совет 92); шаг читает kontekst.dop['paket']
-        rezultaty = vypolnit_tovary(list(nomera), kontekst, cfg, podmena, log)
+        rezultaty = vypolnit_tovary(nomera, kontekst, cfg, podmena, log)
         for i, r in enumerate(rezultaty, 1):
             log(f'[{i}/{len(nomera)}] {K.korotkij_nomer(r["nomer"])}  ' + ' '.join(f'{k}:{v}' for k, v in r['shagi'].items()) +
                 f'  → {r["itog"]}  (считали: {",".join(r["schitano"]) or "ничего"}; {r["dollary"]:.3f} долл.)')
@@ -649,7 +676,7 @@ def main(argv=None) -> int:
     kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
-    except ZamokError as e:
+    except (ZamokError, ZT.ZanyatoError) as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 3
     print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл., '
