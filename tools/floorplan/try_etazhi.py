@@ -2788,7 +2788,7 @@ def proemy_v_result(res: dict, col: dict, rep: dict | None) -> int:
 
 def ploshchadi_v_result(res: dict, col: dict) -> int:
     """Метка «~» у комнат без напечатанной площади / с area_approx от нейросети (`etazhi/ploshchadi_primernye.py:pometit_v_result`; выключатель `metka_v_itoge` в
-    `tools/scout/rules/ploshchadi-primernye.json`, по умолчанию выкл — итог как был). Сбой — итог без метки."""
+    `tools/scout/rules/ploshchadi-primernye.json`, с 12.12 включён — T-20261212-24; false — итог как был). Сбой — итог без метки."""
     try:
         if str(HERE / 'etazhi') not in sys.path:
             sys.path.append(str(HERE / 'etazhi'))
@@ -3791,7 +3791,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         res = ruki_v_result(res, ruki)
     privyazka_ne_tochka(ctx, col, res, ruki['fit'] if ruki and (ruki['do'] or ruki['zh'].get('fit_baza')) else col['fit'], ruki)   # тот же fit, что у переходника; план-точка на листе (T-20261207-02): другая привязка с замером по ней — до превью листа, имён комнат и второго прохода
     korobki_v_result(res, col)                                  # мебель из ответа нейросети коробками на плане 2D (serye-korobki-01; выключатель try-korobki.json, выкл — ничего)
-    ploshchadi_v_result(res, col)                               # метка «~» у площадей без подписи на листе (выключатель metka_v_itoge, по умолчанию выкл)
+    ploshchadi_v_result(res, col)                               # метка «~» у площадей без подписи на листе (выключатель metka_v_itoge, с 12.12 вкл)
     proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):

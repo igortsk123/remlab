@@ -5026,7 +5026,7 @@ function flatPlan(){
       // проба: ждёт проверки размера — причина строкой; у агента с ключом ниже действие «Обустроить как есть» (Р1). Не «Обустроить →»:
       // на плане эта надпись значит «открыть обстановку» обставленной комнаты — одно слово для двух действий путало бы
       const aw=TRIAL()&&br&&roomOutcome(br.id)==='awaiting', can=aw&&trCanFurnish();
-      if(can&&!planBezIsh())L.push({t:awaitShort(),k:0.8,a:{fill:'#96601F'}});
+      if(can)L.push({t:awaitShort(),k:0.8,a:{fill:'#96601F'}});   // агент с ключом: причина над «Обустроить как есть» остаётся (совет 308 P2) — без неё действие без объяснения
       L.push(can?{t:TR_EN()?'Furnish as is':'Обустроить как есть',k:0.85,a:{fill:'#96601F','font-weight':'700','text-decoration':'underline','data-tr-furnish':br.id,role:'button',style:'cursor:pointer'}}
         :aw?(planBezIsh()?null:{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}):pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?vidOdin()?null:{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
         :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?((o==='not_furnished'||o==='awaiting')&&planBezIsh()?null:{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}):{t:'скоро',k:0.85,a:{fill:'#9AA098'}});

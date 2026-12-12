@@ -23,9 +23,10 @@ describe("план без строк исхода", () => {
     const rules = JSON.parse(readFileSync("tools/scout/rules/tur-ekran.json", "utf8")) as Record<string, unknown>;
     expect(rules.plan_bez_isxodov).toBe(true);
   });
-  it("подписи плана: все три места исхода (ждёт проверки — с кнопкой и без, не обставляется) закрыты выключателем", () => {
+  it("подписи плана: исход закрыт выключателем без кнопки и у «не обставляется»; у агента с ключом причина над «Обустроить как есть» остаётся", () => {
     const lab = cut("const aw=TRIAL()&&br&&roomOutcome(br.id)==='awaiting'", "for(let i=L.length-1;i>0;i--)");
-    expect(lab).toContain("if(can&&!planBezIsh())L.push({t:awaitShort()");
+    expect(lab).toContain("if(can)L.push({t:awaitShort()");
+    expect(lab).not.toContain("can&&!planBezIsh()");
     expect(lab).toContain(":aw?(planBezIsh()?null:{t:awaitShort()");
     expect(lab).toContain("(o==='not_furnished'||o==='awaiting')&&planBezIsh()?null:{t:outcomeTxt(br.id,true)");
   });
