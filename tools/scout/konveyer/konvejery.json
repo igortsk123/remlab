@@ -16,7 +16,9 @@
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
       "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl",
-                {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}]
+                {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"},
+                "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl"],
+      "brak_podpis": true
     },
     {
       "klyuch": "k2",
@@ -24,7 +26,9 @@
       "pro": "Сначала Pixal3D, потом уточнение формы Direct3D.",
       "progony": ["~/remlab-logs/T-20261212-12/priemka"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-12/*.glb", "/mnt/hdd/remlab-proby-T-20261212-12/c2g*/*.c.glb"],
-      "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl"]
+      "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl",
+                "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k2.jsonl"],
+      "brak_podpis": true
     },
     {
       "klyuch": "k3",

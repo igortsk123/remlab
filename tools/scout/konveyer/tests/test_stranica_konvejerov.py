@@ -71,7 +71,7 @@ def modeli_ryada(r):
 
 def test_vse_modeli_i_brak_s_prichinoj(tmp_path):
     itog, html = sobrat(nastrojka(tmp_path), tmp_path)
-    assert itog['k1'] == {'ok': 1, 'proverka': 0, 'brak': 1, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog
+    assert itog['k1'] == {'ok': 1, 'proverka': 0, 'brak': 1, 'перепроверяем': 0, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog
     assert itog['k2']['моделей'] == 1 and itog['k2']['?'] == 1 and itog['k3']['всего'] == 0
     assert all(f'Конвейер {i}' in html for i in (1, 2, 3)) and 'auto-rotate' in html
     b = ryad(html, BRAK)
