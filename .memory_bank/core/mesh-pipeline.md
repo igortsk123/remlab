@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-pipeline
 scope: 3D-меши — генерация, учёт, приёмка
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-12-11
+updated: 2026-12-12
 importance: high
 source: manual
 status: working
@@ -14,7 +14,7 @@ review_after: 2027-01-09
 
 # Конвейер 3D-мешей — Tier 1 сводка
 
-> **КОВРЫ В 3D — НИКОГДА** (TG 4341, 4611): кубики; ковёр — плоскость с фото; запрет кодом — T-20261210-p-kovry. Зеркала — кодом (урок 1296).
+> **КОВРЫ В 3D — НИКОГДА** (TG 4341, 4611): ковёр — плоскость с фото. Зеркала — кодом (урок 1296). Конвейер 75 — `tools/scout/konveyer/run.py` (ADR-0555).
 
 **Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
 ворота `tools/scout/rules/circle-origin.json:20` allowed trellis / denied hunyuan). Путь сейчас: вырезка → форма TRELLIS.2 → Ш0 → покраска
