@@ -150,6 +150,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
     start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', '100', '--ready-min', '45',
              '--suffix', suf, '--out', out, '--apply']
+    if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
+        start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
         start += ['--views-bypass', f'{VG.norm(nom)}={prichina}']
     stop = [py, '-u', skript, *obshchie_vse, '--stop-only', '--suffix', suf]
