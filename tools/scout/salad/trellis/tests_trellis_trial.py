@@ -905,12 +905,25 @@ ok('backend(): без PIXAL3D_MV — не mv', type(_WT.backend()).__name__ == '
 os.environ.pop('MODEL', None)
 _dock = open(os.path.join(HERE, 'Dockerfile.pixal3d-mv'), encoding='utf-8').read()
 ok('Dockerfile.pixal3d-mv: einops закреплён, веса — по группам из единого списка, проверка комплекта без сети, токен только секретом сборки',
-   'einops==0.8.1' in _dock and 'huggingface_hub==0.35.3' in _dock and _dock.count('--mount=type=secret,id=hf_token') == len(_WT.MV_CKPTS) + 1 and 'HF_HUB_OFFLINE=1 python3 /app/mv_weights_fetch.py --check' in _dock
+   'einops==0.8.1' in _dock and 'huggingface_hub==0.35.3' in _dock and _dock.count('--mount=type=secret,id=hf_token') == len(_WT.MV_CKPTS) + 1 and 'python3 /mvw/mv_weights_fetch.py --check' in _dock
    and 'ARG BASE=' in _dock and 'sha256:' in _dock.split('ARG BASE=')[1].split('\n')[0] and 'ARG HF_TOKEN' not in _dock and 'ENV HF_TOKEN' not in _dock)
 ok('группы Dockerfile (0…N) = группы скрипта: каждая группа есть в Dockerfile и вместе они покрывают MV_WEIGHTS',
    sorted(int(g) for g in _re.findall(r'mv_weights_fetch\.py --group (\d+)', _dock)) == list(range(len(_WT.MV_CKPTS) + 1)) and _FETCH.all_groups_cover_list() and len(_WT.MV_WEIGHTS) == 1 + 2 * len(_WT.MV_CKPTS) + 2)
 ok('MV_WEIGHTS: каждая контрольная точка — и json, и safetensors; 7 точек; DINOv3 и pipeline_mv.json на месте', len(_WT.MV_CKPTS) == 7 and (_WT.MV_REPO, 'pipeline_mv.json') in _WT.MV_WEIGHTS
    and all((_WT.MV_REPO, f'ckpts/{c}.{e}') in _WT.MV_WEIGHTS for c in _WT.MV_CKPTS for e in ('json', 'safetensors')) and (_WT.MV_DINO, 'model.safetensors') in _WT.MV_WEIGHTS)
+_lines = _dock.splitlines()
+_last_w = max(i for i, l in enumerate(_lines) if l.startswith('RUN') and 'mv_weights_fetch.py --group' in l)
+_copies = [i for i, l in enumerate(_lines) if l.startswith('COPY')]
+ok('Dockerfile mv (совет 302, 4.4): код — ПОСЛЕДНИМ слоем: ни одного COPY до слоёв весов, воркер и список копируются после них; скрипт скачивания — bind-монтированием',
+   _copies and min(_copies) > _last_w and any('COPY worker_trellis.py' in _lines[i] for i in _copies) and any('COPY mv_weights.json' in _lines[i] for i in _copies)
+   and 'type=bind,source=mv_weights_fetch.py' in _dock and not any('mv_weights_fetch.py /app' in l for l in _lines if l.startswith('COPY')))
+_off = [i for i, l in enumerate(_lines) if l.startswith('ENV') and 'HF_HUB_OFFLINE=1' in l]
+ok('Dockerfile mv (совет 302, 4.2): ENV HF_HUB_OFFLINE=1 есть и стоит ПОСЛЕ скачивания весов (до этого сети нужна), до запуска', _off and min(_off) > _last_w)
+ok('единый список: mv_weights_fetch.WEIGHTS == worker_trellis.MV_WEIGHTS (оба из mv_weights.json)', _FETCH.WEIGHTS == _WT.MV_WEIGHTS and len(_WT.MV_WEIGHTS) > 0)
+_old_ck = _WT.MV_CKPTS
+_WT.MV_CKPTS = ()
+ok('воркер без mv_weights.json: mv_weights_missing отказывает (список не найден), а не считает комплект полным', bool(_WT.mv_weights_missing()) and 'не найден' in _WT.mv_weights_missing()[0])
+_WT.MV_CKPTS = _old_ck
 # отказ без весов в кэше: пустой HF_HOME → воркер перечисляет недостающее, а не качает
 with tempfile.TemporaryDirectory() as _hf:
     _old = os.environ.get('HF_HOME'), os.environ.get('HF_HUB_CACHE'), os.environ.get('HUGGINGFACE_HUB_CACHE')

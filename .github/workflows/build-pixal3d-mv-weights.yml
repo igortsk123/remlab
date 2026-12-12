@@ -12,6 +12,7 @@ on:
       - 'tools/scout/salad/trellis/Dockerfile.pixal3d-mv'
       - 'tools/scout/salad/trellis/worker_trellis.py'
       - 'tools/scout/salad/trellis/mv_weights_fetch.py'
+      - 'tools/scout/salad/trellis/mv_weights.json'
   workflow_dispatch:
     inputs:
       base:

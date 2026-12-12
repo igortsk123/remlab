@@ -454,10 +454,16 @@ class Pixal3DBackend:
 # Веса _mv: 7 потоков/декодеров Pixal3D (≈ 22,4 ГиБ) + DINOv3 (≈ 1,1 ГиБ, закрытый репозиторий) лежат В ОБРАЗЕ (`Dockerfile.pixal3d-mv`, кэш HF `/data/hf`);
 # список — единый: образ собирается по нему же (`tests_trellis_trial.py` сверяет Dockerfile со списком). На машине НЕ докачиваем и НЕ ставим пакеты:
 # нет файла или einops — отказ в первые секунды прогрева (ночью 12.12 докачка весов и `pip install einops` на машине уронили 7 запусков из 10).
-MV_REPO = 'TencentARC/Pixal3D'
-MV_CKPTS = ('ss_dec_conv3d_16l8_fp16', 'ss_flow_img_dit_1_3B_64_bf16_mv', 'shape_dec_next_dc_f16c32_fp16', 'slat_flow_img2shape_dit_1_3B_512_bf16_mv',
-            'slat_flow_img2shape_dit_1_3B_1024_bf16_mv', 'tex_dec_next_dc_f16c32_fp16', 'slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv')
-MV_DINO = 'facebook/dinov3-vitl16-pretrain-lvd1689m'
+# список лежит в `mv_weights.json` рядом (его же читает `mv_weights_fetch.py` при сборке: код в образе — последним слоем, до весов воркера нет — совет 302, 4.4)
+MV_WEIGHTS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mv_weights.json')
+try:
+    with open(MV_WEIGHTS_JSON, encoding='utf-8') as _f:
+        _MVW = json.load(_f)
+except OSError:      # образы без пути mv (bw, comfy, pose…) копируют воркер без списка: путь mv там не выбирается, а при выборе — отказ в `mv_weights_missing`
+    _MVW = {'repo': '', 'ckpts': [], 'dino': ''}
+MV_REPO = _MVW['repo']
+MV_CKPTS = tuple(_MVW['ckpts'])
+MV_DINO = _MVW['dino']
 MV_WEIGHTS = ((MV_REPO, 'pipeline_mv.json'),
               *[(MV_REPO, f'ckpts/{c}.{e}') for c in MV_CKPTS for e in ('json', 'safetensors')],
               (MV_DINO, 'config.json'), (MV_DINO, 'model.safetensors'))
@@ -468,6 +474,8 @@ MV_SAMPLERS = {'ss': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale':
 
 def mv_weights_missing(local_files_only: bool = True) -> list:
     """Файлы весов _mv, которых нет в кэше HF (без сети). Пусто — образ комплектный."""
+    if not MV_CKPTS:
+        return [f'{MV_WEIGHTS_JSON} (список весов mv не найден — образ без пути mv)']
     from huggingface_hub import hf_hub_download
     miss = []
     for repo, fn in MV_WEIGHTS:

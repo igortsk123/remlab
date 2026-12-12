@@ -1,0 +1,14 @@
+{
+  "_": "ЕДИНЫЙ список весов пути «несколько фото» (mv) Pixal3D — T-20261212-09, совет 302 (FAIL 4.4). Его читают: воркер на старте (worker_trellis.MV_WEIGHTS, проверка комплекта без сети) и mv_weights_fetch.py при сборке образа (Dockerfile.pixal3d-mv, слой на контрольную точку ≤ ~5,2 ГиБ). Код в образе копируется ПОСЛЕДНИМ слоем: правка воркера не пересобирает слои весов, ноды Salad не качают их заново.",
+  "repo": "TencentARC/Pixal3D",
+  "ckpts": [
+    "ss_dec_conv3d_16l8_fp16",
+    "ss_flow_img_dit_1_3B_64_bf16_mv",
+    "shape_dec_next_dc_f16c32_fp16",
+    "slat_flow_img2shape_dit_1_3B_512_bf16_mv",
+    "slat_flow_img2shape_dit_1_3B_1024_bf16_mv",
+    "tex_dec_next_dc_f16c32_fp16",
+    "slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv"
+  ],
+  "dino": "facebook/dinov3-vitl16-pretrain-lvd1689m"
+}
