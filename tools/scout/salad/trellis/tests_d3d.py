@@ -211,8 +211,13 @@ text = open(docker, encoding='utf-8').read() if os.path.isfile(docker) else ''
 runs = [ln for ln in text.replace('\\\n', ' ').split('\n') if ln.startswith('RUN ') and 'hf_hub_download' in ln]
 lost = [f for r, f, rev in every if not any(f"'{r}'" in ln and f"'{f}'" in ln and rev in ln for ln in runs)]
 ok('Dockerfile: тот же ComfyUI и каждый файл воркера с той же ревизией', W.COMFY_D3D_REF in text and W.COMFY_D3D_SRC in text and not lost, lost)
-ok('Dockerfile: основа по digest, huggingface_hub не сдвигается, размер по du без разыменования ссылок',
-   '@sha256:' in text and "huggingface_hub==0.35.3" in text and 'du -sh /data/hf' in text and 'du -shL' not in text)
+ok('Dockerfile: основа — образ прогона 52 по digest, huggingface_hub не сдвигается, размер по du без разыменования ссылок',
+   '@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204' in text and "huggingface_hub==0.35.3" in text and 'du -sh /data/hf' in text and 'du -shL' not in text)
+before, _, after = text.partition('\nENV HF_HUB_OFFLINE=1\n')
+fetched = [ln for ln in before.split('\n') if ln.startswith('RUN ') and 'hf_hub_download' in ln]
+ok('Dockerfile: качаются только веса Direct3D (общие — слоями основы), после них HF_HUB_OFFLINE=1 и проверка всех файлов без сети',
+   len(fetched) == 4 and all(W.D3D_REPO in ln and 'Comfy-Org/Pixal3D' not in ln for ln in fetched) and after.count('hf_hub_download') == 1, (len(fetched), after.count('hf_hub_download')))
+ok('Dockerfile: сменился torch основы → сборка падает', "grep -iE '^torch'" in text and 'comm -23 /tmp/torch.before /tmp/torch.after' in text and 'exit 1' in text and 'test -s /tmp/torch.before' in text)
 
 print('[4] драйвер: токены и сторож')
 plain = T.parse_tex_variant('fit')
@@ -223,9 +228,11 @@ jobs = T.expand_align_jobs([{'job_id': 'a'}], v)
 ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-k1024', 'a-fit-k1536-ks3-kr1024', 'a-fit-k1024-krgb', 'a-fit-k1536-kb3-kb0-kfrom512'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
 ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('k512', 'ks99', 'kr900', 'kx', 'ksx', 'k', 'kb99', 'kbx')))
 d3d_env, comfy_env = {'PIXTEX_SHAPE_FROM': 'comfy-d3d'}, {'PIXTEX_SHAPE_FROM': 'comfy'}
+IMG = 'ghcr.io/x/y@sha256:' + 'a' * 64
 ok('k… без comfy-d3d → отказ; в comfy-d3d official и bf16 → отказ; правильные — проходят',
-   bool(T.d3d_flags_error(v, comfy_env)) and T.d3d_flags_error(v, d3d_env) is None and T.d3d_flags_error([plain], comfy_env) is None
-   and bool(T.d3d_flags_error([T.parse_tex_variant('official')], d3d_env)) and bool(T.d3d_flags_error(v, dict(d3d_env, PIXTEX_COMFY_QUANT='bf16'))))
+   bool(T.d3d_flags_error(v, comfy_env, IMG)) and T.d3d_flags_error(v, d3d_env, IMG) is None and T.d3d_flags_error([plain], comfy_env, 'ghcr.io/x/y:tag') is None
+   and bool(T.d3d_flags_error([T.parse_tex_variant('official')], d3d_env, IMG)) and bool(T.d3d_flags_error(v, dict(d3d_env, PIXTEX_COMFY_QUANT='bf16'), IMG)))
+ok('в пробе образ только по digest: тег, обрезанный digest и пусто → отказ', all(T.d3d_flags_error(v, d3d_env, i) for i in ('ghcr.io/x/y:pixal3d-comfy-d3d', 'ghcr.io/x/y@sha256:abc', None)))
 
 
 def guard(model, envs):

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.environ.update({'PIXTEX_COMFY_FLAGS': '--cpu', 'PIXTEX_COMFY_ROOT': '/tmp/d3d-check'})   # без HF_HUB_OFFLINE: путь тот же, что на ноде (ADR-0168) — сеть закрывает docker --network none
+os.environ.update({'PIXTEX_COMFY_FLAGS': '--cpu', 'PIXTEX_COMFY_ROOT': '/tmp/d3d-check'})   # HF_HUB_OFFLINE=1 — из самого образа (совет 299); сеть закрывает docker --network none (ADR-0168)
 
 import worker_trellis as W  # noqa: E402
 from PIL import Image  # noqa: E402
