@@ -15,7 +15,8 @@
       "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5"],
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
-      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl"]
+      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl",
+                {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}]
     },
     {
       "klyuch": "k2",

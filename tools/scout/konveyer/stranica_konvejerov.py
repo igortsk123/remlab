@@ -13,6 +13,7 @@
             строка с "kto": "директор|владелец" — решение человека, главнее всего; без "kto" — запись программы конвейера (берётся, только если у модели нет паспорта; технический текст переводится в простые слова);
             с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
             все поля, кроме nomer, необязательны;
+  записи itogi вида {"fajly": маска, "glb_iz": список.jsonl}: решения без "glb" — про модели из этого списка (человек смотрел именно их).
   pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека главнее обоих.
 Источники только читаются. 0 денег, нейросеть не вызывается. Сжатие тяжёлых моделей — под `tools/ops/heavy-slot.sh`: разовый запуск оборачивайте сами,
 `--sledit` берёт слот на каждую сборку (и только когда источники изменились).
@@ -161,13 +162,17 @@ def brak_peredelannyh(t: dict) -> None:
         v.update(vid='brak', pochemu=prichina_otkaza(o) if o else PEREDELYVALI, gruppa=('cvet' if o.get('shag') == 'cvet' else 'forma') if o else '')
 
 
-def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict) -> dict | None:
+def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict, podskazka: str | None = None) -> dict | None:
     """Модель, о которой строка решения: названная в `glb`; иначе самая новая из тех, что уже были на странице (человек судил о виденном). Привязка запоминается —
     строка без `glb` не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели, которую никто не смотрел."""
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
     klyuch = json.dumps(z, ensure_ascii=False, sort_keys=True)
+    put = os.path.expanduser(podskazka or '')
+    if est_model(put):                                                              # модель из списка, по которому смотрели (`glb_iz`)
+        v = versiya(t, put, sha(put))
+        privyazki.setdefault(klyuch, v['sha'])                                      # список переписали — решение остаётся при своей модели
     if klyuch not in privyazki:
         ryad = po_poryadku(t)
         videl = [v for v in ryad if v['sha'] in vidennye] or ryad
@@ -218,7 +223,20 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         return
     vid = ITOG_SLOVOM.get(z['itog'], '?')
     zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
-    v.update(vid=vid, proverka='глазами' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
+    v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
+
+
+def maski_itogov(k: dict) -> list[str]:
+    return [s if isinstance(s, str) else s['fajly'] for s in k.get('itogi') or []]
+
+
+def stroki_itogov(k: dict):
+    """(строка решения, модель из списка `glb_iz` или None) по порядку источников: последняя строка о модели главнее."""
+    for s in k.get('itogi') or []:
+        spisok = '' if isinstance(s, str) else s.get('glb_iz') or ''
+        po = {z['nomer']: z.get('glb') for z in chitat_stroki(razvernut([spisok] if spisok else []))}
+        for z in chitat_stroki(razvernut([s if isinstance(s, str) else s['fajly']])):
+            yield z, po.get(z['nomer'])
 
 
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
@@ -240,9 +258,9 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         v = versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki) if t else None
         if v:
             novaya_proverka(v, z)
-    for z in chitat_stroki(razvernut(k.get('itogi'))):
+    for z, podskazka in stroki_itogov(k):
         t = tovary.setdefault(z['nomer'], pustoj_tovar())
-        reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki), z)
+        reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
     return tovary
@@ -271,11 +289,13 @@ def pokazat(t: dict) -> list[dict]:
 
 
 def vid_tovara(vidimye: list[dict]) -> str:
-    """Значок товара: одна модель — её вердикт; есть прежняя, а новая без брака и без одобрения — «на проверке»."""
+    """Значок товара: есть принятая человеком модель — «годен»; иначе вердикт последней; есть прежняя, а новая без брака — «на проверке»."""
     if not vidimye:
         return 'net'
+    if any(v['odobrena'] for v in vidimye):
+        return 'ok'
     v = vidimye[-1]
-    if len(vidimye) > 1 and not v['odobrena'] and v['vid'] != 'brak' and not vidimye[0]['odobrena']:
+    if len(vidimye) > 1 and v['vid'] != 'brak':
         return 'proverka'
     return v['vid']
 
@@ -460,7 +480,7 @@ def otpechatok(nastrojka: dict) -> tuple:
     puti = []
     for k in nastrojka['konvejery']:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
-        puti += razvernut(k.get('modeli')) + razvernut(k.get('itogi')) + razvernut(k.get('pereschet'))
+        puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
 

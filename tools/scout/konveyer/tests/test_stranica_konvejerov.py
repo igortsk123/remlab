@@ -120,6 +120,28 @@ def test_modeli_proby_brak_po_otkazam_i_otvety_nejroseti(tmp_path):
     assert len(modeli_ryada(r)) == 2 and 'БРАК' not in r
 
 
+def test_reshenie_po_spisku_bez_glb_prikhoditsya_na_model_iz_spiska_a_ne_na_novuyu(tmp_path):
+    n = nastrojka(tmp_path)
+    paket = tmp_path / 'progon-1' / 'gen-paket' / 'out-a'
+    pervaya = model(paket / f'{BRAK.replace(":", "_")}-tex.glb', 'pervaya popytka', 1_699_999_000)
+    pasport(tmp_path / 'progon-1', BRAK, FORMA_BRAK, 'ne_gotovo', popytki=[{'otkaz': {'shag': 'forma', 'kod': 'perekos'}}])
+    n['konvejery'][0].update(modeli=[str(paket / '*.glb')], pereschet=[str(tmp_path / 'spisok.jsonl')])
+    stroki(tmp_path / 'spisok.jsonl', {'nomer': BRAK, 'itog': 'на глаз', 'glb': str(pervaya)})
+    n['konvejery'][0]['itogi'].append({'fajly': str(tmp_path / 'glaz-*.jsonl'), 'glb_iz': str(tmp_path / 'spisok.jsonl')})
+    stroki(tmp_path / 'glaz-1.jsonl', {'nomer': BRAK, 'itog': 'годен', 'pochemu': 'как на фото', 'kto': 'директор'})
+    put = tmp_path / 'n.json'
+    put.write_text(json.dumps(n), encoding='utf-8')
+    itog, html = sobrat(n, tmp_path)
+    r = ryad(html, BRAK)
+    prinyataya, novaya = r.split('Новая модель:')
+    assert 'Принятая модель:' in prinyataya and 'как на фото' in prinyataya and 'глазами (директор)' in prinyataya and 'В модели дыра' in novaya, r
+    assert 'data-v="ok"' in r                                                          # принятая есть — товар годен, хоть есть и более новая
+    drugaya = model(tmp_path / 'proby-2' / f'{BRAK.replace(":", "_")}.glb', 'drugaya', 1_700_000_900)
+    stroki(tmp_path / 'spisok.jsonl', {'nomer': BRAK, 'itog': 'на глаз', 'glb': str(drugaya)})   # список переписали — решение не переезжает
+    assert 'как на фото' in ryad(sobrat(n, tmp_path)[1], BRAK).split('Новая модель:')[0].split('Принятая модель:')[1]
+    assert str(tmp_path / 'glaz-1.jsonl') in [p for p, _ in SK.otpechatok(n)]
+
+
 def test_zapis_programmy_prostymi_slovami_i_upakovannaya_kopiya_ne_dubl(tmp_path):
     n = nastrojka(tmp_path)
     proby = tmp_path / 'proby'
