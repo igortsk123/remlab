@@ -949,6 +949,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         j['role'] = (inputs.get(j['sku']) or {}).get('role') or meta.get(j['sku'], {}).get('role')
         j['dims_cm'] = meta.get(j['sku'], {}).get('dims_cm')
     body = build_body(name, a.image, a.tier, a.model, hf, a.image.split('@')[-1][:19], MG.ghcr_auth(), donor, extra_env=wenv)
+    if a.model == 'hunyuan21' and getattr(a, 'hy_shape_only', False):
+        body['container']['environment_variables']['HY_SHAPE_ONLY'] = '1'
+        for j in jobs:
+            j['shape_only'] = 1
     mem_limit_gb = round((body['container']['resources'].get('memory') or 0) / 1024, 1)      # лимит памяти группы — из тела (профиль); в итог по товару рядом с пиками
     if wenv:
         say('окружение воркера (отладка/настройки):', wenv)
@@ -1163,7 +1167,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
@@ -1310,6 +1314,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--model', default='trellis2', choices=['trellis2', 'pixal3d', 'pixal3d-tex', 'mvadapter-i2tex', 'mvpainter', 'supratex', 'localmesh', 'hunyuan21'])
+    ap.add_argument('--hy-shape-only', action='store_true', help='hunyuan21: только форма по рецепту владельца (50 шагов, guidance 5, octree 384), без ножей и покраски')
     ap.add_argument('--donor', default='mesh-q-low-1', help='hunyuan21: боевая группа-образец (образ, ресурсы, env без секретов приёмника)')
     ap.add_argument('--set', default=None, help='JSON набора (роль, габариты); по умолчанию set30.json рядом с папкой inputs')
     ap.add_argument('--fail-streak', type=int, default=NO_FAIL_STREAK, help='сколько упавших заданий подряд гасят замер (контролю Hunyuan — больше: боевые ворота брака)')

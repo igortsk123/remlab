@@ -318,6 +318,8 @@ class Hunyuan21Backend:
     RGBA-вырезка (то же `shape_img`, что у боевого пути), для покраски — `preprocess._paint_crop(shape_img)`, роль и габариты — из задания. Код воркера
     передаётся в боевой образ через `command` (как у боевых групп), образ не пересобирается. Модули `pipeline`/`preprocess`/`fetch_weights` — из /app образа."""
     name = 'hunyuan21'
+    # «только форма» (T-20261212-18, рецепт владельца TG 5239 §2): без ножей боевого пути и без покраски; num_chunks 8000 — умолчание пайплайна
+    SHAPE_ONLY = {'num_inference_steps': 50, 'guidance_scale': 5.0, 'octree_resolution': 384}
 
     def load(self) -> dict:
         import fetch_weights
@@ -333,7 +335,10 @@ class Hunyuan21Backend:
         ImageDraw.Draw(img).ellipse((128, 128, 384, 384), fill=(200, 180, 160, 255))
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            P.generate(img, d, seed=0, params={'num_inference_steps': 5, 'octree_resolution': 128})
+            if os.environ.get('HY_SHAPE_ONLY') == '1':                       # краска не нужна — не грузим и не греем её
+                P._shape_stage(img, os.path.join(d, 'w.glb'), 0, {**self.SHAPE_ONLY, 'num_inference_steps': 5, 'octree_resolution': 128})
+            else:
+                P.generate(img, d, seed=0, params={'num_inference_steps': 5, 'octree_resolution': 128})
         return {'weights_s': round(t_w, 1), 'weights_fetch': fw, 'warmup_gen_s': round(time.time() - t, 1)}
 
     def generate(self, image, params: dict, path: str) -> dict:
@@ -342,6 +347,9 @@ class Hunyuan21Backend:
         import pipeline as P
         import preprocess as PRE
         shape_img = image.convert('RGBA')
+        if params.get('shape_only'):
+            sh = P._shape_stage(shape_img, path, int(params.get('seed', 42)), dict(self.SHAPE_ONLY))
+            return {'stage_s': {'shape': sh['s']}, 'peak_vram_gb': sh['vram_gb'], 'mode': 'shape_only', 'shape_params': dict(self.SHAPE_ONLY)}
         dims = params.get('dims_cm') or []
         pp = {'_dims': {'w': dims[0], 'd': dims[1], 'h': dims[2], 'dia': None} if len(dims) == 3 else {},
               '_square_role': params.get('role') in ('кашпо', 'ваза', 'торшер', 'лампа', 'пуф')}
