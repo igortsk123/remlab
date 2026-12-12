@@ -1376,6 +1376,11 @@ def comfy_d3d_outputs(d3d: dict) -> tuple:
     return colored, stages
 
 
+def d3d_cond(d3d: dict) -> str:
+    """Что получил Direct3D образцом: присланную картинку, вырезку фото или нормали MoGe."""
+    return f"ref:{d3d['ref']}" if d3d.get('ref') else 'rgb' if d3d.get('rgb') else 'moge_normal'
+
+
 def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
     """Граф пробы COMFY_PROMPT_D3D из копии шаблона (совет 298): одно задание на товар — все ветки разом, каркас и форма Pixal3D считаются один раз.
     Цепочка шаблона 241 → … → 322 НЕ меняется: итог задания = A (как прогон 52). К ней копии цепочки:
@@ -1402,7 +1407,10 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
 
     add('D3Vit', 'CLIPVisionLoader', clip_name=os.path.basename(D3D_VIT))
     add('D3Mask', 'RemoveBackground', bg_removal_model=['193', 0], image=['302', 0])        # маска в том же кадре, что и вход Pixal3D (вырезка 302)
-    if d3d.get('rgb'):
+    if d3d.get('ref'):                                                                       # `d3ref<имя>`: готовая карта нормалей / White Clay в кадре вырезки 302
+        add('D3Ref', 'LoadImage', image=f'ref_{jid}.png')
+        front = ['D3Ref', 0]
+    elif d3d.get('rgb'):
         front = ['302', 0]
     else:
         add('D3Nrm', 'MoGeRender', moge_geometry=['56', 0], output='normal_opengl')          # MoGe-2 считается один раз (узел 56): FOV — в Pixal3D, нормали — сюда
@@ -1728,6 +1736,12 @@ class ComfyD3DBackend(ComfyBackend):
             import shutil
             os.makedirs(os.path.join(self.base, 'input', '3d'), exist_ok=True)
             shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.mesh.glb'), os.path.join(self.base, 'input', '3d', f'{jid}.glb'))
+        if d3d.get('ref'):
+            if not params.get('ref_image'):
+                raise ValueError('d3ref: нужна картинка-образец задания (--d3d-ref)')
+            import shutil
+            os.makedirs(os.path.join(self.base, 'input'), exist_ok=True)
+            shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.ref.png'), os.path.join(self.base, 'input', f'ref_{jid}.png'))
         comfy_d3d_graph(api, d3d, jid)
 
     def _extra_result(self, params: dict, jid: str, path: str) -> dict:
@@ -1736,7 +1750,7 @@ class ComfyD3DBackend(ComfyBackend):
         d3d = params.get('d3d') or {}
         if d3d.get('ext'):
             return {'mode': 'comfy_d3d_ext', 'variant_files': [],
-                    'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'faces': D3D_EXT_FACES}}
+                    'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': d3d_cond(d3d), 'faces': D3D_EXT_FACES}}
         colored, stages = comfy_d3d_outputs(d3d)
         names, lost = [], []
         for kind, nm in [('d3dvar', x) for x in colored] + [('d3dstg', x) for x in stages]:
@@ -1747,7 +1761,7 @@ class ComfyD3DBackend(ComfyBackend):
             else:
                 lost.append(nm)
         return {'mode': 'comfy_d3d', 'variant_files': names,
-                'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'b': list(d3d.get('b') or []),
+                'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': d3d_cond(d3d), 'b': list(d3d.get('b') or []),
                         'smooth': int(d3d.get('smooth') or 0), 'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
 
 
@@ -3593,6 +3607,7 @@ class H(BaseHTTPRequestHandler):
             jid = os.path.basename(str(body['job_id']))
             png = base64.b64decode(body.pop('image_b64'))
             mesh_glb = base64.b64decode(body.pop('texture_mesh_b64')) if body.get('texture_mesh_b64') else None      # контроль «перекраска готовой формы»
+            ref_png = base64.b64decode(body.pop('ref_image_b64')) if body.get('ref_image_b64') else None              # `d3ref`: образец Direct3D
         except (ValueError, KeyError):
             return self._json(400, {'error': 'нужны job_id и image_b64'})
         h = health()
@@ -3607,6 +3622,9 @@ class H(BaseHTTPRequestHandler):
         if mesh_glb:
             atomic_write(base + '.mesh.glb', mesh_glb)
             body['texture_mesh'] = True
+        if ref_png:
+            atomic_write(base + '.ref.png', ref_png)
+            body['ref_image'] = True
         atomic_write(base + '.req.json', json.dumps(body, ensure_ascii=False).encode())
         self._json(202, {'job_id': jid, 'status': 'queued'})
 

@@ -221,6 +221,26 @@ def pipeline_type(res: int) -> str:
     return {512: '512', 1024: '1024_cascade', 1536: '1536_cascade'}[res]
 
 
+def d3d_ref_path(ref_dir: str, sku: str, name: str) -> str:
+    return os.path.join(os.path.expanduser(ref_dir), f'{sku.replace(":", "_")}.{name}.ref.png')
+
+
+def d3d_ref_missing(ref_dir: str | None, skus, aligns) -> list[str]:
+    """Каких картинок-образцов (`d3ref<имя>`) нет — проверка до группы и денег."""
+    names = sorted({x['d3d']['ref'] for x in aligns if x and (x.get('d3d') or {}).get('ref')})
+    if names and not ref_dir:
+        return [f'нет --d3d-ref для d3ref{n}' for n in names]
+    return [p for s in skus for n in names for p in [d3d_ref_path(ref_dir, s, n)] if not os.path.isfile(p)]
+
+
+def d3d_ref_payload(ref_dir: str | None, job: dict) -> dict:
+    name = (job.get('d3d') or {}).get('ref')
+    if not name:
+        return {}
+    with open(d3d_ref_path(ref_dir, job['sku'], name), 'rb') as f:
+        return {'ref_image_b64': base64.b64encode(f.read()).decode()}
+
+
 def build_jobs(skus: list[str], plan: list[dict], inputs: dict, seed: int = 42) -> list[dict]:
     """Список заданий: для каждого товара — по плану (разрешение × повторов). `inputs` — `inputs.json` (адрес фото, sha вырезки)."""
     jobs = []
@@ -396,6 +416,8 @@ def parse_tex_variant(tok: str) -> dict | None:
                     d['b'] = sorted(set(d.get('b') or []) | {int(p[1:])})
                 elif p == 'rgb':
                     d['rgb'] = True
+                elif p[:3] == 'ref' and p[3:].isalnum():          # образец Direct3D — своя картинка из --d3d-ref: `<товар>.<имя>.ref.png`
+                    d['ref'] = p[3:]
                 elif p == 'ext':                                  # T-20261212-18: уточнить внешнюю сетку из --shape-dir (уже в кадре фото), итог — одна форма без краски
                     d['ext'] = True
                 elif p[:1] == 's' and 0 <= int(p[1:]) <= 20:
@@ -867,6 +889,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         if not aligns or any(x is None for x in aligns):
             say(f'pixal3d-tex: --tex-align из {TEX_ALIGNS} с добавками +g<сила>, +s<проходов> (например fit+g3) — группа не создаётся')
             return 2
+        lost = d3d_ref_missing(getattr(a, 'd3d_ref', None), skus, aligns)
+        if lost:
+            say(f'd3ref: нет картинок-образцов ({len(lost)}): ' + ' | '.join(lost[:3]) + ' — группа не создаётся')
+            return 2
     mvo = {}
     if a.model == 'mvadapter-i2tex':                      # краска MV-Adapter по готовой форме: параметры из списка — иначе отказ ДО группы и денег
         mvo = mv_options(a)
@@ -1229,7 +1255,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **d3d_ref_payload(getattr(a, 'd3d_ref', None), j), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
@@ -1391,6 +1417,7 @@ def main() -> int:
     ap.add_argument('--detail', default='high', choices=['draft', 'standard', 'high', 'max'], help='localmesh: ярус качества (high = форма 1024, 16 шагов, 250 тыс. граней)')
     ap.add_argument('--ladder', default=None, help='trellis2: JSON со ступенями лесенки формы (имя, input cur|hd, res, шаги/rescale формы, max_num_tokens, export_raw) — по заданию на ступень на товар; HD-фото — `<товар>.hd.rgba.png` в --inputs')
     ap.add_argument('--texture-mesh', default=None, help='контроль: готовая форма (GLB) — TRELLIS.2 только перекрасит её по фото (один товар в --skus); у текстурных моделей (pixal3d-tex, mvadapter-i2tex, mvpainter, supratex) — форма ОДНОГО товара')
+    ap.add_argument('--d3d-ref', default=None, help='comfy-d3d, токен d3ref<имя>: каталог картинок-образцов Direct3D `<магазин_товар>.<имя>.ref.png` (кадр вырезки 1024)')
     ap.add_argument('--shape-dir', default=None, help='текстурные модели (pixal3d-tex, mvadapter-i2tex, mvpainter, supratex): каталог форм — у каждого товара из --skus своя форма `<магазин_товар>-1024-42-0.clean2.glb`, иначе `.clean.glb`; '
                     'товаров может быть несколько (одна группа, одна загрузка весов); нет формы хотя бы у одного — отказ до группы')
     ap.add_argument('--supra-refine', action='store_true', help='supratex: --refine апстрима (чёткий мелкий рисунок, +≈2 мин на 3090)')

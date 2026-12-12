@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 import types
 import urllib.request
@@ -175,6 +176,31 @@ ok('d3from512: каскад автора 512 → 1024', api2['D3Cond']['inputs']
 ok('пропавший файл не роняет задание и назван в ответе', 'c-d3d' not in res2['variant_files'] and res2['d3d']['mesh_lost'] == ['c-d3d'], res2.get('d3d'))
 api3, res3, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'rgb': True}})
 ok('d3rgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
+jobs_dir = W.JOBS_DIR
+with tempfile.TemporaryDirectory() as jd:
+    W.JOBS_DIR = jd
+    with open(os.path.join(jd, 't1.ref.png'), 'wb') as f:
+        f.write(b'ref-png')
+    api4, res4, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'ref_image': True, 'd3d': {'ref': 'lotus'}})
+W.JOBS_DIR = jobs_dir
+ok('d3ref: образец Direct3D — своя картинка (LoadImage), не нормали и не вырезка; маска по кадру 302 прежняя',
+   api4['D3Cond']['inputs']['front_image'] == ['D3Ref', 0] and api4['D3Ref']['class_type'] == 'LoadImage' and api4['D3Ref']['inputs']['image'].startswith('ref_')
+   and 'D3Nrm' not in api4 and api4['D3Mask']['inputs']['image'] == ['302', 0] and res4['d3d']['cond'] == 'ref:lotus', res4.get('d3d'))
+try:
+    run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'ref': 'lotus'}})
+    ok('d3ref без картинки задания — отказ', False)
+except ValueError as e:
+    ok('d3ref без картинки задания — отказ', 'd3ref' in str(e), str(e))
+ref_variant = T.parse_tex_variant('fit+d3ext+d3from512+d3refgptn')
+ok('токен d3ref<имя> разобран; пустое имя и чужие знаки — отказ', ref_variant['d3d'] == {'ext': True, 'from512': True, 'ref': 'gptn'}
+   and T.parse_tex_variant('fit+d3ref') is None and T.parse_tex_variant('fit+d3ref../x') is None, ref_variant)
+with tempfile.TemporaryDirectory() as rd:
+    before = T.d3d_ref_missing(rd, ['1:2'], [ref_variant])
+    with open(os.path.join(rd, '1_2.gptn.ref.png'), 'wb') as f:
+        f.write(b'abc')
+    ok('нет файла образца — названо до группы; есть — уходит в задание', len(before) == 1 and T.d3d_ref_missing(rd, ['1:2'], [ref_variant]) == []
+       and T.d3d_ref_missing(None, ['1:2'], [ref_variant]) != [] and T.d3d_ref_payload(rd, {'sku': '1:2', 'd3d': ref_variant['d3d']}) == {'ref_image_b64': 'YWJj'}
+       and T.d3d_ref_payload(rd, {'sku': '1:2'}) == {}, before)
 for bad_params, text in (({'align': 'official'}, 'только вариант fit'), ({'d3d': {'res': 2048}}, '1024 или 1536')):
     try:
         run_job(W.ComfyD3DBackend, dict(job_id='t1', **bad_params))
