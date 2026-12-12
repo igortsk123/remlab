@@ -418,6 +418,73 @@ def main():
     ok(r.returncode == 0 and '"v": 21' in open(os.path.join(live, 'demo-data.json'), encoding='utf-8').read(),
        f'пара у всех с мебелью, pending без пары — выложено: {(r.stdout + r.stderr).strip()[-160:]}')
 
+    # 18. ТОЛЬКО ЭКРАН (P-071, владелец TG 5506): `--ekran` кладёт `index.html` и поток ракурсов, наборы/картинки/движок на сайте
+    # не меняет, локальную сборку с новыми наборами на сайт не увозит; новый экран сперва проверяется на наборах САЙТА
+    build(30)
+    ok(run().returncode == 0, 'перед проверкой «только экран» — витрина v30 выложена')
+    put(os.path.join(live, 'lib', 'scene.json'), '{"camfit": "camfit.aaa.js", "scene": "scene.abc.js"}')
+    put(os.path.join(live, 'index.html.br'), 'старая сжатая страница')
+    build(31, extra={'lib/scene.json': '{"camfit": "camfit.aaa.js", "scene": "scene.abc.js"}'})   # ночь собрала новые наборы
+    local = tree(src)
+    screen = os.path.join(base, 'ekran-src.html')
+    put(screen, '<!doctype html>новый экран')
+    seen = os.path.join(base, 'check.seen')
+    pb = os.path.join(base, 'page-build.py')
+    put(pb, '#!/usr/bin/env python3\nimport json, os, sys\n'
+            'src, out = sys.argv[1:3]\n'
+            'def w(rel, text):\n'
+            '    p = os.path.join(out, rel)\n'
+            '    open(p + ".t", "w", encoding="utf-8").write(text)\n'
+            '    os.replace(p + ".t", p)\n'
+            'w("index.html", open(src, encoding="utf-8").read())\n'
+            'man = json.load(open(os.path.join(out, "lib", "scene.json"), encoding="utf-8"))\n'
+            'man["camfit"] = "camfit.bbb.js"\n'
+            'if os.environ.get("SHIM_ENGINE"):\n'
+            '    man["scene"] = "scene.new.js"\n'
+            'w("lib/camfit.bbb.js", "// ракурсы")\n'
+            'w("lib/scene.json", json.dumps(man))\n')
+    pc = os.path.join(base, 'page-check.sh')
+    put(pc, '#!/usr/bin/env bash\ncat "$2/demo-data.json" "$2/index.html" > "$SHIM_SEEN"\nexit ${SHIM_CHECK_RC:-0}\n')
+    os.chmod(pb, 0o755)
+    os.chmod(pc, 0o755)
+    ek = {'PUB_EKRAN_SRC': screen, 'PUB_PAGE_BUILD_CMD': pb, 'PUB_PAGE_CHECK_CMD': pc, 'SHIM_SEEN': seen,
+          'PUB_MAIN_SCREEN': screen}
+
+    for why, more, said in (('проверка страницы не прошла', {'SHIM_CHECK_RC': '1'}, 'не прошёл проверку'),
+                            ('сборка экрана меняет движок', {'SHIM_ENGINE': '1'}, 'нужна полная выкладка')):
+        before, copies = tree(live), prevs()
+        r = run('--ekran', **ek, **more)
+        out = r.stdout + r.stderr
+        ok(r.returncode == 1 and tree(live) == before and prevs() == copies and said in out,
+           f'только экран, {why}: отказ (код {r.returncode}), витрина цела: {out.strip()[-160:]}')
+
+    before, n = tree(live), shim_len()
+    r = run('--ekran', **ek)
+    out = r.stdout + r.stderr
+    after = tree(live)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    ok(r.returncode == 0, f'только экран: код 0 ({r.returncode}: {out.strip()[-300:]})')
+    ok(changed and set(changed) <= {'index.html', 'index.html.br', 'index.html.gz', 'lib/scene.json', 'lib/scene.json.br',
+                                    'lib/scene.json.gz', 'lib/camfit.bbb.js', 'lib/camfit.bbb.js.br', 'lib/camfit.bbb.js.gz'},
+       f'только экран: на сайте поменялись лишь файлы экрана: {changed}')
+    ok(open(os.path.join(live, 'index.html'), encoding='utf-8').read() == '<!doctype html>новый экран', 'на сайте новый экран')
+    ok('"v": 30' in open(os.path.join(live, 'demo-data.json'), encoding='utf-8').read(), 'наборы на сайте прежние (v30), не из локальной v31')
+    br = os.path.join(live, 'index.html.br')
+    ok(not os.path.exists(br) or open(br, 'rb').read() != 'старая сжатая страница'.encode(), 'старой сжатой копии страницы не осталось')
+    got = open(seen, encoding='utf-8').read()
+    ok('"v": 30' in got and 'новый экран' in got, 'в браузере проверяли новый экран на наборах сайта (v30)')
+    ok(len(prevs()) >= 1 and 'копия прежней версии' in out, 'копия прежней версии сделана — откат есть')
+    ok(open(os.path.join(src, 'demo-data.json'), encoding='utf-8').read().startswith('{"v": 31')
+       and open(os.path.join(src, 'index.html'), encoding='utf-8').read() == '<!doctype html>новый экран'
+       and all(tree(src).get(k) == v for k, v in local.items() if k.startswith(('demo-data', 'img/', 'only-'))),
+       'локальная сборка: наборы v31 не тронуты, экран тот же, что на сайте')
+    ok(any(line.startswith('reissue') for line in shim_since(n)), f'туры перевыпущены после экрана: {shim_since(n)}')
+
+    r = run('--ekran', **ek)
+    out = r.stdout + r.stderr
+    ok(r.returncode == 0 and 'выкладывать нечего' in out, f'повтор того же экрана: нечего выкладывать: {out.strip()[-120:]}')
+    ok(not [x for x in os.listdir(os.path.dirname(src)) if x.startswith('.ekran.')], 'временная папка убрана')
+
     print('итог:', 'OK' if not BAD else f'FAIL ({len(BAD)})')
     if BAD:
         remlab_tmp.keep('провал test_publish_demo')   # папка случая — для разбора (успех — убирается, T-20261107-13)

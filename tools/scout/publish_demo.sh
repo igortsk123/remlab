@@ -7,6 +7,11 @@
 #   publish_demo.sh --rollback [метка] — вернуть копию (без метки — самую свежую обычную; повтор — ещё на шаг назад);
 #                                        то, что было до отката, ложится в `<папка>.prev-<метка>-undo` — отмена отката —
 #                                        `--rollback <метка>-undo`, он её напечатает
+#   publish_demo.sh --ekran            — ТОЛЬКО ЭКРАН: `index.html` из origin/main (сжатый `page_build.mjs`) и файл потока ракурсов;
+#                                        наборы, картинки и движок на сайте не меняются, сборка витрины и замок ночи не нужны
+#                                        (P-071, владелец TG 5506: мелкая доработка — на сайт сразу). Перед выкладкой новый экран
+#                                        открывается браузером (`page-check.mjs`) на наборах, что СЕЙЧАС на сайте; не прошёл — отказ.
+#                                        После выкладки туры перевыпускаются, как после полной (ниже, T-92)
 # Настройки (окружение): PUB_DIR — папка на сервере, `demo` (по умолчанию) или `test/<имя>` для пробы; PUB_SRC — что
 # публиковать (по умолчанию ~/scout-scenes/flat215-demo); PUB_KEEP — сколько копий хранить (3); PUB_TMP — где собрать архив
 # (по умолчанию ~/.cache/remlab-publish, на диске); PUB_PHOTOS_DONE=1 — фото нейросети этой сборки уже сняты (ставит ночь),
@@ -174,6 +179,35 @@ case "$ACT" in
     echo "отменить откат: publish_demo.sh --rollback ${U##*.prev-}"
     prune
     ;;
+  ekran-get)   # что СЕЙЧАС на сайте: страница, наборы и манифест — на них проверяется новый экран
+    [ -f "$LIVE/index.html" ] && [ -f "$LIVE/demo-data.json" ] && [ -d "$LIVE/lib" ] || { echo "на сайте нет index.html, demo-data.json или lib/" >&2; exit 1; }
+    tar czf - -C "$LIVE" index.html demo-data.json lib
+    ;;
+  ekran)       # ARG — sha256 страницы, которую брали для проверки; в архиве только файлы экрана
+    TGZ="$RTMP/remlab-ekran-$NAME.tgz"; STAGE="$PAR/.$NAME-ekran"
+    have=$(sha256sum "$LIVE/index.html"); have=${have%% *}
+    [ "$have" = "$ARG" ] || { echo "на сайте уже другая страница (пока проверяли, прошла другая публикация) — повтори"; rm -f -- "$TGZ"; exit 1; }
+    rm -rf -- "$STAGE" && mkdir -p "$STAGE"
+    tar xzf "$TGZ" -C "$STAGE"
+    [ -f "$STAGE/index.html" ] || { echo "в архиве нет index.html — не публикуем"; rm -rf -- "$STAGE" "$TGZ"; exit 1; }
+    own "$STAGE"
+    P=$(newprev)
+    rsync -a --exclude topsprites/ "$LIVE/" "$P.part/"
+    mv -T "$P.part" "$P"
+    echo "копия прежней версии: $(basename "$P")"
+    # сперва то, на что ссылается страница (поток ракурсов), потом сама страница, потом манифест; каждый файл — одним
+    # rename. Сжатой копии в архиве нет — старую убираем: Caddy отдал бы по ней прежний текст
+    for f in "$STAGE"/lib/camfit.*; do if [ -f "$f" ]; then mv -f -- "$f" "$LIVE/lib/$(basename "$f")"; fi; done
+    for f in index.html lib/scene.json; do
+      [ -f "$STAGE/$f" ] || continue
+      for x in br gz; do
+        if [ -f "$STAGE/$f.$x" ]; then mv -f -- "$STAGE/$f.$x" "$LIVE/$f.$x"; else rm -f -- "$LIVE/$f.$x"; fi
+      done
+      mv -f -- "$STAGE/$f" "$LIVE/$f"
+    done
+    rm -rf -- "$STAGE" "$TGZ"
+    prune
+    ;;
   list)
     prevs all | while read -r d; do echo "$(basename "$d")  $(du -sh "$d" | cut -f1)"; done
     ;;
@@ -213,6 +247,78 @@ reissue_tours() {
   "${cmd[@]}" --why "$1" || echo "WARN:publish_demo: перевыпуск туров — код $?"
 }
 
+# ЗАРАНЕЕ СЖАТЫЕ КОПИИ (T-20261110-43/2): рядом с текстами сборки — `.br` (brotli 11) и `.gz` (gzip 9), Caddy отдаёт их по
+# `precompressed` (разметка /demo 411 → 290 КБ, данные 161 → 99 КБ против сжатия на лету). Копии пересоздаются, когда исходник
+# переписан, сироты убираются (`precompress.mjs`). PUB_PRECOMPRESS_CMD — подмена для самопроверки.
+# node: в кроне PATH короткий (/usr/bin:/bin), а node на DEV — /usr/local/bin; нет нигде — ветка WARN (как раньше)
+NODE_BIN=$(command -v node 2>/dev/null || true)
+if [ -z "$NODE_BIN" ] && [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node; fi
+PRECOMPRESS=("${NODE_BIN:-node}" "$HERE/precompress.mjs")
+if [ -n "${PUB_PRECOMPRESS_CMD:-}" ]; then PRECOMPRESS=("$PUB_PRECOMPRESS_CMD"); fi
+
+# ТОЛЬКО ЭКРАН (`--ekran`, шапка). Отказы — `exit 1` изнутри (вызов без `||`, чтобы `set -e` действовал и внутри функции).
+page_build() {  # page_build <исходник> <папка сборки>
+  if [ -n "${PUB_PAGE_BUILD_CMD:-}" ]; then "$PUB_PAGE_BUILD_CMD" "$1" "$2"
+  else bash -c '. "$0/../ops/node-env.sh" && exec node "$0/page_build.mjs" "$1" "$2"' "$HERE" "$1" "$2"; fi
+}
+page_check() {  # page_check <папка сборки> — без `--src`: не прошла → код 1, а не подмена несжатым исходником
+  if [ -n "${PUB_PAGE_CHECK_CMD:-}" ]; then "$PUB_PAGE_CHECK_CMD" --stage "$1"
+  else bash -c '. "$0/../ops/node-env.sh" && exec node "$0/../ops/demo-walk/page-check.mjs" --stage "$1"' "$HERE" "$1"; fi
+}
+ekran_publish() {
+  local src=${PUB_EKRAN_SRC:-} old new f
+  [ -d "$PUB_SRC" ] || { echo "нет локальной сборки $PUB_SRC (картинки для проверки в браузере)"; exit 1; }
+  EKRAN_W=$(mktemp -d "$(dirname "$PUB_SRC")/.ekran.XXXXXX")
+  trap 'rm -rf -- "$EKRAN_W"' EXIT
+  local stage=$EKRAN_W/stage live=$EKRAN_W/live
+  if [ -z "$src" ]; then
+    # экран берётся прямо из origin/main, а не из рабочей копии: влитое — на сайт, а копию (во время ночи её не трогают) менять не надо
+    src=$EKRAN_W/index.html
+    git -C "$HERE" fetch -q origin main && git -C "$HERE" show origin/main:./flat215-demo/index.html > "$src" \
+      || { echo "ОТКАЗ: экран из origin/main не прочитан"; exit 1; }
+  fi
+  [ -s "$src" ] || { echo "нет экрана $src"; exit 1; }
+  cp -al "$PUB_SRC" "$stage"              # картинки — жёсткими ссылками, без копии сотен мегабайт
+  mkdir "$live"
+  remote ekran-get > "$EKRAN_W/live.tgz"
+  tar xzf "$EKRAN_W/live.tgz" -C "$live"
+  tar xzf "$EKRAN_W/live.tgz" -C "$stage" # наборы и манифест — те, что на сайте; tar заменяет файл новым, локальную сборку не переписывает
+  old=$(sha256sum "$stage/index.html"); old=${old%% *}
+  page_build "$src" "$stage"
+  new=$(sha256sum "$stage/index.html"); new=${new%% *}
+  [ "$new" != "$old" ] || { echo "экран на сайте уже этот — выкладывать нечего"; exit 0; }
+  python3 -c 'import json,sys
+a, b = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
+a.pop("camfit", None); b.pop("camfit", None)
+sys.exit(0 if a == b else 1)' "$live/lib/scene.json" "$stage/lib/scene.json" \
+    || { echo "ОТКАЗ: сборка экрана поменяла не только поток ракурсов в lib/scene.json — нужна полная выкладка"; exit 1; }
+  echo "проверка нового экрана на наборах, что сейчас на сайте (браузер)"
+  page_check "$stage" || { echo "ОТКАЗ: новый экран с наборами сайта не прошёл проверку — сайт не тронут, нужна полная выкладка"; exit 1; }
+  if ! "${PRECOMPRESS[@]}" "$stage"; then
+    echo "WARN:publish_demo: заранее сжать не вышло — Caddy сожмёт на лету"
+    rm -f -- "$stage"/index.html.br "$stage"/index.html.gz "$stage"/lib/scene.json.br "$stage"/lib/scene.json.gz "$stage"/lib/camfit.*.br "$stage"/lib/camfit.*.gz
+  fi
+  local files=(index.html)
+  for f in index.html.br index.html.gz; do [ ! -f "$stage/$f" ] || files+=("$f"); done
+  for f in "$stage"/lib/scene.json* "$stage"/lib/camfit.*; do
+    [ -f "$f" ] || continue
+    cmp -s "$f" "$live/lib/$(basename "$f")" || files+=("lib/$(basename "$f")")
+  done
+  echo "выкладываю только: ${files[*]}"
+  tar czf "$EKRAN_W/ekran.tgz" -C "$stage" "${files[@]}"
+  scp -P "$PORT" -o StrictHostKeyChecking=no "$EKRAN_W/ekran.tgz" "$HOST:$PUB_RTMP/remlab-ekran-$(basename "$PUB_DIR").tgz"
+  remote ekran "$old"
+  check_http || { echo "публикация не подтвердилась. Вернуть прежнюю версию: PUB_DIR=$PUB_DIR $0 --rollback"; exit 1; }
+  echo "экран опубликован: $PUB_URL (наборы и картинки не менялись)"
+  # та же страница — в локальную сборку: собранная, но ещё не выложенная полная выкладка не вернёт прежний экран
+  if [ "$PUB_DIR" = demo ]; then page_build "$src" "$PUB_SRC" || echo "WARN:publish_demo: локальная сборка $PUB_SRC осталась с прежним экраном"; fi
+  local main=${PUB_MAIN_SCREEN:-$HOME/igor/remlab/tools/scout/flat215-demo/index.html}
+  if [ "$PUB_DIR" = demo ] && [ -f "$main" ] && ! cmp -s "$src" "$main"; then
+    echo "WARN:publish_demo: в основной копии экран другой — подтяни её до ночной сборки, иначе она вернёт прежний экран"
+  fi
+  reissue_tours "только экран"
+}
+
 case "${1:-}" in
   --list) remote list; exit 0 ;;
   --rollback)
@@ -220,8 +326,9 @@ case "${1:-}" in
     remote rollback "${2:-}"
     check_http || { echo "после отката страница не отвечает — смотри сервер"; exit 1; }
     echo "демо после отката: $PUB_URL"; reissue_tours откат; exit 0 ;;
+  --ekran) ekran_publish; exit 0 ;;
   "") ;;
-  *) echo "неизвестный ключ $1 (есть: --list, --rollback [метка])"; exit 2 ;;
+  *) echo "неизвестный ключ $1 (есть: --list, --rollback [метка], --ekran)"; exit 2 ;;
 esac
 
 [ -f "$PUB_SRC/index.html" ] || { echo "нет $PUB_SRC/index.html — сборка не выполнялась"; exit 1; }
@@ -255,15 +362,8 @@ if [ "$PUB_DIR" = demo ] && [ "${PUB_PHOTOS_DONE:-0}" != 1 ]; then
     [ "$photos_rc" = 0 ] || echo "WARN:publish_demo: досъёмка фото — код $photos_rc; публикую, не досняли — варианты покажут прежнее фото"
   fi
 fi
-# ЗАРАНЕЕ СЖАТЫЕ КОПИИ (T-20261110-43/2): рядом с текстами сборки — `.br` (brotli 11) и `.gz` (gzip 9), Caddy отдаёт их по
-# `precompressed` (разметка /demo 411 → 290 КБ, данные 161 → 99 КБ против сжатия на лету). Копии пересоздаются, когда исходник
-# переписан, сироты убираются (`precompress.mjs`). Не вышло целиком (нет node и т.п.) — убираем ВСЕ наши копии: устаревшая сжатая
-# копия хуже сжатия на лету (Caddy отдал бы старый текст). PUB_PRECOMPRESS_CMD — подмена для самопроверки.
-# node: в кроне PATH короткий (/usr/bin:/bin), а node на DEV — /usr/local/bin; нет нигде — ветка WARN ниже (как раньше)
-NODE_BIN=$(command -v node 2>/dev/null || true)
-if [ -z "$NODE_BIN" ] && [ -x /usr/local/bin/node ]; then NODE_BIN=/usr/local/bin/node; fi
-PRECOMPRESS=("${NODE_BIN:-node}" "$HERE/precompress.mjs")
-if [ -n "${PUB_PRECOMPRESS_CMD:-}" ]; then PRECOMPRESS=("$PUB_PRECOMPRESS_CMD"); fi
+# Сжатие (выше): не вышло целиком (нет node и т.п.) — убираем ВСЕ наши копии: устаревшая сжатая копия хуже сжатия на лету
+# (Caddy отдал бы старый текст).
 if ! "${PRECOMPRESS[@]}" "$PUB_SRC"; then
   echo "WARN:publish_demo: заранее сжать не вышло — сжатые копии убраны, Caddy сожмёт на лету"
   find "$PUB_SRC" \( -path "$PUB_SRC/topsprites" -o -path "$PUB_SRC/img" \) -prune -o -type f \
