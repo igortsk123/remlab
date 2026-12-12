@@ -1,0 +1,163 @@
+"""Шаг `gen` конвейера 4 (`shag_gen_k4`, план konveyer4-wangp-01) — без сети, Salad и денег: подставной запуск драйвера.
+  • команда: --model wangp, названная группа с --reuse-image, приёмка первой модели (--hold-*), обход ворот «одно фото», гашение той же группы;
+  • выход: glb_syroy — покрашенная модель, форма — в паспорте gen; нет покраски / нет GLB → ne_provereno с причиной и деньгами; драйвер упал — гашение всё равно;
+  • без образа, группы, вырезки — отказ без запуска; две группы — две пачки; shagi-k4.json отличается от shagi.json только шагом gen.
+    python3 tools/scout/konveyer/tests/test_shag_gen_k4.py          (или pytest)"""
+import atexit
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, ROOT)
+sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_shag_gen_k4')
+
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import shag_gen_k4 as G4  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix='sh-k4-')
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
+VYR = os.path.join(TMP, 'vyrezki')
+os.makedirs(VYR)
+NOMERA = [f'112923:40000000000000000{i:02d}' for i in range(4)]
+IMG = 'ghcr.io/x/mesh-wangp-trial@sha256:' + 'a' * 64
+
+rows = {}
+for n, nomer in enumerate(NOMERA):
+    p = os.path.join(VYR, nomer.replace(':', '_') + '.rgba.png')
+    im = Image.new('RGBA', (400, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rectangle((60, 60, 340, 240), fill=(20 * n + 10, 80, 120, 255))
+    im.save(p)
+    rows[nomer] = {'role': 'диван', 'name': f'тест {n}', 'input_png_sha256': K.sha_fayla(p)}
+with open(os.path.join(VYR, 'inputs.json'), 'w', encoding='utf-8') as f:
+    json.dump(rows, f, ensure_ascii=False)
+
+
+class Drajver:
+    """Подставной trellis_trial: пишет GLB и сводку в --out; `net` — каких файлов не будет, `padaet` — исключение после первого товара."""
+
+    def __init__(self, net=(), padaet=False):
+        self.net, self.padaet, self.komandy = set(net), padaet, []
+
+    def __call__(self, cmd, log, env, cwd):
+        self.komandy.append(list(cmd))
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        if '--stop-only' in cmd:
+            return 0
+        out = cmd[cmd.index('--out') + 1]
+        skus = cmd[cmd.index('--skus') + 1:cmd.index('--seed')]
+        seed = cmd[cmd.index('--seed') + 1]
+        for sku in skus:
+            k = sku.replace(':', '_')
+            for stadiya in ('forma', 'kraska'):
+                if (sku, stadiya) not in self.net:
+                    with open(os.path.join(out, f'{k}-{stadiya}-{seed}-0.glb'), 'wb') as f:
+                        f.write(f'glTF {stadiya} {k}'.encode())
+            if self.padaet:
+                raise OSError('обрыв')
+        with open(os.path.join(out, 'summary.json'), 'w', encoding='utf-8') as f:
+            json.dump({'group': cmd[cmd.index('--reuse') + 1], 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': 0.1 * len(skus), 'stopped_by': 'done', 'jobs': []}, f)
+        return 0
+
+
+def kontekst(drajver=None, **dop):
+    base = {'vyrezki': VYR, 'gen_image': IMG, 'gen_gruppy': ['trial-a'], 'gen_stop_pauza_s': 0, 'zapusk': drajver or Drajver()}
+    return K.Kontekst(papka_progona=tempfile.mkdtemp(prefix='run-', dir=TMP), versiya_koda='t', dop={**base, **dop}, potolok=15.0)
+
+
+def tovary(kt, nomera):
+    out = []
+    for n in nomera:
+        t = K.Tovar(n, K.papka_tovara(kt.papka_progona, n))
+        os.makedirs(t.papka, exist_ok=True)
+        dst = t.novyj_put('rgba')
+        shutil.copyfile(os.path.join(VYR, n.replace(':', '_') + '.rgba.png'), dst)
+        t.fayly['rgba'] = dst
+        out.append(t)
+    return out
+
+
+def test_komanda_i_vyhod():
+    d = Drajver()
+    pokaz = os.path.join(TMP, 'pervaja-ok')
+    kt = kontekst(d, gen_pokaz_fajl=pokaz)
+    res = G4.run_paket(tovary(kt, NOMERA[:2]), kt)
+    start, stop = d.komandy
+    assert start[start.index('--model') + 1] == 'wangp' and start[start.index('--image') + 1] == IMG
+    assert start[start.index('--reuse') + 1] == 'trial-a' and '--reuse-image' in start and '--apply' in start
+    assert start[start.index('--hold-after') + 1] == '2' and start[start.index('--hold-file') + 1] == pokaz
+    assert start[start.index('--cap') + 1] == '0.70'
+    assert sum(1 for x in start if x == '--views-bypass') == 2 and 'одно фото' in start[start.index('--views-bypass') + 1]
+    assert '--stop-only' in stop and stop[stop.index('--reuse') + 1] == 'trial-a' and stop[stop.index('--suffix') + 1] == start[start.index('--suffix') + 1]
+    for n in NOMERA[:2]:
+        r = res[n]
+        assert r.status == 'proshla', r.prichina
+        with open(r.vyhod['glb_syroy'], 'rb') as f:
+            assert f.read().startswith(b'glTF kraska')                          # на выходе — покрашенная, не форма
+        assert r.pasport['gen']['forma_glb'].endswith('-forma-42-0.glb') and r.pasport['gen']['kamera'] == 'hunyuan' and r.pasport['gen']['pogashena']
+        assert abs(r.dollary - 0.1) < 1e-9
+
+
+def test_net_pokraski_i_net_formy():
+    d = Drajver(net={(NOMERA[0], 'kraska'), (NOMERA[1], 'kraska'), (NOMERA[1], 'forma')})
+    kt = kontekst(d)
+    res = G4.run_paket(tovary(kt, NOMERA[:3]), kt)
+    assert res[NOMERA[0]].status == 'ne_provereno' and res[NOMERA[0]].prichina.startswith('форма есть, покраска не получена') and res[NOMERA[0]].dollary > 0
+    assert res[NOMERA[1]].status == 'ne_provereno' and 'forma_glb' not in res[NOMERA[1]].pasport['gen']
+    assert res[NOMERA[2]].status == 'proshla'
+    assert '--hold-after' not in d.komandy[0]
+
+
+def test_drajver_upal_gashenie_est():
+    d = Drajver(padaet=True)
+    kt = kontekst(d)
+    res = G4.run_paket(tovary(kt, NOMERA[:2]), kt)
+    assert '--stop-only' in d.komandy[-1]
+    assert res[NOMERA[0]].status == 'proshla'                                    # что успело скачаться — не теряется
+    assert res[NOMERA[1]].status == 'ne_provereno' and res[NOMERA[1]].prichina.startswith('drajver_upal')
+
+
+def test_otkazy_bez_zapuska():
+    for dop, chto in (({'gen_image': ''}, 'образ'), ({'gen_gruppy': []}, 'группа'), ({'vyrezki': TMP}, 'inputs.json')):
+        d = Drajver()
+        kt = kontekst(d, **dop)
+        r = G4.run_paket(tovary(kt, NOMERA[:1]), kt)[NOMERA[0]]
+        assert r.status == 'ne_provereno' and chto in r.prichina and not d.komandy and not r.dollary, (dop, r.prichina)
+
+
+def test_dve_gruppy_dve_pachki():
+    d = Drajver()
+    kt = kontekst(d, gen_gruppy=['trial-a', 'trial-b'], gen_pokaz_fajl=os.path.join(TMP, 'ok2'))
+    res = G4.run_paket(tovary(kt, NOMERA), kt)
+    starty = [c for c in d.komandy if '--apply' in c]
+    assert sorted(c[c.index('--reuse') + 1] for c in starty) == ['trial-a', 'trial-b']
+    assert sum('--hold-after' in c for c in starty) == 1                          # приёмка первой модели — одна
+    assert all(res[n].status == 'proshla' for n in NOMERA)
+
+
+def test_shagi_k4_otlichaetsya_tolko_gen():
+    papka = os.path.dirname(os.path.abspath(G4.__file__))
+    with open(os.path.join(papka, 'shagi.json'), encoding='utf-8') as f:
+        a = json.load(f)
+    with open(os.path.join(papka, 'shagi-k4.json'), encoding='utf-8') as f:
+        b = json.load(f)
+    for s in (a, b):
+        s.pop('_about')
+    ga, gb = a['shagi'].pop('gen'), b['shagi'].pop('gen')
+    assert a == b
+    assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']
+
+
+if __name__ == '__main__':
+    for imya, fn in list(globals().items()):
+        if imya.startswith('test_'):
+            fn()
+            print('  ✓', imya)
+    print('ИТОГО: всё в норме')
