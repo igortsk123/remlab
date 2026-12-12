@@ -1,6 +1,6 @@
 """Лист «чего не хватает в фото» для товаров пути «одно фото» (`konveyer-dorabotka-02.md` § 4.6, T-20261212-11). Только чтение, 0 денег.
 
-    python3 -m tools.scout.konveyer.stranica_foto --progon <папка> [--progon …] --vyhod <папка страницы> [--kartochki <json>]
+    python3 -m tools.scout.konveyer.stranica_foto --progon <папка> [--progon …] --vyhod <папка страницы> --vyrezki <папка> [--kartochki <json>]
 
 Товары — по паспортам (последний заполненный путь `put.put` = odno). Кадры и причины отказа каждого — от тех же ворот ракурсов, что у шага `put`
 (`views_gate.product_views`: вердикты глазом из `rules/views-gate.json` уже учтены). Своих правил годности здесь нет.
@@ -29,6 +29,7 @@ GRUPPY = (
     ('odin_godnyj', 'Фото несколько, годится одно', 'Нужен ещё один ракурс целиком, двери и ящики закрыты, на чистом фоне. Под каждым кадром — почему не подошёл.'),
     ('ni_odnogo', 'Годных фото нет', 'Модель строили по фото, выбранному вручную.'),
     ('uzhe_dva', 'Годных уже два и больше', 'По нынешним правилам эти товары идут по нескольким фото: в MCP добавлять нечего.'),
+    ('net_foto', 'Фото нет', 'У нас нет ни одного кадра этого товара.'),
     ('ne_provereno', 'Кадры не проверены', 'У нас нет списка кадров этого товара.'),
 )
 
@@ -44,9 +45,11 @@ def kod_otkaza(prichina: str) -> tuple[str, str]:
 def gruppa(kadrov: int, godnyh: int, izvestno: bool) -> str:
     if not izvestno:
         return 'ne_provereno'
+    if not kadrov:
+        return 'net_foto'
     if godnyh >= 2:
         return 'uzhe_dva'
-    if kadrov <= 1:
+    if kadrov == 1:
         return 'odin_kadr'
     return 'odin_godnyj' if godnyh == 1 else 'ni_odnogo'
 
@@ -121,8 +124,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--progon', action='append', required=True)
     ap.add_argument('--vyhod', required=True)
     ap.add_argument('--kartochki', action='append')
-    ap.add_argument('--vyrezki', help='папка фото товаров без фона с inputs.json (как у шага put)')
+    ap.add_argument('--vyrezki', required=True, help='папка фото товаров без фона с inputs.json (как у шага put)')
     a = ap.parse_args(argv)
+    if not S.chitat_json(os.path.join(a.vyrezki, 'inputs.json')):
+        ap.error(f'не читается {os.path.join(a.vyrezki, "inputs.json")}: без него магазины без ракурсов остались бы без кадра')
     res = sobrat(a.progon, a.vyhod, S.chitat_kartochki(a.kartochki), vyrezki=a.vyrezki)
     print(res)
     return 0 if res['n'] else 1

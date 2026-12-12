@@ -29,10 +29,38 @@ def test_nachala_prichin_est_v_vorotah():
 
 
 @pytest.mark.parametrize('kadrov,godnyh,izvestno,gruppa', [
-    (1, 1, True, 'odin_kadr'), (5, 1, True, 'odin_godnyj'), (4, 0, True, 'ni_odnogo'), (7, 3, True, 'uzhe_dva'), (0, 0, False, 'ne_provereno'),
+    (1, 1, True, 'odin_kadr'), (5, 1, True, 'odin_godnyj'), (4, 0, True, 'ni_odnogo'), (7, 3, True, 'uzhe_dva'), (0, 0, False, 'ne_provereno'), (0, 0, True, 'net_foto'),
 ])
 def test_gruppa_tovara(kadrov, godnyh, izvestno, gruppa):
     assert F.gruppa(kadrov, godnyh, izvestno) == gruppa
+
+
+@pytest.fixture
+def magazin_bez_mcp(tmp_path, monkeypatch):
+    """Настоящие ворота ракурсов на пустом списке MCP: магазин 9 не из `mcp_shops`."""
+    foto75 = tmp_path / 'foto75'
+    foto75.mkdir()
+    (foto75 / 'index.json').write_text('[]', encoding='utf-8')
+    monkeypatch.setenv('VIEWS_GATE_FOTO75', str(foto75))
+
+
+def test_magazin_bez_mcp_odin_kadr_kartochki(magazin_bez_mcp):
+    spisok, izvestno = F.kadry_tovara('9:100001', {'input_png_sha256': 'x'}, '/foto.png')
+    assert izvestno and [(x['view'], x['godnyj'], x['path']) for x in spisok] == [('card', True, '/foto.png')]
+    assert F.gruppa(len(spisok), 1, izvestno) == 'odin_kadr'
+
+
+def test_net_foto_kartochki_eto_net_foto_a_ne_odin_kadr(magazin_bez_mcp):
+    spisok, izvestno = F.kadry_tovara('9:100001', {'input_png_sha256': 'x'}, None)
+    assert izvestno and spisok == []
+    assert F.gruppa(len(spisok), 0, izvestno) == 'net_foto'
+
+
+def test_bez_vyrezok_ne_zapuskaetsya(tmp_path):
+    with pytest.raises(SystemExit):
+        F.main(['--progon', str(tmp_path), '--vyhod', str(tmp_path / 's')])
+    with pytest.raises(SystemExit):
+        F.main(['--progon', str(tmp_path), '--vyhod', str(tmp_path / 's'), '--vyrezki', str(tmp_path)])   # нет inputs.json
 
 
 def test_stranica_tolko_odno_foto(tmp_path, monkeypatch):
