@@ -1,0 +1,141 @@
+"""Шаг «поставить»: наклон в позе камеры снимается, опора не зависит от поворота; модель без опоры — брак (TG 5453/5523)."""
+import numpy as np
+import pytest
+import trimesh
+
+from tools.scout.konveyer import na_polu as NP
+from tools.scout.konveyer import postavit as PS
+from tools.scout.konveyer import stranica_konvejerov as P
+
+
+def _stol():
+    nozhki = [trimesh.creation.box((0.05, 0.4, 0.05), trimesh.transformations.translation_matrix((x, 0.2, z))) for x in (-0.45, 0.45) for z in (-0.25, 0.25)]
+    return trimesh.util.concatenate(nozhki + [trimesh.creation.box((1.0, 0.1, 0.6), trimesh.transformations.translation_matrix((0, 0.45, 0)))])
+
+
+def _naklonit(m, ugol):
+    m = m.copy()
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(ugol), (1, 0, 0)))   # верх к камере (+z)
+    return m
+
+
+def test_naklon_k_kamere_snimaetsya():
+    for ugol in (7.0, 15.0, 30.0):
+        v = np.asarray(_naklonit(_stol(), ugol).vertices)
+        o = PS.povorot(v)
+        assert abs(o['naklon_do'] - ugol) < 0.5 and o['naklon_posle'] < 0.5, (ugol, o)
+        assert o['proverit'] is (ugol > PS.pravila()['proverit_grad'])
+        R = np.array(o['povorot'])
+        assert np.allclose(R @ R.T, np.eye(3), atol=1e-4) and np.linalg.det(R) > 0.99
+
+
+def test_bez_opory():
+    v = np.asarray(_naklonit(trimesh.creation.box((1.0, 1.0, 1.0)), 45.0).vertices)          # стоит на ребре: ни одна грань не в пределах 41°
+    o = PS.povorot(v)
+    assert o['naklon_do'] is None and o['naklon_posle'] is None
+    podpis = P.podpis_postavki({'opora': False, 'naklon': -1})
+    assert 'проверить глазом' in podpis and 'брак' not in podpis             # измерить нечем — не брак
+
+
+def test_opora_u_uzkoj_na_nozhkah():
+    nozhki = [trimesh.creation.box((0.03, 0.2, 0.03), trimesh.transformations.translation_matrix((x, 0.1, z))) for x in (-0.25, 0.25) for z in (-0.06, 0.06)]
+    m = trimesh.util.concatenate(nozhki + [trimesh.creation.box((0.6, 0.9, 0.2), trimesh.transformations.translation_matrix((0, 0.65, 0)))])
+    o = PS.povorot(np.asarray(_naklonit(m, 12.0).vertices))
+    assert o['naklon_do'] is not None and abs(o['naklon_do'] - 12.0) < 0.5 and o['naklon_posle'] < 0.5, o
+
+
+def test_formy_iz_spiska(tmp_path):
+    a, b = tmp_path / '112923_10000000000000000001' / 'f.glb', tmp_path / '112923_10000000000000000002.glb'
+    a.parent.mkdir()
+    for p in (a, b):
+        trimesh.Scene(_stol()).export(str(p))
+    spisok = tmp_path / 'formy.txt'
+    spisok.write_text(f'нашлось: {a} — Hunyuan\n10000000000000000002: {b}\nне файл: {tmp_path}/112923_10000000000000000003.glb, «*clean*.glb»\n', encoding='utf-8')
+    z = list(P.stroki_form([str(spisok)]))
+    assert [x['nomer'] for x in z] == ['112923:10000000000000000001', '112923:10000000000000000002']
+    assert all(x['etap'] == P.FORMA_ETAP for x in z)
+
+
+def test_dovorot_ne_razvorachivaet():
+    assert [PS.k_kamere(x) for x in (-140.0, -68.0, -12.0, 0.0, 30.0, 100.0)] == [40.0, 22.0, -12.0, 0.0, 30.0, 10.0]
+
+
+def test_vtoroj_povorot_tolko_dovodka(monkeypatch):
+    normali = iter([(0.0, -np.cos(np.radians(12)), np.sin(np.radians(12))), (0.0, -np.cos(np.radians(30)), np.sin(np.radians(30)))])
+    monkeypatch.setattr(NP, 'opora', lambda v, g=41.0: np.array(next(normali)))
+    M, do = PS.k_polu(np.zeros((4, 3)), PS.pravila())
+    assert abs(do - 12.0) < 0.1 and abs(np.degrees(np.arccos((np.trace(M) - 1) / 2)) - 12.0) < 0.1       # на 30° второй раз не повернули
+
+
+def test_vtoraya_sborka_zhdet(tmp_path):
+    import fcntl
+    with P.zamok(str(tmp_path)):
+        with open(tmp_path / '.zamok', 'w') as f, pytest.raises(BlockingIOError):
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(tmp_path / '.zamok', 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_prinyataya_glazom_ne_brak():
+    v = {'naklon': 8.0, 'vid': 'ok', 'proverka': 'глазами (директор)'}
+    assert 'наклон 8° — проверено глазом' in P.podpis_postavki(v) and 'брак' not in P.podpis_postavki(v)
+    assert 'проверить глазом' in P.podpis_postavki({'naklon': 8.0, 'vid': 'ok', 'proverka': ''})             # человек не смотрел — не выдумываем
+    assert 'брак формы' in P.podpis_postavki({'naklon': 8.0, 'vid': 'brak', 'proverka': 'глазами (директор)'})
+    assert 'проверено глазом' in P.podpis_postavki({'opora': False, 'vid': 'ok', 'proverka': 'глазами (владелец)'})
+
+
+def test_schet_spiska(tmp_path):
+    a, b, c = ('112923:1000000000000000000%d' % i for i in (1, 2, 3))
+    v = lambda vid, src, odobrena=False: {'sha': src, 'vid': vid, 'src': src, 'odobrena': odobrena, 'kogda': 1.0}                 # noqa: E731
+    tovary = {a: {'versii': {'x': v('brak', '/p/kodom/m.glb')}}, b: {'versii': {'y': v('ok', '/p/k1/m.glb', True)}}, c: {'versii': {}}}
+    s = P.schet_spiska([a, b, c], tovary)
+    assert (s['modelej'], s['goden'], s['brak'], s['proverka'], s['kodom'], s['nedostayet']) == (2, 1, 1, 0, 1, [c])
+    P.pisat_schet(str(tmp_path), {'k1': s}, 3)
+    assert (tmp_path / 'schet.txt').read_text(encoding='utf-8') == 'к1 2/3 · годен 1 · брак 1 · на проверке 0 · не дошёл 1 · кодом 1\n'
+    assert (tmp_path / 'nedostayet-k1.txt').read_text() == c + '\n'
+
+
+def test_sborka_so_spiskom(tmp_path):
+    n = '112923:10000000000000000001'
+    (tmp_path / 'spisok.txt').write_text(n + '\n')
+    nastrojka = {'spisok': str(tmp_path / 'spisok.txt'), 'schet_papka': str(tmp_path / 'schet'), 'sayt': {},
+                 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'progony': [], 'modeli': []}]}
+    itog = P.sobrat(nastrojka, str(tmp_path / 'out'), szhimat=False)
+    assert itog['k4']['iz_spiska']['ne_doshel'] == 1
+    html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
+    assert 'к4 0/1' in html and 'ещё не запускали' in html
+    assert (tmp_path / 'schet' / 'nedostayet-k4.txt').read_text() == n + '\n'
+
+
+def test_podpis():
+    assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
+    assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})
+    assert 'брак формы' in P.podpis_postavki({'naklon': 8.0, 'naklon_do': 8.0})
+
+
+def test_myagkoe_i_kodom_ne_povorachivaem(tmp_path):
+    put = str(tmp_path / 's.glb')
+    trimesh.Scene(_naklonit(_stol(), 9.0)).export(put)
+    for v in ({'src': put, 'myagkij': True}, {'src': put, 'gruppa': 'ne3d'}):
+        P.postavka_versii(v)
+        assert 'povorot' not in v and v['naklon'] == -1
+    v = {'src': put}
+    P.postavka_versii(v)
+    assert v['naklon'] == 0.0 and abs(v['naklon_do'] - 9.0) < 0.5 and v['opora'] is True
+    bylo = v['povorot']
+    v['yaw_novyj'] = 30.0                                                                     # прогон «перёд к камере» дал угол — пересчитано
+    P.postavka_versii(v)
+    assert v['povorot'] != bylo and v['yaw'] == 30.0 and v['naklon'] == 0.0
+
+
+def test_kopiya_povorachivaetsya_i_stoit_na_polu(tmp_path):
+    put = str(tmp_path / 'k.glb')
+    trimesh.Scene(_naklonit(_stol(), 12.0)).export(put)
+    v = NP.vershiny(put)
+    R = np.array(PS.povorot(v)['povorot'])
+    assert NP.postavit(put, R.tolist(), v) is True
+    assert NP.postavit(put, R.tolist(), v) is False                                           # тот же поворот — файл не трогаем
+    s = trimesh.load(put)
+    assert abs(s.bounds[0][1]) < 1e-4 and abs(NP.naklon(put)) < 0.5
+    assert NP.postavit(put, (PS.vokrug_y(np.pi / 2) @ R).tolist(), v) is True and abs(NP.naklon(put)) < 0.5
+    assert NP._chitat(put)[0]['materials'][0]['name'] == 'forma-seraya' or NP._chitat(put)[0]['materials']
