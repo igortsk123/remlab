@@ -389,6 +389,10 @@ def parse_tex_variant(tok: str) -> dict | None:
                 d = v.setdefault('d3d', {})
                 if q in ('k1024', 'k1536'):
                     d['res'] = int(q[1:])
+                elif q == 'kfrom512':                             # каскад автора: начать со стадии 512
+                    d['from512'] = True
+                elif q[:2] == 'kb' and 0 <= int(q[2:]) <= 20:     # ветка B: шаблон со сглаживанием N (повторяемый)
+                    d['b'] = sorted(set(d.get('b') or []) | {int(q[2:])})
                 elif q == 'krgb':
                     d['rgb'] = True
                 elif q[:2] == 'ks' and 0 <= int(q[2:]) <= 20:

@@ -51,7 +51,7 @@ def run_job(cls, params, skip_stage=()):
                 api = json.loads(req.data)['prompt']
                 sent['api'] = api
                 saves = [n['inputs']['filename_prefix'] for n in api.values() if n['class_type'] == 'Save3DAdvanced']
-                saves.sort(key=lambda p: '-d3dstg_' in p)          # копии этапов «сохранены» ПОЗЖЕ итога — итог всё равно должен быть выбран верно
+                saves.sort(key=lambda p: '-d3d' in p)              # ветки и копии этапов «сохранены» ПОЗЖЕ итога — итог всё равно должен быть выбран верно
                 now = time.time()
                 for i, prefix in enumerate(saves):
                     if any(prefix.endswith('_' + s) for s in skip_stage):
@@ -95,7 +95,16 @@ with tempfile.TemporaryDirectory() as d:
     be.src = os.path.join(d, 'src')
     be._sh = lambda cmd, what, **kw: calls.append(' '.join(cmd))
     be._install()
-ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend.ref == W.COMFY_REF and len(calls) == 2 and W.COMFY_REF in calls[0], calls)
+ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend().ref == W.COMFY_REF and len(calls) == 2 and W.COMFY_REF in calls[0], calls)
+os.environ['PIXTEX_COMFY_REF'] = W.COMFY_D3D_REF
+ok('PIXTEX_COMFY_REF переносит режим comfy на другой коммит', W.ComfyBackend().ref == W.COMFY_D3D_REF)
+os.environ['PIXTEX_COMFY_REF'] = 'main; rm -rf /'
+try:
+    W.ComfyBackend().ref
+    ok('PIXTEX_COMFY_REF не-хеш → отказ (значение идёт в оболочку)', False)
+except RuntimeError:
+    ok('PIXTEX_COMFY_REF не-хеш → отказ (значение идёт в оболочку)', True)
+del os.environ['PIXTEX_COMFY_REF']
 try:
     run_job(W.ComfyBackend, {'job_id': 't1', 'd3d': {'res': 1024}})
     ok('параметр d3d в режиме comfy → отказ', False)
@@ -116,18 +125,11 @@ def backend_for(value):
 ok('backend(): comfy → ComfyBackend, comfy-d3d → ComfyD3DBackend', (backend_for('comfy'), backend_for('comfy-d3d')) == ('ComfyBackend', 'ComfyD3DBackend'), (backend_for('comfy'), backend_for('comfy-d3d')))
 
 print('[2] граф comfy-d3d')
-api, res, glb, files = run_job(W.ComfyD3DBackend, {'job_id': 't1'})
+FULL = {'res': 1536, 'b': [0, 3]}
+api, res, glb, files = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': FULL})
 links = [(nid, k, v) for nid, n in api.items() for k, v in n['inputs'].items() if isinstance(v, list)]
 ok('все связи ведут в существующие узлы', all(v[0] in api for _, _, v in links), [x for x in links if x[2][0] not in api])
 ok('ветки TRELLIS.2 и её весов нет', not NODES_REMOVED & set(api) and 'trellis_2_int8' not in json.dumps(api) and 'trellis_2_bf16.safetensors' not in [n['inputs'].get('unet_name') for n in api.values()])
-ok('Direct3D получает сетку Pixal3D (92), нормали MoGe того же прохода (56) и маску по кадру 302',
-   api['D3Cond']['inputs']['mesh'] == ['92', 0] and api['D3Nrm']['inputs'] == {'moge_geometry': ['56', 0], 'output': 'normal_opengl'} and api['D3Cond']['inputs']['front_image'] == ['D3Nrm', 0]
-   and api['D3Mask']['inputs']['image'] == ['302', 0] and sum(n['class_type'] == 'MoGeInference' for n in api.values()) == 1)
-ok('Remesh берёт сетку Direct3D, сглаживание 0, остальное как в шаблоне',
-   api['241']['inputs'] == dict(base_api['241']['inputs'], mesh=['D3Dec', 0], smooth_iters=0), api['241']['inputs'])
-ok('краска прежняя: воксели 93, опорная сетка 92, карта 4096; Normal/AO с новой сетки и подключены в материал',
-   api['147'] == base_api['147'] and api['147']['inputs']['reference_mesh'] == ['92', 0] and api['224']['inputs']['high_poly'] == ['241', 0] and api['233']['inputs']['high_poly'] == ['241', 0]
-   and api['210']['inputs']['normal_map'] == ['226', 0] and api['210']['inputs']['occlusion'] == ['235', 0])
 remap = {('314', 0): ['298', 0], ('315', 0): ['298', 1], ('318', 0): ['319', 0]}
 changed = []
 for nid in sorted(set(base_api) & set(api)):
@@ -135,19 +137,42 @@ for nid in sorted(set(base_api) & set(api)):
     want['inputs'] = {k: remap.get(tuple(v), v) if isinstance(v, list) else v for k, v in want['inputs'].items()}
     if want != api[nid]:
         changed.append(nid)
-ok('из узлов шаблона изменён только RemeshMesh 241 (переключатели TRELLIS.2 лишь обойдены)', changed == ['241'] and set(base_api) - set(api) == NODES_REMOVED, (changed, sorted(set(base_api) - set(api))))
+ok('A: ни один узел шаблона не изменён (переключатели TRELLIS.2 лишь обойдены) — итог задания = прогон 52', changed == [] and set(base_api) - set(api) == NODES_REMOVED, (changed, sorted(set(base_api) - set(api))))
+ok('Direct3D получает сетку Pixal3D (92), нормали MoGe того же прохода (56) и маску по кадру 302',
+   api['D3Cond']['inputs']['mesh'] == ['92', 0] and api['D3Nrm']['inputs'] == {'moge_geometry': ['56', 0], 'output': 'normal_opengl'} and api['D3Cond']['inputs']['front_image'] == ['D3Nrm', 0]
+   and api['D3Mask']['inputs']['image'] == ['302', 0] and sum(n['class_type'] == 'MoGeInference' for n in api.values()) == 1)
+ok('каркас, форма и краска Pixal3D считаются один раз', all(sum(n['class_type'] == c for n in api.values()) == 1 for c in ('Trellis2ShapeStage', 'VaeDecodeShapeTrellis', 'VaeDecodeTextureTrellis', 'Pixal3DConditioning')))
 k = api['D3K1024']['inputs']
-ok('1024: каскад 512 → 1024, seed 2026, 15 шагов, cfg 4 в интервале 0,1–0,9, int8',
-   'D3K512' in api and 'D3K1536' not in api and api['D3Dec']['inputs']['samples'] == ['D3K1024', 0] and (k['seed'], k['steps'], k['cfg'], k['sampler_name'], k['scheduler']) == (2026, 15, 1.0, 'lcm', 'simple')
-   and k['positive'] == ['D3U1024', 0] and api['D3C1024']['inputs']['cfg'] == 4.0 and api['D3M1024']['inputs']['unet_name'] == 'direct3d_v3_1024_int8_convrot.safetensors', k)
-ok('итог — не копия этапа; три копии этапов отданы отдельными файлами', glb == '3d/t1' and res['variant_files'] == ['d3dpre', 'd3dnew', 'd3drm'] and files == ['t1.d3dnew.glb', 't1.d3dpre.glb', 't1.d3drm.glb', 't1.glb'], (glb, files))
-ok('ответ: mode comfy_d3d и параметры пробы', res['mode'] == 'comfy_d3d' and res['d3d'] == {'res': 1024, 'cond': 'moge_normal', 'smooth': 0, 'remesh': 768, 'mesh_lost': []}, res.get('d3d'))
+ok('C: сразу стадия 1024 по сетке 92, seed 2026, 15 шагов, cfg 4 в интервале 0,1–0,9, int8',
+   api['D3Cond']['inputs']['resolution'] == '1024' and 'D3K512' not in api and api['D3Dec1024']['inputs']['samples'] == ['D3K1024', 0]
+   and (k['seed'], k['steps'], k['cfg'], k['sampler_name'], k['scheduler']) == (2026, 15, 1.0, 'lcm', 'simple') and k['positive'] == ['D3Cond', 0]
+   and api['D3C1024']['inputs']['cfg'] == 4.0 and api['D3M1024']['inputs']['unet_name'] == 'direct3d_v3_1024_int8_convrot.safetensors', k)
+ok('D: стадия 1536 от латента C, экономное внимание, декод с 1536', api['D3U1536']['inputs'] == {'positive': ['D3Cond', 0], 'samples': ['D3K1024', 0], 'resolution': '1536'}
+   and api['D3Dec1536']['inputs']['samples'] == ['D3K1536', 0] and api['D3C1536']['inputs']['model'] == ['D3Att', 0], api['D3U1536']['inputs'])
+for x, dec in (('c', 'D3Dec1024'), ('d', 'D3Dec1536')):
+    rm, low, col = api[f'241_{x}']['inputs'], f'196_{x}', api[f'147_{x}']['inputs']
+    ok(f'ветка {x}: Remesh по сетке Direct3D, сглаживание 0, остальное как в шаблоне', rm == dict(api['241']['inputs'], mesh=[dec, 0], smooth_iters=0), rm)
+    ok(f'ветка {x}: запекание — те же воксели 93 и своя развёртка; опорная сетка 92, а у {x}-rn — сетка Direct3D',
+       col['voxel_colors'] == ['93', 0] and col['mesh'] == [low, 0] and col['reference_mesh'] == ['92', 0]
+       and api[f'147_{x}rn']['inputs'] == dict(col, reference_mesh=[dec, 0]), (col, api.get(f'147_{x}rn')))
+    ok(f'ветка {x}: Normal/AO с сетки этой ветки и подключены в материал',
+       api[f'224_{x}']['inputs']['high_poly'] == [f'241_{x}', 0] and api[f'233_{x}']['inputs']['high_poly'] == [f'241_{x}', 0]
+       and api[f'210_{x}rn']['inputs']['normal_map'] == [f'226_{x}', 0] and api[f'210_{x}rn']['inputs']['occlusion'] == [f'235_{x}', 0], api[f'210_{x}rn']['inputs'])
+ok('ветки B: шаблонная сетка 92, сглаживание 0 и 3', [(api[f'241_b{s}']['inputs']['mesh'], api[f'241_b{s}']['inputs']['smooth_iters'], api[f'147_b{s}']['inputs']['reference_mesh']) for s in (0, 3)]
+   == [(['202', 0], 0, ['92', 0]), (['202', 0], 3, ['92', 0])])
+saves = sorted(n['inputs']['filename_prefix'] for n in api.values() if n['class_type'] == 'Save3DAdvanced')
+ok('имена сохранений не повторяются', len(saves) == len(set(saves)), saves)
+colored, stages = ['b0', 'b3', 'c', 'c-rn', 'd', 'd-rn'], ['sraw', 'a-rm', 'b0-rm', 'b3-rm', 'c-d3d', 'c-rm', 'd-d3d', 'd-rm']
+ok('итог — модель A; ветки и сетки этапов отданы отдельными файлами под своими именами', glb == '3d/t1' and res['variant_files'] == colored + stages
+   and files == sorted(['t1.glb'] + [f't1.{n}.glb' for n in colored + stages]), (glb, res['variant_files']))
+ok('ответ: mode comfy_d3d и параметры пробы', res['mode'] == 'comfy_d3d' and res['d3d'] == {'res': 1536, 'from512': False, 'cond': 'moge_normal', 'b': [0, 3], 'smooth': 0, 'remesh': 768, 'mesh_lost': []}, res.get('d3d'))
 
-api2, res2, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'res': 1536, 'smooth': 3, 'remesh': 1024}}, skip_stage=('d3dnew',))
-ok('1536: три стадии, экономное внимание на 1536, декод с 1536', api2['D3Dec']['inputs']['samples'] == ['D3K1536', 0] and api2['D3C1536']['inputs']['model'] == ['D3Att', 0]
-   and api2['D3U1536']['inputs'] == {'positive': ['D3U1024', 0], 'samples': ['D3K1024', 0], 'resolution': '1536'}, api2['D3U1536']['inputs'])
-ok('сглаживание и разрешение Remesh — по параметрам', api2['241']['inputs']['smooth_iters'] == 3 and api2['241']['inputs']['resolution'] == 1024)
-ok('пропавшая копия этапа не роняет задание и названа в ответе', res2['variant_files'] == ['d3dpre', 'd3drm'] and res2['d3d']['mesh_lost'] == ['d3dnew'], res2.get('d3d'))
+api1, res1, glb1, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1'})
+ok('без k1536 и kb — только A и C', res1['variant_files'] == ['c', 'c-rn', 'sraw', 'a-rm', 'c-d3d', 'c-rm'] and not {'D3K1536', '241_d', '241_b0'} & set(api1) and glb1 == '3d/t1', res1['variant_files'])
+api2, res2, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'res': 1024, 'smooth': 3, 'remesh': 1024, 'from512': True}}, skip_stage=('c-d3d',))
+ok('сглаживание и разрешение Remesh — только у веток c/d, A не тронута', (api2['241_c']['inputs']['smooth_iters'], api2['241_c']['inputs']['resolution']) == (3, 1024) and api2['241'] == base_api['241'])
+ok('kfrom512: каскад автора 512 → 1024', api2['D3Cond']['inputs']['resolution'] == '512' and api2['D3U1024']['inputs']['samples'] == ['D3K512', 0] and api2['D3K1024']['inputs']['positive'] == ['D3U1024', 0])
+ok('пропавший файл не роняет задание и назван в ответе', 'c-d3d' not in res2['variant_files'] and res2['d3d']['mesh_lost'] == ['c-d3d'], res2.get('d3d'))
 api3, res3, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'rgb': True}})
 ok('krgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
 for bad_params, text in (({'align': 'official'}, 'только вариант fit'), ({'d3d': {'res': 2048}}, '1024 или 1536')):
@@ -192,11 +217,11 @@ ok('Dockerfile: основа по digest, huggingface_hub не сдвигает�
 print('[4] драйвер: токены и сторож')
 plain = T.parse_tex_variant('fit')
 ok('обычный fit — без ключа d3d, задание не меняется', 'd3d' not in plain and T.expand_align_jobs([{'job_id': 'a'}], [plain])[0]['job_id'] == 'a' and 'd3d' not in T.expand_align_jobs([{'job_id': 'a'}], [plain])[0])
-v = [T.parse_tex_variant(x) for x in ('fit+k1024', 'fit+k1536+ks3+kr1024', 'fit+k1024+krgb')]
-ok('токены k…: стадии, сглаживание, Remesh, RGB', [x['d3d'] for x in v] == [{'res': 1024}, {'res': 1536, 'smooth': 3, 'remesh': 1024}, {'res': 1024, 'rgb': True}], [x and x.get('d3d') for x in v])
+v = [T.parse_tex_variant(x) for x in ('fit+k1024', 'fit+k1536+ks3+kr1024', 'fit+k1024+krgb', 'fit+k1536+kb3+kb0+kfrom512')]
+ok('токены k…: стадии, сглаживание, Remesh, RGB, ветки B, старт с 512', [x['d3d'] for x in v] == [{'res': 1024}, {'res': 1536, 'smooth': 3, 'remesh': 1024}, {'res': 1024, 'rgb': True}, {'res': 1536, 'b': [0, 3], 'from512': True}], [x and x.get('d3d') for x in v])
 jobs = T.expand_align_jobs([{'job_id': 'a'}], v)
-ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-k1024', 'a-fit-k1536-ks3-kr1024', 'a-fit-k1024-krgb'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
-ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('k512', 'ks99', 'kr900', 'kx', 'ksx', 'k')))
+ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-k1024', 'a-fit-k1536-ks3-kr1024', 'a-fit-k1024-krgb', 'a-fit-k1536-kb3-kb0-kfrom512'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
+ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('k512', 'ks99', 'kr900', 'kx', 'ksx', 'k', 'kb99', 'kbx')))
 d3d_env, comfy_env = {'PIXTEX_SHAPE_FROM': 'comfy-d3d'}, {'PIXTEX_SHAPE_FROM': 'comfy'}
 ok('k… без comfy-d3d → отказ; в comfy-d3d official и bf16 → отказ; правильные — проходят',
    bool(T.d3d_flags_error(v, comfy_env)) and T.d3d_flags_error(v, d3d_env) is None and T.d3d_flags_error([plain], comfy_env) is None
