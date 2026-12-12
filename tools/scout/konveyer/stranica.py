@@ -9,6 +9,7 @@
 Вердикта глазом в паспорте нет, поэтому слова «годен» на странице нет: «прошли все проверки — ждут приёмки глазом».
 """
 import argparse
+import collections
 import glob
 import html
 import json
@@ -44,6 +45,20 @@ KOD_FORMY = {
     'lishnij_kusok': 'лишний кусок у модели',
     'net_polki': 'пропали полки, ниши или спинка',
     'forma_drugoe': 'форма не похожа на предмет',
+}
+ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_driver.py`), словами
+    'pull_slow': 'платная машина слишком долго скачивала программу модели',
+    'download_stalled': 'скачивание на платной машине встало',
+    'no_machine': 'свободной платной машины не нашлось',
+    'no_start': 'платная машина не поднялась',
+    'no_health': 'платная машина не поднялась',
+    'warm_failed': 'платная машина не прогрелась',
+    'not_ready': 'платная машина не успела подготовиться',
+}
+RYCHAGI = {  # что меняли при повторе (`povtor.py`), словами
+    'mv': 'по нескольким фото', 'drugoe_foto': 'другое фото', 'sleduyushchee_foto': 'следующее фото', 'zerno_plus1': 'другое зерно генерации',
+    'zerno_tekstury': 'другая раскраска', 'pereschet_chastej': 'пересчёт цвета по частям', 'povtor_koda': 'повторный расчёт',
+    'stupen_upak': 'другая степень сжатия', 'povtor_zadaniya': 'повтор задания',
 }
 GRUPPY = (  # порядок на странице; (ключ, заголовок, пояснение)
     ('gotovo', 'Прошли все проверки — ждут приёмки глазом', 'Машинные проверки пройдены. Годен или нет — решает приёмка глазом, в паспорте её ещё нет.'),
@@ -138,7 +153,12 @@ def nadpis_generacii(pr: str) -> str:
         return 'платную машину ещё не запускали'
     if 'потолок' in pr:
         return 'не запускали: кончился лимит денег на запуск'
-    return 'генерация не прошла: ' + chistaya(pr, 140)
+    m = re.search(r'форма не получена: ([a-z_]+)', pr)
+    if m:
+        return ISHODY_MASHINY.get(m.group(1), 'платная машина не дала модель')
+    if 'форма не получена' in pr:
+        return 'платная машина не дала модель, причина в прогоне не записана'
+    return 'генерация не прошла: ' + chistaya(pr.split('; лог')[0], 140)
 
 
 def nadpis_formy(kod_ili_tekst: str) -> str:
@@ -193,7 +213,7 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if imya == 'forma':
         if st == 'ne_proshla':
             return 'forma', '; '.join(dict.fromkeys(nadpis_formy(k) for k in kody_formy(z)))
-        return 'forma_glaz', 'проверить не смогли: ' + chistaya(pr.replace('форма не проверена: ', ''), 160)
+        return 'forma_glaz', 'проверить не смогли: ' + chistaya(pr.replace('форма не проверена: ', '').replace('углы: глазом: ', ''), 160)
     if imya == 'cvet' and st == 'ne_proshla':
         return 'cvet', 'цвет модели не сходится с фото'
     gde = SHAG_RU.get(imya, imya or 'итог')
@@ -201,17 +221,20 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
 
 
 def popytki_slovami(d: dict) -> list[str]:
+    """Попытки словами; одинаковые — один раз с «×N»."""
     res = []
     for p in d.get('popytki') or []:
         o, t = p.get('otkaz'), str(p.get('prichina') or '')
         if o:
-            ryc = {'zerno_plus1': 'другое зерно генерации'}.get(o.get('rychag'), o.get('rychag') or 'повтор')
-            res.append(f'после отказа («{nadpis_formy(o.get("kod") or "forma_drugoe")}») — {ryc}')
+            chto = f'«{nadpis_formy(o.get("kod") or "forma_drugoe")}»' if o.get('shag') == 'forma' else f'на шаге «{SHAG_RU.get(o.get("shag"), o.get("shag"))}»'
+            res.append(f'после отказа {chto} — {RYCHAGI.get(o.get("rychag"), "повтор")}')
         elif t.startswith('odno: '):
-            res.append('генерация по одному фото' if t.endswith('fit') else 'повтор генерации')
+            res.append('генерация по одному фото')
+        elif t.startswith('ступень'):
+            res.append('сжатие текстур')
         elif t:
             res.append(chistaya(t, 100))
-    return res
+    return [f'{x} ×{n}' if n > 1 else x for x, n in collections.Counter(res).items()]
 
 
 def fajly_pasporta(papka: str, d: dict) -> dict:
@@ -337,7 +360,7 @@ def chisla_formy(d: dict) -> str:
 
 def razmery_kartochki(kart: dict) -> str:
     p = kart.get('params') or {}
-    est = [f'{k}: {v}' for k, v in p.items() if v and re.search(r'длина|ширина|глубина|высота', k, re.I)]
+    est = [f'{re.sub(r"^Размеры: | габаритная$", "", k).lower()} {v}' for k, v in p.items() if v and re.search(r'длина|ширина|глубина|высота', k, re.I)]
     return 'в карточке есть — ' + '; '.join(est[:6]) if est else ''
 
 

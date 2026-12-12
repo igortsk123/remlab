@@ -31,7 +31,7 @@ SLUCHAI = [
      'forma', 'пропорции не сходятся с карточкой; в модели дыра там, где на фото предмет'),
     ('forma-povtor', pasport('ne_provereno', shag('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), popytki=[OTKAZ_DYRA]), '',
      'forma', 'в модели дыра там, где на фото предмет; повтор: платная машина не закончила за 30 мин'),
-    ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом'), '', 'forma_glaz', 'проверить не смогли: углы: глазом'),
+    ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом: слабый клин'), '', 'forma_glaz', 'проверить не смогли: слабый клин'),
     ('cvet', stop('cvet', 'ne_proshla', 'часть вне мерки', 'ne_gotovo'), '', 'cvet', 'цвет модели не сходится с фото'),
     ('razmery', stop('put', 'ne_proshla', 'нет размеров в карточке: известно 2 из 3 габаритов (ширина, высота, глубина)'), '',
      'razmery', 'в карточке не хватает размера: известно 2 из 3'),
@@ -55,6 +55,33 @@ SLUCHAI = [
 @pytest.mark.parametrize('d,rol,gruppa,nadpis', [s[1:] for s in SLUCHAI], ids=[s[0] for s in SLUCHAI])
 def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
     assert S.razobrat(d, rol) == (gruppa, nadpis)
+
+
+@pytest.mark.parametrize('prichina,slovami', [
+    ('форма не получена: pull_slow (код выхода 1); лог /a/b/c.log', 'платная машина слишком долго скачивала программу модели'),
+    ('форма не получена: причина не указана (код выхода 1); лог /a/b/c.log', 'платная машина не дала модель, причина в прогоне не записана'),
+    ('форма не получена: novyj_ishod (код выхода 1); лог /a/b/c.log', 'платная машина не дала модель'),
+    ('что-то новое; лог /a/b/c.log', 'генерация не прошла: что-то новое'),
+])
+def test_nadpis_generacii_bez_putej_i_kodov(prichina, slovami):
+    assert S.nadpis_generacii(prichina) == slovami
+
+
+def test_popytki_slovami_i_povtory_odnoj_strokoj():
+    d = {'popytki': [{'prichina': 'odno: fit'}, {'prichina': 'odno: fit+d1'},
+                     {'otkaz': {'shag': 'cvet', 'kod': 'cvet', 'rychag': 'pereschet_chastej'}},
+                     {'otkaz': {'shag': 'forma', 'kod': 'dyra', 'rychag': 'zerno_plus1'}}]}
+    assert S.popytki_slovami(d) == ['генерация по одному фото ×2', 'после отказа на шаге «цвет» — пересчёт цвета по частям',
+                                    'после отказа «в модели дыра там, где на фото предмет» — другое зерно генерации']
+
+
+def test_rychagi_vse_nazvany():
+    """Новый рычаг в `povtor.py` без слова здесь читался бы как «повтор» — тогда тест падает."""
+    from tools.scout.konveyer import povtor
+    with open(povtor.__file__, encoding='utf-8') as f:
+        src = f.read()
+    for r in S.RYCHAGI:
+        assert f"'{r}'" in src, r
 
 
 def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
