@@ -102,6 +102,9 @@ jobs:
       - name: Запуск образа без сети — комплект весов и einops на месте
         run: |
           DIGEST=$(python3 -c "import json; print(json.load(open('meta.json'))['containerimage.digest'])")
+          docker buildx rm mvw --force >/dev/null 2>&1 || true      # кэш сборки (≈ весь образ) держит диск: без этого pull 31 ГиБ упал «no space left» (прогон 48959813775)
+          docker system prune -af --volumes >/dev/null 2>&1 || true
+          df -h / | tail -1
           docker pull "${IMAGE%:*}@$DIGEST" >/dev/null
           docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "${IMAGE%:*}@$DIGEST" -c "import einops; print('einops', einops.__version__)"
           docker run --rm --network none -e HF_HUB_OFFLINE=1 --entrypoint python3 "${IMAGE%:*}@$DIGEST" /app/mv_weights_fetch.py --check
