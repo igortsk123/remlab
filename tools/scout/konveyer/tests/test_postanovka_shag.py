@@ -1,0 +1,66 @@
+"""Общая постановка внутри шага forma: правила и маршрутизация причин (T-20261212-23, совет 312, TG 5646). Тяжёлого не считает — постановка подменена."""
+import json
+import os
+
+import numpy as np
+
+from tools.scout.konveyer import postanovka as PO
+from tools.scout.konveyer import shag_forma as SF
+
+PRAVILA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'rules', 'forma-postanovka.json')
+
+
+def test_pravila_spiski_ne_peresekayutsya_i_pokryvayut_gruppy():
+    R = PO.rules()
+    tverd, somn = set(R['tverdyj_brak']), set(R['somnenie'])
+    assert not (tverd & somn)
+    assert tverd == {'lishnij_kusok', 'visyashchaya_nozhka', 'naklon', 'dyra'}                    # совет 312, путь В
+    assert {'proporcii', 'neverna_glubina', 'perekos', 'forma_drugoe', 'net_polki', 'trapeciya'} <= somn
+    assert tverd <= set(SF.GRUPPA)                                                                 # у твёрдого кода есть путь переделки
+    assert not any(k.startswith('_') for k in R)
+    assert 'nastoyashchie' in R['proba'] and len(R['proba']['godnye6']) == 6
+    with open(PRAVILA, encoding='utf-8') as f:
+        assert json.load(f)['version']
+
+
+def test_razdelit_tverdyj_i_somnenie():
+    pr = [{'kod': 'lishnij_kusok', 'tekst': 'a'}, {'kod': 'proporcii', 'tekst': 'b'}, {'kod': 'neizvestnyj', 'tekst': 'c'}]
+    tverd, somn = PO.razdelit(pr)
+    assert [p['kod'] for p in tverd] == ['lishnij_kusok']
+    assert [p['kod'] for p in somn] == ['proporcii', 'neizvestnyj']                                # неизвестный код — сомнение, не брак
+
+
+def _fake(po):
+    return lambda *a, **k: po
+
+
+def test_postavit_tverdyj_brak(monkeypatch, tmp_path):
+    monkeypatch.setattr(PO, 'postanovka', _fake({'status': 'brak', 'prichiny': [{'kod': 'dyra', 'tekst': 'дыра в боку'}], 'telo': None}))
+    ch = {}
+    st, why, posed, glazom = SF._postavit('x.glb', 'x.png', {'card_cm': [1, 1, 1]}, 'flat.glb', str(tmp_path), ch)
+    assert st == SF.NE_PROSHLA and 'дыра' in why and posed is None and ch['postanovka_kod'] == 'dyra'
+
+
+def test_postavit_ne_izmerit(monkeypatch, tmp_path):
+    monkeypatch.setattr(PO, 'postanovka', _fake({'status': 'ne_provereno', 'prichiny': [], 'ne_provereno': ['низ: неясен'], 'telo': None}))
+    st, why, posed, _ = SF._postavit('x.glb', 'x.png', {}, 'flat.glb', str(tmp_path), {})
+    assert st == SF.NE_PROVERENO and 'низ' in why and posed is None
+
+
+def test_postavit_somnenie_idet_dalshe_glazom(monkeypatch, tmp_path):
+    import mesh_rovno_razmer as RR
+    vyzovy = []
+    po = {'status': 'brak', 'prichiny': [{'kod': 'proporcii', 'tekst': 'пропорции 40 %'}], 'glazom': [], 'ne_provereno': [],
+          'telo': (np.zeros((3, 3)), np.zeros((1, 3), int)), 'M': np.eye(3), 'shift': np.zeros(3)}
+    monkeypatch.setattr(PO, 'postanovka', _fake(po))
+    monkeypatch.setattr(RR.P, 'bake', lambda src, dst, M, shift=None: vyzovy.append((src, dst)))
+    st, why, posed, glazom = SF._postavit('x.glb', 'x.png', {}, 'flat.glb', str(tmp_path), {})
+    assert st is None and posed.endswith('postavlen.glb') and vyzovy == [('flat.glb', posed)]
+    assert any('proporcii' in g and 'решает глаз' in g for g in glazom)
+
+
+def test_vypolnit_zovyot_postanovku_i_kod_tverdogo_braka(monkeypatch, tmp_path):
+    """vypolnit(): код твёрдого брака постановки идёт в паспорт как есть (не гадаем по словам), группа переделки — из GRUPPA."""
+    monkeypatch.setattr(SF, '_vypolnit', lambda *a, **k: (SF.NE_PROSHLA, 'оторванный кусок 8 %', {'postanovka_kod': 'lishnij_kusok'}))
+    st, why, ch = SF.vypolnit('x.glb', 'x.png', str(tmp_path / 'o.glb'), {}, SF.DEFAULTS)
+    assert st == SF.NE_PROSHLA and ch['prichina_kod'] == 'lishnij_kusok' and ch['gruppa_peredelki'] == 'B' and why.startswith('lishnij_kusok:')
