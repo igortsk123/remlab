@@ -12,6 +12,7 @@
   itogi   — файлы .jsonl: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь, "kto": "директор"};
             строка с "kto": "директор|владелец" — решение человека, главнее всего; без "kto" — запись программы конвейера (берётся, только если у модели нет паспорта; технический текст переводится в простые слова);
             с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
+            "etap" — модели не переделки, а этапы одного конвейера (P-065): подпись этапа вместо «Прежняя/Новая», значок товара — по последнему этапу;
             все поля, кроме nomer, необязательны;
   записи itogi вида {"fajly": маска, "glb_iz": список.jsonl}: решения без "glb" — про модели из этого списка (человек смотрел именно их).
   pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека главнее обоих.
@@ -46,7 +47,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -217,6 +218,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if v is None:
         t['pochemu'] = pochemu or t['pochemu']
         return
+    if z.get('etap'):
+        v['etap'] = str(z['etap'])
     if not chelovek and v['iz_pasporta']:
         return
     if not z.get('itog'):
@@ -298,7 +301,7 @@ def vid_tovara(vidimye: list[dict]) -> str:
     if any(v['odobrena'] for v in vidimye):
         return 'ok'
     v = vidimye[-1]
-    if len(vidimye) > 1 and v['vid'] != 'brak':
+    if len(vidimye) > 1 and v['vid'] != 'brak' and not v.get('etap'):
         return 'proverka'
     return v['vid']
 
@@ -402,7 +405,9 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
     bloki = ''
     for i, v in enumerate(vidimye):
         podpis = ''
-        if len(vidimye) > 1:
+        if v.get('etap'):
+            podpis = S.esc(v['etap']) + ':'
+        elif len(vidimye) > 1:
             podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
         bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, v.get('metka', ''))
     pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
