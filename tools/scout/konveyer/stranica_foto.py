@@ -9,6 +9,7 @@ import argparse
 import collections
 import glob
 import os
+import re
 import sys
 
 from . import stranica as S
@@ -27,7 +28,7 @@ PRICHINY = (  # (начало причины ворот, код, словами)
 GRUPPY = (
     ('odin_kadr', 'В карточке одно фото', 'Добавить в MCP ещё хотя бы один ракурс: сбоку или сзади, товар целиком, двери и ящики закрыты, на чистом фоне.'),
     ('odin_godnyj', 'Фото несколько, годится одно', 'Нужен ещё один ракурс целиком, двери и ящики закрыты, на чистом фоне. Под каждым кадром — почему не подошёл.'),
-    ('ni_odnogo', 'Годных фото нет', 'Модель строили по фото, выбранному вручную.'),
+    ('ni_odnogo', 'Годных фото нет', 'Ни один кадр карточки не прошёл проверку: нужен ракурс целиком, двери и ящики закрыты, на чистом фоне.'),
     ('uzhe_dva', 'Годных уже два и больше', 'По нынешним правилам эти товары идут по нескольким фото: в MCP добавлять нечего.'),
     ('net_foto', 'Фото нет', 'У нас нет ни одного кадра этого товара.'),
     ('ne_provereno', 'Кадры не проверены', 'У нас нет списка кадров этого товара.'),
@@ -39,7 +40,7 @@ def kod_otkaza(prichina: str) -> tuple[str, str]:
     for nachalo, kod, slovami in PRICHINY:
         if prichina.startswith(nachalo):
             return kod, slovami
-    return 'glaz', S.chistaya(prichina, 160)
+    return 'glaz', S.chistaya(re.sub(r'^вердикт .*?\d\d:\d\d(?: \(глазом\))?:\s*', '', prichina), 160)   # кто и когда смотрел — не для листа
 
 
 def gruppa(kadrov: int, godnyh: int, izvestno: bool) -> str:
@@ -108,10 +109,10 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
         gr[g].append(f'<div class=row><div class=h><b>{S.esc(kart.get("name") or k)}</b><span class=id>{S.esc(kart.get("role") or "")} · …{k[-6:]}</span></div>'
                      f'<div class=s>кадров: {len(spisok)}, годных: {godnyh}</div><div class=kadry>{cells}</div></div>')
     kol = {g: len(v) for g, v in gr.items() if v}
-    css = (S.CSS + '.kadry{display:flex;flex-wrap:wrap;gap:8px}figure{margin:0;width:200px;font-size:12px;color:#444}figure img{width:100%}'
+    css = (S.CSS + '.kadry{display:flex;flex-wrap:wrap;gap:8px}figure{margin:0;width:200px;font-size:12px;color:#444}figure img{width:100%;max-height:220px;object-fit:contain}'
            '.ok{color:#070}.no{color:#a00}@media(max-width:480px){figure{width:calc(50% - 4px)}}')
     svod = ''.join(f'<li>{S.esc(next((s for _, c, s in PRICHINY if c == kod), "отвергнут глазом"))}: <b>{n}</b></li>' for kod, n in prichiny.most_common())
-    head = (f'<h1>Чего не хватает в фото: {len(nomera)} товаров с одним фото</h1><div class=s><a href="./">← итог по всем товарам</a></div>'
+    head = (f'<h1>Чего не хватает в фото: {len(nomera)} товаров, которые идут по одному фото</h1><div class=s><a href="./">← итог по всем товарам</a></div>'
             + (f'<div class=s>Почему не подошли кадры (считаны кадры, не товары):</div><ul>{svod}</ul>' if svod else ''))
     body = ''.join(f'<section><h2>{S.esc(t)} — {len(gr[g])}</h2><p class=help>{S.esc(h)}</p>{"".join(gr[g])}</section>' for g, t, h in GRUPPY if gr[g])
     with open(os.path.join(out, 'foto.html'), 'w', encoding='utf-8') as f:

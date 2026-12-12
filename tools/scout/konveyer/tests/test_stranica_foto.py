@@ -21,6 +21,14 @@ def test_prichina_v_kod(prichina, kod):
     assert F.kod_otkaza(prichina)[0] == kod
 
 
+@pytest.mark.parametrize('prichina', [
+    'вердикт a3 10.12 23:11 (глазом): тот же угол, открыты дверцы',
+    'вердикт директора 11.12 23:30: тот же угол, открыты дверцы',
+])
+def test_na_liste_net_kto_i_kogda_smotrel(prichina):
+    assert F.kod_otkaza(prichina) == ('glaz', 'тот же угол, открыты дверцы')
+
+
 def test_nachala_prichin_est_v_vorotah():
     with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'views_gate.py'), encoding='utf-8') as f:
         src = f.read()
