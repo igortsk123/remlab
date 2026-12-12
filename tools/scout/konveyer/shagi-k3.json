@@ -1,0 +1,98 @@
+{
+ "_about": "Конвейер 3 (T-20261212-18): то же, что shagi.json, но gen — уже покрашенная графом ComfyUI-Trellis2 форма Hunyuan (shag_gen_k3.py).",
+ "poryadok": [
+  "put",
+  "gen",
+  "forma",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "obyazatelnye": [
+  "put",
+  "gen",
+  "forma",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "ostanovka_posle_otkaza": true,
+ "shagi": {
+  "put": {
+   "modul": "tools.scout.konveyer.shag_put",
+   "vhod": [],
+   "popytka": [
+    "put",
+    "foto_glavnoe"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"
+  },
+  "gen": {
+   "modul": "tools.scout.konveyer.shag_gen_k3",
+   "vhod": [
+    "rgba"
+   ],
+   "popytka": [],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "к3: порог совмещения 0,90 на довёрнутой форме → обратный доворот покрашенной сетки в комнату → glb_syroy (poza_k3.py)"
+  },
+  "forma": {
+   "modul": "tools.scout.konveyer.shag_forma",
+   "vhod": [
+    "glb_syroy",
+    "rgba"
+   ],
+   "popytka": [
+    "povorot_kodom"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
+  },
+  "cvet": {
+   "modul": "tools.scout.konveyer.shag_cvet",
+   "vhod": [
+    "glb_forma",
+    "rgba"
+   ],
+   "popytka": [
+    "chasti_po_materialam",
+    "seed_tekstury_plus"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.02,
+   "versiya": "1",
+   "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"
+  },
+  "upak": {
+   "modul": "tools.scout.konveyer.shag_upak",
+   "vhod": [
+    "glb_cvet"
+   ],
+   "popytka": [
+    "stupen_upak"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"
+  },
+  "list": {
+   "modul": "tools.scout.konveyer.list",
+   "vhod": [
+    "glb",
+    "rgba"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "лист для глаза на three.js тура: 6 сторон без света, свет сайта, вид спереди; кладёт list"
+  }
+ }
+}

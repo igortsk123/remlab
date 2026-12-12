@@ -53,6 +53,7 @@ PRICHINY = {
     'foto_melkoe':          {'shag': 'put',   'slova': ('мельче', 'мелкое фото', 'фото мелк', 'мало пикселей'), 'rychagi': ('sleduyushchee_foto',)},
     'foto_s_lishnim':       {'shag': 'put',   'slova': ('фото с лишним', 'лишнее на фото', 'лишнее в кадре'), 'rychagi': ('sleduyushchee_foto',)},
     # gen — повтор задания, не попытка
+    'sovmeshchenie':        {'shag': 'gen',   'slova': ('совмещение формы с фото',), 'rychagi': ('drugoe_foto',)},   # к3, TG 5602: IoU < 0,90 — в покраску не идёт
     'net_fajla':            {'shag': 'gen',   'slova': ('нет файла', 'файл не записан', 'нет результата'), 'rychagi': ('povtor_zadaniya',)},
     'set':                  {'shag': 'gen',   'slova': ('сбой сети', 'сеть', 'connection', 'обрыв'), 'rychagi': ('povtor_zadaniya',)},
     'taimaut':              {'shag': 'gen',   'slova': ('таймаут', 'timeout', 'не дождались'), 'rychagi': ('povtor_zadaniya',)},
