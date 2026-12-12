@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Проба «Pixal3D + Direct3D-V3» (T-20261212-12) без видеокарты: режим comfy (прогон 52) не изменился; граф comfy-d3d; токены и сторож драйвера.
+ComfyUI подменён: перехватываем отправленный граф, а «сохранённые» GLB кладём в output/3d по префиксам из самого графа."""
+import copy
+import io
+import json
+import os
+import sys
+import time
+import types
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCOUT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, SCOUT)
+sys.path.insert(0, os.environ.get('D3D_WORKER_DIR') or HERE)      # D3D_WORKER_DIR — только для снятия отпечатка прежнего воркера
+sys.path.append(HERE)
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_d3d')
+import tempfile  # noqa: E402
+from PIL import Image  # noqa: E402
+import worker_trellis as W  # noqa: E402
+
+bad = 0
+# отпечаток графа задания режима comfy (PIXTEX_SHAPE_FROM=comfy, job_id t1), снятый с воркера ДО этой задачи — граф прогона 52 не меняется
+BASE_JOB_SHA = 'f5ab2a5034b10b1db46cbabdec81729f026c7d60c8cd0a866c529e3ff46d94ba'
+SHABLON_KANON = 'd4a0563668ba80bea6d8cf56cefef45f7f538029604b7f5c65c6c4597a473577'
+NODES_REMOVED = {'40', '299', '314', '315', '316', '318'}
+
+
+def ok(name, cond, extra=''):
+    global bad
+    print(('  ✓ ' if cond else '  ✗ ') + name + (f' — {extra}' if extra and not cond else ''))
+    bad += 0 if cond else 1
+
+
+def run_job(cls, params, skip_stage=()):
+    """generate() с подставным ComfyUI → (отправленный граф, ответ, содержимое итогового GLB, имена файлов рядом с ним)."""
+    with tempfile.TemporaryDirectory() as d:
+        be = cls()
+        be.base = os.path.join(d, 'base')
+        os.makedirs(os.path.join(be.base, 'input'))
+        out3d = os.path.join(be.base, 'output', '3d')
+        os.makedirs(out3d)
+        be.proc = types.SimpleNamespace(poll=lambda: None)
+        be._vram_watch = lambda stop, box: None
+        sent = {}
+
+        def fake_urlopen(req, timeout=None):
+            if isinstance(req, urllib.request.Request):
+                api = json.loads(req.data)['prompt']
+                sent['api'] = api
+                saves = [n['inputs']['filename_prefix'] for n in api.values() if n['class_type'] == 'Save3DAdvanced']
+                saves.sort(key=lambda p: '-d3dstg_' in p)          # копии этапов «сохранены» ПОЗЖЕ итога — итог всё равно должен быть выбран верно
+                now = time.time()
+                for i, prefix in enumerate(saves):
+                    if any(prefix.endswith('_' + s) for s in skip_stage):
+                        continue
+                    p = os.path.join(d, 'base', 'output', prefix + '_00001_.glb')
+                    with open(p, 'w') as f:
+                        f.write(prefix)
+                    os.utime(p, (now + i, now + i))
+                return io.BytesIO(b'{"prompt_id": "p1"}')
+            return io.BytesIO(json.dumps({'p1': {'status': {'completed': True, 'status_str': 'success'}, 'outputs': {}}}).encode())
+
+        img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
+        img.paste((200, 30, 30, 255), (16, 16, 48, 48))
+        old, urllib.request.urlopen = urllib.request.urlopen, fake_urlopen
+        try:
+            path = os.path.join(d, 't1.glb')
+            res = be.generate(img, params, path)
+        finally:
+            urllib.request.urlopen = old
+        return sent['api'], res, open(path).read(), sorted(x for x in os.listdir(d) if x.endswith('.glb'))
+
+
+for k in ('PIXTEX_COMFY_QUANT', 'PIXTEX_COMFY_UP', 'PIXTEX_COMFY_DUMP'):
+    os.environ.pop(k, None)
+
+base_api, base_res, base_glb, base_files = run_job(W.ComfyBackend, {'job_id': 't1'})
+if os.environ.get('D3D_WORKER_DIR'):
+    print(base_res['graph_sha'])
+    sys.exit(0)
+
+import trellis_trial as T  # noqa: E402
+
+print('[1] режим comfy (прогон 52) не изменился')
+ok('граф задания — тот же, что до задачи (sha)', base_res['graph_sha'] == BASE_JOB_SHA, base_res['graph_sha'])
+ok('граф-шаблон в воркере — прежний (канонический sha правила пути С)', T.graph_canon_sha(W.COMFY_PROMPT) == SHABLON_KANON, T.graph_canon_sha(W.COMFY_PROMPT))
+ok('ответ: mode comfy_template, без доп. файлов', base_res['mode'] == 'comfy_template' and 'variant_files' not in base_res and 'd3d' not in base_res and base_files == ['t1.glb'], (base_res.get('mode'), base_files))
+ok('веса режима comfy — прежний список', W.ComfyBackend()._models('int8') == [(r, f, None) for r, f in W.COMFY_COMMON + W.COMFY_WEIGHTS['int8']])
+calls = []
+with tempfile.TemporaryDirectory() as d:
+    be = W.ComfyBackend()
+    be.src = os.path.join(d, 'src')
+    be._sh = lambda cmd, what, **kw: calls.append(' '.join(cmd))
+    be._install()
+ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend.ref == W.COMFY_REF and len(calls) == 2 and W.COMFY_REF in calls[0], calls)
+try:
+    run_job(W.ComfyBackend, {'job_id': 't1', 'd3d': {'res': 1024}})
+    ok('параметр d3d в режиме comfy → отказ', False)
+except ValueError as e:
+    ok('параметр d3d в режиме comfy → отказ', 'comfy-d3d' in str(e), str(e))
+
+
+def backend_for(value):
+    old = dict(os.environ)
+    os.environ.update({'MODEL': 'pixal3d-tex', 'PIXTEX_SHAPE_FROM': value})
+    try:
+        return type(W.backend()).__name__
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
+ok('backend(): comfy → ComfyBackend, comfy-d3d → ComfyD3DBackend', (backend_for('comfy'), backend_for('comfy-d3d')) == ('ComfyBackend', 'ComfyD3DBackend'), (backend_for('comfy'), backend_for('comfy-d3d')))
+
+print('[2] граф comfy-d3d')
+api, res, glb, files = run_job(W.ComfyD3DBackend, {'job_id': 't1'})
+links = [(nid, k, v) for nid, n in api.items() for k, v in n['inputs'].items() if isinstance(v, list)]
+ok('все связи ведут в существующие узлы', all(v[0] in api for _, _, v in links), [x for x in links if x[2][0] not in api])
+ok('ветки TRELLIS.2 и её весов нет', not NODES_REMOVED & set(api) and 'trellis_2_int8' not in json.dumps(api) and 'trellis_2_bf16.safetensors' not in [n['inputs'].get('unet_name') for n in api.values()])
+ok('Direct3D получает сетку Pixal3D (92), нормали MoGe того же прохода (56) и маску по кадру 302',
+   api['D3Cond']['inputs']['mesh'] == ['92', 0] and api['D3Nrm']['inputs'] == {'moge_geometry': ['56', 0], 'output': 'normal_opengl'} and api['D3Cond']['inputs']['front_image'] == ['D3Nrm', 0]
+   and api['D3Mask']['inputs']['image'] == ['302', 0] and sum(n['class_type'] == 'MoGeInference' for n in api.values()) == 1)
+ok('Remesh берёт сетку Direct3D, сглаживание 0, остальное как в шаблоне',
+   api['241']['inputs'] == dict(base_api['241']['inputs'], mesh=['D3Dec', 0], smooth_iters=0), api['241']['inputs'])
+ok('краска прежняя: воксели 93, опорная сетка 92, карта 4096; Normal/AO с новой сетки и подключены в материал',
+   api['147'] == base_api['147'] and api['147']['inputs']['reference_mesh'] == ['92', 0] and api['224']['inputs']['high_poly'] == ['241', 0] and api['233']['inputs']['high_poly'] == ['241', 0]
+   and api['210']['inputs']['normal_map'] == ['226', 0] and api['210']['inputs']['occlusion'] == ['235', 0])
+remap = {('314', 0): ['298', 0], ('315', 0): ['298', 1], ('318', 0): ['319', 0]}
+changed = []
+for nid in sorted(set(base_api) & set(api)):
+    want = copy.deepcopy(base_api[nid])
+    want['inputs'] = {k: remap.get(tuple(v), v) if isinstance(v, list) else v for k, v in want['inputs'].items()}
+    if want != api[nid]:
+        changed.append(nid)
+ok('из узлов шаблона изменён только RemeshMesh 241 (переключатели TRELLIS.2 лишь обойдены)', changed == ['241'] and set(base_api) - set(api) == NODES_REMOVED, (changed, sorted(set(base_api) - set(api))))
+k = api['D3K1024']['inputs']
+ok('1024: каскад 512 → 1024, seed 2026, 15 шагов, cfg 4 в интервале 0,1–0,9, int8',
+   'D3K512' in api and 'D3K1536' not in api and api['D3Dec']['inputs']['samples'] == ['D3K1024', 0] and (k['seed'], k['steps'], k['cfg'], k['sampler_name'], k['scheduler']) == (2026, 15, 1.0, 'lcm', 'simple')
+   and k['positive'] == ['D3U1024', 0] and api['D3C1024']['inputs']['cfg'] == 4.0 and api['D3M1024']['inputs']['unet_name'] == 'direct3d_v3_1024_int8_convrot.safetensors', k)
+ok('итог — не копия этапа; три копии этапов отданы отдельными файлами', glb == '3d/t1' and res['variant_files'] == ['d3dpre', 'd3dnew', 'd3drm'] and files == ['t1.d3dnew.glb', 't1.d3dpre.glb', 't1.d3drm.glb', 't1.glb'], (glb, files))
+ok('ответ: mode comfy_d3d и параметры пробы', res['mode'] == 'comfy_d3d' and res['d3d'] == {'res': 1024, 'cond': 'moge_normal', 'smooth': 0, 'remesh': 768, 'mesh_lost': []}, res.get('d3d'))
+
+api2, res2, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'res': 1536, 'smooth': 3, 'remesh': 1024}}, skip_stage=('d3dnew',))
+ok('1536: три стадии, экономное внимание на 1536, декод с 1536', api2['D3Dec']['inputs']['samples'] == ['D3K1536', 0] and api2['D3C1536']['inputs']['model'] == ['D3Att', 0]
+   and api2['D3U1536']['inputs'] == {'positive': ['D3U1024', 0], 'samples': ['D3K1024', 0], 'resolution': '1536'}, api2['D3U1536']['inputs'])
+ok('сглаживание и разрешение Remesh — по параметрам', api2['241']['inputs']['smooth_iters'] == 3 and api2['241']['inputs']['resolution'] == 1024)
+ok('пропавшая копия этапа не роняет задание и названа в ответе', res2['variant_files'] == ['d3dpre', 'd3drm'] and res2['d3d']['mesh_lost'] == ['d3dnew'], res2.get('d3d'))
+api3, res3, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'rgb': True}})
+ok('krgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
+for bad_params, text in (({'align': 'official'}, 'только вариант fit'), ({'d3d': {'res': 2048}}, '1024 или 1536')):
+    try:
+        run_job(W.ComfyD3DBackend, dict(job_id='t1', **bad_params))
+        ok(f'отказ: {text}', False)
+    except ValueError as e:
+        ok(f'отказ: {text}', text in str(e), str(e))
+
+print('[3] образ и веса')
+with tempfile.TemporaryDirectory() as d:
+    be = W.ComfyD3DBackend()
+    be.src_image = d
+    be._sh = lambda *a, **kw: calls.append('лишний вызов')
+    before = len(calls)
+    try:
+        be._install()
+        ok('не тот образ (нет ComfyUI v0.48.0) → отказ, без докачки', False)
+    except RuntimeError as e:
+        ok('не тот образ (нет ComfyUI v0.48.0) → отказ, без докачки', 'pixal3d-comfy-d3d' in str(e), str(e))
+    open(os.path.join(d, 'REF'), 'w').write(W.COMFY_D3D_REF + '\n')
+    open(os.path.join(d, 'main.py'), 'w').write('')
+    be._install()
+    ok('ComfyUI берётся из образа, ничего не скачивается', be.src == d and len(calls) == before)
+own = [m for m in W.ComfyD3DBackend()._models('int8') if m[0] == W.D3D_REPO]
+ok('веса: 3 стадии Direct3D + DINOv3 ViT-H с закреплённой ревизией, без TRELLIS.2', len(own) == 4 and all(m[2] == W.D3D_REV for m in own)
+   and not any(m[0] == 'Comfy-Org/TRELLIS.2' for m in W.ComfyD3DBackend()._models('int8')), own)
+try:
+    W.ComfyD3DBackend()._models('bf16')
+    ok('bf16 → отказ (в образе только int8)', False)
+except RuntimeError:
+    ok('bf16 → отказ (в образе только int8)', True)
+docker = os.path.join(HERE, 'Dockerfile.pixal3d-comfy-d3d')
+text = open(docker, encoding='utf-8').read() if os.path.isfile(docker) else ''
+ok('Dockerfile: тот же ComfyUI, ревизия весов и все файлы, что ждёт воркер', W.COMFY_D3D_REF in text and W.D3D_REV in text and W.COMFY_D3D_SRC in text
+   and all(os.path.basename(f) in text for _, f, _ in W.ComfyD3DBackend()._models('int8')), [os.path.basename(f) for _, f, _ in W.ComfyD3DBackend()._models('int8') if os.path.basename(f) not in text])
+
+print('[4] драйвер: токены и сторож')
+plain = T.parse_tex_variant('fit')
+ok('обычный fit — без ключа d3d, задание не меняется', 'd3d' not in plain and T.expand_align_jobs([{'job_id': 'a'}], [plain])[0]['job_id'] == 'a' and 'd3d' not in T.expand_align_jobs([{'job_id': 'a'}], [plain])[0])
+v = [T.parse_tex_variant(x) for x in ('fit+k1024', 'fit+k1536+ks3+kr1024', 'fit+k1024+krgb')]
+ok('токены k…: стадии, сглаживание, Remesh, RGB', [x['d3d'] for x in v] == [{'res': 1024}, {'res': 1536, 'smooth': 3, 'remesh': 1024}, {'res': 1024, 'rgb': True}], [x and x.get('d3d') for x in v])
+jobs = T.expand_align_jobs([{'job_id': 'a'}], v)
+ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-k1024', 'a-fit-k1536-ks3-kr1024', 'a-fit-k1024-krgb'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
+ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('k512', 'ks99', 'kr900', 'kx', 'ksx', 'k')))
+d3d_env, comfy_env = {'PIXTEX_SHAPE_FROM': 'comfy-d3d'}, {'PIXTEX_SHAPE_FROM': 'comfy'}
+ok('k… без comfy-d3d → отказ; в comfy-d3d official и bf16 → отказ; правильные — проходят',
+   bool(T.d3d_flags_error(v, comfy_env)) and T.d3d_flags_error(v, d3d_env) is None and T.d3d_flags_error([plain], comfy_env) is None
+   and bool(T.d3d_flags_error([T.parse_tex_variant('official')], d3d_env)) and bool(T.d3d_flags_error(v, dict(d3d_env, PIXTEX_COMFY_QUANT='bf16'))))
+
+
+def guard(model, envs):
+    return T.put_c_guard(types.SimpleNamespace(model=model, shape_dir='/x', tex_align='fit', worker_env=envs), {})
+
+
+D3D_ENV = ['PIXTEX_SHAPE_FROM=comfy-d3d']
+ok('сторож пути С пускает пробу comfy-d3d для pixal3d-tex', guard('pixal3d-tex', D3D_ENV) is None, guard('pixal3d-tex', D3D_ENV))
+ok('другая модель / другое значение / последнее значение не то → отказ', all(guard(m, e) for m, e in (('mvpainter', D3D_ENV), ('pixal3d-tex', ['PIXTEX_SHAPE_FROM=comfy-x']), ('pixal3d-tex', D3D_ENV + ['PIXTEX_SHAPE_FROM=trellis2']))))
+with tempfile.TemporaryDirectory() as d:
+    w = os.path.join(d, 'w.py')
+    open(w, 'w').write("COMFY_PROMPT = json.loads(r'''{\"1\": {}}''')\n")
+    a = types.SimpleNamespace(model='pixal3d-tex', shape_dir=None, tex_align=None, worker_env=D3D_ENV)
+    ok('в пробе граф-шаблон тоже обязан совпадать', 'не совпадает' in (T.put_c_guard(a, {}, None, w) or ''), T.put_c_guard(a, {}, None, w))
+ok('сверка итога считает пробу «не по шаблону»', len(T.put_c_summary_errors({'jobs': [{'sku': 'a', 'status': 'done', 'metrics': {'mode': 'comfy_d3d'}}]})) == 1)
+
+print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
+sys.exit(1 if bad else 0)

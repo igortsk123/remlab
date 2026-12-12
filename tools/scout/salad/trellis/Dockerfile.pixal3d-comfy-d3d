@@ -1,0 +1,25 @@
+# ОБРАЗ ПРОБЫ «Pixal3D + Direct3D-V3» (T-20261212-12, план владельца TG 5135). Только для пробы: режим воркера PIXTEX_SHAPE_FROM=comfy-d3d.
+# Образ прогона 52 (`…:pixal3d-bw`) и образ с весами пути С (`…:pixal3d-comfy`) НЕ ТРОГАЮТСЯ: здесь свой тег `…:pixal3d-comfy-d3d`.
+# Основа — тот же `pixal3d-bw` по digest (torch, расширения — те же байты). Сверху В ОБРАЗ: ComfyUI v0.48.0 (нативные узлы Direct3D-V3) с зависимостями,
+# int8-веса пути С БЕЗ TRELLIS.2 (в пробе не используется, ≈4,89 ГиБ) и веса Direct3D-V3 (3 стадии int8 + DINOv3 ViT-H, ≈5,3 ГиБ). На машине ничего не докачивается.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+ENV HF_HUB_ENABLE_HF_TRANSFER=0
+# ComfyUI: коммит = worker_trellis.py COMFY_D3D_REF, папка = COMFY_D3D_SRC (воркер проверяет файл REF)
+RUN mkdir -p /opt/comfy-d3d \
+    && curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/96489a738aa2b10cf8505d63348543d5d9e0595a.tar.gz | tar xz --strip-components=1 -C /opt/comfy-d3d \
+    && python3 -m pip install --no-cache-dir -q -r /opt/comfy-d3d/requirements.txt \
+    && echo 96489a738aa2b10cf8505d63348543d5d9e0595a > /opt/comfy-d3d/REF
+# общие файлы пути С (≈4,06 ГиБ): VAE формы и краски, DINOv3+NAF, MoGe-2, BiRefNet
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; \
+[print(d(r, f)) for r, f in (('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensors'), ('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors'), \
+('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors'), \
+('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors'))]"
+# поток Pixal3D int8 (≈5,2 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors'))"
+# Direct3D-V3, ревизия = worker_trellis.py D3D_REV: по слою на файл
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_512_int8_convrot.safetensors', revision='8ee89693ed6b3cf6a11f745da03f17706e6c8119'))"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', revision='8ee89693ed6b3cf6a11f745da03f17706e6c8119'))"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1536_int8_convrot.safetensors', revision='8ee89693ed6b3cf6a11f745da03f17706e6c8119'))"
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', revision='8ee89693ed6b3cf6a11f745da03f17706e6c8119'))"
+RUN echo "Проба Direct3D-V3 (T-20261212-12): ComfyUI v0.48.0 (96489a738aa2) в /opt/comfy-d3d; веса Comfy-Org/Direct3D-v3@8ee89693ed6b в /data/hf; основа ${BASE}" >> /opt/BUILD_INFO_PIXAL3D_BW.txt

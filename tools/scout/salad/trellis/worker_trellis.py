@@ -1267,6 +1267,68 @@ COMFY_COMMON = [('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensor
                 ('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors')]
 
 
+# Проба «Pixal3D + Direct3D-V3» (T-20261212-12, план владельца TG 5135): только PIXTEX_SHAPE_FROM=comfy-d3d; граф COMFY_PROMPT и режим comfy не меняются.
+COMFY_D3D_REF = '96489a738aa2b10cf8505d63348543d5d9e0595a'      # ComfyUI v0.48.0 — нативные узлы Direct3D-V3
+COMFY_D3D_SRC = '/opt/comfy-d3d'                                 # исходники и зависимости лежат В ОБРАЗЕ (Dockerfile.pixal3d-comfy-d3d), на машине не докачиваются
+D3D_REPO, D3D_REV = 'Comfy-Org/Direct3D-v3', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'
+D3D_VIT = 'clip_vision/dino_v3_vit_h_bf16.safetensors'
+D3D_STAGES = {1024: (512, 1024), 1536: (512, 1024, 1536)}        # официальный каскад; верхняя стадия: 1024 — проба C, 1536 — проба D
+D3D_MESHES = {'d3dpre': '92', 'd3dnew': 'D3Dec', 'd3drm': '241'}  # сетки «до Direct3D», «после Direct3D», «после Remesh» — отдельными GLB
+D3D_MESH_FACES = 2_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); итоговая модель — как в шаблоне
+
+
+def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
+    """Врезка Direct3D-V3 в копию графа шаблона (по примеру ComfyUI PR 18144): сетка VaeDecodeShapeTrellis 92 → каскад 512 → 1024 [→ 1536] → RemeshMesh 241. Краска Pixal3D не тронута:
+    запекание 147 берёт новую развёртку, прежние воксели 93 и прежнюю сетку 92 как опорную; Normal/AO (224/233 → 210) считаются с новой сетки и лежат в материале GLB.
+    Узлы ветки TRELLIS.2 (40, 299, 314–316, 318) убраны: её весов в образе пробы нет, переключатели в режиме Pixal3D лишь передавали значения дальше.
+    `d3d`: res 1024|1536, rgb (вместо нормалей MoGe — сама вырезка), smooth (сглаживание RemeshMesh, по умолчанию 0), remesh (разрешение RemeshMesh, по умолчанию 768 шаблона)."""
+    top = int(d3d.get('res') or 1024)
+    if top not in D3D_STAGES:
+        raise ValueError(f'd3d res: 1024 или 1536, получено {top}')
+    moved = {('314', 0): ['298', 0], ('315', 0): ['298', 1], ('318', 0): ['319', 0]}
+    for node in api.values():
+        for k, v in node['inputs'].items():
+            if isinstance(v, list) and tuple(v) in moved:
+                node['inputs'][k] = list(moved[tuple(v)])
+    for k in ('40', '299', '314', '315', '316', '318'):
+        del api[k]
+
+    def add(nid: str, class_type: str, **inputs) -> None:
+        api[nid] = {'class_type': class_type, 'inputs': inputs}
+
+    add('D3Vit', 'CLIPVisionLoader', clip_name=os.path.basename(D3D_VIT))
+    add('D3Mask', 'RemoveBackground', bg_removal_model=['193', 0], image=['302', 0])        # маска в том же кадре, что и вход Pixal3D (вырезка 302)
+    if d3d.get('rgb'):
+        front = ['302', 0]
+    else:
+        add('D3Nrm', 'MoGeRender', moge_geometry=['56', 0], output='normal_opengl')          # MoGe-2 считается один раз (узел 56): FOV — в Pixal3D, нормали — сюда
+        front = ['D3Nrm', 0]
+    add('D3Cond', 'Direct3DV3Conditioning', clip_vision=['D3Vit', 0], resolution='512', mesh=['92', 0], front_image=front, front_mask=['D3Mask', 0])
+    cond, latent = 'D3Cond', None
+    for res in D3D_STAGES[top]:
+        add(f'D3M{res}', 'UNETLoader', unet_name=f'direct3d_v3_{res}_int8_convrot.safetensors', weight_dtype='default')
+        model = f'D3M{res}'
+        if res == 1536:
+            add('D3Att', 'ModelAttentionBackend', model=[model, 0], attention='comfy kitchen attention')
+            model = 'D3Att'
+        add(f'D3C{res}', 'CFGOverride', model=[model, 0], cfg=4.0, start_percent=0.1, end_percent=0.9)
+        if latent:
+            add(f'D3U{res}', 'Direct3DV3UpsampleStage', positive=[cond, 0], samples=[latent, 0], resolution=str(res))
+            cond = f'D3U{res}'
+        add(f'D3K{res}', 'KSampler', seed=2026, steps=15, cfg=1.0, sampler_name='lcm', scheduler='simple', denoise=1.0,
+            model=[f'D3C{res}', 0], positive=[cond, 0], negative=[cond, 1], latent_image=[cond, 2])
+        latent = f'D3K{res}'
+    add('D3Dec', 'Direct3DV3Decode', samples=[latent, 0])
+    api['241']['inputs']['mesh'] = ['D3Dec', 0]
+    api['241']['inputs']['smooth_iters'] = int(d3d.get('smooth') or 0)
+    if d3d.get('remesh'):
+        api['241']['inputs']['resolution'] = int(d3d['remesh'])
+    for nm, nid in D3D_MESHES.items():
+        add(f'D3d_{nm}', 'DecimateMesh', mesh=[nid, 0], target_face_count=D3D_MESH_FACES, placement_mode='midpoint')
+        add(f'D3f_{nm}', 'MeshToFile3D', mesh=[f'D3d_{nm}', 0])
+        add(f'D3s_{nm}', 'Save3DAdvanced', filename_prefix=f'3d/{jid}-d3dstg_{nm}', width=1024, height=1024, viewport_state='', model_3d=[f'D3f_{nm}', 0])
+
+
 def _srgb_lab(rgb):
     import numpy as np
     c = np.asarray(rgb, np.float64) / 255.0
@@ -1327,11 +1389,28 @@ class ComfyBackend:
     name = 'pixal3d-tex'
     proc = None
     port = 8188
+    ref = COMFY_REF
 
     def _sh(self, cmd: list, what: str, **kw) -> None:
         r = subprocess.run(cmd, capture_output=True, text=True, **kw)
         if r.returncode != 0:
             raise RuntimeError(f'{what}: код {r.returncode}: {(r.stderr or r.stdout)[-600:]}')
+
+    def _install(self) -> None:
+        os.makedirs(self.src, exist_ok=True)
+        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
+        self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
+
+    def _models(self, quant: str) -> list:
+        """Веса режима: (репозиторий, файл, ревизия или None)."""
+        return [(r, f, None) for r, f in COMFY_COMMON + COMFY_WEIGHTS[quant]]
+
+    def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
+        if params.get('d3d'):
+            raise ValueError('параметр d3d (токены k…) — только в режиме PIXTEX_SHAPE_FROM=comfy-d3d')
+
+    def _extra_result(self, params: dict, jid: str, path: str) -> dict:
+        return {}
 
     def load(self) -> dict:
         hf = os.environ.get('HF_HOME', '/data/hf')
@@ -1340,9 +1419,7 @@ class ComfyBackend:
         quant = os.environ.get('PIXTEX_COMFY_QUANT', 'int8')
         t0 = time.time()
         STATE['phase'] = 'comfy_install'
-        os.makedirs(self.src, exist_ok=True)
-        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
-        self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
+        self._install()
         t_install = time.time() - t0
         STATE['phase'] = 'comfy_weights'
         t = time.time()
@@ -1351,8 +1428,8 @@ class ComfyBackend:
             os.makedirs(os.path.join(self.base, 'models', sub), exist_ok=True)
         for sub in ('input', 'output', 'temp', 'user', 'custom_nodes'):
             os.makedirs(os.path.join(self.base, sub), exist_ok=True)
-        for repo, fn in COMFY_COMMON + COMFY_WEIGHTS[quant]:
-            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None)
+        for repo, fn, rev in self._models(quant):
+            cached = hf_hub_download(repo, fn, token=os.environ.get('HF_TOKEN') or None, revision=rev)
             link = os.path.join(self.base, 'models', fn)
             if not os.path.lexists(link):
                 os.symlink(cached, link)
@@ -1373,7 +1450,7 @@ class ComfyBackend:
                 time.sleep(3)
         else:
             raise RuntimeError('ComfyUI не ответил за 6 минут')
-        STATE['config'] = {'comfy_ref': COMFY_REF, 'quant': quant, 'up': int(os.environ.get('PIXTEX_COMFY_UP', '1536')), 'flags': flags}
+        STATE['config'] = {'comfy_ref': self.ref, 'quant': quant, 'up': int(os.environ.get('PIXTEX_COMFY_UP', '1536')), 'flags': flags}
         return {'weights_s': round(t_w, 1), 'to_gpu_s': 0.0, 'comfy_install_s': round(t_install, 1), 'comfy_start_s': round(time.time() - t0 - t_install - t_w, 1)}
 
     def _vram_watch(self, stop, box: dict) -> None:
@@ -1412,6 +1489,7 @@ class ComfyBackend:
         dump = os.environ.get('PIXTEX_COMFY_DUMP') == '1'
         if dump:                                                               # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
             api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
+        self._patch_graph(api, params, jid, t2)
         import hashlib
         graph_sha = hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest()
         t = time.time()
@@ -1443,7 +1521,7 @@ class ComfyBackend:
             stop.set()
             th.join(timeout=3)
         allouts = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}*.glb')), key=os.path.getmtime)
-        outs = [x for x in allouts if '-vox' not in os.path.basename(x)]
+        outs = [x for x in allouts if '-vox' not in os.path.basename(x) and '-d3dstg_' not in os.path.basename(x)]
         dumpres = {}
         if dump:
             try:
@@ -1467,12 +1545,55 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        res = {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
+        res.update(self._extra_result(params, jid, path))
+        return res
 
     def on_error(self, e: BaseException) -> dict:
         s = f'{type(e).__name__}: {str(e)[:300]}'
         return {'kind': 'oom' if 'out of memory' in s.lower() else 'other', 'fatal': False, 'error': s}
+
+
+class ComfyD3DBackend(ComfyBackend):
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-d3d — проба T-20261212-12: тот же шаблон + уточнение формы Direct3D-V3 (`comfy_d3d_graph`). Только образ pixal3d-comfy-d3d и int8."""
+    ref = COMFY_D3D_REF
+    src_image = COMFY_D3D_SRC
+
+    def _install(self) -> None:
+        mark = os.path.join(self.src_image, 'REF')
+        got = open(mark, encoding='utf-8').read().strip() if os.path.isfile(mark) else ''
+        if got != COMFY_D3D_REF or not os.path.isfile(os.path.join(self.src_image, 'main.py')):
+            raise RuntimeError(f'нужен образ pixal3d-comfy-d3d: в {self.src_image} нет ComfyUI {COMFY_D3D_REF[:12]} (есть: {got[:12] or "ничего"}); докачки в пробе нет')
+        self.src = self.src_image
+
+    def _models(self, quant: str) -> list:
+        if quant != 'int8':
+            raise RuntimeError(f'comfy-d3d: в образе только int8, запрошено {quant}')
+        base = [(r, f, None) for r, f in COMFY_COMMON + COMFY_WEIGHTS['int8'] if r != 'Comfy-Org/TRELLIS.2']
+        own = [f'diffusion_models/direct3d_v3_{r}_int8_convrot.safetensors' for r in (512, 1024, 1536)] + [D3D_VIT]
+        return base + [(D3D_REPO, f, D3D_REV) for f in own]
+
+    def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
+        if t2:
+            raise ValueError('comfy-d3d: только вариант fit (Pixal3D)')
+        comfy_d3d_graph(api, params.get('d3d') or {}, jid)
+
+    def _extra_result(self, params: dict, jid: str, path: str) -> dict:
+        import glob
+        import shutil
+        names, lost = [], []
+        for nm in D3D_MESHES:
+            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-d3dstg_{nm}*.glb')), key=os.path.getmtime)
+            if got:
+                shutil.copyfile(got[-1], path[:-4] + f'.{nm}.glb')                          # `<job>.<имя>.glb`: отдаётся по ?v=<имя>, драйвер скачивает по variant_files
+                names.append(nm)
+            else:
+                lost.append(nm)
+        d3d = params.get('d3d') or {}
+        return {'mode': 'comfy_d3d', 'variant_files': names,
+                'd3d': {'res': int(d3d.get('res') or 1024), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'smooth': int(d3d.get('smooth') or 0),
+                        'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
 
 
 class LocalMeshBackend:
@@ -2913,6 +3034,8 @@ class SupraTexBackend:
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
+    if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d':
+        return ComfyD3DBackend()
     return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
 
 

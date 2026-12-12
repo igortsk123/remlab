@@ -1,0 +1,88 @@
+# ОБРАЗ ПРОБЫ «Pixal3D + Direct3D-V3» (Dockerfile.pixal3d-comfy-d3d; T-20261212-12, план владельца TG 5135).
+# Запускается ТОЛЬКО пушем в ветку `trial/pixal3d-comfy-d3d` (или вручную из неё). Свой тег `mesh-pixal3d-trial:pixal3d-comfy-d3d`: образы прогона 52 и пути С не трогаются.
+# Шаги: освободить диск → собрать → веса без сети → ComfyUI образа принимает графы пробы (без видеокарты) → push в GHCR → порог размера. Деплоя нет.
+name: build-pixal3d-d3d-trial
+
+on:
+  push:
+    branches: ['trial/pixal3d-comfy-d3d']
+    paths:
+      - 'tools/scout/salad/trellis/Dockerfile.pixal3d-comfy-d3d'
+      - 'tools/scout/salad/trellis/d3d_image_check.py'
+      - 'tools/scout/salad/trellis/worker_trellis.py'
+      - '.github/workflows/build-pixal3d-d3d-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-pixal3d-d3d-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-pixal3d-trial:pixal3d-comfy-d3d
+  CTX: tools/scout/salad/trellis
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/trial/pixal3d-comfy-d3d'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить диск сборщика
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          sudo apt-get clean || true
+          df -h /
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          [ "$FREE_GB" -ge 45 ] || { echo "::error::после очистки меньше 45 ГБ — образ может не поместиться"; exit 1; }
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Сборка
+        run: |
+          set +e
+          docker build --progress=plain -f "$CTX/Dockerfile.pixal3d-comfy-d3d" -t "$IMAGE" "$CTX" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" build.log 96 12
+            exit "$rc"
+          fi
+          docker run --rm --entrypoint cat "$IMAGE" /opt/BUILD_INFO_PIXAL3D_BW.txt
+          df -h /
+
+      - name: ComfyUI образа принимает графы пробы (без сети и видеокарты; веса — из кэша образа)
+        run: |
+          set +e
+          docker run --rm --network none -v "$PWD/$CTX:/w:ro" --entrypoint python3 -e PYTHONDONTWRITEBYTECODE=1 "$IMAGE" /w/d3d_image_check.py > check.log 2>&1
+          rc=$?
+          tail -60 check.log
+          if [ "$rc" -ne 0 ]; then
+            python3 "$CTX/ci_annotate.py" check.log 96 12
+            exit "$rc"
+          fi
+
+      - name: Публикация в GHCR и порог размера
+        run: |
+          set -e
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          {
+            echo "### Образ пробы Pixal3D + Direct3D-V3"
+            echo "- адрес: \`$IMAGE\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер в реестре: **${GB} ГиБ** (предел Salad 35 ГБ, наш порог 28 ГиБ)"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::образ $IMAGE digest $DIGEST сжатый ${GB} ГиБ"
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::образ больше 28 ГиБ сжатого"; exit 1; }
