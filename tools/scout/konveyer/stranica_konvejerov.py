@@ -49,13 +49,13 @@ MOLODOJ = 60                                                                    
 NASTROJKA = os.path.join(HERE, 'konvejery.json')
 NOMER = re.compile(r'(?<!\d)(\d{4,6})_(\d{10,25})(?!\d)')
 VIDY = ('ok', 'proverka', 'brak', '?', 'net')
-SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НЕ ПРОВЕРЕН', 'net': 'НЕТ МОДЕЛИ'}
+SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НА ПРОВЕРКЕ', 'net': 'НЕТ МОДЕЛИ'}
 ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak', 'на проверке': 'proverka'}
 PEREPROVERKA = 'брак — перепроверяем новым правилом'                                # подпись брака, который директор не назвал настоящим (конвейер: `brak_podpis`)
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -317,23 +317,28 @@ def vspomnit(tovary: dict, pamyat: dict, out: str) -> None:
                 v.update({a: m[a] for a in ('vid', 'pochemu', 'proverka', 'gruppa') if a in m})
 
 
+def promezhutochnaya(v: dict) -> bool:
+    """Этап без покраски (только форма) — не модель товара."""
+    etap = str(v.get('etap') or '').lower()
+    return bool(etap) and 'покраск' not in etap
+
+
 def pokazat(t: dict) -> list[dict]:
-    """Что видно по товару: пока нет одобрения — все модели; одобрили — последняя одобренная и те, что пришли после неё."""
-    ryad = po_poryadku(t)
-    odobrennye = [i for i, v in enumerate(ryad) if v['odobrena']]
-    return ryad[odobrennye[-1]:] if odobrennye else ryad
+    """ОДНА окончательная модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе самая новая. Промежуточные не показываем."""
+    ryad = [v for v in po_poryadku(t) if not promezhutochnaya(v)]
+    return ([v for v in ryad if v['odobrena']] or ryad)[-1:]
 
 
 def vid_tovara(vidimye: list[dict]) -> str:
-    """Значок товара: есть принятая человеком модель — «годен»; иначе вердикт последней; есть прежняя, а новая без брака — «на проверке»."""
+    """Значок товара — три пометки: «годен», «брак» (и когда модель стоит криво), «на проверке»."""
     if not vidimye:
         return 'net'
-    if any(v['odobrena'] for v in vidimye):
-        return 'ok'
     v = vidimye[-1]
-    if len(vidimye) > 1 and v['vid'] != 'brak' and not v.get('etap'):
-        return 'proverka'
-    return v['vid']
+    if v['odobrena']:
+        return 'ok'
+    if v.get('krivo'):
+        return 'brak'
+    return v['vid'] if v['vid'] in ('ok', 'brak') else 'proverka'
 
 
 def model_na_stranitsu(src: str, nomer: str, sha: str, out: str, kesh: list[str], szhimat: bool) -> str:
@@ -407,8 +412,7 @@ JS = ('<script>var A=' + json.dumps(ATRIBUTY) + ';'
       'var h=location.hash.slice(1),first=document.querySelector(".tabs button");tab(document.querySelector(\'section[data-k="\'+h+\'"]\')?h:first.dataset.k);'
       'document.addEventListener("click",function(e){var f=e.target.closest("a.foto");if(!f)return;e.preventDefault();var d=document.createElement("div");d.id="big";'
       'd.innerHTML=\'<img alt="фото товара крупно" src="\'+f.getAttribute("href")+\'">\';d.onclick=function(ev){if(ev.target.tagName==="IMG"&&!d.classList.contains("full"))d.classList.add("full");else d.remove()};document.body.appendChild(d)});'
-      'document.addEventListener("click",function(e){var a=e.target.closest(".alt");if(!a)return;var b=a.previousElementSibling,was=b.dataset.src;'
-      'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
+      '</script>')
 
 
 def metka_versii(v: dict, k: dict) -> str:
@@ -432,33 +436,76 @@ def _povorot_v_kopii(put: str):
         return None
 
 
-def postavka_versii(v: dict) -> None:
-    """Шаг «поставить» для версии: поворот до опоры (и угол вокруг вертикали из прогона перёд-к-камере, `v['yaw']`). Мягкий текстиль и сделанное
-    кодом (картины, зеркала) не поворачиваем. Посчитанное помнится; пересчёт — когда угол изменился."""
+def ugol_v_plane(vv) -> int:
+    """Угол габарита модели в плане, −45…44° (на сколько она повёрнута относительно осей)."""
+    xz = vv[:, [0, 2]][::max(1, len(vv) // 4000)]
+
+    def ploshchad(g: int) -> float:
+        c, sn = math.cos(math.radians(g)), math.sin(math.radians(g))
+        return float(np.ptp(xz @ np.array([c, -sn])) * np.ptp(xz @ np.array([sn, c])))
+    return min(range(-45, 45), key=ploshchad)
+
+
+def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, kopiya: str = '') -> None:
+    """Шаг «поставить» для ПОКАЗАННОГО файла: низ — по его же вершинам (`ishodnik` — файл без поворота, `kopiya` — копия на странице).
+    Угол «перёд к камере» посчитан по сырой модели — обработанной он нужен, только если формовка её не поворачивала (иначе поворот накладывался
+    второй раз: шкаф стоял боком и заваленный). Мягкий текстиль и сделанное кодом не поворачиваем."""
     if v.get('myagkij') or v.get('gruppa') == 'ne3d':
         v.pop('povorot', None)
-        v['naklon'] = -1
-        return
-    yaw = v.get('yaw_novyj')
-    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')) and v.get('pravilo') == PS.pravila()['versiya']:
-        return
-    if not (v.get('src') and os.path.isfile(v['src'])):
-        return
-    vv = NP.vershiny(v['src'])
-    if vv is None:
-        v['naklon'] = -1
+        v.update(naklon=-1, opora=None, naklon_do=None)
+        if kopiya:
+            NP.postavit(kopiya, None)
         return
     R = PS.pravila()
-    M, do = PS.k_polu(vv, R)
-    yaw = v.get('yaw') if yaw is None else yaw
-    yaw = None if yaw is None else PS.k_kamere(yaw)
-    if yaw:
-        M = PS.vokrug_y(math.radians(yaw)) @ M
-    posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])
-    if posle is not None and posle > R['dovodka_grad']:
-        posle = None
-    v.update(pravilo=R['versiya'], povorot=np.round(M, 5).tolist(), yaw=yaw, opora=posle is not None, naklon=-1 if posle is None else round(posle, 1),
-             naklon_do=None if do is None else round(do, 1))
+    yaw = v.get('yaw_novyj', v.get('yaw'))
+    est = next((x for x in (ishodnik, '' if obrabotannaya else v.get('src'), kopiya) if x and os.path.isfile(x)), '')
+    if not est:
+        return
+    klyuch = f'{v.get("sha")}|{os.path.basename(est)}|{yaw}|{R["versiya"]}'
+    if v.get('klyuch_post') != klyuch or v.get('povorot') is None:
+        if est == kopiya:
+            NP.postavit(kopiya, None)                                            # прежний поворот снят: считаем от самого файла
+        vv = NP.vershiny(est)
+        if vv is None:
+            v.update(povorot=None, naklon=-1, opora=None, naklon_do=None, klyuch_post=klyuch)
+        else:
+            M, do = PS.k_polu(vv, R)
+            ugol = yaw
+            if ugol and obrabotannaya:
+                syraya = NP.vershiny(v['src']) if v.get('src') and os.path.isfile(v['src']) else None
+                if syraya is None or abs((ugol_v_plane(vv) - ugol_v_plane(syraya) + 45) % 90 - 45) > 5:
+                    ugol = None
+            ugol = None if ugol is None else PS.k_kamere(ugol)
+            if ugol:
+                M = PS.vokrug_y(math.radians(ugol)) @ M
+            posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])
+            if posle is not None and posle > R['dovodka_grad']:
+                posle = None
+            v.update(pravilo=R['versiya'], povorot=np.round(M, 5).tolist(), yaw=yaw, opora=posle is not None,
+                     naklon=-1 if posle is None else round(posle, 1), naklon_do=None if do is None else round(do, 1), klyuch_post=klyuch)
+    if kopiya and (v.get('povorot') is None or _povorot_v_kopii(kopiya) != [round(float(x), 5) for x in np.ravel(v['povorot'])]):
+        NP.postavit(kopiya, None)
+        if v.get('povorot') is not None:
+            NP.postavit(kopiya, v['povorot'], NP.vershiny(est))
+
+
+def prinyata_glazom(v: dict) -> bool:
+    return bool(v.get('odobrena')) or (v.get('vid') == 'ok' and str(v.get('proverka') or '').startswith('глазами'))
+
+
+def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> None:
+    """Копия ОКОНЧАТЕЛЬНОЙ модели (обработанная, если есть, иначе сырая), поставленная на пол; `v['pokaz']` — её путь, `v['krivo']` — стоит криво."""
+    v['fajl'] = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
+    rel2 = v.get('gotovaya_fajl') or ''
+    if v.get('gotovaya'):
+        rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat) or rel2
+    v['gotovaya_fajl'] = rel2
+    obrabotannaya = bool(rel2) and os.path.isfile(os.path.join(out, rel2))
+    rel = rel2 if obrabotannaya else v['fajl']
+    v['pokaz'] = rel
+    if rel and os.path.isfile(os.path.join(out, rel)):
+        postavka_versii(v, v.get('gotovaya') if obrabotannaya else v.get('src'), obrabotannaya, os.path.join(out, rel))
+    v['krivo'] = (v.get('naklon') or 0) > PS.pravila()['brak_grad'] and v.get('vid') != 'ok' and not v.get('odobrena')
 
 
 def podpis_postavki(v: dict) -> str:
@@ -477,53 +524,25 @@ def podpis_postavki(v: dict) -> str:
     return ''
 
 
-def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
-    rel = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
-    v['fajl'] = rel
-    rel2 = v.get('gotovaya_fajl') or ''
-    if rel and v.get('gotovaya'):
-        rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat)
-    v['gotovaya_fajl'] = rel2
-    postavka_versii(v)
-    for kopiya, src in ((rel, v['src']), (rel2, v.get('gotovaya') or v['src'])):
-        if kopiya:
-            put = os.path.join(out, kopiya)
-            nado = v.get('povorot') is not None and _povorot_v_kopii(put) != [round(float(x), 5) for x in np.ravel(v['povorot'])]
-            NP.postavit(put, v.get('povorot'), NP.vershiny(src if src and os.path.isfile(src) else put) if nado else None)
-    h = '<div class=ver>'
-    if podpis:
-        h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"], metka)} {S.esc(v["pochemu"])}</div>'
-    else:
-        h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
-    if metka and v['vid'] == 'brak':
-        h += f'<div class=help><b>{S.esc(metka[:1].upper() + metka[1:])}</b></div>'
-    h += podpis_postavki(v)
-    if v.get('proverka'):
-        h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
-    h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
-    if rel2:
-        h += f'<button class=alt type=button data-src="{rel2}" data-t="Показать исходную модель">Показать после обработки</button>'
-    return h + '</div>'
-
-
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
-    for v in t['versii'].values():
-        v['myagkij'] = NP.myagkij(imya)
+    """Карточка: фото товара + одна окончательная модель + пометка «годен / брак: почему / на проверке»."""
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
     foto, krupno = foto_na_stranitsu(t.get('foto'), nomer, out, t.get('original'))
     pic = f'<a class=foto href="{krupno}"><img src="{foto}" alt="фото товара — нажмите, чтобы увеличить" loading=lazy></a>' if foto else '<div class=help>фото нет</div>'
-    bloki = ''
-    for i, v in enumerate(vidimye):
-        podpis = ''
-        if v.get('etap'):
-            podpis = S.esc(v['etap']) + ':'
-        elif len(vidimye) > 1:
-            podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
-        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, v.get('metka', ''))
-    pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
+    model, pochemu = '', t['pochemu']
+    if vidimye:
+        v = vidimye[-1]
+        pochemu = v['pochemu']
+        rel = v.get('pokaz') or ''
+        mv = f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
+        glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{mv}</div>'
+    elif t['versii']:
+        pochemu = 'Не дошёл: готова только форма, покраски нет.'
+    slovo = f'{"Брак: " if vid == "brak" else ""}'
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
-            f'{pochemu}<div class=pair>{pic}{bloki}</div></div>')
+            f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
 
 def chitat_pamyat(out: str) -> dict:
@@ -565,7 +584,7 @@ def chitat_spisok(put) -> list[str]:
         return []
 
 
-def schet_spiska(spisok: list[str], tovary: dict) -> dict:
+def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
     out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[])
     for n in spisok:
@@ -575,7 +594,7 @@ def schet_spiska(spisok: list[str], tovary: dict) -> dict:
             out['nedostayet'].append(n)
             continue
         out['modelej'] += 1
-        vid = vid_tovara(vidimye)
+        vid = (vidy or {}).get(n) or vid_tovara(vidimye)
         out['goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'] += 1
         out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
     out['ne_doshel'] = len(out['nedostayet'])
@@ -644,37 +663,40 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 tovary[n] = dict(pustoj_tovar(), pochemu='Не дошёл: в этом конвейере ещё не запускали.', original=FM.original(n, foto_kesh) if foto_kesh else None)
         for n, t in tovary.items():
             t['foto'] = t.get('foto') or obshchie_foto.get(n)
+        for n, t in tovary.items():
+            for v in t['versii'].values():
+                v['myagkij'] = NP.myagkij(imya(n))
+                v['metka'] = metka_versii(v, k)
+            for v in pokazat(t):
+                gotovit(n, v, out, kesh, szhimat and not tolko_novye)
+        metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') else ''  # noqa: E731
         vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
-        s_modelyu = [(n, t) for n, t in ryady if t['versii']]
-        bez = [(n, t) for n, t in ryady if not t['versii']]
+        s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
+        bez = [(n, t) for n, t in ryady if not pokazat(t)]
         schet = {v: sum(x == v for x in vidy.values()) for v in VIDY}
-        for t in tovary.values():
-            for v in t['versii'].values():
-                v['metka'] = metka_versii(v, k)
-        metka = lambda n, t: (pokazat(t)[-1].get('metka') or '') if vidy[n] == 'brak' else ''  # noqa: E731  значок товара — как у показанной (последней) модели
-        perepr = sum(bool(metka(n, t)) for n, t in tovary.items())
-        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n, t)) for n, t in s_modelyu]
+        perepr = sum(bool(metka(n)) for n in tovary)
+        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n)) for n, t in s_modelyu]
         versii = [v for _, t in s_modelyu for v in pokazat(t)]
-        itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v['fajl'] for v in versii))
-        pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in s_modelyu}
+        itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
+        pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
         stroka75 = ''
         if spisok:
-            scheta[key] = schet_spiska(spisok, tovary)
+            scheta[key] = schet_spiska(spisok, tovary, vidy)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a != 'nedostayet'}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}' + (f' (из них перепроверяем новым правилом — {perepr})' if perepr else '') + f' · не проверен {schet["?"]}</div>'
+        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'  + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'
-                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n, t)) for n, t in bez) + '</details>')
+                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n)) for n, t in bez) + '</details>')
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
             f'<div class=help>Обновлено {now} (Лондон). «Годен» и «брак» — по проверкам программы, если рядом нет решения человека. '
-            f'Брак не убираем, пока новую модель не примут. Модель крутится сама; пальцем или мышью — повернуть.</div>'
+            f'На каждый товар — одна последняя модель. Модель крутится сама; пальцем или мышью — повернуть.</div>'
             f'<div class=tabs>{"".join(knopki)}</div>{"".join(sekcii)}{S.VIEWER}{JS}</body></html>')
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
     zapisat_zamenoj(os.path.join(out, 'index.html'), html)
