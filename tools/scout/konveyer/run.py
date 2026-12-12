@@ -52,6 +52,7 @@ from . import kontrakt as K
 from . import pamyat as PM
 from . import pasport as P
 from . import vorota as VR
+from . import chistka as CH
 from . import zapas as ZP
 from . import zamok as ZT
 from . import zhurnal_tovara as ZH
@@ -168,7 +169,7 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
     sha_vhodov = {}
     for f in cfg_shaga.get('vhod', []):
         p = tovar.fayly.get(f)
-        sha_vhodov[f] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
+        sha_vhodov[f] = K.sha_fayla(p) if p and os.path.isfile(p) else getattr(tovar, 'ubrano', {}).get(p, 'net')   # убранный чисткой — прежний sha
     ps = popytka_shaga(cfg_shaga, tovar)
     if ps:                                                                      # параметры переделки ЭТОГО шага (ключи — `popytka` в shagi.json): иначе повтор не пересчитает; хеш считает только run.py
         sha_vhodov['popytka'] = K.sha_dannyh(ps)
@@ -200,6 +201,8 @@ class Sostoyanie:
         for im, pr in self.pas.proverit_fayly(cfg['poryadok']):
             log(f'   {nomer}: шаг {im} снят — {pr}')
         self.tovar = K.Tovar(nomer, papka, self.pas.fayly())
+        self.tovar.ubrano = self.pas.ubrannye()
+        self.podmena, self.log = None, log
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
@@ -256,9 +259,7 @@ def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg
         st.ne_prim = f'шаг {imya}: {prichina}'
 
 
-def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
-    """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
-    imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
+def _podstavit_vhody(tovar: K.Tovar, sh: dict, cfg: dict) -> None:
     zamena = cfg.get('zamena_vhoda') or {}                                        # брак не останавливает (shagi-k2.json): шаг не дал файла — дальше идёт предыдущий
     for imya_f in sh.get('vhod', []):
         zapas = zamena.get(imya_f)
@@ -266,6 +267,32 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
             if zapas in tovar.fayly:
                 tovar.fayly[imya_f] = tovar.fayly[zapas]
             zapas = zamena.get(zapas)
+
+
+def _zapusk_dlya_vozvrata(st: Sostoyanie, cfg: dict, kontekst: K.Kontekst):
+    """Вызов бесплатного шага ради убранного чисткой файла (`chistka.vernut`); паспорт шага не переписывается."""
+    def zapustit(imya: str, vernut_vhody):
+        R = razobrat_shag(imya, cfg, st.podmena)
+        if R['f'] is None or R['sh'].get('mashina'):
+            return K.ne_provereno(R.get('net') or 'платный шаг ради убранного файла не повторяю')
+        _podstavit_vhody(st.tovar, R['sh'], cfg)
+        vhody = [st.tovar.fayly[f] for f in R['sh'].get('vhod', []) if f in st.tovar.fayly]
+        beda = vernut_vhody([p for p in vhody if p in st.pas.ubrannye()])
+        if beda:
+            return K.ne_provereno(beda)
+        st.tovar.razresheno = frozenset(R['sh'].get('vhod', []))
+        slot = PM.Slot(imya, R['pamyat'], st.log)
+        try:
+            return _vyzvat_odin(R, slot, st, kontekst)
+        finally:
+            slot.otpustit()
+    return zapustit
+
+
+def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
+    """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
+    imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
+    _podstavit_vhody(tovar, sh, cfg)
     vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
     stop = None if imya in (cfg.get('posle_otkaza') or ()) and not sh.get('mashina') else st.stop   # брак выше этому шагу не помеха
     z = pas.zapis(imya)
@@ -291,6 +318,15 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     if R['f'] is None:
         return 'rez', K.ne_provereno(R['net']), vsha
     net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
+    if net_f and all(tovar.fayly.get(fn) in tovar.ubrano for fn in net_f):
+        beda = CH.vernut(pas, [tovar.fayly[fn] for fn in net_f], _zapusk_dlya_vozvrata(st, cfg, kontekst), st.log)
+        st.tovar.ubrano = pas.ubrannye()
+        tovar.razresheno = frozenset(sh.get('vhod', []))
+        if beda:
+            return 'rez', K.ne_provereno(beda), vsha
+        vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
+        st.dannye[imya] = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst, bez_koda=True)
+        net_f = []
     if net_f:
         return 'rez', K.ne_provereno(f'нет входа от предыдущих шагов: {", ".join(net_f)}'), vsha
     mashina = nuzhna_mashina(R, tovar, kontekst)
@@ -374,6 +410,7 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
         return
     st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'], dannye_sha=st.dannye.get(imya))
     st.tovar.fayly = st.pas.fayly()
+    st.tovar.ubrano = st.pas.ubrannye()
     kontekst.potracheno += rez.dollary
     st.dollary += rez.dollary
     st.schitano.append(imya)
@@ -579,6 +616,8 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
         kontekst.dop = {}
     sostoyaniya = [Sostoyanie(n, kontekst, cfg, log) for n in nomera]
     reshit = zagruzit_povtor(podmena)
+    for st in sostoyaniya:
+        st.podmena = podmena
     aktivnye = list(sostoyaniya)
     zaversheno_krugov = 0
     for krug in range(MAKS_ZA_ZAPUSK):
@@ -603,6 +642,7 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             pas.snyat_posle(r['vernut_na'], poryadok, vklyuchaya=True, prichina=f'переделка: {r["kratko"] or r["prichina"]}')
             pas.zapisat()
             st.tovar.fayly = pas.fayly()
+            st.tovar.ubrano = pas.ubrannye()
             log(f'   {K.korotkij_nomer(st.nomer)}: переделка {len(pas.d["popytki"])}: {r["kratko"] or r["prichina"]} (назад на {r["vernut_na"]})')
             sleduyushchie.append(st)
         if not sleduyushchie:
@@ -629,6 +669,10 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
+    if not kontekst.suho and (kontekst.dop or {}).get('chistka', True):           # после листа промежуточные сетки не храним (chistka.py)
+        mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya) / 1e6
+        if mb:
+            log(f'   чистка после листа: убрано {mb:.0f} МБ промежуточных сеток (пересчитываются бесплатно)')
     return rezultaty
 
 
