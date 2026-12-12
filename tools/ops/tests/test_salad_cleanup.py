@@ -131,3 +131,19 @@ def test_stop_posle_10_oshibok_podryad(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(SC, '_req', lambda key, path='', method='GET', timeout=60: (500, {}))
     done, skipped, errs = SC.apply_delete('k', drop, 0, None)
     assert (done, errs) == (0, 10)
+
+
+def test_imena_iz_origin_main_i_vetok_a_ne_rabochego_dereva(tmp_path):
+    r = str(tmp_path / "repo2")
+    os.makedirs(os.path.join(r, "tools"))
+    g = lambda *a: subprocess.run(["git", "-C", r, "-c", "user.email=t@t", "-c", "user.name=t", *a], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", r], check=True)
+    open(os.path.join(r, "tools", "a.py"), "w").write("POOL = \"pool-in-main\"\n")
+    g("add", "-A"); g("commit", "-qm", "base"); g("update-ref", "refs/remotes/origin/main", "HEAD")
+    g("checkout", "-qb", "feat"); open(os.path.join(r, "tools", "b.py"), "w").write("X = \"pool-in-branch\"\nY = \"pool-in-branch-2\"\n")
+    g("add", "-A"); g("commit", "-qm", "feat")
+    g("checkout", "-q", "main"); g("checkout", "-qb", "work"); os.unlink(os.path.join(r, "tools", "a.py")); open(os.path.join(r, "tools", "c.py"), "w").write("Z = \"pool-only-worktree\"\n")
+    g("add", "-A"); g("commit", "-qm", "work")
+    got = SC.names_in_code(["pool-in-main", "pool-in-branch", "pool-in-branch-2", "pool-only-worktree", "pool-nowhere"], r)
+    assert got == {"pool-in-main", "pool-in-branch", "pool-in-branch-2", "pool-only-worktree"}, got
+    assert SC.names_in_code(["pool-in-branch"], r, refs=False) == set()

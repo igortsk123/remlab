@@ -82,3 +82,18 @@ def test_kachaet_obraz_bolshe_30_min_trevoga_dazhe_s_protsessom():
     rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
     assert rows['trial-pixal3d-tex-d3dt4'].startswith('❗') and 'качает образ 40 мин' in rows['trial-pixal3d-tex-d3dt4'] and '> 30' in rows['trial-pixal3d-tex-d3dt4']
     assert not rows['trial-pixal3d-tex-c2g1'].startswith('❗') and 'качает образ 20 мин' in rows['trial-pixal3d-tex-c2g1']
+
+
+def test_derzhatel_zhiv_po_protsessu_pri_starom_pulse_i_recount_bez_zapisi():
+    now = NOW
+    rec = {'host': 'pakardev', 'pid': 2539393, 'pid_start': '9', 'task': 'salad_recount.py', 'started_at': now - 3000, 'heartbeat_at': now - 1500}
+    procs = [('pakardev', 2539393, 40, 'python3 tools/ops/salad_recount.py run --spec /x/spec-b.json --out /x/out-b2')]
+    txt = OS.stroki_salad({'items': [grp('trial-recount-1212133532-94bc-1', start=40), grp('trial-recount-1212133532-ffff-1', start=40), grp('trial-recount-dead-1', start=40)]},
+                          {'trial-recount-1212133532-94bc-1': rec, 'trial-recount-dead-1': dict(rec, pid=1)}, NOW, 'pakardev', lambda pid: '9' if pid == 2539393 else None, procs, [], [])
+    t = [x.replace('\\', '') for x in txt]
+    rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
+    assert not rows['trial-recount-1212133532-94bc-1'].startswith('❗') and 'держатель жив' in rows['trial-recount-1212133532-94bc-1'] and 'пульс 25 мин' in rows['trial-recount-1212133532-94bc-1']
+    assert not rows['trial-recount-1212133532-ffff-1'].startswith('❗') and 'salad_recount.py run' in rows['trial-recount-1212133532-ffff-1']
+    procs2 = []
+    t2 = OS.stroki_salad({'items': [grp('trial-recount-dead-1', start=40)]}, {'trial-recount-dead-1': dict(rec, pid=1)}, NOW, 'pakardev', lambda pid: None, procs2, [], [])
+    assert t2[1].startswith('❗') and 'погасить' in t2[1]

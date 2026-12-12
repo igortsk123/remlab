@@ -85,29 +85,53 @@ def last_change(g: dict):
     return max(ts) if ts else None
 
 
-def names_in_code(names, repo: str) -> set:
-    """Какие из имён групп встречаются в репозитории как ОТДЕЛЬНОЕ слово (граница — любой символ вне [a-z0-9-]). Один `git grep -E -o` по всем именам сразу."""
+def _tmp_dir():
+    """Временная папка — на диске через `remlab_tmp` (не /tmp; совет 305 P2)."""
+    sys.path.insert(0, os.path.join(HERE, '..', 'scout'))
+    import remlab_tmp as RTMP  # noqa: E402
+    return RTMP.tmpdir('salad-cleanup-')
+
+
+def _excludes() -> list:
+    return [f':!{d}' for d in SKIP_DIRS] + [f':!{p}' for p in SELF_PATHS]
+
+
+def _git_ok(repo: str, *args) -> bool:
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True).returncode == 0
+
+
+def names_in_code(names, repo: str, base: str = 'origin/main', refs: bool = True) -> set:
+    """Какие из имён групп встречаются в коде/rules как ОТДЕЛЬНОЕ слово (граница — любой символ вне [a-z0-9-]).
+    Совет 305 P1: ищем НЕ по рабочему дереву (там выгружена случайная ветка), а по `base` (origin/main) И во всех ветках, не влитых в base
+    (`refs/heads`, `refs/remotes/origin`): имя из ветки (r299, d3d, mv) — тоже «в коде». Ветка — по ДОБАВЛЕННЫМ строкам её диффа от base (остальное — в base).
+    Нет `base` (временный репозиторий теста) — рабочее дерево, как раньше."""
     names = sorted({n for n in names if n}, key=len, reverse=True)
     if not names:
         return set()
     alt = '|'.join(re.escape(n) for n in names)
     pat = f'(^|[^a-z0-9-])({alt})([^a-z0-9-]|$)'
-    pf = os.path.join(repo, '.salad-cleanup-pattern.tmp')
-    try:
+    use_base = _git_ok(repo, 'rev-parse', '--verify', '-q', base)
+    with _tmp_dir() as td:
+        pf = os.path.join(td, 'pattern.txt')
         with open(pf, 'w', encoding='utf-8') as f:
             f.write(pat + '\n')
-        spec = ['--', '.'] + [f':!{d}' for d in SKIP_DIRS] + [f':!{p}' for p in SELF_PATHS]
-        p = subprocess.run(['git', '-C', repo, 'grep', '-I', '-h', '-o', '-E', '-f', pf] + spec, capture_output=True, text=True, timeout=600)
-    finally:
-        try:
-            os.unlink(pf)
-        except OSError:
-            pass
+        cmd = ['git', '-C', repo, 'grep', '-I', '-h', '-o', '-E', '-f', pf] + ([base] if use_base else []) + ['--', '.'] + _excludes()
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     found = set()
     for ln in p.stdout.splitlines():
         m = re.fullmatch(r'[^a-z0-9-]?([a-z0-9][a-z0-9-]*[a-z0-9]|[a-z0-9])[^a-z0-9-]?', ln.strip('\n'))
         if m:
             found.add(m.group(1))
+    if use_base and refs:
+        nameset = set(names)
+        fr = subprocess.run(['git', '-C', repo, 'for-each-ref', '--no-merged', base, '--format=%(refname)', 'refs/heads', 'refs/remotes/origin'],
+                            capture_output=True, text=True, timeout=120)
+        for ref in fr.stdout.split():
+            d = subprocess.run(['git', '-C', repo, 'diff', '-U0', '--no-color', '--no-ext-diff', f'{base}...{ref}', '--', '.'] + _excludes(),
+                               capture_output=True, text=True, timeout=180)
+            for ln in d.stdout.splitlines():
+                if ln.startswith('+') and not ln.startswith('+++'):
+                    found.update(t for t in re.findall(r'[a-z0-9-]+', ln[1:]) if t in nameset)
     return found & set(names)
 
 
