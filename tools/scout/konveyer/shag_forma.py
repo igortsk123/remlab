@@ -121,16 +121,17 @@ def _pasport_razmery_2(tovar) -> list | None:
 
 
 def vysota_s_modeli(card, syroj_sm) -> float | None:
-    """Высота текстиля с самой модели, не выдуманная: сырая форма (без прежней растяжки) масштабируется ОДНИМ числом так, чтобы две большие меры совпали с двумя известными
-    мерами карточки (ширина, глубина); оставшаяся, меньшая мера модели в этом масштабе и есть высота. `card` = [Ш, None, Г]; `syroj_sm` = три меры модели в см."""
+    """Высота текстиля с самой модели, не выдуманная: сырая форма (без прежней растяжки) масштабируется ОДНИМ числом так, чтобы её горизонтальные меры (X, Z) совпали по сумме
+    с известными мерами карточки (ширина + глубина); высота — ВЕРТИКАЛЬНАЯ ось модели Y в этом масштабе (не «наименьшая мера»: стоящая подушка 45×45×15 — высота 45, не блин 15;
+    директор 12.12, совет 293 P1). `card` = [Ш, None, Г]; `syroj_sm` = меры модели в см в порядке осей [X, Y, Z] (glTF: Y вверх; как `gab()` в `_vypolnit`)."""
     try:
-        a, b, c = sorted((float(x) for x in syroj_sm), reverse=True)
-        p, q = sorted((float(card[0]), float(card[2])), reverse=True)
+        x, y, z = (float(v) for v in syroj_sm)
+        p, q = float(card[0]), float(card[2])
     except (TypeError, ValueError):
         return None
-    if min(a, b, c, p, q) <= 0:
+    if min(x, y, z, p, q) <= 0:
         return None
-    return round(c * (p + q) / (a + b), 1)
+    return round(y * (p + q) / (x + z), 1)
 
 
 def _fake_params(card_cm) -> dict:

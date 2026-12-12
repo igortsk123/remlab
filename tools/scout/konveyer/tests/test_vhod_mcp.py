@@ -54,9 +54,12 @@ def test_reshit_tekstil_dve_mery_dostatochno_mebel_net_podstavnyh_net():
 
 
 def test_reshit_kover_zapret_kartina_kodom_chuzhoj_magazin_kak_est():
-    assert V.reshit('ковёр', OK3, OK3, True)['reshenie'] == 'kover'
-    k = V.reshit('картина', {}, None, True)
-    assert k['reshenie'] == 'kodom' and 'wall_art' in k['prichina']
+    for rol in ('ковёр', 'ковер', 'картина'):                                                      # одно решение на все роли канона no_3d_roles: плоскость рисует код, не «не годен»
+        k = V.reshit(rol, OK3 if rol != 'картина' else {}, OK3 if rol != 'картина' else None, True)
+        assert k['reshenie'] == 'kodom' and 'рисует код' in k['prichina'] and 'не 3D' in k['prichina'], (rol, k)
+    import asset_strategy as AS
+    assert not any(hasattr(V, x) for x in ('KOVER', 'KODOM', 'LINE_KOVER', 'LINE_KODOM')), 'своих списков ролей и строк во входе нет — только канон'
+    assert AS.is_no_3d('ковёр') and AS.is_no_3d('картина')
     c = V.reshit('шкаф', {'sh': 60, 'g': 177, 'v': 220}, None, False)                               # не магазин MCP: карточка как есть, отсев — шаг put
     assert c['reshenie'] == 'ok' and c['razmery']['istochnik'] == {'sh': 'karta', 'g': 'karta', 'v': 'karta'}, c
 
@@ -118,7 +121,7 @@ def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom():
     assert res['otsev'][ids['bed']].startswith(V.LINE_NET_RAZMEROV) and res['otsev'][ids['net']] == V.LINE_NET_V_MCP, res['otsev']
     assert ids['rug'] in res['otsev'] and ids['art'] in res['otsev']
     it = res['itog']
-    assert it['vhod'] == 9 and it['tekstil'] == 1 and it['kover'] == [ids['rug']] and it['kodom'] == [ids['art']] and it['vyrezka_iz_mcp'] == [ids['tab']], it
+    assert it['vhod'] == 9 and it['tekstil'] == 1 and 'kover' not in it and it['kodom'] == [ids['rug'], ids['art']] and it['vyrezka_iz_mcp'] == [ids['tab']], it
     assert it['ok_iz_mcp'] == 3 and it['razmer_iz_mcp_polnyj'] == 2 and it['razmer_dopolnen_kartoy'] == 1 and it['ok_kartochka_magazin_bez_mcp'] == 1, it
     assert res['dop']['razmery'][ids['dom']]['sh'] == 100, 'MCP главнее старого значения карточки'
     assert res['dop']['vyrezki'] == out and res['dop']['razmery'][ids['pil']]['v'] == 0.0
@@ -135,10 +138,28 @@ def test_sobrat_net_vyrezki_nigde_otsev_a_ne_padenie():
     assert res['ostalis'] == [] and res['otsev']['112923:1'] == V.LINE_NET_VYREZKI, res
 
 
+def test_magaziny_mcp_iz_kanona_views_gate_a_ne_iz_koda(monkeypatch):
+    """Совет 293 P3: магазины MCP — `mcp_shops` из rules/views-gate.json; в коде входа номера магазина нет."""
+    import views_gate as VG
+    iz, f75, out = (tempfile.mkdtemp(prefix='m-', dir=TMP) for _ in range(3))
+    dop = {'vyrezki': iz, 'roli': {'555:1': 'шкаф'}, 'razmery': {'555:1': {'sh': 60, 'g': 50, 'v': 0}}}
+    monkeypatch.setattr(VG, 'rules', lambda path=None: {'mcp_shops': ['555']})
+    r = V.sobrat(['555:1'], dop, {'555:1': None}, f75, iz, out)
+    assert r['otsev']['555:1'] == V.LINE_NET_V_MCP, r                                                      # магазин 555 объявлен MCP-магазином в каноне → «нет в MCP»
+    monkeypatch.setattr(VG, 'rules', lambda path=None: {'mcp_shops': ['112923']})
+    r = V.sobrat(['555:1'], dop, {'555:1': None}, f75, iz, out)
+    assert r['otsev']['555:1'].startswith(V.LINE_NET_V_KARTE), r                                           # не MCP-магазин: карточка как есть, 2 меры из 3 — «нет размеров в карточке»
+    src = open(V.__file__, encoding='utf-8').read()
+    assert "'112923'" not in src.replace("--magaziny", ''), 'номера магазина в коде входа нет'
+
+
 def test_vysota_teksila_s_modeli_ne_vydumana():
-    # сырая модель 10×20×4 (любой порядок осей); карточка Ш=50, Г=30 → масштаб (50+30)/(20+10)=2.667, высота = 4 × 2.667 = 10.7
-    assert F.vysota_s_modeli([50.0, None, 30.0], [10, 20, 4]) == 10.7
-    assert F.vysota_s_modeli([50.0, None, 30.0], [4, 10, 20]) == 10.7
+    # высота = ВЕРТИКАЛЬНАЯ ось Y модели (порядок [X, Y, Z], glTF Y вверх), а не наименьшая мера (директор 12.12, совет 293 P1)
+    assert F.vysota_s_modeli([45.0, None, 15.0], [45, 45, 15]) == 45.0, 'стоящая подушка 45×45×15: высота 45, не блин 15'
+    assert F.vysota_s_modeli([45.0, None, 15.0], [90, 90, 30]) == 45.0, 'масштаб сырой модели не важен: два горизонтальных размера сводятся к карточке'
+    assert F.vysota_s_modeli([15.0, None, 45.0], [45, 45, 15]) == 45.0, 'ширина/глубина карточки в другом порядке, чем оси модели — сумма горизонтальных мер, не пары'
+    assert F.vysota_s_modeli([170.0, None, 130.0], [170, 3, 130]) == 3.0, 'плед 170/3/130: высота ≈ 3'
+    assert F.vysota_s_modeli([50.0, None, 30.0], [10, 4, 20]) == 10.7, 'лежащая подушка: Y=4 при X+Z=30 → масштаб 80/30, высота 4×2,667'
     assert F.vysota_s_modeli([50.0, None, 30.0], None) is None and F.vysota_s_modeli([50.0, None, 0], [1, 2, 3]) is None
 
 

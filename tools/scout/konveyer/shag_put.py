@@ -36,6 +36,7 @@ if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import views_gate as VG  # noqa: E402  ворота ракурсов (ветка p6)
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
+import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — единственный список ролей «рисует код»
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
 
 
@@ -105,12 +106,14 @@ def _razmerov(rz) -> int:
     return n
 
 
-_KODOM_ROLI = ('картина',)                      # рисует код (`wall_art`: рама + фото, размеры из MCP) — как зеркала «кодом»; запрет 3D — только ковры (слово владельца 09.12 TG 4349, 12.12 TG 5056)
-_KODOM_TEKST = 'картина — не нейросеть и не запрет 3D: рисует код (wall_art: рама + фото, размеры из MCP; слово владельца TG 4349, 5056)'
+def kodom_tekst(role) -> str:
+    """Строка канона (`asset_strategy.NO_3D_LINE`) + «плоскость рисует код» (ковёр — procedural_plane, картина — wall_art): не «не годен», а не для нейросети."""
+    return AS.NO_3D_LINE.format(role=role) + '; плоскость рисует код (ковёр — procedural_plane, картина — wall_art), в нейросеть не идёт'
 
 
 def _kodom(role) -> bool:
-    return str(role or '').strip().lower() in _KODOM_ROLI
+    """Роль из канона `no_3d_roles` (rules/asset-strategies.json; ковёр, картина): модель не делаем, плоскость рисует код. Своего списка ролей здесь нет."""
+    return bool(AS.is_no_3d(role))
 
 
 def _tekstil_2_iz_3(role, rz) -> bool:
@@ -169,7 +172,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     vyrezki = dop.get('vyrezki')
     role0 = (_inputs(vyrezki).get(nomer) or {}).get('role') or (dop.get('roli') or {}).get(nomer)       # тип проверяем раньше вырезки: ковёр и картине вырезка не нужна
     if _kodom(role0):
-        return K.ne_primenyaetsya(_KODOM_TEKST)
+        return K.ne_primenyaetsya(kodom_tekst(role0))
     if role0:
         keep0, itog0 = NG.gate([nomer], rows={nomer: {'role': role0}}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
         if not keep0 and not itog0.get('no_3d_role_unknown'):
@@ -187,7 +190,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         return K.ne_provereno('метка происхождения не совпала с файлом вырезки (файл менялся после записи метки): не берём')
     # --- отказы входа ДО генерации (совет 91 § 3): тип не 3D, нет размеров — «не годен с причиной», без трат
     if _kodom(row.get('role')):
-        return K.ne_primenyaetsya(_KODOM_TEKST)
+        return K.ne_primenyaetsya(kodom_tekst(row.get('role')))
     keep, itog = NG.gate([nomer], rows={nomer: row}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
     if not keep:
         if itog.get('no_3d_role_unknown'):

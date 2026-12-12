@@ -9,10 +9,12 @@
      приор роли, пропорция меша и правило формы (`dimless.NOT_REFERENCE_RX`) в конвейер не идут.
   4. Вырезка: нет в каталоге dev, но в MCP есть кадры → вход делает ЕДИНЫЙ модуль (`salad/trellis/make_inputs.py --set` с адресом главного фото из MCP; метка `origin` обязательна —
      без неё gen отказывает всю пачку) и кладёт в `--sdelannye`; вход конвейера не зависит от каталога dev. Сырой `foto75/<ключ>/v0.png` без метки не берётся.
-  5. Ковёр — не 3D совсем (TG 4964/4611): на входе не нужен. Картина — НЕ запрет: рисует код (`wall_art`: рама + фото, размеры из MCP; слово владельца TG 4349, 5056) — в нейросеть не идёт.
+  5. Роли из канона `no_3d_roles` (`rules/asset-strategies.json`: ковёр, картина) — не нейросеть: плоскость рисует код (`procedural_plane` / `wall_art`; TG 4964/4611, 4349, 5056). Это не «не годен»,
+     а «рисует код» — на входе не нужны; строка — `asset_strategy.NO_3D_LINE` + «плоскость рисует код». Своего списка ролей и своей строки здесь нет.
+  6. Магазины MCP — из `rules/views-gate.json` (`mcp_shops`), не из кода; `--magaziny` только переопределяет для пробы.
 
 `sobrat()` — чистая функция (без сети): MCP-ответы приходят уже разобранными (`razmery_iz_mcp`). Кэш и вежливая пауза запросов — у клиента MCP, не здесь.
-CLI: python -m tools.scout.konveyer.vhod_mcp --spisok S --dop D.json --mcp-razmery M.json --foto75 DIR --papka-vhoda OUT [--magaziny 112923]
+CLI: python -m tools.scout.konveyer.vhod_mcp --spisok S --dop D.json --mcp-razmery M.json --foto75 DIR --papka-vhoda OUT [--magaziny A,B]
 """
 from __future__ import annotations
 
@@ -27,14 +29,12 @@ SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import dimless as DL  # noqa: E402
+import asset_strategy as AS  # noqa: E402  канон `no_3d_roles`
+import views_gate as VG  # noqa: E402  канон `mcp_shops`
 
-KOVER = ('ковёр', 'ковер')
-from .shag_put import _KODOM_ROLI as KODOM          # одна константа: картина рисует код, не нейросеть
 LINE_NET_RAZMEROV = 'нет размеров в MCP'
 LINE_NET_V_MCP = 'нет в MCP'
 LINE_NET_V_KARTE = 'нет размеров в карточке'            # магазин без MCP: 2 меры из 3 (не текстиль) — не входит
-LINE_KOVER = 'ковёр — не 3D'
-LINE_KODOM = 'картина — кодом (wall_art), в нейросеть не идёт'
 LINE_NET_VYREZKI = 'нет вырезки: ни в каталоге, ни в MCP'
 LINE_NET_METKI = 'нет вырезки с меткой происхождения: в MCP кадры есть, вход единым модулем (make_inputs.py) не сделан'
 OSI = ('sh', 'g', 'v')
@@ -73,13 +73,11 @@ def _est(x) -> bool:
 
 
 def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
-    """Решение по одному товару → {'reshenie': ok|tekstil|otsev|kover|kodom, 'razmery': {...}|None, 'prichina': str}.
+    """Решение по одному товару → {'reshenie': ok|tekstil|otsev|kodom, 'razmery': {...}|None, 'prichina': str}.
     mcp: None — товара нет в MCP (нет записи); {} или нули — MCP молчит по размерам. divan=False — не наш MCP-магазин: размеры карточки как есть, отсев делает шаг put прежним текстом."""
     r = str(role or '').strip().lower()
-    if r in KOVER:
-        return {'reshenie': 'kover', 'razmery': None, 'prichina': LINE_KOVER}
-    if r in KODOM:
-        return {'reshenie': 'kodom', 'razmery': None, 'prichina': LINE_KODOM}
+    if AS.is_no_3d(r):                                         # канон no_3d_roles: ковёр, картина — плоскость рисует код
+        return {'reshenie': 'kodom', 'razmery': None, 'prichina': AS.NO_3D_LINE.format(role=r) + '; плоскость рисует код'}
     card = card or {}
     if not divan:
         z = {x: float(card.get(x) or 0) for x in OSI}
@@ -125,9 +123,11 @@ def _sdelannyj(papka, nomer: str, k: str):
     return (p, row) if sha_fayla(p) == row['input_png_sha256'] else None
 
 
-def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=('112923',), sdelannye=None) -> dict:
+def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=None, sdelannye=None) -> dict:
     """Фильтр списка на входе + новый dop-патч (размеры из MCP) + папка вырезок (каталог + MCP-кадры там, где в каталоге нет).
+    magaziny — магазины MCP; None → `mcp_shops` из rules/views-gate.json (единый источник).
     mcp_razmery: номер → None (нет в MCP) | {sh,g,v}. Вырезки: файлы каталога копируются/линкуются как есть, недостающие берутся из `foto75/<ключ>/v0.png` с меткой происхождения."""
+    mcp_shops = {str(s) for s in (magaziny if magaziny is not None else VG.rules()['mcp_shops'])}
     roli = dop.get('roli') or {}
     karta = dop.get('razmery') or {}
     kart = dop.get('kartochki') or {}
@@ -137,20 +137,20 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         with open(vh_iz, encoding='utf-8') as f:
             inputs = json.load(f)
     os.makedirs(vyrezki_v, exist_ok=True)
-    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kover': [], 'kodom': [], 'vyrezka_iz_mcp': [], 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
+    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
     ostalis, otsev, novye_razmery, novye_inputs = [], {}, {}, {}
     for n in nomera:
         k = n.replace(':', '_', 1)
         role = roli.get(n) or (inputs.get(n) or {}).get('role') or (kart.get(n) or {}).get('role') or ''
-        divan = n.split(':')[0] in set(magaziny)
+        divan = n.split(':')[0] in mcp_shops
         card = dict(karta.get(n) or {})
         rz3 = (kart.get(n) or {}).get('razmery_sm')                       # шаг «форма» достраивает габариты из kartochki[номер].razmery_sm [Ш, В, Г] — вход это учитывает
         if rz3 and len(rz3) == 3 and all(rz3) and sum(1 for x in OSI if _est(card.get(x))) < 3:
             card = {'sh': float(rz3[0]), 'v': float(rz3[1]), 'g': float(rz3[2])}
         res = reshit(role, card, mcp_razmery.get(n), divan)
-        if res['reshenie'] in ('kover', 'kodom'):
+        if res['reshenie'] == 'kodom':
             otsev[n] = res['prichina']
-            itog['kover' if res['reshenie'] == 'kover' else 'kodom'].append(n)
+            itog['kodom'].append(n)
             continue
         if res['reshenie'] == 'otsev':
             otsev[n] = res['prichina']
@@ -216,14 +216,14 @@ def main(argv=None) -> int:
     ap.add_argument('--foto75', required=True)
     ap.add_argument('--sdelannye', default=None, help='папка входов, сделанных make_inputs.py для товаров без вырезки в каталоге (inputs.json с origin)')
     ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
-    ap.add_argument('--magaziny', default='112923')
+    ap.add_argument('--magaziny', default=None, help='переопределить магазины MCP (через запятую); по умолчанию — mcp_shops из rules/views-gate.json')
     a = ap.parse_args(argv)
     nomera = [s.strip() for s in open(a.spisok, encoding='utf-8') if s.strip()]
     dop = json.load(open(a.dop, encoding='utf-8'))
     mcp = json.load(open(a.mcp_razmery, encoding='utf-8'))
     out = a.papka_vhoda
     os.makedirs(out, exist_ok=True)
-    res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), tuple(a.magaziny.split(',')), a.sdelannye)
+    res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), (a.magaziny.split(',') if a.magaziny else None), a.sdelannye)
     with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(res['ostalis']) + '\n')
     with open(os.path.join(out, 'otsev.txt'), 'w', encoding='utf-8') as f:

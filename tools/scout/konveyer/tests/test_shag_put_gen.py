@@ -347,10 +347,10 @@ def test_turn_mv_dvazhdy_ravno_ishodnomu_i_cube():
 def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     kt = kont()
     r = S.run(tovar(CARPET, kt), kt).proverit()
-    assert r.status == 'ne_proshla' and 'тип не 3D' in r.prichina and not r.vyhod, r
+    assert r.status == 'ne_primenyaetsya' and 'не 3D' in r.prichina and 'рисует код' in r.prichina and not r.vyhod, r      # ковёр — канон no_3d_roles: рисует код, не «не годен»
     kz = kont(roli={SK[U]: 'ковёр'}, vyrezki=os.path.join(TMP, 'pusto'))                 # роль из dop['roli']: вырезки у ковра нет, и она не нужна
     rz_ = S.run(tovar(U, kz), kz).proverit()
-    assert rz_.status == 'ne_proshla' and 'тип не 3D' in rz_.prichina, rz_
+    assert rz_.status == 'ne_primenyaetsya' and 'не 3D' in rz_.prichina, rz_
     r = S.run(tovar(NODIM, kt), kt).proverit()
     assert r.status == 'ne_proshla' and 'нет размеров' in r.prichina, r
     r = S.run(tovar(EMPTY, kt), kt).proverit()
@@ -390,16 +390,17 @@ def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
     assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
 
 
-def test_put_kartina_ne_zapret_a_kodom_kover_zapret():
-    """Слово владельца TG 4349/5056: картины рисует код (wall_art), запрет 3D — только ковры; ссылка на TG 4964/4611 для картины неверна."""
+def test_put_kartina_i_kover_kodom_po_kanonu_no_3d_roles():
+    """Канон `no_3d_roles` (asset-strategies.json), совет 293 P2: картина и ковёр — одно решение «плоскость рисует код» (ne_primenyaetsya), своего списка ролей в шаге нет."""
     kt = kont(vyrezki=_vhod_s_rolyu('картина'))
     r = S.run(tovar(B, kt), kt).proverit()
-    assert r.status == 'ne_primenyaetsya' and 'код' in r.prichina and 'wall_art' in r.prichina and '4964' not in r.prichina, r
+    assert r.status == 'ne_primenyaetsya' and 'код' in r.prichina and 'wall_art' in r.prichina and 'не 3D' in r.prichina, r
+    assert not hasattr(S, '_KODOM_ROLI') and not hasattr(S, '_KODOM_TEKST'), 'своих списков и строк нет'
     kz = kont(roli={SK[U]: 'картина'}, vyrezki=os.path.join(TMP, 'pusto'))                              # роль из dop['roli'], вырезки нет и не нужна
     assert S.run(tovar(U, kz), kz).proverit().status == 'ne_primenyaetsya'
     kc = kont()
     rc = S.run(tovar(CARPET, kc), kc).proverit()
-    assert rc.status == 'ne_proshla' and 'тип не 3D' in rc.prichina and 'картина' not in rc.prichina, rc
+    assert rc.status == 'ne_primenyaetsya' and 'не 3D' in rc.prichina and 'ковёр' in rc.prichina and 'рисует код' in rc.prichina, rc
 
 
 def test_vorota_pustoj_mcp_ne_otkaz_a_foto_kartochki():
