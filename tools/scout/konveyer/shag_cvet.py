@@ -476,6 +476,10 @@ def run(tovar, kontekst):
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     dop = getattr(kontekst, 'dop', None) or {}
+    # Канон (директор 11.12, владелец TG 5646): цвет правится ТОЛЬКО по частям, один сдвиг на всю модель запрещён. С ключом `cvet_tolko_po_chastyam` товар без меток частей
+    # не трогаем: краска остаётся от генератора, в паспорте «не проверено» с причиной. Без ключа поведение прежнее.
+    if dop.get('cvet_tolko_po_chastyam') and _chasti_tovara(tovar, kontekst) is None:
+        return K.ne_provereno('нет меток частей — цвет не правился (только по частям): краска от генератора', vremya_s=round(time.time() - t0, 2))
     out = tovar.novyj_put('glb_cvet')
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     try:

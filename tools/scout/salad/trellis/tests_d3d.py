@@ -295,5 +295,13 @@ with tempfile.TemporaryDirectory() as d:
     ok('в пробе граф-шаблон тоже обязан совпадать', 'не совпадает' in (T.put_c_guard(a, {}, None, w) or ''), T.put_c_guard(a, {}, None, w))
 ok('сверка итога считает пробу «не по шаблону»', len(T.put_c_summary_errors({'jobs': [{'sku': 'a', 'status': 'done', 'metrics': {'mode': 'comfy_d3d'}}]})) == 1)
 
+os.environ['PIXTEX_D3D_TOLKO_ITOG'] = '1'
+try:
+    ok('конвейер 2: машина отдаёт только итог c / d, этапы и rn не считает и не отдаёт', W.comfy_d3d_outputs({}) == (['c'], {}) and W.comfy_d3d_outputs({'res': 1536}) == (['c', 'd'], {}),
+       W.comfy_d3d_outputs({}))
+finally:
+    os.environ.pop('PIXTEX_D3D_TOLKO_ITOG', None)
+ok('без ключа проба отдаёт прежнее', W.comfy_d3d_outputs({})[0] == ['c', 'c-rn'] and 'sraw' in W.comfy_d3d_outputs({})[1])
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

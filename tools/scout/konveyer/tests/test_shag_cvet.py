@@ -268,6 +268,17 @@ def test_run_contract_proshla_and_ne_proshla():
         assert 'части' in r.chisla and r.chisla['svet_tura'] == 'ne_provereno'
 
 
+def test_run_tolko_po_chastyam_bez_metok_ne_pravit_cvet():
+    with remlab_tmp.tmpdir('cvet-') as d:
+        bad = os.path.join(d, 'x.glb')
+        open(bad, 'wb').write(b'not a glb')                # до чтения модели дело не доходит
+        kont = _kont(d)
+        kont.dop = {'cvet_tolko_po_chastyam': True}
+        r = S.run(_tovar(d, glb_forma=bad, rgba=bad), kont)
+    assert r.status == 'ne_provereno' and 'только по частям' in r.prichina and r.vyhod == {}
+    r.proverit()
+
+
 def test_run_ne_proshla_returns_file_and_reason():
     if not _have_geo():
         return

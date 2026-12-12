@@ -61,6 +61,29 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm) -> dict:
             'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
 
 
+def proverki_formy(glb: str, rgba: str, kar: dict, R: dict) -> dict:
+    """Проверки шага 4 канона (`forma_check`: подложка, куски, дыры, силуэт, ниши, задняя стенка, спинка, пропорции) на поставленной модели. Только пометка «смотреть глазом»:
+    брак ставит постановка твёрдыми кодами (совет 312), пороги forma_check дают ложные срабатывания. Рябь граней — не причина (та же, что в шаге «форма»)."""
+    try:
+        import forma_check as FC
+        card = kar.get('card_cm')
+        fc = FC.check(glb, rgba, kar['role'] or None, R=F._pravila_formy(FC, R), name=kar.get('name') or None, dims_h_cm=card[1] if card else None,
+                      card_params=kar.get('params') or None)
+    except Exception as e:  # noqa: BLE001 — сбой проверки не брак товара
+        return {'itog': 'ne_provereno', 'prichiny': [], 'ne_provereno': [f'проверки формы упали: {type(e).__name__}: {str(e)[:120]}']}
+    fc.pop('_sil', None)
+    return {'itog': fc.get('итог'), 'prichiny': [p for p in fc.get('причины') or [] if not any(m in p for m in R['myagkie_prichiny'])],
+            'ne_provereno': fc.get('не_проверено') or [], 'versiya': fc.get('версия')}
+
+
+def s_proverkami(polosa: str, why: str, pf: dict) -> tuple[str, str]:
+    """Добавить к приговору постановки пометку проверок формы: годная с замечаниями — «глазом»; брак и «не проверено» остаются, причина дополняется."""
+    chto = '; '.join(pf.get('prichiny') or pf.get('ne_provereno') or [])
+    if pf.get('itog') == 'ok' or not chto:
+        return polosa, why
+    return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + 'проверки формы (смотреть глазом): ' + chto
+
+
 def run(tovar, kontekst):
     t0 = time.time()
     if KD.est(tovar):
@@ -72,10 +95,11 @@ def run(tovar, kontekst):
     src, rgba = tovar.fayl('glb_syroy'), tovar.fayl('rgba')
     card = kar.get('card_cm')
     kar['params'] = kar.get('params') or (F._fake_params(card) if card and all(card) else {})
-    try:
-        h = PS.postanovka(src, rgba, kar)
-    except Exception as e:  # noqa: BLE001 — сбой нашей постановки не брак товара и не повод остаться без модели
-        h = {'status': 'ne_provereno', 'ne_provereno': [f'постановка упала: {type(e).__name__}: {str(e)[:120]}'], 'prichiny': []}
+    with tempfile.TemporaryDirectory(prefix='forma-post-') as rab:       # без `rabota` постановка оставляет свою папку в /tmp (≈ 10 МБ на товар) — /tmp 1,7 ГБ
+        try:
+            h = PS.postanovka(src, rgba, kar, rabota=rab)
+        except Exception as e:  # noqa: BLE001 — сбой нашей постановки не брак товара и не повод остаться без модели
+            h = {'status': 'ne_provereno', 'ne_provereno': [f'постановка упала: {type(e).__name__}: {str(e)[:120]}'], 'prichiny': []}
     polosa, why = prigovor(h)
     if not card:
         polosa, why = ('brak' if polosa == 'brak' else 'ne_provereno'), (why or 'не проверено') + '; нет размеров карточки'
@@ -87,5 +111,8 @@ def run(tovar, kontekst):
         chisla.update(postavit(src, dst, h, card))
     except Exception as e:  # noqa: BLE001
         return K.ne_provereno(f'сырой файл не поставлен: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 2))
+    chisla['forma_check'] = proverki_formy(dst, rgba, kar, R)
+    polosa, why = s_proverkami(polosa, why, chisla['forma_check'])
+    chisla['polosa'] = polosa
     return K.Rezultat(status='proshla' if polosa == 'godna' else 'ne_proshla', prichina=why[:600], vyhod={'glb_forma': dst},
                       chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))

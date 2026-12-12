@@ -1442,8 +1442,11 @@ def _clone(api: dict, ids: set, suffix: str) -> dict:
 
 
 def comfy_d3d_outputs(d3d: dict) -> tuple:
-    """Что отдаёт задание пробы помимо итоговой модели A: (цветные варианты, {сетка этапа: узел графа})."""
+    """Что отдаёт задание пробы помимо итоговой модели A: (цветные варианты, {сетка этапа: узел графа}).
+    `PIXTEX_D3D_TOLKO_ITOG=1` (конвейер 2): только итог `c` (`d`) — этапы и ветка `rn` нужны лишь пробам, а это ≈ 110 МБ из 186 на товар."""
     top = int(d3d.get('res') or 1024)
+    if os.environ.get('PIXTEX_D3D_TOLKO_ITOG') == '1':
+        return [x for x, res in (('c', 1024), ('d', 1536)) if res <= top], {}
     colored, stages = [], {'sraw': '92', 'a-rm': '241'}
     for s in d3d.get('b') or []:
         colored.append(f'b{s}')
@@ -1520,6 +1523,8 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
         if d3d.get('remesh'):
             api[new['241']]['inputs']['resolution'] = int(d3d['remesh'])
         save(new[D3D_SAVE], x)
+        if f'{x}-rn' not in comfy_d3d_outputs(d3d)[0]:
+            continue
         rn = _clone(api, {new[i] for i in bake}, 'rn')                                     # та же низкополигональная сетка, цвет с новой поверхности
         api[rn[new['147']]]['inputs']['reference_mesh'] = [f'D3Dec{res}', 0]
         save(rn[new[D3D_SAVE]], f'{x}-rn')

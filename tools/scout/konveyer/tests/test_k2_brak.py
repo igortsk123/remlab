@@ -87,7 +87,19 @@ def test_forma_daet_model_pri_lyubom_iskhode(tmp_path, monkeypatch, status):
         h['M'] = np.eye(3)
     monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **k: h)
     monkeypatch.setattr(FP.F, 'kartochka', lambda *a: {'role': 'тумба', 'name': 'т', 'params': None, 'card_cm': [200, 100, 50], 'istochnik': 'тест'})
+    monkeypatch.setattr(FP, 'proverki_formy', lambda *a: {'itog': 'ok', 'prichiny': [], 'ne_provereno': []})
     t = K.Tovar(nomer=NOMER, papka=str(papka), fayly={'glb_syroy': str(syroy), 'rgba': str(rgba)})
     rez = FP.run(t, K.Kontekst(papka_progona=str(tmp_path)))
     assert rez.status == ('proshla' if status == 'godna' else 'ne_proshla'), rez.prichina
     assert os.path.isfile(rez.vyhod['glb_forma']) and rez.chisla['gabarit_sm'] == pytest.approx([200, 100, 50], abs=0.5)
+
+
+def test_proverki_formy_tolko_pometka():
+    ok = {'itog': 'ok', 'prichiny': [], 'ne_provereno': []}
+    ogreh = {'itog': 'огрех', 'prichiny': ['нет задней стенки'], 'ne_provereno': []}
+    assert FP.s_proverkami('godna', '', ok) == ('godna', '')
+    p, why = FP.s_proverkami('godna', '', ogreh)
+    assert p == 'glazom' and 'нет задней стенки' in why
+    p, why = FP.s_proverkami('brak', 'брак: dyra', ogreh)
+    assert p == 'brak' and why.startswith('брак: dyra') and 'нет задней стенки' in why
+    assert FP.proverki_formy('/net/takogo.glb', '/net/foto.png', {'role': 'тумба', 'name': 'т', 'card_cm': None}, FP.F._rules(None))['itog'] != 'ok'
