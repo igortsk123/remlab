@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: etazhi-plans
-scope: Этажи — РФ-планы → 3D: чтение нейросетью, проверки, набор
+scope: Этажи — РФ-планы → 3D
 tier2: ../domain/etazhi-vneshnee-issledovanie-2026-11-26.md
 last_verified: 2026-12-08
 updated: 2026-12-11

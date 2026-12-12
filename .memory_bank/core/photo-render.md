@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: photo-render
-scope: Фото по кнопке — рендер, «Улучшить», машина Salad
+scope: Фото по кнопке — рендер
 tier2: "../domain/viz-fidelity-playbook.md"
 updated: 2026-12-11
 importance: high
