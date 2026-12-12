@@ -10,7 +10,7 @@ pytest.importorskip('cv2')
 pytest.importorskip('scipy')
 
 from tools.scout.konveyer import povtor  # noqa: E402
-from tools.scout.konveyer import poza_k3 as Z  # noqa: E402
+from tools.scout.konveyer import poza as Z  # noqa: E402
 from tools.scout.konveyer import shag_gen_k3 as G  # noqa: E402
 
 
@@ -176,7 +176,8 @@ def test_porcii_po_mashinam_ne_melche_chetyreh():
     assert [len(p) for p in G._porcii(list(range(5)), 3)] == [5] and G._porcii([], 3) == []
 
 
-def test_sboj_posle_formy_i_vozvrata_dayot_model(tmp_path, monkeypatch):
+def _posle_formy(tmp_path, monkeypatch):
+    """Товар с готовой формой без машины: (модуль шага, словарь товара, ждём байты модели)."""
     from tools.scout.konveyer import shag_gen_k3 as S
 
     class Tovar:
@@ -187,19 +188,65 @@ def test_sboj_posle_formy_i_vozvrata_dayot_model(tmp_path, monkeypatch):
 
     hy = tmp_path / 'hy.glb'
     hy.write_bytes(b'forma')
-    x = {'tovar': Tovar(), 'nomer': 'd:1', 'k': 'd_1', 'dollary': 0.0, 'forma': None, 'hy': str(hy), 'seed': 42, 'var': ''}
+    x = {'tovar': Tovar(), 'nomer': 'd:1', 'k': 'd_1', 'dollary': 0.05, 'forma': str(hy), 'hy': str(hy), 'pokr': None, 'seed': 42, 'var': ''}
+    monkeypatch.setattr(S, '_podgotovit', lambda t, kontekst: x)
+    monkeypatch.setattr(S, '_krasit', lambda kontekst, tovary, ostatok: None)
+    return S, x
+
+
+class _Dengi:
+    def ostatok(self):
+        return 1.0
+
+
+def _brak_s_modelyu_po_dogovoru(r, slova):
+    r.proverit()                                                       # договор: файл у ne_provereno запрещён — run.py выбросил бы модель
+    assert r.status == 'ne_proshla' and slova in r.prichina and r.dollary == 0.05
+    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma' and r.pasport['gen']['seed'] == 42
+
+
+def test_sboj_koda_v_poze_ne_doshel_s_modelyu(tmp_path, monkeypatch):
+    S, x = _posle_formy(tmp_path, monkeypatch)
+    x['forma'] = None
 
     def upal(kontekst, x):
         raise RuntimeError('упал')
 
     monkeypatch.setattr(S, '_ustavit', upal)
-    r = S._odna_poza(None, x)
-    assert r.status == 'ne_provereno'                                   # сбой кода — не брак, повтор пересчитает
-    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma' and r.pasport['gen']['seed'] == 42
+    _brak_s_modelyu_po_dogovoru(S._odna_poza(None, x), 'не дошёл: gen к3: RuntimeError')
 
+
+def test_kraska_ne_vernulas_ne_doshel_s_modelyu_i_povtorom(tmp_path, monkeypatch):
+    S, x = _posle_formy(tmp_path, monkeypatch)
+    r = S.run_paket([x['tovar']], _Dengi())['d:1']
+    _brak_s_modelyu_po_dogovoru(r, 'не дошёл: gen к3: покраска не вернула модель')
+    assert 'нет результата' in r.prichina                              # слова povtor.py для повторного задания
+
+
+def test_sboj_vozvrata_ne_doshel_s_modelyu(tmp_path, monkeypatch):
+    S, x = _posle_formy(tmp_path, monkeypatch)
+    x['pokr'] = x['forma']
+
+    def upal(x):
+        raise ValueError('оси')
+
+    monkeypatch.setattr(S, '_v_komnatu', upal)
+    _brak_s_modelyu_po_dogovoru(S.run_paket([x['tovar']], _Dengi())['d:1'], 'не дошёл: gen к3: возврат в комнату')
+
+
+def test_vozvrat_v_komnatu_ne_vyshel_brak_s_modelyu(tmp_path, monkeypatch):
+    S, x = _posle_formy(tmp_path, monkeypatch)
+    x['pokr'] = x['forma']
     monkeypatch.setattr(S, '_porog', lambda forma: ({}, None))
     monkeypatch.setattr(S.Z, 'v_komnatu', lambda *a: {'ok': False, 'prichina': 'оси не сошлись'})
-    x.update(forma=str(hy), pokr=str(hy))
-    r = S._v_komnatu(x)
-    assert r.status == 'ne_proshla' and 'оси не сошлись' in r.prichina and 'без краски' in r.prichina
-    assert open(r.vyhod['glb_syroy'], 'rb').read() == b'forma'
+    _brak_s_modelyu_po_dogovoru(S._v_komnatu(x), 'возврат в комнату: оси не сошлись')
+
+
+def test_chuzhaya_metka_vyrezki_ne_ronyaet_pachku(tmp_path):
+    """Драйвер отказывает всей пачке из-за одной вырезки с чужой меткой — такой товар отсекается до машины."""
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'input_png_sha256': 'f' * 64}}), encoding='utf-8')
+    rez = G._podgotovit(_fake_tovar(tmp_path, '1:11'), types.SimpleNamespace(dop={'vyrezki': str(vyr)}, papka_progona=str(tmp_path)))
+    rez.proverit()
+    assert rez.status == 'ne_provereno' and 'метка' in rez.prichina

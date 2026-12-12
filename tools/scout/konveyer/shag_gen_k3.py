@@ -4,10 +4,10 @@
   1) форма Hunyuan 2.1 — готовая из `dop['k3_formy_hy']` (`<магазин_хеш>*.glb`), иначе один запуск `trellis_trial.py --model hunyuan21` на все товары без формы;
   2) поза по фото (`shape_align.py`) → швы фасада кодом a1 (`fasad_shvy.py`; «не резали» — форма без изменений);
   3) постановка a1 (`postanovka.postanovka`, ровно: низ, поворот, перёд) — одна на все конвейеры;
-  4) доворот под камеру фото и порог совмещения 0,90 (`poza_k3.pod_kameru`; ниже — брак `sovmeshchenie`: в покраску не идёт (TG 5602), но модель остаётся —
+  4) доворот под камеру фото и порог совмещения 0,90 (`poza.pod_kameru`; ниже — брак `sovmeshchenie`: в покраску не идёт (TG 5602), но модель остаётся —
      ровная форма без краски с пометкой брака (TG 5625/5646));
   5) покраска графом владельца ComfyUI-Trellis2 (`comfy-vbmv`) для всех годных;
-  6) обратный доворот в комнатную позу (`poza_k3.v_komnatu`) → `glb_syroy`. Дальше общие forma → cvet → upak → list (TG 5585–5587).
+  6) обратный доворот в комнатную позу (`poza.v_komnatu`) → `glb_syroy`. Дальше общие forma → cvet → upak → list (TG 5585–5587).
 Зеркала, картины — моделью кодом (`kodom.py`), без машины. Шаги 1 и 5 делятся на `dop['k3_paket']['grupp']` машин параллельно, шаг 2–4 — на `dop['k3_yader']` процессов.
 Повтор не платит дважды: форма Hunyuan, довёрнутая и покрашенная берутся из папки прогона; `dop['k3_forma'][номер]` и `dop['k3_glb'][номер]` — готовые со стороны."""
 from __future__ import annotations
@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from tools.scout.konveyer import kodom as KD
 from tools.scout.konveyer import kontrakt as K
-from tools.scout.konveyer import poza_k3 as Z
+from tools.scout.konveyer import poza as Z
 from tools.scout.konveyer import shag_gen as G
 from tools.scout.konveyer import shag_put as PUT
 
@@ -315,6 +315,12 @@ def _model_bez_kraski(x: dict, rez):
     return rez
 
 
+def _ne_doshel(x: dict, pochemu: str):
+    """Сбой кода или машины после получения формы: брак «не дошёл: …» с моделью без краски (у `ne_provereno` файла быть не может — договор)."""
+    d = round(x.get('dollary', 0.0), 4)
+    return _model_bez_kraski(x, _otkaz('ne_proshla', f'не дошёл: {pochemu}', chisla={'dollary': d}, dollary=d))
+
+
 def _brak_s_modelyu(x: dict):
     """Брак по совмещению: в покраску не идёт, но модель остаётся — ровная форма без краски (`glb_syroy`) с пометкой."""
     chisla, brak = _porog(x['forma'])
@@ -427,6 +433,8 @@ def _podgotovit(t, kontekst):
             x['row'] = json.load(f)[nomer]
     except (K.NetFayla, OSError, ValueError, KeyError) as e:
         return K.ne_provereno(f'gen к3: нет вырезки или строки товара в inputs.json: {str(e)[:150]}')
+    if os.path.isfile(x['rgba']) and x['row'].get('input_png_sha256') not in (None, K.sha_fayla(x['rgba'])):
+        return K.ne_provereno('gen к3: вырезка шага put не та, на которую выписана метка в inputs.json (к3 берёт один кадр — нужен obhod в --dop)')
     return x
 
 
@@ -439,7 +447,7 @@ def _odna_poza(kontekst, x: dict):
             return _brak_s_modelyu(x)
         return otkaz
     except Exception as e:  # noqa: BLE001 — сбой одного товара не роняет пачку
-        return _model_bez_kraski(x, K.ne_provereno(f'gen к3: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4)))
+        return _ne_doshel(x, f'gen к3: {type(e).__name__}: {str(e)[:180]}')
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
@@ -466,14 +474,14 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
         if not x.get('pokr'):
-            rez[x['nomer']] = _model_bez_kraski(x, K.ne_provereno('gen к3: покраска не вернула модель (журнал k3-kraska)', dollary=round(x['dollary'], 4)))
+            rez[x['nomer']] = _ne_doshel(x, 'gen к3: покраска не вернула модель — нет результата (журнал k3-kraska)')
         else:
             gotovye.append(x)
     for x in gotovye:
         try:
             rez[x['nomer']] = _v_komnatu(x)
         except Exception as e:  # noqa: BLE001
-            rez[x['nomer']] = _model_bez_kraski(x, K.ne_provereno(f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}', dollary=round(x['dollary'], 4)))
+            rez[x['nomer']] = _ne_doshel(x, f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}')
     return rez
 
 
