@@ -103,3 +103,34 @@ def test_proverki_formy_tolko_pometka():
     p, why = FP.s_proverkami('brak', 'брак: dyra', ogreh)
     assert p == 'brak' and why.startswith('брак: dyra') and 'нет задней стенки' in why
     assert FP.proverki_formy('/net/takogo.glb', '/net/foto.png', {'role': 'тумба', 'name': 'т', 'card_cm': None}, FP.F._rules(None))['itog'] != 'ok'
+
+
+def test_shagi_k2_vklyuchayut_zamenu_vhoda_i_gotovyj_glb(tmp_path):
+    """Приёмка 316, п. 5: после слияний настоящий shagi-k2.json всё ещё подставляет предыдущий файл и подключает «готовый GLB без машины»."""
+    from tools.scout.konveyer import shag_gen_k2 as G2
+    cfg = R.zagruzit_konfig(SHAGI_K2)
+    assert R.razobrat_shag('gen', cfg, None)['gotovo'] is G2.gotovo_bez_mashiny
+    assert all(cfg['shagi'][i].get('pamyat_gb') for i in ('forma', 'cvet'))        # тяжёлые шаги к2 — под heavy-slot
+    videl = {}
+
+    def put(t, k):
+        return K.Rezultat('proshla', vyhod={'rgba': _zap(t.novyj_put('rgba'), 'x')})
+
+    def gen(t, k):
+        return K.Rezultat('proshla', vyhod={'glb_syroy': _zap(t.novyj_put('glb_syroy'), 'syroy')})
+
+    def bez_fajla(t, k):
+        return K.Rezultat('ne_proshla', prichina='брак: dyra')
+
+    def upak(t, k):
+        with open(t.fayl('glb_cvet'), encoding='utf-8') as f:
+            videl['upak'] = f.read()
+        return K.Rezultat('proshla', vyhod={'glb': _zap(t.novyj_put('glb'), videl['upak'])})
+
+    def list_(t, k):
+        with open(t.fayl('glb'), encoding='utf-8') as f:
+            videl['list'] = f.read()
+        return K.ne_provereno('лист не рисуем')
+    podmena = {i: (f, '1') for i, f in {'put': put, 'gen': gen, 'forma': bez_fajla, 'cvet': bez_fajla, 'upak': upak, 'list': list_}.items()}
+    itog = R.vypolnit_tovar(NOMER, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='test'), cfg, podmena, log=lambda *a: None)
+    assert videl == {'upak': 'syroy', 'list': 'syroy'}, itog
