@@ -49,14 +49,19 @@ DEFAULTS = {
     # «брак» — ne_proshla, платная переделка. Все числа полос — только здесь (клин передаётся в forma_check через её правила).
     'noga_dopusk_mm': 4.0,             # нога «касается пола», если зазор ≤ max(noga_dopusk_mm, noga_dopusk_dolya × высота): у стола 76 см это 7,6 мм (TG 5032)
     'noga_dopusk_dolya': 0.01,
-    'noga_brak_mm': 10.0,              # брак: зазор > max(noga_brak_mm, noga_brak_dolya × высота); между годной и браком — глазом. Висит на 2 см при высоте 75 см — брак
+    'noga_brak_mm': 15.0,              # брак: зазор > max(noga_brak_mm, noga_brak_dolya × высота); между годной и браком — глазом. Годные глазом — до 11,9 мм (864005); 2 см — брак
     'noga_brak_dolya': 0.02,
+    'noga_ne_noga_dolya': 0.75,        # пятно, низ которого выше этой доли полосы ножек И выше noga_ne_noga_mm, — не ножка: край полосы режет крестовину (кресло 768153, «90 мм»)
+    'noga_ne_noga_mm': 50.0,
     'klin_glazom_grad': 8.0,           # противоположные грани не параллельны: ≤ 8° — годна; 8–12° — глазом (Дигарс 9,6° брак глазом, Ивейн 10,42° сомнение: градус один не разделяет)
     'klin_brak_grad': 12.0,            # > 12° — брак (TG 5038)
     # отказы выравнивания (mesh_rovno_razmer): отказ там без файла, здесь решаем — брак или глазом
-    'stojki_brak_grad': 15.0,          # стойки вбок: до 15° глазом (раскинутые ножки — замысел: детский стул 974405, 13,5°, годен)
+    'stojki_brak_grad': 20.0,          # стойки вбок: до 20° глазом (раскинутые ножки — замысел: годные глазом 974405 — 13,5°, 353387 — 15,6°)
     'zad_brak_pct': 15.0,              # зад уже переда: до 15 % глазом
     'glazom_otkazy': ('оси карточки переставлены', 'сторож'),        # вопрос к карточке или к нашей обработке, а не к форме модели — переделка не поможет
+    'ugol_brak_grad': 5.0,             # углы коробки косые: отклонение от 90° ≤ 5° — глазом (годные глазом: 2,1°, 2,6°, 3,5°), больше — брак
+    # силуэт против фото целиком глазом: у годных по глазу «провал» до 4,9 % и «лишнее» до 34 % (182805, 074255, 122989, 138496), у настоящей дыры — 0,9–3,6 %: числом не разделить
+    'glazom_proverki': ('силуэт не совпадает', 'в модели провал', 'в модели лишнее'),
     'noga_zona': 0.12,                 # ножки ищем в нижней полосе такой доли высоты предмета
     'noga_max_dolya': 0.35,            # пятно шире этой доли габарита в плане — цоколь/корпус, не ножка
     'noga_min_nozhek': 2,              # меньше двух раздельных ножек — проверка не применима (цоколь, одна опора)
@@ -242,6 +247,12 @@ def nozhki_kasayutsya(v: np.ndarray, f: np.ndarray | None = None, R: dict | None
         else:
             low = float(zh[vnutri].min())
             zaz.append(0.0 if low <= tol else round(low * 1000, 1))               # зазор: самая низкая вершина пятна над полом
+    krai = max(R['noga_ne_noga_dolya'] * zmax, R['noga_ne_noga_mm'] / 1000.0)
+    zaz = [z for z in zaz if z is None or z / 1000 <= krai]
+    out['nozhek'] = len(zaz)
+    if len(zaz) < R['noga_min_nozhek']:
+        out.update(primenimo=False, prichina=f'ножек у пола {len(zaz)} < {R["noga_min_nozhek"]}: проверка не применима')
+        return out
     out['zazory_mm'] = zaz
     out['visyat'] = int(sum(1 for z in zaz if z != 0.0))
     out['ok'] = out['visyat'] == 0
@@ -359,8 +370,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         chisla['forma_myagkie'] = [p for p in (fc.get('причины') or []) if p not in zhestkie]       # рябь граней: лечится выравниванием (forma_flat.py), глазом годной не видна — в заметки
         # glazom здесь непуст только из-за растяжки: проверки смотрят на деформированную нами модель — их отказы идут глазу, а не в платную переделку
         # (годные глазом 256505, 211918, 030238 получали «лишнее вне силуэта», «лишние куски», «нет задней стенки», «провал»)
-        na_glaz = zhestkie if glazom else []
-        zhestkie = [] if glazom else zhestkie
+        ugly = fc.get('углы') or {}
+        otkl = max([abs(ugly[a] - 90.0) for a in ('перед_бок', 'перед_верх', 'бок_верх') if ugly.get(a) is not None] or [90.0])
+        na_glaz = [p for p in zhestkie if glazom or any(m in p for m in R['glazom_proverki']) or ('углы формы косые' in p and otkl <= R['ugol_brak_grad'])]
+        zhestkie = [p for p in zhestkie if p not in na_glaz]
         glazom.extend(p + ' — решает глаз' for p in na_glaz)
         if fc.get('итог') == 'огрех' and zhestkie:
             return NE_PROSHLA, 'форма: ' + '; '.join(zhestkie), chisla
@@ -368,6 +381,7 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             ne_prov = list(fc.get('не_проверено') or []) or ['огрех без причины' if fc.get('итог') == 'огрех' else 'нет причины']      # ждёт глаза, 0 долл., не переделка
         else:
             ne_prov = []
+            glazom.extend(u for u in fc.get('не_проверено') or [] if 'не параллельны' in u)          # клин «глазом» не теряется, когда остальное — рябь (Дигарс 9,6°)
         # опоры
         zh = any(w in (kar['role'] + ' ' + kar['name']).lower() for w in R['nogi_ne_zhdem'])
         if zh:

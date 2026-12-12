@@ -228,12 +228,41 @@ def test_rastyazhka_20_75_pct_glazom():
 def test_otkazy_vyravnivaniya_brak_ili_glazom():
     brak = lambda why, rep=None: SF._otkaz_brak(why, rep or {}, SF.DEFAULTS)
     assert not brak('стойки наклонены вбок на 13.5° (> 5°): форма переделывается', {'наклон_стоек_град': [13.5, 1.0]})
-    assert brak('стойки наклонены вбок на 16.0° (> 5°): форма переделывается', {'наклон_стоек_град': [-16.0, 1.0]})
+    assert not brak('стойки наклонены вбок на 15.6° (> 5°): форма переделывается', {'наклон_стоек_град': [15.6, 1.0]})
+    assert brak('стойки наклонены вбок на 21.0° (> 5°): форма переделывается', {'наклон_стоек_град': [-21.0, 1.0]})
     assert not brak('зад уже переда на 9 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 9.0})
     assert brak('зад уже переда на 30 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 30.0})
     assert not brak('оси карточки переставлены? сходится только в порядке Г-В-Ш') and not brak('сторож углов: перед_верх 89.9° → 87.6°: хуже исходного')
     assert not brak('сторож: повёрнут в плане на 9° (допуск 2°)')
     assert brak('незнакомый отказ')
+
+
+def test_siluet_i_malyj_perekos_glazom():
+    v, f = stol()
+    ugly = lambda g: {'перед_бок': g, 'перед_верх': 90.0, 'бок_верх': 90.0}
+    kosye = ['углы формы косые: перед–бок 87.45° (нужно 90 ± 2) (forma_pryamo.py)']
+    for prichiny, gr, status, kod in ((['в модели лишнее вне силуэта фото: кусок 0.06 площади'], 90.0, 'ne_provereno', 'lishnij_kusok'),
+                                      (['силуэт не совпадает с фото: IoU с допуском 0.7 < 0.85'], 90.0, 'ne_provereno', 'proporcii'),
+                                      (kosye, 87.45, 'ne_provereno', 'perekos'), (kosye, 84.0, 'ne_proshla', 'perekos'),
+                                      (['дыра в задней стенке: сквозное окно 0.02 силуэта'], 90.0, 'ne_proshla', 'dyra')):
+        t, k = mk_tovar(v, f)
+        r = s_zaglushkoj(fake_forma_check('огрех', причины=prichiny, углы=ugly(gr)), lambda: SF.run(t, k))
+        assert r.status == status and r.chisla['prichina_kod'] == kod, (prichiny, gr, r.status, r.prichina)
+
+
+def test_klin_glazom_ne_teryaetsya_iz_za_ryabi():
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    klin = 'углы: глазом: противоположные грани не параллельны на 9.6° (от 8° до отказа 12°) — слабый клин, решает глаз'
+    fc = fake_forma_check('огрех', причины=['рябь на плоской грани «перед»'], не_проверено=[klin])
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['perekos'], (r.status, r.prichina)
+
+
+def test_kraj_polosy_nozhek_ne_nozhka():
+    v, f = stol(srednyaya_mm=80.0)                                # «пятая ножка» на 80 мм выше пола при полосе ~89 мм — это перекладина, не ножка
+    r = SF.nozhki_kasayutsya(v, f)
+    assert r['ok'] and r['nozhek'] == 4, r
 
 
 def test_perestavlennye_osi_kartochki_glazom():
