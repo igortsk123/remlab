@@ -14,7 +14,7 @@ review_after: 2027-01-09
 
 # Конвейер 3D-мешей — Tier 1 сводка
 
-> **КОВРЫ В 3D — НИКОГДА** (TG 4341, 4611): ковёр — плоскость с фото. Зеркала — кодом (урок 1296). Конвейер 75 — `tools/scout/konveyer/run.py` (ADR-0555).
+> **КОВРЫ В 3D — НИКОГДА** (TG 4341): ковёр — плоскость с фото; зеркала и картины — кодом. Конвейер 75 — `tools/scout/konveyer/run.py` (ADR-0555, вход ADR-0556).
 
 **Генератор формы — TRELLIS.2 на Salad** (ADR-0455/0461; драйвер `tools/scout/salad/trellis/trellis_trial.py`,
 ворота `tools/scout/rules/circle-origin.json:20` allowed trellis / denied hunyuan). Путь сейчас: вырезка → форма TRELLIS.2 → Ш0 → покраска

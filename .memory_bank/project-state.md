@@ -3,7 +3,7 @@ tier: 1
 topic: project-state
 scope: Снимок «где проект сейчас» — точка ресинхронизации при /clear и resume
 tier2: "changelog/project-history.md"
-updated: 2026-12-11
+updated: 2026-12-12
 importance: high
 source: manual
 status: working
@@ -34,7 +34,7 @@ review_after: 2026-12-13
 **Меши на сайт** — [[mesh-pipeline]]: лёгкой копией ≤5 МБ и только после «принято» (P-040, P-059).
 
 ## Организация
-Директор — один, по шапке `plan-zadach.md`: с 09.12 algor (TG 4794), на 11.12 21:00 намечен перенос директора и советника на router (TG 5155). Работники — Sonnet 5.5. Задачи
+Директор — один, по шапке `plan-zadach.md`: с 12.12 07:45 — router (TG 5549), советник Opus — router `common:sovetnik-remlab`; рабочие: router 2, algor 2, common 1, pakardev 0 (лимит 97 %). Работники — Sonnet 5.5. Задачи
 ставит только владелец (P-069); правила — реестр `rules/INDEX.md` (7 сводных P-069…P-075, свод 23.11), обход — `guides/pamyatka-obhoda.md`.
 - **Всё через конвейер (ADR-0407):** собранные файлы правит только генератор ([[regression-net]]); надписи — пара RU/EN.
 - **Туры = демо (ADR-0372, 0398):** правило — на /demo, «Этажах», турах, новых загрузках; автофото тура — [[agent-trial]].
@@ -42,7 +42,7 @@ review_after: 2026-12-13
 
 ## Деньги и доступы
 ИИ сайта, обогащение, фото нейросети — один кошелёк, шлюз Vercel (`lib/providers/gateway.ts`, ADR-0325); баланс — `GET /v1/credits` до и после
-платного (урок 544). Советник — Opus 5.5 high, tmux `sovetnik-remlab` на algor (P-075, TG 2384/2875); запасной — router `common:sovetnik-r` (TG 3372); Codex по подписке — второе мнение. **Salad** — тяжёлое пакетом (очередь стоит,
+платного (урок 544). Советник — Opus 5.5 high, tmux `common:sovetnik-remlab` на router (с 12.12, P-075); Codex по подписке — второе мнение. **Salad** — тяжёлое пакетом (очередь стоит,
 шаг >30 мин, ≥10 товаров), ≤10 машин, тариф ТОЛЬКО `low` (TG 2626: `batch` нельзя, выше — словом владельца), проба → пакет → гасить; баланс пополняет
 владелец (ADR-0474, P-072).
 
