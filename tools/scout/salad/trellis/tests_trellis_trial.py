@@ -1107,5 +1107,22 @@ import mv_driver as _MVD
 _src = open(os.path.join(HERE, 'mv_driver.py'), encoding='utf-8').read()
 ok('mv_driver: без путей к remlab-logs и рабочим копиям, без pip', 'remlab-logs' not in _src and '/home/' not in _src and 'pip install' not in _src and hasattr(_MVD, 'main') and hasattr(_MVD, '_patch'))
 
+class _SaladNull(_Salad):
+    """Как настоящий Salad: ключ, удалённый merge-patch null, остаётся в окружении группы со значением null."""
+    def patch(self, MG, name, doc):
+        self.patches.append((name, doc))
+        c, d = self.groups[name]['container'], doc['container']
+        c['environment_variables'] = dict(c['environment_variables'], **d['environment_variables'])
+        if 'command' in d:
+            c['command'] = d['command']
+        return 200, ''
+
+
+mg = _SaladNull([_grp('trial-nul', env={'OLD': '1', 'MODEL': 'x'})])
+ok('reuse: удалённый ключ остался в группе как null — это не расхождение, группа взята',
+   _pick(mg, _body('trial-nn'))[0] == 'trial-nul' and mg.groups['trial-nul']['container']['environment_variables'].get('OLD', 'нет') is None)
+GR.release('trial-nul')
+
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

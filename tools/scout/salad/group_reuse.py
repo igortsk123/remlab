@@ -116,7 +116,7 @@ def adopt(MG, name: str, group: dict, body: dict, patch=patch_group, sleep=time.
             continue
         got = g.get('container') or {}
         if ((g.get('current_state') or {}).get('status') == 'stopped' and not g.get('pending_change')
-                and {k: str(v) for k, v in (got.get('environment_variables') or {}).items()} == env and (got.get('command') or []) == command):
+                and {k: str(v) for k, v in (got.get("environment_variables") or {}).items() if v is not None} == env and (got.get('command') or []) == command):
             return None
     return 'после PATCH группа не осталась готовой или окружение/команда не те'
 
