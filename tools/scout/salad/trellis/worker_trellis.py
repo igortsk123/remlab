@@ -1802,6 +1802,7 @@ class ComfyVBBackend(ComfyBackend):
     """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-vbmv: граф владельца `comfy_vbmv_graph` поверх образа прогона 52 (в нём уже o_voxel, CuMesh, FlexGEMM, nvdiffrast из форков того же автора)."""
 
     def _install(self) -> None:
+        os.environ.update(PYTHONUNBUFFERED='1', PYTHONFAULTHANDLER='1')   # падение без исключения (segfault, OOM): стек и последние строки не теряются в буфере
         subprocess.run('command -v apt-get && (apt-get update -qq; apt-get install -y -qq libgl1 libopengl0 libglib2.0-0)', shell=True, capture_output=True, text=True, timeout=600)
         super()._install()
         ext = os.path.join(self.base, 'custom_nodes', 'ComfyUI-Trellis2')
@@ -1846,7 +1847,7 @@ class ComfyVBBackend(ComfyBackend):
             hist = None
             for _ in range(2400):
                 if self.proc.poll() is not None:
-                    raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
+                    raise RuntimeError(f'ComfyUI упал во время задания, код {self.proc.returncode}: ' + open(self.log.name, errors='replace').read()[-2500:])
                 h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
                 if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
                     hist = h[pid]
