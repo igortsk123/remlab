@@ -277,6 +277,37 @@ def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
     return None, rep, f'перёд не решён: камера {kam}°, IoU лучших {best["iou_dop"]:.2f}/{vtoroj:.2f}', res
 
 
+def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td):
+    """Перёд нейросетью (З1): кадры модели с каждой стороны-кандидата k (тот же ракурс камеры, что дал сторож силуэта) + фото → VLM, дважды в разном порядке.
+    → k | None (не решила / выключено / недоступна — перёд остаётся спорным). Расход — в out['vlm_zaprosov'], отчёт — out['shagi']['pered_vlm']."""
+    if not R.get('vlm_pered'):
+        return None
+    rep = {'kandidaty_k': list(ks), 'indeks': None, 'prichina': None}
+    try:
+        import pered_vlm as PV
+        base = _yaw(math.radians(yaw_kand))
+        kadry = []
+        for k in ks:
+            Vk = V2 @ (_yaw(math.radians(90 * k)) @ base).T
+            kam = ([r for r in res if r['k'] == k][0].get('kamera')) or (0, 10)
+            kadry.append(PV.kadr(Vk, F1, float(kam[0]), float(kam[1])))
+        try:
+            from PIL import Image
+            lenta = Image.new('RGB', (PV.PX * (len(kadry) + 1), PV.PX), (255, 255, 255))
+            for i, im in enumerate([PV._foto_na_belom(foto)] + kadry):
+                lenta.paste(im, (i * PV.PX, 0))
+            lenta.save(os.path.join(td, 'pered-vlm.png'))
+            rep['lenta'] = 'pered-vlm.png'
+        except Exception:  # noqa: BLE001 — лента нужна глазу, не решению
+            pass
+        rep.update(PV.reshit(foto, kadry, kar.get('role') or 'предмет', R.get('vlm_porog', 0.6), R.get('vlm_model', PV.MODEL)))
+    except (Exception, SystemExit) as e:  # noqa: BLE001 — любая сбойность (в т.ч. нет ключа шлюза — SystemExit): не решено, не падаем
+        rep['prichina'] = f'{type(e).__name__}: {str(e)[:100]}'
+    out['shagi'].setdefault('pered_vlm', []).append(rep)
+    out['vlm_zaprosov'] = out.get('vlm_zaprosov', 0) + int(rep.get('zaprosov') or 0)
+    return ks[rep['indeks']] if rep.get('indeks') is not None else None
+
+
 # ---------- 5. мерки в своих осях ----------
 def merki(V, F, kar, R, RR):
     """V — тело, поставленное (y вверх, пол 0), без растяжки. → (отчёт, брак[], глазом[])."""
@@ -422,7 +453,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     rep3['kandidaty'] = [{'yaw': round(c['yaw'], 2), 'iou_dop': c['iou'], 'ostatok_kamery': c['ost']} for c in cands]
     out['shagi']['pered'] = best['rep']
     if best['k'] is None:
-        return stop(best['why'], 'перёд')
+        k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td)
+        if k_v is None:
+            return stop(best['why'], 'перёд')
+        best['k'] = k_v
+        best['rep']['reshen'] = 'nejroset (VLM): ' + str(best['why'])
     import shag_forma as SF
 
     def pozu(k):
@@ -474,6 +509,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
     k_vybran, spornyj = vybor_180(k0, iou_a, iou_b, R)
+    if spornyj:
+        k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
+        if k_v is not None:
+            k_vybran, spornyj = k_v, False
+            out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_v, 'vybran': 'нейросеть ориентации (VLM): ничья силуэта', 'spornyj': False}
     if k_vybran != k0:
         k0, me = k_vybran, sosed
     V3, Mfull, prep2 = pozu(k0)
