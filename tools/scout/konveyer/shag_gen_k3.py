@@ -122,11 +122,18 @@ def _stage(root: str, tovary: list) -> str:
     return root
 
 
+def _obhod_vorot(kontekst, tovary: list) -> list:
+    """Обход ворот «несколько фото», принятый шагом put (`obhod` из --dop): драйвер проверяет ворота сам и без ключа отказывает всей пачке. Только товары этой пачки."""
+    obhod = {G.VG.norm(a): p for a, p in (_dop(kontekst).get('obhod') or {}).items()}
+    nomera = [G.VG.norm(x['nomer']) for x in tovary]
+    return [v for n in nomera if n in obhod for v in ('--views-bypass', f'{n}={obhod[n]}')]
+
+
 def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok: float, out: str) -> float:
     """Один запуск `trellis_trial.py` на пачку + гашение группы в любом случае. → потрачено по сводкам, долл."""
     py = _dop(kontekst).get('gen_python') or sys.executable
     obshchie = [py, '-u', G.TRELLIS, *klyuchi]
-    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{potolok:.2f}', '--reuse', '--out', out, '--apply']
+    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{potolok:.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary)]
     log = os.path.join(root, f'salad-{suf}.log')
     zapusk = _zapusk(kontekst)
     try:
@@ -366,7 +373,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         formy = os.path.join(stage, 'forma-k3')
         os.makedirs(formy, exist_ok=True)
         for x in pachka:
-            shutil.copyfile(x['forma'], os.path.join(formy, os.path.basename(x['forma'])))
+            shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
         klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']

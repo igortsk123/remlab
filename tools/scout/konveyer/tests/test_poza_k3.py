@@ -250,3 +250,28 @@ def test_chuzhaya_metka_vyrezki_ne_ronyaet_pachku(tmp_path):
     rez = G._podgotovit(_fake_tovar(tmp_path, '1:11'), types.SimpleNamespace(dop={'vyrezki': str(vyr)}, papka_progona=str(tmp_path)))
     rez.proverit()
     assert rez.status == 'ne_provereno' and 'метка' in rez.prichina
+
+
+def test_drajver_poluchaet_obhod_vorot_tolko_svoej_pachki():
+    """Без ключа драйвер отказывал всей пачке: «в задании одно фото, а пригодных ракурсов 4» (12.12 23:35)."""
+    kontekst = types.SimpleNamespace(dop={'obhod': {'1:11': 'к3 берёт один кадр', '1:99': 'чужой'}})
+    assert G._obhod_vorot(kontekst, [{'nomer': '1:11'}, {'nomer': '1:22'}]) == ['--views-bypass', '1_11=к3 берёт один кадр']
+
+
+def test_forma_dlya_kraski_nazvana_kak_ishchet_drajver(tmp_path, monkeypatch):
+    """Драйвер ищет `<товар>-1024-42-0.clean.glb`; форма с зерном краски в имени — отказ всей пачке «нет формы»."""
+    forma = tmp_path / 'd_1-1024-43-0.clean.glb'
+    forma.write_bytes(b'f')
+    rgba = tmp_path / 'rgba.png'
+    rgba.write_bytes(b'png')
+    vidno = []
+
+    def drajver(kontekst, root, suf, klyuchi, tovary, potolok, out):
+        d = klyuchi[klyuchi.index('--shape-dir') + 1]
+        vidno.extend(sorted(os.listdir(d)))
+        return 0.0
+
+    monkeypatch.setattr(G, '_drajver', drajver)
+    x = {'nomer': 'd:1', 'k': 'd_1', 'forma': str(forma), 'rgba': str(rgba), 'row': {}, 'dollary': 0.0, 'tovar': types.SimpleNamespace(papka=str(tmp_path / 't'))}
+    G._krasit(types.SimpleNamespace(dop={}, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
+    assert vidno == ['d_1-1024-42-0.clean.glb'] and x['pokr'] is None
