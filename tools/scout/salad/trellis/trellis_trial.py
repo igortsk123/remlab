@@ -130,6 +130,25 @@ def put_c_graph_error(r: dict, worker_py: str | None = None) -> str | None:
     return None
 
 
+def put_c_vbmv_error(r: dict, worker_py: str | None = None) -> str | None:
+    """Режим comfy-vbmv (конвейер 3): граф `comfy_vbmv_graph` и версия узлов `VBMV_EXT_REF` воркера == правилу. Берём только их из исходника, весь воркер не грузим."""
+    import ast
+    src = open(worker_py or os.path.join(HERE, 'worker_trellis.py'), encoding='utf-8').read()
+    nodes = [n for n in ast.parse(src).body
+             if (isinstance(n, ast.FunctionDef) and n.name == 'comfy_vbmv_graph')
+             or (isinstance(n, ast.Assign) and any(getattr(t, 'id', '') in ('VBMV_EXT_REF',) for t in n.targets))]
+    ns: dict = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'vbmv', 'exec'), ns)
+    if 'comfy_vbmv_graph' not in ns:
+        return 'в воркере нет графа comfy_vbmv_graph — режим comfy-vbmv недоступен'
+    if ns.get('VBMV_EXT_REF') != r['vbmv_ext_ref']:
+        return 'версия узлов ComfyUI-Trellis2 в воркере не та, что в правиле'
+    got = graph_canon_sha(ns['comfy_vbmv_graph']('0'))
+    if got != r['vbmv_sha256_kanon']:
+        return f"граф воркера comfy-vbmv не совпадает с правилом (sha {got[:12]}… ≠ {r['vbmv_sha256_kanon'][:12]}…)"
+    return None
+
+
 def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = None) -> str | None:
     """Путь С — только шаблон владельца как есть. `pixal3d-tex` (и флаги `--shape-dir` / `--tex-align`) разрешены ТОЛЬКО в режиме comfy
     (`--worker-env PIXTEX_SHAPE_FROM=comfy`) и при совпадении графа воркера с шаблоном (`put_c_graph_error`); «краска по нашей форме» без comfy — отказ.
@@ -149,6 +168,13 @@ def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = 
     if tg.isdigit():
         say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
         return None
+    shape_from = [str(x).strip() for x in (getattr(a, 'worker_env', None) or []) if str(x).strip().startswith('PIXTEX_SHAPE_FROM=')]
+    if shape_from and shape_from[-1] == r.get('vbmv_env') and getattr(a, 'model', None) in r['zapret_rezhimy']:      # конвейер 3: действует последнее значение
+        err = ('нужна форма --shape-dir' if not getattr(a, 'shape_dir', None) else
+               '--tex-align в этом режиме не применяется' if getattr(a, 'tex_align', None) else put_c_vbmv_error(r, worker_py))
+        if not err:
+            say(f"режим comfy-vbmv: покраска нашей сетки графом владельца ({', '.join(hits)}; TG 5491/5495)")
+        return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 5495)" if err else None
     comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
     comfy = comfy or put_c_d3d_opyt(a)                                   # проба Direct3D строится из того же графа шаблона — он обязан совпадать так же
     if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
