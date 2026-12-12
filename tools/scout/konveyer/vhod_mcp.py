@@ -145,6 +145,8 @@ def _dlya_seti(raw: bytes, r: dict) -> bytes:
     from PIL import Image
     with Image.open(io.BytesIO(raw)) as src:
         im = src.convert('RGBA')
+    if KF.ten(im) > KF.pravila(r)['ten_max']:                                 # тень впечатана в альфу — сеть не должна её видеть (З12)
+        im.putalpha(im.getchannel('A').point(lambda v: v if v >= 200 else 0))
     a = im.getchannel('A')
     if KF.zapolnenie(a) >= KF.pravila(r)['pryamougolnik_ot']:
         im = im.crop(a.point(lambda v: 255 if v >= KF.ALFA else 0).getbbox())
