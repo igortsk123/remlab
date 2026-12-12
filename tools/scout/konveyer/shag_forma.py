@@ -100,7 +100,37 @@ def kartochka(tovar, kontekst) -> dict:
     rz = _pasport_razmery(tovar)
     if rz:
         out.update(card_cm=rz, istochnik='pasport.vhod.razmery')
+        return out
+    import dimless as DL                                                            # единый источник правила «текстиль без высоты по природе» (подушка, плед, шторы)
+    role = out['role'] or ((getattr(kontekst, 'dop', None) or {}).get('roli') or {}).get(tovar.nomer) or ''
+    r2 = _pasport_razmery_2(tovar) if DL.bez_vysoty_po_prirode(role) else None
+    if r2:
+        out.update(card_cm=r2, istochnik='pasport.vhod.razmery (2 из 3; высота — с модели)')
     return out
+
+
+def _pasport_razmery_2(tovar) -> list | None:
+    """[Ш, None, Г] из паспорта, когда известны ширина и глубина, а высоты нет (текстиль): высоту дальше считает `vysota_s_modeli`."""
+    try:
+        with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
+            r = (json.load(f).get('vhod') or {}).get('razmery') or {}
+        sh, v, g = r.get('sh'), r.get('v'), r.get('g')
+        return [float(sh), None, float(g)] if sh and g and not v else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def vysota_s_modeli(card, syroj_sm) -> float | None:
+    """Высота текстиля с самой модели, не выдуманная: сырая форма (без прежней растяжки) масштабируется ОДНИМ числом так, чтобы две большие меры совпали с двумя известными
+    мерами карточки (ширина, глубина); оставшаяся, меньшая мера модели в этом масштабе и есть высота. `card` = [Ш, None, Г]; `syroj_sm` = три меры модели в см."""
+    try:
+        a, b, c = sorted((float(x) for x in syroj_sm), reverse=True)
+        p, q = sorted((float(card[0]), float(card[2])), reverse=True)
+    except (TypeError, ValueError):
+        return None
+    if min(a, b, c, p, q) <= 0:
+        return None
+    return round(c * (p + q) / (a + b), 1)
 
 
 def _fake_params(card_cm) -> dict:
@@ -239,6 +269,14 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['masshtabov_snyato'] = cut0
         except Exception as e:  # noqa: BLE001
             return NE_PROVERENO, f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}', chisla
+        if card[1] is None:                                                                   # текстиль без высоты по природе: высота — с модели (слово владельца TG 5048)
+            vys = vysota_s_modeli(card, chisla.get('syroj_bez_masshtaba_sm'))
+            if vys is None:
+                return NE_PROVERENO, 'высота текстиля с модели не посчитана: меры сырой формы не прочитаны', chisla
+            card = [card[0], vys, card[2]]
+            kar = dict(kar, card_cm=card)
+            chisla['karta_sm'] = card
+            chisla['vysota_s_modeli'] = {'sm': vys, 'syroj_sm': chisla.get('syroj_bez_masshtaba_sm'), 'istochnik': 'dimless: текстиль без высоты по природе'}
         out = os.path.join(td, 'glb_forma.glb')
         rep = RR.apply(glb_syroy, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=RR.STRETCH_LIMIT)
         if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:

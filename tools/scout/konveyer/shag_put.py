@@ -36,6 +36,7 @@ if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import views_gate as VG  # noqa: E402  ворота ракурсов (ветка p6)
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
+import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
 
 
 def _key(nomer: str) -> str:
@@ -104,6 +105,24 @@ def _razmerov(rz) -> int:
     return n
 
 
+_KODOM_ROLI = ('картина',)                      # рисует код (`wall_art`: рама + фото, размеры из MCP) — как зеркала «кодом»; запрет 3D — только ковры (слово владельца 09.12 TG 4349, 12.12 TG 5056)
+_KODOM_TEKST = 'картина — не нейросеть и не запрет 3D: рисует код (wall_art: рама + фото, размеры из MCP; слово владельца TG 4349, 5056)'
+
+
+def _kodom(role) -> bool:
+    return str(role or '').strip().lower() in _KODOM_ROLI
+
+
+def _tekstil_2_iz_3(role, rz) -> bool:
+    """Текстиль без высоты по природе (`dimless.bez_vysoty_po_prirode`: подушка, плед, шторы) и известны ширина с глубиной: 2 из 3 достаточно (слово владельца TG 5048)."""
+    if not DL.bez_vysoty_po_prirode(role):
+        return False
+    try:
+        return float((rz or {}).get('sh') or 0) > 0 and float((rz or {}).get('g') or 0) > 0 and not float((rz or {}).get('v') or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _forma_dostroit(kontekst, nomer: str) -> bool:
     """Достроит ли шаг «форма» габариты сам — по ЕГО же коду (`shag_forma.kartochka`): из dop["kartochki"][номер] (razmery_sm / params). Паспорт put ещё не записан — подставной товар без паспорта."""
     from types import SimpleNamespace
@@ -149,10 +168,12 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     pop = popytka_tovara(tovar)
     vyrezki = dop.get('vyrezki')
     role0 = (_inputs(vyrezki).get(nomer) or {}).get('role') or (dop.get('roli') or {}).get(nomer)       # тип проверяем раньше вырезки: ковёр и картине вырезка не нужна
+    if _kodom(role0):
+        return K.ne_primenyaetsya(_KODOM_TEKST)
     if role0:
         keep0, itog0 = NG.gate([nomer], rows={nomer: {'role': role0}}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
         if not keep0 and not itog0.get('no_3d_role_unknown'):
-            return _ne_proshla(f'тип не 3D: роль «{role0}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
+            return _ne_proshla(f'тип не 3D: роль «{role0}» — в 3D не делаем (ковёр; слово владельца TG 4964/4611)')
     if not vyrezki:
         return K.ne_provereno('не задана папка вырезок (kontekst.dop["vyrezki"])')
     cut = os.path.join(vyrezki, k + '.rgba.png')
@@ -165,15 +186,18 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     if row.get('input_png_sha256') != sha_cut:
         return K.ne_provereno('метка происхождения не совпала с файлом вырезки (файл менялся после записи метки): не берём')
     # --- отказы входа ДО генерации (совет 91 § 3): тип не 3D, нет размеров — «не годен с причиной», без трат
+    if _kodom(row.get('role')):
+        return K.ne_primenyaetsya(_KODOM_TEKST)
     keep, itog = NG.gate([nomer], rows={nomer: row}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
     if not keep:
         if itog.get('no_3d_role_unknown'):
             return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
-        return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр, картина; слово владельца TG 4964/4611)')
+        return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр; слово владельца TG 4964/4611)')
     rz, est_dannye = _razmery(dop, row, nomer)
     if not _razmerov(rz) and not est_dannye:
         return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
-    if _razmerov(rz) < 3 and not _forma_dostroit(kontekst, nomer):
+    tekstil2 = _tekstil_2_iz_3(role0 or row.get('role'), rz)                      # подушка/плед/шторы без высоты — норма (dimless), высоту даст модель на шаге «форма»
+    if _razmerov(rz) < 3 and not tekstil2 and not _forma_dostroit(kontekst, nomer):
         return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — шагу «форма» нужны все три, пропорции не проверить; генерацию не запускаем')
     if _vyrezka_pusta(cut):
         return _ne_proshla('вырезка пустая: на маске нет ни одного пикселя товара', chisla={'foto_glavnoe': pop['foto']})
@@ -185,6 +209,8 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     n_av = len(pv['usable'])
     zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note']}
     chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz)}
+    if tekstil2:
+        chisla['tretij_s_modeli'] = 'высота: текстиль без высоты по природе — берётся с модели на шаге «форма», не выдумывается'
     if not pv['known']:
         return K.ne_provereno(f'ракурсы не проверены: {pv["note"]}', chisla=chisla)
     bypass = [f'{a}={p}' for a, p in (dop.get('obhod') or {}).items() if VG.norm(a) == VG.norm(nomer)]      # только СВОЙ ключ: чужой ворота считают опечаткой и валят put (приёмка 97 P1-1)

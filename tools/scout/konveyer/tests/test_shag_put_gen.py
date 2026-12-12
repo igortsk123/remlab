@@ -368,6 +368,58 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     assert r.status == 'ne_provereno' and 'размеры не переданы' in r.prichina, 'нет данных — это не «нет размеров»'
 
 
+def _vhod_s_rolyu(role):
+    """Копия вырезки B с другой ролью в inputs.json (подушка, картина) — вход без правки общих фикстур."""
+    d = tempfile.mkdtemp(prefix='vy-', dir=TMP)
+    shutil.copyfile(os.path.join(VYR, B + '.rgba.png'), os.path.join(d, B + '.rgba.png'))
+    row = dict(json.load(open(os.path.join(VYR, 'inputs.json')))[SK[B]], role=role)
+    json.dump({SK[B]: row}, open(os.path.join(d, 'inputs.json'), 'w'), ensure_ascii=False)
+    return d
+
+
+def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
+    """Слово владельца TG 5048: подушка/плед/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
+    dva = {'sh': 50, 'g': 30, 'v': 0}
+    for role in ('подушка', 'плед', 'шторы'):
+        kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
+        r = S.run(tovar(B, kt), kt).proverit()
+        assert r.status == 'proshla' and r.chisla['razmerov_iz_3'] == 2 and 'tretij_s_modeli' in r.chisla, (role, r)
+    kt = kont(vyrezki=_vhod_s_rolyu('диван'), razmery={SK[B]: dva})
+    assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
+    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # у текстиля тоже нужны две меры: одной мало
+    assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
+
+
+def test_put_kartina_ne_zapret_a_kodom_kover_zapret():
+    """Слово владельца TG 4349/5056: картины рисует код (wall_art), запрет 3D — только ковры; ссылка на TG 4964/4611 для картины неверна."""
+    kt = kont(vyrezki=_vhod_s_rolyu('картина'))
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'ne_primenyaetsya' and 'код' in r.prichina and 'wall_art' in r.prichina and '4964' not in r.prichina, r
+    kz = kont(roli={SK[U]: 'картина'}, vyrezki=os.path.join(TMP, 'pusto'))                              # роль из dop['roli'], вырезки нет и не нужна
+    assert S.run(tovar(U, kz), kz).proverit().status == 'ne_primenyaetsya'
+    kc = kont()
+    rc = S.run(tovar(CARPET, kc), kc).proverit()
+    assert rc.status == 'ne_proshla' and 'тип не 3D' in rc.prichina and 'картина' not in rc.prichina, rc
+
+
+def test_vorota_pustoj_mcp_ne_otkaz_a_foto_kartochki():
+    """Слово владельца TG 5055: MCP не отдал ни одного кадра (папка пуста) — это не «ни один кадр не прошёл ворота»: путь odno по вырезке карточки."""
+    f75 = tempfile.mkdtemp(prefix='f75-', dir=TMP)
+    pusto, est = '112923_200000000000000501', '112923_200000000000000502'
+    json.dump([{'id': '112923:200000000000000501', 'files': []},
+               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
+    json.dump({'products': []}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
+    rules = S.VG.rules(None)
+    rules.update(foto75_dir=f75, mcp_shops=['112923'], verdicts={})
+    row = {'role': 'лампа', 'image_url': 'https://x/lamp.jpg', 'input_png_sha256': 'abc'}
+    pv = S.VG.product_views(pusto.replace('_', ':', 1), row, rules)
+    assert pv['known'] and [u['view'] for u in pv['usable']] == ['card'] and 'MCP не отдал' in pv['note'], pv
+    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но отвергнут: это настоящее «не прошёл ворота»
+    assert pv2['known'] and not pv2['usable'] and pv2['rejected'], pv2
+    pv3 = S.VG.product_views(pusto.replace('_', ':', 1), {'role': 'лампа'}, rules)                   # у карточки нет и своего фото — путь не придумываем
+    assert not pv3['usable'], pv3
+
+
 def test_put_sleduyushchee_foto_po_popytke():
     kt = kont()
     r = S.run(tovar(B, kt, {'foto_glavnoe': 1, 'seed_formy_plus': 0, 'seed_tekstury_plus': 0, 'put': None}), kt).proverit()

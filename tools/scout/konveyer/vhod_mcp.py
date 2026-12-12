@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""ВХОД КОНВЕЙЕРА ДЛЯ divan.ru — ИЗ MCP (слова владельца TG 5048, 5053, 5055–5060, 12.12; план `plans/divan-mcp-01.md`).
+
+Правила (одно общее место, без номеров товаров):
+  1. Размеры товара divan.ru — СНАЧАЛА из MCP (`characteristics`: Длина → ширина, Глубина/Ширина → глубина, Высота). Карточка/фид — только по той мере, которую MCP не дал; MCP главнее.
+  2. Размеров нет и в MCP (меньше трёх мер и не текстиль) → товар в конвейер НЕ ВХОДИТ: строка «нет размеров в MCP» на входе списка, а не «брак» внутри.
+     Товара вообще нет в MCP (нет его записи) → тоже не входит: «нет в MCP».
+  3. Исключение — текстиль без высоты по природе (`dimless.TEKSTIL_BEZ_VYSOTY`: подушка, плед, шторы): две меры достаточны, третью даёт модель на шаге «форма». Подставных размеров нет:
+     приор роли, пропорция меша и правило формы (`dimless.NOT_REFERENCE_RX`) в конвейер не идут.
+  4. Вырезка: нет в каталоге dev, но в MCP есть кадры (`foto75/<ключ>/v0.png`, PNG с альфой) → вход берётся оттуда; вход конвейера не зависит от каталога dev.
+  5. Ковёр — не 3D совсем (TG 4964/4611): на входе не нужен. Картина — НЕ запрет: рисует код (`wall_art`: рама + фото, размеры из MCP; слово владельца TG 4349, 5056) — в нейросеть не идёт.
+
+`sobrat()` — чистая функция (без сети): MCP-ответы приходят уже разобранными (`razmery_iz_mcp`). Кэш и вежливая пауза запросов — у клиента MCP, не здесь.
+CLI: python -m tools.scout.konveyer.vhod_mcp --spisok S --dop D.json --mcp-razmery M.json --foto75 DIR --papka-vhoda OUT [--magaziny 112923]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+
+SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if SCOUT not in sys.path:
+    sys.path.insert(0, SCOUT)
+import dimless as DL  # noqa: E402
+
+KOVER = ('ковёр', 'ковер')
+from .shag_put import _KODOM_ROLI as KODOM          # одна константа: картина рисует код, не нейросеть
+LINE_NET_RAZMEROV = 'нет размеров в MCP'
+LINE_NET_V_MCP = 'нет в MCP'
+LINE_KOVER = 'ковёр — не 3D'
+LINE_KODOM = 'картина — кодом (wall_art), в нейросеть не идёт'
+LINE_NET_VYREZKI = 'нет вырезки: ни в каталоге, ни в MCP'
+OSI = ('sh', 'g', 'v')
+
+
+def _chislo(s) -> float:
+    m = re.search(r'\d+(?:[.,]\d+)?', str(s))
+    return float(m.group(0).replace(',', '.')) if m else 0.0
+
+
+def razmery_iz_mcp(characteristics) -> dict:
+    """`characteristics` MCP (список {name,value} или словарь) → {'sh','g','v'} в см; чего нет — 0. «Глубина» главнее «Ширины» (у зеркала «Ширина» может быть толщиной)."""
+    items = characteristics.items() if isinstance(characteristics, dict) else [((c or {}).get('name') or (c or {}).get('title'), (c or {}).get('value')) for c in (characteristics or [])]
+    out = {'sh': 0.0, 'g': 0.0, 'v': 0.0}
+    gl = 0.0
+    for k, v in items:
+        k = str(k or '').strip().lower()
+        if k.startswith('длина'):
+            out['sh'] = _chislo(v)
+        elif k.startswith('ширина'):
+            out['g'] = _chislo(v)
+        elif k.startswith('глубина'):
+            gl = _chislo(v)
+        elif k.startswith('высота'):
+            out['v'] = _chislo(v)
+    if gl:
+        out['g'] = gl
+    return out
+
+
+def _est(x) -> bool:
+    try:
+        return float(x) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
+    """Решение по одному товару → {'reshenie': ok|tekstil|otsev|kover|kodom, 'razmery': {...}|None, 'prichina': str}.
+    mcp: None — товара нет в MCP (нет записи); {} или нули — MCP молчит по размерам. divan=False — не наш MCP-магазин: размеры карточки как есть, отсев делает шаг put прежним текстом."""
+    r = str(role or '').strip().lower()
+    if r in KOVER:
+        return {'reshenie': 'kover', 'razmery': None, 'prichina': LINE_KOVER}
+    if r in KODOM:
+        return {'reshenie': 'kodom', 'razmery': None, 'prichina': LINE_KODOM}
+    card = card or {}
+    if not divan:
+        z = {x: float(card.get(x) or 0) for x in OSI}
+        z['istochnik'] = {x: 'karta' for x in OSI if _est(z[x])}
+        return {'reshenie': 'ok', 'razmery': z, 'prichina': 'магазин без MCP: размеры карточки как есть (отсев — шагом put)'}
+    if mcp is None:
+        return {'reshenie': 'otsev', 'razmery': None, 'prichina': LINE_NET_V_MCP}
+    z, ist = {}, {}
+    for x in OSI:
+        if _est(mcp.get(x)):
+            z[x], ist[x] = float(mcp[x]), 'mcp'
+        elif _est(card.get(x)):
+            z[x], ist[x] = float(card[x]), 'karta (MCP молчит по этой мере)'
+        else:
+            z[x] = 0.0
+    z['istochnik'] = ist
+    n = sum(1 for x in OSI if _est(z[x]))
+    if n == 3:
+        return {'reshenie': 'ok', 'razmery': z, 'prichina': ''}
+    if n == 2 and DL.bez_vysoty_po_prirode(r) and not _est(z['v']):
+        return {'reshenie': 'tekstil', 'razmery': z, 'prichina': 'текстиль без высоты по природе: 2 из 3, высота — с модели'}
+    return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не текстиль'}
+
+
+def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=('112923',)) -> dict:
+    """Фильтр списка на входе + новый dop-патч (размеры из MCP) + папка вырезок (каталог + MCP-кадры там, где в каталоге нет).
+    mcp_razmery: номер → None (нет в MCP) | {sh,g,v}. Вырезки: файлы каталога копируются/линкуются как есть, недостающие берутся из `foto75/<ключ>/v0.png` с меткой происхождения."""
+    roli = dop.get('roli') or {}
+    karta = dop.get('razmery') or {}
+    kart = dop.get('kartochki') or {}
+    vh_iz = os.path.join(vyrezki_iz, 'inputs.json')
+    inputs = {}
+    if os.path.isfile(vh_iz):
+        with open(vh_iz, encoding='utf-8') as f:
+            inputs = json.load(f)
+    os.makedirs(vyrezki_v, exist_ok=True)
+    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kover': [], 'kodom': [], 'vyrezka_iz_mcp': [], 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
+    ostalis, otsev, novye_razmery, novye_inputs = [], {}, {}, {}
+    for n in nomera:
+        k = n.replace(':', '_', 1)
+        role = roli.get(n) or (inputs.get(n) or {}).get('role') or (kart.get(n) or {}).get('role') or ''
+        divan = n.split(':')[0] in set(magaziny)
+        res = reshit(role, karta.get(n), mcp_razmery.get(n), divan)
+        if res['reshenie'] in ('kover', 'kodom'):
+            otsev[n] = res['prichina']
+            itog['kover' if res['reshenie'] == 'kover' else 'kodom'].append(n)
+            continue
+        if res['reshenie'] == 'otsev':
+            otsev[n] = res['prichina']
+            itog['otsev'][res['prichina'].split(':')[0]] = itog['otsev'].get(res['prichina'].split(':')[0], 0) + 1
+            continue
+        src = os.path.join(vyrezki_iz, k + '.rgba.png')
+        row = inputs.get(n)
+        mcp_png = os.path.join(foto75, k, 'v0.png')
+        dst = os.path.join(vyrezki_v, k + '.rgba.png')
+        if os.path.isfile(src) and row:
+            _linkovat(src, dst)
+            novye_inputs[n] = row
+        elif divan and os.path.isfile(mcp_png):
+            shutil.copyfile(mcp_png, dst)
+            from .kontrakt import sha_fayla
+            novye_inputs[n] = {'role': role, 'name': (kart.get(n) or {}).get('name') or k, 'image_url': 'mcp:' + os.path.relpath(mcp_png, foto75),
+                               'input_png_sha256': sha_fayla(dst), 'istochnik': 'MCP foto75 v0 (в каталоге dev вырезки нет)'}
+            itog['vyrezka_iz_mcp'].append(n)
+        else:
+            otsev[n] = LINE_NET_VYREZKI
+            itog['otsev'][LINE_NET_VYREZKI] = itog['otsev'].get(LINE_NET_VYREZKI, 0) + 1
+            continue
+        ostalis.append(n)
+        novye_razmery[n] = res['razmery']
+        if res['reshenie'] == 'tekstil':
+            itog['tekstil'] += 1
+        elif divan:
+            itog['ok_iz_mcp'] += 1
+            ist = res['razmery']['istochnik']
+            if all(v == 'mcp' for v in ist.values()):
+                itog['razmer_iz_mcp_polnyj'] += 1
+            else:
+                itog['razmer_dopolnen_kartoy'] += 1
+        else:
+            itog['ok_kartochka_magazin_bez_mcp'] += 1
+    with open(os.path.join(vyrezki_v, 'inputs.json'), 'w', encoding='utf-8') as f:
+        json.dump(novye_inputs, f, ensure_ascii=False, indent=1)
+    dop2 = dict(dop)
+    dop2['vyrezki'] = vyrezki_v
+    dop2['razmery'] = {**karta, **novye_razmery}
+    return {'ostalis': ostalis, 'otsev': otsev, 'dop': dop2, 'itog': itog}
+
+
+def _linkovat(src: str, dst: str) -> None:
+    if os.path.lexists(dst):
+        os.remove(dst)
+    try:
+        os.symlink(os.path.abspath(src), dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--spisok', required=True)
+    ap.add_argument('--dop', required=True)
+    ap.add_argument('--mcp-razmery', required=True, help='JSON: номер → null (нет в MCP) | {sh,g,v}')
+    ap.add_argument('--foto75', required=True)
+    ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
+    ap.add_argument('--magaziny', default='112923')
+    a = ap.parse_args(argv)
+    nomera = [s.strip() for s in open(a.spisok, encoding='utf-8') if s.strip()]
+    dop = json.load(open(a.dop, encoding='utf-8'))
+    mcp = json.load(open(a.mcp_razmery, encoding='utf-8'))
+    out = a.papka_vhoda
+    os.makedirs(out, exist_ok=True)
+    res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), tuple(a.magaziny.split(',')))
+    with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(res['ostalis']) + '\n')
+    with open(os.path.join(out, 'otsev.txt'), 'w', encoding='utf-8') as f:
+        for n, why in res['otsev'].items():
+            f.write(f'{n}\t{why}\n')
+    with open(os.path.join(out, 'dop.json'), 'w', encoding='utf-8') as f:
+        json.dump(res['dop'], f, ensure_ascii=False, indent=1)
+    with open(os.path.join(out, 'itog.json'), 'w', encoding='utf-8') as f:
+        json.dump(res['itog'], f, ensure_ascii=False, indent=1)
+    print(json.dumps(res['itog'], ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

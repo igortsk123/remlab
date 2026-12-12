@@ -150,9 +150,10 @@ def product_views(sku: str, row: dict | None = None, r: dict | None = None) -> d
     base = foto_dir(r)
     idx = _load(os.path.join(base, 'index.json')) if base else None
     ent = next((e for e in (idx or []) if norm(e.get('id', '')) == key), None)
-    if ent is None:
-        if shop not in [str(s) for s in r['mcp_shops']] and row and (row.get('image_url') or row.get('input_png_sha256')):
-            out.update(known=True, note='фото карточки (магазин не отдаёт ракурсов)')
+    mcp_pusto = ent is not None and not ent.get('files')      # запись в index есть, кадров нет: MCP не отдал ракурсов — это не «ни один кадр не прошёл ворота» (слово владельца TG 5055)
+    if ent is None or mcp_pusto:
+        if (mcp_pusto or shop not in [str(s) for s in r['mcp_shops']]) and row and (row.get('image_url') or row.get('input_png_sha256')):
+            out.update(known=True, note='фото карточки (MCP не отдал ракурсов)' if mcp_pusto else 'фото карточки (магазин не отдаёт ракурсов)')
             out['usable'].append({'view': 'card', 'path': str(row.get('image_url') or '')})
             return out
         out['note'] = 'товара нет в foto75/index.json — ракурсы не проверены' if idx is not None else f'нет {os.path.join(base, "index.json")} — ракурсы не проверены'
