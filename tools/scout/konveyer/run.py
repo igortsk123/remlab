@@ -175,6 +175,7 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
+        self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
         self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
         self.prichina_ne_godem = ''
@@ -211,6 +212,14 @@ def _kod_bez_novogo_vhoda(st: Sostoyanie, sh: dict, z: dict | None, dsha: str, k
     return bool(sh.get('mashina')) and st.pas.vyhod_na_meste(z['imya'])
 
 
+NE_PRIM_VEDET = ('put', 'forma')   # шаги, чьё ne_primenyaetsya = «не меш, плоскость рисует код» → все следующие шаги тоже ne_primenyaetsya (совет 297 § 1.2); `cfg['ne_primenyaetsya_vedet_dalshe']` — иначе
+
+
+def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg: dict) -> None:
+    if status == 'ne_primenyaetsya' and imya in cfg.get('ne_primenyaetsya_vedet_dalshe', NE_PRIM_VEDET):
+        st.ne_prim = f'шаг {imya}: {prichina}'
+
+
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
@@ -219,14 +228,20 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     dsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst, bez_koda=True)
     st.dannye[imya] = dsha
     if st.stop is None and pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho) and _kod_bez_novogo_vhoda(st, sh, z, dsha, kontekst):
+        if z:
+            _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)
         return 'propusk', None, vsha                                                # сменился только код шага, вход тот же, результат цел — не пересчитываем
     if st.stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
         if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
             st.stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'            # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
+        if z:
+            _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)   # шаг не менялся, «не относится» всё равно ведёт дальше
         return 'propusk', None, vsha                                                # ничего не изменилось — стоит 0
     if st.stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
         return 'propusk', None, vsha                                                # «не запускался» уже записано при том же входе — повтор стоит 0
     tovar.razresheno = frozenset(sh.get('vhod', []))                               # шаг читает ТОЛЬКО объявленные в shagi.json входы
+    if st.ne_prim is not None and st.stop is None:
+        return 'rez', K.ne_primenyaetsya(st.ne_prim), vsha                       # не ne_provereno: шаг к товару не относится, а не «не успели»
     if st.stop is not None:
         return 'rez', K.ne_provereno(f'не запускался: {st.stop}'), vsha
     if R['f'] is None:
@@ -307,6 +322,7 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     st.schitano.append(imya)
     if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
         st.stop = f'шаг {imya} не прошёл: {rez.prichina}'
+    _ne_prim_zapomnit(st, imya, rez.status, rez.prichina, cfg)
 
 
 def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
@@ -314,6 +330,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
     75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
     for st in sostoyaniya:
         st.stop = None
+        st.ne_prim = None
     for imya in cfg['poryadok']:
         R = razobrat_shag(imya, cfg, podmena)
         if R['f_paket'] is None:

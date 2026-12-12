@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -68,6 +69,12 @@ def env_from_file() -> None:
                 os.environ.setdefault(k, v)
 
 
+def zapros_ne_ushel(e: BaseException) -> bool:
+    """Ошибка до отправки запроса: имя не разрешилось (socket.gaierror) или соединение отказано — запрос на сервер не попал, повтор безопасен для любого метода."""
+    reason = getattr(e, 'reason', e)
+    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+
+
 def api(path: str, method: str = 'GET', body: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else (b'' if method == 'POST' else None)
     req = urllib.request.Request(f'{API}{path}', data=data, method=method,
@@ -88,7 +95,9 @@ def api(path: str, method: str = 'GET', body: dict | None = None) -> tuple[int, 
         except (urllib.error.URLError, OSError) as e:
             # 12.12 10:04: секундный сбой DNS («Temporary failure in name resolution») уронил опрос группы → все 4 группы остановились, 7+7 товаров not_run.
             # Сетевая ошибка — не ответ API: ждём и повторяем (до ~5 мин), потом — исключение как раньше.
-            if popytka == NET_POPYTOK - 1:
+            # Повтор — только если запрос НЕ ушёл (DNS не разрешился / соединение отказано) или метод GET (читает, ничего не меняет): таймаут POST/DELETE
+            # после отправки мог уже выполниться на стороне Salad — повтор создал бы группу дважды (совет 297 § 1.1).
+            if popytka == NET_POPYTOK - 1 or not (method == 'GET' or zapros_ne_ushel(e)):
                 raise
             print(f'{time.strftime("%H:%M:%S")} сеть: {type(e).__name__}: {e} — повтор {popytka + 1}/{NET_POPYTOK - 1} через {NET_PAUZA_S} с', flush=True)
             time.sleep(NET_PAUZA_S)
