@@ -41,7 +41,8 @@ NASTROJKA = os.path.join(HERE, 'konvejery.json')
 NOMER = re.compile(r'(?<!\d)(\d{4,6})_(\d{10,25})(?!\d)')
 VIDY = ('ok', 'proverka', 'brak', '?', 'net')
 SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НЕ ПРОВЕРЕН', 'net': 'НЕТ МОДЕЛИ'}
-ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak'}
+ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak', 'на проверке': 'proverka'}
+PEREPROVERKA = 'брак — перепроверяем новым правилом'                                # подпись брака, который директор не назвал настоящим (конвейер: `brak_podpis`)
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
@@ -224,6 +225,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     vid = ITOG_SLOVOM.get(z['itog'], '?')
     zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
     v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
+    if chelovek and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
+        v['nastoyashchij'] = True
 
 
 def maski_itogov(k: dict) -> list[str]:
@@ -338,7 +341,7 @@ CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;backgro
        '.tabs button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #999;border-radius:8px;background:#eee}.tabs button.on{background:#222;color:#fff}'
        '.sum{font-weight:600;margin:8px 0}.help{color:#555;font-size:13px}.row{background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}'
        '.h{display:flex;justify-content:space-between;gap:8px;align-items:center}.v{font-weight:700;border-radius:6px;padding:3px 10px;white-space:nowrap}'
-       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
+       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
        '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.pair>img{width:260px;max-width:100%;height:auto;border-radius:6px}.ver{flex:1;min-width:300px}'
        '.mv{height:380px;background:#f1f1f1;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}'
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
@@ -356,11 +359,20 @@ JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0
       'b.dataset.src=a.dataset.src;a.dataset.src=was;var t=a.textContent;a.textContent=a.dataset.t;a.dataset.t=t;off(b);on(b)});</script>')
 
 
-def znachok(vid: str) -> str:
+def metka_versii(v: dict, k: dict) -> str:
+    """Подпись брака версии: конвейер под перепроверкой (`brak_podpis`), версия — брак, директор не назвал его настоящим, модель сделана до метки `brak_podpis_do` (новые модели — без подписи)."""
+    do = k.get('brak_podpis_do')
+    return PEREPROVERKA if (k.get('brak_podpis') and v['vid'] == 'brak' and not v.get('nastoyashchij')
+                            and (not do or v['kogda'] <= datetime.fromisoformat(do).timestamp())) else ''
+
+
+def znachok(vid: str, metka: str = '') -> str:
+    if metka and vid == 'brak':
+        return f'<span class="v brak pere">{S.esc(metka.upper())}</span>'
     return f'<span class="v {"q" if vid == "?" else vid}">{SLOVA[vid]}</span>'
 
 
-def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szhimat: bool) -> str:
+def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     rel = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
     v['fajl'] = rel
     rel2 = v.get('gotovaya_fajl') or ''
@@ -369,9 +381,11 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
     v['gotovaya_fajl'] = rel2
     h = '<div class=ver>'
     if podpis:
-        h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"])} {S.esc(v["pochemu"])}</div>'
+        h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"], metka)} {S.esc(v["pochemu"])}</div>'
     else:
         h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
+    if metka and v['vid'] == 'brak':
+        h += f'<div class=help><b>{S.esc(metka[:1].upper() + metka[1:])}</b></div>'
     if v.get('proverka'):
         h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
     h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
@@ -380,7 +394,7 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
     return h + '</div>'
 
 
-def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool) -> str:
+def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
     foto = foto_na_stranitsu(t.get('foto'), nomer, out)
@@ -390,9 +404,9 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         podpis = ''
         if len(vidimye) > 1:
             podpis = 'Новая модель:' if i == len(vidimye) - 1 else ('Принятая модель:' if v['odobrena'] else 'Прежняя модель:')
-        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat)
+        bloki += blok_versii(nomer, v, podpis, out, kesh, szhimat, v.get('metka', ''))
     pochemu = '' if vidimye else f'<div class=why>{S.esc(t["pochemu"])}</div>'
-    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid)}</div>'
+    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
             f'{pochemu}<div class=pair>{pic}{bloki}</div></div>')
 
 
@@ -440,17 +454,22 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         s_modelyu = [(n, t) for n, t in ryady if t['versii']]
         bez = [(n, t) for n, t in ryady if not t['versii']]
         schet = {v: sum(x == v for x in vidy.values()) for v in VIDY}
-        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye) for n, t in s_modelyu]
+        for t in tovary.values():
+            for v in t['versii'].values():
+                v['metka'] = metka_versii(v, k)
+        metka = lambda n, t: (pokazat(t)[-1].get('metka') or '') if vidy[n] == 'brak' else ''  # noqa: E731  значок товара — как у показанной (последней) модели
+        perepr = sum(bool(metka(n, t)) for n, t in tovary.items())
+        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n, t)) for n, t in s_modelyu]
         versii = [v for _, t in s_modelyu for v in pokazat(t)]
-        itog[key] = dict(schet, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v['fajl'] for v in versii))
+        itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v['fajl'] for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in s_modelyu}
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]} · не проверен {schet["?"]}</div>'
+        telo = (f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}' + (f' (из них перепроверяем новым правилом — {perepr})' if perepr else '') + f' · не проверен {schet["?"]}</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'
-                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat) for n, t in bez) + '</details>')
+                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n, t)) for n, t in bez) + '</details>')
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
