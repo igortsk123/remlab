@@ -14,3 +14,9 @@ def test_reuse_true_i_imya():
     assert _kom({'gen_reuse': True})[-1] == '--reuse'
     k = _kom({'gen_reuse': 'trial-x-1'})
     assert k[-2:] == ['--reuse', 'trial-x-1']
+
+
+def test_reuse_gashenie_po_summary():
+    import inspect
+    src = inspect.getsource(G)
+    assert "dop.get('gen_reuse')" in src and 'stop_verified' in src

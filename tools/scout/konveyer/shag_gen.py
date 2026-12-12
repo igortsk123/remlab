@@ -283,7 +283,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
     finally:
         pogashena = False
-        for i in range(STOP_TRIES):
+        for i in range(0 if dop.get('gen_reuse') else STOP_TRIES):                # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
             try:
                 if zapusk(stop_cmd, log, env, TRELLIS_DIR) == 0:
                     pogashena = True
@@ -293,6 +293,8 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki = _svodki(out)
+    if dop.get('gen_reuse'):
+        pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki)
     _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
