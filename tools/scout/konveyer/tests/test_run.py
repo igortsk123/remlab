@@ -164,8 +164,12 @@ def test_smena_vhoda_i_otkaz():
             CHISLO[k] = 0
         R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
         assert CHISLO == {'put': 1, 'gen': 1, 'forma': 1}
-        # сменилась версия кода шага gen: gen заново; выход тот же по sha → вход forma не изменился, forma НЕ пересчитывается
+        # сменилась только версия кода ПЛАТНОГО шага gen, вход тот же: gen не пересчитывается (деньги и готовое не жжём), прогон остаётся готовым
         s = R.vypolnit([N1], kont(d), CFG, {**mk_shagi(), 'gen': (mk_shagi()['gen'][0], '2')}, log=tihij)
+        assert s['tovary'][N1]['schitano'] == [] and CHISLO == {'put': 1, 'gen': 1, 'forma': 1}, (s['tovary'][N1], CHISLO)
+        assert s['tovary'][N1]['itog'] == 'gotovo'
+        # то же, но с dop['pereschet']: gen заново; выход тот же по sha → вход forma не изменился, forma НЕ пересчитывается
+        s = R.vypolnit([N1], kont(d, dop={'pereschet': True}), CFG, {**mk_shagi(), 'gen': (mk_shagi()['gen'][0], '2')}, log=tihij)
         assert s['tovary'][N1]['schitano'] == ['gen'] and CHISLO == {'put': 1, 'gen': 2, 'forma': 1}, (s['tovary'][N1], CHISLO)
         assert s['tovary'][N1]['itog'] == 'gotovo'
         # другое фото на входе (put дал другой rgba): все три заново
@@ -174,6 +178,49 @@ def test_smena_vhoda_i_otkaz():
         # отказ формы: итог ne_gotovo с причиной
         s = R.vypolnit([N2], kont(d), CFG, mk_shagi(otkaz_forma=True), log=tihij)
         assert s['tovary'][N2]['itog'] == 'ne_gotovo' and 'наклон' in s['tovary'][N2]['prichina']
+
+
+def test_smena_koda_platnogo_shaga_ne_zhzhet_i_ne_teryaet():
+    '''Потеря 258224 (12.12): после правки кода платный gen пересчитался, дал отказ — и затёр готовый результат. Код-только-смена платного шага — 0 пересчётов; файлы целы.'''
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        p0 = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        glb0 = p0.zapis('gen')['vyhod']['glb_syroy']
+        assert p0.zapis('gen')['dannye_sha'] and p0.gotov()
+        # новая версия кода gen, и он бы упал: вызова нет вообще
+        s = R.vypolnit([N1], kont(d), CFG, {**mk_shagi(upadi_gen=True), 'gen': (mk_shagi(upadi_gen=True)['gen'][0], '3')}, log=tihij)
+        assert CHISLO['gen'] == 1 and s['tovary'][N1]['itog'] == 'gotovo' and s['potracheno_zapusk'] == 0
+        p1 = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert p1.zapis('gen')['status'] == 'proshla' and p1.zapis('gen')['vyhod']['glb_syroy'] == glb0
+        # другой вход (put дал другое фото): gen по смыслу новый — считается
+        s = R.vypolnit([N1], kont(d), CFG, mk_shagi(tekst='другое фото', ver='9'), log=tihij)
+        assert 'gen' in s['tovary'][N1]['schitano']
+
+
+def test_neudachnaya_novaya_popytka_ne_zatiraet_proshedshij_rezultat():
+    '''Ни при каком повторе платный шаг с прошедшим результатом не заменяется отказом/«не проверено»: запись и файл остаются, в паспорте — ne_zatert.'''
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        pas = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        glb0 = pas.zapis('gen')['vyhod']['glb_syroy']
+        # прямо: шаг упал при новой попытке (результат не «прошла»)
+        st = R.Sostoyanie(N1, kont(d), CFG, tihij)
+        k = kont(d)
+        R._zapisat_rez(st, 'gen', K.ne_provereno('форма не получена: no_health'), 'новый-хеш', 0.0, CFG, k)
+        pas = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        z = pas.zapis('gen')
+        assert z['status'] == 'proshla' and z['vyhod']['glb_syroy'] == glb0 and pas.vyhod_na_meste('gen')
+        assert pas.zapis('forma') is not None and pas.gotov(), 'следующие шаги и итог не сняты'
+        assert pas.d['ne_zatert'][0]['shag'] == 'gen' and 'no_health' in pas.d['ne_zatert'][0]['prichina'] and st.sokhraneno == ['gen']
+        # а если прежний результат НЕ прошёл — новая попытка записывается как обычно
+        st2 = R.Sostoyanie(N2, kont(d), CFG, tihij)
+        R._zapisat_rez(st2, 'gen', K.ne_provereno('нет'), 'h1', 0.0, CFG, k)
+        R._zapisat_rez(st2, 'gen', K.ne_provereno('опять нет'), 'h2', 0.0, CFG, k)
+        assert P.Pasport.otkryt(K.papka_tovara(d, N2), N2).zapis('gen')['prichina'] == 'опять нет' and st2.sokhraneno == []
 
 
 def test_otkaz_ostanavlivaet_sleduyushchie():

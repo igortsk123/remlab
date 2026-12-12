@@ -143,7 +143,8 @@ def popytka_shaga(cfg_shaga: dict, tovar: K.Tovar) -> dict:
     return {k: pop[k] for k in cfg_shaga.get('popytka', []) if pop.get(k) not in (None, 0, False, '')}
 
 
-def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh=None, kontekst=None) -> str:
+def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh=None, kontekst=None, bez_koda: bool = False) -> str:
+    """Хеш входа шага. `bez_koda` — тот же вход без версии кода шага («данные»): равен у записи и сейчас → сменился только код, вход по смыслу тот же."""
     sha_vhodov = {}
     for f in cfg_shaga.get('vhod', []):
         p = tovar.fayly.get(f)
@@ -158,7 +159,7 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
             sha_vhodov['vneshnij'] = f'oshibka:{type(e).__name__}'
     else:
         sha_vhodov['nomer'] = tovar.nomer
-    return K.vhod_sha_shaga(imya, versiya, sha_vhodov)
+    return K.vhod_sha_shaga(imya, '' if bez_koda else versiya, sha_vhodov)
 
 
 class Sostoyanie:
@@ -174,6 +175,8 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
+        self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
+        self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
         self.prichina_ne_godem = ''
         self.ne_godem = True
 
@@ -197,11 +200,26 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
     return {'imya': imya, 'sh': sh, 'f': f, 'versiya': versiya, 'net': net, 'f_vnesh': f_vnesh, 'f_paket': f_paket}
 
 
+def _kod_bez_novogo_vhoda(st: Sostoyanie, sh: dict, z: dict | None, dsha: str, kontekst: K.Kontekst) -> bool:
+    """Прошедший ПЛАТНЫЙ шаг (машина), у которого вход по смыслу тот же (хеш без версии кода совпал с записанным), а изменился только код модуля, не пересчитывается:
+    правка кода не должна жечь деньги и терять готовое (потеря 258224, 12.12). Свободные шаги считаются как раньше (смена кода формы пересчитывает форму за 0 долл.).
+    Принудительно — dop['pereschet']. У записей без dannye_sha (до этой правки) — как раньше."""
+    if (kontekst.dop or {}).get('pereschet'):
+        return False
+    if not z or z.get('status') != 'proshla' or not z.get('dannye_sha') or z['dannye_sha'] != dsha:
+        return False
+    return bool(sh.get('mashina')) and st.pas.vyhod_na_meste(z['imya'])
+
+
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
     vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
     z = pas.zapis(imya)
+    dsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst, bez_koda=True)
+    st.dannye[imya] = dsha
+    if st.stop is None and pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho) and _kod_bez_novogo_vhoda(st, sh, z, dsha, kontekst):
+        return 'propusk', None, vsha                                                # сменился только код шага, вход тот же, результат цел — не пересчитываем
     if st.stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
         if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
             st.stop = f'шаг {imya} не прошёл: {z.get("prichina", "")}'            # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
@@ -270,7 +288,18 @@ def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
 def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: float, cfg: dict, kontekst: K.Kontekst) -> None:
     if not rez.vremya_s:
         rez.vremya_s = round(time.time() - t0, 3)
-    st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'])
+    z0 = st.pas.zapis(imya)
+    if cfg['shagi'].get(imya, {}).get('mashina') and rez.status != 'proshla' and z0 and z0['status'] == 'proshla' and st.pas.vyhod_na_meste(imya):
+        # неудачная новая попытка платного шага не затирает прошедший результат: запись и файлы остаются, в паспорт — строка ne_zatert (не в popytki: лимиты переделок не трогаем) и деньги
+        st.pas.d.setdefault('ne_zatert', []).append({'shag': imya, 'status': rez.status, 'prichina': str(rez.prichina)[:200], 'dollary': round(float(rez.dollary), 6)})
+        st.pas.d['dollary_vsego'] = round(st.pas.d['dollary_vsego'] + float(rez.dollary), 6)
+        st.pas.zapisat()
+        kontekst.potracheno += rez.dollary
+        st.dollary += rez.dollary
+        st.schitano.append(imya)
+        st.sokhraneno.append(imya)
+        return
+    st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'], dannye_sha=st.dannye.get(imya))
     st.tovar.fayly = st.pas.fayly()
     kontekst.potracheno += rez.dollary
     st.dollary += rez.dollary
@@ -474,7 +503,7 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             pas.zapisat()
             itog = pas.d['itog']
         rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
-                          'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6)})
+                          'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno})
     return rezultaty
 
 

@@ -196,8 +196,23 @@ class Pasport:
             self._sbrosit_itog(f'сняты шаги {", ".join(snyato)}: {prichina}')
         return snyato
 
-    def zapisat_shag(self, imya: str, rez: K.Rezultat, vhod_sha: str, poryadok) -> list:
-        """Записать результат шага. → имена снятых следующих шагов (новый выход, другой статус — следующие шаги устарели)."""
+    def vyhod_na_meste(self, imya: str) -> bool:
+        """Запись шага есть, и каждый её выходной файл лежит на диске с тем же sha (прошедший результат цел)."""
+        z = self.zapis(imya)
+        if z is None:
+            return False
+        for put, sha in (z.get('vyhod') or {}).values():
+            p = self.abs_put(put)
+            if not os.path.isfile(p) or K.sha_fayla(p) != sha:
+                return False
+        return True
+
+    def gotov(self) -> bool:
+        return self.d['itog'].get('status') == 'gotovo'
+
+    def zapisat_shag(self, imya: str, rez: K.Rezultat, vhod_sha: str, poryadok, dannye_sha: str | None = None) -> list:
+        """Записать результат шага. → имена снятых следующих шагов (новый выход, другой статус — следующие шаги устарели).
+        `dannye_sha` — хеш входа БЕЗ версии кода шага: по нему run.py отличает «сменился код» от «сменился вход» (платный шаг при смене одного кода не пересчитывается)."""
         poryadok = list(poryadok)
         if imya not in poryadok:
             raise K.KontraktError(f'шага {imya!r} нет в порядке {poryadok}')
@@ -210,6 +225,8 @@ class Pasport:
         staraya = self.zapis(imya)
         novaya = {'imya': imya, 'status': rez.status, 'prichina': rez.prichina, 'chisla': rez.chisla, 'vhod_sha': vhod_sha,
                   'vyhod': vyhod, 'vremya_s': round(float(rez.vremya_s), 3), 'dollary': round(float(rez.dollary), 6)}
+        if dannye_sha:
+            novaya['dannye_sha'] = dannye_sha
         izmenilos = staraya is None or staraya['status'] != novaya['status'] or \
             {k: v[1] for k, v in (staraya.get('vyhod') or {}).items()} != {k: v[1] for k, v in vyhod.items()}
         snyato = self.snyat_posle(imya, poryadok, prichina=f'шаг {imya} дал другой результат') if izmenilos else []
