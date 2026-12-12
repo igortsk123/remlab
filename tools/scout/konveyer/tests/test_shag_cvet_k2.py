@@ -1,0 +1,65 @@
+"""Цвет к2: главный материал, выравнивание полос только на ровной краске, пределы сдвига, мерка владельца. Без Chromium и без моделей."""
+import numpy as np
+
+from tools.scout.konveyer import shag_cvet_k2 as K2
+
+P = K2.DEFAULTS
+
+
+def test_centr_materiala_bolshoj_cvet_a_ne_shcheli_i_metall():
+    lab = np.array([[48, 16, 20]] * 80 + [[12, 2, 2]] * 10 + [[75, 0, 0]] * 10, float)
+    c = K2.centr_materiala(lab, np.ones(len(lab)))
+    assert np.allclose(c, [48, 16, 20], atol=1)
+    m = K2.v_materiale(lab, c, P)
+    assert m.sum() == 80
+
+
+def test_vyrovnyat_ubiraet_polosy_tolko_v_materiale():
+    c = np.array([48.0, 16.0, 20.0])
+    lab = np.tile(c, (10, 10, 1))
+    lab[::2, :, 0] += 6                       # полосы
+    lab[0, 0] = [10, 0, 0]                    # щель ящика
+    out = K2.vyrovnyat(lab, K2.v_materiale(lab, c, P), c, P)
+    assert np.abs(out[1:, :, 0] - 48).max() < 1.0 and np.allclose(out[0, 0], [10, 0, 0])
+
+
+def test_rovnost_foto_otlichaet_krasku_ot_risunka():
+    rng = np.random.default_rng(0)
+    maska = np.ones((120, 120), bool)
+    kraska = np.tile([48.0, 16.0, 20.0], (120, 120, 1))
+    kraska[60, :, 0] = 8                      # одна щель
+    derevo = np.tile([48.0, 16.0, 20.0], (120, 120, 1))
+    derevo[..., 0] += rng.normal(0, 5, (120, 120))
+    assert K2.rovnost_foto(kraska, maska, P) < P['rovno_mad'] < K2.rovnost_foto(derevo, maska, P)
+
+
+def test_rovnyj_blesk_tolko_v_materiale(monkeypatch):
+    import io
+    import sys
+    import types
+
+    from PIL import Image
+    karta = np.zeros((4, 4, 3), np.uint8)
+    karta[...] = (200, 150, 100)
+    karta[0, 0] = (255, 40, 250)                                   # металлическая опора вне материала
+    buf = io.BytesIO()
+    Image.fromarray(karta).save(buf, 'PNG')
+    png = buf.getvalue()
+    A = types.SimpleNamespace(image_bytes=lambda j, b, ii: b, view_bytes=lambda j, b, i: b)
+    monkeypatch.setitem(sys.modules, 'a1_tone', A)
+    j = {'materials': [{'pbrMetallicRoughness': {'metallicRoughnessTexture': {'index': 0}}}], 'textures': [{'source': 0}],
+         'images': [{'bufferView': 0}], 'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': len(png)}], 'buffers': [{'byteLength': len(png)}]}
+    maska = np.ones((4, 4), bool)
+    maska[0, 0] = False
+    nj, nb, ok = K2.rovnyj_blesk(j, png, maska)
+    v = nj['bufferViews'][0]
+    out = np.array(Image.open(io.BytesIO(nb[v['byteOffset']:v['byteOffset'] + v['byteLength']])).convert('RGB'))
+    assert ok and tuple(out[1, 1]) == (255, 150, 0) and tuple(out[0, 0]) == (255, 40, 250)
+
+
+def test_merka_vladelca_i_predel_sdviga():
+    foto = np.array([48.0, 16.0, 20.0])
+    assert K2.merka(foto, foto + [-4, 1, 1], P)['ok']
+    assert not K2.merka(foto, foto + [-6, 0, 0], P)['ok']     # темнее чем на 5
+    assert not K2.merka(foto, foto + [4, 3, 3], P)['ok']      # ΔE больше 5
+    assert np.allclose(K2.ogranichit(np.array([40.0, -40.0, 3.0]), P), [18, -12, 3])

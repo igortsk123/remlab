@@ -8,7 +8,7 @@
   "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "gen": {"modul": "tools.scout.konveyer.shag_gen_k2", "vhod": ["rgba"], "popytka": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.05, "versiya": "1"},
   "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
-  "cvet": {"modul": "tools.scout.konveyer.shag_cvet", "vhod": ["glb_forma", "rgba"], "popytka": ["chasti_po_materialam", "seed_tekstury_plus"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "2"},
+  "cvet": {"modul": "tools.scout.konveyer.shag_cvet_k2", "vhod": ["glb_forma", "rgba"], "popytka": ["seed_tekstury_plus"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "3"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"}
  }

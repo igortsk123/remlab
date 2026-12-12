@@ -1,0 +1,243 @@
+"""Шаг «cvet» конвейера 2 (Pixal3D + Direct3D): цвет главного материала под свет тура (директор 12.12 22:06: «косые полосы тона, бока темнее фото — цвет по канону,
+ΔL ≥ −5 и ΔE ≤ 5 при свете 0,9»).
+
+Что делает, без машины и денег:
+  1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются.
+  2. Если на фото этот материал РОВНЫЙ (краска, без рисунка дерева и ткани), разброс тона внутри него на модели убирается — это полосы генератора. Рисунок на фото есть — не трогаем.
+  3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к светлым местам того же материала на фото; сняли кадр — поправили — проверили.
+Меток частей у конвейера 2 нет, поэтому меряется и правится только главный материал, и это записано в паспорт. Мерка не прошла → `ne_proshla` «брак: цвет», файл идёт дальше;
+кадр не снялся или нет одного главного цвета → `ne_provereno`, дальше идёт краска генератора. Пороги — DEFAULTS (ID товаров в коде нет)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+from . import kontrakt as K
+from . import shag_cvet as C
+
+DEFAULTS = {
+    'dolya_min': 0.45,      # главный материал — не меньше этой доли площади, иначе не правим
+    'dl_in': 14.0,          # принадлежность материалу: светлота не дальше этого от центра
+    'ab_in': 8.0,           # и цветность (a*b*) не дальше этого
+    'rovno_mad': 1.6,       # «ровная краска»: мелкий разброс светлоты материала на фото (1,48·MAD после вычитания размытия) меньше этого
+    'ostatok': 0.15,        # сколько разброса тона оставить при выравнивании
+    'dl_ok': -5.0,          # мерка владельца: не темнее фото больше чем на 5 L
+    'de_ok': 5.0,           # и ΔE не больше 5
+    'sdvig_l': 18.0,        # предел общего сдвига светлоты
+    'sdvig_ab': 12.0,       # предел сдвига цветности
+    'kadrov': 3,            # не больше стольких кадров тура на товар
+}
+
+
+def centr_materiala(lab: np.ndarray, ves: np.ndarray) -> np.ndarray:
+    """Самый «населённый» по площади цвет: взвешенный сдвиг среднего от нескольких стартов; лучший — с наибольшим весом вокруг."""
+    q = np.linspace(0.15, 0.85, 5)
+    order = np.argsort(lab[:, 0])
+    cum = np.cumsum(ves[order])
+    starty = [lab[order[min(np.searchsorted(cum, x * cum[-1]), len(order) - 1)]] for x in q]
+    best, best_w = None, -1.0
+    for c in starty:
+        c = np.array(c, float)
+        for _ in range(12):
+            m = v_materiale(lab, c, DEFAULTS)
+            if not m.any():
+                break
+            c = (lab[m] * ves[m, None]).sum(0) / ves[m].sum()
+        w = float(ves[v_materiale(lab, c, DEFAULTS)].sum())
+        if w > best_w:
+            best, best_w = c, w
+    return best
+
+
+def v_materiale(lab: np.ndarray, c: np.ndarray, P: dict) -> np.ndarray:
+    return (np.abs(lab[..., 0] - c[0]) < P['dl_in']) & (np.hypot(lab[..., 1] - c[1], lab[..., 2] - c[2]) < P['ab_in'])
+
+
+def rovnost_foto(foto_lab: np.ndarray, maska: np.ndarray, P: dict) -> float:
+    """Мелкий разброс светлоты главного материала на фото: рисунок дерева и ткани — большой, гладкая краска — малый. Щели и кромки не входят (MAD, отступ от краёв)."""
+    from scipy import ndimage as ndi
+    c = np.median(foto_lab[maska], axis=0)
+    m = ndi.binary_erosion(maska & v_materiale(foto_lab, c, P), iterations=3)
+    if m.sum() < 200:
+        return float('inf')
+    L = foto_lab[..., 0].astype(np.float64)
+    vch = (L - ndi.uniform_filter(L, 7))[m]
+    return float(1.4826 * np.median(np.abs(vch - np.median(vch))))
+
+
+def vyrovnyat(tex_lab: np.ndarray, maska: np.ndarray, c: np.ndarray, P: dict) -> np.ndarray:
+    out = tex_lab.copy()
+    out[maska] = c + (tex_lab[maska] - c) * P['ostatok']
+    return out
+
+
+def ogranichit(sdvig: np.ndarray, P: dict) -> np.ndarray:
+    lim = np.array([P['sdvig_l'], P['sdvig_ab'], P['sdvig_ab']])
+    return np.clip(sdvig, -lim, lim)
+
+
+def rovnyj_blesk(j: dict, binc: bytes, maska: np.ndarray) -> tuple[dict, bytes, bool]:
+    """Ровная краска — ровный матовый блеск в тех же точках: у генератора «металл» ≈ 0,4 и шероховатость пятнами, при свете тура это косые полосы. Прочее (металл опор) не трогаем."""
+    import io
+
+    import a1_tone as A
+    from PIL import Image
+    mr = ((j.get('materials') or [{}])[0].get('pbrMetallicRoughness') or {}).get('metallicRoughnessTexture')
+    if not mr:
+        return j, binc, False
+    ii = j['textures'][mr['index']]['source']
+    a = np.array(Image.open(io.BytesIO(A.image_bytes(j, binc, ii))).convert('RGB'))
+    m = maska if a.shape[:2] == maska.shape else np.array(Image.fromarray(maska).resize((a.shape[1], a.shape[0]), Image.NEAREST))
+    if not m.any():
+        return j, binc, False
+    a[m] = (255, int(np.median(a[..., 1][m])), 0)          # R — затенение, G — шероховатость, B — металл
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, 'PNG')
+    iv = j['images'][ii]['bufferView']
+    out, views = bytearray(), []
+    for i, v in enumerate(j['bufferViews']):
+        data = buf.getvalue() if i == iv else A.view_bytes(j, binc, i)
+        out += b'\0' * ((4 - len(out) % 4) % 4)
+        views.append({**v, 'byteOffset': len(out), 'byteLength': len(data)})
+        out += data
+    nj = json.loads(json.dumps(j))
+    nj['bufferViews'] = views
+    nj['buffers'] = [dict(j['buffers'][0], byteLength=len(out))]
+    nj['images'][ii]['mimeType'] = 'image/png'
+    return nj, bytes(out), True
+
+
+def merka(foto: np.ndarray, model: np.ndarray, P: dict) -> dict:
+    d = model - foto
+    dl, de = float(d[0]), float(np.sqrt((d ** 2).sum()))
+    return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'ok': dl >= P['dl_ok'] and de <= P['de_ok']}
+
+
+def kadr_tura(glb: str, foto: str, yaw: float, el: float, px: int) -> np.ndarray:
+    """Кадр модели при свете тура с той же камерой, что и кадр без света (`color_fidelity.project`): рисует `tools/assets/sides_sheet` — тот же, что у листа."""
+    import color_fidelity as CF
+    from PIL import Image
+    assets = os.path.join(os.path.dirname(C.SCOUT), 'assets')
+    if assets not in sys.path:
+        sys.path.append(assets)
+    import sides_sheet as SS
+    sh = SS.load_rules()
+    sh = dict(sh, size=px, radius='98%', views=[{'name': '0', 'dtheta': yaw, 'elev': el}], site=dict(sh['site'], fov=CF.FOV_DEG, distance_k=1.0))
+    with tempfile.TemporaryDirectory(prefix='cvet-k2-tur-') as tmp:
+        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(glb), 'photo': foto, 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
+        st = t.get('m') or {}
+        if not st.get('ok'):
+            raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])
+        return np.array(Image.open(os.path.join(tmp, '_work', 'm', '0.png')).convert('RGB').resize((px, px)))
+
+
+def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None) -> dict:
+    """→ {статус, причина, числа}; `out_glb` пишется, если статус proshla/ne_proshla. `tur(glb, foto, yaw, el, px)` — подмена рисовальщика для тестов."""
+    import a1_tone as A
+    import color_fidelity as CF
+    P = {**DEFAULTS, **(P or {})}
+    R = dict(CF.rules())
+    j, binc, _ii, tex, V, F, uvc = CF.load_glb(glb)
+    prgb, pmask = CF.load_photo(foto)
+    (yaw, el), iou = CF.camera(V, F, pmask, R)
+    PX = CF.VIEW_PX
+    tex_lab = CF.rgb_to_lab(tex.reshape(-1, 3)).reshape(tex.shape).astype(np.float64)
+    fa = CF.face_colors(tex, uvc)
+    plosh = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
+    fa_lab = CF.rgb_to_lab(np.asarray(fa, np.uint8))
+    c = centr_materiala(fa_lab, plosh)
+    grani = v_materiale(fa_lab, c, P)
+    dolya = float(plosh[grani].sum() / plosh.sum())
+    chisla = {'доля_материала': round(dolya, 3), 'ракурс': [float(yaw), float(el)], 'IoU': round(float(iou), 3), 'по_частям': 'меток частей нет: мерка и правка только главного материала'}
+    if dolya < P['dolya_min']:
+        return {'статус': C.NE_PROVERENO, 'причина': f'нет одного главного цвета (самый большой — {dolya:.0%} площади): цвет не правился', 'числа': chisla}
+
+    ids = grani.astype(np.int32)
+    _img, idm, msk = CF.render_flat2(V, F, fa, ids, yaw, el, PX)
+    pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
+    obl = CF.erode(CF.erode(msk & pm, R['edge_px']) & (idm == 2), 1)     # render_flat2 кладёт номер+1: 2 = главный материал
+    if obl.sum() < C.DEFAULTS['min_px']:
+        return {'статус': C.NE_PROVERENO, 'причина': 'главный материал на кадре камеры фото почти не виден', 'числа': chisla}
+    pr_lab = CF.rgb_to_lab(pr)
+    c_foto = np.median(pr_lab[obl], axis=0)
+    mf = obl & v_materiale(pr_lab, c_foto, P)
+    svet_foto = C._svetlye(pr[mf], R, C.DEFAULTS['win'])
+    if svet_foto is None:
+        return {'статус': C.NE_PROVERENO, 'причина': 'на фото мало светлых точек главного материала', 'числа': chisla}
+    cel = np.asarray(svet_foto[0], float)
+
+    mad = rovnost_foto(pr_lab, pm, P)
+    tm = v_materiale(tex_lab, c, P)
+    baza = vyrovnyat(tex_lab, tm, c, P) if mad < P['rovno_mad'] else tex_lab
+    chisla.update(разброс_фото=round(mad, 2), выровнено=bool(mad < P['rovno_mad']), фото_Lab=[round(float(x), 1) for x in cel])
+
+    def zapisat(sdvig):
+        t = baza.copy()
+        t[tm] += sdvig
+        nj, nb = A.swap_texture(j, binc, CF.texture_png(np.round(CF.lab_to_rgb(t)[0]).astype(np.uint8)))
+        if chisla['выровнено']:
+            nj, nb, chisla['блеск_выровнен'] = rovnyj_blesk(nj, nb, tm)
+        A.write_glb(out_glb, nj, nb)
+
+    sdvig, luchshij, ist = np.zeros(3), None, []
+    for _ in range(int(P['kadrov'])):
+        zapisat(sdvig)
+        try:
+            kadr = (tur or kadr_tura)(out_glb, foto, yaw, el, PX)
+        except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
+            return {'статус': C.NE_PROVERENO, 'причина': f'кадр при свете тура не снят: {type(e).__name__}: {str(e)[:160]}', 'числа': chisla}
+        svet = C._svetlye(kadr[obl], R, C.DEFAULTS['win'])
+        if svet is None:
+            return {'статус': C.NE_PROVERENO, 'причина': 'на кадре тура мало светлых точек материала', 'числа': chisla}
+        mdl = np.asarray(svet[0], float)
+        m = merka(cel, mdl, P)
+        ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE']})
+        if luchshij is None or m['ΔE'] < luchshij[0]['ΔE']:
+            luchshij = (m, sdvig.copy())
+        if m['ΔE'] <= P['de_ok'] * 0.6:
+            break
+        sleduyushchij = ogranichit(sdvig + (cel - mdl), P)
+        if np.allclose(sleduyushchij, sdvig, atol=0.5):
+            break
+        sdvig = sleduyushchij
+    m, sdvig = luchshij
+    zapisat(sdvig)
+    chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
+    if m['ok']:
+        return {'статус': C.PROSHLA, 'причина': '', 'числа': chisla}
+    return {'статус': C.NE_PROSHLA, 'причина': f'брак: цвет при свете тура — ΔL {m["ΔL"]}, ΔE {m["ΔE"]} (нужно ΔL ≥ −5 и ΔE ≤ 5)', 'числа': chisla}
+
+
+def bez_mashiny(tovar) -> bool:
+    return C.bez_mashiny(tovar)
+
+
+def run(tovar, kontekst):
+    """Шаг «cvet» по договору `kontrakt.py`: `glb_forma` + `rgba` → `glb_cvet`."""
+    from . import kodom as KD
+    if KD.est(tovar):
+        return KD.propustit(tovar, 'glb_forma', 'glb_cvet', 'цвет')
+    t0 = time.time()
+    try:
+        glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
+    try:
+        rep = vypolnit(glb, foto, tmp)
+    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара
+        return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+    with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
+        json.dump(rep, f, ensure_ascii=False, indent=1, default=str)
+    if rep['статус'] == C.NE_PROVERENO:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        return K.ne_provereno(rep['причина'], chisla=rep['числа'], vremya_s=round(time.time() - t0, 1))
+    out = tovar.novyj_put('glb_cvet')
+    os.replace(tmp, out)
+    return K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1)).proverit()
