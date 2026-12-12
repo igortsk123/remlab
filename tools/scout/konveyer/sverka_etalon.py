@@ -93,6 +93,9 @@ def chitat_etalony(put: str) -> list[dict]:
         if chuzhie:
             raise ValueError(f'{n}: неизвестная проверка {chuzhie}')
         vidali.add(n)
+    if os.path.abspath(put) == ETALONY:                                          # рабочий набор — вместе со словами из журнала товара
+        from . import zhurnal_tovara as ZH
+        return ZH.etalony()
     return et
 
 

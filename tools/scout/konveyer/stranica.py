@@ -364,6 +364,10 @@ def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: di
         pic = f'<img class=foto src="{kd}-foto.jpg" alt="фото товара" loading=lazy>'
     dop = '<div class=s>Шаг «цвет» не запускался.</div>' if gruppa in ('forma', 'forma_glaz') and cvet_ne_zapuskalsya(d) else ''
     cls = 's' if gruppa in ('gotovo', 'ne3d', 'zerkalo') else 'r'
+    from . import zhurnal_tovara as ZH
+    slovo = ZH.poslednee_slovo(nomer)                                          # лист показа: последнее слово владельца по товару — рядом с фото и моделью
+    if slovo:
+        dop += f'<div class=s>Ваши слова: «{esc(slovo["slova"])}»' + (f' ({esc(slovo["tg"])})' if slovo['tg'] else '') + '</div>'
     return (f'<div class=row data-g={gruppa} data-n="{esc(nomer)}"><div class=h><b>{esc(kart.get("name") or nomer)}</b><span class=id>{esc(kart.get("role") or "")}</span></div>'
             f'<div class={cls}>{esc(nadpis)}</div>{dop}'
             f'<div class=pair>{pic}{blok_modeli(nomer, spisok, out, foto, kadry) if gruppa != "ne3d" else ""}</div></div>')

@@ -38,6 +38,7 @@ import time
 
 from . import kontrakt as K
 from . import pasport as P
+from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
@@ -512,6 +513,10 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             itog = pas.d['itog']
         rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
                           'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno})
+        try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
+            ZH.dopisat(st.tovar.papka, pas.d)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
     return rezultaty
 
 
