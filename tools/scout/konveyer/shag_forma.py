@@ -57,6 +57,8 @@ DEFAULTS = {
     'stojki_brak_grad': 15.0,          # стойки вбок: до 15° глазом (раскинутые ножки — замысел: детский стул 974405, 13,5°, годен)
     'zad_brak_pct': 15.0,              # зад уже переда: до 15 % глазом
     'glazom_otkazy': ('оси карточки переставлены', 'сторож'),        # вопрос к карточке или к нашей обработке, а не к форме модели — переделка не поможет
+    # у модели, растянутой под карточку в полосе «глазом», эти отказы forma_check меряют ту же растяжку (256505: годна глазом, 33 %) — тоже глазом
+    'ot_rastyazhki': ('силуэт не совпадает', 'в модели провал', 'в модели лишнее', 'пропорции не сходятся'),
     'noga_zona': 0.12,                 # ножки ищем в нижней полосе такой доли высоты предмета
     'noga_max_dolya': 0.35,            # пятно шире этой доли габарита в плане — цоколь/корпус, не ножка
     'noga_min_nozhek': 2,              # меньше двух раздельных ножек — проверка не применима (цоколь, одна опора)
@@ -357,9 +359,12 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
                                  'siluet': {k: v for k, v in (fc.get('силуэт') or {}).items() if not k.startswith('_')}}
         zhestkie = [p for p in (fc.get('причины') or []) if not any(m in p for m in R['myagkie_prichiny'])]
         chisla['forma_myagkie'] = [p for p in (fc.get('причины') or []) if p not in zhestkie]       # рябь граней: лечится выравниванием (forma_flat.py), глазом годной не видна — в заметки
+        ot_rastyazhki = [p for p in zhestkie if any(m in p for m in R['ot_rastyazhki'])] if glazom else []       # glazom здесь непуст только из-за растяжки
+        zhestkie = [p for p in zhestkie if p not in ot_rastyazhki]
+        glazom.extend(p + ' — решает глаз' for p in ot_rastyazhki)
         if fc.get('итог') == 'огрех' and zhestkie:
             return NE_PROSHLA, 'форма: ' + '; '.join(zhestkie), chisla
-        if fc.get('итог') != 'ok' and not (fc.get('итог') == 'огрех' and chisla['forma_myagkie'] and not zhestkie):
+        if fc.get('итог') != 'ok' and not (fc.get('итог') == 'огрех' and (chisla['forma_myagkie'] or ot_rastyazhki) and not zhestkie):
             ne_prov = list(fc.get('не_проверено') or []) or ['огрех без причины' if fc.get('итог') == 'огрех' else 'нет причины']      # ждёт глаза, 0 долл., не переделка
         else:
             ne_prov = []

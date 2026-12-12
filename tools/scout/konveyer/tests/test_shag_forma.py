@@ -215,6 +215,13 @@ def test_rastyazhka_20_75_pct_glazom():
     t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # в полосе «глазом» проверки идут дальше: настоящий брак её перебивает
     r = s_zaglushkoj(fake_forma_check('огрех', причины=['дыры в оболочке: 1']), lambda: SF.run(t, k))
     assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'dyra', r.prichina
+    silu = ['в модели лишнее вне силуэта фото: кусок 0.04 площади', 'пропорции не сходятся с карточкой: глубина']
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # у растянутой силуэт и пропорции меряют растяжку — глазом
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=silu), lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['lishnij_kusok', 'proporcii'], (r.status, r.prichina)
+    t, k = mk_tovar(v, f)                                                         # без растяжки они же — брак, как было
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=silu), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla', (r.status, r.prichina)
 
 
 def test_otkazy_vyravnivaniya_brak_ili_glazom():
