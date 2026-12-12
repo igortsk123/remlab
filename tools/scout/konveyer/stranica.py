@@ -276,11 +276,14 @@ def risovat_kadry(glb: str, foto: str | None, dst: str) -> None:
     """Кадры тем же кодом, что шаг «list» (Chromium — звать под heavy-slot)."""
     from .list import sdelat_list
     with tempfile.TemporaryDirectory(prefix='str-list-') as td:
-        r = sdelat_list(glb, foto, td)
+        try:
+            r = sdelat_list(glb, foto, td)
+        except Exception as e:  # noqa: BLE001  (один товар без кадров не должен ронять всю страницу: модель всё равно крутится)
+            r = {'status': 'ne_provereno', 'prichina': f'{type(e).__name__}: {str(e)[:200]}'}
         if r['status'] == 'proshla':
             vyrezat_kadry(r['vyhod']['list'][0], dst)
         else:
-            print('кадры не нарисованы:', glb, r['prichina'])
+            print('кадры не нарисованы:', glb, r['prichina'], flush=True)
 
 
 def foto_tovara(nomer: str, spisok: list, vyrezki: str | None) -> str | None:
