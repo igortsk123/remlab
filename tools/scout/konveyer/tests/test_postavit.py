@@ -1,5 +1,6 @@
 """Шаг «поставить»: наклон в позе камеры снимается, опора не зависит от поворота; модель без опоры — брак (TG 5453/5523)."""
 import numpy as np
+import pytest
 import trimesh
 
 from tools.scout.konveyer import na_polu as NP
@@ -64,6 +65,15 @@ def test_vtoroj_povorot_tolko_dovodka(monkeypatch):
     monkeypatch.setattr(NP, 'opora', lambda v, g=41.0: np.array(next(normali)))
     M, do = PS.k_polu(np.zeros((4, 3)), PS.pravila())
     assert abs(do - 12.0) < 0.1 and abs(np.degrees(np.arccos((np.trace(M) - 1) / 2)) - 12.0) < 0.1       # на 30° второй раз не повернули
+
+
+def test_vtoraya_sborka_zhdet(tmp_path):
+    import fcntl
+    with P.zamok(str(tmp_path)):
+        with open(tmp_path / '.zamok', 'w') as f, pytest.raises(BlockingIOError):
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(tmp_path / '.zamok', 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_podpis():

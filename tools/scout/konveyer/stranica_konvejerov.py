@@ -20,6 +20,8 @@
 `--sledit` берёт слот на каждую сборку (и только когда источники изменились).
 """
 import argparse
+import contextlib
+import fcntl
 import glob
 import json
 import math
@@ -664,6 +666,15 @@ def sledit(a, run=subprocess.run, spat=time.sleep) -> None:
         spat(a.sledit * 60)
 
 
+@contextlib.contextmanager
+def zamok(out):
+    """Одна сборка папки вывода за раз: вторая ждёт первую (пишут одни и те же файлы и выкладывают их)."""
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, '.zamok'), 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog='python3 -m tools.scout.konveyer.stranica_konvejerov', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--vyhod', required=True)
@@ -678,11 +689,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     with open(a.nastrojka, encoding='utf-8') as f:
         nastrojka = json.load(f)
-    for tolko_novye in ((False,) if a.bez_szhatiya else (True, False)):              # новые модели — на сайт, не дожидаясь сжатия прежних
-        print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya, tolko_novye), ensure_ascii=False), flush=True)
-        if a.publikovat:
-            publikovat(a.vyhod, nastrojka['sayt'])
-            print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
+    with zamok(a.vyhod):
+        for tolko_novye in ((False,) if a.bez_szhatiya else (True, False)):              # новые модели — на сайт, не дожидаясь сжатия прежних
+            print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya, tolko_novye), ensure_ascii=False), flush=True)
+            if a.publikovat:
+                publikovat(a.vyhod, nastrojka['sayt'])
+                print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
     return 0
 
 if __name__ == '__main__':
