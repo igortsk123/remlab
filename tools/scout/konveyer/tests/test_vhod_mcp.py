@@ -353,3 +353,14 @@ def test_vhod_iz_mcp_v0_i_pri_reject_glazom_i_zerkalo_setyu(set_vyrezki):
     assert row and (row['kadr'], row['metod']) == ('v0.png', 'mcp_alpha') and not set_vyrezki, (row, pochemu)
     row, pochemu = V.vhod_iz_mcp('112923:1', 'зеркало', {}, f75, os.path.join(f75, 'zerk.png'), pravila)
     assert row and row['metod'] == 'mcp_set' and set_vyrezki and 'роль не берёт' in row['klass_prichina'], (row, pochemu)
+
+
+def test_nepolnaya_kartochka_s_pereputannymi_osyami():
+    from tools.scout.konveyer import razmery_istochniki as RI
+    karta = {'sh': 0.0, 'g': 143.0, 'v': 45.0, 'istochnik': 'карточка'}            # ширина записана в глубину (живой случай: стенка, ТВ-тумба)
+    r = RI.dobrat(karta, '1:2', {'razmery_stranicy': {'1:2': {'sh': 143, 'g': 40, 'v': 45, 'istochnik': 'чертёж'}}})
+    assert (r['sh'], r['g'], r['v']) == (143.0, 40.0, 45.0) and r['istochnik'] == {x: 'чертёж' for x in ('sh', 'g', 'v')}
+    r = RI.dobrat({'sh': 0, 'g': 23, 'v': 220}, '1:2', {'razmery_vtoraya': {'1:2': {'sh': 23, 'g': 0, 'v': 220}}})      # стеллаж: одно число — не две меры
+    assert (r['sh'], r['g'], r['v']) == (23.0, 0.0, 220.0) and 'g' not in r['istochnik']
+    r = RI.dobrat(karta, '1:2', {'razmery_stranicy': {'1:2': {'g': 40}}})          # неполный источник чужую меру не перебивает
+    assert (r['sh'], r['g'], r['v']) == (0.0, 143.0, 45.0)
