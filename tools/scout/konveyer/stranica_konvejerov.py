@@ -10,10 +10,12 @@
   progony — папки прогонов с паспортами `<товар>/pasport.json`: итог и причина из паспорта, тот же разбор, что на странице 75;
   modeli  — маски файлов .glb (ответы нейросети, пробные запуски): номер товара берётся из имени файла или папки («112923_1058…»);
   itogi   — файлы .jsonl: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь, "kto": "директор"};
-            решение человека главнее паспорта; с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
+            строка с "kto": "директор|владелец" — решение человека, главнее всего; без "kto" — запись программы конвейера (берётся, только если у модели нет паспорта; технический текст переводится в простые слова);
+            с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
             все поля, кроме nomer, необязательны;
   pereschet — .jsonl пересчёта формы новой проверкой (те же поля; "itog": годна|брак|на глаз): главнее старой проверки из паспорта, решение человека главнее обоих.
-Источники только читаются. 0 денег, нейросеть не вызывается. Сжатие тяжёлых моделей — под `tools/ops/heavy-slot.sh`.
+Источники только читаются. 0 денег, нейросеть не вызывается. Сжатие тяжёлых моделей — под `tools/ops/heavy-slot.sh`: разовый запуск оборачивайте сами,
+`--sledit` берёт слот на каждую сборку (и только когда источники изменились).
 """
 import argparse
 import glob
@@ -31,6 +33,9 @@ from . import kontrakt as K
 from . import stranica as S
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+SLOT = ['bash', 'tools/ops/heavy-slot.sh', 'konvejery-stranica', '--min-gb', '2', '--cores', '3', '--timeout', '3600', '--', 'nice']
+MOLODOJ = 60                                                                        # моложе, сек, — файл модели мог не дописаться
 NASTROJKA = os.path.join(HERE, 'konvejery.json')
 NOMER = re.compile(r'(?<!\d)(\d{4,6})_(\d{10,25})(?!\d)')
 VIDY = ('ok', 'proverka', 'brak', '?', 'net')
@@ -39,7 +44,7 @@ ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak'}
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -89,7 +94,7 @@ def pustoj_tovar() -> dict:
 def versiya(t: dict, put: str, sha: str) -> dict:
     """Версия модели товара по содержимому файла: копия того же файла — та же версия, время — первое появление."""
     kogda = os.path.getmtime(put)
-    v = t['versii'].get(sha)
+    v = t['versii'].get(sha) or next((x for x in t['versii'].values() if x.get('sha_gotovoj') == sha), None)   # упакованная копия — та же модель
     if v is None:
         v = t['versii'][sha] = {'sha': sha, 'src': put, 'kogda': kogda, 'vid': '?', 'pochemu': NE_PROVERENA, 'proverka': '', 'gruppa': '', 'odobrena': False,
                                 'gotovaya': '', 'iz_pasporta': False}
@@ -135,7 +140,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
             vid, pochemu, g = sut_pasporta(nomer, d, kart, True)
             v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
             if m and m[0] == 'glb' and m[1] != put:
-                v['gotovaya'] = m[1]
+                v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
 
@@ -190,17 +195,30 @@ def novaya_proverka(v: dict, z: dict) -> None:
     v['proverka'] = 'новая'
 
 
+def prostymi(tekst: str) -> str:
+    """«не годен: шаг forma: visyashchaya_nozhka: …» → «Ножка висит в воздухе.»; уже простой текст — как есть."""
+    m = re.search(r'шаг (\w+): ([a-z][a-z0-9_]+)', tekst)
+    if m:
+        return prichina_otkaza({'shag': m[1], 'kod': m[2]})
+    return tekst[:1].upper() + tekst[1:]
+
+
 def reshenie(t: dict, v: dict | None, z: dict) -> None:
-    """Решение человека поверх всего. Причина без `itog` только уточняет текст."""
+    """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Причина без `itog` уточняет текст."""
+    chelovek = str(z.get('kto') or '').lower() in ODOBRYAYUT
+    pochemu = z.get('pochemu') or ''
+    pochemu = pochemu if chelovek else prostymi(pochemu)
     if v is None:
-        t['pochemu'] = z.get('pochemu') or t['pochemu']
+        t['pochemu'] = pochemu or t['pochemu']
+        return
+    if not chelovek and v['iz_pasporta']:
         return
     if not z.get('itog'):
-        v['pochemu'] = z.get('pochemu') or v['pochemu']
+        v['pochemu'] = pochemu or v['pochemu']
         return
     vid = ITOG_SLOVOM.get(z['itog'], '?')
-    v.update(vid=vid, proverka='глазами', pochemu=z.get('pochemu') or ('Принят глазами.' if vid == 'ok' else 'Причина не записана.'),
-             odobrena=vid == 'ok' and str(z.get('kto') or '').lower() in ODOBRYAYUT)
+    zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
+    v.update(vid=vid, proverka='глазами' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
 
 
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
@@ -209,7 +227,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
     iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha)
     for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):
         nomer = nomer_iz_puti(put)
-        if nomer and est_model(put):
+        if nomer and est_model(put) and time.time() - os.path.getmtime(put) >= MOLODOJ:
             versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
     vspomnit(tovary, byli, out)
     for t in tovary.values():
@@ -443,7 +461,27 @@ def otpechatok(nastrojka: dict) -> tuple:
     for k in nastrojka['konvejery']:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(k.get('itogi')) + razvernut(k.get('pereschet'))
-    return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p)))
+    vozrast = time.time() - MOLODOJ
+    return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
+
+
+def sledit(a, run=subprocess.run, spat=time.sleep) -> None:
+    """Каждые `a.sledit` минут: источники изменились — пересобрать отдельным запуском под heavy-slot (сам сторож слот не держит)."""
+    cmd = [*SLOT, sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
+    cmd += ['--bez-szhatiya'] * a.bez_szhatiya + ['--publikovat'] * a.publikovat
+    konec, byl = time.time() + a.chasov * 3600, None
+    while time.time() <= konec:
+        try:
+            with open(a.nastrojka, encoding='utf-8') as f:
+                est = otpechatok(json.load(f))
+            if est != byl:
+                byl = est if run(cmd, cwd=REPO).returncode == 0 else None
+                if byl is None:
+                    print('сборка не прошла — повторю на следующей проверке', flush=True)
+        except (OSError, ValueError) as e:                                          # файл решений или настройки пишут прямо сейчас
+            byl = None
+            print(f'сбой проверки: {type(e).__name__}: {e}', flush=True)
+        spat(a.sledit * 60)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -455,29 +493,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--sledit', type=int, help='пересобирать при изменении источников, проверяя каждые МИН минут')
     ap.add_argument('--chasov', type=float, default=8.0)
     a = ap.parse_args(argv)
-    konec = time.time() + a.chasov * 3600
-    byl = None
-    while True:
-        with open(a.nastrojka, encoding='utf-8') as f:
-            nastrojka = json.load(f)
-        est = otpechatok(nastrojka)
-        if est != byl:
-            byl = est
-            try:
-                for tolko_novye in ((True, False) if not a.bez_szhatiya else (False,)):      # новые модели — на сайт, не дожидаясь сжатия прежних
-                    print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya, tolko_novye), ensure_ascii=False), flush=True)
-                    if a.publikovat:
-                        publikovat(a.vyhod, nastrojka['sayt'])
-                        print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
-            except (OSError, ValueError, subprocess.CalledProcessError) as e:
-                if not a.sledit:
-                    raise
-                byl = None
-                print(f'сбой сборки: {type(e).__name__}: {e}', flush=True)
-        if not a.sledit or time.time() > konec:
-            return 0
-        time.sleep(a.sledit * 60)
-
+    if a.sledit:
+        sledit(a)
+        return 0
+    with open(a.nastrojka, encoding='utf-8') as f:
+        nastrojka = json.load(f)
+    for tolko_novye in ((False,) if a.bez_szhatiya else (True, False)):              # новые модели — на сайт, не дожидаясь сжатия прежних
+        print(json.dumps(sobrat(nastrojka, a.vyhod, not a.bez_szhatiya, tolko_novye), ensure_ascii=False), flush=True)
+        if a.publikovat:
+            publikovat(a.vyhod, nastrojka['sayt'])
+            print('опубликовано:', nastrojka['sayt']['url'], datetime.now(ZoneInfo('Europe/London')).strftime('%H:%M'), flush=True)
+    return 0
 
 if __name__ == '__main__':
     sys.exit(main())

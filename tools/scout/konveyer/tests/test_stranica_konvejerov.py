@@ -3,7 +3,9 @@
 import json
 import os
 import sys
+from types import SimpleNamespace
 
+import pytest
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
@@ -118,6 +120,25 @@ def test_modeli_proby_brak_po_otkazam_i_otvety_nejroseti(tmp_path):
     assert len(modeli_ryada(r)) == 2 and 'БРАК' not in r
 
 
+def test_zapis_programmy_prostymi_slovami_i_upakovannaya_kopiya_ne_dubl(tmp_path):
+    n = nastrojka(tmp_path)
+    proby = tmp_path / 'proby'
+    itog = model(proby / (PROBA.replace(':', '_') + '.glb'), 'itog', 1_700_000_100)
+    stroki(tmp_path / 'itogi2.jsonl', {'nomer': PROBA, 'itog': 'брак', 'glb': str(itog),
+                                       'pochemu': 'не годен: шаг forma: visyashchaya_nozhka: опоры: ножки не касаются пола; povtor.reshit вернул непонятное'})
+    n['konvejery'][1].update(modeli=[str(proby / '*.glb')], itogi=[str(tmp_path / 'itogi2.jsonl')])
+    r = ryad(sobrat(n, tmp_path)[1].split('<section data-k=k2>')[1], PROBA)
+    assert 'БРАК' in r and 'Ножка висит в воздухе.' in r and 'povtor' not in r and 'глазами' not in r, r
+    upak = model(tmp_path / 'progon-1' / GOD.replace(':', '_') / 'glb.glb', 'upakovannaya', 1_700_000_200)
+    pasport(tmp_path / 'progon-1', GOD, GOTOVO, 'gotovo', glb=False)
+    kopiya = model(proby / (GOD.replace(':', '_') + '.glb'), 'upakovannaya', 1_700_000_300)
+    assert kopiya.read_bytes() == upak.read_bytes()
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'pochemu': '', 'glb': str(kopiya)})       # запись программы поверх паспорта
+    n['konvejery'][0]['modeli'] = [str(proby / (GOD.replace(':', '_') + '.glb'))]
+    r = ryad(sobrat(n, tmp_path)[1], GOD)
+    assert 'Прежняя модель:' not in r and 'Прошёл проверки программы.' in r and 'Показать после обработки' in r, r
+
+
 def test_novaya_proverka_glavnee_staroj_no_ne_cheloveka(tmp_path):
     n = nastrojka(tmp_path)
     pasport(tmp_path / 'progon-1', CVET, [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'ne_proshla', 'не тот цвет')], 'ne_gotovo')
@@ -134,7 +155,7 @@ def test_novaya_proverka_glavnee_staroj_no_ne_cheloveka(tmp_path):
     assert 'БРАК' in godna[CVET] and 'проверка: старая' in godna[GOD]                           # брак по цвету пересчёт формы не снимает
     brak = ryady({'nomer': GOD, 'itog': 'брак', 'kod': 'net_polki'}, {'nomer': BRAK, 'itog': 'на глаз'})
     assert 'БРАК' in brak[GOD] and 'Пропали полки' in brak[GOD] and 'посмотреть глазами' in brak[BRAK]
-    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'pochemu': 'смотрели'})
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'pochemu': 'смотрели', 'kto': 'директор'})
     chelovek = ryady({'nomer': GOD, 'itog': 'брак'})
     assert 'ГОДЕН' in chelovek[GOD] and 'проверка: глазами' in chelovek[GOD]
 
@@ -159,6 +180,30 @@ def test_publikaciya_nichego_ne_udalyaet(tmp_path):
     pervaya, vtoraya = [a for a in vyzovy if a[0] == 'rsync']                                       # страница уходит отдельно и последней
     assert pervaya[-1] == vtoraya[-1] == 'h:/p/' and vtoraya[-2].endswith('index.html') and not any(x.endswith('index.html') for x in pervaya)
     assert not any('delete' in x for a in vyzovy for x in a) and not any(x.endswith('versii.json') for x in pervaya + vtoraya)
+
+
+def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe(tmp_path):
+    n = nastrojka(tmp_path)
+    put = tmp_path / 'n.json'
+    put.write_text(json.dumps(n), encoding='utf-8')
+    vyzovy, krugi = [], []
+
+    def spat(_):
+        krugi.append(1)
+        if len(krugi) == 2:
+            stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD})
+        if len(krugi) == 3:
+            (tmp_path / 'proby' / (GOD.replace(':', '_') + '.glb')).write_bytes(b'x' * 9000)      # только что записан — ещё не берём
+        if len(krugi) == 4:
+            raise KeyboardInterrupt
+
+    a = SimpleNamespace(vyhod=str(tmp_path / 'out'), nastrojka=str(put), sledit=1, chasov=1, bez_szhatiya=False, publikovat=True)
+    with pytest.raises(KeyboardInterrupt):
+        SK.sledit(a, run=lambda cmd, **k: vyzovy.append(cmd) or SimpleNamespace(returncode=0), spat=spat)
+    assert len(vyzovy) == 2 and 'tools/ops/heavy-slot.sh' in vyzovy[0] and '--publikovat' in vyzovy[0] and '--sledit' not in vyzovy[0], vyzovy
+    n['konvejery'][1]['modeli'] = [str(tmp_path / 'proby' / '*.glb')]
+    assert sobrat(n, tmp_path)[0]['k2']['всего'] == 0
+    assert os.path.isfile(os.path.join(SK.REPO, SK.SLOT[1]))
 
 
 def test_nastrojka_v_repozitorii_chitaetsya():
