@@ -255,6 +255,60 @@ def iou(a, b):
     return float((a & b).sum() / u) if u else 0.0
 
 
+def _disk(r: int) -> np.ndarray:
+    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+    return (xx * xx + yy * yy) <= r * r
+
+
+def kromka(c: np.ndarray, M: np.ndarray, P: np.ndarray, R: dict) -> bool:
+    """Кусок `c` провала — длинная узкая полоса вдоль кромки: одной стороной по контуру фото, другой по модели, толщина мала против предмета.
+    Это расхождение контура (перспектива, лёгкое сужение), а не дыра. Дыра внутри, выемка куском и нет отдельной ножки/полки сюда не проходят."""
+    from scipy import ndimage
+    g = R['edge_px'] + 2
+    c, M, P = (np.pad(x, g + 1) for x in (c, M, P))
+    ys, xs = np.nonzero(P)
+    storona = min(ys.max() - ys.min(), xs.max() - xs.min()) + 1
+    cy, cx = np.nonzero(c)
+    tolschina = 2 * ndimage.distance_transform_edt(c).max()
+    dlina = np.hypot(cy.max() - cy.min() + 1, cx.max() - cx.min() + 1)
+    if tolschina > R.get('kromka_tolschina', 0) * storona or dlina < R.get('kromka_dlina', 0) * tolschina:
+        return False
+    gran = c & ~ndimage.binary_erosion(c)
+    po_konturu = gran & ndimage.binary_dilation(~P, iterations=2)
+    po_modeli = gran & ndimage.binary_dilation(M, iterations=g)
+    nado = R.get('kromka_kasanie', 1.1) * gran.sum()
+    return bool(po_konturu.sum() >= nado and po_modeli.sum() >= nado)
+
+
+def sravnit_siluety(M: np.ndarray, P: np.ndarray, R: dict) -> dict:
+    """M — силуэт модели, P — силуэт фото в одной рамке. Числа: IoU с допуском, провал и лишнее (доля и самый большой кусок).
+    Тонкий предмет (доля силуэта фото тоньше 2·tonkoe_r ≥ tonkoe_dolya: вешалка из труб): сдвиг на пару px съедает IoU — допуск шире (tonkoe_edge_px),
+    а куски провала и лишнего считаются тоньше (tonkoe_open_r), чтобы пропавшая труба всё равно ловилась."""
+    from scipy import ndimage
+    body = max(int(P.sum()), 1)
+    tonkost = 0.0
+    if R.get('tonkoe_r'):
+        pad = R['tonkoe_r'] + 1
+        tonkost = 1 - float(ndimage.binary_opening(np.pad(P, pad), structure=_disk(R['tonkoe_r'])).sum()) / body
+    tonkoe = tonkost >= R.get('tonkoe_dolya', 2.0)
+    k = R['tonkoe_edge_px'] if tonkoe else R['edge_px']                    # допуск на тонкие детали и перспективу: сдвиг до k px (при 400 px рамки) — не огрех
+    rr = R['tonkoe_open_r'] if tonkoe else R['open_r']                     # открытие диском радиуса rr убирает всё уже 2·rr
+    Md = ndimage.binary_dilation(M, iterations=k)
+    Pd = ndimage.binary_dilation(P, iterations=k)
+    miss = ndimage.binary_opening(P & ~Md, structure=_disk(rr))           # фото есть — модели нет (даже с допуском)
+    extra = ndimage.binary_opening(M & ~Pd, structure=_disk(rr))          # модель есть — фото нет (даже с допуском)
+    iou_tol = float(((P & Md).sum() + (M & Pd).sum()) / max(P.sum() + M.sum(), 1))
+    lm, nm = ndimage.label(miss)
+    kuski = [(int((lm == i).sum()), not tonkoe and kromka(lm == i, M, P, R)) for i in range(1, nm + 1)]
+    mx_miss = max([n for n, kr in kuski if not kr] or [0]) / body
+    mx_kromka = max([n for n, kr in kuski if kr] or [0]) / body
+    le, ne = ndimage.label(extra)
+    mx_extra = max([int((le == i).sum()) for i in range(1, ne + 1)] or [0]) / body
+    return {'iou_допуск': round(iou_tol, 3), 'тонкость': round(tonkost, 2), 'провал_доля': round(float(miss.sum() / body), 4), 'провал_макс_кусок': round(float(mx_miss), 4),
+            'кромка_макс_кусок': round(float(mx_kromka), 4), 'лишнее_доля': round(float(extra.sum() / body), 4), 'лишнее_макс_кусок': round(float(mx_extra), 4),
+            '_M': M, '_P': P, '_miss': miss, '_extra': extra}
+
+
 def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -> dict:
     """photo — RGBA фото-вырезка. Камера — сетка угол × высота, лучший IoU рамок. Дальше на лучшем ракурсе (px_hi): провал = пиксели фото-силуэта, которых нет у модели
     (после erosion края), лишнее = пиксели модели вне фото (после opening)."""
@@ -301,24 +355,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
     pim = Image.fromarray((pcrop * 255).astype(np.uint8)).resize((mcrop.shape[1], mcrop.shape[0]), Image.BILINEAR)
     pa = np.array(pim) > 127
     M, P = fit(mcrop), fit(pa)
-    k = R['edge_px']                                                      # допуск на тонкие детали и перспективу: сдвиг до k px (при 400 px рамки) — не огрех
-    Md = ndimage.binary_dilation(M, iterations=k)
-    Pd = ndimage.binary_dilation(P, iterations=k)
-    miss = P & ~Md                                                        # фото есть — модели нет (даже с допуском)
-    extra = M & ~Pd                                                       # модель есть — фото нет (даже с допуском)
-    rr = R['open_r']                                                      # тонкие полосы (ножки, перспектива) — не провал: открытие диском радиуса open_r убирает всё уже 2·open_r
-    yy, xx = np.ogrid[-rr:rr + 1, -rr:rr + 1]
-    disk = (xx * xx + yy * yy) <= rr * rr
-    miss = ndimage.binary_opening(miss, structure=disk)
-    extra = ndimage.binary_opening(extra, structure=disk)
-    iou_tol = float(((P & Md).sum() + (M & Pd).sum()) / max(P.sum() + M.sum(), 1))
-    body = max(int(P.sum()), 1)
-    lm, nm = ndimage.label(miss)
-    mx_miss = max([int((lm == i).sum()) for i in range(1, nm + 1)] or [0]) / body
-    le, ne = ndimage.label(extra)
-    mx_extra = max([int((le == i).sum()) for i in range(1, ne + 1)] or [0]) / body
-    return {'iou': round(bi, 3), 'iou_допуск': round(iou_tol, 3), 'камера': best, 'провал_доля': round(float(miss.sum() / body), 4), 'провал_макс_кусок': round(float(mx_miss), 4),
-            'лишнее_доля': round(float(extra.sum() / body), 4), 'лишнее_макс_кусок': round(float(mx_extra), 4), '_M': M, '_P': P, '_miss': miss, '_extra': extra}
+    return {'iou': round(bi, 3), 'камера': best, **sravnit_siluety(M, P, R)}
 
 
 # ── итог ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────

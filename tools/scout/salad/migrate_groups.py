@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -34,7 +35,9 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-API = 'https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/containers'
+NET_POPYTOK = 11   # попыток на запрос при сетевой ошибке (не HTTP-ответе)
+NET_PAUZA_S = 30
+API ='https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/containers'
 # memtrim-d8c51952 (T-20261022-10/4): тонкий слой кода поверх localpaint2 — генерация отдаёт память после каждой стадии
 # (канарейка T-10/3: пик формы 23,4 ГБ, удержания нет). Откат — прежний localpaint2 …664917ddc8a656cb (снимки групп до пересоздания —
 # ~/remlab-logs/salad-mem/pool-<время>/)
@@ -66,22 +69,39 @@ def env_from_file() -> None:
                 os.environ.setdefault(k, v)
 
 
+def zapros_ne_ushel(e: BaseException) -> bool:
+    """Ошибка до отправки запроса: имя не разрешилось (socket.gaierror) или соединение отказано — запрос на сервер не попал, повтор безопасен для любого метода."""
+    reason = getattr(e, 'reason', e)
+    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+
+
 def api(path: str, method: str = 'GET', body: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else (b'' if method == 'POST' else None)
     req = urllib.request.Request(f'{API}{path}', data=data, method=method,
                                  headers={'Salad-Api-Key': os.environ['SALAD_API_KEY'],
                                           'User-Agent': 'remlab-mesh/1.0',
                                           'Content-Type': 'application/json'})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            raw = r.read()
-            return r.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as e:
-        raw = e.read()
+    for popytka in range(NET_POPYTOK):
         try:
-            return e.code, json.loads(raw)
-        except Exception:  # noqa: BLE001
-            return e.code, {'detail': raw[:200].decode(errors='replace')}
+            with urllib.request.urlopen(req, timeout=60) as r:
+                raw = r.read()
+                return r.status, (json.loads(raw) if raw else {})
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                return e.code, json.loads(raw)
+            except Exception:  # noqa: BLE001
+                return e.code, {'detail': raw[:200].decode(errors='replace')}
+        except (urllib.error.URLError, OSError) as e:
+            # 12.12 10:04: секундный сбой DNS («Temporary failure in name resolution») уронил опрос группы → все 4 группы остановились, 7+7 товаров not_run.
+            # Сетевая ошибка — не ответ API: ждём и повторяем (до ~5 мин), потом — исключение как раньше.
+            # Повтор — только если запрос НЕ ушёл (DNS не разрешился / соединение отказано) или метод GET (читает, ничего не меняет): таймаут POST/DELETE
+            # после отправки мог уже выполниться на стороне Salad — повтор создал бы группу дважды (совет 297 § 1.1).
+            if popytka == NET_POPYTOK - 1 or not (method == 'GET' or zapros_ne_ushel(e)):
+                raise
+            print(f'{time.strftime("%H:%M:%S")} сеть: {type(e).__name__}: {e} — повтор {popytka + 1}/{NET_POPYTOK - 1} через {NET_PAUZA_S} с', flush=True)
+            time.sleep(NET_PAUZA_S)
+    raise RuntimeError('недостижимо')
 
 
 def ghcr_auth() -> dict:

@@ -22,6 +22,7 @@
 import glob
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -36,6 +37,7 @@ from . import kontrakt as K
 from . import shag_put as PUT
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+SALAD_DIR = os.path.join(SCOUT, 'salad')
 TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
 TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
 for _p in (SCOUT, TRELLIS_DIR):
@@ -289,6 +291,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki = _svodki(out)
+    _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
     dollary = _delit_dengi(vsego, jobs, nomera)
@@ -309,9 +312,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         d = dollary.get(nomer, 0.0)
         glb = _najti_glb(out, k, put, x['seed'])
         if not glb:
-            pr = oshibka or _prichina(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log)
+            kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else _prichina_kod(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log, nomer)
             res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
-                                    pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d})
+                                    pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
             continue
         dst = tovar.novyj_put('glb_syroy')
         try:
@@ -403,11 +406,88 @@ def _najti_glb(out: str, k: str, put: str, seed: int = SEED) -> str | None:
     return got[0] if got else None
 
 
-def _prichina(svodki: list, jobs: list, rc, log: str) -> str:
+def _stroka_prichin(log: str, svodki: list) -> None:
+    """Сводка «pull_slow ×N, no_machine ×N, net_lost ×N» — одной строкой в лог пакета (T-20261212-17, п.5); сбой записи шаг не роняет."""
+    try:
+        if SALAD_DIR not in sys.path:
+            sys.path.append(SALAD_DIR)
+        import kit_driver as KD
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('stopped_by: ' + KD.stopped_by_line([s.get('stopped_by') for s in svodki]) + '\n')
+    except Exception:  # noqa: BLE001 — сводка справочная
+        pass
+
+
+_ISKLYUCHENIE = re.compile(r'^(?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*(?:Error|Exception|Interrupt|Exit)\b.*$')
+_SET = re.compile(r'urlerror|name resolution|connectionerror|connection reset|connection refused|gaierror|ssl|remotedisconnected|timed out|temporary failure', re.I)
+KODY_GEN = ('net_mashiny', 'set', 'taimaut', 'net_fajla', 'uvatlas', 'oom_ram', 'oom_gpu', 'shape_changed', 'cuda', 'other', 'drajver_upal', 'drajver_bez_svodki', 'gruppa_upala', 'neizvestno')
+
+
+def _isklyuchenie_iz_loga(log: str) -> str:
+    """Последняя строка-исключение из хвоста лога драйвера группы («urllib.error.URLError: <urlopen error …>»); нет — ''."""
+    try:
+        with open(log, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 12000))
+            tail = f.read().decode('utf-8', errors='replace').splitlines()
+    except OSError:
+        return ''
+    for line in reversed(tail):
+        if _ISKLYUCHENIE.match(line.strip()):
+            return line.strip()[:200]
+    return ''
+
+
+def _klass_oshibki(err: str) -> str:
+    """Код по тексту ошибки задания, когда сводка не дала fail_class (те же категории, что trellis_trial.classify_failure, плюс таймаут)."""
+    low = err.lower()
+    if 'uvatlas' in low:
+        return 'uvatlas'
+    if re.search(r'(код|returncode|exit code|rc)\s*[=:]?\s*(-9|137)\b', low) or (re.search(r'\bkilled\b', low) and re.search(r'(?<![\w.-])(-9|137)(?![\w.])', low)):
+        return 'oom_ram'
+    if 'out of memory' in low or 'outofmemory' in low:
+        return 'oom_gpu'
+    if re.search(r'таймаут|timeout|timed out|не дождал', low):
+        return 'taimaut'
+    if 'cuda' in low:
+        return 'cuda'
+    return 'other'
+
+
+def _prichina_kod(svodki: list, jobs: list, rc, log: str, nomer: str | None = None) -> tuple[str, str]:
+    """Почему форма от машины не получена → (код, текст «код: …»). Код — из словаря `povtor.PRICHINY` (шаг gen: net_mashiny, set, taimaut, net_fajla) или класс отказа
+    задания (`trellis_trial.FAIL_CLASSES`: uvatlas, oom_ram, oom_gpu, shape_changed, cuda, other); «причина не указана» больше не бывает (c6, 12.12: 24 из 75 без причины).
+    Порядок: свой отказ товара в сводке (by_sku / jobs) → группа остановлена по причине (stopped_by) → исключение из лога драйвера → не дошла до запуска → прочее."""
+    konec = f'(код выхода {rc}); лог {log}'
     if not svodki:
-        return f'драйвер не оставил сводки (код выхода {rc}); лог {log}'
-    for j in jobs:
-        if j.get('error'):
-            return f'задание {j.get("job_id")}: {str(j.get("error"))[:200]}'
-    sb = next((s.get('stopped_by') for s in svodki if s.get('stopped_by')), None)
-    return f'форма не получена: {sb or "причина не указана"} (код выхода {rc}); лог {log}'
+        isk = _isklyuchenie_iz_loga(log)
+        kod = 'set' if isk and _SET.search(isk) else 'drajver_bez_svodki'
+        return kod, f'{kod}: форма не получена — драйвер не оставил сводки{": " + isk if isk else ""} {konec}'
+    po_sku = {}
+    for sv in svodki:
+        po_sku.update(sv.get('by_sku') or {})
+    moj = po_sku.get(nomer) if nomer else None
+    zad = [j for j in jobs if j.get('error') or j.get('status') == 'failed']
+    if moj and moj.get('status') == 'failed':
+        kod = moj.get('fail_class') or 'other'
+        return kod, f'{kod}: форма не получена — задание {moj.get("job_id")}: {str(moj.get("error"))[:200]} {konec}'
+    if zad:
+        j = zad[0]
+        err = str(j.get('error') or j.get('status'))[:200]
+        kod = j.get('fail_class') or _klass_oshibki(err)
+        return kod, f'{kod}: форма не получена — задание {j.get("job_id")}: {err} {konec}'
+    sb = next((sv.get('stopped_by') for sv in svodki if sv.get('stopped_by')), None)
+    ne_zapushcheno = bool(moj and moj.get('status') == 'not_run') or sum((sv.get('fail_classes') or {}).get('not_run', 0) for sv in svodki) > 0
+    isk = _isklyuchenie_iz_loga(log)
+    if sb and sb != 'done':
+        return 'net_mashiny', f'net_mashiny: форма не получена — группа остановлена: {sb}{", до запуска не дошла" if ne_zapushcheno else ""} {konec}'
+    if ne_zapushcheno:
+        kod = 'set' if isk and _SET.search(isk) else 'gruppa_upala'
+        return kod, f'{kod}: форма не получена — группа остановилась, задание не запускалось{": " + isk if isk else ""} {konec}'
+    if sb == 'done':
+        return 'net_fajla', f'net_fajla: форма не получена — группа закончила работу, GLB товара в выходе нет {konec}'
+    return 'neizvestno', f'neizvestno: форма не получена — сводка без причины{": " + isk if isk else ""} {konec}'
+
+
+def _prichina(svodki: list, jobs: list, rc, log: str, nomer: str | None = None) -> str:
+    return _prichina_kod(svodki, jobs, rc, log, nomer)[1]

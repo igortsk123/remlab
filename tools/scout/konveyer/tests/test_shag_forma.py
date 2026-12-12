@@ -34,14 +34,16 @@ def papka():
     return tempfile.mkdtemp(prefix='shag-forma-')
 
 
-def stol(poluchit_nogi=True, ne_dostayot_mm=0.0):
-    """Столешница + 4 ножки (вершины, метры, y вверх): ножка №0 может не доставать до пола на ne_dostayot_mm."""
+def stol(poluchit_nogi=True, ne_dostayot_mm=0.0, srednyaya_mm=None):
+    """Столешница + 4 ножки (вершины, метры, y вверх): ножка №0 может не доставать до пола на ne_dostayot_mm.
+    srednyaya_mm — ещё пятая ножка посередине, короче на столько: стол стоит на четырёх, выравнивание её зазор не меняет."""
     parts = []
     top_v, top_f = MP._box([1.4, 0.04, 0.6])
     parts.append((top_v + [0, 0.72, 0], top_f))
     if poluchit_nogi:
-        for i, (x, z) in enumerate([(-0.62, -0.25), (0.62, -0.25), (-0.62, 0.25), (0.62, 0.25)]):
-            h = 0.70 - (ne_dostayot_mm / 1000 if i == 0 else 0.0)
+        nogi = [(-0.62, -0.25), (0.62, -0.25), (-0.62, 0.25), (0.62, 0.25)] + ([] if srednyaya_mm is None else [(0.0, 0.0)])
+        for i, (x, z) in enumerate(nogi):
+            h = 0.70 - (ne_dostayot_mm / 1000 if i == 0 else 0.0) - (srednyaya_mm / 1000 if i == 4 else 0.0)
             lv, lf = MP._box([0.05, h, 0.05])
             parts.append((lv + [x, 0.70 - h / 2, z], lf))                  # верх ножки у столешницы (y = 0,70), низ — на h ниже
     v = np.concatenate([p[0] for p in parts])
@@ -60,6 +62,7 @@ def fake_forma_check(itog='ok', **kw):
         mod.vyzovy.append({'glb': glb, 'role': role, 'dims_h_cm': dims_h_cm, 'card_params': card_params})
         return dict(OK, итог=itog, **kw)
     mod.check = check
+    mod.rules = lambda: json.load(open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-check.json'), encoding='utf-8'))      # шаг берёт правила и подставляет полосы клина
     return mod
 
 
@@ -106,9 +109,9 @@ def test_nozhki_kasayutsya():
 
 
 def test_nozhka_ne_dostayot_do_pola():
-    v, f = stol(ne_dostayot_mm=8.0)                               # одна ножка короче на 8 мм при допуске 4
+    v, f = stol(ne_dostayot_mm=9.0)                               # одна ножка короче на 9 мм при высоте 74 см: допуск 7,4 мм
     r = SF.nozhki_kasayutsya(v, f)
-    assert r['primenimo'] and not r['ok'] and r['visyat'] == 1 and 6 <= max(z for z in r['zazory_mm'] if z) <= 10, r
+    assert r['primenimo'] and not r['ok'] and r['visyat'] == 1 and 7.4 < max(z for z in r['zazory_mm'] if z) <= 11, r
     assert 'не касаются пола' in r['prichina']
     v, f = stol(ne_dostayot_mm=2.0)                               # 2 мм — в допуске
     assert SF.nozhki_kasayutsya(v, f)['ok']
@@ -194,13 +197,110 @@ def test_naklon_snyat():
     assert deg < 1.0, deg
 
 
-def test_rastyazhka_bolshe_20_pct_peredelka():
+def test_rastyazhka_bolshe_75_pct_peredelka():
     v, f = stol()
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                # глубина карточки на 50 % больше формы: размер маскировал бы кривую форму
+    t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])               # высота карточки вчетверо больше формы: размер маскировал бы кривую форму
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_proshla' and 'растяжка' in r.prichina and not r.vyhod, (r.status, r.prichina)
     assert not os.path.exists(t.novyj_put('glb_forma')), 'glb_forma не должен писаться при ne_proshla'
-    assert r.chisla['rastyazhka_max_pct'] > 20 and r.chisla['syroj_sm'] and r.chisla['ravnyj_sm']          # числа до растяжки — есть и при отказе
+    assert r.chisla['rastyazhka_max_pct'] > 75 and r.chisla['syroj_sm'] and r.chisla['ravnyj_sm']          # числа до растяжки — есть и при отказе
+
+
+def test_rastyazhka_20_75_pct_glazom():
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['proporcii'] and not r.vyhod, (r.status, r.prichina)
+    assert 20 < r.chisla['rastyazhka_max_pct'] <= 75 and 'gruppa_peredelki' not in r.chisla and not os.path.exists(t.novyj_put('glb_forma'))
+    assert os.path.basename(r.chisla['glb_na_glaz']) == 'glb_forma_glazom.glb' and os.path.getsize(r.chisla['glb_na_glaz']) > 0
+    otkazy = ['лишние куски: 1', 'в модели лишнее вне силуэта фото: кусок 0.04 площади']
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # у растянутой эти отказы — глазу, с кодами
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=otkazy), lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['lishnij_kusok', 'proporcii'] and 'gruppa_peredelki' not in r.chisla, (r.status, r.prichina)
+    t, k = mk_tovar(v, f)                                                         # без растяжки лишние куски — брак, как было
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=otkazy), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'lishnij_kusok', (r.status, r.prichina)
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # дыру растяжка не объясняет — брак и у растянутой
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=['дыры в оболочке: 1']), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'dyra', (r.status, r.prichina)
+    v, f = stol(srednyaya_mm=30.0)
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # висящая нога растяжкой не объясняется — брак и у растянутой
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'visyashchaya_nozhka', (r.status, r.prichina)
+
+
+def test_rastyanutuyu_s_chuzhim_otkazom_vyravnivaniya_brakuem(monkeypatch):
+    import mesh_rovno_razmer as RR
+    predely = []
+
+    def apply(src, dst, card, role='', force_level=False, pack=True, stretch_limit=None):
+        predely.append(stretch_limit)
+        return {'готово': False, 'статус': 'отказ', 'причина': 'стойки наклонены вбок на 25.0° (> 5°): форма переделывается',
+                'наклон_стоек_град': [25.0, 0.0], 'растяжка_макс_%': 30.0}
+
+    monkeypatch.setattr(RR, 'apply', apply)
+    t, k = mk_tovar(*stol())
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'naklon', (r.status, r.prichina)
+    assert predely == [SF.DEFAULTS['rastyazhka_peredelka']], 'apply получает предел растяжки из DEFAULTS шага'
+
+
+def test_otkazy_vyravnivaniya_brak_ili_glazom():
+    brak = lambda why, rep=None: SF._otkaz_brak(why, rep or {}, SF.DEFAULTS)
+    assert not brak('стойки наклонены вбок на 13.5° (> 5°): форма переделывается', {'наклон_стоек_град': [13.5, 1.0]})
+    assert not brak('стойки наклонены вбок на 15.6° (> 5°): форма переделывается', {'наклон_стоек_град': [15.6, 1.0]})
+    assert brak('стойки наклонены вбок на 21.0° (> 5°): форма переделывается', {'наклон_стоек_град': [-21.0, 1.0]})
+    assert not brak('зад уже переда на 9 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 9.0})
+    assert brak('зад уже переда на 30 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 30.0})
+    assert not brak('оси карточки переставлены? сходится только в порядке Г-В-Ш') and not brak('сторож углов: перед_верх 89.9° → 87.6°: хуже исходного')
+    assert not brak('сторож: повёрнут в плане на 9° (допуск 2°)')
+    assert brak('незнакомый отказ')
+
+
+def test_siluet_i_malyj_perekos_glazom():
+    v, f = stol()
+    ugly = lambda g: {'перед_бок': g, 'перед_верх': 90.0, 'бок_верх': 90.0}
+    kosye = ['углы формы косые: перед–бок 87.45° (нужно 90 ± 2) (forma_pryamo.py)']
+    for prichiny, gr, status, kod in ((['в модели лишнее вне силуэта фото: кусок 0.06 площади'], 90.0, 'ne_provereno', 'lishnij_kusok'),
+                                      (['силуэт не совпадает с фото: IoU с допуском 0.7 < 0.85'], 90.0, 'ne_provereno', 'proporcii'),
+                                      (kosye, 87.45, 'ne_provereno', 'perekos'), (kosye, 84.0, 'ne_proshla', 'perekos'),
+                                      (['дыра в задней стенке: сквозное окно 0.02 силуэта'], 90.0, 'ne_proshla', 'dyra')):
+        t, k = mk_tovar(v, f)
+        r = s_zaglushkoj(fake_forma_check('огрех', причины=prichiny, углы=ugly(gr)), lambda: SF.run(t, k))
+        assert r.status == status and r.chisla['prichina_kod'] == kod, (prichiny, gr, r.status, r.prichina)
+
+
+def test_klin_glazom_ne_teryaetsya_iz_za_ryabi():
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    klin = 'углы: глазом: противоположные грани не параллельны на 9.6° (от 8° до отказа 12°) — слабый клин, решает глаз'
+    fc = fake_forma_check('огрех', причины=['рябь на плоской грани «перед»'], не_проверено=[klin])
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['perekos'], (r.status, r.prichina)
+
+
+def test_kraj_polosy_nozhek_ne_nozhka():
+    v, f = stol(srednyaya_mm=80.0)                                # «пятая ножка» на 80 мм выше пола при полосе ~89 мм — это перекладина, не ножка
+    r = SF.nozhki_kasayutsya(v, f)
+    assert r['ok'] and r['nozhek'] == 4, r
+
+
+def test_etalony_vladelca_ne_v_brak():
+    """TG 5174: «дыры не вижу» (шкаф Моррис, «провал» 0,0359 — на деле полоски по краям силуэта) и «отличный стол» (Трикси: ножки выше пола до 6,1 мм при высоте 76 см)."""
+    t, k = mk_tovar(*stol())
+    fc = fake_forma_check('огрех', причины=['в модели провал там, где в фото предмет: кусок 0.0359 площади'])
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and 'gruppa_peredelki' not in r.chisla, (r.status, r.prichina)
+    t, k = mk_tovar(*stol(srednyaya_mm=6.1))
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'proshla' and r.chisla['opory']['polosa'] == 'godna', (r.status, r.prichina)
+
+
+def test_perestavlennye_osi_kartochki_glazom():
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=[60.0, 74.0, 140.0])
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and 'оси карточки переставлены' in r.prichina, (r.status, r.prichina)
 
 
 def test_ogrekh_formy_ne_proshla():
@@ -218,14 +318,14 @@ def test_ne_provereno_forma_check_ne_proshla():
 
 
 def test_nozhka_v_vozduhe_ne_proshla():
-    v, f = stol(ne_dostayot_mm=9.0)
+    v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_proshla' and 'опоры' in r.prichina and not r.vyhod, (r.status, r.prichina)
 
 
 def test_podvesnoe_nozhek_ne_zhdyom():
-    v, f = stol(ne_dostayot_mm=9.0)
+    v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f, role='подвесная тумба')
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
     assert r.status == 'proshla' and r.chisla['opory']['primenimo'] is False, (r.status, r.prichina)
@@ -330,10 +430,10 @@ def test_kod_prichiny_po_paragrafu_6():
 
 def test_kod_prichiny_v_rezultate():
     v, f = stol()
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # растяжка > 20 %
+    t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])                              # растяжка > 75 %
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_proshla' and r.prichina.startswith('proporcii: ') and r.chisla['prichina_kod'] == 'proporcii' and r.chisla['gruppa_peredelki'] == 'A', r.prichina
-    v, f = stol(ne_dostayot_mm=9.0)
+    v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
     assert r.chisla['prichina_kod'] == 'visyashchaya_nozhka' and r.prichina.startswith('visyashchaya_nozhka: ')
@@ -345,6 +445,111 @@ def test_kod_prichiny_v_rezultate():
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
     assert r.status == 'proshla' and 'prichina_kod' not in r.chisla                # у прошедшей кода отказа нет
+
+
+# ---------- три полосы и коды (план доработки конвейера § 4.1, § 6) ----------
+
+def test_polosy_nozhek():
+    """Высота 74 см: годна до 7,4 мм, глазом до 14,8 мм, дальше брак (5032: 4–6 мм — не брак; висит 2 см — брак)."""
+    for mm, polosa in ((0.0, 'godna'), (4.0, 'godna'), (6.0, 'godna'), (10.0, 'glazom'), (13.0, 'glazom'), (20.0, 'brak')):
+        v, f = stol(ne_dostayot_mm=mm)
+        r = SF.nozhki_kasayutsya(v, f)
+        assert r['polosa'] == polosa and r['ok'] == (polosa == 'godna'), (mm, r)
+
+
+def test_nozhka_glazom_bez_platnoj_peredelki():
+    v, f = stol(srednyaya_mm=10.0)
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and r.prichina.startswith('глазом: опоры:') and not r.vyhod, (r.status, r.prichina)
+    assert r.chisla['polosa'] == 'glazom' and r.chisla['prichina_kod'] == 'visyashchaya_nozhka' and 'gruppa_peredelki' not in r.chisla
+    assert not os.path.exists(t.novyj_put('glb_forma'))
+
+
+def test_somnenie_po_forme_ne_pryachet_visyashchuyu_nogu():
+    klin = 'углы: глазом: противоположные грани не параллельны на 10.42° (от 8° до отказа 12°) — слабый клин, решает глаз'
+    fc = fake_forma_check('не проверено', не_проверено=[klin])
+    v, f = stol(srednyaya_mm=30.0)
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['polosa'] == 'brak' and r.chisla['prichina_kod'] == 'visyashchaya_nozhka', (r.status, r.prichina)
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['perekos'] and 'gruppa_peredelki' not in r.chisla, r.chisla
+
+
+def test_ne_izmereno_bez_koda_defekta():
+    """«Не проверить» — нехватка замера: кода дефекта нет, хотя в тексте есть «спинка»."""
+    v, f = stol()
+    t, k = mk_tovar(v, f)
+    fc = fake_forma_check('не проверено', не_проверено=['мягкая мебель: камера подогнана на 60° — спинку и пустоту внутри не проверить'])
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and 'prichina_kod' not in r.chisla, r.chisla
+
+
+def test_polosy_klina():
+    """Полосы клина — из DEFAULTS шага: ≤ 8° годна, 8–12° глазом (Ивейн 10,42°, Дигарс 9,6°), > 12° брак; код — perekos."""
+    import forma_pryamo as FPY
+    Ry = SF._pravila_formy(fake_forma_check(), SF.DEFAULTS)['pryamo']
+    assert (Ry['parallel_eye'], Ry['parallel_tol']) == (SF.DEFAULTS['klin_glazom_grad'], SF.DEFAULTS['klin_brak_grad']) == (8.0, 12.0)
+    for klin, polosa in ((5.0, 'godna'), (7.9, 'godna'), (9.6, 'glazom'), (10.42, 'glazom'), (12.5, 'brak')):
+        ang = {'круглое': False, 'перед_бок': 90.0, 'перед_верх': 90.0, 'бок_верх': 90.0, 'доля_верха': 0.3, 'заполнение_плана': 1.0, 'поворот_плана': 0.0,
+               'верх_от_горизонта': 0.0, 'непараллельно_перед': klin, 'непараллельно_бок': 0.0}
+        why, unm = FPY.guard(ang, Ry, straightened=True)
+        assert ('brak' if why else 'glazom' if unm else 'godna') == polosa, (klin, why, unm)
+        for tekst in why + unm:
+            assert SF.kod_prichiny(tekst) == 'perekos', tekst
+
+
+SHABLONY = {                                   # начало каждого шаблона отказа/замечания forma_check, mesh_rovno_razmer, shag_forma, splyushch → код
+    'подложка снизу: плита 2× площади тела': 'lishnij_kusok',
+    'лишние куски: 2 (самый крупный 90 граней, 0.2 габарита)': 'lishnij_kusok',
+    'дыры в оболочке: 1 контуров ≥ 0.06 габарита': 'dyra',
+    'углы формы косые: перед–бок 84° (нужно 90 ± 2) (forma_pryamo.py)': 'perekos',
+    'углы формы косые: перед–верх 84° (нужно 90 ± 2) (forma_pryamo.py)': 'perekos',
+    'углы формы косые: бок–верх 84° (нужно 90 ± 2) (forma_pryamo.py)': 'perekos',
+    'форма клином: противоположные грани не параллельны на 14° (допуск 12°) (forma_pryamo.py)': 'perekos',
+    'форма наклонена: верх от горизонта 3° (не больше 1)': 'naklon',
+    'углы: глазом: углы перед–верх 93° (нужно 90 ± 2) (forma_pryamo.py)': 'perekos',
+    'углы: глазом: перед–верх 93° у круглой формы (больше 2°) — спинка и конус ножки у стула наклонены законно, решает глаз': 'perekos',
+    'углы: глазом: план повёрнут на 4° относительно осей': 'povorot_v_plane',
+    'углы: поворот 41° больше 40° — какая из четырёх граней «перёд», решает глаз': 'povorot_v_plane',
+    'углы: глазом: верх от горизонта 2° (больше 1°, до отказа 3°) — сиденье, спинка/сиденье наклонены законно': 'naklon',
+    'силуэт не совпадает с фото: IoU с допуском 0.8 < 0.85 (IoU 0.7)': 'proporcii',
+    'в модели провал там, где в фото предмет: кусок 0.02 площади': 'dyra',
+    'в модели лишнее вне силуэта фото: кусок 0.05 площади': 'lishnij_kusok',
+    'нет задней стенки: 40% силуэта сзади лежит глубже четверти глубины корпуса — сзади видна изнанка дверей и боковин (forma_rear.py)': 'dyra',
+    'пропорции не сходятся с карточкой: глубина/длина у модели 0.9, у карточки 0.4 (в 2.2 раза; порог 1.65) (forma_prop.py)': 'proporcii',
+    'пустая коробка: ниши глубже 0.2 габарита занимают 0.01 силуэта': 'net_polki',
+    'дыра в задней стенке: сквозное окно 0.02 силуэта': 'dyra',
+    'вмятины/волна на плоской грани «верх»: нормали гуляют на 3°': 'perekos',
+    'рябь на плоской грани «перед»: нормали гуляют на 2.55°': 'perekos',
+    'нет сиденья: в середине модели нет поверхности — две плиты или пустая рама': 'dyra',
+    'нет спинки: у задней кромки над сиденьем мало клеток': 'net_polki',
+    'пустота внутри: между передом и задом верх ниже сиденья на 0.3 высоты': 'dyra',
+    'стойки наклонены вбок на 7° (> 5°): форма переделывается': 'naklon',
+    'зад уже переда на 12 % (> 5 %) у прямоугольного предмета: форма переделывается': 'trapeciya',
+    'оси карточки переставлены? сходится только в порядке Г-В-Ш': 'proporcii',
+    'растяжка по оси 60 % > 40 % от равного масштаба: форма «проверить»': 'proporcii',
+    'растяжка по оси Ш 25 % > 20 % от равного масштаба': 'proporcii',
+    'сторож: габарит расходится с карточкой на 5 % (допуск 3 %)': 'proporcii',
+    'сторож: низ наклонён на 3° (допуск 1°)': 'naklon',
+    'сторож: повёрнут в плане на 9° (допуск 2°)': 'povorot_v_plane',
+    'сторож: прямые углы в плане стали 87° (допуск 90 ± 2°)': 'perekos',
+    'сторож углов: перед_бок 90° → 87°: хуже исходного': 'perekos',
+    'опоры: ножки не касаются пола: 1 из 4 выше пола на 20 мм': 'visyashchaya_nozhka',
+    'ножки не как на фото: legs_match': 'visyashchaya_nozhka',
+    'splyushchivanie: по оси В модель сплющена на 30 % > 20 % против карточки; форма переделывается, размер её не маскирует': 'proporcii',
+}
+
+
+def test_kazhdyj_shablon_so_svoim_kodom():
+    plohie = {t: (SF.kod_prichiny(t), kod) for t, kod in SHABLONY.items() if SF.kod_prichiny(t) != kod}
+    assert not plohie, plohie
+    for t in SHABLONY:
+        assert SF._prichiny_porozn(t) == [t] or ';' in t, t
+    assert SF._prichiny_porozn('пропорции не сходятся (в 2 раза; порог 1.65); дыры') == ['пропорции не сходятся (в 2 раза; порог 1.65)', 'дыры']
 
 
 if __name__ == '__main__':

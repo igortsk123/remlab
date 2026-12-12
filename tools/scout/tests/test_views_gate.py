@@ -60,8 +60,10 @@ def png(path, shape='rect', size=(400, 300)):
         return
     im = Image.new('RGBA', size, (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    box = {'rect': (60, 60, 340, 240), 'tall': (150, 10, 250, 290), 'wide': (10, 110, 390, 190)}[shape]
+    box = {'cut': (60, 60, 340, 240), 'rect': (60, 60, 340, 240), 'tall': (150, 10, 250, 290), 'wide': (10, 110, 390, 190)}[shape]
     d.rectangle(box, fill=(200, 50, 50, 255))
+    if shape == 'cut':                                   # товар-коробка со снятым фоном: прозрачный скос в углу рамки (≈2 % рамки)
+        d.polygon([(60, 240), (60, 200), (110, 240)], fill=(0, 0, 0, 0))
     im.save(path)
 
 
@@ -74,7 +76,7 @@ def make_product(key, files, v1plus, shapes=None):
             {'id': key.replace('_', ':', 1), 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in v1plus.items()]})
 
 
-A, B, C, D, E, F, G, H = ('112923_100000000000000000' + str(i) for i in range(1, 9))
+A, B, C, D, E, F, G, H, I = ('112923_100000000000000000' + str(i) for i in range(1, 10))
 idx, v1 = [], []
 for key, files, vp, sh in (
         (A, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                   # 2 разных ракурса, вердикт глазом «seen»
@@ -84,13 +86,14 @@ for key, files, vp, sh in (
         (E, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                    # вердикт глазом: открытые дверцы
         (F, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                    # 2 ракурса, вердикта глазом НЕТ
         (G, [('v0.png', True), ('v1.png', True), ('v2.png', False)], {'v2.png': 'whole'}, None),                      # v0 «нет вырезки» ошибочно (студийное фото) + accept; v1 интерьер; v2 с reject
+        (I, [('v0.png', True), ('v1.png', True)], {}, {'v0.png': 'cut', 'v1.png': 'cut'}),                              # снятый фон: прощается только v0
         (H, [('v0.png', True), ('v1.png', True)], {}, None)):                                                         # то же без вердикта accept — автомат отвергает
     i_, v_ = make_product(key, files, vp, sh)
     idx.append(i_)
     v1.append(v_)
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'rule': 'тест', 'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
-RULES = {'foto75_dir': F75, 'min_usable': 2, 'paint_models': ['mvadapter-i2tex', 'mvpainter', 'supratex'], 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
+RULES = {'v0_fill_max': 0.995, 'foto75_dir': F75, 'min_usable': 2, 'paint_models': ['mvadapter-i2tex', 'mvpainter', 'supratex'], 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
          'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}, A: {'seen': 'тест: годен'}, C: {'seen': 'тест: годен'},
                       G: {'seen': 'тест: годен v0', 'accept': {'v0.png': 'тест: студийное фото на однотонном фоне, годно глазом', 'v2.png': 'тест: годен'},
                           'reject': {'v2.png': 'тест: открыта дверца'}}}}
@@ -323,6 +326,11 @@ ok('trellis_trial пишет метку заготовки рядом с рез�
 print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')
 R = VG.rules()
+ok('порог «фон снят» у v0 — в боевых правилах', 0.99 < R.get('v0_fill_max', 0) < 1, R.get('v0_fill_max'))
+if Image is not None:
+    pv = VG.product_views(sku(I), None, RULES)
+    ok('v0 со снятым фоном годен при rect_no_cutout; такой же v1 — нет', [u['view'] for u in pv['usable']] == ['v0.png'], str(pv['rejected']))
+    ok('сплошной прямоугольник v0 — интерьер, отвергнут', not VG.product_views(sku(H), None, RULES)['usable'])
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
 ok('вердикты глазом: 17 «двухфотных» без новых ракурсов (а3) + 26 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2, директор 12.12 — Неста 404411, кресло 567751 и по листу расхождений глаза: зеркало, 2 подушки, шкаф) + 1 «не годен» (316319) = 44',
    len(R['verdicts']) == 44 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 26 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 17

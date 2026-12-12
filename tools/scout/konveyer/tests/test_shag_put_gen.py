@@ -290,6 +290,7 @@ def test_gen_gruppa_gasitsya_dazhe_pri_padenii_i_net_glb():
     kt, t = put_i_gen(B, zapusk=z2)
     r = G.run(t, kt)
     assert r.status == 'ne_provereno' and 'no_machine' in r.prichina, r
+    assert r.prichina.startswith("net_mashiny:") and r.chisla.get("prichina_kod") == "net_mashiny", r      # код причины — первым словом и в числах (c6, 12.12)
     z3 = Zapusk(glb=False, job_error='CUDA out of memory', tcost=0.03)
     kt, t = put_i_gen(B, zapusk=z3)
     r = G.run(t, kt)

@@ -26,6 +26,7 @@ import os
 import re
 import sys
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -772,6 +773,7 @@ class Gateway:
 
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
+    BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
     _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
@@ -991,10 +993,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         summary['stopped_by'] = 'name_conflict' if KD.foreign_conflict(code, resp, _n) else f'create_http_{code}'
         say('ИТОГ', json.dumps({'group': name, 'stopped_by': summary['stopped_by'], 'stop_verified': True if v is None else v, **{k: summary[k] for k in KD.API_COUNTERS}}, ensure_ascii=False))
         return 1
+    KD.holder_do('write', name)                          # кто держит группу (pid, задача, время): по записи сторож брошенных групп (tools/ops/salad_live.py) отличает сироту (T-20261212-17 п.2)
     ok_stop = False
     os.makedirs(a.out, exist_ok=True)
     VG.write_marker(a.out, _prep, say=say)      # заготовка для mv: метка рядом с результатом — галерея не поставит такую форму на страницу до шага mv (приёмка 83, P1-а)
     t_start = run_since = None
+    banked_s = 0.0                                        # секунды running на прежних (потерянных) нодах
     guard = (pull_guard or KD.PullGuard)(name) if getattr(a, 'pull_guard', True) else None     # сторож докачки образа до running (общий, kit_driver; числа — rules/salad-groups.json → pull_guard)
     if guard is not None:
         if image_gib is None:
@@ -1043,6 +1047,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         last_hc = 0.0                                                             # последний опрос /health во время задания (воркер «сломан» после фатальной ошибки CUDA)
         pending = list(jobs)
         last_wait_say = -1e9
+        dep_guard = KD.DeployGuard.from_rules(None, t_start)           # deploying без единой ноды дольше N мин → стоп с проверкой и новый /start (правило deploy_guard)
+        stall = KD.JobStall(getattr(a, 'stuck_min', KD.STUCK_MIN))      # шаг задания не меняется и GPU < порога дольше N мин → стоп
+        w = types.SimpleNamespace(ready_at=None, run_since=None, started_since=None, ever_ok=False, gb_hist=[], last_cull=0.0, banked=0.0, cost=lambda _t: 0.0)
+        lost_obs = node_restarts = 0                                    # нода пропала у прогретой группы (`KD.node_lost_step`)
+        inflight_src = None
+        last_beat_say = 0.0
+        job_limit_s = KD.job_timeout_s(a.normal_job_s) if getattr(a, 'normal_job_s', 0) else a.job_timeout * 60      # потолок задания: 2,5 × норма модели, нет нормы — ручной --job-timeout
         hold_t0 = None                                                        # пауза «проба → ок → партия» на ТЁПЛОЙ ноде (T-20261121-172): момент начала ожидания файла-разрешения
         while True:
             t = clock()
@@ -1052,7 +1063,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)
                 say(f'первый running: t+{t - t_start:.0f} с от /start')
-            running_s = (t - run_since) if run_since is not None else 0.0
+            node_s = (t - run_since) if run_since is not None else 0.0
+            running_s = banked_s + node_s
+            KD.server_beat(name)                                         # отметка «веду я» на приёмнике (раз в минуту): серверный сторож гасит группу, если отметка протухла
+            if t - last_beat_say >= 60:
+                last_beat_say = t
+                KD.holder_do('beat', name)
             if guard is not None and run_since is None:
                 if guard.step(t, ins):                                   # образ качается слишком медленно (T-178 22.11: 2 % на 15-й минуте) → экземпляр пересажен (бесплатно: до running не списывается)
                     summary['pull_culls'] = guard.culls
@@ -1061,6 +1077,27 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     say(f'!! {guard.give_up} — гашу')
                     summary['stopped_by'] = 'pull_slow'
                     break
+            if dep_guard.step(t, st, ins, run_since):
+                n_dep = dep_guard.restarts + 1
+                say(f'!! группа {name} {dep_guard.waited_min(t):.0f} мин в deploying, Salad не выдал машину — гашу и стартую снова ({n_dep} из {dep_guard.max_restarts})')
+                summary['deploy_restarts'] = n_dep
+                if not BR.stop_and_verify(name):
+                    say('!! остановка не подтверждена — повторный старт не делаю')
+                    summary['stopped_by'] = 'deploy_stop_unverified'
+                    break
+                code_r = 0
+                for _at in range(1 + START_RETRIES):
+                    code_r, _, _ = KD.api_retry(MG, f'/{name}/start', 'POST', None, name, say, sleep, None, summary)
+                    if code_r < 300:
+                        break
+                    sleep(START_RETRY_S)
+                if code_r >= 300:
+                    say(f'!! повторный /start не принят: HTTP {code_r} — гашу')
+                    summary['stopped_by'] = 'start_failed'
+                    break
+                dep_guard.restarted(clock())
+                held_t = clock()
+                continue
             if run_since is None and t - last_wait_say >= 120:          # до первого running лог молчал 15–25 мин (образ тянется): строка хода раз в 2 мин, P-039
                 last_wait_say = t
                 i0 = ins[0] if ins else {}
@@ -1095,6 +1132,25 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     gw = gw_factory(f'https://{dns}', os.environ['SALAD_API_KEY'])
                     gw.counters = summary                                          # post_job кладёт сюда retries_post
                     say('шлюз группы получен')
+            if ready_at is not None and run_since is not None:           # нода пропала у прогретой группы (Salad перезапустил экземпляр): задание — в начало очереди, ждём новую
+                w.ready_at = ready_at
+                cur_lost = {'key': inflight_src} if (inflight is not None and inflight_src is not None and inflight.get('status') not in ('done', 'failed')) else None
+                lost_obs, node_restarts, lost_act = KD.node_lost_step(w, t, ins, lost_obs, cur_lost, pending, int(getattr(a, 'max_node_restarts', 3)), node_restarts)
+                if lost_act == 'restart':
+                    say(f'!! нода пропала у прогретой группы (перезапуск №{node_restarts}) — прерванное задание в начало очереди, жду новую ноду')
+                    banked_s += node_s
+                    run_since = ready_at = gw = None
+                    ever_ok = False
+                    last_gb = last_gb_t = None
+                    held_t = t
+                    if cur_lost is not None:
+                        inflight = inflight_src = None
+                    summary['node_restarts'] = node_restarts
+                    continue
+                if lost_act == 'stop':
+                    say(f'!! нода пропала снова — перезапусков уже {node_restarts} — гашу')
+                    summary['stopped_by'] = 'node_lost'
+                    break
             if gw is not None and ready_at is None:
                 c, h = gw.call('GET', '/health', timeout=20)
                 if c == 200:
@@ -1129,11 +1185,11 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         c2, info = gw.call('GET', '/info', timeout=30)
                         summary['info'] = info if c2 == 200 else None
                         say(f'нода готова: t+{t - t_start:.0f} с от /start', (summary.get('info') or {}).get('gpu'))
-                if run_since is not None and not ever_ok and running_s > a.health_min * 60:
+                if run_since is not None and not ever_ok and node_s > a.health_min * 60:
                     say(f'!! {a.health_min} мин после running воркер не отвечает на /health — гашу (процесс мёртв или недоступен)')
                     summary['stopped_by'] = 'no_health'
                     break
-                if run_since is not None and ready_at is None and running_s > a.ready_min * 60:
+                if run_since is not None and ready_at is None and node_s > a.ready_min * 60:
                     say(f'!! {a.ready_min} мин после running модель не прогрелась — гашу')
                     summary['stopped_by'] = 'not_ready'
                     break
@@ -1162,6 +1218,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         sleep(10)
                         continue
                     inflight = {**j, 'submitted': t, 'http': c}
+                    inflight_src = j
                     say('задание', j['job_id'], '→ HTTP', c)
                     if c not in (202, 409):
                         inflight.update(status='failed', error=f'{(pt or {}).get("reason") or "POST"} {c} {str(r)[:120]}')      # reason=gateway_503 — шлюз не принял ноду за все паузы (T-20261123-04/1)
@@ -1169,6 +1226,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     if inflight.get('status') != 'failed' and t - last_hc >= 30:
                         last_hc = t
                         ch, hh = gw.call('GET', '/health', timeout=20)
+                        why_stuck = stall.step(t, (hh or {}).get('job') if ch == 200 else None)
+                        if why_stuck:
+                            say(f'!! {why_stuck} — гашу')
+                            inflight.update(status='failed', error=why_stuck, seconds=round(t - inflight['submitted'], 1))
+                            summary['jobs'].append(inflight)
+                            summary['failed'] += 1
+                            summary['stopped_by'] = 'job_stuck'
+                            break
                         if ch == 200 and (hh.get('broken') or hh.get('ok') is False):
                             cj, rj = gw.call('GET', '/job/' + inflight['job_id'], timeout=30)          # последний ответ задания (диагностика) — до остановки
                             if cj == 200 and rj.get('status') in ('done', 'failed'):
@@ -1230,8 +1295,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                                             inflight['glb_ai_path'] = fp_ai
                                 else:
                                     inflight.update(status='failed', error=f'GLB не скачался: HTTP {cg}')
-                        elif t - inflight['submitted'] > a.job_timeout * 60:
-                            inflight.update(status='failed', error=f'задание не закончилось за {a.job_timeout} мин', last_job=slim_job(r) if c == 200 else {'http': c})
+                        elif t - inflight['submitted'] > job_limit_s:
+                            inflight.update(status='failed', error=f'задание не закончилось за {job_limit_s / 60:.0f} мин', last_job=slim_job(r) if c == 200 else {'http': c})
                     if inflight.get('status') in ('done', 'failed'):
                         inflight['seconds'] = round(t - inflight['submitted'], 1)
                         summary['jobs'].append(inflight)
@@ -1252,6 +1317,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     summary['stopped_by'] = 'done'
                     break
             sleep(10)
+    except KD.NetLost as exc:
+        summary['stopped_by'] = 'net_lost'
+        KD.alert(f'группа {name}: {exc} — гашу, повторяю гашение до подтверждения', say)
+        return 1
     finally:
         if gw is not None and inflight is not None and inflight.get('status') not in ('done', 'failed'):
             summary['unfinished'] = unfinished_snapshot(gw, inflight, clock())   # потолок/таймаут/исключение посреди задания: что видел воркер — ДО остановки группы
@@ -1266,7 +1335,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say('последний /health перед стопом не получен:', repr(exc)[:160])
         if prof_name:
             summary['work_type'] = prof_name
-        ok_stop = BR.stop_and_verify(name)
+        ok_stop = KD.stop_until_verified(lambda: BR.stop_and_verify(name), name, say, sleep, clock)      # сбой сети при гашении — повтор до подтверждения «0 нод» (T-20261212-17 п.1)
+        if ok_stop:
+            KD.holder_do('clear', name)
         summary['stop_verified'] = ok_stop
         if tex_by_sku:                                    # итог по товару (в группе их может быть несколько): статус, секунды, GLB, причина отказа; не дошедшие до запуска — not_run
             done_jobs = {x['job_id']: x for x in summary['jobs']}
@@ -1289,7 +1360,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                 fc[classify_failure(x.get('error'), x.get('diag'))] += 1
         fc['not_run'] = max(0, len(jobs) - len(summary['jobs']))
         summary['fail_classes'] = fc
-        summary['running_s'] = round((clock() - run_since), 1) if run_since is not None else 0.0
+        summary['running_s'] = round(banked_s + ((clock() - run_since) if run_since is not None else 0.0), 1)
         summary['cost_usd_est'] = round(cost_usd(summary['running_s'], price), 3)
         json.dump(summary, open(os.path.join(a.out, f'summary-{name}.json'), 'w'), ensure_ascii=False, indent=1)
         say('ИТОГ', json.dumps({k: summary.get(k) for k in ('group', 'stopped_by', 'stop_verified', 'failed', 'fail_classes', 'running_s', 'cost_usd_est', *KD.API_COUNTERS)}, ensure_ascii=False))
@@ -1343,6 +1414,9 @@ def main() -> int:
     ap.add_argument('--no-pull-guard', dest='pull_guard', action='store_false', help='выключить сторож докачки образа до running (по умолчанию включён: медленная докачка → пересадка экземпляра)')
     ap.add_argument('--stall-min', type=int, default=10, help='сколько минут докачка весов может не расти, иначе стоп')
     ap.add_argument('--job-timeout', type=int, default=15)
+    ap.add_argument('--normal-job-s', type=float, default=0.0, help='обычное время ОДНОГО задания модели, с: потолок = 2,5 × норма (kit_driver.job_timeout_s, урок 1040); 0 — по --job-timeout (мин)')
+    ap.add_argument('--stuck-min', type=float, default=KD.STUCK_MIN, help='задание «зависло»: шаг не меняется и GPU < порога дольше N мин → стоп (kit_driver.JobStall); 0 — выключено')
+    ap.add_argument('--max-node-restarts', type=int, default=3, help='сколько раз терпеть потерю ноды у прогретой группы (Salad перезапустил экземпляр), дальше стоп node_lost')
     ap.add_argument('--post-timeout', type=int, default=0, help='секунд ждать ответ на POST /generate; 0 (по умолчанию) — по размеру тела: base_s + per_mb_s × МБ, не больше max_s '
                     '(`rules/salad-groups.json` → gateway_post). T-178 22.11: шлюз Salad отвечает 76–90+ с на холодной ноде, при зашитых 90 с первое задание сорвалось')
     ap.add_argument('--suffix', default=KD.new_suffix())
