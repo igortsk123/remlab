@@ -23,6 +23,9 @@ import json
 import os
 import re
 import secrets
+import socket
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -67,6 +70,128 @@ def holder_do(fn: str, *args, **kw) -> None:
             getattr(m, fn)(*args, **kw)
     except Exception as e:  # noqa: BLE001
         say(f'!! реестр держателей: {fn} не удалось ({type(e).__name__}: {str(e)[:80]})')
+
+
+# ── T-20261212-17 (владелец TG 5195/5220, совет 301): сторожа Salad, общие для ВСЕХ драйверов, что создают группу.
+# Урок 902 (12.12): сбой DNS на pakardev уронил опрос исключением, группа жила без хозяина (≈ 2 долл.); `trial-pixal3d-*` не гасил никто.
+NET_PAUSES_S = (10, 30, 60, 120)        # паузы повтора опроса при сбое СВЯЗИ у нас (последняя повторяется)
+NET_LOST_AFTER_S = 300                  # связи нет столько секунд подряд → net_lost: гасим группу, ❗ в hod
+NET_MAX_TRIES = 12                      # страховка: не больше стольких попыток, даже если часы стоят
+STOP_VERIFY_MAX_S = 1800                # гашение повторяется до подтверждения «0 нод» не дольше этого
+STOP_VERIFY_PAUSE_S = 30
+STOP_FALSE_RETRIES = 2                  # «стоп не подтвердился» без сбоя сети — столько повторов
+TRIAL_BEAT_DIR = '/opt/remlab/meshes/trialguard'     # отметки держателей на приёмнике; читает infra/server/trial-guard.py
+TRIAL_BEAT_EVERY_S = 60.0
+SERVER_SSH = ['ssh', '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', '-p', '22222', 'root@89.167.127.0']
+
+
+class NetLost(Exception):
+    """Связь с Salad (опрос группы) не вернулась за `NET_LOST_AFTER_S`: драйвер гасит группу и пишет ❗."""
+
+
+def net_error(exc: BaseException) -> bool:
+    """Сбой СВЯЗИ у нас (DNS, отказ соединения, таймаут), а не ответ Salad: HTTPError — ответ, его не повторяем."""
+    return isinstance(exc, (urllib.error.URLError, socket.gaierror, TimeoutError, ConnectionError)) and not isinstance(exc, urllib.error.HTTPError)
+
+
+def alert(text: str, say_fn=say) -> None:
+    """❗ в журнал драйвера и, если задан `SALAD_ALERT_FILE` (hod директора), строкой в файл."""
+    say_fn('❗', text)
+    path = os.environ.get('SALAD_ALERT_FILE')
+    if path:
+        try:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(f'[salad-сторож] {time.strftime("%H:%M")} · ❗ {text}\n')
+        except OSError:
+            pass
+
+
+def net_retry(fn, *args, what: str = 'запрос Salad', say_fn=say, sleep=time.sleep, clock=time.time, pauses=NET_PAUSES_S, lost_after_s: float = NET_LOST_AFTER_S,
+              max_tries: int = NET_MAX_TRIES, **kw):
+    """`fn(*args)` с повтором при сбое связи (паузы 10/30/60/120 с). Не вернулась за `lost_after_s` → `NetLost`. Любая другая ошибка — наверх сразу."""
+    t0, n = clock(), 0
+    while True:
+        try:
+            return fn(*args, **kw)
+        except Exception as e:  # noqa: BLE001
+            if not net_error(e):
+                raise
+            n += 1
+            waited = clock() - t0
+            if waited >= lost_after_s or n >= max_tries:
+                raise NetLost(f'{what}: связи нет {waited:.0f} с, {n} попыток ({type(e).__name__})') from e
+            pause = pauses[min(n - 1, len(pauses) - 1)]
+            say_fn(f'!! {what}: сбой связи ({type(e).__name__}) — повтор через {pause} с ({n}/{max_tries}, без связи {waited:.0f} с из {lost_after_s:.0f})')
+            sleep(pause)
+
+
+class NetSafeBR:
+    """Обёртка над `bench_run`: чтение группы/нод переживает сбой сети (`net_retry`), остальное — как есть. Без неё `BR.group_state` падал исключением и бросал платную группу."""
+
+    def __init__(self, br, say_fn=say, sleep=time.sleep, clock=time.time):
+        self._br, self._say, self._sleep, self._clock = br, say_fn, sleep, clock
+
+    def __getattr__(self, name):
+        return getattr(self._br, name)
+
+    def group_state(self, name):
+        return net_retry(self._br.group_state, name, what='состояние группы', say_fn=self._say, sleep=self._sleep, clock=self._clock)
+
+    def instances(self, name):
+        return net_retry(self._br.instances, name, what='ноды группы', say_fn=self._say, sleep=self._sleep, clock=self._clock)
+
+
+def stop_until_verified(stop_fn, name: str, say_fn=say, sleep=time.sleep, clock=time.time, max_s: float = STOP_VERIFY_MAX_S, pause_s: float = STOP_VERIFY_PAUSE_S,
+                        false_retries: int = STOP_FALSE_RETRIES) -> bool:
+    """Гашение, которое повторяется до подтверждения «0 нод» (`stop_fn()` → True). Сбой сети — повтор через `pause_s` до `max_s`; «не подтвердилось» без сбоя — ещё `false_retries` раз.
+    Не подтвердили вовсе — ❗ (группа может быть жива и платная: гасить руками)."""
+    t0, n_false = clock(), 0
+    while True:
+        try:
+            if stop_fn():
+                return True
+            n_false += 1
+            if n_false > false_retries:
+                break
+            say_fn(f'!! остановка группы {name} не подтверждена — повтор {n_false} из {false_retries}')
+        except Exception as e:  # noqa: BLE001
+            if not net_error(e):
+                raise
+            say_fn(f'!! остановка группы {name}: сбой связи ({type(e).__name__}) — повтор через {pause_s:.0f} с')
+        if clock() - t0 >= max_s:
+            break
+        sleep(pause_s)
+    alert(f'группа {name}: остановка НЕ подтверждена за {clock() - t0:.0f} с — проверить и погасить вручную (платная сирота)', say_fn)
+    return False
+
+
+_last_beat: dict = {}
+
+
+def server_beat(name: str, now: float | None = None, run=subprocess.run, every_s: float = TRIAL_BEAT_EVERY_S) -> bool:
+    """Отметка «группу веду я» на приёмнике (`TRIAL_BEAT_DIR/holder-<группа>.json`, время — по mtime): по ней сторож на сервере (`infra/server/trial-guard.py`) гасит
+    брошенную группу, даже если pakardev ослеп. Раз в `every_s`; ошибка связи не роняет драйвер. В тестах (pytest) и при `TRIAL_GUARD_BEAT=0` — не отмечается."""
+    if os.environ.get('TRIAL_GUARD_BEAT') == '0' or os.environ.get('PYTEST_CURRENT_TEST') or os.path.basename(sys.argv[0] or '').startswith(('tests_', 'test_')):
+        return False
+    now = time.time() if now is None else now
+    if now - _last_beat.get(name, 0.0) < every_s:
+        return False
+    _last_beat[name] = now
+    body = json.dumps({'ts': int(now), 'group': name})
+    try:
+        r = run(SERVER_SSH + [f"mkdir -p {TRIAL_BEAT_DIR} && echo '{body}' > {TRIAL_BEAT_DIR}/holder-{name}.json"], capture_output=True, text=True, timeout=20)
+        return r.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def stopped_by_line(stops) -> str:
+    """Сводка причин остановки групп прогона одной строкой: «pull_slow ×2, no_machine ×0, net_lost ×1» (фиксированные причины всегда, прочие — если были)."""
+    from collections import Counter
+    c = Counter(str(x) for x in stops if x)
+    keys = ['pull_slow', 'no_machine', 'net_lost']
+    keys += sorted(k for k in c if k not in keys and k != 'done')
+    return ', '.join(f'{k} ×{c.get(k, 0)}' for k in keys) + f' (всего групп {sum(1 for _ in stops)}, done ×{c.get("done", 0)})'
 
 
 def node_beat() -> Callable[[bool], None]:
@@ -447,6 +572,9 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     Каждый повтор и подхват — строка в журнал (`say_fn`) и счётчик в `counters` (словарь итога)."""
     r = api_rules(rules)
     is_create = method == 'POST' and path == ''
+    if not (method == 'GET' or is_create or path.endswith(('/start', '/stop'))):                 # T-20261212-17 п.4: повтор только GET и /start|/stop; создание — с поиском по имени (выше);
+        c0, r0 = _api_call(MG, path, method, body)                                               # прочий POST (задание) — один вызов, повтор вслепую = двойная генерация; задание шлёт `post_job`
+        return c0, r0, 0
     if is_create or (method == 'POST' and path.endswith('/start')):          # T-20261124-58: предел живых машин — перед КАЖДЫМ create/start, под общим замком
         okc, why = ceiling_admit(MG, name, (int(body.get('replicas') or 1) if isinstance(body, dict) else 1) if is_create else None)
         say_fn(why)

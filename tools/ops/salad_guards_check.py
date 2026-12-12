@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""АВТОПРОВЕРКА «КАЖДЫЙ ДРАЙВЕР, СОЗДАЮЩИЙ ГРУППУ SALAD, ПОДКЛЮЧАЕТ ПОЛНЫЙ НАБОР СТОРОЖЕЙ» (T-20261212-17, владелец TG 5195/5220, совет 301, правило P-072).
+
+Зачем. 12.12 драйвер проб `trellis_trial.py` подключал 4 из 8 сторожей общего набора `kit_driver` (докачка образа, лестница, повтор create, OOM): сбой DNS уронил опрос, группа жила без хозяина
+(≈ 2 долл.), а `trial-pixal3d-*` не гасил никто. Общее правило (одно, без имён товаров): файл, который создаёт группу (`create_and_start(` или `api_retry(` — POST create/start), содержит вызовы
+ВСЕГО набора: PullGuard · TierLadder|DeployGuard · JobStall · post_job · node_lost_step · NetSafeBR|net_retry · holder_do (держатель группы в реестре для сторожа сирот).
+Файл без набора — красный CI; исключение — только строка в `EXEMPT` с причиной (и датой), без причины — тоже красный. Исключение, у которого набор уже полный или файл исчез, — красный (убрать строку).
+
+    python3 tools/ops/salad_guards_check.py             # проверить дерево; находка → код 1 с файлом и списком недостающего
+    python3 tools/ops/salad_guards_check.py --selftest  # на поддельных файлах во временной папке
+Код: 0 — всё на месте; 1 — есть находки."""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+
+# имя набора → регулярка вызова/использования (любая из альтернатив)
+SET = {
+    'PullGuard': r'\bPullGuard\b',
+    'TierLadder|DeployGuard': r'\b(?:TierLadder|DeployGuard)\b',
+    'JobStall': r'\bJobStall\b',
+    'post_job': r'\bpost_job\b',
+    'node_lost_step': r'\bnode_lost_step\b',
+    'NetSafeBR|net_retry': r'\b(?:NetSafeBR|net_retry)\b',
+    'holder_do': r'\bholder_do\b',
+}
+CREATES = re.compile(r'\b(?:create_and_start|api_retry)\s*\(')
+SKIP_PARTS = ('/tests/', '/tests_', '/test_', '__pycache__', '/node_modules/')
+
+# файл (от корня репо) → причина исключения. Новая строка — только со словом директора; цель — пустой список.
+EXEMPT = {
+    'tools/scout/render_gpu/bench_run.py': 'общий вход render_gpu: тонкая обёртка над kit_driver.api_retry (create/start), цикла ожидания нет; сторож — render-guard.py на сервере (12.12)',
+    'tools/scout/render_gpu/render_machine.py': 'контроллер рендер-машины: свои правила и отметка на приёмнике, сирот гасит infra/server/render-guard.py (12.12)',
+    'tools/ops/salad_recount.py': 'пересчёты /try: держатель + лестница есть, сирот `trial-recount-*` гасит tools/ops/salad_live.py --stop-orphans; остальной набор — долг T-17 (12.12)',
+    'tools/scout/stablegen/sg_salad.py': 'драйвер StableGen: лестница есть, набор не подключён — долг T-17 (12.12), подключить при следующей правке драйвера',
+}
+
+
+def tracked_py(root: str) -> list[str]:
+    try:
+        out = subprocess.run(['git', 'ls-files', '*.py'], cwd=root, capture_output=True, text=True, timeout=60, check=True).stdout.split()
+        return out
+    except (subprocess.SubprocessError, OSError):
+        res = []
+        for d, ds, fs in os.walk(root):
+            ds[:] = [x for x in ds if x not in ('.git', 'node_modules', '__pycache__')]
+            res += [os.path.relpath(os.path.join(d, f), root) for f in fs if f.endswith('.py')]
+        return res
+
+
+def check_text(text: str) -> tuple[bool, list[str]]:
+    """→ (создаёт ли группу, чего из набора нет)."""
+    if not CREATES.search(text):
+        return False, []
+    return True, [k for k, rx in SET.items() if not re.search(rx, text)]
+
+
+def scan(root: str, exempt: dict | None = None) -> list[str]:
+    exempt = EXEMPT if exempt is None else exempt
+    bad, seen_exempt = [], set()
+    me = os.path.relpath(os.path.abspath(__file__), root)
+    for rel in sorted(tracked_py(root)):
+        if rel == me or any(p in '/' + rel for p in SKIP_PARTS):
+            continue
+        try:
+            text = open(os.path.join(root, rel), encoding='utf-8', errors='replace').read()
+        except OSError:
+            continue
+        creates, missing = check_text(text)
+        if not creates:
+            continue
+        if rel in exempt:
+            seen_exempt.add(rel)
+            if not str(exempt[rel]).strip():
+                bad.append(f'{rel}: исключение без причины')
+            elif not missing:
+                bad.append(f'{rel}: набор уже полный — убрать строку из EXEMPT')
+            continue
+        if missing:
+            bad.append(f'{rel}: создаёт группу Salad, а из набора сторожей нет: {", ".join(missing)} (правило P-072; kit_driver.py)')
+    for rel in sorted(set(exempt) - seen_exempt):
+        bad.append(f'{rel}: в EXEMPT, но файл не создаёт группу или исчез — убрать строку')
+    return bad
+
+
+def selftest() -> int:
+    bad = []
+
+    def ok(name, cond):
+        print(('OK   ' if cond else 'FAIL ') + name)
+        if not cond:
+            bad.append(name)
+    full = '\n'.join(['KD.create_and_start(x)', 'PullGuard()', 'TierLadder()', 'JobStall()', 'post_job()', 'node_lost_step()', 'net_retry(f)', "holder_do('write', n)"])
+    ok('файл с полным набором — чисто', check_text(full) == (True, []))
+    ok('create без набора — все семь недостающих', check_text('create_and_start(a)')[1] == list(SET))
+    ok("api_retry POST без набора — создаёт группу", check_text("KD.api_retry(MG, '', 'POST', b, n)")[0] is True)
+    ok('нет create — не драйвер', check_text('def f(): pass') == (False, []))
+    ok('нет только JobStall — назван', check_text(full.replace('JobStall()', ''))[1] == ['JobStall'])
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'tools', 'x'))
+        open(os.path.join(d, 'tools', 'x', 'drv.py'), 'w').write('create_and_start(a)\n')
+        open(os.path.join(d, 'tools', 'x', 'good.py'), 'w').write(full)
+        open(os.path.join(d, 'tools', 'x', 'tests_drv.py'), 'w').write('create_and_start(a)\n')
+        r = scan(d, {})
+        ok('дерево: красный только на drv.py (good.py и tests_* не трогает)', len(r) == 1 and r[0].startswith('tools/x/drv.py'))
+        ok('исключение с причиной гасит находку', scan(d, {'tools/x/drv.py': 'долг'}) == [])
+        ok('исключение без причины — красный', any('без причины' in x for x in scan(d, {'tools/x/drv.py': ' '})))
+        ok('исключение на полный набор — красный (убрать)', any('убрать строку' in x for x in scan(d, {'tools/x/drv.py': 'долг', 'tools/x/good.py': 'зря'})))
+        ok('исключение на исчезнувший файл — красный', any('исчез' in x for x in scan(d, {'tools/x/drv.py': 'долг', 'tools/x/net.py': 'долг'})))
+    print('итог:', 'чисто' if not bad else f'ПРОВАЛЕНО {len(bad)}')
+    return 1 if bad else 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
+    ap.add_argument('--selftest', action='store_true')
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return selftest()
+    bad = scan(ROOT)
+    for x in bad:
+        print('❗', x)
+    print('salad_guards_check:', 'чисто' if not bad else f'находок {len(bad)}')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

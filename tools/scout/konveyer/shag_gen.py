@@ -35,6 +35,7 @@ from . import kontrakt as K
 from . import shag_put as PUT
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+SALAD_DIR = os.path.join(SCOUT, 'salad')
 TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
 TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
 for _p in (SCOUT, TRELLIS_DIR):
@@ -286,6 +287,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki = _svodki(out)
+    _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
     dollary = _delit_dengi(vsego, jobs, nomera)
@@ -395,6 +397,18 @@ def _najti_glb(out: str, k: str, put: str, seed: int = SEED) -> str | None:
         return p if os.path.isfile(p) else None
     got = sorted(glob.glob(os.path.join(out, f'{k}-1024-*-tex*.glb')))
     return got[0] if got else None
+
+
+def _stroka_prichin(log: str, svodki: list) -> None:
+    """Сводка «pull_slow ×N, no_machine ×N, net_lost ×N» — одной строкой в лог пакета (T-20261212-17, п.5); сбой записи шаг не роняет."""
+    try:
+        if SALAD_DIR not in sys.path:
+            sys.path.append(SALAD_DIR)
+        import kit_driver as KD
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('stopped_by: ' + KD.stopped_by_line([s.get('stopped_by') for s in svodki]) + '\n')
+    except Exception:  # noqa: BLE001 — сводка справочная
+        pass
 
 
 def _prichina(svodki: list, jobs: list, rc, log: str) -> str:
