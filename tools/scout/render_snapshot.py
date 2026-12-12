@@ -194,6 +194,20 @@ def _pid_in_hash(sku: dict) -> dict:
     return {'pid': sku['pid']} if not sku.get('sid') and sku.get('pid') else {}
 
 
+def _bez_dalnego_foto(d: dict) -> dict:
+    """Декор, чьё фото при сборке витрины не скачалось (`flat215_demo.cache_images` оставляет у декора адрес магазина, чтобы строка списка не пропала): адрес
+    `//imgng.gdeslon.ru/…` — не файл `img/…` витрины, хеша у него нет, и вход рендера объявлял «нет файла» → заказ комнаты отказывал целиком (409 `inputs_missing`;
+    живая проверка 12.12: гостиная «сканди», люстра). Сцена читает фото декора только из файла витрины (`draft_render._photo_local`, герметично), адрес магазина
+    она не откроет никогда — для кадра это то же, что «не скачалось»: снимок фото не несёт. Строка списка на странице остаётся (данные витрины не трогаем)."""
+    sk = d.get('sku')
+    if isinstance(sk, dict):
+        for k in ('img', 'img_art'):
+            v = sk.get(k)
+            if isinstance(v, str) and (v.startswith('//') or '://' in v):
+                sk.pop(k)
+    return d
+
+
 def _sku_inputs(sku: dict, mesh: bool) -> dict:
     """Что в товаре меняет кадр, но не было в хеше: подкраска, образец ткани, фото-текстура (ковёр, картина — файл в `img/`) и, у предмета
     мебели, файл меша (`msid` или `sid`: перегенерация меша — новые кадры только тех комнат, где он стоит). Пустое не пишем — ключ тех, у кого
@@ -328,6 +342,7 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
         raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
                             'The layout was not accepted: two views, C1 and C2, are required.')
     decor = copy.deepcopy(base.get('decor') or [])
+    decor = [_bez_dalnego_foto(d) for d in decor]
     # состав хеша: всё, что меняет картинку; данные декора — по составу (товар и места), сборка данных — отдельным полем
     brief = {'v': SNAPSHOT_VERSION, 'source': source, 'apartment': data.get('apartment_id') or '', 'build': _rules_of_build(data.get('build')),
              'variant': base.get('id'), 'room': {'w': room.get('w'), 'd': room.get('d')}, 'style': base.get('style') or '',
