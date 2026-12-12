@@ -1275,18 +1275,65 @@ D3D_VIT = 'clip_vision/dino_v3_vit_h_bf16.safetensors'
 # ревизии ВСЕХ весов режима = те, что вшиты в образ: с хешем коммита huggingface_hub берёт файл из кэша и в сеть не ходит (урок ADR-0173: нода не качает)
 D3D_REVS = {'Comfy-Org/Pixal3D': '18e1dedea2294d98e81a74897e6e760fb268ac07', 'Comfy-Org/MoGe': '1484985258ba7ef45c314144fcf0e90924ffbf44',
             'Comfy-Org/BiRefNet': '884af709e9b795d89dafbf97f29c8d6a2386f5c6', D3D_REPO: D3D_REV}
-D3D_STAGES = {1024: (512, 1024), 1536: (512, 1024, 1536)}        # официальный каскад; верхняя стадия: 1024 — проба C, 1536 — проба D
-D3D_MESHES = {'d3dpre': '92', 'd3dnew': 'D3Dec', 'd3drm': '241'}  # сетки «до Direct3D», «после Direct3D», «после Remesh» — отдельными GLB
-D3D_MESH_FACES = 2_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); итоговая модель — как в шаблоне
+D3D_SAVE = '322'                                                  # узел шаблона, сохраняющий итоговый GLB
+D3D_MESH_FACES = 1_000_000                                        # копии этапов упрощаются до этого числа граней (иначе сотни МБ на скачивание); цветные модели — как в шаблоне
+
+
+def _nodes_up(api: dict, nid: str) -> set:
+    """Узел и всё, от чего он зависит."""
+    seen, todo = set(), [nid]
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.add(n)
+            todo += [v[0] for v in api[n]['inputs'].values() if isinstance(v, list)]
+    return seen
+
+
+def _nodes_down(api: dict, nid: str) -> set:
+    """Узел и всё, что зависит от него."""
+    seen = {nid}
+    while True:
+        more = {k for k, n in api.items() if k not in seen and any(isinstance(v, list) and v[0] in seen for v in n['inputs'].values())}
+        if not more:
+            return seen
+        seen |= more
+
+
+def _clone(api: dict, ids: set, suffix: str) -> dict:
+    """Копия цепочки узлов: связи внутри цепочки ведут в копии, наружу — в прежние узлы. → {старый id: новый id}."""
+    new = {i: i + suffix for i in ids}
+    for i in sorted(ids):
+        node = json.loads(json.dumps(api[i]))
+        node['inputs'] = {k: [new[v[0]], v[1]] if isinstance(v, list) and v[0] in new else v for k, v in node['inputs'].items()}
+        api[new[i]] = node
+    return new
+
+
+def comfy_d3d_outputs(d3d: dict) -> tuple:
+    """Что отдаёт задание пробы помимо итоговой модели A: (цветные варианты, {сетка этапа: узел графа})."""
+    top = int(d3d.get('res') or 1024)
+    colored, stages = [], {'sraw': '92', 'a-rm': '241'}
+    for s in d3d.get('b') or []:
+        colored.append(f'b{s}')
+        stages[f'b{s}-rm'] = f'241_b{s}'
+    for x, res in (('c', 1024), ('d', 1536)):
+        if res <= top:
+            colored += [x, f'{x}-rn']
+            stages.update({f'{x}-d3d': f'D3Dec{res}', f'{x}-rm': f'241_{x}'})
+    return colored, stages
 
 
 def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
-    """Врезка Direct3D-V3 в копию графа шаблона (по примеру ComfyUI PR 18144): сетка VaeDecodeShapeTrellis 92 → каскад 512 → 1024 [→ 1536] → RemeshMesh 241. Краска Pixal3D не тронута:
-    запекание 147 берёт новую развёртку, прежние воксели 93 и прежнюю сетку 92 как опорную; Normal/AO (224/233 → 210) считаются с новой сетки и лежат в материале GLB.
-    Узлы ветки TRELLIS.2 (40, 299, 314–316, 318) убраны: её весов в образе пробы нет, переключатели в режиме Pixal3D лишь передавали значения дальше.
-    `d3d`: res 1024|1536, rgb (вместо нормалей MoGe — сама вырезка), smooth (сглаживание RemeshMesh, по умолчанию 0), remesh (разрешение RemeshMesh, по умолчанию 768 шаблона)."""
+    """Граф пробы COMFY_PROMPT_D3D из копии шаблона (совет 298): одно задание на товар — все ветки разом, каркас и форма Pixal3D считаются один раз.
+    Цепочка шаблона 241 → … → 322 НЕ меняется: итог задания = A (как прогон 52). К ней копии цепочки:
+    `b<N>` — та же сетка 92, сглаживание N (проба B); `c` — Direct3D-V3 1024 по сетке 92; `d` — стадия 1536 от латента c.
+    У `c` и `d` запекание двойное: цвет с опорной сетки 92 (имя `c`) и с новой сетки Direct3D (`c-rn`). Воксели краски 93 общие: Decode возвращает сетку в рамку входной.
+    Фронт Pixal3D смотрит на +z, как камера Direct3D-V3 (проверено по комоду) — поворот не нужен. Ветка TRELLIS.2 (40, 299, 314–316, 318) убрана: её весов в образе нет.
+    `d3d`: res 1024|1536 (до какой стадии), from512 (каскад автора 512→1024), rgb (вместо нормалей MoGe — вырезка, проба E), b (список сглаживаний B),
+    smooth и remesh — сглаживание (по умолчанию 0) и разрешение RemeshMesh (по умолчанию 768 шаблона) веток c/d."""
     top = int(d3d.get('res') or 1024)
-    if top not in D3D_STAGES:
+    if top not in (1024, 1536):
         raise ValueError(f'd3d res: 1024 или 1536, получено {top}')
     moved = {('314', 0): ['298', 0], ('315', 0): ['298', 1], ('318', 0): ['319', 0]}
     for node in api.values():
@@ -1295,6 +1342,8 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
                 node['inputs'][k] = list(moved[tuple(v)])
     for k in ('40', '299', '314', '315', '316', '318'):
         del api[k]
+    chain = _nodes_down(api, '241') & _nodes_up(api, D3D_SAVE)                              # Remesh → упрощение → развёртка → запекание → GLB
+    bake = _nodes_down(api, '147') & chain                                                  # запекание цвета → GLB (общие с веткой развёртка и Normal/AO)
 
     def add(nid: str, class_type: str, **inputs) -> None:
         api[nid] = {'class_type': class_type, 'inputs': inputs}
@@ -1306,9 +1355,10 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
     else:
         add('D3Nrm', 'MoGeRender', moge_geometry=['56', 0], output='normal_opengl')          # MoGe-2 считается один раз (узел 56): FOV — в Pixal3D, нормали — сюда
         front = ['D3Nrm', 0]
-    add('D3Cond', 'Direct3DV3Conditioning', clip_vision=['D3Vit', 0], resolution='512', mesh=['92', 0], front_image=front, front_mask=['D3Mask', 0])
+    stages = ([512] if d3d.get('from512') else []) + [r for r in (1024, 1536) if r <= top]
+    add('D3Cond', 'Direct3DV3Conditioning', clip_vision=['D3Vit', 0], resolution=str(stages[0]), mesh=['92', 0], front_image=front, front_mask=['D3Mask', 0])
     cond, latent = 'D3Cond', None
-    for res in D3D_STAGES[top]:
+    for res in stages:
         add(f'D3M{res}', 'UNETLoader', unet_name=f'direct3d_v3_{res}_int8_convrot.safetensors', weight_dtype='default')
         model = f'D3M{res}'
         if res == 1536:
@@ -1321,12 +1371,28 @@ def comfy_d3d_graph(api: dict, d3d: dict, jid: str) -> None:
         add(f'D3K{res}', 'KSampler', seed=2026, steps=15, cfg=1.0, sampler_name='lcm', scheduler='simple', denoise=1.0,
             model=[f'D3C{res}', 0], positive=[cond, 0], negative=[cond, 1], latent_image=[cond, 2])
         latent = f'D3K{res}'
-    add('D3Dec', 'Direct3DV3Decode', samples=[latent, 0])
-    api['241']['inputs']['mesh'] = ['D3Dec', 0]
-    api['241']['inputs']['smooth_iters'] = int(d3d.get('smooth') or 0)
-    if d3d.get('remesh'):
-        api['241']['inputs']['resolution'] = int(d3d['remesh'])
-    for nm, nid in D3D_MESHES.items():
+        if res >= 1024:
+            add(f'D3Dec{res}', 'Direct3DV3Decode', samples=[latent, 0])
+
+    def save(nid: str, name: str) -> None:
+        api[nid]['inputs']['filename_prefix'] = f'3d/{jid}-d3dvar_{name}'
+
+    for s in d3d.get('b') or []:
+        new = _clone(api, chain, f'_b{s}')
+        api[new['241']]['inputs']['smooth_iters'] = int(s)
+        save(new[D3D_SAVE], f'b{s}')
+    for x, res in (('c', 1024), ('d', 1536)):
+        if res > top:
+            continue
+        new = _clone(api, chain, f'_{x}')
+        api[new['241']]['inputs'].update(mesh=[f'D3Dec{res}', 0], smooth_iters=int(d3d.get('smooth') or 0))
+        if d3d.get('remesh'):
+            api[new['241']]['inputs']['resolution'] = int(d3d['remesh'])
+        save(new[D3D_SAVE], x)
+        rn = _clone(api, {new[i] for i in bake}, 'rn')                                     # та же низкополигональная сетка, цвет с новой поверхности
+        api[rn[new['147']]]['inputs']['reference_mesh'] = [f'D3Dec{res}', 0]
+        save(rn[new[D3D_SAVE]], f'{x}-rn')
+    for nm, nid in comfy_d3d_outputs(d3d)[1].items():
         add(f'D3d_{nm}', 'DecimateMesh', mesh=[nid, 0], target_face_count=D3D_MESH_FACES, placement_mode='midpoint')
         add(f'D3f_{nm}', 'MeshToFile3D', mesh=[f'D3d_{nm}', 0])
         add(f'D3s_{nm}', 'Save3DAdvanced', filename_prefix=f'3d/{jid}-d3dstg_{nm}', width=1024, height=1024, viewport_state='', model_3d=[f'D3f_{nm}', 0])
@@ -1392,7 +1458,15 @@ class ComfyBackend:
     name = 'pixal3d-tex'
     proc = None
     port = 8188
-    ref = COMFY_REF
+    ref_default = COMFY_REF
+
+    @property
+    def ref(self) -> str:
+        """Коммит ComfyUI: PIXTEX_COMFY_REF, по умолчанию прежний коммит режима."""
+        v = os.environ.get('PIXTEX_COMFY_REF') or self.ref_default
+        if not re.fullmatch('[0-9a-f]{40}', v):                                             # идёт в команду оболочки — только полный хеш
+            raise RuntimeError(f'PIXTEX_COMFY_REF: нужен полный хеш коммита (40 знаков), получено {v[:60]!r}')
+        return v
 
     def _sh(self, cmd: list, what: str, **kw) -> None:
         r = subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -1401,7 +1475,7 @@ class ComfyBackend:
 
     def _install(self) -> None:
         os.makedirs(self.src, exist_ok=True)
-        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{COMFY_REF}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
+        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{self.ref}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
         self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
 
     def _models(self, quant: str) -> list:
@@ -1524,7 +1598,7 @@ class ComfyBackend:
             stop.set()
             th.join(timeout=3)
         allouts = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}*.glb')), key=os.path.getmtime)
-        outs = [x for x in allouts if '-vox' not in os.path.basename(x) and '-d3dstg_' not in os.path.basename(x)]
+        outs = [x for x in allouts if '-vox' not in os.path.basename(x) and '-d3d' not in os.path.basename(x)]      # `-d3dstg_`/`-d3dvar_` — копии и ветки пробы, не итог
         dumpres = {}
         if dump:
             try:
@@ -1560,14 +1634,14 @@ class ComfyBackend:
 
 class ComfyD3DBackend(ComfyBackend):
     """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-d3d — проба T-20261212-12: тот же шаблон + уточнение формы Direct3D-V3 (`comfy_d3d_graph`). Только образ pixal3d-comfy-d3d и int8."""
-    ref = COMFY_D3D_REF
+    ref_default = COMFY_D3D_REF
     src_image = COMFY_D3D_SRC
 
     def _install(self) -> None:
         mark = os.path.join(self.src_image, 'REF')
         got = open(mark, encoding='utf-8').read().strip() if os.path.isfile(mark) else ''
-        if got != COMFY_D3D_REF or not os.path.isfile(os.path.join(self.src_image, 'main.py')):
-            raise RuntimeError(f'нужен образ pixal3d-comfy-d3d: в {self.src_image} нет ComfyUI {COMFY_D3D_REF[:12]} (есть: {got[:12] or "ничего"}); докачки в пробе нет')
+        if got != self.ref or not os.path.isfile(os.path.join(self.src_image, 'main.py')):
+            raise RuntimeError(f'нужен образ pixal3d-comfy-d3d: в {self.src_image} нет ComfyUI {self.ref[:12]} (есть: {got[:12] or "ничего"}); докачки в пробе нет')
         self.src = self.src_image
 
     def _models(self, quant: str) -> list:
@@ -1585,18 +1659,19 @@ class ComfyD3DBackend(ComfyBackend):
     def _extra_result(self, params: dict, jid: str, path: str) -> dict:
         import glob
         import shutil
+        d3d = params.get('d3d') or {}
+        colored, stages = comfy_d3d_outputs(d3d)
         names, lost = [], []
-        for nm in D3D_MESHES:
-            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-d3dstg_{nm}*.glb')), key=os.path.getmtime)
+        for kind, nm in [('d3dvar', x) for x in colored] + [('d3dstg', x) for x in stages]:
+            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-{kind}_{nm}_*.glb')), key=os.path.getmtime)   # `_*`: `c_…` не захватывает `c-rn_…`
             if got:
                 shutil.copyfile(got[-1], path[:-4] + f'.{nm}.glb')                          # `<job>.<имя>.glb`: отдаётся по ?v=<имя>, драйвер скачивает по variant_files
                 names.append(nm)
             else:
                 lost.append(nm)
-        d3d = params.get('d3d') or {}
         return {'mode': 'comfy_d3d', 'variant_files': names,
-                'd3d': {'res': int(d3d.get('res') or 1024), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'smooth': int(d3d.get('smooth') or 0),
-                        'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
+                'd3d': {'res': int(d3d.get('res') or 1024), 'from512': bool(d3d.get('from512')), 'cond': 'rgb' if d3d.get('rgb') else 'moge_normal', 'b': list(d3d.get('b') or []),
+                        'smooth': int(d3d.get('smooth') or 0), 'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
 
 
 class LocalMeshBackend:
