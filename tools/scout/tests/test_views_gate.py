@@ -74,7 +74,7 @@ def make_product(key, files, v1plus, shapes=None):
             {'id': key.replace('_', ':', 1), 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in v1plus.items()]})
 
 
-A, B, C, D, E, F = ('112923_100000000000000000' + str(i) for i in range(1, 7))
+A, B, C, D, E, F, G, H = ('112923_100000000000000000' + str(i) for i in range(1, 9))
 idx, v1 = [], []
 for key, files, vp, sh in (
         (A, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                   # 2 разных ракурса, вердикт глазом «seen»
@@ -82,14 +82,18 @@ for key, files, vp, sh in (
         (C, [('v0.png', False), ('v1.png', True), ('v2.png', False), ('v3.png', False)], {'v2.png': 'touches_frame', 'v3.png': 'whole'}, None),   # интерьер, касается рамки, годный
         (D, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, {'v1.png': 'rect'}),                        # второй кадр — тот же угол (силуэт совпал)
         (E, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                    # вердикт глазом: открытые дверцы
-        (F, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None)):                                    # 2 ракурса, вердикта глазом НЕТ
+        (F, [('v0.png', False), ('v1.png', False)], {'v1.png': 'whole'}, None),                                    # 2 ракурса, вердикта глазом НЕТ
+        (G, [('v0.png', True), ('v1.png', True), ('v2.png', False)], {'v2.png': 'whole'}, None),                      # v0 «нет вырезки» ошибочно (студийное фото) + accept; v1 интерьер; v2 с reject
+        (H, [('v0.png', True), ('v1.png', True)], {}, None)):                                                         # то же без вердикта accept — автомат отвергает
     i_, v_ = make_product(key, files, vp, sh)
     idx.append(i_)
     v1.append(v_)
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'rule': 'тест', 'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
 RULES = {'foto75_dir': F75, 'min_usable': 2, 'paint_models': ['mvadapter-i2tex', 'mvpainter', 'supratex'], 'same_angle_iou': 0.97, 'mcp_shops': ['112923'],
-         'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}, A: {'seen': 'тест: годен'}, C: {'seen': 'тест: годен'}}}
+         'verdicts': {E: {'extra_rejected': 'открытые дверцы (глазом)'}, A: {'seen': 'тест: годен'}, C: {'seen': 'тест: годен'},
+                      G: {'seen': 'тест: годен v0', 'accept': {'v0.png': 'тест: студийное фото на однотонном фоне, годно глазом', 'v2.png': 'тест: годен'},
+                          'reject': {'v2.png': 'тест: открыта дверца'}}}}
 json.dump(RULES, open(os.path.join(TMP, 'rules.json'), 'w'))
 os.environ['VIEWS_GATE_RULES'] = os.path.join(TMP, 'rules.json')
 
@@ -148,6 +152,13 @@ ok('вердикт глазом (открытые дверцы) — второй
 if Image is not None:
     pv = VG.product_views(sku(D))
     ok('тот же угол (силуэт совпал) — не ракурс, причина «повтор»', len(pv['usable']) == 1 and 'повтор' in pv['rejected'][0]['reason'], pv)
+pv = VG.product_views(sku(H))
+ok('без accept: v0 «прямоугольный кадр» отвергнут автоматом (как было)', not pv['usable'] and any('нет вырезки' in x['reason'] for x in pv['rejected'] if x['view'] == 'v0.png'), pv)
+pv = VG.product_views(sku(G))
+reasons = {x['view']: x['reason'] for x in pv['rejected']}
+ok('вердикт accept: v0 студийного фото на однотонном фоне пригоден, хотя автомат сказал «нет вырезки»', [u['view'] for u in pv['usable']] == ['v0.png'], pv)
+ok('accept не снимает интерьер без вердикта: v1 отвергнут автоматом', 'нет вырезки' in reasons.get('v1.png', ''), reasons)
+ok('accept не отменяет явный reject глазом: v2 отвергнут (открытая дверца)', 'открыта дверца' in reasons.get('v2.png', ''), reasons)
 pv = VG.product_views('112923:999999')
 ok('divan.ru вне foto75 — данных нет (known=False)', not pv['known'] and 'не проверены' in pv['note'], pv)
 pv = VG.product_views('555:77', {'image_url': 'https://x/1.jpg'})
@@ -313,9 +324,14 @@ print('[5] боевая настройка и данные')
 os.environ.pop('VIEWS_GATE_RULES')
 R = VG.rules()
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
-ok('вердикты глазом: 20 «двухфотных» без новых ракурсов (а3) + 21 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2) + 2 «не годен» (404411, 316319) = 43',
-   len(R['verdicts']) == 43 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 21 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20
-   and sum(1 for v in R['verdicts'].values() if 'ne_goden' in v) == 2, len(R['verdicts']))
+ok('вердикты глазом: 20 «двухфотных» без новых ракурсов (а3) + 23 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2, директор 12.12 — Неста 404411 и кресло 567751) + 1 «не годен» (316319) = 44',
+   len(R['verdicts']) == 44 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 23 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 20
+   and sum(1 for v in R['verdicts'].values() if 'ne_goden' in v) == 1, len(R['verdicts']))
+ok('директор router 12.12: accept записан для Несты 404411 (v0) и кресла 567751 (v0); открытые v2/v6/v7 Несты остались в reject',
+   'v0.png' in R['verdicts']['112923_17216640032394404411'].get('accept', {}) and 'v0.png' in R['verdicts']['112923_5797944114757567751'].get('accept', {})
+   and not set(R['verdicts']['112923_17216640032394404411'].get('accept', {})) & set(R['verdicts']['112923_17216640032394404411'].get('reject', {}))
+   and {'v2.png', 'v6.png', 'v7.png'} <= set(R['verdicts']['112923_17216640032394404411'].get('reject', {})))
+ok('общее правило (отражение ≠ нутро, однотонный фон ≠ интерьер) записано в паспорт ворот (P-034)', any('отражение' in x.get('правило', '') and 'однотонный фон' in x.get('правило', '') for x in R.get('defekty_pravila', [])))
 ok('дефект правила «прямоугольный кадр — интерьер» записан в паспорт ворот (P-034)', any('rect_no_cutout' in x.get('defekt', '') for x in R.get('defekty_pravila', [])))
 src = open(os.path.join(SCOUT, 'views_gate.py'), encoding='utf-8').read()
 ok('отключателя нет (ни env, ни ключа настройки)', 'enabled' not in src and 'VIEWS_GATE_OFF' not in src and 'enabled' not in json.dumps(R))

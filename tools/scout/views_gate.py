@@ -171,8 +171,13 @@ def product_views(sku: str, row: dict | None = None, r: dict | None = None) -> d
         name = f['file']
         path = os.path.join(base, key, name)
         why = ''
+        accepted = (verd.get('accept') or {}).get(name)          # кадр ГОДЕН ГЛАЗОМ (вердикт директора): снимает только автоматическое «нет вырезки/интерьер» — не пустой кадр и не явный `reject`
         if f.get('empty'):
             why = 'пусто после снятия тени'
+        elif (verd.get('reject') or {}).get(name):
+            why = verd['reject'][name]
+        elif accepted and (f.get('rect_no_cutout') or name != 'v0.png'):
+            why = ''
         elif f.get('rect_no_cutout'):
             why = 'нет вырезки (прямоугольный кадр — интерьер/фон)'
         elif name != 'v0.png' and name not in v1:
