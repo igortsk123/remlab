@@ -377,6 +377,21 @@ if not LIVE:
     except RX.RenderError as e:
         check('v2: нет файла сцены — ключ не считаем (RenderError inputs_missing)', e.code == 'inputs_missing')
     os.rename(os.path.join(MC, 's1.glb.off'), os.path.join(MC, 's1.glb'))
+    # фото декора со ссылкой на магазин (не скачалось при сборке витрины): комната заказывается, пропавший ЛОКАЛЬНЫЙ файл по-прежнему отказ
+    SHOP = '//imgng.gdeslon.ru/commodities/1/pictures/x/big.jpg'
+    lamp = {'role': 'люстра', 'strategy': 'ceiling_over', 'sku': {'name': 'Люстра', 'price': 1, 'url': 'https://x/l', 'shop': 'shop', 'img': SHOP}, 'place': {'x': 5, 'y': 5}}
+    dd = mut(lambda d: d['variants'][0]['decor'].append(copy.deepcopy(lamp)))
+    sn = RS.canonicalize(dd, {'v': 1, 'variant_id': 'v1'})
+    check('декор с адресом магазина вместо файла: в `missing` его нет, комната заказывается', not any('gdeslon' in m for m in sn['frame_inputs']['missing']) and not sn['frame_inputs']['missing'])
+    check('декор с адресом магазина: адрес не попал ни в снимок, ни в ассеты', SHOP not in json.dumps(sn['variant'], ensure_ascii=False) and not any(SHOP in a['logical'] for a in sn['frame_inputs']['assets']))
+    check('декор с адресом магазина: данные витрины не изменены (строка списка остаётся)', dd['variants'][0]['decor'][-1]['sku']['img'] == SHOP)
+    v2 = {'space': RI.SPACE, 'renderer_digest': RD, 'preset_digest': PD}
+    check('декор с адресом магазина: ключ кадров считается (нет RenderError)', bool(RX.frame_key_of(sn, v2)))
+    lamp2 = copy.deepcopy(lamp)
+    lamp2['sku']['img'] = 'img/net-takogo-fajla.jpg'
+    dd2 = mut(lambda d: d['variants'][0]['decor'].append(lamp2))
+    sn2 = RS.canonicalize(dd2, {'v': 1, 'variant_id': 'v1'})
+    check('декор с локальным файлом `img/…`, которого нет на диске, — по-прежнему в `missing`', 'img:img/net-takogo-fajla.jpg' in sn2['frame_inputs']['missing'])
 
 # ——— 4б) Python-выгрузчик: разворот мешей закреплён в сцене, фактура пола — актив комнаты (T-20261118-04/17/1)
 def set_orient(fn):

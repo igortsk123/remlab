@@ -68,6 +68,12 @@ jobs:
       - name: Вход в GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157): нарушение — образ не собирается и не публикуется; правит рецепт только советник
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.ultratex-bw-w" --workflow .github/workflows/build-ultratex-weights.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
       - name: Сборка и пуш (слои ≤ ~4 ГиБ, без атрибуций — манифест простой)
         env:
           BASE: ${{ inputs.base }}
@@ -75,7 +81,7 @@ jobs:
         run: |
           set +e
           docker buildx create --name uw --driver docker-container --use >/dev/null
-          docker buildx build --progress=plain --provenance=false --sbom=false \
+          docker buildx build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain --provenance=false --sbom=false \
             --secret id=hf_token,env=HF_TOKEN --build-arg BASE="$BASE" \
             -f "$CTX/Dockerfile.ultratex-bw-w" -t "$IMAGE" "$CTX" \
             --metadata-file meta.json \

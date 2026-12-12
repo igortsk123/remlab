@@ -33,6 +33,7 @@
   ~/venvs/scout/bin/python tests_queue.py            # всё без сети
   ~/venvs/scout/bin/python tests_queue.py --real     # + настоящий воркер очереди v0.7.0 с GitHub (скачать, sha, 2 процесса, стоп)
 """
+import atexit
 import contextlib
 import io
 import json
@@ -68,10 +69,41 @@ def check(cond: bool, what: str) -> None:
         FAILS.append(what)
 
 
+STARTED: list[subprocess.Popen] = []
+
+
+def stop_started() -> None:
+    """Уборка при любом выходе теста: всё ещё живое из запущенного им гасится (группой, если своя)."""
+    for p in STARTED:
+        if p.poll() is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.kill()
+
+
+atexit.register(stop_started)
+
+
+def free_ports(n: int = 1) -> list[int]:
+    """Свободные порты у системы: с постоянными номерами забытая заглушка прошлого прогона (18308, 11–12.12) валила тест у всех."""
+    import socket
+    socks = [socket.socket() for _ in range(n)]
+    for so in socks:
+        so.bind(('127.0.0.1', 0))
+    ports = [so.getsockname()[1] for so in socks]
+    for so in socks:
+        so.close()
+    return ports
+
+
 # ---------- обёртка ----------
 
 APP = r'''
-import http.server, os, sys, time
+import http.server, os, sys, threading, time
+def orphan_watch():                      # прогон теста убит без уборки (SIGKILL по сроку) — заглушка не висит сиротой
+    while os.path.exists('/proc/' + os.environ['TEST_PID']): time.sleep(1)
+    os._exit(0)
+threading.Thread(target=orphan_watch, daemon=True).start()
 open(os.environ['MARK'] + '/app.pid', 'w').write(str(os.getpid()))
 T0 = time.time(); DELAY = float(os.environ.get('READY_AFTER', '1')); DIE = os.environ.get('DIE_EARLY')
 if DIE: time.sleep(0.5); sys.exit(3)
@@ -168,7 +200,7 @@ def start(d: str, url: str | None, sha: str | None, port: int, cmd: list | None 
         os.symlink(sys.executable, os.path.join(shim, 'python'))
     app = os.path.join(d, 'app.py')
     open(app, 'w').write(APP)
-    e = {**os.environ, 'PATH': shim + ':' + os.environ['PATH'], 'MARK': mark, 'APORT': str(port),
+    e = {**os.environ, 'PATH': shim + ':' + os.environ['PATH'], 'MARK': mark, 'APORT': str(port), 'TEST_PID': str(os.getpid()),
          'APP': f'{sys.executable} {app}', 'QW_DIR': os.path.join(mark, 'qw'),
          'READY_URL': f'http://127.0.0.1:{port}/ready', **env}
     if url:
@@ -177,6 +209,7 @@ def start(d: str, url: str | None, sha: str | None, port: int, cmd: list | None 
         e['QW_SHA256'] = sha
     p = subprocess.Popen(cmd or QS.entry_command(ENTRY), env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          start_new_session=True)
+    STARTED.append(p)
     return p, mark
 
 
@@ -199,12 +232,12 @@ def wrapper_cases(real: bool) -> None:
         check('074a329cf6462e77fc7b72100f59d8a690831456d9420186a834a8f30634c9e4' in c[2] and 'v0.7.0' in c[2],
               'в command закреплены версия v0.7.0 и SHA-256 официального релиза')
 
-        p, mark = start(d, url, '0' * 64, 18301)
+        p, mark = start(d, url, '0' * 64, free_ports()[0])
         rc, out = finish(p)
         check(rc == 12 and not os.path.exists(os.path.join(mark, 'app.pid')),
               f'SHA-256 не совпал — выход 12, генерация не запускалась (rc={rc})')
 
-        p, mark = start(d, url, sha, 18302, READY_AFTER='2')
+        p, mark = start(d, url, sha, free_ports()[0], READY_AFTER='2')
         qpid, apid = pid_of(mark, 'qw.pid'), pid_of(mark, 'app.pid')
         ready_at = float(open(os.path.join(mark, 'ready.at')).read()) if os.path.exists(os.path.join(mark, 'ready.at')) else None
         qw_at = float(open(os.path.join(mark, 'qw.at')).read()) if qpid else None
@@ -215,21 +248,21 @@ def wrapper_cases(real: bool) -> None:
         check(rc is not None and qpid is not None and gone(qpid),
               f'генерация упала — воркер очереди погашен, контейнер вышел (rc={rc})')
 
-        p, mark = start(d, url, sha, 18303, READY_AFTER='0')
+        p, mark = start(d, url, sha, free_ports()[0], READY_AFTER='0')
         qpid, apid = pid_of(mark, 'qw.pid'), pid_of(mark, 'app.pid')
         os.kill(qpid, signal.SIGKILL)
         rc, out = finish(p)
         check(rc is not None and apid is not None and gone(apid),
               f'воркер очереди упал — генерация погашена, контейнер вышел (rc={rc})')
 
-        p, mark = start(d, url, sha, 18304, READY_AFTER='0')
+        p, mark = start(d, url, sha, free_ports()[0], READY_AFTER='0')
         qpid, apid = pid_of(mark, 'qw.pid'), pid_of(mark, 'app.pid')
         p.send_signal(signal.SIGTERM)
         rc, out = finish(p)
         check(rc == 143 and qpid and apid and gone(qpid, apid),
               f'SIGTERM контейнеру — оба остановлены, выход 143 (rc={rc})')
 
-        p, mark = start(d, url, sha, 18305, DIE_EARLY='1')
+        p, mark = start(d, url, sha, free_ports()[0], DIE_EARLY='1')
         rc, out = finish(p)
         check(rc == 14 and not os.path.exists(os.path.join(mark, 'qw.pid')),
               f'генерация умерла до прогрева — выход 14, воркер очереди не запускался (rc={rc})')
@@ -238,32 +271,44 @@ def wrapper_cases(real: bool) -> None:
         pcmd = QS.command(QS.PROXY_PORT)
         check(len(pcmd) == 5 and pcmd[3] == 'qw' and len(pcmd[4]) <= 1000 and '#' not in pcmd[4],
               f'command с посредником: 5 элементов, код посредника {len(pcmd[4])} знаков ≤ 1000, без комментариев')
-        p, mark = start(d, url, sha, 18307, cmd=pcmd, READY_AFTER='1', PX_PORT='18317',
-                        GEN='http://127.0.0.1:18307/generate')
+        aport, px_port = free_ports(2)
+        p, mark = start(d, url, sha, aport, cmd=pcmd, READY_AFTER='1', PX_PORT=str(px_port),
+                        GEN=f'http://127.0.0.1:{aport}/generate')
         apid, qpid = pid_of(mark, 'app.pid'), pid_of(mark, 'qw.pid')
-        listening = wait_port(18317, 20)
+        listening = wait_port(px_port, 20)
         ppids = [x for x in in_session(p.pid, 'python') if x != apid]
         check(bool(listening and qpid and len(ppids) == 1),
-              f'после прогрева работают три процесса: генерация, посредник (порт 18317), воркер очереди (pid {ppids})')
+              f'после прогрева работают три процесса: генерация, посредник (порт {px_port}), воркер очереди (pid {ppids})')
         if ppids:
             os.kill(ppids[0], signal.SIGKILL)
         rc, out = finish(p)
         check(rc is not None and apid and qpid and gone(apid, qpid),
               f'посредник упал — генерация и воркер очереди погашены, контейнер вышел (rc={rc})')
 
-        p, mark = start(d, url, sha, 18308, cmd=pcmd, READY_AFTER='0', PX_PORT='18318',
-                        GEN='http://127.0.0.1:18308/generate')
+        aport, px_port = free_ports(2)
+        p, mark = start(d, url, sha, aport, cmd=pcmd, READY_AFTER='0', PX_PORT=str(px_port),
+                        GEN=f'http://127.0.0.1:{aport}/generate')
         apid, qpid = pid_of(mark, 'app.pid'), pid_of(mark, 'qw.pid')
-        wait_port(18318, 20)
+        wait_port(px_port, 20)
         ppids = [x for x in in_session(p.pid, 'python') if x != apid]
         p.send_signal(signal.SIGTERM)
         rc, out = finish(p)
         check(rc == 143 and apid and qpid and ppids and gone(apid, qpid, *ppids),
               f'SIGTERM — все три остановлены, выход 143 (rc={rc})')
 
+        # прогон теста исчез без уборки → заглушка генерации выходит сама
+        dead = subprocess.Popen([sys.executable, '-c', 'pass'])
+        dead.wait()
+        app = subprocess.Popen([sys.executable, os.path.join(d, 'app.py')], env={**os.environ, 'MARK': tempfile.mkdtemp(dir=d),
+                               'APORT': str(free_ports()[0]), 'TEST_PID': str(dead.pid)})
+        STARTED.append(app)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            app.wait(timeout=15)
+        check(app.returncode == 0, f'заглушка сама выходит, когда прогон теста исчез (rc={app.returncode})')
+
         if real:
             # настоящий архив с GitHub по ссылке и SHA-256 ИЗ САМОГО command (без подмен QW_URL/QW_SHA256)
-            p, mark = start(d, None, None, 18306, READY_AFTER='0', SALAD_LOG_LEVEL='info')
+            p, mark = start(d, None, None, free_ports()[0], READY_AFTER='0', SALAD_LOG_LEVEL='info')
             apid = pid_of(mark, 'app.pid')
             binp = os.path.join(mark, 'qw', 'salad-http-job-queue-worker')
             t0 = time.time()
@@ -316,11 +361,13 @@ def proxy_cases() -> None:
 
     gen = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Gen)
     threading.Thread(target=gen.serve_forever, daemon=True).start()
-    env = {**os.environ, 'PX_PORT': '18321', 'GEN': f'http://127.0.0.1:{gen.server_address[1]}/generate',
+    px_port = free_ports()[0]
+    env = {**os.environ, 'PX_PORT': str(px_port), 'GEN': f'http://127.0.0.1:{gen.server_address[1]}/generate',
            'SALAD_INSTANCE_ID': 'inst-1234abcd', 'SALAD_MACHINE_ID': 'mach-77'}
     px = subprocess.Popen([sys.executable, '-c', QS.proxy_code()], env=env)
+    STARTED.append(px)
 
-    def post(mode: str, port: int = 18321) -> tuple[int, bytes]:
+    def post(mode: str, port: int = px_port) -> tuple[int, bytes]:
         r = urllib.request.Request(f'http://127.0.0.1:{port}/generate', json.dumps({'mode': mode}).encode(),
                                    {'Content-Type': 'application/json'})
         try:
@@ -330,7 +377,7 @@ def proxy_cases() -> None:
             return e.code, e.read()
 
     try:
-        check(wait_port(18321, 10), 'посредник слушает свой порт')
+        check(wait_port(px_port, 10), 'посредник слушает свой порт')
         c, b = post('ok')
         j = json.loads(b)
         check(c == 200 and j.get('status') == 'ok' and j.get('_salad') == {'instance_id': 'inst-1234abcd',
@@ -702,6 +749,7 @@ def stage2_cases() -> None:
 
 
 def main() -> int:
+    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(143))      # срок прогона вышел → выход с уборкой (atexit)
     print('обёртка запуска (queue_entry.sh):')
     wrapper_cases('--real' in sys.argv)
     print('посредник (queue_proxy.py):')

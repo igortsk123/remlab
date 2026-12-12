@@ -32,7 +32,9 @@ import salad_ceiling as SC  # noqa: E402 — единый счёт живых м
 
 URL = 'https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/containers'
 UA = 'remlab-mesh/1.0'
-ORPHAN_PREFIX = 'trial-recount-'          # группы пересчётов /try (`salad_recount.py`)
+ORPHAN_PREFIX = 'trial-recount-'          # группы пересчётов /try (`salad_recount.py`): записи нет — тоже сирота (их драйвер пишет держателя до create)
+TRIAL_PREFIX = 'trial-'                   # ВСЕ пробы (T-20261212-17, совет 301): гасим по реестру держателей — мёртвый держатель / истёкшая тёплая метка. Записи нет — НЕ гасим
+                                          # (прежний драйвер или ручной запуск не писал держателя; судить нельзя — их ловит серверный сторож по отметке infra/server/trial-guard.py)
 BEAT_FILE = 'orphan-guard.beat'           # не *.json — реестр держателей его не читает
 BEAT_MAX_S = 25 * 60                      # cron */10: два пропущенных захода — сторожа нет
 
@@ -123,10 +125,11 @@ def stop_orphans(listing: dict, registry: dict[str, dict], now: float, stop_fn, 
     lines, stopped, refused = [], False, False
     for r in live_groups(listing):
         name = str(r['name'])
-        if not name.startswith(ORPHAN_PREFIX):
+        recount = name.startswith(ORPHAN_PREFIX)
+        if not recount and not name.startswith(TRIAL_PREFIX):
             continue
         kind, text = verdict(registry.get(name), now, host, alive_fn)
-        if kind not in ('dead', 'norec', 'warm_expired'):
+        if kind not in (('dead', 'norec', 'warm_expired') if recount else ('dead', 'warm_expired')):
             continue
         n = paid.get(name, 0)
         try:

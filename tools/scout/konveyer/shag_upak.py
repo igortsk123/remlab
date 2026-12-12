@@ -229,7 +229,10 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone)
 def run(tovar, kontekst=None):
     """Шаг по договору частей (`kontrakt.py`): вход — `glb_cvet` (несжатый, цвет принят), выход — `glb` и `glb_tel` в папке товара. Паспорт не пишет.
     Файлы отдаются только при `proshla`/`ne_primenyaetsya`: «не проверено» и отказ не выглядят готовыми (договор: ne_provereno без файлов)."""
+    from . import kodom as KD  # noqa: PLC0415
     from . import kontrakt as K  # noqa: PLC0415
+    if KD.est(tovar):
+        return KD.upakovka(tovar, LIMIT_BYTES)
     try:
         src = tovar.fayl('glb_cvet')
     except K.NetFayla as e:

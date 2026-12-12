@@ -290,6 +290,7 @@ def test_gen_gruppa_gasitsya_dazhe_pri_padenii_i_net_glb():
     kt, t = put_i_gen(B, zapusk=z2)
     r = G.run(t, kt)
     assert r.status == 'ne_provereno' and 'no_machine' in r.prichina, r
+    assert r.prichina.startswith("net_mashiny:") and r.chisla.get("prichina_kod") == "net_mashiny", r      # код причины — первым словом и в числах (c6, 12.12)
     z3 = Zapusk(glb=False, job_error='CUDA out of memory', tcost=0.03)
     kt, t = put_i_gen(B, zapusk=z3)
     r = G.run(t, kt)
@@ -430,11 +431,15 @@ def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
 
 def test_put_kartina_i_kover_kodom_po_kanonu_no_3d_roles():
     """Канон `no_3d_roles` (asset-strategies.json), совет 293 P2: картина и ковёр — одно решение «плоскость рисует код» (ne_primenyaetsya), своего списка ролей в шаге нет."""
-    kt = kont(vyrezki=_vhod_s_rolyu('картина'))
-    r = S.run(tovar(B, kt), kt).proverit()
-    assert r.status == 'ne_primenyaetsya' and 'код' in r.prichina and 'wall_art' in r.prichina and 'не 3D' in r.prichina, r
+    kp = tempfile.mkdtemp(prefix='kv-', dir=TMP)                                                        # вырезки каталога для «кодом»
+    shutil.copyfile(os.path.join(VYR, B + '.rgba.png'), os.path.join(kp, 'sha1.png'))
+    karta = {'role': 'картина', 'name': 'Картина Тест 60x80', 'params': {}, 'sha': 'sha1', 'verdict': 'ok'}
+    kt = kont(vyrezki=_vhod_s_rolyu('картина'), kod_karty={SK[B]: karta}, kod_vyrezki=kp)
+    tv = tovar(B, kt)
+    r = S.run(tv, kt).proverit()
+    assert r.status == 'ne_primenyaetsya' and 'код' in r.prichina and 'wall_art' in r.prichina and r.vyhod.get('rgba'), r
     assert not hasattr(S, '_KODOM_ROLI') and not hasattr(S, '_KODOM_TEKST'), 'своих списков и строк нет'
-    kz = kont(roli={SK[U]: 'картина'}, vyrezki=os.path.join(TMP, 'pusto'))                              # роль из dop['roli'], вырезки нет и не нужна
+    kz = kont(roli={SK[U]: 'картина'}, vyrezki=os.path.join(TMP, 'pusto'), kod_karty={SK[U]: karta}, kod_vyrezki=kp)      # роль из dop['roli'], вырезка конвейера не нужна
     assert S.run(tovar(U, kz), kz).proverit().status == 'ne_primenyaetsya'
     kc = kont()
     rc = S.run(tovar(CARPET, kc), kc).proverit()

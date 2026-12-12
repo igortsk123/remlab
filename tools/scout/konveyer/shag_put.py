@@ -29,6 +29,7 @@ import shutil
 import sys
 import zipfile
 
+from . import kodom as KD
 from . import kontrakt as K
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -174,6 +175,11 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     pop = popytka_tovara(tovar)
     vyrezki = dop.get('vyrezki')
     role0 = (_inputs(vyrezki).get(nomer) or {}).get('role') or (dop.get('roli') or {}).get(nomer)       # тип проверяем раньше вырезки: ковёр и картине вырезка не нужна
+    if KD.mozhet(role0):                                                        # настенное зеркало и картина — модель кодом (TG 4348/4349)
+        r_kod = KD.vhod(tovar, kontekst, role0)
+        if r_kod is not None:
+            return r_kod
+    KD.zabyt(tovar)
     if _kodom(role0):
         return K.ne_primenyaetsya(kodom_tekst(role0))
     if role0:

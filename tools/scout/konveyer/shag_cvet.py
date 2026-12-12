@@ -455,12 +455,21 @@ def _chasti_tovara(tovar, kontekst):
     return None
 
 
+def bez_mashiny(tovar) -> bool:
+    """run.py: модели из кода цвет не мерят — шаг идёт без машины и без денег."""
+    from tools.scout.konveyer import kodom as KD
+    return KD.est(tovar)
+
+
 def run(tovar, kontekst):
     """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
     ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
     Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы}."""
     import time
     K = _kontrakt()
+    from tools.scout.konveyer import kodom as KD
+    if KD.est(tovar):
+        return KD.propustit(tovar, 'glb_forma', 'glb_cvet', 'цвет')
     t0 = time.time()
     try:
         glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')

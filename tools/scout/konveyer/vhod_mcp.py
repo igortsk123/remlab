@@ -137,6 +137,7 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         with open(vh_iz, encoding='utf-8') as f:
             inputs = json.load(f)
     os.makedirs(vyrezki_v, exist_ok=True)
+    from . import kodom as KD
     itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
     ostalis, otsev, novye_razmery, novye_inputs = [], {}, {}, {}
     for n in nomera:
@@ -147,6 +148,13 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         rz3 = (kart.get(n) or {}).get('razmery_sm')                       # шаг «форма» достраивает габариты из kartochki[номер].razmery_sm [Ш, В, Г] — вход это учитывает
         if rz3 and len(rz3) == 3 and all(rz3) and sum(1 for x in OSI if _est(card.get(x))) < 3:
             card = {'sh': float(rz3[0]), 'v': float(rz3[1]), 'g': float(rz3[2])}
+        if KD.mozhet(role, (inputs.get(n) or {}).get('name') or (kart.get(n) or {}).get('name') or ''):      # модель сделает код: ни вырезка, ни три размера входу не нужны
+            mc = mcp_razmery.get(n) or {}
+            if divan and _est(mc.get('sh')) and _est(mc.get('v')):
+                novye_razmery[n] = {'sh': float(mc['sh']), 'v': float(mc['v']), 'g': float(mc.get('g') or 0), 'istochnik': {'sh': 'mcp', 'v': 'mcp'}}
+            itog['kodom'].append(n)
+            ostalis.append(n)
+            continue
         res = reshit(role, card, mcp_razmery.get(n), divan)
         if res['reshenie'] == 'kodom':
             otsev[n] = res['prichina']

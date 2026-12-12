@@ -320,9 +320,29 @@ def rear_narrow(t):
     return (wf - wb) / max(wf, 1e-9)
 
 
-def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True):
+def min_pryamougolnik(t):
+    """Вид сверху: поворот вокруг вертикали (−45…45°), при котором прямоугольник вокруг плана (x, z) наименьшей площади. → (угол°, (размер x, размер z) после поворота).
+    Габарит повёрнутого короба меряется по его сторонам, а не по осям сцены: короб 122×46 с поворотом 35° по осям сцены даёт ~91×82 — ложные «пропорции не сходятся».
+    Применить: t' = t @ _yaw_mat(−угол)ᵀ — поворот в плане как у plan_fix."""
+    from scipy.spatial import ConvexHull
+    p = np.asarray(t, float)[:, [0, 2]]
+    p = p[ConvexHull(p).vertices]
+    best = None
+    for a in np.arange(0.0, 90.0, 0.25):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        q = p @ np.array([[c, -s], [s, c]])
+        ext = q.max(0) - q.min(0)
+        if best is None or ext[0] * ext[1] < best[0] - 1e-12:
+            best = (float(ext[0] * ext[1]), float(a), ext)
+    a = best[1] if best[1] <= 45.0 else best[1] - 90.0                      # поворот на 90° — те же стороны, угол приводим к −45…45
+    ext = best[2] if best[1] <= 45.0 else best[2][::-1]
+    return a, (float(ext[0]), float(ext[1]))
+
+
+def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True, minrect=True):
     """Ровно → в плане по граням → размер по вершинам v (метры); f — грани (для плана; нет — шаг плана пропускается).
-    -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift."""
+    -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift.
+    minrect — граней для плана нет («не измерено», ножки не помогли): поворот в плане по минимальному прямоугольнику сверху (min_pryamougolnik)."""
     v = np.asarray(v, float)
     rep = {'роль': role, 'габарит_было_см': [round(float(x) * 100, 1) for x in v.max(0) - v.min(0)], 'карточка_см': list(card_cm)}
     if not all(card_cm):
@@ -348,6 +368,11 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=
                 if ly is not None and abs(ly) > PLAN_YAW_FIX_MIN:
                     Y = _yaw_mat(-math.radians(ly)) @ Y
                     rep['повернуто_в_плане'] = round(ly, 1)
+            if minrect and prep.get('в_плане') == 'не измерено' and 'повернуто_в_плане' not in rep:      # граней для плана нет (круглое, мягкое, ножки): минимальный прямоугольник сверху
+                my, _msz = min_pryamougolnik(t)                                                         # габарит повёрнутого короба — по его сторонам, не по осям сцены (T-20261212-01, TG 5044)
+                if abs(my) > PLAN_YAW_FIX_MIN:
+                    Y = _yaw_mat(-math.radians(my)) @ Y
+                    rep['повернуто_по_прямоугольнику'] = round(my, 1)
             R = Y @ R
             t = v @ R.T
         if f is not None and align_plan and (role or '').lower() in LEAN_ROLES:                    # стойки столов и стульев: наклон вбок — как скос в плане
@@ -656,6 +681,19 @@ def selftest():
     chk('минус: скошенный ящик без снятия скоса — сторож роняет (%s)' % g_why, not g_ok and 'углы в плане' in g_why)
     sv, sf = P._sphere()
     chk('круглое: в плане «не измерено», не поворачиваем', faces_dirs(sv, sf) is None and plan_fix(sv, sf)[0].tolist() == np.eye(3).tolist())
+    # 5б. граней для плана нет (T-20261212-01, TG 5044): повёрнутый короб 122×46 меряется по его сторонам, не по осям сцены (по осям было бы ~91×82)
+    bv, _bf = P._box([1.22, 0.45, 0.46])
+    for yw in (35, -35, 20):
+        rot = bv @ P.ry(yw).T
+        nof = np.zeros((1, 3), int)                                                                # вырожденная грань: «не измерено»
+        aabb = rot.max(0) - rot.min(0)
+        M, shift, rep, why = plan(rot, (122.0, 45.0, 46.0), f=nof, minrect=False)
+        M2, shift2, rep2, why2 = plan(rot, (122.0, 45.0, 46.0), f=nof)
+        sz = rep2.get('габарит_ровный_см') or [0, 0, 0]
+        chk('короб 122×45×46 повёрнут на %d°, граней нет: по осям сцены %.0f×%.0f см (ложное «не сходится»), по прямоугольнику %.0f×%.0f, поворот %s'
+            % (yw, aabb[0] * 100, aabb[2] * 100, sz[0], sz[2], rep2.get('повернуто_по_прямоугольнику')),
+            abs(aabb[2] * 100 - 46) > 15 and abs(sz[0] - 122) < 1.5 and abs(sz[2] - 46) < 1.5 and 'повернуто_по_прямоугольнику' in rep2)
+    chk('неповёрнутый короб без граней: прямоугольник ничего не крутит', 'повернуто_по_прямоугольнику' not in plan(bv, (122.0, 45.0, 46.0), f=np.zeros((1, 3), int))[2])
     # 6. три итога: готово / проверить / отказ; числа — из rules/mesh-razmer.json
     chk('порог растяжки — из rules/mesh-razmer.json (%s)' % STRETCH_LIMIT, STRETCH_LIMIT == float(_R.get('stretch_refuse', STRETCH_LIMIT)) and STRETCH_LOOK < STRETCH_LIMIT)
     with tempfile.TemporaryDirectory() as td:
