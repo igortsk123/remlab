@@ -38,7 +38,7 @@ def test_refuses_without_adviser_answer(tmp_path, monkeypatch):
 
 def test_seals_with_answer_and_hand_edit_breaks(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path))
-    otvet(tmp_path, 'otvet-7', 'Рецепт поправить так.')
+    otvet(tmp_path, 'otvet-7', 'Рецепт поправить так.\nРЕЦЕПТ: Р1; старые образы: пересобрать\n')
     p = copy(tmp_path)
     assert RS.main(['--otvet', 'otvet-7', '--recipe', str(p)]) == 0
     text = p.read_text(encoding='utf-8')
@@ -51,3 +51,38 @@ def test_committed_recipe_is_sealed_and_registered():
     assert SEAL.verify_text(RECIPE.read_text(encoding='utf-8')) is True
     entry = [e for e in CC.load(str(ROOT))['tracked'] if e['path'] == 'tools/scout/rules/salad-image-recipe.json']
     assert entry and entry[0]['check'] == 'seal' and entry[0]['generator'] == 'tools/ops/recipe_seal.py'
+
+
+def test_line_names_changed_items_and_old_images(tmp_path, monkeypatch):
+    """Совет 302 P2: «упомянут рецепт» — слабый ключ; изменённые пункты названы советником, старые печати остаются годными только по его слову."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    p = copy(tmp_path)
+
+    def seal(n, line):
+        otvet(tmp_path, f'otvet-{n}', f'Рецепт.\n{line}\n')
+        return RS.main(['--otvet', f'otvet-{n}', '--recipe', str(p)])
+
+    def load():
+        return json.loads(p.read_text(encoding='utf-8'))
+
+    def edit(limit):
+        d = load()
+        d['predely']['max_compressed_gib'] = limit
+        p.write_text(json.dumps(d, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+
+    assert seal(1, 'рецепт годится') == 1                                          # нет строки РЕЦЕПТ
+    assert seal(1, 'РЕЦЕПТ: Р99; старые образы: годны') == 1                       # такого пункта нет
+    assert seal(1, 'РЕЦЕПТ: Р1; старые образы: пересобрать') == 0
+    first = load()['_seal']
+    assert load()['_godnye'] == [] and 'predely' in load()['_otpechatki']
+    edit(27)
+    assert seal(2, 'РЕЦЕПТ: Р1; старые образы: годны') == 1                        # поправили пределы, а названо другое
+    assert seal(2, 'РЕЦЕПТ: predely; старые образы: годны') == 0
+    assert load()['_godnye'] == [first] and load()['_seal'] != first
+    assert SEAL.verify_text(p.read_text(encoding='utf-8')) is True
+    edit(26)
+    assert seal(3, '**РЕЦЕПТ: predely | старые образы: пересобрать**') == 0
+    assert load()['_godnye'] == []
+    last = load()['_seal']
+    assert seal(4, 'РЕЦЕПТ: Р1; старые образы: пересобрать') == 0                  # ничего не поправлено — прежняя печать годна
+    assert load()['_godnye'] == [last]

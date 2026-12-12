@@ -432,7 +432,7 @@ def recipe_problem(get: Callable[[str, dict], dict], repo: str, manifest: dict, 
         label = ((config.get('config') or {}).get('Labels') or {}).get(RECIPE_LABEL)
         if not label:
             wrong.append(f'у образа нет метки {RECIPE_LABEL} — собран не по рецепту')
-        elif label != seal:
+        elif label != seal and label not in recipe.get('_godnye', []):     # `_godnye` — прежние печати, после которых правила не ужесточались (recipe_seal.py)
             wrong.append(f'метка {RECIPE_LABEL} старая ({label[:12]}, действующий рецепт {seal[:12]}) — пересобрать')
     except Exception as exc:  # noqa: BLE001
         wrong.append(f'метку образа не прочитал ({type(exc).__name__}: {str(exc)[:100]})')
