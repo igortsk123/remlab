@@ -228,16 +228,18 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone)
 
 def run(tovar, kontekst=None):
     """Шаг по договору частей (`kontrakt.py`): вход — `glb_cvet` (несжатый, цвет принят), выход — `glb` и `glb_tel` в папке товара. Паспорт не пишет.
-    Файлы отдаются только при `proshla`/`ne_primenyaetsya`: «не проверено» и отказ не выглядят готовыми (договор: ne_provereno без файлов)."""
+    Файлы отдаются только при `proshla`/`ne_primenyaetsya`: «не проверено» и отказ не выглядят готовыми (договор: ne_provereno без файлов).
+    В отданные файлы пишется метка происхождения (`proishozhdenie.py`), поэтому предел веса упаковке даётся с запасом на неё."""
     from . import kodom as KD  # noqa: PLC0415
     from . import kontrakt as K  # noqa: PLC0415
+    from . import proishozhdenie as PR  # noqa: PLC0415
     if KD.est(tovar):
-        return KD.upakovka(tovar, LIMIT_BYTES)
+        return _s_metkoj(KD.upakovka(tovar, LIMIT_BYTES - PR.ZAPAS_METKI), tovar, kontekst)
     try:
         src = tovar.fayl('glb_cvet')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
-    r = upakovat(src, tovar.novyj_put('glb'), stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+    r = upakovat(src, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
     vyhod = dict(r['vyhod']) if r['status'] in (PROSHLA, NE_PRIMENYAETSYA) else {}
     prichina = r['prichina'] or ''
     if r['status'] != PROSHLA and not prichina.strip():
@@ -246,7 +248,26 @@ def run(tovar, kontekst=None):
         prichina += ': ' + '; '.join(r['detali'])
     popytki = [f"ступень {x['stupen']}: текстуры {x['storona']}/q{x['kachestvo']}, доля граней {x['dolya_granej']}: " + ('влезло' if x['ok'] else str(x.get('prichina')))
                + (f", ssim {x['ssim']}" if x.get('ssim') is not None else '') for x in r['popytki']]
-    return K.Rezultat(status=r['status'], prichina=prichina, chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0, popytki=popytki).proverit()
+    rez = K.Rezultat(status=r['status'], prichina=prichina, chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0, popytki=popytki)
+    return _s_metkoj(rez, tovar, kontekst).proverit()
+
+
+def _s_metkoj(rez, tovar, kontekst):
+    """Метка происхождения в каждый отданный GLB (основной и телефонный). Не GLB или метка не влезла — ne_provereno: файл без метки дальше не идёт."""
+    from . import kontrakt as K  # noqa: PLC0415
+    from . import proishozhdenie as PR  # noqa: PLC0415
+    if not rez.vyhod:
+        return rez
+    try:
+        m = PR.metka(tovar, kontekst)
+        for put in set(rez.vyhod.values()):
+            PR.postavit(put, m)
+    except (OSError, ValueError) as e:
+        return K.ne_provereno(f'метка происхождения не записана: {str(e)[:160]}', chisla=rez.chisla, vremya_s=rez.vremya_s)
+    for imya, kluch in (('glb', 'bytes'), ('glb_tel', 'bytes_tel')):
+        if kluch in rez.chisla and imya in rez.vyhod:
+            rez.chisla[kluch] = os.path.getsize(rez.vyhod[imya])
+    return rez
 
 
 def main(argv: list) -> int:

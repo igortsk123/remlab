@@ -24,6 +24,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import kontrakt as K
+from . import proishozhdenie as PR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLIM = os.path.abspath(os.path.join(HERE, '..', '..', 'assets', 'glb_slim.py'))
@@ -101,6 +102,10 @@ def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
             if not isinstance(d, dict) or not d.get('nomer') or not isinstance(d.get('shagi'), list):
                 bitye.append(p)
                 continue
+            if (d.get('itog') or {}).get('status') == 'gotovo' and 'sha_glb' in d['itog']:    # «готово» — только пока файл тот же (proishozhdenie.py)
+                pochemu = PR.pochemu_ne_gotovo(os.path.dirname(p), d)
+                if pochemu:
+                    d['itog'] = {**d['itog'], 'status': 'ne_gotovo', 'prichina': pochemu}
             vse.setdefault(d['nomer'], []).append((os.path.getmtime(p), os.path.dirname(p), d))
     return {k: [(papka, d) for _, papka, d in sorted(v, key=lambda x: (x[0], x[1]))] for k, v in vse.items()}, bitye
 

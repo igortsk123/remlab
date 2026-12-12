@@ -10,11 +10,14 @@
 Статус шага — одно из четырёх (договор частей `konveyer/kontrakt.py`): proshla · ne_proshla (+причина) · ne_provereno · ne_primenyaetsya.
 Исходный GLB формы не трогается: результат — новый файл `glb_cvet` (Б). Пороги — словарь DEFAULTS ниже (ID товаров в коде нет).
 
-Свет. Подбор и мерка здесь — в областях «светлые места части» кадра БЕЗ света (альбедо), как у `var_b.py` и `paint_color_check.py`; кадр при свете тура 0,9 (three.js) —
-отдельный модуль листа (`konveyer/list.py`, р.2); в отчёт шага он приходит как `kontekst['kadr_tura']` и пока не измеряется (поле `svet_tura: ne_provereno`).
+Свет. ПОДБОР сдвига — по «светлым местам части» кадра БЕЗ света (альбедо), как у `var_b.py` и `paint_color_check.py`. ВОРОТА шага — мерка владельца
+(канва, решение 3): ΔL ≥ −5 и ΔE ≤ 5 против фото ПРИ СВЕТЕ ТУРА 0,9, по каждой видимой части. Кадры тура снимает тот же рисовальщик, что и лист
+(`tools/assets/sides_sheet.py`, свет сайта из `data/flat3d/sides-sheet.json`), с той же камерой, что у кадра без света (точки совпадают). Не прошло —
+ne_proshla «брак: цвет …», файл всё равно отдаётся дальше; кадр тура снять не удалось — ne_provereno («не проверено» не равно «прошла»).
 
 Вход функции `vypolnit`: glb формы, фото `.rgba.png`, (необязательно) метки частей `chasti = {'mesh': <glb с метками>, 'faces': <faces.npy>, 'names': <names.json>}`,
 необязательно `views=[(фото, yaw, el)]` (несколько фото) и `rx` (наклон). Без `chasti` весь предмет — одна часть («Lamp»-режим).
+`tur(glb, [(фото, yaw, el)], rx, px) -> [rgb uint8 px×px×3]` — кадры при свете тура; по умолчанию `kadry_tura` (Chromium, нужен node с playwright).
 """
 from __future__ import annotations
 
@@ -158,6 +161,25 @@ def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | Non
     if cover < P['cover_min'] or not meas:
         return NE_PROVERENO, 'измерено %.0f %% площади частей (нужно ≥ %.0f %%)' % (cover * 100, P['cover_min'] * 100), nums
     return PROSHLA, '', nums
+
+
+def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | None = None, P: dict | None = None) -> tuple[str, str, dict]:
+    """Ворота шага: мерка по частям ПРИ СВЕТЕ ТУРА. Не прошло — ne_proshla «брак: цвет …». Кадра тура нет — ne_provereno (если только
+    paint_color_check уже не нашёл брак: он от света не зависит). В числах — худшие ΔL и ΔE по видимым частям при свете тура."""
+    status, why, nums = itog_shaga(tur or {}, share, pcc, P)
+    if tur is None:
+        nums = {'paint_color_check': nums['paint_color_check'], 'свет_тура': 'не измерен', 'сбой_кадра_тура': oshibka}
+        if status != NE_PROSHLA:
+            return NE_PROVERENO, f'цвет при свете тура не измерен: {oshibka or "нет кадра"}', nums
+    else:
+        izm = [c for c in tur.values() if c['статус'] in ('ok', 'ne_ok')]
+        nums['свет_тура'] = 'измерен'
+        if izm:
+            nums['ΔL_тур_худшая'] = min(c['ΔL'] for c in izm)
+            nums['ΔE_тур_худшая'] = max(c['ΔE'] for c in izm)
+    if status == NE_PROSHLA:
+        why = 'брак: цвет — ' + why
+    return status, why, nums
 
 
 # ───────────────────────────── геометрия: перенос var_b_ch.py ─────────────────────────────
@@ -310,7 +332,40 @@ def _szhatie_glb(glb: str) -> str:
     return ', '.join(sorted(ext))
 
 
-def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True) -> dict:
+def _povorot_uzlov(glb: str) -> bool:
+    """Есть узел с поворотом/сдвигом/масштабом: вершины в файле тогда не там, где их рисует тур, и кадр не совместить с картой частей."""
+    import a1_tone as A
+    j, _ = A.read_glb(glb)
+    edin = {'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'rotation': [0, 0, 0, 1], 'translation': [0, 0, 0], 'scale': [1, 1, 1]}
+    return any(k in n and not np.allclose(n[k], v, atol=1e-6) for n in j.get('nodes', []) for k, v in edin.items())
+
+
+def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
+    """Кадры модели при свете тура (свет сайта 0,9) с камерой `color_fidelity.project`: тот же угол обзора и расстояние, поэтому точки кадра
+    совпадают с точками кадра без света. Рисует `sides_sheet` (тот же, что у листа) — второго рисовальщика нет."""
+    import color_fidelity as CF
+    from PIL import Image
+    assets = os.path.join(os.path.dirname(SCOUT), 'assets')
+    if assets not in sys.path:
+        sys.path.append(assets)
+    import sides_sheet as SS
+    if abs(rx) > 1e-6:
+        raise ValueError(f'наклон rx={rx:g}: кадр тура с наклоном не снимается')
+    if _povorot_uzlov(glb):
+        raise ValueError('у файла есть повороты/масштаб узлов — кадр тура не совместить с картой частей')
+    sh = SS.load_rules()
+    # расстояние камеры в project(): радиус / sin(FOV/2) × 0.98 — то же даёт orbit «98%» при distance_k = 1
+    sh = dict(sh, size=px, radius='98%', views=[{'name': f'{i}', 'dtheta': yaw, 'elev': el} for i, (_f, yaw, el) in enumerate(views)],
+              site=dict(sh['site'], fov=CF.FOV_DEG, distance_k=1.0))
+    with tempfile.TemporaryDirectory(prefix='shag-cvet-tur-') as tmp:
+        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(glb), 'photo': views[0][0], 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
+        st = t.get('m') or {}
+        if not st.get('ok'):
+            raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])
+        return [np.array(Image.open(os.path.join(tmp, '_work', 'm', f'{i}.png')).convert('RGB').resize((px, px))) for i in range(len(views))]
+
+
+def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True, tur=None) -> dict:
     """Цвет по частям (Б) + мерка по каждой видимой части + paint_color_check. Пишет out_glb (исходный glb не трогает). → отчёт {статус, причина, числа, части, материалы, …}."""
     import cv2
     import a1_tone as A
@@ -376,13 +431,15 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         p_, b_ = divmod(sid, 6)
         w_ = np.array([e[2] for e in es], float)
         ent_pb[(p_, b_)] = (CF._wmed(np.array([e[0] for e in es]), w_), CF._wmed(np.array([e[1] for e in es]), w_), float(w_.sum()))
-    def merka_vseh(fcol_):
-        """Мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели с раскраской fcol_."""
+    def merka_vseh(fcol_=None, kadry=None):
+        """Мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели. Кадры модели — без света
+        с раскраской fcol_ или готовые `kadry` (по одному на ракурс: кадры тура)."""
+        if kadry is None:
+            kadry = [CF.render_flat2(V2, F, fcol_, lab_f, v['yaw'], v['el'], PX)[0] for v in vs]
         rep_: dict = {}
         for p in range(NP):
             best = None
-            for v in vs:
-                img_v, _i, _m = CF.render_flat2(V2, F, fcol_, lab_f, v['yaw'], v['el'], PX)
+            for v, img_v in zip(vs, kadry):
                 m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
                 if m.sum() < P['min_px']:
                     continue
@@ -427,12 +484,20 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
     A.write_glb(out_glb, nj, nb)
     # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
-    chasti_rep = merka_vseh(CF.face_colors(new_tex, uvc))
+    bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
     pc = _pcc_na_foto(out_glb, foto, chasti) if pcc else None
-    status, why, nums = itog_shaga(chasti_rep, dict(enumerate(share)), pc, P)
-    return {'статус': status, 'причина': why, 'числа': nums, 'части': [chasti_rep[p] for p in range(NP)], 'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
-            'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb, 'svet_tura': 'ne_provereno',
-            'вход_glb': glb, 'tex': [H, Wd]}
+    # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
+    try:
+        kadry = (tur or kadry_tura)(out_glb, views, rx, PX)
+        assert len(kadry) == len(vs), f'кадров тура {len(kadry)}, ракурсов {len(vs)}'
+        tur_rep, tur_oshibka = merka_vseh(kadry=kadry), ''
+    except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
+        tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
+    status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P)
+    return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
+            'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
+            'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb,
+            'svet_tura': 'izmereno' if tur_rep else 'ne_provereno', 'вход_glb': glb, 'tex': [H, Wd]}
 
 
 def _kontrakt():
@@ -464,7 +529,8 @@ def bez_mashiny(tovar) -> bool:
 def run(tovar, kontekst):
     """Шаг «cvet» по договору `kontrakt.py`: вход — `glb_forma` и `rgba` от предыдущих шагов (нет файла → ne_provereno), выход — `glb_cvet` (Б), числа мерки — в паспорт.
     ne_provereno файлов не отдаёт (договор): Б при этом лежит рядом как `cvet-neproverennyj.glb` для глаза, но дальше по конвейеру не идёт.
-    Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы}."""
+    Доп. вход из `kontekst.dop`: `chasti` {номер: {mesh, faces, names}}, `views` {номер: [(фото, yaw, el)]}, `rx` {номер: градусы},
+    `kadry_tura` — подмена съёмки кадров тура (тесты)."""
     import time
     K = _kontrakt()
     from tools.scout.konveyer import kodom as KD
@@ -479,7 +545,7 @@ def run(tovar, kontekst):
     out = tovar.novyj_put('glb_cvet')
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     try:
-        rep = vypolnit(glb, foto, tmp, chasti=_chasti_tovara(tovar, kontekst), views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)))
+        rep = vypolnit(glb, foto, tmp, chasti=_chasti_tovara(tovar, kontekst), views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
