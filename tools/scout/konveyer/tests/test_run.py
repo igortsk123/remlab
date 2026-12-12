@@ -210,6 +210,7 @@ def test_neudachnaya_novaya_popytka_ne_zatiraet_proshedshij_rezultat():
         # прямо: шаг упал при новой попытке (результат не «прошла»)
         st = R.Sostoyanie(N1, kont(d), CFG, tihij)
         k = kont(d)
+        st.dannye['gen'] = pas.zapis('gen')['dannye_sha']                                                    # как после _plan_shaga: вход тот же
         R._zapisat_rez(st, 'gen', K.ne_provereno('форма не получена: no_health'), 'новый-хеш', 0.0, CFG, k)
         pas = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
         z = pas.zapis('gen')
@@ -221,6 +222,67 @@ def test_neudachnaya_novaya_popytka_ne_zatiraet_proshedshij_rezultat():
         R._zapisat_rez(st2, 'gen', K.ne_provereno('нет'), 'h1', 0.0, CFG, k)
         R._zapisat_rez(st2, 'gen', K.ne_provereno('опять нет'), 'h2', 0.0, CFG, k)
         assert P.Pasport.otkryt(K.papka_tovara(d, N2), N2).zapis('gen')['prichina'] == 'опять нет' and st2.sokhraneno == []
+
+
+def test_versiya_iz_shagi_json_ostaetsya_v_dannyh_a_modul_net():
+    """P2-1 (приёмка 99): правка одного модуля платного шага — пропуск; поднята `versiya` в shagi.json (результат шага изменился) — пересчёт.
+    (В тестовой подмене версия шага — «ver» целиком; в бою она «versiya-из-shagi.json + sha модуля», поэтому подъём versiya меняет и хеш входа, и хеш данных.)"""
+    import copy
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        assert CHISLO['gen'] == 1
+        s = R.vypolnit([N1], kont(d), CFG, {**mk_shagi(), 'gen': (mk_shagi()['gen'][0], '2')}, log=tihij)           # изменился только модуль (его sha)
+        assert CHISLO['gen'] == 1 and s['tovary'][N1]['schitano'] == []
+        cfg2 = copy.deepcopy(CFG)
+        cfg2['shagi']['gen']['versiya'] = '2'                                                                    # рычаг владельца кода: результат шага изменился
+        s = R.vypolnit([N1], kont(d), cfg2, {**mk_shagi(), 'gen': (mk_shagi()['gen'][0], '2')}, log=tihij)
+        assert CHISLO['gen'] == 2 and 'gen' in s['tovary'][N1]['schitano'], (s['tovary'][N1], CHISLO)
+        assert s['tovary'][N1]['itog'] == 'gotovo'
+    # в самой функции хеша: versiya из shagi.json входит в «данные», sha модуля — нет
+    t = K.Tovar(N1, '/nonexistent', {})
+    sh = {'vhod': [], 'popytka': [], 'versiya': '1'}
+    assert R.vhod_shaga('gen', sh, '1-aaa', t, None, None, bez_koda=True) == R.vhod_shaga('gen', sh, '1-bbb', t, None, None, bez_koda=True)
+    assert R.vhod_shaga('gen', sh, '1-aaa', t, None, None, bez_koda=True) != R.vhod_shaga('gen', {**sh, 'versiya': '2'}, '2-aaa', t, None, None, bez_koda=True)
+
+
+def test_peredelka_gen_otkaz_ne_derzhit_staroe():
+    """P2-2: переделка снимает запись gen; если новая gen не удалась — в паспорте gen НЕ «прошла» со старым файлом, итог не gotovo."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        k = kont(d)
+        st = R.Sostoyanie(N1, k, CFG, tihij)
+        assert st.pas.gotov()
+        st.dannye['gen'] = st.pas.zapis('gen')['dannye_sha']                                                        # как после _plan_shaga: вход тот же
+        st.pas.snyat_posle('gen', CFG['poryadok'], vklyuchaya=True, prichina='переделка: zerno_plus1')               # как в петле переделки (vernut_na = gen)
+        R._zapisat_rez(st, 'gen', K.ne_provereno('форма не получена: no_health'), 'новый-хеш', 0.0, CFG, k)
+        pas = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert pas.zapis('gen')['status'] == 'ne_provereno' and not pas.gotov() and st.sokhraneno == [] and not pas.d.get('ne_zatert')
+
+
+def test_smena_vhoda_i_neudacha_ne_derzhit_staroe():
+    """P2-3: вход сменился (другое фото), новая платная gen не удалась — прежний GLB от старого входа не остаётся «прошла»; итог не gotovo."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        s = R.vypolnit([N1], kont(d), CFG, mk_shagi(tekst='другое фото', ver='9', upadi_gen=True), log=tihij)
+        pas = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert pas.zapis('gen')['status'] == 'ne_provereno' and s['tovary'][N1]['itog'] != 'gotovo' and not pas.d.get('ne_zatert'), (pas.zapis('gen'), s['tovary'][N1])
+        # а при том же входе (принудительный пересчёт, сменился модуль) неудача старое держит
+        R.vypolnit([N2], kont(d), CFG, mk_shagi(), log=tihij)
+        s = R.vypolnit([N2], kont(d, dop={'pereschet': True}), CFG, mk_shagi(upadi_gen=True, ver='2'), log=tihij)
+        pas2 = P.Pasport.otkryt(K.papka_tovara(d, N2), N2)
+        assert pas2.zapis('gen')['status'] == 'proshla' and pas2.d['ne_zatert'][0]['shag'] == 'gen' and 'gen' in s['tovary'][N2]['schitano']
+        # вход gen сменился БЕЗ пересчёта прежних шагов (другой образ/обход/зерно): неудача записывается как есть, старый GLB не держим
+        R.vypolnit([N3], kont(d), CFG, mk_shagi(), log=tihij)
+        k = kont(d)
+        st = R.Sostoyanie(N3, k, CFG, tihij)
+        st.dannye['gen'] = 'другой-хеш-данных'
+        R._zapisat_rez(st, 'gen', K.ne_provereno('форма не получена: no_health'), 'h', 0.0, CFG, k)
+        pas3 = P.Pasport.otkryt(K.papka_tovara(d, N3), N3)
+        assert pas3.zapis('gen')['status'] == 'ne_provereno' and st.sokhraneno == [] and not pas3.gotov()
 
 
 def test_otkaz_ostanavlivaet_sleduyushchie():

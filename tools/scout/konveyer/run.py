@@ -144,7 +144,7 @@ def popytka_shaga(cfg_shaga: dict, tovar: K.Tovar) -> dict:
 
 
 def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh=None, kontekst=None, bez_koda: bool = False) -> str:
-    """Хеш входа шага. `bez_koda` — тот же вход без версии кода шага («данные»): равен у записи и сейчас → сменился только код, вход по смыслу тот же."""
+    """Хеш входа шага. `bez_koda` — тот же вход без sha файла модуля («данные»; версия из shagi.json остаётся): равен у записи и сейчас → сменился только код модуля, вход по смыслу тот же."""
     sha_vhodov = {}
     for f in cfg_shaga.get('vhod', []):
         p = tovar.fayly.get(f)
@@ -159,7 +159,7 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
             sha_vhodov['vneshnij'] = f'oshibka:{type(e).__name__}'
     else:
         sha_vhodov['nomer'] = tovar.nomer
-    return K.vhod_sha_shaga(imya, '' if bez_koda else versiya, sha_vhodov)
+    return K.vhod_sha_shaga(imya, str(cfg_shaga.get('versiya', '0')) if bez_koda else versiya, sha_vhodov)     # «данные»: версия из shagi.json остаётся (рычаг «результат шага изменился»), sha модуля — нет
 
 
 class Sostoyanie:
@@ -201,7 +201,7 @@ def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
 
 
 def _kod_bez_novogo_vhoda(st: Sostoyanie, sh: dict, z: dict | None, dsha: str, kontekst: K.Kontekst) -> bool:
-    """Прошедший ПЛАТНЫЙ шаг (машина), у которого вход по смыслу тот же (хеш без версии кода совпал с записанным), а изменился только код модуля, не пересчитывается:
+    """Прошедший ПЛАТНЫЙ шаг (машина), у которого вход по смыслу тот же (хеш без sha модуля совпал с записанным; версия из shagi.json входит в хеш), а изменился только sha файла модуля, не пересчитывается:
     правка кода не должна жечь деньги и терять готовое (потеря 258224, 12.12). Свободные шаги считаются как раньше (смена кода формы пересчитывает форму за 0 долл.).
     Принудительно — dop['pereschet']. У записей без dannye_sha (до этой правки) — как раньше."""
     if (kontekst.dop or {}).get('pereschet'):
@@ -289,8 +289,9 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     if not rez.vremya_s:
         rez.vremya_s = round(time.time() - t0, 3)
     z0 = st.pas.zapis(imya)
-    if cfg['shagi'].get(imya, {}).get('mashina') and rez.status != 'proshla' and z0 and z0['status'] == 'proshla' and st.pas.vyhod_na_meste(imya):
-        # неудачная новая попытка платного шага не затирает прошедший результат: запись и файлы остаются, в паспорт — строка ne_zatert (не в popytki: лимиты переделок не трогаем) и деньги
+    if cfg['shagi'].get(imya, {}).get('mashina') and rez.status != 'proshla' and z0 and z0['status'] == 'proshla' \
+            and z0.get('dannye_sha') and z0['dannye_sha'] == st.dannye.get(imya) and st.pas.vyhod_na_meste(imya):
+        # вход тот же (принудительный пересчёт и т.п.): неудачная новая попытка платного шага не затирает прошедший результат; при СМЕНЕ входа результат прежнего входа не держим: запись и файлы остаются, в паспорт — строка ne_zatert (не в popytki: лимиты переделок не трогаем) и деньги
         st.pas.d.setdefault('ne_zatert', []).append({'shag': imya, 'status': rez.status, 'prichina': str(rez.prichina)[:200], 'dollary': round(float(rez.dollary), 6)})
         st.pas.d['dollary_vsego'] = round(st.pas.d['dollary_vsego'] + float(rez.dollary), 6)
         st.pas.zapisat()
