@@ -1,0 +1,273 @@
+"""Шаг «chasti» — части PartLLM для цвета по частям (З6 плана konveyer-75-vse-01), ОБЩИЙ для к1–к4.
+
+Что делает: берёт `glb_forma` товара, ОДНОЙ пачкой отправляет все формы на Salad (`salad/parts/parts_trial.py`, модель partllm, одна нода на пачку),
+проверяет метки (число граней, число частей, доля граней с частью — `rules/part-llm-check.json`) и кладёт в папку товара `chasti/{mesh.glb, faces.npy, names.json, chasti.json}`.
+Оттуда части читает `shag_cvet` (`_chasti_tovara`) — мерка и сдвиг цвета по частям, а не одним сдвигом на модель.
+
+Нет частей (образ не задан, Salad не поднялся, потолок, метки негодные) — это НЕ брак товара: шаг отвечает `ne_provereno` с причиной «цвет не по частям: …»,
+пишет `chasti/chasti.json` с `po_chastyam: false`, шаг цвета красит как раньше (одна часть) и ставит в паспорт пометку «цвет не по частям»; модель идёт дальше (владелец/директор 12.12).
+Поэтому шаг НЕ в `obyazatelnye` (shagi.json) и никогда не отвечает `ne_proshla` (иначе `ostanovka_posle_otkaza` остановил бы товар).
+Модель из кода (зеркало, картина) — `ne_primenyaetsya`: частей нет и не нужно. Уже посчитанные части (хеш `glb_forma` тот же) — берём с диска, деньги 0.
+Деньги: потолок пачки и пробы, цена на модель — `rules/chasti.json`; образ PartLLM — только digest в правилах (`obraz`; пусто — шаг не запускает Salad: новые образы без слова директора нельзя).
+Подмена запуска в тестах: `kontekst.dop['chasti_zapusk'](cmd, log, env, cwd) -> rc`. Готовые метки вручную — `kontekst.dop['chasti'][номер]` (как у shag_cvet)."""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+try:
+    from . import kontrakt as K
+    from . import kodom as KD
+except ImportError:                                  # отдельно: тесты из папки konveyer
+    import kontrakt as K
+    import kodom as KD
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCOUT = os.path.abspath(os.path.join(HERE, '..'))
+PRAVILA = os.path.join(SCOUT, 'rules', 'chasti.json')
+PRAVILA_PROVERKI = os.path.join(SCOUT, 'rules', 'part-llm-check.json')
+PRIZNAK = 'цвет не по частям'
+STOP_TRIES = 3
+
+
+def pravila(path: str | None = None) -> dict:
+    with open(path or PRAVILA, encoding='utf-8') as f:
+        return {k: v for k, v in json.load(f).items() if not k.startswith('_')}
+
+
+def _mery() -> dict:
+    with open(PRAVILA_PROVERKI, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def bez_mashiny(tovar) -> bool:
+    """run.py: модели из кода частей не имеют — шаг без машины и без денег."""
+    return KD.est(tovar)
+
+
+def chisl_granej(glb: str) -> int:
+    import trimesh
+    return int(len(trimesh.load(glb, force='mesh', process=False).faces))
+
+
+def _papka_chastej(tovar) -> str:
+    return os.path.join(tovar.papka, 'chasti')
+
+
+def _zapisat_otmetku(tovar, glb_sha: str, po_chastyam: bool, prichina: str, **kw) -> None:
+    """chasti/chasti.json — для шага цвета: есть ли части и почему нет."""
+    d = _papka_chastej(tovar)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, 'chasti.json'), 'w', encoding='utf-8') as f:
+        json.dump({'glb_sha': glb_sha, 'po_chastyam': po_chastyam, 'prichina': prichina, **kw}, f, ensure_ascii=False, indent=1)
+
+
+def _gotovye_chasti(tovar, glb_sha: str):
+    """Уже посчитанные части этой формы (хеш glb_forma тот же и файлы на месте) → число частей; иначе None."""
+    d = _papka_chastej(tovar)
+    try:
+        with open(os.path.join(d, 'chasti.json'), encoding='utf-8') as f:
+            o = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not o.get('po_chastyam') or o.get('glb_sha') != glb_sha:
+        return None
+    if not all(os.path.isfile(os.path.join(d, n)) for n in ('mesh.glb', 'faces.npy', 'names.json')):
+        return None
+    return o
+
+
+def _ne_po_chastyam(tovar, glb_sha: str, prichina: str, **kw) -> K.Rezultat:
+    prichina = f'{PRIZNAK}: {prichina}'
+    _zapisat_otmetku(tovar, glb_sha, False, prichina)
+    return K.ne_provereno(prichina, **kw)
+
+
+def proverit_metki(faces_path: str, glb: str, names: list | None, mery: dict) -> tuple:
+    """→ (None | причина отказа, числа). Меры — rules/part-llm-check.json: число граней = меток, частей min…max, доля граней с частью."""
+    import numpy as np
+    lab = np.load(faces_path).astype(np.int64)
+    n = chisl_granej(glb)
+    if lab.ndim != 1 or lab.shape[0] != n:
+        return f'меток {lab.shape[0] if lab.ndim else lab.size}, граней в форме {n}: части другого меша', {}
+    ids, cnt = np.unique(lab[lab >= 0], return_counts=True)
+    dolya = float(cnt.sum()) / max(n, 1)
+    chisla = {'granej': n, 'chastej': int(len(ids)), 'dolya_s_chastyu': round(dolya, 4)}
+    if len(ids) < int(mery['min_parts']) or len(ids) > int(mery['max_parts']):
+        return f'частей {len(ids)}, допустимо {mery["min_parts"]}…{mery["max_parts"]}', chisla
+    if dolya < float(mery['faces_with_part_min']):
+        return f'грани с частью {dolya:.3f} < {mery["faces_with_part_min"]}', chisla
+    chisla['imena'] = [str(names[int(i)]) if names and 0 <= int(i) < len(names) else f'part{int(i)}' for i in ids][:12]
+    return None, chisla
+
+
+def _polozhit(tovar, glb: str, glb_sha: str, out_k: str, mery: dict):
+    """Метки одного товара из выхода драйвера → chasti/ товара. → (None | причина, числа)."""
+    import numpy as np
+    faces = os.path.join(out_k, 'faces.npy')
+    if not os.path.isfile(faces):
+        try:
+            with open(os.path.join(out_k, 'meta.json'), encoding='utf-8') as f:
+                err = str((json.load(f) or {}).get('error') or '')[:150]
+        except (OSError, ValueError):
+            err = ''
+        return 'PartLLM не отдал метки' + (f': {err}' if err else ''), {}
+    names = None
+    try:
+        with open(os.path.join(out_k, 'meta.json'), encoding='utf-8') as f:
+            names = (json.load(f) or {}).get('names')
+    except (OSError, ValueError):
+        pass
+    pr, chisla = proverit_metki(faces, glb, names, mery)
+    if pr:
+        return pr, chisla
+    d = _papka_chastej(tovar)
+    os.makedirs(d, exist_ok=True)
+    shutil.copyfile(glb, os.path.join(d, 'mesh.glb'))
+    np.save(os.path.join(d, 'faces.npy'), np.load(faces).astype(np.int32))
+    ids = sorted({int(i) for i in np.unique(np.load(faces)) if i >= 0})
+    with open(os.path.join(d, 'names.json'), 'w', encoding='utf-8') as f:
+        json.dump({str(i): (str(names[i]) if names and 0 <= i < len(names) else f'part{i}') for i in ids}, f, ensure_ascii=False, indent=1)
+    _zapisat_otmetku(tovar, glb_sha, True, '', chastej=chisla['chastej'], dolya_s_chastyu=chisla['dolya_s_chastyu'])
+    return None, chisla
+
+
+def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str | None = None) -> int:
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, 'ab') as f:
+        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
+
+
+def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, proba: float, chislo: int) -> tuple:
+    """→ (команда запуска, команда гашения той же группы). Запуск — под heavy-slot (`obertka` в правилах), как требует драйвер для платного."""
+    py = dop.get('chasti_python') or sys.executable
+    drajver = os.path.join(SCOUT, 'salad', 'parts', 'parts_trial.py')
+    obshchie = ['--model', R['model'], '--image', dop.get('chasti_obraz') or R['obraz'], '--items', items, '--out', out, '--suffix', suf]
+    obertka = [str(x).replace('{metka}', f'chasti-{suf}') for x in (R.get('obertka') or [])]
+    start = [*obertka, py, drajver, *obshchie, '--cap', f'{potolok:.3f}', '--probe-cap', f'{min(proba, potolok):.3f}', '--max-meshes', str(chislo), '--apply']
+    stop = [py, drajver, *obshchie, '--stop-only']
+    return start, stop
+
+
+def _dengi_pachki(out: str, chislo: int, R: dict) -> float:
+    """Расход пачки по сводкам драйвера (`summary*.json`, cost_usd_est); нет сводки — оценка по цене модели."""
+    vsego, nashli = 0.0, False
+    for p in glob.glob(os.path.join(out, '**', 'summary*.json'), recursive=True):
+        try:
+            with open(p, encoding='utf-8') as f:
+                vsego += float(json.load(f).get('cost_usd_est') or 0)
+            nashli = True
+        except (OSError, ValueError):
+            pass
+    return round(vsego if nashli else 0.0, 4)
+
+
+def _podgotovit(tovar, kontekst):
+    """→ Rezultat (готов без запуска) или задание {'tovar','glb','sha','k'}."""
+    if KD.est(tovar):
+        return K.ne_primenyaetsya(f'{KD.zapis(tovar)["role"]}: модель из кода — частей нет и не нужно')
+    try:
+        glb = tovar.fayl('glb_forma')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    sha = K.sha_fayla(glb)
+    dop = kontekst.dop or {}
+    if (dop.get('chasti') or {}).get(tovar.nomer):
+        return K.Rezultat(status='proshla', chisla={'chasti': 'заданы вручную (kontekst.dop)'})
+    gotovo = _gotovye_chasti(tovar, sha)
+    if gotovo:
+        return K.Rezultat(status='proshla', chisla={'chastej': gotovo.get('chastej'), 'dolya_s_chastyu': gotovo.get('dolya_s_chastyu'), 'iz_kesha': True})
+    return {'tovar': tovar, 'glb': glb, 'sha': sha, 'k': tovar.nomer.replace(':', '_', 1)}
+
+
+def _porcii(spisok: list, maks: int) -> list:
+    n = max(1, -(-len(spisok) // max(1, maks)))
+    return [spisok[i::n] for i in range(n)]
+
+
+def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) -> dict:
+    dop = kontekst.dop or {}
+    t0 = time.time()
+    suf = f'ch{time.strftime("%d%H%M")}p{os.getpid() % 1000}{nomer_p}'
+    root = os.path.join(kontekst.papka_progona, 'chasti-paket')
+    out = os.path.join(root, f'out-{suf}')
+    os.makedirs(out, exist_ok=True)
+    items = os.path.join(root, f'items-{suf}.json')
+    with open(items, 'w', encoding='utf-8') as f:
+        json.dump([{'sid': x['k'], 'path': x['glb']} for x in porciya], f, ensure_ascii=False, indent=1)
+    start, stop = komanda(R, dop, items, out, suf, potolok, float(R['potolok_proby']), len(porciya))
+    zapusk = dop.get('chasti_zapusk') or zapusk_po_umolchaniyu
+    log = os.path.join(root, f'salad-{suf}.log')
+    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+    env.pop('TMPDIR', None)
+    rc, oshibka = None, ''
+    try:
+        rc = zapusk(start, log, env, os.path.abspath(os.path.join(SCOUT, '..', '..')))
+    except Exception as e:  # noqa: BLE001 — гашение группы в finally всё равно будет
+        oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
+    finally:
+        pogashena = False
+        for i in range(STOP_TRIES):
+            try:
+                if zapusk(stop, log, env, os.path.abspath(os.path.join(SCOUT, '..', '..'))) == 0:
+                    pogashena = True
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+            if i + 1 < STOP_TRIES:
+                time.sleep(float(dop.get('chasti_stop_pauza_s', 30)))
+    vsego = _dengi_pachki(out, len(porciya), R)
+    na_model = round(vsego / max(1, len(porciya)), 4)
+    mery = _mery()
+    vremya = round((time.time() - t0) / max(1, len(porciya)), 1)
+    pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
+    res = {}
+    for x in porciya:
+        pr, chisla = _polozhit(x['tovar'], x['glb'], x['sha'], os.path.join(out, x['k']), mery) if not oshibka else (oshibka, {})
+        chisla = {**chisla, 'dollary': na_model}
+        if pr:
+            res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, dollary=na_model, vremya_s=vremya)
+        else:
+            res[x['tovar'].nomer] = K.Rezultat(status='proshla', prichina=pripiska.lstrip('; '), chisla=chisla, dollary=na_model, vremya_s=vremya)
+    return res
+
+
+def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
+    """Все переданные товары — пачками по `pachka_max` на одной ноде Salad. → {номер: Rezultat}; нет частей — `ne_provereno` «цвет не по частям: причина», товар идёт дальше."""
+    R, dop = pravila(), kontekst.dop or {}
+    rez, zadaniya = {}, []
+    for t in tovary:
+        x = _podgotovit(t, kontekst)
+        if isinstance(x, K.Rezultat):
+            rez[t.nomer] = x
+        else:
+            zadaniya.append(x)
+    if not zadaniya:
+        return rez
+    obraz = dop.get('chasti_obraz') or R.get('obraz')
+    if not obraz:
+        for x in zadaniya:
+            rez[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], 'образ PartLLM не задан (rules/chasti.json obraz — digest от директора; новые образы без его слова нельзя)')
+        return rez
+    ostatok = kontekst.ostatok()
+    cap_vsego = min(float(R['potolok_paketa']) * -(-len(zadaniya) // int(R['pachka_max'])), ostatok)
+    porcii = _porcii(zadaniya, int(R['pachka_max']))
+    cap = cap_vsego / len(porcii)
+    if cap < float(R['dollary_na_model']) * min(len(p) for p in porcii):
+        for x in zadaniya:
+            rez[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], f'потолок денег: на пачку {cap:.2f} долл., нужно ≈ {float(R["dollary_na_model"]) * len(porcii[0]):.2f}')
+        return rez
+    for i, p in enumerate(porcii):                      # пачки по очереди: одна нода за раз, деньги считаем после каждой
+        try:
+            rez.update(_zapustit(i, p, kontekst, R, cap))
+        except Exception as e:  # noqa: BLE001 — сбой пачки не роняет остальные
+            for x in p:
+                rez[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}')
+    return rez
+
+
+def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
+    return run_paket([tovar], kontekst)[tovar.nomer]

@@ -1,0 +1,15 @@
+{
+  "_about": "Шаг «chasti» (konveyer/shag_chasti.py): части PartLLM для цвета по частям, общий для к1–к4 (З6 плана konveyer-75-vse-01). Меры проверки меток — rules/part-llm-check.json (не дублируем).",
+  "model": "partllm",
+  "obraz": "",
+  "_obraz": "Образ PartLLM на Salad — ТОЛЬКО digest ghcr.io/igortsk123/mesh-parts-trial@sha256:… (полный digest даёт директор/r2; в репозитории он не записан). Пусто — шаг Salad не запускает: «цвет не по частям: образ не задан». Новые образы без слова директора не собирать и не стартовать.",
+  "potolok_paketa": 0.5,
+  "_potolok_paketa": "долл. на ОДНУ пачку (parts_trial --cap); пачек — по числу товаров / pachka_max; всё вместе не больше остатка денег прогона",
+  "potolok_proby": 0.10,
+  "_potolok_proby": "долл. до первого готового задания (parts_trial --probe-cap): первая модель пачки — проба, при провале платное впустую не идёт",
+  "dollary_na_model": 0.013,
+  "_dollary_na_model": "оценка по пробе pl4 (33–87 с/меш на 4090); проверка «хватит ли потолка» перед стартом; ocenka_dollary шага в shagi.json — с запасом",
+  "pachka_max": 20,
+  "obertka": ["bash", "tools/ops/heavy-slot.sh", "{metka}", "--prio", "2", "--min-gb", "1", "--cores", "1", "--long", "--timeout", "5400", "--"],
+  "_obertka": "платный запуск драйвера — только под heavy-slot (parts_trial.py, шапка); {metka} заменяется на chasti-<суффикс пачки>"
+}

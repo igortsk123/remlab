@@ -521,6 +521,25 @@ def _chasti_tovara(tovar, kontekst):
     return None
 
 
+def _pometka_bez_chastej(tovar) -> str:
+    """«цвет не по частям: причина» — из `chasti/chasti.json` шага chasti; шага не было — так и пишем."""
+    try:
+        with open(os.path.join(tovar.papka, 'chasti', 'chasti.json'), encoding='utf-8') as f:
+            p = str(json.load(f).get('prichina') or '')
+    except (OSError, ValueError):
+        p = ''
+    return p if p.startswith('цвет не по частям') else 'цвет не по частям: частей PartLLM нет (шаг chasti не отработал)'
+
+
+def dop_vhod(tovar, kontekst):
+    """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
+    c = _chasti_tovara(tovar, kontekst)
+    if not c:
+        return None
+    _K = _kontrakt()
+    return {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
+
+
 def bez_mashiny(tovar) -> bool:
     """run.py: модели из кода цвет не мерят — шаг идёт без машины и без денег."""
     from tools.scout.konveyer import kodom as KD
@@ -549,8 +568,9 @@ def run(tovar, kontekst):
         return K.ne_provereno('нет меток частей — цвет не правился (только по частям): краска от генератора', vremya_s=round(time.time() - t0, 2))
     out = tovar.novyj_put('glb_cvet')
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
+    chasti_tov = _chasti_tovara(tovar, kontekst)
     try:
-        rep = vypolnit(glb, foto, tmp, chasti=_chasti_tovara(tovar, kontekst), views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
+        rep = vypolnit(glb, foto, tmp, chasti=chasti_tov, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
@@ -559,8 +579,12 @@ def run(tovar, kontekst):
               'материалы': [{k: m.get(k) for k in ('части', 'сдвиг', 'обрезано')} for m in rep['материалы']], 'svet_tura': rep['svet_tura'], 'камера': rep['камера'][:2]}
     if rep['статус'] == NE_PROVERENO:
         return K.ne_provereno(rep['причина'] or 'не проверено', chisla=chisla, vremya_s=round(time.time() - t0, 1))
+    chisla['po_chastyam'] = bool(chasti_tov)
+    prichina = rep['причина']
+    if not chasti_tov:                                                              # З6: частей PartLLM нет — красим одной частью и ЯВНО говорим об этом (модель идёт дальше)
+        prichina = f'{prichina}; {_pometka_bez_chastej(tovar)}' if prichina else _pometka_bez_chastej(tovar)
     os.replace(tmp, out)
-    r = K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    r = K.Rezultat(status=rep['статус'], prichina=prichina, chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
     return r.proverit()
 
 

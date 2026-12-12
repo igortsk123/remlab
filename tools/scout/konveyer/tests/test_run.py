@@ -73,7 +73,7 @@ def tihij(*a, **k):
 
 def test_konfig_boevoj():
     c = R.zagruzit_konfig()
-    assert c['poryadok'] == ['put', 'gen', 'forma', 'cvet', 'upak', 'list'], 'порядок из shagi.json'
+    assert c['poryadok'] == ['put', 'gen', 'forma', 'chasti', 'cvet', 'upak', 'list'], 'порядок из shagi.json'
     assert c['poryadok'].index('cvet') < c['poryadok'].index('upak'), 'цвет — до упаковки'
     for im in c['poryadok']:
         assert c['shagi'][im]['modul'] and all(f in K.IMYA_FAYLA for f in c['shagi'][im]['vhod'])
@@ -112,7 +112,7 @@ def test_shagi_ne_podklyucheny_ne_proshli():
         z = s['tovary'][N1]
         assert z['itog'] == 'ne_provereno'
         p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
-        assert all(x['status'] == 'ne_provereno' for x in p.d['shagi']) and len(p.d['shagi']) == 6
+        assert all(x['status'] == 'ne_provereno' for x in p.d['shagi']) and len(p.d['shagi']) == 7
         assert 'не подключён' in p.zapis('put')['prichina']
 
 
