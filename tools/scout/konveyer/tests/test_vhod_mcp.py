@@ -364,3 +364,17 @@ def test_nepolnaya_kartochka_s_pereputannymi_osyami():
     assert (r['sh'], r['g'], r['v']) == (23.0, 0.0, 220.0) and 'g' not in r['istochnik']
     r = RI.dobrat(karta, '1:2', {'razmery_stranicy': {'1:2': {'g': 40}}})          # неполный источник чужую меру не перебивает
     assert (r['sh'], r['g'], r['v']) == (0.0, 143.0, 45.0)
+
+
+def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import klass_foto as KF
+    chistyj = Image.new('RGBA', (800, 600), (0, 0, 0, 0))
+    ImageDraw.Draw(chistyj).rectangle([150, 100, 650, 420], fill=(120, 60, 60, 255))
+    for x in (170, 610):                                                          # ножки
+        ImageDraw.Draw(chistyj).rectangle([x, 420, x + 20, 500], fill=(20, 20, 20, 255))
+    s_tenyu = chistyj.copy()
+    ImageDraw.Draw(s_tenyu).rectangle([191, 440, 609, 505], fill=(0, 0, 0, 90))   # полупрозрачная тень под диваном
+    assert KF.klass(chistyj, chistyj)[0] == 'gotovo' and KF.ten(chistyj) < 0.05
+    kl, pochemu, m = KF.klass(s_tenyu, s_tenyu)
+    assert kl == 'studiya' and 'тень' in pochemu and m['ten'] > 0.15, (kl, pochemu, m)

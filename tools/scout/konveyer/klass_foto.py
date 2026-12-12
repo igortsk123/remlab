@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """КЛАСС КАДРА, когда его берут на вход (владелец TG 5608–5611; его канон конвейера, шаг 1а; пороги черновые — `rules/views-gate.json` → `klass_foto`).
 
-  • `gotovo`   — у кадра родная альфа и она ЧИСТАЯ: не касается рамки оригинала (полоса по краю прозрачна), не прямоугольник, один крупный кусок → берём как есть;
+  • `gotovo`   — у кадра родная альфа и она ЧИСТАЯ: не касается рамки оригинала (полоса по краю прозрачна), не прямоугольник, один крупный кусок, без тени на полу → берём как есть;
+                 тень (полупрозрачное тёмное внизу предмета) — тоже на вырезку сетью;
   • `studiya`  — предмет на однотонном фоне (≥ 0,95 полосы шириной 3 % близки к её медиане, ΔE < 6) → наша вырезка сетью (цепочка c2); после неё 2+ крупных куска → `interyer`;
   • `interyer` — фон не однотонный, 2+ куска или касание рамки → главным не идёт: только дополнительным ракурсом или «найти другие фото».
 ПРИ СОМНЕНИИ — СТРОЖЕ, никогда «как есть»: нет оригинала (касание не проверить) → не `gotovo`; полоса между 0,8 и 0,95 → `interyer`.
@@ -10,7 +11,7 @@
 from __future__ import annotations
 
 ALFA = 96
-UMOLCHANIYA = {'polosa': 0.03, 'odnoton_de': 6.0, 'studiya_ot': 0.95, 'interyer_do': 0.8, 'kasanie_max': 0.005, 'pryamougolnik_ot': 0.995, 'kusok_ot': 0.03}
+UMOLCHANIYA = {'polosa': 0.03, 'odnoton_de': 6.0, 'studiya_ot': 0.95, 'interyer_do': 0.8, 'kasanie_max': 0.005, 'pryamougolnik_ot': 0.995, 'kusok_ot': 0.03, 'ten_max': 0.15}
 
 
 def pravila(r: dict | None = None) -> dict:
@@ -41,6 +42,20 @@ def zapolnenie(a) -> float:
         return 0.0
     c = a.crop(bb)
     return sum(c.histogram()[ALFA:]) / (c.width * c.height)
+
+
+def ten(kadr) -> float:
+    """Доля полупрозрачного тёмного в нижней части предмета (нижние 30 % его рамки и чуть под ней) — тень, впечатанная в родную альфу."""
+    from PIL import Image, ImageChops
+    im = kadr.convert('RGBA')
+    im.thumbnail((400, 400))
+    a, yarkost = im.getchannel('A'), im.convert('RGB').convert('L')
+    bb = a.point([255 if v >= 200 else 0 for v in range(256)]).getbbox()
+    if not bb:
+        return 0.0
+    niz = (bb[0], bb[1] + int((bb[3] - bb[1]) * 0.7), bb[2], min(im.height, bb[3] + int((bb[3] - bb[1]) * 0.1)))
+    tochki = ImageChops.multiply(a.point([255 if 16 <= v < 200 else 0 for v in range(256)]), yarkost.point([255 if v < 100 else 0 for v in range(256)])).crop(niz)
+    return tochki.histogram()[255] / max(1, (niz[2] - niz[0]) * (niz[3] - niz[1]))
 
 
 def kuskov(a, ot: float) -> int:
@@ -121,6 +136,9 @@ def klass(kadr, original=None, r: dict | None = None) -> tuple[str, str, dict]:
                 return 'studiya', 'касание рамки проверить нечем (нет оригинала) — «как есть» не берём', m
             if m['kasanie'] > p['kasanie_max']:
                 return 'interyer', f'предмет касается рамки ({m["kasanie"]:.1%} полосы)', m
+            m['ten'] = round(ten(kadr), 4)
+            if m['ten'] > p['ten_max']:
+                return 'studiya', f'в родной альфе тень на полу ({m["ten"]:.0%} низа) — режем сетью', m
             return 'gotovo', 'родная альфа чистая', m
         bb = a.point([255 if v >= ALFA else 0 for v in range(256)]).getbbox()
         kadr = kadr.crop(bb)                                         # прямоугольник: судим о самом снимке внутри рамки

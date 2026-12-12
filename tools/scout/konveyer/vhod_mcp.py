@@ -242,13 +242,17 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         if rz3 and len(rz3) == 3 and all(rz3) and sum(1 for x in OSI if _est(card.get(x))) < 3:
             card = {'sh': float(rz3[0]), 'v': float(rz3[1]), 'g': float(rz3[2])}
         card = RI.dobrat(card, n, {**dop, 'razmery_mcp': mcp_razmery})     # чего нет в карточке: вторая таблица → MCP → страница магазина (TG 5667)
-        if KD.kover(role):                                            # ковёр — плоскость с фото кодом, в счёт моделей (директор 12.12, TG 5625)
-            rz_k = KD.kover_vhod(foto75, k, vyrezki_v)
+        if KD.ploskij(role, card):                                    # ковёр, плед, покрывало, полка-доска — плоскость с фото кодом (TG 5625, 5589)
+            rz_k = KD.kover_vhod(foto75, k, vyrezki_v, card, (kart.get(n) or {}).get('name') or (inputs.get(n) or {}).get('name') or '')
             if rz_k:
                 novye_razmery[n] = rz_k
-                itog['pometki'][n] = KD.POMETKA_KOVER
+                itog['pometki'][n] = KD.pometka(role)
                 itog['kodom'].append(n)
                 ostalis.append(n)
+                continue
+            if not KD.kover(role):                                    # ковёр без кадра отсеет канон «не 3D» ниже; остальным плоским — своя строка
+                otsev[n] = f'{role} — только плоскостью кодом, а кадра или двух размеров нет'
+                itog['kodom'].append(n)
                 continue
         if KD.mozhet(role, (inputs.get(n) or {}).get('name') or (kart.get(n) or {}).get('name') or ''):      # модель сделает код: ни вырезка, ни три размера входу не нужны
             mc = mcp_razmery.get(n) or {}

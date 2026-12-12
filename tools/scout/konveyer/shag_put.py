@@ -196,10 +196,12 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         if r_kod is not None:
             return r_kod
     KD.zabyt(tovar)
-    if KD.kover(role0):                                                         # ковёр с кадром сверху — плоскость с фото (директор 12.12, TG 5625)
-        r_kov = KD.vhod_kover(tovar, kontekst)
+    if KD.ploskij(role0, (dop.get('razmery') or {}).get(nomer)):                # ковёр, плед, покрывало, полка-доска — плоскость с фото (TG 5625, 5589)
+        r_kov = KD.vhod_kover(tovar, kontekst, role0)
         if r_kov is not None:
             return r_kov
+        if not KD.kover(role0):                                                 # ковёр без кадра ловит канон «не 3D» ниже
+            return _ne_proshla(f'тип не 3D: «{role0}» — только плоскостью кодом (TG 5589), а кадра для неё нет')
     if _kodom(role0):
         return K.ne_primenyaetsya(kodom_tekst(role0))
     if role0:

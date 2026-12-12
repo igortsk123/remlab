@@ -379,9 +379,12 @@ def _vhod_s_rolyu(role):
 
 
 def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
-    """Слово владельца TG 5048: подушка/плед/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
+    """Слово владельца TG 5048: подушка/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
     dva = {'sh': 50, 'g': 30, 'v': 0}
-    for role in ('подушка', 'плед', 'шторы'):
+    kt = kont(vyrezki=_vhod_s_rolyu('плед'), razmery={SK[B]: dva})                  # плед с 12.12 — только плоскостью (TG 5589): без кадра для неё в 3D не идёт
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'плоскостью' in r.prichina and not r.vyhod, r
+    for role in ('подушка', 'шторы'):
         kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
         r = S.run(tovar(B, kt), kt).proverit()
         assert r.status == 'proshla' and r.chisla['razmerov_iz_3'] == 2 and 'tretij_s_modeli' in r.chisla, (role, r)

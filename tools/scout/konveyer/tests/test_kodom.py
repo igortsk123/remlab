@@ -179,6 +179,43 @@ def test_kover_s_kadrom_sverhu_ploskost_kodom(tmp_path):
     assert abs(tex.width / tex.height - 1041 / 661) < 0.01, tex.size
 
 
+def test_pled_i_polka_doska_ploskostyu_a_polka_korob_net(tmp_path):
+    """Плед/покрывало и полка-доска — плоскость с фото (TG 5589): по типу; полка-короб остаётся обычной 3D-моделью."""
+    _libs()
+    import trimesh
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import vhod_mcp as V
+    assert KD.ploskij('плед') and KD.ploskij('покрывало') and not KD.ploskij('подушка')
+    assert KD.ploskij('полка', {'sh': 80, 'g': 25, 'v': 3}) and not KD.ploskij('полка', {'sh': 25, 'g': 25, 'v': 136}) and not KD.ploskij('полка', {'sh': 80, 'g': 25})
+    assert not KD.mozhet('плед') and not KD.mozhet('полка')
+    pled, doska = '9:200001', '9:200002'
+    f75, vyr = str(tmp_path / 'foto75'), str(tmp_path / 'vyr')
+    for n in (pled, doska):
+        os.makedirs(os.path.join(f75, n.replace(':', '_', 1)))
+        im = Image.new('RGBA', (800, 600), (0, 0, 0, 0))                          # сложенный плед: не прямоугольник и не в пропорциях изделия
+        ImageDraw.Draw(im).ellipse([150, 150, 650, 450], fill=(120, 90, 60, 255))
+        im.save(os.path.join(f75, n.replace(':', '_', 1), 'v0.png'))
+    sverhu = Image.new('RGBA', (900, 700), (0, 0, 0, 0))                          # седьмой кадр пледа — разложен сверху: берётся он
+    ImageDraw.Draw(sverhu).rectangle([80, 100, 817, 620], fill=(40, 110, 60, 255))
+    sverhu.save(os.path.join(f75, pled.replace(':', '_', 1), 'v7.png'))
+    dop = {'vyrezki': str(tmp_path / 'iz'), 'roli': {pled: 'плед', doska: 'полка'},
+           'kartochki': {pled: {'name': 'Плед Тест 120x170'}}, 'razmery': {doska: {'sh': 80, 'g': 25, 'v': 3}}}
+    res = V.sobrat([pled, doska], dop, {}, f75, str(tmp_path / 'iz'), vyr)
+    assert res['ostalis'] == [pled, doska] and res['itog']['pometki'] == {pled: 'плед — кодом', doska: 'полка-доска — кодом'}, res['itog']
+    kontekst = K.Kontekst(papka_progona=str(tmp_path / 'progon'), suho=True, potolok=0.0, dop=res['dop'])
+    RUN.vypolnit_tovary([pled, doska], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    RUN.vypolnit_tovary([pled, doska], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    for n, gabarit, ozhidaem in ((pled, [1.7, 0.0, 1.2], (40, 110, 60)), (doska, [0.8, 0.0, 0.25], (120, 90, 60))):
+        papka = K.papka_tovara(kontekst.papka_progona, n)
+        with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as f:
+            p = json.load(f)
+        assert p['itog']['status'] == 'gotovo' and p['dollary_vsego'] == 0, (p['itog'], p.get('gen'))
+        sc = trimesh.load(os.path.join(papka, 'glb.glb'))
+        assert [round(float(x), 2) for x in sc.extents] == gabarit, sc.extents
+        cvet = list(sc.geometry.values())[0].visual.material.baseColorTexture.convert('RGB').getpixel((5, 5))
+        assert all(abs(a - b) < 12 for a, b in zip(cvet, ozhidaem)), cvet          # вид сверху, а без него — цвет изделия, не белый фон
+
+
 def test_napolnoe_zerkalo_kodom_ne_delaetsya(progon):
     _, _, pas = progon
     papka, p = pas[NAPOL]
