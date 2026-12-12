@@ -30,6 +30,8 @@ HOROSHIJ = pasport(shag('put'), shag('gen'), shag('forma'), shag('cvet'), put='m
     ('cvet_provereno', pasport(shag('forma', 'ne_proshla', 'dyra: …')), 'цвет не проверялся'),
     ('prorezi_provereny', HOROSHIJ, 'проверки прорезей в паспорте нет'),
     ('prorezi_provereny', pasport(shag('forma', chisla={'prorezi': 'proshla'})), ''),
+    ('prorezi_provereny', pasport(shag('cvet', chisla={'prorezi': 'proshla'})), 'проверки прорезей в паспорте нет'),
+    ('prorezi_provereny', pasport(shag('forma', chisla={'prorezi': 'ne_provereno'})), 'проверки прорезей в паспорте нет'),
     ('vhodit', HOROSHIJ, ''),
     ('vhodit', pasport(shag('put', 'ne_proshla', 'нет пригодного фото')), 'не прошёл вход: нет пригодного фото'),
     ('razmery_iz_mcp', pasport(shag('put', 'ne_proshla', 'нет размеров в MCP: известно 2 из 3 мер')), ''),

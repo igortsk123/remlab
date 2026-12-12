@@ -45,7 +45,8 @@ def cvet_provereno(spisok: list, d: dict) -> str:
 
 
 def prorezi_provereny(spisok: list, d: dict) -> str:
-    est = shag(d, 'proreza').get('status') in RESHENO or any('prorezi' in (z.get('chisla') or {}) for z in d['shagi'])
+    v_forme = (shag(d, 'forma').get('chisla') or {}).get('prorezi')                 # прорези — часть формы: пометка у любого другого шага не проверка
+    est = shag(d, 'proreza').get('status') in RESHENO or v_forme not in (None, 'ne_provereno')
     return '' if est else 'проверки прорезей в паспорте нет'
 
 
