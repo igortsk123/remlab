@@ -3693,18 +3693,35 @@ def wangp_settings(stage: str, refs: list, mesh: str | None, params: dict) -> di
 
 
 class WanGPBackend:
-    """Конвейер 4 (T-20261212-24): программа WanGP без окна (`shared/api.py`), образ `Dockerfile.wangp`, веса внутри. На товар два задания: `wangp_stage=forma`
+    """Конвейер 4 (T-20261212-24): программа WanGP без окна (`shared/api.py`), ставится на готовый образ на старте (`boot_wangp.py`), веса — в `load()`. На товар два задания: `wangp_stage=forma`
     и `kraska` (форма приезжает в `texture_mesh_b64`). Программа держит последнюю модель — все формы подряд, потом вся покраска, без лишних перезагрузок."""
     name = 'wangp'
 
     def load(self) -> dict:
-        root = os.environ.get('WANGP_ROOT', '/opt/wangp')
+        import subprocess
+        root = os.environ.get('WANGP_ROOT', '/opt/wg/WanGP')
+        home = os.environ.get('WANGP_HOME', '/opt/wg')
+        err = os.path.join(home, 'boot-error.txt')
+        if os.path.exists(err):
+            with open(err, encoding='utf-8') as fh:
+                raise RuntimeError(f'WanGP не установлен на прогреве — {fh.read()[:900]}')
+        t = time.time()
+        p = subprocess.run([sys.executable, os.path.join(home, 'boot_wangp.py'), 'vesa'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30 * 60)
+        print(p.stdout[-3000:], flush=True)
+        if p.returncode != 0:
+            raise RuntimeError(f'веса WanGP не скачаны: {p.stdout[-600:]}')
+        weights_s = round(time.time() - t, 1)
+        os.environ['HF_HUB_OFFLINE'] = '1'
         sys.path.insert(0, root)
         t = time.time()
         from shared.api import init
         self.out = os.path.join(OUT, 'wangp')
         self.session = init(root=root, output_dir=self.out, cli_args=['--offline'], console_isatty=False)
-        return {'weights_s': 0.0, 'to_gpu_s': round(time.time() - t, 1)}
+        boot = {}
+        if os.path.isfile(os.path.join(home, 'boot.json')):
+            with open(os.path.join(home, 'boot.json'), encoding='utf-8') as fh:
+                boot = json.load(fh)
+        return {'weights_s': weights_s, 'to_gpu_s': round(time.time() - t, 1), 'boot_s': boot}
 
     def generate(self, image, params: dict, path: str) -> dict:
         import shutil

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import zlib
 import json
 import os
 import re
@@ -808,8 +809,14 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
             env['PIXAL3D_MAX_TOKENS'] = '32768'
     elif donor is None and model == 'mvadapter-i2tex':   # образ MV-Adapter (`Dockerfile.mvadapter`): transformers 4.56.2 и huggingface_hub 0.35.3 уже закреплены в образе — pip на старте не нужен
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
-    elif donor is None and model in ('mvpainter', 'supratex', 'wangp'):        # образы `Dockerfile.mvpainter` / `Dockerfile.supratex`: версии закреплены в образе, pip на старте не нужен; веса докачивает воркер (mvpainter ≈ 28 ГиБ, supratex ≈ 43 ГиБ; открытые, токен не обязателен)
+    elif donor is None and model in ('mvpainter', 'supratex'):        # образы `Dockerfile.mvpainter` / `Dockerfile.supratex`: версии закреплены в образе, pip на старте не нужен; веса докачивает воркер (mvpainter ≈ 28 ГиБ, supratex ≈ 43 ГиБ; открытые, токен не обязателен)
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
+    elif donor is None and model == 'wangp':      # образ ГОТОВЫЙ (Pixal3D), всё своё ставит `boot_wangp.py` на старте: новые образы Salad не доводит (директор 12.12)
+        boot = base64.b64encode(zlib.compress(open(os.path.join(HERE, 'boot_wangp.py'), 'rb').read(), 9)).decode()
+        pre = ('mkdir -p /opt/wg; python3 -c "import base64,os,zlib;open(\'/opt/wg/boot_wangp.py\',\'wb\').write(zlib.decompress(base64.b64decode(os.environ[\'TRIAL_WANGP_BOOT_Z\'])))"; '
+               'python3 /opt/wg/boot_wangp.py boot; PY=python3; if [ -f /opt/wg/ok ]; then PY=/opt/wg/venv/bin/python; unset PYTHONPATH PYTHONHOME; fi')
+        command, env['TRIAL_WORKER_Z'] = worker_command(python='"$PY"', pre=pre)
+        env.update(TRIAL_WANGP_BOOT_Z=boot, WANGP_HOME='/opt/wg', WANGP_ROOT='/opt/wg/WanGP', HF_HUB_OFFLINE='0', HF_HUB_ENABLE_HF_TRANSFER='0')
     elif donor is None and model == 'localmesh':        # образ LocalMesh (py3.12, transformers 5.x, hub 1.x) — свои версии, pip-пины не нужны
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
     elif donor is None:      # TRELLIS.2: образ уже содержит воркер, но актуальный код едет через command — без пересборки образа (python3 в образе, `python` нет)
