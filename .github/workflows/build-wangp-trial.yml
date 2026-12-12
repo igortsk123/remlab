@@ -1,0 +1,99 @@
+# СБОРКА ОБРАЗА КОНВЕЙЕРА 4 (WanGP) НА GITHUB ACTIONS (T-20261212-24) — не на pakardev (диска нет).
+# Запускается ТОЛЬКО пушем в ветки `trial/wangp*` при правке файлов образа. Веса внутри, коммит WanGP и ревизии весов закреплены. Деплоя нет.
+name: build-wangp-trial
+
+on:
+  push:
+    branches: ['trial/wangp*']
+    # paths = КАЖДЫЙ файл образа: правка любого пересобирает образ; сверка — tools/ops/trial_build_paths_check.py (CI)
+    paths:
+      - 'tools/scout/salad/trellis/Dockerfile.wangp'
+      - 'tools/scout/salad/trellis/fetch_wangp.py'
+      - '.github/workflows/build-wangp-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-wangp-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  PRIMARY: ghcr.io/${{ github.repository_owner }}/mesh-wangp-trial:wangp
+  CTX: tools/scout/salad/trellis
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/trial/wangp')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Освободить диск сборщика
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /usr/local/share/powershell /usr/local/julia* || true
+          sudo docker system prune -af || true
+          df -h /
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+          [ "$FREE_GB" -ge 60 ] || { echo "::error::после очистки меньше 60 ГБ — образ может не поместиться"; exit 1; }
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.wangp" --workflow .github/workflows/build-wangp-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка
+        run: |
+          set +e
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain -f "$CTX/Dockerfile.wangp" -t "$PRIMARY" "$CTX" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            # логи Actions без токена не читаются — хвост уходит в аннотации (публичный API check-runs)
+            python3 "$CTX/ci_annotate.py" build.log 96 12
+            exit "$rc"
+          fi
+          echo "размер образа (распакованный): $(docker image inspect "$PRIMARY" --format '{{.Size}}')"
+          df -h /
+
+      - name: Без сети — веса на месте и библиотеки грузятся
+        run: |
+          set +e
+          docker run --rm --network none "$PRIMARY" sh -c 'cd /opt/wangp && python3 /opt/fetch_wangp.py --check && python3 -c "import torch, diffusers, transformers, trimesh, xatlas, fast_simplification, skimage; print(torch.__version__)"' > smoke.log 2>&1
+          rc=$?
+          cat smoke.log
+          if [ "$rc" -ne 0 ]; then python3 "$CTX/ci_annotate.py" smoke.log 40 12; exit "$rc"; fi
+
+      - name: Без сети и без карты — поднимается ли программа (только для сведения)
+        run: |
+          docker run --rm --network none "$PRIMARY" python3 -c "from shared.api import init; init(root='/opt/wangp', cli_args=['--offline'], console_isatty=False); print('init ok')" > init.log 2>&1 \
+            || echo "::warning::init без видеокарты не прошёл (ожидаемо, если программе нужна карта)"
+          tail -20 init.log
+          python3 "$CTX/ci_annotate.py" init.log 10 4 || true
+
+      - name: Слои весов не больше потолка
+        run: |
+          docker history --no-trunc --format '{{.Size}}\t{{.CreatedBy}}' --human=false "$PRIMARY" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Публикация в GHCR
+        run: |
+          docker push "$PRIMARY"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$PRIMARY")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))')
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          {
+            echo "### Образ WanGP (конвейер 4)"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер: **${GB} ГиБ** (наш порог 28)"
+            echo "- коммит: \`${GITHUB_SHA}\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=wangp-digest::$DIGEST ${GB} GiB"
+          python3 -c "import sys; sys.exit(1 if $COMPRESSED/2**30 > 28 else 0)" || { echo "::error::образ больше 28 ГиБ"; exit 1; }

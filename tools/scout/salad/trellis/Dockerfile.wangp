@@ -1,0 +1,33 @@
+# ОБРАЗ КОНВЕЙЕРА 4: программа WanGP + веса формы Hunyuan3D 2.1 и покраски Pixal3D (T-20261212-24, план konveyer4-wangp-01).
+# Кода воркера в образе НЕТ: он приезжает командой группы (TRIAL_WORKER_Z), правка кода не требует пересборки.
+# Веб-интерфейс WanGP не запускается: программа вызывается из воркера через shared/api.py.
+ARG BASE=python:3.11-slim-bookworm@sha256:0f6686ddd2ccdb042d2b5b15f1cc6f015b2fdf5dc159fcccd9d4ad9d70904898
+FROM ${BASE}
+
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 WANGP_ROOT=/opt/wangp
+
+RUN apt-get update && apt-get install -y --no-install-recommends git build-essential libgl1 libglib2.0-0 libportaudio2 ffmpeg && rm -rf /var/lib/apt/lists/*
+
+# код WanGP на закреплённом коммите
+RUN git init -q /opt/wangp && cd /opt/wangp && git remote add origin https://github.com/deepbeepmeep/WanGP.git \
+    && git fetch -q --depth 1 origin 4fcc5dbbcc562a443320d34b2c1d179724863e4f && git checkout -q FETCH_HEAD && rm -rf .git
+
+# веса: по слою на набор (потолок слоя 5,2 ГиБ)
+RUN pip install huggingface_hub==0.36.0
+COPY fetch_wangp.py /opt/fetch_wangp.py
+RUN python3 /opt/fetch_wangp.py forma
+RUN python3 /opt/fetch_wangp.py forma-pomoshch
+RUN python3 /opt/fetch_wangp.py kraska
+RUN python3 /opt/fetch_wangp.py kraska-pomoshch
+RUN python3 /opt/fetch_wangp.py kraska-kodery
+RUN python3 /opt/fetch_wangp.py vyrezka
+
+RUN pip install --upgrade setuptools wheel
+RUN pip install torch==2.10.0+cu128 torchvision==0.25.0+cu128 torchaudio==2.10.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+RUN cd /opt/wangp && pip install -r requirements.txt trimesh
+
+RUN { echo "wangp 4fcc5dbbcc562a443320d34b2c1d179724863e4f"; pip list 2>/dev/null | grep -i -E "^(torch|torchvision|diffusers|transformers|huggingface|numpy|trimesh|xatlas|scikit-image) "; } > /opt/BUILD_INFO_WANGP.txt
+
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 NVIDIA_DRIVER_CAPABILITIES=all
+WORKDIR /opt/wangp
+CMD ["sleep", "infinity"]

@@ -3281,12 +3281,95 @@ class SupraTexBackend:
         return {'kind': kind, 'fatal': kind == 'fatal', 'gpu': nvidia_smi(), 'cgroup': cgroup_gb(), 'stage_mem': dict(self._trace), 'config': STATE.get('config')}
 
 
+WANGP_SETTINGS_VERSION = 2.82      # формат задания WanGP на закреплённом коммите образа (Dockerfile.wangp)
+WANGP_VIEW_NAMES = ('right', 'back', 'left')      # порядок доп. фото для покраски: право (+X), зад, лево через 90°
+
+
+def wangp_settings(stage: str, refs: list, mesh: str | None, params: dict) -> dict:
+    """Задание WanGP на одну стадию конвейера 4: `forma` — фото → форма Hunyuan3D 2.1; `kraska` — форма + 1 или 4 фото → покраска Pixal3D.
+
+    Программа принимает на покраску только 1 или 4 фото — 2 и 3 отклоняются здесь, а не молча на машине."""
+    if stage not in ('forma', 'kraska'):
+        raise ValueError(f'wangp: стадия {stage!r} — нужна forma или kraska')
+    if stage == 'kraska' and (not mesh or len(refs) not in (1, 4)):
+        raise ValueError(f'wangp: покраске нужна форма и 1 или 4 фото (форма {"есть" if mesh else "нет"}, фото {len(refs)})')
+    out = {
+        'model_type': 'hunyuan3d_21_shape' if stage == 'forma' else 'pixal3d_texture',
+        'settings_version': WANGP_SETTINGS_VERSION,
+        'prompt': str(params.get('job_id') or stage),
+        'output_filename': '{prompt}',
+        'image_mode': 1,
+        'video_prompt_type': 'I',
+        'image_refs': refs if stage == 'kraska' else refs[:1],
+        'remove_background_images_ref': int(params.get('remove_background', 0)),
+        'prompt_enhancer': '',
+        'batch_size': 1,
+        'seed': int(params.get('seed') or 42),
+    }
+    if stage == 'forma':
+        out.update(num_inference_steps=int(params.get('shape_steps') or 30), guidance_scale=5.0,
+                   custom_settings={'octree_resolution': int(params.get('octree') or 256), 'max_faces': int(params.get('max_faces') or 150000)})
+    else:
+        out.update(num_inference_steps=int(params.get('paint_steps') or 12), guidance_scale=1.0, custom_guide=mesh,
+                   custom_settings={'max_faces': 0, 'texture_size': int(params.get('texture_size') or 2048)})
+    return out
+
+
+class WanGPBackend:
+    """Конвейер 4 (T-20261212-24): программа WanGP без окна (`shared/api.py`), образ `Dockerfile.wangp`, веса внутри. На товар два задания: `wangp_stage=forma`
+    и `kraska` (форма приезжает в `texture_mesh_b64`). Программа держит последнюю модель — все формы подряд, потом вся покраска, без лишних перезагрузок."""
+    name = 'wangp'
+
+    def load(self) -> dict:
+        root = os.environ.get('WANGP_ROOT', '/opt/wangp')
+        sys.path.insert(0, root)
+        t = time.time()
+        from shared.api import init
+        self.out = os.path.join(OUT, 'wangp')
+        self.session = init(root=root, output_dir=self.out, cli_args=['--offline'], console_isatty=False)
+        return {'weights_s': 0.0, 'to_gpu_s': round(time.time() - t, 1)}
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import shutil
+        stage = params.get('wangp_stage') or 'forma'
+        work = os.path.join(JOBS_DIR, str(params.get('job_id')) + '.wangp')
+        os.makedirs(work, exist_ok=True)
+        refs = [os.path.join(work, 'front.png')]
+        image.save(refs[0])
+        views = params.pop('views_b64', None) or []        # pop: большие строки не возвращаются в каждом ответе о задании
+        for name, data in zip(WANGP_VIEW_NAMES, views):
+            refs.append(os.path.join(work, name + '.png'))
+            with open(refs[-1], 'wb') as fh:
+                fh.write(base64.b64decode(data))
+        params['views'] = len(refs)
+        mesh = os.path.join(JOBS_DIR, str(params.get('job_id')) + '.mesh.glb') if params.get('texture_mesh') else None
+        if image.mode != 'RGBA' or image.getchannel('A').getextrema()[0] == 255:      # непрозрачный вход — фон вырежет программа (BiRefNet)
+            params['remove_background'] = 1
+        settings = wangp_settings(stage, refs, mesh, params)
+        t = time.time()
+        result = self.session.run_task(settings)
+        glbs = [f for f in result.generated_files if str(f).lower().endswith('.glb') and os.path.exists(f)]
+        if not result.success or not glbs:
+            why = '; '.join(str(e) for e in result.errors)[:300] or f'файлы: {result.generated_files[:3]}'
+            raise RuntimeError(f'WanGP не отдал модель ({stage}): {why}')
+        shutil.copyfile(glbs[-1], path)
+        shutil.rmtree(work, ignore_errors=True)
+        out = {'stage_s': {stage: round(time.time() - t, 2)}, 'views': len(refs)}
+        try:
+            import torch
+            out['peak_vram_gb'] = round(torch.cuda.max_memory_allocated() / 2 ** 30, 2)
+            torch.cuda.reset_peak_memory_stats()
+        except Exception:  # noqa: BLE001 — замер памяти не главное
+            pass
+        return out
+
+
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d':
         return ComfyD3DBackend()
-    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
+    return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'wangp': WanGPBackend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
 
 
 def versions() -> dict:

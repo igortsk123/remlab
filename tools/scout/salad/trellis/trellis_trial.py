@@ -45,7 +45,7 @@ import kit_driver as KD  # noqa: E402 — общий вход «отправит
 import group_reuse as GR  # noqa: E402 — взять готовую stopped-группу вместо новой (--reuse; новые группы Salad часами pending, 12.12)
 
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
-WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d', 'localmesh': 'mesh_localmesh'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
+WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d', 'localmesh': 'mesh_localmesh', 'wangp': 'mesh_pixal3d'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
 HF_GATED = {'trellis2': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
             'pixal3d': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
             'pixal3d-tex': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
@@ -235,6 +235,45 @@ def build_jobs(skus: list[str], plan: list[dict], inputs: dict, seed: int = 42) 
             for k in range(step['n']):
                 jobs.append({'sku': sku, 'res': step['res'], 'rep': k, 'seed': seed, 'job_id': f'{sku.replace(":", "_")}-{step["res"]}-{seed}-{k}'})
     return jobs
+
+
+WANGP_VIEWS = ('right', 'back', 'left')      # конвейер 4: доп. фото покраски — `<товар>.<вид>.rgba.png` рядом с вырезкой, все три или ни одного
+
+
+def wangp_jobs(jobs: list[dict]) -> list[dict]:
+    """Конвейер 4 (WanGP, T-20261212-24): на товар две стадии. Порядок: первый товар целиком (первая готовая модель — сразу на приёмку, `--hold-after 2`),
+    потом формы всех остальных, потом их покраска — программа держит одну модель, перезагрузка между стадиями одна, а не на каждом товаре."""
+    one: dict = {}
+    for j in jobs:
+        one.setdefault(j['sku'], j)
+
+    def stage(j: dict, name: str) -> dict:
+        base = f'{j["sku"].replace(":", "_")}-'
+        return {**j, 'wangp_stage': name, 'job_id': f'{base}{name}-{j["seed"]}-0', 'forma_job': f'{base}forma-{j["seed"]}-0'}
+
+    rows = list(one.values())
+    if not rows:
+        return []
+    return [stage(rows[0], 'forma'), stage(rows[0], 'kraska')] + [stage(j, 'forma') for j in rows[1:]] + [stage(j, 'kraska') for j in rows[1:]]
+
+
+def wangp_payload(out: str, inputs_dir: str, j: dict, done: set) -> dict | None:
+    """Добавка к телу задания WanGP. None — красить нечего: форма этого товара в ЭТОМ прогоне не получилась (старый файл в `out` не берём)."""
+    pl: dict = {'wangp_stage': j['wangp_stage']}
+    if j['wangp_stage'] != 'kraska':
+        return pl
+    mesh = os.path.join(out, j['forma_job'] + '.glb')
+    if j['forma_job'] not in done or not os.path.exists(mesh):
+        return None
+    with open(mesh, 'rb') as fh:
+        pl['texture_mesh_b64'] = base64.b64encode(fh.read()).decode()
+    views = [os.path.join(inputs_dir, f'{j["sku"].replace(":", "_")}.{v}.rgba.png') for v in WANGP_VIEWS]
+    if all(os.path.exists(p) for p in views):
+        pl['views_b64'] = []
+        for p in views:
+            with open(p, 'rb') as fh:
+                pl['views_b64'].append(base64.b64encode(fh.read()).decode())
+    return pl
 
 
 FAIL_CLASSES = ('uvatlas', 'oom_gpu', 'oom_ram', 'shape_changed', 'cuda', 'other')      # категории отказа задания для счётчика в ИТОГе (T-20261119-06/6/1); `not_run` — не дошло до запуска
@@ -714,7 +753,7 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
             env['PIXAL3D_MAX_TOKENS'] = '32768'
     elif donor is None and model == 'mvadapter-i2tex':   # образ MV-Adapter (`Dockerfile.mvadapter`): transformers 4.56.2 и huggingface_hub 0.35.3 уже закреплены в образе — pip на старте не нужен
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
-    elif donor is None and model in ('mvpainter', 'supratex'):        # образы `Dockerfile.mvpainter` / `Dockerfile.supratex`: версии закреплены в образе, pip на старте не нужен; веса докачивает воркер (mvpainter ≈ 28 ГиБ, supratex ≈ 43 ГиБ; открытые, токен не обязателен)
+    elif donor is None and model in ('mvpainter', 'supratex', 'wangp'):        # образы `Dockerfile.mvpainter` / `Dockerfile.supratex`: версии закреплены в образе, pip на старте не нужен; веса докачивает воркер (mvpainter ≈ 28 ГиБ, supratex ≈ 43 ГиБ; открытые, токен не обязателен)
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
     elif donor is None and model == 'localmesh':        # образ LocalMesh (py3.12, transformers 5.x, hub 1.x) — свои версии, pip-пины не нужны
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
@@ -1023,6 +1062,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say(f'нет HD-фото `<товар>.hd.rgba.png` в {a.inputs}: {sorted(set(missing))} — группа не создаётся')
             return 2
         jobs = expand_ladder_jobs(jobs, ladder)
+    if a.model == 'wangp':                                # конвейер 4: задание на форму и на покраску (первый товар целиком — вперёд)
+        jobs = wangp_jobs(jobs)
     for j in jobs:
         j['role'] = (inputs.get(j['sku']) or {}).get('role') or meta.get(j['sku'], {}).get('role')
         j['dims_cm'] = meta.get(j['sku'], {}).get('dims_cm')
@@ -1077,7 +1118,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         result['summary'] = summary
     code, resp, _n = 200, {}, 0
     if reuse:                                          # готовая группа под замком: окружение и команда — наши; после работы stop, НЕ delete
-        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say)
+        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say, any_image=bool(getattr(a, 'reuse_image', False)) and reuse != 'auto')
         if not picked:
             say(f'готовой группы нет ({why_not}) — новую НЕ создаю (встанет в очередь Salad); без --reuse — создаст новую')
             return 2
@@ -1311,6 +1352,14 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
                           'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), 'branches': j.get('branches'), 'cam': j.get('cam'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
+                    if a.model == 'wangp':
+                        extra = wangp_payload(a.out, a.inputs, j, {x.get('job_id') for x in summary['jobs'] if x.get('status') == 'done'})
+                        if extra is None:
+                            say('задание', j['job_id'], '→ не запускаю: форма не получилась')
+                            summary['jobs'].append({**j, 'status': 'failed', 'error': 'нет формы — покраска не запускалась', 'not_run': True})
+                            summary['failed'] += 1
+                            continue
+                        pl.update(extra)
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
@@ -1472,7 +1521,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--model', default='trellis2', choices=['trellis2', 'pixal3d', 'pixal3d-tex', 'mvadapter-i2tex', 'mvpainter', 'supratex', 'localmesh', 'hunyuan21'])
+    ap.add_argument('--model', default='trellis2', choices=['trellis2', 'pixal3d', 'pixal3d-tex', 'mvadapter-i2tex', 'mvpainter', 'supratex', 'localmesh', 'hunyuan21', 'wangp'])
     ap.add_argument('--donor', default='mesh-q-low-1', help='hunyuan21: боевая группа-образец (образ, ресурсы, env без секретов приёмника)')
     ap.add_argument('--set', default=None, help='JSON набора (роль, габариты); по умолчанию set30.json рядом с папкой inputs')
     ap.add_argument('--fail-streak', type=int, default=NO_FAIL_STREAK, help='сколько упавших заданий подряд гасят замер (контролю Hunyuan — больше: боевые ворота брака)')
@@ -1525,6 +1574,7 @@ def main() -> int:
     ap.add_argument('--suffix', default=KD.new_suffix())
     ap.add_argument('--reuse', nargs='?', const='auto', default=None, metavar='ГРУППА', help='не создавать группу, а взять готовую stopped с тем же образом и ресурсами (без имени — подобрать; замок flock; '
                     'после работы stop, не delete). Без лестницы тарифов')
+    ap.add_argument('--reuse-image', action='store_true', help='вместе с --reuse ГРУППА: в названную stopped-группу поставить другой образ (PATCH) — новые группы Salad не стартуют (T-20261212-24)')
     ap.add_argument('--out', default=None, help='папка результатов; по умолчанию — ~/remlab-logs/mesh-models-1118/<модель>/')
     ap.add_argument('--force-out', action='store_true', help='писать, даже если там лежат файлы от другой модели (не нужно)')
     ap.add_argument('--worker-env', action='append', default=[], metavar='ИМЯ=ЗНАЧЕНИЕ', help='pixal3d-tex / mvadapter-i2tex / mvpainter: переменная окружения воркера (повторяемая), только PIXTEX_* (ALLOC_CONF, LOW_VRAM, INFERENCE_MODE, OOM_PROBE512), MVTEX_* (ALLOC_CONF, OFFLOAD), MVP_* (CKPT, LOAD_CPU, STAGE_TIMEOUT, PREFETCH), '
