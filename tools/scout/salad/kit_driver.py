@@ -321,7 +321,11 @@ def effective_cap(first_done: bool, probe_cap: float, cap: float) -> float:
 
 
 def _get_json(url: str, headers: dict | None = None, timeout: int = 60) -> dict:
-    req = urllib.request.Request(url, headers={'User-Agent': UA, **(headers or {})})
+    hdr = {'User-Agent': UA, **(headers or {})}
+    auth = hdr.pop('Authorization', None)
+    req = urllib.request.Request(url, headers=hdr)
+    if auth:
+        req.add_unredirected_header('Authorization', auth)      # конфиг образа реестр отдаёт редиректом на хранилище — туда токен не несём
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b'{}')
 
@@ -384,8 +388,8 @@ def split_image(image: str) -> tuple[str, str, str]:
     return host, repo, digest
 
 
-def manifest_bytes(get: Callable[[str, dict], dict], repo: str, ref: str, arch: str = 'amd64') -> int:
-    """Сжатый размер образа по манифесту: config + слои. Индекс (мультиархитектура) → берём linux/<arch>. `get(путь, заголовки)` → JSON (подставляется в тестах)."""
+def image_manifest(get: Callable[[str, dict], dict], repo: str, ref: str, arch: str = 'amd64') -> dict:
+    """Манифест образа. Индекс (мультиархитектура) → берём linux/<arch>. `get(путь, заголовки)` → JSON (подставляется в тестах)."""
     accept = ', '.join(['application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
                         'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'])
     m = get(f'/v2/{repo}/manifests/{ref}', {'Accept': accept})
@@ -394,10 +398,45 @@ def manifest_bytes(get: Callable[[str, dict], dict], repo: str, ref: str, arch: 
         if pick is None:
             raise ImageRefused(f'в индексе образа нет linux/{arch}')
         m = get(f'/v2/{repo}/manifests/{pick["digest"]}', {'Accept': accept})
-    layers = m.get('layers') or []
-    if not layers:
+    if not m.get('layers'):
         raise ImageRefused('манифест без слоёв — размер не определить')
-    return int((m.get('config') or {}).get('size') or 0) + sum(int(x.get('size') or 0) for x in layers)
+    return m
+
+
+def _manifest_size(m: dict) -> int:
+    return int((m.get('config') or {}).get('size') or 0) + sum(int(x.get('size') or 0) for x in m['layers'])
+
+
+def manifest_bytes(get: Callable[[str, dict], dict], repo: str, ref: str, arch: str = 'amd64') -> int:
+    """Сжатый размер образа по манифесту: config + слои."""
+    return _manifest_size(image_manifest(get, repo, ref, arch))
+
+
+# ---------------------------------------------------------------- рецепт образа: метка remlab.recipe = печать rules/salad-image-recipe.json (T-20261212-14, TG 5157)
+RECIPE_LABEL = 'remlab.recipe'
+RECIPE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-image-recipe.json')
+
+
+def recipe_problem(get: Callable[[str, dict], dict], repo: str, manifest: dict, gib: float) -> str:
+    """'' — образ собран по действующему рецепту; иначе что не так. Метку ставит сборка после линтера tools/ops/image_recipe_check.py."""
+    try:
+        with open(RECIPE_PATH, encoding='utf-8') as fh:
+            recipe = json.load(fh)
+        seal, limit = recipe['_seal'], float(recipe['predely']['max_compressed_gib'])
+    except (OSError, ValueError, KeyError) as exc:
+        return f'рецепт образа не прочитан ({type(exc).__name__})'
+    wrong = [f'сжатый {gib:.1f} ГиБ больше {limit:g} ГиБ по рецепту'] if gib > limit else []
+    try:
+        digest = (manifest.get('config') or {}).get('digest')
+        config = get(f'/v2/{repo}/blobs/{digest}', {}) if digest else {}
+        label = ((config.get('config') or {}).get('Labels') or {}).get(RECIPE_LABEL)
+        if not label:
+            wrong.append(f'у образа нет метки {RECIPE_LABEL} — собран не по рецепту')
+        elif label != seal:
+            wrong.append(f'метка {RECIPE_LABEL} старая ({label[:12]}, действующий рецепт {seal[:12]}) — пересобрать')
+    except Exception as exc:  # noqa: BLE001
+        wrong.append(f'метку образа не прочитал ({type(exc).__name__}: {str(exc)[:100]})')
+    return '; '.join(wrong)
 
 
 def registry_getter(host: str, repo: str, auth: dict | None) -> Callable[[str, dict], dict]:
@@ -423,11 +462,15 @@ def registry_getter(host: str, repo: str, auth: dict | None) -> Callable[[str, d
     return get
 
 
-def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE_GIB, getter: Callable | None = None) -> tuple[bool, str, float | None]:
-    """ДО /start: образ по digest и сжатый размер ≤ max_gib. Возвращает (годится, пояснение, ГиБ). Не смогли прочитать манифест — НЕ годится (платное без проверки не запускаем)."""
+def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE_GIB, getter: Callable | None = None,
+                recipe_mode: str | None = None) -> tuple[bool, str, float | None]:
+    """ДО /start: образ по digest, сжатый размер ≤ max_gib и метка рецепта. Возвращает (годится, пояснение, ГиБ). Не смогли прочитать манифест — НЕ годится (платное без проверки не запускаем).
+    Рецепт: `recipe_mode`, иначе `rules/salad-groups.json` → image_recipe.mode; 'warn' (и когда не задан) — только предупреждение в пояснении, любое другое значение — отказ."""
     try:
         host, repo, ref = split_image(image)
-        n = manifest_bytes(getter or registry_getter(host, repo, auth), repo, ref)
+        get = getter or registry_getter(host, repo, auth)
+        manifest = image_manifest(get, repo, ref)
+        n = _manifest_size(manifest)
     except ImageRefused as exc:
         return False, str(exc), None
     except Exception as exc:  # noqa: BLE001
@@ -435,7 +478,13 @@ def check_image(image: str, auth: dict | None = None, max_gib: float = MAX_IMAGE
     gib = n / 2 ** 30
     if gib > max_gib:
         return False, f'сжатый образ {gib:.1f} ГиБ больше {max_gib:.0f} ГиБ — Salad будет держать pending слишком долго; сперва вынести веса/слои', round(gib, 2)
-    return True, f'образ по digest, сжатый {gib:.2f} ГиБ (≤ {max_gib:.0f})', round(gib, 2)
+    good = f'образ по digest, сжатый {gib:.2f} ГиБ (≤ {max_gib:.0f})'
+    why = recipe_problem(get, repo, manifest, gib)
+    if not why:
+        return True, f'{good}; метка рецепта совпала', round(gib, 2)
+    if (recipe_mode or salad_rules('image_recipe').get('mode') or 'warn') == 'warn':
+        return True, f'{good}; ❗ ПРЕДУПРЕЖДЕНИЕ по рецепту образа: {why} (отказ пока выключен: salad-groups.json → image_recipe.mode)', round(gib, 2)
+    return False, f'рецепт образа: {why}', round(gib, 2)
 
 
 # ---------------------------------------------------------------- платное только под heavy-slot --prio 2

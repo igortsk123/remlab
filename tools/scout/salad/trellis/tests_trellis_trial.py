@@ -250,6 +250,32 @@ rc, mg, br, _ = go(d, mg=FakeMG(groups=[{'name': 'other-live', 'current_state': 
 ok('чужая живая группа → отказ, группа не создаётся', rc == 2 and ('POST', '') not in mg.calls)
 rc, mg, br, _ = go(d, mg=FakeMG(groups=[{'name': 'mesh-q-low-1', 'current_state': {'status': 'running'}}]))
 ok('боевая mesh-группа живая — не помеха (её не трогаем)', rc == 0 and all('mesh-q-low-1' not in c[1] for c in mg.calls))
+# --- рецепт образа (T-20261212-14): отказ проверки образа → до группы; тег → отказ в main; main передаёт KD.check_image
+rc, mg, br, _ = go(d, run_kw={'image_check': lambda image, auth: (False, 'рецепт образа: нет метки', 6.0)}, suffix='r1')
+ok('проверка образа отказала → группа НЕ создаётся, код 3', rc == 3 and ('POST', '') not in mg.calls and br.stops == [])
+rc, mg, br, _ = go(d, run_kw={'image_check': lambda image, auth: (True, 'ok', 6.0)}, suffix='r2')
+ok('проверка образа прошла → замер идёт как обычно', rc == 0 and ('POST', '') in mg.calls)
+_saved = (sys.argv, T.run_auto, sys.modules.get('bench_run'), sys.modules.get('migrate_groups'))
+_passed = {}
+T.run_auto = lambda a, MG, BR, **kw: _passed.update(kw) or 0
+sys.modules['bench_run'], sys.modules['migrate_groups'] = types.ModuleType('bench_run'), types.ModuleType('migrate_groups')
+try:
+    sys.argv = ['trellis_trial.py', '--image', 'ghcr.io/o/n:pixal3d-bw']
+    try:
+        T.main()
+        _why = ''
+    except SystemExit as e:
+        _why = str(e.code)
+    ok('образ по тегу — отказ до любого запроса к Salad', 'только по digest' in _why and not _passed, _why)
+    sys.argv = ['trellis_trial.py', '--image', 'ghcr.io/o/n@sha256:' + 'a' * 64]
+    ok('по digest — дальше, с проверкой образа KD.check_image', T.main() == 0 and _passed.get('image_check') is T.KD.check_image)
+finally:
+    sys.argv, T.run_auto = _saved[:2]
+    for _name, _mod in zip(('bench_run', 'migrate_groups'), _saved[2:]):
+        if _mod is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _mod
 
 print('[3б] метка происхождения входа (T-175/9): без актуальной метки — отказ ДО группы и денег')
 import copy  # noqa: E402

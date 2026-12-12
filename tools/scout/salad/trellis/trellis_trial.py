@@ -2,7 +2,7 @@
 """ЗАМЕР ГЕНЕРАТОРА МЕШЕЙ НА SALAD (T-20261118-91, план `mesh-models-trial-01`): своя ВРЕМЕННАЯ группа `trial-<модель>-<метка>` (4090, 1 нода), без очереди
 и БЕЗ приёмника на проде — результат забирается по HTTP через шлюз группы. Боевые группы и очередь мешей не трогает.
 
-    ~/venvs/scout/bin/python trellis_trial.py --model trellis2 --image <digest|тег> --inputs <папка inputs/> \\
+    ~/venvs/scout/bin/python trellis_trial.py --model trellis2 --image <имя@sha256:…> --inputs <папка inputs/> \\
         --skus 112923:13224664101879413845 [...] --plan 1024:1,1536:1            # разбор: печатает тело группы без секретов, ничего не создаёт
     ... --apply                                                                    # создать, запустить, прогнать план, забрать GLB, ПОГАСИТЬ
     ... --stop-only --suffix <метка>                                               # просто /stop и проверка stopped
@@ -801,7 +801,8 @@ class Gateway:
             return -1, {}
 
 
-def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None) -> int:
+def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
+        image_check=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
@@ -988,6 +989,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         safe_print(body)
         for j in jobs:
             print('  задание', j['job_id'])
+        if image_check is not None:
+            ok_img, why_img, _g = image_check(a.image, MG.ghcr_auth())
+            say('образ:', why_img if ok_img else f'НЕ ГОДИТСЯ — {why_img}')
         return 0
     if price is None:
         say('цены группы нет в rules/salad-groups.json — стоп (деньги без цены не считаем)')
@@ -1012,6 +1016,13 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if code == 200:
         say(f'группа {name} уже есть ({(g.get("current_state") or {}).get("status")}) — не пересоздаю молча (другая --suffix)')
         return 2
+    if image_check is not None:                        # digest, размер и метка рецепта — ДО группы (T-20261212-14); `main` передаёт KD.check_image
+        ok_img, why_img, gib = image_check(a.image, MG.ghcr_auth())
+        say('образ:', why_img)
+        if not ok_img:
+            say('группу НЕ создаю, денег не потрачено')
+            return 3
+        image_gib = gib if image_gib is None else image_gib
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
                'stop_verified': False, 'stopped_by': None, 'views': _views, 'zagotovka_mv': _prep, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
@@ -1406,7 +1417,7 @@ def main() -> int:
     ap.add_argument('--donor', default='mesh-q-low-1', help='hunyuan21: боевая группа-образец (образ, ресурсы, env без секретов приёмника)')
     ap.add_argument('--set', default=None, help='JSON набора (роль, габариты); по умолчанию set30.json рядом с папкой inputs')
     ap.add_argument('--fail-streak', type=int, default=NO_FAIL_STREAK, help='сколько упавших заданий подряд гасят замер (контролю Hunyuan — больше: боевые ворота брака)')
-    ap.add_argument('--image', help='образ группы: тег или digest в ghcr.io/igortsk123/mesh-hunyuan')
+    ap.add_argument('--image', help='образ группы ТОЛЬКО по digest: имя@sha256:<64 hex> (тег — отказ)')
     ap.add_argument('--inputs', default=os.path.expanduser('~/remlab-logs/mesh-models-1118/trellis/inputs30'))
     ap.add_argument('--skus', nargs='*', default=[])
     ap.add_argument('--plan', default='1024:1', help='разрешения × повторов: 1024:1,1536:1')
@@ -1482,9 +1493,9 @@ def main() -> int:
         return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}') else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
-    if a.image and '@' not in a.image and ':' not in a.image:
-        sys.exit('--image: тег или digest с именем репозитория')
-    return run_auto(a, MG, BR)
+    if a.image and not KD.DIGEST_RE.match(a.image):
+        sys.exit('--image: только по digest — имя@sha256:<64 hex> (тег может уехать; рецепт образа, ADR-0137)')
+    return run_auto(a, MG, BR, image_check=KD.check_image)
 
 
 if __name__ == '__main__':
