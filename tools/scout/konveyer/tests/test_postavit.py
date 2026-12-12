@@ -95,6 +95,18 @@ def test_schet_spiska(tmp_path):
     assert (tmp_path / 'nedostayet-k1.txt').read_text() == c + '\n'
 
 
+def test_sborka_so_spiskom(tmp_path):
+    n = '112923:10000000000000000001'
+    (tmp_path / 'spisok.txt').write_text(n + '\n')
+    nastrojka = {'spisok': str(tmp_path / 'spisok.txt'), 'schet_papka': str(tmp_path / 'schet'), 'sayt': {},
+                 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'progony': [], 'modeli': []}]}
+    itog = P.sobrat(nastrojka, str(tmp_path / 'out'), szhimat=False)
+    assert itog['k4']['iz_spiska']['ne_doshel'] == 1
+    html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
+    assert 'к4 0/1' in html and 'ещё не запускали' in html
+    assert (tmp_path / 'schet' / 'nedostayet-k4.txt').read_text() == n + '\n'
+
+
 def test_podpis():
     assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
     assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})

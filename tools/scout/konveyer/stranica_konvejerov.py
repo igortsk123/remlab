@@ -551,13 +551,16 @@ def chitat_peredy(maski) -> dict:
     return out
 
 
+NOMER_SPISKA = re.compile(r'(?<!\d)(\d{4,6})[:_](\d{10,25})(?!\d)')
+
+
 def chitat_spisok(put) -> list[str]:
     """Список товаров цели («112923:…» по строке)."""
     if not put:
         return []
     try:
         with open(os.path.expanduser(put), encoding='utf-8') as f:
-            return [s.strip() for s in f if NOMER.search(s)]
+            return [m.group(1) + ':' + m.group(2) for m in map(NOMER_SPISKA.search, f) if m]
     except OSError:
         return []
 
