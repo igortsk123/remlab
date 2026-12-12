@@ -21,10 +21,10 @@ def _zap(put, tekst):
     return put
 
 
-def _cfg_i_podmena(vyzovy, put_ok=True, gen_ok=True):
+def _cfg_i_podmena(vyzovy, put_ok=True, gen_ok=True, put_status='ne_proshla'):
     def put(t, k):
         if not put_ok:
-            return K.Rezultat('ne_proshla', prichina='нет фото товара')
+            return K.ne_provereno('нет вырезки') if put_status == 'ne_provereno' else K.Rezultat('ne_proshla', prichina='нет фото товара')
         return K.Rezultat('proshla', vyhod={'rgba': _zap(t.novyj_put('rgba'), 'foto')})
 
     def gen(t, k):
@@ -62,6 +62,20 @@ def test_otkaz_put_daet_korobku_s_pometkoj(tmp_path, monkeypatch):
     assert p['itog']['status'] != 'gotovo'
 
 
+def test_put_ne_provereno_daet_korobku_srazu(tmp_path, monkeypatch):
+    """Приёмка 316: put отвечает ne_provereno на частое — нет вырезки, метки, роли. Ждать второго прогона незачем: ответ будет тот же."""
+    _korobka(monkeypatch)
+    papka, p = _odin(tmp_path, put_ok=False, put_status='ne_provereno')
+    assert p['zapas']['pochemu'] == 'не дошёл: put — нет вырезки' and (papka / 'kodom' / 'zapas.glb').is_file()
+
+
+def test_dekor_bez_mer_poluchaet_korobku_po_foto(tmp_path, monkeypatch):
+    _korobka(monkeypatch)
+    dop = {'razmery': {NOMERA[0]: {'v': 30}}, 'roli': {NOMERA[0]: 'ваза'}, 'zamok_tovarov': False}
+    _, p = _odin(tmp_path, put_ok=False, dop=dop)
+    assert p['zapas']['pochemu'].endswith('(без размеров)') and p['zapas']['razmery_sm'] == [30.0, 30.0, 15.0]
+
+
 def test_gen_korobka_tolko_posle_dvuh_sboev_i_snimaetsya_s_nastoyashchej(tmp_path, monkeypatch):
     _korobka(monkeypatch)
     _, p = _odin(tmp_path, gen_ok=False)
@@ -72,7 +86,7 @@ def test_gen_korobka_tolko_posle_dvuh_sboev_i_snimaetsya_s_nastoyashchej(tmp_pat
     assert 'zapas' not in p and not p['sboi'] and [z['status'] for z in p['shagi']] == ['proshla'] * 3
 
 
-@pytest.mark.parametrize('kw', [{'suho': True, 'put_ok': False}, {'put_ok': False, 'dop': {'razmery': {NOMERA[0]: {'sh': 80, 'v': 0, 'g': 40}}}}])
+@pytest.mark.parametrize('kw', [{'suho': True, 'put_ok': False}, {'put_ok': False, 'dop': {'razmery': {NOMERA[0]: {'sh': 80, 'v': 0, 'g': 40}}, 'roli': {NOMERA[0]: 'тумба'}}}])
 def test_bez_korobki_vholostuyu_i_bez_treh_mer(tmp_path, monkeypatch, kw):
     _korobka(monkeypatch)
     papka, p = _odin(tmp_path, **kw)

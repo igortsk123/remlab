@@ -2,12 +2,14 @@
 
 Коробка Ш×В×Г по карточке, спереди (+Z) фото товара. Это не шаг конвейера и не «готово»: в паспорт пишется `zapas` {fayl, pochemu, sha},
 файл — `<товар>/kodom/zapas.glb` (путь с «/kodom» счётчик страницы относит к «кодом»). Появилась настоящая модель — запись снимается.
-Без всех трёх мер коробку не строим (владелец TG 5663: напольное только с размерами) — товар остаётся в «не дошёл».
+Напольное без всех трёх мер коробку не получает (владелец TG 5663: напольное только с размерами) — остаётся в «не дошёл».
+Декору без мер (`dimless.DEKOR_BEZ_RAZMEROV`) коробка по фото с пометкой «без размеров». Отказ put любого вида — коробка сразу: шаг бесплатный и даёт тот же ответ.
 numpy, PIL и trimesh грузятся внутри функций.
 """
 from __future__ import annotations
 
 import io
+import json
 import os
 
 from . import kontrakt as K
@@ -16,6 +18,7 @@ MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_syroy')
 FAJL = os.path.join('kodom', 'zapas.glb')
 SBOEV_DO_ZAPASA = 2                  # столько вызовов шага без результата — дальше модель кодом
 FOTO_PX = 900
+VYSOTA_BEZ_RAZMERA_SM = 40.0         # декор, у которого не известно ни высоты, ни ширины
 
 
 def schitat_sboj(pas, imya: str, status: str) -> None:
@@ -41,7 +44,7 @@ def pochemu_nuzhna(pas, fayly: dict, potolok: float) -> str:
             continue
         prichina = str(z.get('prichina') or 'причина не названа')
         ochered = potolok > 0 and ('потолок денег' in prichina or 'предохранитель' in prichina)
-        if (imya == 'put' and z['status'] == 'ne_proshla') or int(sboi.get(imya, 0)) >= SBOEV_DO_ZAPASA or (imya == 'gen' and ochered):
+        if imya == 'put' or int(sboi.get(imya, 0)) >= SBOEV_DO_ZAPASA or (imya == 'gen' and ochered):
             return f'не дошёл: {imya} — {prichina}'
     return ''
 
@@ -63,6 +66,41 @@ def foto(nomer: str, fayly: dict, dop: dict) -> str | None:
         if p and os.path.isfile(p):
             return p
     return None
+
+
+def rol(nomer: str, pas_d: dict, dop: dict) -> str:
+    """Тип товара там же, где его берёт шаг put: вход вырезок, `dop['roli']`, паспорт."""
+    try:
+        with open(os.path.join(dop.get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
+            iz_vhoda = json.load(f)[nomer]['role']
+    except (OSError, ValueError, KeyError, TypeError):
+        iz_vhoda = None
+    return str(iz_vhoda or (dop.get('roli') or {}).get(nomer) or (pas_d.get('vhod') or {}).get('role') or '')
+
+
+def razmery_dekora(nomer: str, pas_d: dict, dop: dict, kartinka: str | None) -> tuple:
+    """Декор без всех мер: известное берём; высота, если не из чего, 40 см; ширина — по пропорции фото; глубина — половина меньшей стороны."""
+    izv = {}
+    for rz in ((dop.get('razmery') or {}).get(nomer), (pas_d.get('vhod') or {}).get('razmery')):
+        for x in ('sh', 'v', 'g'):
+            try:
+                if float(rz[x]) > 0:
+                    izv.setdefault(x, float(rz[x]))
+            except (KeyError, TypeError, ValueError):
+                pass
+    prop = 1.0
+    if kartinka:
+        try:
+            from PIL import Image
+            with Image.open(kartinka) as im:
+                a = im.convert('RGBA').getchannel('A').point(lambda p: 255 if p > 127 else 0)
+                x0, y0, x1, y1 = a.getbbox() or (0, 0, *im.size)
+            prop = (x1 - x0) / (y1 - y0)
+        except Exception:  # noqa: BLE001 — без пропорции коробка квадратная
+            pass
+    v = izv.get('v') or (izv['sh'] / prop if 'sh' in izv else VYSOTA_BEZ_RAZMERA_SM)
+    sh = izv.get('sh') or v * prop
+    return round(sh, 1), round(v, 1), round(izv.get('g') or min(sh, v) / 2, 1)
 
 
 def korobka_glb(kartinka: str | None, dst: str, sh: float, v: float, g: float) -> None:
@@ -108,11 +146,15 @@ def zakryt(tovar, pas, dop: dict, potolok: float, log=print) -> None:
         return
     tri = razmery(tovar.nomer, pas.d, dop)
     dst = os.path.join(tovar.papka, FAJL)
+    kartinka = foto(tovar.nomer, tovar.fayly, dop)
     if tri is None:
-        log(f'   {K.korotkij_nomer(tovar.nomer)}: модели кодом нет — известны не все три меры ({pochemu})')
-        return
+        from .. import dimless as DL
+        if not DL.mozhno_bez_razmerov(rol(tovar.nomer, pas.d, dop)):
+            log(f'   {K.korotkij_nomer(tovar.nomer)}: модели кодом нет — известны не все три меры ({pochemu})')
+            return
+        tri, pochemu = razmery_dekora(tovar.nomer, pas.d, dop, kartinka), pochemu[:380] + ' (без размеров)'
     try:
-        korobka_glb(foto(tovar.nomer, tovar.fayly, dop), dst, *tri)
+        korobka_glb(kartinka, dst, *tri)
     except Exception as e:  # noqa: BLE001 — коробка не должна ронять прогон
         log(f'   {K.korotkij_nomer(tovar.nomer)}: модель кодом не построена ({type(e).__name__}: {str(e)[:120]})')
         return
