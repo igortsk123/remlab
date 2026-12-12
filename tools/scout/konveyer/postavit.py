@@ -42,6 +42,8 @@ def k_polu(v: np.ndarray, R: dict) -> tuple[np.ndarray, float | None]:
         ugol = math.degrees(math.acos(min(1.0, -n[1])))
         if krug == 0:
             do = ugol
+        elif ugol > R['dovodka_grad']:                                               # после поворота — только доводка: большой угол значит другую грань
+            break
         if ugol < R['rovno_grad']:
             break
         M = _k_vertikali(n) @ M
@@ -60,6 +62,11 @@ def vokrug_y(a: float) -> np.ndarray:
     return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
 
 
+def k_kamere(grad: float) -> float:
+    """Доворот по осям в пределах ±45°: сетка построена в камере фото, и передом остаётся сторона, обращённая к камере (ближе чем на 45°)."""
+    return (grad + 45.0) % 90.0 - 45.0
+
+
 def povorot_v_plane(v: np.ndarray, f: np.ndarray, rgba: str, kar: dict, modul) -> tuple[float, dict]:
     """Перёд к камере фото: постановка a1 на уже выровненной сетке. → (угол, сведения); не решено — 0 и причина."""
     import trimesh
@@ -71,7 +78,7 @@ def povorot_v_plane(v: np.ndarray, f: np.ndarray, rgba: str, kar: dict, modul) -
     pered = (o.get('shagi') or {}).get('pered') or {}
     if 'M' not in o:
         return 0.0, {'pered': None, 'pochemu': '; '.join(o.get('ne_provereno') or [])[:160]}
-    return yaw_iz(o['M']), {'pered': pered.get('reshen') or 'foto', 'kamera_grad': pered.get('kamera_grad')}
+    return math.radians(k_kamere(math.degrees(yaw_iz(o['M'])))), {'pered': pered.get('reshen') or 'foto', 'kamera_grad': pered.get('kamera_grad')}
 
 
 def povorot(v: np.ndarray, f: np.ndarray | None = None, rgba: str | None = None, kar: dict | None = None, modul=None, R: dict | None = None) -> dict:
@@ -84,6 +91,8 @@ def povorot(v: np.ndarray, f: np.ndarray | None = None, rgba: str | None = None,
         M = vokrug_y(ugol) @ M
         out.update(svedeniya, yaw_grad=round(math.degrees(ugol), 1))
     posle = NP.ugol_opory(v @ M.T, R['opora_max_grad'])
+    if posle is not None and posle > R['dovodka_grad']:                              # середина мимо той грани, на которую поставили: опору измерить нечем
+        posle = None
     out.update(povorot=np.round(M, 6).tolist(), naklon_do=None if do is None else round(do, 1), naklon_posle=None if posle is None else round(posle, 1),
                proverit=do is not None and do > R['proverit_grad'])
     return out

@@ -55,6 +55,17 @@ def test_formy_iz_spiska(tmp_path):
     assert all(x['etap'] == P.FORMA_ETAP for x in z)
 
 
+def test_dovorot_ne_razvorachivaet():
+    assert [PS.k_kamere(x) for x in (-140.0, -68.0, -12.0, 0.0, 30.0, 100.0)] == [40.0, 22.0, -12.0, 0.0, 30.0, 10.0]
+
+
+def test_vtoroj_povorot_tolko_dovodka(monkeypatch):
+    normali = iter([(0.0, -np.cos(np.radians(12)), np.sin(np.radians(12))), (0.0, -np.cos(np.radians(30)), np.sin(np.radians(30)))])
+    monkeypatch.setattr(NP, 'opora', lambda v, g=41.0: np.array(next(normali)))
+    M, do = PS.k_polu(np.zeros((4, 3)), PS.pravila())
+    assert abs(do - 12.0) < 0.1 and abs(np.degrees(np.arccos((np.trace(M) - 1) / 2)) - 12.0) < 0.1       # на 30° второй раз не повернули
+
+
 def test_podpis():
     assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
     assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})
@@ -71,9 +82,9 @@ def test_myagkoe_i_kodom_ne_povorachivaem(tmp_path):
     P.postavka_versii(v)
     assert v['naklon'] == 0.0 and abs(v['naklon_do'] - 9.0) < 0.5 and v['opora'] is True
     bylo = v['povorot']
-    v['yaw_novyj'] = 90.0                                                                     # прогон «перёд к камере» дал угол — пересчитано
+    v['yaw_novyj'] = 30.0                                                                     # прогон «перёд к камере» дал угол — пересчитано
     P.postavka_versii(v)
-    assert v['povorot'] != bylo and v['yaw'] == 90.0 and v['naklon'] == 0.0
+    assert v['povorot'] != bylo and v['yaw'] == 30.0 and v['naklon'] == 0.0
 
 
 def test_kopiya_povorachivaetsya_i_stoit_na_polu(tmp_path):

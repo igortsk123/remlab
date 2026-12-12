@@ -53,7 +53,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -438,7 +438,7 @@ def postavka_versii(v: dict) -> None:
         v['naklon'] = -1
         return
     yaw = v.get('yaw_novyj')
-    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')) and v.get('opora') is not False:
+    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')) and v.get('pravilo') == PS.pravila()['versiya']:
         return
     if not (v.get('src') and os.path.isfile(v['src'])):
         return
@@ -449,10 +449,13 @@ def postavka_versii(v: dict) -> None:
     R = PS.pravila()
     M, do = PS.k_polu(vv, R)
     yaw = v.get('yaw') if yaw is None else yaw
+    yaw = None if yaw is None else PS.k_kamere(yaw)
     if yaw:
         M = PS.vokrug_y(math.radians(yaw)) @ M
     posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])
-    v.update(povorot=np.round(M, 5).tolist(), yaw=yaw, opora=posle is not None, naklon=-1 if posle is None else round(posle, 1),
+    if posle is not None and posle > R['dovodka_grad']:
+        posle = None
+    v.update(pravilo=R['versiya'], povorot=np.round(M, 5).tolist(), yaw=yaw, opora=posle is not None, naklon=-1 if posle is None else round(posle, 1),
              naklon_do=None if do is None else round(do, 1))
 
 
@@ -537,7 +540,7 @@ def chitat_peredy(maski) -> dict:
         except (OSError, ValueError):
             continue
         if z.get('sha') and z.get('pered') and z.get('yaw_grad') is not None:
-            out[z['sha']] = float(z['yaw_grad'])
+            out[z['sha']] = round(PS.k_kamere(float(z['yaw_grad'])), 1)
     return out
 
 
