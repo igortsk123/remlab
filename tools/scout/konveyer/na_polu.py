@@ -191,9 +191,12 @@ def vershiny(put: str) -> np.ndarray | None:
     try:
         v = _vershiny(*_chitat(put))
         if v is None:
+            import sys
             import tempfile
 
-            import mesh_rovno_razmer as RR  # tools/scout в sys.path у того, кто зовёт
+            if (scout := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path:
+                sys.path.append(scout)
+            import mesh_rovno_razmer as RR
 
             with tempfile.TemporaryDirectory(prefix='na-polu-') as d:
                 v = RR.vertices(put, d)
