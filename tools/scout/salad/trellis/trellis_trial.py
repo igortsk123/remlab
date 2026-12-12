@@ -468,9 +468,11 @@ def supra_options(a) -> dict | None:
     return {'supra_refine': bool(getattr(a, 'supra_refine', False)), 'supra_texture_size': ts, 'supra_decimation': dec}
 
 
-def d3d_flags_error(aligns: list[dict], wenv: dict) -> str | None:
-    """Токены k… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет). Текст отказа или None."""
+def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
+    """Токены k… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
     d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
+    if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
+        return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if not d3d_mode and any(x.get('d3d') for x in aligns):
         return 'pixal3d-tex: токены k… (Direct3D) — только с --worker-env PIXTEX_SHAPE_FROM=comfy-d3d'
     if d3d_mode and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
@@ -882,7 +884,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     if wenv is None or (wenv and a.model not in WENV_MODELS):          # переменные воркера — только пробам краски и только из белого списка; иначе отказ ДО группы и денег
         say('--worker-env: только ИМЯ=ЗНАЧЕНИЕ из PIXTEX_*, MVTEX_*, MVP_*, CUDA_LAUNCH_BLOCKING, TORCH_SHOW_CPP_STACKTRACES и только для --model pixal3d-tex / mvadapter-i2tex / mvpainter / supratex; --debug-cuda — тоже только для них — группа не создаётся')
         return 2
-    d3d_err = d3d_flags_error(aligns, wenv) if a.model == 'pixal3d-tex' else None          # отказ ДО группы и денег
+    d3d_err = d3d_flags_error(aligns, wenv, a.image) if a.model == 'pixal3d-tex' else None          # отказ ДО группы и денег
     if d3d_err:
         say(d3d_err + ' — группа не создаётся')
         return 2
