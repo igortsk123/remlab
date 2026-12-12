@@ -217,6 +217,23 @@ def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pra
             'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': metod, 'kadr': 'v0.png', 'klass': kl, 'klass_prichina': pochemu_kl, 'klass_zamery': zamery, **({'pometka': pometka} if pometka else {})}, ''
 
 
+def foto_ok(nomer: str, foto75: str, pravila_vorot=None) -> dict:
+    """З4 плана konveyer-75-vse-01: кадры MCP, которые ворота ракурсов признали годными (✓ кода) — для дороги «несколько фото» (mv), по одному списку на товар.
+    → поля строки inputs.json: `foto_ok` [{view, path, sha256}] (главный кадр первым; кадр `card` не входит), `foto_ok_otvergnuty` [{view, reason}], `foto_ok_glazom` (вердикт глазом есть).
+    Ворота не знают товара (нет в foto75) → {} (поля нет: шаг put считает по живым воротам). Без сети: кадры уже скачаны."""
+    r = VG.rules(pravila_vorot)
+    if os.path.isfile(os.path.join(foto75, 'index.json')):         # папка вызова — полный набор ворот; иначе (там только главные кадры входа) — канонический набор ворот, как у шага put
+        r = dict(r, foto75_dir=foto75)
+    pv = VG.product_views(nomer, {'image_url': '-'}, r)
+    if not pv['known']:
+        return {}
+    from .kontrakt import sha_fayla
+    spisok = [{'view': u['view'], 'path': u['path'], 'sha256': sha_fayla(u['path'])} for u in pv['usable'] if u['view'] != 'card' and os.path.isfile(u.get('path') or '')]
+    if not spisok:
+        return {}                                          # годных кадров нет: пустой список шаг put принял бы за «ни одного» — пусть считает по живым воротам (обход, глаз)
+    return {'foto_ok': spisok, 'foto_ok_otvergnuty': [{'view': x['view'], 'reason': x['reason']} for x in pv['rejected']], 'foto_ok_glazom': bool(pv['eye'])}
+
+
 def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=None, sdelannye=None) -> dict:
     """Фильтр списка на входе + новый dop-патч (размеры из MCP) + папка вырезок (у divan.ru — из кадров MCP, правило 4; остальное — из каталога).
     magaziny — магазины MCP; None → `mcp_shops` из rules/views-gate.json (единый источник).
@@ -308,6 +325,8 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             itog['otsev'][LINE_NET_VYREZKI] = itog['otsev'].get(LINE_NET_VYREZKI, 0) + 1
             continue
         ostalis.append(n)
+        if divan and n in novye_inputs:
+            novye_inputs[n] = {**novye_inputs[n], **foto_ok(n, foto75, dop.get('views_rules'))}      # З4: список ✓ кадров для «нескольких фото» — в строке входа и дальше в паспорт
         novye_razmery[n] = res['razmery']
         for zametka in (res.get('pometka'), ((dop.get('razmery_stranicy') or {}).get(n) or {}).get('pometka')):   # вторая — того, кто смотрел страницу товара
             if zametka:

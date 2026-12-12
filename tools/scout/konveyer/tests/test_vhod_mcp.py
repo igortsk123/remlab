@@ -386,3 +386,30 @@ def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
     dlya_seti = Image.open(io.BytesIO(V._dlya_seti(b.getvalue(), None))).convert('RGB')
     assert dlya_seti.getpixel((400, 470)) == (255, 255, 255), 'тень до сети не доходит'
     assert dlya_seti.getpixel((400, 250)) == (120, 60, 60) and dlya_seti.getpixel((180, 470)) == (20, 20, 20), 'сам предмет и ножки на месте'
+
+
+def test_sobrat_pishet_spisok_foto_ok_i_shag_put_beret_ego_a_ne_zhivye_vorota(monkeypatch, bez_torch):
+    """З4 (konveyer-75-vse-01): вход 1а записывает в inputs.json список кадров, принятых воротами (с хешами); шаг put берёт его; файл изменился — список устарел, живые ворота."""
+    from tools.scout.konveyer import shag_put as SP
+    iz, f75, out = (tempfile.mkdtemp(prefix='z4-', dir=TMP) for _ in range(3))
+    ids = ['112923:1', '93965:3']
+    _katalog(iz, ids, 'стол')
+    _kadr(f75, "112923_1", None)
+    _kadr(f75, "112923_1", None, box=(100, 300, 800, 500), v="v1.png")
+    json.dump([{'id': '112923_1', 'files': [{'file': 'v0.png'}, {'file': 'v1.png'}]}], open(os.path.join(f75, 'index.json'), 'w'))
+    json.dump({'products': [{'id': '112923_1', 'v1plus_cutouts': [{'view': 'v1.png', 'tier': 'whole'}]}]}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
+    monkeypatch.delenv('VIEWS_GATE_FOTO75', raising=False)
+    dop = {'vyrezki': iz, 'roli': {n: 'стол' for n in ids}, 'razmery': {n: OK3 for n in ids}}
+    V.sobrat(ids, dop, {n: OK3 for n in ids}, f75, iz, out)
+    rows = json.load(open(os.path.join(out, 'inputs.json')))
+    ok = rows['112923:1']['foto_ok']
+    assert [e['view'] for e in ok] == ['v0.png', 'v1.png'] and all(len(e['sha256']) == 64 and os.path.isfile(e['path']) for e in ok), ok
+    assert 'foto_ok' not in rows['93965:3'], 'не MCP-магазин — списка нет'
+    pv = {'known': True, 'usable': [{'view': 'v0.png', 'path': ok[0]['path']}], 'rejected': [], 'note': '', 'eye': False}
+    pv2, info = SP._foto_ok_iz_vhoda(rows['112923:1'], pv)
+    assert [u['view'] for u in pv2['usable']] == ['v0.png', 'v1.png'] and info['foto_ok_iz'] == 'vhod_1a' and info['foto_ok_rashozhdenie']['zhivye_vorota'] == ['v0.png'], (pv2, info)
+    assert SP._foto_ok_iz_vhoda({}, pv) == (pv, {}), 'поля нет — живые ворота как раньше'
+    with open(ok[1]['path'], 'ab') as f:
+        f.write(b'x')
+    pv3, info3 = SP._foto_ok_iz_vhoda(rows['112923:1'], pv)
+    assert pv3 is pv and info3['foto_ok_iz'] == 'zhivye_vorota' and info3['foto_ok_ustarelo'] == 'v1.png', info3

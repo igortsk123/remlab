@@ -74,6 +74,25 @@ def _vrashchaetsya(row: dict, r: dict) -> bool:
     return rol in p.get('roli_po_imeni', ()) and bool(re.search(p.get('imya') or '(?!)', str(row.get('name') or ''), re.I))
 
 
+def _foto_ok_iz_vhoda(row: dict, pv: dict) -> tuple:
+    """З4: `row['foto_ok']` (пишет вход 1а, `vhod_mcp.foto_ok`) → `pv['usable']` вместо живого пересчёта ворот. Хоть один файл изменился (нет файла / хеш не тот) — список устарел,
+    берём живые ворота, причина в журнале. Список и живые ворота расходятся — берём список, расхождение в журнале (`foto_ok_rashozhdenie`). → (pv, поля журнала)."""
+    spisok = row.get('foto_ok')
+    if not isinstance(spisok, list):
+        return pv, {}
+    ok = []
+    for e in spisok:
+        p = str((e or {}).get('path') or '')
+        if not (os.path.isfile(p) and e.get('sha256') == K.sha_fayla(p)):
+            return pv, {'foto_ok_iz': 'zhivye_vorota', 'foto_ok_ustarelo': str((e or {}).get('view') or p)}
+        ok.append({'view': e['view'], 'path': p})
+    zhivye = [u['view'] for u in pv['usable']]
+    info = {'foto_ok_iz': 'vhod_1a', 'foto_ok': [u['view'] for u in ok]}
+    if sorted(zhivye) != sorted(u['view'] for u in ok):
+        info['foto_ok_rashozhdenie'] = {'vhod': [u['view'] for u in ok], 'zhivye_vorota': zhivye}
+    return {**pv, 'usable': ok}, info
+
+
 def _foto_shas(put: str) -> list[str]:
     """sha каждого РАЗНОГО вида во входе: одиночная вырезка — её sha; с приклеенным zip — sha видов из `transforms.json` (копии одного кадра — один вид)."""
     try:
@@ -268,8 +287,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         return K.ne_provereno(f'вход «как есть» не принят: {kak_est} — при сомнении нужна вырезка сетью (шаг входа пересобрать)')
     pv = VG.product_views(nomer, row, r)
     r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)           # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
+    pv, foto_ok_info = _foto_ok_iz_vhoda(row, pv)                     # З4: список ✓ кадров, записанный входом 1а, главнее живого пересчёта (кадры не менялись — хеши совпали)
     n_av = len(pv['usable'])
-    zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note']}
+    zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note'], **foto_ok_info}
     chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz), **VGL.chisla(glaz)}
     if glaz:
         zhurnal['glaz'] = glaz
