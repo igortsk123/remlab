@@ -1,0 +1,7 @@
+{
+ "_about": "ДОПУСК ПРОБЫ «Pixal3D + Direct3D-V3» (T-20261212-12, план владельца TG 5135: форма уточняется Direct3D-V3, цвет и материалы — прежние Pixal3D). Читает tools/scout/salad/trellis/trellis_trial.py (put_c_d3d_opyt → put_c_guard). Правило пути С (put-c-shablon.json) не меняется: граф воркера COMFY_PROMPT обязан совпадать с шаблоном и здесь, а узлы Direct3D добавляются в его копию (worker_trellis.py: comfy_d3d_graph). Конвейер (konveyer/shag_gen.py) этот режим не использует; сверка --check-put-c-summary считает такие задания «не по шаблону» — это намеренно. Платный запуск — только по слову директора. После решения по пробе файл и режим удалить или перевести в правило.",
+ "comfy_env": "PIXTEX_SHAPE_FROM=comfy-d3d",
+ "models": ["pixal3d-tex"],
+ "tg": "5135",
+ "zadacha": "T-20261212-12"
+}
