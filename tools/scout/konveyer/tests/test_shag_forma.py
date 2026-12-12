@@ -212,16 +212,17 @@ def test_rastyazhka_20_75_pct_glazom():
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['proporcii'] and not r.vyhod, (r.status, r.prichina)
     assert 20 < r.chisla['rastyazhka_max_pct'] <= 75 and 'gruppa_peredelki' not in r.chisla and not os.path.exists(t.novyj_put('glb_forma'))
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # в полосе «глазом» проверки идут дальше: настоящий брак её перебивает
-    r = s_zaglushkoj(fake_forma_check('огрех', причины=['дыры в оболочке: 1']), lambda: SF.run(t, k))
-    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'dyra', r.prichina
-    silu = ['в модели лишнее вне силуэта фото: кусок 0.04 площади', 'пропорции не сходятся с карточкой: глубина']
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # у растянутой силуэт и пропорции меряют растяжку — глазом
-    r = s_zaglushkoj(fake_forma_check('огрех', причины=silu), lambda: SF.run(t, k))
-    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['lishnij_kusok', 'proporcii'], (r.status, r.prichina)
+    otkazy = ['дыры в оболочке: 1', 'в модели лишнее вне силуэта фото: кусок 0.04 площади']
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # у растянутой отказы проверок — глазу, с кодами
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=otkazy), lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['prichiny_kody'] == ['dyra', 'lishnij_kusok', 'proporcii'] and 'gruppa_peredelki' not in r.chisla, (r.status, r.prichina)
     t, k = mk_tovar(v, f)                                                         # без растяжки они же — брак, как было
-    r = s_zaglushkoj(fake_forma_check('огрех', причины=silu), lambda: SF.run(t, k))
-    assert r.status == 'ne_proshla', (r.status, r.prichina)
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=otkazy), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'dyra', (r.status, r.prichina)
+    v, f = stol(srednyaya_mm=30.0)
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # висящая нога растяжкой не объясняется — брак и у растянутой
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'visyashchaya_nozhka', (r.status, r.prichina)
 
 
 def test_otkazy_vyravnivaniya_brak_ili_glazom():
