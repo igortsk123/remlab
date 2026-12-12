@@ -2,6 +2,7 @@
 ne_primenyaetsya с той же причиной, а не ne_provereno «нет входа»; машина не вызывается, деньги 0; повтор стоит 0 и статусы те же; ne_primenyaetsya
 шага вне списка (upak без текстур) дальше не ведёт. Без сети, без Salad.
     pytest tools/scout/konveyer/tests/test_ne_primenyaetsya_dalshe.py"""
+import json
 import os
 import sys
 
@@ -12,6 +13,7 @@ sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_ne_prim')
 
+from tools.scout.konveyer import kodom as KD  # noqa: E402
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
@@ -66,6 +68,23 @@ def test_forma_ne_primenyaetsya_vedet_na_cvet_no_put_i_gen_proshli():
         st, _ = _statusy(d)
         assert st == {'put': 'proshla', 'gen': 'proshla', 'forma': 'ne_primenyaetsya', 'cvet': 'ne_primenyaetsya'}, st
         assert CH.get('cvet') is None
+
+
+def test_model_iz_koda_put_i_forma_ne_vedut_dalshe():
+    """kodom.py (TG 4348/4349): у зеркала/картины put и forma — ne_primenyaetsya, но модель строит код на gen — дальше отметка не переносится."""
+    CH.clear()
+
+    def put(t, k):
+        os.makedirs(t.papka, exist_ok=True)
+        with open(os.path.join(t.papka, KD.ZAPIS), 'w', encoding='utf-8') as f:
+            json.dump({'role': 'зеркало'}, f)
+        return K.ne_primenyaetsya('зеркало: форму строит код')
+    with remlab_tmp.tmpdir('neprim-') as d:
+        mods = dict(shagi(forma='ne_primenyaetsya'), put=(put, '1'))
+        for _ in range(2):                                                      # повтор по паспорту — то же самое
+            R.vypolnit([N], K.Kontekst(papka_progona=d, versiya_koda='t'), CFG, mods, log=_log)
+            st, _p = _statusy(d)
+            assert st == {'put': 'ne_primenyaetsya', 'gen': 'proshla', 'forma': 'ne_primenyaetsya', 'cvet': 'proshla'}, st
 
 
 def test_ne_primenyaetsya_pozdnego_shaga_nichego_ne_menyaet():

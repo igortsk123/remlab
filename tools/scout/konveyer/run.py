@@ -36,6 +36,7 @@ import os
 import sys
 import time
 
+from . import kodom as KD
 from . import kontrakt as K
 from . import pasport as P
 from . import zhurnal_tovara as ZH
@@ -223,7 +224,7 @@ NE_PRIM_VEDET = ('put', 'forma')   # шаги, чьё ne_primenyaetsya = «не 
 
 
 def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg: dict) -> None:
-    if status == 'ne_primenyaetsya' and imya in cfg.get('ne_primenyaetsya_vedet_dalshe', NE_PRIM_VEDET):
+    if status == 'ne_primenyaetsya' and imya in cfg.get('ne_primenyaetsya_vedet_dalshe', NE_PRIM_VEDET) and not KD.est(st.tovar):   # зеркало/картина: модель строит код (kodom.py), шаги идут своим порядком
         st.ne_prim = f'шаг {imya}: {prichina}'
 
 
