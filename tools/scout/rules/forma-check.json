@@ -35,6 +35,9 @@
     "open_r": 4
   },
   "rear": {"enabled": true, "refuse": true, "roles": ["шкаф", "шкаф-купе", "комод", "тумба", "тв-тумба", "тумба прикроватная", "обувница"], "px": 320, "eps": 0.06, "plane_pct": 2, "deep_min": 0.30, "axis_ratio": 1.12},
+  "proreza": {"_": "T-20261212-01 (слово владельца TG 5030) + совет 297 P1: пороги автопроверки «прорези» (tools/scout/konveyer/proreza.py) — ЗДЕСЬ, в коде их нет. Корпусные роли — НЕ свой список, а rear.roles (фасадные, без открытых стеллажей/стенок/витрин). Числа — гипотеза: сверка с глазом 8 из 9 (12.12), эталонного брака нет — пока мерка и лист, не отказ.",
+              "yachejka_mm": 2.0, "tochek_na_yachejku": 6, "min_mm": 1.2, "max_dolya_glubiny": 0.25, "max_mm": 10.0, "max_shirina_mm": 30.0,
+              "pole": 0.06, "dolya_shva": 0.60, "dolya_slabogo": 0.30, "sliyanie": 3, "max_yacheek": 1400},
   "prop": {"enabled": true, "refuse": true, "max_dev": 1.65, "max_dev_by_role": {}, "skip_roles": ["ковёр", "картина", "зеркало", "шторы", "плед", "подушка"]},
   "pryamo": {"enabled": true, "refuse": true, "angle_tol": 2.0, "tilt_max": 1.0, "skip_roles": ["ковёр", "картина", "зеркало", "шторы", "плед", "подушка"],
             "angle_tol_soft": 3.0, "soft_roles": ["диван", "кресло", "пуф", "банкетка", "кровать"], "eye_roles": ["лампа", "светильник", "торшер", "стул"], "free_eye": true, "plan_yaw_max": 3.0, "tilt_eye_max": 3.0, "parallel_tol": 10.0, "parallel_eye": 5.0,

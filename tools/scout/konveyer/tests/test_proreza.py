@@ -58,6 +58,29 @@ def test_perekoshennyj_fasad_shvy_vidny():
     assert r['status'] == PR.PROSHLA, r
 
 
+def test_roli_iz_pravil_rear_a_ne_svoj_spisok():
+    import json
+    d = json.load(open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-check.json'), encoding='utf-8'))
+    assert PR.KORPUSNYE == tuple(x.lower() for x in d['rear']['roles'])
+    assert PR.DEFAULTS['min_mm'] == d['proreza']['min_mm'] and 'ключ' not in PR.DEFAULTS
+    v, f = PR.komod(1)
+    for otkr in ('стенка', 'витрина', 'прихожая', 'стеллаж'):            # открытые конструкции в rear.roles нет — без швов это не брак
+        assert PR.izmerit_vershiny(v, f, otkr)['status'] == PR.NE_PRIMENYAETSYA
+
+
+def test_fasad_na_boku_pri_perepytannyh_osyah():
+    v, f = PR.komod(3)
+    v = np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)                   # фасад смотрит вдоль x, а габарит Ш < Г (оси перепутаны)
+    r = PR.izmerit_vershiny(v, f, 'комод')
+    assert r['status'] == PR.PROSHLA and r['chisla']['fasad'] in ('+x', '-x')
+
+
+def test_vyrovneno_v_chislah():
+    v, f = PR.komod(3)
+    assert PR.izmerit_vershiny(v, f, 'комод')['chisla']['vyrovneno'] is None
+    assert PR.izmerit_vershiny(v, f, 'комод', vyrovneno=False)['chisla']['vyrovneno'] is False
+
+
 def test_rol_i_net_granej():
     v, f = PR.komod(1)
     assert PR.izmerit_vershiny(v, f, 'диван')['status'] == PR.NE_PRIMENYAETSYA

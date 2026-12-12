@@ -383,7 +383,7 @@ def parse_tex_variant(tok: str) -> dict | None:
                 v['tex_seed'] = int(q[1:])
             elif q[:1] == 'd' and 1 <= int(q[1:]) <= 99:         # T-20261210-forma75: сдвиг зерна ФОРМЫ (KSampler 18/3/23 = 42/56/42 шаблона + N) — перегенерация формы с огрехом
                 v['shape_seed'] = int(q[1:])
-            elif q[:1] == 'm' and 0 <= int(q[1:]) <= 200:        # T-20261212-08 шаг 0: сглаживание RemeshMesh 241 ТОЧНО N (0 — без сглаживания; шаблон — 20)
+            elif q[:1] == 'm' and 0 <= int(q[1:]) <= 20:        # T-20261212-08 шаг 0: сглаживание RemeshMesh 241 ТОЧНО N (0 — без сглаживания; шаблон — 20; узел 241 принимает 0–20, советник 297)
                 v.setdefault('comfy_set', {}).setdefault('241', {})['smooth_iters'] = int(q[1:])
             elif q[:1] == 'r' and 256 <= int(q[1:]) <= 1536 and int(q[1:]) % 64 == 0:    # разрешение перестройки RemeshMesh 241 (шаблон — 768)
                 v.setdefault('comfy_set', {}).setdefault('241', {})['resolution'] = int(q[1:])
@@ -399,6 +399,14 @@ def parse_tex_variant(tok: str) -> dict | None:
                 v.setdefault('comfy_set', {}).setdefault('186', {})['target_face_count'] = int(q[1:])
             elif q[:1] == 'v' and 10 <= float(q[1:]) <= 90:       # FOV камеры, градусы, вместо вывода MoGe
                 v['fov'] = float(q[1:])
+            elif q == 'kroff':                                  # ветка постобработки ТОЙ ЖЕ генерации: упрощение прямо от сырой сетки, без Remesh (план v3 №2)
+                v.setdefault('branches', []).append({'name': 'roff', 'remesh': False})
+            elif q[:3] == 'kpb' and 1 <= int(q[3:]) <= 100:        # ветка: Remesh 241 с project_back = N/100 (план v3 №3; шаблон — 0)
+                v.setdefault('branches', []).append({'name': 'pb' + q[3:], 'set': {'project_back': int(q[3:]) / 100.0}})
+            elif q[:1] == 'k' and 0 <= int(q[1:]) <= 20:           # ветка: Remesh 241 со сглаживанием N, остальное как в шаблоне (план v3 №1; сглаживание 20 — сам baseline)
+                v.setdefault('branches', []).append({'name': 's' + q[1:], 'set': {'smooth_iters': int(q[1:])}})
+            elif q == 'c1':                                       # записать FOV камеры (MoGe-2) в метрики задания
+                v['cam'] = True
             elif q == 'x1':                                       # промежуточные сетки: после VaeDecodeShapeTrellis · RemeshMesh · DecimateMesh отдельными GLB
                 v['stages'] = True
             elif q == 'x2':                                       # то же, но ТОЛЬКО форма: узлы текстуры не выполняются (дешевле), итоговый GLB = сырая сетка до Remesh (T-20261212-08, TG 5124)
@@ -464,7 +472,7 @@ def supra_options(a) -> dict | None:
 def expand_align_jobs(jobs: list[dict], variants: list[dict]) -> list[dict]:
     """pixal3d-tex: по заданию на каждый вариант; вариантов несколько — id получает суффикс варианта (`…-fit`, `…-fit-g3`); один — id как был, КРОМЕ варианта со сдвигом
     зерна (`+d<N>`, `+t<N>`): его суффикс в имени всегда, иначе повтор записал бы файл поверх прежней формы (приёмка 11.12)."""
-    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('comfy_set') or v.get('fov') or v.get('stages') or v.get('forma_only')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'), comfy_set=v.get('comfy_set'), fov=v.get('fov'), stages=v.get('stages'), forma_only=v.get('forma_only'))
+    return [dict(j, job_id=f'{j["job_id"]}-{v["tok"].replace("+", "-")}' if (len(variants) > 1 or v.get('shape_seed') or v.get('tex_seed') or v.get('comfy_set') or v.get('fov') or v.get('stages') or v.get('forma_only') or v.get('branches') or v.get('cam')) else j['job_id'], align=v['align'], tex_guidance=v['guidance'], shape_smooth=v['smooth'], shape_fill=v['fill'], tex_seed=v.get('tex_seed'), shape_seed=v.get('shape_seed'), comfy_set=v.get('comfy_set'), fov=v.get('fov'), stages=v.get('stages'), forma_only=v.get('forma_only'), branches=v.get('branches'), cam=v.get('cam'))
             for j in jobs for v in variants]
 
 
@@ -1174,7 +1182,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), 'branches': j.get('branches'), 'cam': j.get('cam'), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)

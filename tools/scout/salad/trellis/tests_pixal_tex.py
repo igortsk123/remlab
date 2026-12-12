@@ -475,6 +475,30 @@ W.comfy_forma_only(GF)
 ok('forma_only: остаются форма и этапные выходы; узлов текстуры (KSampler 12, VaeDecodeTexture 93) нет, ссылок в пустоту нет, 241 на месте',
    {'S_sraw', 'S_sremesh', 'S_sdecim', '241', '186', '92'} <= set(GF) and '12' not in GF and '93' not in GF and '322' not in GF
    and not [1 for k in GF for v in GF[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GF])
+ok('m<N>: только 0–20 (узел 241 больше не принимает), m21 отвергается', T.parse_tex_variant('fit+m20') and T.parse_tex_variant('fit+m0') and T.parse_tex_variant('fit+m21') is None)
+ok('белый список ручек: project_back у 241 и seed у KSampler 3 (план v3 №3/№4)', ('241', 'project_back') in W.COMFY_SET_OK and ('3', 'seed') in W.COMFY_SET_OK)
+vb = T.parse_tex_variant('fit+x2+k3+k0+kroff+kpb50+c1')
+ok('ветки постобработки k<N>/kroff/kpb<N> и камера c1 разбираются', vb and vb['branches'] == [{'name': 's3', 'set': {'smooth_iters': 3}}, {'name': 's0', 'set': {'smooth_iters': 0}}, {'name': 'roff', 'remesh': False},
+   {'name': 'pb50', 'set': {'project_back': 0.5}}] and vb['cam'] is True and vb['forma_only'] is True)
+ok('ветки: неверные значения отвергаются', all(T.parse_tex_variant(x) is None for x in ('fit+k21', 'fit+k-1', 'fit+kpb0', 'fit+kpb101', 'fit+kx')))
+vbj = T.expand_align_jobs([{'job_id': 'a'}], [vb])[0]
+ok('ветки и камера едут в задание, суффикс в имени', vbj['branches'] == vb['branches'] and vbj['cam'] is True and vbj['job_id'] == 'a-fit-x2-k3-k0-kroff-kpb50-c1')
+GB = json.loads(json.dumps(W.COMFY_PROMPT))
+bn = W.comfy_add_branches(GB, 'j', vb['branches'])
+ok('ветки: имена выходов, у каждой копия 241/186 со своими ручками, ВЕРХ графа общий (одна генерация)',
+   bn == ['rs3', 'ds3', 'rs0', 'ds0', 'droff', 'rpb50', 'dpb50'] and GB['R_s3']['inputs']['smooth_iters'] == 3 and GB['R_s0']['inputs']['smooth_iters'] == 0 and GB['R_pb50']['inputs']['project_back'] == 0.5
+   and GB['R_s3']['inputs']['band'] == W.COMFY_PROMPT['241']['inputs']['band'] and GB['D_s3']['inputs']['mesh'] == ['R_s3', 0] and GB['D_roff']['inputs']['mesh'] == W.COMFY_PROMPT['241']['inputs']['mesh']
+   and 'R_roff' not in GB and all(GB[k] == W.COMFY_PROMPT[k] for k in W.COMFY_PROMPT) and GB['241'] == W.COMFY_PROMPT['241'] and GB['186'] == W.COMFY_PROMPT['186'])
+GB2 = json.loads(json.dumps(GB))
+W.comfy_add_stages(GB2, 'j')
+W.comfy_forma_only(GB2)
+ok('forma_only с ветками: остаются ветки, текстуры нет, ссылок в пустоту нет',
+   {'S_rs3', 'S_dpb50', 'S_droff', 'R_s0', 'D_roff'} <= set(GB2) and '12' not in GB2 and not [1 for k in GB2 for v in GB2[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GB2])
+try:
+    W.comfy_add_branches(json.loads(json.dumps(W.COMFY_PROMPT)), 'j', [{'name': 'x', 'set': {'resolution_x': 1}}])
+    ok('ветка с ручкой вне белого списка — ValueError', False)
+except ValueError:
+    ok('ветка с ручкой вне белого списка — ValueError', True)
 G3 = json.loads(json.dumps(W.COMFY_PROMPT))
 W.comfy_tex_overrides(G3, {'comfy_set': {'241': {'smooth_iters': 0, 'resolution': 512, 'sign_mode.qef': True}, '94': {'target_resolution': 1024}}}, 0, 1.0)
 ok('comfy_set: меняются ТОЛЬКО RemeshMesh 241 (smooth 0, разрешение 512, qef) и Upsample 94 (1024)', sorted(k for k in G0 if G0[k] != G3[k]) == ['241', '94']

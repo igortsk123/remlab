@@ -36,21 +36,15 @@ from tools.scout.konveyer import kontrakt as K  # noqa: E402
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
 
-KORPUSNYE = ('комод', 'тумба', 'тв-тумба', 'шкаф', 'обувниц', 'стенка', 'прихожая', 'консоль', 'буфет', 'сервант', 'витрина')
-BEZ_ZAZOROV = ('консоль',)              # консоль бывает открытой: без швов не брак — только в числах (решает глаз); из KORPUSNYE в отказ не идёт
-DEFAULTS = {
-    'yachejka_mm': 2.0,         # ячейка карты глубины
-    'tochek_na_yachejku': 6,    # плотность выборки поверхности (точек на ячейку фасада)
-    'min_mm': 1.2,              # щель глубже плоскости фасада не менее (и выше 3 × шума)
-    'max_dolya_glubiny': 0.25,  # глубже этой доли глубины предмета — не щель, а полка/ниша
-    'max_mm': 10.0,             # глубже — не щель, а ступень/ниша/полка/цоколь (настоящие щели на кадрах 12.12: 2–8 мм)
-    'max_shirina_mm': 30.0,     # шире — не щель, а ниша или промежуток между ножками
-    'pole': 0.06,               # край фасада, не считаем (доля ширины/высоты): кромка, цоколь, крышка
-    'dolya_shva': 0.60,         # строка/столбец — шов, если так доля серединных ячеек в щели
-    'dolya_slabogo': 0.30,      # слабый шов — от этой доли
-    'sliyanie': 3,              # соседние строки/столбцы ≤ столько — один шов
-    'max_yacheek': 1400,        # длинная сторона карты не больше (память)
-}
+def _pravila():
+    """Пороги и корпусные роли — из rules/forma-check.json (разделы proreza и rear.roles): в коде чисел и своих списков ролей нет (совет 297 P1)."""
+    with open(os.path.join(SCOUT, 'rules', 'forma-check.json'), encoding='utf-8') as fh:
+        d = json.load(fh)
+    R = {k: v for k, v in d['proreza'].items() if k != '_'}
+    return R, tuple(str(x).lower() for x in d['rear']['roles'])
+
+
+DEFAULTS, KORPUSNYE = _pravila()          # KORPUSNYE: точное совпадение роли (открытых стенок, витрин, стеллажей в rear.roles нет → ne_primenyaetsya, а не ложный брак)
 
 
 def _tochki(v, f, n, rng):
@@ -187,19 +181,25 @@ def _shvy_r(r, occ, cell_mm, glubina_mm, R, z0):
     return out
 
 
-def izmerit_vershiny(v, f, role='', R=None, png=None):
-    """Вершины/грани выровненной модели (м, y вверх) → {'status','prichina','chisla'}."""
+def izmerit_vershiny(v, f, role='', R=None, png=None, vyrovneno=None):
+    """Вершины/грани выровненной модели (м, y вверх) → {'status','prichina','chisla'}.
+    `vyrovneno` — как выровнена модель: True (план шага «форма» сработал), False (выравнивание не удалось — мера идёт по невыровненной модели, порогам в мм верить нельзя), None (модель пришла уже выровненной)."""
     R = R or DEFAULTS
-    role_l = (role or '').lower()
-    korp = any(w in role_l for w in KORPUSNYE)
-    chisla = {'rol': role, 'korpusnaya': korp}
+    role_l = (role or '').lower().strip()
+    korp = role_l in KORPUSNYE
+    chisla = {'rol': role, 'korpusnaya': korp, 'vyrovneno': vyrovneno}
     v = np.asarray(v, float)
     f = np.asarray(f)
     if not len(f):
         return {'status': NE_PROVERENO, 'prichina': 'в модели нет граней', 'chisla': chisla}
     best = None
-    for st in (1, -1):
-        m = karta_glubiny(v, f, st, R)
+    ext = v.max(0) - v.min(0)
+    storony = [('+z', v, 1), ('-z', v, -1)]
+    if ext[0] < ext[2]:                    # Ш < Г: при перепутанных осях фасад мог оказаться на боку (совет 297 P2) — смотрим и ±x (модель повёрнута на 90° вокруг вертикали)
+        vx = np.stack([v[:, 2], v[:, 1], -v[:, 0]], axis=1)
+        storony += [('+x', vx, 1), ('-x', vx, -1)]
+    for nm, vv, st in storony:
+        m = karta_glubiny(vv, f, st, R)
         if m is None:
             continue
         D, occ, cell, org, Dp = m
@@ -208,12 +208,12 @@ def izmerit_vershiny(v, f, role='', R=None, png=None):
             continue
         k = s['gor_shvov'] + s['vert_shvov']
         if best is None or k > best[0]:
-            best = (k, st, s, D, occ, cell, org)
+            best = (k, nm, s, D, occ, cell, org)
     if best is None:
         return {'status': NE_PROVERENO, 'prichina': 'карта глубины фасада не построилась (мало точек)', 'chisla': chisla}
-    k, st, s, D, occ, cell, org = best
+    k, nm, s, D, occ, cell, org = best
     chisla.update(s)
-    chisla['fasad'] = '+z' if st > 0 else '-z'
+    chisla['fasad'] = nm
     chisla['yachejka_mm'] = round(cell, 2)
     chisla['shvov_vsego'] = k
     chisla['slabyh_vsego'] = s['gor_slabyh'] + s['vert_slabyh']
@@ -250,18 +250,21 @@ def izmerit_glb(glb, role='', R=None, png=None, karta_sm=None):
             v, f = P.load(flat)
         except Exception as e:  # noqa: BLE001
             return {'status': NE_PROVERENO, 'prichina': f'файл не прочитан: {type(e).__name__}: {str(e)[:160]}', 'chisla': {'rol': role}}
+        vyr = None
         if karta_sm:
             v = np.asarray(v, float)
+            vyr = False
             try:
                 M, _sh, _rep, _why = RR.plan(v, list(karta_sm), role, force_level=True, stretch_limit=1e9, f=f, minrect=True)
                 if M is not None:
                     v = v @ np.asarray(M).T
-            except Exception:  # noqa: BLE001                      # не выровнялась — берём как есть, ниже масштаб по высоте
-                pass
+                    vyr = True
+            except Exception:  # noqa: BLE001                      # не выровнялась — берём как есть (vyrovneno=False в числах), ниже масштаб по высоте
+                vyr = False
             h = float(v[:, 1].max() - v[:, 1].min())
             if h > 0:
                 v = v * (float(karta_sm[1]) / 100.0 / h)
-        return izmerit_vershiny(v, f, role, R, png)
+        return izmerit_vershiny(v, f, role, R, png, vyrovneno=vyr)
 
 
 def po_spisku(put, R=None, pngdir=None):

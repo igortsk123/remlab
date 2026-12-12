@@ -1118,7 +1118,7 @@ def comfy_tex_overrides(api: dict, params: dict, sm_n: int, tex_cfg: float) -> N
         api['298']['inputs']['camera_angle_x'] = float(params['fov'])
 
 
-COMFY_SET_OK = {('241', 'smooth_iters'), ('241', 'resolution'), ('241', 'band'), ('241', 'sign_mode.qef'), ('94', 'target_resolution'), ('12', 'steps'), ('186', 'target_face_count')}
+COMFY_SET_OK = {('241', 'smooth_iters'), ('241', 'project_back'), ('3', 'seed'), ('241', 'resolution'), ('241', 'band'), ('241', 'sign_mode.qef'), ('94', 'target_resolution'), ('12', 'steps'), ('186', 'target_face_count')}
 COMFY_STAGES = {'sraw': '92', 'sremesh': '241', 'sdecim': '186'}   # этапы формы: после VaeDecodeShapeTrellis · после RemeshMesh · после DecimateMesh (план владельца, шаг 1)
 
 
@@ -1127,6 +1127,34 @@ def comfy_add_stages(api: dict, jid: str) -> None:
     for nm, nid in COMFY_STAGES.items():
         api['M_' + nm] = {'class_type': 'MeshToFile3D', 'inputs': {'mesh': [nid, 0]}}
         api['S_' + nm] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-stg_{nm}', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['M_' + nm, 0]}}
+
+
+def comfy_add_branches(api: dict, jid: str, branches: list) -> list:
+    """Постобработка ОДНОЙ генерации (совет 296 п. 1; план v3 №1–3): на каждую ветку — копия RemeshMesh 241 (со своими ручками) и копия DecimateMesh 186 от неё, обе сетки отдельными GLB
+    (`<jid>-stg_r<имя>`, `-stg_d<имя>`) в ТОМ ЖЕ графе: структура и форма (узлы 3, 18, 23, 92) считаются один раз. Ветка `remesh: False` — упрощение прямо от сырой сетки (Remesh OFF).
+    `set` — только из белого списка ручек 241. Возвращает имена выходных файлов (без префикса задания)."""
+    names = []
+    for br in branches:
+        nm = str(br['name'])
+        if not nm.replace('_', '').isalnum():
+            raise ValueError(f'ветка: неверное имя {nm!r}')
+        src = api['241']['inputs']['mesh']
+        if br.get('remesh', True):
+            api['R_' + nm] = json.loads(json.dumps(api['241']))
+            for key, val in (br.get('set') or {}).items():
+                if ('241', key) not in COMFY_SET_OK:
+                    raise ValueError(f'ветка {nm}: 241.{key} нет в белом списке')
+                api['R_' + nm]['inputs'][key] = val
+            src = ['R_' + nm, 0]
+            api['M_r' + nm] = {'class_type': 'MeshToFile3D', 'inputs': {'mesh': src}}
+            api['S_r' + nm] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-stg_r{nm}', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['M_r' + nm, 0]}}
+            names.append('r' + nm)
+        api['D_' + nm] = json.loads(json.dumps(api['186']))
+        api['D_' + nm]['inputs']['mesh'] = src
+        api['M_d' + nm] = {'class_type': 'MeshToFile3D', 'inputs': {'mesh': ['D_' + nm, 0]}}
+        api['S_d' + nm] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-stg_d{nm}', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['M_d' + nm, 0]}}
+        names.append('d' + nm)
+    return names
 
 
 def comfy_forma_only(api: dict) -> None:
@@ -1500,6 +1528,9 @@ class ComfyBackend:
         comfy_tex_overrides(api, params, sm_n, tex_cfg)
         if params.get('stages'):
             comfy_add_stages(api, jid)
+        branch_names = comfy_add_branches(api, jid, params['branches']) if params.get('branches') else []      # постобработка той же генерации: несколько Remesh/упрощений в одном графе
+        if params.get('cam'):                                                  # камера: FOV узла 242 (MoGe-2) — текстом в историю ComfyUI (выход, граф результата не меняет); нет узла PreviewAny — ниже повтор без него
+            api['S_fov'] = {'class_type': 'PreviewAny', 'inputs': {'source': ['242', 0]}}
         dump = os.environ.get('PIXTEX_COMFY_DUMP') == '1'
         if dump:                                                              # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
             api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
@@ -1513,8 +1544,17 @@ class ComfyBackend:
         th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
         th.start()
         try:
-            req = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
-            r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            def post_prompt():
+                rq = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
+                try:
+                    return json.loads(urllib.request.urlopen(rq, timeout=60).read())
+                except urllib.error.HTTPError as he:
+                    body = he.read().decode('utf-8', 'replace')
+                    if 'S_fov' in api and 'S_fov' in body:                     # в этой сборке ComfyUI нет PreviewAny — камеру не пишем, остальное как было
+                        del api['S_fov']
+                        return post_prompt()
+                    raise RuntimeError(f'граф не принят (HTTP {he.code}): ' + body[:600])
+            r = post_prompt()
             if r.get('node_errors'):
                 raise RuntimeError('граф не принят: ' + json.dumps(r['node_errors'], ensure_ascii=False)[:500])
             pid = r['prompt_id']
@@ -1540,11 +1580,17 @@ class ComfyBackend:
         outs = [x for x in allouts if '-vox' not in os.path.basename(x) and '-stg_' not in os.path.basename(x)]
         import shutil
         stage_names = []
-        for nm in COMFY_STAGES:                                                # промежуточные сетки — рядом с итоговой: `<job>.<имя>.glb` (отдаются по ?v=<имя>, драйвер скачивает через variant_files)
-            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-stg_{nm}*.glb')), key=os.path.getmtime)
-            if got and params.get('stages'):
+        for nm in list(COMFY_STAGES) + branch_names:                           # промежуточные сетки — рядом с итоговой: `<job>.<имя>.glb` (отдаются по ?v=<имя>, драйвер скачивает через variant_files)
+            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-stg_{nm}_*.glb')), key=os.path.getmtime)
+            if got and (params.get('stages') or nm in branch_names):
                 shutil.copyfile(got[-1], path[:-4] + f'.{nm}.glb')
                 stage_names.append(nm)
+        cam_fov = None
+        try:                                                                   # FOV камеры (MoGe-2, узел 242), градусы: текст выхода S_fov в истории ComfyUI
+            tx = ((hist.get('outputs') or {}).get('S_fov') or {}).get('text')
+            cam_fov = float(str(tx[0] if isinstance(tx, list) else tx).strip().strip('()[]').split(',')[0]) if tx else None
+        except (TypeError, ValueError, IndexError):
+            cam_fov = None
         dumpres = {}
         if dump:
             try:
@@ -1570,7 +1616,7 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': tex12['steps'], 'tex_seed': tex12['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'up': api['94']['inputs']['target_resolution'], 'variant_files': stage_names, 'fov': params.get('fov'), 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': tex12['steps'], 'tex_seed': tex12['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'variant_files': stage_names, 'fov': params.get('fov'), 'camera_fov_deg': cam_fov, 'branches': [b.get('name') for b in (params.get('branches') or [])], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
     def on_error(self, e: BaseException) -> dict:
