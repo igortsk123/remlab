@@ -197,13 +197,42 @@ def test_naklon_snyat():
     assert deg < 1.0, deg
 
 
-def test_rastyazhka_bolshe_20_pct_peredelka():
+def test_rastyazhka_bolshe_75_pct_peredelka():
     v, f = stol()
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                # глубина карточки на 50 % больше формы: размер маскировал бы кривую форму
+    t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])               # высота карточки вчетверо больше формы: размер маскировал бы кривую форму
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_proshla' and 'растяжка' in r.prichina and not r.vyhod, (r.status, r.prichina)
     assert not os.path.exists(t.novyj_put('glb_forma')), 'glb_forma не должен писаться при ne_proshla'
-    assert r.chisla['rastyazhka_max_pct'] > 20 and r.chisla['syroj_sm'] and r.chisla['ravnyj_sm']          # числа до растяжки — есть и при отказе
+    assert r.chisla['rastyazhka_max_pct'] > 75 and r.chisla['syroj_sm'] and r.chisla['ravnyj_sm']          # числа до растяжки — есть и при отказе
+
+
+def test_rastyazhka_20_75_pct_glazom():
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['proporcii'] and not r.vyhod, (r.status, r.prichina)
+    assert 20 < r.chisla['rastyazhka_max_pct'] <= 75 and 'gruppa_peredelki' not in r.chisla and not os.path.exists(t.novyj_put('glb_forma'))
+    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # в полосе «глазом» проверки идут дальше: настоящий брак её перебивает
+    r = s_zaglushkoj(fake_forma_check('огрех', причины=['дыры в оболочке: 1']), lambda: SF.run(t, k))
+    assert r.status == 'ne_proshla' and r.chisla['prichina_kod'] == 'dyra', r.prichina
+
+
+def test_otkazy_vyravnivaniya_brak_ili_glazom():
+    brak = lambda why, rep=None: SF._otkaz_brak(why, rep or {}, SF.DEFAULTS)
+    assert not brak('стойки наклонены вбок на 13.5° (> 5°): форма переделывается', {'наклон_стоек_град': [13.5, 1.0]})
+    assert brak('стойки наклонены вбок на 16.0° (> 5°): форма переделывается', {'наклон_стоек_град': [-16.0, 1.0]})
+    assert not brak('зад уже переда на 9 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 9.0})
+    assert brak('зад уже переда на 30 % (> 5 %) у прямоугольного предмета: форма переделывается', {'зад_уже_переда_%': 30.0})
+    assert not brak('оси карточки переставлены? сходится только в порядке Г-В-Ш') and not brak('сторож углов: перед_верх 89.9° → 87.6°: хуже исходного')
+    assert not brak('сторож: повёрнут в плане на 9° (допуск 2°)')
+    assert brak('незнакомый отказ')
+
+
+def test_perestavlennye_osi_kartochki_glazom():
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=[60.0, 74.0, 140.0])
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and 'оси карточки переставлены' in r.prichina, (r.status, r.prichina)
 
 
 def test_ogrekh_formy_ne_proshla():
@@ -333,7 +362,7 @@ def test_kod_prichiny_po_paragrafu_6():
 
 def test_kod_prichiny_v_rezultate():
     v, f = stol()
-    t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])                               # растяжка > 20 %
+    t, k = mk_tovar(v, f, card=[140.0, 300.0, 60.0])                              # растяжка > 75 %
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_proshla' and r.prichina.startswith('proporcii: ') and r.chisla['prichina_kod'] == 'proporcii' and r.chisla['gruppa_peredelki'] == 'A', r.prichina
     v, f = stol(srednyaya_mm=30.0)

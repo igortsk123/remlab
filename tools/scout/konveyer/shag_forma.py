@@ -43,7 +43,8 @@ except ImportError:                                    # pragma: no cover
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
 
 DEFAULTS = {
-    'rastyazhka_peredelka': 0.20,      # растяжка по оси от равного масштаба > 20 % — форма переделывается (план P0-5); меряется на 70 GLB, правится только по замеру
+    'rastyazhka_peredelka': 0.20,      # растяжка по оси от равного масштаба ≤ 20 % — годна; больше — глазом (до rastyazhka_brak). Это же число читает splyushch.py
+    'rastyazhka_brak': 0.75,           # > 75 % — брак: на годных по глазу доходит до 72 % (консоль 228055), негодные — 82 % и 202 %
     # ── три полосы вместо одного порога (план konveyer-dorabotka-02 § 4.1; замеры — T-20261212-10): «годна» — идёт дальше; «глазом» — ne_provereno, 0 долл.;
     # «брак» — ne_proshla, платная переделка. Все числа полос — только здесь (клин передаётся в forma_check через её правила).
     'noga_dopusk_mm': 4.0,             # нога «касается пола», если зазор ≤ max(noga_dopusk_mm, noga_dopusk_dolya × высота): у стола 76 см это 7,6 мм (TG 5032)
@@ -52,6 +53,10 @@ DEFAULTS = {
     'noga_brak_dolya': 0.02,
     'klin_glazom_grad': 8.0,           # противоположные грани не параллельны: ≤ 8° — годна; 8–12° — глазом (Дигарс 9,6° брак глазом, Ивейн 10,42° сомнение: градус один не разделяет)
     'klin_brak_grad': 12.0,            # > 12° — брак (TG 5038)
+    # отказы выравнивания (mesh_rovno_razmer): отказ там без файла, здесь решаем — брак или глазом
+    'stojki_brak_grad': 15.0,          # стойки вбок: до 15° глазом (раскинутые ножки — замысел: детский стул 974405, 13,5°, годен)
+    'zad_brak_pct': 15.0,              # зад уже переда: до 15 % глазом
+    'glazom_otkazy': ('оси карточки переставлены', 'сторож'),        # вопрос к карточке или к нашей обработке, а не к форме модели — переделка не поможет
     'noga_zona': 0.12,                 # ножки ищем в нижней полосе такой доли высоты предмета
     'noga_max_dolya': 0.35,            # пятно шире этой доли габарита в плане — цоколь/корпус, не ножка
     'noga_min_nozhek': 2,              # меньше двух раздельных ножек — проверка не применима (цоколь, одна опора)
@@ -276,6 +281,17 @@ def _pravila_formy(FC, R: dict) -> dict:
     return d
 
 
+def _otkaz_brak(why: str, rep: dict, R: dict) -> bool:
+    """Отказ выравнивания → брак (True) или глазом (False). Незнакомый отказ — брак, как было."""
+    if why.startswith(tuple(R['glazom_otkazy'])):
+        return False
+    if why.startswith('стойки наклонены'):
+        return max(abs(float(a)) for a in rep.get('наклон_стоек_град') or [90.0]) > R['stojki_brak_grad']
+    if why.startswith('зад уже переда'):
+        return float(rep.get('зад_уже_переда_%', 100.0)) > R['zad_brak_pct']
+    return True
+
+
 def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
     """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
     import mesh_rovno_razmer as RR
@@ -310,12 +326,24 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['rastyazhka_osi_pct'] = [round(100 * (float(x) - 1), 1) for x in iskaz]       # Ш, В, Г: + тянем, − сжимаем, от равного масштаба
         chisla['rastyazhka_max_pct'] = rep.get('растяжка_макс_%')
         chisla['apply_status'] = rep.get('статус')
-        if rep.get('растяжка_макс_%') is not None and rep['растяжка_макс_%'] > 100 * R['rastyazhka_peredelka']:
-            return NE_PROSHLA, (f'растяжка по оси {rep["растяжка_макс_%"]:g} % > {100 * R["rastyazhka_peredelka"]:g} %: форма переделывается, '
-                                f'размер её не маскирует (сырая без прежней растяжки {chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см)'), chisla
+        glazom: list[str] = []                                                                     # полоса «глазом»: не брак и не «годна» — ждёт вердикта, 0 долл.
+        pct = rep.get('растяжка_макс_%')
+        if pct is not None and pct > 100 * R['rastyazhka_peredelka']:
+            tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_peredelka"]:g} % (брак от {100 * R["rastyazhka_brak"]:g} %), сырая без прежней растяжки '
+                     f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')
+            if pct > 100 * R['rastyazhka_brak']:
+                return NE_PROSHLA, tekst, chisla
+            glazom.append(tekst + ' — решает глаз')
         if not rep.get('готово'):
             why = str(rep.get('причина') or 'apply без причины')
-            return (NE_PROVERENO if any(s in why for s in NE_MERIT_PRICHINY) else NE_PROSHLA), why, chisla
+            if any(s in why for s in NE_MERIT_PRICHINY):
+                return NE_PROVERENO, why, chisla
+            if not glazom:                                                                         # растяжка в полосе «глазом» — отказ «> 60 %, файла нет» это она же
+                if _otkaz_brak(why, rep, R):
+                    return NE_PROSHLA, why, chisla
+                glazom.append(why.split(': форма')[0] + ' — решает глаз')
+            chisla['glazom'] = glazom
+            return NE_PROVERENO, 'глазом: ' + '; '.join(glazom), chisla
         chisla['zamer_posle'] = rep.get('замер_после')
         chisla['ugly_formy'] = rep.get('углы_формы')
         # «проверить» от apply — только в числа: углы судит сторож `forma_check` (forma_pryamo) на выпрямленной форме, растяжку — порог выше;
@@ -335,7 +363,6 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             ne_prov = list(fc.get('не_проверено') or []) or ['огрех без причины' if fc.get('итог') == 'огрех' else 'нет причины']      # ждёт глаза, 0 долл., не переделка
         else:
             ne_prov = []
-        glazom: list[str] = []                                                                     # полоса «глазом»: не брак и не «годна» — ждёт вердикта, 0 долл.
         # опоры
         zh = any(w in (kar['role'] + ' ' + kar['name']).lower() for w in R['nogi_ne_zhdem'])
         if zh:
