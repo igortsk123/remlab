@@ -60,12 +60,14 @@ def put_odno(vse: dict) -> list[str]:
     return sorted(out)
 
 
-def kadry_tovara(nomer: str) -> tuple[list[dict], bool]:
-    """→ ([{view, path, godnyj, kod, slovami}], кадры известны)."""
+def kadry_tovara(nomer: str, row: dict | None, foto_karty: str | None) -> tuple[list[dict], bool]:
+    """→ ([{view, path, godnyj, kod, slovami}], кадры известны). `row` — запись inputs.json вырезки, как у шага put (магазин без ракурсов → фото карточки)."""
     import views_gate as VG
     r = VG.rules()
-    pv = VG.product_views(nomer, None, r)
+    pv = VG.product_views(nomer, row, r)
     godnye = {u['view'] for u in pv['usable']}
+    if godnye == {'card'}:
+        return ([{'view': 'card', 'path': foto_karty, 'godnyj': True, 'kod': '', 'slovami': ''}] if foto_karty else []), True
     otv = {x['view']: x['reason'] for x in pv['rejected']}
     out = []
     for p in sorted(glob.glob(os.path.join(VG.foto_dir(r), pv['key'], 'v*.png'))):
@@ -77,8 +79,9 @@ def kadry_tovara(nomer: str) -> tuple[list[dict], bool]:
     return out, pv['known']
 
 
-def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=kadry_tovara) -> dict:
+def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=kadry_tovara, vyrezki: str | None = None) -> dict:
     kartochki = kartochki or {}
+    vhody = (S.chitat_json(os.path.join(vyrezki, 'inputs.json')) or {}) if vyrezki else {}
     vse, _ = S.chitat_progony(progony)
     os.makedirs(os.path.join(out, 'foto-kadry'), exist_ok=True)
     gr = {g: [] for g, _, _ in GRUPPY}
@@ -86,7 +89,7 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
     nomera = put_odno(vse)
     for k in nomera:
         kart = kartochki.get(k) or {}
-        spisok, izvestno = kadry(k)
+        spisok, izvestno = kadry(k, vhody.get(k), S.foto_tovara(k, vse[k], vyrezki))
         godnyh = sum(x['godnyj'] for x in spisok)
         g = gruppa(len(spisok), godnyh, izvestno)
         cells = ''
@@ -118,8 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--progon', action='append', required=True)
     ap.add_argument('--vyhod', required=True)
     ap.add_argument('--kartochki', action='append')
+    ap.add_argument('--vyrezki', help='папка фото товаров без фона с inputs.json (как у шага put)')
     a = ap.parse_args(argv)
-    res = sobrat(a.progon, a.vyhod, S.chitat_kartochki(a.kartochki))
+    res = sobrat(a.progon, a.vyhod, S.chitat_kartochki(a.kartochki), vyrezki=a.vyrezki)
     print(res)
     return 0 if res['n'] else 1
 

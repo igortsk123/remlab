@@ -43,7 +43,7 @@ def test_stranica_tolko_odno_foto(tmp_path, monkeypatch):
         (papka / 'pasport.json').write_text(json.dumps(d), encoding='utf-8')
     monkeypatch.setattr(F.S, 'foto_jpg', lambda src, dst, storona=0: open(dst, 'wb').close())
 
-    def kadry(nomer):
+    def kadry(nomer, row, foto_karty):
         return [{'view': 'v0.png', 'path': 'x', 'godnyj': True, 'kod': '', 'slovami': ''},
                 {'view': 'v1.png', 'path': 'x', 'godnyj': False, 'kod': 'obrezan', 'slovami': 'товар касается края кадра (обрезан)'}], True
 
