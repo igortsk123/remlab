@@ -18,14 +18,9 @@ sys.path.insert(0, ROOT)
 sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
 sys.path.append(os.path.join(ROOT, 'tools', 'scout', 'salad', 'trellis'))
 
-# имя папки → (номер товара, карточка Ш×В×Г см, роль)
-TOVARY = {
-    'shkaf': ('112923_16949424525961196107', (87.0, 242.0, 52.0), 'шкаф'),
-    'komod': ('112923_15809977583706059259', (80.0, 91.0, 40.0), 'комод'),
-    'divan': ('112923_13755710248006612839', (205.0, 92.0, 112.0), 'диван'),
-    'stul': ('112923_4931844241000074255', (60.0, 82.0, 60.0), 'стул'),
-    'stol': ('112923_15180338770039859672', (140.0, 73.9, 60.0), 'стол обеденный'),
-}
+# имя папки → (номер товара, карточка Ш×В×Г см, роль) — данные замера лежат в rules, не в коде (conveyor_ids)
+with open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'izmer-pix-tovary.json'), encoding='utf-8') as _f:
+    TOVARY = {k: (v[0], tuple(v[1]), v[2]) for k, v in json.load(_f)['tovary'].items()}
 VYREZKI = os.path.expanduser('~/remlab-logs/T-20261211-konveyer/suho75/vyrezki')
 COMFY_MODELI = os.path.expanduser('~/remlab-logs/T-20261211-konveyer/utro-modeli')   # второй baseline: модели прогона 52 (шаблон Comfy) этих же товаров
 
