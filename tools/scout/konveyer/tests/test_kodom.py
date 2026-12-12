@@ -31,7 +31,7 @@ def test_platnyj_shag_tovaru_kodom_mashina_ne_nuzhna(tmp_path):
     for t in (kod, obych, chuzhaya):
         os.makedirs(t.papka)
     json.dump({'role': 'картина', 'sm': [60, 80, 2.5]}, open(os.path.join(kod.papka, KD.ZAPIS), 'w'))
-    json.dump({'role': 'ковёр'}, open(os.path.join(chuzhaya.papka, KD.ZAPIS), 'w'))
+    json.dump({'role': 'диван'}, open(os.path.join(chuzhaya.papka, KD.ZAPIS), 'w'))
     R = {'sh': {'mashina': True}, 'bez': KD.est}
     assert not RUN.nuzhna_mashina(R, kod) and RUN.nuzhna_mashina(R, obych) and RUN.nuzhna_mashina(R, chuzhaya)
     assert RUN.nuzhna_mashina({'sh': {'mashina': True}, 'bez': None}, kod) and not RUN.nuzhna_mashina({'sh': {}, 'bez': None}, obych)
@@ -150,6 +150,70 @@ def test_kover_ne_mesh(progon):
     papka, p = pas[KOVER]
     assert 'gen' not in p or not p['gen']
     assert not [f for f in os.listdir(papka) if f.endswith('.glb')] and not os.path.exists(os.path.join(papka, KD.ZAPIS))
+
+
+def test_kover_s_kadrom_sverhu_ploskost_kodom(tmp_path):
+    """Есть кадр сверху и размер — ковёр получает файл модели (директор 12.12, TG 5625): плоскость по размеру, фон и тень кадра срезаны."""
+    _libs()
+    import trimesh
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import vhod_mcp as V
+    f75, vyr, k = str(tmp_path / 'foto75'), str(tmp_path / 'vyr'), KOVER.replace(':', '_', 1)
+    os.makedirs(os.path.join(f75, k))
+    im = Image.new('RGB', (1268, 840), (244, 243, 241))
+    ImageDraw.Draw(im).rectangle([110, 90, 1150, 750], fill=(120, 110, 100))
+    ImageDraw.Draw(im).rectangle([100, 100, 109, 760], fill=(215, 214, 212))             # тонкая тень слева в ковёр не входит
+    im.save(os.path.join(f75, k, 'v0.png'))
+    json.dump({'sh': 160, 'g': 230, 'istochnik': 'MCP'}, open(os.path.join(f75, k, 'kover.json'), 'w'))
+    res = V.sobrat([KOVER], {'vyrezki': str(tmp_path / 'iz'), 'roli': {KOVER: 'ковёр'}}, {}, f75, str(tmp_path / 'iz'), vyr)
+    assert res['ostalis'] == [KOVER] and res['itog']['pometki'] == {KOVER: KD.POMETKA_KOVER} and res['dop']['razmery'][KOVER]['g'] == 230, res
+    kontekst = K.Kontekst(papka_progona=str(tmp_path / 'progon'), suho=True, potolok=0.0, dop=res['dop'])
+    RUN.vypolnit_tovary([KOVER], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    RUN.vypolnit_tovary([KOVER], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    papka = K.papka_tovara(kontekst.papka_progona, KOVER)
+    p = json.load(open(os.path.join(papka, 'pasport.json'), encoding='utf-8'))
+    assert p['itog']['status'] == 'gotovo' and p['gen']['model'] == 'rug_plane' and p['dollary_vsego'] == 0, (p['itog'], p.get('gen'))
+    sc = trimesh.load(os.path.join(papka, 'glb.glb'))
+    assert [round(float(x), 2) for x in sc.extents] == [2.3, 0.0, 1.6], sc.extents          # длинная сторона фото — длинный размер, лежит на полу
+    tex = list(sc.geometry.values())[0].visual.material.baseColorTexture
+    assert abs(tex.width / tex.height - 1041 / 661) < 0.01, tex.size
+
+
+def test_pled_i_polka_doska_ploskostyu_a_polka_korob_net(tmp_path):
+    """Плед/покрывало и полка-доска — плоскость с фото (TG 5589): по типу; полка-короб остаётся обычной 3D-моделью."""
+    _libs()
+    import trimesh
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import vhod_mcp as V
+    assert KD.ploskij('плед') and KD.ploskij('покрывало') and not KD.ploskij('подушка')
+    assert KD.ploskij('полка', {'sh': 80, 'g': 25, 'v': 3}) and not KD.ploskij('полка', {'sh': 25, 'g': 25, 'v': 136}) and not KD.ploskij('полка', {'sh': 80, 'g': 25})
+    assert not KD.mozhet('плед') and not KD.mozhet('полка')
+    pled, doska = '9:200001', '9:200002'
+    f75, vyr = str(tmp_path / 'foto75'), str(tmp_path / 'vyr')
+    for n in (pled, doska):
+        os.makedirs(os.path.join(f75, n.replace(':', '_', 1)))
+        im = Image.new('RGBA', (800, 600), (0, 0, 0, 0))                          # сложенный плед: не прямоугольник и не в пропорциях изделия
+        ImageDraw.Draw(im).ellipse([150, 150, 650, 450], fill=(120, 90, 60, 255))
+        im.save(os.path.join(f75, n.replace(':', '_', 1), 'v0.png'))
+    sverhu = Image.new('RGBA', (900, 700), (0, 0, 0, 0))                          # седьмой кадр пледа — разложен сверху: берётся он
+    ImageDraw.Draw(sverhu).rectangle([80, 100, 817, 620], fill=(40, 110, 60, 255))
+    sverhu.save(os.path.join(f75, pled.replace(':', '_', 1), 'v7.png'))
+    dop = {'vyrezki': str(tmp_path / 'iz'), 'roli': {pled: 'плед', doska: 'полка'},
+           'kartochki': {pled: {'name': 'Плед Тест 120x170'}}, 'razmery': {doska: {'sh': 80, 'g': 25, 'v': 3}}}
+    res = V.sobrat([pled, doska], dop, {}, f75, str(tmp_path / 'iz'), vyr)
+    assert res['ostalis'] == [pled, doska] and res['itog']['pometki'] == {pled: 'плед — кодом', doska: 'полка-доска — кодом'}, res['itog']
+    kontekst = K.Kontekst(papka_progona=str(tmp_path / 'progon'), suho=True, potolok=0.0, dop=res['dop'])
+    RUN.vypolnit_tovary([pled, doska], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    RUN.vypolnit_tovary([pled, doska], kontekst, RUN.zagruzit_konfig(), podmena={'list': (_list, 'test')}, log=lambda *a: None)
+    for n, gabarit, ozhidaem in ((pled, [1.7, 0.0, 1.2], (40, 110, 60)), (doska, [0.8, 0.0, 0.25], (120, 90, 60))):
+        papka = K.papka_tovara(kontekst.papka_progona, n)
+        with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as f:
+            p = json.load(f)
+        assert p['itog']['status'] == 'gotovo' and p['dollary_vsego'] == 0, (p['itog'], p.get('gen'))
+        sc = trimesh.load(os.path.join(papka, 'glb.glb'))
+        assert [round(float(x), 2) for x in sc.extents] == gabarit, sc.extents
+        cvet = list(sc.geometry.values())[0].visual.material.baseColorTexture.convert('RGB').getpixel((5, 5))
+        assert all(abs(a - b) < 12 for a, b in zip(cvet, ozhidaem)), cvet          # вид сверху, а без него — цвет изделия, не белый фон
 
 
 def test_napolnoe_zerkalo_kodom_ne_delaetsya(progon):

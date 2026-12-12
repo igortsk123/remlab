@@ -7,10 +7,11 @@
      Товара вообще нет в MCP (нет его записи) → тоже не входит: «нет в MCP».
   3. Исключение — текстиль без высоты по природе (`dimless.TEKSTIL_BEZ_VYSOTY`: подушка, плед, шторы): две меры достаточны, третью даёт модель на шаге «форма». Подставных размеров нет:
      приор роли, пропорция меша и правило формы (`dimless.NOT_REFERENCE_RX`) в конвейер не идут.
-  4. Фото входа у divan.ru — СНАЧАЛА из MCP (ADR-0452 «фото для меша — всегда самое крупное», TG 5432/5436): первый кадр, прошедший ворота ракурсов (`views_gate`: v0, если годен),
-     с РОДНОЙ альфой магазина, без повторной вырезки сетью — штатный путь `divan_alpha.native_cut` → `cutout_one.make_input(native=…)`, метка `divan-mcp-alpha`, свой холст кадра.
-     Кадр не вырезка / все кадры отсеяны воротами / сторож размера или метка роли не пропустили → прежняя вырезка каталога, причина в `itog['staraya_iz_kataloga']`.
-     Нет и каталога → `--sdelannye` (вход ЕДИНОГО модуля `salad/trellis/make_inputs.py`); сырой `foto75/<ключ>/v0.png` без метки `origin` не берётся (gen отказывает всю пачку).
+  4. Фото входа у divan.ru — первый кадр MCP, v0 (владелец TG 5604/5605; ADR-0452 «фото для меша — всегда самое крупное»): ворота ракурсов его не отвергают.
+     Как его брать, решает КЛАСС кадра (`klass_foto.py`, TG 5608–5611): `gotovo` → родная альфа магазина без повторной вырезки (`divan_alpha.native_cut`, метка `divan-mcp-alpha`);
+     `studiya` → наша вырезка сетью по тому же кадру (`cutout_one.make_input`); `interyer` → главным не идёт, товар в список «найти другие фото» (`itog['nayti_drugie_foto']`),
+     прежней вырезкой не подменяем. При сомнении — строже, никогда «как есть»; роль со своим шагом вырезки (зеркало) родную альфу не берёт.
+     Вырезка не вышла (сторож размера, негодная маска) / кадров в MCP нет → прежняя вырезка каталога, причина в `itog['staraya_iz_kataloga']`.
   5. Роли из канона `no_3d_roles` (`rules/asset-strategies.json`: ковёр, картина) — не нейросеть: плоскость рисует код (`procedural_plane` / `wall_art`; TG 4964/4611, 4349, 5056). Это не «не годен»,
      а «рисует код» — на входе не нужны; строка — `asset_strategy.NO_3D_LINE` + «плоскость рисует код». Своего списка ролей и своей строки здесь нет.
   6. Магазины MCP — из `rules/views-gate.json` (`mcp_shops`), не из кода; `--magaziny` только переопределяет для пробы.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,12 +36,14 @@ if SCOUT not in sys.path:
 import dimless as DL  # noqa: E402
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles`
 import views_gate as VG  # noqa: E402  канон `mcp_shops`
+from . import klass_foto as KF  # noqa: E402
 
 LINE_NET_RAZMEROV = 'нет размеров в MCP'
 LINE_NET_V_MCP = 'нет в MCP'
 LINE_NET_V_KARTE = 'нет размеров в карточке'            # магазин без MCP: 2 меры из 3 (не текстиль) — не входит
 LINE_NET_VYREZKI = 'нет вырезки: ни в каталоге, ни в MCP'
 LINE_NET_METKI = 'нет вырезки с меткой происхождения: в MCP кадры есть, вход единым модулем (make_inputs.py) не сделан'
+LINE_NUZHNO_FOTO = 'нужно другое фото'
 OSI = ('sh', 'g', 'v')
 
 
@@ -75,6 +79,9 @@ def _est(x) -> bool:
         return False
 
 
+POMETKA_BEZ_RAZMERA = 'нет размера в MCP — размер не сверен'
+
+
 def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
     """Решение по одному товару → {'reshenie': ok|tekstil|otsev|kodom, 'razmery': {...}|None, 'prichina': str}.
     mcp: None — товара нет в MCP (нет записи); {} или нули — MCP молчит по размерам. divan=False — не наш MCP-магазин: размеры карточки как есть, отсев делает шаг put прежним текстом."""
@@ -84,13 +91,16 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
     card = card or {}
     if not divan:
         z = {x: float(card.get(x) or 0) for x in OSI}
-        z['istochnik'] = {x: 'karta' for x in OSI if _est(z[x])}
+        svoi = card.get('istochnik') if isinstance(card.get('istochnik'), dict) else {}         # найденное вручную несёт свой источник
+        z['istochnik'] = {x: svoi.get(x, 'karta') for x in OSI if _est(z[x])}
         n = sum(1 for x in OSI if _est(z[x]))
         if n == 3:
             return {'reshenie': 'ok', 'razmery': z, 'prichina': 'магазин без MCP: размеры карточки как есть'}
         if n == 2 and DL.bez_vysoty_po_prirode(r) and not _est(z['v']):
             return {'reshenie': 'tekstil', 'razmery': z, 'prichina': 'текстиль без высоты по природе: 2 из 3, высота — с модели'}
-        return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_V_KARTE}: известно {n} из 3 мер, не текстиль'}   # то же правило, что для MCP (слово владельца TG 5053; директор 12.12)
+        if DL.mozhno_bez_razmerov(r):                              # декор можно без размеров, напольное — нет (владелец TG 5663)
+            return {'reshenie': 'ok', 'razmery': z, 'prichina': '', 'pometka': POMETKA_BEZ_RAZMERA}
+        return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_V_KARTE}: известно {n} из 3 мер, не декор — ждёт размера'}
     if mcp is None:
         return {'reshenie': 'otsev', 'razmery': None, 'prichina': LINE_NET_V_MCP}
     z, ist = {}, {}
@@ -101,13 +111,17 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
             z[x], ist[x] = float(card[x]), 'karta (MCP молчит по этой мере)'
         else:
             z[x] = 0.0
+    if isinstance(card.get('istochnik'), dict):                # размер найден не в MCP (страница магазина, чертёж) — источник идёт в паспорт
+        ist.update({x: card['istochnik'][x] for x in OSI if x in card['istochnik'] and ist.get(x) != 'mcp'})
     z['istochnik'] = ist
     n = sum(1 for x in OSI if _est(z[x]))
     if n == 3:
         return {'reshenie': 'ok', 'razmery': z, 'prichina': ''}
     if n == 2 and DL.bez_vysoty_po_prirode(r) and not _est(z['v']):
         return {'reshenie': 'tekstil', 'razmery': z, 'prichina': 'текстиль без высоты по природе: 2 из 3, высота — с модели'}
-    return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не текстиль'}
+    if DL.mozhno_bez_razmerov(r):
+        return {'reshenie': 'ok', 'razmery': z, 'prichina': '', 'pometka': POMETKA_BEZ_RAZMERA}
+    return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не декор — ждёт размера'}
 
 
 def _sdelannyj(papka, nomer: str, k: str):
@@ -126,49 +140,79 @@ def _sdelannyj(papka, nomer: str, k: str):
     return (p, row) if sha_fayla(p) == row['input_png_sha256'] else None
 
 
+def _dlya_seti(raw: bytes, r: dict) -> bytes:
+    """Кадр для вырезки сетью, прозрачное — на белом. Снимок с фоном (прямоугольник) — только сам снимок, без полей вокруг; предмет с уже снятым фоном поля сохраняет (сети нужен фон вокруг)."""
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as src:
+        im = src.convert('RGBA')
+    a = im.getchannel('A')
+    if KF.zapolnenie(a) >= KF.pravila(r)['pryamougolnik_ot']:
+        im = im.crop(a.point(lambda v: 255 if v >= KF.ALFA else 0).getbbox())
+    fon = Image.new('RGBA', im.size, (255, 255, 255, 255))
+    fon.alpha_composite(im)
+    out = io.BytesIO()
+    fon.convert('RGB').save(out, 'PNG')
+    return out.getvalue()
+
+
 def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pravila_vorot=None):
-    """Вход из кадра MCP с родной альфой → (строка inputs.json, '') и PNG в `dst`; не вышло → (None, причина простыми словами). Без сети: кадры уже скачаны в `foto75`."""
-    k = nomer.replace(':', '_', 1)
-    papka = os.path.join(foto75, k)
-    if not os.path.isdir(papka):
-        return None, 'в MCP нет фото'
-    pv = VG.product_views(nomer, {'image_url': '-'}, dict(VG.rules(pravila_vorot), foto75_dir=foto75))
-    godnye = [u['view'] for u in pv['usable'] if u['view'] != 'card']
-    if pv['known'] and not pv['usable']:
-        return None, 'ни один кадр MCP не прошёл ворота ракурсов'
-    kadr = godnye[0] if godnye else 'v0.png'
-    foto = os.path.join(papka, kadr)
+    """Вход из v0 MCP → (строка inputs.json, '') и PNG в `dst`; не вышло → (None, причина простыми словами). Без сети: кадры уже скачаны в `foto75`."""
+    foto = os.path.join(foto75, nomer.replace(':', '_', 1), 'v0.png')
     if not os.path.isfile(foto):
         return None, 'в MCP нет фото'
     for d in ('salad', os.path.join('salad', 'trellis')):
         if os.path.join(SCOUT, d) not in sys.path:
             sys.path.append(os.path.join(SCOUT, d))
+    from PIL import Image
     import divan_alpha as DA
     with open(foto, 'rb') as f:
         raw = f.read()
-    got = DA.native_cut(raw, DA.load_rules())
-    if got is None:
-        return None, 'кадр MCP не вырезка (непрозрачные края)'
+    r = VG.rules(pravila_vorot)
+    orig = os.path.join(os.path.dirname(os.path.abspath(foto75)), 'raw', nomer.replace(':', '_', 1), 'v0.png')      # тот же снимок до обрезки: только по нему видно касание рамки
+    with Image.open(io.BytesIO(raw)) as kadr_im:
+        kl, pochemu_kl, zamery = KF.klass(kadr_im, Image.open(orig) if os.path.isfile(orig) else None, r)
+    pometka = ''
+    if kl == 'interyer':                      # v0 divan.ru берём всегда (TG 5604, 5625): брак — пометкой, вырезка сетью, «как есть» не идёт
+        kos = (zamery.get('kasanie') or 0) > KF.pravila(r)['kasanie_max']
+        pometka = 'брак: кадр касается рамки' if kos else f'брак: кадр — интерьер ({pochemu_kl})'
     import cutout_one as CO1                  # numpy — только когда вырезка действительно есть
     import cutout_origin as CO
     import mesh_photo as MP
-    shape, meta = got
-    shape, cut, info, origin = CO1.make_input(None, role, native=(raw, shape, meta))
-    goden, pochemu = MP.check_size(list(cut.size), MP.load_rules())
-    if not goden:
-        return None, f'сторож размера: {pochemu}'
-    if info.get('verdict') == 'bad':
-        return None, f'маска не годна: {info.get("reason")}'
-    oshibki = CO.check(origin, role=role)
-    if oshibki:                               # роли со своим шагом вырезки (зеркало: стекло) родная альфа не заменяет
-        return None, f'метка для роли не проходит: {oshibki[0]}'
+
+    def proverit(shape, cut, info, origin):
+        goden, pochemu = MP.check_size(list(cut.size), MP.load_rules())
+        if not goden:
+            return f'сторож размера: {pochemu}'
+        if info.get('verdict') == 'bad':
+            return f'маска не годна: {info.get("reason")}'
+        oshibki = CO.check(origin, role=role)
+        return f'метка для роли не проходит: {oshibki[0]}' if oshibki else ''
+
+    res, metod = None, 'mcp_alpha'
+    got = DA.native_cut(raw, DA.load_rules()) if kl == 'gotovo' else None
+    if got is not None:
+        res = CO1.make_input(None, role, native=(raw, *got))
+        if proverit(*res):                    # роли со своим шагом вырезки (зеркало: стекло) родная альфа не заменяет — режем сетью
+            res = None
+    if res is None:
+        metod = 'mcp_set'
+        res = CO1.make_input(_dlya_seti(raw, r), role)
+        pochemu = proverit(*res)
+        if pochemu:
+            return None, f'{pometka}; вырезка сетью не вышла: {pochemu}' if pometka else pochemu
+        kl2, pochemu2 = KF.posle_vyrezki(res[0], r)
+        if kl2 == 'interyer':
+            kl, pometka = 'interyer', pometka or f'брак: после вырезки — интерьер ({pochemu2})'
+        if not pometka:
+            kl, pochemu_kl = 'studiya', pochemu_kl if kl == 'studiya' else f'{pochemu_kl}; родную альфу роль не берёт'
+    shape, _cut, info, origin = res
     data = CO.png_bytes(shape, origin)
     _ubrat(dst)
     with open(dst, 'wb') as f:
         f.write(data)
     return {**{x: staraya[x] for x in ('name', 'hard', 'image_url') if x in staraya}, 'role': role, 'input_png_sha256': hashlib.sha256(data).hexdigest(),
             'input_hash_generator': origin['photo_sha256'][:16], 'size': list(shape.size), 'origin': origin,
-            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': 'mcp_alpha', 'kadr': kadr}, ''
+            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': metod, 'kadr': 'v0.png', 'klass': kl, 'klass_prichina': pochemu_kl, 'klass_zamery': zamery, **({'pometka': pometka} if pometka else {})}, ''
 
 
 def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=None, sdelannye=None) -> dict:
@@ -186,7 +230,8 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             inputs = json.load(f)
     os.makedirs(vyrezki_v, exist_ok=True)
     from . import kodom as KD
-    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'staraya_iz_kataloga': {}, 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
+    from . import razmery_istochniki as RI
+    itog = {'vhod': len(nomera), 'ok_iz_mcp': 0, 'ok_kartochka_magazin_bez_mcp': 0, 'tekstil': 0, 'otsev': {}, 'kodom': [], 'vyrezka_iz_mcp': [], 'staraya_iz_kataloga': {}, 'nayti_drugie_foto': {}, 'pometki': {}, 'razmer_iz_mcp_polnyj': 0, 'razmer_dopolnen_kartoy': 0}
     ostalis, otsev, novye_razmery, novye_inputs = [], {}, {}, {}
     for n in nomera:
         k = n.replace(':', '_', 1)
@@ -196,6 +241,19 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         rz3 = (kart.get(n) or {}).get('razmery_sm')                       # шаг «форма» достраивает габариты из kartochki[номер].razmery_sm [Ш, В, Г] — вход это учитывает
         if rz3 and len(rz3) == 3 and all(rz3) and sum(1 for x in OSI if _est(card.get(x))) < 3:
             card = {'sh': float(rz3[0]), 'v': float(rz3[1]), 'g': float(rz3[2])}
+        card = RI.dobrat(card, n, {**dop, 'razmery_mcp': mcp_razmery})     # чего нет в карточке: вторая таблица → MCP → страница магазина (TG 5667)
+        if KD.ploskij(role, card):                                    # ковёр, плед, покрывало, полка-доска — плоскость с фото кодом (TG 5625, 5589)
+            rz_k = KD.kover_vhod(foto75, k, vyrezki_v, card, (kart.get(n) or {}).get('name') or (inputs.get(n) or {}).get('name') or '')
+            if rz_k:
+                novye_razmery[n] = rz_k
+                itog['pometki'][n] = KD.pometka(role)
+                itog['kodom'].append(n)
+                ostalis.append(n)
+                continue
+            if not KD.kover(role):                                    # ковёр без кадра отсеет канон «не 3D» ниже; остальным плоским — своя строка
+                otsev[n] = f'{role} — только плоскостью кодом, а кадра или двух размеров нет'
+                itog['kodom'].append(n)
+                continue
         if KD.mozhet(role, (inputs.get(n) or {}).get('name') or (kart.get(n) or {}).get('name') or ''):      # модель сделает код: ни вырезка, ни три размера входу не нужны
             mc = mcp_razmery.get(n) or {}
             if divan and _est(mc.get('sh')) and _est(mc.get('v')):
@@ -220,6 +278,9 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         if divan:
             opis = {'name': (kart.get(n) or {}).get('name'), 'image_url': (kart.get(n) or {}).get('image_url'), **(row or {})}
             novaya, pochemu = vhod_iz_mcp(n, role, {a: b for a, b in opis.items() if b is not None}, foto75, dst, dop.get('views_rules'))
+        brak = (novaya or {}).get('pometka') or (pochemu if pochemu.startswith('брак:') else '')
+        if brak:                                                      # взят с пометкой; список «найти другое фото» остаётся
+            itog['pometki'][n] = itog['nayti_drugie_foto'][n] = brak
         if novaya:
             novye_inputs[n] = novaya
             itog['vyrezka_iz_mcp'].append(n)
@@ -246,6 +307,8 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             continue
         ostalis.append(n)
         novye_razmery[n] = res['razmery']
+        if res.get('pometka'):
+            itog['pometki'][n] = '; '.join(x for x in (itog['pometki'].get(n), res['pometka']) if x)
         if res['reshenie'] == 'tekstil':
             itog['tekstil'] += 1
         elif divan:
@@ -287,6 +350,7 @@ def main(argv=None) -> int:
     ap.add_argument('--foto75', required=True)
     ap.add_argument('--sdelannye', default=None, help='папка входов, сделанных make_inputs.py для товаров без вырезки в каталоге (inputs.json с origin)')
     ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
+    ap.add_argument('--razmery-stranicy', default=None, help='JSON: номер → {sh,g,v,istochnik}: размеры со страницы товара магазина (чего нет во второй таблице и MCP)')
     ap.add_argument('--magaziny', default=None, help='переопределить магазины MCP (через запятую); по умолчанию — mcp_shops из rules/views-gate.json')
     a = ap.parse_args(argv)
     nomera = [s.strip() for s in open(a.spisok, encoding='utf-8') if s.strip()]
@@ -294,11 +358,23 @@ def main(argv=None) -> int:
     mcp = json.load(open(a.mcp_razmery, encoding='utf-8'))
     out = a.papka_vhoda
     os.makedirs(out, exist_ok=True)
+    from . import razmery_istochniki as RI
+    if 'razmery_vtoraya' not in dop:
+        if SCOUT not in sys.path:
+            sys.path.insert(0, SCOUT)
+        dop['razmery_vtoraya'] = RI.vtoraya_tablica(nomera)             # база не ответила — прогон падает, а не теряет размер молча
+    if a.razmery_stranicy:
+        dop['razmery_stranicy'] = json.load(open(a.razmery_stranicy, encoding='utf-8'))
     res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), (a.magaziny.split(',') if a.magaziny else None), a.sdelannye)
     with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(res['ostalis']) + '\n')
     with open(os.path.join(out, 'otsev.txt'), 'w', encoding='utf-8') as f:
         for n, why in res['otsev'].items():
+            f.write(f'{n}\t{why}\n')
+    with open(os.path.join(out, 'zhdut-razmera.txt'), 'w', encoding='utf-8') as f:
+        f.write(''.join(f'{n}\n' for n, why in res['otsev'].items() if why.endswith('ждёт размера')))
+    with open(os.path.join(out, 'pometki.txt'), 'w', encoding='utf-8') as f:
+        for n, why in res['itog']['pometki'].items():
             f.write(f'{n}\t{why}\n')
     with open(os.path.join(out, 'dop.json'), 'w', encoding='utf-8') as f:
         json.dump(res['dop'], f, ensure_ascii=False, indent=1)

@@ -125,19 +125,20 @@ def kartochka(tovar, kontekst) -> dict:
         return out
     import dimless as DL                                                            # единый источник правила «текстиль без высоты по природе» (подушка, плед, шторы)
     role = out['role'] or ((getattr(kontekst, 'dop', None) or {}).get('roli') or {}).get(tovar.nomer) or ''
-    r2 = _pasport_razmery_2(tovar) if DL.bez_vysoty_po_prirode(role) else None
+    r2 = _pasport_razmery_2(tovar) if DL.mozhno_bez_razmerov(role) else None          # только декору третью меру даёт модель (TG 5663)
     if r2:
-        out.update(card_cm=r2, istochnik='pasport.vhod.razmery (2 из 3; высота — с модели)')
+        out.update(card_cm=r2, istochnik='pasport.vhod.razmery (2 из 3; третья — с модели)')
     return out
 
 
 def _pasport_razmery_2(tovar) -> list | None:
-    """[Ш, None, Г] из паспорта, когда известны ширина и глубина, а высоты нет (текстиль): высоту дальше считает `vysota_s_modeli`."""
+    """[Ш, В, Г] из паспорта с ровно одной неизвестной мерой (None): её дальше считают с модели (`vysota_s_modeli`, `gorizontal_s_modeli`)."""
     try:
         with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
             r = (json.load(f).get('vhod') or {}).get('razmery') or {}
         sh, v, g = r.get('sh'), r.get('v'), r.get('g')
-        return [float(sh), None, float(g)] if sh and g and not v else None
+        tri = [float(x) if x else None for x in (sh, v, g)]
+        return tri if tri.count(None) == 1 else None
     except (OSError, ValueError, TypeError):
         return None
 
@@ -358,6 +359,19 @@ def _postavit(glb_syroy: str, rgba: str, kar: dict, flat0: str, td: str, chisla:
     return None, '', posed, glazom
 
 
+def gorizontal_s_modeli(card, syroj_sm) -> float | None:
+    """Нет ширины или глубины: масштаб по известной высоте; из двух горизонтальных осей модели та, что ближе к известной мере, — она и есть, другая — недостающая."""
+    try:
+        x, y, z = (float(v) for v in syroj_sm)
+        vys, izv = float(card[1]), float(card[0] or card[2])
+    except (TypeError, ValueError):
+        return None
+    if min(x, y, z, vys, izv) <= 0:
+        return None
+    a, b = x * vys / y, z * vys / y
+    return round(b if abs(a - izv) <= abs(b - izv) else a, 1)
+
+
 def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
     """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
     import mesh_rovno_razmer as RR
@@ -379,7 +393,16 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             card = [card[0], vys, card[2]]
             kar = dict(kar, card_cm=card)
             chisla['karta_sm'] = card
-            chisla['vysota_s_modeli'] = {'sm': vys, 'syroj_sm': chisla.get('syroj_bez_masshtaba_sm'), 'istochnik': 'dimless: текстиль без высоты по природе'}
+            chisla['vysota_s_modeli'] = {'sm': vys, 'syroj_sm': chisla.get('syroj_bez_masshtaba_sm'), 'istochnik': 'размер с модели: высоты в карточке нет'}
+        if None in card:                                                                      # декор без ширины или глубины
+            mera = gorizontal_s_modeli(card, chisla.get('syroj_bez_masshtaba_sm'))
+            if mera is None:
+                return NE_PROVERENO, 'недостающая мера с модели не посчитана: меры сырой формы не прочитаны', chisla
+            i = card.index(None)
+            card = [mera if j == i else c for j, c in enumerate(card)]
+            kar = dict(kar, card_cm=card)
+            chisla['karta_sm'] = card
+            chisla['mera_s_modeli'] = {'kakaya': ('ширина', 'высота', 'глубина')[i], 'sm': mera, 'pometka': 'размер не сверен'}
         out = os.path.join(td, 'glb_forma.glb')
         src_apply, glazom_po = glb_syroy, []
         if R.get('postanovka_obshchaya', True):                                                    # ОБЩАЯ постановка — первым шагом: боком/задом не оставляет (TG 5646)

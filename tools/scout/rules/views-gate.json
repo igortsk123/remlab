@@ -4,7 +4,8 @@
  "form_models": ["trellis2", "pixal3d", "pixal3d-tex", "localmesh", "hunyuan21"],
  "paint_models": ["mvadapter-i2tex", "mvpainter", "supratex"],
  "min_usable": 2,
- "v0_fill_max": 0.995,
+ "klass_foto": {"_why": "класс кадра при взятии на вход (владелец TG 5608–5611, его канон, шаг 1а; пороги черновые, проба на 75 12.12): gotovo — родная альфа чистая → как есть; studiya — однотонный фон → вырезка сетью; interyer — только доп. ракурс / найти другие фото; при сомнении строже. polosa — ширина кольца по краю, odnoton_de — ΔE от медианы кольца, studiya_ot/interyer_do — доля однотонных точек, kasanie_max — доля непрозрачного в полосе по краю оригинала, pryamougolnik_ot — заполнение рамки, kusok_ot — доля крупного куска, ten_max — доля полупрозрачного тёмного внизу предмета (тень; замер 12.12 на 61 кадре: теневые №4/40/71 — 0,22–0,34, остальные ≤ 0,08)", "polosa": 0.03, "odnoton_de": 6.0, "studiya_ot": 0.95, "interyer_do": 0.8, "kasanie_max": 0.005, "pryamougolnik_ot": 0.995, "kusok_ot": 0.03, "ten_max": 0.15},
+  "v0_fill_max": 0.995,
  "_v0_fill_max": "главное фото v0: если непрозрачное занимает меньше этой доли своей рамки — фон снят, признак rect_no_cutout из index.json не действует. Замер 12.12: годные v0 — 0,970–0,992 (5 из 5), кадры интерьера — 0,999–1,0",
  "same_angle_iou": 0.97,
  "mcp_shops": [

@@ -30,12 +30,14 @@ import sys
 import zipfile
 
 from . import kodom as KD
+from . import razmery_istochniki as RI
 from . import kontrakt as K
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCOUT not in sys.path:
     sys.path.insert(0, SCOUT)
 import views_gate as VG  # noqa: E402  ворота ракурсов (ветка p6)
+from . import klass_foto as KF  # noqa: E402
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — единственный список ролей «рисует код»
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
@@ -135,6 +137,20 @@ def _forma_dostroit(kontekst, nomer: str) -> bool:
     return bool(F.kartochka(SimpleNamespace(nomer=nomer, papka=os.path.join(os.sep, 'nonexistent-put-probe')), kontekst).get('card_cm'))
 
 
+def _kak_est(path: str, row: dict, r: dict) -> str:
+    """'' — вход не «как есть» (резали сетью) или чистая родная альфа класса «готово»; иначе причина."""
+    if ((row.get('origin') or {}).get('mask') or {}).get('source') != 'divan-mcp-alpha':
+        return ''
+    if row.get('klass') != 'gotovo':
+        return f'класс кадра «{row.get("klass") or "не определён"}», а не «готово»'
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return KF.kak_est_mozhno(im, r)
+    except OSError as e:
+        return f'вырезка не читается ({type(e).__name__})'
+
+
 def _vyrezka_pusta(path: str) -> bool:
     """Вырезка без единого непрозрачного пикселя — генерировать нечего (рычаг `следующее фото`, 0 долл.)."""
     try:
@@ -180,6 +196,12 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         if r_kod is not None:
             return r_kod
     KD.zabyt(tovar)
+    if KD.ploskij(role0, (dop.get('razmery') or {}).get(nomer)):                # ковёр, плед, покрывало, полка-доска — плоскость с фото (TG 5625, 5589)
+        r_kov = KD.vhod_kover(tovar, kontekst, role0)
+        if r_kov is not None:
+            return r_kov
+        if not KD.kover(role0):                                                 # ковёр без кадра ловит канон «не 3D» ниже
+            return _ne_proshla(f'тип не 3D: «{role0}» — только плоскостью кодом (TG 5589), а кадра для неё нет')
     if _kodom(role0):
         return K.ne_primenyaetsya(kodom_tekst(role0))
     if role0:
@@ -206,17 +228,22 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
             return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
         return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр; слово владельца TG 4964/4611)')
     rz, est_dannye = _razmery(dop, row, nomer)
+    rz = RI.dobrat(rz, nomer, dop) if est_dannye or rz else rz                     # недостающее: вторая таблица → MCP → страница магазина (TG 5667)
     if not _razmerov(rz) and not est_dannye:
         return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
     tekstil2 = _tekstil_2_iz_3(role0 or row.get('role'), rz)                      # подушка/плед/шторы без высоты — норма (dimless), высоту даст модель на шаге «форма»
-    if _razmerov(rz) < 3 and not tekstil2 and not _forma_dostroit(kontekst, nomer):
-        return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — шагу «форма» нужны все три, пропорции не проверить; генерацию не запускаем')
+    dekor = DL.mozhno_bez_razmerov(role0 or row.get('role'))                       # напольное — только с тремя мерами, без них лишь декор (владелец TG 5663)
+    if _razmerov(rz) < 3 and not dekor and not _forma_dostroit(kontekst, nomer):
+        return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — напольное без всех трёх не пускаем, ждёт размера; генерацию не запускаем')
     if _vyrezka_pusta(cut):
         return _ne_proshla('вырезка пустая: на маске нет ни одного пикселя товара', chisla={'foto_glavnoe': pop['foto']})
     try:
         r = _rules(kontekst)
     except (OSError, ValueError) as e:
         return K.ne_provereno(f'правила ворот не читаются: {type(e).__name__}: {str(e)[:100]}')
+    kak_est = _kak_est(cut, row, r)                                                  # классы кадра (TG 5608–5611): родная альфа «как есть» — только класс «готово» и чистая на деле
+    if kak_est:
+        return K.ne_provereno(f'вход «как есть» не принят: {kak_est} — при сомнении нужна вырезка сетью (шаг входа пересобрать)')
     pv = VG.product_views(nomer, row, r)
     r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)           # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
     n_av = len(pv['usable'])
@@ -226,6 +253,8 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         zhurnal['glaz'] = glaz
     if pv.get('kto'):
         zhurnal['kto_smotrel'] = pv['kto']
+    if dekor and not tekstil2 and _razmerov(rz) < 3:
+        chisla['pometka'] = 'нет размера в MCP — размер не сверен'
     if tekstil2:
         chisla['tretij_s_modeli'] = 'высота: текстиль без высоты по природе — берётся с модели на шаге «форма», не выдумывается'
     if not pv['known']:

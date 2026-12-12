@@ -156,10 +156,10 @@ if Image is not None:
     pv = VG.product_views(sku(D))
     ok('тот же угол (силуэт совпал) — не ракурс, причина «повтор»', len(pv['usable']) == 1 and 'повтор' in pv['rejected'][0]['reason'], pv)
 pv = VG.product_views(sku(H))
-ok('без accept: v0 «прямоугольный кадр» отвергнут автоматом (как было)', not pv['usable'] and any('нет вырезки' in x['reason'] for x in pv['rejected'] if x['view'] == 'v0.png'), pv)
+ok('TG 5604: v0 divan.ru пригоден всегда, даже «прямоугольный кадр» без вердикта; v1 с интерьером — нет', [u['view'] for u in pv['usable']] == ['v0.png'] and any('нет вырезки' in x['reason'] for x in pv['rejected'] if x['view'] == 'v1.png'), pv)
 pv = VG.product_views(sku(G))
 reasons = {x['view']: x['reason'] for x in pv['rejected']}
-ok('вердикт accept: v0 студийного фото на однотонном фоне пригоден, хотя автомат сказал «нет вырезки»', [u['view'] for u in pv['usable']] == ['v0.png'], pv)
+ok('TG 5604: v1+ глазом не добавляются — пригоден только v0', [u['view'] for u in pv['usable']] == ['v0.png'], pv)
 ok('accept не снимает интерьер без вердикта: v1 отвергнут автоматом', 'нет вырезки' in reasons.get('v1.png', ''), reasons)
 ok('accept не отменяет явный reject глазом: v2 отвергнут (открытая дверца)', 'открыта дверца' in reasons.get('v2.png', ''), reasons)
 pv = VG.product_views('112923:999999')
@@ -330,7 +330,12 @@ ok('порог «фон снят» у v0 — в боевых правилах', 
 if Image is not None:
     pv = VG.product_views(sku(I), None, RULES)
     ok('v0 со снятым фоном годен при rect_no_cutout; такой же v1 — нет', [u['view'] for u in pv['usable']] == ['v0.png'], str(pv['rejected']))
-    ok('сплошной прямоугольник v0 — интерьер, отвергнут', not VG.product_views(sku(H), None, RULES)['usable'])
+    pv = VG.product_views(sku(H), None, RULES)
+    ok('TG 5604: сплошной прямоугольник v0 идёт на вход (фон срежет конвейер), такой же v1 — нет', [u['view'] for u in pv['usable']] == ['v0.png'], str(pv['rejected']))
+    pv = VG.product_views(sku(H), None, dict(RULES, verdicts={VG.norm(sku(H)): {'reject': {'v0.png': 'тест: глазом против'}}}))
+    ok('TG 5604: reject глазом главное фото divan.ru не убирает', [u['view'] for u in pv['usable']] == ['v0.png'], str(pv['rejected']))
+    pv = VG.product_views(sku(H), None, dict(RULES, mcp_shops=[]))
+    ok('не магазин MCP — прежний автомат: прямоугольный v0 отвергнут', not pv['usable'], str(pv['rejected']))
 ok('rules/views-gate.json читается, порог 2', R['min_usable'] == 2 and 'verdicts' in R)
 ok('вердикты глазом: 17 «двухфотных» без новых ракурсов (а3) + 26 с годными кадрами (seen: а3 3, директор 11.12 — 14 + 4 по листу 2, директор 12.12 — Неста 404411, кресло 567751 и по листу расхождений глаза: зеркало, 2 подушки, шкаф) + 1 «не годен» (316319) = 44',
    len(R['verdicts']) == 44 and sum(1 for v in R['verdicts'].values() if 'seen' in v) == 26 and sum(1 for v in R['verdicts'].values() if 'extra_rejected' in v) == 17

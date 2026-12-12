@@ -39,7 +39,7 @@ for d in (F75, VYR, MVV):
 A, B, F, G_, U = ('112923_200000000000000000' + str(i) for i in range(1, 6))     # A: 2 ракурса + вердикт + вход mv · B: один · F: 2 без вердикта · G_: 2 с вердиктом, входа mv нет · U: не в foto75
 CARPET, NODIM, EMPTY = '112923_2000000000000000' + '91', '112923_2000000000000000' + '92', '112923_2000000000000000' + '93'   # ковёр (роль не 3D) · нет размеров · пустая маска
 PACK = [f'112923_3000000000000000{i:02d}' for i in range(8)]                 # 8 товаров с одним фото — пачка
-ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр — «прямоугольный, без вырезки» (правило ошиблось; вердикт директора)
+ZERO = '112923_200000000000000094'                                              # 0 пригодных кадров: единственный кадр пуст (v0 divan.ru отсеивает только это, TG 5604)
 SK = {x: x.replace('_', ':', 1) for x in (A, B, F, G_, U, CARPET, NODIM, EMPTY, ZERO, *PACK)}
 RAZ = {'sh': 80, 'g': 40, 'v': 70, 'istochnik': 'тест'}
 
@@ -58,7 +58,7 @@ for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 
     os.makedirs(os.path.join(F75, key))
     for n, shp in files:
         png(os.path.join(F75, key, n), shp)
-    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO} for n, _ in files]})
+    idx.append({'id': SK[key], 'files': [{'file': n, 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': key == ZERO, 'empty': key == ZERO} for n, _ in files]})
     v1.append({'id': SK[key], 'v1plus_cutouts': [{'view': n, 'tier': t} for n, t in vp.items()]})
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
@@ -379,16 +379,24 @@ def _vhod_s_rolyu(role):
 
 
 def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
-    """Слово владельца TG 5048: подушка/плед/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
+    """Слово владельца TG 5048: подушка/шторы без высоты — норма (два габарита из трёх), высота — с модели; мебель с двумя — отказ как прежде."""
     dva = {'sh': 50, 'g': 30, 'v': 0}
-    for role in ('подушка', 'плед', 'шторы'):
+    kt = kont(vyrezki=_vhod_s_rolyu('плед'), razmery={SK[B]: dva})                  # плед с 12.12 — только плоскостью (TG 5589): без кадра для неё в 3D не идёт
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'ne_proshla' and 'плоскостью' in r.prichina and not r.vyhod, r
+    for role in ('подушка', 'шторы'):
         kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
         r = S.run(tovar(B, kt), kt).proverit()
         assert r.status == 'proshla' and r.chisla['razmerov_iz_3'] == 2 and 'tretij_s_modeli' in r.chisla, (role, r)
     kt = kont(vyrezki=_vhod_s_rolyu('диван'), razmery={SK[B]: dva})
     assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
-    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # у текстиля тоже нужны две меры: одной мало
-    assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
+    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # декор идёт и без размеров — с пометкой (TG 5663)
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'proshla' and 'не сверен' in r.chisla['pometka'], r
+    for role in ('стенка', 'кровать', 'шкаф'):                                                          # напольное с двумя мерами не идёт
+        kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
+        r = S.run(tovar(B, kt), kt).proverit()
+        assert r.status == 'ne_proshla' and 'ждёт размера' in r.prichina, (role, r)
 
 
 def test_put_kartina_i_kover_kodom_po_kanonu_no_3d_roles():
@@ -413,14 +421,14 @@ def test_vorota_pustoj_mcp_ne_otkaz_a_foto_kartochki():
     f75 = tempfile.mkdtemp(prefix='f75-', dir=TMP)
     pusto, est = '112923_200000000000000501', '112923_200000000000000502'
     json.dump([{'id': '112923:200000000000000501', 'files': []},
-               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'rect_no_cutout': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
+               {'id': '112923:200000000000000502', 'files': [{'file': 'v0.png', 'size': [400, 300], 'fill_bbox': 0.8, 'empty': True}]}], open(os.path.join(f75, 'index.json'), 'w'))
     json.dump({'products': []}, open(os.path.join(f75, 'v1plus-vyrezki.json'), 'w'))
     rules = S.VG.rules(None)
     rules.update(foto75_dir=f75, mcp_shops=['112923'], verdicts={})
     row = {'role': 'лампа', 'image_url': 'https://x/lamp.jpg', 'input_png_sha256': 'abc'}
     pv = S.VG.product_views(pusto.replace('_', ':', 1), row, rules)
     assert pv['known'] and [u['view'] for u in pv['usable']] == ['card'] and 'MCP не отдал' in pv['note'], pv
-    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но отвергнут: это настоящее «не прошёл ворота»
+    pv2 = S.VG.product_views(est.replace('_', ':', 1), row, rules)                                   # кадр есть, но пуст: это настоящее «не прошёл ворота»
     assert pv2['known'] and not pv2['usable'] and pv2['rejected'], pv2
     pv3 = S.VG.product_views(pusto.replace('_', ':', 1), {'role': 'лампа'}, rules)                   # у карточки нет и своего фото — путь не придумываем
     assert not pv3['usable'], pv3
