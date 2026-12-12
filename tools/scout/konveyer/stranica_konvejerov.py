@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 from . import kontrakt as K
 from . import stranica as S
 from . import foto_mcp as FM
+from . import na_polu as NP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -48,7 +49,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -364,7 +365,11 @@ CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;backgro
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
        '@media(max-width:600px){.tabs{flex-wrap:nowrap}.tabs button{flex:1;min-width:0;padding:6px 4px;font-size:12px;line-height:1.2}.foto{width:100%}.foto img{width:100%}'
        '.ver{min-width:100%}.mv{height:320px}}')
-JS = ('<script>var A=' + json.dumps(S.ATTRS + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg"') + ';'
+# вращение — только вокруг вертикальной оси: наклон камеры зажат на 75°, сдвиг выключен, под моделью тень-пол (TG 5453)
+ATRIBUTY = (S.ATTRS.replace('shadow-intensity="0.6"', 'shadow-intensity="1.4" shadow-softness="0.7"')
+            + ' auto-rotate auto-rotate-delay="0" rotation-per-second="30deg" camera-orbit="30deg 75deg auto"'
+            + ' min-camera-orbit="auto 75deg auto" max-camera-orbit="auto 75deg auto" disable-pan')
+JS = ('<script>var A=' + json.dumps(ATRIBUTY) + ';'
       'function on(b){if(!b.firstElementChild||b.firstElementChild.tagName!=="MODEL-VIEWER")b.innerHTML=\'<model-viewer src="\'+b.dataset.src+\'" \'+A+\'></model-viewer>\'}'
       'function off(b){b.textContent="3D-модель загружается…"}'
       'var io=new IntersectionObserver(function(es){es.forEach(function(e){e.isIntersecting?on(e.target):off(e.target)})},{rootMargin:"300px"});'
@@ -398,6 +403,12 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
     if rel and v.get('gotovaya'):
         rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat)
     v['gotovaya_fajl'] = rel2
+    for kopiya in (rel, rel2):
+        if kopiya:
+            NP.postavit(os.path.join(out, kopiya))
+    if 'naklon' not in v and v['src'] and os.path.isfile(v['src']):
+        ugol = NP.naklon(v['src'])
+        v['naklon'] = -1 if ugol is None else round(ugol, 1)
     h = '<div class=ver>'
     if podpis:
         h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"], metka)} {S.esc(v["pochemu"])}</div>'
@@ -405,6 +416,8 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
         h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
     if metka and v['vid'] == 'brak':
         h += f'<div class=help><b>{S.esc(metka[:1].upper() + metka[1:])}</b></div>'
+    if v.get('naklon', 0) > NP.POROG:
+        h += f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
     if v.get('proverka'):
         h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
     h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
@@ -414,6 +427,9 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
 
 
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
+    if NP.myagkij(imya):
+        for v in t['versii'].values():
+            v['naklon'] = -1
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
     foto, krupno = foto_na_stranitsu(t.get('foto'), nomer, out, t.get('original'))
