@@ -21,7 +21,7 @@ review_after: 2027-01-07
 Стили · Советы; адаптив ≤700/≤480 (урок 7 [[lessons]]); активный раздел — заливка (кнопки расчёта) или жирный (остальные).
 Главная = ХАБ из шести плиток и два CTA.
 - `/styles` (игра-карточки, `components/StyleQuiz.tsx`), `/sovety`, `/start`, `/calc/remont` — за заглушкой `ComingSoon`
-  (`NEXT_PUBLIC_SHOW_WIP=1`); `/lab` — центр сохранений (ADR-0038, вкладки `?tab=`, «Мой стиль» → `style_results`).
+  (без `NEXT_PUBLIC_SHOW_WIP=1`; с флагом — прежнее содержимое); `/lab` — центр сохранений (ADR-0038, вкладки `?tab=`, «Мой стиль» → `style_results`).
 Детали — `completed_plans/site-nav-and-scenarios.md`.
 
 ## AI-флоу (Stage 1 → ступень М5; сверено 2026-08-06) — детали Tier 2
@@ -30,7 +30,7 @@ review_after: 2027-01-07
 управляет генерацией: `/select` — `runAnalyze` + keep/change/remove (`objectChoices`) + стиль + `wish`;
 «Сгенерировать» → `runGenerate` (restyle+ideas). Превью бесплатно, полный план 490 ₽
 (`app/p/[id]/paywall/page.tsx:PRICE`) — «Открыть полный план» на `/preview` ведёт на `/paywall`. ⚠️ Код-долг: товары seed (`modules/ideas:buildCatalog`),
-«Освежить» и вар.2/3 нет, оплата — заглушка (`app/actions.ts:unlockPack`; YooKassa — лишь у виз., `app/viz-actions.ts`).
+«Освежить» и вар.2/3 нет, оплата — заглушка (`app/actions.ts:unlockPack`; кнопка YooKassa — лишь у виз., `app/viz-actions.ts`; вебхук `app/api/pay/yookassa/webhook/route.ts` пишет `pack_unlocked`).
 
 **Избранное (18.10, ADR-0306/0307):** ♡ → коллекция «<Комната> #N» с секретом (`modules/collections/repository.ts`; v3 `roomId/styleId` — `contracts/collection.ts`);
 корзина сертификата по комнатам (`lib/basket/basket.ts`); главная — стили и назначенные комнаты (home-mix-01, `tools/scout/flat215-demo/index.html:homeModel`), липкая шапка, «назад» через `history.state`.
