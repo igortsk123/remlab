@@ -52,13 +52,13 @@ def getter_for(layers_gib, index=False, arch='amd64'):
     return get
 
 
-r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([2.0, 4.8]))
+r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([2.0, 4.8]), recipe_mode='warn')
 ok(r[0] and abs(r[2] - 6.8) < 0.01, f'образ 6,8 ГиБ по digest годится ({r[1]})')
-r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([20, 12]))
+r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([20, 12]), recipe_mode='warn')
 ok(r[0] and r[2] == 32.0, 'образ 32 ГиБ — годится (предел 35, как у Salad и в ADR-0137)')
 r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([20, 16]))
 ok(not r[0] and '35' in r[1] and r[2] == 36.0, 'образ 36 ГиБ — отказ с причиной (больше 35)')
-r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([1, 2], index=True))
+r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([1, 2], index=True), recipe_mode='warn')
 ok(r[0] and r[2] == 3.0, 'мультиархитектурный индекс: берём linux/amd64')
 r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter_for([1, 2], index=True, arch='s390x'))
 ok(not r[0] and 'amd64' in r[1], 'в индексе нет amd64 — отказ')
@@ -71,6 +71,34 @@ def boom(path, headers):
 r = KD.check_image(f'ghcr.io/o/n@{D}', None, getter=boom)
 ok(not r[0] and 'не прочитан' in r[1], 'манифест не прочитан — НЕ запускаем (платное без проверки размера нельзя)')
 ok(KD.split_image(f'ghcr.io/igortsk123/mesh-x@{D}') == ('ghcr.io', 'igortsk123/mesh-x', D), 'разбор имени образа: реестр, репозиторий, digest')
+
+# --- рецепт образа: метка remlab.recipe (T-20261212-14)
+SEAL = json.load(open(KD.RECIPE_PATH, encoding='utf-8'))['_seal']
+
+
+def labelled(label, gib=2.0, broken=False):
+    def get(path, headers):
+        if '/blobs/' in path:
+            if broken:
+                raise OSError('нет сети')
+            return {'config': {'Labels': {KD.RECIPE_LABEL: label} if label else None}}
+        return {'config': {'size': 1000, 'digest': 'sha256:' + 'd' * 64}, 'layers': [{'size': int(gib * GIB)}]}
+    return get
+
+
+def recipe(getter, mode):
+    return KD.check_image(f'ghcr.io/o/n@{D}', None, getter=getter, recipe_mode=mode)
+
+
+r = recipe(labelled(SEAL), 'refuse')
+ok(r[0] and 'совпала' in r[1], 'метка = печати рецепта — годится и при отказе')
+for name, getter, word in (('нет метки', labelled(None), 'нет метки'), ('старая печать', labelled('0' * 64), 'старая'),
+                           ('метка не читается', labelled(SEAL, broken=True), 'не прочитал'), ('больше 28 ГиБ', labelled(SEAL, gib=30), '28')):
+    refused, warned = recipe(getter, 'refuse'), recipe(getter, 'warn')
+    ok(not refused[0] and word in refused[1], f'{name}: при refuse — отказ')
+    ok(warned[0] and word in warned[1] and 'ПРЕДУПРЕЖДЕНИЕ' in warned[1], f'{name}: при warn — запуск с предупреждением')
+ok(not recipe(labelled(None), 'refuze')[0], 'опечатка в режиме не выключает замок: всё, что не warn, — отказ')
+ok(KD.salad_rules('image_recipe').get('mode') in ('warn', 'refuse'), 'режим замка задан в rules/salad-groups.json')
 
 # --- heavy-slot --prio 2
 with tempfile.TemporaryDirectory() as proc:

@@ -42,7 +42,7 @@ for _p in (SCOUT, TRELLIS_DIR):
         sys.path.insert(0, _p)
 import views_gate as VG  # noqa: E402
 
-IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-bw'                          # образ шаблона владельца (T-20261211-vhod)
+IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'   # образ прогона 52 с весами шаблона владельца; только digest (рецепт образа, совет 299)
 TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--worker-env', 'PIXTEX_COMFY_QUANT=int8']
 MV_ARGS = ['--model', 'pixal3d', '--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
