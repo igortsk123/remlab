@@ -286,9 +286,52 @@ def trellis2_run_kwargs(params: dict) -> dict:
     return kw
 
 
-def trellis2_pack_variants(params: dict) -> list[dict]:
+PIXAL_DEC_MAX = 20_000_000          # «без упрощения» (диагностика, план v2 п. 7): цель граней выше любой сетки
+PIXAL_BASE = {'ss': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.7, 'rescale_t': 5.0},
+              'shape': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.5, 'rescale_t': 3.0},
+              'tex': {'steps': 12, 'guidance_strength': 1.0, 'guidance_rescale': 0.0, 'rescale_t': 3.0}}      # baseline прогона 52 (план v2): структура/форма/текстура 12/12/12, CFG формы 7,5, текстуры 1,0
+
+
+def pixal_samp(params: dict) -> dict:
+    """T-20261212-08 шаг 0: параметры сэмплеров Pixal3D (`--model pixal3d`) вместо зашитых. Без параметров — ровно baseline (`PIXAL_BASE`). Ключи: `ss_steps`, `shape_steps`, `shape_guidance`, `tex_steps`,
+    `tex_guidance` (на практике тестируем только текстуру: структура и CFG формы — «пока не менять», план v2); диапазоны `TRELLIS2_RANGES`; неверное значение — ValueError."""
+    out = {k: dict(v) for k, v in PIXAL_BASE.items()}
+    for key, (grp, name) in (('ss_steps', ('ss', 'steps')), ('shape_steps', ('shape', 'steps')), ('shape_guidance', ('shape', 'guidance_strength')),
+                             ('tex_steps', ('tex', 'steps')), ('tex_guidance', ('tex', 'guidance_strength'))):
+        val = params.get(key)
+        if val is None:
+            continue
+        lo, hi = TRELLIS2_RANGES[name]
+        if not lo <= float(val) <= hi:
+            raise ValueError(f'{key}: {lo}…{hi}')
+        out[grp][name] = int(val) if name == 'steps' else float(val)
+    return out
+
+
+def pixal_pack(params: dict) -> dict:
+    """T-20261212-08 шаг 0: параметры упаковки Pixal3D (`o_voxel.postprocess.to_glb`) вместо зашитых; без параметров — baseline: remesh вкл., band 1, project 0, упрощение 500 тыс. граней.
+    `remesh` (0/1), `remesh_band` 0,5–4, `remesh_project` 0–1, `decimation_target` 50 тыс.–`PIXAL_DEC_MAX`."""
+    rm, band, proj, dec = params.get('remesh'), params.get('remesh_band'), params.get('remesh_project'), params.get('decimation_target')
+    out = {'remesh': True if rm is None else bool(int(rm)), 'remesh_band': 1.0 if band is None else float(band), 'remesh_project': 0.0 if proj is None else float(proj),
+           'decimation_target': 500000 if dec is None else int(dec)}
+    if not (0.5 <= out['remesh_band'] <= 4 and 0 <= out['remesh_project'] <= 1 and 50000 <= out['decimation_target'] <= PIXAL_DEC_MAX):
+        raise ValueError('pack: band 0,5–4, project 0–1, decimation 50 тыс.–20 млн')
+    return out
+
+
+def pixal_to_glb_sig() -> str | None:
+    """Подпись `o_voxel.postprocess.to_glb` в образе — в метрики первого же задания: есть ли у неё сглаживание/карта нормалей (план v2 п. 6, 10: «если параметр существует»); нет — строка не подменяется."""
+    try:
+        import inspect
+        import o_voxel
+        return str(inspect.signature(o_voxel.postprocess.to_glb))[:600]
+    except Exception as e:  # noqa: BLE001
+        return f'нет: {type(e).__name__}'
+
+
+def trellis2_pack_variants(params: dict, dmax: int = 2000000) -> list[dict]:
     """T-94/2 шаг 02: `variants` — список `{name, remesh, remesh_band, remesh_project, decimation_target}` (имя из букв, цифр, «-_»); по умолчанию — пусто. Диапазоны: band 0,5–4, project 0–1,
-    decimation 50 тыс.–2 млн. Каждый вариант — отдельный файл `<job>.<name>.glb` (отдаётся по `?v=<name>`)."""
+    decimation 50 тыс.–`dmax` (по умолчанию 2 млн; у Pixal3D — `PIXAL_DEC_MAX`). Каждый вариант — отдельный файл `<job>.<name>.glb` (отдаётся по `?v=<name>`)."""
     out, seen = [], set()
     for v in params.get('variants') or []:
         nm = str(v.get('name') or '')
@@ -296,8 +339,8 @@ def trellis2_pack_variants(params: dict) -> list[dict]:
             raise ValueError(f'variants: нужно уникальное имя из букв, цифр и «-_» (не raw/ai): {nm!r}')
         seen.add(nm)
         band, proj, dec = float(v.get('remesh_band', 1)), float(v.get('remesh_project', 0)), int(v.get('decimation_target', 500000))
-        if not (0.5 <= band <= 4 and 0 <= proj <= 1 and 50000 <= dec <= 2000000):
-            raise ValueError(f'variants {nm}: band 0,5–4, project 0–1, decimation 50 тыс.–2 млн')
+        if not (0.5 <= band <= 4 and 0 <= proj <= 1 and 50000 <= dec <= dmax):
+            raise ValueError(f'variants {nm}: band 0,5–4, project 0–1, decimation 50 тыс.–{"2 млн" if dmax == 2000000 else str(dmax // 1000000) + " млн"}')
         out.append({'name': nm, 'remesh': bool(v.get('remesh', True)), 'remesh_band': band, 'remesh_project': proj, 'decimation_target': dec})
     return out
 
@@ -426,9 +469,8 @@ class Pixal3DBackend:
         t = time.time()
         torch.manual_seed(seed)
         ptype = params.get('pipeline_type') or '1024_cascade'
-        samp = {'ss': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.7, 'rescale_t': 5.0},
-                'shape': {'steps': 12, 'guidance_strength': 7.5, 'guidance_rescale': 0.5, 'rescale_t': 3.0},
-                'tex': {'steps': 12, 'guidance_strength': 1.0, 'guidance_rescale': 0.0, 'rescale_t': 3.0}}
+        samp = pixal_samp(params)                                  # T-20261212-08 шаг 0: шаги/CFG вынесены в параметры, без параметров — как было (baseline)
+        pack = pixal_pack(params)
         mesh_list, (_shape_slat, _tex_slat, res) = self.pipe.run(
             pre, camera_params=cam, seed=seed, sparse_structure_sampler_params=samp['ss'], shape_slat_sampler_params=samp['shape'],
             tex_slat_sampler_params=samp['tex'], preprocess_image=False, return_latent=True, pipeline_type=ptype, max_num_tokens=int(os.environ.get('PIXAL3D_MAX_TOKENS', '49152')))
@@ -436,18 +478,34 @@ class Pixal3DBackend:
         stage['run'] = round(time.time() - t, 2)
         peak_run = torch.cuda.max_memory_allocated() / 2 ** 30
         mesh = mesh_list[0]
+        raw_info = {'raw_tris': int(len(mesh.faces)), 'raw_verts': int(len(mesh.vertices))}
+        if params.get('export_raw'):                               # сырая форма ДО упаковки (после VaeDecodeShape, до Remesh/упрощения) — GLB без краски, Y вверх; отдаётся по ?v=raw
+            raw_info.update(export_raw_mesh(mesh, path[:-4] + '.raw.glb'))
         t = time.time()
+        variant_files = []
+        for vr in trellis2_pack_variants(params, dmax=PIXAL_DEC_MAX):   # варианты постобработки ОДНОЙ генерации (remesh ON/OFF, band, project, упрощение) — без новой генерации; файл `<job>.<имя>.glb`
+            vg = o_voxel.postprocess.to_glb(
+                vertices=mesh.vertices.clone(), faces=mesh.faces.clone(), attr_volume=mesh.attrs.clone(), coords=mesh.coords.clone(), attr_layout=self.pipe.pbr_attr_layout,
+                grid_size=res, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=vr['decimation_target'],
+                texture_size=int(params.get('texture_size', 2048)), remesh=vr['remesh'], remesh_band=vr['remesh_band'], remesh_project=vr['remesh_project'], use_tqdm=False)
+            vg.apply_transform(np.array([[-1, 0, 0, 0], [0, 0, -1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64))
+            torch.cuda.synchronize()
+            vg.export(path[:-4] + '.' + vr['name'] + '.glb', extension_webp=bool(int(os.environ.get('EXPORT_WEBP', '0'))))
+            variant_files.append(vr['name'])
         glb = o_voxel.postprocess.to_glb(
             vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs, coords=mesh.coords, attr_layout=self.pipe.pbr_attr_layout,
-            grid_size=res, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=int(params.get('decimation_target', 500000)),
-            texture_size=int(params.get('texture_size', 2048)), remesh=True, remesh_band=1, remesh_project=0, use_tqdm=False)
+            grid_size=res, aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=pack['decimation_target'],
+            texture_size=int(params.get('texture_size', 2048)), remesh=pack['remesh'], remesh_band=pack['remesh_band'], remesh_project=pack['remesh_project'], use_tqdm=False)
         glb.apply_transform(np.array([[-1, 0, 0, 0], [0, 0, -1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64))    # как в апстриме: Z-up → Y-up
         torch.cuda.synchronize()
         stage['to_glb'] = round(time.time() - t, 2)
         glb.export(path, extension_webp=bool(int(os.environ.get('EXPORT_WEBP', '0'))))        # PNG-текстуры: тот же вид GLB, что у остальных моделей
         return {'stage_s': stage, 'peak_vram_gb': round(max(peak_run, torch.cuda.max_memory_allocated() / 2 ** 30), 2),
                 'peak_reserved_gb': round(torch.cuda.max_memory_reserved() / 2 ** 30, 2),
-                'camera': {'fov_rad': round(float(cam['camera_angle_x']), 4), 'distance': round(float(cam['distance']), 3)}}
+                'camera': {'fov_rad': round(float(cam['camera_angle_x']), 4), 'distance': round(float(cam['distance']), 3)},
+                'pipeline_type': ptype, 'grid_res_actual': int(res) if isinstance(res, (int, float)) else str(res), 'samp': samp, 'pack': pack,
+                **raw_info, 'has_raw': bool(params.get('export_raw')), 'variant_files': variant_files, 'glb_bytes': os.path.getsize(path),
+                'to_glb_sig': pixal_to_glb_sig()}
 
 
 # ——— `pixal3d-tex`: КРАСКА Pixal3D ПО ГОТОВОЙ ФОРМЕ (T-20261119-05, П1.91) ———
@@ -1051,6 +1109,24 @@ def comfy_tex_overrides(api: dict, params: dict, sm_n: int, tex_cfg: float) -> N
         api['241']['inputs']['smooth_iters'] = sm_n
     if tex_cfg > 1.0:
         api['12']['inputs']['cfg'] = tex_cfg
+    for node, kv in (params.get('comfy_set') or {}).items():     # T-20261212-08 шаг 0 (план владельца TG 5095): ручки графа шаблона по одному; только из белого списка COMFY_SET_OK, остальное — отказ
+        for key, val in kv.items():
+            if (node, key) not in COMFY_SET_OK:
+                raise ValueError(f'comfy_set: {node}.{key} нет в белом списке')
+            api[node]['inputs'][key] = val
+    if params.get('fov'):                                        # FOV камеры — число вместо вывода MoGe (узел 242 → 298.camera_angle_x), градусы, как у узла 242
+        api['298']['inputs']['camera_angle_x'] = float(params['fov'])
+
+
+COMFY_SET_OK = {('241', 'smooth_iters'), ('241', 'resolution'), ('241', 'band'), ('241', 'sign_mode.qef'), ('94', 'target_resolution'), ('12', 'steps'), ('186', 'target_face_count')}
+COMFY_STAGES = {'sraw': '92', 'sremesh': '241', 'sdecim': '186'}   # этапы формы: после VaeDecodeShapeTrellis · после RemeshMesh · после DecimateMesh (план владельца, шаг 1)
+
+
+def comfy_add_stages(api: dict, jid: str) -> None:
+    """Выход каждого этапа формы отдельным GLB (`3d/<jid>-stg_<имя>`): MeshToFile3D → Save3DAdvanced, как у вывода шаблона. Остальной граф не меняется."""
+    for nm, nid in COMFY_STAGES.items():
+        api['M_' + nm] = {'class_type': 'MeshToFile3D', 'inputs': {'mesh': [nid, 0]}}
+        api['S_' + nm] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-stg_{nm}', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['M_' + nm, 0]}}
 
 
 class PixalTexBackend:
@@ -1409,8 +1485,10 @@ class ComfyBackend:
         api['319']['inputs']['unet_name'] = 'pixal3d_int8_convrot.safetensors' if quant == 'int8' else 'pixal3d_bf16.safetensors'
         api['322']['inputs']['filename_prefix'] = f'3d/{jid}'
         comfy_tex_overrides(api, params, sm_n, tex_cfg)
+        if params.get('stages'):
+            comfy_add_stages(api, jid)
         dump = os.environ.get('PIXTEX_COMFY_DUMP') == '1'
-        if dump:                                                               # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
+        if dump:                                                              # проба цвета (TG 4378): цвет вокселей (узел 93 → PaintMesh 252 → 282) отдельным GLB; граф шаблона не меняется, только добавлен выход
             api['T9'] = {'class_type': 'Save3DAdvanced', 'inputs': {'filename_prefix': f'3d/{jid}-vox', 'width': 1024, 'height': 1024, 'viewport_state': '', 'model_3d': ['282', 0]}}
         import hashlib
         graph_sha = hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest()
@@ -1443,7 +1521,14 @@ class ComfyBackend:
             stop.set()
             th.join(timeout=3)
         allouts = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}*.glb')), key=os.path.getmtime)
-        outs = [x for x in allouts if '-vox' not in os.path.basename(x)]
+        outs = [x for x in allouts if '-vox' not in os.path.basename(x) and '-stg_' not in os.path.basename(x)]
+        import shutil
+        stage_names = []
+        for nm in COMFY_STAGES:                                                # промежуточные сетки — рядом с итоговой: `<job>.<имя>.glb` (отдаются по ?v=<имя>, драйвер скачивает через variant_files)
+            got = sorted(glob.glob(os.path.join(self.base, 'output', '3d', f'{jid}-stg_{nm}*.glb')), key=os.path.getmtime)
+            if got and params.get('stages'):
+                shutil.copyfile(got[-1], path[:-4] + f'.{nm}.glb')
+                stage_names.append(nm)
         dumpres = {}
         if dump:
             try:
@@ -1467,7 +1552,7 @@ class ComfyBackend:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
+        return {'mode': 'comfy_template', 'variant': 'trellis2' if t2 else 'pixal3d', 'quant': quant, 'tex_cfg': tex_cfg, 'tex_steps': api['12']['inputs']['steps'], 'tex_seed': api['12']['inputs']['seed'], 'shape_seeds': [api[k_]['inputs']['seed'] for k_ in ('18', '3', '23')], 'remesh_smooth': api['241']['inputs']['smooth_iters'], 'remesh': {k: api['241']['inputs'].get(k) for k in ('resolution', 'band', 'sign_mode.qef')}, 'up': api['94']['inputs']['target_resolution'], 'variant_files': stage_names, 'fov': params.get('fov'), 'graph_sha': graph_sha, 'dump': dumpres, 'up': api['94']['inputs']['target_resolution'], 'stage_s': {'comfy_total': round(time.time() - t, 1)},
                 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
     def on_error(self, e: BaseException) -> dict:
