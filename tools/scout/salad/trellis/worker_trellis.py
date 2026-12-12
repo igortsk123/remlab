@@ -1484,7 +1484,7 @@ class ComfyBackend:
 
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if params.get('d3d'):
-            raise ValueError('параметр d3d (токены k…) — только в режиме PIXTEX_SHAPE_FROM=comfy-d3d')
+            raise ValueError('параметр d3d (токены d3…) — только в режиме PIXTEX_SHAPE_FROM=comfy-d3d')
 
     def _extra_result(self, params: dict, jid: str, path: str) -> dict:
         return {}

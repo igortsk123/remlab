@@ -385,20 +385,20 @@ def parse_tex_variant(tok: str) -> dict | None:
     v = {'tok': tok.strip(), 'align': parts[0], 'guidance': 1.0, 'smooth': 0, 'fill': 1.0, 'tex_seed': None, 'shape_seed': None}
     for q in parts[1:]:
         try:
-            if q[:1] == 'k':                                     # T-20261212-12, только comfy-d3d: k1024|k1536 — верхняя стадия Direct3D, krgb — вырезка вместо нормалей, ks<N> — сглаживание, kr<N> — разрешение Remesh
-                d = v.setdefault('d3d', {})
-                if q in ('k1024', 'k1536'):
-                    d['res'] = int(q[1:])
-                elif q == 'kfrom512':                             # каскад автора: начать со стадии 512
+            if q[:2] == 'd3' and not q[1:].isdigit():            # T-20261212-12, только comfy-d3d (префикс d3 — совет 302, не пересекается с токенами a1): d3r1024|d3r1536 — верхняя стадия Direct3D, d3rgb — вырезка вместо нормалей, d3s<N> — сглаживание, d3m<N> — разрешение Remesh, d3b<N> — ветка B, d3from512; d<число> — зерно формы, ниже
+                d, p = v.setdefault('d3d', {}), q[2:]
+                if p in ('r1024', 'r1536'):
+                    d['res'] = int(p[1:])
+                elif p == 'from512':                              # каскад автора: начать со стадии 512
                     d['from512'] = True
-                elif q[:2] == 'kb' and 0 <= int(q[2:]) <= 20:     # ветка B: шаблон со сглаживанием N (повторяемый)
-                    d['b'] = sorted(set(d.get('b') or []) | {int(q[2:])})
-                elif q == 'krgb':
+                elif p[:1] == 'b' and 0 <= int(p[1:]) <= 20:      # ветка B: шаблон со сглаживанием N (повторяемый)
+                    d['b'] = sorted(set(d.get('b') or []) | {int(p[1:])})
+                elif p == 'rgb':
                     d['rgb'] = True
-                elif q[:2] == 'ks' and 0 <= int(q[2:]) <= 20:
-                    d['smooth'] = int(q[2:])
-                elif q[:2] == 'kr' and int(q[2:]) in (768, 1024, 1536):
-                    d['remesh'] = int(q[2:])
+                elif p[:1] == 's' and 0 <= int(p[1:]) <= 20:
+                    d['smooth'] = int(p[1:])
+                elif p[:1] == 'm' and int(p[1:]) in (768, 1024, 1536):
+                    d['remesh'] = int(p[1:])
                 else:
                     return None
             elif q[:1] == 'g' and 0 < float(q[1:]) <= 10:
@@ -469,12 +469,12 @@ def supra_options(a) -> dict | None:
 
 
 def d3d_flags_error(aligns: list[dict], wenv: dict, image: str | None) -> str | None:
-    """Токены k… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
+    """Токены d3… — только проба Direct3D (comfy-d3d); в ней только fit и int8 (других весов в образе нет) и образ только по digest (совет 299, ADR-0137). Текст отказа или None."""
     d3d_mode = wenv.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d'
     if d3d_mode and not re.search(r'@sha256:[0-9a-f]{64}$', str(image or '')):
         return 'comfy-d3d: --image только по digest (…@sha256:…), тег запрещён — кэш Salad отдаёт старые слои'
     if not d3d_mode and any(x.get('d3d') for x in aligns):
-        return 'pixal3d-tex: токены k… (Direct3D) — только с --worker-env PIXTEX_SHAPE_FROM=comfy-d3d'
+        return 'pixal3d-tex: токены d3… (Direct3D) — только с --worker-env PIXTEX_SHAPE_FROM=comfy-d3d'
     if d3d_mode and (any(x['align'] != 'fit' for x in aligns) or wenv.get('PIXTEX_COMFY_QUANT', 'int8') != 'int8'):
         return 'comfy-d3d: только вариант fit и PIXTEX_COMFY_QUANT=int8'
     return None

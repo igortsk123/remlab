@@ -168,13 +168,13 @@ ok('итог — модель A; ветки и сетки этапов отда�
 ok('ответ: mode comfy_d3d и параметры пробы', res['mode'] == 'comfy_d3d' and res['d3d'] == {'res': 1536, 'from512': False, 'cond': 'moge_normal', 'b': [0, 3], 'smooth': 0, 'remesh': 768, 'mesh_lost': []}, res.get('d3d'))
 
 api1, res1, glb1, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1'})
-ok('без k1536 и kb — только A и C', res1['variant_files'] == ['c', 'c-rn', 'sraw', 'a-rm', 'c-d3d', 'c-rm'] and not {'D3K1536', '241_d', '241_b0'} & set(api1) and glb1 == '3d/t1', res1['variant_files'])
+ok('без d3r1536 и d3b — только A и C', res1['variant_files'] == ['c', 'c-rn', 'sraw', 'a-rm', 'c-d3d', 'c-rm'] and not {'D3K1536', '241_d', '241_b0'} & set(api1) and glb1 == '3d/t1', res1['variant_files'])
 api2, res2, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'res': 1024, 'smooth': 3, 'remesh': 1024, 'from512': True}}, skip_stage=('c-d3d',))
 ok('сглаживание и разрешение Remesh — только у веток c/d, A не тронута', (api2['241_c']['inputs']['smooth_iters'], api2['241_c']['inputs']['resolution']) == (3, 1024) and api2['241'] == base_api['241'])
-ok('kfrom512: каскад автора 512 → 1024', api2['D3Cond']['inputs']['resolution'] == '512' and api2['D3U1024']['inputs']['samples'] == ['D3K512', 0] and api2['D3K1024']['inputs']['positive'] == ['D3U1024', 0])
+ok('d3from512: каскад автора 512 → 1024', api2['D3Cond']['inputs']['resolution'] == '512' and api2['D3U1024']['inputs']['samples'] == ['D3K512', 0] and api2['D3K1024']['inputs']['positive'] == ['D3U1024', 0])
 ok('пропавший файл не роняет задание и назван в ответе', 'c-d3d' not in res2['variant_files'] and res2['d3d']['mesh_lost'] == ['c-d3d'], res2.get('d3d'))
 api3, res3, _, _ = run_job(W.ComfyD3DBackend, {'job_id': 't1', 'd3d': {'rgb': True}})
-ok('krgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
+ok('d3rgb (проба E): вместо нормалей — сама вырезка 302, узла MoGeRender нет', api3['D3Cond']['inputs']['front_image'] == ['302', 0] and 'D3Nrm' not in api3 and res3['d3d']['cond'] == 'rgb')
 for bad_params, text in (({'align': 'official'}, 'только вариант fit'), ({'d3d': {'res': 2048}}, '1024 или 1536')):
     try:
         run_job(W.ComfyD3DBackend, dict(job_id='t1', **bad_params))
@@ -222,14 +222,21 @@ ok('Dockerfile: сменился torch основы → сборка падае�
 print('[4] драйвер: токены и сторож')
 plain = T.parse_tex_variant('fit')
 ok('обычный fit — без ключа d3d, задание не меняется', 'd3d' not in plain and T.expand_align_jobs([{'job_id': 'a'}], [plain])[0]['job_id'] == 'a' and 'd3d' not in T.expand_align_jobs([{'job_id': 'a'}], [plain])[0])
-v = [T.parse_tex_variant(x) for x in ('fit+k1024', 'fit+k1536+ks3+kr1024', 'fit+k1024+krgb', 'fit+k1536+kb3+kb0+kfrom512')]
-ok('токены k…: стадии, сглаживание, Remesh, RGB, ветки B, старт с 512', [x['d3d'] for x in v] == [{'res': 1024}, {'res': 1536, 'smooth': 3, 'remesh': 1024}, {'res': 1024, 'rgb': True}, {'res': 1536, 'b': [0, 3], 'from512': True}], [x and x.get('d3d') for x in v])
+v = [T.parse_tex_variant(x) for x in ('fit+d3r1024', 'fit+d3r1536+d3s3+d3m1024', 'fit+d3r1024+d3rgb', 'fit+d3r1536+d3b3+d3b0+d3from512')]
+ok('токены d3…: стадии, сглаживание, Remesh, RGB, ветки B, старт с 512', [x['d3d'] for x in v] == [{'res': 1024}, {'res': 1536, 'smooth': 3, 'remesh': 1024}, {'res': 1024, 'rgb': True}, {'res': 1536, 'b': [0, 3], 'from512': True}], [x and x.get('d3d') for x in v])
 jobs = T.expand_align_jobs([{'job_id': 'a'}], v)
-ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-k1024', 'a-fit-k1536-ks3-kr1024', 'a-fit-k1024-krgb', 'a-fit-k1536-kb3-kb0-kfrom512'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
-ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('k512', 'ks99', 'kr900', 'kx', 'ksx', 'k', 'kb99', 'kbx')))
+ok('имена заданий различаются, d3d едет в задании', [j['job_id'] for j in jobs] == ['a-fit-d3r1024', 'a-fit-d3r1536-d3s3-d3m1024', 'a-fit-d3r1024-d3rgb', 'a-fit-d3r1536-d3b3-d3b0-d3from512'] and jobs[1]['d3d']['res'] == 1536, [j['job_id'] for j in jobs])
+ok('плохие токены → None', all(T.parse_tex_variant('fit+' + x) is None for x in ('d3r512', 'd3s99', 'd3m900', 'd3x', 'd3sx', 'd3r', 'd3b99', 'd3bx', 'k1536', 'krgb', 'kfrom512')))
+# совет 302: токены a1 (T-20261212-08) и c8 не пересекаются — a1-токен не включает Direct3D, d3… не трогает ничего, кроме d3d; d<число> остаётся зерном формы
+A1_TOKENS = ('m5', 'r768', 'q1', 'w1.5', 'u1536', 'h20', 'e700000', 'v40', 'kroff', 'kpb50', 'k5', 'k0', 'c1', 'x1', 'x2')
+ok('токены a1 не включают Direct3D (до влития a1 — неизвестны, после — без ключа d3d)', all('d3d' not in (T.parse_tex_variant('fit+' + x) or {}) for x in A1_TOKENS))
+base = T.parse_tex_variant('fit')
+d3 = [T.parse_tex_variant('fit+' + x) for x in ('d3r1024', 'd3r1536', 'd3from512', 'd3b0', 'd3rgb', 'd3s3', 'd3m1024')]
+ok('d3… меняют только d3d', all(x and {k for k in x if x[k] != base.get(k)} == {'tok', 'd3d'} for x in d3), d3)
+ok('d3 и d31 без букв — по-прежнему зерно формы', [(T.parse_tex_variant('fit+' + x)['shape_seed'], 'd3d' in T.parse_tex_variant('fit+' + x)) for x in ('d3', 'd31')] == [(3, False), (31, False)])
 d3d_env, comfy_env = {'PIXTEX_SHAPE_FROM': 'comfy-d3d'}, {'PIXTEX_SHAPE_FROM': 'comfy'}
 IMG = 'ghcr.io/x/y@sha256:' + 'a' * 64
-ok('k… без comfy-d3d → отказ; в comfy-d3d official и bf16 → отказ; правильные — проходят',
+ok('d3… без comfy-d3d → отказ; в comfy-d3d official и bf16 → отказ; правильные — проходят',
    bool(T.d3d_flags_error(v, comfy_env, IMG)) and T.d3d_flags_error(v, d3d_env, IMG) is None and T.d3d_flags_error([plain], comfy_env, 'ghcr.io/x/y:tag') is None
    and bool(T.d3d_flags_error([T.parse_tex_variant('official')], d3d_env, IMG)) and bool(T.d3d_flags_error(v, dict(d3d_env, PIXTEX_COMFY_QUANT='bf16'), IMG)))
 ok('в пробе образ только по digest: тег, обрезанный digest и пусто → отказ', all(T.d3d_flags_error(v, d3d_env, i) for i in ('ghcr.io/x/y:pixal3d-comfy-d3d', 'ghcr.io/x/y@sha256:abc', None)))
