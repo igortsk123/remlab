@@ -285,6 +285,17 @@ def test_kraj_polosy_nozhek_ne_nozhka():
     assert r['ok'] and r['nozhek'] == 4, r
 
 
+def test_etalony_vladelca_ne_v_brak():
+    """TG 5174: «дыры не вижу» (шкаф Моррис, «провал» 0,0359 — на деле полоски по краям силуэта) и «отличный стол» (Трикси: ножки выше пола до 6,1 мм при высоте 76 см)."""
+    t, k = mk_tovar(*stol())
+    fc = fake_forma_check('огрех', причины=['в модели провал там, где в фото предмет: кусок 0.0359 площади'])
+    r = s_zaglushkoj(fc, lambda: SF.run(t, k))
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and 'gruppa_peredelki' not in r.chisla, (r.status, r.prichina)
+    t, k = mk_tovar(*stol(srednyaya_mm=6.1))
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k))
+    assert r.status == 'proshla' and r.chisla['opory']['polosa'] == 'godna', (r.status, r.prichina)
+
+
 def test_perestavlennye_osi_kartochki_glazom():
     v, f = stol()
     t, k = mk_tovar(v, f, card=[60.0, 74.0, 140.0])
