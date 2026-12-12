@@ -155,6 +155,111 @@ def _photo_of(true_rgb, d):
     return out
 
 
+def _tur(k=1.0, zhurnal=None):
+    """Подмена кадров тура: кадр без света, умноженный на k (k < 1 — «свет тура темнит»). Chromium в тестах не нужен."""
+    def f(glb, views, rx, px):
+        import color_fidelity as CF
+        _j, _b, _ii, tex, V, F, uvc = CF.load_glb(glb)
+        col = CF.face_colors(tex, uvc)
+        if zhurnal is not None:
+            zhurnal.append((glb, len(views), px))
+        return [(CF.render_flat(V, F, col, yaw, el, px)[0] * k).astype(np.uint8) for _f, yaw, el in views]
+    return f
+
+
+# ───────────── ворота: мерка при свете тура ─────────────
+def test_itog_tura_brak_nazyvaet_cvet_i_daet_hudshie_chisla():
+    st, why, n = S.itog_shaga_tura({0: _part('ok', 'seat', -1.0, 2.0), 1: _part('ne_ok', 'shelf', -17.8, 18.5)}, '', {0: 0.6, 1: 0.4})
+    assert st == S.NE_PROSHLA and why.startswith('брак: цвет') and 'shelf' in why
+    assert n['ΔL_тур_худшая'] == -17.8 and n['ΔE_тур_худшая'] == 18.5 and n['свет_тура'] == 'измерен'
+
+
+def test_itog_tura_bez_kadra_status_po_merke_bez_sveta():
+    ok, plohaya = {0: _part('ok', 'seat', -1.0, 2.0)}, {0: _part('ne_ok', 'seat', -9.0, 9.5)}
+    st, why, n = S.itog_shaga_tura(None, 'RuntimeError: нет chromium', {0: 1.0}, bez_sveta=ok)
+    assert st == S.PROSHLA and why == 'цвет при свете тура не измерен: RuntimeError: нет chromium'
+    assert n['свет_тура'] == 'не измерен' and n['пометка'] == why and 'ΔE_тур_худшая' not in n
+    st2, why2, _ = S.itog_shaga_tura(None, 'x', {0: 1.0}, bez_sveta=plohaya)
+    assert st2 == S.NE_PROSHLA and why2.startswith('брак: цвет') and why2.endswith('не измерен: x')
+    st3, why3, _ = S.itog_shaga_tura(None, 'x', {0: 1.0}, {'итог': 'брак', 'причины': ['серое место']}, bez_sveta=ok)
+    assert st3 == S.NE_PROSHLA and why3.startswith('брак: цвет')            # чужой цвет виден и без кадра тура
+    st4, why4, _ = S.itog_shaga_tura(None, 'x', {0: 1.0})                   # не измерено вообще ничего
+    assert st4 == S.NE_PROVERENO and 'не измерен: x' in why4
+
+
+def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        foto = _photo_of((170, 115, 90), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        out = os.path.join(d, 'cvet.glb')
+        z = []
+        rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur(0.6, z))
+        assert z == [(out, 1, 384)]                                         # кадр тура снят с ВЫХОДНОГО файла
+        assert rep['статус'] == S.NE_PROSHLA and rep['причина'].startswith('брак: цвет'), (rep['статус'], rep['причина'])
+        assert rep['части'][0]['ΔL'] < -5 and rep['части_без_света'][0]['статус'] == 'ok'   # без света цвет в мерке, при свете тура — нет
+        assert os.path.getsize(out) > 0
+
+
+def test_tour_frame_failed_file_goes_on_with_note():
+    import kontrakt as K
+    if not _have_geo():
+        return
+
+    def slom(*_a):
+        raise RuntimeError('нет playwright')
+    with remlab_tmp.tmpdir('cvet-') as d:
+        foto = _photo_of((170, 115, 90), d)
+        t = K.Tovar('99272:10883900372479286161', d, {})
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        t.fayly = {'glb_forma': glb, 'rgba': foto}
+        pcc, S._pcc_na_foto = S._pcc_na_foto, lambda *_a: None                 # «чужой цвет» — отдельные ворота, здесь проверяем только сбой кадра
+        try:
+            r = S.run(t, K.Kontekst(papka_progona=d, dop={'kadry_tura': slom}))
+        finally:
+            S._pcc_na_foto = pcc
+        assert r.status == 'proshla' and 'не измерен' in r.prichina and 'playwright' in r.prichina, (r.status, r.prichina)
+        assert os.path.getsize(r.vyhod['glb_cvet']) > 0 and r.chisla['svet_tura'] == 'ne_provereno' and r.chisla['свет_тура'] == 'не измерен'
+
+
+def test_kadry_tura_svet_sayta_i_kamera_kak_u_mercki():
+    if not _have_geo():
+        return
+    from PIL import Image
+    sys.path.append(os.path.join(HERE, '..', '..', '..', 'assets'))
+    import color_fidelity as CF
+    import sides_sheet as SS
+    vidano = {}
+
+    def batch(items, out, rules=None, light=None, keep_work=False, **_k):
+        vidano.update(rules=rules, light=light, items=items)
+        os.makedirs(os.path.join(out, '_work', 'm'))
+        for i in range(len(rules['views'])):
+            Image.new('RGB', (rules['size'], rules['size']), 'white').save(os.path.join(out, '_work', 'm', f'{i}.png'))
+        return {'m': {'ok': True}}
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        staryj, SS.batch = SS.batch, batch
+        try:
+            kadry = S.kadry_tura(glb, [('f.png', 30, 8), ('g.png', 180, 0)], 0.0, 384)
+            try:
+                S.kadry_tura(glb, [('f.png', 30, 8)], 7.0, 384)
+                raise AssertionError('наклон rx должен давать отказ')
+            except ValueError as e:
+                assert 'rx' in str(e)
+        finally:
+            SS.batch = staryj
+    r = vidano['rules']
+    assert len(kadry) == 2 and kadry[0].shape == (384, 384, 3) and vidano['light'] == 'site'
+    assert r['site']['fov'] == CF.FOV_DEG and r['site']['distance_k'] == 1.0 and r['radius'] == '98%'
+    assert r['site']['light'] == SS.load_rules()['site']['light']                       # свет не меняем: 0,9 как у тура
+    assert [(v['dtheta'], v['elev']) for v in r['views']] == [(30, 8), (180, 0)] and vidano['items'][0]['az'] == 0.0
+
+
 def test_e2e_box_colour_fixed_is_proshla():
     if not _have_geo():
         print('  (нет cv2/trimesh — пропуск)')
@@ -164,13 +269,13 @@ def test_e2e_box_colour_fixed_is_proshla():
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))                      # модель чуть темнее и тусклее фото
         out = os.path.join(d, 'cvet.glb')
-        rep = S.vypolnit(glb, foto, out, pcc=False)
+        rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur())
         assert os.path.exists(out) and os.path.getsize(out) > 0
         assert rep['статус'] == S.PROSHLA, rep['причина']
         p = rep['части'][0]
         assert p['статус'] == 'ok' and p['ΔE'] <= 5.0 and p['ΔL'] >= -5.0
         assert rep['материалы'][0]['сдвиг'] is not None
-        assert rep['svet_tura'] == 'ne_provereno'
+        assert rep['svet_tura'] == 'izmereno' and rep['числа']['ΔE_тур_худшая'] <= 5.0
         assert os.path.getsize(glb) > 0                    # исходный файл формы на месте
 
 
@@ -182,7 +287,7 @@ def test_e2e_box_colour_out_of_reach_is_ne_proshla():
         foto = _photo_of((200, 40, 40), d)                 # красная по фото
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (128, 128, 128))                     # серая модель: за предел сдвига a*b*
-        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False)
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=_tur())
         assert rep['статус'] == S.NE_PROSHLA, (rep['статус'], rep['причина'])
         assert rep['части'][0]['статус'] == 'ne_ok' and rep['части'][0]['ΔE'] > 5.0
 
@@ -194,7 +299,7 @@ def test_e2e_already_in_merka_is_not_shifted():
         foto = _photo_of((150, 100, 80), d)
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))                      # модель совпадает с фото: сдвига быть не должно
-        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False)
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=_tur())
         assert rep['материалы'][0]['сдвиг'] == [0.0, 0.0, 0.0] and 'уже в мерке' in rep['материалы'][0]['почему']
         assert rep['статус'] == S.PROSHLA, (rep['статус'], rep['причина'])
 
@@ -207,7 +312,7 @@ def test_e2e_original_glb_bytes_untouched():
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))
         before = open(glb, 'rb').read()
-        S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False)
+        S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=_tur())
         assert open(glb, 'rb').read() == before
 
 
@@ -219,7 +324,7 @@ def _tovar(d, **fayly):
 
 def _kont(d):
     import kontrakt as K
-    return K.Kontekst(papka_progona=d)
+    return K.Kontekst(papka_progona=d, dop={'kadry_tura': _tur()})
 
 
 def test_run_without_input_is_ne_provereno_no_files():
@@ -265,7 +370,7 @@ def test_run_contract_proshla_and_ne_proshla():
         if r.status != 'ne_provereno':
             assert os.path.isfile(r.vyhod['glb_cvet'])
         assert os.path.isfile(os.path.join(pap, 'cvet-otchet.json'))
-        assert 'части' in r.chisla and r.chisla['svet_tura'] == 'ne_provereno'
+        assert 'части' in r.chisla and r.chisla['svet_tura'] == 'izmereno' and 'ΔE_тур_худшая' in r.chisla
 
 
 def test_run_tolko_po_chastyam_bez_metok_ne_pravit_cvet():
@@ -289,7 +394,7 @@ def test_run_ne_proshla_returns_file_and_reason():
         pap = os.path.join(d, 'tovar')
         os.makedirs(pap)
         r = S.run(_tovar(pap, glb_forma=glb, rgba=foto), _kont(d))
-        assert r.status == 'ne_proshla' and r.prichina and os.path.isfile(r.vyhod['glb_cvet'])
+        assert r.status == 'ne_proshla' and r.prichina.startswith('брак: цвет') and os.path.isfile(r.vyhod['glb_cvet'])
         r.proverit()
 
 

@@ -32,6 +32,7 @@
     потрачено в папке ≥ 12 долл. — переделки выключены (первые попытки идут; 14 — стоп всего, --potolok); --suho и `dop.peredelka=false` — без переделок.
     Не лечится / лимит — «не годен: причина; попыток N» (`itog.ne_godem = true`); не пробовали (--suho, 12 долл.) — «отказ без переделки», ne_godem = false.
 Итог `готово` — `kontrakt.schitat_itog` по sha итогового GLB на диске. Сводка прогона — `svodka.json` рядом с товарами.
+• Временное: TMPDIR и SLIM_TMP, не заданные снаружи, на время прогона → `<папка прогона>/.tmp` (`vremennoe_progona`): /tmp — маленький tmpfs, при упаковке обрезал GLB.
 """
 import argparse
 import contextlib
@@ -40,8 +41,10 @@ import inspect
 import json
 import os
 import sys
+import tempfile
 import time
 
+from .. import remlab_tmp as RTMP
 from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
@@ -52,6 +55,8 @@ from . import zhurnal_tovara as ZH
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
 LOCK = '.konveyer.lock'
+IMYA_TMP = '.tmp'                                   # с точкой: маски «*/*.glb» (счётчики моделей) её не видят
+PLOHIE_DLYA_TMP = ('/tmp', '/dev/shm', '/mnt/hdd')  # tmpfs с квотой и переполненный диск: прогону оттуда временное не заводим
 
 
 class ZamokError(RuntimeError):
@@ -631,6 +636,43 @@ def potracheno_v_papke(papka: str) -> float:
     return round(summa, 6)
 
 
+def tmp_progona(papka: str) -> str | None:
+    """Где прогону держать временное: `<папка>/.tmp`; сама папка на плохом месте — общее правило `remlab_tmp.root()` (None — оставить как есть, CI)."""
+    p = os.path.realpath(papka)
+    if any(p == k or p.startswith(k + os.sep) for k in PLOHIE_DLYA_TMP):
+        return RTMP.root()
+    return os.path.join(p, IMYA_TMP)
+
+
+@contextlib.contextmanager
+def vremennoe_progona(papka: str):
+    """TMPDIR (tempfile и дети: Chromium, node) и SLIM_TMP (упаковка, лист), не заданные снаружи, → `tmp_progona(papka)`; на выходе всё как было, пустая `.tmp` убирается."""
+    nuzhny = [k for k in ('TMPDIR', 'SLIM_TMP') if not os.environ.get(k)]
+    d = tmp_progona(papka) if nuzhny else None
+    if not d:
+        yield
+        return
+    os.makedirs(d, exist_ok=True)
+    ranshe = {k: os.environ.get(k) for k in nuzhny}
+    tempdir_ranshe = tempfile.tempdir
+    for k in nuzhny:
+        os.environ[k] = d
+    if 'TMPDIR' in nuzhny:
+        tempfile.tempdir = d                                                        # tempfile запоминает папку при первом обращении — переменной мало
+    try:
+        yield
+    finally:
+        for k, v in ranshe.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        tempfile.tempdir = tempdir_ranshe
+        if os.path.basename(d) == IMYA_TMP:
+            with contextlib.suppress(OSError):                                      # не пустая (сбой шага оставил файлы) — пусть лежит для разбора
+                os.rmdir(d)
+
+
 def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
     """Весь список. → сводка (пишется в svodka.json)."""
     itogi = [0, {}]
@@ -639,7 +681,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     nomera = list(nomera)
     platnyj = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
-    with Zamok(kontekst.papka_progona), zamok_spiska:
+    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         kontekst.dop.setdefault('paket', {'min': 4, 'max': 20, 'grupp': 4})      # пачка для шагов с машиной: 4–20 товаров, до 4 групп одновременно (совет 92); шаг читает kontekst.dop['paket']

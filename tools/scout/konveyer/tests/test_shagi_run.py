@@ -1,6 +1,8 @@
 """`run(tovar, kontekst)` шагов упаковки и листа против НАСТОЯЩЕГО договора `kontrakt.py` (P0-7): имена файлов, статусы, «не проверено без файлов», проход через `run.vypolnit_tovar`."""
 import importlib
+import json
 import os
+import struct
 import sys
 
 import pytest
@@ -29,15 +31,22 @@ def _tovar(tmp_path, **fayly):
     return K.Tovar(NOMER, str(papka), pu, razresheno=None)
 
 
+def _glb(chto: str) -> bytes:
+    """Наименьший настоящий GLB: шаг пишет в отданные файлы метку происхождения, не GLB он не принимает."""
+    js = json.dumps({'asset': {'version': '2.0', 'generator': chto}}).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    return struct.pack('<4sIIII', b'glTF', 2, 20 + len(js), len(js), 0x4E4F534A) + js
+
+
 def _fake_upakovat(status, vyhod_names=('glb', 'glb_tel'), prichina='', detali=()):
     def f(src, dst, **kw):
         vyhod = {}
         if 'glb' in vyhod_names:
-            open(dst, 'wb').write(b'g' * 10)
+            open(dst, 'wb').write(_glb('g'))
             vyhod['glb'] = [dst, K.sha_fayla(dst)]
         if 'glb_tel' in vyhod_names:
             tel = dst[:-4] + '-tel.glb'
-            open(tel, 'wb').write(b't' * 5)
+            open(tel, 'wb').write(_glb('t'))
             vyhod['glb_tel'] = [tel, K.sha_fayla(tel)]
         return {'status': status, 'prichina': prichina, 'chisla': {'bytes': 10, 'vremya_s': 1.5}, 'vyhod': vyhod,
                 'popytki': [{'stupen': 1, 'storona': 2048, 'kachestvo': 82, 'ok': True, 'dolya_granej': 1.0, 'ssim': 0.98}], 'detali': list(detali)}
@@ -51,6 +60,18 @@ def test_upak_proshla_imena_iz_dogovora(tmp_path, monkeypatch):
     assert r.status == 'proshla' and set(r.vyhod) == {'glb', 'glb_tel'}
     assert os.path.basename(r.vyhod['glb']) == K.IMYA_FAYLA['glb'] and os.path.basename(r.vyhod['glb_tel']) == K.IMYA_FAYLA['glb_tel']   # glb.glb, glb-tel.glb
     assert r.popytki and 'ssim 0.98' in r.popytki[0] and r.dollary == 0.0
+    metki = [importlib.import_module('tools.scout.konveyer.proishozhdenie').prochitat(r.vyhod[i]) for i in ('glb', 'glb_tel')]
+    assert metki[0] == metki[1] and metki[0]['tovar'] == NOMER and r.chisla['bytes'] == os.path.getsize(r.vyhod['glb'])
+
+
+def test_upak_ne_glb_bez_metki_idet_s_pometkoj(tmp_path, monkeypatch):
+    def ne_glb(src, dst, **kw):
+        open(dst, 'wb').write(b'g' * 10)
+        return {'status': U.PROSHLA, 'prichina': '', 'chisla': {'bytes': 0}, 'vyhod': {'glb': [dst, K.sha_fayla(dst)]}, 'popytki': [], 'detali': []}
+    monkeypatch.setattr(U, 'upakovat', ne_glb)
+    r = U.run(_tovar(tmp_path, glb_cvet=b'c'), K.Kontekst(str(tmp_path)))
+    assert r.status == 'proshla' and 'без метки' in r.prichina and r.chisla['метка'] == r.prichina
+    assert open(r.vyhod['glb'], 'rb').read() == b'g' * 10 and r.chisla['bytes'] == 10
 
 
 def test_upak_stupeni_iz_konteksta_dohodyat_do_upakovat(tmp_path, monkeypatch):
@@ -63,6 +84,8 @@ def test_upak_stupeni_iz_konteksta_dohodyat_do_upakovat(tmp_path, monkeypatch):
     monkeypatch.setattr(U, 'upakovat', spy)
     U.run(t, K.Kontekst(str(tmp_path), dop={'upak_stupeni': [[2048, 82], [1024, 70]]}))
     assert videno['stupeni'] == ((2048, 82), (1024, 70))
+    PR = importlib.import_module('tools.scout.konveyer.proishozhdenie')
+    assert videno['limit'] == U.LIMIT_BYTES - PR.ZAPAS_METKI           # вес с меткой не выйдет за предел
     U.run(t, K.Kontekst(str(tmp_path)))
     assert videno['stupeni'] == U.STUPENI
 
