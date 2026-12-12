@@ -27,6 +27,7 @@
 import glob
 import json
 import os
+import queue
 import re
 import shutil
 import struct
@@ -319,9 +320,12 @@ def _kletka(spisok: list) -> tuple:
     return spisok[0]['put'], spisok[0]['variant'], spisok[0]['seed']
 
 
-def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: float) -> dict:
-    """Одна пачка = один запуск драйвера (`--skus` со всеми товарами пачки) на одной прогретой машине + гашение группы. → {номер: Rezultat}."""
+def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa: str | None = None) -> dict:
+    """Одна пачка = один запуск драйвера (`--skus` со всеми товарами пачки) на одной прогретой машине + гашение группы. → {номер: Rezultat}.
+    `gruppa` — своя готовая группа этой пачки (когда `gen_reuse` — список)."""
     dop = kontekst.dop or {}
+    if gruppa:
+        dop = {**dop, 'gen_reuse': gruppa}
     put, variant, seed = _kletka(spisok)
     t0 = time.time()
     root = os.path.join(kontekst.papka_progona, 'gen-paket')
@@ -428,15 +432,27 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     ostatok = max(kontekst.ostatok(), 0.0)
     na_tovar = float(dop.get('gen_potolok', GEN_POTOLOK))
 
+    paralleli = int((dop.get('paket') or {}).get('grupp', PARALLELI))
+    svobodnye = None
+    if isinstance(dop.get('gen_reuse'), list):   # готовые группы списком: каждая пачка берёт свободную и возвращает — две пачки на одной машине не окажутся, чужую не возьмём
+        svobodnye = queue.Queue()
+        for g in dop['gen_reuse']:
+            svobodnye.put(g)
+        paralleli = min(paralleli, len(dop['gen_reuse']))
+
     def odno(i_p):
         i, p = i_p
         potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+        gruppa = svobodnye.get() if svobodnye else None
         try:
-            return _zapustit(i, p, kontekst, potolok)
+            return _zapustit(i, p, kontekst, potolok, gruppa=gruppa)
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
+        finally:
+            if gruppa:
+                svobodnye.put(gruppa)
     if zadaniya:
-        with ThreadPoolExecutor(max_workers=max(1, min(int((dop.get('paket') or {}).get('grupp', PARALLELI)), len(zadaniya)))) as ex:
+        with ThreadPoolExecutor(max_workers=max(1, min(paralleli, len(zadaniya)))) as ex:
             for r in ex.map(odno, list(enumerate(zadaniya))):
                 rez.update(r)
     return rez
