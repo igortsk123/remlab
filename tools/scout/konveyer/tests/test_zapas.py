@@ -168,3 +168,12 @@ def test_stranica_pokazyvaet_korobku_s_pometkoj_i_pryachet_pri_nastoyashchej(tmp
     [v] = SK.pokazat(tovary[NOMERA[0]])
     assert not v.get('zapas') and v['src'] == str(papka / 'glb_syroy.glb')
     assert SK.schet_spiska(NOMERA[:1], tovary)['kodom'] == 0
+
+
+def test_nastoyashchaya_forma_glavnee_korobki():
+    """Коробка карточки не заслоняет настоящую модель, даже если та дошла только до формы."""
+    from tools.scout.konveyer import stranica_konvejerov as SK
+    forma = {'kogda': '1', 'sha': 'a', 'etap': 'форма', 'odobrena': False}
+    korobka = {'kogda': '2', 'sha': 'b', 'etap': '', 'odobrena': False, 'zapas': True}
+    assert SK.pokazat({'versii': {'a': forma, 'b': korobka}}) == [forma]
+    assert SK.pokazat({'versii': {'b': korobka}}) == [korobka]
