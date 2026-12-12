@@ -206,17 +206,33 @@ def _ustavit(kontekst, x: dict):
     kar.setdefault('params', None)
     kar['params'] = kar['params'] or (F._fake_params(kar['card_cm']) if kar.get('card_cm') else {})
     h = PS.postanovka(osnova, x['rgba'], kar)
-    if h['status'] == 'brak':
-        return _otkaz('ne_proshla', '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])[:300], chisla={'shvy': x['shvy'], 'dollary': x['dollary']}, dollary=x['dollary'])
-    if h.get('telo') is None:
-        return K.ne_provereno('gen к3: постановка формы: ' + '; '.join(h.get('ne_provereno') or ['нет тела'])[:250])
     rovno = os.path.join(papka, x['k'] + '.rovno.glb')
     P, _ = Z._libs()
-    P._glb(rovno, h['telo'][0], h['telo'][1])
+    if h.get('telo') is not None:
+        P._glb(rovno, h['telo'][0], h['telo'][1])
+    else:                                                                       # низ не определён: форма генератора и так стоит ровно — не теряем товар
+        shutil.copyfile(x['hy'], rovno)
+        x['postanovka'] = 'не поставлена, форма как от генератора: ' + '; '.join(h.get('ne_provereno') or ['нет тела'])[:200]
+    if h['status'] == 'brak':
+        return _brak_postanovki(x, rovno, '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])[:300])
     forma = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
     Z.pod_kameru(rovno, x['rgba'], forma)
     x['forma'] = forma
     return None
+
+
+def _pasport_bez_kraski(fayl: str, pochemu: str) -> dict:
+    return {'gen': {'graf_sha': GRAF, 'vesa': 'tencent/Hunyuan3D-2.1', 'vetka': f'hunyuan-forma без покраски ({pochemu})', 'seed': SEED_FORMY, 'kamera': 'net', 'gpu': '',
+                    'zapros_sha': K.sha_dannyh({'forma': K.sha_fayla(fayl)})}}
+
+
+def _brak_postanovki(x: dict, rovno: str, prichina: str):
+    """Постановка сказала «брак»: в покраску не идёт, модель — форма без краски с пометкой."""
+    d = round(x.get('dollary', 0.0), 4)
+    dst = x['tovar'].novyj_put('glb_syroy')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(rovno, dst)
+    return _otkaz('ne_proshla', prichina, chisla={'shvy': x.get('shvy', ''), 'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки'))
 
 
 def _porog(forma: str):
@@ -239,9 +255,8 @@ def _brak_s_modelyu(x: dict):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if Z.v_komnatu(x['forma'], x['forma'], dst)['ok']:
             brak.vyhod = {'glb_syroy': dst}
-            brak.pasport = {'gen': {'graf_sha': GRAF, 'vesa': 'tencent/Hunyuan3D-2.1', 'vetka': 'hunyuan-forma без покраски (брак совмещения)', 'seed': SEED_FORMY, 'kamera': 'net', 'gpu': '',
-                                    'zapros_sha': K.sha_dannyh({'forma': K.sha_fayla(x['forma'])})}}
-    except (OSError, ValueError, AttributeError) as e:
+            brak.pasport = _pasport_bez_kraski(x['forma'], 'брак совмещения')
+    except Exception as e:  # noqa: BLE001 — пометка брака важнее модели
         brak.prichina += f'; модель без краски не записана: {str(e)[:80]}'
     return brak
 
@@ -312,6 +327,8 @@ def _v_komnatu(x: dict):
         return K.ne_provereno('gen к3: ' + r['prichina'])
     d = round(x.get('dollary', 0.0), 4)
     chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
+    if x.get('postanovka'):
+        chisla['postanovka'] = x['postanovka']
     gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,
            'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(x['pokr']), 'forma': K.sha_fayla(x['forma'])})}
     return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla, dollary=d)
