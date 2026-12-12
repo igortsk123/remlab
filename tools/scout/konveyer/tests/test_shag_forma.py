@@ -347,6 +347,65 @@ def test_kod_prichiny_v_rezultate():
     assert r.status == 'proshla' and 'prichina_kod' not in r.chisla                # у прошедшей кода отказа нет
 
 
+# ---------- прорези: мерка в паспорте, не ворота (совет 297; TG 5030) ----------
+
+CARD_KOMOD = [90.0, 80.0, 45.0]
+
+
+def _forma_komod(v, f, role='комод'):
+    t, k = mk_tovar(v, f, role=role, card=CARD_KOMOD)
+    return s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+
+
+def test_prorezi_komod_s_yashchikami_chisla_v_pasporte():
+    from tools.scout.konveyer import proreza as PR
+    v, f = PR.komod(sloty=3)
+    r = _forma_komod(v, f)
+    pr = r.chisla['prorezi']
+    assert r.status == 'proshla', (r.status, r.prichina)
+    assert pr['status'] == 'proshla' and pr['chisla']['korpusnaya'] and pr['chisla']['gor_shvov'] == 2, pr          # 3 ящика = 2 шва; число в паспорте, ключ — тот, что ищет сверка эталонов
+    assert set(pr['chisla']) <= set(SF.PROREZI_CHISLA)
+
+
+def test_prorezi_net_shvov_merka_ne_vorota():
+    v, f = MP._box([0.9, 0.8, 0.45])                              # гладкий короб: ящиков нет — «нет прорезей»
+    r = _forma_komod(v, f)
+    assert r.chisla['prorezi']['status'] == 'ne_proshla' and 'нет прорезей' in r.chisla['prorezi']['prichina'], r.chisla['prorezi']
+    assert r.chisla['prorezi']['chisla']['shvov_vsego'] == 0
+    assert r.status == 'proshla' and list(r.vyhod) == ['glb_forma'], 'мерка, не ворота: форма из-за прорезей не отклоняется (решает глаз по листу)'
+
+
+def test_prorezi_ne_korpusnaya_rol_ne_primenyaetsya():
+    v, f = MP._box([0.9, 0.8, 0.45])
+    r = _forma_komod(v, f, role='диван')
+    assert r.chisla['prorezi']['status'] == 'ne_primenyaetsya' and r.chisla['prorezi']['chisla']['korpusnaya'] is False, r.chisla['prorezi']
+    assert r.status == 'proshla'
+
+
+def test_prorezi_sboj_izmeritelya_ne_roniet_shag():
+    from tools.scout.konveyer import proreza as PR
+    old = PR.izmerit_glb
+
+    def upast(*a, **kw):
+        raise RuntimeError('нет памяти')
+    PR.izmerit_glb = upast
+    try:
+        v, f = PR.komod(sloty=3)
+        r = _forma_komod(v, f)
+    finally:
+        PR.izmerit_glb = old
+    pr = r.chisla['prorezi']
+    assert pr['status'] == 'ne_provereno' and 'RuntimeError' in pr['prichina'] and r.status == 'proshla', (pr, r.status)
+
+
+def test_prorezi_poroghi_iz_rules_a_ne_iz_koda():
+    """Пороги и корпусные роли — `rules/forma-check.json` (совет 297 P1): в коде своих чисел и списков ролей нет."""
+    from tools.scout.konveyer import proreza as PR
+    d = json.load(open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-check.json'), encoding='utf-8'))
+    assert PR.DEFAULTS == {k: v for k, v in d['proreza'].items() if k != '_'}
+    assert PR.KORPUSNYE == tuple(str(x).lower() for x in d['rear']['roles'])
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in sorted(globals().items()):

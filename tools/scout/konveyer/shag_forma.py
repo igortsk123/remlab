@@ -252,6 +252,23 @@ def nozhki_s_foto(sil: dict | None) -> dict:
 
 # ---------- ядро ----------
 
+PROREZI_CHISLA = ('rol', 'korpusnaya', 'vyrovneno', 'fasad', 'gor_shvov', 'vert_shvov', 'gor_slabyh', 'vert_slabyh', 'shvov_vsego', 'slabyh_vsego',
+                  'gor_glubina_mm', 'vert_glubina_mm', 'yachejka_mm')
+
+
+def prorezi_merka(glb: str, role: str) -> dict:
+    """Прорези (швы ящиков и дверец) выровненной формы → {'status', 'prichina', 'chisla'} для `chisla['prorezi']` паспорта. Мерка: никакой статус отсюда шаг НЕ отклоняет
+    (`ne_proshla` «нет прорезей» — слово измерителя, глаз по листу решает, брак ли это); сбой измерения — `ne_provereno` с причиной, шаг идёт дальше.
+    Пороги и корпусные роли — `rules/forma-check.json` (разделы `proreza`, `rear.roles`), в коде их нет. Деньги 0."""
+    try:
+        from . import proreza as PR
+        r = PR.izmerit_glb(glb, role=role or '')
+        c = r.get('chisla') or {}
+        return {'status': r.get('status'), 'prichina': r.get('prichina') or '', 'chisla': {k: c[k] for k in PROREZI_CHISLA if k in c}}
+    except Exception as e:  # noqa: BLE001 — мерка не должна ронять шаг формы
+        return {'status': NE_PROVERENO, 'prichina': f'прорези не измерены: {type(e).__name__}: {str(e)[:160]}', 'chisla': {'rol': role or ''}}
+
+
 def _okrugl(x, n=1):
     return None if x is None else [round(float(a), n) for a in x]
 
@@ -301,6 +318,9 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         # «проверить» от apply — только в числа: углы судит сторож `forma_check` (forma_pryamo) на выпрямленной форме, растяжку — порог выше;
         # свой, более жёсткий порог углов здесь отклонял годную Келу (перед–верх 87,8° при исходных 87,99°)
         chisla['zametki'] = [t for t in (rep.get('проверить') or []) if not t.startswith('растяжка')]
+        # прорези корпусной мебели — МЕРКА, не ворота (совет 297; слово владельца TG 5030): число швов на фасаде пишем в паспорт, статус шага не меняем;
+        # решает глаз по листу, а сверка эталонов (`sverka_etalon`) видит, что прорези проверены (и «нет прорезей» у ТВ-тумбы — тоже числом)
+        chisla['prorezi'] = prorezi_merka(out, kar['role'])
         # форма против фото — ворота
         import forma_check as FC
         fc = FC.check(out, rgba, kar['role'] or None, name=kar['name'] or None, dims_h_cm=card[1], card_params=kar['params'] or _fake_params(card))
