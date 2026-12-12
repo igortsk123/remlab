@@ -61,6 +61,29 @@ def test_reshit_kover_zapret_kartina_kodom_chuzhoj_magazin_kak_est():
     assert c['reshenie'] == 'ok' and c['razmery']['istochnik'] == {'sh': 'karta', 'g': 'karta', 'v': 'karta'}, c
 
 
+def test_reshit_magazin_bez_mcp_dve_mery_ne_vhodit_tekstil_prohodit():
+    """Директор 12.12 (❓3): то же правило, что для MCP — у магазина без MCP 2 меры из 3 (не текстиль) на входе отсеиваются строкой «нет размеров в карточке»."""
+    r = V.reshit('стенка', {'sh': 0, 'g': 143, 'v': 45}, None, False)
+    assert r['reshenie'] == 'otsev' and r['prichina'].startswith(V.LINE_NET_V_KARTE) and 'известно 2 из 3' in r['prichina'], r
+    assert V.reshit('шкаф', {'sh': 0, 'g': 23, 'v': 220}, None, False)['reshenie'] == 'otsev'
+    assert V.reshit('подушка', {'sh': 40, 'g': 40, 'v': 0}, None, False)['reshenie'] == 'tekstil'
+    assert V.reshit('диван', {}, None, False)['reshenie'] == 'otsev'
+
+
+def test_sobrat_karta_iz_kartochki_razmery_sm_zachityvaetsya():
+    """Форма достраивает габариты из kartochki[номер].razmery_sm — вход не отсеивает то, что форма достроит."""
+    iz, f75, out = (tempfile.mkdtemp(prefix='k-', dir=TMP) for _ in range(3))
+    from tools.scout.konveyer.kontrakt import sha_fayla
+    _png(os.path.join(iz, '93965_8.rgba.png'))
+    json.dump({'93965:8': {'role': 'стенка', 'name': 'x', 'image_url': 'u', 'input_png_sha256': sha_fayla(os.path.join(iz, '93965_8.rgba.png'))}}, open(os.path.join(iz, 'inputs.json'), 'w'))
+    dop = {'vyrezki': iz, 'roli': {'93965:8': 'стенка'}, 'razmery': {'93965:8': {'sh': 0, 'g': 143, 'v': 45}}, 'kartochki': {'93965:8': {'razmery_sm': [200, 45, 143]}}}
+    res = V.sobrat(['93965:8'], dop, {}, f75, iz, out)
+    assert res['ostalis'] == ['93965:8'] and res['dop']['razmery']['93965:8']['sh'] == 200, res
+    dop['kartochki'] = {}
+    res2 = V.sobrat(['93965:8'], dop, {}, f75, iz, tempfile.mkdtemp(prefix='k2-', dir=TMP))
+    assert res2['ostalis'] == [] and res2['otsev']['93965:8'].startswith(V.LINE_NET_V_KARTE), res2
+
+
 def _png(path, a=255):
     Image.new('RGBA', (40, 30), (200, 50, 50, a)).save(path)
 
@@ -83,7 +106,14 @@ def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom():
     dop = {'vyrezki': iz, 'roli': roli, 'razmery': {ids['dom']: {'sh': 1, 'g': 1, 'v': 1}, ids['oth']: {'sh': 60, 'g': 177, 'v': 220}, ids['lamp']: {'sh': 58, 'g': 23, 'v': 79}}, 'kartochki': {}}
     mcp = {ids['dom']: OK3, ids['tab']: {'sh': 230, 'g': 118, 'v': 70}, ids['bed']: {'sh': 217, 'g': 221, 'v': 0}, ids['pil']: {'sh': 50, 'g': 30, 'v': 0},
            ids['net']: None, ids['rug']: None, ids['art']: None, ids['oth']: None, ids['lamp']: {'sh': 0, 'g': 0, 'v': 0}}
-    res = V.sobrat(list(ids.values()), dop, mcp, f75, iz, out)
+    res0 = V.sobrat(list(ids.values()), dop, mcp, f75, iz, tempfile.mkdtemp(prefix='b-', dir=TMP))   # вход единым модулем не сделан: сырой v0 без метки не берём — gen отказал бы всю пачку
+    assert ids['tab'] not in res0['ostalis'] and res0['otsev'][ids['tab']] == V.LINE_NET_METKI and res0['itog']['vyrezka_iz_mcp'] == [], res0
+    sd = os.path.join(TMP, 'sdelannye')                                                                      # папка make_inputs.py: PNG + inputs.json с origin
+    os.makedirs(sd)
+    _png(os.path.join(sd, '112923_2.rgba.png'))
+    json.dump({ids['tab']: {'role': 'кровать детская', 'name': 'tab', 'image_url': 'https://cdn/x', 'origin': {'method': 'cutout_one'},
+                            'input_png_sha256': sha_fayla(os.path.join(sd, '112923_2.rgba.png'))}}, open(os.path.join(sd, 'inputs.json'), 'w'))
+    res = V.sobrat(list(ids.values()), dop, mcp, f75, iz, out, sdelannye=sd)
     assert res['ostalis'] == [ids[x] for x in ('dom', 'tab', 'pil', 'oth', 'lamp')], res['ostalis']
     assert res['otsev'][ids['bed']].startswith(V.LINE_NET_RAZMEROV) and res['otsev'][ids['net']] == V.LINE_NET_V_MCP, res['otsev']
     assert ids['rug'] in res['otsev'] and ids['art'] in res['otsev']
@@ -94,7 +124,7 @@ def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom():
     assert res['dop']['vyrezki'] == out and res['dop']['razmery'][ids['pil']]['v'] == 0.0
     rows = json.load(open(os.path.join(out, 'inputs.json')))
     nov = rows[ids['tab']]
-    assert nov['input_png_sha256'] == sha_fayla(os.path.join(out, '112923_2.rgba.png')) and nov['role'] == 'кровать детская' and 'MCP' in nov['istochnik']
+    assert nov['input_png_sha256'] == sha_fayla(os.path.join(out, '112923_2.rgba.png')) and nov['role'] == 'кровать детская' and nov['origin']['method'] == 'cutout_one', 'метка происхождения переносится с вырезкой'
     assert os.path.isfile(os.path.join(out, '112923_1.rgba.png')), 'вырезка каталога подтянута в новую папку'
 
 

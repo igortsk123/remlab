@@ -7,7 +7,8 @@
      Товара вообще нет в MCP (нет его записи) → тоже не входит: «нет в MCP».
   3. Исключение — текстиль без высоты по природе (`dimless.TEKSTIL_BEZ_VYSOTY`: подушка, плед, шторы): две меры достаточны, третью даёт модель на шаге «форма». Подставных размеров нет:
      приор роли, пропорция меша и правило формы (`dimless.NOT_REFERENCE_RX`) в конвейер не идут.
-  4. Вырезка: нет в каталоге dev, но в MCP есть кадры (`foto75/<ключ>/v0.png`, PNG с альфой) → вход берётся оттуда; вход конвейера не зависит от каталога dev.
+  4. Вырезка: нет в каталоге dev, но в MCP есть кадры → вход делает ЕДИНЫЙ модуль (`salad/trellis/make_inputs.py --set` с адресом главного фото из MCP; метка `origin` обязательна —
+     без неё gen отказывает всю пачку) и кладёт в `--sdelannye`; вход конвейера не зависит от каталога dev. Сырой `foto75/<ключ>/v0.png` без метки не берётся.
   5. Ковёр — не 3D совсем (TG 4964/4611): на входе не нужен. Картина — НЕ запрет: рисует код (`wall_art`: рама + фото, размеры из MCP; слово владельца TG 4349, 5056) — в нейросеть не идёт.
 
 `sobrat()` — чистая функция (без сети): MCP-ответы приходят уже разобранными (`razmery_iz_mcp`). Кэш и вежливая пауза запросов — у клиента MCP, не здесь.
@@ -31,9 +32,11 @@ KOVER = ('ковёр', 'ковер')
 from .shag_put import _KODOM_ROLI as KODOM          # одна константа: картина рисует код, не нейросеть
 LINE_NET_RAZMEROV = 'нет размеров в MCP'
 LINE_NET_V_MCP = 'нет в MCP'
+LINE_NET_V_KARTE = 'нет размеров в карточке'            # магазин без MCP: 2 меры из 3 (не текстиль) — не входит
 LINE_KOVER = 'ковёр — не 3D'
 LINE_KODOM = 'картина — кодом (wall_art), в нейросеть не идёт'
 LINE_NET_VYREZKI = 'нет вырезки: ни в каталоге, ни в MCP'
+LINE_NET_METKI = 'нет вырезки с меткой происхождения: в MCP кадры есть, вход единым модулем (make_inputs.py) не сделан'
 OSI = ('sh', 'g', 'v')
 
 
@@ -81,7 +84,12 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
     if not divan:
         z = {x: float(card.get(x) or 0) for x in OSI}
         z['istochnik'] = {x: 'karta' for x in OSI if _est(z[x])}
-        return {'reshenie': 'ok', 'razmery': z, 'prichina': 'магазин без MCP: размеры карточки как есть (отсев — шагом put)'}
+        n = sum(1 for x in OSI if _est(z[x]))
+        if n == 3:
+            return {'reshenie': 'ok', 'razmery': z, 'prichina': 'магазин без MCP: размеры карточки как есть'}
+        if n == 2 and DL.bez_vysoty_po_prirode(r) and not _est(z['v']):
+            return {'reshenie': 'tekstil', 'razmery': z, 'prichina': 'текстиль без высоты по природе: 2 из 3, высота — с модели'}
+        return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_V_KARTE}: известно {n} из 3 мер, не текстиль'}   # то же правило, что для MCP (слово владельца TG 5053; директор 12.12)
     if mcp is None:
         return {'reshenie': 'otsev', 'razmery': None, 'prichina': LINE_NET_V_MCP}
     z, ist = {}, {}
@@ -101,7 +109,23 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
     return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не текстиль'}
 
 
-def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=('112923',)) -> dict:
+def _sdelannyj(papka, nomer: str, k: str):
+    """(путь PNG, строка inputs.json) вырезки, сделанной единым модулем для товара, которого нет в каталоге dev; нет файла/метки/хеш не сошёлся — None."""
+    if not papka:
+        return None
+    try:
+        with open(os.path.join(papka, 'inputs.json'), encoding='utf-8') as f:
+            row = (json.load(f) or {}).get(nomer)
+    except (OSError, ValueError):
+        return None
+    p = os.path.join(papka, k + '.rgba.png')
+    if not (row and row.get('origin') and row.get('input_png_sha256') and os.path.isfile(p)):
+        return None
+    from .kontrakt import sha_fayla
+    return (p, row) if sha_fayla(p) == row['input_png_sha256'] else None
+
+
+def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=('112923',), sdelannye=None) -> dict:
     """Фильтр списка на входе + новый dop-патч (размеры из MCP) + папка вырезок (каталог + MCP-кадры там, где в каталоге нет).
     mcp_razmery: номер → None (нет в MCP) | {sh,g,v}. Вырезки: файлы каталога копируются/линкуются как есть, недостающие берутся из `foto75/<ключ>/v0.png` с меткой происхождения."""
     roli = dop.get('roli') or {}
@@ -119,7 +143,11 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         k = n.replace(':', '_', 1)
         role = roli.get(n) or (inputs.get(n) or {}).get('role') or (kart.get(n) or {}).get('role') or ''
         divan = n.split(':')[0] in set(magaziny)
-        res = reshit(role, karta.get(n), mcp_razmery.get(n), divan)
+        card = dict(karta.get(n) or {})
+        rz3 = (kart.get(n) or {}).get('razmery_sm')                       # шаг «форма» достраивает габариты из kartochki[номер].razmery_sm [Ш, В, Г] — вход это учитывает
+        if rz3 and len(rz3) == 3 and all(rz3) and sum(1 for x in OSI if _est(card.get(x))) < 3:
+            card = {'sh': float(rz3[0]), 'v': float(rz3[1]), 'g': float(rz3[2])}
+        res = reshit(role, card, mcp_razmery.get(n), divan)
         if res['reshenie'] in ('kover', 'kodom'):
             otsev[n] = res['prichina']
             itog['kover' if res['reshenie'] == 'kover' else 'kodom'].append(n)
@@ -136,10 +164,15 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             _linkovat(src, dst)
             novye_inputs[n] = row
         elif divan and os.path.isfile(mcp_png):
-            shutil.copyfile(mcp_png, dst)
-            from .kontrakt import sha_fayla
-            novye_inputs[n] = {'role': role, 'name': (kart.get(n) or {}).get('name') or k, 'image_url': 'mcp:' + os.path.relpath(mcp_png, foto75),
-                               'input_png_sha256': sha_fayla(dst), 'istochnik': 'MCP foto75 v0 (в каталоге dev вырезки нет)'}
+            # Вход формы без метки происхождения (`remlab.origin`) шаг gen отказывает на старте и роняет всю пачку (ОТКАЗ 08:54): сырой v0.png не годится. Нужна вырезка единого модуля
+            # (`salad/trellis/make_inputs.py --set` с адресом главного фото из MCP) — её папка приходит в `sdelannye`; нет — товар не входит, строка называет причину.
+            sd = _sdelannyj(sdelannye, n, k)
+            if not sd:
+                otsev[n] = LINE_NET_METKI
+                itog['otsev'][LINE_NET_METKI] = itog['otsev'].get(LINE_NET_METKI, 0) + 1
+                continue
+            shutil.copyfile(sd[0], dst)
+            novye_inputs[n] = sd[1]
             itog['vyrezka_iz_mcp'].append(n)
         else:
             otsev[n] = LINE_NET_VYREZKI
@@ -181,6 +214,7 @@ def main(argv=None) -> int:
     ap.add_argument('--dop', required=True)
     ap.add_argument('--mcp-razmery', required=True, help='JSON: номер → null (нет в MCP) | {sh,g,v}')
     ap.add_argument('--foto75', required=True)
+    ap.add_argument('--sdelannye', default=None, help='папка входов, сделанных make_inputs.py для товаров без вырезки в каталоге (inputs.json с origin)')
     ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
     ap.add_argument('--magaziny', default='112923')
     a = ap.parse_args(argv)
@@ -189,7 +223,7 @@ def main(argv=None) -> int:
     mcp = json.load(open(a.mcp_razmery, encoding='utf-8'))
     out = a.papka_vhoda
     os.makedirs(out, exist_ok=True)
-    res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), tuple(a.magaziny.split(',')))
+    res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), tuple(a.magaziny.split(',')), a.sdelannye)
     with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(res['ostalis']) + '\n')
     with open(os.path.join(out, 'otsev.txt'), 'w', encoding='utf-8') as f:
