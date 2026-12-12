@@ -560,6 +560,14 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     return svodka
 
 
+def glaz_v_dop(dop: dict, suho: bool) -> dict:
+    """«Глаз» нейросетью на ракурсы (T-20261212-06): по умолчанию — как в `rules/views-glaz.json` (on); `glaz` в dop-файле главнее (false — выключить); --suho — не зовём."""
+    if not suho and 'glaz' not in dop:
+        from . import shag_put as _put                                              # он же кладёт tools/scout в sys.path
+        dop['glaz'] = bool(_put.VGL.config(dop.get('glaz_pravila')).get('on'))
+    return dop
+
+
 def chitat_dop(put: str | None) -> dict:
     """`--dop файл.json` → `kontekst.dop`: настройки шагов (папки вырезок и входов mv, обход ворот, образ, скрипт mv и т.п.; см. docstring shag_put/shag_gen)."""
     if not put:
@@ -600,6 +608,7 @@ def main(argv=None) -> int:
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
+    glaz_v_dop(dop, a.suho)
     kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)

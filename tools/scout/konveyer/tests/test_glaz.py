@@ -262,6 +262,16 @@ def test_hesh_shaga_menyaetsya_tolko_s_vklyuchennym_glazom():
     assert 'glaz' not in a and 'glaz' not in b and 'glaz' in c, (a, b, c)
 
 
+def test_run_vklyuchaet_glaz_po_nastrojke_suho_i_dop_glavnee():
+    from tools.scout.konveyer import run as R
+    assert R.glaz_v_dop({}, False)['glaz'] is True                    # настройка on
+    assert 'glaz' not in R.glaz_v_dop({}, True)                       # --suho: нейросеть не зовём
+    assert R.glaz_v_dop({'glaz': False}, False)['glaz'] is False      # dop-файл главнее
+    off = os.path.join(T.TMP, 'glaz-off.json')
+    json.dump({'on': False}, open(off, 'w'))
+    assert R.glaz_v_dop({'glaz_pravila': off}, False)['glaz'] is False
+
+
 if __name__ == '__main__':
     n = 0
     for name, fn in list(globals().items()):
