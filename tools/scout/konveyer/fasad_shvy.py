@@ -352,7 +352,21 @@ def prorezat(p, F, pl, shvy_ab, R):
         x = np.clip(x, 0.0, 1.0)
         return x * x * (3 - 2 * x)
     ed = np.minimum.reduce([a - pl['a0'], pl['a1'] - a, b - pl['b0'], pl['b1'] - b])      # расстояние до кромки фасада
-    wgt = _ss((tolh - np.abs(h)) / (0.5 * tolh)) * _ss((ed - inset) / (2 * inset))        # вес выравнивания: у кромки и у границы «плоского» плавно в ноль — без ступеньки
+    wh = _ss((tolh - np.abs(h)) / (0.5 * tolh))
+    # окно у шва: волна формы (косые складки Direct3D) у самой канавки уходит в плоскость независимо от узкого допуска `tolh` — иначе от складки у шва остаётся тёмный косой «залом» (ТВ-тумба 96864005, r4/директор 12.12);
+    # плоско в радиусе r1, плавно в ноль к r2, складки выше `okno_shva_hmax_dolya` (стенка ниши, нога) не трогаем
+    r1, r2, hm_ = R['okno_shva_r1_dolya'] * Wf, R['okno_shva_r2_dolya'] * Wf, R['okno_shva_hmax_dolya'] * Wf
+    dsh = _dist_shvov(a, b, shvy_ab)
+    fn = np.cross(p[F[:, 1]] - p[F[:, 0]], p[F[:, 2]] - p[F[:, 0]])                      # нормали вершин: складка волны — наклон до ~60° к фасаду, стенка ниши/торец — почти поперёк (их не трогаем)
+    vn = np.zeros_like(p)
+    for k in range(3):
+        np.add.at(vn, F[:, k], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+    nz = np.abs(vn @ nf)
+    wh = np.maximum(wh, _ss((r2 - dsh) / (r2 - r1)) * _ss((hm_ - np.abs(h)) / (0.25 * hm_)) * _ss((nz - R['okno_shva_nz_min']) / 0.2))
+    wgt = wh * _ss((ed - inset) / (2 * inset))                                          # вес выравнивания: у кромки и у границы «плоского» плавно в ноль — без ступеньки
+    ring = (dsh > r2) & (dsh < 1.6 * r2) & (np.abs(h) < hm_) & (ed > inset) & (nz > R['okno_shva_nz_min'])             # кольцо за окном: волна, которая остаётся рядом с выровненным — это и есть залом
+    zalom = float(np.percentile(np.abs(h[ring]), 99) / Wf) if ring.sum() > 50 else 0.0
     isf = wgt > 0.5
     V = p.copy()
     if R['vyrovnyat']:
@@ -376,7 +390,7 @@ def prorezat(p, F, pl, shvy_ab, R):
     g[~isf] = 0.0
     V = V - g[:, None] * nf
     rep = {'shirina_w': float(w), 'glubina_d': float(d), 'vershin_bylo': int(nv0), 'vershin_stalo': int(len(V)), 'prirost_dolya': round(len(V) / nv0 - 1, 4),
-           'vershin_na_fasade': int(isf.sum()), 'maks_smeshenie_dolya_fasada': round(float(np.abs(V[:nv0] - p).max() / Wf), 5)}
+           'vershin_na_fasade': int(isf.sum()), 'maks_smeshenie_dolya_fasada': round(float(np.abs(V[:nv0] - p).max() / Wf), 5), 'volna_za_oknom_dolya': round(zalom, 5)}
     return V, F2, rep
 
 
@@ -617,8 +631,14 @@ def shag(V, F, square, R=None, preview=None):
         return None, None, pas
     V2 = p2 / cam['s'] + cam['c']
     pas['status'] = 'rezano'
+    som = []
     if dlinnye:
-        pas['somnenie'] = f'отброшено {len(dlinnye)} длинных линий без опоры (рисунок дерева или потерянный шов) — смотрит глаз: {dlinnye}'
+        som.append(f'отброшено {len(dlinnye)} длинных линий без опоры (рисунок дерева или потерянный шов) — смотрит глаз: {dlinnye}')
+    zal = (pas.get('prorezka') or {}).get('volna_za_oknom_dolya', 0.0)
+    if zal > R['zalom_porog_dolya']:
+        som.append(f'залом у шва: за выровненным окном шва волна формы {zal:.3f} ширины фасада (порог {R["zalom_porog_dolya"]}) — смотрит глаз')
+    if som:
+        pas['somnenie'] = '; '.join(som)
     pas['vremya_s'] = round(time.time() - t0, 1)
     return V2, F2, pas
 

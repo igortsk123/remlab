@@ -25,5 +25,10 @@
  "opora_svetlaya_dlina_dolya": 0.12,
  "shov_min_dolya": 0.3,
  "est_v_modeli_dolya": 0.02,
+ "okno_shva_r1_dolya": 0.03,
+ "okno_shva_r2_dolya": 0.07,
+ "okno_shva_hmax_dolya": 0.1,
+ "okno_shva_nz_min": 0.45,
+ "zalom_porog_dolya": 0.012,
  "razmer_max_mb": 5.0
 }
