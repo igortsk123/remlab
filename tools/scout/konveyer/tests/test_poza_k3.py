@@ -125,3 +125,12 @@ def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch
     assert len(zapuski) == 1 and '--apply' in zapuski[0] and zapuski[0][zapuski[0].index('--skus') + 1:zapuski[0].index('--suffix')] == nomera[:2]
     assert 'PIXTEX_SHAPE_FROM=comfy-vbmv' in zapuski[0]
     assert [c[c.index('--reuse', c.index('--stop-only')) + 1] for c in gashenie] == ['trial-moya'] and '--shape-dir' in gashenie[0]
+
+
+def test_stranica_pokazyvaet_sovpadenie_s_foto():
+    from tools.scout.konveyer import stranica as S
+    z = {'imya': 'gen', 'status': 'ne_proshla', 'prichina': 'совмещение формы с фото: IoU 87 % < 90 %', 'chisla': {'iou_sovmeshcheniya': 0.87, 'iou_porog': 0.9}}
+    d = {'shagi': [z], 'itog': {'status': 'brak'}, 'popytki': []}
+    assert S.razobrat(d, 'тв-тумба') == ('forma', 'Брак: форма не совпала с фото — не красили.')
+    assert '87 %' in S.stroka_sovmeshcheniya(d) and '90 %' in S.stroka_sovmeshcheniya(d)
+    assert S.stroka_sovmeshcheniya({'shagi': []}) == ''
