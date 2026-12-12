@@ -30,27 +30,22 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(os.path.dirname(_HERE), '
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-DEFAULTS = {
-    'kusok_otrezat_do': 0.03,        # оторванный кусок до этой доли площади тела — отрезаем и помечаем; больше — брак «оторванный кусок»
-    'kusok_kasaetsya': 0.01,         # расстояние между поверхностями меньше этой доли габарита — кусок касается тела
-    'kusok_shum': 1e-4,              # куски меньше этой доли площади — шум, срезаем молча
-    'niz_max_grad': 20.0,            # наклон нижней грани до этого — принимаем; больше — «не проверено: низ» (план: 15°; проба: годные с 15,4–15,5° — поднято)
-    'yaw_svideteli_grad': 5.0,       # свидетели поворота расходятся больше — решает силуэт
-    'yaw_ne_reshen_grad': 10.0,      # расходятся больше, а силуэт не решил — «не проверено: свои оси»
-    'siluet_raznica': 0.03,          # разница IoU, которую считаем решением
-    'pered_reshen_grad': 35.0,       # остаток камеры до этого — перёд решён по фото
-    'pered_karta_grad': 55.0,        # 35–55° — по Ш/Г карточки, если они различаются больше чем на 15 %
-    'karta_razlichie': 0.15,
-    'prop_godna': 0.20,              # пропорции: до этого годна
-    'prop_brak': 0.75,               # больше — брак; между — глазом
-    'vglub_vyigrysh': 0.30,          # «вглубь»: пропорции с переставленными Ш/Г лучше на столько
-    'trapeciya_max': 0.05,           # зад уже переда больше — брак (как mesh_rovno_razmer.REAR_NARROW_MAX)
-    'noga_dopusk_mm': 4.0,
-    'noga_dopusk_dolya': 0.005,      # допуск ножки: max(4 мм, эта доля длины)
-    'zad_myagko': True,              # рябь/вмятины на задней грани — в заметки, не брак (в комнате задняя стенка у стены); решение директора
-    'grani_sila': 0.80,            # концентрация вертикальных граней (faces_dirs.R) от этого — свидетель «грани» сильный
-    'korobka_sila': 0.10,            # наименьший прямоугольник плана меньше наибольшего на столько — свидетель «коробка» выражен
-}
+
+def rules(put: str | None = None) -> dict:
+    """Пороги и списки кодов — единственное место: tools/scout/rules/forma-postanovka.json (ключи с «_» — комментарии)."""
+    put = put or os.path.join(os.path.dirname(_HERE), "rules", "forma-postanovka.json")
+    with open(put, encoding="utf-8") as fh:
+        return {k: v for k, v in json.load(fh).items() if not k.startswith("_")}
+
+
+DEFAULTS = rules()
+
+
+def razdelit(prichiny: list, R: dict | None = None) -> tuple[list, list]:
+    """Причины [{kod, tekst}] → (твёрдый брак, сомнение) по спискам кодов правил (совет 312, путь В). Код вне обоих списков — сомнение."""
+    R = R or DEFAULTS
+    tverd = set(R.get("tverdyj_brak") or ())
+    return [p for p in prichiny if p["kod"] in tverd], [p for p in prichiny if p["kod"] not in tverd]
 
 
 # ---------- вспомогательное ----------
@@ -214,6 +209,17 @@ def _dev(razmer_sm, karta):
     return max(r) / min(r) - 1.0 if r and min(r) > 0 else 9.9
 
 
+def vybor_180(k0: int, iou0: float, iou_protiv: float, R: dict) -> tuple[int, bool]:
+    """Выбор между перёдом k0 и противоположным (k0+2) при почти равных силуэтах. → (k, спорный).
+    Разница IoU ≥ порога силуэта — берём k0 (его IoU выше). Меньше — ничья: оставляем поворот входа (ближний к k=0: 0 лучше 2; 1 и 3 равны — остаётся k0) и помечаем спорным.
+    Раньше при ничьей перёд решали проверки «зад/перёд» и выбор шёл по шуму (Дигарс, 12.12: 0,964 против 0,969 — тумба встала задом).
+    """
+    if abs(iou0 - iou_protiv) >= R["siluet_raznica"]:
+        return k0, False
+    kb = (k0 + 2) % 4
+    return (k0 if min(k0, 4 - k0) <= min(kb, 4 - kb) else kb), True
+
+
 def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
     """→ (k, отчёт, причина «не проверено» или None). k — сколько раз повернуть на 90° от кандидата."""
     res = _sil_po_chetyrem(V, F, foto, Rs, FC, kandidat_grad)
@@ -269,6 +275,37 @@ def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
         rep['reshen'] = 'siluet'
         return best['k'], rep, None, res
     return None, rep, f'перёд не решён: камера {kam}°, IoU лучших {best["iou_dop"]:.2f}/{vtoroj:.2f}', res
+
+
+def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td):
+    """Перёд нейросетью (З1): кадры модели с каждой стороны-кандидата k (тот же ракурс камеры, что дал сторож силуэта) + фото → VLM, дважды в разном порядке.
+    → k | None (не решила / выключено / недоступна — перёд остаётся спорным). Расход — в out['vlm_zaprosov'], отчёт — out['shagi']['pered_vlm']."""
+    if not R.get('vlm_pered'):
+        return None
+    rep = {'kandidaty_k': list(ks), 'indeks': None, 'prichina': None}
+    try:
+        import pered_vlm as PV
+        base = _yaw(math.radians(yaw_kand))
+        kadry = []
+        for k in ks:
+            Vk = V2 @ (_yaw(math.radians(90 * k)) @ base).T
+            kam = ([r for r in res if r['k'] == k][0].get('kamera')) or (0, 10)
+            kadry.append(PV.kadr(Vk, F1, float(kam[0]), float(kam[1])))
+        try:
+            from PIL import Image
+            lenta = Image.new('RGB', (PV.PX * (len(kadry) + 1), PV.PX), (255, 255, 255))
+            for i, im in enumerate([PV._foto_na_belom(foto)] + kadry):
+                lenta.paste(im, (i * PV.PX, 0))
+            lenta.save(os.path.join(td, 'pered-vlm.png'))
+            rep['lenta'] = 'pered-vlm.png'
+        except Exception:  # noqa: BLE001 — лента нужна глазу, не решению
+            pass
+        rep.update(PV.reshit(foto, kadry, kar.get('role') or 'предмет', R.get('vlm_porog', 0.6), R.get('vlm_model', PV.MODEL)))
+    except (Exception, SystemExit) as e:  # noqa: BLE001 — любая сбойность (в т.ч. нет ключа шлюза — SystemExit): не решено, не падаем
+        rep['prichina'] = f'{type(e).__name__}: {str(e)[:100]}'
+    out['shagi'].setdefault('pered_vlm', []).append(rep)
+    out['vlm_zaprosov'] = out.get('vlm_zaprosov', 0) + int(rep.get('zaprosov') or 0)
+    return ks[rep['indeks']] if rep.get('indeks') is not None else None
 
 
 # ---------- 5. мерки в своих осях ----------
@@ -416,7 +453,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     rep3['kandidaty'] = [{'yaw': round(c['yaw'], 2), 'iou_dop': c['iou'], 'ostatok_kamery': c['ost']} for c in cands]
     out['shagi']['pered'] = best['rep']
     if best['k'] is None:
-        return stop(best['why'], 'перёд')
+        k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td)
+        if k_v is None:
+            return stop(best['why'], 'перёд')
+        best['k'] = k_v
+        best['rep']['reshen'] = 'nejroset (VLM): ' + str(best['why'])
     import shag_forma as SF
 
     def pozu(k):
@@ -461,25 +502,28 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             h['brak'].append(('visyashchaya_nozhka', 'опоры: ' + why_o))
         return h
 
-    def ocenka(h):
-        return (len(h['brak']), len(h['ne_provereno']))
     k0 = best['k']
-    V3, Mfull, prep2 = pozu(k0)
-    h = hvost(V3)
-    # 180°: силуэт спереди и сзади почти одинаков — тогда перёд решают проверки «зад/перёд» (спинка, задняя стенка, трапеция): берём сторону, где их меньше
     me = [r for r in best['res'] if r['k'] == k0][0]
     sosed = [r for r in best['res'] if r['k'] == (k0 + 2) % 4][0]
-    if abs(me['iou_dop'] - sosed['iou_dop']) < 2 * R['siluet_raznica']:
-        V3b, Mb, prepb = pozu((k0 + 2) % 4)
-        hb = hvost(V3b)
-        out['shagi']['pered_180'] = {'iou_osnovnoj': me['iou_dop'], 'iou_protivopolozhnyj': sosed['iou_dop'], 'ocenka_osnovnoj': ocenka(h), 'ocenka_protivopolozhnyj': ocenka(hb)}
-        if ocenka(hb) < ocenka(h):
-            k0, V3, Mfull, prep2, h, me = (k0 + 2) % 4, V3b, Mb, prepb, hb, sosed
-            out['shagi']['pered_180']['vybran'] = 'протиположный (проверки зад/перёд лучше)'
-        else:
-            out['shagi']['pered_180']['vybran'] = 'основной'
+    # 180°: силуэт спереди и сзади почти не различается (разница IoU < siluet_raznica) — это шум, а не довод (Дигарс 0,964 против 0,969 встал задом, r3 12.12):
+    # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
+    iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
+    k_vybran, spornyj = vybor_180(k0, iou_a, iou_b, R)
+    if spornyj:
+        k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
+        if k_v is not None:
+            k_vybran, spornyj = k_v, False
+            out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_v, 'vybran': 'нейросеть ориентации (VLM): ничья силуэта', 'spornyj': False}
+    if k_vybran != k0:
+        k0, me = k_vybran, sosed
+    V3, Mfull, prep2 = pozu(k0)
+    h = hvost(V3)
+    if spornyj:
+        out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_vybran, 'vybran': 'оставлен поворот входа (ничья силуэта)', 'spornyj': True}
+        out['ne_provereno'].append(f'перёд спорный: силуэт спереди и сзади одинаков (IoU {iou_a:.3f} / {iou_b:.3f}) — решает нейросеть ориентации')
     out['shagi']['povorot']['plan_fix'] = prep2
-    out['M'] = Mfull
+    out["M"] = Mfull
+    out["shift"] = (V3[0] - V1[0] @ Mfull.T)          # сырая вершина (тела) → поставленная: v @ M.T + shift (для P.bake по сырому файлу)
     out['telo'] = (V3, F1)
     out['siluet_posle'] = me
     out['shagi'].update(h['shagi'])
@@ -507,7 +551,7 @@ def _fake_params(card):
 
 def _bez_massivov(o):
     """JSON-безопасная копия результата (без numpy)."""
-    skip = {'telo', 'syroe', 'M', 'siluet_posle'}
+    skip = {'telo', 'syroe', 'M', 'shift', 'siluet_posle'}
     d = {k: v for k, v in o.items() if k not in skip}
     if 'M' in o:
         d['M'] = np.round(o['M'], 5).tolist()
@@ -522,8 +566,9 @@ IZ_BRAKA = os.path.join(LOGS, 'T-20261212-10', 'lozhnyj-brak-primery.tsv')
 KON_PAPKI = {'1': ['T-20261211-konveyer/progon-dognat', 'T-20261211-konveyer/progon-B', 'T-20261211-konveyer/progon-noch'],
              '2': ['T-20261212-12/priemka']}
 DOP = os.path.join(LOGS, 'T-20261211-konveyer', 'os', 'dop-dognat.json')
-NASTOYASHCHIE = ('612839', '532761', '507773', '531761', '182805', '864005', '178799', '535271', '293580')          # из плана: должны остаться браком
-GODNYE6 = (('1', '228055'), ('1', '473120'), ('1', '091088'), ('2', '488112'), ('2', '473120'), ('2', '275262'))      # «ЛОЖНЫЙ (товар годен)»: после — годными
+_PROBA = DEFAULTS.get("proba") or {}
+NASTOYASHCHIE = tuple(_PROBA.get("nastoyashchie") or ())          # из плана: должны остаться браком (набор — в rules/forma-postanovka.json)
+GODNYE6 = tuple(tuple(x) for x in (_PROBA.get("godnye6") or ()))      # «ЛОЖНЫЙ (товар годен)»: после — годными
 
 
 def _papka_syrogo(kon, sku6):

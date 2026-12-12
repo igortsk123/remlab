@@ -84,7 +84,8 @@ def mk_tovar(v, f, role='стол', card=CARD, bez_rgba=False, bez_glb=False, pa
         t.fayly['rgba'] = rg
     if passport:
         json.dump(passport, open(os.path.join(t.papka, 'pasport.json'), 'w', encoding='utf-8'))
-    dop = {'kartochki': {NOMER: {'role': role, 'name': 'Стол', 'razmery_sm': card}}} if card else {}
+    dop = {"kartochki": {NOMER: {"role": role, "name": "Стол", "razmery_sm": card}}} if card else {}
+    dop["forma"] = {"postanovka_obshchaya": False}                      # эти тесты — про прежний путь (rgba-заглушка); общая постановка — test_postanovka_shag.py
     return t, K.Kontekst(papka_progona=p, suho=True, dop=dop)
 
 
@@ -137,7 +138,7 @@ def test_kartochka_iz_pasporta():
 def _kartochka_iz_params(params, passport):
     v, f = stol()
     t, k = mk_tovar(v, f, card=None, passport={'vhod': {'razmery': passport}})
-    k.dop = {'kartochki': {NOMER: {'role': 'пуф', 'name': 'Банкетка', 'params': params}}}
+    k.dop = {"kartochki": {NOMER: {"role": "пуф", "name": "Банкетка", "params": params}}, "forma": {"postanovka_obshchaya": False}}
     return SF.kartochka(t, k)
 
 
@@ -408,7 +409,7 @@ def test_niz_neyasen_povtor_s_glavnoj_gran():
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert 'nizy_neyasen' in r.chisla and 'низ неясен' in r.chisla['nizy_neyasen'], r.chisla      # без повтора это был бы ne_provereno «низ неясен» на любом круглом
     t, k = mk_tovar(sv, sf, role='пуф', card=[50.0, 50.0, 50.0])
-    k.dop['forma'] = {'nizy_neyasen_povtor': False}
+    k.dop["forma"] = {"nizy_neyasen_povtor": False, "postanovka_obshchaya": False}
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
     assert r.status == 'ne_provereno' and 'низ неясен' in r.prichina and not r.vyhod
 
