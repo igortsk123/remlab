@@ -26,6 +26,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -183,6 +184,31 @@ def server_beat(name: str, now: float | None = None, run=subprocess.run, every_s
         return r.returncode == 0
     except (subprocess.SubprocessError, OSError):
         return False
+
+
+class ServerBeater:
+    """Поток отметки «веду я» (раз в `every_s`, по умолчанию 30 с): идёт, пока жив ПРОЦЕСС драйвера, даже когда главный цикл стоит на скачивании GLB (таймаут до 900 с) или ждёт задание.
+    Процесс умер — поток умер вместе с ним, отметка протухает, серверный сторож гасит группу. `stop()` — после подтверждённого гашения (отметку снимает сам сторож по остановленной группе)."""
+
+    def __init__(self, name: str, every_s: float = 30.0, beat=None):
+        self.name, self.every_s, self._stop_ev = name, every_s, threading.Event()
+        self._beat = beat or (lambda n: server_beat(n, every_s=0.0))
+        self.t = threading.Thread(target=self._loop, name=f"beat-{name}", daemon=True)
+
+    def _loop(self) -> None:
+        while not self._stop_ev.is_set():
+            try:
+                self._beat(self.name)
+            except Exception:  # noqa: BLE001 — отметка не должна ронять драйвер
+                pass
+            self._stop_ev.wait(self.every_s)
+
+    def start(self) -> "ServerBeater":
+        self.t.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop_ev.set()
 
 
 def stopped_by_line(stops) -> str:
