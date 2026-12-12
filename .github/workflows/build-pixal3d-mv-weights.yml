@@ -57,7 +57,7 @@ jobs:
           [ "$FREE_GB" -ge 45 ] || { echo "::error::после очистки меньше 45 ГБ ($FREE_GB)"; exit 1; }
 
       - name: Группы скачивания покрывают список весов воркера (без сети)
-        run: python3 -c "import sys; sys.path.insert(0, '$CTX'); import mv_weights_fetch as F; assert F.all_groups_cover_list(), 'группы не покрывают MV_WEIGHTS'; print('групп', len(F.W.MV_CKPTS) + 1, 'файлов', len(F.W.MV_WEIGHTS))"
+        run: python3 -c "import sys; sys.path.insert(0, '$CTX'); import mv_weights_fetch as F; assert F.all_groups_cover_list(), 'группы не покрывают MV_WEIGHTS'; print('групп', len(F.CKPTS) + 1, 'файлов', len(F.WEIGHTS))"
 
       - name: Вход в GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
