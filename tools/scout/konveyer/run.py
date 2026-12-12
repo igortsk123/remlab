@@ -609,6 +609,13 @@ def main(argv=None) -> int:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
     glaz_v_dop(dop, a.suho)
+    if dop.get('glaz') and not a.suho:                                           # глаз включён: учётка задана явно и видна в журнале прогона (приёмка советника 293, R2)
+        from . import shag_put as _put
+        _ok, _stroka = _put.VGL.predpolet()
+        print(_stroka)
+        if not _ok:
+            print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
+            return 2
     kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)

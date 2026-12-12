@@ -174,10 +174,18 @@ def test_slishkom_mnogo_kadrov_ne_smotrit():
 
 
 # ---------------------------------------------------------------- точка входа primenit и шаг put
+def pravila_on(on=True):
+    p = os.path.join(T.TMP, f'glaz-on-{on}.json')
+    json.dump({'on': on}, open(p, 'w'))
+    return p
+
+
 def kt(glaz=None, **dop):
     d = {'glaz_kesh': tempfile.mkdtemp(prefix='gk-', dir=T.TMP)}
     if glaz is not None:
         d['glaz'] = glaz
+    if glaz is True and 'glaz_pravila' not in dop:
+        d['glaz_pravila'] = pravila_on()                    # по умолчанию глаз ВЫКЛЮЧЕН (R1): тесты включают его своим файлом настроек
     return T.kont(**d, **dop)
 
 
@@ -264,12 +272,91 @@ def test_hesh_shaga_menyaetsya_tolko_s_vklyuchennym_glazom():
 
 def test_run_vklyuchaet_glaz_po_nastrojke_suho_i_dop_glavnee():
     from tools.scout.konveyer import run as R
-    assert R.glaz_v_dop({}, False)['glaz'] is True                    # настройка on
-    assert 'glaz' not in R.glaz_v_dop({}, True)                       # --suho: нейросеть не зовём
-    assert R.glaz_v_dop({'glaz': False}, False)['glaz'] is False      # dop-файл главнее
-    off = os.path.join(T.TMP, 'glaz-off.json')
-    json.dump({'on': False}, open(off, 'w'))
-    assert R.glaz_v_dop({'glaz_pravila': off}, False)['glaz'] is False
+    assert R.glaz_v_dop({}, False)['glaz'] is False                   # R1: в репо on=false — по умолчанию нейросеть не зовём
+    assert R.glaz_v_dop({'glaz_pravila': pravila_on()}, False)['glaz'] is True   # настройка on
+    assert 'glaz' not in R.glaz_v_dop({'glaz_pravila': pravila_on()}, True)      # --suho: нейросеть не зовём
+    assert R.glaz_v_dop({'glaz': False, 'glaz_pravila': pravila_on()}, False)['glaz'] is False   # dop-файл главнее
+    assert R.glaz_v_dop({'glaz_pravila': pravila_on(False)}, False)['glaz'] is False
+
+
+def test_r1_po_umolchaniyu_vyklyucheno_v_pravilah_i_v_kode():
+    assert json.load(open(VGL.RULES, encoding='utf-8'))['on'] is False and VGL.DEFAULTS['on'] is False
+    assert VGL.config('/nonexistent/views-glaz.json')['on'] is False
+    assert VGL.aktiven({'glaz': True}) is False                         # без своего файла настроек глаз не включается даже ключом dop
+    assert VGL.aktiven({'glaz': True}, dict(VGL.config(), on=True)) is True
+
+
+def test_r2_uchetka_zadana_yavno_i_pechataetsya():
+    ok, s = VGL.predpolet(env={}, limits=OK_LIMITS)
+    assert not ok and 'OPUS_AGENT_CLAUDE' in s and 'OPUS_AGENT_LIMIT_CMD' in s and 'pakardev' in s, s
+    ok, s = VGL.predpolet(env={'OPUS_AGENT_CLAUDE': '/x'}, limits=OK_LIMITS)
+    assert not ok and 'OPUS_AGENT_LIMIT_CMD' in s and 'OPUS_AGENT_CLAUDE,' not in s, s
+    exe = os.path.join(T.TMP, 'claude-fake-acc.sh')
+    open(exe, 'w').write('#!/bin/sh\n')
+    oa = VGL._oa()
+    old = (oa.CLAUDE, oa.LIMIT_CMD)
+    oa.CLAUDE, oa.LIMIT_CMD = exe, '/opt/limit-tekst'
+    try:
+        ok, s = VGL.predpolet(env={'OPUS_AGENT_CLAUDE': exe, 'OPUS_AGENT_LIMIT_CMD': '/opt/limit-tekst'}, limits=OK_LIMITS)
+        assert ok and 'учётка claude-fake-acc.sh' in s and '/opt/limit-tekst' in s and 'п5=10' in s, s
+        oa.CLAUDE = os.path.join(T.TMP, 'net-takoj-programmy')
+        ok, s = VGL.predpolet(env={'OPUS_AGENT_CLAUDE': oa.CLAUDE, 'OPUS_AGENT_LIMIT_CMD': '/opt/limit-tekst'}, limits=OK_LIMITS)
+        assert not ok and 'не найдена' in s, s
+    finally:
+        oa.CLAUDE, oa.LIMIT_CMD = old
+
+
+def test_r2_nastoyashchij_zapusk_bez_uchetki_ne_zovet_nejroset():
+    pv, r = prod_F()
+    VGL._PREDPOLET.clear()
+    VGL._PREDPOLET['itog'] = (False, 'глаз: учётка не задана явно — нет OPUS_AGENT_CLAUDE')
+    try:
+        r2, pv2, glaz = VGL.primenit(T.SK[T.F], ROWS[T.SK[T.F]], r, pv, kt(True))        # без подставного запуска — настоящий путь
+    finally:
+        VGL._PREDPOLET.clear()
+    assert pv2 is pv and not glaz['vyzvan'] and 'учётка не задана явно' in glaz['prichina'], glaz
+
+
+def test_r3_klyuch_kesha_vidit_smenu_teksta_prompta():
+    pv, _ = prod_F()
+    views = [u['view'] for u in pv['usable']]
+    jp = [VGL.kadr_jpeg(u['path'], cfg()) for u in pv['usable']]
+    k0 = VGL.kesh_key(cfg(), views, jp)
+    assert VGL.kesh_key(cfg(), views, jp) == k0
+    old = VGL.prompt_text
+    VGL.prompt_text = lambda v: old(v) + '\n• правило a3 поменяли, prompt_version остался v1'
+    try:
+        k1 = VGL.kesh_key(cfg(), views, jp)
+    finally:
+        VGL.prompt_text = old
+    assert k1 != k0, 'поправили текст промпта без смены prompt_version — кэш не должен отдавать старое'
+    f = Fake(stream(answer({'v0.png': True, 'v1.png': True})))
+    c = cfg()
+    VGL.proveri(T.SK[T.F], pv['usable'], c, runner=f, limits=OK_LIMITS)
+    VGL.prompt_text = lambda v: old(v) + '\n• новое правило'
+    try:
+        VGL.proveri(T.SK[T.F], pv['usable'], c, runner=f, limits=OK_LIMITS)
+    finally:
+        VGL.prompt_text = old
+    assert f.n == 2, f.n                                                  # смена текста — промах кэша, второй вызов
+
+
+def test_r4_vyerdikt_nejroseti_ne_pishetsya_v_pravila_bajt_v_bajt():
+    rules_p = _rules_bez_vkerdikta_A('r4')
+    real = os.path.join(os.path.dirname(VGL.RULES), 'views-gate.json')
+    do = (open(rules_p, 'rb').read(), open(real, 'rb').read())
+    f = Fake(stream(answer({'v0.png': True, 'v1.png': True})))
+    orig = VGL.primenit
+    VGL.primenit = lambda *a, **k: orig(*a, runner=f, limits=OK_LIMITS, **k)
+    try:
+        k = kt(True, views_rules=rules_p)
+        res = S.run(T.tovar(T.A, k), k).proverit()
+    finally:
+        VGL.primenit = orig
+    assert res.status == 'proshla' and f.n == 1 and res.pasport['put']['rakursy']['kto_smotrel'] == 'нейросеть', res          # нейросеть смотрела и вердикт использован…
+    assert (open(rules_p, 'rb').read(), open(real, 'rb').read()) == do, 'файл правил изменился после прогона'               # …а файл правил байт в байт тот же
+    d = json.load(open(rules_p, encoding='utf-8'))['verdicts']
+    assert not any('nejroset' in (v if isinstance(v, dict) else {}) for v in d.values()), 'вердикт нейросети попал в файл правил'
 
 
 if __name__ == '__main__':

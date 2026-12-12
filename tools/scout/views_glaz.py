@@ -12,7 +12,7 @@
 
 Любой сбой (нет программы, не вошла по подписке, лимит, таймаут, мусор вместо JSON, низкая уверенность) = «не проверено», конвейер не падает и НЕ спит (окно 5 ч — «не проверено до следующего прогона»).
 Кэш по sha кадров (общая папка `kesh_dir`): тот же набор кадров, модель, усилие и версия промпта — вызова нет. Платных ключей нет: apiKeySource должен быть `none`.
-Включение: `kontekst.dop['glaz'] = True` (ставит запуск конвейера) и `rules/views-glaz.json → on`. Без ключа в dop шаг put работает как раньше байт в байт.
+Включение: `kontekst.dop['glaz'] = True` (ставит запуск конвейера) и `rules/views-glaz.json → on` — ПО УМОЛЧАНИЮ ВЫКЛЮЧЕНО (on=false) до PASS мерки (приёмка советника 293, R1). Без ключа в dop шаг put работает как раньше байт в байт.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ RULES = os.path.join(HERE, 'rules', 'views-glaz.json')
 FLOORPLAN = os.path.abspath(os.path.join(HERE, '..', 'floorplan'))
 UVERENNOST = ('nizkaya', 'srednyaya', 'vysokaya')
 
-DEFAULTS = {'on': True, 'model': 'claude-opus-5-5', 'effort': 'medium', 'max_kadrov': 8, 'px': 1024, 'prompt_version': 'v1', 'min_uverennost': 'srednyaya',
+DEFAULTS = {'on': False, 'model': 'claude-opus-5-5', 'effort': 'medium', 'max_kadrov': 8, 'px': 1024, 'prompt_version': 'v1', 'min_uverennost': 'srednyaya',
             'kesh_dir': '~/remlab-logs/glaz-kesh', 'timeout_s': 600, 'fon': 214}
 
 
@@ -275,6 +275,34 @@ def _journal(path: str | None, nomer: str, info: dict, meta: dict) -> None:
         pass
 
 
+_PREDPOLET: dict = {}
+
+
+def predpolet(env=None, limits=None, pick=None) -> tuple[bool, str]:
+    """Перед первым вызовом (приёмка советника 293, R2): учётка и счётчик заданы ЯВНО (`OPUS_AGENT_CLAUDE`, `OPUS_AGENT_LIMIT_CMD` — на машину с запасом лимита,
+    как обвязка router-manager), программа есть, счётчик читается. На pakardev (лимит 97 %, `claude` нельзя) переменных нет → «нет», а не тихие `ne_provereno` по всем товарам.
+    → (годно, строка для печати: какая учётка/программа/счётчик/запас). Модель не зовётся."""
+    env = os.environ if env is None else env
+    net = [k for k in ('OPUS_AGENT_CLAUDE', 'OPUS_AGENT_LIMIT_CMD') if not env.get(k)]
+    if net:
+        return False, ('глаз: учётка не задана явно — нет ' + ', '.join(net) + '. Задайте их на машину с запасом лимита (обвязка router-manager); '
+                       'на pakardev `claude` нельзя (лимит), без них глаз не включаем')
+    oa = _oa()
+    try:
+        claude = oa.find_claude()
+        nums = (limits or oa.limit_numbers)()
+    except oa.AgentStop as e:
+        return False, f'глаз: {e}'
+    uchetka = os.path.basename(claude)
+    if os.path.basename(claude) == 'uchetki_claude.py':              # обёртка перебора: кто выбран сейчас — по запасу лимита
+        try:
+            import uchetki as _u
+            uchetka = 'перебор учёток, сейчас лучшая — ' + str((pick or _u.pick)().get('name') or '?')
+        except Exception as e:  # noqa: BLE001 — только для печати
+            uchetka = f'перебор учёток (лучшая не определена: {type(e).__name__})'
+    return True, f'глаз: учётка {uchetka}; программа {claude}; счётчик {oa.LIMIT_CMD}; лимит п5={nums[0]} % п7={nums[2]} %; модель {config()["model"]}'
+
+
 def aktiven(dop: dict | None, cfg: dict | None = None) -> bool:
     return bool((dop or {}).get('glaz') is True and (cfg or config()).get('on'))
 
@@ -289,6 +317,12 @@ def primenit(nomer: str, row: dict | None, r: dict, pv: dict, kontekst, runner=N
         return r, pv, {}
     if not pv.get('known') or pv.get('eye') or len(pv['usable']) < int(r['min_usable']) or not all(os.path.isfile(str(u.get('path') or '')) for u in pv['usable']):
         return r, pv, {}
+    if runner is None:                                                   # настоящий запуск (не подставной из теста): учётка задана явно, один раз за процесс
+        if 'itog' not in _PREDPOLET:
+            _PREDPOLET['itog'] = predpolet()
+        ok, stroka = _PREDPOLET['itog']
+        if not ok:
+            return r, pv, {'kto': 'нейросеть', 'vyzvan': False, 'kesh': False, 'prichina': stroka}
     kesh = dop.get('glaz_kesh') or cfg['kesh_dir']
     log = os.path.join(getattr(kontekst, 'papka_progona', '') or '', 'glaz-calls.jsonl') if getattr(kontekst, 'papka_progona', '') else None
     v, info = proveri(nomer, pv['usable'], cfg, kesh_dir=kesh, runner=runner, limits=limits, log_path=log, say=lambda *a: None)
