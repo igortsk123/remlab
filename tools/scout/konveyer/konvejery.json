@@ -1,0 +1,38 @@
+{
+  "_": "Источники страницы конвейеров (stranica_konvejerov.py, владелец TG 5250). Пути с ~ и *. itogi — строка на решение: {nomer, itog: годен|брак|не проверен, pochemu, glb, foto, kto}; kto директор|владелец — решение человека, без kto — запись программы конвейера.",
+  "sayt": {"host": "root@89.167.127.0", "papka": "/opt/remlab/test/share/konvejery", "url": "https://remont-lab.online/test/share/konvejery/"},
+  "kartochki": [
+    "~/remlab-logs/T-20261211-konveyer/progon-B/dop-B2.json",
+    "~/remlab-logs/T-20261211-konveyer/os/dop-dognat.json",
+    "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/vhod/dop.json"
+  ],
+  "kesh": ["/mnt/hdd/remlab-logs/T-20261212-11/stranica/modeli"],
+  "konvejery": [
+    {
+      "klyuch": "k1",
+      "nazvanie": "Конвейер 1: Pixal3D",
+      "pro": "Нейросеть Pixal3D по одному фото; зеркала и картины — кодом.",
+      "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5"],
+      "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
+      "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
+      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl",
+                {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}]
+    },
+    {
+      "klyuch": "k2",
+      "nazvanie": "Конвейер 2: Pixal3D + Direct3D",
+      "pro": "Сначала Pixal3D, потом уточнение формы Direct3D.",
+      "progony": ["~/remlab-logs/T-20261212-12/priemka"],
+      "modeli": ["/mnt/hdd/remlab-proby-T-20261212-12/*.glb", "/mnt/hdd/remlab-proby-T-20261212-12/c2g*/*.c.glb"],
+      "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl"]
+    },
+    {
+      "klyuch": "k3",
+      "nazvanie": "Конвейер 3: по вашему рецепту",
+      "pro": "Hunyuan 2.1 → Direct3D → покраска Pixal3D.",
+      "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*"],
+      "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
+      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"]
+    }
+  ]
+}
