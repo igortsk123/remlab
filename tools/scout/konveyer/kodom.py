@@ -22,19 +22,26 @@ from . import kontrakt as K
 
 SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZAPIS = 'kodom.json'
-ROLI = {'зеркало': 'mirror_plane', 'картина': 'wall_art'}          # роль → модуль, чьим кодом сделана модель (пишется в паспорт)
+ROLI = {'зеркало': 'mirror_plane', 'картина': 'wall_art', 'ковёр': 'rug_plane'}          # роль → модуль, чьим кодом сделана модель (пишется в паспорт)
+POMETKA_KOVER = 'ковёр — кодом'
+KOVER_OTLICHIE = 12                                              # насколько пиксель отличается от фона кадра, чтобы считаться ковром (из 255)
 NE_NA_STENE = ('напольн', 'настольн')                             # такое зеркало не плоскость на стене
 POCHEMU = {'зеркало': 'настенное зеркало кодом: рама и стекло по вырезке, размеры карточки (слово владельца TG 4348)',
-           'картина': 'картина кодом, как на демо: подрамник Ш×В и фото товара на полотне (слово владельца TG 4349)'}
+           'картина': 'картина кодом, как на демо: подрамник Ш×В и фото товара на полотне (слово владельца TG 4349)',
+           'ковёр': 'ковёр кодом: плоскость по размеру с фото товара сверху (слово владельца TG 4341, 5625)'}
 PODRAMNIK = 0x8c857b                                              # цвет и шероховатость подрамника — как в туре (`lib/viewer3d/kits/wall-plane.ts`)
 ZAZOR_CM = 0.2                                                    # полотно перед подрамником, чтобы грани не мерцали (там же)
 POLOTNO_PX = 900                                                  # длинная сторона фото на полотне — как `wall_art.cropped_image`
 
 
+def kover(role) -> bool:
+    return str(role or '').strip().lower() in ('ковёр', 'ковер')
+
+
 def mozhet(role, name: str = '') -> bool:
     """Делается ли товар с этой ролью и названием кодом."""
     r = str(role or '').strip().lower()
-    return r in ROLI and not (r == 'зеркало' and any(w in str(name or '').lower() for w in NE_NA_STENE))
+    return r in ROLI and not kover(r) and not (r == 'зеркало' and any(w in str(name or '').lower() for w in NE_NA_STENE))
 
 
 def zapis(tovar) -> dict | None:
@@ -181,6 +188,85 @@ def kartina_glb(foto: str, dst: str, w_cm: float, h_cm: float) -> dict:
     return {'ш_в_г_см': [w_cm, h_cm, d], 'поворот_по_фото': perevernuta, 'фото_px': list(polotno.size), 'байт': os.path.getsize(dst)}
 
 
+def kover_vhod(foto75: str, k: str, vyrezki_v: str) -> dict | None:
+    """Вход ковра: кадр сверху `v0.png` и `kover.json` {sh, g, istochnik} в папке кадров → копия кадра в папку вырезок и размеры. Нет их — None (как раньше: без файла модели)."""
+    foto, zap = os.path.join(foto75, k, 'v0.png'), os.path.join(foto75, k, 'kover.json')
+    try:
+        with open(zap, encoding='utf-8') as f:
+            z = json.load(f)
+        sh, g = float(z['sh']), float(z['g'])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not (os.path.isfile(foto) and sh > 0 and g > 0):
+        return None
+    shutil.copyfile(foto, os.path.join(vyrezki_v, k + '.kover.png'))
+    return {'sh': sh, 'g': g, 'v': 0.0, 'istochnik': str(z.get('istochnik') or 'карточка')}
+
+
+def obrezat_kover(im):
+    """Ковёр из кадра «вид сверху на ровном фоне»: прямоугольник рядов и столбцов, где больше половины точек не фон (тень по краю уже половины и не попадает)."""
+    from PIL import Image, ImageChops
+    rgb = im.convert('RGB')
+    raznica = ImageChops.difference(rgb, Image.new('RGB', rgb.size, rgb.getpixel((2, 2)))).convert('L').point(lambda v: 255 if v > KOVER_OTLICHIE else 0)
+    stolbcy = [i for i, v in enumerate(raznica.resize((rgb.width, 1), Image.BOX).tobytes()) if v > 127]
+    ryady = [i for i, v in enumerate(raznica.resize((1, rgb.height), Image.BOX).tobytes()) if v > 127]
+    if not stolbcy or not ryady:
+        raise ValueError('на кадре ковра нет предмета, отличного от фона')
+    return rgb.crop((stolbcy[0], ryady[0], stolbcy[-1] + 1, ryady[-1] + 1))
+
+
+def vhod_kover(tovar, kontekst) -> K.Rezultat | None:
+    """Ответ шага put по ковру с кадром сверху; кадра нет — None (прежний путь: плоскость рисует тур, файла нет)."""
+    dop, nomer = kontekst.dop or {}, tovar.nomer
+    kadr = os.path.join(dop.get('vyrezki') or '', nomer.replace(':', '_', 1) + '.kover.png')
+    rz = (dop.get('razmery') or {}).get(nomer) or {}
+    if not dop.get('vyrezki') or not os.path.isfile(kadr):
+        return None
+    zabyt(tovar)
+    sh, g = float(rz.get('sh') or 0), float(rz.get('g') or 0)
+    if not (sh > 0 and g > 0):
+        return K.Rezultat(status='ne_proshla', prichina='ковёр: нет размеров — плоскость по размеру не построить')
+    try:
+        from PIL import Image
+        dst = tovar.novyj_put('rgba')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with Image.open(kadr) as im:
+            vyr = obrezat_kover(im)
+        vyr.convert('RGBA').save(dst, 'PNG')
+    except Exception as e:  # noqa: BLE001
+        return K.ne_provereno(f'ковёр: вход для кода не собран ({type(e).__name__}: {str(e)[:120]})')
+    sm = [max(sh, g), min(sh, g)] if vyr.width >= vyr.height else [min(sh, g), max(sh, g)]      # длинная сторона фото — длинный размер
+    with open(os.path.join(tovar.papka, ZAPIS), 'w', encoding='utf-8') as f:
+        json.dump({'role': 'ковёр', 'sm': [sm[0], sm[1], 0], 'razmery_iz': rz.get('istochnik'), 'pometka': POMETKA_KOVER}, f, ensure_ascii=False, indent=1)
+    sha = K.sha_fayla(dst)
+    pochemu = f'{POMETKA_KOVER}: плоскость строит код на шаге gen, ракурсы и нейросеть не нужны'
+    return K.ne_primenyaetsya(pochemu, vyhod={'rgba': dst}, chisla={'razmery_sm': sm},
+                              pasport={'vhod': {'foto': [sha], 'maska': sha, 'istochnik': 'кадр сверху из MCP', 'razmery': {'sh': sm[0], 'v': 0, 'g': sm[1], 'istochnik': rz.get('istochnik')}},
+                                       'put': {'put': 'kod', 'prichina': pochemu}})
+
+
+def kover_glb(foto: str, dst: str, x_cm: float, z_cm: float) -> dict:
+    """Плоскость на полу X×Z с фото ковра; начало координат — центр, верх снимка смотрит на −Z."""
+    import numpy as np
+    import trimesh
+    from PIL import Image
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    im = Image.open(foto).convert('RGB')
+    im.thumbnail((POLOTNO_PX, POLOTNO_PX))
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=88)
+    buf.seek(0)
+    x, z = x_cm / 200, z_cm / 200
+    list_ = trimesh.Trimesh(vertices=[[-x, 0, z], [x, 0, z], [x, 0, -z], [-x, 0, -z]], faces=[[0, 1, 2], [0, 2, 3]], process=False)
+    list_.visual = TextureVisuals(uv=np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float),
+                                  material=PBRMaterial(name='kover', baseColorTexture=Image.open(buf), metallicFactor=0.0, roughnessFactor=1.0, doubleSided=True))
+    scena = trimesh.Scene()
+    scena.add_geometry(list_, geom_name='kover', node_name='kover')
+    scena.export(dst)
+    return {'ш_г_см': [x_cm, z_cm], 'фото_px': list(im.size), 'байт': os.path.getsize(dst)}
+
+
 def model(tovar, kontekst) -> K.Rezultat:
     """Ответ шага gen: модель кодом, 0 долл. Исключение наружу не выходит (пачка gen общая)."""
     z = zapis(tovar)
@@ -192,7 +278,9 @@ def model(tovar, kontekst) -> K.Rezultat:
         dst = tovar.novyj_put('glb_syroy')
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         w, h, d = z['sm']
-        if role == 'картина':
+        if role == 'ковёр':
+            chisla = kover_glb(foto, dst, w, h)                     # sm ковра = [X, Z, 0]
+        elif role == 'картина':
             chisla = kartina_glb(foto, dst, w, h)
         else:
             _scout()

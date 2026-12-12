@@ -56,7 +56,8 @@ def test_reshit_tekstil_dve_mery_dostatochno_mebel_net_podstavnyh_net():
     t = V.reshit('подушка', {'sh': 50, 'g': 30, 'v': 0}, {'sh': 50, 'g': 30, 'v': 0}, True)
     assert t['reshenie'] == 'tekstil' and t['razmery']['v'] == 0.0, t                                 # третья мера НЕ выдумана: ноль, высоту даст модель
     assert V.reshit('плед', {}, {'sh': 150, 'g': 130, 'v': 0}, True)['reshenie'] == 'tekstil'
-    assert V.reshit('подушка', {}, {'sh': 50, 'g': 0, 'v': 0}, True)['reshenie'] == 'otsev', 'одной меры у текстиля мало'
+    d = V.reshit('подушка', {}, {'sh': 50, 'g': 0, 'v': 0}, True)                                    # декор идёт и без размеров — с пометкой (TG 5663)
+    assert d['reshenie'] == 'ok' and d['pometka'] == V.POMETKA_BEZ_RAZMERA, d
     assert V.reshit('стол', {}, {'sh': 120, 'g': 60, 'v': 0}, True)['reshenie'] == 'otsev'
     assert 'role_prior' not in json.dumps(t) and 'mesh_ratio' not in json.dumps(t), 'приоры/пропорции меша для конвейера не используются'
 
@@ -255,6 +256,37 @@ def set_vyrezki(monkeypatch, bez_torch):
     return vyzovy
 
 
+def test_napolnoe_tolko_s_razmerami_dekor_mozhno_bez():
+    """Владелец TG 5663: напольное без всех трёх мер не пускаем («ждёт размера»), без них идёт лишь декор — и с пометкой."""
+    dve = {'sh': 0.0, 'g': 30.0, 'v': 45.0}
+    for role in ('шкаф', 'стенка', 'кровать', 'тв-тумба', 'неведомое', ''):
+        for divan in (True, False):
+            res = V.reshit(role, dve, dve, divan)
+            assert res['reshenie'] == 'otsev' and res['prichina'].endswith('ждёт размера'), (role, divan, res)
+    for role in ('ваза', 'картина', 'Подушка'):
+        assert V.DL.mozhno_bez_razmerov(role), role
+    res = V.reshit('ваза', dve, dve, False)
+    assert res['reshenie'] == 'ok' and res['pometka'] == V.POMETKA_BEZ_RAZMERA, res
+    svoi = {'sh': 143.0, 'g': 40.0, 'v': 45.0, 'istochnik': {'g': 'чертёж на странице товара'}}
+    assert V.reshit('стенка', svoi, None, False)['razmery']['istochnik'] == {'sh': 'karta', 'g': 'чертёж на странице товара', 'v': 'karta'}
+
+
+def test_nedostayushij_razmer_po_poryadku_istochnikov():
+    """Канва владельца (TG 5667): вторая таблица каталога → MCP → страница магазина; известное не перебиваем, чего нигде нет — не выдумываем."""
+    from tools.scout.konveyer import razmery_istochniki as RI
+    dop = {'razmery_vtoraya': {'1:1': {'g': 40, 'sh': 999}}, 'razmery_mcp': {'1:1': {'g': 41, 'v': 45}},
+           'razmery_stranicy': {'1:1': {'v': 50}, '1:2': {'g': 30, 'istochnik': 'чертёж https://x/1'}}}
+    a = RI.dobrat({'sh': 143, 'g': 0, 'v': 0, 'istochnik': 'карточка'}, '1:1', dop)
+    assert (a['sh'], a['g'], a['v']) == (143, 40, 45), a
+    assert a['istochnik'] == {'sh': 'карточка', 'g': 'вторая таблица каталога', 'v': 'MCP divan.ru'}, a
+    b = RI.dobrat({'sh': 138, 'v': 30}, '1:2', dop)
+    assert b['g'] == 30 and b['istochnik'] == {'g': 'чертёж https://x/1'}, b
+    assert RI.dobrat({'sh': 23, 'v': 220}, '1:3', dop) == {'sh': 23, 'v': 220}
+    zaprosy = []
+    t = RI.vtoraya_tablica(['1:1', "x' or 1=1"], db=lambda s: zaprosy.append(s) or [['1:1', '221', '217', '']])
+    assert t == {'1:1': {'sh': 221.0, 'g': 217.0, 'v': 0.0}} and ' or ' not in zaprosy[0], (t, zaprosy)
+
+
 def test_klass_kadra_gotovo_studiya_interyer_i_somnenie_strozhe():
     f75 = _f75()
     _kadr(f75, 'chisto', None)
@@ -274,7 +306,7 @@ def test_klass_kadra_gotovo_studiya_interyer_i_somnenie_strozhe():
 
 
 def test_sobrat_klass_reshaet_kak_brat_v0(set_vyrezki):
-    """готово → родная альфа без сети; прямоугольник на ровном фоне (лампа) → вырезка сетью; комната → «найти другие фото», каталогом не подменяем; чужой магазин → каталог."""
+    """готово → родная альфа без сети; прямоугольник на ровном фоне (лампа) → вырезка сетью; комната → берём сетью с пометкой «брак» (директор 12.12, TG 5625); чужой магазин → каталог."""
     from tools.scout.konveyer.kontrakt import sha_fayla
     from tools.scout.salad import cutout_origin as CO
     iz, out = (tempfile.mkdtemp(prefix='n-', dir=TMP) for _ in range(2))
@@ -283,22 +315,24 @@ def test_sobrat_klass_reshaet_kak_brat_v0(set_vyrezki):
     _katalog(iz, ids, 'стол')
     _kadr(f75, '112923_1', None)
     _kadr(f75, '112923_2', (242, 241, 239))
-    _kadr(f75, '112923_4', 'komnata')
+    _kadr(f75, '112923_4', None, box=(100, 0, 800, 640))                            # кадр касается рамки
     _kadr(f75, '93965_3', None)
     dop = {'vyrezki': iz, 'roli': {n: 'стол' for n in ids}, 'razmery': {n: OK3 for n in ids}}
     bylo = sha_fayla(os.path.join(iz, '112923_1.rgba.png'))
     V.sobrat(ids, dop, {n: OK3 for n in ids}, os.path.join(f75, 'net'), iz, out)          # первый проход: фото MCP нет — в новой папке ссылки на каталог
     res = V.sobrat(ids, dop, {n: OK3 for n in ids}, f75, iz, out)
-    assert res['ostalis'] == ['112923:1', '112923:2', '93965:3'] and res['itog']['vyrezka_iz_mcp'] == ['112923:1', '112923:2'], res
-    assert res['otsev']['112923:4'].startswith(V.LINE_NUZHNO_FOTO) and list(res['itog']['nayti_drugie_foto']) == ['112923:4'], res
+    assert res['ostalis'] == ids and res['itog']['vyrezka_iz_mcp'] == ['112923:1', '112923:2', '112923:4'] and not res['otsev'], res
+    assert res['itog']['pometki']['112923:4'] == 'брак: кадр касается рамки' and list(res['itog']['pometki']) == list(res['itog']['nayti_drugie_foto']) == ['112923:4'], res
     rows = json.load(open(os.path.join(out, 'inputs.json')))
     for n, metod, klass in (('112923:1', 'mcp_alpha', 'gotovo'), ('112923:2', 'mcp_set', 'studiya')):
         row, put = rows[n], os.path.join(out, n.replace(':', '_') + '.rgba.png')
         assert (row['metod'], row['kadr'], row['klass']) == (metod, 'v0.png', klass), row
         assert not os.path.islink(put) and row['input_png_sha256'] == sha_fayla(put) and CO.check_png(put, row) == [], CO.check_png(put, row)
         assert SP._kak_est(put, row, {}) == '', (n, SP._kak_est(put, row, {}))
+    brak = rows['112923:4']                                                          # брак «как есть» не идёт: вырезан сетью и помечен
+    assert (brak['metod'], brak['klass']) == ('mcp_set', 'interyer') and brak['pometka'] == res['itog']['pometki']['112923:4'], brak
     assert ('divan-mcp-alpha' in json.dumps(rows['112923:1']['origin'])) and 'divan-mcp-alpha' not in json.dumps(rows['112923:2']['origin'])
-    assert len(set_vyrezki) == 1 and set_vyrezki[0] == (900, 700), 'сетью режем только кадр с фоном и без прозрачной рамы вокруг'
+    assert len(set_vyrezki) == 2 and set_vyrezki[0] == (900, 700), 'сетью режем лампу (кадр с фоном) и брак, «готово» — никогда'
     assert sha_fayla(os.path.join(iz, '112923_1.rgba.png')) == bylo, 'вырезка каталога не переписана через ссылку'
     assert 'metod' not in rows['93965:3'] and os.path.islink(os.path.join(out, '93965_3.rgba.png')), 'не MCP-магазин — каталог'
     put = os.path.join(out, '112923_1.rgba.png')                                            # шаг put: «как есть» без класса «готово» или прямоугольник не проходит

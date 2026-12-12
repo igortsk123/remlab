@@ -30,6 +30,7 @@ import sys
 import zipfile
 
 from . import kodom as KD
+from . import razmery_istochniki as RI
 from . import kontrakt as K
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -195,6 +196,10 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         if r_kod is not None:
             return r_kod
     KD.zabyt(tovar)
+    if KD.kover(role0):                                                         # ковёр с кадром сверху — плоскость с фото (директор 12.12, TG 5625)
+        r_kov = KD.vhod_kover(tovar, kontekst)
+        if r_kov is not None:
+            return r_kov
     if _kodom(role0):
         return K.ne_primenyaetsya(kodom_tekst(role0))
     if role0:
@@ -221,11 +226,13 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
             return K.ne_provereno('роль товара не определена (нет `role` в inputs.json): без роли в 3D не отправляем')
         return _ne_proshla(f'тип не 3D: роль «{row.get("role", "?")}» — в 3D не делаем (ковёр; слово владельца TG 4964/4611)')
     rz, est_dannye = _razmery(dop, row, nomer)
+    rz = RI.dobrat(rz, nomer, dop) if est_dannye or rz else rz                     # недостающее: вторая таблица → MCP → страница магазина (TG 5667)
     if not _razmerov(rz) and not est_dannye:
         return K.ne_provereno('размеры не переданы шагу (kontekst.dop["razmery"]): проверить, что они есть, нечем')
     tekstil2 = _tekstil_2_iz_3(role0 or row.get('role'), rz)                      # подушка/плед/шторы без высоты — норма (dimless), высоту даст модель на шаге «форма»
-    if _razmerov(rz) < 3 and not tekstil2 and not _forma_dostroit(kontekst, nomer):
-        return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — шагу «форма» нужны все три, пропорции не проверить; генерацию не запускаем')
+    dekor = DL.mozhno_bez_razmerov(role0 or row.get('role'))                       # напольное — только с тремя мерами, без них лишь декор (владелец TG 5663)
+    if _razmerov(rz) < 3 and not dekor and not _forma_dostroit(kontekst, nomer):
+        return _ne_proshla(f'нет размеров в карточке: известно {_razmerov(rz)} из 3 габаритов (ширина, высота, глубина) — напольное без всех трёх не пускаем, ждёт размера; генерацию не запускаем')
     if _vyrezka_pusta(cut):
         return _ne_proshla('вырезка пустая: на маске нет ни одного пикселя товара', chisla={'foto_glavnoe': pop['foto']})
     try:
@@ -244,6 +251,8 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         zhurnal['glaz'] = glaz
     if pv.get('kto'):
         zhurnal['kto_smotrel'] = pv['kto']
+    if dekor and not tekstil2 and _razmerov(rz) < 3:
+        chisla['pometka'] = 'нет размера в MCP — размер не сверен'
     if tekstil2:
         chisla['tretij_s_modeli'] = 'высота: текстиль без высоты по природе — берётся с модели на шаге «форма», не выдумывается'
     if not pv['known']:

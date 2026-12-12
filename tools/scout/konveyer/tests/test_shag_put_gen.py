@@ -387,8 +387,13 @@ def test_put_tekstil_bez_vysoty_dve_mery_dostatochno_ostalnye_net():
         assert r.status == 'proshla' and r.chisla['razmerov_iz_3'] == 2 and 'tretij_s_modeli' in r.chisla, (role, r)
     kt = kont(vyrezki=_vhod_s_rolyu('диван'), razmery={SK[B]: dva})
     assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
-    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # у текстиля тоже нужны две меры: одной мало
-    assert S.run(tovar(B, kt), kt).proverit().status == 'ne_proshla'
+    kt = kont(vyrezki=_vhod_s_rolyu('подушка'), razmery={SK[B]: {'sh': 50, 'g': 0, 'v': 0}})            # декор идёт и без размеров — с пометкой (TG 5663)
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == 'proshla' and 'не сверен' in r.chisla['pometka'], r
+    for role in ('стенка', 'кровать', 'шкаф'):                                                          # напольное с двумя мерами не идёт
+        kt = kont(vyrezki=_vhod_s_rolyu(role), razmery={SK[B]: dva})
+        r = S.run(tovar(B, kt), kt).proverit()
+        assert r.status == 'ne_proshla' and 'ждёт размера' in r.prichina, (role, r)
 
 
 def test_put_kartina_i_kover_kodom_po_kanonu_no_3d_roles():

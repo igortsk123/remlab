@@ -1,6 +1,7 @@
 {
   "_about": "Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка = товары, у которых в масках modeli есть файл .glb (брак с пометкой — тоже модель). Стадию, срок и потолок правит директор.",
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
+  "zhdut_razmera": ["~/remlab-logs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
   "konvejery": [
     {
       "klyuch": "k1",
@@ -58,7 +59,7 @@
       "stadiya": "peredelka",
       "srok": "21:15",
       "den": "2026-12-12",
-      "potolok_dollary": null,
+      "potolok_dollary": 3,
       "papka": "~/remlab-logs/konveyer-75/k4",
       "modeli": [
         "~/remlab-logs/konveyer-75/k4/**/*.glb",
