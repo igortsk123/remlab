@@ -342,6 +342,13 @@
                     "type": "string",
                     "maxLength": 60
                   }
+                },
+                "area_approx": {
+                  "type": "boolean"
+                },
+                "area_by": {
+                  "type": "string",
+                  "maxLength": 20
                 }
               },
               "required": [

@@ -136,10 +136,11 @@ def _itog_i_plan():
     return res, plan
 
 
-def test_metka_v_itoge_po_umolchaniyu_vyklyuchena():
-    assert P.PRAVILA['metka_v_itoge'] is False
+def test_metka_v_itoge_po_umolchaniyu_vklyuchena_i_vyklyuchatelem_gasitsya():
+    # T-20261212-24: на этажах «~» есть, на /try тоже (владелец TG 5339–5345); false в правиле — итог как был
+    assert P.PRAVILA['metka_v_itoge'] is True
     res, plan = _itog_i_plan()
-    assert P.pometit_v_result(res, plan) == 0 and 'area_approx' not in str(res)
+    assert P.pometit_v_result(res, plan, {'metka_v_itoge': False}) == 0 and 'area_approx' not in str(res)
 
 
 def test_metka_v_itoge_pomechaet_tolko_bez_pechatnoj_ili_ot_nejroseti():
@@ -187,9 +188,9 @@ def test_pometit_d_bez_plana_po_flagu_area_from_label():
     assert P.pometit_d(d, None, {'metka_v_itoge': True}) == 2 and po['corr']['flags'] == ['area_approx']     # повтор не дублирует
 
 
-def test_pometit_d_s_planom_i_po_umolchaniyu_vyklyuchena():
+def test_pometit_d_s_planom_i_vyklyuchatel_gasit():
     d = _d_file()
-    assert P.pometit_d(d) == 0 and 'area_approx' not in str(d)
+    assert P.pometit_d(d, None, {'metka_v_itoge': False}) == 0 and 'area_approx' not in str(d)      # T-20261212-24: по умолчанию метка включена
     plan = {'levels': [{'rooms': [{'area': 6.6}, {'area': 9.0, 'area_approx': True}, {'area': 3.0}]}]}
     assert P.pometit_d(d, plan, {'metka_v_itoge': True}) == 1
     assert d['trial']['panels'][0]['rooms'][1]['area_by'] == 'нейросеть'
@@ -206,4 +207,4 @@ def test_cli_metka_vklyuchaet_vyklyuchatel_sam(tmp_path):
     o = json.loads((tmp_path / 'o.json').read_text(encoding='utf-8'))
     assert o['trial']['panels'][0]['rooms'][1]['area_approx'] is True
     assert 'area_approx' not in f.read_text(encoding='utf-8')                                      # без --out исходный не тронут, пока не просили
-    assert P.PRAVILA['metka_v_itoge'] is False                                                     # json не менялся: живой /try по выключателю
+    assert P.PRAVILA['metka_v_itoge'] is True                                                      # T-20261212-24: «~» на /try включён правилом (как на этажах)

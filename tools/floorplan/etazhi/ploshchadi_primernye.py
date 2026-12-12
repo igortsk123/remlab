@@ -103,7 +103,7 @@ def pometit_v_result(res: dict, plan: dict, pravila: dict = None) -> int:
     """Метка «~» в итог /try (шаг ПОСЛЕ переходника plan_to_result): комната `p0-r{j}` панели 0 ↔ комната j уровня 0 плана (plan-clean.json). Примерная — у неё в плане нет площади
     (`area` не число > 0: на листе не напечатана) ИЛИ нейросеть пометила `area_approx: true`: в `flags` добавляется `area_approx`, а в комнате — `area_approx = True`
     и `area_by` («нейросеть», если метка от неё, иначе «код»; показываемая площадь не меняется — она уже по контуру). Площадь с листа (`area_from_label`) не трогается.
-    Выключатели `enabled` и `metka_v_itoge` (по умолчанию выкл). → сколько комнат помечено; итог меняется на месте."""
+    Выключатели `enabled` и `metka_v_itoge` (оба включены с 12.12, T-20261212-24; false — итог как был). → сколько комнат помечено; итог меняется на месте."""
     pr = {**PRAVILA, **(pravila or {})}
     if not (pr.get('enabled') and pr.get('metka_v_itoge')):
         return 0
