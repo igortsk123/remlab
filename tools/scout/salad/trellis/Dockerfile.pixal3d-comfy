@@ -1,0 +1,25 @@
+# ОБРАЗ ПУТИ С «Pixal3D по шаблону Comfy-Org» С ВЕСАМИ ВНУТРИ — владелец TG 5549 («1 да»), план r2 12.12 (`os/plan-vesa-v-obraz.md`).
+# ТОНКИЙ СЛОЙ поверх ТЕКУЩЕГО образа `pixal3d-bw`, закреплённого по digest (код, расширения, torch — те же байты → та же форма и цвет).
+# Что меняется: 7 файлов int8-набора ComfyBackend (`worker_trellis.py: COMFY_COMMON + COMFY_WEIGHTS['int8']`, ≈14,15 ГиБ) лежат В ОБРАЗЕ в кэше Hugging Face
+# `/data/hf` (HF_HOME базы) — скачивание образа до статуса running бесплатно; платный прогрев больше не качает веса: `hf_hub_download` воркера находит файл в кэше
+# (запрос метаданных по сети, докачки нет; сети нет — берёт кэш). Воркер НЕ МЕНЯЕТСЯ (код едет через `command`), граф шаблона и его sha — тоже.
+# Репозитории Comfy-Org открытые: токен при сборке не нужен и в слои не попадает. bf16-набор (≈19,9 ГиБ) НЕ кладём: боевая команда шага gen просит int8; образ ≤ 35 ГиБ (ADR-0137).
+# Откат: прежний образ `…:pixal3d-bw` (digest в ARG BASE) не меняется.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
+FROM ${BASE}
+ENV HF_HUB_ENABLE_HF_TRANSFER=0
+# слой 1: общие файлы (≈4,06 ГиБ): VAE формы и краски, DINOv3+NAF, MoGe-2, BiRefNet
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; \
+[print(d(r, f)) for r, f in (('Comfy-Org/Pixal3D', 'vae/trellis_2_texture_vae_bf16.safetensors'), ('Comfy-Org/Pixal3D', 'vae/trellis_2_shape_vae_bf16.safetensors'), \
+('Comfy-Org/Pixal3D', 'clip_vision/dino_v3_L_naf_fp32.safetensors'), ('Comfy-Org/MoGe', 'geometry_estimation/moge_2_vitl_normal_fp16.safetensors'), \
+('Comfy-Org/BiRefNet', 'background_removal/birefnet.safetensors'))]"
+# слой 2: поток Pixal3D int8 (≈5,2 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors'))"
+# слой 3: поток TRELLIS.2 int8 (≈4,89 ГиБ)
+RUN python3 -c "from huggingface_hub import hf_hub_download as d; print(d('Comfy-Org/TRELLIS.2', 'diffusion_models/trellis_2_int8_convrot.safetensors'))"
+# проверка комплектности: все 7 файлов находятся в кэше БЕЗ сети (local_files_only), размеры ненулевые; итог — в BUILD_INFO
+RUN python3 -c "import os,sys; from huggingface_hub import hf_hub_download as d; \
+L=(('Comfy-Org/Pixal3D','vae/trellis_2_texture_vae_bf16.safetensors'),('Comfy-Org/Pixal3D','vae/trellis_2_shape_vae_bf16.safetensors'),('Comfy-Org/Pixal3D','clip_vision/dino_v3_L_naf_fp32.safetensors'),('Comfy-Org/MoGe','geometry_estimation/moge_2_vitl_normal_fp16.safetensors'),('Comfy-Org/BiRefNet','background_removal/birefnet.safetensors'),('Comfy-Org/Pixal3D','diffusion_models/pixal3d_int8_convrot.safetensors'),('Comfy-Org/TRELLIS.2','diffusion_models/trellis_2_int8_convrot.safetensors')); \
+miss=[f for r,f in L if not (os.path.getsize(d(r,f,local_files_only=True))>0)]; print('нет файлов:',miss) if miss else print('веса комплектны:',len(L),'файлов'); sys.exit(1 if miss else 0)" \
+    && du -shL /data/hf/hub/models--Comfy-Org--Pixal3D/snapshots /data/hf/hub/models--Comfy-Org--TRELLIS.2/snapshots /data/hf/hub/models--Comfy-Org--MoGe/snapshots /data/hf/hub/models--Comfy-Org--BiRefNet/snapshots \
+    && { echo "Comfy-Org int8-набор в образе: /data/hf (план r2 12.12, digest основы ${BASE})"; } >> /opt/BUILD_INFO_PIXAL3D_BW.txt
