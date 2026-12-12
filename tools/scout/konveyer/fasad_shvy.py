@@ -33,6 +33,17 @@ def rules(path=None):
         return {k: v for k, v in json.load(fh).items() if not k.startswith('_')}
 
 
+def _tolh(pl, R):
+    """Допуск «на плоскости фасада», единицы куба: не меньше правила и не меньше 3σ волнистости самой формы (Pixal3D без нормалей — волны в сантиметр), не больше 0,02."""
+    return float(min(0.02, max(R['ploskost_dolya'], 3.0 * pl.get('sigma_h', 0.0))))
+
+
+def kategoriya_podhodit(rol, R=None):
+    """Белый список ролей корпусной мебели с фасадами (rules `kategorii`, TG 5425): роль точно в списке; пустая/неизвестная роль — не подходит (fail-closed)."""
+    R = R or rules()
+    return (rol or '').strip().lower() in set(R.get('kategorii') or [])
+
+
 def _W():
     import worker_trellis as W
     return W
@@ -95,12 +106,16 @@ def perednyaya_ploskost(p, F, R):
     sel = near & (np.abs(dd - (be[top] + be[top + 1]) / 2) < 0.004)
     if sel.sum() < 10:
         return None
+    dtop = float(np.average(dd[sel], weights=ar[sel]))
+    # волнистый фасад (Pixal3D без нормалей): внешний пик — лишь выступающий клочок; плоскость и габарит — по всем граням в полосе под ним
+    sel = near & (dd > dtop - R.get('polosa_ploskosti', 0.012)) & (dd < dtop + 0.004)
     off = float(np.average(dd[sel], weights=ar[sel]))
+    band = near & (dd > dtop - 2 * R.get('polosa_ploskosti', 0.012)) & (dd < dtop + 0.006)
     up = np.array([0.0, 1.0, 0.0])
     ey = up - (up @ nf) * nf
     ey /= np.linalg.norm(ey)
     ex = np.cross(ey, nf)
-    vi = np.unique(F[sel].ravel())
+    vi = np.unique(F[band].ravel())
     pv = p[vi][:: max(1, len(vi) // 20000)]
     # крен фасада в своей плоскости: поворот осей на угол с минимальным габаритным прямоугольником (вертикаль «вверх» кадра может стоять с креном, если поза без него)
     def _ploshchad(th):
@@ -115,9 +130,42 @@ def perednyaya_ploskost(p, F, R):
     A_, B_ = p[vi] @ ex, p[vi] @ ey
     a0, a1 = np.percentile(A_, [0.5, 99.5])
     b0, b1 = np.percentile(B_, [0.5, 99.5])
-    return {'kren_grad': float(np.degrees(th)),'nf': nf, 'ex': ex, 'ey': ey, 'off': off, 'a0': float(a0), 'a1': float(a1), 'b0': float(b0), 'b1': float(b1),
+    return {'kren_grad': float(np.degrees(th)), 'pts': pv, 'nf': nf, 'ex': ex, 'ey': ey, 'off': off, 'a0': float(a0), 'a1': float(a1), 'b0': float(b0), 'b1': float(b1),
             'yaw_grad': float(np.degrees(np.arctan2(nf[0], nf[2]))), 'pitch_grad': float(np.degrees(np.arcsin(nf[1]))),
             'sigma_h': float(np.sqrt(np.average((dd[sel] - off) ** 2, weights=ar[sel])))}
+
+
+def _naklon_linij(binr, R):
+    """Медианный наклон длинных прямых линий выпрямленного фото, градусы (к ближайшей оси), и число отрезков; None — линий мало или разброс велик."""
+    import cv2
+    ny, nx = binr.shape
+    ls = cv2.HoughLinesP((binr > 0).astype(np.uint8) * 255, 1, np.pi / 1800, threshold=int(0.15 * nx), minLineLength=int(0.25 * min(nx, ny)), maxLineGap=int(0.02 * nx))
+    if ls is None:
+        return None, 0
+    an = []
+    for x1, y1, x2, y2 in ls.reshape(-1, 4):
+        a = np.degrees(np.arctan2(y2 - y1, x2 - x1))
+        a = (a + 45.0) % 90.0 - 45.0
+        if abs(a) < 12.0:
+            an.append(a)
+    if len(an) < 2:
+        return None, len(an)
+    m = float(np.median(an))
+    if float(np.median(np.abs(np.array(an) - m))) > 1.0:
+        return None, len(an)
+    return m, len(an)
+
+
+def povernut_ploskost(pl, dth_grad):
+    """Поворот осей фасада в его плоскости на dth; границы по тем же вершинам фасада."""
+    th = np.radians(dth_grad)
+    ex, ey = np.cos(th) * pl['ex'] + np.sin(th) * pl['ey'], -np.sin(th) * pl['ex'] + np.cos(th) * pl['ey']
+    A_, B_ = pl['pts'] @ ex, pl['pts'] @ ey
+    a0, a1 = np.percentile(A_, [0.5, 99.5])
+    b0, b1 = np.percentile(B_, [0.5, 99.5])
+    q = dict(pl)
+    q.update({'ex': ex, 'ey': ey, 'a0': float(a0), 'a1': float(a1), 'b0': float(b0), 'b1': float(b1), 'kren_grad': pl['kren_grad'] + dth_grad})
+    return q
 
 
 def vypryamit(square, pl, cam, nx):
@@ -157,7 +205,7 @@ def linii(binr, R):
             Lk, ln = max(5, int(R['dlina_min_dolya'] * nx)), nx
             pre = cv2.dilate(binr, np.ones((9, 1), np.uint8))
             ker = cv2.getStructuringElement(cv2.MORPH_RECT, (Lk, 1))
-            edge = int(R['otstup_kraj_dolya'] * ny)
+            edge = int(R['otstup_kraj_dolya'] * nx)               # одинаково по осям: борт у кромки не шов
         op = cv2.morphologyEx(pre, cv2.MORPH_OPEN, ker)
         n, lab, st, _c = cv2.connectedComponentsWithStats(op)
         found = []
@@ -200,6 +248,38 @@ def shvy_foto(gray, al, R):
     binr = (dark > R['kontrast_min']) & inside
     binr = cv2.morphologyEx(binr.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
     return linii(binr, R), binr
+
+
+def opora(sh, nx, ny, R):
+    """Шов конструктивный, если оба конца упираются в кромку фасада или в другой (перпендикулярный) шов; отрезок посреди панели — рисунок дерева, тень, ручка, не шов.
+    Повторяется до устойчивости (шов без опоры снимает опору у соседей). → (оставшиеся, отброшенные)."""
+    tol = R['opora_dolya'] * nx
+    keep = list(sh)
+    out = []
+    while True:
+        bad = None
+        for s in keep:
+            ends = [(s['pos'], s['lo']), (s['pos'], s['hi'])] if s['vid'] == 'v' else [(s['lo'], s['pos']), (s['hi'], s['pos'])]
+            for (x, y) in ends:
+                if x < tol or x > nx - tol or y < tol or y > ny - tol:
+                    continue
+                sup = False
+                for t in keep:
+                    if t is s or t['vid'] == s['vid']:
+                        continue
+                    if t['vid'] == 'v':
+                        sup |= abs(x - t['pos']) <= tol and t['lo'] - tol <= y <= t['hi'] + tol
+                    else:
+                        sup |= abs(y - t['pos']) <= tol and t['lo'] - tol <= x <= t['hi'] + tol
+                if not sup:
+                    bad = s
+                    break
+            if bad is not None:
+                break
+        if bad is None:
+            return keep, out
+        keep = [s for s in keep if s is not bad]
+        out.append(bad)
 
 
 # ---------- сетка: локальное разбиение без разрывов и канавки ----------
@@ -260,13 +340,18 @@ def prorezat(p, F, pl, shvy_ab, R):
     nf, ex, ey = pl['nf'], pl['ex'], pl['ey']
     Wf = pl['a1'] - pl['a0']
     w, d = R['shirina_dolya'] * Wf, R['glubina_dolya'] * Wf
-    tolh = R['ploskost_dolya']
+    tolh = _tolh(pl, R)
     a, b, h = p @ ex, p @ ey, p @ nf - pl['off']
     inset = R['kraj_dolya'] * Wf                              # у кромки фасада (фаска, борт) сетку не трогаем: иначе рваный край
-    isf = (np.abs(h) < tolh) & (a > pl['a0'] + inset) & (a < pl['a1'] - inset) & (b > pl['b0'] + inset) & (b < pl['b1'] - inset)
+    def _ss(x):                                             # плавная ступень 0…1
+        x = np.clip(x, 0.0, 1.0)
+        return x * x * (3 - 2 * x)
+    ed = np.minimum.reduce([a - pl['a0'], pl['a1'] - a, b - pl['b0'], pl['b1'] - b])      # расстояние до кромки фасада
+    wgt = _ss((tolh - np.abs(h)) / (0.5 * tolh)) * _ss((ed - inset) / (2 * inset))        # вес выравнивания: у кромки и у границы «плоского» плавно в ноль — без ступеньки
+    isf = wgt > 0.5
     V = p.copy()
     if R['vyrovnyat']:
-        V[isf] -= h[isf, None] * nf                         # фасад — в одну плоскость: волна Direct3D уходит, остаются только прорезанные швы
+        V -= (h * wgt)[:, None] * nf                        # фасад — в одну плоскость: волна Direct3D уходит, остаются только прорезанные швы
     nv0 = len(V)
 
     def mark(Vc, e, isf_c):
@@ -298,12 +383,13 @@ def shvy_modeli(V, pl, R, nx):
     ny = max(8, int(round(nx * Hf / Wf)))
     a, b, h = V @ pl['ex'], V @ pl['ey'], V @ pl['nf'] - pl['off']
     d = R['glubina_dolya'] * Wf
-    keep = (h > -3 * d) & (h < R['ploskost_dolya']) & (a > pl['a0']) & (a < pl['a1']) & (b > pl['b0']) & (b < pl['b1'])
+    keep = (h > -3 * d) & (h < _tolh(pl, R)) & (a > pl['a0']) & (a < pl['a1']) & (b > pl['b0']) & (b < pl['b1'])
     ga = pl['a0'] + (np.arange(nx) + 0.5) / nx * Wf
     gb = pl['b1'] - (np.arange(ny) + 0.5) / ny * Hf
     GA, GB = np.meshgrid(ga, gb)
     hm = griddata(np.stack([a[keep], b[keep]], 1), h[keep], (GA, GB), method='linear', fill_value=0.0)
-    binr = hm < -0.5 * d
+    deep = cv2.dilate((hm < -2.5 * d).astype(np.uint8), np.ones((41, 41), np.uint8)) > 0          # впадины глубже 2,5 глубин канавки (скос, нога, борт) — не шов, и канавка у них не склеивается с ними
+    binr = (hm < -0.5 * d) & ~deep
     binr = cv2.morphologyEx(binr.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
     return linii(binr, R), hm
 
@@ -347,6 +433,44 @@ def sovpalo(a_list, b_list, nx, ny, tol_dolya):
     return True
 
 
+def proverka(sh, sm, hm, d, nx, ny, R):
+    """Самопроверка «швы на фото = на форме, ±2 %»: каждый шов фото ПРОРЕЗАН (на ≥70 % длины в окне ±допуск глубже половины канавки), и на форме нет лишних линий (не из наших швов и с опорой на кромку/шов).
+    → dict(ok, realizovano[], smeshenie_px[], lishnie)."""
+    tol = R['provera_dopusk_dolya'] * nx
+    real, shift = [], []
+    for s in sh:
+        t = np.linspace(s['lo'] + 0.05 * (s['hi'] - s['lo']), s['hi'] - 0.05 * (s['hi'] - s['lo']), 200)
+        hit, offs = 0, []
+        for q in t:
+            if s['vid'] == 'v':
+                x0, x1 = int(max(0, s['pos'] - tol)), int(min(nx, s['pos'] + tol + 1))
+                y = int(min(ny - 1, max(0, q)))
+                row = hm[y, x0:x1]
+                j = int(np.argmin(row))
+                if row[j] < -0.5 * d:
+                    hit += 1
+                    offs.append(abs(x0 + j - s['pos']))
+            else:
+                y0, y1 = int(max(0, s['pos'] - tol)), int(min(ny, s['pos'] + tol + 1))
+                x = int(min(nx - 1, max(0, q)))
+                col = hm[y0:y1, x]
+                j = int(np.argmin(col))
+                if col[j] < -0.5 * d:
+                    hit += 1
+                    offs.append(abs(y0 + j - s['pos']))
+        real.append(round(hit / len(t), 3))
+        shift.append(round(float(np.median(offs)), 1) if offs else None)
+    extra = []
+    for m in sm:
+        if not any(m['vid'] == s['vid'] and abs(m['pos'] - s['pos']) <= tol for s in sh):
+            extra.append(m)
+    surv, _ = opora(list(sh) + extra, nx, ny, R) if extra else ([], [])
+    extra_sup = [m for m in surv if any(m is e for e in extra)]
+    # опора лишней линии — кромка или любой шов (наш или лишний)
+    ok = all(r >= 0.7 for r in real) and not extra_sup
+    return {'ok': bool(ok), 'realizovano': real, 'smeshenie_px': shift, 'lishnie_vsego': len(extra), 'lishnie_s_oporoj': len(extra_sup)}
+
+
 # ---------- основной шаг ----------
 def shag(V, F, square, R=None, preview=None):
     """V, F — форма в кадре фото; square — квадратная вырезка (crop_square_rgba). → (V', F', паспорт). V'=None — не резали."""
@@ -369,8 +493,27 @@ def shag(V, F, square, R=None, preview=None):
                     'sigma_ploskosti_dolya': round(pl['sigma_h'] / (pl['a1'] - pl['a0']), 5)}
     gray, al = vypryamit(square, pl, cam, nx)
     sh, binr = shvy_foto(gray, al, R)
-    pas['shvov_foto'] = len(sh)
+    # уточнение крена по самим швам: габарит формы (волнистый борт) может ошибиться на градусы; швы на выпрямленном фото должны лечь по осям
+    naklon, nl = _naklon_linij(binr, R)
+    pas['naklon_shvov_grad'] = None if naklon is None else round(naklon, 2)
+    if naklon is not None and abs(naklon) > 0.5:
+        best = None
+        for sgn in (-1.0, 1.0):
+            pl2 = povernut_ploskost(pl, sgn * naklon)
+            g2, a2 = vypryamit(square, pl2, cam, nx)
+            s2, b2 = shvy_foto(g2, a2, R)
+            n2, _ = _naklon_linij(b2, R)
+            if n2 is not None and (best is None or abs(n2) < best[0]):
+                best = (abs(n2), pl2, g2, a2, s2, b2)
+        if best is not None and best[0] < abs(naklon):
+            _, pl, gray, al, sh, binr = best
+            pas['fasad']['kren_grad'] = round(pl['kren_grad'], 2)
+            pas['naklon_posle_grad'] = round(best[0], 2)
     ny = gray.shape[0]
+    pas['shvov_foto_syryh'] = len(sh)
+    sh, otbr = opora(sh, nx, ny, R)
+    pas['otbrosheno_bez_opory'] = len(otbr)
+    pas['shvov_foto'] = len(sh)
     if preview:
         _preview(preview, gray, binr, sh, None)
     if not sh:
@@ -387,14 +530,21 @@ def shag(V, F, square, R=None, preview=None):
         pas['prichina'] = f'прирост вершин {rep["prirost_dolya"]:.2f} > {R["prirost_vershin_max"]} — не режем'
         return None, None, pas
     sm, hm = shvy_modeli(p2, pl, R, nx)
+    pass                                                     # у формы опору не требуем: канавка прорезана нами по найденному на фото шву, её конец может упереться в скос
     pas['shvov_modeli'] = len(sm)
     pas['shvy_modeli'] = v_ploskost(sm, pl, nx)[1]
-    ok = sovpalo(sh, sm, nx, ny, R['provera_dopusk_dolya'])
+    if preview:                                              # карта высоты формы после прорезки — для разбора отказов (красное — канавка глубже половины)
+        import cv2
+        hv = np.clip(hm / (2.0 * pas['prorezka']['glubina_d']) * 127 + 128, 0, 255).astype(np.uint8)
+        cv2.imwrite(preview.replace('.png', '-hm.png'), cv2.applyColorMap(hv, cv2.COLORMAP_JET))
+    pv = proverka(sh, sm, hm, pas['prorezka']['glubina_d'], nx, ny, R)
+    pas['proverka'] = pv
+    ok = pv['ok']
     pas['sovpalo_foto_forma'] = bool(ok)
     if preview:
         _preview(preview, gray, binr, sh, sm)
     if not ok:
-        pas['prichina'] = f'проверка: швов на форме {len(sm)} против {len(sh)} на фото (или не там) — откат, форма без изменений'
+        pas['prichina'] = f'проверка: швов на форме {len(sm)} против {len(sh)} на фото (прорезано {pv["realizovano"]}, лишних с опорой {pv["lishnie_s_oporoj"]}) — откат, форма без изменений'
         return None, None, pas
     V2 = p2 / cam['s'] + cam['c']
     pas['status'] = 'rezano'
@@ -486,6 +636,7 @@ def main(argv=None) -> int:
     ap.add_argument('--preview')
     ap.add_argument('--pose', help='json позы shape_align: форма в своих осях (иначе — уже в кадре фото)')
     ap.add_argument('--rules')
+    ap.add_argument('--rol', help='роль товара каталога; вне белого списка rules `kategorii` — шаг пропускается («не корпусная»)')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args(argv)
     if a.selftest:
@@ -493,6 +644,13 @@ def main(argv=None) -> int:
     if not (a.mesh and a.photo and a.out):
         ap.print_usage(sys.stderr)
         return 2
+    if a.rol is not None and not kategoriya_podhodit(a.rol, rules(a.rules)):
+        pas = {'status': 'ne_primenyaetsya', 'prichina': f'не корпусная: роль «{a.rol}» вне белого списка kategorii'}
+        if a.json:
+            with open(a.json, 'w', encoding='utf-8') as fh:
+                json.dump(pas, fh, ensure_ascii=False, indent=1)
+        print(json.dumps(pas, ensure_ascii=False))
+        return 3
     import trimesh
     from PIL import Image
     W = _W()
