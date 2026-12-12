@@ -238,7 +238,9 @@ def _png(D, occ, path):
     Image.fromarray((255 * g[::-1]).astype(np.uint8)).save(path)
 
 
-def izmerit_glb(glb, role='', R=None, png=None):
+def izmerit_glb(glb, role='', R=None, png=None, karta_sm=None):
+    """`karta_sm` — карточка Ш×В×Г, см: нужна для СЫРОЙ модели генератора (куб ≈ 1, фасад повёрнут в рамке камеры фото): модель выравнивается тем же `mesh_rovno_razmer.plan`, что шаг «форма»
+    (низ, поворот в плане, масштаб), затем приводится к высоте карточки — пороги швов в мм честные. Без карточки — модель берётся как есть (уже выровненная шагом «форма»)."""
     import mesh_rovno_razmer as RR
     import mesh_c_pose as P
     import remlab_tmp
@@ -248,6 +250,17 @@ def izmerit_glb(glb, role='', R=None, png=None):
             v, f = P.load(flat)
         except Exception as e:  # noqa: BLE001
             return {'status': NE_PROVERENO, 'prichina': f'файл не прочитан: {type(e).__name__}: {str(e)[:160]}', 'chisla': {'rol': role}}
+        if karta_sm:
+            v = np.asarray(v, float)
+            try:
+                M, _sh, _rep, _why = RR.plan(v, list(karta_sm), role, force_level=True, stretch_limit=1e9, f=f, minrect=True)
+                if M is not None:
+                    v = v @ np.asarray(M).T
+            except Exception:  # noqa: BLE001                      # не выровнялась — берём как есть, ниже масштаб по высоте
+                pass
+            h = float(v[:, 1].max() - v[:, 1].min())
+            if h > 0:
+                v = v * (float(karta_sm[1]) / 100.0 / h)
         return izmerit_vershiny(v, f, role, R, png)
 
 
