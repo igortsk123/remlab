@@ -89,7 +89,9 @@ def kartochka(tovar, kontekst) -> dict:
     if out['params']:
         try:
             import mesh_c_dims as D
-            dl_gl_v, why = D.card_dims(out['params'])
+            # плоские поля «Длина/Ширина/Глубина/Высота» (нет «Размеры: …габаритная») разбирает card_dims_flat: Дл = наибольшая горизонталь → ширина;
+            # у card_dims их нет, и карточка падала на паспорт, где sh/g — как подписаны в магазине (у банкетки «Длина 46, Ширина 122» — перепутаны)
+            dl_gl_v, why = D.card_dims_flat(out['params'])
             if dl_gl_v:
                 out.update(card_cm=[dl_gl_v[0], dl_gl_v[2], dl_gl_v[1]], istochnik='kontekst.params')
                 return out

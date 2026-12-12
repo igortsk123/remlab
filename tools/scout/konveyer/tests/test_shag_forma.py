@@ -131,6 +131,35 @@ def test_kartochka_iz_pasporta():
     assert cm == (140.0, 60.0, 74.0), (cm, why)
 
 
+def _kartochka_iz_params(params, passport):
+    v, f = stol()
+    t, k = mk_tovar(v, f, card=None, passport={'vhod': {'razmery': passport}})
+    k.dop = {'kartochki': {NOMER: {'role': 'пуф', 'name': 'Банкетка', 'params': params}}}
+    return SF.kartochka(t, k)
+
+
+def test_kartochka_ploskie_polya_bolshaya_storona_shirina():
+    """Плоские поля: Длина 46, Ширина 122, Высота 45 → Ш 122, Г 46, В 45 (большая горизонталь — ширина); паспорт с sh=46, g=122 не берётся."""
+    kar = _kartochka_iz_params({'Длина': '46см', 'Ширина': '122см', 'Высота': '45см'}, {'sh': 46, 'g': 122, 'v': 45})
+    assert kar['card_cm'] == [122.0, 45.0, 46.0] and kar['istochnik'] == 'kontekst.params', kar
+
+
+def test_kartochka_ploskie_polya_s_glubinoj_i_naoborot():
+    """Глубина в карточке есть — она и есть Г; Длина/Ширина в любом порядке дают тот же Ш (большая из горизонталей)."""
+    a = _kartochka_iz_params({'Длина': '60см', 'Ширина': '177см', 'Высота': '220см'}, {'sh': 60, 'g': 177, 'v': 220})
+    b = _kartochka_iz_params({'Длина': '177см', 'Ширина': '60см', 'Высота': '220см'}, {'sh': 177, 'g': 60, 'v': 220})
+    assert a['card_cm'] == b['card_cm'] == [177.0, 220.0, 60.0], (a, b)
+    c = _kartochka_iz_params({'Длина': '46см', 'Ширина': '122см', 'Глубина': '50см', 'Высота': '45см'}, {})
+    assert c['card_cm'] == [122.0, 45.0, 50.0], c
+
+
+def test_kartochka_gabaritnye_polya_ne_menyayutsya():
+    """Есть «Размеры: …габаритная» — берутся они, как и раньше (плоские — только когда основного разбора нет)."""
+    p = {'Размеры: Длина габаритная': '205см', 'Размеры: Ширина габаритная': '112см', 'Размеры: Высота габаритная': '92см', 'Длина': '46см', 'Ширина': '300см'}
+    kar = _kartochka_iz_params(p, {})
+    assert kar['card_cm'] == [205.0, 92.0, 112.0], kar
+
+
 def test_karta_idyot_v_forma_check():
     v, f = stol()
     t, k = mk_tovar(v, f, card=None, passport={'vhod': {'razmery': {'sh': 140, 'g': 60, 'v': 74}}})
