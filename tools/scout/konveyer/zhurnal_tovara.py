@@ -9,10 +9,11 @@
 рабочую копию; `REMLAB_ZHURNAL` меняет путь).
 
 ОТКУДА СЛОВА ВЛАДЕЛЬЦА:
-  1. учёт слов директора — `~/.local/state/remlab/slova-uchet.txt` на машине директора, строка на каждое сообщение: «номер TG · что сказано · что сделано». Копия —
-     `~/remlab-logs/zhurnal-tovara/slova-uchet.txt`, её обновляют запросы этой команды и сборка страницы 75 (`REMLAB_SLOVA_ISTOCHNIK` — откуда, пусто — не брать;
-     `REMLAB_SLOVA_UCHET` — где копия). В журнал идут строки с номером товара. Подписью «ваши слова» — только строка, где вся вторая часть — цитата с номером;
-     остальное — пересказ директора («учёт слов»). Товар, названный только словами («тумба у окна»), так не находится;
+  1. учёт слов директора — локальный файл `~/remlab-logs/zhurnal-tovara/slova-uchet.txt` на pakardev (`REMLAB_SLOVA_UCHET` — другой путь), строка на каждое
+     сообщение: «номер TG · что сказано · что сделано». Пишет его сам директор (с любой машины, через `r`); код по сети ничего не берёт и адресов машин не знает.
+     Насколько файл свежий, видно по «учёт слов от ДД.ММ ЧЧ:ММ» (время изменения файла) — в выводе команды и на странице. В журнал идут строки с номером
+     товара. Подписью «ваши слова» — только строка, где вся вторая часть — цитата с номером; остальное — пересказ директора («учёт слов»). Товар, названный
+     только словами («тумба у окна»), так не находится;
   2. `etalony-vladelca.json` — разобранные слова с проверками;
   3. реестр файлов владельца (`vladelec-fajl`);
   4. `zhurnal-slova.jsonl` — записанное вручную (`--zapis`): вердикты директора и слова, которых нет в учёте. Пока `--zapis` не вызывали, строк там нет.
@@ -23,7 +24,6 @@ import datetime as dt
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 from zoneinfo import ZoneInfo
@@ -32,7 +32,6 @@ ZDES = os.path.dirname(os.path.abspath(__file__))
 ETALONY = os.path.join(ZDES, 'etalony-vladelca.json')
 SLOVA = os.path.join(ZDES, 'zhurnal-slova.jsonl')
 KTO = ('владелец', 'директор')
-UCHET_ISTOCHNIK = 'common@192.168.0.195:.local/state/remlab/slova-uchet.txt'
 UCHET_STROKA = re.compile(r'^\s*(\d{3,5}(?:/\d{3,5})*)\s*(?:\([^)]*\))?\s*·\s*(.+)$')
 LONDON = ZoneInfo('Europe/London')
 
@@ -49,22 +48,13 @@ def uchet_put() -> str:
     return os.environ.get('REMLAB_SLOVA_UCHET') or os.path.expanduser('~/remlab-logs/zhurnal-tovara/slova-uchet.txt')
 
 
-def obnovit_uchet(run=subprocess.run) -> str:
-    """Свежая копия учёта слов с машины директора. '' — обновлена (или источник выключен); иначе — почему читается прежняя."""
-    otkuda = os.environ.get('REMLAB_SLOVA_ISTOCHNIK', UCHET_ISTOCHNIK)
-    if not otkuda:
-        return ''
-    put = uchet_put()
-    novyj = put + '.new'
+def uchet_ot() -> str:
+    """«учёт слов от ДД.ММ ЧЧ:ММ» (Лондон, по mtime файла). Нет файла — сказать прямо: пустой учёт не должен выглядеть как «слов не было»."""
     try:
-        os.makedirs(os.path.dirname(put) or '.', exist_ok=True)
-        run(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', otkuda, novyj], check=True, timeout=30, capture_output=True)
-        if not os.path.getsize(novyj):
-            return 'учёт слов у источника пуст — читаю прежнюю копию'
-        os.replace(novyj, put)
-    except (OSError, subprocess.SubprocessError) as e:
-        return f'учёт слов не обновился ({type(e).__name__}) — читаю прежнюю копию {put}'
-    return ''
+        t = os.path.getmtime(uchet_put())
+    except OSError:
+        return 'учёт слов: файла нет, слова из учёта не показаны'
+    return 'учёт слов от ' + dt.datetime.fromtimestamp(t, LONDON).strftime('%d.%m %H:%M')
 
 
 def _stroki(put: str) -> list[dict]:
@@ -313,7 +303,7 @@ def rashozhdeniya() -> list[dict]:
 
 def tekst_tovara(nomer: str) -> str:
     imya = izvestnye().get(nomer) or ''
-    s = [f'{nomer} {imya}'.rstrip(), 'Сказано:']
+    s = [f'{nomer} {imya}'.rstrip(), f'Сказано ({uchet_ot()}):']
     for z in slova(nomer):
         hvost = ', '.join(x for x in (z['data'], z['tg']) if x)
         s.append(f'  {z["kto"]}: ' + (z['slova'] if z['kto'] == 'учёт слов' else f'«{z["slova"]}»') + (f' ({hvost})' if hvost else ''))
@@ -344,10 +334,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--kadr', default='')
     ap.add_argument('--zhdem', default='')
     a = ap.parse_args(argv)
-    if not (a.sobrat or a.zapis):
-        pochemu = obnovit_uchet()
-        if pochemu:
-            print(pochemu, file=sys.stderr)
+    if a.list:
+        print(uchet_ot())
     try:
         if a.sobrat:
             print(f'добавлено строк: {sobrat(a.sobrat)} → {hranilishche()}')

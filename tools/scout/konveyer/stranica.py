@@ -421,9 +421,10 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
     rashod = potracheno(vse)
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     brak = kol['forma'] + kol['cvet']
+    from . import zhurnal_tovara as ZH
     head = (f'<h1>Итог по {n} товарам</h1><div class=big><span class="n ok">прошли проверки: {proshli}</span><span class=n>брак: {brak}</span>'
             f'<span class=n>не доделаны: {n - proshli - brak - zerk - ne3d}</span><span class=n>ковры и картины: {ne3d}</span><span class=n>зеркала: {zerk}</span></div>'
-            f'<div class=s>Потрачено: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон).</div>'
+            f'<div class=s>Потрачено: <b>{usd(rashod)} долл.</b> · собрано {now} (Лондон) · {esc(ZH.uchet_ot())}.</div>'
             + ('<div class=s><a href="foto.html">Каких фото не хватает →</a></div>' if os.path.exists(os.path.join(out, 'foto.html')) else '')
             + (f'<div class=r>Не прочитались данные по товарам: {len(bitye)}</div>' if bitye else ''))
     body = ''.join(f'<section id={g}><h2>{esc(t)} — {kol[g]}</h2><p class=help>{esc(h)}</p>{"".join(gr[g])}</section>' for g, t, h in GRUPPY if gr[g])
@@ -443,9 +444,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--vyrezki', help='папка фото товаров без фона (для тех, у кого в паспорте фото нет)')
     ap.add_argument('--kadry', action='store_true', help='дорисовать кадры моделей без листа (Chromium, под heavy-slot)')
     a = ap.parse_args(argv)
-    from . import zhurnal_tovara as ZH
-    if not ZH.vremennaya(a.vyhod):                                              # настоящая страница, не проба во временной папке: слова — свежие
-        ZH.obnovit_uchet()
     spisok = K.chitat_spisok(a.spisok) if a.spisok else None
     res = sobrat(a.progon, a.vyhod, chitat_kartochki(a.kartochki), spisok, a.vyrezki, a.kadry)
     print(json.dumps(res, ensure_ascii=False))
