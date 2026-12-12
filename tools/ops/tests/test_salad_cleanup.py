@@ -60,6 +60,13 @@ def test_chto_derzhim_i_chto_udalyaem(repo, tmp_path):
     assert {n for n, r in rows.items() if not r['keep']} == {'trial-q', 'trial-only-in-docs', 'trial-recount-aaa', 'trial-old'}
 
 
+def test_hunyuan_v_imeni_ostavlyaem_vsegda(repo, tmp_path):
+    items = [grp('trial-hunyuan21-x', hours=900.0), grp('Mesh-HUNYUAN-2', hours=900.0), grp('trial-old', hours=900.0)]
+    rows = by_name(SC.classify(items, repo, str(tmp_path / 'пусто'), 24.0, NOW))
+    assert rows['trial-hunyuan21-x']['keep'] and rows['Mesh-HUNYUAN-2']['keep'] and 'hunyuan' in rows['trial-hunyuan21-x']['why']
+    assert not rows['trial-old']['keep']
+
+
 def test_derzhatel_zhivoj_i_chuzhoj_derzhat_mertvyj_net(repo, tmp_path):
     items = [grp('g-alive'), grp('g-dead'), grp('g-foreign'), grp('g-none')]
     me = SC.HR.holder_state

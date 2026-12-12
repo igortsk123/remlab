@@ -3,6 +3,7 @@
 ОБРАЗЫ — НИКОГДА: ни Hunyuan, ни локальные, ни любые в реестре (ghcr.io) — скрипт к реестру не обращается вовсе.
 
 ОСТАВИТЬ группу, если выполнено ЛЮБОЕ:
+  0. в имени есть `hunyuan` (любой регистр) — всегда, правило владельца «Hunyuan никогда не удалять» (директор 12.12 13:20);
   1. не `stopped` (живая, поднимается, останавливается, failed — любое иное состояние);
   2. её имя целиком есть в коде/rules репозитория (`git grep`: постоянные пулы — драйверы их СТАРТУЮТ, а не создают; имя ищется как отдельное слово, `trial-q` не совпадёт с `trial-q-2`);
   3. у неё есть держатель в реестре `~/.local/state/remlab/salad-holders`: живой или с другой машины (проверить нельзя — не рискуем);
@@ -35,6 +36,7 @@ import holder_registry as HR  # noqa: E402
 URL = 'https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/containers'
 UA = 'remlab-mesh/1.0'
 ENVF = os.path.expanduser('~/scout-scenes/salad.env')
+HUNYUAN = 'hunyuan'                                                                     # правило владельца «Hunyuan никогда не удалять»: группа с этим словом в имени остаётся всегда
 SELF_PATHS = ('tools/ops/salad_cleanup.py', 'tools/ops/tests/test_salad_cleanup.py')   # сами не считаются «упоминанием в коде»
 SKIP_DIRS = ('.memory_bank', 'docs')                                                    # заметки и история — не код и не rules
 
@@ -126,6 +128,8 @@ def classify(items: list, repo: str, holders_dir, hold_hours: float, now: float,
         hs = HR.holder_state(rec) if rec else None
         if st != 'stopped':
             why = f'не stopped ({st})'
+        elif HUNYUAN in name.lower():
+            why = 'hunyuan (не удаляем никогда)'
         elif name in in_code:
             why = 'имя в коде/rules'
         elif hs in ('alive', 'foreign'):
