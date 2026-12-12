@@ -32,7 +32,8 @@ def test_bez_opory():
     v = np.asarray(_naklonit(trimesh.creation.box((1.0, 1.0, 1.0)), 45.0).vertices)          # стоит на ребре: ни одна грань не в пределах 41°
     o = PS.povorot(v)
     assert o['naklon_do'] is None and o['naklon_posle'] is None
-    assert 'устойчивой опоры нет' in P.podpis_postavki({'opora': False, 'naklon': -1})
+    podpis = P.podpis_postavki({'opora': False, 'naklon': -1})
+    assert 'проверить глазом' in podpis and 'брак' not in podpis             # измерить нечем — не брак
 
 
 def test_opora_u_uzkoj_na_nozhkah():

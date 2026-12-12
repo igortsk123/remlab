@@ -437,7 +437,7 @@ def postavka_versii(v: dict) -> None:
 def podpis_postavki(v: dict) -> str:
     R = PS.pravila()
     if v.get('opora') is False:
-        return '<div class=help><b>Низ не выровнен</b> (устойчивой опоры нет) — брак формы</div>'
+        return '<div class=help>опора не определена (середина модели мимо основания) — проверить глазом</div>'
     if v.get('naklon', 0) > R['brak_grad']:
         return f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
     if (v.get('naklon_do') or 0) > R['proverit_grad']:
