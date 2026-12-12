@@ -56,7 +56,9 @@ def test_every_repo_the_worker_asks_for_has_a_revision():
 
 
 def test_worker_passes_revision_when_fetching_comfy_weights():
-    assert 'revision=COMFY_REVS[repo]' in read(WORKER)
+    src = read(WORKER)
+    assert 'return [(r, f, COMFY_REVS[r]) for r, f in COMFY_COMMON + COMFY_WEIGHTS[quant]]' in src     # ревизии даёт _models режима comfy
+    assert re.search(r'hf_hub_download\(repo, fn, [^\n]*revision=rev\)', src)                   # и они доходят до загрузки
 
 
 def layer(gib):
