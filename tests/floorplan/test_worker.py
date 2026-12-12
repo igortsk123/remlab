@@ -837,10 +837,10 @@ def test_tour_hooks_on_only_with_explicit_one(prod, mk, monkeypatch):
     assert [c[0] for c in spy.calls] == ['begin', 'publish', 'publish', 'publish', 'finish'], spy.calls
 
 
-def test_tour_unit_source_enables_hooks_explicitly():
-    """Исходник юнита (его ставит worker_install.sh) включает крючки явно, раз в коде умолчание выкл."""
+def test_tour_unit_source_keeps_hooks_off():
+    """Исходник юнита (его ставит worker_install.sh): крючки выключены явно — машина фото только по нажатию (владелец 12.12, TG 5646)."""
     txt = (ROOT / 'tools' / 'floorplan' / 'systemd' / 'remlab-trial-worker.service').read_text(encoding='utf-8')
-    assert [l for l in txt.splitlines() if l.strip() == 'Environment=TRIAL_TOUR_WARM=1'], 'нет Environment=TRIAL_TOUR_WARM=1 в исходнике юнита'
+    assert [l.strip() for l in txt.splitlines() if l.strip().startswith('Environment=TRIAL_TOUR_WARM=')] == ['Environment=TRIAL_TOUR_WARM=0']
 
 
 def test_conveyor_living_failure_is_room_refusal_and_job_done(prod, mk, monkeypatch):
