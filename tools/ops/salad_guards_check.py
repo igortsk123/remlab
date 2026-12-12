@@ -80,12 +80,12 @@ def scan(root: str, exempt: dict | None = None) -> list[str]:
             if not str(exempt[rel]).strip():
                 bad.append(f'{rel}: исключение без причины')
             elif not missing:
-                bad.append(f'{rel}: набор уже полный — убрать строку из EXEMPT')
+                bad.append(f'{rel}: набор уже полный — исключение не нужно: удалить ключ этого файла из словаря EXEMPT в tools/ops/salad_guards_check.py (сам драйвер не менять)')
             continue
         if missing:
-            bad.append(f'{rel}: создаёт группу Salad, а из набора сторожей нет: {", ".join(missing)} (правило P-072; kit_driver.py)')
+            bad.append(f'{rel}: создаёт группу Salad, а из набора сторожей нет: {", ".join(missing)} — подключить недостающее из kit_driver.py (правило P-072); исключение в EXEMPT — только с причиной и датой и только если у драйвера есть иной сторож (например серверный)')
     for rel in sorted(set(exempt) - seen_exempt):
-        bad.append(f'{rel}: в EXEMPT, но файл не создаёт группу или исчез — убрать строку')
+        bad.append(f'{rel}: в EXEMPT, но файл не создаёт группу Salad или исчез — удалить его ключ из словаря EXEMPT в tools/ops/salad_guards_check.py')
     return bad
 
 
@@ -111,7 +111,7 @@ def selftest() -> int:
         ok('дерево: красный только на drv.py (good.py и tests_* не трогает)', len(r) == 1 and r[0].startswith('tools/x/drv.py'))
         ok('исключение с причиной гасит находку', scan(d, {'tools/x/drv.py': 'долг'}) == [])
         ok('исключение без причины — красный', any('без причины' in x for x in scan(d, {'tools/x/drv.py': ' '})))
-        ok('исключение на полный набор — красный (убрать)', any('убрать строку' in x for x in scan(d, {'tools/x/drv.py': 'долг', 'tools/x/good.py': 'зря'})))
+        ok('исключение на полный набор — красный (убрать)', any('исключение не нужно' in x for x in scan(d, {'tools/x/drv.py': 'долг', 'tools/x/good.py': 'зря'})))
         ok('исключение на исчезнувший файл — красный', any('исчез' in x for x in scan(d, {'tools/x/drv.py': 'долг', 'tools/x/net.py': 'долг'})))
     print('итог:', 'чисто' if not bad else f'ПРОВАЛЕНО {len(bad)}')
     return 1 if bad else 0
