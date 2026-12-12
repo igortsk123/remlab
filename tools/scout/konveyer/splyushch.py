@@ -24,6 +24,7 @@ ne_primenyaetsya (ковёр, картина, зеркало — плоскос�
 Выход: 0 — брака нет; 2 — есть флаги или не проверено. Деньги 0 долл., сеть не нужна."""
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -59,27 +60,46 @@ def _otkloneniya(size_xyz, card_whd):
     return res[imya][1] - 1.0, imya, res['pryamo'][0], res[imya][0]
 
 
-def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG):
-    """Вершины сырой модели (метры, y вверх) + карточка [Ш, В, Г] см → {'status','prichina','chisla'} как у шага конвейера. Файлов не пишет."""
+def _gabarity(v, faces, card, role):
+    """Габарит сырой модели (м, x×y×z) после «ровно» тремя способами: bez_povorota — только низ ровный, по осям сцены (AABB);
+    staryj_forma — шаг «форма» как был (mesh_rovno_razmer.plan без минимального прямоугольника: поворот в плане только по граням, нет граней — по осям сцены);
+    forma — шаг «форма» сейчас (plan с запасным минимальным прямоугольником сверху, mesh_rovno_razmer.min_pryamougolnik)."""
+    import mesh_rovno_razmer as RR
+    ext = lambda a: tuple(float(x) for x in a.max(0) - a.min(0))  # noqa: E731
+    n, deg, _share = RR.bottom(v)
+    t0 = v @ RR.rot_to_down(n).T if deg >= RR.LEVEL_MIN_DEG else v
+    out = {'bez_povorota': ext(t0)}
+    yaw = {}
+    for imya, mr in (('staryj_forma', False), ('forma', True)):
+        _M, _sh, rep, _why = RR.plan(v, card, role, force_level=True, stretch_limit=1e9, f=faces, minrect=mr)
+        sz = rep.get('габарит_ровный_см')
+        out[imya] = tuple(a / 100.0 for a in sz) if sz else None
+        vp = rep.get('в_плане')
+        yaw[imya] = (vp.get('поворот_до_град') if isinstance(vp, dict) else rep.get('повернуто_по_прямоугольнику', rep.get('повернуто_в_плане')))
+    if out['forma'] is None:                                                       # plan отказал до замера (стойки наклонены, зад уже переда): габарит — прямоугольник сверху
+        ya, (ex, ez) = RR.min_pryamougolnik(t0)
+        out['forma'] = (ex, float(t0[:, 1].max() - t0[:, 1].min()), ez)
+        yaw['forma'] = round(ya, 1)
+    return {'razmery': out, 'yaw': yaw}
+
+
+def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto'):
+    """Вершины сырой модели (метры, y вверх) + карточка [Ш, В, Г] см → {'status','prichina','chisla'} как у шага конвейера. Файлов не пишет.
+    yaw — как выровнять поворот вокруг вертикали перед замером: 'avto' = 'forma' (как шаг «форма» сейчас: по граням, нет граней — минимальный прямоугольник сверху),
+    'staryj_forma' (по граням, нет граней — по осям сцены), 'bez_povorota' (по осям сцены, для сравнения)."""
     chisla = {'karta_sm': [float(a) for a in card_whd_cm] if card_whd_cm else None, 'rol': role, 'porog_pct': round(100 * porog, 1)}
     if any(w in (role or '').lower() for w in PLOSKIE):
         return {'status': NE_PRIMENYAETSYA, 'prichina': 'ковёр/картина/зеркало: плоскость с фото', 'chisla': chisla}
     if not card_whd_cm or len(card_whd_cm) != 3 or not all(card_whd_cm):
         return {'status': NE_PROVERENO, 'prichina': 'нет карточки Ш×В×Г — мерить нечем', 'chisla': chisla}
-    import mesh_rovno_razmer as RR
     v = np.asarray(v, float)
     chisla['syroj_sm'] = [round(float(a) * 100, 1) for a in v.max(0) - v.min(0)]
-    # Выравнивание — то же, что у шага «форма» (низ → плоскость, поворот в плане); отказ plan не важен, пока он оставил габарит
-    # (rep['габарит_ровный_см'] пишется до проверки растяжки и перестановки). Нет — габарит как есть, метка метода.
-    _M, _shift, rep, _why = RR.plan(v, card_whd_cm, role, force_level=True, stretch_limit=1e9, f=faces)
-    size = rep.get('габарит_ровный_см')
-    if size:
-        size = [a / 100.0 for a in size]
-        chisla['metod'] = 'vyrovneno'
-    else:
-        size = list(v.max(0) - v.min(0))
-        chisla['metod'] = 'bbox'
-        chisla['metod_prichina'] = str(_why)[:120]
+    g = _gabarity(v, faces, card_whd_cm, role)
+    chisla['yaw_grad'] = g['yaw']
+    metod = 'forma' if yaw == 'avto' else yaw
+    size = g['razmery'][metod]
+    chisla['metod'] = metod
+    chisla['varianty_max_pct'] = {k: round(100 * float(np.abs(_otkloneniya(sz, card_whd_cm)[0]).max()), 1) for k, sz in g['razmery'].items() if sz is not None}
     chisla['ravnyj_sm'] = [round(a * 100, 1) for a in size]
     dev, poryadok, dev_pryamo, dev_best = _otkloneniya(size, card_whd_cm)
     chisla['otklonenie_pct'] = [round(100 * float(a), 1) for a in dev]            # Ш, В, Г: + сплющена (короче карточки), − раздута
@@ -146,9 +166,26 @@ def po_papke(papka, karty=None, porog=POROG):
     return out
 
 
+def po_spisku(put, porog=POROG):
+    """Файл-список: строки «glb<TAB>Ш<TAB>В<TAB>Г<TAB>имя» (карточка в см; пусто — нет карточки). → список строк как у po_papke."""
+    out = []
+    for line in open(put, encoding='utf-8'):
+        a = line.rstrip('\n').split('\t')
+        if len(a) < 5 or not a[0].strip():
+            continue
+        try:
+            card = [float(x) for x in a[1:4]]
+        except ValueError:
+            card = None
+        res = izmerit_glb(a[0], card, '', porog)
+        res['nomer'] = a[4]
+        out.append(res)
+    return out
+
+
 def _stroka(r):
     c = r['chisla']
-    return '%-34s %-14s %s  %s' % (r.get('nomer') or r.get('papka') or '', r['status'], c.get('otklonenie_pct', ''), r['prichina'][:150])
+    return '%-34s %-14s %s %s %s' % (r.get('nomer') or r.get('papka') or '', r['status'], c.get('otklonenie_pct', ''), c.get('varianty_max_pct', ''), r['prichina'][:110])
 
 
 def main(argv=None):
@@ -158,13 +195,16 @@ def main(argv=None):
     ap.add_argument('--role', default='')
     ap.add_argument('--porog', type=float, default=POROG)
     ap.add_argument('--papka')
+    ap.add_argument('--spisok', help='файл: glb<TAB>Ш<TAB>В<TAB>Г<TAB>имя на строку')
     ap.add_argument('--karty', help='json {папка или номер: [Ш, В, Г]} — поправка карточек поверх паспорта')
     ap.add_argument('--json', help='куда записать отчёт')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
-    if a.papka:
+    if a.spisok:
+        rows = po_spisku(a.spisok, a.porog)
+    elif a.papka:
         karty = json.load(open(a.karty, encoding='utf-8')) if a.karty else None
         rows = po_papke(a.papka, karty, a.porog)
     elif a.glb and a.cm:

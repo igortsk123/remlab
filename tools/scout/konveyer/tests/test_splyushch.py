@@ -83,6 +83,19 @@ def test_ne_provereno_i_ne_primenyaetsya():
     assert r['status'] == SP.NE_PROVERENO and 'не прочитан' in r['prichina'], r  # «прошла» без измерения не бывает
 
 
+def test_povernutyj_korob_ne_lozhnyj_otkaz():
+    """Гипотеза владельца TG 5044: короб 122×45×46, повёрнутый вокруг вертикали на 20–35°, по осям сцены даёт ~126×108 — ложное «не сходится»."""
+    import numpy as np
+    bv, bf = MP._box([1.22, 0.45, 0.46])
+    for yw in (35, -35, 20):
+        rot = bv @ MP.ry(yw).T
+        for faces, kak in ((bf, 'с гранями'), (np.zeros((1, 3), int), 'граней нет')):
+            r = SP.izmerit(rot, [122, 45, 46], faces=faces)
+            assert r['status'] == SP.PROSHLA and r['chisla']['max_pct'] < 3, (yw, kak, r['chisla'])
+        assert SP.izmerit(rot, [122, 45, 46], faces=np.zeros((1, 3), int), yaw='staryj_forma')['status'] == SP.NE_PROSHLA   # как было до правки: ложный отказ
+        assert SP.izmerit(rot, [122, 45, 46], faces=bf, yaw='bez_povorota')['status'] == SP.NE_PROSHLA                      # голый AABB
+
+
 def test_porog_odin_istochnik_s_shagom_forma():
     from tools.scout.konveyer import shag_forma as SF
     assert SP.POROG == SF.DEFAULTS['rastyazhka_peredelka'] == 0.20
