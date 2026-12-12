@@ -9,6 +9,10 @@
  "zapret_rezhimy": ["pixal3d-tex"],
  "zapret_flagi": ["--shape-dir", "--tex-align"],
  "obhod_env": "PUT_C_STARY_REZHIM_TG",
+ "vbmv_env": "PIXTEX_SHAPE_FROM=comfy-vbmv",
+ "vbmv_ext_ref": "4c117c323351b9cfbd6fcaa7e9027da10a9b8011",
+ "vbmv_sha256_kanon": "0369dbd7980eb2d4569d92258a2fa190921f90353cb88d013561d100f7b1f214",
+ "vbmv_pochemu": "Конвейер 3 (владелец TG 5491/5495, «да» директора 12.12): покраска нашей сетки графом владельца ComfyUI-Trellis2 «MeshTexturing with Pixal3D» — разрешена только с --shape-dir, без --tex-align, и пока граф и версия узлов в воркере совпадают с этими суммами.",
  "tg": "4338/4340/4341/4349/4348",
  "pochemu": "Путь С = только шаблон владельца как есть: pixal3d-tex идёт лишь в режиме comfy с графом шаблона (sha графа воркера и файла совпадают с правилом); краска Pixal3D по нашей форме без comfy запрещена; ковёр и картина — плоскости (код), в пакет мешей не идут; зеркало меш."
 }

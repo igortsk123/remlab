@@ -131,6 +131,25 @@ def put_c_graph_error(r: dict, worker_py: str | None = None) -> str | None:
     return None
 
 
+def put_c_vbmv_error(r: dict, worker_py: str | None = None) -> str | None:
+    """Режим comfy-vbmv (конвейер 3): граф `comfy_vbmv_graph` и версия узлов `VBMV_EXT_REF` воркера == правилу. Берём только их из исходника, весь воркер не грузим."""
+    import ast
+    src = open(worker_py or os.path.join(HERE, 'worker_trellis.py'), encoding='utf-8').read()
+    nodes = [n for n in ast.parse(src).body
+             if (isinstance(n, ast.FunctionDef) and n.name == 'comfy_vbmv_graph')
+             or (isinstance(n, ast.Assign) and any(getattr(t, 'id', '') in ('VBMV_EXT_REF',) for t in n.targets))]
+    ns: dict = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'vbmv', 'exec'), ns)
+    if 'comfy_vbmv_graph' not in ns:
+        return 'в воркере нет графа comfy_vbmv_graph — режим comfy-vbmv недоступен'
+    if ns.get('VBMV_EXT_REF') != r['vbmv_ext_ref']:
+        return 'версия узлов ComfyUI-Trellis2 в воркере не та, что в правиле'
+    got = graph_canon_sha(ns['comfy_vbmv_graph']('0'))
+    if got != r['vbmv_sha256_kanon']:
+        return f"граф воркера comfy-vbmv не совпадает с правилом (sha {got[:12]}… ≠ {r['vbmv_sha256_kanon'][:12]}…)"
+    return None
+
+
 def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = None) -> str | None:
     """Путь С — только шаблон владельца как есть. `pixal3d-tex` (и флаги `--shape-dir` / `--tex-align`) разрешены ТОЛЬКО в режиме comfy
     (`--worker-env PIXTEX_SHAPE_FROM=comfy`) и при совпадении графа воркера с шаблоном (`put_c_graph_error`); «краска по нашей форме» без comfy — отказ.
@@ -150,6 +169,13 @@ def put_c_guard(a, env=None, rules: dict | None = None, worker_py: str | None = 
     if tg.isdigit():
         say(f"ВНИМАНИЕ: старый режим пути С ({', '.join(hits)}) разрешён обходом {r['obhod_env']}={tg} (слово владельца, TG {tg})")
         return None
+    shape_from = [str(x).strip() for x in (getattr(a, 'worker_env', None) or []) if str(x).strip().startswith('PIXTEX_SHAPE_FROM=')]
+    if shape_from and shape_from[-1] == r.get('vbmv_env') and getattr(a, 'model', None) in r['zapret_rezhimy']:      # конвейер 3: действует последнее значение
+        err = ('нужна форма --shape-dir' if not getattr(a, 'shape_dir', None) else
+               '--tex-align в этом режиме не применяется' if getattr(a, 'tex_align', None) else put_c_vbmv_error(r, worker_py))
+        if not err:
+            say(f"режим comfy-vbmv: покраска нашей сетки графом владельца ({', '.join(hits)}; TG 5491/5495)")
+        return f"ОТКАЗ ({', '.join(hits)}): путь С: {err} (TG 5495)" if err else None
     comfy = any(str(x).strip() == r['comfy_env'] for x in (getattr(a, 'worker_env', None) or []))
     comfy = comfy or put_c_d3d_opyt(a)                                   # проба Direct3D строится из того же графа шаблона — он обязан совпадать так же
     if getattr(a, 'model', None) in r['zapret_rezhimy'] and comfy:
@@ -220,6 +246,26 @@ def parse_plan(plan: str) -> list[dict]:
 
 def pipeline_type(res: int) -> str:
     return {512: '512', 1024: '1024_cascade', 1536: '1536_cascade'}[res]
+
+
+def d3d_ref_path(ref_dir: str, sku: str, name: str) -> str:
+    return os.path.join(os.path.expanduser(ref_dir), f'{sku.replace(":", "_")}.{name}.ref.png')
+
+
+def d3d_ref_missing(ref_dir: str | None, skus, aligns) -> list[str]:
+    """Каких картинок-образцов (`d3ref<имя>`) нет — проверка до группы и денег."""
+    names = sorted({x['d3d']['ref'] for x in aligns if x and (x.get('d3d') or {}).get('ref')})
+    if names and not ref_dir:
+        return [f'нет --d3d-ref для d3ref{n}' for n in names]
+    return [p for s in skus for n in names for p in [d3d_ref_path(ref_dir, s, n)] if not os.path.isfile(p)]
+
+
+def d3d_ref_payload(ref_dir: str | None, job: dict) -> dict:
+    name = (job.get('d3d') or {}).get('ref')
+    if not name:
+        return {}
+    with open(d3d_ref_path(ref_dir, job['sku'], name), 'rb') as f:
+        return {'ref_image_b64': base64.b64encode(f.read()).decode()}
 
 
 def build_jobs(skus: list[str], plan: list[dict], inputs: dict, seed: int = 42) -> list[dict]:
@@ -397,6 +443,10 @@ def parse_tex_variant(tok: str) -> dict | None:
                     d['b'] = sorted(set(d.get('b') or []) | {int(p[1:])})
                 elif p == 'rgb':
                     d['rgb'] = True
+                elif p[:3] == 'ref' and p[3:].isalnum():          # образец Direct3D — своя картинка из --d3d-ref: `<товар>.<имя>.ref.png`
+                    d['ref'] = p[3:]
+                elif p == 'ext':                                  # T-20261212-18: уточнить внешнюю сетку из --shape-dir (уже в кадре фото), итог — одна форма без краски
+                    d['ext'] = True
                 elif p[:1] == 's' and 0 <= int(p[1:]) <= 20:
                     d['smooth'] = int(p[1:])
                 elif p[:1] == 'm' and int(p[1:]) in (768, 1024, 1536):
@@ -897,6 +947,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         if not aligns or any(x is None for x in aligns):
             say(f'pixal3d-tex: --tex-align из {TEX_ALIGNS} с добавками +g<сила>, +s<проходов> (например fit+g3) — группа не создаётся')
             return 2
+        lost = d3d_ref_missing(getattr(a, 'd3d_ref', None), skus, aligns)
+        if lost:
+            say(f'd3ref: нет картинок-образцов ({len(lost)}): ' + ' | '.join(lost[:3]) + ' — группа не создаётся')
+            return 2
     mvo = {}
     if a.model == 'mvadapter-i2tex':                      # краска MV-Adapter по готовой форме: параметры из списка — иначе отказ ДО группы и денег
         mvo = mv_options(a)
@@ -1027,6 +1081,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         j['role'] = (inputs.get(j['sku']) or {}).get('role') or meta.get(j['sku'], {}).get('role')
         j['dims_cm'] = meta.get(j['sku'], {}).get('dims_cm')
     body = build_body(name, a.image, a.tier, a.model, hf, a.image.split('@')[-1][:19], MG.ghcr_auth(), donor, extra_env=wenv)
+    if a.model == 'hunyuan21' and getattr(a, 'hy_shape_only', False):
+        body['container']['environment_variables']['HY_SHAPE_ONLY'] = '1'
+        for j in jobs:
+            j['shape_only'] = 1
     mem_limit_gb = round((body['container']['resources'].get('memory') or 0) / 1024, 1)      # лимит памяти группы — из тела (профиль); в итог по товару рядом с пиками
     if wenv:
         say('окружение воркера (отладка/настройки):', wenv)
@@ -1310,7 +1368,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     j = pending.pop(0)
                     png = open(os.path.join(a.inputs, f'{j["sku"].replace(":", "_")}.{"hd." if j.get("input") == "hd" else ""}rgba.png'), 'rb').read()
                     pl = {'job_id': j['job_id'], 'image_b64': base64.b64encode(png).decode(), 'pipeline_type': pipeline_type(j['res']), 'seed': j['seed'],
-                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), 'branches': j.get('branches'), 'cam': j.get('cam'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **(j.get('worker_params') or {}), **mvo, **supo}
+                          'decimation_target': a.decimation, 'texture_size': a.texture, 'detail': getattr(a, 'detail', None), 'texture_mesh_b64': tex_by_sku.get(j['sku']), 'role': j.get('role'), 'dims_cm': j.get('dims_cm'), 'shape_only': j.get('shape_only'), 'align': j.get('align'), 'tex_guidance': j.get('tex_guidance'), 'shape_smooth': j.get('shape_smooth'), 'shape_fill': j.get('shape_fill'), 'tex_seed': j.get('tex_seed'), 'shape_seed': j.get('shape_seed'), 'comfy_set': j.get('comfy_set'), 'fov': j.get('fov'), 'stages': j.get('stages'), 'forma_only': j.get('forma_only'), 'branches': j.get('branches'), 'cam': j.get('cam'), **({'d3d': j['d3d']} if j.get('d3d') else {}), **d3d_ref_payload(getattr(a, 'd3d_ref', None), j), **(j.get('worker_params') or {}), **mvo, **supo}
                     c, r, pt = KD.post_job(gw, '/generate', pl, '/job/' + j['job_id'], getattr(a, 'post_timeout', 0), say_fn=say, sleep=sleep)
                     if pt:
                         summary.setdefault('post_timeouts', []).append(pt)
@@ -1473,6 +1531,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--model', default='trellis2', choices=['trellis2', 'pixal3d', 'pixal3d-tex', 'mvadapter-i2tex', 'mvpainter', 'supratex', 'localmesh', 'hunyuan21'])
+    ap.add_argument('--hy-shape-only', action='store_true', help='hunyuan21: только форма по рецепту владельца (50 шагов, guidance 5, octree 384), без ножей и покраски')
     ap.add_argument('--donor', default='mesh-q-low-1', help='hunyuan21: боевая группа-образец (образ, ресурсы, env без секретов приёмника)')
     ap.add_argument('--set', default=None, help='JSON набора (роль, габариты); по умолчанию set30.json рядом с папкой inputs')
     ap.add_argument('--fail-streak', type=int, default=NO_FAIL_STREAK, help='сколько упавших заданий подряд гасят замер (контролю Hunyuan — больше: боевые ворота брака)')
@@ -1487,6 +1546,7 @@ def main() -> int:
     ap.add_argument('--detail', default='high', choices=['draft', 'standard', 'high', 'max'], help='localmesh: ярус качества (high = форма 1024, 16 шагов, 250 тыс. граней)')
     ap.add_argument('--ladder', default=None, help='trellis2: JSON со ступенями лесенки формы (имя, input cur|hd, res, шаги/rescale формы, max_num_tokens, export_raw) — по заданию на ступень на товар; HD-фото — `<товар>.hd.rgba.png` в --inputs')
     ap.add_argument('--texture-mesh', default=None, help='контроль: готовая форма (GLB) — TRELLIS.2 только перекрасит её по фото (один товар в --skus); у текстурных моделей (pixal3d-tex, mvadapter-i2tex, mvpainter, supratex) — форма ОДНОГО товара')
+    ap.add_argument('--d3d-ref', default=None, help='comfy-d3d, токен d3ref<имя>: каталог картинок-образцов Direct3D `<магазин_товар>.<имя>.ref.png` (кадр вырезки 1024)')
     ap.add_argument('--shape-dir', default=None, help='текстурные модели (pixal3d-tex, mvadapter-i2tex, mvpainter, supratex): каталог форм — у каждого товара из --skus своя форма `<магазин_товар>-1024-42-0.clean2.glb`, иначе `.clean.glb`; '
                     'товаров может быть несколько (одна группа, одна загрузка весов); нет формы хотя бы у одного — отказ до группы')
     ap.add_argument('--supra-refine', action='store_true', help='supratex: --refine апстрима (чёткий мелкий рисунок, +≈2 мин на 3090)')

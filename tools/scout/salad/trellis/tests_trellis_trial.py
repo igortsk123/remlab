@@ -84,6 +84,9 @@ ok('пороги проб в пределах API Salad (failure_threshold ≤ 2
 donor = {'container': {'image': 'ghcr.io/igortsk123/mesh-hunyuan@sha256:' + 'a' * 64, 'resources': {'cpu': 4, 'memory': 24576, 'storage_amount': 64424509440, 'shm_size': 64, 'gpu_classes': ['x', 'y']},
                        'environment_variables': {'STAGED': '1', 'PIPELINE_VERSION': 'v2', 'MESH_SINK_URL': 'https://sink', 'MESH_SINK_TOKEN': 'SINKSECRET',
                                                  'STORAGE_BACKEND': 'http', 'TQDM_DISABLE': '1'}}}
+# «только форма» Hunyuan (T-20261212-18): параметры — по рецепту владельца
+import worker_trellis as _WT
+ok('hunyuan21 только форма: 50 шагов, guidance 5, octree 384', _WT.Hunyuan21Backend.SHAPE_ONLY == {'num_inference_steps': 50, 'guidance_scale': 5.0, 'octree_resolution': 384})
 hb = T.build_body('trial-hunyuan21-x', donor['container']['image'], 'low', 'hunyuan21', '', 'note', {'basic': {}}, donor)
 henv = hb['container']['environment_variables']
 ok('контроль: приёмник и очередь боевой группы НЕ попадают в пробную (ни URL, ни токен)', not any(k.startswith('MESH_SINK') for k in henv) and 'SINKSECRET' not in json.dumps(hb))
