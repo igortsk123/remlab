@@ -57,6 +57,10 @@ def _ts(s) -> float | None:
         return None
 
 
+def _same(v):
+    return sorted(v) if isinstance(v, list) else v
+
+
 def unsuitable(group: dict, body: dict, now: float, named: bool = False) -> str | None:
     """Почему группу брать нельзя (None — можно). `named` — группу назвали по имени: проверки «хозяин может ещё ждать» не применяются (это решение зовущего)."""
     st = group.get('current_state') or {}
@@ -68,7 +72,7 @@ def unsuitable(group: dict, body: dict, now: float, named: bool = False) -> str 
     if have.get('image') != want.get('image'):
         return 'другой образ'
     hr, wr = have.get('resources') or {}, want.get('resources') or {}
-    if any(hr.get(k) != wr.get(k) for k in ('cpu', 'memory', 'storage_amount')) or sorted(hr.get('gpu_classes') or []) != sorted(wr.get('gpu_classes') or []):
+    if any(_same(hr.get(k)) != _same(v) for k, v in wr.items()):      # всё, что просит тело (и класс карты), — своих названий и чисел здесь нет: их даёт профиль
         return 'другие ресурсы или класс GPU'
     if named:
         return None

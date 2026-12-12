@@ -975,6 +975,9 @@ ok('reuse: по имени — только она', _pick(_Salad([_grp('trial-a
 GR.release('trial-b')
 ok('reuse: названную по имени свежую берёт, чужой образ и по имени нет', _pick(_Salad(negodnye), _body(), 'trial-young')[0] == 'trial-young' and _pick(_Salad(negodnye), _body(), 'trial-img')[0] is None)
 GR.release('trial-young')
+chuzhaya_karta = _grp('trial-card')
+chuzhaya_karta['container']['resources']['gpu_classes'] = ['h']
+ok('reuse: другой класс карты не берёт', _pick(_Salad([chuzhaya_karta]), _body(), 'trial-card')[0] is None)
 mg = _Salad([_grp('trial-a')])
 mg.patch = lambda MG, name, doc: (400, 'нет')
 ok('reuse: PATCH отказан — причина и замок снят', _pick(mg, _body())[0] is None and GR.claim('trial-a'))
