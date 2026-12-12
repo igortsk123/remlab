@@ -307,8 +307,9 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
             continue
         ostalis.append(n)
         novye_razmery[n] = res['razmery']
-        if res.get('pometka'):
-            itog['pometki'][n] = '; '.join(x for x in (itog['pometki'].get(n), res['pometka']) if x)
+        for zametka in (res.get('pometka'), ((dop.get('razmery_stranicy') or {}).get(n) or {}).get('pometka')):   # вторая — того, кто смотрел страницу товара
+            if zametka:
+                itog['pometki'][n] = '; '.join(x for x in (itog['pometki'].get(n), zametka) if x)
         if res['reshenie'] == 'tekstil':
             itog['tekstil'] += 1
         elif divan:
