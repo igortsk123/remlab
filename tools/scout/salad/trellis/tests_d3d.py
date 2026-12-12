@@ -335,5 +335,16 @@ ok('фото под углом 16°/8° — поза найдена', abs(p16['y
 none, bad_pose = SA.align(shape, thin)
 ok('силуэт не совпал → сетка не отдаётся', none is None and bad_pose['iou'] < W.MIN_FIT_IOU, bad_pose['iou'])
 
+# comfy-vbmv (TG 5495): граф файла владельца поверх готовой сетки
+g = W.comfy_vbmv_graph('j1')
+links = [v for n in g.values() for v in n['inputs'].values() if isinstance(v, list)]
+ok('vbmv: все связи графа ведут к существующим узлам', links and all(x[0] in g for x in links), [x for x in links if x[0] not in g])
+ok('vbmv: сетка задания и фото — входы графа', g['10']['inputs']['glb_path'] == 'j1.glb' and g['14']['inputs']['image'] == 'in_j1.png')
+ok('vbmv: значения файла владельца', (g['27']['inputs']['seed'], g['27']['inputs']['texture_steps'], g['27']['inputs']['resolution'], g['27']['inputs']['texture_size']) == (12345, 12, 1024, 2048))
+os.environ.update(MODEL='pixal3d-tex', PIXTEX_SHAPE_FROM='comfy-vbmv')
+ok('vbmv: режим выбирается переменной', type(W.backend()).__name__ == 'ComfyVBBackend')
+for k in ('MODEL', 'PIXTEX_SHAPE_FROM'):
+    os.environ.pop(k, None)
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

@@ -1765,6 +1765,111 @@ class ComfyD3DBackend(ComfyBackend):
                         'smooth': int(d3d.get('smooth') or 0), 'remesh': int(d3d.get('remesh') or 768), 'mesh_lost': lost}}
 
 
+# Граф владельца (TG 5495, T-20261212-18): visualbruno/ComfyUI-Trellis2, `example_workflows/MeshTexturing with Pixal3D.json` — покраска ГОТОВОЙ сетки задания
+# (`texture_mesh_b64`) по фото. Узлы и значения — из файла; вынужденные отличия: ракурсов столько, сколько годных фото (одно, азимут 0 — сетка уже в кадре фото);
+# внимание sdpa/xformers вместо flash_attn (в образе его нет); фото — квадратная вырезка с альфой самой вырезки.
+VBMV_EXT = 'https://github.com/visualbruno/ComfyUI-Trellis2'
+VBMV_EXT_REF = '4c117c323351b9cfbd6fcaa7e9027da10a9b8011'
+VBMV_WEIGHTS = (                                                     # остальное (DINOv3, NAF) узлы качают сами; весь репозиторий Pixal3D (46 ГБ) не нужен
+    ('TencentARC/Pixal3D', 'b0cb2e1b794cab9aa0ac38a95d794a4d9337437f', ('pipeline.json', 'pipeline_mv.json', 'ckpts/shape_dec_next_dc_f16c32_fp16.json',
+     'ckpts/shape_dec_next_dc_f16c32_fp16.safetensors', 'ckpts/tex_dec_next_dc_f16c32_fp16.json', 'ckpts/tex_dec_next_dc_f16c32_fp16.safetensors',
+     'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv.json', 'ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16_mv.safetensors')),
+    ('microsoft/TRELLIS.2-4B', 'af44b45f2e35a493886929c6d786e563ec68364d', ('ckpts/shape_enc_next_dc_f16c32_fp16.json', 'ckpts/shape_enc_next_dc_f16c32_fp16.safetensors')),
+)
+
+
+def comfy_vbmv_graph(jid: str) -> dict:
+    """Граф файла владельца в API-форме (номера узлов — как в файле; узел предпросмотра 30 не нужен)."""
+    node = lambda cls, **inputs: {'class_type': cls, 'inputs': inputs}
+    return {
+        '10': node('Trellis2LoadMesh', glb_path=f'{jid}.glb', only_vertices_and_faces=False),
+        '14': node('Trellis2LoadImageWithTransparency', image=f'in_{jid}.png'),
+        '17': node('BatchImagesNode', **{'images.image0': ['14', 2]}),
+        '13': node('Trellis2Pixal3DMultiViewConfig', images=['17', 0], azimuths='0', elevations='0', fov=0.1, fov_unit='rad', mesh_scale=1.0, distance=0.0,
+                   remove_background=False, invert_mask=False, framing='auto'),
+        '12': node('Trellis2LoadModel', modelname='TencentARC/Pixal3D', backend='sdpa', device='cuda', low_vram=True, keep_models_loaded=False, conv_backend='flex_gemm',
+                   sparse_backend='xformers', use_reconviagen=False, pixal3d_multiview=True),
+        '27': node('Trellis2MeshTexturingPixal3DMultiView', pipeline=['12', 0], trimesh=['10', 0], seed=12345, texture_steps=12, texture_guidance_strength=1.0,
+                   texture_guidance_rescale=0.5, texture_rescale_t=3.0, resolution=1024, texture_size=2048, texture_alpha_mode='OPAQUE', double_side_material=False,
+                   texture_guidance_interval_start=0.6, texture_guidance_interval_end=0.9, bake_on_vertices=False, use_custom_normals=False,
+                   mesh_cluster_threshold_cone_half_angle_rad=60.0, mesh_orientation='auto', sampler='euler', inpainting='telea', verbose=False, dino_lock=0.0,
+                   dino_substeps=5, dino_foundation_cap=1.0, pixal3d_mv_views=['13', 0], image=['14', 2], moge_camera_config=['13', 1]),
+        '19': node('Trellis2ExportMesh', trimesh=['27', 0], filename_prefix=f'3d/{jid}', file_format='glb'),
+    }
+
+
+class ComfyVBBackend(ComfyBackend):
+    """`pixal3d-tex` с PIXTEX_SHAPE_FROM=comfy-vbmv: граф владельца `comfy_vbmv_graph` поверх образа прогона 52 (в нём уже o_voxel, CuMesh, FlexGEMM, nvdiffrast из форков того же автора)."""
+
+    def _install(self) -> None:
+        subprocess.run('command -v apt-get && (apt-get update -qq; apt-get install -y -qq libgl1 libopengl0 libglib2.0-0)', shell=True, capture_output=True, text=True, timeout=600)
+        super()._install()
+        ext = os.path.join(self.base, 'custom_nodes', 'ComfyUI-Trellis2')
+        os.makedirs(ext, exist_ok=True)
+        self._sh(['bash', '-c', f'set -o pipefail; curl -fsSL {VBMV_EXT}/archive/{VBMV_EXT_REF}.tar.gz | tar xz --strip-components=1 -C {ext}'], 'расширение ComfyUI-Trellis2')
+        pip = [sys.executable, '-m', 'pip', 'install', '-q']
+        self._sh(pip + ['einops==0.8.1', 'meshlib', 'pymeshlab', 'requests', 'huggingface_hub==0.35.3'], 'pip install пакеты расширения')
+        self._sh(pip + ['--no-deps', 'xformers==0.0.32.post2', '--index-url', 'https://download.pytorch.org/whl/cu128'], 'pip install xformers')
+
+    def _models(self, quant: str) -> list:
+        from huggingface_hub import hf_hub_download
+        for repo, rev, files in VBMV_WEIGHTS:
+            for fn in files:
+                hf_hub_download(repo, fn, revision=rev, local_dir=os.path.join(self.base, 'models', *repo.split('/')), token=os.environ.get('HF_TOKEN') or None)
+        return []                                                    # шаблонные веса Comfy-Org этому графу не нужны
+
+    def generate(self, image, params: dict, path: str) -> dict:
+        import hashlib
+        import shutil
+        import urllib.request
+        jid = os.path.basename(str(params.get('job_id') or int(time.time())))
+        if not params.get('texture_mesh'):
+            raise ValueError('comfy-vbmv: нужна готовая сетка (--shape-dir)')
+        inp = os.path.join(self.base, 'input')
+        shutil.copyfile(os.path.join(JOBS_DIR, params['job_id'] + '.mesh.glb'), os.path.join(inp, f'{jid}.glb'))
+        rgba = crop_square_rgba(image)
+        rgba.save(os.path.join(inp, f'in_{jid}.png'))
+        api = comfy_vbmv_graph(jid)
+        t = time.time()
+        stop, box = threading.Event(), {}
+        th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
+        th.start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{self.port}/prompt', data=json.dumps({'prompt': api}).encode(), headers={'Content-Type': 'application/json'})
+            try:
+                r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            except urllib.error.HTTPError as e:                      # 400 = узла нет (расширение не импортировалось) или вход не принят: причина — в журнале ComfyUI
+                log = open(self.log.name, errors='replace').read()
+                i = log.find('Traceback')
+                raise RuntimeError(f'граф не принят: {e.read()[:300]!r} | comfy.log: {log[i:i + 900] if i >= 0 else log[-900:]}') from None
+            pid = r['prompt_id']
+            hist = None
+            for _ in range(2400):
+                if self.proc.poll() is not None:
+                    raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
+                h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
+                if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
+                    hist = h[pid]
+                    break
+                time.sleep(1)
+            if hist is None:
+                raise RuntimeError('ComfyUI: задание не завершилось')
+            st = hist.get('status') or {}
+            if st.get('status_str') != 'success':
+                errs = [{k: m[1].get(k) for k in ('node_type', 'exception_type', 'exception_message')} for m in st.get('messages', []) if m and m[0] == 'execution_error']
+                raise RuntimeError('ComfyUI: ' + json.dumps(errs, ensure_ascii=False, default=str)[:900])
+        finally:
+            stop.set()
+            th.join(timeout=3)
+        out = os.path.join(self.base, 'output', '3d')
+        outs = sorted((os.path.join(out, n) for n in os.listdir(out) if n.startswith(jid) and n.endswith('.glb')), key=os.path.getmtime)
+        if not outs:
+            raise RuntimeError('ComfyUI: GLB в output/3d не появился')
+        shutil.copyfile(outs[-1], path)
+        return {'mode': 'comfy_vbmv', 'variant': 'pixal3d', 'ext_ref': VBMV_EXT_REF, 'graph_sha': hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest(),
+                'gen_s': round(time.time() - t, 1), 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
+
+
 class LocalMeshBackend:
     """LocalMesh Engine (Apache-2.0, github.com/Quentincls/localmesh-engine): TRELLIS.2 в FP8 + проекция самих пикселей фото на текстуру, режим ОДНОГО фото.
     Образ — отдельный (`Dockerfile.localmesh`: py3.12, torch 2.8/cu128). Веса докачиваются на старте в `$HF_HOME/lm/models`: открытое — из `Qtn-Cls/LocalMeshEngine` (без multivue),
@@ -3203,6 +3308,8 @@ class SupraTexBackend:
 def backend():
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy':
         return ComfyBackend()
+    if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-vbmv':
+        return ComfyVBBackend()
     if os.environ.get('MODEL') == 'pixal3d-tex' and os.environ.get('PIXTEX_SHAPE_FROM') == 'comfy-d3d':
         return ComfyD3DBackend()
     return {'trellis2': Trellis2Backend, 'pixal3d': Pixal3DBackend, 'pixal3d-tex': PixalTexBackend, 'mvadapter-i2tex': MVAdapterTexBackend, 'mvpainter': MVPainterBackend, 'supratex': SupraTexBackend, 'localmesh': LocalMeshBackend, 'hunyuan21': Hunyuan21Backend, 'fake': FakeBackend}[os.environ.get('MODEL', 'trellis2')]()
