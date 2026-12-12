@@ -24,11 +24,22 @@ for _p in (_SCOUT, os.path.join(_SCOUT, 'salad', 'trellis')):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-IOU_MIN = 0.90              # владелец TG 5602: ниже — брак, 90 % и выше пока норма
 KOD_BRAKA = 'sovmeshchenie'
-HOLST = 192                 # px растра силуэта: на нём мерка повторяет число узла (94,5 против 94)
-GRANEJ = 40000              # прореживание граней для быстрого силуэта
-NEVYAZKA_MAX = 0.006        # покрашенная сетка против формы на входе: среднее расстояние / наибольший габарит
+_IMENA = {'IOU_MIN': 'poza_iou_min', 'HOLST': 'poza_holst', 'GRANEJ': 'poza_granej', 'NEVYAZKA_MAX': 'poza_nevyazka_max'}   # пороги — в rules/pozy.json (не в коде)
+
+
+def _pr() -> dict:
+    try:
+        from tools.scout.konveyer import pozy as PZ
+    except ImportError:
+        import pozy as PZ
+    return PZ.pravila()
+
+
+def __getattr__(imya):                                  # старые имена (poza_k3.IOU_MIN и др.) читают то же правило
+    if imya in _IMENA:
+        return _pr()[_IMENA[imya]]
+    raise AttributeError(imya)
 
 
 def _libs():
@@ -57,7 +68,7 @@ def _ramka(maska: np.ndarray) -> np.ndarray:
     import cv2
     ys, xs = np.where(maska)
     c = maska[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.uint8) * 255
-    return cv2.resize(c, (HOLST, HOLST), interpolation=cv2.INTER_LINEAR) > 127
+    return cv2.resize(c, (_pr()['poza_holst'],) * 2, interpolation=cv2.INTER_LINEAR) > 127
 
 
 def maska_foto(rgba: str) -> np.ndarray:
@@ -68,15 +79,15 @@ def maska_foto(rgba: str) -> np.ndarray:
 def iou_speredi(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> float:
     """IoU силуэта «спереди» (камера узла, fov 0,1 рад) с силуэтом фото, рамки совмещены."""
     import cv2
-    Ft = F[:: -(-len(F) // GRANEJ)] if len(F) > GRANEJ else F
+    Ft = F[:: -(-len(F) // _pr()['poza_granej'])] if len(F) > _pr()['poza_granej'] else F
     P = V - (V.min(0) + V.max(0)) / 2
     d = (np.linalg.norm(V.max(0) - V.min(0)) / 2) / np.sin(0.05)
     z = d - P[:, 2]
     xy = np.stack([P[:, 0] * d / z, -P[:, 1] * d / z], 1)
     xy -= xy.min(0)
-    xy *= (HOLST - 8) / xy.max()
+    xy *= (_pr()['poza_holst'] - 8) / xy.max()
     pts = np.round((xy + 4) * 16).astype(np.int32)[Ft]
-    m = np.zeros((HOLST, HOLST), np.uint8)
+    m = np.zeros((_pr()['poza_holst'],) * 2, np.uint8)
     for t in pts:
         cv2.fillConvexPoly(m, t, 255, lineType=cv2.LINE_8, shift=4)
     m = _ramka(cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0)
@@ -106,7 +117,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
         iou, az, el = najti_kameru(V, F, foto)
         M = povorot(az, el)
         P.bake(flat, vyhod, M, _na_pol(V @ M.T))
-    poza = {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': IOU_MIN, 'godna': iou >= IOU_MIN}
+    poza = {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min']}
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return poza
@@ -148,7 +159,7 @@ def v_komnatu(pokrashen: str, forma_pod_kameru: str, vyhod: str) -> dict:
         flat, V, _F = chitat(pokrashen, wa)
         _, V_in, _ = chitat(forma_pod_kameru, wb)
         A, nevyazka = sovmestit_osi(V, V_in)
-        if nevyazka > NEVYAZKA_MAX:
+        if nevyazka > _pr()['poza_nevyazka_max']:
             return {'ok': False, 'nevyazka': round(nevyazka, 4), 'prichina': f'оси покрашенной сетки не совмещены с формой на входе (невязка {nevyazka:.4f})'}
         M = R.T @ A                                       # покрашенная → оси входа → обратный доворот
         tmp = vyhod + '.tmp.glb'
@@ -164,7 +175,7 @@ def poza_foto(forma: str, rgba: str) -> dict:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
         iou, az, el = najti_kameru(V, F, foto)
-    return {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': IOU_MIN, 'godna': iou >= IOU_MIN, 'istochnik': 'silhuet'}
+    return {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min'], 'istochnik': 'silhuet'}
 
 
 def pozy_vidov(nomer: str, views: list, vyrezka: str, row: dict, mv_papka: str, forma_glb: str = '', pravila: dict | None = None, zapusk=None) -> dict:

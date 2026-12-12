@@ -132,11 +132,17 @@ def test_put_bez_verdikta_glazom_ne_provereno():
     assert r.status == 'ne_provereno' and 'глазом' in r.prichina and not r.vyhod, r
 
 
-def test_put_mv_bez_gotovogo_vhoda_ne_podstavlyaet_odno_foto():
+def test_put_mv_bez_gotovogo_vhoda_poza_ne_poschitana_modelj_po_odnomu_foto_s_pometkoj():
+    """Совет 315 P1 (TG 5625: брак до модели): 2+ годных кадра, вердикт глазом есть, позы не посчитались → модель по ОДНОМУ фото с пометкой «не mv: причина»; в счёт mv не идёт."""
     kt = kont()
     r = S.run(tovar(G_, kt), kt).proverit()
-    assert r.status == 'ne_provereno' and not r.vyhod, r
-    assert 'вместо mv' in r.prichina and 'одно фото' in r.prichina.lower(), r.prichina
+    assert r.status == 'proshla' and r.vyhod.get('rgba'), r
+    put = r.pasport['put']
+    assert put['put'] == 'odno' and put['ne_mv'] and put['prichina'].startswith('не mv: ') and put['rakursov_raznyh'] == put['foto_vsego'], put
+    kt2 = kont()
+    kt2.dop['pozy'] = False                                                       # позы не считали вовсе (папка mv есть, входа нет)
+    r2 = S.run(tovar(G_, kt2), kt2).proverit()
+    assert r2.pasport['put']['put'] == 'odno' and 'готового входа mv нет' in r2.pasport['put']['ne_mv'], r2.pasport['put']
 
 
 def test_put_net_vyrezki_net_metki_metka_ne_sovpala_net_dannyh():

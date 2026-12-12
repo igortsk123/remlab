@@ -275,6 +275,13 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         pozy_otvet = _pozy(nomer, pv['usable'], cut, row, mv_papka, dop)
         if pozy_otvet['status'] == 'ok' and os.path.isfile(mv_file):
             inputs_dir, ist = mv_papka, mv_file
+    ne_mv = ''                                                                      # совет 315 P1: 2+ фото, позы не посчитались → модель по ОДНОМУ фото с пометкой «не mv: причина», в счёт mv не идёт (TG 5625: брак до модели)
+    if multi and pv['eye'] and inputs_dir != mv_papka and not (mv_file and os.path.isfile(mv_file)):
+        if pop['put'] == 'mv':                                                      # попытка переделки требует именно mv — одним фото её не подменяем
+            return K.ne_provereno(f'позы не посчитаны, mv невозможен: {(pozy_otvet or {}).get("prichina") or "нет входа mv"}', chisla=chisla)
+        ne_mv = ((pozy_otvet or {}).get('prichina') or f'готового входа mv нет ({mv_file or "папка mv_vhody не задана"})')[:300]
+        bypass = [*bypass, f'{VG.norm(nomer)}=не mv: {ne_mv}']
+        multi = False
     log = []
     errs, rep = VG.check_launch([nomer], {nomer: row}, bypass_items=bypass, r=r, say=lambda *a: log.append(' '.join(str(x) for x in a)), inputs_dir=inputs_dir)
     rep = rep[0] if rep else {}
@@ -315,6 +322,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
                    'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
                    'vrashchayushcheesya': bool(row.get('vrashchayushcheesya')), 'popytka': pop}
+    if ne_mv:
+        pasport_put['ne_mv'] = ne_mv                                                # пометка модели: сделана по одному фото, в счёт mv не входит
+        pasport_put['prichina'] = f'не mv: {ne_mv}; одно фото (главное)'
     if pozy_otvet and pozy_otvet['status'] == 'ok':
         pasport_put['pozy'] = {'istochnik': pozy_otvet['istochnik'], 'prichina': pozy_otvet['prichina'], 'vidy': pozy_otvet['vidy']}
     return K.Rezultat(status='proshla', chisla=chisla, vyhod={'rgba': dst}, pasport={'vhod': vhod, 'put': pasport_put})

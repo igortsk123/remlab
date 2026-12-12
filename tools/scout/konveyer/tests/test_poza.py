@@ -85,3 +85,10 @@ def test_pozy_vidov_peredaet_v_pozy_i_ne_brosaet(tmp_path, monkeypatch):
     monkeypatch.setattr(PZ, 'posty', posty)
     r = Z.pozy_vidov('1:2', [{'view': 'a', 'path': 'x'}, {'view': 'b', 'path': 'y'}], 'cut.png', {}, str(tmp_path), forma_glb='f.glb')
     assert r['status'] == 'ne_poschitano' and vyzov == {'nomer': '1:2', 'n': 2, 'forma': 'f.glb', 'mv': str(tmp_path)}
+
+
+def test_poroghi_poza_iz_pravil_a_ne_iz_koda():
+    assert (Z.IOU_MIN, Z.HOLST, Z.GRANEJ, Z.NEVYAZKA_MAX) == tuple(Z._pr()[k] for k in ("poza_iou_min", "poza_holst", "poza_granej", "poza_nevyazka_max"))
+    import re
+    kod = open(Z.__file__, encoding="utf-8").read()
+    assert not re.search(r"^(IOU_MIN|HOLST|GRANEJ|NEVYAZKA_MAX)\s*=", kod, re.M), "пороги вернулись в код"
