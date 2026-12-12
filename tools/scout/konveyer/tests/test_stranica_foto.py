@@ -29,6 +29,17 @@ def test_na_liste_net_kto_i_kogda_smotrel(prichina):
     assert F.kod_otkaza(prichina) == ('glaz', 'тот же угол, открыты дверцы')
 
 
+@pytest.mark.parametrize('put,godnye', [
+    ({'obhod': True, 'prichina': 'обход ворот с причиной: вердикт: v0 годен, правило rect_no_cutout ошиблось'}, [True, False]),
+    ({'obhod': False, 'prichina': 'v0 годен, правило rect_no_cutout ошиблось'}, [False, False]),
+    ({'obhod': True, 'prichina': 'обход ворот с причиной: берём главное фото'}, [False, False]),
+])
+def test_kadr_prinyatyj_vruchnuyu_iz_pasporta(put, godnye):
+    kadry = [{'view': v, 'godnyj': False, 'kod': 'interer', 'slovami': 'интерьер'} for v in ('v0.png', 'v1.png')]
+    F.prinyat_vruchnuyu(kadry, put)
+    assert [x['godnyj'] for x in kadry] == godnye
+
+
 def test_nachala_prichin_est_v_vorotah():
     with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'views_gate.py'), encoding='utf-8') as f:
         src = f.read()

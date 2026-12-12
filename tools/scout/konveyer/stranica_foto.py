@@ -55,6 +55,14 @@ def gruppa(kadrov: int, godnyh: int, izvestno: bool) -> str:
     return 'odin_godnyj' if godnyh == 1 else 'ni_odnogo'
 
 
+def prinyat_vruchnuyu(kadry_: list[dict], put: dict) -> None:
+    """Паспорт прогона записал «vN годен, правило … ошиблось» (обход ворот) → этот кадр годен: иначе лист просил бы фото, которое уже есть."""
+    m = re.search(r'\b(v\d+) годен, правило', str(put.get('prichina') or '')) if put.get('obhod') else None
+    for x in kadry_:
+        if m and x['view'].rsplit('.', 1)[0] == m.group(1):
+            x.update(godnyj=True, kod='', slovami='проверка ошиблась, кадр принят вручную')
+
+
 def put_odno(vse: dict) -> list[str]:
     out = []
     for k, spisok in vse.items():
@@ -94,6 +102,7 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
     for k in nomera:
         kart = kartochki.get(k) or {}
         spisok, izvestno = kadry(k, vhody.get(k), S.foto_tovara(k, vse[k], vyrezki))
+        prinyat_vruchnuyu(spisok, next((d['put'] for _, d in reversed(vse[k]) if (d.get('put') or {}).get('put')), {}))
         godnyh = sum(x['godnyj'] for x in spisok)
         g = gruppa(len(spisok), godnyh, izvestno)
         cells = ''
@@ -101,7 +110,7 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, kadry=ka
             imya = f'foto-kadry/{k.replace(":", "_", 1)}-{x["view"].rsplit(".", 1)[0]}.jpg'
             S.foto_jpg(x['path'], os.path.join(out, imya), 260)
             if x['godnyj']:
-                podpis = '<b class=ok>годен</b>'
+                podpis = '<b class=ok>годен</b>' + (f'<br>{S.esc(x["slovami"])}' if x['slovami'] else '')
             else:
                 prichiny[x['kod']] += 1
                 podpis = f'<b class=no>не годен · {S.esc(x["kod"])}</b><br>{S.esc(x["slovami"])}'
