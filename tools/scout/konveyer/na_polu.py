@@ -172,12 +172,20 @@ def opora(v: np.ndarray, max_grad: float = OPORA_MAX) -> np.ndarray | None:
         return None
     ur, tri = h.equations[maska], v[h.simplices[maska]]
     n, c = ur[:, :3], v.mean(0)
-    p = c - n * (n @ c + ur[:, 3])[:, None]
-    z = np.stack([np.einsum('ij,ij->i', np.cross(tri[:, (i + 1) % 3] - tri[:, i], p - tri[:, i]), n) for i in range(3)], axis=1)
-    vnutri = (z >= -1e-12).all(1) | (z <= 1e-12).all(1)
-    if not vnutri.any():
+
+    def vnutri(a, b, t, norm):
+        z = np.stack([np.einsum('ij,ij->i', np.cross(b[:, i], t - a[:, i]), norm) for i in range(3)], axis=1)
+        return (z >= -1e-12).all(1) | (z <= 1e-12).all(1)
+
+    storony = np.roll(tri, -1, axis=1) - tri
+    nashlis = vnutri(tri, storony, c - n * (n @ c + ur[:, 3])[:, None], n)
+    if not nashlis.any():                                                            # узкая высокая мебель в наклоне: середина по нормали чуть мимо
+        niz = np.array([0.0, -1.0, 0.0])                                             # ножек — берём грань под серединой по вертикали (после поворота совпадает)
+        plosko = tri * [1.0, 0.0, 1.0]
+        nashlis = vnutri(plosko, np.roll(plosko, -1, axis=1) - plosko, c * [1.0, 0.0, 1.0], np.broadcast_to(niz, n.shape))
+    if not nashlis.any():
         return None
-    k = n[vnutri]
+    k = n[nashlis]
     return k[np.argmin(k[:, 1])].copy()
 
 

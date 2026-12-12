@@ -35,6 +35,13 @@ def test_bez_opory():
     assert 'устойчивой опоры нет' in P.podpis_postavki({'opora': False, 'naklon': -1})
 
 
+def test_opora_u_uzkoj_na_nozhkah():
+    nozhki = [trimesh.creation.box((0.03, 0.2, 0.03), trimesh.transformations.translation_matrix((x, 0.1, z))) for x in (-0.25, 0.25) for z in (-0.06, 0.06)]
+    m = trimesh.util.concatenate(nozhki + [trimesh.creation.box((0.6, 0.9, 0.2), trimesh.transformations.translation_matrix((0, 0.65, 0)))])
+    o = PS.povorot(np.asarray(_naklonit(m, 12.0).vertices))
+    assert o['naklon_do'] is not None and abs(o['naklon_do'] - 12.0) < 0.5 and o['naklon_posle'] < 0.5, o
+
+
 def test_podpis():
     assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
     assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})

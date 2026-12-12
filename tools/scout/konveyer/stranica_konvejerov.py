@@ -416,7 +416,7 @@ def postavka_versii(v: dict) -> None:
         v['naklon'] = -1
         return
     yaw = v.get('yaw_novyj')
-    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')):
+    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')) and v.get('opora') is not False:
         return
     if not (v.get('src') and os.path.isfile(v['src'])):
         return
@@ -441,7 +441,7 @@ def podpis_postavki(v: dict) -> str:
     if v.get('naklon', 0) > R['brak_grad']:
         return f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
     if (v.get('naklon_do') or 0) > R['proverit_grad']:
-        return f'<div class=help>поставлена ровно (сырая была наклонена на {round(v["naklon_do"])}° — проверить глазом)</div>'
+        return f'<div class=help>повёрнута до пола на {round(v["naklon_do"])}° — больше обычной позы камеры, проверить глазом</div>'
     return ''
 
 
