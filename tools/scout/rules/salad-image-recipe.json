@@ -1,0 +1,29 @@
+{
+ "_about": "РЕЦЕПТ ОБРАЗА ДЛЯ SALAD — машинный, с печатью (владелец TG 5152/5153/5157, «Ok» TG 5159; T-20261212-14). Текст и пункты — ответ советника 299 § 1 и § 4. Руками не править: дополнить или поправить рецепт может только советник — правка и `python3 tools/ops/recipe_seal.py --otvet otvet-NNN`, иначе conveyor_check краснеет. Приёмка директора: правка рецепта = ссылка на ответ советника. proverka — кто ловит: функция tools/ops/image_recipe_check.py, `модуль.функция` драйвера или скрипт tools/ops; пустой список — кодом не проверяется, сверяет директор на приёмке.",
+ "_seal": "",
+ "_sovetnik": "otvet-299",
+ "predely": {
+  "max_layer_gib": 5.2,
+  "max_compressed_gib": 28
+ },
+ "punkty": [
+  {"id": "Р1", "tekst": "Группа только по image@sha256, тег запрещён (кэш Salad подсовывает старые слои).", "proverka": ["kit_driver.split_image"]},
+  {"id": "Р2", "tekst": "ВСЕ веса в образе, включая вспомогательные (BiRefNet, DINOv2); на прогреве нода в сеть не ходит.", "proverka": ["check_workflow"]},
+  {"id": "Р3", "tekst": "Код читает с диска: нет безусловных snapshot_download/pip/curl на ноде. Проверка — docker run --network none.", "proverka": ["check_offline_env", "check_start_command", "check_workflow"]},
+  {"id": "Р4", "tekst": "Слои: база → веса (по файлу/группе) → код тонким слоем FROM ARG BASE=<digest>. Правка кода не трогает веса.", "proverka": ["check_code_last"]},
+  {"id": "Р5", "tekst": "Сжатый ≤ 35 ГиБ (Salad), наш гейт 28. Веса считать по du без симлинков.", "proverka": ["kit_driver.check_image"]},
+  {"id": "Р6", "tekst": "Память: mmap чекпойнта; storage ≥ 60.", "proverka": []},
+  {"id": "Р7", "tekst": "Честный прогрев: warming/ready/failed, /ready, warm=False при провале.", "proverka": []},
+  {"id": "Р8", "tekst": "Сторож докачки: нормы от размера образа и замеренной скорости, пересадка ≤ 3.", "proverka": ["kit_driver.PullGuard"]},
+  {"id": "Р9", "tekst": "Смена образа = новая группа, без PATCH живой группы; потом поток пачками.", "proverka": []},
+  {"id": "Р10", "tekst": "Сборка только на Actions; paths workflow покрывают все файлы образа.", "proverka": ["trial_build_paths_check.py"]},
+  {"id": "4.1", "tekst": "Только digest.", "proverka": ["kit_driver.split_image"]},
+  {"id": "4.2", "tekst": "На ноде нет сети за весами и кодом: ни pip, ни curl, ни HF без revision. Обязательный шаг каждой сборки: docker run --network none + load() воркера с HF_HUB_OFFLINE=1.", "proverka": ["check_offline_env", "check_start_command", "check_workflow"]},
+  {"id": "4.3", "tekst": "Веса — слой на файл/группу ≤ 5,2 ГиБ, revision закреплена.", "proverka": ["check_weights_revision", "check_layer_sizes"]},
+  {"id": "4.4", "tekst": "Код — последним слоем, после весов: после первого COPY кода нет RUN с весами.", "proverka": ["check_code_last"]},
+  {"id": "4.5", "tekst": "FROM ARG BASE=…@sha256: — ближайший работающий образ с теми же весами (слои переиспользуются). Код проверяет digest; «ближайший с теми же весами» сверяет директор.", "proverka": ["check_from_digest"]},
+  {"id": "4.6", "tekst": "Сжатый ≤ 28 ГиБ: шаг workflow и отказ драйвера ДО группы.", "proverka": ["check_workflow", "kit_driver.check_image"]},
+  {"id": "4.7", "tekst": "Полные paths у workflow.", "proverka": ["trial_build_paths_check.py"]},
+  {"id": "4.8", "tekst": "Платный запуск — только digest с пройденным рецептом (метка образа remlab.recipe = печать рецепта).", "proverka": ["kit_driver.check_image"]}
+ ]
+}
