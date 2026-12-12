@@ -22,6 +22,7 @@
 import argparse
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -34,7 +35,10 @@ from zoneinfo import ZoneInfo
 from . import kontrakt as K
 from . import stranica as S
 from . import foto_mcp as FM
+import numpy as np
+
 from . import na_polu as NP
+from . import postavit as PS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -49,7 +53,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -222,8 +226,6 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         return
     if z.get('etap'):
         v['etap'] = str(z['etap'])
-    if z.get('povorot_pod_foto'):                                                   # повёрнута под ракурс фото нарочно — это не наклон формы
-        v['naklon'] = -1
     if not chelovek and v['iz_pasporta']:
         return
     if not z.get('itog'):
@@ -398,6 +400,51 @@ def znachok(vid: str, metka: str = '') -> str:
     return f'<span class="v {"q" if vid == "?" else vid}">{SLOVA[vid]}</span>'
 
 
+def _povorot_v_kopii(put: str):
+    try:
+        j = NP._chitat(put)[0]
+        return next(((j['nodes'][i].get('extras') or {}).get('povorot') for i in NP._korni(j) if j['nodes'][i].get('name') == NP.UZEL), None)
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+
+
+def postavka_versii(v: dict) -> None:
+    """Шаг «поставить» для версии: поворот до опоры (и угол вокруг вертикали из прогона перёд-к-камере, `v['yaw']`). Мягкий текстиль и сделанное
+    кодом (картины, зеркала) не поворачиваем. Посчитанное помнится; пересчёт — когда угол изменился."""
+    if v.get('myagkij') or v.get('gruppa') == 'ne3d':
+        v.pop('povorot', None)
+        v['naklon'] = -1
+        return
+    yaw = v.get('yaw_novyj')
+    if v.get('povorot') is not None and (yaw is None or yaw == v.get('yaw')):
+        return
+    if not (v.get('src') and os.path.isfile(v['src'])):
+        return
+    vv = NP.vershiny(v['src'])
+    if vv is None:
+        v['naklon'] = -1
+        return
+    R = PS.pravila()
+    M, do = PS.k_polu(vv, R)
+    yaw = v.get('yaw') if yaw is None else yaw
+    if yaw:
+        M = PS.vokrug_y(math.radians(yaw)) @ M
+    posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])
+    v.update(povorot=np.round(M, 5).tolist(), yaw=yaw, opora=posle is not None, naklon=-1 if posle is None else round(posle, 1),
+             naklon_do=None if do is None else round(do, 1))
+
+
+def podpis_postavki(v: dict) -> str:
+    R = PS.pravila()
+    if v.get('opora') is False:
+        return '<div class=help><b>Низ не выровнен</b> (устойчивой опоры нет) — брак формы</div>'
+    if v.get('naklon', 0) > R['brak_grad']:
+        return f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
+    if (v.get('naklon_do') or 0) > R['proverit_grad']:
+        return f'<div class=help>поставлена ровно (сырая была наклонена на {round(v["naklon_do"])}° — проверить глазом)</div>'
+    return ''
+
+
 def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     rel = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
     v['fajl'] = rel
@@ -405,12 +452,12 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
     if rel and v.get('gotovaya'):
         rel2 = model_na_stranitsu(v['gotovaya'], nomer, K.sha_fayla(v['gotovaya'])[:12], out, kesh, szhimat)
     v['gotovaya_fajl'] = rel2
-    for kopiya in (rel, rel2):
+    postavka_versii(v)
+    for kopiya, src in ((rel, v['src']), (rel2, v.get('gotovaya') or v['src'])):
         if kopiya:
-            NP.postavit(os.path.join(out, kopiya))
-    if 'naklon' not in v and v['src'] and os.path.isfile(v['src']):
-        ugol = NP.naklon(v['src'])
-        v['naklon'] = -1 if ugol is None else round(ugol, 1)
+            put = os.path.join(out, kopiya)
+            nado = v.get('povorot') is not None and _povorot_v_kopii(put) != [round(float(x), 5) for x in np.ravel(v['povorot'])]
+            NP.postavit(put, v.get('povorot'), NP.vershiny(src if src and os.path.isfile(src) else put) if nado else None)
     h = '<div class=ver>'
     if podpis:
         h += f'<div class=why><b>{podpis}</b> {znachok(v["vid"], metka)} {S.esc(v["pochemu"])}</div>'
@@ -418,8 +465,7 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
         h += f'<div class=why>{S.esc(v["pochemu"])}</div>'
     if metka and v['vid'] == 'brak':
         h += f'<div class=help><b>{S.esc(metka[:1].upper() + metka[1:])}</b></div>'
-    if v.get('naklon', 0) > NP.POROG:
-        h += f'<div class=help><b>Низ не выровнен</b> (модель наклонена на {round(v["naklon"])}°) — брак формы</div>'
+    h += podpis_postavki(v)
     if v.get('proverka'):
         h += f'<div class=help>проверка: {S.esc(v["proverka"])}</div>'
     h += f'<div class=mv data-src="{rel}">3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
@@ -429,9 +475,8 @@ def blok_versii(nomer: str, v: dict, podpis: str, out: str, kesh: list[str], szh
 
 
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
-    if NP.myagkij(imya):
-        for v in t['versii'].values():
-            v['naklon'] = -1
+    for v in t['versii'].values():
+        v['myagkij'] = NP.myagkij(imya)
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
     foto, krupno = foto_na_stranitsu(t.get('foto'), nomer, out, t.get('original'))

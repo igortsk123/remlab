@@ -1,7 +1,8 @@
-"""Модель на странице стоит на полу (владелец TG 5453): низ — на y=0, центр — по x/z; наклонённая сама по себе модель — брак формы, её не поворачиваем, а подписываем.
+"""Модель на странице стоит на полу (владелец TG 5453): низ — на y=0, центр — по x/z.
 
-`postavit(копия)` меняет только заголовок GLB копии для страницы (корневой узел со сдвигом), исходники не трогаются, геометрия не переписывается.
-`naklon(glb)` — на сколько градусов наклонена грань, на которую модель встала бы: нижняя грань выпуклой оболочки под серединой модели.
+`postavit(копия, povorot, vershiny)` меняет только заголовок GLB копии для страницы (корневой узел: поворот шага «поставить» и сдвиг; у формы без
+материалов — серый), исходники не трогаются, геометрия не переписывается.
+`opora(v)` — грань выпуклой оболочки, на которой модель устойчиво стоит; `naklon(glb)` — на сколько градусов она наклонена.
 """
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ import numpy as np
 
 UZEL = 'na-polu'
 POROG = 3.0                                                                          # градусы: больше — «низ не выровнен»
+OPORA_MAX = 41.0                                                                     # круче этого грань опорой не считаем (как rules/postavit.json)
+SERYJ = {'name': 'forma-seraya', 'pbrMetallicRoughness': {'baseColorFactor': [0.6, 0.6, 0.62, 1.0], 'metallicFactor': 0.0, 'roughnessFactor': 0.8}, 'doubleSided': True}
 _TIP = {5120: ('i1', 127.0), 5121: ('u1', 255.0), 5122: ('<i2', 32767.0), 5123: ('<u2', 65535.0), 5125: ('<u4', 4294967295.0), 5126: ('<f4', 1.0)}
 
 MYAGKIE = ('подушка', 'плед', 'штор')                                                # мягкий текстиль: низ круглый по природе, это не наклон
@@ -75,19 +78,57 @@ def granicy(j: dict) -> tuple[np.ndarray, np.ndarray]:
     return vse.min(0), vse.max(0)
 
 
-def postavit(put: str) -> bool:
-    """Дно — на y=0, середина — в x=z=0. Уже поставлена или не читается — False."""
+def _seryj(j: dict) -> bool:
+    """Форма без материалов выглядит белым пятном — даём ей серый."""
+    if j.get('materials'):
+        return False
+    j['materials'] = [SERYJ]
+    for m in j.get('meshes', []):
+        for pr in m['primitives']:
+            pr['material'] = 0
+    return True
+
+
+def postavit(put: str, povorot=None, vershiny=None) -> bool:
+    """Поворот povorot (3×3) вокруг начала координат, затем дно — на y=0, середина — в x=z=0. `vershiny` — вершины в мире для точного пола
+    (без них габарит повёрнутой модели берётся по углам коробки). Уже так поставлена или не читается — False."""
     try:
         j, hvost = _chitat(put)
         korni = _korni(j)
-        if any(j['nodes'][i].get('name') == UZEL for i in korni):
+        uzel = next((j['nodes'][i] for i in korni if j['nodes'][i].get('name') == UZEL), None)
+        kod = None if povorot is None else [round(float(x), 5) for x in np.ravel(povorot)]
+        if uzel is not None and (kod is None or (uzel.get('extras') or {}).get('povorot') == kod):
             return False
-        lo, hi = granicy(j)
+        deti = list(uzel['children']) if uzel is not None else list(korni)
+        if uzel is None:
+            uzel = {'name': UZEL, 'children': deti}
+            j['nodes'].append(uzel)
+            nomer = len(j['nodes']) - 1
+        else:
+            nomer = j['nodes'].index(uzel)
+        for k in ('matrix', 'translation', 'rotation', 'scale', 'extras'):
+            uzel.pop(k, None)
+        j['scenes'][j.get('scene', 0)]['nodes'] = deti
+        _seryj(j)
+        R = np.eye(3) if povorot is None else np.array(povorot, float).reshape(3, 3)
+        if vershiny is not None:
+            v = vershiny @ R.T
+            lo, hi = v.min(0), v.max(0)
+        else:
+            lo, hi = granicy(j)
+            ugly = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ R.T
+            lo, hi = ugly.min(0), ugly.max(0)
     except (OSError, ValueError, KeyError, IndexError):
         return False
     sdvig = [float(-(lo[0] + hi[0]) / 2), float(-lo[1]), float(-(lo[2] + hi[2]) / 2)]
-    j['nodes'].append({'name': UZEL, 'translation': sdvig, 'children': list(korni)})
-    j['scenes'][j.get('scene', 0)]['nodes'] = [len(j['nodes']) - 1]
+    if kod is None:
+        uzel['translation'] = sdvig
+    else:
+        M = np.eye(4)
+        M[:3, :3], M[:3, 3] = R, sdvig
+        uzel['matrix'] = [float(x) for x in M.T.ravel()]
+        uzel['extras'] = {'povorot': kod}
+    j['scenes'][j.get('scene', 0)]['nodes'] = [nomer]
     js = json.dumps(j, separators=(',', ':')).encode()
     js += b' ' * (-len(js) % 4)
     with open(put + '.tmp', 'wb') as f:
@@ -117,26 +158,51 @@ def _vershiny(j: dict, hvost: bytes) -> np.ndarray | None:
     return np.vstack(out) if out else None
 
 
-def naklon(put: str) -> float | None:
-    """Градусы наклона опорной грани; None — определить нечем (сжато, не читается, опоры под серединой нет)."""
+def opora(v: np.ndarray, max_grad: float = OPORA_MAX) -> np.ndarray | None:
+    """Наружная нормаль грани оболочки, на которой модель устойчиво стоит (середина проецируется внутрь грани вдоль её нормали), самой пологой и не
+    круче max_grad; None — опоры нет. Условие не зависит от того, как модель повёрнута."""
     from scipy.spatial import ConvexHull
 
     try:
-        v = _vershiny(*_chitat(put))
-        if v is None or len(v) < 4:
-            return None
-        nizhnie = v
-        obolochka = ConvexHull(nizhnie)
-    except Exception:  # noqa: BLE001  плоская или битая сетка — не определить
+        h = ConvexHull(v)
+    except Exception:  # noqa: BLE001  плоская или битая сетка
         return None
-    p = np.array([v[:, 0].mean(), v[:, 2].mean()])
-    luchshee = None
-    for simp, ur in zip(obolochka.simplices, obolochka.equations):
-        if ur[1] > -0.9:
-            continue
-        a, b, c = nizhnie[simp][:, [0, 2]]
-        d = [(q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) for q, r in ((a, b), (b, c), (c, a))]
-        if all(x >= -1e-12 for x in d) or all(x <= 1e-12 for x in d):
-            ugol = math.degrees(math.acos(min(1.0, -ur[1])))
-            luchshee = ugol if luchshee is None else min(luchshee, ugol)
-    return luchshee
+    maska = h.equations[:, 1] <= -math.cos(math.radians(max_grad))
+    if not maska.any():
+        return None
+    ur, tri = h.equations[maska], v[h.simplices[maska]]
+    n, c = ur[:, :3], v.mean(0)
+    p = c - n * (n @ c + ur[:, 3])[:, None]
+    z = np.stack([np.einsum('ij,ij->i', np.cross(tri[:, (i + 1) % 3] - tri[:, i], p - tri[:, i]), n) for i in range(3)], axis=1)
+    vnutri = (z >= -1e-12).all(1) | (z <= 1e-12).all(1)
+    if not vnutri.any():
+        return None
+    k = n[vnutri]
+    return k[np.argmin(k[:, 1])].copy()
+
+
+def ugol_opory(v: np.ndarray, max_grad: float = OPORA_MAX) -> float | None:
+    n = opora(v, max_grad)
+    return None if n is None else math.degrees(math.acos(min(1.0, -n[1])))
+
+
+def vershiny(put: str) -> np.ndarray | None:
+    """Вершины модели в мире; сжатая (meshopt/draco) — через gltfpack, если он есть; не прочитать — None."""
+    try:
+        v = _vershiny(*_chitat(put))
+        if v is None:
+            import tempfile
+
+            import mesh_rovno_razmer as RR  # tools/scout в sys.path у того, кто зовёт
+
+            with tempfile.TemporaryDirectory(prefix='na-polu-') as d:
+                v = RR.vertices(put, d)
+        return v if v is not None and len(v) >= 4 else None
+    except Exception:  # noqa: BLE001  битый файл или нет распаковщика
+        return None
+
+
+def naklon(put: str) -> float | None:
+    """Градусы наклона опорной грани; None — определить нечем (не читается или опоры под серединой нет)."""
+    v = vershiny(put)
+    return None if v is None else ugol_opory(v)

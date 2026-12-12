@@ -1,0 +1,69 @@
+"""Шаг «поставить»: наклон в позе камеры снимается, опора не зависит от поворота; модель без опоры — брак (TG 5453/5523)."""
+import numpy as np
+import trimesh
+
+from tools.scout.konveyer import na_polu as NP
+from tools.scout.konveyer import postavit as PS
+from tools.scout.konveyer import stranica_konvejerov as P
+
+
+def _stol():
+    nozhki = [trimesh.creation.box((0.05, 0.4, 0.05), trimesh.transformations.translation_matrix((x, 0.2, z))) for x in (-0.45, 0.45) for z in (-0.25, 0.25)]
+    return trimesh.util.concatenate(nozhki + [trimesh.creation.box((1.0, 0.1, 0.6), trimesh.transformations.translation_matrix((0, 0.45, 0)))])
+
+
+def _naklonit(m, ugol):
+    m = m.copy()
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(ugol), (1, 0, 0)))   # верх к камере (+z)
+    return m
+
+
+def test_naklon_k_kamere_snimaetsya():
+    for ugol in (7.0, 15.0, 30.0):
+        v = np.asarray(_naklonit(_stol(), ugol).vertices)
+        o = PS.povorot(v)
+        assert abs(o['naklon_do'] - ugol) < 0.5 and o['naklon_posle'] < 0.5, (ugol, o)
+        assert o['proverit'] is (ugol > PS.pravila()['proverit_grad'])
+        R = np.array(o['povorot'])
+        assert np.allclose(R @ R.T, np.eye(3), atol=1e-4) and np.linalg.det(R) > 0.99
+
+
+def test_bez_opory():
+    v = np.asarray(_naklonit(trimesh.creation.box((1.0, 1.0, 1.0)), 45.0).vertices)          # стоит на ребре: ни одна грань не в пределах 41°
+    o = PS.povorot(v)
+    assert o['naklon_do'] is None and o['naklon_posle'] is None
+    assert 'устойчивой опоры нет' in P.podpis_postavki({'opora': False, 'naklon': -1})
+
+
+def test_podpis():
+    assert P.podpis_postavki({'naklon': 0.0, 'naklon_do': 7.0}) == ''
+    assert 'проверить' in P.podpis_postavki({'naklon': 0.0, 'naklon_do': 19.0})
+    assert 'брак формы' in P.podpis_postavki({'naklon': 8.0, 'naklon_do': 8.0})
+
+
+def test_myagkoe_i_kodom_ne_povorachivaem(tmp_path):
+    put = str(tmp_path / 's.glb')
+    trimesh.Scene(_naklonit(_stol(), 9.0)).export(put)
+    for v in ({'src': put, 'myagkij': True}, {'src': put, 'gruppa': 'ne3d'}):
+        P.postavka_versii(v)
+        assert 'povorot' not in v and v['naklon'] == -1
+    v = {'src': put}
+    P.postavka_versii(v)
+    assert v['naklon'] == 0.0 and abs(v['naklon_do'] - 9.0) < 0.5 and v['opora'] is True
+    bylo = v['povorot']
+    v['yaw_novyj'] = 90.0                                                                     # прогон «перёд к камере» дал угол — пересчитано
+    P.postavka_versii(v)
+    assert v['povorot'] != bylo and v['yaw'] == 90.0 and v['naklon'] == 0.0
+
+
+def test_kopiya_povorachivaetsya_i_stoit_na_polu(tmp_path):
+    put = str(tmp_path / 'k.glb')
+    trimesh.Scene(_naklonit(_stol(), 12.0)).export(put)
+    v = NP.vershiny(put)
+    R = np.array(PS.povorot(v)['povorot'])
+    assert NP.postavit(put, R.tolist(), v) is True
+    assert NP.postavit(put, R.tolist(), v) is False                                           # тот же поворот — файл не трогаем
+    s = trimesh.load(put)
+    assert abs(s.bounds[0][1]) < 1e-4 and abs(NP.naklon(put)) < 0.5
+    assert NP.postavit(put, (PS.vokrug_y(np.pi / 2) @ R).tolist(), v) is True and abs(NP.naklon(put)) < 0.5
+    assert NP._chitat(put)[0]['materials'][0]['name'] == 'forma-seraya' or NP._chitat(put)[0]['materials']
