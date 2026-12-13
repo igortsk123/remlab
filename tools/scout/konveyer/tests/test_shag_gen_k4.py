@@ -155,6 +155,13 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
     for s in (a, b):
         s['shagi'] = {k: v for k, v in s['shagi'].items() if k in s['poryadok']}   # описание без места в poryadok (швы З15 у к1) прогон не меняет
     ga, gb = a['shagi'].pop('gen'), b['shagi'].pop('gen')
+    for s in (a, b):                                                           # швы З15 стоят только у к2–к4 (в шаблоне к1 их нет): шаг швов и его след в соседних шагах сверяем отдельно
+        s['poryadok'] = [k for k in s['poryadok'] if k != 'shvy']
+        s['shagi'].pop('shvy', None)
+        s['zamena_vhoda'] = {k: v for k, v in s['zamena_vhoda'].items() if k != 'glb_shvy'}
+        s['zamena_vhoda']['glb_cvet'] = 'glb_forma'
+        for imya in ('chasti', 'cvet'):
+            s['shagi'][imya]['vhod'] = [x if x != 'glb_shvy' else 'glb_forma' for x in s['shagi'][imya]['vhod']]
     assert a == b
     assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']
 

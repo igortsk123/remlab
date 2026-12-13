@@ -247,7 +247,8 @@ def run(tovar, kontekst):
         return KD.propustit(tovar, 'glb_forma', 'glb_cvet', 'цвет')
     t0 = time.time()
     try:
-        glb, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+        from .shag_cvet import _forma_vhod
+        glb, foto = _forma_vhod(tovar, K), tovar.fayl('rgba')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')

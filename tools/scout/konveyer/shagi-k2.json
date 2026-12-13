@@ -1,14 +1,16 @@
 {
  "_about": "Конвейер 2 (Pixal3D + Direct3D, T-20261212-12, владелец TG 5646): шаги те же, что в shagi.json; брак не останавливает товар — модель есть всегда, приговор в паспорте; постановка общая (postanovka.py). Ключи модели и образа — в dop (dop-k2.json прогона).",
- "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
+ "poryadok": ["put", "gen", "forma", "shvy", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": false,
- "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_cvet": "glb_forma", "glb": "glb_cvet"},
+ "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_shvy": "glb_forma", "glb_cvet": "glb_shvy", "glb": "glb_cvet"},
  "shagi": {
   "put": {"modul": "tools.scout.konveyer.shag_put", "vhod": [], "popytka": ["put", "foto_glavnoe"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "gen": {"modul": "tools.scout.konveyer.shag_gen_k2", "vhod": ["rgba"], "popytka": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.05, "versiya": "1"},
   "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "1"},
-  "cvet": {"modul": "tools.scout.konveyer.shag_cvet_k2", "vhod": ["glb_forma", "rgba"], "popytka": ["seed_tekstury_plus"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "3"},
+  "shvy": {"modul": "tools.scout.konveyer.shag_shvy", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
+           "_about": "швы фасада кодом (З15): тёмные щели с фото → канавки на передней плоскости формы; кладёт glb_shvy (всегда: прорезанная или та же форма); позу берёт из poza.json в папке товара, нет — форма как есть"},
+  "cvet": {"modul": "tools.scout.konveyer.shag_cvet_k2", "vhod": ["glb_shvy", "rgba"], "popytka": ["seed_tekstury_plus"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "3"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"}
  }
