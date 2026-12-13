@@ -166,6 +166,7 @@ def test_kesh_po_staroj_merke(tmp_path, monkeypatch):
     assert kesh(0.95, 0.96) is None
     poza = json.load(open(forma + '.poza.json', encoding='utf-8'))
     assert poza['fov_kadra'] == 0.1 and poza['iou_bez_perspektivy'] == 0.95 and poza['peremerena']['fov_kadra'] == 0.7
+    assert (poza['az'], poza['el'], poza['iou'], poza['merka']) == (0, 0, 0.95, Z.MERKA)   # записанная камера и IoU не тронуты: по ним разворачивают покрашенное
     monkeypatch.setattr(Z, 'poza_foto', lambda g, r: pytest.fail('померенное по этой мерке второй раз не считаем'))
     assert Z.peremerit(forma, 'foto.png') is None
 
@@ -617,3 +618,24 @@ def test_proporcii_vidny_i_kamera_ne_uezzhaet_vverh(tmp_path):
     assert Z.iou_speredi(V @ Z.povorot(0, 23).T, F, foto) < 0.8               # растянутые в квадрат эти два совпадали
     iou, az, el = Z.najti_kameru(V, F, foto)
     assert iou > 0.95 and abs(el) <= 2 and abs(az) <= 3, (iou, az, el)
+
+
+def test_dva_k_odnomu_i_odin_k_odnomu_raznye_siluety():
+    """Прямоугольник 2:1 против квадрата: при растяжке рамки в квадрат они совпадали полностью."""
+    a, b = np.zeros((300, 300), bool), np.zeros((300, 300), bool)
+    a[50:150, 20:220] = True
+    b[50:150, 20:120] = True
+    x, y = Z._ramka(a), Z._ramka(b)
+    assert (x & y).sum() / (x | y).sum() < 0.9
+
+
+def test_novaya_merka_peremeryaet_kesh_no_kameru_ne_perepisyvaet(tmp_path, monkeypatch):
+    """Кэш с тем же списком углов, но без поля `merka` (рамка растягивалась): перемеряем один раз, записанные az/el остаются."""
+    forma = str(tmp_path / 'f.glb')
+    (tmp_path / 'f.glb.poza.json').write_text(json.dumps({'az': 0, 'el': 23, 'iou': 0.98, 'fov_kadra': 0.1, 'iou_bez_perspektivy': 0.98,
+                                                          'fov_spisok': list(Z._pr()['poza_fov_kadra'])}), encoding='utf-8')
+    monkeypatch.setattr(Z, 'poza_foto', lambda g, r: {'iou': 0.97, 'fov_kadra': 0.1, 'godna': True, 'az': -1, 'el': 0})
+    assert Z.peremerit(forma, 'foto.png') is None
+    poza = json.loads((tmp_path / 'f.glb.poza.json').read_text(encoding='utf-8'))
+    assert (poza['az'], poza['el'], poza['iou'], poza['merka']) == (0, 23, 0.98, Z.MERKA)
+    assert (poza['peremerena']['az'], poza['peremerena']['el']) == (-1, 0)

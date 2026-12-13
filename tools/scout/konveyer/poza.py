@@ -64,6 +64,9 @@ def povorot(az: float, el: float) -> np.ndarray:
     return Rx @ Ry
 
 
+MERKA = 2   # по какой мерке силуэта считана камера: 1 (без поля) — рамка растянута в квадрат, 2 — дополнена полями
+
+
 def _ramka(maska: np.ndarray) -> np.ndarray:
     """Силуэт по своей рамке, по центру квадрата; до квадрата — пустыми полями. Растягивать рамку в квадрат нельзя: пропорции пропадают из сравнения, и камера
     «находится» сверху у снимка спереди (диван 112923:13755710248006612839: 23°, совпадение 98 %, а силуэт на 40 % выше фото)."""
@@ -153,7 +156,7 @@ def _verdikt(iou: float, fov: float, bez: float, ne_ocenena: bool) -> dict:
     """Поля позы про ворота и камеру — одни для `pod_kameru` и `poza_foto`; `fov_spisok` — по какой мерке считано (сменится список — кэш перемерят)."""
     porog = _pr()['poza_iou_min']
     out = {'iou': round(iou, 4), 'porog': porog, 'godna': iou >= porog and not ne_ocenena, 'fov_kadra': fov, 'iou_bez_perspektivy': round(bez, 4),
-           'fov_spisok': list(_pr()['poza_fov_kadra'])}
+           'fov_spisok': list(_pr()['poza_fov_kadra']), 'merka': MERKA}
     if ne_ocenena:
         out['kamera_ne_ocenena'] = True
     elif porog <= iou < porog + _pr()['poza_na_poroge']:
@@ -260,12 +263,13 @@ def poza_foto(forma: str, rgba: str) -> dict:
 
 
 def peremerit(forma: str, rgba: str) -> str | None:
-    """Кэш формы, померенный по старой мерке (нет полей камеры или другой список углов): вердикт ворот пересчитывается на той же форме, без новой формы и
-    покраски. → чем вердикт сменился (тогда кэш не трогаем), иначе None, и поза.json дописывается, чтобы не считать второй раз."""
+    """Кэш формы, померенный по старой мерке (нет полей камеры, другой список углов или другая `MERKA`): вердикт ворот пересчитывается на той же форме, без новой
+    формы и покраски. → чем вердикт сменился (тогда кэш не трогаем), иначе None, и поза.json дописывается, чтобы не считать второй раз. Записанные `az/el/iou`
+    не переписываются никогда: по ним `v_komnatu` разворачивает уже покрашенную модель; камера по новой мерке — в `peremerena`."""
     put = forma + '.poza.json'
     with open(put, encoding='utf-8') as f:
         poza = json.load(f)
-    if 'fov_kadra' in poza and 'iou_bez_perspektivy' in poza and poza.get('fov_spisok') == _pr()['poza_fov_kadra']:
+    if poza.get('merka') == MERKA and 'fov_kadra' in poza and 'iou_bez_perspektivy' in poza and poza.get('fov_spisok') == _pr()['poza_fov_kadra']:
         return None
     novaya = poza_foto(forma, rgba)
     bylo = poza['iou'] >= _pr()['poza_iou_min'] and not poza.get('kamera_ne_ocenena')
@@ -274,7 +278,8 @@ def peremerit(forma: str, rgba: str) -> str | None:
         return f'было «{slovo[bylo]}» (IoU {poza["iou"] * 100:.1f} %), по новой «{slovo[novaya["godna"]]}» (IoU {novaya["iou"] * 100:.1f} %, угол {novaya["fov_kadra"]})'
     poza.setdefault('fov_kadra', _pr()['poza_fov_uzla'])               # форма в кэше поставлена под этот угол
     poza.setdefault('iou_bez_perspektivy', poza['iou'])
-    poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra']})
+    poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), merka=MERKA,
+                peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra'], 'az': novaya.get('az'), 'el': novaya.get('el')})
     with open(put, 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return None
