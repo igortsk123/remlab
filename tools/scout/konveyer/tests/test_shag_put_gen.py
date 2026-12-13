@@ -602,6 +602,15 @@ def test_gen_komanda_create_wait_min_iz_dop():
     assert [x for x in s1 if x not in ('--create-wait-min', '40')] == s0
 
 
+def test_gen_komanda_node_wait_min_iz_dop():
+    """dop.gen_node_wait_min → `--node-wait-min` драйверу; без ключа команда прежняя."""
+    s0, _ = G.komanda('odno', {}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    s1, p1 = G.komanda('odno', {'gen_node_wait_min': 30}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    assert '--node-wait-min' not in s0 and s1[s1.index('--node-wait-min') + 1] == '30' and '--node-wait-min' not in p1
+    i = s1.index('--node-wait-min')
+    assert s1[:i] + s1[i + 2:] == s0
+
+
 def main() -> int:
     n = 0
     for name, fn in sorted(globals().items()):

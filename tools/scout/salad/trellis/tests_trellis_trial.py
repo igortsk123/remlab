@@ -457,6 +457,13 @@ rc, mg, br, s = go(d3, suffix='h4', hold_after=1, hold_file=None, hold_max_min=5
 ok('--hold-after без --hold-file → отказ до группы (код 2, денег 0)', rc == 2 and ('POST', '') not in mg.calls and br.stops == [])
 rc, mg, br, s = go(d, suffix='t5', br=FakeBR(running_after=10 ** 6))
 ok('нода не вышла в running за час → стоп (платили 0)', s['stopped_by'] == 'no_machine' and s['cost_usd_est'] == 0.0)
+polls = br.n
+rc, mg, br, s = go(d, suffix='t5b', br=FakeBR(running_after=10 ** 6), node_wait_min=30)
+ok('--node-wait-min 30, машины нет → стоп вдвое раньше часа (платили 0)', s['stopped_by'] == 'no_machine' and s['cost_usd_est'] == 0.0 and br.n < 0.6 * polls)
+rc, mg, br, s = go(d, suffix='t5c', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5))
+kontrol = br.n
+rc, mg, br, s = go(d, suffix='t5d', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5), node_wait_min=30)
+ok('--node-wait-min 30, машина есть и качает образ → на 30-й минуте не гасим: опросов столько же, сколько без ключа', s['stopped_by'] == 'no_machine' and br.n == kontrol)
 rc, mg, br, s = go(d, suffix='t6', mg=FakeMG(create_code=400))
 ok('создание группы отвергнуто → код 1, гасить нечего', rc == 1 and br.stops == [])
 
