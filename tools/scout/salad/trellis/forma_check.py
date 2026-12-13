@@ -282,8 +282,9 @@ def kromka(c: np.ndarray, M: np.ndarray, P: np.ndarray, R: dict) -> bool:
 
 def tonkie_sdvigi(miss: np.ndarray, extra: np.ndarray, M: np.ndarray, P: np.ndarray, R: dict) -> tuple[np.ndarray, np.ndarray]:
     """Куски провала и лишнего от тонкой трубки, сдвинутой подгонкой камеры (совет 327): тоньше tonkaya_detal габарита фото и на главной
-    связной части силуэта. Лишнее прощается так; провал — только если рядом (tonkaya_ryadom габарита) есть такое прощённое лишнее, «двойник»:
-    пропавшая целиком ножка двойника не имеет и остаётся дырой. Плита, толстая деталь и висящий отдельно кусок не прощаются."""
+    связной части силуэта. Прощается только пара «двойников» рядом (tonkaya_ryadom габарита): провал — если рядом такое лишнее, лишнее — если
+    рядом прощённый провал. Пропавшая целиком ножка остаётся дырой, лишняя приросшая ножка — лишним. Плита, толстая деталь и висящий отдельно
+    кусок не прощаются."""
     from scipy import ndimage
     pust = np.zeros_like(P), np.zeros_like(P)
     porog = R.get('tonkaya_detal', 0)
@@ -306,15 +307,18 @@ def tonkie_sdvigi(miss: np.ndarray, extra: np.ndarray, M: np.ndarray, P: np.ndar
                 res.append(c)
         return res
 
-    lishnee = pust[1].copy()
-    for c in tonkie(extra, M):
-        lishnee |= c
-    proval = pust[0].copy()
-    if lishnee.any():
-        do = ndimage.distance_transform_edt(~lishnee)
-        for c in tonkie(miss, P):
-            if (do[c] <= R.get('tonkaya_ryadom', 0) * gabarit).mean() >= 0.5:
-                proval |= c
+    def s_dvojnikom(kuski, drugie):                               # куски, больше половины которых лежит рядом с `drugie`
+        res = np.zeros_like(P)
+        if drugie.any():
+            do = ndimage.distance_transform_edt(~drugie)
+            for c in kuski:
+                if (do[c] <= R.get('tonkaya_ryadom', 0) * gabarit).mean() >= 0.5:
+                    res |= c
+        return res
+
+    tonkoe_lishnee = tonkie(extra, M)
+    proval = s_dvojnikom(tonkie(miss, P), np.logical_or.reduce(tonkoe_lishnee) if tonkoe_lishnee else pust[1])
+    lishnee = s_dvojnikom(tonkoe_lishnee, proval)
     return proval, lishnee
 
 
