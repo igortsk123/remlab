@@ -15,6 +15,8 @@ TRELLIS = os.path.join(SCOUT, 'salad', 'trellis')
 for p in (SCOUT, os.path.join(SCOUT, 'salad'), TRELLIS):
     sys.path.append(p)
 import boot_wangp as B  # noqa: E402
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_wangp_boot')
 
 
 class Env:
