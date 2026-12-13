@@ -521,7 +521,8 @@ class Pixal3DBackend:
 # список — единый: образ собирается по нему же (`tests_trellis_trial.py` сверяет Dockerfile со списком). На машине НЕ докачиваем и НЕ ставим пакеты:
 # нет файла или einops — отказ в первые секунды прогрева (ночью 12.12 докачка весов и `pip install einops` на машине уронили 7 запусков из 10).
 # список лежит в `mv_weights.json` рядом (его же читает `mv_weights_fetch.py` при сборке: код в образе — последним слоем, до весов воркера нет — совет 302, 4.4)
-MV_WEIGHTS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mv_weights.json')
+# код воркера на сервер идёт через `python -c`: `__file__` там нет — тогда списка рядом нет (как у образов без пути mv)
+MV_WEIGHTS_JSON = os.path.join(os.path.dirname(os.path.abspath(globals().get('__file__') or '/nonexistent/worker.py')), 'mv_weights.json')
 try:
     with open(MV_WEIGHTS_JSON, encoding='utf-8') as _f:
         _MVW = json.load(_f)

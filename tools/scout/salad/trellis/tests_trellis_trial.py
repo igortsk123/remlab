@@ -94,6 +94,12 @@ ok('контроль: боевые ручки образца (STAGED, PIPELINE_V
    and hb['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and hb['container']['resources']['memory'] == 24576)
 ok('контроль: код воркера едет в command + env TRIAL_WORKER_Z и распаковывается обратно в тот же файл',
    hb['container']['command'][:3] == ['python', '-u', '-c'] and __import__('zlib').decompress(__import__('base64').b64decode(henv['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+_src = __import__('zlib').decompress(__import__('base64').b64decode(T.worker_command()[1])).decode()
+try:                                # как на сервере: код идёт через `python -c`, `__file__` там нет (13.12: NameError через 2 с после запуска, 4 группы впустую)
+    exec(compile(_src, '<string>', 'exec'), {'__name__': 'worker_kak_python_c'}); _oshibka = ''
+except Exception as _e:
+    _oshibka = f'{type(_e).__name__}: {_e}'
+ok('воркер грузится без __file__ (как python -c на сервере)', not _oshibka, _oshibka)
 ok('TRELLIS.2: воркер едет через command (bash: pip-пин transformers с повторами → exec python3) без пересборки образа',
    body['container']['command'][:2] == ['bash', '-c'] and 'transformers==4.56' in body['container']['command'][2] and 'exec python3 -u -c' in body['container']['command'][2] and __import__('zlib').decompress(__import__('base64').b64decode(env['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 pb = T.build_body('trial-pixal3d-x', 'ghcr.io/x/y@sha256:' + 'b' * 64, 'low', 'pixal3d', 'hf_SECRET', 'n', {'basic': {}})
