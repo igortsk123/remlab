@@ -94,7 +94,8 @@ def test_cveta_net_na_foto_eto_brak_i_pri_vernom_glavnom_cvete(tmp_path):
     brak = {'итог': 'брак', 'причины': [{'проверка': 'color_excess', 'причина': 'серое, которого нет на фото'}]}
     r = K2.vypolnit(glb, foto, str(tmp_path / 'a.glb'), tur=tur, pcc=lambda *a: brak)
     assert r['статус'] == K2.C.NE_PROSHLA and r['причина'] == 'paint_color_check: брак — серое, которого нет на фото', r
-    r = K2.vypolnit(glb, foto, str(tmp_path / 'b.glb'), tur=tur, pcc=lambda *a: {'итог': 'не измерено'})          # сбой проверки — не брак
-    assert r['статус'] == K2.C.PROSHLA and r['числа']['paint_color_check'] == 'не измерено', r
+    assert r['числа']['paint_color_check'] == {k: brak[k] for k in ('итог', 'причины', 'ошибка') if k in brak}, r
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'b.glb'), tur=tur, pcc=lambda *a: {'итог': 'не измерено', 'ошибка': 'нет текстуры', 'кадры': 3})          # сбой проверки — не брак
+    assert r['статус'] == K2.C.PROSHLA and r['числа']['paint_color_check'] == {'итог': 'не измерено', 'ошибка': 'нет текстуры'}, r
     r = K2.vypolnit(glb, foto, str(tmp_path / 'c.glb'), tur=tur)                                                    # настоящая проверка дочитывает выход шага
-    assert r['числа']['paint_color_check'] not in (None, 'не измерено'), r
+    assert r['числа']['paint_color_check'].get('итог') not in (None, 'не измерено'), r
