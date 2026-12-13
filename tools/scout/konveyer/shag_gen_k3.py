@@ -476,7 +476,11 @@ def _podgotovit(t, kontekst):
             return _brak_s_modelyu(x)
         if pokr and os.path.isfile(pokr):
             x['pokr'] = pokr
-            return x
+            try:
+                x['rgba'] = t.fayl('rgba')
+            except K.NetFayla as e:
+                return K.ne_provereno(f'gen к3: нет вырезки — позу формы со стороны перемерить нечем: {str(e)[:150]}')
+            return _po_staroj_merke(x) or x                                      # готовая краска не повод пропустить мерку
     try:
         x['rgba'] = t.fayl('rgba')
         with open(os.path.join(_dop(kontekst).get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:

@@ -478,3 +478,21 @@ def test_postanovka_meryaet_itogovoe_telo(tmp_path, monkeypatch):
     assert videno['v_kadre_kamery'] is True and r.status == 'ne_proshla'
     _, W, _ = Z.chitat(r.vyhod['glb_syroy'], str(tmp_path))
     assert np.allclose(W.max(0), (V @ np.diag([-1.0, 1.0, -1.0])).max(0), atol=1e-5)
+
+
+@pytest.mark.parametrize('smena', ['вердикт сменился', None])
+def test_forma_i_kraska_so_storony_peremeryayutsya(tmp_path, monkeypatch, smena):
+    """k3_glb из dop не обходит перемер позы по новой мерке (приёмка 327)."""
+    forma, pokr, rgba = (tmp_path / n for n in ('f.glb', 'p.glb', 'rgba.png'))
+    for f in (forma, pokr, rgba):
+        f.write_bytes(f.name.encode())
+    (tmp_path / 'f.glb.poza.json').write_text(json.dumps({'iou': 0.97, 'az': 0, 'el': 0}), encoding='utf-8')
+    merili = []
+    monkeypatch.setattr(G.Z, 'peremerit', lambda f, r: merili.append((f, r)) or smena)
+    t = types.SimpleNamespace(nomer='1:2', fayl=lambda klyuch: str(rgba))
+    x = G._podgotovit(t, types.SimpleNamespace(dop={'k3_forma': {'1:2': str(forma)}, 'k3_glb': {'1:2': str(pokr)}}))
+    assert merili == [(str(forma), str(rgba))]
+    if smena:
+        assert x.status == 'ne_provereno' and 'старой мерке' in x.prichina
+    else:
+        assert x['pokr'] == str(pokr)
