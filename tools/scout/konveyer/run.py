@@ -895,10 +895,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         cfg = zagruzit_konfig(a.shagi)
-        dop['put_shagov'] = str(a.shagi or '')                      # по нему шаг формы берёт решения человека своего конвейера
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
         dop = chitat_dop(a.dop)
+        dop['put_shagov'] = str(a.shagi or '')                      # по нему шаг формы берёт решения человека своего конвейера
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2
