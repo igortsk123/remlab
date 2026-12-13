@@ -1121,6 +1121,16 @@ class _SaladNull(_Salad):
 mg = _SaladNull([_grp('trial-nul', env={'OLD': '1', 'MODEL': 'x'})])
 ok('reuse: удалённый ключ остался в группе как null — это не расхождение, группа взята',
    _pick(mg, _body('trial-nn'))[0] == 'trial-nul' and mg.groups['trial-nul']['container']['environment_variables'].get('OLD', 'нет') is None)
+
+_gx = _grp('trial-gpu')
+_gx['container']['resources']['gpu_classes'] = ['g', 'h']                    # у группы классов больше, чем просит тело (['g'])
+_gy = _grp('trial-gpu2')
+_gy['container']['resources']['gpu_classes'] = ['h']                         # другой класс, а не надмножество
+_avto = _pick(_Salad([_gx]), _body('trial-gq'))[0]                                                    # без имени — как раньше: строго
+_nazv = _pick(_Salad([_gx]), _body('trial-gp'), 'trial-gpu')[0]
+GR.release('trial-gpu')
+_chuzh = _pick(_Salad([_gy]), _body('trial-gr'), 'trial-gpu2')[0]
+ok('reuse: названная группа с БОЛЬШИМ набором классов карты — берём; без имени — нет; чужой класс — нет', _nazv == 'trial-gpu' and _avto is None and _chuzh is None)
 GR.release('trial-nul')
 
 

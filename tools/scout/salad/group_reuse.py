@@ -72,7 +72,11 @@ def unsuitable(group: dict, body: dict, now: float, named: bool = False) -> str 
     if have.get('image') != want.get('image'):
         return 'другой образ'
     hr, wr = have.get('resources') or {}, want.get('resources') or {}
-    if any(_same(hr.get(k)) != _same(v) for k, v in wr.items()):      # всё, что просит тело (и класс карты), — своих названий и чисел здесь нет: их даёт профиль
+    def _chuzhoe(k, v):
+        if _same(hr.get(k)) == _same(v):
+            return False
+        return not (named and k == 'gpu_classes' and set(v or []) <= set(hr.get(k) or []))        # названная группа с БОЛЬШИМ набором классов карты — годится (добавлены вручную, к4 13.12)
+    if any(_chuzhoe(k, v) for k, v in wr.items()):      # всё, что просит тело (и класс карты), — своих названий и чисел здесь нет: их даёт профиль
         return 'другие ресурсы или класс GPU'
     if named:
         return None
