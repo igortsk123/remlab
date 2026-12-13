@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""АВТООЧИСТКА pakardev (T-20261212-chistka-pakardev). Рядом лежит blok1.py (его шаги A2–A6, A8 используются как уровни). ПО УМОЛЧАНИЮ — СУХО.
+  --dry (по умолчанию) | --apply     --all — все уровни независимо от свободного места (для сухого списка)     --level N — до уровня N
+  --budget-min M — потолок минут на медленный обход старого диска (по умолчанию 15; недообойдённое пишется строкой)   --fresh-days D — «задача в работе», если свежий файл моложе D суток (по умолчанию 2)
+Уровни по свободному месту на `/` (ГБ): L1 всегда · L2 < 40 · L3 < 30 · L4 < 20 (heavy-slot стоит при < 15):
+  L1  A3 remlab-scratch (pytest-root, tmp старше 2 сут) · A4 .next старше 2 сут, __pycache__ проекта · A5 /tmp (пустые playwright-artifacts-*, старые каталоги)
+  L2  A1 «старые прогоны»: в ~/remlab-logs/<T-…> убрать ТОЛЬКО тяжёлое — модели/картинки/веса (.glb .png .jpg .jpeg .webp .mp4 .npy .npz .pt .pth .onnx .safetensors .ckpt .zip .tgz .whl .exr .ply .obj)
+      и каталоги окружений (venv*, .venv, node_modules, site, weights, .next); ТЕКСТ остаётся (md, txt, json, tsv, csv, log, py, sh, sql, gz-логи…). Папка берётся, если: есть пометка `.prinyato` старше суток (ставит
+      chistka-zadachi.sh при PASS) ИЛИ в ней нет свежих файлов (моложе --fresh-days) и она не названа в действующем плане. Рабочие копии git внутри (есть `.git`) не трогаются — их ведёт A2.
+  L3  второй диск: тот же отбор для /mnt/hdd/remlab-logs-arhiv/* и /mnt/hdd/remlab-logs/* (тяжёлое, текст остаётся) · A6 docker (образы без контейнеров, остановленные контейнеры старше 7 сут; тома — никогда) · A8 бэкапы сверх двух
+  L4  A2 рабочие копии git: `git worktree remove` без --force, только если status пуст И все коммиты на origin (заново проверяется перед каждым снятием)
+НЕ ТРОГАЕТ (всегда): Hunyuan и весь ~/scout-scenes, ~/remlab-inputs, эталоны/*zamoroz*/*razmetk*/сырьё листов/gdeslon_raw, .env*/_secrets/~/.config/remlab, модели 75 (в пути «75», к1–к4), задачи в работе (см. выше),
+всё, что держит живой процесс (cwd, открытый файл, командная строка с этим путём), тома docker. VS Code (A7) — убран владельцем отдельно, в списке нет.
+Журнал применения: ~/.local/state/blok1.log. Код выхода 0."""
+from __future__ import annotations
+import argparse, concurrent.futures as cf, fcntl, fnmatch, glob, os, re, shutil, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import blok1 as B   # noqa: E402
+
+HOME = B.HOME
+LOGS = os.path.join(HOME, 'remlab-logs')
+HDD_DIRS = ('/mnt/hdd/remlab-logs-arhiv', '/mnt/hdd/remlab-logs')
+HEAVY_EXT = {'glb', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'npy', 'npz', 'pt', 'pth', 'onnx', 'safetensors', 'ckpt', 'zip', 'tgz', 'whl', 'exr', 'ply', 'obj'}
+HEAVY_DIRS = ('venv*', '.venv', 'node_modules', 'site', 'weights', '.next')
+DAY = 86400
+
+def scan_folder(folder, plan, live):
+    """Один обход: (newest_mtime, [(path, bytes, 'файл'|'каталог')], skipped_notes). Не заходит в копии git, защищённые каталоги, символьные ссылки."""
+    newest = os.lstat(folder).st_mtime
+    heavy, notes = [], []
+    for r, dirs, files in os.walk(folder, topdown=True, followlinks=False):
+        keep = []
+        for d in dirs:
+            p = os.path.join(r, d)
+            if os.path.islink(p):
+                continue
+            if os.path.exists(os.path.join(p, '.git')):
+                notes.append(f'копия кода {p} (ведёт A2)'); continue
+            if B.PROTECT_RE.search(d + '/') or any(s.strip('/') in d for s in B.PROTECT_SUBSTR) or B.vladelca(p):
+                notes.append(f'защита {p}'); continue
+            if any(fnmatch.fnmatch(d, h) for h in HEAVY_DIRS):
+                if B.vnutri_vladelca(p):
+                    notes.append(f'внутри файл владельца {p}'); continue
+                sz = 0
+                for rr, _, ff in os.walk(p):
+                    for n in ff:
+                        try:
+                            st = os.lstat(os.path.join(rr, n))
+                            if st.st_nlink == 1:
+                                sz += st.st_size
+                        except OSError:
+                            pass
+                heavy.append((p, sz, 'каталог'))
+                continue
+            keep.append(d)
+        dirs[:] = keep
+        for n in files:
+            p = os.path.join(r, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not os.path.islink(p):
+                newest = max(newest, st.st_mtime)
+            ext = n.rsplit('.', 1)[-1].lower() if '.' in n else ''
+            if ext in HEAVY_EXT and not os.path.islink(p) and st.st_nlink == 1:
+                why = B.protected(p, set())   # защита и по имени файла: эталоны, разметка, файлы владельца, Hunyuan, «75», к1–к4
+                if why:
+                    notes.append(f'{why} {p}'); continue
+                heavy.append((p, st.st_size, 'файл'))
+    return newest, heavy, notes
+
+def decide(folder, plan, live, fresh_days):
+    """(ok, причина). Решение о том, берём ли папку-задачу."""
+    name = os.path.basename(folder)
+    if os.path.islink(folder):
+        return False, 'ссылка (уже переехала)'
+    pr = os.path.join(folder, '.prinyato')
+    accepted = os.path.exists(pr) and time.time() - os.stat(pr).st_mtime > DAY
+    why = B.protected(folder, set() if accepted else plan)
+    if why:
+        return False, why
+    if live.holds(folder):
+        return False, 'держит живой процесс'
+    return True, ('принята (.prinyato > суток)' if accepted else None)
+
+def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
+    folders = []
+    for root in roots:
+        if os.path.isdir(root):
+            folders += [os.path.join(root, d) for d in sorted(os.listdir(root)) if not d.startswith('.')]
+    seen_all = 0
+    def work(folder):
+        if time.time() > deadline:
+            return folder, None
+        ok, why = decide(folder, plan, live, fresh_days)
+        if not ok:
+            return folder, ('skip', why)
+        if not os.path.isdir(folder):
+            return folder, ('skip', 'не папка')
+        newest, heavy, notes = scan_folder(folder, plan, live)
+        accepted = why is not None
+        if not accepted and time.time() - newest < fresh_days * DAY:
+            return folder, ('skip', f'в работе: свежий файл < {fresh_days} сут')
+        return folder, ('ok', (accepted, newest, heavy, notes))
+    with cf.ThreadPoolExecutor(4) as ex:
+        results = list(ex.map(work, folders))
+    unvisited = [f for f, r in results if r is None]
+    for folder, r in results:
+        if r is None:
+            continue
+        seen_all += 1
+        kind, data = r
+        if kind == 'skip':
+            B.skip(label, folder, data)
+            continue
+        accepted, newest, heavy, notes = data
+        if not heavy:
+            B.skip(label, folder, 'нет тяжёлого')
+            continue
+        total = sum(s for _, s, _ in heavy) // 1048576
+        by = {}
+        for p, s, k in heavy:
+            e = p.rsplit('.', 1)[-1].lower() if k == 'файл' else os.path.basename(p) + '/'
+            by[e] = by.get(e, 0) + s
+        top = ', '.join(f"{e} {v / 1073741824:.1f}" for e, v in sorted(by.items(), key=lambda x: -x[1])[:4])
+        why = ('принята, ' if accepted else 'без свежих файлов, ') + f"{len(heavy)} объектов ({top} ГБ); текст остаётся"
+        def do(folder=folder, heavy=heavy, accepted=accepted):
+            for p, s, k in heavy:
+                if B.Live().holds(p) or not os.path.lexists(p):
+                    continue
+                if k == 'каталог':
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    os.unlink(p)
+        B.act(label, folder, why, total, do)
+    if unvisited:
+        B.say(label, f"❗ не успел обойти за потолок времени: {len(unvisited)} папок из {len(folders)} (первые: {', '.join(os.path.basename(f) for f in unvisited[:5])}) — размеры занижены")
+
+def main():
+    ap = argparse.ArgumentParser()
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--dry', action='store_true')
+    g.add_argument('--apply', action='store_true')
+    ap.add_argument('--all', action='store_true')
+    ap.add_argument('--level', type=int)
+    ap.add_argument('--only', default='', help='только эти шаги, напр. HDD или A1,HDD')
+    ap.add_argument('--budget-min', type=float, default=15)
+    ap.add_argument('--fresh-days', type=float, default=2)
+    a = ap.parse_args()
+    B.APPLY = a.apply
+    lock = None
+    if a.apply:   # замок берёт ТОЛЬКО --apply; сухой прогон (--dry) замка не берёт и чистку не блокирует
+        lock = open('/tmp/chistka-pakardev.lock', 'w')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print('уже идёт другой --apply'); return
+    fr = shutil.disk_usage('/').free / 1024 ** 3
+    lvl = 4 if a.all else (a.level or (4 if fr < 20 else 3 if fr < 30 else 2 if fr < 40 else 1))
+    print(f"== chistka {'APPLY' if a.apply else 'DRY'} {time.strftime('%F %T')}; свободно на /: {fr:.1f} ГБ; уровень {lvl} {'(все)' if a.all else ''} ==", flush=True)
+    live, plan = B.Live(), B.active_plan_names()
+    print(f"защита: процессов с путями {len(live.cmds)}, действующих задач в планах {len(plan)}", flush=True)
+    steps = []
+    steps.append(('L1', ['A3', 'A4', 'A5']))
+    if lvl >= 2:
+        steps.append(('L2', ['A1']))
+    if lvl >= 3:
+        steps.append(('L3', ['HDD', 'A6', 'A8']))
+    if lvl >= 4:
+        steps.append(('L4', ['A2']))
+    done = []
+    only = [x for x in a.only.split(',') if x]
+    for lv, ss in steps:
+        for s in ss:
+            if only and s not in only:
+                continue
+            print(f"\n--- {lv} / {s} ---", flush=True)
+            try:
+                if s == 'A1':
+                    old_runs('A1', [LOGS], live, plan, a.apply, a.fresh_days, time.time() + 3600 * 3)
+                elif s == 'HDD':
+                    old_runs('HDD', list(HDD_DIRS), live, plan, a.apply, a.fresh_days, time.time() + a.budget_min * 60)
+                else:
+                    B.STEPS[s](live, plan)
+            except Exception as e:
+                B.say(s, f"❗ шаг упал: {e}")
+            done.append(s)
+    print("\n=== ПРОПУЩЕНО (причина: число; примеры) ===")
+    for s, d in sorted(B.SKIPS.items()):
+        for why, items in sorted(d.items(), key=lambda x: -len(x[1])):
+            print(f"[{s}] {why}: {len(items)}   напр. {', '.join(os.path.basename(i) or i for i in items[:3])}")
+    print("\n=== ИТОГО ===")
+    tot = 0
+    for s in done:
+        m = B.TOTAL.get(s, 0)
+        tot += m
+        print(f"{s}: {B.gb(m)}")
+    print(f"ВСЕГО {'убрано' if a.apply else 'убрал бы'}: {tot / 1024:.1f} ГБ")
+    print(f"ГБ={tot / 1024:.1f}")
+
+if __name__ == '__main__':
+    main()
