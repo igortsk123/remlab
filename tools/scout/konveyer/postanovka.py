@@ -707,6 +707,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         if po_nozhkam:
             M2, rep2['po_nozhkam'], why2 = po_nozhkam[0], po_nozhkam[1], None
             out['zametki'].append(f'низ выровнен по ножкам ({po_nozhkam[1]["nozhek"]}), поворот {po_nozhkam[1]["povernuto_grad"]:g}°')
+        import ploskost as PL
+        pl = PL.popravka(V1, F1, np.eye(3) if M2 is None else M2, R, RR.rot_to_down)
+        if pl:
+            M2, rep2['po_ploskosti'], why2 = pl[0], pl[1], None
+            out['zametki'].append(f'выровнено по главной горизонтальной плоскости, поворот {pl[1]["naklon_grad"]:g}°')
     out['shagi']['niz'] = rep2
     if why2:
         return stop(why2, 'низ')
