@@ -2179,7 +2179,8 @@ function trPlanLayout(PN,BASE){
       walls.push({win, rings:[q.outer].concat(q.holes||[]).map(k=>k.map(cv))}); }); });
     // мебель из ответа нейросети (серые коробки, serye-korobki-01): есть в панели только при включённом выключателе — ставим ровно где сказано
     const naUlice=c=>{const h=rs.filter(r=>trInPoly(c,trPolyOf(r))); return h.length>0&&h.every(r=>(r.flags||[]).includes('outdoor'));};   // К2: балкон не обставляем
-    (p.furniture||[]).forEach(f=>{ if(!naUlice(f.c))furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en}); });
+    const komOf=c=>k+':'+((rs.find(r=>trInPoly(c,trPolyOf(r)))||{}).id||'');   // комната предмета — для «одна мойка и одна плита на кухню»
+    (p.furniture||[]).forEach(f=>{ if(!naUlice(f.c))furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en, kom:komOf(f.c)}); });
     tf.push({id:p.id, ox, top, x0, y0});
     const n=(p.storey!=null?+p.storey:k)+1;
     // часть дома не этаж (гараж, T-20261111-11): подпись — её имя (`trial_bundle.panel_part` → `titleRu/titleEn`), иначе «Этаж N»
@@ -2202,7 +2203,30 @@ const TRI_DEF={soft:TRI_SOFT, pad:TRI_PAD, wood:TRI_WOOD, white:TRI_WHITE, rug:T
 const TRI_WARM={soft:'#F0D6C4', pad:'#F8EADF', wood:'#EBCFB9', white:'#FFF9F4', rug:'#FBF3EC', water:'#F6E7DC', dark:'#8A5A44', line:'#B06A4A'};
 const TRI_GREY={soft:'#B4B4B2', pad:'#CFCFCD', wood:'#BDBDBB', white:'#E4E4E2', rug:'#E4E4E2', water:'#D6D6D4', dark:'#6F6F6D', line:'#8C8C8A'};
 const trIconPal=(goods,etazhi)=>etazhi?TRI_DEF:(goods?TRI_WARM:TRI_GREY);
-function trIconShapes(type,w,d,pal){
+// НА КУХНЕ — ОДНА МОЙКА И ОДНА ПЛИТА (лист e007, 13.12: значок рисовал их на «ряду» и на «плече» порознь). Нейросеть называет только куски гарнитура,
+// мойку и плиту рисуем мы — значит, и считаем по кухне (`kom` — комната предмета из trPlanLayout). Мойка — на куске ближе к ванне или унитазу (стояк),
+// плита — на другом (другого нет — там же); отдельная раковина в кухне = мойка уже есть. Куски короче трёх модулей и колонна техники не несут.
+const trKuhKusok=it=>String(it.type||'').indexOf('кухня')===0;
+const trKuhNeset=it=>it.type!=='кухня-колонна'&&Math.round(it.w/0.6)>=3;
+function trKuhTehnika(items){
+  const teh=new Map(), zhurnal=[], komnaty=new Map(), all=items||[];
+  all.forEach(it=>{const k=it.kom||''; if(!komnaty.has(k))komnaty.set(k,[]); komnaty.get(k).push(it);});
+  const mokrye=all.filter(it=>it.type==='ванна'||it.type==='унитаз'||it.type==='душевая кабина');
+  const doStoyaka=it=>Math.min(1e9,...mokrye.map(o=>Math.hypot(o.c[0]-it.c[0],o.c[1]-it.c[1])));
+  komnaty.forEach((its,kom)=>{
+    const kuski=its.filter(trKuhKusok); if(!kuski.length)return;
+    const nesut=kuski.filter(trKuhNeset).sort((a,b)=>(b.type==='кухня-ряд')-(a.type==='кухня-ряд')||b.w-a.w);
+    const svoya=its.some(it=>it.type==='раковина'||it.type==='тумба под раковину');
+    const moika=svoya?null:nesut.slice().sort((a,b)=>doStoyaka(a)-doStoyaka(b))[0]||null;
+    const plita=nesut.find(it=>it!==moika)||moika;
+    kuski.forEach(it=>teh.set(it,{sink:it===moika, hob:it===plita}));
+    const moek=nesut.length-(moika?1:0), plit=nesut.length-(plita?1:0);
+    if(moek||plit)zhurnal.push(`kitchen ${kom}: extra sinks removed ${moek}, extra hobs removed ${plit}`);
+  });
+  return {teh, zhurnal};
+}
+const trKuhSkazano=new Set();                        // план перерисовывается часто — строка в журнал один раз
+function trIconShapes(type,w,d,pal,teh){
   const P=pal||TRI_DEF;
   const t=String(type||''), x=-w/2, y=-d/2, m=Math.min(w,d), out=[];
   const R=(x0,y0,ww,hh,fill,r)=>out.push(['rect',{x:x0,y:y0,width:Math.max(0,ww),height:Math.max(0,hh),rx:r||0,fill:fill||'none'}]);
@@ -2242,8 +2266,8 @@ function trIconShapes(type,w,d,pal){
     body(P.pad,0.01); L(x,y+d*0.9,x+w,y+d*0.9);
     const n=cells(0.6,10), cw=w/n; split(n,y,y+d*0.9);
     if(n>=3){const sink=Math.floor(n*0.25), hob=Math.min(n-1,Math.ceil(n*0.65)), r=Math.min(cw,d)*0.13;
-      R(x+cw*sink+cw*0.14,y+d*0.2,cw*0.72,d*0.52,P.white,0.06);
-      [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([i,j])=>C(x+cw*(hob+0.5)+i*r*1.35,y+d*0.45+j*r*1.35,r));}
+      if(!teh||teh.sink)R(x+cw*sink+cw*0.14,y+d*0.2,cw*0.72,d*0.52,P.white,0.06);
+      if(!teh||teh.hob)[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([i,j])=>C(x+cw*(hob+0.5)+i*r*1.35,y+d*0.45+j*r*1.35,r));}
   } else if(t==='ванна'){
     body(P.white,Math.min(0.05,m*0.08)); const g=m*0.1; R(x+g,y+g,w-g*2,d-g*2,P.water,m*0.3);
     if(w>=d)C(x+g+m*0.22,0,m*0.045,P.white); else C(0,y+g+m*0.22,m*0.045,P.white);
@@ -2259,11 +2283,13 @@ function trIconShapes(type,w,d,pal){
 const trIconRank=it=>it.flat||it.type==='коврик'?0:(it.type==='стул'||it.type==='стул рабочий')?1:2;
 // TRICON END
 const trIconsOn=()=>!!(typeof D!=='undefined'&&D&&D.trial&&D.trial.mebel_znachki);
-function trIconLayer(g,items){ items.slice().sort((a,b)=>trIconRank(a)-trIconRank(b)).forEach(it=>{
+function trIconLayer(g,items){ const kuh=trKuhTehnika(items);
+  kuh.zhurnal.forEach(t=>{ if(!trKuhSkazano.has(t)){ trKuhSkazano.add(t); console.info(t); } });
+  items.slice().sort((a,b)=>trIconRank(a)-trIconRank(b)).forEach(it=>{
   const n=it.node=g.appendChild(el('g',{transform:`translate(${it.c[0]} ${it.c[1]}) rotate(${it.rot})`, 'data-furn':it.goods?'goods':'none', 'data-furn-icon':it.type||''}));
   n.appendChild(el('rect',{x:-it.w/2, y:-it.d/2, width:it.w, height:it.d, fill:'transparent'}));
   const pal=trKakEtazhi()?TRI_DEF:trIconPal(it.goods,trIconsOn());
-  trIconShapes(it.type,it.w,it.d,pal).forEach(([tag,a])=>n.appendChild(el(tag,Object.assign({stroke:pal.line, 'stroke-width':1, 'vector-effect':'non-scaling-stroke'},a))));
+  trIconShapes(it.type,it.w,it.d,pal,kuh.teh.get(it)).forEach(([tag,a])=>n.appendChild(el(tag,Object.assign({stroke:pal.line, 'stroke-width':1, 'vector-effect':'non-scaling-stroke'},a))));
 }); }
 function trFurnLayer(svg,items){ return trIconLayer(svg.appendChild(el('g',{'data-tr-furn':'1'})),items); }
 // «нажал — видно название» (подписей и номеров у предметов нет, владелец TG 4115–4117); зовётся, когда схема уже на странице (масштаб берётся с экрана)
