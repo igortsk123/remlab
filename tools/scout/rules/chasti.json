@@ -1,8 +1,8 @@
 {
   "_about": "Шаг «chasti» (konveyer/shag_chasti.py): части PartLLM для цвета по частям, общий для к1–к4 (З6 плана konveyer-75-vse-01). Меры проверки меток — rules/part-llm-check.json (не дублируем).",
   "model": "partllm",
-  "obraz": "",
-  "_obraz": "Образ PartLLM на Salad — ТОЛЬКО digest ghcr.io/igortsk123/mesh-parts-trial@sha256:… (полный digest даёт директор/r2; в репозитории он не записан). Пусто — шаг Salad не запускает: «цвет не по частям: образ не задан». Новые образы без слова директора не собирать и не стартовать.",
+  "obraz": "ghcr.io/igortsk123/mesh-parts-trial@sha256:38990c3871115d2e0057ba4b2304dbe077f00eb6247faf4fa2bfd3cd45e25684",
+  "_obraz": "Образ PartLLM на Salad — ТОЛЬКО digest ghcr.io/igortsk123/mesh-parts-trial@sha256:… — тег partllm в реестре ghcr, 17,4 ГиБ (r2, 13.12; готовой stopped-группы с ним нет — шаг нужен --reuse или слово директора на новую группу). Пусто — шаг Salad не запускает: «цвет не по частям: образ не задан». Новые образы без слова директора не собирать и не стартовать.",
   "potolok_paketa": 0.5,
   "_potolok_paketa": "долл. на ОДНУ пачку (parts_trial --cap); пачек — по числу товаров / pachka_max; всё вместе не больше остатка денег прогона",
   "potolok_proby": 0.10,

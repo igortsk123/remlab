@@ -150,6 +150,8 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
+    b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
+    b['shagi'].pop('chasti')
     for s in (a, b):
         s['shagi'] = {k: v for k, v in s['shagi'].items() if k in s['poryadok']}   # описание без места в poryadok (швы З15 у к1) прогон не меняет
     ga, gb = a['shagi'].pop('gen'), b['shagi'].pop('gen')

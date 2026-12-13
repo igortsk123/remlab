@@ -83,13 +83,35 @@ def test_forma_izmenilas_chasti_schitayutsya_zanovo(tmp_path):
     assert S.run(t, _kont(tmp_path, chasti_zapusk=z)).status == 'proshla' and z.vyzovy
 
 
-def test_obraz_ne_zadan_salad_ne_zapuskaem_cvet_ne_po_chastyam(tmp_path):
+def test_obraz_ne_zadan_salad_ne_zapuskaem_cvet_ne_po_chastyam(tmp_path, monkeypatch):
+    _orig = S.pravila
+    monkeypatch.setattr(S, 'pravila', lambda path=None: {**_orig(path), 'obraz': ''})              # в правилах digest уже записан (З6): «не задан» проверяем подменой
     t, z = _tovar(tmp_path), Zapusk()
     k = K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'chasti_zapusk': z})
     r = S.run(t, k).proverit()
     assert r.status == 'ne_provereno' and r.prichina.startswith('цвет не по частям: образ PartLLM не задан') and not z.vyzovy and r.dollary == 0.0, r
     assert _otmetka(t)['po_chastyam'] is False
     assert CV._pometka_bez_chastej(t).startswith('цвет не по частям: образ')
+
+
+def test_obraz_v_pravilah_digest_partllm():
+    """З6: в rules/chasti.json — полный digest образа mesh-parts-trial (не тег): иначе Salad возьмёт «что-то другое»."""
+    import re
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-parts-trial@sha256:[0-9a-f]{64}', S.pravila()['obraz']), S.pravila()['obraz']
+
+
+def test_shagi_k1_bez_chasti():
+    """Приёмка 317 п.5 + директор 13.12: shagi.json (запуск к1 по умолчанию) БЕЗ chasti — иначе с образом PartLLM готовые товары к1 перекрасятся за деньги.
+    chasti — только в shagi-k3.json и shagi-k4.json (cvet_k2 частей не читает — в k2 шаг не нужен); shagi-k1.json не заводим."""
+    papka = os.path.dirname(os.path.abspath(S.__file__))
+    cfg = {n: json.load(open(os.path.join(papka, f), encoding='utf-8')) for n, f in (('k1', 'shagi.json'), ('k2', 'shagi-k2.json'), ('k3', 'shagi-k3.json'), ('k4', 'shagi-k4.json'))}
+    assert 'chasti' not in cfg['k1']['poryadok'] and 'chasti' not in cfg['k1']['shagi'] and 'chasti' not in cfg['k1']['obyazatelnye']
+    assert 'chasti' not in cfg['k2']['poryadok']
+    for k in ('k3', 'k4'):
+        p = cfg[k]['poryadok']
+        assert p.index('forma') < p.index('chasti') < p.index('cvet') and 'chasti' not in cfg[k]['obyazatelnye'], k
+    assert cfg['k3']['shagi']['chasti'] == cfg['k4']['shagi']['chasti']
+    assert not os.path.exists(os.path.join(papka, 'shagi-k1.json'))
 
 
 @pytest.mark.parametrize('metki, chast', [(np.zeros(N_GRANEJ, np.int32), 'частей 1'), (np.array([0] * 2 + [1] * 2 + [-1] * 8, np.int32), 'грани с частью'), (np.zeros(5, np.int32), 'меток 5, граней в форме 12')])
@@ -171,7 +193,7 @@ def test_cvet_pishet_pometku_i_hesh_chastej_menyaet_vhod_tolko_kogda_oni_est(tmp
 
 
 def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
-    cfg = json.load(open(os.path.join(HERE, '..', 'shagi.json'), encoding='utf-8'))
+    cfg = json.load(open(os.path.join(HERE, '..', 'shagi-k4.json'), encoding='utf-8'))
     p = cfg['poryadok']
     assert p.index('forma') < p.index('chasti') < p.index('cvet')
     assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_forma']
