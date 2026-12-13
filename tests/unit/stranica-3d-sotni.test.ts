@@ -11,6 +11,14 @@ const cut = (from: string, to: string) => {
   return html.slice(i, html.indexOf(to, i));
 };
 const fn = (name: string) => cut(`function ${name}(`, "\n}\n") + "\n}";
+/** Функция в одну строку — целиком своей строкой (`fn` режет по «\n}\n» и для неё захватил бы соседей). */
+const line = (name: string) => {
+  const m = html.match(new RegExp(`^function ${name}\\(.*$`, "m"));
+  if (!m) throw new Error("нет в странице: " + name);
+  return m[0];
+};
+/** Подпись площади комнаты («~» у примерной) — настоящими функциями страницы, а не заглушкой. */
+const PLOSHCHADI = ["areaIsApprox", "areaPanelRooms", "areaApprox", "areaTxt"].map(line).join("\n");
 const run = <T>(src: string, stubs: Record<string, unknown>): T =>
   new Function(...Object.keys(stubs), src)(...Object.values(stubs)) as T;
 
@@ -32,10 +40,11 @@ describe("кнопка комнаты внизу окна", () => {
 });
 
 describe("полоса комнат", () => {
-  const rooms = (odin: boolean, now: string) => {
+  const rooms = (odin: boolean, now: string, approx: string[] = []) => {
     const made: { dataset: Record<string, string>; className: string; textContent: string }[] = [];
     const nav = { id: "", textContent: "", clientWidth: 0, scrollLeft: 0, appendChild: (b: (typeof made)[number]) => made.push(b), querySelector: () => null, remove: () => {} };
-    run<void>(`${fn("vwRoomsUi")}\nvwRoomsUi();`, {
+    run<void>(`${PLOSHCHADI}\n${fn("vwRoomsUi")}\nvwRoomsUi();`, {
+      D: { apartment_rooms: approx.map((id) => ({ id, area_approx: true })) },
       vidOdin: () => odin, vwKvartira: () => false, cur: 0, allVariants: () => [{ room: now }], roomIdOf: (v: { room: string }) => v.room, vwGoRoom: () => {},
       homeRooms: () => [{ id: "living", title: "Гостиная", areaM2: 19 }, { id: "kitchen", title: "Кухня", areaM2: null }], homeM2: (a: number) => `${a} м²`,
       window: { __vidyKvartiry: { has: () => true } },
@@ -46,6 +55,9 @@ describe("полоса комнат", () => {
   it("названия с площадью, текущая подсвечена; на /demo и во встройке полосы нет", () => {
     expect(rooms(true, "kitchen")).toEqual(["Гостиная 19 м²", "Кухня*"]);
     expect(rooms(false, "kitchen")).toEqual([]);
+  });
+  it("примерная площадь подписана «~»", () => {
+    expect(rooms(true, "kitchen", ["living"])).toEqual(["Гостиная ~19 м²", "Кухня*"]);
   });
 });
 
