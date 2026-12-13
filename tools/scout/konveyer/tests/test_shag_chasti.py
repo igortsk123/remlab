@@ -2,6 +2,7 @@
 Нужны numpy и trimesh (job конвейера с шагом цвета)."""
 import json
 import os
+import re
 import types
 import sys
 
@@ -160,6 +161,15 @@ def test_model_iz_koda_chastej_net_ne_primenyaetsya(tmp_path):
     z = Zapusk()
     r = S.run(t, _kont(tmp_path, chasti_zapusk=z)).proverit()
     assert r.status == 'ne_primenyaetsya' and not z.vyzovy and S.bez_mashiny(t)
+
+
+def test_shag_odnoj_pachkoj_i_noda_ne_dolshe_predela():
+    """13.12: 26 товаров двумя пачками по 13 — образ 17,4 ГиБ качался дважды. Одна пачка на шаг, но не дольше, чем драйвер держит ноду, и не больше 60 мин."""
+    R = S.pravila()
+    assert len(S._porcii(list(range(26)), R['pachka_max'])) == 1
+    with open(os.path.join(REPO, 'tools', 'scout', 'salad', 'parts', 'parts_trial.py'), encoding='utf-8') as f:
+        predel_min = int(re.search(r"'--max-min', type=int, default=(\d+)", f.read())[1])
+    assert R['pachka_max'] * R['sekund_na_model'] / 60 + 5 <= predel_min <= 60      # 5 мин — от running до первого задания, с запасом
 
 
 def test_pachki_po_pachka_max_i_potolok_na_pachku(tmp_path, monkeypatch):
