@@ -51,3 +51,8 @@ def test_upak_beret_formu_potom_postavlennuyu_a_syroj_ne_beret():
     assert _vhod_upak({'glb_syroy': 's', 'glb_postavlen': 'p'}) == 'p'
     assert _vhod_upak({'glb_syroy': 's'}) is None                                        # нет ровного файла — упаковке нечего брать (не проверено), кривая не идёт на страницу
     assert _vhod_upak({'glb_syroy': 's', 'glb_shvy': 'sh', 'glb_cvet': 'c'}) == 'c'      # потом, когда цвет посчитан, — он
+
+
+def test_klyuch_konvejera_bez_chastej_ravno_k4_dengi_k4():
+    assert R.KLYUCH_KONVEJERA['shagi-k4-bez-chastej'] == R.KLYUCH_KONVEJERA['shagi-k4'] == 'k4'    # деньги/ворота/счёт — по ключу k4, не по «минимуму всех»
+    assert R.pravila_partii('shagi-k4-bez-chastej') == R.pravila_partii('shagi-k4')

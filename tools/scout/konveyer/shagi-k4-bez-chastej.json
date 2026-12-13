@@ -2,6 +2,7 @@
  "_about": "К4 БЕЗ частей и цвета (директор common 13.12 13:59): товар попадает на страницу сразу после формы — до Salad-частей. Те же шаги put/gen/forma/upak/list, что в shagi-k4.json; шагов shvy, chasti, cvet нет. Вход упаковки по цепочке: glb_cvet → glb_forma (форма принята) → glb_postavlen (форма «на глаз»/брак: поставленная, ровная, по карточке). Сырой glb_syroy в цепочке НЕТ намеренно: кривая модель на страницу не идёт — нет ровного файла, упаковка даёт «не проверено». Поставленный пишется всегда только после 6а (pochinka6a-postavlen-1213, влитие r7). Потом тот же поток к4 (shagi-k4.json) дописывает швы, части и цвет: вход упаковки сменится, upak и list пересчитаются. Правки общих шагов в shagi-k4.json переносить сюда (следит test_shagi_k4_bez_chastej).",
  "dop": {
   "cvet_tolko_po_chastyam": true,
+  "cvet_odin_cvet_bez_chastej": true,
   "ploshchadka": "clore",
   "clore_konvejer": "k4",
   "clore_mashin": 1
