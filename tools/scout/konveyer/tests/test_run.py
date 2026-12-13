@@ -179,6 +179,22 @@ def test_smena_vhoda_i_otkaz():
         assert s['tovary'][N2]['itog'] == 'ne_gotovo' and 'наклон' in s['tovary'][N2]['prichina']
 
 
+def test_neobyazatelnyj_shag_ne_proveren_pachka_ne_padaet():
+    """Части (необязательный платный шаг) «не проверено», обязательные прошли: паспорт пишется «не проверено», остальные товары считаются (13.12, товар 979270)."""
+    cfg = {**CFG, 'poryadok': ['put', 'gen', 'forma', 'chasti'],
+           'shagi': {**CFG['shagi'], 'chasti': {'modul': 'x.chasti', 'vhod': ['glb'], 'popytka': [], 'mashina': False, 'versiya': '1'}}}
+
+    def chasti(t, k):
+        return K.ne_provereno('части не посчитаны: нужна машина')
+
+    with remlab_tmp.tmpdir('konv-') as d:
+        s = R.vypolnit([N1, N2], kont(d), cfg, {**mk_shagi(), 'chasti': (chasti, '1')}, log=tihij)
+        assert s['itogi'] == {'ne_provereno': 2}, s['itogi']
+        for n in (N1, N2):
+            p = P.Pasport.otkryt(K.papka_tovara(d, n), n)
+            assert p.d['itog']['status'] == 'ne_provereno' and 'chasti' in p.d['itog']['prichina']
+
+
 def test_smena_koda_platnogo_shaga_ne_zhzhet_i_ne_teryaet():
     '''Потеря 258224 (12.12): после правки кода платный gen пересчитался, дал отказ — и затёр готовый результат. Код-только-смена платного шага — 0 пересчётов; файлы целы.'''
     with remlab_tmp.tmpdir('konv-') as d:

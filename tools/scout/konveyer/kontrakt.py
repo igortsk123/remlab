@@ -304,15 +304,16 @@ def na_proverke(z: dict | None) -> bool:
 # ---------- итог товара ----------
 
 def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_diske: str | None, sha_tel: str | None = None) -> dict:
-    """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги `proshla`/`ne_primenyaetsya`
-    и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи НИКОГДА не дают «готово»."""
+    """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги и все записанные необязательные (швы, части)
+    `proshla`/`ne_primenyaetsya` и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи обязательного НИКОГДА не дают «готово»."""
     itog = {'status': 'ne_provereno', 'prichina': '', 'sha_glb': sha_zapisannyj, 'sha_glb_tel': sha_tel}
-    for imya in obyazatelnye:
+    shagi = list(obyazatelnye) + [imya for imya in zapisi if imya not in obyazatelnye]     # как проверка паспорта: «готово» с незачтённым шагом не пишется
+    for imya in shagi:
         z = zapisi.get(imya)
         if z is not None and z.get('status') == 'ne_proshla' and not na_proverke(z):
             itog.update(status='ne_gotovo', prichina=f'шаг {imya}: {z.get("prichina", "")}'.strip())
             return itog
-    for imya in obyazatelnye:
+    for imya in shagi:
         z = zapisi.get(imya)
         if z is None:
             itog['prichina'] = f'шаг {imya} не выполнялся'
