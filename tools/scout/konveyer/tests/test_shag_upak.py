@@ -365,3 +365,8 @@ def test_porcha_tekstury_vnutri_silueta_ne_razbavlyaetsya_fonom():
     po_ramke, vnutri = U.ssim_kadrov(celaya, isporchena), U.ssim_vnutri(celaya, isporchena)
     assert U.ssim_vnutri(celaya, celaya) == 1.0 and vnutri < po_ramke - 0.3, (po_ramke, vnutri)
     assert U.ssim_vnutri(Image.new('RGBA', (50, 50)), Image.new('RGBA', (50, 50))) is None
+
+
+def test_predel_vesa_odin_dlya_upakovki_i_stranicy():
+    from tools.scout.konveyer import shag_upak, stranica
+    assert shag_upak.LIMIT_BYTES == stranica.LIM == 5_000_000
