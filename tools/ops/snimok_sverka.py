@@ -7,13 +7,20 @@
 (лишние файлы в папке не мешают, как и в бою), хеш самого SHA256SUMS с указателем, наличие `SNAP_NUZHNYE`. Модель, сеть и запись не использует — только чтение.
 
     python3 tools/ops/snimok_sverka.py [--snap ПУТЬ] [--zhivoy УКАЗАТЕЛЬ] [--json]
-Выход: 0 — сошлось; 1 — нет (список файлов и причин: человеку — строками, `--json` — {"ok", "dir", "name", "files", "bad", "prichiny", "sums_sha"})."""
+Выход: 0 — сошлось; 1 — нет (список файлов и причин: человеку — строками, `--json` — {"ok", "dir", "name", "files", "bad", "prichiny", "sums_sha", "vybor"}).
+
+Ещё одна сверка (советник 17 § 4, 13.12): выбор учёток (`porog.nedelya` файла UCHETKI_RULES) не выше действующего стопа читалки снимка (`vybor_vyshe_stopa`).
+Выше — строка «❗ …» в выводе (её видит обход) и в журнале воркера при старте; код выхода она не меняет: 1 — только про снимок."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
+import shlex
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,6 +54,54 @@ def proverit(spec: str | None = None, zhivoy: str | None = None) -> dict:
     return r
 
 
+SLUZHBA = 'remlab-trial-worker'
+
+
+def okruzhenie_sluzhby(unit: str = SLUZHBA) -> dict:
+    """`Environment=` живой службы воркера: обход зовёт сторожа из своей оболочки, где UCHETKI_RULES и OPUS_AGENT_WEEK_* нет. Нет systemd или службы — {}."""
+    try:
+        out = subprocess.run(['systemctl', '--user', 'show', unit, '-p', 'Environment', '--value'], capture_output=True, text=True, timeout=10).stdout
+        return dict(x.split('=', 1) for x in shlex.split(out) if '=' in x)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def stop_chitalki(src: str, env, now: float) -> tuple[int, str]:
+    """С какого % недели читалка с таким `opus_agent.py` встаёт сегодня (UTC) → (%, почему) — те же условия, что `opus_agent.gate`."""
+    m = re.search(r'^WEEK_STOP\s*=\s*(\d+)', src, re.M)
+    if not m:
+        raise ValueError('в opus_agent.py снимка нет WEEK_STOP')
+    stop = int(m.group(1))
+    if 'def week_allow' not in src:
+        return stop, 'WEEK_STOP снимка, разовых допусков он не знает'
+    import opus_agent as AG                                    # только разбор строки допуска
+    hard = int((env.get('OPUS_AGENT_WEEK_HARD') or '').strip() or stop)
+    allow = AG.week_allow(env.get('OPUS_AGENT_WEEK_ALLOW') or '')
+    if allow is None:
+        return min(stop, hard), 'WEEK_STOP снимка, допуска нет'
+    if time.strftime('%Y-%m-%d', time.gmtime(now)) not in allow['dates']:
+        return min(stop, hard), 'допуск %s на %s — не на сегодня' % (allow['tg'], '/'.join(allow['dates']))
+    return hard, 'живой допуск %s, потолок OPUS_AGENT_WEEK_HARD' % allow['tg']
+
+
+def vybor_vyshe_stopa(spec: str | None = None, env=None, now: float | None = None, zhivoy: str | None = None) -> str:
+    """'' — тихо; иначе строка тревоги: учётки выбираются до большего % недели, чем тот, с которого читалка живого снимка встаёт. Только чтение, не бросает."""
+    env = os.environ if env is None else env
+    try:
+        d, _ = TE.snapshot_dir(spec or env.get('TRIAL_ETAZHI_SNAP') or None, zhivoy or env.get('TRIAL_ETAZHI_ZHIVOY') or None)
+        agent = Path(d) / 'tools' / 'floorplan' / 'opus_agent.py'
+        if not agent.is_file():                                # снимок без читалки-агента падает на чтении сам, громко
+            return ''
+        stop, kak = stop_chitalki(agent.read_text(encoding='utf-8'), env, time.time() if now is None else now)
+        import uchetki
+        vybor = uchetki.thresholds(uchetki.load_rules(env.get('UCHETKI_RULES') or uchetki.RULES_DEFAULT), env)[1]
+    except Exception as e:  # noqa: BLE001
+        return 'выбор учёток и стоп читалки не сверены: %s: %s' % (type(e).__name__, str(getattr(e, 'detail', e))[:200])
+    if vybor <= stop:
+        return ''
+    return 'выбор учёток берёт учётку, пока неделя < %d %%, а читалка снимка %s встаёт с %d %% (%s) — задания упрутся в стоп' % (vybor, Path(d).name, stop, kak)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='сверка ЖИВОГО снимка /try с его SHA256SUMS (как боевой resolve_snapshot)')
     ap.add_argument('--snap', help='папка снимка или указатель (по умолчанию — как у боевого /try: TRIAL_ETAZHI_SNAP, иначе ZHIVOY)')
@@ -54,6 +109,7 @@ def main(argv=None) -> int:
     ap.add_argument('--json', action='store_true', help='вывод одним JSON')
     a = ap.parse_args(argv)
     r = proverit(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None, a.zhivoy)
+    r['vybor'] = vybor_vyshe_stopa(a.snap, {**os.environ, **okruzhenie_sluzhby()}, zhivoy=a.zhivoy)
     if a.json:
         print(json.dumps(r, ensure_ascii=False))
     elif r['ok']:
@@ -62,6 +118,8 @@ def main(argv=None) -> int:
         print('❗ снимок %s НЕ сходится: %s' % (r['name'] or '(не найден)', '; '.join(r['prichiny'])))
         for f in r['bad']:
             print('  - ' + f)
+    if r['vybor'] and not a.json:
+        print('❗ ' + r['vybor'])
     return 0 if r['ok'] else 1
 
 
