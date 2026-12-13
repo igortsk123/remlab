@@ -47,8 +47,18 @@ class Fake:
         Fake.zapisi.append(('BLOB', IA.sha(data), data))
         return IA.sha(data)
 
+    def stream(self, digest):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as t:
+            data = b'ID=ubuntu\nVERSION_ID="24.04"\n'
+            ti = tarfile.TarInfo('usr/lib/os-release')
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+        buf.seek(0)
+        return buf
 
-def tar_sloya(path, mtime, lishnee=True):
+
+def tar_sloya(path, mtime, lishnee=True, distro=None):
     with tarfile.open(path, 'w') as t:
         def add(name, data=None, mode=0o755):
             ti = tarfile.TarInfo(name)
@@ -63,6 +73,8 @@ def tar_sloya(path, mtime, lishnee=True):
             add('opt', mode=0o700)
             add('etc/passwd', b'chuzhoe', 0o644)
         add('opt/clore')
+        if distro:
+            add('opt/clore/distro', distro.encode() + b'\n', 0o644)
         add('opt/clore/entrypoint.sh', b'#!/bin/bash\n', 0o755)
         add('opt/clore/authorized_keys', b'ssh-ed25519 AAAA x\n', 0o644)
 
@@ -105,6 +117,13 @@ with tempfile.TemporaryDirectory() as d:
     ok(m['opt/clore/entrypoint.sh'] == (0o755, 0) and m['opt/clore/authorized_keys'] == (0o644, 0), 'права из tar, владелец root')
     ok(zapusk([*obshchee, '--tar', a, '--only', 'var'])[0] not in (0, None) and not Fake.zapisi, '−контроль: под --only пусто → отказ без записи')
     ok(zapusk(['--base', 'ghcr.io/o/r@sha256:' + 'a' * 64, '--tag', 't', '--tar', a])[0] not in (0, None), '−контроль: --tar без --only → отказ')
+    s24, s22 = os.path.join(d, 's24.tar'), os.path.join(d, 's22.tar')
+    tar_sloya(s24, 1, distro='ubuntu 24.04')
+    tar_sloya(s22, 1, distro='ubuntu 22.04')
+    k4, v4 = zapusk([*obshchee, '--tar', s24, '--dry-run'])
+    ok(k4 == 0 and 'ubuntu 24.04' in v4 and "Cmd=['bash', '/opt/clore/entrypoint.sh']" in v4, 'слой под дистрибутив основы принят; сухой прогон показывает Cmd нового конфига')
+    k5, _v5 = zapusk([*obshchee, '--tar', s22])
+    ok(k5 not in (0, None) and not Fake.zapisi, '−контроль: слой 22.04 на основу 24.04 → отказ без записи')
 
 doc = open(os.path.join(HERE, 'trellis', 'Dockerfile.clore'), encoding='utf-8').read()
 shag = open(os.path.join(HERE, '..', 'konveyer', 'shag_gen.py'), encoding='utf-8').read()
@@ -112,7 +131,9 @@ osnova = re.search(r"^IMAGE = '([^']+)'", shag, re.M).group(1)
 ok(re.search(r'^ARG BASE=(\S+)', doc, re.M).group(1) == osnova, 'основа Dockerfile.clore = shag_gen.IMAGE (сменили образ конвейера — пересобрать и под Clore)')
 vhod = open(os.path.join(HERE, 'trellis', 'clore_entrypoint.sh'), encoding='utf-8').read()
 ok('PasswordAuthentication=no' in vhod and 'PermitRootLogin=prohibit-password' in vhod, 'вход только по ключу')
-ok('worker_trellis.py' in vhod and '/usr/sbin/sshd' in vhod, 'поднимает и sshd, и воркер')
+kod = [x.strip() for x in vhod.splitlines() if x.strip() and not x.lstrip().startswith('#')]
+ok('/usr/sbin/sshd' in vhod and kod[-1] == 'exec sleep infinity' and not any('worker' in x or 'python' in x for x in kod), 'поднимает только sshd и ждёт; воркер из основы не запускает')
+ok('ARG DEBS_FROM=ubuntu:24.04' in doc and 'FROM ${DEBS_FROM} AS debs' in doc, 'выпуск пакетов задаётся DEBS_FROM')
 ok('ssh-ed25519 ' not in doc + vhod and 'PRIVATE KEY' not in doc + vhod, 'ключей в репозитории нет')
 
 print('всё в норме' if not FAILS else f'ПРОВАЛОВ: {len(FAILS)}')

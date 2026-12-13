@@ -12,7 +12,8 @@
 
 Готовый слой (T-20261213-clore): `--tar sloj.tar --only opt/clore` вместо списка файлов — берутся только записи под `--only`, права из tar сохраняются, владелец
 root, время 0; `--cmd '["bash","/opt/clore/entrypoint.sh"]'` меняет команду запуска образа. С `--tar` digest образа повторяется от прогона к прогону.
-`--dry-run` читает открытый образ БЕЗ ключа и ничего не пишет.
+Есть в слое файл `<only>/distro` («ubuntu 24.04») → сверяется с `/etc/os-release` нижнего слоя основы (качается только он), не совпало — отказ: deb-пакеты
+чужого выпуска на машине молча не встанут. `--dry-run` ничего не пишет; открытый образ читает БЕЗ ключа, закрытый — со входом.
 
 Печатает ссылку на новый образ `repo@sha256:<digest манифеста>` — её и передавать группе (`queue_setup.py --image`). Образ другой основы (docker-манифест
 вместо OCI) поддержан: тип слоя берётся от основы. Многоплатформенный индекс не поддержан (наши образы — один amd64-манифест) — отказ с причиной.
@@ -81,6 +82,12 @@ class Reg:
                 return e.code, e.read(), e.headers
             raise RuntimeError(f'{method} {url.split("?")[0]} → HTTP {e.code}: {e.read()[:200]!r}') from e
 
+    def stream(self, digest: str):
+        """Тело блоба потоком (слой читаем не целиком)."""
+        if self.tok is None:
+            self.tok = self._token()
+        return urllib.request.urlopen(urllib.request.Request(f'https://{self.host}/v2/{self.repo}/blobs/{digest}', headers={'Authorization': f'Bearer {self.tok}'}), timeout=600)
+
     def blob_exists(self, digest: str) -> bool:
         try:
             self.call('HEAD', f'/v2/{self.repo}/blobs/{digest}')
@@ -140,6 +147,25 @@ def layer_from_tar(path: str, only: str) -> tuple[bytes, str]:
     return gz.getvalue(), sha(tar)
 
 
+def distro_sloya(path: str, only: str) -> str | None:
+    """Под какой выпуск собраны пакеты слоя: содержимое `<only>/distro`."""
+    with tarfile.open(path) as t:
+        for m in t.getmembers():
+            if m.isfile() and m.name.removeprefix('./') == only.strip('/') + '/distro':
+                return t.extractfile(m).read().decode().strip()
+    return None
+
+
+def distro_osnovy(reg, man: dict) -> str | None:
+    """«ubuntu 24.04» из os-release нижнего слоя основы."""
+    with reg.stream(man['layers'][0]['digest']) as r, tarfile.open(fileobj=r, mode='r|*') as t:
+        for m in t:
+            if m.isfile() and m.name.removeprefix('./') in ('etc/os-release', 'usr/lib/os-release'):
+                kv = dict(x.split('=', 1) for x in t.extractfile(m).read().decode().splitlines() if '=' in x)
+                return f'{kv.get("ID", "").strip(chr(34))} {kv.get("VERSION_ID", "").strip(chr(34))}'.strip()
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--base', required=True)
@@ -160,11 +186,23 @@ def main() -> int:
         ap.error('--cmd — непустой JSON-список строк')
     host, repo, ref = split_ref(a.base)
     reg = Reg(host, repo, anon=a.dry_run)
-    _, mbytes, _ = reg.call('GET', f'/v2/{repo}/manifests/{ref}', headers={'Accept': ACCEPT})
+    try:
+        _, mbytes, _ = reg.call('GET', f'/v2/{repo}/manifests/{ref}', headers={'Accept': ACCEPT})
+    except (RuntimeError, urllib.error.HTTPError):
+        if not a.dry_run:
+            raise
+        reg = Reg(host, repo)                                               # закрытый пакет: читаем со входом
+        _, mbytes, _ = reg.call('GET', f'/v2/{repo}/manifests/{ref}', headers={'Accept': ACCEPT})
     man = json.loads(mbytes)
     if 'layers' not in man:
         sys.exit(f'основа — не одиночный манифест ({man.get("mediaType")}): индекс платформ не поддержан')
     _, cbytes, _ = reg.call('GET', f'/v2/{repo}/blobs/{man["config"]["digest"]}')
+    nado = distro_sloya(a.tar, a.only) if a.tar else None
+    if nado:
+        est = distro_osnovy(reg, man)
+        if est != nado:
+            sys.exit(f'слой собран под «{nado}», а основа — «{est}»: соберите слой с --build-arg DEBS_FROM под основу')
+        print(f'дистрибутив слоя и основы: {est}')
     cfg = json.loads(cbytes)
     layer, diff_id = layer_from_tar(a.tar, a.only) if a.tar else make_layer(a.files, a.dest)
     kogda = cfg.get('created') if a.tar else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
@@ -182,6 +220,7 @@ def main() -> int:
            'config': {'mediaType': man['config']['mediaType'], 'digest': cd, 'size': len(cfg_bytes)},
            'layers': man['layers'] + [{'mediaType': ltype, 'digest': ld, 'size': len(layer)}]}
     nb = json.dumps(new, separators=(',', ':')).encode()
+    print(f'новый конфиг: Entrypoint={cfg.get("config", {}).get("Entrypoint")} Cmd={cfg.get("config", {}).get("Cmd")}')
     if a.dry_run:
         print(f'dry-run: в реестр не пишу; был бы {host}/{repo}@{sha(nb)}')
         return 0
