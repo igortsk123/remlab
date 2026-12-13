@@ -8,6 +8,7 @@
      "common_files": ["/abs/runner.py"], "cmd": ["python", "-B", "/abs/runner.py", "{data}", "{arg}"], "env": {…}, "timeout_s": 1800,
      "ignore_keys": ["sek"], "time_text_keys": ["log"],                                    что не считается различием
      "control": "<id задания>", "control_ref": "/",                                        контрольное задание и откуда брать эталон
+     "procs": 3,                        сколько заданий одновременно на машине, если задание тяжёлое по памяти (по умолчанию — по числу vCPU)
      "jobs": [{"id": "…", "files": ["/abs/вход"], "data": {…}, "args": {"arg": "q0"}, "outputs": ["/abs/папка"], "weight": 190}]}
 Пути на машине те же, что локально; выход складывается в `--out/<путь без ведущей «/»>`.
 
@@ -129,6 +130,11 @@ def spec_problems(spec: dict) -> list[str]:
             if not _bad_path(p) and not os.path.exists(under(spec['control_ref'], p)):
                 out.append(f'control: нет локального эталона {under(spec["control_ref"], p)} — сначала посчитать контрольное задание у себя')
     return out
+
+
+def procs_mashiny(spec: dict, cpu: int) -> int:
+    """Сколько заданий одновременно на машине: `procs` из задания (тяжёлые по памяти), не больше числа vCPU."""
+    return max(1, min(int(spec.get('procs') or cpu), cpu))
 
 
 def pack(paths: list[str]) -> str:
@@ -810,7 +816,7 @@ def run_cmd(a, spec: dict) -> int:
     command, worker_z = KW.bundle(WORKER)
     stamp = time.strftime('%m%d%H%M%S', time.gmtime())
     names = group_names(a.groups, stamp)
-    env = {'PORT': str(PORT), 'KIT_WORKER_Z': worker_z, 'PROCS': str(resources['cpu']), 'MAX_LIFETIME_S': str(int(a.max_min * 60) + 300), 'IDLE_S': '600'}
+    env = {'PORT': str(PORT), 'KIT_WORKER_Z': worker_z, 'PROCS': str(procs_mashiny(spec, resources['cpu'])), 'MAX_LIFETIME_S': str(int(a.max_min * 60) + 300), 'IDLE_S': '600'}
 
     def body(name, t, cid):
         return KD.group_body(name, a.image, t, cid, PORT, env, MG.ghcr_auth(), command, work_type=WORK_TYPE, variant=VARIANT, card=card)
