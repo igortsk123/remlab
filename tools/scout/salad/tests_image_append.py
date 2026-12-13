@@ -11,6 +11,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import image_append as IA  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+import remlab_tmp  # noqa: E402  временное теста — на диске, папка убирается при выходе (T-20261107-13)
+remlab_tmp.use('tests_image_append')
 
 FAILS = []
 
