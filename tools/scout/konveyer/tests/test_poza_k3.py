@@ -285,3 +285,20 @@ def test_shagi_k3_chasti_posle_formy_pered_cvetom_kak_v_obshchih():
     a, b = k3['shagi']['chasti'], k4['shagi']['chasti']
     assert (a['modul'], a['mashina'], a['ocenka_dollary']) == (b['modul'], b['mashina'], b['ocenka_dollary']) and a['vhod'] == ['glb_forma']
     assert 'chasti' not in k3['obyazatelnye']                 # нет частей — не брак, товар идёт дальше
+
+
+@pytest.mark.parametrize('dop,ozhidaem', [({}, None), ({'k3_tier_formy': 'medium'}, 'medium')])
+def test_stupen_form_iz_dop(tmp_path, monkeypatch, dop, ozhidaem):
+    rgba = tmp_path / 'rgba.png'
+    rgba.write_bytes(b'png')
+    vidno = []
+
+    def drajver(kontekst, root, suf, klyuchi, tovary, potolok, out):
+        vidno.append(klyuchi[klyuchi.index('--tier') + 1] if '--tier' in klyuchi else None)
+        return 0.0
+
+    monkeypatch.setattr(G, '_drajver', drajver)
+    monkeypatch.setattr(G, '_gotovaya_forma_hy', lambda *a: None)
+    x = {'nomer': 'd:1', 'k': 'd_1', 'var': '', 'seed': 42, 'rgba': str(rgba), 'row': {}, 'dollary': 0.0}
+    G._formy_hy(types.SimpleNamespace(dop=dop, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
+    assert vidno == [ozhidaem]
