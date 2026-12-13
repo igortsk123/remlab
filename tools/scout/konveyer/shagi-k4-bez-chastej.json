@@ -1,0 +1,101 @@
+{
+ "_about": "К4 БЕЗ частей и цвета (директор common 13.12 13:59): товар попадает на страницу сразу после формы — до Salad-частей. Те же шаги put/gen/forma/upak/list, что в shagi-k4.json; шагов shvy, chasti, cvet нет. Вход упаковки по цепочке: glb_cvet → glb_forma (форма принята) → glb_postavlen (форма «на глаз»/брак: поставленная, ровная, по карточке). Сырой glb_syroy в цепочке НЕТ намеренно: кривая модель на страницу не идёт — нет ровного файла, упаковка даёт «не проверено». Поставленный пишется всегда только после 6а (pochinka6a-postavlen-1213, влитие r7). Потом тот же поток к4 (shagi-k4.json) дописывает швы, части и цвет: вход упаковки сменится, upak и list пересчитаются. Правки общих шагов в shagi-k4.json переносить сюда (следит test_shagi_k4_bez_chastej).",
+ "dop": {
+  "cvet_tolko_po_chastyam": true,
+  "ploshchadka": "clore",
+  "clore_konvejer": "k4",
+  "clore_mashin": 1
+ },
+ "poryadok": [
+  "put",
+  "gen",
+  "forma",
+  "upak",
+  "list"
+ ],
+ "obyazatelnye": [
+  "put",
+  "gen",
+  "forma",
+  "upak",
+  "list"
+ ],
+ "ostanovka_posle_otkaza": true,
+ "posle_otkaza": [
+  "upak",
+  "list"
+ ],
+ "zamena_vhoda": {
+  "glb_cvet": "glb_forma",
+  "glb_forma": "glb_postavlen",
+  "glb": "glb_cvet"
+ },
+ "shagi": {
+  "put": {
+   "modul": "tools.scout.konveyer.shag_put",
+   "vhod": [],
+   "popytka": [
+    "put",
+    "foto_glavnoe"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"
+  },
+  "gen": {
+   "modul": "tools.scout.konveyer.shag_gen_k4",
+   "vhod": [
+    "rgba"
+   ],
+   "popytka": [
+    "put",
+    "foto_glavnoe",
+    "seed_formy_plus",
+    "seed_tekstury_plus"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.07,
+   "versiya": "1",
+   "_about": "WanGP на Salad: форма Hunyuan3D 2.1 по одному фото → покраска Pixal3D; кладёт glb_syroy, в паспорте gen.forma_glb; сетка в кадре Hunyuan"
+  },
+  "forma": {
+   "modul": "tools.scout.konveyer.shag_forma",
+   "vhod": [
+    "glb_syroy",
+    "rgba"
+   ],
+   "popytka": [
+    "povorot_kodom"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "2",
+   "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
+  },
+  "upak": {
+   "modul": "tools.scout.konveyer.shag_upak",
+   "vhod": [
+    "glb_cvet"
+   ],
+   "popytka": [
+    "stupen_upak"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"
+  },
+  "list": {
+   "modul": "tools.scout.konveyer.list",
+   "vhod": [
+    "glb",
+    "rgba"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "лист для глаза на three.js тура: кадр в комнате и числа цвета ΔL/ΔE, 6 сторон без света и при свете тура, стыки крупно; кладёт list"
+  }
+ }
+}
