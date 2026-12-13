@@ -65,7 +65,8 @@ def _na_stranice(papka, klyuch, out, byli=None, **istochniki):
     """Товар на странице конвейеров по настоящей записи вкладки из konvejery.json; источники заменены временными. → (товар, показанные версии)."""
     with open(os.path.join(TUT, 'konvejery.json'), encoding='utf-8') as f:
         k = next(x for x in json.load(f)['konvejery'] if x['klyuch'] == klyuch)
-    k = dict({a: z for a, z in k.items() if a not in ('progony', 'modeli', 'itogi', 'pereschet')}, progony=[str(papka)], **istochniki)
+    svoi = ('progony', 'modeli', 'itogi', 'pereschet', 'komnata', 'ne_brat')      # пути DEV (/mnt/hdd, ~/remlab-logs) тест не читает и не пишет
+    k = dict({a: z for a, z in k.items() if a not in svoi}, progony=[str(papka)], **istochniki)
     t = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), byli or {}, {}, str(out))[N]
     return t, SK.pokazat(t)
 
