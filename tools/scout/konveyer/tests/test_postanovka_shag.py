@@ -102,3 +102,76 @@ def test_volny_fasada_vorota_pometka_ne_brak(monkeypatch):
     assert sh['status'] == 'ne_provereno' and txt is None
     sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, dict(PO.DEFAULTS, volny_vorota=False))
     assert sh['status'] == 'vyklyuchen' and txt is None
+
+
+def _komod_na_nozhkah(nozhki_mm):
+    """Комод 1,6 × 0,4 м на пяти ножках (положение как у комода 15473120): корпус ровный, у каждой ножки свой зазор над полом, мм. Вершины — метры, y вверх."""
+    import mesh_c_pose as MP
+    tv, tf = MP._box([1.6, 0.66, 0.4])
+    parts = [(tv + [0, 0.15 + 0.33, 0], tf)]
+    for (x, z), gap in zip([(-0.77, -0.13), (-0.74, 0.10), (0.0, 0.01), (0.77, -0.15), (0.76, 0.13)], nozhki_mm):
+        h = 0.15 - gap / 1000
+        lv, lf = MP._box([0.04, h, 0.04])
+        parts.append((lv + [x, 0.15 - h / 2, z], lf))
+    v = np.concatenate([p[0] for p in parts])
+    f, base = [], 0
+    for pv, pf in parts:
+        f.append(pf + base)
+        base += len(pv)
+    return v, np.concatenate(f)
+
+
+def test_visyachaya_nozhka_ne_brak_esli_telo_stoit_na_ostalnyh():
+    """Комод 15473120 (k2): одна ножка короче на 20 мм, четыре на полу, центр массы внутри их опоры → пометка «глазом», не твёрдый брак."""
+    kar = {'role': 'комод', 'name': 'Комод', 'card_cm': None}
+    v, f = _komod_na_nozhkah([0, 0, 0, 0, 20])
+    o, why = PO.opory(v, f, kar, PO.DEFAULTS)
+    assert why is None and o['ok'] and o['polosa'] == 'glazom' and o['stoit_na_ostalnyh']['stoit'] and o['visyat'] == 1, o
+    assert 'стоит на 4' in o['zametka']
+    off = dict(PO.DEFAULTS, noga_stoit_na_ostalnyh=False)                                      # выключатель: прежнее поведение — брак
+    assert PO.opory(v, f, kar, off)[1] is not None
+
+
+def test_visyachaya_nozhka_brak_esli_telo_ne_stoit():
+    """Две ножки у одного края висят, на полу только три с другой стороны (центр массы на краю опоры, не внутри) — брак как прежде; слишком большой зазор тоже."""
+    kar = {'role': 'комод', 'name': 'Комод', 'card_cm': None}
+    v, f = _komod_na_nozhkah([0, 0, 0, 20, 20])                                                 # на полу три ножки с одного края: центр массы на краю опоры
+    assert PO.opory(v, f, kar, PO.DEFAULTS)[1] is not None
+    v, f = _komod_na_nozhkah([0, 0, 0, 0, 40])                                                  # 40 мм > 4 % высоты (0,81 м → 32 мм): слишком высоко, брак
+    assert PO.opory(v, f, kar, PO.DEFAULTS)[1] is not None
+
+
+def test_visyachaya_nozhka_brak_esli_na_polu_odna_nozhka():
+    """Стол 864005 (k2, глазом — настоящий брак): ножки 12–26 мм над полом, на полу одна: «три низшие» не пол — тело качается, брак как прежде."""
+    kar = {'role': 'комод', 'name': 'Комод', 'card_cm': None}
+    v, f = _komod_na_nozhkah([20, 12, 0, 12, 23])
+    o, why = PO.opory(v, f, kar, PO.DEFAULTS)
+    assert why is not None and not o['stoit_na_ostalnyh']['stoit'] and 'на полу 1' in o['stoit_na_ostalnyh']['tekst'], o
+
+
+def _srezy(forma, n_srezov=8, tochek=300):
+    """Облако вершин (y вверх): круглые срезы радиуса r(h) или квадратные 0,7 × 0,7 м; для проверки `krugloe_v_plane`."""
+    rng = np.random.default_rng(1)
+    pts = []
+    for i in range(n_srezov):
+        y = 0.05 * i
+        t = rng.uniform(0, 2 * np.pi, tochek)
+        if forma == 'krug':
+            r = 0.35 - 0.02 * i
+            pts.append(np.c_[r * np.cos(t), np.full(tochek, y), r * np.sin(t)])
+        else:                                                                                      # граница квадрата: точки по периметру
+            s = rng.uniform(-0.35, 0.35, tochek)
+            side = rng.integers(0, 4, tochek)
+            x = np.where(side == 0, -0.35, np.where(side == 1, 0.35, s))
+            z = np.where(side == 2, -0.35, np.where(side == 3, 0.35, s))
+            pts.append(np.c_[x, np.full(tochek, y), z])
+    return np.concatenate(pts)
+
+
+def test_krugloe_v_plane_stol_na_konuse_da_kvadrat_net():
+    """Круглый столик 122989 (на конусе): перёд не нужен — тело вращения; квадратный стол — не круглое, перёд решает нейросеть, как прежде."""
+    ok, rep = PO.krugloe_v_plane(_srezy('krug'), PO.DEFAULTS, [70.0, 40.0, 70.0])
+    assert ok and rep['cv_tela'] < 0.01, rep
+    ok, rep = PO.krugloe_v_plane(_srezy('kvadrat'), PO.DEFAULTS, [70.0, 40.0, 70.0])
+    assert not ok and rep['cv_tela'] > 0.05, rep
+    assert not PO.krugloe_v_plane(_srezy('krug'), PO.DEFAULTS, [120.0, 40.0, 70.0])[0]               # круг по облаку, но карточка Ш ≠ Г — не доверяем: овал

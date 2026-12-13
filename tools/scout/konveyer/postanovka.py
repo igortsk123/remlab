@@ -190,6 +190,29 @@ def _raznica90(a, b):
     return d if d <= 45 else 90 - d
 
 
+def krugloe_v_plane(V, R, card=None):
+    """Тело вращения (круглый стол, пуф): выпуклая оболочка тела в плане — круг, разброс радиуса границы ≤ `kruglost_cv_max`, и по карточке Ш ≈ Г (≤ `kruglost_karta_dolya`).
+    У такого тела «перёд» не определён и не нужен: любая сторона равноценна (З1: столик 122989, круглый на конусе). → (да/нет, {'cv_tela', 'sh_k_g'})."""
+    from scipy.spatial import ConvexHull
+    p = V[:, [0, 2]]
+    try:
+        h = p[ConvexHull(p).vertices]
+    except Exception:  # noqa: BLE001
+        return False, {'prichina': 'оболочка не построена'}
+    e = np.roll(h, -1, axis=0) - h
+    dl = np.hypot(e[:, 0], e[:, 1])
+    seg = np.concatenate([np.linspace(h[j], h[(j + 1) % len(h)], max(2, int(720 * dl[j] / dl.sum())), endpoint=False) for j in range(len(h))])   # точки границы по длине
+    cx = ((h + np.roll(h, -1, axis=0)) / 2 * dl[:, None]).sum(0) / dl.sum()                       # центр — по длине периметра (не по числу вершин)
+    r = np.hypot(seg[:, 0] - cx[0], seg[:, 1] - cx[1])
+    cv = float(r.std() / r.mean())
+    rep = {'cv_tela': round(cv, 4)}
+    ok = cv <= R['kruglost_cv_max']
+    if card and card[0] and card[2]:
+        rep['sh_k_g'] = round(float(card[0]) / float(card[2]), 3)
+        ok = ok and abs(float(card[0]) / float(card[2]) - 1) <= R['kruglost_karta_dolya']
+    return bool(ok), rep
+
+
 # ---------- 4. перёд ----------
 def _sil_po_chetyrem(V, F, foto, Rs, FC, kandidat_grad):
     """Силуэт по 4 поворотам вокруг y (0/90/180/270) от угла kandidat_grad. → список {k, iou, iou_dop, kamera, ...}."""
@@ -360,6 +383,42 @@ def volny_fasada(V, F, kar, R):
 
 
 # ---------- 6. опоры ----------
+def _stoit_na_ostalnyh(V, F, o, pol, dop, visyat, R):
+    """Висящая ножка — брак, только если тело на остальных не стоит (З «ложная висячая ножка», комод 15473120 k2: одна ножка выше на 20 мм, остальные 4 на полу, корпус ровный).
+    Стоит = касающихся пола ножек (зазор от пола ≤ допуска) не меньше `noga_opor_min`, центр массы в плане (площади граней) внутри их выпуклой оболочки с запасом
+    `noga_zapas_dolya` габарита, а самый большой зазор не выше `noga_derzhit_max_dolya` высоты. → {'stoit', 'tekst', ...}."""
+    from scipy.spatial import Delaunay
+    zaz = o['zazory_mm']
+    cen = np.asarray(o.get('centry_m') or [], float)
+    if len(cen) != len(zaz):
+        return {'stoit': False, 'tekst': 'центры ножек не известны'}
+    kasayutsya = [i for i, z in enumerate(zaz) if z is not None and z <= dop]                 # на полу — по НАСТОЯЩЕМУ полу (самая низкая вершина), не по «трём низшим»
+    mx = max(visyat)                                                                           # зазор над настоящим полом, мм
+    H = float(_gab(V)[1])
+    if len(kasayutsya) < R['noga_opor_min']:
+        return {'stoit': False, 'tekst': f'на полу {len(kasayutsya)} ножек < {R["noga_opor_min"]}', 'na_polu': len(kasayutsya)}
+    if mx > R['noga_derzhit_max_dolya'] * H * 1000:
+        return {'stoit': False, 'tekst': f'зазор {mx:.1f} мм больше {R["noga_derzhit_max_dolya"] * 100:g} % высоты', 'na_polu': len(kasayutsya)}
+    t = V[F]
+    ar = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    c = (t.mean(1)[:, [0, 2]] * ar[:, None]).sum(0) / ar.sum()
+    pts = cen[kasayutsya]
+    try:
+        tri = Delaunay(pts)
+    except Exception:  # noqa: BLE001 — все точки на одной прямой
+        return {'stoit': False, 'tekst': 'ножки на одной прямой', 'na_polu': len(kasayutsya)}
+    zapas = R['noga_zapas_dolya'] * max(float(_gab(V)[0]), float(_gab(V)[2]))
+    vnutri = tri.find_simplex(c) >= 0
+    if vnutri:
+        from scipy.spatial import ConvexHull
+        hull = ConvexHull(pts)
+        d = min(-(float(np.dot(e[:2], c) + e[2])) for e in hull.equations)               # расстояние от центра до ближайшей стороны оболочки
+        vnutri = d >= zapas
+    tekst = (f'ножка(и) выше пола на {mx:.1f} мм, но тело стоит на {len(kasayutsya)} остальных (центр массы внутри их опоры) — пометка, не брак' if vnutri
+             else 'центр массы вне опоры остальных ножек')
+    return {'stoit': bool(vnutri), 'tekst': tekst, 'na_polu': len(kasayutsya), 'zazor_mm': round(mx, 1)}
+
+
 def opory(V, F, kar, R):
     import shag_forma as SF
     zh = any(w in ((kar.get('role') or '') + ' ' + (kar.get('name') or '')).lower() for w in SF.DEFAULTS['nogi_ne_zhdem'])
@@ -378,6 +437,12 @@ def opory(V, F, kar, R):
     dop = max(R['noga_dopusk_mm'], R['noga_dopusk_dolya'] * max(float(_gab(V)[0]), float(_gab(V)[2])) * 1000)
     visyat = [z for z in g if z - pol > dop]
     o2 = dict(o, pol_mm=pol, dopusk_mm=round(dop, 1), visyat=len(visyat), ok=not visyat)
+    if visyat and R.get('noga_stoit_na_ostalnyh', True):
+        uch = _stoit_na_ostalnyh(V, F, o, pol, dop, visyat, R)
+        o2['stoit_na_ostalnyh'] = uch
+        if uch['stoit']:
+            o2.update(ok=True, polosa='glazom', zametka=uch['tekst'])
+            return o2, None
     return o2, (None if not visyat else f'ножки не касаются пола: {len(visyat)} из {o["nozhek"]} выше пола по трём низшим больше чем на {dop:.1f} мм ({", ".join(f"{z - pol:.1f}" for z in visyat)})')
 
 
@@ -494,6 +559,12 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
                 return stop(f'свои оси неустойчивы: свидетели расходятся на {_raznica90(fa, fb):.1f}°, силуэт не решил (IoU {a["iou"]:.2f}/{b["iou"]:.2f}, остаток камеры {a["ost"]:.0f}°/{b["ost"]:.0f}°)', 'поворот в плане')
     rep3['kandidaty'] = [{'yaw': round(c['yaw'], 2), 'iou_dop': c['iou'], 'ostatok_kamery': c['ost']} for c in cands]
     out['shagi']['pered'] = best['rep']
+    if best['k'] is None and R.get('kruglost_pered'):
+        krug, krug_rep = krugloe_v_plane(V2, R, kar.get('card_cm'))
+        if krug:                                                                          # тело вращения: перёд не определён и не нужен — берём лучший по силуэту, нейросеть не спрашиваем
+            best['k'] = max(best['res'], key=lambda r: r['iou_dop'])['k']
+            best['rep']['reshen'] = 'krugloe (тело вращения: перёд не нужен)'
+            best['rep']['kruglost'] = krug_rep
     v_kamere = kar['v_kadre_kamery'] if 'v_kadre_kamery' in kar else v_kadre_kamery(os.path.dirname(rgba), R)
     if v_kamere:                                                             # З18: сетка в камере фото — силуэт и карточка перёд не разворачивают
         best['k'], pometka = pered_v_kamere(best['yaw'], best['k'])
@@ -505,7 +576,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         if k_v is None:
             return stop(best['why'], 'перёд')
         best['k'] = k_v
-        best['rep']['reshen'] = 'nejroset (VLM): ' + str(best['why'])
+        best['rep']['reshen'] = 'nejroset (VLM) решила; силуэт сам не решил — ' + str(best['why']).replace('перёд не решён: ', '')
     import shag_forma as SF
 
     def pozu(k):
@@ -552,6 +623,8 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         h['shagi']['opory'] = o
         if why_o:
             h['brak'].append(('visyashchaya_nozhka', 'опоры: ' + why_o))
+        elif o.get('zametka') and o.get('stoit_na_ostalnyh'):
+            h['glazom'].append('опоры: ' + o['zametka'])
         return h
 
     k0 = best['k']
@@ -561,6 +634,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
     k_vybran, spornyj = (k0, False) if v_kamere else vybor_180(k0, iou_a, iou_b, R)          # в камере фото спора «перёд или зад» нет
+    spornyj = spornyj and not best['rep'].get('kruglost')                               # тело вращения: ни 90°, ни 180° не различимы и не нужны
     if spornyj:
         k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
         if k_v is not None:
