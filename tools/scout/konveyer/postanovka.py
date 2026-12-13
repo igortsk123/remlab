@@ -500,12 +500,35 @@ def sosednyaya_gran(V, yaw: float, k: int, karta, R) -> tuple[int, str, bool]:
     обращена к камере (на фото в три четверти ближней бывает боковина). Это выбор грани модели, не перестановка осей карточки. → (k, пометка, перёд/зад не различить)."""
     sz = _gab(V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T) * 100
     dev, dev_sosed = _dev(sz, karta), _dev([sz[2], sz[1], sz[0]], karta)
-    if dev <= R['prop_godna'] or dev_sosed > R['prop_godna']:
+    if dev <= R['prop_godna'] or (dev_sosed > R['prop_godna'] and dev - dev_sosed < R['vglub_vyigrysh']):
         return k, '', False
     ostatok = k_kamere(yaw)                                             # насколько ближняя грань отвёрнута от камеры, ±45°
     k_new = (k - (1 if ostatok > 0 else -1)) % 4
     pometka = f'перёд: ближняя грань не сходится с карточкой ({dev * 100:.0f} %) — взята соседняя ({dev_sosed * 100:.0f} %)'
     return k_new, pometka, abs(ostatok) < R['yaw_svideteli_grad']
+
+
+def izgolovie(V, yaw: float, k0: int, kar, R) -> tuple[int, str]:
+    """Кровать: перёд — изножье, изголовье (самая высокая сторона) сзади. → (k, пометка); пометка пуста — поворот не меняли."""
+    t = f'{kar.get("role") or ''} {kar.get("name") or ''}'.lower()
+    if not any(w in t for w in R.get('izgolovie_roli', [])):
+        return k0, ''
+    card, hody = kar.get('card_cm'), {}
+    for k in range(4):
+        W = V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T
+        sz = _gab(W) * 100
+        dev = _dev(sz, card) if card and all(card) else 0.0
+        z, y = W[:, 2], W[:, 1] - W[:, 1].min()
+        d = float(np.ptp(z))
+        zad, pered_ = y[z < z.min() + 0.15 * d], y[z > z.max() - 0.15 * d]
+        perepad = float(np.percentile(zad, 99) - np.percentile(pered_, 99)) / max(float(y.max()), 1e-9)
+        hody[k] = (dev, perepad)
+    luchshij = min(d for d, _ in hody.values())
+    godnye = [k for k, (d, _) in hody.items() if d <= luchshij + R['izgolovie_dev_zapas']]
+    k = max(godnye, key=lambda i: hody[i][1])
+    if k == k0 or hody[k][1] < R['izgolovie_min'] or hody[k][1] - hody[k0][1] < R['izgolovie_min']:
+        return k0, ''
+    return k, f'перёд: изголовье повёрнуто назад (перепад высот {hody[k][1] * 100:.0f} % против {hody[k0][1] * 100:.0f} %)'
 
 
 def merki(V, F, kar, R, RR):
@@ -516,6 +539,10 @@ def merki(V, F, kar, R, RR):
     sz = [float(x) * 100 for x in _gab(V)]                         # Ш, В, Г
     rep = {'razmer_tela_usl_sm': [round(x, 1) for x in sz]}
     if card and all(card):
+        i = kar.get('os_tolshchiny')
+        if i is not None:                                                    # толщина подушки назначена нами: пропорции модели и карточки судим по лицу
+            j = 0 if i != 0 else 1
+            card = [sz[i] * card[j] / sz[j] if n == i else c for n, c in enumerate(card)]
         dev = _dev(sz, card)
         dev_sw = _dev([sz[2], sz[1], sz[0]], card)
         rep['proporcii_dev'] = round(dev, 3)
@@ -878,6 +905,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_v, 'vybran': 'нейросеть ориентации (VLM): ничья силуэта', 'spornyj': False}
     if k_vybran != k0:
         k0, me = k_vybran, sosed
+    k_izg, pometka_izg = izgolovie(V2, best['yaw'], k0, kar, R)
+    if pometka_izg:
+        k0, spornyj = k_izg, False
+        out['zametki'].append(pometka_izg)
     V3, Mfull, prep2 = pozu(k0)
     h = hvost(V3)
     if spornyj:

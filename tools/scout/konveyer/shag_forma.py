@@ -144,6 +144,21 @@ def _pasport_razmery_2(tovar) -> list | None:
         return None
 
 
+def litso_podushki(card, syroj_sm, rol) -> tuple[list, int] | None:
+    """Подушка с двумя числами в карточке [А, None, Б]: это лицо А × Б. → ([Ш, В, Г] с назначенной толщиной, ось толщины) или None (не тот случай).
+    Лежит (тонкая ось сетки — вертикаль) — толщина идёт в высоту, иначе подушка стоит и толщина — в глубину."""
+    import postanovka as PO
+    if str(rol or '').strip().lower() != 'подушка' or card[1] is not None or not card[0] or not card[2]:
+        return None
+    try:
+        x, y, z = (float(v) for v in syroj_sm)
+    except (TypeError, ValueError):
+        return None
+    a, b = float(card[0]), float(card[2])
+    t = round(PO.rules()['podushka_tolshchina_dolya'] * min(a, b), 1)
+    return ([a, t, b], 1) if y < min(x, z) else ([a, b, t], 2)
+
+
 def vysota_s_modeli(card, syroj_sm) -> float | None:
     """Высота текстиля с самой модели, не выдуманная: сырая форма (без прежней растяжки) масштабируется ОДНИМ числом так, чтобы её горизонтальные меры (X, Z) совпали по сумме
     с известными мерами карточки (ширина + глубина); высота — ВЕРТИКАЛЬНАЯ ось модели Y в этом масштабе (не «наименьшая мера»: стоящая подушка 45×45×15 — высота 45, не блин 15;
@@ -399,6 +414,12 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['masshtabov_snyato'] = cut0
         except Exception as e:  # noqa: BLE001
             return NE_PROVERENO, f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}', chisla
+        lico = litso_podushki(card, chisla.get('syroj_bez_masshtaba_sm'), kar.get('role'))
+        if lico is not None:                                                                  # подушка: два числа карточки — лицо, толщина — доля меньшей стороны
+            card, os_t = lico
+            kar = dict(kar, card_cm=card, os_tolshchiny=os_t)
+            chisla['karta_sm'] = card
+            chisla['tolshchina_podushki'] = {'sm': card[os_t], 'istochnik': 'доля меньшей стороны лица (карточка толщины не называет)'}
         if card[1] is None:                                                                   # текстиль без высоты по природе: высота — с модели (слово владельца TG 5048)
             vys = vysota_s_modeli(card, chisla.get('syroj_bez_masshtaba_sm'))
             if vys is None:
@@ -441,6 +462,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         chisla['apply_status'] = rep.get('статус')
         glazom: list[str] = []                                                                     # полоса «глазом»: не брак и не «годна» — ждёт вердикта, 0 долл.
         pct = rep.get('растяжка_макс_%')
+        if kar.get('os_tolshchiny') is not None and iskaz:                                          # толщину подушки назначили мы: растяжку судим по лицу
+            a, b = (float(x) for n, x in enumerate(iskaz) if n != kar['os_tolshchiny'])
+            pct = round(100 * (max(a, b) / min(a, b) - 1), 1)
+            chisla['rastyazhka_max_pct'] = pct
         if pct is not None and pct > 100 * R['rastyazhka_glazom']:
             tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_glazom"]:g} % (брак от {100 * R["rastyazhka_peredelka"]:g} %), сырая без прежней растяжки '
                      f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')
@@ -637,7 +662,34 @@ def run(tovar, kontekst):
             rez.chisla['postavlen'] = kak
     if os.path.exists(hran['put']):
         os.remove(hran['put'])
+    vertikal_korpusa(rez, kar, tovar)
     return rez
+
+
+def vertikal_korpusa(rez, kar: dict, tovar) -> None:
+    """Последнее действие формы: корпус с крышкой и стенками не остаётся наклонённым (`vertikal.py`, пороги — rules/forma-postanovka.json).
+    Выровнять не вышло (наклон больше предела) — «годной» такая не бывает: решает глаз."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    import vertikal as VK
+    R = PO.rules()
+    try:
+        rep = VK.vyrovnyat(put, f'{kar["role"]} {kar["name"]}', R)
+    except Exception as e:  # noqa: BLE001 — не выровнялось ≠ брак: пишем причину, файл как был
+        rez.chisla['vertikal'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if rep is None:
+        return
+    rez.chisla['vertikal'] = rep
+    if rez.status == PROSHLA and rep['dolya_ploskostej'] >= R['vertikal_dolya_ploskostej'] and rep['stalo_grad'] > R['vertikal_min_grad']:
+        rez.status, rez.prichina = NE_PROVERENO, f'решает глаз: корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})'
+        rez.chisla['polosa'] = 'glazom'
+        if tovar.postavlen_pri_neproverennom:
+            put2 = tovar.novyj_put('glb_postavlen')
+            os.replace(put, put2)
+            rez.vyhod = {'glb_postavlen': put2}
 
 
 def postavlennyj(src: str, put: str, hran: dict, karta) -> str:
