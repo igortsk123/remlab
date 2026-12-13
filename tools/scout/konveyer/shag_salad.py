@@ -42,6 +42,10 @@ def nastrojka(R: dict, kontekst, rules: dict | None = None) -> dict | None:
     return {**p, 'obraz': obraz, 'zhdat_slota_s': float(dop.get('salad_zhdat_s', p.get('zhdat_slota_s', 600)))}
 
 
+# данные, которые в общей копии меняются на ходу (страница прогресса, список опубликованных моделей) и на расчёт шага не влияют
+NE_VLIYAYUT = ('tools/scout/konveyer/konvejery.json', 'data/flat3d/runtime-meshes.json')
+
+
 def sha_koda(repo: str = REPO) -> str:
     """SHA, по которому код уедет на машину. Непроведённые правки кода — отказ: на машине посчиталось бы другим кодом, чем дома."""
     def git(*a):
@@ -49,7 +53,7 @@ def sha_koda(repo: str = REPO) -> str:
         if r.returncode != 0:
             raise U.NeOtpravit(f'git {a[0]} не отвечает')
         return r.stdout.strip()
-    gryaz = [s for s in git('diff', '--name-only', 'HEAD', '--', *U.KOD_PUTI).split('\n') if s.endswith(('.py', '.mjs', '.js', '.json', '.sh'))]
+    gryaz = [s for s in git('diff', '--name-only', 'HEAD', '--', *U.KOD_PUTI).split('\n') if s.endswith(('.py', '.mjs', '.js', '.json', '.sh')) and s not in NE_VLIYAYUT]
     if gryaz:
         raise U.NeOtpravit(f'в коде непроведённые правки ({len(gryaz)}: {gryaz[0]}) — на машине вышло бы не то')
     return git('rev-parse', 'HEAD')

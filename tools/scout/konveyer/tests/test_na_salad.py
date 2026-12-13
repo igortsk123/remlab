@@ -220,6 +220,25 @@ def test_vsya_doroga_cherez_salad_recount(tmp_path, monkeypatch):
     assert len(komandy) == 1 and 'контроль совпал' in logi[0]
 
 
+def test_gryaznye_dannye_ne_meshayut_a_kod_meshaet(tmp_path):
+    repo = str(tmp_path / 'repo')
+
+    def git(*a):
+        subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *a], capture_output=True, check=True)
+    fajly = [*SL.NE_VLIYAYUT, 'tools/scout/rules/cvet.json']
+    for rel in fajly:
+        _zap(os.path.join(repo, rel), '{}')
+    git('init', '-q')
+    git('add', '-f', *fajly)
+    git('commit', '-qm', 'x')
+    for rel in SL.NE_VLIYAYUT:
+        _zap(os.path.join(repo, rel), '{"novoe": 1}')
+    assert len(SL.sha_koda(repo)) == 40
+    _zap(os.path.join(repo, 'tools/scout/rules/cvet.json'), '{"porog": 1}')
+    with pytest.raises(U.NeOtpravit, match='cvet.json'):
+        SL.sha_koda(repo)
+
+
 def test_nechego_slat_ili_gryaznyj_kod_instrument_ne_zovem(tmp_path, monkeypatch):
     tovar, kontekst = _tovar(tmp_path)
     R = {'sh': {'modul': MODUL, 'vhod': ['glb_forma']}, 'pamyat': 2.0}
