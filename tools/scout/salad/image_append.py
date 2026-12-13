@@ -15,6 +15,9 @@ root, время 0; `--cmd '["bash","/opt/clore/entrypoint.sh"]'` меняет �
 Есть в слое файл `<only>/distro` («ubuntu 24.04») → сверяется с `/etc/os-release` нижнего слоя основы (качается только он), не совпало — отказ: deb-пакеты
 чужого выпуска на машине молча не встанут. `--dry-run` ничего не пишет; открытый образ читает БЕЗ ключа, закрытый — со входом.
 
+Выброс слоёв: `--bez-sloev 24,25,26` — слои основы с этими номерами (с 0, по манифесту) в новый образ не входят (веса, которыми задача не пользуется);
+вместе со слоем уходят его diff_id и строка истории. Данные не качаются: это только новый манифест из блобов, что реестр уже держит.
+
 Печатает ссылку на новый образ `repo@sha256:<digest манифеста>` — её и передавать группе (`queue_setup.py --image`). Образ другой основы (docker-манифест
 вместо OCI) поддержан: тип слоя берётся от основы. Многоплатформенный индекс не поддержан (наши образы — один amd64-манифест) — отказ с причиной.
 """
@@ -166,6 +169,28 @@ def distro_osnovy(reg, man: dict) -> str | None:
     return None
 
 
+def vybrosit_sloi(man: dict, cfg: dict, nomera: str) -> None:
+    """Убрать из манифеста и конфига основы слои с номерами `nomera`. Нижний слой (os-release) не убирается; история без пары со слоями — отказ."""
+    try:
+        lishnie = {int(x) for x in nomera.split(',')}
+    except ValueError:
+        sys.exit(f'--bez-sloev: «{nomera}» — нужны номера через запятую')
+    n = len(man['layers'])
+    if not all(0 < i < n for i in lishnie):
+        sys.exit(f'--bez-sloev: номера 1…{n - 1}, нижний слой остаётся')
+    istoriya = cfg.get('history') or []
+    so_sloem = [j for j, h in enumerate(istoriya) if not h.get('empty_layer')]
+    if len(cfg['rootfs']['diff_ids']) != n or len(so_sloem) not in (0, n):
+        sys.exit('--bez-sloev: слои манифеста, diff_ids и история не сходятся по числу')
+    ushlo = sum(man['layers'][i].get('size', 0) for i in lishnie)
+    man['layers'] = [x for i, x in enumerate(man['layers']) if i not in lishnie]
+    cfg['rootfs']['diff_ids'] = [x for i, x in enumerate(cfg['rootfs']['diff_ids']) if i not in lishnie]
+    if so_sloem:
+        mimo = {so_sloem[i] for i in lishnie}
+        cfg['history'] = [h for j, h in enumerate(istoriya) if j not in mimo]
+    print(f'без слоёв {sorted(lishnie)}: минус {ushlo / 1e9:.2f} ГБ, осталось {len(man["layers"])} ({sum(x.get("size", 0) for x in man["layers"]) / 1e9:.2f} ГБ)')
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--base', required=True)
@@ -176,6 +201,7 @@ def main() -> int:
     ap.add_argument('--tar', help='готовый слой (tar) вместо списка файлов')
     ap.add_argument('--only', help='с --tar: какой путь из tar брать (без ведущего «/»)')
     ap.add_argument('--cmd', help='новая команда запуска образа, JSON-список')
+    ap.add_argument('--bez-sloev', help='номера слоёв основы (с 0) через запятую, которые не брать')
     a = ap.parse_args()
     if bool(a.tar) == bool(a.files):
         ap.error('нужно что-то одно: список файлов или --tar')
@@ -204,6 +230,8 @@ def main() -> int:
             sys.exit(f'слой собран под «{nado}», а основа — «{est}»: соберите слой с --build-arg DEBS_FROM под основу')
         print(f'дистрибутив слоя и основы: {est}')
     cfg = json.loads(cbytes)
+    if a.bez_sloev:
+        vybrosit_sloi(man, cfg, a.bez_sloev)
     layer, diff_id = layer_from_tar(a.tar, a.only) if a.tar else make_layer(a.files, a.dest)
     kogda = cfg.get('created') if a.tar else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     if cmd:

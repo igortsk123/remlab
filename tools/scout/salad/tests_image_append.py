@@ -125,6 +125,21 @@ with tempfile.TemporaryDirectory() as d:
     k5, _v5 = zapusk([*obshchee, '--tar', s22])
     ok(k5 not in (0, None) and not Fake.zapisi, '−контроль: слой 22.04 на основу 24.04 → отказ без записи')
 
+man = {'layers': [{'digest': f'sha256:l{i}', 'size': 10 ** 9} for i in range(4)]}
+cfg = {'rootfs': {'diff_ids': list('abcd')}, 'history': [{'n': 0}, {'n': 'e', 'empty_layer': True}, {'n': 1}, {'n': 2}, {'n': 3}]}
+IA.sys.stdout, out = io.StringIO(), IA.sys.stdout
+IA.vybrosit_sloi(man, cfg, '1,2')
+IA.sys.stdout = out
+ok([x['digest'] for x in man['layers']] == ['sha256:l0', 'sha256:l3'] and cfg['rootfs']['diff_ids'] == ['a', 'd'], 'выброшенные слои уходят из манифеста и diff_ids')
+ok([h['n'] for h in cfg['history']] == [0, 'e', 3], 'история: уходят только строки этих слоёв, пустые остаются')
+for plohoe in ('0', '9', 'x'):
+    try:
+        IA.vybrosit_sloi({'layers': [{}, {}]}, {'rootfs': {'diff_ids': ['a', 'b']}}, plohoe)
+        otkaz = False
+    except SystemExit:
+        otkaz = True
+    ok(otkaz, f'−контроль: --bez-sloev {plohoe} → отказ')
+
 doc = open(os.path.join(HERE, 'trellis', 'Dockerfile.clore'), encoding='utf-8').read()
 shag = open(os.path.join(HERE, '..', 'konveyer', 'shag_gen.py'), encoding='utf-8').read()
 osnova = re.search(r"^IMAGE = '([^']+)'", shag, re.M).group(1)
