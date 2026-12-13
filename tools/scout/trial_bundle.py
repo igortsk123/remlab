@@ -1213,6 +1213,8 @@ def _ru_vocab() -> dict:
                     forms.setdefault(str(en).lower(), []).append(ru)
             for en, rus in forms.items():
                 adj = [r for r in rus if all(w.endswith(_ADJ) for w in r.split())]
+                if t == 'materials' and rus[0] not in adj:     # материал-существительное, записанный первым («велюр»), главнее прилагательного («велюровый»)
+                    adj = []
                 pick = next((r for r in adj if 'ё' in r), adj[0]) if adj else rus[0]
                 _RU_VOCAB.setdefault(en, (pick, bool(adj)))
     return _RU_VOCAB
