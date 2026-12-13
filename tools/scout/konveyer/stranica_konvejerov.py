@@ -429,11 +429,18 @@ KOMNATA_POMETKA = 'Повёрнута в комнату; размер по ка�
 def povernut_v_komnatu(cfg: dict) -> list[str]:
     """`komnata`: покрашенное в позе камеры фото → копии в позе комнаты (`poza.v_komnatu`), по одной, сразу ≤5 МБ. Записи `zapisi` — `{nomer, glb, forma}`,
     готовая копия не пересчитывается. Имя `<номер>-<sha покрашенного>.glb`, время — как у покрашенного: доведённый прогон новее и подменяет карточку."""
+    zapisi = razvernut(cfg.get('zapisi'))
+    if not zapisi:                                                                   # нечего поворачивать — папку (она на диске DEV) не трогаем
+        return []
     papka = os.path.expanduser(cfg['papka'])
     tmp = os.path.join(papka, 'tmp')
-    os.makedirs(tmp, exist_ok=True)
+    try:
+        os.makedirs(tmp, exist_ok=True)
+    except OSError as e:                                                             # диска нет или он закрыт: без повёрнутых копий, но со страницей
+        print('папка повёрнутых копий недоступна:', papka, f'{type(e).__name__}: {e}', flush=True)
+        return []
     gotovye = []
-    for put in razvernut(cfg.get('zapisi')):
+    for put in zapisi:
         try:
             with open(put, encoding='utf-8') as f:
                 z = json.load(f)

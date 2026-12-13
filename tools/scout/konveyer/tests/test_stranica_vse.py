@@ -62,3 +62,18 @@ def test_dovedyonnaya_novee_podmenyaet_povernutuyu(tmp_path, monkeypatch):
     d['gotovaya'] = d['src']
     SK.ubrat_v_poze_kamery({NOMER: t}, [], SK.Otpechatki({}))
     assert list(t['versii']) == ['d' * 12]
+
+
+def test_net_zapisej_papku_ne_trogaem(tmp_path):
+    """CI 13.12 (main красный): в окружении без /mnt/hdd страница к3 падала PermissionError на создании `komnata.papka`, хотя поворачивать было нечего."""
+    papka = tmp_path / 'komnata'
+    assert SK.povernut_v_komnatu({'zapisi': [str(tmp_path / 'net' / '*.json')], 'papka': str(papka)}) == []
+    assert not papka.exists()
+
+
+def test_papku_ne_sozdat_stranica_sobiraetsya(tmp_path, monkeypatch):
+    k, _ = nabor(tmp_path, monkeypatch)
+    (tmp_path / 'zanyato').write_text('файл на месте папки — как закрытый диск')
+    k['komnata']['papka'] = str(tmp_path / 'zanyato' / 'komnata')
+    t = sobrat(tmp_path, k)
+    assert not t['versii'] and t['pochemu'] == SK.ZHDET_POVOROTA
