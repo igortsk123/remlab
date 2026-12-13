@@ -352,7 +352,8 @@ def select(units: list, changed: list, root: str) -> list:
             chosen = sorted(why) if not pt['nodeid'] else pt['tests']
             taken.update(chosen)
             cmd = u['cmd'] if pt['nodeid'] else 'python -m pytest ' + ' '.join(shlex.quote(t) for t in chosen) + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
-            nu = dict(u, cmd=cmd, paths=chosen, why=sorted({f for w in why.values() for f in w}), tests=chosen)
+            nu = dict(u, cmd=cmd, paths=chosen, why=sorted({f for w in why.values() for f in w}), tests=chosen,
+                      pytest=dict(pt, tests=chosen))      # split_pytest режет по этому списку: полный список папки здесь гонял ВСЮ папку вместо отобранного
             (direct if hit_d else indirect).append(nu)
             continue
         if u['cmd'] in ALWAYS:
@@ -1157,6 +1158,13 @@ jobs:
     short = dict(big, pytest=dict(big['pytest'], tests=['a.py', 'b.py']))
     nid = dict(big, pytest=dict(big['pytest'], nodeid=True))
     check(split_pytest([short, nid], 4) == [short, nid], '(−) split_pytest: короткий шаг и «файл::тест» не делятся')
+    # отбор из папки переживает деление на части: гоняется только отобранное (13.12: вместо 8 файлов этажей крюк гонял все 173)
+    sel = select(units, ['tools/scout/rules/pt.json'], root)
+    chasti = split_pytest(sel, 4, min_files=1)
+    zapustit = sorted(t for u in chasti if u.get('pytest') for t in u['pytest']['tests'])
+    otobrano = sorted(t for u in sel if u.get('pytest') for t in u['tests'])
+    check(zapustit == otobrano and 'tools/pl/tests/test_other.py' not in ' '.join(u['cmd'] for u in chasti),
+          'split_pytest после отбора: команды называют только отобранные тесты, не всю папку', [u['cmd'] for u in chasti])
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
