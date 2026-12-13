@@ -162,5 +162,8 @@ def test_predel_svetloty_vyshe_tolko_u_rovnoj_kraski(tmp_path):
 
     r = proverit('rovnaya', 0.0)
     assert r['числа']['выровнено'] and r['статус'] == K2.C.PROSHLA and r['числа']['сдвиг'][0] > P['sdvig_l'], r
+    vverh = {**P, 'sdvig_l_vverh': P['sdvig_l_rovnaya']}       # осветлить можно сильнее, затемнить — нет
+    assert np.allclose(K2.ogranichit(np.array([50.0, 0.0, 0.0]), vverh), [P['sdvig_l_rovnaya'], 0, 0])
+    assert np.allclose(K2.ogranichit(np.array([-50.0, 0.0, 0.0]), vverh), [-P['sdvig_l'], 0, 0])
     r = proverit('risunok', 14.0)
     assert not r['числа']['выровнено'] and r['статус'] == K2.C.NE_PROSHLA and r['числа']['сдвиг'][0] <= P['sdvig_l'], r
