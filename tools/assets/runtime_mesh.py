@@ -144,6 +144,22 @@ def stage_passed(js: dict, mrule: dict) -> bool:
     return isinstance(extras, dict) and extras.get(sm["key"]) == sm["value"]
 
 
+def ostayutsya_karty(js: dict, mrule: dict) -> bool:
+    """Останутся ли у модели карты материала в отдаваемой копии: правило `material.keep` и отметка этапа 08. Одно место для упаковки и мерки цвета."""
+    return bool(mrule.get("keep")) and stage_passed(js, mrule)
+
+
+def snyat_karty(m: dict) -> None:
+    """Материал без карт, каким он уходит на сайт: металл/шероховатость и затенение долой, скаляры (metallic 0; roughness — свой, нет — 0,75)."""
+    pbr = m.get("pbrMetallicRoughness", {})
+    if "metallicRoughnessTexture" in pbr:
+        pbr.pop("metallicRoughnessTexture")
+        # скалярные значения вместо карты: мебель почти никогда не металл
+        pbr["metallicFactor"] = 0.0
+        pbr.setdefault("roughnessFactor", 0.75)
+    m.pop("occlusionTexture", None)
+
+
 def has_material_maps(data: bytes) -> bool:
     """У материалов исходника есть текстуры кроме цвета (metallicRoughness, sheen, …)? Нужно отпечатку копии: перевыпуск только тем, у кого карты есть."""
     try:
@@ -167,7 +183,7 @@ def optimise(data: bytes, size: int, quality: int, drop_mr: bool | None = None, 
     images = js.get("images", [])
     materials = js.get("materials", [])
     mrule = material if material is not None else (weight_rule().get("material") or {})
-    keep_maps = (bool(mrule.get("keep")) and stage_passed(js, mrule)) if drop_mr is None else not drop_mr
+    keep_maps = ostayutsya_karty(js, mrule) if drop_mr is None else not drop_mr
     mat_cap = min(int(mat_side or mrule.get("max_side") or size), size)
 
     base_tex: set[int] = set()
@@ -176,13 +192,8 @@ def optimise(data: bytes, size: int, quality: int, drop_mr: bool | None = None, 
         base = pbr.get("baseColorTexture")
         if base is not None:
             base_tex.add(base["index"])
-        if not keep_maps and "metallicRoughnessTexture" in pbr:
-            pbr.pop("metallicRoughnessTexture")
-            # скалярные значения вместо карты: мебель почти никогда не металл
-            pbr["metallicFactor"] = 0.0
-            pbr.setdefault("roughnessFactor", 0.75)
-        if not keep_maps and "occlusionTexture" in m:
-            m.pop("occlusionTexture")
+        if not keep_maps:
+            snyat_karty(m)
     map_tex: set[int] = set()
     if keep_maps:
         map_tex = {m_[k]["index"] for mat in materials for m_, k in material_refs(mat)} - base_tex

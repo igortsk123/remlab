@@ -343,6 +343,25 @@ def _povorot_uzlov(glb: str) -> bool:
     return any(k in n and not np.allclose(n[k], v, atol=1e-6) for n in j.get('nodes', []) for k, v in edin.items())
 
 
+def kak_otdaem(glb: str, papka: str) -> str:
+    """Модель с тем материалом, что уйдёт покупателю: упаковка снимает карту блеска (`runtime_mesh.snyat_karty`), а кадр несжатой модели показывал блик,
+    которого на сайте нет — стул 13.12 «брак» ΔE 17,9 по блику на спинке. Карты остаются только по правилу упаковки → файл тот же; иначе копия в `papka`."""
+    import a1_tone as A
+    assets = os.path.join(os.path.dirname(SCOUT), 'assets')
+    if assets not in sys.path:
+        sys.path.append(assets)
+    import runtime_mesh as RM
+    j, binc = A.read_glb(glb)
+    mrule = RM.weight_rule().get('material') or {}
+    if RM.ostayutsya_karty(j, mrule):
+        return glb
+    for m in j.get('materials', []):
+        RM.snyat_karty(m)
+    put = os.path.join(papka, 'kak-otdaem.glb')
+    A.write_glb(put, j, binc)
+    return put
+
+
 def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
     """Кадры модели при свете тура (свет сайта 0,9) с камерой `color_fidelity.project`: тот же угол обзора и расстояние, поэтому точки кадра
     совпадают с точками кадра без света. Рисует `sides_sheet` (тот же, что у листа) — второго рисовальщика нет."""
@@ -361,7 +380,7 @@ def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
     sh = dict(sh, size=px, radius='98%', views=[{'name': f'{i}', 'dtheta': yaw, 'elev': el} for i, (_f, yaw, el) in enumerate(views)],
               site=dict(sh['site'], fov=CF.FOV_DEG, distance_k=1.0))
     with tempfile.TemporaryDirectory(prefix='shag-cvet-tur-') as tmp:
-        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(glb), 'photo': views[0][0], 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
+        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(kak_otdaem(glb, tmp)), 'photo': views[0][0], 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
         st = t.get('m') or {}
         if not st.get('ok'):
             raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])
