@@ -126,6 +126,36 @@ def test_cli_podmenyaet_dop(monkeypatch):
     assert uvideli['argv'] == ['--spisok', 'x.txt', '--papka', 'p']
 
 
+def test_potok_gonit_kazhdyj_prishedshij_tovar_srazu():
+    """Товары приходят по одному: каждый — отдельный запуск штатных шагов, повторно готовый не гоним, отказ формы/покраски паспорта не требует."""
+    papka = os.path.join(TMP, 'papka-potok')
+    os.makedirs(os.path.join(papka, NOMERA[0].replace(':', '_', 1)))
+    with open(os.path.join(papka, NOMERA[0].replace(':', '_', 1), 'pasport.json'), 'w', encoding='utf-8') as f:
+        json.dump({'shagi': [{'imya': 'gen', 'status': 'proshla', 'vremya_s': 1.5}, {'imya': 'forma', 'status': 'proshla', 'vremya_s': 7.0}]}, f)
+    zapuski, shag = [], {'n': 0}
+
+    def itog(sku, kak):
+        with open(os.path.join(PAKET, 'itogi.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'sku': sku, 'itog': kak}) + '\n')
+
+    def sleep(_s):                                                              # «время идёт»: на каждом опросе приходит следующий товар
+        shag['n'] += 1
+        itog(*[(NOMERA[1], 'gotov'), (NOMERA[2], 'kraska_fail')][shag['n'] - 1])
+
+    def zapusk(cmd):
+        zapuski.append(cmd)
+        return 0
+    itog(NOMERA[0], 'gotov')
+    assert CV.potok(PAKET, papka, 3, ['--papka', papka, '--potolok', '5'], opros_s=0, zapusk=zapusk, sleep=sleep) == 0
+    sku = [c[c.index('--spisok') + 1] for c in zapuski]
+    assert len(zapuski) == 2 and [open(p, encoding='utf-8').read().strip() for p in sku] == NOMERA[:2]
+    assert all(c[c.index('--paket') + 1] == PAKET and '--papka' in c and '--potok' not in c for c in zapuski)
+    zh = [json.loads(x) for x in open(os.path.join(PAKET, 'potok.jsonl'), encoding='utf-8')]
+    assert [z['sku'] for z in zh] == NOMERA[:2] and zh[0]['shagi']['forma']['vremya_s'] == 7.0
+    assert CV.potok(PAKET, papka, 3, ['--papka', papka], opros_s=0, zapusk=zapusk, sleep=sleep) == 0   # повторный запуск не гонит готовое
+    assert len(zapuski) == 2
+
+
 if __name__ == '__main__':
     import pytest
     sys.exit(pytest.main([__file__, '-q']))

@@ -86,13 +86,69 @@ class Zapusk:
         return 0
 
 
+def novye_gotovye(paket: str, sdelany: set) -> list:
+    """Номера, у которых в `itogi.jsonl` итог gotov (форма и покраска пришли) и которых поток ещё не отдавал штатным шагам. Порядок — как в файле."""
+    return [s for s, d in _prochitat_itogi(paket).items() if d.get('itog') == 'gotov' and s not in sdelany]
+
+
+def potok(paket: str, papka: str, vsego: int, rest: list, opros_s: float = 10.0, zapusk=None, sleep=None, stop_fajl: str | None = None) -> int:
+    """ПОТОК (директор 13.12, владелец TG 6001): каждый пришедший товар сразу идёт в штатные шаги main на этой машине, не ждём конца пачки.
+    На товар — один процесс `clore_v_pasporta` (одна строка списка, те же ключи run.py), потому что штатный run берёт замок на список и свой контекст.
+    Строка на товар в `<папка пачки>/potok.jsonl`: sku, rc, секунды всего, секунды каждого шага из паспорта (замер «минут на товар по шагу»).
+    Заканчивает, когда обработано `vsего` товаров (или все остальные в itogi — отказы формы/покраски, их паспорт не нужен), либо появился `stop_fajl`."""
+    import subprocess
+    import time
+    sleep = sleep or time.sleep
+    sdelany, vsego_itogov = set(), 0
+    zhurnal = os.path.join(paket, 'potok.jsonl')
+    for ln in (open(zhurnal, encoding='utf-8').read().splitlines() if os.path.isfile(zhurnal) else []):
+        try:
+            sdelany.add(json.loads(ln)['sku'])
+        except (ValueError, KeyError):
+            pass
+    while True:
+        if stop_fajl and os.path.exists(stop_fajl):
+            return 0
+        novye = novye_gotovye(paket, sdelany)
+        for sku in novye:
+            spisok = os.path.join(paket, f'potok-{sku.replace(":", "_")}.txt')
+            with open(spisok, 'w', encoding='utf-8') as f:
+                f.write(sku + '\n')
+            t0 = time.time()
+            cmd = [sys.executable, '-u', '-m', 'tools.scout.konveyer.clore_v_pasporta', '--paket', paket, '--spisok', spisok] + list(rest)
+            rc = (zapusk or (lambda c: subprocess.run(c, stdout=open(os.path.join(paket, 'potok.log'), 'ab'), stderr=subprocess.STDOUT).returncode))(cmd)
+            shagi = {}
+            try:
+                with open(os.path.join(papka, sku.replace(':', '_', 1), 'pasport.json'), encoding='utf-8') as f:
+                    for s in json.load(f).get('shagi') or []:
+                        shagi[s.get('imya')] = {'status': s.get('status'), 'vremya_s': s.get('vremya_s')}
+            except (OSError, ValueError):
+                pass
+            with open(zhurnal, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'sku': sku, 'rc': rc, 'sekund': round(time.time() - t0, 1), 'shagi': shagi}, ensure_ascii=False) + '\n')
+            sdelany.add(sku)
+        itogi = _prochitat_itogi(paket)
+        if len(sdelany) >= vsego or (len(itogi) >= vsego and not novye_gotovye(paket, sdelany)):
+            return 0
+        sleep(opros_s)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--paket', required=True, help='папка пачки Clore (GLB + itogi.jsonl)')
+    ap.add_argument('--potok', type=int, default=0, metavar='N', help='режим потока: ждать готовые товары пачки и по одному гнать в штатные шаги; N — сколько товаров в пачке всего (нужен --papka)')
+    ap.add_argument('--opros', type=float, default=10.0)
     ap.add_argument('--cena-chasa', type=float, default=DEFAULT_CENA_CHASA)
     ap.add_argument('--nakladnye', type=float, default=0.0, help='накладные заказа Clore (комиссия, образ, прогрев), долл. — делятся между товарами пачки поровну')
     ap.add_argument('--mashina', default='100450')
     a, rest = ap.parse_known_args(argv)
+    if a.potok:                                                                 # поток: дети получают те же ключи, но не --potok
+        if '--papka' not in rest:
+            print('ОШИБКА: в режиме --potok нужен --papka', file=sys.stderr)
+            return 2
+        papka = rest[rest.index('--papka') + 1]
+        obshchie = ['--cena-chasa', str(a.cena_chasa), '--nakladnye', str(a.nakladnye / a.potok), '--mashina', a.mashina]   # накладные заказа — поровну на товар пачки
+        return potok(a.paket, papka, a.potok, obshchie + [x for x in rest if x != '--'], a.opros)
     from tools.scout.konveyer import run as RUN
     from tools.scout.konveyer import shag_gen as G
     zapusk = Zapusk(a.paket, a.cena_chasa, a.nakladnye, a.mashina)
