@@ -4,6 +4,7 @@
 
     python3 -m tools.scout.konveyer.sovmeshchenie <исходная.glb> <уточнённая.glb>   → JSON {front, side, top, min, verdict}
 """
+import gc
 import json
 import sys
 
@@ -14,10 +15,14 @@ PX, TOCHEK = 256, 600_000
 
 
 def tochki(put: str) -> np.ndarray:
+    """Точки поверхности. Только геометрия: силуэту материалы не нужны, а их загрузка вместе с кольцевыми ссылками trimesh держала ≈1,5 ГБ на товар — прогон из 19 товаров
+    доходил до 12,8 ГБ и его снимал earlyoom (13.12). Мусор собираем сразу, пока не начат следующий товар."""
     import trimesh
-    m = trimesh.load(put, force='mesh', process=False)
-    p, _ = trimesh.sample.sample_surface(m, TOCHEK, seed=1)
-    return np.asarray(p)
+    m = trimesh.load(put, force='mesh', process=False, skip_materials=True)
+    p = np.asarray(trimesh.sample.sample_surface(m, TOCHEK, seed=1)[0])
+    del m
+    gc.collect()
+    return p
 
 
 def _maska(p, osi, lo, razmer):

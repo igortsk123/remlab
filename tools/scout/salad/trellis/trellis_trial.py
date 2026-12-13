@@ -805,7 +805,7 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
     command = None
     if donor is None and model == 'pixal3d' and mv:       # путь «несколько фото» (`mv_driver.py`): образ `Dockerfile.pixal3d-mv` — веса _mv, einops и пин huggingface_hub уже В ОБРАЗЕ; на старте ни pip, ни докачки (ночь 12.12: из 10 запусков упали 7)
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', mv=True)
-        env.update(PIXAL3D_MV='1', PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', HF_HUB_DISABLE_XET='1', HF_HUB_DOWNLOAD_TIMEOUT='60')
+        env.update(PIXAL3D_MV='1', PYTORCH_CUDA_ALLOC_CONF='expandable_segments:False', HF_HUB_DISABLE_XET='1', HF_HUB_DOWNLOAD_TIMEOUT='60')
         if os.environ.get('MV_ALLOW_DOWNLOAD') == '1':    # проба старым способом: докачка весов на машине (только явным ключом; нужен pip-пин hub и сеть)
             env['MV_ALLOW_DOWNLOAD'] = '1'
     elif donor is None and model in ('pixal3d', 'pixal3d-tex'):        # образ Pixal3D: transformers 4.57.3 требует huggingface-hub <1.0, а в образе оказался 2.4.0 (px0, 19.11: ImportError на прогреве) — пин при старте, пересборка не нужна

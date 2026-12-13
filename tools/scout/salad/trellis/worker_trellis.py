@@ -564,7 +564,8 @@ class Pixal3DMVBackend(Pixal3DBackend):
     name = 'pixal3d-mv'
 
     def load(self) -> dict:
-        os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+        # без расширяемых сегментов (13.12: OOM при 26,6 ГиБ свободных, счётчик «17179869184 GiB in use»); присваивание, не setdefault — группа могла принести True
+        os.environ['PYTORCH_CUDA_ALLOC_CONF'] = os.environ.get('PIXTEX_ALLOC_CONF', 'expandable_segments:False')
         os.environ.setdefault('OPENCV_IO_ENABLE_OPENEXR', '1')
         sys.path.insert(0, os.environ.get('PIXAL3D_DIR', '/opt/Pixal3D'))
         STATE['phase'] = 'importing'
@@ -596,6 +597,7 @@ class Pixal3DMVBackend(Pixal3DBackend):
                 raise RuntimeError('вырезка фона отключена: вход должен быть RGBA с настоящей альфой')
         rembg.BiRefNet = NoRembg
         import inference_mv as MV
+        STATE['config'] = {'alloc': apply_alloc_conf(torch)}      # апстрим при импорте мог включить снова — после импорта, до первого выделения
         self.MV = MV
         STATE['timings']['import_s'] = round(time.time() - t_imp, 1)
         STATE['phase'] = 'weights'
