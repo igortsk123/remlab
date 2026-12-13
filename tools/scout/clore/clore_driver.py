@@ -94,7 +94,10 @@ def nastrojki() -> dict:
     try:
         with open(NASTROJKI, encoding='utf-8') as f:
             d = json.load(f)
-        d = {k: float(d[k]) for k in KLYUCHI_NASTROEK}
+        tolko = d.get('tolko_belye', False)
+        if not isinstance(tolko, bool):                                      # "true" строкой не должно молча снять ограничение
+            raise ValueError('tolko_belye — только true или false')
+        d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
             raise CloreOtkaz(f'настройки Clore не читаются: {NASTROJKI}: {type(e).__name__}') from e
@@ -162,13 +165,18 @@ def opisanie(server: dict, belye: dict) -> str:
 
 def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str = KARTA, papka: str = PAPKA) -> dict | None:
     """Свободный сервер: отсев `clore_api.podhodyat`, диск ≥ 90 ГБ, рейтинг и вход не ниже настроек, цена ≤ потолка, не в чёрном списке.
-    Из подходящих — белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086)."""
+    Из подходящих — белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
+    `tolko_belye` в настройках — берём только белые."""
     n, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
     ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'], papka=papka)
-          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
+          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not n['tolko_belye'] or s.get('id') in belye)]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
+
+
+def net_mashiny() -> str:
+    return 'подходящей машины нет' + (' (настройка tolko_belye: берём только белый список)' if nastrojki()['tolko_belye'] else '')
 
 
 def proverit_env(env: dict) -> None:
@@ -839,7 +847,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
     for _ in range(ZAKAZOV_PODRYAD_MAX):
         server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
         if server is None:
-            say('подходящей машины нет')
+            say(net_mashiny())
             break
         probovali.add(server['id'])
         say(opisanie(server, CA.belyj_spisok(papka)))
@@ -928,7 +936,7 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         c = klient()
         if not a.apply:
             s = vybrat_server(c.marketplace(), cena_max_h, papka=papka)
-            say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(os.path.expanduser(papka)))}' if s else 'подходящей машины нет') + ', ничего не арендовано')
+            say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(os.path.expanduser(papka)))}' if s else net_mashiny()) + ', ничего не арендовано')
             return 0
         kw_m = dict(mashina_kw or {})
         kw_m.update(osnova=svoi['--konvejer'], mashin=int(svoi['--mashin']))

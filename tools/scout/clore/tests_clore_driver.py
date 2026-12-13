@@ -106,6 +106,21 @@ open(os.path.join(obshchiy, 'belyj-spisok.txt'), 'w', encoding='utf-8').write('#
 ok('общий белый список (.txt, пишут руками) тоже первым, хоть и дороже', D.vybrat_server(troe, papka=obshchiy)['id'] == 2 and D.vybrat_server(troe, papka=tempfile.mkdtemp(prefix='cd-'))['id'] == 1)
 ok('белый не отсеивается по рейтингу и входу, а предел цены — как у всех', D.vybrat_server([dict(server(2, cena=10, down=50), rating={'cnt': 0, 'avg': 1.0})], papka=obshchiy)['id'] == 2
    and D.vybrat_server([server(2, cena=99)], papka=obshchiy) is None and D.vybrat_server([server(9, cena=10, down=50)], papka=obshchiy) is None)
+bylo_tolko = D.NASTROJKI
+with open(bylo_tolko, encoding='utf-8') as f:
+    boevye = json.load(f)
+ok('боевое значение tolko_belye — false (включает только владелец)', boevye['tolko_belye'] is False)
+D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
+with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
+    json.dump(dict(boevye, tolko_belye=True), f)
+ok('только белые: белый берётся, а без свободных белых — никого, и это названо', D.vybrat_server(troe, papka=obshchiy)['id'] == 2
+   and D.vybrat_server([server(1, cena=5)], papka=obshchiy) is None and D.vybrat_server(troe, papka=tempfile.mkdtemp(prefix='cd-')) is None
+   and 'tolko_belye' in D.net_mashiny())
+with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
+    json.dump(dict(boevye, tolko_belye='true'), f)
+ok('значение строкой — не принимаем: действуют прежние настройки (только белые)', D.nastrojki()['tolko_belye'] is True)
+D.NASTROJKI = bylo_tolko
+ok('по умолчанию — как было: нет белых — берём любой не из чёрного', D.vybrat_server([server(1, cena=5)], papka=obshchiy)['id'] == 1 and 'tolko_belye' not in D.net_mashiny())
 body = D.telo_zakaza(server(), IMG, 4, pub='ssh-ed25519 AAAA')
 ok('в заказе только порт 22 по tcp и NVIDIA_VISIBLE_DEVICES', body['ports'] == {'22': 'tcp'} and body['env'] == {'NVIDIA_VISIBLE_DEVICES': 'all'} and body['autossh_entrypoint'] is True and body['ssh_key'] == 'ssh-ed25519 AAAA')
 for env, imya in (({f'K{i}': 'v' for i in range(31)}, 'переменных > 30'), ({'A': 'x' * 1537}, 'значение > 1536'), ({f'K{i}': 'x' * 1500 for i in range(9)}, 'всего > 12288')):
