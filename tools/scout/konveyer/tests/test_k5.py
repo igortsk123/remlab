@@ -54,6 +54,8 @@ def test_forma_zovet_shablon_trellis2_bez_pokraski(tmp_path):
     cmd = komandy[0]
     assert cmd[cmd.index('--tex-align') + 1] == 'official+x2'
     assert 'PIXTEX_SHAPE_FROM=comfy' in cmd and 'PIXTEX_SHAPE_FROM=comfy-vbmv' not in cmd
+    assert 'PIXTEX_FORMA_TOLKO_ITOG=1' in cmd              # с машины — только итоговая сетка, не сырые по 200–680 МБ
+    assert F5.vneshnij_vhod(t, k)['env'] == list(F5.ENV_FORMA) and 'PIXTEX_FORMA_TOLKO_ITOG=1' not in F5.ENV_FORMA   # готовые формы не пересчитываются
     assert os.path.isfile(os.path.join(cmd[cmd.index('--shape-dir') + 1], K_ + '-1024-42-0.clean.glb'))
     with open(F5.put_formy(t, k), 'rb') as f:
         assert f.read() == b'forma'                       # после DecimateMesh, не сырая

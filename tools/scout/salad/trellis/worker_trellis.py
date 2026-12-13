@@ -1333,6 +1333,14 @@ def comfy_add_branches(api: dict, jid: str, branches: list) -> list:
     return names
 
 
+def comfy_forma_itog(stage_names: list, branch_names: list) -> tuple[str, list]:
+    """`forma_only`: какой этап — итоговый файл задания и какие этапы отдавать → (итог, этапы). Обычно итог — сырая сетка до Remesh и отдаются все этапы.
+    `PIXTEX_FORMA_TOLKO_ITOG=1` (конвейер 5): только сетка после DecimateMesh и запрошенные ветки — сырые GLB по 200–680 МБ качались с машины 10–16 мин на товар (13.12)."""
+    if os.environ.get('PIXTEX_FORMA_TOLKO_ITOG') != '1':
+        return 'sraw', stage_names
+    return 'sdecim', [n for n in stage_names if n == 'sdecim' or n in branch_names]
+
+
 def comfy_forma_only(api: dict) -> None:
     """T-20261212-08 (TG 5124): только форма — остаются предки этапных выходов `S_*` (после `comfy_add_stages`), остальное (текстура, превью, итоговый Save3DAdvanced) убирается; ComfyUI не считает лишнего."""
     keep, todo = set(), [k for k in api if k.startswith('S_')]
@@ -1987,10 +1995,11 @@ class ComfyBackend:
                     dumpres['n93_voxel_colors'] = {'error': 'GLB вокселей не появился'}
             except Exception as e:  # noqa: BLE001
                 dumpres['error'] = f'{type(e).__name__}: {str(e)[:300]}'
-        if params.get('forma_only'):                                           # только форма: итоговый файл задания — сырая сетка до Remesh
-            if 'sraw' not in stage_names:                                      # x2 без sraw — не молчим и не отдаём чужой файл (в output/3d нет `<job>-stg_sraw_*.glb`): задание падает с причиной
-                raise RuntimeError('x2: этап sraw (сырая сетка, узел 92) не получен; файлы этапов: ' + ', '.join(os.path.basename(x) for x in allouts[-6:]))
-            outs = [path[:-4] + '.sraw.glb']
+        if params.get('forma_only'):                                           # только форма: итоговый файл задания — сырая сетка до Remesh (или только sdecim, см. comfy_forma_itog)
+            itog, stage_names = comfy_forma_itog(stage_names, branch_names)
+            if itog not in stage_names:                                        # x2 без этапа итога — не молчим и не отдаём чужой файл (в output/3d нет `<job>-stg_<итог>_*.glb`): задание падает с причиной
+                raise RuntimeError(f'x2: этап {itog} (узел {COMFY_STAGES[itog]}) не получен; файлы этапов: ' + ', '.join(os.path.basename(x) for x in allouts[-6:]))
+            outs = [path[:-4] + f'.{itog}.glb']
         if not outs:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         import shutil

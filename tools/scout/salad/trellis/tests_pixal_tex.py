@@ -492,6 +492,13 @@ ok('+x2: forma_only едет в задание, суффикс в имени', T
 GF = json.loads(json.dumps(W.COMFY_PROMPT))
 W.comfy_add_stages(GF, 'j')
 W.comfy_forma_only(GF)
+_bylo = os.environ.pop('PIXTEX_FORMA_TOLKO_ITOG', None)
+ok('forma_only: по умолчанию итог — сырая сетка, отдаются все этапы', W.comfy_forma_itog(['sraw', 'sremesh', 'sdecim', 's5'], ['s5']) == ('sraw', ['sraw', 'sremesh', 'sdecim', 's5']))
+os.environ['PIXTEX_FORMA_TOLKO_ITOG'] = '1'
+ok('PIXTEX_FORMA_TOLKO_ITOG: итог — сетка после DecimateMesh, сырые этапы не отдаются, ветки остаются', W.comfy_forma_itog(['sraw', 'sremesh', 'sdecim', 's5'], ['s5']) == ('sdecim', ['sdecim', 's5']))
+os.environ.pop('PIXTEX_FORMA_TOLKO_ITOG')
+if _bylo is not None:
+    os.environ['PIXTEX_FORMA_TOLKO_ITOG'] = _bylo
 ok('forma_only: остаются форма и этапные выходы; узлов текстуры (KSampler 12, VaeDecodeTexture 93) нет, ссылок в пустоту нет, 241 на месте',
    {'S_sraw', 'S_sremesh', 'S_sdecim', '241', '186', '92'} <= set(GF) and '12' not in GF and '93' not in GF and '322' not in GF
    and not [1 for k in GF for v in GF[k]['inputs'].values() if isinstance(v, list) and v and v[0] not in GF])
