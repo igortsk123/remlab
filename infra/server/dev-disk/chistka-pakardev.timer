@@ -1,0 +1,11 @@
+# Включает ТОЛЬКО директор, после приёмки: копия обоих юнитов в ~/.config/systemd/user/, затем `systemctl --user daemon-reload && systemctl --user enable --now chistka-pakardev.timer`.
+[Unit]
+Description=remlab pakardev: раз в час в :40 — автоочистка по порогам
+
+[Timer]
+OnCalendar=*-*-* *:40:00
+RandomizedDelaySec=120
+Persistent=false
+
+[Install]
+WantedBy=timers.target

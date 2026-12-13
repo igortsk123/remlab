@@ -3,16 +3,15 @@
   --dry    (по умолчанию) — только список: путь | ГБ | причина | действие, и итог; ничего не трогает.
   --apply  — делает то же; КАЖДЫЙ шаг перед действием проверяется заново (не из tsv).
   --only A2,A5   — только перечисленные шаги.
-Шаги: A2 рабочие копии git «чисто И HEAD на origin» · A3 remlab-scratch (pytest-root, tmp) · A4 .next старше 2 сут + __pycache__ проекта ·
+Шаги: A2 рабочие копии git (worktree_prune.py) · A3 remlab-scratch (pytest-root, tmp) · A4 .next старше 2 сут + __pycache__ проекта ·
       A5 /tmp (пустые playwright-artifacts-*, старые каталоги) · A6 docker (образы без контейнеров старше 7 сут, остановленные контейнеры старше 7 сут) ·
-      A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 бэкапы сверх двух (сутки + неделя).
+      A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 лишние бэкапы (остаются свежий, недельный и на смену ему — по каждому виду).
 ФАЙЛЫ ВЛАДЕЛЬЦА не трогаются никогда: имя с «vladelec» (vladelec-fajly, vladelec-65 …) и всё из реестра vladelec-fajl (~/remlab-logs/vladelec-fajly/index.json,
   переменная REMLAB_VLADELEC). Реестр есть, но не читается → ничего из проверяемого защитой не удаляется (13.12: A1 стёр 8 картинок владельца).
 ЗАЩИТА В КОДЕ (пропуск с причиной): всё ~/scout-scenes и Hunyuan (mesh-models*, meshes-hunyuan*), ~/remlab-inputs, эталоны (*etalon*, *эталон*), *zamoroz*, *razmetk*,
   *ru-plans*_raw, *brauzer-sbor*, gdeslon_raw, ~/.config/remlab, .env*, _secrets; модели 75 (в пути «75», к1–к4); незакрытые задачи — имя T-… в действующем плане
   (.memory_bank/plans/*.md, status не completed/cancelled); тома docker и контейнеры tamara/sup2/БД не трогаются; живой процесс (cwd, открытый файл, командная строка с этим путём) — пропуск.
-git worktree: remove БЕЗ --force; сперва `git status --porcelain` пуст И `git rev-list --count HEAD --not --remotes=origin` = 0 (по ссылкам origin, что есть локально; fetch не делается) И свежая работа
-  (индекс worktree менялся < 2 сут) не трогается.
+Копии кода (A2) убирает tools/ops/worktree_prune.py — условия снятия описаны там.
 Журнал: ~/.local/state/blok1.log. Код выхода всегда 0. Замок flock."""
 from __future__ import annotations
 import argparse, concurrent.futures as cf, fcntl, glob, json, os, re, shutil, subprocess, sys, time
@@ -169,56 +168,14 @@ def rm_path(p):
         os.unlink(p)
 
 # ---------- A2: рабочие копии git ----------
-def wt_state(wt):
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
-    def g(*a):
-        return subprocess.run(['git', '-C', wt] + list(a), capture_output=True, text=True, env=env, timeout=300)
-    dirty = g('status', '--porcelain').stdout.strip()
-    unp = g('rev-list', '--count', 'HEAD', '--not', '--remotes=origin').stdout.strip()
-    gd = g('rev-parse', '--git-dir').stdout.strip()
-    gd = gd if os.path.isabs(gd) else os.path.join(wt, gd)
-    try:
-        idx = os.stat(os.path.join(gd, 'index')).st_mtime
-    except OSError:
-        idx = 0
-    return dirty, unp, idx
-
 def step_a2(live, plan):
-    out = subprocess.run(['git', '-C', REPO, 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
-    wts = [l[9:] for l in out.splitlines() if l.startswith('worktree ')]
-    cand = []
-    for wt in wts:
-        if os.path.realpath(wt) == os.path.realpath(REPO) or not os.path.isdir(wt):
-            continue
-        # копия кода, чистая и целиком на origin, ничего не теряет — поэтому здесь только жёсткая защита (Hunyuan/scout-scenes/.nightly-verify/.env), без «незакрытых задач» и «75» в имени
-        why = next(('защита: ' + s.strip('/') for s in PROTECT_SUBSTR if s in os.path.realpath(wt)), None)
-        if why:
-            skip('A2', wt, why); continue
-        cand.append(wt)
-    def probe(wt):
-        return wt, wt_state(wt)
-    with cf.ThreadPoolExecutor(4) as ex:
-        res = list(ex.map(probe, cand))
-    ok = []
-    for wt, (dirty, unp, idx) in res:
-        if dirty:
-            skip('A2', wt, 'есть незакоммиченное'); continue
-        if unp != '0':
-            skip('A2', wt, f'коммиты не на origin ({unp or "?"})'); continue
-        if NOW - idx < 3 * 3600:
-            skip('A2', wt, 'свежая работа (индекс менялся < 3 ч)'); continue
-        if live.holds(wt):
-            skip('A2', wt, 'держит живой процесс'); continue
-        ok.append(wt)
-    with cf.ThreadPoolExecutor(4) as ex:
-        sizes = dict(zip(ok, ex.map(mb, ok)))
-    for wt in ok:
-        def do(wt=wt):
-            d, u, i = wt_state(wt)   # повторная проверка прямо перед снятием
-            if d or u != '0' or Live().holds(wt):
-                raise RuntimeError('за это время изменилось — пропуск')
-            subprocess.run(['git', '-C', REPO, 'worktree', 'remove', wt], check=True, capture_output=True, text=True)
-        act('A2', wt, 'чисто и HEAD на origin', sizes[wt], do)
+    """Копии кода убирает ОДИН инструмент — worktree_prune.py (процессы, игнорируемые выходы прогонов, тесты); своей проверки здесь нет."""
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'worktree_prune.py')] + (['--apply'] if APPLY else [])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
+    for line in (r.stdout + r.stderr).splitlines():
+        say('A2', line)
+    if r.returncode:
+        say('A2', f'❗ worktree_prune rc={r.returncode}')
 
 # ---------- A3: remlab-scratch ----------
 def step_a3(live, plan):
@@ -358,19 +315,20 @@ def step_a7(live, plan):
 
 # ---------- A8: бэкапы сверх двух ----------
 def two_keep(files):
+    """Что оставить при запуске хоть раз в час: свежий, недельный (самый новый из тех, что старше 6 сут) и «на смену недельному» (самый старый из молодых).
+    Без третьего каждый вчерашний удалялся раньше, чем ему исполнялось 6 сут, и недельного бэкапа не появлялось никогда."""
     files = sorted(files, key=os.path.getmtime, reverse=True)
     if not files:
         return [], []
     keep = {files[0]}
-    old = [f for f in files if NOW - os.path.getmtime(f) > 6 * DAY]
-    if old:
-        keep.add(old[0])
+    keep.update([f for f in files if NOW - os.path.getmtime(f) > 6 * DAY][:1])
+    keep.update([f for f in files if NOW - os.path.getmtime(f) <= 6 * DAY][-1:])
     return [f for f in files if f in keep], [f for f in files if f not in keep]
 
 def step_a8(live, plan):
-    groups = [glob.glob(os.path.join(HOME, 'remlab-backups', 'db-*.sql.gz')),
-              glob.glob(os.path.join(HOME, 'backups', 'remlab-devdb-*.sql.gz')),
-              glob.glob(os.path.join(HOME, 'backups', 'remlab-membank-*.tgz')) + glob.glob(os.path.join(HOME, 'backups', 'remlab-memory-*.tar.gz')) + glob.glob(os.path.join(HOME, 'backups', 'remlab-prev13-*.tgz'))]
+    # каждый вид бэкапа считается отдельно: общий счёт оставил бы два файла на три разных вида
+    groups = [glob.glob(os.path.join(HOME, *p)) for p in (('remlab-backups', 'db-*.sql.gz'), ('backups', 'remlab-devdb-*.sql.gz'),
+              ('backups', 'remlab-membank-*.tgz'), ('backups', 'remlab-memory-*.tar.gz'), ('backups', 'remlab-prev13-*.tgz'))]
     for g in groups:
         keep, drop = two_keep(g)
         for k in keep:
@@ -378,7 +336,7 @@ def step_a8(live, plan):
         for f in drop:
             if protected(f, plan):
                 skip('A8', f, 'защита'); continue
-            act('A8', f, 'бэкап сверх двух', max(1, os.path.getsize(f) // 1048576), lambda f=f: rm_path(f))
+            act('A8', f, 'лишний бэкап', max(1, os.path.getsize(f) // 1048576), lambda f=f: rm_path(f))
     skip('A8', '~/backups/sup2-*, sib-*, recipe/', 'чужие проекты — не трогаю')
 
 STEPS = {'A2': step_a2, 'A3': step_a3, 'A4': step_a4, 'A5': step_a5, 'A6': step_a6, 'A7': step_a7, 'A8': step_a8}

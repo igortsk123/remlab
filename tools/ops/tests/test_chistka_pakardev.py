@@ -16,6 +16,7 @@ OPS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(OPS))
 import blok1 as B  # noqa: E402
 import chistka_pakardev as C  # noqa: E402
+import logs_archive as la  # noqa: E402
 
 STARO = time.time() - 30 * 86400
 
@@ -103,6 +104,63 @@ def test_bez_reestra_rabotaet_po_imeni(disk):
     lishnee = fajl(disk, 'logs/T-z/render.png')
     prognat(disk)
     assert svoj.exists() and not lishnee.exists()
+
+
+def test_perenos_logov_ne_udaljaet_fajly_vladelca_so_vtorogo_diska(disk):
+    fajl(disk, 'hdd/vladelec-65/01.png')
+    iz_reestra = fajl(disk, 'hdd/T-old/tg9-1-AQAD.jpg')
+    fajl(disk, 'hdd/T-chuzhoe/render.png')
+    reestr(disk, iz_reestra)
+    assert la.keep_in(str(disk / 'hdd' / 'vladelec-65'))
+    assert la.keep_in(str(disk / 'hdd' / 'T-old'))
+    assert la.keep_in(str(disk / 'hdd' / 'T-chuzhoe')) == ''             # контроль: обычная папка удаляется по сроку
+
+
+def test_bekapy_pri_chasovom_zapuske_est_nedelnyj(disk, monkeypatch):
+    est, t0 = [], 1_700_000_000.0
+    for den in range(30):
+        for chas in range(24):
+            seichas = t0 + den * 86400 + chas * 3600
+            monkeypatch.setattr(B, 'NOW', seichas)
+            if chas == 0:
+                p = disk / f'db-{den:02d}.sql.gz'
+                p.write_bytes(b'x')
+                os.utime(p, (seichas, seichas))
+                est.append(str(p))
+            est, lishnie = B.two_keep(est)
+            for f in lishnie:
+                os.unlink(f)
+        if den >= 13:
+            vozrasty = sorted((seichas - os.path.getmtime(f)) / 86400 for f in est)
+            assert vozrasty[0] < 1 and 6 < vozrasty[-1] < 14 and len(est) <= 3, (den, vozrasty)
+
+
+def test_kazhdyj_vid_bekapa_schitaetsja_otdelno(disk, monkeypatch):
+    monkeypatch.setattr(B, 'HOME', str(disk))
+    vidy = [fajl(disk, 'backups/remlab-membank-1.tgz'), fajl(disk, 'backups/remlab-memory-1.tar.gz'),
+            fajl(disk, 'backups/remlab-prev13-1.tgz'), fajl(disk, 'backups/remlab-devdb-1.sql.gz'), fajl(disk, 'remlab-backups/db-1.sql.gz')]
+    B.step_a8(B.Live(), set())
+    assert [p for p in vidy if not p.exists()] == []
+
+
+def test_kopii_koda_ubiraet_tolko_worktree_prune(monkeypatch):
+    zvali = []
+    monkeypatch.setattr(B.subprocess, 'run', lambda cmd, **kw: zvali.append(cmd) or B.subprocess.CompletedProcess(cmd, 0, '', ''))
+    for apply_ in (False, True):
+        monkeypatch.setattr(B, 'APPLY', apply_)
+        monkeypatch.setattr(B, 'LOG', os.devnull)
+        B.step_a2(None, set())
+    assert [Path(c[1]).name for c in zvali] == ['worktree_prune.py'] * 2
+    assert [c[2:] for c in zvali] == [[], ['--apply']]
+    assert (OPS / 'worktree_prune.py').is_file()
+
+
+def test_junit_zovet_skript_iz_tools_ops():
+    units = OPS.parents[1] / 'infra' / 'server' / 'dev-disk'
+    service = (units / 'chistka-pakardev.service').read_text(encoding='utf-8')
+    start = [ln for ln in service.splitlines() if ln.startswith('ExecStart=')]
+    assert start == ['ExecStart=/usr/bin/python3 %h/igor/remlab/tools/ops/chistka_pakardev.py --apply']
+    assert 'OnCalendar=*-*-* *:40:00' in (units / 'chistka-pakardev.timer').read_text(encoding='utf-8')
 
 
 def test_rm_path_ne_udaljaet_katalog_s_fajlom_vladelca(disk):

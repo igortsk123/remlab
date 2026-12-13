@@ -1,0 +1,13 @@
+[Unit]
+Description=remlab pakardev: почасовая автоочистка дисков по уровням свободного места (T-20261213-disk)
+Documentation=file:%h/igor/remlab/tools/ops/chistka_pakardev.py
+
+[Service]
+Type=oneshot
+# DISK_GUARD=0: чистка сама освобождает место, сторож старта ей мешать не должен
+Environment=DISK_GUARD=0
+WorkingDirectory=%h/igor/remlab
+ExecStart=/usr/bin/python3 %h/igor/remlab/tools/ops/chistka_pakardev.py --apply
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3h

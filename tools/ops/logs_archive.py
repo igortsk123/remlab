@@ -52,6 +52,7 @@ HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, вла
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
+import blok1  # noqa: E402 — общий реестр файлов владельца (лежит рядом)
 import fnmatch
 import json
 import os
@@ -74,7 +75,7 @@ DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days':
 PROTECTED_DEFAULT = ['~/remlab-inputs']   # входы наборов (T-20261125-75/2): не переносить, не удалять; правило `archive.protected` только ДОБАВЛЯЕТ папки
 HUNYUAN_NAMES = ('mesh-models*', 'meshes-hunyuan*')   # владелец TG 4086: модели Hunyuan и их архивы с HDD не удаляются никогда
 ARCHIVE_ENDS = ('.tar', '.tgz', '.zip', '.zst', '.gz', '.xz', '.7z')   # файл с таким именем — архив моделей; план mesh-models-*.md в копии репозитория не держит
-KEEP_FOREVER = ('*etalon*', '*эталон*', '*zamoroz*', '*razmetk*', '*ru-plans*_raw',   # эталоны, замороженное, ручная разметка, сырьё листов —
+KEEP_FOREVER = ('*vladelec*', '*etalon*', '*эталон*', '*zamoroz*', '*razmetk*', '*ru-plans*_raw',   # эталоны, замороженное, ручная разметка, сырьё листов —
                 '*brauzer-sbor*', 'gdeslon_raw')                                        # сырой сбор ЖК и снимок фида партнёра (урок 1192): с HDD не удаляются никогда
 
 
@@ -165,7 +166,12 @@ def hunyuan_in(path: str) -> str:
 def keep_in(path: str) -> str:
     """Что в path (она сама или любая глубина, папка или файл) надо хранить всегда: KEEP_FOREVER, `ru-plans*/_raw`, `*_raw` где-то внутри `*sbor*`; нет — ''.
     По ссылкам не ходим. «Внутри» считается от самой path: имена папок выше неё не учитываются (кроме её родителя для `ru-plans*/_raw`)."""
+    reestr = blok1.reestr_vladelca()     # файлы владельца по реестру vladelec-fajl, где бы ни лежали
+    if reestr is None:
+        return path
     def kept(name: str, above: list) -> bool:
+        if name in reestr[1]:
+            return True
         low = name.lower()
         if any(fnmatch.fnmatchcase(low, g) for g in KEEP_FOREVER) or (low == '_raw' and above and 'ru-plans' in above[-1]):
             return True
