@@ -20,7 +20,7 @@
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
       "syrye_modeli": true,
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
-      "itogi": [{"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl", "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl", "~/remlab-logs/T-20261211-konveyer/itogi.jsonl"],
+      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl", "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl"],
       "brak_podpis": true,
       "brak_podpis_do": "2026-12-12T16:29:00+00:00"
     },
