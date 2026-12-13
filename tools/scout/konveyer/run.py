@@ -220,6 +220,8 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
+        self.godnaya = self.pas.zapomnit_godnuyu()                                 # был «готов» → новая попытка хуже его не заслонит
+        self.otvergnutoe = False                                                   # этот вход уже давал модель хуже годной — дальше по товару не идём
         self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
         self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
@@ -324,6 +326,10 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
         return 'propusk', None, vsha                                                # ничего не изменилось — стоит 0
     if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
         return 'propusk', None, vsha                                                # «не запускался» уже записано при том же входе — повтор стоит 0
+    if stop is None and pas.otvergnuto(imya, vsha):                                # эта новая попытка уже была и вышла хуже прежней годной — повторно не платим
+        if not (z and z['status'] == 'proshla' and pas.vyhod_na_meste(imya)):       # прежнего результата шага уже нет — дальше не идём, вернём годную целиком
+            st.otvergnutoe, st.stop = True, 'этот вход уже давал модель хуже прежней годной'
+        return 'propusk', None, vsha
     tovar.razresheno = frozenset(sh.get('vhod', []))                               # шаг читает ТОЛЬКО объявленные в shagi.json входы
     if st.ne_prim is not None and stop is None:
         return 'rez', K.ne_primenyaetsya(st.ne_prim), vsha                       # не ne_provereno: шаг к товару не относится, а не «не успели»
@@ -458,6 +464,25 @@ def predohranitel_kartinok(R: dict, sostoyaniya: list, kontekst: K.Kontekst) -> 
             f'почините вход и повторите команду или, осознанно, --dop с {{"porog_kartinok": 0}}')
 
 
+def _sberech_godnuyu(st: Sostoyanie, imya: str, vid: str, cfg: dict, kontekst: K.Kontekst, log) -> None:
+    """До шага: копия того из прежней годной, что он может переписать (паспорт; файлы — лениво). Все файлы — только перед шагом, дающим новую модель."""
+    if not st.godnaya:
+        return
+    por, m = cfg['poryadok'], P.SHAG_MODELI
+    if vid != 'vyzvat':
+        imena = set()                                                           # шаг файлов не пишет — только паспорт
+    elif imya == m:
+        imena = None
+    elif kontekst.suho or st.otvergnutoe or (m in por and por.index(imya) < por.index(m)):
+        imena = {imya}
+    else:
+        return                                                                   # перепроверка той же модели: свежий вердикт главнее, возвращать нечего
+    if not st.pas.sberech_godnuyu(st.godnaya, imena) and imena is None:
+        log(f'   {K.korotkij_nomer(st.nomer)}: прежняя модель до новой генерации перепроверена и переписана — держим свежий вердикт')
+        st.pas.zabyt_godnuyu()
+        st.godnaya = None
+
+
 def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
     """Один круг: ВСЕ товары шаг за шагом (не товар за товаром). Шаг с машиной и `run_paket` — один вызов на всех, кому он нужен (совет 92, P1-А:
     75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
@@ -474,6 +499,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                     vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst)
                     if vid == 'propusk':
                         continue
+                    _sberech_godnuyu(st, imya, vid, cfg, kontekst, log)
                     if vid == 'vyzvat':
                         rez = _vyzvat_odin(R, slot, st, kontekst)
                     _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
@@ -486,6 +512,8 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
         nuzhny, rezerv, ocenka = [], 0.0, float(R['sh'].get('ocenka_dollary', 0)) if R['sh'].get('mashina') else 0.0
         for st in sostoyaniya:
             vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst, rezerv)
+            if vid != 'propusk':
+                _sberech_godnuyu(st, imya, vid, cfg, kontekst, log)
             if vid == 'rez':
                 _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
             elif vid == 'vyzvat':
@@ -683,6 +711,13 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
+        if st.godnaya:                                                           # после журнала: в нём остаётся и отвергнутая попытка
+            zapis = pas.vernut_godnuyu(st.godnaya, i_bez_novoj=kontekst.suho or st.otvergnutoe)
+            if zapis is not None:
+                pochemu = zapis.get('prichina') or (st.stop if st.otvergnutoe else 'новой модели не получилось')
+                rezultaty[-1].update(itog=pas.d['itog']['status'], prichina=f'оставлена прежняя годная модель; новая попытка: {pochemu}',
+                                     shagi={z['imya']: z['status'] for z in pas.d['shagi']}, pasport=pas.d)
+                log(f'   {K.korotkij_nomer(st.nomer)}: оставлена прежняя годная модель ({pochemu})')
     if not kontekst.suho and (kontekst.dop or {}).get('chistka', True):           # после листа промежуточные сетки не храним (chistka.py)
         mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya) / 1e6
         if mb:

@@ -24,6 +24,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import kontrakt as K
+from . import pasport as P
 from . import proishozhdenie as PR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -130,9 +131,26 @@ def doshel(d: dict) -> bool:
     return d['itog']['status'] in ('gotovo', 'ne_gotovo') or any(z.get('imya') == 'gen' and z.get('status') == 'proshla' for z in d['shagi'])
 
 
+def godnyj_prezhnij(spisok: list) -> tuple[str, dict] | None:
+    """Годный паспорт, который свежая переделка заслонять не должна (директор 13.12: лучшая — по метке, не по времени). Вердикт модели — из самого свежего
+    прогона с решением по ней (перепроверка той же модели новыми правилами главнее прежнего «готово»); из годных моделей — самая свежая."""
+    poslednij = {}
+    for i, (papka, d) in enumerate(spisok):
+        s = P.sha_modeli(d)
+        if s and d['itog']['status'] in ('gotovo', 'ne_gotovo'):
+            poslednij[s] = (i, papka, d)
+    godnye = sorted((x for x in poslednij.values() if x[2]['itog']['status'] == 'gotovo'), key=lambda x: x[0])
+    return (godnye[-1][1], godnye[-1][2]) if godnye else None
+
+
 def vybrat_pasport(spisok: list) -> tuple[str, dict, bool]:
-    """Свежий паспорт; но свежий повтор, не дошедший из-за машины или оборванный, не стирает прежний результат. → (папка, паспорт, показан_прежний)."""
+    """Годная модель, иначе свежий паспорт; свежий повтор, не дошедший из-за машины или оборванный, не стирает прежний результат.
+    → (папка, паспорт, показан_прежний)."""
     papka, d = spisok[-1]
+    if d['itog']['status'] != 'gotovo':
+        prezhnij = godnyj_prezhnij(spisok)
+        if prezhnij:
+            return prezhnij[0], prezhnij[1], True
     if d['itog']['status'] == 'ne_provereno' and shag_stop(d).get('imya') in ('gen', None) and not doshel(d):
         for p2, d2 in reversed(spisok[:-1]):
             if doshel(d2) and shag_stop(d2).get('imya') != 'put':               # отказ на входе (нет размеров/фото) свежий прогон уже прошёл — старую причину не показываем
@@ -390,6 +408,8 @@ def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: di
         pic = f'<img class=foto src="{kd}-foto.jpg" alt="фото товара" loading=lazy>'
     dop = '<div class=s>Шаг «цвет» не запускался.</div>' if gruppa in ('forma', 'forma_glaz') and cvet_ne_zapuskalsya(d) else ''
     cls = 's' if gruppa in ('gotovo', 'ne3d', 'zerkalo') else 'r'
+    prezhnij = godnyj_prezhnij(spisok)                                          # показана годная прежней попытки → и модель её, а не новой, что хуже
+    modeli = [prezhnij] if prezhnij and prezhnij[1] is d else spisok
     dop += stroka_sovmeshcheniya(d)
     from . import zhurnal_tovara as ZH
     slovo = ZH.poslednee_slovo(nomer)                                          # лист показа: последнее слово владельца по товару — рядом с фото и моделью
@@ -397,7 +417,7 @@ def stroka(nomer: str, gruppa: str, nadpis: str, spisok: list, d: dict, kart: di
         dop += f'<div class=s>Ваши слова: «{esc(slovo["slova"])}»' + (f' ({esc(slovo["tg"])})' if slovo['tg'] else '') + '</div>'
     return (f'<div class=row data-g={gruppa} data-n="{esc(nomer)}"><div class=h><b>{esc(kart.get("name") or nomer)}</b><span class=id>{esc(kart.get("role") or "")}</span></div>'
             f'<div class={cls}>{esc(nadpis)}</div>{dop}'
-            f'<div class=pair>{pic}{blok_modeli(nomer, spisok, out, foto, kadry) if gruppa != "ne3d" else ""}</div></div>')
+            f'<div class=pair>{pic}{blok_modeli(nomer, modeli, out, foto, kadry) if gruppa != "ne3d" else ""}</div></div>')
 
 
 CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:12px;background:#fafafa;color:#222;max-width:1200px}'

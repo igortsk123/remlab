@@ -98,6 +98,37 @@ def _storony(v):
     return s
 
 
+def _vstavki(D, occ, cell, Dp, plos, V):
+    """Плоские участки не на уровне главной плоскости фасада — вставки купе на своей дорожке, утопленные полотна (директор 13.12, шкаф-купе: мерилась
+    одна плоскость, третья дверца мимо). Плоскости ищутся по очереди среди оставшихся ячеек; мелкие (меньше `vstavka_min_dolya` лица) не меряются; края каждого куска
+    отступают на `vstavka_otstup_mm` — ступенька у рамы не волна. → [{'p95', 'dolya', 'glubina_mm'}]."""
+    ndi = _ndi()
+    ost = occ & ~plos[3]
+    vsego = max(1, int(occ.sum()))
+    g0 = float(np.median(D[plos[3]]))
+    otstup = max(1, int(round(float(V['vstavka_otstup_mm']) / cell)))
+    out = []
+    for _ in range(int(V['vstavok_max'])):
+        if ost.sum() < float(V['vstavka_min_dolya']) * vsego:
+            break
+        pl = _ploskost_fasada(D, ost, cell, Dp, V)
+        if pl is None:
+            break
+        m = pl[3] & ost
+        if not m.any():
+            break
+        ost = ost & ~m
+        if m.sum() < float(V['vstavka_min_dolya']) * vsego:
+            continue
+        broad, _P, _m, _core = _shirokaya(D, occ, cell, (pl[0], pl[1], pl[2], m), V)
+        celoe = ndi.binary_closing(m, iterations=2) & occ                              # одиночные дырки растра не должны съедать всю середину при отступе
+        core = ndi.binary_erosion(celoe, iterations=otstup) & m
+        if core.sum() < int(V['min_yacheek']):
+            continue
+        out.append({'p95': round(float(np.percentile(np.abs(broad[core]), 95)), 2), 'dolya': round(float(m.sum()) / vsego, 3), 'glubina_mm': round(float(np.median(D[m])) - g0, 1)})
+    return out
+
+
 def izmerit_vershiny(v, f, role='', V=None, R=None, storona=None):
     """Мерка волнистости фасада выровненной модели (м, y вверх) → {'status','prichina','chisla'}; чисел-порогов нет в коде — `rules/forma-check.json:volnistost`.
     `storona` ('+z' …) — фасад задан извне (перёд из постановки, З21 13.12: комод 15473120 — по числу ровных ячеек выбирался зад с волной 3,1 мм вместо перёда с изломом 5,3 мм);
@@ -137,9 +168,15 @@ def izmerit_vershiny(v, f, role='', V=None, R=None, storona=None):
     ugol = np.degrees(np.arctan(np.hypot(gx_, gy_)))[core]
     chisla.update({'ugol_p95_grad': round(float(np.percentile(ugol, 95)), 3), 'fasad': nm, 'vol_rms_mm': round(rms, 2), 'vol_p95_mm': round(p95, 2), 'vol_razmah_mm': round(float(np.percentile(bb, 97.5) - np.percentile(bb, 2.5)), 2),
                    'naklon_mm_na_m': round(1000.0 * float(np.hypot(plos[1], plos[2])), 1), 'yacheek_fasada': n, 'yachejka_mm': round(float(cell), 2)})
-    lim = float(V['max_volna_mm'])
+    vst = _vstavki(D, occ, cell, Dp, plos, V)
+    chisla['vstavki'] = vst
+    lim, lim_v = float(V['max_volna_mm']), float(V['vstavki_max_volna_mm'])
+    hudshaya = max((x['p95'] for x in vst), default=0.0)
+    chisla['vstavki_p95_mm'] = hudshaya
     if p95 > lim:
         return {'status': NE_PROSHLA, 'prichina': f'волнистость фасада {p95:.1f} мм (95-й процентиль) > {lim:g} мм', 'chisla': chisla}
+    if hudshaya > lim_v:
+        return {'status': NE_PROSHLA, 'prichina': f'волны на ровной вставке: волнистость {hudshaya:.1f} мм (95-й процентиль) > {lim_v:g} мм', 'chisla': chisla}
     return {'status': PROSHLA, 'prichina': '', 'chisla': chisla}
 
 

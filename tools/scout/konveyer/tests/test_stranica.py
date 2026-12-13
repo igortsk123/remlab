@@ -189,3 +189,23 @@ def test_stranica_iz_pasportov(tmp_path):
     assert 'прошли проверки: 1' in page and 'брак: 0' in page and 'не доделаны: 2' in page
     assert 'Стул &lt;x&gt;' in page and 'Не запускали.' in page and 'годен' not in page
     assert (out / 'view.html').exists() and len(list((out / 'modeli').glob('*.glb'))) == 1
+
+
+def _model_progon(itog, sha, *shagi):
+    gen = shag('gen', vyhod={'glb_syroy': ['glb_syroy.glb', sha * 64]})
+    return pasport(itog, gen, *shagi, nomer='93965:3620374419694125847')
+
+
+def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
+    '''Директор 13.12, шкаф 93965:3620374419694125847: новая модель не прошла цвет (ΔE 5,1) — показана прежняя «готово»; лучшая по метке, не по времени.'''
+    n = '93965:3620374419694125847'
+    polozhit(tmp_path, 'a', _model_progon('gotovo', 'a', shag('cvet')), mtime=1000)
+    polozhit(tmp_path, 'b', _model_progon('ne_gotovo', 'b', shag('cvet', 'ne_proshla', 'часть вне мерки: cel (ΔL -5.1, ΔE 5.1)')), mtime=2000)
+    vse, _ = S.chitat_progony([str(tmp_path / 'a'), str(tmp_path / 'b')])
+    papka, d, povtor = S.vybrat_pasport(vse[n])
+    assert povtor and d['itog']['status'] == 'gotovo' and papka.startswith(str(tmp_path / 'a'))
+    # ту же модель перепроверили новым правилом и забраковали — прежнее «готово» не воскресает
+    polozhit(tmp_path, 'c', _model_progon('ne_gotovo', 'a', shag('forma', 'ne_proshla', 'волны на ровной вставке')), mtime=3000)
+    vse, _ = S.chitat_progony([str(tmp_path / x) for x in 'abc'])
+    papka, d, povtor = S.vybrat_pasport(vse[n])
+    assert not povtor and d['itog']['status'] == 'ne_gotovo' and papka.startswith(str(tmp_path / 'c'))

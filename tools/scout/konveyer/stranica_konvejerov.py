@@ -403,12 +403,14 @@ def promezhutochnaya(v: dict) -> bool:
 
 
 def pokazat(t: dict) -> list[dict]:
-    """ОДНА модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе самая новая; промежуточные этапы не показываем.
+    """ОДНА модель товара (директор 12.12, владелец TG 5715–5719): принятая человеком, иначе годная (директор 13.12: переделка не заслоняет годную —
+    по метке, не по времени), иначе самая новая; промежуточные этапы не показываем.
     Крашеной нет — последняя достигнутая (форма) с пометкой «брак / не дошёл»: у каждого товара модель с пометкой (TG 5625, приёмка 316)."""
     vse = po_poryadku(t)
     vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее коробки
     ryad = [v for v in vse if not promezhutochnaya(v)] or vse
-    return ([v for v in ryad if v['odobrena']] or ryad)[-1:]
+    godnye = [v for v in ryad if v.get('vid') == 'ok' and not v.get('krivo')]
+    return ([v for v in ryad if v['odobrena']] or godnye or ryad)[-1:]
 
 
 def vid_tovara(vidimye: list[dict]) -> str:

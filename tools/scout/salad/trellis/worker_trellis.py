@@ -3974,6 +3974,22 @@ def mark_broken(reason: str) -> None:
     print(f'[child] ВОРКЕР СЛОМАН: {STATE["broken"]}', flush=True)
 
 
+def oom_evidence() -> dict:
+    """Улики нехватки памяти карты (совет 325: без них следующий OOM не разобрать): сводка аллокатора, свободно/всего по драйверу, действующие настройки.
+    Только если torch уже загружен в этом процессе; сбой сбора задание не роняет."""
+    torch = sys.modules.get('torch')
+    if torch is None:
+        return {}
+    out = {}
+    for key, fn in (('memory_summary', lambda: str(torch.cuda.memory_summary())[-4000:]), ('mem_get_info', lambda: list(torch.cuda.mem_get_info())),
+                    ('allocator_settings', lambda: torch.cuda.memory._snapshot()['allocator_settings'])):
+        try:
+            out[key] = fn()
+        except Exception as e:  # noqa: BLE001
+            out[key] = f'не снято: {type(e).__name__}: {str(e)[:120]}'
+    return out
+
+
 def run_job(jid: str) -> None:
     """Одно задание из каталога заданий: png + req.json → res.json (+ glb в OUT). Исключение не роняет ребёнка — уходит в res.json."""
     from PIL import Image
@@ -4003,6 +4019,7 @@ def run_job(jid: str) -> None:
         res['error'] = f'{type(e).__name__}: {str(e)[:400]}'
         res['trace'] = traceback.format_exc()[-2500:]
         print(f'ЗАДАНИЕ {jid} УПАЛО:\n' + res['trace'], flush=True)
+        uliki = oom_evidence() if classify_cuda_error(e) == 'oom' else {}      # ДО on_error: разбор освобождает память
         on_error = getattr(BACKEND, 'on_error', None)
         if on_error is not None:               # разбор падения бэкендом (pixal3d-tex): тип ошибки CUDA, память по стадиям; фатальная — воркер «сломан»
             try:
@@ -4012,6 +4029,9 @@ def run_job(jid: str) -> None:
             print('[diag]', json.dumps(res['diag'], ensure_ascii=False, default=str)[:3000], flush=True)
             if res['diag'].get('fatal'):
                 mark_broken(res['error'])
+        if uliki:
+            res.setdefault('diag', {'kind': 'oom', 'fatal': False})['cuda_oom'] = uliki      # `diag` драйвер кладёт в сводку
+            print('[oom]', json.dumps(uliki, ensure_ascii=False, default=str), flush=True)
     res['finished'] = time.time()
     atomic_write(base + '.res.json', json.dumps(res, ensure_ascii=False, default=str).encode())
 
