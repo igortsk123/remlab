@@ -253,6 +253,7 @@ def _ustavit(kontekst, x: dict):
         _povernut_fayl(aligned)
         povorot_pozy = [[-v for v in povorot_pozy[0]], povorot_pozy[1], [-v for v in povorot_pozy[2]]]
     kar = F.kartochka(x['tovar'], kontekst)
+    kar['v_kadre_kamery'] = True                    # сетка довёрнута под камеру фото: постановка не разворачивает перёд и меряет силуэт по итоговому телу
     shvy, shvy_json = os.path.join(papka, x['k'] + '.shvy.glb'), os.path.join(papka, 'shvy.json')
     cmd = [py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fasad_shvy.py'), '--mesh', aligned, '--photo', x['rgba'], '--out', shvy, '--json', shvy_json]
     rc = _kod(kontekst, cmd + (['--rol', kar['role']] if kar['role'] else []), log)
@@ -264,11 +265,7 @@ def _ustavit(kontekst, x: dict):
     rovno = os.path.join(papka, x['k'] + '.rovno.glb')
     P, _ = Z._libs()
     if h.get('telo') is not None:
-        V = h['telo'][0]
-        if povorot_pozy is not None and h.get('M') is not None and _pered_otvernut(povorot_pozy, h['M']):
-            V = _na_180(V)                                                      # постановка развернула корпус ничьей «перёд/зад» — возвращаем перёд генератора
-            x['pered_vozvrashchen'] = True
-        P._glb(rovno, V, h['telo'][1])
+        P._glb(rovno, h['telo'][0], h['telo'][1])
     else:                                                                       # низ не определён: форма генератора и так стоит ровно — не теряем товар
         shutil.copyfile(x['hy'], rovno)
         x['postanovka'] = 'не поставлена, форма как от генератора: ' + '; '.join(h.get('ne_provereno') or ['нет тела'])[:200]
