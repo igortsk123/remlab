@@ -231,8 +231,9 @@ def load(path):
     return np.concatenate(vs), np.concatenate(fs)
 
 
-def bake(src, dst, M, shift=None):
-    """Впечатывает M в POSITION / NORMAL / TANGENT (float32); карты и UV не трогаются. shift (3 числа) — сдвиг только вершин, после M."""
+def bake(src, dst, M, shift=None, tochki=None):
+    """Впечатывает M в POSITION / NORMAL / TANGENT (float32); карты и UV не трогаются. shift (3 числа) — сдвиг только вершин, после M.
+    tochki(xyz) → xyz — нелинейная правка только вершин, после M и до shift (снятие растяжки под камеру кадра, konveyer/poza.py)."""
     j, rest = G.read_glb(src)
     head, bn = rest[:8], bytearray(G.bin_chunk(rest))
     tail = rest[8 + len(bn):]
@@ -249,6 +250,8 @@ def bake(src, dst, M, shift=None):
                     raise ValueError(sem + ': не float32 — нужна полная несжатая модель')
                 val = G.accessor(j, bytes(bn), i)
                 xyz = val[:, :3] @ (Mn if sem == 'NORMAL' else M).T
+                if sem == 'POSITION' and tochki is not None:
+                    xyz = tochki(xyz)
                 if sem == 'POSITION' and shift is not None:
                     xyz = xyz + np.asarray(shift, float)
                 if sem != 'POSITION':

@@ -320,6 +320,8 @@ def _porog(forma: str):
     with open(forma + '.poza.json', encoding='utf-8') as f:
         poza = json.load(f)
     chisla = {'iou_sovmeshcheniya': poza['iou'], 'iou_porog': Z.IOU_MIN, 'iou_rovnoj_formy': poza.get('iou_rovno'), 'azimut_kamery': poza['az'], 'vysota_kamery': poza['el']}
+    if poza.get('fov_kadra'):
+        chisla.update(ugol_kamery_kadra=poza['fov_kadra'], iou_bez_perspektivy=poza['iou_bez_perspektivy'])
     if poza['iou'] < Z.IOU_MIN:
         return chisla, _otkaz('ne_proshla', f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
     return chisla, None

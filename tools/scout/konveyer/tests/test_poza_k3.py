@@ -42,6 +42,59 @@ def _foto(path, V, F, az, el):
     Image.fromarray(np.dstack([m, m, m, m])).save(path)
 
 
+def _stol():
+    """Стол: крышка и четыре тонкие ножки в глубину — без перспективы с фото совпадает плохо."""
+    P, _ = Z._libs()
+    chasti = [((1.0, 0.05, 0.9), (0.0, 0.72, 0.0))] + [((0.06, 0.7, 0.06), (x, 0.35, z)) for x in (-0.46, 0.46) for z in (-0.41, 0.41)]
+    V, F, n = [], [], 0
+    for razmer, centr in chasti:
+        v, f = P._box(np.array(razmer))
+        v = v - (v.min(0) + v.max(0)) / 2 + np.array(centr)
+        V.append(v)
+        F.append(f + n)
+        n += len(v)
+    return np.vstack(V), np.vstack(F)
+
+
+def _foto_s_perspektivoj(path, V, F, az, el, fov):
+    import cv2
+    from PIL import Image
+    W = V @ Z.povorot(az, el).T
+    W = W - (W.min(0) + W.max(0)) / 2
+    d = (np.linalg.norm(W.max(0) - W.min(0)) / 2) / np.sin(fov / 2)
+    xy = np.stack([W[:, 0], -W[:, 1]], 1) * (d / (d - W[:, 2]))[:, None]
+    xy -= xy.min(0)
+    pts = np.round((xy * 380 / xy.max() + 10) * 16).astype(np.int32)[F]
+    m = np.zeros((400, 400), np.uint8)
+    for t in pts:
+        cv2.fillConvexPoly(m, t, 255, lineType=cv2.LINE_8, shift=4)
+    Image.fromarray(np.dstack([m, m, m, m])).save(path)
+
+
+def test_perspektiva_kamery_kadra_i_obratno(tmp_path):
+    """Стол 12032785772088559221: ворота мерили почти без перспективы (89,4 %), камера кадра — с ней. Покраска получает растянутую по глубине форму
+    (камера узла видит тот же силуэт), после покраски растяжка снимается — размеры те же, что у ровной формы."""
+    P, _ = Z._libs()
+    V, F = _stol()
+    forma, rgba = str(tmp_path / 'rovno.glb'), str(tmp_path / 'foto.png')
+    P._glb(forma, V, F)
+    _foto_s_perspektivoj(rgba, V, F, -20, 18, 0.5)
+    poza = Z.pod_kameru(forma, rgba, str(tmp_path / 'kamera.glb'))
+    assert poza['godna'] and poza['iou_bez_perspektivy'] < poza['porog'] <= poza['iou'] and poza['fov_kadra'] >= 0.35, poza
+    _, K, G_ = Z.chitat(str(tmp_path / 'kamera.glb'), str(tmp_path))
+    assert Z.iou_speredi(K, G_, Z.maska_foto(rgba)) >= poza['porog']          # узел покраски увидит то, что померили ворота
+    pokr = str(tmp_path / 'pokr.glb')
+    P.bake(str(tmp_path / 'kamera.glb'), pokr, np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float) * 1.3, [0.2, 0.1, -0.3])
+    r = Z.v_komnatu(pokr, str(tmp_path / 'kamera.glb'), str(tmp_path / 'komnata.glb'))
+    assert r['ok'], r
+    _, A, _ = Z.chitat(str(tmp_path / 'komnata.glb'), str(tmp_path))
+    ga, gv = A.max(0) - A.min(0), V.max(0) - V.min(0)
+    assert np.allclose(ga / ga.max(), gv / gv.max(), atol=0.01), (ga, gv)
+    a = (A - (A.min(0) + A.max(0)) / 2) / ga.max()
+    v = (V - (V.min(0) + V.max(0)) / 2) / gv.max()
+    assert np.allclose(a, v, atol=0.01)                                          # вершина в вершину: растяжка снята полностью
+
+
 def test_povorot_stavit_kameru_speredi():
     az, el = np.radians(-18), np.radians(7)
     kamera = np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)])

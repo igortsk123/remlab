@@ -94,10 +94,37 @@ def iou_speredi(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> float:
     return float((m & foto).sum() / max(1, (m | foto).sum()))
 
 
-def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int]:
-    """→ (IoU, азимут, высота): грубо по 4°, затем по 1° вокруг лучшего."""
+def _rasst(V: np.ndarray, fov: float) -> float:
+    """Расстояние камеры с углом fov, при котором модель входит в кадр (тот же счёт, что в `iou_speredi`)."""
+    return float((np.linalg.norm(V.max(0) - V.min(0)) / 2) / np.sin(fov / 2))
+
+
+def _rastyazhka(P: np.ndarray, k: dict) -> np.ndarray:
+    d_u, d_k = k['d_uzla'], k['d_kadra']
+    return (d_k / (d_k - P[:, 2])) * ((d_u - P[:, 2]) / d_u)
+
+
+def pod_perspektivu(V: np.ndarray, fov: float) -> tuple[np.ndarray, dict]:
+    """Форма, которую камера узла покраски видит так же, как камера кадра с углом `fov` видит исходную: x и y тянутся по глубине, z не меняется. → (вершины, числа растяжки)."""
+    c = (V.min(0) + V.max(0)) / 2
+    k = {'fov': float(fov), 'd_uzla': _rasst(V, _pr()['poza_fov_uzla']), 'd_kadra': _rasst(V, fov), 'c': c.tolist()}
+    P = V - c
+    P[:, :2] *= _rastyazhka(P, k)[:, None]
+    return P + c, k
+
+
+def bez_perspektivy(V: np.ndarray, k: dict) -> np.ndarray:
+    """Обратное к `pod_perspektivu`."""
+    P = V - np.asarray(k['c'], float)
+    P[:, :2] /= _rastyazhka(P, k)[:, None]
+    return P + np.asarray(k['c'], float)
+
+
+def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None = None) -> tuple[float, int, int]:
+    """→ (IoU, азимут, высота): грубо по 4°, затем по 1° вокруг лучшего. `fov` — камера кадра с перспективой (None — камера узла покраски)."""
     def ball(a, e):
-        return iou_speredi(V @ povorot(a, e).T, F, foto), a, e
+        W = V @ povorot(a, e).T
+        return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
     _, a0, e0 = max(ball(a, e) for a in range(-32, 33, 4) for e in range(-8, 25, 4))
     return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
 
@@ -115,9 +142,23 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
         iou, az, el = najti_kameru(V, F, foto)
+        bez, fov = iou, None
+        if iou < _pr()['poza_iou_min']:                 # камера кадра с перспективой — только когда без неё не совпало: прошедшие товары не меняются
+            luchshij = max(najti_kameru(V, F, foto, f) + (f,) for f in _pr()['poza_fov_kadra'])
+            if luchshij[0] >= _pr()['poza_iou_min']:
+                iou, az, el, fov = luchshij
         M = povorot(az, el)
-        P.bake(flat, vyhod, M, _na_pol(V @ M.T))
+        k = None
+        if fov:
+            W, k = pod_perspektivu(V @ M.T, fov)
+            sdvig = _na_pol(W)
+            k['c'] = (np.asarray(k['c']) + sdvig).tolist()
+            P._glb(vyhod, W + sdvig, F)
+        else:
+            P.bake(flat, vyhod, M, _na_pol(V @ M.T))
     poza = {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min']}
+    if k:
+        poza.update(fov_kadra=fov, iou_bez_perspektivy=round(bez, 4), perekos=k)
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return poza
@@ -162,8 +203,15 @@ def v_komnatu(pokrashen: str, forma_pod_kameru: str, vyhod: str) -> dict:
         if nevyazka > _pr()['poza_nevyazka_max']:
             return {'ok': False, 'nevyazka': round(nevyazka, 4), 'prichina': f'оси покрашенной сетки не совмещены с формой на входе (невязка {nevyazka:.4f})'}
         M = R.T @ A                                       # покрашенная → оси входа → обратный доворот
+        tochki, W = None, V @ M.T
+        k = poza.get('perekos')
+        if k:                                             # растяжка под камеру кадра снимается в осях входа, потом доворот
+            sdvig = (V_in.min(0) + V_in.max(0)) / 2 - ((V.min(0) + V.max(0)) / 2) @ A.T
+            def tochki(X):
+                return bez_perspektivy(X @ R.T + sdvig, k) @ R
+            W = tochki(W)
         tmp = vyhod + '.tmp.glb'
-        P.bake(flat, tmp, M, _na_pol(V @ M.T))
+        P.bake(flat, tmp, M, _na_pol(W), tochki=tochki)
         os.replace(tmp, vyhod)
     return {'ok': True, 'nevyazka': round(nevyazka, 4), 'az': poza['az'], 'el': poza['el'], 'iou': poza['iou']}
 
