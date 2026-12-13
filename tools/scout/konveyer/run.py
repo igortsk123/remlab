@@ -464,6 +464,25 @@ def predohranitel_kartinok(R: dict, sostoyaniya: list, kontekst: K.Kontekst) -> 
             f'почините вход и повторите команду или, осознанно, --dop с {{"porog_kartinok": 0}}')
 
 
+def _sberech_godnuyu(st: Sostoyanie, imya: str, vid: str, cfg: dict, kontekst: K.Kontekst, log) -> None:
+    """До шага: копия того из прежней годной, что он может переписать (паспорт; файлы — лениво). Все файлы — только перед шагом, дающим новую модель."""
+    if not st.godnaya:
+        return
+    por, m = cfg['poryadok'], P.SHAG_MODELI
+    if vid != 'vyzvat':
+        imena = set()                                                           # шаг файлов не пишет — только паспорт
+    elif imya == m:
+        imena = None
+    elif kontekst.suho or st.otvergnutoe or (m in por and por.index(imya) < por.index(m)):
+        imena = {imya}
+    else:
+        return                                                                   # перепроверка той же модели: свежий вердикт главнее, возвращать нечего
+    if not st.pas.sberech_godnuyu(st.godnaya, imena) and imena is None:
+        log(f'   {K.korotkij_nomer(st.nomer)}: прежняя модель до новой генерации перепроверена и переписана — держим свежий вердикт')
+        st.pas.zabyt_godnuyu()
+        st.godnaya = None
+
+
 def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
     """Один круг: ВСЕ товары шаг за шагом (не товар за товаром). Шаг с машиной и `run_paket` — один вызов на всех, кому он нужен (совет 92, P1-А:
     75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
@@ -480,6 +499,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                     vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst)
                     if vid == 'propusk':
                         continue
+                    _sberech_godnuyu(st, imya, vid, cfg, kontekst, log)
                     if vid == 'vyzvat':
                         rez = _vyzvat_odin(R, slot, st, kontekst)
                     _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
@@ -492,6 +512,8 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
         nuzhny, rezerv, ocenka = [], 0.0, float(R['sh'].get('ocenka_dollary', 0)) if R['sh'].get('mashina') else 0.0
         for st in sostoyaniya:
             vid, rez, vsha = _plan_shaga(st, R, cfg, kontekst, rezerv)
+            if vid != 'propusk':
+                _sberech_godnuyu(st, imya, vid, cfg, kontekst, log)
             if vid == 'rez':
                 _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
             elif vid == 'vyzvat':

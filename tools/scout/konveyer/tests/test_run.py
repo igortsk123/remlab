@@ -840,6 +840,28 @@ def test_pereproverka_toj_zhe_modeli_novym_pravilom_glavnee():
         assert not os.path.exists(os.path.join(K.papka_tovara(d, N1), 'prezhnyaya'))
 
 
+def test_kopiya_godnoj_lenivaya():
+    '''Совет 325: копии всех «готовых» разом — ENOSPC. Перепроверка той же модели файлы не копирует; перед новой генерацией — все, и только тогда.'''
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, mk_shagi(), log=tihij)
+        kopiya = os.path.join(K.papka_tovara(d, N1), 'prezhnyaya')
+        vidno = []
+
+        def smotrim(t, k):
+            vidno.append(sorted(f for _, _, fs in os.walk(kopiya) for f in fs))
+            return mk_shagi()['forma'][0](t, k)
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, {**mk_shagi(), 'forma': (smotrim, '11')}, log=tihij)
+        assert CHISLO['gen'] == 1 and vidno == [[]] and not os.path.exists(kopiya), vidno
+
+        def gen_smotrim(t, k):
+            vidno.append(sorted(f for _, _, fs in os.walk(kopiya) for f in fs))
+            return mk_shagi(tekst='другое фото', ver='12')['gen'][0](t, k)
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, {**mk_shagi(tekst='другое фото', ver='12'), 'gen': (gen_smotrim, '12')}, log=tihij)
+        assert 'glb_syroy.glb' in vidno[-1], vidno
+
+
 def test_vozvrat_godnoj_ne_ostavlyaet_peresozdannyj_ubrannyj_fajl():
     with remlab_tmp.tmpdir('konv-') as d:
         R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)

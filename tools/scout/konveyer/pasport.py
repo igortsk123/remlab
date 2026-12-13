@@ -91,6 +91,7 @@ def proverit_pasport(d: dict) -> list[str]:
 
 PREZHNYAYA = 'prezhnyaya'       # копия годной модели на время прогона
 ISTORIYA = 'istoriya'           # отвергнутые новые попытки
+SHAG_MODELI = 'gen'              # шаг, дающий НОВУЮ модель (`glb_syroy`)
 
 
 def sha_modeli(d: dict) -> str | None:
@@ -283,22 +284,44 @@ class Pasport:
         return {p for z in self.d['shagi'] for p, _ in (z.get('vyhod') or {}).values() if not os.path.isabs(p)}
 
     def zapomnit_godnuyu(self) -> dict | None:
-        """Прогон начинается по «готовому» товару → копия паспорта и файлов в `<папка>/prezhnyaya/`. Копия прерванного прогона не переснимается — она и есть годная.
-        → паспорт годной модели или None."""
-        kopiya = os.path.join(self.papka, PREZHNYAYA)
-        put = os.path.join(kopiya, IMYA_FAYLA_PASPORTA)
+        """Прогон начинается по «готовому» товару → паспорт годной модели в память (на диск — `sberech_godnuyu` перед шагом, который что-то перепишет).
+        Копия прерванного прогона на диске — она и есть годная. → паспорт годной модели или None."""
+        put = os.path.join(self.papka, PREZHNYAYA, IMYA_FAYLA_PASPORTA)
         if os.path.exists(put):
             with open(put, encoding='utf-8') as f:
                 return json.load(f)
         if self.d['itog']['status'] != 'gotovo' or not sha_modeli(self.d):
             return None
-        for rel in self._fayly_shagov():
-            src = os.path.join(self.papka, rel)
-            if os.path.isfile(src):
-                os.makedirs(os.path.dirname(os.path.join(kopiya, rel)), exist_ok=True)
-                shutil.copy2(src, os.path.join(kopiya, rel))
-        zapisat_json_atomno(put, self.d)                                        # паспорт последним: есть он — копия полная
         return copy.deepcopy(self.d)
+
+    def sberech_godnuyu(self, staryj: dict, imena: set | None = None) -> bool:
+        """Перед запуском шага: паспорт годной и выходы шагов `imena` (None — всех) → в `prezhnyaya/`. Копируем лениво, только то, что шаг может переписать:
+        копии всех «готовых» разом — гигабайты и ENOSPC (совет 325). Берётся лишь файл, что на месте ровно тот, что в паспорте годной.
+        → False: какого-то из них уже нет или он переписан — вернуть годную целиком нечем."""
+        kopiya = os.path.join(self.papka, PREZHNYAYA)
+        pasport = os.path.join(kopiya, IMYA_FAYLA_PASPORTA)
+        if not os.path.exists(pasport):
+            os.makedirs(kopiya, exist_ok=True)
+            zapisat_json_atomno(pasport, staryj)
+        celaya = True
+        for z in staryj['shagi']:
+            if imena is not None and z['imya'] not in imena:
+                continue
+            for imya_f, (rel, sha) in (z.get('vyhod') or {}).items():
+                dst = os.path.join(kopiya, rel)
+                if os.path.isabs(rel) or os.path.isfile(dst):
+                    continue
+                src = os.path.join(self.papka, rel)
+                if os.path.isfile(src) and K.sha_fayla(src) == sha:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst + '.chast')                            # обрезанная копия не должна сойти за полную
+                    os.replace(dst + '.chast', dst)
+                elif imya_f not in z.get('ubrano', ()):
+                    celaya = False
+        return celaya
+
+    def zabyt_godnuyu(self) -> None:
+        shutil.rmtree(os.path.join(self.papka, PREZHNYAYA), ignore_errors=True)
 
     def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False) -> dict | None:
         """После прогона. Новая модель (другая генерация) не «готово» → паспорт и файлы прежней на место, новая попытка — в `istoriya` с причиной и в
@@ -317,13 +340,15 @@ class Pasport:
         novye = self._fayly_shagov()
         self.d = copy.deepcopy(staryj)
         starye = self._fayly_shagov()
+        otpechatki = {rel: sha for z in staryj['shagi'] for rel, sha in (z.get('vyhod') or {}).values()}
+        ubrannye = {z['vyhod'][f][0] for z in staryj['shagi'] for f in z.get('ubrano', ()) if f in (z.get('vyhod') or {})}
         for rel in sorted(novye | starye):
             put, prezhnij = os.path.join(self.papka, rel), os.path.join(kopiya, rel)
-            menyalsya = os.path.isfile(put) and not (rel in starye and os.path.isfile(prezhnij) and K.sha_fayla(put) == K.sha_fayla(prezhnij))
+            menyalsya = os.path.isfile(put) and not (rel in starye and K.sha_fayla(put) == otpechatki.get(rel))
             if menyalsya and byla:
                 os.makedirs(os.path.dirname(os.path.join(self.papka, arhiv, rel)), exist_ok=True)
                 shutil.move(put, os.path.join(self.papka, arhiv, rel))
-            elif menyalsya and rel in starye and not os.path.isfile(prezhnij):   # убранный чисткой промежуточный пересоздан: оставить — «файл изменён»
+            elif menyalsya and rel in ubrannye:                                 # убранный чисткой промежуточный пересоздан: оставить — «файл изменён»
                 os.remove(put)                                                  # и следующий прогон снял бы годной шаги
             if os.path.isfile(prezhnij):
                 shutil.copy2(prezhnij, put)
