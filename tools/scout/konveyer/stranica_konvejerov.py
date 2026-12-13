@@ -436,6 +436,7 @@ def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
 
 ZHDET_POVOROTA = 'Покрашен, поворот в комнату ждёт.'
 KOMNATA_POMETKA = 'Повёрнута в комнату; размер по карточке, доводка цвета и проверки ещё впереди.'
+KOMNATA_BEZ_DOZALIVKI = 'Повёрнутая копия: проверки на непрокраску в записи нет → на проверке.'
 
 
 def povernut_v_komnatu(cfg: dict) -> list[str]:
@@ -496,13 +497,16 @@ def ubrat_v_poze_kamery(tovary: dict, puti: list[str], sha: Otpechatki) -> None:
 
 def pometit_bez_dozalivki(tovary: dict) -> None:
     """Конвейер с шагом «dozalivka» (к3, к5): крашеная модель без записи о нём не показывается — «пересобрать» (P-068, директор 13.12: диван с белой
-    полосой попал на страницу моделью, сделанной до шага). Коробки, модели кодом, этапы без покраски и комнатные копии сырой покраски не в счёт: последние
-    подписаны «проверки ещё впереди» и показываются по решению «публиковать всё» (TG 2683)."""
+    полосой попал на страницу моделью, сделанной до шага). Коробки, модели кодом и этапы без покраски не в счёт. Комнатные копии сырой покраски видны по
+    решению «публиковать всё» (TG 2683), но без записи о шаге не выше «на проверке»: одобрение их «годными» не делает (ответ 16 § 1)."""
     for t in tovary.values():
         for v in t['versii'].values():
-            v['bez_dozalivki'] = not (v.get('dozalivka') or v.get('zapas') or v.get('komnata') or sdelana_kodom(v) or promezhutochnaya(v))
+            ne_provereno = not (v.get('dozalivka') or v.get('zapas') or sdelana_kodom(v) or promezhutochnaya(v))
+            v['bez_dozalivki'] = ne_provereno and not v.get('komnata')
             if v['bez_dozalivki']:
                 v.update(vid='?', odobrena=False, proverka='', pochemu=S.PERESOBRAT)
+            elif ne_provereno and (v['odobrena'] or v.get('vid') == 'ok'):
+                v.update(vid='?', odobrena=False, proverka='', pochemu=KOMNATA_BEZ_DOZALIVKI)
 
 
 def peresobrat(vidimye: list[dict]) -> bool:

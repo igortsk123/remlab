@@ -194,12 +194,16 @@ def polozhit(AG, im, meta_lista, r=None):
     Рамка — по линиям чертежа, точки labels5 не берём: так мерено (T-20261213-dveri); с точками — отдельный замер. Выключено — ничего не меняется.
     Сбой нарезки не роняет чтение: лист уходит без кусков, причина — в журнале."""
     sha = meta_lista['sha256']
+    vkl = False
     try:
+        r = r or rules()
+        vkl = bool(r['on'])                                    # «включено» — только по прочитанному правилу, не по месту сбоя (ответ 16 § 3)
         ks, mm = dlya_modeli(im, meta_lista, [], r)
     except Exception as e:  # noqa: BLE001
-        ks, mm = None, {'kuski_on': True, 'kuski_n': 0, 'kuski_pochemu': 'сбой нарезки: %s: %s' % (type(e).__name__, str(e)[:120])}
-    if not mm.get('kuski_on'):
-        return mm
+        ks, mm = None, {'kuski_on': vkl, 'kuski_n': 0, 'kuski_pochemu': 'сбой %s: %s: %s' % ('нарезки' if vkl else 'правил', type(e).__name__, str(e)[:120])}
+    else:
+        if not mm.get('kuski_on'):
+            return mm
     AG.IMG_META.setdefault(sha, {}).update(mm)
     if ks:
         AG.KUSKI[sha] = ks
