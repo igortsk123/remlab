@@ -4,7 +4,7 @@
 конфликт с подписями — флаг, неправдоподобная площадь и пропущенные листы — прежний not_verified.
 Тяжёлые (A/B/C, «без подписей», «без подписей, но с общей площадью листа», «размеры из текста») гоняют настоящий `bench.run_plan` на листах стенда и ответах VLM
 из кэша (`~/remlab-logs/floorplan-bench/vlm-t04`, 0 $; платный вопрос — падение теста); запускать под
-`tools/ops/heavy-slot.sh`. Нет кэша (CI, другая машина) — пропуск. TRIAL_TEST_FAST=1 — без C (C — 4–11 мин).
+`tools/ops/heavy-slot.sh`. Нет кэша (CI, другая машина) — пропуск. C (4–11 мин) — «долгий»: только с TRIAL_TEST_DOLGIE=1 — ночью (tools/ops/dolgie-testy.sh) и в крюке при правке конвейера планов.
 Результат сверяется с выгрузкой контракта `tests/fixtures/trial-result.schema.json` + refine «bbox — проекция контура».
 """
 import json
@@ -135,7 +135,8 @@ def stripped_vlm(dst: Path, keep_areas: bool = False):
 
 # ── тяжёлые: настоящий стенд ──
 
-PLANS = ['A', 'B'] + ([] if os.environ.get('TRIAL_TEST_FAST') == '1' else ['C'])
+PLANS = ['A', 'B', pytest.param('C', marks=pytest.mark.skipif(os.environ.get('TRIAL_TEST_DOLGIE') != '1',
+         reason='долгий: ночной прогон и крюк при правке конвейера планов (TRIAL_TEST_DOLGIE=1)'))]
 
 
 @heavy

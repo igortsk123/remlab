@@ -38,4 +38,6 @@ dem=[r for r in rep if str(r['scene']).endswith('-demo')]
 print(f"демо-гостиная (сцены витрины): ok {sum(r['ok'] for r in dem)}/{len(dem)}" + ''.join(f"; {r['scene']}: {str(r['fails'])[:80]}" for r in dem if not r['ok']))
 PY
 fi
+# ДОЛГИЕ ТЕСТЫ ЭТАЖЕЙ (T-20261212-testy15): в дневной набор не входят; сообщение о падении шлёт сам скрипт
+bash ../ops/dolgie-testy.sh >> "$LOG" 2>&1 || true
 echo "=== $(date '+%F %T') ночной экзамен готово ===" >> "$LOG"
