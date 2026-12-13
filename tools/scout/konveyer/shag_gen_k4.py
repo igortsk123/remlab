@@ -142,13 +142,14 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         if not os.path.isfile(glb):
             moi = [j for j in jobs if G._tovar_zadaniya(j, nomer, k)]
             kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else G._prichina_kod(svodki, moi or jobs, rc, log, nomer)
-            status, vyhod = 'ne_provereno', {}
+            status, vyhod, chisla = 'ne_provereno', {}, {'dollary': d, 'prichina_kod': kod}
             if gen.get('forma_glb'):          # З19: форма есть — брак «не дошёл» с моделью без краски, как к3 (у ne_provereno файла быть не может — договор)
                 pr = f'не дошёл: покраска — {pr}; модель без краски'
                 status, vyhod = 'ne_proshla', {'glb_syroy': tovar.novyj_put('glb_syroy')}
+                chisla['kod'] = 'pokraska_ne_doshla'          # без повтора: второе задание = вторая оплата формы
                 shutil.copyfile(forma, vyhod['glb_syroy'])
             res[nomer] = K.Rezultat(status=status, vyhod=vyhod, prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
-                                    pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
+                                    pasport={'gen': gen}, popytki=popytki, chisla=chisla)
             continue
         dst = tovar.novyj_put('glb_syroy')
         shutil.copyfile(glb, dst)

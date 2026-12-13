@@ -155,7 +155,14 @@ def test_progon_i_stranica_u_tovara_bez_kraski_est_model_i_pometka(monkeypatch):
     with open(os.path.join(K.papka_tovara(kt.papka_progona, NOMERA[0]), 'pasport.json'), encoding='utf-8') as f:
         shagi = {z['imya']: z for z in json.load(f)['shagi']}
     assert shagi['gen']['status'] == 'ne_proshla' and shagi['upak']['status'] == 'proshla', (shagi, svodka['itogi'])
-    assert sum('--stop-only' not in c for c in d.komandy) == 2                 # один повтор задания (povtor), второй такой же отказ — стоп
+    zapuski = lambda: sum('--stop-only' not in c for c in d.komandy)
+    assert zapuski() == 1, d.komandy                                           # 1 запуск задания на товар: форма оплачена, покраски нет — повтора нет
+    with open(os.path.join(K.papka_tovara(kt.papka_progona, NOMERA[0]), 'pasport.json'), encoding='utf-8') as f:
+        pas = json.load(f)
+    assert pas['itog']['status'] == 'ne_gotovo' and 'не дошёл: покраска' in pas['itog']['prichina'], pas['itog']
+    assert not [p for p in pas['popytki'] if 'parametry' in p], pas['popytki']                  # переделки не заводилось
+    RUN.vypolnit([NOMERA[0]], kt, cfg, {'put': (put, '1'), 'gen': (G4.run, '1'), 'upak': (upak, '1')}, lambda *a: None)
+    assert zapuski() == 1, d.komandy                                           # и повтор команды по той же папке не платит второй раз
     out = os.path.join(TMP, 'stranica')
     SK.sobrat({'sayt': {}, 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'bez_goloj_formy': True, 'progony': [kt.papka_progona]}]}, out, szhimat=False)
     with open(os.path.join(out, 'index.html'), encoding='utf-8') as f:

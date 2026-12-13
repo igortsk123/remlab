@@ -55,6 +55,8 @@ PRICHINY = {
     'foto_melkoe':          {'shag': 'put',   'slova': ('мельче', 'мелкое фото', 'фото мелк', 'мало пикселей'), 'rychagi': ('sleduyushchee_foto',)},
     'foto_s_lishnim':       {'shag': 'put',   'slova': ('фото с лишним', 'лишнее на фото', 'лишнее в кадре'), 'rychagi': ('sleduyushchee_foto',)},
     # gen — повтор задания, не попытка
+    # к4: форма оплачена, покраски нет — повтор задания снова платит за форму, поэтому рычагов НЕТ (код ставит шаг в chisla['kod']; словами не ищем: у к3 форма берётся готовой)
+    'pokraska_ne_doshla':   {'shag': 'gen',   'slova': (), 'rychagi': ()},
     'sovmeshchenie':        {'shag': 'gen',   'slova': ('совмещение формы с фото',), 'rychagi': ('drugoe_foto',)},   # к3, TG 5602: IoU < 0,90 — в покраску не идёт
     'net_fajla':            {'shag': 'gen',   'slova': ('нет файла', 'файл не записан', 'нет результата'), 'rychagi': ('povtor_zadaniya',)},
     'set':                  {'shag': 'gen',   'slova': ('сбой сети', 'сеть', 'connection', 'обрыв'), 'rychagi': ('povtor_zadaniya',)},
@@ -277,6 +279,9 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         return _stop(kod, shag, f'причина {kod} не относится к шагу {shag} — это ошибка кода, не брак товара')
     if st['posledniy_otkaz'] == otpechatok:
         return _stop(kod, shag, f'два одинаковых отказа подряд ({kod}, те же числа): рычаг «{st["popytki"][-1]["rychag"]}» ничего не изменил — стоп. {tekst_otkaza[:120]}')
+
+    if not PRICHINY[kod]['rychagi']:
+        return _stop(kod, shag, f'платное задание не повторяем; отказ: {tekst_otkaza[:160]}')
 
     nomer = len(pasport.get('popytki') or []) + 1
     for rychag in PRICHINY[kod]['rychagi']:
