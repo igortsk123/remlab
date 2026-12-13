@@ -1494,6 +1494,88 @@
       "check_field": null,
       "enabled": false,
       "note": "Маска сети на видеокарте в float32 попадает во вход формы ТОЛЬКО из своего хранилища (mask_import после сверки отпечатка весов ноды с закреплённой ревизией); метка вырезки несёт источник и отпечаток, trellis_trial принимает её только если источник допущен в rules/cutout-mask-sources.json (туда — после приёмки пробы). Ядерный кэш масок и его ключи не затронуты. Включает директор после пробы: маска IoU ≥ 0,995 (порог 0,5) и полоса края 3 px ≤ 1 %, итоговая вырезка IoU ≥ 0,99 на 20 трудных (5 белое на белом, 5 хром, 5 тонкие ножки, 5 тень на полу)."
+    },
+    {
+      "rule_id": "R-NOGA-STOIT",
+      "title": "Висячая ножка — твёрдый брак, только если тело на остальных ножках не стоит: пол — самая низкая ножка (не «три низшие»), на полу ≥ 3 ножек, центр массы внутри их опоры, зазор ≤ 4 % высоты; иначе — пометка «глазом»",
+      "state": "trial",
+      "source": [
+        "T-20261212-23 (директор 13.12: комод 15473120 k2 — ложная висячая ножка; кадр 864005 настоящий брак, 091088 годен)",
+        "plans/mesh-type-rules-01.md § 13.12 ночь — постановка"
+      ],
+      "applies": {
+        "families": [
+          "корпусное"
+        ]
+      },
+      "executor": "а.1 (T-20261212-23, ветка t-20261212-postanovka-run)",
+      "consumer": "tools/scout/konveyer/postanovka.py:_stoit_na_ostalnyh",
+      "runtime": "enforce",
+      "test": "tools/scout/konveyer/tests/test_postanovka_shag.py",
+      "test_positive": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_visyachaya_nozhka_ne_brak_esli_telo_stoit_na_ostalnyh",
+      "test_negative": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_visyachaya_nozhka_brak_esli_na_polu_odna_nozhka",
+      "run_id": null,
+      "flag": "tools/scout/rules/forma-postanovka.json#noga_stoit_na_ostalnyh",
+      "check_field": null,
+      "enabled": true,
+      "group": "GN",
+      "enable_if": "проба 10 ножечных: настоящий брак (864005 к1/к2) остаётся браком, ложный (473120 к2, 091088 к2) уходит в «глазом» — выполнено 13.12 (10 из 10)",
+      "note": "Опоры по замеру 13.12: зазоры ножек и их центры — shag_forma.nozhki_kasayutsya (centry_m); центр массы — по площади граней. Выключатель — noga_stoit_na_ostalnyh (выкл → прежнее поведение)."
+    },
+    {
+      "rule_id": "R-FRONT-ROUND",
+      "title": "Тело вращения (круглый стол, пуф): перёд не определён и не нужен — решается без нейросети; выпуклая оболочка в плане — круг (разброс радиуса ≤ 4 %) и по карточке Ш ≈ Г (≤ 8 %)",
+      "state": "trial",
+      "source": [
+        "T-20261212-23 (З1: столик 122989 k1/k2 «перёд не решён», круглый на конусе)",
+        "plans/mesh-type-rules-01.md § 13.12 ночь — постановка"
+      ],
+      "applies": {
+        "families": [
+          "корпусное",
+          "мягкое"
+        ]
+      },
+      "executor": "а.1 (T-20261212-23, ветка t-20261212-postanovka-run)",
+      "consumer": "tools/scout/konveyer/postanovka.py:krugloe_v_plane",
+      "runtime": "enforce",
+      "test": "tools/scout/konveyer/tests/test_postanovka_shag.py",
+      "test_positive": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_krugloe_v_plane_stol_na_konuse_da_kvadrat_net",
+      "test_negative": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_krugloe_v_plane_stol_na_konuse_da_kvadrat_net",
+      "run_id": null,
+      "flag": "tools/scout/rules/forma-postanovka.json#kruglost_pered",
+      "check_field": null,
+      "enabled": true,
+      "group": "GN",
+      "enable_if": "на 75 формах пробы «перёд не решён» по круглым ушёл (2 из 2), у некруглых решение не изменилось — выполнено 13.12",
+      "note": "Порог — kruglost_cv_max 0,04, kruglost_karta_dolya 0,08 в forma-postanovka.json. Применяется только там, где перёд иначе не решён (best[k] is None)."
+    },
+    {
+      "rule_id": "R-FASAD-VOLNY",
+      "title": "Волны плоского фасада корпусной мебели (волнистость по карте глубины, 95-й процентиль > 1 мм) — пометка «глазом», не брак и не стоп",
+      "state": "trial",
+      "source": [
+        "plans/konveyer-75-vse-01.md З21",
+        "plans/mesh-type-rules-01.md § 13.12 ночь — постановка"
+      ],
+      "applies": {
+        "families": [
+          "корпусное"
+        ]
+      },
+      "executor": "а.1 (T-20261212-23, ветка t-20261212-postanovka-run)",
+      "consumer": "tools/scout/konveyer/postanovka.py:volny_fasada",
+      "runtime": "observe",
+      "test": "tools/scout/konveyer/tests/test_postanovka_shag.py",
+      "test_positive": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_volny_fasada_vorota_pometka_ne_brak",
+      "test_negative": "tools/scout/konveyer/tests/test_postanovka_shag.py::test_volny_fasada_vorota_pometka_ne_brak",
+      "run_id": null,
+      "flag": "tools/scout/rules/forma-postanovka.json#volny_vorota",
+      "check_field": null,
+      "enabled": true,
+      "group": "GN",
+      "enable_if": "порог max_volna_mm 1,0 мм — гипотеза: на 20 корпусных глазом «волна видна» ≥ 80 % среди помеченных, иначе поднять порог",
+      "note": "Мерка — volnistost.izmerit_vershiny, порог — forma-check.json:volnistost.max_volna_mm. Пока только пометка (не брак): проба 13.12 — тумба Дигарса 0,97 мм (ровно), прикроватная 1,04, комод 15473120 3,9 мм."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",
@@ -1569,6 +1651,12 @@
       "decide_by_prev": "2026-12-05",
       "decide_by_moved": "06.12 директор router: ступень «10 столов» не начата — фокус владельца П1 /try (подтяжка стен, второй проход; TG 3596), покраска на паузе; владельцу — строка в утреннюю сводку 06.12 (owner-questions), что ступень отстаёт; второй перенос невозможен — 12.12 (decide_by_max) решить или снять группу",
       "enable_if": "ступень «10 столов без ошибок» (лестница владельца TG 3522/3524) пройдена: 10 из 10 столов без ошибок на Хостере и Келвине при включённых флагах варианта А; прошла — флаги удаляются, поведение обычное, без выключателя; не прошла — группа снимается (retired, флаги выкл). Не закрыта к 05.12 — не переносится молча: директор пишет владельцу, что ступень отстаёт (решение Fable 27.11)"
+    },
+    "GN": {
+      "title": "Постановка формы 13.12: опоры (висячая ножка), круглое тело, волны фасада — пометки вместо ложного брака",
+      "decide_by": "2026-12-19",
+      "enable_if": "на экзамене 75 форм (13–14.12) глазом: ложных браков по ножкам 0 из 10 ножечных, настоящий брак (864005) ловится 2 из 2, круглых без решённого перёда 0 из 2; иначе вернуть прежнее поведение выключателем",
+      "_why": "13.12 директор router (5б чек-листа): записи для следующего выключателя после «вне обоих 75 при пороге 75». Срок 19.12 — потолок decide_by_max."
     },
     "GP": {
       "title": "Пробы и «сухие» режимы без срока: ворота 04 и Ш0 «только наблюдает», роли dry, 06/07 (44)",
