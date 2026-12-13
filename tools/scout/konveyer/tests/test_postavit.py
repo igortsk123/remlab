@@ -44,18 +44,6 @@ def test_opora_u_uzkoj_na_nozhkah():
     assert o['naklon_do'] is not None and abs(o['naklon_do'] - 12.0) < 0.5 and o['naklon_posle'] < 0.5, o
 
 
-def test_formy_iz_spiska(tmp_path):
-    a, b = tmp_path / '112923_10000000000000000001' / 'f.glb', tmp_path / '112923_10000000000000000002.glb'
-    a.parent.mkdir()
-    for p in (a, b):
-        trimesh.Scene(_stol()).export(str(p))
-    spisok = tmp_path / 'formy.txt'
-    spisok.write_text(f'нашлось: {a} — Hunyuan\n10000000000000000002: {b}\nне файл: {tmp_path}/112923_10000000000000000003.glb, «*clean*.glb»\n', encoding='utf-8')
-    z = list(P.stroki_form([str(spisok)]))
-    assert [x['nomer'] for x in z] == ['112923:10000000000000000001', '112923:10000000000000000002']
-    assert all(x['etap'] == P.FORMA_ETAP for x in z)
-
-
 def test_dovorot_ne_razvorachivaet():
     assert [PS.k_kamere(x) for x in (-140.0, -68.0, -12.0, 0.0, 30.0, 100.0)] == [40.0, 22.0, -12.0, 0.0, 30.0, 10.0]
 

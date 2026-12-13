@@ -28,7 +28,7 @@ from . import proishozhdenie as PR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLIM = os.path.abspath(os.path.join(HERE, '..', '..', 'assets', 'glb_slim.py'))
-LIM = 5 * 1024 * 1024          # модель на странице ≤5 МБ (P-040; тот же предел, что у glb_slim)
+LIM = 5_000_000                # модель на странице ≤5 МБ (P-040): то же число, что shag_upak.LIMIT_BYTES
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_syroy')
 FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_syroy': 'glb_syroy.glb'}
