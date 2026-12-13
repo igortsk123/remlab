@@ -1,0 +1,160 @@
+{
+ "_about": "Конвейер 5 (T-20261213-k5, владелец TG 2656): то же, что к3, но форма — TRELLIS.2 отдельным шагом forma_t2 (shag_forma_k5.py), покраска Pixal3D — gen (shag_gen_k5.py).",
+ "dop": {
+  "cvet_tolko_po_chastyam": true,
+  "ploshchadka": "clore",
+  "clore_konvejer": "k5",
+  "clore_mashin": 1
+ },
+ "poryadok": [
+  "put",
+  "forma_t2",
+  "gen",
+  "forma",
+  "chasti",
+  "dozalivka",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "obyazatelnye": [
+  "put",
+  "forma_t2",
+  "gen",
+  "forma",
+  "cvet",
+  "upak",
+  "list"
+ ],
+ "ostanovka_posle_otkaza": true,
+ "posle_otkaza": [
+  "upak",
+  "list"
+ ],
+ "zamena_vhoda": {
+  "glb_forma": "glb_postavlen",
+  "glb_postavlen": "glb_syroy",
+  "glb_cvet": "glb_shvy",
+  "glb_shvy": "glb_forma",
+  "glb": "glb_cvet"
+ },
+ "shagi": {
+  "put": {
+   "modul": "tools.scout.konveyer.shag_put",
+   "vhod": [],
+   "popytka": [
+    "put",
+    "foto_glavnoe"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "выбор пути (одно фото / несколько) по воротам ракурсов views_gate; кладёт rgba и поля паспорта vhod, put"
+  },
+  "forma_t2": {
+   "modul": "tools.scout.konveyer.shag_forma_k5",
+   "vhod": [
+    "rgba"
+   ],
+   "popytka": [
+    "seed_formy_plus",
+    "foto_glavnoe"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.05,
+   "versiya": "1",
+   "_about": "форма по фото TRELLIS.2 без покраски; пишет <прогон>/k5-forma/<товар>.glb"
+  },
+  "gen": {
+   "modul": "tools.scout.konveyer.shag_gen_k5",
+   "vhod": [
+    "rgba"
+   ],
+   "popytka": [
+    "seed_formy_plus",
+    "foto_glavnoe"
+   ],
+   "mashina": true,
+   "ocenka_dollary": 0.07,
+   "versiya": "1",
+   "_about": "к5: форма TRELLIS.2 из шага forma_t2 → швы → постановка → доворот под камеру фото → покраска графом → обратно в комнату (код к3)"
+  },
+  "forma": {
+   "modul": "tools.scout.konveyer.shag_forma",
+   "vhod": [
+    "glb_syroy",
+    "rgba"
+   ],
+   "popytka": [
+    "povorot_kodom"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "2",
+   "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
+  },
+  "chasti": {
+   "modul": "tools.scout.konveyer.shag_chasti",
+   "vhod": [
+    "glb_forma"
+   ],
+   "popytka": [],
+   "mashina": true,
+   "ocenka_dollary": 0.02,
+   "versiya": "1",
+   "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"
+  },
+  "dozalivka": {
+   "modul": "tools.scout.konveyer.dozalivka_k3",
+   "vhod": [
+    "glb_forma",
+    "rgba"
+   ],
+   "popytka": [],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "непрокрашенное после краски (белёсое, чего нет на фото) заливается соседним цветом; бесплатно; пишет glb_shvy только если залил; выше порога — брак «непрокрашено» (dozalivka_k3.py)"
+  },
+  "cvet": {
+   "modul": "tools.scout.konveyer.shag_cvet",
+   "vhod": [
+    "glb_forma",
+    "glb_shvy",
+    "rgba"
+   ],
+   "popytka": [
+    "chasti_po_materialam",
+    "seed_tekstury_plus"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "2",
+   "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; считается на наших ядрах; части берёт готовые, сам на Salad не ходит; кладёт glb_cvet"
+  },
+  "upak": {
+   "modul": "tools.scout.konveyer.shag_upak",
+   "vhod": [
+    "glb_cvet"
+   ],
+   "popytka": [
+    "stupen_upak"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"
+  },
+  "list": {
+   "modul": "tools.scout.konveyer.list",
+   "vhod": [
+    "glb",
+    "rgba"
+   ],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "лист для глаза на three.js тура: 6 сторон без света, свет сайта, вид спереди; кладёт list"
+  }
+ }
+}
