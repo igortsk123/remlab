@@ -399,6 +399,31 @@ def test_gen_mv_drajver_po_umolchaniyu_iz_repo_i_obraz_mv():
     assert G.vneshnij_vhod(t2, kt2)['mv_image'] == dg and 'mv_image' not in G.vneshnij_vhod(t1, kont(mv_image=dg)), 'готовые «одно фото» от смены образа mv не пересчитываются'
 
 
+def test_mv_obraz_po_umolchaniyu_digest_a_ne_teg_i_hesh_gotovogo_ne_menyaetsya():
+    """Защита TG 2671 (T-20261213-noch-k1): у товара пути mv в dop НЕТ `mv_image` — драйвер всё равно получает боевой digest, не тег (13.12 20:47 драйвер отказал по тегу, дорога оборвалась);
+    запрос gen (хеш входа шага) без `mv_image` в dop остаётся прежним — готовые mv-товары за деньги не пересчитываются."""
+    import re
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-pixal3d-trial@sha256:[0-9a-f]{64}', G.MV_IMAGE), G.MV_IMAGE
+    assert ':pixal3d-mv' not in G.MV_IMAGE
+    # (а) dop без mv_image: и запуск, и гашение — по digest из одного источника
+    z = Zapusk()
+    kt, t = put_i_gen(A, zapusk=z)
+    assert 'mv_image' not in (kt.dop or {})
+    G.run(t, kt).proverit()
+    assert len(z.calls) == 2, z.calls
+    for c in z.calls:
+        img = c[c.index('--image') + 1]
+        assert img == G.MV_IMAGE and '@sha256:' in img and not img.endswith(':pixal3d-mv'), img
+    # (б) хеш входа gen готового mv-товара без mv_image в dop — как до защиты (ключа `mv_image` во входе нет)
+    os.makedirs(t.papka, exist_ok=True)
+    json.dump({'put': {'put': 'mv'}}, open(os.path.join(t.papka, 'pasport.json'), 'w'))
+    res = G.vneshnij_vhod(t, kt)
+    assert 'mv_image' not in res, res
+    ranshe = {'variant': (kt.dop or {}).get('gen_tex_align', 'fit'), 'image': (kt.dop or {}).get('gen_image') or G.IMAGE, 'mv_skript': (kt.dop or {}).get('mv_skript') or '', 'obhod': G.obhod_iz_pasporta(t)}
+    assert {k: v for k, v in res.items() if k != 'gotovyj'} == ranshe, 'вход шага gen без mv_image в dop изменился — готовые mv пересчитались бы за деньги'
+    assert K.sha_dannyh({k: v for k, v in res.items() if k != 'gotovyj'}) == K.sha_dannyh(ranshe)
+
+
 def test_mv_drajver_bez_zashityh_putej_i_bez_pip():
     """Драйвер и бэкенд mv в репо: нет путей к remlab-logs/рабочим копиям, на машине нет pip и докачки, список весов образа = список воркера."""
     trellis = os.path.join(ROOT, 'tools', 'scout', 'salad', 'trellis')

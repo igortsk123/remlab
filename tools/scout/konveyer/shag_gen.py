@@ -63,7 +63,7 @@ import views_gate as VG  # noqa: E402
 IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'   # образ прогона 52 с весами шаблона владельца; только digest (рецепт образа, совет 299)
 TEX = ['--model', 'pixal3d-tex', '--worker-env', 'PIXTEX_SHAPE_FROM=comfy', '--worker-env', 'PIXTEX_COMFY_QUANT=int8']
 MV_DRIVER = os.path.join(TRELLIS_DIR, 'mv_driver.py')                                # драйвер «несколько фото» — в репозитории (T-20261212-09); `dop.mv_skript` — только подмена (тесты)
-MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-mv'                         # образ с весами _mv и einops (Dockerfile.pixal3d-mv); в боевом dop — digest (`mv_image`)
+MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:18f58234199ec22822c1f8a0776a3a6719ecff332a24ad48774eb69d02befc8c'   # образ с весами _mv и einops (Dockerfile.pixal3d-mv, сборка 12.12 19:21 UTC, метка рецепта 1d309c9528b3); ТОЛЬКО digest — драйвер mv отказывает по тегу (13.12 20:47: дорога оборвана у товара без `dop.mv_image`); один источник, как IMAGE; `dop.mv_image` — лишь подмена и в запрос gen идёт только если задан
 MV_ARGS = ['--model', 'pixal3d', '--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
 STOP_TRIES = 3
