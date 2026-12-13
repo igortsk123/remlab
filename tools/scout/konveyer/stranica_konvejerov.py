@@ -62,7 +62,7 @@ NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
 NET_POSTANOVKI = 'Без размера и поворота.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata', 'dozalivka')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'sha_pokaza', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata', 'dozalivka')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -270,13 +270,27 @@ def brak_peredelannyh(t: dict) -> None:
         v.update(vid='brak', pochemu=prichina_otkaza(o) if o else PEREDELYVALI, gruppa=('cvet' if o.get('shag') == 'cvet' else 'forma') if o else '')
 
 
+def obrabotannyj_fajl(v: dict) -> str:
+    """Файл, копию которого страница покажет вместо исходного ('' — показывает исходный)."""
+    return v.get('gotovaya') or (v.get('forma') if v.get('forma') != v.get('src') else '') or ''
+
+
+def otpechatok_pokaza(v: dict, sha: Otpechatki) -> str:
+    """12 знаков из имени показанной копии: по нему человек судит о модели. Файла уже нет — берём из имени копии, оставшейся на странице."""
+    obr = obrabotannyj_fajl(v)
+    if obr:
+        return sha(obr) if os.path.isfile(obr) else ''
+    m = re.search(r'-([0-9a-f]{12})\.glb$', v.get('gotovaya_fajl') or '')
+    return m[1] if m else ''
+
+
 def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict, podskazka: str | None = None) -> dict | None:
     """Модель, о которой строка решения: `sha_glb` (12 знаков из имени файла модели на странице), иначе `glb`; иначе самая новая из тех, что уже были на странице
     (человек судил о виденном). Привязка запоминается — строка без ссылки не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели,
     которую никто не смотрел. Строка человека без ссылки, когда на странице ничего не видели (сборка без памяти), — ни к какой модели (директор 13.12)."""
     if z.get('sha_glb'):
         metka = str(z['sha_glb'])[:12]
-        return next((v for s, v in t['versii'].items() if metka in (s, v.get('sha_gotovoj'))), None)
+        return t['versii'].get(metka) or next((v for v in reversed(po_poryadku(t)) if metka in (v.get('sha_gotovoj'), v.get('sha_pokaza'))), None)
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
@@ -352,6 +366,11 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if not z.get('itog'):
         v['pochemu'] = pochemu or v['pochemu']
         return
+    pokazannaya = str(z.get('sha_glb') or '')[:12] == (v.get('sha_pokaza') or v['sha'])       # строка о модели, что стоит на странице, а не об исходном файле
+    if v.get('po_otpechatku') and not pokazannaya:           # о показанной уже судили: строка без отпечатка или о другом файле не перебивает, в каком бы списке ни стояла
+        return
+    if ot_cheloveka and pokazannaya:
+        v['po_otpechatku'] = True
     vid = ITOG_SLOVOM.get(z['itog'], '?')
     zapasnaya = {'ok': 'Принят глазами.' if ot_cheloveka else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
     v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if ot_cheloveka else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and ot_cheloveka)
@@ -543,6 +562,10 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
     vspomnit(tovary, byli, out)
     for t in tovary.values():
         brak_peredelannyh(t)
+        for v in t['versii'].values():
+            pokaz = otpechatok_pokaza(v, sha)
+            if pokaz:
+                v['sha_pokaza'] = pokaz
         if k.get('pereschet'):
             for v in t['versii'].values():
                 v['proverka'] = 'старая'
@@ -792,7 +815,7 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> No
     """Копия ОКОНЧАТЕЛЬНОЙ модели (обработанная, если есть, иначе сырая), поставленная на пол; `v['pokaz']` — её путь, `v['krivo']` — стоит криво."""
     v['fajl'] = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
     rel2 = v.get('gotovaya_fajl') or ''
-    obr = v.get('gotovaya') or (v.get('forma') if v.get('forma') != v.get('src') else '') or ''
+    obr = obrabotannyj_fajl(v)
     if obr:
         rel2 = model_na_stranitsu(obr, nomer, K.sha_fayla(obr)[:12], out, kesh, szhimat) or rel2
     v['gotovaya_fajl'] = rel2
