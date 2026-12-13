@@ -66,7 +66,8 @@ RUNNERS = ('python', 'python3', 'node', 'bash', 'sh', 'diff')
 # _meta → _about в tools/scout/rules/bedroom-composition.json). Теперь цели раскрываются в тестовые файлы, и берётся КАЖДЫЙ тест, который изменён или упоминает
 # изменённый файл, — в любом job; запускается суженная команда `python -m pytest <только эти файлы> <опции шага>`.
 PYTEST_VALOPTS = ('-p', '-k', '-m', '-c', '-o', '-W', '--ignore', '--ignore-glob', '--deselect', '--maxfail', '--rootdir', '--basetemp', '--tb',
-                  '--junitxml', '--durations', '--confcutdir', '--import-mode')
+                  '--junitxml', '--durations', '--confcutdir', '--import-mode',
+                  '-n', '--numprocesses', '--dist')
 TEST_FILE = re.compile(r'(^|/)(test_[^/]*|[^/]*_test)\.py$')
 CTX_FILES = ('conftest.py', '__init__.py')      # правка этих файлов затрагивает все тесты каталога и подкаталогов (T-175/hvosty, б)
 ZERO = '0' * 40
@@ -389,12 +390,40 @@ def select(units: list, changed: list, root: str) -> list:
     return always + direct + indirect
 
 
-def split_pytest(sel: list, parts: int = 4, min_files: int = 5) -> list:
+XDIST_N = re.compile(r'(?<=\s)(?:-n|--numprocesses)(?:\s+|=)(?:\d+|auto|logical)(?=\s|$)')
+
+
+def _bez_chisla(cmd: str) -> str:
+    """Команда без числа потоков: память «зелёное» и длительность не зависят от того, сколько ядер дали в этот раз."""
+    return XDIST_N.sub('-n', cmd)
+
+
+def xdist_potokov(py: str) -> int:
+    """Сколько процессов дать шагу с `-n`: PREPUSH_XDIST, иначе ядра слота (HEAVY_SLOT_CORES), иначе min(6, ядер). 0 — нет pytest-xdist (или выключено)."""
+    if subprocess.run([py, '-c', 'import xdist'], capture_output=True).returncode != 0:
+        return 0
+    for k in ('PREPUSH_XDIST', 'HEAVY_SLOT_CORES'):
+        v = os.environ.get(k, '')
+        if v.isdigit():
+            return int(v)
+    return min(6, os.cpu_count() or 2)
+
+
+def split_pytest(sel: list, parts: int = 4, min_files: int = 5, xdist: int = 0) -> list:
     """Один pytest-шаг с многими файлами (правка общего модуля тянет десятки тестов: 27 файлов tests/floorplan — одна команда на 5+ минут) делим на `parts` команд
-    по кругу, чтобы потоки работали вместе. Шаг «файл::тест» (nodeid) и короткие не трогаем. Набор тестовых файлов в сумме тот же."""
+    по кругу, чтобы потоки работали вместе. Шаг «файл::тест» (nodeid) и короткие не трогаем. Набор тестовых файлов в сумме тот же.
+    Шаг с `-n` в ci.yml (T-20261212-testy15): xdist > 0 — ОДНА команда `-n xdist` (раздаёт по тестам, не по файлам: долгий файл не держит пуш);
+    xdist = 0 — `-n` снимается и шаг делится по файлам, как прочие."""
     out = []
     for u in sel:
         pt = u.get('pytest')
+        if pt and XDIST_N.search(u['cmd']):
+            opts = [o for k, o in enumerate(pt['opts']) if o not in ('-n', '--numprocesses') and (k == 0 or pt['opts'][k - 1] not in ('-n', '--numprocesses'))]
+            pt = dict(pt, opts=opts)
+            if xdist > 0 and not pt.get('nodeid'):
+                out.append(dict(u, cmd=XDIST_N.sub(f'-n {xdist}', u['cmd']), pytest=pt, env=dict(u['env'], OMP_NUM_THREADS='1')))
+                continue
+            u = dict(u, cmd=re.sub(r' *' + XDIST_N.pattern, '', u['cmd']), pytest=pt)
         if not pt or pt.get('nodeid') or len(pt['tests']) < min_files or parts < 2:
             out.append(u)
             continue
@@ -490,14 +519,14 @@ def save_state(path: str | None, updates: dict) -> None:
 
 
 def unit_key(u: dict) -> str:
-    return hashlib.sha1(u['cmd'].encode('utf-8')).hexdigest()
+    return hashlib.sha1(_bez_chisla(u['cmd']).encode('utf-8')).hexdigest()
 
 
 def fingerprint(u: dict, root: str, py: str, salt: str = '') -> str:
     """Отпечаток проверки для памяти «зелёное»: команда, env job, python, соль (origin/main) и СОДЕРЖИМОЕ каждого файла проверки (u['paths'])
     и каждого изменённого файла, из-за которого она выбрана (u['why']). Изменился хоть один — отпечаток другой, проверка запустится."""
     h = hashlib.sha256()
-    h.update(repr((u['cmd'], sorted((u.get('env') or {}).items()), py, salt)).encode('utf-8'))
+    h.update(repr((_bez_chisla(u['cmd']), sorted((u.get('env') or {}).items()), py, salt)).encode('utf-8'))
     for p in sorted(set(u.get('paths') or []) | set(u.get('why') or [])):
         fp = os.path.join(root, p)
         try:
@@ -733,7 +762,7 @@ def main(argv: list) -> int:
     if not changed:
         print('prepush: изменённых файлов нет — проверять нечего')
         return 0
-    sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2)
+    sel = split_pytest(select(ci_units(os.path.join(root, '.github', 'workflows', 'ci.yml'), root), changed, root), jobs * 2, xdist=xdist_potokov(_python()))
     print(f'prepush: файлов {len(changed)}, проверок CI по ним {len(sel)}')
     if '--dry' in argv:
         for u in sel:
@@ -1165,6 +1194,19 @@ jobs:
     otobrano = sorted(t for u in sel if u.get('pytest') for t in u['tests'])
     check(zapustit == otobrano and 'tools/pl/tests/test_other.py' not in ' '.join(u['cmd'] for u in chasti),
           'split_pytest после отбора: команды называют только отобранные тесты, не всю папку', [u['cmd'] for u in chasti])
+    # параллель по тестам (T-20261212-testy15): шаг с `-n` в ci.yml
+    pt = pytest_parse('python -m pytest tests/floorplan/test_sboi_try.py -q -n auto', ROOT_DEFAULT, [])
+    check(pt and pt['opts'] == ['-q', '-n', 'auto'] and pt['tests'] == ['tests/floorplan/test_sboi_try.py'], '`-n auto` — ключ с значением, не цель прогона', pt)
+    fl = [u for u in ci_units(os.path.join(ROOT_DEFAULT, '.github', 'workflows', 'ci.yml'), ROOT_DEFAULT) if u['cmd'].startswith('python -m pytest tests/floorplan ')]
+    check(len(fl) == 1 and XDIST_N.search(fl[0]['cmd']), 'настоящий ci.yml: шаг этажей параллельный (-n)', [u['cmd'] for u in fl])
+    with open(os.path.join(ROOT_DEFAULT, 'requirements-ci-floorplan.txt'), encoding='utf-8') as fh:
+        check(re.search(r'^pytest-xdist\b', fh.read(), re.M), 'в зависимостях job floorplan есть pytest-xdist')
+    odin = split_pytest(fl, 8, xdist=6)
+    check(len(odin) == 1 and ' -n 6' in odin[0]['cmd'] and odin[0]['env'].get('OMP_NUM_THREADS') == '1', 'xdist есть: одна команда -n 6', [u['cmd'] for u in odin])
+    kuski = split_pytest(fl, 8, xdist=0)
+    check(len(kuski) == 8 and not any(XDIST_N.search(u['cmd']) or ' auto' in u['cmd'] for u in kuski)
+          and sorted(t for u in kuski for t in u['tests']) == fl[0]['pytest']['tests'], '(−) xdist нет: деление по файлам без -n, набор тот же', [u['cmd'][:80] for u in kuski])
+    check(unit_key(odin[0]) == unit_key(split_pytest(fl, 8, xdist=4)[0]), 'память проверки не зависит от числа потоков')
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
