@@ -60,7 +60,7 @@ ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
-NET_POSTANOVKI = 'Нет размера и поворота.'
+NET_POSTANOVKI = 'Без размера и поворота.'
 ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena')
 
 
@@ -169,15 +169,19 @@ def korobka(vidimye: list[dict]) -> bool:
 def postavlena(d: dict) -> bool:
     """Паспорт: шаг forma выставил размер по карточке и поворот — прошёл, не применим (плоская вещь, модель кодом) или записал поставленный файл и при браке
     (конвейеры 2–4). Иначе дальше по цепочке идёт сырая сетка нейросети (`zamena_vhoda`)."""
-    return any(s.get('imya') == 'forma' and (s.get('status') in ('proshla', 'ne_primenyaetsya') or 'glb_forma' in (s.get('vyhod') or {}))
+    return any(s.get('imya') == 'forma' and (s.get('status') in ('proshla', 'ne_primenyaetsya') or {'glb_forma', 'glb_postavlen'} & set(s.get('vyhod') or {}))
                for s in d.get('shagi') or [])
 
 
 def bez_postanovki(t: dict) -> None:
     """Модель без постановки «годной» не бывает — ни по паспорту, ни по решению человека (директор 13.12: столы приняты глазом при 0,95 м вместо 2 м)."""
     for v in t['versii'].values():
-        if v.get('postavlena') is False and v['vid'] == 'ok':
+        if v.get('postavlena') is not False or v.get('zapas') or v.get('gruppa') == 'ne3d':
+            continue
+        if v['vid'] == 'ok':
             v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
+        elif NET_POSTANOVKI not in v['pochemu']:
+            v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
 
 
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) -> None:
@@ -204,7 +208,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
             f = S.fajly_pasporta(papka, d)
             t['razmery'] = ZP.razmery(nomer, d, {}) or t.get('razmery')
             t['vyrezka'] = f.get('rgba') or (d.get('vhod') or {}).get('rgba') or t.get('vyrezka')
-            forma = f.get('glb_forma')
+            forma = f.get('glb_forma') or f.get('glb_postavlen')
             if forma:                                                            # шаг forma уже поставил модель: дальше показываем из неё сделанное
                 v['poza_formy'] = True
                 v['forma'] = forma

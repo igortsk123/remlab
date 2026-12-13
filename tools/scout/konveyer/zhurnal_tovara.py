@@ -109,7 +109,7 @@ def iz_pasporta(papka: str, d: dict) -> dict | None:
     except OSError:
         return None
     fajl = lambda imya: os.path.join(papka, imya) if os.path.isfile(os.path.join(papka, imya)) else ''  # noqa: E731
-    glb = next((fajl(i) for i in ('glb.glb', 'glb_cvet.glb', 'glb_forma.glb', 'glb_syroy.glb') if fajl(i)), '')
+    glb = next((fajl(i) for i in ('glb.glb', 'glb_cvet.glb', 'glb_forma.glb', 'glb_postavlen.glb', 'glb_syroy.glb') if fajl(i)), '')
     sha = (gen.get('chisla') or {}).get('sha_glb_syroy') or (((gen.get('vyhod') or {}).get('glb_syroy') or ['', ''])[1])[:16]
     kod = pr.split(':')[0].strip() if ':' in pr else ''
     return {'nomer': d['nomer'], 'data': dt.datetime.fromtimestamp(kogda, LONDON).strftime('%Y-%m-%d %H:%M'), 'sposob': sposob(d), 'sha': sha,

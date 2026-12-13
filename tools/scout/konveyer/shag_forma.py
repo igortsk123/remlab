@@ -9,7 +9,8 @@
   3. форма против фото — `forma_check.check` (подложка, лишние куски, дыры, углы, силуэт, пропорции по карточке, ниши, задняя стенка, спинка);
   4. ОПОРЫ: каждая ожидаемая ножка касается пола (допуск `noga_dopusk_mm`, исключения — подвесное, колёса, консоль) — `nozhki_kasayutsya` ниже;
   5. ножки против фото по маскам — `legs_check.legs_report` на масках силуэта `forma_check` (одна рамка у модели и фото).
-Результат — `glb_forma` (только при `proshla`). Не прошла — старый `glb_forma` (если был) не трогаем, новый не пишем.
+Результат — `glb_forma` (только при `proshla`). Не прошла — старый `glb_forma` (если был) не трогаем, новый не пишем;
+если постановка удалась (поворот найден, размер по карточке есть) — отдельный `glb_postavlen`, он идёт дальше вместо сырой (совет 329; `postavlennyj`).
 
 Статус — одно из четырёх (`kontrakt.py`): proshla · ne_proshla (+причина) · ne_provereno · ne_primenyaetsya. Измерить нечем (нет карточки, фото, низ неясен, файл
 не читается) — `ne_provereno`: «прошла» не бывает без проверки. Ковёр / картина / зеркало — `ne_primenyaetsya` («плоскость с фото», делается кодом).
@@ -353,6 +354,8 @@ def _postavit(glb_syroy: str, rgba: str, kar: dict, flat0: str, td: str, chisla:
         chisla['postanovka'] = {'status': 'upala', 'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
         return NE_PROVERENO, f'постановка формы упала: {type(e).__name__}: {str(e)[:160]}', None, []
     chisla['postanovka'] = {k: v for k, v in PO._bez_massivov(po).items() if k in ('status', 'prichiny', 'glazom', 'ne_provereno', 'zametki', 'shagi', 'vremya_s')}
+    if po.get('M') is not None:
+        chisla['_M'] = po['M']                                  # поворот найден — пригодится и при браке (`postavlennyj`); забирает `_vypolnit`
     tverd, somn = PO.razdelit(po.get('prichiny') or [], PO.DEFAULTS)
     chisla['postanovka_kody'] = sorted({p['kod'] for p in po.get('prichiny') or []})
     if tverd:
@@ -382,7 +385,7 @@ def gorizontal_s_modeli(card, syroj_sm) -> float | None:
     return round(b if abs(a - izv) <= abs(b - izv) else a, 1)
 
 
-def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
+def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False, hran: dict | None = None) -> tuple[str, str, dict]:
     """Всё, кроме договора с `run.py`: → (статус, причина, числа). Файл `dst` пишется ТОЛЬКО при `proshla`."""
     import mesh_rovno_razmer as RR
     chisla: dict = {'karta_sm': kar['card_cm'], 'istochnik_karty': kar['istochnik'], 'rol': kar['role']}
@@ -417,6 +420,9 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         src_apply, glazom_po = glb_syroy, []
         if R.get('postanovka_obshchaya', True):                                                    # ОБЩАЯ постановка — первым шагом: боком/задом не оставляет (TG 5646)
             st_po, why_po, posed, glazom_po = _postavit(glb_syroy, rgba, kar, flat0, td, chisla)
+            M = chisla.pop('_M', None)
+            if hran is not None and M is not None:
+                hran['M'] = M
             if st_po is not None:
                 return st_po, why_po, chisla
             src_apply = posed
@@ -424,6 +430,8 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:
             chisla['nizy_neyasen'] = rep.get('причина')                                   # мягкое/круглое: нижней грани нет — ровняем по главной нижней, итог судят сторожа ниже
             rep = RR.apply(src_apply, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'])
+        if hran is not None and rep.get('готово') and os.path.isfile(out):
+            shutil.copyfile(out, hran['put'])                    # ровный, повёрнутый, по карточке — то, что было бы glb_forma при «прошла»
         chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
         chisla['povernuto_nizom_grad'] = rep.get('наклон_до_град')
         iskaz = rep.get('искажение_формы')
@@ -570,10 +578,10 @@ def _prichiny_porozn(tekst: str) -> list[str]:
 MYAGKIE_KODY = ('proporcii', 'neverna_glubina', 'perekos', 'forma_drugoe', 'net_polki', 'trapeciya')
 
 
-def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False) -> tuple[str, str, dict]:
+def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_level: bool = False, hran: dict | None = None) -> tuple[str, str, dict]:
     """→ (статус, причина, числа). Полоса — в числах `polosa`: godna (proshla) · glazom (ne_provereno, ждёт глаза, 0 долл.) · brak (ne_proshla).
     При ne_proshla причина начинается с кода («proporcii: …»); в числах — prichina_kod, prichiny_kody, gruppa_peredelki (A/B/V). У «глазом» код тоже в числах, переделки нет."""
-    st, why, chisla = _vypolnit(glb_syroy, rgba, dst, kar, R, force_level)
+    st, why, chisla = _vypolnit(glb_syroy, rgba, dst, kar, R, force_level, hran)
     if st == NE_PROSHLA and (chisla.get('postanovka_kod') or kod_prichiny(why)) in MYAGKIE_KODY:          # сомнение, не жёсткий брак: решает глаз, автопеределки нет (совет 312 путь В)
         kod = chisla.get('postanovka_kod') or kod_prichiny(why)                                    # код твёрдого брака постановки главнее слов причины
         chisla['polosa'] = 'glazom'
@@ -616,11 +624,36 @@ def run(tovar, kontekst):
     dst = tovar.novyj_put('glb_forma')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     force = tovar.nomer in ((getattr(kontekst, 'dop', None) or {}).get('forma', {}) or {}).get('force_level', [])
-    st, why, chisla = vypolnit(src, rgba, dst, kar, R, force_level=force)
+    hran = {'put': dst + '.post'}
+    st, why, chisla = vypolnit(src, rgba, dst, kar, R, force_level=force, hran=hran)
     rez = K.Rezultat(status=st, prichina=why, chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
     if st == PROSHLA:
         rez.vyhod = {'glb_forma': dst}
+    elif st == NE_PROSHLA or tovar.postavlen_pri_neproverennom:
+        put = tovar.novyj_put('glb_postavlen')
+        kak = postavlennyj(src, put, hran, chisla.get('karta_sm'))
+        if kak:
+            rez.vyhod = {'glb_postavlen': put}
+            rez.chisla['postavlen'] = kak
+    if os.path.exists(hran['put']):
+        os.remove(hran['put'])
     return rez
+
+
+def postavlennyj(src: str, put: str, hran: dict, karta) -> str:
+    """Форма не принята, а дальше всё равно идёт модель с размером карточки и поворотом (совет 329 В1; директор 13.12): ровный файл, а если до него не дошло —
+    поворот постановки и размер карточки. → чем поставлен; '' — поворот или размер неизвестен, дальше пойдёт сырая («без размера и поворота»)."""
+    if os.path.isfile(hran['put']):
+        os.replace(hran['put'], put)
+        return 'rovno'
+    if hran.get('M') is None or not karta or None in karta:
+        return ''
+    try:
+        from tools.scout.konveyer import shag_forma_post as FP        # внутри функции: он сам импортирует этот модуль
+        FP.postavit(src, put, {'M': hran['M']}, karta)
+    except Exception:  # noqa: BLE001 — не поставили: остаётся сырая, приговор формы не меняется
+        return ''
+    return 'postanovka'
 
 
 def main(argv=None) -> int:

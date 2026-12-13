@@ -26,7 +26,7 @@
   "list"
  ],
  "zamena_vhoda": {
-  "glb_forma": "glb_syroy",
+  "glb_forma": "glb_postavlen", "glb_postavlen": "glb_syroy",
   "glb_shvy": "glb_forma",
   "glb_cvet": "glb_shvy",
   "glb": "glb_cvet"
@@ -71,7 +71,7 @@
    ],
    "mashina": false,
    "ocenka_dollary": 0.0,
-   "versiya": "1",
+   "versiya": "2",
    "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
   },
   "shvy": {"modul": "tools.scout.konveyer.shag_shvy", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",

@@ -15,7 +15,7 @@ import os
 
 from . import kontrakt as K
 
-MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_syroy')
+MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
 FAJL = os.path.join('kodom', 'zapas.glb')
 SBOEV_DO_ZAPASA = 2                  # столько вызовов шага без результата — дальше модель кодом
 FOTO_PX = 900
