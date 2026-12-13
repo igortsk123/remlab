@@ -221,3 +221,20 @@ def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
     assert '--reuse' not in start and '--reuse' not in stop
     start, stop = S.komanda(R, {'chasti_gruppa': 'trial-drugaya'}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
     assert start[start.index('--reuse') + 1] == 'trial-drugaya' and stop[stop.index('--reuse') + 1] == 'trial-drugaya'
+
+
+def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
+    """Совет 321: shagi-k4.json несёт dop.chasti_gruppa — отдельную от к3 группу; run.py кладёт её в dop (--dop главнее), у к1–к3 её нет."""
+    from tools.scout.konveyer import kontrakt as KK
+    from tools.scout.konveyer import run as RUN
+    cfg = {f: RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), f)) for f in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json')}
+    g4 = cfg['shagi-k4.json']['dop']['chasti_gruppa']
+    assert g4 and g4 != S.pravila()['gruppa']
+    assert all('chasti_gruppa' not in (cfg[f].get('dop') or {}) for f in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json'))
+    for iz_fajla, zhdem in (({}, g4), ({'chasti_gruppa': 'trial-svoya'}, 'trial-svoya')):
+        kontekst = KK.Kontekst(papka_progona=str(tmp_path / zhdem), suho=True, dop=dict(iz_fajla))
+        RUN.vypolnit([], kontekst, cfg['shagi-k4.json'], log=lambda s: None)
+        assert kontekst.dop['chasti_gruppa'] == zhdem
+    start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 0.1, 1)
+    assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
+
