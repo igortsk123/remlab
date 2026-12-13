@@ -1,0 +1,11 @@
+# Зависимости job `scout-orient` в .github/workflows/ci.yml: один набор вместо ~20 отдельных `pip install` по шагам (каждый — 10–20 с на GitHub; T-20261212-testy-vse).
+# Набор = объединение того, что ставили шаги job. Шаги, которым раньше «чего-то не хватало», теперь видят все пакеты — проверено локально прогоном всех шагов в одном окружении.
+numpy
+pillow
+scipy
+trimesh
+opencv-python-headless
+shapely
+pyyaml
+pydantic
+fast-simplification

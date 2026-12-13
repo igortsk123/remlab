@@ -10,3 +10,5 @@ pillow
 pyyaml
 scipy
 opencv-python-headless
+# xdist: pytest tools/ops/tests идёт -n auto (T-20261212-testy-vse)
+pytest-xdist
