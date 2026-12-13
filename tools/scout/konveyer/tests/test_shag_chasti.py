@@ -2,6 +2,7 @@
 Нужны numpy и trimesh (job конвейера с шагом цвета)."""
 import json
 import os
+import types
 import sys
 
 import pytest
@@ -293,3 +294,14 @@ def test_chasti_bez_formy_govorit_chto_vhoda_net(tmp_path):
         z = {x['imya']: x for x in json.load(f)['shagi']}['chasti']
     assert z['prichina'] == 'нет входа от предыдущих шагов: glb_forma' and not zapusk.vyzovy
 
+
+
+def test_platnyj_drajver_ne_nasleduet_chuzhoj_slot(tmp_path, monkeypatch):
+    """13.12: прогон под heavy-slot без --prio — вложенная обёртка своего билета не брала, и драйвер частей отказывал «приоритет None, нужен 2»."""
+    vyzovy = []
+    monkeypatch.setattr(S.subprocess, 'run', lambda cmd, **kw: vyzovy.append(kw['env']) or types.SimpleNamespace(returncode=0))
+    monkeypatch.setenv('HEAVY_SLOT_HELD', '123')
+    env = {'HEAVY_SLOT_HELD': '123', 'X': '1'}
+    S.zapusk_po_umolchaniyu(['slot', '--apply'], str(tmp_path / 'a.log'), env, str(tmp_path))
+    S.zapusk_po_umolchaniyu(['drajver', '--stop-only'], str(tmp_path / 'a.log'), env, str(tmp_path))
+    assert vyzovy == [{'X': '1'}, env] and env['HEAVY_SLOT_HELD'] == '123'
