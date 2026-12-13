@@ -43,8 +43,8 @@ def _v_kvadrat(img: Image.Image, px: int) -> Image.Image:
     return out
 
 
-def kadr(V: np.ndarray, F: np.ndarray, yaw: float, el: float, px: int = PX) -> Image.Image:
-    """Модель серым с простой тенью (ламберт от камеры и сверху), с камеры (yaw, el) — той же сетки, что у сторожа силуэта (forma_check.project)."""
+def kadr(V: np.ndarray, F: np.ndarray, yaw: float, el: float, px: int = PX, cvet: np.ndarray | None = None) -> Image.Image:
+    """Модель своим цветом (cvet — цвета граней; перёд и спину коробчатой мебели различает только краска) или серым с простой тенью (ламберт от камеры и сверху), с камеры (yaw, el) — той же сетки, что у сторожа силуэта (forma_check.project)."""
     import cv2
     import forma_check as FC
     cam = ((V.min(0) + V.max(0)) / 2, float(np.linalg.norm(V.max(0) - V.min(0)) / 2))
@@ -58,14 +58,21 @@ def kadr(V: np.ndarray, F: np.ndarray, yaw: float, el: float, px: int = PX) -> I
     sv = k + np.array([-0.35, 0.7, 0.0])
     sv /= np.linalg.norm(sv)
     lam = np.abs(n @ sv) * 0.7 + np.abs(n @ k) * 0.3                                         # |…|: ориентация граней у генерации не обязана быть единой
-    gray = (70 + 170 * np.clip(lam, 0, 1)).astype(np.uint8)
+    if cvet is None:
+        col = np.repeat((70 + 170 * np.clip(lam, 0, 1))[:, None], 3, axis=1).astype(np.uint8)
+    else:
+        if len(Fl) != len(F):
+            import pered_kraska as PK
+            cvet = PK.perenesti(V, F, cvet, Vl, Fl)
+        col = np.clip(cvet * (0.7 + 0.3 * np.clip(lam, 0, 1))[:, None], 0, 255).astype(np.uint8)
     order = np.argsort(-z[Fl].mean(1))                                                       # дальние — первыми
     pts = np.round(xy[Fl] * 16).astype(np.int32)
     m = np.full((512, 512, 3), 255, np.uint8)
+    ramka = np.zeros((512, 512), np.uint8)                                                   # белый товар на белом: обрезка по маске, не по цвету
     for i in order:
-        g = int(gray[i])
-        cv2.fillConvexPoly(m, pts[i], (g, g, g), lineType=cv2.LINE_8, shift=4)
-    ys, xs = np.where((m < 250).any(2))
+        cv2.fillConvexPoly(m, pts[i], tuple(int(x) for x in col[i]), lineType=cv2.LINE_8, shift=4)
+        cv2.fillConvexPoly(ramka, pts[i], 255, lineType=cv2.LINE_8, shift=4)
+    ys, xs = np.where(ramka > 0)
     img = Image.fromarray(m)
     if len(ys):
         img = img.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
