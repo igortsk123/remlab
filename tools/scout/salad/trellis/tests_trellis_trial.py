@@ -1032,6 +1032,38 @@ ok('backend(): MODEL=pixal3d + PIXAL3D_MV=1 → Pixal3DMVBackend', type(_WT.back
 del os.environ['PIXAL3D_MV']
 ok('backend(): без PIXAL3D_MV — не mv', type(_WT.backend()).__name__ == 'Pixal3DBackend')
 os.environ.pop('MODEL', None)
+# mv без expandable_segments (13.12: на ноде OOM при 26,6 ГиБ свободных, счётчик «17179869184 GiB in use»): ни в окружении группы, ни в воркере — даже когда апстрим пишет True при импорте
+ok('mv: окружение группы — без расширяемых сегментов', mve.get('PYTORCH_CUDA_ALLOC_CONF') == 'expandable_segments:False', mve.get('PYTORCH_CUDA_ALLOC_CONF'))
+_bylo_env, _bylo_path, _bylo_mod = dict(os.environ), list(sys.path), dict(sys.modules)
+_alloc_vyzovy, _alloc_pri_vesah = [], []
+_torch = types.ModuleType('torch')
+_torch.hub = types.SimpleNamespace(load=lambda *a, **k: None)
+_torch.cuda = types.SimpleNamespace(empty_cache=lambda: None, memory=types.SimpleNamespace(
+    _set_allocator_settings=_alloc_vyzovy.append, _snapshot=lambda: {'allocator_settings': {'expandable_segments': False}}))
+_pipelines = types.ModuleType('pixal3d.pipelines')
+_pipelines.rembg = types.SimpleNamespace()
+_zapis = types.ModuleType('zapis_alloc')
+_zapis.pri_vesah = lambda: _alloc_pri_vesah.append((os.environ.get('PYTORCH_CUDA_ALLOC_CONF'), list(_alloc_vyzovy)))
+try:
+    with tempfile.TemporaryDirectory() as _d:
+        with open(os.path.join(_d, 'inference_mv.py'), 'w', encoding='utf-8') as _f:          # как апстрим: при импорте БЕЗУСЛОВНО пишет True
+            _f.write("import os, types, zapis_alloc\nos.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'\n"
+                     "def init_pipeline(**k):\n    zapis_alloc.pri_vesah()\n    return types.SimpleNamespace()\n")
+        sys.modules.update({'torch': _torch, 'einops': types.ModuleType('einops'), 'pixal3d': types.ModuleType('pixal3d'), 'pixal3d.pipelines': _pipelines, 'zapis_alloc': _zapis})
+        sys.modules.pop('inference_mv', None)
+        os.environ.update(PIXAL3D_DIR=_d, MV_ALLOW_DOWNLOAD='1', PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True')
+        os.environ.pop('PIXTEX_ALLOC_CONF', None)
+        _WT.Pixal3DMVBackend().load()
+finally:
+    os.environ.clear()
+    os.environ.update(_bylo_env)
+    sys.path[:] = _bylo_path
+    for _k in ('torch', 'einops', 'pixal3d', 'pixal3d.pipelines', 'zapis_alloc', 'inference_mv'):
+        sys.modules.pop(_k, None)
+        if _k in _bylo_mod:
+            sys.modules[_k] = _bylo_mod[_k]
+ok('mv: воркер к загрузке весов выключил расширяемые сегменты (env и аллокатор), хотя апстрим при импорте включил',
+   _alloc_pri_vesah == [('expandable_segments:False', ['expandable_segments:False'])], _alloc_pri_vesah)
 _dock = open(os.path.join(HERE, 'Dockerfile.pixal3d-mv'), encoding='utf-8').read()
 ok('Dockerfile.pixal3d-mv: einops закреплён, веса — по группам из единого списка, проверка комплекта без сети, токен только секретом сборки',
    'einops==0.8.1' in _dock and 'huggingface_hub==0.35.3' in _dock and _dock.count('--mount=type=secret,id=hf_token') == len(_WT.MV_CKPTS) + 1 and 'python3 /mvw/mv_weights_fetch.py --check' in _dock
