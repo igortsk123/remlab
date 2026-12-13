@@ -60,7 +60,7 @@
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D. Собирается: появятся здесь сами.",
       "bez_goloj_formy": true,
-      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*"],
+      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k5/itogi.jsonl"]
     }
