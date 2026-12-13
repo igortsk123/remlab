@@ -149,6 +149,21 @@ def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, 
     return vid, pochemu[:1].upper() + pochemu[1:], g
 
 
+def otkaz_slovami(pr: str, nomer: str) -> str:
+    """Отказ ComfyUI в подписи коробки — без текста программы. Чужое задание в причине = пачка остановилась на другом товаре, этот не посчитан."""
+    if 'ComfyUI' not in pr:
+        return pr
+    m = re.search(r'задание (\d+_\d+)', pr)
+    if m and m.group(1) != nomer.replace(':', '_'):
+        return 'Не дошёл: пачка остановилась на сбое другого товара — этот не посчитан.'
+    return 'Не дошёл: отказ ComfyUI — программа генерации упала на расчёте этой модели.'
+
+
+def korobka(vidimye: list[dict]) -> bool:
+    """Показана коробка по размерам, а не модель товара: в счётах это «без модели»."""
+    return bool(vidimye) and bool(vidimye[-1].get('zapas'))
+
+
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
@@ -187,7 +202,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                     po = z['pochemu'][:1].upper() + z['pochemu'][1:]
                     if z.get('razmer_neizvesten') or po.endswith('(без размеров)'):      # второе — паспорта, записанные до признака
                         po = RAZMER_NEIZVESTEN + po.removesuffix(' (без размеров)')
-                    versiya(t, put, sha(put)).update(vid='?', pochemu=po, zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
+                    versiya(t, put, sha(put)).update(vid='?', pochemu=otkaz_slovami(po, nomer), zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
                     break
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
@@ -687,7 +702,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> d
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
-        if not vidimye:
+        if not vidimye or korobka(vidimye):
             out['nedostayet'].append(n)
             continue
         out['modelej'] += 1
@@ -776,19 +791,23 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
         bez = [(n, t) for n, t in ryady if not pokazat(t)]
-        schet = {v: sum(x == v for x in vidy.values()) for v in VIDY}
+        korobki = {n for n, t in s_modelyu if korobka(pokazat(t))}
+        est = len(s_modelyu) - len(korobki)
+        schet = {v: sum(x == v and n not in korobki for n, x in vidy.items()) for v in VIDY}
+        schet['net'] += len(korobki)
         perepr = sum(bool(metka(n)) for n in tovary)
         html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n)) for n, t in s_modelyu]
         versii = [v for _, t in s_modelyu for v in pokazat(t)]
-        itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=len(s_modelyu), версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
+        itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=est, версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
         stroka75 = ''
         if spisok:
             scheta[key] = schet_spiska(spisok, tovary, vidy)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a != 'nedostayet'}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
-        knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
-        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'  + '</div>'
+        knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
+        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
+                + (f' · без модели {schet["net"]} (из них коробкой по размерам {len(korobki)})' if korobki else '') + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + f'<div class=sum>{S.esc(stroka_dorog(tovary))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
