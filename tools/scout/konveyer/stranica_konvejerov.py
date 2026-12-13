@@ -28,6 +28,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -35,6 +36,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import kontrakt as K
+from . import zapas as ZP
 from . import stranica as S
 from . import foto_mcp as FM
 import numpy as np
@@ -154,6 +156,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
             if m and m[0] == 'glb' and m[1] != put:
                 v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
             f = S.fajly_pasporta(papka, d)
+            t['razmery'] = ZP.razmery(nomer, d, {}) or t.get('razmery')
+            t['vyrezka'] = f.get('rgba') or (d.get('vhod') or {}).get('rgba') or t.get('vyrezka')
             forma = f.get('glb_forma')
             if forma:                                                            # шаг forma уже поставил модель: дальше показываем из неё сделанное
                 v['poza_formy'] = True
@@ -165,7 +169,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 z = d.get('zapas') or {}
                 put = os.path.join(papka, z.get('fayl') or '')
                 if z and os.path.isfile(put):
-                    versiya(t, put, sha(put)).update(vid='brak', pochemu=z['pochemu'], zapas=True, iz_pasporta=True)
+                    versiya(t, put, sha(put)).update(vid='?', pochemu=z['pochemu'][:1].upper() + z['pochemu'][1:], zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
                     break
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
@@ -268,22 +272,56 @@ def stroki_itogov(k: dict):
             yield z, po.get(z['nomer'])
 
 
-FORMA_ETAP = 'Этап 1: форма (Hunyuan 2.1)'
+def golaya(v: dict, out: str) -> bool:
+    """Модель без единой картинки и цвета вершин — голая форма генератора (Hunyuan без покраски); смотрим тот файл, что пошёл бы на страницу.
+    Коробка «не дошёл» и модели кодом не в счёт; нечитаемый файл голым не считаем."""
+    if v.get('zapas') or '/kodom' in str(v.get('src') or ''):
+        return False
+    svoi = [v.get('gotovaya'), v.get('forma'), v.get('src')]
+    svoi += [os.path.join(out, v[a]) for a in ('gotovaya_fajl', 'fajl') if v.get(a)]
+    put = next((x for x in svoi if x and os.path.isfile(x)), '')
+    try:
+        j = NP._chitat(put)[0]
+        return not j.get('images') and not any('COLOR_0' in pr.get('attributes', {}) for m in j.get('meshes') or [] for pr in m.get('primitives') or [])
+    except (OSError, ValueError, KeyError, IndexError, struct.error):
+        return False
 
 
-def stroki_form(maski):
-    """Списки найденных форм (`formy` вкладки): любой путь *.glb в тексте, номер товара — из пути."""
-    for put in razvernut(maski):
-        try:
-            with open(put, encoding='utf-8') as f:
-                tekst = f.read()
-        except OSError:
+def korobka_vmesto(nomer: str, t: dict, v: dict, out: str) -> tuple[str, str]:
+    """Коробка по размеру с фото вместо снятой голой формы → (путь, '') или ('', почему не вышло). Размеры — из паспорта, нет — габарит самой формы."""
+    dst = os.path.join(out, 'kodom', f'{nomer.replace(":", "_", 1)}.glb')
+    if os.path.isfile(dst):
+        return dst, ''
+    try:
+        tri = t.get('razmery')
+        if not tri:
+            vv = NP.vershiny(next(x for x in (v.get('gotovaya'), v.get('forma'), v.get('src'), os.path.join(out, v.get('fajl') or '-')) if x and os.path.isfile(x)))
+            tri = [float(x) * 100 for x in (vv.max(0) - vv.min(0))]
+        kartinka = t.get('vyrezka') or t.get('foto')
+        ZP.korobka_glb(kartinka if kartinka and os.path.isfile(kartinka) else None, dst, *tri)
+    except Exception as e:  # noqa: BLE001 — без коробки товар честно «без модели», страницу не роняем
+        return '', f'{type(e).__name__}: {str(e)[:100]}'
+    return dst, ''
+
+
+def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
+    """Голую форму на странице не показываем (владелец: Hunyuan не показывать): вместо неё коробка «не дошёл: покраска». Настоящий брак формы остаётся браком."""
+    for nomer, t in tovary.items():
+        golye = [v for v in po_poryadku(t) if golaya(v, out)]
+        if not golye:
             continue
-        for m in re.finditer(r'(?<![\w*])[~/][^\s"«»*]*\.glb', tekst):
-            glb = os.path.expanduser(m.group(0))
-            nomer = nomer_iz_puti(glb)
-            if nomer and os.path.isfile(glb):
-                yield {'nomer': nomer, 'glb': glb, 'etap': FORMA_ETAP, 'itog': 'не проверен', 'pochemu': 'Форма, ещё не проверена.'}
+        for v in golye:
+            t['versii'] = {s: x for s, x in t['versii'].items() if x is not v}
+        if t['versii']:
+            continue
+        v = golye[-1]
+        pochemu = 'Не дошёл: покраска.' + (f' {v["pochemu"]}' if v['vid'] == 'brak' else '')
+        put, oshibka = korobka_vmesto(nomer, t, v, out)
+        if put:
+            versiya(t, put, sha(put)).update(vid='brak' if v['vid'] == 'brak' else '?', pochemu=pochemu, zapas=True, iz_pasporta=True)
+        else:
+            print('коробка вместо голой формы не построена:', nomer, oshibka, flush=True)
+            t['pochemu'] = pochemu
 
 
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
@@ -310,10 +348,8 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
-    for z in stroki_form(k.get('formy')):
-        t = tovary.setdefault(z['nomer'], pustoj_tovar())
-        if not any(str(v.get('etap', '')).startswith('Этап 1') for v in t['versii'].values()):    # форма товара уже показана — вторую не добавляем
-            reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki), z)
+    if k.get('bez_goloj_formy'):
+        ubrat_golye(tovary, sha, out)                                              # после решений: строка о форме не должна переехать на другую модель
     return tovary
 
 
@@ -756,7 +792,6 @@ def otpechatok(nastrojka: dict) -> tuple:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
     puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
-    puti += [p for k in nastrojka['konvejery'] for p in razvernut(k.get('formy'))]
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
 

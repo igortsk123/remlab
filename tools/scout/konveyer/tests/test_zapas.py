@@ -160,9 +160,9 @@ def test_stranica_pokazyvaet_korobku_s_pometkoj_i_pryachet_pri_nastoyashchej(tmp
     tovary = {}
     SK.iz_pasportov(tovary, [str(tmp_path)], {}, SK.Otpechatki({}))
     [v] = SK.pokazat(tovary[NOMERA[0]])
-    assert v['zapas'] and v['vid'] == 'brak' and v['pochemu'].startswith('не дошёл: put')
+    assert v['zapas'] and v['vid'] == '?' and v['pochemu'].startswith('Не дошёл: put') and SK.vid_tovara([v]) == 'proverka'
     s = SK.schet_spiska(NOMERA[:2], tovary)
-    assert (s['modelej'], s['brak'], s['kodom'], s['ne_doshel']) == (1, 1, 1, 1)
+    assert (s['modelej'], s['proverka'], s['kodom'], s['ne_doshel']) == (1, 1, 1, 1)
     _zap(str(papka / 'glb_syroy.glb'), 'm' * 6000)
     SK.iz_pasportov(tovary, [str(tmp_path)], {}, SK.Otpechatki({}))
     [v] = SK.pokazat(tovary[NOMERA[0]])
