@@ -180,3 +180,29 @@ def test_stranica_berot_ryad_sveta_tura_iz_novogo_i_starogo_lista(tmp_path):
         for y in (40, k.height - 3):
             r, g, _b = k.getpixel((k.width // 2, y))
             assert abs(g - 50) < 12 and r > 180, (put, y, r, g)                     # ряд света сайта, а не «без света» и не стыки
+
+
+def test_imya_celogo_tovara_po_russki_i_celi_stykov_na_poverhnosti():
+    cvet = {'status': L.PROSHLA, 'chisla': {'части': [{'имя': 'cel', 'статус': 'ok', 'ΔL': 0.4, 'ΔE': 0.4, 'доля': 1.0}]}}
+    tekst = ' '.join(t for t, _cv in L.stroki_cveta(cvet))
+    assert 'весь товар: ΔL' in tekst and 'cel' not in tekst
+    s = L.rules_for_styki(SS.load_rules())
+    assert float(s['radius'].rstrip('%')) <= 35
+    assert all(max(map(abs, v['target'])) == 0.5 or v['name'] == 'верх, угол' for v in s['views'])      # не центр модели: крупным планом камера ушла бы внутрь
+
+
+def test_styki_v_svete_sajta_inache_tochki_vzglyada_propadayut(tmp_path):
+    fb = FakeBatch()
+    L.sdelat_list(_glb(tmp_path), None, str(tmp_path / 'o'), batch=fb)
+    assert all(c['light'] == 'site' for c in fb.calls if c['rules'].get('room') or any(v.get('target') for v in c['rules']['views']))
+
+
+def test_styki_yarche_tura_tolko_temnomu_tovaru(tmp_path):
+    sh = SS.load_rules()
+    for imya, rgb in (('temnyj', (40, 40, 44)), ('svetlyj', (200, 205, 205))):
+        im = Image.new('RGBA', (64, 64), (0, 0, 0, 0))                              # прозрачный фон в яркость товара не входит
+        im.paste(rgb + (255,), (16, 16, 48, 48))
+        im.save(tmp_path / f'{imya}.png')
+    ekspo = {k: L.rules_for_styki(sh, str(tmp_path / f'{k}.png'))['site']['light']['exposure'] for k in ('temnyj', 'svetlyj', 'net_fajla')}
+    assert ekspo == {'temnyj': sh['list_styki']['temnym']['light']['exposure'], 'svetlyj': 0.9, 'net_fajla': 0.9}
+    assert ekspo['temnyj'] > 0.9 and sh['site']['light']['exposure'] == 0.9         # общие правила листа не меняются

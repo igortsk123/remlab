@@ -5,7 +5,7 @@
   • ряд 1 — фото и модель В КОМНАТЕ при свете тура (пол, стены, дверь для масштаба) + числа цвета ΔL/ΔE по частям из записи шага `cvet` и размер модели;
   • ряд 2 — «6 сторон без света»: фото + перед, 3/4, бок, зад, другой бок, верх при нейтральном свете подгонки (по цвету и форме, без игры света);
   • ряд 3 — те же 6 сторон при свете сайта (так модель видит покупатель);
-  • ряд 4 — стыки крупно (правила `list_styki`);
+  • ряд 4 — стыки крупно; тёмному товару свет ярче тура, чтобы швы были видны (правила `list_styki`);
   • вид «перед» — СТРОГО спереди (высота камеры 0°): камера на 12° сверху давала ложную «крышку» (приёмка 11.12); остальные виды — как в правилах листа.
 Один лист = одна PNG `list.png`. Лист смотрит человек: статус шага `proshla` значит «нарисованы все кадры», а не «модель хорошая»;
 не нарисовалось (нет playwright, нет файла, не все виды) — `ne_provereno` с причиной, никогда не `proshla`. Числа цвета не меряются здесь: чего нет
@@ -61,9 +61,25 @@ def three_ok(sh: dict) -> bool:
     return f'three@{THREE_VERSION}/' in json.dumps((sh.get('site') or {}).get('libs') or {})
 
 
-def rules_for_styki(sh: dict) -> dict:
+def temnyj_tovar(foto: str | None, procentil: float, porog: float) -> bool:
+    """Тёмный ли товар — по непрозрачным пикселям вырезки. Нет фото или не читается — False (свет остаётся туровым)."""
+    if not foto:
+        return False
+    from PIL import Image
+    try:
+        im = Image.open(foto).convert('RGBA')
+    except OSError:
+        return False
+    im.thumbnail((256, 256))
+    px = sorted(y for y, a in zip(im.convert('L').tobytes(), im.getchannel('A').tobytes()) if a >= 128)
+    return bool(px) and px[int((len(px) - 1) * procentil / 100)] < porog
+
+
+def rules_for_styki(sh: dict, foto: str | None = None) -> dict:
     s = sh['list_styki']
-    return dict(sh, views=s['views'], radius=s['radius'])
+    t = s['temnym']
+    svet = dict(sh['site'].get('light', {}), **(t['light'] if temnyj_tovar(foto, t['procentil'], t['porog']) else {}))
+    return dict(sh, views=s['views'], radius=s['radius'], site=dict(sh['site'], light=svet))
 
 
 def rules_for_komnata(sh: dict) -> dict:
@@ -117,7 +133,8 @@ def stroki_cveta(cvet: dict | None, gabarit: list | None = None) -> list:
         znak, cv = {'ok': ('✓', ZELYONYJ), 'ne_ok': ('✗', KRASNYJ)}.get(c.get('статус'), ('?', SERYJ))
         dolya = f', {100 * c["доля"]:.0f} % площади' if isinstance(c.get('доля'), (int, float)) else ''
         chisla = f'ΔL {_chislo(c.get("ΔL"))}   ΔE {_chislo(c.get("ΔE")).lstrip("+")}' if znak != '?' else 'не измерено'
-        out.append((f'{znak} {c.get("имя", "часть")}: {chisla}{dolya}', cv))
+        imya = c.get('имя', 'часть')
+        out.append((f'{znak} {"весь товар" if imya == "cel" else imya}: {chisla}{dolya}', cv))       # 'cel' — служебное имя шага цвета, когда частей нет
     if not chasti:
         out.append(('по частям не измерено', KRASNYJ))
     itog = {PROSHLA: ('шаг цвета: прошёл', ZELYONYJ), NE_PROSHLA: ('шаг цвета: НЕ прошёл — ' + str(cvet.get('prichina', '')), KRASNYJ)}.get(
@@ -175,7 +192,9 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
     rows = {}
     item = [{'id': 'm', 'glb': glb, 'photo': foto, 'az': az}]
     gabarit = None
-    for name, light, pravila in (('komnata', 'site', rules_for_komnata(sh)), ('bez_sveta', 'fit', sh), ('svet_sayta', 'site', sh), ('styki', 'site', rules_for_styki(sh))):
+    styki = rules_for_styki(sh, foto)
+    yarche = styki['site']['light'] != sh['site'].get('light', {})
+    for name, light, pravila in (('komnata', 'site', rules_for_komnata(sh)), ('bez_sveta', 'fit', sh), ('svet_sayta', 'site', sh), ('styki', 'site', styki)):
         sub = os.path.join(papka, name)
         t = batch(item, sub, node=node, rules=pravila, light=light)
         rep = t.get('m') or {}
@@ -196,7 +215,7 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
         font = ImageFont.truetype(sh['font'], 18)
     except OSError:
         font = ImageFont.load_default()
-    for name, podpis in (('bez_sveta', 'без света'), ('svet_sayta', 'свет тура'), ('styki', 'стыки крупно')):
+    for name, podpis in (('bez_sveta', 'без света'), ('svet_sayta', 'свет тура'), ('styki', 'стыки крупно, свет ярче тура' if yarche else 'стыки крупно')):
         img = Image.open(rows[name]['png']).convert('RGB')
         ImageDraw.Draw(img).text((8, img.height - 26), podpis, fill=CHERNYJ, font=font)       # что за ряд — в колонке фото
         ryady.append(img)
