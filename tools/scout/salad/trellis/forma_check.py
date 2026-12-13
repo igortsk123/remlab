@@ -280,6 +280,44 @@ def kromka(c: np.ndarray, M: np.ndarray, P: np.ndarray, R: dict) -> bool:
     return bool(po_konturu.sum() >= nado and po_modeli.sum() >= nado)
 
 
+def tonkie_sdvigi(miss: np.ndarray, extra: np.ndarray, M: np.ndarray, P: np.ndarray, R: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Куски провала и лишнего от тонкой трубки, сдвинутой подгонкой камеры (совет 327): тоньше tonkaya_detal габарита фото и на главной
+    связной части силуэта. Лишнее прощается так; провал — только если рядом (tonkaya_ryadom габарита) есть такое прощённое лишнее, «двойник»:
+    пропавшая целиком ножка двойника не имеет и остаётся дырой. Плита, толстая деталь и висящий отдельно кусок не прощаются."""
+    from scipy import ndimage
+    pust = np.zeros_like(P), np.zeros_like(P)
+    porog = R.get('tonkaya_detal', 0)
+    ys, xs = np.nonzero(P)
+    if not porog or not len(ys):
+        return pust
+    gabarit = max(int(np.ptp(ys)), int(np.ptp(xs))) + 1
+
+    def tonkie(maska, siluet):
+        chasti, n = ndimage.label(siluet, structure=np.ones((3, 3)))
+        if not n:
+            return []
+        glavnaya = 1 + int(np.argmax(np.bincount(chasti.ravel())[1:]))
+        kuski, k = ndimage.label(maska)
+        res = []
+        for i in range(1, k + 1):
+            c = kuski == i
+            tolschina = 2 * float(ndimage.distance_transform_edt(np.pad(c, 1)).max())
+            if tolschina <= porog * gabarit and (chasti[c] == glavnaya).mean() > 0.9:
+                res.append(c)
+        return res
+
+    lishnee = pust[1].copy()
+    for c in tonkie(extra, M):
+        lishnee |= c
+    proval = pust[0].copy()
+    if lishnee.any():
+        do = ndimage.distance_transform_edt(~lishnee)
+        for c in tonkie(miss, P):
+            if (do[c] <= R.get('tonkaya_ryadom', 0) * gabarit).mean() >= 0.5:
+                proval |= c
+    return proval, lishnee
+
+
 def sravnit_siluety(M: np.ndarray, P: np.ndarray, R: dict) -> dict:
     """M — силуэт модели, P — силуэт фото в одной рамке. Числа: IoU с допуском, провал и лишнее (доля и самый большой кусок).
     Тонкий предмет (доля силуэта фото тоньше 2·tonkoe_r ≥ tonkoe_dolya: вешалка из труб): сдвиг на пару px съедает IoU — допуск шире (tonkoe_edge_px),
@@ -298,14 +336,16 @@ def sravnit_siluety(M: np.ndarray, P: np.ndarray, R: dict) -> dict:
     miss = ndimage.binary_opening(P & ~Md, structure=_disk(rr))           # фото есть — модели нет (даже с допуском)
     extra = ndimage.binary_opening(M & ~Pd, structure=_disk(rr))          # модель есть — фото нет (даже с допуском)
     iou_tol = float(((P & Md).sum() + (M & Pd).sum()) / max(P.sum() + M.sum(), 1))
-    lm, nm = ndimage.label(miss)
+    sdvig_m, sdvig_e = tonkie_sdvigi(miss, extra, M, P, R)              # в доли и картинку они входят, в «самый большой кусок» — нет
+    lm, nm = ndimage.label(miss & ~sdvig_m)
     kuski = [(int((lm == i).sum()), not tonkoe and kromka(lm == i, M, P, R)) for i in range(1, nm + 1)]
     mx_miss = max([n for n, kr in kuski if not kr] or [0]) / body
     mx_kromka = max([n for n, kr in kuski if kr] or [0]) / body
-    le, ne = ndimage.label(extra)
+    le, ne = ndimage.label(extra & ~sdvig_e)
     mx_extra = max([int((le == i).sum()) for i in range(1, ne + 1)] or [0]) / body
     return {'iou_допуск': round(iou_tol, 3), 'тонкость': round(tonkost, 2), 'провал_доля': round(float(miss.sum() / body), 4), 'провал_макс_кусок': round(float(mx_miss), 4),
             'кромка_макс_кусок': round(float(mx_kromka), 4), 'лишнее_доля': round(float(extra.sum() / body), 4), 'лишнее_макс_кусок': round(float(mx_extra), 4),
+            'тонкий_сдвиг_доля': round(float((sdvig_m.sum() + sdvig_e.sum()) / body), 4),
             '_M': M, '_P': P, '_miss': miss, '_extra': extra}
 
 
