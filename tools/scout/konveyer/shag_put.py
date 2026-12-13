@@ -22,6 +22,7 @@
 `kontekst.dop`: `vyrezki` (папка вырезок + inputs.json, обязательно), `mv_vhody` (папка входов mv), `views_rules` (файл правил ворот; по умолчанию как у ворот),
 `obhod` ({артикул: причина}), `razmery` ({номер: {sh, g, v, istochnik}}).
 """
+import glob
 import hashlib
 import json
 import os
@@ -198,6 +199,22 @@ def _ne_proshla(prichina: str, **kw) -> K.Rezultat:
     return K.Rezultat(status='ne_proshla', prichina=prichina, **kw)
 
 
+def _forma_dlya_poz(nomer: str, dop: dict) -> str:
+    """Готовая форма товара для запасного пути поз: `dop['pozy_forma'][nomer]`, иначе папки `dop['pozy_formy']` по порядку (`<k>.glb`, затем самый свежий `<k>-*.glb`); нет — ''."""
+    p = (dop.get('pozy_forma') or {}).get(nomer)
+    if p:
+        return p
+    k = _key(nomer)
+    for papka in dop.get('pozy_formy') or []:
+        papka = os.path.expanduser(papka)
+        if os.path.isfile(os.path.join(papka, k + '.glb')):
+            return os.path.join(papka, k + '.glb')
+        svezhie = sorted(glob.glob(os.path.join(glob.escape(papka), k + '-*.glb')), key=os.path.getmtime)
+        if svezhie:
+            return svezhie[-1]
+    return ''
+
+
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     """Внешний вход шага для хеша (`run.py`): сменилась вырезка, вход mv, правила/вердикты ворот, обход, размеры или попытка товара — шаг пересчитывается; нет — стоит 0."""
     dop = kontekst.dop or {}
@@ -211,6 +228,9 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     except OSError:
         sha['pravila'] = 'net'
     sha['obhod'] = (dop.get('obhod') or {}).get(VG.norm(tovar.nomer), '')
+    forma = _forma_dlya_poz(tovar.nomer, dop)
+    if forma and os.path.isfile(forma):                                       # формы нет — хеш прежний; появилась или сменилась — позы считаются заново
+        sha['pozy_forma'] = K.sha_fayla(forma)
     if VGL.aktiven(dop, VGL.config(dop.get('glaz_pravila'))):                  # глаз выключен — хеш прежний байт в байт; включён — смена настройки пересчитывает шаг
         sha['glaz'] = K.sha_dannyh(VGL.config(dop.get('glaz_pravila')))
     if ZZ.aktiven(dop, ZZ.config(dop.get('zerkalo_pravila'))):                  # то же для заливки зеркала
@@ -224,7 +244,7 @@ def _pozy(nomer: str, usable: list, cut: str, row: dict, mv_papka: str, dop: dic
     try:
         from . import pozy as P
         r = P.pravila(dop.get('pozy_pravila'))
-        return P.posty(nomer, usable, cut, row, mv_papka, r, forma_glb=((dop.get('pozy_forma') or {}).get(nomer) or ''), zapusk=dop.get('pozy_zapusk'))
+        return P.posty(nomer, usable, cut, row, mv_papka, r, forma_glb=_forma_dlya_poz(nomer, dop), zapusk=dop.get('pozy_zapusk'))
     except Exception as e:                       # нет numpy/правил — позы не посчитаны, причина в отказе
         return {'status': 'ne_poschitano', 'istochnik': '', 'vidy': [], 'vhod': '', 'prichina': f'позы не посчитаны: {type(e).__name__}: {str(e)[:120]}'}
 
