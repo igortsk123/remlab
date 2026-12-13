@@ -440,5 +440,57 @@ try:
 finally:
     KD.series_stop_reason = _real_srp
 
+# 11. --reuse <имя>: готовая stopped-группа берётся под замок, окружение/команда переписаны, ни POST создания, ни лестницы; после прогона stop, группа не удаляется (совет 320 ❓1)
+import group_reuse as GR  # noqa: E402
+
+_real_pick = GR.pick
+
+
+class ReuseWorld(World):
+    def __init__(self, clock, group):
+        super().__init__(clock, exists=True, status='stopped')
+        self.group = group
+
+    def api(self, path, method='GET', body=None):
+        if method == 'GET' and path == '':
+            return 200, {'items': [self.group]}
+        if method == 'GET' and path == f"/{self.group['name']}":
+            return 200, dict(self.group, networking={'dns': 'g.example'})
+        return super().api(path, method, body)
+
+
+def _fake_patch(group):
+    def patch(MG_, name, doc):
+        c, d = group['container'], doc['container']
+        env = dict(c.get('environment_variables') or {}, **(d.get('environment_variables') or {}))
+        c['environment_variables'] = {k: v for k, v in env.items() if v is not None}
+        if 'command' in d:
+            c['command'] = d['command'] or []
+        return 200, ''
+    return patch
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    clock = Clock()
+    gbody = spec().build_body('kit-warm-w0', 'cls', {})
+    grp = {'name': 'trial-gotovaya', 'create_time': '2026-12-12T10:00:00', 'pending_change': False, 'current_state': {'status': 'stopped', 'start_time': '2026-12-12T10:05:00'},
+           'container': json.loads(json.dumps(gbody['container']))}
+    grp['container']['environment_variables'] = {'OLD': '1'}
+    w = ReuseWorld(clock, grp)
+    GR.pick = lambda MG_, body, explicit=None, say_fn=print, **k: _real_pick(MG_, body, explicit, say_fn, patch=_fake_patch(grp), sleep=lambda s_: None)
+    try:
+        rc, sm, out = drive(tmp, w, clock, keep_warm=0.0, reuse='trial-gotovaya')
+        GR.release('trial-gotovaya')
+        _sp = os.path.join(tmp, 'out', 'summary-trial-gotovaya.json')                  # сводка названа по ВЗЯТОЙ группе, не по суффиксу
+        sm = json.load(open(_sp)) if os.path.exists(_sp) else {}
+        check(rc == 0 and w.creates == 0 and w.starts == 1 and w.stops == 1 and sm.get('reused') and sm.get('group') == 'trial-gotovaya',
+              f'--reuse: готовая группа взята, создания нет, старт 1, стоп 1 (rc={rc}, creates={w.creates}, starts={w.starts}, stops={w.stops}, group={sm.get("group")})')
+        check('OLD' not in (grp['container'].get('environment_variables') or {}), '--reuse: окружение группы переписано (лишний ключ убран)')
+        w2 = ReuseWorld(clock, dict(grp, name='trial-drugaya'))
+        rc, sm, out = drive(tmp, w2, clock, keep_warm=0.0, reuse='trial-net-takoj')
+        check(rc == 2 and w2.creates == 0 and w2.starts == 0 and 'готовой группы нет' in out, f'--reuse: названной группы нет — отказ, новую не создаём (rc={rc}, creates={w2.creates}, starts={w2.starts})')
+    finally:
+        GR.pick = _real_pick
+
 print('\nИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not FAILS else f'ПАДЕНИЙ {len(FAILS)}')
 sys.exit(1 if FAILS else 0)

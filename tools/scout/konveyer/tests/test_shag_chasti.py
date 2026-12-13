@@ -209,3 +209,15 @@ def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
     p = cfg['poryadok']
     assert p.index('forma') < p.index('chasti') < p.index('cvet')
     assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_shvy' if 'shvy' in p else 'glb_forma']
+
+
+def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
+    """Совет 320 ❓1: в правилах задана готовая группа — и запуск, и гашение идут с --reuse <имя> (иначе гасится не та); пустая — как раньше."""
+    R = S.pravila()
+    assert R.get('gruppa')
+    start, stop = S.komanda(R, {}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    assert start[start.index('--reuse') + 1] == R['gruppa'] and stop[stop.index('--reuse') + 1] == R['gruppa']
+    start, stop = S.komanda(R, {'chasti_gruppa': ''}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    assert '--reuse' not in start and '--reuse' not in stop
+    start, stop = S.komanda(R, {'chasti_gruppa': 'trial-drugaya'}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    assert start[start.index('--reuse') + 1] == 'trial-drugaya' and stop[stop.index('--reuse') + 1] == 'trial-drugaya'

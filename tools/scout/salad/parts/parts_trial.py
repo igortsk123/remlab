@@ -194,6 +194,7 @@ def main() -> int:
     ap.add_argument('--stop-file', default='', help='если файл существует — новые задания не отправлять (текущее дожидаемся, потом гасим)')
     ap.add_argument('--variants', default='', help='JSON-файл [{"tag","params"}]: каждый меш — по всем вариантам подряд; результаты в <out>/<tag>/<sid>/')
     ap.add_argument('--params', default='{}', help='JSON параметров модели (POST /run params)')
+    ap.add_argument('--reuse', nargs='?', const='auto', default=None, metavar='ГРУППА', help='не создавать группу, а взять готовую stopped с тем же образом и ресурсами (с именем — только её; замок flock; после работы stop, не delete) — совет 320 ❓1')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     a = ap.parse_args()
@@ -207,7 +208,7 @@ def main() -> int:
     name = f'trial-parts-{a.model}-{a.suffix}'
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_ladder(BR, name) else 1
+        return 0 if KD.stop_ladder(BR, a.reuse if a.reuse and a.reuse != 'auto' else name) else 1
     items = json.load(open(a.items))
     _keep, a.no_3d = NG.gate([str(i['sid']) for i in items], rows={str(i['sid']): i for i in items}, say=say, who='parts_trial')       # ковёр и картина — не 3D (слово владельца TG 4964/4611): до группы и денег
     items = [i for i in items if str(i['sid']) in set(_keep)]

@@ -2374,6 +2374,15 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     if live:
         say(f'живые чужие группы {live} — стоп')
         return 2
+    reuse, reused = getattr(a, 'reuse', None), False
+    if reuse:                                                      # готовая stopped-группа под замком (group_reuse): окружение и команда — наши; после работы stop, НЕ delete (совет 320 ❓1)
+        import group_reuse as GR
+        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say)
+        if not picked:
+            say(f'готовой группы нет ({why_not}) — новую НЕ создаю (встанет в очередь Salad); без --reuse — создаст новую')
+            return 2
+        name, reused = picked, True
+        a.tier_fallback = False                                    # лестница тарифов создаёт НОВЫЕ группы — они в той же очереди
     code, g = MG.api(f'/{name}')
     keep_warm = float(getattr(a, 'keep_warm', 0) or 0)             # минут простоя до самостоятельной остановки воркера (IDLE_S); 0 — не греть между прогонами
     warm_fh, adopt, restart, warm_state_path, warm_life_s = None, False, False, '', float(getattr(a, 'warm_life_min', 120) or 120) * 60
@@ -2405,13 +2414,13 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
                 say('перезапуск тёплой ноды: остановка не подтверждена — стоп')
                 return 2
             adopt, restart = action == 'adopt', action in ('restart', 'restart_stop')
-    elif code == 200:
+    elif code == 200 and not reused:
         say(f'группа {name} уже есть — не пересоздаю молча (другая --suffix)')
         return 2
     os.makedirs(a.out, exist_ok=True)
     summary = {'group': name, 'image': a.image, 'image_gib': image_gib, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'probe_cap_usd': a.probe_cap,
                'work_type': spec.work_type, 'profile': prof, 'profile_basis': basis_text(prof), 'jobs': {}, 'failed': 0, 'stop_verified': False, 'stopped_by': None,
-               **API_COUNTERS, **(getattr(a, 'no_3d', None) or {})}      # no_3d: пропуски «ковёр — не 3D» драйвера пробы (no_3d_skipped, no_3d_by_role, no_3d_keys) — в итог прогона (T-20261210-p-kovry)
+               'reused': reused, **API_COUNTERS, **(getattr(a, 'no_3d', None) or {})}      # no_3d: пропуски «ковёр — не 3D» драйвера пробы (no_3d_skipped, no_3d_by_role, no_3d_keys) — в итог прогона (T-20261210-p-kovry)
     if result is not None:
         result['summary'] = summary
     if adopt:
@@ -2421,7 +2430,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
         say(f'тёплая нода {name} подхвачена — прогрева нет')
         holder_do('write', name)                                               # новый держатель — этот процесс (старая метка «тёплая» снимается)
     else:
-        ok_create, t_start, refuse = create_and_start(MG, BR, name, body, say, sleep, clock, wait_s, counters=summary, existing=restart)
+        ok_create, t_start, refuse = create_and_start(MG, BR, name, body, say, sleep, clock, wait_s, counters=summary, existing=restart or reused)
         if ok_create and keep_warm:
             os.makedirs(os.path.dirname(warm_state_path), exist_ok=True)
             json.dump({'name': name, 'image': a.image, 'worker_ver': ver, 'started_at': t_start, 'expires_at': t_start + warm_life_s, 'idle_min': keep_warm, 'owner': warm_owner, 'claimed_at': clock()},

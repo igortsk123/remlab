@@ -147,8 +147,10 @@ def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, 
     drajver = os.path.join(SCOUT, 'salad', 'parts', 'parts_trial.py')
     obshchie = ['--model', R['model'], '--image', dop.get('chasti_obraz') or R['obraz'], '--items', items, '--out', out, '--suffix', suf]
     obertka = [str(x).replace('{metka}', f'chasti-{suf}') for x in (R.get('obertka') or [])]
-    start = [*obertka, py, drajver, *obshchie, '--cap', f'{potolok:.3f}', '--probe-cap', f'{min(proba, potolok):.3f}', '--max-meshes', str(chislo), '--apply']
-    stop = [py, drajver, *obshchie, '--stop-only']
+    gruppa = dop.get('chasti_gruppa') if 'chasti_gruppa' in dop else R.get('gruppa')       # готовая группа: --reuse <имя> и в запуске, и в гашении (иначе гасится не та)
+    reuse = ['--reuse', str(gruppa)] if gruppa else []
+    start = [*obertka, py, drajver, *obshchie, *reuse, '--cap', f'{potolok:.3f}', '--probe-cap', f'{min(proba, potolok):.3f}', '--max-meshes', str(chislo), '--apply']
+    stop = [py, drajver, *obshchie, *reuse, '--stop-only']
     return start, stop
 
 

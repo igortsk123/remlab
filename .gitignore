@@ -160,3 +160,7 @@ data/logs/tokeny/
 
 # T-20261117-22: образ рендера Blender и замер карт Salad
 !tools/scout/render_gpu/
+
+# кэш Python под tools/scout не в репозиторий (совет 320: __pycache__ попал через git add -f и ломал «только чистый main»)
+tools/scout/**/__pycache__/
+tools/scout/**/*.pyc
