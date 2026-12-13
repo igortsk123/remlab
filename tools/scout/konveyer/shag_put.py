@@ -25,6 +25,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -60,6 +61,17 @@ def _inputs(papka: str) -> dict:
 
 def _rules(kontekst: K.Kontekst) -> dict:
     return VG.rules((kontekst.dop or {}).get('views_rules'))
+
+
+def _vrashchaetsya(row: dict, r: dict) -> bool:
+    """Вращающееся кресло — только одно фото (канва): на разных фото основание повёрнуто по-разному, mv собирает лишние ролики. Правило — views-gate.json «vrashchayushcheesya»."""
+    if row.get('vrashchayushcheesya'):
+        return True
+    p = r.get('vrashchayushcheesya') or {}
+    rol = str(row.get('role') or '').lower()
+    if rol in p.get('roli_vsegda', ()):
+        return True
+    return rol in p.get('roli_po_imeni', ()) and bool(re.search(p.get('imya') or '(?!)', str(row.get('name') or ''), re.I))
 
 
 def _foto_shas(put: str) -> list[str]:
@@ -281,6 +293,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     inputs_dir, ist = vyrezki, cut
     if pop['put'] == 'mv' and not multi:
         return _ne_proshla(f'нет второго ракурса для mv: пригодных ракурсов {n_av}', chisla=chisla)
+    kruzhitsya = _vrashchaetsya(row, r)
+    odno_iz_za_vrashcheniya = multi and kruzhitsya                                   # снимаем multi здесь: ни готовый вход mv, ни подсчёт поз такому креслу не нужны
+    multi = multi and not kruzhitsya
     if pop['foto'] > 0 and pop['put'] != 'mv':                                      # попытка «следующее/другое главное фото»: одно другое фото вместо первого
         alt = os.path.join(vyrezki, f'{k}.f{pop["foto"]}.rgba.png')
         meta = ((row.get('foto_dop') or {}).get(str(pop['foto'])) or {})
@@ -305,6 +320,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         if pozy_otvet['status'] == 'ok' and os.path.isfile(mv_file):
             inputs_dir, ist = mv_papka, mv_file
     ne_mv = ''                                                                      # совет 315 P1: 2+ фото, позы не посчитались → модель по ОДНОМУ фото с пометкой «не mv: причина», в счёт mv не идёт (TG 5625: брак до модели)
+    if odno_iz_za_vrashcheniya:
+        ne_mv = 'вращающееся кресло — только одно фото'
+        bypass = [*bypass, f'{VG.norm(nomer)}=не mv: {ne_mv}']
     if multi and pv['eye'] and inputs_dir != mv_papka and not (mv_file and os.path.isfile(mv_file)):
         if pop['put'] == 'mv':                                                      # попытка переделки требует именно mv — одним фото её не подменяем
             return K.ne_provereno(f'позы не посчитаны, mv невозможен: {(pozy_otvet or {}).get("prichina") or "нет входа mv"}', chisla=chisla)
@@ -350,7 +368,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
     pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
                    'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
-                   'vrashchayushcheesya': bool(row.get('vrashchayushcheesya')), 'popytka': pop}
+                   'vrashchayushcheesya': kruzhitsya, 'popytka': pop}
     if ne_mv:
         pasport_put['ne_mv'] = ne_mv                                                # пометка модели: сделана по одному фото, в счёт mv не входит
         pasport_put['prichina'] = f'не mv: {ne_mv}; одно фото (главное)'
