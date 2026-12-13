@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..')))
 from tools.scout.konveyer import razmery_istochniki as RI  # noqa: E402
 from tools.scout.konveyer import razmery_stranica as RS  # noqa: E402
+from tools.scout.konveyer import vhod_mcp as V
 
 GDESLON = 'https://xf.gdeslon.ru/cm/d96529b09e/?mid=114082&goto=https%3A%2F%2FDIVANBOSS.RU%3A443%2Fstenki%2Fgostinaya-boss-standart-1%2F%21kashemir%2F&erid=2Sx'
 STENKA = '<html><script>var a=1</script><body>Размер 180х200 <div>Габариты (ШхГхВ)</div> 143x40x45 см Материалы ЛДСП 16 мм</body></html>'
@@ -40,8 +41,34 @@ def test_gabarity_shgv_po_bukvam():
 
 
 def test_divan_krovat_dlina_shirina_vysota_izgolovya():
-    assert RS.razmery_iz_teksta(RS.tekst_stranicy(KROVAT)) == {'g': 217.0, 'sh': 221.0, 'v': 95.0}              # «Ширина 200 / Длина 200» спального места не путаем с «Размеры»
-    assert RS.razmery_iz_teksta(KROVAT_VARIANTY) == {'g': 217.0, 'sh': 221.0}                                  # «95 110 130» — варианты, высоты нет
+    assert RS.razmery_iz_teksta(RS.tekst_stranicy(KROVAT), True) == {'g': 217.0, 'sh': 221.0, 'v': 95.0}        # «Ширина 200 / Длина 200» спального места не путаем с «Размеры»
+    assert RS.razmery_iz_teksta(KROVAT_VARIANTY, True) == {'g': 217.0, 'sh': 221.0}                            # «95 110 130» — варианты, высоты нет
+
+
+def test_divan_ne_krovat_dlina_eto_shirina():
+    """Стол «Трикси 215x55»: на странице «Длина 215 х Ширина 55», в каталоге ширина 215, глубина 55."""
+    stol = '<body>Размеры: Длина 215 см х Ширина 55 см х Высота 76 см</body>'
+    assert RS.razmery_iz_teksta(RS.tekst_stranicy(stol)) == {'sh': 215.0, 'g': 55.0}
+
+
+@pytest.mark.parametrize('nazvanie,eto', [('Кровать модульная divan.ru Кальви 200', True), ('кровать', True), ('Детская кровать Трикси', True),
+                                          ('https://www.divan.ru/product/krovat-modulnaya-kalvi', True), ('Диван-кровать Мини', False), ('Тумба прикроватная', False),
+                                          ('https://www.divan.ru/product/divan-krovat-mini', False), ('Ящик под кровать', False), (None, False)])
+def test_chto_takoe_krovat(nazvanie, eto):
+    assert RI.krovat(nazvanie) is eto
+
+
+def test_mcp_i_stranica_chitayut_dlinu_odinakovo():
+    ch = [{'name': 'Длина, см', 'value': '217'}, {'name': 'Ширина, см', 'value': '221'}]
+    for nazvanie, ozhidaem in (('Кровать Кальви', {'sh': 221.0, 'g': 217.0}), ('Стол Трикси', {'sh': 217.0, 'g': 221.0})):
+        mcp = V.razmery_iz_mcp(ch, nazvanie)
+        stranica = RS.razmery_iz_teksta('Размеры: Длина 217 см х Ширина 221 см', RI.krovat(nazvanie))
+        assert {o: mcp[o] for o in ozhidaem} == stranica == ozhidaem
+
+
+def test_prochitat_krovat_po_adresu_bez_nazvaniya():
+    r = RS.prochitat('https://www.divan.ru/product/krovat-modulnaya-kalvi-200', lambda u: KROVAT)
+    assert r['razmery'] == {'g': 217.0, 'sh': 221.0, 'v': 95.0}
 
 
 def test_prochitat_statusy():

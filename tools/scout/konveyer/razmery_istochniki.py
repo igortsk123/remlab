@@ -17,6 +17,15 @@ OSI = ('sh', 'g', 'v')
 PORYADOK = (('razmery_vtoraya', 'вторая таблица каталога'), ('razmery_mcp', 'MCP divan.ru'), ('razmery_stranicy', 'страница товара магазина'))
 
 
+_KROVAT = re.compile(r'^\s*(?:детская |двухъярусная )?кровать(?!\w)|/product/(?:detskaya-)?krovat(?![a-z])')
+
+
+def krovat(*priznaki) -> bool:
+    """Кровать по роли, названию или адресу товара (диван-кровать и «прикроватная» — нет). У кровати «Длина» — от изголовья до ног, то есть ГЛУБИНА;
+    у дивана, стола, шкафа, кресла «Длина» — ширина (бок в бок). Проверено 13.12 по страницам divan.ru против ширины и глубины каталога."""
+    return any(_KROVAT.search(str(p or '').lower()) for p in priznaki)
+
+
 def _mera(x) -> float:
     try:
         v = float(x)
