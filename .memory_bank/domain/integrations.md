@@ -434,6 +434,10 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
   в `clean_edges` — ореол, крошки и `clean_islands.clean_bg_like_specks` (крупинка на кромке, похожая на фон, `tools/scout/salad/preprocess.py:clean_edges`);
   затем `refine_foreground` (blur fusion у кромки). `cutout_sync.chain` — та же цепочка, но без `components.prune_attached` (есть только в `_cut_chain`).
 
+## Clore.ai — аренда GPU, запас к Salad (13.12.2026, владелец TG 5865)
+- Ключ и пополнение — `_secrets/ACCESS.md`; ssh-ключ `~/.ssh/clore_ed25519` (pakardev); скрипты пробы — `~/remlab-logs/T-20261211-konveyer/os/clore/`.
+- Логика (TG 5910): арендовал — держишь; новый заказ = 0,10 долл. комиссии + заново образ 31 ГБ. Списание поминутно. Номер заказа — из `my_orders` (create_order даёт только code 0). Образ GHCR открыт без логина. Урок 1349.
+
 ## RunPod — карты ≥40 ГБ (19.11.2026, владелец TG 2178–2182)
 - Ключ `RUNPOD_API_KEY` — в `_secrets/ACCESS.md`. Скопирован из архивного проекта julia по слову владельца. В коде remlab клиента пока нет.
 - Проверка ключа 19.11: GraphQL `https://api.runpod.io/graphql`, запрос `myself`, заголовок `Authorization: Bearer`. Аккаунт живой, баланс ≈$0, подов 0. Перед запуском — попросить владельца пополнить.
