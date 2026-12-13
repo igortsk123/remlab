@@ -97,9 +97,10 @@ def _rules_lint(plan_text: str) -> str:
         os.mkdir(os.path.join(d, '.memory_bank'))
         with open(os.path.join(d, '.memory_bank', 'plan-zadach.md'), 'w', encoding='utf-8') as f:
             f.write(plan_text)
-        prog = 'import(process.argv[1]).then(m => console.log(m.planDirector(process.argv[2]) || ""))'
+        # пути — через окружение: с путём в argv[1] rules-lint.mjs счёл бы, что его запустили, и пошёл бы линтовать
+        prog = 'import(process.env.PEREDACHA_JS).then(m => console.log(m.planDirector(process.env.PEREDACHA_KOREN) || ""))'
         try:
-            r = subprocess.run(['node', '-e', prog, js, d], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(['node', '-e', prog], capture_output=True, text=True, timeout=60, env=dict(os.environ, PEREDACHA_JS=js, PEREDACHA_KOREN=d))
         except (OSError, subprocess.SubprocessError):
             return 'не проверено (нет node)'
     return r.stdout.strip() if r.returncode == 0 else 'не проверено (node упал)'
@@ -119,6 +120,10 @@ def chitateli(plan_text: str, roli_text: str) -> list[tuple[str, str]]:
             ('тревоги CI (ci_watch.py)', ci or '❗ не определён'),
             ('счёт лимитов (roli.tsv, limity_plan.py)', ', '.join(direktory_roli(roli_text)) or '❗ никто'),
             ('проверка правил (rules-lint.mjs)', _rules_lint(plan_text) if ok else '❗ не определён')]
+
+
+def _imena(otvety: list) -> set:
+    return {s for _, s in otvety if not s.startswith('не проверено')}
 
 
 def chitat_start_tg(mashina: str) -> bool | None:
@@ -215,9 +220,13 @@ def main(argv=None, now: datetime | None = None, start_tg=chitat_start_tg, out=p
         for kt, s in seychas:
             out(f'  {kt}: {s}')
 
-    imena = {s for _, s in seychas if not s.startswith('не проверено')}
+    imena = _imena(seychas)
     soglasny = len(imena) == 1 and (a.proba or imena == {a.mashina})
-    out('✅ читатели называют одно и то же: ' + next(iter(imena)) if soglasny else '❗ читатели расходятся — смотри строки выше')
+    out(f'✅ сейчас все читатели называют {next(iter(imena))}' if soglasny else '❗ читатели расходятся — смотри строки выше')
+    if a.proba:
+        budet = _imena(posle) == {a.mashina}
+        out(f'✅ после передачи все назовут {a.mashina}' if budet else f'❗ после передачи НЕ все назовут {a.mashina} — смотри строки выше')
+        soglasny = soglasny and budet
     if not a.bez_ssh:
         for s in rol_otchet(a.mashina, byl, {m: start_tg(m) for m in KTO.MASHINY}):
             out(s)

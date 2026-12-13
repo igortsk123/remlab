@@ -6,7 +6,7 @@
 
   зелёный → красный   ОДНО сообщение владельцу в Telegram («CI красный: job: шаг, коммит, с какого времени по Лондону»)
                       + толчок в tmux окно действующего директора (машина — из строки «Директор: <машина> с …» шапки
-                      `.memory_bank/plan-zadach.md`; окно ведущего remlab (pakardev/common — `<машина>:tg-remlab`, algor — `tg-remlab:claude`); чужая машина — по ssh, как ночной свод памяти)
+                      `.memory_bank/plan-zadach.md`; адреса и окна всех машин и разбор этой строки — `tools/direktor/kto.py`; чужая машина — по ssh, как ночной свод памяти)
   красный дольше 30 мин   повтор раз в час («CI всё ещё красный N ч: …»), не чаще
   красный → зелёный   одна строка «CI снова зелёный» (Telegram + толчок)
   API не ответил      МОЛЧА (код 2, строка в журнал крона) — это не тревога, состояние не меняется
@@ -21,7 +21,7 @@
     python3 tools/ops/ci_watch.py              один обход (крон pakardev */5; журнал ~/remlab-logs/ci-watch.log)
     python3 tools/ops/ci_watch.py --status     что сторож помнит и что бы сделал (без отправки); при красном — и выжимка хвоста ошибки
     python3 tools/ops/ci_watch.py --log-of ID  выжимка хвоста для прогона ID (живой gh, только чтение) — сухая проба на прошедшем красном
-    CI_WATCH_PROBE=1 python3 -c "import sys; sys.path.insert(0,'tools/ops'); import ci_watch as W; print([W.Real().tmux(m, 'x') for m in ('pakardev','common','algor')])"
+    CI_WATCH_PROBE=1 python3 -c "import sys; sys.path.insert(0,'tools/ops'); import ci_watch as W; print([W.Real().tmux(m, 'x') for m in W.HOSTS])"
                                                проба маршрута к окнам директоров без печати текста
     python3 tools/ops/ci_watch.py --selftest   на фикстурах, без сети/Telegram/tmux/ssh (шаг CI gate)
 
