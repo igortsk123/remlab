@@ -168,6 +168,7 @@
    },
    "basis_note": "карта, vCPU и время — замер T-184 22.11 (см. measured); RAM 16 ГБ, диск 10 ГБ, shm 1024 — прежние числа пробы, пики не мерили"
   },
+  "cpu_konv": {"card": "GTX 1650 (4 GB)", "card_fallbacks": ["GTX 1050 Ti (4 GB)", "RTX 3050 Laptop (4 GB)"], "cpu": 4, "memory_mb": 8192, "storage_gb": 20, "shm_mb": 1024, "tier": "low", "expect": {}, "basis": "estimate", "basis_note": "T-20261213-salad-prov: шаг конвейера (форма/цвет/упаковка/лист) — 2 ГБ и 2 ядра на задание, 2 задания на ноде; замер — после пробы"},
   "cpu_stage": {
    "card": "GTX 1650 (4 GB)",
    "card_fallbacks": [

@@ -1,0 +1,15 @@
+{
+ "_about": "T-20261213-salad-prov (владелец TG 2510/2512, P-072): бесплатный шаг конвейера уходит на Salad low, если heavy-slot не дал слот zhdat_slota_s. vklyucheno=false — только по --dop {\"na_salad\": true}; включить для всех — решение директора.",
+ "vklyucheno": false,
+ "obraz": "",
+ "moduli": [
+  "tools.scout.konveyer.shag_forma",
+  "tools.scout.konveyer.shag_cvet",
+  "tools.scout.konveyer.shag_upak",
+  "tools.scout.konveyer.list"
+ ],
+ "zhdat_slota_s": 600,
+ "potolok_pachki": 1.0,
+ "min_potolok": 0.1,
+ "max_min": 45
+}

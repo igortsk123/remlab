@@ -53,6 +53,7 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
 from . import pasport as P
+from . import shag_salad as SL
 from . import schet as SCH
 from . import vorota as VR
 from . import chistka as CH
@@ -487,6 +488,23 @@ def _sberech_godnuyu(st: Sostoyanie, imya: str, vid: str, cfg: dict, kontekst: K
         st.godnaya = None
 
 
+def _schitat_na_salad(R: dict, ochered: list, salad: dict, sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, log) -> None:
+    """Товары шага, которым не дали своих ядер, — пачкой на Salad; не посчитанные там ждут свой слот, как раньше."""
+    imya, t0 = R['imya'], time.time()
+    otvety = SL.paket(imya, R, [st.tovar for st, _ in ochered], kontekst, salad, nomera=[s.nomer for s in sostoyaniya], log=log)
+    slot = PM.Slot(imya, R['pamyat'], log)
+    try:
+        for st, vsha in ochered:
+            rez = otvety.get(st.nomer)
+            if rez is None:
+                t0 = time.time()
+                rez = _vyzvat_odin(R, slot, st, kontekst)
+            _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
+            ZP.schitat_sboj(st.pas, imya, rez.status)
+    finally:
+        slot.otpustit()
+
+
 def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | None, log) -> None:
     """Один круг: ВСЕ товары шаг за шагом (не товар за товаром). Шаг с машиной и `run_paket` — один вызов на всех, кому он нужен (совет 92, P1-А:
     75 товаров — не 75 холодных стартов); без `run_paket` или без машины — по одному, как раньше."""
@@ -496,7 +514,9 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
     for imya in cfg['poryadok']:
         R = razobrat_shag(imya, cfg, podmena)
         if R['f_paket'] is None:
-            slot = PM.Slot(imya, R['pamyat'], log)
+            salad = SL.nastrojka(R, kontekst)                                   # не дали свой слот за N мин — остаток товаров шага пачкой на Salad (P-072)
+            slot = PM.Slot(imya, R['pamyat'], log, zhdat_s=salad['zhdat_slota_s'] if salad else None)
+            na_salad: list = []
             try:
                 for st in sostoyaniya:
                     t0 = time.time()
@@ -505,12 +525,17 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                         continue
                     _sberech_godnuyu(st, imya, vid, cfg, kontekst, log)
                     if vid == 'vyzvat':
+                        if salad and (na_salad or slot.vzyat()):
+                            na_salad.append((st, vsha))
+                            continue
                         rez = _vyzvat_odin(R, slot, st, kontekst)
                     _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
                     if vid == 'vyzvat' and not kontekst.suho:
                         ZP.schitat_sboj(st.pas, imya, rez.status)
             finally:
                 slot.otpustit()
+            if na_salad:
+                _schitat_na_salad(R, na_salad, salad, sostoyaniya, cfg, kontekst, log)
             continue
         t0 = time.time()
         nuzhny, rezerv, ocenka = [], 0.0, float(R['sh'].get('ocenka_dollary', 0)) if R['sh'].get('mashina') else 0.0
