@@ -308,6 +308,30 @@ def test_gen_odno_komanda_dengi_gashenie():
     assert os.path.isfile(os.path.join(stage, 'forma-c', f'{B}-1024-42-0.clean.glb')), 'куб-заглушка для --shape-dir'
 
 
+class ZapuskZapas(Zapusk):
+    """Сводка, где воркер посчитал форму запасным вниманием (`metrics.vnimanie`)."""
+
+    def __call__(self, cmd, log, env=None, cwd=None):
+        rc = super().__call__(cmd, log, env, cwd)
+        if '--stop-only' not in cmd:
+            f = os.path.join(cmd[cmd.index('--out') + 1], 'summary-1.json')
+            with open(f, encoding='utf-8') as fh:
+                s = json.load(fh)
+            for j in s['jobs']:
+                j['metrics'] = {'vnimanie': 'причина: D3K1024 «must be contiguous»'}
+            with open(f, 'w', encoding='utf-8') as fh:
+                json.dump(s, fh)
+        return rc
+
+
+def test_gen_zapasnoe_vnimanie_vidno_v_pasporte():
+    """T-20261213-noch-k2: в паспорте строка «запасное sdpa, причина» — только у товара, посчитанного запасным путём."""
+    kt, t = put_i_gen(B, zapusk=ZapuskZapas())
+    assert G.run(t, kt).proverit().pasport['gen']['vnimanie'] == 'запасное sdpa, причина: D3K1024 «must be contiguous»'
+    kt, t = put_i_gen(B, zapusk=Zapusk())
+    assert 'vnimanie' not in G.run(t, kt).proverit().pasport['gen']
+
+
 def test_gen_obhod_put_peredaetsya_drajveru_views_bypass():
     """Обход ворот принят шагом put (паспорт put.obhod) — драйвер проверяет ворота сам и без `--views-bypass АРТИКУЛ=причина` откажет «в задании одно фото» (р.1, 12.12)."""
     z = Zapusk()
