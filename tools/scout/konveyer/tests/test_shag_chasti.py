@@ -83,13 +83,35 @@ def test_forma_izmenilas_chasti_schitayutsya_zanovo(tmp_path):
     assert S.run(t, _kont(tmp_path, chasti_zapusk=z)).status == 'proshla' and z.vyzovy
 
 
-def test_obraz_ne_zadan_salad_ne_zapuskaem_cvet_ne_po_chastyam(tmp_path):
+def test_obraz_ne_zadan_salad_ne_zapuskaem_cvet_ne_po_chastyam(tmp_path, monkeypatch):
+    _orig = S.pravila
+    monkeypatch.setattr(S, 'pravila', lambda path=None: {**_orig(path), 'obraz': ''})              # в правилах digest уже записан (З6): «не задан» проверяем подменой
     t, z = _tovar(tmp_path), Zapusk()
     k = K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'chasti_zapusk': z})
     r = S.run(t, k).proverit()
     assert r.status == 'ne_provereno' and r.prichina.startswith('цвет не по частям: образ PartLLM не задан') and not z.vyzovy and r.dollary == 0.0, r
     assert _otmetka(t)['po_chastyam'] is False
     assert CV._pometka_bez_chastej(t).startswith('цвет не по частям: образ')
+
+
+def test_obraz_v_pravilah_digest_partllm():
+    """З6: в rules/chasti.json — полный digest образа mesh-parts-trial (не тег): иначе Salad возьмёт «что-то другое»."""
+    import re
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-parts-trial@sha256:[0-9a-f]{64}', S.pravila()['obraz']), S.pravila()['obraz']
+
+
+def test_shagi_k1_bez_chasti():
+    """Приёмка 317 п.5: к1 без chasti — иначе с образом PartLLM готовые товары к1 перекрасятся за деньги; остальное — как shagi.json."""
+    papka = os.path.dirname(os.path.abspath(S.__file__))
+    a = json.load(open(os.path.join(papka, 'shagi.json'), encoding='utf-8'))
+    b = json.load(open(os.path.join(papka, 'shagi-k1.json'), encoding='utf-8'))
+    assert 'chasti' in a['poryadok'] and 'chasti' not in b['poryadok'] and 'chasti' not in b['shagi'] and 'chasti' not in b['obyazatelnye']
+    for x in (a, b):
+        x.pop('_about')
+    a['poryadok'].remove('chasti')
+    a['shagi'].pop('chasti')
+    assert a == b
+    assert all(b['shagi'][n]['modul'] and n in b['shagi'] for n in b['poryadok'])
 
 
 @pytest.mark.parametrize('metki, chast', [(np.zeros(N_GRANEJ, np.int32), 'частей 1'), (np.array([0] * 2 + [1] * 2 + [-1] * 8, np.int32), 'грани с частью'), (np.zeros(5, np.int32), 'меток 5, граней в форме 12')])
