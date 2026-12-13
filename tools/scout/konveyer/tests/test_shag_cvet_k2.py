@@ -70,3 +70,31 @@ def test_merka_vladelca_i_predel_sdviga():
     assert not K2.merka(foto, foto + [-6, 0, 0], P)['ok']     # темнее чем на 5
     assert not K2.merka(foto, foto + [4, 3, 3], P)['ok']      # ΔE больше 5
     assert np.allclose(K2.ogranichit(np.array([40.0, -40.0, 3.0]), P), [18, -12, 3])
+
+
+def test_cveta_net_na_foto_eto_brak_i_pri_vernom_glavnom_cvete(tmp_path):
+    """Совет 318 P2: мерка главного материала сошлась, но «цвета нет на фото» (paint_color_check) — брак, как в общем cvet."""
+    import trimesh
+    from PIL import Image, ImageDraw
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    cvet = (150, 100, 60)
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.full((len(box.vertices), 2), 0.5), material=PBRMaterial(baseColorTexture=Image.new('RGB', (64, 64), cvet), metallicFactor=0.0))
+    glb, foto = str(tmp_path / 'm.glb'), str(tmp_path / 'f.png')
+    box.export(glb)
+    im = Image.new('RGBA', (400, 400), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rectangle([40, 100, 360, 300], fill=cvet + (255,))
+    im.save(foto)
+
+    def tur(glb_, foto_, yaw, el, px):
+        return np.full((px, px, 3), cvet, np.uint8)
+
+    brak = {'итог': 'брак', 'причины': [{'проверка': 'color_excess', 'причина': 'серое, которого нет на фото'}]}
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'a.glb'), tur=tur, pcc=lambda *a: brak)
+    assert r['статус'] == K2.C.NE_PROSHLA and r['причина'] == 'paint_color_check: брак — серое, которого нет на фото', r
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'b.glb'), tur=tur, pcc=lambda *a: {'итог': 'не измерено'})          # сбой проверки — не брак
+    assert r['статус'] == K2.C.PROSHLA and r['числа']['paint_color_check'] == 'не измерено', r
+    r = K2.vypolnit(glb, foto, str(tmp_path / 'c.glb'), tur=tur)                                                    # настоящая проверка дочитывает выход шага
+    assert r['числа']['paint_color_check'] not in (None, 'не измерено'), r
