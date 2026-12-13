@@ -604,8 +604,6 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
 
 
 # ---------- петля переделки (совет 91, § 6 разбивки; владелец TG 5545: «не прошёл — конвейер сам заворачивает на переделку») ----------
-PEREDELKA_POTOLOK = 12.0          # долл. на папку прогона: потрачено ≥ этого — переделки выключены, первые попытки идут дальше (на 14 стоп всего — `--potolok`)
-LIMIT_TOVAR_DOLLARY = 0.35        # на товар за всё время
 LIMIT_GENERACIJ = 3               # первая + 2 переделки
 MAKS_POPYTOK = 8                  # страховка от зацикливания: записей в паспорте на товар
 MAKS_ZA_ZAPUSK = 6                # и проходов за один запуск
@@ -650,21 +648,16 @@ def razobrat_reshenie(r) -> dict:
 
 
 def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
-    """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, 12 долл., `ne_provereno` от повтора): товар не объявляется «не годен».
+    """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, `ne_provereno` от повтора): товар не объявляется «не годен».
     `reshit(pasport, kontekst) -> Reshenie` (р.1, `povtor.py`): 'stop' → «не годен: …», 'ne_provereno' → «отказ без переделки», 'popytka' → шаг возврата `shag_vozvrata`
     и плоский накопительный `parametry` (они станут `tovar.popytka`). Лимиты run.py держит сам, не доверяя повтору: «тот же отказ дважды» (шаг + код с прошлой попыткой),
-    «возврат позже отказа», признак генерации (по порядку шагов, кроме `povtor_zadaniya`), цена следующего прохода ≤ лимита на товар, 3 генерации, 8 переделок.
+    «возврат позже отказа», признак генерации (по порядку шагов, кроме `povtor_zadaniya`), 3 генерации, 8 переделок. Денежных пределов нет (владелец TG 6234).
     Решение → {'vernut_na', 'popytka' (= parametry), 'prichina' (строка для паспорта; у повтора — `popytka_tekst`, его читает `povtor.razobrat_popytku`), 'generaciya', 'otkaz': {shag, kod}}."""
     dop = kontekst.dop or {}
     if kontekst.suho:
         return None, 'переделка в --suho не запускается', False
     if not dop.get('peredelka', True):
         return None, 'переделки выключены (dop.peredelka = false)', False
-    predel = float(dop.get('peredelka_potolok', PEREDELKA_POTOLOK if K.potolok_chislom(kontekst.potolok) is not None else K.BEZ_POTOLKA))
-    if kontekst.potracheno >= predel:                                            # «нет потолка» снимает и этот денежный стоп переделок (TG 6234)
-        return None, f'переделки выключены: потрачено {kontekst.potracheno:.2f} из {predel:.0f} долл. (первые попытки идут дальше)', False
-    if pas.d['dollary_vsego'] >= float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY)):
-        return None, f'на товар потрачено {pas.d["dollary_vsego"]:.3f} долл. — лимит {float(dop.get("limit_tovar_dollary", LIMIT_TOVAR_DOLLARY)):.2f}', True
     if sum(1 for p in pas.d['popytki'] if 'parametry' in p) >= MAKS_POPYTOK:
         return None, f'переделок уже {MAKS_POPYTOK}', True
     if reshit is None:
@@ -699,10 +692,6 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
         if otkaz is not None and otkaz['imya'] in poryadok and poryadok.index(vernut_na) > poryadok.index(otkaz['imya']):
             return None, f'возврат на {vernut_na} позже отказа на {otkaz["imya"]} — переделка ничего не исправит', True
         generaciya = generaciya_li(cfg, vernut_na) and d.get('rychag') != 'povtor_zadaniya'      # признак ставит run.py по порядку шагов; повтор задания (сеть/таймаут) — не попытка
-        ocenka = sum(float(cfg['shagi'][s].get('ocenka_dollary', 0)) for s in poryadok[poryadok.index(vernut_na):] if cfg['shagi'][s].get('mashina'))
-        limit = float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY))
-        if pas.d['dollary_vsego'] + ocenka > limit + 1e-9:
-            return None, f'на товар {pas.d["dollary_vsego"]:.3f} + следующий проход ≈ {ocenka:.3f} долл. > лимита {limit:.2f}', True
     if generaciya:
         generacij = 1 + sum(1 for p in pas.d['popytki'] if p.get('generaciya'))
         if generacij >= int(dop.get('limit_generacij', LIMIT_GENERACIJ)):

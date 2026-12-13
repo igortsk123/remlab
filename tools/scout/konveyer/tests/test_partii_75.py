@@ -305,5 +305,3 @@ def test_net_potolka_peredelki_ne_vyklyuchayutsya_po_summe(tmp_path):
     pas = R.P.Pasport.otkryt(str(tmp_path), '1:1')
     kt = K.Kontekst(papka_progona=str(tmp_path), potolok=K.BEZ_POTOLKA, potracheno=100.0)
     assert 'выключены: потрачено' not in str(R.reshenie_o_peredelke(pas, kt, lambda *a: None)[1])
-    kt = K.Kontekst(papka_progona=str(tmp_path), potolok=15.0, potracheno=100.0)
-    assert 'выключены: потрачено' in str(R.reshenie_o_peredelke(pas, kt, lambda *a: None)[1])

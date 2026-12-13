@@ -170,8 +170,17 @@ def test_pachki_po_pachka_max_i_potolok_na_pachku(tmp_path, monkeypatch):
     rez = S.run_paket(ts, _kont(tmp_path, chasti_zapusk=z))
     assert all(r.status == 'proshla' for r in rez.values()) and len(rez) == 5
     starty = [c for c in z.vyzovy if '--apply' in c]
-    assert len(starty) == 3 and all(float(c[c.index('--cap') + 1]) <= R['potolok_paketa'] + 1e-9 for c in starty)
+    assert len(starty) == 3 and sum(float(c[c.index('--cap') + 1]) for c in starty) <= 5.0 + 2e-3
     assert sorted(int(c[c.index('--max-meshes') + 1]) for c in starty) == [1, 2, 2]
+
+
+def test_bez_potolka_drajveru_uhodit_bolshoe_chislo_i_bez_probnogo_predela(tmp_path):
+    t, z = _tovar(tmp_path), Zapusk()
+    k = _kont(tmp_path, chasti_zapusk=z)
+    k.potolok, k.potracheno = K.BEZ_POTOLKA, 500.0
+    assert S.run(t, k).status == 'proshla'
+    start = next(c for c in z.vyzovy if '--apply' in c)
+    assert float(start[start.index('--cap') + 1]) == K.BEZ_PREDELA_DRAJVERU and '--probe-cap' not in start
 
 
 def test_potolok_denciej_ne_hvataet_cvet_ne_po_chastyam_bez_zapuska(tmp_path):
@@ -216,11 +225,11 @@ def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
     """Совет 320 ❓1: в правилах задана готовая группа — и запуск, и гашение идут с --reuse <имя> (иначе гасится не та); пустая — как раньше."""
     R = S.pravila()
     assert R.get('gruppa')
-    start, stop = S.komanda(R, {}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    start, stop = S.komanda(R, {}, 'items.json', 'out', 'sfx', 0.5, 1)
     assert start[start.index('--reuse') + 1] == R['gruppa'] and stop[stop.index('--reuse') + 1] == R['gruppa']
-    start, stop = S.komanda(R, {'chasti_gruppa': ''}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    start, stop = S.komanda(R, {'chasti_gruppa': ''}, 'items.json', 'out', 'sfx', 0.5, 1)
     assert '--reuse' not in start and '--reuse' not in stop
-    start, stop = S.komanda(R, {'chasti_gruppa': 'trial-drugaya'}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
+    start, stop = S.komanda(R, {'chasti_gruppa': 'trial-drugaya'}, 'items.json', 'out', 'sfx', 0.5, 1)
     assert start[start.index('--reuse') + 1] == 'trial-drugaya' and stop[stop.index('--reuse') + 1] == 'trial-drugaya'
 
 
@@ -236,7 +245,7 @@ def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
         kontekst = KK.Kontekst(papka_progona=str(tmp_path / zhdem), suho=True, dop=dict(iz_fajla))
         RUN.vypolnit([], kontekst, cfg['shagi-k4.json'], log=lambda s: None)
         assert kontekst.dop['chasti_gruppa'] == zhdem
-    start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 0.1, 1)
+    start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 1)
     assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
 
 

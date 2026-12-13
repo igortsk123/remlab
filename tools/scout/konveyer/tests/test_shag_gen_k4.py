@@ -95,7 +95,7 @@ def test_komanda_i_vyhod():
     start, stop = d.komandy
     assert start[start.index('--model') + 1] == 'wangp' and start[start.index('--image') + 1] == IMG
     assert start[start.index('--reuse') + 1] == 'trial-a' and '--reuse-image' not in start and '--apply' in start
-    assert start[start.index('--cap') + 1] == '0.70'
+    assert start[start.index('--cap') + 1] == '15.00'
     assert sum(1 for x in start if x == '--views-bypass') == 2 and 'одно фото' in start[start.index('--views-bypass') + 1]
     assert '--stop-only' in stop and stop[stop.index('--reuse') + 1] == 'trial-a' and stop[stop.index('--suffix') + 1] == start[start.index('--suffix') + 1]
     for n in NOMERA[:2]:

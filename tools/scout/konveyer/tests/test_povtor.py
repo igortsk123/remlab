@@ -1,4 +1,4 @@
-"""povtor.py (P0-8, `konveyer-noch-razbivka.md` § 6): словарь «отказ → что менять», порядок рычагов, лимиты 3 генерации и 0,35 долл. на товар,
+"""povtor.py (P0-8, `konveyer-noch-razbivka.md` § 6): словарь «отказ → что менять», порядок рычагов, лимит 3 генерации (денежных пределов нет — TG 6234),
 два одинаковых отказа подряд — стоп, второго запасного зерна нет, «дыра / нет полки» → mv или другое фото, а не зерно. Без сети, без Salad, 0 долл.
     python3 tools/scout/konveyer/tests/test_povtor.py          (или pytest tools/scout/konveyer/tests/test_povtor.py)"""
 import copy
@@ -203,15 +203,12 @@ def test_vsego_dve_peredelki_formy_i_stop():
     assert rychagi_iz(pr) == ['mv', 'drugoe_foto'] and pr[-1].reshenie == 'stop' and 'лимит 3' in pr[-1].prichina
 
 
-def test_potolok_dollarov_na_tovar():
-    d = pasp(dollary=0.30)
-    r = V.reshit(d, KTX)
-    assert r.reshenie == 'stop' and '0.35' in r.prichina
-    d2 = pasp(shag='cvet', prichina='ΔE 9 по части «обивка»', dollary=0.33)
-    r2 = V.reshit(d2, KTX)
-    assert r2.reshenie == 'popytka' and r2.rychag == 'pereschet_chastej'                       # 0,013 ещё влезает
-    d3 = pasp(shag='cvet', prichina='ΔE 9', dollary=0.345)
-    assert V.reshit(d3, KTX).reshenie == 'stop'
+def test_dengi_ne_stop_a_popytki_stop():
+    """Владелец TG 6234: денежных пределов нет — сколько ни потрачено, переделка идёт; конец кладут счётчики попыток."""
+    assert V.reshit(pasp(dollary=100.0), KTX).reshenie == 'popytka'
+    assert V.reshit(pasp(shag='cvet', prichina='ΔE 9', dollary=100.0), KTX).reshenie == 'popytka'
+    pr = projti(pasp(dollary=100.0), 'forma', 'дыра в боковине', maks=20, dollary_za_popytku=50.0)
+    assert pr[-1].reshenie == 'stop' and len(pr) <= 8 and 'долл' not in pr[-1].prichina
 
 
 def test_dva_odinakovyh_otkaza_podryad_stop():

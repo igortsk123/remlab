@@ -19,7 +19,6 @@ from tools.scout.konveyer import run as R  # noqa: E402
 N1 = '112923:10588882839817258224'
 N2 = '99272:10883900372479286161'
 N3 = '114667:15720171431240619440'
-PEREDELKA_POTOLOK = R.PEREDELKA_POTOLOK
 CFG = {'poryadok': ['put', 'gen', 'forma'], 'obyazatelnye': ['put', 'gen', 'forma'], 'ostanovka_posle_otkaza': True,
        'shagi': {'put': {'modul': 'x.put', 'vhod': [], 'popytka': ['put', 'foto_glavnoe'], 'mashina': False, 'versiya': '1'},
                  'gen': {'modul': 'x.gen', 'vhod': ['rgba'], 'popytka': ['put', 'foto_glavnoe', 'seed_formy_plus', 'seed_tekstury_plus'], 'mashina': True, 'ocenka_dollary': 0.1, 'versiya': '1'},
@@ -422,12 +421,12 @@ def test_peredelka_ne_godem_i_limity():
         R.vypolnit([N1], kont(d), CFG, {**shagi_peredelki(zerno_nuzhno=9, raznye=True), '_povtor': reshit_zerno}, log=tihij)
         assert CHISLO == n, 'повтор команды после «не годен» стоит 0'
     with remlab_tmp.tmpdir('konv-') as d:
-        # лимит денег на товар 0,35 долл.
+        # денежных пределов на товар нет (TG 6234): старые ключи dop не действуют, переделки останавливает счётчик генераций
         for k in CHISLO:
             CHISLO[k] = 0
-        s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop={'limit_tovar_dollary': 0.05, 'limit_generacij': 9}), CFG,
-                       {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit_zerno}, log=tihij)
-        assert CHISLO['gen'] == 1 and 'на товар потрачено' in s['tovary'][N1]['prichina'], (CHISLO, s['tovary'][N1])
+        s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop={'limit_tovar_dollary': 0.01, 'peredelka_potolok': 0.01}), CFG,
+                       {**shagi_peredelki(zerno_nuzhno=9, raznye=True), '_povtor': reshit_zerno}, log=tihij)
+        assert CHISLO['gen'] == 3 and 'генераций' in s['tovary'][N1]['prichina'], (CHISLO, s['tovary'][N1])
     with remlab_tmp.tmpdir('konv-') as d:
         # povtor предлагает то же самое дважды / сбой povtor / неизвестный шаг
         for k in CHISLO:
@@ -500,12 +499,6 @@ def test_generaciya_i_dengi_reshaet_run():
         p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
         assert all(x['generaciya'] is False for x in p.d['popytki'] if 'parametry' in x) and CHISLO['gen'] == 1, (CHISLO, p.d['popytki'])
     with remlab_tmp.tmpdir('konv-') as d:
-        # деньги: потрачено 0,05, следующий проход gen по оценке 0,1 → 0,15 > лимита 0,12 — отказ ДО попытки
-        for k in CHISLO:
-            CHISLO[k] = 0
-        s = R.vypolnit([N1], K.Kontekst(d, versiya_koda='t', dop={'limit_tovar_dollary': 0.12}), CFG, {**shagi_peredelki(zerno_nuzhno=9, raznye=True), '_povtor': reshit_zerno}, log=tihij)
-        assert CHISLO['gen'] == 1 and 'следующий проход' in s['tovary'][N1]['prichina'], (CHISLO, s['tovary'][N1])
-    with remlab_tmp.tmpdir('konv-') as d:
         # возврат позже шага-отказа
         podmena = shagi_peredelki()
         podmena['gen'] = (lambda t, k: K.Rezultat('ne_proshla', prichina='нет машины в группе'), '1')
@@ -514,28 +507,18 @@ def test_generaciya_i_dengi_reshaet_run():
         assert 'позже отказа' in s['tovary'][N1]['prichina'], s['tovary'][N1]
 
 
-def test_peredelka_vyklyuchena_pri_12_i_v_suho():
+def test_peredelka_bez_denezhnogo_stopa_i_v_suho():
     with remlab_tmp.tmpdir('konv-') as d:
+        # в папке уже потрачено 100 долл. (паспорт другого товара) — переделка всё равно идёт (TG 6234)
         for k in CHISLO:
             CHISLO[k] = 0
         vyzovy = []
         reshit = lambda pas, k: (vyzovy.append(1), reshit_zerno(pas, k))[1]  # noqa: E731
-        # потолок переделок 0,05: после первой же генерации (0,05) переделки выключены, первые попытки идут дальше
-        k = K.Kontekst(d, versiya_koda='t', dop={'peredelka_potolok': 0.05})
-        s = R.vypolnit([N1, N2], k, CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit}, log=tihij)
-        assert vyzovy == [] and CHISLO['gen'] == 2, 'второй товар получил первую попытку, переделок нет'
-        z = s['tovary'][N1]
-        assert z['itog'] == 'ne_gotovo' and z['prichina'].startswith('отказ без переделки') and 'выключены' in z['prichina'], z
-        assert P.Pasport.otkryt(K.papka_tovara(d, N1), N1).d['itog']['ne_godem'] is False
-    with remlab_tmp.tmpdir('konv-') as d:
-        # настоящий порог 12 долл.: в папке уже потрачено 12 (паспорт другого товара) — переделок нет, первая попытка идёт
-        vyzovy.clear()
         chuzhoj = P.Pasport.otkryt(K.papka_tovara(d, N3), N3)
-        chuzhoj.d['dollary_vsego'] = 12.0
+        chuzhoj.d['dollary_vsego'] = 100.0
         chuzhoj.zapisat()
-        s = R.vypolnit([N1], kont(d), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit}, log=tihij)
-        assert vyzovy == [] and s['tovary'][N1]['popytok'] == 0 and '12' in s['tovary'][N1]['prichina'], s['tovary'][N1]
-        assert PEREDELKA_POTOLOK == 12.0
+        R.vypolnit([N1], kont(d, potolok=K.BEZ_POTOLKA), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit}, log=tihij)
+        assert vyzovy, 'сумма трат переделки не выключает'
     with remlab_tmp.tmpdir('konv-') as d:
         vyzovy.clear()
         R.vypolnit([N1], kont(d, suho=True), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': reshit}, log=tihij)

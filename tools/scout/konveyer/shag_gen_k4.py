@@ -7,7 +7,7 @@
 Новые группы Salad не создаются: берётся названная остановленная (`dop["gen_gruppy"]`), образ тот же, меняются только окружение и команда; WanGP ставится на прогреве (`--reuse`).
 Приёмка первой модели — только общие ворота (`run.py --vorota`, `vorota.py`, З20): своей паузы у шага нет.
 
-`kontekst.dop`: `vyrezki` (обязательно), `mv_vhody`, `gen_image` (образ по digest), `gen_gruppy` (список имён групп), `gen_potolok` (долл. на товар, 0.35), `gen_max_min` (300), `gen_python`, `zapusk`, `gen_stop_pauza_s`."""
+`kontekst.dop`: `vyrezki` (обязательно), `mv_vhody`, `gen_image` (образ по digest), `gen_gruppy` (список имён групп), `gen_max_min` (300), `gen_python`, `zapusk`, `gen_stop_pauza_s`."""
 import json
 import os
 import shutil
@@ -80,7 +80,7 @@ def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: floa
     obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop), *G.env_ploshchadki('clore' if G.na_clore(dop) else 'salad')]
     reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
     skript = G.drajver_trellis(dop)
-    start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
+    start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{K.cap_drajveru(potolok):.2f}',
              '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, '--apply']
     for nom, prichina in (obhod or {}).items():
         start += ['--views-bypass', f'{G.VG.norm(nom)}={prichina}']
@@ -174,7 +174,7 @@ bez_mashiny = KD.est
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
-    """Все товары — пачками по числу названных групп (Salad: одна группа — одна машина; Clore: `clore_mashin` машин). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
+    """Все товары — пачками по числу названных групп (Salad: одна группа — одна машина; Clore: `clore_mashin` машин). Предела на товар нет (TG 6234): пачке — доли остатка прогона."""
     dop = kontekst.dop or {}
     try:
         clore = G.na_clore(dop)
@@ -200,12 +200,11 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         zadaniya += [spisok[n:n + razmer] for n in range(0, len(spisok), razmer)]
     vsego = sum(len(p) for p in zadaniya) or 1
     ostatok = max(kontekst.ostatok(), 0.0)
-    na_tovar = float(dop.get('gen_potolok', G.GEN_POTOLOK))
 
     def odno(i_p):
         i, p = i_p
         try:
-            potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+            potolok = ostatok * len(p) / vsego
             return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok / max(1, min(len(gruppy), len(zadaniya))), kontekst.clore_platno) if clore else potolok, gruppy[i % len(gruppy)])
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}

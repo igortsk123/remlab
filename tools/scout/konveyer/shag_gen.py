@@ -16,7 +16,7 @@
 (это не брак модели, P0-8), но потраченное записывается. Повтор и второе зерно решает не шаг, а `povtor.py`.
 
 `kontekst.dop`: `vyrezki` (папка с inputs.json — строка товара копируется во вход драйвера), `gen_tex_align` ('fit' по умолчанию, 'fit+d1' — другое зерно формы),
-`gen_potolok` (долл. на ТОВАР, по умолчанию 0.35; потолок пачки = × число товаров), `paket` ({min, max, grupp}), `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
+`paket` ({min, max, grupp}), `gen_image` (образ), `mv_skript`, `zapusk` (функция (cmd, log, env, cwd) → rc; по умолчанию subprocess; в тестах — подставная),
 `gen_python` (интерпретатор драйвера).
 
 Другой конвейер той же командой (конвейер 2 «Pixal3D + Direct3D», T-20261212-12) — только ключами dop, без них всё как раньше:
@@ -67,7 +67,6 @@ MV_IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial:pixal3d-mv'                   
 MV_ARGS = ['--model', 'pixal3d', '--card', 'RTX 5090 (32 GB)', '--decimation', '700000', '--texture', '4096']
 SEED = 42
 STOP_TRIES = 3
-GEN_POTOLOK = 0.35          # долл. на товар (совет 91: на товар ≤ 0,35, как лимит povtor.py)
 PAKET_MAX = 20              # товаров в одном запуске драйвера (одна прогретая машина)
 PARALLELI = 4               # пачек одновременно (лестница, ≤ 10 машин)
 
@@ -245,7 +244,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
         model = [*model, *env_ploshchadki(ploshchadka)]
         dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
-    start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', *([] if clore else ['--max-min', str(dop.get('gen_max_min') or 100)]), '--ready-min', str(dop.get('gen_ready_min') or 45),
+    start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{K.cap_drajveru(potolok):.2f}', *([] if clore else ['--max-min', str(dop.get('gen_max_min') or 100)]), '--ready-min', str(dop.get('gen_ready_min') or 45),
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
@@ -518,7 +517,7 @@ bez_mashiny = KD.est                                                            
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """Пачка (совет 92, P1-А): все переданные товары — одним запуском на прогретой машине. → {номер: Rezultat}; запись `gen` у КАЖДОГО.
     Товары с одинаковыми путём и зерном идут вместе (`--skus` со всеми); пачки по `paket.max` (20) поровну, до `paket.grupp` (4) пачек одновременно.
-    Потолок денег — `gen_potolok` на товар × число товаров пачки, и не больше доли остатка прогона; деньги пачки делятся по товарам по сводке."""
+    Денежных пределов на товар и пачку нет (TG 6234): пачке идёт её доля остатка прогона; деньги пачки делятся по товарам по сводке."""
     dop = kontekst.dop or {}
     try:
         clore = na_clore(dop)
@@ -538,7 +537,6 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     zadaniya = [porciya for lst in gruppy.values() for porciya in (porcii_clore(lst, dop) if clore else _porcii(lst, dop))]
     vsego = sum(len(p) for p in zadaniya) or 1
     ostatok = max(kontekst.ostatok(), 0.0)
-    na_tovar = float(dop.get('gen_potolok', GEN_POTOLOK))
 
     paralleli = int((dop.get('paket') or {}).get('grupp', PARALLELI))
     svobodnye = None
@@ -552,7 +550,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
 
     def odno(i_p):
         i, p = i_p
-        potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+        potolok = ostatok * len(p) / vsego                  # доля остатка; потолка нет — бесконечность (TG 6234)
         if clore:
             potolok = potolok_clore(potolok, ostatok / max(1, min(paralleli, len(zadaniya))), kontekst.clore_platno)   # одновременные заказы вместе не выходят за остаток
         gruppa = svobodnye.get() if svobodnye else None

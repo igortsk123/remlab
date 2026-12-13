@@ -73,7 +73,7 @@ def zadanie(tmp: str, sha: str, kod: list, fajly: dict, n: dict) -> dict:
 def komanda(n: dict, spec: str, out: str, grupp: int, cap: float, suf: str) -> tuple[list, list]:
     """(запуск под лёгким heavy-slot, гашение групп этого прогона)."""
     obshchie = [sys.executable, INSTRUMENT, 'run', '--spec', spec, '--out', out]
-    start = [*obshchie, '--image', n['obraz'], '--groups', str(grupp), '--cap', f'{cap:.3f}', '--max-min', str(int(n.get('max_min', 25))), '--apply']
+    start = [*obshchie, '--image', n['obraz'], '--groups', str(grupp), '--cap', f'{K.cap_drajveru(cap):.3f}', '--max-min', str(int(n.get('max_min', 25))), '--apply']
     return PM.cherez_slot(start, f'konveyer-salad-{suf}'), [*obshchie, '--stop']
 
 
@@ -103,7 +103,7 @@ def paket(imya: str, R: dict, tovary: list, kontekst, n: dict, nomera=(), log=pr
     ни одного не посчитано — сразу в `kontekst.potracheno`."""
     modul, vhod = R['sh']['modul'], R['sh'].get('vhod', [])
     out_vse = {t.nomer: None for t in tovary}
-    cap = min(float(n.get('potolok_pachki', 1.0)), kontekst.ostatok())
+    cap = kontekst.ostatok()
     if cap < float(n.get('min_potolok', 0.1)):
         log(f'   шаг {imya}: на Salad не отправляю — остаток потолка {kontekst.ostatok():.2f} долл.')
         return out_vse

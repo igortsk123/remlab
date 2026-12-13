@@ -207,6 +207,13 @@ class Tovar:
 BEZ_POTOLKA = float('inf')   # «потолка денег нет» (владелец TG 6234): в rules/konvejery-75.json potolok_dollary = null. Расход считается и пишется как прежде
 
 
+BEZ_PREDELA_DRAJVERU = 1e6   # ключ --cap у драйверов обязателен: без потолка им идёт это число, по деньгам они машину не гасят (гасят время и «без хода»)
+
+
+def cap_drajveru(p: float) -> float:
+    return min(p, BEZ_PREDELA_DRAJVERU)
+
+
 def potolok_chislom(p: float):
     """Потолок для файлов (в JSON бесконечности нет): None — потолка нет."""
     return None if p == BEZ_POTOLKA else p

@@ -302,7 +302,7 @@ def test_gen_odno_komanda_dengi_gashenie():
     assert '--apply' in start and '--stop-only' in stop and '--apply' not in stop
     assert start[start.index('--model') + 1] == 'pixal3d-tex' and start[start.index('--tex-align') + 1] == 'fit' and 'PIXTEX_SHAPE_FROM=comfy' in start
     assert start[start.index('--suffix') + 1] == stop[stop.index('--suffix') + 1], 'гасим ту же группу'
-    assert float(start[start.index('--cap') + 1]) <= 1.0
+    assert float(start[start.index('--cap') + 1]) == 15.0, 'предела на товар нет — остаток прогона'
     stage = start[start.index('--inputs') + 1]
     assert os.path.isfile(os.path.join(stage, B + '.rgba.png')) and os.path.isfile(os.path.join(stage, 'inputs.json'))
     assert os.path.isfile(os.path.join(stage, 'forma-c', f'{B}-1024-42-0.clean.glb')), 'куб-заглушка для --shape-dir'
@@ -586,7 +586,7 @@ def test_gen_paket_8_tovarov_odin_zapusk_8_zapisej():
     assert all(abs(r.dollary - 0.02) < 1e-9 for r in rez.values()), 'деньги пачки (0,16) поделены поровну между 8'
     assert all(r.pasport['gen']['paket'] == 8 and r.pasport['gen']['pogashena'] and len(r.pasport['gen']['zapros_sha']) == 64 for r in rez.values())
     assert len({r.pasport['gen']['zapros_sha'] for r in rez.values()}) == 8, 'у каждого товара свой zapros_sha'
-    assert float(start[start.index('--cap') + 1]) <= 0.35 * 8 + 1e-9, 'потолок пачки = 0,35 × товаров'
+    assert float(start[start.index('--cap') + 1]) == 15.0, 'предела на товар нет — пачке идёт остаток прогона (здесь 15)'
     for p in PACK:
         assert open(rez[SK[p]].vyhod['glb_syroy'], 'rb').read() == b'glb-odno'
 

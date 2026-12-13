@@ -28,7 +28,6 @@ from .kontrakt import na_proverke
 
 # ---------- лимиты и цены (оценка по плану § 5: ≈ 0,033 долл. за задание на прогретой машине, ≈ 0,12 за товар mv с частями; точную даст ступень A — менять только здесь) ----------
 MAX_GENERACIJ = 3                                   # первая + 2 переделки
-MAX_DOLLAR_NA_TOVAR = 0.35
 MAX_ZAMEN_FOTO = 2                                  # put: «следующее фото» и forma: «другое главное фото» — вместе не больше 2 замен на товар
 MAX_STUPENEJ_UPAK = 3
 MAX_POVTOROV_ZADANIYA = 3                           # gen: сеть/таймаут/нет машины — повтор не попытка, но бесконечным не бывает
@@ -293,8 +292,6 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         cena = STOIMOST[rychag]
         if gen and st['generacij'] >= MAX_GENERACIJ:
             return _stop(kod, shag, f'исчерпан лимит {MAX_GENERACIJ} генераций (первая + 2 переделки); отказ: {tekst_otkaza[:120]}')
-        if st['dollary'] + cena > MAX_DOLLAR_NA_TOVAR + 1e-9:
-            return _stop(kod, shag, f'потолок {MAX_DOLLAR_NA_TOVAR:.2f} долл. на товар (потрачено {st["dollary"]:.3f} + попытка ≈ {cena:.3f}); отказ: {tekst_otkaza[:120]}')
         if cena > 0 and getattr(kontekst, 'suho', False):
             return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, rychag=rychag, prichina=f'сухой прогон: переделка «{rychag}» стоит денег и не запускается')
         poyasn = f'{kod} → {rychag}'

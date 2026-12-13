@@ -34,8 +34,6 @@ GRUPP = 3                     # машин параллельно на шаг (�
 YADER = 4                     # процессов позы и постановки на наших ядрах
 DOLYA_FORM = 0.45             # доля остатка денег на формы, остальное — покраска
 MAX_MIN = '180'
-PAINT_POTOLOK = 0.25          # долл. на товар, покраска (образ тянется бесплатно, платим за running)
-FORMA_POTOLOK = 0.08          # долл. на товар, форма Hunyuan
 SEED_FORMY = 42
 SEED_KRASKI = 43
 KARTA_PAINT = 'RTX 5090 (32 GB)'
@@ -146,7 +144,7 @@ def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok
     """Один запуск `trellis_trial.py` (или того же на Clore) на пачку + гашение машины в любом случае. → потрачено по сводкам, долл."""
     py = _dop(kontekst).get('gen_python') or sys.executable
     obshchie = [py, '-u', *(G.drajver_trellis(_dop(kontekst)) if clore else [G.TRELLIS]), *klyuchi]
-    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{potolok:.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary)]
+    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{K.cap_drajveru(potolok):.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary)]
     log = os.path.join(root, f'salad-{suf}.log')
     zapusk = _zapusk(kontekst)
     try:
@@ -191,7 +189,7 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
         seed, root = pachka[0]['seed'], os.path.join(kontekst.papka_progona, 'k3-forma', pachka[0]['var'])
         suf = G._suffix(pachka[0]['k'], 10 + i)
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
-        potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok)
+        potolok = ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok
         if potolok <= 0:
             for x in pachka:
                 x['net_deneg'] = True
@@ -437,7 +435,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         os.makedirs(formy, exist_ok=True)
         for x in pachka:
             shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
-        potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
+        potolok = max(ostatok, 0.0) * len(pachka) / len(nado)
         if clore:
             potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))), kontekst.clore_platno)   # заказы разом — в пределах остатка
         ploshchadka = 'clore' if clore else 'salad'

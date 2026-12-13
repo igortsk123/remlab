@@ -144,7 +144,7 @@ def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str
         return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
 
 
-def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, proba: float, chislo: int) -> tuple:
+def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, chislo: int) -> tuple:
     """→ (команда запуска, команда гашения той же группы). Запуск — под heavy-slot (`obertka` в правилах), как требует драйвер для платного."""
     py = dop.get('chasti_python') or sys.executable
     drajver = os.path.join(SCOUT, 'salad', 'parts', 'parts_trial.py')
@@ -152,7 +152,7 @@ def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, 
     obertka = [str(x).replace('{metka}', f'chasti-{suf}') for x in (R.get('obertka') or [])]
     gruppa = dop.get('chasti_gruppa') if 'chasti_gruppa' in dop else R.get('gruppa')       # готовая группа: --reuse <имя> и в запуске, и в гашении (иначе гасится не та)
     reuse = ['--reuse', str(gruppa)] if gruppa else []
-    start = [*obertka, py, drajver, *obshchie, *reuse, '--cap', f'{potolok:.3f}', '--probe-cap', f'{min(proba, potolok):.3f}', '--max-meshes', str(chislo), '--apply']
+    start = [*obertka, py, drajver, *obshchie, *reuse, '--cap', f'{K.cap_drajveru(potolok):.3f}', '--max-meshes', str(chislo), '--apply']
     stop = [py, drajver, *obshchie, *reuse, '--stop-only']
     return start, stop
 
@@ -216,7 +216,7 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     items = os.path.join(root, f'items-{suf}.json')
     with open(items, 'w', encoding='utf-8') as f:
         json.dump([{'sid': x['k'], 'path': x['glb'], **({'role': x['role']} if x.get('role') else {})} for x in porciya], f, ensure_ascii=False, indent=1)
-    start, stop = komanda(R, dop, items, out, suf, potolok, float(R['potolok_proby']), len(porciya))
+    start, stop = komanda(R, dop, items, out, suf, potolok, len(porciya))
     zapusk = dop.get('chasti_zapusk') or zapusk_po_umolchaniyu
     log = os.path.join(root, f'salad-{suf}.log')
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -271,7 +271,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             rez[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], 'образ PartLLM не задан (rules/chasti.json obraz — digest от директора; новые образы без его слова нельзя)')
         return rez
     ostatok = kontekst.ostatok()
-    cap_vsego = min(float(R['potolok_paketa']) * -(-len(zadaniya) // int(R['pachka_max'])), ostatok)
+    cap_vsego = ostatok
     porcii = _porcii(zadaniya, int(R['pachka_max']))
     cap = cap_vsego / len(porcii)
     if cap < float(R['dollary_na_model']) * min(len(p) for p in porcii):
