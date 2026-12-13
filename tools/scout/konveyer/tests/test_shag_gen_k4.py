@@ -150,6 +150,8 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
+    for s in (a, b):
+        s['shagi'] = {k: v for k, v in s['shagi'].items() if k in s['poryadok']}   # описание без места в poryadok (швы З15 у к1) прогон не меняет
     ga, gb = a['shagi'].pop('gen'), b['shagi'].pop('gen')
     assert a == b
     assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']
