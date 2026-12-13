@@ -1207,6 +1207,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             base = ladder_base or a.suffix
             ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say, name=name)
         held_t = t_start                                  # пока машины нет и ждёт лестница, «за час не вышла в running» не считаем
+        seen_ins = False                                  # был ли хоть один экземпляр (машина нашлась) — для --node-wait-min
         ready_at, fail_streak = None, 0
         ever_ok, last_gb, last_gb_t, last_say = False, None, None, 0.0           # видимость воркера: был ли хоть один ответ /health, рост докачки весов
         last_hc = 0.0                                                             # последний опрос /health во время задания (воркер «сломан» после фатальной ошибки CUDA)
@@ -1286,6 +1287,12 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     break
                 if ladder.holding:
                     held_t = t
+            seen_ins = seen_ins or bool(ins)
+            wait_min = getattr(a, 'node_wait_min', 0)
+            if wait_min and not seen_ins and (t - t_start) > wait_min * 60:
+                say(f'!! за {wait_min:g} мин Salad не выдал машину — гашу (платили 0)')
+                summary['stopped_by'] = 'no_machine'
+                break
             if run_since is None and (t - held_t) > 3600:
                 say('!! за час нода не вышла в running — гашу (платили 0)')
                 summary['stopped_by'] = 'no_machine'
@@ -1575,6 +1582,7 @@ def main() -> int:
     ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='старт на low; medium — ТОЛЬКО с --reuse (владелец 12.12 TG 5518: ступень выше, PATCH priority готовой группы до /start); нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
     ap.add_argument('--cap', type=float, default=2.0, help='потолок денег на ОДИН запуск (одну модель), $ — владелец TG 2064: $2 на модель, $10 на всю пробу')
     ap.add_argument('--max-min', type=int, default=180)
+    ap.add_argument('--node-wait-min', type=float, default=0, help='сколько минут ждать МАШИНУ: ни одного экземпляра → стоп no_machine (платили 0), чтобы зовущий поднял ступень (с --reuse лестницы нет); машина с качающимся образом — не в счёт; 0 — только общий предел «час без running»')
     ap.add_argument('--create-wait-min', type=float, default=CREATE_WAIT_MIN, help='сколько минут ждать, пока созданная группа станет stopped, прежде чем слать /start (деньги до running не идут)')
     ap.add_argument('--ready-min', type=int, default=75, help='сколько минут после running ждать прогрева модели (холодный старт с докачкой весов — часть результата пробы)')
     ap.add_argument('--health-min', type=int, default=20, help='сколько минут после running ждать ПЕРВОГО ответа /health, иначе стоп (воркер мёртв)')
