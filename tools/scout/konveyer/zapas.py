@@ -144,7 +144,7 @@ def zakryt(tovar, pas, dop: dict, potolok: float, log=print) -> None:
         if pas.d.pop('zapas', None) is not None:
             pas.zapisat()
         return
-    tri = razmery(tovar.nomer, pas.d, dop)
+    tri, neizvesten = razmery(tovar.nomer, pas.d, dop), False
     dst = os.path.join(tovar.papka, FAJL)
     kartinka = foto(tovar.nomer, tovar.fayly, dop)
     if tri is None:
@@ -152,11 +152,13 @@ def zakryt(tovar, pas, dop: dict, potolok: float, log=print) -> None:
         if not DL.mozhno_bez_razmerov(rol(tovar.nomer, pas.d, dop)):
             log(f'   {K.korotkij_nomer(tovar.nomer)}: модели кодом нет — известны не все три меры ({pochemu})')
             return
-        tri, pochemu = razmery_dekora(tovar.nomer, pas.d, dop, kartinka), pochemu[:380] + ' (без размеров)'
+        tri, pochemu, neizvesten = razmery_dekora(tovar.nomer, pas.d, dop, kartinka), pochemu[:380] + ' (без размеров)', True
     try:
         korobka_glb(kartinka, dst, *tri)
     except Exception as e:  # noqa: BLE001 — коробка не должна ронять прогон
         log(f'   {K.korotkij_nomer(tovar.nomer)}: модель кодом не построена ({type(e).__name__}: {str(e)[:120]})')
         return
     pas.d['zapas'] = {'fayl': FAJL, 'pochemu': pochemu[:400], 'sha': K.sha_fayla(dst), 'razmery_sm': list(tri)}
+    if neizvesten:
+        pas.d['zapas']['razmer_neizvesten'] = True      # razmery_sm тут — условная коробка по пропорции фото, не размер товара
     pas.zapisat()

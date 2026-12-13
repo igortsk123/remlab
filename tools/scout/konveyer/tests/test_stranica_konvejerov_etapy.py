@@ -113,3 +113,16 @@ def test_korobka_vmesto_perestraivaetsya_pri_smene_razmerov(tmp_path):
     assert P.korobka_vmesto('1:2', {'razmery': [80, 40, 30]}, {}, str(tmp_path)) == (put, '') and os.path.getmtime(put) == 1     # тот же размер — не пересобираем
     P.korobka_vmesto('1:2', {'razmery': [120, 40, 30]}, {}, str(tmp_path))
     assert razmer(put) == [120.0, 40.0, 30.0]
+
+
+def test_korobka_bez_mer_podpisana_razmer_ne_izvesten(tmp_path):
+    from tools.scout.konveyer import stranica_konvejerov as P
+    t = {'versii': {}, 'razmery': None}
+    v = {'vid': '?', 'pochemu': ''}
+    out = str(tmp_path)
+    forma = tmp_path / 'f.glb'
+    import trimesh
+    trimesh.creation.box(extents=(0.3, 0.4, 0.2)).export(str(forma))
+    t['versii'] = {'s': dict(v, src=str(forma), sha='s', kogda=0)}
+    P.ubrat_golye({'1:2': t}, lambda p: 'h', out)
+    assert [x['pochemu'] for x in t['versii'].values()] == [P.RAZMER_NEIZVESTEN + 'Не дошёл: покраска.']

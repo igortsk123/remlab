@@ -169,7 +169,10 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 z = d.get('zapas') or {}
                 put = os.path.join(papka, z.get('fayl') or '')
                 if z and os.path.isfile(put):
-                    versiya(t, put, sha(put)).update(vid='?', pochemu=z['pochemu'][:1].upper() + z['pochemu'][1:], zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
+                    po = z['pochemu'][:1].upper() + z['pochemu'][1:]
+                    if z.get('razmer_neizvesten') or po.endswith('(без размеров)'):      # второе — паспорта, записанные до признака
+                        po = RAZMER_NEIZVESTEN + po.removesuffix(' (без размеров)')
+                    versiya(t, put, sha(put)).update(vid='?', pochemu=po, zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
                     break
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
 
@@ -287,6 +290,9 @@ def golaya(v: dict, out: str) -> bool:
         return False
 
 
+RAZMER_NEIZVESTEN = 'Размер не известен: коробка условная. '
+
+
 def korobka_vmesto(nomer: str, t: dict, v: dict, out: str) -> tuple[str, str]:
     """Коробка по размеру с фото вместо снятой голой формы → (путь, '') или ('', почему не вышло). Размеры — из паспорта, нет — габарит самой формы.
     Готовую берём, только пока размеры те же."""
@@ -325,7 +331,7 @@ def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
         pochemu = 'Не дошёл: покраска.' + (f' {v["pochemu"]}' if v['vid'] == 'brak' else '')
         put, oshibka = korobka_vmesto(nomer, t, v, out)
         if put:
-            versiya(t, put, sha(put)).update(vid='brak' if v['vid'] == 'brak' else '?', pochemu=pochemu, zapas=True, iz_pasporta=True)
+            versiya(t, put, sha(put)).update(vid='brak' if v['vid'] == 'brak' else '?', pochemu=('' if t.get('razmery') else RAZMER_NEIZVESTEN) + pochemu, zapas=True, iz_pasporta=True)
         else:
             print('коробка вместо голой формы не построена:', nomer, oshibka, flush=True)
             t['pochemu'] = pochemu
