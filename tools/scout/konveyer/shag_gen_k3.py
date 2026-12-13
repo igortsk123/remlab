@@ -261,7 +261,7 @@ def _ustavit(kontekst, x: dict):
     gotovaya = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
     if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']):
         x['forma'], x['shvy'] = gotovaya, 'из прошлого запуска'
-        return None
+        return _po_staroj_merke(x)
     log = os.path.join(papka, 'k3.log')
     py = _dop(kontekst).get('gen_python') or sys.executable
     aligned = os.path.join(papka, x['k'] + '.aligned.glb')
@@ -316,12 +316,26 @@ def _brak_postanovki(x: dict, rovno: str, prichina: str):
     return _otkaz('ne_proshla', prichina, chisla={'shvy': x.get('shvy', ''), 'dollary': d}, dollary=d, vyhod={'glb_syroy': dst}, pasport=_pasport_bez_kraski(dst, 'брак постановки', x['seed']))
 
 
+def _po_staroj_merke(x: dict):
+    """Готовая форма из прошлого запуска или со стороны: померена по старой мерке и вердикт по новой другой → `ne_provereno`, без перекраски."""
+    try:
+        smena = Z.peremerit(x['forma'], x['rgba'])
+    except Exception as e:  # noqa: BLE001 — не перемерили (нет вырезки, битый файл): не красим и пачку не роняем
+        _sled_v_zhurnal(x)
+        return _otkaz('ne_provereno', f'поза по старой мерке: перемерить не вышло ({type(e).__name__}: {str(e)[:100]})')
+    return _otkaz('ne_provereno', f'поза по старой мерке: {smena}') if smena else None
+
+
 def _porog(forma: str):
     with open(forma + '.poza.json', encoding='utf-8') as f:
         poza = json.load(f)
     chisla = {'iou_sovmeshcheniya': poza['iou'], 'iou_porog': Z.IOU_MIN, 'iou_rovnoj_formy': poza.get('iou_rovno'), 'azimut_kamery': poza['az'], 'vysota_kamery': poza['el']}
     if poza.get('fov_kadra'):
         chisla.update(ugol_kamery_kadra=poza['fov_kadra'], iou_bez_perspektivy=poza['iou_bez_perspektivy'])
+    if poza.get('kamera_ne_ocenena'):
+        return chisla, _otkaz('ne_provereno', f'камера не оценена: лучший угол {poza["fov_kadra"]} — край списка, совмещение к краю растёт', chisla=chisla)
+    if poza.get('na_poroge'):
+        chisla['na_poroge'] = 'совмещение прошло меньше чем на пункт — посмотреть глазом'
     if poza['iou'] < Z.IOU_MIN:
         return chisla, _otkaz('ne_proshla', f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
     return chisla, None
@@ -329,6 +343,8 @@ def _porog(forma: str):
 
 def _model_bez_kraski(x: dict, rez):
     """К отказу или сбою прикладывает модель без краски (`glb_syroy`): довёрнутая форма в комнатной позе, иначе сама форма, иначе сырая форма генератора."""
+    if rez.status == 'ne_provereno':                                  # договор: у непроверенного файлов нет
+        return rez
     try:
         iz = next((f for f in (x.get('forma'), x.get('hy')) if f and os.path.isfile(f)), None)
         if not iz:
@@ -469,6 +485,8 @@ def _podgotovit(t, kontekst):
         return K.ne_provereno(f'gen к3: нет вырезки или строки товара в inputs.json: {str(e)[:150]}')
     if os.path.isfile(x['rgba']) and x['row'].get('input_png_sha256') not in (None, K.sha_fayla(x['rgba'])):
         return K.ne_provereno('gen к3: вырезка шага put не та, на которую выписана метка в inputs.json (к3 берёт один кадр — нужен obhod в --dop)')
+    if x['forma'] and os.path.isfile(x['rgba']):                                 # форма со стороны — та же проверка мерки, что у своего кэша
+        return _po_staroj_merke(x) or x
     return x
 
 

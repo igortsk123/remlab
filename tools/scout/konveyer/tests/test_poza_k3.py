@@ -112,8 +112,60 @@ def test_perspektiva_tolko_pri_vyigryshe(monkeypatch):
         monkeypatch.setattr(Z, 'najti_kameru', lambda V, F, foto, fov=None: (luchshij, 1, 1) if fov == 0.35 else ((0.89, 2, 2) if fov else (0.894, 0, 0)))
         return Z._ocenit(None, None, None)
 
-    assert zamer(0.906) == (0.894, 0, 0, 0.1, 0.894)
-    assert zamer(0.93) == (0.93, 1, 1, 0.35, 0.894)
+    assert zamer(0.906) == (0.894, 0, 0, 0.1, 0.894, False)
+    assert zamer(0.93) == (0.93, 1, 1, 0.35, 0.894, False)
+
+
+def _rastet_k_krayu(monkeypatch, spisok=None):
+    if spisok:
+        pr = dict(Z._pr(), poza_fov_kadra=spisok)
+        monkeypatch.setattr(Z, '_pr', lambda: pr)
+    monkeypatch.setattr(Z, 'najti_kameru', lambda V, F, foto, fov=None: (0.80 + (fov or 0.1) / 10, 0, 0))
+
+
+def test_kraj_spiska_nizhe_predela_kamera_ne_ocenena(monkeypatch):
+    """Совет 326: край списка ниже 0,7 и совмещение к нему растёт — камера не оценена; край, равный пределу, — честный результат."""
+    assert Z._pr()['poza_fov_kadra'][-1] == Z._pr()['poza_fov_predel'] == 0.7
+    _rastet_k_krayu(monkeypatch)
+    assert Z._ocenit(None, None, None)[5] is False
+    _rastet_k_krayu(monkeypatch, [0.25, 0.35, 0.5])
+    iou, _az, _el, fov, bez, ne_ocenena = Z._ocenit(None, None, None)
+    assert ne_ocenena and fov == 0.5
+    assert Z._verdikt(0.95, fov, bez, ne_ocenena)['godna'] is False
+
+
+def test_na_poroge_i_ne_ocenena_v_vorotah(tmp_path):
+    def vorota(iou, ne_ocenena=False):
+        forma = str(tmp_path / 'f.glb')
+        with open(forma + '.poza.json', 'w', encoding='utf-8') as f:
+            json.dump({'az': 0, 'el': 0, **Z._verdikt(iou, 0.7, 0.8, ne_ocenena)}, f)
+        return G._porog(forma)
+
+    chisla, brak = vorota(0.905)
+    assert brak is None and 'глазом' in chisla['na_poroge']
+    assert 'na_poroge' not in vorota(0.93)[0]
+    assert vorota(0.894)[1].status == 'ne_proshla'                               # угол на пределе и ниже порога — честный брак
+    brak = vorota(0.95, True)[1]
+    assert brak.status == 'ne_provereno' and 'камера не оценена' in brak.prichina
+    assert G._model_bez_kraski({'forma': str(tmp_path / 'f.glb')}, brak).vyhod in (None, {})
+
+
+def test_kesh_po_staroj_merke(tmp_path, monkeypatch):
+    forma = str(tmp_path / 'f.glb')
+
+    def kesh(iou, novaya_iou):
+        with open(forma + '.poza.json', 'w', encoding='utf-8') as f:
+            json.dump({'az': 0, 'el': 0, 'iou': iou}, f)
+        monkeypatch.setattr(Z, 'poza_foto', lambda g, r: {'iou': novaya_iou, 'fov_kadra': 0.7, 'godna': novaya_iou >= 0.9})
+        return Z.peremerit(forma, 'foto.png')
+
+    assert 'не годна' in kesh(0.894, 0.91)                                      # вердикт сменился — не красим и кэш не переписываем
+    assert 'fov_spisok' not in json.load(open(forma + '.poza.json', encoding='utf-8'))
+    assert kesh(0.95, 0.96) is None
+    poza = json.load(open(forma + '.poza.json', encoding='utf-8'))
+    assert poza['fov_kadra'] == 0.1 and poza['iou_bez_perspektivy'] == 0.95 and poza['peremerena']['fov_kadra'] == 0.7
+    monkeypatch.setattr(Z, 'poza_foto', lambda g, r: pytest.fail('померенное по этой мерке второй раз не считаем'))
+    assert Z.peremerit(forma, 'foto.png') is None
 
 
 def test_povorot_stavit_kameru_speredi():
@@ -190,7 +242,7 @@ def test_paket_odin_zapusk_pokraski_i_gasim_tolko_vzyatuyu(tmp_path, monkeypatch
     for n, iou in zip(nomera, (0.95, 0.96, 0.87)):
         p = tmp_path / (n.replace(':', '_') + '-1024-43-0.clean.glb')
         p.write_bytes(b'f')
-        (tmp_path / (p.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, 'iou': iou}), encoding='utf-8')
+        (tmp_path / (p.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(iou, 0.1, iou, False)}), encoding='utf-8')
         formy[n] = str(p)
     kontekst = types.SimpleNamespace(dop={'zapusk': zapusk, 'k3_forma': formy, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
     rez = G.run_paket([_fake_tovar(tmp_path, n) for n in nomera], kontekst)
