@@ -175,6 +175,14 @@ def test_opechatka_v_ploshchadke_ne_zapuskaet_nichego(tmp_path):
     assert not zapuski
 
 
+def test_clore_derzhat_iz_nastroek():
+    baza = {'ploshchadka': 'clore', 'clore_konvejer': 'k5'}
+    assert G.drajver_trellis(dict(baza, clore_derzhat=True))[-2:] == ['--derzhat', '1'] and G.drajver_trellis(dict(baza, clore_derzhat='true'))[-2:] == ['--derzhat', '1']
+    assert '--derzhat' not in G.drajver_trellis(baza) and '--derzhat' not in G.drajver_trellis(dict(baza, clore_derzhat='false'))
+    with pytest.raises(ValueError):
+        G.drajver_trellis(dict(baza, clore_derzhat='да'))
+
+
 def test_potolok_zakaza_clore():
     assert G.potolok_clore(0.07, 15.0) == 0.5 and G.potolok_clore(3.0, 15.0) == 3.0 and G.potolok_clore(0.07, 0.2) == 0.2
     assert G.potolok_clore(0.0, 0.0) == 0.0 and G.potolok_clore(0.0, 0.0, platno=True) == 0.5, 'платный прогон на Clore под общим потолком не стоит'

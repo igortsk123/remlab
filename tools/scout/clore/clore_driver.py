@@ -265,12 +265,20 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     return src, env_sh, start_sh
 
 
-def komanda_starta(metka: str) -> str:
-    """Запуск один раз: повтор после обрыва ssh видит свою метку; чужой слушатель на :8000 (старый воркер из образа) — отказ, а не тихий старый код."""
+PORT_SVOBODEN = ('python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\'0.0.0.0\', 8000))"')
+# прежний воркер гасим группой процессов (setsid: pid = группа); его задания и результаты отодвигаем — иначе новое задание с тем же именем вернёт старый ответ
+SMENA_VORKERA = ('if [ -f /opt/w/pid ]; then P=$(cat /opt/w/pid); kill -TERM -$P 2>/dev/null; '
+                 f'for i in $(seq 30); do {PORT_SVOBODEN} 2>/dev/null && break; sleep 1; done; kill -KILL -$P 2>/dev/null; sleep 1; fi; '
+                 's=$(date +%s); for d in /tmp/trial_jobs /tmp/trial-out /data/out /tmp/trial_state.json; do if [ -e "$d" ]; then mv "$d" "$d.$s"; fi; done; ')
+
+
+def komanda_starta(metka: str, smenit: bool = False) -> str:
+    """Запуск один раз: повтор после обрыва ssh видит свою метку; чужой слушатель на :8000 (старый воркер из образа) — отказ, а не тихий старый код.
+    `smenit` — машина держалась после прошлого прогона: сперва погасить его воркер."""
     m = shlex.quote(metka)
-    return (f'if [ "$(cat /opt/w/metka 2>/dev/null)" = {m} ]; then echo uzhe; exit 0; fi; '
-            'python3 -c "import socket; socket.socket().bind((\'0.0.0.0\', 8000))" || exit 98; '
-            f'echo {m} > /opt/w/metka; setsid nohup bash /opt/w/start.sh > /var/log/clore-worker.log 2>&1 < /dev/null & echo ok')
+    return (f'if [ "$(cat /opt/w/metka 2>/dev/null)" = {m} ]; then echo uzhe; exit 0; fi; ' + (SMENA_VORKERA if smenit else '')
+            + f'{PORT_SVOBODEN} || exit 98; '
+            f'echo {m} > /opt/w/metka; setsid nohup bash /opt/w/start.sh > /var/log/clore-worker.log 2>&1 < /dev/null & echo $! > /opt/w/pid; echo ok')
 
 
 # ——— состояние на диске и сторож-процесс ———
@@ -369,6 +377,8 @@ def predel_storozha(st: dict) -> float:
 
 
 def reshenie_storozha(st: dict, now: float, puls_vozrast_s: float) -> str:
+    if st.get('derzhat') and st.get('zagruzhen'):                    # держим по слову владельца (TG 2656): простой и мёртвый пульс — не повод
+        return ''
     if not st.get('zagruzhen') and now - st['t0'] >= predel_storozha(st) + MERTVA_S:      # первым снимает драйвер; здесь — с запасом
         return 'obraz_ne_zagruzilsya'
     if puls_vozrast_s >= PULS_PROTUH_S:
@@ -379,6 +389,8 @@ def reshenie_storozha(st: dict, now: float, puls_vozrast_s: float) -> str:
 def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
     """Независимый от драйвера процесс: выходит, когда драйвер подтвердил снятие или сам снял заказ."""
     net = 0
+    ne_na_svyazi = None
+    orders: list = []
     while True:
         with open(path, encoding='utf-8') as f:
             st = json.load(f)
@@ -399,6 +411,11 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
         except OSError:
             vozrast = clock() - st['t0']
         why = reshenie_storozha(st, clock(), vozrast)
+        if st.get('derzhat') and st.get('zagruzhen'):                  # держимую снимаем только мёртвую: Clore сам пишет «не на связи» дольше MERTVA_S
+            o = next((o for o in orders if o.get('id') == oid), None)
+            ne_na_svyazi = (clock() if ne_na_svyazi is None else ne_na_svyazi) if o and o.get('online') is False else None
+            if ne_na_svyazi is not None and clock() - ne_na_svyazi >= MERTVA_S:
+                why = 'mashina_mertva'
         if why and oid:
             err = snyat_zakaz(c, oid)
             say(f'сторож: {why} → заказ {oid} ' + (f'❗ НЕ снят: {err}' if err else 'снят'))
@@ -417,10 +434,10 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
-                 ):
+                 derzhat: bool = False, prezhniy: dict | None = None):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
         self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
-        self.cena_h = CA.cena_v_sutki(server) / 24.0
+        self.cena_h = prezhniy['cena_h'] if prezhniy else CA.cena_v_sutki(server) / 24.0   # цена держимого заказа — с аренды
         if cap_usd <= 0:
             raise CloreOtkaz('--cap 0: платное не заказываю')
         self.v_chernom = False
@@ -442,6 +459,42 @@ class CloreMashina:
         self.rashod_t = None
         self.metki: dict = {}
         self._puls_stop = threading.Event()
+        # держимая машина (TG 2656)
+        self.derzhat = derzhat or bool(prezhniy)
+        self.prikreplen, self.ostavlena, self.nadzor_est = bool(prezhniy), False, False
+        self.metka, self.uchteno, self.t_zhdem = name, 0.0, None
+        self.known_hosts = os.path.join(self.papka, f'known_hosts-{name}')
+        if prezhniy:
+            self.path, self.known_hosts = prezhniy['path'], prezhniy['known_hosts']
+            self.oid, self.t0, self.otpravlen = prezhniy['order_id'], prezhniy['t0'], True
+            self.uchteno = prezhniy.get('uchteno_usd', 0.0)          # что уже отнесено на прошлые прогоны
+            self.rashod_t = self.t_zhdem = clock()
+            self.metka = f'{name}-{int(clock())}'                    # новая метка — новый воркер с новым env
+
+    def stoimost_progona(self) -> float:
+        """Деньги этого прогона: у держимой машины — с конца прошлого (простой между ними тоже здесь)."""
+        return max(0.0, self.trata() - self.uchteno)
+
+    def _nadzor(self) -> None:
+        """Пульс драйвера и независимый сторож."""
+        self.nadzor_est = True
+        tronut(self.path + '.puls')
+        self.storozh_start(self.path)
+        self._puls_stop = threading.Event()
+        if self.nado_puls:
+            threading.Thread(target=self._puls, args=(self._puls_stop, self.path), name='clore-puls', daemon=True).start()
+
+    def ostavit(self) -> bool:
+        """Прогон кончился, машину не снимаем: заказ и состояние остаются следующему прогону того же конвейера."""
+        if not self.ostavlena:
+            self.zakryt_tunnel()
+            self._puls_stop.set()
+            self.t1, self.ostavlena = self.clock(), True
+            self.zapisat()
+            self.say(f'машину ДЕРЖИМ: сервер {self.server["id"]}, заказ {self.oid}, {self.cena_h:.3f} долл/ч, траты ≈{self.trata():.3f} долл; аренда ≤{self.chasy} ч от заказа, '
+                     f'дальше Clore снимет сам. Снять: clore_driver.py snyat {self.osnova}')
+            self.stroka_rashoda('держим')
+        return True
 
     # — пределы: по нынешним настройкам, не по запомненным при запуске —
     @property
@@ -470,11 +523,13 @@ class CloreMashina:
             self.say('rashod.tsv не записан:', type(e).__name__)
 
     def status(self) -> str:
-        return 'running' if self.otpravlen and not self.snyat_ok else 'stopped'
+        return 'running' if self.otpravlen and not (self.snyat_ok or self.ostavlena or (self.prikreplen and not self.nadzor_est)) else 'stopped'
 
     def zapisat(self) -> None:
         zapisat_json(self.path, {'name': self.name, 'osnova': self.osnova, 'order_id': self.oid, 'server': self.server['id'], 'cena_h': self.cena_h, 't0': self.t0,
-                                 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov, 'snyat': self.snyat_ok})
+                                 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov or self.prikreplen, 'snyat': self.snyat_ok,
+                                 'derzhat': self.derzhat, 'svobodna': self.ostavlena, 'obraz': self.obraz, 'server_karta': self.server, 'chasy': self.chasy,
+                                 'known_hosts': self.known_hosts, 'uchteno_usd': self.trata() if self.ostavlena else self.uchteno})
 
     def _puls(self, stop: threading.Event, path: str) -> None:
         while not stop.wait(PULS_S):
@@ -504,11 +559,7 @@ class CloreMashina:
                 self.path = os.path.join(self.papka, f'zakaz-{self.name}-{int(self.t0)}.json')
                 self.zapisat()                                          # сторож и ворота видят аренду раньше, чем пришёл ответ
                 podryad_zapisat(self.papka, self.osnova, podryad(self.papka, self.osnova) + 1)
-            tronut(self.path + '.puls')
-            self.storozh_start(self.path)
-            self._puls_stop = threading.Event()
-            if self.nado_puls:
-                threading.Thread(target=self._puls, args=(self._puls_stop, self.path), name='clore-puls', daemon=True).start()
+            self._nadzor()
             try:
                 self.c.create_order(body)
             except CA.CloreError:                                       # сервер ответил отказом: заказа нет (обрыв связи — другое исключение, заказ МОГ создаться)
@@ -522,6 +573,13 @@ class CloreMashina:
             self.say(f'заказ отправлен: сервер {self.server["id"]}, {self.cena_h:.3f} долл/ч, аренда ≤{self.chasy} ч, развёртывание ≤{self.predel_s / 60:.0f} мин от заказа')
         if self.oid is None and self.najti(6) is None:
             raise CloreOtkaz('заказ отправлен, но номера в my_orders нет')
+        if self.ostavlena:                                          # run() остановил и снова запустил ту же машину
+            self.ostavlena, self.nadzor_est, self.t1 = False, False, None
+        if not self.nadzor_est:                                     # держимая: сторож мог не пережить перезагрузку
+            paket(self.telo_salad)
+            self._nadzor()
+            self.zapisat()
+            self.say(f'берём держимую машину: сервер {self.server["id"]}, заказ {self.oid}, {self.cena_h:.3f} долл/ч, на прошлых прогонах ≈{self.uchteno:.3f} долл.')
 
     def zakaz(self) -> dict | None:
         return next((o for o in self.c.my_orders() if o.get('id') == self.oid), None)
@@ -532,9 +590,11 @@ class CloreMashina:
         self.tunnel = None
 
     def snyat(self) -> bool:
-        """True — подтверждено: заказа в my_orders нет."""
+        """True — подтверждено: заказа в my_orders нет (или машину держим: `ostavit`)."""
         if not self.otpravlen or self.snyat_ok:
             return True
+        if self.derzhat and (self.gotov or self.prikreplen) and self.prichina not in ZAMENYAEM:      # мёртвую снимаем и при «держать»
+            return self.ostavit()
         self.zakryt_tunnel()
         try:
             if self.oid is None and self.najti(3) is None:
@@ -561,7 +621,7 @@ class CloreMashina:
     def razvernut(self) -> None:
         src, env_sh, start_sh = paket(self.telo_salad)
         for cmd, data in (('mkdir -p /opt/w', None), ('umask 077; cat > /opt/w/worker.py', src), ('umask 077; cat > /opt/w/env.sh', env_sh.encode()),
-                          ('umask 077; cat > /opt/w/start.sh', start_sh.encode()), (komanda_starta(self.name), None)):
+                          ('umask 077; cat > /opt/w/start.sh', start_sh.encode()), (komanda_starta(self.metka, smenit=self.prikreplen), None)):
             rc, out = self.ssh.run(cmd, stdin=data)
             if rc == 98:
                 self.prichina = 'port_8000_zanyat'
@@ -600,19 +660,19 @@ class CloreMashina:
         if a is None:
             return False
         if self.ssh is None:
-            self.ssh = self.ssh_factory(a[0], a[1], os.path.join(self.papka, f'known_hosts-{self.name}'))
+            self.ssh = self.ssh_factory(a[0], a[1], self.known_hosts)
         if self.ssh.run('true', timeout=30)[0] != 0:
             return False
         if not self.gotov:
             self.gotov, self.hod_t = True, self.clock()
             self.zapisat()
             self.minut_vhoda = (self.clock() - self.t0) / 60
-            self.say(f'машина отвечает по ssh: {self.minut_vhoda:.1f} мин от создания')
+            self.say(f'машина отвечает по ssh: {self.minut_vhoda:.1f} мин от создания' + (' (держимая)' if self.prikreplen else ''))
         if not self.karta_ok:
             if not self.proverit_kartu():
                 return False
             self.karta_ok = True
-            if self.minut_vhoda <= nastrojki()['belyj_do_min']:
+            if not self.prikreplen and self.minut_vhoda <= nastrojki()['belyj_do_min']:
                 v_belyj(self.papka, self.server['id'], self.minut_vhoda)
         try:
             if not self.vorker:
@@ -627,7 +687,7 @@ class CloreMashina:
 
     def shag(self) -> str | None:
         """Один опрос: 'running' (воркер запущен, туннель открыт) · 'downloading' (ждём) · None (машины нет). Причина снятия — в `prichina`."""
-        if not self.otpravlen or self.snyat_ok:
+        if not self.otpravlen or self.snyat_ok or self.ostavlena:
             return None
         t = self.clock()
         if self.rashod_t is None:
@@ -662,7 +722,10 @@ class CloreMashina:
         else:
             if not self.gotov:      # контейнер ещё ни разу не откликнулся: статусу Clore не верим (TG 2453, 2477) — ждём весь предел от заказа
                 self.molchit_s = None
-                if t - self.t0 >= self.predel_s:
+                if self.prikreplen:                  # держимая уже поднималась: молчит — мертва, в чёрный список за это не пишем
+                    if t - self.t_zhdem >= MERTVA_S:
+                        self.prichina = self.prichina or 'mashina_mertva'
+                elif t - self.t0 >= self.predel_s:
                     self.prichina = self.prichina or 'obraz_ne_zagruzilsya'
                 if self.prichina == 'obraz_ne_zagruzilsya' and not self.v_chernom:
                     self.v_chernom = True
@@ -794,7 +857,7 @@ class BezSalad:
 
 
 def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
-    """`trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе."""
+    """`trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе, кроме «держать» (`m.derzhat`)."""
     a.max_min = BEZ_PREDELA_MIN                            # `--max-min` у `run()` — про аренду Salad; здесь каким бы ключ ни пришёл, не применяется
     import kit_driver as KD
     import trellis_trial as TT
@@ -825,7 +888,8 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     if sp and m.t0 is not None and os.path.exists(sp):                        # деньги Clore идут с создания заказа, а не с running — в сводку настоящие
         with open(sp, encoding='utf-8') as f:
             d = json.load(f)
-        d.update(ploshchadka='clore', order_id=m.oid, server=m.server['id'], cap_usd=cap, cost_usd_est=round(m.trata(), 3), stop_verified=m.snyat_ok)
+        d.update(ploshchadka='clore', order_id=m.oid, server=m.server['id'], cap_usd=cap, cost_usd_est=round(m.stoimost_progona(), 3),
+                 stop_verified=m.snyat_ok or m.ostavlena, derzhim=m.ostavlena)
         if any(j.get('status') == 'done' for j in d.get('jobs') or []):
             m.sdelano = True
             with zamok(m.papka):
@@ -844,20 +908,27 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
     probovali: set = set()
     popytki: list = []
     rc = 1
+    kw_m = mashina_kw or {}
     for _ in range(ZAKAZOV_PODRYAD_MAX):
-        server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
-        if server is None:
-            say(net_mashiny())
-            break
+        prezhniy = None
+        if kw_m.get('derzhat'):
+            prezhniy = vzyat_derzhimuyu(papka, kw_m.get('osnova') or a.image, a.image, c, kw_m.get('clock', time.time))
+        if prezhniy:
+            server = prezhniy['server_karta']
+        else:
+            server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
+            if server is None:
+                say(net_mashiny())
+                break
+            say(opisanie(server, CA.belyj_spisok(papka)))
         probovali.add(server['id'])
-        say(opisanie(server, CA.belyj_spisok(papka)))
         try:
-            m = CloreMashina(c, server, a.image, a.cap, name_of(a), **(mashina_kw or {}))
+            m = CloreMashina(c, server, a.image, a.cap, name_of(a), prezhniy=prezhniy, **kw_m)
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break
         rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
-        popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.trata(), 3), 'prichina': m.prichina})
+        popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.stoimost_progona(), 3), 'prichina': m.prichina})
         nezachem = m.sdelano or (m.otpravlen and not m.snyat_ok) or not (m.prichina in ZAMENYAEM or m.otkaz_ploshchadki)
         if nezachem:
             break
@@ -870,6 +941,64 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
         d.update(cost_usd_est=round(sum(p['usd'] for p in popytki), 3), popytki_clore=popytki)
         zapisat_json(sp, d)
     say('серия:', json.dumps(popytki, ensure_ascii=False))
+    return rc
+
+
+def vzyat_derzhimuyu(papka: str, osnova: str, obraz: str, c, clock=time.time) -> dict | None:
+    """Свободная держимая машина этого конвейера с тем же образом (занята — пока свеж пульс чужого прогона). Берём под замком; `path` — её файл состояния."""
+    with zamok(papka):
+        zhivye = None
+        for p in sorted(glob.glob(os.path.join(papka, 'zakaz-*.json'))):
+            st = chitat_json(p, {})
+            if not st.get('derzhat') or st.get('snyat') or not st.get('zagruzhen') or st.get('osnova') != osnova or st.get('obraz') != obraz:
+                continue
+            zhivye = {o.get('id') for o in c.my_orders()} if zhivye is None else zhivye
+            if st.get('order_id') not in zhivye:                     # аренда кончилась или сняли в кабинете
+                zapisat_json(p, {**st, 'snyat': True})
+                continue
+            try:
+                molchit = clock() - os.path.getmtime(p + '.puls')
+            except OSError:
+                molchit = PULS_PROTUH_S
+            if not st.get('svobodna') and molchit < PULS_PROTUH_S:
+                continue
+            zapisat_json(p, {**st, 'svobodna': False})
+            tronut(p + '.puls')
+            return {**st, 'path': p}
+    return None
+
+
+def snyat_derzhimye(osnova: str, papka: str, klient, clock=time.time) -> int:
+    """Команда `snyat <конвейер>` — ТОЛЬКО по слову директора: снять держимые машины конвейера. 0 — подтверждено (или держимых нет)."""
+    rc, bylo, c = 0, 0, None
+    for p in sorted(glob.glob(os.path.join(papka, 'zakaz-*.json'))):
+        st = chitat_json(p, {})
+        if not st.get('derzhat') or st.get('snyat') or st.get('osnova') != osnova:
+            continue
+        bylo += 1
+        try:
+            c = c or klient()
+            oid = st.get('order_id') or moy_zakaz(c.my_orders(), st.get('server'), st.get('t0') or 0.0)
+            err = snyat_zakaz(c, oid) if oid is not None else 'номера заказа нет'
+            if err or any(o.get('id') == oid for o in c.my_orders()):
+                say(f'❗ заказ {oid} не снят: {err or "всё ещё в my_orders"}')
+                rc = 1
+                continue
+        except (CA.CloreError, OSError) as e:
+            say('❗ снятие не подтверждено:', str(e)[:150])
+            rc = 1
+            continue
+        zapisat_json(p, {**st, 'snyat': True})
+        minut = (clock() - st['t0']) / 60
+        usd = st.get('cena_h', 0.0) * minut / 60 + KOMISSIYA_USD
+        say(f'держимая машина {st.get("server")} «{osnova}», заказ {oid} снята по команде: {minut:.0f} мин, ≈{usd:.3f} долл.')
+        try:
+            with zamok(papka), open(os.path.join(papka, RASHOD), 'a', encoding='utf-8') as f:
+                f.write(f'{data_london()}\t{osnova}\t{st.get("server")}\t{oid}\t{minut:.0f}\t{usd:.3f}\tснят по команде\n')
+        except OSError as e:
+            say('rashod.tsv не записан:', type(e).__name__)
+    if not bylo:
+        say(f'держимых машин «{osnova}» нет')
     return rc
 
 
@@ -888,6 +1017,9 @@ def snyat_po_imeni(name: str, papka: str, klient, clock=time.time) -> int:
     for p in sorted(glob.glob(os.path.join(papka, f'zakaz-{name}-*.json'))):
         st = chitat_json(p, {})
         if not st or st.get('snyat'):
+            continue
+        if st.get('derzhat') and st.get('zagruzhen'):               # гашение прогона держимую не трогает; драйвер этого прогона уже кончил
+            zapisat_json(p, {**st, 'svobodna': True})
             continue
         try:
             c = c or klient()
@@ -911,10 +1043,10 @@ def snyat_po_imeni(name: str, papka: str, klient, clock=time.time) -> int:
 
 
 def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) -> int:
-    """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), а перед ними свои: `--cena-max-h`, `--konvejer`, `--mashin`.
+    """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), а перед ними свои: `--cena-max-h`, `--konvejer`, `--mashin`, `--derzhat 1`.
     Замер — `zapusk_seriya`."""
     klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
-    svoi = {'--cena-max-h': '', '--konvejer': '', '--mashin': '1'}
+    svoi = {'--cena-max-h': '', '--konvejer': '', '--mashin': '1', '--derzhat': ''}
     while argv[:1] and argv[0] in svoi:
         svoi[argv[0]], argv = argv[1], argv[2:]
     cena_max_h = float(svoi['--cena-max-h']) if svoi['--cena-max-h'] else None       # нет ключа — из настроек, каждый выбор заново
@@ -933,13 +1065,17 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         if not ok:
             say(why)
             return 2
+        derzhat = svoi['--derzhat'] == '1'
+        if derzhat and not svoi['--konvejer']:
+            say('--derzhat 1 только с --konvejer: по нему следующий прогон находит машину')
+            return 2
         c = klient()
         if not a.apply:
             s = vybrat_server(c.marketplace(), cena_max_h, papka=papka)
             say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(os.path.expanduser(papka)))}' if s else net_mashiny()) + ', ничего не арендовано')
             return 0
         kw_m = dict(mashina_kw or {})
-        kw_m.update(osnova=svoi['--konvejer'], mashin=int(svoi['--mashin']))
+        kw_m.update(osnova=svoi['--konvejer'], mashin=int(svoi['--mashin']), derzhat=derzhat)
         if not kw_m.get('pub'):
             with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
                 kw_m['pub'] = f.read().strip()
@@ -959,13 +1095,15 @@ def main(argv=None) -> int:
         return storozh(argv[1], CA.Clore(CA.chitat_klyuch()))
     if argv[:1] == ['trial']:
         return trial(argv[1:])
+    if len(argv) == 2 and argv[0] == 'snyat':
+        return snyat_derzhimye(argv[1], os.path.expanduser(PAPKA), lambda: CA.Clore(CA.chitat_klyuch()))
     if argv == ['sbros']:
         papka = os.path.expanduser(PAPKA)
         with zamok(papka):
             zapisat_json(os.path.join(papka, 'podryad.json'), {})
         say('счёт заказов подряд сброшен')
         return 0
-    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | storozh <файл состояния> | sbros', file=sys.stderr)
+    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | storozh <файл состояния> | snyat <конвейер> | sbros', file=sys.stderr)
     return 2
 
 

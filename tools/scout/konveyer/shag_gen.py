@@ -190,7 +190,16 @@ def drajver_trellis(dop: dict) -> list:
         return [TRELLIS]
     cena, konvejer = dop.get('clore_cena_max_h'), dop.get('clore_konvejer')
     return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else []), *(['--konvejer', str(konvejer)] if konvejer else []),
-            *(['--mashin', str(clore_mashin(dop))] if konvejer or clore_mashin(dop) > 1 else [])]
+            *(['--mashin', str(clore_mashin(dop))] if konvejer or clore_mashin(dop) > 1 else []), *(['--derzhat', '1'] if clore_derzhat(dop) else [])]
+
+
+def clore_derzhat(dop: dict) -> bool:
+    """Ключ `clore_derzhat`: машину после прогона не снимать, следующий прогон того же `clore_konvejer` берёт её же (TG 2656); снять —
+    `clore_driver.py snyat <конвейер>` по слову директора. Непонятное значение — ошибка: это деньги."""
+    v = str((dop or {}).get('clore_derzhat') or '').lower()
+    if v not in ('', '0', 'false', '1', 'true'):
+        raise ValueError(f'clore_derzhat: только true или false, а не {v!r}')
+    return v in ('1', 'true')
 
 
 def clore_mashin(dop: dict) -> int:

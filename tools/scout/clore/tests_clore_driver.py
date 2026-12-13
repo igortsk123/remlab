@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import base64
+import glob
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -283,6 +285,60 @@ r = seriya(zagruzka_s=10 ** 9, cap=0.35)
 ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
+
+print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
+
+
+def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, smert_s=None, osnova='k5'):
+    tmp = tempfile.mkdtemp(prefix='cd-')
+    make_inputs(tmp)
+    papka = papka or os.path.join(tmp, 'clore')
+    k = k or Chasy()
+    c = c or FakeClore(k)
+    ssh = ssh or FakeSSH(c, smert_s=smert_s)
+    FakeGW.stoit, FakeGW.bases = False, []
+    a = args(tmp, suffix=suffix)
+    storozha: list = []
+    kw = dict(ssh_factory=ssh, papka=papka, storozh_start=storozha.append, gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test',
+              say_fn=lambda *x: None, puls=False, osnova=osnova, mashin=1, derzhat=derzhat)
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, mashina_kw=kw, hf_head=lambda p, t: 200)
+    sp = os.path.join(tmp, 'out', f'summary-{D.name_of(a)}.json')
+    s = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
+    sost = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(papka, 'zakaz-*.json')))]
+    return types.SimpleNamespace(rc=rc, c=c, k=k, ssh=ssh, a=a, s=s, papka=papka, sost=sost, storozha=storozha)
+
+
+r1 = derzhim()
+ok('прогон прошёл, заказ НЕ снят, состояние «держим, свободна»', r1.rc == 0 and r1.c.cancels == [] and len(r1.sost) == 1 and r1.sost[0]['derzhat'] and r1.sost[0]['svobodna']
+   and not r1.sost[0]['snyat'] and r1.s.get('stop_verified') and r1.s.get('derzhim'), f'{r1.rc} {r1.c.cancels} {r1.sost}')
+put = glob.glob(os.path.join(r1.papka, 'zakaz-*.json'))[0]
+ok('гашение прогона (`--stop-only`) держимую не трогает', D.snyat_po_imeni(D.name_of(r1.a), r1.papka, lambda: r1.c, r1.k) == 0 and r1.c.cancels == [])
+ok('сторож держимую за молчащий драйвер и простой не снимает, обычную — снимает', D.reshenie_storozha(r1.sost[0], r1.k() + 10 ** 5, 10 ** 5) == ''
+   and D.reshenie_storozha(dict(r1.sost[0], derzhat=False), r1.k() + 10 ** 5, 10 ** 5) == 'drayver_molchit')
+cmds_do = len(r1.ssh.cmds)
+r1.k.sleep(600)
+r2 = derzhim(papka=r1.papka, c=r1.c, k=r1.k, ssh=r1.ssh, suffix='t2')
+start = [x for x in r2.ssh.cmds[cmds_do:] if 'nohup' in x]
+ok('второй прогон — тот же заказ, нового не создано; прежний воркер погашен, задания отодвинуты', r2.rc == 0 and len(r2.c.bodies) == 1 and r2.c.cancels == []
+   and r2.s.get('order_id') == 501 and start and all('kill -TERM -$P' in x and 'mv "$d" "$d.$s"' in x and '/opt/w/pid' in x for x in start), f'{r2.rc} {len(r2.c.bodies)} {start[:1]}')
+ok('деньги прогона — только новое время (с простоем), без повторного счёта и комиссии', 0 < r2.s['cost_usd_est'] and abs(r1.s['cost_usd_est'] + r2.s['cost_usd_est'] - r2.sost[0]['uchteno_usd']) < 0.005,
+   f'{r1.s["cost_usd_est"]} {r2.s["cost_usd_est"]} {r2.sost[0]["uchteno_usd"]}')
+r3 = derzhim(papka=r1.papka, c=r1.c, k=r1.k, ssh=r1.ssh, suffix='t3', derzhat=False)
+ok('без «держать» чужой заказ не берём и второй машины на конвейер не заказываем', r3.rc == 1 and len(r3.c.bodies) == 1 and r3.c.cancels == [], f'{r3.rc} {len(r3.c.bodies)}')
+ok('команда snyat чужой конвейер не трогает, свой — снимает и пишет расход', D.snyat_derzhimye('k3', r1.papka, lambda: r1.c, r1.k) == 0 and r1.c.cancels == []
+   and D.snyat_derzhimye('k5', r1.papka, lambda: r1.c, r1.k) == 0 and r1.c.cancels == [501] and json.load(open(put, encoding='utf-8'))['snyat']
+   and 'снят по команде' in open(os.path.join(r1.papka, 'rashod.tsv'), encoding='utf-8').read())
+r4 = derzhim()
+r4.ssh.smert_s = 0
+r5 = derzhim(papka=r4.papka, c=r4.c, k=r4.k, ssh=r4.ssh, suffix='t2')
+ok('держимая замолчала — мёртвую снимаем', 501 in r5.c.cancels, f'{r5.c.cancels}')
+
+r6 = derzhim()
+r6.c.orders[-1]['online'] = False
+ok('сторож снимает держимую, только если Clore пишет «не на связи» дольше 5 мин', D.storozh(glob.glob(os.path.join(r6.papka, 'zakaz-*.json'))[0], r6.c, clock=r6.k, sleep=r6.k.sleep) == 0
+   and r6.c.cancels == [501], f'{r6.c.cancels}')
+komandy = [D.komanda_starta('m'), D.komanda_starta('m', smenit=True)]
+ok('команды запуска воркера разбираются оболочкой (sh и bash)', all(subprocess.run([sh, '-n', '-c', k]).returncode == 0 for k in komandy for sh in ('sh', 'bash')))
 
 print('[3з] предела времени прогона нет (директор 13.12, TG 5910): --max-min 1 не снимает, снимает только «без хода»')
 r = go(stoit=True, max_min=1)
