@@ -26,7 +26,7 @@
       "klyuch": "k2",
       "nazvanie": "Конвейер 2: Pixal3D + Direct3D",
       "pro": "Сначала Pixal3D, потом уточнение формы Direct3D.",
-      "progony": ["~/remlab-logs/T-20261212-12/priemka", "~/remlab-logs/konveyer-75/k2", "~/remlab-logs/konveyer-75/kodom"],
+      "progony": ["~/remlab-logs/T-20261212-12/priemka", "~/remlab-logs/konveyer-75/k2", "~/remlab-logs/konveyer-75/kodom", "~/remlab-logs/T-20261212-12/k2/partiya/g*n"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-12/*.glb", "/mnt/hdd/remlab-proby-T-20261212-12/c2g*/*.c.glb"],
       "itogi": ["~/remlab-logs/T-20261212-12/itogi.jsonl", "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k2.jsonl"],
       "brak_podpis": true,
