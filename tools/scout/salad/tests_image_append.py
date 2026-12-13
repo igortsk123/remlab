@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Тонкий слой поверх образа в реестре (image_append.py) и образ под Clore (Dockerfile.clore, clore_entrypoint.sh) — без сети, реестр подменён."""
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import image_append as IA  # noqa: E402
+
+FAILS = []
+
+
+def ok(cond, name):
+    print(('  ок  ' if cond else '  НЕТ ') + name)
+    if not cond:
+        FAILS.append(name)
+
+
+BASE_CFG = {'created': '2026-12-12T08:08:00Z', 'config': {'Cmd': ['python3', '/app/worker_trellis.py'], 'Env': ['PATH=/x']}, 'rootfs': {'diff_ids': ['sha256:a']}, 'history': []}
+BASE_MAN = {'schemaVersion': 2, 'mediaType': 'application/vnd.docker.distribution.manifest.v2+json',
+            'config': {'mediaType': 'c', 'digest': 'sha256:cfg', 'size': 1}, 'layers': [{'mediaType': IA.DOCKER_LAYER, 'digest': 'sha256:l0', 'size': 1}]}
+
+
+class Fake:
+    zapisi: list = []
+    anon = None
+
+    def __init__(self, host, repo, anon=False):
+        self.repo = repo
+        Fake.anon = anon
+
+    def call(self, method, url, body=None, headers=None, ok=()):
+        if method == 'GET':
+            return 200, json.dumps(BASE_MAN if '/manifests/' in url else BASE_CFG).encode(), {}
+        Fake.zapisi.append((method, url, body))
+        return 201, b'', {}
+
+    def put_blob(self, data):
+        Fake.zapisi.append(('BLOB', IA.sha(data), data))
+        return IA.sha(data)
+
+
+def tar_sloya(path, mtime, lishnee=True):
+    with tarfile.open(path, 'w') as t:
+        def add(name, data=None, mode=0o755):
+            ti = tarfile.TarInfo(name)
+            ti.mode, ti.uid, ti.mtime = mode, 1000, mtime
+            if data is None:
+                ti.type = tarfile.DIRTYPE
+                t.addfile(ti)
+            else:
+                ti.size = len(data)
+                t.addfile(ti, io.BytesIO(data))
+        if lishnee:
+            add('opt', mode=0o700)
+            add('etc/passwd', b'chuzhoe', 0o644)
+        add('opt/clore')
+        add('opt/clore/entrypoint.sh', b'#!/bin/bash\n', 0o755)
+        add('opt/clore/authorized_keys', b'ssh-ed25519 AAAA x\n', 0o644)
+
+
+def zapusk(argv):
+    Fake.zapisi = []
+    buf, out = io.StringIO(), sys.stdout
+    sys.argv, sys.stdout = ['image_append.py', *argv], buf
+    try:
+        kod = IA.main()
+    except SystemExit as e:
+        kod = e.code
+    finally:
+        sys.stdout = out
+    return kod, buf.getvalue()
+
+
+IA.Reg = Fake
+CMD = '["bash","/opt/clore/entrypoint.sh"]'
+with tempfile.TemporaryDirectory() as d:
+    a, b = os.path.join(d, 'a.tar'), os.path.join(d, 'b.tar')
+    tar_sloya(a, 111)
+    tar_sloya(b, 222)
+    obshchee = ['--base', 'ghcr.io/o/r@sha256:' + 'a' * 64, '--tag', 't', '--only', 'opt/clore', '--cmd', CMD]
+    k1, v1 = zapusk([*obshchee, '--tar', a, '--dry-run'])
+    ok(k1 == 0 and not Fake.zapisi and Fake.anon is True, 'сухой прогон: в реестр ничего, ключ не берётся')
+    k2, v2 = zapusk([*obshchee, '--tar', b, '--dry-run'])
+    budushchij = re.findall(r'@(sha256:[0-9a-f]{64})', v1)
+    ok(bool(budushchij) and budushchij == re.findall(r'@(sha256:[0-9a-f]{64})', v2), 'digest повторяется при другом времени файлов')
+    k3, _v3 = zapusk([*obshchee, '--tar', a])
+    bloby = [z for z in Fake.zapisi if z[0] == 'BLOB']
+    man = json.loads([z for z in Fake.zapisi if z[0] == 'PUT'][-1][2])
+    cfg = json.loads(bloby[1][2])
+    ok(k3 == 0 and len(man['layers']) == 2 and man['layers'][0]['digest'] == 'sha256:l0', 'настоящий прогон: слои основы как были + один наш')
+    ok(IA.sha(json.dumps(man, separators=(',', ':')).encode()) in budushchij, 'запушенный digest тот, что показал сухой прогон')
+    ok(cfg['config']['Cmd'] == json.loads(CMD) and cfg['config']['Env'] == ['PATH=/x'], 'команда запуска заменена, окружение основы цело')
+    with tarfile.open(fileobj=io.BytesIO(bloby[0][2]), mode='r:gz') as t:
+        m = {x.name: (x.mode, x.uid) for x in t.getmembers()}
+    ok(sorted(m) == ['opt/clore', 'opt/clore/authorized_keys', 'opt/clore/entrypoint.sh'], 'в слое только /opt/clore: ни /etc, ни прав на /opt из tar')
+    ok(m['opt/clore/entrypoint.sh'] == (0o755, 0) and m['opt/clore/authorized_keys'] == (0o644, 0), 'права из tar, владелец root')
+    ok(zapusk([*obshchee, '--tar', a, '--only', 'var'])[0] not in (0, None) and not Fake.zapisi, '−контроль: под --only пусто → отказ без записи')
+    ok(zapusk(['--base', 'ghcr.io/o/r@sha256:' + 'a' * 64, '--tag', 't', '--tar', a])[0] not in (0, None), '−контроль: --tar без --only → отказ')
+
+doc = open(os.path.join(HERE, 'trellis', 'Dockerfile.clore'), encoding='utf-8').read()
+shag = open(os.path.join(HERE, '..', 'konveyer', 'shag_gen.py'), encoding='utf-8').read()
+osnova = re.search(r"^IMAGE = '([^']+)'", shag, re.M).group(1)
+ok(re.search(r'^ARG BASE=(\S+)', doc, re.M).group(1) == osnova, 'основа Dockerfile.clore = shag_gen.IMAGE (сменили образ конвейера — пересобрать и под Clore)')
+vhod = open(os.path.join(HERE, 'trellis', 'clore_entrypoint.sh'), encoding='utf-8').read()
+ok('PasswordAuthentication=no' in vhod and 'PermitRootLogin=prohibit-password' in vhod, 'вход только по ключу')
+ok('worker_trellis.py' in vhod and '/usr/sbin/sshd' in vhod, 'поднимает и sshd, и воркер')
+ok('ssh-ed25519 ' not in doc + vhod and 'PRIVATE KEY' not in doc + vhod, 'ключей в репозитории нет')
+
+print('всё в норме' if not FAILS else f'ПРОВАЛОВ: {len(FAILS)}')
+sys.exit(1 if FAILS else 0)

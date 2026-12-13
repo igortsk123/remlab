@@ -1,0 +1,23 @@
+# ОБРАЗ ПОД CLORE.AI: наш образ вне Salad (тот же digest, что `shag_gen.IMAGE`: формы, краска к3 и к4) + тонкий слой /opt/clore:
+# openssh-server (deb-пакеты Ubuntu 24.04, ставятся на старте), наш открытый ключ, entrypoint (sshd :22 + воркер :8000). Основу не пересобираем (23,6 ГБ сжатых).
+#
+# Контекст сборки — отдельная папка с clore_entrypoint.sh и clore_authorized_keys (копия ~/.ssh/clore_ed25519.pub; в репо не кладём).
+# Целиком (нужно ≥ 60 ГБ свободных):  docker build -f Dockerfile.clore -t <тег> <контекст>
+# Без основы на диске (pakardev): собрать только слой и положить его в реестр поверх основы:
+#   docker build -f Dockerfile.clore --target sloj -o type=tar,dest=sloj.tar <контекст>
+#   python image_append.py --base <основа@sha256> --tag clore-<8 знаков основы> --tar sloj.tar --only opt/clore \
+#                          --cmd '["bash","/opt/clore/entrypoint.sh"]' [--dry-run]
+# Заказ Clore: autossh_entrypoint=false (при true Clore подменяет запуск и наш CMD не идёт), ports {"22":"tcp","8000":"http"}.
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204
+
+FROM ubuntu:24.04 AS debs
+RUN mkdir -p /debs/partial && apt-get update && apt-get install -y --no-install-recommends --download-only -o Dir::Cache::archives=/debs openssh-server && ls /debs
+
+FROM scratch AS sloj
+COPY --from=debs /debs/*.deb /opt/clore/debs/
+COPY --chmod=0755 clore_entrypoint.sh /opt/clore/entrypoint.sh
+COPY --chmod=0644 clore_authorized_keys /opt/clore/authorized_keys
+
+FROM ${BASE}
+COPY --from=sloj /opt/clore /opt/clore
+CMD ["bash", "/opt/clore/entrypoint.sh"]
