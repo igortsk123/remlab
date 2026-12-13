@@ -24,6 +24,8 @@ import hashlib
 import json
 import re
 
+from .kontrakt import na_proverke
+
 # ---------- лимиты и цены (оценка по плану § 5: ≈ 0,033 долл. за задание на прогретой машине, ≈ 0,12 за товар mv с частями; точную даст ступень A — менять только здесь) ----------
 MAX_GENERACIJ = 3                                   # первая + 2 переделки
 MAX_DOLLAR_NA_TOVAR = 0.35
@@ -248,7 +250,7 @@ class Reshenie:
 def pervyj_otkaz(pasport: dict) -> dict | None:
     """Первый шаг паспорта со статусом `ne_proshla` (после отказа следующие шаги не идут, он единственный)."""
     for z in pasport.get('shagi') or []:
-        if z.get('status') == 'ne_proshla':
+        if z.get('status') == 'ne_proshla' and not na_proverke(z):
             return z
     return None
 

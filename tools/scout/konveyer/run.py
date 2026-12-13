@@ -641,7 +641,7 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
         sleduyushchie = []
         for st in aktivnye:
             pas = st.pas
-            otkaz = next((z for z in sorted(pas.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else 99) if z['status'] == 'ne_proshla'), None)
+            otkaz = next((z for z in sorted(pas.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else 99) if z['status'] == 'ne_proshla' and not K.na_proverke(z)), None)
             if otkaz is None:
                 continue
             r, pochemu, okonchatelno = reshenie_o_peredelke(pas, kontekst, reshit, otkaz, cfg)
