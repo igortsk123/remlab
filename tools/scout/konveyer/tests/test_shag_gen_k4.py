@@ -1,6 +1,6 @@
 """Шаг `gen` конвейера 4 (`shag_gen_k4`, план konveyer4-wangp-01) — без сети, Salad и денег: подставной запуск драйвера.
   • команда: --model wangp, названная группа с --reuse, приёмка первой модели (--hold-*), обход ворот «одно фото», гашение той же группы;
-  • выход: glb_syroy — покрашенная модель, форма — в паспорте gen; нет покраски / нет GLB → ne_provereno с причиной и деньгами; драйвер упал — гашение всё равно;
+  • выход: glb_syroy — покрашенная модель, форма — в паспорте gen; форма без покраски → брак «не дошёл» с моделью; нет GLB → ne_provereno с причиной и деньгами; драйвер упал — гашение всё равно;
   • без образа, группы, вырезки — отказ без запуска; две группы — две пачки; shagi-k4.json отличается от shagi.json только шагом gen.
     python3 tools/scout/konveyer/tests/test_shag_gen_k4.py          (или pytest)"""
 import atexit
@@ -109,10 +109,69 @@ def test_net_pokraski_i_net_formy():
     d = Drajver(net={(NOMERA[0], 'kraska'), (NOMERA[1], 'kraska'), (NOMERA[1], 'forma')})
     kt = kontekst(d)
     res = G4.run_paket(tovary(kt, NOMERA[:3]), kt)
-    assert res[NOMERA[0]].status == 'ne_provereno' and res[NOMERA[0]].prichina.startswith('форма есть, покраска не получена') and res[NOMERA[0]].dollary > 0
-    assert res[NOMERA[1]].status == 'ne_provereno' and 'forma_glb' not in res[NOMERA[1]].pasport['gen']
+    r = res[NOMERA[0]]                                                          # форма есть, покраски нет — брак «не дошёл» с моделью без краски (З19)
+    assert r.status == 'ne_proshla' and r.prichina.startswith('не дошёл: покраска — ') and r.prichina.endswith('модель без краски') and r.dollary > 0, r.prichina
+    with open(r.vyhod['glb_syroy'], 'rb') as f:
+        assert f.read().startswith(b'glTF forma')
+    assert res[NOMERA[1]].status == 'ne_provereno' and not res[NOMERA[1]].vyhod and 'forma_glb' not in res[NOMERA[1]].pasport['gen']
     assert res[NOMERA[2]].status == 'proshla'
     assert '--hold-after' not in d.komandy[0]
+
+
+class GolayaForma(Drajver):
+    """Форма — настоящий GLB без картинок и цвета вершин, покраски не будет ни у кого."""
+
+    def __call__(self, cmd, log, env, cwd):
+        rc = super().__call__(cmd, log, env, cwd)
+        if '--stop-only' not in cmd:
+            import trimesh
+            out = cmd[cmd.index('--out') + 1]
+            for imya in os.listdir(out):
+                if '-forma-' in imya:
+                    trimesh.Scene(trimesh.creation.box((0.8, 0.6, 0.4))).export(os.path.join(out, imya))
+        return rc
+
+
+def test_progon_i_stranica_u_tovara_bez_kraski_est_model_i_pometka(monkeypatch):
+    from tools.scout.konveyer import run as RUN
+    from tools.scout.konveyer import stranica_konvejerov as SK
+    d = GolayaForma(net={(NOMERA[0], 'kraska')})
+    kt = kontekst(d)
+
+    def put(tovar, kontekst_):
+        dst = tovar.novyj_put('rgba')
+        os.makedirs(tovar.papka, exist_ok=True)
+        shutil.copyfile(os.path.join(VYR, tovar.nomer.replace(':', '_') + '.rgba.png'), dst)
+        return K.Rezultat(status='proshla', vyhod={'rgba': dst}, pasport={'put': {'put': 'odno'}})
+
+    def upak(tovar, kontekst_):
+        dst = tovar.novyj_put('glb')
+        shutil.copyfile(tovar.fayl('glb_cvet'), dst)
+        return K.Rezultat(status='proshla', vyhod={'glb': dst})
+
+    with open(os.path.join(os.path.dirname(os.path.abspath(G4.__file__)), 'shagi-k4.json'), encoding='utf-8') as f:
+        k4 = json.load(f)
+    cfg = {'konvejer': 'k4', 'poryadok': ['put', 'gen', 'upak'], 'obyazatelnye': ['put', 'gen', 'upak'],
+           'ostanovka_posle_otkaza': k4['ostanovka_posle_otkaza'], 'posle_otkaza': k4['posle_otkaza'], 'zamena_vhoda': k4['zamena_vhoda'],
+           'shagi': {'put': {'modul': 'x', 'vyhod': ['rgba']}, 'gen': k4['shagi']['gen'], 'upak': {'modul': 'x', 'vhod': ['glb_cvet'], 'vyhod': ['glb']}}}
+    svodka = RUN.vypolnit([NOMERA[0]], kt, cfg, {'put': (put, '1'), 'gen': (G4.run, '1'), 'upak': (upak, '1')}, lambda *a: None)
+    with open(os.path.join(K.papka_tovara(kt.papka_progona, NOMERA[0]), 'pasport.json'), encoding='utf-8') as f:
+        shagi = {z['imya']: z for z in json.load(f)['shagi']}
+    assert shagi['gen']['status'] == 'ne_proshla' and shagi['upak']['status'] == 'proshla', (shagi, svodka['itogi'])
+    assert sum('--stop-only' not in c for c in d.komandy) == 2                 # один повтор задания (povtor), второй такой же отказ — стоп
+    out = os.path.join(TMP, 'stranica')
+    SK.sobrat({'sayt': {}, 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'bez_goloj_formy': True, 'progony': [kt.papka_progona]}]}, out, szhimat=False)
+    with open(os.path.join(out, 'index.html'), encoding='utf-8') as f:
+        html = f.read()
+    assert 'Не дошёл: покраска — ' in html and 'прежней попытки' not in html and 'Без модели' not in html       # голую форму не показываем — коробка с причиной
+    assert 'одно фото — не дошёл ни один из 1' in html
+
+
+def test_prichina_ne_doshel_prostymi_slovami():
+    from tools.scout.konveyer import stranica_konvejerov as SK
+    pr = 'не дошёл: покраска — drajver_bez_svodki: форма не получена — драйвер не оставил сводки (код выхода 2); лог /home/x/y/salad.log; модель без краски'
+    assert SK.ne_doshel_slovami(pr) == 'Не дошёл: покраска — запуск сорвался.'
+    assert SK.ne_doshel_slovami('не дошёл: швы /home/a/b/c.log; модель без краски') == 'Не дошёл: швы …/c.log.'
 
 
 def test_drajver_upal_gashenie_est():

@@ -37,6 +37,11 @@ def _proshel(zapis: dict | None) -> bool:
     return z.get('status') == 'proshla' or (z.get('status') == 'ne_primenyaetsya' and not str(z.get('prichina') or '').startswith('шаг '))
 
 
+def _ne_doshel(zapisi: dict) -> bool:
+    """Модель отдана взамен настоящей («не дошёл: покраска — …» у к3 и к4: форма без краски) — дорога до модели этим товаром не доказана."""
+    return any(str(z.get('prichina') or '').startswith('не дошёл:') for z in zapisi.values())
+
+
 def dorogi(pasporta: list) -> list[dict]:
     """Паспорта товаров одного конвейера → [{doroga, tovarov, doshlo, obryvy: [{shag, tovarov, prichina}]}]; дорога без товаров тоже в списке (tovarov 0)."""
     gruppy = {d: [] for d in DOROGI}
@@ -64,7 +69,7 @@ def dorogi(pasporta: list) -> list[dict]:
                 obryvy.append({'shag': shag, 'tovarov': o[0], 'prichina': o[1]})
                 break                                               # первый оборванный шаг — дальше всё следом за ним
         konec = 'chasti' if doroga == CHASTI else KONEC
-        out.append({'doroga': doroga, 'tovarov': len(tovary), 'doshlo': sum(_proshel(z.get(konec)) for z in tovary), 'obryvy': obryvy})
+        out.append({'doroga': doroga, 'tovarov': len(tovary), 'doshlo': sum(_proshel(z.get(konec)) and not _ne_doshel(z) for z in tovary), 'obryvy': obryvy})
     return out
 
 
