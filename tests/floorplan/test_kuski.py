@@ -298,7 +298,8 @@ def test_polozhit_off_changes_nothing(monkeypatch):
     monkeypatch.setattr(AG, 'KUSKI', {})
     monkeypatch.setattr(AG, 'IMG_META', {})
     im, m = _list_i_meta()
-    assert KU.polozhit(AG, im, m)['kuski_on'] is False and AG.KUSKI == {} and AG.IMG_META == {}
+    off = dict(KU.rules(), on=False)                                    # явное «выкл»: тест не зависит от боевого файла
+    assert KU.polozhit(AG, im, m, off)['kuski_on'] is False and AG.KUSKI == {} and AG.IMG_META == {}
 
 
 def test_polozhit_on_puts_crops_and_frame_in_journal(monkeypatch):
