@@ -29,7 +29,9 @@ def test_konfig_k5_forma_pered_pokraskoj():
     c = R.zagruzit_konfig(os.path.join(os.path.dirname(R.__file__), 'shagi-k5.json'))
     assert c['poryadok'].index('forma_t2') == c['poryadok'].index('gen') - 1
     assert c['shagi']['gen']['modul'].endswith('shag_gen_k5')
-    assert c['dop']['clore_konvejer'] == 'k5' and c['dop']['clore_mashin'] == 1
+    assert c['dop']['clore_konvejer'] == 'k5' and c['dop']['clore_mashin'] == 1 and c['dop']['clore_derzhat'] is True     # владелец: машину не отпускать
+    from tools.scout.konveyer import shag_gen as G
+    assert G.drajver_trellis(c['dop'])[-2:] == ['--derzhat', '1']
 
 
 def test_forma_zovet_shablon_trellis2_bez_pokraski(tmp_path):

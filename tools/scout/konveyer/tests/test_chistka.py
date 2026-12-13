@@ -104,7 +104,7 @@ def test_pravila_ne_dayut_ubrat_platnoe_i_itog():
 
 def test_chto_ubiraetsya_po_konvejeram():
     """Правило по конвейерам: имя уходит, только если его делает бесплатный шаг. Файл шагов ещё не влит (к4) — строка проверится, когда появится."""
-    zhdem = {f: {'glb_forma', 'glb_cvet'} for f in ('shagi', 'shagi-k2', 'shagi-k3', 'shagi-k4')}                  # cvet бесплатный везде (совет 328) — его выход тоже пересчитываем
+    zhdem = {f: {'glb_forma', 'glb_cvet'} for f in ('shagi', 'shagi-k2', 'shagi-k3', 'shagi-k4', 'shagi-k5')}                  # cvet бесплатный везде (совет 328) — его выход тоже пересчитываем
     papka = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ubirat = set(CH.pravila()['ubirat'])
     fajly = [f[:-5] for f in os.listdir(papka) if f.startswith('shagi') and f.endswith('.json')]
