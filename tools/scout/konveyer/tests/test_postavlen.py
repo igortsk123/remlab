@@ -81,7 +81,46 @@ def test_platnyj_shag_po_forme_pri_neproverennom_vhod_ne_menyaet(tmp_path, monke
     (tmp_path / 'r.png').write_bytes(b'x')
     tovar = K.Tovar(NOMER, str(tmp_path), {'glb_syroy': korobka(tmp_path / 's.glb', (0.98, 0.42, 0.52), 0.0), 'rgba': str(tmp_path / 'r.png')})
     tovar.postavlen_pri_neproverennom = False
-    assert SF.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t')).vyhod == {}
+    monkeypatch.setattr(SF, 'postavlennyj', lambda src, put, hran, karta: (open(put, 'wb').write(b'x'), 'postanovka')[1])   # постановка удалась — важно, что за платным шагом файл больше не придерживается
+    rez = SF.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    assert set(rez.vyhod) == {'glb_postavlen'}                                   # 6а: файл пишется всегда (страница берёт его раньше сырой), вход частей отсекает run._bez_postavlen
+
+
+@pytest.mark.parametrize('cfg, idut_bez_postavlen, s_postavlen', [
+    ('shagi-k3.json', ['chasti'], ['dozalivka', 'cvet', 'upak', 'list']),
+    ('shagi-k4.json', ['shvy', 'chasti'], ['cvet', 'upak', 'list']),
+])
+def test_na_glaz_k3_k4_postavlen_est_klyuch_chasti_ne_menyaetsya(tmp_path, cfg, idut_bez_postavlen, s_postavlen):
+    """6а: форма «не проверено» (на глаз) → у к3/к4 поставленный файл есть и идёт на страницу; шаги ДО платных частей и сами части читают прежний вход (ключ частей не меняется);
+    шаги после них — как при браке."""
+    c = shagi(cfg)
+    (tmp_path / 'g').mkdir()
+    st = R.Sostoyanie(NOMER, K.Kontekst(papka_progona=str(tmp_path / 'g'), versiya_koda='t'), c, log=lambda *a: None)
+    syroj = korobka(tmp_path / 'syroj.glb', (0.98, 0.42, 0.52), 0.0)
+    post = korobka(tmp_path / 'post.glb', (2.0, 0.75, 0.9), 0.0)
+    rez = K.Rezultat('ne_provereno', prichina='глазом', vyhod={'glb_postavlen': post}).proverit()
+    st.pas.zapisat_shag('forma', rez, 'a' * 64, ['put', 'gen', 'forma'])
+    for imya in idut_bez_postavlen:
+        assert R._bez_postavlen(st.pas, _s_fajlami(st, syroj, post), imya, c) is True, imya
+    for imya in s_postavlen:
+        assert R._bez_postavlen(st.pas, _s_fajlami(st, syroj, post), imya, c) is False, imya
+    t = _s_fajlami(st, syroj, post)
+    R._podstavit_vhody(t, c['shagi'][idut_bez_postavlen[-1]], c, True)
+    vhody = [t.fayly[f] for f in c['shagi'][idut_bez_postavlen[-1]]['vhod'] if f in t.fayly and f.startswith('glb_')]
+    assert post not in vhody and syroj in vhody                                  # вход частей — сырая, как до 6а
+
+
+def _s_fajlami(st, syroj, post):
+    t = K.Tovar(NOMER, st.tovar.papka, {'glb_syroy': syroj, 'glb_postavlen': post})
+    t.postavlen_pri_neproverennom = False
+    return t
+
+
+def test_brak_formy_posle_6a_vhod_prezhnij():
+    """К1: за формой нет платного — `_bez_postavlen` всегда False, поставленный идёт входом, как в test_brak_po_siluetu_..."""
+    c = shagi('shagi.json')
+    t = K.Tovar(NOMER, '/tmp/x', {'glb_syroy': 's', 'glb_postavlen': 'p'})
+    assert R._bez_postavlen(None, t, 'cvet', c) is False
 
 
 def test_neproverennoe_otdayot_tolko_postavlennyj_i_pasport_peredayot_ego_dalshe(tmp_path):
@@ -97,9 +136,10 @@ def test_neproverennoe_otdayot_tolko_postavlennyj_i_pasport_peredayot_ego_dalshe
     ('112923:649887378626656061', (42.6, 33.8, 89.8), 20.96, [212, 82, 105], -69.04),      # ближняя — торец (325 %), соседняя 4 %
     ('112923:16191645528894522337', (66.4, 42.6, 82.6), 16.16, [219, 111, 158], -73.84),   # 72 % против 11 %
     ('ближняя сходится', (98.5, 42.1, 52.1), 22.69, [200, 75, 90], 22.69),
-    ('не сходятся обе', (50.0, 50.0, 90.0), 20.0, [200, 50, 90], 20.0)])
+    ('не сходятся обе, соседняя ненамного лучше', (50.0, 50.0, 90.0), 20.0, [100, 50, 90], 20.0),
+    ('не сходятся обе, соседняя намного ближе', (50.0, 50.0, 90.0), 20.0, [200, 50, 90], -70.0)])
 def test_sosednyaya_gran(nomer, telo, yaw, karta, itog):
-    """Настоящие числа двух моделей mv (директор 13.12): берётся соседняя грань, обращённая к камере; где ближняя сходится или не сходятся обе — не трогаем."""
+    """Настоящие числа двух моделей mv (директор 13.12): берётся соседняя грань, обращённая к камере; где ближняя сходится или соседняя лучше меньше чем на vglub_vyigrysh — не трогаем (пересмотр к1 13.12: кушетка стояла боком при обеих мимо карточки)."""
     V = trimesh.creation.box(extents=telo).vertices @ PO._yaw(math.radians(yaw))
     k, pometka, spor = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
     assert (round((yaw + 90 * k + 180) % 360 - 180, 2), bool(pometka), spor) == (itog, itog != yaw, False), nomer
