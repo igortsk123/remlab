@@ -100,3 +100,34 @@ def test_proverka_realizovan_i_lishnij():
     assert not FS.proverka([_seam("v", 300, 0, ny)], [], hm, d, nx, ny, R)["ok"]          # шов фото на форме не прорезан
     pv2 = FS.proverka(sh, [_seam("v", 500, 0, ny), _seam("h", 200, 0, nx)], hm, d, nx, ny, R)
     assert not pv2["ok"] and pv2["lishnie_s_oporoj"] == 1                                 # лишняя сквозная линия на форме
+
+
+def test_opora_svetlyj_kraj_derzhit_yashchichnyj_shov():
+    """96864005 (r4 12.12): ящичный шов упирается слева в стенку ниши — на фото она СВЕТЛЕЕ фона, швом не видна; без опорной линии шов отбрасывался."""
+    R = FS.rules()
+    nx, ny = 1400, 600
+    yashchik = _seam("h", 300, 700, 1400)                                   # справа — кромка, слева — стенка ниши (x=697, только светлая линия)
+    nisha = _seam("v", 697, 0, 600)
+    keep, out = FS.opora([yashchik], nx, ny, R)
+    assert keep == [] and out == [yashchik]                                 # без опоры — отброшен (как было)
+    keep, out = FS.opora([yashchik], nx, ny, R, extra=[nisha])
+    assert keep == [yashchik] and out == []                                 # со светлой опорой — остаётся; сама опора швом не становится
+    grain = _seam("h", 450, 200, 500)
+    keep, out = FS.opora([yashchik, grain], nx, ny, R, extra=[nisha])
+    assert grain in out and yashchik in keep                                # рисунок дерева посреди панели светлая опора не спасает
+
+
+def test_glubokie_linii_vidit_kraj_nishi_bez_vershin():
+    """Ниша: вершины глубже 3 глубин канавки отброшены, на их месте дыра — её края — ступени формы (шов фото рядом не режем, иначе двойная линия; ТВ-тумба 96864005)."""
+    R = FS.rules()
+    a, b = np.meshgrid(np.arange(0.0, 1.0001, 0.004), np.arange(0.0, 0.4001, 0.004))
+    ok = ~((a > 0.4) & (a < 0.6))
+    V = np.stack([a[ok], b[ok], np.zeros(ok.sum())], 1)
+    pl = {'a0': 0.0, 'a1': 1.0, 'b0': 0.0, 'b1': 0.4, 'ex': np.array([1.0, 0, 0]), 'ey': np.array([0, 1.0, 0]), 'nf': np.array([0, 0, 1.0]), 'off': 0.0, 'sigma_h': 0.0}
+    gl = FS.glubokie_linii(V, pl, R, 1400)
+    pos = sorted(g['pos'] / 1400 for g in gl if g['vid'] == 'v' and 0.1 < g['pos'] / 1400 < 0.9)
+    assert len(pos) >= 2 and abs(pos[0] - 0.4) < 0.02 and abs(pos[-1] - 0.6) < 0.02, pos
+    s = {'vid': 'v', 'pos': 0.41 * 1400, 'lo': 0.0, 'hi': 200.0}
+    assert FS.sovpal_s_geometriej(s, gl, 1400, 560, R) is not None                 # шов у края ниши — уже в геометрии
+    s2 = dict(s, pos=0.2 * 1400)
+    assert FS.sovpal_s_geometriej(s2, gl, 1400, 560, R) is None                    # шов вдали от ступени — режем
