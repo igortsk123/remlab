@@ -406,6 +406,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
+        stupen = _dop(kontekst).get('k3_tier_kraski')                  # та же лестница TG 5372, что у формы: выше low — когда час на low без машины
+        klyuchi += ['--tier', str(stupen)] if stupen else []
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out)
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
