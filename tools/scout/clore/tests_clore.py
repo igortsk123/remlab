@@ -10,8 +10,12 @@ import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..')))
+import remlab_tmp  # noqa: E402
 import clore_api as CA  # noqa: E402
 import clore_proba as CP  # noqa: E402
+
+remlab_tmp.use('tests_clore')
 
 KEY = 'SEKRET-KEY-123'
 
@@ -157,7 +161,7 @@ def _main_s_podmenoj(f, argv):
     c, _ = klient(f)
     c.marketplace = lambda: [server(5)]
     old = (CP.CA.Clore, CP.CA.chitat_klyuch, CP.KLYUCH_SSH)
-    pub = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'tst-clore.pub')
+    pub = os.path.join(remlab_tmp.use('tests_clore'), 'tst-clore.pub')
     open(pub, 'w').write('ssh-ed25519 AAAA remlab-clore\n')
     try:
         CP.CA.Clore = lambda key, **kw: c
