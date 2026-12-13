@@ -101,17 +101,17 @@ def test_obraz_v_pravilah_digest_partllm():
 
 
 def test_shagi_k1_bez_chasti():
-    """Приёмка 317 п.5: к1 без chasti — иначе с образом PartLLM готовые товары к1 перекрасятся за деньги; остальное — как shagi.json."""
+    """Приёмка 317 п.5 + директор 13.12: shagi.json (запуск к1 по умолчанию) БЕЗ chasti — иначе с образом PartLLM готовые товары к1 перекрасятся за деньги.
+    chasti — только в shagi-k3.json и shagi-k4.json (cvet_k2 частей не читает — в k2 шаг не нужен); shagi-k1.json не заводим."""
     papka = os.path.dirname(os.path.abspath(S.__file__))
-    a = json.load(open(os.path.join(papka, 'shagi.json'), encoding='utf-8'))
-    b = json.load(open(os.path.join(papka, 'shagi-k1.json'), encoding='utf-8'))
-    assert 'chasti' in a['poryadok'] and 'chasti' not in b['poryadok'] and 'chasti' not in b['shagi'] and 'chasti' not in b['obyazatelnye']
-    for x in (a, b):
-        x.pop('_about')
-    a['poryadok'].remove('chasti')
-    a['shagi'].pop('chasti')
-    assert a == b
-    assert all(b['shagi'][n]['modul'] and n in b['shagi'] for n in b['poryadok'])
+    cfg = {n: json.load(open(os.path.join(papka, f), encoding='utf-8')) for n, f in (('k1', 'shagi.json'), ('k2', 'shagi-k2.json'), ('k3', 'shagi-k3.json'), ('k4', 'shagi-k4.json'))}
+    assert 'chasti' not in cfg['k1']['poryadok'] and 'chasti' not in cfg['k1']['shagi'] and 'chasti' not in cfg['k1']['obyazatelnye']
+    assert 'chasti' not in cfg['k2']['poryadok']
+    for k in ('k3', 'k4'):
+        p = cfg[k]['poryadok']
+        assert p.index('forma') < p.index('chasti') < p.index('cvet') and 'chasti' not in cfg[k]['obyazatelnye'], k
+    assert cfg['k3']['shagi']['chasti'] == cfg['k4']['shagi']['chasti']
+    assert not os.path.exists(os.path.join(papka, 'shagi-k1.json'))
 
 
 @pytest.mark.parametrize('metki, chast', [(np.zeros(N_GRANEJ, np.int32), 'частей 1'), (np.array([0] * 2 + [1] * 2 + [-1] * 8, np.int32), 'грани с частью'), (np.zeros(5, np.int32), 'меток 5, граней в форме 12')])
@@ -193,7 +193,7 @@ def test_cvet_pishet_pometku_i_hesh_chastej_menyaet_vhod_tolko_kogda_oni_est(tmp
 
 
 def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
-    cfg = json.load(open(os.path.join(HERE, '..', 'shagi.json'), encoding='utf-8'))
+    cfg = json.load(open(os.path.join(HERE, '..', 'shagi-k4.json'), encoding='utf-8'))
     p = cfg['poryadok']
     assert p.index('forma') < p.index('chasti') < p.index('cvet')
     assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_forma']

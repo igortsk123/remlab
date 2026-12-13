@@ -4,6 +4,7 @@
   "put",
   "gen",
   "forma",
+  "chasti",
   "cvet",
   "upak",
   "list"
@@ -17,8 +18,15 @@
   "list"
  ],
  "ostanovka_posle_otkaza": true,
- "posle_otkaza": ["upak", "list"],
- "zamena_vhoda": {"glb_forma": "glb_syroy", "glb_cvet": "glb_forma", "glb": "glb_cvet"},
+ "posle_otkaza": [
+  "upak",
+  "list"
+ ],
+ "zamena_vhoda": {
+  "glb_forma": "glb_syroy",
+  "glb_cvet": "glb_forma",
+  "glb": "glb_cvet"
+ },
  "shagi": {
   "put": {
    "modul": "tools.scout.konveyer.shag_put",
@@ -59,6 +67,17 @@
    "ocenka_dollary": 0.0,
    "versiya": "1",
    "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
+  },
+  "chasti": {
+   "modul": "tools.scout.konveyer.shag_chasti",
+   "vhod": [
+    "glb_forma"
+   ],
+   "popytka": [],
+   "mashina": true,
+   "ocenka_dollary": 0.02,
+   "versiya": "1",
+   "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"
   },
   "cvet": {
    "modul": "tools.scout.konveyer.shag_cvet",
