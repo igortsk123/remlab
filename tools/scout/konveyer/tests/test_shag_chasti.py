@@ -2,6 +2,7 @@
 Нужны numpy и trimesh (job конвейера с шагом цвета)."""
 import json
 import os
+import types
 import sys
 
 import pytest
@@ -238,3 +239,13 @@ def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
     start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 0.1, 1)
     assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
 
+
+def test_platnyj_drajver_ne_nasleduet_chuzhoj_slot(tmp_path, monkeypatch):
+    """13.12: прогон под heavy-slot без --prio — вложенная обёртка своего билета не брала, и драйвер частей отказывал «приоритет None, нужен 2»."""
+    vyzovy = []
+    monkeypatch.setattr(S.subprocess, 'run', lambda cmd, **kw: vyzovy.append(kw['env']) or types.SimpleNamespace(returncode=0))
+    monkeypatch.setenv('HEAVY_SLOT_HELD', '123')
+    env = {'HEAVY_SLOT_HELD': '123', 'X': '1'}
+    S.zapusk_po_umolchaniyu(['slot', '--apply'], str(tmp_path / 'a.log'), env, str(tmp_path))
+    S.zapusk_po_umolchaniyu(['drajver', '--stop-only'], str(tmp_path / 'a.log'), env, str(tmp_path))
+    assert vyzovy == [{'X': '1'}, env] and env['HEAVY_SLOT_HELD'] == '123'
