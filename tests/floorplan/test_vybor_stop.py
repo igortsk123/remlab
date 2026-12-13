@@ -33,7 +33,7 @@ def stend(tmp_path, nedelya: int, stop: int, allow: str = '', hard: str = '', s_
 def test_istekshij_dopusk_90_protiv_60_trevoga(tmp_path):
     snap, env = stend(tmp_path, 90, 60, '3000:2026-12-10/2026-12-11:TG5310', '90')
     t = SS.vybor_vyshe_stopa(snap, env, SEGODNYA)
-    assert 'неделя < 90 %' in t and 'встаёт с 60 %' in t and 'TG5310' in t and 'не на сегодня' in t
+    assert 'неделя < 90 %' in t and 'встаёт с 60 %' in t and 'TG5310' in t and 'на 2026-12-12 не действует' in t
 
 
 def test_97_protiv_97_s_zhivym_dopuskom_tiho(tmp_path):
@@ -46,10 +46,17 @@ def test_stop_snimka_raven_vyboru_tiho_i_bez_dopuska(tmp_path):
     assert SS.vybor_vyshe_stopa(snap, env, SEGODNYA) == ''
 
 
-def test_dopusk_istekaet_zavtra_trevoga_zavtra(tmp_path):
-    snap, env = stend(tmp_path, 97, 60, '3000:2026-12-12:TG6251', '97')
-    assert SS.vybor_vyshe_stopa(snap, env, SEGODNYA) == ''
+@pytest.mark.parametrize('allow', ['3000:2026-12-12:TG6251', '3000:2026-12-11/2026-12-12:TG6251'])
+def test_poslednij_den_dopuska_prosit_prodlit_a_zavtra_trevoga(tmp_path, allow):
+    snap, env = stend(tmp_path, 97, 60, allow, '97')
+    t = SS.vybor_vyshe_stopa(snap, env, SEGODNYA)
+    assert t.startswith('продлить допуск') and 'на 2026-12-13 не действует' in t and 'с 60 %' in t
     assert 'встаёт с 60 %' in SS.vybor_vyshe_stopa(snap, env, ZAVTRA)
+
+
+def test_dve_daty_ne_diapazon(tmp_path):
+    snap, env = stend(tmp_path, 97, 60, '3000:2026-12-10/2026-12-14:TG6251', '97')
+    assert 'встаёт с 60 %' in SS.vybor_vyshe_stopa(snap, env, SEGODNYA)
 
 
 @pytest.mark.parametrize('allow,hard,s_dopuskom', [('', '97', True), ('3000:2026-12-12:TG1', '', True), ('3000:2026-12-12:TG1', '97', False)])

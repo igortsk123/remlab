@@ -10,7 +10,9 @@
 Выход: 0 — сошлось; 1 — нет (список файлов и причин: человеку — строками, `--json` — {"ok", "dir", "name", "files", "bad", "prichiny", "sums_sha", "vybor"}).
 
 Ещё одна сверка (советник 17 § 4, 13.12): выбор учёток (`porog.nedelya` файла UCHETKI_RULES) не выше действующего стопа читалки снимка (`vybor_vyshe_stopa`).
-Выше — строка «❗ …» в выводе (её видит обход) и в журнале воркера при старте; код выхода она не меняет: 1 — только про снимок."""
+Выше сегодня — строка «❗ …» в выводе (её видит обход) и в журнале воркера при старте; выше только с завтрашнего дня (UTC: допуск кончается) — «❗ продлить
+допуск». Код выхода она не меняет: 1 — только про снимок. Счётчик листов допуска (N) не сверяется: читалка считает его в журнале СВОЕГО задания
+(<out>/vetka-a/calls.jsonl), общего счёта по /try нет."""
 from __future__ import annotations
 
 import argparse
@@ -67,7 +69,8 @@ def okruzhenie_sluzhby(unit: str = SLUZHBA) -> dict:
 
 
 def stop_chitalki(src: str, env, now: float) -> tuple[int, str]:
-    """С какого % недели читалка с таким `opus_agent.py` встаёт сегодня (UTC) → (%, почему) — те же условия, что `opus_agent.gate`."""
+    """С какого % недели читалка с таким `opus_agent.py` встаёт в день `now` (UTC) → (%, почему) — те же условия, что `opus_agent.gate`. Даты допуска —
+    отдельные дни (одна или две), не диапазон: так читает `week_allow` снимка."""
     m = re.search(r'^WEEK_STOP\s*=\s*(\d+)', src, re.M)
     if not m:
         raise ValueError('в opus_agent.py снимка нет WEEK_STOP')
@@ -79,27 +82,34 @@ def stop_chitalki(src: str, env, now: float) -> tuple[int, str]:
     allow = AG.week_allow(env.get('OPUS_AGENT_WEEK_ALLOW') or '')
     if allow is None:
         return min(stop, hard), 'WEEK_STOP снимка, допуска нет'
-    if time.strftime('%Y-%m-%d', time.gmtime(now)) not in allow['dates']:
-        return min(stop, hard), 'допуск %s на %s — не на сегодня' % (allow['tg'], '/'.join(allow['dates']))
+    den = time.strftime('%Y-%m-%d', time.gmtime(now))
+    if den not in allow['dates']:
+        return min(stop, hard), 'допуск %s на %s — на %s не действует' % (allow['tg'], ' и '.join(allow['dates']), den)
     return hard, 'живой допуск %s, потолок OPUS_AGENT_WEEK_HARD' % allow['tg']
 
 
 def vybor_vyshe_stopa(spec: str | None = None, env=None, now: float | None = None, zhivoy: str | None = None) -> str:
     """'' — тихо; иначе строка тревоги: учётки выбираются до большего % недели, чем тот, с которого читалка живого снимка встаёт. Только чтение, не бросает."""
     env = os.environ if env is None else env
+    now = time.time() if now is None else now
     try:
         d, _ = TE.snapshot_dir(spec or env.get('TRIAL_ETAZHI_SNAP') or None, zhivoy or env.get('TRIAL_ETAZHI_ZHIVOY') or None)
         agent = Path(d) / 'tools' / 'floorplan' / 'opus_agent.py'
         if not agent.is_file():                                # снимок без читалки-агента падает на чтении сам, громко
             return ''
-        stop, kak = stop_chitalki(agent.read_text(encoding='utf-8'), env, time.time() if now is None else now)
+        src = agent.read_text(encoding='utf-8')
+        stop, kak = stop_chitalki(src, env, now)
+        zavtra, kak_zavtra = stop_chitalki(src, env, now + 86400)
         import uchetki
         vybor = uchetki.thresholds(uchetki.load_rules(env.get('UCHETKI_RULES') or uchetki.RULES_DEFAULT), env)[1]
     except Exception as e:  # noqa: BLE001
         return 'выбор учёток и стоп читалки не сверены: %s: %s' % (type(e).__name__, str(getattr(e, 'detail', e))[:200])
-    if vybor <= stop:
-        return ''
-    return 'выбор учёток берёт учётку, пока неделя < %d %%, а читалка снимка %s встаёт с %d %% (%s) — задания упрутся в стоп' % (vybor, Path(d).name, stop, kak)
+    if vybor > stop:
+        return 'выбор учёток берёт учётку, пока неделя < %d %%, а читалка снимка %s встаёт с %d %% (%s) — задания упрутся в стоп' % (vybor, Path(d).name, stop, kak)
+    if vybor > zavtra:
+        return ('продлить допуск: с завтрашнего дня (UTC) читалка снимка %s будет вставать с %d %% (%s), а учётки берутся, пока неделя < %d %%'
+                % (Path(d).name, zavtra, kak_zavtra, vybor))
+    return ''
 
 
 def main(argv=None) -> int:
