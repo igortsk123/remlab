@@ -6,7 +6,7 @@
 
   зелёный → красный   ОДНО сообщение владельцу в Telegram («CI красный: job: шаг, коммит, с какого времени по Лондону»)
                       + толчок в tmux окно действующего директора (машина — из строки «Директор: <машина> с …» шапки
-                      `.memory_bank/plan-zadach.md`; окно ведущего remlab (pakardev/common — `<машина>:tg-remlab`, algor — `tg-remlab:claude`); чужая машина — по ssh, как ночной свод памяти)
+                      `.memory_bank/plan-zadach.md`; адреса и окна всех машин и разбор этой строки — `tools/direktor/kto.py`; чужая машина — по ssh, как ночной свод памяти)
   красный дольше 30 мин   повтор раз в час («CI всё ещё красный N ч: …»), не чаще
   красный → зелёный   одна строка «CI снова зелёный» (Telegram + толчок)
   API не ответил      МОЛЧА (код 2, строка в журнал крона) — это не тревога, состояние не меняется
@@ -21,7 +21,7 @@
     python3 tools/ops/ci_watch.py              один обход (крон pakardev */5; журнал ~/remlab-logs/ci-watch.log)
     python3 tools/ops/ci_watch.py --status     что сторож помнит и что бы сделал (без отправки); при красном — и выжимка хвоста ошибки
     python3 tools/ops/ci_watch.py --log-of ID  выжимка хвоста для прогона ID (живой gh, только чтение) — сухая проба на прошедшем красном
-    CI_WATCH_PROBE=1 python3 -c "import sys; sys.path.insert(0,'tools/ops'); import ci_watch as W; print([W.Real().tmux(m, 'x') for m in ('pakardev','common','algor')])"
+    CI_WATCH_PROBE=1 python3 -c "import sys; sys.path.insert(0,'tools/ops'); import ci_watch as W; print([W.Real().tmux(m, 'x') for m in W.HOSTS])"
                                                проба маршрута к окнам директоров без печати текста
     python3 tools/ops/ci_watch.py --selftest   на фикстурах, без сети/Telegram/tmux/ssh (шаг CI gate)
 
@@ -41,7 +41,9 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(HERE, '..', 'direktor'))
 import ci_status as CS  # noqa: E402
+import kto as KTO  # noqa: E402  — одна истина «кто директор» (T-20261213-pravila/1)
 
 REPO_ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 PLAN = os.path.join(REPO_ROOT, '.memory_bank', 'plan-zadach.md')
@@ -49,9 +51,9 @@ ALERT = os.path.join(REPO_ROOT, 'tools', 'scout', 'alert.sh')
 LONDON = ZoneInfo('Europe/London')
 REPEAT_AFTER_MIN = 30        # красный дольше этого — повторяем
 REPEAT_EVERY_SEC = 3600      # …и не чаще раза в час
-# машина директора → как достучаться до её tmux (вкладка ведущего remlab — `<сессия>:tg-remlab`)
-HOSTS = {'pakardev': None, 'common': 'common@192.168.0.45', 'algor': 'algor@192.168.0.33'}
-TMUX_WINDOW = {'pakardev': 'pakardev:tg-remlab', 'common': 'common:tg-remlab', 'algor': 'tg-remlab:claude'}
+# машина директора → как достучаться до её tmux (вкладка ведущего remlab) — из tools/direktor/kto.py
+HOSTS = {m: v.ssh for m, v in KTO.MASHINY.items()}
+TMUX_WINDOW = {m: v.okno for m, v in KTO.MASHINY.items()}
 GH_TIMEOUT = 20              # сек на `gh run view --log-failed`; дольше — сообщение без хвоста
 TAIL_MAX = 1500              # знаков на весь хвост ошибки (Telegram режет на 4000, толчок в окно — короче)
 TAIL_LINES = 15              # строк на упавший шаг
@@ -201,9 +203,12 @@ def save_state(path: str, s: dict) -> None:
 
 
 def director(plan_text: str) -> str:
-    """Машина действующего директора — из строки «Директор: <машина> с …» шапки плана задач ('' — не нашли)."""
-    m = re.search(r'^Директор:\s*([A-Za-zА-Яа-я0-9_-]+)', plan_text or '', re.M)
-    return m.group(1).lower() if m else ''
+    """Машина действующего директора по шапке плана; '' — не определён (нет строки, две строки, незнакомая машина): причина в журнал."""
+    try:
+        return KTO.kto(plan_text)
+    except KTO.NeOpredelen as e:
+        print(f'ci_watch: директор не определён: {e}')
+        return ''
 
 
 class Real:
