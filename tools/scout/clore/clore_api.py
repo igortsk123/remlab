@@ -148,8 +148,8 @@ def _versiya(v) -> tuple:
 
 
 def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
-              nadezhnost: float = 0.95, ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8, papka: str = PAPKA_SPISKOV) -> list:
-    """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), надёжность, рейтинг ≥4,5 от ≥5 оценок (TG 6158),
+              ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8, papka: str = PAPKA_SPISKOV) -> list:
+    """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), рейтинг ≥4,5 от ≥5 оценок (TG 6158; по «надёжности» Clore не отсеиваем),
     хватает аренды, не в чёрном списке (`chernyj_spisok`). Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
     out, chernye = [], chernyj_spisok(papka)
     for s in servers:
@@ -165,7 +165,7 @@ def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: 
         if not c or disk_gb(s) < disk_min or (sp.get('ram') or 0) < ram_min or vhod_mbit(s)['vhod'] < down_min:
             continue
         r = s.get('rating') or {}
-        if (s.get('reliability') or 0) < nadezhnost or (r.get('cnt') or 0) < ocenok or float(r.get('avg') or 0) < reyting_min or (s.get('mrl') or 0) < mrl_min:
+        if (r.get('cnt') or 0) < ocenok or float(r.get('avg') or 0) < reyting_min or (s.get('mrl') or 0) < mrl_min:
             continue
         out.append(s)
     return sorted(out, key=lambda s: (cena_v_sutki(s), -(s.get('reliability') or 0)))

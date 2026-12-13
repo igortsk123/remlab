@@ -22,7 +22,7 @@
 Другой конвейер той же командой (конвейер 2 «Pixal3D + Direct3D», T-20261212-12) — только ключами dop, без них всё как раньше:
 `gen_worker_env` ({ИМЯ: значение} вместо PIXTEX_SHAPE_FROM=comfy), `gen_image` (образ с весами), `gen_vid` (какой файл задания брать: `<задание>.<вид>.glb`; тогда же
 сверяется совмещение с сеткой до уточнения `<задание>.glb`, `sovmeshchenie.py`), `gen_gotovye` ([папки] с уже посчитанными файлами заданий — берём без машины, за 0 долл.),
-`gen_max_min` / `gen_ready_min` (пределы драйвера в минутах, 100 / 45: большой пачке на одной машине мало).
+`gen_max_min` / `gen_ready_min` (пределы драйвера в минутах, 100 / 45: большой пачке на одной машине мало; на Clore предела времени прогона нет).
 """
 import glob
 import json
@@ -54,7 +54,6 @@ CLORE_DRAJVER = os.path.join(SCOUT, 'clore', 'clore_driver.py')                 
 PLOSHCHADKI = ('salad', 'clore')
 PLOSHCHADKA_FAYL = {p: os.path.join(SCOUT, 'rules', f) for p, f in (('salad', 'salad-mashiny.json'), ('clore', 'clore.json'))}
 CLORE_MIN_POTOLOK = 0.5     # долл. на заказ Clore не меньше (комиссия 0,10 + развёртывание, предел — rules/clore.json), но не больше остатка прогона
-CLORE_MAX_MIN = 300         # на Clore машина одна и пачка одна — времени нужно больше
 for _p in (SCOUT, TRELLIS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -230,7 +229,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
         model = [*model, *env_ploshchadki(ploshchadka)]
         dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
-    start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', str(dop.get('gen_max_min') or (CLORE_MAX_MIN if clore else 100)), '--ready-min', str(dop.get('gen_ready_min') or 45),
+    start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', *([] if clore else ['--max-min', str(dop.get('gen_max_min') or 100)]), '--ready-min', str(dop.get('gen_ready_min') or 45),
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]

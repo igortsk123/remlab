@@ -158,7 +158,7 @@ def test_k1_na_clore_bez_klyuchej_salad():
     start, stop = G.komanda('odno', dop, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
     assert start[2:6] == [G.CLORE_DRAJVER, 'trial', '--cena-max-h', '0.5'] and stop[2:6] == start[2:6]
     assert not {'--reuse', '--tier', '--node-wait-min', '--create-wait-min'} & set(start)
-    assert start[start.index('--max-min') + 1] == '300'
+    assert '--max-min' not in start                                            # на Clore предела времени прогона нет (TG 5910)
     start, _ = G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'high'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
     assert '--reuse' in start and '--tier' in start and start[start.index('--max-min') + 1] == '100'
 

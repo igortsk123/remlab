@@ -67,6 +67,7 @@ ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_p
 KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
 RASHOD_KAZHDYE_S = 3600                                # расход строкой раз в час (владелец TG 6165: потолка нет — видно, куда идут деньги)
 RASHOD = 'rashod.tsv'
+BEZ_PREDELA_MIN = 10 ** 7                              # предела времени прогона на Clore нет (TG 5910 «арендовал — держишь»): снимаем только мёртвую / без хода
 KARTA_SBOEV_MAX = 3                                    # nvidia-smi не отвечает разумно столько раз подряд — машина негодна
 MERTVA_S = 300.0
 BEZ_HODA_S = 1800.0
@@ -786,6 +787,7 @@ class BezSalad:
 
 def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     """`trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе."""
+    a.max_min = BEZ_PREDELA_MIN                            # `--max-min` у `run()` — про аренду Salad; здесь каким бы ключ ни пришёл, не применяется
     import kit_driver as KD
     import trellis_trial as TT
     prof = KD.resource_profile(TT.WORK_TYPES.get(a.model, ''))

@@ -48,14 +48,14 @@ def make_inputs(tmp):
     json.dump({'a:1': {'input_png_sha256': hashlib.sha256(png).hexdigest(), 'origin': T.CORIGIN.example(), 'role': 'диван'}}, open(os.path.join(tmp, 'inputs.json'), 'w'))
 
 
-def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', **ck):
+def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', max_min=240, **ck):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = Chasy()
     c = FakeClore(k, **ck)
     ssh = FakeSSH(c, smert_s=smert_s, port_zanyat=port_zanyat, obryv_tunnelya=obryv_tunnelya, smi=smi)
     FakeGW.stoit, FakeGW.bases = stoit, []
-    a = args(tmp, cap=cap)
+    a = args(tmp, cap=cap, max_min=max_min)
     storozha = []
     m = D.CloreMashina(c, srv or server(), a.image, a.cap, D.name_of(a), ssh_factory=ssh, papka=os.path.join(tmp, 'clore'), storozh_start=storozha.append,
                        gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False)
@@ -263,6 +263,10 @@ r = seriya(zagruzka_s=10 ** 9, cap=0.35)
 ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
+
+print('[3з] предела времени прогона нет (директор 13.12, TG 5910): --max-min 1 не снимает, снимает только «без хода»')
+r = go(stoit=True, max_min=1)
+ok('машина стоит без хода — снята через 30 мин по «без хода», а не на 1-й минуте', r.s.get('stopped_by') == 'net_hoda_30_min' and r.min > 30, f'{r.s.get("stopped_by")} {r.min:.1f}')
 
 print('[3ж] расход строкой раз в час и при снятии (TG 6165)')
 bylo, D.RASHOD_KAZHDYE_S = D.RASHOD_KAZHDYE_S, 300

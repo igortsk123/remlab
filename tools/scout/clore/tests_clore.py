@@ -2,7 +2,7 @@
 """Тесты клиента и пробы Clore — на подмене HTTP/ssh, без сети, ключа и денег.
 
   python3 tools/scout/clore/tests_clore.py
-Проверяется: ключ нигде не светится; лимиты и повтор при коде 5; отбор серверов (диск, канал, надёжность, USD); тело заказа; проба: пустой баланс → create_order НЕ зовётся;
+Проверяется: ключ нигде не светится; лимиты и повтор при коде 5; отбор серверов (диск, канал, USD); тело заказа; проба: пустой баланс → create_order НЕ зовётся;
 сторож «молчит» (нет running / нет ssh) и потолок денег → cancel_order; успешный вход → cancel; cancel_order вызывается ВСЕГДА, ошибка отмены громкая."""
 import os
 import sys
@@ -99,7 +99,7 @@ def test_otbor_serverov():
     s = [server(1, price=12), server(2, price=9), server(3, disk='SSD 30GB'), server(4, down=100), server(5, rel=0.5), server(6, cnt=2), server(7, rented=True),
          server(8, coins=('bitcoin',)), server(9, gpu='2x NVIDIA GeForce RTX 5090'), server(10, price=9, rel=0.999)]
     ids = [x['id'] for x in CA.podhodyat(s)]
-    assert ids == [10, 2, 1], ids
+    assert ids == [10, 2, 5, 1], ids                                          # 5 с низкой «надёжностью» берём: такого отсева нет
 
 
 def test_otbor_po_slovu_vladeltsa():
