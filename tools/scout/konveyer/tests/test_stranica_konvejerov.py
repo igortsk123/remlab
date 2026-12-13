@@ -101,6 +101,30 @@ def test_odna_model_samaya_novaya_a_odobrennaya_chelovekom_derzhitsya(tmp_path):
     assert modeli_ryada(r) == prinyataya and 'ГОДЕН' in r, r
 
 
+def test_reshenie_cheloveka_bez_ssylki_na_model_ne_perenositsya_na_novuyu(tmp_path):
+    n = nastrojka(tmp_path)
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': BRAK, 'itog': 'годен', 'pochemu': 'ложный брак', 'kto': 'директор'})
+    r = ryad(sobrat(n, tmp_path)[1], BRAK)                        # сборка в пустую папку: что именно смотрели — неизвестно
+    assert 'НА ПРОВЕРКЕ' in r and SK.PREZHNYAYA in r and 'В модели дыра' in r and 'глазами' not in r, r
+    sha = modeli_ryada(r)[0].rsplit('-', 1)[1].split('.')[0]
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': BRAK, 'itog': 'годен', 'pochemu': 'ложный брак', 'kto': 'директор', 'sha_glb': sha})
+    r = ryad(sobrat(n, tmp_path)[1], BRAK)
+    assert 'ГОДЕН' in r and 'ложный брак' in r and SK.PREZHNYAYA not in r, r
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': BRAK, 'itog': 'годен', 'pochemu': 'ложный брак', 'kto': 'директор', 'sha_glb': '0' * 12})
+    r = ryad(sobrat(n, tmp_path)[1], BRAK)
+    assert 'НА ПРОВЕРКЕ' in r and SK.PREZHNYAYA in r, r
+
+
+def test_proverochnaya_sborka_ne_perepisyvaet_shtatnyj_schet(tmp_path):
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n' + GOD + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'), schet_papka=str(tmp_path / 'schet'), shtatnaya=str(tmp_path / 'shtat'))
+    sobrat(n, tmp_path)
+    assert not (tmp_path / 'schet').exists() and (tmp_path / 'out' / 'schet.txt').is_file()
+    SK.sobrat(n, str(tmp_path / 'shtat'))
+    assert (tmp_path / 'schet' / 'schet.txt').is_file()
+
+
 def test_modeli_proby_odna_poslednyaya(tmp_path):
     n = nastrojka(tmp_path)
     paket = tmp_path / 'progon-1' / 'gen-paket' / 'out-a'

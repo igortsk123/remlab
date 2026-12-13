@@ -59,6 +59,7 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
+PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
 ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas')
 
 
@@ -225,8 +226,12 @@ def brak_peredelannyh(t: dict) -> None:
 
 
 def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict, podskazka: str | None = None) -> dict | None:
-    """Модель, о которой строка решения: названная в `glb`; иначе самая новая из тех, что уже были на странице (человек судил о виденном). Привязка запоминается —
-    строка без `glb` не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели, которую никто не смотрел."""
+    """Модель, о которой строка решения: `sha_glb` (12 знаков из имени файла модели на странице), иначе `glb`; иначе самая новая из тех, что уже были на странице
+    (человек судил о виденном). Привязка запоминается — строка без ссылки не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели,
+    которую никто не смотрел. Строка человека без ссылки, когда на странице ничего не видели (сборка без памяти), — ни к какой модели (директор 13.12)."""
+    if z.get('sha_glb'):
+        metka = str(z['sha_glb'])[:12]
+        return next((v for s, v in t['versii'].items() if metka in (s, v.get('sha_gotovoj'))), None)
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
@@ -237,11 +242,25 @@ def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyaz
         privyazki.setdefault(klyuch, v['sha'])                                      # список переписали — решение остаётся при своей модели
     if klyuch not in privyazki:
         ryad = po_poryadku(t)
-        videl = [v for v in ryad if v['sha'] in vidennye] or ryad
+        videl = [v for v in ryad if v['sha'] in vidennye] or ([] if chelovek(z) else ryad)
         if not videl:
             return None
         privyazki[klyuch] = videl[-1]['sha']
     return t['versii'].get(privyazki[klyuch])
+
+
+def chelovek(z: dict) -> bool:
+    return str(z.get('kto') or '').lower() in ODOBRYAYUT
+
+
+def pometit_prezhnee(t: dict) -> None:
+    """Решение человека есть, а к какой модели — неизвестно: ни одна модель без своего решения не «годна» и не «брак» — «на проверке»."""
+    for v in t['versii'].values():
+        if v.get('zapas') or str(v.get('proverka') or '').startswith('глазами'):
+            continue
+        programma = str(v.get('pochemu') or '')
+        hvost = f' Программа: {programma}' if programma and programma != NE_PROVERENA and PREZHNYAYA not in programma else ''
+        v.update(vid='?', proverka='', pochemu=PREZHNYAYA + hvost)
 
 
 def novaya_proverka(v: dict, z: dict) -> None:
@@ -272,23 +291,26 @@ def prostymi(tekst: str) -> str:
 
 def reshenie(t: dict, v: dict | None, z: dict) -> None:
     """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Причина без `itog` уточняет текст."""
-    chelovek = str(z.get('kto') or '').lower() in ODOBRYAYUT
+    ot_cheloveka = chelovek(z)
     pochemu = z.get('pochemu') or ''
-    pochemu = pochemu if chelovek else prostymi(pochemu)
+    pochemu = pochemu if ot_cheloveka else prostymi(pochemu)
     if v is None:
+        if ot_cheloveka and z.get('itog') and t['versii']:          # модели есть, а судили о другой: решение не переносим
+            t['prezhnee'] = True
+            return
         t['pochemu'] = pochemu or t['pochemu']
         return
     if z.get('etap'):
         v['etap'] = str(z['etap'])
-    if not chelovek and v['iz_pasporta']:
+    if not ot_cheloveka and v['iz_pasporta']:
         return
     if not z.get('itog'):
         v['pochemu'] = pochemu or v['pochemu']
         return
     vid = ITOG_SLOVOM.get(z['itog'], '?')
-    zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
-    v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
-    if chelovek and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
+    zapasnaya = {'ok': 'Принят глазами.' if ot_cheloveka else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
+    v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if ot_cheloveka else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and ot_cheloveka)
+    if ot_cheloveka and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
         v['nastoyashchij'] = True
 
 
@@ -391,6 +413,9 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
+    for t in tovary.values():
+        if t.get('prezhnee'):
+            pometit_prezhnee(t)
     if k.get('bez_goloj_formy'):
         ubrat_golye(tovary, sha, out)                                              # после решений: строка о форме не должна переехать на другую модель
     return tovary
@@ -823,7 +848,9 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
     zapisat_zamenoj(os.path.join(out, 'index.html'), html)
     if spisok and nastrojka.get('schet_papka'):
-        pisat_schet(os.path.expanduser(nastrojka['schet_papka']), scheta, len(spisok))
+        shtatnaya = os.path.expanduser(nastrojka.get('shtatnaya') or '')         # проверочная сборка пишет счёт к себе: обход и прогоны читают только штатный
+        svoya = not shtatnaya or os.path.realpath(out) == os.path.realpath(shtatnaya)
+        pisat_schet(os.path.expanduser(nastrojka['schet_papka']) if svoya else out, scheta, len(spisok))
     return itog
 
 
