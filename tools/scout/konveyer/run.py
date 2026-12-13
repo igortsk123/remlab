@@ -698,6 +698,11 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
             return None, f'уже {generacij} генераций из {int(dop.get("limit_generacij", LIMIT_GENERACIJ))}', True
     if parametry == tekushchaya_popytka(pas) and pas.d['popytki']:
         return None, 'повтор предложил то же самое, что уже пробовали', True
+    dostupna = dop.get('peredelka_dostupna')                                        # пачка готовых файлов (clore_v_pasporta): новой генерации там может не быть
+    if dostupna is not None and vernut_na in ('put', 'gen'):                        # без этого переделка снимает шаги, а `gen` отвечает «нет файла» — брак затёрт
+        net = dostupna(pas.d.get('nomer'), parametry, str(d.get('rychag', '')))
+        if net:
+            return None, net, False
     tekst = str(d.get('popytka_tekst') or '').strip() or f'shag={kod["shag"]}; kod={kod["kod"]}; rychag={d.get("rychag", "")}; {d.get("prichina", "")}'
     return {'vernut_na': vernut_na, 'popytka': parametry, 'prichina': tekst, 'generaciya': generaciya, 'otkaz': kod, 'rychag': d.get('rychag', ''),
             'kratko': str(d.get('prichina', ''))}, '', True
