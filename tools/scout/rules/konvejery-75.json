@@ -6,6 +6,7 @@
   "konvejery": [
     {
       "klyuch": "k1",
+   "bez_razmera": "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl",
       "nazvanie": "к1 Pixal3D",
       "kto": "r2",
       "stadiya": "salad",

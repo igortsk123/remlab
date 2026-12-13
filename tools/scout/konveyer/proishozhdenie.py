@@ -9,6 +9,7 @@
   python -m tools.scout.konveyer.proishozhdenie --reestr tools/scout/rules/konvejery-75.json      # строка на конвейер (spisok и modeli — из реестра)
   python -m tools.scout.konveyer.proishozhdenie --spisok <файл номеров> '<маска .glb>' …
   python -m tools.scout.konveyer.proishozhdenie --metka <файл.glb>                                # что записано в файле
+  python -m tools.scout.konveyer.proishozhdenie --vosstanovit <файл.glb> --po <журнал>:<строка>  # запись задним числом, если паспорт о файле не знает
 `--json` — числа машиной.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import os
 import re
 import struct
 import sys
+import time
 
 try:
     from . import kontrakt as K
@@ -27,6 +29,7 @@ except ImportError:                                   # отдельный за�
     import kontrakt as K
 
 SKHEMA_METKI = 1
+VOSSTANOVLENO = 'proishozhdenie.json'                   # запись задним числом рядом с файлом; паспорт прогона не правится
 ZAPAS_METKI = 16384                                   # на столько байт меток может стать тяжелее файл: шаг «upak» держит этот запас под пределом веса
 _JSON_CHUNK = 0x4E4F534A
 _NOMER = re.compile(r'(?<!\d)(\d{4,7})[:_](\d{6,})(?!\d)')
@@ -122,11 +125,65 @@ def nomer(s: str) -> str | None:
     return f'{m[-1][0]}:{m[-1][1]}' if m else None
 
 
+# ───────────── запись задним числом ─────────────
+def _vosstanovlennye(papka: str, n: str) -> dict:
+    """{путь: sha} из записей задним числом про товар `n`."""
+    try:
+        with open(os.path.join(papka, VOSSTANOVLENO), encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if d.get('nomer') != n:
+        return {}
+    return {os.path.normpath(os.path.join(papka, imya)): z.get('sha') for imya, z in (d.get('fajly') or {}).items()}
+
+
+def vosstanovit(fajl: str, po: str) -> dict:
+    """Записать происхождение файла, о котором паспорт молчит. `po` — «журнал:строка» с «товар <номер> done … <ответ нейросети .glb>»:
+    номер в строке — тот же товар, и sha названного там файла равна sha `fajl`. Нет такого доказательства — ValueError, записи не будет."""
+    zhurnal, _, nom_stroki = po.rpartition(':')
+    with open(zhurnal, encoding='utf-8', errors='replace') as f:
+        stroki = f.read().splitlines()
+    tekst = stroki[int(nom_stroki) - 1] if nom_stroki.isdigit() and 0 < int(nom_stroki) <= len(stroki) else ''
+    n = nomer(fajl)
+    m = re.search(r'товар (\S+) done\b.*?(/\S+\.glb)', tekst)
+    if not n or not m or m[1] != n:
+        raise ValueError(f'строка журнала не про готовый ответ по товару {n}: {po}')
+    sha = K.sha_fayla(fajl)
+    if not os.path.isfile(m[2]) or K.sha_fayla(m[2]) != sha:
+        raise ValueError(f'файл из строки журнала не тот же, что {fajl}: sha не совпала или файла нет')
+    papka = os.path.dirname(os.path.abspath(fajl))
+    put = os.path.join(papka, VOSSTANOVLENO)
+    d = {'nomer': n, 'fajly': {}}
+    if os.path.isfile(put):
+        with open(put, encoding='utf-8') as f:
+            d = json.load(f)
+        if d.get('nomer') != n:
+            raise ValueError(f'в {put} записан другой товар: {d.get("nomer")}')
+    zapis = {'sha': sha, 'istochnik': m[2], 'zhurnal': po, 'stroka': tekst[:200],
+             'data': time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(os.path.getmtime(m[2]))), 'pometka': f'восстановлено по журналу {po}'}
+    d['fajly'][os.path.basename(fajl)] = zapis
+    tmp = f'{put}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, put)
+    return zapis
+
+
+def _bez_razmera(put: str | None, spisok: set) -> set:
+    """Товары, которые не гнали: в карточке нет размера (слово владельца TG 5663). Файл .jsonl тот же, что пометки страницы."""
+    if not put or not os.path.isfile(os.path.expanduser(put)):
+        return set()
+    with open(os.path.expanduser(put), encoding='utf-8') as f:
+        return {z['nomer'] for z in (json.loads(x) for x in f if x.strip()) if z.get('nomer') in spisok}
+
+
 def schet(maski: list, spisok: set) -> dict:
-    """Товары списка по файлам `.glb` из масок → {'modelej', 'gotovo', 'bez_zapisi', 'podmeneny'} (множества номеров).
-    modelej — есть файл, sha которого записан в паспорте рядом; gotovo — подтверждено `pochemu_ne_gotovo`; bez_zapisi — файл есть, а паспорта о нём нет
+    """Товары списка по файлам `.glb` из масок → {'modelej', 'gotovo', 'bez_zapisi', 'podmeneny', 'vosstanovleno'} (множества номеров).
+    modelej — есть файл, sha которого записан в паспорте рядом или задним числом (`vosstanovit`; такие отдельно в vosstanovleno); gotovo — подтверждено `pochemu_ne_gotovo`; bez_zapisi — файл есть, а паспорта о нём нет
     (старые прогоны): в модели не входит; podmeneny — паспорт записал файл с этим именем, но с другим sha."""
-    out = {k: set() for k in ('modelej', 'gotovo', 'bez_zapisi', 'podmeneny')}
+    out = {k: set() for k in ('modelej', 'gotovo', 'bez_zapisi', 'podmeneny', 'vosstanovleno')}
+    po_pasportu: set = set()
     po_papkam: dict = {}
     for maska in maski or []:
         for p in glob.iglob(os.path.expanduser(maska), recursive=True):
@@ -135,27 +192,37 @@ def schet(maski: list, spisok: set) -> dict:
                 po_papkam.setdefault((os.path.dirname(p), n), set()).add(p)
     for (papka, n), fajly in po_papkam.items():
         d = _pasport(papka)
-        if d is None or d.get('nomer') != n:
-            out['bez_zapisi'].add(n)
-            continue
+        if d is not None and d.get('nomer') != n:
+            d = None
+        zadnim = _vosstanovlennye(papka, n)
         zapisano = {}
-        for z in d['shagi']:
+        for z in (d or {}).get('shagi') or []:
             for put, sha in (z.get('vyhod') or {}).values():
                 zapisano[os.path.normpath(put if os.path.isabs(put) else os.path.join(papka, put))] = sha
         for p in fajly:
-            sha = zapisano.get(os.path.normpath(p))
+            sha, kuda = zapisano.get(os.path.normpath(p)), po_pasportu
+            if sha is None:
+                sha, kuda = zadnim.get(os.path.normpath(os.path.abspath(p))), out['vosstanovleno']
             if sha is None:
                 out['bez_zapisi'].add(n)
+            elif K.sha_fayla(p) != sha:
+                out['podmeneny'].add(n)
             else:
-                out['modelej' if K.sha_fayla(p) == sha else 'podmeneny'].add(n)
-        if not pochemu_ne_gotovo(papka, d):
+                out['modelej'].add(n)
+                kuda.add(n)
+        if d is not None and not pochemu_ne_gotovo(papka, d):
             out['gotovo'].add(n)
+    out['vosstanovleno'] -= po_pasportu
     out['bez_zapisi'] -= out['modelej']
     return out
 
 
 def stroka(klyuch: str, s: dict, vsego: int) -> str:
     t = f'{klyuch}: моделей {len(s["modelej"])}/{vsego} · готово {len(s["gotovo"])}'
+    if s.get('vosstanovleno'):
+        t += f' · из них запись восстановлена по журналу {len(s["vosstanovleno"])}'
+    if s.get('bez_razmera'):
+        t += f' · не гнали: нет размера {len(s["bez_razmera"])}'
     if s['bez_zapisi']:
         t += f' · файлов без записи в паспорте {len(s["bez_zapisi"])}'
     if s['podmeneny']:
@@ -173,22 +240,32 @@ def main(argv: list | None = None) -> int:
     ap.add_argument('--reestr')
     ap.add_argument('--spisok')
     ap.add_argument('--metka')
+    ap.add_argument('--vosstanovit')
+    ap.add_argument('--po')
     ap.add_argument('--json', action='store_true')
     ap.add_argument('maski', nargs='*')
     a = ap.parse_args(argv)
     if a.metka:
         print(json.dumps(prochitat(a.metka), ensure_ascii=False, indent=1))
         return 0
+    if a.vosstanovit:
+        if not a.po:
+            ap.error('к --vosstanovit нужен --po <журнал>:<строка>')
+        print(json.dumps(vosstanovit(a.vosstanovit, a.po), ensure_ascii=False))
+        return 0
     if a.reestr:
         with open(a.reestr, encoding='utf-8') as f:
             r = json.load(f)
         spisok = _spisok(a.spisok or r['spisok'])
         zadaniya = [(k['klyuch'], k.get('modeli') or []) for k in r['konvejery']]
+        razmer = {k['klyuch']: k.get('bez_razmera') for k in r['konvejery']}
     elif a.spisok and a.maski:
-        spisok, zadaniya = _spisok(a.spisok), [('счёт', a.maski)]
+        spisok, zadaniya, razmer = _spisok(a.spisok), [('счёт', a.maski)], {}
     else:
         ap.error('нужен --reestr, либо --spisok и маски, либо --metka')
     itogi = {klyuch: schet(maski, spisok) for klyuch, maski in zadaniya}
+    for klyuch, s in itogi.items():
+        s['bez_razmera'] = _bez_razmera(razmer.get(klyuch), spisok) - s['modelej']
     if a.json:
         print(json.dumps({'vsego': len(spisok), 'konvejery': {k: {n: sorted(v) for n, v in s.items()} for k, s in itogi.items()}}, ensure_ascii=False))
     else:

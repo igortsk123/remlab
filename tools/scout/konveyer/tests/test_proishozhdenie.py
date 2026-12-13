@@ -3,6 +3,8 @@ import json
 import os
 import struct
 
+import pytest
+
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import proishozhdenie as P
 from tools.scout.konveyer import stranica as S
@@ -91,3 +93,37 @@ def test_schet_po_reestru(tmp_path, capsys):
     reestr.write_text(json.dumps({'spisok': str(tmp_path / 'spisok.txt'), 'konvejery': [{'klyuch': 'k3', 'modeli': [str(tmp_path / 'k3' / '**' / '*.glb')]}]}), encoding='utf-8')
     assert P.main(['--reestr', str(reestr)]) == 0
     assert capsys.readouterr().out.strip() == 'k3: моделей 1/2 · готово 1'
+
+
+def test_zapis_zadnim_chislom_tolko_po_stroke_zhurnala_s_tem_zhe_fajlom(tmp_path):
+    papka = tmp_path / 'progon' / NOMER.replace(':', '_')
+    papka.mkdir(parents=True)
+    fajl, otvet, chuzhoj = str(papka / 'glb_syroy.glb'), str(tmp_path / 'otvet.glb'), str(tmp_path / 'chuzhoj.glb')
+    glb(fajl)
+    glb(otvet)
+    glb(chuzhoj, 'b')
+    zhurnal = tmp_path / 'salad.log'
+    zhurnal.write_text(f'10:00:00 товар {NOMER} done  видео 14 ГБ {chuzhoj}\n10:00:01 товар 1:2 done {otvet}\n10:00:02 товар {NOMER} done  видео 14 ГБ {otvet}\n', encoding='utf-8')
+    maski = [str(tmp_path / 'progon' / '**' / '*.glb')]
+    assert P.schet(maski, {NOMER})['bez_zapisi'] == {NOMER}
+    for n in (1, 2, 9):                                                            # другой файл, другой товар, нет строки
+        with pytest.raises(ValueError):
+            P.vosstanovit(fajl, f'{zhurnal}:{n}')
+    assert not (papka / P.VOSSTANOVLENO).exists()
+    z = P.vosstanovit(fajl, f'{zhurnal}:3')
+    assert z['pometka'] == f'восстановлено по журналу {zhurnal}:3' and z['sha'] == K.sha_fayla(otvet)
+    s = P.schet(maski, {NOMER})
+    assert s['modelej'] == s['vosstanovleno'] == {NOMER} and not s['bez_zapisi'] and not s['gotovo']
+    glb(fajl, 'c')                                                                  # файл подменили — запись его не держит
+    s = P.schet(maski, {NOMER})
+    assert not s['modelej'] and s['podmeneny'] == {NOMER}
+
+
+def test_ne_gnali_bez_razmera_v_stroke_schyota(tmp_path, capsys):
+    pom = tmp_path / 'ne-gnali.jsonl'
+    pom.write_text(json.dumps({'nomer': NOMER, 'pochemu': 'не гнали: нет размера'}, ensure_ascii=False) + '\n', encoding='utf-8')
+    (tmp_path / 'spisok.txt').write_text(NOMER + '\n', encoding='utf-8')
+    r = {'spisok': str(tmp_path / 'spisok.txt'), 'konvejery': [{'klyuch': 'k1', 'modeli': [str(tmp_path / 'net' / '*.glb')], 'bez_razmera': str(pom)}]}
+    (tmp_path / 'r.json').write_text(json.dumps(r), encoding='utf-8')
+    assert P.main(['--reestr', str(tmp_path / 'r.json')]) == 0
+    assert 'не гнали: нет размера 1' in capsys.readouterr().out
