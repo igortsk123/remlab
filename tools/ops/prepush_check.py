@@ -26,7 +26,7 @@
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
 Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключение: правка в `tools/scout/flat215-demo/` — ВСЕ
 vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12).
-ОКРУЖЕНИЕ КАК В CI: диски /mnt проверкам не видны (bwrap, /mnt пуст и только для чтения); в копии без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules — ln -s …»
+ОКРУЖЕНИЕ КАК В CI: диски /mnt проверкам не видны (bwrap, /mnt пуст и только для чтения; `crontab -l` там — «крона нет»); в копии без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules — ln -s …»
 вместо FAIL кода. Обязательным проверкам — свой потолок, не меньше 900 с.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
 T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
@@ -578,6 +578,31 @@ def bez_diskov(nuzhny: list) -> list:
     return cmd
 
 
+# подмена `crontab` в песочнице /mnt: внутри bwrap бит setgid не действует и настоящий `crontab -l` даёт «Permission denied» — уборка логов по праву держит всё,
+# а test_logs_archive падали и на чистом main (13.12, 1ae0cbfe1). Чиним песочницу, не уборку: отказ чтения крона в бою по-прежнему «держим всё» (удаление
+# необратимо). Ответ — как у чистого раннера CI; всё, кроме чтения, отклоняется: настоящий crontab машины из проверки не переписать.
+CRONTAB_SHIM = """#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = "-l" ]; then
+  echo "no crontab for $(id -un)" >&2
+  exit 1
+fi
+echo "crontab в песочнице крюка: только -l, записи нет" >&2
+exit 1
+"""
+
+
+def kron_kak_v_ci(runner_temp: str) -> list:
+    """Добавка к приставке bwrap: поверх программы `crontab` — подмена «крона нет». [] — программы нет, подменять нечего."""
+    cron = shutil.which('crontab')
+    if not cron:
+        return []
+    f = os.path.join(runner_temp, 'bwrap-crontab')
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(CRONTAB_SHIM)
+    os.chmod(f, 0o755)
+    return ['--ro-bind', f, os.path.realpath(cron)]
+
+
 DEFAULT_DUR = 20.0     # длительность проверки, которой в состоянии ещё нет (для порядка «от быстрых»), с
 STATE_V = 1
 
@@ -682,6 +707,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
         always_budget = float(os.environ.get('PREPUSH_ALWAYS_BUDGET') or ALWAYS_BUDGET)
     no_nm = not os.path.exists(os.path.join(root, 'node_modules'))
     pryatki = bez_diskov([root, runner_temp, os.environ.get('REMLAB_TMP') or os.path.expanduser('~/remlab-scratch')]) if nomnt else []
+    if pryatki:
+        pryatki += kron_kak_v_ci(runner_temp)
 
     def potolok(u):
         return max(budget, always_budget) if u.get('always') or u.get('obyazatelna') else budget
@@ -1212,8 +1239,26 @@ jobs:
         buf = io.StringIO()
         rc = run_units(u_nm('disk'), root, 30, rt, py=sys.executable, out=buf, nomnt=False)
         check(rc == 1, '--with-mnt: диски видны', buf.getvalue())
+        if shutil.which('crontab'):
+            with open(os.path.join(root, 'tools/scout/kron.py'), 'w', encoding='utf-8') as f:    # только чтение: настоящий crontab машины проверка не трогает
+                f.write('import shutil, subprocess, sys\ncp = subprocess.run(["crontab", "-l"], capture_output=True, text=True)\n'
+                        'podmena = open(shutil.which("crontab"), "rb").read(2) == b"#!"\n'
+                        'sys.exit(0 if podmena and cp.returncode == 1 and "no crontab" in cp.stderr else 3)\n')
+            buf = io.StringIO()
+            rc = run_units(u_nm('kron'), root, 30, rt, py=sys.executable, out=buf)
+            check(rc == 0, 'под bwrap `crontab -l` — «no crontab», как в CI, а не Permission denied', buf.getvalue())
+            buf = io.StringIO()
+            rc = run_units(u_nm('kron'), root, 30, rt, py=sys.executable, out=buf, nomnt=False)
+            check(rc == 1, '(−) без песочницы — настоящий crontab машины, без подмены', buf.getvalue())
     else:
         print('OK   /mnt прятать нечем или нечего — проверка пропущена')
+    # сама подмена — проверяется везде (и там, где bwrap нет): чтение отвечает «крона нет», запись отклонена
+    pod = kron_kak_v_ci(rt)
+    if pod:
+        cp = subprocess.run([pod[1], '-l'], capture_output=True, text=True, timeout=20)
+        check(cp.returncode == 1 and 'no crontab' in cp.stderr, 'подмена crontab -l: «no crontab»', cp.stderr)
+        cp = subprocess.run([pod[1], '-'], input='', capture_output=True, text=True, timeout=20)
+        check(cp.returncode == 1 and 'записи нет' in cp.stderr, '(−) запись через подмену отклонена', cp.stderr)
     # без живой базы (урок 757, T-20261119-111): `docker exec … remlab-devdb` в проверке → отказ, как в CI, а не молчаливый заход в базу DEV
     nd = tempfile.mkdtemp(prefix='prepush-nodb-')
     os.makedirs(os.path.join(nd, 'tools', 'scout'))
