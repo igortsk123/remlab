@@ -204,7 +204,9 @@
    "tier": "low",
    "expect": {},
    "basis": "estimate",
-   "basis_note": "Pixal3D / Pixal3D-tex пробы (trellis_trial): прежние умолчания драйвера 8 vCPU/32 ГБ/80 ГиБ/1 ГБ, пики не мерили"
+   "basis_note": "Pixal3D / Pixal3D-tex пробы (trellis_trial): прежние умолчания драйвера 8 vCPU/32 ГБ/80 ГиБ/1 ГБ, пики не мерили",
+   "bad_drivers_mv": ["621.14"],
+   "bad_drivers_note": "13.12: путь «несколько фото» на 621.14 — OOM 2 прогона из 2 («in use 17179869184 GiB» при 26 из 32 ГиБ свободных, expandable_segments уже выключен); на других драйверах проходил. Убрать, когда пройдёт на этой версии"
   },
   "mesh_localmesh": {
    "card": "RTX 4060 Ti (16 GB)",
