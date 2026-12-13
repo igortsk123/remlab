@@ -81,3 +81,27 @@ def test_reshit_net_klyucha_shljuza_ne_ubivaet_process():
         raise SystemExit('нет VERCEL_AI_GATEWAY_KEY')
     r = PV.reshit(_foto(), _kadry(2), 'комод', 0.6, sprosit=net_klyucha)
     assert r['indeks'] is None and 'недоступна' in r['prichina']
+
+
+def test_gw_key_iz_worktree_bez_env(tmp_path, monkeypatch):
+    """Настоящий worktree без своего .env: ключ берётся из основной копии. k5-10 13.12: без этого перёд у двух товаров остался спорным."""
+    import subprocess
+
+    import draft_render as DR
+    for imya in ('VERCEL_AI_GATEWAY_KEY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
+        monkeypatch.delenv(imya, raising=False)
+    osn, wt = tmp_path / 'osn', tmp_path / 'wt'
+    osn.mkdir()
+
+    def git(*a):
+        subprocess.run(['git', '-C', str(osn), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null', *a],
+                       check=True, capture_output=True)
+
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 't')
+    git('worktree', 'add', '-q', '--detach', str(wt))
+    for koren in (osn, wt):
+        (koren / 'tools' / 'scout').mkdir(parents=True)
+    (osn / 'tools' / 'scout' / '.env').write_text('VERCEL_AI_GATEWAY_KEY=iz-osnovnoj-kopii\n', encoding='utf-8')
+    monkeypatch.setattr(DR, 'HERE', str(wt / 'tools' / 'scout'))
+    assert DR.gw_key() == 'iz-osnovnoj-kopii'
