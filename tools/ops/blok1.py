@@ -5,7 +5,7 @@
   --only A2,A5   — только перечисленные шаги.
 Шаги: A2 рабочие копии git (worktree_prune.py) · A3 remlab-scratch (pytest-root, tmp) · A4 .next старше 2 сут + __pycache__ проекта ·
       A5 /tmp (пустые playwright-artifacts-*, старые каталоги) · A6 docker (образы без контейнеров старше 7 сут, остановленные контейнеры старше 7 сут) ·
-      A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 лишние бэкапы (остаются свежий, недельный и на смену ему — по каждому виду).
+      A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 отчёт о лишних бэкапах (НЕ удаляет).
 ФАЙЛЫ ВЛАДЕЛЬЦА не трогаются никогда: имя с «vladelec» (vladelec-fajly, vladelec-65 …) и всё из реестра vladelec-fajl (~/remlab-logs/vladelec-fajly/index.json,
   переменная REMLAB_VLADELEC). Реестр есть, но не читается → ничего из проверяемого защитой не удаляется (13.12: A1 стёр 8 картинок владельца).
 ЗАЩИТА В КОДЕ (пропуск с причиной): всё ~/scout-scenes и Hunyuan (mesh-models*, meshes-hunyuan*), ~/remlab-inputs, эталоны (*etalon*, *эталон*), *zamoroz*, *razmetk*,
@@ -313,7 +313,7 @@ def step_a7(live, plan):
             continue
         act('A7', f, 'скачанный .vsix старше 7 сут', mb(f), lambda f=f: rm_path(f))
 
-# ---------- A8: бэкапы сверх двух ----------
+# ---------- A8: лишние бэкапы — отчёт ----------
 def two_keep(files):
     """Что оставить при запуске хоть раз в час: свежий, недельный (самый новый из тех, что старше 6 сут) и «на смену недельному» (самый старый из молодых).
     Без третьего каждый вчерашний удалялся раньше, чем ему исполнялось 6 сут, и недельного бэкапа не появлялось никогда."""
@@ -326,17 +326,13 @@ def two_keep(files):
     return [f for f in files if f in keep], [f for f in files if f not in keep]
 
 def step_a8(live, plan):
+    """ТОЛЬКО ОТЧЁТ: бэкапы не удаляются и в --apply — удаление данных лишь словом владельца (директор 13.12)."""
     # каждый вид бэкапа считается отдельно: общий счёт оставил бы два файла на три разных вида
     groups = [glob.glob(os.path.join(HOME, *p)) for p in (('remlab-backups', 'db-*.sql.gz'), ('backups', 'remlab-devdb-*.sql.gz'),
               ('backups', 'remlab-membank-*.tgz'), ('backups', 'remlab-memory-*.tar.gz'), ('backups', 'remlab-prev13-*.tgz'))]
-    for g in groups:
-        keep, drop = two_keep(g)
-        for k in keep:
-            say('A8', f"{k} | оставляю (сутки/неделя)")
-        for f in drop:
-            if protected(f, plan):
-                skip('A8', f, 'защита'); continue
-            act('A8', f, 'лишний бэкап', max(1, os.path.getsize(f) // 1048576), lambda f=f: rm_path(f))
+    lishnie = [f for g in groups for f in two_keep(g)[1] if not protected(f, plan)]
+    if lishnie:
+        say('A8', f'бэкапы сверх свежего и недельного: {len(lishnie)} файлов, можно освободить {gb(sum(os.path.getsize(f) for f in lishnie) // 1048576)} — НЕ удаляю, только словом владельца')
     skip('A8', '~/backups/sup2-*, sib-*, recipe/', 'чужие проекты — не трогаю')
 
 STEPS = {'A2': step_a2, 'A3': step_a3, 'A4': step_a4, 'A5': step_a5, 'A6': step_a6, 'A7': step_a7, 'A8': step_a8}

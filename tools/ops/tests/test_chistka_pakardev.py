@@ -143,6 +143,18 @@ def test_kazhdyj_vid_bekapa_schitaetsja_otdelno(disk, monkeypatch):
     assert [p for p in vidy if not p.exists()] == []
 
 
+def test_bekapy_ne_udaljajutsja_dazhe_s_apply_tolko_otchet(disk, monkeypatch, capsys):
+    monkeypatch.setattr(B, 'HOME', str(disk))
+    bekapy = [fajl(disk, f'remlab-backups/db-{i:02d}.sql.gz') for i in range(10)]
+    for i, p in enumerate(bekapy):
+        os.utime(p, (time.time() - i * 86400,) * 2)
+    B.step_a8(B.Live(), set())
+    assert [p for p in bekapy if not p.exists()] == []
+    out = capsys.readouterr().out
+    assert 'можно освободить' in out and '7 файлов' in out and 'НЕ удаляю' in out
+    assert B.TOTAL.get('A8', 0) == 0                                        # в «убрано» отчёт не входит
+
+
 def test_kopii_koda_ubiraet_tolko_worktree_prune(monkeypatch):
     zvali = []
     monkeypatch.setattr(B.subprocess, 'run', lambda cmd, **kw: zvali.append(cmd) or B.subprocess.CompletedProcess(cmd, 0, '', ''))
