@@ -22,7 +22,10 @@ pytestmark = pytest.mark.skipif(shutil.which('rsync') is None or shutil.which('g
 
 
 def _g(repo, *a):
-    subprocess.run(['git', '-C', str(repo), '-c', 'user.email=a@b', '-c', 'user.name=t', *a], check=True, capture_output=True)
+    # maintenance.auto=false: иначе commit оставляет отцеплённый `git maintenance`, он после age() трогает .git/objects —
+    # папка «менялась» и держится не по той причине (красный CI 855c8b9df, 13.12)
+    subprocess.run(['git', '-C', str(repo), '-c', 'user.email=a@b', '-c', 'user.name=t',
+                    '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', *a], check=True, capture_output=True)
 
 
 def age(path: Path, days: float) -> None:
