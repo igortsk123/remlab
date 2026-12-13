@@ -413,3 +413,34 @@ def test_sobrat_pishet_spisok_foto_ok_i_shag_put_beret_ego_a_ne_zhivye_vorota(mo
         f.write(b'x')
     pv3, info3 = SP._foto_ok_iz_vhoda(rows['112923:1'], pv)
     assert pv3 is pv and info3['foto_ok_iz'] == 'zhivye_vorota' and info3['foto_ok_ustarelo'] == 'v1.png', info3
+
+
+def test_vhod_1a_kladyot_mv_v_svoyu_papku(monkeypatch, bez_torch):
+    """З4: в dop входа 1а папка входов mv — своя, рядом с вырезками; прежняя (готовые входы другого дня) не наследуется."""
+    iz, f75, out = (tempfile.mkdtemp(prefix='z4mv-', dir=TMP) for _ in range(3))
+    ids = ['112923:1']
+    _katalog(iz, ids, 'стол')
+    _kadr(f75, '112923_1', None)
+    dop = {'vyrezki': iz, 'mv_vhody': '/staroe/inputs-mv', 'roli': {n: 'стол' for n in ids}, 'razmery': {n: OK3 for n in ids}}
+    res = V.sobrat(ids, dop, {n: OK3 for n in ids}, f75, iz, os.path.join(out, 'vyrezki'))
+    assert res['dop']['mv_vhody'] == os.path.join(out, 'mv')
+    assert dop['mv_vhody'] == '/staroe/inputs-mv', 'чужой dop не меняем'
+
+
+def test_perenesti_mv_tolko_iz_kadrov_s_galkoj():
+    """З4: прежний вход mv берётся, только если все его кадры из списка ✓; с посторонним кадром, без списка и без записи о происхождении — нет; прежняя папка цела."""
+    import zipfile
+    iz, out = (tempfile.mkdtemp(prefix='z4p-', dir=TMP) for _ in range(2))
+    v = os.path.join(out, 'mv')
+    kadry = {'112923_1': ['v0.png', 'v2.png'], '112923_2': ['v0.png', 'v7.png'], '112923_3': ['v0.png', 'v2.png'], '112923_4': ['v0.png', 'v2.png']}
+    for k, vidy in kadry.items():
+        with zipfile.ZipFile(os.path.join(iz, k + '.rgba.png'), 'w') as z:
+            z.writestr('transforms.json', json.dumps({'frames': [{'file_path': f'view{i:02d}_{x}'} for i, x in enumerate(vidy)]}))
+    json.dump({f'112923:{i}': {'n': i} for i in (1, 2, 3)}, open(os.path.join(iz, 'inputs.json'), 'w'))
+    ok = [{'view': 'v0.png'}, {'view': 'v2.png'}]
+    rows = {'112923:1': {'foto_ok': ok}, '112923:2': {'foto_ok': ok}, '112923:3': {}, '112923:4': {'foto_ok': ok}}
+    do = sorted(os.listdir(iz))
+    assert V.perenesti_mv(iz, v, rows) == ['112923:1']
+    assert sorted(os.listdir(v)) == ['112923_1.rgba.png', 'inputs.json'] and json.load(open(os.path.join(v, 'inputs.json'))) == {'112923:1': {'n': 1}}
+    assert sorted(os.listdir(iz)) == do and V.perenesti_mv(iz, v, rows) == [], 'повтор не перетирает'
+    assert V.perenesti_mv(None, v, rows) == [] and V.perenesti_mv(v, v, rows) == []
