@@ -15,6 +15,8 @@ import urllib.request
 API = 'https://api.clore.ai/v1'
 KEY_FILE = '~/scout-scenes/clore.env'
 SUTKI = 24.0
+PAPKA_SPISKOV = '~/remlab-logs/clore'
+CHERNYE_FAYLY = ('chernyj-spisok.txt', 'chernyj-spisok.tsv')    # .txt — общий (директор 13.12), .tsv — записи до него
 
 
 class CloreError(RuntimeError):
@@ -123,6 +125,21 @@ def vhod_mbit(server: dict) -> dict:
     return {'vhod': min(mediana, svezhiy), 'mediana': mediana, 'svezhiy': svezhiy}
 
 
+def chernyj_spisok(papka: str = PAPKA_SPISKOV) -> dict:
+    """{номер сервера: остаток строки} из обоих файлов. Номер — первое число строки, разделитель любой (файл пишут и руками); «#» — комментарий."""
+    out: dict = {}
+    for imya in CHERNYE_FAYLY:
+        try:
+            with open(os.path.join(os.path.expanduser(papka), imya), encoding='utf-8', errors='replace') as f:
+                for stroka in f:
+                    m = re.match(r'\s*(\d+)\b[ \t,;:]*(.*)', stroka.rstrip('\n'))
+                    if m:
+                        out.setdefault(int(m[1]), m[2])
+        except OSError:
+            pass
+    return out
+
+
 def _versiya(v) -> tuple:
     try:
         return tuple(int(x) for x in str(v).split('.')[:2])
@@ -131,11 +148,13 @@ def _versiya(v) -> tuple:
 
 
 def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
-              nadezhnost: float = 0.95, ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8) -> list:
+              nadezhnost: float = 0.95, ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8, papka: str = PAPKA_SPISKOV) -> list:
     """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), надёжность, рейтинг ≥4,5 от ≥5 оценок (TG 6158),
-    хватает аренды. Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
-    out = []
+    хватает аренды, не в чёрном списке (`chernyj_spisok`). Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
+    out, chernye = [], chernyj_spisok(papka)
     for s in servers:
+        if s.get('id') in chernye:
+            continue
         sp = s.get('specs') or {}
         if s.get('rented') or str(sp.get('gpu') or '').strip() != gpu:
             continue

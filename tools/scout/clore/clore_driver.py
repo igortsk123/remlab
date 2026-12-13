@@ -14,7 +14,7 @@
 Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, ≤3 заказа подряд без сделанной работы.
 Потолка денег НЕТ (владелец TG 6165: предел — баланс кошелька): машину снимают только «не развернулась», «мертва», «нет хода» и молчащий драйвер; `--cap 0` — ничего не заказывать.
 Числа (предел развёртывания, цена, рейтинг, вход, часы аренды) — `tools/scout/rules/clore.json`, перечитываются на каждой проверке (TG 6060).
-Машину берём из подходящих самую дешёвую; развернувшиеся быстро (`belyj-spisok.tsv`) — первыми, не развернувшиеся за предел (`chernyj-spisok.tsv`) не берём;
+Машину берём из подходящих самую дешёвую; развернувшиеся быстро (`belyj-spisok.tsv`) — первыми, не развернувшиеся за предел (`chernyj-spisok.txt`, прежние записи — `.tsv`) не берём;
 оба списка лежат в папке состояния (`~/remlab-logs/clore`), пишет драйвер (и сторож) сам.
 Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
 
@@ -60,7 +60,7 @@ BEZ_POTOLKA = 1e6                                      # что отдаём run
 DISK_MIN_GB = 90.0                                     # 2 × сжатый образ + веса
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
 KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min')
-CHERNYJ, BELYJ = 'chernyj-spisok.tsv', 'belyj-spisok.tsv'
+CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], 'belyj-spisok.tsv'
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
@@ -123,7 +123,7 @@ def data_london() -> str:
 
 def v_chernyj(papka: str, server_id: int, pochemu: str) -> None:
     with zamok(papka):
-        if server_id in chitat_spisok(papka, CHERNYJ):
+        if server_id in CA.chernyj_spisok(papka):
             return
         path = os.path.join(papka, CHERNYJ)
         novyj = not os.path.exists(path)
@@ -162,9 +162,9 @@ def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str = KAR
     Из подходящих — белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086)."""
     n, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
-    chernye, belye = chitat_spisok(papka, CHERNYJ), chitat_spisok(papka, BELYJ)
-    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'])
-          if s.get('id') not in chernye and CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
+    belye = chitat_spisok(papka, BELYJ)
+    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'], papka=papka)
+          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
 
 

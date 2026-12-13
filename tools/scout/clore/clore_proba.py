@@ -146,7 +146,7 @@ def main(argv=None):
         print(c.cancel_order(a.otmena))
         return 0
     servers = c.marketplace()
-    ok = CA.podhodyat(servers, a.gpu)
+    ok = CA.podhodyat(servers, a.gpu)                             # чёрный список отсеивается там же; --server — по явному слову
     if a.server:
         ok = [s for s in servers if s['id'] == a.server and not s.get('rented')]
     if not ok:

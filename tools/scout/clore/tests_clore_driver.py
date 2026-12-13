@@ -264,6 +264,17 @@ ok('деньги серию не обрывают: берутся все 3 за�
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
+print('[3е] чёрный список (директор 13.12): общий .txt и прежний .tsv, отсев в podhodyat, драйвер дописывает в .txt')
+sp = tempfile.mkdtemp(prefix='cd-')
+open(os.path.join(sp, 'chernyj-spisok.tsv'), 'w', encoding='utf-8').write('# старое\n1\t13.12 10:30\tне встал\n')
+open(os.path.join(sp, 'chernyj-spisok.txt'), 'w', encoding='utf-8').write('# общий\n2 образ не встал\n\nбез номера\n')
+chetyre = [server(i, cena=4 + i) for i in (1, 2, 3, 4)]
+ok('podhodyat отбрасывает номера из обоих файлов', [x['id'] for x in D.CA.podhodyat(chetyre, papka=sp)] == [3, 4] and D.vybrat_server(chetyre, papka=sp)['id'] == 3)
+D.v_chernyj(sp, 1, 'повтор из .tsv')
+D.v_chernyj(sp, 3, 'образ не развернулся за 30 мин')
+novye = open(os.path.join(sp, 'chernyj-spisok.txt'), encoding='utf-8').read()
+ok('дописывает в .txt, известный из .tsv не дублирует; следующий выбор — без него', '\n3\t' in novye and '\n1\t' not in novye and D.vybrat_server(chetyre, papka=sp)['id'] == 4)
+
 print('[3д] карта после входа (TG 2479): драйвер не тот — снять, в чёрный список, взять другую')
 r = go(smi='NVIDIA GeForce RTX 5090, 550.120')
 ok('старый драйвер — машина снята, в чёрном списке, не в белом, воркер не запускался', r.s.get('stopped_by') == 'drayver_karty' and r.m.snyat_ok and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7]
