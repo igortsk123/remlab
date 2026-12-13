@@ -125,6 +125,11 @@ def test_proverochnaya_sborka_ne_perepisyvaet_shtatnyj_schet(tmp_path):
     assert (tmp_path / 'schet' / 'schet.txt').is_file()
 
 
+def test_potolok_deneg_prostymi_slovami():
+    pr = 'net_mashiny: форма не получена — группа остановлена: money, до запуска не дошла'
+    assert SK.S.nadpis_generacii(pr) == 'потолок денег'
+
+
 def test_modeli_proby_odna_poslednyaya(tmp_path):
     n = nastrojka(tmp_path)
     paket = tmp_path / 'progon-1' / 'gen-paket' / 'out-a'
