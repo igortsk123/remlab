@@ -55,10 +55,16 @@ def ploskost(V, F) -> tuple[np.ndarray, float, float, float]:
     return d, float(np.degrees(np.arccos(np.clip(d[1], -1, 1)))), dolya(d), dolya(Y)
 
 
-def popravka(V, F, M, R, rot_to_down) -> tuple[np.ndarray, dict] | None:
-    """Поворот постановки M довыровнять по главной плоскости. Правим только когда плоскость выражена (доля ≥ ploskost_dolya), наклонена
-    (≥ ploskost_min_grad) и при нынешней вертикали в ней заметно меньше площади (в ploskost_vo_skolko раз). → (новый M, отчёт) | None."""
-    d, grad, dolya, dolya_y = ploskost(V @ M.T, F)
+def ostatok(V, F, R) -> tuple[np.ndarray, dict] | None:
+    """Главная горизонтальная плоскость выражена (доля ≥ ploskost_dolya), наклонена (≥ ploskost_min_grad) и при нынешней вертикали в ней заметно
+    меньше площади (в ploskost_vo_skolko раз) → (её «верх», отчёт) | None. Один признак и для выравнивания, и для проверки «годен»."""
+    d, grad, dolya, dolya_y = ploskost(V, F)
     if grad < R['ploskost_min_grad'] or dolya < R['ploskost_dolya'] or dolya < R['ploskost_vo_skolko'] * dolya_y:
         return None
-    return rot_to_down(-d) @ M, {'naklon_grad': round(grad, 1), 'dolya': round(dolya, 3), 'dolya_do': round(dolya_y, 3)}
+    return d, {'naklon_grad': round(grad, 1), 'dolya': round(dolya, 3), 'dolya_do': round(dolya_y, 3)}
+
+
+def popravka(V, F, M, R, rot_to_down) -> tuple[np.ndarray, dict] | None:
+    """Поворот постановки M довыровнять по главной плоскости (`ostatok`). → (новый M, отчёт) | None."""
+    o = ostatok(V @ M.T, F, R)
+    return None if o is None else (rot_to_down(-o[0]) @ M, o[1])

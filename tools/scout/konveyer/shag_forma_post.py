@@ -139,4 +139,6 @@ def run(tovar, kontekst):
     rez = K.Rezultat(status='proshla' if polosa == 'godna' else 'ne_proshla', prichina=why[:600], vyhod={'glb_forma': dst},
                      chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
     F.vertikal_korpusa(rez, kar, tovar, status_glazom='ne_proshla')   # корпус не остаётся наклонённым и в конвейере 2
+    F.proverka_naklona(rez, kar, tovar, status_glazom='ne_proshla')
+    F.po_resheniyu_cheloveka(rez, tovar, kontekst)
     return rez

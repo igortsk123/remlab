@@ -663,7 +663,62 @@ def run(tovar, kontekst):
     if os.path.exists(hran['put']):
         os.remove(hran['put'])
     vertikal_korpusa(rez, kar, tovar)
+    proverka_naklona(rez, kar, tovar)
+    po_resheniyu_cheloveka(rez, tovar, kontekst)
     return rez
+
+
+def _reshaet_glaz(rez, tovar, status_glazom: str, put: str, prichina: str) -> None:
+    """Программа модель не бракует, но и «годной» не называет: решает глаз."""
+    rez.status, rez.prichina = status_glazom, f'решает глаз: {prichina}'
+    rez.chisla['polosa'] = 'glazom'
+    if status_glazom == NE_PROVERENO and tovar.postavlen_pri_neproverennom:
+        put2 = tovar.novyj_put('glb_postavlen')
+        os.replace(put, put2)
+        rez.vyhod = {'glb_postavlen': put2}
+
+
+def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
+    """«Годной» наклонённая модель не бывает: главная горизонтальная плоскость готового файла (крышка, сиденье, диск опоры) не лежит ровно → решает глаз.
+    Мягкое без плоского дна (`niz_po_karte_roli`) — вне проверки."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if rez.status != PROSHLA or not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    R = PO.rules()
+    if any((kar.get('role') or '').lower().startswith(w) for w in R.get('niz_po_karte_roli', [])):
+        return
+    try:
+        import numpy as np
+        import mesh_rovno_razmer as RR
+        import ploskost as PL
+        with tempfile.TemporaryDirectory(prefix='forma-naklon-') as td:
+            V, F = RR.P.load(RR.flatten(put, td)[0])
+        o = PL.ostatok(np.asarray(V, float), np.asarray(F), R)
+    except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак: пишем причину
+        rez.chisla['naklon'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if o is not None:
+        rez.chisla['naklon'] = o[1]
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'модель стоит с наклоном {o[1]["naklon_grad"]:g}° (главная плоскость не горизонтальна)')
+
+
+def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
+    """Человек принял именно эту модель (по sha сырой или поставленной) → годна, причина программы остаётся рядом. «Брак» человека брак и оставляет."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if rez.status == PROSHLA or not put or not os.path.isfile(put):
+        return
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    syroj = tovar.fayly.get('glb_syroy')
+    r = RC.naiti(RC.klyuch_po_shagam((kontekst.dop or {}).get('put_shagov', '')), tovar.nomer, [p for p in (syroj, put) if p])
+    if not r or r['vid'] != 'ok':
+        return
+    if 'glb_postavlen' in rez.vyhod:
+        put2 = tovar.novyj_put('glb_forma')
+        os.replace(put, put2)
+        rez.vyhod = {'glb_forma': put2}
+    rez.chisla['po_resheniyu_cheloveka'] = {'kto': r['kto'], 'pochemu': r['pochemu'], 'programma': rez.prichina}
+    rez.status, rez.prichina = PROSHLA, f'{RC.pometka(r)}; программа: {rez.prichina}'
 
 
 def vertikal_korpusa(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
@@ -684,12 +739,7 @@ def vertikal_korpusa(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -
         return
     rez.chisla['vertikal'] = rep
     if rez.status == PROSHLA and rep['dolya_ploskostej'] >= R['vertikal_dolya_ploskostej'] and rep['stalo_grad'] > R['vertikal_min_grad']:
-        rez.status, rez.prichina = status_glazom, f'решает глаз: корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})'
-        rez.chisla['polosa'] = 'glazom'
-        if status_glazom == NE_PROVERENO and tovar.postavlen_pri_neproverennom:
-            put2 = tovar.novyj_put('glb_postavlen')
-            os.replace(put, put2)
-            rez.vyhod = {'glb_postavlen': put2}
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})')
 
 
 def postavlennyj(src: str, put: str, hran: dict, karta) -> str:
