@@ -112,3 +112,26 @@ def test_storona_fasada_iz_postanovki_a_ne_po_chislu_rovnyh_yacheek():
     assert sh['chisla']['fasad'] == '+z' and txt and 'смотрит глаз' in txt, (sh, txt)
     sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, dict(PO.DEFAULTS, volny_storona='-z'))
     assert sh['chisla']['fasad'] == '-z'
+
+
+def _kupe(volna_mm=0.0):
+    """Шкаф-купе: две дверцы на передней дорожке (ровные), третья — на задней (на 40 мм глубже), на ней волна `volna_mm`."""
+    va, fa = _plita(0.0, 1.2, 0, 2.0, 0.6, 300, 500)
+    vb, fb = _plita(1.2, 1.8, 0, 2.0, 0.56, 150, 500)
+    vz, fz = _plita(0.0, 1.8, 0, 2.0, 0.0, 8, 8, flip=True)
+    vb[:, 2] += volna_mm / 1000.0 * np.sin((vb[:, 0] + 0.6 * vb[:, 1]) / 0.22 * 2 * np.pi)
+    return np.r_[va, vb, vz], np.r_[fa, fb + len(va), fz + len(va) + len(vb)]
+
+
+def test_volny_na_vstavke_ne_v_glavnoj_ploskosti():
+    """Директор 13.12 (шкаф 93965:3620374419694125847): волна только на дверце другой дорожки — главная плоскость ровная, а пометка обязана быть."""
+    v, f = _kupe(5.0)
+    r = VO.izmerit_vershiny(v, f, 'шкаф', storona='+z')
+    assert r['chisla']['vol_p95_mm'] < 0.3, r['chisla']                            # главная плоскость ровная — прежняя мерка пропускала
+    assert r['status'] == VO.NE_PROSHLA and 'вставке' in r['prichina'] and r['chisla']['vstavki_p95_mm'] > 2.0, r
+
+
+def test_rovnaya_vstavka_bez_pometki():
+    v, f = _kupe(0.0)
+    r = VO.izmerit_vershiny(v, f, 'шкаф', storona='+z')
+    assert r['status'] == VO.PROSHLA and r['chisla']['vstavki'] and r['chisla']['vstavki_p95_mm'] < 0.3, r
