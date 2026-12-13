@@ -129,6 +129,15 @@ def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | No
     return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
 
 
+def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float]:
+    """Камера фото у всех товаров одной меркой: → (IoU, азимут, высота, угол камеры, IoU камерой узла). Угол фото неизвестен; перспектива — только при заметном выигрыше."""
+    iou, az, el = najti_kameru(V, F, foto)
+    luchshij = max(najti_kameru(V, F, foto, f) + (f,) for f in _pr()['poza_fov_kadra'])
+    if luchshij[0] - iou >= _pr()['poza_fov_vyigrysh']:
+        return luchshij[0], luchshij[1], luchshij[2], luchshij[3], iou
+    return iou, az, el, _pr()['poza_fov_uzla'], iou
+
+
 def _na_pol(V: np.ndarray) -> np.ndarray:
     """Сдвиг: низ на y = 0, центр по x и z."""
     return -np.array([(V[:, 0].min() + V[:, 0].max()) / 2, V[:, 1].min(), (V[:, 2].min() + V[:, 2].max()) / 2])
@@ -141,15 +150,10 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el = najti_kameru(V, F, foto)
-        bez, fov = iou, None
-        if iou < _pr()['poza_iou_min']:                 # камера кадра с перспективой — только когда без неё не совпало: прошедшие товары не меняются
-            luchshij = max(najti_kameru(V, F, foto, f) + (f,) for f in _pr()['poza_fov_kadra'])
-            if luchshij[0] >= _pr()['poza_iou_min']:
-                iou, az, el, fov = luchshij
+        iou, az, el, fov, bez = _ocenit(V, F, foto)
         M = povorot(az, el)
         k = None
-        if fov:
+        if fov != _pr()['poza_fov_uzla']:
             W, k = pod_perspektivu(V @ M.T, fov)
             sdvig = _na_pol(W)
             k['c'] = (np.asarray(k['c']) + sdvig).tolist()
@@ -157,8 +161,9 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
         else:
             P.bake(flat, vyhod, M, _na_pol(V @ M.T))
     poza = {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min']}
+    poza.update(fov_kadra=fov, iou_bez_perspektivy=round(bez, 4))
     if k:
-        poza.update(fov_kadra=fov, iou_bez_perspektivy=round(bez, 4), perekos=k)
+        poza['perekos'] = k
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return poza
@@ -222,8 +227,8 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el = najti_kameru(V, F, foto)
-    return {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min'], 'istochnik': 'silhuet'}
+        iou, az, el, fov, bez = _ocenit(V, F, foto)
+    return {'fov_kadra': fov, 'iou_bez_perspektivy': round(bez, 4), 'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min'], 'istochnik': 'silhuet'}
 
 
 def pozy_vidov(nomer: str, views: list, vyrezka: str, row: dict, mv_papka: str, forma_glb: str = '', pravila: dict | None = None, zapusk=None) -> dict:

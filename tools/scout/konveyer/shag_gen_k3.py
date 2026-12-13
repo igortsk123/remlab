@@ -434,8 +434,6 @@ def _v_komnatu(x: dict):
     chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
     if x.get('postanovka'):
         chisla['postanovka'] = x['postanovka']
-    if x.get('pered_vozvrashchen'):
-        chisla['pered_vozvrashchen'] = True
     gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,
            'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(x['pokr']), 'forma': K.sha_fayla(x['forma'])})}
     return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla, dollary=d)

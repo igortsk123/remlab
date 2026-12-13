@@ -103,6 +103,17 @@ def test_perspektiva_kamery_kadra_i_obratno(tmp_path):
     P._glb(str(tmp_path / "ishod.glb"), V, F)
     cos = (_normali(str(tmp_path / "komnata.glb")) * _normali(str(tmp_path / "ishod.glb"))).sum(1)
     assert cos.min() > np.cos(np.radians(3)), np.degrees(np.arccos(cos.min()))   # нормали тоже вернулись (свет в туре)
+    assert np.allclose(np.linalg.norm(_normali(str(tmp_path / 'komnata.glb')), axis=1), 1, atol=1e-5)   # glTF требует единичных
+
+
+def test_perspektiva_tolko_pri_vyigryshe(monkeypatch):
+    """Совет 325: перспективу берём, только если она лучше камеры узла на 2 пункта и больше; иначе угол 0,1 и ворота по нему."""
+    def zamer(luchshij):
+        monkeypatch.setattr(Z, 'najti_kameru', lambda V, F, foto, fov=None: (luchshij, 1, 1) if fov == 0.35 else ((0.89, 2, 2) if fov else (0.894, 0, 0)))
+        return Z._ocenit(None, None, None)
+
+    assert zamer(0.906) == (0.894, 0, 0, 0.1, 0.894)
+    assert zamer(0.93) == (0.93, 1, 1, 0.35, 0.894)
 
 
 def test_povorot_stavit_kameru_speredi():
@@ -120,6 +131,7 @@ def test_pod_kameru_i_obratno(tmp_path):
     poza = Z.pod_kameru(forma, rgba, str(tmp_path / 'kamera.glb'))
     assert abs(poza['az'] + 16) <= 3 and abs(poza['el'] - 8) <= 3, poza
     assert poza['godna'] and poza['iou'] > 0.95 > poza['iou_rovno'], poza
+    assert poza['fov_kadra'] == 0.1 and 'perekos' not in poza, poza           # фото без перспективы — камера узла, угол записан всё равно
     # «покраска» вернула сетку в других осях и масштабе — в комнате она всё равно ровная
     pokr = str(tmp_path / 'pokr.glb')
     P.bake(str(tmp_path / 'kamera.glb'), pokr, np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float) * 1.3, [0.2, 0.1, -0.3])
