@@ -244,21 +244,25 @@ def nozhki_kasayutsya(v: np.ndarray, f: np.ndarray | None = None, R: dict | None
     out['nozhek'] = len(nogi)
     zq = ij(zv)
     zh = zv[:, 1] - y0
-    zaz = []
+    zaz, cen = [], []
     for msk in nogi:
         vnutri = msk[zq[:, 0], zq[:, 1]]
+        ii, jj = np.nonzero(msk)
+        cen.append([round(float(lo[0] + (ii.mean() - 1 + 0.5) * cell), 4), round(float(lo[1] + (jj.mean() - 1 + 0.5) * cell), 4)])   # центр пятна в плане: (x, z), м
         if not vnutri.any():
             zaz.append(None)
         else:
             low = float(zh[vnutri].min())
             zaz.append(0.0 if low <= tol else round(low * 1000, 1))               # зазор: самая низкая вершина пятна над полом
     krai = max(R['noga_ne_noga_dolya'] * zmax, R['noga_ne_noga_mm'] / 1000.0)
+    cen = [c for c, z in zip(cen, zaz) if z is None or z / 1000 <= krai]
     zaz = [z for z in zaz if z is None or z / 1000 <= krai]
     out['nozhek'] = len(zaz)
     if len(zaz) < R['noga_min_nozhek']:
         out.update(primenimo=False, prichina=f'ножек у пола {len(zaz)} < {R["noga_min_nozhek"]}: проверка не применима')
         return out
     out['zazory_mm'] = zaz
+    out['centry_m'] = cen
     out['visyat'] = int(sum(1 for z in zaz if z != 0.0))
     out['ok'] = out['visyat'] == 0
     if not out['ok']:
