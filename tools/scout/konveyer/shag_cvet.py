@@ -604,6 +604,32 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
 
 
+def _postavlennye(tovar, glb: str, chasti: dict | None, td: str):
+    """Цвет по поставленной геометрии (директор common 13.12, цель владельца «ровно»): форма не принята, поставленный файл есть (`glb_postavlen`), а части посчитаны по сырой.
+    Постановка не меняет порядок граней и UV, вершины — точное аффинное от сырой, поэтому метки частей (faces.npy) годятся без пересчёта, платного нет. То же аффинное применяем к сетке
+    для цвета и к сетке меток (они могут быть разными: швы). → (glb, chasti, число) или None — всё как раньше (сырая)."""
+    if not chasti:
+        return None
+    post, syr = tovar.fayly.get('glb_postavlen'), tovar.fayly.get('glb_syroy')
+    if not (post and syr and os.path.isfile(post) and os.path.isfile(syr)):
+        return None
+    from tools.scout.konveyer import shag_forma_post as FP
+    af = FP.affinnoe(syr, post)
+    if af is None:
+        return None
+    nov_glb = os.path.join(td, 'glb.glb')
+    FP.postavit_affinno(glb, nov_glb, *af)
+    nov_mesh = nov_glb
+    if os.path.abspath(chasti['mesh']) != os.path.abspath(glb):
+        K = _kontrakt()
+        if K.sha_fayla(chasti['mesh']) != K.sha_fayla(glb):
+            nov_mesh = os.path.join(td, 'mesh.glb')
+            FP.postavit_affinno(chasti['mesh'], nov_mesh, *af)
+    import trimesh
+    gab = [round(float(x) * 100, 1) for x in np.diff(trimesh.load(nov_glb, force='mesh', process=False).bounds, axis=0)[0]]
+    return nov_glb, {**chasti, 'mesh': nov_mesh}, gab
+
+
 def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
     c = _chasti_tovara(tovar, kontekst)
@@ -616,7 +642,11 @@ def dop_vhod(tovar, kontekst):
             v['po_glavnomu'] = _kontrakt().sha_fayla(os.path.join(HERE, 'shag_cvet_k2.py'))
         return v
     _K = _kontrakt()
-    return {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
+    vhod = {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
+    post = tovar.fayly.get('glb_postavlen')
+    if post and os.path.isfile(post) and tovar.fayly.get('glb_syroy'):          # цвет по поставленной геометрии: смена поставленного файла пересчитывает цвет; нет его — хеш прежний
+        vhod['postavlen'] = _K.sha_fayla(post)
+    return vhod
 
 
 def bez_mashiny(tovar) -> bool:
@@ -682,8 +712,19 @@ def run(tovar, kontekst):
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     chasti_tov = _chasti_tovara(tovar, kontekst)
     rol = _rol_tovara(tovar, kontekst)
+    import tempfile
+    gab_post = None
     try:
-        rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
+        with tempfile.TemporaryDirectory(prefix='cvet-post-') as td:
+            try:
+                p = _postavlennye(tovar, glb, chasti_tov, td)
+            except Exception:  # noqa: BLE001 — не вышло поставить: красим по сырой, как раньше
+                p = None
+            if p:
+                glb, chasti_tov_v, gab_post = p
+            else:
+                chasti_tov_v = chasti_tov
+            rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov_v, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
@@ -693,6 +734,9 @@ def run(tovar, kontekst):
     if rep['статус'] == NE_PROVERENO:
         return K.ne_provereno(rep['причина'] or 'не проверено', chisla=chisla, vremya_s=round(time.time() - t0, 1))
     chisla['po_chastyam'] = bool(chasti_tov)
+    if gab_post:
+        chisla['po_postavlennoj'] = True
+        chisla['gabarit_sm'] = gab_post
     prichina = rep['причина']
     if not chasti_tov:                                                              # З6: частей PartLLM нет — красим одной частью и ЯВНО говорим об этом (модель идёт дальше)
         prichina = f'{prichina}; {_pometka_bez_chastej(tovar)}' if prichina else _pometka_bez_chastej(tovar)
