@@ -300,7 +300,7 @@ def _ispravit_yaw(glb, views, rx):
     return out, jr
 
 
-def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar'):
+def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar', rol='', kamery=()):
     """Проверка «цвета, которого нет на фото» (paint_color_check): временная папка в раскладке `konv/` (ссылки на файлы шага). Сбой проверки = «не измерено», не «брак»."""
     try:
         import paint_color_check as PCC
@@ -317,6 +317,8 @@ def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar'):
                 os.symlink(os.path.abspath(chasti['mesh']), os.path.join(tmp, 'in', sku + '.glb'))
                 os.symlink(os.path.abspath(chasti['faces']), os.path.join(tmp, 'parts', sku, 'faces.npy'))
                 os.symlink(os.path.abspath(chasti['names']), os.path.join(tmp, 'parts', sku, 'names.json'))
+            with open(os.path.join(tmp, 'rec', sku + '.json'), 'w', encoding='utf-8') as f:      # камера фото и роль: что на фото не видно
+                json.dump({'роль': rol, 'камеры': [[float(x) for x in k] for k in kamery]}, f, ensure_ascii=False)
             rep = PCC.check_sku(tmp, sku)
         return {k: rep.get(k) for k in ('итог', 'причины', 'измерено', 'покрытие', 'пропущено', 'чужой_цвет', 'нет_в_модели') if k in rep} or rep
     except Exception as e:  # noqa: BLE001
@@ -366,7 +368,7 @@ def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
         return [np.array(Image.open(os.path.join(tmp, '_work', 'm', f'{i}.png')).convert('RGB').resize((px, px))) for i in range(len(views))]
 
 
-def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True, tur=None) -> dict:
+def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, views: list | None = None, rx: float = 0.0, P: dict | None = None, pcc: bool = True, tur=None, rol: str = '') -> dict:
     """Цвет по частям (Б) + мерка по каждой видимой части + paint_color_check. Пишет out_glb (исходный glb не трогает). → отчёт {статус, причина, числа, части, материалы, …}."""
     import cv2
     import a1_tone as A
@@ -486,7 +488,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     A.write_glb(out_glb, nj, nb)
     # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
     bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
-    pc = _pcc_na_foto(out_glb, foto, chasti) if pcc else None
+    pc = _pcc_na_foto(out_glb, foto, chasti, rol=rol, kamery=[(v['yaw'], v['el'], rx) for v in vs]) if pcc else None
     # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
     try:
         kadry = (tur or kadry_tura)(out_glb, views, rx, PX)
@@ -519,6 +521,13 @@ def _chasti_tovara(tovar, kontekst):
     if all(os.path.exists(os.path.join(d, f)) for f in ('mesh.glb', 'faces.npy', 'names.json')):
         return {'mesh': os.path.join(d, 'mesh.glb'), 'faces': os.path.join(d, 'faces.npy'), 'names': os.path.join(d, 'names.json')}
     return None
+
+
+def _rol_tovara(tovar, kontekst) -> str:
+    """Роль товара: inputs.json вырезок (как у шага chasti), иначе `dop['roli']`; не нашли — пусто."""
+    from tools.scout.konveyer.shag_chasti import _rol
+    dop = getattr(kontekst, 'dop', None) or {}
+    return _rol(tovar, {'vyrezki': dop.get('vyrezki')}) or str((dop.get('roli') or {}).get(tovar.nomer) or '')
 
 
 def _pometka_bez_chastej(tovar) -> str:
@@ -581,8 +590,9 @@ def run(tovar, kontekst):
     out = tovar.novyj_put('glb_cvet')
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     chasti_tov = _chasti_tovara(tovar, kontekst)
+    rol = _rol_tovara(tovar, kontekst)
     try:
-        rep = vypolnit(glb, foto, tmp, chasti=chasti_tov, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
+        rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:

@@ -408,6 +408,115 @@ def test_load_final_labels_and_check_sku_on_synthetic_glb():
         assert C.check_sku(konv, sku, RULES)['итог'] == 'не измерено'
 
 
+WOOD, BOTTOM, GREY = (120, 100, 80), (27, 28, 31), (150, 150, 150)
+
+
+def _komod(niz_y=0.21, zad=WOOD, vyvernut=False, pered=WOOD):
+    """Корпус 2,0×0,75×0,5 м на 4 ножках (высота низа niz_y): дерево, дно почти чёрное, задняя стенка — цвет zad; ножки чёрные. Размеры — как у комода с ложным браком."""
+    import trimesh
+    body = trimesh.creation.box(extents=[2.0, 0.75, 0.5])
+    body.apply_translation([0, niz_y + 0.375, 0])
+    meshes = [body]
+    for x in (-0.95, 0.95):
+        for z in (-0.2, 0.2):
+            if niz_y > 0:
+                leg = trimesh.creation.box(extents=[0.04, niz_y, 0.04])
+                leg.apply_translation([x, niz_y / 2, z])
+                meshes.append(leg)
+    tri = np.concatenate([np.asarray(m.vertices)[np.asarray(m.faces)] for m in meshes])
+    ny = np.concatenate([m.face_normals[:, 1] for m in meshes])
+    nz = np.concatenate([m.face_normals[:, 2] for m in meshes])
+    col = np.zeros(len(tri), dtype=int)                                     # 0 дерево, 1 дно, 2 зад, 3 ножки
+    nb = len(body.faces)
+    col[:nb][ny[:nb] < -0.9] = 1
+    col[:nb][nz[:nb] < -0.9] = 2
+    col[:nb][nz[:nb] > 0.9] = 4                                             # перёд
+    col[nb:] = 3
+    f = np.arange(len(tri) * 3).reshape(-1, 3)
+    if vyvernut:
+        f = f[:, ::-1]
+    uv = np.repeat(np.stack([(col + 0.5) / 5, np.full(len(col), 0.5)], axis=1), 3, axis=0)
+    return {'verts': tri.reshape(-1, 3), 'faces': f, 'uv': uv, 'tex': _tex([WOOD, BOTTOM, zad, (12, 12, 12), pered])}
+
+
+def _komod_meas(fin, rol='комод', rules=RULES, kamery=()):
+    lab = lambda c: C.srgb_to_lab(np.array([c], dtype=np.uint8))[0]
+    px = np.vstack([lab_cloud(lab(WOOD), 9700, 1.0), lab_cloud(lab((12, 12, 12)), 300, 0.5)])      # фото: дерево и чёрные ножки, дна не видно
+    return C.measure(fin, np.zeros(len(fin['faces']), dtype=np.int64), {'0': 'всё'}, {}, px, rules, False, rol, kamery)
+
+
+def _excess(m):
+    return any(w['проверка'] == 'color_excess' for w in C.verdict(m, RULES)['причины'])
+
+
+def test_dark_underside_of_raised_case_is_not_a_reject():
+    m = _komod_meas(_komod())
+    assert not _excess(m) and m['чужой_цвет']['доля_площади'] < 0.02 and m['чужой_цвет']['тёмное_невидимое_не_сверяли'] > 0.12, m['чужой_цвет']
+    off = dict(RULES, color_excess={k: v for k, v in RULES['color_excess'].items() if k != 'nevidimoe'})    # без правила — тот самый ложный брак
+    assert _komod_meas(_komod(), rules=off)['чужой_цвет']['доля_площади'] >= RULES['color_excess']['min_area_frac']
+
+
+def test_underside_rule_keeps_real_defects():
+    m = _komod_meas(_komod(zad=GREY))                                       # настоящий непокрас — серая задняя стенка
+    r = C.verdict(m, RULES)
+    assert _excess(m) and 'серое непокрашенное место' in r['причины'][0]['причина'], r
+    assert _excess(_komod_meas(_komod(), rol='люстра'))                     # у висящего низ виден
+    assert _excess(_komod_meas(_komod(), rol='тумба подвесная'))
+    flat = _komod_meas(_komod(niz_y=0.0), rol='тумба')                      # дно у самой нижней точки — подвесной без слова в роли: сверяем
+    assert _excess(flat) and 'тёмное_невидимое_не_сверяли' not in flat['чужой_цвет'], flat['чужой_цвет']
+    assert _excess(_komod_meas(_komod(niz_y=1.5)))                          # выше уровня глаз — снизу видно
+    assert 'чёрное место' in C.verdict(flat, RULES)['причины'][0]['причина']
+    assert 'тёмное_невидимое_не_сверяли' not in _komod_meas(_komod(vyvernut=True))['чужой_цвет']                  # вывернутые нормали — ничего не прячем
+
+
+def test_dark_on_sides_the_photo_does_not_show_is_not_a_reject():
+    """Камера фото спереди-справа-сверху (yaw 20, el 15): чёрный тыл не виден — не брак; чёрный ПЕРЁД виден — брак; серый тыл (непокрас) — брак."""
+    cam = [(20.0, 15.0, 0.0)]
+    black = _komod(zad=BOTTOM)
+    m = _komod_meas(black, kamery=cam)
+    assert not _excess(m) and m['чужой_цвет']['тёмное_невидимое_не_сверяли'] > 0.3, m['чужой_цвет']
+    assert _excess(_komod_meas(black))                                      # камера неизвестна — тыл сверяем
+    assert _excess(_komod_meas(black, rol='люстра', kamery=cam))
+    assert _excess(_komod_meas(_komod(pered=BOTTOM), kamery=cam))
+    assert _excess(_komod_meas(_komod(zad=GREY), kamery=cam))
+    assert _excess(_komod_meas(black, kamery=[(200.0, 15.0, 0.0)]))         # камера сзади — тот же тыл виден
+    assert _excess(_komod_meas(black, kamery=cam + [(200.0, 15.0, 0.0)]))   # виден хоть на одном фото
+
+
+def test_no_part_labels_is_said_plainly():
+    import trimesh
+    from PIL import Image
+    fin = _final([((0, 0, 0), 1.0, (0.25, 0.5))], _tex([WOOD, WOOD]))
+    mesh = trimesh.Trimesh(vertices=fin['verts'], faces=fin['faces'], process=False,
+                           visual=trimesh.visual.TextureVisuals(uv=fin['uv'], material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(fin['tex']))))
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'glb'))
+        mesh.export(os.path.join(d, 'glb', 's.glb'))
+        r = C.check_sku(d, 's', RULES)
+    assert r['пропущено'] == ['проверки по частям (1, 3) пропущены: меток частей нет (шаг chasti их не дал)'], r
+
+
+def test_role_reaches_check_from_colour_step():
+    """Через настоящий GLB и вызов шага цвета: роль «комод» — дно не брак, «люстра» — брак."""
+    import trimesh
+    from PIL import Image
+    from tools.scout.konveyer import shag_cvet as S
+    fin = _komod()
+    uv = fin['uv'].copy()
+    mesh = trimesh.Trimesh(vertices=fin['verts'], faces=fin['faces'], process=False,
+                           visual=trimesh.visual.TextureVisuals(uv=uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(fin['tex']))))
+    with tempfile.TemporaryDirectory() as d:
+        glb, foto = os.path.join(d, 'm.glb'), os.path.join(d, 'f.png')
+        mesh.export(glb)
+        im = np.zeros((400, 400, 4), dtype=np.uint8)
+        im[80:300, 50:350] = WOOD + (255,)
+        im[300:380, 60:90] = (12, 12, 12, 255)
+        Image.fromarray(im).save(foto)
+        colour = lambda rep: [w for w in rep.get('причины') or [] if w['проверка'] == 'color_excess']
+        a, b = S._pcc_na_foto(glb, foto, None, rol='комод', kamery=[(0.0, 15.0, 0.0)]), S._pcc_na_foto(glb, foto, None, rol='люстра')
+        assert a['итог'] != 'не измерено' and not colour(a) and colour(b), (a, b)
+
+
 def test_rules_and_no_ids_in_code():
     for k in ('l_weight', 'dark', 'exclude_parts', 'cover', 'part', 'photo', 'same_material', 'color_excess', 'part_vs_photo'):
         assert k in RULES, k
