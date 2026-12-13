@@ -56,6 +56,12 @@ DEFAULTS = {
     'yaw_iou': 0.08,        # на столько силуэт спереди может быть хуже силуэта со спины, прежде чем считать, что фото снято сзади
     'win': (60, 90),        # «светлые места» части на фото и в модели: перцентили L*
     'side_vertical': (0, 1, 4, 5),   # стороны нормали: ±x, ±z (ось y — вертикаль: верх и низ не берём целью)
+    # «на фото один главный цвет» — тогда цвет без частей правится способом к2 (ключ dop `cvet_odin_cvet_bez_chastej`, владелец 13.12 TG 2598)
+    'odin_otn': 0.09,       # свой цвет: a*/(L+16), b*/(L+16) не дальше этого от главного (тень той же краски это отношение почти не меняет)
+    'odin_dl': 32.0,        # и светлота не дальше этой (белое и чёрное различаются только ею)
+    'odin_dolya': 0.45,     # главный цвет — не меньше этой доли силуэта (как dolya_min способа к2: тени и рисунок ткани долю занижают)
+    'odin_chuzhoe': 0.18,   # и крупных пятен другого цвета не больше этой доли (калибровка на 29 фото 13.12: один цвет ≤ 0,12, два цвета ≥ 0,24)
+    'odin_tolshchina': 20,  # крупное пятно — шире 2·(корень из площади силуэта / это число): тонкие ножки и рамка не в счёт
 }
 LEG = ('leg', 'foot', 'feet', 'rod', 'caster', 'glide', 'runner', 'stand')
 SMALL = ('handle', 'knob', 'button', 'piping', 'trim', 'pull', 'strip', 'bar')
@@ -547,11 +553,68 @@ def _pometka_bez_chastej(tovar) -> str:
     return p if p.startswith('цвет не по частям') else 'цвет не по частям: частей PartLLM нет (шаг chasti не отработал)'
 
 
+def odin_cvet_na_foto(foto: str, P: dict | None = None) -> tuple[bool, dict]:
+    """Один ли главный цвет у товара на фото → (да/нет, числа). Свой цвет — близкое отношение a*, b* к светлоте (тень той же краски его не меняет) и не слишком другая
+    светлота; чужой — остальное, в долю пятен идут только крупные участки (ножки, рамка, кромки и тонкие тени отсеиваются открытием)."""
+    import color_fidelity as CF
+    import cv2
+
+    from tools.scout.konveyer import shag_cvet_k2 as K2
+    P = {**DEFAULTS, **(P or {})}
+    rgb, maska = CF.load_photo(foto)
+    maska = CF.erode(maska, 3)
+    if maska.sum() < P['min_px']:
+        return False, {'фото_один_цвет': 'силуэт товара на фото пуст'}
+    lab = CF.rgb_to_lab(rgb[maska]).astype(np.float64)
+    vyborka = lab[:: max(1, len(lab) // 20000)]
+    c = K2.centr_materiala(vyborka, np.ones(len(vyborka)))
+    otn = lab[:, 1:] / (lab[:, :1] + 16.0) - c[1:] / (c[0] + 16.0)
+    svoj = np.zeros(maska.shape, bool)
+    svoj[maska] = (np.hypot(otn[:, 0], otn[:, 1]) < P['odin_otn']) & (np.abs(lab[:, 0] - c[0]) < P['odin_dl'])
+    r = max(2, int(round(np.sqrt(maska.sum()) / P['odin_tolshchina'])))
+    chuzhoe = cv2.morphologyEx((maska & ~svoj).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
+    dolya, pyatna = float(svoj.sum() / maska.sum()), float(chuzhoe.sum() / maska.sum())
+    return bool(dolya >= P['odin_dolya'] and pyatna <= P['odin_chuzhoe']), {'фото_главный_цвет': round(dolya, 3), 'фото_пятна_другого': round(pyatna, 3)}
+
+
+def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', chisla_foto: dict | None = None):
+    """Цвет без меток частей: главный материал модели, один сдвиг L·a·b в пределах, пятно другого цвета → брак (`shag_cvet_k2.vypolnit`).
+    Один код для к2 и для товаров одного цвета у к3/к4. → Rezultat шага «cvet»."""
+    import time
+    K = _kontrakt()
+    from tools.scout.konveyer import shag_cvet_k2 as K2
+    t0 = time.time()
+    tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
+    try:
+        rol = _rol_tovara(tovar, kontekst)
+        rep = K2.vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}))
+    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара
+        return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+    rep['числа'] = {**rep['числа'], **(chisla_foto or {})}
+    with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
+        json.dump(rep, f, ensure_ascii=False, indent=1, default=str)
+    if rep['статус'] == NE_PROVERENO:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        return K.ne_provereno(rep['причина'], chisla=rep['числа'], vremya_s=round(time.time() - t0, 1))
+    out = tovar.novyj_put('glb_cvet')
+    os.replace(tmp, out)
+    prichina = '; '.join(x for x in (rep['причина'], pometka) if x)
+    from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
+    return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
+
+
 def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
     c = _chasti_tovara(tovar, kontekst)
     if not c:                                                                    # «только по частям»: прежний цвет всей модели одним сдвигом пересчитать (станет «не проверено»)
-        return {'tolko_po_chastyam': True} if (getattr(kontekst, 'dop', None) or {}).get('cvet_tolko_po_chastyam') else None
+        dop = getattr(kontekst, 'dop', None) or {}
+        if not dop.get('cvet_tolko_po_chastyam'):
+            return None
+        v = {'tolko_po_chastyam': True}
+        if dop.get('cvet_odin_cvet_bez_chastej'):                                # считает код к2: его правка тоже меняет результат
+            v['po_glavnomu'] = _kontrakt().sha_fayla(os.path.join(HERE, 'shag_cvet_k2.py'))
+        return v
     _K = _kontrakt()
     return {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
 
@@ -592,8 +655,29 @@ def run(tovar, kontekst):
     dop = getattr(kontekst, 'dop', None) or {}
     # Канон (директор 11.12, владелец TG 5646): цвет правится ТОЛЬКО по частям, один сдвиг на всю модель запрещён. С ключом `cvet_tolko_po_chastyam` товар без меток частей
     # не трогаем: краска остаётся от генератора, в паспорте «не проверено» с причиной. Без ключа поведение прежнее.
+    # Исключение (владелец 13.12, TG 2598, ключ `cvet_odin_cvet_bez_chastej`): на фото один главный цвет — правим только главный материал способом к2.
     if dop.get('cvet_tolko_po_chastyam') and _chasti_tovara(tovar, kontekst) is None:
-        return K.ne_provereno('нет меток частей — цвет не правился (только по частям): краска от генератора', vremya_s=round(time.time() - t0, 2))
+        net = 'нет меток частей — цвет не правился (только по частям): краска от генератора'
+        if not dop.get('cvet_odin_cvet_bez_chastej'):
+            return K.ne_provereno(net, vremya_s=round(time.time() - t0, 2))
+        try:
+            odin, chisla_foto = odin_cvet_na_foto(foto)
+            prepyatstvie = _szhatie_glb(glb) and 'вход сжат' or _povorot_uzlov(glb) and 'у файла есть повороты/масштаб узлов — кадр тура не совместить с моделью'
+        except Exception as e:  # noqa: BLE001 — сбой чтения ≠ брак товара
+            return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+        if not odin:
+            return K.ne_provereno(f'{net}; на фото не один цвет — нужны части', chisla=chisla_foto, vremya_s=round(time.time() - t0, 2))
+        if prepyatstvie:
+            return K.ne_provereno(f'{net}; {prepyatstvie}', chisla=chisla_foto, vremya_s=round(time.time() - t0, 2))
+        return po_glavnomu_cvetu(tovar, kontekst, glb, foto, pometka='цвет по главному цвету (частей нет)', chisla_foto={**chisla_foto, 'по_главному_цвету': True})
+    # Без частей мерка «весь товар одним куском» верна только на одном цвете: на белых ящиках по дереву она сравнивала дерево фото с ящиками модели (ΔE 15 при похожей краске, 13.12).
+    if _chasti_tovara(tovar, kontekst) is None:
+        try:
+            odin, chisla_foto = odin_cvet_na_foto(foto)
+        except Exception:  # noqa: BLE001 — фото не прочиталось: дальше шаг сам назовёт сбой
+            odin, chisla_foto = True, {}
+        if not odin:
+            return K.ne_provereno('нет меток частей, а на фото не один цвет: мерить всю модель одним куском нельзя — цвет не правился, краска от генератора', chisla=chisla_foto, vremya_s=round(time.time() - t0, 2))
     out = tovar.novyj_put('glb_cvet')
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     chasti_tov = _chasti_tovara(tovar, kontekst)
