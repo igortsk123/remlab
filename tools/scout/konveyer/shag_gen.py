@@ -197,8 +197,8 @@ def drajver_trellis(dop: dict) -> list:
 
 
 def clore_derzhat(dop: dict) -> bool:
-    """Ключ `clore_derzhat`: машину после прогона не снимать, следующий прогон того же `clore_konvejer` берёт её же (TG 2656); снять —
-    `clore_driver.py snyat <конвейер>` по слову директора. Непонятное значение — ошибка: это деньги."""
+    """Ключ `clore_derzhat`: машину после прогона не снимать, следующий прогон того же `clore_konvejer` берёт её же (TG 2656) — пока есть работа:
+    простоявшую `prostoj_max_min` (rules/clore.json) снимает сторож (TG 6241); сразу — `clore_driver.py snyat <конвейер>`. Непонятное значение — ошибка: это деньги."""
     v = str((dop or {}).get('clore_derzhat') or '').lower()
     if v not in ('', '0', 'false', '1', 'true'):
         raise ValueError(f'clore_derzhat: только true или false, а не {v!r}')

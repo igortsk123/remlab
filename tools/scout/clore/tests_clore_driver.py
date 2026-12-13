@@ -321,8 +321,13 @@ ok('прогон прошёл, заказ НЕ снят, состояние «д
    and not r1.sost[0]['snyat'] and r1.s.get('stop_verified') and r1.s.get('derzhim'), f'{r1.rc} {r1.c.cancels} {r1.sost}')
 put = glob.glob(os.path.join(r1.papka, 'zakaz-*.json'))[0]
 ok('гашение прогона (`--stop-only`) держимую не трогает', D.snyat_po_imeni(D.name_of(r1.a), r1.papka, lambda: r1.c, r1.k) == 0 and r1.c.cancels == [])
-ok('сторож держимую за молчащий драйвер и простой не снимает, обычную — снимает', D.reshenie_storozha(r1.sost[0], r1.k() + 10 ** 5, 10 ** 5) == ''
-   and D.reshenie_storozha(dict(r1.sost[0], derzhat=False), r1.k() + 10 ** 5, 10 ** 5) == 'drayver_molchit')
+svob = r1.sost[0]
+ok('свободная держимая: до 10 мин без работы держим, дальше — снимаем (TG 6241); обычную за молчащий драйвер — как было',
+   D.reshenie_storozha(svob, svob['svobodna_s'] + 599, 10 ** 5) == '' and D.reshenie_storozha(svob, svob['svobodna_s'] + 600, 10 ** 5) == 'net_raboty'
+   and D.reshenie_storozha(dict(svob, derzhat=False), r1.k() + 10 ** 5, 10 ** 5) == 'drayver_molchit', str(svob.get('svobodna_s')))
+zanyata = dict(svob, svobodna=False, svobodna_s=None)
+ok('занятая держимая с живым драйвером не снимается сколько угодно; пульс протух на 10 мин — работы нет',
+   D.reshenie_storozha(zanyata, r1.k() + 10 ** 5, 10) == '' and D.reshenie_storozha(zanyata, r1.k(), 599) == '' and D.reshenie_storozha(zanyata, r1.k(), 600) == 'net_raboty')
 cmds_do = len(r1.ssh.cmds)
 r1.k.sleep(600)
 r2 = derzhim(papka=r1.papka, c=r1.c, k=r1.k, ssh=r1.ssh, suffix='t2')
@@ -345,6 +350,25 @@ r6 = derzhim()
 r6.c.orders[-1]['online'] = False
 ok('сторож снимает держимую, только если Clore пишет «не на связи» дольше 5 мин', D.storozh(glob.glob(os.path.join(r6.papka, 'zakaz-*.json'))[0], r6.c, clock=r6.k, sleep=r6.k.sleep) == 0
    and r6.c.cancels == [501], f'{r6.c.cancels}')
+def sost_put(r):
+    return glob.glob(os.path.join(r.papka, 'zakaz-*.json'))[0]
+
+
+r7 = derzhim()
+t_svob = r7.k()
+ok('сторож свободной машины: снял через 10 мин без работы, расход строкой', D.storozh(sost_put(r7), r7.c, clock=r7.k, sleep=r7.k.sleep) == 0 and r7.c.cancels == [501]
+   and 600 <= r7.k() - t_svob <= 700 and 'снят: нет работы' in open(os.path.join(r7.papka, 'rashod.tsv'), encoding='utf-8').read(), f'{r7.c.cancels} {r7.k() - t_svob}')
+r8 = derzhim()
+ok('cron `prostoj` (сторож умер): раньше срока не трогает', D.snyat_prostaivayushchie(r8.papka, lambda: r8.c, r8.k) == 0 and r8.c.cancels == [])
+r8.k.sleep(601)
+ok('cron `prostoj`: после срока снимает и второй раз уже не зовёт площадку', D.snyat_prostaivayushchie(r8.papka, lambda: r8.c, r8.k) == 0 and r8.c.cancels == [501]
+   and D.snyat_prostaivayushchie(r8.papka, lambda: 1 / 0, r8.k) == 0 and json.load(open(sost_put(r8), encoding='utf-8'))['snyat'], f'{r8.c.cancels}')
+r9 = derzhim()
+r9.k.sleep(601)
+zapis = json.load(open(sost_put(r9), encoding='utf-8'))
+vzyata = D.vzyat_derzhimuyu(r9.papka, zapis['osnova'], zapis['obraz'], r9.c, r9.k)
+ok('машину успел взять следующий прогон — снятие под замком перечитывает и не трогает', vzyata and D.snyat_bez_raboty(sost_put(r9), r9.c, r9.k) is None and r9.c.cancels == [],
+   f'{r9.c.cancels}')
 komandy = [D.komanda_starta('m'), D.komanda_starta('m', smenit=True)]
 ok('команды запуска воркера разбираются оболочкой (sh и bash)', all(subprocess.run([sh, '-n', '-c', k]).returncode == 0 for k in komandy for sh in ('sh', 'bash')))
 
