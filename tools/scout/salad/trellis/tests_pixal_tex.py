@@ -848,5 +848,39 @@ finally:
     else:
         sys.modules['torch'] = torch_keep
 
+print('[oom] улики нехватки памяти карты — в ответ задания (совет 325)')
+_keep = (sys.modules.get('torch'), W.JOBS_DIR, W.OUT, getattr(W, 'BACKEND', None))
+with tempfile.TemporaryDirectory() as _d:
+    _cuda = types.SimpleNamespace(memory_summary=lambda: 'СВОДКА', mem_get_info=lambda: (26 * 2 ** 30, 31 * 2 ** 30),
+                                  memory=types.SimpleNamespace(_snapshot=lambda: {'allocator_settings': {'expandable_segments': False}}))
+    sys.modules['torch'] = types.SimpleNamespace(cuda=_cuda)
+    W.JOBS_DIR, W.OUT = _d, os.path.join(_d, 'out')
+
+    class _Padaet:
+        def generate(self, img, body, path):
+            raise RuntimeError(body['err'])
+
+    W.BACKEND = _Padaet()
+    from PIL import Image as _Image
+    _res = {}
+    for _jid, _err in (('a', 'CUDA out of memory. Tried to allocate 24.00 MiB'), ('b', 'плохой вход')):
+        _Image.new('RGBA', (4, 4)).save(os.path.join(_d, _jid + '.png'))
+        with open(os.path.join(_d, _jid + '.req.json'), 'w', encoding='utf-8') as f:
+            json.dump({'err': _err}, f)
+        W.run_job(_jid)
+        with open(os.path.join(_d, _jid + '.res.json'), encoding='utf-8') as f:
+            _res[_jid] = json.load(f)
+    _u = (_res['a'].get('diag') or {}).get('cuda_oom') or {}
+    ok('OOM: в ответе сводка аллокатора, свободно/всего и настройки', _u.get('memory_summary') == 'СВОДКА' and _u.get('mem_get_info') == [26 * 2 ** 30, 31 * 2 ** 30]
+       and _u.get('allocator_settings') == {'expandable_segments': False} and _res['a']['diag']['fatal'] is False, str(_res['a'].get('diag')))
+    ok('не OOM — без улик', 'diag' not in _res['b'] and _res['b']['status'] == 'failed', str(_res['b'].get('diag')))
+    _cuda.memory_summary = lambda: (_ for _ in ()).throw(RuntimeError('нет CUDA'))
+    ok('сбой сбора задание не роняет', W.oom_evidence()['memory_summary'].startswith('не снято'))
+if _keep[0] is None:
+    sys.modules.pop('torch', None)
+else:
+    sys.modules['torch'] = _keep[0]
+W.JOBS_DIR, W.OUT, W.BACKEND = _keep[1:]
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
