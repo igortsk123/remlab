@@ -1,6 +1,7 @@
 """Общий счёт денег конвейера по всем папкам партии (директор 13.12): потолок — на конвейер, а не на папку.
 
-В папке счёта — по файлу на папку прогона: `{"papka", "potolok", "potracheno"}`. Траты берём из паспортов этой папки (запомненное число — если папку убрали).
+В счёте — папки, по которым страница считает конвейер (`konvejery.json` → `progony` по `klyuch`), и все папки партий, записанные в папке счёта
+(по файлу на папку: `{"papka", "potolok", "potracheno"}`). Траты берём из паспортов (запомненное число — если папку убрали).
 Пока прогон идёт, он держит замок на своём файле, и весь его неистраченный потолок занят для остальных: три группы, пущенные сразу, вместе не выйдут за число конвейера.
 """
 import contextlib
@@ -9,6 +10,15 @@ import glob
 import hashlib
 import json
 import os
+
+NASTROJKA_STRANICY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'konvejery.json')
+
+
+def papki_konvejera(konvejer: str) -> list:
+    """Папки прогонов конвейера — тот же список, что у `stranica_konvejerov` (пути с ~ и *)."""
+    with open(NASTROJKA_STRANICY, encoding='utf-8') as f:
+        maski = [m for k in json.load(f)['konvejery'] if k['klyuch'] == konvejer for m in k.get('progony') or []]
+    return sorted({p for m in maski for p in glob.glob(os.path.expanduser(m), recursive=True)})
 
 
 class Zanyato(RuntimeError):
@@ -32,7 +42,7 @@ def _zanyat(f) -> bool:
 
 
 @contextlib.contextmanager
-def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float, potolok_papki: float, potracheno):
+def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float, potolok_papki: float, potracheno, papki=()):
     """→ (потолок этого прогона на его папку, с прежними тратами; строка для журнала). `potracheno(папка)` — траты по паспортам."""
     d = os.path.join(os.path.expanduser(papka_scheta), konvejer)
     os.makedirs(d, exist_ok=True)
@@ -41,15 +51,19 @@ def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float
     with open(os.path.join(d, '.obshchij.lock'), 'w') as obshchij:
         fcntl.flock(obshchij, fcntl.LOCK_EX)                                     # счёт и бронь — по одному прогону за раз
         chuzhoe = zanyato = 0.0
+        uchteny = {papka}
         for put in glob.glob(os.path.join(d, '*.json')):
             if put == moj_put:
                 continue
             with open(put, 'r+', encoding='utf-8') as f:
                 zap = json.load(f)
+                uchteny.add(zap['papka'])
                 p = max(potracheno(zap['papka']), float(zap.get('potracheno', 0.0)))
                 chuzhoe += p
                 if _zanyat(f):
                     zanyato += max(0.0, float(zap['potolok']) - p)
+        for p in {os.path.realpath(x) for x in papki} - uchteny:                 # прогоны до этого счёта и пробы: папки страницы конвейера
+            chuzhoe += potracheno(p)
         moj = open(moj_put, 'a+', encoding='utf-8')
         try:
             fcntl.flock(moj, fcntl.LOCK_EX | fcntl.LOCK_NB)

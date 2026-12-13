@@ -13,7 +13,7 @@
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
 • Платная ПАРТИЯ (≥ vorota_ot_tovarov) — только из main без правок в коде (код выхода 5), с воротами и общим потолком конвейера по всем папкам (schet.py).
   Проба меньше — можно из ветки, в сводке `proba_ne_s_main`. Числа — rules/konvejery-75.json.
-• Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
+• Потолок денег `--potolok` (долл., на папку прогона; у партии он же общий на конвейер по всем папкам): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
 • Замок по СПИСКУ (`zamok.py`): товар того же конвейера (имя файла шагов) не считается двумя прогонами сразу даже из разных папок — отказ, код выхода 3.
@@ -829,7 +829,7 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=None, help='потолок денег на папку прогона (с учётом прежних запусков), долл.; число конвейера — в rules/konvejery-75.json, ключом можно только уменьшить')
+    ap.add_argument('--potolok', type=float, default=None, help='потолок денег на папку прогона (с учётом прежних запусков), долл.; у партии — ещё и общий на конвейер по всем папкам; число — в rules/konvejery-75.json, ключом только уменьшить')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
@@ -871,7 +871,8 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    schet = SCH.dolya(papka_scheta, KLYUCH_KONVEJERA.get(cfg['konvejer'], cfg['konvejer']), a.papka, potolok_pravil, potolok, potracheno_v_papke) \
+    klyuch = KLYUCH_KONVEJERA.get(cfg['konvejer'], cfg['konvejer'])
+    schet = SCH.dolya(papka_scheta, klyuch, a.papka, potolok_pravil, potolok, potracheno_v_papke, SCH.papki_konvejera(klyuch)) \
         if partiya else contextlib.nullcontext((potolok, ''))
     try:
         with schet as (potolok, stroka_scheta):

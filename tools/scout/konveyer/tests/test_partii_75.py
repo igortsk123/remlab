@@ -58,6 +58,9 @@ def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.j
     pr['schet_deneg'] = str(tmp_path / 'schet')                        # общий счёт — во временной папке, не в боевой
     (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
     monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
+    if not os.path.exists(tmp_path / 'stranica.json'):                    # папки страницы конвейера — тоже не боевые
+        (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': []}), encoding='utf-8')
+    monkeypatch.setattr(SCH, 'NASTROJKA_STRANICY', str(tmp_path / 'stranica.json'))
     monkeypatch.setattr(R.K, 'ne_s_main', lambda: net)
     monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: vidno.append(k) or {'tovarov': n, 'itogi': {}, 'potracheno': 0.0})
     rc = R.main(['--spisok', str(sp), '--papka', str(tmp_path / 'p'), '--dop', str(df), '--shagi', os.path.join(os.path.dirname(R.__file__), shagi), *klyuchi])
@@ -141,3 +144,21 @@ def test_partiya_beryot_potolok_iz_obshchego_scheta(tmp_path, monkeypatch, capsy
     assert _zapusk(tmp_path, monkeypatch, 10)[1].potolok == 0.5
     assert 'деньги конвейера k1' in capsys.readouterr().out
     assert _zapusk(tmp_path, monkeypatch, 9)[1].potolok == 3.0, 'проба — под своим потолком на папку'
+
+
+def test_v_schyote_vse_papki_stranicy_konvejera(tmp_path, monkeypatch, capsys):
+    for imya, dollary in (('progon-1', 1.5), ('progon-2', 1.0)):
+        _trata(tmp_path / imya, dollary)
+    (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': [{'klyuch': 'k1', 'progony': [str(tmp_path / 'progon-*')]},
+                                                                     {'klyuch': 'k2', 'progony': []}]}), encoding='utf-8')
+    assert _zapusk(tmp_path, monkeypatch, 10)[1].potolok == 0.5, 'траты прежних папок конвейера — до запуска'
+    assert 'в других папках 2.50' in capsys.readouterr().out
+    assert _zapusk(tmp_path, monkeypatch, 10)[1].potolok == 0.5, 'повтор не считает свою папку дважды'
+    assert _zapusk(tmp_path, monkeypatch, 10, shagi='shagi-k2.json')[1].potolok == 3.0
+    assert [os.path.basename(p) for p in SCH.papki_konvejera('k1')] == ['progon-1', 'progon-2']
+
+
+def test_spisok_papok_iz_nastrojki_stranicy():
+    for k in ('k1', 'k2', 'k3', 'k4'):
+        with open(SCH.NASTROJKA_STRANICY, encoding='utf-8') as f:
+            assert any(x['klyuch'] == k and x['progony'] for x in json.load(f)['konvejery']), k
