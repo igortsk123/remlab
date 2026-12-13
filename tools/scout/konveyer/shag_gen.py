@@ -481,8 +481,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         if put == 'odno' and obraz_k1(dop) != (dop.get('gen_image') or IMAGE):
             gen['obraz_zapuska'] = obraz_k1(dop)
         popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
-        if not pogashena:
-            gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
+        gen['predupr'] = '' if pogashena else 'гашение группы не подтверждено — проверить руками'      # '' перекрывает старое предупреждение: паспортные поля шага сливаются (slit_polya), ключ без значения жил бы вечно (13.12)
         vnimanie = _vnimanie([j for j in jobs if _tovar_zadaniya(j, nomer, k)])
         if vnimanie:
             gen['vnimanie'] = vnimanie

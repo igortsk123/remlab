@@ -479,6 +479,22 @@ def test_peredelka_ne_godem_i_limity():
         assert 'неизвестный шаг' in s['tovary'][N3]['prichina']
 
 
+def test_peredelka_na_shag_kotorogo_net_v_poryadke_ne_ne_goden():
+    """13.12 (к1-gen, порядок без put): povtor вернул put (рычаг «другое фото») — это не «неизвестный шаг» и не «не годен»: переделку не пробовали → ne_godem = false, причина словами.
+    Шаг, которого не знает и сам povtor, остаётся ошибкой с прежним текстом."""
+    import types
+    pas = types.SimpleNamespace(d={'popytki': [], 'shagi': [{'imya': 'forma', 'status': 'ne_proshla', 'prichina': 'dyra: провал'}]})
+    kt = K.Kontekst('x', versiya_koda='t', dop={})
+    cfg = {**CFG, 'poryadok': ['gen', 'forma']}
+    otkaz = {'imya': 'forma', 'status': 'ne_proshla'}
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'put', {'rychag': 'drugoe_foto'}, 'дыра → другое фото', rychag='drugoe_foto'), otkaz, cfg)
+    assert r is None and okonchatelno is False and 'нет' in pochemu and "'put'" in pochemu and 'gen, forma' in pochemu and 'неизвестный' not in pochemu, pochemu
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'net-takogo', {'rychag': 'x'}), otkaz, cfg)
+    assert r is None and okonchatelno is True and 'неизвестный шаг' in pochemu, pochemu
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'put', {'rychag': 'drugoe_foto'}), otkaz, CFG)
+    assert r is not None and r['vernut_na'] == 'put', 'в порядке с put переделка идёт как раньше'
+
+
 def test_tot_zhe_otkaz_dvazhdy_stop():
     """Приёмка 93 P1: зерно меняется, отказ тот же («дыра») → генераций 2, а не 3; причина и отказ {shag, kod} записаны в паспорт."""
     with remlab_tmp.tmpdir('konv-') as d:

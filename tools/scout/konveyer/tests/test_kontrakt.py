@@ -277,6 +277,41 @@ def test_polya_popytki_dollary():
         assert raises(K.KontraktError, p.zapisat_shag, 'chuzhoj', K.Rezultat('proshla'), 'h', PORYADOK)
 
 
+def test_pole_shaga_zamenyaetsya_celikom_staryj_uslovnyj_klyuch_ne_zhivet():
+    """13.12: условные ключи поля (gen.forma_glb, put.ne_mv, put.pozy, gen.predupr) пишутся не каждым запуском; слияние со старым оставляло ключ прошлого запуска. Поле шага — целиком."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        rez = rez_fayla(papka, 'rgba', 'png')
+        rez.pasport = {'put': {'put': 'odno', 'ne_mv': 'один ракурс', 'pozy': {'vidy': ['a']}, 'prichina': 'не mv'}, 'gen': {'seed': 42, 'forma_glb': '/x/forma.glb', 'predupr': 'старое'},
+                       'vhod': {'foto': ['s1'], 'zerkalo': 'x'}}
+        p.zapisat_shag('a', rez, 'h1', PORYADOK)
+        assert p.d['put']['ne_mv'] and p.d['gen']['forma_glb'] and p.d['vhod']['zerkalo']
+        rez2 = rez_fayla(papka, 'rgba', 'png2')
+        rez2.pasport = {'put': {'put': 'mv', 'prichina': '3 ракурса'}, 'gen': {'seed': 43}, 'vhod': {'foto': ['s1', 's2']}}
+        p.zapisat_shag('a', rez2, 'h2', PORYADOK)
+        assert p.d['put'] == {'put': 'mv', 'prichina': '3 ракурса'}, p.d['put']
+        assert p.d['gen'] == {'seed': 43}, p.d['gen']
+        assert p.d['vhod'] == {'foto': ['s1', 's2']}, p.d['vhod']
+        rez3 = rez_fayla(papka, 'rgba', 'png3')                       # шаг, не отдавший поле (ничего не пишет в паспорт), прежнее не трогает
+        p.zapisat_shag('a', rez3, 'h3', PORYADOK)
+        assert p.d['gen'] == {'seed': 43} and p.d['put']['put'] == 'mv'
+
+
+def test_shag_pishushchij_polya_chastyami_ne_teryaet_svoyo():
+    """Один шаг отдаёт ВСЕ свои поля в одном `Rezultat.pasport` (put + vhod у `shag_put`, gen у `shag_gen*`): ни одно из них после замены не пропадает, поля разных шагов друг друга не затирают."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        papka = os.path.join(d, 't')
+        p = P.Pasport.otkryt(papka, NOMER)
+        a = rez_fayla(papka, 'rgba', 'png')
+        a.pasport = {'put': {'put': 'mv', 'obhod': True}, 'vhod': {'foto': ['s1'], 'razmery': {'sh': 1}}}
+        p.zapisat_shag('a', a, 'h1', PORYADOK)
+        b = K.Rezultat('proshla', vyhod={}, pasport={'gen': {'seed': 42, 'gruppa': 'g'}})
+        p.zapisat_shag('b', b, 'h2', PORYADOK)
+        assert p.d['put'] == {'put': 'mv', 'obhod': True} and p.d['vhod']['razmery'] == {'sh': 1}, 'поля шага put пережили запись шага gen'
+        assert p.d['gen'] == {'seed': 42, 'gruppa': 'g'}
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith('test_') and callable(f)]
     bad = 0
