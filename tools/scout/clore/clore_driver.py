@@ -34,7 +34,6 @@ import math
 import os
 import shlex
 import socket
-import statistics
 import subprocess
 import sys
 import threading
@@ -49,6 +48,7 @@ for _p in (HERE, SALAD, os.path.join(SALAD, 'trellis')):
     if _p not in sys.path:
         sys.path.append(_p)
 import clore_api as CA  # noqa: E402
+from clore_api import vhod_mbit  # noqa: E402
 
 PORTY = {'22': 'tcp'}                                  # воркер ходит только через ssh-туннель, порт 8000 наружу не открываем
 KLYUCH_SSH = '~/.ssh/clore_ed25519'
@@ -148,22 +148,6 @@ def vremya_zagruzki_s(obraz_gib: float | None, down_mbit: float | None) -> float
     return obraz_gib * 2 ** 30 * 8 / (down_mbit * 1e6)
 
 
-def vhod_mbit(server: dict) -> dict:
-    """Вход по замерам Clore: `test_history` — «тип|время|вниз|вверх» (обычно 5 последних), `net.down` — только свежий. Берём МЕНЬШЕЕ из медианы и свежего
-    (у 85137 медиана 902 — из старых замеров, свежие 75 и 567)."""
-    net = (server.get('specs') or {}).get('net') or {}
-    zamery = []
-    for z in net.get('test_history') or []:
-        p = str(z).split('|')
-        try:
-            zamery.append((float(p[1]), float(p[2])))
-        except (IndexError, ValueError):
-            continue
-    svezhiy = max(zamery)[1] if zamery else float(net.get('down') or 0)
-    mediana = statistics.median(v for _t, v in zamery) if zamery else svezhiy
-    return {'vhod': min(mediana, svezhiy), 'mediana': mediana, 'svezhiy': svezhiy}
-
-
 def opisanie(server: dict, belye: dict) -> str:
     r, v = server.get('rating') or {}, vhod_mbit(server)
     return (f'машина {server.get("id")}: {CA.cena_v_sutki(server) / 24:.3f} долл/ч, рейтинг {float(r.get("avg") or 0):.1f}×{r.get("cnt")}, '
@@ -176,9 +160,8 @@ def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str = KAR
     n, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
     chernye, belye = chitat_spisok(papka, CHERNYJ), chitat_spisok(papka, BELYJ)
-    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=0, ocenok=int(n['otzyvov_min']))
-          if s.get('id') not in chernye and float((s.get('rating') or {}).get('avg') or 0) >= n['reyting_min']
-          and vhod_mbit(s)['vhod'] >= n['vhod_min_mbit'] and CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
+    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'])
+          if s.get('id') not in chernye and CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
 
 

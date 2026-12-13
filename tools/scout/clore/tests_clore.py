@@ -102,6 +102,16 @@ def test_otbor_serverov():
     assert ids == [10, 2, 1], ids
 
 
+def test_otbor_po_slovu_vladeltsa():
+    """TG 6158: вход ≥300 (меньшее из медианы замеров и свежего), рейтинг ≥4,5 от ≥5 оценок — то же и у пробы, без настроек драйвера."""
+    staryy = server(1)
+    staryy['specs']['net']['test_history'] = ['S|1|900|50', 'S|2|900|50', 'S|3|75|50']      # медиана 900, свежий 75
+    slabyy = {**server(2), 'rating': {'avg': 4.4, 'cnt': 90}}
+    malo = {**server(3), 'rating': {'avg': 5.0, 'cnt': 4}}
+    rovno = {**server(4, down=300), 'rating': {'avg': 4.5, 'cnt': 5}}
+    assert [x['id'] for x in CA.podhodyat([staryy, slabyy, malo, rovno])] == [4]
+
+
 def test_telo_zakaza():
     b = CP.telo_zakaza(server(5, price=9.6), 'img@sha256:x', 'ssh-ed25519 AAAA remlab-clore', 2)
     assert b['renting_server'] == 5 and b['type'] == 'on-demand' and b['currency'] == 'USD-Blockchain' and b['rental_hours'] == 2 and b['required_price'] == 9.6
