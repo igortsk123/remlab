@@ -190,12 +190,19 @@ def drajver_trellis(dop: dict) -> list:
     if not na_clore(dop):
         return [TRELLIS]
     cena, konvejer = dop.get('clore_cena_max_h'), dop.get('clore_konvejer')
-    return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else []), *(['--konvejer', str(konvejer), '--mashin', str(clore_mashin(dop))] if konvejer else [])]
+    return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else []), *(['--konvejer', str(konvejer)] if konvejer else []),
+            *(['--mashin', str(clore_mashin(dop))] if konvejer or clore_mashin(dop) > 1 else [])]
 
 
 def clore_mashin(dop: dict) -> int:
     """Сколько машин Clore можно конвейеру одновременно — ключ `clore_mashin` настроек конвейера (к4 — 1, к3 — до 3, владелец TG 5995)."""
     return max(1, int((dop or {}).get('clore_mashin') or 1))
+
+
+def porcii_clore(spisok: list, dop: dict) -> list:
+    """Clore: поровну на `clore_mashin` машин, как у к3 (TG 6180); меньше 4 товаров на развёртывание машины не делим."""
+    n = max(1, min(clore_mashin(dop), len(spisok) // 4))
+    return [spisok[i::n] for i in range(n)] if spisok else []
 
 
 def potolok_clore(potolok: float, ostatok: float) -> float:
@@ -511,8 +518,8 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     gruppy: dict = {}
     for x in gotovye:
         gruppy.setdefault((x['put'], x['variant'], x['seed']), []).append(x)
-    # Clore: одна машина на основу и своя оплата развёртывания на каждый заказ — вся клетка одной пачкой, пачки по очереди
-    zadaniya = [porciya for lst in gruppy.values() for porciya in ([lst] if clore else _porcii(lst, dop))]
+    # Clore: своя оплата развёртывания на каждый заказ — клетка делится только на число машин конвейера (`clore_mashin`), не по paket.max
+    zadaniya = [porciya for lst in gruppy.values() for porciya in (porcii_clore(lst, dop) if clore else _porcii(lst, dop))]
     vsego = sum(len(p) for p in zadaniya) or 1
     ostatok = max(kontekst.ostatok(), 0.0)
     na_tovar = float(dop.get('gen_potolok', GEN_POTOLOK))

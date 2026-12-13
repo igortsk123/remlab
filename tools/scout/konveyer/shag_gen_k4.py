@@ -171,7 +171,7 @@ bez_mashiny = KD.est
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
-    """Все товары — пачками по числу названных групп (одна группа — одна машина на весь список). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
+    """Все товары — пачками по числу названных групп (Salad: одна группа — одна машина; Clore: `clore_mashin` машин). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
     dop = kontekst.dop or {}
     try:
         clore = G.na_clore(dop)
@@ -187,9 +187,12 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     po_zernu: dict = {}
     for x in gotovye:
         po_zernu.setdefault(x['seed'], []).append(x)
-    gruppy = ['clore'] if clore else list(dop.get('gen_gruppy') or [])         # Clore: одна машина на основу; пусто — тогда и готовых заданий нет
+    gruppy = ['clore'] * G.clore_mashin(dop) if clore else list(dop.get('gen_gruppy') or [])   # пусто — тогда и готовых заданий нет
     zadaniya = []
     for spisok in po_zernu.values():
+        if clore:
+            zadaniya += G.porcii_clore(spisok, dop)
+            continue
         razmer = -(-len(spisok) // len(gruppy))
         zadaniya += [spisok[n:n + razmer] for n in range(0, len(spisok), razmer)]
     vsego = sum(len(p) for p in zadaniya) or 1
@@ -200,7 +203,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         i, p = i_p
         try:
             potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
-            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok) if clore else potolok, gruppy[i % len(gruppy)])
+            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok / max(1, min(len(gruppy), len(zadaniya)))) if clore else potolok, gruppy[i % len(gruppy)])
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
     if zadaniya:

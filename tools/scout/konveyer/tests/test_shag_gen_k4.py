@@ -340,6 +340,28 @@ def test_u_kazhdoj_ploshchadki_svoj_env_i_ozhidanie(tmp_path):
         G.PLOSHCHADKA_FAYL = bylo
 
 
+def test_na_clore_pachka_delitsya_na_mashiny(tmp_path):
+    """TG 6180: `clore_mashin` машин — столько заказов разом, товар ровно в одной пачке; мало товаров — машин меньше."""
+    nomera = [f'112923:50000000000000000{i:02d}' for i in range(12)]
+    rows = {}
+    for nomer in nomera:
+        p = os.path.join(VYR, nomer.replace(':', '_') + '.rgba.png')
+        shutil.copyfile(os.path.join(VYR, NOMERA[0].replace(':', '_') + '.rgba.png'), p)
+        rows[nomer] = {'role': 'диван', 'name': nomer, 'input_png_sha256': K.sha_fayla(p)}
+    with open(tmp_path / 'inputs.json', 'w', encoding='utf-8') as f:
+        json.dump(rows, f, ensure_ascii=False)
+    for tovarov, mashin, razmery in ((12, 3, [4, 4, 4]), (12, 1, [12]), (7, 3, [7])):
+        d = Drajver()
+        kt = kontekst(d, vyrezki=str(tmp_path), gen_image=None, ploshchadka='clore', clore_mashin=mashin)
+        r = G4.run_paket(tovary(kt, nomera[:tovarov]), kt)
+        starty = [c for c in d.komandy if '--stop-only' not in c]
+        pachki = [c[c.index('--skus') + 1:c.index('--seed')] for c in starty]
+        assert sorted(map(len, pachki)) == razmery and sorted(sum(pachki, [])) == nomera[:tovarov]
+        assert [x.status for x in r.values()] == ['proshla'] * tovarov
+        assert len({c[c.index('--suffix') + 1] for c in starty}) == len(razmery)
+        assert all(('--mashin' in c) == (mashin > 1) for c in starty)
+
+
 def test_shagi_k4_otlichaetsya_tolko_gen():
     papka = os.path.dirname(os.path.abspath(G4.__file__))
     with open(os.path.join(papka, 'shagi.json'), encoding='utf-8') as f:
