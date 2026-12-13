@@ -299,7 +299,7 @@ def test_chasti_bez_formy_govorit_chto_vhoda_net(tmp_path):
 def test_platnyj_drajver_ne_nasleduet_chuzhoj_slot(tmp_path, monkeypatch):
     """13.12: прогон под heavy-slot без --prio — вложенная обёртка своего билета не брала, и драйвер частей отказывал «приоритет None, нужен 2»."""
     vyzovy = []
-    monkeypatch.setattr(S.subprocess, 'run', lambda cmd, **kw: vyzovy.append(kw['env']) or types.SimpleNamespace(returncode=0))
+    monkeypatch.setattr(S.subprocess, 'run', lambda cmd, **kw: vyzovy.append({k: v for k, v in kw['env'].items() if k != 'HEAVY_SLOT_OTKAZ'}) or types.SimpleNamespace(returncode=0))   # метка отказа слота — своя на запуск
     monkeypatch.setenv('HEAVY_SLOT_HELD', '123')
     env = {'HEAVY_SLOT_HELD': '123', 'X': '1'}
     S.zapusk_po_umolchaniyu(['slot', '--apply'], str(tmp_path / 'a.log'), env, str(tmp_path))

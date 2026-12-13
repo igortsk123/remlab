@@ -213,6 +213,17 @@ CANCEL_RC = 125                                 # как у `timeout`-семей
 DISK_LOW_RC = 3                                   # T-20261123-35: свободно на / меньше порога (rules/dev-disk.json start_min_free_gb) — тяжёлое не стартует
 
 
+def _otmetit_otkaz(prichina: str) -> None:
+    """Команду НЕ запустили (диск, очередь, отмена): причина — в файл из `HEAVY_SLOT_OTKAZ`, если вызывающий его назвал. Код 3 бывает и у самой команды."""
+    p = os.environ.get('HEAVY_SLOT_OTKAZ')
+    if p:
+        try:
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write(' '.join(prichina.split()) + '\n')
+        except OSError:
+            pass
+
+
 def _disk_guard(label: str):
     """Сторож места перед слотом (`disk_guard.check`: ❗ в журнал и в Telegram, порог — правила). Нет модуля рядом (урезанная копия) — не мешаем.
     Отказ → DiskLow (в `run` — rc 3). `DISK_GUARD=0` в окружении выключает осознанно (уборка/перенос на HDD — сами освобождают место)."""
@@ -2703,14 +2714,17 @@ def run(argv: list) -> int:
             log(label, f'команда завершилась rc={rc}')
             return 128 - rc if rc < 0 else rc
     except SlotCancelled:
+        _otmetit_otkaz(f'{label}: отменён (--cancel)')
         print(f'heavy-slot: {label} отменён (--cancel) — команда не запущена', file=sys.stderr)
         return CANCEL_RC
     except SlotTimeout:
+        _otmetit_otkaz(f'{label}: не дождался очереди или памяти')
         print(f'heavy-slot: {label} не дождался очереди/памяти (--timeout) — команда не запущена', file=sys.stderr)
         return TIMEOUT_RC
     except RuntimeError as e:
         if e.__class__.__name__ != 'DiskLow':
             raise
+        _otmetit_otkaz(str(e))
         log(label, str(e))
         print(f'heavy-slot: {e}', file=sys.stderr)
         return DISK_LOW_RC

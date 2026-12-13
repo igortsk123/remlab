@@ -14,6 +14,7 @@ import json
 import os
 
 from . import kontrakt as K
+from . import pamyat as PM
 
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
 FAJL = os.path.join('kodom', 'zapas.glb')
@@ -24,8 +25,11 @@ TOLSHCHINA_KOVRA_SM = 1.0            # ковру вместо коробки �
 KOVER_BEZ_RAZMERA_SM = 100.0         # сторона условной плиты, когда не известны ни Ш, ни Г
 
 
-def schitat_sboj(pas, imya: str, status: str) -> None:
-    """Шаг ВЫЗВАЛИ, а результата нет. «Не запускался» (потолок, --suho, отказ выше) сюда не попадает — зовёт только место вызова."""
+def schitat_sboj(pas, imya: str, status: str, prichina: str = '') -> None:
+    """Шаг ВЫЗВАЛИ, а результата нет. «Не запускался» (потолок, --suho, отказ выше) сюда не попадает — зовёт только место вызова.
+    «Ждёт ресурса» — не сбой товара: иначе два забитых диска подменяли бы модель коробкой."""
+    if PM.zhdet_li(prichina):
+        return
     sboi = pas.d.get('sboi') or {}
     if status in ('ne_proshla', 'ne_provereno'):
         pas.d['sboi'] = {**sboi, imya: int(sboi.get(imya, 0)) + 1}
@@ -46,6 +50,8 @@ def pochemu_nuzhna(pas, fayly: dict, potolok: float) -> str:
         if not z or z['status'] not in ('ne_proshla', 'ne_provereno'):
             continue
         prichina = str(z.get('prichina') or 'причина не названа')
+        if PM.zhdet_li(prichina):
+            continue
         ochered = potolok > 0 and ('потолок денег' in prichina or 'предохранитель' in prichina)
         if imya == 'put' or int(sboi.get(imya, 0)) >= SBOEV_DO_ZAPASA or (imya == 'gen' and ochered):
             return f'не дошёл: {imya} — {prichina}'

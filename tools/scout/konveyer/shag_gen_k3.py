@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from tools.scout.konveyer import kodom as KD
 from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import pamyat as PM
 from tools.scout.konveyer import poza as Z
 from tools.scout.konveyer import shag_gen as G
 from tools.scout.konveyer import shag_put as PUT
@@ -235,9 +236,12 @@ def _povernut_fayl(glb: str) -> None:
 
 def _kod(kontekst, cmd: list, log: str) -> int:
     try:
-        return _zapusk(kontekst)(cmd, log, _env(), G.TRELLIS_DIR)
+        rc = _zapusk(kontekst)(cmd, log, _env(), G.TRELLIS_DIR)
     except Exception:  # noqa: BLE001
         return -1
+    if rc == PM.RC_ZHDET:                    # не запускали: это не «позы нет» и не «швы не резали» — товар ждёт, в покраску не идёт
+        raise PM.ZhdetResursa(f'{os.path.basename(cmd[1])} не запускался (журнал k3/k3.log)')
+    return rc
 
 
 def _bez_plity(x: dict, rol: str, papka: str) -> None:

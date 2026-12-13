@@ -403,6 +403,11 @@ def _otvet_shaga(rez) -> K.Rezultat:
 
 
 def _vyzvat(f, tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
+    s = len(PM.OTKAZY)
+    return PM.po_resursu({tovar.nomer: _vyzvat_shag(f, tovar, kontekst)}, [tovar], s)[tovar.nomer]
+
+
+def _vyzvat_shag(f, tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     try:
         return _otvet_shaga(f(tovar, kontekst))
     except K.NetFayla as e:
@@ -418,7 +423,7 @@ def _vyzvat_odin(R: dict, slot: PM.Slot, st: Sostoyanie, kontekst: K.Kontekst) -
     if R['pamyat'] > 0:
         otkaz = slot.vzyat()
         if otkaz:
-            return K.ne_provereno(otkaz)
+            return PM.zhdet(otkaz)
         rez = PM.v_processe(R['sh']['modul'], st.tovar, kontekst)
         if rez is not None:
             return rez
@@ -428,20 +433,21 @@ def _vyzvat_odin(R: dict, slot: PM.Slot, st: Sostoyanie, kontekst: K.Kontekst) -
 def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
     """`run_paket(tovary, kontekst) -> {номер: Rezultat}` ОДИН раз на всех, кому шаг нужен. → {номер: Rezultat}; нет ответа на товар / сбой — ne_provereno."""
     tovary = [s.tovar for s in sostoyaniya]
+    nachalo = len(PM.OTKAZY)
     try:
         otvet = f_paket(tovary, kontekst)
         if not isinstance(otvet, dict):
             raise K.KontraktError(f'run_paket вернул {type(otvet).__name__}, а не словарь {{номер: Rezultat}}')
     except Exception as e:  # noqa: BLE001
         pr = f'сбой пакета: {type(e).__name__}: {str(e)[:200]}'
-        return {s.nomer: K.ne_provereno(pr) for s in sostoyaniya}
+        return PM.po_resursu({s.nomer: K.ne_provereno(pr) for s in sostoyaniya}, tovary, nachalo)
     out = {}
     for s in sostoyaniya:
         if s.nomer not in otvet:
             out[s.nomer] = K.ne_provereno('run_paket не вернул результата по этому товару')
         else:
             out[s.nomer] = _otvet_shaga(otvet[s.nomer])
-    return out
+    return PM.po_resursu(out, tovary, nachalo)
 
 
 def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: float, cfg: dict, kontekst: K.Kontekst) -> None:
@@ -527,7 +533,7 @@ def _schitat_na_salad(R: dict, ochered: list, salad: dict, sostoyaniya: list, cf
                 t0 = time.time()
                 rez = _vyzvat_odin(R, slot, st, kontekst)
             _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
-            ZP.schitat_sboj(st.pas, imya, rez.status)
+            ZP.schitat_sboj(st.pas, imya, rez.status, rez.prichina)
     finally:
         slot.otpustit()
 
@@ -558,7 +564,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
                         rez = _vyzvat_odin(R, slot, st, kontekst)
                     _zapisat_rez(st, imya, rez, vsha, t0, cfg, kontekst)
                     if vid == 'vyzvat' and not kontekst.suho:
-                        ZP.schitat_sboj(st.pas, imya, rez.status)
+                        ZP.schitat_sboj(st.pas, imya, rez.status, rez.prichina)
             finally:
                 slot.otpustit()
             if na_salad:
@@ -593,7 +599,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
             if not kontekst.suho:
-                ZP.schitat_sboj(st.pas, imya, otvety[st.nomer].status)
+                ZP.schitat_sboj(st.pas, imya, otvety[st.nomer].status, otvety[st.nomer].prichina)
 
 
 # ---------- петля переделки (совет 91, § 6 разбивки; владелец TG 5545: «не прошёл — конвейер сам заворачивает на переделку») ----------

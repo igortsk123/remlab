@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 
 from PIL import Image, ImageDraw
 
@@ -22,6 +23,8 @@ remlab_tmp.use('test_shag_gen_k4')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import shag_gen_k4 as G4  # noqa: E402
+from tools.scout.konveyer import run as RUN  # noqa: E402
+from tools.scout.konveyer import shag_gen as G  # noqa: E402
 
 TMP = tempfile.mkdtemp(prefix='sh-k4-')
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)
@@ -387,6 +390,14 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
             s['shagi'][imya]['vhod'] = [x if x != 'glb_shvy' else 'glb_forma' for x in s['shagi'][imya]['vhod']]
     assert a == b
     assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']
+
+
+def test_disk_polon_ne_brak_k4(disk_polon):
+    """TG 2671: heavy-slot не запустил драйвер к4 — «ждёт ресурса», не брак."""
+    kt = kontekst(zapusk=G.zapusk_po_umolchaniyu, gen_python='/bin/true')
+    sost = [types.SimpleNamespace(nomer=t.nomer, tovar=t) for t in tovary(kt, NOMERA[:2])]
+    for r in RUN._vyzvat_paket(G4.run_paket, sost, kt).values():
+        assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: ') and 'диск' in r.prichina and not r.vyhod, r
 
 
 if __name__ == '__main__':

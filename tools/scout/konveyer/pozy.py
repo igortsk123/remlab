@@ -23,6 +23,7 @@ import tempfile
 
 import numpy as np
 
+from . import pamyat as PM
 from . import pozy_geom as G
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,7 +66,7 @@ def zapusk_vggt(paths: list, r: dict) -> dict:
             json.dump({'paths': paths, 'vggt_dir': r['vggt_dir'], 'cores': r['yadra']}, f)
         cmd = ['bash', HEAVY, 'pozy-vggt', '--min-gb', str(r['heavy_gb']), '--cores', str(r['yadra']), '--long', '--timeout', str(r['taim_s']), '--',
                r.get('python') or sys.executable, RUNNER, spec, out]
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=r['taim_s'] + 600)
+        p = PM.zapustit(cmd, capture_output=True, text=True, timeout=r['taim_s'] + 600)
         if p.returncode != 0 or not os.path.isfile(out):
             raise RuntimeError(f'VGGT rc={p.returncode}: {(p.stderr or p.stdout)[-200:].strip()}')
         if kesh:

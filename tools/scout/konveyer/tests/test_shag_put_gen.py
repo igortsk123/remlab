@@ -5,6 +5,8 @@
        сбой/нет GLB → ne_provereno с причиной и деньгами, mv без драйвера → ne_provereno (по одному фото не подставляем), развёрнутый на 180° выход mv; сквозной прогон через run.py: повтор = 0.
     python3 tools/scout/konveyer/tests/test_shag_put_gen.py          (или pytest)"""
 import atexit
+import importlib
+import types
 import io
 import json
 import os
@@ -673,6 +675,15 @@ def main() -> int:
             print('ok', name)
     print(f'{n} passed')
     return 0
+
+
+@pytest.mark.parametrize('konvejer', ['shag_gen', 'shag_gen_k2'])
+def test_disk_polon_ne_brak_k1_k2(konvejer, disk_polon):
+    """TG 2671: heavy-slot не запустил драйвер (диск) — «ждёт ресурса», не брак и не «гашение не подтверждено, причина неизвестна»."""
+    modul = importlib.import_module(f'tools.scout.konveyer.{konvejer}')
+    kt, t = put_i_gen(B, gen_python='/bin/true')
+    r = R._vyzvat_paket(modul.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kt)[t.nomer]
+    assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: ') and 'диск' in r.prichina and not r.vyhod, r
 
 
 if __name__ == '__main__':

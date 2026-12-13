@@ -80,7 +80,7 @@ def komanda(n: dict, spec: str, out: str, grupp: int, cap: float, suf: str) -> t
 def _zapusk(cmd: list, log: str) -> int:
     env = {k: v for k, v in os.environ.items() if k != 'HEAVY_SLOT_HELD'}        # инструмент берёт свой лёгкий замок --prio 2
     with open(log, 'ab') as f:
-        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=REPO, env=env).returncode
+        return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=REPO, env=env).returncode
 
 
 def _dengi(out: str) -> float:

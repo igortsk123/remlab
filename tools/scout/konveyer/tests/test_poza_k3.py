@@ -10,6 +10,8 @@ pytest.importorskip('cv2')
 pytest.importorskip('scipy')
 
 from tools.scout.konveyer import povtor  # noqa: E402
+from tools.scout.konveyer import kontrakt as KT  # noqa: E402
+from tools.scout.konveyer import run as RUN  # noqa: E402
 from tools.scout.konveyer import poza as Z  # noqa: E402
 from tools.scout.konveyer import shag_gen_k3 as G  # noqa: E402
 
@@ -536,3 +538,68 @@ def test_poisk_pozy_po_uproshchennoj_kopii(tmp_path, monkeypatch):
 
     pravila.write_text('{"poza_poisk_granej": 0}')
     assert len(SA.uproshit(m.vertices, m.faces)[1]) == len(m.faces)
+
+
+def _k3_na_diske(tmp_path, **dop):
+    """Один товар к3 с вырезкой и меткой; драйвер и скрипты — /bin/true: настоящего запуска не будет, даже если слот вдруг пустит."""
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
+    kontekst = KT.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'vyrezki': str(vyr), 'gen_python': '/bin/true', **dop})
+    t = _fake_tovar(tmp_path, '1:11')
+    return kontekst, [types.SimpleNamespace(nomer=t.nomer, tovar=t)]
+
+
+def _gotovaya_forma(tmp_path):
+    p = tmp_path / '1_11-1024-43-0.clean.glb'
+    p.write_bytes(b'f')
+    (tmp_path / (p.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
+    return {'1:11': str(p)}
+
+
+def _zhdet(r):
+    assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: ') and 'диск' in r.prichina and not r.vyhod, r
+
+
+def test_disk_polon_ne_brak_k3_forma(tmp_path, disk_polon):
+    kontekst, sost = _k3_na_diske(tmp_path)
+    _zhdet(RUN._vyzvat_paket(G.run_paket, sost, kontekst)['1:11'])
+
+
+def test_disk_polon_ne_brak_k3_pokraska(tmp_path, disk_polon):
+    """Раньше: «не дошёл: покраска не вернула модель» — брак товара."""
+    kontekst, sost = _k3_na_diske(tmp_path, k3_forma=_gotovaya_forma(tmp_path))
+    _zhdet(RUN._vyzvat_paket(G.run_paket, sost, kontekst)['1:11'])
+
+
+def test_disk_polon_ne_brak_k3_poza(tmp_path, disk_polon):
+    """12.12: shape_align не запускался, а товар получал брак «поза формы по фото не найдена (rc=3)»."""
+    hy = tmp_path / 'formy-hy'
+    hy.mkdir()
+    (hy / '1_11-1024-42-0.glb').write_bytes(b'f')
+    kontekst, sost = _k3_na_diske(tmp_path, k3_formy_hy=str(hy))
+    r = RUN._vyzvat_paket(G.run_paket, sost, kontekst)['1:11']
+    _zhdet(r)
+    assert 'shape_align.py не запускался' in r.prichina
+
+
+def test_disk_polon_na_shvah_k3_ne_krasim(tmp_path, disk_polon):
+    """Отказ на прорезке швов читался как «не резали» (тот же код 3) — и неразрезанная форма уходила в платную покраску."""
+    hy = tmp_path / 'formy-hy'
+    hy.mkdir()
+    (hy / '1_11-1024-42-0.glb').write_bytes(b'f')
+    komandy = []
+
+    def zapusk(cmd, log, env, cwd):
+        komandy.append(list(cmd))
+        if cmd[1].endswith('shape_align.py'):
+            open(cmd[cmd.index('--out') + 1], 'wb').write(b'a')
+            open(cmd[cmd.index('--pose') + 1], 'w').write(json.dumps({'R': [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}))
+            return 0
+        return G.G.zapusk_po_umolchaniyu(cmd, log, env, cwd)
+
+    kontekst, sost = _k3_na_diske(tmp_path, k3_formy_hy=str(hy), zapusk=zapusk)
+    r = RUN._vyzvat_paket(G.run_paket, sost, kontekst)['1:11']
+    _zhdet(r)
+    assert 'fasad_shvy.py не запускался' in r.prichina
+    assert [os.path.basename(c[1]) for c in komandy] == ['shape_align.py', 'fasad_shvy.py'], 'в покраску не пошли'

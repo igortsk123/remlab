@@ -150,7 +150,7 @@ def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str
     if '--stop-only' not in cmd and PM.vklyucheno():          # гашение группы очередь не ждёт никогда: это деньги
         cmd = PM.cherez_slot(cmd, 'konv-salad-' + os.path.splitext(os.path.basename(log))[0].removeprefix('salad-'))
     with open(log, 'ab') as f, SL.StorozhLoga(log):           # pass_fds: пока драйвер жив, замок по списку держится и без run.py
-        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env, pass_fds=ZT.fd_dlya_drajverov()).returncode
+        return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env, pass_fds=ZT.fd_dlya_drajverov()).returncode
 
 
 def _suffix(k: str, i: int = 0) -> str:

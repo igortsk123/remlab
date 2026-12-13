@@ -6,9 +6,12 @@
 • Драйвер Salad — лёгкий держатель (`cherez_slot`: --min-gb 0.3 --cores 1 --prio 2): сам он почти ничего не ест и очередь тяжёлых не занимает.
 • Временные файлы тяжёлых шагов — на диске, не в /tmp (tmpfs с квотой: 12.12 форма на модели 50 МБ падала «Disk quota exceeded»).
 Заявка шага — `pamyat_gb` в shagi.json (0 — без слота и без процесса), иначе по модулю из `PO_UMOLCHANIYU`. `KONVEYER_PAMYAT=0` — выключить всё (тесты)."""
+import dataclasses
 import multiprocessing
 import os
+import re
 import signal
+import subprocess
 import sys
 import tempfile
 
@@ -107,6 +110,67 @@ def v_processe(modul: str, tovar, kontekst):
     kod = p.exitcode or 0
     chto = f'сигнал {signal.Signals(-kod).name}' if kod < 0 else f'код выхода {kod}'
     return K.ne_provereno(f'шаг снят системой ({chto}) — вероятно, не хватило памяти; прогон идёт дальше, повтор той же команды досчитает')
+
+
+# ---------- отказ по ресурсу: «ждёт ресурса», НЕ брак товара (владелец 13.12, TG 2671) ----------
+ZHDET = 'ждёт ресурса'
+RC_ZHDET = 75                       # EX_TEMPFAIL: heavy-slot команду не запустил. Его 3 (диск) не годится: у shape_align 3 — «позы нет»
+OTKAZ_ENV = 'HEAVY_SLOT_OTKAZ'      # heavy_slot.py пишет сюда причину, только когда команду НЕ запустил
+OTKAZY: list = []                   # (команда, причина) за процесс; потоки машин только дописывают
+_TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
+
+
+class ZhdetResursa(Exception):
+    """Шаг не должен идти дальше без результата команды, которую не запустили (к3: швы перед платной покраской)."""
+
+
+def zapustit(cmd: list, env: dict | None = None, **kw):
+    """Единственный запуск команды под heavy-slot: слот или диск отказали → returncode RC_ZHDET и запись в OTKAZY. `kw` — как у subprocess.run."""
+    fd, metka = tempfile.mkstemp(prefix='otkaz-')
+    os.close(fd)
+    try:
+        p = subprocess.run(cmd, env={**(os.environ if env is None else env), OTKAZ_ENV: metka}, **kw)
+        with open(metka, encoding='utf-8') as f:
+            prichina = f.read().strip()
+    finally:
+        os.unlink(metka)
+    if prichina and p.returncode != 0:
+        OTKAZY.append(([str(a) for a in cmd], prichina.splitlines()[-1][:200]))
+        p.returncode = RC_ZHDET
+    return p
+
+
+def zhdet(prichina: str, rez: K.Rezultat | None = None) -> K.Rezultat:
+    """«Ждёт ресурса»: ne_provereno (та же команда досчитает), деньги и след прежнего ответа сохранены, файлы не принимаются."""
+    bylo = f' (было: {rez.prichina[:250]})' if rez is not None and rez.prichina else ''
+    tekst = f'{ZHDET}: {prichina} — не брак, повторить той же командой{bylo}'
+    return K.ne_provereno(tekst) if rez is None else dataclasses.replace(rez, status='ne_provereno', prichina=tekst, vyhod={})
+
+
+def zhdet_li(prichina) -> bool:
+    return str(prichina or '').startswith(ZHDET)
+
+
+def _nazvan(cmd: list, tovar) -> bool:
+    papka = str(getattr(tovar, 'papka', '') or '')
+    return tovar.nomer in cmd or bool(papka) and any(a.startswith(os.path.join(papka, '')) for a in cmd)
+
+
+def po_resursu(rezultaty: dict, tovary: list, s_nomera: int) -> dict:
+    """ОДНО место решения для всех шагов и конвейеров: за время вызова шага ресурс отказал (или его след в причине) → неудача товара = «ждёт ресурса».
+    Отказ команды, где назван товар (номер или путь в его папке), касается только названных; команда без товаров — всех. `s_nomera` — len(OTKAZY) до вызова."""
+    novye = [(p, {t.nomer for t in tovary if _nazvan(cmd, t)}) for cmd, p in OTKAZY[s_nomera:]]
+    out = dict(rezultaty)
+    for t in tovary:
+        rez = out.get(t.nomer)
+        if rez is None or rez.status in ('proshla', 'ne_primenyaetsya'):
+            continue
+        prichina = next((p for p, kogo in novye if not kogo or t.nomer in kogo), None)
+        if prichina is None and _TEKST.search(rez.prichina or ''):
+            prichina = 'нет места на диске'
+        if prichina is not None:
+            out[t.nomer] = zhdet(prichina, rez)
+    return out
 
 
 def cherez_slot(cmd: list, metka: str) -> list:

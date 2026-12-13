@@ -19,3 +19,15 @@ def _svoi_zamki_bez_ocheredi(tmp_path_factory):
         mp.setattr(R, '_papki_konvejera', lambda klyuch: [])
         mp.setattr(R.PT, 'RASHOD_CLORE', str(d / 'rashod.tsv'))
         yield
+
+
+@pytest.fixture
+def disk_polon(tmp_path, monkeypatch):
+    """Настоящий heavy-slot отказывает по диску (порог выше любого свободного). Платный драйвер в таких тестах ещё и подменён (`gen_python=/bin/true`)."""
+    pravila = tmp_path / 'dev-disk.json'
+    pravila.write_text(json.dumps({'start_min_free_gb': 10 ** 9, 'start_guard_path': str(tmp_path)}), encoding='utf-8')
+    for k, v in {'DISK_GUARD_RULES': str(pravila), 'DISK_GUARD_ALERT': '/bin/true', 'DISK_GUARD_STATE': str(tmp_path / 'dg-state'), 'DISK_GUARD_LOG': str(tmp_path / 'dg.log'),
+                 'HEAVY_SLOT_DIR': str(tmp_path / 'hs'), 'HEAVY_SLOT_LOG': str(tmp_path / 'hs.log'), 'KONVEYER_PAMYAT': '1'}.items():
+        monkeypatch.setenv(k, v)
+    for k in ('HEAVY_SLOT_HELD', 'DISK_GUARD'):
+        monkeypatch.delenv(k, raising=False)

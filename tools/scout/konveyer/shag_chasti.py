@@ -136,11 +136,12 @@ def _polozhit(tovar, glb: str, glb_sha: str, out_k: str, mery: dict):
 
 
 def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str | None = None) -> int:
+    from tools.scout.konveyer import pamyat as PM   # лениво: модуль читают и отдельно из папки konveyer
     os.makedirs(os.path.dirname(log), exist_ok=True)
     if '--stop-only' not in cmd:            # вложенный в чужой слот вызов свой билет не берёт: прогон под слотом без --prio → драйвер видит его и отказывает
         env = {k: v for k, v in (os.environ if env is None else env).items() if k != 'HEAVY_SLOT_HELD'}     # обёртка берёт лёгкий замок --prio 2 мимо очереди
     with open(log, 'ab') as f:
-        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
+        return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
 
 
 def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, proba: float, chislo: int) -> tuple:
