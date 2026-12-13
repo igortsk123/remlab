@@ -276,6 +276,58 @@ rc, mg, br, _ = go(d, mg=FakeMG(groups=[{'name': 'other-live', 'current_state': 
 ok('чужая живая группа → отказ, группа не создаётся', rc == 2 and ('POST', '') not in mg.calls)
 rc, mg, br, _ = go(d, mg=FakeMG(groups=[{'name': 'mesh-q-low-1', 'current_state': {'status': 'running'}}]))
 ok('боевая mesh-группа живая — не помеха (её не трогаем)', rc == 0 and all('mesh-q-low-1' not in c[1] for c in mg.calls))
+print('[drv] ворота драйвера ноды (mv): негодную пересаживаем до заданий')
+
+
+class NodeBR(FakeBR):
+    """Одна машина running; после пересадки — следующая (machine_id m1, m2, …)."""
+    n_realloc = 0
+
+    def instances(self, name):
+        return 200, [{'id': 'i1', 'machine_id': f'm{self.n_realloc + 1}', 'state': 'running'}]
+
+
+def drv_run(drivers, **gate_kw):
+    br, log, moved = NodeBR(), [], []
+
+    class DrvGW(FakeGW):
+        def call(self, method, path, body=None, timeout=60, raw=False):
+            log.append((path, br.n_realloc))
+            if path == '/info':
+                return 200, {'gpu': {'name': 'RTX 5090', 'driver': drivers[min(br.n_realloc, len(drivers) - 1)]}}
+            return super().call(method, path, body, timeout, raw)
+
+    def realloc(group, iid, why):
+        moved.append(iid)
+        br.n_realloc += 1
+        return True
+
+    gate = lambda group, bad: T.KD.DriverGate(group, bad, take_slot=lambda: 1, realloc=realloc, **gate_kw)
+    old = (T.BAD_DRIVERS_KEY, T.KD.resource_profile)
+    T.BAD_DRIVERS_KEY = 'bad_drivers_mv'
+    T.KD.resource_profile = lambda wt, path=None: {**old[1](wt, path), 'bad_drivers_mv': ['621.14']}
+    try:
+        d = tempfile.mkdtemp(prefix='tt-drv-')
+        make_inputs(d)
+        rc, mg, br, summ = go(d, br=br, gw=DrvGW, run_kw={'driver_gate': gate})
+    finally:
+        T.BAD_DRIVERS_KEY, T.KD.resource_profile = old
+    return rc, br, summ, log, moved
+
+
+rc, br, summ, log, moved = drv_run(['621.14', '621.47'])
+ok('негодный драйвер → одна пересадка, задание только на новой ноде', rc == 0 and moved == ['i1'] and [n for p, n in log if p == '/generate'] == [1], f'{rc} {moved} {log[:6]}')
+ok('в сводке — id машин и драйверы обеих нод', [(n['machine_id'], n['driver']) for n in summ['nodes']] == [('m1', '621.14'), ('m2', '621.47')] and summ['driver_culls'] == 1, str(summ.get('nodes')))
+rc, br, summ, log, moved = drv_run(['621.14'], max_culls=2)
+ok('все ноды негодные → стоп bad_driver, заданий не было, группа погашена',
+   summ['stopped_by'] == 'bad_driver' and len(moved) == 2 and not [p for p, _ in log if p == '/generate'] and br.stops, f'{summ["stopped_by"]} {moved} {br.stops}')
+rc, br, summ, log, moved = drv_run(['621.47'])
+ok('годный драйвер — пересадок нет', rc == 0 and moved == [] and summ['nodes'][0]['driver'] == '621.47')
+_g = T.KD.DriverGate('g', ['621.14'], take_slot=lambda: 0, realloc=lambda *a: True, say_fn=lambda *a: None)
+ok('бюджет пересадок исчерпан → стоп, не шлём на негодную', _g.check(0, [{'id': 'i1', 'state': 'running'}], {'gpu': {'driver': '621.14'}}) == 'stop' and not _g.passed)
+ok('профиль пути называет негодный драйвер, mv_driver включает проверку',
+   '621.14' in _REAL_PROF('mesh_pixal3d')['bad_drivers_mv'] and "TT.BAD_DRIVERS_KEY = 'bad_drivers_mv'" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mv_driver.py'), encoding='utf-8').read())
+
 # --- рецепт образа (T-20261212-14): отказ проверки образа → до группы; тег → отказ в main; main передаёт KD.check_image
 rc, mg, br, _ = go(d, run_kw={'image_check': lambda image, auth: (False, 'рецепт образа: нет метки', 6.0)}, suffix='r1')
 ok('проверка образа отказала → группа НЕ создаётся, код 3', rc == 3 and ('POST', '') not in mg.calls and br.stops == [])

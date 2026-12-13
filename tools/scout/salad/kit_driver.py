@@ -1700,6 +1700,56 @@ class PullGuard:
         return False
 
 
+# ---------------------------------------------------------------- ворота драйвера ноды (директор 13.12: mv на драйвере 621.14 — OOM при 26 из 32 ГиБ свободных)
+BAD_DRIVER_MAX_CULLS = 3
+
+
+class DriverGate:
+    """Нода с негодным для ПУТИ драйвером пересаживается ДО заданий (и до докачки весов). Список версий — в профиле пути (`rules/salad-resources.json`), не номера машин.
+    `check(t, ins, info)` → 'ok' (годится) · 'culled' (пересажена, ждать новую) · 'stop' (пересадить нельзя — гасить). Все увиденные ноды — в `nodes` (id машины и драйвер).
+    `take_slot()` и `realloc(group, iid, why)` — как у PullGuard, подменяются в тестах."""
+
+    STALE_S = 120.0                                          # столько после пересадки старая машина ещё может числиться running — не принимаем её за новую
+
+    def __init__(self, group: str, bad: list, max_culls: int = BAD_DRIVER_MAX_CULLS, take_slot: Callable[[], int] | None = None,
+                 realloc: Callable[[str, str, str], bool] | None = None, say_fn=say):
+        self.group, self.bad, self.max_culls, self.say = group, {str(v) for v in bad}, max_culls, say_fn
+        self.take_slot, self.realloc = take_slot, realloc
+        self.passed, self.culls, self.nodes, self.give_up = False, 0, [], ''
+        self._culled: dict = {}
+
+    _nh = PullGuard._nh
+
+    def fresh(self, t: float, ins: list) -> list:
+        """Экземпляры без только что пересаженной машины."""
+        return [i for i in ins if t - self._culled.get(i.get('machine_id') or i.get('id'), -1e12) >= self.STALE_S]
+
+    def reset(self) -> None:
+        self.passed = False                                  # нода сменилась — проверяем заново
+
+    def check(self, t: float, ins: list, info: dict | None) -> str:
+        i = next((x for x in ins if x.get('state') == 'running'), {})
+        driver = str(((info or {}).get('gpu') or {}).get('driver') or '')
+        node = {'machine_id': i.get('machine_id'), 'instance_id': i.get('id'), 'driver': driver or None}
+        self.nodes.append(node)
+        gde = f'машина {node["machine_id"] or "?"}, экземпляр {node["instance_id"] or "?"}, драйвер {driver or "не назван"}'
+        if driver not in self.bad:
+            self.passed = True
+            self.say(f'нода проверена: {gde} — годится')
+            return 'ok'
+        why = f'драйвер {driver} негоден для этого пути'
+        if self.culls < self.max_culls and i.get('id'):
+            self._nh()
+            if self.take_slot():
+                self.say(f'нода: {gde} — {why} → пересаживаю (№{self.culls + 1} из {self.max_culls})')
+                if self.realloc(self.group, i['id'], why):
+                    self.culls += 1
+                    self._culled[i.get('machine_id') or i['id']] = t
+                    return 'culled'
+        self.give_up = f'{why} ({gde}); пересадить нельзя (пересадок {self.culls} из {self.max_culls})'
+        return 'stop'
+
+
 # ---------------------------------------------------------------- сторож медленного ДИСКА ноды (T-186/1: t178c качал веса 0,95 ГБ/мин при норме 7,5, а run_probe не звал weights_slow)
 _DGR = salad_rules('disk_guard')                        # числа — `rules/salad-groups.json` → disk_guard; нижняя скорость профиля `expect.weights_gb_min_min` перекрывает
 DISK_WINDOW_S = float(_DGR.get('window_s', 300.0))

@@ -45,6 +45,7 @@ import views_gate as VG  # noqa: E402 — ворота «несколько фо
 import kit_driver as KD  # noqa: E402 — общий вход «отправить задание» (post_job: таймаут по размеру тела, POST без ответа → вопрос воркеру)
 import group_reuse as GR  # noqa: E402 — взять готовую stopped-группу вместо новой (--reuse; новые группы Salad часами pending, 12.12)
 
+BAD_DRIVERS_KEY = ''   # поле профиля пути со списком негодных драйверов ноды; ставит обёртка пути (mv_driver), пусто — не проверяем
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
 WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d', 'localmesh': 'mesh_localmesh', 'wangp': 'mesh_pixal3d'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
 HF_GATED = {'trellis2': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
@@ -953,7 +954,7 @@ class Gateway:
 
 
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
-        image_check=None) -> int:
+        image_check=None, driver_gate=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
@@ -1262,6 +1263,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         if prof_name and getattr(a, 'tier_fallback', True):
             base = ladder_base or a.suffix
             ladder = KD.TierLadder(a.tier, price, t_start, KD.tier_climb_check(MG, card, prof, name, lambda tier: f'trial-{a.model}-{KD.tier_suffix(base, tier)}', [a.cap]), say, name=name)
+        bad_drivers = KD.resource_profile(WORK_TYPES[a.model]).get(BAD_DRIVERS_KEY) if BAD_DRIVERS_KEY else None
+        gate = (driver_gate or KD.DriverGate)(name, bad_drivers) if bad_drivers else None       # ворота драйвера ноды: негодную пересаживаем до заданий
         held_t = t_start                                  # пока машины нет и ждёт лестница, «за час не вышла в running» не считаем
         seen_ins = False                                  # был ли хоть один экземпляр (машина нашлась) — для --node-wait-min
         ready_at, fail_streak = None, 0
@@ -1281,6 +1284,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             t = clock()
             _, st, cnt = BR.group_state(name)
             _, ins = BR.instances(name)
+            if gate is not None:
+                ins = gate.fresh(t, ins)
             if any(i.get('state') == 'running' for i in ins) and run_since is None:
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)
@@ -1371,6 +1376,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     ever_ok = False
                     last_gb = last_gb_t = None
                     held_t = t
+                    if gate is not None:
+                        gate.reset()
                     if cur_lost is not None:
                         inflight = inflight_src = None
                     summary['node_restarts'] = node_restarts
@@ -1381,6 +1388,22 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     break
             if gw is not None and ready_at is None:
                 c, h = gw.call('GET', '/health', timeout=20)
+                if c == 200 and gate is not None and not gate.passed:       # драйвер ноды — ДО докачки весов и заданий
+                    c2, info = gw.call('GET', '/info', timeout=30)
+                    verdict = gate.check(t, ins, info) if c2 == 200 else ''
+                    if gate.nodes:
+                        summary['nodes'] = gate.nodes
+                    if verdict == 'stop':
+                        say(f'!! {gate.give_up} — гашу')
+                        summary['stopped_by'] = 'bad_driver'
+                        break
+                    if verdict == 'culled':
+                        summary['driver_culls'] = gate.culls
+                        banked_s += node_s
+                        run_since = gw = None
+                        ever_ok, last_gb, last_gb_t, held_t = False, None, None, t
+                        sleep(10)
+                        continue
                 if c == 200:
                     ever_ok = True
                     summary['health'] = h
@@ -1406,7 +1429,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         say(f'!! загрузка стоит {a.stall_min} мин (кэш {gb} ГБ не растёт, процессор ребёнка {cpu} с не растёт) — гашу')
                         summary['stopped_by'] = 'download_stalled'
                         break
-                    if h.get('warm'):
+                    if h.get('warm') and (gate is None or gate.passed):
                         ready_at = t
                         summary['to_ready_s'] = round(t - t_start, 1)
                         summary['timings'] = h.get('timings')
