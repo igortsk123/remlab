@@ -603,3 +603,17 @@ def test_disk_polon_na_shvah_k3_ne_krasim(tmp_path, disk_polon):
     _zhdet(r)
     assert 'fasad_shvy.py не запускался' in r.prichina
     assert [os.path.basename(c[1]) for c in komandy] == ['shape_align.py', 'fasad_shvy.py'], 'в покраску не пошли'
+
+
+def test_proporcii_vidny_i_kamera_ne_uezzhaet_vverh(tmp_path):
+    """Низкий длинный предмет, снятый спереди: при взгляде сверху он выше — это разные силуэты, и камера должна остаться спереди."""
+    P, _ = Z._libs()
+    V, F = P._box(np.array((2.0, 0.5, 0.9)))
+    V = V - (V.min(0) + V.max(0)) / 2
+    rgba = str(tmp_path / 'foto.png')
+    _foto(rgba, V, F, 0, 0)
+    foto = Z.maska_foto(rgba)
+    assert Z.iou_speredi(V, F, foto) > 0.95
+    assert Z.iou_speredi(V @ Z.povorot(0, 23).T, F, foto) < 0.8               # растянутые в квадрат эти два совпадали
+    iou, az, el = Z.najti_kameru(V, F, foto)
+    assert iou > 0.95 and abs(el) <= 2 and abs(az) <= 3, (iou, az, el)

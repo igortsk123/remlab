@@ -65,10 +65,16 @@ def povorot(az: float, el: float) -> np.ndarray:
 
 
 def _ramka(maska: np.ndarray) -> np.ndarray:
+    """Силуэт по своей рамке, по центру квадрата; до квадрата — пустыми полями. Растягивать рамку в квадрат нельзя: пропорции пропадают из сравнения, и камера
+    «находится» сверху у снимка спереди (диван 112923:13755710248006612839: 23°, совпадение 98 %, а силуэт на 40 % выше фото)."""
     import cv2
     ys, xs = np.where(maska)
     c = maska[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.uint8) * 255
-    return cv2.resize(c, (_pr()['poza_holst'],) * 2, interpolation=cv2.INTER_LINEAR) > 127
+    h, w = c.shape
+    n = max(h, w)
+    kv = np.zeros((n, n), np.uint8)
+    kv[(n - h) // 2:(n - h) // 2 + h, (n - w) // 2:(n - w) // 2 + w] = c
+    return cv2.resize(kv, (_pr()['poza_holst'],) * 2, interpolation=cv2.INTER_LINEAR) > 127
 
 
 def maska_foto(rgba: str) -> np.ndarray:
