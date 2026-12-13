@@ -1,0 +1,64 @@
+"""«Всё на страницу» (директор 13.12, TG 2683/2684): сырая покраска в позе камеры не берётся, повёрнутая копия — берётся и уступает доведённой."""
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+sys.path.insert(0, ROOT)
+
+from tools.scout.konveyer import stranica_konvejerov as SK  # noqa: E402
+
+NOMER = '112923:12032785772088559221'
+
+
+def fajl(put, chto, kogda):
+    put.parent.mkdir(parents=True, exist_ok=True)
+    put.write_bytes(b'glTF' + chto.encode() * 2000)
+    os.utime(put, (kogda, kogda))
+    return put
+
+
+def nabor(tmp_path, monkeypatch, ok=True):
+    """Запись Clore + подменный поворот (без trimesh): повёрнутый файл — сырой с припиской."""
+    from tools.scout.konveyer import poza as Z
+    syroe = fajl(tmp_path / 'clore' / 'out-1' / (NOMER.replace(':', '_') + '-tex.glb'), 'syroe', 1_700_000_000)
+    (tmp_path / 'gotovo').mkdir()
+    (tmp_path / 'gotovo' / '1.json').write_text(json.dumps({'nomer': NOMER, 'glb': str(syroe), 'forma': str(tmp_path / 'f.glb')}))
+
+    def v_komnatu(pokr, forma, vyhod):
+        if ok:
+            fajl(type(tmp_path)(vyhod), 'povernutoe', 1_800_000_000)
+        return {'ok': ok, 'prichina': 'оси не совмещены'}
+    monkeypatch.setattr(Z, 'v_komnatu', v_komnatu)
+    k = {'klyuch': 'k3', 'modeli': [str(tmp_path / 'clore' / 'out-*' / '*-tex.glb')], 'ne_brat': [str(tmp_path / 'clore' / 'out-*' / '*-tex.glb')],
+         'komnata': {'zapisi': [str(tmp_path / 'gotovo' / '*.json')], 'papka': str(tmp_path / 'komnata')}}
+    return k, syroe
+
+
+def sobrat(tmp_path, k, byli=None):
+    return SK.tovary_konvejera(k, {}, SK.Otpechatki({}), byli or {}, {}, str(tmp_path / 'out'))[NOMER]
+
+
+def test_beryotsya_povernutaya_a_ne_syraya(tmp_path, monkeypatch):
+    k, syroe = nabor(tmp_path, monkeypatch)
+    v, = sobrat(tmp_path, k)['versii'].values()
+    assert v['komnata'] and v['src'].startswith(str(tmp_path / 'komnata')) and v['pochemu'] == SK.KOMNATA_POMETKA
+    assert os.path.getmtime(v['src']) == os.path.getmtime(syroe)
+    SK.postavka_versii(v)
+    assert v.get('povorot') is None
+
+
+def test_syraya_iz_pamyati_ne_vozvrashchaetsya_i_bez_povorota_pometka(tmp_path, monkeypatch):
+    k, syroe = nabor(tmp_path, monkeypatch, ok=False)
+    fajl(tmp_path / 'out' / 'modeli' / 'a.glb', 'kopiya', 1_700_000_000)
+    t = sobrat(tmp_path, k, {NOMER: {SK.K.sha_fayla(str(syroe))[:12]: {'fajl': 'modeli/a.glb', 'kogda': 1.0, 'vid': '?', 'pochemu': 'x', 'proverka': '', 'gruppa': '', 'odobrena': False}}})
+    assert t['versii'] == {} and t['pochemu'] == SK.ZHDET_POVOROTA
+
+
+def test_dovedyonnaya_novee_podmenyaet_povernutuyu(tmp_path, monkeypatch):
+    k, _ = nabor(tmp_path, monkeypatch)
+    t = sobrat(tmp_path, k)
+    d = SK.versiya(t, str(fajl(tmp_path / 'dov' / 'glb.glb', 'dovedeno', 1_700_000_100)), 'd' * 12)
+    d['gotovaya'] = d['src']
+    SK.ubrat_v_poze_kamery({NOMER: t}, [], SK.Otpechatki({}))
+    assert list(t['versii']) == ['d' * 12]

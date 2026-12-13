@@ -275,7 +275,7 @@ def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
-    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
 
 
 @pytest.mark.parametrize('prichina', ['не дошёл: gen — потолок денег: потрачено 14 из 14 долл.', 'не дошёл: gen — машина не поднялась'])
@@ -357,16 +357,16 @@ def test_postavlennyj_pri_brake_schitaetsya_tolko_gde_konvejer_ego_berjot(tmp_pa
     assert (SK.NET_POSTANOVKI in v['pochemu']) is not postavlena, v['pochemu']
 
 
-def test_syruyu_model_ne_pokazyvaem_a_korobku_nazyvaem_korobkoj(tmp_path):
+def test_syraya_model_s_pometkoj_a_korobka_nazvana_korobkoj(tmp_path):
     t = SK.pustoj_tovar()
     p = tmp_path / 'glb_syroy.glb'
     p.write_bytes(b'x')
     v = SK.versiya(t, str(p), 'a' * 12)
     v.update(vid='?', pochemu='Без размера и поворота.', gruppa='forma', iz_pasporta=True, postavlena=False, pokaz='modeli/a.glb')
     h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
-    assert 'data-src' not in h and SK.NE_POSTAVLENA in h
+    assert 'data-src="modeli/a.glb"' in h and SK.NE_POSTAVLENA in h
     v['postavlena'] = True
-    assert 'data-src="modeli/a.glb"' in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert SK.NE_POSTAVLENA not in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
     v.update(zapas=True)
     r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
     assert SK.MODELI_NET in r and SK.KOROBKA_ZNACHOK in r and 'data-v="net"' in r and 'НА ПРОВЕРКЕ' not in r
