@@ -122,8 +122,21 @@ def po_poryadku(t: dict) -> list[dict]:
     return sorted(t['versii'].values(), key=lambda v: (v['kogda'], v['sha']))
 
 
+def ne_doshel_slovami(pr: str) -> str:
+    """«не дошёл: покраска — drajver_…; модель без краски» → «Не дошёл: покраска — запуск сорвался.»; причины без простого слова — как есть, без путей."""
+    ostalnoe = pr.removeprefix('не дошёл:').split('; модель без краски')[0].strip()
+    slovo = S.nadpis_generacii(ostalnoe)
+    if slovo == 'причина не записана':
+        return f'Не дошёл: {S.chistaya(ostalnoe, 160)}.'
+    etap, est_etap, _ = ostalnoe.partition(' — ')
+    return f'Не дошёл: {etap} — {slovo}.' if est_etap else f'Не дошёл: {slovo}.'
+
+
 def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, str]:
     """Паспорт → (вид, причина, группа)."""
+    pr = str(S.shag_stop(d).get('prichina') or '')
+    if pr.startswith('не дошёл:') and d['itog']['status'] != 'gotovo':           # отдана модель взамен настоящей (З19): не брак и не «прежняя попытка»
+        return ('?' if est else 'net'), ne_doshel_slovami(pr), 'gen'
     g, nadpis = S.razobrat(d, (kart.get(nomer) or {}).get('role') or '')
     if g == 'gen' and est:
         g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
@@ -330,7 +343,7 @@ def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
         if t['versii']:
             continue
         v = golye[-1]
-        pochemu = 'Не дошёл: покраска.' + (f' {v["pochemu"]}' if v['vid'] == 'brak' else '')
+        pochemu = v['pochemu'] if v['pochemu'].startswith('Не дошёл:') else 'Не дошёл: покраска.' + (f' {v["pochemu"]}' if v['vid'] == 'brak' else '')
         put, oshibka = korobka_vmesto(nomer, t, v, out)
         if put:
             versiya(t, put, sha(put)).update(vid='brak' if v['vid'] == 'brak' else '?', pochemu=('' if t.get('razmery') else RAZMER_NEIZVESTEN) + pochemu, zapas=True, iz_pasporta=True)

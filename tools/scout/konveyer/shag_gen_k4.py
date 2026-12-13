@@ -2,13 +2,12 @@
 
 Тонкая обвязка над `salad/trellis/trellis_trial.py --model wangp`, как `shag_gen` над своими драйверами; общее (пачки, деньги, причины отказа) взято оттуда.
 Вход — `rgba` шага put; из файла пути «несколько фото» берётся только первое фото (форма Hunyuan 2.1 берёт одно; обход ворот пишется с причиной).
-Выход — `glb_syroy` (покрашенная), форма отдельно в `gen.forma_glb`. Сетка в СВОЁМ кадре Hunyuan (не в кадре камеры фото): перёд ±45° к камере не прижимать.
+Выход — `glb_syroy` (покрашенная), форма отдельно в `gen.forma_glb`; покраски нет, а форма есть — брак «не дошёл: покраска» и `glb_syroy` = форма. Сетка в СВОЁМ кадре Hunyuan (не в кадре камеры фото): перёд ±45° к камере не прижимать.
 
 Новые группы Salad не создаются: берётся названная остановленная (`dop["gen_gruppy"]`), образ тот же, меняются только окружение и команда; WanGP ставится на прогреве (`--reuse`).
-Первая модель: `dop["gen_pokaz_fajl"]` — после первого товара машина ждёт этот файл (разрешение приёмки, не дольше `gen_pokaz_min`), потом идут остальные.
+Приёмка первой модели — только общие ворота (`run.py --vorota`, `vorota.py`, З20): своей паузы у шага нет.
 
-`kontekst.dop`: `vyrezki` (обязательно), `mv_vhody`, `gen_image` (образ по digest), `gen_gruppy` (список имён групп), `gen_potolok` (долл. на товар, 0.35), `gen_max_min` (300),
-`gen_pokaz_fajl`, `gen_pokaz_min` (20), `gen_python`, `zapusk`, `gen_stop_pauza_s`."""
+`kontekst.dop`: `vyrezki` (обязательно), `mv_vhody`, `gen_image` (образ по digest), `gen_gruppy` (список имён групп), `gen_potolok` (долл. на товар, 0.35), `gen_max_min` (300), `gen_python`, `zapusk`, `gen_stop_pauza_s`."""
 import json
 import os
 import shutil
@@ -69,16 +68,13 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
             'obhod': G.obhod_iz_pasporta(tovar) or ODNO_FOTO}
 
 
-def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: float, seed: int, gruppa: str, obhod: dict | None = None,
-            pokaz: str = '') -> tuple[list, list]:
+def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: float, seed: int, gruppa: str, obhod: dict | None = None) -> tuple[list, list]:
     """→ (запуск, гашение той же группы)."""
     py = dop.get('gen_python') or sys.executable
     obshchie = ['--model', MODEL, '--image', _image(dop)]
     reuse = ['--reuse', gruppa]
     start = [py, '-u', G.TRELLIS, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
              '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, '--apply']
-    if pokaz:
-        start += ['--hold-after', '2', '--hold-file', pokaz, '--hold-max-min', str(int(dop.get('gen_pokaz_min', 20)))]
     for nom, prichina in (obhod or {}).items():
         start += ['--views-bypass', f'{G.VG.norm(nom)}={prichina}']
     stop = [py, '-u', G.TRELLIS, *obshchie, '--stop-only', '--suffix', suf, '--reuse', gruppa]
@@ -102,8 +98,7 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
     with open(os.path.join(stage, 'inputs.json'), 'w', encoding='utf-8') as f:
         json.dump(rows, f, ensure_ascii=False, indent=1)
     nomera = [x['nomer'] for x in spisok]
-    pokaz = dop.get('gen_pokaz_fajl') if i == 0 else ''                          # приёмка первой модели — только у первой пачки
-    cmd, stop_cmd = komanda(dop, stage, nomera, out, suf, potolok, seed, gruppa, obhod={x['nomer']: x['obhod'] for x in spisok}, pokaz=pokaz or '')
+    cmd, stop_cmd = komanda(dop, stage, nomera, out, suf, potolok, seed, gruppa, obhod={x['nomer']: x['obhod'] for x in spisok})
     zapusk = dop.get('zapusk') or G.zapusk_po_umolchaniyu
     log = os.path.join(root, f'salad-{suf}.log')
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -147,9 +142,12 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         if not os.path.isfile(glb):
             moi = [j for j in jobs if G._tovar_zadaniya(j, nomer, k)]
             kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else G._prichina_kod(svodki, moi or jobs, rc, log, nomer)
-            if gen.get('forma_glb'):
-                pr = f'форма есть, покраска не получена — {pr}'
-            res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
+            status, vyhod = 'ne_provereno', {}
+            if gen.get('forma_glb'):          # З19: форма есть — брак «не дошёл» с моделью без краски, как к3 (у ne_provereno файла быть не может — договор)
+                pr = f'не дошёл: покраска — {pr}; модель без краски'
+                status, vyhod = 'ne_proshla', {'glb_syroy': tovar.novyj_put('glb_syroy')}
+                shutil.copyfile(forma, vyhod['glb_syroy'])
+            res[nomer] = K.Rezultat(status=status, vyhod=vyhod, prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
             continue
         dst = tovar.novyj_put('glb_syroy')

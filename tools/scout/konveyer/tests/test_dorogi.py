@@ -50,6 +50,12 @@ def test_model_kodom_doshla_hotya_upakovke_nechego_szhimat():
     assert '❗ одно фото — не дошёл ни один из 1 · ' in DG.stroka(list(d.values()))
 
 
+def test_model_vzamen_nastoyashchej_dorogu_ne_dokazyvaet():
+    bez_kraski = _p('odno', ('put', 'proshla', ''), ('gen', 'ne_proshla', 'не дошёл: покраска — драйвер упал; модель без краски'), ('upak', 'proshla', ''))
+    brak = _p('odno', ('put', 'proshla', ''), ('forma', 'ne_proshla', 'дыра'), ('upak', 'proshla', ''))
+    assert DG.dorogi([bez_kraski])[0]['doshlo'] == 0 and DG.dorogi([bez_kraski, brak])[0]['doshlo'] == 1      # обычный брак — модель настоящая
+
+
 def test_svodka_progona_i_stranica_govoryat_ob_obryve(tmp_path):
     def put(tovar, kontekst):
         return K.Rezultat(status='proshla', pasport={'put': {'put': 'mv'}})
