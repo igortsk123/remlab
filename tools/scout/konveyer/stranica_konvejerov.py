@@ -189,6 +189,7 @@ def bez_postanovki(t: dict) -> None:
         if v.get('postavlena') is not False or v.get('zapas') or v.get('gruppa') == 'ne3d':
             continue
         if v['vid'] == 'ok':
+            v['prinyata_bez_postanovki'] = v.get('prinyata_bez_postanovki') or v['odobrena']   # годной не бывает, но товар показывает её (`pokazat`)
             v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
         elif NET_POSTANOVKI not in v['pochemu']:
             v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
@@ -484,7 +485,8 @@ def pokazat(t: dict) -> list[dict]:
     vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее коробки
     ryad = [v for v in vse if not promezhutochnaya(v)] or vse
     godnye = [v for v in ryad if v.get('vid') == 'ok' and not v.get('krivo')]
-    return ([v for v in ryad if v['odobrena']] or godnye or ryad)[-1:]
+    prinyatye = [v for v in ryad if v.get('prinyata_bez_postanovki')]                   # принятая глазом ждёт постановки — бракованная переделка не заслоняет
+    return ([v for v in ryad if v['odobrena']] or godnye or prinyatye or ryad)[-1:]
 
 
 def vid_tovara(vidimye: list[dict]) -> str:

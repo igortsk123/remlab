@@ -408,3 +408,15 @@ def test_model_kodom_ne_dovorachivaetsya(tmp_path, v):
     assert SK._povorot_v_kopii(put) == edinichnyj and 'povorot' not in v and v['naklon'] == -1
     SK.postavka_versii(v, put, False, put)                                                      # вторая сборка ничего не меняет
     assert SK._povorot_v_kopii(put) == edinichnyj
+
+
+def test_prinyataya_bez_postanovki_ne_ustupaet_brakovannoj_peredelke():
+    """К1 13.12: с `syrye_modeli` принятый глазом сырой файл терял «годен», и товар показывал более позднюю переделку с дырой («брак»)."""
+    obshee = {'zapas': False, 'etap': '', 'gruppa': '', 'proverka': '', 'pochemu': ''}
+    t = {'versii': {'a': dict(obshee, sha='a', kogda=1, vid='ok', odobrena=True, postavlena=False),
+                    'b': dict(obshee, sha='b', kogda=2, vid='brak', odobrena=False, postavlena=False)}}
+    SK.bez_postanovki(t)
+    vidimye = SK.pokazat(t)
+    assert [v['sha'] for v in vidimye] == ['a'] and SK.vid_tovara(vidimye) == 'proverka'
+    SK.bez_postanovki(t)                                                                    # повторный проход принятие не теряет
+    assert SK.pokazat(t)[0]['sha'] == 'a'
