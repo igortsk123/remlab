@@ -66,13 +66,21 @@ def test_bolshoe_pole_drugogo_cveta_ne_krap():
     assert PY.krap(V, F, lab) == []
 
 
+def test_vorota_po_umolchaniyu_tolko_chisla(monkeypatch):
+    assert PY.pravila()['brak'] is False
+    monkeypatch.setattr(PY, 'proverit_glb', lambda p, P=None: (True, 'брак: пятна — 20 шт.', {'пятен': 20}))
+    r = PY.vorota(K.Rezultat(status='proshla', chisla={'x': 1}, vyhod={'glb_cvet': '/a.glb'}))
+    assert r.status == 'proshla' and not r.prichina and r.chisla == {'x': 1, 'пятен': 20, 'пятна_сработали_бы': 'брак: пятна — 20 шт.'}
+
+
 def test_vorota_stavyat_pometku_i_ne_teryayut_fayl(monkeypatch):
-    monkeypatch.setattr(PY, 'proverit_glb', lambda p: (True, 'брак: пятна — 20 шт., 0.05 % площади', {'пятен': 20}))
+    monkeypatch.setattr(PY, 'pravila', lambda: {'brak': True})
+    monkeypatch.setattr(PY, 'proverit_glb', lambda p, P=None: (True, 'брак: пятна — 20 шт., 0.05 % площади', {'пятен': 20}))
     r = PY.vorota(K.Rezultat(status='proshla', chisla={'x': 1}, vyhod={'glb_cvet': '/a.glb'}))
     assert r.status == 'ne_proshla' and r.vyhod == {'glb_cvet': '/a.glb'} and r.chisla == {'x': 1, 'пятен': 20}
     r = PY.vorota(K.Rezultat(status='ne_proshla', prichina='брак: цвет', vyhod={'glb_cvet': '/a.glb'}))
     assert r.prichina.startswith('брак: цвет; брак: пятна')
-    monkeypatch.setattr(PY, 'proverit_glb', lambda p: (_ for _ in ()).throw(ValueError('нет картинки')))
+    monkeypatch.setattr(PY, 'proverit_glb', lambda p, P=None: (_ for _ in ()).throw(ValueError('нет картинки')))
     r = PY.vorota(K.Rezultat(status='proshla', vyhod={'glb_cvet': '/a.glb'}))
     assert r.status == 'proshla' and r.chisla['пятна'].startswith('не измерено')
     assert PY.vorota(K.ne_provereno('нет фото')).status == 'ne_provereno'

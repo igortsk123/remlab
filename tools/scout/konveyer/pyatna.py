@@ -1,7 +1,8 @@
 """ПЯТНА И КРАП на крашеной модели — ворота шага «cvet» (канва, шаг 5; З16 плана konveyer-75-vse-01). Один модуль на все конвейеры.
 
 Пятно = маленький связный остров граней РЕЗКО другого цвета, чем ближайшие грани вокруг, а те между собой ровные. Модель не правится и не выбрасывается:
-шаг получает пометку «брак: пятна …» с числами, модель идёт дальше. Узорная ткань и дерево не считаются (соседи неровные), стык двух частей — тоже.
+по умолчанию в числа шага пишутся только счётчики; статус «брак: пятна …» ставится лишь при `brak: true` в порогах
+(включать после сверки глазом по листу на ≥3 типах: в к1/к3/к4 отказ шага cvet запускает ПЛАТНУЮ перегенерацию текстуры). Модель идёт дальше. Узорная ткань и дерево не считаются (соседи неровные), стык двух частей — тоже.
 Пороги — `tools/scout/rules/konveyer-pyatna.json`.
 """
 from __future__ import annotations
@@ -161,17 +162,20 @@ def proverit_glb(glb: str, P: dict | None = None) -> tuple[bool, str, dict]:
 
 
 def vorota(rez):
-    """Ворота шага cvet: пятна на отданной краске → «брак: пятна …» поверх итога мерки цвета. Модель идёт дальше, файл не меняется. Сбой проверки — не брак."""
+    """Ворота шага cvet: пятна на отданной краске. `brak: false` — только числа (статус не меняется); `brak: true` — «брак: пятна …» поверх итога мерки цвета. Сбой проверки — не брак."""
     glb = (getattr(rez, 'vyhod', None) or {}).get('glb_cvet')
     if not glb:
         return rez
     try:
-        brak, prichina, chisla = proverit_glb(glb)
+        P = pravila()
+        brak, prichina, chisla = proverit_glb(glb, P)
     except Exception as e:  # noqa: BLE001
         rez.chisla = {**(rez.chisla or {}), 'пятна': f'не измерено: {type(e).__name__}: {str(e)[:120]}'}
         return rez
     rez.chisla = {**(rez.chisla or {}), **chisla}
-    if brak:
+    if brak and not P.get('brak', False):
+        rez.chisla['пятна_сработали_бы'] = prichina
+    elif brak:
         rez.status = 'ne_proshla'
         rez.prichina = f'{rez.prichina}; {prichina}' if rez.prichina else prichina
     return rez
