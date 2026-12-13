@@ -692,6 +692,21 @@ def podpis_postavki(v: dict) -> str:
     return ''
 
 
+NE_POSTAVLENA = 'Модель ещё не поставлена (нет размера и поворота) — сырую не показываем.'
+MODELI_NET = 'Модели нет — это коробка по размеру товара.'
+
+
+def syraya(v: dict) -> bool:
+    """Сырая сетка нейросети без размера и поворота — на странице не показывается (директор 13.12, пересмотр к1: у «годных» стояли сырые модели).
+    Коробки, картины и модели кодом не в счёт."""
+    src = str(v.get('src') or '')
+    if v.get('zapas') or v.get('gruppa') == 'ne3d' or '/kodom' in src:
+        return False
+    if v.get('postavlena') is False:
+        return True
+    return src.endswith('glb_syroy.glb') and not (v.get('postavlena') or v.get('forma') or v.get('gotovaya'))
+
+
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     """Карточка: фото товара + одна окончательная модель + пометка «годен / брак: почему / на проверке»."""
     vidimye = pokazat(t)
@@ -708,7 +723,10 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         tel = f' data-tel="{v["tel_fajl"]}"' if rel and v.get('tel_fajl') else ''
         mv = f'<div class=mv data-src="{rel}"{tel}>3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
-        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{mv}</div>'
+        if syraya(v):
+            mv, glazami = f'<div class=mv>{NE_POSTAVLENA}</div>', ''
+        korob = f'<div class=help><b>{MODELI_NET}</b></div>' if v.get('zapas') else ''
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{korob}{mv}</div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')

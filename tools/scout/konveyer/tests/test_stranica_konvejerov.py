@@ -355,3 +355,17 @@ def test_postavlennyj_pri_brake_schitaetsya_tolko_gde_konvejer_ego_berjot(tmp_pa
     (v,) = tovary[BRAK]['versii'].values()
     assert v['postavlena'] is postavlena and bool(v.get('poza_formy')) is postavlena, v
     assert (SK.NET_POSTANOVKI in v['pochemu']) is not postavlena, v['pochemu']
+
+
+def test_syruyu_model_ne_pokazyvaem_a_korobku_nazyvaem_korobkoj(tmp_path):
+    t = SK.pustoj_tovar()
+    p = tmp_path / 'glb_syroy.glb'
+    p.write_bytes(b'x')
+    v = SK.versiya(t, str(p), 'a' * 12)
+    v.update(vid='?', pochemu='Без размера и поворота.', gruppa='forma', iz_pasporta=True, postavlena=False, pokaz='modeli/a.glb')
+    h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert 'data-src' not in h and SK.NE_POSTAVLENA in h
+    v['postavlena'] = True
+    assert 'data-src="modeli/a.glb"' in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    v.update(zapas=True)
+    assert SK.MODELI_NET in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
