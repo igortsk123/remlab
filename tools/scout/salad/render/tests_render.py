@@ -293,13 +293,7 @@ class HttpTests(unittest.TestCase):
             glb_dir = d
             glb_name = '{sku}-hd.glb'
             samples, shade = 4, 'orig'
-        import functools
-        real = RT.KD.post_job
-        RT.KD.post_job = functools.partial(real, sleep=lambda s: None)               # паузы шлюза (≈3 мин реального времени) — без сна: проверяется отказ с номером товара, а не ожидание
-        try:
-            cur, info = RT.submit_pack(self.gw, A, ['q1'], set(), 1.0)
-        finally:
-            RT.KD.post_job = real
+        cur, info = RT.submit_pack(self.gw, A, ['q1'], set(), 1.0)
         self.state.phase = 'ready'
         self.assertIsNone(cur)
         self.assertEqual((info['http'], info['sku']), (503, 'q1'))
