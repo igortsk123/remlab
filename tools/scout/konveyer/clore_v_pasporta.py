@@ -50,6 +50,16 @@ class Zapusk:
         self.paket, self.cena_chasa, self.nakladnye, self.mashina = paket, float(cena_chasa), float(nakladnye), mashina
         self.komandy: list = []
 
+    def net_peredelki(self, nomer: str, parametry: dict, rychag: str = '') -> str:
+        """Есть ли в пачке то, что просит переделка: '' — да; иначе причина (`dop["peredelka_dostupna"]` у run.py). Пачка — готовые файлы одного прогона по первому фото."""
+        from tools.scout.konveyer.shag_gen_k4 import SEED
+        if parametry.get('put') or parametry.get('foto_glavnoe'):
+            return f'в пачке нет результата для другого фото или пути («{rychag}»)'
+        seed = SEED + int(parametry.get('seed_formy_plus') or 0) + int(parametry.get('seed_tekstury_plus') or 0)
+        k = str(nomer).replace(':', '_', 1)
+        net = [s for s in ('forma', 'kraska') if not os.path.isfile(os.path.join(self.paket, f'{k}-{s}-{seed}-0.glb'))]
+        return f'нет seed {seed} в пачке (нет файлов: {", ".join(net)})' if net else ''
+
     def __call__(self, cmd, log, env=None, cwd=None) -> int:
         cmd = list(cmd)
         self.komandy.append(cmd)
@@ -165,6 +175,7 @@ def main(argv=None) -> int:
     def chitat_dop(put):
         dop = orig(put)
         dop['zapusk'] = zapusk
+        dop['peredelka_dostupna'] = zapusk.net_peredelki
         dop.setdefault('gen_gruppy', [f'clore-{a.mashina}'])
         dop.setdefault('gen_image', G.IMAGE)
         return dop

@@ -110,6 +110,18 @@ def test_forma_bez_kraski_i_net_seed():
     assert r2.status == 'ne_provereno' and not r2.vyhod, (r2.status, r2.prichina)
 
 
+def test_peredelka_tolko_iz_togo_chto_est_v_pachke():
+    polozhit(NOMERA[0])
+    z = CV.Zapusk(PAKET)
+    assert 'нет seed 43 в пачке' in z.net_peredelki(NOMERA[0], {'seed_formy_plus': 1}, 'zerno_plus1')
+    assert 'нет seed 43 в пачке' in z.net_peredelki(NOMERA[0], {'seed_tekstury_plus': 1}, 'zerno_tekstury')
+    assert z.net_peredelki(NOMERA[0], {}, 'povtor_zadaniya') == ''              # те же файлы на месте — повтор задания их и возьмёт
+    for parametry in ({'foto_glavnoe': 1}, {'put': 'mv'}):                      # пачка посчитана по первому фото — другого в ней нет
+        assert 'другого фото' in z.net_peredelki(NOMERA[0], parametry, 'x'), parametry
+    polozhit(NOMERA[0], seed=43)                                                # новое зерно заказано пачкой — переделка идёт
+    assert z.net_peredelki(NOMERA[0], {'seed_formy_plus': 1}, 'zerno_plus1') == ''
+
+
 def test_cli_podmenyaet_dop(monkeypatch):
     from tools.scout.konveyer import run as RUN
     uvideli = {}
@@ -123,6 +135,7 @@ def test_cli_podmenyaet_dop(monkeypatch):
     assert CV.main(['--paket', PAKET, '--mashina', '100450', '--spisok', 'x.txt', '--papka', 'p']) == 0
     d = uvideli['dop']
     assert d['a'] == 1 and isinstance(d['zapusk'], CV.Zapusk) and d['gen_gruppy'] == ['clore-100450'] and d['gen_image'].startswith('ghcr.io/')
+    assert d['peredelka_dostupna'] == d['zapusk'].net_peredelki
     assert uvideli['argv'] == ['--spisok', 'x.txt', '--papka', 'p']
 
 

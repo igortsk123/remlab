@@ -353,6 +353,13 @@ def sravnit_siluety(M: np.ndarray, P: np.ndarray, R: dict) -> dict:
             '_M': M, '_P': P, '_miss': miss, '_extra': extra}
 
 
+def tonkoe_glazom(s: dict, S: dict) -> bool:
+    """Тонкий предмет (трубки, прутья): камера по фото ложится неточно, и целая рамка читается как провал рядом с лишним. Пока куски не крупнее tonkoe_glaz_max
+    и силуэт в целом совпадает (tonkoe_glaz_iou_min) — это не брак, а «решает глаз» (вешалка …35271, 13.12: 0,095/0,106 при IoU 0,843, модель как на фото)."""
+    return (s.get('тонкость', 0) >= S.get('tonkoe_dolya', 2.0) and s.get('iou_допуск', 0) >= S.get('tonkoe_glaz_iou_min', 2.0)
+            and max(s.get('провал_макс_кусок', 1), s.get('лишнее_макс_кусок', 1)) <= S.get('tonkoe_glaz_max', 0))
+
+
 def siluet_pravila(R: dict, role: str | None) -> dict:
     """Правила силуэта под роль: лежащее мягкое (подушка стоит по карточке плашмя) с фото спереди совпадает только при взгляде сверху — камере разрешён подъём до 90°."""
     if any((role or '').lower().startswith(w) for w in R.get('sverhu_roli', [])):
@@ -465,15 +472,20 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
         rep['силуэт'] = {k: v for k, v in s.items() if not k.startswith('_')}
         rep['_sil'] = s
         S = R['siluet']
+        po_siluetu = []
         if 'iou_допуск' not in s:
             unchecked.append('силуэт не измерен: пустая вырезка фото или пустая модель (IoU 0,0)')
         if s.get('iou_допуск', 1) < S['iou_tol_min']:
-            why.append(f'силуэт не совпадает с фото: IoU с допуском {s.get("iou_допуск")} < {S["iou_tol_min"]} (IoU {s["iou"]})')
+            po_siluetu.append(f'силуэт не совпадает с фото: IoU с допуском {s.get("iou_допуск")} < {S["iou_tol_min"]} (IoU {s["iou"]})')
         miss_min = S.get('miss_min_soft', S['miss_min']) if role in S.get('soft_roles', []) else S['miss_min']   # у мягкой скруглённой мебели подгонка камеры даёт тонкие полоски по краю — порог выше
         if s.get('провал_макс_кусок', 0) >= miss_min:
-            why.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
+            po_siluetu.append(f'в модели провал там, где в фото предмет: кусок {s["провал_макс_кусок"]} площади')
         if s.get('лишнее_макс_кусок', 0) >= S['extra_min']:
-            why.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')
+            po_siluetu.append(f'в модели лишнее вне силуэта фото: кусок {s["лишнее_макс_кусок"]} площади')
+        if po_siluetu and tonkoe_glazom(s, S):
+            unchecked.append('силуэт: глазом: тонкие трубки — ' + '; '.join(po_siluetu))
+        else:
+            why.extend(po_siluetu)
     Rr = R.get('rear') or {}
     if Rr.get('enabled') and role in Rr.get('roles', []):       # корпус без задней стенки (Орматек 576403): сзади видна изнанка — у закрытой мебели с задником такого нет
         cam_r = (rep.get('силуэт') or {}).get('камера')

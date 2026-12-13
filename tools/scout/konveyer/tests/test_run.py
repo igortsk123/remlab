@@ -406,6 +406,26 @@ def test_peredelka_forma_potom_gotovo():
         assert CHISLO == n and s2['tovary'][N1]['schitano'] == [] and s2['tovary'][N1]['itog'] == 'gotovo', (s2['tovary'][N1], CHISLO)
 
 
+def test_peredelka_kotoroj_net_v_pachke_ne_zatiraet_brak():
+    """TG 2671 (13.12): пачка готовых файлов нового seed не имеет — переделка снимала шаги, `gen` отвечал «нет файла», брак формы превращался в «не проверено»."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        sprosili = []
+
+        def net(nomer, parametry, rychag):
+            sprosili.append((nomer, parametry['seed_formy_plus'], rychag))
+            return 'нет seed 43 в пачке'
+        kt = kont(d)
+        kt.dop = {**(kt.dop or {}), 'peredelka_dostupna': net}
+        z = R.vypolnit([N1], kt, CFG, {**shagi_peredelki(), '_povtor': reshit_zerno}, log=tihij)['tovary'][N1]
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        st = {s['imya']: s['status'] for s in p.d['shagi']}
+        assert st['gen'] == 'proshla' and st['forma'] == 'ne_proshla', st
+        assert CHISLO['gen'] == 1 and p.d['popytki'] == [] and sprosili == [(N1, 1, 'zerno_formy')], (CHISLO, sprosili)
+        assert z['itog'] == 'ne_gotovo' and 'нет seed 43 в пачке' in p.d['itog']['prichina'] and p.d['itog']['ne_godem'] is False, p.d['itog']
+
+
 def test_peredelka_hesh_vhoda_s_parametrami():
     t1, t2, t3 = K.Tovar(N1, '/x', {}), K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 1}), K.Tovar(N1, '/x', {}, popytka={'foto_glavnoe': 2})
     t0 = K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 0, 'povorot_kodom': None, 'luchshee_iz_dvuh_po_merke': True})
