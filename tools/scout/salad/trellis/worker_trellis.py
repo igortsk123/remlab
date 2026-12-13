@@ -521,13 +521,16 @@ class Pixal3DBackend:
 # список — единый: образ собирается по нему же (`tests_trellis_trial.py` сверяет Dockerfile со списком). На машине НЕ докачиваем и НЕ ставим пакеты:
 # нет файла или einops — отказ в первые секунды прогрева (ночью 12.12 докачка весов и `pip install einops` на машине уронили 7 запусков из 10).
 # список лежит в `mv_weights.json` рядом (его же читает `mv_weights_fetch.py` при сборке: код в образе — последним слоем, до весов воркера нет — совет 302, 4.4)
-# код воркера на сервер идёт через `python -c`: `__file__` там нет — тогда списка рядом нет (как у образов без пути mv)
+# код воркера на сервер идёт через `python -c`: `__file__` там нет и файла рядом нет — список пути mv дописывает в начало кода
+# `trellis_trial.worker_command(mv=True)` (переменная `_MVW_S_KODOM`), он главнее файла; у остальных путей его нет
 MV_WEIGHTS_JSON = os.path.join(os.path.dirname(os.path.abspath(globals().get('__file__') or '/nonexistent/worker.py')), 'mv_weights.json')
-try:
-    with open(MV_WEIGHTS_JSON, encoding='utf-8') as _f:
-        _MVW = json.load(_f)
-except OSError:      # образы без пути mv (bw, comfy, pose…) копируют воркер без списка: путь mv там не выбирается, а при выборе — отказ в `mv_weights_missing`
-    _MVW = {'repo': '', 'ckpts': [], 'dino': ''}
+_MVW = globals().get('_MVW_S_KODOM')
+if _MVW is None:
+    try:
+        with open(MV_WEIGHTS_JSON, encoding='utf-8') as _f:
+            _MVW = json.load(_f)
+    except OSError:      # образы без пути mv (bw, comfy, pose…) копируют воркер без списка: путь mv там не выбирается, а при выборе — отказ в `mv_weights_missing`
+        _MVW = {'repo': '', 'ckpts': [], 'dino': ''}
 MV_REV = dict(_MVW.get('revision') or {})       # {репозиторий: коммит}: образ собран с закреплённой revision (совет 305, 4.3); офлайн ищем именно её снимок
 MV_REPO = _MVW['repo']
 MV_CKPTS = tuple(_MVW['ckpts'])

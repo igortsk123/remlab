@@ -100,6 +100,23 @@ try:                                # как на сервере: код идё�
 except Exception as _e:
     _oshibka = f'{type(_e).__name__}: {_e}'
 ok('воркер грузится без __file__ (как python -c на сервере)', not _oshibka, _oshibka)
+
+def _bandl(mv):                     # бандл «как на сервере»: без `__file__`; список весов mv едет только с кодом (совет 323)
+    g = {'__name__': 'worker_kak_python_c'}
+    exec(compile(__import__('zlib').decompress(__import__('base64').b64decode(T.worker_command(mv=mv)[1])).decode(), '<string>', 'exec'), g)
+    return g
+
+
+_json_mv = json.load(open(os.path.join(HERE, 'mv_weights.json'), encoding='utf-8'))
+_g_mv, _g_bez = _bandl(True), _bandl(False)
+ok('mv под `python -c`: список весов приехал с кодом — 7 точек, repo, revision и DINOv3 как в mv_weights.json',
+   len(_g_mv['MV_CKPTS']) == 7 and list(_g_mv['MV_CKPTS']) == _json_mv['ckpts'] and _g_mv['MV_REPO'] == _json_mv['repo']
+   and _g_mv['MV_REV'] == _json_mv['revision'] and _g_mv['MV_DINO'] == _json_mv['dino'])
+ok('контроль: без mv список не едет (путь mv на таких группах не выбирается)', _g_bez['MV_CKPTS'] == ())
+_hbm = T.build_body('trial-pixal3d-mv-x', 'img', 'low', 'pixal3d', 'hf', 'n', {}, mv=True)
+_gm = {'__name__': 'worker_kak_python_c'}
+exec(compile(__import__('zlib').decompress(__import__('base64').b64decode(_hbm['container']['environment_variables']['TRIAL_WORKER_Z'])).decode(), '<string>', 'exec'), _gm)
+ok('тело группы mv (build_body mv=True) несёт код со списком весов', len(_gm['MV_CKPTS']) == 7 and _hbm['container']['environment_variables']['PIXAL3D_MV'] == '1')
 ok('TRELLIS.2: воркер едет через command (bash: pip-пин transformers с повторами → exec python3) без пересборки образа',
    body['container']['command'][:2] == ['bash', '-c'] and 'transformers==4.56' in body['container']['command'][2] and 'exec python3 -u -c' in body['container']['command'][2] and __import__('zlib').decompress(__import__('base64').b64decode(env['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 pb = T.build_body('trial-pixal3d-x', 'ghcr.io/x/y@sha256:' + 'b' * 64, 'low', 'pixal3d', 'hf_SECRET', 'n', {'basic': {}})
