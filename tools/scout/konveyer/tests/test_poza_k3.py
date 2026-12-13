@@ -42,6 +42,13 @@ def _foto(path, V, F, az, el):
     Image.fromarray(np.dstack([m, m, m, m])).save(path)
 
 
+def _normali(put):
+    from tools.scout.konveyer import poza as PO
+    P, _ = PO._libs()
+    j, rest = P.G.read_glb(put)
+    return P.G.accessor(j, bytes(P.G.bin_chunk(rest)), j["meshes"][0]["primitives"][0]["attributes"]["NORMAL"])[:, :3]
+
+
 def _stol():
     """Стол: крышка и четыре тонкие ножки в глубину — без перспективы с фото совпадает плохо."""
     P, _ = Z._libs()
@@ -93,6 +100,9 @@ def test_perspektiva_kamery_kadra_i_obratno(tmp_path):
     a = (A - (A.min(0) + A.max(0)) / 2) / ga.max()
     v = (V - (V.min(0) + V.max(0)) / 2) / gv.max()
     assert np.allclose(a, v, atol=0.01)                                          # вершина в вершину: растяжка снята полностью
+    P._glb(str(tmp_path / "ishod.glb"), V, F)
+    cos = (_normali(str(tmp_path / "komnata.glb")) * _normali(str(tmp_path / "ishod.glb"))).sum(1)
+    assert cos.min() > np.cos(np.radians(3)), np.degrees(np.arccos(cos.min()))   # нормали тоже вернулись (свет в туре)
 
 
 def test_povorot_stavit_kameru_speredi():
