@@ -203,7 +203,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         i, p = i_p
         try:
             potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
-            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok / max(1, min(len(gruppy), len(zadaniya)))) if clore else potolok, gruppy[i % len(gruppy)])
+            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok / max(1, min(len(gruppy), len(zadaniya))), kontekst.clore_platno) if clore else potolok, gruppy[i % len(gruppy)])
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
     if zadaniya:

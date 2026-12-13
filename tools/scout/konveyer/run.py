@@ -365,7 +365,8 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     mashina = nuzhna_mashina(R, tovar, kontekst)
     if kontekst.suho and mashina:
         return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
-    if mashina and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
+    clore = imya == 'gen' and kontekst.clore_platno                             # на Clore только шаг gen; Salad внутри него (форма к3) режет сам шаг
+    if mashina and not clore and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
         return 'rez', K.ne_provereno(f'потолок денег: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
                                      + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
     return 'vyzvat', None, vsha
@@ -816,14 +817,13 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
         kontekst.dop.setdefault(k, v)
     nomera = list(nomera)
     PT.proverit_tarif(kontekst.dop)
+    # решается ДО общего счёта: он может срезать `potolok` до нуля (режет шаги Salad), а заказы Clore идут — их предел баланс кошелька
+    kontekst.clore_platno = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('ploshchadka') == 'clore'
     if kontekst.suho or kontekst.potolok <= 0:
         return _vypolnit(nomera, kontekst, cfg, podmena, log)
     imya = cfg.get('konvejer', 'shagi')
     potolok_pravil, vorota_ot, papka_scheta = pravila_partii(imya)
     klyuch = KLYUCH_KONVEJERA.get(imya, imya)
-    if kontekst.dop.get('ploshchadka') == 'clore':
-        from . import shag_gen as G                                             # тяжёлый модуль (numpy) — только когда нужен
-        potolok_pravil = G.predel_konvejera(kontekst.dop, potolok_pravil)
     kopiya = os.path.realpath(os.path.join(os.path.dirname(K.__file__), '..', '..', '..'))
     with PT.vorota_i_dengi(nomera, kontekst, klyuch, potolok_pravil, vorota_ot, papka_scheta, kopiya, _prichina_ne_main(),
                            potracheno_v_papke, _papki_konvejera(klyuch), log):
@@ -832,7 +832,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
 
 def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
     itogi = [0, {}]
-    platnyj = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('zamok_tovarov', True)
+    platnyj = not kontekst.suho and (kontekst.potolok > 0 or kontekst.clore_platno) and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
     with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт

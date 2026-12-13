@@ -212,6 +212,7 @@ class Kontekst:
     potracheno: float = 0.0                                                     # уже потрачено в этом прогоне, долл.
     versiya_koda: str = 'neizvestno'
     dop: dict = dataclasses.field(default_factory=dict)                         # прочее для шагов (список полных номеров, пути и т.п.)
+    clore_platno: bool = False                                                  # платный прогон на Clore: заказы Clore общий потолок не режет (TG 6165)
 
     def ostatok(self) -> float:
         return max(0.0, self.potolok - self.potracheno)

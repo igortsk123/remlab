@@ -180,6 +180,10 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
         suf = G._suffix(pachka[0]['k'], 10 + i)
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
         potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok)
+        if potolok <= 0:
+            for x in pachka:
+                x['net_deneg'] = True
+            return 0.0
         stupen = _dop(kontekst).get('k3_tier_formy')                  # выше low — только когда час на low без машины (лестница TG 5372); драйвер берёт ступень лишь с --reuse
         vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN,
                                                *(['--tier', str(stupen)] if stupen else [])],
@@ -420,7 +424,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
         if clore:
-            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))))   # заказы разом — в пределах остатка
+            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))), kontekst.clore_platno)   # заказы разом — в пределах остатка
         ploshchadka = 'clore' if clore else 'salad'
         klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or G.obraz_ploshchadki(ploshchadka, 'pixal3d-tex', IMAGE_PAINT), '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
@@ -513,7 +517,9 @@ def _sled_v_zhurnal(x: dict) -> None:
 def _odna_poza(kontekst, x: dict):
     try:
         if not x['hy']:
-            return K.ne_provereno('gen к3: форма Hunyuan не получена (журнал k3-forma)', dollary=round(x['dollary'], 4))
+            pochemu = ('потолок денег конвейера — форма на Salad не заказана (число — rules/konvejery-75.json)' if x.get('net_deneg')
+                       else 'форма Hunyuan не получена (журнал k3-forma)')
+            return K.ne_provereno(f'gen к3: {pochemu}', dollary=round(x['dollary'], 4))
         otkaz = _ustavit(kontekst, x)
         if otkaz is None and _porog(x['forma'])[1]:
             return _brak_s_modelyu(x)

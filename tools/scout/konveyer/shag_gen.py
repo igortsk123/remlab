@@ -26,7 +26,6 @@
 """
 import glob
 import json
-import math
 import os
 import queue
 import re
@@ -205,13 +204,10 @@ def porcii_clore(spisok: list, dop: dict) -> list:
     return [spisok[i::n] for i in range(n)] if spisok else []
 
 
-def predel_konvejera(dop: dict, chislo: float) -> float:
-    """Общий потолок конвейера (`konvejery-75.json`): на Clore он только считает — режет баланс кошелька (владелец TG 6165); на Salad режет."""
-    return math.inf if (dop or {}).get('ploshchadka') == 'clore' else chislo
-
-
-def potolok_clore(potolok: float, ostatok: float) -> float:
-    return max(potolok, min(CLORE_MIN_POTOLOK, ostatok))
+def potolok_clore(potolok: float, ostatok: float, platno: bool = False) -> float:
+    """`--cap` заказа Clore. Платный прогон (`Kontekst.clore_platno`) — не меньше CLORE_MIN_POTOLOK, что бы ни осталось под общим потолком (TG 6165: предел —
+    баланс; драйвер по деньгам не гасит). Прямой вызов шага без `vypolnit` — в пределах остатка."""
+    return max(potolok, CLORE_MIN_POTOLOK if platno else min(CLORE_MIN_POTOLOK, ostatok))
 
 
 def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED, obhod: dict | None = None) -> tuple[list, list]:
@@ -543,7 +539,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         i, p = i_p
         potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
         if clore:
-            potolok = potolok_clore(potolok, ostatok / max(1, min(paralleli, len(zadaniya))))   # одновременные заказы вместе не выходят за остаток
+            potolok = potolok_clore(potolok, ostatok / max(1, min(paralleli, len(zadaniya))), kontekst.clore_platno)   # одновременные заказы вместе не выходят за остаток
         gruppa = svobodnye.get() if svobodnye else None
         try:
             return _zapustit(i, p, kontekst, potolok, gruppa=gruppa)

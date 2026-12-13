@@ -104,17 +104,40 @@ def test_melkie_progony_iz_vetki_schitayutsya_partiej(tmp_path, monkeypatch, cap
     assert _zapusk(tmp_path, monkeypatch, 1, s=9)[0] == 0, 'из main — идёт'
 
 
-def test_clore_obshchiy_potolok_schitaet_no_ne_rezhet(tmp_path, monkeypatch, capsys):
-    """Директор 13.12 (TG 6165): на Clore «потрачено ≥ потолка конвейера» не режет — `--cap` > 0, заказ идёт; на Salad тот же конвейер — режет."""
+def test_clore_mimo_obshchego_potolka_a_salad_rezhetsya(tmp_path, monkeypatch, capsys):
+    """Директор 13.12: к3 при «потрачено ≥ потолка конвейера» — шаг gen с заказом Clore идёт, шаг на Salad (части) — отказ; без Clore не идёт и gen."""
     from tools.scout.konveyer import shag_gen as G
-    _trata(tmp_path / 'drugaya', 5.0)
-    with SCH.dolya(str(tmp_path / 'schet'), 'k4', str(tmp_path / 'drugaya'), 3.0, 3.0, R.potracheno_v_papke):
+    with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
+        pr = dict(json.load(f), schet_deneg=str(tmp_path / 'schet'))
+    (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
+    (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': []}), encoding='utf-8')
+    monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
+    monkeypatch.setattr(SCH, 'NASTROJKA_STRANICY', str(tmp_path / 'stranica.json'))
+    monkeypatch.setattr(R, '_papki_konvejera', SCH.papki_konvejera)
+    _trata(tmp_path / 'drugaya', 50.0)
+    with SCH.dolya(str(tmp_path / 'schet'), 'k3', str(tmp_path / 'drugaya'), 3.0, 3.0, R.potracheno_v_papke):
         pass
-    rc, k = _zapusk(tmp_path, monkeypatch, 10, shagi='shagi-k4.json')
-    out = capsys.readouterr().out
-    assert rc == 0 and k.potolok > 0 and 'деньги конвейера k4: потолок не режет (Clore' in out and 'в других папках 5.00' in out, out
-    assert G.potolok_clore(min(3.5, k.ostatok()), k.ostatok()) > 0
-    assert _zapusk(tmp_path, monkeypatch, 10, shagi='shagi-k4.json', dop={'ploshchadka': 'salad'})[1].potolok == 0.0, 'Salad режет по-прежнему'
+    for ploshchadka, zhdem in (('clore', ['gen']), ('salad', [])):
+        vyzovy = []
+
+        def shag(imya, vyhod):
+            def f(t, k):
+                vyzovy.append(imya)
+                assert k.ostatok() == 0.0 and G.potolok_clore(0.0, k.ostatok(), k.clore_platno) > 0, 'под общим потолком пусто, а заказ Clore с деньгами'
+                put = t.novyj_put(vyhod)
+                os.makedirs(os.path.dirname(put), exist_ok=True)
+                with open(put, 'w', encoding='utf-8') as fh:
+                    fh.write(imya)
+                return K.Rezultat('proshla', vyhod={vyhod: put})
+            return f
+        cfg = {'konvejer': 'shagi-k3', 'poryadok': ['gen', 'chasti'], 'obyazatelnye': ['gen', 'chasti'],
+               'shagi': {i: {'modul': 'x.' + i, 'vhod': v, 'popytka': [], 'mashina': True, 'ocenka_dollary': 0.05, 'versiya': '1'} for i, v in
+                         (('gen', []), ('chasti', ['glb_syroy']))}}
+        kt = K.Kontekst(papka_progona=str(tmp_path / ploshchadka), versiya_koda='t', potolok=3.0, dop={'ploshchadka': ploshchadka, 'glaz': False})
+        R.vypolnit(['112923:10000000000000000001'], kt, cfg, {'gen': (shag('gen', 'glb_syroy'), '1'), 'chasti': (shag('chasti', 'glb_shvy'), '1')}, log=print)
+        assert vyzovy == zhdem and 'деньги конвейера k3: потолок 3 долл.' in capsys.readouterr().out, (ploshchadka, vyzovy)
+        with open(os.path.join(kt.papka_progona, '112923_10000000000000000001', 'pasport.json'), encoding='utf-8') as f:
+            assert 'потолок денег' in f.read(), ploshchadka
 
 
 def test_ne_main_schitaetsya_po_vsem_kopiyam(tmp_path):

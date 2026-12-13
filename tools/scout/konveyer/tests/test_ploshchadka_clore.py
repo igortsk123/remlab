@@ -176,6 +176,25 @@ def test_opechatka_v_ploshchadke_ne_zapuskaet_nichego(tmp_path):
 
 def test_potolok_zakaza_clore():
     assert G.potolok_clore(0.07, 15.0) == 0.5 and G.potolok_clore(3.0, 15.0) == 3.0 and G.potolok_clore(0.07, 0.2) == 0.2
+    assert G.potolok_clore(0.0, 0.0) == 0.0 and G.potolok_clore(0.0, 0.0, platno=True) == 0.5, 'платный прогон на Clore под общим потолком не стоит'
+
+
+def test_k3_potolok_ischerpan_kraska_na_clore_idet_a_forma_na_salad_net(ploshchadka, tmp_path):
+    vyr, rows = vhod(tmp_path, NOMERA)
+    kt = kontekst(tmp_path, ploshchadka='clore', zapusk=ploshchadka.zapusk, obhod={n: 'одно фото' for n in NOMERA})
+    kt.potolok, kt.clore_platno = 0.0, True                              # общий счёт срезал потолок в ноль
+    spisok = []
+    for t in tovary(kt, vyr, NOMERA):
+        k = t.nomer.replace(':', '_', 1)
+        forma = os.path.join(t.papka, k + '.forma.glb')
+        G.cube_glb(forma)
+        spisok.append({'tovar': t, 'nomer': t.nomer, 'k': k, 'var': '', 'seed': 42, 'rgba': t.fayl('rgba'), 'row': rows[t.nomer], 'forma': forma, 'dollary': 0.0})
+    bez_formy = [dict(x, forma=None) for x in spisok]
+    assert G3._formy_hy(kt, bez_formy, kt.ostatok()) == 0 and not ploshchadka.kody and not ploshchadka.c.bodies, 'форма на Salad не заказана'
+    otkaz = G3._odna_poza(kt, bez_formy[0])
+    assert otkaz.status == 'ne_provereno' and 'потолок денег' in otkaz.prichina
+    G3._krasit(kt, spisok, kt.ostatok())
+    assert all(x['pokr'] for x in spisok) and len(ploshchadka.c.bodies) == 1, ploshchadka.kody
 
 
 def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):
