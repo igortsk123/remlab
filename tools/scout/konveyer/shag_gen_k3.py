@@ -436,6 +436,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
+            if clore:
+                x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['pokr'] = hits[-1] if hits else None
             if x['pokr']:
@@ -565,6 +567,8 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             rez[x['nomer']] = _v_komnatu(x)
         except Exception as e:  # noqa: BLE001
             rez[x['nomer']] = _ne_doshel(x, f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}')
+    for x in krasit:
+        rez[x['nomer']].dollary_clore = min(round(x.get('dollary_clore', 0.0), 4), rez[x['nomer']].dollary)
     return rez
 
 

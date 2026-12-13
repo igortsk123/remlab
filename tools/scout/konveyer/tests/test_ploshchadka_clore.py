@@ -116,6 +116,7 @@ def test_k4_shag_cherez_clore(ploshchadka, tmp_path):
     assert ploshchadka.c.bodies[0]['image'] == IMG and bez_sekretov(ploshchadka.c)
     gen = res[NOMERA[0]].pasport['gen']
     assert gen['pogashena'] and gen['paket'] == 2 and res[NOMERA[0]].dollary > 0
+    assert res[NOMERA[0]].dollary_clore == res[NOMERA[0]].dollary, 'деньги Clore помечены: в потолок Salad не идут'
     env_sh = ploshchadka.ssh.files['/opt/w/env.sh'].decode()
     assert 'export MODEL=wangp' in env_sh and 'TRIAL_WANGP_BOOT_Z' in env_sh
     start_sh = ploshchadka.ssh.files['/opt/w/start.sh'].decode()

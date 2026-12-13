@@ -436,8 +436,9 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
         # вход тот же (принудительный пересчёт и т.п.): неудачная новая попытка платного шага не затирает прошедший результат; при СМЕНЕ входа результат прежнего входа не держим: запись и файлы остаются, в паспорт — строка ne_zatert (не в popytki: лимиты переделок не трогаем) и деньги
         st.pas.d.setdefault('ne_zatert', []).append({'shag': imya, 'status': rez.status, 'prichina': str(rez.prichina)[:200], 'dollary': round(float(rez.dollary), 6)})
         st.pas.d['dollary_vsego'] = round(st.pas.d['dollary_vsego'] + float(rez.dollary), 6)
+        P.dobavit_clore(st.pas.d, rez)
         st.pas.zapisat()
-        kontekst.potracheno += rez.dollary
+        _uchest(kontekst, rez)
         st.dollary += rez.dollary
         st.schitano.append(imya)
         st.sokhraneno.append(imya)
@@ -445,7 +446,7 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
     st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'], dannye_sha=st.dannye.get(imya))
     st.tovar.fayly = st.pas.fayly()
     st.tovar.ubrano = st.pas.ubrannye()
-    kontekst.potracheno += rez.dollary
+    _uchest(kontekst, rez)
     st.dollary += rez.dollary
     st.schitano.append(imya)
     if rez.status == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
@@ -754,8 +755,22 @@ def _dlya_vorot(nomer: str, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
     return list_, KD.est(K.Tovar(nomer, papka, fayly)), r['dollary'] > 0 or 'gen' in r['schitano']
 
 
+def _uchest(kontekst: K.Kontekst, rez: K.Rezultat) -> None:
+    kontekst.potracheno += rez.dollary - rez.dollary_clore
+    kontekst.potracheno_clore += rez.dollary_clore
+
+
 def potracheno_v_papke(papka: str) -> float:
-    """Сумма `dollary_vsego` паспортов всех товаров папки прогона (битый паспорт не считаем — деньги по нему не знаем, шумим в лог не здесь)."""
+    """Траты на Salad по паспортам папки прогона — только они сравниваются с потолком."""
+    return _summa_pasportov(papka, lambda d: float(d.get('dollary_vsego', 0.0)) - float(d.get('dollary_clore', 0.0)))
+
+
+def potracheno_clore_v_papke(papka: str) -> float:
+    return _summa_pasportov(papka, lambda d: float(d.get('dollary_clore', 0.0)))
+
+
+def _summa_pasportov(papka: str, chislo) -> float:
+    """Сумма по паспортам всех товаров папки прогона (битый паспорт не считаем — деньги по нему не знаем, шумим в лог не здесь)."""
     summa = 0.0
     try:
         with os.scandir(papka) as it:
@@ -764,7 +779,7 @@ def potracheno_v_papke(papka: str) -> float:
                 if e.is_dir() and os.path.isfile(p):
                     try:
                         with open(p, encoding='utf-8') as f:
-                            summa += float(json.load(f).get('dollary_vsego', 0.0))
+                            summa += chislo(json.load(f))
                     except (OSError, ValueError, TypeError, AttributeError):
                         continue
     except FileNotFoundError:
@@ -826,7 +841,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     klyuch = KLYUCH_KONVEJERA.get(imya, imya)
     kopiya = os.path.realpath(os.path.join(os.path.dirname(K.__file__), '..', '..', '..'))
     with PT.vorota_i_dengi(nomera, kontekst, klyuch, potolok_pravil, vorota_ot, papka_scheta, kopiya, _prichina_ne_main(),
-                           potracheno_v_papke, _papki_konvejera(klyuch), log):
+                           potracheno_v_papke, _papki_konvejera(klyuch), log, clore=potracheno_clore_v_papke):
         return _vypolnit(nomera, kontekst, cfg, podmena, log)
 
 
@@ -837,6 +852,7 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
     with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
+        ranshe_clore = kontekst.potracheno_clore = potracheno_clore_v_papke(kontekst.papka_progona)
         kontekst.dop.setdefault('paket', {'min': 4, 'max': 20, 'grupp': 4})      # пачка для шагов с машиной: 4–20 товаров, до 4 групп одновременно (совет 92); шаг читает kontekst.dop['paket']
         if kontekst.dop.get('vorota') and not kontekst.suho:
             VR.projti(nomera, kontekst.papka_progona, lambda n: _dlya_vorot(n, kontekst, cfg, podmena, log), log)
@@ -853,8 +869,10 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
         dorogi = DG.dorogi([r['pasport'] for r in rezultaty])
-        svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
-                  'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
+        svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno + kontekst.potracheno_clore, 6),
+                  'potracheno_ranshe': round(ranshe + ranshe_clore, 6),
+                  'potracheno_zapusk': round(kontekst.potracheno - ranshe + kontekst.potracheno_clore - ranshe_clore, 6),
+                  'potracheno_clore': round(kontekst.potracheno_clore, 6),                # из potracheno; в потолок не входит
                   'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),

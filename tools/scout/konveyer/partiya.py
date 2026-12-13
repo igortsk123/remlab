@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import fcntl
 import json
 import os
+import zoneinfo
 
 from . import pasport as P
 from . import schet as SCH
@@ -19,6 +21,8 @@ from . import vorota as VR
 
 UCHET = 'partiya.uchet'                 # не *.json: эти файлы папки счёта — брони `schet.dolya`
 
+
+RASHOD_CLORE = '~/remlab-logs/clore/rashod.tsv'                  # тот же файл, что пишет драйвер Clore
 
 class NeSMain(RuntimeError):
     pass
@@ -51,9 +55,24 @@ def _uchet(d: str):
         P.zapisat_json_atomno(put, u)
 
 
+def _stroka_rashoda(konvejer: str, papka: str, salad: float, clore: float, log) -> None:
+    """Обе суммы прогона — комментарием в `rashod.tsv` Clore (строки по заказам пишет драйвер). Трат Clore не было — не пишем."""
+    if not clore:
+        return
+    tekst = f'итог конвейера {konvejer} по папке {papka}: Salad {salad:.2f} долл., Clore {clore:.2f} долл. (Clore в потолок конвейера не входит)'
+    log(tekst)
+    put = os.path.expanduser(RASHOD_CLORE)
+    try:
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        with open(put, 'a', encoding='utf-8') as f:
+            f.write(f'# {datetime.datetime.now(zoneinfo.ZoneInfo("Europe/London")):%d.%m %H:%M}\t{tekst}\n')
+    except OSError as e:
+        log(f'rashod.tsv не записан: {type(e).__name__}')
+
+
 @contextlib.contextmanager
 def vorota_i_dengi(nomera: list, kontekst, konvejer: str, potolok_konvejera: float, vorota_ot: int, papka_scheta: str, kopiya: str,
-                   ne_main: str, potracheno, papki, log):
+                   ne_main: str, potracheno, papki, log, clore=lambda p: 0.0):
     """Вокруг платного прогона. `ne_main` — '' или причина «это не main»; `kopiya` — корень копии кода. Выставляет `kontekst.potolok` из общего счёта."""
     d = os.path.join(os.path.expanduser(papka_scheta), konvejer)
     with _uchet(d) as u:
@@ -75,10 +94,13 @@ def vorota_i_dengi(nomera: list, kontekst, konvejer: str, potolok_konvejera: flo
         kontekst.dop['proba_ne_s_main'] = ne_main
     if len(bez) >= vorota_ot:                                           # сперва первая модель на глаз
         kontekst.dop.setdefault('vorota', True)
-    with SCH.dolya(papka_scheta, konvejer, kontekst.papka_progona, potolok_konvejera, kontekst.potolok, potracheno, papki) as (potolok, stroka):
+    with SCH.dolya(papka_scheta, konvejer, kontekst.papka_progona, potolok_konvejera, kontekst.potolok, potracheno, papki, clore) as (potolok, stroka):
         log(stroka)
         kontekst.potolok = potolok
-        yield
+        try:
+            yield
+        finally:
+            _stroka_rashoda(konvejer, kontekst.papka_progona, potracheno(kontekst.papka_progona), clore(kontekst.papka_progona), log)
     if kontekst.dop.get('vorota') and VR.godna(VR.otvet(kontekst.papka_progona)):
         with _uchet(d) as u:
             u['bez_vorot'] = []                                         # глаз посмотрел — счёт «без ворот» с нуля

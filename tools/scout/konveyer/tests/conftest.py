@@ -17,4 +17,5 @@ def _svoi_zamki_bez_ocheredi(tmp_path_factory):
         mp.setattr(R, 'PRAVILA_PARTII', str(d / 'pravila.json'))
         mp.setattr(R, '_prichina_ne_main', lambda: '')
         mp.setattr(R, '_papki_konvejera', lambda klyuch: [])
+        mp.setattr(R.PT, 'RASHOD_CLORE', str(d / 'rashod.tsv'))
         yield

@@ -164,6 +164,9 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         shutil.copyfile(glb, dst)
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
                                 chisla={'dollary': d, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': 1, 'paket': len(spisok)})
+    if G.na_clore(dop):
+        for r in res.values():
+            r.dollary_clore = r.dollary
     return res
 
 
