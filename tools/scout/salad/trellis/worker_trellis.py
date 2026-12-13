@@ -1618,6 +1618,21 @@ def _clone(api: dict, ids: set, suffix: str) -> dict:
     return new
 
 
+D3D_CONTIG = 'must be contiguous'                                       # отказ int8-ядра внимания comfy-kitchen (`sage_sdpa_prequantized`), к2 13.12: три товара из трёх
+
+
+def d3d_zapasnoe_vnimanie(api: dict, errs: list) -> str | None:
+    """T-20261213-noch-k2: ТОЛЬКО когда D3K1024 падает с «must be contiguous», на ступень 1024 ставим узел ModelAttentionBackend «pytorch attention» (torch sdpa).
+    Обычные товары идут по графу как есть (TG 5116). Ставим один раз; зерно и остальные настройки не меняются. → причина или None."""
+    if 'D3Att1024' in api or 'D3M1024' not in api or 'D3C1024' not in api:
+        return None
+    if not any(e.get('node_id') == 'D3K1024' and D3D_CONTIG in str(e.get('exception_message')) for e in errs):
+        return None
+    api['D3Att1024'] = {'class_type': 'ModelAttentionBackend', 'inputs': {'model': ['D3M1024', 0], 'attention': 'pytorch attention'}}
+    api['D3C1024']['inputs']['model'] = ['D3Att1024', 0]
+    return 'причина: D3K1024 «must be contiguous» на int8-внимании comfy-kitchen'
+
+
 def comfy_d3d_outputs(d3d: dict) -> tuple:
     """Что отдаёт задание пробы помимо итоговой модели A: (цветные варианты, {сетка этапа: узел графа}).
     `PIXTEX_D3D_TOLKO_ITOG=1` (конвейер 2): только итог `c` (`d`) — этапы и ветка `rn` нужны лишь пробам, а это ≈ 110 МБ из 186 на товар."""
@@ -1930,25 +1945,33 @@ class ComfyBackend:
                         del api['S_fov']
                         return post_prompt()
                     raise RuntimeError(f'граф не принят (HTTP {he.code}): ' + body[:600])
-            r = post_prompt()
-            if r.get('node_errors'):
-                raise RuntimeError('граф не принят: ' + json.dumps(r['node_errors'], ensure_ascii=False)[:500])
-            pid = r['prompt_id']
-            hist = None
-            for _ in range(2400):                                              # до 40 минут; потолок задания держит драйвер
-                if self.proc.poll() is not None:
-                    raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
-                h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
-                if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
-                    hist = h[pid]
+            zapas = None                                                        # причина запасного пути (`_zapasnoj_put`), обычно его нет
+            while True:
+                r = post_prompt()
+                if r.get('node_errors'):
+                    raise RuntimeError('граф не принят: ' + json.dumps(r['node_errors'], ensure_ascii=False)[:500])
+                pid = r['prompt_id']
+                hist = None
+                for _ in range(2400):                                          # до 40 минут; потолок задания держит драйвер
+                    if self.proc.poll() is not None:
+                        raise RuntimeError('ComfyUI упал во время задания: ' + open(self.log.name, errors='replace').read()[-800:])
+                    h = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{self.port}/history/{pid}', timeout=30).read())
+                    if pid in h and (h[pid].get('status') or {}).get('completed') is not None:
+                        hist = h[pid]
+                        break
+                    time.sleep(1)
+                if hist is None:
+                    raise RuntimeError('ComfyUI: задание не завершилось')
+                st = hist.get('status') or {}
+                if st.get('status_str') == 'success':
                     break
-                time.sleep(1)
-            if hist is None:
-                raise RuntimeError('ComfyUI: задание не завершилось')
-            st = hist.get('status') or {}
-            if st.get('status_str') != 'success':
                 errs = [m[1] for m in st.get('messages', []) if m and m[0] == 'execution_error']
-                raise RuntimeError('ComfyUI: ' + json.dumps(errs, ensure_ascii=False, default=str)[:700])
+                prichina = self._zapasnoj_put(api, errs)
+                if not prichina:
+                    raise RuntimeError('ComfyUI: ' + (f'и с запасным вниманием ({zapas}): ' if zapas else '') + json.dumps(errs, ensure_ascii=False, default=str)[:700])
+                zapas = prichina
+                graph_sha = hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest()
+                print(f'[внимание] запасное sdpa, тот же товар повторно: {zapas}', flush=True)
         finally:
             stop.set()
             th.join(timeout=3)
@@ -2002,7 +2025,13 @@ class ComfyBackend:
         if 'variant_files' in extra:                                           # этапы и ветки постобработки и файлы пробы Direct3D — одним списком
             extra['variant_files'] = res['variant_files'] + [x for x in extra['variant_files'] if x not in res['variant_files']]
         res.update(extra)
+        if zapas:
+            res['vnimanie'] = zapas
         return res
+
+    def _zapasnoj_put(self, api: dict, errs: list) -> str | None:
+        """Отказ графа: изменить `api` и вернуть причину (повторить тот же товар) или None (отказ наружу). По умолчанию запасных путей нет."""
+        return None
 
     def on_error(self, e: BaseException) -> dict:
         s = f'{type(e).__name__}: {str(e)[:300]}'
@@ -2071,6 +2100,9 @@ class ComfyD3DBackend(ComfyBackend):
         base = [(r, f) for r, f in COMFY_COMMON + COMFY_WEIGHTS['int8'] if r != 'Comfy-Org/TRELLIS.2']
         own = [(D3D_REPO, f'diffusion_models/direct3d_v3_{r}_int8_convrot.safetensors') for r in (512, 1024, 1536)] + [(D3D_REPO, D3D_VIT)]
         return [(r, f, D3D_REVS[r]) for r, f in base + own]
+
+    def _zapasnoj_put(self, api: dict, errs: list) -> str | None:
+        return d3d_zapasnoe_vnimanie(api, errs)
 
     def _patch_graph(self, api: dict, params: dict, jid: str, t2: bool) -> None:
         if t2:

@@ -483,6 +483,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
         if not pogashena:
             gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
+        vnimanie = _vnimanie([j for j in jobs if _tovar_zadaniya(j, nomer, k)])
+        if vnimanie:
+            gen['vnimanie'] = vnimanie
         d = dollary.get(nomer, 0.0)
         glb = _najti_glb(out, k, put, x['seed'], dop.get('gen_vid') or '')
         if not glb:
@@ -584,6 +587,15 @@ def _delit_dengi(vsego: float, jobs: list, nomera: list) -> dict:
         return {n: round(v, 4) for n, v in sobstv.items()}
     dolya = round(vsego / max(1, len(nomera)), 4)
     return {n: dolya for n in nomera}
+
+
+def _vnimanie(zadaniya: list) -> str:
+    """Строка паспорта «внимание», если форму посчитали запасным вниманием (worker_trellis `d3d_zapasnoe_vnimanie`); обычный товар — пусто."""
+    for j in zadaniya:
+        prichina = (j.get('metrics') or {}).get('vnimanie')
+        if prichina:
+            return f'запасное sdpa, {prichina}'
+    return ''
 
 
 def _tovar_zadaniya(j: dict, nomer: str, k: str) -> bool:
