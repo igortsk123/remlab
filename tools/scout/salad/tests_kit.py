@@ -911,10 +911,10 @@ ok(KD.profile_problems(dict(_good, basis='measured')), 'basis=measured без me
 ok(not KD.profile_problems(dict(_good, basis='measured', measured={'date': '2026-11-22', 'log': 't178-forms-1122'})), 'basis=measured с датой и логом — годен')
 ok(KD.profile_problems(dict(_good, basis='estimate', basis_note='')), 'basis=estimate без пояснения, что не мерили — негоден')
 ok(all(KD.profile_problems(dict(_good, tier=t)) for t in ('batch', 'medium', 'high')), 'в профиле старт только с нижней ступени: batch/medium/high — негоден')
-ok(KD.allowed_tiers() == ['low', 'medium', 'high'], f'разрешённые тарифы = ступени tier_ladder, batch нет ({KD.allowed_tiers()})')
+ok(KD.allowed_tiers() == ['low'], f'разрешённые тарифы = ступени tier_ladder, batch нет ({KD.allowed_tiers()})')
 _r_batch, _r_med, _r_high = KD.tier_refusal(_good, 'batch'), KD.tier_refusal(_good, 'medium'), KD.tier_refusal(_good, 'high')
-ok(_r_batch and _r_med and _r_high and not KD.tier_refusal(_good, 'low'), 'тариф руками: low проходит, batch/medium/high — отказ (выше только лестницей)')
-ok('запрещён (владелец TG 2626), только low, medium, high' in _r_batch and '«batch»' in _r_batch, f'строка отказа batch ({_r_batch})')
+ok(_r_batch and _r_med and _r_high and not KD.tier_refusal(_good, 'low'), 'тариф руками: low проходит, batch/medium/high — отказ (TG 5947)')
+ok('запрещён (владелец TG 5947' in _r_batch and 'только low' in _r_batch and '«batch»' in _r_batch, f'строка отказа batch ({_r_batch})')
 _tp = os.path.join(tempfile.mkdtemp(), 'res.json')                                   # список — в правилах, не в коде: с ["low","medium"] medium проходит, с пустым — отказ всем
 json.dump({'tier_ladder': ['low', 'medium', 'batch']}, open(_tp, 'w'))
 ok(not KD.tier_forbidden('medium', _tp) and KD.tier_forbidden('batch', _tp), 'разрешённые тарифы берутся из файла правил, не из кода; batch в лестницу не входит даже из файла')
@@ -925,7 +925,7 @@ try:                                                                            
     KD.group_body('kit-dry-batch', 'img', 'batch', 'cls', 8080, {}, {}, work_type='trellis_shape')
     ok(False, 'group_body на batch должен отказать')
 except KD.ProfileRefused as e:
-    ok('запрещён (владелец TG 2626)' in str(e), f'group_body(tier=batch) → ProfileRefused до создания группы ({e})')
+    ok('запрещён (владелец TG 5947' in str(e), f'group_body(tier=batch) → ProfileRefused до создания группы ({e})')
 ok(KD.card_refusal(_good, 'RTX 3050 Laptop (4 GB)') and not KD.card_refusal(_good, _good['card']), 'карта вне профиля — отказ')
 _r = KD.profile_resources(PROFS['ultratex'])
 ok(_r == {'cpu': 8, 'memory': 49152, 'storage_amount': 80 * 2 ** 30, 'shm_size': 2048}, f'ultratex: 8 vCPU / 48 ГБ / 80 ГиБ диска ({_r})')

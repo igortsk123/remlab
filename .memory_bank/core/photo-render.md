@@ -21,7 +21,7 @@ last_verified: 2026-12-11
 `tools/scout/systemd/remlab-render.service` (урок 702); рендер `tools/scout/cycles_probe/render_cycles.py` (пресет v5, плечо светов
 `data/flat3d/light-rules.json`); «Улучшить» — `tools/scout/improve_mode.py` (`PROMPT_VERSION_RENDER` = `improve-render-v5.5+…`, `match_luma`).
 
-**Машина (ADR-0429/0430/0432):** Salad 4090, группа — `tools/scout/rules/salad-groups.json` (с 09.12 `render-4090m14`), контроллер
+**Машина (ADR-0429/0430/0432):** Salad 4090, группа — `tools/scout/rules/salad-groups.json` (с 13.12 `render-4090m15`, тариф low — TG 5947), контроллер
 `tools/scout/render_gpu/render_machine.py` (автостоп 20 мин, $3/день; сироты — `infra/server/render-guard.py`).
 **Заказ человека включает машину** (`on --by order`, ≤360 с, поле `machine`; CPU — только при сбое). Заготовка /demo — `tools/scout/render_prewarm.py`
 (ADR-0434; `RENDER_PREWARM`: умолч. ВЫКЛ, юнит — 1; платные флаги — `tools/scout/rules/paid-switches.json`). Тур греет машину с

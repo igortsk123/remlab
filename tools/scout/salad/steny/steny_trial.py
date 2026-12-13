@@ -378,7 +378,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument('--npz', action='store_true', help='класть ещё и prob.npz (float16)')
     ap.add_argument('--machines', type=int, default=1)
     ap.add_argument('--image', default='', help='образ группы: имя@sha256:digest')
-    ap.add_argument('--tier', default='low', choices=['low'])
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--cap', type=float, default=1.0, help='общий потолок на ВСЕ машины, $')
     ap.add_argument('--probe-cap', type=float, default=0.3, help='потолок машины, пока не готова первая порция, $')
     ap.add_argument('--max-min', type=int, default=60)

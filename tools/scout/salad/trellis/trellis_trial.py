@@ -1666,10 +1666,10 @@ def main() -> int:
     ap.add_argument('--hold-after', type=int, default=0, help='пауза на тёплой ноде: после N готовых заданий (проба) не слать следующие, пока не появится файл --hold-file (разрешение партии); 0 — без паузы')
     ap.add_argument('--hold-file', default=None, help='файл-разрешение (создаёт ведущий/рабочий после «ок» по пробе); нужен вместе с --hold-after')
     ap.add_argument('--hold-max-min', type=int, default=30, help='сколько минут ждать файл-разрешение, иначе группа гасится (потолок денег --cap действует и в паузе)')
-    ap.add_argument('--tier', default='low', choices=['low', 'medium'], help='старт на low; medium — ТОЛЬКО с --reuse (владелец 12.12 TG 5518: ступень выше, PATCH priority готовой группы до /start); нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947: повышение не работает)')
     ap.add_argument('--cap', type=float, default=2.0, help='потолок денег на ОДИН запуск (одну модель), $ — владелец TG 2064: $2 на модель, $10 на всю пробу')
     ap.add_argument('--max-min', type=int, default=180)
-    ap.add_argument('--node-wait-min', type=float, default=0, help='сколько минут ждать МАШИНУ: ни одного экземпляра → стоп no_machine (платили 0), чтобы зовущий поднял ступень (с --reuse лестницы нет); машина с качающимся образом — не в счёт; 0 — только общий предел «час без running»')
+    ap.add_argument('--node-wait-min', type=float, default=0, help='сколько минут ждать МАШИНУ: ни одного экземпляра → стоп no_machine (платили 0), чтобы зовущий решил, что дальше (тариф не поднимаем); машина с качающимся образом — не в счёт; 0 — только общий предел «час без running»')
     ap.add_argument('--create-wait-min', type=float, default=CREATE_WAIT_MIN, help='сколько минут ждать, пока созданная группа станет stopped, прежде чем слать /start (деньги до running не идут)')
     ap.add_argument('--ready-min', type=int, default=75, help='сколько минут после running ждать прогрева модели (холодный старт с докачкой весов — часть результата пробы)')
     ap.add_argument('--health-min', type=int, default=20, help='сколько минут после running ждать ПЕРВОГО ответа /health, иначе стоп (воркер мёртв)')
@@ -1697,10 +1697,6 @@ def main() -> int:
     ap.add_argument('--stop-only', action='store_true')
     ap.add_argument('--check-put-c-summary', default=None, metavar='summary-trial-*.json', help='сверка итога прогона с путём С: у каждого готового задания metrics.mode == comfy_template; нарушение — код 1 (ничего не запускает)')
     a = ap.parse_args()
-    if a.tier != 'low':
-        if not a.reuse:
-            ap.error('--tier medium разрешён только вместе с --reuse (новые группы Salad не создаём)')
-        KD.grant_tier(a.tier)                                  # ступень выше стартовой открыта явным словом владельца; группа готовая — тариф ей меняет PATCH в group_reuse.adopt
     if a.check_put_c_summary:
         _errs = put_c_summary_errors(json.load(open(a.check_put_c_summary, encoding='utf-8')))
         for _e in _errs:

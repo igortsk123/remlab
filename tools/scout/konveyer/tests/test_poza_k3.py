@@ -414,7 +414,7 @@ def test_shagi_k3_chasti_posle_formy_pered_cvetom_kak_v_obshchih():
     assert 'chasti' not in k3['obyazatelnye']                 # нет частей — не брак, товар идёт дальше
 
 
-@pytest.mark.parametrize('dop,ozhidaem', [({}, None), ({'k3_tier_formy': 'medium'}, 'medium')])
+@pytest.mark.parametrize('dop,ozhidaem', [({}, None), ({'k3_tier_formy': 'low'}, None)])
 def test_stupen_form_iz_dop(tmp_path, monkeypatch, dop, ozhidaem):
     rgba = tmp_path / 'rgba.png'
     rgba.write_bytes(b'png')
@@ -429,6 +429,17 @@ def test_stupen_form_iz_dop(tmp_path, monkeypatch, dop, ozhidaem):
     x = {'nomer': 'd:1', 'k': 'd_1', 'var': '', 'seed': 42, 'rgba': str(rgba), 'row': {}, 'dollary': 0.0}
     G._formy_hy(types.SimpleNamespace(dop=dop, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
     assert vidno == [ozhidaem]
+
+
+@pytest.mark.parametrize('tarif', ['medium', 'high'])
+def test_stupen_vyshe_low_otkaz(tmp_path, monkeypatch, tarif):
+    monkeypatch.setattr(G, '_drajver', lambda *a: pytest.fail('драйвер не должен запускаться'))
+    monkeypatch.setattr(G, '_gotovaya_forma_hy', lambda *a: None)
+    rgba = tmp_path / 'rgba.png'
+    rgba.write_bytes(b'png')
+    x = {'nomer': 'd:1', 'k': 'd_1', 'var': '', 'seed': 42, 'rgba': str(rgba), 'row': {}, 'dollary': 0.0}
+    with pytest.raises(ValueError, match='только low'):
+        G._formy_hy(types.SimpleNamespace(dop={'k3_tier_formy': tarif}, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
 
 
 def test_zapis_modeli_s_vyrozhdennymi_granyami(tmp_path):

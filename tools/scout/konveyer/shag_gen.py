@@ -152,9 +152,18 @@ def _suffix(k: str, i: int = 0) -> str:
     return f'kv{time.strftime("%d%H%M")}p{os.getpid() % 1000}{i}{k[-3:]}'
 
 
+def tolko_low(dop: dict, *klyuchi: str) -> None:
+    """Ключ конвейера с тарифом выше low — отказ с причиной (владелец TG 5947). Подъёма тарифа нет, ключи сами ничего не добавляют в команду."""
+    for k in klyuchi:
+        v = dop.get(k)
+        if v and str(v) != 'low':
+            raise ValueError(f'ключ {k}={v}: Salad только low (владелец TG 5947: повышение не работает; нет машин — другой поставщик)')
+
+
 def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED, obhod: dict | None = None) -> tuple[list, list]:
     """→ (команда запуска, команда гашения той же группы). `skus` — один номер или список (пачка: один запуск, одна прогретая машина). Гашение — тот же драйвер
     с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
+    tolko_low(dop, 'gen_tier')
     skus = [skus] if isinstance(skus, str) else list(skus)
     py = dop.get('gen_python') or sys.executable
     obshchie = ['--image', dop.get('gen_image') or IMAGE]
@@ -172,10 +181,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
-    if dop.get('gen_node_wait_min'):                                    # сколько ждать машину до стопа (директор 13.12: 30 мин, затем ступень выше)
+    if dop.get('gen_node_wait_min'):                                    # сколько ждать машину до стопа (директор 13.12: 30 мин)
         start += ['--node-wait-min', str(dop['gen_node_wait_min'])]
-    if dop.get('gen_tier'):                                             # ступень выше low (владелец 12.12 TG 5518); только вместе с gen_reuse
-        start += ['--tier', str(dop['gen_tier'])]
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)

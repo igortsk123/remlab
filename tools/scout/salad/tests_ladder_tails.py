@@ -24,6 +24,12 @@ _NG.db_roles = lambda skus: {_NG.norm(s): 'диван' for s in skus}   # тес
 os.environ.pop('SALAD_CEILING_DIR', None)
 os.environ.pop('NODE_CLOCK_MARK', None)
 import kit_driver as KD  # noqa: E402
+_BOEVYE = KD.resources_path
+_tri = json.load(open(_BOEVYE(), encoding='utf-8'))
+_tri['tier_ladder'] = ['low', 'medium', 'high']                 # механика подъёма проверяется на тестовой копии правил; боевые — только low (TG 5947)
+_tri_put = os.path.join(tempfile.mkdtemp(), 'salad-resources.json')
+json.dump(_tri, open(_tri_put, 'w', encoding='utf-8'), ensure_ascii=False)
+KD.resources_path = lambda: _tri_put
 import node_clock as NC  # noqa: E402
 
 FAILS = []
@@ -298,7 +304,7 @@ try:
     with contextlib.redirect_stdout(buf):
         with contextlib.suppress(SystemExit):
             S.main()
-    check('--tier {low}' in buf.getvalue(), 'в командной строке тариф только стартовый (по умолчанию low, не high)')
+    check('только low (владелец TG 5947)' in ' '.join(buf.getvalue().split()), 'в командной строке тариф только low')
 finally:
     sys.argv = old_argv
 

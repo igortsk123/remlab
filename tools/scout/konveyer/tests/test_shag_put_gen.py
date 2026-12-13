@@ -268,6 +268,18 @@ def put_i_gen(key, **dop):
     return kt, t
 
 
+@pytest.mark.parametrize('klyuch', ['gen_tier', 'k3_tier_formy', 'k3_tier_kraski'])
+def test_tarif_vyshe_low_otkaz_s_prichinoj(klyuch):
+    """Владелец 13.12 TG 5947: Salad только low — ключ конвейера с тарифом выше не проходит молча."""
+    from tools.scout.konveyer import shag_gen as SG
+    for tarif in ('medium', 'high'):
+        with pytest.raises(ValueError, match='только low'):
+            SG.tolko_low({klyuch: tarif}, klyuch)
+    SG.tolko_low({klyuch: 'low'}, klyuch)
+    with pytest.raises(ValueError, match='только low'):
+        SG.komanda('odno', {'gen_tier': 'high'}, '/nigde', ['d:1'], '/nigde', 's', 1.0, 'b')
+
+
 def test_gen_odno_komanda_dengi_gashenie():
     z = Zapusk()
     kt, t = put_i_gen(B, zapusk=z)

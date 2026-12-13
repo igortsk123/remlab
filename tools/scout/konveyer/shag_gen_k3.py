@@ -173,6 +173,7 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
             nado.append(x)
     if not nado:
         return 0.0
+    G.tolko_low(_dop(kontekst), 'k3_tier_formy')                  # до потоков машин: там отказ потерялся бы
     vsego_nado = len(nado)
 
     def odna(i, pachka):
@@ -180,9 +181,7 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
         suf = G._suffix(pachka[0]['k'], 10 + i)
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
         potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok)
-        stupen = _dop(kontekst).get('k3_tier_formy')                  # выше low — только когда час на low без машины (лестница TG 5372); драйвер берёт ступень лишь с --reuse
-        vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN,
-                                               *(['--tier', str(stupen)] if stupen else [])],
+        vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN],
                          pachka, potolok, out)
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
@@ -408,6 +407,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         if not x['pokr']:
             nado.append(x)
     root = os.path.join(kontekst.papka_progona, 'k3-kraska')
+    if nado:
+        G.tolko_low(_dop(kontekst), 'k3_tier_kraski')
 
     def odna(i, pachka):
         suf = G._suffix(pachka[0]['k'], 50 + i)
@@ -422,8 +423,6 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
-        stupen = _dop(kontekst).get('k3_tier_kraski')                  # та же лестница TG 5372, что у формы: выше low — когда час на low без машины
-        klyuchi += ['--tier', str(stupen)] if stupen else []
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out)
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
