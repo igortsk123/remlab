@@ -141,7 +141,7 @@ def test_platnaya_partiya_tolko_s_chistogo_main(tmp_path, monkeypatch, capsys):
     _git(repo, 'add', '-A')
     _git(repo, 'commit', '-qm', 'a')
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-    with open(R.PRAVILA_PARTII, encoding='utf-8') as f:
+    with open(os.path.join(os.path.dirname(R.__file__), '..', 'rules', 'konvejery-75.json'), encoding='utf-8') as f:
         pravila = dict(json.load(f), schet_deneg=str(tmp_path / 'schet'))       # общий счёт денег — во временной папке
     (tmp_path / 'pravila.json').write_text(json.dumps(pravila), encoding='utf-8')
     (tmp_path / 'spisok.txt').write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(10)), encoding='utf-8')
@@ -149,7 +149,8 @@ def test_platnaya_partiya_tolko_s_chistogo_main(tmp_path, monkeypatch, capsys):
     poshli = []
     monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
     monkeypatch.setattr(R.K, '__file__', str(kod / 'kontrakt.py'))              # «своя копия» кода = временный репозиторий
-    monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: poshli.append(k) or {'tovarov': 10, 'itogi': {}, 'potracheno': 0.0})
+    monkeypatch.setattr(R, '_prichina_ne_main', lambda: R.K.ne_s_main())
+    monkeypatch.setattr(R, '_vypolnit', lambda nomera, k, *a: poshli.append(k) or {'tovarov': 10, 'itogi': {}, 'potracheno': 0.0})
 
     def zapusk(papka):
         return R.main(['--spisok', str(tmp_path / 'spisok.txt'), '--papka', str(tmp_path / papka), '--dop', str(tmp_path / 'dop.json'),

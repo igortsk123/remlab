@@ -209,9 +209,11 @@ class Kontekst:
     papka_progona: str
     suho: bool = False                                                          # без Salad: шаги, которым нужна машина, отвечают ne_provereno
     potolok: float = 15.0                                                       # потолок денег на прогон, долл.
-    potracheno: float = 0.0                                                     # уже потрачено в этом прогоне, долл.
+    potracheno: float = 0.0                                                     # уже потрачено в этом прогоне на Salad, долл. — с ним сравнивается `potolok`
+    potracheno_clore: float = 0.0                                               # на Clore — отдельно, потолка нет (директор 13.12)
     versiya_koda: str = 'neizvestno'
     dop: dict = dataclasses.field(default_factory=dict)                         # прочее для шагов (список полных номеров, пути и т.п.)
+    clore_platno: bool = False                                                  # платный прогон на Clore: заказы Clore общий потолок не режет (TG 6165)
 
     def ostatok(self) -> float:
         return max(0.0, self.potolok - self.potracheno)
@@ -228,6 +230,7 @@ class Rezultat:
     vyhod: dict = dataclasses.field(default_factory=dict)                       # логическое имя файла → путь (записал сам шаг)
     vremya_s: float = 0.0
     dollary: float = 0.0
+    dollary_clore: float = 0.0                                                  # часть `dollary`, ушедшая на Clore: в потолок конвейера не входит
     pasport: dict = dataclasses.field(default_factory=dict)                     # только ключи из POLYA_OT_SHAGA
     popytki: list = dataclasses.field(default_factory=list)                     # причины новых попыток (строки) — в паспорт «popytki»
 
@@ -256,7 +259,7 @@ class Rezultat:
         for k in self.pasport:
             if k not in POLYA_OT_SHAGA:
                 raise KontraktError(f'шаг не пишет поле паспорта {k!r} (можно: {", ".join(POLYA_OT_SHAGA)})')
-        if self.dollary < 0 or self.vremya_s < 0:
+        if self.dollary < 0 or self.vremya_s < 0 or not 0 <= self.dollary_clore <= self.dollary + 1e-9:
             raise KontraktError('отрицательные деньги или время')
         try:
             json.dumps([self.chisla, self.pasport, self.popytki], ensure_ascii=False)

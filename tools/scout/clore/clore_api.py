@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import statistics
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +15,9 @@ import urllib.request
 API = 'https://api.clore.ai/v1'
 KEY_FILE = '~/scout-scenes/clore.env'
 SUTKI = 24.0
+PAPKA_SPISKOV = '~/remlab-logs/clore'
+CHERNYE_FAYLY = ('chernyj-spisok.txt', 'chernyj-spisok.tsv')    # .txt — общий (директор 13.12), .tsv — записи до него
+BELYE_FAYLY = ('belyj-spisok.txt', 'belyj-spisok.tsv')
 
 
 class CloreError(RuntimeError):
@@ -106,19 +110,73 @@ def cena_v_sutki(s: dict, moneta: str = 'USD-Blockchain'):
     return ((s.get('price') or {}).get('on_demand') or {}).get(moneta)
 
 
+def vhod_mbit(server: dict) -> dict:
+    """Вход по замерам Clore: `test_history` — «тип|время|вниз|вверх» (обычно 5 последних), `net.down` — только свежий. Берём МЕНЬШЕЕ из медианы и свежего
+    (у 85137 медиана 902 — из старых замеров, свежие 75 и 567)."""
+    net = (server.get('specs') or {}).get('net') or {}
+    zamery = []
+    for z in net.get('test_history') or []:
+        p = str(z).split('|')
+        try:
+            zamery.append((float(p[1]), float(p[2])))
+        except (IndexError, ValueError):
+            continue
+    svezhiy = max(zamery)[1] if zamery else float(net.get('down') or 0)
+    mediana = statistics.median(v for _t, v in zamery) if zamery else svezhiy
+    return {'vhod': min(mediana, svezhiy), 'mediana': mediana, 'svezhiy': svezhiy}
+
+
+def _spisok_serverov(papka: str, fayly: tuple) -> dict:
+    """{номер сервера: остаток строки} из обоих файлов. Номер — первое число строки, разделитель любой (файл пишут и руками); «#» — комментарий."""
+    out: dict = {}
+    for imya in fayly:
+        try:
+            with open(os.path.join(os.path.expanduser(papka), imya), encoding='utf-8', errors='replace') as f:
+                for stroka in f:
+                    m = re.match(r'\s*(\d+)\b[ \t,;:]*(.*)', stroka.rstrip('\n'))
+                    if m:
+                        out.setdefault(int(m[1]), m[2])
+        except OSError:
+            pass
+    return out
+
+
+def chernyj_spisok(papka: str = PAPKA_SPISKOV) -> dict:
+    """Эти серверы не берём."""
+    return _spisok_serverov(papka, CHERNYE_FAYLY)
+
+
+def belyj_spisok(papka: str = PAPKA_SPISKOV) -> dict:
+    """Проверенные нашей работой: берём первыми и не отсеиваем по рейтингу и входу. `.txt` пишут руками, `.tsv` — драйвер; номеров в коде нет."""
+    return _spisok_serverov(papka, BELYE_FAYLY)
+
+
+def _versiya(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split('.')[:2])
+    except ValueError:
+        return ()
+
+
 def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
-              nadezhnost: float = 0.95, ocenok: int = 10, mrl_min: int = 3) -> list:
-    """Свободные 1-карточные серверы нужной карты, пригодные под образ 31 ГБ: диск, ОЗУ, канал вниз, надёжность, оценки, хватает аренды. Дешёвые первыми."""
-    out = []
+              ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8, papka: str = PAPKA_SPISKOV) -> list:
+    """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), рейтинг ≥4,5 от ≥5 оценок (TG 6158; по «надёжности» Clore не отсеиваем),
+    хватает аренды, не в чёрном списке (`chernyj_spisok`). Сервер из белого (`belyj_spisok`) проходит без отсева по рейтингу и входу — остальное как у всех. Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
+    out, chernye, belye = [], chernyj_spisok(papka), belyj_spisok(papka)
     for s in servers:
+        if s.get('id') in chernye:
+            continue
         sp = s.get('specs') or {}
-        net = sp.get('net') or {}
         if s.get('rented') or str(sp.get('gpu') or '').strip() != gpu:
             continue
-        c = cena_v_sutki(s)
-        if not c or disk_gb(s) < disk_min or (sp.get('ram') or 0) < ram_min or (net.get('down') or 0) < down_min:
+        cuda = _versiya(s.get('cuda_version'))
+        if cuda and cuda < _versiya(cuda_min):                    # карточка без версии не отсеивается: окончательно проверит nvidia-smi после входа
             continue
-        if (s.get('reliability') or 0) < nadezhnost or ((s.get('rating') or {}).get('cnt') or 0) < ocenok or (s.get('mrl') or 0) < mrl_min:
+        c, proveren = cena_v_sutki(s), s.get('id') in belye
+        if not c or disk_gb(s) < disk_min or (sp.get('ram') or 0) < ram_min or (s.get('mrl') or 0) < mrl_min:
+            continue
+        r = s.get('rating') or {}
+        if not proveren and (vhod_mbit(s)['vhod'] < down_min or (r.get('cnt') or 0) < ocenok or float(r.get('avg') or 0) < reyting_min):
             continue
         out.append(s)
     return sorted(out, key=lambda s: (cena_v_sutki(s), -(s.get('reliability') or 0)))

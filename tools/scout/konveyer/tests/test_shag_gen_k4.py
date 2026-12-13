@@ -6,6 +6,7 @@
 import atexit
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -63,7 +64,7 @@ class Drajver:
             if self.padaet:
                 raise OSError('обрыв')
         with open(os.path.join(out, 'summary.json'), 'w', encoding='utf-8') as f:
-            json.dump({'group': cmd[cmd.index('--reuse') + 1], 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': 0.1 * len(skus), 'stopped_by': 'done', 'jobs': []}, f)
+            json.dump({'group': cmd[cmd.index('--reuse') + 1] if '--reuse' in cmd else 'clore', 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': 0.1 * len(skus), 'stopped_by': 'done', 'jobs': []}, f)
         return 0
 
 
@@ -297,6 +298,70 @@ def test_k4_pervaya_model_cherez_obshchie_vorota():
     assert sv['po_shagam']['gen'] == {'proshla': 3}
 
 
+def test_malyj_obraz_clore_ne_menyaet_klyuch():
+    """Образ запуска — из файла площадки (TG 2463): на Clore малый, на Salad прежний; ключ gen тот же."""
+    G = G4.G
+    with open(G.PLOSHCHADKA_FAYL['clore'], encoding='utf-8') as f:
+        maly = json.load(f)['obrazy']['wangp']
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-pixal3d-trial@sha256:[0-9a-f]{64}', maly) and maly != G4.IMAGE      # малая основа Clore — по digest
+    tovar = tovary(kontekst(), NOMERA[:1])[0]
+    obraz = lambda d: [c[c.index('--image') + 1] for c in G4.komanda(d, TMP, ['1'], TMP, 's', 1.0, 42, 'g')]
+    assert obraz({'ploshchadka': 'clore'}) == [maly, maly]                                                   # запуск и гашение
+    assert obraz({}) == obraz({'ploshchadka': 'salad'}) == [G4.IMAGE] * 2                                     # −контроль: Salad не трогаем
+    assert obraz({'ploshchadka': 'clore', 'gen_image': IMG}) == [IMG] * 2                                    # явный образ главнее
+    klyuch = lambda d: G4.vneshnij_vhod(tovar, K.Kontekst(papka_progona=TMP, versiya_koda='t', dop=d, potolok=1.0))
+    assert klyuch({'ploshchadka': 'clore'}) == klyuch({})                                                    # готовые не пересчитываются
+    assert klyuch({'gen_image': maly}) != klyuch({})                                                         # почему не через gen_image
+    d = Drajver()
+    kt = kontekst(d, gen_image=None, ploshchadka='clore')
+    r = G4.run_paket(tovary(kt, NOMERA[:1]), kt)[NOMERA[0]]
+    assert r.status == 'proshla', r.prichina
+    assert d.komandy[0][d.komandy[0].index('--image') + 1] == maly
+    assert r.pasport['gen']['obraz_zapuska'] == maly and r.pasport['gen']['vesa'] == G4.IMAGE
+
+
+def test_u_kazhdoj_ploshchadki_svoj_env_i_ozhidanie(tmp_path):
+    """Свой файл на площадку: добавки env и ожидание машины Salad не протекают на Clore и наоборот."""
+    G = G4.G
+    fayly = {}
+    for p, d in (('salad', {'env': {'A_SALAD': '1'}, 'obrazy': {}, 'zhdat_mashinu_min': 7}), ('clore', {'env': {'B_CLORE': '2'}, 'obrazy': {}})):
+        fayly[p] = str(tmp_path / f'{p}.json')
+        with open(fayly[p], 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+    bylo, G.PLOSHCHADKA_FAYL = G.PLOSHCHADKA_FAYL, fayly
+    try:
+        k1 = lambda dop: ' '.join(G.komanda('odno', dop, str(tmp_path), ['1'], str(tmp_path), 's', 1.0, 'fit')[0])
+        na_salad, na_clore = k1({}), k1({'ploshchadka': 'clore'})
+        assert '--worker-env A_SALAD=1' in na_salad and 'B_CLORE' not in na_salad and '--node-wait-min 7' in na_salad
+        assert '--worker-env B_CLORE=2' in na_clore and 'A_SALAD' not in na_clore and '--node-wait-min' not in na_clore
+        k4 = ' '.join(G4.komanda({'ploshchadka': 'clore'}, str(tmp_path), ['1'], str(tmp_path), 's', 1.0, 42, 'g')[0])
+        assert '--worker-env B_CLORE=2' in k4 and 'A_SALAD' not in k4
+    finally:
+        G.PLOSHCHADKA_FAYL = bylo
+
+
+def test_na_clore_pachka_delitsya_na_mashiny(tmp_path):
+    """TG 6180: `clore_mashin` машин — столько заказов разом, товар ровно в одной пачке; мало товаров — машин меньше."""
+    nomera = [f'112923:50000000000000000{i:02d}' for i in range(12)]
+    rows = {}
+    for nomer in nomera:
+        p = os.path.join(VYR, nomer.replace(':', '_') + '.rgba.png')
+        shutil.copyfile(os.path.join(VYR, NOMERA[0].replace(':', '_') + '.rgba.png'), p)
+        rows[nomer] = {'role': 'диван', 'name': nomer, 'input_png_sha256': K.sha_fayla(p)}
+    with open(tmp_path / 'inputs.json', 'w', encoding='utf-8') as f:
+        json.dump(rows, f, ensure_ascii=False)
+    for tovarov, mashin, razmery in ((12, 3, [4, 4, 4]), (12, 1, [12]), (7, 3, [7])):
+        d = Drajver()
+        kt = kontekst(d, vyrezki=str(tmp_path), gen_image=None, ploshchadka='clore', clore_mashin=mashin)
+        r = G4.run_paket(tovary(kt, nomera[:tovarov]), kt)
+        starty = [c for c in d.komandy if '--stop-only' not in c]
+        pachki = [c[c.index('--skus') + 1:c.index('--seed')] for c in starty]
+        assert sorted(map(len, pachki)) == razmery and sorted(sum(pachki, [])) == nomera[:tovarov]
+        assert [x.status for x in r.values()] == ['proshla'] * tovarov
+        assert len({c[c.index('--suffix') + 1] for c in starty}) == len(razmery)
+        assert all(('--mashin' in c) == (mashin > 1) for c in starty)
+
+
 def test_shagi_k4_otlichaetsya_tolko_gen():
     papka = os.path.dirname(os.path.abspath(G4.__file__))
     with open(os.path.join(papka, 'shagi.json'), encoding='utf-8') as f:
@@ -305,7 +370,8 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
-    assert b.pop('dop') == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1} and 'dop' not in a   # настройки конвейера — не расхождение шагов
+    dop = b.pop('dop')
+    assert dop == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1} and 'dop' not in a   # настройки конвейера — не расхождение шагов
     b.pop('_dop')
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')

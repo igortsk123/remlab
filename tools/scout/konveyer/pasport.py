@@ -55,6 +55,12 @@ def novyj(nomer: str, versiya_koda: str = 'neizvestno') -> dict:
     }
 
 
+def dobavit_clore(d: dict, rez) -> None:
+    """`dollary_clore` — часть `dollary_vsego`, ушедшая на Clore."""
+    if rez.dollary_clore:
+        d['dollary_clore'] = round(d.get('dollary_clore', 0.0) + float(rez.dollary_clore), 6)
+
+
 def proverit_pasport(d: dict) -> list[str]:
     """Список нарушений формата (пусто — паспорт годный)."""
     bad = []
@@ -269,6 +275,7 @@ class Pasport:
             self.d['shagi'][self.d['shagi'].index(staraya)] = novaya
         self.d['shagi'].sort(key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else len(poryadok))
         self.d['dollary_vsego'] = round(self.d['dollary_vsego'] + float(rez.dollary), 6)
+        dobavit_clore(self.d, rez)
         self.slit_polya(rez.pasport)
         for pr in rez.popytki:
             self.dobavit_popytku(pr)
@@ -360,6 +367,8 @@ class Pasport:
                      'shagi': {z['imya']: {'status': z['status'], 'prichina': z.get('prichina', '')} for z in novyj['shagi']}}
             self.d.setdefault('istoriya', []).append(zapis)
         self.d['dollary_vsego'] = novyj['dollary_vsego']                        # потраченное не забываем: потолок на товар считается по нему
+        if 'dollary_clore' in novyj:
+            self.d['dollary_clore'] = novyj['dollary_clore']
         self.d['versiya_koda'] = novyj['versiya_koda']
         self.zapisat()
         shutil.rmtree(kopiya, ignore_errors=True)

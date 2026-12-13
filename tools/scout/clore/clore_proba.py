@@ -21,6 +21,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import clore_api as CA  # noqa: E402
+import clore_driver as D  # noqa: E402
 
 OBRAZ = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'
 KLYUCH_SSH = '~/.ssh/clore_ed25519'
@@ -61,6 +62,11 @@ def najti_zakaz(orders: list, order_id):
     return next((o for o in orders if str(o.get('id', o.get('order_id'))) == str(order_id)), None)
 
 
+def predel_min() -> float:
+    """Сколько ждать новую машину от заказа, мин — то же число, что у боевого драйвера (rules/clore.json)."""
+    return D.nastrojki()['zagruzka_max_min']
+
+
 def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_min: float, zhdu_ssh_min: float, say=print, ssh=ssh_cmd, clock=time.time, sleep=time.sleep) -> dict:
     """Платная часть. Возвращает итог {itog, order_id, minut, dollary_ocenka, nvidia_smi, ...}. cancel_order — всегда."""
     cena = CA.cena_v_sutki(server)
@@ -90,7 +96,6 @@ def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_mi
             sleep(20)
         say(f'running за {itog["minut"]:.1f} мин, connection есть')
         # 2) вход по ssh, пока не скачался образ — ssh может быть недоступен
-        t1 = clock()
         while True:
             rc, out = ssh((o or {}).get('connection') or {}, 'nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader; df -BG --output=avail / | tail -1; echo ok')
             itog['minut'] = (clock() - t0) / 60
@@ -100,7 +105,7 @@ def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_mi
                 itog['nvidia_smi'] = out
                 say('ssh работает:\n' + out)
                 return itog
-            if (clock() - t1) / 60 >= zhdu_ssh_min:
+            if (clock() - t0) / 60 >= zhdu_ssh_min:
                 itog['itog'] = 'molchit_net_ssh'
                 itog['poslednij_otvet'] = out[:300]
                 return itog
@@ -131,8 +136,8 @@ def main(argv=None):
     ap.add_argument('--gpu', default='1x NVIDIA GeForce RTX 5090')
     ap.add_argument('--chasy', type=int, default=2)
     ap.add_argument('--potolok', type=float, default=1.0, help='USD, цена/24 × время')
-    ap.add_argument('--zhdu-running', type=float, default=10.0, help='мин до статуса running (сторож «молчит»)')
-    ap.add_argument('--zhdu-ssh', type=float, default=25.0, help='мин до входа по ssh после running (скачивание образа 31 ГБ)')
+    ap.add_argument('--zhdu-running', type=float, default=None, help='мин от заказа до статуса running; по умолчанию — предел из rules/clore.json')
+    ap.add_argument('--zhdu-ssh', type=float, default=None, help='мин от заказа до входа по ssh; по умолчанию — предел из rules/clore.json')
     ap.add_argument('--extra', default='', help='JSON дополнительных полей create_order (поля логина реестра, если Clore назовёт)')
     ap.add_argument('--server', type=int, default=0, help='принудительно id сервера (иначе — самый дешёвый подходящий)')
     a = ap.parse_args(argv)
@@ -141,7 +146,7 @@ def main(argv=None):
         print(c.cancel_order(a.otmena))
         return 0
     servers = c.marketplace()
-    ok = CA.podhodyat(servers, a.gpu)
+    ok = CA.podhodyat(servers, a.gpu)                             # чёрный список отсеивается там же; --server — по явному слову
     if a.server:
         ok = [s for s in servers if s['id'] == a.server and not s.get('rented')]
     if not ok:
@@ -163,7 +168,7 @@ def main(argv=None):
     if bal < a.potolok:
         print(f'отказ: баланс USD-Blockchain {bal} < потолок {a.potolok} — create_order не вызываю')
         return 3
-    itog = proba(c, s, body, a.potolok, a.zhdu_running, a.zhdu_ssh)
+    itog = proba(c, s, body, a.potolok, a.zhdu_running or predel_min(), a.zhdu_ssh or predel_min())
     print(json.dumps(itog, ensure_ascii=False, indent=1))
     return 0 if itog['itog'] == 'vhod_ok' and itog.get('otmenen') else 1
 

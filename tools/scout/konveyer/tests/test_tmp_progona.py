@@ -75,4 +75,4 @@ def test_papka_na_plohom_meste_obshchee_pravilo(tmp_path, monkeypatch):
 def test_plohie_mesta():
     for put in ('/tmp/x', '/mnt/hdd/remlab-logs/x', '/dev/shm/x'):
         assert R.tmp_progona(put) != os.path.join(put, '.tmp'), put
-    assert R.tmp_progona('/home/pakar/remlab-logs/konveyer-75/k3') == '/home/pakar/remlab-logs/konveyer-75/k3/.tmp'
+    assert R.tmp_progona('/home/pakar/net-takoj-papki/k3') == '/home/pakar/net-takoj-papki/k3/.tmp'    # боевые папки тут не брать: их переносят ссылкой на HDD

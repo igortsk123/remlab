@@ -9,7 +9,7 @@ import clore_driver as D
 
 def server(sid=7, cena=12.0, down=1000, disk=200, mrl=48):
     return {'id': sid, 'rented': False, 'allowed_coins': ['USD-Blockchain'], 'price': {'on_demand': {'USD-Blockchain': cena}}, 'reliability': 0.99,
-            'rating': {'cnt': 50}, 'mrl': mrl,
+            'rating': {'cnt': 50, 'avg': 4.9}, 'mrl': mrl,
             'specs': {'gpu': D.KARTA, 'disk': f'NVMe {disk} GB', 'ram': 64, 'net': {'down': down, 'up': 500}, 'cpus': '16/32', 'pcie_rev': 4, 'pcie_width': 16,
                       'pl': [575], 'stock_pl': [575], 'disk_speed': 2000}}
 
@@ -28,7 +28,8 @@ class Chasy:
 class FakeClore:
     """Как api.clore.ai: create_order отвечает {code: 0} без номера; образ качается `zagruzka_s`; чужой заказ на другом сервере всегда рядом."""
 
-    def __init__(self, chasy, zagruzka_s=300, lag=0, cancel_error='', ne_sozdaet=False, otkaz='', obryv=False):
+    def __init__(self, chasy, zagruzka_s=300, lag=0, cancel_error='', ne_sozdaet=False, otkaz='', obryv=False, status_s=None):
+        self.status_s = status_s                       # когда площадка сама пишет «запущен» (None — вместе с откликом контейнера)
         self.k, self.zagruzka_s, self.lag, self.cancel_error = chasy, zagruzka_s, lag, cancel_error
         self.po_serveru: dict = {}                     # сервер → своё время загрузки
         self.servers = [server(7, cena=10.0), server(8, cena=11.0), server(9, cena=12.0), server(10, cena=12.5)]
@@ -63,7 +64,8 @@ class FakeClore:
             if o['id'] != 1:
                 if self.lag >= self.list_calls:
                     continue
-                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= self.zagruzka(o['si']) else 0}
+                zapushchen = self.zagruzka(o['si']) if self.status_s is None else self.status_s
+                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= zapushchen else 0}
             out.append(o)
         return out
 
@@ -89,7 +91,8 @@ class Proc:
 class FakeSSH:
     """ssh отвечает, когда образ загружен; `smert_s` — через сколько после создания заказа машина замолкает."""
 
-    def __init__(self, clore, smert_s=None, port_zanyat=False, obryv_tunnelya=False):
+    def __init__(self, clore, smert_s=None, port_zanyat=False, obryv_tunnelya=False, smi='NVIDIA GeForce RTX 5090, 580.95.05'):
+        self.smi = smi                                 # ответ nvidia-smi: строка, {сервер: строка} или None (команда падает)
         self.clore, self.smert_s, self.port_zanyat, self.obryv_tunnelya = clore, smert_s, port_zanyat, obryv_tunnelya
         self.cmds, self.files, self.tunnels = [], {}, []
 
@@ -108,6 +111,10 @@ class FakeSSH:
         if not self.zhiva():
             return 255, 'Connection refused'
         self.cmds.append(cmd)
+        if cmd.startswith('nvidia-smi'):
+            si = [o for o in self.clore.orders if o['id'] != 1][0]['si']
+            smi = self.smi.get(si, 'NVIDIA GeForce RTX 5090, 580.95.05') if isinstance(self.smi, dict) else self.smi
+            return (9, 'NVIDIA-SMI has failed') if smi is None else (0, smi + '\n')
         if stdin is not None:
             self.files[cmd.rsplit('> ', 1)[1]] = stdin
         if 'nohup' in cmd and self.port_zanyat:

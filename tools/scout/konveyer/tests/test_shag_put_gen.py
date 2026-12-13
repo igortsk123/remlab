@@ -557,6 +557,19 @@ def put_vse(keys, popytki=None, **dop):
     return kt, ts
 
 
+def test_gen_paket_na_clore_delitsya_na_mashiny():
+    """TG 6180: к1/к2 на Clore — `clore_mashin` машин; без ключа — по-прежнему одна."""
+    for mashin, razmery in ((2, [4, 4]), (1, [8])):
+        z = Zapusk(tcost=0.16)
+        kt, ts = put_vse(PACK, zapusk=z, ploshchadka='clore', clore_mashin=mashin)
+        rez = G.run_paket(ts, kt)
+        starty = [c for c in z.calls if '--stop-only' not in c]
+        pachki = [c[c.index('--skus') + 1:c.index('--skus') + 1 + n] for c, n in zip(starty, razmery)]
+        assert len(starty) == len(razmery) and sorted(sum(pachki, [])) == sorted(SK[p] for p in PACK)
+        assert all(r.status == 'proshla' for r in rez.values()) and len(rez) == 8
+        assert all(('--mashin' in c) == (mashin > 1) for c in starty)
+
+
 def test_gen_paket_8_tovarov_odin_zapusk_8_zapisej():
     z = Zapusk(tcost=0.16)
     kt, ts = put_vse(PACK, zapusk=z)

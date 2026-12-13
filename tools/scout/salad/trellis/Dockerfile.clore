@@ -1,0 +1,30 @@
+# ОБРАЗ ПОД CLORE.AI: наш образ вне Salad + тонкий слой /opt/clore: openssh-server (deb-пакеты, ставятся на старте), наш открытый ключ и entrypoint,
+# который поднимает ТОЛЬКО sshd :22 (совет 330: код воркера и переменные драйвер привозит по ssh, порт 8000 — через ssh-туннель). Основу не пересобираем.
+#
+# ОДИН СЛОЙ НА ДИСТРИБУТИВ, тег на каждую основу (DEBS_FROM обязан совпадать с дистрибутивом BASE — image_append.py сверяет и отказывает):
+#   24.04 (по умолчанию): формы, краска к3 и к4, wangp — `shag_gen.IMAGE`; путь «несколько фото» — MV_IMAGE (mesh-pixal3d-trial:pixal3d-mv)
+#   22.04 (--build-arg DEBS_FROM=ubuntu:22.04): части — mesh-parts-trial (rules/chasti.json); Hunyuan — mesh-hunyuan (пакет ЗАКРЫТЫЙ: Clore его без
+#   логина не скачает, полей логина в create_order документация не называет)
+#
+# Контекст сборки — отдельная папка с clore_entrypoint.sh и clore_authorized_keys (~/.ssh/clore_ed25519.pub БЕЗ комментария — образ открытый; в репо не кладём).
+# Целиком (нужно ≥ 60 ГБ свободных):  docker build -f Dockerfile.clore -t <тег> <контекст>
+# Без основы на диске (pakardev): собрать только слой и положить его в реестр поверх основы:
+#   docker build -f Dockerfile.clore [--build-arg DEBS_FROM=ubuntu:22.04] --target sloj -o type=tar,dest=sloj-<дистрибутив>.tar <контекст>
+#   python image_append.py --base <основа@sha256> --tag clore-<8 знаков основы> --tar sloj-<дистрибутив>.tar --only opt/clore \
+#                          --cmd '["bash","/opt/clore/entrypoint.sh"]' [--dry-run]
+# Заказ Clore: autossh_entrypoint=false (при true Clore подменяет запуск и наш CMD не идёт), ports {"22":"tcp"} — 8000 наружу НЕ открывать (воркер без ключа).
+ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204
+ARG DEBS_FROM=ubuntu:24.04
+
+FROM ${DEBS_FROM} AS debs
+RUN mkdir -p /debs/partial && apt-get update && apt-get install -y --no-install-recommends --download-only -o Dir::Cache::archives=/debs openssh-server && . /etc/os-release && echo "$ID $VERSION_ID" > /debs/distro && ls /debs
+
+FROM scratch AS sloj
+COPY --from=debs /debs/*.deb /opt/clore/debs/
+COPY --from=debs /debs/distro /opt/clore/distro
+COPY --chmod=0755 clore_entrypoint.sh /opt/clore/entrypoint.sh
+COPY --chmod=0644 clore_authorized_keys /opt/clore/authorized_keys
+
+FROM ${BASE}
+COPY --from=sloj /opt/clore /opt/clore
+CMD ["bash", "/opt/clore/entrypoint.sh"]
