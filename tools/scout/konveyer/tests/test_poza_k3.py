@@ -302,3 +302,14 @@ def test_stupen_form_iz_dop(tmp_path, monkeypatch, dop, ozhidaem):
     x = {'nomer': 'd:1', 'k': 'd_1', 'var': '', 'seed': 42, 'rgba': str(rgba), 'row': {}, 'dollary': 0.0}
     G._formy_hy(types.SimpleNamespace(dop=dop, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
     assert vidno == [ozhidaem]
+
+
+def test_zapis_modeli_s_vyrozhdennymi_granyami(tmp_path):
+    """Стул 13076941648210127484: 2 вырожденные грани из 874844 роняли запись модели (`array is not broadcastable`)."""
+    P, _ = Z._libs()
+    V, F = _telo()
+    F = np.vstack([F, [[0, 0, 1], [2, 2, 2]]])
+    put = str(tmp_path / 'm.glb')
+    P._glb(put, V, F)
+    _, _, G_ = Z.chitat(put, str(tmp_path))
+    assert len(G_) == len(F) - 2

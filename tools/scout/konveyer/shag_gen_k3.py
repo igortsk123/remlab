@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from tools.scout.konveyer import kodom as KD
@@ -447,6 +448,17 @@ def _podgotovit(t, kontekst):
     return x
 
 
+def _sled_v_zhurnal(x: dict) -> None:
+    """Полный след ошибки — в k3.log товара: в паспорт идёт только строка, и место падения терялось."""
+    try:
+        papka = os.path.join(x['tovar'].papka, 'k3', x['var'])
+        os.makedirs(papka, exist_ok=True)
+        with open(os.path.join(papka, 'k3.log'), 'a', encoding='utf-8') as f:
+            f.write(traceback.format_exc())
+    except (OSError, AttributeError, KeyError):
+        pass
+
+
 def _odna_poza(kontekst, x: dict):
     try:
         if not x['hy']:
@@ -456,6 +468,7 @@ def _odna_poza(kontekst, x: dict):
             return _brak_s_modelyu(x)
         return otkaz
     except Exception as e:  # noqa: BLE001 — сбой одного товара не роняет пачку
+        _sled_v_zhurnal(x)
         return _ne_doshel(x, f'gen к3: {type(e).__name__}: {str(e)[:180]}')
 
 
