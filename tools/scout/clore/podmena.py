@@ -28,7 +28,8 @@ class Chasy:
 class FakeClore:
     """Как api.clore.ai: create_order отвечает {code: 0} без номера; образ качается `zagruzka_s`; чужой заказ на другом сервере всегда рядом."""
 
-    def __init__(self, chasy, zagruzka_s=300, lag=0, cancel_error='', ne_sozdaet=False, otkaz='', obryv=False):
+    def __init__(self, chasy, zagruzka_s=300, lag=0, cancel_error='', ne_sozdaet=False, otkaz='', obryv=False, status_s=None):
+        self.status_s = status_s                       # когда площадка сама пишет «запущен» (None — вместе с откликом контейнера)
         self.k, self.zagruzka_s, self.lag, self.cancel_error = chasy, zagruzka_s, lag, cancel_error
         self.po_serveru: dict = {}                     # сервер → своё время загрузки
         self.servers = [server(7, cena=10.0), server(8, cena=11.0), server(9, cena=12.0), server(10, cena=12.5)]
@@ -63,7 +64,8 @@ class FakeClore:
             if o['id'] != 1:
                 if self.lag >= self.list_calls:
                     continue
-                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= self.zagruzka(o['si']) else 0}
+                zapushchen = self.zagruzka(o['si']) if self.status_s is None else self.status_s
+                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= zapushchen else 0}
             out.append(o)
         return out
 
