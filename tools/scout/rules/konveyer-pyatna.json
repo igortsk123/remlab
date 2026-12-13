@@ -1,0 +1,18 @@
+{
+ "_about": "Пятна и крап на крашеной модели (канва, шаг 5; T-20261212-12 З16). Остров ≤ grani_max граней и ≤ dolya_max площади, цвет которого отличается от sosedey ближайших граней на de_pyatna (CIE76), а сами соседи ровные (90-й перцентиль ≤ rovnost_max). Брак-пометка (не стоп): пятен ≥ brak_shtuk или их площадь ≥ brak_dolya. Пороги — гипотеза, поставлены по замеру на готовых моделях 13.12.",
+ "de_sklejka": 8.0,
+ "grani_max": 40,
+ "dolya_max": 0.0008,
+ "sosedey": 24,
+ "odnobokost_max": 0.45,
+ "rovnost_max": 6.0,
+ "de_pyatna": 18.0,
+ "_liniya": "Щели, кромки и швы лежат линией — не крап: радиус и толщина линии — доли диагонали предмета.",
+ "liniya_radius": 0.08,
+ "liniya_tolshchina": 0.005,
+ "liniya_shtuk": 5,
+ "liniya_dolya": 0.45,
+ "brak_shtuk": 12,
+ "brak_min_dolya": 0.0001,
+ "brak_dolya": 0.002
+}

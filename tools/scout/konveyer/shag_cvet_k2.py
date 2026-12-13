@@ -263,4 +263,5 @@ def run(tovar, kontekst):
         return K.ne_provereno(rep['причина'], chisla=rep['числа'], vremya_s=round(time.time() - t0, 1))
     out = tovar.novyj_put('glb_cvet')
     os.replace(tmp, out)
-    return K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1)).proverit()
+    from . import pyatna as PY                                                   # З16: крап на отданной краске — пометка «брак», не стоп
+    return PY.vorota(K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
