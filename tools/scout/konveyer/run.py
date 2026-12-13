@@ -11,7 +11,8 @@
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
 • МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
-• Платный прогон — только из main без правок в коде (код выхода 5); число потолка и порог ворот — rules/konvejery-75.json.
+• Платная ПАРТИЯ (≥ vorota_ot_tovarov) — только из main без правок в коде (код выхода 5), с воротами и общим потолком конвейера по всем папкам (schet.py).
+  Проба меньше — можно из ветки, в сводке `proba_ne_s_main`. Числа — rules/konvejery-75.json.
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
@@ -52,6 +53,7 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
 from . import pasport as P
+from . import schet as SCH
 from . import vorota as VR
 from . import chistka as CH
 from . import zapas as ZP
@@ -65,11 +67,11 @@ KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4
 
 
 def pravila_partii(konvejer: str) -> tuple:
-    """(потолок денег на папку прогона, долл.; с какого числа товаров платная партия идёт с воротами) — из rules/konvejery-75.json."""
+    """(потолок денег конвейера, долл.; с какого числа товаров платный прогон — партия; папка общего счёта) — из rules/konvejery-75.json."""
     with open(PRAVILA_PARTII, encoding='utf-8') as f:
         pr = json.load(f)
     po = {x['klyuch']: float(x['potolok_dollary']) for x in pr['konvejery']}
-    return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov'])
+    return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov']), pr['schet_deneg']
 LOCK = '.konveyer.lock'
 IMYA_TMP = '.tmp'                                   # с точкой: маски «*/*.glb» (счётчики моделей) её не видят
 PLOHIE_DLYA_TMP = ('/tmp', '/dev/shm', '/mnt/hdd')  # tmpfs с квотой и переполненный диск: прогону оттуда временное не заводим
@@ -789,6 +791,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
                   'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
                   'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
+                  'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
     return svodka
@@ -843,16 +846,20 @@ def main(argv=None) -> int:
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
-    potolok_pravil, vorota_ot = pravila_partii(cfg['konvejer'])
+    potolok_pravil, vorota_ot, papka_scheta = pravila_partii(cfg['konvejer'])
     potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
     if a.potolok is not None and a.potolok > potolok_pravil:
         print(f'потолок {a.potolok:g} долл. срезан до {potolok_pravil:g}: число конвейера — в rules/konvejery-75.json')
+    partiya = not a.suho and potolok > 0 and len(nomera) >= vorota_ot               # партия, а не проба
     if not a.suho and potolok > 0:
         net = K.ne_s_main()
-        if net:
-            print('ОТКАЗ: платный прогон только с main (владелец TG 5677): ' + net, file=sys.stderr)
+        if net and partiya:
+            print('ОТКАЗ: платная партия только с main (владелец TG 5677): ' + net, file=sys.stderr)
             return 5
-        if len(nomera) >= vorota_ot:                                                 # партия, а не проба: сперва первая модель на глаз (dop vorota=false — осознанно без)
+        if net:                                                                     # проба из ветки можна (P-061: сперва 1 товар до вливания) — с пометкой в сводке
+            print('проба не из main: ' + net)
+            dop['proba_ne_s_main'] = net
+        if partiya:                                                                 # сперва первая модель на глаз (dop vorota=false — осознанно без)
             dop.setdefault('vorota', True)
     if a.vorota:
         dop['vorota'] = True
@@ -864,15 +871,24 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
+    schet = SCH.dolya(papka_scheta, KLYUCH_KONVEJERA.get(cfg['konvejer'], cfg['konvejer']), a.papka, potolok_pravil, potolok, potracheno_v_papke) \
+        if partiya else contextlib.nullcontext((potolok, ''))
     try:
-        svodka = vypolnit(nomera, kontekst, cfg)
-    except (ZamokError, ZT.ZanyatoError) as e:
+        with schet as (potolok, stroka_scheta):
+            if stroka_scheta:
+                print(stroka_scheta)
+            kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
+            try:
+                svodka = vypolnit(nomera, kontekst, cfg)
+            except (ZamokError, ZT.ZanyatoError) as e:
+                print('ОТКАЗ:', e, file=sys.stderr)
+                return 3
+            except VR.VorotaStop as e:
+                print('СТОП:', e, file=sys.stderr)
+                return 4
+    except SCH.Zanyato as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 3
-    except VR.VorotaStop as e:
-        print('СТОП:', e, file=sys.stderr)
-        return 4
     print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл., '
           f'{"--suho " if a.suho else ""}сводка {os.path.join(kontekst.papka_progona, "svodka.json")}')
     return 0

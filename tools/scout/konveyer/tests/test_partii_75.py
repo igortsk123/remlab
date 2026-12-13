@@ -4,8 +4,11 @@ import os
 import re
 import subprocess
 
+import pytest
+
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import run as R
+from tools.scout.konveyer import schet as SCH
 from tools.scout.konveyer import shag_cvet as SC
 from tools.scout.konveyer import shag_upak as SU
 from tools.scout.konveyer import stranica as S
@@ -50,6 +53,11 @@ def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.j
     sp.write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(n)), encoding='utf-8')
     df.write_text(json.dumps({'glaz': False, **(dop or {})}), encoding='utf-8')
     vidno = []
+    with open(R.PRAVILA_PARTII, encoding='utf-8') as f:
+        pr = json.load(f)
+    pr['schet_deneg'] = str(tmp_path / 'schet')                        # общий счёт — во временной папке, не в боевой
+    (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
+    monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
     monkeypatch.setattr(R.K, 'ne_s_main', lambda: net)
     monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: vidno.append(k) or {'tovarov': n, 'itogi': {}, 'potracheno': 0.0})
     rc = R.main(['--spisok', str(sp), '--papka', str(tmp_path / 'p'), '--dop', str(df), '--shagi', os.path.join(os.path.dirname(R.__file__), shagi), *klyuchi])
@@ -57,10 +65,12 @@ def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.j
 
 
 def test_platnyj_progon_ne_s_main_otkaz(tmp_path, monkeypatch, capsys):
-    rc, k = _zapusk(tmp_path, monkeypatch, 1, net='HEAD не в origin/main')
+    rc, k = _zapusk(tmp_path, monkeypatch, 10, net='HEAD не в origin/main')
     assert rc == 5 and k is None and 'только с main' in capsys.readouterr().err
-    assert _zapusk(tmp_path, monkeypatch, 1, '--suho', net='x')[0] == 0
-    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '0', net='x')[0] == 0
+    rc, k = _zapusk(tmp_path, monkeypatch, 9, net='HEAD не в origin/main')     # проба из ветки можна (P-061), с пометкой
+    assert rc == 0 and k.dop['proba_ne_s_main'] == 'HEAD не в origin/main' and 'проба не из main' in capsys.readouterr().out
+    assert _zapusk(tmp_path, monkeypatch, 10, '--suho', net='x')[0] == 0
+    assert _zapusk(tmp_path, monkeypatch, 10, '--potolok', '0', net='x')[0] == 0
 
 
 def test_potolok_iz_pravil_i_vorota_partii(tmp_path, monkeypatch):
@@ -94,3 +104,40 @@ def test_pyat_mb_odno_chislo():
     with open(os.path.join(KOREN, 'tools', 'assets', 'glb_slim.py'), encoding='utf-8') as f:
         slim = int(re.search(r'^LIM = ([0-9_]+)$', f.read(), re.M).group(1))
     assert slim == S.LIM == SU.LIMIT_BYTES == 5_000_000
+
+
+def _trata(papka, dollary):
+    (papka / 'tovar').mkdir(parents=True, exist_ok=True)
+    (papka / 'tovar' / 'pasport.json').write_text(json.dumps({'dollary_vsego': dollary}), encoding='utf-8')
+
+
+def test_potolok_na_konvejer_po_vsem_papkam(tmp_path):
+    schet, a, b, c = str(tmp_path / 'schet'), tmp_path / 'g1', tmp_path / 'g2', tmp_path / 'g3'
+    dolya = lambda papka, potolok, konvejer='k2': SCH.dolya(schet, konvejer, str(papka), 3.0, potolok, R.potracheno_v_papke)  # noqa: E731
+    with dolya(a, 1.0) as (pa, _):
+        with dolya(b, 3.0) as (pb, stroka):
+            assert (pa, pb) == (1.0, 2.0) and 'занято идущими 1.00' in stroka, 'идущий прогон держит свой потолок'
+            with dolya(c, 3.0) as (pc, _):
+                assert pc == 0.0
+            with dolya(c, 3.0, 'k3') as (p3, _):
+                assert p3 == 3.0, 'у каждого конвейера свой счёт'
+            with pytest.raises(SCH.Zanyato):
+                with dolya(a, 1.0):
+                    pass
+        _trata(a, 0.4)
+    with dolya(c, 3.0) as (pc, _):
+        assert pc == 2.6, 'после конца прогона занято только потраченное'
+    with dolya(a, 3.0) as (pa, _):
+        assert pa == 3.0, 'свои прежние траты входят в потолок своей папки'
+    (a / 'tovar' / 'pasport.json').write_text('{}', encoding='utf-8')
+    with dolya(c, 3.0) as (pc, _):
+        assert pc == 2.6, 'папку убрали — запомненные траты остаются в счёте'
+
+
+def test_partiya_beryot_potolok_iz_obshchego_scheta(tmp_path, monkeypatch, capsys):
+    _trata(tmp_path / 'drugaya', 2.5)
+    with SCH.dolya(str(tmp_path / 'schet'), 'k1', str(tmp_path / 'drugaya'), 3.0, 3.0, R.potracheno_v_papke):
+        pass
+    assert _zapusk(tmp_path, monkeypatch, 10)[1].potolok == 0.5
+    assert 'деньги конвейера k1' in capsys.readouterr().out
+    assert _zapusk(tmp_path, monkeypatch, 9)[1].potolok == 3.0, 'проба — под своим потолком на папку'
