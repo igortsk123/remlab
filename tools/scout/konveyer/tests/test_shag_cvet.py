@@ -216,7 +216,7 @@ def test_tour_frame_failed_file_goes_on_with_note():
         glb = os.path.join(d, 'forma.glb')
         _box_glb(glb, (150, 100, 80))
         t.fayly = {'glb_forma': glb, 'rgba': foto}
-        pcc, S._pcc_na_foto = S._pcc_na_foto, lambda *_a: None                 # «чужой цвет» — отдельные ворота, здесь проверяем только сбой кадра
+        pcc, S._pcc_na_foto = S._pcc_na_foto, lambda *_a, **_k: None                 # «чужой цвет» — отдельные ворота, здесь проверяем только сбой кадра
         try:
             r = S.run(t, K.Kontekst(papka_progona=d, dop={'kadry_tura': slom}))
         finally:

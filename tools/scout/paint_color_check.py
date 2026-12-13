@@ -7,6 +7,7 @@
 
 ТРИ ПРОВЕРКИ (пороги — только `rules/paint-color-check.json`; ID товаров в коде нет):
   1. same_material — две части, которые на ФОТО одного цвета (ΔE фото ≤ photo_same_de), в МОДЕЛИ заметно разные (ΔE модели ≥ model_diff_de и больше фото на margin_de).
+  (невидимое) почти чёрное там, где фото не видит (тыл, дальний бок, дно над полом), в 2 и 2б не сверяем (`color_excess.nevidimoe`); серое и цветное — всюду; у висящего — всё.
   2. color_excess  — цвет текстуры, которого НЕТ на фото (серое непокрашенное место, розовый бок, чёрный зад): масса цвета модели в радиусе radius_de против массы фото
                      в том же радиусе; сумма «лишнего» ≥ min_area_frac. Работает по всей модели, и по задней стороне, и без меток частей. Чистое белое при светлой фото — норма.
   3. part_vs_photo — цвет части в модели далёк от цвета ЭТОЙ части на фото (медиана ΔE > median_de или доля площади с ΔE > far_de выше far_frac).
@@ -361,13 +362,45 @@ def photo_color_missing(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray,
     return share, (wmedian_lab(photo_px[sel], np.ones(int(sel.sum()))) if sel.any() else None)
 
 
+# ───────────────────────────── невидимое на фото ─────────────────────────────
+def ne_vidno_na_foto(final: dict, rules: dict, rol: str = '', kamery=()) -> np.ndarray:
+    """Грани, которых фото товара не показывает: дно и изнанка, поднятые над опорой, и (когда камера фото известна) всё, что от неё отвёрнуто — тыл, дальний бок.
+
+    Генератор красит такие места почти чёрным, и это не брак: вызывающий не сверяет только ТЁМНОЕ из них (серое и цветное сверяем всюду). `kamery` — [(yaw, el, rx)] фото,
+    как у `color_fidelity.project` (перёд +z, rx — наклон модели перед кадром). Не исключаем: у висящего (роль из `visyachie` — видно и снизу); у меша с вывернутыми
+    нормалями («низ» был бы верхом); без камеры — только низ, и то не самый нижний (ниже `h_min_m` — плоское дно подвесного) и не выше уровня глаз (`h_max_m`)."""
+    c = rules['color_excess'].get('nevidimoe') or {}
+    f = np.asarray(final['faces'])
+    none = np.zeros(len(f), dtype=bool)
+    r = str(rol or '').strip().lower()
+    if not c or any(w in r for w in c['visyachie']):
+        return none
+    v = np.asarray(final['verts'], dtype=np.float64)
+    tri = v[f] - v.mean(axis=0)
+    if float(np.einsum('ij,ij->i', tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) <= 0:      # знаковый объём: нормали наружу — положительный
+        return none
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    h = v[f][:, :, 1].mean(axis=1) - v[:, 1].min()                                              # высота над опорой, м (итоговый GLB — в метрах, y вверх)
+    niz = (n[:, 1] <= -c['normal_y']) & (h >= c['h_min_m']) & (h <= c['h_max_m'])
+    if not kamery:
+        return niz
+    vidno = none.copy()
+    for yaw, el, rx in kamery:
+        yw, e, a = np.radians(yaw), np.radians(el), np.radians(rx)
+        k_kamere = np.array([np.cos(e) * np.sin(yw), np.sin(e), np.cos(e) * np.cos(yw)])
+        povorot = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
+        vidno |= (n @ povorot.T @ k_kamere) > 0
+    return niz | ~vidno
+
+
 # ───────────────────────────── разбор ─────────────────────────────
 def _excluded(name: str, rules: dict) -> bool:
     low = name.lower()
     return any(w.lower() in low for w in rules['exclude_parts']['words'])
 
 
-def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True) -> dict:
+def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True, rol: str = '', kamery=()) -> dict:
     """Числа по товару (без вердикта): части (цвет в модели / на фото / ΔE), пары частей, чужой цвет, цвет фото, которого нет в модели, покрытие проверок."""
     lab, area, centers = face_colors(final)
     lw = rules['l_weight']
@@ -411,7 +444,8 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
     ce = {'доля_площади': 0.0, 'na': True}
     miss = {'доля_фото': 0.0, 'na': True}
     if len(photo_px):
-        sub = ~excl
+        skryto = ne_vidno_na_foto(final, rules, rol, kamery) & (lab[:, 0] < rules['dark']['l_below']) & ~excl
+        sub = ~excl & ~skryto
         ex = np.zeros(len(lab))
         alien = np.zeros(len(lab), dtype=bool)
         if sub.any():
@@ -419,6 +453,8 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
             ex[sub] = ex_s * (area[sub].sum() / tot)               # доля площади ВСЕЙ модели (стекло/зеркало не считаем)
             alien[sub] = alien_s
         ce = {'доля_площади': round(float(ex.sum()), 4), 'na': False}
+        if skryto.any():
+            ce['тёмное_невидимое_не_сверяли'] = round(float(area[skryto].sum()) / tot, 3)
         if alien.any():
             ce['цвет_Lab'] = wmedian_lab(lab[alien], area[alien])
             ce['серый'] = bool(chroma(np.array(ce['цвет_Lab'])) <= rules['color_excess']['grey_chroma_max'])
@@ -445,7 +481,9 @@ def verdict(meas: dict, rules: dict) -> dict:
             why.append({'проверка': 'same_material', 'части': pr['части'], 'причина': 'части %s и %s на фото одного цвета (ΔE %.1f), в модели разные (ΔE %.1f)' % (pr['части'][0], pr['части'][1], pr['ΔE_фото'], pr['ΔE_модель']), **pr})
     g = meas['чужой_цвет']
     if not g.get('na') and g['доля_площади'] >= r2['min_area_frac']:
-        what = 'серое непокрашенное место' if g.get('серый') else 'цвет'
+        what = 'цвет'
+        if g.get('серый'):                                        # почти чёрное «серым» не называем: по такому слову ищут не то место
+            what = 'чёрное место' if g.get('цвет_Lab', [100.0])[0] < rules['dark']['l_below'] else 'серое непокрашенное место'
         why.append({'проверка': 'color_excess', 'причина': '%s, которого нет на фото (в том числе сзади): %.1f %% площади (%s)' % (what, 100 * g['доля_площади'], ', '.join('%s %.1f %%' % (k, 100 * v) for k, v in list(g.get('по_частям', {}).items())[:3])), **g})
     mi = meas['нет_в_модели']
     if not mi.get('na') and mi['доля_фото'] >= r2['min_area_frac_rev']:
@@ -500,9 +538,9 @@ def check_sku(konv: str, sku: str, rules: dict | None = None) -> dict:
             except Exception as e:  # noqa: BLE001 — метки не легли на меш: «чужой цвет» (проверка 2) от меток не зависит; проверки по частям не делаем и говорим об этом громко (итог «проверено частично»)
                 labels = np.zeros(len(centers), dtype=np.int64)
                 names, rec_parts, labels_ok = {'0': 'всё'}, {}, False
-                out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % str(e)[:140]]
+                out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % ('меток частей нет (шаг chasti их не дал)' if isinstance(e, FileNotFoundError) else str(e)[:140])]
             px = photo_lab(photo, rules) if os.path.exists(photo) else np.zeros((0, 3))
-            meas = measure(final, labels, names, rec_parts, px, rules, labels_ok)
+            meas = measure(final, labels, names, rec_parts, px, rules, labels_ok, rec.get('роль') or '', rec.get('камеры') or ())
         out.update(verdict(meas, rules))
         out.update({'части': meas['части'], 'пары': meas['пары'], 'чужой_цвет': meas['чужой_цвет'], 'нет_в_модели': meas['нет_в_модели'], 'покрытие': meas['покрытие']})
     except Exception as e:  # noqa: BLE001 — отчёт, не падение: «не измерено» с причиной

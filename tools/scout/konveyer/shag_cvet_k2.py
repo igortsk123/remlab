@@ -169,7 +169,7 @@ def kadr_tura(glb: str, foto: str, yaw: float, el: float, px: int) -> np.ndarray
         return np.array(Image.open(os.path.join(tmp, '_work', 'm', '0.png')).convert('RGB').resize((px, px)))
 
 
-def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None, pcc=None) -> dict:
+def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None, pcc=None, rol: str = '') -> dict:
     """→ {статус, причина, числа}; `out_glb` пишется, если статус proshla/ne_proshla. `tur(glb, foto, yaw, el, px)` — подмена рисовальщика для тестов, `pcc(glb, foto, chasti)` — проверки «цвета нет на фото»."""
     import a1_tone as A
     import color_fidelity as CF
@@ -265,7 +265,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         chisla['второй_цвет_фото'] = {'доля': round(dolya_p, 2), 'ΔL': mp['ΔL'], 'ΔE': mp['ΔE']}
         if mp['ΔE'] > P['pyatno_de']:
             brak_pyatna = f'брак: на фото {dolya_p:.0%} видимого материала другого цвета, на модели его нет — ΔL {mp["ΔL"]}, ΔE {mp["ΔE"]}'
-    pc = (pcc or C._pcc_na_foto)(out_glb, foto, None)      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
+    pc = (pcc or C._pcc_na_foto)(out_glb, foto, None, rol=rol, kamery=[(yaw, el, 0.0)])      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
     chisla['paint_color_check'] = {k: pc[k] for k in ('итог', 'причины', 'ошибка') if pc and k in pc}      # причины и ошибка — для сверки с глазом
     why = [] if m['ok'] else [f'брак: цвет при свете тура — ΔL {m["ΔL"]}, ΔE {m["ΔE"]} (нужно ΔL ≥ −5 и ΔE ≤ 5)']
     if brak_pyatna:
@@ -292,7 +292,8 @@ def run(tovar, kontekst):
         return K.ne_provereno(str(e))
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     try:
-        rep = vypolnit(glb, foto, tmp)
+        rol = C._rol_tovara(tovar, kontekst)
+        rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
