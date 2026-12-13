@@ -519,6 +519,23 @@ def nodb_bin(runner_temp: str) -> str:
     return d
 
 
+# pytest по выбранным файлам-скриптам (свой main, ни одной тестовой функции) выходит с кодом 5 «тестов не нашлось»: в CI они идут вместе с папкой и шаг
+# зелёный, здесь крюк останавливал пуш (13.12: tools/ops/tests/test_prompt_swap.py при правке prepush_check.py)
+PYTEST_TEST = re.compile(r'^\s*(async\s+)?def test|^class Test', re.M)
+
+
+def bez_testov(root: str, fajly: list) -> bool:
+    """Во всех названных файлах нет ни одного теста pytest; файл не читается (или это папка) — считаем, что тесты есть."""
+    try:
+        for f in fajly:
+            with open(os.path.join(root, f), encoding='utf-8') as fh:
+                if PYTEST_TEST.search(fh.read()):
+                    return False
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(fajly)
+
+
 def node_modules_podskazka(root: str) -> str:
     """Что сделать, когда в копии нет node_modules: ссылка на node_modules основной копии."""
     main_root = root
@@ -716,7 +733,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
             p.communicate()
             return ('late', u)
         dur = time.time() - t
-        ok = p.returncode == 0
+        pt = u.get('pytest')
+        ok = p.returncode == 0 or bool(p.returncode == 5 and pt and not pt.get('nodeid') and bez_testov(root, pt['tests']))
         if not ok and no_nm and NET_MODULEJ.search(text or ''):
             with lock:
                 print(f"НЕ ЗАПУЩЕНА: {node_modules_podskazka(root)}: {u['cmd'].splitlines()[0][:90]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
@@ -1123,6 +1141,20 @@ jobs:
           'нет pytest в python проверки — СТОП: код 1, строка «НЕ ЗАПУЩЕНА» с причиной и счётчик, «ПУШ ОСТАНОВЛЕН» (не тишина, не «0 находок»)', (rc, buf.getvalue()))
     rc = run_units(select(units, ['tools/scout/m2.py'], root), root, 60, rt, py=fake_ok, out=io.StringIO())
     check(rc == 0, 'нет pytest, но pytest-шагов в выборке нет — не стоп (python без pytest не мешает остальным проверкам)', rc)
+    fake5 = os.path.join(rt, 'fakepy-pytest-pusto')
+    with open(fake5, 'w', encoding='utf-8') as f:
+        f.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\necho "no tests ran"\nexit 5\n')
+    os.chmod(fake5, 0o755)
+    for imya, body, kod, chto in (('skript_t', 'def main():\n    pass\n', 0, 'файл-скрипт без тестовых функций — не FAIL (в CI идёт вместе с папкой)'),
+                                  ('test_est', 'def test_a():\n    pass\n', 1, '(−) тесты в файле есть, а pytest не нашёл — FAIL')):
+        put = f'tools/scout/{imya}.py'
+        with open(os.path.join(root, put), 'w', encoding='utf-8') as f:
+            f.write(body)
+        u5 = {'job': 'x', 'cmd': f'python -m pytest {put} -q', 'env': {}, 'paths': [put], 'slow': False, 'why': [put],
+              'pytest': {'tests': [put], 'opts': ['-q'], 'nodeid': False}}
+        buf = io.StringIO()
+        rc = run_units([u5], root, 60, rt, py=fake5, out=buf)
+        check(rc == kod, f'pytest код 5: {chto}', (rc, buf.getvalue()))
     # обязательная проверка, не успевшая в потолок, — стоп (а обычная — «проверит CI», см. выше)
     buf = io.StringIO()
     slow = dict(select(units, ['tools/scout/slow.py'], root)[0], always=True)
