@@ -81,7 +81,8 @@ def test_yavnyj_kod_glavnee_slov_i_chuzhoj_kod_ignoriruetsya():
 def test_kazhdyj_kod_slovarya_celyj():
     for kod, p in V.PRICHINY.items():
         assert p['shag'] in ('put', 'gen', 'forma', 'cvet', 'upak'), kod
-        assert p['rychagi'] and all(r in V.STOIMOST and r in V.SHAG_VOZVRATA for r in p['rychagi']), kod
+        assert p['rychagi'] or kod == 'pokraska_ne_doshla', kod               # без повтора — только явный случай: форма оплачена, второе задание платит снова
+        assert all(r in V.STOIMOST and r in V.SHAG_VOZVRATA for r in p['rychagi']), kod
         assert V.klassificirovat(p['shag'], p['slova'][0] if p['slova'] else f'kod={kod}') == kod, kod
 
 
