@@ -1,0 +1,7 @@
+# Зависимости python-шагов job `gate` в .github/workflows/ci.yml: один набор вместо 11 отдельных `pip install` по шагам (T-20261212-testy-vse).
+# Набор = объединение того, что ставили шаги (numpy, pillow, scipy, trimesh, opencv); проверено прогоном шагов в одном окружении.
+numpy
+pillow
+scipy
+trimesh
+opencv-python-headless
