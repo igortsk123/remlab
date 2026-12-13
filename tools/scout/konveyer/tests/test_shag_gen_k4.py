@@ -142,6 +142,40 @@ def test_dve_gruppy_dve_pachki():
     assert all(res[n].status == 'proshla' for n in NOMERA)
 
 
+def test_storozh_hoda_stoit_na_logu_drajvera_k4():
+    """Совет 318 P2: без подмены запуска (боевой путь) лог драйвера k4 стережёт storozh_loga («молчит > 10 мин» — ❗, как у к1); гашение группы под сторожем не нужно, но тоже идёт."""
+    import subprocess
+
+    from tools.scout.konveyer import storozh_loga as SL
+    storozha, zapuski = [], []
+
+    class Storozh:
+        def __init__(self, log, *a, **kw):
+            self.log = log
+
+        def __enter__(self):
+            storozha.append(self.log)
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Rc:
+        returncode = 0
+
+    old_sl, old_run = SL.StorozhLoga, subprocess.run
+    SL.StorozhLoga = Storozh
+    subprocess.run = lambda cmd, **kw: (zapuski.append(list(cmd)), Rc())[1]
+    try:
+        kt = kontekst(None, zapusk=None)                                         # dop['zapusk'] пуст → боевой запуск по умолчанию
+        res = G4.run_paket(tovary(kt, NOMERA[:1]), kt)
+    finally:
+        SL.StorozhLoga, subprocess.run = old_sl, old_run
+    assert storozha and all(os.path.basename(x).startswith('salad-') and x.endswith('.log') for x in storozha), storozha        # сторож — на salad-<суффикс>.log пачки
+    assert any('--model' in c and 'wangp' in c for c in zapuski) and any('--stop-only' in c for c in zapuski)                     # драйвер wangp и гашение прошли
+    assert res[NOMERA[0]].status == 'ne_provereno'                                                                                 # подставной драйвер файлов не дал — не «готово»
+
+
 def test_shagi_k4_otlichaetsya_tolko_gen():
     papka = os.path.dirname(os.path.abspath(G4.__file__))
     with open(os.path.join(papka, 'shagi.json'), encoding='utf-8') as f:
