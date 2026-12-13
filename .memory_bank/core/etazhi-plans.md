@@ -17,7 +17,7 @@ review_after: 2026-12-25
 
 ## Как устроено сейчас (ADR-0543, 08.12)
 - /try = ТОЛЬКО ответ нейросети: наши чистки ВЫКЛ (`tools/floorplan/etazhi/*.json`); правила имён (`tools/floorplan/etazhi/rules/imena.json`) ВЫКЛ, кроме оформления и `imena_v3_kak_u_opus` (имена Opus не менять); остаются 2 защиты 3D. Живое — снимок voronka/ZHIVOY (1256).
-- Читает Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`uchetki.py`); неделя ≥60 % — стоп (1316).
+- Читает Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`uchetki.py`); неделя ≥97 % — стоп (TG 6251).
 - Двери 2D — полотно 30°; сторона — от нейросети, нет — `door-side.ts` (кладовка < 1 м² и санузел — наружу, вход — всегда наружу; TG 4541/4267).
 - Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (Opus v10, Gemini v3-3; ADR-0544/0547); замена — `tools/ops/prompt_swap.py`. Таблицу Gemini /try берёт из рабочей копии (1247).
 - Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`tools/scout/opus_mebel_tur.py`); на живом /try выключено до слова владельца (`TRIAL_ETAZHI_FURNISH`: 1 — старый путь, 2 — новый).
