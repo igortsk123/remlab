@@ -97,10 +97,10 @@
     "chasti_po_materialam",
     "seed_tekstury_plus"
    ],
-   "mashina": true,
-   "ocenka_dollary": 0.02,
+   "mashina": false,
+   "ocenka_dollary": 0.0,
    "versiya": "2",
-   "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"
+   "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; считается на наших ядрах; части берёт готовые, сам на Salad не ходит; кладёт glb_cvet"
   },
   "upak": {
    "modul": "tools.scout.konveyer.shag_upak",
