@@ -821,6 +821,9 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     imya = cfg.get('konvejer', 'shagi')
     potolok_pravil, vorota_ot, papka_scheta = pravila_partii(imya)
     klyuch = KLYUCH_KONVEJERA.get(imya, imya)
+    if kontekst.dop.get('ploshchadka') == 'clore':
+        from . import shag_gen as G                                             # тяжёлый модуль (numpy) — только когда нужен
+        potolok_pravil = G.predel_konvejera(kontekst.dop, potolok_pravil)
     kopiya = os.path.realpath(os.path.join(os.path.dirname(K.__file__), '..', '..', '..'))
     with PT.vorota_i_dengi(nomera, kontekst, klyuch, potolok_pravil, vorota_ot, papka_scheta, kopiya, _prichina_ne_main(),
                            potracheno_v_papke, _papki_konvejera(klyuch), log):

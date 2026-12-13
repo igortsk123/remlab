@@ -101,6 +101,11 @@ D.v_belyj(spiski, 3, 5.6)
 troe = [server(1, cena=5), server(2, cena=10), server(3, cena=12)]
 ok('чёрный не берём, белый — первым, хоть и дороже; строка на сервер одна', D.vybrat_server(troe, papka=spiski)['id'] == 3 and list(D.chitat_spisok(spiski, D.CHERNYJ)) == [1]
    and D.chitat_spisok(spiski, D.BELYJ)[3][0] == '5.6' and open(os.path.join(spiski, D.CHERNYJ), encoding='utf-8').read().count('\n1\t') == 1)
+obshchiy = tempfile.mkdtemp(prefix='cd-')
+open(os.path.join(obshchiy, 'belyj-spisok.txt'), 'w', encoding='utf-8').write('# id\tдата\tчем проверен\n2\t13.12 13:18\tподнялась, воркер ответил\t1\n')
+ok('общий белый список (.txt, пишут руками) тоже первым, хоть и дороже', D.vybrat_server(troe, papka=obshchiy)['id'] == 2 and D.vybrat_server(troe, papka=tempfile.mkdtemp(prefix='cd-'))['id'] == 1)
+ok('белый не отсеивается по рейтингу и входу, а предел цены — как у всех', D.vybrat_server([dict(server(2, cena=10, down=50), rating={'cnt': 0, 'avg': 1.0})], papka=obshchiy)['id'] == 2
+   and D.vybrat_server([server(2, cena=99)], papka=obshchiy) is None and D.vybrat_server([server(9, cena=10, down=50)], papka=obshchiy) is None)
 body = D.telo_zakaza(server(), IMG, 4, pub='ssh-ed25519 AAAA')
 ok('в заказе только порт 22 по tcp и NVIDIA_VISIBLE_DEVICES', body['ports'] == {'22': 'tcp'} and body['env'] == {'NVIDIA_VISIBLE_DEVICES': 'all'} and body['autossh_entrypoint'] is True and body['ssh_key'] == 'ssh-ed25519 AAAA')
 for env, imya in (({f'K{i}': 'v' for i in range(31)}, 'переменных > 30'), ({'A': 'x' * 1537}, 'значение > 1536'), ({f'K{i}': 'x' * 1500 for i in range(9)}, 'всего > 12288')):

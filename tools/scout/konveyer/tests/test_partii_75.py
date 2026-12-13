@@ -104,6 +104,39 @@ def test_melkie_progony_iz_vetki_schitayutsya_partiej(tmp_path, monkeypatch, cap
     assert _zapusk(tmp_path, monkeypatch, 1, s=9)[0] == 0, 'из main — идёт'
 
 
+def test_clore_obshchiy_potolok_schitaet_no_ne_rezhet(tmp_path, monkeypatch, capsys):
+    """Директор 13.12 (TG 6165): на Clore «потрачено ≥ потолка конвейера» не режет — `--cap` > 0, заказ идёт; на Salad тот же конвейер — режет."""
+    from tools.scout.konveyer import shag_gen as G
+    _trata(tmp_path / 'drugaya', 5.0)
+    with SCH.dolya(str(tmp_path / 'schet'), 'k4', str(tmp_path / 'drugaya'), 3.0, 3.0, R.potracheno_v_papke):
+        pass
+    rc, k = _zapusk(tmp_path, monkeypatch, 10, shagi='shagi-k4.json')
+    out = capsys.readouterr().out
+    assert rc == 0 and k.potolok > 0 and 'деньги конвейера k4: потолок не режет (Clore' in out and 'в других папках 5.00' in out, out
+    assert G.potolok_clore(min(3.5, k.ostatok()), k.ostatok()) > 0
+    assert _zapusk(tmp_path, monkeypatch, 10, shagi='shagi-k4.json', dop={'ploshchadka': 'salad'})[1].potolok == 0.0, 'Salad режет по-прежнему'
+
+
+def test_ne_main_schitaetsya_po_vsem_kopiyam(tmp_path):
+    a, b, c = tmp_path / 'wt-a', tmp_path / 'wt-b', tmp_path / 'wt-c'
+    for d in (a, b, c):
+        d.mkdir()
+
+    def progon(kopiya, s, n):
+        kt = K.Kontekst(papka_progona=str(tmp_path / f'p{s}-{kopiya.name}'), potolok=1.0)
+        with R.PT.vorota_i_dengi([f'1:{i}' for i in range(s, s + n)], kt, 'k1', 3.0, 10, str(tmp_path / 'schet'), str(kopiya), 'ветка', R.potracheno_v_papke, (),
+                                 lambda x: None):
+            pass
+
+    progon(a, 0, 5)
+    progon(b, 0, 5)                                                      # те же товары из другой копии — не новые
+    progon(b, 5, 4)
+    with pytest.raises(R.PT.NeSMain):
+        progon(c, 9, 1)
+    b.rmdir()                                                            # копию убрали — её пробы не держат
+    progon(c, 9, 1)
+
+
 def test_vorota_posle_desyati_tovarov_melkimi_progonami(tmp_path, monkeypatch):
     """Из main по одному: на десятом товаре нужны ворота; «годна» обнуляет счёт."""
     for i in range(9):

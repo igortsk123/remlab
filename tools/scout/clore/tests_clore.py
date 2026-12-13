@@ -6,6 +6,7 @@
 сторож «молчит» (нет running / нет ssh) и потолок денег → cancel_order; успешный вход → cancel; cancel_order вызывается ВСЕГДА, ошибка отмены громкая."""
 import os
 import sys
+import tempfile
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -143,6 +144,20 @@ def test_molchit_net_running():
 def test_molchit_net_ssh():
     out, f = _proba(Fake(orders_seq=[RUN]), lambda conn, cmd: (255, 'Connection refused'), zs=25)
     assert out['itog'] == 'molchit_net_ssh' and out['otmenen'] and 'Connection refused' in out['poslednij_otvet']
+
+
+def test_belyy_prohodit_reyting_i_vhod():
+    """Директор 13.12: сервер из белого списка (.txt и .tsv) берём и при низком рейтинге/входе; занятый, не та карта, чёрный — нет."""
+    papka = tempfile.mkdtemp(prefix='cl-')
+    with open(os.path.join(papka, 'belyj-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('# id\tдата\tчем проверен\n201\t13.12\tотвечал\n202\t13.12\tотвечал\n203 13.12\n204\t13.12\n')
+    with open(os.path.join(papka, 'belyj-spisok.tsv'), 'w', encoding='utf-8') as f:
+        f.write('207\t5.6\t13.12 11:40\n')
+    with open(os.path.join(papka, 'chernyj-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('204\tне развернулся\n')
+    s = [server(201, down=100, cnt=2), server(202, rented=True), server(203, gpu='1x NVIDIA GeForce RTX 4090'), server(204), server(205, cnt=2), server(206, down=100),
+         server(207, down=100, cnt=0)]
+    assert [x['id'] for x in CA.podhodyat(s, papka=papka)] == [201, 207]
 
 
 def test_zhdem_predel_ot_zakaza():

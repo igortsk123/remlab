@@ -9,6 +9,7 @@ import fcntl
 import glob
 import hashlib
 import json
+import math
 import os
 
 NASTROJKA_STRANICY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'konvejery.json')
@@ -75,7 +76,8 @@ def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float
         moyo = max(potracheno(papka), float(bylo))
         itog = round(min(potolok_papki, moyo + max(0.0, potolok_konvejera - chuzhoe - zanyato - moyo)), 6)
         _zapisat(moj, {'papka': papka, 'potolok': itog, 'potracheno': moyo})
-    stroka = (f'деньги конвейера {konvejer}: потолок {potolok_konvejera:g} долл., потрачено в других папках {chuzhoe:.2f}, занято идущими {zanyato:.2f}, '
+    predel = 'не режет (Clore: предел — баланс, TG 6165)' if math.isinf(potolok_konvejera) else f'{potolok_konvejera:g} долл.'
+    stroka = (f'деньги конвейера {konvejer}: потолок {predel}, потрачено в других папках {chuzhoe:.2f}, занято идущими {zanyato:.2f}, '
               f'здесь потрачено {moyo:.2f} → потолок этой папки {itog:.2f}')
     try:
         yield itog, stroka

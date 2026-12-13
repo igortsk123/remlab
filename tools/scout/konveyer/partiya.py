@@ -3,7 +3,8 @@
 Ворота первой модели, «платное — из main», общий счёт денег и тариф проверяются вокруг `run.vypolnit`: мелкий прогон, поток по одному товару и прямой вызов
 проходят их так же, как большая команда. Что прошло без ворот и не из main, копится по конвейеру в `<папка счёта>/<конвейер>/partiya.uchet`:
   • `bez_vorot` — товары платных прогонов после последнего «годна»; набралось `vorota_ot_tovarov` — нужны ворота (dop vorota=false — осознанно без);
-  • `ne_main` — по копии кода: товары прогонов не из main; набралось `vorota_ot_tovarov` — отказ (проба меньше по-прежнему можна, P-061).
+  • `ne_main` — товары прогонов не из main (записаны по копиям кода, считаются вместе); набралось `vorota_ot_tovarov` — отказ (проба меньше по-прежнему можна, P-061).
+    Записи копии, которой на диске больше нет, стираются: иначе старые пробы закрыли бы новые навсегда.
 """
 from __future__ import annotations
 
@@ -58,10 +59,13 @@ def vorota_i_dengi(nomera: list, kontekst, konvejer: str, potolok_konvejera: flo
     with _uchet(d) as u:
         bez = sorted(set(u.get('bez_vorot') or []) | set(nomera))
         vetki = u.setdefault('ne_main', {})
+        for net_kopii in [k for k in vetki if not os.path.isdir(k)]:
+            del vetki[net_kopii]
         if ne_main:
             vetka = sorted(set(vetki.get(kopiya) or []) | set(nomera))
-            if len(vetka) >= vorota_ot:
-                raise NeSMain(f'платная партия только с main (владелец TG 5677): {ne_main}; не из main по конвейеру уже {len(vetka)} товаров (мелкие прогоны считаются вместе)')
+            vse = set(vetka).union(*vetki.values())                             # по всем копиям не из main; один товар в двух копиях — один
+            if len(vse) >= vorota_ot:
+                raise NeSMain(f'платная партия только с main (владелец TG 5677): {ne_main}; не из main по конвейеру уже {len(vse)} товаров (мелкие прогоны считаются вместе)')
             vetki[kopiya] = vetka
         else:
             vetki.pop(kopiya, None)

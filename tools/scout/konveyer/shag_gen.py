@@ -26,6 +26,7 @@
 """
 import glob
 import json
+import math
 import os
 import queue
 import re
@@ -202,6 +203,11 @@ def porcii_clore(spisok: list, dop: dict) -> list:
     """Clore: поровну на `clore_mashin` машин, как у к3 (TG 6180); меньше 4 товаров на развёртывание машины не делим."""
     n = max(1, min(clore_mashin(dop), len(spisok) // 4))
     return [spisok[i::n] for i in range(n)] if spisok else []
+
+
+def predel_konvejera(dop: dict, chislo: float) -> float:
+    """Общий потолок конвейера (`konvejery-75.json`): на Clore он только считает — режет баланс кошелька (владелец TG 6165); на Salad режет."""
+    return math.inf if (dop or {}).get('ploshchadka') == 'clore' else chislo
 
 
 def potolok_clore(potolok: float, ostatok: float) -> float:
