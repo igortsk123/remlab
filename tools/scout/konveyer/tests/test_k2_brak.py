@@ -77,6 +77,29 @@ def test_prigovor(h, polosa):
     assert p == polosa and bool(why) == (polosa != 'godna')
 
 
+# причины трёх товаров партии к2 13.12 (из их паспортов): комод 473120 — только перекос; вешалка 532761 — дыра и лишний кусок; стол 488112 — дыра вместе с перекосом
+PEREKOS = {'kod': 'perekos', 'tekst': 'форма: углы формы косые: перед–бок 86.93° (нужно 90 ± 2) (forma_pryamo.py)'}
+DYRA = {'kod': 'dyra', 'tekst': 'форма: в модели провал там, где в фото предмет: кусок 0.0824 площади'}
+KUSOK = {'kod': 'lishnij_kusok', 'tekst': 'форма: в модели лишнее вне силуэта фото: кусок 0.1179 площади'}
+
+
+@pytest.mark.parametrize('prichiny,polosa,v_brake,na_glaz', [
+    ([PEREKOS], 'glazom', [], ['perekos']),
+    ([DYRA, KUSOK], 'brak', ['dyra', 'lishnij_kusok'], []),
+    ([PEREKOS, DYRA], 'brak', ['dyra'], ['perekos'])])
+def test_spornyj_kod_ne_brak_kak_u_konvejera_1(prichiny, polosa, v_brake, na_glaz):
+    p, why = FP.prigovor({'status': 'brak', 'prichiny': prichiny})
+    brak, _, glaz = why.partition('решает глаз: ')
+    assert p == polosa
+    assert [k for k in ('perekos', 'dyra', 'lishnij_kusok') if k + ':' in brak] == sorted(v_brake, key=['perekos', 'dyra', 'lishnij_kusok'].index)
+    assert [k for k in ('perekos', 'dyra', 'lishnij_kusok') if k + ':' in glaz] == na_glaz
+
+
+def test_spornyj_kod_ne_pryachet_neizmerennoe():
+    p, why = FP.prigovor({'status': 'brak', 'prichiny': [PEREKOS], 'ne_provereno': ['низ: наклон 25°']})
+    assert p == 'ne_provereno' and why.startswith('не проверено: низ') and 'perekos:' in why
+
+
 @pytest.mark.parametrize('status', ['godna', 'brak', 'ne_provereno'])
 def test_forma_daet_model_pri_lyubom_iskhode(tmp_path, monkeypatch, status):
     papka = tmp_path / 't'
