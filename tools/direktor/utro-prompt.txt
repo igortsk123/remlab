@@ -1,0 +1,1 @@
+[утренняя сводка владельцу 07:04] По памятке .memory_bank/guides/pamyatka-obhoda.md — сводка за ночь владельцу. Строка в журнал: r 'printf "%s\n" "$(date -u +%FT%H:%MZ) utro · …" >> ~/.local/state/remlab/obhod-direktora.log'.

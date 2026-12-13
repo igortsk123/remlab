@@ -1,0 +1,10 @@
+# remlab: вставить текст %i (obhod|noch|utro|pamyat) в окно tmux директора (T-20261213-pravila/4). Запускают таймеры remlab-direktor-puls-*.timer.
+[Unit]
+Description=remlab: пульс директора (%i)
+Documentation=file:%h/igor/remlab/infra/server/direktor/README.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/igor/remlab
+ExecStart=/usr/bin/python3 %h/igor/remlab/tools/direktor/puls.py %i
+TimeoutStartSec=3min
