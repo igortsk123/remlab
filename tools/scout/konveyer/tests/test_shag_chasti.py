@@ -115,6 +115,17 @@ def test_shagi_k1_bez_chasti():
     assert not os.path.exists(os.path.join(papka, 'shagi-k1.json'))
 
 
+def test_rol_tovara_idet_v_items_dlya_drajvera(tmp_path):
+    """Драйвер частей без роли в строке входа товар не берёт («не 3D»): роль — из inputs.json вырезок (dop.vyrezki), как у gen к4."""
+    t, z = _tovar(tmp_path), Zapusk()
+    vyr = tmp_path / 'vyrezki'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({t.nomer: {'role': 'диван', 'name': 'x'}}), encoding='utf-8')
+    assert S.run(t, _kont(tmp_path, chasti_zapusk=z, vyrezki=str(vyr))).status == 'proshla'
+    items = json.load(open(next(c[c.index('--items') + 1] for c in z.vyzovy if '--items' in c), encoding='utf-8'))
+    assert items[0]['role'] == 'диван' and items[0]['sid'] == t.nomer.replace(':', '_', 1)
+
+
 @pytest.mark.parametrize('metki, chast', [(np.zeros(N_GRANEJ, np.int32), 'частей 1'), (np.array([0] * 2 + [1] * 2 + [-1] * 8, np.int32), 'грани с частью'), (np.zeros(5, np.int32), 'меток 5, граней в форме 12')])
 def test_plohie_metki_ne_brak_tovara_a_cvet_ne_po_chastyam(tmp_path, metki, chast):
     t = _tovar(tmp_path)
