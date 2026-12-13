@@ -47,6 +47,10 @@ def k_polu(v: np.ndarray, R: dict) -> tuple[np.ndarray, float | None]:
         if ugol < R['rovno_grad']:
             break
         M = _k_vertikali(n) @ M
+    if M[1, 1] < 1 and math.degrees(math.acos(max(-1.0, M[1, 1]))) <= R['dovodka_grad']:
+        from . import postanovka as PO
+        if PO.nozhki_na_polu(v) and not PO.nozhki_na_polu(v @ M.T):     # доворот по грани из трёх ножек оторвал бы остальные (З22, комод 15473120)
+            return np.eye(3), do
     return M, do
 
 

@@ -151,6 +151,108 @@ def niz(V, R, RR):
     return M, rep, None
 
 
+def nozhki_snizu(W, zona: float, max_dolya: float) -> list:
+    """Раздельные пятна вершин нижней полосы в плане (ножки) → списки номеров вершин; широкое пятно (цоколь, корпус) не ножка."""
+    from scipy import ndimage
+    h = W[:, 1] - W[:, 1].min()
+    vn = np.flatnonzero(h <= zona * np.ptp(W[:, 1]))
+    side = max(np.ptp(W[:, 0]), np.ptp(W[:, 2]))
+    ij = np.floor((W[vn][:, [0, 2]] - W[:, [0, 2]].min(0)) / (side / 64)).astype(int) + 1
+    img = np.zeros(ij.max(0) + 3, bool)
+    img[ij[:, 0], ij[:, 1]] = True
+    lab, m = ndimage.label(ndimage.binary_dilation(img), structure=np.ones((3, 3)))
+    k = lab[ij[:, 0], ij[:, 1]]
+    pyatna = [vn[k == i] for i in range(1, m + 1)]
+    return [s for s in pyatna if len(s) >= 4 and np.ptp(W[s][:, [0, 2]], axis=0).max() <= max_dolya * side]
+
+
+def nozhki_na_polu(W, dop: float | None = None, R: dict | None = None) -> bool:
+    """Мебель стоит на ножках (≥3 раздельных пятна) и все они на полу — на любом уровне до niz_nogi_zona_shire:
+    коротышка выше обычной полосы отдельным пятном видна лишь на своём уровне."""
+    import shag_forma as SF
+    R = R or DEFAULTS
+    z, md = SF.DEFAULTS['noga_zona'], SF.DEFAULTS['noga_max_dolya']
+    if dop is None:
+        dop = max(SF.DEFAULTS['noga_dopusk_mm'] / 1000 * _gab(W).max(), SF.DEFAULTS['noga_dopusk_dolya'] * _gab(W)[1])
+    if len(nozhki_snizu(W, z, md)) < 3:
+        return False
+    pol = W[:, 1].min()
+    return all(W[p, 1].min() - pol <= dop for u in np.arange(z, R['niz_nogi_zona_shire'] + 1e-9, 0.01) for p in nozhki_snizu(W, u, md))
+
+
+def naklon_ploskostej(V, F):
+    """Наклон почти горизонтальных граней (крышка, сиденье, полки) от горизонта, град; None — таких граней мало."""
+    t = V[F]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    s = np.linalg.norm(n, axis=1)
+    n = n / (s[:, None] + 1e-15)
+    n[n[:, 1] < 0] *= -1
+    osj = np.array([0.0, 1.0, 0.0])
+    for porog in (25, 15, 10, 8, 8):
+        m = n @ osj > np.cos(np.radians(porog))
+        if s[m].sum() < 0.03 * s.sum():
+            return None
+        x = (n[m] * s[m, None]).sum(0)
+        osj = x / np.linalg.norm(x)
+    return float(np.degrees(np.arccos(min(1.0, osj[1]))))
+
+
+def niz_po_nozhkam(V, F, M, R):
+    """Мебель на ножках без плоского дна (З22): пол — по НИЖНИМ ТОЧКАМ НОЖЕК, а не по крупнейшей грани корпуса. M — что дал `niz` (None — не решил).
+    Берём только поворот, при котором на полу ВСЕ ножки и крышка/сиденье не заваливаются; ножки разной длины поворотом не лечатся — это брак формы (`opory`).
+    → (M, отчёт) или None (ничего не менять)."""
+    from scipy import optimize
+    from scipy.spatial import ConvexHull
+    import shag_forma as SF
+    z, md = SF.DEFAULTS['noga_zona'], SF.DEFAULTS['noga_max_dolya']
+    M0 = np.eye(3) if M is None else M
+    A = V @ M0.T
+    dop = max(SF.DEFAULTS['noga_dopusk_mm'] / 1000 * _gab(A).max(), SF.DEFAULTS['noga_dopusk_dolya'] * _gab(A)[1])   # модель ~1 ед. ≈ 1 м
+    hv = np.unique(ConvexHull(V).vertices)
+
+    def povorot(x):
+        (ca, cb), (sa, sb) = np.cos(x), np.sin(x)
+        return np.array([[cb, -sb, 0], [sb, cb, 0], [0, 0, 1]]) @ np.array([[1, 0, 0], [0, ca, -sa], [0, sa, ca]])
+
+    def zazory(W, pyatna):
+        pol = W[:, 1].min()
+        return np.array([W[s, 1].min() - pol for s in pyatna])
+
+    for zona in (R['niz_nogi_zona_shire'], 2 * z - 0.04, z):          # у заваленной модели дальние ножки выше обычной полосы
+        L = nozhki_snizu(A, zona, md)
+        if len(L) < 3:
+            continue
+        byl = zazory(A, L)
+        if byl.max() <= dop:
+            continue
+        idx = np.concatenate([hv] + L)
+        B, gde = A[idx], np.cumsum([len(hv)] + [len(s) for s in L])
+
+        def cel(x, B=B, gde=gde):
+            y = B @ povorot(x)[1]
+            return max(y[a:b].min() for a, b in zip(gde[:-1], gde[1:])) - y.min() + 1e-3 * np.abs(x).sum()
+
+        best = min((optimize.minimize(cel, x0, method='Nelder-Mead', options={'xatol': 1e-4, 'fatol': 1e-6, 'maxiter': 600})
+                    for x0 in ([0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15])), key=lambda r: r.fun)
+        M1 = povorot(best.x) @ M0
+        W = V @ M1.T
+        L1 = nozhki_snizu(W, z, md)
+        ugol = math.degrees(math.acos(float(np.clip(M1[1, 1], -1, 1))))
+        if len(L1) < 3 or zazory(W, L).max() > dop or ugol > R['niz_nogi_max_grad']:
+            continue
+        if not nozhki_na_polu(W, dop, R):          # иначе «починка» ложная: коротышки остались в воздухе (кресло 567751)
+            continue
+        do, posle = naklon_ploskostej(A, F), naklon_ploskostej(W, F)
+        if posle is None:
+            if len(L) < 4:                                                          # три точки ложатся на пол всегда — без крышки проверить нечем
+                continue
+        elif posle > max(R['niz_nogi_ploskost_grad'], do or 0.0):
+            continue
+        return M1, {'nozhek': len(L1), 'povernuto_grad': round(ugol, 2), 'zazor_byl_dolya': round(float(byl.max() / _gab(A)[1]), 4),
+                    'ploskosti_grad': None if posle is None else round(posle, 2)}
+    return None
+
+
 # ---------- 3. поворот в плане ----------
 def _koroben_yaw(V):
     """Поворот φ (градусы, −45…45), при котором прямоугольник плана тела наименьший; None — круглое (площадь почти не зависит от угла)."""
@@ -444,6 +546,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
 
     # 2. низ
     M2, rep2, why2 = niz(V1, R, RR)
+    po_nozhkam = niz_po_nozhkam(V1, F1, M2, R)
+    if po_nozhkam:
+        M2, rep2['po_nozhkam'], why2 = po_nozhkam[0], po_nozhkam[1], None
+        out['zametki'].append(f'низ выровнен по ножкам ({po_nozhkam[1]["nozhek"]}), поворот {po_nozhkam[1]["povernuto_grad"]:g}°')
     out['shagi']['niz'] = rep2
     if why2:
         return stop(why2, 'низ')

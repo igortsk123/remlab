@@ -155,3 +155,18 @@ def test_kopiya_povorachivaetsya_i_stoit_na_polu(tmp_path):
     assert abs(s.bounds[0][1]) < 1e-4 and abs(NP.naklon(put)) < 0.5
     assert NP.postavit(put, (PS.vokrug_y(np.pi / 2) @ R).tolist(), v) is True and abs(NP.naklon(put)) < 0.5
     assert NP._chitat(put)[0]['materials'][0]['name'] == 'forma-seraya' or NP._chitat(put)[0]['materials']
+
+
+def test_dovorot_po_grani_ne_otryvaet_nozhki_ot_pola():
+    """Две правые ножки короче на 3 мм (в допуске): грань под центром тяжести идёт через них, поворот по ней поднял бы левые выше допуска."""
+    from tools.scout.konveyer import postanovka as PO
+    yashik = lambda razmer, gde: trimesh.creation.box(extents=razmer, transform=trimesh.transformations.translation_matrix(gde)).subdivide().subdivide()
+    chasti = [yashik((0.8, 0.1, 0.4), (0, 0.1, 0))]
+    chasti += [yashik((0.02, 0.05, 0.02), (x, 0.025, z)) for x, z in ((-0.39, -0.15), (-0.39, 0.15), (-0.05, 0.0))]
+    chasti += [yashik((0.02, 0.047, 0.02), (0.15, 0.05 - 0.047 / 2, z)).subdivide() for z in (-0.15, 0.15)]   # гуще — центр вершин правее
+    v = np.asarray(trimesh.util.concatenate(chasti).vertices, float)
+    R = PS.pravila()
+    n = PS.NP.opora(v, R['opora_max_grad'])
+    assert not PO.nozhki_na_polu(v @ PS._k_vertikali(n).T) and PO.nozhki_na_polu(v)      # сама опорная грань ножки отрывает
+    M, do = PS.k_polu(v, R)
+    assert np.allclose(M, np.eye(3)) and do > R['rovno_grad'], (M, do)
