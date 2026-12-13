@@ -9,7 +9,8 @@
   5) покраска графом владельца ComfyUI-Trellis2 (`comfy-vbmv`) для всех годных;
   6) обратный доворот в комнатную позу (`poza.v_komnatu`) → `glb_syroy`. Дальше общие forma → cvet → upak → list (TG 5585–5587).
 Зеркала, картины — моделью кодом (`kodom.py`), без машины. Шаги 1 и 5 делятся на `dop['k3_paket']['grupp']` машин параллельно, шаг 2–4 — на `dop['k3_yader']` процессов.
-Повтор не платит дважды: форма Hunyuan, довёрнутая и покрашенная берутся из папки прогона; `dop['k3_forma'][номер]` и `dop['k3_glb'][номер]` — готовые со стороны."""
+Повтор не платит дважды: форма Hunyuan, довёрнутая и покрашенная берутся из папки прогона; `dop['k3_forma'][номер]` и `dop['k3_glb'][номер]` — готовые со стороны;
+`dop['k3_forma_godna'][номер]` = sha_glb этой готовой формы — директор посмотрел и велел красить, мерка совмещения не бракует."""
 from __future__ import annotations
 
 import glob
@@ -55,7 +56,16 @@ def vneshnij_vhod(tovar, kontekst):
     out = {}
     for imya, p in (('sha', _put(kontekst, 'k3_glb', tovar.nomer)), ('forma', _put(kontekst, 'k3_forma', tovar.nomer))):
         out[imya] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
+    godna = (_dop(kontekst).get('k3_forma_godna') or {}).get(tovar.nomer)
+    if godna:                                      # ключ только когда задан — иначе сменились бы ключи всех товаров к3
+        out['godna'] = godna
     return out
+
+
+def _godna(kontekst, nomer: str, forma: str) -> bool:
+    """Решение директора действует только на тот самый файл формы: sha_glb (≥ 12 знаков) совпал."""
+    sha = str((_dop(kontekst).get('k3_forma_godna') or {}).get(nomer) or '').lower()
+    return len(sha) >= 12 and K.sha_fayla(forma).startswith(sha)
 
 
 def _zapusk(kontekst):
@@ -439,8 +449,10 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
 # ---------- 6. в комнату ----------
 def _v_komnatu(x: dict):
     chisla, brak = _porog(x['forma'])
-    if brak:
+    if brak and not x.get('godna'):
         return _brak_s_modelyu(x)
+    if x.get('godna'):
+        chisla['reshil'] = ('решил директор: форма годна, красим' + (f' (мерка: {brak.prichina})' if brak else ''))[:400]
     tovar = x['tovar']
     dst = tovar.novyj_put('glb_syroy')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -472,7 +484,8 @@ def _podgotovit(t, kontekst):
         forma = pokr = None
     if forma and os.path.isfile(forma + '.poza.json'):
         x['forma'] = forma
-        if _porog(forma)[1]:
+        x['godna'] = _godna(kontekst, nomer, forma)
+        if _porog(forma)[1] and not x['godna']:
             return _brak_s_modelyu(x)
         if pokr and os.path.isfile(pokr):
             x['pokr'] = pokr
@@ -480,7 +493,7 @@ def _podgotovit(t, kontekst):
                 x['rgba'] = t.fayl('rgba')
             except K.NetFayla as e:
                 return K.ne_provereno(f'gen к3: нет вырезки — позу формы со стороны перемерить нечем: {str(e)[:150]}')
-            return _po_staroj_merke(x) or x                                      # готовая краска не повод пропустить мерку
+            return x if x['godna'] else (_po_staroj_merke(x) or x)               # готовая краска не повод пропустить мерку
     try:
         x['rgba'] = t.fayl('rgba')
         with open(os.path.join(_dop(kontekst).get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
@@ -490,7 +503,7 @@ def _podgotovit(t, kontekst):
     if os.path.isfile(x['rgba']) and x['row'].get('input_png_sha256') not in (None, K.sha_fayla(x['rgba'])):
         return K.ne_provereno('gen к3: вырезка шага put не та, на которую выписана метка в inputs.json (к3 берёт один кадр — нужен obhod в --dop)')
     if x['forma'] and os.path.isfile(x['rgba']):                                 # форма со стороны — та же проверка мерки, что у своего кэша
-        return _po_staroj_merke(x) or x
+        return x if x.get('godna') else (_po_staroj_merke(x) or x)
     return x
 
 

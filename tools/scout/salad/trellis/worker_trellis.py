@@ -41,7 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 T_CONTAINER = time.time()
 OUT = os.environ.get('OUT_DIR', '/tmp/trial-out')
 PORT = int(os.environ.get('PORT', '8000'))
-MAX_BODY = 40 * 2 ** 20
+MAX_BODY = 96 * 2 ** 20
 STATE_PATH = os.environ.get('TRIAL_STATE', '/tmp/trial_state.json')
 JOBS_DIR = os.environ.get('TRIAL_JOBS', '/tmp/trial_jobs')
 STATE = {'phase': 'starting', 'warm': False, 'error': None, 'timings': {'container_start_epoch': T_CONTAINER}}      # состояние РЕБЁНКА (пишется в файл)
