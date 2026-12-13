@@ -231,3 +231,19 @@ def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
     assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+
+
+@pytest.mark.parametrize('prichina', ['не дошёл: gen — потолок денег: потрачено 14 из 14 долл.', 'не дошёл: gen — машина не поднялась'])
+def test_korobka_nedoshedshego_na_proverke_a_ne_brak(tmp_path, prichina):
+    """Совет 318 P2: товар не дошёл из-за потолка или машины — коробка из паспорта «на проверке»: брака модели тут нет, её не было."""
+    n = nastrojka(tmp_path)
+    papka = tmp_path / 'progon-1' / BEZ.replace(':', '_')
+    (papka / 'kodom').mkdir(parents=True, exist_ok=True)
+    (papka / 'kodom' / 'zapas.glb').write_bytes((tmp_path / 'progon-1' / GOD.replace(':', '_') / 'glb_syroy.glb').read_bytes())
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['zapas'] = {'fayl': 'kodom/zapas.glb', 'pochemu': prichina, 'sha': 'x', 'razmery_sm': [80, 90, 40]}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'progon-1')], {}, SK.Otpechatki({}))
+    vidimye = SK.pokazat(tovary[BEZ])
+    assert vidimye[-1]['zapas'] and SK.vid_tovara(vidimye) == 'proverka' and SK.SLOVA[vidimye[-1]['vid']] == 'НА ПРОВЕРКЕ'
