@@ -1,0 +1,15 @@
+# МАЛАЯ ОСНОВА ДЛЯ к4 НА CLORE.AI: от образа к4 нужны только карта, python3 с venv/pip, apt и сеть — torch, код WanGP и веса ставит boot_wangp.py на прогреве
+# (боевой образ 22 ГБ возит ~20 ГБ лишнего). Кода воркера здесь нет: worker_trellis.py и boot_wangp.py привозит драйвер по ssh, свежие из своего дерева.
+# Системные пакеты — те, что были в боевом образе, на котором к4 работал (git, компиляторы, графика), плюс три из boot_wangp.APT.
+#
+# Сборка в два шага (слой sshd — тот же Dockerfile.clore; контекст — как там; ключ в контексте БЕЗ комментария: образ публичный):
+#   docker build --provenance=false -f Dockerfile.clore-k4 -t clore-k4-osnova <контекст>
+#   docker build --provenance=false -f Dockerfile.clore --build-arg BASE=clore-k4-osnova -t ghcr.io/igortsk123/mesh-pixal3d-trial:clore-k4-<метка> <контекст>
+# Тег кладём в уже ОТКРЫТЫЙ пакет mesh-pixal3d-trial: новый пакет GHCR завёл бы закрытым, а Clore берёт только открытые.
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867
+# списки apt и скачанные пакеты живут в кэше сборки и в слой не попадают
+RUN --mount=type=cache,target=/var/lib/apt/lists --mount=type=cache,target=/var/cache/apt \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    python3 python3-venv python3-pip ca-certificates curl git build-essential cmake ninja-build \
+    libportaudio2 libgl1 libglx-mesa0 libglib2.0-0t64 libgomp1 libvulkan1 libx11-6 libxext6
+ENV HF_HOME=/data/hf NVIDIA_DRIVER_CAPABILITIES=all
