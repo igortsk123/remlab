@@ -8,7 +8,10 @@
 Свежий код воркера и его окружение едут на машину по ssh (файлом и через stdin, не в заказе: у Clore env — ≤30 переменных по ≤1536 знаков,
 а код ≈120 КБ); в заказе — только `ports {"22":"tcp"}` и `NVIDIA_VISIBLE_DEVICES`. Ключ Salad на чужую машину НЕ уходит.
 
-Сторожа (сигнал `run()` — `a.cap = 0`, причина — в `summary.stopped_by`): загрузка образа (mon_container 0→2) не дольше (образ ÷ сеть) × 1,5 и ≤45 мин;
+Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, потолок ≤2 долл., ≤3 заказа подряд без сделанной работы.
+Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
+
+Сторожа (сигнал `run()` — `a.cap = 0`, причина — в `summary.stopped_by`): загрузка образа (mon_container 0→2) — ровно 15 мин от заказа (TG 5980/5981);
 мёртвая машина (ssh/туннель молчит 5 мин); 30 мин без хода; потолок денег СЧИТАЯ С СОЗДАНИЯ заказа (run() считает только с running).
 Если умрёт сам драйвер — отдельный процесс `clore_driver.py storozh <состояние>` снимает заказ (пульс протух 10 мин, потолок, загрузка);
 и сверху `rental_hours` заказа — потолок, округлённый вверх до часа.
@@ -16,6 +19,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import fcntl
+import glob
 import json
 import math
 import os
@@ -41,9 +47,12 @@ KARTA = '1x NVIDIA GeForce RTX 5090'
 KOMISSIYA_USD = 0.10                                   # разовая за создание on-demand заказа, прожившего > 10 мин (совет 330 §4)
 ZAPAS_POTOLKA = 0.03                                   # снимаем чуть раньше потолка: опрос и отмена тоже стоят денег
 DISK_MIN_GB = 90.0                                     # 2 × сжатый образ + веса
-ZAGRUZKA_OTBOR_S = 30 * 60.0                           # не берём машину, где образ по расчёту качается дольше
-ZAGRUZKA_MAX_S = 45 * 60.0                             # предел ожидания загрузки при любой сети
-ZAPAS_ZAGRUZKI = 1.5
+ZAGRUZKA_MAX_S = 15 * 60.0                             # предел развёртывания от заказа, при любой сети (владелец TG 5980/5981: замер 5,6 мин, запас ×2,7)
+ZAGRUZKA_OTBOR_S = ZAGRUZKA_MAX_S                      # не берём машину, где образ по расчёту сети не уложится в предел
+CAP_MAX_USD = 2.0                                      # потолок на заказ и на всю серию замен (TG 5968)
+ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
+BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
+ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya')      # не развернулась/пропала — берём другую машину
 MERTVA_S = 300.0
 BEZ_HODA_S = 1800.0
 PROBA_SSH_S = 20.0                                     # не чаще: run() опрашивает каждые несколько секунд
@@ -68,17 +77,12 @@ def vremya_zagruzki_s(obraz_gib: float | None, down_mbit: float | None) -> float
     return obraz_gib * 2 ** 30 * 8 / (down_mbit * 1e6)
 
 
-def predel_zagruzki_s(obraz_gib: float | None, down_mbit: float | None) -> float:
-    t = vremya_zagruzki_s(obraz_gib, down_mbit)
-    return ZAGRUZKA_MAX_S if t is None else min(t * ZAPAS_ZAGRUZKI, ZAGRUZKA_MAX_S)
-
-
 def set_vniz(server: dict):
     return (((server.get('specs') or {}).get('net') or {}).get('down'))
 
 
 def vybrat_server(servers: list, obraz_gib: float, cena_max_h: float, gpu: str = KARTA) -> dict | None:
-    """Свободный сервер: отсев `clore_api.podhodyat`, диск ≥ 90 ГБ, цена ≤ потолка, образ качается ≤ 30 мин; дешевле → быстрее сеть."""
+    """Свободный сервер: отсев `clore_api.podhodyat`, диск ≥ 90 ГБ, цена ≤ потолка, образ по расчёту качается в пределах предела; дешевле → быстрее сеть."""
     ok = []
     for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB):
         t = vremya_zagruzki_s(obraz_gib, set_vniz(s))
@@ -172,7 +176,7 @@ def komanda_starta(metka: str) -> str:
 
 # ——— состояние на диске и сторож-процесс ———
 def zapisat_json(path: str, d: dict) -> None:
-    tmp = path + '.tmp'
+    tmp = f'{path}.{os.getpid()}.tmp'                  # пишут и драйвер, и сторож
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
@@ -202,6 +206,53 @@ def snyat_zakaz(c, oid) -> str:
     except OSError as e:                              # URLError/таймаут: не знаем — повторить
         return f'нет ответа: {type(e).__name__}'
     return ''
+
+
+# ——— свои ворота Clore (владелец TG 5968) ———
+@contextlib.contextmanager
+def zamok(papka: str):
+    os.makedirs(papka, exist_ok=True)
+    with open(os.path.join(papka, 'vorota.lock'), 'a', encoding='utf-8') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def chitat_json(path: str, inache: dict) -> dict:
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return inache
+
+
+def podryad(papka: str, osnova: str) -> int:
+    """Сколько заказов подряд на этой основе ушло без сделанной работы."""
+    return int(chitat_json(os.path.join(papka, 'podryad.json'), {}).get(osnova, 0))
+
+
+def podryad_zapisat(papka: str, osnova: str, n: int) -> None:
+    """Вызывать под `zamok`: счёты разных основ — в одном файле."""
+    os.makedirs(papka, exist_ok=True)
+    path = os.path.join(papka, 'podryad.json')
+    zapisat_json(path, {**chitat_json(path, {}), osnova: max(0, n)})
+
+
+def proverit_vorota(papka: str, osnova: str, orders: list, now: float) -> None:
+    """Одна машина на основу и ≤3 заказа подряд. Вызывать под `zamok`. Состояния, чьих заказов уже нет, помечаются снятыми."""
+    zhivye = {o.get('id') for o in orders}
+    for p in glob.glob(os.path.join(papka, 'zakaz-*.json')):
+        st = chitat_json(p, {})
+        if not st or st.get('snyat') or st.get('osnova') != osnova:
+            continue
+        oid = st.get('order_id') or moy_zakaz(orders, st.get('server'), st.get('t0') or 0.0)
+        if oid in zhivye or (oid is None and now - (st.get('t0') or 0.0) < BEZ_NOMERA_S):
+            raise CloreOtkaz(f'на этой основе уже есть машина (заказ {oid or "без номера"}, {os.path.basename(p)}) — одна на основу')
+        zapisat_json(p, {**st, 'snyat': True})
+    if podryad(papka, osnova) >= ZAKAZOV_PODRYAD_MAX:
+        raise CloreOtkaz(f'{ZAKAZOV_PODRYAD_MAX} заказа подряд без сделанной работы — разобраться, затем `clore_driver.py sbros`')
 
 
 def reshenie_storozha(st: dict, now: float, puls_vozrast_s: float) -> str:
@@ -241,6 +292,7 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
             err = snyat_zakaz(c, oid)
             say(f'сторож: {why} → заказ {oid} ' + (f'❗ НЕ снят: {err}' if err else 'снят'))
             if not err:
+                zapisat_json(path, {**st, 'order_id': oid, 'snyat': True})
                 return 0
         elif why and clock() - st['t0'] > PULS_PROTUH_S:
             say(f'сторож: {why}, заказа в my_orders нет — выхожу')
@@ -250,19 +302,22 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 
 # ——— машина: один заказ ———
 class CloreMashina:
-    def __init__(self, c, server: dict, obraz: str, obraz_gib: float | None, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA,
+    def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '',
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
+        self.osnova = osnova or obraz                  # «одна машина на основу»
+        cap_usd = min(cap_usd, CAP_MAX_USD)
         self.cena_h = CA.cena_v_sutki(server) / 24.0
         self.potolok = cap_usd - KOMISSIYA_USD
         if self.potolok <= ZAPAS_POTOLKA:
             raise CloreOtkaz(f'потолок {cap_usd} меньше комиссии {KOMISSIYA_USD} + запас')
-        self.predel_s = predel_zagruzki_s(obraz_gib, set_vniz(server))
+        self.predel_s = ZAGRUZKA_MAX_S
         self.chasy = max(1, min(math.ceil(self.potolok / self.cena_h), int(server.get('mrl') or 10 ** 6)))
         self.ssh_factory, self.storozh_start, self.gateway_cls = ssh_factory, storozh_start, gateway_cls
         self.clock, self.sleep, self.pub, self.nado_puls = clock, sleep, pub, puls
         self.papka = os.path.expanduser(papka)
-        self.path = os.path.join(self.papka, f'zakaz-{name}.json')
+        self.path = os.path.join(self.papka, f'zakaz-{name}.json')       # на каждый заказ — свой файл (имя дополняется временем)
+        self.otkaz_ploshchadki = self.sdelano = False
         self.telo_salad = None
         self.oid = self.t0 = self.t1 = self.ssh = self.tunnel = None
         self.otpravlen = self.snyat_ok = self.gotov = self.vorker = False
@@ -284,12 +339,12 @@ class CloreMashina:
         return 'running' if self.otpravlen and not self.snyat_ok else 'stopped'
 
     def zapisat(self) -> None:
-        zapisat_json(self.path, {'name': self.name, 'order_id': self.oid, 'server': self.server['id'], 'cena_h': self.cena_h, 't0': self.t0,
+        zapisat_json(self.path, {'name': self.name, 'osnova': self.osnova, 'order_id': self.oid, 'server': self.server['id'], 'cena_h': self.cena_h, 't0': self.t0,
                                  'potolok': self.potolok, 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov, 'snyat': self.snyat_ok})
 
-    def _puls(self) -> None:
-        while not self._puls_stop.wait(PULS_S):
-            tronut(self.path + '.puls')
+    def _puls(self, stop: threading.Event, path: str) -> None:
+        while not stop.wait(PULS_S):
+            tronut(path + '.puls')
 
     # — создать / найти / снять —
     def najti(self, proby: int = 1):
@@ -309,20 +364,28 @@ class CloreMashina:
         if not self.otpravlen:
             paket(self.telo_salad)                                      # нет кода воркера — отказ ДО денег
             body = telo_zakaza(self.server, self.obraz, self.chasy, self.pub)
-            os.makedirs(self.papka, exist_ok=True)
-            self.t0, self.otpravlen = self.clock(), True
-            self.zapisat()                                              # сторож видит аренду раньше, чем пришёл ответ
+            with zamok(self.papka):
+                proverit_vorota(self.papka, self.osnova, self.c.my_orders(), self.clock())
+                self.t0, self.otpravlen = self.clock(), True
+                self.path = os.path.join(self.papka, f'zakaz-{self.name}-{int(self.t0)}.json')
+                self.zapisat()                                          # сторож и ворота видят аренду раньше, чем пришёл ответ
+                podryad_zapisat(self.papka, self.osnova, podryad(self.papka, self.osnova) + 1)
             tronut(self.path + '.puls')
             self.storozh_start(self.path)
+            self._puls_stop = threading.Event()
             if self.nado_puls:
-                threading.Thread(target=self._puls, name='clore-puls', daemon=True).start()
+                threading.Thread(target=self._puls, args=(self._puls_stop, self.path), name='clore-puls', daemon=True).start()
             try:
                 self.c.create_order(body)
             except CA.CloreError:                                       # сервер ответил отказом: заказа нет (обрыв связи — другое исключение, заказ МОГ создаться)
-                self.otpravlen, self.t0 = False, None
+                zapisat_json(self.path, {'snyat': True})
+                with zamok(self.papka):
+                    podryad_zapisat(self.papka, self.osnova, podryad(self.papka, self.osnova) - 1)
+                self.otpravlen, self.t0, self.otkaz_ploshchadki = False, None, True
                 self._puls_stop.set()
                 raise
-            self.say(f'заказ отправлен: сервер {self.server["id"]}, {self.cena_h:.3f} долл/ч, аренда ≤{self.chasy} ч, загрузка образа ≤{self.predel_s / 60:.0f} мин')
+            self.otkaz_ploshchadki = False
+            self.say(f'заказ отправлен: сервер {self.server["id"]}, {self.cena_h:.3f} долл/ч, аренда ≤{self.chasy} ч, развёртывание ≤{self.predel_s / 60:.0f} мин от заказа')
         if self.oid is None and self.najti(6) is None:
             raise CloreOtkaz('заказ отправлен, но номера в my_orders нет')
 
@@ -481,9 +544,10 @@ class HodGateway:
 # ——— то, что run() ждёт вместо migrate_groups и bench_run ———
 class CloreMG:
     API = CA.API
+    svoy_predel = True                                 # `kit_driver.api_retry`: ворота машин Salad не спрашивать — свои (`proverit_vorota`)
 
-    def __init__(self, m: CloreMashina, base_mg, release=None):
-        self.m, self.base, self._release, self.sozdana = m, base_mg, release, False
+    def __init__(self, m: CloreMashina, base_mg, stop_serii=None):
+        self.m, self.base, self.stop_serii, self.sozdana = m, base_mg, stop_serii, False
 
     def env_from_file(self) -> None:
         self.base.env_from_file()
@@ -496,22 +560,19 @@ class CloreMG:
         except (OSError, KeyError, ValueError):
             return None
 
-    def _osvobodit(self, name: str) -> None:
-        if self._release is not None:                  # ворота предела машин Salad резервируют место на любой create/start — машина Clore его не занимает
-            self._release(name)
-
     def api(self, path: str, method: str = 'GET', body: dict | None = None):
         if path == '':
             if method == 'GET':
                 return 200, {'items': []}
             self.m.telo_salad, self.sozdana = body, True
-            self._osvobodit(self.m.name)
             return 201, {}
         name = path.strip('/').split('/')[0]
         if name != self.m.name or not self.sozdana:
             return 404, {}
         if method == 'POST' and path.endswith('/start'):
-            self._osvobodit(name)
+            why = self.stop_serii() if self.stop_serii else ''
+            if why:                                    # штатный «стоп серии» действует и на Clore
+                return 400, {'detail': why}
             try:
                 self.m.sozdat()
             except (CA.CloreError, CloreOtkaz) as e:
@@ -575,7 +636,7 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     a.gpu_fetch = lambda: [{'name': prof['card'], 'id': 'clore', 'prices': [{'priority': a.tier, 'price': m.cena_h}]}]
     a.card = a.gpu = a.reuse = None
     a.tier_fallback = False                                                    # лестница тарифов — про Salad
-    mg = CloreMG(m, base_mg, KD.ceiling_release)
+    mg = CloreMG(m, base_mg, KD.series_stop_reason)
     out = None
     try:
         rc = TT.run(a, mg, CloreBR(m, a), gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
@@ -594,10 +655,52 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
         with open(sp, encoding='utf-8') as f:
             d = json.load(f)
         d.update(ploshchadka='clore', order_id=m.oid, server=m.server['id'], cap_usd=cap, cost_usd_est=round(m.trata(), 3), stop_verified=m.snyat_ok)
+        if any(j.get('status') == 'done' for j in d.get('jobs') or []):
+            m.sdelano = True
+            with zamok(m.papka):
+                podryad_zapisat(m.papka, m.osnova, 0)                          # работа сделана — счёт заказов подряд с нуля
         if m.prichina:
             d['stopped_by'] = m.prichina
             rc = 1
         zapisat_json(sp, d)
+    return rc
+
+
+def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float, *, mashina_kw: dict | None = None, **run_kw) -> int:
+    """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа, на всю серию ≤ min(--cap, 2) долл.
+    Замена — только пока ничего не сделано и прошлый заказ ПОДТВЕРЖДЁННО снят."""
+    cap = a.cap
+    ostatok = min(cap, CAP_MAX_USD)
+    probovali: set = set()
+    popytki: list = []
+    rc = 1
+    for _ in range(ZAKAZOV_PODRYAD_MAX):
+        server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], obraz_gib, cena_max_h)
+        if server is None:
+            say('подходящей машины нет')
+            break
+        if ostatok - KOMISSIYA_USD < CA.cena_v_sutki(server) / 24.0 * ZAGRUZKA_MAX_S / 3600.0:
+            say(f'остатка {ostatok:.2f} долл не хватит даже на развёртывание — новую машину не беру')
+            break
+        probovali.add(server['id'])
+        try:
+            m = CloreMashina(c, server, a.image, ostatok, name_of(a), **(mashina_kw or {}))
+        except CloreOtkaz as e:
+            say('новую машину не беру:', str(e))
+            break
+        a.cap = ostatok
+        try:
+            rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
+        finally:
+            a.cap = cap
+        ostatok -= m.trata()
+        popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.trata(), 3), 'prichina': m.prichina})
+        nezachem = m.sdelano or (m.otpravlen and not m.snyat_ok) or not (m.prichina in ZAMENYAEM or m.otkaz_ploshchadki)
+        if nezachem:
+            break
+        say(f'машина {server["id"]} не пошла ({m.prichina or "площадка отказала в заказе"}) — беру другую, остаток {ostatok:.2f} долл')
+    a.popytki = popytki
+    say('серия:', json.dumps(popytki, ensure_ascii=False))
     return rc
 
 
@@ -609,7 +712,13 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 2 and argv[0] == 'storozh':
         return storozh(argv[1], CA.Clore(CA.chitat_klyuch()))
-    print('запуск: clore_driver.py storozh <файл состояния>; сам замер — zapusk() из кода', file=sys.stderr)
+    if argv == ['sbros']:
+        papka = os.path.expanduser(PAPKA)
+        with zamok(papka):
+            zapisat_json(os.path.join(papka, 'podryad.json'), {})
+        say('счёт заказов подряд сброшен')
+        return 0
+    print('запуск: clore_driver.py storozh <файл состояния> | sbros; сам замер — zapusk_seriya() из кода', file=sys.stderr)
     return 2
 
 

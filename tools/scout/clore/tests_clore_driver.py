@@ -57,11 +57,22 @@ class FakeClore:
 
     def __init__(self, chasy, zagruzka_s=300, lag=0, cancel_error='', ne_sozdaet=False, otkaz='', obryv=False):
         self.k, self.zagruzka_s, self.lag, self.cancel_error = chasy, zagruzka_s, lag, cancel_error
+        self.po_serveru: dict = {}                     # сервер → своё время загрузки
+        self.servers = [server(7, cena=10.0), server(8, cena=11.0), server(9, cena=12.0), server(10, cena=12.5)]
+        self.zanyatye: set = set()                     # create_order на этих серверах площадка отвергает
         self.ne_sozdaet, self.otkaz, self.obryv = ne_sozdaet, otkaz, obryv
         self.bodies, self.cancels, self.list_calls = [], [], 0
         self.orders = [{'id': 1, 'si': 999, 'ct': chasy() - 5000, 'mon_container': 2}]
 
+    def marketplace(self):
+        return list(self.servers)
+
+    def zagruzka(self, si):
+        return self.po_serveru.get(si, self.zagruzka_s)
+
     def create_order(self, body):
+        if body['renting_server'] in self.zanyatye:
+            raise CA.CloreError('create_order: HTTP 200 code 3 server_busy')
         if self.otkaz:
             raise CA.CloreError(f'create_order: HTTP 200 code 3 {self.otkaz}')
         self.bodies.append(body)
@@ -79,7 +90,7 @@ class FakeClore:
             if o['id'] != 1:
                 if self.lag >= self.list_calls:
                     continue
-                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= self.zagruzka_s else 0}
+                o = {**o, 'mon_container': 2 if self.k() - o['ct'] >= self.zagruzka(o['si']) else 0}
             out.append(o)
         return out
 
@@ -118,7 +129,7 @@ class FakeSSH:
         if not o:
             return False
         age = self.clore.k() - o[0]['ct']
-        return age >= self.clore.zagruzka_s and (self.smert_s is None or age < self.smert_s)
+        return age >= self.clore.zagruzka(o[0]['si']) and (self.smert_s is None or age < self.smert_s)
 
     def run(self, cmd, stdin=None, timeout=120):
         if not self.zhiva():
@@ -201,7 +212,7 @@ def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=Fal
     FakeGW.stoit, FakeGW.bases = stoit, []
     a = args(tmp, cap=cap)
     storozha = []
-    m = D.CloreMashina(c, srv or server(), a.image, gib, a.cap, D.name_of(a), ssh_factory=ssh, papka=os.path.join(tmp, 'clore'), storozh_start=storozha.append,
+    m = D.CloreMashina(c, srv or server(), a.image, a.cap, D.name_of(a), ssh_factory=ssh, papka=os.path.join(tmp, 'clore'), storozh_start=storozha.append,
                        gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False)
     t0 = k()
     try:
@@ -214,11 +225,10 @@ def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=Fal
 
 
 print('[1] отбор машины и тело заказа')
-ok('загрузка: 31 ГБ по 1000 Мбит ≈ 4,4 мин, предел ×1,5', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and abs(D.predel_zagruzki_s(31, 1000) - 399.4) < 1)
-ok('предел не больше 45 мин; сеть неизвестна — 45 мин', D.predel_zagruzki_s(31, 50) == 2700 and D.predel_zagruzki_s(31, None) == 2700)
+ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; предел развёртывания — одна константа 15 мин', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.ZAGRUZKA_MAX_S == 900)
 pula = [server(1, cena=20), server(2, cena=12, down=600), server(3, cena=12, down=900), server(4, cena=5, disk=60), server(5, cena=40)]
 ok('выбор: дешевле, при равной цене быстрее сеть; малый диск не берём', D.vybrat_server(pula, GIB, 1.0)['id'] == 3)
-ok('цена выше потолка или образ качался бы > 30 мин — никого', D.vybrat_server(pula, GIB, 0.1) is None and D.vybrat_server(pula, 250.0, 1.0) is None)
+ok('цена выше потолка или образ по расчёту не уложится в 15 мин — никого', D.vybrat_server(pula, GIB, 0.1) is None and D.vybrat_server(pula, 250.0, 1.0) is None)
 body = D.telo_zakaza(server(), IMG, 4, pub='ssh-ed25519 AAAA')
 ok('в заказе только порт 22 по tcp и NVIDIA_VISIBLE_DEVICES', body['ports'] == {'22': 'tcp'} and body['env'] == {'NVIDIA_VISIBLE_DEVICES': 'all'} and body['autossh_entrypoint'] is False)
 for env, imya in (({f'K{i}': 'v' for i in range(31)}, 'переменных > 30'), ({'A': 'x' * 1537}, 'значение > 1536'), ({f'K{i}': 'x' * 1500 for i in range(9)}, 'всего > 12288')):
@@ -254,18 +264,16 @@ r = go(lag=3)
 ok('номер появился в my_orders не сразу — нашли, второго заказа нет', r.rc == 0 and len(r.c.bodies) == 1 and r.m.oid == 501, f'{r.rc} {r.m.oid}')
 r = go(obryv=True)
 ok('обрыв связи на create_order: заказ найден, второй не создаётся', r.rc == 0 and len(r.c.bodies) == 1 and r.c.cancels == [501], f'{r.rc} {len(r.c.bodies)} {r.c.cancels}')
-r = go(zagruzka_s=20 * 60, srv=server(down=100))
-ok('медленная сеть: загрузка 20 мин в пределах (образ÷сеть)×1,5 — ждём, не 10 мин', r.rc == 0 and r.s.get('stopped_by') == 'done', f'{r.rc} {r.s.get("stopped_by")} {r.min:.0f}')
+r = go(zagruzka_s=14 * 60)
+ok('загрузка 14 мин на быстрой сети — ждём (без формулы)', r.rc == 0 and r.s.get('stopped_by') == 'done', f'{r.rc} {r.s.get("stopped_by")} {r.min:.0f}')
 r = go(zagruzka_s=10 ** 9)
-ok('образ не загрузился — снят по пределу (1000 Мбит: ≈7 мин)', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 6 < r.min < 10, f'{r.s.get("stopped_by")} {r.min:.1f}')
-r = go(zagruzka_s=10 ** 9, srv=server(down=10))
-ok('очень медленная сеть — не дольше 45 мин', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and 44 < r.min < 48 and r.m.snyat_ok, f'{r.s.get("stopped_by")} {r.min:.1f}')
+ok('не развернулось за 15 мин от заказа — снят', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 14.5 < r.min < 17, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(smert_s=700, stoit=True)
 ok('машина замолчала — снята через 5 мин', r.s.get('stopped_by') == 'mashina_mertva' and r.m.snyat_ok and 15 < r.min < 20, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(stoit=True)
 ok('30 мин без хода — снята', r.s.get('stopped_by') == 'net_hoda_30_min' and r.m.snyat_ok and 34 < r.min < 40, f'{r.s.get("stopped_by")} {r.min:.1f}')
-r = go(cap=0.30, zagruzka_s=10 ** 9, srv=server(down=10))
-ok('потолок денег считается с создания: 0,30 долл = 0,10 комиссия + ≈20 мин по 0,5 долл/ч', r.s.get('stopped_by') == 'potolok_deneg' and r.m.trata() <= 0.30 and r.m.snyat_ok and 18 < r.min < 25,
+r = go(cap=0.22, zagruzka_s=10 ** 9)
+ok('потолок денег считается с создания: 0,22 долл = 0,10 комиссия + ≈11 мин по 0,5 долл/ч', r.s.get('stopped_by') == 'potolok_deneg' and r.m.trata() <= 0.22 and r.m.snyat_ok and 9 < r.min < 14,
    f'{r.s.get("stopped_by")} {r.m.trata():.3f} {r.min:.1f}')
 r = go(ne_sozdaet=True, obryv=True)
 ok('обрыв и заказа так и нет — выходим, ничего чужого не снимаем', r.rc == 1 and r.c.cancels == [] and r.min < 10, f'{r.rc} {r.c.cancels} {r.min:.1f}')
@@ -284,12 +292,94 @@ def cancel_zanyat(oid):
     raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
 c.cancel_order = cancel_zanyat
 soobsch = []
-m = D.CloreMashina(c, server(), IMG, GIB, 3.0, 'trial-x', papka=tempfile.mkdtemp(prefix='cd-'), storozh_start=lambda p: None, clock=k, sleep=k.sleep, say_fn=lambda *x: soobsch.append(' '.join(map(str, x))), puls=False)
+m = D.CloreMashina(c, server(), IMG, 3.0, 'trial-x', papka=tempfile.mkdtemp(prefix='cd-'), storozh_start=lambda p: None, clock=k, sleep=k.sleep, say_fn=lambda *x: soobsch.append(' '.join(map(str, x))), puls=False)
 m.telo_salad = T.build_body('trial-x', IMG, 'low', 'trellis2', 'hf_test', 'n', None)
 m.sozdat()
 ok('другой отказ cancel — снятие НЕ подтверждено, ❗ в журнал, состояние не помечено', m.snyat() is False and not m.snyat_ok and any('❗' in x for x in soobsch) and json.load(open(m.path, encoding='utf-8'))['snyat'] is False)
 src, envsh, _start = D.paket(T.build_body('trial-x', IMG, 'low', 'pixal3d', 'hf_test', 'n', None, mv=True))
 ok('«несколько фото»: по ssh едет код со списком весов mv и PIXAL3D_MV=1', src == T.worker_source(mv=True) and b'_MVW_S_KODOM = {' in src and 'export PIXAL3D_MV=1' in envsh)
+
+print('[3б] свои ворота Clore и замена машины (владелец TG 5968/5970)')
+
+
+def mashina(c, k, papka, srv=None, obraz=IMG, cap=3.0):
+    m = D.CloreMashina(c, srv or server(), obraz, cap, 'trial-x', papka=papka, storozh_start=lambda p: None, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False)
+    m.telo_salad = T.build_body('trial-x', obraz, 'low', 'trellis2', 'hf_test', 'n', None)
+    return m
+
+
+def otkaz(m):
+    try:
+        m.sozdat()
+    except D.CloreOtkaz as e:
+        return str(e)
+    return ''
+
+
+k = Chasy()
+c = FakeClore(k)
+papka = tempfile.mkdtemp(prefix='cd-')
+m1 = mashina(c, k, papka, cap=5.0)
+ok('потолок не выше 2 долл., даже если --cap больше', abs(m1.potolok - 1.9) < 1e-9)
+m1.sozdat()
+ok('вторая машина на той же основе — отказ до денег', 'одна на основу' in otkaz(mashina(c, k, papka, srv=server(8))) and len(c.bodies) == 1)
+m3 = mashina(c, k, papka, srv=server(9), obraz='ghcr.io/x/drugaya@sha256:' + 'b' * 64)
+ok('другая основа — можно', otkaz(m3) == '' and len(c.bodies) == 2)
+m1.snyat()
+ok('после снятия на основе снова можно', otkaz(mashina(c, k, papka, srv=server(8))) == '' and len(c.bodies) == 3)
+c.orders = [o for o in c.orders if o['si'] != 8]
+ok('брошенное состояние (заказа в my_orders нет) основу не держит', otkaz(mashina(c, k, papka, srv=server(10))) == '', str(D.podryad(papka, IMG)))
+
+_bylo = T.KD.ceiling_admit
+T.KD.ceiling_admit = lambda *x, **kw: (False, 'Salad: живо 50, предел 50')
+try:
+    r = go()
+    ok('предел машин Salad занят — Clore работает (свои ворота)', r.rc == 0 and len(r.c.bodies) == 1, f'{r.rc} {r.s.get("stopped_by")}')
+    code, _resp, _n = T.KD.api_retry(types.SimpleNamespace(api=lambda *x: (200, {})), '', 'POST', {'replicas': 1}, 'trial-y', lambda *x: None)
+    ok('для Salad ворота предела на месте', code == T.KD.CEILING_REFUSED)
+finally:
+    T.KD.ceiling_admit = _bylo
+
+
+os.environ.pop('SALAD_ALERT_FILE', None)
+
+
+def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300):
+    tmp = tempfile.mkdtemp(prefix='cd-')
+    make_inputs(tmp)
+    k = k or Chasy()
+    c = FakeClore(k, zagruzka_s=zagruzka_s)
+    c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
+    if cancel_ne_prohodit:
+        def ne(oid):
+            c.cancels.append(oid)
+            raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
+        c.cancel_order = ne
+    FakeGW.stoit, FakeGW.bases = False, []
+    a = args(tmp, cap=cap)
+    papka = papka or os.path.join(tmp, 'clore')
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200,
+                         mashina_kw=dict(ssh_factory=FakeSSH(c), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+    return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
+
+
+r = seriya(po_serveru={7: 10 ** 9})
+ok('первая не развернулась — снята, взята другая, работа сделана', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and [o['id'] for o in r.c.orders] == [1] and D.podryad(r.papka, IMG) == 0 and r.a.cap == 2.0,
+   f'{r.rc} {r.servery} {r.c.cancels} {D.podryad(r.papka, IMG)}')
+r = seriya(zanyatye={7})
+ok('площадка отказала в сервере — берём следующий', r.rc == 0 and r.servery == [8], f'{r.rc} {r.servery}')
+r = seriya(zagruzka_s=10 ** 9)
+ok('не развернулась ни одна: ровно 3 заказа, все сняты', r.rc == 1 and r.servery == [7, 8, 9] and r.c.cancels == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.servery} {r.c.cancels}')
+r2 = seriya(papka=r.papka, k=r.k)
+ok('после 3 подряд новых заказов нет, пока не сброшено', r2.rc == 1 and r2.servery == [], f'{r2.servery}')
+D.podryad_zapisat(r.papka, IMG, 0)
+ok('после сброса — снова можно', seriya(papka=r.papka, k=r.k).servery == [7])
+r = seriya(zagruzka_s=10 ** 9, cap=0.35)
+ok('потолок общий на серию: из 0,35 долл. после первой на вторую не хватает — не берём', r.servery == [7] and len(r.c.cancels) == 1 and sum(p['usd'] for p in r.a.popytki) <= 0.35, f'{r.servery} {r.a.popytki}')
+r = seriya(zagruzka_s=10 ** 9)
+ok('траты всей серии не выше 2 долл.', len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) <= 2.0, str(r.a.popytki))
+r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
+ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
 print('[4] сторож-процесс (умер сам драйвер)')
 st = {'cena_h': 0.5, 't0': 0.0, 'potolok': 2.0, 'zagruzka_max_s': 600.0, 'zagruzhen': True}
