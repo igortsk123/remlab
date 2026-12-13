@@ -496,3 +496,32 @@ def test_forma_i_kraska_so_storony_peremeryayutsya(tmp_path, monkeypatch, smena)
         assert x.status == 'ne_provereno' and 'старой мерке' in x.prichina
     else:
         assert x['pokr'] == str(pokr)
+
+
+def test_poisk_pozy_po_uproshchennoj_kopii(tmp_path, monkeypatch):
+    """Выключатель `poza_poisk_granej`: перебор идёт по копии, 0 — по всей форме; поворачивается всегда полная форма."""
+    pytest.importorskip('fast_simplification')
+    trimesh = pytest.importorskip('trimesh')
+    from PIL import Image
+    from tools.scout.konveyer import poza as Z
+    import shape_align as SA
+
+    m = trimesh.creation.icosphere(subdivisions=5)          # 20480 граней
+    m.apply_scale([1.0, 0.6, 0.4])
+    pravila = tmp_path / 'pozy.json'
+    pravila.write_text('{"poza_poisk_granej": 2000, "poza_kamera_granej": 2000}')
+    monkeypatch.setenv('POZY_RULES', str(pravila))
+    V, F = SA.uproshit(m.vertices, m.faces)
+    assert len(F) <= 2200 and len(V) < len(m.vertices)
+    assert np.allclose(V.max(0) - V.min(0), m.extents, rtol=0.03)
+    assert len(Z._kopiya_poiska(m.vertices, m.faces)[1]) == len(F)
+
+    vidno = []
+    monkeypatch.setattr(SA.W, 'fit_photo', lambda v, f, *a: vidno.append(len(f)) or {'yaw_deg': 0, 'pitch_deg': 0.0, 'up_deg': 0, 'iou': 0.9, 'joint': False})
+    monkeypatch.setattr(SA, 'joint_pose', lambda v, f, rgba, fov, dist, fit: fit)
+    monkeypatch.setattr(SA.W, 'crop_square_rgba', lambda im: im)
+    gotovo, poza = SA.align(m, Image.new('RGBA', (8, 8)), min_iou=0.5)
+    assert vidno == [len(F)] and poza['poisk_granej'] == len(F) and len(gotovo.faces) == len(m.faces)
+
+    pravila.write_text('{"poza_poisk_granej": 0}')
+    assert len(SA.uproshit(m.vertices, m.faces)[1]) == len(m.faces)
