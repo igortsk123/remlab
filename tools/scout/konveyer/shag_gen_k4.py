@@ -2,7 +2,7 @@
 
 Тонкая обвязка над `salad/trellis/trellis_trial.py --model wangp`, как `shag_gen` над своими драйверами; общее (пачки, деньги, причины отказа) взято оттуда.
 Вход — `rgba` шага put; из файла пути «несколько фото» берётся только первое фото (форма Hunyuan 2.1 берёт одно; обход ворот пишется с причиной).
-Выход — `glb_syroy` (покрашенная), форма отдельно в `gen.forma_glb`. Сетка в СВОЁМ кадре Hunyuan (не в кадре камеры фото): перёд ±45° к камере не прижимать.
+Выход — `glb_syroy` (покрашенная), форма отдельно в `gen.forma_glb`; покраски нет, а форма есть — брак «не дошёл: покраска» и `glb_syroy` = форма. Сетка в СВОЁМ кадре Hunyuan (не в кадре камеры фото): перёд ±45° к камере не прижимать.
 
 Новые группы Salad не создаются: берётся названная остановленная (`dop["gen_gruppy"]`), образ тот же, меняются только окружение и команда; WanGP ставится на прогреве (`--reuse`).
 Приёмка первой модели — только общие ворота (`run.py --vorota`, `vorota.py`, З20): своей паузы у шага нет.
@@ -142,9 +142,12 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         if not os.path.isfile(glb):
             moi = [j for j in jobs if G._tovar_zadaniya(j, nomer, k)]
             kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else G._prichina_kod(svodki, moi or jobs, rc, log, nomer)
-            if gen.get('forma_glb'):
-                pr = f'форма есть, покраска не получена — {pr}'
-            res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
+            status, vyhod = 'ne_provereno', {}
+            if gen.get('forma_glb'):          # З19: форма есть — брак «не дошёл» с моделью без краски, как к3 (у ne_provereno файла быть не может — договор)
+                pr = f'не дошёл: покраска — {pr}; модель без краски'
+                status, vyhod = 'ne_proshla', {'glb_syroy': tovar.novyj_put('glb_syroy')}
+                shutil.copyfile(forma, vyhod['glb_syroy'])
+            res[nomer] = K.Rezultat(status=status, vyhod=vyhod, prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
             continue
         dst = tovar.novyj_put('glb_syroy')
