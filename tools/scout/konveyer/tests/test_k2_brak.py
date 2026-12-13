@@ -188,3 +188,24 @@ def test_itog_i_peredelka(polosa, itog):
     assert r['status'] == itog
     assert (povtor.pervyj_otkaz({'shagi': list(zap.values())}) is None) == (polosa != 'brak')
 
+
+@pytest.mark.parametrize('imya', ['shvy', 'dozalivka', 'cvet', 'upak', 'list'])
+def test_brak_pozdnego_shaga_pri_neproverennom_rannem(imya):
+    """Директор 13.12: найденный брак позднего шага — брак с причиной этого шага, и пересчёт формы «годна» его не снимает."""
+    d = _pasport('ne_provereno', {'imya': imya, 'status': 'ne_proshla', 'prichina': 'брак: больше нормы'})
+    vid, pochemu, g = SK.sut_pasporta(NOMER, d, {}, True)
+    assert vid == 'brak' and g == 'cvet' and pochemu
+    v = {'vid': vid, 'pochemu': pochemu, 'gruppa': g}
+    SK.novaya_proverka(v, {'itog': 'годна'})
+    assert v['vid'] == 'brak' and v['pochemu'] == pochemu
+
+
+@pytest.mark.parametrize('pozdnij', ['proshla', 'ne_provereno'])
+def test_bez_braka_pri_neproverennom_rannem_ni_goden_ni_brak(pozdnij):
+    d = _pasport('ne_provereno', {'imya': 'cvet', 'status': pozdnij, 'prichina': ''}, itog='ne_provereno')
+    assert SK.sut_pasporta(NOMER, d, {}, True)[0] == '?'
+
+
+def test_otkaz_vhoda_ne_brak_tovara():
+    d = {'itog': {'status': 'ne_gotovo', 'prichina': ''}, 'popytki': [], 'shagi': [{'imya': 'put', 'status': 'ne_proshla', 'prichina': 'что-то на входе'}]}
+    assert SK.sut_pasporta(NOMER, d, {}, True)[0] == '?'

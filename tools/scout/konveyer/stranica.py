@@ -34,7 +34,9 @@ with open(os.path.join(HERE, '..', 'rules', 'model-ves.json'), encoding='utf-8')
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
 FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_postavlen': 'glb_postavlen.glb', 'glb_syroy': 'glb_syroy.glb'}
-SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
+SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'shvy': 'швы', 'chasti': 'части', 'dozalivka': 'докраска пустых мест',
+           'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
+POZDNIE = ('shvy', 'chasti', 'dozalivka', 'cvet', 'upak', 'list')                  # шаги после формы: «не прошла» на них — брак товара
 KOD_FORMY = {
     'proporcii': 'пропорции не как у товара',
     'dyra': 'в модели дыра',
@@ -117,14 +119,21 @@ def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
     return {k: [(papka, d) for _, papka, d in sorted(v, key=lambda x: (x[0], x[1]))] for k, v in vse.items()}, bitye
 
 
+def nastoyashchij_brak(z: dict) -> bool:
+    """Шаг выполнен и не пройден — не «решает глаз» и не «не проверено»."""
+    return z.get('status') == 'ne_proshla' and not K.na_proverke(z)
+
+
+def brak_pozdnego(z: dict) -> bool:
+    return z.get('imya') in POZDNIE and nastoyashchij_brak(z)
+
+
 def shag_stop(d: dict) -> dict:
-    """Первый шаг, на котором товар остановился (или пусто)."""
+    """Шаг, на котором товар остановился (или пусто): первый найденный брак, а без брака — первый незачтённый. Непроверенный ранний шаг брак позднего не отменяет."""
     ost = [z for z in d['shagi'] if z.get('status') not in ('proshla', 'ne_primenyaetsya')]
     if not ost:
         return {}
-    if K.na_proverke(ost[0]):                                                     # форма ждёт глаза, а дальше настоящий брак (цвет) — показываем брак
-        return next((z for z in ost[1:] if z.get('status') == 'ne_proshla' and not K.na_proverke(z)), ost[0])
-    return ost[0]
+    return next((z for z in ost if nastoyashchij_brak(z)), ost[0])
 
 
 def otkazy_formy(d: dict) -> list[dict]:
@@ -227,7 +236,7 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
             return 'ne3d', 'Картина плоская — без генерации. Пока не сделана.'
         return 'ne3d', 'Ковёр: кладём плоской картинкой.' if 'ков' in pr else 'Объёмную модель не делаем.'
     otk = otkazy_formy(d)
-    if otk and not (z.get('imya') == 'forma' and z.get('status') == 'ne_proshla'):
+    if otk and not (z.get('imya') == 'forma' and z.get('status') == 'ne_proshla') and not brak_pozdnego(z):
         povtor = 'Повторить не получилось' if z.get('imya') == 'gen' else 'Повтор не закончен'
         hvost = f': {nadpis_generacii(pr)}' if z.get('imya') == 'gen' else ''
         return 'forma', f'{brak_formy([otk[-1].get("kod") or "forma_drugoe"])} {povtor}{hvost}.'

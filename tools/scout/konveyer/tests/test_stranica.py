@@ -53,6 +53,18 @@ SLUCHAI = [
 ]
 
 
+FORMA_NE_PROVERENA = shag('forma', 'ne_provereno', 'форма не проверена: нет ключа')
+BRAK_CVETA = shag('cvet', 'ne_proshla', 'брак: цвет')
+SLUCHAI += [
+    ('cvet-pri-neproverennoj-forme', pasport('ne_gotovo', FORMA_NE_PROVERENA, BRAK_CVETA), '', 'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-pri-neproverennoj-dozalivke', pasport('ne_gotovo', shag('forma'), shag('dozalivka', 'ne_provereno', 'товар бесцветный'), BRAK_CVETA), '',
+     'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-posle-otkaza-formy', pasport('ne_gotovo', FORMA_NE_PROVERENA, BRAK_CVETA, popytki=[OTKAZ_DYRA]), '', 'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-na-glaz-ne-brak', pasport('ne_provereno', FORMA_NE_PROVERENA, shag('cvet', 'ne_proshla', 'глазом', chisla={'polosa': 'glazom'})), '',
+     'forma_glaz', 'Форму проверить не смогли.'),
+]
+
+
 @pytest.mark.parametrize('d,rol,gruppa,nadpis', [s[1:] for s in SLUCHAI], ids=[s[0] for s in SLUCHAI])
 def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
     assert S.razobrat(d, rol) == (gruppa, nadpis)
