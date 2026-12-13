@@ -128,6 +128,12 @@ def test_itog():
     assert K.schitat_itog({'a': zap('proshla')}, ob, 's', 's')['status'] == 'ne_provereno', 'шаг b не выполнялся'
     z = {'a': zap('ne_provereno', 'нет машины'), 'b': zap('ne_proshla', 'дыра')}
     assert K.schitat_itog(z, ob, 's', 's')['status'] == 'ne_gotovo', 'отказ важнее непроверенного'
+    # необязательный шаг записан и не зачтён — тоже не «готово»: паспорт с «готово» и таким шагом не записывается (13.12)
+    ok = {'a': zap('proshla'), 'b': zap('proshla')}
+    it = K.schitat_itog({**ok, 'chasti': zap('ne_provereno', 'нужна машина')}, ob, 's', 's')
+    assert it['status'] == 'ne_provereno' and 'chasti' in it['prichina'] and 'машина' in it['prichina']
+    assert K.schitat_itog({**ok, 'chasti': zap('ne_proshla', 'части слиплись')}, ob, 's', 's')['status'] == 'ne_gotovo'
+    assert K.schitat_itog({**ok, 'chasti': zap('ne_primenyaetsya', 'цельный')}, ob, 's', 's')['status'] == 'gotovo'
 
 
 def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
