@@ -189,6 +189,25 @@ def dlya_modeli(im, meta_lista, pts, r=None, ru=None):
     return {'pripiska': PRIPISKA, 'kuski': out}, meta
 
 
+def polozhit(AG, im, meta_lista, r=None):
+    """Раннер чтения: куски листа → `AG.KUSKI[sha256 байт листа для модели]`, почему так (рамка, выигрыш) — в поля журнала того же вызова (`AG.IMG_META`).
+    Рамка — по линиям чертежа, точки labels5 не берём: так мерено (T-20261213-dveri); с точками — отдельный замер. Выключено — ничего не меняется.
+    Сбой нарезки не роняет чтение: лист уходит без кусков, причина — в журнале."""
+    sha = meta_lista['sha256']
+    try:
+        ks, mm = dlya_modeli(im, meta_lista, [], r)
+    except Exception as e:  # noqa: BLE001
+        ks, mm = None, {'kuski_on': True, 'kuski_n': 0, 'kuski_pochemu': 'сбой нарезки: %s: %s' % (type(e).__name__, str(e)[:120])}
+    if not mm.get('kuski_on'):
+        return mm
+    AG.IMG_META.setdefault(sha, {}).update(mm)
+    if ks:
+        AG.KUSKI[sha] = ks
+    else:
+        AG.KUSKI.pop(sha, None)
+    return mm
+
+
 def podpisi_do_opus(sids, have, call, budget_ok):
     """Подписи labels5 нужны рамке ДО вызова Opus, а раннер снимка читает их шагом 1б ПОСЛЕ. При включённых кусках раннер зовёт это до шага 1:
     по листу без labels5 (have(sid) False) — call(sid), пока budget_ok() (потолок шага подписей тот же, шаг 1б потом их не читает заново — файл уже есть).
