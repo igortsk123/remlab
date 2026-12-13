@@ -12,6 +12,8 @@ import shutil
 import struct
 import sys
 import tempfile
+
+import pytest
 import zipfile
 
 import numpy as np
@@ -63,7 +65,8 @@ for key, files, vp in ((A, [('v0.png', 'rect'), ('v1.png', 'tall')], {'v1.png': 
 json.dump(idx, open(os.path.join(F75, 'index.json'), 'w'))
 json.dump({'products': v1}, open(os.path.join(F75, 'v1plus-vyrezki.json'), 'w'))
 RULES = os.path.join(TMP, 'rules.json')
-json.dump({'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shops': ['112923'], 'paint_models': [],
+VRASHCH = json.load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'rules', 'views-gate.json'), encoding='utf-8'))['vrashchayushcheesya']   # боевое правило
+json.dump({'foto75_dir': F75, 'min_usable': 2, 'same_angle_iou': 0.97, 'mcp_shops': ['112923'], 'paint_models': [], 'vrashchayushcheesya': VRASHCH,
            'verdicts': {A: {'seen': 'тест: годен'}, G_: {'seen': 'тест: годен'}}}, open(RULES, 'w'))
 
 
@@ -124,6 +127,21 @@ def test_put_mv_s_verdiktom_i_gotovym_vhodom():
     assert len(r.pasport['vhod']['foto']) == 2 and r.chisla['foto_v_zadanii'] == 2 and r.pasport['put']['rakursy']['est'] == 2
     assert 'вердикт глазом есть' in r.pasport['put']['prichina']
     assert K.sha_fayla(r.vyhod['rgba']) == K.sha_fayla(os.path.join(MVV, A + '.rgba.png')), 'в rgba должен лежать вход mv, а не одиночная вырезка'
+
+
+@pytest.mark.parametrize('rol,imya,odno', [('стул рабочий', 'Офисное кресло Шерман', True), ('кресло', 'Кресло поворотное Мило', True), ('кресло', 'Кресло Мило', False),
+                                           ('пуф', 'Пуф поворотный Киби', False), ('диван', 'тест mv', False)])
+def test_put_vrashchayushcheesya_kreslo_ne_uhodit_v_mv(rol, imya, odno):
+    """Совет 318: 2+ годных фото и готовый вход mv есть, но кресло крутится — модель по одному фото с пометкой."""
+    d = tempfile.mkdtemp(prefix='vy-', dir=TMP)
+    shutil.copyfile(os.path.join(VYR, A + '.rgba.png'), os.path.join(d, A + '.rgba.png'))
+    row = dict(json.load(open(os.path.join(VYR, 'inputs.json')))[SK[A]], role=rol, name=imya)
+    json.dump({SK[A]: row}, open(os.path.join(d, 'inputs.json'), 'w'), ensure_ascii=False)
+    kt = kont(vyrezki=d)
+    r = S.run(tovar(A, kt), kt).proverit()
+    p = r.pasport['put']
+    assert r.status == 'proshla' and p['put'] == ('odno' if odno else 'mv') and p['vrashchayushcheesya'] is odno, r
+    assert (p.get('ne_mv', '').startswith('вращающееся кресло')) is odno
 
 
 def test_put_bez_verdikta_glazom_ne_provereno():
