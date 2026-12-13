@@ -99,9 +99,9 @@ def _porcii(spisok: list, grupp: int) -> list:
     return [spisok[i::n] for i in range(n)] if spisok else []
 
 
-def _po_mashinam(kontekst, spisok: list, odna) -> float:
+def _po_mashinam(kontekst, spisok: list, odna, grupp: int | None = None) -> float:
     """`odna(номер_пачки, пачка)` на каждой машине параллельно. → потрачено, долл."""
-    porcii = _porcii(spisok, int((_dop(kontekst).get('k3_paket') or {}).get('grupp', GRUPP)))
+    porcii = _porcii(spisok, grupp or int((_dop(kontekst).get('k3_paket') or {}).get('grupp', GRUPP)))
 
     def bez_padeniya(i_p):
         try:
@@ -131,10 +131,10 @@ def _obhod_vorot(kontekst, tovary: list) -> list:
     return [v for n in nomera if n in obhod for v in ('--views-bypass', f'{n}={obhod[n]}')]
 
 
-def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok: float, out: str) -> float:
-    """Один запуск `trellis_trial.py` на пачку + гашение группы в любом случае. → потрачено по сводкам, долл."""
+def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok: float, out: str, clore: bool = False) -> float:
+    """Один запуск `trellis_trial.py` (или того же на Clore) на пачку + гашение машины в любом случае. → потрачено по сводкам, долл."""
     py = _dop(kontekst).get('gen_python') or sys.executable
-    obshchie = [py, '-u', G.TRELLIS, *klyuchi]
+    obshchie = [py, '-u', *(G.drajver_trellis(_dop(kontekst)) if clore else [G.TRELLIS]), *klyuchi]
     cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{potolok:.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary)]
     log = os.path.join(root, f'salad-{suf}.log')
     zapusk = _zapusk(kontekst)
@@ -143,10 +143,10 @@ def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok
     except Exception:  # noqa: BLE001 — гашение всё равно
         pass
     finally:
-        for gruppa in sorted(_vzyatye(log, out)):
+        for hvost in ([[]] if clore else [['--reuse', g] for g in sorted(_vzyatye(log, out))]):      # Clore: заказы прогона находит по суффиксу
             for _ in range(G.STOP_TRIES):
                 try:
-                    if zapusk([*obshchie, '--stop-only', '--suffix', suf, '--reuse', gruppa], log, _env(), G.TRELLIS_DIR) == 0:
+                    if zapusk([*obshchie, '--stop-only', '--suffix', suf, *hvost], log, _env(), G.TRELLIS_DIR) == 0:
                         break
                 except Exception:  # noqa: BLE001
                     pass
@@ -401,7 +401,8 @@ def _zapomnit_krasku(x: dict) -> None:
 
 
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:
-    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно."""
+    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин."""
+    clore = G.na_clore(_dop(kontekst))
     nado = []
     for x in tovary:
         x['pokr'] = _prezhnyaya_kraska(x)
@@ -418,13 +419,15 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         for x in pachka:
             shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
+        if clore:
+            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))))   # заказы разом — в пределах остатка
         klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
         stupen = _dop(kontekst).get('k3_tier_kraski')                  # та же лестница TG 5372, что у формы: выше low — когда час на low без машины
-        klyuchi += ['--tier', str(stupen)] if stupen else []
-        vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out)
+        klyuchi += ['--tier', str(stupen)] if stupen and not clore else []
+        vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
@@ -433,7 +436,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
                 _zapomnit_krasku(x)
         return vsego
     if nado:
-        _po_mashinam(kontekst, nado, odna)
+        _po_mashinam(kontekst, nado, odna, G.clore_mashin(_dop(kontekst)) if clore else None)
 
 
 # ---------- 6. в комнату ----------
@@ -517,6 +520,10 @@ def _odna_poza(kontekst, x: dict):
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
     rez, novye, krasit, gotovye = {}, [], [], []
+    try:
+        G.na_clore(_dop(kontekst))                     # опечатка в площадке — отказ до платных форм
+    except ValueError as e:
+        return {t.nomer: _otkaz('ne_provereno', str(e)) for t in tovary}
     for t in tovary:
         x = _podgotovit(t, kontekst)
         if isinstance(x, K.Rezultat):

@@ -64,7 +64,7 @@ class Drajver:
             if self.padaet:
                 raise OSError('обрыв')
         with open(os.path.join(out, 'summary.json'), 'w', encoding='utf-8') as f:
-            json.dump({'group': cmd[cmd.index('--reuse') + 1], 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': 0.1 * len(skus), 'stopped_by': 'done', 'jobs': []}, f)
+            json.dump({'group': cmd[cmd.index('--reuse') + 1] if '--reuse' in cmd else 'clore', 'card': 'RTX 5090 (32 GB)', 'cost_usd_est': 0.1 * len(skus), 'stopped_by': 'done', 'jobs': []}, f)
         return 0
 
 
@@ -326,7 +326,7 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         s.pop('_about')
     dop = b.pop('dop')
     assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-pixal3d-trial@sha256:[0-9a-f]{64}', dop.pop('gen_image_clore'))   # малая основа Clore — по digest
-    assert dop == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4'} and 'dop' not in a   # настройки конвейера — не расхождение шагов
+    assert dop == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1} and 'dop' not in a   # настройки конвейера — не расхождение шагов
     b.pop('_dop')
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')

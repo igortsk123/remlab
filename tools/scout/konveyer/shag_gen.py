@@ -50,6 +50,10 @@ SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SALAD_DIR = os.path.join(SCOUT, 'salad')
 TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
 TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
+CLORE_DRAJVER = os.path.join(SCOUT, 'clore', 'clore_driver.py')                      # вторая площадка машин: те же ключи после `trial`
+PLOSHCHADKI = ('salad', 'clore')
+CLORE_MIN_POTOLOK = 0.5     # долл. на заказ Clore не меньше (комиссия 0,10 + развёртывание до 15 мин), но не больше остатка прогона
+CLORE_MAX_MIN = 300         # на Clore машина одна и пачка одна — времени нужно больше
 for _p in (SCOUT, TRELLIS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -152,23 +156,51 @@ def _suffix(k: str, i: int = 0) -> str:
     return f'kv{time.strftime("%d%H%M")}p{os.getpid() % 1000}{i}{k[-3:]}'
 
 
+def na_clore(dop: dict) -> bool:
+    """Площадка конвейера — ключ `ploshchadka`: «salad» (по умолчанию) или «clore». Другое значение — ошибка, а не тихий Salad."""
+    p = (dop or {}).get('ploshchadka') or 'salad'
+    if p not in PLOSHCHADKI:
+        raise ValueError(f'неизвестная площадка {p!r}: ploshchadka = {" | ".join(PLOSHCHADKI)}')
+    return p == 'clore'
+
+
+def drajver_trellis(dop: dict) -> list:
+    """Начало команды замера: скрипт и ключи площадки. Дальше — ключи `trellis_trial.py`, одинаковые на обеих."""
+    if not na_clore(dop):
+        return [TRELLIS]
+    cena, konvejer = dop.get('clore_cena_max_h'), dop.get('clore_konvejer')
+    return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else []), *(['--konvejer', str(konvejer), '--mashin', str(clore_mashin(dop))] if konvejer else [])]
+
+
+def clore_mashin(dop: dict) -> int:
+    """Сколько машин Clore можно конвейеру одновременно — ключ `clore_mashin` настроек конвейера (к4 — 1, к3 — до 3, владелец TG 5995)."""
+    return max(1, int((dop or {}).get('clore_mashin') or 1))
+
+
+def potolok_clore(potolok: float, ostatok: float) -> float:
+    return max(potolok, min(CLORE_MIN_POTOLOK, ostatok))
+
+
 def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED, obhod: dict | None = None) -> tuple[list, list]:
     """→ (команда запуска, команда гашения той же группы). `skus` — один номер или список (пачка: один запуск, одна прогретая машина). Гашение — тот же драйвер
     с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
     skus = [skus] if isinstance(skus, str) else list(skus)
     py = dop.get('gen_python') or sys.executable
     obshchie = ['--image', dop.get('gen_image') or IMAGE]
+    clore = na_clore(dop)
+    if clore:                                      # группы, тарифы и ожидания создания — только про Salad (`--tier` без `--reuse` драйвер отвергнет)
+        dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse')}
     if put == 'mv':
-        skript, model = dop.get('mv_skript') or MV_DRIVER, MV_ARGS
+        skript, model = [dop.get('mv_skript') or MV_DRIVER], MV_ARGS
         obshchie = ['--image', dop.get('mv_image') or MV_IMAGE]      # веса _mv — в своём образе (Dockerfile.pixal3d-mv); боевой запуск — по digest (ключ mv_image)
         dop_klyuchi = ['--inputs', stage]
     else:
-        skript, model = TRELLIS, TEX
+        skript, model = drajver_trellis(dop), TEX
         if dop.get('gen_worker_env'):
             model = TEX[:2] + [x for imya, zn in sorted(dop['gen_worker_env'].items()) for x in ('--worker-env', f'{imya}={zn}')]
         dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
-    start = [py, '-u', skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', str(dop.get('gen_max_min') or 100), '--ready-min', str(dop.get('gen_ready_min') or 45),
+    start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', str(dop.get('gen_max_min') or (CLORE_MAX_MIN if clore else 100)), '--ready-min', str(dop.get('gen_ready_min') or 45),
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
@@ -180,7 +212,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
         start += ['--views-bypass', f'{VG.norm(nom)}={prichina}']
-    stop = [py, '-u', skript, *obshchie_vse, '--stop-only', '--suffix', suf]
+    stop = [py, '-u', *skript, *obshchie_vse, '--stop-only', '--suffix', suf]
     return start, stop
 
 def _svodki(out: str) -> list:
@@ -317,6 +349,8 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     if n_foto < 1:
         return K.ne_provereno(f'во входе нет фото: {jnote}')
     put = 'mv' if n_foto >= 2 else 'odno'
+    if put == 'mv' and na_clore(dop):
+        return K.ne_provereno('не подключено: путь «несколько фото» на Clore (драйвер mv — только Salad), нужна ploshchadka=salad')   # оборванная дорога видна (dorogi.py)
     if put == 'mv' and not os.path.isfile(dop.get('mv_skript') or MV_DRIVER):
         return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop.get("mv_skript") or MV_DRIVER} — форму по одному фото не подставляем')
     if put == 'mv':          # файл mv — не одиночная вырезка (к PNG приклеен zip): метка происхождения у него своя, в inputs.json папки mv_vhody
@@ -373,7 +407,8 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
     finally:
         pogashena = False
-        for i in range(0 if dop.get('gen_reuse') else STOP_TRIES):                # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
+        svoya_gruppa = bool(dop.get('gen_reuse')) and not na_clore(dop)
+        for i in range(0 if svoya_gruppa else STOP_TRIES):                       # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
             try:
                 if zapusk(stop_cmd, log, env, TRELLIS_DIR) == 0:
                     pogashena = True
@@ -383,7 +418,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki = _svodki(out)
-    if dop.get('gen_reuse'):
+    if svoya_gruppa:
         pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki)
     _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
@@ -436,6 +471,10 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     Товары с одинаковыми путём и зерном идут вместе (`--skus` со всеми); пачки по `paket.max` (20) поровну, до `paket.grupp` (4) пачек одновременно.
     Потолок денег — `gen_potolok` на товар × число товаров пачки, и не больше доли остатка прогона; деньги пачки делятся по товарам по сводке."""
     dop = kontekst.dop or {}
+    try:
+        clore = na_clore(dop)
+    except ValueError as e:
+        return {t.nomer: K.ne_provereno(str(e)) for t in tovary}
     rez, gotovye = {}, []
     for t in tovary:
         x = _podgotovit(t, kontekst)
@@ -446,14 +485,17 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     gruppy: dict = {}
     for x in gotovye:
         gruppy.setdefault((x['put'], x['variant'], x['seed']), []).append(x)
-    zadaniya = [porciya for lst in gruppy.values() for porciya in _porcii(lst, dop)]
+    # Clore: одна машина на основу и своя оплата развёртывания на каждый заказ — вся клетка одной пачкой, пачки по очереди
+    zadaniya = [porciya for lst in gruppy.values() for porciya in ([lst] if clore else _porcii(lst, dop))]
     vsego = sum(len(p) for p in zadaniya) or 1
     ostatok = max(kontekst.ostatok(), 0.0)
     na_tovar = float(dop.get('gen_potolok', GEN_POTOLOK))
 
     paralleli = int((dop.get('paket') or {}).get('grupp', PARALLELI))
     svobodnye = None
-    if isinstance(dop.get('gen_reuse'), list):   # готовые группы списком: каждая пачка берёт свободную и возвращает — две пачки на одной машине не окажутся, чужую не возьмём
+    if clore:
+        paralleli = clore_mashin(dop)
+    if not clore and isinstance(dop.get('gen_reuse'), list):   # готовые группы списком: каждая пачка берёт свободную и возвращает — две пачки на одной машине не окажутся, чужую не возьмём
         svobodnye = queue.Queue()
         for g in dop['gen_reuse']:
             svobodnye.put(g)
@@ -462,6 +504,8 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     def odno(i_p):
         i, p = i_p
         potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+        if clore:
+            potolok = potolok_clore(potolok, ostatok / max(1, min(paralleli, len(zadaniya))))   # одновременные заказы вместе не выходят за остаток
         gruppa = svobodnye.get() if svobodnye else None
         try:
             return _zapustit(i, p, kontekst, potolok, gruppa=gruppa)

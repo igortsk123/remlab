@@ -34,7 +34,7 @@ def _image(dop: dict) -> str:
 def _obraz_zapuska(dop: dict) -> str:
     """Образ, который заказываем на машине. В ключ gen он НЕ входит (в ключе `_image`): смена не пересчитывает готовое за деньги — torch, WanGP и веса
     ставит `boot_wangp` на прогреве. На Clore — малая основа `gen_image_clore`, если `gen_image` не задан явно; на Salad — всегда `_image`."""
-    if dop.get('ploshchadka') == 'clore' and not dop.get('gen_image'):
+    if G.na_clore(dop) and not dop.get('gen_image'):
         return dop.get('gen_image_clore') or _image(dop)
     return _image(dop)
 
@@ -51,7 +51,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
     nomer, k = tovar.nomer, tovar.nomer.replace(':', '_', 1)
     if not _image(dop):
         return K.ne_provereno('образ не задан (kontekst.dop["gen_image"])')
-    if not dop.get('gen_gruppy'):
+    if not G.na_clore(dop) and not dop.get('gen_gruppy'):
         return K.ne_provereno('не названа остановленная группа Salad (kontekst.dop["gen_gruppy"]) — новые группы не создаём')
     try:
         rgba = tovar.fayl('rgba')
@@ -80,12 +80,13 @@ def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: floa
     """→ (запуск, гашение той же группы)."""
     py = dop.get('gen_python') or sys.executable
     obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop)]
-    reuse = ['--reuse', gruppa]
-    start = [py, '-u', G.TRELLIS, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
+    reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
+    skript = G.drajver_trellis(dop)
+    start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
              '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, '--apply']
     for nom, prichina in (obhod or {}).items():
         start += ['--views-bypass', f'{G.VG.norm(nom)}={prichina}']
-    stop = [py, '-u', G.TRELLIS, *obshchie, '--stop-only', '--suffix', suf, '--reuse', gruppa]
+    stop = [py, '-u', *skript, *obshchie, '--stop-only', '--suffix', suf, *reuse]
     return start, stop
 
 
@@ -174,6 +175,10 @@ bez_mashiny = KD.est
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """Все товары — пачками по числу названных групп (одна группа — одна машина на весь список). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
     dop = kontekst.dop or {}
+    try:
+        clore = G.na_clore(dop)
+    except ValueError as e:
+        return {t.nomer: K.ne_provereno(str(e)) for t in tovary}
     rez, gotovye = {}, []
     for t in tovary:
         x = _podgotovit(t, kontekst)
@@ -184,7 +189,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     po_zernu: dict = {}
     for x in gotovye:
         po_zernu.setdefault(x['seed'], []).append(x)
-    gruppy = list(dop.get('gen_gruppy') or [])                                 # пусто — тогда и готовых заданий нет
+    gruppy = ['clore'] if clore else list(dop.get('gen_gruppy') or [])         # Clore: одна машина на основу; пусто — тогда и готовых заданий нет
     zadaniya = []
     for spisok in po_zernu.values():
         razmer = -(-len(spisok) // len(gruppy))
@@ -196,7 +201,8 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     def odno(i_p):
         i, p = i_p
         try:
-            return _zapustit(i, p, kontekst, min(na_tovar * len(p), ostatok * len(p) / vsego), gruppy[i % len(gruppy)])
+            potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
+            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok) if clore else potolok, gruppy[i % len(gruppy)])
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
     if zadaniya:
