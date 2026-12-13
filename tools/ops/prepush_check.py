@@ -82,6 +82,10 @@ STEP_ENV = {'python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py': {'
 # набор воспроизведения сбоев /try (T-20261206-17): гоняется при правке любого файла под SBOI_TRIGGER, даже если ни один тест его не упоминает
 SBOI_TEST = 'tests/floorplan/test_sboi_try.py'
 SBOI_TRIGGER = 'tools/floorplan/'
+# долгие тесты (T-20261212-testy15, директор 13.12): в обычном наборе пропущены; правка кода конвейера планов включает их (и ночью — tools/ops/dolgie-testy.sh)
+DOLGIJ_TEST = 'tests/floorplan/test_pipeline.py'
+DOLGIJ_KOD = re.compile(r'^(tools/floorplan/[^/]+\.(py|json)|tools/floorplan/rules/|services/planner-solver/planner/(clearances|geometry|models)\.py'
+                        r'|tests/floorplan/test_pipeline\.py$|tests/fixtures/trial-result\.schema\.json$)')
 # сторож выключателей (T-20261208-02): новый или изменённый .json правил — всегда запускаем его, хотя файл никто не «упоминает» (08.12 дважды: зелёный prepush у рабочего,
 # красный сторож только при вливании). Какие файлы считать правилами, решает сам сторож (`rules_files`) — своего списка путей здесь нет
 SWITCH_GUARD = 'tools/ops/rule_switch_guard.py'
@@ -380,6 +384,17 @@ def select(units: list, changed: list, root: str) -> list:
             pt = bu['pytest']
             cmd = 'python -m pytest ' + SBOI_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, paths=[SBOI_TEST], tests=[SBOI_TEST], pytest=dict(pt, tests=[SBOI_TEST]), why=['всегда при правке %s** (набор сбоев /try, T-20261206-17)' % SBOI_TRIGGER]))
+    kod = [f for f in changed if DOLGIJ_KOD.match(f)]
+    if kod:
+        est = [u for u in direct + indirect if u.get('pytest') and DOLGIJ_TEST in u['pytest']['tests']]
+        for u in est:
+            u['env'], u['why'] = dict(u['env'], TRIAL_TEST_DOLGIE='1'), sorted(set(u['why']) | set(kod))
+        bu = next((u for u in units if not u['slow'] and u.get('pytest') and DOLGIJ_TEST in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
+        if bu and not est:
+            pt = bu['pytest']
+            cmd = 'python -m pytest ' + DOLGIJ_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+            direct.append(dict(bu, cmd=cmd, env=dict(bu['env'], TRIAL_TEST_DOLGIE='1'), paths=[DOLGIJ_TEST], tests=[DOLGIJ_TEST],
+                               pytest=dict(pt, tests=[DOLGIJ_TEST]), why=kod))
     rules = rule_files_changed(changed, root)      # T-20261208-02: сторож выключателей — шагом CI, один раз; файлы правил в причинах (их содержимое видит память «зелёного»)
     if rules:
         gu = next((u for u in units if not u['slow'] and SWITCH_GUARD in u['paths'] and '--check' in u['cmd'].split()), None)
@@ -1196,6 +1211,12 @@ jobs:
     otobrano = sorted(t for u in sel if u.get('pytest') for t in u['tests'])
     check(zapustit == otobrano and 'tools/pl/tests/test_other.py' not in ' '.join(u['cmd'] for u in chasti),
           'split_pytest после отбора: команды называют только отобранные тесты, не всю папку', [u['cmd'] for u in chasti])
+    # долгий тест плана (T-20261212-testy15): карта путей конвейера планов
+    real2 = ci_units(os.path.join(ROOT_DEFAULT, '.github', 'workflows', 'ci.yml'), ROOT_DEFAULT)
+    d = [u for u in select(real2, ['tools/floorplan/partition.py'], ROOT_DEFAULT) if u.get('pytest') and DOLGIJ_TEST in u['pytest']['tests']]
+    check(d and all(u['env'].get('TRIAL_TEST_DOLGIE') == '1' for u in d), 'правка конвейера планов включает долгий тест, даже если тест файл не упоминает', [u['cmd'][:80] for u in d])
+    d = [u['cmd'][:80] for u in select(real2, ['tests/floorplan/test_worker.py'], ROOT_DEFAULT) if u['env'].get('TRIAL_TEST_DOLGIE')]
+    check(not d, '(−) обычная правка долгий тест не включает', d)
     # параллель по тестам (T-20261212-testy15): шаг с `-n` в ci.yml
     pt = pytest_parse('python -m pytest tests/floorplan/test_sboi_try.py -q -n auto', ROOT_DEFAULT, [])
     check(pt and pt['opts'] == ['-q', '-n', 'auto'] and pt['tests'] == ['tests/floorplan/test_sboi_try.py'], '`-n auto` — ключ с значением, не цель прогона', pt)
