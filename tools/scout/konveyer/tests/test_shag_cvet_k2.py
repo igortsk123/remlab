@@ -125,7 +125,7 @@ def test_vtoroj_cvet_foto_na_odnotonnoj_modeli_eto_brak(tmp_path):
             d.rectangle([40, y0, 360, y1], fill=seryj + (255,))
         foto = str(tmp_path / f'{imya}.png')
         im.save(foto)
-        return K2.vypolnit(glb, foto, str(tmp_path / f'{imya}.glb'), tur=tur, pcc=lambda *a: {})
+        return K2.vypolnit(glb, foto, str(tmp_path / f'{imya}.glb'), tur=tur, pcc=lambda *a, **k: {})
 
     r = proverit('yashiki', [(220, 300)])                       # 40 % фото — серые ящики
     assert r['статус'] == K2.C.NE_PROSHLA and 'другого цвета' in r['причина'], r
