@@ -664,6 +664,7 @@ def run(tovar, kontekst):
         os.remove(hran['put'])
     vertikal_korpusa(rez, kar, tovar)
     proverka_naklona(rez, kar, tovar)
+    proverka_sverhu(rez, kar, tovar)
     po_resheniyu_cheloveka(rez, tovar, kontekst)
     return rez
 
@@ -703,6 +704,34 @@ def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -
         _reshaet_glaz(rez, tovar, status_glazom, put, f'модель стоит с наклоном {o[1]["naklon_grad"]:g}° (главная плоскость не горизонтальна)')
 
 
+def proverka_sverhu(rez, kar: dict, tovar) -> None:
+    """«Годной» трапеция не бывает: у корпусной мебели передняя и задняя кромки сверху равны (`forma_sverhu.py`). Переделка за деньги сама не идёт."""
+    put = (rez.vyhod or {}).get('glb_forma')
+    if rez.status != PROSHLA or not put or not os.path.isfile(put):
+        return
+    import forma_sverhu as FS
+    import postanovka as PO
+    R = PO.rules()
+    if not FS.korpus(kar, R):
+        return
+    try:
+        import numpy as np
+        import mesh_rovno_razmer as RR
+        with tempfile.TemporaryDirectory(prefix='forma-sverhu-') as td:
+            V, F = RR.P.load(RR.flatten(put, td)[0])
+        s = FS.kromki(np.asarray(V, float), np.asarray(F))
+    except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак: пишем причину
+        rez.chisla['sverhu'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if s is None:
+        return
+    rez.chisla['sverhu'] = s
+    why = FS.prigovor(s, R['korpus_sverhu_porog'])
+    if why:
+        rez.chisla.update(polosa='brak', prichina_kod='trapeciya', prichiny_kody=['trapeciya'], bez_peredelki='новое правило формы: платная переделка только по слову директора')
+        rez.status, rez.prichina = NE_PROSHLA, f'trapeciya: {why}'
+
+
 def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
     """Слово человека об именно этой модели (по sha сырой или поставленной) главнее программы: «годен» → годна, «брак» → не прошла, даже если у программы годна.
     Причина программы остаётся рядом."""
@@ -715,7 +744,7 @@ def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
     if r['vid'] == 'brak':
         if rez.status != NE_PROSHLA:                            # свой брак программы остаётся как есть — со своим кодом и своей переделкой
             rez.chisla['po_resheniyu_cheloveka'] = {'vid': 'brak', 'kto': r['kto'], 'pochemu': r['pochemu'], 'programma': rez.prichina}
-            rez.chisla['polosa'] = 'brak'
+            rez.chisla.update(polosa='brak', bez_peredelki='брак человека: переделка только по его слову')
             rez.status, rez.prichina = NE_PROSHLA, f'брак ({r["kto"]}): {r["pochemu"] or "без пояснения"}; программа: {rez.prichina or rez.status}'
         return
     if rez.status == PROSHLA or not put or not os.path.isfile(put):
