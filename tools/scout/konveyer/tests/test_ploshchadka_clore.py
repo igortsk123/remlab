@@ -116,6 +116,7 @@ def test_k4_shag_cherez_clore(ploshchadka, tmp_path):
     assert ploshchadka.c.bodies[0]['image'] == IMG and bez_sekretov(ploshchadka.c)
     gen = res[NOMERA[0]].pasport['gen']
     assert gen['pogashena'] and gen['paket'] == 2 and res[NOMERA[0]].dollary > 0
+    assert res[NOMERA[0]].dollary_clore == res[NOMERA[0]].dollary, 'деньги Clore помечены: в потолок Salad не идут'
     env_sh = ploshchadka.ssh.files['/opt/w/env.sh'].decode()
     assert 'export MODEL=wangp' in env_sh and 'TRIAL_WANGP_BOOT_Z' in env_sh
     start_sh = ploshchadka.ssh.files['/opt/w/start.sh'].decode()
@@ -159,7 +160,7 @@ def test_k1_na_clore_bez_klyuchej_salad():
     start, stop = G.komanda('odno', dop, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
     assert start[2:6] == [G.CLORE_DRAJVER, 'trial', '--cena-max-h', '0.5'] and stop[2:6] == start[2:6]
     assert not {'--reuse', '--tier', '--node-wait-min', '--create-wait-min'} & set(start)
-    assert start[start.index('--max-min') + 1] == '300'
+    assert '--max-min' not in start                                            # на Clore предела времени прогона нет (TG 5910)
     with pytest.raises(ValueError, match='только low'):               # на Salad тот же тариф — отказ
         G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'high'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
     start, _ = G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'low'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
@@ -177,8 +178,35 @@ def test_opechatka_v_ploshchadke_ne_zapuskaet_nichego(tmp_path):
     assert not zapuski
 
 
+def test_clore_derzhat_iz_nastroek():
+    baza = {'ploshchadka': 'clore', 'clore_konvejer': 'k5'}
+    assert G.drajver_trellis(dict(baza, clore_derzhat=True))[-2:] == ['--derzhat', '1'] and G.drajver_trellis(dict(baza, clore_derzhat='true'))[-2:] == ['--derzhat', '1']
+    assert '--derzhat' not in G.drajver_trellis(baza) and '--derzhat' not in G.drajver_trellis(dict(baza, clore_derzhat='false'))
+    with pytest.raises(ValueError):
+        G.drajver_trellis(dict(baza, clore_derzhat='да'))
+
+
 def test_potolok_zakaza_clore():
     assert G.potolok_clore(0.07, 15.0) == 0.5 and G.potolok_clore(3.0, 15.0) == 3.0 and G.potolok_clore(0.07, 0.2) == 0.2
+    assert G.potolok_clore(0.0, 0.0) == 0.0 and G.potolok_clore(0.0, 0.0, platno=True) == 0.5, 'платный прогон на Clore под общим потолком не стоит'
+
+
+def test_k3_potolok_ischerpan_kraska_na_clore_idet_a_forma_na_salad_net(ploshchadka, tmp_path):
+    vyr, rows = vhod(tmp_path, NOMERA)
+    kt = kontekst(tmp_path, ploshchadka='clore', zapusk=ploshchadka.zapusk, obhod={n: 'одно фото' for n in NOMERA})
+    kt.potolok, kt.clore_platno = 0.0, True                              # общий счёт срезал потолок в ноль
+    spisok = []
+    for t in tovary(kt, vyr, NOMERA):
+        k = t.nomer.replace(':', '_', 1)
+        forma = os.path.join(t.papka, k + '.forma.glb')
+        G.cube_glb(forma)
+        spisok.append({'tovar': t, 'nomer': t.nomer, 'k': k, 'var': '', 'seed': 42, 'rgba': t.fayl('rgba'), 'row': rows[t.nomer], 'forma': forma, 'dollary': 0.0})
+    bez_formy = [dict(x, forma=None) for x in spisok]
+    assert G3._formy_hy(kt, bez_formy, kt.ostatok()) == 0 and not ploshchadka.kody and not ploshchadka.c.bodies, 'форма на Salad не заказана'
+    otkaz = G3._odna_poza(kt, bez_formy[0])
+    assert otkaz.status == 'ne_provereno' and 'потолок денег' in otkaz.prichina
+    G3._krasit(kt, spisok, kt.ostatok())
+    assert all(x['pokr'] for x in spisok) and len(ploshchadka.c.bodies) == 1, ploshchadka.kody
 
 
 def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):

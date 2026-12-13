@@ -144,6 +144,21 @@ def _pasport_razmery_2(tovar) -> list | None:
         return None
 
 
+def litso_podushki(card, syroj_sm, rol) -> tuple[list, int] | None:
+    """Подушка с двумя числами в карточке [А, None, Б]: это лицо А × Б. → ([Ш, В, Г] с назначенной толщиной, ось толщины) или None (не тот случай).
+    Лежит (тонкая ось сетки — вертикаль) — толщина идёт в высоту, иначе подушка стоит и толщина — в глубину."""
+    import postanovka as PO
+    if str(rol or '').strip().lower() != 'подушка' or card[1] is not None or not card[0] or not card[2]:
+        return None
+    try:
+        x, y, z = (float(v) for v in syroj_sm)
+    except (TypeError, ValueError):
+        return None
+    a, b = float(card[0]), float(card[2])
+    t = round(PO.rules()['podushka_tolshchina_dolya'] * min(a, b), 1)
+    return ([a, t, b], 1) if y < min(x, z) else ([a, b, t], 2)
+
+
 def vysota_s_modeli(card, syroj_sm) -> float | None:
     """Высота текстиля с самой модели, не выдуманная: сырая форма (без прежней растяжки) масштабируется ОДНИМ числом так, чтобы её горизонтальные меры (X, Z) совпали по сумме
     с известными мерами карточки (ширина + глубина); высота — ВЕРТИКАЛЬНАЯ ось модели Y в этом масштабе (не «наименьшая мера»: стоящая подушка 45×45×15 — высота 45, не блин 15;
@@ -399,6 +414,12 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             chisla['masshtabov_snyato'] = cut0
         except Exception as e:  # noqa: BLE001
             return NE_PROVERENO, f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}', chisla
+        lico = litso_podushki(card, chisla.get('syroj_bez_masshtaba_sm'), kar.get('role'))
+        if lico is not None:                                                                  # подушка: два числа карточки — лицо, толщина — доля меньшей стороны
+            card, os_t = lico
+            kar = dict(kar, card_cm=card, os_tolshchiny=os_t)
+            chisla['karta_sm'] = card
+            chisla['tolshchina_podushki'] = {'sm': card[os_t], 'istochnik': 'доля меньшей стороны лица (карточка толщины не называет)'}
         if card[1] is None:                                                                   # текстиль без высоты по природе: высота — с модели (слово владельца TG 5048)
             vys = vysota_s_modeli(card, chisla.get('syroj_bez_masshtaba_sm'))
             if vys is None:
@@ -441,6 +462,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         chisla['apply_status'] = rep.get('статус')
         glazom: list[str] = []                                                                     # полоса «глазом»: не брак и не «годна» — ждёт вердикта, 0 долл.
         pct = rep.get('растяжка_макс_%')
+        if kar.get('os_tolshchiny') is not None and iskaz:                                          # толщину подушки назначили мы: растяжку судим по лицу
+            a, b = (float(x) for n, x in enumerate(iskaz) if n != kar['os_tolshchiny'])
+            pct = round(100 * (max(a, b) / min(a, b) - 1), 1)
+            chisla['rastyazhka_max_pct'] = pct
         if pct is not None and pct > 100 * R['rastyazhka_glazom']:
             tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_glazom"]:g} % (брак от {100 * R["rastyazhka_peredelka"]:g} %), сырая без прежней растяжки '
                      f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')
@@ -629,7 +654,7 @@ def run(tovar, kontekst):
     rez = K.Rezultat(status=st, prichina=why, chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
     if st == PROSHLA:
         rez.vyhod = {'glb_forma': dst}
-    elif st == NE_PROSHLA or tovar.postavlen_pri_neproverennom:
+    else:                                                                                  # «не проверено» и брак: поставленный файл есть всегда (6а); его вход у платных шагов отсекает run._bez_postavlen
         put = tovar.novyj_put('glb_postavlen')
         kak = postavlennyj(src, put, hran, chisla.get('karta_sm'))
         if kak:
@@ -637,7 +662,120 @@ def run(tovar, kontekst):
             rez.chisla['postavlen'] = kak
     if os.path.exists(hran['put']):
         os.remove(hran['put'])
+    vertikal_korpusa(rez, kar, tovar)
+    proverka_naklona(rez, kar, tovar)
+    proverka_sverhu(rez, kar, tovar)
+    po_resheniyu_cheloveka(rez, tovar, kontekst)
     return rez
+
+
+def _reshaet_glaz(rez, tovar, status_glazom: str, put: str, prichina: str) -> None:
+    """Программа модель не бракует, но и «годной» не называет: решает глаз."""
+    rez.status, rez.prichina = status_glazom, f'решает глаз: {prichina}'
+    rez.chisla['polosa'] = 'glazom'
+    if status_glazom == NE_PROVERENO and tovar.postavlen_pri_neproverennom:
+        put2 = tovar.novyj_put('glb_postavlen')
+        os.replace(put, put2)
+        rez.vyhod = {'glb_postavlen': put2}
+
+
+def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
+    """«Годной» наклонённая модель не бывает: главная горизонтальная плоскость готового файла (крышка, сиденье, диск опоры) не лежит ровно → решает глаз.
+    Мягкое без плоского дна (`niz_po_karte_roli`) — вне проверки."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if rez.status != PROSHLA or not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    R = PO.rules()
+    if any((kar.get('role') or '').lower().startswith(w) for w in R.get('niz_po_karte_roli', [])):
+        return
+    try:
+        import numpy as np
+        import mesh_rovno_razmer as RR
+        import ploskost as PL
+        with tempfile.TemporaryDirectory(prefix='forma-naklon-') as td:
+            V, F = RR.P.load(RR.flatten(put, td)[0])
+        o = PL.ostatok(np.asarray(V, float), np.asarray(F), R)
+    except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак: пишем причину
+        rez.chisla['naklon'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if o is not None:
+        rez.chisla['naklon'] = o[1]
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'модель стоит с наклоном {o[1]["naklon_grad"]:g}° (главная плоскость не горизонтальна)')
+
+
+def proverka_sverhu(rez, kar: dict, tovar) -> None:
+    """«Годной» трапеция не бывает: у корпусной мебели передняя и задняя кромки сверху равны (`forma_sverhu.py`). Переделка за деньги сама не идёт."""
+    put = (rez.vyhod or {}).get('glb_forma')
+    if rez.status != PROSHLA or not put or not os.path.isfile(put):
+        return
+    import forma_sverhu as FS
+    import postanovka as PO
+    R = PO.rules()
+    if not FS.korpus(kar, R):
+        return
+    try:
+        import numpy as np
+        import mesh_rovno_razmer as RR
+        with tempfile.TemporaryDirectory(prefix='forma-sverhu-') as td:
+            V, F = RR.P.load(RR.flatten(put, td)[0])
+        s = FS.kromki(np.asarray(V, float), np.asarray(F))
+    except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак: пишем причину
+        rez.chisla['sverhu'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if s is None:
+        return
+    rez.chisla['sverhu'] = s
+    why = FS.prigovor(s, R['korpus_sverhu_porog'])
+    if why:
+        rez.chisla.update(polosa='brak', prichina_kod='trapeciya', prichiny_kody=['trapeciya'], bez_peredelki='новое правило формы: платная переделка только по слову директора')
+        rez.status, rez.prichina = NE_PROSHLA, f'trapeciya: {why}'
+
+
+def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
+    """Слово человека об именно этой модели (по sha сырой или поставленной) главнее программы: «годен» → годна, «брак» → не прошла, даже если у программы годна.
+    Причина программы остаётся рядом."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    syroj = tovar.fayly.get('glb_syroy')
+    r = RC.naiti(RC.klyuch_po_shagam((kontekst.dop or {}).get('put_shagov', '')), tovar.nomer, [p for p in (syroj, put) if p])
+    if not r or r['vid'] not in ('ok', 'brak'):
+        return
+    if r['vid'] == 'brak':
+        if rez.status != NE_PROSHLA:                            # свой брак программы остаётся как есть — со своим кодом и своей переделкой
+            rez.chisla['po_resheniyu_cheloveka'] = {'vid': 'brak', 'kto': r['kto'], 'pochemu': r['pochemu'], 'programma': rez.prichina}
+            rez.chisla.update(polosa='brak', bez_peredelki='брак человека: переделка только по его слову')
+            rez.status, rez.prichina = NE_PROSHLA, f'брак ({r["kto"]}): {r["pochemu"] or "без пояснения"}; программа: {rez.prichina or rez.status}'
+        return
+    if rez.status == PROSHLA or not put or not os.path.isfile(put):
+        return
+    if 'glb_postavlen' in rez.vyhod:
+        put2 = tovar.novyj_put('glb_forma')
+        os.replace(put, put2)
+        rez.vyhod = {'glb_forma': put2}
+    rez.chisla['po_resheniyu_cheloveka'] = {'kto': r['kto'], 'pochemu': r['pochemu'], 'programma': rez.prichina}
+    rez.status, rez.prichina = PROSHLA, f'{RC.pometka(r)}; программа: {rez.prichina}'
+
+
+def vertikal_korpusa(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
+    """Последнее действие формы: корпус с крышкой и стенками не остаётся наклонённым (`vertikal.py`, пороги — rules/forma-postanovka.json).
+    Выровнять не вышло (наклон больше предела) — «годной» такая не бывает: решает глаз."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    import vertikal as VK
+    R = PO.rules()
+    try:
+        rep = VK.vyrovnyat(put, f'{kar["role"]} {kar["name"]}', R)
+    except Exception as e:  # noqa: BLE001 — не выровнялось ≠ брак: пишем причину, файл как был
+        rez.chisla['vertikal'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        return
+    if rep is None:
+        return
+    rez.chisla['vertikal'] = rep
+    if rez.status == PROSHLA and rep['dolya_ploskostej'] >= R['vertikal_dolya_ploskostej'] and rep['stalo_grad'] > R['vertikal_min_grad']:
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})')
 
 
 def postavlennyj(src: str, put: str, hran: dict, karta) -> str:

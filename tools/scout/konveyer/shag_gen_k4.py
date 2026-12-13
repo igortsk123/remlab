@@ -31,6 +31,12 @@ def _image(dop: dict) -> str:
     return dop.get('gen_image') or IMAGE
 
 
+def _obraz_zapuska(dop: dict) -> str:
+    """Образ, который заказываем на машине. В ключ gen он НЕ входит (в ключе `_image`): смена не пересчитывает готовое за деньги — torch, WanGP и веса
+    ставит `boot_wangp` на прогреве. Берётся из файла площадки (`obrazy.wangp`: на Clore — малая основа), если `gen_image` не задан явно."""
+    return dop.get('gen_image') or G.obraz_ploshchadki('clore' if G.na_clore(dop) else 'salad', MODEL, IMAGE)
+
+
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     return {'model': MODEL, 'image': _image(kontekst.dop or {}), 'obhod': G.obhod_iz_pasporta(tovar)}
 
@@ -71,7 +77,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
 def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: float, seed: int, gruppa: str, obhod: dict | None = None) -> tuple[list, list]:
     """→ (запуск, гашение той же группы)."""
     py = dop.get('gen_python') or sys.executable
-    obshchie = ['--model', MODEL, '--image', _image(dop)]
+    obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop), *G.env_ploshchadki('clore' if G.na_clore(dop) else 'salad')]
     reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
     skript = G.drajver_trellis(dop)
     start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
@@ -132,6 +138,8 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         zapros = K.sha_dannyh({'model': MODEL, 'image': _image(dop), 'rgba': K.sha_fayla(x['rgba']), 'seed': seed})
         gen = {'graf_sha': 'wangp-4fcc5db', 'vesa': _image(dop), 'vetka': 'wangp/hunyuan3d21+pixal3d', 'seed': seed, 'kamera': 'hunyuan', 'gpu': gpu,
                'zapros_sha': zapros, 'gruppa': group, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
+        if _obraz_zapuska(dop) != _image(dop):
+            gen['obraz_zapuska'] = _obraz_zapuska(dop)
         if not pogashena:
             gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
         d = dollary.get(nomer, 0.0)
@@ -156,6 +164,9 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         shutil.copyfile(glb, dst)
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
                                 chisla={'dollary': d, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': 1, 'paket': len(spisok)})
+    if G.na_clore(dop):
+        for r in res.values():
+            r.dollary_clore = r.dollary
     return res
 
 
@@ -163,7 +174,7 @@ bez_mashiny = KD.est
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
-    """Все товары — пачками по числу названных групп (одна группа — одна машина на весь список). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
+    """Все товары — пачками по числу названных групп (Salad: одна группа — одна машина; Clore: `clore_mashin` машин). Потолок: `gen_potolok` на товар, не больше доли остатка прогона."""
     dop = kontekst.dop or {}
     try:
         clore = G.na_clore(dop)
@@ -179,9 +190,12 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     po_zernu: dict = {}
     for x in gotovye:
         po_zernu.setdefault(x['seed'], []).append(x)
-    gruppy = ['clore'] if clore else list(dop.get('gen_gruppy') or [])         # Clore: одна машина на основу; пусто — тогда и готовых заданий нет
+    gruppy = ['clore'] * G.clore_mashin(dop) if clore else list(dop.get('gen_gruppy') or [])   # пусто — тогда и готовых заданий нет
     zadaniya = []
     for spisok in po_zernu.values():
+        if clore:
+            zadaniya += G.porcii_clore(spisok, dop)
+            continue
         razmer = -(-len(spisok) // len(gruppy))
         zadaniya += [spisok[n:n + razmer] for n in range(0, len(spisok), razmer)]
     vsego = sum(len(p) for p in zadaniya) or 1
@@ -192,7 +206,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         i, p = i_p
         try:
             potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
-            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok) if clore else potolok, gruppy[i % len(gruppy)])
+            return _zapustit(i, p, kontekst, G.potolok_clore(potolok, ostatok / max(1, min(len(gruppy), len(zadaniya))), kontekst.clore_platno) if clore else potolok, gruppy[i % len(gruppy)])
         except Exception as e:  # noqa: BLE001 — сбой одной пачки не роняет остальные
             return {x['nomer']: K.ne_provereno(f'пачка не запущена: {type(e).__name__}: {str(e)[:150]}') for x in p}
     if zadaniya:

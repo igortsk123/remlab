@@ -1,0 +1,7 @@
+{
+ "_about": "Площадка Salad для шагов конвейера (пути Salad и Clore раздельные, владелец TG 2463; Clore — rules/clore.json). Читает konveyer/shag_gen.py на каждом запуске.",
+ "_klyuchi": "obrazy — образ запуска на Salad по модели (пусто — образ шага), env — добавки воркеру (ключ --worker-env), zhdat_mashinu_min — сколько минут ждать машину до стопа (0 — без предела: пока образ качается, Salad денег не берёт, TG 2459); тариф тут не задаётся — только low (TG 5947).",
+ "obrazy": {},
+ "env": {},
+ "zhdat_mashinu_min": 0
+}

@@ -191,6 +191,10 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
         suf = G._suffix(pachka[0]['k'], 10 + i)
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
         potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * DOLYA_FORM * len(pachka) / vsego_nado if vsego_nado > 3 else ostatok)
+        if potolok <= 0:
+            for x in pachka:
+                x['net_deneg'] = True
+            return 0.0
         vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN],
                          pachka, potolok, out)
         for x in pachka:
@@ -431,14 +435,18 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
         if clore:
-            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))))   # заказы разом — в пределах остатка
-        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
+            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))), kontekst.clore_platno)   # заказы разом — в пределах остатка
+        ploshchadka = 'clore' if clore else 'salad'
+        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or G.obraz_ploshchadki(ploshchadka, 'pixal3d-tex', IMAGE_PAINT), '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
+        klyuchi += G.env_ploshchadki(ploshchadka)
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
+            if clore:
+                x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['pokr'] = hits[-1] if hits else None
             if x['pokr']:
@@ -523,7 +531,9 @@ def _sled_v_zhurnal(x: dict) -> None:
 def _odna_poza(kontekst, x: dict):
     try:
         if not x['hy']:
-            return K.ne_provereno('gen к3: форма Hunyuan не получена (журнал k3-forma)', dollary=round(x['dollary'], 4))
+            pochemu = ('потолок денег конвейера — форма на Salad не заказана (число — rules/konvejery-75.json)' if x.get('net_deneg')
+                       else 'форма Hunyuan не получена (журнал k3-forma)')
+            return K.ne_provereno(f'gen к3: {pochemu}', dollary=round(x['dollary'], 4))
         otkaz = _ustavit(kontekst, x)
         if otkaz is None and _porog(x['forma'])[1]:
             return _brak_s_modelyu(x)
@@ -569,6 +579,8 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             rez[x['nomer']] = _v_komnatu(x)
         except Exception as e:  # noqa: BLE001
             rez[x['nomer']] = _ne_doshel(x, f'gen к3: возврат в комнату: {type(e).__name__}: {str(e)[:180]}')
+    for x in krasit:
+        rez[x['nomer']].dollary_clore = min(round(x.get('dollary_clore', 0.0), 4), rez[x['nomer']].dollary)
     return rez
 
 

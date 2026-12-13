@@ -2,10 +2,11 @@
 """Тесты клиента и пробы Clore — на подмене HTTP/ssh, без сети, ключа и денег.
 
   python3 tools/scout/clore/tests_clore.py
-Проверяется: ключ нигде не светится; лимиты и повтор при коде 5; отбор серверов (диск, канал, надёжность, USD); тело заказа; проба: пустой баланс → create_order НЕ зовётся;
+Проверяется: ключ нигде не светится; лимиты и повтор при коде 5; отбор серверов (диск, канал, USD); тело заказа; проба: пустой баланс → create_order НЕ зовётся;
 сторож «молчит» (нет running / нет ssh) и потолок денег → cancel_order; успешный вход → cancel; cancel_order вызывается ВСЕГДА, ошибка отмены громкая."""
 import os
 import sys
+import tempfile
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,7 +100,17 @@ def test_otbor_serverov():
     s = [server(1, price=12), server(2, price=9), server(3, disk='SSD 30GB'), server(4, down=100), server(5, rel=0.5), server(6, cnt=2), server(7, rented=True),
          server(8, coins=('bitcoin',)), server(9, gpu='2x NVIDIA GeForce RTX 5090'), server(10, price=9, rel=0.999)]
     ids = [x['id'] for x in CA.podhodyat(s)]
-    assert ids == [10, 2, 1], ids
+    assert ids == [10, 2, 5, 1], ids                                          # 5 с низкой «надёжностью» берём: такого отсева нет
+
+
+def test_otbor_po_slovu_vladeltsa():
+    """TG 6158: вход ≥300 (меньшее из медианы замеров и свежего), рейтинг ≥4,5 от ≥5 оценок — то же и у пробы, без настроек драйвера."""
+    staryy = server(1)
+    staryy['specs']['net']['test_history'] = ['S|1|900|50', 'S|2|900|50', 'S|3|75|50']      # медиана 900, свежий 75
+    slabyy = {**server(2), 'rating': {'avg': 4.4, 'cnt': 90}}
+    malo = {**server(3), 'rating': {'avg': 5.0, 'cnt': 4}}
+    rovno = {**server(4, down=300), 'rating': {'avg': 4.5, 'cnt': 5}}
+    assert [x['id'] for x in CA.podhodyat([staryy, slabyy, malo, rovno])] == [4]
 
 
 def test_telo_zakaza():
@@ -133,6 +144,28 @@ def test_molchit_net_running():
 def test_molchit_net_ssh():
     out, f = _proba(Fake(orders_seq=[RUN]), lambda conn, cmd: (255, 'Connection refused'), zs=25)
     assert out['itog'] == 'molchit_net_ssh' and out['otmenen'] and 'Connection refused' in out['poslednij_otvet']
+
+
+def test_belyy_prohodit_reyting_i_vhod():
+    """Директор 13.12: сервер из белого списка (.txt и .tsv) берём и при низком рейтинге/входе; занятый, не та карта, чёрный — нет."""
+    papka = tempfile.mkdtemp(prefix='cl-')
+    with open(os.path.join(papka, 'belyj-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('# id\tдата\tчем проверен\n201\t13.12\tотвечал\n202\t13.12\tотвечал\n203 13.12\n204\t13.12\n')
+    with open(os.path.join(papka, 'belyj-spisok.tsv'), 'w', encoding='utf-8') as f:
+        f.write('207\t5.6\t13.12 11:40\n')
+    with open(os.path.join(papka, 'chernyj-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('204\tне развернулся\n')
+    s = [server(201, down=100, cnt=2), server(202, rented=True), server(203, gpu='1x NVIDIA GeForce RTX 4090'), server(204), server(205, cnt=2), server(206, down=100),
+         server(207, down=100, cnt=0)]
+    assert [x['id'] for x in CA.podhodyat(s, papka=papka)] == [201, 207]
+
+
+def test_zhdem_predel_ot_zakaza():
+    """Одно число на все пути: проба ждёт вход столько же, сколько боевой драйвер, и считает от заказа, а не от running."""
+    assert CP.predel_min() == 30
+    seq = [[{'id': 77, 'status': 'pending'}]] * 30 + [RUN]          # running на 10-й минуте
+    out, f = _proba(Fake(orders_seq=seq), lambda *a: (255, ''), zr=30, zs=30, potolok=9)
+    assert out['itog'] == 'molchit_net_ssh' and 30 <= out['minut'] < 32, out
 
 
 def test_potolok_deneg():

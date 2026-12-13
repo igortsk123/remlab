@@ -452,7 +452,18 @@ def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
     return None, rep, f'перёд не решён: камера {kam}°, IoU лучших {best["iou_dop"]:.2f}/{vtoroj:.2f}', res
 
 
-def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td):
+def _pered_po_kraske(V2, F1, rgb, yaw_kand, ks, res, foto, R, FC) -> tuple[int | None, dict]:
+    """Ничья силуэта перёд/зад → сторона, чья краска явно ближе к фото (pered_kraska). → (k | None, {k: ΔE})."""
+    import pered_kraska as PK
+    err = {}
+    for k in ks:
+        Vk = V2 @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw_kand))).T
+        kam = ([r for r in res if r['k'] == k][0].get('kamera')) or (0, 10)
+        err[k] = PK.raznica(*PK.kadr(Vk, F1, rgb, float(kam[0]), float(kam[1]), FC), foto)
+    return PK.vybrat(err, R['pered_kraska_de'], R['pered_kraska_dolya']), {k: (None if v is None else round(v, 2)) for k, v in err.items()}
+
+
+def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td, cvet=None):
     """Перёд нейросетью (З1): кадры модели с каждой стороны-кандидата k (тот же ракурс камеры, что дал сторож силуэта) + фото → VLM, дважды в разном порядке.
     → k | None (не решила / выключено / недоступна — перёд остаётся спорным). Расход — в out['vlm_zaprosov'], отчёт — out['shagi']['pered_vlm']."""
     if not R.get('vlm_pered'):
@@ -465,7 +476,7 @@ def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td):
         for k in ks:
             Vk = V2 @ (_yaw(math.radians(90 * k)) @ base).T
             kam = ([r for r in res if r['k'] == k][0].get('kamera')) or (0, 10)
-            kadry.append(PV.kadr(Vk, F1, float(kam[0]), float(kam[1])))
+            kadry.append(PV.kadr(Vk, F1, float(kam[0]), float(kam[1]), cvet=cvet))
         try:
             from PIL import Image
             lenta = Image.new('RGB', (PV.PX * (len(kadry) + 1), PV.PX), (255, 255, 255))
@@ -489,12 +500,35 @@ def sosednyaya_gran(V, yaw: float, k: int, karta, R) -> tuple[int, str, bool]:
     обращена к камере (на фото в три четверти ближней бывает боковина). Это выбор грани модели, не перестановка осей карточки. → (k, пометка, перёд/зад не различить)."""
     sz = _gab(V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T) * 100
     dev, dev_sosed = _dev(sz, karta), _dev([sz[2], sz[1], sz[0]], karta)
-    if dev <= R['prop_godna'] or dev_sosed > R['prop_godna']:
+    if dev <= R['prop_godna'] or (dev_sosed > R['prop_godna'] and dev - dev_sosed < R['vglub_vyigrysh']):
         return k, '', False
     ostatok = k_kamere(yaw)                                             # насколько ближняя грань отвёрнута от камеры, ±45°
     k_new = (k - (1 if ostatok > 0 else -1)) % 4
     pometka = f'перёд: ближняя грань не сходится с карточкой ({dev * 100:.0f} %) — взята соседняя ({dev_sosed * 100:.0f} %)'
     return k_new, pometka, abs(ostatok) < R['yaw_svideteli_grad']
+
+
+def izgolovie(V, yaw: float, k0: int, kar, R) -> tuple[int, str]:
+    """Кровать: перёд — изножье, изголовье (самая высокая сторона) сзади. → (k, пометка); пометка пуста — поворот не меняли."""
+    t = f'{kar.get("role") or ''} {kar.get("name") or ''}'.lower()
+    if not any(w in t for w in R.get('izgolovie_roli', [])):
+        return k0, ''
+    card, hody = kar.get('card_cm'), {}
+    for k in range(4):
+        W = V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T
+        sz = _gab(W) * 100
+        dev = _dev(sz, card) if card and all(card) else 0.0
+        z, y = W[:, 2], W[:, 1] - W[:, 1].min()
+        d = float(np.ptp(z))
+        zad, pered_ = y[z < z.min() + 0.15 * d], y[z > z.max() - 0.15 * d]
+        perepad = float(np.percentile(zad, 99) - np.percentile(pered_, 99)) / max(float(y.max()), 1e-9)
+        hody[k] = (dev, perepad)
+    luchshij = min(d for d, _ in hody.values())
+    godnye = [k for k, (d, _) in hody.items() if d <= luchshij + R['izgolovie_dev_zapas']]
+    k = max(godnye, key=lambda i: hody[i][1])
+    if k == k0 or hody[k][1] < R['izgolovie_min'] or hody[k][1] - hody[k0][1] < R['izgolovie_min']:
+        return k0, ''
+    return k, f'перёд: изголовье повёрнуто назад (перепад высот {hody[k][1] * 100:.0f} % против {hody[k0][1] * 100:.0f} %)'
 
 
 def merki(V, F, kar, R, RR):
@@ -505,6 +539,10 @@ def merki(V, F, kar, R, RR):
     sz = [float(x) * 100 for x in _gab(V)]                         # Ш, В, Г
     rep = {'razmer_tela_usl_sm': [round(x, 1) for x in sz]}
     if card and all(card):
+        i = kar.get('os_tolshchiny')
+        if i is not None:                                                    # толщина подушки назначена нами: пропорции модели и карточки судим по лицу
+            j = 0 if i != 0 else 1
+            card = [sz[i] * card[j] / sz[j] if n == i else c for n, c in enumerate(card)]
         dev = _dev(sz, card)
         dev_sw = _dev([sz[2], sz[1], sz[0]], card)
         rep['proporcii_dev'] = round(dev, 3)
@@ -665,6 +703,20 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     foto = np.array(Image.open(rgba).convert('RGBA'))
     Rs = FC.rules()['siluet']
 
+    kraska_kesh = []
+
+    def kraska():
+        """Цвета граней очищенной сетки из текстуры сырого файла; нет — None (тогда перёд решают по серой форме)."""
+        if not kraska_kesh:
+            try:
+                import pered_kraska as PK
+                rgb0 = PK.cveta_granej(flat)
+                kraska_kesh.append(None if rgb0 is None else PK.perenesti(V0, F0, rgb0, V1, F1))
+            except Exception as e:  # noqa: BLE001 — краска не прочиталась: не брак товара
+                out['zametki'].append(f'краска для выбора переда не прочитана: {type(e).__name__}: {str(e)[:100]}')
+                kraska_kesh.append(None)
+        return kraska_kesh[0]
+
     # 1. очистка
     V1, F1, rep1, b1 = kuski(V0, F0, R)
     out['shagi']['kuski'] = rep1
@@ -682,6 +734,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         if po_nozhkam:
             M2, rep2['po_nozhkam'], why2 = po_nozhkam[0], po_nozhkam[1], None
             out['zametki'].append(f'низ выровнен по ножкам ({po_nozhkam[1]["nozhek"]}), поворот {po_nozhkam[1]["povernuto_grad"]:g}°')
+        import ploskost as PL
+        pl = PL.popravka(V1, F1, np.eye(3) if M2 is None else M2, R, RR.rot_to_down)
+        if pl:
+            M2, rep2['po_ploskosti'], why2 = pl[0], pl[1], None
+            out['zametki'].append(f'выровнено по главной горизонтальной плоскости, поворот {pl[1]["naklon_grad"]:g}°')
     out['shagi']['niz'] = rep2
     if why2:
         return stop(why2, 'низ')
@@ -765,7 +822,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
                     out['glazom'].append('перёд и зад не различить: камера смотрела прямо на боковину — решает глаз')
             best['rep']['reshen'] = 'kamera'
     if best['k'] is None:
-        k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td)
+        k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td, cvet=kraska())
         if k_v is None:
             return stop(best['why'], 'перёд')
         best['k'] = k_v
@@ -835,13 +892,23 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         if s180:
             spornyj = False
             out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_vybran, 'vybran': f'симметрично в плане (отклонение {dev180}): перёд не нужен', 'spornyj': False}
+    if spornyj and kraska() is not None:
+        k_kr, de = _pered_po_kraske(V2, F1, kraska(), best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, R, FC)
+        out['shagi']['pered_kraska'] = {'de_po_k': de, 'k': k_kr}
+        if k_kr is not None:
+            k_vybran, spornyj = k_kr, False
+            out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_kr, 'vybran': f'по краске: эта сторона ближе к фото (ΔE по сторонам {de})', 'spornyj': False}
     if spornyj:
-        k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
+        k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td, cvet=kraska())
         if k_v is not None:
             k_vybran, spornyj = k_v, False
             out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_v, 'vybran': 'нейросеть ориентации (VLM): ничья силуэта', 'spornyj': False}
     if k_vybran != k0:
         k0, me = k_vybran, sosed
+    k_izg, pometka_izg = izgolovie(V2, best['yaw'], k0, kar, R)
+    if pometka_izg:
+        k0, spornyj = k_izg, False
+        out['zametki'].append(pometka_izg)
     V3, Mfull, prep2 = pozu(k0)
     h = hvost(V3)
     if spornyj:
