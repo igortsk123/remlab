@@ -232,9 +232,9 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     zapisat(sdvig, CF.texture_png)
     chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
     pc = (pcc or C._pcc_na_foto)(out_glb, foto, None)      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
-    chisla['paint_color_check'] = (pc or {}).get('итог')
+    chisla['paint_color_check'] = {k: pc[k] for k in ('итог', 'причины', 'ошибка') if pc and k in pc}      # причины и ошибка — для сверки с глазом
     why = [] if m['ok'] else [f'брак: цвет при свете тура — ΔL {m["ΔL"]}, ΔE {m["ΔE"]} (нужно ΔL ≥ −5 и ΔE ≤ 5)']
-    if chisla['paint_color_check'] == 'брак':
+    if chisla['paint_color_check'].get('итог') == 'брак':
         why.append('paint_color_check: брак — ' + '; '.join(str(x.get('причина', x)) if isinstance(x, dict) else str(x) for x in (pc.get('причины') or [])[:3]))
     return {'статус': C.NE_PROSHLA if why else C.PROSHLA, 'причина': ' | '.join(why), 'числа': chisla}
 
