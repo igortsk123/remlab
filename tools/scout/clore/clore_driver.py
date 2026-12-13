@@ -8,6 +8,9 @@
 Свежий код воркера и его окружение едут на машину по ssh (файлом и через stdin, не в заказе: у Clore env — ≤30 переменных по ≤1536 знаков,
 а код ≈120 КБ); в заказе — только `ports {"22":"tcp"}` и `NVIDIA_VISIBLE_DEVICES`. Ключ Salad на чужую машину НЕ уходит.
 
+Из конвейера: ключ `ploshchadka: clore` в `shagi*.json` (или `--dop`) — шаг зовёт `clore_driver.py trial <те же ключи, что у trellis_trial.py>`.
+Образ — тот же, что на Salad: вход по ssh ставит сам Clore (`autossh_entrypoint`), переменные образа воркеру отдаём из окружения процесса 1.
+
 Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, потолок ≤2 долл., ≤3 заказа подряд без сделанной работы.
 Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
 
@@ -50,6 +53,7 @@ DISK_MIN_GB = 90.0                                     # 2 × сжатый об�
 ZAGRUZKA_MAX_S = 15 * 60.0                             # предел развёртывания от заказа, при любой сети (владелец TG 5980/5981: замер 5,6 мин, запас ×2,7)
 ZAGRUZKA_OTBOR_S = ZAGRUZKA_MAX_S                      # не берём машину, где образ по расчёту сети не уложится в предел
 CAP_MAX_USD = 2.0                                      # потолок на заказ и на всю серию замен (TG 5968)
+CENA_MAX_H = 0.6                                       # дороже долл./ч не берём (проба 13.12: 5090 — 0,42–0,50); ключ `clore_cena_max_h`
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya')      # не развернулась/пропала — берём другую машину
@@ -102,7 +106,7 @@ def telo_zakaza(server: dict, obraz: str, chasy: int, pub: str = '') -> dict:
     env = {'NVIDIA_VISIBLE_DEVICES': 'all'}
     proverit_env(env)
     body = {'renting_server': server['id'], 'type': 'on-demand', 'currency': 'USD-Blockchain', 'image': obraz, 'ports': dict(PORTY), 'env': env,
-            'autossh_entrypoint': False, 'rental_hours': chasy, 'required_price': CA.cena_v_sutki(server)}
+            'autossh_entrypoint': True, 'rental_hours': chasy, 'required_price': CA.cena_v_sutki(server)}
     if pub:
         body['ssh_key'] = pub
     return body
@@ -153,6 +157,16 @@ def razobrat_komandu(command: list | None) -> tuple[str, str]:
     return '', command[0]
 
 
+# в сессии ssh нет переменных образа (PATH, пути весов, ключи pip), а воркер на них рассчитывает — берём их у процесса 1 контейнера
+OKRUZHENIE_OBRAZA = ('while IFS= read -r -d \'\' kv; do case "$kv" in HOME=*|HOSTNAME=*|PWD=*|SHLVL=*|TERM=*|_=*) ;; *=*) export "$kv" ;; esac; '
+                     'done < /proc/1/environ\n')
+# системный python образа на Clore «externally managed» (проба 13.12): pip не ставит — свой venv поверх пакетов системы
+SVOY_VENV = ('if [ -f "$(python3 -c \'import sysconfig; print(sysconfig.get_path("stdlib"))\')/EXTERNALLY-MANAGED" ] '
+             '&& python3 -c \'import sys; sys.exit(sys.prefix != sys.base_prefix)\'; then\n'
+             '  python3 -m venv --system-site-packages /opt/w/v0 || { apt-get update -qq && apt-get install -y -qq python3-venv && python3 -m venv --system-site-packages /opt/w/v0; }\n'
+             '  export PATH=/opt/w/v0/bin:$PATH\nfi\n')
+
+
 def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     """(исходник воркера, env.sh, start.sh) из тела группы Salad: ровно то, что запустил бы Salad, включая список весов mv и pip-пины."""
     c = telo_salad['container']
@@ -162,7 +176,8 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
     env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items() if k not in NE_NUZHNY)
     pre, python = razobrat_komandu(c.get('command'))
-    start_sh = 'cd /opt/w || exit 1\n. ./env.sh\nmkdir -p "${HF_HOME:-/data/hf}" "${OUT_DIR:-/data/out}"\n' + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n'
+    start_sh = ('cd /opt/w || exit 1\n' + OKRUZHENIE_OBRAZA + '. ./env.sh\nmkdir -p "${HF_HOME:-/data/hf}" "${OUT_DIR:-/data/out}"\n' + SVOY_VENV
+                + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n')
     return src, env_sh, start_sh
 
 
@@ -171,7 +186,7 @@ def komanda_starta(metka: str) -> str:
     m = shlex.quote(metka)
     return (f'if [ "$(cat /opt/w/metka 2>/dev/null)" = {m} ]; then echo uzhe; exit 0; fi; '
             'python3 -c "import socket; socket.socket().bind((\'0.0.0.0\', 8000))" || exit 98; '
-            f'echo {m} > /opt/w/metka; nohup bash /opt/w/start.sh > /var/log/clore-worker.log 2>&1 < /dev/null & echo ok')
+            f'echo {m} > /opt/w/metka; setsid nohup bash /opt/w/start.sh > /var/log/clore-worker.log 2>&1 < /dev/null & echo ok')
 
 
 # ——— состояние на диске и сторож-процесс ———
@@ -700,6 +715,12 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float, *, mashina
             break
         say(f'машина {server["id"]} не пошла ({m.prichina or "площадка отказала в заказе"}) — беру другую, остаток {ostatok:.2f} долл')
     a.popytki = popytki
+    sp = os.path.join(a.out or '', f'summary-{name_of(a)}.json')
+    if popytki and os.path.exists(sp):                                     # сводку каждая замена переписывает — конвейер должен видеть траты всех машин
+        with open(sp, encoding='utf-8') as f:
+            d = json.load(f)
+        d.update(cost_usd_est=round(sum(p['usd'] for p in popytki), 3), popytki_clore=popytki)
+        zapisat_json(sp, d)
     say('серия:', json.dumps(popytki, ensure_ascii=False))
     return rc
 
@@ -708,17 +729,92 @@ def name_of(a) -> str:
     return f'trial-{a.model}-{a.suffix}'
 
 
+# ——— из конвейера: `trial` с ключами trellis_trial.py ———
+def znachenie(argv: list, klyuch: str, inache: str) -> str:
+    return argv[argv.index(klyuch) + 1] if klyuch in argv[:-1] else inache
+
+
+def snyat_po_imeni(name: str, papka: str, klient, clock=time.time) -> int:
+    """`--stop-only`: снять всё, что числится за прогоном. 0 — подтверждено (или снимать нечего). `klient()` зовётся, только если есть что снимать."""
+    rc, c = 0, None
+    for p in sorted(glob.glob(os.path.join(papka, f'zakaz-{name}-*.json'))):
+        st = chitat_json(p, {})
+        if not st or st.get('snyat'):
+            continue
+        try:
+            c = c or klient()
+            oid = st.get('order_id') or moy_zakaz(c.my_orders(), st.get('server'), st.get('t0') or 0.0)
+            if oid is None:
+                if clock() - (st.get('t0') or 0.0) < BEZ_NOMERA_S:          # список мог отстать — вызывающий повторит
+                    rc = 1
+                    continue
+            else:
+                err = snyat_zakaz(c, oid)
+                if err or any(o.get('id') == oid for o in c.my_orders()):
+                    say(f'❗ заказ {oid} не снят: {err or "всё ещё в my_orders"}')
+                    rc = 1
+                    continue
+        except (CA.CloreError, OSError) as e:
+            say('❗ снятие не подтверждено:', str(e)[:150])
+            rc = 1
+            continue
+        zapisat_json(p, {**st, 'order_id': oid, 'snyat': True})
+    return rc
+
+
+def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) -> int:
+    """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), плюс `--cena-max-h` первым. Замер — `zapusk_seriya`."""
+    klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
+    cena_max_h = CENA_MAX_H
+    if argv[:1] == ['--cena-max-h']:
+        cena_max_h, argv = float(argv[1]), argv[2:]
+    papka = (mashina_kw or {}).get('papka') or os.path.expanduser(PAPKA)
+    if '--stop-only' in argv:                                               # гашение у trellis_trial — про группы Salad
+        return snyat_po_imeni(f"trial-{znachenie(argv, '--model', 'trellis2')}-{znachenie(argv, '--suffix', '')}", papka, klient)
+    import kit_driver as KD
+    import trellis_trial as TT
+
+    def zamer(a, MG, BR, image_check=None, **kw) -> int:
+        if not a.image:
+            say('нужен --image: образ-образец (hunyuan21) на Clore не запускаем')
+            return 2
+        MG.env_from_file()
+        ok, why, gib = (image_check or KD.check_image)(a.image, MG.ghcr_auth())
+        if not ok:
+            say(why)
+            return 2
+        c = klient()
+        if not a.apply:
+            s = vybrat_server(c.marketplace(), gib, cena_max_h)
+            say('сухо: ' + (f'взяли бы машину {s["id"]}, {CA.cena_v_sutki(s) / 24:.3f} долл/ч' if s else 'подходящей машины нет') + ', ничего не арендовано')
+            return 0
+        kw_m = dict(mashina_kw or {})
+        if not kw_m.get('pub'):
+            with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
+                kw_m['pub'] = f.read().strip()
+        return zapusk_seriya(a, c, MG, gib, cena_max_h, mashina_kw=kw_m, image_check=image_check, **kw, **run_kw)
+
+    bylo_run, bylo_argv = TT.run_auto, sys.argv
+    TT.run_auto, sys.argv = zamer, ['clore_driver.py trial', *argv]
+    try:
+        return TT.main()
+    finally:
+        TT.run_auto, sys.argv = bylo_run, bylo_argv
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 2 and argv[0] == 'storozh':
         return storozh(argv[1], CA.Clore(CA.chitat_klyuch()))
+    if argv[:1] == ['trial']:
+        return trial(argv[1:])
     if argv == ['sbros']:
         papka = os.path.expanduser(PAPKA)
         with zamok(papka):
             zapisat_json(os.path.join(papka, 'podryad.json'), {})
         say('счёт заказов подряд сброшен')
         return 0
-    print('запуск: clore_driver.py storozh <файл состояния> | sbros; сам замер — zapusk_seriya() из кода', file=sys.stderr)
+    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | storozh <файл состояния> | sbros', file=sys.stderr)
     return 2
 
 

@@ -1,0 +1,195 @@
+"""Площадка конвейера «salad | clore» (T-20261213-clore-driver, владелец TG 5941/5949). Ни сети, ни заказов, ни денег.
+Главное: команда, которую собирает шаг конвейера (к4 — форма и краска, к3 — краска), идёт через настоящий `clore_driver.trial` → `trellis_trial.main` → `run()`
+на подмене площадки, ssh и воркера: один заказ на пачку, модели на месте, заказ снят, гашение шага подтверждено.
+    python3 -m pytest tools/scout/konveyer/tests/test_ploshchadka_clore.py"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+SCOUT = os.path.join(ROOT, 'tools', 'scout')
+sys.path.insert(0, ROOT)
+for _p in (SCOUT, os.path.join(SCOUT, 'clore'), os.path.join(SCOUT, 'salad'), os.path.join(SCOUT, 'salad', 'trellis')):
+    if _p not in sys.path:
+        sys.path.append(_p)
+import remlab_tmp  # noqa: E402
+
+remlab_tmp.use('test_ploshchadka_clore')
+
+import clore_api as CA  # noqa: E402
+import clore_driver as D  # noqa: E402
+import kit_driver as KD  # noqa: E402
+import podmena as PD  # noqa: E402
+import trellis_trial as TT  # noqa: E402
+
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import shag_gen as G  # noqa: E402
+from tools.scout.konveyer import shag_gen_k3 as G3  # noqa: E402
+from tools.scout.konveyer import shag_gen_k4 as G4  # noqa: E402
+
+IMG = 'ghcr.io/x/mesh@sha256:' + 'a' * 64
+NOMERA = [f'112923:50000000000000000{i:02d}' for i in range(8)]
+
+
+@pytest.fixture
+def ploshchadka(monkeypatch, tmp_path):
+    """Подмена площадки и запуск шага через настоящий драйвер Clore. Реестр образов, ключи и сеть не трогаются."""
+    mg = PD.BaseMG()
+    monkeypatch.setitem(sys.modules, 'migrate_groups', mg)
+    monkeypatch.setitem(sys.modules, 'bench_run', types.ModuleType('bench_run'))
+    monkeypatch.setattr(KD, 'check_image', lambda image, auth=None, **kw: (True, '', 22.0))
+    for imya in ('SALAD_API_KEY', 'HF_TOKEN'):
+        monkeypatch.setenv(imya, 'do-testa')
+    monkeypatch.delenv('SALAD_ALERT_FILE', raising=False)
+    k = PD.Chasy()
+    c = PD.FakeClore(k)
+    ssh = PD.FakeSSH(c)
+    PD.FakeGW.stoit, PD.FakeGW.bases = False, []
+    papka = str(tmp_path / 'clore')
+    komandy, kody = [], []
+
+    def zapusk(cmd, log, env, cwd):
+        komandy.append(list(cmd))
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        assert cmd[2:4] == [G.CLORE_DRAJVER, 'trial'], cmd[:4]
+        kody.append(D.trial(cmd[4:], klient=lambda: c, hf_head=lambda p, t: 200,
+                            mashina_kw=dict(ssh_factory=ssh, papka=papka, storozh_start=lambda p: None, gateway_cls=PD.FakeGW, clock=k, sleep=k.sleep,
+                                            pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False)))
+        return kody[-1]
+
+    return types.SimpleNamespace(c=c, ssh=ssh, k=k, papka=papka, zapusk=zapusk, komandy=komandy, kody=kody)
+
+
+def vhod(tmp_path, nomera):
+    """Вырезки с меткой происхождения, как их проверяет драйвер."""
+    papka = tmp_path / 'vyrezki'
+    papka.mkdir()
+    rows = {}
+    for nomer in nomera:
+        png = TT.CORIGIN.placeholder_png(TT.CORIGIN.example())
+        p = papka / (nomer.replace(':', '_') + '.rgba.png')
+        p.write_bytes(png)
+        rows[nomer] = {'role': 'диван', 'name': 'тест', 'input_png_sha256': K.sha_fayla(str(p)), 'origin': TT.CORIGIN.example()}
+    (papka / 'inputs.json').write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
+    return str(papka), rows
+
+
+def kontekst(tmp_path, **dop):
+    progon = tmp_path / 'progon'
+    progon.mkdir(exist_ok=True)
+    return K.Kontekst(papka_progona=str(progon), versiya_koda='t', dop=dop, potolok=15.0)
+
+
+def tovary(kt, vyr, nomera):
+    out = []
+    for n in nomera:
+        t = K.Tovar(n, K.papka_tovara(kt.papka_progona, n))
+        os.makedirs(t.papka, exist_ok=True)
+        dst = t.novyj_put('rgba')
+        shutil.copyfile(os.path.join(vyr, n.replace(':', '_') + '.rgba.png'), dst)
+        t.fayly['rgba'] = dst
+        out.append(t)
+    return out
+
+
+def bez_sekretov(c):
+    telo = json.dumps(c.bodies)
+    return all(x not in telo for x in ('hf_test', 'SEKRET-SALAD', 'PAROL-GHCR', 'TRIAL_WORKER'))
+
+
+def test_k4_shag_cherez_clore(ploshchadka, tmp_path):
+    vyr, _ = vhod(tmp_path, NOMERA[:2])
+    kt = kontekst(tmp_path, ploshchadka='clore', vyrezki=vyr, gen_image=IMG, zapusk=ploshchadka.zapusk, gen_stop_pauza_s=0)      # групп Salad нет — и не нужно
+    res = G4.run_paket(tovary(kt, vyr, NOMERA[:2]), kt)
+    assert [res[n].status for n in NOMERA[:2]] == ['proshla', 'proshla'], [res[n].prichina for n in NOMERA[:2]]
+    assert ploshchadka.kody == [0, 0]                                       # замер и гашение
+    start, stop = ploshchadka.komandy
+    assert '--reuse' not in start and '--reuse' not in stop and '--stop-only' in stop
+    assert len(ploshchadka.c.bodies) == 1 and ploshchadka.c.cancels == [501] and [o['id'] for o in ploshchadka.c.orders] == [1]
+    assert ploshchadka.c.bodies[0]['image'] == IMG and bez_sekretov(ploshchadka.c)
+    gen = res[NOMERA[0]].pasport['gen']
+    assert gen['pogashena'] and gen['paket'] == 2 and res[NOMERA[0]].dollary > 0
+    env_sh = ploshchadka.ssh.files['/opt/w/env.sh'].decode()
+    assert 'export MODEL=wangp' in env_sh and 'TRIAL_WANGP_BOOT_Z' in env_sh
+    start_sh = ploshchadka.ssh.files['/opt/w/start.sh'].decode()
+    assert '/proc/1/environ' in start_sh and '--system-site-packages' in start_sh and 'boot_wangp.py boot' in start_sh
+    assert subprocess.run(['bash', '-n'], input=start_sh, text=True).returncode == 0
+
+
+def test_k3_kraska_cherez_clore_odnoj_mashinoj(ploshchadka, tmp_path):
+    vyr, rows = vhod(tmp_path, NOMERA)
+    kt = kontekst(tmp_path, ploshchadka='clore', zapusk=ploshchadka.zapusk, obhod={n: 'одно фото' for n in NOMERA})   # обход принимает шаг put
+    spisok = []
+    for t in tovary(kt, vyr, NOMERA):
+        k = t.nomer.replace(':', '_', 1)
+        forma = os.path.join(t.papka, k + '.forma.glb')
+        G.cube_glb(forma)
+        spisok.append({'tovar': t, 'nomer': t.nomer, 'k': k, 'rgba': t.fayl('rgba'), 'row': rows[t.nomer], 'forma': forma, 'dollary': 0.0})
+    G3._krasit(kt, spisok, 15.0)
+    assert all(x['pokr'] for x in spisok), ploshchadka.kody
+    assert len(ploshchadka.c.bodies) == 1 and ploshchadka.kody == [0, 0]     # 8 товаров: на Salad — две машины, на Clore — одна
+    assert [o['id'] for o in ploshchadka.c.orders] == [1] and bez_sekretov(ploshchadka.c)
+    assert 'export PIXTEX_SHAPE_FROM=comfy-vbmv' in ploshchadka.ssh.files['/opt/w/env.sh'].decode()
+    assert sum(x['dollary'] for x in spisok) > 0
+
+
+def test_salad_po_umolchaniyu():
+    start, stop = G4.komanda({}, 'stage', ['1:2'], 'out', 's1', 1.0, 42, 'trial-a')
+    assert start[2] == G.TRELLIS and stop[2] == G.TRELLIS and start[start.index('--reuse') + 1] == 'trial-a' and stop[-2:] == ['--reuse', 'trial-a']
+    assert G.drajver_trellis({}) == [G.TRELLIS] and G.drajver_trellis({'ploshchadka': 'salad'}) == [G.TRELLIS]
+
+
+def test_klyuch_v_nastrojkah_konvejerov():
+    def dop(imya):
+        with open(os.path.join(SCOUT, 'konveyer', imya), encoding='utf-8') as f:
+            return json.load(f).get('dop') or {}
+    assert [dop(x).get('ploshchadka') for x in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json')] == [None, None, 'clore', 'clore']
+
+
+def test_k1_na_clore_bez_klyuchej_salad():
+    dop = {'ploshchadka': 'clore', 'gen_reuse': 'trial-a', 'gen_tier': 'high', 'gen_node_wait_min': 30, 'gen_create_wait_min': 40, 'clore_cena_max_h': 0.5}
+    start, stop = G.komanda('odno', dop, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
+    assert start[2:6] == [G.CLORE_DRAJVER, 'trial', '--cena-max-h', '0.5'] and stop[2:6] == start[2:6]
+    assert not {'--reuse', '--tier', '--node-wait-min', '--create-wait-min'} & set(start)
+    assert start[start.index('--max-min') + 1] == '300'
+    start, _ = G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'high'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
+    assert '--reuse' in start and '--tier' in start and start[start.index('--max-min') + 1] == '100'
+
+
+def test_opechatka_v_ploshchadke_ne_zapuskaet_nichego(tmp_path):
+    vyr, _ = vhod(tmp_path, NOMERA[:1])
+    zapuski = []
+    kt = kontekst(tmp_path, ploshchadka='Clore', vyrezki=vyr, gen_image=IMG, gen_gruppy=['trial-a'], zapusk=lambda *a: zapuski.append(a))
+    t = tovary(kt, vyr, NOMERA[:1])
+    for modul in (G, G3, G4):
+        r = modul.run_paket(t, kt)[NOMERA[0]]
+        assert r.status == 'ne_provereno' and 'площадка' in r.prichina, (modul.__name__, r.prichina)
+    assert not zapuski
+
+
+def test_potolok_zakaza_clore():
+    assert G.potolok_clore(0.07, 15.0) == 0.5 and G.potolok_clore(3.0, 15.0) == 3.0 and G.potolok_clore(0.07, 0.2) == 0.2
+
+
+def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):
+    k = PD.Chasy()
+    c = PD.FakeClore(k)
+    papka = str(tmp_path)
+    for sid, suf in ((7, 's1'), (8, 's2')):
+        c.create_order({'renting_server': sid})
+        D.zapisat_json(os.path.join(papka, f'zakaz-trial-wangp-{suf}-{int(k())}.json'), {'order_id': None, 'server': sid, 't0': k()})
+    assert D.snyat_po_imeni('trial-wangp-s1', papka, lambda: c) == 0
+    assert c.cancels == [501] and [o['si'] for o in c.orders] == [999, 8]
+    assert D.snyat_po_imeni('trial-wangp-s1', papka, lambda: pytest.fail('снимать нечего — клиент не нужен')) == 0
+
+    def ne(oid):
+        raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
+    c.cancel_order = ne
+    assert D.snyat_po_imeni('trial-wangp-s2', papka, lambda: c) == 1
