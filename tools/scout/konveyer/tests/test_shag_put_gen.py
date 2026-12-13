@@ -280,6 +280,16 @@ def test_tarif_vyshe_low_otkaz_s_prichinoj(klyuch):
         SG.komanda('odno', {'gen_tier': 'high'}, '/nigde', ['d:1'], '/nigde', 's', 1.0, 'b')
 
 
+def test_storozh_tarifa_bez_klyuchej_smotrit_vse_tier(tmp_path):
+    from tools.scout.konveyer import tarif
+    with pytest.raises(tarif.TarifVyshe, match='только low'):
+        tarif.tolko_low({'k3_tier_kraski': 'low', 'lyuboj_novyj_tier': 'medium'})
+    tarif.tolko_low({'gen_tier': 'low', 'tier_wait_min': 30, 'gen_image': 'high'})
+    p = tmp_path / 'r.json'
+    p.write_text('{"tier_ladder": ["low", "batch", "medium"]}')
+    assert tarif.razreshennye(str(p)) == ['low', 'medium'] and tarif.razreshennye(str(tmp_path / 'net.json')) == []
+
+
 def test_gen_odno_komanda_dengi_gashenie():
     z = Zapusk()
     kt, t = put_i_gen(B, zapusk=z)

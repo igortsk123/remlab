@@ -1,0 +1,124 @@
+"""Клиент Clore.ai (api.clore.ai/v1) — второй рынок GPU рядом с Salad (директор 13.12, TG 5865). Только стандартная библиотека, без записи ключа в журналы.
+
+Ключ — из переменной `CLORE_API_KEY` или файла `~/scout-scenes/clore.env` (строка `CLORE_API_KEY=…`); нигде не печатается (`__repr__` и сообщения об ошибках его не содержат).
+Цены Clore — в СУТКИ (`usd.on_demand_usd` — USD/сутки; час = сутки / 24); платформа считает по минутам.
+Лимиты API: ~1 запрос/с, `create_order` — раз в 5 с, код ответа 5 = «слишком часто» → пауза и повтор. Транспорт подменяется (`transport`) — тесты идут без сети.
+Докой не закрыто (проверяет только платная проба, см. `clore_proba.py`): вход в ЧАСТНЫЙ реестр (ghcr) — поля логина в `create_order` не описаны; смысл `command` и `required_price`."""
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+API = 'https://api.clore.ai/v1'
+KEY_FILE = '~/scout-scenes/clore.env'
+SUTKI = 24.0
+
+
+class CloreError(RuntimeError):
+    pass
+
+
+def chitat_klyuch(env=None, path=KEY_FILE) -> str:
+    env = os.environ if env is None else env
+    k = (env.get('CLORE_API_KEY') or '').strip()
+    if k:
+        return k
+    p = os.path.expanduser(path)
+    if os.path.exists(p):
+        for s in open(p, encoding='utf-8'):
+            if s.startswith('CLORE_API_KEY='):
+                return s.split('=', 1)[1].strip().strip('"\'')
+    raise CloreError('нет ключа: переменная CLORE_API_KEY или файл ' + path)
+
+
+def _http(method: str, url: str, headers: dict, body, timeout: int):
+    data = None if body is None else json.dumps(body).encode('utf-8')
+    req = urllib.request.Request(url, data=data, headers={**headers, **({'Content-Type': 'application/json'} if data else {})}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode('utf-8') or '{}')
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode('utf-8') or '{}')
+        except ValueError:
+            return e.code, {}
+
+
+class Clore:
+    def __init__(self, key: str, transport=None, sleep=time.sleep, clock=time.time, min_gap_s: float = 1.1, order_gap_s: float = 5.2):
+        self._key, self.transport, self.sleep, self.clock = key, transport or _http, sleep, clock
+        self.min_gap_s, self.order_gap_s, self._last, self._last_order = min_gap_s, order_gap_s, 0.0, 0.0
+
+    def __repr__(self):
+        return 'Clore(key=<скрыт>)'
+
+    def call(self, method: str, path: str, body=None, timeout: int = 60, retries: int = 4) -> dict:
+        """Один вызов с паузой между запросами и повтором при коде 5 / HTTP 429. Ответ с code != 0 → CloreError (без ключа в тексте)."""
+        for n in range(retries + 1):
+            gap = self.order_gap_s if path == 'create_order' else self.min_gap_s
+            last = self._last_order if path == 'create_order' else self._last
+            wait = gap - (self.clock() - last)
+            if wait > 0:
+                self.sleep(wait)
+            code, d = self.transport(method, f'{API}/{path}', {'auth': self._key, 'User-Agent': 'remlab-konveyer/1.0'}, body, timeout)
+            now = self.clock()
+            self._last = now
+            if path == 'create_order':
+                self._last_order = now
+            if code == 429 or (isinstance(d, dict) and d.get('code') == 5):
+                if n < retries:
+                    self.sleep(2 ** (n + 1))
+                    continue
+            if code != 200 and not isinstance(d, dict):
+                raise CloreError(f'{path}: HTTP {code}')
+            if code >= 400 or (isinstance(d, dict) and d.get('code') not in (0, None)):
+                raise CloreError(f'{path}: HTTP {code} code {d.get("code")} {d.get("error", "")}'[:300])
+            return d
+        raise CloreError(f'{path}: лимит запросов, {retries} повторов')
+
+    def wallets(self) -> dict:
+        return {w['name']: w.get('balance') for w in self.call('GET', 'wallets').get('wallets', [])}
+
+    def marketplace(self) -> list:
+        return self.call('GET', 'marketplace', timeout=90).get('servers', [])
+
+    def my_orders(self, completed: bool = False) -> list:
+        return self.call('GET', 'my_orders' + ('?return_completed=true' if completed else '')).get('orders', [])
+
+    def create_order(self, body: dict) -> dict:
+        return self.call('POST', 'create_order', body)
+
+    def cancel_order(self, order_id) -> dict:
+        return self.call('POST', 'cancel_order', {'id': order_id})
+
+
+def disk_gb(s: dict) -> float:
+    m = re.search(r'([\d.]+)\s*GB', str((s.get('specs') or {}).get('disk', '')))
+    return float(m.group(1)) if m else 0.0
+
+
+def cena_v_sutki(s: dict, moneta: str = 'USD-Blockchain'):
+    """USD/сутки (on-demand) или None — сервер не берёт USD или цены нет."""
+    if moneta not in (s.get('allowed_coins') or []):
+        return None
+    return ((s.get('price') or {}).get('on_demand') or {}).get(moneta)
+
+
+def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
+              nadezhnost: float = 0.95, ocenok: int = 10, mrl_min: int = 3) -> list:
+    """Свободные 1-карточные серверы нужной карты, пригодные под образ 31 ГБ: диск, ОЗУ, канал вниз, надёжность, оценки, хватает аренды. Дешёвые первыми."""
+    out = []
+    for s in servers:
+        sp = s.get('specs') or {}
+        net = sp.get('net') or {}
+        if s.get('rented') or str(sp.get('gpu') or '').strip() != gpu:
+            continue
+        c = cena_v_sutki(s)
+        if not c or disk_gb(s) < disk_min or (sp.get('ram') or 0) < ram_min or (net.get('down') or 0) < down_min:
+            continue
+        if (s.get('reliability') or 0) < nadezhnost or ((s.get('rating') or {}).get('cnt') or 0) < ocenok or (s.get('mrl') or 0) < mrl_min:
+            continue
+        out.append(s)
+    return sorted(out, key=lambda s: (cena_v_sutki(s), -(s.get('reliability') or 0)))

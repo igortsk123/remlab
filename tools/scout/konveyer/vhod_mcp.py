@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import os
+import zipfile
 import re
 import shutil
 import sys
@@ -234,6 +235,42 @@ def foto_ok(nomer: str, foto75: str, pravila_vorot=None) -> dict:
     return {'foto_ok': spisok, 'foto_ok_otvergnuty': [{'view': x['view'], 'reason': x['reason']} for x in pv['rejected']], 'foto_ok_glazom': bool(pv['eye'])}
 
 
+def perenesti_mv(iz: str | None, v: str, rows: dict) -> list:
+    """З4: из прежней папки входов mv в свою переносим только те готовые входы, где ВСЕ кадры из списка ✓ этого входа (`foto_ok`); с посторонним кадром —
+    не берём (позы шаг put посчитает заново по ✓). Прежнюю папку не меняем; уже лежащий в своей файл не перетираем. → номера перенесённых."""
+    if not iz or not os.path.isfile(os.path.join(iz, 'inputs.json')) or os.path.abspath(iz) == os.path.abspath(v):
+        return []
+    with open(os.path.join(iz, 'inputs.json'), encoding='utf-8') as f:
+        starye = json.load(f)
+    vzyato = {}
+    for n, row in rows.items():
+        ok = {e['view'] for e in row.get('foto_ok') or []}
+        imya = n.replace(':', '_') + '.rgba.png'
+        src, dst = os.path.join(iz, imya), os.path.join(v, imya)
+        if not ok or n not in starye or not os.path.isfile(src) or os.path.exists(dst):
+            continue
+        try:
+            with zipfile.ZipFile(src) as z:
+                kadry = json.loads(z.read('transforms.json')).get('frames') or []
+        except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+            continue
+        vidy = {str(k.get('file_path') or '').split('_', 1)[-1] for k in kadry}      # «view01_v2.png» → кадр «v2.png»
+        if not vidy or not vidy <= ok:
+            continue
+        os.makedirs(v, exist_ok=True)
+        shutil.copyfile(src, dst)
+        vzyato[n] = starye[n]
+    if vzyato:
+        put = os.path.join(v, 'inputs.json')
+        byli = {}
+        if os.path.isfile(put):
+            with open(put, encoding='utf-8') as f:
+                byli = json.load(f)
+        with open(put, 'w', encoding='utf-8') as f:
+            json.dump({**byli, **vzyato}, f, ensure_ascii=False, indent=1)
+    return sorted(vzyato)
+
+
 def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: str, vyrezki_v: str, magaziny=None, sdelannye=None) -> dict:
     """Фильтр списка на входе + новый dop-патч (размеры из MCP) + папка вырезок (у divan.ru — из кадров MCP, правило 4; остальное — из каталога).
     magaziny — магазины MCP; None → `mcp_shops` из rules/views-gate.json (единый источник).
@@ -346,6 +383,10 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         json.dump(novye_inputs, f, ensure_ascii=False, indent=1)
     dop2 = dict(dop)
     dop2['vyrezki'] = vyrezki_v
+    # З4: входы «нескольких фото» — своя папка этого входа (позы шаг put считает по кадрам foto_ok); готовые входы прежних дней он иначе берёт первыми, не глядя на ✓
+    dop2['mv_vhody'] = os.path.join(os.path.dirname(os.path.abspath(vyrezki_v)), 'mv')
+    with open(os.path.join(vyrezki_v, 'inputs.json'), encoding='utf-8') as f:
+        itog['mv_gotovye'] = len(perenesti_mv(dop.get('mv_vhody'), dop2['mv_vhody'], json.load(f)))
     dop2['razmery'] = {**karta, **novye_razmery}
     return {'ostalis': ostalis, 'otsev': otsev, 'dop': dop2, 'itog': itog}
 
@@ -373,6 +414,7 @@ def main(argv=None) -> int:
     ap.add_argument('--sdelannye', default=None, help='папка входов, сделанных make_inputs.py для товаров без вырезки в каталоге (inputs.json с origin)')
     ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
     ap.add_argument('--razmery-stranicy', default=None, help='JSON: номер → {sh,g,v,istochnik}: размеры со страницы товара магазина (чего нет во второй таблице и MCP)')
+    ap.add_argument('--bez-stranic', action='store_true', help='не читать страницы магазина (последний источник размера, TG 5667): только вторая таблица и MCP')
     ap.add_argument('--magaziny', default=None, help='переопределить магазины MCP (через запятую); по умолчанию — mcp_shops из rules/views-gate.json')
     a = ap.parse_args(argv)
     nomera = [s.strip() for s in open(a.spisok, encoding='utf-8') if s.strip()]
@@ -387,6 +429,11 @@ def main(argv=None) -> int:
         dop['razmery_vtoraya'] = RI.vtoraya_tablica(nomera)             # база не ответила — прогон падает, а не теряет размер молча
     if a.razmery_stranicy:
         dop['razmery_stranicy'] = json.load(open(a.razmery_stranicy, encoding='utf-8'))
+    if not a.bez_stranic:                                              # З5: страницу магазина код читает сам тем, кому не хватило мер после второй таблицы и MCP
+        from . import razmery_stranica as RS
+        ist = RS.dopolnit(dop, nomera, mcp)
+        with open(os.path.join(out, 'razmery-stranicy-itog.json'), 'w', encoding='utf-8') as f:
+            json.dump(ist, f, ensure_ascii=False, indent=1)
     res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), (a.magaziny.split(',') if a.magaziny else None), a.sdelannye)
     with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(res['ostalis']) + '\n')

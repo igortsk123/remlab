@@ -10,3 +10,5 @@ scipy
 pytest-xdist
 # триангуляция крышки среза: test_plate_strip режет плиту с cap=True (trimesh), без движка — ValueError (CI 230b5b243)
 mapbox-earcut
+# копия формы для поиска позы (poza_poisk_granej): тест test_poza_k3
+fast-simplification

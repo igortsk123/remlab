@@ -3,12 +3,12 @@ tier: 1
 topic: user-flow
 scope: Stage 1 UX-flow, аналитика
 tier2: ../domain/user-flow-details.md
-updated: 2026-11-18
+updated: 2026-12-13
 importance: high
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-12-07
+last_verified: 2026-12-13
 review_after: 2027-01-07
 ---
 
@@ -33,7 +33,7 @@ review_after: 2027-01-07
 «Освежить» и вар.2/3 нет, оплата — заглушка (`app/actions.ts:unlockPack`; кнопка YooKassa — лишь у виз., `app/viz-actions.ts`; вебхук `app/api/pay/yookassa/webhook/route.ts` пишет `pack_unlocked`).
 
 **Избранное (18.10, ADR-0306/0307):** ♡ → коллекция «<Комната> #N» с секретом (`modules/collections/repository.ts`; v3 `roomId/styleId` — `contracts/collection.ts`);
-корзина сертификата по комнатам (`lib/basket/basket.ts`); главная демо — `tools/scout/flat215-demo/index.html:homeModel`.
+корзина по комнатам и имя «#N» — `lib/basket/basket.ts:nextName`; главная демо — `tools/scout/flat215-demo/index.html:homeModel`.
 
 ## Аналитика
 `lib/analytics.ts` (PostHog, no-op без ключа), сверка 18.11: 17 событий объявлено (`EventName`), 12 эмитится (перечень — Tier 2); цель Метрики `calc_started` — `lib/calc/started-goal.ts`.

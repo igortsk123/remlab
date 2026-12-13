@@ -211,7 +211,7 @@ def test_rastyazhka_20_75_pct_glazom():
     v, f = stol()
     t, k = mk_tovar(v, f, card=[140.0, 74.0, 90.0])
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['proporcii'] and not r.vyhod, (r.status, r.prichina)
+    assert r.status == 'ne_provereno' and r.chisla['polosa'] == 'glazom' and r.chisla['prichiny_kody'] == ['proporcii'] and list(r.vyhod) == ['glb_postavlen'], (r.status, r.prichina)
     assert 20 < r.chisla['rastyazhka_max_pct'] <= 75 and 'gruppa_peredelki' not in r.chisla and not os.path.exists(t.novyj_put('glb_forma'))
     assert os.path.basename(r.chisla['glb_na_glaz']) == 'glb_forma_glazom.glb' and os.path.getsize(r.chisla['glb_na_glaz']) > 0
     otkazy = ['лишние куски: 1', 'в модели лишнее вне силуэта фото: кусок 0.04 площади']
@@ -315,14 +315,14 @@ def test_ne_provereno_forma_check_ne_proshla():
     v, f = stol()
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check('не проверено', не_проверено=['силуэт не измерен']), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_provereno' and not r.vyhod and not os.path.exists(t.novyj_put('glb_forma'))
+    assert r.status == 'ne_provereno' and list(r.vyhod) == ['glb_postavlen'] and not os.path.exists(t.novyj_put('glb_forma'))
 
 
 def test_nozhka_v_vozduhe_ne_proshla():
     v, f = stol(srednyaya_mm=30.0)
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_proshla' and 'опоры' in r.prichina and not r.vyhod, (r.status, r.prichina)
+    assert r.status == 'ne_proshla' and 'опоры' in r.prichina and list(r.vyhod) == ['glb_postavlen'], (r.status, r.prichina)
 
 
 def test_podvesnoe_nozhek_ne_zhdyom():
@@ -462,7 +462,7 @@ def test_nozhka_glazom_bez_platnoj_peredelki():
     v, f = stol(srednyaya_mm=10.0)
     t, k = mk_tovar(v, f)
     r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
-    assert r.status == 'ne_provereno' and r.prichina.startswith('глазом: опоры:') and not r.vyhod, (r.status, r.prichina)
+    assert r.status == 'ne_provereno' and r.prichina.startswith('глазом: опоры:') and list(r.vyhod) == ['glb_postavlen'], (r.status, r.prichina)
     assert r.chisla['polosa'] == 'glazom' and r.chisla['prichina_kod'] == 'visyashchaya_nozhka' and 'gruppa_peredelki' not in r.chisla
     assert not os.path.exists(t.novyj_put('glb_forma'))
 
@@ -643,6 +643,6 @@ def test_visyachaya_nozhka_stoit_na_ostalnyh_po_postanovke_ne_brak():
             SF._postavit = old
         assert r.status == status, (stoit, r.status, r.prichina)
         if stoit:
-            assert r.prichina.startswith('глазом: опоры:') and 'стоит на остальных' in r.prichina and r.chisla['opory']['polosa'] == 'glazom' and not r.vyhod, r.prichina
+            assert r.prichina.startswith('глазом: опоры:') and 'стоит на остальных' in r.prichina and r.chisla['opory']['polosa'] == 'glazom' and list(r.vyhod) == ['glb_postavlen'], r.prichina
         else:
             assert 'опоры' in r.prichina and r.chisla['polosa'] == 'brak'

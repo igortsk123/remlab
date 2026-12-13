@@ -160,6 +160,12 @@ def _na_pol(V: np.ndarray) -> np.ndarray:
     return -np.array([(V[:, 0].min() + V[:, 0].max()) / 2, V[:, 1].min(), (V[:, 2].min() + V[:, 2].max()) / 2])
 
 
+def _kopiya_poiska(V: np.ndarray, F: np.ndarray) -> tuple:
+    """Копия формы для перебора камеры (`poza_kamera_granej`; 0 — вся форма): сотни поворотов по 700 тыс. вершин — минуты на товар."""
+    import shape_align as SA
+    return SA.uproshit(V, F, int(_pr().get('poza_kamera_granej', 0)))
+
+
 def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     """Ровная форма → форма под камерой фото (файл `vyhod`) + `vyhod.poza.json`. → словарь позы."""
     P, _ = _libs()
@@ -167,7 +173,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
         M = povorot(az, el)
         k = None
         if fov != _pr()['poza_fov_uzla']:
@@ -243,7 +249,7 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
     return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena)}
 
 

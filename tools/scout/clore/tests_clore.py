@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Тесты клиента и пробы Clore — на подмене HTTP/ssh, без сети, ключа и денег.
+
+  python3 tools/scout/clore/tests_clore.py
+Проверяется: ключ нигде не светится; лимиты и повтор при коде 5; отбор серверов (диск, канал, надёжность, USD); тело заказа; проба: пустой баланс → create_order НЕ зовётся;
+сторож «молчит» (нет running / нет ssh) и потолок денег → cancel_order; успешный вход → cancel; cancel_order вызывается ВСЕГДА, ошибка отмены громкая."""
+import os
+import sys
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..')))
+import remlab_tmp  # noqa: E402
+import clore_api as CA  # noqa: E402
+import clore_proba as CP  # noqa: E402
+
+remlab_tmp.use('tests_clore')
+
+KEY = 'SEKRET-KEY-123'
+
+
+def server(i=1, gpu='1x NVIDIA GeForce RTX 5090', price=9.6, disk='SSD 500GB', down=400, rel=0.99, cnt=20, rented=False, coins=('USD-Blockchain',), mrl=72):
+    return {'id': i, 'rented': rented, 'allowed_coins': list(coins), 'mrl': mrl, 'reliability': rel, 'rating': {'avg': 4.5, 'cnt': cnt},
+            'price': {'on_demand': {'USD-Blockchain': price}}, 'specs': {'gpu': gpu, 'disk': disk, 'ram': 64, 'net': {'down': down, 'cc': 'AT'}}}
+
+
+class Fake:
+    """Подмена транспорта: журнал вызовов + сценарий ответов по пути."""
+
+    def __init__(self, orders_seq=None, wallets=None, create=None, cancel_err=False):
+        self.calls, self.orders_seq, self.i = [], orders_seq or [], 0
+        self.wallets, self.create, self.cancel_err = wallets if wallets is not None else {'USD-Blockchain': 5}, create or {'code': 0, 'order_id': 77}, cancel_err
+
+    def __call__(self, method, url, headers, body, timeout):
+        path = url.split('/v1/')[1].split('?')[0]
+        self.calls.append((method, path, body, headers.get('auth')))
+        if path == 'wallets':
+            return 200, {'code': 0, 'wallets': [{'name': k, 'balance': v} for k, v in self.wallets.items()]}
+        if path == 'create_order':
+            return 200, self.create
+        if path == 'cancel_order':
+            return (200, {'code': 6, 'error': 'boom'}) if self.cancel_err else (200, {'code': 0})
+        if path == 'my_orders':
+            seq = self.orders_seq
+            o = seq[min(self.i, len(seq) - 1)] if seq else []
+            self.i += 1
+            return 200, {'code': 0, 'orders': o}
+        return 200, {'code': 0}
+
+    def paths(self):
+        return [p for _, p, _, _ in self.calls]
+
+
+class Clk:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def klient(fake, clk=None):
+    clk = clk or Clk()
+    return CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk), clk
+
+
+def test_klyuch_ne_svetitsya():
+    c, _ = klient(Fake())
+    assert KEY not in repr(c) and KEY not in str(c)
+    try:
+        klient(Fake(create={'code': 6, 'error': 'x'}))[0].create_order({})
+    except CA.CloreError as e:
+        assert KEY not in str(e)
+    else:
+        raise AssertionError('ждали CloreError')
+
+
+def test_kod5_povtor_i_pauzy():
+    ans = [(200, {'code': 5}), (200, {'code': 0, 'servers': [1]})]
+    clk = Clk()
+    c = CA.Clore(KEY, transport=lambda *a: ans.pop(0), sleep=clk.sleep, clock=clk)
+    assert c.marketplace() == [1]
+    assert clk.t > 1000 and not ans
+
+
+def test_pauza_create_order_5s():
+    fake, clk = Fake(), Clk()
+    c = CA.Clore(KEY, transport=fake, sleep=clk.sleep, clock=clk)
+    c.create_order({}); t = clk.t
+    c.create_order({})
+    assert clk.t - t >= 5.0
+
+
+def test_otbor_serverov():
+    s = [server(1, price=12), server(2, price=9), server(3, disk='SSD 30GB'), server(4, down=100), server(5, rel=0.5), server(6, cnt=2), server(7, rented=True),
+         server(8, coins=('bitcoin',)), server(9, gpu='2x NVIDIA GeForce RTX 5090'), server(10, price=9, rel=0.999)]
+    ids = [x['id'] for x in CA.podhodyat(s)]
+    assert ids == [10, 2, 1], ids
+
+
+def test_telo_zakaza():
+    b = CP.telo_zakaza(server(5, price=9.6), 'img@sha256:x', 'ssh-ed25519 AAAA remlab-clore', 2)
+    assert b['renting_server'] == 5 and b['type'] == 'on-demand' and b['currency'] == 'USD-Blockchain' and b['rental_hours'] == 2 and b['required_price'] == 9.6
+    assert b['ports'] == {'22': 'tcp', '8000': 'http'} and b['ssh_key'].startswith('ssh-ed25519')
+    assert CP.telo_zakaza(server(5), 'i', 'k', 1, {'foo': 1})['foo'] == 1
+
+
+def _proba(fake, ssh, zr=10, zs=25, potolok=1.0, price=9.6):
+    c, clk = klient(fake)
+    s = server(5, price=price)
+    out = CP.proba(c, s, CP.telo_zakaza(s, 'img', 'k', 2), potolok, zr, zs, say=lambda *_: None, ssh=ssh, clock=clk, sleep=clk.sleep)
+    return out, fake
+
+
+RUN = [{'id': 77, 'status': 'running', 'connection': {'ssh': 'ssh root@h -p 40022'}}]
+
+
+def test_uspeh_vhod_i_otmena():
+    out, f = _proba(Fake(orders_seq=[RUN]), lambda conn, cmd: (0, 'NVIDIA GeForce RTX 5090, 32607 MiB\n300G\nok'))
+    assert out['itog'] == 'vhod_ok' and out['otmenen'] and 'cancel_order' in f.paths()
+    assert f.paths().index('create_order') < f.paths().index('cancel_order')
+
+
+def test_molchit_net_running():
+    out, f = _proba(Fake(orders_seq=[[{'id': 77, 'status': 'pending'}]]), lambda *a: (255, ''), zr=10)
+    assert out['itog'] == 'molchit_net_running' and out['otmenen'] and 10 <= out['minut'] < 12
+
+
+def test_molchit_net_ssh():
+    out, f = _proba(Fake(orders_seq=[RUN]), lambda conn, cmd: (255, 'Connection refused'), zs=25)
+    assert out['itog'] == 'molchit_net_ssh' and out['otmenen'] and 'Connection refused' in out['poslednij_otvet']
+
+
+def test_potolok_deneg():
+    out, f = _proba(Fake(orders_seq=[RUN]), lambda *a: (255, ''), zs=600, potolok=0.05, price=240)   # 240/сутки = 10 USD/ч → 0.05 за 18 с
+    assert out['itog'] == 'potolok_deneg' and out['otmenen']
+
+
+def test_otmena_vsegda_pri_isklyuchenii():
+    def bad(conn, cmd):
+        raise RuntimeError('упал ssh')
+    f = Fake(orders_seq=[RUN])
+    try:
+        _proba(f, bad)
+    except RuntimeError:
+        pass
+    assert 'cancel_order' in f.paths()
+
+
+def test_oshibka_otmeny_gromko():
+    out, _ = _proba(Fake(orders_seq=[RUN], cancel_err=True), lambda conn, cmd: (0, 'x\nok'))
+    assert out['otmenen'] is False and 'oshibka_otmeny' in out
+
+
+def _main_s_podmenoj(f, argv):
+    """main() с подменой клиента; всё возвращается на место (иначе остальные тесты получают чужой клиент)."""
+    c, _ = klient(f)
+    c.marketplace = lambda: [server(5)]
+    old = (CP.CA.Clore, CP.CA.chitat_klyuch, CP.KLYUCH_SSH)
+    pub = os.path.join(remlab_tmp.use('tests_clore'), 'tst-clore.pub')
+    open(pub, 'w').write('ssh-ed25519 AAAA remlab-clore\n')
+    try:
+        CP.CA.Clore = lambda key, **kw: c
+        CP.CA.chitat_klyuch = lambda *a, **k: KEY
+        CP.KLYUCH_SSH = pub[:-4]
+        return CP.main(argv)
+    finally:
+        CP.CA.Clore, CP.CA.chitat_klyuch, CP.KLYUCH_SSH = old
+
+
+def test_pustoj_balans_ne_zakazyvaet():
+    f = Fake(wallets={'USD-Blockchain': 0})
+    assert _main_s_podmenoj(f, ['--zakazat', 'DA']) == 3 and 'create_order' not in f.paths()
+
+
+def test_suho_po_umolchaniyu():
+    f = Fake()
+    assert _main_s_podmenoj(f, []) == 0 and 'create_order' not in f.paths() and 'wallets' not in f.paths()
+
+
+if __name__ == '__main__':
+    names = sorted(n for n in dir() if n.startswith('test_'))
+    bad = 0
+    for n in names:
+        try:
+            globals()[n]()
+            print('ok  ', n)
+        except Exception as e:  # noqa: BLE001
+            bad += 1
+            print('FAIL', n, type(e).__name__, e)
+    print(f'tests_clore: {len(names) - bad}/{len(names)}')
+    sys.exit(1 if bad else 0)

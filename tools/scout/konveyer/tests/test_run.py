@@ -877,3 +877,12 @@ def test_vozvrat_godnoj_ne_ostavlyaet_peresozdannyj_ubrannyj_fajl():
         assert p.vernut_godnuyu(godnaya, i_bez_novoj=True) == {}
         p = P.Pasport.otkryt(papka, N1)
         assert not os.path.exists(rgba) and p.proverit_fayly(CFG['poryadok']) == [] and p.gotov()
+
+
+def test_cvet_besplatnyj():
+    """Цвет считается на наших ядрах — потолок денег 0 его не останавливает (пометка «машина» осталась с тех пор, когда части PartLLM считал сам cvet)."""
+    for fajl in ("shagi.json", "shagi-k3.json", "shagi-k4.json"):
+        with open(os.path.join(os.path.dirname(HERE), fajl), encoding="utf-8") as f:
+            sh = json.load(f)["shagi"]["cvet"]
+        assert sh["mashina"] is False and sh["ocenka_dollary"] == 0.0, fajl
+        assert not R.nuzhna_mashina({"sh": sh, "bez": None}, None), fajl

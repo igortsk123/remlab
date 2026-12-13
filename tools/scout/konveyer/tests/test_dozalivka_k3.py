@@ -107,4 +107,4 @@ def test_shagi_k3(tmp_path):
     assert cfg['shagi']['dozalivka']['mashina'] is False and cfg['shagi']['dozalivka']['ocenka_dollary'] == 0.0
     assert 'glb_shvy' in cfg['shagi']['cvet']['vhod']
     z = cfg['zamena_vhoda']
-    assert (z['glb_cvet'], z['glb_shvy'], z['glb_forma']) == ('glb_shvy', 'glb_forma', 'glb_syroy')   # цвета нет — в упаковку идёт залитое
+    assert (z['glb_cvet'], z['glb_shvy'], z['glb_forma'], z['glb_postavlen']) == ('glb_shvy', 'glb_forma', 'glb_postavlen', 'glb_syroy')   # цвета нет — в упаковку идёт залитое

@@ -766,11 +766,9 @@ def cost_usd(running_s: float, price: float, reserve_s: float = 60.0) -> float:
 TRELLIS_PIP_PIN = "transformers==4.56.2"
 
 
-def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
-    """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
-    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
-    `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
-    import zlib
+def worker_source(path: str | None = None, mv: bool = False) -> bytes:
+    """Исходник воркера, который едет на машину: Salad — сжатым в env (`worker_command`), Clore — файлом по ssh (`clore/clore_driver.py`).
+    `mv` — путь «несколько фото»: файла `mv_weights.json` рядом с воркером там нет, список весов дописывается в начало кода."""
     src = open(path or os.path.join(HERE, 'worker_trellis.py'), 'rb').read()
     if mv:
         with open(os.path.join(HERE, 'mv_weights.json'), encoding='utf-8') as f:
@@ -779,6 +777,15 @@ def worker_command(path: str | None = None, python: str = 'python', pre: str = '
         i = src.find(b'\nfrom __future__ ')                                          # `from __future__` обязан остаться первым
         i = src.index(b'\n', i + 1) + 1 if i >= 0 else 0
         src = src[:i] + f'_MVW_S_KODOM = {w!r}\n'.encode() + src[i:]
+    return src
+
+
+def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
+    """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
+    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
+    `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
+    import zlib
+    src = worker_source(path, mv)
     z = base64.b64encode(zlib.compress(src, 9)).decode()
     code = "import base64,os,zlib;exec(zlib.decompress(base64.b64decode(os.environ['TRIAL_WORKER_Z'])).decode())"
     if pre:        # сперва подготовка (pip с повторами), затем воркер процессом-заменой (exec), чтобы сигналы и код выхода шли воркеру
@@ -954,7 +961,7 @@ class Gateway:
 
 
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
-        image_check=None, driver_gate=None) -> int:
+        image_check=None, driver_gate=None, oom_gate=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
     BR = KD.NetSafeBR(BR, say, sleep, clock)           # опрос группы/нод переживает сбой связи (T-20261212-17 п.1): повтор 10/30/60/120 с, 5 мин без связи → net_lost, гашение до подтверждения
     inputs = json.load(open(os.path.join(a.inputs, 'inputs.json'), encoding='utf-8'))
@@ -1277,6 +1284,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         w = types.SimpleNamespace(ready_at=None, run_since=None, started_since=None, ever_ok=False, gb_hist=[], last_cull=0.0, banked=0.0, cost=lambda _t: 0.0)
         lost_obs = node_restarts = 0                                    # нода пропала у прогретой группы (`KD.node_lost_step`)
         inflight_src = None
+        bad_node = None                                       # ворота по симптому «OOM на свободной карте» — по первому случаю
         last_beat_say = 0.0
         job_limit_s = KD.job_timeout_s(a.normal_job_s) if getattr(a, 'normal_job_s', 0) else a.job_timeout * 60      # потолок задания: 2,5 × норма модели, нет нормы — ручной --job-timeout
         hold_t0 = None                                                        # пауза «проба → ок → партия» на ТЁПЛОЙ ноде (T-20261121-172): момент начала ожидания файла-разрешения
@@ -1286,6 +1294,8 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             _, ins = BR.instances(name)
             if gate is not None:
                 ins = gate.fresh(t, ins)
+            if bad_node is not None:
+                ins = bad_node.fresh(t, ins)
             if any(i.get('state') == 'running' for i in ins) and run_since is None:
                 run_since = t
                 summary['to_first_running_s'] = round(t - t_start, 1)
@@ -1562,6 +1572,28 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                         fail_streak = fail_streak + 1 if inflight['status'] == 'failed' else 0
                         summary['failed'] += inflight['status'] == 'failed'
                         say('задание', inflight['job_id'], inflight['status'], inflight.get('error') or '', f'{inflight["seconds"]} с')
+                        if inflight['status'] == 'failed' and KD.oom_na_svobodnoj(inflight.get('error')):      # сбой ноды: пересадка и один повтор задания (совет 326)
+                            if bad_node is None:
+                                bad_node = (oom_gate or KD.BadNodeGate)(name, say_fn=say)
+                            if not (inflight_src or {}).get('node_retried') and bad_node.cull(t, ins):
+                                summary['jobs'].pop()
+                                summary['failed'] -= 1
+                                summary.setdefault('bad_node_oom', []).append({k: inflight.get(k) for k in ('job_id', 'error', 'diag')})
+                                summary['oom_culls'] = bad_node.culls
+                                pending.insert(0, {**inflight_src, 'node_retried': True})
+                                banked_s += node_s
+                                run_since = ready_at = gw = None
+                                ever_ok = False
+                                last_gb = last_gb_t = None
+                                held_t = t
+                                fail_streak = 0
+                                if gate is not None:
+                                    gate.reset()
+                                inflight = inflight_src = None
+                                continue
+                            say(f'!! {bad_node.give_up or "повтор на новой ноде тоже упал по памяти на свободной карте"} — гашу')
+                            summary['stopped_by'] = 'bad_node_oom'
+                            break
                         if (inflight.get('diag') or {}).get('fatal'):         # фатальная ошибка CUDA: следующие задания только повторят её — гасим сразу, не ждём серию отказов
                             summary['broken'] = inflight.get('error')
                             say('!! фатальная ошибка CUDA в задании — воркер сломан, гашу сразу')

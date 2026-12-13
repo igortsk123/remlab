@@ -8,7 +8,8 @@
   1. VGGT (процессор, heavy-slot `--min-gb 4`, веса вне репозитория — `rules/pozy.json: vggt_dir`) → повороты кадров и облако точек предмета (глубина кадров под маской);
   2. проверка согласия: облако, сведённое по ВСЕМ кадрам, проектируется камерой каждого кадра, силуэт сравнивается с маской его фото (IoU ≥ `iou_min`,
      тот же счёт, что у `solve.py`); кадр, не сошедшийся с остальными, отбрасывается; взятых кадров < 2 → VGGT «не прошёл»;
-  3. ЗАПАСНОЙ путь — только если VGGT не прошёл и у товара уже есть готовая форма (`forma_glb`): силуэт готовой модели (поиск азимута/высоты по IoU, как `solve.py`).
+  3. ЗАПАСНОЙ путь — только если VGGT не прошёл и у товара уже есть готовая форма (`forma_glb`; в пачке — `pozy_forma`/`pozy_formy` входа): силуэт готовой модели
+     (поиск азимута/высоты по IoU, как `solve.py`). Перёд и зад силуэт не различает, поэтому азимут кадра ищется рядом с поворотом VGGT; VGGT не отработал — путь не применяется.
 Не сошлось ни тем, ни другим — `ne_poschitano` с причиной: вход mv не создаётся (форму по одному фото вместо mv шаг `put` не подставляет — ворота ракурсов).
 Числа и пороги — в `rules/pozy.json`, не в коде. Тяжёлое (VGGT) — отдельным процессом через heavy-slot; импорт этого модуля torch не тянет.
 """
@@ -143,30 +144,35 @@ def etalon(forma_glb: str, r: dict) -> np.ndarray:
     return ((pts - (lo + hi) / 2) * (0.95 / (hi - lo).max())).astype(np.float32)
 
 
-def poisk_silueta(pts: np.ndarray, mask: np.ndarray, d: float, tilt: float) -> tuple:
-    """Азимут/высота кадра по IoU силуэта эталона (грубо 6°, затем 2°) — как `search` в solve.py, без цветовой добавки."""
+def poisk_silueta(pts: np.ndarray, mask: np.ndarray, d: float, tilt: float, az_centr: int = 0, okno: int = 180) -> tuple:
+    """Азимут/высота кадра по IoU силуэта эталона (грубо 6°, затем 2°) — как `search` в solve.py, без цветовой добавки. Азимут — в окне `az_centr` ± `okno` (180 — весь круг)."""
+    krug = range(-180, 180, 6) if okno >= 180 else range(az_centr - okno, az_centr + okno + 1, 6)
     sub = pts[np.random.default_rng(0).permutation(len(pts))[:60000]]            # порядок точек облака не обязан быть случайным
-    got = sorted(((G.iou(mask, G.silhouette(sub, G.cam(az, el, tilt), d)), az, el) for az in range(-180, 180, 6) for el in range(-6, 43, 6)), reverse=True)
+    got = sorted(((G.iou(mask, G.silhouette(sub, G.cam(az, el, tilt), d)), az, el) for az in krug for el in range(-6, 43, 6)), reverse=True)
     fine = {}
     for _, az0, el0 in [g for g in got if g[0] >= got[0][0] - 0.04][:12]:
         for az in range(az0 - 4, az0 + 5, 2):
             for el in range(el0 - 4, el0 + 5, 2):
-                if (az, el) not in fine:
+                if (az, el) not in fine and (okno >= 180 or abs(az - az_centr) <= okno):
                     fine[(az, el)] = G.iou(mask, G.silhouette(pts, G.cam(az, el, tilt), d))
     az, el = max(fine, key=fine.get)
-    return az, el, fine[(az, el)]
+    return (az + 180) % 360 - 180, el, fine[(az, el)]
 
 
-def provesti_silyuetom(names: list, fotos: dict, forma_glb: str, r: dict) -> dict:
-    """ЗАПАСНОЙ путь: позы по силуэту готовой формы (VGGT не прошёл, а одиночная модель уже есть)."""
+def provesti_silyuetom(names: list, fotos: dict, forma_glb: str, r: dict, podskazka: dict) -> dict:
+    """ЗАПАСНОЙ путь: позы по силуэту готовой формы (VGGT не прошёл, а одиночная модель уже есть).
+    Силуэт не различает перёд и зад (кровать сзади совпадала «спереди» с IoU 0,91), поэтому `podskazka` — позы VGGT: кадры 2..N ищутся только в окне
+    ± `okno_podskazki`° от поворота VGGT относительно главного кадра, главный — в пределах ± `az_glavnogo`° (главное фото карточки — вид спереди)."""
     pts = etalon(forma_glb, r)
     tilt = float(r['tilt_umolch'])
-    n0 = names[0]
-    fov0 = max((poisk_silueta(pts, fotos[n0]['mask'], G.d_from_fov(f), tilt)[2], f) for f in r['fov_probnye'])[1]
+    n0, az_max = names[0], int(r['az_glavnogo'])
+    fov0 = max((poisk_silueta(pts, fotos[n0]['mask'], G.d_from_fov(f), tilt, 0, az_max)[2], f) for f in r['fov_probnye'])[1]
     d = G.d_from_fov(fov0)
+    az_vggt = {n: G.az_el(podskazka[n])[0] for n in names}
     poses, vidy = {}, []
     for n in names:
-        az, el, v = poisk_silueta(pts, fotos[n]['mask'], d, tilt)
+        centr, okno = (0, az_max) if n == n0 else (vidy[0]['az'] + round((az_vggt[n] - az_vggt[n0] + 180) % 360 - 180), int(r['okno_podskazki']))
+        az, el, v = poisk_silueta(pts, fotos[n]['mask'], d, tilt, centr, okno)
         poses[n] = G.cam(az, el, tilt)
         vidy.append({'view': n, 'iou': round(v, 3), 'az': az, 'el': el, 'vzyat': v >= r['iou_min']})
     return {'poses': poses, 'pts': pts, 'd': d, 'vidy': vidy}
@@ -210,10 +216,11 @@ def posty(nomer: str, views: list, cut_path: str, row: dict, mv_papka: str, r: d
     except (OSError, ValueError) as e:
         otvet['prichina'] = f'кадры не читаются: {type(e).__name__}: {str(e)[:120]}'
         return otvet
-    res = None
+    res, podskazka = None, None
     try:
         vg = (zapusk or zapusk_vggt)([v['path'] for v in views], r)
         res = provesti_vggt(names, fotos, vg, r)
+        podskazka = res['poses']
         got = vzyat_vidy(res['vidy'], res['poses'], r)
         if len(got) >= 2:
             otvet['istochnik'] = 'vggt'
@@ -223,9 +230,11 @@ def posty(nomer: str, views: list, cut_path: str, row: dict, mv_papka: str, r: d
     except Exception as e:                      # сбой счёта — не падение шага: запасной путь или «не посчитано» с причиной
         why.append(f'VGGT не отработал: {type(e).__name__}: {str(e)[:160]}')
         res = None
-    if res is None and forma_glb and os.path.isfile(forma_glb):
+    if res is None and forma_glb and os.path.isfile(forma_glb) and podskazka is None:
+        why.append('силуэт готовой формы без поворотов VGGT не различает перёд и зад — не применяется')
+    elif res is None and forma_glb and os.path.isfile(forma_glb):
         try:
-            res = provesti_silyuetom(names, fotos, forma_glb, r)
+            res = provesti_silyuetom(names, fotos, forma_glb, r, podskazka)
             got = vzyat_vidy(res['vidy'], res['poses'], r)
             if len(got) >= 2:
                 otvet['istochnik'] = 'silhuet'

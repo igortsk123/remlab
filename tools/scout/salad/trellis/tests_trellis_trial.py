@@ -325,6 +325,48 @@ rc, br, summ, log, moved = drv_run(['621.47'])
 ok('годный драйвер — пересадок нет', rc == 0 and moved == [] and summ['nodes'][0]['driver'] == '621.47')
 _g = T.KD.DriverGate('g', ['621.14'], take_slot=lambda: 0, realloc=lambda *a: True, say_fn=lambda *a: None)
 ok('бюджет пересадок исчерпан → стоп, не шлём на негодную', _g.check(0, [{'id': 'i1', 'state': 'running'}], {'gpu': {'driver': '621.14'}}) == 'stop' and not _g.passed)
+
+print('[oom-нода] нехватка памяти на свободной карте → пересадка и один повтор задания (совет 326)')
+_E = 'OutOfMemoryError: CUDA out of memory. Tried to allocate 24.00 MiB. GPU 0 has a total capacity of 31.82 GiB of which 26.47 GiB is free.'
+ok('симптом: свободно в разы больше запрошенного — да; честная нехватка и прочие ошибки — нет',
+   T.KD.oom_na_svobodnoj(_E) and T.KD.oom_na_svobodnoj(_E.replace('24.00 MiB', '1024.00 MiB'))
+   and not T.KD.oom_na_svobodnoj(_E.replace('24.00 MiB', '8.00 GiB').replace('26.47 GiB', '1.10 GiB'))
+   and not T.KD.oom_na_svobodnoj('RuntimeError: shape') and not T.KD.oom_na_svobodnoj(None))
+
+
+def oom_run(bad_nodes, slot=1):
+    br, log, moved = NodeBR(), [], []
+
+    class OomGW(FakeGW):
+        def call(self, method, path, body=None, timeout=60, raw=False):
+            log.append((path, br.n_realloc))
+            code, r = super().call(method, path, body, timeout, raw)
+            if path.startswith('/job/') and br.n_realloc < bad_nodes and isinstance(r, dict):
+                r = {**r, 'status': 'failed', 'error': _E}
+            return code, r
+
+    def realloc(group, iid, why):
+        moved.append(why)
+        br.n_realloc += 1
+        return True
+
+    d = tempfile.mkdtemp(prefix='tt-oom-')
+    make_inputs(d)
+    gate = lambda group, say_fn: T.KD.BadNodeGate(group, take_slot=lambda: slot, realloc=realloc, say_fn=say_fn)
+    rc, mg, br, summ = go(d, br=br, gw=OomGW, run_kw={'oom_gate': gate})
+    return rc, br, summ, log, moved
+
+
+rc, br, summ, log, moved = oom_run(1)
+ok('одна плохая нода → пересадка, то же задание повторено на новой и готово', moved == ['bad_node_oom'] and summ['oom_culls'] == 1 and summ['failed'] == 0
+   and all(j['status'] == 'done' for j in summ['jobs']) and summ['bad_node_oom'][0]['error'] == _E and [n for p, n in log if p == '/generate'][:2] == [0, 1],
+   f'{moved} {summ.get("failed")} {summ.get("stopped_by")} {[j["status"] for j in summ["jobs"]]}')
+rc, br, summ, log, moved = oom_run(9)
+ok('повтор тоже упал по памяти на свободной карте → стоп, не жжём деньги', summ['stopped_by'] == 'bad_node_oom' and len(moved) == 1 and br.stops
+   and len([p for p, _ in log if p == '/generate']) == 2, f'{summ.get("stopped_by")} {moved} {log[-4:]}')
+rc, br, summ, log, moved = oom_run(9, slot=0)
+ok('бюджет пересадок исчерпан → стоп с первым же случаем', summ['stopped_by'] == 'bad_node_oom' and moved == [] and br.stops)
+
 ok('профиль пути называет негодный драйвер, mv_driver включает проверку',
    '621.14' in _REAL_PROF('mesh_pixal3d')['bad_drivers_mv'] and "TT.BAD_DRIVERS_KEY = 'bad_drivers_mv'" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mv_driver.py'), encoding='utf-8').read())
 

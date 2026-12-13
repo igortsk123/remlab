@@ -3,12 +3,12 @@ tier: 1
 topic: mesh-run
 scope: Прогон мешей — РАБОЧИЙ вариант, старт, остановка
 tier2: "../domain/mesh-run-playbook.md"
-updated: 2026-12-12
+updated: 2026-12-13
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-09
+last_verified: 2026-12-13
 review_after: 2027-01-09
 ---
 
@@ -20,9 +20,9 @@ review_after: 2027-01-09
 > ниже — ИСТОРИЯ Hunyuan: группа снята 07.11, волн нет (`wave_guard` — `stopped_by_owner`, 02.12).
 
 ## История: вариант Hunyuan (образ с 23.10)
-- Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:42`), 0,92 ₽/меш (ADR-0370); детали — Tier 2. Деньги — [[mesh-pool]].
+- Образ `mesh-hunyuan:memtrim-d8c51952` (`tools/scout/salad/migrate_groups.py:44`), 0,92 ₽/меш (ADR-0370); детали — Tier 2. Деньги — [[mesh-pool]].
 
-> **Настройки (12.12):** «одно фото» = граф шаблона ComfyUI (`tools/scout/konveyer/shag_gen.py`: форма 1536, Remesh 768,
+> **Настройки (12.12):** «одно фото» = граф шаблона ComfyUI (`tools/scout/salad/trellis/worker_trellis.py:COMFY_PROMPT`: форма 1536, Remesh 768,
 > сглаживание 20, 700 тыс. граней, текстура 4096); «несколько фото» = Python `pixal3d`. Числа — Tier 2 § 0.
 
 > **Путь С (09.12):** пакет = запуск пробы по шаблону владельца (SHA графа в отчёте); ковёр и картина — не меш нейросетью (урок 1274).
@@ -39,10 +39,9 @@ review_after: 2027-01-09
 ## Запреты (каждый уже стоил денег или часов)
 - **НЕ собирать снимок очереди руками** и не обнулять курсор: он позиционный, новый снимок
   переставит сделанные меши (`tools/scout/mesh_wave_start.sh`).
-- **НЕ `kill -9` / `pkill -f`** по конвейеру (сироты, убьёт сессию).
+- **НЕ `kill -9` / `pkill -f`** по конвейеру (сироты).
 - **НЕ менять образ/ресурсы/GPU у живой группы** — только новой (`tools/scout/salad/recreate_group.py`; ADR-0154). **НЕ удалять с приёмника мимо API** (ADR-0178). **НЕ лечить цвет перегоном
-  по seed** — он уходит только в форму (ADR-0145).
-
+  по seed** — уходит в форму (ADR-0145).
 
 **Tier 2:** `../domain/mesh-run-playbook.md` (чек-лист, остановка, тупики с ценой) ·
 [[mesh-pipeline]] · [[mesh-pool]] · [[mesh-owner-audit]] · [[pipeline-order]].

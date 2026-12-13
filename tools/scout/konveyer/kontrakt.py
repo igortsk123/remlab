@@ -32,6 +32,7 @@ IMYA_FAYLA = {
     'rgba': 'rgba.png',
     'glb_syroy': 'glb_syroy.glb',
     'glb_forma': 'glb_forma.glb',
+    'glb_postavlen': 'glb_postavlen.glb',
     'glb_shvy': 'glb_shvy.glb',
     'glb_cvet': 'glb_cvet.glb',
     'glb': 'glb.glb',
@@ -39,6 +40,8 @@ IMYA_FAYLA = {
     'list': 'list.jpg',
 }
 FAYLY = tuple(IMYA_FAYLA)
+# поставленный файл шага forma (размер карточки и поворот есть, приёмку не прошёл) — единственное, что идёт дальше и при «не проверено»
+MOZHNO_BEZ_PROVERKI = ('glb_postavlen',)
 
 SHAGI_PO_UMOLCHANIYU = ('put', 'gen', 'forma', 'cvet', 'upak', 'list')           # порядок живёт в shagi.json; это запас для тестов
 POLYA_OT_SHAGA = ('vhod', 'put', 'gen')                                          # поля паспорта верхнего уровня, которые может отдать шаг
@@ -177,6 +180,7 @@ class Tovar:
     fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
     popytka: dict = dataclasses.field(default_factory=dict)                     # параметры текущей попытки по шагам {шаг: {...}}; ставит run.py (петля переделки), шаг читает свою часть
     razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
+    postavlen_pri_neproverennom: bool = True                                    # False — за формой платный шаг по её файлу: при «не проверено» вход не менять
     ubrano: dict = dataclasses.field(default_factory=dict)                      # путь убранного чисткой файла → sha (chistka.py); ставит run.py
 
     def korotkij(self) -> str:
@@ -242,7 +246,7 @@ class Rezultat:
             raise KontraktError(f'статус {self.status!r} не из {STATUSY}')
         if self.status != 'proshla' and not str(self.prichina).strip():
             raise KontraktError(f'статус {self.status} без причины')
-        if self.status == 'ne_provereno' and self.vyhod:
+        if self.status == 'ne_provereno' and set(self.vyhod) - set(MOZHNO_BEZ_PROVERKI):
             raise KontraktError('ne_provereno не может отдавать файлы (непроверенное не должно выглядеть проверенным)')
         for imya, put in self.vyhod.items():
             if imya not in IMYA_FAYLA:

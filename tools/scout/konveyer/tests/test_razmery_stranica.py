@@ -1,0 +1,85 @@
+"""Страница магазина — последний источник размера (TG 5667, З5): разбор «Габариты (ШхГхВ)», divan.ru «Размеры: Длина… Ширина…», 404 = «ждёт размера», сбой сети ≠ «нет размера»,
+подставных значений нет. Без сети и БД: страницы — строки (куски настоящих страниц 13.12)."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..')))
+from tools.scout.konveyer import razmery_istochniki as RI  # noqa: E402
+from tools.scout.konveyer import razmery_stranica as RS  # noqa: E402
+
+GDESLON = 'https://xf.gdeslon.ru/cm/d96529b09e/?mid=114082&goto=https%3A%2F%2FDIVANBOSS.RU%3A443%2Fstenki%2Fgostinaya-boss-standart-1%2F%21kashemir%2F&erid=2Sx'
+STENKA = '<html><script>var a=1</script><body>Размер 180х200 <div>Габариты (ШхГхВ)</div> 143x40x45 см Материалы ЛДСП 16 мм</body></html>'
+KROVAT = ('<body>Габаритные Дополнительные Спальное место: Ширина 200 см х Длина 200 см х Высота 33 см Размеры: Длина 217 см х Ширина 221 см '
+          'Высота изголовья: 95 см Материал корпуса: ДВП</body>')
+KROVAT_VARIANTY = '<body>Размеры: Длина 217 см х Ширина 221 см Высота изголовья: 95 см 110 см 130 см Материал</body>'
+
+
+def _db(tablicy: dict):
+    def db(sql):
+        for t, rows in tablicy.items():
+            if f'from {t} ' in sql:
+                return rows
+        return []
+    return db
+
+
+def test_adres_iz_partnerskoj_ssylki():
+    assert RS.adres_stranicy(GDESLON) == 'https://divanboss.ru/stenki/gostinaya-boss-standart-1/!kashemir/'     # goto, хост в нижнем регистре, порт 443 убран
+    assert RS.adres_stranicy('https://www.divan.ru/product/abc') == 'https://www.divan.ru/product/abc'
+    assert RS.adres_stranicy('') == '' and RS.adres_stranicy('ftp://x/y') == '' and RS.adres_stranicy('не ссылка') == ''
+
+
+def test_gabarity_shgv_po_bukvam():
+    assert RS.razmery_iz_teksta(RS.tekst_stranicy(STENKA)) == {'sh': 143.0, 'g': 40.0, 'v': 45.0}
+    assert RS.razmery_iz_teksta('Габариты (ШхВхГ) 100×50×30 см') == {'sh': 100.0, 'v': 50.0, 'g': 30.0}          # порядок осей — по подписи, не по привычке
+    assert RS.razmery_iz_teksta('Габариты (ДхШхВ) 100x50x30 см') == {}                                      # подпись не ШГВ — не угадываем
+    assert RS.razmery_iz_teksta('Габариты (ШхГхВ) 143,5x40x45 см') == {'sh': 143.5, 'g': 40.0, 'v': 45.0}
+    assert RS.razmery_iz_teksta('нет цифр') == {}
+
+
+def test_divan_krovat_dlina_shirina_vysota_izgolovya():
+    assert RS.razmery_iz_teksta(RS.tekst_stranicy(KROVAT)) == {'g': 217.0, 'sh': 221.0, 'v': 95.0}              # «Ширина 200 / Длина 200» спального места не путаем с «Размеры»
+    assert RS.razmery_iz_teksta(KROVAT_VARIANTY) == {'g': 217.0, 'sh': 221.0}                                  # «95 110 130» — варианты, высоты нет
+
+
+def test_prochitat_statusy():
+    assert RS.prochitat(GDESLON, lambda u: STENKA)['status'] == 'est'
+    assert RS.prochitat(GDESLON, lambda u: None)['status'] == 'net_stranicy'                                    # 404 — товар снят
+    assert RS.prochitat(GDESLON, lambda u: '<body>без цифр</body>')['status'] == 'net_cifr'
+    assert RS.prochitat('', lambda u: STENKA)['status'] == 'net_adresa'
+    seen = []
+    RS.prochitat(GDESLON, lambda u: seen.append(u) or STENKA)
+    assert seen == ['https://divanboss.ru/stenki/gostinaya-boss-standart-1/!kashemir/']                         # читаем страницу магазина, а не партнёрский редирект
+
+
+def test_dopolnit_dobavlyaet_tolko_nedostayushchee_i_chain_dobirayet():
+    dop = {'razmery': {'1:1': {'sh': 143, 'v': 45}, '1:2': {'sh': 100, 'g': 40, 'v': 80}, '1:3': {'sh': 23, 'v': 220}, '1:4': {'sh': 221, 'g': 217}}}
+    adresa = {'1:1': GDESLON, '1:2': GDESLON, '1:3': 'https://shop.example/stellazh/', '1:4': 'https://www.divan.ru/product/krovat'}
+    stranicy = {GDESLON: STENKA, 'https://shop.example/stellazh/': None, 'https://www.divan.ru/product/krovat': KROVAT, 'https://divanboss.ru/stenki/gostinaya-boss-standart-1/!kashemir/': STENKA}
+    itog = RS.dopolnit(dop, list(dop['razmery']), {}, fetch=lambda u: stranicy.get(u), adresa=adresa, say=lambda *a: None)
+    assert '1:2' not in itog['nashli'] and '1:2' not in dop['razmery_stranicy']                                  # три меры уже есть — страницу не читаем
+    assert itog['nashli']['1:1'] == {'sh': 143.0, 'g': 40.0, 'v': 45.0} and itog['net_stranicy'] == ['1:3']      # снятый товар — «ждёт размера», ничего не подставлено
+    assert dop['razmery_stranicy']['1:1']['istochnik'].startswith('страница магазина https://divanboss.ru/')
+    assert RI.dobrat(dop['razmery']['1:1'], '1:1', dop) == {'sh': 143, 'v': 45, 'g': 40.0, 'istochnik': {'g': dop['razmery_stranicy']['1:1']['istochnik']}}   # чужие меры не тронуты, у новой — адрес
+    z = RI.dobrat(dop['razmery']['1:3'], '1:3', dop)
+    assert z == {'sh': 23, 'v': 220}                                                                              # глубина осталась пустой: подставных нет
+    z4 = RI.dobrat(dop['razmery']['1:4'], '1:4', dop)
+    assert (z4['sh'], z4['g'], z4['v']) == (221, 217, 95.0)                                                       # кровать: высоту дала страница
+
+
+def test_set_ne_prochitali_ne_ravno_net_razmera():
+    def padaet(u):
+        raise OSError('timeout')
+    dop = {'razmery': {'1:1': {'sh': 143, 'v': 45}}}
+    itog = RS.dopolnit(dop, ['1:1'], {}, fetch=padaet, adresa={'1:1': GDESLON}, say=lambda *a: None)
+    assert itog['ne_prochitali'] == {'1:1': 'timeout'} and itog['net_stranicy'] == [] and not dop.get('razmery_stranicy')
+
+
+def test_gotovaya_zapis_ne_perechityvayetsya_i_adresa_iz_bazy():
+    dop = {'razmery': {'1:1': {'sh': 143, 'v': 45}}, 'razmery_stranicy': {'1:1': {'g': 40.0, 'istochnik': 'чертёж'}}}
+    assert RS.nuzhny(['1:1'], dop) == []
+    assert RS.adresa_tovarov(['1:1', 'левое'], _db({'room_catalog': [('1:1', 'https://a/')], 'products': [('1:1', 'https://b/'), ('1:2', 'https://c/')]})) == {'1:1': 'https://a/', '1:2': 'https://c/'}
+    with pytest.raises(RuntimeError):
+        RS.adresa_tovarov(['1:1'], lambda sql: (_ for _ in ()).throw(RuntimeError('база')))                        # база не ответила — падаем, а не теряем адрес молча

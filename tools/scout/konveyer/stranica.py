@@ -32,8 +32,8 @@ SLIM = os.path.abspath(os.path.join(HERE, '..', '..', 'assets', 'glb_slim.py'))
 with open(os.path.join(HERE, '..', 'rules', 'model-ves.json'), encoding='utf-8') as _f:
     LIM = int(json.load(_f)['limit_bajt'])      # модель на странице ≤5 МБ (P-040): тот же файл, что у shag_upak
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
-MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_syroy')
-FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_syroy': 'glb_syroy.glb'}
+MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
+FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_postavlen': 'glb_postavlen.glb', 'glb_syroy': 'glb_syroy.glb'}
 SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
 KOD_FORMY = {
     'proporcii': 'пропорции не как у товара',
@@ -56,6 +56,10 @@ ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_drive
     'no_health': 'сервер не запустился',
     'warm_failed': 'сервер не запустился',
     'not_ready': 'сервер не запустился',
+    'obraz_ne_zagruzilsya': 'сервер не успел',     # площадка Clore (`clore/clore_driver.py`)
+    'mashina_mertva': 'сервер перестал отвечать',
+    'zakaza_net': 'сервер перестал отвечать',
+    'zakaz_ne_poyavilsya': 'сервер не запустился',
 }
 GRUPPY = (  # порядок на странице; (ключ, заголовок, пояснение)
     ('gotovo', 'Прошли проверки — посмотреть глазами', 'Программа ошибок не нашла. Годится или нет — решаем глазами.'),
@@ -171,6 +175,8 @@ def nadpis_generacii(pr: str) -> str:
         return 'запуск сорвался'
     if 'no_health' in pr:
         return 'сервер не запустился'
+    if 'группа остановлена: money' in pr:          # прогон кончился по потолку раньше, чем дошла очередь товара
+        return 'потолок денег'
     if 'нужна машина' in pr:
         return 'ещё не запускали'
     if 'потолок' in pr:

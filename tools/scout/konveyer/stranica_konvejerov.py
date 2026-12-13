@@ -59,7 +59,9 @@ PEREPROVERKA = 'брак — перепроверяем новым правил�
 ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas')
+PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
+NET_POSTANOVKI = 'Без размера и поворота.'
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -164,7 +166,35 @@ def korobka(vidimye: list[dict]) -> bool:
     return bool(vidimye) and bool(vidimye[-1].get('zapas'))
 
 
-def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) -> None:
+def beret_postavlennuyu(klyuch: str) -> bool:
+    """Берёт ли конвейер вкладки файл, поставленный при браке (`glb_postavlen` в `zamena_vhoda` его shagi). К2 не берёт: дальше у него идёт сырая сетка."""
+    put = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shagi.json' if klyuch == 'k1' else f'shagi-{klyuch}.json')
+    if not os.path.isfile(put):
+        return True
+    with open(put, encoding='utf-8') as f:
+        return 'glb_postavlen' in (json.load(f).get('zamena_vhoda') or {}).values()
+
+
+def postavlena(d: dict, beret: bool = True) -> bool:
+    """Паспорт: шаг forma выставил размер по карточке и поворот — прошёл, не применим (плоская вещь, модель кодом) или при браке записал поставленный файл, и конвейер
+    берёт его дальше (`beret`). Иначе по цепочке идёт сырая сетка нейросети (`zamena_vhoda`)."""
+    fajly = {'glb_forma', 'glb_postavlen'} if beret else {'glb_forma'}
+    return any(s.get('imya') == 'forma' and (s.get('status') in ('proshla', 'ne_primenyaetsya') or fajly & set(s.get('vyhod') or {}))
+               for s in d.get('shagi') or [])
+
+
+def bez_postanovki(t: dict) -> None:
+    """Модель без постановки «годной» не бывает — ни по паспорту, ни по решению человека (директор 13.12: столы приняты глазом при 0,95 м вместо 2 м)."""
+    for v in t['versii'].values():
+        if v.get('postavlena') is not False or v.get('zapas') or v.get('gruppa') == 'ne3d':
+            continue
+        if v['vid'] == 'ok':
+            v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
+        elif NET_POSTANOVKI not in v['pochemu']:
+            v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
+
+
+def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
         print('паспорт не читается:', p, flush=True)
@@ -182,13 +212,13 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 continue
             v = versiya(t, put, sha(put))
             vid, pochemu, g = sut_pasporta(nomer, d, kart, True)
-            v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
+            v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True, postavlena=bool(v.get('postavlena')) or postavlena(d, beret))
             if m and m[0] == 'glb' and m[1] != put:
                 v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
             f = S.fajly_pasporta(papka, d)
             t['razmery'] = ZP.razmery(nomer, d, {}) or t.get('razmery')
             t['vyrezka'] = f.get('rgba') or (d.get('vhod') or {}).get('rgba') or t.get('vyrezka')
-            forma = f.get('glb_forma')
+            forma = f.get('glb_forma') or (f.get('glb_postavlen') if beret else None)
             if forma:                                                            # шаг forma уже поставил модель: дальше показываем из неё сделанное
                 v['poza_formy'] = True
                 v['forma'] = forma
@@ -200,6 +230,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 put = os.path.join(papka, z.get('fayl') or '')
                 if z and os.path.isfile(put):
                     po = z['pochemu'][:1].upper() + z['pochemu'][1:]
+                    if S.nadpis_generacii(str(S.shag_stop(spisok[-1][1]).get('prichina') or '')) == 'потолок денег':
+                        po = 'Не дошёл: потолок денег.'              # коробка из прежнего прогона, а кончилось дело деньгами свежего
                     if z.get('razmer_neizvesten') or po.endswith('(без размеров)'):      # второе — паспорта, записанные до признака
                         po = RAZMER_NEIZVESTEN + po.removesuffix(' (без размеров)')
                     versiya(t, put, sha(put)).update(vid='?', pochemu=otkaz_slovami(po, nomer), zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
@@ -225,8 +257,12 @@ def brak_peredelannyh(t: dict) -> None:
 
 
 def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyazki: dict, podskazka: str | None = None) -> dict | None:
-    """Модель, о которой строка решения: названная в `glb`; иначе самая новая из тех, что уже были на странице (человек судил о виденном). Привязка запоминается —
-    строка без `glb` не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели, которую никто не смотрел."""
+    """Модель, о которой строка решения: `sha_glb` (12 знаков из имени файла модели на странице), иначе `glb`; иначе самая новая из тех, что уже были на странице
+    (человек судил о виденном). Привязка запоминается — строка без ссылки не переезжает на модель, пришедшую позже: иначе «годен» спрятал бы брак ради модели,
+    которую никто не смотрел. Строка человека без ссылки, когда на странице ничего не видели (сборка без памяти), — ни к какой модели (директор 13.12)."""
+    if z.get('sha_glb'):
+        metka = str(z['sha_glb'])[:12]
+        return next((v for s, v in t['versii'].items() if metka in (s, v.get('sha_gotovoj'))), None)
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
@@ -237,11 +273,25 @@ def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyaz
         privyazki.setdefault(klyuch, v['sha'])                                      # список переписали — решение остаётся при своей модели
     if klyuch not in privyazki:
         ryad = po_poryadku(t)
-        videl = [v for v in ryad if v['sha'] in vidennye] or ryad
+        videl = [v for v in ryad if v['sha'] in vidennye] or ([] if chelovek(z) else ryad)
         if not videl:
             return None
         privyazki[klyuch] = videl[-1]['sha']
     return t['versii'].get(privyazki[klyuch])
+
+
+def chelovek(z: dict) -> bool:
+    return str(z.get('kto') or '').lower() in ODOBRYAYUT
+
+
+def pometit_prezhnee(t: dict) -> None:
+    """Решение человека есть, а к какой модели — неизвестно: ни одна модель без своего решения не «годна» и не «брак» — «на проверке»."""
+    for v in t['versii'].values():
+        if v.get('zapas') or str(v.get('proverka') or '').startswith('глазами'):
+            continue
+        programma = str(v.get('pochemu') or '')
+        hvost = f' Программа: {programma}' if programma and programma != NE_PROVERENA and PREZHNYAYA not in programma else ''
+        v.update(vid='?', proverka='', pochemu=PREZHNYAYA + hvost)
 
 
 def novaya_proverka(v: dict, z: dict) -> None:
@@ -272,23 +322,26 @@ def prostymi(tekst: str) -> str:
 
 def reshenie(t: dict, v: dict | None, z: dict) -> None:
     """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Причина без `itog` уточняет текст."""
-    chelovek = str(z.get('kto') or '').lower() in ODOBRYAYUT
+    ot_cheloveka = chelovek(z)
     pochemu = z.get('pochemu') or ''
-    pochemu = pochemu if chelovek else prostymi(pochemu)
+    pochemu = pochemu if ot_cheloveka else prostymi(pochemu)
     if v is None:
+        if ot_cheloveka and z.get('itog') and t['versii']:          # модели есть, а судили о другой: решение не переносим
+            t['prezhnee'] = True
+            return
         t['pochemu'] = pochemu or t['pochemu']
         return
     if z.get('etap'):
         v['etap'] = str(z['etap'])
-    if not chelovek and v['iz_pasporta']:
+    if not ot_cheloveka and v['iz_pasporta']:
         return
     if not z.get('itog'):
         v['pochemu'] = pochemu or v['pochemu']
         return
     vid = ITOG_SLOVOM.get(z['itog'], '?')
-    zapasnaya = {'ok': 'Принят глазами.' if chelovek else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
-    v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if chelovek else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and chelovek)
-    if chelovek and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
+    zapasnaya = {'ok': 'Принят глазами.' if ot_cheloveka else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
+    v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if ot_cheloveka else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and ot_cheloveka)
+    if ot_cheloveka and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
         v['nastoyashchij'] = True
 
 
@@ -370,7 +423,7 @@ def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
-    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha)
+    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(k.get('klyuch') or ''))
     for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):
         nomer = nomer_iz_puti(put)
         if nomer and est_model(put) and time.time() - os.path.getmtime(put) >= MOLODOJ:
@@ -391,6 +444,10 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
+    for t in tovary.values():
+        if t.get('prezhnee'):
+            pometit_prezhnee(t)
+        bez_postanovki(t)
     if k.get('bez_goloj_formy'):
         ubrat_golye(tovary, sha, out)                                              # после решений: строка о форме не должна переехать на другую модель
     return tovary
@@ -823,7 +880,9 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
     zapisat_zamenoj(os.path.join(out, 'index.html'), html)
     if spisok and nastrojka.get('schet_papka'):
-        pisat_schet(os.path.expanduser(nastrojka['schet_papka']), scheta, len(spisok))
+        shtatnaya = os.path.expanduser(nastrojka.get('shtatnaya') or '')         # проверочная сборка пишет счёт к себе: обход и прогоны читают только штатный
+        svoya = not shtatnaya or os.path.realpath(out) == os.path.realpath(shtatnaya)
+        pisat_schet(os.path.expanduser(nastrojka['schet_papka']) if svoya else out, scheta, len(spisok))
     return itog
 
 

@@ -12,3 +12,5 @@ mapbox-earcut
 aiohttp
 pygltflib
 pytest
+# копия формы для поиска позы (poza_poisk_granej): тест test_poza_k3
+fast-simplification

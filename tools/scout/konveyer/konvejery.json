@@ -1,5 +1,6 @@
 {
   "_": "Источники страницы конвейеров (stranica_konvejerov.py, владелец TG 5250). Пути с ~ и *. itogi — строка на решение: {nomer, itog: годен|брак|не проверен, pochemu, glb, foto, kto}; kto директор|владелец — решение человека, без kto — запись программы конвейера.",
+  "shtatnaya": "/mnt/hdd/remlab-logs/T-20261212-konvejery/stranica",
   "sayt": {"host": "root@89.167.127.0", "papka": "/opt/remlab/test/share/konvejery", "url": "https://remont-lab.online/test/share/konvejery/"},
   "foto_mcp": "/mnt/hdd/remlab-logs/T-20261212-konvejery/foto-mcp",
   "pered": ["/home/pakar/remlab-logs/T-20261212-24/postavit/res/*.json"],

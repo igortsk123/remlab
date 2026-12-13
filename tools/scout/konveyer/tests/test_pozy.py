@@ -178,6 +178,76 @@ def test_poisk_silueta_nahodit_ugol():                                          
         assert v >= 0.95 and abs(a - az) <= 4 and abs(e - el) <= 4, (az, el, a, e, v)
 
 
+def _glb(path):
+    """Ящик сцены как GLB (Y вверх, перёд +Z) — обратный переход к тому, что делает `etalon`."""
+    trimesh = pytest.importorskip('trimesh')
+    rng = np.random.default_rng(1)
+    chasti = [(np.zeros(3), np.array([0.775, 0.5, 0.18])), (np.array([-0.4, -0.8, 0.1]), np.array([0.375, 0.3, 0.08]))]
+    mir = G.normalize_cloud(np.concatenate([_poverkhnost(c, h, 4000, rng) for c, h in chasti]))
+    X = yashchik()
+    lo, hi = X.min(0), X.max(0)
+    boxes = []
+    for c, h in chasti:
+        ugly = np.array([c + h * np.array([x, y, z]) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+        w = G.normalize_cloud(np.concatenate([ugly, [lo, hi]]))[:8]
+        boxes.append(trimesh.PointCloud(np.stack([w[:, 0], w[:, 2], -w[:, 1]], 1)).convex_hull)
+    trimesh.util.concatenate(boxes).export(path)
+    return mir
+
+
+def test_silyuet_formy_s_podskazkoj_vggt():
+    pp = papka('forma')
+    views, vg, _ = scena(pp, [0, 40])
+    forma = os.path.join(pp, 'forma.glb')
+    _glb(forma)
+    fotos = {v['view']: G.photo(v['path']) for v in views}
+    names = [v['view'] for v in views]
+    verno = {'v0.png': G.cam(0, 0), 'v1.png': G.cam(40, 10)}
+    rul = {**RUL, 'tilt_umolch': 0}                                               # кадры сцены сняты без наклона вертикали
+    res = P.provesti_silyuetom(names, fotos, forma, rul, verno)
+    assert abs(res['vidy'][1]['az'] - 40) <= 6 and res['vidy'][1]['vzyat'], res['vidy']
+    chuzhoe = {'v0.png': G.cam(0, 0), 'v1.png': G.cam(-140, 10)}                 # подсказка «сзади»: искать можно только там
+    res = P.provesti_silyuetom(names, fotos, forma, rul, chuzhoe)
+    assert abs((res['vidy'][1]['az'] + 140 + 180) % 360 - 180) <= RUL['okno_podskazki'], res['vidy']
+
+
+def test_vggt_ne_proshel_pozy_po_forme_vhod_mv_sobran():
+    pp = papka('po-forme')
+    views, vg, _ = scena(pp, [0, 40])
+    forma = os.path.join(pp, 'forma.glb')
+    _glb(forma)
+    vg['pts'] = np.random.default_rng(3).uniform(-1, 1, vg['pts'].shape).astype(np.float32)      # облако VGGT негодно, повороты верные
+    cut = os.path.join(pp, 'cut.rgba.png')
+    Image.new('RGBA', (8, 8), (1, 2, 3, 255)).save(cut)
+    mv = papka('po-forme-mv')
+    r = P.posty('112923:9', views, cut, {}, mv, {**RUL, 'tilt_umolch': 0}, forma_glb=forma, zapusk=lambda paths, rr: vg)
+    assert r['status'] == 'ok' and r['istochnik'] == 'silhuet', r
+    assert 'VGGT: годных кадров' in r['prichina'] and os.path.isfile(os.path.join(mv, '112923_9.rgba.png')), r
+
+
+def test_silyuet_formy_bez_vggt_ne_primenyaetsya():
+    pp = papka('bez-vggt')
+    views, _, _ = scena(pp, [0, 40])
+    forma = os.path.join(pp, 'forma.glb')
+    _glb(forma)
+
+    def upal(paths, rr):
+        raise RuntimeError('нет весов')
+    r = P.posty('112923:6', views, os.path.join(pp, 'v0.png'), {}, papka('bez-vggt-mv'), RUL, forma_glb=forma, zapusk=upal)
+    assert r['status'] == 'ne_poschitano' and 'не различает перёд и зад' in r['prichina'], r
+
+
+def test_forma_dlya_poz_iz_papok():
+    from tools.scout.konveyer import shag_put as SP
+    a, b = papka('formy-a'), papka('formy-b')
+    for p in (os.path.join(b, '112923_7-1024-42-0.glb'), os.path.join(b, '112923_70.glb')):
+        with open(p, 'wb') as f:
+            f.write(b'x')
+    assert SP._forma_dlya_poz('112923:7', {'pozy_formy': [a, b]}) == os.path.join(b, '112923_7-1024-42-0.glb')
+    assert SP._forma_dlya_poz('112923:7', {'pozy_forma': {'112923:7': '/x.glb'}, 'pozy_formy': [b]}) == '/x.glb'
+    assert SP._forma_dlya_poz('112923:8', {'pozy_formy': [a, b]}) == '' and SP._forma_dlya_poz('112923:7', {}) == ''
+
+
 def test_pravila_v_json_a_ne_v_kode():
     r = P.pravila()
     assert r['iou_min'] == 0.85 and r['heavy_gb'] == 4 and r['vggt_dir'].endswith('models/vggt') and not r['vggt_dir'].startswith('~')

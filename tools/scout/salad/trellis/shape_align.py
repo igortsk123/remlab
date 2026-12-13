@@ -13,6 +13,7 @@
 """
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -23,6 +24,31 @@ FOV_RAD = 0.35          # камера поиска позы (≈20°): масш
 
 GRID_YAW, GRID_PITCH, GRID_STEP = 24, 12, 4   # совместный перебор вокруг стороны, найденной fit_photo, градусы
 GRID_TIE = 0.003                              # равные по IoU позы: берём меньший поворот
+PRAVILA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'rules', 'pozy.json')
+
+
+def granej_poiska() -> int:
+    """Выключатель `poza_poisk_granej` (rules/pozy.json): до скольких граней упростить копию формы для ПОИСКА позы; 0 или нет правил — ищем по всей форме."""
+    try:
+        with open(os.environ.get('POZY_RULES') or PRAVILA, encoding='utf-8') as f:
+            return int(json.load(f).get('poza_poisk_granej', 0))
+    except (OSError, ValueError):
+        return 0
+
+
+def uproshit(verts, faces, n: int | None = None) -> tuple:
+    """Копия (вершины, грани) для поиска позы: не больше ≈ n граней (`None` — по правилу). Нет библиотеки упрощения — форма как есть (медленнее, не хуже)."""
+    v, f = np.asarray(verts), np.asarray(faces)
+    n = granej_poiska() if n is None else n
+    if n <= 0 or len(f) <= n:
+        return v, f
+    try:
+        import fast_simplification
+    except ImportError:
+        print('fast_simplification не установлен — поиск позы по всей форме (медленнее)', file=sys.stderr)
+        return v, f
+    sv, sf = fast_simplification.simplify(v.astype(np.float32), f, target_reduction=1 - n / len(f))
+    return np.asarray(sv, dtype=np.float64), np.asarray(sf)
 
 
 def joint_pose(verts, faces, rgba, fov: float, dist: float, fit: dict) -> dict:
@@ -86,10 +112,11 @@ def align(mesh, rgba, fov: float = FOV_RAD, min_iou: float = W.MIN_FIT_IOU) -> t
     import trimesh
     dist = float(0.5 / np.tan(fov / 2.0))
     square = W.crop_square_rgba(rgba)
-    fit = joint_pose(mesh.vertices, mesh.faces, square, fov, dist, W.fit_photo(mesh.vertices, mesh.faces, square, fov, dist))
+    V, F = uproshit(mesh.vertices, mesh.faces)                          # поиск — по копии, поворачиваем ниже ПОЛНУЮ форму
+    fit = joint_pose(V, F, square, fov, dist, W.fit_photo(V, F, square, fov, dist))
     R = W.rot_x(fit['pitch_deg']) @ W.rot_y(fit['yaw_deg']) @ W.rot_x(fit['up_deg'])          # тот же порядок, что в `to_cube`
     pose = {'yaw_deg': fit['yaw_deg'], 'pitch_deg': fit['pitch_deg'], 'up_deg': fit['up_deg'], 'iou': round(float(fit['iou']), 4), 'joint': fit['joint'], 'iou_stepwise': fit.get('iou_stepwise'),
-            'iou_by_yaw': fit.get('iou_by_yaw'), 'iou_by_up': fit.get('iou_by_up'), 'fov_rad': fov, 'R': np.asarray(R).tolist()}
+            'iou_by_yaw': fit.get('iou_by_yaw'), 'iou_by_up': fit.get('iou_by_up'), 'fov_rad': fov, 'poisk_granej': len(F), 'R': np.asarray(R).tolist()}
     if fit['iou'] < min_iou:
         return None, pose
     return trimesh.Trimesh(vertices=turn(mesh.vertices, R), faces=mesh.faces, process=False), pose

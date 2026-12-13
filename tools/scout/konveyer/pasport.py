@@ -75,7 +75,7 @@ def proverit_pasport(d: dict) -> list[str]:
             bad.append(f'шаг {im}: статус {z.get("status")} без причины')
         if z.get('status') == 'proshla' and not z.get('vhod_sha'):
             bad.append(f'шаг {im}: «прошла» без хеша входа')
-        if z.get('status') == 'ne_provereno' and z.get('vyhod'):
+        if z.get('status') == 'ne_provereno' and set(z.get('vyhod') or {}) - set(K.MOZHNO_BEZ_PROVERKI):
             bad.append(f'шаг {im}: ne_provereno с файлами')
         for imya_f, pair in (z.get('vyhod') or {}).items():
             if not (isinstance(pair, list) and len(pair) == 2 and K.SHA_RE.match(str(pair[1]))):
@@ -147,7 +147,7 @@ class Pasport:
         """Логическое имя файла → абсолютный путь по записям шагов (позднее перекрывает раннее). Для `Tovar.fayly`."""
         out = {}
         for z in self.d['shagi']:
-            if z['status'] in ('proshla', 'ne_proshla', 'ne_primenyaetsya'):
+            if z['status'] in K.STATUSY:                    # у «не проверено» выходы бывают только из K.MOZHNO_BEZ_PROVERKI
                 for imya, (put, _sha) in (z.get('vyhod') or {}).items():
                     out[imya] = self.abs_put(put)
         return out
