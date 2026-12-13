@@ -17,7 +17,7 @@ import { readFileSync, existsSync, readdirSync, writeSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { runChecks, THRESHOLD_KEYS } from "./memory-audit.mjs";
 import {
-  transcriptFromInput, mayHoldRules, onlyOwn, porcelainPath, isOwn, ownRulesEdits, parseStrazh, strazhVerdict,
+  transcriptFromInput, onlyOwn, porcelainPath, isOwn, ownRulesEdits, parseStrazh, strazhVerdict,
   runStrazh, strazhAnswer, strazhNotFound, STRAZH_REL, defaultStrazhCmd, dropForeignProblems, DEFAULT_BLOCK_FIELDS,
 } from "./stop-gate-own.mjs";
 
@@ -109,24 +109,9 @@ const dirtyPaths = dirtyAll.map(porcelainPath);
 const skipNote = transcriptRead?.skipped ? `пропущено строк: ${transcriptRead.skipped} (длиннее предела, свои правки в них не учтены)` : "";
 const withSkip = (reason) => (skipNote ? `${reason} [стенограмма: ${skipNote}]` : reason);
 
-// Стенограмма не прочиталась (длинная/битая/нет) — «свои правки» неизвестны; это НЕ «правок нет» (27.11: у директора 1,29 ГБ → гейт и страж молчали).
-// Директору — блок, если есть что проверять (незакоммиченные файлы правил при --strazh; чужие/свои несохранённые при --own-edits); остальным — предупреждение в stderr.
+// Стенограмма не прочиталась (длинная/битая/нет) — «свои правки» неизвестны; это НЕ «правок нет», поэтому предупреждение видно. Но НЕ блок (T-20261213-gate): в общей копии
+// несохранённое — чужое (данные конвейера, скретч других сессий), и блок на нём не давал директору закончить ни один ход, а исправить это из сессии было нечем.
 if (transcriptRead && !own) {
-  const rulesDirty = dirtyPaths.filter(mayHoldRules);
-  const need = (strazhMode && rulesDirty.length > 0) || (ownMode && changed.length > 0);
-  if (blockMode && process.env.REMLAB_ROLE === "директор" && need) {
-    console.log(
-      JSON.stringify({
-        decision: "block",
-        reason: withSkip(
-          `Гейт: стенограмма не читается: ${transcriptRead.why}. Что правила именно эта сессия, не определить, а в дереве есть несохранённое ` +
-            `(${(strazhMode && rulesDirty.length ? rulesDirty : changed.map(porcelainPath)).slice(0, 3).join(", ")}) — проверка «своих правок» и стража молчать не может: ` +
-            `почини чтение (tools/stop-gate-own.mjs, readOwnEdits) или закоммить/верни эти файлы, затем завершай.`
-        ),
-      })
-    );
-    process.exit(0);
-  }
   const m = `стенограмма не читается: ${transcriptRead.why} — гейт «только свои правки» и строка стража в этом ответе не работают`;
   hookNotes.push(m); // видно владельцу/менеджеру без блока (systemMessage на выходе или строка напоминания), не только stderr
   console.error(`session-reminder: ${m}`);

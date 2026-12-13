@@ -128,49 +128,29 @@ test("п.8 не читается (каталог вместо файла / фа�
   }
 });
 
-test("п.8 гейт: стенограмма не читается → директору БЛОК «стенограмма не читается: причина» (--strazh при файлах правил, --own-edits при несохранённом); остальным — предупреждение, без блока", () => {
+test("п.8 гейт: стенограмма не читается → предупреждение с причиной, БЕЗ блока — и у директора, даже при несохранённых (чужих) файлах правил (T-20261213-gate)", () => {
   const dir = (root) => {
     const d = join(root, "ката-лог");
     mkdirSync(d, { recursive: true });
     return d;
   };
-  { // --strazh: несохранённый файл правил, стенограмма — каталог
-    const { root, cmd } = rulesRepo(GREEN);
-    const r = hook(root, dir(root), DIRECTOR, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]);
-    const d = JSON.parse(r.stdout);
-    assert.equal(d.decision, "block", r.stdout + r.stderr);
-    assert.match(d.reason, /стенограмма не читается: EISDIR/);
-    assert.ok(d.reason.includes("tools/"), d.reason); // git status сворачивает неотслеживаемый каталог: «tools/» может держать файлы правил
-    // не директор / менеджер: без блока, но с предупреждением в stderr
-    for (const env of [{}, { REMLAB_ROLE: "менеджер" }]) {
-      const o = hook(root, dir(root), env, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]);
-      assert.doesNotMatch(o.stdout, /"decision"/, JSON.stringify(env) + o.stdout); // блока нет, но предупреждение ВИДНО в ответе (systemMessage), не только в stderr
-      assert.match(JSON.parse(o.stdout).systemMessage, /стенограмма не читается: EISDIR/);
-      assert.match(o.stderr, /стенограмма не читается: EISDIR/);
+  const warned = (r, re) => {
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /"decision"/, r.stdout);
+    assert.match(JSON.parse(r.stdout).systemMessage, re);
+    assert.match(r.stderr, re);
+  };
+  for (const env of [DIRECTOR, {}, { REMLAB_ROLE: "менеджер" }]) {
+    const { root, cmd } = rulesRepo(RED); // файлы правил не закоммичены, страж красный — чужое: чьё, неизвестно
+    for (const flags of [["--strazh", "--strazh-cmd", cmd, "--own-edits"], ["--own-edits"]]) {
+      warned(hook(root, dir(root), env, flags), /стенограмма не читается: EISDIR/);
     }
-    // только --strazh: решает ОДНО — есть ли несохранённые файлы правил; `?? tools/` (git сворачивает каталог) — возможный файл правил, блок
-    const s = JSON.parse(hook(root, dir(root), DIRECTOR, ["--strazh", "--strazh-cmd", cmd]).stdout);
-    assert.match(s.reason, /стенограмма не читается: EISDIR/);
-    // файла стенограммы нет — тоже блок у директора
-    const m = JSON.parse(hook(root, join(root, "нет.jsonl"), DIRECTOR, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]).stdout);
-    assert.match(m.reason, /файла стенограммы нет/);
-    // путь не передан хуку вовсе
-    const n = JSON.parse(hook(root, undefined, DIRECTOR, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]).stdout);
-    assert.match(n.reason, /не получил путь к стенограмме/);
-  }
-  { // нечего проверять (всё закоммичено) — не блокируем, как раньше
-    const { root, cmd } = rulesRepo(GREEN);
-    spawnSync("git", ["add", "-A"], { cwd: root });
-    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: root });
-    const r = hook(root, dir(root), DIRECTOR, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]);
-    assert.doesNotMatch(r.stdout, /"decision"/, r.stdout); // не блок; «не читается» при этом видно
-    assert.match(r.stdout, /стенограмма не читается/);
-  }
-  { // только --own-edits (без --strazh): в дереве есть несохранённое — директору блок
-    const { root } = mk();
-    const d = JSON.parse(hook(root, dir(root), DIRECTOR, ["--own-edits"]).stdout);
-    assert.equal(d.decision, "block");
-    assert.match(d.reason, /стенограмма не читается/);
+    warned(hook(root, join(root, "нет.jsonl"), env, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]), /файла стенограммы нет/);
+    // без --own-edits (только --strazh): обычный гейт памяти идёт дальше своим текстом, но и тут не блок на неизвестных правках
+    const only = hook(root, dir(root), env, ["--strazh", "--strazh-cmd", cmd]);
+    assert.doesNotMatch(only.stdout, /"decision":"block","reason":"Гейт: стенограмма/, only.stdout);
+    assert.match(only.stderr, /стенограмма не читается: EISDIR/);
+    warned(hook(root, undefined, env, ["--strazh", "--strazh-cmd", cmd, "--own-edits"]), /не получил путь к стенограмме/);
   }
 });
 
@@ -596,8 +576,9 @@ test("гейт на common п.1/п.3: чужой путь стенограммы
   const args = ["--strazh", "--strazh-cmd", cmd, "--own-edits"];
   const a = JSON.parse(hookIn(root, { transcript_path: own }, DIRECTOR, args).stdout); // а) обе стороны на одной машине: голый хук читает сам
   assert.match(a.reason, /просрочено 2/);
-  const b = JSON.parse(hookIn(root, { transcript_path: FOREIGN }, DIRECTOR, args).stdout); // б) «чужой» путь, обёртки нет → блок «не читается»
-  assert.match(b.reason, /стенограмма не читается/);
+  const b = JSON.parse(hookIn(root, { transcript_path: FOREIGN }, DIRECTOR, args).stdout); // б) «чужой» путь, обёртки нет → «не читается» предупреждением, без блока
+  assert.ok(!("decision" in b), JSON.stringify(b));
+  assert.match(b.systemMessage, /стенограмма не читается/);
   const c = JSON.parse(viaWrap(root, { transcript_path: own }, DIRECTOR, args).stdout); // в) обёртка передала список → как в (а)
   assert.match(c.reason, /просрочено 2/);
   assert.doesNotMatch(c.reason, /не читается/);
@@ -651,6 +632,49 @@ test("гейт на common: обёртка сама ломается громк�
   assert.equal(pass.status, 3);
   assert.equal(pass.stdout.trim(), "out");
   assert.equal(pass.stderr.trim(), "err");
-  const raw = spawnSync("python3", [WRAP, "cat"], { encoding: "utf8", input: "не json" });
-  assert.equal(raw.stdout, "не json"); // не JSON — идёт как есть
+});
+
+// ── T-20261213-gate: 13.12 на common гейт директора писал «transcript_path пуст» и блокировал каждый ход ──
+const wrapCat = (input) => JSON.parse(spawnSync("python3", [WRAP, "cat"], { encoding: "utf8", input }).stdout);
+
+test("обёртка: вход пуст / не JSON / без transcript_path → команде уходит целый JSON с причиной (сколько байт, что не так), а гейт предупреждает ею без блока", () => {
+  assert.match(wrapCat("").own_meta.why, /вход хука пуст \(0 байт\)/);
+  assert.match(wrapCat("не json").own_meta.why, /вход хука 9 байт, не JSON: .*transcript_path в нём нет/);
+  assert.match(wrapCat('{"cwd":"/x","hook_event_name":"Stop"}').own_meta.why, /нет transcript_path, поля: cwd, hook_event_name/);
+  const { root } = mk();
+  const r = spawnSync("python3", [WRAP, "node", HOOK, root, "--block", "--own-edits"], { encoding: "utf8", env: envOf(DIRECTOR), input: "" });
+  assert.doesNotMatch(r.stdout, /"decision"/, r.stdout);
+  assert.match(JSON.parse(r.stdout).systemMessage, /обёртка на стороне стенограммы: вход хука пуст/);
+});
+
+test("обёртка: вход обрезан посреди длинного ответа → transcript_path и stop_hook_active достаются из начала, свои правки найдены; путь внутри текста ответа за настоящий не принимается", () => {
+  const { root } = mk();
+  const tr = transcript(root, ["mine.txt"]);
+  const full = JSON.stringify({ session_id: "s", transcript_path: tr, cwd: root, stop_hook_active: true, last_assistant_message: "я".repeat(3000) });
+  const d = wrapCat(full.slice(0, full.length - 500));
+  assert.equal(d.transcript_path, tr);
+  assert.equal(d.stop_hook_active, true);
+  assert.deepEqual(d.own_edits_abs, [join(root, "mine.txt")]);
+  const fake = JSON.stringify({ last_assistant_message: 'пример: "transcript_path":"/чужой" и "stop_hook_active":true' });
+  const f = wrapCat(fake.slice(0, -1));
+  assert.equal(f.transcript_path, undefined);
+  assert.equal(f.stop_hook_active, undefined);
+});
+
+test("обёртка: stdin неблокирующий и приходит двумя кусками → читает до конца (обычный read отдавал только первый кусок)", () => {
+  const { root } = mk();
+  const tr = transcript(root, ["mine.txt"]);
+  const py = [
+    "import os, subprocess, sys, time",
+    "r, w = os.pipe()",
+    "os.set_blocking(r, False)",
+    "p = subprocess.Popen([sys.executable, sys.argv[1], 'cat'], stdin=r, stdout=subprocess.PIPE)",
+    "os.close(r)",
+    "data = sys.argv[2].encode()",
+    "os.write(w, data[:20]); time.sleep(1.5); os.write(w, data[20:]); os.close(w)",
+    "sys.stdout.buffer.write(p.communicate()[0])",
+  ].join("\n");
+  const r = spawnSync("python3", ["-c", py, WRAP, JSON.stringify({ transcript_path: tr, cwd: root })], { encoding: "utf8" });
+  const d = JSON.parse(r.stdout);
+  assert.deepEqual(d.own_edits_abs, [join(root, "mine.txt")], r.stdout);
 });
