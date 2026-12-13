@@ -48,7 +48,17 @@ def test_divan_krovat_dlina_shirina_vysota_izgolovya():
 def test_divan_ne_krovat_dlina_eto_shirina():
     """Стол «Трикси 215x55»: на странице «Длина 215 х Ширина 55», в каталоге ширина 215, глубина 55."""
     stol = '<body>Размеры: Длина 215 см х Ширина 55 см х Высота 76 см</body>'
-    assert RS.razmery_iz_teksta(RS.tekst_stranicy(stol)) == {'sh': 215.0, 'g': 55.0}
+    assert RS.razmery_iz_teksta(RS.tekst_stranicy(stol)) == {'sh': 215.0, 'g': 55.0, 'v': 76.0}
+
+
+@pytest.mark.parametrize('tekst,v', [
+    ('Размеры: Длина 203 см х Ширина 173 см х Высота 85 см Высота изголовья: 95 см', 85.0),          # высота строки «Размеры» главнее изголовья
+    ('Спальное место: Ширина 200 см х Длина 200 см х Высота 33 см Размеры: Длина 217 см х Ширина 221 см', None),   # высота спального места — не товара
+    ('Размеры: Длина 60 см х Ширина 40 см х Высота 76 см 90 см', None),                              # список вариантов — не берём
+    ('Размеры: Длина 60 см х Ширина 40 см Высота ножек 12 см', None),
+])
+def test_divan_vysota_iz_stroki_razmery(tekst, v):
+    assert RS.razmery_iz_teksta(tekst).get('v') == v
 
 
 @pytest.mark.parametrize('nazvanie,eto', [('Кровать модульная divan.ru Кальви 200', True), ('кровать', True), ('Детская кровать Трикси', True),
