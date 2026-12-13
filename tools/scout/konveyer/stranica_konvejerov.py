@@ -60,7 +60,8 @@ ODOBRYAYUT = ('директор', 'владелец')
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas')
+NET_POSTANOVKI = 'Нет размера и поворота.'
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -165,6 +166,20 @@ def korobka(vidimye: list[dict]) -> bool:
     return bool(vidimye) and bool(vidimye[-1].get('zapas'))
 
 
+def postavlena(d: dict) -> bool:
+    """Паспорт: шаг forma выставил размер по карточке и поворот — прошёл, не применим (плоская вещь, модель кодом) или записал поставленный файл и при браке
+    (конвейеры 2–4). Иначе дальше по цепочке идёт сырая сетка нейросети (`zamena_vhoda`)."""
+    return any(s.get('imya') == 'forma' and (s.get('status') in ('proshla', 'ne_primenyaetsya') or 'glb_forma' in (s.get('vyhod') or {}))
+               for s in d.get('shagi') or [])
+
+
+def bez_postanovki(t: dict) -> None:
+    """Модель без постановки «годной» не бывает — ни по паспорту, ни по решению человека (директор 13.12: столы приняты глазом при 0,95 м вместо 2 м)."""
+    for v in t['versii'].values():
+        if v.get('postavlena') is False and v['vid'] == 'ok':
+            v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
+
+
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
@@ -183,7 +198,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 continue
             v = versiya(t, put, sha(put))
             vid, pochemu, g = sut_pasporta(nomer, d, kart, True)
-            v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True)
+            v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True, postavlena=bool(v.get('postavlena')) or postavlena(d))
             if m and m[0] == 'glb' and m[1] != put:
                 v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
             f = S.fajly_pasporta(papka, d)
@@ -418,6 +433,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
     for t in tovary.values():
         if t.get('prezhnee'):
             pometit_prezhnee(t)
+        bez_postanovki(t)
     if k.get('bez_goloj_formy'):
         ubrat_golye(tovary, sha, out)                                              # после решений: строка о форме не должна переехать на другую модель
     return tovary
