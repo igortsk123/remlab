@@ -31,6 +31,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -61,7 +62,7 @@ NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
 NET_POSTANOVKI = 'Без размера и поворота.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -189,6 +190,7 @@ def bez_postanovki(t: dict) -> None:
         if v.get('postavlena') is not False or v.get('zapas') or v.get('gruppa') == 'ne3d':
             continue
         if v['vid'] == 'ok':
+            v['prinyata_bez_postanovki'] = v.get('prinyata_bez_postanovki') or v['odobrena']   # годной не бывает, но товар показывает её (`pokazat`)
             v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
         elif NET_POSTANOVKI not in v['pochemu']:
             v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
@@ -420,14 +422,69 @@ def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
             t['pochemu'] = pochemu
 
 
+ZHDET_POVOROTA = 'Покрашен, поворот в комнату ждёт.'
+KOMNATA_POMETKA = 'Повёрнута в комнату; размер по карточке, доводка цвета и проверки ещё впереди.'
+
+
+def povernut_v_komnatu(cfg: dict) -> list[str]:
+    """`komnata`: покрашенное в позе камеры фото → копии в позе комнаты (`poza.v_komnatu`), по одной, сразу ≤5 МБ. Записи `zapisi` — `{nomer, glb, forma}`,
+    готовая копия не пересчитывается. Имя `<номер>-<sha покрашенного>.glb`, время — как у покрашенного: доведённый прогон новее и подменяет карточку."""
+    papka = os.path.expanduser(cfg['papka'])
+    tmp = os.path.join(papka, 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    gotovye = []
+    for put in razvernut(cfg.get('zapisi')):
+        try:
+            with open(put, encoding='utf-8') as f:
+                z = json.load(f)
+            syroe, forma = os.path.expanduser(z['glb']), os.path.expanduser(z['forma'])
+            dst = os.path.join(papka, f'{z["nomer"].replace(":", "_", 1)}-{K.sha_fayla(syroe)[:12]}.glb')
+            if not os.path.isfile(dst):
+                from . import poza as Z
+                with tempfile.TemporaryDirectory(prefix='kom-', dir=tmp) as td:
+                    povernutoe, lyogkoe = os.path.join(td, 'k.glb'), os.path.join(td, 'm.glb')
+                    r = Z.v_komnatu(syroe, forma, povernutoe)
+                    ok, msg = S.legkaya_kopiya(povernutoe, lyogkoe) if r['ok'] else (False, r['prichina'])
+                    if not ok:
+                        print('в комнату не повёрнута:', syroe, msg, flush=True)
+                        continue
+                    os.utime(lyogkoe, (os.path.getatime(syroe), os.path.getmtime(syroe)))
+                    os.replace(lyogkoe, dst)
+            gotovye.append(dst)
+        except Exception as e:  # noqa: BLE001 — одна битая запись не роняет страницу: товар честно «поворот ждёт»
+            print('в комнату не повёрнута:', put, f'{type(e).__name__}: {str(e)[:160]}', flush=True)
+    return gotovye
+
+
+def ubrat_v_poze_kamery(tovary: dict, puti: list[str], sha: Otpechatki) -> None:
+    """`ne_brat`: сырая покраска в позе камеры фото на страницу не идёт — ни из пачки, ни из паспорта, где дальше краски ничего не сделано, ни из памяти прошлых сборок.
+    Своя повёрнутая копия уступает доведённому прогону, который новее неё."""
+    syrye = {sha(p) for p in puti}
+    for t in tovary.values():
+        lishnie = {s for s, v in t['versii'].items() if s in syrye and not (v.get('forma') or v.get('gotovaya') or v.get('gotovaya_fajl'))}
+        dovedennye = [v['kogda'] for s, v in t['versii'].items() if s not in lishnie and (v.get('forma') or v.get('gotovaya'))]
+        lishnie |= {s for s, v in t['versii'].items() if v.get('komnata') and any(k >= v['kogda'] for k in dovedennye)}
+        for s in lishnie:
+            del t['versii'][s]
+        if lishnie and not t['versii']:
+            t['pochemu'] = ZHDET_POVOROTA
+
+
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
     iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(k.get('klyuch') or ''))
-    for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):
+    komnatnye = set(povernut_v_komnatu(k['komnata'])) if k.get('komnata') else set()
+    for put in sorted(razvernut(k.get('modeli')) + sorted(komnatnye), key=os.path.getmtime):
         nomer = nomer_iz_puti(put)
         if nomer and est_model(put) and time.time() - os.path.getmtime(put) >= MOLODOJ:
-            versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
+            v = versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
+            if k.get('syrye_modeli') and not v['iz_pasporta']:          # файл прямо из пачки генератора: размер и поворот ему никто не ставил
+                v['postavlena'] = False
+            if put in komnatnye:
+                v['komnata'] = True
+                if v['pochemu'] == NE_PROVERENA:
+                    v['pochemu'] = KOMNATA_POMETKA
     vspomnit(tovary, byli, out)
     for t in tovary.values():
         brak_peredelannyh(t)
@@ -444,6 +501,8 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
+    if k.get('ne_brat'):
+        ubrat_v_poze_kamery(tovary, razvernut(k['ne_brat']), sha)
     for t in tovary.values():
         if t.get('prezhnee'):
             pometit_prezhnee(t)
@@ -482,7 +541,8 @@ def pokazat(t: dict) -> list[dict]:
     vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее коробки
     ryad = [v for v in vse if not promezhutochnaya(v)] or vse
     godnye = [v for v in ryad if v.get('vid') == 'ok' and not v.get('krivo')]
-    return ([v for v in ryad if v['odobrena']] or godnye or ryad)[-1:]
+    prinyatye = [v for v in ryad if v.get('prinyata_bez_postanovki')]                   # принятая глазом ждёт постановки — бракованная переделка не заслоняет
+    return ([v for v in ryad if v['odobrena']] or godnye or prinyatye or ryad)[-1:]
 
 
 def vid_tovara(vidimye: list[dict]) -> str:
@@ -604,15 +664,25 @@ def ugol_v_plane(vv) -> int:
     return min(range(-45, 45), key=ploshchad)
 
 
+def sdelana_kodom(v: dict) -> bool:
+    """Зеркало, картина, ковёр — модель строит код по вырезке и размерам: она уже стоит ровно и лицом вперёд."""
+    return v.get('gruppa') in ('ne3d', 'zerkalo') or '/kodom' in str(v.get('src') or '')
+
+
+def _snyat_povorot(kopiya: str) -> None:
+    """Копия страницы переживает сборки, а `postavit(копия, None)` прежний поворот не убирает — ставим единичный."""
+    NP.postavit(kopiya, None if _povorot_v_kopii(kopiya) is None else [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+
+
 def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, kopiya: str = '') -> None:
     """Шаг «поставить» для ПОКАЗАННОГО файла: низ — по его же вершинам (`ishodnik` — файл без поворота, `kopiya` — копия на странице).
     Угол «перёд к камере» посчитан по сырой модели — обработанной он нужен, только если формовка её не поворачивала (иначе поворот накладывался
     второй раз: шкаф стоял боком и заваленный). Мягкий текстиль и сделанное кодом не поворачиваем."""
-    if v.get('myagkij') or v.get('gruppa') == 'ne3d' or (obrabotannaya and v.get('poza_formy')):   # поза — из шага forma паспорта
+    if v.get('myagkij') or v.get('komnata') or sdelana_kodom(v) or (obrabotannaya and v.get('poza_formy')):   # поза — из кода модели или из шага forma паспорта
         v.pop('povorot', None)
         v.update(naklon=-1, opora=None, naklon_do=None)
         if kopiya:
-            NP.postavit(kopiya, None)
+            _snyat_povorot(kopiya)
         return
     R = PS.pravila()
     yaw = v.get('yaw_novyj', v.get('yaw'))
@@ -622,7 +692,7 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
     klyuch = f'{v.get("sha")}|{os.path.basename(est)}|{yaw}|{R["versiya"]}'
     if v.get('klyuch_post') != klyuch or v.get('povorot') is None:
         if est == kopiya:
-            NP.postavit(kopiya, None)                                            # прежний поворот снят: считаем от самого файла
+            _snyat_povorot(kopiya)                                               # считаем от самого файла
         vv = NP.vershiny(est)
         if vv is None:
             v.update(povorot=None, naklon=-1, opora=None, naklon_do=None, klyuch_post=klyuch)
@@ -692,6 +762,22 @@ def podpis_postavki(v: dict) -> str:
     return ''
 
 
+NE_POSTAVLENA = 'Не поставлена: размер и поворот ей ещё не задавали, показана как есть.'
+MODELI_NET = 'Модели нет — это коробка по размеру товара.'
+KOROBKA_ZNACHOK = 'МОДЕЛИ НЕТ — КОРОБКА'
+
+
+def syraya(v: dict) -> bool:
+    """Сырая сетка нейросети без размера и поворота — на странице показывается с пометкой (директор 13.12, TG 2683/2684: публиковать всё, не прятать).
+    Коробки, картины и модели кодом не в счёт."""
+    src = str(v.get('src') or '')
+    if v.get('zapas') or v.get('gruppa') == 'ne3d' or '/kodom' in src:
+        return False
+    if v.get('postavlena') is False:
+        return True
+    return src.endswith('glb_syroy.glb') and not (v.get('postavlena') or v.get('forma') or v.get('gotovaya'))
+
+
 def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
     """Карточка: фото товара + одна окончательная модель + пометка «годен / брак: почему / на проверке»."""
     vidimye = pokazat(t)
@@ -708,9 +794,15 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         tel = f' data-tel="{v["tel_fajl"]}"' if rel and v.get('tel_fajl') else ''
         mv = f'<div class=mv data-src="{rel}"{tel}>3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
-        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{mv}</div>'
+        syr = f'<div class=help><b>{NE_POSTAVLENA}</b></div>' if syraya(v) else ''
+        korob = f'<div class=help><b>{MODELI_NET}</b></div>' if v.get('zapas') else ''
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{korob}{syr}{mv}</div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
-    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
+    znak = znachok(vid, metka)
+    if korobka(vidimye):                          # коробка — не модель: значок говорит это; брак формы, из-за которого она стоит, остаётся в причине
+        slovo = 'Брак: ' if vidimye[-1]['vid'] == 'brak' else ''
+        vid, znak = 'net', f'<span class="v net">{KOROBKA_ZNACHOK}</span>'
+    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znak}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
 
@@ -844,7 +936,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             for v in pokazat(t):
                 gotovit(n, v, out, kesh, szhimat and not tolko_novye)
         metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') and not promezhutochnaya(pokazat(tovary[n])[-1]) else ''  # noqa: E731
-        vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
+        vidy = {n: 'net' if korobka(pokazat(t)) else vid_tovara(pokazat(t)) for n, t in tovary.items()}   # коробки — в конце списка, без модели
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
         bez = [(n, t) for n, t in ryady if not pokazat(t)]
@@ -905,6 +997,7 @@ def otpechatok(nastrojka: dict) -> tuple:
     for k in nastrojka['konvejery']:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
+        puti += razvernut((k.get('komnata') or {}).get('zapisi'))
     puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
     vozrast = time.time() - MOLODOJ
     return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))

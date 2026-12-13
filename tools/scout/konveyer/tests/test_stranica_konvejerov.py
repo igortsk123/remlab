@@ -275,7 +275,7 @@ def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
-    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
 
 
 @pytest.mark.parametrize('prichina', ['не дошёл: gen — потолок денег: потрачено 14 из 14 долл.', 'не дошёл: gen — машина не поднялась'])
@@ -355,3 +355,68 @@ def test_postavlennyj_pri_brake_schitaetsya_tolko_gde_konvejer_ego_berjot(tmp_pa
     (v,) = tovary[BRAK]['versii'].values()
     assert v['postavlena'] is postavlena and bool(v.get('poza_formy')) is postavlena, v
     assert (SK.NET_POSTANOVKI in v['pochemu']) is not postavlena, v['pochemu']
+
+
+def test_syraya_model_s_pometkoj_a_korobka_nazvana_korobkoj(tmp_path):
+    t = SK.pustoj_tovar()
+    p = tmp_path / 'glb_syroy.glb'
+    p.write_bytes(b'x')
+    v = SK.versiya(t, str(p), 'a' * 12)
+    v.update(vid='?', pochemu='Без размера и поворота.', gruppa='forma', iz_pasporta=True, postavlena=False, pokaz='modeli/a.glb')
+    h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert 'data-src="modeli/a.glb"' in h and SK.NE_POSTAVLENA in h
+    v['postavlena'] = True
+    assert SK.NE_POSTAVLENA not in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    v.update(zapas=True)
+    r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert SK.MODELI_NET in r and SK.KOROBKA_ZNACHOK in r and 'data-v="net"' in r and 'НА ПРОВЕРКЕ' not in r
+    v.update(vid='brak', pochemu='Дыра в модели.')
+    r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert SK.KOROBKA_ZNACHOK in r and 'Брак: Дыра в модели.' in r and 'БРАК<' not in r
+
+
+@pytest.mark.parametrize('syrye', [False, True])
+def test_modeli_iz_pachki_generatora_syrye(tmp_path, syrye):
+    """Пересмотр 13.12: файл из пачки генератора (`modeli`) без паспорта — не поставлен; у вкладки с `syrye_modeli` он не «годен» даже по слову человека."""
+    put = model(tmp_path / 'paket' / (GOD.replace(':', '_') + '-kraska-42-0.glb'), 'syraya', 1_700_000_000)
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'kto': 'директор', 'glb': str(put)})
+    k = {'klyuch': 'k4', 'modeli': [str(tmp_path / 'paket' / '*.glb')], 'itogi': [str(tmp_path / 'itogi.jsonl')], 'syrye_modeli': syrye}
+    tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
+    v, = tovary[GOD]['versii'].values()
+    assert (v['vid'] == 'ok') is not syrye and SK.syraya(v) is syrye, v
+
+
+def _glb_kruglyj_niz(put):
+    """Плоская вытянутая пластина со скруглёнными концами, повёрнутая гранями: опора по выпуклой оболочке у неё — косая грань дуги."""
+    import numpy as np
+    import trimesh
+    ugly = np.radians(np.arange(2.0, 360.0, 11.0))
+    kontur = np.c_[0.25 * np.cos(ugly), 0.25 * np.sin(ugly) + np.where(np.sin(ugly) > 0, 0.25, -0.25)]
+    verh = np.vstack([np.c_[kontur, np.full(len(kontur), z)] for z in (-0.015, 0.015)])
+    trimesh.PointCloud(verh).convex_hull.export(put)
+    return str(put)
+
+
+@pytest.mark.parametrize('v', [{'gruppa': 'zerkalo'}, {'gruppa': 'ne3d'}, {'gruppa': '', 'src': '/x/konveyer-75/kodom/1/glb_syroy.glb'}], ids=['zerkalo', 'ne3d', 'kodom'])
+def test_model_kodom_ne_dovorachivaetsya(tmp_path, v):
+    """Пересмотр к4 13.12: зеркало из кода стояло ровно, страница «ставила на пол» по дуге и клонила на 1,6°; прежний поворот копии снимается."""
+    put = _glb_kruglyj_niz(tmp_path / 'z.glb')
+    edinichnyj = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    SK.NP.postavit(put, [[0.9996, -0.0277, 0.0], [0.0277, 0.9996, 0.0], [0.0, 0.0, 1.0]])       # так копия выглядела после старой сборки
+    v = dict(v, sha='s')
+    SK.postavka_versii(v, put, False, put)
+    assert SK._povorot_v_kopii(put) == edinichnyj and 'povorot' not in v and v['naklon'] == -1
+    SK.postavka_versii(v, put, False, put)                                                      # вторая сборка ничего не меняет
+    assert SK._povorot_v_kopii(put) == edinichnyj
+
+
+def test_prinyataya_bez_postanovki_ne_ustupaet_brakovannoj_peredelke():
+    """К1 13.12: с `syrye_modeli` принятый глазом сырой файл терял «годен», и товар показывал более позднюю переделку с дырой («брак»)."""
+    obshee = {'zapas': False, 'etap': '', 'gruppa': '', 'proverka': '', 'pochemu': ''}
+    t = {'versii': {'a': dict(obshee, sha='a', kogda=1, vid='ok', odobrena=True, postavlena=False),
+                    'b': dict(obshee, sha='b', kogda=2, vid='brak', odobrena=False, postavlena=False)}}
+    SK.bez_postanovki(t)
+    vidimye = SK.pokazat(t)
+    assert [v['sha'] for v in vidimye] == ['a'] and SK.vid_tovara(vidimye) == 'proverka'
+    SK.bez_postanovki(t)                                                                    # повторный проход принятие не теряет
+    assert SK.pokazat(t)[0]['sha'] == 'a'
