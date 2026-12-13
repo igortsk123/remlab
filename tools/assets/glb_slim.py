@@ -23,7 +23,7 @@ sys.path.insert(0, HERE)
 import detail_guard as DG  # noqa: E402
 import runtime_mesh as RM  # noqa: E402
 
-LIM = 5 * 1024 * 1024
+LIM = 5_000_000
 
 
 def phone_step(dst: str) -> None:

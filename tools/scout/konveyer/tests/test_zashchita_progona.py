@@ -75,7 +75,8 @@ def test_zamok_snimaetsya_posle_progona_i_posle_otkaza(tmp_path):
     assert ZT.fd_dlya_drajverov() == ()
 
 
-def test_kod_vyhoda_3_i_ponyatnaya_stroka(tmp_path, capsys):
+def test_kod_vyhoda_3_i_ponyatnaya_stroka(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(R.K, 'ne_s_main', lambda: '')               # тест про замок; запрет «не с main» — test_partii_75.py
     sp = tmp_path / 'spisok.txt'
     sp.write_text(N1 + '\n', encoding='utf-8')
     with ZT.ZamokTovarov('shagi', [N1], '/drugaya/papka'):

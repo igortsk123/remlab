@@ -1,5 +1,6 @@
 {
   "_about": "Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка считает ТОЛЬКО tools/scout/konveyer/proishozhdenie.py --reestr (одно место истины): модель = файл .glb из масок modeli, sha которого записан в паспорте товара рядом (промежуточные и подменённые файлы без записи не в счёте; брак с пометкой — тоже модель); «готово» — итог паспорта и sha итогового файла. Стадию, срок и потолок правит директор.",
+  "vorota_ot_tovarov": 10,
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
   "zhdut_razmera": ["~/remlab-logs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
   "pasporta_mv": ["~/remlab-logs/T-20261211-konveyer/**/pasport.json", "~/remlab-logs/konveyer-75/**/pasport.json"],

@@ -534,8 +534,8 @@ def _pometka_bez_chastej(tovar) -> str:
 def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
     c = _chasti_tovara(tovar, kontekst)
-    if not c:
-        return None
+    if not c:                                                                    # «только по частям»: прежний цвет всей модели одним сдвигом пересчитать (станет «не проверено»)
+        return {'tolko_po_chastyam': True} if (getattr(kontekst, 'dop', None) or {}).get('cvet_tolko_po_chastyam') else None
     _K = _kontrakt()
     return {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
 

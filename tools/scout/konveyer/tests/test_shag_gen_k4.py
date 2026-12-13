@@ -184,6 +184,7 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
+    assert b.pop('dop') == {'cvet_tolko_po_chastyam': True} and 'dop' not in a      # цвет только по частям — у k3/k4, у k1 не трогаем (директор 13.12)
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')
     for s in (a, b):

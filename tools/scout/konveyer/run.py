@@ -1,6 +1,6 @@
 """Одна боевая команда конвейера на список номеров (P0-1, `konveyer-75-plan-itog.md`, `konveyer-noch-razbivka.md` § 2).
 
-    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok 14] [--listy <listy.json>] [--shagi <shagi.json>]
+    python3 -m tools.scout.konveyer.run --spisok <файл номеров> --papka <папка прогона> [--suho] [--potolok <долл.>] [--listy <listy.json>] [--shagi <shagi.json>]
 
 • Порядок шагов — только `shagi.json`. Шаг — модуль с `run(tovar, kontekst) -> Rezultat` (`kontrakt.py`); модуля ещё нет — шаг «не подключён»: ne_provereno.
 • Паспорт пишет только `pasport.py`; run.py записывает в него результат каждого шага и итог.
@@ -11,6 +11,7 @@
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
 • МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
+• Платный прогон — только из main без правок в коде (код выхода 5); число потолка и порог ворот — rules/konvejery-75.json.
 • Потолок денег `--potolok` (долл., на этот запуск): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
@@ -59,6 +60,16 @@ from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
+PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
+KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4'}
+
+
+def pravila_partii(konvejer: str) -> tuple:
+    """(потолок денег на папку прогона, долл.; с какого числа товаров платная партия идёт с воротами) — из rules/konvejery-75.json."""
+    with open(PRAVILA_PARTII, encoding='utf-8') as f:
+        pr = json.load(f)
+    po = {x['klyuch']: float(x['potolok_dollary']) for x in pr['konvejery']}
+    return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov'])
 LOCK = '.konveyer.lock'
 IMYA_TMP = '.tmp'                                   # с точкой: маски «*/*.glb» (счётчики моделей) её не видят
 PLOHIE_DLYA_TMP = ('/tmp', '/dev/shm', '/mnt/hdd')  # tmpfs с квотой и переполненный диск: прогону оттуда временное не заводим
@@ -751,6 +762,8 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     itogi = [0, {}]
     if kontekst.dop is None:
         kontekst.dop = {}
+    for k, v in (cfg.get('dop') or {}).items():                                    # настройки конвейера из файла шагов (к3, к4: цвет только по частям); --dop главнее
+        kontekst.dop.setdefault(k, v)
     nomera = list(nomera)
     platnyj = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
@@ -813,7 +826,7 @@ def main(argv=None) -> int:
     ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
-    ap.add_argument('--potolok', type=float, default=14.0, help='потолок денег на папку прогона (с учётом прежних запусков), долл. (по умолчанию 14: на 14 стоп всего, совет 91)')
+    ap.add_argument('--potolok', type=float, default=None, help='потолок денег на папку прогона (с учётом прежних запусков), долл.; число конвейера — в rules/konvejery-75.json, ключом можно только уменьшить')
     ap.add_argument('--listy', help='listy.json прогона (полные номера для коротких); по умолчанию <папка>/listy.json')
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
@@ -830,6 +843,17 @@ def main(argv=None) -> int:
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
+    potolok_pravil, vorota_ot = pravila_partii(cfg['konvejer'])
+    potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
+    if a.potolok is not None and a.potolok > potolok_pravil:
+        print(f'потолок {a.potolok:g} долл. срезан до {potolok_pravil:g}: число конвейера — в rules/konvejery-75.json')
+    if not a.suho and potolok > 0:
+        net = K.ne_s_main()
+        if net:
+            print('ОТКАЗ: платный прогон только с main (владелец TG 5677): ' + net, file=sys.stderr)
+            return 5
+        if len(nomera) >= vorota_ot:                                                 # партия, а не проба: сперва первая модель на глаз (dop vorota=false — осознанно без)
+            dop.setdefault('vorota', True)
     if a.vorota:
         dop['vorota'] = True
     glaz_v_dop(dop, a.suho)
@@ -840,7 +864,7 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=a.potolok, versiya_koda=K.versiya_koda(), dop=dop)
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except (ZamokError, ZT.ZanyatoError) as e:

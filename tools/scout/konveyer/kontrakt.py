@@ -148,6 +148,26 @@ def versiya_koda(repo: str | None = None) -> str:
         return 'neizvestno'
 
 
+KOD_PARTII = ('tools/scout', 'tools/assets', 'tools/ops', 'salad')            # код и правила, которыми считается партия
+NE_KOD = ('tools/scout/rules/dev-disk.json',)                                 # замер диска машины: меняется в рабочей копии сам
+
+
+def ne_s_main(repo: str | None = None) -> str:
+    """'' — из этой копии можно платный прогон: HEAD есть в origin/main и в коде нет непроведённых правок; иначе причина (владелец TG 5677)."""
+    repo = repo or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+    try:
+        if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'], capture_output=True, timeout=30).returncode != 0:
+            return 'HEAD не в origin/main (ветка не влита, нет origin/main или git)'
+        r = subprocess.run(['git', '-C', repo, 'status', '--porcelain', '--untracked-files=all', '--', *KOD_PARTII, *(f':(exclude){p}' for p in NE_KOD)],
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f'git не отвечает: {type(e).__name__}'
+    if r.returncode != 0:
+        return 'git status не отвечает'
+    gryaz = [s[3:] for s in r.stdout.splitlines() if '__pycache__' not in s]
+    return f'в коде непроведённые правки: {", ".join(gryaz[:4])}' if gryaz else ''
+
+
 # ---------- товар, контекст, результат ----------
 
 @dataclasses.dataclass

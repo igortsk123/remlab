@@ -1,5 +1,6 @@
 {
  "_about": "Конвейер 3 (T-20261212-18): то же, что shagi.json, но gen — уже покрашенная графом ComfyUI-Trellis2 форма Hunyuan (shag_gen_k3.py).",
+ "dop": {"cvet_tolko_po_chastyam": true},
  "poryadok": [
   "put",
   "gen",

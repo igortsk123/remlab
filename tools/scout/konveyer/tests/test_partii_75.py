@@ -1,0 +1,96 @@
+"""Совет 318: платная партия только с main; потолок и ворота — из rules/konvejery-75.json; к3/к4 красят только по частям; 5 МБ — одно число."""
+import json
+import os
+import re
+import subprocess
+
+from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import run as R
+from tools.scout.konveyer import shag_cvet as SC
+from tools.scout.konveyer import shag_upak as SU
+from tools.scout.konveyer import stranica as S
+
+KOREN = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+
+
+def _git(repo, *a):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *a], check=True, capture_output=True, env=env)
+
+
+def _pisat(repo, put, tekst):
+    p = repo / put
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(tekst, encoding='utf-8')
+
+
+def test_ne_s_main(tmp_path, monkeypatch):
+    for k in [k for k in os.environ if k.startswith('GIT_')]:
+        monkeypatch.delenv(k)
+    _git(tmp_path, 'init', '-q')
+    for f in ('tools/scout/x.py', 'tools/scout/rules/dev-disk.json', 'zametki.md'):
+        _pisat(tmp_path, f, '1')
+    _git(tmp_path, 'add', '-A')
+    _git(tmp_path, 'commit', '-qm', 'a')
+    assert 'origin/main' in K.ne_s_main(str(tmp_path)), 'origin/main нет — отказ'
+    _git(tmp_path, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    assert K.ne_s_main(str(tmp_path)) == ''
+    _pisat(tmp_path, 'zametki.md', '2')
+    _pisat(tmp_path, 'tools/scout/rules/dev-disk.json', '2')
+    assert K.ne_s_main(str(tmp_path)) == '', 'заметки и замер диска — не код'
+    _pisat(tmp_path, 'tools/scout/y.py', '1')
+    assert 'tools/scout/y.py' in K.ne_s_main(str(tmp_path))
+    _git(tmp_path, 'add', 'tools/scout/y.py')
+    _git(tmp_path, 'commit', '-qm', 'b')
+    assert 'origin/main' in K.ne_s_main(str(tmp_path)), 'коммит, которого нет в main'
+
+
+def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.json'):
+    sp, df = tmp_path / 'spisok.txt', tmp_path / 'dop.json'
+    sp.write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(n)), encoding='utf-8')
+    df.write_text(json.dumps({'glaz': False, **(dop or {})}), encoding='utf-8')
+    vidno = []
+    monkeypatch.setattr(R.K, 'ne_s_main', lambda: net)
+    monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: vidno.append(k) or {'tovarov': n, 'itogi': {}, 'potracheno': 0.0})
+    rc = R.main(['--spisok', str(sp), '--papka', str(tmp_path / 'p'), '--dop', str(df), '--shagi', os.path.join(os.path.dirname(R.__file__), shagi), *klyuchi])
+    return rc, vidno[0] if vidno else None
+
+
+def test_platnyj_progon_ne_s_main_otkaz(tmp_path, monkeypatch, capsys):
+    rc, k = _zapusk(tmp_path, monkeypatch, 1, net='HEAD не в origin/main')
+    assert rc == 5 and k is None and 'только с main' in capsys.readouterr().err
+    assert _zapusk(tmp_path, monkeypatch, 1, '--suho', net='x')[0] == 0
+    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '0', net='x')[0] == 0
+
+
+def test_potolok_iz_pravil_i_vorota_partii(tmp_path, monkeypatch):
+    for f in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json'):
+        assert _zapusk(tmp_path, monkeypatch, 1, shagi=f)[1].potolok == 3.0, f
+    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '14')[1].potolok == 3.0
+    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '0.5')[1].potolok == 0.5
+    assert 'vorota' not in _zapusk(tmp_path, monkeypatch, 9)[1].dop
+    assert _zapusk(tmp_path, monkeypatch, 10)[1].dop['vorota'] is True
+    assert _zapusk(tmp_path, monkeypatch, 10, dop={'vorota': False})[1].dop['vorota'] is False
+    assert 'vorota' not in _zapusk(tmp_path, monkeypatch, 10, '--suho')[1].dop
+
+
+def test_cvet_tolko_po_chastyam_u_k3_k4(tmp_path):
+    for f, zhdem in (('shagi.json', None), ('shagi-k2.json', None), ('shagi-k3.json', True), ('shagi-k4.json', True)):
+        cfg = R.zagruzit_konfig(os.path.join(os.path.dirname(R.__file__), f))
+        assert (cfg.get('dop') or {}).get('cvet_tolko_po_chastyam') is zhdem, f
+        kontekst = K.Kontekst(papka_progona=str(tmp_path / f), suho=True)
+        R.vypolnit([], kontekst, cfg, log=lambda s: None)
+        assert kontekst.dop.get('cvet_tolko_po_chastyam') is zhdem, f
+    for f in ('forma.glb', 'foto.png'):
+        (tmp_path / f).write_bytes(b'x')
+    tovar = K.Tovar('112923:10000000000000000001', str(tmp_path), fayly={'glb_forma': str(tmp_path / 'forma.glb'), 'rgba': str(tmp_path / 'foto.png')})
+    s_klyuchom = K.Kontekst(papka_progona=str(tmp_path), dop={'cvet_tolko_po_chastyam': True})
+    r = SC.run(tovar, s_klyuchom)
+    assert r.status == K.ne_provereno('x').status and 'нет меток частей' in r.prichina and not r.vyhod
+    assert SC.dop_vhod(tovar, s_klyuchom) and SC.dop_vhod(tovar, K.Kontekst(papka_progona=str(tmp_path))) is None, 'старый цвет без частей пересчитывается'
+
+
+def test_pyat_mb_odno_chislo():
+    with open(os.path.join(KOREN, 'tools', 'assets', 'glb_slim.py'), encoding='utf-8') as f:
+        slim = int(re.search(r'^LIM = ([0-9_]+)$', f.read(), re.M).group(1))
+    assert slim == S.LIM == SU.LIMIT_BYTES == 5_000_000
