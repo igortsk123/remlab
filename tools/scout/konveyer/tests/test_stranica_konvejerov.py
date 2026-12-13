@@ -116,6 +116,41 @@ def test_reshenie_cheloveka_bez_ssylki_na_model_ne_perenositsya_na_novuyu(tmp_pa
     assert 'НА ПРОВЕРКЕ' in r and SK.PREZHNYAYA in r, r
 
 
+@pytest.mark.parametrize('pervaya, pozzhe, derzhitsya', [
+    ('pokaz', 'put', True),            # строка без отпечатка показанную не перебивает
+    ('pokaz', 'ishodnik', True),       # и с отпечатком исходного файла — тоже: это не та модель, что на странице
+    ('pokaz', 'pokaz', False),         # о той же показанной — последняя главнее
+    ('put', 'put', False),             # первая без отпечатка — порядок списков, как прежде
+    ('ishodnik', 'put', False)])
+def test_ocenka_po_pokazannoj_kopii_ne_perebivaetsya_chuzhoj_strokoj(tmp_path, pervaya, pozzhe, derzhitsya):
+    """…473120 (13.12): брак директора по отпечатку показанной модели перебивала более поздняя по списку «перепроверяем» с отпечатком исходного файла."""
+    n = nastrojka(tmp_path)
+    papka = tmp_path / 'progon-1' / BRAK.replace(':', '_')
+    forma = model(papka / 'glb_forma.glb', 'forma', 1_700_000_100)
+    p = pasport(tmp_path / 'progon-1', BRAK, [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'ne_proshla', 'cvet: не как на фото')], 'ne_gotovo', glb=False) / 'pasport.json'
+    d = json.loads(p.read_text(encoding='utf-8'))
+    d['shagi'][1]['vyhod'] = {'glb_forma': [forma.name, SK.K.sha_fayla(str(forma))]}
+    p.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    pokazan = modeli_ryada(ryad(sobrat(n, tmp_path)[1], BRAK))[0].rsplit('-', 1)[1].split('.')[0]
+    ishodnik = SK.K.sha_fayla(str(papka / 'glb_syroy.glb'))[:12]
+    assert pokazan == SK.K.sha_fayla(str(forma))[:12] != ishodnik
+    ssylki = {'pokaz': {'sha_glb': pokazan}, 'ishodnik': {'sha_glb': ishodnik}, 'put': {'glb': str(papka / 'glb_syroy.glb')}}
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': BRAK, 'itog': 'брак', 'pochemu': 'белые пятна', 'kto': 'директор', **ssylki[pervaya]})
+    stroki(tmp_path / 'pozzhe.jsonl', {'nomer': BRAK, 'itog': 'на проверке', 'pochemu': 'смотрим ещё раз', 'kto': 'директор', **ssylki[pozzhe]})
+    n['konvejery'][0]['itogi'].append(str(tmp_path / 'pozzhe.jsonl'))
+    r = ryad(sobrat(n, tmp_path)[1], BRAK)
+    assert SK.PREZHNYAYA not in r, r
+    if derzhitsya:
+        assert 'БРАК' in r and 'белые пятна' in r and 'смотрим ещё раз' not in r, r
+    else:
+        assert 'НА ПРОВЕРКЕ' in r and 'смотрим ещё раз' in r, r
+
+
+def test_otpechatok_pokaza_iz_imeni_kopii_kogda_fajla_uzhe_net():
+    assert SK.otpechatok_pokaza({'gotovaya_fajl': 'modeli/1_2-ba306d2ea385.glb'}, None) == 'ba306d2ea385'
+    assert SK.otpechatok_pokaza({'gotovaya_fajl': ''}, None) == ''
+
+
 def test_proverochnaya_sborka_ne_perepisyvaet_shtatnyj_schet(tmp_path):
     n = nastrojka(tmp_path)
     (tmp_path / 'spisok.txt').write_text(BRAK + '\n' + GOD + '\n', encoding='utf-8')
