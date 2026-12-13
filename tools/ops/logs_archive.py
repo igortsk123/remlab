@@ -166,6 +166,9 @@ def hunyuan_in(path: str) -> str:
 def keep_in(path: str) -> str:
     """Что в path (она сама или любая глубина, папка или файл) надо хранить всегда: KEEP_FOREVER, `ru-plans*/_raw`, `*_raw` где-то внутри `*sbor*`; нет — ''.
     По ссылкам не ходим. «Внутри» считается от самой path: имена папок выше неё не учитываются (кроме её родителя для `ru-plans*/_raw`)."""
+    pomecheno = blok1.hranit(os.path.realpath(path))     # README «хранить» в самой папке или выше
+    if pomecheno:
+        return pomecheno
     reestr = blok1.reestr_vladelca()     # файлы владельца по реестру vladelec-fajl, где бы ни лежали
     if reestr is None:
         return path
@@ -182,6 +185,8 @@ def keep_in(path: str) -> str:
         return path
     base = os.path.dirname(os.path.normpath(path))
     for dp, dn, fn in os.walk(path):
+        if blok1.metka(dp):
+            return dp
         above = os.path.relpath(dp, base).lower().split(os.sep)
         for n in dn + fn:
             if kept(n, above):
@@ -886,6 +891,12 @@ def half_moved(r: dict, name: str) -> str:
     return ''
 
 
+def v_belom_spiske(name: str, r: dict) -> bool:
+    """Удалять со второго диска можно только папки прогонов (владелец TG 2658): маски имён `hdd_prune.only`; ключа нет — без ограничения."""
+    only = (r.get('hdd_prune') or {}).get('only')
+    return only is None or any(fnmatch.fnmatchcase(name, g) for g in only)
+
+
 def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None, busy=None, services=None) -> tuple[list, list]:
     """(удалил бы с HDD, оставляю с причинами). Запись: {name, path, total, age_d}. Возраст — от самого позднего: свежий файл внутри / момент переноса."""
     now = time.time() if now is None else now
@@ -904,6 +915,9 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
             continue
         if n in (r.get('never') or []):
             skipped.append((n, 'в never'))
+            continue
+        if not v_belom_spiske(n, r):
+            skipped.append((n, 'не папка прогона (белый список hdd_prune.only)'))
             continue
         hit = protected_by(p, r)
         if hit:
@@ -971,6 +985,8 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str |
         return False, f'❗ {n}: защищено ({hit}) — отказ удалять'
     if os.path.islink(p) or not os.path.isdir(p) or os.path.dirname(os.path.realpath(p)) != dst:
         return False, f'{n}: не папка прямо в {dst} — пропуск'
+    if not v_belom_spiske(n, r):
+        return False, f'❗ {n}: не папка прогона (белый список) — отказ удалять'
     days = float((r.get('hdd_prune') or {}).get('days', 14))
     if newest_mtime(p, floor=now - days * 86400) >= now - days * 86400:
         return False, f'{n}: появился свежий файл — пропуск'

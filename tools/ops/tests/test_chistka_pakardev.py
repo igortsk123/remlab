@@ -38,6 +38,7 @@ def disk(tmp_path, monkeypatch):
     monkeypatch.setattr(B, 'VLADELEC_RE', BezPrefiksa(B.VLADELEC_RE, str(root)))    # имя теста со словом «vladel» попадает в путь
     monkeypatch.setattr(B, 'LOG', str(root / 'zhurnal.log'))
     monkeypatch.setattr(B, '_REESTR', {})
+    monkeypatch.setattr(B, '_METKI', {})
     monkeypatch.setattr(B, 'APPLY', True)
     monkeypatch.setattr(B, 'TOTAL', {})
     monkeypatch.setattr(B, 'SKIPS', {})
@@ -70,15 +71,15 @@ def prognat(root):
 
 
 def test_fajly_vladelca_ostajutsja_prochee_ubiraetsja(disk):
-    svoi = [fajl(disk, 'logs/vladelec-fajly/tg1.jpg'),                 # папка реестра
+    svoi = [fajl(disk, 'logs/vladelec-fajly/tg1.png'),                 # папка реестра
             fajl(disk, 'logs/vladelec-65/01.png'),                     # vladelec-*
-            fajl(disk, 'logs/T-x/vladelec-foto.jpg'),                  # по имени файла
-            fajl(disk, 'logs/T-x/iz-reestra.jpg'),                     # в реестре, лежит в обычной папке
-            fajl(disk, 'logs/T-x/site/pkg/po-reestru.png'),            # в реестре внутри тяжёлого каталога
-            fajl(disk, 'logs/T-x/mesh_hunyuan.glb')]
+            fajl(disk, 'logs/T-20260101-x/vladelec-foto.png'),                  # по имени файла
+            fajl(disk, 'logs/T-20260101-x/iz-reestra.png'),                     # в реестре, лежит в обычной папке
+            fajl(disk, 'logs/T-20260101-x/site/pkg/po-reestru.png'),            # в реестре внутри тяжёлого каталога
+            fajl(disk, 'logs/T-20260101-x/mesh_hunyuan.glb')]
     reestr(disk, svoi[0], svoi[3], svoi[4])
-    lishnee = [fajl(disk, 'logs/T-x/render.png'), fajl(disk, 'logs/T-x/model.glb'), fajl(disk, 'logs/T-x/node_modules/a/b.js')]
-    tekst = fajl(disk, 'logs/T-x/otchet.md')
+    lishnee = [fajl(disk, 'logs/T-20260101-x/render.png'), fajl(disk, 'logs/T-20260101-x/model.glb'), fajl(disk, 'logs/T-20260101-x/node_modules/a/b.js')]
+    tekst = fajl(disk, 'logs/T-20260101-x/otchet.md')
     prognat(disk)
     assert [p for p in svoi if not p.exists()] == []
     assert [p for p in lishnee if p.exists()] == []                    # контроль: чистка действительно работала
@@ -86,35 +87,35 @@ def test_fajly_vladelca_ostajutsja_prochee_ubiraetsja(disk):
 
 
 def test_fajl_iz_reestra_perenesennyj_v_druguju_papku(disk):
-    reestr(disk, disk / 'logs/vladelec-fajly/tg7-123-AQAD.jpg')
-    kopija = fajl(disk, 'logs/T-y/tg7-123-AQAD.jpg')
-    drugoe = fajl(disk, 'logs/T-y/drugoe.jpg')
+    reestr(disk, disk / 'logs/vladelec-fajly/tg7-123-AQAD.png')
+    kopija = fajl(disk, 'logs/T-20260101-y/tg7-123-AQAD.png')
+    drugoe = fajl(disk, 'logs/T-20260101-y/drugoe.png')
     prognat(disk)
     assert kopija.exists() and not drugoe.exists()
 
 
 def test_reestr_bityj_nichego_ne_udaljaem(disk):
     (disk / 'reestr.json').write_text('{не json', encoding='utf-8')
-    p = fajl(disk, 'logs/T-z/render.png')
+    p = fajl(disk, 'logs/T-20260101-z/render.png')
     prognat(disk)
     assert p.exists()
 
 
 def test_bez_reestra_rabotaet_po_imeni(disk):
-    svoj = fajl(disk, 'logs/vladelec-fajly/tg1.jpg')
-    lishnee = fajl(disk, 'logs/T-z/render.png')
+    svoj = fajl(disk, 'logs/vladelec-fajly/tg1.png')
+    lishnee = fajl(disk, 'logs/T-20260101-z/render.png')
     prognat(disk)
     assert svoj.exists() and not lishnee.exists()
 
 
 def test_perenos_logov_ne_udaljaet_fajly_vladelca_so_vtorogo_diska(disk):
     fajl(disk, 'hdd/vladelec-65/01.png')
-    iz_reestra = fajl(disk, 'hdd/T-old/tg9-1-AQAD.jpg')
-    fajl(disk, 'hdd/T-chuzhoe/render.png')
+    iz_reestra = fajl(disk, 'hdd/T-20260101-old/tg9-1-AQAD.jpg')
+    fajl(disk, 'hdd/T-20260101-chuzhoe/render.png')
     reestr(disk, iz_reestra)
     assert la.keep_in(str(disk / 'hdd' / 'vladelec-65'))
-    assert la.keep_in(str(disk / 'hdd' / 'T-old'))
-    assert la.keep_in(str(disk / 'hdd' / 'T-chuzhoe')) == ''             # контроль: обычная папка удаляется по сроку
+    assert la.keep_in(str(disk / 'hdd' / 'T-20260101-old'))
+    assert la.keep_in(str(disk / 'hdd' / 'T-20260101-chuzhoe')) == ''             # контроль: обычная папка удаляется по сроку
 
 
 def test_bekapy_pri_chasovom_zapuske_est_nedelnyj(disk, monkeypatch):
@@ -188,16 +189,16 @@ def test_rm_path_ne_udaljaet_katalog_s_fajlom_vladelca(disk):
 
 
 def test_verhnjaja_papka_kopija_git_ne_trogaetsja(disk):
-    fajl(disk, 'logs/balkon-wt/.git')
-    novyj = fajl(disk, 'logs/balkon-wt/kadry/ne-zakommichen.png')          # незакоммиченная картинка рабочего
-    lishnee = fajl(disk, 'logs/balkon-bez-git/kadry/render.png')
+    fajl(disk, 'logs/T-20260101-wt/.git')
+    novyj = fajl(disk, 'logs/T-20260101-wt/kadry/ne-zakommichen.png')          # незакоммиченная картинка рабочего
+    lishnee = fajl(disk, 'logs/T-20260101-bez-git/kadry/render.png')
     prognat(disk)
     assert novyj.exists() and not lishnee.exists()
 
 
 @pytest.mark.parametrize('papka', ['sovet-vladelca', 'ot-vladeltsa', 'Фото-ВЛАДЕЛЬЦА'])
 def test_ljuboe_imja_so_slovom_vladelec_hranitsja(disk, papka):
-    kadry = fajl(disk, f'logs/{papka}/kadry.zip')
+    kadry = fajl(disk, f'logs/T-20260101-a/{papka}/kadry.png')
     prognat(disk)
     assert kadry.exists()
     assert la.keep_in(str(kadry.parent))
@@ -216,8 +217,8 @@ def test_zadacha_iz_plan_zadach_i_svezhih_brifov_v_rabote(disk, monkeypatch):
     tekst('remlab-logs/sovet-common/brief-c3.md', 'задача T-20261212-22')
     tekst('remlab-logs/T-20261212-23/brief-r7.md', 'делай')
     tekst('repo/.memory_bank/_intake/brief-T-20261101-07.md', 'T-20261101-07', staryj=True)
-    nuzhnye = [fajl(disk, f'logs/{n}/list.jpg') for n in ('T-20261212-18', 'T-20261212-21', 'T-20261212-22-clore', 'T-20261212-23')]
-    davnjaja = fajl(disk, 'logs/T-20261101-07/list.jpg')
+    nuzhnye = [fajl(disk, f'logs/{n}/kadr.png') for n in ('T-20261212-18', 'T-20261212-21', 'T-20261212-22-clore', 'T-20261212-23')]
+    davnjaja = fajl(disk, 'logs/T-20261101-07/kadr.png')
     sostarit(disk / 'logs')
     C.old_runs('A1', [str(disk / 'logs')], B.Live(), B.active_plan_names(), True, 2, time.time() + 60)
     assert [p for p in nuzhnye if not p.exists()] == []
@@ -226,16 +227,78 @@ def test_zadacha_iz_plan_zadach_i_svezhih_brifov_v_rabote(disk, monkeypatch):
 
 def test_arhiv_chistitsja_po_svobodnomu_na_vtorom_diske(disk):
     imena = lambda *a, **kw: [s for _, ss in C.shagi(*a, **kw) for s in ss]
-    assert 'HDD' in imena(1, 3.4) and 'A6' not in imena(1, 3.4)                # на / просторно, а архив полон
-    assert 'HDD' not in imena(3, 120.0) and 'A6' in imena(3, 120.0)
+    assert 'HDD' in imena(1, 3.4) and 'A8' not in imena(1, 3.4)                # на / просторно, а архив полон
+    assert 'HDD' not in imena(3, 120.0) and 'A8' in imena(3, 120.0)
+    assert 'A6' not in imena(4, 3.4, vse=True)                                     # docker — не промежуточные файлы прогонов
     assert 'HDD' not in imena(4, None)                                             # диск не смонтирован
     assert 'HDD' in imena(1, 120.0, vse=True) and 'HDD' in imena(1, 120.0, only=['HDD'])
 
 
 def test_otchet_udaleno_iz_arhiva_s_papkami(disk):
-    fajl(disk, 'remlab-logs-arhiv/T-old/render.png').write_bytes(b'x' * (3 * 1048576))
-    os.utime(disk / 'remlab-logs-arhiv/T-old/render.png', (STARO, STARO))
+    fajl(disk, 'remlab-logs-arhiv/T-20260101-old/render.png').write_bytes(b'x' * (3 * 1048576))
+    os.utime(disk / 'remlab-logs-arhiv/T-20260101-old/render.png', (STARO, STARO))
     sostarit(disk / 'remlab-logs-arhiv')
     vzjato = C.old_runs('HDD', [str(disk / 'remlab-logs-arhiv')], B.Live(), set(), True, 2, time.time() + 60)
-    assert C.arhiv_itog(vzjato, True) == 'удалено из архива 0.0 ГБ, папки (1): remlab-logs-arhiv/T-old 0.00'
+    assert C.arhiv_itog(vzjato, True) == 'удалено из архива 0.0 ГБ, папки (1): remlab-logs-arhiv/T-20260101-old 0.00'
     assert C.arhiv_itog([], False) == 'удалил бы из архива 0.0 ГБ, папки (0): нет'
+
+
+def test_listy_vladelca_iz_samples_ostajutsja(disk):
+    """13.12 05:56: шаг HDD стёр etazhi-100 (Samples.zip + 100 листов) при README «ХРАНИТЬ ВСЕГДА»."""
+    celye = []
+    for papka in ('etazhi-100', 'T-20260101-listy'):                      # не из белого списка и папка прогона
+        readme = fajl(disk, f'logs/{papka}/README.txt')
+        readme.write_text('Подборка от владельца. ХРАНИТЬ ВСЕГДА', encoding='utf-8')
+        os.utime(readme, (STARO, STARO))
+        celye += [fajl(disk, f'logs/{papka}/Samples.zip'), fajl(disk, f'logs/{papka}/raw/Samples/01.jpeg'),
+                  fajl(disk, f'logs/{papka}/raw/Samples/02.png'), fajl(disk, f'logs/{papka}/kadr.png')]
+    celye += [fajl(disk, 'logs/etazhi-200/raw/Samples/01.png'),                 # без README: не в белом списке
+              fajl(disk, 'logs/T-20260101-bez/raw/Samples/01.png'),             # в прогоне, но это вход
+              fajl(disk, 'logs/T-20260101-bez/Samples.zip')]
+    lishnee = fajl(disk, 'logs/T-20260101-bez/stadiya/01.png')
+    prognat(disk)
+    assert [p for p in celye if not p.exists()] == []
+    assert not lishnee.exists()
+    assert la.keep_in(str(disk / 'logs' / 'etazhi-100')) and la.keep_in(str(disk / 'logs' / 'T-20260101-listy'))
+
+
+def test_tolko_promezhutochnye_fajly_prognov(disk):
+    celye = [fajl(disk, f'logs/{rel}') for rel in (
+        'algor-manager/stadiya.pt', 'prosto-papka/model.glb',                  # не папки прогонов
+        'T-20260101-r/kadr.jpg', 'T-20260101-r/arhiv.zip', 'T-20260101-r/veса.safetensors', 'T-20260101-r/video.mp4',
+        'T-20260101-r/vhod/foto.png', 'T-20260101-r/listy/01.png', 'T-20260101-r/a/sheet.png', 'T-20260101-r/obzor-1.png',
+        'T-20260101-r/1796645500739-AgADYa0AAlM0uUg.png',                        # файл из Telegram
+        'konveyer-x/99_1/pasport.json', 'konveyer-x/99_1/model.glb', 'konveyer-x/99_1/shagi/maska.png')]
+    lishnee = [fajl(disk, f'logs/{rel}') for rel in ('T-20260101-r/a/latent.pt', 'T-20260101-r/a/b.npz', 'T-20260101-r/a/c.npy',
+                                                       'T-20260101-r/a/render.png', 'konveyer-x/tmp/stage.glb', 'T-20260101-r/venv-ci/lib/x.py')]
+    prognat(disk)
+    assert [p for p in celye if not p.exists()] == []
+    assert [p for p in lishnee if p.exists()] == []
+
+
+def test_readme_hranit_derzhit_vsjo_nizhe(disk):
+    readme = fajl(disk, 'logs/T-20260101-m/dannye/README.md')
+    readme.write_text('эти кадры не удалять', encoding='utf-8')
+    os.utime(readme, (STARO, STARO))
+    nizhe = fajl(disk, 'logs/T-20260101-m/dannye/gluboko/x.png')
+    ryadom = fajl(disk, 'logs/T-20260101-m/drugoe/y.png')
+    prognat(disk)
+    assert nizhe.exists() and not ryadom.exists()
+    with pytest.raises(RuntimeError):
+        B.rm_path(str(nizhe.parent))
+
+
+def test_prune_hdd_tolko_papki_progonov(disk):
+    for n in ('T-20260101-a', 'konveyer-75', 'etazhi-100', 'algor-manager'):
+        fajl(disk, f'hdd/{n}/x.png')
+    sostarit(disk / 'hdd')
+    pravila = json.loads((OPS.parents[1] / 'tools' / 'scout' / 'rules' / 'dev-disk.json').read_text(encoding='utf-8'))['archive']
+    r = dict(la.DEFAULTS, **pravila)
+    assert [n for n in sorted(os.listdir(disk / 'hdd')) if la.v_belom_spiske(n, r)] == ['T-20260101-a', 'konveyer-75']
+    r['dst'], r['src'] = str(disk / 'hdd'), str(disk / 'logs')
+    pusto = lambda *a: {}
+    todo, skipped = la.hdd_candidates(r, str(disk), now=time.time() + 30 * 86400, refs=lambda *a: set(), live=pusto, plans=pusto, busy=lambda q: '', services=lambda d: set())
+    assert [c['name'] for c in todo] == ['T-20260101-a', 'konveyer-75']
+    otkaz = {'name': 'etazhi-100', 'path': str(disk / 'hdd' / 'etazhi-100')}
+    ok, pochemu = la.prune_one(otkaz, r, now=time.time() + 30 * 86400)
+    assert not ok and 'белый список' in pochemu and (disk / 'hdd' / 'etazhi-100').exists()

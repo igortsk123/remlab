@@ -4,12 +4,14 @@
   --budget-min M — потолок минут на медленный обход старого диска (по умолчанию 15; недообойдённое пишется строкой)   --fresh-days D — «задача в работе», если свежий файл моложе D суток (по умолчанию 2)
 Уровни по свободному месту на `/` (ГБ): L1 всегда · L2 < 40 · L3 < 30 · L4 < 20 (heavy-slot стоит при < 15):
   L1  A3 remlab-scratch (pytest-root, tmp старше 2 сут) · A4 .next старше 2 сут, __pycache__ проекта · A5 /tmp (пустые playwright-artifacts-*, старые каталоги)
-  L2  A1 «старые прогоны»: в ~/remlab-logs/<T-…> убрать ТОЛЬКО тяжёлое — модели/картинки/веса (.glb .png .jpg .jpeg .webp .mp4 .npy .npz .pt .pth .onnx .safetensors .ckpt .zip .tgz .whl .exr .ply .obj)
-      и каталоги окружений (venv*, .venv, node_modules, site, weights, .next); ТЕКСТ остаётся (md, txt, json, tsv, csv, log, py, sh, sql, gz-логи…). Копия git на самом верху (~/remlab-logs/<копия>/.git) не берётся вовсе — её ведёт A2. Папка берётся, если: есть пометка `.prinyato` старше суток (ставит
-      chistka-zadachi.sh при PASS) ИЛИ в ней нет свежих файлов (моложе --fresh-days) и она не названа в действующем плане. Рабочие копии git внутри (есть `.git`) не трогаются — их ведёт A2.
-  HDD по свободному на ВТОРОМ диске (< 50 ГБ), а не на `/`: тот же отбор для /mnt/hdd/remlab-logs-arhiv/* и /mnt/hdd/remlab-logs/* (тяжёлое, текст остаётся);
+  L2  A1 «старые прогоны» — ТОЛЬКО БЕЛЫЙ СПИСОК (владелец TG 2658): папки прогонов ~/remlab-logs/T-ГГГГММДД-* и konveyer-*, а в них — промежуточные
+      файлы стадий (.pt .pth .npz .npy .png .glb) и окружения (venv*, .venv, node_modules, .next). ВСЁ ОСТАЛЬНОЕ не трогается: другие папки, jpg/zip и любые
+      прочие файлы, входы и итоги (vhod*, input*, raw, *_raw, *sample*, listy, obzor*, itog*, final*, gotov*, sheet.*, list*), папки товаров с pasport.json.
+      Копии git не берутся — их ведёт A2. Папка прогона берётся, если есть пометка `.prinyato` старше суток (ставит chistka-zadachi.sh при PASS) ИЛИ в ней
+      нет свежих файлов (моложе --fresh-days) и она не названа в действующих планах.
+  HDD по свободному на ВТОРОМ диске (< 50 ГБ), а не на `/`: тот же белый список для /mnt/hdd/remlab-logs-arhiv/* и /mnt/hdd/remlab-logs/*;
       в конце строка «удалено из архива N ГБ, папки: …»
-  L3  A6 docker (образы без контейнеров, остановленные контейнеры старше 7 сут; тома — никогда) · A8 отчёт о лишних бэкапах (не удаляет)
+  L3  A8 отчёт о лишних бэкапах (не удаляет). Docker (A6) из автоочистки убран: образы — не промежуточные файлы прогонов.
   L4  A2 рабочие копии git: tools/ops/worktree_prune.py --apply (его условия; он же идёт в часовом переносе логов)
 НЕ ТРОГАЕТ (всегда): Hunyuan и весь ~/scout-scenes, ~/remlab-inputs, эталоны/*zamoroz*/*razmetk*/сырьё листов/gdeslon_raw, .env*/_secrets/~/.config/remlab, модели 75 (в пути «75», к1–к4), задачи в работе (см. выше),
 всё, что держит живой процесс (cwd, открытый файл, командная строка с этим путём), тома docker. VS Code (A7) — убран владельцем отдельно, в списке нет.
@@ -23,8 +25,12 @@ import blok1 as B   # noqa: E402
 HOME = B.HOME
 LOGS = os.path.join(HOME, 'remlab-logs')
 HDD_DIRS = ('/mnt/hdd/remlab-logs-arhiv', '/mnt/hdd/remlab-logs')
-HEAVY_EXT = {'glb', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'npy', 'npz', 'pt', 'pth', 'onnx', 'safetensors', 'ckpt', 'zip', 'tgz', 'whl', 'exr', 'ply', 'obj'}
-HEAVY_DIRS = ('venv*', '.venv', 'node_modules', 'site', 'weights', '.next')
+RUN_DIR_RE = re.compile(r'^(T-\d{8}-|konveyer-)')          # белый список папок: только прогоны задач и конвейера
+HEAVY_EXT = {'pt', 'pth', 'npz', 'npy', 'png', 'glb'}      # промежуточные файлы стадий; jpg, zip и прочее не трогаем
+HEAVY_DIRS = ('venv*', '.venv', 'node_modules', '.next')
+KEEP_DIRS = ('vhod*', 'input*', 'raw', '*_raw', '*sample*', 'listy', 'obzor*', 'itog*', 'final*', 'gotov*')   # входы и итоги
+KEEP_FILES = ('vhod*', 'input*', 'sheet.*', 'list*', 'obzor*', 'itog*', 'final*', '*sample*')
+PASPORT = 'pasport.json'                                       # папка товара конвейера: модели в ней — оплаченный результат
 DAY = 86400
 HDD_CLEAN_BELOW_GB = 50
 
@@ -42,7 +48,7 @@ def shagi(lvl, hdd_free, vse=False, only=()):
     if vse or 'HDD' in only or (hdd_free is not None and hdd_free < HDD_CLEAN_BELOW_GB):
         steps.append(('HDD', ['HDD']))
     if lvl >= 3:
-        steps.append(('L3', ['A6', 'A8']))
+        steps.append(('L3', ['A8']))
     if lvl >= 4:
         steps.append(('L4', ['A2']))
     return steps
@@ -59,7 +65,12 @@ def scan_folder(folder, plan, live):
     """Один обход: (newest_mtime, [(path, bytes, 'файл'|'каталог')], skipped_notes). Не заходит в копии git, защищённые каталоги, символьные ссылки."""
     newest = os.lstat(folder).st_mtime
     heavy, notes = [], []
+    zakryto = set()                     # входы, итоги, папки товаров: обходим только ради даты, ничего не берём
     for r, dirs, files in os.walk(folder, topdown=True, followlinks=False):
+        if r not in zakryto and PASPORT in files:
+            zakryto.add(r)
+            notes.append(f'результат товара (есть паспорт) {r}')
+        zdes_zakryto = r in zakryto
         keep = []
         for d in dirs:
             p = os.path.join(r, d)
@@ -70,8 +81,10 @@ def scan_folder(folder, plan, live):
             if B.PROTECT_RE.search(d + '/') or any(s.strip('/') in d for s in B.PROTECT_SUBSTR) or B.vladelca(p):
                 notes.append(f'защита {p}'); continue
             if any(fnmatch.fnmatch(d, h) for h in HEAVY_DIRS):
-                if B.vnutri_vladelca(p):
-                    notes.append(f'внутри файл владельца {p}'); continue
+                if zdes_zakryto:
+                    continue
+                if B.vnutri_vladelca(p) or any(PASPORT in ff or '.git' in ff + dd for _, dd, ff in os.walk(p)):
+                    notes.append(f'внутри файл владельца, паспорт или копия кода {p}'); continue
                 sz = 0
                 for rr, _, ff in os.walk(p):
                     for n in ff:
@@ -83,6 +96,8 @@ def scan_folder(folder, plan, live):
                             pass
                 heavy.append((p, sz, 'каталог'))
                 continue
+            if zdes_zakryto or any(fnmatch.fnmatch(d.lower(), h) for h in KEEP_DIRS):
+                zakryto.add(p)
             keep.append(d)
         dirs[:] = keep
         for n in files:
@@ -94,6 +109,8 @@ def scan_folder(folder, plan, live):
             if not os.path.islink(p):
                 newest = max(newest, st.st_mtime)
             ext = n.rsplit('.', 1)[-1].lower() if '.' in n else ''
+            if zdes_zakryto or any(fnmatch.fnmatch(n.lower(), h) for h in KEEP_FILES):
+                continue
             if ext in HEAVY_EXT and not os.path.islink(p) and st.st_nlink == 1:
                 why = B.protected(p, set())   # защита и по имени файла: эталоны, разметка, файлы владельца, Hunyuan, «75», к1–к4
                 if why:
@@ -108,6 +125,8 @@ def decide(folder, plan, live, fresh_days):
         return False, 'ссылка (уже переехала)'
     if os.path.exists(os.path.join(folder, '.git')):   # копия целиком: незакоммиченные картинки и модели рабочего — незапушенная работа
         return False, 'копия кода (ведёт A2)'
+    if not RUN_DIR_RE.match(name):
+        return False, 'не папка прогона (белый список) — не трогаю'
     pr = os.path.join(folder, '.prinyato')
     accepted = os.path.exists(pr) and time.time() - os.stat(pr).st_mtime > DAY
     why = B.protected(folder, set() if accepted else plan)
@@ -156,7 +175,7 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
             e = p.rsplit('.', 1)[-1].lower() if k == 'файл' else os.path.basename(p) + '/'
             by[e] = by.get(e, 0) + s
         top = ', '.join(f"{e} {v / 1073741824:.1f}" for e, v in sorted(by.items(), key=lambda x: -x[1])[:4])
-        why = ('принята, ' if accepted else 'без свежих файлов, ') + f"{len(heavy)} объектов ({top} ГБ); текст остаётся"
+        why = ('принята, ' if accepted else 'без свежих файлов, ') + f"{len(heavy)} объектов ({top} ГБ); только промежуточные файлы, остальное остаётся"
         def do(folder=folder, heavy=heavy, accepted=accepted):
             for p, s, k in heavy:
                 if B.Live().holds(p) or not os.path.lexists(p):

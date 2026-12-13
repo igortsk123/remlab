@@ -6,6 +6,7 @@
 Шаги: A2 рабочие копии git (worktree_prune.py) · A3 remlab-scratch (pytest-root, tmp) · A4 .next старше 2 сут + __pycache__ проекта ·
       A5 /tmp (пустые playwright-artifacts-*, старые каталоги) · A6 docker (образы без контейнеров старше 7 сут, остановленные контейнеры старше 7 сут) ·
       A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 отчёт о лишних бэкапах (НЕ удаляет).
+Не трогается и всё под папкой с README «хранить»/«не удалять» (или .hranit) и файлы с именем из Telegram.
 ФАЙЛЫ ВЛАДЕЛЬЦА не трогаются никогда: имя с «vladel»/«владел» (vladelec-fajly, vladelec-65, sovet-vladelca …) и всё из реестра vladelec-fajl (~/remlab-logs/vladelec-fajly/index.json,
   переменная REMLAB_VLADELEC). Реестр есть, но не читается → ничего из проверяемого защитой не удаляется (13.12: A1 стёр 8 картинок владельца).
 ЗАЩИТА В КОДЕ (пропуск с причиной): всё ~/scout-scenes и Hunyuan (mesh-models*, meshes-hunyuan*), ~/remlab-inputs, эталоны (*etalon*, *эталон*), *zamoroz*, *razmetk*,
@@ -122,9 +123,45 @@ def reestr_vladelca():
             _REESTR[f] = None
     return _REESTR[f]
 
+HRANIT_RE = re.compile(r'хранить|не\s+удалять', re.I)
+TG_FAJL_RE = re.compile(r'^\d{13}-[\w-]{10,}\.')   # так называется файл, скачанный из Telegram
+_METKI = {}
+
+def metka(folder):
+    """Помечена ли сама папка: .hranit или README со словами «хранить» / «не удалять». Не прочиталось — считаем помеченной."""
+    if folder not in _METKI:
+        est = False
+        try:
+            for n in os.listdir(folder):
+                if n == '.hranit':
+                    est = True
+                elif n.lower().startswith('readme') and os.path.isfile(os.path.join(folder, n)):
+                    with open(os.path.join(folder, n), encoding='utf-8', errors='ignore') as h:
+                        est = est or bool(HRANIT_RE.search(h.read(65536)))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            est = True
+        _METKI[folder] = est
+    return _METKI[folder]
+
+def hranit(path):
+    """Папка с меткой — сама path или любая выше неё, кроме общих корней; None — метки нет."""
+    korni = {HOME, os.path.join(HOME, 'remlab-logs'), '/mnt/hdd', '/mnt/hdd/remlab-logs', '/mnt/hdd/remlab-logs-arhiv', '/tmp'}
+    d = path if os.path.isdir(path) else os.path.dirname(path)
+    while d not in korni and d != os.path.dirname(d):
+        if metka(d):
+            return d
+        d = os.path.dirname(d)
+    return None
+
 def vladelca(path):
-    """Причина не трогать как файл владельца / Hunyuan, иначе None."""
+    """Причина не трогать как файл владельца / Hunyuan / помеченное «хранить», иначе None."""
     rp = os.path.realpath(path)
+    if TG_FAJL_RE.match(os.path.basename(rp)):
+        return 'защита: файл из Telegram'
+    if hranit(rp):
+        return 'защита: метка «хранить» в README'
     if VLADELEC_RE.search(path) or VLADELEC_RE.search(rp):
         return 'защита: файлы владельца / Hunyuan'
     r = reestr_vladelca()
