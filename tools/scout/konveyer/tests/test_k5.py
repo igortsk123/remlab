@@ -61,6 +61,15 @@ def test_forma_zovet_shablon_trellis2_bez_pokraski(tmp_path):
     assert F5.run_paket([t], k)[NOMER].status == 'proshla' and len(komandy) == n      # второй раз не платим
 
 
+def test_disk_polon_ne_brak_k5(tmp_path, disk_polon):
+    """TG 2671: heavy-slot не запустил драйвер формы к5 — «ждёт ресурса», не брак и не «TRELLIS.2 не вернул сетку»."""
+    from tools.scout.konveyer import shag_gen as G
+    t, k = _sreda(tmp_path, G.zapusk_po_umolchaniyu)
+    k.dop['gen_python'] = '/bin/true'
+    r = R._vyzvat_paket(F5.run_paket, [type('S', (), {'nomer': NOMER, 'tovar': t})()], k)[NOMER]
+    assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: ') and 'диск' in r.prichina, r
+
+
 def test_forma_bez_setki_ne_provereno(tmp_path):
     t, k = _sreda(tmp_path, lambda cmd, log, env, cwd: 0)
     r = F5.run_paket([t], k)[NOMER]

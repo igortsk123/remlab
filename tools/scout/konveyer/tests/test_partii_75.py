@@ -280,10 +280,12 @@ def test_spisok_papok_iz_nastrojki_stranicy():
             assert any(x['klyuch'] == k and x['progony'] for x in json.load(f)['konvejery']), k
 
 
-def test_boevyh_potolkov_net():
+def test_boevyh_potolkov_net(monkeypatch):
     """Владелец TG 6234: потолок денег конвейеров отключён — в боевых правилах null у каждого."""
     with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
-        assert [x['potolok_dollary'] for x in json.load(f)['konvejery']].count(None) == 4
+        assert {x['potolok_dollary'] for x in json.load(f)['konvejery']} == {None}
+    monkeypatch.setattr(R, 'PRAVILA_PARTII', BOEVYE_PRAVILA)
+    assert R.pravila_partii('k5')[0] == K.BEZ_POTOLKA, 'у к5 своей записи нет — потолка тоже нет'
 
 
 def test_net_potolka_zapusk_ne_rezhetsya(tmp_path, monkeypatch, capsys):

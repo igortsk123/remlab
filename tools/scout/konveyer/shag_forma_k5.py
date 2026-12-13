@@ -17,7 +17,6 @@ from tools.scout.konveyer import shag_gen_k3 as K3
 from tools.scout.konveyer import shag_put as PUT
 
 ENV_FORMA = ('PIXTEX_SHAPE_FROM=comfy', 'PIXTEX_COMFY_QUANT=int8')
-FORMA_POTOLOK = 0.10          # долл. на товар
 VARIANT = 'official'
 
 
@@ -97,7 +96,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         suf = G._suffix(pachka[0]['k'], 70 + i)
         stage, out = K3._stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
         formy = _pustyshki(os.path.join(stage, 'forma-pustyshka'), pachka)
-        potolok = min(FORMA_POTOLOK * len(pachka) + 0.2, ostatok * len(pachka) / len(nado))
+        potolok = ostatok * len(pachka) / len(nado)          # предела на товар нет (TG 6234)
         if clore:
             potolok = G.potolok_clore(potolok, ostatok / len(K3._porcii(nado, G.clore_mashin(dop))))
         klyuchi = ['--model', 'pixal3d-tex', '--image', dop.get('k3_image') or K3.IMAGE_PAINT, '--tex-align', pachka[0]['tok'], '--gpu', K3.KARTA_PAINT,
