@@ -6,7 +6,7 @@
 #   22.04 (--build-arg DEBS_FROM=ubuntu:22.04): части — mesh-parts-trial (rules/chasti.json); Hunyuan — mesh-hunyuan (пакет ЗАКРЫТЫЙ: Clore его без
 #   логина не скачает, полей логина в create_order документация не называет)
 #
-# Контекст сборки — отдельная папка с clore_entrypoint.sh и clore_authorized_keys (копия ~/.ssh/clore_ed25519.pub; в репо не кладём).
+# Контекст сборки — отдельная папка с clore_entrypoint.sh и clore_authorized_keys (~/.ssh/clore_ed25519.pub БЕЗ комментария — образ открытый; в репо не кладём).
 # Целиком (нужно ≥ 60 ГБ свободных):  docker build -f Dockerfile.clore -t <тег> <контекст>
 # Без основы на диске (pakardev): собрать только слой и положить его в реестр поверх основы:
 #   docker build -f Dockerfile.clore [--build-arg DEBS_FROM=ubuntu:22.04] --target sloj -o type=tar,dest=sloj-<дистрибутив>.tar <контекст>

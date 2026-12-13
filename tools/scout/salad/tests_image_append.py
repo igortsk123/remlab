@@ -133,6 +133,12 @@ vhod = open(os.path.join(HERE, 'trellis', 'clore_entrypoint.sh'), encoding='utf-
 ok('PasswordAuthentication=no' in vhod and 'PermitRootLogin=prohibit-password' in vhod, 'вход только по ключу')
 kod = [x.strip() for x in vhod.splitlines() if x.strip() and not x.lstrip().startswith('#')]
 ok('/usr/sbin/sshd' in vhod and kod[-1] == 'exec sleep infinity' and not any('worker' in x or 'python' in x for x in kod), 'поднимает только sshd и ждёт; воркер из основы не запускает')
+mal = open(os.path.join(HERE, 'trellis', 'Dockerfile.clore-k4'), encoding='utf-8').read()
+kom = '\n'.join(x for x in mal.splitlines() if not x.lstrip().startswith('#'))
+ok('FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:' in kom and 'python3-venv' in kom, 'малая основа к4: cuda 12.8 runtime по digest и venv')
+ok('COPY' not in kom and 'openssh' not in kom and 'worker' not in kom, 'в малой основе нет кода и ключей; sshd — только слоем Dockerfile.clore (ключи хоста не в образе)')
+import salad.trellis.boot_wangp as BW  # noqa: E402
+ok(all(p in kom for p in BW.APT if p != 'libglib2.0-0') and 'libglib2.0-0t64' in kom, 'системные пакеты boot_wangp уже в основе')
 ok('ARG DEBS_FROM=ubuntu:24.04' in doc and 'FROM ${DEBS_FROM} AS debs' in doc, 'выпуск пакетов задаётся DEBS_FROM')
 ok('ssh-ed25519 ' not in doc + vhod and 'PRIVATE KEY' not in doc + vhod, 'ключей в репозитории нет')
 
