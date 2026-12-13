@@ -147,6 +147,46 @@ def test_vorota_stop_po_braku(tmp_path, monkeypatch):
     assert vyzovy == NOMERA[:1]
 
 
+@pytest.mark.parametrize('otvet,zhdem', [
+    ('годна', 'da'), ('Го!', 'da'), ('ок', 'da'), ('OK', 'da'), ('да, годна', 'da'), ('принято.', 'da'), ('+', 'da'), ('+1', 'da'),
+    ('брак: дыра', 'net'), ('нет', 'net'), ('Стоп!', 'net'), ('ок, но брак в цвете', 'net'), ('забраковано', 'net'),
+    ('', ''), ('посмотрю позже', ''), ('не годна', ''), ('не принято', ''), ('да не годна', ''), ('гора', ''), ('окно кривое', ''),
+])
+def test_vorota_reshenie_po_otvetu(otvet, zhdem):
+    assert VR.reshenie(otvet) == zhdem
+    assert VR.godna(otvet) is (zhdem == 'da')
+
+
+def test_vorota_neponyatnyj_otvet_zhdet_dalshe(tmp_path, monkeypatch):
+    vyzovy, stroki, shag = [], [], [0]
+    otvety = ['посмотрю', 'посмотрю', 'ок']
+
+    def spat(_s):
+        assert vyzovy == NOMERA[:1], 'непонятный ответ остальных не пускает'
+        (tmp_path / VR.OTVET).write_text(otvety[shag[0]], encoding='utf-8')
+        shag[0] += 1
+
+    projti = VR.projti
+    monkeypatch.setattr(VR, 'projti', lambda nom, papka, odin, _log: projti(nom, papka, odin, stroki.append, spat=spat))
+    _spisok(tmp_path, vyzovy)
+    assert vyzovy == NOMERA
+    assert len([s for s in stroki if 'не понял ответ' in s]) == 1
+
+
+def test_vorota_neponyatnyj_do_konca_sroka_stop(tmp_path, monkeypatch):
+    vyzovy, chas = [], [0.0]
+
+    def spat(_s):
+        (tmp_path / VR.OTVET).write_text('посмотрю', encoding='utf-8')
+        chas[0] += 600
+
+    projti = VR.projti
+    monkeypatch.setattr(VR, 'projti', lambda *a, **k: projti(*a, spat=spat, chasy=lambda: chas[0], **k))
+    with pytest.raises(VR.VorotaStop, match='не понял: «посмотрю»'):
+        _spisok(tmp_path, vyzovy)
+    assert vyzovy == NOMERA[:1]
+
+
 def test_vorota_tri_neudachi_podryad(tmp_path):
     assert VR.NEUDACH_PODRYAD == 3
     with pytest.raises(VR.VorotaStop, match='без модели'):
