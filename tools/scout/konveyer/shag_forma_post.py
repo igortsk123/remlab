@@ -89,6 +89,15 @@ def s_proverkami(polosa: str, why: str, pf: dict) -> tuple[str, str]:
     return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + 'проверки формы (смотреть глазом): ' + chto
 
 
+def syroj_sm(glb: str) -> list:
+    """Габарит сырой сетки без масштабов узлов, см."""
+    _, _, P = PS._libs()
+    import mesh_rovno_razmer as RR
+    with tempfile.TemporaryDirectory(prefix='forma-post-') as td:
+        V = np.asarray(P.load(RR.flatten(glb, td)[0])[0], float)
+    return [float(x) * 100 for x in V.max(0) - V.min(0)]
+
+
 def run(tovar, kontekst):
     t0 = time.time()
     if KD.est(tovar):
@@ -100,6 +109,12 @@ def run(tovar, kontekst):
     src, rgba = tovar.fayl('glb_syroy'), tovar.fayl('rgba')
     card = kar.get('card_cm')
     kar['params'] = kar.get('params') or (F._fake_params(card) if card and all(card) else {})
+    lico = None
+    if card and card[1] is None:                                    # подушка: два числа карточки — лицо, толщина — доля меньшей стороны (как в shag_forma)
+        lico = F.litso_podushki(card, syroj_sm(src), kar.get('role'))
+        if lico is not None:
+            card, os_t = lico
+            kar = dict(kar, card_cm=card, os_tolshchiny=os_t, params=F._fake_params(card))
     with tempfile.TemporaryDirectory(prefix='forma-post-') as rab:       # без `rabota` постановка оставляет свою папку в /tmp (≈ 10 МБ на товар) — /tmp 1,7 ГБ
         try:
             h = PS.postanovka(src, rgba, kar, rabota=rab)
@@ -119,5 +134,9 @@ def run(tovar, kontekst):
     chisla['forma_check'] = proverki_formy(dst, rgba, kar, R)
     polosa, why = s_proverkami(polosa, why, chisla['forma_check'])
     chisla['polosa'] = polosa
-    return K.Rezultat(status='proshla' if polosa == 'godna' else 'ne_proshla', prichina=why[:600], vyhod={'glb_forma': dst},
-                      chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
+    if lico is not None:
+        chisla['tolshchina_podushki'] = {'sm': card[kar['os_tolshchiny']], 'istochnik': 'доля меньшей стороны лица (карточка толщины не называет)'}
+    rez = K.Rezultat(status='proshla' if polosa == 'godna' else 'ne_proshla', prichina=why[:600], vyhod={'glb_forma': dst},
+                     chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
+    F.vertikal_korpusa(rez, kar, tovar, status_glazom='ne_proshla')   # корпус не остаётся наклонённым и в конвейере 2
+    return rez

@@ -666,7 +666,7 @@ def run(tovar, kontekst):
     return rez
 
 
-def vertikal_korpusa(rez, kar: dict, tovar) -> None:
+def vertikal_korpusa(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
     """Последнее действие формы: корпус с крышкой и стенками не остаётся наклонённым (`vertikal.py`, пороги — rules/forma-postanovka.json).
     Выровнять не вышло (наклон больше предела) — «годной» такая не бывает: решает глаз."""
     put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
@@ -684,9 +684,9 @@ def vertikal_korpusa(rez, kar: dict, tovar) -> None:
         return
     rez.chisla['vertikal'] = rep
     if rez.status == PROSHLA and rep['dolya_ploskostej'] >= R['vertikal_dolya_ploskostej'] and rep['stalo_grad'] > R['vertikal_min_grad']:
-        rez.status, rez.prichina = NE_PROVERENO, f'решает глаз: корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})'
+        rez.status, rez.prichina = status_glazom, f'решает глаз: корпус наклонён на {rep["stalo_grad"]:g}° ({rep["pochemu"]})'
         rez.chisla['polosa'] = 'glazom'
-        if tovar.postavlen_pri_neproverennom:
+        if status_glazom == NE_PROVERENO and tovar.postavlen_pri_neproverennom:
             put2 = tovar.novyj_put('glb_postavlen')
             os.replace(put, put2)
             rez.vyhod = {'glb_postavlen': put2}
