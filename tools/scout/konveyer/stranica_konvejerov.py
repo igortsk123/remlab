@@ -105,7 +105,7 @@ class Otpechatki:
         return self.novye[k]
 
 
-def propal(chto: str, kto: str, e: OSError) -> None:
+def propal(chto: str, kto: str, e: FileNotFoundError) -> None:
     """Прогон переписывает папку товара, пока страница собирается (13.12, сторож упал на glb_forma.glb): пропускаем одно, сборка идёт дальше."""
     print(f'файл пропал посреди сборки, {chto} пропущено: {kto} — {type(e).__name__}: {e}', flush=True)
 
@@ -212,6 +212,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
         t['pasport'] = vybrannyj
         t['popytki'] = [p['otkaz'] for p in vybrannyj.get('popytki') or [] if p.get('otkaz')]
         for papka, d in spisok:                                                  # от старого к свежему: свежий вердикт той же модели главнее
+            do = {s: dict(x) for s, x in t['versii'].items()}                      # пропал файл на середине — полуверсии не оставляем
             try:
                 put = os.path.join(papka, 'glb_syroy.glb')
                 m = S.model_tovara([(papka, d)])
@@ -232,7 +233,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
                     v['forma'] = forma
                 if f.get('glb') and f.get('glb') == v.get('gotovaya'):
                     v['tel'] = f.get('glb_tel') or ''
-            except OSError as e:
+            except FileNotFoundError as e:
+                t['versii'] = do
                 propal('прогон товара', papka, e)
         if all(v.get('zapas') for v in t['versii'].values()):              # моделей нет — коробка по карточке с пометкой «не дошёл» (zapas.py)
             for papka, d in reversed(spisok):
@@ -478,7 +480,7 @@ def ubrat_v_poze_kamery(tovary: dict, puti: list[str], sha: Otpechatki) -> None:
     for p in puti:
         try:
             syrye.add(sha(p))
-        except OSError as e:
+        except FileNotFoundError as e:
             propal('сырая модель', p, e)
     for t in tovary.values():
         lishnie = {s for s, v in t['versii'].items() if s in syrye and not (v.get('forma') or v.get('gotovaya') or v.get('gotovaya_fajl'))}
@@ -499,7 +501,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
     for put in razvernut(k.get('modeli')) + sorted(komnatnye):
         try:
             fajly.append((os.path.getmtime(put), put))
-        except OSError as e:
+        except FileNotFoundError as e:
             propal('модель', put, e)
     for _, put in sorted(fajly, key=lambda x: x[0]):
         nomer = nomer_iz_puti(put)
@@ -507,7 +509,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
             v = None
             if nomer and est_model(put) and time.time() - os.path.getmtime(put) >= MOLODOJ:
                 v = versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
-        except OSError as e:
+        except FileNotFoundError as e:
             propal('модель', put, e)
         if v:
             if k.get('syrye_modeli') and not v['iz_pasporta']:          # файл прямо из пачки генератора: размер и поворот ему никто не ставил
@@ -526,7 +528,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         t = tovary.get(z['nomer'])
         try:
             v = versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki) if t else None
-        except OSError as e:
+        except FileNotFoundError as e:
             v = None
             propal('решение', z['nomer'], e)
         if v:
@@ -535,7 +537,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         t = tovary.setdefault(z['nomer'], pustoj_tovar())
         try:
             reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
-        except OSError as e:
+        except FileNotFoundError as e:
             propal('решение', z['nomer'], e)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
@@ -948,7 +950,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                     v = pokazat(t)[-1]
                     try:
                         model_na_stranitsu(v['src'], n, v['sha'], out, kesh, True)
-                    except OSError as e:
+                    except FileNotFoundError as e:
                         propal('сжатие', n, e)
     foto_kesh = nastrojka.get('foto_mcp') and os.path.expanduser(nastrojka['foto_mcp'])
     if foto_kesh:
@@ -977,7 +979,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             for v in pokazat(t):
                 try:
                     gotovit(n, v, out, kesh, szhimat and not tolko_novye)
-                except OSError as e:                                                 # одна карточка «модель ещё готовится», остальные — как есть
+                except FileNotFoundError as e:                                                 # одна карточка «модель ещё готовится», остальные — как есть
                     propal('карточка', n, e)
                     v.update(pokaz='', tel_fajl='', krivo=False)
         metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') and not promezhutochnaya(pokazat(tovary[n])[-1]) else ''  # noqa: E731

@@ -3,6 +3,8 @@ import json
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 sys.path.insert(0, ROOT)
 
@@ -118,3 +120,31 @@ def test_fajl_ischez_mezhdu_spiskom_i_chteniem(tmp_path):
             return super().__call__(put)
     tovary = SK.tovary_konvejera(k, {}, Sha({}), {}, {}, str(tmp_path / 'out'))
     assert tovary[DRUGOJ]['versii'] and not (tovary.get(NOMER) or {}).get('versii')
+
+
+@pytest.mark.parametrize('oshibka', [PermissionError(13, 'Permission denied'), OSError(28, 'No space left on device')], ids=['prava', 'disk'])
+def test_prava_i_polnyj_disk_ne_glotaem(tmp_path, monkeypatch, oshibka):
+    """Пропускаем только пропавший файл: закрытый доступ и полный диск должны ронять сборку громко."""
+    nastrojka = {'konvejery': [dve_modeli(tmp_path)]}
+
+    def model_na_stranitsu(*a):
+        raise oshibka
+    monkeypatch.setattr(SK, 'model_na_stranitsu', model_na_stranitsu)
+    with pytest.raises(type(oshibka)):
+        SK.sobrat(nastrojka, str(tmp_path / 'out'))
+
+
+def test_pasport_s_propavshim_fajlom_ne_ostavlyaet_poluversiyu(tmp_path, monkeypatch):
+    papka = tmp_path / 'progon' / NOMER.replace(':', '_')
+    fajl(papka / 'glb_syroy.glb', 'syroe', 1_700_000_000)
+    (papka / 'pasport.json').write_text(json.dumps({'nomer': NOMER, 'shagi': [], 'itog': {'status': 'ne_gotovo', 'prichina': 'x'}}))
+    celye = {}
+    SK.iz_pasportov(celye, [str(tmp_path / 'progon')], {}, SK.Otpechatki({}))
+    assert celye[NOMER]['versii'], 'контроль: без ошибки версия есть'
+
+    def razmery(*a):
+        raise FileNotFoundError(2, 'No such file or directory')                    # читается после того, как версия уже заведена
+    monkeypatch.setattr(SK.ZP, 'razmery', razmery)
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'progon')], {}, SK.Otpechatki({}))
+    assert tovary[NOMER]['versii'] == {}
