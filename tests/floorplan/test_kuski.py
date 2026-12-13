@@ -9,6 +9,8 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
+import types
 
 import cv2
 import numpy as np
@@ -319,3 +321,31 @@ def test_polozhit_crash_does_not_break_reading(monkeypatch):
     im, m = _list_i_meta()
     KU.polozhit(AG, im, m, on_rules())
     assert AG.KUSKI == {} and 'сбой нарезки: ZeroDivisionError' in AG.IMG_META[m['sha256']]['kuski_pochemu']
+
+
+def test_polozhit_broken_rules_says_off_with_reason(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setattr(KU, 'rules', lambda *a, **k: 1 / 0)
+    im, m = _list_i_meta()
+    mm = KU.polozhit(AG, im, m)
+    assert mm['kuski_on'] is False and 'сбой правил: ZeroDivisionError' in mm['kuski_pochemu']
+    assert AG.KUSKI == {} and AG.IMG_META[m['sha256']] == mm
+
+
+@pytest.mark.parametrize('sboj', ['net_modulya', 'net_polozhit'])
+def test_runner_without_kuski_reads_as_before(monkeypatch, sboj):
+    """Кусок раннера «куски» как есть: модуля нет или он старый — чтение идёт, сообщение агенту прежнее, причина в журнале (ответ 16 § 3)."""
+    src = open(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'floorplan', 'etazhi', 'run_sb100.agent.py'), encoding='utf-8').read()
+    lines = src.split('\n')
+    a = next(i for i, x in enumerate(lines) if x.strip().startswith('try:') and 'старый kuski.py' in x)
+    b = next(i for i in range(a, len(lines)) if lines[i].strip().startswith("print(sid, 'куски:'"))
+    blok = textwrap.dedent('\n'.join(lines[a:b + 1]))
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setitem(sys.modules, 'kuski', None if sboj == 'net_modulya' else types.ModuleType('kuski'))
+    do = AG.build_message(PROMPT, IMG)
+    im, m = _list_i_meta()
+    exec(compile(blok, 'run_sb100.agent.py', 'exec'), {'AG': AG, 'im': im, '_m': m, 'sid': 'a1'})
+    assert AG.build_message(PROMPT, IMG, AG.KUSKI.get(m['sha256'])) == do
+    assert AG.IMG_META[m['sha256']]['kuski_on'] is False and 'сбой кусков' in AG.IMG_META[m['sha256']]['kuski_pochemu']

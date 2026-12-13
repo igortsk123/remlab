@@ -77,3 +77,21 @@ def test_kartochka_bez_modeli(tmp_path):
     SK.pometit_bez_dozalivki({N: t})
     html = SK.stroka(N, t, 'Диван', str(tmp_path), [], False)
     assert 'ПЕРЕСОБРАТЬ' in html and '.glb' not in html and 'data-v="net"' in html
+
+
+def test_odobrennaya_komnatnaya_kopiya_bez_dozalivki_ne_godna():
+    """Копия в позе комнаты видна (TG 2683), но без записи шага «годен» не получает ни решением, ни вердиктом программы (ответ 16 § 1)."""
+    for dop in ({}, {'odobrena': False}, {'vid': '?'}):
+        t = {'foto': None, 'pochemu': '', 'versii': {'a': versiya(komnata=True, **dop)}, 'popytki': []}
+        SK.pometit_bez_dozalivki({N: t})
+        v = SK.pokazat(t)
+        assert not SK.peresobrat(v) and SK.vid_tovara(v) == 'proverka' and not v[-1]['odobrena'] and v[-1]['vid'] == '?'
+        assert v[-1]['pochemu'] == SK.KOMNATA_BEZ_DOZALIVKI
+
+
+def test_komnatnaya_kopiya_s_zapisyu_i_brak_ne_menyayutsya():
+    t = {'foto': None, 'pochemu': '', 'versii': {'a': versiya(komnata=True, dozalivka=True),
+                                                 'b': versiya(sha='b', komnata=True, vid='brak', odobrena=False, pochemu='криво')}, 'popytki': []}
+    SK.pometit_bez_dozalivki({N: t})
+    assert t['versii']['a']['vid'] == 'ok' and t['versii']['a']['odobrena']
+    assert (t['versii']['b']['vid'], t['versii']['b']['pochemu'], t['versii']['b']['bez_dozalivki']) == ('brak', 'криво', False)

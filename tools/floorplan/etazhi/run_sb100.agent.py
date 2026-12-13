@@ -381,6 +381,13 @@ def main():
     import ru_eval as RE  # noqa: E402
     import vetka_a_eval as E  # noqa: E402
     import storozh as S  # noqa: E402
+    ZP = None                                                  # висячая запятая в ответе читалки — не отказ чтения (zapyataya.py из --agent-dir)
+    try:
+        sys.path.append(os.path.abspath(os.path.expanduser(a.agent_dir or os.path.join(os.path.dirname(__file__), '..'))))
+        import zapyataya as ZP
+        ZP.vstroit(E)
+    except Exception as e:  # noqa: BLE001
+        print('защита от висячей запятой не встала: %s: %s' % (type(e).__name__, str(e)[:120]), flush=True)
     if os.path.dirname(os.path.abspath(CA.__file__)) != vdir:
         print('отказ: clean_all взят не из снимка:', CA.__file__)
         return 2
@@ -465,9 +472,14 @@ def main():
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
                                          'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
-            import kuski as KU                               # § 13: лист + до 4 увеличенных кусков в одном вызове; выключено (kuski_rules.json#on) — сообщение прежнее байт в байт
-            _km = KU.polozhit(AG, im.convert('RGB'), _m)
-            if _km.get('kuski_on'):
+            try:                                             # нет модуля, старый kuski.py в снимке, любой сбой — лист читается без кусков (ответ 16 § 3)
+                import kuski as KU                           # § 13: лист + до 4 увеличенных кусков в одном вызове; выключено (kuski_rules.json#on) — сообщение прежнее байт в байт
+                _km = KU.polozhit(AG, im.convert('RGB'), _m)
+            except Exception as e:  # noqa: BLE001
+                _km = {'kuski_on': False, 'kuski_n': 0, 'kuski_pochemu': 'сбой кусков: %s: %s' % (type(e).__name__, str(e)[:120])}
+                getattr(AG, 'KUSKI', {}).pop(_m['sha256'], None)
+                AG.IMG_META.setdefault(_m['sha256'], {}).update(_km)
+            if _km.get('kuski_on') or 'сбой' in str(_km.get('kuski_pochemu')):
                 print(sid, 'куски:', _km.get('kuski_n'), _km.get('kuski_pochemu'), flush=True)
         texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid) + pripiska_gemini(plans, sid)
 
@@ -664,6 +676,9 @@ def main():
                     row[key] = 'отказ: ответ не разобрался (нет plan.json)'
                     continue
                 shutil.copy(pj, d + '/plan.json')
+                zp = ZP.skolko(E, open(d + '/answer.txt', encoding='utf-8').read()) if ZP else 0
+                if zp:
+                    print('%s %s: исправлена запятая (висячих: %d)' % (cid, key, zp), flush=True)
                 if key == 'opus':                                   # точки читателя (T-20261207-17): tochki.json рядом с планом ДО замера; в ответе их нет — ничего не пишется
                     try:
                         import tochki as TCH
