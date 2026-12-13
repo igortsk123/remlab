@@ -11,8 +11,9 @@
 Из конвейера: ключ `ploshchadka: clore` в `shagi*.json` (или `--dop`) — шаг зовёт `clore_driver.py trial <те же ключи, что у trellis_trial.py>`.
 Образ — тот же, что на Salad: вход по ssh ставит сам Clore (`autossh_entrypoint`), переменные образа воркеру отдаём из окружения процесса 1.
 
-Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, потолок ≤`potolok_usd`, ≤3 заказа подряд без сделанной работы.
-Числа (предел развёртывания, потолок, цена, рейтинг, вход) — `tools/scout/rules/clore.json`, перечитываются на каждой проверке (TG 6060).
+Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, ≤3 заказа подряд без сделанной работы.
+Потолка денег НЕТ (владелец TG 6165: предел — баланс кошелька): машину снимают только «не развернулась», «мертва», «нет хода» и молчащий драйвер; `--cap 0` — ничего не заказывать.
+Числа (предел развёртывания, цена, рейтинг, вход, часы аренды) — `tools/scout/rules/clore.json`, перечитываются на каждой проверке (TG 6060).
 Машину берём из подходящих самую дешёвую; развернувшиеся быстро (`belyj-spisok.tsv`) — первыми, не развернувшиеся за предел (`chernyj-spisok.tsv`) не берём;
 оба списка лежат в папке состояния (`~/remlab-logs/clore`), пишет драйвер (и сторож) сам.
 Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
@@ -54,10 +55,10 @@ KLYUCH_SSH = '~/.ssh/clore_ed25519'
 PAPKA = '~/remlab-logs/clore'
 KARTA = '1x NVIDIA GeForce RTX 5090'
 KOMISSIYA_USD = 0.10                                   # разовая за создание on-demand заказа, прожившего > 10 мин (совет 330 §4)
-ZAPAS_POTOLKA = 0.03                                   # снимаем чуть раньше потолка: опрос и отмена тоже стоят денег
+BEZ_POTOLKA = 1e6                                      # что отдаём run() вместо --cap: по деньгам он машину не гасит (`cost >= a.cap`)
 DISK_MIN_GB = 90.0                                     # 2 × сжатый образ + веса
-NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, потолок, цена, рейтинг, вход — только там
-KLYUCHI_NASTROEK = ('zagruzka_max_min', 'potolok_usd', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min')
+NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
+KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min')
 CHERNYJ, BELYJ = 'chernyj-spisok.tsv', 'belyj-spisok.tsv'
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
@@ -361,22 +362,17 @@ def proverit_vorota(papka: str, osnova: str, orders: list, now: float, mashin: i
         raise CloreOtkaz(f'{ZAKAZOV_PODRYAD_MAX} заказа подряд без сделанной работы — разобраться, затем `clore_driver.py sbros`')
 
 
-def predely_storozha(st: dict) -> tuple[float, float]:
-    """(предел развёртывания, с; потолок заказа, долл. без комиссии) — по нынешним настройкам; не читаются — по записи драйвера."""
+def predel_storozha(st: dict) -> float:
+    """Предел развёртывания, с, — по нынешним настройкам; не читаются — по записи драйвера."""
     try:
-        n = nastrojki()
+        return nastrojki()['zagruzka_max_min'] * 60.0
     except CloreOtkaz as e:
         say('сторож:', str(e)[:150])
-        return st['zagruzka_max_s'], st['potolok']
-    cap = st.get('cap_zapusk', st['potolok'] + KOMISSIYA_USD)
-    return n['zagruzka_max_min'] * 60.0, min(cap, n['potolok_usd']) - st.get('potracheno_ranshe', 0.0) - KOMISSIYA_USD
+        return st['zagruzka_max_s']
 
 
 def reshenie_storozha(st: dict, now: float, puls_vozrast_s: float) -> str:
-    predel_s, potolok = predely_storozha(st)
-    if st['cena_h'] * (now - st['t0']) / 3600.0 >= potolok - ZAPAS_POTOLKA:
-        return 'potolok_deneg'
-    if not st.get('zagruzhen') and now - st['t0'] >= predel_s + MERTVA_S:      # первым снимает драйвер; здесь — с запасом
+    if not st.get('zagruzhen') and now - st['t0'] >= predel_storozha(st) + MERTVA_S:      # первым снимает драйвер; здесь — с запасом
         return 'obraz_ne_zagruzilsya'
     if puls_vozrast_s >= PULS_PROTUH_S:
         return 'drayver_molchit'
@@ -412,7 +408,7 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
             if not err:
                 zapisat_json(path, {**st, 'order_id': oid, 'snyat': True})
                 if why == 'obraz_ne_zagruzilsya':
-                    v_chernyj(os.path.dirname(os.path.abspath(path)), st['server'], f'образ не развернулся за {predely_storozha(st)[0] / 60:.0f} мин (снял сторож)')
+                    v_chernyj(os.path.dirname(os.path.abspath(path)), st['server'], f'образ не развернулся за {predel_storozha(st) / 60:.0f} мин (снял сторож)')
                 return 0
         elif why and clock() - st['t0'] > PULS_PROTUH_S:
             say(f'сторож: {why}, заказа в my_orders нет — выхожу')
@@ -424,15 +420,14 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
-                 potracheno_ranshe: float = 0.0):
+                 ):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
         self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
-        self.cap_zapusk, self.potracheno_ranshe = cap_usd, potracheno_ranshe          # --cap запуска и траты прежних машин серии
         self.cena_h = CA.cena_v_sutki(server) / 24.0
-        if self.potolok <= ZAPAS_POTOLKA:
-            raise CloreOtkaz(f'остаток потолка {self.potolok + KOMISSIYA_USD:.2f} меньше комиссии {KOMISSIYA_USD} + запас')
+        if cap_usd <= 0:
+            raise CloreOtkaz('--cap 0: платное не заказываю')
         self.v_chernom = False
-        self.chasy = max(1, min(math.ceil(self.potolok / self.cena_h), int(server.get('mrl') or 10 ** 6)))
+        self.chasy = max(1, min(int(nastrojki()['arenda_max_ch']), int(server.get('mrl') or 10 ** 6)))
         self.ssh_factory, self.storozh_start, self.gateway_cls = ssh_factory, storozh_start, gateway_cls
         self.clock, self.sleep, self.pub, self.nado_puls = clock, sleep, pub, puls
         self.papka = os.path.expanduser(papka)
@@ -450,10 +445,6 @@ class CloreMashina:
 
     # — пределы: по нынешним настройкам, не по запомненным при запуске —
     @property
-    def potolok(self) -> float:
-        return min(self.cap_zapusk, nastrojki()['potolok_usd']) - self.potracheno_ranshe - KOMISSIYA_USD
-
-    @property
     def predel_s(self) -> float:
         return nastrojki()['zagruzka_max_min'] * 60.0
 
@@ -469,8 +460,7 @@ class CloreMashina:
 
     def zapisat(self) -> None:
         zapisat_json(self.path, {'name': self.name, 'osnova': self.osnova, 'order_id': self.oid, 'server': self.server['id'], 'cena_h': self.cena_h, 't0': self.t0,
-                                 'potolok': self.potolok, 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov, 'snyat': self.snyat_ok,
-                                 'cap_zapusk': self.cap_zapusk, 'potracheno_ranshe': self.potracheno_ranshe})
+                                 'zagruzka_max_s': self.predel_s, 'zagruzhen': self.gotov, 'snyat': self.snyat_ok})
 
     def _puls(self, stop: threading.Event, path: str) -> None:
         while not stop.wait(PULS_S):
@@ -602,8 +592,6 @@ class CloreMashina:
         if not self.otpravlen or self.snyat_ok:
             return None
         t = self.clock()
-        if self.vremya_usd() >= self.potolok - ZAPAS_POTOLKA:
-            self.prichina = self.prichina or 'potolok_deneg'
         try:
             if self.oid is None and self.najti() is None:
                 o = {}
@@ -771,6 +759,7 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     if name_of(a) != m.name:
         raise CloreOtkaz(f'имя машины {m.name} ≠ имя прогона {name_of(a)}')
     bylo_card, bylo_ceny, cap = dict(TT.CARD), dict(TT.LIVE_PRICES), a.cap
+    a.cap = BEZ_POTOLKA if cap > 0 else 0.0
     TT.CARD.update(class_name=prof['card'], class_id='clore')                  # карта из профиля = «своя»: за классами Salad не ходим
     a.gpu_fetch = lambda: [{'name': prof['card'], 'id': 'clore', 'prices': [{'priority': a.tier, 'price': m.cena_h}]}]
     a.card = a.gpu = a.reuse = None
@@ -806,42 +795,30 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
 
 
 def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = None, *, mashina_kw: dict | None = None, **run_kw) -> int:
-    """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа, на всю серию ≤ min(--cap, `potolok_usd`) долл.
+    """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа; потолка денег нет (TG 6165).
     Замена — только пока ничего не сделано и прошлый заказ ПОДТВЕРЖДЁННО снят."""
-    cap = a.cap
-    potracheno = 0.0
     papka = os.path.expanduser((mashina_kw or {}).get('papka') or PAPKA)
     probovali: set = set()
     popytki: list = []
     rc = 1
     for _ in range(ZAKAZOV_PODRYAD_MAX):
-        n = nastrojki()
-        ostatok = min(cap, n['potolok_usd']) - potracheno
         server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
         if server is None:
             say('подходящей машины нет')
             break
-        if ostatok - KOMISSIYA_USD < CA.cena_v_sutki(server) / 24.0 * n['zagruzka_max_min'] / 60.0:
-            say(f'остатка {ostatok:.2f} долл не хватит даже на развёртывание — новую машину не беру')
-            break
         probovali.add(server['id'])
         say(opisanie(server, chitat_spisok(papka, BELYJ)))
         try:
-            m = CloreMashina(c, server, a.image, cap, name_of(a), potracheno_ranshe=potracheno, **(mashina_kw or {}))
+            m = CloreMashina(c, server, a.image, a.cap, name_of(a), **(mashina_kw or {}))
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break
-        a.cap = ostatok
-        try:
-            rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
-        finally:
-            a.cap = cap
-        potracheno += m.trata()
+        rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
         popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.trata(), 3), 'prichina': m.prichina})
         nezachem = m.sdelano or (m.otpravlen and not m.snyat_ok) or not (m.prichina in ZAMENYAEM or m.otkaz_ploshchadki)
         if nezachem:
             break
-        say(f'машина {server["id"]} не пошла ({m.prichina or "площадка отказала в заказе"}) — беру другую, остаток {min(cap, nastrojki()["potolok_usd"]) - potracheno:.2f} долл')
+        say(f'машина {server["id"]} не пошла ({m.prichina or "площадка отказала в заказе"}) — беру другую')
     a.popytki = popytki
     sp = os.path.join(a.out or '', f'summary-{name_of(a)}.json')
     if popytki and os.path.exists(sp):                                     # сводку каждая замена переписывает — конвейер должен видеть траты всех машин
