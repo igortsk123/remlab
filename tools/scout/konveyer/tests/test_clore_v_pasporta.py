@@ -171,6 +171,17 @@ def test_potok_kopit_partiyu_i_dobivaet_hvost():
     assert zapuski == [NOMERA[:2], NOMERA[2:]]                                   # партия 2, хвост 1 — когда пачка машины отдана целиком
 
 
+def test_potok_stoit_pri_otkaze_run_i_ne_otmechaet_tovary():
+    papka = os.path.join(TMP, 'papka-potok3')
+    os.makedirs(papka, exist_ok=True)
+    for n in NOMERA:
+        with open(os.path.join(PAKET, 'itogi.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'sku': n, 'itog': 'gotov'}) + '\n')
+    chislo = []
+    assert CV.potok(PAKET, papka, 3, ['--papka', papka], opros_s=0, zapusk=lambda c: chislo.append(1) or 5, sleep=lambda s: None, partiya=3) == 5
+    assert len(chislo) == 1 and not os.path.exists(os.path.join(PAKET, 'potok.jsonl'))   # отказ «только с main» не превращается в «сделано»
+
+
 if __name__ == '__main__':
     import pytest
     sys.exit(pytest.main([__file__, '-q']))

@@ -121,6 +121,9 @@ def potok(paket: str, papka: str, vsego: int, rest: list, opros_s: float = 10.0,
             t0 = time.time()
             cmd = [sys.executable, '-u', '-m', 'tools.scout.konveyer.clore_v_pasporta', '--paket', paket, '--spisok', spisok] + list(rest)
             rc = (zapusk or (lambda c: subprocess.run(c, stdout=open(os.path.join(paket, 'potok.log'), 'ab'), stderr=subprocess.STDOUT).returncode))(cmd)
+            if rc != 0:                                                         # отказ run.py (5 — «платная партия только с main», 3 — замок, 4 — ворота): товары НЕ отмечаем сделанными, поток стоит
+                print(f'ПОТОК СТОП: штатный запуск вернул {rc} на партии из {len(chast)} ({chast[0]} …); подробности — potok.log', file=sys.stderr)
+                return rc
             for sku in chast:
                 shagi = {}
                 try:
@@ -153,7 +156,7 @@ def main(argv=None) -> int:
             return 2
         papka = rest[rest.index('--papka') + 1]
         obshchie = ['--cena-chasa', str(a.cena_chasa), '--nakladnye', str(a.nakladnye / a.potok), '--mashina', a.mashina]   # накладные заказа — поровну на товар пачки
-        return potok(a.paket, papka, a.potok, obshchie + [x for x in rest if x != '--'], a.opros, partiya=max(1, a.partiya))
+        return potok(a.paket, papka, a.potok, obshchie + [x for x in rest if x != '--'], a.opros, stop_fajl=os.path.join(a.paket, 'potok.stop'), partiya=max(1, a.partiya))
     from tools.scout.konveyer import run as RUN
     from tools.scout.konveyer import shag_gen as G
     zapusk = Zapusk(a.paket, a.cena_chasa, a.nakladnye, a.mashina)
