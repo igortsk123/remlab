@@ -155,7 +155,7 @@ def test_limit_nedeli_i_okno_5_chasov_bez_vyzova_i_bez_sna():
     pv, _ = prod_F()
     f = Fake(stream(answer({'v0.png': True, 'v1.png': True})))
     t0 = time.time()
-    v, info = VGL.proveri(T.SK[T.F], pv['usable'], cfg(), runner=f, limits=lambda: (10, FUTURE, 61, FUTURE))
+    v, info = VGL.proveri(T.SK[T.F], pv['usable'], cfg(), runner=f, limits=lambda: (10, FUTURE, 98, FUTURE))
     assert v is None and 'лимит недели' in info['prichina'] and f.n == 0, info
     v, info = VGL.proveri(T.SK[T.F], pv['usable'], cfg(), runner=f, limits=lambda: (71, FUTURE, 10, FUTURE))
     assert v is None and 'окно 5 ч' in info['prichina'] and f.n == 0 and time.time() - t0 < 30, info
