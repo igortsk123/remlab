@@ -143,10 +143,15 @@ def test_neproverennoe_otdayot_tolko_postavlennyj_i_pasport_peredayot_ego_dalshe
 def test_sosednyaya_gran(nomer, telo, yaw, karta, itog):
     """Настоящие числа двух моделей mv (директор 13.12): берётся соседняя грань, обращённая к камере; где ближняя сходится или соседняя лучше меньше чем на vglub_vyigrysh — не трогаем (пересмотр к1 13.12: кушетка стояла боком при обеих мимо карточки)."""
     V = trimesh.creation.box(extents=telo).vertices @ PO._yaw(math.radians(yaw))
-    k, pometka, spor = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
-    assert (round((yaw + 90 * k + 180) % 360 - 180, 2), bool(pometka), spor) == (itog, itog != yaw, False), nomer
+    k, pometka = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
+    assert (round((yaw + 90 * k + 180) % 360 - 180, 2), bool(pometka)) == (itog, itog != yaw), nomer
 
 
-def test_sosednyaya_gran_kamera_smotrela_na_bokovinu():
-    V = trimesh.creation.box(extents=(42.0, 33.0, 90.0)).vertices @ PO._yaw(math.radians(1.0))
-    assert PO.sosednyaya_gran(V, 1.0, 0, [212, 82, 105], PO.DEFAULTS)[2] is True
+@pytest.mark.parametrize('yaw, povernut', [(-0.48, False), (9.5, False), (-9.5, False), (10.5, True), (-10.5, True)])
+def test_sosednyaya_gran_anfas_ne_krutit(yaw, povernut):
+    """Кресло 112923:5797944114757567751 (сырая модель 77,7×59,3×96,9 против карточки 132×75×88, фото анфас): на 90° ради карточки не поворачиваем, расхождение — брак
+    по пропорциям у мерок. На фото в три четверти (отворот больше anfas_grad) соседняя грань берётся, как раньше."""
+    karta = [132.0, 75.0, 88.0]
+    V = trimesh.creation.box(extents=(77.7, 59.3, 96.9)).vertices @ PO._yaw(math.radians(yaw))
+    k, pometka = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
+    assert (k != 0, 'взята соседняя' in pometka, 'пропорции не сходятся' in pometka) == (povernut, povernut, not povernut)

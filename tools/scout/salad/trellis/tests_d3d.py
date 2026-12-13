@@ -408,6 +408,7 @@ print('запасное внимание (T-20261213-noch-k2): только D3K1
 CONTIG = {'node_id': 'D3K1024', 'node_type': 'KSampler', 'exception_type': 'RuntimeError',
           'exception_message': 'sage_sdpa_prequantized: quantized tensors and output must be contiguous\n'}
 P = {'job_id': 't1', 'd3d': {'res': 1024}}
+smi, W.nvidia_smi = W.nvidia_smi, lambda: {'memory_total_mib': 32607}      # RTX 5090
 graf, obychnyj, _g, _f = run_job(W.ComfyD3DBackend, P)
 ok('обычный товар — по графу: узла внимания на 1024 нет, строки «внимание» нет', 'D3Att1024' not in graf and graf['D3C1024']['inputs']['model'] == ['D3M1024', 0] and 'vnimanie' not in obychnyj)
 vse = []
@@ -432,6 +433,16 @@ try:
     ok('режим comfy (без Direct3D) запасного пути не имеет', False)
 except RuntimeError:
     ok('режим comfy (без Direct3D) запасного пути не имеет', len(vse) == 1, len(vse))
+for nazv, karta in (('карта 24 ГБ — запасной не запускаем, отказ с причиной', {'memory_total_mib': 24564}), ('память карты неизвестна — тоже отказ', {})):
+    W.nvidia_smi = lambda karta=karta: karta
+    vse = []
+    try:
+        run_job(W.ComfyD3DBackend, P, oshibki=[CONTIG], otpravki=vse)
+        ok(nazv, False, 'отказа нет')
+    except RuntimeError as e:
+        ok(nazv, len(vse) == 1 and 'запасной путь требует 32 ГБ' in str(e)[:300], (len(vse), str(e)[:200]))
+W.nvidia_smi = smi
+ok('причина в паспорте называет требование 32 ГБ', 'требует 32 ГБ' in res2.get('vnimanie', ''), res2.get('vnimanie'))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
