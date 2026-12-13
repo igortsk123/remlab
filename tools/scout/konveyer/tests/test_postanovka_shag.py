@@ -87,12 +87,12 @@ def test_volny_fasada_vorota_pometka_ne_brak(monkeypatch):
     import types
     import numpy as np
     vo = types.ModuleType('volnistost')
-    vo.izmerit_vershiny = lambda v, f, role='': {'status': 'ne_proshla', 'prichina': 'волнистость фасада 2.4 мм (95-й процентиль) > 1 мм', 'chisla': {'vol_p95_mm': 2.4}}
+    vo.izmerit_vershiny = lambda v, f, role='', **k: {'status': 'ne_proshla', 'prichina': 'волнистость фасада 2.4 мм (95-й процентиль) > 1 мм', 'chisla': {'vol_p95_mm': 2.4}}
     monkeypatch.setitem(sys.modules, 'volnistost', vo)
     V, F = np.zeros((3, 3)), np.array([[0, 1, 2]])
     sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)
     assert sh['status'] == 'ne_proshla' and sh['chisla']['vol_p95_mm'] == 2.4 and 'смотрит глаз' in txt and 'не брак' in txt
-    vo.izmerit_vershiny = lambda v, f, role='': {'status': 'proshla', 'prichina': '', 'chisla': {'vol_p95_mm': 0.3}}
+    vo.izmerit_vershiny = lambda v, f, role='', **k: {'status': 'proshla', 'prichina': '', 'chisla': {'vol_p95_mm': 0.3}}
     assert PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)[1] is None
 
     def boom(*a, **k):

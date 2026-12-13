@@ -98,8 +98,10 @@ def _storony(v):
     return s
 
 
-def izmerit_vershiny(v, f, role='', V=None, R=None):
-    """Мерка волнистости фасада выровненной модели (м, y вверх) → {'status','prichina','chisla'}; чисел-порогов нет в коде — `rules/forma-check.json:volnistost`."""
+def izmerit_vershiny(v, f, role='', V=None, R=None, storona=None):
+    """Мерка волнистости фасада выровненной модели (м, y вверх) → {'status','prichina','chisla'}; чисел-порогов нет в коде — `rules/forma-check.json:volnistost`.
+    `storona` ('+z' …) — фасад задан извне (перёд из постановки, З21 13.12: комод 15473120 — по числу ровных ячеек выбирался зад с волной 3,1 мм вместо перёда с изломом 5,3 мм);
+    None — прежнее: сторона, где больше ровных ячеек (нужно, когда перёд неизвестен: `vypryamit`, лист волн)."""
     V = V or VR
     role_l = (role or '').lower().strip()
     korp = role_l in PR.KORPUSNYE
@@ -110,6 +112,8 @@ def izmerit_vershiny(v, f, role='', V=None, R=None):
     f = np.asarray(f)
     best = None
     for nm, vv, st in _storony(v):
+        if storona is not None and nm != storona:
+            continue
         m = PR.karta_glubiny(vv, f, st, R)
         if m is None:
             continue
@@ -121,7 +125,7 @@ def izmerit_vershiny(v, f, role='', V=None, R=None):
         if best is None or n > best[0]:
             best = (n, nm, D, occ, cell, Dp, plos)
     if best is None:
-        return {'status': NE_PROVERENO, 'prichina': 'плоскость фасада не найдена (мало ячеек)', 'chisla': chisla}
+        return {'status': NE_PROVERENO, 'prichina': 'плоскость фасада не найдена (мало ячеек)' + (f' на стороне {storona}' if storona else ''), 'chisla': chisla}
     n, nm, D, occ, cell, Dp, plos = best
     broad, P, mask, core = _shirokaya(D, occ, cell, plos, V)
     if core.sum() < int(V['min_yacheek']):
