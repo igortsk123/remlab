@@ -1,0 +1,23 @@
+# Образ «шаг конвейера на Salad» (T-20261213-salad-prov): ТОЛЬКО среда — те же версии, что на pakardev. Код едет в задании (kod.zip), весов нет.
+# Версии: python 3.14.4 и пакеты — ~/venvs/scout; node 20.20.2; playwright 1.51.1 (node_modules репозитория); gltfpack 0.24 (~/.local/bin, побайтно тот же файл).
+ARG NODE_BASE=node:20.20.2-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+ARG BASE=python:3.14.4-slim-bookworm@sha256:fc74d22ffd0d5ac395a4b7bdda75a4539758862c49ebf3005647084631e63789
+FROM ${NODE_BASE} AS node
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw NODE_PATH=/usr/local/lib/node_modules
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip fonts-dejavu-core libgomp1 libglib2.0-0 \
+    && npm install -g playwright@1.51.1 \
+    && node /usr/local/lib/node_modules/playwright/cli.js install --with-deps chromium \
+    && curl -fsSL https://github.com/zeux/meshoptimizer/releases/download/v0.24/gltfpack-ubuntu.zip -o /tmp/g.zip \
+    && echo "4a8a1724706380738ca3e026f106849b8f891ffa725a73f9c9d184d3db68de37  /tmp/g.zip" | sha256sum -c - \
+    && unzip /tmp/g.zip gltfpack -d /usr/local/bin && chmod 755 /usr/local/bin/gltfpack && rm /tmp/g.zip \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir numpy==2.5.1 scipy==1.18.0 trimesh==5.0.0 pillow==12.3.0 opencv-python-headless==5.0.0.93 networkx==3.6.1 shapely==2.1.2 rtree==1.4.1 \
+    mapbox_earcut==2.0.0 fast_simplification==0.2.0 pygltflib==1.16.5 PyYAML==6.0.3 pydantic==2.13.4 requests==2.34.2
+ARG GIT_SHA=unknown
+RUN printf 'konv-step image\ncommit=%s\npython=%s\nnode=%s\n' "$GIT_SHA" "$(python -V 2>&1)" "$(node -v)" > /opt/BUILD_INFO_KONV.txt && pip freeze >> /opt/BUILD_INFO_KONV.txt
+RUN python -c "import numpy, scipy, trimesh, PIL, cv2, shapely, rtree, fast_simplification" && gltfpack -v && test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf

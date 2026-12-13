@@ -1,0 +1,72 @@
+name: build-konv-trial
+# Образ «шаг конвейера на Salad» (T-20261213-salad-prov): только среда, код едет в задании. Публикация — ghcr, запуск — по digest.
+
+on:
+  push:
+    branches: ['trial/cpukonv*']
+    paths:
+      - 'tools/scout/salad/konv/Dockerfile.konv'
+      - '.github/workflows/build-konv-trial.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-konv-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mesh-konv-trial:konv-cpu
+  CTX: tools/scout/salad/konv
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/trial/cpukonv')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Вход в GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # рецепт образа Salad (T-20261212-14, владелец TG 5157): нарушение — образ не собирается и не публикуется
+      - name: Рецепт образа Salad — до сборки
+        run: |
+          python3 tools/ops/image_recipe_check.py --dockerfile "$CTX/Dockerfile.konv" --workflow .github/workflows/build-konv-trial.yml
+          echo "RECIPE_SEAL=$(python3 tools/ops/image_recipe_check.py --print-seal)" >> "$GITHUB_ENV"
+
+      - name: Сборка
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/ctx"
+          cp "$CTX/Dockerfile.konv" "$RUNNER_TEMP/ctx/Dockerfile.konv"
+          docker build --label "remlab.recipe=$RECIPE_SEAL" --progress=plain --build-arg GIT_SHA="${GITHUB_SHA}" -f "$RUNNER_TEMP/ctx/Dockerfile.konv" -t "$IMAGE" "$RUNNER_TEMP/ctx" > build.log 2>&1
+          rc=$?
+          tail -40 build.log
+          if [ "$rc" -ne 0 ]; then
+            grep -nE "ERROR|error:|Error" build.log | tail -12 | sed 's/^/::error::/'
+            exit "$rc"
+          fi
+
+      - name: Без сети — библиотеки, Chromium и gltfpack на месте; слои и размер
+        run: |
+          docker run --rm --network none --entrypoint bash "$IMAGE" -c "python -c 'import numpy, scipy, trimesh, cv2' && gltfpack -v && node -e \"require('playwright').chromium.launch().then(async b=>{console.log(b.version()); await b.close()})\" && cat /opt/BUILD_INFO_KONV.txt"
+          docker history --no-trunc --human=false --format '{{.Size}}\t{{.CreatedBy}}' "$IMAGE" > history.tsv
+          python3 tools/ops/image_recipe_check.py --history history.tsv
+
+      - name: Публикация в GHCR
+        run: |
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          COMPRESSED=$(docker manifest inspect "$DIGEST" 2>/dev/null | python3 -c 'import json,sys; m=json.load(sys.stdin); print(sum(l["size"] for l in m.get("layers",[])))' || echo 0)
+          GB=$(python3 -c "print(round($COMPRESSED/2**30,2))")
+          if python3 -c "import sys; sys.exit(0 if $GB > 28 else 1)"; then echo "::error::сжатый образ $GB ГБ > 28"; exit 1; fi
+          {
+            echo "### Образ «шаг конвейера на Salad»"
+            echo "- digest: \`$DIGEST\`"
+            echo "- сжатый размер: **${GB} ГБ**"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice::digest=$DIGEST size_gb=$GB"
