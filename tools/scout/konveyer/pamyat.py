@@ -37,8 +37,9 @@ def gb_shaga(cfg_shaga: dict) -> float:
 class Slot:
     """Слот heavy-slot на один шаг (все товары): берётся при первом настоящем вызове (всё посчитано — очередь не ждём), отпускается после шага."""
 
-    def __init__(self, imya: str, gb: float, log=print):
+    def __init__(self, imya: str, gb: float, log=print, zhdat_s: float | None = None):
         self.imya, self.gb, self.log, self.cm, self.otkaz = imya, gb, log, None, ''
+        self.zhdat_s = zhdat_s       # сколько ждать слот; None — KONVEYER_ZHDAT_SLOTA_S (3600)
 
     def vzyat(self) -> str:
         """'' — можно считать; иначе причина, почему нет."""
@@ -51,7 +52,7 @@ class Slot:
                 sys.path.append(OPS)
             import heavy_slot as HS  # noqa: PLC0415
             cm = HS.heavy_slot(f'konveyer-{self.imya}', min_gb=self.gb, cores=2, say=self.log,
-                               timeout=float(os.environ.get('KONVEYER_ZHDAT_SLOTA_S') or 3600))
+                               timeout=self.zhdat_s if self.zhdat_s is not None else float(os.environ.get('KONVEYER_ZHDAT_SLOTA_S') or 3600))
             cm.__enter__()
             self.cm = cm
         except Exception as e:  # noqa: BLE001 — не дождались памяти / диск забит: шаг «не проверен», run.py жив
