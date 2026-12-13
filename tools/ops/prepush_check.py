@@ -183,6 +183,8 @@ def ci_units(ci_path: str, root: str) -> list:
                 first = _first_word(cmd)
                 slow = bool(SLOW.search(cmd)) or first not in RUNNERS
                 unit = {'job': job, 'cmd': cmd, 'env': env, 'paths': _paths(cmd, root), 'slow': slow}
+                if POTOKI in cmd:
+                    unit['potoki'] = True
                 if not slow and re.search(r'-m\s+pytest\b', cmd):
                     files = _repo_files(root) if files is None else files
                     pt = pytest_parse(cmd, root, files)
@@ -390,7 +392,8 @@ def select(units: list, changed: list, root: str) -> list:
     return always + direct + indirect
 
 
-XDIST_N = re.compile(r'(?<=\s)(?:-n|--numprocesses)(?:\s+|=)(?:\d+|auto|logical)(?=\s|$)')
+POTOKI = '$PYTEST_POTOKI'      # метка параллельного шага в ci.yml (значение — в env шага: `-n auto`); не `-n` в строке — старый крюк терял `auto` и падал
+XDIST_N = re.compile(r'(?<=-m pytest )-n \d+(?= )')
 
 
 def _bez_chisla(cmd: str) -> str:
@@ -412,18 +415,17 @@ def xdist_potokov(py: str) -> int:
 def split_pytest(sel: list, parts: int = 4, min_files: int = 5, xdist: int = 0) -> list:
     """Один pytest-шаг с многими файлами (правка общего модуля тянет десятки тестов: 27 файлов tests/floorplan — одна команда на 5+ минут) делим на `parts` команд
     по кругу, чтобы потоки работали вместе. Шаг «файл::тест» (nodeid) и короткие не трогаем. Набор тестовых файлов в сумме тот же.
-    Шаг с `-n` в ci.yml (T-20261212-testy15): xdist > 0 — ОДНА команда `-n xdist` (раздаёт по тестам, не по файлам: долгий файл не держит пуш);
-    xdist = 0 — `-n` снимается и шаг делится по файлам, как прочие."""
+    Шаг с $PYTEST_POTOKI в ci.yml (T-20261212-testy15): xdist > 0 — ОДНА команда `-n xdist` (раздаёт по тестам, не по файлам: долгий файл не держит пуш);
+    xdist = 0 — метка снимается и шаг делится по файлам, как прочие."""
     out = []
     for u in sel:
         pt = u.get('pytest')
-        if pt and XDIST_N.search(u['cmd']):
-            opts = [o for k, o in enumerate(pt['opts']) if o not in ('-n', '--numprocesses') and (k == 0 or pt['opts'][k - 1] not in ('-n', '--numprocesses'))]
-            pt = dict(pt, opts=opts)
+        if pt and u.get('potoki'):
+            golaya = u['cmd'].replace(' ' + POTOKI, '')
             if xdist > 0 and not pt.get('nodeid'):
-                out.append(dict(u, cmd=XDIST_N.sub(f'-n {xdist}', u['cmd']), pytest=pt, env=dict(u['env'], OMP_NUM_THREADS='1')))
+                out.append(dict(u, cmd=golaya.replace('-m pytest ', f'-m pytest -n {xdist} ', 1), env=dict(u['env'], OMP_NUM_THREADS='1')))
                 continue
-            u = dict(u, cmd=re.sub(r' *' + XDIST_N.pattern, '', u['cmd']), pytest=pt)
+            u = dict(u, cmd=golaya)
         if not pt or pt.get('nodeid') or len(pt['tests']) < min_files or parts < 2:
             out.append(u)
             continue
@@ -1198,15 +1200,18 @@ jobs:
     pt = pytest_parse('python -m pytest tests/floorplan/test_sboi_try.py -q -n auto', ROOT_DEFAULT, [])
     check(pt and pt['opts'] == ['-q', '-n', 'auto'] and pt['tests'] == ['tests/floorplan/test_sboi_try.py'], '`-n auto` — ключ с значением, не цель прогона', pt)
     fl = [u for u in ci_units(os.path.join(ROOT_DEFAULT, '.github', 'workflows', 'ci.yml'), ROOT_DEFAULT) if u['cmd'].startswith('python -m pytest tests/floorplan ')]
-    check(len(fl) == 1 and XDIST_N.search(fl[0]['cmd']), 'настоящий ci.yml: шаг этажей параллельный (-n)', [u['cmd'] for u in fl])
+    with open(os.path.join(ROOT_DEFAULT, '.github', 'workflows', 'ci.yml'), encoding='utf-8') as fh:
+        check(len(fl) == 1 and fl[0].get('potoki') and re.search(r'PYTEST_POTOKI: -n auto', fh.read()), 'настоящий ci.yml: шаг этажей параллельный ($PYTEST_POTOKI = -n auto)', [u['cmd'] for u in fl])
     with open(os.path.join(ROOT_DEFAULT, 'requirements-ci-floorplan.txt'), encoding='utf-8') as fh:
         check(re.search(r'^pytest-xdist\b', fh.read(), re.M), 'в зависимостях job floorplan есть pytest-xdist')
     odin = split_pytest(fl, 8, xdist=6)
-    check(len(odin) == 1 and ' -n 6' in odin[0]['cmd'] and odin[0]['env'].get('OMP_NUM_THREADS') == '1', 'xdist есть: одна команда -n 6', [u['cmd'] for u in odin])
+    check(len(odin) == 1 and ' -n 6 ' in odin[0]['cmd'] and '$' not in odin[0]['cmd'] and odin[0]['env'].get('OMP_NUM_THREADS') == '1', 'xdist есть: одна команда -n 6', [u['cmd'] for u in odin])
     kuski = split_pytest(fl, 8, xdist=0)
-    check(len(kuski) == 8 and not any(XDIST_N.search(u['cmd']) or ' auto' in u['cmd'] for u in kuski)
+    check(len(kuski) == 8 and not any(' -n ' in u['cmd'] or POTOKI in u['cmd'] for u in kuski)
           and sorted(t for u in kuski for t in u['tests']) == fl[0]['pytest']['tests'], '(−) xdist нет: деление по файлам без -n, набор тот же', [u['cmd'][:80] for u in kuski])
     check(unit_key(odin[0]) == unit_key(split_pytest(fl, 8, xdist=4)[0]), 'память проверки не зависит от числа потоков')
+    uzk = split_pytest(select(fl, ['tests/floorplan/test_sboi_try.py'], ROOT_DEFAULT), 8, xdist=6)
+    check(len(uzk) == 1 and ' -n 6 ' in uzk[0]['cmd'] and uzk[0]['tests'] == ['tests/floorplan/test_sboi_try.py'], 'после отбора шаг остаётся параллельным', [u['cmd'] for u in uzk])
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
