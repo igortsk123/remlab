@@ -17,6 +17,9 @@ sys.path.insert(0, str(OPS))
 import blok1 as B  # noqa: E402
 import chistka_pakardev as C  # noqa: E402
 import logs_archive as la  # noqa: E402
+import glb_kopii as GK  # noqa: E402
+
+RESHENIE = GK.Kopii.reshenie        # настоящее: в общих тестах копии не проверяются (файлы там одинаковые по байтам)
 
 STARO = time.time() - 30 * 86400
 
@@ -40,6 +43,13 @@ def disk(tmp_path, monkeypatch):
     monkeypatch.setattr(B, '_REESTR', {})
     monkeypatch.setattr(B, '_METKI', {})
     monkeypatch.setattr(B, 'APPLY', True)
+    monkeypatch.setattr(GK, '_OBSHCHIE', None)
+    monkeypatch.setattr(GK, 'HOME', str(root))
+    monkeypatch.setattr(GK, 'LOGS', str(root / 'logs'))
+    monkeypatch.setattr(GK, 'HDD', (str(root / 'hdd'),))
+    monkeypatch.setattr(GK, 'PROBY', str(root / 'proby-*'))
+    monkeypatch.setattr(GK, 'REPO', str(root / 'repo'))
+    monkeypatch.setattr(GK.Kopii, 'reshenie', lambda self, p, ushlo: (True, 'копия', p))
     monkeypatch.setattr(B, 'TOTAL', {})
     monkeypatch.setattr(B, 'SKIPS', {})
     monkeypatch.setenv('REMLAB_VLADELEC', str(root / 'reestr.json'))
@@ -324,3 +334,60 @@ def test_readme_hranit_na_oboih_diskah(disk):
         r = dict(la.DEFAULTS, dst=str(k), src=str(disk / 'logs'), hdd_prune={'days': 14, 'only': ['T-2*']})
         ok, pochemu = la.prune_one({'name': 'T-20260101-listy', 'path': str(k / 'T-20260101-listy')}, r, now=time.time() + 30 * 86400)
         assert not ok and (k / 'T-20260101-listy' / 'kadr.png').exists(), pochemu
+
+
+def nastojashchie_kopii(disk, monkeypatch, konvejery='{}'):
+    monkeypatch.setattr(GK.Kopii, 'reshenie', RESHENIE)
+    for rel, text in (('repo/tools/scout/konveyer/konvejery.json', konvejery), ('repo/.memory_bank/plan-zadach.md', 'план')):
+        fajl(disk, rel).write_text(text, encoding='utf-8')
+
+
+def model(disk, rel, soderzhimoe):
+    p = fajl(disk, rel)
+    p.write_bytes(soderzhimoe.encode())
+    os.utime(p, (STARO, STARO))
+    return p
+
+
+def test_edinstvennuju_glb_ne_trogaem(disk, monkeypatch):
+    """Условие директора: модель прогона может быть единственной копией оплаченного результата."""
+    nastojashchie_kopii(disk, monkeypatch, json.dumps({'modeli': ['~/logs/T-20260101-a/stranica/*.glb'], 'pered': ['~/logs/T-20260101-a/res/*.json']}))
+    edinstv = model(disk, 'logs/T-20260101-a/out/odna.glb', 'модель-1')
+    kadr = model(disk, 'logs/T-20260101-a/out/odin.png', 'кадр-1')
+    kopija = model(disk, 'logs/arhiv-modelej/m.glb', 'модель-2')                  # вторая копия вне белого списка
+    s_kopiej = model(disk, 'logs/T-20260101-a/out/m.glb', 'модель-2')
+    nazvana = [model(disk, 'logs/T-20260101-a/stranica/s.glb', 'модель-3'), model(disk, 'logs/T-20260101-a/iz-stranicy/p.glb', 'модель-4')]
+    model(disk, 'logs/arhiv-modelej/s.glb', 'модель-3'), model(disk, 'logs/arhiv-modelej/p.glb', 'модель-4')
+    model(disk, 'logs/T-20260101-a/res/1.json', json.dumps({'glb': '~/logs/T-20260101-a/iz-stranicy/p.glb'}))
+    dvojniki = [model(disk, 'logs/T-20260101-b/x.glb', 'модель-5'), model(disk, 'logs/T-20260101-c/x.glb', 'модель-5')]
+    latent = model(disk, 'logs/T-20260101-a/out/latent.pt', 'латент')
+    v_venv = model(disk, 'logs/T-20260101-a/venv/lib/primer.glb', 'пример из пакета')
+    prognat(disk)
+    assert edinstv.exists() and kadr.exists() and kopija.exists()
+    assert not s_kopiej.exists()                                               # копия есть и путь не назван
+    assert [p for p in nazvana if not p.exists()] == []                        # копия есть, но путь назван страницей
+    assert sum(p.exists() for p in dvojniki) == 1                              # из двух одинаковых одна остаётся всегда
+    assert not latent.exists() and not v_venv.exists()                         # pt и venv — как были
+    tablica = (disk / 'blok1-glb.tsv').read_text(encoding='utf-8')
+    assert 'оставить: нет копии' in tablica and 'удалить: копия' in tablica and 'оставить: названа' in tablica
+
+
+def test_bez_spiska_nazvannyh_modeli_ne_udaljajutsja(disk, monkeypatch):
+    monkeypatch.setattr(GK.Kopii, 'reshenie', RESHENIE)                          # konvejery.json и плана нет — судить не по чему
+    a, b = model(disk, 'logs/T-20260101-a/x.glb', 'одна'), model(disk, 'logs/kopii/x.glb', 'одна')
+    prognat(disk)
+    assert a.exists() and b.exists()
+
+
+def test_prune_hdd_ne_snosit_edinstvennuju_model(disk, monkeypatch):
+    nastojashchie_kopii(disk, monkeypatch)
+    model(disk, 'hdd/T-20260101-a/m.glb', 'единственная')
+    model(disk, 'hdd/T-20260101-b/m.glb', 'есть копия'), model(disk, 'logs/kopii/m.glb', 'есть копия')
+    sostarit(disk / 'hdd')
+    r = dict(la.DEFAULTS, dst=str(disk / 'hdd'), src=str(disk / 'logs'), hdd_prune={'days': 14, 'only': ['T-2*']})
+    pusto, pozzhe = (lambda *a: {}), time.time() + 30 * 86400
+    todo, skipped = la.hdd_candidates(r, str(disk), now=pozzhe, refs=lambda *a: set(), live=pusto, plans=pusto, busy=lambda q: '', services=lambda d: set())
+    assert [c['name'] for c in todo] == ['T-20260101-b']
+    assert any(n == 'T-20260101-a' and 'не терять' in why for n, why in skipped)
+    ok, pochemu = la.prune_one({'name': 'T-20260101-a', 'path': str(disk / 'hdd' / 'T-20260101-a')}, r, now=pozzhe)
+    assert not ok and 'не терять' in pochemu and (disk / 'hdd' / 'T-20260101-a' / 'm.glb').exists()

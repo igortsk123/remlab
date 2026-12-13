@@ -20,7 +20,8 @@ from __future__ import annotations
 import argparse, concurrent.futures as cf, fcntl, fnmatch, glob, os, re, shutil, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import blok1 as B   # noqa: E402
+import blok1 as B
+import glb_kopii as GK   # noqa: E402
 
 HOME = B.HOME
 LOGS = os.path.join(HOME, 'remlab-logs')
@@ -136,12 +137,16 @@ def decide(folder, plan, live, fresh_days):
         return False, 'держит живой процесс'
     return True, ('принята (.prinyato > суток)' if accepted else None)
 
+_TABLICY = set()      # таблицу по файлам первый шаг прогона начинает заново, следующие дописывают
+
+
 def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
     folders = []
     for root in roots:
         if os.path.isdir(root):
             folders += [os.path.join(root, d) for d in sorted(os.listdir(root)) if not d.startswith('.')]
     vzjato = []
+    kopii, ushlo, tablica, ostalos_itog = GK.obshchie(), set(), [], {}
     def work(folder):
         if time.time() > deadline:
             return folder, None
@@ -166,7 +171,25 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
             B.skip(label, folder, data)
             continue
         accepted, newest, heavy, notes = data
+        berem, keeper, glb = [], {}, {}             # .glb и .png — только с копией и без ссылок на путь (glb_kopii)
+        for p, s, k in heavy:
+            if k == 'файл' and p.lower().endswith(GK.EXT):
+                da, vid, gde = kopii.reshenie(p, ushlo)
+                n, b, primer = glb.get(vid, (0, 0, ''))
+                glb[vid] = (n + 1, b + s, primer or (os.path.dirname(gde) if da else gde))
+                tablica.append(f'{p}\t{s / 1e9:.4f}\t{"удалить" if da else "оставить"}: {vid}\t{gde}')
+                if not da:
+                    b0, n0 = ostalos_itog.get(vid, (0, 0))
+                    ostalos_itog[vid] = (b0 + s, n0 + 1)
+                    continue
+                ushlo.add(os.path.realpath(p))
+                keeper[p] = gde
+            berem.append((p, s, k))
+        heavy = berem
+        kolonka = ''.join(f' | glb/png {"уходят, копия в" if v == "копия" else "остаются: " + v} {primer}: {n} шт {b / 1e9:.2f} ГБ' for v, (n, b, primer) in sorted(glb.items()))
         if not heavy:
+            if sum(b for _, b, _ in glb.values()) > 5e8:
+                B.say(label, f'{folder}{kolonka}')
             B.skip(label, folder, 'нет тяжёлого')
             continue
         total = sum(s for _, s, _ in heavy) // 1048576
@@ -175,10 +198,10 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
             e = p.rsplit('.', 1)[-1].lower() if k == 'файл' else os.path.basename(p) + '/'
             by[e] = by.get(e, 0) + s
         top = ', '.join(f"{e} {v / 1073741824:.1f}" for e, v in sorted(by.items(), key=lambda x: -x[1])[:4])
-        why = ('принята, ' if accepted else 'без свежих файлов, ') + f"{len(heavy)} объектов ({top} ГБ); только промежуточные файлы, остальное остаётся"
-        def do(folder=folder, heavy=heavy, accepted=accepted):
+        why = ('принята, ' if accepted else 'без свежих файлов, ') + f"{len(heavy)} объектов ({top} ГБ); только промежуточные файлы, остальное остаётся" + kolonka
+        def do(folder=folder, heavy=heavy, accepted=accepted, keeper=keeper):
             for p, s, k in heavy:
-                if B.Live().holds(p) or not os.path.lexists(p):
+                if B.Live().holds(p) or not os.path.lexists(p) or (p in keeper and not os.path.isfile(keeper[p])):
                     continue
                 if k == 'каталог':
                     shutil.rmtree(p, ignore_errors=True)
@@ -186,6 +209,13 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
                     os.unlink(p)
         B.act(label, folder, why, total, do)
         vzjato.append((folder, total))
+    if tablica:
+        f = os.path.join(os.path.dirname(B.LOG), 'blok1-glb.tsv')
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, 'a' if f in _TABLICY else 'w', encoding='utf-8') as h:
+            h.write(''.join(x + '\n' for x in tablica))
+        _TABLICY.add(f)
+        B.say(label, 'glb/png оставлены: ' + (', '.join(f'{v} — {n} шт {b / 1e9:.2f} ГБ' for v, (b, n) in sorted(ostalos_itog.items())) or 'нет') + f'; по файлам: {f}')
     if unvisited:
         B.say(label, f"❗ не успел обойти за потолок времени: {len(unvisited)} папок из {len(folders)} (первые: {', '.join(os.path.basename(f) for f in unvisited[:5])}) — размеры занижены")
     return vzjato

@@ -53,6 +53,7 @@ HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, вла
 from __future__ import annotations
 
 import blok1  # noqa: E402 — общий реестр файлов владельца (лежит рядом)
+import glb_kopii  # noqa: E402 — не терять единственную копию модели
 import fnmatch
 import json
 import os
@@ -930,6 +931,11 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if hy:
             skipped.append((n, f'модели Hunyuan — не удаляются никогда ({os.path.relpath(hy, dst)})'))
             continue
+        if (r.get('hdd_prune') or {}).get('only'):
+            poterya = glb_kopii.obshchie().poterya(p)
+            if poterya:
+                skipped.append((n, f'модель/кадр не терять ({poterya})'))
+                continue
         kp = keep_in(p)
         if kp:
             skipped.append((n, f'хранить всегда: эталоны, замороженное, разметка, сырьё листов ({os.path.relpath(kp, dst)})'))
@@ -999,6 +1005,10 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str |
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
+    if (r.get('hdd_prune') or {}).get('only'):
+        poterya = glb_kopii.obshchie().poterya(p)
+        if poterya:
+            return False, f'❗ {n}: модель/кадр не терять ({poterya}) — отказ удалять'
     if repo is not None:                                             # код мог получить ссылку после выбора кандидатов: перед rmtree — широкая перепроверка
         hit_ref = (refs([n], repo) if refs else repo_refs([n], repo, r.get('refs_exclude') or [], r.get('refs_scope'), broad=True))
         if n in hit_ref:
