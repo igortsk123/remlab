@@ -340,8 +340,10 @@ def razbit(V, F, isf, mark_fn, rounds=7):
     return V, F, isf
 
 
-def prorezat(p, F, pl, shvy_ab, R):
-    """Канавки по швам (отрезки в плоскости, единицы куба) на фасаде формы p (куб). → (p', F', отчёт)."""
+def prorezat(p, F, pl, shvy_ab, R, sdvig=False):
+    """Канавки по швам (отрезки в плоскости, единицы куба) на фасаде формы p (куб). → (p', F', отчёт).
+    sdvig=True — для РАСКРАШЕННОЙ модели (к2, совет 318 P2): топология и порядок вершин не меняются (текстура и UV целы), канавка — только сдвиг существующих вершин по нормали фасада
+    профилем «плавная впадина» шириной `sdvig_poluchirina_shag` шагов сетки фасада в каждую сторону и глубиной не меньше `sdvig_glubina_dolya` ширины фасада."""
     nf, ex, ey = pl['nf'], pl['ex'], pl['ey']
     Wf = pl['a1'] - pl['a0']
     w, d = R['shirina_dolya'] * Wf, R['glubina_dolya'] * Wf
@@ -372,6 +374,21 @@ def prorezat(p, F, pl, shvy_ab, R):
     if R['vyrovnyat']:
         V -= (h * wgt)[:, None] * nf                        # фасад — в одну плоскость: волна Direct3D уходит, остаются только прорезанные швы
     nv0 = len(V)
+    if sdvig:
+        ee = np.concatenate([F[:, [0, 1]], F[:, [1, 2]]])
+        ob = isf[ee[:, 0]] & isf[ee[:, 1]]
+        step = float(np.median(np.linalg.norm(p[ee[ob, 0]] - p[ee[ob, 1]], axis=1))) if ob.any() else 0.0
+        hw = max(R['sdvig_poluchirina_shag'] * step, 0.5 * w)               # половина ширины канавки: не уже, чем сетка способна показать
+        d = max(d, R['sdvig_glubina_dolya'] * Wf)
+        dist = _dist_shvov(V @ ex, V @ ey, shvy_ab)
+        t = np.clip(dist / hw, 0.0, 1.0)
+        g = d * (1 - t * t * (3 - 2 * t))
+        g[~isf] = 0.0
+        V = V - g[:, None] * nf
+        rep = {'rezhim': 'sdvig', 'shirina_w': float(2 * hw), 'glubina_d': float(d), 'shag_setki': step, 'vershin_bylo': int(nv0), 'vershin_stalo': int(nv0), 'prirost_dolya': 0.0,
+               'vershin_na_fasade': int(isf.sum()), 'vershin_v_kanavke': int((g > 0.05 * d).sum()),
+               'maks_smeshenie_dolya_fasada': round(float(np.abs(V - p).max() / Wf), 5), 'volna_za_oknom_dolya': round(zalom, 5)}
+        return V, F, rep
 
     def mark(Vc, e, isf_c):
         ea = Vc[e[:, 0]] - Vc[e[:, 1]]
@@ -533,8 +550,8 @@ def proverka(sh, sm, hm, d, nx, ny, R):
 
 
 # ---------- основной шаг ----------
-def shag(V, F, square, R=None, preview=None):
-    """V, F — форма в кадре фото; square — квадратная вырезка (crop_square_rgba). → (V', F', паспорт). V'=None — не резали."""
+def shag(V, F, square, R=None, preview=None, sdvig=False):
+    """V, F — форма в кадре фото; square — квадратная вырезка (crop_square_rgba). → (V', F', паспорт). V'=None — не резали. sdvig — см. prorezat (раскрашенная модель)."""
     R = R or rules()
     t0 = time.time()
     W = _W()
@@ -606,7 +623,7 @@ def shag(V, F, square, R=None, preview=None):
         return None, None, pas
     seg, dol = v_ploskost(rezat, pl, nx)
     pas['shvy'] = dol
-    p2, F2, rep = prorezat(p, F, pl, seg, R)
+    p2, F2, rep = prorezat(p, F, pl, seg, R, sdvig=sdvig)
     pas['prorezka'] = rep
     if rep['prirost_dolya'] > R['prirost_vershin_max']:
         pas['prichina'] = f'прирост вершин {rep["prirost_dolya"]:.2f} > {R["prirost_vershin_max"]} — не режем'

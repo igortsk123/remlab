@@ -30,5 +30,9 @@
  "okno_shva_hmax_dolya": 0.1,
  "okno_shva_nz_min": 0.45,
  "zalom_porog_dolya": 0.012,
- "razmer_max_mb": 5.0
+ "razmer_max_mb": 5.0,
+ "_sdvig_about": "Раскрашенная модель (к2): режем сдвигом вершин без смены топологии, текстура и UV целы (совет 318 P2, директор 13.12: вариант А). tekstura_sdvigom=false — как раньше: форма с текстурой не режется.",
+ "tekstura_sdvigom": true,
+ "sdvig_poluchirina_shag": 1.5,
+ "sdvig_glubina_dolya": 0.002
 }

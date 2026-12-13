@@ -131,3 +131,35 @@ def test_glubokie_linii_vidit_kraj_nishi_bez_vershin():
     assert FS.sovpal_s_geometriej(s, gl, 1400, 560, R) is not None                 # шов у края ниши — уже в геометрии
     s2 = dict(s, pos=0.2 * 1400)
     assert FS.sovpal_s_geometriej(s2, gl, 1400, 560, R) is None                    # шов вдали от ступени — режем
+
+
+def _setka(nxg=300, nyg=120):
+    gx, gy = np.meshgrid(np.linspace(-0.5, 0.5, nxg + 1), np.linspace(-0.2, 0.2, nyg + 1))
+    P = np.stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)], 1)
+    a = (np.arange(nyg)[:, None] * (nxg + 1) + np.arange(nxg)[None, :]).ravel()
+    F = np.concatenate([np.stack([a, a + 1, a + nxg + 2], 1), np.stack([a, a + nxg + 2, a + nxg + 1], 1)])
+    pl = {'nf': np.array([0, 0, 1.0]), 'ex': np.array([1.0, 0, 0]), 'ey': np.array([0, 1.0, 0]), 'off': 0.0, 'a0': -0.5, 'a1': 0.5, 'b0': -0.2, 'b1': 0.2}
+    return P, F, pl
+
+
+def test_prorezat_sdvigom_ne_menyaet_topologiyu_i_kanavka_na_shvu():
+    """К2: раскрашенная модель — канавка только сдвигом вершин (текстура и UV целы): число вершин и грани те же, сдвиг лишь рядом со швом, в самом шве — глубина не меньше правила."""
+    R = FS.rules()
+    P, F, pl = _setka()
+    seg = [(0.1, -0.2, 0.1, 0.2)]                                          # вертикальный шов x = 0,1
+    V2, F2, rep = FS.prorezat(P, F, pl, seg, R, sdvig=True)
+    assert len(V2) == len(P) and np.array_equal(F2, F) and rep['rezhim'] == 'sdvig' and rep['prirost_dolya'] == 0.0
+    dz = V2[:, 2] - P[:, 2]
+    Wf = pl['a1'] - pl['a0']
+    assert dz.min() <= -R['sdvig_glubina_dolya'] * Wf * 0.95, dz.min()     # в шве канавка полной глубины
+    far = np.abs(P[:, 0] - 0.1) > rep['shirina_w'] + 0.02
+    inner = (np.abs(P[:, 0]) < 0.45) & (np.abs(P[:, 1]) < 0.15)
+    assert np.abs(dz[far & inner]).max() < 1e-9                            # вдали от шва вершины не тронуты
+    assert (np.abs(V2[:, :2] - P[:, :2]).max()) == 0.0                     # сдвиг только по нормали фасада
+    assert rep['vershin_v_kanavke'] > 0
+
+
+def test_tekstura_sdvigom_vkluchena_v_pravilah():
+    R = FS.rules()
+    assert R['tekstura_sdvigom'] is True and R['sdvig_poluchirina_shag'] >= 1.0 and 0 < R['sdvig_glubina_dolya'] <= 0.01
+

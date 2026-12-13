@@ -70,28 +70,52 @@ def _poza(tovar, glb, rgba, td):
     return None, None
 
 
-def porezat(glb: str, rgba: str, dst: str, rol: str, R_pose, R=None, rabota: str | None = None) -> dict:
-    """Ядро шага без договора: glb → dst (прорезанный; не вышло — dst не пишется). → паспорт fasad_shvy (+ 'shvy_status')."""
+def _odna_geometriya(glb: str):
+    """Раскрашенная модель для сдвига: сцена с одной геометрией и единичным преобразованием узла → (сцена, геометрия) | (None, причина)."""
+    import trimesh
+    sc = trimesh.load(glb, force='scene')
+    if len(sc.geometry) != 1:
+        return None, f'геометрий {len(sc.geometry)} ≠ 1'
+    uz = list(sc.graph.nodes_geometry)
+    if len(uz) != 1 or not np.allclose(sc.graph[uz[0]][0], np.eye(4)):
+        return None, 'узел сцены не единичный'
+    return sc, next(iter(sc.geometry.values()))
+
+
+def porezat(glb: str, rgba: str, dst: str, rol: str, R_pose, R=None, rabota: str | None = None, sdvig: bool = False) -> dict:
+    """Ядро шага без договора: glb → dst (прорезанный; не вышло — dst не пишется). → паспорт fasad_shvy (+ 'shvy_status').
+    sdvig — раскрашенная модель: канавки сдвигом вершин, топология/порядок вершин/UV/текстура целы (сцена пишется той же, с новыми позициями и пересчитанными нормалями)."""
     import trimesh
     from PIL import Image
     from tools.scout.konveyer import fasad_shvy as FS
     R = R or FS.rules()
     W = FS._W()
-    parts = trimesh.load(glb, force='scene').dump()
-    mesh = parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
+    if sdvig:
+        sc, mesh = _odna_geometriya(glb)
+        if sc is None:
+            return {'shvy_status': 'ne_rezano', 'status': 'ne_rezano', 'prichina': f'раскрашенная модель: {mesh}'}
+    else:
+        parts = trimesh.load(glb, force='scene').dump()
+        mesh = parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
     V, F = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces)
     Rm = np.asarray(R_pose, float)
     V = FS.turn(V, Rm)
     im = Image.open(rgba)
     square = W.crop_square_rgba(im)
-    V2, F2, pas = FS.shag(V, F, square, R, os.path.join(rabota, 'preview.png') if rabota else None)
+    V2, F2, pas = FS.shag(V, F, square, R, os.path.join(rabota, 'preview.png') if rabota else None, sdvig=sdvig)
     pas['vershin_vhod'] = int(len(V))
     if V2 is not None:
         if rabota:
             trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(os.path.join(rabota, 'shvy-kadr.glb'))      # в ракурсе фото — для листа
             trimesh.Trimesh(vertices=V, faces=F, process=False).export(os.path.join(rabota, 'shvy-do-kadr.glb'))
         V2 = FS.turn(V2, Rm.T)
-        trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(dst)
+        if sdvig:
+            assert len(V2) == len(V) and np.array_equal(F2, F)                  # топология не менялась
+            mesh.vertices = V2
+            sc.export(dst, include_normals=True)                                 # та же сцена: UV, текстура, материал — как были
+            pas['rezhim'] = 'sdvig'
+        else:
+            trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(dst)
         pas['razmer_mb'] = round(os.path.getsize(dst) / 1048576, 2)
     pas['shvy_status'] = 'rezano' if V2 is not None else 'ne_rezano'
     return pas
@@ -121,7 +145,8 @@ def run(tovar, kontekst):
     Rr = FS.rules()
     if not FS.kategoriya_podhodit(rol, Rr):
         return ne_rezhem(NE_PRIMENYAETSYA, f'не корпусная: роль «{rol}» вне белого списка kategorii', {'shvy_status': 'ne_primenyaetsya'})
-    if _s_teksturoj(glb):
+    tekstura = _s_teksturoj(glb)
+    if tekstura and not Rr.get('tekstura_sdvigom', True):
         return ne_rezhem(NE_PRIMENYAETSYA, 'форма с текстурой: прорезка меняет топологию — резать до краски', {'shvy_status': 'ne_primenyaetsya', 'tekstura': True})
     td = tempfile.mkdtemp(prefix='shvy-')
     try:
@@ -129,7 +154,7 @@ def run(tovar, kontekst):
         if Rm is None:
             return ne_rezhem(PROSHLA, 'швы не режем: поза не найдена (нет poza.json и shape_align)', {'shvy_status': 'ne_rezano', 'prichina': 'поза не найдена'})
         try:
-            pas = porezat(glb, rgba, dst, rol, Rm, Rr, td)
+            pas = porezat(glb, rgba, dst, rol, Rm, Rr, td, sdvig=tekstura)
         except Exception as e:  # noqa: BLE001 — шов косметика: сбой = форма как есть, конвейер идёт
             return ne_rezhem(PROSHLA, f'швы не режем: {type(e).__name__}: {str(e)[:120]}', {'shvy_status': 'ne_rezano', 'prichina': f'{type(e).__name__}'})
         pas['poza_iz'] = otkuda
