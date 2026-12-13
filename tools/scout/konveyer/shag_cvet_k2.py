@@ -5,6 +5,7 @@
   1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются.
   2. Если на фото этот материал РОВНЫЙ (краска, без рисунка дерева и ткани), разброс тона внутри него на модели убирается — это полосы генератора. Рисунок на фото есть — не трогаем.
   3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к светлым местам того же материала на фото; сняли кадр — поправили — проверили.
+  4. Если под гранями главного материала на фото есть крупное сплошное пятно ДРУГОГО цвета, модель сверяется с фото и на нём (`pyatno_*`): не сошлось — брак.
 Меток частей у конвейера 2 нет, поэтому меряется и правится только главный материал, и это записано в паспорт. Мерка не прошла → `ne_proshla` «брак: цвет», файл идёт дальше;
 кадр не снялся или нет одного главного цвета → `ne_provereno`, дальше идёт краска генератора. Пороги — DEFAULTS (ID товаров в коде нет)."""
 from __future__ import annotations
@@ -31,7 +32,18 @@ DEFAULTS = {
     'sdvig_l': 18.0,        # предел общего сдвига светлоты
     'sdvig_ab': 12.0,       # предел сдвига цветности
     'kadrov': 3,            # не больше стольких кадров тура на товар
+    # На фото под гранями главного материала бывает ВТОРОЙ цвет (модель покрасила серые ящики и тёмную нишу в один чёрный): мерка по срединному цвету фото берёт нишу
+    # и сравнивает чёрное с чёрным (стеллаж 11342897777296896875, ночь 13.12). Крупное сплошное пятно другого цвета меряется отдельно.
+    'pyatno_r': 6,          # пятно считается сплошным после открытия на столько точек кадра 384: блики и полоски фактуры уже этого отсеиваются
+    'pyatno_dolya': 0.15,   # пятно меряется, если занимает не меньше этой доли видимого главного материала
+    'pyatno_de': 15.0,      # и это брак, если модель на нём расходится с фото сильнее (ΔE); мягче de_ok — свет на больших гранях неровный
 }
+
+
+def pyatno_drugogo_cveta(obl: np.ndarray, mf: np.ndarray, r: int) -> np.ndarray:
+    """Сплошные области внутри `obl`, где на фото НЕ тот цвет, что взят меркой (`mf`)."""
+    from scipy import ndimage
+    return ndimage.binary_opening(obl & ~mf, structure=np.ones((2 * r + 1, 2 * r + 1), bool))
 
 
 def centr_materiala(lab: np.ndarray, ves: np.ndarray) -> np.ndarray:
@@ -221,19 +233,28 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         m = merka(cel, mdl, P)
         ist.append({'сдвиг': [round(float(x), 1) for x in sdvig], 'ΔL': m['ΔL'], 'ΔE': m['ΔE']})
         if luchshij is None or m['ΔE'] < luchshij[0]['ΔE']:
-            luchshij = (m, sdvig.copy())
+            luchshij = (m, sdvig.copy(), kadr)
         if m['ΔE'] <= P['de_ok'] * 0.6:
             break
         sleduyushchij = ogranichit(sdvig + (cel - mdl), P)
         if np.allclose(sleduyushchij, sdvig, atol=0.5):
             break
         sdvig = sleduyushchij
-    m, sdvig = luchshij
+    m, sdvig, kadr = luchshij
     zapisat(sdvig, CF.texture_png)
     chisla.update(ΔL=m['ΔL'], ΔE=m['ΔE'], сдвиг=[round(float(x), 1) for x in sdvig], кадры=ist)
+    pyatno, brak_pyatna = pyatno_drugogo_cveta(obl, mf, int(P['pyatno_r'])), ''
+    dolya_p = float(pyatno.sum() / obl.sum())
+    if dolya_p >= P['pyatno_dolya']:
+        mp = merka(np.median(pr_lab[pyatno], axis=0), np.median(CF.rgb_to_lab(kadr)[pyatno], axis=0), P)
+        chisla['второй_цвет_фото'] = {'доля': round(dolya_p, 2), 'ΔL': mp['ΔL'], 'ΔE': mp['ΔE']}
+        if mp['ΔE'] > P['pyatno_de']:
+            brak_pyatna = f'брак: на фото {dolya_p:.0%} видимого материала другого цвета, на модели его нет — ΔL {mp["ΔL"]}, ΔE {mp["ΔE"]}'
     pc = (pcc or C._pcc_na_foto)(out_glb, foto, None)      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
     chisla['paint_color_check'] = {k: pc[k] for k in ('итог', 'причины', 'ошибка') if pc and k in pc}      # причины и ошибка — для сверки с глазом
     why = [] if m['ok'] else [f'брак: цвет при свете тура — ΔL {m["ΔL"]}, ΔE {m["ΔE"]} (нужно ΔL ≥ −5 и ΔE ≤ 5)']
+    if brak_pyatna:
+        why.append(brak_pyatna)
     if chisla['paint_color_check'].get('итог') == 'брак':
         why.append('paint_color_check: брак — ' + '; '.join(str(x.get('причина', x)) if isinstance(x, dict) else str(x) for x in (pc.get('причины') or [])[:3]))
     return {'статус': C.NE_PROSHLA if why else C.PROSHLA, 'причина': ' | '.join(why), 'числа': chisla}

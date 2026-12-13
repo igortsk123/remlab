@@ -99,3 +99,36 @@ def test_cveta_net_na_foto_eto_brak_i_pri_vernom_glavnom_cvete(tmp_path):
     assert r['статус'] == K2.C.PROSHLA and r['числа']['paint_color_check'] == {'итог': 'не измерено', 'ошибка': 'нет текстуры'}, r
     r = K2.vypolnit(glb, foto, str(tmp_path / 'c.glb'), tur=tur)                                                    # настоящая проверка дочитывает выход шага
     assert r['числа']['paint_color_check'].get('итог') not in (None, 'не измерено'), r
+
+
+def test_vtoroj_cvet_foto_na_odnotonnoj_modeli_eto_brak(tmp_path):
+    """Ложный проход ночи 13.12: серый стеллаж вышел чёрным, а мерка сравнила его с тёмной нишей фото и пропустила. Крупное пятно другого цвета — брак, тонкие полоски фактуры — нет."""
+    import trimesh
+    from PIL import Image, ImageDraw
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    temnyj, seryj = (30, 30, 30), (110, 110, 110)
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.full((len(box.vertices), 2), 0.5), material=PBRMaterial(baseColorTexture=Image.new('RGB', (64, 64), temnyj), metallicFactor=0.0))
+    glb = str(tmp_path / 'm.glb')
+    box.export(glb)
+
+    def tur(glb_, foto_, yaw, el, px):
+        return np.full((px, px, 3), temnyj, np.uint8)
+
+    def proverit(imya, polosy):
+        im = Image.new('RGBA', (400, 400), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rectangle([40, 100, 360, 300], fill=temnyj + (255,))
+        for y0, y1 in polosy:
+            d.rectangle([40, y0, 360, y1], fill=seryj + (255,))
+        foto = str(tmp_path / f'{imya}.png')
+        im.save(foto)
+        return K2.vypolnit(glb, foto, str(tmp_path / f'{imya}.glb'), tur=tur, pcc=lambda *a: {})
+
+    r = proverit('yashiki', [(220, 300)])                       # 40 % фото — серые ящики
+    assert r['статус'] == K2.C.NE_PROSHLA and 'другого цвета' in r['причина'], r
+    assert r['числа']['второй_цвет_фото']['доля'] >= P['pyatno_dolya'] and r['числа']['ΔE'] <= P['de_ok'], r      # главная мерка при этом «сошлась»
+    r = proverit('polosy', [(y, y + 3) for y in range(110, 290, 16)])      # блики и жилки: то же количество тонкими полосками
+    assert r['статус'] == K2.C.PROSHLA and 'второй_цвет_фото' not in r['числа'], r
