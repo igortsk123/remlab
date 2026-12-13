@@ -21,7 +21,7 @@
 | `demo-planner.md` | demo-planner | Демо для партнёра | `../domain/demo-planner-ui.md` | 2026-11-18 |
 | `demo-scenarios.md` | demo-scenarios | Сценарии /demo | `../domain/demo-scenario-map.md` | 2026-12-08 |
 | `estimate.md` | estimate | Смета — калькуляторы, /go/ реф | `../domain/pricing-works-ru.md` | 2026-11-18 |
-| `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-12-11 |
+| `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-12-13 |
 | `furniture.md` | furniture | Мебель — сеты, визуализация | `../domain/viz-fidelity-playbook.md` | 2026-12-11 |
 | `goals.md` | goals | Цели v0.4 — сценарий, монетизация, порядок ступеней | `../plans/MASTER-cost-first.md` | 2026-12-11 |
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
@@ -45,7 +45,7 @@
 | `regression-net.md` | regression-net | Регресс-защита — тесты, CI, гардрейлы | `../../docs/tech-spec-ts-stack.md` | 2026-12-02 |
 | `room-measurement.md` | room-measurement | Замер комнаты по фото | `../domain/room-measurement.md` | 2026-11-18 |
 | `room-templates.md` | room-templates | Шаблоны комнат — порядок, паспорт, листы | `../domain/room-templates.md` | 2026-12-11 |
-| `stablegen-paint.md` | stablegen-paint | Покраска мешей v3 — этапы, код, статус | `../plans/paint-photo-fill-01.md` | 2026-12-08 |
+| `stablegen-paint.md` | stablegen-paint | Покраска мешей v3 — этапы, код, статус | `../plans/paint-photo-fill-01.md` | 2026-12-13 |
 | `stock-and-dims.md` | stock-and-dims | Размеры: наличие, честность, парсер, footprint | `../domain/stock-and-dims.md` | 2026-12-12 |
 | `styles.md` | styles | Стили — паспорта, скоринг, сеты | `../domain/interior-styles.md` | 2026-11-18 |
 | `user-flow.md` | user-flow | Stage 1 UX-flow, аналитика | `../domain/user-flow-details.md` | 2026-12-13 |
