@@ -86,13 +86,13 @@ def zamer(sid, *down, **kw):
 
 ok('вход — меньшее из медианы замеров и свежего', D.vhod_mbit(zamer(1, 916, 930, 902, 74.5, 566.8))['vhod'] == 566.8 and D.vhod_mbit(zamer(1, 100, 110, 120, 900, 950))['vhod'] == 120
    and D.vhod_mbit(server(1, down=700))['vhod'] == 700)
-ok('вход ниже 200 Мбит не берём, 200 — берём; малая скорость образа по расчёту сама по себе не отсев', D.vybrat_server([zamer(1, 900, 900, 150)], papka=PUSTO) is None
-   and D.vybrat_server([zamer(1, 200, 200, 200)], papka=PUSTO)['id'] == 1)
+ok('вход ниже 300 Мбит не берём, 300 — берём; малая скорость образа по расчёту сама по себе не отсев', D.vybrat_server([zamer(1, 900, 900, 299)], papka=PUSTO) is None
+   and D.vybrat_server([zamer(1, 300, 300, 300)], papka=PUSTO)['id'] == 1)
 def reyt(sid, avg, cnt, **kw):
     return {**server(sid, **kw), 'rating': {'avg': avg, 'cnt': cnt}}
 
 
-ok('рейтинг ≥4,8 от 10 отзывов', D.vybrat_server([reyt(1, 4.7, 90, cena=5), reyt(2, 5.0, 9, cena=6), reyt(3, 4.8, 10, cena=12)], papka=PUSTO)['id'] == 3)
+ok('рейтинг ≥4,5 от 5 отзывов', D.vybrat_server([reyt(1, 4.4, 90, cena=5), reyt(2, 5.0, 4, cena=6), reyt(3, 4.5, 5, cena=12)], papka=PUSTO)['id'] == 3)
 spiski = tempfile.mkdtemp(prefix='cd-')
 D.v_chernyj(spiski, 1, 'не развернулась')
 D.v_chernyj(spiski, 1, 'повтор')
@@ -149,8 +149,8 @@ ok('машина замолчала — снята через 5 мин', r.s.get
 r = go(stoit=True)
 ok('30 мин без хода — снята', r.s.get('stopped_by') == 'net_hoda_30_min' and r.m.snyat_ok and 34 < r.min < 40, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(cap=0.22, zagruzka_s=10 ** 9)
-ok('потолок денег считается с создания: 0,22 долл = 0,10 комиссия + ≈11 мин по 0,5 долл/ч', r.s.get('stopped_by') == 'potolok_deneg' and r.m.trata() <= 0.22 and r.m.snyat_ok and 9 < r.min < 14,
-   f'{r.s.get("stopped_by")} {r.m.trata():.3f} {r.min:.1f}')
+ok('потолка денег нет: малый --cap машину не снимает — только предел развёртывания', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.trata() > 0.22 and r.m.snyat_ok
+   and 29.5 < r.min < 32 and r.a.cap == 0.22, f'{r.s.get("stopped_by")} {r.m.trata():.3f} {r.min:.1f} {r.a.cap}')
 r = go(ne_sozdaet=True, obryv=True)
 ok('обрыв и заказа так и нет — выходим, ничего чужого не снимаем', r.rc == 1 and r.c.cancels == [] and r.min < 10, f'{r.rc} {r.c.cancels} {r.min:.1f}')
 r = go(otkaz='not_enough_money')
@@ -196,7 +196,13 @@ k = Chasy()
 c = FakeClore(k)
 papka = tempfile.mkdtemp(prefix='cd-')
 m1 = mashina(c, k, papka, cap=5.0)
-ok('потолок не выше 2 долл., даже если --cap больше', abs(m1.potolok - 1.9) < 1e-9)
+ok('заказ оформляется на часы аренды из настроек, не из денег', m1.chasy == 12, str(m1.chasy))
+try:
+    mashina(c, k, papka, cap=0.0)
+    nol = ''
+except D.CloreOtkaz as e:
+    nol = str(e)
+ok('с --cap 0 машина не создаётся', '--cap 0' in nol, nol)
 m1.sozdat()
 ok('вторая машина на той же основе — отказ до денег', 'заняты: 1 из 1' in otkaz(mashina(c, k, papka, srv=server(8))) and len(c.bodies) == 1)
 m3 = mashina(c, k, papka, srv=server(9), obraz='ghcr.io/x/drugaya@sha256:' + 'b' * 64)
@@ -251,9 +257,7 @@ ok('после 3 подряд новых заказов нет, пока не с
 D.podryad_zapisat(r.papka, IMG, 0)
 ok('после сброса — снова можно; не развернувшиеся 7–9 уже в чёрном списке, берётся следующая', seriya(papka=r.papka, k=r.k).servery == [10])
 r = seriya(zagruzka_s=10 ** 9, cap=0.35)
-ok('потолок общий на серию: из 0,35 долл. после первой на вторую не хватает — не берём', r.servery == [7] and len(r.c.cancels) == 1 and sum(p['usd'] for p in r.a.popytki) <= 0.35, f'{r.servery} {r.a.popytki}')
-r = seriya(zagruzka_s=10 ** 9)
-ok('траты всей серии не выше 2 долл.', len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) <= 2.0, str(r.a.popytki))
+ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
@@ -292,26 +296,24 @@ r = po_hodu('zagruzka_max_min', 8, 5)
 ok('предел сменили с 30 на 8 мин посреди ожидания — снят на 8-й', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and 7.5 < r.min < 10, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = po_hodu('zagruzka_max_min', 45, 5)
 ok('предел подняли до 45 — ждём дольше прежних 30', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and 44.5 < r.min < 47, f'{r.s.get("stopped_by")} {r.min:.1f}')
-r = po_hodu('potolok_usd', 0.2, 5)
-ok('потолок снизили посреди ожидания — снят по деньгам', r.s.get('stopped_by') == 'potolok_deneg' and r.min < 14, f'{r.s.get("stopped_by")} {r.min:.1f}')
-postavit(zagruzka_max_min=5, potolok_usd=2.0)
+postavit(zagruzka_max_min=5)
 D.NASTROJKI = svoi
-st0 = {'cena_h': 0.5, 't0': 0.0, 'potolok': 1.9, 'zagruzka_max_s': 1800.0, 'zagruzhen': False, 'cap_zapusk': 3.0}
+st0 = {'cena_h': 0.5, 't0': 0.0, 'zagruzka_max_s': 1800.0, 'zagruzhen': False}
 korotko = D.reshenie_storozha(st0, 601, 10)
-postavit(zagruzka_max_min=60, potolok_usd=0.3)
-dengi = D.reshenie_storozha(st0, 3600, 10)
+postavit(zagruzka_max_min=60)
+dolshe = D.reshenie_storozha(st0, 601, 10)
 with open(svoi, 'w', encoding='utf-8') as f:
     f.write('{ правят')
-slomano = D.reshenie_storozha(st0, 3600, 10)
+slomano = D.reshenie_storozha(st0, 601, 10)
 D.NASTROJKI = bylo_nast
-ok('сторож берёт предел и потолок из файла на каждой проверке; недописанный файл — прежние числа', korotko == 'obraz_ne_zagruzilsya' and dengi == 'potolok_deneg' and slomano == 'potolok_deneg',
-   f'{korotko} {dengi} {slomano}')
+ok('сторож берёт предел из файла на каждой проверке; недописанный файл — прежние числа', korotko == 'obraz_ne_zagruzilsya' and dolshe == '' and slomano == '',
+   f'{korotko!r} {dolshe!r} {slomano!r}')
 
 print('[4] сторож-процесс (умер сам драйвер)')
-st = {'cena_h': 0.5, 't0': 0.0, 'potolok': 2.0, 'zagruzka_max_s': 600.0, 'zagruzhen': True}
+st = {'cena_h': 0.5, 't0': 0.0, 'zagruzka_max_s': 600.0, 'zagruzhen': True}
 ok('держим, пока пульс свежий', D.reshenie_storozha(st, 3600, 10) == '')
 ok('пульс протух — снять', D.reshenie_storozha(st, 3600, 601) == 'drayver_molchit')
-ok('потолок — снять', D.reshenie_storozha(st, 4 * 3600, 10) == 'potolok_deneg')
+ok('часы и деньги сами по себе — не повод: через 4 ч с живым драйвером не снимаем', D.reshenie_storozha(st, 4 * 3600, 10) == '')
 ok('образ так и не загрузился — снять (с запасом после драйвера)', D.reshenie_storozha({**st, 'zagruzhen': False}, 2101, 10) == 'obraz_ne_zagruzilsya' and D.reshenie_storozha({**st, 'zagruzhen': False}, 2000, 10) == '')
 k = Chasy()
 c = FakeClore(k, cancel_error='')
