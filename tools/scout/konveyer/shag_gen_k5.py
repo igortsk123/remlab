@@ -2,7 +2,8 @@
 
 Покраска, поза, постановка и возврат в комнату — код к3 без правок (`shag_gen_k3`): форму кладём туда, где он берёт «уже посчитанную форму прогона»,
 поэтому форму он сам не заказывает. Нет формы TRELLIS.2 — к3 не зовём (иначе он заказал бы Hunyuan).
-Забраковать форму до покраски: `dop['k5_forma_brak'][номер]` = sha формы (≥ 12 знаков)."""
+Забраковать форму до покраски: `dop['k5_forma_brak'][номер]` = sha формы (≥ 12 знаков). Принять форму, которую не пропустили ворота позы, — как в к3:
+`dop['k3_forma']` (поставленная форма с `.poza.json`) + `dop['k3_forma_godna']` (sha); причина директора — `dop['k5_godna_pochemu']`, идёт в числа шага."""
 from __future__ import annotations
 
 import os
@@ -55,7 +56,10 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             idut.append(t)
     if idut:
         novye = K3.run_paket(idut, kontekst)
-        for r in novye.values():
+        for nomer, r in novye.items():
+            pochemu = (K3._dop(kontekst).get('k5_godna_pochemu') or {}).get(nomer)
+            if pochemu:
+                r.chisla = {**r.chisla, 'forma_godna': str(pochemu)}
             if (r.pasport or {}).get('gen'):
                 r.pasport['gen'] = {**r.pasport['gen'], 'vetka': f'форма {FORMA_IZ}; ' + str(r.pasport['gen'].get('vetka') or '')}
         rez.update(novye)

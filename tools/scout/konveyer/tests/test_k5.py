@@ -90,7 +90,9 @@ def test_forma_podlozhena_k3_i_brak_priemki(tmp_path, monkeypatch):
     r = G5.run_paket([t], k)[NOMER]
     with open(vidno['forma'], 'rb') as f:
         assert f.read() == b'forma'
-    assert r.pasport['gen']['vetka'].startswith('форма TRELLIS.2')
+    assert r.pasport['gen']['vetka'].startswith('форма TRELLIS.2') and 'forma_godna' not in r.chisla
+    k.dop['k5_godna_pochemu'] = {NOMER: 'решил директор'}
+    assert G5.run_paket([t], k)[NOMER].chisla['forma_godna'] == 'решил директор'
     k.dop['k5_forma_brak'] = {NOMER: K.sha_fayla(forma)[:12]}
     assert G5.vneshnij_vhod(t, k)['forma_brak'] is True
     assert G5.run_paket([t], k)[NOMER].status == 'ne_proshla'
