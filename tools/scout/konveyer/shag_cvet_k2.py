@@ -30,6 +30,7 @@ DEFAULTS = {
     'dl_ok': -5.0,          # мерка владельца: не темнее фото больше чем на 5 L
     'de_ok': 5.0,           # и ΔE не больше 5
     'sdvig_l': 18.0,        # предел общего сдвига светлоты
+    'sdvig_l_rovnaya': 40.0,  # ровную краску можно ОСВЕТЛИТЬ сильнее (рисунка нет): генератор красил серое почти чёрным, нужно было 27–36 (13.12); вниз предел прежний
     'sdvig_ab': 12.0,       # предел сдвига цветности
     'kadrov': 3,            # не больше стольких кадров тура на товар
     # На фото под гранями главного материала бывает ВТОРОЙ цвет (модель покрасила серые ящики и тёмную нишу в один чёрный): мерка по срединному цвету фото берёт нишу
@@ -90,7 +91,9 @@ def vyrovnyat(tex_lab: np.ndarray, maska: np.ndarray, c: np.ndarray, P: dict) ->
 
 def ogranichit(sdvig: np.ndarray, P: dict) -> np.ndarray:
     lim = np.array([P['sdvig_l'], P['sdvig_ab'], P['sdvig_ab']])
-    return np.clip(sdvig, -lim, lim)
+    verh = lim.copy()
+    verh[0] = max(verh[0], P.get('sdvig_l_vverh', 0.0))
+    return np.clip(sdvig, -lim, verh)
 
 
 def rovnyj_blesk(j: dict, binc: bytes, maska: np.ndarray) -> tuple[dict, bytes, bool]:
@@ -220,6 +223,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     jb, bb = j, binc
     if chisla['выровнено']:                                     # карта блеска от сдвига не зависит — один раз на товар
         jb, bb, chisla['блеск_выровнен'] = rovnyj_blesk(j, binc, tm_c[nomer])
+        P['sdvig_l_vverh'] = P['sdvig_l_rovnaya']
 
     def zapisat(sdvig, png=None):
         t = baza.copy()

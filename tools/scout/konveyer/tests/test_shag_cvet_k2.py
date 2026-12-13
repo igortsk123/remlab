@@ -132,3 +132,38 @@ def test_vtoroj_cvet_foto_na_odnotonnoj_modeli_eto_brak(tmp_path):
     assert r['числа']['второй_цвет_фото']['доля'] >= P['pyatno_dolya'] and r['числа']['ΔE'] <= P['de_ok'], r      # главная мерка при этом «сошлась»
     r = proverit('polosy', [(y, y + 3) for y in range(110, 290, 16)])      # блики и жилки: то же количество тонкими полосками
     assert r['статус'] == K2.C.PROSHLA and 'второй_цвет_фото' not in r['числа'], r
+
+
+def test_predel_svetloty_vyshe_tolko_u_rovnoj_kraski(tmp_path):
+    """13.12: ровно-серые товары генератор красил почти чёрными, сдвиг упирался в 18. Ровной краске можно до 40, рисунку (дерево, ткань) — по-прежнему 18."""
+    import color_fidelity as CF
+    import trimesh
+    from PIL import Image
+    from trimesh.visual import TextureVisuals
+    from trimesh.visual.material import PBRMaterial
+    temnyj, seryj = (30, 30, 30), 110
+    box = trimesh.creation.box(extents=(0.8, 0.5, 0.4)).subdivide().subdivide()
+    box.unmerge_vertices()
+    box.visual = TextureVisuals(uv=np.full((len(box.vertices), 2), 0.5), material=PBRMaterial(baseColorTexture=Image.new('RGB', (64, 64), temnyj), metallicFactor=0.0))
+    glb = str(tmp_path / 'm.glb')
+    box.export(glb)
+
+    def tur(glb_, foto_, yaw, el, px):                        # «свет тура» отдаёт цвет записанной текстуры как есть
+        tex = np.asarray(CF.load_glb(glb_)[3])
+        return np.full((px, px, 3), tex[0, 0, :3], np.uint8)
+
+    def proverit(imya, shum):
+        rgb = np.full((400, 400), float(seryj)) + np.random.default_rng(0).normal(0, shum, (400, 400))
+        alfa = np.zeros((400, 400), np.uint8)
+        alfa[100:300, 40:360] = 255
+        foto = str(tmp_path / f'{imya}.png')
+        Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8)] * 3 + [alfa]), 'RGBA').save(foto)
+        return K2.vypolnit(glb, foto, str(tmp_path / f'{imya}.glb'), tur=tur, pcc=lambda *a, **k: {})
+
+    r = proverit('rovnaya', 0.0)
+    assert r['числа']['выровнено'] and r['статус'] == K2.C.PROSHLA and r['числа']['сдвиг'][0] > P['sdvig_l'], r
+    vverh = {**P, 'sdvig_l_vverh': P['sdvig_l_rovnaya']}       # осветлить можно сильнее, затемнить — нет
+    assert np.allclose(K2.ogranichit(np.array([50.0, 0.0, 0.0]), vverh), [P['sdvig_l_rovnaya'], 0, 0])
+    assert np.allclose(K2.ogranichit(np.array([-50.0, 0.0, 0.0]), vverh), [-P['sdvig_l'], 0, 0])
+    r = proverit('risunok', 14.0)
+    assert not r['числа']['выровнено'] and r['статус'] == K2.C.NE_PROSHLA and r['числа']['сдвиг'][0] <= P['sdvig_l'], r
