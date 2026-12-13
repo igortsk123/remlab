@@ -77,3 +77,44 @@ def test_papku_ne_sozdat_stranica_sobiraetsya(tmp_path, monkeypatch):
     k['komnata']['papka'] = str(tmp_path / 'zanyato' / 'komnata')
     t = sobrat(tmp_path, k)
     assert not t['versii'] and t['pochemu'] == SK.ZHDET_POVOROTA
+
+
+DRUGOJ = '112923:4840165225423216007'
+
+
+def dve_modeli(tmp_path):
+    for n in (NOMER, DRUGOJ):
+        fajl(tmp_path / 'm' / (n.replace(':', '_') + '-a.glb'), n, 1_700_000_000)
+    return {'klyuch': 'k1', 'nazvanie': 'К1', 'modeli': [str(tmp_path / 'm' / '*.glb')]}
+
+
+def karta(tmp_path, n):
+    h = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
+    return h.split(f'<div class=row data-n="{n}"', 1)[1].split('<div class=row', 1)[0]
+
+
+def test_propavshij_fajl_propuskaet_odnu_kartochku(tmp_path, monkeypatch):
+    """Прогон переписал папку товара посреди сборки (13.12: FileNotFoundError на glb_forma.glb ронял всю страницу)."""
+    nastrojka = {'konvejery': [dve_modeli(tmp_path)]}
+    bylo = SK.model_na_stranitsu
+
+    def model_na_stranitsu(src, nomer, *a):
+        if nomer == NOMER:
+            raise FileNotFoundError(2, 'No such file or directory', src)
+        return bylo(src, nomer, *a)
+    monkeypatch.setattr(SK, 'model_na_stranitsu', model_na_stranitsu)
+    SK.sobrat(nastrojka, str(tmp_path / 'out'))
+    assert 'модель ещё готовится' in karta(tmp_path, NOMER) and 'data-src' not in karta(tmp_path, NOMER)
+    assert 'data-src="modeli/' in karta(tmp_path, DRUGOJ)
+
+
+def test_fajl_ischez_mezhdu_spiskom_i_chteniem(tmp_path):
+    k = dve_modeli(tmp_path)
+
+    class Sha(SK.Otpechatki):
+        def __call__(self, put):
+            if NOMER.replace(':', '_') in put:
+                os.remove(put)
+            return super().__call__(put)
+    tovary = SK.tovary_konvejera(k, {}, Sha({}), {}, {}, str(tmp_path / 'out'))
+    assert tovary[DRUGOJ]['versii'] and not (tovary.get(NOMER) or {}).get('versii')
