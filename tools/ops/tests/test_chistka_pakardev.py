@@ -454,3 +454,18 @@ def test_poisk_kopij_ne_uspel_znachit_slepo(disk, monkeypatch):
     assert todo == [] and any('слепо' in why for _, why in skipped)
     ok, why = la.prune_one({'name': 'T-20260101-b', 'path': str(disk / 'hdd' / 'T-20260101-b')}, r, now=pozzhe)
     assert not ok and 'слепо' in why and (disk / 'hdd' / 'T-20260101-b').exists()
+
+
+def test_svezhuju_papku_ne_obhodim_do_konca(disk, monkeypatch):
+    """Папка в работе пропускается целиком — значит после первого свежего файла обход не нужен (пробный прогон шёл 29 мин)."""
+    d = disk / 'logs' / 'T-20260101-a'
+    (d / 'gluboko').mkdir(parents=True)
+    (d / 'gluboko' / 'l.pt').write_bytes(b'x' * 100)
+    sostarit(d)
+    (d / 'log.txt').write_text('идёт')
+    os.utime(d, (1, 1))                                                        # дата самой папки старая: свежесть видна только по файлу
+    proshli, walk = [], os.walk
+    monkeypatch.setattr(C.os, 'walk', lambda *a, **k: (proshli.append(t[0]) or t for t in walk(*a, **k)))
+    newest, heavy, _ = C.scan_folder(str(d), set(), None, time.time() - 3600)
+    assert heavy == [] and newest > time.time() - 3600 and proshli == [str(d)]
+    assert [os.path.basename(p) for p, _, _ in C.scan_folder(str(d), set(), None)[1]] == ['l.pt']

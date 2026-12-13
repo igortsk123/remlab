@@ -62,16 +62,31 @@ def arhiv_itog(vzjato, apply_):
     return f'{slovo} из архива {sum(m for _, m in vzjato) / 1024:.1f} ГБ, папки ({len(vzjato)}): {papki or "нет"}'
 
 
-def scan_folder(folder, plan, live):
-    """Один обход: (newest_mtime, [(path, bytes, 'файл'|'каталог')], skipped_notes). Не заходит в копии git, защищённые каталоги, символьные ссылки."""
+def scan_folder(folder, plan, live, svezhee_s=None):
+    """Один обход: (newest_mtime, [(path, bytes, 'файл'|'каталог')], skipped_notes). Не заходит в копии git, защищённые каталоги, символьные ссылки.
+    `svezhee_s`: встретили изменение новее этого времени — дальше не обходим (папка в работе, из неё ничего не берём)."""
     newest = os.lstat(folder).st_mtime
     heavy, notes = [], []
     zakryto = set()                     # входы, итоги, папки товаров: обходим только ради даты, ничего не берём
+    if svezhee_s is not None and newest > svezhee_s:
+        return newest, [], []
     for r, dirs, files in os.walk(folder, topdown=True, followlinks=False):
         if r not in zakryto and PASPORT in files:
             zakryto.add(r)
             notes.append(f'результат товара (есть паспорт) {r}')
         zdes_zakryto = r in zakryto
+        staty = []                      # сперва даты файлов этой папки: свежий — уходим, не тратя обход
+        for n in files:
+            p = os.path.join(r, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not os.path.islink(p):
+                newest = max(newest, st.st_mtime)
+            staty.append((n, p, st))
+        if svezhee_s is not None and newest > svezhee_s:
+            return newest, [], []
         keep = []
         for d in dirs:
             p = os.path.join(r, d)
@@ -101,14 +116,7 @@ def scan_folder(folder, plan, live):
                 zakryto.add(p)
             keep.append(d)
         dirs[:] = keep
-        for n in files:
-            p = os.path.join(r, n)
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
-            if not os.path.islink(p):
-                newest = max(newest, st.st_mtime)
+        for n, p, st in staty:
             ext = n.rsplit('.', 1)[-1].lower() if '.' in n else ''
             if zdes_zakryto or any(fnmatch.fnmatch(n.lower(), h) for h in KEEP_FILES):
                 continue
@@ -157,7 +165,7 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
                 return folder, ('skip', why)
             if not os.path.isdir(folder):
                 return folder, ('skip', 'не папка')
-            newest, heavy, notes = scan_folder(folder, plan, live)
+            newest, heavy, notes = scan_folder(folder, plan, live, None if why is not None else time.time() - fresh_days * DAY)
         except FileNotFoundError:
             return folder, ('skip', 'исчезла во время прогона')
         accepted = why is not None
