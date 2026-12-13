@@ -377,6 +377,20 @@ def test_gen_ne_pogashena_vidno():
     assert sum('--stop-only' in c for c in z.calls) == G.STOP_TRIES
 
 
+def test_gen_predupr_pogasheniya_snimaetsya_novym_zapuskom():
+    """13.12: паспортные поля шага СЛИВАЮТСЯ — предупреждение «гашение не подтверждено» от сорвавшегося запуска жило в паспорте после удачного. Теперь удачный запуск перекрывает его пустым."""
+    z1 = Zapusk(stop_rc=1)
+    kt1, t1 = put_i_gen(B, zapusk=z1)
+    r1 = G.run(t1, kt1)
+    assert r1.pasport['gen']['pogashena'] is False and r1.pasport['gen']['predupr']
+    z2 = Zapusk()
+    kt2, t2 = put_i_gen(B, zapusk=z2)
+    r2 = G.run(t2, kt2)
+    assert r2.pasport['gen']['pogashena'] is True and r2.pasport['gen']['predupr'] == ''
+    slito = {**r1.pasport['gen'], **r2.pasport['gen']}                  # как pasport.slit_polya
+    assert not slito['predupr'], 'старое предупреждение пережило удачный запуск'
+
+
 def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
     z = Zapusk()
     kt, t = put_i_gen(A, zapusk=z, mv_skript=os.path.join(TMP, 'net-takogo-drivera.py'))

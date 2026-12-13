@@ -140,8 +140,7 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
                'zapros_sha': zapros, 'gruppa': group, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
         if _obraz_zapuska(dop) != _image(dop):
             gen['obraz_zapuska'] = _obraz_zapuska(dop)
-        if not pogashena:
-            gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
+        gen['predupr'] = '' if pogashena else 'гашение группы не подтверждено — проверить руками'      # '' перекрывает старое предупреждение (паспортные поля сливаются)
         d = dollary.get(nomer, 0.0)
         popytki = ['одно фото: форма Hunyuan3D 2.1, покраска Pixal3D']
         forma = os.path.join(out, f'{k}-forma-{seed}-0.glb')

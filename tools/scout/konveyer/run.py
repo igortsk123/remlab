@@ -665,6 +665,20 @@ def razobrat_reshenie(r) -> dict:
     return d
 
 
+def _net_v_poryadke(vernut_na: str, poryadok: list) -> str:
+    """Шаг возврата известен povtor, но его нет в порядке шагов ЭТОГО запуска (13.12: к1-gen гнали с `shagi-gen/shagi.json` без `put` — переделка «другое фото» вернулась на put и товар
+    объявили «не годен», хотя переделку не пробовали). → причина словами; '' — шаг povtor тоже неизвестен (настоящая ошибка povtor)."""
+    try:
+        from . import povtor  # noqa: PLC0415
+        izvestnye = set(povtor.SHAG_VOZVRATA.values())
+    except (ImportError, AttributeError):
+        return ''
+    if vernut_na not in izvestnye:
+        return ''
+    return (f'переделка вернулась бы на шаг {vernut_na!r}, а в порядке шагов этого запуска его нет ({", ".join(poryadok)}) — '
+            f'запускать с shagi.json, где {vernut_na} есть; «не годен» не ставлю: переделку не пробовали')
+
+
 def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
     """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, `ne_provereno` от повтора): товар не объявляется «не годен».
     `reshit(pasport, kontekst) -> Reshenie` (р.1, `povtor.py`): 'stop' → «не годен: …», 'ne_provereno' → «отказ без переделки», 'popytka' → шаг возврата `shag_vozvrata`
@@ -706,7 +720,8 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
     if cfg is not None:
         poryadok = cfg['poryadok']
         if vernut_na not in poryadok:
-            return None, f'povtor.reshit вернул неизвестный шаг {vernut_na!r}', True
+            net = _net_v_poryadke(vernut_na, poryadok)
+            return None, net or f'povtor.reshit вернул неизвестный шаг {vernut_na!r}', not net      # шаг известен, но в этом запуске его нет — переделку не пробовали, «не годен» не пишем
         if otkaz is not None and otkaz['imya'] in poryadok and poryadok.index(vernut_na) > poryadok.index(otkaz['imya']):
             return None, f'возврат на {vernut_na} позже отказа на {otkaz["imya"]} — переделка ничего не исправит', True
         generaciya = generaciya_li(cfg, vernut_na) and d.get('rychag') != 'povtor_zadaniya'      # признак ставит run.py по порядку шагов; повтор задания (сеть/таймаут) — не попытка
