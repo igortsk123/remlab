@@ -162,6 +162,50 @@ ok('силуэт: та же вешалка узким допуском не пр
 s = _sr(_veshalka(dx=2, bez_truby=True), _veshalka())
 ok('силуэт: у вешалки нет куска трубы — провал', _proval(s), f"провал {s['провал_макс_кусок']}")
 
+
+def _lishnee(s):
+    return s['лишнее_макс_кусок'] >= Rs['extra_min']
+
+
+# тонкая трубка, сдвинутая подгонкой камеры (совет 327): настоящие маски партии к2 — №2 вешалка и №22 стул годны, №7 консоль и №20 стол — брак
+_z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'sdvig-327.npz'))
+_bez = dict(Rs, tonkaya_detal=0)
+for _n, _goden in ((2, True), (22, True), (7, False), (20, False)):
+    _M, _P = (np.unpackbits(_z[f'{k}{_n}']).reshape(400, 400).astype(bool) for k in 'MP')
+    s, b = FC.sravnit_siluety(_M, _P, Rs), FC.sravnit_siluety(_M, _P, _bez)
+    ok(f'327 №{_n}: ' + ('без правила брак, с правилом годен' if _goden else 'настоящий брак остаётся'),
+       (_proval(b) or _lishnee(b)) and (not (_proval(s) or _lishnee(s)) if _goden else (_proval(s) and _lishnee(s))),
+       f"было {b['провал_макс_кусок']}/{b['лишнее_макс_кусок']} стало {s['провал_макс_кусок']}/{s['лишнее_макс_кусок']}")
+
+
+def _stul(noga_x=300, noga=True):                                                       # щит и две тонкие ножки (11 px из 390 — 0,028 габарита)
+    k = _kadr()
+    cv2.rectangle(k, (20, 10), (340, 200), 1, -1)
+    cv2.rectangle(k, (40, 200), (50, 398), 1, -1)
+    if noga:
+        cv2.rectangle(k, (noga_x, 200), (noga_x + 10, 398), 1, -1)
+    return k
+
+
+s = _sr(_stul(318), _stul())
+ok('327: ножка сдвинута — не провал и не лишнее', not _proval(s) and not _lishnee(s) and s['тонкий_сдвиг_доля'] > 0, str({k: v for k, v in s.items() if not k.startswith('_')}))
+s = _sr(_stul(noga=False), _stul())
+ok('327: тонкая ножка пропала целиком (двойника нет) — провал', _proval(s), str(s['провал_макс_кусок']))
+s = _sr(_stul(120), _stul())
+ok('327: ножка уехала далеко (двойник не рядом) — провал', _proval(s), str(s['провал_макс_кусок']))
+_M = _stul()
+cv2.rectangle(_M, (370, 20), (380, 390), 1, -1)                                        # тонкая, но висит отдельно
+s = _sr(_M, _stul() | (_kadr()))
+ok('327: тонкий кусок висит отдельно от тела — лишнее', _lishnee(s), str(s['лишнее_макс_кусок']))
+_M = _stul()
+cv2.rectangle(_M, (100, 200), (200, 330), 1, -1)
+s = _sr(_M, _stul())
+ok('327: плита, приросшая к телу, — лишнее', _lishnee(s), str(s['лишнее_макс_кусок']))
+_M = _stul()
+cv2.rectangle(_M, (180, 200), (190, 398), 1, -1)                                       # третья тонкая ножка, провала рядом нет (совет 329)
+s = _sr(_M, _stul())
+ok('327: лишняя тонкая ножка у тела (двойника нет) — лишнее', _lishnee(s), str(s['лишнее_макс_кусок']))
+
 import forma_niche as _FN0  # noqa: E402
 _Rn = FC.rules()['niche']
 ok('слово «полк»: открытый стеллаж/полка ждёт ниши, закрытый шкаф «с полками» — нет',
