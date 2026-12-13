@@ -238,3 +238,58 @@ def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
     start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 0.1, 1)
     assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
 
+
+@pytest.mark.parametrize('fajl, forma_est, shvy_est, iz_shaga', [
+    ('shagi-k3.json', True, False, 'glb_forma'),           # форма прошла проверки — части по ней
+    ('shagi-k3.json', False, False, 'glb_syroy'),          # «на глаз»: forma файла не дала — идёт форма генератора
+    ('shagi-k4.json', True, True, 'glb_shvy'),             # после швов кодом (З15)
+    ('shagi-k4.json', True, False, 'glb_forma'),           # шаг швов файла не дал
+    ('shagi-k4.json', False, False, 'glb_syroy'),
+])
+def test_chasti_poluchaet_formu_ot_predydushchih_shagov(tmp_path, fajl, forma_est, shvy_est, iz_shaga):
+    nomer, fayly, pachka = '112923:777', {}, []
+
+    def shag(klyuch, est=True, razmer=1):
+        def f(t, k):
+            if klyuch == 'rgba':
+                put = t.novyj_put(klyuch)
+                os.makedirs(os.path.dirname(put), exist_ok=True)
+                open(put, 'wb').write(b'png')
+            elif not est:
+                return K.ne_provereno('глазом')
+            else:
+                put = t.novyj_put(klyuch)
+                os.makedirs(os.path.dirname(put), exist_ok=True)
+                trimesh.creation.box((razmer, 1, 1)).export(put)
+                fayly[klyuch] = K.sha_fayla(put)
+            return K.Rezultat('proshla', vyhod={klyuch: put})
+        return f, '1'
+
+    zapusk = Zapusk()
+
+    def zapomnit(cmd, log, env=None, cwd=None):
+        if '--apply' in cmd:
+            pachka.extend(K.sha_fayla(it['path']) for it in json.load(open(cmd[cmd.index('--items') + 1], encoding='utf-8')))
+        return zapusk(cmd, log, env, cwd)
+
+    cfg = RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), fajl))
+    cfg['poryadok'] = cfg['obyazatelnye'] = [i for i in cfg['poryadok'] if i in ('put', 'gen', 'forma', 'shvy', 'chasti')]
+    podmena = {'put': shag('rgba'), 'gen': shag('glb_syroy', razmer=2), 'forma': shag('glb_forma', forma_est, razmer=3), 'shvy': shag('glb_shvy', shvy_est, razmer=4)}
+    kontekst = _kont(tmp_path, chasti_zapusk=zapomnit, zamok_tovarov=False)
+    r = RUN.vypolnit([nomer], kontekst, cfg, podmena, log=lambda s: None)
+    assert pachka == [fayly[iz_shaga]], (r['po_shagam'], sorted(fayly))
+    assert r['po_shagam']['chasti'] == {'proshla': 1}
+
+
+def test_chasti_bez_formy_govorit_chto_vhoda_net(tmp_path):
+    """gen ничего не дал (не запускался, машина не поднялась) — «нет входа … glb_forma» значит именно это, а не разрыв связки."""
+    cfg = RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), 'shagi-k3.json'))
+    cfg['poryadok'] = cfg['obyazatelnye'] = ['gen', 'chasti']
+    cfg['shagi']['gen']['vhod'] = []
+    zapusk = Zapusk()
+    kontekst = _kont(tmp_path, chasti_zapusk=zapusk, zamok_tovarov=False)
+    RUN.vypolnit(['112923:778'], kontekst, cfg, {'gen': (lambda t, k: K.ne_provereno('машина не поднялась'), '1')}, log=lambda s: None)
+    with open(os.path.join(K.papka_tovara(kontekst.papka_progona, '112923:778'), 'pasport.json'), encoding='utf-8') as f:
+        z = {x['imya']: x for x in json.load(f)['shagi']}['chasti']
+    assert z['prichina'] == 'нет входа от предыдущих шагов: glb_forma' and not zapusk.vyzovy
+
