@@ -5,9 +5,11 @@
 Уровни по свободному месту на `/` (ГБ): L1 всегда · L2 < 40 · L3 < 30 · L4 < 20 (heavy-slot стоит при < 15):
   L1  A3 remlab-scratch (pytest-root, tmp старше 2 сут) · A4 .next старше 2 сут, __pycache__ проекта · A5 /tmp (пустые playwright-artifacts-*, старые каталоги)
   L2  A1 «старые прогоны»: в ~/remlab-logs/<T-…> убрать ТОЛЬКО тяжёлое — модели/картинки/веса (.glb .png .jpg .jpeg .webp .mp4 .npy .npz .pt .pth .onnx .safetensors .ckpt .zip .tgz .whl .exr .ply .obj)
-      и каталоги окружений (venv*, .venv, node_modules, site, weights, .next); ТЕКСТ остаётся (md, txt, json, tsv, csv, log, py, sh, sql, gz-логи…). Папка берётся, если: есть пометка `.prinyato` старше суток (ставит
+      и каталоги окружений (venv*, .venv, node_modules, site, weights, .next); ТЕКСТ остаётся (md, txt, json, tsv, csv, log, py, sh, sql, gz-логи…). Копия git на самом верху (~/remlab-logs/<копия>/.git) не берётся вовсе — её ведёт A2. Папка берётся, если: есть пометка `.prinyato` старше суток (ставит
       chistka-zadachi.sh при PASS) ИЛИ в ней нет свежих файлов (моложе --fresh-days) и она не названа в действующем плане. Рабочие копии git внутри (есть `.git`) не трогаются — их ведёт A2.
-  L3  второй диск: тот же отбор для /mnt/hdd/remlab-logs-arhiv/* и /mnt/hdd/remlab-logs/* (тяжёлое, текст остаётся) · A6 docker (образы без контейнеров, остановленные контейнеры старше 7 сут; тома — никогда) · A8 отчёт о лишних бэкапах (не удаляет)
+  HDD по свободному на ВТОРОМ диске (< 50 ГБ), а не на `/`: тот же отбор для /mnt/hdd/remlab-logs-arhiv/* и /mnt/hdd/remlab-logs/* (тяжёлое, текст остаётся);
+      в конце строка «удалено из архива N ГБ, папки: …»
+  L3  A6 docker (образы без контейнеров, остановленные контейнеры старше 7 сут; тома — никогда) · A8 отчёт о лишних бэкапах (не удаляет)
   L4  A2 рабочие копии git: tools/ops/worktree_prune.py --apply (его условия; он же идёт в часовом переносе логов)
 НЕ ТРОГАЕТ (всегда): Hunyuan и весь ~/scout-scenes, ~/remlab-inputs, эталоны/*zamoroz*/*razmetk*/сырьё листов/gdeslon_raw, .env*/_secrets/~/.config/remlab, модели 75 (в пути «75», к1–к4), задачи в работе (см. выше),
 всё, что держит живой процесс (cwd, открытый файл, командная строка с этим путём), тома docker. VS Code (A7) — убран владельцем отдельно, в списке нет.
@@ -24,6 +26,34 @@ HDD_DIRS = ('/mnt/hdd/remlab-logs-arhiv', '/mnt/hdd/remlab-logs')
 HEAVY_EXT = {'glb', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'npy', 'npz', 'pt', 'pth', 'onnx', 'safetensors', 'ckpt', 'zip', 'tgz', 'whl', 'exr', 'ply', 'obj'}
 HEAVY_DIRS = ('venv*', '.venv', 'node_modules', 'site', 'weights', '.next')
 DAY = 86400
+HDD_CLEAN_BELOW_GB = 50
+
+
+def hdd_free_gb(path='/mnt/hdd'):
+    """Свободно на втором диске, ГБ; не смонтирован — None."""
+    return shutil.disk_usage(path).free / 1024 ** 3 if os.path.ismount(path) else None
+
+
+def shagi(lvl, hdd_free, vse=False, only=()):
+    """Порядок шагов: уровни — по свободному на `/`, архив на втором диске — по свободному на нём самом."""
+    steps = [('L1', ['A3', 'A4', 'A5'])]
+    if lvl >= 2:
+        steps.append(('L2', ['A1']))
+    if vse or 'HDD' in only or (hdd_free is not None and hdd_free < HDD_CLEAN_BELOW_GB):
+        steps.append(('HDD', ['HDD']))
+    if lvl >= 3:
+        steps.append(('L3', ['A6', 'A8']))
+    if lvl >= 4:
+        steps.append(('L4', ['A2']))
+    return steps
+
+
+def arhiv_itog(vzjato, apply_):
+    """Строка отчёта: сколько и из каких папок архива удалено (старые кадры и модели уходят — владелец должен это видеть)."""
+    slovo = 'удалено' if apply_ else 'удалил бы'
+    papki = ', '.join(f'{os.path.basename(os.path.dirname(f))}/{os.path.basename(f)} {m / 1024:.2f}' for f, m in sorted(vzjato, key=lambda x: -x[1]))
+    return f'{slovo} из архива {sum(m for _, m in vzjato) / 1024:.1f} ГБ, папки ({len(vzjato)}): {papki or "нет"}'
+
 
 def scan_folder(folder, plan, live):
     """Один обход: (newest_mtime, [(path, bytes, 'файл'|'каталог')], skipped_notes). Не заходит в копии git, защищённые каталоги, символьные ссылки."""
@@ -76,6 +106,8 @@ def decide(folder, plan, live, fresh_days):
     name = os.path.basename(folder)
     if os.path.islink(folder):
         return False, 'ссылка (уже переехала)'
+    if os.path.exists(os.path.join(folder, '.git')):   # копия целиком: незакоммиченные картинки и модели рабочего — незапушенная работа
+        return False, 'копия кода (ведёт A2)'
     pr = os.path.join(folder, '.prinyato')
     accepted = os.path.exists(pr) and time.time() - os.stat(pr).st_mtime > DAY
     why = B.protected(folder, set() if accepted else plan)
@@ -90,7 +122,7 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
     for root in roots:
         if os.path.isdir(root):
             folders += [os.path.join(root, d) for d in sorted(os.listdir(root)) if not d.startswith('.')]
-    seen_all = 0
+    vzjato = []
     def work(folder):
         if time.time() > deadline:
             return folder, None
@@ -110,7 +142,6 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
     for folder, r in results:
         if r is None:
             continue
-        seen_all += 1
         kind, data = r
         if kind == 'skip':
             B.skip(label, folder, data)
@@ -135,8 +166,10 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
                 else:
                     os.unlink(p)
         B.act(label, folder, why, total, do)
+        vzjato.append((folder, total))
     if unvisited:
         B.say(label, f"❗ не успел обойти за потолок времени: {len(unvisited)} папок из {len(folders)} (первые: {', '.join(os.path.basename(f) for f in unvisited[:5])}) — размеры занижены")
+    return vzjato
 
 def main():
     ap = argparse.ArgumentParser()
@@ -162,16 +195,10 @@ def main():
     print(f"== chistka {'APPLY' if a.apply else 'DRY'} {time.strftime('%F %T')}; свободно на /: {fr:.1f} ГБ; уровень {lvl} {'(все)' if a.all else ''} ==", flush=True)
     live, plan = B.Live(), B.active_plan_names()
     print(f"защита: процессов с путями {len(live.cmds)}, действующих задач в планах {len(plan)}", flush=True)
-    steps = []
-    steps.append(('L1', ['A3', 'A4', 'A5']))
-    if lvl >= 2:
-        steps.append(('L2', ['A1']))
-    if lvl >= 3:
-        steps.append(('L3', ['HDD', 'A6', 'A8']))
-    if lvl >= 4:
-        steps.append(('L4', ['A2']))
-    done = []
     only = [x for x in a.only.split(',') if x]
+    steps = shagi(lvl, hdd_free_gb(), a.all, only)
+    arhiv = None
+    done = []
     for lv, ss in steps:
         for s in ss:
             if only and s not in only:
@@ -181,7 +208,8 @@ def main():
                 if s == 'A1':
                     old_runs('A1', [LOGS], live, plan, a.apply, a.fresh_days, time.time() + 3600 * 3)
                 elif s == 'HDD':
-                    old_runs('HDD', list(HDD_DIRS), live, plan, a.apply, a.fresh_days, time.time() + a.budget_min * 60)
+                    arhiv = arhiv_itog(old_runs('HDD', list(HDD_DIRS), live, plan, a.apply, a.fresh_days, time.time() + a.budget_min * 60), a.apply)
+                    B.say('HDD', arhiv)
                 else:
                     B.STEPS[s](live, plan)
             except Exception as e:
@@ -198,6 +226,8 @@ def main():
         tot += m
         print(f"{s}: {B.gb(m)}")
     print(f"ВСЕГО {'убрано' if a.apply else 'убрал бы'}: {tot / 1024:.1f} ГБ")
+    if arhiv:
+        print(arhiv)
     print(f"ГБ={tot / 1024:.1f}")
 
 if __name__ == '__main__':

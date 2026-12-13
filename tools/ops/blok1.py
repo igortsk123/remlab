@@ -6,11 +6,12 @@
 Шаги: A2 рабочие копии git (worktree_prune.py) · A3 remlab-scratch (pytest-root, tmp) · A4 .next старше 2 сут + __pycache__ проекта ·
       A5 /tmp (пустые playwright-artifacts-*, старые каталоги) · A6 docker (образы без контейнеров старше 7 сут, остановленные контейнеры старше 7 сут) ·
       A7 .vscode-server (старые версии сервера, CachedExtensionVSIXs) · A8 отчёт о лишних бэкапах (НЕ удаляет).
-ФАЙЛЫ ВЛАДЕЛЬЦА не трогаются никогда: имя с «vladelec» (vladelec-fajly, vladelec-65 …) и всё из реестра vladelec-fajl (~/remlab-logs/vladelec-fajly/index.json,
+ФАЙЛЫ ВЛАДЕЛЬЦА не трогаются никогда: имя с «vladel»/«владел» (vladelec-fajly, vladelec-65, sovet-vladelca …) и всё из реестра vladelec-fajl (~/remlab-logs/vladelec-fajly/index.json,
   переменная REMLAB_VLADELEC). Реестр есть, но не читается → ничего из проверяемого защитой не удаляется (13.12: A1 стёр 8 картинок владельца).
 ЗАЩИТА В КОДЕ (пропуск с причиной): всё ~/scout-scenes и Hunyuan (mesh-models*, meshes-hunyuan*), ~/remlab-inputs, эталоны (*etalon*, *эталон*), *zamoroz*, *razmetk*,
   *ru-plans*_raw, *brauzer-sbor*, gdeslon_raw, ~/.config/remlab, .env*, _secrets; модели 75 (в пути «75», к1–к4); незакрытые задачи — имя T-… в действующем плане
   (.memory_bank/plans/*.md, status не completed/cancelled); тома docker и контейнеры tamara/sup2/БД не трогаются; живой процесс (cwd, открытый файл, командная строка с этим путём) — пропуск.
+  Незакрытые — ещё номера из .memory_bank/plan-zadach.md и брифов моложе 7 суток (_intake/brief-*.md, ~/remlab-logs/sovet-common/*.md, ~/remlab-logs/*/brief*.md).
 Копии кода (A2) убирает tools/ops/worktree_prune.py — условия снятия описаны там.
 Журнал: ~/.local/state/blok1.log. Код выхода всегда 0. Замок flock."""
 from __future__ import annotations
@@ -45,7 +46,15 @@ def say(step, msg):
 def skip(step, path, why):
     SKIPS.setdefault(step, {}).setdefault(why, []).append(path)
 
+BRIEF_DNEJ = 7
+
+def nomera(text):
+    """Номера задач из текста: целиком (T-20261212-18-clore) и без хвоста через дефис (T-20261212-18)."""
+    names = set(re.findall(r'T-\d{8}-[\w-]+', text))
+    return names | set(re.findall(r'T-\d{8}-\d+(?![0-9A-Za-z_])', text))   # хвост через дефис; 14aa0 — другая подзадача, не 14
+
 def active_plan_names():
+    """Задачи «в работе»: действующие планы, plan-zadach.md («сейчас делаем») и брифы моложе BRIEF_DNEJ суток."""
     names = set()
     for f in glob.glob(os.path.join(REPO, '.memory_bank', 'plans', '*.md')):
         try:
@@ -55,7 +64,16 @@ def active_plan_names():
         m = re.search(r'^status:\s*(\S+)', t[:4000], re.M)
         if m and m.group(1).strip('"\'').lower() in ('completed', 'cancelled'):
             continue
-        names.update(re.findall(r'T-\d{8}-[\w-]+', t))
+        names |= nomera(t)
+    brify = [f for p in ((REPO, '.memory_bank', '_intake', 'brief-*.md'), (HOME, 'remlab-logs', 'sovet-common', '*.md'), (HOME, 'remlab-logs', '*', 'brief*.md'))
+             for f in glob.glob(os.path.join(*p))]
+    for f in [os.path.join(REPO, '.memory_bank', 'plan-zadach.md'), *brify]:
+        try:
+            if f in brify and time.time() - os.path.getmtime(f) > BRIEF_DNEJ * DAY:
+                continue
+            names |= nomera(f[len(HOME):] + '\n' + open(f, encoding='utf8', errors='ignore').read())   # номер бывает только в имени брифа или его папки
+        except OSError:
+            continue
     return names
 
 class Live:
@@ -86,7 +104,7 @@ class Live:
             return True
         return any(path in c for c in self.cmds)
 
-VLADELEC_RE = re.compile(r'vladelec|hunyuan', re.I)   # по любой части пути; Hunyuan не удаляется никогда
+VLADELEC_RE = re.compile(r'vladel|владел|hunyuan', re.I)   # по любой части пути; Hunyuan не удаляется никогда
 _REESTR = {}
 
 def reestr_vladelca():
@@ -133,9 +151,9 @@ def protected(path, plan):
             return 'модели 75 / незакрытая ' + t
     if PROTECT_RE.search(rp + '/'):
         return 'защита: модели 75 / сырьё / .env'
-    for m in re.findall(r'T-\d{8}-[\w-]+', rp):
-        if m in plan:
-            return 'незакрытая задача ' + m
+    zanjaty = nomera(rp) & set(plan)
+    if zanjaty:
+        return 'незакрытая задача ' + min(zanjaty)
     return None
 
 def mb(path):

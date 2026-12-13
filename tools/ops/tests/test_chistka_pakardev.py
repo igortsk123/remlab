@@ -35,6 +35,7 @@ class BezPrefiksa:
 def disk(tmp_path, monkeypatch):
     root = Path(os.path.realpath(tmp_path))
     monkeypatch.setattr(B, 'PROTECT_RE', BezPrefiksa(B.PROTECT_RE, str(root)))
+    monkeypatch.setattr(B, 'VLADELEC_RE', BezPrefiksa(B.VLADELEC_RE, str(root)))    # имя теста со словом «vladel» попадает в путь
     monkeypatch.setattr(B, 'LOG', str(root / 'zhurnal.log'))
     monkeypatch.setattr(B, '_REESTR', {})
     monkeypatch.setattr(B, 'APPLY', True)
@@ -184,3 +185,57 @@ def test_rm_path_ne_udaljaet_katalog_s_fajlom_vladelca(disk):
     lishnij = fajl(disk, 'tmp/pusto/a.txt')
     B.rm_path(str(lishnij.parent))
     assert not lishnij.parent.exists()
+
+
+def test_verhnjaja_papka_kopija_git_ne_trogaetsja(disk):
+    fajl(disk, 'logs/balkon-wt/.git')
+    novyj = fajl(disk, 'logs/balkon-wt/kadry/ne-zakommichen.png')          # незакоммиченная картинка рабочего
+    lishnee = fajl(disk, 'logs/balkon-bez-git/kadry/render.png')
+    prognat(disk)
+    assert novyj.exists() and not lishnee.exists()
+
+
+@pytest.mark.parametrize('papka', ['sovet-vladelca', 'ot-vladeltsa', 'Фото-ВЛАДЕЛЬЦА'])
+def test_ljuboe_imja_so_slovom_vladelec_hranitsja(disk, papka):
+    kadry = fajl(disk, f'logs/{papka}/kadry.zip')
+    prognat(disk)
+    assert kadry.exists()
+    assert la.keep_in(str(kadry.parent))
+
+
+def test_zadacha_iz_plan_zadach_i_svezhih_brifov_v_rabote(disk, monkeypatch):
+    monkeypatch.setattr(B, 'HOME', str(disk))
+    monkeypatch.setattr(B, 'REPO', str(disk / 'repo'))
+    def tekst(rel, s, staryj=False):
+        p = fajl(disk, rel, staryj)
+        p.write_text(s, encoding='utf-8')
+        if staryj:
+            os.utime(p, (STARO, STARO))
+    tekst('repo/.memory_bank/plan-zadach.md', 'сейчас: T-20261212-18-konvejery', staryj=True)   # план задач берётся любой давности
+    tekst('repo/.memory_bank/_intake/brief-T-20261212-21.md', 'без номера внутри')
+    tekst('remlab-logs/sovet-common/brief-c3.md', 'задача T-20261212-22')
+    tekst('remlab-logs/T-20261212-23/brief-r7.md', 'делай')
+    tekst('repo/.memory_bank/_intake/brief-T-20261101-07.md', 'T-20261101-07', staryj=True)
+    nuzhnye = [fajl(disk, f'logs/{n}/list.jpg') for n in ('T-20261212-18', 'T-20261212-21', 'T-20261212-22-clore', 'T-20261212-23')]
+    davnjaja = fajl(disk, 'logs/T-20261101-07/list.jpg')
+    sostarit(disk / 'logs')
+    C.old_runs('A1', [str(disk / 'logs')], B.Live(), B.active_plan_names(), True, 2, time.time() + 60)
+    assert [p for p in nuzhnye if not p.exists()] == []
+    assert not davnjaja.exists()                                              # контроль: бриф старше 7 суток не держит
+
+
+def test_arhiv_chistitsja_po_svobodnomu_na_vtorom_diske(disk):
+    imena = lambda *a, **kw: [s for _, ss in C.shagi(*a, **kw) for s in ss]
+    assert 'HDD' in imena(1, 3.4) and 'A6' not in imena(1, 3.4)                # на / просторно, а архив полон
+    assert 'HDD' not in imena(3, 120.0) and 'A6' in imena(3, 120.0)
+    assert 'HDD' not in imena(4, None)                                             # диск не смонтирован
+    assert 'HDD' in imena(1, 120.0, vse=True) and 'HDD' in imena(1, 120.0, only=['HDD'])
+
+
+def test_otchet_udaleno_iz_arhiva_s_papkami(disk):
+    fajl(disk, 'remlab-logs-arhiv/T-old/render.png').write_bytes(b'x' * (3 * 1048576))
+    os.utime(disk / 'remlab-logs-arhiv/T-old/render.png', (STARO, STARO))
+    sostarit(disk / 'remlab-logs-arhiv')
+    vzjato = C.old_runs('HDD', [str(disk / 'remlab-logs-arhiv')], B.Live(), set(), True, 2, time.time() + 60)
+    assert C.arhiv_itog(vzjato, True) == 'удалено из архива 0.0 ГБ, папки (1): remlab-logs-arhiv/T-old 0.00'
+    assert C.arhiv_itog([], False) == 'удалил бы из архива 0.0 ГБ, папки (0): нет'
