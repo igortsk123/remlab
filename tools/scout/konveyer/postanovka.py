@@ -151,6 +151,56 @@ def niz(V, R, RR):
     return M, rep, None
 
 
+def niz_po_karte(V, F, card):
+    """Мягкому без плоского дна (подушка) низ не ищем — ставим по карточке: самая тонкая ось сетки (по поверхности) ложится вдоль тонкой стороны карточки
+    (размер, которого в карточке нет, — это толщина; все три есть — самый малый). → (M, отчёт)."""
+    net = [i for i, x in enumerate(card or []) if not x]
+    if card and len(net) == 1:
+        i = net[0]
+    elif card and not net and sorted(card)[0] < 0.8 * sorted(card)[1]:
+        i = int(np.argmin(card))
+    else:
+        return np.eye(3), {'po_karte': 'тонкой стороны по карточке нет: стоит как в сетке'}
+    tri = V[F]
+    s = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    c = tri.mean(1)
+    c = c - (c * s[:, None]).sum(0) / s.sum()
+    u = np.linalg.eigh((c * s[:, None]).T @ c)[1][:, 0]
+    if u[2 if i != 2 and abs(u[2]) > 0.5 else i] < 0:          # знак оси случаен: лицо (смотрело в камеру, +z) кладём вверх
+        u = -u
+    v, co = np.cross(u, np.eye(3)[i]), float(u[i])
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    M = np.eye(3) + K + K @ K / (1 + co)
+    return M, {'po_karte': 'тонкая ось → ' + 'ШВГ'[i], 'povernuto_grad': round(math.degrees(math.acos(min(1.0, co))), 2)}
+
+
+def simmetrichno(V, grad, R):
+    """Тело совпадает с собой после поворота на grad° вокруг вертикали: 95 % точек после поворота не дальше `simmetriya_dopusk` габарита. → (да/нет, отклонение)."""
+    from scipy.spatial import cKDTree
+    P = V - np.array([(V[:, 0].min() + V[:, 0].max()) / 2, 0.0, (V[:, 2].min() + V[:, 2].max()) / 2])
+    idx = np.random.default_rng(0).choice(len(P), min(len(P), 20000), replace=False)
+    d = cKDTree(P).query(P[idx] @ _yaw(math.radians(grad)).T)[0]
+    dev = float(np.percentile(d, 95) / _gab(V).max())
+    return dev <= R['simmetriya_dopusk'], round(dev, 4)
+
+
+def simmetriya_nuzhna(role, R) -> bool:
+    """Правило «симметричному перёд не нужен» — только типам из списка `simmetriya_roli`: у мебели с дверцами и ящиками перёд есть, даже если силуэты одинаковы."""
+    return bool(R.get('simmetriya_pered')) and any((role or '').lower().startswith(w) for w in R.get('simmetriya_roli', []))
+
+
+def razobrat_storozha(fc: dict) -> tuple[list, list]:
+    """Что сторож формы оставил «не проверенным» → (решает глаз, не измерено). Угол, который измерен и отдан глазу («глазом: …»), не числится неизмеренным."""
+    fc_ne = fc.get('не_проверено') or []
+    glaz = [x for x in fc_ne if 'глазом:' in x]
+    ne = [x for x in fc_ne if x not in glaz]
+    if fc.get('итог') != 'не проверено' or (glaz and not ne):
+        ne = []
+    elif not ne:
+        ne = ['нет причины']
+    return ['сторож формы: ' + x.replace('глазом: ', '') for x in glaz], ['сторож формы: ' + x for x in ne]
+
+
 def nozhki_snizu(W, zona: float, max_dolya: float) -> list:
     """Раздельные пятна вершин нижней полосы в плане (ножки) → списки номеров вершин; широкое пятно (цоколь, корпус) не ножка."""
     from scipy import ndimage
@@ -610,11 +660,15 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         out['zametki'].append(f'кусок отрезан: {len(rep1["otrezano"])} шт., доли площади {[x["dolya_ploshchadi"] for x in rep1["otrezano"]]}')
 
     # 2. низ
-    M2, rep2, why2 = niz(V1, R, RR)
-    po_nozhkam = niz_po_nozhkam(V1, F1, M2, R)
-    if po_nozhkam:
-        M2, rep2['po_nozhkam'], why2 = po_nozhkam[0], po_nozhkam[1], None
-        out['zametki'].append(f'низ выровнен по ножкам ({po_nozhkam[1]["nozhek"]}), поворот {po_nozhkam[1]["povernuto_grad"]:g}°')
+    if any((kar.get('role') or '').lower().startswith(w) for w in R.get('niz_po_karte_roli', [])):
+        (M2, rep2), why2 = niz_po_karte(V1, F1, kar.get('card_cm')), None
+        out['zametki'].append('низ: неприменимо (мягкое без плоского дна) — поставлено по карточке')
+    else:
+        M2, rep2, why2 = niz(V1, R, RR)
+        po_nozhkam = niz_po_nozhkam(V1, F1, M2, R)
+        if po_nozhkam:
+            M2, rep2['po_nozhkam'], why2 = po_nozhkam[0], po_nozhkam[1], None
+            out['zametki'].append(f'низ выровнен по ножкам ({po_nozhkam[1]["nozhek"]}), поворот {po_nozhkam[1]["povernuto_grad"]:g}°')
     out['shagi']['niz'] = rep2
     if why2:
         return stop(why2, 'низ')
@@ -671,6 +725,19 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             best['k'] = max(best['res'], key=lambda r: r['iou_dop'])['k']
             best['rep']['reshen'] = 'krugloe (тело вращения: перёд не нужен)'
             best['rep']['kruglost'] = krug_rep
+    if best['k'] is None and simmetriya_nuzhna(kar.get('role'), R) and simmetrichno(V2, 180, R)[0]:
+        card = kar.get('card_cm')
+        s90, dev90 = simmetrichno(V2, 90, R)
+        po_karte = bool(card and card[0] and card[2] and abs(card[0] / card[2] - 1) > R['karta_razlichie'])
+        if s90 or po_karte:                                                             # иначе Ш от Г не отличить — перёд всё ещё нужен
+            kand_k = best['res']
+            if not s90:
+                chet = min((0, 1), key=lambda p: _dev(_gab(V2 @ (_yaw(math.radians(90 * p)) @ _yaw(math.radians(best['yaw']))).T) * 100, card))
+                kand_k = [r for r in best['res'] if r['k'] % 2 == chet]
+            best['k'] = max(kand_k, key=lambda r: r['iou_dop'])['k']
+            best['rep']['reshen'] = 'simmetrichno (перёд не нужен)'
+            best['rep']['simmetriya'] = {'povorot90': dev90}
+            out['zametki'].append('перёд: неприменимо (тип из списка, в плане симметрично)')
     v_kamere = kar['v_kadre_kamery'] if 'v_kadre_kamery' in kar else v_kadre_kamery(os.path.dirname(rgba), R)
     if v_kamere:                                                             # З18: сетка в камере фото — силуэт и карточка перёд не разворачивают
         best['k'], pometka = pered_v_kamere(best['yaw'], best['k'])
@@ -707,7 +774,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             card = kar['card_cm']
             Rfc = copy.deepcopy(FC.rules())
             Rfc.setdefault('prop', {})['refuse'] = False        # пропорции судим сами (≤20 / 20–75 / >75 %), порог 1,65 сторожа — только подсказка
-            fc = FC.check(glb_post, rgba, kar.get('role') or None, R=Rfc, name=kar.get('name') or None, dims_h_cm=(card[1] if card else None), card_params=kar.get('params') or _fake_params(card))
+            fc = FC.check(glb_post, rgba, kar.get('role') or None, R=Rfc, name=kar.get('name') or None, dims_h_cm=(card[1] if card else None), card_params=kar.get('params') or (_fake_params(card) if card and all(card) else None))
             fc.pop('_sil', None)
         except Exception as e:  # noqa: BLE001
             h['ne_provereno'].append(f'сторож формы упал: {type(e).__name__}: {str(e)[:140]}')
@@ -719,8 +786,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
                 h['zametki'].append('мягкое: ' + p_)
             else:
                 h['brak'].append((SF.kod_prichiny(p_), 'форма: ' + p_))
-        if fc.get('итог') == 'не проверено':
-            h['ne_provereno'] += ['сторож формы: ' + x for x in (fc.get('не_проверено') or ['нет причины'])]
+        glaz, ne = razobrat_storozha(fc)
+        h['zametki'] += ['неприменимо: ' + x for x in fc.get('неприменимо') or []]
+        h['glazom'] += glaz
+        h['ne_provereno'] += ne
         vf, vf_txt = volny_fasada(V3, F1, kar, R)
         h['shagi']['volny'] = vf
         if vf_txt:
@@ -741,6 +810,11 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
     k_vybran, spornyj = (k0, False) if v_kamere else vybor_180(k0, iou_a, iou_b, R)          # в камере фото спора «перёд или зад» нет
     spornyj = spornyj and not best['rep'].get('kruglost')                               # тело вращения: ни 90°, ни 180° не различимы и не нужны
+    if spornyj and simmetriya_nuzhna(kar.get('role'), R):
+        s180, dev180 = simmetrichno(V2, 180, R)
+        if s180:
+            spornyj = False
+            out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_vybran, 'vybran': f'симметрично в плане (отклонение {dev180}): перёд не нужен', 'spornyj': False}
     if spornyj:
         k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
         if k_v is not None:
