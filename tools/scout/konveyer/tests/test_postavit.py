@@ -1,4 +1,5 @@
 """Шаг «поставить»: наклон в позе камеры снимается, опора не зависит от поворота; модель без опоры — брак (TG 5453/5523)."""
+import json
 import numpy as np
 import pytest
 import trimesh
@@ -56,8 +57,23 @@ def test_formy_iz_spiska(tmp_path):
     assert all(x['etap'] == P.FORMA_ETAP for x in z)
 
 
-def test_dovorot_ne_razvorachivaet():
-    assert [PS.k_kamere(x) for x in (-140.0, -68.0, -12.0, 0.0, 30.0, 100.0)] == [40.0, 22.0, -12.0, 0.0, 30.0, 10.0]
+def test_setka_v_kamere_povorot_tolko_v_45():
+    from tools.scout.konveyer import postanovka as PO
+    assert [PO.k_kamere(x) for x in (-140.0, -68.0, -12.0, 0.0, 30.0, 100.0)] == [40.0, 22.0, -12.0, 0.0, 30.0, 10.0]
+    for yaw in (-44.0, -12.0, 0.0, 30.0, 44.0, -68.0, 100.0, 172.0):
+        for hotel in (0, 1, 2, 3, None):
+            k, pometka = PO.pered_v_kamere(yaw, hotel)
+            itog = (yaw + 90 * k + 180) % 360 - 180
+            assert abs(itog) <= 45 and bool(pometka) == (hotel != k), (yaw, hotel, k, pometka)
+    assert PO.pered_v_kamere(10.0, 2) == (0, 'перёд взят из камеры фото (±45°): силуэт и карточка хотели повернуть ещё на 180°')
+
+
+def test_v_kadre_kamery_po_vetke_iz_pasporta(tmp_path):
+    from tools.scout.konveyer import postanovka as PO
+    for vetka, zhdem in (('pixal3d-tex/comfy', True), ('pixal3d-tex/comfy-d3d', True), ('pixal3d-mv', True), ('kod', False), ('hunyuan21-shape', False)):
+        (tmp_path / 'pasport.json').write_text(json.dumps({'gen': {'vetka': vetka}}), encoding='utf-8')
+        assert PO.v_kadre_kamery(str(tmp_path)) is zhdem, vetka
+    assert PO.v_kadre_kamery(str(tmp_path / 'net')) is False
 
 
 def test_vtoroj_povorot_tolko_dovodka(monkeypatch):

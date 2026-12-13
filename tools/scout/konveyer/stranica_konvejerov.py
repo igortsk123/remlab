@@ -40,6 +40,7 @@ from . import foto_mcp as FM
 import numpy as np
 
 from . import na_polu as NP
+from . import postanovka as PO
 from . import postavit as PS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -494,7 +495,7 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
                 syraya = NP.vershiny(v['src']) if v.get('src') and os.path.isfile(v['src']) else None
                 if syraya is None or abs((ugol_v_plane(vv) - ugol_v_plane(syraya) + 45) % 90 - 45) > 5:
                     ugol = None
-            ugol = None if ugol is None else PS.k_kamere(ugol)
+            ugol = None if ugol is None else PO.k_kamere(ugol)
             if ugol:
                 M = PS.vokrug_y(math.radians(ugol)) @ M
             posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])
@@ -596,7 +597,7 @@ def chitat_peredy(maski) -> dict:
         except (OSError, ValueError):
             continue
         if z.get('sha') and z.get('pered') and z.get('yaw_grad') is not None:
-            out[z['sha']] = round(PS.k_kamere(float(z['yaw_grad'])), 1)
+            out[z['sha']] = round(PO.k_kamere(float(z['yaw_grad'])), 1)
     return out
 
 
