@@ -147,10 +147,10 @@ def test_molchit_net_ssh():
 
 def test_zhdem_predel_ot_zakaza():
     """Одно число на все пути: проба ждёт вход столько же, сколько боевой драйвер, и считает от заказа, а не от running."""
-    assert CP.predel_min() == 45
+    assert CP.predel_min() == 30
     seq = [[{'id': 77, 'status': 'pending'}]] * 30 + [RUN]          # running на 10-й минуте
-    out, f = _proba(Fake(orders_seq=seq), lambda *a: (255, ''), zr=45, zs=45, potolok=9)
-    assert out['itog'] == 'molchit_net_ssh' and 45 <= out['minut'] < 47, out
+    out, f = _proba(Fake(orders_seq=seq), lambda *a: (255, ''), zr=30, zs=30, potolok=9)
+    assert out['itog'] == 'molchit_net_ssh' and 30 <= out['minut'] < 32, out
 
 
 def test_potolok_deneg():
