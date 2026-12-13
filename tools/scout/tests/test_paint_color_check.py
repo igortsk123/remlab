@@ -493,7 +493,11 @@ def test_no_part_labels_is_said_plainly():
         os.makedirs(os.path.join(d, 'glb'))
         mesh.export(os.path.join(d, 'glb', 's.glb'))
         r = C.check_sku(d, 's', RULES)
+        os.makedirs(os.path.join(d, 'parts', 's'))
+        os.symlink(os.path.join(d, 'net-takogo'), os.path.join(d, 'parts', 's', 'names.json'))     # метки давали (ссылка есть), файла по ней нет
+        r2 = C.check_sku(d, 's', RULES)
     assert r['пропущено'] == ['проверки по частям (1, 3) пропущены: меток частей нет (шаг chasti их не дал)'], r
+    assert 'FileNotFoundError' in r2['пропущено'][0] and 'меток частей нет' not in r2['пропущено'][0], r2
 
 
 def test_role_reaches_check_from_colour_step():

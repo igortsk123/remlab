@@ -538,7 +538,7 @@ def check_sku(konv: str, sku: str, rules: dict | None = None) -> dict:
             except Exception as e:  # noqa: BLE001 — метки не легли на меш: «чужой цвет» (проверка 2) от меток не зависит; проверки по частям не делаем и говорим об этом громко (итог «проверено частично»)
                 labels = np.zeros(len(centers), dtype=np.int64)
                 names, rec_parts, labels_ok = {'0': 'всё'}, {}, False
-                out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % ('меток частей нет (шаг chasti их не дал)' if isinstance(e, FileNotFoundError) else str(e)[:140])]
+                out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % ('меток частей нет (шаг chasti их не дал)' if not os.path.lexists(os.path.join(konv, 'parts', sku, 'names.json')) else '%s: %s' % (type(e).__name__, str(e)[:140]))]
             px = photo_lab(photo, rules) if os.path.exists(photo) else np.zeros((0, 3))
             meas = measure(final, labels, names, rec_parts, px, rules, labels_ok, rec.get('роль') or '', rec.get('камеры') or ())
         out.update(verdict(meas, rules))
