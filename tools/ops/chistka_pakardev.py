@@ -146,16 +146,20 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
         if os.path.isdir(root):
             folders += [os.path.join(root, d) for d in sorted(os.listdir(root)) if not d.startswith('.')]
     vzjato = []
-    kopii, ushlo, tablica, ostalos_itog = GK.obshchie(), set(), [], {}
+    kopii, tablica, ostalos_itog = GK.obshchie(), [], {}
+    ushlo = kopii.ushlo
     def work(folder):
         if time.time() > deadline:
             return folder, None
-        ok, why = decide(folder, plan, live, fresh_days)
-        if not ok:
-            return folder, ('skip', why)
-        if not os.path.isdir(folder):
-            return folder, ('skip', 'не папка')
-        newest, heavy, notes = scan_folder(folder, plan, live)
+        try:
+            ok, why = decide(folder, plan, live, fresh_days)
+            if not ok:
+                return folder, ('skip', why)
+            if not os.path.isdir(folder):
+                return folder, ('skip', 'не папка')
+            newest, heavy, notes = scan_folder(folder, plan, live)
+        except FileNotFoundError:
+            return folder, ('skip', 'исчезла во время прогона')
         accepted = why is not None
         if not accepted and time.time() - newest < fresh_days * DAY:
             return folder, ('skip', f'в работе: свежий файл < {fresh_days} сут')
@@ -209,6 +213,7 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
                     os.unlink(p)
         B.act(label, folder, why, total, do)
         vzjato.append((folder, total))
+    kopii.sohranit()
     if tablica:
         f = os.path.join(os.path.dirname(B.LOG), 'blok1-glb.tsv')
         os.makedirs(os.path.dirname(f), exist_ok=True)

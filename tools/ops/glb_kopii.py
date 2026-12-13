@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import json
 import os
 import re
 import stat
@@ -15,19 +16,38 @@ HOME = os.path.expanduser('~')
 REPO = os.path.join(HOME, 'igor', 'remlab')
 LOGS = os.path.join(HOME, 'remlab-logs')
 HDD = ('/mnt/hdd/remlab-logs', '/mnt/hdd/remlab-logs-arhiv')
-PROBY = '/mnt/hdd/remlab-proby-*'
+SHA_FAJL = os.path.join(HOME, '.local', 'state', 'blok1-sha.json')     # посчитанные sha — чтобы следующий прогон не читал файлы заново
 EXT = ('.glb', '.png')
 _OBSHCHIE = None
-
-
-def korni() -> list:
-    """Где ищем вторую копию."""
-    return [LOGS, *HDD, *sorted(glob.glob(PROBY)), os.path.join(REPO, 'public'), os.path.join(REPO, 'data')]
 
 
 def chitat(f: str) -> str:
     with open(f, encoding='utf-8', errors='ignore') as h:
         return h.read()
+
+
+def konvejery_json() -> str:
+    return os.path.join(REPO, 'tools', 'scout', 'konveyer', 'konvejery.json')
+
+
+def korni() -> list:
+    """Места-хранители — только там ищем вторую копию: конвейер 75, public и data репозитория, папки страницы конвейеров из konvejery.json
+    (страницы, кэш моделей, их модели). Весь второй диск не обходим: такой обход занимал дольше всего прогона."""
+    out = [os.path.join(k, 'konveyer-75') for k in (LOGS, *HDD)] + [os.path.join(REPO, 'public'), os.path.join(REPO, 'data')]
+    try:
+        k = json.loads(chitat(konvejery_json()))
+        puti = [k.get('shtatnaya'), k.get('foto_mcp'), *k.get('kesh', []), *(m for kv in k.get('konvejery', []) for m in kv.get('modeli', []))]
+    except (OSError, ValueError, TypeError, AttributeError):
+        puti = []
+    for p in puti:
+        if not isinstance(p, str):
+            continue
+        p = HOME + p[1:] if p.startswith('~') else p
+        if '*' in p:
+            p = os.path.dirname(p.split('*')[0])
+        if p not in ('', '/', '/mnt', '/mnt/hdd', HOME, LOGS, *HDD):
+            out.append(p)
+    return list(dict.fromkeys(out))
 
 
 def puti_iz(text: str) -> list:
@@ -70,12 +90,14 @@ def napisaniya(p: str) -> list:
 class Kopii:
     def __init__(self):
         self._razmery = None
-        self._ssylki = None
-        self._hesh = {}
+        self._ssylki = None          # ({точный путь: источник}, [(шаблон со звёздочкой, источник)])
+        self._hesh = None
+        self._novye = 0
+        self.ushlo = set()           # настоящие пути уже намеченных к удалению: копией не считаются
         self.slepoj = ''
 
     def _istochniki(self) -> list:
-        konv = os.path.join(REPO, 'tools', 'scout', 'konveyer', 'konvejery.json')
+        konv = konvejery_json()
         fs = [konv, os.path.join(REPO, '.memory_bank', 'plan-zadach.md')]            # без них не судим
         try:
             for p in puti_iz(chitat(konv)):
@@ -86,9 +108,9 @@ class Kopii:
         rm = os.path.join(REPO, 'data', 'flat3d', 'runtime-meshes.json')
         return fs + ([rm] if os.path.exists(rm) else []) + sorted(glob.glob(REPO + '/tools/*/rules/*.json'))
 
-    def ssylki(self) -> list:
+    def ssylki(self) -> tuple:
         if self._ssylki is None:
-            self._ssylki, vidno = [], set()
+            tochnye, maski, vidno = {}, [], set()
             for f in self._istochniki():
                 try:
                     text = chitat(f)
@@ -98,13 +120,22 @@ class Kopii:
                 for p in puti_iz(text):
                     if p not in vidno and godnyj(p):
                         vidno.add(p)
-                        self._ssylki.append((shablon(p), os.path.basename(f)))
+                        if '*' in p or '?' in p:
+                            maski.append((shablon(p), os.path.basename(f)))
+                        else:
+                            tochnye[p] = os.path.basename(f)
+            self._ssylki = (tochnye, maski)
         return self._ssylki
 
     def nazvan(self, p: str) -> str:
-        vse = self.ssylki()
+        tochnye, maski = self.ssylki()
         for s in napisaniya(p):
-            for r, gde in vse:
+            d = s
+            while len(d) > 1:                      # сам файл или любая папка над ним названы точно
+                if d in tochnye:
+                    return tochnye[d]
+                d = os.path.dirname(d)
+            for r, gde in maski:
                 if r.match(s):
                     return gde
         return ''
@@ -128,14 +159,35 @@ class Kopii:
         return self._razmery
 
     def _sha(self, p: str, st) -> str:
-        key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        if self._hesh is None:
+            try:
+                self._hesh = dict(json.loads(chitat(SHA_FAJL)))
+            except (OSError, ValueError, TypeError):
+                self._hesh = {}
+        key = f'{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}'
         if key not in self._hesh:
             h = hashlib.sha256()
             with open(p, 'rb') as f:
                 for b in iter(lambda: f.read(1 << 20), b''):
                     h.update(b)
             self._hesh[key] = h.hexdigest()
+            self._novye += 1
+            if self._novye >= 100:                 # оборванный прогон не теряет посчитанное
+                self.sohranit()
         return self._hesh[key]
+
+    def sohranit(self) -> None:
+        if not self._novye:
+            return
+        try:
+            os.makedirs(os.path.dirname(SHA_FAJL), exist_ok=True)
+            tmp = f'{SHA_FAJL}.{os.getpid()}'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(self._hesh, f)
+            os.replace(tmp, SHA_FAJL)
+            self._novye = 0
+        except OSError:
+            pass                                   # нет места под кэш — просто посчитаем в следующий раз
 
     def kopija(self, p: str, ushlo: set) -> str:
         """Другой файл с теми же байтами, которого нет среди удаляемых (`ushlo` — настоящие пути); '' — нет."""

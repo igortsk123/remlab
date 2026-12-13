@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -47,7 +48,7 @@ def disk(tmp_path, monkeypatch):
     monkeypatch.setattr(GK, 'HOME', str(root))
     monkeypatch.setattr(GK, 'LOGS', str(root / 'logs'))
     monkeypatch.setattr(GK, 'HDD', (str(root / 'hdd'),))
-    monkeypatch.setattr(GK, 'PROBY', str(root / 'proby-*'))
+    monkeypatch.setattr(GK, 'SHA_FAJL', str(root / 'sha.json'))
     monkeypatch.setattr(GK, 'REPO', str(root / 'repo'))
     monkeypatch.setattr(GK.Kopii, 'reshenie', lambda self, p, ushlo: (True, 'копия', p))
     monkeypatch.setattr(B, 'TOTAL', {})
@@ -354,19 +355,22 @@ def test_edinstvennuju_glb_ne_trogaem(disk, monkeypatch):
     nastojashchie_kopii(disk, monkeypatch, json.dumps({'modeli': ['~/logs/T-20260101-a/stranica/*.glb'], 'pered': ['~/logs/T-20260101-a/res/*.json']}))
     edinstv = model(disk, 'logs/T-20260101-a/out/odna.glb', 'модель-1')
     kadr = model(disk, 'logs/T-20260101-a/out/odin.png', 'кадр-1')
-    kopija = model(disk, 'logs/arhiv-modelej/m.glb', 'модель-2')                  # вторая копия вне белого списка
+    kopija = model(disk, 'logs/konveyer-75/m.glb', 'модель-2')                  # вторая копия у хранителя (конвейер 75)
     s_kopiej = model(disk, 'logs/T-20260101-a/out/m.glb', 'модель-2')
     nazvana = [model(disk, 'logs/T-20260101-a/stranica/s.glb', 'модель-3'), model(disk, 'logs/T-20260101-a/iz-stranicy/p.glb', 'модель-4')]
-    model(disk, 'logs/arhiv-modelej/s.glb', 'модель-3'), model(disk, 'logs/arhiv-modelej/p.glb', 'модель-4')
+    model(disk, 'logs/konveyer-75/s.glb', 'модель-3'), model(disk, 'logs/konveyer-75/p.glb', 'модель-4')
     model(disk, 'logs/T-20260101-a/res/1.json', json.dumps({'glb': '~/logs/T-20260101-a/iz-stranicy/p.glb'}))
-    dvojniki = [model(disk, 'logs/T-20260101-b/x.glb', 'модель-5'), model(disk, 'logs/T-20260101-c/x.glb', 'модель-5')]
+    dvojniki = [model(disk, 'logs/konveyer-75/d/x1.glb', 'модель-5'), model(disk, 'logs/konveyer-75/d/x2.glb', 'модель-5')]
     latent = model(disk, 'logs/T-20260101-a/out/latent.pt', 'латент')
     v_venv = model(disk, 'logs/T-20260101-a/venv/lib/primer.glb', 'пример из пакета')
     prognat(disk)
     assert edinstv.exists() and kadr.exists() and kopija.exists()
     assert not s_kopiej.exists()                                               # копия есть и путь не назван
     assert [p for p in nazvana if not p.exists()] == []                        # копия есть, но путь назван страницей
-    assert sum(p.exists() for p in dvojniki) == 1                              # из двух одинаковых одна остаётся всегда
+    x1, x2 = dvojniki                                                          # из двух одинаковых одна остаётся всегда:
+    kk = GK.Kopii()                                                            # намеченная к удалению копией для второй не считается
+    assert kk.reshenie(str(x1), set())[0] and not kk.reshenie(str(x2), {os.path.realpath(x1)})[0]
+    assert x1.exists() and x2.exists()                                         # сама папка конвейера 75 не чистится
     assert not latent.exists() and not v_venv.exists()                         # pt и venv — как были
     tablica = (disk / 'blok1-glb.tsv').read_text(encoding='utf-8')
     assert 'оставить: нет копии' in tablica and 'удалить: копия' in tablica and 'оставить: названа' in tablica
@@ -382,7 +386,7 @@ def test_bez_spiska_nazvannyh_modeli_ne_udaljajutsja(disk, monkeypatch):
 def test_prune_hdd_ne_snosit_edinstvennuju_model(disk, monkeypatch):
     nastojashchie_kopii(disk, monkeypatch)
     model(disk, 'hdd/T-20260101-a/m.glb', 'единственная')
-    model(disk, 'hdd/T-20260101-b/m.glb', 'есть копия'), model(disk, 'logs/kopii/m.glb', 'есть копия')
+    model(disk, 'hdd/T-20260101-b/m.glb', 'есть копия'), model(disk, 'logs/konveyer-75/m.glb', 'есть копия')
     sostarit(disk / 'hdd')
     r = dict(la.DEFAULTS, dst=str(disk / 'hdd'), src=str(disk / 'logs'), hdd_prune={'days': 14, 'only': ['T-2*']})
     pusto, pozzhe = (lambda *a: {}), time.time() + 30 * 86400
@@ -391,3 +395,44 @@ def test_prune_hdd_ne_snosit_edinstvennuju_model(disk, monkeypatch):
     assert any(n == 'T-20260101-a' and 'не терять' in why for n, why in skipped)
     ok, pochemu = la.prune_one({'name': 'T-20260101-a', 'path': str(disk / 'hdd' / 'T-20260101-a')}, r, now=pozzhe)
     assert not ok and 'не терять' in pochemu and (disk / 'hdd' / 'T-20260101-a' / 'm.glb').exists()
+
+
+def test_kopiju_ishchem_tolko_u_hranitelej_i_sha_pomnim(disk, monkeypatch):
+    nastojashchie_kopii(disk, monkeypatch, json.dumps({'shtatnaya': '~/logs/T-20260101-str/stranica', 'konvejery': [{'modeli': ['~/proby-T-1/*.glb']}]}))
+    assert {str(disk / 'logs/konveyer-75'), str(disk / 'repo/public'), str(disk / 'logs/T-20260101-str/stranica'), str(disk / 'proby-T-1')} <= set(GK.korni())
+    assert str(disk / 'logs') not in GK.korni() and str(disk / 'hdd') not in GK.korni()
+    u_hranitelja = model(disk, 'logs/T-20260101-a/a.glb', 'модель-А')
+    model(disk, 'proby-T-1/a.glb', 'модель-А')
+    v_storone = model(disk, 'logs/T-20260101-a/b.glb', 'модель-Б')
+    model(disk, 'logs/prochee/b.glb', 'модель-Б')                       # копия есть, но не у хранителя — не считаем
+    prognat(disk)
+    assert not u_hranitelja.exists() and v_storone.exists()
+    assert len(json.loads((disk / 'sha.json').read_text())) == 3             # прочитаны и запомнены: a, b и хранимая того же размера
+    k = GK.Kopii()
+    monkeypatch.setattr(GK.hashlib, 'sha256', lambda *a: pytest.fail('sha уже посчитан — файл не читаем заново'))
+    hranimaja = disk / 'proby-T-1/a.glb'
+    model(disk, 'logs/T-20260101-a/a.glb', 'модель-А')
+    (disk / 'sha.json').write_text(json.dumps({f'{s.st_dev}:{s.st_ino}:{s.st_size}:{s.st_mtime_ns}': 'h' for s in (os.lstat(u_hranitelja), os.lstat(hranimaja))}))
+    assert k.kopija(str(u_hranitelja), set()) == str(hranimaja)
+
+
+def test_ischeznuvshaja_papka_ne_ronjaet_progon(disk, monkeypatch):
+    """13.12: шаг A3 упал, когда прогон тестов убрал свою scratch-папку посреди списка."""
+    monkeypatch.setattr(B, 'HOME', str(disk))
+    monkeypatch.setattr(B, 'mb', lambda p: 1)
+    propadet = fajl(disk, 'remlab-scratch/tmp/a-propadet/x.txt').parent
+    ostanetsja = fajl(disk, 'remlab-scratch/tmp/b-staraja/x.txt').parent
+    sostarit(disk / 'remlab-scratch')
+    nastoyashchaja = B.protected
+
+    def protected(e, plan):
+        if e == str(propadet) and propadet.exists():
+            shutil.rmtree(propadet)
+        return nastoyashchaja(e, plan)
+    monkeypatch.setattr(B, 'protected', protected)
+    B.step_a3(B.Live(), set())
+    assert not ostanetsja.exists()                                           # дошли до следующей и убрали
+    a = fajl(disk, 'logs/T-20260101-propala/x.pt').parent
+    sostarit(disk / 'logs')
+    monkeypatch.setattr(C, 'scan_folder', lambda *args: os.lstat(str(a) + '-net'))
+    assert C.old_runs('A1', [str(disk / 'logs')], B.Live(), set(), True, 2, time.time() + 60) == []

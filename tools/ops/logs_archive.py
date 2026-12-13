@@ -933,6 +933,7 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
             continue
         if (r.get('hdd_prune') or {}).get('only'):
             poterya = glb_kopii.obshchie().poterya(p)
+            glb_kopii.obshchie().sohranit()
             if poterya:
                 skipped.append((n, f'модель/кадр не терять ({poterya})'))
                 continue

@@ -239,7 +239,11 @@ def step_a3(live, plan):
             why = protected(e, plan)
             if why:
                 skip('A3', e, why); continue
-            if NOW - os.lstat(e).st_mtime < 2 * DAY:
+            try:
+                mtime = os.lstat(e).st_mtime
+            except FileNotFoundError:           # scratch живой: прогон тестов убирает свою папку, пока мы идём по списку
+                continue
+            if NOW - mtime < 2 * DAY:
                 skip('A3', e, 'младше 2 сут'); continue
             if live.holds(e):
                 skip('A3', e, 'держит живой процесс'); continue
