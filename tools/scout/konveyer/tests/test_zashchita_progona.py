@@ -133,7 +133,7 @@ def test_tyazhelyj_shag_v_otdelnom_processe_pod_slotom_i_snyatie_ne_ronyaet_prog
         assert _zapis(pamyat_on, n)['status'] == 'proshla'
         pid, tmpdir = open(os.path.join(K.papka_tovara(str(pamyat_on / 'p'), n), K.IMYA_FAYLA['rgba']), encoding='utf-8').read().split(' ', 1)
         pidy.append(int(pid))
-        assert not tmpdir.startswith('/tmp/') and tmpdir != '/tmp'
+        assert tmpdir == str(pamyat_on / 'dom' / '.cache' / 'remlab-konveyer' / 'tmp')   # не /tmp из окружения; сама папка теста в CI лежит под /tmp
     assert len(set(pidy)) == 2 and os.getpid() not in pidy                      # по товару — свой процесс
     zhurnal = (pamyat_on / 'slot.log').read_text(encoding='utf-8')
     assert 'konveyer-put' in zhurnal and '1.5' in zhurnal
