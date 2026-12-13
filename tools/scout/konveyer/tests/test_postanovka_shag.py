@@ -175,3 +175,55 @@ def test_krugloe_v_plane_stol_na_konuse_da_kvadrat_net():
     ok, rep = PO.krugloe_v_plane(_srezy('kvadrat'), PO.DEFAULTS, [70.0, 40.0, 70.0])
     assert not ok and rep['cv_tela'] > 0.05, rep
     assert not PO.krugloe_v_plane(_srezy('krug'), PO.DEFAULTS, [120.0, 40.0, 70.0])[0]               # круг по облаку, но карточка Ш ≠ Г — не доверяем: овал
+
+
+def _korpus_na_nozhkah(tochki, dliny):
+    """Широкий корпус на ножках, сдвинутых к середине: крупнейшая грань оболочки идёт от ножек к краю корпуса, а не по полу."""
+    import numpy as np
+    import trimesh
+    chasti = [trimesh.creation.box(extents=(0.8, 0.1, 0.4), transform=trimesh.transformations.translation_matrix((0, 0.1, 0)))]
+    for (x, z), d in zip(tochki, dliny):
+        chasti.append(trimesh.creation.box(extents=(0.02, d, 0.02), transform=trimesh.transformations.translation_matrix((x, 0.05 - d / 2, z))))
+    m = trimesh.util.concatenate(chasti).subdivide().subdivide()
+    return np.asarray(m.vertices, float), np.asarray(m.faces)
+
+
+def test_niz_po_nozhkam_stavit_vse_nozhki_na_pol():
+    import numpy as np
+    from tools.scout.konveyer import postanovka as PO
+    V, F = _korpus_na_nozhkah([(-0.1, -0.18), (-0.1, 0.18), (0.1, -0.18), (0.1, 0.18)], [0.05] * 4)
+    R = dict(PO.DEFAULTS)
+    RR = PO._libs()[0]
+    M, rep, why = PO.niz(V, R, RR)
+    A = V @ M.T
+    pyatna = PO.nozhki_snizu(A, 0.3, 0.35)
+    assert why is None and max(A[s, 1].min() for s in pyatna) - A[:, 1].min() > 0.02, rep      # прежний «низ»: ножки с одной стороны в воздухе
+    M1, po = PO.niz_po_nozhkam(V, F, M, R)
+    W = V @ M1.T
+    pyatna = PO.nozhki_snizu(W, 0.12, 0.35)
+    assert len(pyatna) == 4 and max(W[s, 1].min() for s in pyatna) - W[:, 1].min() < 0.002 and po['ploskosti_grad'] < 0.5, po
+    assert PO.niz_po_nozhkam(V, F, np.eye(3), R) is None                                         # уже на полу — не трогаем
+
+
+def test_niz_po_nozhkam_ne_pryachet_nozhku_raznoj_dliny():
+    import numpy as np
+    from tools.scout.konveyer import postanovka as PO
+    R = dict(PO.DEFAULTS)
+    V, F = _korpus_na_nozhkah([(-0.3, -0.18), (-0.3, 0.18), (0.3, -0.18), (0.3, 0.18)], [0.05, 0.05, 0.05, 0.03])
+    assert PO.niz_po_nozhkam(V, F, np.eye(3), R) is None                                         # четвёртую на пол не поставить
+    V, F = _korpus_na_nozhkah([(-0.3, -0.18), (-0.3, 0.18), (0.3, 0.0)], [0.05, 0.05, 0.02])
+    assert PO.niz_po_nozhkam(V, F, np.eye(3), R) is None                                         # три ложатся всегда, но крышка завалилась бы
+
+
+def test_niz_po_nozhkam_vidit_korotyshki_vyshe_nizhney_polosy():
+    import numpy as np
+    import trimesh
+    from tools.scout.konveyer import postanovka as PO
+    chasti = [trimesh.creation.box(extents=(0.8, 0.2, 0.5), transform=trimesh.transformations.translation_matrix((0, 0.2, 0)))]
+    for x, z, d in [(x, z, 0.1) for x in (-0.3, 0.3) for z in (-0.2, 0.0)] + [(x, 0.2, 0.02) for x in (-0.3, 0.3)]:
+        chasti.append(trimesh.creation.box(extents=(0.04, d, 0.04), transform=trimesh.transformations.translation_matrix((x, 0.1 - d / 2, z))))
+    m = trimesh.util.concatenate(chasti).subdivide().subdivide()
+    V, F = np.asarray(m.vertices, float), np.asarray(m.faces)
+    a = np.radians(5)
+    M = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])                  # длинные ножки с одной стороны в воздухе
+    assert PO.niz_po_nozhkam(V, F, M, dict(PO.DEFAULTS)) is None                                  # ровно поставить можно только бросив коротышки в воздухе
