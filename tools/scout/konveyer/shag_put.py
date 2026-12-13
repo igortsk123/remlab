@@ -42,6 +42,7 @@ from . import klass_foto as KF  # noqa: E402
 import no_3d_gate as NG  # noqa: E402  тип не 3D (ковёр, картина): единый сторож
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — единственный список ролей «рисует код»
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
+from tools.scout.konveyer import zerkalo_zalivka as ZZ  # noqa: E402  зеркало на фасаде — ровным тоном до генерации
 import views_glaz as VGL  # noqa: E402  «глаз» нейросетью вместо ручных записей verdicts (T-20261212-06): одна точка вызова ниже
 
 
@@ -193,6 +194,8 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     sha['obhod'] = (dop.get('obhod') or {}).get(VG.norm(tovar.nomer), '')
     if VGL.aktiven(dop, VGL.config(dop.get('glaz_pravila'))):                  # глаз выключен — хеш прежний байт в байт; включён — смена настройки пересчитывает шаг
         sha['glaz'] = K.sha_dannyh(VGL.config(dop.get('glaz_pravila')))
+    if ZZ.aktiven(dop, ZZ.config(dop.get('zerkalo_pravila'))):                  # то же для заливки зеркала
+        sha['zerkalo'] = K.sha_dannyh(ZZ.config(dop.get('zerkalo_pravila')))
     sha['razmery'] = (dop.get('razmery') or {}).get(tovar.nomer) if isinstance(dop.get('razmery'), dict) else None
     return sha
 
@@ -364,11 +367,14 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     dst = tovar.novyj_put('rgba')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(ist, dst)
+    zerkalo = ZZ.primenit(dst, role0 or row.get('role'), row.get('name') or '', kontekst) if put != 'mv' else {}   # вход mv (несколько видов) не трогаем
     foto = _foto_shas(dst)
     vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
     pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
                    'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
                    'vrashchayushcheesya': kruzhitsya, 'popytka': pop}
+    if zerkalo:
+        pasport_put['zerkalo'] = zerkalo
     if ne_mv:
         pasport_put['ne_mv'] = ne_mv                                                # пометка модели: сделана по одному фото, в счёт mv не входит
         pasport_put['prichina'] = f'не mv: {ne_mv}; одно фото (главное)'
