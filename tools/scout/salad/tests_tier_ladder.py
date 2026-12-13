@@ -340,5 +340,23 @@ with tempfile.TemporaryDirectory() as tmp:
         rc = ST.stop_only(argparse.Namespace(suffix='w0', warm_dir=tmp, warm_owner=''), br.stop_and_verify, br)
     check(rc == 0 and br.stops == [f'{ST.PREFIX}-w0', f'{ST.PREFIX}-w0m'], f'stage_trial --stop-only (его зовёт loop5) гасит и ступень выше ({br.stops})')
 
+# ---------------------------------------------------------------- карты краски: только те, под которые собран растеризатор (13.12: на 4090 «Cuda error 209»)
+import group_reuse as GR  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, 'trellis'))
+import trellis_trial as TT  # noqa: E402
+
+kraska = KD.resource_profile(TT.WORK_TYPES['pixal3d-tex'])
+tolko = ['RTX 5090 (32 GB)']
+check([kraska['card'], *kraska['card_fallbacks']] == tolko == kraska['cards_only'], f'краска pixal3d-tex: в профиле только 5090 ({TT.WORK_TYPES["pixal3d-tex"]})')
+for karta in ('RTX 4090 (24 GB)', 'RTX 5000 Ada (32 GB)'):
+    check(KD.card_refusal(kraska, karta), f'краска: {karta} — отказ до группы')
+    check(any('cards_only' in x for x in KD.profile_problems({**kraska, 'card_fallbacks': [karta]})), f'краска: {karta} запасной в профиле — профиль негоден')
+gruppa = {'name': 'trial-x', 'current_state': {'status': 'stopped'}, 'container': {'image': 'i', 'resources': {'cpu': 8, 'gpu_classes': ['c5090', 'c4090']}}}
+telo = {'container': {'image': 'i', 'resources': {'cpu': 8, 'gpu_classes': ['c5090']}}}
+check(GR.unsuitable(gruppa, telo, 0.0, named=True) is None, 'прочие пути: названную группу с добавленными классами берём, как раньше')
+check(GR.unsuitable(gruppa, telo, 0.0, named=True, strogo=True), 'краска: названную группу с лишней 4090 не берём')
+gruppa['container']['resources']['gpu_classes'] = ['c5090']
+check(GR.unsuitable(gruppa, telo, 0.0, named=True, strogo=True) is None, 'краска: группа с одной 5090 годится')
+
 print('\nFAILS:', FAILS or 'нет')
 sys.exit(1 if FAILS else 0)

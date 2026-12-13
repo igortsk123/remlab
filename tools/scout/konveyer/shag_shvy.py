@@ -70,28 +70,111 @@ def _poza(tovar, glb, rgba, td):
     return None, None
 
 
-def porezat(glb: str, rgba: str, dst: str, rol: str, R_pose, R=None, rabota: str | None = None) -> dict:
-    """Ядро шага без договора: glb → dst (прорезанный; не вышло — dst не пишется). → паспорт fasad_shvy (+ 'shvy_status')."""
+def _raskrashennaya(glb: str):
+    """Раскрашенная модель для сдвига: один меш из одного куска, узлы без преобразований, несжатые акцессоры. → (разбор | None, причина)."""
+    from tools.scout import mesh_c_glb as G
+    j, rest = G.read_glb(glb)
+    mm = j.get('meshes') or []
+    if len(mm) != 1 or len(mm[0]['primitives']) != 1:
+        return None, f'кусков {sum(len(m["primitives"]) for m in mm)} ≠ 1'
+    if any(not np.allclose(G._local(n), np.eye(4)) for n in j.get('nodes', [])):
+        return None, 'узел сцены не единичный'
+    pr = mm[0]['primitives'][0]
+    at = pr['attributes']
+    if 'indices' not in pr or 'POSITION' not in at or j['accessors'][at['POSITION']]['componentType'] != 5126:
+        return None, 'нет индексов или позиции не float32'
+    b = G.bin_chunk(rest)
+    m = {'j': j, 'rest': rest, 'at': at, 'V': G.accessor(j, b, at['POSITION']), 'F': G.accessor(j, b, pr['indices']).astype(np.int64).reshape(-1, 3), 'tekstura': None}
+    tex = ((j.get('materials') or [{}])[pr.get('material', 0)].get('pbrMetallicRoughness') or {}).get('baseColorTexture')
+    if tex and 'TEXCOORD_0' in at:
+        m['tekstura'] = (G.accessor(j, b, at['TEXCOORD_0']), G.image(j, b, tex['index']))
+    return m, ''
+
+
+def _zapisat_na_meste(m: dict, V2, dst: str) -> int:
+    """glb байт в байт, кроме позиций, и нормалей (с касательными) у сдвинутых вершин и их соседей. → сколько вершин получили новую нормаль."""
+    from tools.scout import mesh_c_glb as G
+    from tools.scout.konveyer import fasad_shvy as FS
+    j, rest, V, F = m['j'], bytearray(m['rest']), m['V'], m['F']
+
+    def pisat(nazvanie, znach):
+        a = j['accessors'][m['at'][nazvanie]]
+        bv = j['bufferViews'][a['bufferView']]
+        n = znach.shape[1]
+        shag = bv.get('byteStride') or 4 * n
+        off = 8 + bv.get('byteOffset', 0) + a.get('byteOffset', 0)          # 8 — заголовок бинарного куска
+        vid = np.ndarray((len(znach), n), dtype='<f4', buffer=rest, offset=off, strides=(shag, 4))
+        vid[:] = znach
+        return a
+
+    sdvinuty = np.any(V2 != V, axis=1)
+    a = pisat('POSITION', V2.astype('<f4'))
+    a['min'], a['max'] = [float(x) for x in V2.astype('<f4').min(0)], [float(x) for x in V2.astype('<f4').max(0)]
+    n_norm = 0
+    if 'NORMAL' in m['at']:
+        _, kopii = np.unique(V, axis=0, return_inverse=True)                # копии одной точки (швы развёртки) получают одну нормаль
+        kopii = kopii.reshape(-1)
+        sdv_t = np.bincount(kopii, weights=sdvinuty) > 0
+        gran = sdv_t[kopii[F]].any(1)
+        sosedi = np.zeros(len(sdv_t), bool)
+        sosedi[kopii[F[gran]].ravel()] = True
+        nado = sosedi[kopii]
+        tochki = np.zeros((len(sdv_t), 3))
+        tochki[kopii] = V2
+        vn = FS._normali(tochki, kopii[F])[kopii]
+        b = G.bin_chunk(m['rest'])
+        N = G.accessor(j, b, m['at']['NORMAL'])
+        if np.median(np.sum(vn[nado] * N[nado], axis=1)) < 0:               # обход граней в файле может быть обратным
+            vn = -vn
+        N[nado] = vn[nado]
+        pisat('NORMAL', N.astype('<f4'))
+        if 'TANGENT' in m['at']:
+            T = G.accessor(j, b, m['at']['TANGENT'])
+            t = T[nado, :3] - np.sum(T[nado, :3] * N[nado], axis=1, keepdims=True) * N[nado]
+            dl = np.linalg.norm(t, axis=1, keepdims=True)
+            T[nado, :3] = np.where(dl > 1e-6, t / np.maximum(dl, 1e-12), T[nado, :3])
+            pisat('TANGENT', T.astype('<f4'))
+        n_norm = int(nado.sum())
+    G.write_glb(dst, j, bytes(rest))
+    return n_norm
+
+
+def porezat(glb: str, rgba: str, dst: str, rol: str, R_pose, R=None, rabota: str | None = None, sdvig: bool = False) -> dict:
+    """Ядро шага без договора: glb → dst (прорезанный; не вышло — dst не пишется). → паспорт fasad_shvy (+ 'shvy_status').
+    sdvig — раскрашенная модель: канавки сдвигом вершин; файл остаётся тем же байт в байт, кроме позиций и нормалей/касательных у сдвинутых вершин и соседей."""
     import trimesh
     from PIL import Image
     from tools.scout.konveyer import fasad_shvy as FS
     R = R or FS.rules()
     W = FS._W()
-    parts = trimesh.load(glb, force='scene').dump()
-    mesh = parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
-    V, F = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces)
+    m = None
+    if sdvig:
+        m, pochemu = _raskrashennaya(glb)
+        if m is None:
+            return {'shvy_status': 'ne_rezano', 'status': 'ne_rezano', 'prichina': f'раскрашенная модель: {pochemu}'}
+        V, F = m['V'], m['F']
+    else:
+        parts = trimesh.load(glb, force='scene').dump()
+        mesh = parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
+        V, F = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces)
     Rm = np.asarray(R_pose, float)
     V = FS.turn(V, Rm)
     im = Image.open(rgba)
     square = W.crop_square_rgba(im)
-    V2, F2, pas = FS.shag(V, F, square, R, os.path.join(rabota, 'preview.png') if rabota else None)
+    V2, F2, pas = FS.shag(V, F, square, R, os.path.join(rabota, 'preview.png') if rabota else None, sdvig=sdvig, tekstura=m and m['tekstura'])
     pas['vershin_vhod'] = int(len(V))
     if V2 is not None:
         if rabota:
             trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(os.path.join(rabota, 'shvy-kadr.glb'))      # в ракурсе фото — для листа
             trimesh.Trimesh(vertices=V, faces=F, process=False).export(os.path.join(rabota, 'shvy-do-kadr.glb'))
-        V2 = FS.turn(V2, Rm.T)
-        trimesh.Trimesh(vertices=V2, faces=F2, process=False).export(dst)
+        if sdvig:
+            assert len(V2) == len(V) and np.array_equal(F2, F)                  # топология не менялась
+            # переносим только СДВИГ (поворот туда-обратно вокруг центра габарита сместил бы всю модель)
+            V2m = (m['V'] + (V2 - V) @ Rm).astype(np.float32).astype(np.float64)
+            pas['normalej_pereschitano'] = _zapisat_na_meste(m, V2m, dst)
+            pas['rezhim'] = 'sdvig'
+        else:
+            trimesh.Trimesh(vertices=FS.turn(V2, Rm.T), faces=F2, process=False).export(dst)
         pas['razmer_mb'] = round(os.path.getsize(dst) / 1048576, 2)
     pas['shvy_status'] = 'rezano' if V2 is not None else 'ne_rezano'
     return pas
@@ -121,7 +204,8 @@ def run(tovar, kontekst):
     Rr = FS.rules()
     if not FS.kategoriya_podhodit(rol, Rr):
         return ne_rezhem(NE_PRIMENYAETSYA, f'не корпусная: роль «{rol}» вне белого списка kategorii', {'shvy_status': 'ne_primenyaetsya'})
-    if _s_teksturoj(glb):
+    tekstura = _s_teksturoj(glb)
+    if tekstura and not Rr.get('tekstura_sdvigom', True):
         return ne_rezhem(NE_PRIMENYAETSYA, 'форма с текстурой: прорезка меняет топологию — резать до краски', {'shvy_status': 'ne_primenyaetsya', 'tekstura': True})
     td = tempfile.mkdtemp(prefix='shvy-')
     try:
@@ -129,7 +213,7 @@ def run(tovar, kontekst):
         if Rm is None:
             return ne_rezhem(PROSHLA, 'швы не режем: поза не найдена (нет poza.json и shape_align)', {'shvy_status': 'ne_rezano', 'prichina': 'поза не найдена'})
         try:
-            pas = porezat(glb, rgba, dst, rol, Rm, Rr, td)
+            pas = porezat(glb, rgba, dst, rol, Rm, Rr, td, sdvig=tekstura)
         except Exception as e:  # noqa: BLE001 — шов косметика: сбой = форма как есть, конвейер идёт
             return ne_rezhem(PROSHLA, f'швы не режем: {type(e).__name__}: {str(e)[:120]}', {'shvy_status': 'ne_rezano', 'prichina': f'{type(e).__name__}'})
         pas['poza_iz'] = otkuda

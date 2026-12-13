@@ -61,8 +61,9 @@ def _same(v):
     return sorted(v) if isinstance(v, list) else v
 
 
-def unsuitable(group: dict, body: dict, now: float, named: bool = False) -> str | None:
-    """Почему группу брать нельзя (None — можно). `named` — группу назвали по имени: проверки «хозяин может ещё ждать» не применяются (это решение зовущего)."""
+def unsuitable(group: dict, body: dict, now: float, named: bool = False, strogo: bool = False) -> str | None:
+    """Почему группу брать нельзя (None — можно). `named` — группу назвали по имени: проверки «хозяин может ещё ждать» не применяются (это решение зовущего).
+    `strogo` — образ собран не под все карты (`cards_only` профиля): лишний класс у названной группы тоже отказ."""
     st = group.get('current_state') or {}
     have, want = group.get('container') or {}, body['container']
     if not str(group.get('name', '')).startswith('trial-'):
@@ -75,7 +76,7 @@ def unsuitable(group: dict, body: dict, now: float, named: bool = False) -> str 
     def _chuzhoe(k, v):
         if _same(hr.get(k)) == _same(v):
             return False
-        return not (named and k == 'gpu_classes' and set(v or []) <= set(hr.get(k) or []))        # названная группа с БОЛЬШИМ набором классов карты — годится (добавлены вручную, к4 13.12)
+        return not (named and not strogo and k == 'gpu_classes' and set(v or []) <= set(hr.get(k) or []))        # названная группа с БОЛЬШИМ набором классов карты — годится (добавлены вручную, к4 13.12)
     if any(_chuzhoe(k, v) for k, v in wr.items()):      # всё, что просит тело (и класс карты), — своих названий и чисел здесь нет: их даёт профиль
         return 'другие ресурсы или класс GPU'
     if named:
@@ -125,7 +126,7 @@ def adopt(MG, name: str, group: dict, body: dict, patch=patch_group, sleep=time.
     return 'после PATCH группа не осталась готовой или окружение/команда не те'
 
 
-def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float | None = None, patch=patch_group, sleep=time.sleep, tries: int = 3) -> tuple[str | None, str]:
+def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float | None = None, patch=patch_group, sleep=time.sleep, tries: int = 3, strogo: bool = False) -> tuple[str | None, str]:
     """Найти, занять замком и переписать готовую группу. `explicit` — имя (тогда только она). Возвращает (имя, '') или (None, причина). `body` правится: имя и DEPLOYMENT_EPOCH."""
     now = time.time() if now is None else now
     code, data = MG.api('')
@@ -137,7 +138,7 @@ def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float |
     old_name, attempts, last = body.get('name', ''), 0, 'подходящей готовой группы (тот же образ и ресурсы) нет'
     for g in groups:
         name = g.get('name', '')
-        why = unsuitable(g, body, now, bool(explicit))
+        why = unsuitable(g, body, now, bool(explicit), strogo)
         if why:
             last = f'{name}: {why}' if explicit else last
             continue
@@ -145,7 +146,7 @@ def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float |
             last = f'{name}: занята другим процессом'
             continue
         c, fresh = MG.api(f'/{name}')                  # под замком — перечитать: пока искали, группу могли взять
-        why = unsuitable(fresh, body, now, bool(explicit)) if c == 200 else f'HTTP {c}'
+        why = unsuitable(fresh, body, now, bool(explicit), strogo) if c == 200 else f'HTTP {c}'
         if not why:
             env = body['container'].get('environment_variables') or {}
             if old_name and env.get('DEPLOYMENT_EPOCH'):

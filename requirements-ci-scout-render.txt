@@ -8,3 +8,5 @@ trimesh
 scipy
 # xdist: konveyer pytest идёт в -n auto (T-20261212-testy-vse)
 pytest-xdist
+# триангуляция крышки среза: test_plate_strip режет плиту с cap=True (trimesh), без движка — ValueError (CI 230b5b243)
+mapbox-earcut
