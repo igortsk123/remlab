@@ -201,6 +201,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
                 put = os.path.join(papka, z.get('fayl') or '')
                 if z and os.path.isfile(put):
                     po = z['pochemu'][:1].upper() + z['pochemu'][1:]
+                    if S.nadpis_generacii(str(S.shag_stop(spisok[-1][1]).get('prichina') or '')) == 'потолок денег':
+                        po = 'Не дошёл: потолок денег.'              # коробка из прежнего прогона, а кончилось дело деньгами свежего
                     if z.get('razmer_neizvesten') or po.endswith('(без размеров)'):      # второе — паспорта, записанные до признака
                         po = RAZMER_NEIZVESTEN + po.removesuffix(' (без размеров)')
                     versiya(t, put, sha(put)).update(vid='?', pochemu=otkaz_slovami(po, nomer), zapas=True, iz_pasporta=True)   # не дошёл ≠ брак

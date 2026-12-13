@@ -171,6 +171,8 @@ def nadpis_generacii(pr: str) -> str:
         return 'запуск сорвался'
     if 'no_health' in pr:
         return 'сервер не запустился'
+    if 'группа остановлена: money' in pr:          # прогон кончился по потолку раньше, чем дошла очередь товара
+        return 'потолок денег'
     if 'нужна машина' in pr:
         return 'ещё не запускали'
     if 'потолок' in pr:

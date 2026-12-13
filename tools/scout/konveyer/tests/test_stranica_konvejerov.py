@@ -125,6 +125,26 @@ def test_proverochnaya_sborka_ne_perepisyvaet_shtatnyj_schet(tmp_path):
     assert (tmp_path / 'schet' / 'schet.txt').is_file()
 
 
+def test_potolok_deneg_prostymi_slovami():
+    pr = 'net_mashiny: форма не получена — группа остановлена: money, до запуска не дошла'
+    assert SK.S.nadpis_generacii(pr) == 'потолок денег'
+
+
+def test_korobka_po_svezhemu_pasportu_potolok_deneg(tmp_path):
+    n = nastrojka(tmp_path)
+    staryj = pasport(tmp_path / 'progon-1', BEZ, [('gen', 'ne_provereno', 'drajver_bez_svodki: форма не получена')], 'ne_provereno', glb=False)
+    model(staryj / 'korobka.glb', 'korobka', 1_700_000_000)
+    d = json.loads((staryj / 'pasport.json').read_text(encoding='utf-8'))
+    d['zapas'] = {'fayl': 'korobka.glb', 'pochemu': 'не дошёл: пачка остановилась на сбое другого товара'}
+    (staryj / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    os.utime(staryj / 'pasport.json', (1_700_000_000, 1_700_000_000))
+    assert 'пачка остановилась' in ryad(sobrat(n, tmp_path)[1], BEZ)
+    pasport(tmp_path / 'progon-2', BEZ, [('gen', 'ne_provereno', 'net_mashiny: форма не получена — группа остановлена: money')], 'ne_provereno',
+            glb=False, t=1_700_001_000)
+    r = ryad(sobrat(n, tmp_path)[1], BEZ)
+    assert 'Не дошёл: потолок денег.' in r and 'пачка остановилась' not in r, r
+
+
 def test_modeli_proby_odna_poslednyaya(tmp_path):
     n = nastrojka(tmp_path)
     paket = tmp_path / 'progon-1' / 'gen-paket' / 'out-a'
