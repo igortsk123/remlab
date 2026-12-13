@@ -112,7 +112,12 @@ def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
 
 def shag_stop(d: dict) -> dict:
     """Первый шаг, на котором товар остановился (или пусто)."""
-    return next((z for z in d['shagi'] if z.get('status') not in ('proshla', 'ne_primenyaetsya')), {})
+    ost = [z for z in d['shagi'] if z.get('status') not in ('proshla', 'ne_primenyaetsya')]
+    if not ost:
+        return {}
+    if K.na_proverke(ost[0]):                                                     # форма ждёт глаза, а дальше настоящий брак (цвет) — показываем брак
+        return next((z for z in ost[1:] if z.get('status') == 'ne_proshla' and not K.na_proverke(z)), ost[0])
+    return ost[0]
 
 
 def otkazy_formy(d: dict) -> list[dict]:
@@ -212,7 +217,9 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if imya == 'gen':
         return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':
-        if st == 'ne_proshla':
+        if K.na_proverke(z) and (z.get('chisla') or {}).get('polosa') == 'glazom':
+            return 'forma_glaz', 'Форму нужно посмотреть глазами.'
+        if st == 'ne_proshla' and not K.na_proverke(z):
             return 'forma', brak_formy(kody_formy(z))
         return 'forma_glaz', 'Форму проверить не смогли.'
     if imya == 'cvet' and st == 'ne_proshla':

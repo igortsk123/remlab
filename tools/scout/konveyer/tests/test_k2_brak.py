@@ -6,7 +6,10 @@ import pytest
 
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import run as R
+from tools.scout.konveyer import povtor
 from tools.scout.konveyer import shag_forma_post as FP
+from tools.scout.konveyer import stranica as S
+from tools.scout.konveyer import stranica_konvejerov as SK
 from tools.scout.konveyer import shag_gen as G
 
 NOMER = '112923:10588882839817258224'
@@ -135,3 +138,30 @@ def test_shagi_k2_vklyuchayut_zamenu_vhoda_i_gotovyj_glb(tmp_path):
     podmena = {i: (f, '1') for i, f in {'put': put, 'gen': gen, 'forma': bez_fajla, 'cvet': bez_fajla, 'upak': upak, 'list': list_}.items()}
     itog = R.vypolnit_tovar(NOMER, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='test'), cfg, podmena, log=lambda *a: None)
     assert videl == {'upak': 'syroy', 'list': 'syroy'}, itog
+
+
+def _pasport(polosa, *dalshe, itog='ne_gotovo'):
+    forma = {'imya': 'forma', 'status': 'ne_proshla', 'prichina': 'что-то', 'chisla': {'polosa': polosa, 'prichiny_kody': ['dyra'] if polosa == 'brak' else []}}
+    return {'itog': {'status': itog, 'prichina': ''}, 'popytki': [], 'shagi': [{'imya': 'gen', 'status': 'proshla'}, forma, *dalshe]}
+
+
+@pytest.mark.parametrize('polosa,gruppa', [('glazom', 'forma_glaz'), ('ne_provereno', 'forma_glaz'), ('brak', 'forma')])
+def test_stranica_brak_tolko_pri_brake_formy(polosa, gruppa):
+    """Совет 318: паспорт уже прогнанной партии (статус ne_proshla) даёт верную метку без пересчёта шагов."""
+    d = _pasport(polosa)
+    assert S.razobrat(d)[0] == gruppa
+    assert SK.sut_pasporta(NOMER, d, {}, True)[0] == ('brak' if polosa == 'brak' else '?')
+
+
+def test_brak_cveta_ne_pryachetsya_za_formoj_na_glaz():
+    d = _pasport('glazom', {'imya': 'cvet', 'status': 'ne_proshla', 'prichina': 'брак: цвет'})
+    assert S.razobrat(d)[0] == 'cvet'
+
+
+@pytest.mark.parametrize('polosa,itog', [('glazom', 'ne_provereno'), ('ne_provereno', 'ne_provereno'), ('brak', 'ne_gotovo')])
+def test_itog_i_peredelka(polosa, itog):
+    zap = {z['imya']: z for z in _pasport(polosa)['shagi']}
+    r = K.schitat_itog(zap, ['gen', 'forma'], 'a', 'a')
+    assert r['status'] == itog
+    assert (povtor.pervyj_otkaz({'shagi': list(zap.values())}) is None) == (polosa != 'brak')
+

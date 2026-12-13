@@ -249,6 +249,16 @@ def ne_primenyaetsya(prichina: str, **kw) -> Rezultat:
     return Rezultat(status='ne_primenyaetsya', prichina=prichina, **kw)
 
 
+# ---------- «не прошла», но не брак ----------
+NA_PROVERKE_POLOSY = ('glazom', 'ne_provereno')
+
+
+def na_proverke(z: dict | None) -> bool:
+    """Запись формы, где брака НЕТ: «не прошла» значит «решает глаз» или «не проверено» (`chisla.polosa` постановки, shag_forma_post). Статус не `ne_provereno`, потому что
+    шаг отдаёт поставленный файл, а непроверенному файлы отдавать нельзя. Итог товара, страница и переделка читают признак отсюда."""
+    return bool(z) and z.get('status') == 'ne_proshla' and (z.get('chisla') or {}).get('polosa') in NA_PROVERKE_POLOSY
+
+
 # ---------- итог товара ----------
 
 def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_diske: str | None, sha_tel: str | None = None) -> dict:
@@ -257,7 +267,7 @@ def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_
     itog = {'status': 'ne_provereno', 'prichina': '', 'sha_glb': sha_zapisannyj, 'sha_glb_tel': sha_tel}
     for imya in obyazatelnye:
         z = zapisi.get(imya)
-        if z is not None and z.get('status') == 'ne_proshla':
+        if z is not None and z.get('status') == 'ne_proshla' and not na_proverke(z):
             itog.update(status='ne_gotovo', prichina=f'шаг {imya}: {z.get("prichina", "")}'.strip())
             return itog
     for imya in obyazatelnye:
@@ -266,7 +276,8 @@ def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_
             itog['prichina'] = f'шаг {imya} не выполнялся'
             return itog
         if z.get('status') not in ZACHTENO:
-            itog['prichina'] = f'шаг {imya}: {z.get("status")} — {z.get("prichina", "")}'.strip()
+            chto = 'на проверке' if na_proverke(z) else z.get('status')
+            itog['prichina'] = f'шаг {imya}: {chto} — {z.get("prichina", "")}'.strip()
             return itog
     if not sha_zapisannyj or not sha_na_diske:
         itog['prichina'] = 'нет итогового файла или его sha'
