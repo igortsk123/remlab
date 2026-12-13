@@ -1,7 +1,7 @@
 """Шаг `gen` конвейера 4 (`shag_gen_k4`, план konveyer4-wangp-01) — без сети, Salad и денег: подставной запуск драйвера.
-  • команда: --model wangp, названная группа с --reuse, приёмка первой модели (--hold-*), обход ворот «одно фото», гашение той же группы;
+  • команда: --model wangp, названная группа с --reuse, обход ворот «одно фото», гашение той же группы;
   • выход: glb_syroy — покрашенная модель, форма — в паспорте gen; нет покраски / нет GLB → ne_provereno с причиной и деньгами; драйвер упал — гашение всё равно;
-  • без образа, группы, вырезки — отказ без запуска; две группы — две пачки; shagi-k4.json отличается от shagi.json только шагом gen.
+  • без образа, группы, вырезки — отказ без запуска; приёмка первой модели — только общие ворота run.py (своей паузы нет); две группы — две пачки; shagi-k4.json отличается от shagi.json только шагом gen.
     python3 tools/scout/konveyer/tests/test_shag_gen_k4.py          (или pytest)"""
 import atexit
 import json
@@ -86,13 +86,11 @@ def tovary(kt, nomera):
 
 def test_komanda_i_vyhod():
     d = Drajver()
-    pokaz = os.path.join(TMP, 'pervaja-ok')
-    kt = kontekst(d, gen_pokaz_fajl=pokaz)
+    kt = kontekst(d)
     res = G4.run_paket(tovary(kt, NOMERA[:2]), kt)
     start, stop = d.komandy
     assert start[start.index('--model') + 1] == 'wangp' and start[start.index('--image') + 1] == IMG
     assert start[start.index('--reuse') + 1] == 'trial-a' and '--reuse-image' not in start and '--apply' in start
-    assert start[start.index('--hold-after') + 1] == '2' and start[start.index('--hold-file') + 1] == pokaz
     assert start[start.index('--cap') + 1] == '0.70'
     assert sum(1 for x in start if x == '--views-bypass') == 2 and 'одно фото' in start[start.index('--views-bypass') + 1]
     assert '--stop-only' in stop and stop[stop.index('--reuse') + 1] == 'trial-a' and stop[stop.index('--suffix') + 1] == start[start.index('--suffix') + 1]
@@ -112,7 +110,6 @@ def test_net_pokraski_i_net_formy():
     assert res[NOMERA[0]].status == 'ne_provereno' and res[NOMERA[0]].prichina.startswith('форма есть, покраска не получена') and res[NOMERA[0]].dollary > 0
     assert res[NOMERA[1]].status == 'ne_provereno' and 'forma_glb' not in res[NOMERA[1]].pasport['gen']
     assert res[NOMERA[2]].status == 'proshla'
-    assert '--hold-after' not in d.komandy[0]
 
 
 def test_drajver_upal_gashenie_est():
@@ -134,11 +131,10 @@ def test_otkazy_bez_zapuska():
 
 def test_dve_gruppy_dve_pachki():
     d = Drajver()
-    kt = kontekst(d, gen_gruppy=['trial-a', 'trial-b'], gen_pokaz_fajl=os.path.join(TMP, 'ok2'))
+    kt = kontekst(d, gen_gruppy=['trial-a', 'trial-b'])
     res = G4.run_paket(tovary(kt, NOMERA), kt)
     starty = [c for c in d.komandy if '--apply' in c]
     assert sorted(c[c.index('--reuse') + 1] for c in starty) == ['trial-a', 'trial-b']
-    assert sum('--hold-after' in c for c in starty) == 1                          # приёмка первой модели — одна
     assert all(res[n].status == 'proshla' for n in NOMERA)
 
 
@@ -174,6 +170,65 @@ def test_storozh_hoda_stoit_na_logu_drajvera_k4():
     assert storozha and all(os.path.basename(x).startswith('salad-') and x.endswith('.log') for x in storozha), storozha        # сторож — на salad-<суффикс>.log пачки
     assert any('--model' in c and 'wangp' in c for c in zapuski) and any('--stop-only' in c for c in zapuski)                     # драйвер wangp и гашение прошли
     assert res[NOMERA[0]].status == 'ne_provereno'                                                                                 # подставной драйвер файлов не дал — не «готово»
+
+
+def test_k4_pervaya_model_cherez_obshchie_vorota():
+    """З20: настоящий шаг gen к4 под `run.vypolnit` с воротами: до ответа машина делает ОДИН товар и гасится; «брак» — остальные не запускаются;
+    «годна» — идут остальные (первый из кэша). Своей паузы драйверу не даём, даже если старый dop несёт `gen_pokaz_fajl`."""
+    from tools.scout.konveyer import run as RUN
+    from tools.scout.konveyer import vorota as VR
+
+    def zap(t, klyuch):
+        put = t.novyj_put(klyuch)
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        with open(put, 'wb') as f:
+            f.write(f'{klyuch} {t.nomer}'.encode())
+        return K.Rezultat('proshla', vyhod={klyuch: put})
+
+    def put(t, k):
+        os.makedirs(t.papka, exist_ok=True)
+        dst = t.novyj_put('rgba')
+        shutil.copyfile(os.path.join(VYR, t.nomer.replace(':', '_') + '.rgba.png'), dst)
+        return K.Rezultat('proshla', vyhod={'rgba': dst})
+
+    def lst(t, k):
+        return zap(t, 'list')
+
+    imena, nomera = ['put', 'gen', 'list'], NOMERA[:3]
+    with open(os.path.join(os.path.dirname(os.path.abspath(G4.__file__)), 'shagi-k4.json'), encoding='utf-8') as f:
+        shag_gen = json.load(f)['shagi']['gen']                                  # боевое описание шага: модуль k4, машина
+    cfg = {'konvejer': 'k4', 'poryadok': imena, 'obyazatelnye': imena, 'ostanovka_posle_otkaza': True,
+           'shagi': {'put': {'modul': 'x.put', 'vhod': [], 'popytka': [], 'mashina': False, 'versiya': '1'}, 'gen': shag_gen,
+                     'list': {'modul': 'x.list', 'vhod': ['glb_syroy'], 'popytka': [], 'mashina': False, 'versiya': '1'}}}
+    podmena = {'put': (put, '1'), 'list': (lst, '1')}
+    d = Drajver()
+    kt = kontekst(d, gen_pokaz_fajl=os.path.join(TMP, 'staraya-pauza'), vorota=True, zamok_tovarov=False)
+    otvety = ['брак: проба\n', 'годна\n']
+    starty = lambda: [c for c in d.komandy if '--apply' in c]
+    tovary_starta = lambda c: c[c.index('--skus') + 1:c.index('--seed')]
+
+    def spat(_s):
+        assert [tovary_starta(c) for c in starty()] == [nomera[:1]], 'до ответа машина делает только первый товар'
+        assert '--stop-only' in d.komandy[-1], 'пока смотрят — группа погашена'
+        with open(os.path.join(kt.papka_progona, VR.OTVET), 'w', encoding='utf-8') as f:
+            f.write(otvety.pop(0))
+
+    projti = VR.projti
+    VR.projti = lambda *a, **kw: projti(*a, spat=spat, **kw)
+    try:
+        try:
+            RUN.vypolnit(nomera, kt, cfg, podmena, log=lambda *a: None)
+        except VR.VorotaStop as e:
+            assert 'проба' in str(e)
+        else:
+            raise AssertionError('после «брак» прогон обязан остановиться')
+        assert len(starty()) == 1
+        sv = RUN.vypolnit(nomera, kt, cfg, podmena, log=lambda *a: None)
+    finally:
+        VR.projti = projti
+    assert not otvety and [tovary_starta(c) for c in starty()] == [nomera[:1], nomera[1:]]
+    assert not any(x.startswith('--hold') for c in d.komandy for x in c)
+    assert sv['po_shagam']['gen'] == {'proshla': 3}
 
 
 def test_shagi_k4_otlichaetsya_tolko_gen():
