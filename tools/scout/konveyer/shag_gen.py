@@ -52,6 +52,7 @@ TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
 TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
 CLORE_DRAJVER = os.path.join(SCOUT, 'clore', 'clore_driver.py')                      # вторая площадка машин: те же ключи после `trial`
 PLOSHCHADKI = ('salad', 'clore')
+PLOSHCHADKA_FAYL = {p: os.path.join(SCOUT, 'rules', f) for p, f in (('salad', 'salad-mashiny.json'), ('clore', 'clore.json'))}
 CLORE_MIN_POTOLOK = 0.5     # долл. на заказ Clore не меньше (комиссия 0,10 + развёртывание, предел — rules/clore.json), но не больше остатка прогона
 CLORE_MAX_MIN = 300         # на Clore машина одна и пачка одна — времени нужно больше
 for _p in (SCOUT, TRELLIS_DIR):
@@ -164,6 +165,26 @@ def na_clore(dop: dict) -> bool:
     return p == 'clore'
 
 
+def nastrojki_ploshchadki(ploshchadka: str) -> dict:
+    """Свой файл площадки (TG 2463): {'obrazy': {модель: образ}, 'env': {…}, …}. Читается на каждом запуске."""
+    with open(PLOSHCHADKA_FAYL[ploshchadka], encoding='utf-8') as f:
+        return json.load(f)
+
+
+def obraz_ploshchadki(ploshchadka: str, model: str, inache: str) -> str:
+    """Образ ЗАПУСКА на этой площадке; в ключ gen не входит — смена не пересчитывает готовое за деньги."""
+    return nastrojki_ploshchadki(ploshchadka).get('obrazy', {}).get(model) or inache
+
+
+def env_ploshchadki(ploshchadka: str) -> list:
+    return [x for imya, zn in sorted(nastrojki_ploshchadki(ploshchadka).get('env', {}).items()) for x in ('--worker-env', f'{imya}={zn}')]
+
+
+def obraz_k1(dop: dict) -> str:
+    """Образ запуска пути «одно фото» (к1, к2): явный `gen_image` главнее файла площадки."""
+    return dop.get('gen_image') or obraz_ploshchadki('clore' if na_clore(dop) else 'salad', TEX[1], IMAGE)
+
+
 def drajver_trellis(dop: dict) -> list:
     """Начало команды замера: скрипт и ключи площадки. Дальше — ключи `trellis_trial.py`, одинаковые на обеих."""
     if not na_clore(dop):
@@ -186,8 +207,9 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
     skus = [skus] if isinstance(skus, str) else list(skus)
     py = dop.get('gen_python') or sys.executable
-    obshchie = ['--image', dop.get('gen_image') or IMAGE]
+    obshchie = ['--image', obraz_k1(dop)]
     clore = na_clore(dop)
+    ploshchadka = 'clore' if clore else 'salad'
     if clore:                                      # группы, тарифы и ожидания создания — только про Salad (`--tier` без `--reuse` драйвер отвергнет)
         dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse')}
     if put == 'mv':
@@ -198,14 +220,16 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
         skript, model = drajver_trellis(dop), TEX
         if dop.get('gen_worker_env'):
             model = TEX[:2] + [x for imya, zn in sorted(dop['gen_worker_env'].items()) for x in ('--worker-env', f'{imya}={zn}')]
+        model = [*model, *env_ploshchadki(ploshchadka)]
         dop_klyuchi = ['--inputs', stage, '--shape-dir', os.path.join(stage, 'forma-c'), '--tex-align', variant]
     obshchie_vse = [*model, *obshchie] if put == 'odno' else [*obshchie, *model]
     start = [py, '-u', *skript, *obshchie_vse, *dop_klyuchi, '--skus', *skus, '--seed', str(seed), '--job-timeout', '30', '--cap', f'{potolok:.2f}', '--max-min', str(dop.get('gen_max_min') or (CLORE_MAX_MIN if clore else 100)), '--ready-min', str(dop.get('gen_ready_min') or 45),
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
-    if dop.get('gen_node_wait_min'):                                    # сколько ждать машину до стопа (директор 13.12: 30 мин, затем ступень выше)
-        start += ['--node-wait-min', str(dop['gen_node_wait_min'])]
+    zhdat = 0 if clore else (dop.get('gen_node_wait_min') or nastrojki_ploshchadki('salad').get('zhdat_mashinu_min'))
+    if zhdat:                                                          # сколько ждать машину Salad до стопа; у Clore своё ожидание (rules/clore.json)
+        start += ['--node-wait-min', str(zhdat)]
     if dop.get('gen_tier'):                                             # ступень выше low (владелец 12.12 TG 5518); только вместе с gen_reuse
         start += ['--tier', str(dop['gen_tier'])]
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
@@ -435,6 +459,8 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         gen = {'graf_sha': graf, 'vesa': dop.get('gen_image') or IMAGE, 'vetka': _vetka(dop, put),
                'seed': x['seed'] if variant == 'fit' or put == 'mv' else f'{x["seed"]}:{variant}', 'kamera': 'fit' if put == 'odno' else 'mv-pozy',
                'gpu': gpu, 'zapros_sha': zapros, 'gruppa': gruppa, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
+        if put == 'odno' and obraz_k1(dop) != (dop.get('gen_image') or IMAGE):
+            gen['obraz_zapuska'] = obraz_k1(dop)
         popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
         if not pogashena:
             gen['predupr'] = 'гашение группы не подтверждено — проверить руками'

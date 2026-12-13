@@ -48,12 +48,12 @@ def make_inputs(tmp):
     json.dump({'a:1': {'input_png_sha256': hashlib.sha256(png).hexdigest(), 'origin': T.CORIGIN.example(), 'role': 'диван'}}, open(os.path.join(tmp, 'inputs.json'), 'w'))
 
 
-def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, **ck):
+def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', **ck):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = Chasy()
     c = FakeClore(k, **ck)
-    ssh = FakeSSH(c, smert_s=smert_s, port_zanyat=port_zanyat, obryv_tunnelya=obryv_tunnelya)
+    ssh = FakeSSH(c, smert_s=smert_s, port_zanyat=port_zanyat, obryv_tunnelya=obryv_tunnelya, smi=smi)
     FakeGW.stoit, FakeGW.bases = stoit, []
     a = args(tmp, cap=cap)
     storozha = []
@@ -229,7 +229,7 @@ finally:
 os.environ.pop('SALAD_ALERT_FILE', None)
 
 
-def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300):
+def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05'):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
@@ -244,7 +244,7 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
     rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200,
-                         mashina_kw=dict(ssh_factory=FakeSSH(c), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+                         mashina_kw=dict(ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
 
@@ -263,6 +263,17 @@ r = seriya(zagruzka_s=10 ** 9, cap=0.35)
 ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
+
+print('[3д] карта после входа (TG 2479): драйвер не тот — снять, в чёрный список, взять другую')
+r = go(smi='NVIDIA GeForce RTX 5090, 550.120')
+ok('старый драйвер — машина снята, в чёрном списке, не в белом, воркер не запускался', r.s.get('stopped_by') == 'drayver_karty' and r.m.snyat_ok and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7]
+   and not D.chitat_spisok(r.m.papka, D.BELYJ) and not any('nohup' in x for x in r.ssh.cmds), f'{r.s.get("stopped_by")} {r.ssh.cmds}')
+r = go(smi=None)
+ok('nvidia-smi падает 3 раза — машина негодна', r.s.get('stopped_by') == 'drayver_karty' and sum(x.startswith('nvidia-smi') for x in r.ssh.cmds) == 3, f'{r.s.get("stopped_by")}')
+r = seriya(smi={7: 'NVIDIA GeForce RTX 5090, 550.120'})
+ok('в серии вместо негодной берётся следующая, работа сделана', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502], f'{r.rc} {r.servery} {r.c.cancels}')
+cu = [{**server(1, cena=5), 'cuda_version': '12.4'}, {**server(2, cena=10), 'cuda_version': '13.5'}, server(3, cena=12)]
+ok('CUDA из карточки ниже 12.8 — не берём; без версии в карточке — не отсев', D.vybrat_server(cu, papka=PUSTO)['id'] == 2 and D.vybrat_server(cu[2:], papka=PUSTO)['id'] == 3)
 
 print('[3в] настройки перечитываются на каждой проверке (владелец TG 6060)')
 bylo_nast = D.NASTROJKI

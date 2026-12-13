@@ -123,14 +123,24 @@ def vhod_mbit(server: dict) -> dict:
     return {'vhod': min(mediana, svezhiy), 'mediana': mediana, 'svezhiy': svezhiy}
 
 
+def _versiya(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split('.')[:2])
+    except ValueError:
+        return ()
+
+
 def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
-              nadezhnost: float = 0.95, ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5) -> list:
+              nadezhnost: float = 0.95, ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8) -> list:
     """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), надёжность, рейтинг ≥4,5 от ≥5 оценок (TG 6158),
     хватает аренды. Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
     out = []
     for s in servers:
         sp = s.get('specs') or {}
         if s.get('rented') or str(sp.get('gpu') or '').strip() != gpu:
+            continue
+        cuda = _versiya(s.get('cuda_version'))
+        if cuda and cuda < _versiya(cuda_min):                    # карточка без версии не отсеивается: окончательно проверит nvidia-smi после входа
             continue
         c = cena_v_sutki(s)
         if not c or disk_gb(s) < disk_min or (sp.get('ram') or 0) < ram_min or vhod_mbit(s)['vhod'] < down_min:

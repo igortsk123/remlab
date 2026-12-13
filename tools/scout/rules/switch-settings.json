@@ -77,6 +77,7 @@
   "tools/scout/rules/model-ves.json": "предел веса отдаваемой модели, байт (P-040; konveyer/shag_upak.py и stranica.py, совет 318 P2) — одно число, выключателей нет",
     "tools/scout/rules/konveyer-pyatna.json": "пороги ворот «пятна и крап» шага cvet (konveyer/pyatna.py, T-20261212-12 З16) — только числа, выключателей покраски/конвейера нет",
     "tools/scout/rules/dozalivka.json": "пороги шага «дозаливка непрокрашенного» к3 (konveyer/dozalivka_k3.py, T-20261212-18, правило директора 13.12) — только числа, выключателей нет",
+    "tools/scout/rules/salad-mashiny.json": "площадка Salad для шагов конвейера (konveyer/shag_gen.py): образ по модели, добавки env, ожидание машины — настройки, выключателей поведения нет",
     "tools/scout/rules/clore.json": "числа драйвера Clore (clore/clore_driver.py, владелец TG 6055/6060/6088): предел развёртывания, цена, рейтинг, вход, часы аренды — только числа, выключателей покраски/конвейера нет",
     "tools/scout/rules/konveyer-hranenie.json": "что конвейеры хранят по товару после листа (konveyer/chistka.py, директор 12.12 T-20261212-12) — списки имён файлов и шагов, выключателей покраски/конвейера нет",
     "tools/scout/rules/postavit.json": "пороги шага «поставить» страницы конвейеров (konveyer/postavit.py, владелец TG 5453/5523/5525) — только числа (углы и номер версии), выключателей нет",

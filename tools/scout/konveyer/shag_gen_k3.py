@@ -421,10 +421,12 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
         if clore:
             potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))))   # заказы разом — в пределах остатка
-        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
+        ploshchadka = 'clore' if clore else 'salad'
+        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or G.obraz_ploshchadki(ploshchadka, 'pixal3d-tex', IMAGE_PAINT), '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
+        klyuchi += G.env_ploshchadki(ploshchadka)
         stupen = _dop(kontekst).get('k3_tier_kraski')                  # та же лестница TG 5372, что у формы: выше low — когда час на low без машины
         klyuchi += ['--tier', str(stupen)] if stupen and not clore else []
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))

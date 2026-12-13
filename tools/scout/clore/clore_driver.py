@@ -32,6 +32,7 @@ import glob
 import json
 import math
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -58,11 +59,13 @@ KOMISSIYA_USD = 0.10                                   # разовая за с�
 BEZ_POTOLKA = 1e6                                      # что отдаём run() вместо --cap: по деньгам он машину не гасит (`cost >= a.cap`)
 DISK_MIN_GB = 90.0                                     # 2 × сжатый образ + веса
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
-KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min')
+KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min')
 CHERNYJ, BELYJ = 'chernyj-spisok.tsv', 'belyj-spisok.tsv'
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
-ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya')      # не развернулась/пропала — берём другую машину
+ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
+KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
+KARTA_SBOEV_MAX = 3                                    # nvidia-smi не отвечает разумно столько раз подряд — машина негодна
 MERTVA_S = 300.0
 BEZ_HODA_S = 1800.0
 PROBA_SSH_S = 20.0                                     # не чаще: run() опрашивает каждые несколько секунд
@@ -160,7 +163,7 @@ def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str = KAR
     n, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
     chernye, belye = chitat_spisok(papka, CHERNYJ), chitat_spisok(papka, BELYJ)
-    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'])
+    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'])
           if s.get('id') not in chernye and CA.cena_v_sutki(s) / 24.0 <= cena_max_h]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
 
@@ -423,6 +426,8 @@ class CloreMashina:
         self.lport = 0
         self.molchit_s = self.proba_t = self.hod_t = None
         self.net = 0
+        self.karta_ok = False
+        self.karta_sboy, self.minut_vhoda = 0, 0.0
         self.metki: dict = {}
         self._puls_stop = threading.Event()
 
@@ -539,6 +544,25 @@ class CloreMashina:
         self.vorker = True
         self.say(f'воркер запущен: код {len(src)} байт по ssh')
 
+    def proverit_kartu(self) -> bool:
+        """Драйвер карты — по nvidia-smi самой машины (TG 2479): не 5090 или старше `drayver_min` — снять, в чёрный список, взять другую."""
+        rc, out = self.ssh.run(KARTA_SMI, timeout=40)
+        if rc in (124, 255):                              # ssh не дошёл — это не приговор карте
+            return False
+        m = re.search(r'^([^,\n]*RTX[^,\n]*),\s*(\d+)\.', out, re.M) if rc == 0 else None
+        minimum = int(nastrojki()['drayver_min'])
+        if m and '5090' in m[1] and int(m[2]) >= minimum:
+            return True
+        self.karta_sboy += 1
+        if not m and self.karta_sboy < KARTA_SBOEV_MAX:
+            return False
+        chto = f'{m[1].strip()}, драйвер {m[2]} (нужен ≥{minimum})' if m else f'nvidia-smi не отвечает: rc {rc} {out.strip()[-120:]}'
+        chto = ' '.join(chto.split())
+        self.say('карта не годится:', chto)
+        self.prichina = self.prichina or 'drayver_karty'
+        v_chernyj(self.papka, self.server['id'], chto)
+        return False
+
     def svyaz(self, o: dict) -> bool:
         if o.get('online') is False:
             return False
@@ -555,10 +579,14 @@ class CloreMashina:
         if not self.gotov:
             self.gotov, self.hod_t = True, self.clock()
             self.zapisat()
-            minut = (self.clock() - self.t0) / 60
-            self.say(f'машина отвечает по ssh: {minut:.1f} мин от создания')
-            if minut <= nastrojki()['belyj_do_min']:
-                v_belyj(self.papka, self.server['id'], minut)
+            self.minut_vhoda = (self.clock() - self.t0) / 60
+            self.say(f'машина отвечает по ssh: {self.minut_vhoda:.1f} мин от создания')
+        if not self.karta_ok:
+            if not self.proverit_kartu():
+                return False
+            self.karta_ok = True
+            if self.minut_vhoda <= nastrojki()['belyj_do_min']:
+                v_belyj(self.papka, self.server['id'], self.minut_vhoda)
         try:
             if not self.vorker:
                 self.razvernut()

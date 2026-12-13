@@ -33,10 +33,8 @@ def _image(dop: dict) -> str:
 
 def _obraz_zapuska(dop: dict) -> str:
     """Образ, который заказываем на машине. В ключ gen он НЕ входит (в ключе `_image`): смена не пересчитывает готовое за деньги — torch, WanGP и веса
-    ставит `boot_wangp` на прогреве. На Clore — малая основа `gen_image_clore`, если `gen_image` не задан явно; на Salad — всегда `_image`."""
-    if G.na_clore(dop) and not dop.get('gen_image'):
-        return dop.get('gen_image_clore') or _image(dop)
-    return _image(dop)
+    ставит `boot_wangp` на прогреве. Берётся из файла площадки (`obrazy.wangp`: на Clore — малая основа), если `gen_image` не задан явно."""
+    return dop.get('gen_image') or G.obraz_ploshchadki('clore' if G.na_clore(dop) else 'salad', MODEL, IMAGE)
 
 
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
@@ -79,7 +77,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
 def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: float, seed: int, gruppa: str, obhod: dict | None = None) -> tuple[list, list]:
     """→ (запуск, гашение той же группы)."""
     py = dop.get('gen_python') or sys.executable
-    obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop)]
+    obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop), *G.env_ploshchadki('clore' if G.na_clore(dop) else 'salad')]
     reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
     skript = G.drajver_trellis(dop)
     start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',

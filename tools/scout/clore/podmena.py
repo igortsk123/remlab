@@ -91,7 +91,8 @@ class Proc:
 class FakeSSH:
     """ssh отвечает, когда образ загружен; `smert_s` — через сколько после создания заказа машина замолкает."""
 
-    def __init__(self, clore, smert_s=None, port_zanyat=False, obryv_tunnelya=False):
+    def __init__(self, clore, smert_s=None, port_zanyat=False, obryv_tunnelya=False, smi='NVIDIA GeForce RTX 5090, 580.95.05'):
+        self.smi = smi                                 # ответ nvidia-smi: строка, {сервер: строка} или None (команда падает)
         self.clore, self.smert_s, self.port_zanyat, self.obryv_tunnelya = clore, smert_s, port_zanyat, obryv_tunnelya
         self.cmds, self.files, self.tunnels = [], {}, []
 
@@ -110,6 +111,10 @@ class FakeSSH:
         if not self.zhiva():
             return 255, 'Connection refused'
         self.cmds.append(cmd)
+        if cmd.startswith('nvidia-smi'):
+            si = [o for o in self.clore.orders if o['id'] != 1][0]['si']
+            smi = self.smi.get(si, 'NVIDIA GeForce RTX 5090, 580.95.05') if isinstance(self.smi, dict) else self.smi
+            return (9, 'NVIDIA-SMI has failed') if smi is None else (0, smi + '\n')
         if stdin is not None:
             self.files[cmd.rsplit('> ', 1)[1]] = stdin
         if 'nohup' in cmd and self.port_zanyat:

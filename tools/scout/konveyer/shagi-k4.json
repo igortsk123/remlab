@@ -1,6 +1,6 @@
 {
  "_about": "Конвейер 4 (WanGP, план konveyer4-wangp-01): те же шаги, что в shagi.json, отличается только gen — форма Hunyuan3D 2.1 и покраска Pixal3D (shag_gen_k4). Правки общих шагов в shagi.json переносить сюда (следит test_shag_gen_k4).",
- "dop": {"cvet_tolko_po_chastyam": true, "ploshchadka": "clore", "clore_konvejer": "k4", "clore_mashin": 1, "chasti_gruppa": "trial-parts-partllm-k4", "gen_image_clore": "ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:ebb06d8787af8c381135aba5a060270e654fbac88ac95f33957fea7c7fc1d578"},
+ "dop": {"cvet_tolko_po_chastyam": true, "ploshchadka": "clore", "clore_konvejer": "k4", "clore_mashin": 1, "chasti_gruppa": "trial-parts-partllm-k4"},
  "_dop": "Настройки конвейера по умолчанию (--dop файла главнее): цвет только по частям (совет 318); своя готовая группа PartLLM у к4 (совет 321, создана без запуска 13.12), к3 — trial-parts-partllm-z6r2 из rules/chasti.json: одновременные пачки друг друга не ждут.",
  "poryadok": [
   "put",
