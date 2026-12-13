@@ -115,7 +115,10 @@ def rama(rgb, pts, r=None, ru=None):
     x0, x1 = np.percentile(xs, g['mask_pct'])
     y0, y1 = np.percentile(ys, g['mask_pct'])
     p = g['mask_pad'] * max(w, h)
-    return _clip_box(x0 - p, y0 - p, x1 + p, y1 + p, w, h), 'маска стен'
+    box = _clip_box(x0 - p, y0 - p, x1 + p, y1 + p, w, h)
+    if min((box[2] - box[0]) / w, (box[3] - box[1]) / h) < g['min_storona']:
+        return (0, 0, w, h), 'весь лист'
+    return box, 'маска стен'
 
 
 def narezat(box, w, h, r=None):

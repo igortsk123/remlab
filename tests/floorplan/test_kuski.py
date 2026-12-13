@@ -263,3 +263,18 @@ def test_one_on_sends_crops_and_logs_them(agent):
     assert r['kuski_n'] == len(ks['kuski']) >= 2 and [x['sha256'] for x in r['kuski']] == [k['sha256'] for k in ks['kuski']]
     assert r['kuski_vyigrysh'] == meta['kuski_vyigrysh'] and r['tokens_in'] == 9003 and r['tokens_out'] == 7000 and r['sec'] is not None
     assert r['text_sha256'] == hashlib.sha256(PROMPT.encode()).hexdigest()   # задание без приписки — то же, что без кусков (сверка с кнопкой «Задание»)
+
+
+def test_black_bar_of_screenshot_not_taken_for_walls():
+    """Снимок экрана с чёрной полосой справа и бледными тонкими стенами: рамка была полосой (9 % ширины), куски резали пустоту."""
+    a = np.full((912, 1157, 3), 190, np.uint8)
+    a[:, 1095:] = 0
+    for x0, y0, x1, y1 in ((60, 40, 480, 160), (180, 160, 360, 390), (160, 390, 460, 650), (470, 40, 800, 650), (810, 150, 1060, 650)):
+        cv2.rectangle(a, (x0, y0), (x1, y1), (110, 110, 110), 2)
+    assert KU.rama(a, [], on_rules(), RU) == ((0, 0, 1157, 912), 'весь лист')
+
+
+def test_narrow_real_plan_keeps_its_frame():
+    w, h, plan = 2000, 1600, (300, 300, 900, 1300)                         # план в 30 % ширины листа — это план, а не полоса
+    box, kak = KU.rama(plan_sheet(w, h, plan, t=14), [], on_rules(), RU)
+    assert kak == 'маска стен' and inside(plan, box, tol=20) and box != (0, 0, w, h)
