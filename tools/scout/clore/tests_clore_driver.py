@@ -70,10 +70,10 @@ def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=Fal
 
 
 print('[1] отбор машины и тело заказа')
-ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; предел развёртывания — одна константа 15 мин', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.ZAGRUZKA_MAX_S == 900)
+ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; предел развёртывания — одна константа 20 мин', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.ZAGRUZKA_MAX_S == 1200)
 pula = [server(1, cena=20), server(2, cena=12, down=600), server(3, cena=12, down=900), server(4, cena=5, disk=60), server(5, cena=40)]
 ok('выбор: дешевле, при равной цене быстрее сеть; малый диск не берём', D.vybrat_server(pula, GIB, 1.0)['id'] == 3)
-ok('цена выше потолка или образ по расчёту не уложится в 15 мин — никого', D.vybrat_server(pula, GIB, 0.1) is None and D.vybrat_server(pula, 250.0, 1.0) is None)
+ok('цена выше потолка или образ по расчёту не уложится в 20 мин — никого', D.vybrat_server(pula, GIB, 0.1) is None and D.vybrat_server(pula, 250.0, 1.0) is None)
 body = D.telo_zakaza(server(), IMG, 4, pub='ssh-ed25519 AAAA')
 ok('в заказе только порт 22 по tcp и NVIDIA_VISIBLE_DEVICES', body['ports'] == {'22': 'tcp'} and body['env'] == {'NVIDIA_VISIBLE_DEVICES': 'all'} and body['autossh_entrypoint'] is True and body['ssh_key'] == 'ssh-ed25519 AAAA')
 for env, imya in (({f'K{i}': 'v' for i in range(31)}, 'переменных > 30'), ({'A': 'x' * 1537}, 'значение > 1536'), ({f'K{i}': 'x' * 1500 for i in range(9)}, 'всего > 12288')):
@@ -109,10 +109,10 @@ r = go(lag=3)
 ok('номер появился в my_orders не сразу — нашли, второго заказа нет', r.rc == 0 and len(r.c.bodies) == 1 and r.m.oid == 501, f'{r.rc} {r.m.oid}')
 r = go(obryv=True)
 ok('обрыв связи на create_order: заказ найден, второй не создаётся', r.rc == 0 and len(r.c.bodies) == 1 and r.c.cancels == [501], f'{r.rc} {len(r.c.bodies)} {r.c.cancels}')
-r = go(zagruzka_s=14 * 60)
-ok('загрузка 14 мин на быстрой сети — ждём (без формулы)', r.rc == 0 and r.s.get('stopped_by') == 'done', f'{r.rc} {r.s.get("stopped_by")} {r.min:.0f}')
+r = go(zagruzka_s=19 * 60)
+ok('загрузка 19 мин на быстрой сети — ждём (без формулы)', r.rc == 0 and r.s.get('stopped_by') == 'done', f'{r.rc} {r.s.get("stopped_by")} {r.min:.0f}')
 r = go(zagruzka_s=10 ** 9)
-ok('не развернулось за 15 мин от заказа — снят', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 14.5 < r.min < 17, f'{r.s.get("stopped_by")} {r.min:.1f}')
+ok('не развернулось за 20 мин от заказа — снят', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 19.5 < r.min < 22, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(smert_s=700, stoit=True)
 ok('машина замолчала — снята через 5 мин', r.s.get('stopped_by') == 'mashina_mertva' and r.m.snyat_ok and 15 < r.min < 20, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(stoit=True)
