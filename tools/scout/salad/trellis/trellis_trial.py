@@ -767,7 +767,7 @@ TRELLIS_PIP_PIN = "transformers==4.56.2"
 
 def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
     """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
-    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 3 КБ после сжатия), а не в аргументе.
+    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
     `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
     import zlib
     src = open(path or os.path.join(HERE, 'worker_trellis.py'), 'rb').read()

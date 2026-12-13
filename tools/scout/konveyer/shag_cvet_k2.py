@@ -5,6 +5,7 @@
   1. Главный материал — самый большой по площади цвет модели (не меньше `dolya_min` площади). Тёмные щели ящиков, металл и прочие цвета в него не входят и не меняются.
   2. Если на фото этот материал РОВНЫЙ (краска, без рисунка дерева и ткани), разброс тона внутри него на модели убирается — это полосы генератора. Рисунок на фото есть — не трогаем.
   3. Сдвиг цвета материала по кадру при свете тура (тот же рисовальщик, что у листа) к светлым местам того же материала на фото; сняли кадр — поправили — проверили.
+     Кадр тура — перёд постановки (+z после forma): так покупатель открывает тур, а свет тура привязан к модели. Фото повёрнуто от переда дальше 60° — `ne_provereno`.
   4. Если под гранями главного материала на фото есть крупное сплошное пятно ДРУГОГО цвета, модель сверяется с фото и на нём (`pyatno_*`): не сошлось — брак.
 Меток частей у конвейера 2 нет, поэтому меряется и правится только главный материал, и это записано в паспорт. Мерка не прошла → `ne_proshla` «брак: цвет», файл идёт дальше;
 кадр не снялся или нет одного главного цвета → `ne_provereno`, дальше идёт краска генератора. Пороги — DEFAULTS (ID товаров в коде нет)."""
@@ -179,6 +180,9 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     (yaw, el), iou = CF.camera(V, F, pmask, R)
     PX = CF.VIEW_PX
     fa = CF.face_colors(tex, uvc)
+    yaw, otkaz, zap = C.rakurs_ot_pereda(V, F, fa, prgb, pmask, yaw, el)
+    if otkaz:
+        return {'статус': C.NE_PROVERENO, 'причина': otkaz, 'числа': {'ракурс': [round(float(yaw), 1), float(el)], 'yaw_журнал': zap}}
     plosh = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
     fa_lab = CF.rgb_to_lab(np.asarray(fa, np.uint8))
     c = centr_materiala(fa_lab, plosh)
@@ -202,6 +206,12 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         return {'статус': C.NE_PROVERENO, 'причина': 'на фото мало светлых точек главного материала', 'числа': chisla}
     cel = np.asarray(svet_foto[0], float)
 
+    # Ворота и подбор — на переде постановки: так покупатель открывает тур. Свет тура привязан к модели, и та же краска на ракурсе фото темнее или светлее на 3–8 L (совет 324).
+    _img, idm_p, msk_p = CF.render_flat2(V, F, fa, ids, 0.0, el, PX)
+    obl_p = CF.erode(CF.erode(msk_p, R['edge_px']) & (idm_p == 2), 1)
+    if obl_p.sum() < C.DEFAULTS['min_px']:
+        return {'статус': C.NE_PROVERENO, 'причина': 'главный материал спереди почти не виден', 'числа': chisla}
+
     mad = rovnost_foto(pr_lab, pm, P)
     cveta, nomer = tablica_cvetov(tex)
     cveta_lab = CF.rgb_to_lab(cveta).astype(np.float64)
@@ -223,10 +233,10 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     for _ in range(int(P['kadrov'])):
         zapisat(sdvig)
         try:
-            kadr = (tur or kadr_tura)(out_glb, foto, yaw, el, PX)
+            kadr = (tur or kadr_tura)(out_glb, foto, 0.0, el, PX)
         except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
             return {'статус': C.NE_PROVERENO, 'причина': f'кадр при свете тура не снят: {type(e).__name__}: {str(e)[:160]}', 'числа': chisla}
-        svet = C._svetlye(kadr[obl], R, C.DEFAULTS['win'])
+        svet = C._svetlye(kadr[obl_p], R, C.DEFAULTS['win'])
         if svet is None:
             return {'статус': C.NE_PROVERENO, 'причина': 'на кадре тура мало светлых точек материала', 'числа': chisla}
         mdl = np.asarray(svet[0], float)
@@ -246,7 +256,12 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     pyatno, brak_pyatna = pyatno_drugogo_cveta(obl, mf, int(P['pyatno_r'])), ''
     dolya_p = float(pyatno.sum() / obl.sum())
     if dolya_p >= P['pyatno_dolya']:
-        mp = merka(np.median(pr_lab[pyatno], axis=0), np.median(CF.rgb_to_lab(kadr)[pyatno], axis=0), P)
+        # пятно сверяется по точкам камеры фото: краска готового файла без света плюс поправка света тура, снятая с переда
+        _j, _b, _ii, tex2, _V, _F, uvc2 = CF.load_glb(out_glb)
+        fa2 = CF.face_colors(tex2, uvc2)
+        s_kamery, s_pereda = (CF.rgb_to_lab(CF.render_flat2(V, F, fa2, ids, a, el, PX)[0].astype(np.uint8)) for a in (yaw, 0.0))
+        popravka = np.median(CF.rgb_to_lab(kadr)[obl_p], axis=0) - np.median(s_pereda[obl_p], axis=0)
+        mp = merka(np.median(pr_lab[pyatno], axis=0), np.median(s_kamery[pyatno], axis=0) + popravka, P)
         chisla['второй_цвет_фото'] = {'доля': round(dolya_p, 2), 'ΔL': mp['ΔL'], 'ΔE': mp['ΔE']}
         if mp['ΔE'] > P['pyatno_de']:
             brak_pyatna = f'брак: на фото {dolya_p:.0%} видимого материала другого цвета, на модели его нет — ΔL {mp["ΔL"]}, ΔE {mp["ΔE"]}'
