@@ -287,6 +287,76 @@ def opora(sh, nx, ny, R, extra=()):
         out.append(bad)
 
 
+def _normali(p, F):
+    """Нормали вершин (по площади граней)."""
+    fn = np.cross(p[F[:, 1]] - p[F[:, 0]], p[F[:, 2]] - p[F[:, 0]])
+    vn = np.zeros_like(p)
+    for k in range(3):
+        np.add.at(vn, F[:, k], fn)
+    return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+
+
+# ---------- щель, уже нарисованная в текстуре ----------
+_BARI = np.array([[1 / 3, 1 / 3, 1 / 3], [.6, .2, .2], [.2, .6, .2], [.2, .2, .6], [.45, .45, .1], [.1, .45, .45], [.45, .1, .45]])
+
+
+def fasad_tekstury(p, F, uv, img, pl, R, nx):
+    """Яркость текстуры модели на фасаде в пикселях выпрямленного кадра (ny×nx, строка 0 — верх). uv — по вершинам КАЖДОГО угла грани (n_граней×3×2, начало — левый верх, как в glTF).
+    Где фасада нет — NaN."""
+    import cv2
+    Wf, Hf = pl['a1'] - pl['a0'], pl['b1'] - pl['b0']
+    ny = max(8, int(round(nx * Hf / Wf)))
+    h = p @ pl['nf'] - pl['off']
+    sel = ((_normali(p, F) @ pl['nf'] > R['okno_shva_nz_min']) & (np.abs(h) < R['okno_shva_hmax_dolya'] * Wf))[F].all(1)      # тот же «фасад», что у окна шва
+    seryj = np.asarray(img.convert('L'), np.float32)
+    H, W_ = seryj.shape
+    tochki = np.einsum('kj,fjc->fkc', _BARI, p[F[sel]]).reshape(-1, 3)
+    u = np.einsum('kj,fjc->fkc', _BARI, uv[sel]).reshape(-1, 2) % 1.0
+    znach = seryj[np.minimum((u[:, 1] * H).astype(int), H - 1), np.minimum((u[:, 0] * W_).astype(int), W_ - 1)]
+    ix = ((tochki @ pl['ex'] - pl['a0']) / Wf * nx).astype(int)
+    iy = ((pl['b1'] - tochki @ pl['ey']) / Hf * ny).astype(int)
+    ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+    idx = iy[ok] * nx + ix[ok]
+    summa = np.bincount(idx, weights=znach[ok], minlength=nx * ny).reshape(ny, nx).astype(np.float32)
+    chislo = np.bincount(idx, minlength=nx * ny).reshape(ny, nx).astype(np.float32)
+    summa, chislo = cv2.GaussianBlur(summa, (0, 0), 1.2), cv2.GaussianBlur(chislo, (0, 0), 1.2)
+    return np.where(chislo > 0.05, summa / np.maximum(chislo, 1e-6), np.nan)
+
+
+def shvy_po_shchelyam(sh, tx, R):
+    """Шов фото сдвигается на тёмную линию текстуры рядом (±`shchel_poisk_dolya` ширины), чтобы канавка не легла второй линией рядом с нарисованной щелью. Линия берётся, только если
+    она темнее окрестности на `shchel_kontrast_min` по середине отрезка и темна на большей части его длины (рисунок дерева рвётся). → (швы, [{vid, sdvig_px, temnee}])."""
+    import warnings
+    ny, nx = tx.shape
+    lim = int(round(R.get('shchel_poisk_dolya', 0.0) * nx))
+    kontr, dolya = R.get('shchel_kontrast_min', 14), R.get('shchel_dolya_dliny', 0.6)
+    out, zhurnal = [], []
+    for s in sh:
+        t = tx if s['vid'] == 'v' else tx.T
+        lo, hi = max(0, int(s['lo'])), min(t.shape[0], int(np.ceil(s['hi'])))
+        pos = int(round(s['pos']))
+        x0, x1 = max(0, pos - 2 * lim), min(t.shape[1], pos + 2 * lim + 1)
+        blok = t[lo:hi, x0:x1]
+        novyj = s
+        if lim > 0 and blok.size and np.isfinite(blok).mean() > 0.5:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)                            # пустые столбцы дают NaN — они отсеиваются ниже
+                prof, fon = np.nanmedian(blok, axis=0), np.nanmedian(blok, axis=1)
+            okno = np.arange(max(x0, pos - lim), min(x1, pos + lim + 1)) - x0
+            okno = okno[np.isfinite(prof[okno])]
+            if len(okno):
+                i = int(okno[np.argmin(prof[okno])])
+                temnee = float(np.nanmedian(prof) - prof[i])
+                stolb = blok[:, i]
+                m = np.isfinite(stolb) & np.isfinite(fon)
+                if temnee >= kontr and m.any() and float(np.mean(stolb[m] < fon[m] - kontr / 2)) >= dolya:
+                    d = x0 + i - pos
+                    novyj = {**s, 'pos': s['pos'] + d}
+                    zhurnal.append({'vid': s['vid'], 'sdvig_px': int(d), 'temnee': round(temnee, 1)})
+        out.append(novyj)
+    return out, zhurnal
+
+
 # ---------- сетка: локальное разбиение без разрывов и канавки ----------
 def _dist_shvov(a, b, seg):
     """Расстояние точек (a, b) до ближайшего из отрезков seg=[(a0,b0,a1,b1)] в плоскости."""
@@ -371,7 +441,7 @@ def prorezat(p, F, pl, shvy_ab, R, sdvig=False):
     zalom = float(np.percentile(np.abs(h[ring]), 99) / Wf) if ring.sum() > 50 else 0.0
     isf = wgt > 0.5
     V = p.copy()
-    if R['vyrovnyat']:
+    if R['vyrovnyat'] and not sdvig:                        # раскрашенную не выравниваем: в текстуре запечена тень старой волны, а край выровненной зоны даёт валики (совет 325)
         V -= (h * wgt)[:, None] * nf                        # фасад — в одну плоскость: волна Direct3D уходит, остаются только прорезанные швы
     nv0 = len(V)
     if sdvig:
@@ -387,7 +457,8 @@ def prorezat(p, F, pl, shvy_ab, R, sdvig=False):
         V = V - g[:, None] * nf
         rep = {'rezhim': 'sdvig', 'shirina_w': float(2 * hw), 'glubina_d': float(d), 'shag_setki': step, 'vershin_bylo': int(nv0), 'vershin_stalo': int(nv0), 'prirost_dolya': 0.0,
                'vershin_na_fasade': int(isf.sum()), 'vershin_v_kanavke': int((g > 0.05 * d).sum()),
-               'maks_smeshenie_dolya_fasada': round(float(np.abs(V - p).max() / Wf), 5), 'volna_za_oknom_dolya': round(zalom, 5)}
+               'maks_smeshenie_dolya_fasada': round(float(np.abs(V - p).max() / Wf), 5), 'volna_za_oknom_dolya': 0.0}
+        rep['_dlya_proverki'] = V - np.where(isf, p @ nf - pl['off'], 0.0)[:, None] * nf   # фасад без собственной волны: на нём остаются только канавки
         return V, F, rep
 
     def mark(Vc, e, isf_c):
@@ -472,6 +543,41 @@ def sovpal_s_geometriej(s, gl, nx, ny, R):
     return None
 
 
+def gotovye_kanavki(sh, p, F, pl, R, nx):
+    """Узкая канавка, которую нейросеть уже вылепила у шва фото (мельче ступеней из glubokie_linii). Вторую рядом не режем — была бы двойная линия (комод 473120:
+    вертикаль уже есть на 99 % длины, на 1–4 px в стороне и чуть под углом). Глубина — по каждой строке поперёк шва: середина ниже точек слева и справа,
+    плавная волна фасада даёт ноль. → (швы без такой канавки, [{vid, pos_foto_dolya, dolya_dliny, glubina_dolya}])."""
+    from scipy.interpolate import griddata
+    Wf, Hf = pl['a1'] - pl['a0'], pl['b1'] - pl['b0']
+    ny = max(8, int(round(nx * Hf / Wf)))
+    a, b, h = p @ pl['ex'], p @ pl['ey'], p @ pl['nf'] - pl['off']
+    keep = ((_normali(p, F) @ pl['nf'] > R['okno_shva_nz_min']) & (np.abs(h) < R['okno_shva_hmax_dolya'] * Wf)
+            & (a > pl['a0']) & (a < pl['a1']) & (b > pl['b0']) & (b < pl['b1']))
+    w = max(2, int(round(R['gotovaya_poluchirina_dolya'] * nx)))
+    if keep.sum() < 10 or R['gotovaya_dolya_dliny'] > 1:
+        return list(sh), []
+    ga = pl['a0'] + (np.arange(nx) + 0.5) / nx * Wf
+    gb = pl['b1'] - (np.arange(ny) + 0.5) / ny * Hf
+    hm = griddata(np.stack([a[keep], b[keep]], 1), h[keep], tuple(np.meshgrid(ga, gb)), method='linear')
+    lim = int(round(R['est_v_modeli_dolya'] * nx))
+    rezat, est = [], []
+    for s in sh:
+        t = hm if s['vid'] == 'v' else hm.T
+        pos = int(round(s['pos']))
+        blok = t[max(0, int(s['lo'])):int(s['hi']), max(0, pos - lim - w):pos + lim + w + 1]
+        if blok.shape[0] == 0 or blok.shape[1] <= 2 * w:
+            rezat.append(s)
+            continue
+        yama = np.nan_to_num((blok[:, :-2 * w] + blok[:, 2 * w:]) / 2 - blok[:, w:-w]).max(1) / Wf
+        dolya = float((yama >= R['gotovaya_glubina_dolya']).mean())
+        if dolya < R['gotovaya_dolya_dliny']:
+            rezat.append(s)
+        else:
+            est.append({'vid': s['vid'], 'pos_foto_dolya': round(s['pos'] / (nx if s['vid'] == 'v' else ny), 4),
+                        'dolya_dliny': round(dolya, 2), 'glubina_dolya': round(float(np.median(yama)), 5)})
+    return rezat, est
+
+
 def v_ploskost(sh, pl, nx):
     """Швы в пикселях выпрямленного кадра → отрезки в плоскости (a0,b0,a1,b1) и доли для паспорта."""
     Wf, Hf = pl['a1'] - pl['a0'], pl['b1'] - pl['b0']
@@ -550,9 +656,24 @@ def proverka(sh, sm, hm, d, nx, ny, R):
 
 
 # ---------- основной шаг ----------
-def shag(V, F, square, R=None, preview=None, sdvig=False):
-    """V, F — форма в кадре фото; square — квадратная вырезка (crop_square_rgba). → (V', F', паспорт). V'=None — не резали. sdvig — см. prorezat (раскрашенная модель)."""
+def shag(V, F, square, R=None, preview=None, sdvig=False, tekstura=None):
+    """V, F — форма в кадре фото; square — квадратная вырезка (crop_square_rgba). → (V', F', паспорт). V'=None — не резали. sdvig — см. prorezat (раскрашенная модель);
+    tekstura=(uv по вершинам, картинка цвета) — шов фото садится на уже нарисованную щель."""
     R = R or rules()
+    if not sdvig:
+        return _shag(V, F, square, R, preview, False, None)
+    Vs, kopii = np.unique(V, axis=0, return_inverse=True)                # повторы вершин на швах развёртки — одна точка: двигаются вместе, трещин нет
+    kopii = kopii.reshape(-1)
+    uv_ugly = None if tekstura is None else (np.asarray(tekstura[0], np.float64)[F], tekstura[1])
+    V2s, _, pas = _shag(Vs, kopii[F], square, R, preview, True, uv_ugly)
+    if V2s is None:
+        return None, None, pas
+    sdv = V2s - Vs
+    sdv[np.linalg.norm(sdv, axis=1) < 1e-9 * float(np.ptp(Vs, axis=0).max())] = 0.0
+    return V + sdv[kopii], F, pas
+
+
+def _shag(V, F, square, R, preview, sdvig, tekstura):
     t0 = time.time()
     W = _W()
     pas = {'status': 'ne_rezano', 'prichina': '', 'versiya_pravil': R.get('version')}
@@ -618,17 +739,22 @@ def shag(V, F, square, R=None, preview=None, sdvig=False):
     est_ids = {id(t) for t, _g in est}
     rezat = [t for t in sh if id(t) not in est_ids]
     pas['est_v_geometrii'] = [{'vid': t['vid'], 'pos_foto_dolya': round(t['pos'] / (nx if t['vid'] == 'v' else ny), 4), 'pos_formy_dolya': round(g['pos'] / (nx if g['vid'] == 'v' else ny), 4)} for t, g in est]
+    if sdvig:                                                                  # без выравнивания готовая канавка остаётся в форме — вторую рядом не режем
+        rezat, pas['uzhe_prorezany'] = gotovye_kanavki(rezat, p, F, pl, R, nx)
     if not rezat:
         pas['prichina'] = 'все швы фото уже есть в геометрии формы — не режем'
         return None, None, pas
+    if tekstura is not None:
+        rezat, pas['po_shcheli'] = shvy_po_shchelyam(rezat, fasad_tekstury(p, F, tekstura[0], tekstura[1], pl, R, nx), R)
     seg, dol = v_ploskost(rezat, pl, nx)
     pas['shvy'] = dol
     p2, F2, rep = prorezat(p, F, pl, seg, R, sdvig=sdvig)
+    dlya_proverki = rep.pop('_dlya_proverki', p2)
     pas['prorezka'] = rep
     if rep['prirost_dolya'] > R['prirost_vershin_max']:
         pas['prichina'] = f'прирост вершин {rep["prirost_dolya"]:.2f} > {R["prirost_vershin_max"]} — не режем'
         return None, None, pas
-    sm, hm = shvy_modeli(p2, pl, R, nx)
+    sm, hm = shvy_modeli(dlya_proverki, pl, R, nx)
     pass                                                     # у формы опору не требуем: канавка прорезана нами по найденному на фото шву, её конец может упереться в скос
     pas['shvov_modeli'] = len(sm)
     pas['shvy_modeli'] = v_ploskost(sm, pl, nx)[1]
@@ -637,7 +763,7 @@ def shag(V, F, square, R=None, preview=None, sdvig=False):
         hv = np.clip(hm / (2.0 * pas['prorezka']['glubina_d']) * 127 + 128, 0, 255).astype(np.uint8)
         cv2.imwrite(preview.replace('.png', '-hm.png'), cv2.applyColorMap(hv, cv2.COLORMAP_JET))
     pv = proverka(rezat, sm, hm, pas['prorezka']['glubina_d'], nx, ny, R)
-    pv['est_v_geometrii'] = len(est)                                                           # эти швы фото совпали со ступенью формы — реализованы геометрией, не канавкой
+    pv['est_v_geometrii'] = len(est) + len(pas.get('uzhe_prorezany') or [])                                                           # эти швы фото совпали со ступенью формы — реализованы геометрией, не канавкой
     pas['proverka'] = pv
     ok = pv['ok']
     pas['sovpalo_foto_forma'] = bool(ok)

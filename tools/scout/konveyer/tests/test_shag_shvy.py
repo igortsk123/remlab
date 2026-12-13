@@ -80,7 +80,7 @@ def test_uspeh_pishet_glb_shvy_i_pasport():
     SS._poza = lambda *a, **k: (np.eye(3), 'poza.json')
     SS._s_teksturoj = lambda glb: False
 
-    def ok(glb, rgba, dst, rol, Rm, Rr, rabota=None):
+    def ok(glb, rgba, dst, rol, Rm, Rr, rabota=None, **k):
         open(dst, 'wb').write(b'SHVY')
         return {'shvy_status': 'rezano', 'shvov_foto': 3, 'somnenie': ''}
     SS.porezat = ok
