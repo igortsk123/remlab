@@ -151,7 +151,7 @@ def test_peredelka_berjot_novoe_zerno_i_ne_berjot_staruyu_formu(tmp_path):
 
 
 def test_pered_generatora_ne_razvorachivaetsya():
-    """Поза 18° оставляет перёд к камере; разворот постановки на 180° распознаётся и снимается."""
+    """Поза 18° оставляет перёд к камере; поза, взявшая зад, распознаётся и разворачивается до швов."""
     a = np.radians(18.0)
     poza = [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
     krugom = [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]
@@ -302,3 +302,52 @@ def test_stupen_form_iz_dop(tmp_path, monkeypatch, dop, ozhidaem):
     x = {'nomer': 'd:1', 'k': 'd_1', 'var': '', 'seed': 42, 'rgba': str(rgba), 'row': {}, 'dollary': 0.0}
     G._formy_hy(types.SimpleNamespace(dop=dop, papka_progona=str(tmp_path / 'progon')), [x], 1.0)
     assert vidno == [ozhidaem]
+
+
+def test_zapis_modeli_s_vyrozhdennymi_granyami(tmp_path):
+    """Стул 13076941648210127484: 2 вырожденные грани из 874844 роняли запись модели (`array is not broadcastable`)."""
+    P, _ = Z._libs()
+    V, F = _telo()
+    F = np.vstack([F, [[0, 0, 1], [2, 2, 2]]])
+    put = str(tmp_path / 'm.glb')
+    P._glb(put, V, F)
+    _, _, G_ = Z.chitat(put, str(tmp_path))
+    assert len(G_) == len(F) - 2
+
+
+def test_postanovka_meryaet_itogovoe_telo(tmp_path, monkeypatch):
+    """Пуф 18436774490906293580: постановка разворачивала тело на 180° и мерила силуэт по развёрнутому («лишний кусок» 0,076 вместо 0,012).
+    Шаг к3 говорит постановке, что сетка стоит в камере фото, и записывает ровно то тело, по которому вынесен вердикт."""
+    from tools.scout.konveyer import postanovka as PS
+    from tools.scout.konveyer import shag_forma as F
+    from tools.scout.konveyer import shag_gen_k3 as S
+    V, T = _telo()
+    videno = {}
+
+    class Tovar:
+        papka = str(tmp_path)
+
+        def novyj_put(self, imya):
+            return str(tmp_path / 'out' / f'{imya}.glb')
+
+    def kod(kontekst, cmd, log):
+        if cmd[1].endswith('shape_align.py'):
+            Z._libs()[0]._glb(cmd[cmd.index('--out') + 1], V, T)
+            with open(cmd[cmd.index('--pose') + 1], 'w', encoding='utf-8') as f:
+                f.write('{"R": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}')
+            return 0
+        return 3
+
+    def postanovka(glb, rgba, kar, **kw):
+        videno['v_kadre_kamery'] = kar.get('v_kadre_kamery')
+        povorot = np.diag([-1.0, 1.0, -1.0])            # что бы ни вернула постановка — записываем это тело, а не разворачиваем после вердикта
+        return {'status': 'brak', 'prichiny': [{'kod': 'k', 'tekst': 't'}], 'telo': (V @ povorot, T), 'M': povorot}
+
+    monkeypatch.setattr(S, '_kod', kod)
+    monkeypatch.setattr(PS, 'postanovka', postanovka)
+    monkeypatch.setattr(F, 'kartochka', lambda t, k: {'role': 'пуф', 'name': '', 'params': None, 'card_cm': None})
+    x = {'tovar': Tovar(), 'nomer': 'd:1', 'k': 'd_1', 'var': '', 'dollary': 0.0, 'hy': str(tmp_path / 'hy.glb'), 'rgba': str(tmp_path / 'r.png'), 'seed': 42}
+    r = S._ustavit(type('K', (), {'dop': {}})(), x)
+    assert videno['v_kadre_kamery'] is True and r.status == 'ne_proshla'
+    _, W, _ = Z.chitat(r.vyhod['glb_syroy'], str(tmp_path))
+    assert np.allclose(W.max(0), (V @ np.diag([-1.0, 1.0, -1.0])).max(0), atol=1e-5)

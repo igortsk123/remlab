@@ -286,6 +286,50 @@ def cap_open_bottom(vertices: np.ndarray, faces: np.ndarray, rules: dict | None 
     return np.asarray(new_v), np.asarray(new_f, dtype=np.int64), rep
 
 
+def cut_merged_plate(vertices: np.ndarray, faces: np.ndarray, rules: dict | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Плита, слитая с товаром (формы Hunyuan): `plate_left` находит слой, срез горизонтальной плоскостью по ВЕРХУ плиты, дно заделывается.
+    → (вершины, грани, отчёт с `cut`). Плиты нет или это основание самого товара — сетка возвращается как есть. Блок `merged` в rules/plate-strip.json."""
+    import trimesh
+
+    rules = rules or load_rules()
+    mc, lc = rules["merged"], rules["left_check"]
+    V, F = np.asarray(vertices, dtype=np.float64), np.asarray(faces)
+    rep = dict(plate_left(V, F, rules), cut=False)
+    if not rep["plate_left"]:
+        return V, F, rep
+    up = int(lc["up_axis"])
+    h = [a for a in range(3) if a != up]
+    lo, hi = V.min(axis=0), V.max(axis=0)
+    L = rep["L"]
+    sloj = lo[up] + rep["level_rel"] * L
+    tol = lc["level_tol_frac"] * L
+    tri = V[F]
+    c = tri.mean(axis=1)
+    nad = c[:, up] > sloj + tol
+    if not nad.any():
+        return V, F, rep
+    t_lo, t_hi = c[nad][:, h].min(axis=0), c[nad][:, h].max(axis=0)          # след товара — по всему, что выше слоя
+    rep["footprint_ratio"] = round(float(np.prod(t_hi - t_lo) / np.prod((hi - lo)[h])), 4)
+    if rep["footprint_ratio"] > mc["max_footprint_ratio"]:
+        return V, F, rep
+    cr = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    gorizont = np.abs(cr[:, up]) >= lc["normal_min"] * np.maximum(np.linalg.norm(cr, axis=1), 1e-15)
+    snaruzhi = ((tri[:, :, h] < t_lo - tol) | (tri[:, :, h] > t_hi + tol)).any(axis=(1, 2))     # то, что вне следа товара, — только плита
+    verh = gorizont & snaruzhi & (c[:, up] <= sloj + tol)
+    if not verh.any():
+        return V, F, rep
+    srez = float(c[verh, up].max()) + mc["cut_above_frac"] * L
+    mesh = trimesh.Trimesh(vertices=V, faces=F, process=False)
+    mesh.merge_vertices()
+    out = mesh.slice_plane(plane_normal=np.eye(3)[up], plane_origin=np.eye(3)[up] * srez, cap=True)
+    if len(out.faces) < rules["min_remain_face_share"] * len(F):
+        rep["refused"] = "после среза почти ничего не осталось — не режем"
+        return V, F, rep
+    rep.update({"cut": True, "cut_height_rel": round(float((srez - lo[up]) / (hi - lo)[up]), 4), "faces_before": int(len(F)), "faces_after": int(len(out.faces)),
+                "watertight": bool(out.is_watertight)})
+    return np.asarray(out.vertices), np.asarray(out.faces), rep
+
+
 def plate_metrics(rep: dict, rules: dict | None = None) -> dict:
     """Мерки для check.json этапа (формат `paint_stage.write_check(metrics=…)`). Без плиты — только справочная мерка «плиты не было» (этап не краснеет)."""
     rules = rules or load_rules()

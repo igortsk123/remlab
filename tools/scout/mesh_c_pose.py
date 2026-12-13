@@ -321,6 +321,8 @@ def _sphere(n=40):
 
 
 def _glb(path, v, f):
+    f, a = np.asarray(f), np.asarray(v, float)
+    f = f[np.linalg.norm(np.cross(a[f[:, 1]] - a[f[:, 0]], a[f[:, 2]] - a[f[:, 0]]), axis=1) > 0]   # вырожденные грани: face_normals их выбрасывает, длины расходились
     p, nrm = v.astype('<f4'), np.zeros_like(v, dtype='<f4')
     fn, ar = face_normals(v, f)
     for k in range(3):
