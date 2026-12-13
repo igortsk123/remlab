@@ -129,13 +129,30 @@ def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | No
     return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
 
 
-def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float]:
-    """Камера фото у всех товаров одной меркой: → (IoU, азимут, высота, угол камеры, IoU камерой узла). Угол фото неизвестен; перспектива — только при заметном выигрыше."""
+def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float, bool]:
+    """Камера фото у всех товаров одной меркой: → (IoU, азимут, высота, угол камеры, IoU камерой узла, камера не оценена). Угол фото неизвестен;
+    перспектива — только при заметном выигрыше. «Не оценена» — лучший угол на краю списка, не дошедшего до предела, и совмещение к краю ещё растёт."""
     iou, az, el = najti_kameru(V, F, foto)
-    luchshij = max(najti_kameru(V, F, foto, f) + (f,) for f in _pr()['poza_fov_kadra'])
+    spisok = _pr()['poza_fov_kadra']
+    kandidaty = [najti_kameru(V, F, foto, f) + (f,) for f in spisok]
+    luchshij = max(kandidaty)
+    ne_ocenena = (spisok[-1] < _pr()['poza_fov_predel'] and luchshij[3] == spisok[-1] and luchshij[0] > iou
+                  and (len(kandidaty) < 2 or luchshij[0] > kandidaty[-2][0]))
     if luchshij[0] - iou >= _pr()['poza_fov_vyigrysh']:
-        return luchshij[0], luchshij[1], luchshij[2], luchshij[3], iou
-    return iou, az, el, _pr()['poza_fov_uzla'], iou
+        return luchshij[0], luchshij[1], luchshij[2], luchshij[3], iou, ne_ocenena
+    return iou, az, el, _pr()['poza_fov_uzla'], iou, ne_ocenena
+
+
+def _verdikt(iou: float, fov: float, bez: float, ne_ocenena: bool) -> dict:
+    """Поля позы про ворота и камеру — одни для `pod_kameru` и `poza_foto`; `fov_spisok` — по какой мерке считано (сменится список — кэш перемерят)."""
+    porog = _pr()['poza_iou_min']
+    out = {'iou': round(iou, 4), 'porog': porog, 'godna': iou >= porog and not ne_ocenena, 'fov_kadra': fov, 'iou_bez_perspektivy': round(bez, 4),
+           'fov_spisok': list(_pr()['poza_fov_kadra'])}
+    if ne_ocenena:
+        out['kamera_ne_ocenena'] = True
+    elif porog <= iou < porog + _pr()['poza_na_poroge']:
+        out['na_poroge'] = True
+    return out
 
 
 def _na_pol(V: np.ndarray) -> np.ndarray:
@@ -150,7 +167,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez = _ocenit(V, F, foto)
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
         M = povorot(az, el)
         k = None
         if fov != _pr()['poza_fov_uzla']:
@@ -160,8 +177,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
             P._glb(vyhod, W + sdvig, F)
         else:
             P.bake(flat, vyhod, M, _na_pol(V @ M.T))
-    poza = {'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min']}
-    poza.update(fov_kadra=fov, iou_bez_perspektivy=round(bez, 4))
+    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **_verdikt(iou, fov, bez, ne_ocenena)}
     if k:
         poza['perekos'] = k
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
@@ -227,8 +243,29 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez = _ocenit(V, F, foto)
-    return {'fov_kadra': fov, 'iou_bez_perspektivy': round(bez, 4), 'az': az, 'el': el, 'iou': round(iou, 4), 'iou_rovno': round(rovno, 4), 'porog': _pr()['poza_iou_min'], 'godna': iou >= _pr()['poza_iou_min'], 'istochnik': 'silhuet'}
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
+    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena)}
+
+
+def peremerit(forma: str, rgba: str) -> str | None:
+    """Кэш формы, померенный по старой мерке (нет полей камеры или другой список углов): вердикт ворот пересчитывается на той же форме, без новой формы и
+    покраски. → чем вердикт сменился (тогда кэш не трогаем), иначе None, и поза.json дописывается, чтобы не считать второй раз."""
+    put = forma + '.poza.json'
+    with open(put, encoding='utf-8') as f:
+        poza = json.load(f)
+    if 'fov_kadra' in poza and 'iou_bez_perspektivy' in poza and poza.get('fov_spisok') == _pr()['poza_fov_kadra']:
+        return None
+    novaya = poza_foto(forma, rgba)
+    bylo = poza['iou'] >= _pr()['poza_iou_min'] and not poza.get('kamera_ne_ocenena')
+    if novaya['godna'] != bylo:
+        slovo = {True: 'годна', False: 'не годна'}
+        return f'было «{slovo[bylo]}» (IoU {poza["iou"] * 100:.1f} %), по новой «{slovo[novaya["godna"]]}» (IoU {novaya["iou"] * 100:.1f} %, угол {novaya["fov_kadra"]})'
+    poza.setdefault('fov_kadra', _pr()['poza_fov_uzla'])               # форма в кэше поставлена под этот угол
+    poza.setdefault('iou_bez_perspektivy', poza['iou'])
+    poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra']})
+    with open(put, 'w', encoding='utf-8') as f:
+        json.dump(poza, f, ensure_ascii=False, indent=1)
+    return None
 
 
 def pozy_vidov(nomer: str, views: list, vyrezka: str, row: dict, mv_papka: str, forma_glb: str = '', pravila: dict | None = None, zapusk=None) -> dict:
