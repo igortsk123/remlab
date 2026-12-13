@@ -204,11 +204,19 @@ class Tovar:
         return put
 
 
+BEZ_POTOLKA = float('inf')   # «потолка денег нет» (владелец TG 6234): в rules/konvejery-75.json potolok_dollary = null. Расход считается и пишется как прежде
+
+
+def potolok_chislom(p: float):
+    """Потолок для файлов (в JSON бесконечности нет): None — потолка нет."""
+    return None if p == BEZ_POTOLKA else p
+
+
 @dataclasses.dataclass
 class Kontekst:
     papka_progona: str
     suho: bool = False                                                          # без Salad: шаги, которым нужна машина, отвечают ne_provereno
-    potolok: float = 15.0                                                       # потолок денег на прогон, долл.
+    potolok: float = 15.0                                                       # потолок денег на прогон, долл.; BEZ_POTOLKA — нет (так по боевым правилам)
     potracheno: float = 0.0                                                     # уже потрачено в этом прогоне на Salad, долл. — с ним сравнивается `potolok`
     potracheno_clore: float = 0.0                                               # на Clore — отдельно, потолка нет (директор 13.12)
     versiya_koda: str = 'neizvestno'

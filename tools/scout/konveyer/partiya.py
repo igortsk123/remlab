@@ -45,11 +45,13 @@ def _uchet(d: str):
 
 
 def _stroka_rashoda(konvejer: str, papka: str, salad: float, clore: float, log) -> None:
-    """Обе суммы прогона — комментарием в `rashod.tsv` Clore (строки по заказам пишет драйвер). Трат Clore не было — не пишем."""
+    """Расход прогона строкой в журнал; если тратили на Clore — ещё комментарием в его `rashod.tsv` (строки по заказам пишет драйвер). Ничего не тратили — молчим."""
+    if not (salad or clore):
+        return
+    tekst = f'итог конвейера {konvejer} по папке {papka}: Salad {salad:.2f} долл., Clore {clore:.2f} долл.'
+    log(tekst)
     if not clore:
         return
-    tekst = f'итог конвейера {konvejer} по папке {papka}: Salad {salad:.2f} долл., Clore {clore:.2f} долл. (Clore в потолок конвейера не входит)'
-    log(tekst)
     put = os.path.expanduser(RASHOD_CLORE)
     try:
         os.makedirs(os.path.dirname(put), exist_ok=True)

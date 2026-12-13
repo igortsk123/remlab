@@ -71,10 +71,11 @@ KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4
 
 
 def pravila_partii(konvejer: str) -> tuple:
-    """(потолок денег конвейера, долл.; с какого числа товаров платный прогон — партия; папка общего счёта) — из rules/konvejery-75.json."""
+    """(потолок денег конвейера, долл. — K.BEZ_POTOLKA, если в правилах null; с какого числа товаров платный прогон — партия; папка общего счёта) — из rules/konvejery-75.json.
+    Это ОДНО место, откуда берётся потолок конвейера (владелец TG 6234: отключён)."""
     with open(PRAVILA_PARTII, encoding='utf-8') as f:
         pr = json.load(f)
-    po = {x['klyuch']: float(x['potolok_dollary']) for x in pr['konvejery']}
+    po = {x['klyuch']: K.BEZ_POTOLKA if x['potolok_dollary'] is None else float(x['potolok_dollary']) for x in pr['konvejery']}
     return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov']), pr['schet_deneg']
 def _prichina_ne_main() -> str:
     return K.ne_s_main()
@@ -659,8 +660,9 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
         return None, 'переделка в --suho не запускается', False
     if not dop.get('peredelka', True):
         return None, 'переделки выключены (dop.peredelka = false)', False
-    if kontekst.potracheno >= float(dop.get('peredelka_potolok', PEREDELKA_POTOLOK)):
-        return None, f'переделки выключены: потрачено {kontekst.potracheno:.2f} из {float(dop.get("peredelka_potolok", PEREDELKA_POTOLOK)):.0f} долл. (первые попытки идут дальше)', False
+    predel = float(dop.get('peredelka_potolok', PEREDELKA_POTOLOK if K.potolok_chislom(kontekst.potolok) is not None else K.BEZ_POTOLKA))
+    if kontekst.potracheno >= predel:                                            # «нет потолка» снимает и этот денежный стоп переделок (TG 6234)
+        return None, f'переделки выключены: потрачено {kontekst.potracheno:.2f} из {predel:.0f} долл. (первые попытки идут дальше)', False
     if pas.d['dollary_vsego'] >= float(dop.get('limit_tovar_dollary', LIMIT_TOVAR_DOLLARY)):
         return None, f'на товар потрачено {pas.d["dollary_vsego"]:.3f} долл. — лимит {float(dop.get("limit_tovar_dollary", LIMIT_TOVAR_DOLLARY)):.2f}', True
     if sum(1 for p in pas.d['popytki'] if 'parametry' in p) >= MAKS_POPYTOK:
@@ -916,7 +918,7 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
         dorogi = DG.dorogi([r['pasport'] for r in rezultaty])
-        svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno + kontekst.potracheno_clore, 6),
+        svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': K.potolok_chislom(kontekst.potolok), 'potracheno': round(kontekst.potracheno + kontekst.potracheno_clore, 6),
                   'potracheno_ranshe': round(ranshe + ranshe_clore, 6),
                   'potracheno_zapusk': round(kontekst.potracheno - ranshe + kontekst.potracheno_clore - ranshe_clore, 6),
                   'potracheno_clore': round(kontekst.potracheno_clore, 6),                # из potracheno; в потолок не входит

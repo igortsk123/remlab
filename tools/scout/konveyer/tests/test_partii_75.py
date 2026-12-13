@@ -51,7 +51,7 @@ def test_ne_s_main(tmp_path, monkeypatch):
 BOEVYE_PRAVILA = os.path.join(os.path.dirname(R.__file__), '..', 'rules', 'konvejery-75.json')
 
 
-def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.json', s=0):
+def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.json', s=0, potolok=3.0):   # боевой потолок отключён (TG 6234) — механизм проверяем с числом
     sp, df = tmp_path / 'spisok.txt', tmp_path / 'dop.json'
     sp.write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(s, s + n)), encoding='utf-8')
     df.write_text(json.dumps({'glaz': False, **(dop or {})}), encoding='utf-8')
@@ -59,6 +59,8 @@ def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.j
     with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
         pr = json.load(f)
     pr['schet_deneg'] = str(tmp_path / 'schet')                        # общий счёт — во временной папке, не в боевой
+    for x in pr['konvejery']:
+        x['potolok_dollary'] = potolok
     (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
     monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
     if not os.path.exists(tmp_path / 'stranica.json'):                    # папки страницы конвейера — тоже не боевые
@@ -114,6 +116,8 @@ def test_potolok_konvejera_tolko_salad(tmp_path, monkeypatch, capsys, ploshchadk
     from tools.scout.konveyer import shag_gen as G
     with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
         pr = dict(json.load(f), schet_deneg=str(tmp_path / 'schet'))
+    for x in pr['konvejery']:
+        x['potolok_dollary'] = 3.0                                     # механизм потолка проверяем с числом (боевой отключён, TG 6234)
     (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
     (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': []}), encoding='utf-8')
     monkeypatch.setattr(R, 'PRAVILA_PARTII', str(tmp_path / 'pravila.json'))
@@ -274,3 +278,32 @@ def test_spisok_papok_iz_nastrojki_stranicy():
     for k in ('k1', 'k2', 'k3', 'k4'):
         with open(SCH.NASTROJKA_STRANICY, encoding='utf-8') as f:
             assert any(x['klyuch'] == k and x['progony'] for x in json.load(f)['konvejery']), k
+
+
+def test_boevyh_potolkov_net():
+    """Владелец TG 6234: потолок денег конвейеров отключён — в боевых правилах null у каждого."""
+    with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
+        assert [x['potolok_dollary'] for x in json.load(f)['konvejery']].count(None) == 4
+
+
+def test_net_potolka_zapusk_ne_rezhetsya(tmp_path, monkeypatch, capsys):
+    _trata(tmp_path / 'drugaya', 250.0)
+    (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': [{'klyuch': 'k1', 'progony': [str(tmp_path / 'drugaya')]}]}), encoding='utf-8')
+    with SCH.dolya(str(tmp_path / 'schet'), 'k1', str(tmp_path / 'idyot'), K.BEZ_POTOLKA, K.BEZ_POTOLKA, R.potracheno_v_papke):   # рядом идущий прогон без потолка
+        rc, kt = _zapusk(tmp_path, monkeypatch, 10, potolok=None)
+    vyvod = capsys.readouterr().out
+    assert rc == 0 and kt.potolok == K.BEZ_POTOLKA and kt.mozhno_potratit(10 ** 6) and kt.ostatok() == K.BEZ_POTOLKA
+    assert 'потолка нет' in vyvod and 'в других папках 250.00' in vyvod, 'расход считается и виден'
+    for p in (tmp_path / 'schet' / 'k1').glob('*.json'):
+        if p.name != 'pravila.json':
+            assert 'Infinity' not in p.read_text(encoding='utf-8')
+    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '0', potolok=None)[1].potolok == 0.0, 'руками «не платить» по-прежнему действует'
+    assert _zapusk(tmp_path, monkeypatch, 1, '--potolok', '0.5', potolok=None)[1].potolok == 0.5
+
+
+def test_net_potolka_peredelki_ne_vyklyuchayutsya_po_summe(tmp_path):
+    pas = R.P.Pasport.otkryt(str(tmp_path), '1:1')
+    kt = K.Kontekst(papka_progona=str(tmp_path), potolok=K.BEZ_POTOLKA, potracheno=100.0)
+    assert 'выключены: потрачено' not in str(R.reshenie_o_peredelke(pas, kt, lambda *a: None)[1])
+    kt = K.Kontekst(papka_progona=str(tmp_path), potolok=15.0, potracheno=100.0)
+    assert 'выключены: потрачено' in str(R.reshenie_o_peredelke(pas, kt, lambda *a: None)[1])

@@ -63,7 +63,7 @@ def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float
                 chuzhoe += p
                 chuzhoj_clore += max(clore(zap['papka']), float(zap.get('clore', 0.0)))
                 if _zanyat(f):
-                    zanyato += max(0.0, float(zap['potolok']) - p)
+                    zanyato += max(0.0, float(zap.get('potolok') or 0.0) - p)   # None — идущий прогон без потолка, брони у него нет
         for p in {os.path.realpath(x) for x in papki} - uchteny:                 # прогоны до этого счёта и пробы: папки страницы конвейера
             chuzhoe += potracheno(p)
             chuzhoj_clore += clore(p)
@@ -77,13 +77,20 @@ def dolya(papka_scheta: str, konvejer: str, papka: str, potolok_konvejera: float
         bylo = json.loads(moj.read() or '{}')
         moyo = max(potracheno(papka), float(bylo.get('potracheno', 0.0)))
         moj_clore = max(clore(papka), float(bylo.get('clore', 0.0)))
-        itog = round(min(potolok_papki, moyo + max(0.0, potolok_konvejera - chuzhoe - zanyato - moyo)), 6)
-        _zapisat(moj, {'papka': papka, 'potolok': itog, 'potracheno': moyo, 'clore': moj_clore})
-    stroka = (f'деньги конвейера {konvejer}: потолок {potolok_konvejera:g} долл., потрачено в других папках {chuzhoe:.2f}, занято идущими {zanyato:.2f}, '
-              f'здесь потрачено {moyo:.2f} → потолок этой папки {itog:.2f}; это всё Salad, '
-              f'Clore мимо потолка: в других папках {chuzhoj_clore:.2f}, здесь {moj_clore:.2f}')
+        bez = potolok_konvejera == float('inf')                                  # потолка конвейера нет (TG 6234): счёт ведём, не режем (inf − inf не считаем)
+        itog = potolok_papki if bez else round(min(potolok_papki, moyo + max(0.0, potolok_konvejera - chuzhoe - zanyato - moyo)), 6)
+        zapomnit = None if itog == float('inf') else itog
+        _zapisat(moj, {'papka': papka, 'potolok': zapomnit, 'potracheno': moyo, 'clore': moj_clore})
+    if bez:
+        ruchnoj = '' if zapomnit is None else f'; предел этой папки задан руками: {itog:.2f}'
+        stroka = (f'деньги конвейера {konvejer}: потолка нет; потрачено Salad: в других папках {chuzhoe:.2f}, здесь {moyo:.2f}; '
+                  f'Clore: в других папках {chuzhoj_clore:.2f}, здесь {moj_clore:.2f}{ruchnoj}')
+    else:
+        stroka = (f'деньги конвейера {konvejer}: потолок {potolok_konvejera:g} долл., потрачено в других папках {chuzhoe:.2f}, занято идущими {zanyato:.2f}, '
+                  f'здесь потрачено {moyo:.2f} → потолок этой папки {itog:.2f}; это всё Salad, '
+                  f'Clore мимо потолка: в других папках {chuzhoj_clore:.2f}, здесь {moj_clore:.2f}')
     try:
         yield itog, stroka
     finally:
-        _zapisat(moj, {'papka': papka, 'potolok': itog, 'potracheno': max(potracheno(papka), moyo), 'clore': max(clore(papka), moj_clore)})
+        _zapisat(moj, {'papka': papka, 'potolok': zapomnit, 'potracheno': max(potracheno(papka), moyo), 'clore': max(clore(papka), moj_clore)})
         moj.close()

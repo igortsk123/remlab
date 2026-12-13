@@ -1,5 +1,5 @@
 {
-  "_about": "Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка считает ТОЛЬКО tools/scout/konveyer/proishozhdenie.py --reestr (одно место истины): модель = файл .glb из масок modeli, sha которого записан в паспорте товара рядом (промежуточные и подменённые файлы без записи не в счёте; брак с пометкой — тоже модель); «готово» — итог паспорта и sha итогового файла. Стадию, срок и потолок правит директор.",
+  "_about": "potolok_dollary = null — потолка денег у конвейера НЕТ (владелец 13.12, TG 6234); расход считается и пишется строкой. Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка считает ТОЛЬКО tools/scout/konveyer/proishozhdenie.py --reestr (одно место истины): модель = файл .glb из масок modeli, sha которого записан в паспорте товара рядом (промежуточные и подменённые файлы без записи не в счёте; брак с пометкой — тоже модель); «готово» — итог паспорта и sha итогового файла. Стадию, срок и потолок правит директор.",
   "vorota_ot_tovarov": 10,
   "schet_deneg": "~/remlab-logs/konveyer-75/dengi",
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
@@ -14,7 +14,7 @@
       "stadiya": "salad",
       "srok": null,
       "den": null,
-      "potolok_dollary": 3.0,
+      "potolok_dollary": null,
       "papka": "~/remlab-logs/T-20261211-konveyer",
       "modeli": [
         "~/remlab-logs/T-20261211-konveyer/progon-*/**/*.glb",
@@ -30,7 +30,7 @@
       "stadiya": "peredelka",
       "srok": "21:30",
       "den": "2026-12-12",
-      "potolok_dollary": 3.0,
+      "potolok_dollary": null,
       "papka": "~/remlab-logs/T-20261212-12",
       "modeli": [
         "/mnt/hdd/remlab-proby-T-20261212-12/**/*.glb",
@@ -46,7 +46,7 @@
       "stadiya": "peredelka",
       "srok": "21:30",
       "den": "2026-12-12",
-      "potolok_dollary": 3.0,
+      "potolok_dollary": null,
       "papka": "~/remlab-logs/T-20261212-18",
       "modeli": [
         "/mnt/hdd/remlab-proby-T-20261212-18/**/*.glb",
@@ -63,7 +63,7 @@
       "stadiya": "peredelka",
       "srok": "21:15",
       "den": "2026-12-12",
-      "potolok_dollary": 3,
+      "potolok_dollary": null,
       "papka": "~/remlab-logs/konveyer-75/k4",
       "modeli": [
         "~/remlab-logs/konveyer-75/k4/**/*.glb",
