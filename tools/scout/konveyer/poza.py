@@ -130,11 +130,20 @@ def bez_perspektivy(V: np.ndarray, k: dict) -> np.ndarray:
 
 
 def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None = None) -> tuple[float, int, int]:
-    """→ (IoU, азимут, высота): грубо по 4°, затем по 1° вокруг лучшего. `fov` — камера кадра с перспективой (None — камера узла покраски)."""
+    """→ (IoU, азимут, высота): грубо по обычной сетке (`poza_setka`), затем по 1° вокруг лучшего. Лучший упёрся в край обычной — тот же грубый поиск по широкой
+    (`poza_setka_shirokaya`): снятое сбоку или сверху не должно получать камеру «у края» (кровать 112923:649887378626656061: у края 0,89, на 65° — 0,96).
+    `fov` — камера кадра с перспективой (None — камера узла покраски)."""
     def ball(a, e):
         W = V @ povorot(a, e).T
         return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
-    _, a0, e0 = max(ball(a, e) for a in range(-32, 33, 4) for e in range(-8, 25, 4))
+    def po_setke(s):
+        return max(ball(a, e) for a in range(-s['az'], s['az'] + 1, s['shag']) for e in range(s['el'][0], s['el'][1] + 1, s['shag']))
+
+    s = _pr()['poza_setka']
+    luchshij = po_setke(s)
+    if abs(luchshij[1]) >= s['az'] or not s['el'][0] < luchshij[2] < s['el'][1]:
+        luchshij = max(luchshij, po_setke(_pr()['poza_setka_shirokaya']))
+    _, a0, e0 = luchshij
     return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
 
 

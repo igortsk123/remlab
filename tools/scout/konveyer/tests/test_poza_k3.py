@@ -639,3 +639,13 @@ def test_novaya_merka_peremeryaet_kesh_no_kameru_ne_perepisyvaet(tmp_path, monke
     poza = json.loads((tmp_path / 'f.glb.poza.json').read_text(encoding='utf-8'))
     assert (poza['az'], poza['el'], poza['iou'], poza['merka']) == (0, 23, 0.98, Z.MERKA)
     assert (poza['peremerena']['az'], poza['peremerena']['el']) == (-1, 0)
+
+
+@pytest.mark.parametrize('az, el', [(55, 8), (10, 34)])
+def test_upjorlis_v_kraj_setki_ischem_shire(tmp_path, az, el):
+    """Снято сбоку или сверху — дальше обычной сетки (±32°, −8…24°): камера находится там, где снято, а не у края."""
+    V, F = _telo()
+    rgba = str(tmp_path / 'foto.png')
+    _foto(rgba, V, F, az, el)
+    iou, a, e = Z.najti_kameru(V, F, Z.maska_foto(rgba))
+    assert iou > 0.95 and abs(a - az) <= 3 and abs(e - el) <= 3, (iou, a, e)
