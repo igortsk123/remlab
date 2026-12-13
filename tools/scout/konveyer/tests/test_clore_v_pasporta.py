@@ -156,6 +156,21 @@ def test_potok_gonit_kazhdyj_prishedshij_tovar_srazu():
     assert len(zapuski) == 2
 
 
+def test_potok_kopit_partiyu_i_dobivaet_hvost():
+    papka = os.path.join(TMP, 'papka-potok2')
+    os.makedirs(papka, exist_ok=True)
+    zapuski = []
+    for n in NOMERA:
+        with open(os.path.join(PAKET, 'itogi.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'sku': n, 'itog': 'gotov'}) + '\n')
+
+    def zapusk(cmd):
+        zapuski.append([x.strip() for x in open(cmd[cmd.index('--spisok') + 1], encoding='utf-8')])
+        return 0
+    assert CV.potok(PAKET, papka, 3, ['--papka', papka], opros_s=0, zapusk=zapusk, sleep=lambda s: None, partiya=2) == 0
+    assert zapuski == [NOMERA[:2], NOMERA[2:]]                                   # партия 2, хвост 1 — когда пачка машины отдана целиком
+
+
 if __name__ == '__main__':
     import pytest
     sys.exit(pytest.main([__file__, '-q']))
