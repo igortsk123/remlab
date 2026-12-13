@@ -1750,6 +1750,42 @@ class DriverGate:
         return 'stop'
 
 
+# ---------------------------------------------------------------- нехватка памяти на СВОБОДНОЙ карте — сбой ноды, а не задания (совет 326)
+OOM_SVOBODNO_RAZ = 4.0                                       # свободно ≥ 4 × запрошенного, а выделить не смогли — отказывает драйвер или нода
+_OOM_RE = re.compile(r'Tried to allocate ([\d.]+) ([KMG]iB).*?of which ([\d.]+) ([KMG]iB) is free', re.S)
+_GIB = {'KiB': 1 / 2 ** 20, 'MiB': 1 / 2 ** 10, 'GiB': 1.0}
+
+
+def oom_na_svobodnoj(error: str | None) -> bool:
+    """OOM, при котором свободной памяти в разы больше запрошенной (13.12: просил 24 МиБ — 1 ГиБ при 26 из 32 ГиБ свободных). От версии драйвера не зависит."""
+    m = _OOM_RE.search(error or '')
+    if not m:
+        return False
+    nuzhno, svobodno = float(m[1]) * _GIB[m[2]], float(m[3]) * _GIB[m[4]]
+    return nuzhno > 0 and svobodno >= OOM_SVOBODNO_RAZ * nuzhno
+
+
+class BadNodeGate(DriverGate):
+    """Пересадка ноды по симптому (`oom_na_svobodnoj`); бюджет пересадок и отсев старой машины — как у ворот драйвера."""
+
+    def __init__(self, group: str, **kw):
+        super().__init__(group, [], **kw)
+
+    def cull(self, t: float, ins: list) -> bool:
+        i = next((x for x in ins if x.get('state') == 'running'), {})
+        gde = f'машина {i.get("machine_id") or "?"}, экземпляр {i.get("id") or "?"}'
+        if self.culls < self.max_culls and i.get('id'):
+            self._nh()
+            if self.take_slot():
+                self.say(f'!! нехватка памяти на свободной карте — нода негодна ({gde}) → пересаживаю (№{self.culls + 1} из {self.max_culls}), задание повторяю')
+                if self.realloc(self.group, i['id'], 'bad_node_oom'):
+                    self.culls += 1
+                    self._culled[i.get('machine_id') or i['id']] = t
+                    return True
+        self.give_up = f'bad_node_oom ({gde}); пересадить нельзя (пересадок {self.culls} из {self.max_culls})'
+        return False
+
+
 # ---------------------------------------------------------------- сторож медленного ДИСКА ноды (T-186/1: t178c качал веса 0,95 ГБ/мин при норме 7,5, а run_probe не звал weights_slow)
 _DGR = salad_rules('disk_guard')                        # числа — `rules/salad-groups.json` → disk_guard; нижняя скорость профиля `expect.weights_gb_min_min` перекрывает
 DISK_WINDOW_S = float(_DGR.get('window_s', 300.0))

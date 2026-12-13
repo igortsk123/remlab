@@ -3981,7 +3981,7 @@ def oom_evidence() -> dict:
     if torch is None:
         return {}
     out = {}
-    for key, fn in (('memory_summary', lambda: str(torch.cuda.memory_summary())[-4000:]), ('mem_get_info', lambda: list(torch.cuda.mem_get_info())),
+    for key, fn in (('memory_summary', lambda: str(torch.cuda.memory_summary())[:6000]), ('mem_get_info', lambda: list(torch.cuda.mem_get_info())),
                     ('allocator_settings', lambda: torch.cuda.memory._snapshot()['allocator_settings'])):
         try:
             out[key] = fn()
