@@ -19,8 +19,8 @@ function nalozhit(D,pr){var P=(D.trial&&D.trial.panels)||[],A=D.apartment_rooms|
   pr.forEach(function(q){var tr=null; P.forEach(function(pn){(pn.rooms||[]).forEach(function(r){if(r&&r.src_id===q.komnata)tr=r;});}); if(!tr||typeof q.name!=='string')return;
     tr.name=q.name; if(q.areaM2!=null)tr.areaM2=q.areaM2; tr.area_approx=!!q.area_approx; if(q.area_by)tr.area_by=q.area_by;
     A.forEach(function(a){if(a&&a.id===tr.id){a.titleRu=q.name; a.titleEn=q.name; a.name_src=q.name; if(q.areaM2!=null)a.areaM2=q.areaM2; a.area_approx=!!q.area_approx; if(q.area_by)a.area_by=q.area_by;}});
-    var g=G[tr.id]; if(!g)return; var was=g.title_ru, ar=q.areaM2!=null?String(q.areaM2):'', ren=!q.bylo||q.bylo.name!==q.name;
-    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(function(t){if(!t)return; var en=ren?q.name:String(t.title_en||'').replace(/\s[\d.,]+\s*m²$/,''); t.title_ru=q.name+(ar?' '+ar.replace('.',',')+' м²':''); t.title_en=en+(ar?' '+ar+' m²':''); t.title=t.title_ru; if(ren)t.name_src=q.name;});});}
+    var g=G[tr.id]; if(!g)return; var was=g.title_ru, ar=q.areaM2!=null?(q.area_approx?'~':'')+String(q.areaM2):'', ren=!q.bylo||q.bylo.name!==q.name;
+    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(function(t){if(!t)return; var en=ren?q.name:String(t.title_en||'').replace(/\s~?[\d.,]+\s*m²$/,''); t.title_ru=q.name+(ar?' '+ar.replace('.',',')+' м²':''); t.title_en=en+(ar?' '+ar+' m²':''); t.title=t.title_ru; if(ren)t.name_src=q.name;});});}
 var F=window.fetch;window.fetch=function(i,x){var u=String(i&&i.url||i); if(u!=='demo-data.json')return F.call(window,i,x);
   var url='/api/etazhi/dorabotka?'+new URLSearchParams({o:o,stranica:m[1],list:p,tur:'1'}), J=function(D){return new Response(JSON.stringify(D),{status:200,headers:{'content-type':'application/json'}});};
   return F.call(window,url,{cache:'no-store',referrerPolicy:'origin'}).then(function(r){if(r.ok)return r.json(); if(r.status===404)window.__etazhiVersiya=1; return null;}).then(function(j){
@@ -2148,7 +2148,7 @@ function trialPlanFromPanels(){
   const PN=(D.trial||{}).panels;
   if(((D.plan||{}).rooms||[]).length||!Array.isArray(PN)||!PN.length)return;
   const L=trPlanLayout(PN);
-  if(L.rooms.length)D.plan=Object.assign({},D.plan||{},{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf, trFurn:L.furn});
+  if(L.rooms.length)D.plan=Object.assign({},D.plan||{},{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf, trFurn:L.furn, trWalls:L.walls||[]});
 }
 // раскладка этажей распознавания в схему плана: комнаты, подписи этажей, проёмы (`trOpeningsOf`) и перевод см панели → метры схемы
 // (`tf`: x = ox + (X − x0)/100) — по нему окна и двери агента переводят щелчок обратно в см панели (T-20261110-39)
@@ -2157,7 +2157,7 @@ function trialPlanFromPanels(){
 function trFurnQuad(f){ const a=(f.rot||0)*Math.PI/180, c=Math.cos(a), s=Math.sin(a), w=f.w/2, d=f.d/2;
   return [[-w,-d],[w,-d],[w,d],[-w,d]].map(([x,y])=>[f.c[0]+x*c-y*s, f.c[1]+x*s+y*c]); }
 function trPlanLayout(PN,BASE){
-  const m=v=>v/100, many=PN.length>1, top=many?0.7:0, rooms=[], labels=[], ops=[], tf=[], furn=[];
+  const m=v=>v/100, many=PN.length>1, top=many?0.7:0, rooms=[], labels=[], ops=[], tf=[], furn=[], walls=[];
   let ox=0;
   PN.forEach((p,k)=>{
     const ok=r=>r&&r.id&&r.bbox&&r.bbox.w>0&&r.bbox.d>0, rs=(p&&p.rooms||[]).filter(ok); if(!rs.length)return;
@@ -2169,16 +2169,26 @@ function trPlanLayout(PN,BASE){
       rooms.push({id:r.id, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
         poly:(r.contour||[]).length>=3?r.contour.map(q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)]):null});});
     const cv=q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)];
-    trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya).forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
+    const po=trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya), ulica=new Set(po.filter(o=>o.na_ulice).map(o=>o.key));
+    po.forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
+    // СТЕНЫ НАСТОЯЩЕЙ ТОЛЩИНЫ (T-20261213-etazhi-12, К1): полосы `panel.walls` от пола (z0=0) — двери и проходы в них уже вырезаны;
+    // низкая полоса под окном комнаты — подоконная часть (`win`, на плане светлая), прочие (в том числе ограждение балкона) — стена
+    const wins=(p.openings||[]).map((o,i)=>({o, key:o&&typeof o.key==='string'?o.key:'s'+i})).filter(x=>x.o&&x.o.kind==='window'&&Array.isArray(x.o.c)&&!ulica.has(x.key));
+    (p.walls||[]).forEach(b=>{ if(!b||b.z0!==0)return; (b.polys||[]).forEach(q=>{ if(!q||!(q.outer||[]).length)return;
+      const xs=q.outer.map(v=>v[0]), ys=q.outer.map(v=>v[1]), x1=Math.min(...xs)-30, x2=Math.max(...xs)+30, y1=Math.min(...ys)-30, y2=Math.max(...ys)+30;
+      const win=b.z1<200&&wins.some(x=>x.o.c[0]>=x1&&x.o.c[0]<=x2&&x.o.c[1]>=y1&&x.o.c[1]<=y2);
+      walls.push({win, rings:[q.outer].concat(q.holes||[]).map(k=>k.map(cv))}); }); });
     // мебель из ответа нейросети (серые коробки, serye-korobki-01): есть в панели только при включённом выключателе — ставим ровно где сказано
-    (p.furniture||[]).forEach(f=>furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en}));
+    const naUlice=c=>{const h=rs.filter(r=>trInPoly(c,trPolyOf(r))); return h.length>0&&h.every(r=>(r.flags||[]).includes('outdoor'));};   // К2: балкон не обставляем
+    (p.furniture||[]).forEach(f=>{ if(!naUlice(f.c))furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en}); });
     tf.push({id:p.id, ox, top, x0, y0});
     const n=(p.storey!=null?+p.storey:k)+1;
     // часть дома не этаж (гараж, T-20261111-11): подпись — её имя (`trial_bundle.panel_part` → `titleRu/titleEn`), иначе «Этаж N»
     if(many)labels.push({x:ox, y:top-0.25, t:TR_EN()?(p.titleEn||p.title||'Floor '+n):(p.titleRu||'Этаж '+n)});
     ox+=m(x1-x0)+1.5;
   });
-  return furn.length?{rooms, labels, ops, tf, furn}:{rooms, labels, ops, tf};
+  const res=furn.length?{rooms, labels, ops, tf, furn}:{rooms, labels, ops, tf};
+  return walls.length?Object.assign(res,{walls}):res;
 }
 // TRLAYOUT END
 // ЗНАЧКИ МЕБЕЛИ ВИД СВЕРХУ (T-20261208-41, владелец TG 4940/4941: «в режиме плана заглушки красивые»): вместо коробок с подписями —
@@ -2452,6 +2462,8 @@ function trOpeningsOf(panel,rs,noSwing){
     // между контурами (у распознавания 10–40 см) закрашена стеной, и разрыв в ней лёг бы белой полосой посреди стены
     const clear=sg=>[10,20,30,40,50].every(s=>{const p=[q[0]+n[0]*s*sg, q[1]+n[1]*s*sg]; return !R.some(x=>trInPoly(p,x.P));});
     const ext=side[0]&&!side[1]&&clear(-1)?[-n[0],-n[1]]:side[1]&&!side[0]&&clear(1)?[n[0],n[1]]:null;
+    if(o.kind==='window'&&(side[0]||side[1])&&side.filter(Boolean).every(x=>(x.r.flags||[]).includes('outdoor'))){   // К2: ограждение балкона — стена, не окно
+      out.push({kind:'window', pts:[e1,e2], more, main, t, key, ext, na_ulice:true}); return;}
     if(o.kind!=='door'||open||wide||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext}); return;}
     const pref=x=>!x?-1:(x.r.kind!=='hall'&&x.a>=1.5?2:1);
     const k=pref(side[0])!==pref(side[1])?(pref(side[0])>pref(side[1])?0:1):((side[0]?side[0].a:0)>=(side[1]?side[1].a:0)?0:1);
@@ -3615,7 +3627,9 @@ const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
 // схема плана заново из панелей с черновиками; рамка листа (x0, y0) — как у прочитанного плана, чтобы чертёж агента рядом не уехал
 function tcfReplan(){
   if(!(D.plan&&D.plan.trTf))return;
-  try{ const PN=tcfPanels(), L=trPlanLayout(PN,(D.trial||{}).panels); D.plan=Object.assign({},D.plan,{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf, trFurn:L.furn});
+  try{ const PN=tcfPanels(), L=trPlanLayout(PN,(D.trial||{}).panels);
+    const kak=a=>JSON.stringify((a||[]).map(p=>p&&[(p.rooms||[]).map(r=>[r.contour,r.bbox]),p.openings])), same=kak(PN)===kak((D.trial||{}).panels);
+    D.plan=Object.assign({},D.plan,{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf, trFurn:L.furn, trWalls:same?L.walls||[]:[]});
     // площадь правленых комнат — из той же перестроенной геометрии (одна формула, S4): подпись на плане и окно правки показывают это число
     TCF_AREA={}; PN.forEach(p=>((p&&p.rooms)||[]).forEach(r=>{if(r&&(r.edited||r.contoured||r.walled)&&r.areaM2>0)TCF_AREA[r.id]=r.areaM2;}));
     TCF_OV={}; const sizes=tcfSizes(), src=(D.trial||{}).panels||[];
@@ -4626,6 +4640,7 @@ function areaParse(txt){ const n=parseFloat(String(txt==null?'':txt).replace(/\s
 function areaRoomsFor(panelRooms){ return (panelRooms||[]).map(r=>({id:r.id,area:r.areaM2,area_approx:areaIsApprox(r),area_by:r.area_by,contour:r.contour})); }
 function areaPanelRooms(){ const o=[]; ((((typeof D!=='undefined'&&D)||{}).trial||{}).panels||[]).forEach(p=>(p.rooms||[]).forEach(r=>o.push(r))); return o; }
 function areaOn(){ return areaRule('area_edit')&&areaPanelRooms().length>0; }
+function areaTxt(id,a){ const t=homeM2(a); return t&&areaApprox(id)?'~'+t:t; }   // площадь комнаты с «~», если метка «примерная»
 function areaApprox(id){ const r=areaPanelRooms().find(x=>x.id===id); if(r)return areaIsApprox(r); return areaIsApprox((((D&&D.apartment_rooms)||[]).find(x=>x.id===id))); }
 function areaSet(id,v,approx,by){      // площадь — в обе таблицы: панель (план) и реестр (карточки, подписи)
   areaPanelRooms().filter(x=>x.id===id).forEach(r=>{r.areaM2=v; r.area_approx=approx; if(by)r.area_by=by;});
@@ -4635,8 +4650,8 @@ function areaSet(id,v,approx,by){      // площадь — в обе табл�
 // Подпись комнаты в 3D (`rooms_geo[id].title_*`, `room`): «<название> <площадь> м²», по-русски с запятой («17,3»), по-английски с точкой. Английское название не трогаем, пока человек не переименовал комнату
 function titleSet(id){
   const g=D&&D.rooms_geo&&D.rooms_geo[id], r=areaPanelRooms().find(x=>x.id===id); if(!g||!r)return;
-  const n=String(r.name||'').trim(), a=r.areaM2>0?String(r.areaM2):'', o=(D.__areas0||{})[id], ren=!o||o.n!==n, was=g.title_ru;
-  const enBase=ren?n:String(g.title_en||'').replace(/\s[\d.,]+\s*m²$/,'');
+  const n=String(r.name||'').trim(), a=r.areaM2>0?(areaIsApprox(r)?'~':'')+String(r.areaM2):'', o=(D.__areas0||{})[id], ren=!o||o.n!==n, was=g.title_ru;
+  const enBase=ren?n:String(g.title_en||'').replace(/\s~?[\d.,]+\s*m²$/,'');
   [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(!t)return; t.title_ru=n+(a?' '+a.replace('.',',')+' м²':''); t.title_en=enBase+(a?' '+a+' m²':''); t.title=t.title_ru; if(ren)t.name_src=n;});
 }
 // НАЗВАНИЕ КОМНАТЫ (T-20261211-nazvanie-ploshchad, владелец TG 5237/5284): правится в том же окне ✎, что и площадь. Меняется только подпись: панель плана, реестр комнат,
@@ -4652,6 +4667,8 @@ function nameBad(n){ return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n); }
 function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
   if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
   D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||'')};});
+  areaPanelRooms().filter(areaIsApprox).forEach(r=>{const g=D.rooms_geo&&D.rooms_geo[r.id]; if(!g)return; const was=g.title_ru;   // подписи 3D пришли без «~»
+    [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(t)['title','title_ru','title_en'].forEach(k=>{if(typeof t[k]==='string')t[k]=t[k].replace(/(\s)(\d+(?:[.,]\d+)?\s*(?:м²|m²))$/,'$1~$2');});});});
   const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim()&&!nameBad(x.n))nameSet(id,x.n);});
 }
 function areaSave(){
@@ -4995,7 +5012,16 @@ function flatPlan(){
   // комнат с обводкой TR_EXT наружу; изнутри её закрывают заливки комнат, видна только толстая кромка снаружи (как контур /demo
   // толщиной WALL), щели между контурами уже ~25 см закрашиваются стеной
   const TR_EXT=WALL-PART/2;
-  if(TRIAL()&&!(P.contour&&P.contour.length))R.forEach(r=>{if(r.outdoor)return;   // балкон — за стеной дома, своей стены у него нет
+  // СТЕНЫ ИЗ ОТВЕТА (T-20261213-etazhi-12, К1): есть полосы — комнаты это только пол, балкон — плита под стенами, стены настоящей толщины поверх
+  const SW=TRIAL()&&!TRO_ON&&!(P.contour&&P.contour.length)&&(P.trWalls||[]).length?P.trWalls:null;
+  if(SW){
+    R.slice().sort((a,b)=>(b.outdoor?1:0)-(a.outdoor?1:0)).forEach(r=>{
+      const q=(r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]).map(p=>p.join(',')).join(' ');
+      el('polygon',r.outdoor?{points:q,fill:'#F1EFE9',stroke:'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'}:{points:q,fill:'#FBFAF7'});});
+    SW.forEach(w=>el('path',{d:w.rings.map(k=>'M'+k.map(v=>v.join(' ')).join('L')+'Z').join(''),'fill-rule':'evenodd',fill:w.win?'#DCEAF6':'#585E58',
+      stroke:w.win?'#3A3F3B':'none','stroke-width':w.win?0.03:0,'data-tr-wall':w.win?'win':'stena'}));
+  }
+  if(TRIAL()&&!SW&&!(P.contour&&P.contour.length))R.forEach(r=>{if(r.outdoor)return;   // балкон — за стеной дома, своей стены у него нет
     const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
     el('polygon',{points:q.map(p=>p.join(',')).join(' '),fill:'#585E58',stroke:'#585E58','stroke-width':TR_EXT*2,'stroke-linejoin':'miter','data-tr-wall':'1'});});
   // КОМНАТА = КНОПКА, «ЧТО Я ОБУСТРОИЛ» С ПЛАНА (владелец 22.10, demo-20 А8): в сертификате есть вариант комнаты — вместо площади его
@@ -5016,7 +5042,8 @@ function flatPlan(){
     const g=el('g',{},svg); g.style.cursor=go&&!TRO_ON?'pointer':'default';
     // контур комнаты (план пробы, `poly`) — многоугольником; схема демо — прямоугольниками, как было
     const pts=r.poly&&r.poly.length>=3?r.poly.map(p=>p.join(',')).join(' '):'';
-    if(r.outdoor){const q=pts||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]].map(p=>p.join(',')).join(' ');   // балкон: плита
+    if(SW)el(pts?'polygon':'rect',Object.assign(pts?{points:pts}:{x:r.x,y:r.y,width:r.w,height:r.d},{fill:'transparent'}),g);   // пол и стены уже нарисованы — здесь только зона нажатия
+    else if(r.outdoor){const q=pts||[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]].map(p=>p.join(',')).join(' ');   // балкон: плита
       el('polygon',{points:q,fill:'#F1EFE9',stroke:'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'},g);}  // и ограждение тонкой линией
     else if(pts){el('polygon',{points:pts,fill:go&&!TRIAL()?'#E7F0F7':'#FBFAF7',stroke:'#585E58','stroke-width':PART,'stroke-linejoin':'miter'},g);   // тур пробы: без синей заливки и кромки (владелец TG 2308)
       // кликабельная комната — как /demo: стены серые, внутри тонкая синяя кромка (у /demo — рамка со сдвигом PART/2); у контура —
@@ -5107,11 +5134,12 @@ function flatPlan(){
   });
   OPS.forEach(o=>{                                   // проба: проёмы распознавания по направлению стены (`trOpeningsOf`)
     if(TRO_ON&&o.panel+'|'+o.key===TRO.sel)return;   // выбранный агентом — поверх плана (`troOverlay`)
+    if(o.na_ulice&&SW)return;                        // К2: «окно» в ограждении балкона — остаётся стеной
     const [a,b]=o.pts;
     el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':o.main===false?0:o.t,'data-door':o.kind});   // своя обводка закрыта соседом — не стираем
     (o.more||[]).forEach(([c,d])=>el('line',{x1:c[0],y1:c[1],x2:d[0],y2:d[1],stroke:'#fff','stroke-width':o.t}));   // обводка соседа, наехавшего контуром
     // проём в наружной стене (`ext`, T-20261110-41): разрыв — на всю её толщину, голубая линия окна — по середине стены, как в /demo
-    const E=o.ext&&o.main!==false&&TRIAL()&&!(P.contour&&P.contour.length)?o.ext:null, sh=(p,s)=>E?[p[0]+E[0]*s, p[1]+E[1]*s]:p;
+    const E=o.ext&&o.main!==false&&TRIAL()&&!SW&&!(P.contour&&P.contour.length)?o.ext:null, sh=(p,s)=>E?[p[0]+E[0]*s, p[1]+E[1]*s]:p;
     if(E){const s=(TR_EXT+0.01)/2, p=sh(a,s), q=sh(b,s); el('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],stroke:'#fff','stroke-width':TR_EXT+0.01,'data-ext':'1'});}
     const wa=sh(a,(TR_EXT-PART/2)/2), wb=sh(b,(TR_EXT-PART/2)/2);
     // окно — как на архитектурном плане (T-20261110-33/2, владелец: «не вижу, где окна»; была черта 6 см — на телефоне ~1 px): разрыв стены
@@ -9177,7 +9205,7 @@ function drawHome(force){
   });
   if(TRIAL()&&TR_HS.want.length&&!vidOdin())trHomeShotsSoon();   // один экран: больших карточек нет — снимать для них нечего
   // картинки не моргают (как `drawColl`): пересобираем, только если изменилось то, из чего экран состоит
-  const sig=JSON.stringify([LANG, FLAT?[FLAT.id,FLAT.currency,fxRate()]:0, HOME.room, mixEncode(mixEff(HOME.sel,m.styles.map(s=>s.id))), m.styles.map(s=>s.id), cards.map(c=>c.stub?[c.r.id]:[c.r.id,c.i,c.want,c.img,c.ld,c.n,c.sum,c.stale,c.back,!!c.wait]), m.rooms.map(r=>[r.title,r.areaM2])]);
+  const sig=JSON.stringify([LANG, FLAT?[FLAT.id,FLAT.currency,fxRate()]:0, HOME.room, mixEncode(mixEff(HOME.sel,m.styles.map(s=>s.id))), m.styles.map(s=>s.id), cards.map(c=>c.stub?[c.r.id]:[c.r.id,c.i,c.want,c.img,c.ld,c.n,c.sum,c.stale,c.back,!!c.wait]), m.rooms.map(r=>[r.title,areaTxt(r.id,r.areaM2)])]);
   homeFavUi(); homeCertDraw(); homeTips();
   if(!force&&sig===HOME.sig)return; HOME.sig=sig;
   const plural=n=>EN?(n===1?'item':'items'):(n%10===1&&n%100!==11?'товар':(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?'товара':'товаров'));
@@ -9190,7 +9218,7 @@ function drawHome(force){
   box.innerHTML=cards.map(c=>{
     if(c.stub&&homeTiny(c.r))return '';   // безымянная кладовка 1,5 м² — только на плане, список не засоряет (T-20261109-20/3)
     if(c.stub&&trOutdoor(c.r.id))return '';   // балкон — на плане и в 3D, в списке комнат «обставить» его нет (T-20261111-20/2)
-    const t=`${escHtml(c.r.title)}${c.r.areaM2?` <small>· ${homeM2(c.r.areaM2)}</small>`:''}`;
+    const t=`${escHtml(c.r.title)}${c.r.areaM2?` <small>· ${areaTxt(c.r.id,c.r.areaM2)}</small>`:''}`;
     if(c.stub){const o=roomOutcome(c.r.id), tx=o==='pending'?pendSpin+pendTxt():o&&TR_NONE.test(o)?outcomeTxt(c.r.id,true):(EN?'coming in the next step':'появится следующим шагом');   // проба: исход комнаты по коду
       // ждёт проверки размера, а коробки нет (ядро не построилось по угаданному масштабу, T-20261110-29) — «Обустроить» и здесь, как у карточки
       const fb=TRIAL()&&o==='awaiting'&&trCanFurnish()?`<button class="btn tr-fur" type="button" data-tr-furnish="${escHtml(c.r.id)}">${EN?'Furnish':'Обустроить'}</button>`:'';
@@ -11748,7 +11776,7 @@ function vwRoomsUi(){
   const now=vwKvartira()?vk.state().here:roomIdOf(allVariants()[cur]||{});
   nav.textContent='';
   rooms.forEach(r=>{const b=document.createElement('button'); b.type='button'; b.dataset.room=r.id;
-    b.textContent=(r.title||r.id)+(r.areaM2?' '+homeM2(r.areaM2):''); if(r.id===now)b.className='on';
+    b.textContent=(r.title||r.id)+(r.areaM2?' '+areaTxt(r.id,r.areaM2):''); if(r.id===now)b.className='on';
     b.onclick=()=>vwGoRoom(r.id); nav.appendChild(b);});
   const on=nav.querySelector('.on'); if(on)nav.scrollLeft=on.offsetLeft-(nav.clientWidth-on.offsetWidth)/2;
 }
@@ -16096,7 +16124,7 @@ function quizPick(rule, answers, available, styleColours){
   function card(id){
     var c=$('vkCard'); clearTimeout(cardT); c.classList.remove('on');
     var h=null; try{ h=typeof homeRooms==='function'?homeRooms().filter(function(x){return x.id===id;})[0]:null; }catch(e){}
-    var name=id?((h&&h.title)||roomTitle(id)):'', a=h&&h.areaM2?homeM2(h.areaM2):'';
+    var name=id?((h&&h.title)||roomTitle(id)):'', a=h&&h.areaM2?areaTxt(id,h.areaM2):'';
     if(!RU.room_card||openStyle!=='walk'||!name)return;
     c.textContent=''; var b=document.createElement('b'); b.textContent=name; c.appendChild(b);
     if(a){ var s=document.createElement('span'); s.textContent=a; c.appendChild(s); }
