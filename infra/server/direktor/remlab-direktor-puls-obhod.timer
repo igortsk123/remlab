@@ -1,0 +1,12 @@
+# remlab: дневной обход директора каждые 15 мин (TG 5303/5304). ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md (T-20261213-pravila/4).
+[Unit]
+Description=remlab: пульс директора — дневной обход
+
+[Timer]
+OnCalendar=*-*-* 07..20:02/15:00 Europe/London
+AccuracySec=1s
+Persistent=false
+Unit=remlab-direktor-puls@obhod.service
+
+[Install]
+WantedBy=timers.target
