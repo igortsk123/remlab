@@ -42,6 +42,11 @@
  "somnenie": ["proporcii", "neverna_glubina", "perekos", "forma_drugoe", "net_polki", "trapeciya", "zad"],
  "_proba": "набор для `postanovka.py --proba` (бывшие константы NASTOYASHCHIE / GODNYE6): настоящие — должны остаться браком; годные — после постановки годными",
  "proba": {
+    "iz_braka": "T-20261212-10/lozhnyj-brak-primery.tsv",
+    "kon_papki": {"1": ["T-20261211-konveyer/progon-dognat", "T-20261211-konveyer/progon-B", "T-20261211-konveyer/progon-noch"], "2": ["T-20261212-12/priemka"]},
+    "godnye_itogi": ["T-20261212-10/glaz-direktor-1212-1400.jsonl", "T-20261212-10/itogi.jsonl"],
+    "dop": "T-20261211-konveyer/os/dop-dognat.json",
+    "vyhod": "T-20261212-23/proba",
   "nastoyashchie": ["612839", "532761", "507773", "531761", "182805", "864005", "178799", "535271", "293580"],
   "godnye6": [["1", "228055"], ["1", "473120"], ["1", "091088"], ["2", "488112"], ["2", "473120"], ["2", "275262"]]
  }

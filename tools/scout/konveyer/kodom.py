@@ -26,7 +26,8 @@ SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZAPIS = 'kodom.json'
 ROLI = {'зеркало': 'mirror_plane', 'картина': 'wall_art', 'ковёр': 'rug_plane',            # роль → модуль, чьим кодом сделана модель (пишется в паспорт)
         'ковер': 'rug_plane', 'плед': 'rug_plane', 'покрывало': 'rug_plane', 'полка': 'rug_plane'}
-PLOSKIE = ('ковёр', 'ковер', 'плед', 'покрывало')                # в 3D не делаем: всегда плоскость с фото (владелец TG 4341, 5589)
+with open(os.path.join(SCOUT, 'rules', 'asset-strategies.json'), encoding='utf-8') as _f:
+    PLOSKIE = tuple(json.load(_f)['ploskie_roli']['kodom'])      # в 3D не делаем: всегда плоскость с фото (владелец TG 4341, 5589)
 DOSKA_CM = 8                                                     # полка тоньше этого — доска (плоскость); толще — короб с полками, обычная 3D-модель
 VID_SVERHU_DOPUSK = 0.12                                         # пропорции кадра и размеров расходятся сильнее — это не вид сверху, берём лоскут ткани
 POMETKA_KOVER = 'ковёр — кодом'

@@ -794,11 +794,10 @@ def _bez_massivov(o):
 # ПРОБА: готовые сырые GLB (без генерации), CPU, 0 долл. Набор: браки из lozhnyj-brak-primery.tsv + контроль (всё остальное с сырой формой).
 # =====================================================================================================================================
 LOGS = os.path.expanduser('~/remlab-logs')
-IZ_BRAKA = os.path.join(LOGS, 'T-20261212-10', 'lozhnyj-brak-primery.tsv')
-KON_PAPKI = {'1': ['T-20261211-konveyer/progon-dognat', 'T-20261211-konveyer/progon-B', 'T-20261211-konveyer/progon-noch'],
-             '2': ['T-20261212-12/priemka']}
-DOP = os.path.join(LOGS, 'T-20261211-konveyer', 'os', 'dop-dognat.json')
-_PROBA = DEFAULTS.get("proba") or {}
+_PROBA = DEFAULTS.get("proba") or {}                              # пути набора пробы (от ~/remlab-logs) и сам набор — rules/forma-postanovka.json
+IZ_BRAKA = os.path.join(LOGS, _PROBA.get("iz_braka") or "")
+KON_PAPKI = dict(_PROBA.get("kon_papki") or {})
+DOP = os.path.join(LOGS, _PROBA.get("dop") or "")
 NASTOYASHCHIE = tuple(_PROBA.get("nastoyashchie") or ())          # из плана: должны остаться браком (набор — в rules/forma-postanovka.json)
 GODNYE6 = tuple(tuple(x) for x in (_PROBA.get("godnye6") or ()))      # «ЛОЖНЫЙ (товар годен)»: после — годными
 
@@ -836,10 +835,10 @@ def _nabor():
                     vse.setdefault((kon, d[-6:]), full)
     # подтверждение годности: глаз директора, итоги c7, шаг forma = proshla в старом прогоне
     godnye = set()
-    for fn, key in (('glaz-direktor-1212-1400.jsonl', 'itog'), ('itogi.jsonl', 'itog')):
-        for l in open(os.path.join(LOGS, 'T-20261212-10', fn), encoding='utf-8'):
+    for fn in _PROBA.get("godnye_itogi") or ():
+        for l in open(os.path.join(LOGS, fn), encoding='utf-8'):
             d = json.loads(l)
-            if d.get(key) == 'годен':
+            if d.get('itog') == 'годен':
                 godnye.add(d['nomer'][-6:])
     for (kon, sku), full in sorted(vse.items()):
         if (kon, sku) in zanyato:
@@ -1230,7 +1229,7 @@ def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description='Постановка формы: проба на готовых сырых GLB (23 брака + контроль).')
     ap.add_argument('--proba', action='store_true')
-    ap.add_argument('--out', default=os.path.join(LOGS, 'T-20261212-23', 'proba'))
+    ap.add_argument('--out', default=os.path.join(LOGS, _PROBA.get("vyhod") or "proba"))
     ap.add_argument('--tolko', default='', help='id через запятую (k1-228055,…) — только они')
     ap.add_argument('--svod', action='store_true', help='не считать заново, только свод и листы по готовому')
     ap.add_argument('--chast', default='0/1', help='i/n — свой кусок набора, для двух процессов')

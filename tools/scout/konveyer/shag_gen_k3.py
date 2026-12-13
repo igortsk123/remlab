@@ -35,7 +35,7 @@ FORMA_POTOLOK = 0.08          # долл. на товар, форма Hunyuan
 SEED_FORMY = 42
 SEED_KRASKI = 43
 KARTA_PAINT = 'RTX 5090 (32 GB)'
-IMAGE_PAINT = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'
+IMAGE_PAINT = G.IMAGE
 ENV_PAINT = ('PIXTEX_SHAPE_FROM=comfy-vbmv', 'PIXTEX_COMFY_QUANT=int8')
 GRAF = 'visualbruno/ComfyUI-Trellis2@4c117c3 MeshTexturing with Pixal3D'
 

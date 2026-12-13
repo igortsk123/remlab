@@ -21,7 +21,7 @@ from . import kontrakt as K
 from . import shag_gen as G
 from . import shag_put as PUT
 
-IMAGE = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'   # образ к1; WanGP ставится на прогреве
+IMAGE = G.IMAGE   # образ к1; WanGP ставится на прогреве
 MODEL = 'wangp'
 SEED = 42
 MAX_MIN = 300              # один запуск: 75 товаров по две стадии на одной машине

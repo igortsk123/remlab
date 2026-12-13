@@ -177,3 +177,38 @@ def test_nastoyashchaya_forma_glavnee_korobki():
     korobka = {'kogda': '2', 'sha': 'b', 'etap': '', 'odobrena': False, 'zapas': True}
     assert SK.pokazat({'versii': {'a': forma, 'b': korobka}}) == [forma]
     assert SK.pokazat({'versii': {'b': korobka}}) == [korobka]
+
+
+def test_kover_bez_kadra_ili_razmera_poluchaet_ploskuyu_plitu(tmp_path):
+    from tools.scout.konveyer import zapas as Z
+
+    class Pas:
+        def __init__(self, status):
+            self.d, self._z = {}, {'status': status, 'prichina': 'x'}
+
+        def zapis(self, imya):
+            return self._z if imya == 'put' else None
+
+        def zapisat(self):
+            pass
+
+    n, razm = '1:2', {'sh': 160, 'g': 230}
+    sluchai = (('ковёр', 'ne_primenyaetsya', razm, False, 'не дошёл: нет кадра', [160.0, 1.0, 230.0], False),
+               ('ковёр', 'ne_proshla', {}, True, 'не дошёл: нет размера', [100.0, 1.0, 100.0], True),
+               ('ковер', 'ne_primenyaetsya', {'g': 90}, False, 'не дошёл: нет кадра и размера', [90.0, 1.0, 90.0], True),
+               ('ковёр', 'ne_primenyaetsya', razm, True, None, None, False),                  # есть и кадр, и размер — плоскость строит код
+               ('картина', 'ne_primenyaetsya', razm, False, None, None, False))
+    for i, (rol, status, rz, kadr, pochemu, tri, neizvesten) in enumerate(sluchai):
+        vyr, papka = tmp_path / f'v{i}', tmp_path / f't{i}'
+        vyr.mkdir()
+        papka.mkdir()
+        if kadr:
+            (vyr / '1_2.kover.png').write_bytes(b'x')
+        pas = Pas(status)
+        Z.zakryt(K.Tovar(n, str(papka), {}), pas, {'vyrezki': str(vyr), 'roli': {n: rol}, 'razmery': {n: rz}}, 1.0, log=lambda *a: None)
+        z = pas.d.get('zapas')
+        if pochemu is None:
+            assert z is None, (i, z)
+            continue
+        assert z['pochemu'] == pochemu and z['razmery_sm'] == tri and bool(z.get('razmer_neizvesten')) is neizvesten, (i, z)
+        assert os.path.isfile(papka / 'kodom' / 'zapas.glb')

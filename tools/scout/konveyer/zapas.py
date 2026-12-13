@@ -3,6 +3,7 @@
 Коробка Ш×В×Г по карточке, спереди (+Z) фото товара. Это не шаг конвейера и не «готово»: в паспорт пишется `zapas` {fayl, pochemu, sha},
 файл — `<товар>/kodom/zapas.glb` (путь с «/kodom» счётчик страницы относит к «кодом»). Появилась настоящая модель — запись снимается.
 Напольное без всех трёх мер коробку не получает (владелец TG 5663: напольное только с размерами) — остаётся в «не дошёл».
+Ковру без кадра `.kover.png` или без Ш/Г — плоская плита с пометкой (директор 13.12, совет 318 P2); без Ш и Г размер плиты условный.
 Декору без мер (`dimless.DEKOR_BEZ_RAZMEROV`) коробка по фото с пометкой «без размеров». Отказ put любого вида — коробка сразу: шаг бесплатный и даёт тот же ответ.
 numpy, PIL и trimesh грузятся внутри функций.
 """
@@ -19,6 +20,8 @@ FAJL = os.path.join('kodom', 'zapas.glb')
 SBOEV_DO_ZAPASA = 2                  # столько вызовов шага без результата — дальше модель кодом
 FOTO_PX = 900
 VYSOTA_BEZ_RAZMERA_SM = 40.0         # декор, у которого не известно ни высоты, ни ширины
+TOLSHCHINA_KOVRA_SM = 1.0            # ковру вместо коробки — плоская плита: объёмом ковёр не делаем (слово владельца)
+KOVER_BEZ_RAZMERA_SM = 100.0         # сторона условной плиты, когда не известны ни Ш, ни Г
 
 
 def schitat_sboj(pas, imya: str, status: str) -> None:
@@ -137,16 +140,44 @@ def korobka_glb(kartinka: str | None, dst: str, sh: float, v: float, g: float) -
     scena.export(dst)
 
 
+def kover_bez_modeli(tovar, pas, dop: dict) -> tuple | None:
+    """Ковёр, которому put плоскость не построил (нет кадра `.kover.png` или Ш/Г): → (пометка, (Ш, толщина, Г), размер условный?). Иначе None."""
+    from . import kodom as KD
+    z = pas.zapis('put')
+    if not z or z['status'] not in ('ne_primenyaetsya', 'ne_proshla') or not KD.kover(rol(tovar.nomer, pas.d, dop)) or KD.est(tovar):
+        return None
+    if any(tovar.fayly.get(m) and os.path.isfile(tovar.fayly[m]) for m in MODELI):
+        return None
+    mery = {}
+    for rz in ((dop.get('razmery') or {}).get(tovar.nomer), (pas.d.get('vhod') or {}).get('razmery')):
+        for x in ('sh', 'g'):
+            try:
+                if float(rz[x]) > 0:
+                    mery.setdefault(x, float(rz[x]))
+            except (KeyError, TypeError, ValueError):
+                pass
+    net = []
+    if not (dop.get('vyrezki') and os.path.isfile(os.path.join(dop['vyrezki'], tovar.nomer.replace(':', '_', 1) + '.kover.png'))):
+        net.append('кадра')
+    if len(mery) < 2:
+        net.append('размера')
+    if not net:
+        return None
+    sh = mery.get('sh') or mery.get('g') or KOVER_BEZ_RAZMERA_SM
+    return 'не дошёл: нет ' + ' и '.join(net), (sh, TOLSHCHINA_KOVRA_SM, mery.get('g') or sh), len(mery) < 2
+
+
 def zakryt(tovar, pas, dop: dict, potolok: float, log=print) -> None:
     """Зовётся в конце прогона по каждому товару: нужна коробка — строим, появилась настоящая модель — снимаем запись."""
-    pochemu = pochemu_nuzhna(pas, tovar.fayly, potolok)
+    kover = kover_bez_modeli(tovar, pas, dop)
+    pochemu = kover[0] if kover else pochemu_nuzhna(pas, tovar.fayly, potolok)
     if not pochemu:
         if pas.d.pop('zapas', None) is not None:
             pas.zapisat()
         return
-    tri, neizvesten = razmery(tovar.nomer, pas.d, dop), False
+    tri, neizvesten = (kover[1], kover[2]) if kover else (razmery(tovar.nomer, pas.d, dop), False)
     dst = os.path.join(tovar.papka, FAJL)
-    kartinka = foto(tovar.nomer, tovar.fayly, dop)
+    kartinka = None if kover else foto(tovar.nomer, tovar.fayly, dop)      # плита: на торце в 1 см фото не видно
     if tri is None:
         from .. import dimless as DL
         if not DL.mozhno_bez_razmerov(rol(tovar.nomer, pas.d, dop)):

@@ -76,7 +76,7 @@ DEFAULTS = {
     'nizy_neyasen_povtor': True,       # низ неясен (мягкое/круглое): повтор с главной нижней гранью (как «поворот принят глазом»), итог судят сторожа
     'myagkie_prichiny': ('рябь на плоской грани',),     # причины forma_check, которые не ворота: в числа (forma_myagkie), не в отказ
     'legs_match_zhestko': False,       # сверка ножек с фото по маскам: пока только число в отчёт (неделя режима отчёта), «ворота» — по слову директора
-    'ploskie_roli': ('ковёр', 'картина', 'зеркало'),
+    'ploskie_roli': tuple(json.load(open(os.path.join(SCOUT, 'rules', 'asset-strategies.json'), encoding='utf-8'))['ploskie_roli']['forma']),
 }
 NE_MERIT_PRICHINY = ('низ неясен', 'не прочитан', 'affine', 'нет ширины/высоты/глубины', 'gltfpack')     # отказ apply, когда ИЗМЕРИТЬ нечем или сбоит инструмент, а не форма плоха
 

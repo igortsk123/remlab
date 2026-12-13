@@ -150,3 +150,14 @@ def test_iou_sama_s_soboj_i_povyornutaya(tmp_path):
     b = _korobka(tmp_path / 'b.glb', 0.2, 1.0, 1.0)
     assert SOV.sravnit_faily(a, a)['verdict'] == 'ok'
     assert SOV.sravnit_faily(a, b)['verdict'] == 'mimo'
+
+
+def test_obraz_zapisan_v_odnom_meste():
+    konveyer = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    s_obrazom = []
+    for imya in sorted(os.listdir(konveyer)):
+        if imya.startswith('shag_gen') and imya.endswith('.py'):
+            with open(os.path.join(konveyer, imya), encoding='utf-8') as f:
+                if 'mesh-pixal3d-trial@sha256:' in f.read():
+                    s_obrazom.append(imya)
+    assert s_obrazom == ['shag_gen.py']

@@ -312,3 +312,9 @@ def test_ovalnoe_steklo_v_volne_ne_perekraivaetsya(tmp_path):
     Image.fromarray(im).save(f)
     r = mp.analyse(f, 90, 90, 3.0, 'коричневый')
     assert r['glass_kind'] == 'эллипс', r['glass_kind']
+
+
+def test_spiski_ploskih_roley_iz_odnogo_json():
+    from tools.scout.konveyer import kodom, shag_forma
+    assert kodom.PLOSKIE == ('ковёр', 'ковер', 'плед', 'покрывало')
+    assert shag_forma.DEFAULTS['ploskie_roli'] == ('ковёр', 'картина', 'зеркало')

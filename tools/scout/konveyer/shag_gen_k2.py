@@ -10,7 +10,7 @@ import os
 
 from tools.scout.konveyer import shag_gen as G
 
-OBRAZ = 'ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:3d554a2a9c63ab1482cae907b4f52c34347452ca67cb51efb83e5dd14950e204'
+OBRAZ = G.IMAGE
 TOLKO_ITOG = 'PIXTEX_D3D_TOLKO_ITOG'       # машина отдаёт только итог (без пробных этапов, −110 МБ на товар); результат тот же — в хеш входа не входит
 NASTROJKI = {'gen_image': OBRAZ,
              'gen_worker_env': {'PIXTEX_SHAPE_FROM': 'comfy-d3d', 'PIXTEX_COMFY_QUANT': 'int8', 'PIXTEX_D3D_FETCH': '1', TOLKO_ITOG: '1'},
