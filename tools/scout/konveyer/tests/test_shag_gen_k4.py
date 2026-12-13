@@ -305,7 +305,7 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
-    assert b.pop('dop') == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4'} and 'dop' not in a   # настройки конвейера — не расхождение шагов
+    assert b.pop('dop') == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1} and 'dop' not in a   # настройки конвейера — не расхождение шагов
     b.pop('_dop')
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')

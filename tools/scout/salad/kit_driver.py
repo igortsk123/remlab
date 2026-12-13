@@ -650,7 +650,8 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     if not (method == 'GET' or is_create or path.endswith(('/start', '/stop'))):                 # T-20261212-17 п.4: повтор только GET и /start|/stop; создание — с поиском по имени (выше);
         c0, r0 = _api_call(MG, path, method, body)                                               # прочий POST (задание) — один вызов, повтор вслепую = двойная генерация; задание шлёт `post_job`
         return c0, r0, 0
-    if is_create or (method == 'POST' and path.endswith('/start')):          # T-20261124-58: предел живых машин — перед КАЖДЫМ create/start, под общим замком
+    if (is_create or (method == 'POST' and path.endswith('/start'))) and not getattr(MG, 'svoy_predel', False):   # T-20261124-58: предел живых машин Salad — перед КАЖДЫМ create/start,
+        # под общим замком; площадка со своими воротами (`clore/clore_driver.CloreMG`) мест Salad не занимает и в них не упирается (владелец TG 5968)
         okc, why = ceiling_admit(MG, name, (int(body.get('replicas') or 1) if isinstance(body, dict) else 1) if is_create else None)
         say_fn(why)
         if not okc:

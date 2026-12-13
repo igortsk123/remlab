@@ -766,11 +766,9 @@ def cost_usd(running_s: float, price: float, reserve_s: float = 60.0) -> float:
 TRELLIS_PIP_PIN = "transformers==4.56.2"
 
 
-def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
-    """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
-    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
-    `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
-    import zlib
+def worker_source(path: str | None = None, mv: bool = False) -> bytes:
+    """Исходник воркера, который едет на машину: Salad — сжатым в env (`worker_command`), Clore — файлом по ssh (`clore/clore_driver.py`).
+    `mv` — путь «несколько фото»: файла `mv_weights.json` рядом с воркером там нет, список весов дописывается в начало кода."""
     src = open(path or os.path.join(HERE, 'worker_trellis.py'), 'rb').read()
     if mv:
         with open(os.path.join(HERE, 'mv_weights.json'), encoding='utf-8') as f:
@@ -779,6 +777,15 @@ def worker_command(path: str | None = None, python: str = 'python', pre: str = '
         i = src.find(b'\nfrom __future__ ')                                          # `from __future__` обязан остаться первым
         i = src.index(b'\n', i + 1) + 1 if i >= 0 else 0
         src = src[:i] + f'_MVW_S_KODOM = {w!r}\n'.encode() + src[i:]
+    return src
+
+
+def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
+    """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
+    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
+    `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
+    import zlib
+    src = worker_source(path, mv)
     z = base64.b64encode(zlib.compress(src, 9)).decode()
     code = "import base64,os,zlib;exec(zlib.decompress(base64.b64decode(os.environ['TRIAL_WORKER_Z'])).decode())"
     if pre:        # сперва подготовка (pip с повторами), затем воркер процессом-заменой (exec), чтобы сигналы и код выхода шли воркеру
