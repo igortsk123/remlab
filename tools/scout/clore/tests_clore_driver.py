@@ -264,6 +264,17 @@ ok('деньги серию не обрывают: берутся все 3 за�
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
+print('[3ж] расход строкой раз в час и при снятии (TG 6165)')
+bylo, D.RASHOD_KAZHDYE_S = D.RASHOD_KAZHDYE_S, 300
+try:
+    r = go(stoit=True)
+finally:
+    D.RASHOD_KAZHDYE_S = bylo
+stroki = [x.split('\t') for x in open(os.path.join(r.m.papka, 'rashod.tsv'), encoding='utf-8').read().splitlines() if not x.startswith('#')]
+dengi = [float(x[5]) for x in stroki]
+ok('строка раз в срок и одна при снятии, суммы растут, последняя — итог заказа', D.RASHOD_KAZHDYE_S == 3600 and len(stroki) >= 4 and [x[6] for x in stroki[:-1]] == ['идёт'] * (len(stroki) - 1)
+   and stroki[-1][6].startswith('снят') and dengi == sorted(dengi) and abs(dengi[-1] - r.m.trata()) < 0.001, f'{stroki} {r.m.trata()}')
+
 print('[3е] чёрный список (директор 13.12): общий .txt и прежний .tsv, отсев в podhodyat, драйвер дописывает в .txt')
 sp = tempfile.mkdtemp(prefix='cd-')
 open(os.path.join(sp, 'chernyj-spisok.tsv'), 'w', encoding='utf-8').write('# старое\n1\t13.12 10:30\tне встал\n')

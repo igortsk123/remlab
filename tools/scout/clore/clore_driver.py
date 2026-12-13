@@ -65,6 +65,8 @@ ZAKAZOV_PODRYAD_MAX = 3                                # подряд без с�
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
 KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
+RASHOD_KAZHDYE_S = 3600                                # расход строкой раз в час (владелец TG 6165: потолка нет — видно, куда идут деньги)
+RASHOD = 'rashod.tsv'
 KARTA_SBOEV_MAX = 3                                    # nvidia-smi не отвечает разумно столько раз подряд — машина негодна
 MERTVA_S = 300.0
 BEZ_HODA_S = 1800.0
@@ -428,6 +430,7 @@ class CloreMashina:
         self.net = 0
         self.karta_ok = False
         self.karta_sboy, self.minut_vhoda = 0, 0.0
+        self.rashod_t = None
         self.metki: dict = {}
         self._puls_stop = threading.Event()
 
@@ -442,6 +445,20 @@ class CloreMashina:
 
     def trata(self) -> float:
         return 0.0 if self.t0 is None else self.vremya_usd() + KOMISSIYA_USD
+
+    def stroka_rashoda(self, sobytie: str) -> None:
+        """Строка расхода в журнал прогона и в общий `rashod.tsv`; не записалась — машине это не помеха."""
+        minut = 0.0 if self.t0 is None else ((self.t1 if self.t1 is not None else self.clock()) - self.t0) / 60
+        self.say(f'расход: машина {self.server["id"]} «{self.osnova}», заказ {self.oid}: {minut:.0f} мин × {self.cena_h:.3f} долл/ч = {self.trata():.3f} долл. с комиссией ({sobytie})')
+        try:
+            path = os.path.join(self.papka, RASHOD)
+            with zamok(self.papka):
+                novyj = not os.path.exists(path)
+                with open(path, 'a', encoding='utf-8') as f:
+                    f.write(('# когда\tконвейер\tсервер\tзаказ\tминут\tдолл (нарастающим по заказу)\tсобытие\n' if novyj else '')
+                            + f'{data_london()}\t{self.osnova}\t{self.server["id"]}\t{self.oid}\t{minut:.0f}\t{self.trata():.3f}\t{sobytie}\n')
+        except OSError as e:
+            self.say('rashod.tsv не записан:', type(e).__name__)
 
     def status(self) -> str:
         return 'running' if self.otpravlen and not self.snyat_ok else 'stopped'
@@ -528,6 +545,7 @@ class CloreMashina:
         self._puls_stop.set()
         self.zapisat()
         self.say(f'заказ {self.oid} снят, траты ≈{self.trata():.3f} долл')
+        self.stroka_rashoda('снят' + (f': {self.prichina}' if self.prichina else ''))
         return True
 
     # — вход на машину —
@@ -603,6 +621,11 @@ class CloreMashina:
         if not self.otpravlen or self.snyat_ok:
             return None
         t = self.clock()
+        if self.rashod_t is None:
+            self.rashod_t = self.t0
+        if t - self.rashod_t >= RASHOD_KAZHDYE_S:
+            self.rashod_t = t
+            self.stroka_rashoda('идёт')
         try:
             if self.oid is None and self.najti() is None:
                 o = {}
