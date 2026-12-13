@@ -168,4 +168,8 @@ def run(tovar, kontekst):
     F.proverka_naklona(rez, kar, tovar, status_glazom='ne_proshla')
     F.proverka_sverhu(rez, kar, tovar)
     F.po_resheniyu_cheloveka(rez, tovar, kontekst)
+    K.otmetit_net_klyucha(rez, rez.chisla.get('shagi_postanovki'))
     return rez
+
+
+nuzhen_klyuch = PS.nuzhen_klyuch                        # run.py: без ключа пачку не начинать

@@ -88,6 +88,11 @@ def proverit_pasport(d: dict) -> list[str]:
                 bad.append(f'шаг {im}: выход {imya_f} без [путь, sha]')
     if d['itog'].get('status') not in K.STATUSY_ITOGA:
         bad.append(f'итог: статус {d["itog"].get("status")!r}')
+    if d['itog'].get('status') != 'gotovo' and not str(d['itog'].get('prichina', '')).strip():
+        bad.append(f'итог {d["itog"].get("status")} без причины')
+    for p in d['popytki']:
+        if not str(p.get('prichina', '')).strip():
+            bad.append(f'попытка {p.get("nomer")}: «повтор не удался» без причины')
     if d['itog'].get('status') == 'gotovo':
         for z in d['shagi']:
             if z.get('status') not in K.ZACHTENO:

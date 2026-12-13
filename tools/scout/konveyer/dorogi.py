@@ -78,6 +78,18 @@ def oborvannye(spisok: list) -> list[dict]:
     return [{'doroga': d['doroga'], 'shag': o['shag'], 'tovarov': o['tovarov'], 'iz': d['tovarov'], 'prichina': o['prichina']} for d in spisok for o in d['obryvy']]
 
 
+def vosklicaniya(spisok: list, imena: dict | None = None) -> list[str]:
+    """Те же ❗, что на странице (`stroka`), коротко — для `schet.txt`."""
+    out = []
+    for d in spisok:
+        if d['tovarov'] and d['obryvy']:
+            o = d['obryvy'][0]
+            out.append(f'❗ дорога «{d["doroga"]}» оборвана на шаге {(imena or {}).get(o["shag"], o["shag"])} ({o["tovarov"]})')
+        elif d['tovarov'] and not d['doshlo']:
+            out.append(f'❗ дорога «{d["doroga"]}»: не дошёл ни один из {d["tovarov"]}')
+    return out
+
+
 def stroka(spisok: list) -> str:
     """Одна строка на конвейер — для страницы и лога."""
     chasti = []

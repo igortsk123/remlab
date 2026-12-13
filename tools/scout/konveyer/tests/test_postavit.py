@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import trimesh
 
+from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import na_polu as NP
 from tools.scout.konveyer import postavit as PS
 from tools.scout.konveyer import stranica_konvejerov as P
@@ -88,15 +89,46 @@ def test_prinyataya_glazom_ne_brak():
     assert 'проверено глазом' in P.podpis_postavki({'opora': False, 'vid': 'ok', 'proverka': 'глазами (владелец)'})
 
 
+def test_schet_na_proverke_razlozhen_i_dorogi(tmp_path):
+    n = ['112923:2000000000000000000%d' % i for i in range(1, 8)]
+    mod = lambda **kw: {'versii': {'x': dict({'sha': 'x', 'vid': '?', 'src': '/p/m.glb', 'odobrena': False, 'kogda': 1.0, 'pochemu': '', 'iz_pasporta': True}, **kw)}}   # noqa: E731
+    z = lambda imya, status='proshla', prichina='': {'imya': imya, 'status': status, 'prichina': prichina}                                                             # noqa: E731
+    pas = lambda *shagi: {'put': {'put': 'odno'}, 'shagi': list(shagi)}                                                                                                # noqa: E731
+    tovary = {
+        n[0]: dict(mod(pochemu=P.PREZHNYAYA), pasport=pas(z('gen'))),                                          # ждёт глаза: решение было по прежней модели
+        n[1]: dict(mod(), pasport=pas(z('gen'), z('forma', 'ne_provereno', 'глазом: вмятины'))),              # ждёт глаза: форму решает глаз
+        n[2]: dict(mod(), pasport=pas(z('gen'), z('forma', 'ne_provereno', 'диск'), z('cvet', 'ne_provereno', 'не запускался'))),
+        n[3]: dict(mod(), pasport=pas(z('gen'), z('forma'), z('cvet', 'ne_provereno', 'диск'), z('upak', 'ne_provereno', 'не запускался'))),
+        n[4]: mod(iz_pasporta=False),                                                                          # сырая модель пачки — без паспорта
+        n[5]: {'versii': {}, 'pochemu': 'Не дошёл:\tнет\nразмера.'},
+    }
+    s = P.schet_spiska(n, tovary)
+    assert s['zhdet'] == {'glaz': 2, 'forma': 1, 'cvet': 1, 'pasport': 1} and sum(s['zhdet'].values()) == s['proverka'] == 5
+    stroka = P.stroka_scheta('k1', s, 7)
+    assert 'на проверке 5 (ждёт глаза 2; ждёт шага 2: форма 1, цвет 1; без паспорта 1) · не дошёл 2' in stroka
+    assert '❗ дорога «одно фото» оборвана на шаге цвет (2)' in stroka, stroka                                    # та же ❗, что на странице
+    P.pisat_schet(str(tmp_path), {'k1': s}, 7)
+    assert (tmp_path / 'nedostayet-k1.txt').read_text(encoding='utf-8') == f'{n[5]}\tНе дошёл: нет размера.\n{n[6]}\tНе дошёл: в этом конвейере ещё не запускали.\n'
+    assert K.chitat_spisok(str(tmp_path / 'nedostayet-k1.txt')) == [n[5], n[6]]                               # прогон читает его как список
+
+
+def test_nedostayet_bez_prichiny_padenie(tmp_path):
+    n = '112923:30000000000000000001'
+    s = P.schet_spiska([n], {n: {'versii': {}, 'pochemu': ''}})
+    with pytest.raises(ValueError, match='без причины'):
+        P.pisat_schet(str(tmp_path), {'k1': s}, 1)
+    assert not (tmp_path / 'nedostayet-k1.txt').exists()
+
+
 def test_schet_spiska(tmp_path):
     a, b, c = ('112923:1000000000000000000%d' % i for i in (1, 2, 3))
     v = lambda vid, src, odobrena=False: {'sha': src, 'vid': vid, 'src': src, 'odobrena': odobrena, 'kogda': 1.0}                 # noqa: E731
-    tovary = {a: {'versii': {'x': v('brak', '/p/kodom/m.glb')}}, b: {'versii': {'y': v('ok', '/p/k1/m.glb', True)}}, c: {'versii': {}}}
+    tovary = {a: {'versii': {'x': v('brak', '/p/kodom/m.glb')}}, b: {'versii': {'y': v('ok', '/p/k1/m.glb', True)}}, c: {'versii': {}, 'pochemu': 'Не дошёл: нет фото.'}}
     s = P.schet_spiska([a, b, c], tovary)
     assert (s['modelej'], s['goden'], s['brak'], s['proverka'], s['kodom'], s['nedostayet']) == (2, 1, 1, 0, 1, [c])
     P.pisat_schet(str(tmp_path), {'k1': s}, 3)
     assert (tmp_path / 'schet.txt').read_text(encoding='utf-8') == 'к1 2/3 · годен 1 · брак 1 · на проверке 0 · не дошёл 1 · кодом 1\n'
-    assert (tmp_path / 'nedostayet-k1.txt').read_text() == c + '\n'
+    assert (tmp_path / 'nedostayet-k1.txt').read_text(encoding='utf-8') == c + '\tНе дошёл: нет фото.\n'
 
 
 def test_sborka_so_spiskom(tmp_path):
@@ -108,7 +140,7 @@ def test_sborka_so_spiskom(tmp_path):
     assert itog['k4']['iz_spiska']['ne_doshel'] == 1
     html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
     assert 'к4 0/1' in html and 'ещё не запускали' in html
-    assert (tmp_path / 'schet' / 'nedostayet-k4.txt').read_text() == n + '\n'
+    assert (tmp_path / 'schet' / 'nedostayet-k4.txt').read_text(encoding='utf-8') == n + '\tНе дошёл: в этом конвейере ещё не запускали.\n'
 
 
 def test_podpis():

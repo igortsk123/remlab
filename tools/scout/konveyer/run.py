@@ -142,6 +142,24 @@ def najti_shag(imya: str, cfg_shaga: dict, podmena: dict | None = None):
     return f, f'{cfg_shaga.get("versiya", "0")}-{sha_modulya(mod)}', ''
 
 
+def klyuch_shlyuza_est() -> bool:
+    from tools.scout import env_keys
+    return bool(env_keys.get('VERCEL_AI_GATEWAY_KEY', legacy=()))          # значение не печатается и никуда не пишется
+
+
+def shagi_bez_klyucha(cfg: dict) -> list[str]:
+    """Шаги, которым нужен ключ шлюза (`nuzhen_klyuch` модуля), когда ключа нет."""
+    nuzhny = []
+    for imya in cfg['poryadok']:
+        try:
+            f = getattr(importlib.import_module(cfg['shagi'][imya]['modul']), 'nuzhen_klyuch', None)
+        except Exception:  # noqa: BLE001 — сбой импорта назовёт сам прогон (`najti_shag`)
+            continue
+        if f and f():
+            nuzhny.append(imya)
+    return [] if not nuzhny or klyuch_shlyuza_est() else nuzhny
+
+
 class Zamok:
     """Замок прогона: файл с pid. Живой владелец — отказ; мёртвый (процесса нет) — забираем."""
 
@@ -970,6 +988,10 @@ def main(argv=None) -> int:
         return 2
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
+        return 2
+    bez_klyucha = shagi_bez_klyucha(cfg)
+    if bez_klyucha:                                                 # и с --suho: постановка спрашивает нейросеть о спорном перёде
+        print(f'ОТКАЗ: {K.NET_KLYUCHA} — шагу {", ".join(bez_klyucha)} нужен VERCEL_AI_GATEWAY_KEY, пачка не начата', file=sys.stderr)
         return 2
     potolok_pravil = pravila_partii(cfg['konvejer'])[0]
     potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
