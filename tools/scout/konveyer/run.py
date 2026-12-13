@@ -11,9 +11,9 @@
   только без машины: платный шаг после брака не запускается, даже если назван. Нужного файла нет — берётся запасной по `zamena_vhoda`.
 • МОДЕЛЬ КОДОМ (`zapas.py`): отказ put, два сбоя gen, потолок денег — в конце прогона коробка по размеру с фото и пометка «не дошёл: шаг — почему» (не «готово»).
 • ВОРОТА `--vorota` (`vorota.py`): первая модель нейросети — на глаз; без ответа «годна» остальные не запускаются (код выхода 4).
-• Платная ПАРТИЯ (≥ vorota_ot_tovarov) — только из main без правок в коде (код выхода 5), с воротами и общим потолком конвейера по всем папкам (schet.py).
-  Проба меньше — можно из ветки, в сводке `proba_ne_s_main`. Числа — rules/konvejery-75.json.
-• Потолок денег `--potolok` (долл., на папку прогона; у партии он же общий на конвейер по всем папкам): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
+• ПАРТИЯ — товары конвейера, а не одна команда (`partiya.py`, внутри `vypolnit` — мелкие прогоны, поток и прямой вызов тоже): набралось ≥ vorota_ot_tovarov без «годна» — ворота;
+  набралось столько не из main без правок — отказ (код выхода 5); меньше — проба из ветки, в сводке `proba_ne_s_main`. Тариф — только low (код выхода 2). Числа — rules/konvejery-75.json.
+• Потолок денег `--potolok` (долл., на папку прогона; поверх него — общий на конвейер по всем папкам, для любого платного прогона): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
 • Замок по СПИСКУ (`zamok.py`): товар того же конвейера (имя файла шагов) не считается двумя прогонами сразу даже из разных папок — отказ, код выхода 3.
@@ -52,6 +52,7 @@ from .. import remlab_tmp as RTMP
 from . import kodom as KD
 from . import kontrakt as K
 from . import pamyat as PM
+from . import partiya as PT
 from . import pasport as P
 from . import schet as SCH
 from . import vorota as VR
@@ -73,6 +74,14 @@ def pravila_partii(konvejer: str) -> tuple:
         pr = json.load(f)
     po = {x['klyuch']: float(x['potolok_dollary']) for x in pr['konvejery']}
     return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov']), pr['schet_deneg']
+def _prichina_ne_main() -> str:
+    return K.ne_s_main()
+
+
+def _papki_konvejera(klyuch: str) -> list:
+    return SCH.papki_konvejera(klyuch)
+
+
 LOCK = '.konveyer.lock'
 IMYA_TMP = '.tmp'                                   # с точкой: маски «*/*.glb» (счётчики моделей) её не видят
 PLOHIE_DLYA_TMP = ('/tmp', '/dev/shm', '/mnt/hdd')  # tmpfs с квотой и переполненный диск: прогону оттуда временное не заводим
@@ -800,13 +809,26 @@ def vremennoe_progona(papka: str):
 
 
 def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = None, log=print) -> dict:
-    """Весь список. → сводка (пишется в svodka.json)."""
-    itogi = [0, {}]
+    """Весь список. → сводка (пишется в svodka.json). Платный прогон — через ворота партии и общий счёт денег конвейера (`partiya.py`)."""
     if kontekst.dop is None:
         kontekst.dop = {}
     for k, v in (cfg.get('dop') or {}).items():                                    # настройки конвейера из файла шагов (к3, к4: цвет только по частям); --dop главнее
         kontekst.dop.setdefault(k, v)
     nomera = list(nomera)
+    PT.proverit_tarif(kontekst.dop)
+    if kontekst.suho or kontekst.potolok <= 0:
+        return _vypolnit(nomera, kontekst, cfg, podmena, log)
+    imya = cfg.get('konvejer', 'shagi')
+    potolok_pravil, vorota_ot, papka_scheta = pravila_partii(imya)
+    klyuch = KLYUCH_KONVEJERA.get(imya, imya)
+    kopiya = os.path.realpath(os.path.join(os.path.dirname(K.__file__), '..', '..', '..'))
+    with PT.vorota_i_dengi(nomera, kontekst, klyuch, potolok_pravil, vorota_ot, papka_scheta, kopiya, _prichina_ne_main(),
+                           potracheno_v_papke, _papki_konvejera(klyuch), log):
+        return _vypolnit(nomera, kontekst, cfg, podmena, log)
+
+
+def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
+    itogi = [0, {}]
     platnyj = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
     with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
@@ -889,21 +911,10 @@ def main(argv=None) -> int:
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
         return 2
-    potolok_pravil, vorota_ot, papka_scheta = pravila_partii(cfg['konvejer'])
+    potolok_pravil = pravila_partii(cfg['konvejer'])[0]
     potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
     if a.potolok is not None and a.potolok > potolok_pravil:
         print(f'потолок {a.potolok:g} долл. срезан до {potolok_pravil:g}: число конвейера — в rules/konvejery-75.json')
-    partiya = not a.suho and potolok > 0 and len(nomera) >= vorota_ot               # партия, а не проба
-    if not a.suho and potolok > 0:
-        net = K.ne_s_main()
-        if net and partiya:
-            print('ОТКАЗ: платная партия только с main (владелец TG 5677): ' + net, file=sys.stderr)
-            return 5
-        if net:                                                                     # проба из ветки можна (P-061: сперва 1 товар до вливания) — с пометкой в сводке
-            print('проба не из main: ' + net)
-            dop['proba_ne_s_main'] = net
-        if partiya:                                                                 # сперва первая модель на глаз (dop vorota=false — осознанно без)
-            dop.setdefault('vorota', True)
     if a.vorota:
         dop['vorota'] = True
     glaz_v_dop(dop, a.suho)
@@ -914,25 +925,21 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    klyuch = KLYUCH_KONVEJERA.get(cfg['konvejer'], cfg['konvejer'])
-    schet = SCH.dolya(papka_scheta, klyuch, a.papka, potolok_pravil, potolok, potracheno_v_papke, SCH.papki_konvejera(klyuch)) \
-        if partiya else contextlib.nullcontext((potolok, ''))
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
-        with schet as (potolok, stroka_scheta):
-            if stroka_scheta:
-                print(stroka_scheta)
-            kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
-            try:
-                svodka = vypolnit(nomera, kontekst, cfg)
-            except (ZamokError, ZT.ZanyatoError) as e:
-                print('ОТКАЗ:', e, file=sys.stderr)
-                return 3
-            except VR.VorotaStop as e:
-                print('СТОП:', e, file=sys.stderr)
-                return 4
-    except SCH.Zanyato as e:
+        svodka = vypolnit(nomera, kontekst, cfg)
+    except PT.TarifVyshe as e:
+        print('ОШИБКА:', e, file=sys.stderr)
+        return 2
+    except (ZamokError, ZT.ZanyatoError, SCH.Zanyato) as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 3
+    except VR.VorotaStop as e:
+        print('СТОП:', e, file=sys.stderr)
+        return 4
+    except PT.NeSMain as e:
+        print('ОТКАЗ:', e, file=sys.stderr)
+        return 5
     print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл., '
           f'{"--suho " if a.suho else ""}сводка {os.path.join(kontekst.papka_progona, "svodka.json")}')
     return 0

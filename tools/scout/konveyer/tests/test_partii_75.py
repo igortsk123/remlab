@@ -48,12 +48,15 @@ def test_ne_s_main(tmp_path, monkeypatch):
     assert 'origin/main' in K.ne_s_main(str(tmp_path)), 'коммит, которого нет в main'
 
 
-def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.json'):
+BOEVYE_PRAVILA = os.path.join(os.path.dirname(R.__file__), '..', 'rules', 'konvejery-75.json')
+
+
+def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.json', s=0):
     sp, df = tmp_path / 'spisok.txt', tmp_path / 'dop.json'
-    sp.write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(n)), encoding='utf-8')
+    sp.write_text(''.join(f'112923:{10000000000000000000 + i}\n' for i in range(s, s + n)), encoding='utf-8')
     df.write_text(json.dumps({'glaz': False, **(dop or {})}), encoding='utf-8')
     vidno = []
-    with open(R.PRAVILA_PARTII, encoding='utf-8') as f:
+    with open(BOEVYE_PRAVILA, encoding='utf-8') as f:
         pr = json.load(f)
     pr['schet_deneg'] = str(tmp_path / 'schet')                        # общий счёт — во временной папке, не в боевой
     (tmp_path / 'pravila.json').write_text(json.dumps(pr), encoding='utf-8')
@@ -61,8 +64,9 @@ def _zapusk(tmp_path, monkeypatch, n, *klyuchi, net='', dop=None, shagi='shagi.j
     if not os.path.exists(tmp_path / 'stranica.json'):                    # папки страницы конвейера — тоже не боевые
         (tmp_path / 'stranica.json').write_text(json.dumps({'konvejery': []}), encoding='utf-8')
     monkeypatch.setattr(SCH, 'NASTROJKA_STRANICY', str(tmp_path / 'stranica.json'))
-    monkeypatch.setattr(R.K, 'ne_s_main', lambda: net)
-    monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: vidno.append(k) or {'tovarov': n, 'itogi': {}, 'potracheno': 0.0})
+    monkeypatch.setattr(R, '_prichina_ne_main', lambda: net)
+    monkeypatch.setattr(R, '_papki_konvejera', SCH.papki_konvejera)
+    monkeypatch.setattr(R, '_vypolnit', lambda nomera, k, *a: vidno.append(k) or {'tovarov': n, 'itogi': {}, 'potracheno': 0.0})
     rc = R.main(['--spisok', str(sp), '--papka', str(tmp_path / 'p'), '--dop', str(df), '--shagi', os.path.join(os.path.dirname(R.__file__), shagi), *klyuchi])
     return rc, vidno[0] if vidno else None
 
@@ -85,6 +89,38 @@ def test_potolok_iz_pravil_i_vorota_partii(tmp_path, monkeypatch):
     assert _zapusk(tmp_path, monkeypatch, 10)[1].dop['vorota'] is True
     assert _zapusk(tmp_path, monkeypatch, 10, dop={'vorota': False})[1].dop['vorota'] is False
     assert 'vorota' not in _zapusk(tmp_path, monkeypatch, 10, '--suho')[1].dop
+
+
+def test_melkie_progony_iz_vetki_schitayutsya_partiej(tmp_path, monkeypatch, capsys):
+    """Починка № 2: 10 прогонов по одному товару из ветки — на десятом отказ; повтор того же товара счёт не растит; прямой вызов `vypolnit` — тоже."""
+    for i in range(9):
+        assert _zapusk(tmp_path, monkeypatch, 1, net='ветка', s=i)[0] == 0, i
+    assert _zapusk(tmp_path, monkeypatch, 1, net='ветка', s=0)[0] == 0, 'тот же товар — не новый'
+    rc, k = _zapusk(tmp_path, monkeypatch, 1, net='ветка', s=9)
+    assert rc == 5 and k is None and 'только с main' in capsys.readouterr().err
+    kt = K.Kontekst(papka_progona=str(tmp_path / 'pryamo'), potolok=1.0)
+    with pytest.raises(R.PT.NeSMain):
+        R.vypolnit(['112923:10000000000000000099'], kt, R.zagruzit_konfig(), log=lambda s: None)
+    assert _zapusk(tmp_path, monkeypatch, 1, s=9)[0] == 0, 'из main — идёт'
+
+
+def test_vorota_posle_desyati_tovarov_melkimi_progonami(tmp_path, monkeypatch):
+    """Из main по одному: на десятом товаре нужны ворота; «годна» обнуляет счёт."""
+    for i in range(9):
+        assert 'vorota' not in _zapusk(tmp_path, monkeypatch, 1, s=i)[1].dop, i
+    assert _zapusk(tmp_path, monkeypatch, 1, s=9)[1].dop['vorota'] is True
+    (tmp_path / 'p').mkdir(exist_ok=True)
+    (tmp_path / 'p' / 'vorota-otvet.txt').write_text('годна\n', encoding='utf-8')
+    assert _zapusk(tmp_path, monkeypatch, 1, s=10)[1].dop['vorota'] is True, 'счёт ещё полон — ворота (пройдены по ответу)'
+    assert 'vorota' not in _zapusk(tmp_path, monkeypatch, 1, s=11)[1].dop
+
+
+def test_tarif_vyshe_low_otkaz(tmp_path, monkeypatch, capsys):
+    """Починка № 3 (TG 5947): любая ступень выше low — отказ, и всухую тоже."""
+    for dop in ({'gen_tier': 'medium'}, {'k3_tier_formy': 'high'}, {'k3_tier_kraski': 'batch'}):
+        rc, k = _zapusk(tmp_path, monkeypatch, 1, '--suho', dop=dop)
+        assert rc == 2 and k is None and 'тариф только low' in capsys.readouterr().err, dop
+    assert _zapusk(tmp_path, monkeypatch, 1, '--suho', dop={'gen_tier': 'low', 'k3_tier_formy': None})[0] == 0
 
 
 def test_cvet_tolko_po_chastyam_u_k3_k4(tmp_path):
@@ -143,7 +179,7 @@ def test_partiya_beryot_potolok_iz_obshchego_scheta(tmp_path, monkeypatch, capsy
         pass
     assert _zapusk(tmp_path, monkeypatch, 10)[1].potolok == 0.5
     assert 'деньги конвейера k1' in capsys.readouterr().out
-    assert _zapusk(tmp_path, monkeypatch, 9)[1].potolok == 3.0, 'проба — под своим потолком на папку'
+    assert _zapusk(tmp_path, monkeypatch, 9)[1].potolok == 0.5, 'мелкий прогон — под тем же счётом конвейера'
 
 
 def test_v_schyote_vse_papki_stranicy_konvejera(tmp_path, monkeypatch, capsys):
