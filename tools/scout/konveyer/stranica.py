@@ -61,6 +61,7 @@ ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_drive
     'zakaza_net': 'сервер перестал отвечать',
     'zakaz_ne_poyavilsya': 'сервер не запустился',
 }
+PERESOBRAT = 'Пересобрать: модель сделана без проверки на непрокраску — не показываем.'
 GRUPPY = (  # порядок на странице; (ключ, заголовок, пояснение)
     ('gotovo', 'Прошли проверки — посмотреть глазами', 'Программа ошибок не нашла. Годится или нет — решаем глазами.'),
     ('forma', 'Брак: форма', 'Модель есть, но она не похожа на товар.'),
@@ -283,6 +284,38 @@ def model_tovara(spisok: list) -> tuple[str, str, str] | None:
     return None
 
 
+def est_shag_dozalivka(konvejer: str) -> bool:
+    """Есть ли в цепочке конвейера шаг «dozalivka» (к3, к5 — красит генератор). `konvejer` — ключ вкладки (`k3`) или `konvejer` из svodka.json прогона (`shagi-k3`)."""
+    if not konvejer:
+        return False
+    imya = konvejer if konvejer.startswith('shagi') else 'shagi' if konvejer == 'k1' else f'shagi-{konvejer}'
+    return 'dozalivka' in ((chitat_json(os.path.join(HERE, imya + '.json')) or {}).get('poryadok') or [])
+
+
+def konvejer_progona(papka_tovara: str) -> str:
+    """Каким конвейером посчитан прогон: `svodka.json` рядом с товарами; нет её (прогон идёт или оборван) — копия shagi*.json там же."""
+    progon = os.path.dirname(papka_tovara)
+    k = (chitat_json(os.path.join(progon, 'svodka.json')) or {}).get('konvejer')
+    if k:
+        return str(k)
+    kopii = glob.glob(os.path.join(progon, 'shagi*.json'))
+    return os.path.basename(kopii[0])[:-5] if len(kopii) == 1 else ''
+
+
+def est_zapis_dozalivki(d: dict) -> bool:
+    """Паспорт знает о проверке на непрокраску: запись шага «dozalivka» есть, или модель строит код (красить нечему)."""
+    return (d.get('put') or {}).get('put') == 'kod' or any(z.get('imya') == 'dozalivka' for z in d.get('shagi') or [])
+
+
+def nado_peresobrat(spisok: list) -> bool:
+    """Показываемая модель крашена конвейером с шагом «dozalivka», а записи о нём в её паспорте нет — модель не показываем (P-068, директор 13.12)."""
+    m = model_tovara(spisok)
+    if not m:
+        return False
+    d = next((x for papka, x in reversed(spisok) if papka == m[2]), None)
+    return d is not None and est_shag_dozalivka(konvejer_progona(m[2])) and not est_zapis_dozalivki(d)
+
+
 def legkaya_kopiya(src: str, dst: str) -> tuple[bool, str]:
     """Копия ≤5 МБ для просмотра на странице; маленький файл — как есть."""
     if os.path.getsize(src) <= LIM:
@@ -375,6 +408,8 @@ def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: boo
     if not m:
         return ''
     vid, src, papka = m
+    if nado_peresobrat(spisok):
+        return f'<div class=r>{PERESOBRAT}</div>'
     baza = f'{nomer.replace(":", "_", 1)}-{K.sha_fayla(src)[:12]}'
     os.makedirs(os.path.join(out, 'modeli'), exist_ok=True)
     jpg = f'modeli/{baza}-kadry.jpg'
@@ -463,8 +498,10 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
         if k not in vse:
             gr['prochee'].append(f'<div class=row data-g=prochee data-n="{esc(k)}"><b>{esc(kart.get("name") or k)}</b><div class=r>Не запускали.</div></div>')
             continue
-        _, d, _ = vybrat_pasport(vse[k])
+        papka, d, _ = vybrat_pasport(vse[k])
         g, nadpis = razobrat(d, kart.get('role') or '')
+        if g == 'gotovo' and nado_peresobrat([(papka, d)]):          # «прошли проверки» без проверки на непрокраску — неправда
+            g, nadpis = 'vrabote', PERESOBRAT
         if g == 'gen' and model_tovara(vse[k]):                       # «машина не дала модель» при лежащей модели прежней попытки — неправда
             g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
         gr[g].append(stroka(k, g, nadpis, vse[k], d, kart, out, vyrezki, kadry))
