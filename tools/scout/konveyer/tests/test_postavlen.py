@@ -11,6 +11,8 @@ import trimesh
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, 'tools', 'scout')]
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_postavlen')
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import postanovka as PO  # noqa: E402
