@@ -2205,9 +2205,11 @@ const TRI_GREY={soft:'#B4B4B2', pad:'#CFCFCD', wood:'#BDBDBB', white:'#E4E4E2', 
 const trIconPal=(goods,etazhi)=>etazhi?TRI_DEF:(goods?TRI_WARM:TRI_GREY);
 // НА КУХНЕ — ОДНА МОЙКА И ОДНА ПЛИТА (лист e007, 13.12: значок рисовал их на «ряду» и на «плече» порознь). Нейросеть называет только куски гарнитура,
 // мойку и плиту рисуем мы — значит, и считаем по кухне (`kom` — комната предмета из trPlanLayout). Мойка — на куске ближе к ванне или унитазу (стояк),
-// плита — на другом (другого нет — там же); отдельная раковина в кухне = мойка уже есть. Куски короче трёх модулей и колонна техники не несут.
+// плита — на другом (другого нет — там же); отдельная раковина в кухне = мойка уже есть. Куски короче трёх модулей (1,5 м) и колонна техники не несут,
+// а нет ни одного длинного — плита и мойка на самом длинном рядом; не влезают (модуль мойки 45 см + плиты 60 см, lib/viewer3d/kits/kitchen-checks.ts) — только мойка.
 const trKuhKusok=it=>String(it.type||'').indexOf('кухня')===0;
 const trKuhNeset=it=>it.type!=='кухня-колонна'&&Math.round(it.w/0.6)>=3;
+const trKuhStolesh=it=>it.type!=='кухня-колонна'&&it.type!=='кухня-глухой-конец';
 function trKuhTehnika(items){
   const teh=new Map(), zhurnal=[], komnaty=new Map(), all=items||[];
   all.forEach(it=>{const k=it.kom||''; if(!komnaty.has(k))komnaty.set(k,[]); komnaty.get(k).push(it);});
@@ -2217,11 +2219,18 @@ function trKuhTehnika(items){
     const kuski=its.filter(trKuhKusok); if(!kuski.length)return;
     const nesut=kuski.filter(trKuhNeset).sort((a,b)=>(b.type==='кухня-ряд')-(a.type==='кухня-ряд')||b.w-a.w);
     const svoya=its.some(it=>it.type==='раковина'||it.type==='тумба под раковину');
-    const moika=svoya?null:nesut.slice().sort((a,b)=>doStoyaka(a)-doStoyaka(b))[0]||null;
-    const plita=nesut.find(it=>it!==moika)||moika;
+    let moika=null, plita=null;
+    if(nesut.length){
+      moika=svoya?null:nesut.slice().sort((a,b)=>doStoyaka(a)-doStoyaka(b))[0];
+      plita=nesut.find(it=>it!==moika)||moika;
+      const moek=nesut.length-(moika?1:0), plit=nesut.length-1;
+      if(moek||plit)zhurnal.push(`kitchen ${kom}: extra sinks removed ${moek}, extra hobs removed ${plit}`);
+    } else {
+      const k=kuski.filter(trKuhStolesh).sort((a,b)=>b.w-a.w)[0];
+      if(k){ moika=svoya?null:k; plita=svoya||k.w>=1.05?k:null;
+        zhurnal.push(`kitchen ${kom}: no run of 1.5 m, on the longest (${k.w.toFixed(2)} m): ${[moika&&'sink',plita&&'hob'].filter(Boolean).join(' + ')}`); }
+    }
     kuski.forEach(it=>teh.set(it,{sink:it===moika, hob:it===plita}));
-    const moek=nesut.length-(moika?1:0), plit=nesut.length-(plita?1:0);
-    if(moek||plit)zhurnal.push(`kitchen ${kom}: extra sinks removed ${moek}, extra hobs removed ${plit}`);
   });
   return {teh, zhurnal};
 }
@@ -2265,7 +2274,7 @@ function trIconShapes(type,w,d,pal,teh){
   } else if(t.indexOf('кухня')===0){
     body(P.pad,0.01); L(x,y+d*0.9,x+w,y+d*0.9);
     const n=cells(0.6,10), cw=w/n; split(n,y,y+d*0.9);
-    if(n>=3){const sink=Math.floor(n*0.25), hob=Math.min(n-1,Math.ceil(n*0.65)), r=Math.min(cw,d)*0.13;
+    if(teh?teh.sink||teh.hob:n>=3){const sink=Math.floor(n*0.25), hob=Math.min(n-1,Math.ceil(n*0.65)), r=Math.min(cw,d)*0.13;
       if(!teh||teh.sink)R(x+cw*sink+cw*0.14,y+d*0.2,cw*0.72,d*0.52,P.white,0.06);
       if(!teh||teh.hob)[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([i,j])=>C(x+cw*(hob+0.5)+i*r*1.35,y+d*0.45+j*r*1.35,r));}
   } else if(t==='ванна'){

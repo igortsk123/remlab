@@ -67,6 +67,32 @@ describe("кухня: одна мойка и одна плита", () => {
   it("колонна и короткий кусок техники не несут", () => {
     expect(narisovano([kus("кухня-колонна", 1, 1, 1.8), kus("кухня-плечо", 2, 2, 1.2), ryad])).toEqual({ plit: 1, moek: 1 });
   });
+  it("нет куска от 1,5 м: плита и мойка рядом на самом длинном, строка в журнале", () => {
+    const dlinnyi = kus("кухня-ряд", 1, 1, 1.4), korotkiy = kus("кухня-плечо", 2, 2, 0.8);
+    expect(narisovano([dlinnyi, korotkiy])).toEqual({ plit: 1, moek: 1 });
+    const { teh, zhurnal } = api.trKuhTehnika([korotkiy, dlinnyi]);
+    expect(teh.get(dlinnyi)).toEqual({ sink: true, hob: true });
+    expect(teh.get(korotkiy)).toEqual({ sink: false, hob: false });
+    expect(zhurnal).toEqual(["kitchen 0:kitchen-1: no run of 1.5 m, on the longest (1.40 m): sink + hob"]);
+    // мойка и плита стоят в разных половинах куска, не друг на друге
+    const s = api.trIconShapes(dlinnyi.type, dlinnyi.w, dlinnyi.d, undefined, { sink: true, hob: true });
+    const moika = s.filter(([x]) => x === "rect")[1]![1] as { x: number; width: number };
+    const konforki = s.filter(([x]) => x === "circle").map(([, a]) => a as { cx: number; r: number });
+    expect(Math.min(...konforki.map((c) => c.cx - c.r))).toBeGreaterThan(moika.x + moika.width);
+  });
+  it("не влезают (короче 45 + 60 см) — только мойка", () => {
+    expect(narisovano([kus("кухня-ряд", 1, 1, 0.9)])).toEqual({ plit: 0, moek: 1 });
+    expect(narisovano([kus("кухня-ряд", 1, 1, 1.05)])).toEqual({ plit: 1, moek: 1 });
+    expect(api.trKuhTehnika([kus("кухня-ряд", 1, 1, 0.9)]).zhurnal[0]).toContain("on the longest (0.90 m): sink");
+  });
+  it("отдельная раковина в кухне и куски короче 1,5 м — дорисовываем только плиту", () => {
+    const rakovina: Item = { type: "раковина", c: [2, 2], w: 0.5, d: 0.35, kom: "0:kitchen-1" };
+    expect(narisovano([kus("кухня-ряд", 1, 1, 1.4), rakovina])).toEqual({ plit: 1, moek: 0 });
+    expect(narisovano([kus("кухня-ряд", 1, 1, 0.8), rakovina])).toEqual({ plit: 1, moek: 0 });
+  });
+  it("одна колонна или глухой конец без столешницы — ничего не дорисовываем", () => {
+    expect(narisovano([kus("кухня-колонна", 1, 1, 0.6), kus("кухня-глухой-конец", 2, 2, 0.9)])).toEqual({ plit: 0, moek: 0 });
+  });
   it("страница считает по кухне при рисовании и знает комнату предмета", () => {
     expect(html).toContain("const kuh=trKuhTehnika(items);");
     expect(html).toContain("kuh.teh.get(it)");
