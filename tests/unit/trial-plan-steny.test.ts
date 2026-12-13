@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 // СТЕНЫ НАСТОЯЩЕЙ ТОЛЩИНЫ И БАЛКОН БЕЗ МЕБЕЛИ НА 2D-ПЛАНЕ ТУРА (T-20261213-etazhi-12, замечания владельца по 12 листам этажей): раньше 2D
 // обводил контуры комнат одной толщиной — несущая и балконная стены выходили тонкими, а проём без подписи в ответе пропадал. Теперь стены — из
-// полос `panel.walls` ответа. `fixtures/trial-plan-steny.json` — панели трёх листов (e002, e008, e012); функции берём прямо из страницы.
+// полос `panel.walls` ответа. `fixtures/trial-plan-steny.json` — панели листов (e002, e007, e008, e012); функции берём прямо из страницы.
 type Pt = [number, number];
 type Wall = { win: boolean; rings: Pt[][] };
 type Panel = { id: string; rooms: { id: string; flags?: string[] }[]; openings: unknown[]; walls?: unknown[]; furniture?: unknown[] };
@@ -72,6 +72,14 @@ describe("2D тура: балкон без мебели и окон", () => {
     const t = P.tf.find((q) => q.id === id)!;
     const x = t.ox + (812 - t.x0) / 100;
     expect(P.walls!.filter((w) => w.win && w.rings[0]!.every((q) => Math.abs(q[0] - x) < 0.2))).toHaveLength(0);
+  });
+  it("e007: Г-образное остекление балкона — стена, а не окно квартиры (рамка полосы задевает окно кухни)", () => {
+    const { P, id } = run("e007");
+    const t = P.tf.find((q) => q.id === id)!;
+    const uBalkona = P.walls!.filter((w) => w.rings[0]!.some((q) => Math.abs(q[0] - (t.ox + (0 - t.x0) / 100)) < 0.05));
+    expect(uBalkona.length).toBeGreaterThan(0);
+    expect(uBalkona.filter((w) => w.win)).toHaveLength(0);
+    expect(P.walls!.filter((w) => w.win).length).toBeGreaterThan(0);   // подоконные полосы окон квартиры остаются
   });
   it("e002: мебель на балконе не показывается, остальная — вся", () => {
     const panels = DATA.e002!;

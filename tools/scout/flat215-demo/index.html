@@ -2175,8 +2175,7 @@ function trPlanLayout(PN,BASE){
     // низкая полоса под окном комнаты — подоконная часть (`win`, на плане светлая), прочие (в том числе ограждение балкона) — стена
     const wins=(p.openings||[]).map((o,i)=>({o, key:o&&typeof o.key==='string'?o.key:'s'+i})).filter(x=>x.o&&x.o.kind==='window'&&Array.isArray(x.o.c)&&!ulica.has(x.key));
     (p.walls||[]).forEach(b=>{ if(!b||b.z0!==0)return; (b.polys||[]).forEach(q=>{ if(!q||!(q.outer||[]).length)return;
-      const xs=q.outer.map(v=>v[0]), ys=q.outer.map(v=>v[1]), x1=Math.min(...xs)-30, x2=Math.max(...xs)+30, y1=Math.min(...ys)-30, y2=Math.max(...ys)+30;
-      const win=b.z1<200&&wins.some(x=>x.o.c[0]>=x1&&x.o.c[0]<=x2&&x.o.c[1]>=y1&&x.o.c[1]<=y2);
+      const win=b.z1<200&&wins.some(x=>trInPoly(x.o.c,q.outer)||trPolyDist(x.o.c,q.outer)<=30);   // по самой полосе, не по рамке: у балкона она Г-образная
       walls.push({win, rings:[q.outer].concat(q.holes||[]).map(k=>k.map(cv))}); }); });
     // мебель из ответа нейросети (серые коробки, serye-korobki-01): есть в панели только при включённом выключателе — ставим ровно где сказано
     const naUlice=c=>{const h=rs.filter(r=>trInPoly(c,trPolyOf(r))); return h.length>0&&h.every(r=>(r.flags||[]).includes('outdoor'));};   // К2: балкон не обставляем
@@ -2346,9 +2345,10 @@ function trPlanFrame(P,doors,pad,em){
 // комнаты схемы → id → прямоугольники {x,y,w,h} из клеток комнаты, свободных от чужих контуров и от секторов дверей (`doors` —
 // `P.trOpenings`; /2: дуга шла через «Обустроить →» — кликабельную строку): {strict — вне секторов дверей, loose — не задевая только
 // дуг и полотен}; `trFitLabel` выберет. Свободного нет — сперва уступаем чужим контурам (наезд распознавания), двери — в последнюю очередь
-function trLabelBoxes(R,doors,furn){
+function trLabelBoxes(R,doors,furn,walls){
   const P=R.map(r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]), out={};
   const DR=(doors||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=5), PAD=0.06, FU=(furn||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3);   // FU — коробки мебели: подпись уходит с них
+  const vStene=c=>(walls||[]).some(w=>w.rings.filter(k=>trInPoly(c,k)).length%2===1);   // стены настоящей толщины заходят внутрь контура комнаты
   R.forEach((r,i)=>{
     const N=TR_GRID, cw=r.w/N, ch=r.d/N;
     const oth=P.filter((q,j)=>j!==i&&q.some(p=>p[0]>r.x-1&&p[0]<r.x+r.w+1)&&q.some(p=>p[1]>r.y-1&&p[1]<r.y+r.d+1));
@@ -2356,7 +2356,7 @@ function trLabelBoxes(R,doors,furn){
     // ed: 1 — сектор двери занят, 2 — заняты только её линии, 0 — двери не учитываем
     const grid=(ex,ed,nf)=>{const g=[]; let any=false;
       for(let y=0;y<N;y++){const row=[]; for(let x=0;x<N;x++){const c=[r.x+(x+.5)*cw, r.y+(y+.5)*ch];
-        const ok=trInPoly(c,P[i])&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)))&&!(nf&&FU.some(f=>trInPoly(c,f.pts)));
+        const ok=trInPoly(c,P[i])&&!vStene(c)&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)))&&!(nf&&FU.some(f=>trInPoly(c,f.pts)));
         row.push(ok); any=any||ok;} g.push(row);}
       return any?g:null;};
     const strict=grid(true,1)||grid(false,1), loose=grid(true,2)||grid(false,2)||grid(true,0)||grid(false,0);
@@ -5033,7 +5033,7 @@ function flatPlan(){
   // без коробок всё рисуется как раньше
   const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
   if(ABOVE)ABOVE.setAttribute('data-labels','1');
-  const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
+  const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN,SW):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
   const LBL=[];                                      // тур одним экраном: подписи комнат — под одну шкалу после вставки (`planTypo`)
   R.forEach(r=>{                                     // комнаты: заливка + перегородки
     const br=map[r.id], room=br||{}, f=br&&inc?inc(br.id):null, ready=room.contentState==='ready';
