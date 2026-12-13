@@ -963,6 +963,9 @@ def profile_problems(prof: dict) -> list[str]:
             out.append('basis=measured без measured.date и measured.log (откуда числа)')
     elif not prof.get('basis_note'):
         out.append('basis=estimate без basis_note (что именно не мерили)')
+    only = prof.get('cards_only')                          # образ собран не под все карты: запасные — только из этого списка
+    if only is not None and not set(filter(None, [prof.get('card'), *(prof.get('card_fallbacks') or [])])) <= set(only):
+        out.append(f'cards_only {only}: card и card_fallbacks — только из этого списка (под остальные образ не собран)')
     rule = prof.get('card_rule')
     if rule is not None:                                     # правило выбора карты (T-186/1): малая карта для лёгких, большая — для тяжёлых и тех, что упали по памяти
         cards = [prof.get('card'), *(prof.get('card_fallbacks') or [])]

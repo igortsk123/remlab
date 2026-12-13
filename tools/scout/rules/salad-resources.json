@@ -206,6 +206,20 @@
    "basis": "estimate",
    "basis_note": "Pixal3D / Pixal3D-tex пробы (trellis_trial): прежние умолчания драйвера 8 vCPU/32 ГБ/80 ГиБ/1 ГБ, пики не мерили"
   },
+  "mesh_pixal3d_tex": {
+   "card": "RTX 5090 (32 GB)",
+   "card_fallbacks": [],
+   "cards_only": ["RTX 5090 (32 GB)"],
+   "_cards_only": "растеризатор образа краски собран только под 5090: на RTX 4090 задания падают «Cuda error 209, fineRasterKernel» (13.12, konveyer-75/k3c/k3-kraska/salad-kv130542p17550839.log). Другой класс не добавлять ни запасным, ни в готовую группу",
+   "cpu": 8,
+   "memory_mb": 32768,
+   "storage_gb": 80,
+   "shm_mb": 1024,
+   "tier": "low",
+   "expect": {},
+   "basis": "estimate",
+   "basis_note": "краска Pixal3D-tex по готовой форме: ресурсы как у mesh_pixal3d, пики не мерили"
+  },
   "mesh_localmesh": {
    "card": "RTX 4060 Ti (16 GB)",
    "card_fallbacks": [
