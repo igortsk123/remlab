@@ -6,6 +6,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 sys.path.insert(0, ROOT)
+sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_shagi_k4_bez_chastej')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
