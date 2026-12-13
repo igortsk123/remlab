@@ -704,14 +704,21 @@ def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -
 
 
 def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
-    """Человек принял именно эту модель (по sha сырой или поставленной) → годна, причина программы остаётся рядом. «Брак» человека брак и оставляет."""
+    """Слово человека об именно этой модели (по sha сырой или поставленной) главнее программы: «годен» → годна, «брак» → не прошла, даже если у программы годна.
+    Причина программы остаётся рядом."""
     put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
-    if rez.status == PROSHLA or not put or not os.path.isfile(put):
-        return
     from tools.scout.konveyer import reshenie_cheloveka as RC
     syroj = tovar.fayly.get('glb_syroy')
     r = RC.naiti(RC.klyuch_po_shagam((kontekst.dop or {}).get('put_shagov', '')), tovar.nomer, [p for p in (syroj, put) if p])
-    if not r or r['vid'] != 'ok':
+    if not r or r['vid'] not in ('ok', 'brak'):
+        return
+    if r['vid'] == 'brak':
+        if rez.status != NE_PROSHLA:                            # свой брак программы остаётся как есть — со своим кодом и своей переделкой
+            rez.chisla['po_resheniyu_cheloveka'] = {'vid': 'brak', 'kto': r['kto'], 'pochemu': r['pochemu'], 'programma': rez.prichina}
+            rez.chisla['polosa'] = 'brak'
+            rez.status, rez.prichina = NE_PROSHLA, f'брак ({r["kto"]}): {r["pochemu"] or "без пояснения"}; программа: {rez.prichina or rez.status}'
+        return
+    if rez.status == PROSHLA or not put or not os.path.isfile(put):
         return
     if 'glb_postavlen' in rez.vyhod:
         put2 = tovar.novyj_put('glb_forma')

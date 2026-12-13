@@ -2,10 +2,15 @@
 import json
 import os
 import sys
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-sys.path.insert(0, ROOT)
+for p in (ROOT, os.path.join(ROOT, 'tools', 'scout'), os.path.join(ROOT, 'tools', 'scout', 'konveyer')):
+    sys.path.insert(0, p)
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import povtor  # noqa: E402
 from tools.scout.konveyer import reshenie_cheloveka as RC  # noqa: E402
+from tools.scout.konveyer import shag_forma as F  # noqa: E402
 
 N = '112923:1111111111111111'
 
@@ -51,3 +56,20 @@ def test_stroka_bez_ssylki_po_pamyati_stranicy(tmp_path):
 
 def test_klyuch_po_faylu_shagov():
     assert (RC.klyuch_po_shagam('/x/shagi.json'), RC.klyuch_po_shagam('/x/shagi-k4.json')) == ('k1', 'k4')
+
+
+def test_brak_cheloveka_glavnee_godnoj_u_programmy_i_ne_zapuskaet_platnuyu_peredelku(tmp_path, monkeypatch):
+    a = fajl(tmp_path, 'a.glb', b'a' * 100)
+    monkeypatch.setattr(RC.SK, 'NASTROJKA', nastrojka(tmp_path, {'nomer': N, 'itog': 'брак', 'kto': 'директор', 'glb': a, 'pochemu': 'трапеция'}))
+    tovar = types.SimpleNamespace(nomer=N, fayly={'glb_syroy': a})
+    kontekst = types.SimpleNamespace(dop={'put_shagov': '/x/shagi-k3.json'}, suho=False)
+    rez = K.Rezultat(status='proshla', vyhod={'glb_forma': a}, chisla={})
+    F.po_resheniyu_cheloveka(rez, tovar, kontekst)
+    assert rez.status == 'ne_proshla' and rez.prichina == 'брак (директор): трапеция; программа: proshla'
+    pasport = {'shagi': [{'imya': 'forma', 'status': rez.status, 'prichina': rez.prichina, 'chisla': rez.chisla}], 'popytki': []}
+    r = povtor.reshit(pasport, kontekst)
+    assert r.to_dict()['reshenie'] == 'ne_provereno' and 'по его слову' in r.to_dict()['prichina']
+
+    svoj = K.Rezultat(status='ne_proshla', prichina='proporcii: мимо карточки', vyhod={'glb_forma': a}, chisla={})   # брак программы не переписываем
+    F.po_resheniyu_cheloveka(svoj, tovar, kontekst)
+    assert svoj.prichina == 'proporcii: мимо карточки' and 'po_resheniyu_cheloveka' not in svoj.chisla

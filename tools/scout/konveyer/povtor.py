@@ -269,6 +269,8 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
     shag = z.get('shag') or z.get('imya') or ''
     chisla = z.get('chisla') or {}
     kod = _kod_shaga(shag, z.get('kod')) or klassificirovat(shag, z.get('prichina', ''), chisla)
+    if not otkaz and (chisla.get('po_resheniyu_cheloveka') or {}).get('vid') == 'brak':      # забраковал человек то, что программа пропустила: платить без его слова нельзя
+        return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, prichina='брак человека: переделка только по его слову')
     st = sostoyanie(pasport)
     tekst_otkaza = str(z.get('prichina') or kod)
     otpechatok = otpechatok_otkaza(shag, kod, chisla)
