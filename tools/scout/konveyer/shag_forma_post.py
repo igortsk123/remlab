@@ -31,13 +31,18 @@ def masshtaby(gabarit_m, card_sm) -> list:
 
 
 def prigovor(h: dict) -> tuple[str, str]:
-    """Итог постановки → (полоса, причина для паспорта)."""
-    if h['status'] == 'brak':
-        return 'brak', 'брак: ' + '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])
+    """Итог постановки → (полоса, причина для паспорта). Брак — только твёрдые коды: деление `postanovka.razdelit`, то же, что у конвейера 1 (совет 312, путь В).
+    `status == 'brak'` постановка ставит при ЛЮБОЙ причине, и без деления перекос или пропорции выходили браком (11 из 33 «браков» партии к2 13.12)."""
+    tverd, somn = PS.razdelit(h.get('prichiny') or [])
+    somn = [f'{p["kod"]}: {p["tekst"]}' for p in somn]
+    hvost = ' · решает глаз: ' + '; '.join(somn) if somn else ''
+    if tverd:
+        return 'brak', 'брак: ' + '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in tverd) + hvost
     if h.get('ne_provereno'):
-        return 'ne_provereno', 'не проверено: ' + '; '.join(h['ne_provereno'])
-    if h.get('glazom'):
-        return 'glazom', 'решает глаз: ' + '; '.join(str(x[1] if isinstance(x, (list, tuple)) else x) for x in h['glazom'])
+        return 'ne_provereno', 'не проверено: ' + '; '.join(h['ne_provereno']) + hvost
+    glaz = somn + [str(x[1] if isinstance(x, (list, tuple)) else x) for x in h.get('glazom') or []]
+    if glaz:
+        return 'glazom', 'решает глаз: ' + '; '.join(glaz)
     return 'godna', ''
 
 
