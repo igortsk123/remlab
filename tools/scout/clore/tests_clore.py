@@ -10,6 +10,9 @@ import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.dirname(HERE))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('tests_clore')
 import clore_api as CA  # noqa: E402
 import clore_proba as CP  # noqa: E402
 
