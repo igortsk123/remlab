@@ -10,7 +10,7 @@
   "forma": {"modul": "tools.scout.konveyer.shag_forma_post", "vhod": ["glb_syroy", "rgba"], "popytka": ["povorot_kodom"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "1"},
   "shvy": {"modul": "tools.scout.konveyer.shag_shvy", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "швы фасада кодом (З15): тёмные щели с фото → канавки на передней плоскости формы; кладёт glb_shvy (всегда: прорезанная или та же форма); позу берёт из poza.json в папке товара, нет — форма как есть"},
-  "cvet": {"modul": "tools.scout.konveyer.shag_cvet_k2", "vhod": ["glb_shvy", "rgba"], "popytka": ["seed_tekstury_plus"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "3"},
+  "cvet": {"modul": "tools.scout.konveyer.shag_cvet_k2", "vhod": ["glb_shvy", "rgba"], "popytka": ["seed_tekstury_plus"], "mashina": false, "pamyat_gb": 2.0, "ocenka_dollary": 0.0, "versiya": "4"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"},
   "list": {"modul": "tools.scout.konveyer.list", "vhod": ["glb", "rgba"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1"}
  }
