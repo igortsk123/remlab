@@ -245,6 +245,15 @@ def meter(rows, out, a, S, glaz_path, seed):
     return L
 
 
+def prochitat_prompt(put, runner_file):
+    """Задание чтения: файл `--prompt`, без него — PROMPT.md снимка рядом с раннером. → (текст, {imya, put, sha256}) — имя и sha256 того файла,
+    из байт которого взят текст для модели, а не настройки (T-20261213-etazhi-12: зашитый путь на чужой снимок молча читал v10 вместо v12)."""
+    put = os.path.abspath(put or os.path.join(os.path.dirname(os.path.abspath(runner_file)), 'planwalk-src', 'repo', 'docs', 'PROMPT.md'))
+    with open(put, 'rb') as f:
+        raw = f.read()
+    return raw.decode('utf-8').replace('\r\n', '\n'), {'imya': os.path.basename(put), 'put': put, 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--sheets-dir', required=True, help='папка листов: <id>/plan.* и <id>/listing.json')
@@ -273,6 +282,7 @@ def main():
     ap.add_argument('--no-overlay', action='store_true', help='T-98/19: не считать наложение ответа на лист (по умолчанию считается для Opus: ≈ минуты на лист, наши ядра)')
     ap.add_argument('--glaz', help='T-98/19: заполненный глазом glaz-shablon.tsv — по нему считаются четыре числа мерки')
     ap.add_argument('--meter-only', help='T-98/19: пересчитать только мерку по готовой папке прогона (guard.json/breaks.json на диске) и --glaz; моделей и сторожа не гоняет → <папка>/meter.md')
+    ap.add_argument('--prompt', help='файл задания чтения Opus; по умолчанию — planwalk-src/repo/docs/PROMPT.md рядом с раннером (снимок); имя и sha256 → <out>/prompt.json')
     a = ap.parse_args()
 
     if a.meter_only:
@@ -381,7 +391,10 @@ def main():
     if a.labels5:                                              # подписи листа — labels5 из папки прогона: <out>/vlm2/<id>/labels5.json
         RE.VK = out
         os.environ['LABELS_SRC'] = 'labels5'
-    prompt0 = open('/home/pakar/remlab-logs/etazhi-walls/voronka/versii-kandidat/20261204-0544-t04/planwalk-src/repo/docs/PROMPT.md', encoding='utf-8').read()
+    prompt0, zadanie = prochitat_prompt(a.prompt, __file__)
+    with open(out + '/prompt.json', 'w', encoding='utf-8') as f:
+        json.dump(zadanie, f, ensure_ascii=False)
+    print('задание чтения: %s · sha256 %s · %s' % (zadanie['imya'], zadanie['sha256'], zadanie['put']), flush=True)
 
     est_total = (sum(EST.values()) + (EST['labels5'] if a.labels5 else 0.0)) * len(sids)
     head = ['T-98/16 · прогон субботних листов · %s (Лондон) · режим: %s' % (tag, 'СУХОЙ (моделей не зовём)' if a.dry else 'БОЕВОЙ'),
