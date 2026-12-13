@@ -101,7 +101,7 @@ def tr(key: str, lang: str = 'ru', **kw) -> str:
 DEFAULT_RULES = {
     'group': 'render-4090', 'card': '4090', 'idle_stop_min': 20, 'max_run_min': 240, 'day_cap_usd': 2.0, 'warmup_max_min': 15,
     'ready_stale_s': 120, 'slow_probe_sec': 1.2, 'hot_wait_max_min': 6, 'degraded_stop_min': 10, 'guard_stale_min': 10, 'restart_max': 2, 'start_retry_s': 45, 'sink_prefix': 'rendermachine',
-    'cpu': 8, 'memory_mb': 16384, 'storage_gb': 10, 'price_class': 'RTX 4090 (24 GB)', 'tier': 'low',
+    'cpu': 8, 'memory_mb': 16384, 'storage_gb': 10, 'price_class': 'RTX 4090 (24 GB)', 'tier': 'high',
     'gpu_class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b', 'controller_stale_s': 300,
     # T-20261210-p-demofoto/2: машина отмечается готовностью ТОЛЬКО через приёмник на сервере (PUT ready.json). Мало места там = машина не сможет отметиться,
     # сколько ни жди: `sink_min_free_gb` — тот же резерв, что у приёмника для малых файлов (salad/receiver.py MIN_FREE_RENDER_GB; тест сверяет оба);

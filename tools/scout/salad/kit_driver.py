@@ -650,7 +650,7 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     is_create = method == 'POST' and path == ''
     if is_create and isinstance(body, dict):                  # TG 5947: тело с тарифом выше low не уходит в Salad, кто бы его ни собрал
         for t in (body.get('priority'), (body.get('container') or {}).get('priority')):
-            bad = tier_forbidden(t) if t is not None else None
+            bad = group_tier_forbidden(name, t) if t is not None else None
             if bad:
                 say_fn(f'Salad: группу {name} не создаю — {bad}')
                 return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0
@@ -935,6 +935,24 @@ def tier_forbidden(tier, path: str | None = None) -> str | None:
         return None
     return (f'тариф «{tier}» запрещён (владелец TG 5947: повышение не работает; нет машин — другой поставщик), '
             f'только {", ".join(ok) or "— список tier_ladder в rules/salad-resources.json пуст"}')
+
+
+def groups_rules_path() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-groups.json')
+
+
+def group_tier_forbidden(name: str, tier) -> str | None:
+    """`tier_forbidden` для конкретной группы. Одно исключение — текущая группа машины рендера «Сделать фото» на тарифе из своего блока
+    `render_machine` (`rules/salad-groups.json`): живая служба покупателей, её тариф меняется только словом владельца (владелец 13.12 TG 5977)."""
+    bad = tier_forbidden(tier)
+    if not bad:
+        return None
+    try:
+        rm = json.load(open(groups_rules_path(), encoding='utf-8')).get('render_machine') or {}
+    except (OSError, ValueError, AttributeError):
+        return bad
+    own = bool(name) and name == rm.get('group') and str(tier).lower() == str(rm.get('tier') or '').lower()
+    return None if own else bad
 
 
 def tier_arg(value: str) -> str:

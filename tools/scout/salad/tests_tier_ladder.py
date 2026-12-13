@@ -408,6 +408,25 @@ with tempfile.TemporaryDirectory() as tmp:
     check(not ok_h and 'TG 5947' in why_h, f'/start старой группы на high — отказ ({why_h})')
     check(ok_l, f'/start группы на low проходит ({why_l})')
 
+RM = json.load(open(KD.groups_rules_path(), encoding='utf-8'))['render_machine']   # живая служба: тариф её блока без слова владельца не меняем
+with tempfile.TemporaryDirectory() as tmp:
+    mg = GroupsMG([{'name': RM['group'], 'priority': RM['tier'], 'current_state': {'status': 'stopped'}}])
+    ok_r, why_r = SC.admit(mg, RM['group'], None, d=tmp)
+    check(ok_r, f'рендер-машина не подпадает под low-only: {RM["group"]} на {RM["tier"]} стартует (владелец TG 5977; {why_r})')
+check(KD.group_tier_forbidden(RM['group'], RM['tier']) is None and bool(KD.group_tier_forbidden('chuzhaya', 'high'))
+      and bool(KD.group_tier_forbidden(RM['group'], 'batch')), 'исключение — только её группа и только её тариф')
+rm_posts = []
+
+
+class RenderMG:
+    def api(self, path='', method='GET', body=None):
+        rm_posts.append(method)
+        return 201, {}
+
+
+code, _resp, _ = KD.api_retry(RenderMG(), '', 'POST', {'name': RM['group'], 'priority': RM['tier'], 'container': {'priority': RM['tier']}}, RM['group'], lambda *a: None)
+check(code == 201 and rm_posts == ['POST'], f'рендер-машина не подпадает под low-only: создание её группы уходит в Salad ({code}, {rm_posts})')
+
 posts = []
 
 

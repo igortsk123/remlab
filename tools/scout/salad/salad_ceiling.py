@@ -172,15 +172,15 @@ class _Lock:
             os.close(self.fd)
 
 
-def _tier_refusal(tier) -> str | None:
-    """Тариф уже созданной группы вне разрешённых (TG 5947) → причина отказа. Правило одно — `kit_driver.tier_forbidden`."""
+def _tier_refusal(name: str, tier) -> str | None:
+    """Тариф уже созданной группы вне разрешённых (TG 5947) → причина отказа. Правило и исключение (машина рендера) — `kit_driver.group_tier_forbidden`."""
     if not tier:
         return None
     here = os.path.dirname(os.path.abspath(__file__))
     if here not in sys.path:
         sys.path.append(here)
     import kit_driver
-    return kit_driver.tier_forbidden(str(tier).lower())
+    return kit_driver.group_tier_forbidden(name, str(tier).lower())
 
 
 def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: dict | None = None, clock=time.time, series: str | None = None,
@@ -216,7 +216,7 @@ def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: d
         is_start = need is None
         if is_start:                                       # /start группы с тарифом выше low (создана раньше) — отказ
             own = next((x for x in resp['items'] if str(x.get('name')) == name), None)
-            bad = _tier_refusal((own or {}).get('priority'))
+            bad = _tier_refusal(name, (own or {}).get('priority'))
             if bad:
                 return False, f'Salad: группу {name} не стартую — {bad}'
         if need is None:
