@@ -4,7 +4,8 @@
   "cvet_tolko_po_chastyam": true,
   "ploshchadka": "clore",
   "clore_konvejer": "k5",
-  "clore_mashin": 1
+  "clore_mashin": 1,
+  "clore_derzhat": true
  },
  "poryadok": [
   "put",
