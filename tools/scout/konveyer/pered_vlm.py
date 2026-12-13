@@ -11,10 +11,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 
 import numpy as np
 from PIL import Image
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:                                   # соседа (`pered_kraska`) зовём коротко — не надеемся, что путь дал вызывающий
+    sys.path.insert(0, _HERE)
 
 MODEL = 'alibaba/qwen3-vl-instruct'
 PX = 384

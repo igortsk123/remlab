@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.dirname(HERE)
-for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):
+for _p in (HERE, os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):     # HERE: соседей зовём и коротко (`import postanovka`), боевой запуск пути не даёт
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
