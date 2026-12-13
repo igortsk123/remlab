@@ -414,6 +414,7 @@ def main(argv=None) -> int:
     ap.add_argument('--sdelannye', default=None, help='папка входов, сделанных make_inputs.py для товаров без вырезки в каталоге (inputs.json с origin)')
     ap.add_argument('--papka-vhoda', required=True, help='куда положить новую папку вырезок и результаты')
     ap.add_argument('--razmery-stranicy', default=None, help='JSON: номер → {sh,g,v,istochnik}: размеры со страницы товара магазина (чего нет во второй таблице и MCP)')
+    ap.add_argument('--bez-stranic', action='store_true', help='не читать страницы магазина (последний источник размера, TG 5667): только вторая таблица и MCP')
     ap.add_argument('--magaziny', default=None, help='переопределить магазины MCP (через запятую); по умолчанию — mcp_shops из rules/views-gate.json')
     a = ap.parse_args(argv)
     nomera = [s.strip() for s in open(a.spisok, encoding='utf-8') if s.strip()]
@@ -428,6 +429,11 @@ def main(argv=None) -> int:
         dop['razmery_vtoraya'] = RI.vtoraya_tablica(nomera)             # база не ответила — прогон падает, а не теряет размер молча
     if a.razmery_stranicy:
         dop['razmery_stranicy'] = json.load(open(a.razmery_stranicy, encoding='utf-8'))
+    if not a.bez_stranic:                                              # З5: страницу магазина код читает сам тем, кому не хватило мер после второй таблицы и MCP
+        from . import razmery_stranica as RS
+        ist = RS.dopolnit(dop, nomera, mcp)
+        with open(os.path.join(out, 'razmery-stranicy-itog.json'), 'w', encoding='utf-8') as f:
+            json.dump(ist, f, ensure_ascii=False, indent=1)
     res = sobrat(nomera, dop, mcp, os.path.expanduser(a.foto75), dop['vyrezki'], os.path.join(out, 'vyrezki'), (a.magaziny.split(',') if a.magaziny else None), a.sdelannye)
     with open(os.path.join(out, 'spisok.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(res['ostalis']) + '\n')

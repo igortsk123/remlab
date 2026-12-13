@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""СТРАНИЦА ТОВАРА МАГАЗИНА — последний источник недостающего размера (канва владельца TG 5667, директор 13.12, З5; все конвейеры).
+
+Порядок источников — в `razmery_istochniki.py` (вторая таблица → MCP → страница). Здесь код САМ читает страницу, а не ждёт чужой файл:
+  1. адрес — ссылка товара в каталоге (`products.url`/`room_catalog.url`, партнёрский редирект): настоящая страница — в параметре `goto`;
+  2. на странице ищем только то, что магазин пишет прямо: «Габариты (ШхГхВ) 143x40x45 см» (подписи осей читаем по буквам Ш/Г/В, любой порядок);
+     у divan.ru — «Размеры: Длина 217 см х Ширина 221 см» (длина кровати — её глубина) и одиночную «Высота изголовья: 95 см» (список вариантов не берём);
+  3. страницы нет (404 — товар снят) или цифр нет — товар «ждёт размера», НИЧЕГО не подставляем (владелец TG 5053): типичных и «похожих» значений здесь нет;
+  4. сеть не ответила — это «не прочитали», а не «размера нет»: попадает в `ne_prochitali`, прогон это видит.
+Найденное кладётся в `dop["razmery_stranicy"][номер]` = {sh, g, v, istochnik: 'страница магазина <адрес>'}: уже известную меру `razmery_istochniki.dobrat` не перебивает.
+Без numpy/PIL; сеть и база передаются снаружи (`fetch`, `db`) — тесты без сети."""
+from __future__ import annotations
+
+import html
+import re
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qs, urlparse
+
+OSI = ('sh', 'g', 'v')
+UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+_X = r'[xXхХ×*]'
+_CH = r'(\d+(?:[.,]\d+)?)'
+_BUKVA = {'ш': 'sh', 'г': 'g', 'в': 'v'}
+
+
+def adres_stranicy(ssylka: str) -> str:
+    """Партнёрская ссылка → настоящий адрес страницы магазина (`goto`); обычная ссылка — как есть; не http(s) — пусто."""
+    u = str(ssylka or '').strip()
+    u = (parse_qs(urlparse(u).query).get('goto') or [''])[0] or u
+    p = urlparse(u)
+    if p.scheme not in ('http', 'https') or not p.hostname:
+        return ''
+    host = p.hostname.lower()
+    return f'{p.scheme}://{host}{p.path}' + (f'?{p.query}' if p.query and 'goto' not in u else '')
+
+
+def tekst_stranicy(razmetka: str) -> str:
+    s = re.sub(r'<script.*?</script>|<style.*?</style>', ' ', str(razmetka or ''), flags=re.S | re.I)
+    return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', s))).strip()
+
+
+def _f(x) -> float:
+    return float(str(x).replace(',', '.'))
+
+
+def razmery_iz_teksta(tekst: str) -> dict:
+    """{sh, g, v} из того, что магазин пишет прямо; чего нет — ключа нет. Ничего не выводим и не округляем."""
+    t = str(tekst or '')
+    res: dict = {}
+    for m in re.finditer(r'Габариты\s*\(\s*([ШГВшгв])\s*' + _X + r'\s*([ШГВшгв])\s*' + _X + r'\s*([ШГВшгв])\s*\)\s*' + _CH + r'\s*' + _X + r'\s*' + _CH + r'\s*' + _X + r'\s*' + _CH + r'\s*см', t):
+        osi = [_BUKVA[b.lower()] for b in m.group(1, 2, 3)]
+        if sorted(osi) != sorted(OSI):
+            continue                                              # подписи осей не ШГВ — не угадываем
+        res = {o: _f(v) for o, v in zip(osi, m.group(4, 5, 6)) if _f(v) > 0}
+        break
+    if len(res) < 3:
+        m = re.search(r'Размеры:\s*Длина\s*' + _CH + r'\s*см\s*' + _X + r'\s*Ширина\s*' + _CH + r'\s*см', t)       # divan.ru: длина кровати/дивана — его глубина
+        if m:
+            for o, v in (('g', m.group(1)), ('sh', m.group(2))):
+                if o not in res and _f(v) > 0:
+                    res[o] = _f(v)
+        m = re.search(r'Высота изголовья:\s*' + _CH + r'\s*см(?!\s*' + _CH + r'\s*см)', t)                      # одно значение; «95 см 110 см 130 см» — варианты, не берём
+        if m and 'v' not in res and _f(m.group(1)) > 0:
+            res['v'] = _f(m.group(1))
+    return res
+
+
+def fetch_http(url: str, tmo: float = 40.0):
+    """→ текст страницы | None (страницы нет: 404/410 — товар снят). Сбой сети/сервера — исключением OSError."""
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'ru,en;q=0.5'})
+    try:
+        with urllib.request.urlopen(req, timeout=tmo) as r:
+            return r.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 410):
+            return None
+        raise OSError(f'HTTP {e.code} {url}') from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise OSError(f'{type(e).__name__}: {e} {url}') from e
+
+
+def prochitat(ssylka: str, fetch=None) -> dict:
+    """→ {'adres', 'status': 'est'|'net_stranicy'|'net_cifr'|'net_adresa', 'razmery': {sh,g,v}}; сбой сети — OSError наверх."""
+    adres = adres_stranicy(ssylka)
+    if not adres:
+        return {'adres': '', 'status': 'net_adresa', 'razmery': {}}
+    razmetka = (fetch or fetch_http)(adres)
+    if razmetka is None:
+        return {'adres': adres, 'status': 'net_stranicy', 'razmery': {}}
+    rz = razmery_iz_teksta(tekst_stranicy(razmetka))
+    return {'adres': adres, 'status': 'est' if rz else 'net_cifr', 'razmery': rz}
+
+
+def adresa_tovarov(nomera: list, db=None) -> dict:
+    """Номер → ссылка из каталога (`room_catalog`, нет — `products`). Сбой базы — исключением: «не прочитали» не равно «ссылки нет»."""
+    spisok = [n for n in nomera if re.fullmatch(r'\d+:\d+', n)]
+    if not spisok:
+        return {}
+    if db is None:
+        import dimless as DL
+        db = DL.db
+    kl = ','.join(f"'{n}'" for n in spisok)
+    res: dict = {}
+    for tablica in ('room_catalog', 'products'):
+        sql = f"select shop_mid::text||':'||external_id::text, url from {tablica} where shop_mid::text||':'||external_id::text in ({kl})"
+        for n, u in db(sql):
+            if u and n not in res:
+                res[n] = str(u)
+    return res
+
+
+def _mer(rz: dict) -> int:
+    return sum(1 for o in OSI if float((rz or {}).get(o) or 0) > 0)
+
+
+def nuzhny(nomera: list, dop: dict, mcp: dict | None = None) -> list:
+    """Товары, у которых после второй таблицы и MCP всё ещё меньше трёх мер (и страницы ещё нет в dop)."""
+    from . import razmery_istochniki as RI
+    karta = dop.get('razmery') or {}
+    out = []
+    for n in nomera:
+        if n in (dop.get('razmery_stranicy') or {}):
+            continue
+        rz = RI.dobrat(dict(karta.get(n) or {}), n, {**dop, 'razmery_mcp': mcp or {}})
+        if _mer(rz) < 3:
+            out.append(n)
+    return out
+
+
+def dopolnit(dop: dict, nomera: list, mcp: dict | None = None, fetch=None, adresa: dict | None = None, db=None, say=print) -> dict:
+    """Читает страницы магазина тем товарам, чьих мер не хватило, и кладёт найденное в dop['razmery_stranicy'] (готовые записи не трогает).
+    → итог {'nashli': {номер: меры}, 'net_stranicy': [...], 'net_cifr': [...], 'net_adresa': [...], 'ne_prochitali': {номер: причина}}."""
+    itog: dict = {'nashli': {}, 'net_stranicy': [], 'net_cifr': [], 'net_adresa': [], 'ne_prochitali': {}}
+    nado = nuzhny(nomera, dop, mcp)
+    if not nado:
+        return itog
+    adresa = adresa if adresa is not None else adresa_tovarov(nado, db)
+    stranicy = dop.setdefault('razmery_stranicy', {})
+    for n in nado:
+        try:
+            r = prochitat(adresa.get(n, ''), fetch)
+        except OSError as e:
+            itog['ne_prochitali'][n] = str(e)[:200]
+            say(f'страница магазина {n}: не прочитали ({str(e)[:120]})')
+            continue
+        if r['status'] != 'est':
+            itog[r['status']].append(n)
+            say(f'страница магазина {n}: {r["status"]} {r["adres"]}')
+            continue
+        stranicy[n] = {**r['razmery'], 'istochnik': 'страница магазина ' + r['adres']}
+        itog['nashli'][n] = r['razmery']
+        say(f'страница магазина {n}: {r["razmery"]} {r["adres"]}')
+    return itog
