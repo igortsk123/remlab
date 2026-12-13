@@ -302,3 +302,25 @@ def test_prune_hdd_tolko_papki_progonov(disk):
     otkaz = {'name': 'etazhi-100', 'path': str(disk / 'hdd' / 'etazhi-100')}
     ok, pochemu = la.prune_one(otkaz, r, now=time.time() + 30 * 86400)
     assert not ok and 'белый список' in pochemu and (disk / 'hdd' / 'etazhi-100').exists()
+
+
+def test_readme_hranit_na_oboih_diskah(disk):
+    """Условие приёмки (советник, ответ 11): папка с README «хранить всегда» не трогается целиком ни на основном, ни на втором диске."""
+    korni = [disk / 'logs', disk / 'hdd' / 'remlab-logs-arhiv', disk / 'hdd' / 'remlab-logs']     # как LOGS и два HDD_DIRS
+    celye, lishnee = [], []
+    for k in korni:
+        readme = fajl(disk, f'{k.relative_to(disk)}/T-20260101-listy/README.txt')
+        readme.write_text('Подборка от владельца. ХРАНИТЬ ВСЕГДА', encoding='utf-8')
+        os.utime(readme, (STARO, STARO))
+        celye += [fajl(disk, f'{k.relative_to(disk)}/T-20260101-listy/{n}') for n in ('kadr.png', 'model.glb', 'a/b/latent.pt')]
+        lishnee.append(fajl(disk, f'{k.relative_to(disk)}/T-20260101-bez/model.glb'))
+    for k in korni:
+        sostarit(k)
+    C.old_runs('A1', [str(korni[0])], B.Live(), set(), True, 2, time.time() + 60)
+    C.old_runs('HDD', [str(k) for k in korni[1:]], B.Live(), set(), True, 2, time.time() + 60)
+    assert [p for p in celye if not p.exists()] == []
+    assert [p for p in lishnee if p.exists()] == []                        # контроль: шаг дошёл до обоих дисков
+    for k in korni[1:]:                                                    # и ночное удаление со второго диска целыми папками
+        r = dict(la.DEFAULTS, dst=str(k), src=str(disk / 'logs'), hdd_prune={'days': 14, 'only': ['T-2*']})
+        ok, pochemu = la.prune_one({'name': 'T-20260101-listy', 'path': str(k / 'T-20260101-listy')}, r, now=time.time() + 30 * 86400)
+        assert not ok and (k / 'T-20260101-listy' / 'kadr.png').exists(), pochemu
