@@ -320,6 +320,8 @@ def _porog(forma: str):
     with open(forma + '.poza.json', encoding='utf-8') as f:
         poza = json.load(f)
     chisla = {'iou_sovmeshcheniya': poza['iou'], 'iou_porog': Z.IOU_MIN, 'iou_rovnoj_formy': poza.get('iou_rovno'), 'azimut_kamery': poza['az'], 'vysota_kamery': poza['el']}
+    if poza.get('fov_kadra'):
+        chisla.update(ugol_kamery_kadra=poza['fov_kadra'], iou_bez_perspektivy=poza['iou_bez_perspektivy'])
     if poza['iou'] < Z.IOU_MIN:
         return chisla, _otkaz('ne_proshla', f'совмещение формы с фото: IoU {poza["iou"] * 100:.0f} % < {Z.IOU_MIN * 100:.0f} %', chisla=chisla)
     return chisla, None
@@ -432,8 +434,6 @@ def _v_komnatu(x: dict):
     chisla.update(nevyazka_osej=r['nevyazka'], sha_glb_syroy=K.sha_fayla(dst)[:16], dollary=d, shvy=x.get('shvy', ''))
     if x.get('postanovka'):
         chisla['postanovka'] = x['postanovka']
-    if x.get('pered_vozvrashchen'):
-        chisla['pered_vozvrashchen'] = True
     gen = {'graf_sha': GRAF, 'vesa': 'TencentARC/Pixal3D', 'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345, 'kamera': 'mv-config', 'gpu': KARTA_PAINT,
            'zapros_sha': K.sha_dannyh({'glb': K.sha_fayla(x['pokr']), 'forma': K.sha_fayla(x['forma'])})}
     return K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, pasport={'gen': gen}, chisla=chisla, dollary=d)

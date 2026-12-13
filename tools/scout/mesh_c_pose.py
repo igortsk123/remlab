@@ -231,13 +231,15 @@ def load(path):
     return np.concatenate(vs), np.concatenate(fs)
 
 
-def bake(src, dst, M, shift=None):
-    """Впечатывает M в POSITION / NORMAL / TANGENT (float32); карты и UV не трогаются. shift (3 числа) — сдвиг только вершин, после M."""
+def bake(src, dst, M, shift=None, tochki=None):
+    """Впечатывает M в POSITION / NORMAL / TANGENT (float32); карты и UV не трогаются. shift (3 числа) — сдвиг только вершин, после M.
+    tochki(xyz) → xyz — нелинейная правка только вершин, после M и до shift (снятие растяжки под камеру кадра, konveyer/poza.py)."""
     j, rest = G.read_glb(src)
     head, bn = rest[:8], bytearray(G.bin_chunk(rest))
     tail = rest[8 + len(bn):]
     Mn = np.linalg.inv(M).T
     done = set()
+    ishod = bytes(bn)                                                  # вершины ДО правки — для производной tochki (нормали и касательные)
     for me in j['meshes']:
         for pr in me['primitives']:
             for sem, i in pr['attributes'].items():
@@ -249,6 +251,13 @@ def bake(src, dst, M, shift=None):
                     raise ValueError(sem + ': не float32 — нужна полная несжатая модель')
                 val = G.accessor(j, bytes(bn), i)
                 xyz = val[:, :3] @ (Mn if sem == 'NORMAL' else M).T
+                if sem == 'POSITION' and tochki is not None:
+                    xyz = tochki(xyz)
+                elif tochki is not None:                                    # нормаль — обратной транспонированной производной, касательная — производной
+                    x0 = G.accessor(j, ishod, pr['attributes']['POSITION'])[:, :3] @ M.T
+                    h = 1e-4 * float(np.ptp(x0, axis=0).max())
+                    J = np.stack([(tochki(x0 + h * e) - tochki(x0 - h * e)) / (2 * h) for e in np.eye(3)], axis=2)
+                    xyz = np.linalg.solve(J.transpose(0, 2, 1), xyz[:, :, None])[:, :, 0] if sem == 'NORMAL' else np.einsum('nij,nj->ni', J, xyz)
                 if sem == 'POSITION' and shift is not None:
                     xyz = xyz + np.asarray(shift, float)
                 if sem != 'POSITION':
