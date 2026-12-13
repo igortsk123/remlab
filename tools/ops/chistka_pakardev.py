@@ -214,6 +214,8 @@ def old_runs(label, roots, live, plan, apply_, fresh_days, deadline):
         B.act(label, folder, why, total, do)
         vzjato.append((folder, total))
     kopii.sohranit()
+    if kopii.slepoj:
+        B.say(label, f'❗ модели и кадры не трогал вовсе: {kopii.slepoj}')
     if tablica:
         f = os.path.join(os.path.dirname(B.LOG), 'blok1-glb.tsv')
         os.makedirs(os.path.dirname(f), exist_ok=True)

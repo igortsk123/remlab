@@ -436,3 +436,21 @@ def test_ischeznuvshaja_papka_ne_ronjaet_progon(disk, monkeypatch):
     sostarit(disk / 'logs')
     monkeypatch.setattr(C, 'scan_folder', lambda *args: os.lstat(str(a) + '-net'))
     assert C.old_runs('A1', [str(disk / 'logs')], B.Live(), set(), True, 2, time.time() + 60) == []
+
+
+def test_poisk_kopij_ne_uspel_znachit_slepo(disk, monkeypatch):
+    """Условие приёмки: ночное удаление не держит замок долгим обходом; не уложились — ничего не теряем."""
+    nastojashchie_kopii(disk, monkeypatch)
+    m = model(disk, 'logs/T-20260101-a/m.glb', 'модель'), model(disk, 'logs/konveyer-75/m.glb', 'модель')   # копия есть
+    pt = model(disk, 'logs/T-20260101-a/l.pt', 'латент')
+    model(disk, 'hdd/T-20260101-b/otchet.txt', 'без моделей')
+    monkeypatch.setattr(GK, 'POTOLOK_S', -1)
+    prognat(disk)
+    assert m[0].exists() and m[1].exists() and not pt.exists()                 # pt от поиска копий не зависит
+    sostarit(disk / 'hdd')
+    r = dict(la.DEFAULTS, dst=str(disk / 'hdd'), src=str(disk / 'logs'), hdd_prune={'days': 14, 'only': ['T-2*']})
+    pusto, pozzhe = (lambda *a: {}), time.time() + 30 * 86400
+    todo, skipped = la.hdd_candidates(r, str(disk), now=pozzhe, refs=lambda *a: set(), live=pusto, plans=pusto, busy=lambda q: '', services=lambda d: set())
+    assert todo == [] and any('слепо' in why for _, why in skipped)
+    ok, why = la.prune_one({'name': 'T-20260101-b', 'path': str(disk / 'hdd' / 'T-20260101-b')}, r, now=pozzhe)
+    assert not ok and 'слепо' in why and (disk / 'hdd' / 'T-20260101-b').exists()

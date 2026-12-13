@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+import time
 
 HOME = os.path.expanduser('~')
 REPO = os.path.join(HOME, 'igor', 'remlab')
@@ -18,6 +19,11 @@ LOGS = os.path.join(HOME, 'remlab-logs')
 HDD = ('/mnt/hdd/remlab-logs', '/mnt/hdd/remlab-logs-arhiv')
 SHA_FAJL = os.path.join(HOME, '.local', 'state', 'blok1-sha.json')     # посчитанные sha — чтобы следующий прогон не читал файлы заново
 EXT = ('.glb', '.png')
+POTOLOK_S = 240      # на поиск копий за весь прогон; не уложились — «слепо»: ничего из .glb/.png не удаляем и папок целиком не сносим
+
+
+class _NeUspel(Exception):
+    pass
 _OBSHCHIE = None
 
 
@@ -95,6 +101,26 @@ class Kopii:
         self._novye = 0
         self.ushlo = set()           # настоящие пути уже намеченных к удалению: копией не считаются
         self.slepoj = ''
+        self.potolok = POTOLOK_S
+        self.potracheno = 0.0
+        self._start = None
+
+    def _vremja(self) -> None:
+        if self._start is not None and self.potracheno + time.monotonic() - self._start > self.potolok:
+            raise _NeUspel
+
+    def _s_potolkom(self, fn):
+        """Выполнить кусок поиска в счёт общего потолка; не уложились — дальше «слепо» до конца прогона."""
+        self._start = time.monotonic()
+        try:
+            self._vremja()
+            return fn()
+        except _NeUspel:
+            self.slepoj = f'поиск копий не уложился в {self.potolok} с'
+            return None
+        finally:
+            self.potracheno += time.monotonic() - self._start
+            self._start = None
 
     def _istochniki(self) -> list:
         konv = konvejery_json()
@@ -112,6 +138,7 @@ class Kopii:
         if self._ssylki is None:
             tochnye, maski, vidno = {}, [], set()
             for f in self._istochniki():
+                self._vremja()
                 try:
                     text = chitat(f)
                 except OSError as e:
@@ -142,9 +169,10 @@ class Kopii:
 
     def _po_razmeru(self) -> dict:
         if self._razmery is None:
-            self._razmery = {}
+            razmery = {}                       # оборванный обход не запоминаем: по половине индекса не судят
             for k in korni():
                 for r, dirs, files in os.walk(k):
+                    self._vremja()
                     dirs[:] = [d for d in dirs if d not in ('node_modules', '.next') and not d.startswith(('venv', '.venv'))   # сами удаляются — не опора
                                and not os.path.exists(os.path.join(r, d, '.git'))]                                           # копии кода тоже
                     for n in files:
@@ -155,7 +183,8 @@ class Kopii:
                             except OSError:
                                 continue
                             if stat.S_ISREG(st.st_mode):
-                                self._razmery.setdefault(st.st_size, []).append(p)
+                                razmery.setdefault(st.st_size, []).append(p)
+            self._razmery = razmery
         return self._razmery
 
     def _sha(self, p: str, st) -> str:
@@ -169,6 +198,7 @@ class Kopii:
             h = hashlib.sha256()
             with open(p, 'rb') as f:
                 for b in iter(lambda: f.read(1 << 20), b''):
+                    self._vremja()
                     h.update(b)
             self._hesh[key] = h.hexdigest()
             self._novye += 1
@@ -208,17 +238,28 @@ class Kopii:
 
     def reshenie(self, p: str, ushlo: set) -> tuple:
         """(удалять?, 'копия'|'названа'|'нет копии'|'слепо', где копия / кто называет)."""
-        ssylka = self.nazvan(p)
-        if self.slepoj:
-            return False, 'слепо', self.slepoj
-        if ssylka:
-            return False, 'названа', ssylka
-        k = self.kopija(p, ushlo | {os.path.realpath(p)})
-        return (True, 'копия', k) if k else (False, 'нет копии', '')
+        def sudim():
+            ssylka = self.nazvan(p)
+            if self.slepoj:
+                return False, 'слепо', self.slepoj
+            if ssylka:
+                return False, 'названа', ssylka
+            k = self.kopija(p, ushlo | {os.path.realpath(p)})
+            return (True, 'копия', k) if k else (False, 'нет копии', '')
+        r = None if self.slepoj else self._s_potolkom(sudim)
+        return r or (False, 'слепо', self.slepoj)
 
     def poterya(self, folder: str) -> str:
         """Что пропадёт, если снести папку целиком: первый .glb/.png без копии снаружи или названный; '' — ничего."""
-        vse = {os.path.realpath(os.path.join(r, n)) for r, _, files in os.walk(folder) for n in files if n.lower().endswith(EXT)}
+        def spisok():
+            vse = set()
+            for r, _, files in os.walk(folder):
+                self._vremja()
+                vse |= {os.path.realpath(os.path.join(r, n)) for n in files if n.lower().endswith(EXT)}
+            return vse
+        vse = None if self.slepoj else self._s_potolkom(spisok)
+        if vse is None:
+            return f'слепо: {self.slepoj}'
         for p in sorted(vse):
             if os.path.isfile(p):
                 da, vid, gde = self.reshenie(p, vse)
