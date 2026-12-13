@@ -58,6 +58,9 @@ SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БР�
 ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak', 'на проверке': 'proverka'}
 PEREPROVERKA = 'брак — перепроверяем новым правилом'                                # подпись брака, который директор не назвал настоящим (конвейер: `brak_podpis`)
 ODOBRYAYUT = ('директор', 'владелец')
+NE_RESHENIE = (None, '', 'не проверен')   # строка человека с таким `itog` — заметка, не решение: вид и причину не перекрывает (директор 13.12)
+ZAMETKA_CHYA = {'директор': 'директора', 'владелец': 'владельца'}
+FORMA_NE_PROVERENA = 'Форма ещё не проверена — цвет пересчитается после неё.'
 NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
@@ -157,6 +160,8 @@ def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, 
         vid, pochemu, g = 'brak', f'Не прошёл шаг «{S.SHAG_RU[z["imya"]]}»: {tekst[:160]}', 'cvet'
     else:
         vid, pochemu = ('?' if est else 'net'), nadpis
+    if vid == 'brak' and S.shag_stop(d).get('imya') == 'cvet' and any(x.get('imya') == 'forma' and x.get('status') not in K.ZACHTENO for x in d['shagi']):
+        pochemu = f'{pochemu.rstrip(". ")}. {FORMA_NE_PROVERENA}'
     return vid, pochemu[:1].upper() + pochemu[1:], g
 
 
@@ -352,12 +357,14 @@ def prostymi(tekst: str) -> str:
 
 
 def reshenie(t: dict, v: dict | None, z: dict) -> None:
-    """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Причина без `itog` уточняет текст."""
+    """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Строка человека без решения
+    (`NE_RESHENIE`) у модели с паспортом — заметка рядом; «не проверен» ещё и отзывает прежнее решение человека: вид и причина снова по паспорту.
+    У модели без паспорта причина без `itog` уточняет текст."""
     ot_cheloveka = chelovek(z)
     pochemu = z.get('pochemu') or ''
     pochemu = pochemu if ot_cheloveka else prostymi(pochemu)
     if v is None:
-        if ot_cheloveka and z.get('itog') and t['versii']:          # модели есть, а судили о другой: решение не переносим
+        if ot_cheloveka and z.get('itog') not in NE_RESHENIE and t['versii']:   # модели есть, а судили о другой: решение не переносим
             t['prezhnee'] = True
             return
         t['pochemu'] = pochemu or t['pochemu']
@@ -365,6 +372,12 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if z.get('etap'):
         v['etap'] = str(z['etap'])
     if not ot_cheloveka and v['iz_pasporta']:
+        return
+    if v['iz_pasporta'] and z.get('itog') in NE_RESHENIE:           # сюда доходит только человек
+        if z.get('itog') == 'не проверен':
+            v.update(v.pop('do_cheloveka', {}))
+        if pochemu and pochemu not in v['pochemu']:
+            v['pochemu'] = f'{v["pochemu"].rstrip(". ")}. Заметка {ZAMETKA_CHYA[str(z["kto"]).lower()]}: {pochemu}'
         return
     if not z.get('itog'):
         v['pochemu'] = pochemu or v['pochemu']
@@ -376,6 +389,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         v['po_otpechatku'] = True
     vid = ITOG_SLOVOM.get(z['itog'], '?')
     zapasnaya = {'ok': 'Принят глазами.' if ot_cheloveka else 'Прошёл проверки программы.'}.get(vid, 'Причина не записана.')
+    if ot_cheloveka and v['iz_pasporta']:
+        v.setdefault('do_cheloveka', {a: v.get(a, '') for a in ('vid', 'pochemu', 'gruppa', 'proverka', 'odobrena')})
     v.update(vid=vid, proverka=f'глазами ({str(z["kto"]).lower()})' if ot_cheloveka else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and ot_cheloveka)
     if ot_cheloveka and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
         v['nastoyashchij'] = True
