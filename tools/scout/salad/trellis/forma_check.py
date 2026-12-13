@@ -349,6 +349,13 @@ def sravnit_siluety(M: np.ndarray, P: np.ndarray, R: dict) -> dict:
             '_M': M, '_P': P, '_miss': miss, '_extra': extra}
 
 
+def siluet_pravila(R: dict, role: str | None) -> dict:
+    """Правила силуэта под роль: лежащее мягкое (подушка стоит по карточке плашмя) с фото спереди совпадает только при взгляде сверху — камере разрешён подъём до 90°."""
+    if any((role or '').lower().startswith(w) for w in R.get('sverhu_roli', [])):
+        return dict(R, elevacii=R['elevacii_sverhu'])
+    return R
+
+
 def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -> dict:
     """photo — RGBA фото-вырезка. Камера — сетка угол × высота, лучший IoU рамок. Дальше на лучшем ракурсе (px_hi): провал = пиксели фото-силуэта, которых нет у модели
     (после erosion края), лишнее = пиксели модели вне фото (после opening)."""
@@ -362,7 +369,7 @@ def silhouette_check(V: np.ndarray, F: np.ndarray, photo: np.ndarray, R: dict) -
     best, bi = None, -1.0
     pn = norm_box(pm, px)
     for y in range(-50, 51, 10):
-        for e in (0, 8, 16, 24):
+        for e in R.get('elevacii') or (0, 8, 16, 24):
             v = iou(pn, norm_box(sil(Vl, Fl, y, e, 192, cam=cam), px))
             if v > bi:
                 best, bi = (y, e), v
@@ -431,22 +438,26 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     if Ry.get('enabled') and role not in Ry.get('skip_roles', []):        # сторож углов (T-20261211-rovno): сырая форма ровная, но повёрнута и наклонена; снимаем это и меряем углы — косая сама по себе форма дальше не идёт
         import forma_pryamo as FPY
         Rm, info = FPY.orientation(Vn, Fn)
-        ang = FPY.angles(Vn @ Rm.T, Fn)
+        ang = FPY.angles(Vn @ Rm.T, Fn, Ry)
         rep['углы'] = dict(ang, снято=info)
-        bad, unm = FPY.guard(ang, Ry, straightened=True, kind=FPY.role_kind(role, name, Ry))
+        k_polu = info['наклон'] if info['доля_верха'] >= FPY.TOP_SHARE_MIN else None          # наклон верха до выпрямления = наклон к полу поставленной модели
+        kind = FPY.role_kind(role, name, Ry)
+        if kind in ('soft', 'eye') and not ang['круглое'] and (ang.get('перед_бок') is None or ang.get('перед_бок_по')):     # по типу, заранее (rules: soft_roles, eye_roles): это не «не проверено»
+            rep['неприменимо'] = ['угол перед–бок: у мягкой мебели, стула и лампы боковых граней по природе нет']
+        bad, unm = FPY.guard(ang, Ry, straightened=True, kind=kind, naklon_k_polu=k_polu)
         if bad and Ry.get('refuse'):
             why.extend(bad)
         elif bad:
             rep.setdefault('подсказки', []).extend(bad)
         unchecked.extend('углы: ' + u for u in unm)               # неизмеренный угол — «не проверено», не «ок» (приёмка 11.12)
         if info.get('глазом'):
-            unchecked.append('углы: ' + info['глазом'])
+            unchecked.append('углы: глазом: ' + info['глазом'])
     if photo_path and os.path.exists(photo_path):
         Vs, Fs = V, F
         if p['есть']:                     # плита растягивает рамку модели и даёт ложные «провалы» — силуэт считаем без неё (она уже названа огрехом)
             ycut = V[:, 1].min() + (p['толщина_доля_высоты'] + 0.015) * (V[:, 1].max() - V[:, 1].min())
             Fs = F[V[F][:, :, 1].mean(1) > ycut]
-        s = silhouette_check(Vs, Fs, np.array(Image.open(photo_path).convert('RGBA')), R['siluet'])
+        s = silhouette_check(Vs, Fs, np.array(Image.open(photo_path).convert('RGBA')), siluet_pravila(R['siluet'], role))
         rep['силуэт'] = {k: v for k, v in s.items() if not k.startswith('_')}
         rep['_sil'] = s
         S = R['siluet']

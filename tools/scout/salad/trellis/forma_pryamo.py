@@ -240,7 +240,46 @@ def _nonparallel(side, s, min_share=0.04):
     return round(best, 2)
 
 
-def angles(V, F):
+STOL_VERH_DOLYA = 0.08         # столешница — грани вверх не ниже этой доли высоты от самой верхней (пороги — rules/forma-check.json: pryamo)
+STOL_PERIMETR_MIN = 0.12       # боковая кромка столешницы — прямой участок не меньше этой доли периметра контура
+
+
+def bok_po_stoleshnice(V, F, top, s1, R=None):
+    """Нет второй боковой грани (стол на опорах): боковую кромку даёт контур плана столешницы. → единичная нормаль боковой кромки (в плоскости верха) или None
+    (кромки под углом ≥ 40° к «переду» нет — круглая, овальная, свободная столешница)."""
+    R = R or {}
+    V, F = np.asarray(V, float), np.asarray(F)
+    t = top / np.linalg.norm(top)
+    u = s1 - t * float(s1 @ t)
+    u = u / np.linalg.norm(u)
+    w = np.cross(t, u)
+    c = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    l = np.linalg.norm(c, axis=1)
+    h = V @ t
+    verh = (l > 1e-12) & (np.abs(c @ t) > np.cos(np.radians(10)) * l)
+    if not verh.any():
+        return None
+    hf = h[F].mean(1)
+    verh &= hf >= hf[verh].max() - float(R.get('stoleshnica_verh_dolya', STOL_VERH_DOLYA)) * float(np.ptp(h))
+    P = V[np.unique(F[verh])]
+    H = _hull2d(np.c_[P @ u, P @ w])
+    if len(H) < 3:
+        return None
+    E = np.roll(H, -1, axis=0) - H
+    dl = np.hypot(E[:, 0], E[:, 1])
+    ang = np.degrees(np.arctan2(-E[:, 0], E[:, 1])) % 180.0          # нормаль ребра в осях (перёд u, бок w)
+    best = (0.0, None)
+    for a0 in np.arange(40.0, 140.01, 1.0):
+        k = np.abs(ang - a0) <= 4.0
+        if dl[k].sum() > best[0]:
+            best = (float(dl[k].sum()), k)
+    if best[1] is None or best[0] < float(R.get('stoleshnica_perimetr_min', STOL_PERIMETR_MIN)) * float(dl.sum()):
+        return None
+    a = np.radians(float(np.average(ang[best[1]], weights=dl[best[1]])))
+    return np.cos(a) * u + np.sin(a) * w
+
+
+def angles(V, F, R=None):
     """Углы формы: перед–бок, перед–верх, бок–верх (сдвиг в плоскости фасада: кромки фасада наклонены вбок), верх от горизонта (°). Нормали — из вершин. None — не нашли пару боковых граней."""
     n, a = normals_area(V, F)
     top, tsh, s1, s2, side = _axes(n, a)
@@ -261,6 +300,11 @@ def angles(V, F):
         out['перед_бок'] = _ang(s1, s2)
         out['бок_верх'] = _ang(s2, top)
         out['непараллельно_бок'] = _nonparallel(side, s2)
+    elif not out['круглое']:
+        sk = bok_po_stoleshnice(V, F, top, s1, R)
+        if sk is not None:
+            out['перед_бок'] = _ang(s1, sk)
+            out['перед_бок_по'] = 'контур столешницы'
     return out
 
 
@@ -295,7 +339,7 @@ def affine_fix(V, F, max_deg=8.0):
     return A, {'снято_отклонение': {k: round(v, 2) for k, v in dev.items()}, 'наибольшее': round(worst, 2)}
 
 
-def guard(ang, R, straightened=False, kind=None):
+def guard(ang, R, straightened=False, kind=None, naklon_k_polu=None):
     """→ (отказы, не_измерено). Отказы: перед–бок, перед–верх и бок–верх 90 ± tol; верх от горизонта ≤ tilt_max (только у выпрямленной формы).
     Не измерено (приёмка 11.12): угол, который у НЕкруглой формы найти не удалось (нет второй боковой грани / нет боковых граней) — это НЕ «годна», проверка кладёт его в «не проверено».
     Круглое — по контуру плана (`круглое`, `is_round`), не по анизотропии граней; у круглого перед–бок/бок–верх нет, перед–верх меряем: отклонение больше tol — запись «глазом: …» в не_измерено (не отказ и не «годна»; приёмка 11.12)."""
@@ -304,19 +348,37 @@ def guard(ang, R, straightened=False, kind=None):
     if kind == 'soft':                                                              # мягкая мебель: отказ с 87,5–88° слишком строг (диван Кела, кресло Телсо; директор 11.12, п.4)
         tol = float(R.get('angle_tol_soft', 3.0))
     rnd = ang['круглое'] if 'круглое' in ang else ang.get('анизотропия', 1.0) < ANISO_MIN
+    nenuzhen = kind in ('soft', 'eye')                  # мягкая мебель, стул, лампа: боковых граней по природе нет — отсутствие угла не «не измерено»
+
+    if nenuzhen and ang.get('перед_бок_по'):            # мягкое и стул: «кромка столешницы» — не их мерка (неприменимо)
+        ang = dict(ang, перед_бок=None)
+
+    def po_polu():
+        """Наклон верха к полу (модель стоит на точках касания опор) — мера там, где угла «перед–верх» от боковой грани нет или он случаен (круглое)."""
+        if naklon_k_polu <= tol:
+            return
+        unm.append(f'глазом: верх наклонён к полу на {naklon_k_polu}° (больше {tol:g}°) — решает глаз')     # новая мерка брак не добавляет
     if not rnd:
         if ang.get('перед_бок') is None:
-            unm.append('перед–бок не измерен: нет второй боковой грани под углом ≥ 40° к первой с долей ≥ 5 % площади')
+            if not nenuzhen:
+                unm.append('перед–бок не измерен: нет второй боковой грани под углом ≥ 40° к первой с долей ≥ 5 % площади')
+        elif abs(ang['перед_бок'] - 90.0) > tol and ang.get('перед_бок_по'):
+            unm.append(f'глазом: перед–бок по кромке столешницы {ang["перед_бок"]}° (нужно 90 ± {tol:g}) — решает глаз')     # мерка по контуру приближённая: брак не ставит
         elif abs(ang['перед_бок'] - 90.0) > tol:
             why.append(f'углы формы косые: перед–бок {ang["перед_бок"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
         if ang.get('перед_верх') is None:
-            unm.append('перед–верх не измерен: боковых граней не нашли')
+            if naklon_k_polu is not None:
+                po_polu()
+            elif not nenuzhen:
+                unm.append('перед–верх не измерен: боковых граней не нашли')
         elif ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
             why.append(f'углы формы косые: перед–верх {ang["перед_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
         if ang.get('бок_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['бок_верх'] - 90.0) > tol:      # сдвиг в плоскости фасада: кромки фасада наклонены вбок (комод Изи, приёмка 11.12)
             why.append(f'углы формы косые: бок–верх {ang["бок_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
-        if ang.get('доля_верха', 0) < TOP_SHARE_MIN and (ang.get('перед_верх') is not None or ang.get('бок_верх') is not None):     # верх мал: проверки по верху молча не пропускаем (приёмка 70, P2)
+        if not nenuzhen and ang.get('доля_верха', 0) < TOP_SHARE_MIN and (ang.get('перед_верх') is not None or ang.get('бок_верх') is not None):     # верх мал: проверки по верху молча не пропускаем (приёмка 70, P2)
             unm.append(f'перед–верх и бок–верх не измерены: верхняя грань мала (доля {ang.get("доля_верха", 0):.2f} < {TOP_SHARE_MIN:g}); наклон верха от горизонта тоже не проверен')
+    elif naklon_k_polu is not None:
+        po_polu()
     elif ang.get('перед_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
         unm.append(f'глазом: перед–верх {ang["перед_верх"]}° у круглой формы (больше {tol:g}°) — спинка и конус ножки у стула наклонены законно, решает глаз')
     free = (not rnd) and ang.get('заполнение_плана', 1.0) < PLAN_FILL_MIN         # свободная форма плана (трапеция, столешница-«амёба»): прямоугольник плана не опора
