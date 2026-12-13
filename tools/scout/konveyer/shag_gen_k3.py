@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
@@ -226,12 +227,37 @@ def _kod(kontekst, cmd: list, log: str) -> int:
         return -1
 
 
+def _bez_plity(x: dict, rol: str, papka: str) -> None:
+    """Плита-подложка генератора под мягкой/корпусной мебелью — срезается до позы и швов; сырая форма остаётся на месте, дальше идёт `x['hy']` без плиты."""
+    import plate_strip as PLS
+    pravila = PLS.load_rules()
+    if not any(rol.lower().startswith(r) for r in pravila['merged']['roles']):
+        return
+    P, _ = Z._libs()
+    put = os.path.join(papka, x['k'] + '.bez_plity.glb')
+    with tempfile.TemporaryDirectory(prefix='plita-') as work:
+        _, V, T = Z.chitat(x['hy'], work)
+    V, T, rep = PLS.cut_merged_plate(V, T, pravila)
+    if not rep['cut']:
+        return
+    if not os.path.isfile(put) or os.path.getmtime(put) < os.path.getmtime(x['hy']):
+        P._glb(put, V, T)
+    x['hy'], x['plita'] = put, rep
+    with open(os.path.join(papka, 'k3.log'), 'a', encoding='utf-8') as f:
+        f.write(f'плита-подложка срезана: {json.dumps(rep, ensure_ascii=False)}\n')
+
+
 def _ustavit(kontekst, x: dict):
     """Сырая форма → довёрнутая под камеру (`x['forma']`) или готовый отказ `Rezultat`."""
     from tools.scout.konveyer import postanovka as PS
     from tools.scout.konveyer import shag_forma as F
     papka = os.path.join(x['tovar'].papka, 'k3', x['var'])
     os.makedirs(papka, exist_ok=True)
+    kar = F.kartochka(x['tovar'], kontekst)
+    try:
+        _bez_plity(x, kar['role'], papka)
+    except Exception:  # noqa: BLE001 — срез не вышел: идём с сырой формой, постановка плиту забракует сама
+        _sled_v_zhurnal(x)
     gotovaya = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
     if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']):
         x['forma'], x['shvy'] = gotovaya, 'из прошлого запуска'
@@ -252,7 +278,6 @@ def _ustavit(kontekst, x: dict):
     if povorot_pozy is not None and _pered_otvernut(povorot_pozy):               # поза по фото взяла зад — разворачиваем до швов: прорези режутся со стороны камеры
         _povernut_fayl(aligned)
         povorot_pozy = [[-v for v in povorot_pozy[0]], povorot_pozy[1], [-v for v in povorot_pozy[2]]]
-    kar = F.kartochka(x['tovar'], kontekst)
     kar['v_kadre_kamery'] = True                    # сетка довёрнута под камеру фото: постановка не разворачивает перёд и меряет силуэт по итоговому телу
     shvy, shvy_json = os.path.join(papka, x['k'] + '.shvy.glb'), os.path.join(papka, 'shvy.json')
     cmd = [py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fasad_shvy.py'), '--mesh', aligned, '--photo', x['rgba'], '--out', shvy, '--json', shvy_json]

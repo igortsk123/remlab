@@ -51,6 +51,31 @@ def _with_plate():
     return trimesh.util.concatenate([_product(), _plates()])
 
 
+def _plita_i_tovar(tovar_sh=1.0, tovar_gl=0.5, plita=2.0):
+    """Тонкая плита и ящик, утопленный в неё дном, — одна сетка (у Hunyuan плита слита с товаром, отдельным куском не отрезать)."""
+    a = trimesh.creation.box((plita, 0.03, plita)).subdivide().subdivide().subdivide()
+    a.apply_translation((0, 0.015, 0))
+    b = trimesh.creation.box((tovar_sh, 0.4, tovar_gl)).subdivide().subdivide()
+    b.apply_translation((0, 0.22, 0))
+    return trimesh.util.concatenate([a, b])
+
+
+def test_merged_plate_cut_and_capped():
+    m = _plita_i_tovar()
+    V, F, rep = PS.cut_merged_plate(m.vertices, m.faces, R)
+    assert rep["cut"], rep
+    ext = V.max(axis=0) - V.min(axis=0)
+    assert abs(ext[0] - 1.0) < 1e-6 and abs(ext[2] - 0.5) < 1e-6, ext          # плиты в габарите больше нет
+    assert 0.02 < V[:, 1].min() < 0.05, V[:, 1].min()                           # срез по верху плиты, а не по середине товара
+    assert trimesh.Trimesh(V, F, process=True).is_watertight                    # дно заделано
+
+
+def test_merged_cut_leaves_own_base_and_clean_item():
+    for m in (_plita_i_tovar(tovar_sh=1.9, tovar_gl=1.9), trimesh.creation.box((1.0, 0.4, 0.5)).subdivide()):
+        V, F, rep = PS.cut_merged_plate(m.vertices, m.faces, R)
+        assert not rep["cut"] and len(F) == len(m.faces), rep
+
+
 def test_strip():
     m = _with_plate()
     prod = _product()
@@ -219,7 +244,7 @@ def test_rules_and_no_ids():
 
 
 if __name__ == "__main__":
-    for t in (test_strip, test_no_plate_untouched, test_rug_is_not_plate, test_product_through_plate_and_canopy, test_pedestal_base_is_not_plate, test_numpy_components_equal_scipy, test_axis_auto, test_texture_kept, test_plate_left_guard, test_cap_open_bottom, test_rules_and_no_ids):
+    for t in (test_merged_plate_cut_and_capped, test_merged_cut_leaves_own_base_and_clean_item, test_strip, test_no_plate_untouched, test_rug_is_not_plate, test_product_through_plate_and_canopy, test_pedestal_base_is_not_plate, test_numpy_components_equal_scipy, test_axis_auto, test_texture_kept, test_plate_left_guard, test_cap_open_bottom, test_rules_and_no_ids):
         print(t.__name__)
         t()
     print(f"plate_strip tests: ошибок {FAIL}")
