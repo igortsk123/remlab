@@ -56,6 +56,7 @@ from . import pasport as P
 from . import schet as SCH
 from . import vorota as VR
 from . import chistka as CH
+from . import dorogi as DG
 from . import zapas as ZP
 from . import zamok as ZT
 from . import zhurnal_tovara as ZH
@@ -677,7 +678,7 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             itog = pas.d['itog']
         rezultaty.append({'nomer': st.nomer, 'itog': itog['status'], 'prichina': itog.get('prichina', ''), 'popytok': len(pas.d['popytki']),
                           'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno,
-                          'zapas': (pas.d.get('zapas') or {}).get('pochemu', '')})
+                          'zapas': (pas.d.get('zapas') or {}).get('pochemu', ''), 'pasport': pas.d})
         try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
             ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -787,13 +788,16 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
             for im, st in r['shagi'].items():
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
-        svodka = {'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
+        dorogi = DG.dorogi([r['pasport'] for r in rezultaty])
+        svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': kontekst.potolok, 'potracheno': round(kontekst.potracheno, 6),
                   'potracheno_ranshe': round(ranshe, 6), 'potracheno_zapusk': round(kontekst.potracheno - ranshe, 6),
                   'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),
+                  'dorogi': dorogi, 'doroga_oborvana': DG.oborvannye(dorogi),        # «дорога оборвана» (чек-лист приёмки п.12)
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
+        log(DG.stroka(dorogi))
     return svodka
 
 

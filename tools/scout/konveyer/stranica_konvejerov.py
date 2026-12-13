@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 
 from . import kontrakt as K
 from . import zapas as ZP
+from . import dorogi as DG
 from . import stranica as S
 from . import foto_mcp as FM
 import numpy as np
@@ -143,6 +144,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki) 
         t = tovary.setdefault(nomer, pustoj_tovar())
         t['foto'] = S.foto_tovara(nomer, spisok, None)
         _, vybrannyj, _ = S.vybrat_pasport(spisok)
+        t['pasport'] = vybrannyj
         t['popytki'] = [p['otkaz'] for p in vybrannyj.get('popytki') or [] if p.get('otkaz')]
         for papka, d in spisok:                                                  # от старого к свежему: свежий вердикт той же модели главнее
             put = os.path.join(papka, 'glb_syroy.glb')
@@ -694,6 +696,11 @@ def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
     zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
 
 
+def stroka_dorog(tovary: dict) -> str:
+    pasporta = [t['pasport'] for t in tovary.values() if t.get('pasport')]
+    return DG.stroka(DG.dorogi(pasporta)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
+
+
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
     """Пишет `out/index.html` (+ foto/, modeli/, versii.json). `tolko_novye` — сжимать лишь самую новую модель товара (быстрый первый проход).
     → {ключ вкладки: {всего, моделей, версий, не_сжато, ok, proverka, brak, ?, net}}."""
@@ -768,6 +775,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({len(s_modelyu)})</button>')
         telo = (stroka75 + f'<div class=sum>Товаров с моделью: {len(s_modelyu)} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'  + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
+                + f'<div class=sum>{S.esc(stroka_dorog(tovary))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'
