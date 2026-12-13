@@ -249,6 +249,21 @@ def test_korobka_nedoshedshego_na_proverke_a_ne_brak(tmp_path, prichina):
     assert vidimye[-1]['zapas'] and SK.vid_tovara(vidimye) == 'proverka' and SK.SLOVA[vidimye[-1]['vid']] == 'НА ПРОВЕРКЕ'
 
 
+@pytest.mark.parametrize('zadanie,slova', [('{svoj}', 'отказ ComfyUI'), ('112923_649887378626656061', 'сбое другого товара')])
+def test_otkaz_comfyui_prostymi_slovami(zadanie, slova):
+    pr = 'Не дошёл: gen — other: форма не получена — задание ' + zadanie.format(svoj=BEZ.replace(':', '_')) + '-1024-42-0-tex: RuntimeError: ComfyUI: [{"prompt_id"'
+    po = SK.otkaz_slovami(pr, BEZ)
+    assert slova in po and 'prompt_id' not in po
+    assert SK.otkaz_slovami('Не дошёл: put — нет фото', BEZ) == 'Не дошёл: put — нет фото'
+
+
+def test_korobka_ne_schitaetsya_modelyu():
+    t = SK.pustoj_tovar()
+    t['versii'] = {'a': {'sha': 'a', 'vid': '?', 'src': '/p/kodom/zapas.glb', 'odobrena': False, 'kogda': 1.0, 'zapas': True}}
+    s = SK.schet_spiska(['1'], {'1': t})
+    assert (s['modelej'], s['proverka'], s['ne_doshel']) == (0, 0, 1) and SK.korobka(SK.pokazat(t))
+
+
 def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
     '''Директор 13.12: новая модель не прошла, прежняя была «годен» — на странице остаётся прежняя (по метке, не по времени).'''
     n = nastrojka(tmp_path)
