@@ -365,6 +365,31 @@ def opory(V, F, kar, R):
 
 
 # ---------- сама постановка ----------
+def k_kamere(grad: float) -> float:
+    """Тот же поворот по осям, приведённый в пределы ±45° (добавляется или снимается целое число четвертей оборота)."""
+    return (grad + 45.0) % 90.0 - 45.0
+
+
+def v_kadre_kamery(papka: str, R: dict | None = None) -> bool:
+    """Сетка построена в камере фото? — по ветке генератора из паспорта товара (правило `setka_v_kadre_kamery`). Паспорта нет (список форм) или ветка другая — нет."""
+    try:
+        with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as fh:
+            vetka = str(json.load(fh)['gen']['vetka'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return vetka.startswith(tuple((R or DEFAULTS).get('setka_v_kadre_kamery') or ()))
+
+
+def pered_v_kamere(yaw: float, k: int | None) -> tuple[int, str]:
+    """Сетка в камере фото: передом остаётся сторона, обращённая к камере, — итоговый поворот yaw + 90·k только в ±45° (З18: силуэт и карточка ставили зад или бок вперёд).
+    → (k, пометка; '' — силуэт и карточка хотели того же)."""
+    k_kam = int(round((k_kamere(yaw) - yaw) / 90.0)) % 4
+    if k == k_kam:
+        return k_kam, ''
+    hotel = 'перёд не решили' if k is None else f'хотели повернуть ещё на {90 * ((k - k_kam) % 4)}°'
+    return k_kam, f'перёд взят из камеры фото (±45°): силуэт и карточка {hotel}'
+
+
 def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabota: str | None = None) -> dict:
     """kar — как `shag_forma.kartochka`: {'role','name','params','card_cm'}. → словарь результата (см. докстринг модуля)."""
     from PIL import Image
@@ -452,6 +477,12 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
                 return stop(f'свои оси неустойчивы: свидетели расходятся на {_raznica90(fa, fb):.1f}°, силуэт не решил (IoU {a["iou"]:.2f}/{b["iou"]:.2f}, остаток камеры {a["ost"]:.0f}°/{b["ost"]:.0f}°)', 'поворот в плане')
     rep3['kandidaty'] = [{'yaw': round(c['yaw'], 2), 'iou_dop': c['iou'], 'ostatok_kamery': c['ost']} for c in cands]
     out['shagi']['pered'] = best['rep']
+    v_kamere = kar['v_kadre_kamery'] if 'v_kadre_kamery' in kar else v_kadre_kamery(os.path.dirname(rgba), R)
+    if v_kamere:                                                             # З18: сетка в камере фото — силуэт и карточка перёд не разворачивают
+        best['k'], pometka = pered_v_kamere(best['yaw'], best['k'])
+        if pometka:
+            out['zametki'].append(pometka)
+            best['rep']['reshen'] = 'kamera'
     if best['k'] is None:
         k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td)
         if k_v is None:
@@ -508,7 +539,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     # 180°: силуэт спереди и сзади почти не различается (разница IoU < siluet_raznica) — это шум, а не довод (Дигарс 0,964 против 0,969 встал задом, r3 12.12):
     # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
-    k_vybran, spornyj = vybor_180(k0, iou_a, iou_b, R)
+    k_vybran, spornyj = (k0, False) if v_kamere else vybor_180(k0, iou_a, iou_b, R)          # в камере фото спора «перёд или зад» нет
     if spornyj:
         k_v = _vlm_pered(V2, F1, best['yaw'], [k0, (k0 + 2) % 4], best['res'], foto, kar, R, out, td)
         if k_v is not None:
