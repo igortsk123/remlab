@@ -260,7 +260,7 @@ def main() -> int:
     ap.add_argument('--probe-from', default='', help='проба: взять --probe-n УЖЕ посчитанных листов из этого words_flags.json и сверить результат ноды (words/found/n_lines точно, conf ±0,01)')
     ap.add_argument('--probe-n', type=int, default=10)
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t176/ocr-salad/out'))
-    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json)')
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--probe-cap', type=float, default=0.3, help='потолок денег, пока не готово первое задание, $')
     ap.add_argument('--cap', type=float, default=0.5, help='потолок на ЭТУ ноду, $ (на весь пакет ≤$5: cap × число нод)')
     ap.add_argument('--max-min', type=int, default=100, help='жизнь группы, мин (пакет ≤2 ч)')

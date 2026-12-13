@@ -40,7 +40,7 @@ def say(*a):
     print(time.strftime('%H:%M:%S', time.gmtime()), *a, flush=True)
 
 
-def build_body(name, card, image, donor, run_id, plan, cpu, mem_mb, tier='high', countries=()):
+def build_body(name, card, image, donor, run_id, plan, cpu, mem_mb, tier='low', countries=()):
     denv = (donor.get('container') or {}).get('environment_variables') or {}
     env = {'RUN_ID': run_id, 'MESH_SINK_URL': denv['MESH_SINK_URL'], 'MESH_SINK_TOKEN': denv['MESH_SINK_TOKEN'],
            'BENCH_PLAN': plan, 'BENCH_SAMPLES': '64', 'BENCH_PCT': '75', 'IMAGE_NOTE': image.split('@')[-1][:19],
@@ -125,7 +125,7 @@ def main():
     ap.add_argument('--total-cap', type=float, default=4.0, help='стоп при общих начислениях, $')
     ap.add_argument('--max-min', type=int, default=75, help='предел времени работы машины, мин')
     ap.add_argument('--no-events-s', type=int, default=240, help='стоп, если столько секунд после running нет events.json')
-    ap.add_argument('--tier', default='high', choices=['batch', 'low', 'medium', 'high'], help='priority группы Salad (рычаг T-24/3; цена — по классу и тарифу)')
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--countries', default='', help='country_codes через запятую (рычаг «место»); пусто — любые')
     ap.add_argument('--suffix', default='', help='суффикс имени группы (b — повтор в новой группе)')
     ap.add_argument('--start-existing', action='store_true', help='группа уже создана (остановлена) — запустить как есть')

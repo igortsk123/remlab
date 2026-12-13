@@ -28,17 +28,6 @@ class NeSMain(RuntimeError):
     pass
 
 
-class TarifVyshe(RuntimeError):
-    pass
-
-
-def proverit_tarif(dop: dict) -> None:
-    """Все ключи ступени (`gen_tier`, `k3_tier_formy`, `k3_tier_kraski`…): только low (владелец TG 5947 — повышение не работает)."""
-    vyshe = sorted(f'{k}={v}' for k, v in (dop or {}).items() if 'tier' in k and str(v or 'low').strip().lower() != 'low')
-    if vyshe:
-        raise TarifVyshe(f'тариф только low (владелец TG 5947: повышение не работает) — уберите {", ".join(vyshe)}')
-
-
 @contextlib.contextmanager
 def _uchet(d: str):
     """Учёт под замком; записывается только при выходе без исключения — отказанный прогон в счёт не идёт."""

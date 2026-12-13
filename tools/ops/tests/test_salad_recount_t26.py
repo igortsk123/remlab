@@ -18,6 +18,7 @@ import test_salad_recount_ladder as L  # noqa: E402
 
 SR, KD = T.SR, T.SR.KD
 svoj_reestr = L.svoj_reestr                                       # fixture: свой реестр держателей
+tri_stupeni = L.tri_stupeni                                       # fixture: копия правил с тремя ступенями
 
 
 def groups_file(tmp):

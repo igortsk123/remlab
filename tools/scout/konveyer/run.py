@@ -55,6 +55,7 @@ from . import pamyat as PM
 from . import partiya as PT
 from . import pasport as P
 from . import schet as SCH
+from . import tarif
 from . import vorota as VR
 from . import chistka as CH
 from . import dorogi as DG
@@ -831,7 +832,7 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
     for k, v in (cfg.get('dop') or {}).items():                                    # настройки конвейера из файла шагов (к3, к4: цвет только по частям); --dop главнее
         kontekst.dop.setdefault(k, v)
     nomera = list(nomera)
-    PT.proverit_tarif(kontekst.dop)
+    tarif.tolko_low(kontekst.dop)
     # решается ДО общего счёта: он может срезать `potolok` до нуля (режет шаги Salad), а заказы Clore идут — их предел баланс кошелька
     kontekst.clore_platno = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('ploshchadka') == 'clore'
     if kontekst.suho or kontekst.potolok <= 0:
@@ -949,7 +950,7 @@ def main(argv=None) -> int:
     kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
-    except PT.TarifVyshe as e:
+    except tarif.TarifVyshe as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2
     except (ZamokError, ZT.ZanyatoError, SCH.Zanyato) as e:

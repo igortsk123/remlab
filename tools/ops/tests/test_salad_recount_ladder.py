@@ -17,6 +17,17 @@ PRICES = {'low': 0.02, 'medium': 0.05, 'high': 0.11}
 
 
 @pytest.fixture(autouse=True)
+def tri_stupeni(tmp_path_factory, monkeypatch):
+    """Механика подъёма — на копии правил с тремя ступенями; в боевых только low (TG 5947, tests_tier_ladder.py)."""
+    with open(KD.resources_path(), encoding='utf-8') as f:
+        pravila = json.load(f)
+    pravila['tier_ladder'] = ['low', 'medium', 'high']
+    put = tmp_path_factory.mktemp('tri') / 'salad-resources.json'
+    put.write_text(json.dumps(pravila, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(KD, 'resources_path', lambda: str(put))
+
+
+@pytest.fixture(autouse=True)
 def svoj_reestr(tmp_path_factory, monkeypatch):
     d = tmp_path_factory.mktemp('reestr')
     monkeypatch.setenv('SALAD_HOLDERS_DIR', str(d))

@@ -195,7 +195,7 @@ def test_tarif_vyshe_low_otkaz(tmp_path, monkeypatch, capsys):
     """Починка № 3 (TG 5947): любая ступень выше low — отказ, и всухую тоже."""
     for dop in ({'gen_tier': 'medium'}, {'k3_tier_formy': 'high'}, {'k3_tier_kraski': 'batch'}):
         rc, k = _zapusk(tmp_path, monkeypatch, 1, '--suho', dop=dop)
-        assert rc == 2 and k is None and 'тариф только low' in capsys.readouterr().err, dop
+        assert rc == 2 and k is None and 'только low' in capsys.readouterr().err, dop
     assert _zapusk(tmp_path, monkeypatch, 1, '--suho', dop={'gen_tier': 'low', 'k3_tier_formy': None})[0] == 0
 
 

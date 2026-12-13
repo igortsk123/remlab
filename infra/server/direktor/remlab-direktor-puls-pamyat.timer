@@ -1,0 +1,12 @@
+# remlab: свод памяти директора 4 раза в день. ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md (T-20261213-pravila/4).
+[Unit]
+Description=remlab: пульс директора — свод памяти
+
+[Timer]
+OnCalendar=*-*-* 08,12,16,20:27:00 Europe/London
+AccuracySec=1s
+Persistent=false
+Unit=remlab-direktor-puls@pamyat.service
+
+[Install]
+WantedBy=timers.target

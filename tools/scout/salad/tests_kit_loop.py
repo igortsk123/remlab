@@ -483,7 +483,7 @@ def run_raw(tmp, spec, mg=None, br=None, gw_cls=None, tier='low', suffix='t', cl
 with tempfile.TemporaryDirectory() as tmp:                        # а) тариф batch/high — отказ ДО группы
     for bad in ('batch', 'high'):
         rc, a, out, mg, br = run_raw(tmp, make_spec('a'), tier=bad)
-        why = 'запрещён' if bad == 'batch' else 'только лестницей'
+        why = 'запрещён'                                              # владелец TG 5947: только low
         check(rc == 3 and not mg.created and 'ОТКАЗ по профилю' in out and why in out, f'тариф {bad} руками: отказ до создания группы, код 3 ({rc})')
 with tempfile.TemporaryDirectory() as tmp:                        # б) нет типа работы / нет профиля / карта вне профиля
     sp = make_spec('a')

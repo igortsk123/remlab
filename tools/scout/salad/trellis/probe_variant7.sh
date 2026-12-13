@@ -31,6 +31,6 @@ EXTRA=()
 for kv in ${WORKER_ENV:-}; do EXTRA+=(--worker-env "$kv"); done
 cd "$TR" || exit 2
 "$PY" trellis_trial.py --model pixal3d-tex --image "$IMAGE" --inputs "$BASE/trellis/inputs30" --skus "$SKU" --texture-mesh "$SHAPE" \
-  --tex-align "$VARIANTS" --plan 1024:1 --seed 42 --tier high --cap "$CAP" --card "$CARD_NAME" --suffix "v7${PATHID,,}-$SUFFIX" --out "$OUT" \
+  --tex-align "$VARIANTS" --plan 1024:1 --seed 42 --tier low --cap "$CAP" --card "$CARD_NAME" --suffix "v7${PATHID,,}-$SUFFIX" --out "$OUT" \
   ${EXTRA[@]+"${EXTRA[@]}"} $FLAG 2>&1 | tee "$OUT/driver.log"
 exit "${PIPESTATUS[0]}"

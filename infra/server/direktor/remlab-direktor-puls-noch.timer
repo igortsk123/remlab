@@ -1,0 +1,12 @@
+# remlab: ночной обход директора каждые 15 мин (TG 5242). ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md (T-20261213-pravila/4).
+[Unit]
+Description=remlab: пульс директора — ночной обход
+
+[Timer]
+OnCalendar=*-*-* 00..06,21..23:04/15:00 Europe/London
+AccuracySec=1s
+Persistent=false
+Unit=remlab-direktor-puls@noch.service
+
+[Install]
+WantedBy=timers.target

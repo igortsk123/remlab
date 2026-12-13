@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Тесты тарифной лестницы «нет машин → ступень выше» (T-20261205-19, владелец 05.12 TG 5372) без сети и денег: подставные Salad, шлюз и часы.
-Запуск: python3 tools/scout/salad/tests_tier_ladder.py. Ступени и ожидания — из боевого rules/salad-resources.json (low → medium → high, 30 мин, на верху ещё 240)."""
+Запуск: python3 tools/scout/salad/tests_tier_ladder.py. Механика подъёма — на копии правил с тремя ступенями; боевые правила — только low (владелец TG 5947), раздел в конце."""
 import argparse
 import contextlib
 import io
@@ -17,6 +17,13 @@ remlab_tmp.use('tests_tier_ladder')
 os.environ.pop('SALAD_CEILING_DIR', None)                      # ворота включает только раздел про них — на своей временной папке
 import kit_driver as KD  # noqa: E402
 
+_BOEVYE = KD.resources_path
+_tri = json.load(open(_BOEVYE(), encoding='utf-8'))
+_tri['tier_ladder'] = ['low', 'medium', 'high']                 # механика подъёма проверяется на тестовой копии правил; боевые — только low (TG 5947)
+_tri_put = os.path.join(tempfile.mkdtemp(), 'salad-resources.json')
+json.dump(_tri, open(_tri_put, 'w', encoding='utf-8'), ensure_ascii=False)
+KD.resources_path = lambda: _tri_put
+
 FAILS = []
 
 
@@ -32,7 +39,7 @@ _real_profile = KD.resource_profile
 KD.resource_profile = lambda wt, path=None: TEST_PROF if wt == 'kit-test' else _real_profile(wt, path)
 KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', PRICES.get(tier))
 
-check(KD.ladder_rules() == (['low', 'medium', 'high'], 30.0, 240.0), f'правило в одном месте: rules/salad-resources.json ({KD.ladder_rules()})')
+check(KD.ladder_rules() == (['low', 'medium', 'high'], 30.0, 240.0), f'копия правил с тремя ступенями читается ({KD.ladder_rules()})')
 
 
 # ---------------------------------------------------------------- 1. одна ступень: часы подставные
@@ -357,6 +364,80 @@ check(GR.unsuitable(gruppa, telo, 0.0, named=True) is None, 'прочие пут
 check(GR.unsuitable(gruppa, telo, 0.0, named=True, strogo=True), 'краска: названную группу с лишней 4090 не берём')
 gruppa['container']['resources']['gpu_classes'] = ['c5090']
 check(GR.unsuitable(gruppa, telo, 0.0, named=True, strogo=True) is None, 'краска: группа с одной 5090 годится')
+
+
+# ---------------------------------------------------------------- боевые правила: только low (владелец TG 5947)
+KD.resources_path = _BOEVYE
+KD.revoke_tiers()
+check(KD.ladder_rules() == (['low'], 30.0, 240.0), f'боевые правила: одна ступень low ({KD.ladder_rules()})')
+for _t in ('medium', 'high', 'batch'):
+    check('TG 5947' in (KD.tier_forbidden(_t) or ''), f'{_t}: отказ с причиной ({KD.tier_forbidden(_t)})')
+    try:
+        KD.tier_arg(_t)
+        check(False, f'--tier {_t}: принят')
+    except argparse.ArgumentTypeError as e:
+        check('только low' in str(e), f'--tier {_t}: отказ разбора с причиной')
+KD.grant_tier('medium')
+check(bool(KD.tier_refusal({'tier': 'low'}, 'medium')), 'даже с правом лестницы medium — отказ')
+KD.revoke_tiers()
+
+lad, log, asked = ladder('low')
+check(not lad.step(60 * 60, [], None) and lad.tier == 'low' and lad.to is None and not asked and lad.holding and not lad.give_up,
+      f'нет машин 60 мин → тариф остаётся low, подъёма не просим ({log})')
+check(any(KD.DIRECTOR_MARK in x and 'TG 5947' in x for x in log), 'директору одна строка: тариф не поднимаем')
+check(not lad.step(271 * 60, [], None) and lad.give_up and 'гашу' in log[-1], f'машин нет дольше предела → группу гасим ({log[-1]})')
+
+
+class GroupsMG:
+    def __init__(self, groups):
+        self.groups = groups
+
+    def api(self, path='', method='GET', body=None):
+        if path == '':
+            return 200, {'items': self.groups}
+        return 200, {'replicas': 1}
+
+
+import salad_ceiling as SC  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    mg = GroupsMG([{'name': 'staraya-h', 'priority': 'high', 'current_state': {'status': 'stopped'}},
+                   {'name': 'nasha', 'priority': 'low', 'current_state': {'status': 'stopped'}}])
+    ok_h, why_h = SC.admit(mg, 'staraya-h', None, d=tmp)
+    ok_l, why_l = SC.admit(mg, 'nasha', None, d=tmp)
+    check(not ok_h and 'TG 5947' in why_h, f'/start старой группы на high — отказ ({why_h})')
+    check(ok_l, f'/start группы на low проходит ({why_l})')
+
+RM = json.load(open(KD.groups_rules_path(), encoding='utf-8'))['render_machine']   # живая служба: тариф её блока без слова владельца не меняем
+with tempfile.TemporaryDirectory() as tmp:
+    mg = GroupsMG([{'name': RM['group'], 'priority': RM['tier'], 'current_state': {'status': 'stopped'}}])
+    ok_r, why_r = SC.admit(mg, RM['group'], None, d=tmp)
+    check(ok_r, f'рендер-машина не подпадает под low-only: {RM["group"]} на {RM["tier"]} стартует (владелец TG 5977; {why_r})')
+check(KD.group_tier_forbidden(RM['group'], RM['tier']) is None and bool(KD.group_tier_forbidden('chuzhaya', 'high'))
+      and bool(KD.group_tier_forbidden(RM['group'], 'batch')), 'исключение — только её группа и только её тариф')
+rm_posts = []
+
+
+class RenderMG:
+    def api(self, path='', method='GET', body=None):
+        rm_posts.append(method)
+        return 201, {}
+
+
+code, _resp, _ = KD.api_retry(RenderMG(), '', 'POST', {'name': RM['group'], 'priority': RM['tier'], 'container': {'priority': RM['tier']}}, RM['group'], lambda *a: None)
+check(code == 201 and rm_posts == ['POST'], f'рендер-машина не подпадает под low-only: создание её группы уходит в Salad ({code}, {rm_posts})')
+
+posts = []
+
+
+class PostMG:
+    def api(self, path='', method='GET', body=None):
+        posts.append((method, path))
+        return 201, {}
+
+
+code, resp, _ = KD.api_retry(PostMG(), '', 'POST', {'name': 'x', 'priority': 'medium', 'container': {'priority': 'medium'}}, 'x', lambda *a: None)
+check(code == KD.CEILING_REFUSED and 'TG 5947' in resp['detail'] and not posts, f'создание группы на medium в Salad не уходит ({code}, {posts})')
 
 print('\nFAILS:', FAILS or 'нет')
 sys.exit(1 if FAILS else 0)

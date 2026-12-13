@@ -262,7 +262,7 @@ def main() -> int:
     ap.add_argument('--photo-dir', default=os.path.expanduser('~/remlab-logs/t178-forms-1122/forms-inputs'))
     ap.add_argument('--photo-name', default='{sku}.hd.rgba.png')
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t184-1122/pose-out'))
-    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--procs', type=int, default=r['procs'], help='процессов расчёта на ноде (по ядру)')
     ap.add_argument('--omp', type=int, default=r['omp_threads'])
     ap.add_argument('--px', type=int, default=None)

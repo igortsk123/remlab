@@ -1,0 +1,12 @@
+# remlab: утренняя сводка владельцу 07:04. ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md (T-20261213-pravila/4).
+[Unit]
+Description=remlab: пульс директора — утренняя сводка
+
+[Timer]
+OnCalendar=*-*-* 07:04:00 Europe/London
+AccuracySec=1s
+Persistent=false
+Unit=remlab-direktor-puls@utro.service
+
+[Install]
+WantedBy=timers.target

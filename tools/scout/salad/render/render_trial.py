@@ -177,7 +177,7 @@ def main() -> int:
     ap.add_argument('--glb-dir', default=os.path.expanduser('~/remlab-logs/t178-forms-1122/forms-out'))
     ap.add_argument('--glb-name', default='{sku}-hd.glb')
     ap.add_argument('--out', default=os.path.expanduser('~/remlab-logs/t184-1122/render-out'))
-    ap.add_argument('--tier', default='low', choices=['low'], help='старт на low; нет машин — выше по tier_ladder (rules/salad-resources.json); batch запрещён')
+    ap.add_argument('--tier', default='low', type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--procs', type=int, default=r['procs'], help='форм одновременно на ноде')
     ap.add_argument('--threads', type=int, default=r['threads'], help='потоков процессора на одну форму (разбор сцены)')
     ap.add_argument('--samples', type=int, default=r['samples'], help='как у нашего локального счёта (forms_render --samples по умолчанию)')
