@@ -14,7 +14,7 @@ RUNNER_IZ_SNIMKA = '/home/pakar/remlab-logs/etazhi-walls/voronka/versii-kandidat
 
 PRAVKI = {
     # --- раннер чтения /try — из репо на SHA (T-20261204-53): всё из снимка. Меняется только путь папки; другое число вхождений (раннер правили) — ОТКАЗ
-    'run_sb100.agent.py': [(RUNNER_IZ_SNIMKA, '{S}', 4)],
+    'run_sb100.agent.py': [(RUNNER_IZ_SNIMKA, '{S}', 3)],
     # --- nc-models (4 модуля цепочки + fp_cmp, которого просит nc_eval): sys.path на снимок
     'nc-models/vetka_a_12d.py': [("sys.path.insert(0, N)\n", "sys.path.insert(0, '{S}/nc-models')\n", 1)],
     'nc-models/vetka_a_12.py': [

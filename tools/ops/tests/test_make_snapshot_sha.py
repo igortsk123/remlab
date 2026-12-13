@@ -373,7 +373,7 @@ def test_prompt_i_ranner_one_source(world, tmp_path):
 
 
 def test_ranner_pravka_only_snapshot_folder():
-    """раннер в репо — копия живого снимка: правка меняет только путь его папки (4 строки) на папку нового снимка; обратная замена даёт файл репо байт в байт —
+    """раннер в репо — копия живого снимка: правка меняет только путь его папки (3 строки; задание чтения — не путём, а рядом с раннером) на папку нового снимка; обратная замена даёт файл репо байт в байт —
     значит свежий снимок против живого по раннеру без отличий (zhivoy_set сравнивает с точностью до своей папки)"""
     import make_snapshot_sha_pravki as PR
 
@@ -382,10 +382,10 @@ def test_ranner_pravka_only_snapshot_folder():
     a, b = src.splitlines(), out.splitlines()
     assert len(a) == len(b)
     diff = [(x, y) for x, y in zip(a, b) if x != y]
-    assert len(diff) == 4 and all(PR.RUNNER_IZ_SNIMKA in x and x.replace(PR.RUNNER_IZ_SNIMKA, "/snap/X") == y for x, y in diff), diff
+    assert len(diff) == 3 and all(PR.RUNNER_IZ_SNIMKA in x and x.replace(PR.RUNNER_IZ_SNIMKA, "/snap/X") == y for x, y in diff), diff
     assert "versii-kandidat/" not in out and out.replace("/snap/X", PR.RUNNER_IZ_SNIMKA) == src
-    assert "/snap/X/planwalk-src/repo/docs/PROMPT.md" in out                              # промпт раннер читает из своего снимка
-    with pytest.raises(PR.PravkaError):                                                   # раннер поправили так, что путей не 4, — сборка откажет, а не соберёт полуправленый
+    assert "prochitat_prompt(a.prompt, __file__)" in out and "PROMPT.md'" in out            # промпт раннер читает из своего снимка (test_runner_prompt)
+    with pytest.raises(PR.PravkaError):                                                   # раннер поправили так, что путей не 3, — сборка откажет, а не соберёт полуправленый
         PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/другое", 1), "/snap/X")
 
 
