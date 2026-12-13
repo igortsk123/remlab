@@ -54,12 +54,10 @@ from clore_api import vhod_mbit  # noqa: E402
 PORTY = {'22': 'tcp'}                                  # воркер ходит только через ssh-туннель, порт 8000 наружу не открываем
 KLYUCH_SSH = '~/.ssh/clore_ed25519'
 PAPKA = '~/remlab-logs/clore'
-KARTA = '1x NVIDIA GeForce RTX 5090'
 KOMISSIYA_USD = 0.10                                   # разовая за создание on-demand заказа, прожившего > 10 мин (совет 330 §4)
 BEZ_POTOLKA = 1e6                                      # что отдаём run() вместо --cap: по деньгам он машину не гасит (`cost >= a.cap`)
-DISK_MIN_GB = 90.0                                     # 2 × сжатый образ + веса
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
-KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min')
+KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min', 'disk_min_gb', 'ram_min_gb', 'mrl_min_ch')
 CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], CA.BELYE_FAYLY[1]      # сюда пишет драйвер
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
@@ -89,6 +87,11 @@ def say(*a) -> None:
 _NAST_PROSHLYE: dict = {}
 
 
+def model_karty(karta: str) -> str:
+    """«1x NVIDIA GeForce RTX 5090» → «NVIDIA GeForce RTX 5090» (так карту называет nvidia-smi)."""
+    return re.sub(r'^\s*\d+x\s+', '', karta).strip()
+
+
 def nastrojki() -> dict:
     """Числа Clore из `NASTROJKI`; читается КАЖДЫЙ раз. Файл в эту секунду не читается (его правят) — действуют прежние значения этого процесса."""
     try:
@@ -97,7 +100,10 @@ def nastrojki() -> dict:
         tolko = d.get('tolko_belye', False)
         if not isinstance(tolko, bool):                                      # "true" строкой не должно молча снять ограничение
             raise ValueError('tolko_belye — только true или false')
-        d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko}
+        karta = d['karta']
+        if not isinstance(karta, str) or not model_karty(karta):
+            raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
+        d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
             raise CloreOtkaz(f'настройки Clore не читаются: {NASTROJKI}: {type(e).__name__}') from e
@@ -163,14 +169,14 @@ def opisanie(server: dict, belye: dict) -> str:
             f'вход {v["vhod"]:.0f} Мбит/с (медиана {v["mediana"]:.0f}, свежий {v["svezhiy"]:.0f})' + (', из белого списка' if server.get('id') in belye else ''))
 
 
-def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str = KARTA, papka: str = PAPKA) -> dict | None:
-    """Свободный сервер: отсев `clore_api.podhodyat`, диск ≥ 90 ГБ, рейтинг и вход не ниже настроек, цена ≤ потолка, не в чёрном списке.
+def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA) -> dict | None:
+    """Свободный сервер: отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек; цена ≤ `cena_max_h`, не в чёрном списке.
     Из подходящих — белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
     `tolko_belye` в настройках — берём только белые."""
     n, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
-    ok = [s for s in CA.podhodyat(servers, gpu=gpu, disk_min=DISK_MIN_GB, down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'], papka=papka)
+    ok = [s for s in CA.podhodyat(servers, gpu=gpu or n['karta'], disk_min=n['disk_min_gb'], ram_min=n['ram_min_gb'], mrl_min=int(n['mrl_min_ch']), down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'], papka=papka)
           if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not n['tolko_belye'] or s.get('id') in belye)]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
 
@@ -632,13 +638,14 @@ class CloreMashina:
         self.say(f'воркер запущен: код {len(src)} байт по ssh')
 
     def proverit_kartu(self) -> bool:
-        """Драйвер карты — по nvidia-smi самой машины (TG 2479): не 5090 или старше `drayver_min` — снять, в чёрный список, взять другую."""
+        """Драйвер карты — по nvidia-smi самой машины (TG 2479): карта не из настроек `karta` или драйвер старше `drayver_min` — снять, в чёрный список, взять другую."""
         rc, out = self.ssh.run(KARTA_SMI, timeout=40)
         if rc in (124, 255):                              # ssh не дошёл — это не приговор карте
             return False
-        m = re.search(r'^([^,\n]*RTX[^,\n]*),\s*(\d+)\.', out, re.M) if rc == 0 else None
-        minimum = int(nastrojki()['drayver_min'])
-        if m and '5090' in m[1] and int(m[2]) >= minimum:
+        m = re.search(r'^([^,\n]+),\s*(\d+)\.', out, re.M) if rc == 0 else None
+        n = nastrojki()
+        minimum = int(n['drayver_min'])
+        if m and model_karty(n['karta']) in m[1] and int(m[2]) >= minimum:
             return True
         self.karta_sboy += 1
         if not m and self.karta_sboy < KARTA_SBOEV_MAX:

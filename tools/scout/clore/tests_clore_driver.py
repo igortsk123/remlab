@@ -122,6 +122,14 @@ with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
     json.dump(dict(boevye, tolko_belye='true'), f)
 ok('значение строкой — не принимаем: действуют прежние настройки (только белые)', D.nastrojki()['tolko_belye'] is True)
 D.NASTROJKI = bylo_tolko
+ok('числа отбора машин — из rules/clore.json', (boevye['karta'], boevye['disk_min_gb'], boevye['ram_min_gb'], boevye['mrl_min_ch']) == ('1x NVIDIA GeForce RTX 5090', 90, 32, 3))
+D.NASTROJKI = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
+for klyuch, strogo in (('disk_min_gb', 10 ** 6), ('ram_min_gb', 10 ** 6), ('mrl_min_ch', 10 ** 6), ('karta', '1x NVIDIA GeForce RTX 9999')):
+    with open(D.NASTROJKI, 'w', encoding='utf-8') as f:
+        json.dump(dict(boevye, **{klyuch: strogo}), f)
+    ok(f'{klyuch}: сменили в файле — отбор изменился без перезапуска', D.vybrat_server([server(1, cena=5)], papka=obshchiy) is None)
+D.NASTROJKI = bylo_tolko
+ok('с боевыми числами та же машина берётся', D.vybrat_server([server(1, cena=5)], papka=obshchiy)['id'] == 1)
 ok('по умолчанию — как было: нет белых — берём любой не из чёрного', D.vybrat_server([server(1, cena=5)], papka=obshchiy)['id'] == 1 and 'tolko_belye' not in D.net_mashiny())
 body = D.telo_zakaza(server(), IMG, 4, pub='ssh-ed25519 AAAA')
 ok('в заказе только порт 22 по tcp и NVIDIA_VISIBLE_DEVICES', body['ports'] == {'22': 'tcp'} and body['env'] == {'NVIDIA_VISIBLE_DEVICES': 'all'} and body['autossh_entrypoint'] is True and body['ssh_key'] == 'ssh-ed25519 AAAA')

@@ -133,7 +133,7 @@ def main(argv=None):
     ap.add_argument('--zakazat', default='', help='«DA» — арендовать (только со словом директора и деньгами на счёте)')
     ap.add_argument('--otmena', default='', help='order_id — снять заказ')
     ap.add_argument('--obraz', default=OBRAZ)
-    ap.add_argument('--gpu', default='1x NVIDIA GeForce RTX 5090')
+    ap.add_argument('--gpu', default=None, help='по умолчанию — karta из rules/clore.json')
     ap.add_argument('--chasy', type=int, default=2)
     ap.add_argument('--potolok', type=float, default=1.0, help='USD, цена/24 × время')
     ap.add_argument('--zhdu-running', type=float, default=None, help='мин от заказа до статуса running; по умолчанию — предел из rules/clore.json')
@@ -146,7 +146,8 @@ def main(argv=None):
         print(c.cancel_order(a.otmena))
         return 0
     servers = c.marketplace()
-    ok = CA.podhodyat(servers, a.gpu)                             # чёрный список отсеивается там же; --server — по явному слову
+    n = D.nastrojki()
+    ok = CA.podhodyat(servers, a.gpu or n['karta'], disk_min=n['disk_min_gb'], ram_min=n['ram_min_gb'], mrl_min=int(n['mrl_min_ch']))   # чёрный список отсеивается там же; --server — по явному слову
     if a.server:
         ok = [s for s in servers if s['id'] == a.server and not s.get('rented')]
     if not ok:
