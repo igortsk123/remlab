@@ -47,7 +47,7 @@ import group_reuse as GR  # noqa: E402 — взять готовую stopped-г�
 
 BAD_DRIVERS_KEY = ''   # поле профиля пути со списком негодных драйверов ноды; ставит обёртка пути (mv_driver), пусто — не проверяем
 CARD = {'class_name': 'RTX 4090 (24 GB)', 'class_id': 'ed563892-aacd-40f5-80b7-90c9be6c759b'}
-WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d', 'localmesh': 'mesh_localmesh', 'wangp': 'mesh_pixal3d'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
+WORK_TYPES = {'trellis2': 'trellis_shape', 'pixal3d': 'mesh_pixal3d', 'pixal3d-tex': 'mesh_pixal3d_tex', 'localmesh': 'mesh_localmesh', 'wangp': 'mesh_pixal3d'}      # модель → профиль ресурсов rules/salad-resources.json (T-186/1); hunyuan21 — копия боевой группы-донора
 HF_GATED = {'trellis2': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
             'pixal3d': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
             'pixal3d-tex': 'facebook/dinov3-vitl16-pretrain-lvd1689m/resolve/main/config.json',
@@ -1197,7 +1197,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         result['summary'] = summary
     code, resp, _n = 200, {}, 0
     if reuse:                                          # готовая группа под замком: окружение и команда — наши; после работы stop, НЕ delete
-        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say)
+        picked, why_not = GR.pick(MG, body, None if reuse == 'auto' else reuse, say_fn=say, strogo=bool(prof_name and prof.get('cards_only')))
         if not picked:
             say(f'готовой группы нет ({why_not}) — новую НЕ создаю (встанет в очередь Salad); без --reuse — создаст новую')
             return 2
