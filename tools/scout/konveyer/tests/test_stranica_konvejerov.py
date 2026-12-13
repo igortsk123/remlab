@@ -384,3 +384,27 @@ def test_modeli_iz_pachki_generatora_syrye(tmp_path, syrye):
     tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
     v, = tovary[GOD]['versii'].values()
     assert (v['vid'] == 'ok') is not syrye and SK.syraya(v) is syrye, v
+
+
+def _glb_kruglyj_niz(put):
+    """Плоская вытянутая пластина со скруглёнными концами, повёрнутая гранями: опора по выпуклой оболочке у неё — косая грань дуги."""
+    import numpy as np
+    import trimesh
+    ugly = np.radians(np.arange(2.0, 360.0, 11.0))
+    kontur = np.c_[0.25 * np.cos(ugly), 0.25 * np.sin(ugly) + np.where(np.sin(ugly) > 0, 0.25, -0.25)]
+    verh = np.vstack([np.c_[kontur, np.full(len(kontur), z)] for z in (-0.015, 0.015)])
+    trimesh.PointCloud(verh).convex_hull.export(put)
+    return str(put)
+
+
+@pytest.mark.parametrize('v', [{'gruppa': 'zerkalo'}, {'gruppa': 'ne3d'}, {'gruppa': '', 'src': '/x/konveyer-75/kodom/1/glb_syroy.glb'}], ids=['zerkalo', 'ne3d', 'kodom'])
+def test_model_kodom_ne_dovorachivaetsya(tmp_path, v):
+    """Пересмотр к4 13.12: зеркало из кода стояло ровно, страница «ставила на пол» по дуге и клонила на 1,6°; прежний поворот копии снимается."""
+    put = _glb_kruglyj_niz(tmp_path / 'z.glb')
+    edinichnyj = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    SK.NP.postavit(put, [[0.9996, -0.0277, 0.0], [0.0277, 0.9996, 0.0], [0.0, 0.0, 1.0]])       # так копия выглядела после старой сборки
+    v = dict(v, sha='s')
+    SK.postavka_versii(v, put, False, put)
+    assert SK._povorot_v_kopii(put) == edinichnyj and 'povorot' not in v and v['naklon'] == -1
+    SK.postavka_versii(v, put, False, put)                                                      # вторая сборка ничего не меняет
+    assert SK._povorot_v_kopii(put) == edinichnyj

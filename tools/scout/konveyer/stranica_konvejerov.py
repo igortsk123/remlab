@@ -606,15 +606,25 @@ def ugol_v_plane(vv) -> int:
     return min(range(-45, 45), key=ploshchad)
 
 
+def sdelana_kodom(v: dict) -> bool:
+    """Зеркало, картина, ковёр — модель строит код по вырезке и размерам: она уже стоит ровно и лицом вперёд."""
+    return v.get('gruppa') in ('ne3d', 'zerkalo') or '/kodom' in str(v.get('src') or '')
+
+
+def _snyat_povorot(kopiya: str) -> None:
+    """Копия страницы переживает сборки, а `postavit(копия, None)` прежний поворот не убирает — ставим единичный."""
+    NP.postavit(kopiya, None if _povorot_v_kopii(kopiya) is None else [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+
+
 def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, kopiya: str = '') -> None:
     """Шаг «поставить» для ПОКАЗАННОГО файла: низ — по его же вершинам (`ishodnik` — файл без поворота, `kopiya` — копия на странице).
     Угол «перёд к камере» посчитан по сырой модели — обработанной он нужен, только если формовка её не поворачивала (иначе поворот накладывался
     второй раз: шкаф стоял боком и заваленный). Мягкий текстиль и сделанное кодом не поворачиваем."""
-    if v.get('myagkij') or v.get('gruppa') == 'ne3d' or (obrabotannaya and v.get('poza_formy')):   # поза — из шага forma паспорта
+    if v.get('myagkij') or sdelana_kodom(v) or (obrabotannaya and v.get('poza_formy')):   # поза — из кода модели или из шага forma паспорта
         v.pop('povorot', None)
         v.update(naklon=-1, opora=None, naklon_do=None)
         if kopiya:
-            NP.postavit(kopiya, None)
+            _snyat_povorot(kopiya)
         return
     R = PS.pravila()
     yaw = v.get('yaw_novyj', v.get('yaw'))
@@ -624,7 +634,7 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
     klyuch = f'{v.get("sha")}|{os.path.basename(est)}|{yaw}|{R["versiya"]}'
     if v.get('klyuch_post') != klyuch or v.get('povorot') is None:
         if est == kopiya:
-            NP.postavit(kopiya, None)                                            # прежний поворот снят: считаем от самого файла
+            _snyat_povorot(kopiya)                                               # считаем от самого файла
         vv = NP.vershiny(est)
         if vv is None:
             v.update(povorot=None, naklon=-1, opora=None, naklon_do=None, klyuch_post=klyuch)
