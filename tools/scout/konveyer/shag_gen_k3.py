@@ -401,7 +401,7 @@ def _zapomnit_krasku(x: dict) -> None:
 
 
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:
-    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — одной пачкой на одной машине."""
+    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин."""
     clore = G.na_clore(_dop(kontekst))
     nado = []
     for x in tovary:
@@ -420,7 +420,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             shutil.copyfile(x['forma'], os.path.join(formy, f'{x["k"]}-1024-42-0.clean.glb'))   # имя по правилу драйвера (find_shape), зерно в нём всегда 42
         potolok = min(PAINT_POTOLOK * len(pachka), max(ostatok, 0.0) * len(pachka) / len(nado))
         if clore:
-            potolok = G.potolok_clore(potolok, max(ostatok, 0.0))
+            potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))))   # заказы разом — в пределах остатка
         klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or IMAGE_PAINT, '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
@@ -436,7 +436,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
                 _zapomnit_krasku(x)
         return vsego
     if nado:
-        _po_mashinam(kontekst, nado, odna, 1 if clore else None)
+        _po_mashinam(kontekst, nado, odna, G.clore_mashin(_dop(kontekst)) if clore else None)
 
 
 # ---------- 6. в комнату ----------

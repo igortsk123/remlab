@@ -193,3 +193,78 @@ def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):
         raise CA.CloreError('cancel_order: HTTP 200 code 3 server_busy')
     c.cancel_order = ne
     assert D.snyat_po_imeni('trial-wangp-s2', papka, lambda: c) == 1
+
+
+def nastrojki(imya):
+    with open(os.path.join(SCOUT, 'konveyer', imya), encoding='utf-8') as f:
+        return dict(json.load(f)['dop'])
+
+
+def test_k3_i_k4_idut_odnovremenno_u_kazhdogo_svoj_schet_mashin(tmp_path):
+    """Ворота Clore — на конвейер, а не на образ (у покраски к3 и у к4 он один): к3 — до 3 машин, к4 — 1, друг другу не мешают (владелец TG 5995)."""
+    k = PD.Chasy()
+    c = PD.FakeClore(k)
+    k3, k4 = nastrojki('shagi-k3.json'), nastrojki('shagi-k4.json')
+    assert G.drajver_trellis(k3)[1:] == ['trial', '--konvejer', 'k3', '--mashin', '3']
+    assert G.drajver_trellis(k4)[1:] == ['trial', '--konvejer', 'k4', '--mashin', '1']
+
+    def vzyat(dop, sid, imya):
+        """Как `CloreMashina.sozdat`: ворота под замком, состояние, заказ."""
+        osnova = dop['clore_konvejer']
+        try:
+            with D.zamok(str(tmp_path)):
+                D.proverit_vorota(str(tmp_path), osnova, c.my_orders(), k(), G.clore_mashin(dop))
+                D.zapisat_json(str(tmp_path / f'zakaz-{imya}.json'), {'osnova': osnova, 'order_id': None, 'server': sid, 't0': k()})
+                D.podryad_zapisat(str(tmp_path), osnova, D.podryad(str(tmp_path), osnova) + 1)
+        except D.CloreOtkaz as e:
+            return str(e)
+        c.create_order({'renting_server': sid})
+        D.zapisat_json(str(tmp_path / f'zakaz-{imya}.json'), {'osnova': osnova, 'order_id': c.orders[-1]['id'], 'server': sid, 't0': k()})   # номер из my_orders
+        return ''
+
+    assert vzyat(k4, 7, 'k4-a') == ''
+    assert [vzyat(k3, 8, 'k3-a'), vzyat(k3, 9, 'k3-b'), vzyat(k3, 10, 'k3-c')] == ['', '', '']          # к4 занят — к3 всё равно берёт три
+    assert 'заняты: 3 из 3' in vzyat(k3, 11, 'k3-d') and 'заняты: 1 из 1' in vzyat(k4, 12, 'k4-b')
+    assert len(c.bodies) == 4
+    c.cancel_order(502)                                                      # одна машина к3 снята без работы — замена разрешена, хотя заказов уже три
+    assert vzyat(k3, 11, 'k3-d') == ''
+
+
+def test_konvejer_dohodit_do_vorot_mashiny(ploshchadka, tmp_path):
+    vyr, _ = vhod(tmp_path, NOMERA[:2])
+    kt = kontekst(tmp_path, **nastrojki('shagi-k4.json'), vyrezki=vyr, gen_image=IMG, zapusk=ploshchadka.zapusk, gen_stop_pauza_s=0)
+    res = G4.run_paket(tovary(kt, vyr, NOMERA[:2]), kt)
+    assert [res[n].status for n in NOMERA[:2]] == ['proshla', 'proshla'], [res[n].prichina for n in NOMERA[:2]]
+    sostoyaniya = [D.chitat_json(os.path.join(ploshchadka.papka, x), {}) for x in os.listdir(ploshchadka.papka) if x.startswith('zakaz-') and x.endswith('.json')]
+    assert [x.get('osnova') for x in sostoyaniya] == ['k4'] and D.podryad(ploshchadka.papka, 'k4') == 0
+
+
+def test_k3_delit_krasku_ne_bolshe_chem_na_tri_mashiny(tmp_path):
+    vyr, _ = vhod(tmp_path, NOMERA)
+    komandy = []
+    for nomerov, mashin in ((8, 2), (16, 3), (3, 1)):
+        komandy.clear()
+        kt = kontekst(tmp_path, **nastrojki('shagi-k3.json'), zapusk=lambda cmd, *a: komandy.append(list(cmd)), gen_stop_pauza_s=0)
+        spisok = [{'nomer': f'1:{i}', 'k': f'1_{i}', 'rgba': os.path.join(vyr, NOMERA[0].replace(':', '_') + '.rgba.png'), 'row': {}, 'dollary': 0.0,
+                   'forma': os.path.join(vyr, 'inputs.json'), 'tovar': types.SimpleNamespace(papka=str(tmp_path / f't{nomerov}-{i}'))} for i in range(nomerov)]
+        G3._krasit(kt, spisok, 15.0)
+        zamery = [x for x in komandy if '--stop-only' not in x]
+        assert len(zamery) == mashin, (nomerov, len(zamery))
+        assert all(x[x.index('--konvejer') + 1] == 'k3' and x[x.index('--mashin') + 1] == '3' for x in komandy)
+        komandy.clear()
+        for x in spisok:
+            x['tovar'].papka += '-malo'
+        G3._krasit(kt, spisok, 0.6)                                          # остатка мало: потолки одновременных заказов в сумме не больше его
+        assert sum(float(x[x.index('--cap') + 1]) for x in komandy if '--stop-only' not in x) <= 0.6 + 0.01 * mashin
+        assert len({x[x.index('--suffix') + 1] for x in zamery}) == mashin
+
+
+def test_neskolko_foto_na_clore_vidno_kak_ne_podklyucheno():
+    from tools.scout.konveyer import dorogi as DG
+    pr = 'не подключено: путь «несколько фото» на Clore (драйвер mv — только Salad), нужна ploshchadka=salad'
+    with open(os.path.join(SCOUT, 'konveyer', 'shag_gen.py'), encoding='utf-8') as f:
+        assert pr in f.read()
+    d = DG.dorogi([{'put': {'put': 'mv'}, 'shagi': [{'imya': 'put', 'status': 'proshla'}, {'imya': 'gen', 'status': 'ne_provereno', 'prichina': pr}]},
+                   {'put': {'put': 'odno'}, 'shagi': [{'imya': 'put', 'status': 'proshla'}, {'imya': 'gen', 'status': 'proshla'}]}])
+    assert [(x['doroga'], x['shag'], x['prichina'][:14]) for x in DG.oborvannye(d)] == [('несколько фото', 'gen', 'не подключено:')]
+

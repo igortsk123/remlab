@@ -168,8 +168,13 @@ def drajver_trellis(dop: dict) -> list:
     """Начало команды замера: скрипт и ключи площадки. Дальше — ключи `trellis_trial.py`, одинаковые на обеих."""
     if not na_clore(dop):
         return [TRELLIS]
-    cena = dop.get('clore_cena_max_h')
-    return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else [])]
+    cena, konvejer = dop.get('clore_cena_max_h'), dop.get('clore_konvejer')
+    return [CLORE_DRAJVER, 'trial', *(['--cena-max-h', str(cena)] if cena else []), *(['--konvejer', str(konvejer), '--mashin', str(clore_mashin(dop))] if konvejer else [])]
+
+
+def clore_mashin(dop: dict) -> int:
+    """Сколько машин Clore можно конвейеру одновременно — ключ `clore_mashin` настроек конвейера (к4 — 1, к3 — до 3, владелец TG 5995)."""
+    return max(1, int((dop or {}).get('clore_mashin') or 1))
 
 
 def potolok_clore(potolok: float, ostatok: float) -> float:
@@ -345,7 +350,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         return K.ne_provereno(f'во входе нет фото: {jnote}')
     put = 'mv' if n_foto >= 2 else 'odno'
     if put == 'mv' and na_clore(dop):
-        return K.ne_provereno('путь «несколько фото» на Clore не подключён (драйвер mv — только Salad): ploshchadka=salad')
+        return K.ne_provereno('не подключено: путь «несколько фото» на Clore (драйвер mv — только Salad), нужна ploshchadka=salad')   # оборванная дорога видна (dorogi.py)
     if put == 'mv' and not os.path.isfile(dop.get('mv_skript') or MV_DRIVER):
         return K.ne_provereno(f'путь «несколько фото»: нет файла драйвера mv {dop.get("mv_skript") or MV_DRIVER} — форму по одному фото не подставляем')
     if put == 'mv':          # файл mv — не одиночная вырезка (к PNG приклеен zip): метка происхождения у него своя, в inputs.json папки mv_vhody
@@ -489,7 +494,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     paralleli = int((dop.get('paket') or {}).get('grupp', PARALLELI))
     svobodnye = None
     if clore:
-        paralleli = 1
+        paralleli = clore_mashin(dop)
     if not clore and isinstance(dop.get('gen_reuse'), list):   # готовые группы списком: каждая пачка берёт свободную и возвращает — две пачки на одной машине не окажутся, чужую не возьмём
         svobodnye = queue.Queue()
         for g in dop['gen_reuse']:
@@ -500,7 +505,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         i, p = i_p
         potolok = min(na_tovar * len(p), ostatok * len(p) / vsego)
         if clore:
-            potolok = potolok_clore(potolok, ostatok)
+            potolok = potolok_clore(potolok, ostatok / max(1, min(paralleli, len(zadaniya))))   # одновременные заказы вместе не выходят за остаток
         gruppa = svobodnye.get() if svobodnye else None
         try:
             return _zapustit(i, p, kontekst, potolok, gruppa=gruppa)

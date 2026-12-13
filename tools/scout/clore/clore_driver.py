@@ -255,18 +255,23 @@ def podryad_zapisat(papka: str, osnova: str, n: int) -> None:
     zapisat_json(path, {**chitat_json(path, {}), osnova: max(0, n)})
 
 
-def proverit_vorota(papka: str, osnova: str, orders: list, now: float) -> None:
-    """Одна машина на основу и ≤3 заказа подряд. Вызывать под `zamok`. Состояния, чьих заказов уже нет, помечаются снятыми."""
+def proverit_vorota(papka: str, osnova: str, orders: list, now: float, mashin: int = 1) -> None:
+    """Не больше `mashin` машин на основу (конвейер: к4 — 1, к3 — до 3, владелец TG 5995) и ≤3 заказа подряд без работы. Вызывать под `zamok`.
+    Состояния, чьих заказов уже нет, помечаются снятыми."""
     zhivye = {o.get('id') for o in orders}
+    zanyato: list = []
     for p in glob.glob(os.path.join(papka, 'zakaz-*.json')):
         st = chitat_json(p, {})
         if not st or st.get('snyat') or st.get('osnova') != osnova:
             continue
         oid = st.get('order_id') or moy_zakaz(orders, st.get('server'), st.get('t0') or 0.0)
         if oid in zhivye or (oid is None and now - (st.get('t0') or 0.0) < BEZ_NOMERA_S):
-            raise CloreOtkaz(f'на этой основе уже есть машина (заказ {oid or "без номера"}, {os.path.basename(p)}) — одна на основу')
+            zanyato.append(f'{oid or "без номера"} {os.path.basename(p)}')
+            continue
         zapisat_json(p, {**st, 'snyat': True})
-    if podryad(papka, osnova) >= ZAKAZOV_PODRYAD_MAX:
+    if len(zanyato) >= mashin:
+        raise CloreOtkaz(f'машины «{osnova}» заняты: {len(zanyato)} из {mashin} (заказы: {"; ".join(zanyato)})')
+    if podryad(papka, osnova) - len(zanyato) >= ZAKAZOV_PODRYAD_MAX:             # работающие сейчас — ещё не неудачи
         raise CloreOtkaz(f'{ZAKAZOV_PODRYAD_MAX} заказа подряд без сделанной работы — разобраться, затем `clore_driver.py sbros`')
 
 
@@ -317,10 +322,10 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 
 # ——— машина: один заказ ———
 class CloreMashina:
-    def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '',
+    def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
-        self.osnova = osnova or obraz                  # «одна машина на основу»
+        self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
         cap_usd = min(cap_usd, CAP_MAX_USD)
         self.cena_h = CA.cena_v_sutki(server) / 24.0
         self.potolok = cap_usd - KOMISSIYA_USD
@@ -380,7 +385,7 @@ class CloreMashina:
             paket(self.telo_salad)                                      # нет кода воркера — отказ ДО денег
             body = telo_zakaza(self.server, self.obraz, self.chasy, self.pub)
             with zamok(self.papka):
-                proverit_vorota(self.papka, self.osnova, self.c.my_orders(), self.clock())
+                proverit_vorota(self.papka, self.osnova, self.c.my_orders(), self.clock(), self.mashin)
                 self.t0, self.otpravlen = self.clock(), True
                 self.path = os.path.join(self.papka, f'zakaz-{self.name}-{int(self.t0)}.json')
                 self.zapisat()                                          # сторож и ворота видят аренду раньше, чем пришёл ответ
@@ -763,11 +768,13 @@ def snyat_po_imeni(name: str, papka: str, klient, clock=time.time) -> int:
 
 
 def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) -> int:
-    """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), плюс `--cena-max-h` первым. Замер — `zapusk_seriya`."""
+    """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), а перед ними свои: `--cena-max-h`, `--konvejer`, `--mashin`.
+    Замер — `zapusk_seriya`."""
     klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
-    cena_max_h = CENA_MAX_H
-    if argv[:1] == ['--cena-max-h']:
-        cena_max_h, argv = float(argv[1]), argv[2:]
+    svoi = {'--cena-max-h': str(CENA_MAX_H), '--konvejer': '', '--mashin': '1'}
+    while argv[:1] and argv[0] in svoi:
+        svoi[argv[0]], argv = argv[1], argv[2:]
+    cena_max_h = float(svoi['--cena-max-h'])
     papka = (mashina_kw or {}).get('papka') or os.path.expanduser(PAPKA)
     if '--stop-only' in argv:                                               # гашение у trellis_trial — про группы Salad
         return snyat_po_imeni(f"trial-{znachenie(argv, '--model', 'trellis2')}-{znachenie(argv, '--suffix', '')}", papka, klient)
@@ -789,6 +796,7 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             say('сухо: ' + (f'взяли бы машину {s["id"]}, {CA.cena_v_sutki(s) / 24:.3f} долл/ч' if s else 'подходящей машины нет') + ', ничего не арендовано')
             return 0
         kw_m = dict(mashina_kw or {})
+        kw_m.update(osnova=svoi['--konvejer'], mashin=int(svoi['--mashin']))
         if not kw_m.get('pub'):
             with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
                 kw_m['pub'] = f.read().strip()
