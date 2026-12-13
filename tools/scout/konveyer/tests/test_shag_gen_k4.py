@@ -160,7 +160,7 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         s['shagi'].pop('shvy', None)
         s['zamena_vhoda'] = {k: v for k, v in s['zamena_vhoda'].items() if k != 'glb_shvy'}
         s['zamena_vhoda']['glb_cvet'] = 'glb_forma'
-        for imya in ('chasti', 'cvet'):
+        for imya in [x for x in ('chasti', 'cvet') if x in s['shagi']]:
             s['shagi'][imya]['vhod'] = [x if x != 'glb_shvy' else 'glb_forma' for x in s['shagi'][imya]['vhod']]
     assert a == b
     assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']

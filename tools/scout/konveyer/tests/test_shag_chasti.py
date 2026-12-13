@@ -110,7 +110,8 @@ def test_shagi_k1_bez_chasti():
     for k in ('k3', 'k4'):
         p = cfg[k]['poryadok']
         assert p.index('forma') < p.index('chasti') < p.index('cvet') and 'chasti' not in cfg[k]['obyazatelnye'], k
-    assert cfg['k3']['shagi']['chasti'] == cfg['k4']['shagi']['chasti']
+    a, b = cfg['k3']['shagi']['chasti'], cfg['k4']['shagi']['chasti']          # вход разный: у к4 перед частями стоят швы (З15)
+    assert (a['modul'], a['mashina'], a['ocenka_dollary']) == (b['modul'], b['mashina'], b['ocenka_dollary'])
     assert not os.path.exists(os.path.join(papka, 'shagi-k1.json'))
 
 
@@ -196,4 +197,4 @@ def test_shagi_json_chasti_pered_cvetom_i_ne_obyazatelnyj():
     cfg = json.load(open(os.path.join(HERE, '..', 'shagi-k4.json'), encoding='utf-8'))
     p = cfg['poryadok']
     assert p.index('forma') < p.index('chasti') < p.index('cvet')
-    assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_forma']
+    assert 'chasti' not in cfg['obyazatelnye'] and cfg['shagi']['chasti']['mashina'] is True and cfg['shagi']['chasti']['vhod'] == ['glb_shvy' if 'shvy' in p else 'glb_forma']

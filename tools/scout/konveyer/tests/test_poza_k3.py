@@ -280,7 +280,8 @@ def test_forma_dlya_kraski_nazvana_kak_ishchet_drajver(tmp_path, monkeypatch):
 def test_shagi_k3_chasti_posle_formy_pered_cvetom_kak_v_obshchih():
     """Цвет по частям берёт части из шага chasti: без него цвет к3 правится одним сдвигом на модель (r4, 12.12)."""
     koren = os.path.join(os.path.dirname(__file__), '..')
-    k3, obshchie = (json.load(open(os.path.join(koren, f), encoding='utf-8')) for f in ('shagi-k3.json', 'shagi.json'))
-    assert k3['poryadok'] == obshchie['poryadok'] == ['put', 'gen', 'forma', 'chasti', 'cvet', 'upak', 'list']
-    assert k3['shagi']['chasti'] == obshchie['shagi']['chasti']
+    k3, k4 = (json.load(open(os.path.join(koren, f), encoding='utf-8')) for f in ('shagi-k3.json', 'shagi-k4.json'))
+    assert k3['poryadok'] == ['put', 'gen', 'forma', 'chasti', 'cvet', 'upak', 'list']      # у shagi.json (к1) chasti нет (директор 13.12)
+    a, b = k3['shagi']['chasti'], k4['shagi']['chasti']
+    assert (a['modul'], a['mashina'], a['ocenka_dollary']) == (b['modul'], b['mashina'], b['ocenka_dollary']) and a['vhod'] == ['glb_forma']
     assert 'chasti' not in k3['obyazatelnye']                 # нет частей — не брак, товар идёт дальше
