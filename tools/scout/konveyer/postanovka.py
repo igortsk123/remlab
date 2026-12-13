@@ -475,7 +475,7 @@ def volny_fasada(V, F, kar, R):
         return {'status': 'vyklyuchen'}, None
     try:
         import volnistost as VO
-        r = VO.izmerit_vershiny(V, F, kar.get('role') or '')
+        r = VO.izmerit_vershiny(V, F, kar.get('role') or '', storona=R.get('volny_storona', '+z'))                # перёд поставленного тела — +z: волну меряем на нём, не на «где ровнее»
     except Exception as e:  # noqa: BLE001 — мерка косметическая: сбой не рушит постановку
         return {'status': 'ne_provereno', 'prichina': f'{type(e).__name__}: {str(e)[:100]}'}, None
     shag = {'status': r['status'], 'prichina': r.get('prichina') or '', 'chisla': r.get('chisla') or {}}

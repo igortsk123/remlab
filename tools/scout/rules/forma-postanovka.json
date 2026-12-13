@@ -38,6 +38,7 @@
  "korobka_sila": 0.10,
  "_kody": "совет 312 (путь В): сразу брак — только то, что не зависит от оценки пропорций и зада; остальное — «сомнение» (ne_provereno, глазом, 0 долл.). Коды — как shag_forma.GRUPPA.",
  "volny_vorota": true,
+  "volny_storona": "+z",
  "tverdyj_brak": ["lishnij_kusok", "visyashchaya_nozhka", "naklon", "dyra"],
  "somnenie": ["proporcii", "neverna_glubina", "perekos", "forma_drugoe", "net_polki", "trapeciya", "zad"],
  "_proba": "набор для `postanovka.py --proba` (бывшие константы NASTOYASHCHIE / GODNYE6): настоящие — должны остаться браком; годные — после постановки годными",

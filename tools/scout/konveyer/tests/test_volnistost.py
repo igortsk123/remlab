@@ -88,3 +88,27 @@ def test_pravila_iz_rules_a_ne_kod():
     import json
     d = json.load(open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-check.json'), encoding='utf-8'))
     assert {k: v for k, v in d['volnistost'].items() if k != '_'} == VO.VR
+
+
+def _komod_izlom_pered_volna_zad():
+    """Как комод 15473120 к2: перёд (+z) со ступенями 10 и 5 мм на ширине (p95 ≈ 5,5 мм), зад (-z) ровнее — мелкая волна 2,5 мм; ровных ячеек больше у зада."""
+    vp, fp = _plita(0, 1.4, 0, 0.6, 0.0, 350, 150, flip=True)
+    vf, ff = _plita(0, 1.4, 0, 0.6, 0.4, 350, 150)
+    vf[(vf[:, 0] > 0.3) & (vf[:, 0] < 0.7), 2] += 0.010
+    vf[(vf[:, 0] >= 0.7) & (vf[:, 0] < 1.1), 2] += 0.005
+    vp[:, 2] += 0.0025 * np.sin((vp[:, 0] + 0.6 * vp[:, 1]) / 0.22 * 2 * np.pi)
+    return np.r_[vf, vp], np.r_[ff, fp + len(vf)]
+
+
+def test_storona_fasada_iz_postanovki_a_ne_po_chislu_rovnyh_yacheek():
+    """З21 13.12: без стороны мерка берёт зад (больше ровных ячеек, 2,4 мм) и не видит излом перёда (5,5 мм); с перёдом +z из постановки — видит."""
+    V, F = _komod_izlom_pered_volna_zad()
+    avto = VO.izmerit_vershiny(V, F, 'комод')
+    assert avto['chisla']['fasad'] == '-z', avto                         # прежнее поведение: зад
+    r = VO.izmerit_vershiny(V, F, 'комод', storona='+z')
+    assert r['chisla']['fasad'] == '+z' and r['status'] == VO.NE_PROSHLA and r['chisla']['vol_p95_mm'] > avto['chisla']['vol_p95_mm'] + 2.0, (r['chisla'], avto['chisla'])
+    from tools.scout.konveyer import postanovka as PO                    # постановка зовёт мерку с перёдом +z
+    sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, PO.DEFAULTS)
+    assert sh['chisla']['fasad'] == '+z' and txt and 'смотрит глаз' in txt, (sh, txt)
+    sh, txt = PO.volny_fasada(V, F, {'role': 'комод'}, dict(PO.DEFAULTS, volny_storona='-z'))
+    assert sh['chisla']['fasad'] == '-z'
