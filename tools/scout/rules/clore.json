@@ -1,0 +1,11 @@
+{
+ "_about": "Числа Clore (tools/scout/clore/clore_driver.py). Драйвер и сторож перечитывают файл на КАЖДОЙ проверке (владелец TG 6060): сменили число — действует без перезапуска.",
+ "_klyuchi": "zagruzka_max_min — предел развёртывания от заказа, мин (TG 6055); potolok_usd — потолок на заказ и на всю серию замен (внутри --cap запуска); cena_max_h — дороже долл./ч не берём (ключ конвейера clore_cena_max_h сильнее); reyting_min и otzyvov_min — оценка машины (TG 6088); vhod_min_mbit — вход, меньшее из медианы замеров Clore и свежего; belyj_do_min — развернулась не дольше — в белый список (его машины берутся первыми).",
+ "zagruzka_max_min": 30,
+ "potolok_usd": 2.0,
+ "cena_max_h": 0.6,
+ "reyting_min": 4.8,
+ "otzyvov_min": 10,
+ "vhod_min_mbit": 200,
+ "belyj_do_min": 10
+}

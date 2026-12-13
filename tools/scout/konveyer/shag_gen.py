@@ -52,7 +52,7 @@ TRELLIS_DIR = os.path.join(SCOUT, 'salad', 'trellis')
 TRELLIS = os.path.join(TRELLIS_DIR, 'trellis_trial.py')
 CLORE_DRAJVER = os.path.join(SCOUT, 'clore', 'clore_driver.py')                      # вторая площадка машин: те же ключи после `trial`
 PLOSHCHADKI = ('salad', 'clore')
-CLORE_MIN_POTOLOK = 0.5     # долл. на заказ Clore не меньше (комиссия 0,10 + развёртывание до 15 мин), но не больше остатка прогона
+CLORE_MIN_POTOLOK = 0.5     # долл. на заказ Clore не меньше (комиссия 0,10 + развёртывание, предел — rules/clore.json), но не больше остатка прогона
 CLORE_MAX_MIN = 300         # на Clore машина одна и пачка одна — времени нужно больше
 for _p in (SCOUT, TRELLIS_DIR):
     if _p not in sys.path:

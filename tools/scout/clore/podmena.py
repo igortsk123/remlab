@@ -9,7 +9,7 @@ import clore_driver as D
 
 def server(sid=7, cena=12.0, down=1000, disk=200, mrl=48):
     return {'id': sid, 'rented': False, 'allowed_coins': ['USD-Blockchain'], 'price': {'on_demand': {'USD-Blockchain': cena}}, 'reliability': 0.99,
-            'rating': {'cnt': 50}, 'mrl': mrl,
+            'rating': {'cnt': 50, 'avg': 4.9}, 'mrl': mrl,
             'specs': {'gpu': D.KARTA, 'disk': f'NVMe {disk} GB', 'ram': 64, 'net': {'down': down, 'up': 500}, 'cpus': '16/32', 'pcie_rev': 4, 'pcie_width': 16,
                       'pl': [575], 'stock_pl': [575], 'disk_speed': 2000}}
 
