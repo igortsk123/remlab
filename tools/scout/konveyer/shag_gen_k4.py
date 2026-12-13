@@ -31,6 +31,14 @@ def _image(dop: dict) -> str:
     return dop.get('gen_image') or IMAGE
 
 
+def _obraz_zapuska(dop: dict) -> str:
+    """Образ, который заказываем на машине. В ключ gen он НЕ входит (в ключе `_image`): смена не пересчитывает готовое за деньги — torch, WanGP и веса
+    ставит `boot_wangp` на прогреве. На Clore — малая основа `gen_image_clore`, если `gen_image` не задан явно; на Salad — всегда `_image`."""
+    if dop.get('ploshchadka') == 'clore' and not dop.get('gen_image'):
+        return dop.get('gen_image_clore') or _image(dop)
+    return _image(dop)
+
+
 def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     return {'model': MODEL, 'image': _image(kontekst.dop or {}), 'obhod': G.obhod_iz_pasporta(tovar)}
 
@@ -71,7 +79,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
 def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: float, seed: int, gruppa: str, obhod: dict | None = None) -> tuple[list, list]:
     """→ (запуск, гашение той же группы)."""
     py = dop.get('gen_python') or sys.executable
-    obshchie = ['--model', MODEL, '--image', _image(dop)]
+    obshchie = ['--model', MODEL, '--image', _obraz_zapuska(dop)]
     reuse = ['--reuse', gruppa]
     start = [py, '-u', G.TRELLIS, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{potolok:.2f}',
              '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, '--apply']
@@ -131,6 +139,8 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         zapros = K.sha_dannyh({'model': MODEL, 'image': _image(dop), 'rgba': K.sha_fayla(x['rgba']), 'seed': seed})
         gen = {'graf_sha': 'wangp-4fcc5db', 'vesa': _image(dop), 'vetka': 'wangp/hunyuan3d21+pixal3d', 'seed': seed, 'kamera': 'hunyuan', 'gpu': gpu,
                'zapros_sha': zapros, 'gruppa': group, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
+        if _obraz_zapuska(dop) != _image(dop):
+            gen['obraz_zapuska'] = _obraz_zapuska(dop)
         if not pogashena:
             gen['predupr'] = 'гашение группы не подтверждено — проверить руками'
         d = dollary.get(nomer, 0.0)

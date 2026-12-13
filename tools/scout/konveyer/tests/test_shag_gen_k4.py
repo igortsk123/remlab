@@ -6,6 +6,7 @@
 import atexit
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -297,6 +298,24 @@ def test_k4_pervaya_model_cherez_obshchie_vorota():
     assert sv['po_shagam']['gen'] == {'proshla': 3}
 
 
+def test_malyj_obraz_clore_ne_menyaet_klyuch():
+    maly = 'ghcr.io/x/mesh-wangp-trial@sha256:' + 'b' * 64
+    tovar = tovary(kontekst(), NOMERA[:1])[0]
+    obraz = lambda d: [c[c.index('--image') + 1] for c in G4.komanda(d, TMP, ['1'], TMP, 's', 1.0, 42, 'g')]
+    assert obraz({'ploshchadka': 'clore', 'gen_image_clore': maly}) == [maly, maly]                       # запуск и гашение
+    assert obraz({'gen_image_clore': maly}) == obraz({'ploshchadka': 'salad', 'gen_image_clore': maly}) == [G4.IMAGE] * 2   # −контроль: Salad не трогаем
+    assert obraz({'ploshchadka': 'clore', 'gen_image_clore': maly, 'gen_image': IMG}) == [IMG] * 2           # явный образ главнее
+    klyuch = lambda d: G4.vneshnij_vhod(tovar, K.Kontekst(papka_progona=TMP, versiya_koda='t', dop=d, potolok=1.0))
+    assert klyuch({'ploshchadka': 'clore', 'gen_image_clore': maly}) == klyuch({})                           # готовые не пересчитываются
+    assert klyuch({'gen_image': maly}) != klyuch({})                                                         # почему не через gen_image
+    d = Drajver()
+    kt = kontekst(d, gen_image=None, gen_image_clore=maly, ploshchadka='clore')
+    r = G4.run_paket(tovary(kt, NOMERA[:1]), kt)[NOMERA[0]]
+    assert r.status == 'proshla', r.prichina
+    assert d.komandy[0][d.komandy[0].index('--image') + 1] == maly
+    assert r.pasport['gen']['obraz_zapuska'] == maly and r.pasport['gen']['vesa'] == G4.IMAGE
+
+
 def test_shagi_k4_otlichaetsya_tolko_gen():
     papka = os.path.dirname(os.path.abspath(G4.__file__))
     with open(os.path.join(papka, 'shagi.json'), encoding='utf-8') as f:
@@ -305,7 +324,9 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
-    assert b.pop('dop') == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4'} and 'dop' not in a   # настройки конвейера — не расхождение шагов
+    dop = b.pop('dop')
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-pixal3d-trial@sha256:[0-9a-f]{64}', dop.pop('gen_image_clore'))   # малая основа Clore — по digest
+    assert dop == {'cvet_tolko_po_chastyam': True, 'chasti_gruppa': 'trial-parts-partllm-k4'} and 'dop' not in a   # настройки конвейера — не расхождение шагов
     b.pop('_dop')
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')
