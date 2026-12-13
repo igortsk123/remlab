@@ -220,3 +220,21 @@ def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
     assert '--reuse' not in start and '--reuse' not in stop
     start, stop = S.komanda(R, {'chasti_gruppa': 'trial-drugaya'}, 'items.json', 'out', 'sfx', 0.5, 0.1, 1)
     assert start[start.index('--reuse') + 1] == 'trial-drugaya' and stop[stop.index('--reuse') + 1] == 'trial-drugaya'
+
+
+def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
+    """Совет 321: shagi-k4.json несёт dop_umolchaniya.chasti_gruppa — отдельную от к3 группу; run.py кладёт её в dop (--dop главнее), у к1–к3 её нет."""
+    import json as _json
+    from tools.scout.konveyer import run as RUN
+    k4 = RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), 'shagi-k4.json'))
+    g4 = k4['dop_umolchaniya']['chasti_gruppa']
+    assert g4 and g4 != S.pravila()['gruppa']
+    for imya in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json'):
+        assert not RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), imya)).get('dop_umolchaniya')
+    dop = {'chasti_gruppa': 'trial-svoya'}
+    for k, v in k4['dop_umolchaniya'].items():
+        dop.setdefault(k, v)
+    assert dop['chasti_gruppa'] == 'trial-svoya'
+    start, stop = S.komanda(S.pravila(), {'chasti_gruppa': g4}, 'i.json', 'out', 'sfx', 0.5, 0.1, 1)
+    assert start[start.index('--reuse') + 1] == g4 and stop[stop.index('--reuse') + 1] == g4
+

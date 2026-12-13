@@ -184,6 +184,7 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         b = json.load(f)
     for s in (a, b):
         s.pop('_about')
+    b.pop('dop_umolchaniya'), b.pop('_dop_umolchaniya')                  # своя группа PartLLM у к4 (совет 321) — не расхождение шагов
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')
     ga, gb = a['shagi'].pop('gen'), b['shagi'].pop('gen')

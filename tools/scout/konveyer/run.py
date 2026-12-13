@@ -780,6 +780,8 @@ def main(argv=None) -> int:
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
         dop = chitat_dop(a.dop)
+        for _k, _v in (cfg.get('dop_umolchaniya') or {}).items():            # умолчания конвейера из его shagi-файла (к4: своя группа PartLLM); --dop файла главнее
+            dop.setdefault(_k, _v)
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
         return 2

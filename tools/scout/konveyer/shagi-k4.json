@@ -1,5 +1,7 @@
 {
  "_about": "Конвейер 4 (WanGP, план konveyer4-wangp-01): те же шаги, что в shagi.json, отличается только gen — форма Hunyuan3D 2.1 и покраска Pixal3D (shag_gen_k4). Правки общих шагов в shagi.json переносить сюда (следит test_shag_gen_k4).",
+ "dop_umolchaniya": {"chasti_gruppa": "trial-parts-partllm-k4"},
+ "_dop_umolchaniya": "к4 берёт СВОЮ готовую группу PartLLM (создана без запуска 13.12, совет 321), к3 — trial-parts-partllm-z6r2 из rules/chasti.json: одновременные пачки двух конвейеров не мешают друг другу. --dop файла главнее.",
  "poryadok": [
   "put",
   "gen",
