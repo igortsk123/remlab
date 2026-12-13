@@ -3,6 +3,8 @@
 Не рисует сам: собирает из готового `tools/assets/sides_sheet.py` (Chromium + three.js 0.186.1 — та же версия и те же числа света, что у просмотрщика сайта,
 `data/flat3d/sides-sheet.json: site`, свет тура: экспозиция 0,9, RoomEnvironment + полусфера + солнце, Neutral tone mapping):
   • ряд 1 — фото и модель В КОМНАТЕ при свете тура (пол, стены, дверь для масштаба) + числа цвета ΔL/ΔE по частям из записи шага `cvet` и размер модели;
+  • ряд «фото всех ракурсов» — всё, что ушло в модель (виды из файла входа), и другие фото карточки (канва, шаг 7);
+  • «было → стало» — если модель переделана: кадр прошлой модели прямо над кадром новой (кадры храним в `<товар>/list-byl/`);
   • ряд 2 — «6 сторон без света»: фото + перед, 3/4, бок, зад, другой бок, верх при нейтральном свете подгонки (по цвету и форме, без игры света);
   • ряд 3 — те же 6 сторон при свете сайта (так модель видит покупатель);
   • ряд 4 — стыки крупно; тёмному товару свет ярче тура, чтобы швы были видны (правила `list_styki`);
@@ -17,12 +19,16 @@
 from __future__ import annotations
 
 import copy
+import glob
 import hashlib
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.abspath(os.path.join(HERE, '..', '..', 'assets'))
@@ -33,6 +39,8 @@ FRONT_ELEV = 0                 # вид «перед» строго сперед
 FRONT_NAME = 'перед'
 JPEG_Q = 92                    # лист в паспорте — JPEG (имя `list` в договоре — list.jpg); качество — чтобы глаз видел ткань
 THREE_VERSION = '0.186.1'      # версия three.js тура — проверяется по правилам листа (libs.three), расхождение → «не проверено»
+
+ISTORIYA = 'list-byl'           # в папке товара: seychas.png/json — кадр модели с последнего листа, ranshe.png — с модели до неё
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = 'proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya'
 P_VHOD = 'net_vhoda'
@@ -173,8 +181,94 @@ def panel(stroki: list, shirina: int, vysota: int, shrift: str):
     return out
 
 
-def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=None, rules: dict | None = None, node: str = 'node', cvet: dict | None = None) -> dict:
-    """→ {status, prichina, chisla{}, vyhod{list: [путь, sha]}}. `batch` и `rules` — подмена для тестов (по умолчанию `sides_sheet.batch` и `sides-sheet.json`).
+def foto_rakursov(rgba: str | None, drugie: list | tuple = ()) -> list:
+    """Разные фото товара → [(картинка RGBA, ушла ли в модель)]: виды из zip, приклеенного ко входу (mv), или сама вырезка; затем другие фото карточки."""
+    from PIL import Image  # noqa: PLC0415
+    kadry, vidano = [], set()
+
+    def vzyat(dannye: bytes, v_modeli: bool):
+        h = hashlib.sha256(dannye).hexdigest()
+        if h in vidano:
+            return
+        try:
+            im = Image.open(io.BytesIO(dannye)).convert('RGBA')
+        except (OSError, ValueError):
+            return
+        vidano.add(h)
+        kadry.append((im, v_modeli))
+
+    def fayl(put: str) -> bytes:
+        try:
+            with open(put, 'rb') as f:
+                return f.read()
+        except OSError:
+            return b''
+
+    if rgba and os.path.isfile(rgba):
+        try:
+            with zipfile.ZipFile(rgba) as z:
+                meta = json.loads(z.read('transforms.json'))
+                for k in meta.get('frames', []):
+                    vzyat(z.read(k['file_path']), True)
+        except (zipfile.BadZipFile, OSError, ValueError, KeyError, TypeError):
+            pass
+        if not kadry:
+            vzyat(fayl(rgba), True)
+    for p in drugie:
+        vzyat(fayl(p), False)
+    return kadry
+
+
+def ryad_rakursov(kadry: list, shirina: int, yachejka: int, shrift: str):
+    """Ряд «фото всех ракурсов»: в ширину листа, не влезло — переносим."""
+    from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415
+    try:
+        font = ImageFont.truetype(shrift, 18)
+    except OSError:
+        font = ImageFont.load_default()
+    v_ryad, shapka = max(1, shirina // yachejka), 32
+    out = Image.new('RGB', (shirina, shapka + -(-len(kadry) // v_ryad) * yachejka), 'white')
+    d = ImageDraw.Draw(out)
+    d.text((8, 6), f'ФОТО ВСЕХ РАКУРСОВ: {len(kadry)}, в модель ушло {sum(v for _, v in kadry)}', fill=CHERNYJ, font=font)
+    for i, (im, v_modeli) in enumerate(kadry):
+        x, y = (i % v_ryad) * yachejka, shapka + (i // v_ryad) * yachejka
+        k = im.copy()
+        k.thumbnail((yachejka - 16, yachejka - 36))
+        out.paste(k, (x + (yachejka - k.width) // 2, y + (yachejka - 28 - k.height) // 2), k)
+        d.text((x + 8, y + yachejka - 24), f'{i + 1} · ' + ('в модели' if v_modeli else 'не в модели'), fill=CHERNYJ if v_modeli else SERYJ, font=font)
+    return out
+
+
+def byl_ryad(papka: str, glb_sha: str) -> str | None:
+    """Кадр прошлой модели для «было»: с прошлого листа, если модель с тех пор сменилась, иначе тот, что был «было» тогда."""
+    try:
+        with open(os.path.join(papka, 'seychas.json'), encoding='utf-8') as f:
+            prezhnij = json.load(f)['glb']
+    except (OSError, ValueError, KeyError, TypeError):
+        prezhnij = None
+    p = os.path.join(papka, 'seychas.png' if prezhnij not in (None, glb_sha) else 'ranshe.png')
+    return p if os.path.isfile(p) else None
+
+
+def zapomnit_ryad(papka: str, glb_sha: str, png: str) -> None:
+    os.makedirs(papka, exist_ok=True)
+    seychas, meta = os.path.join(papka, 'seychas.png'), os.path.join(papka, 'seychas.json')
+    try:
+        with open(meta, encoding='utf-8') as f:
+            prezhnij = json.load(f)['glb']
+    except (OSError, ValueError, KeyError, TypeError):
+        prezhnij = None
+    if prezhnij not in (None, glb_sha) and os.path.isfile(seychas):
+        os.replace(seychas, os.path.join(papka, 'ranshe.png'))
+    shutil.copyfile(png, seychas)
+    with open(meta, 'w', encoding='utf-8') as f:
+        json.dump({'glb': glb_sha}, f)
+
+
+def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=None, rules: dict | None = None, node: str = 'node', cvet: dict | None = None,
+                drugie: list | tuple = (), byl: str | None = None) -> dict:
+    """→ {status, prichina, chisla{}, vyhod{list: [путь, sha]}, ryad: кадр модели при свете тура}. `drugie` — другие фото карточки, `byl` — кадр прошлой модели.
+    `batch` и `rules` — подмена для тестов (по умолчанию `sides_sheet.batch` и `sides-sheet.json`).
     `cvet` — запись шага цвета из паспорта (числа на лист)."""
     t0 = time.time()
     res = {'status': NE_PROVERENO, 'prichina': '', 'chisla': {}, 'vyhod': {}}
@@ -218,11 +312,25 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
     for name, podpis in (('bez_sveta', 'без света'), ('svet_sayta', 'свет тура'), ('styki', 'стыки крупно, свет ярче тура' if yarche else 'стыки крупно')):
         img = Image.open(rows[name]['png']).convert('RGB')
         ImageDraw.Draw(img).text((8, img.height - 26), podpis, fill=CHERNYJ, font=font)       # что за ряд — в колонке фото
+        if name == 'svet_sayta' and byl:                                                     # «было» — прямо над «стало»; свет тура остаётся вторым снизу
+            staryj = Image.open(byl).convert('RGB')
+            d = ImageDraw.Draw(staryj)
+            d.rectangle([0, staryj.height - 30, 330, staryj.height], fill='white')
+            d.text((8, staryj.height - 26), 'БЫЛО: прошлая модель', fill=KRASNYJ, font=font)
+            ryady.append(staryj)
+            d = ImageDraw.Draw(img)
+            d.rectangle([0, img.height - 30, 330, img.height], fill='white')
+            d.text((8, img.height - 26), 'СТАЛО · свет тура', fill=ZELYONYJ, font=font)
         ryady.append(img)
     shirina = max([komnata.width + 700] + [r.width for r in ryady])
+    kadry = foto_rakursov(foto, drugie)
+    if kadry:
+        ryady.insert(0, ryad_rakursov(kadry, shirina, sh['size'], sh['font']))
+    res['chisla'].update(rakursov=len(kadry), rakursov_v_modeli=sum(v for _, v in kadry), bylo_stalo=bool(byl))
     sheet = Image.new('RGB', (shirina, komnata.height + sum(r.height for r in ryady)), 'white')
     sheet.paste(komnata, (0, 0))
-    sheet.paste(panel(stroki_cveta(cvet, gabarit), shirina - komnata.width, komnata.height, sh['font']), (komnata.width, 0))
+    sravnenie = 'Было → стало: ряды «было» и «стало» ниже' if byl else 'Было → стало: прошлой модели на листах нет, сравнить не с чем'
+    sheet.paste(panel([(sravnenie, SERYJ), ('', CHERNYJ)] + stroki_cveta(cvet, gabarit), shirina - komnata.width, komnata.height, sh['font']), (komnata.width, 0))
     y = komnata.height
     for img in ryady:
         sheet.paste(img, (0, y))
@@ -231,6 +339,7 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
     sheet.save(dst)
     res['status'] = PROSHLA
     res['vyhod']['list'] = [dst, sha256_file(dst)]
+    res['ryad'] = rows['svet_sayta']['png']
     res['chisla']['vremya_s'] = round(time.time() - t0, 1)
     return res
 
@@ -276,12 +385,19 @@ def _az(kontekst) -> float:
 
 def vneshnij_vhod(tovar, kontekst=None) -> dict:
     """Кроме файлов лист зависит от чисел цвета в паспорте: пересчитали мерку при той же модели — лист перерисовывается."""
-    return {'nomer': tovar.nomer, 'az': _az(kontekst), 'cvet': zapis_cveta(tovar)}
+    return {'nomer': tovar.nomer, 'az': _az(kontekst), 'cvet': zapis_cveta(tovar), 'drugie': [sha256_file(p) for p in drugie_foto(tovar, kontekst)]}
+
+
+def drugie_foto(tovar, kontekst=None) -> list:
+    """Другие фото карточки, вырезанные входом (`<товар>.f<N>.rgba.png` в папке вырезок)."""
+    vyrezki = (getattr(kontekst, 'dop', None) or {}).get('vyrezki')
+    k = tovar.nomer.replace(':', '_', 1)
+    return sorted(glob.glob(os.path.join(glob.escape(vyrezki), f'{k}.f*.rgba.png'))) if vyrezki else []
 
 
 def run(tovar, kontekst=None):
     """Шаг по договору частей (`kontrakt.py`): вход — `glb` (основная копия после упаковки) и `rgba` (фото-вырезка), выход — `list` (JPEG, имя из договора). Паспорт не пишет.
-    Рисует во временной папке, в папку товара кладёт один файл; не нарисовалось — `ne_provereno` без файлов."""
+    Рисует во временной папке, в папку товара кладёт лист и кадр для будущего «было» (`list-byl/`); не нарисовалось — `ne_provereno` без файлов."""
     from . import kontrakt as K  # noqa: PLC0415
     try:
         glb, foto = tovar.fayl('glb'), tovar.fayl('rgba')
@@ -289,7 +405,8 @@ def run(tovar, kontekst=None):
         return K.ne_provereno(str(e))
     from PIL import Image
     with tempfile.TemporaryDirectory(prefix='list-', dir=os.environ.get('SLIM_TMP') or None) as td:
-        r = sdelat_list(glb, foto, td, az=_az(kontekst), cvet=zapis_cveta(tovar))
+        istoriya, glb_sha = os.path.join(tovar.papka, ISTORIYA), sha256_file(glb)
+        r = sdelat_list(glb, foto, td, az=_az(kontekst), cvet=zapis_cveta(tovar), drugie=drugie_foto(tovar, kontekst), byl=byl_ryad(istoriya, glb_sha))
         vyhod = {}
         if r['status'] == PROSHLA:
             dst = tovar.novyj_put('list')
@@ -301,6 +418,8 @@ def run(tovar, kontekst=None):
                 img = podpisat(img, f'Владелец: «{slovo["slova"]}»' + (f' ({slovo["tg"]})' if slovo['tg'] else ''), SS.load_rules()['font'])
             img.save(dst, 'JPEG', quality=JPEG_Q)
             vyhod = {'list': dst}
+            if r.get('ryad'):
+                zapomnit_ryad(istoriya, glb_sha, r['ryad'])
     return K.Rezultat(status=r['status'], prichina=r['prichina'], chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0).proverit()
 
 

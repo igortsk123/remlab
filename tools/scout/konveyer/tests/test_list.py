@@ -206,3 +206,68 @@ def test_styki_yarche_tura_tolko_temnomu_tovaru(tmp_path):
     ekspo = {k: L.rules_for_styki(sh, str(tmp_path / f'{k}.png'))['site']['light']['exposure'] for k in ('temnyj', 'svetlyj', 'net_fajla')}
     assert ekspo == {'temnyj': sh['list_styki']['temnym']['light']['exposure'], 'svetlyj': 0.9, 'net_fajla': 0.9}
     assert ekspo['temnyj'] > 0.9 and sh['site']['light']['exposure'] == 0.9         # общие правила листа не меняются
+
+
+def _vhod_mv(tmp_path, cveta):
+    """Вырезка с приклеенным zip видов — как вход mv: первый вид — сам PNG."""
+    import io
+    import zipfile
+    kadry = []
+    for c in cveta:
+        b = io.BytesIO()
+        Image.new('RGBA', (40, 30), c).save(b, 'PNG')
+        kadry.append(b.getvalue())
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, 'w') as f:
+        for i, k in enumerate(kadry):
+            f.writestr(f'{i}.png', k)
+        f.writestr('transforms.json', json.dumps({'frames': [{'file_path': f'{i}.png'} for i in range(len(kadry))]}))
+    p = tmp_path / 'vhod.rgba.png'
+    p.write_bytes(kadry[0] + z.getvalue())
+    return str(p)
+
+
+def test_foto_vseh_rakursov_vidy_vhoda_i_drugie_foto_bez_povtorov(tmp_path):
+    vhod = _vhod_mv(tmp_path, [(255, 0, 0, 255), (0, 255, 0, 255), (255, 0, 0, 255)])          # третий вид — копия первого
+    drugoe = tmp_path / 'x.f1.rgba.png'
+    Image.new('RGBA', (40, 30), (0, 0, 255, 255)).save(drugoe)
+    assert [v for _, v in L.foto_rakursov(vhod, [str(drugoe)])] == [True, True, False]
+    r = L.sdelat_list(_glb(tmp_path), vhod, str(tmp_path / 'o'), batch=FakeBatch(), drugie=[str(drugoe)])
+    im = Image.open(r['vyhod']['list'][0])
+    assert r['chisla']['rakursov'] == 3 and r['chisla']['rakursov_v_modeli'] == 2 and r['chisla']['bylo_stalo'] is False
+    assert im.width == 2940 and im.height > 864 + 3 * 444
+
+
+def test_bylo_stalo_posle_peredelki_modeli(tmp_path, monkeypatch):
+    from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
+    from tools.scout.konveyer import list as LP  # noqa: PLC0415
+
+    class Batch(FakeBatch):
+        ton = 10
+
+        def __call__(self, items, out, **kw):                                       # у каждой модели свой цвет кадра
+            otvet = super().__call__(items, out, **kw)
+            png = os.path.join(out, 'm.png')
+            Image.new('RGB', Image.open(png).size, (self.ton, 90, 90)).save(png)
+            return otvet
+
+    fb = Batch()
+    monkeypatch.setattr(SS, 'batch', fb)
+    papka = tmp_path / 't'
+    papka.mkdir()
+    glb, rgba = papka / 'glb.glb', papka / 'rgba.png'
+    Image.new('RGBA', (40, 30), (1, 2, 3, 255)).save(rgba)
+    t = K.Tovar('1:2', str(papka), {'glb': str(glb), 'rgba': str(rgba)})
+    kadry = []
+    for ton, soderzhimoe in ((10, b'glTF-1'), (200, b'glTF-2'), (200, b'glTF-2')):
+        fb.ton = ton
+        glb.write_bytes(soderzhimoe)
+        r = LP.run(t)
+        assert r.status == LP.PROSHLA, r.prichina
+        kadry.append((r.chisla['bylo_stalo'], Image.open(r.vyhod['list']).convert('RGB')))
+    assert [b for b, _ in kadry] == [False, True, True]                               # перерисовали ту же модель — «было» не пропадает
+    for _, im in kadry[1:]:
+        vysota_ryada = 444
+        bylo = im.getpixel((2000, im.height - 3 * vysota_ryada + 100))              # снизу: стыки, стало, было
+        stalo = im.getpixel((2000, im.height - 2 * vysota_ryada + 100))
+        assert abs(bylo[0] - 10) < 12 and abs(stalo[0] - 200) < 12, (bylo, stalo)
