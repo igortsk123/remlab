@@ -2,6 +2,7 @@
 Хороший молчит: ВЫКЛ — сообщение агенту прежнее байт в байт; мелкий лист — кусков нет; лист — первая картинка.
 Плохой ловит: баннер → рамка по подписям, не весь лист; рамка накрывает подписи и касающиеся линии; куски покрывают рамку с перекрытием;
 ≤ 4 куска, сторона ≤ предела; подпись куска = вырез; нет подписей → маска; нет маски → весь лист. Без сети, без модели."""
+import ast
 import base64
 import hashlib
 import json
@@ -278,3 +279,42 @@ def test_narrow_real_plan_keeps_its_frame():
     w, h, plan = 2000, 1600, (300, 300, 900, 1300)                         # план в 30 % ширины листа — это план, а не полоса
     box, kak = KU.rama(plan_sheet(w, h, plan, t=14), [], on_rules(), RU)
     assert kak == 'маска стен' and inside(plan, box, tol=20) and box != (0, 0, w, h)
+
+
+# ---------------- раннер чтения кладёт куски (без этого выключатель ничего не включает) ----------------
+
+def _list_i_meta():
+    a = plan_sheet(3000, 2000, (100, 100, 2900, 1900))
+    return Image.fromarray(a), {'k': 1.0, 'sha256': hashlib.sha256(IMG).hexdigest()}
+
+
+def test_runner_calls_polozhit():
+    src = open(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'floorplan', 'etazhi', 'run_sb100.agent.py'), encoding='utf-8').read()
+    calls = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == 'polozhit']
+    assert len(calls) == 1 and [getattr(x, 'id', None) for x in (calls[0].args[0], calls[0].args[2])] == ['AG', '_m']
+
+
+def test_polozhit_off_changes_nothing(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    im, m = _list_i_meta()
+    assert KU.polozhit(AG, im, m)['kuski_on'] is False and AG.KUSKI == {} and AG.IMG_META == {}
+
+
+def test_polozhit_on_puts_crops_and_frame_in_journal(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {hashlib.sha256(IMG).hexdigest(): {'k': 1.0}})
+    im, m = _list_i_meta()
+    KU.polozhit(AG, im, m, on_rules())
+    sha = m['sha256']
+    assert len(AG.KUSKI[sha]['kuski']) >= 2
+    assert AG.IMG_META[sha]['k'] == 1.0 and AG.IMG_META[sha]['kuski_ramka_kak'] == 'маска стен' and AG.IMG_META[sha]['kuski_n'] == len(AG.KUSKI[sha]['kuski'])
+
+
+def test_polozhit_crash_does_not_break_reading(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setattr(KU, 'rama', lambda *a, **k: 1 / 0)
+    im, m = _list_i_meta()
+    KU.polozhit(AG, im, m, on_rules())
+    assert AG.KUSKI == {} and 'сбой нарезки: ZeroDivisionError' in AG.IMG_META[m['sha256']]['kuski_pochemu']

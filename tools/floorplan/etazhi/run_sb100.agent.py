@@ -465,6 +465,10 @@ def main():
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
                                          'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
+            import kuski as KU                               # § 13: лист + до 4 увеличенных кусков в одном вызове; выключено (kuski_rules.json#on) — сообщение прежнее байт в байт
+            _km = KU.polozhit(AG, im.convert('RGB'), _m)
+            if _km.get('kuski_on'):
+                print(sid, 'куски:', _km.get('kuski_n'), _km.get('kuski_pochemu'), flush=True)
         texts[sid] = s_razmerom(prompt0, imgs[sid]) + addendum(plans, sid) + pripiska_gemini(plans, sid)
 
     # ---- шаг 1: чтение двумя моделями (или подстановка сохранённых ответов) ----
