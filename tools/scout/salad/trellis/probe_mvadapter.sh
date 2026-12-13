@@ -34,7 +34,7 @@ if [ -z "${ONLY_SCORE:-}" ]; then
   [ "${MV_KEEP_STAGES:-0}" = "1" ] && EXTRA+=(--mv-keep-stages)       # А0: воркер сохраняет стадии без потерь, драйвер кладёт их в $OUT/<магазин_товар>/stages/ (только проба)
   for kv in ${WORKER_ENV:-}; do EXTRA+=(--worker-env "$kv"); done
   "$PY" trellis_trial.py --model mvadapter-i2tex --image "$IMAGE" --inputs "$BASE/inputs30" --skus "${SKUS[@]}" \
-    --shape-dir "$SHAPE_DIR" --plan 1024:1 --seed 42 --tier high --cap "$CAP" --suffix "$SUFFIX" --out "$OUT" \
+    --shape-dir "$SHAPE_DIR" --plan 1024:1 --seed 42 --tier low --cap "$CAP" --suffix "$SUFFIX" --out "$OUT" \
     --mv-yaw "${MV_YAW:-auto}" --mv-uv-size "${MV_UV_SIZE:-4096}" --mv-steps "${MV_STEPS:-50}" --mv-ref-scale "${MV_REF_SCALE:-1.0}" \
     ${EXTRA[@]+"${EXTRA[@]}"} $FLAG || exit $?
   [ -z "$FLAG" ] && { echo "сухой прогон окончен: денег 0"; exit 0; }

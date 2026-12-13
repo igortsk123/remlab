@@ -41,7 +41,7 @@ if [ -z "${ONLY_SCORE:-}" ]; then
   [ "${DEBUG_CUDA:-0}" = "1" ] && EXTRA+=(--debug-cuda)          # CUDA_LAUNCH_BLOCKING=1 + TORCH_SHOW_CPP_STACKTRACES=1 в группу (по умолчанию выключено)
   for kv in ${WORKER_ENV:-}; do EXTRA+=(--worker-env "$kv"); done  # например WORKER_ENV="PIXTEX_LOW_VRAM=0 PIXTEX_OOM_PROBE512=1"
   "$PY" trellis_trial.py --model pixal3d-tex --image "$IMAGE" --inputs "$BASE/inputs30" --skus "$SKU" \
-    --texture-mesh "$SHAPE" --tex-align "$VARIANTS" --plan 1024:1 --seed 42 --tier high --cap "$CAP" \
+    --texture-mesh "$SHAPE" --tex-align "$VARIANTS" --plan 1024:1 --seed 42 --tier low --cap "$CAP" \
     --suffix "$SUFFIX" --out "$OUT" ${EXTRA[@]+"${EXTRA[@]}"} $FLAG || exit $?
   [ -z "$FLAG" ] && { echo "сухой прогон окончен: денег 0"; exit 0; }
   GLBS_DIR="$OUT"

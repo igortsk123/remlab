@@ -10,7 +10,7 @@
 ПРЕДОХРАНИТЕЛИ (в этом файле, а не «по памяти»; образец — `trellis_trial.py` р.4):
   • деньги: потолок `--cap` $ (по умолчанию 4,0 на ВЕСЬ замер, холодный старт и докачка весов включены); цена — ЖИВАЯ из Salad, запасная — снимок `rules/salad-groups.json`; начисления считаем по времени
     `running` + запас; при потолке — стоп и убить Blender;
-  • тариф: старт на нижней ступени (`rules/salad-resources.json` `tier_ladder`), нет машин — выше только лестницей (`kit_driver.TierLadder`/`climb_tiers`, TG 5372); выше low руками и `batch` — отказ;
+  • тариф: только low (`rules/salad-resources.json` `tier_ladder`, владелец TG 5947); другой тариф — отказ;
   • время: `--max-min` на жизнь ноды; за час без `running` (пока ждёт лестница — не считается) — стоп; без «готов» за `--ready-min` — стоп; `/health` молчит `--health-min` — стоп; кэш весов не растёт `--stall-min` — стоп; диск < `--disk-min-gb` — стоп;
   • отказы: 2 прогона подряд упали — стоп (чинить в коде); ИТОГ — всегда, СТОП С ПРОВЕРКОЙ `stopped` — всегда (finally);
   • бесплатная проверка весов ПЕРЕД созданием группы: HEAD по всем адресам Hugging Face (публичные, без токена) — не 200 → группу не создаю;
@@ -660,7 +660,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--image', help='образ группы: тег или digest, ghcr.io/igortsk123/mesh-comfy-trial:stablegen-0460')
     ap.add_argument('--runs', default=None, help='<товар>[@форма][+cut-метка]:<вариант>[,…]')   # без значения по умолчанию: ID товара в коде запрещён (T-20261120-147)
-    ap.add_argument('--tier', default=start_tier(), choices=[start_tier()], help='старт на нижней ступени; нет машин — выше по tier_ladder (rules/salad-resources.json)')
+    ap.add_argument('--tier', default=start_tier(), type=KD.tier_arg, help='только low (владелец TG 5947)')
     ap.add_argument('--cpu', type=int, default=8)
     ap.add_argument('--mem-mb', type=int, default=32768)
     ap.add_argument('--cameras', type=int, default=8, help='камер вокруг предмета (владелец TG 2005: 8–10)')

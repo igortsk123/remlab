@@ -135,6 +135,7 @@ def test_k3_kraska_cherez_clore_odnoj_mashinoj(ploshchadka, tmp_path):
     G3._krasit(kt, spisok, 15.0)
     assert all(x['pokr'] for x in spisok), ploshchadka.kody
     assert len(ploshchadka.c.bodies) == 1 and ploshchadka.kody == [0, 0]     # 8 товаров: на Salad — две машины, на Clore — одна
+    assert all(G.CLORE_DRAJVER in c for c in ploshchadka.komandy), ploshchadka.komandy      # покраска к3 не уходит с Clore на Salad
     assert [o['id'] for o in ploshchadka.c.orders] == [1] and bez_sekretov(ploshchadka.c)
     assert 'export PIXTEX_SHAPE_FROM=comfy-vbmv' in ploshchadka.ssh.files['/opt/w/env.sh'].decode()
     assert sum(x['dollary'] for x in spisok) > 0
@@ -159,8 +160,10 @@ def test_k1_na_clore_bez_klyuchej_salad():
     assert start[2:6] == [G.CLORE_DRAJVER, 'trial', '--cena-max-h', '0.5'] and stop[2:6] == start[2:6]
     assert not {'--reuse', '--tier', '--node-wait-min', '--create-wait-min'} & set(start)
     assert start[start.index('--max-min') + 1] == '300'
-    start, _ = G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'high'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
-    assert '--reuse' in start and '--tier' in start and start[start.index('--max-min') + 1] == '100'
+    with pytest.raises(ValueError, match='только low'):               # на Salad тот же тариф — отказ
+        G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'high'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
+    start, _ = G.komanda('odno', {'gen_reuse': 'trial-a', 'gen_tier': 'low'}, 'stage', ['1:2'], 'out', 's1', 1.0, 'fit')
+    assert '--reuse' in start and '--tier' not in start and start[start.index('--max-min') + 1] == '100'
 
 
 def test_opechatka_v_ploshchadke_ne_zapuskaet_nichego(tmp_path):

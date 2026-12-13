@@ -44,6 +44,7 @@ from . import pamyat as PM
 from . import shag_put as PUT
 from . import sovmeshchenie as SOV
 from . import storozh_loga as SL
+from . import tarif as TF
 from . import zamok as ZT
 
 SCOUT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -156,6 +157,9 @@ def _suffix(k: str, i: int = 0) -> str:
     return f'kv{time.strftime("%d%H%M")}p{os.getpid() % 1000}{i}{k[-3:]}'
 
 
+tolko_low = TF.tolko_low                                                               # один сторож тарифа — tarif.py (совет 9)
+
+
 def na_clore(dop: dict) -> bool:
     """Площадка конвейера — ключ `ploshchadka`: «salad» (по умолчанию) или «clore». Другое значение — ошибка, а не тихий Salad."""
     p = (dop or {}).get('ploshchadka') or 'salad'
@@ -190,6 +194,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     clore = na_clore(dop)
     if clore:                                      # группы, тарифы и ожидания создания — только про Salad (`--tier` без `--reuse` драйвер отвергнет)
         dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse')}
+    tolko_low(dop, 'gen_tier')                                     # после отбора Clore: тариф — только про Salad
     if put == 'mv':
         skript, model = [dop.get('mv_skript') or MV_DRIVER], MV_ARGS
         obshchie = ['--image', dop.get('mv_image') or MV_IMAGE]      # веса _mv — в своём образе (Dockerfile.pixal3d-mv); боевой запуск — по digest (ключ mv_image)
@@ -204,10 +209,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
-    if dop.get('gen_node_wait_min'):                                    # сколько ждать машину до стопа (директор 13.12: 30 мин, затем ступень выше)
+    if dop.get('gen_node_wait_min'):                                    # сколько ждать машину до стопа (директор 13.12: 30 мин)
         start += ['--node-wait-min', str(dop['gen_node_wait_min'])]
-    if dop.get('gen_tier'):                                             # ступень выше low (владелец 12.12 TG 5518); только вместе с gen_reuse
-        start += ['--tier', str(dop['gen_tier'])]
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)

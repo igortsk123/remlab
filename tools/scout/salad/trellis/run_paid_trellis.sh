@@ -12,4 +12,4 @@ if [ -n "$GO" ]; then HOLD=(--hold-after 1 --hold-file "$GO" --hold-max-min 25);
 exec python3 "$HERE/../../../ops/heavy_slot.py" "paid-trellis-$SUF" --prio 2 --cores 1 --min-gb 0.3 --timeout 21600 -- \
   timeout -k 20 21600 "$HOME/venvs/scout/bin/python" -I "$HERE/trellis_trial.py" --model trellis2 \
   --image ghcr.io/igortsk123/mesh-pixal3d-trial:trellis2-bw --inputs "$INP" --skus $(tr '\n' ' ' < "$SKUS") --ladder "$LAD" \
-  --card "RTX 5090 (32 GB)" --tier high --cap "$CAP" --max-min 270 "${HOLD[@]}" --out "$OUT" --suffix "$SUF" --apply
+  --card "RTX 5090 (32 GB)" --tier low --cap "$CAP" --max-min 270 "${HOLD[@]}" --out "$OUT" --suffix "$SUF" --apply

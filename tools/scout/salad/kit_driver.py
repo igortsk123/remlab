@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import base64  # noqa: F401 — модели удобно иметь под рукой
 import hashlib
 import json
@@ -647,6 +648,12 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
     Каждый повтор и подхват — строка в журнал (`say_fn`) и счётчик в `counters` (словарь итога)."""
     r = api_rules(rules)
     is_create = method == 'POST' and path == ''
+    if is_create and isinstance(body, dict):                  # TG 5947: тело с тарифом выше low не уходит в Salad, кто бы его ни собрал
+        for t in (body.get('priority'), (body.get('container') or {}).get('priority')):
+            bad = group_tier_forbidden(name, t) if t is not None else None
+            if bad:
+                say_fn(f'Salad: группу {name} не создаю — {bad}')
+                return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0
     if not (method == 'GET' or is_create or path.endswith(('/start', '/stop'))):                 # T-20261212-17 п.4: повтор только GET и /start|/stop; создание — с поиском по имени (выше);
         c0, r0 = _api_call(MG, path, method, body)                                               # прочий POST (задание) — один вызов, повтор вслепую = двойная генерация; задание шлёт `post_job`
         return c0, r0, 0
@@ -927,7 +934,34 @@ def tier_forbidden(tier, path: str | None = None) -> str | None:
     ok = allowed_tiers(path)
     if tier in ok:
         return None
-    return f'тариф «{tier}» запрещён (владелец TG 2626), только {", ".join(ok) or "— лестница tier_ladder в rules/salad-resources.json пуста"}'
+    return (f'тариф «{tier}» запрещён (владелец TG 5947: повышение не работает; нет машин — другой поставщик), '
+            f'только {", ".join(ok) or "— список tier_ladder в rules/salad-resources.json пуст"}')
+
+
+def groups_rules_path() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'salad-groups.json')
+
+
+def group_tier_forbidden(name: str, tier) -> str | None:
+    """`tier_forbidden` для конкретной группы. Одно исключение — текущая группа машины рендера «Сделать фото» на тарифе из своего блока
+    `render_machine` (`rules/salad-groups.json`): живая служба покупателей, её тариф меняется только словом владельца (владелец 13.12 TG 5977)."""
+    bad = tier_forbidden(tier)
+    if not bad:
+        return None
+    try:
+        rm = json.load(open(groups_rules_path(), encoding='utf-8')).get('render_machine') or {}
+    except (OSError, ValueError, AttributeError):
+        return bad
+    own = bool(name) and name == rm.get('group') and str(tier).lower() == str(rm.get('tier') or '').lower()
+    return None if own else bad
+
+
+def tier_arg(value: str) -> str:
+    """`type=` для `--tier` всех драйверов: тариф вне разрешённых → отказ разбора аргументов с причиной."""
+    bad = tier_forbidden(value)
+    if bad:
+        raise argparse.ArgumentTypeError(bad)
+    return value
 
 
 def ladder_wait_max_min(path: str | None = None) -> float:
@@ -1035,7 +1069,8 @@ class TierLadder:
         self.top_wait_min = wait_min + top_min if top_min > 0 else 0.0
         self.to, self.to_price = next_tier(tier, path), None
         self.wait_s = wait_min * 60.0
-        self.off = tier not in ladder or len(ladder) < 2 or self.wait_s <= 0
+        self.one = len(ladder) == 1                       # ступень одна (TG 5947): не поднимаем, но предел ожидания машины действует
+        self.off = tier not in ladder or self.wait_s <= 0
         self.since: float | None = t0
         self.holding, self.give_up = False, False
         self.waited_min = 0.0
@@ -1057,6 +1092,9 @@ class TierLadder:
         self.since = t
         head_ = f'Salad: на {self.tier} нет машин {self.waited_min:.0f} мин'
         why = 'выше ступени нет'
+        if self.one:
+            why = 'тариф не поднимаем (TG 5947)'
+            self._tell_director(f'на {self.tier}, тариф не поднимаем (TG 5947) — нужен другой поставщик')
         if self.to is not None:
             price, refusal = self.check(self.to)
             if not refusal:
