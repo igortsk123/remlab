@@ -18,6 +18,7 @@
       "pro": "Нейросеть Pixal3D по одному фото; зеркала и картины — кодом.",
       "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon2", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5", "~/remlab-logs/konveyer-75/k1", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
+      "syrye_modeli": true,
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
       "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl", "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl"],
       "brak_podpis": true,
@@ -49,6 +50,7 @@
       "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/konveyer-75/k4", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
+      "syrye_modeli": true,
       "itogi": ["~/remlab-logs/konveyer-75/k4/itogi.jsonl"]
     }
   ],

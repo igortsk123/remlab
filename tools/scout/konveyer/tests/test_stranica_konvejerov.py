@@ -368,4 +368,19 @@ def test_syruyu_model_ne_pokazyvaem_a_korobku_nazyvaem_korobkoj(tmp_path):
     v['postavlena'] = True
     assert 'data-src="modeli/a.glb"' in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
     v.update(zapas=True)
-    assert SK.MODELI_NET in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert SK.MODELI_NET in r and SK.KOROBKA_ZNACHOK in r and 'data-v="net"' in r and 'НА ПРОВЕРКЕ' not in r
+    v.update(vid='brak', pochemu='Дыра в модели.')
+    r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert SK.KOROBKA_ZNACHOK in r and 'Брак: Дыра в модели.' in r and 'БРАК<' not in r
+
+
+@pytest.mark.parametrize('syrye', [False, True])
+def test_modeli_iz_pachki_generatora_syrye(tmp_path, syrye):
+    """Пересмотр 13.12: файл из пачки генератора (`modeli`) без паспорта — не поставлен; у вкладки с `syrye_modeli` он не «годен» даже по слову человека."""
+    put = model(tmp_path / 'paket' / (GOD.replace(':', '_') + '-kraska-42-0.glb'), 'syraya', 1_700_000_000)
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'kto': 'директор', 'glb': str(put)})
+    k = {'klyuch': 'k4', 'modeli': [str(tmp_path / 'paket' / '*.glb')], 'itogi': [str(tmp_path / 'itogi.jsonl')], 'syrye_modeli': syrye}
+    tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
+    v, = tovary[GOD]['versii'].values()
+    assert (v['vid'] == 'ok') is not syrye and SK.syraya(v) is syrye, v

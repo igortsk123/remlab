@@ -427,7 +427,9 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
     for put in sorted(razvernut(k.get('modeli')), key=os.path.getmtime):
         nomer = nomer_iz_puti(put)
         if nomer and est_model(put) and time.time() - os.path.getmtime(put) >= MOLODOJ:
-            versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
+            v = versiya(tovary.setdefault(nomer, pustoj_tovar()), put, sha(put))
+            if k.get('syrye_modeli') and not v['iz_pasporta']:          # файл прямо из пачки генератора: размер и поворот ему никто не ставил
+                v['postavlena'] = False
     vspomnit(tovary, byli, out)
     for t in tovary.values():
         brak_peredelannyh(t)
@@ -694,6 +696,7 @@ def podpis_postavki(v: dict) -> str:
 
 NE_POSTAVLENA = 'Модель ещё не поставлена (нет размера и поворота) — сырую не показываем.'
 MODELI_NET = 'Модели нет — это коробка по размеру товара.'
+KOROBKA_ZNACHOK = 'МОДЕЛИ НЕТ — КОРОБКА'
 
 
 def syraya(v: dict) -> bool:
@@ -728,7 +731,11 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         korob = f'<div class=help><b>{MODELI_NET}</b></div>' if v.get('zapas') else ''
         model = f'<div class=ver>{podpis_postavki(v)}{glazami}{korob}{mv}</div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
-    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znachok(vid, metka)}</div>'
+    znak = znachok(vid, metka)
+    if korobka(vidimye):                          # коробка — не модель: значок говорит это; брак формы, из-за которого она стоит, остаётся в причине
+        slovo = 'Брак: ' if vidimye[-1]['vid'] == 'brak' else ''
+        vid, znak = 'net', f'<span class="v net">{KOROBKA_ZNACHOK}</span>'
+    return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znak}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
 
@@ -862,7 +869,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             for v in pokazat(t):
                 gotovit(n, v, out, kesh, szhimat and not tolko_novye)
         metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') and not promezhutochnaya(pokazat(tovary[n])[-1]) else ''  # noqa: E731
-        vidy = {n: vid_tovara(pokazat(t)) for n, t in tovary.items()}
+        vidy = {n: 'net' if korobka(pokazat(t)) else vid_tovara(pokazat(t)) for n, t in tovary.items()}   # коробки — в конце списка, без модели
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
         bez = [(n, t) for n, t in ryady if not pokazat(t)]
