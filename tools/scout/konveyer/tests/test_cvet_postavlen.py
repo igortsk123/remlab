@@ -114,6 +114,58 @@ def test_run_krasit_po_postavlennoj(tovar_s_chastyami, monkeypatch):
     assert poluchil['gab'] == KARTA and poluchil['mesh_gab'] == KARTA and poluchil['faces'] == chasti['faces']
 
 
+@pytest.fixture
+def tovar_forma_po_slovu_cheloveka(tmp_path):
+    """Части по сырой (6а), форма принята по слову человека: `glb_postavlen` нет, есть `glb_forma` (то же аффинное от сырой), вход цвета — она же."""
+    syr = korobka(tmp_path / 'glb_syroy.glb', (0.98, 0.42, 0.52), 23.0)
+    forma = str(tmp_path / 'glb_forma.glb')
+    FP.postavit(syr, forma, {'M': PO._yaw(math.radians(23.0))}, KARTA)
+    d = tmp_path / 'chasti'
+    d.mkdir()
+    shutil.copyfile(syr, d / 'mesh.glb')
+    n = len(trimesh.load(syr, force='mesh', process=False).faces)
+    np.save(d / 'faces.npy', (np.arange(n) % 3).astype(np.int32))
+    (d / 'names.json').write_text('{"0": "a", "1": "b", "2": "c"}', encoding='utf-8')
+    tovar = K.Tovar(NOMER, str(tmp_path), {'glb_syroy': syr, 'glb_forma': forma, 'rgba': str(tmp_path / 'r.png')})
+    chasti = {'mesh': str(d / 'mesh.glb'), 'faces': str(d / 'faces.npy'), 'names': str(d / 'names.json')}
+    return tmp_path, tovar, chasti, syr, forma
+
+
+def test_forma_po_slovu_cheloveka_metki_perenosyatsya_v_kadr_formy(tovar_forma_po_slovu_cheloveka):
+    tmp_path, tovar, chasti, syr, forma = tovar_forma_po_slovu_cheloveka
+    do = {k: K.sha_fayla(chasti[k]) for k in ('mesh', 'faces', 'names')}
+    td = tmp_path / 'td'
+    td.mkdir()
+    glb, ch, gab = SC._postavlennye(tovar, forma, chasti, str(td))
+    assert glb == forma and ch['faces'] == chasti['faces'] and ch['names'] == chasti['names']        # вход цвета не тронут, метки те же
+    assert ch['mesh'] != chasti['mesh'] and gabarit_sm(ch['mesh']) == KARTA == gabarit_sm(glb)        # сетка меток теперь в кадре формы, габарит = карточка
+    a = trimesh.load(ch['mesh'], force='mesh', process=False)
+    b = trimesh.load(forma, force='mesh', process=False)
+    assert np.array_equal(a.faces, b.faces) and np.allclose(a.vertices, b.vertices, atol=1e-4)
+    assert {k: K.sha_fayla(chasti[k]) for k in ('mesh', 'faces', 'names')} == do                   # chasti/ товара не тронуты — ключ частей прежний
+
+
+def test_forma_po_slovu_cheloveka_ne_po_syroj_ili_grani_drugie(tovar_forma_po_slovu_cheloveka, tmp_path_factory):
+    tmp_path, tovar, chasti, syr, forma = tovar_forma_po_slovu_cheloveka
+    td = str(tmp_path_factory.mktemp('td'))
+    assert SC._postavlennye(tovar, syr, chasti, td) is None                                          # цвет и так по сырой — переносить нечего
+    chasti2 = {**chasti, 'mesh': forma}                                                              # части уже по форме (обычный путь) — как раньше
+    assert SC._postavlennye(tovar, forma, chasti2, td) is None
+    m = trimesh.load(forma, force='mesh', process=False)
+    m.faces = m.faces[:-2]                                                                           # швы перестроили грани цвета — метки не легли бы
+    drugaya = str(tmp_path / 'forma_shvy.glb')
+    m.export(drugaya)
+    assert SC._postavlennye(tovar, drugaya, chasti, td) is None
+
+
+def test_dop_vhod_forma_kadr_tolko_pri_chastyah_po_syroj(tovar_forma_po_slovu_cheloveka):
+    tmp_path, tovar, chasti, syr, forma = tovar_forma_po_slovu_cheloveka
+    kt = K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t')
+    assert set(SC.dop_vhod(tovar, kt)) == {'mesh', 'faces', 'names', 'forma_kadr'}                  # смена glb_forma (слово человека) пересчитает цвет — бесплатно
+    shutil.copyfile(forma, chasti['mesh'])                                                           # части по форме — ключ прежний, пересчёта нет
+    assert set(SC.dop_vhod(tovar, kt)) == {'mesh', 'faces', 'names'}
+
+
 if __name__ == '__main__':
     sys_exit = pytest.main([__file__, '-q'])
     raise SystemExit(sys_exit)

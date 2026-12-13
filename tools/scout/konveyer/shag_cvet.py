@@ -604,7 +604,7 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
 
 
-def _postavlennye(tovar, glb: str, chasti: dict | None, td: str):
+def _po_postavlennomu(tovar, glb: str, chasti: dict | None, td: str):
     """Цвет по поставленной геометрии (директор common 13.12, цель владельца «ровно»): форма не принята, поставленный файл есть (`glb_postavlen`), а части посчитаны по сырой.
     Постановка не меняет порядок граней и UV, вершины — точное аффинное от сырой, поэтому метки частей (faces.npy) годятся без пересчёта, платного нет. То же аффинное применяем к сетке
     для цвета и к сетке меток (они могут быть разными: швы). → (glb, chasti, число) или None — всё как раньше (сырая)."""
@@ -630,6 +630,38 @@ def _postavlennye(tovar, glb: str, chasti: dict | None, td: str):
     return nov_glb, {**chasti, 'mesh': nov_mesh}, gab
 
 
+def _po_forme_cheloveka(tovar, glb: str, chasti: dict | None, td: str):
+    """Случай «части посчитаны по сырой (6а: форма «на глаз»), а цвет идёт по `glb_forma` после слова человека» (совет 11, дополнение п. 3): `glb_postavlen` уже нет (стал `glb_forma`),
+    сетка меток — в кадре сырой, вход цвета — в кадре формы. То же аффинное «сырая → glb_forma» (порядок граней тот же) переносит сетку меток; вход цвета не трогаем.
+    Сетка цвета и сетка меток должны иметь одни и те же грани, иначе None — как раньше (платных частей это не касается)."""
+    if not chasti:
+        return None
+    syr, forma = tovar.fayly.get('glb_syroy'), tovar.fayly.get('glb_forma')
+    if not (syr and forma and os.path.isfile(syr) and os.path.isfile(forma)):
+        return None
+    K = _kontrakt()
+    if K.sha_fayla(chasti['mesh']) != K.sha_fayla(syr) or K.sha_fayla(glb) == K.sha_fayla(syr):
+        return None                                                              # части не по сырой или цвет сам по сырой — переносить нечего
+    from tools.scout.konveyer import shag_forma_post as FP
+    af = FP.affinnoe(syr, forma)
+    if af is None:
+        return None
+    import trimesh
+    nov_mesh = os.path.join(td, 'mesh.glb')
+    FP.postavit_affinno(chasti['mesh'], nov_mesh, *af)
+    a = trimesh.load(nov_mesh, force='mesh', process=False)
+    b = trimesh.load(glb, force='mesh', process=False)
+    if len(a.faces) != len(b.faces) or not np.array_equal(a.faces, b.faces):
+        return None                                                              # швы (З15) перестроили грани цвета — метки сюда не ляжут
+    gab = [round(float(x) * 100, 1) for x in np.diff(b.bounds, axis=0)[0]]
+    return glb, {**chasti, 'mesh': nov_mesh}, gab
+
+
+def _postavlennye(tovar, glb: str, chasti: dict | None, td: str):
+    """Цвет по поставленной геометрии без пересчёта платных частей: сперва `glb_postavlen` (форма не принята), иначе — `glb_forma` после слова человека. Нет случая — None (красим как раньше)."""
+    return _po_postavlennomu(tovar, glb, chasti, td) or _po_forme_cheloveka(tovar, glb, chasti, td)
+
+
 def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
     c = _chasti_tovara(tovar, kontekst)
@@ -646,6 +678,9 @@ def dop_vhod(tovar, kontekst):
     post = tovar.fayly.get('glb_postavlen')
     if post and os.path.isfile(post) and tovar.fayly.get('glb_syroy'):          # цвет по поставленной геометрии: смена поставленного файла пересчитывает цвет; нет его — хеш прежний
         vhod['postavlen'] = _K.sha_fayla(post)
+    elif c and os.path.isfile(c['mesh']) and tovar.fayly.get('glb_forma') and tovar.fayly.get('glb_syroy') and os.path.isfile(tovar.fayly['glb_forma']) \
+            and os.path.isfile(tovar.fayly['glb_syroy']) and _K.sha_fayla(c['mesh']) == _K.sha_fayla(tovar.fayly['glb_syroy']):
+        vhod['forma_kadr'] = _K.sha_fayla(tovar.fayly['glb_forma'])           # части в кадре сырой, форма прошла по слову человека: смена `glb_forma` пересчитывает цвет
     return vhod
 
 
