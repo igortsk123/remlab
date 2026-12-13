@@ -26,6 +26,26 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 import worker_trellis as W  # noqa: E402
 
+# Подгонка формы к фото (fit_photo) — чистая функция входа (сетка, фото, камера), ≈9 с на вызов; тесты ниже гоняют её 6 раз на ОДНОМ и том же входе (меняется заглушка раннера,
+# не вход). Повтор того же входа берём из памяти теста: результат тот же, продуктовый код не тронут.
+_fit_real = W.fit_photo
+_fit_memo: dict = {}
+
+
+def _fit_cached(verts, faces, rgba, fov, dist, mesh_scale=1.0, n=None):
+    import copy
+    import hashlib
+    h = hashlib.sha1()
+    for a in (np.ascontiguousarray(verts), np.ascontiguousarray(faces), np.ascontiguousarray(rgba)):
+        h.update(str(a.shape).encode() + a.tobytes())
+    k = (h.digest(), float(fov), float(dist), float(mesh_scale), n)
+    if k not in _fit_memo:
+        _fit_memo[k] = _fit_real(verts, faces, rgba, fov, dist, mesh_scale) if n is None else _fit_real(verts, faces, rgba, fov, dist, mesh_scale, n)
+    return copy.deepcopy(_fit_memo[k])
+
+
+W.fit_photo = _fit_cached
+
 bad = 0
 
 

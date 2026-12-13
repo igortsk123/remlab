@@ -1,0 +1,4 @@
+# Зависимости python-шагов job `gate` в .github/workflows/ci.yml (после переноса тяжёлых шагов в scout-orient остались opening_golden — numpy; test_sides_sheet и test_frames_stage — pillow).
+# Один набор вместо отдельных `pip install` по шагам (T-20261212-testy-vse).
+numpy
+pillow

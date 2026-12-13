@@ -6,3 +6,5 @@ pillow
 opencv-python-headless
 trimesh
 scipy
+# xdist: konveyer pytest идёт в -n auto (T-20261212-testy-vse)
+pytest-xdist

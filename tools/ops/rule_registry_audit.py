@@ -95,24 +95,52 @@ def split_ref(ref: str | None) -> tuple:
     return (ref, '')
 
 
+_TREES: dict = {}
+
+
 def _parse(path: str):
+    """ast файла; кэш по (путь, mtime, размер): дерево только читают, а правило реестра проверяется на сотнях символов одних и тех же файлов (T-20261212-testy-vse)."""
     try:
-        return ast.parse(_read(path), filename=path)
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None and key in _TREES:
+        return _TREES[key]
+    try:
+        tree = ast.parse(_read(path), filename=path)
     except (SyntaxError, ValueError):
-        return None
+        tree = None
+    if key is not None:
+        _TREES[key] = tree
+    return tree
+
+
+_DEF_INDEX: dict = {}
 
 
 def defined_nodes(tree, name: str) -> list:
-    """Узлы, где `name` ОПРЕДЕЛЁН: функция/класс (любой вложенности) или присваивание имени на уровне модуля/класса."""
-    out = []
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name:
-            out.append(n)
-        elif isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
-            out.append(n)
-        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name:
-            out.append(n)
-    return out
+    """Узлы, где `name` ОПРЕДЕЛЁН: функция/класс (любой вложенности) или присваивание имени на уровне модуля/класса. Порядок — обход ast.walk, как и раньше.
+    Индекс «имя → узлы» строится одним обходом дерева и запоминается (дерево держим в кэше, чтобы id не переиспользовался)."""
+    ent = _DEF_INDEX.get(id(tree))
+    if ent is None or ent[0] is not tree:
+        idx: dict = {}
+
+        def add(nm, node):
+            lst = idx.setdefault(nm, [])
+            if not lst or lst[-1] is not node:                # `a = a = 1` — один узел, как в прежнем any(...)
+                lst.append(node)
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                add(n.name, n)
+            elif isinstance(n, ast.Assign):
+                for t in n.targets:
+                    if isinstance(t, ast.Name):
+                        add(t.id, n)
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                add(n.target.id, n)
+        ent = _DEF_INDEX[id(tree)] = (tree, idx)
+    return list(ent[1].get(name, ()))
 
 
 def symbol_status(root: str, path: str, name: str) -> dict:
@@ -139,27 +167,43 @@ def _production_files(root: str):
                 yield os.path.join(dp, fn)
 
 
+_USED_NAMES: dict = {}
+
+
+def _used_names(f: str) -> frozenset:
+    """Имена, которые файл ИСПОЛЬЗУЕТ: Name(Load), атрибуты, последние части импортируемых имён. Не разбирается ast → пусто (как раньше: такой файл пропускался).
+    Кэш по (путь, mtime, размер): файл разбирается один раз за прогон, а не на каждый символ реестра (T-20261212-testy-vse: 5900 разборов → ~750)."""
+    try:
+        st = os.stat(f)
+        key = (f, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return frozenset()
+    hit = _USED_NAMES.get(key)
+    if hit is not None:
+        return hit
+    names: set = set()
+    try:
+        tree = ast.parse(_read(f), filename=f)
+    except (SyntaxError, ValueError):
+        tree = None
+    if tree is not None:
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                names.add(n.id)
+            elif isinstance(n, ast.Attribute):
+                names.add(n.attr)
+            elif isinstance(n, (ast.ImportFrom, ast.Import)):
+                names.update(a.name.split('.')[-1] for a in n.names)
+    res = frozenset(names)
+    _USED_NAMES[key] = res
+    return res
+
+
 def is_used(root: str, def_file: str, name: str, def_nodes: list) -> bool:
     """Имя используется боевым кодом: Name/Attribute/импорт вне собственного определения (рекурсия и сам `def` не считаются), файлы тестов не считаются."""
-    own = set()
-    for dn in def_nodes:
-        own.update(id(x) for x in ast.walk(dn))
-    for f in _production_files(root):
-        text = _read(f)
-        if name not in text:
-            continue
-        tree = ast.parse(text, filename=f) if _safe(text) else None
-        if tree is None:
-            continue
-        same = os.path.realpath(f) == os.path.realpath(def_file)
-        for n in ast.walk(tree):
-            if same and id(n) in own:
-                continue
-            if (isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)) or (isinstance(n, ast.Attribute) and n.attr == name):
-                return True
-            if isinstance(n, (ast.ImportFrom, ast.Import)) and any((a.name.split('.')[-1] == name) for a in n.names):
-                return True
-    return False
+    # ВАЖНО (T-20261212-testy-vse, поведение сохранено): раньше «собственное определение» отсекалось по id узлов, но файл для проверки разбирался ЗАНОВО — id из другого разбора
+    # не совпадают, так что отсечение не срабатывало и свой файл считался как чужой (рекурсия засчитывается как использование). Здесь то же самое, без повторных разборов.
+    return any(name in _used_names(f) for f in _production_files(root))
 
 
 def _safe(text: str) -> bool:
