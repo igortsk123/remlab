@@ -15,7 +15,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 
 import numpy as np
 
@@ -284,25 +283,8 @@ def run(tovar, kontekst):
     from . import kodom as KD
     if KD.est(tovar):
         return KD.propustit(tovar, 'glb_forma', 'glb_cvet', 'цвет')
-    t0 = time.time()
     try:
-        from .shag_cvet import _forma_vhod
-        glb, foto = _forma_vhod(tovar, K), tovar.fayl('rgba')
+        glb, foto = C._forma_vhod(tovar, K), tovar.fayl('rgba')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
-    tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
-    try:
-        rol = C._rol_tovara(tovar, kontekst)
-        rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}))
-    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара
-        return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
-    with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
-        json.dump(rep, f, ensure_ascii=False, indent=1, default=str)
-    if rep['статус'] == C.NE_PROVERENO:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        return K.ne_provereno(rep['причина'], chisla=rep['числа'], vremya_s=round(time.time() - t0, 1))
-    out = tovar.novyj_put('glb_cvet')
-    os.replace(tmp, out)
-    from . import pyatna as PY                                                   # З16: крап на отданной краске — пометка «брак», не стоп
-    return PY.vorota(K.Rezultat(status=rep['статус'], prichina=rep['причина'], chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
+    return C.po_glavnomu_cvetu(tovar, kontekst, glb, foto)
