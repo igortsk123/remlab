@@ -170,7 +170,7 @@ def _podgotovit(tovar, kontekst):
     if KD.est(tovar):
         return K.ne_primenyaetsya(f'{KD.zapis(tovar)["role"]}: модель из кода — частей нет и не нужно')
     try:
-        glb = tovar.fayl('glb_forma')
+        glb = tovar.fayl('glb_shvy' if tovar.razresheno is not None and 'glb_shvy' in tovar.razresheno else 'glb_forma')   # к2–к4: сетка после швов З15 — части и цвет по одной
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     sha = K.sha_fayla(glb)

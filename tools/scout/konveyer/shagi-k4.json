@@ -4,6 +4,7 @@
   "put",
   "gen",
   "forma",
+  "shvy",
   "chasti",
   "cvet",
   "upak",
@@ -24,7 +25,8 @@
  ],
  "zamena_vhoda": {
   "glb_forma": "glb_syroy",
-  "glb_cvet": "glb_forma",
+  "glb_shvy": "glb_forma",
+  "glb_cvet": "glb_shvy",
   "glb": "glb_cvet"
  },
  "shagi": {
@@ -70,10 +72,12 @@
    "versiya": "1",
    "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
   },
+  "shvy": {"modul": "tools.scout.konveyer.shag_shvy", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
+   "_about": "швы фасада кодом (З15): тёмные щели с фото → канавки на передней плоскости формы; кладёт glb_shvy (всегда: прорезанная или та же форма); позу берёт из poza.json в папке товара, нет — форма как есть"},
   "chasti": {
    "modul": "tools.scout.konveyer.shag_chasti",
    "vhod": [
-    "glb_forma"
+    "glb_shvy"
    ],
    "popytka": [],
    "mashina": true,
@@ -84,7 +88,7 @@
   "cvet": {
    "modul": "tools.scout.konveyer.shag_cvet",
    "vhod": [
-    "glb_forma",
+    "glb_shvy",
     "rgba"
    ],
    "popytka": [
