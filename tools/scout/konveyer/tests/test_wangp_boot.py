@@ -40,8 +40,10 @@ def test_boot_poryadok_i_ok():
         assert B.boot(run=lambda c, t, env=None: cmds.append((c, env)), kod=lambda t: cmds.append((['kod'], None)), sleep=lambda s: None)
         assert os.path.isfile(os.path.join(d, 'ok')) and os.path.isfile(os.path.join(d, 'boot.json'))
     text = [' '.join(c) for c, _ in cmds]
-    i = {k: next(n for n, x in enumerate(text) if k in x) for k in ('pip install -q uv', 'uv venv', 'download.pytorch.org', 'kod', 'requirements.txt')}
-    assert list(i.values()) == sorted(i.values())
+    i = {k: next(n for n, x in enumerate(text) if k in x) for k in ('pip install -q uv', 'uv venv', 'download.pytorch.org', 'requirements.txt')}
+    i['kod'] = [c for c, _ in cmds].index(['kod'])          # точная команда: подстрока 'kod' бывает и в пути временной папки
+    poryadok = [i[k] for k in ('pip install -q uv', 'uv venv', 'download.pytorch.org', 'kod', 'requirements.txt')]
+    assert poryadok == sorted(poryadok)
     assert all('PYTHONPATH' not in env for _, env in cmds if env)
 
 
