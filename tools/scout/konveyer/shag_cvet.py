@@ -597,7 +597,8 @@ def run(tovar, kontekst):
         prichina = f'{prichina}; {_pometka_bez_chastej(tovar)}' if prichina else _pometka_bez_chastej(tovar)
     os.replace(tmp, out)
     r = K.Rezultat(status=rep['статус'], prichina=prichina, chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
-    return r.proverit()
+    from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
+    return PY.vorota(r).proverit()
 
 
 def main(argv=None) -> int:
