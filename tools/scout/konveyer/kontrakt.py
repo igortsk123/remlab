@@ -180,7 +180,7 @@ class Tovar:
     fayly: dict = dataclasses.field(default_factory=dict)                       # логическое имя → путь; заполняет run.py из паспорта
     popytka: dict = dataclasses.field(default_factory=dict)                     # параметры текущей попытки по шагам {шаг: {...}}; ставит run.py (петля переделки), шаг читает свою часть
     razresheno: frozenset | None = None                                         # имена, которые шаг вправе читать (`vhod` из shagi.json); None — без ограничения (тесты)
-    postavlen_pri_neproverennom: bool = True                                    # False — за формой платный шаг по её файлу: при «не проверено» вход не менять
+    postavlen_pri_neproverennom: bool = True                                    # False — за формой платный шаг по её файлу: при «не проверено» поставленный файл НЕ становится входом шагов до платного (он пишется, 6а)
     ubrano: dict = dataclasses.field(default_factory=dict)                      # путь убранного чисткой файла → sha (chistka.py); ставит run.py
 
     def korotkij(self) -> str:

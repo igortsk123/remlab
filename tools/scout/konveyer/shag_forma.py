@@ -629,7 +629,7 @@ def run(tovar, kontekst):
     rez = K.Rezultat(status=st, prichina=why, chisla=json.loads(json.dumps(chisla, ensure_ascii=False, default=str)), vremya_s=round(time.time() - t0, 2))
     if st == PROSHLA:
         rez.vyhod = {'glb_forma': dst}
-    elif st == NE_PROSHLA or tovar.postavlen_pri_neproverennom:
+    else:                                                                                  # «не проверено» и брак: поставленный файл есть всегда (6а); его вход у платных шагов отсекает run._bez_postavlen
         put = tovar.novyj_put('glb_postavlen')
         kak = postavlennyj(src, put, hran, chisla.get('karta_sm'))
         if kak:

@@ -279,12 +279,27 @@ def _ne_prim_zapomnit(st: Sostoyanie, imya: str, status: str, prichina: str, cfg
         st.ne_prim = f'шаг {imya}: {prichina}'
 
 
-def _podstavit_vhody(tovar: K.Tovar, sh: dict, cfg: dict) -> None:
+def _bez_postavlen(pas, tovar: K.Tovar, imya: str, cfg: dict) -> bool:
+    """6а: у к3/к4 (платные части за формой) при «не проверено» формы (на глаз) поставленный файл лежит и идёт на страницу, но входом шагов до платного
+    (швы, части) не служит: сменился бы вход частей — повтор пересчитал бы их за деньги. После платного шага и при браке формы — как раньше."""
+    if tovar.postavlen_pri_neproverennom or 'glb_postavlen' not in tovar.fayly:
+        return False
+    z = pas.zapis('forma')
+    if not z or z.get('status') != 'ne_provereno':
+        return False
+    por = list(cfg.get('poryadok') or [])
+    if imya not in por or 'forma' not in por:
+        return False
+    platnye = [i for i in por[por.index('forma') + 1:] if cfg.get('shagi', {}).get(i, {}).get('mashina')]
+    return bool(platnye) and por.index(imya) <= por.index(platnye[0])
+
+
+def _podstavit_vhody(tovar: K.Tovar, sh: dict, cfg: dict, bez_postavlen: bool = False) -> None:
     zamena = cfg.get('zamena_vhoda') or {}                                        # брак не останавливает (shagi-k2.json): шаг не дал файла — дальше идёт предыдущий
     for imya_f in sh.get('vhod', []):
         zapas = zamena.get(imya_f)
         while zapas and imya_f not in tovar.fayly:
-            if zapas in tovar.fayly:
+            if zapas in tovar.fayly and not (bez_postavlen and zapas == 'glb_postavlen'):
                 tovar.fayly[imya_f] = tovar.fayly[zapas]
             zapas = zamena.get(zapas)
 
@@ -295,7 +310,7 @@ def _zapusk_dlya_vozvrata(st: Sostoyanie, cfg: dict, kontekst: K.Kontekst):
         R = razobrat_shag(imya, cfg, st.podmena)
         if R['f'] is None or R['sh'].get('mashina'):
             return K.ne_provereno(R.get('net') or 'платный шаг ради убранного файла не повторяю')
-        _podstavit_vhody(st.tovar, R['sh'], cfg)
+        _podstavit_vhody(st.tovar, R['sh'], cfg, _bez_postavlen(st.pas, st.tovar, imya, cfg))
         vhody = [st.tovar.fayly[f] for f in R['sh'].get('vhod', []) if f in st.tovar.fayly]
         beda = vernut_vhody([p for p in vhody if p in st.pas.ubrannye()])
         if beda:
@@ -312,7 +327,7 @@ def _zapusk_dlya_vozvrata(st: Sostoyanie, cfg: dict, kontekst: K.Kontekst):
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
-    _podstavit_vhody(tovar, sh, cfg)
+    _podstavit_vhody(tovar, sh, cfg, _bez_postavlen(pas, tovar, imya, cfg))
     vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
     stop = None if imya in (cfg.get('posle_otkaza') or ()) and not sh.get('mashina') else st.stop   # брак выше этому шагу не помеха
     z = pas.zapis(imya)
