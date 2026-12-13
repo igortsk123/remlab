@@ -165,6 +165,19 @@ def _dengi_pachki(out: str, chislo: int, R: dict) -> float:
     return round(vsego if nashli else 0.0, 4)
 
 
+def _rol(tovar, dop: dict) -> str:
+    """Роль товара из inputs.json вырезок (как у gen к4). Драйвер частей без роли товар в 3D не берёт («не знаем, что это» — слово владельца про ковры/картины)."""
+    for papka in (dop.get('vyrezki'), dop.get('mv_vhody')):
+        try:
+            with open(os.path.join(papka or '', 'inputs.json'), encoding='utf-8') as f:
+                row = json.load(f).get(tovar.nomer)
+        except (OSError, ValueError, AttributeError):
+            row = None
+        if isinstance(row, dict) and row.get('role'):
+            return str(row['role'])
+    return ''
+
+
 def _podgotovit(tovar, kontekst):
     """→ Rezultat (готов без запуска) или задание {'tovar','glb','sha','k'}."""
     if KD.est(tovar):
@@ -180,7 +193,7 @@ def _podgotovit(tovar, kontekst):
     gotovo = _gotovye_chasti(tovar, sha)
     if gotovo:
         return K.Rezultat(status='proshla', chisla={'chastej': gotovo.get('chastej'), 'dolya_s_chastyu': gotovo.get('dolya_s_chastyu'), 'iz_kesha': True})
-    return {'tovar': tovar, 'glb': glb, 'sha': sha, 'k': tovar.nomer.replace(':', '_', 1)}
+    return {'tovar': tovar, 'glb': glb, 'sha': sha, 'k': tovar.nomer.replace(':', '_', 1), 'role': _rol(tovar, dop)}
 
 
 def _porcii(spisok: list, maks: int) -> list:
@@ -197,7 +210,7 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     os.makedirs(out, exist_ok=True)
     items = os.path.join(root, f'items-{suf}.json')
     with open(items, 'w', encoding='utf-8') as f:
-        json.dump([{'sid': x['k'], 'path': x['glb']} for x in porciya], f, ensure_ascii=False, indent=1)
+        json.dump([{'sid': x['k'], 'path': x['glb'], **({'role': x['role']} if x.get('role') else {})} for x in porciya], f, ensure_ascii=False, indent=1)
     start, stop = komanda(R, dop, items, out, suf, potolok, float(R['potolok_proby']), len(porciya))
     zapusk = dop.get('chasti_zapusk') or zapusk_po_umolchaniyu
     log = os.path.join(root, f'salad-{suf}.log')
