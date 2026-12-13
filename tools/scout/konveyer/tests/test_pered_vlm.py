@@ -83,19 +83,36 @@ def test_reshit_net_klyucha_shljuza_ne_ubivaet_process():
     assert r['indeks'] is None and 'недоступна' in r['prichina']
 
 
-def test_gw_key_iz_worktree_bez_env(tmp_path, monkeypatch):
-    """Настоящий worktree без своего .env: ключ берётся из основной копии. k5-10 13.12: без этого перёд у двух товаров остался спорным."""
-    import subprocess
+# draft_render на уровне модуля тянет planner.scene, а в job scout-render его нет (CI 13.12): в отдельном процессе вместо него
+# пустышка — ключу планировщик не нужен, а sys.modules остальных тестов не трогаем.
+_GW_KEY_V_PROCESSE = """
+import sys, types
+sys.path.insert(0, sys.argv[1])
+planner, scene = types.ModuleType('planner'), types.ModuleType('planner.scene')
+scene.Camera = scene.cameras_for = scene.clay_render = scene.compile_scene = type('Pustyshka', (), {})
+planner.scene = scene
+sys.modules.update({'planner': planner, 'planner.scene': scene})
+import draft_render as DR
+DR.HERE = sys.argv[2]
+print(DR.gw_key())
+"""
 
-    import draft_render as DR
-    for imya in ('VERCEL_AI_GATEWAY_KEY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
-        monkeypatch.delenv(imya, raising=False)
+
+def test_gw_key_iz_worktree_bez_env(tmp_path):
+    """Настоящий worktree без своего .env: ключ берётся из основной копии. k5-10 13.12: без этого перёд у двух товаров остался спорным."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    nashi = ('VERCEL_AI_GATEWAY_KEY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')
+    env = {k: v for k, v in os.environ.items() if k not in nashi}
     osn, wt = tmp_path / 'osn', tmp_path / 'wt'
     osn.mkdir()
 
     def git(*a):
         subprocess.run(['git', '-C', str(osn), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null', *a],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, env=env)
 
     git('init', '-q')
     git('commit', '-q', '--allow-empty', '-m', 't')
@@ -103,5 +120,7 @@ def test_gw_key_iz_worktree_bez_env(tmp_path, monkeypatch):
     for koren in (osn, wt):
         (koren / 'tools' / 'scout').mkdir(parents=True)
     (osn / 'tools' / 'scout' / '.env').write_text('VERCEL_AI_GATEWAY_KEY=iz-osnovnoj-kopii\n', encoding='utf-8')
-    monkeypatch.setattr(DR, 'HERE', str(wt / 'tools' / 'scout'))
-    assert DR.gw_key() == 'iz-osnovnoj-kopii'
+    scout = Path(__file__).resolve().parents[2]
+    r = subprocess.run([sys.executable, '-c', _GW_KEY_V_PROCESSE, str(scout), str(wt / 'tools' / 'scout')], capture_output=True, text=True, env=env, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert r.stdout.strip().splitlines()[-1] == 'iz-osnovnoj-kopii'
