@@ -197,7 +197,7 @@ def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
         out = os.path.join(d, 'cvet.glb')
         z = []
         rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur(0.6, z))
-        assert z == [(out, 1, 384)]                                         # кадр тура снят с ВЫХОДНОГО файла
+        assert z == [(out, 2, 384)]                                         # кадры тура (ракурс фото и перёд) сняты с ВЫХОДНОГО файла
         assert rep['статус'] == S.NE_PROSHLA and rep['причина'].startswith('брак: цвет'), (rep['статус'], rep['причина'])
         assert rep['части'][0]['ΔL'] < -5 and rep['части_без_света'][0]['статус'] == 'ok'   # без света цвет в мерке, при свете тура — нет
         assert os.path.getsize(out) > 0
@@ -396,6 +396,87 @@ def test_run_ne_proshla_returns_file_and_reason():
         r = S.run(_tovar(pap, glb_forma=glb, rgba=foto), _kont(d))
         assert r.status == 'ne_proshla' and r.prichina.startswith('брак: цвет') and os.path.isfile(r.vyhod['glb_cvet'])
         r.proverit()
+
+
+# ───────────── ракурс фото от переда постановки и свет с камеры (совет 324) ─────────────
+def _komod_i_foto(d, yaw_foto, vystup=False):
+    """Коробка (с выступом — несимметричная) с ровной краской и фото с ракурса `yaw_foto`. → (glb, фото)."""
+    import color_fidelity as CF
+    import trimesh
+    from PIL import Image
+    from trimesh.visual import TextureVisuals
+    m = trimesh.creation.box(extents=(1.0, 0.5, 0.4))
+    if vystup:
+        b = trimesh.creation.box(extents=(0.3, 0.6, 0.3))
+        b.apply_translation((0.55, 0.45, 0.05))
+        m = trimesh.util.concatenate([m, b])
+    verts = m.vertices[m.faces].reshape(-1, 3)
+    faces = np.arange(len(verts)).reshape(-1, 3)
+    uv = (verts[:, :2] - verts[:, :2].min(0)) / np.ptp(verts[:, :2], axis=0)
+    glb = os.path.join(d, 'm.glb')
+    trimesh.Trimesh(verts, faces, visual=TextureVisuals(uv=uv, image=Image.new('RGB', (64, 64), (170, 115, 90))), process=False).export(glb)
+    _j, _b, _ii, tex, V, F, uvc = CF.load_glb(glb)
+    img, msk = CF.render_flat(V, F, CF.face_colors(tex, uvc), float(yaw_foto), 8.0, 384)
+    foto = os.path.join(d, 'foto.rgba.png')
+    Image.fromarray(np.dstack([img, (msk * 255).astype(np.uint8)]), 'RGBA').save(foto)
+    return glb, foto
+
+
+def _rakurs(glb, foto, yaw):
+    import color_fidelity as CF
+    _j, _b, _ii, tex, V, F, uvc = CF.load_glb(glb)
+    prgb, pmask = CF.load_photo(foto)
+    return S.rakurs_ot_pereda(V, F, CF.face_colors(tex, uvc), prgb, pmask, yaw, 8.0)
+
+
+def test_rakurs_so_spiny_pri_tom_zhe_siluete_schitaetsya_ot_pereda():
+    """Комод к3 ночи 13.12: камеру по силуэту −10 разворот по цвету увёл на 170 (в тень) — ΔE 19 вместо 6. Теперь 170 → −10, цвет не спрашиваем."""
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb, foto = _komod_i_foto(d, -10)
+        for bylo in (170, -10, 350):
+            y, otkaz, zap = _rakurs(glb, foto, bylo)
+            assert round(y) == -10 and otkaz == '', (bylo, y, otkaz, zap)
+
+
+def test_rakurs_sboku_ne_meryaetsya():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb, foto = _komod_i_foto(d, 75)
+        _y, otkaz, _z = _rakurs(glb, foto, 75)
+        assert otkaz.startswith('ракурс фото не с перёда'), otkaz
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, views=None, tur=_tur())
+        assert rep['статус'] == S.NE_PROVERENO or abs(rep['камера'][0]['yaw']) <= S.DEFAULTS['yaw_predel'], rep['камера']
+
+
+def test_rakurs_siluet_podhodit_tolko_so_spiny():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb, foto = _komod_i_foto(d, 180, vystup=True)
+        _y, otkaz, zap = _rakurs(glb, foto, 180)
+        assert 'только со спины' in otkaz, (otkaz, zap)
+
+
+def test_merka_tura_po_peredu_postanovki():
+    """Свет тура на ракурсе фото другой, чем спереди: ворота меряют перёд — так покупатель открывает тур (совет 324)."""
+    if not _have_geo():
+        return
+
+    def tur(k_rakurs, k_pered):
+        def f(glb, views, rx, px):
+            return [(img * (k_pered if abs(yaw) < 1e-6 else k_rakurs)).astype(np.uint8) for img, (_f, yaw, _el) in zip(_tur()(glb, views, rx, px), views)]
+        return f
+    with remlab_tmp.tmpdir('cvet-') as d:
+        foto = _photo_of((170, 115, 90), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (170, 115, 90))
+        temnyj_rakurs = S.vypolnit(glb, foto, os.path.join(d, 'a.glb'), pcc=False, tur=tur(0.6, 1.0))
+        temnyj_pered = S.vypolnit(glb, foto, os.path.join(d, 'b.glb'), pcc=False, tur=tur(1.0, 0.6))
+        assert temnyj_rakurs['статус'] == S.PROSHLA and temnyj_rakurs['части'][0]['кадр_тура'] == 'перёд', temnyj_rakurs['причина']
+        assert temnyj_pered['статус'] == S.NE_PROSHLA and temnyj_pered['части'][0]['ΔL'] < -5, temnyj_pered['причина']
 
 
 if __name__ == '__main__':

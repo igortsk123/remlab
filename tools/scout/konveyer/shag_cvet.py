@@ -18,6 +18,8 @@ ne_proshla «брак: цвет …», файл всё равно отдаётс
 Вход функции `vypolnit`: glb формы, фото `.rgba.png`, (необязательно) метки частей `chasti = {'mesh': <glb с метками>, 'faces': <faces.npy>, 'names': <names.json>}`,
 необязательно `views=[(фото, yaw, el)]` (несколько фото) и `rx` (наклон). Без `chasti` весь предмет — одна часть («Lamp»-режим).
 `tur(glb, [(фото, yaw, el)], rx, px) -> [rgb uint8 px×px×3]` — кадры при свете тура; по умолчанию `kadry_tura` (Chromium, нужен node с playwright).
+Последним в списке идёт перёд постановки (yaw 0): часть, видимая спереди, меряется по нему — так покупатель открывает тур (свет тура привязан к модели).
+Ракурс фото для настроек без `views` считается от переда (`rakurs_ot_pereda`), по цвету не разворачивается.
 """
 from __future__ import annotations
 
@@ -50,6 +52,8 @@ DEFAULTS = {
     'cover_min': 0.5,       # «прошла» только если измерено ≥ этой доли площади частей (≥ 1 % атласа)
     'part_min_share': 0.01,
     'edge_px': 4,
+    'yaw_predel': 60.0,     # фото повёрнуто от переда постановки дальше — цвет не меряем ('не проверено')
+    'yaw_iou': 0.08,        # на столько силуэт спереди может быть хуже силуэта со спины, прежде чем считать, что фото снято сзади
     'win': (60, 90),        # «светлые места» части на фото и в модели: перцентили L*
     'side_vertical': (0, 1, 4, 5),   # стороны нормали: ±x, ±z (ось y — вертикаль: верх и низ не берём целью)
 }
@@ -264,40 +268,30 @@ def atlas_chastei(lab_glb, faces, S, H, Wd, uvc):
     return atlas, atlas[rr, cc], uniq
 
 
-def _ispravit_yaw(glb, views, rx):
-    """Силуэт под yaw и yaw+180 почти одинаков — решает содержимое: ΔE по сетке 40×40 и IoU (copy `konveyer.fix_yaw` + `cfp_mat.yaw_scores`). → (views, журнал)."""
-    import cv2
+def rakurs_ot_pereda(V, F, fa, prgb, pmask, yaw: float, el: float, P: dict | None = None) -> tuple[float, str, dict]:
+    """Ракурс фото считается от переда постановки (+z после forma), а не по цвету (совет 324): прежний разворот по средней ΔE принимал ровную тыльную стенку комода за перёд,
+    камера уезжала назад, в тень света тура, и одна и та же краска получала ΔE 19 вместо 6. Силуэт перёд и спину не различает, поэтому ракурс дальше 90° от переда —
+    это тот же силуэт спереди; кроме случая, когда спереди силуэт заметно хуже. → (yaw в (−90, 90], причина отказа или , запись в журнал)."""
     import color_fidelity as CF
-    j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
-    c_, s_ = np.cos(np.radians(rx)), np.sin(np.radians(rx))
-    V2 = V @ np.array([[1, 0, 0], [0, c_, -s_], [0, s_, c_]]).T
-    fa = CF.face_colors(tex, uvc)
-    out, jr = [], []
-    for ph, yaw, el in views:
-        try:
-            prgb, pmask = CF.load_photo(ph)
-            sc = {}
-            for name, yw in (('yaw', yaw), ('flip', (yaw + 180) % 360)):
-                img, _, msk = CF.render_flat2(V2, F, fa, np.zeros(len(F), np.int32), yw, el, CF.VIEW_PX)
-                pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
-                both = msk & pm
-                if both.sum() < 200:
-                    sc[name] = (99.0, 0.0)
-                    continue
-                a = cv2.resize(np.where(both[..., None], pr, 0).astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
-                b = cv2.resize(np.where(both[..., None], img, 0).astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
-                w = cv2.resize(both.astype(np.float32), (40, 40), interpolation=cv2.INTER_AREA)
-                ok = w > 0.6
-                la, lb = CF.rgb_to_lab((a[ok] / w[ok][:, None]).astype(np.uint8)), CF.rgb_to_lab((b[ok] / w[ok][:, None]).astype(np.uint8))
-                sc[name] = (float(np.sqrt(((la - lb) ** 2).sum(1)).mean()), float(CF.iou(pm, msk)))
-            (d0, i0), (d1, i1) = sc['yaw'], sc['flip']
-            flip = (d1 + 2 < d0 and i1 >= i0 - 0.05) or (d1 + 10 < d0 and i1 >= i0 - 0.2) or (i1 >= i0 + 0.08 and d1 <= d0 + 3)
-            out.append((ph, (yaw + 180) % 360 if flip else yaw, el))
-            jr.append({'фото': os.path.basename(ph), 'yaw': round(yaw), 'ΔE': round(d0, 1), 'IoU': round(i0, 2), 'развёрнут': bool(flip)})
-        except Exception as e:  # noqa: BLE001
-            out.append((ph, yaw, el))
-            jr.append({'фото': os.path.basename(ph), 'сбой': f'{type(e).__name__}: {str(e)[:60]}'})
-    return out, jr
+    P = {**DEFAULTS, **(P or {})}
+    y = (float(yaw) + 180) % 360 - 180
+    zap = {'yaw': round(y)}
+
+    def iou(yw):
+        _img, _idm, msk = CF.render_flat2(V, F, fa, np.zeros(len(F), np.int32), yw, el, CF.VIEW_PX)
+        _pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
+        return float(CF.iou(pm, msk))
+
+    if abs(y) > 90:
+        y2 = y - 180 if y > 0 else y + 180
+        i_bylo, i_pered = iou(y), iou(y2)
+        zap.update(yaw_ot_pereda=round(y2), IoU=round(i_bylo, 2), IoU_ot_pereda=round(i_pered, 2))
+        if i_pered < i_bylo - P['yaw_iou']:
+            return y, f'ракурс фото не с перёда: силуэт подходит только со спины модели (IoU {i_bylo:.2f} против {i_pered:.2f} спереди)', zap
+        y = y2
+    if abs(y) > P['yaw_predel']:
+        return y, f'ракурс фото не с перёда (поворот {y:.0f}°, предел {P["yaw_predel"]:g}°)', zap
+    return y, '', zap
 
 
 def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar'):
@@ -379,11 +373,15 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         return {'статус': NE_PROVERENO, 'причина': f'вход сжат ({szhat}): шаг цвета читает несжатый glb_forma (до упаковки), на сжатом не считает', 'числа': {}, 'части': [], 'материалы': [], 'камера': [None, None, None], 'svet_tura': None}
     j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
     H, Wd = tex.shape[:2]
-    if views is None:
-        _, pmask = CF.load_photo(foto)
+    yaw_log: list = []
+    if views is None:                                              # ракурсы из настроек (несколько фото) берём как есть
+        prgb, pmask = CF.load_photo(foto)
         key, _iou = CF.camera(V, F, pmask, R)
-        views = [(foto, key[0], key[1])]
-    views, yaw_log = _ispravit_yaw(glb, views, rx)
+        yaw, otkaz, zap = rakurs_ot_pereda(V, F, CF.face_colors(tex, uvc), prgb, pmask, key[0], key[1], P)
+        yaw_log = [{'фото': os.path.basename(foto), **zap}]
+        if otkaz:
+            return {'статус': NE_PROVERENO, 'причина': otkaz, 'числа': {'ракурс': round(yaw)}, 'части': [], 'материалы': [], 'камера': [], 'yaw_журнал': yaw_log, 'svet_tura': None}
+        views = [(foto, yaw, key[1])]
     S = min(max(H, Wd), 2048)
     if chasti:
         names = json.load(open(chasti['names'], encoding='utf-8'))
@@ -432,9 +430,10 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         p_, b_ = divmod(sid, 6)
         w_ = np.array([e[2] for e in es], float)
         ent_pb[(p_, b_)] = (CF._wmed(np.array([e[0] for e in es]), w_), CF._wmed(np.array([e[1] for e in es]), w_), float(w_.sum()))
-    def merka_vseh(fcol_=None, kadry=None):
+    def merka_vseh(fcol_=None, kadry=None, pered=None):
         """Мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели. Кадры модели — без света
-        с раскраской fcol_ или готовые `kadry` (по одному на ракурс: кадры тура)."""
+        с раскраской fcol_ или готовые `kadry` (по одному на ракурс: кадры тура). `pered` = (кадр тура спереди, силуэт, метки частей): часть, видимая спереди,
+        меряется по нему."""
         if kadry is None:
             kadry = [CF.render_flat2(V2, F, fcol_, lab_f, v['yaw'], v['el'], PX)[0] for v in vs]
         rep_: dict = {}
@@ -449,12 +448,18 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
                     continue
                 if best is None or m.sum() > best[0]:
                     best = (int(m.sum()), a[0], b[0], v['name'])
+            vid = best[3] if best else ''
+            if best is not None and pered is not None:          # покупатель открывает тур спереди: свет тура на другом ракурсе красит ту же краску иначе
+                m = CF.erode(CF.erode(pered[1], R['edge_px']) & (pered[2] == p), 1)
+                b = _svetlye(pered[0][m], R, P['win']) if m.sum() >= P['min_px'] else None
+                if b is not None:
+                    best, vid = (best[0], best[1], b[0], best[3]), 'перёд'
             row = {'имя': nmx[p], 'доля': round(share[p], 4)}
             if best is None:
                 row.update({'статус': 'ne_provereno', 'почему': 'не видна на фото или мало точек'})
             else:
                 mr = merka_chasti(best[1], best[2], P)
-                row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})
+                row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'кадр_тура': vid, 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})
             rep_[p] = row
         return rep_
 
@@ -489,9 +494,11 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     pc = _pcc_na_foto(out_glb, foto, chasti) if pcc else None
     # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
     try:
-        kadry = (tur or kadry_tura)(out_glb, views, rx, PX)
-        assert len(kadry) == len(vs), f'кадров тура {len(kadry)}, ракурсов {len(vs)}'
-        tur_rep, tur_oshibka = merka_vseh(kadry=kadry), ''
+        el_p = views[0][2]
+        kadry = (tur or kadry_tura)(out_glb, [*views, (foto, 0.0, el_p)], rx, PX)          # последний кадр — перёд постановки
+        assert len(kadry) == len(vs) + 1, f'кадров тура {len(kadry)}, ракурсов {len(vs) + 1}'
+        _img, idm_p, msk_p = CF.render_flat2(V2, F, fa, lab_f, 0.0, el_p, PX)
+        tur_rep, tur_oshibka = merka_vseh(kadry=kadry[:-1], pered=(kadry[-1], msk_p, idm_p - 1)), ''
     except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
         tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
     status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P, bez_sveta=bez_sveta)

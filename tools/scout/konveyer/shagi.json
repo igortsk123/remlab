@@ -14,7 +14,7 @@
             "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"},
   "shvy": {"modul": "tools.scout.konveyer.shag_shvy", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "швы фасада кодом (З15): тёмные щели с фото → канавки на передней плоскости формы; кладёт glb_shvy (всегда: прорезанная или та же форма). Для к2–к4: в poryadok между forma и cvet, у cvet vhod [glb_shvy, rgba]; к1 — не подключён"},
-  "cvet": {"modul": "tools.scout.konveyer.shag_cvet", "vhod": ["glb_forma", "rgba"], "popytka": ["chasti_po_materialam", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1",
+  "cvet": {"modul": "tools.scout.konveyer.shag_cvet", "vhod": ["glb_forma", "rgba"], "popytka": ["chasti_po_materialam", "seed_tekstury_plus"], "mashina": true, "ocenka_dollary": 0.02, "versiya": "2",
            "_about": "цвет по частям при свете тура 0,9 на несжатом файле, мерка по частям; части PartLLM — на Salad; кладёт glb_cvet"},
   "upak": {"modul": "tools.scout.konveyer.shag_upak", "vhod": ["glb_cvet"], "popytka": ["stupen_upak"], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1",
            "_about": "упаковка ≤ 5 000 000 байт со сторожем деталей, SSIM ≥ 0,95, телефонная копия; кладёт glb и glb_tel"},
