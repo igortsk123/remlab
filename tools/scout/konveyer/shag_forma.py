@@ -633,6 +633,11 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
     return st, why, chisla
 
 
+def nuzhen_klyuch() -> bool:
+    from tools.scout.konveyer import postanovka as PS
+    return PS.nuzhen_klyuch()
+
+
 def run(tovar, kontekst):
     t0 = time.time()
     from tools.scout.konveyer import kodom as KD        # внутри функции: файл запускают и скриптом
@@ -666,6 +671,7 @@ def run(tovar, kontekst):
     proverka_naklona(rez, kar, tovar)
     proverka_sverhu(rez, kar, tovar)
     po_resheniyu_cheloveka(rez, tovar, kontekst)
+    K.otmetit_net_klyucha(rez, (rez.chisla.get('postanovka') or {}).get('shagi'))
     return rez
 
 

@@ -912,31 +912,71 @@ def chitat_spisok(put) -> list[str]:
 
 def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
-    out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[])
+    out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
         if not vidimye or korobka(vidimye) or peresobrat(vidimye):
             out['nedostayet'].append(n)
+            prichina = vidimye[-1].get('pochemu') if vidimye else (t.get('pochemu') if t else 'Не дошёл: в этом конвейере ещё не запускали.')
+            out['prichiny'][n] = ' '.join(str(prichina or '').split())              # одна строка без TAB
             continue
         out['modelej'] += 1
         vid = (vidy or {}).get(n) or vid_tovara(vidimye)
-        out['goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'] += 1
+        vid = 'goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'
+        out[vid] += 1
+        if vid == 'proverka':
+            chego = zhdet_chego(t)
+            out['zhdet'][chego] = out['zhdet'].get(chego, 0) + 1
         out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
     out['ne_doshel'] = len(out['nedostayet'])
+    out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
+    out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')]), S.SHAG_RU)
     return out
 
 
+def zhdet_chego(t: dict) -> str:
+    """Чего ждёт товар «на проверке»: 'glaz' — взгляда человека, 'pasport' — у показанной модели нет паспорта, иначе имя первого незачтённого шага."""
+    v = pokazat(t)[-1]
+    if PREZHNYAYA in str(v.get('pochemu') or '') or str(v.get('proverka') or '').startswith('глазами'):
+        return 'glaz'
+    if not v.get('iz_pasporta') or not t.get('pasport'):
+        return 'pasport'
+    if v.get('postavlena') is False:
+        return 'forma'
+    z = next((z for z in t['pasport'].get('shagi') or [] if z.get('status') not in K.ZACHTENO), None)
+    if z is None or K.na_proverke(z) or str(z.get('prichina') or '').startswith('глазом:'):
+        return 'glaz'
+    return z['imya']
+
+
+def stroka_zhdet(zhdet: dict) -> str:
+    """Разбивка «на проверке»; сумма чисел — все «на проверке»."""
+    shagi = [(k, zhdet[k]) for k in S.SHAG_RU if zhdet.get(k)]                  # порядок конвейера — строки разных часов сравнимы
+    shagi += sorted((k, n) for k, n in zhdet.items() if k not in ('glaz', 'pasport', *S.SHAG_RU))   # незнакомый шаг не теряется из суммы
+    chasti = [f'ждёт глаза {zhdet["glaz"]}'] if zhdet.get('glaz') else []
+    if shagi:
+        chasti.append(f'ждёт шага {sum(n for _, n in shagi)}: ' + ', '.join(f'{S.SHAG_RU.get(k, k)} {n}' for k, n in shagi))
+    if zhdet.get('pasport'):
+        chasti.append(f'без паспорта {zhdet["pasport"]}')
+    return f' ({"; ".join(chasti)})' if chasti else ''
+
+
 def stroka_scheta(key: str, s: dict, vsego: int) -> str:
-    return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · брак {s["brak"]} · на проверке {s["proverka"]} '
-            f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}')
+    return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · брак {s["brak"]} · на проверке {s["proverka"]}{stroka_zhdet(s.get("zhdet") or {})} '
+            f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
+            + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else ''))
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
-    """`schet.txt` (строка на конвейер) и `nedostayet-kN.txt` — их читают обход директора и прогоны."""
+    """`schet.txt` (строка на конвейер) и `nedostayet-kN.txt` (`номер<TAB>причина`) — их читают обход директора и прогоны.
+    Товар «не дошёл» без причины — падение: молча терять его нельзя."""
+    bez = [f'{key}: {n}' for key, s in scheta.items() for n in s['nedostayet'] if not s['prichiny'].get(n)]
+    if bez:
+        raise ValueError(f'не дошёл без причины ({len(bez)}): ' + ', '.join(bez[:10]))
     os.makedirs(papka, exist_ok=True)
     for key, s in scheta.items():
-        zapisat_zamenoj(os.path.join(papka, f'nedostayet-{key}.txt'), ''.join(n + '\n' for n in s['nedostayet']))
+        zapisat_zamenoj(os.path.join(papka, f'nedostayet-{key}.txt'), ''.join(f'{n}\t{s["prichiny"][n]}\n' for n in s['nedostayet']))
     zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
 
 
@@ -1028,7 +1068,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         stroka75 = ''
         if spisok:
             scheta[key] = schet_spiska(spisok, tovary, vidy)
-            itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a != 'nedostayet'}
+            itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny')}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
         telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'

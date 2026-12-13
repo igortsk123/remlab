@@ -463,6 +463,11 @@ def _pered_po_kraske(V2, F1, rgb, yaw_kand, ks, res, foto, R, FC) -> tuple[int |
     return PK.vybrat(err, R['pered_kraska_de'], R['pered_kraska_dolya']), {k: (None if v is None else round(v, 2)) for k, v in err.items()}
 
 
+def nuzhen_klyuch() -> bool:
+    """Шагам постановки нужен ключ шлюза: спорный перёд решает нейросеть (`vlm_pered` в rules/forma-postanovka.json)."""
+    return bool(rules().get('vlm_pered'))
+
+
 def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td, cvet=None):
     """Перёд нейросетью (З1): кадры модели с каждой стороны-кандидата k (тот же ракурс камеры, что дал сторож силуэта) + фото → VLM, дважды в разном порядке.
     → k | None (не решила / выключено / недоступна — перёд остаётся спорным). Расход — в out['vlm_zaprosov'], отчёт — out['shagi']['pered_vlm']."""

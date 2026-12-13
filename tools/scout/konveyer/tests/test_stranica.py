@@ -60,6 +60,8 @@ def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
 
 @pytest.mark.parametrize('prichina,slovami', [
     ('форма не получена: pull_slow (код выхода 1); лог /a/b/c.log', 'сервер не успел'),
+    ('net_fajla: форма не получена — группа закончила работу, GLB товара в выходе нет (код выхода 0); лог /a/b.log', 'сервер не вернул модель'),
+    ('net_mashiny: форма не получена — группа остановлена: no_machine, до запуска не дошла (код выхода 1); лог /a/b.log', 'свободного сервера не нашлось'),
     ('форма не получена: причина не указана (код выхода 1); лог /a/b/c.log', 'причина не записана'),
     ('форма не получена: novyj_ishod (код выхода 1); лог /a/b/c.log', 'причина не записана'),
     ('что-то новое; лог /a/b/c.log', 'причина не записана'),
@@ -209,3 +211,22 @@ def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
     vse, _ = S.chitat_progony([str(tmp_path / x) for x in 'abc'])
     papka, d, povtor = S.vybrat_pasport(vse[n])
     assert not povtor and d['itog']['status'] == 'ne_gotovo' and papka.startswith(str(tmp_path / 'c'))
+
+
+@pytest.mark.parametrize('isport,chto', [
+    (lambda d: d['shagi'][-1].update(status='ne_proshla', prichina=''), 'без причины'),        # «генерации нет» без причины
+    (lambda d: d['shagi'][-1].update(status='ne_provereno', prichina=' '), 'без причины'),
+    (lambda d: d['itog'].update(status='ne_provereno', prichina=''), 'итог ne_provereno без причины'),
+    (lambda d: d.update(popytki=[{'nomer': 2, 'prichina': ''}]), 'повтор не удался'),
+])
+def test_bez_prichiny_narushenie(isport, chto):
+    from tools.scout.konveyer import pasport as P
+    d = pasport('ne_provereno', shag('put'), shag('gen', 'ne_provereno', 'нет машины'))
+    d.update(skhema=K.SHEMA, versiya_koda='t', vhod={}, put={}, gen={}, dollary_vsego=0.0)
+    d['itog'].setdefault('prichina', '')
+    d['itog']['prichina'] = d['itog']['prichina'] or 'шаг gen: нет машины'
+    for z in d['shagi']:
+        z.setdefault('vhod_sha', 'x') if z['status'] == 'proshla' else None
+    assert not [x for x in P.proverit_pasport(d) if 'причин' in x], P.proverit_pasport(d)
+    isport(d)
+    assert any(chto in x for x in P.proverit_pasport(d)), P.proverit_pasport(d)

@@ -182,6 +182,13 @@ def nadpis_generacii(pr: str) -> str:
         return 'ещё не запускали'
     if 'потолок' in pr:
         return 'кончились деньги на запуск'
+    ostanovka = re.search(r'группа остановлена: ([a-z_]+)', pr)
+    if ostanovka and ostanovka.group(1) in ISHODY_MASHINY:
+        return ISHODY_MASHINY[ostanovka.group(1)]
+    if 'net_fajla: форма не получена' in pr:          # машина отработала, файла этого товара в ответе нет
+        return 'сервер не вернул модель'
+    if 'net_mashiny: форма не получена' in pr:
+        return 'запуск сорвался'
     m = re.search(r'форма не получена: ([a-z_]+)', pr)
     return ISHODY_MASHINY.get(m.group(1) if m else '', 'причина не записана')
 
@@ -243,6 +250,8 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if imya == 'gen':
         return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':
+        if K.net_klyucha(z):
+            return 'forma_glaz', 'Форму проверить не смогли: нет ключа шлюза.'
         if K.na_proverke(z) and (z.get('chisla') or {}).get('polosa') == 'glazom':
             return 'forma_glaz', 'Форму нужно посмотреть глазами.'
         if st == 'ne_proshla' and not K.na_proverke(z):

@@ -295,6 +295,23 @@ def ne_primenyaetsya(prichina: str, **kw) -> Rezultat:
 NA_PROVERKE_POLOSY = ('glazom', 'ne_provereno')
 
 
+NET_KLYUCHA = 'нет ключа шлюза (копия без .env?)'        # своя причина, не «форму проверить не смогли» (директор 13.12)
+
+
+def net_klyucha(z: dict | None) -> bool:
+    """Шаг не прошёл, потому что нейросеть не спрошена из-за ключа: по причине или по числам старых паспортов."""
+    if not z or not (z.get('status') == 'ne_provereno' or na_proverke(z)):      # готовый брак остаётся браком
+        return False
+    return str(z.get('prichina') or '').startswith(NET_KLYUCHA) or 'нет VERCEL_AI_GATEWAY_KEY' in json.dumps(z.get('chisla') or {}, ensure_ascii=False)
+
+
+def otmetit_net_klyucha(rez, shagi: dict | None) -> None:
+    """`shagi` — отчёт постановки: `pered_vlm` не смог спросить нейросеть из-за ключа → причина начинается с `NET_KLYUCHA`."""
+    bez_braka = rez.status == 'ne_provereno' or na_proverke({'status': rez.status, 'chisla': rez.chisla})
+    if bez_braka and any('VERCEL_AI_GATEWAY_KEY' in str(x.get('prichina')) for x in (shagi or {}).get('pered_vlm') or []):
+        rez.prichina = f'{NET_KLYUCHA}: {rez.prichina}'[:600]
+
+
 def na_proverke(z: dict | None) -> bool:
     """Запись формы, где брака НЕТ: «не прошла» значит «решает глаз» или «не проверено» (`chisla.polosa` постановки, shag_forma_post). Статус не `ne_provereno`, потому что
     шаг отдаёт поставленный файл, а непроверенному файлы отдавать нельзя. Итог товара, страница и переделка читают признак отсюда."""

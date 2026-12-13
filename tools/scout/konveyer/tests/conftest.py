@@ -16,6 +16,7 @@ def _svoi_zamki_bez_ocheredi(tmp_path_factory):
                                                     'konvejery': [{'klyuch': k, 'potolok_dollary': 1e9} for k in ('k1', 'k2', 'k3', 'k4')]}), encoding='utf-8')
         mp.setattr(R, 'PRAVILA_PARTII', str(d / 'pravila.json'))
         mp.setattr(R, '_prichina_ne_main', lambda: '')
+        mp.setattr(R, 'klyuch_shlyuza_est', lambda: True)          # в CI ключа нет; проверка ключа — test_noch_zashchity
         mp.setattr(R, '_papki_konvejera', lambda klyuch: [])
         mp.setattr(R.PT, 'RASHOD_CLORE', str(d / 'rashod.tsv'))
         yield

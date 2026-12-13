@@ -1049,16 +1049,10 @@ def gw_credits(max_age_s: float = 60.0):
 
 
 def gw_key() -> str:
-    k = os.environ.get('VERCEL_AI_GATEWAY_KEY')
+    import env_keys                                     # окружение → своя копия → основная (из worktree); чужой проект не берём
+    k = env_keys.get('VERCEL_AI_GATEWAY_KEY', HERE, legacy=())
     if k:
-        return k.strip()
-    for p in (os.path.join(HERE, '.env'), os.path.join(HERE, '..', '..', '.env')):
-        try:
-            for line in open(p, encoding='utf-8'):
-                if line.startswith('VERCEL_AI_GATEWAY_KEY='):
-                    return line.split('=', 1)[1].strip().strip('"\'')
-        except OSError:
-            continue
+        return k
     raise SystemExit('нет VERCEL_AI_GATEWAY_KEY — см. .memory_bank/_secrets/ACCESS.md')
 
 
