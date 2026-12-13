@@ -35,16 +35,17 @@
     {
       "klyuch": "k3",
       "nazvanie": "Конвейер 3: по вашему рецепту",
-      "pro": "Hunyuan 2.1 → Direct3D → покраска Pixal3D.",
+      "pro": "Форма, уточнение Direct3D, покраска Pixal3D.",
+      "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
-      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"],
-      "formy": ["~/remlab-logs/T-20261212-08/hunyuan-formy.txt"]
+      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl"]
     },
     {
       "klyuch": "k4",
       "nazvanie": "Конвейер 4: WanGP",
-      "pro": "Hunyuan 2.1 → покраска Pixal3D в программе WanGP, до 4 фото.",
+      "pro": "Форма и покраска Pixal3D в программе WanGP, до 4 фото.",
+      "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/konveyer-75/k4", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k4/itogi.jsonl"]
