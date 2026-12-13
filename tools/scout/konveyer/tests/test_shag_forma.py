@@ -620,3 +620,29 @@ if __name__ == '__main__':
             n += 1
             print('ok  ', name)
     print(f'ИТОГ: {n} из {n}')
+
+def test_visyachaya_nozhka_stoit_na_ostalnyh_po_postanovke_ne_brak():
+    """Совет 322: комод 15473120 в к1/к3/к4 — сырая мерка опор ставила брак при одной короткой ножке, хотя общая постановка показала «стоит на остальных»."""
+    v, f = stol(srednyaya_mm=30.0)
+    t, k = mk_tovar(v, f)
+    r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+    assert r.status == 'ne_proshla' and 'опоры' in r.prichina, (r.status, r.prichina)               # без вывода постановки — брак, как было
+    for stoit, status in ((True, 'ne_provereno'), (False, 'ne_proshla')):
+        v, f = stol(srednyaya_mm=30.0)
+        t, k = mk_tovar(v, f)
+        k.dop['forma'] = {'postanovka_obshchaya': True}
+
+        def fake_postavit(glb_syroy, rgba, kar, flat0, td, chisla, _s=stoit):
+            chisla['postanovka'] = {'status': 'godna', 'shagi': {'opory': {'stoit_na_ostalnyh': {'stoit': _s}}}}
+            return None, '', glb_syroy, []
+        old = SF._postavit
+        SF._postavit = fake_postavit
+        try:
+            r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+        finally:
+            SF._postavit = old
+        assert r.status == status, (stoit, r.status, r.prichina)
+        if stoit:
+            assert r.prichina.startswith('глазом: опоры:') and 'стоит на остальных' in r.prichina and r.chisla['opory']['polosa'] == 'glazom' and not r.vyhod, r.prichina
+        else:
+            assert 'опоры' in r.prichina and r.chisla['polosa'] == 'brak'

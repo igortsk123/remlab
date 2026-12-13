@@ -180,6 +180,12 @@ def vneshnij_vhod(tovar, kontekst) -> dict:
 
 # ---------- опоры: каждая ожидаемая ножка касается пола ----------
 
+def _stoit_na_ostalnyh(chisla: dict) -> bool:
+    """Общая постановка уже решила, что висящая ножка не брак: chisla[postanovka][shagi][opory][stoit_na_ostalnyh][stoit] (опоры постановки, правило R-NOGA-STOIT)."""
+    o = ((((chisla.get('postanovka') or {}).get('shagi') or {}).get('opory')) or {})
+    return bool((o.get('stoit_na_ostalnyh') or {}).get('stoit'))
+
+
 def nozhki_kasayutsya(v: np.ndarray, f: np.ndarray | None = None, R: dict | None = None) -> dict:
     """Вершины v (метры, y вверх; пол — самая низкая вершина) и грани f. Ножки = раздельные пятна в плане нижней полосы `noga_zona` высоты:
     пятно = закрашенные треугольники граней, целиком лежащих в полосе (у ножки-бруска это её торец: боковым граням вершин в полосе может не хватать);
@@ -488,6 +494,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         else:
             ov, of = RR.P.load(RR.flatten(out, td, keep_scale=True)[0])
             chisla['opory'] = nozhki_kasayutsya(ov, of, R)
+            if chisla['opory']['primenimo'] and chisla['opory']['polosa'] == 'brak' and _stoit_na_ostalnyh(chisla):
+                # совет 322: сырая мерка видит висящую ножку, но общая постановка показала — тело стоит на остальных (центр массы внутри опоры): пометка, не брак (как в к2)
+                chisla['opory']['polosa'] = 'glazom'
+                chisla['opory']['prichina'] = (chisla['opory'].get('prichina') or '') + ' — тело стоит на остальных ножках (центр массы внутри их опоры), решает глаз'
             if chisla['opory']['primenimo'] and chisla['opory']['polosa'] == 'brak':
                 return NE_PROSHLA, 'опоры: ' + chisla['opory']['prichina'], chisla
             if chisla['opory']['primenimo'] and chisla['opory']['polosa'] == 'glazom':
