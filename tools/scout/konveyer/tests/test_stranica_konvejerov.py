@@ -27,7 +27,8 @@ def pasport(progon, nomer, shagi, itog, glb=True, popytki=(), t=1_700_000_000):
     papka = progon / nomer.replace(':', '_')
     papka.mkdir(parents=True, exist_ok=True)
     d = {'nomer': nomer, 'gen': {}, 'popytki': list(popytki), 'dollary_vsego': 0, 'itog': {'status': itog, 'prichina': ''},
-         'shagi': [{'imya': i, 'status': s, 'prichina': p, 'chisla': {}} for i, s, p in shagi]}
+         'shagi': [{'imya': i, 'status': s, 'prichina': p, 'chisla': {}, **({'vyhod': {'glb_forma': 'glb_forma.glb'}} if i == 'forma' else {})}
+                   for i, s, p in shagi]}
     (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
     os.utime(papka / 'pasport.json', (t, t))
     Image.new('RGBA', (60, 40), (200, 10, 10, 255)).save(papka / 'rgba.png')
@@ -317,3 +318,40 @@ def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
     model(tmp_path / 'progon-2' / GOD.replace(':', '_') / 'glb_syroy.glb', 'novaya huzhe', 1_700_003_000)
     r = ryad(sobrat(n, tmp_path)[1], GOD)
     assert modeli_ryada(r) == staraya and 'Цвет не как на фото' not in r, r
+
+
+@pytest.mark.parametrize('forma, vyhod, godna', [
+    ('ne_provereno', {}, False), ('ne_proshla', {}, False), ('ne_proshla', {'glb_forma': 'glb_forma.glb'}, True), ('proshla', {}, True),
+    ('ne_primenyaetsya', {}, True)])
+def test_godna_tolko_s_razmerom_i_povorotom(tmp_path, forma, vyhod, godna):
+    """Решение человека «годен» не делает годной сырую сетку: шаг forma не поставил модель — «на проверке», причина названа."""
+    k1 = tmp_path / 'progon-1'
+    papka = pasport(k1, GOD, [('gen', 'proshla', ''), ('forma', forma, ''), ('cvet', 'proshla', '')], 'ne_gotovo')
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['shagi'][1]['vyhod'] = vyhod
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'kto': 'директор', 'glb': str(papka / 'glb_syroy.glb')})
+    k = {'klyuch': 'k1', 'progony': [str(tmp_path / 'progon-*')], 'itogi': [str(tmp_path / 'itogi.jsonl')]}
+    (tmp_path / 'out').mkdir()
+    tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
+    v, = tovary[GOD]['versii'].values()
+    assert (v['vid'] == 'ok', v['odobrena']) == (godna, godna), v
+    assert godna or v['pochemu'] == SK.NET_POSTANOVKI
+
+
+@pytest.mark.parametrize('klyuch,postavlena', [('k1', True), ('k2', False), ('k3', True), ('k4', True)])
+def test_postavlennyj_pri_brake_schitaetsya_tolko_gde_konvejer_ego_berjot(tmp_path, klyuch, postavlena):
+    """Приёмка 331: к2 пишет `glb_postavlen` при браке формы, но дальше красит сырую — её нельзя показывать поставленной (случай «столы 0,95 м вместо 2 м»)."""
+    progon = tmp_path / 'progon-1'
+    pasport(progon, BRAK, [('forma', 'ne_proshla', 'пропорции')], 'ne_proshla')
+    papka = progon / BRAK.replace(':', '_')
+    model(papka / 'glb_syroy.glb', 'syraya', 1_700_000_000)
+    model(papka / 'glb_postavlen.glb', 'postavlennaya', 1_700_000_100)
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['shagi'][0]['vyhod'] = {'glb_postavlen': ['glb_postavlen.glb', SK.K.sha_fayla(str(papka / 'glb_postavlen.glb'))]}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    assert SK.beret_postavlennuyu(klyuch) is postavlena
+    tovary = SK.tovary_konvejera({'klyuch': klyuch, 'progony': [str(progon)]}, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
+    (v,) = tovary[BRAK]['versii'].values()
+    assert v['postavlena'] is postavlena and bool(v.get('poza_formy')) is postavlena, v
+    assert (SK.NET_POSTANOVKI in v['pochemu']) is not postavlena, v['pochemu']

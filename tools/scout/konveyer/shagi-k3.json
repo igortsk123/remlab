@@ -25,7 +25,7 @@
   "list"
  ],
  "zamena_vhoda": {
-  "glb_forma": "glb_syroy",
+  "glb_forma": "glb_postavlen", "glb_postavlen": "glb_syroy",
   "glb_cvet": "glb_shvy",
   "glb_shvy": "glb_forma",
   "glb": "glb_cvet"
@@ -68,7 +68,7 @@
    ],
    "mashina": false,
    "ocenka_dollary": 0.0,
-   "versiya": "1",
+   "versiya": "2",
    "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
   },
   "chasti": {"modul": "tools.scout.konveyer.shag_chasti", "vhod": ["glb_forma"], "popytka": [], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1", "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"},

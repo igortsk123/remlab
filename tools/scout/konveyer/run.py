@@ -216,6 +216,10 @@ class Sostoyanie:
             log(f'   {nomer}: шаг {im} снят — {pr}')
         self.tovar = K.Tovar(nomer, papka, self.pas.fayly())
         self.tovar.ubrano = self.pas.ubrannye()
+        # платный шаг за формой (части PartLLM к3/к4, читают форму или сделанное из неё): непринятый поставленный файл сменил бы его вход и потратил деньги
+        por = list(cfg.get('poryadok') or [])
+        posle_formy = por[por.index('forma') + 1:] if 'forma' in por else []
+        self.tovar.postavlen_pri_neproverennom = not any(cfg.get('shagi', {}).get(i, {}).get('mashina') for i in posle_formy)
         self.podmena, self.log = None, log
         self.schitano: list = []
         self.dollary = 0.0
