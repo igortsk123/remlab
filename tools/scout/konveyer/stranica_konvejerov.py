@@ -288,15 +288,22 @@ def golaya(v: dict, out: str) -> bool:
 
 
 def korobka_vmesto(nomer: str, t: dict, v: dict, out: str) -> tuple[str, str]:
-    """Коробка по размеру с фото вместо снятой голой формы → (путь, '') или ('', почему не вышло). Размеры — из паспорта, нет — габарит самой формы."""
+    """Коробка по размеру с фото вместо снятой голой формы → (путь, '') или ('', почему не вышло). Размеры — из паспорта, нет — габарит самой формы.
+    Готовую берём, только пока размеры те же."""
     dst = os.path.join(out, 'kodom', f'{nomer.replace(":", "_", 1)}.glb')
-    if os.path.isfile(dst):
-        return dst, ''
     try:
         tri = t.get('razmery')
         if not tri:
-            vv = NP.vershiny(next(x for x in (v.get('gotovaya'), v.get('forma'), v.get('src'), os.path.join(out, v.get('fajl') or '-')) if x and os.path.isfile(x)))
+            src = next((x for x in (v.get('gotovaya'), v.get('forma'), v.get('src'), os.path.join(out, v.get('fajl') or '-')) if x and os.path.isfile(x)), None)
+            if src is None and os.path.isfile(dst):
+                return dst, ''
+            vv = NP.vershiny(src)
             tri = [float(x) * 100 for x in (vv.max(0) - vv.min(0))]
+        if os.path.isfile(dst):
+            import trimesh
+            est = trimesh.load(dst, force='scene').geometry.get('korobka')
+            if est is not None and all(abs(float(a) * 100 - float(b)) < 0.1 for a, b in zip(est.extents, tri)):
+                return dst, ''
         kartinka = t.get('vyrezka') or t.get('foto')
         ZP.korobka_glb(kartinka if kartinka and os.path.isfile(kartinka) else None, dst, *tri)
     except Exception as e:  # noqa: BLE001 — без коробки товар честно «без модели», страницу не роняем

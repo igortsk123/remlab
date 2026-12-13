@@ -101,3 +101,15 @@ def test_korobka_ne_doshel_ne_brak_i_predel_odin():
     konf = json.load(open(os.path.join(os.path.dirname(P.__file__), 'konvejery.json'), encoding='utf-8'))
     po = {k['klyuch']: k for k in konf['konvejery']}
     assert po['k3']['bez_goloj_formy'] and po['k4']['bez_goloj_formy'] and not any('formy' in k or 'Hunyuan' in k['pro'] for k in konf['konvejery'])
+
+
+def test_korobka_vmesto_perestraivaetsya_pri_smene_razmerov(tmp_path):
+    import trimesh
+    from tools.scout.konveyer import stranica_konvejerov as P
+    razmer = lambda p: [round(float(x) * 100, 1) for x in trimesh.load(p, force='scene').geometry['korobka'].extents]
+    put, oshibka = P.korobka_vmesto('1:2', {'razmery': [80, 40, 30]}, {}, str(tmp_path))
+    assert not oshibka and razmer(put) == [80.0, 40.0, 30.0], oshibka
+    os.utime(put, (1, 1))
+    assert P.korobka_vmesto('1:2', {'razmery': [80, 40, 30]}, {}, str(tmp_path)) == (put, '') and os.path.getmtime(put) == 1     # тот же размер — не пересобираем
+    P.korobka_vmesto('1:2', {'razmery': [120, 40, 30]}, {}, str(tmp_path))
+    assert razmer(put) == [120.0, 40.0, 30.0]
