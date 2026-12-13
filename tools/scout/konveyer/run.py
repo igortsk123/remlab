@@ -220,6 +220,8 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
+        self.godnaya = self.pas.zapomnit_godnuyu()                                 # был «готов» → новая попытка хуже его не заслонит
+        self.otvergnutoe = False                                                   # этот вход уже давал модель хуже годной — дальше по товару не идём
         self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
         self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
@@ -324,6 +326,10 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
         return 'propusk', None, vsha                                                # ничего не изменилось — стоит 0
     if stop is not None and z and z['status'] == 'ne_provereno' and z.get('vhod_sha') == vsha:
         return 'propusk', None, vsha                                                # «не запускался» уже записано при том же входе — повтор стоит 0
+    if stop is None and pas.otvergnuto(imya, vsha):                                # эта новая попытка уже была и вышла хуже прежней годной — повторно не платим
+        if not (z and z['status'] == 'proshla' and pas.vyhod_na_meste(imya)):       # прежнего результата шага уже нет — дальше не идём, вернём годную целиком
+            st.otvergnutoe, st.stop = True, 'этот вход уже давал модель хуже прежней годной'
+        return 'propusk', None, vsha
     tovar.razresheno = frozenset(sh.get('vhod', []))                               # шаг читает ТОЛЬКО объявленные в shagi.json входы
     if st.ne_prim is not None and stop is None:
         return 'rez', K.ne_primenyaetsya(st.ne_prim), vsha                       # не ne_provereno: шаг к товару не относится, а не «не успели»
@@ -683,6 +689,13 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
             ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
+        if st.godnaya:                                                           # после журнала: в нём остаётся и отвергнутая попытка
+            zapis = pas.vernut_godnuyu(st.godnaya, i_bez_novoj=kontekst.suho or st.otvergnutoe)
+            if zapis is not None:
+                pochemu = zapis.get('prichina') or (st.stop if st.otvergnutoe else 'новой модели не получилось')
+                rezultaty[-1].update(itog=pas.d['itog']['status'], prichina=f'оставлена прежняя годная модель; новая попытка: {pochemu}',
+                                     shagi={z['imya']: z['status'] for z in pas.d['shagi']}, pasport=pas.d)
+                log(f'   {K.korotkij_nomer(st.nomer)}: оставлена прежняя годная модель ({pochemu})')
     if not kontekst.suho and (kontekst.dop or {}).get('chistka', True):           # после листа промежуточные сетки не храним (chistka.py)
         mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya) / 1e6
         if mb:

@@ -15,8 +15,10 @@ sha_glb, sha_glb_tel}.
   • файл из паспорта изменён или удалён на диске (`proverit_fayly`) — запись этого шага и всех следующих снимается, итог «ne_provereno»;
   • `ne_provereno` после `--suho` не пересчитывается в `--suho`, но при настоящем прогоне пересчитывается.
 """
+import copy
 import json
 import os
+import shutil
 import time
 
 from . import kontrakt as K
@@ -85,6 +87,23 @@ def proverit_pasport(d: dict) -> list[str]:
             if z.get('status') not in K.ZACHTENO:
                 bad.append(f'итог «gotovo», а шаг {z.get("imya")} — {z.get("status")}')
     return bad
+
+
+PREZHNYAYA = 'prezhnyaya'       # копия годной модели на время прогона
+ISTORIYA = 'istoriya'           # отвергнутые новые попытки
+
+
+def sha_modeli(d: dict) -> str | None:
+    """Отпечаток модели паспорта — сырой ответ генератора (`glb_syroy`): по нему отличают новую модель от перепроверки той же."""
+    for z in d.get('shagi') or []:
+        if 'glb_syroy' in (z.get('vyhod') or {}):
+            return z['vyhod']['glb_syroy'][1]
+    return None
+
+
+def _prichina_popytki(d: dict) -> str:
+    z = next((z for z in d['shagi'] if z['status'] == 'ne_proshla'), None) or next((z for z in d['shagi'] if z['status'] == 'ne_provereno'), None)
+    return f'шаг {z["imya"]}: {z.get("prichina", "")}' if z else str(d['itog'].get('prichina', ''))
 
 
 class Pasport:
@@ -256,6 +275,74 @@ class Pasport:
             self._sbrosit_itog(f'шаг {imya} пересчитан, итог ещё не посчитан')
         self.zapisat()
         return snyato
+
+    # ----- переделка не заслоняет годную (директор 13.12, шкаф-купе) -----
+
+    def _fayly_shagov(self) -> set:
+        """Выходные файлы шагов, лежащие внутри папки товара (чужие пути не копируем и не трогаем)."""
+        return {p for z in self.d['shagi'] for p, _ in (z.get('vyhod') or {}).values() if not os.path.isabs(p)}
+
+    def zapomnit_godnuyu(self) -> dict | None:
+        """Прогон начинается по «готовому» товару → копия паспорта и файлов в `<папка>/prezhnyaya/`. Копия прерванного прогона не переснимается — она и есть годная.
+        → паспорт годной модели или None."""
+        kopiya = os.path.join(self.papka, PREZHNYAYA)
+        put = os.path.join(kopiya, IMYA_FAYLA_PASPORTA)
+        if os.path.exists(put):
+            with open(put, encoding='utf-8') as f:
+                return json.load(f)
+        if self.d['itog']['status'] != 'gotovo' or not sha_modeli(self.d):
+            return None
+        for rel in self._fayly_shagov():
+            src = os.path.join(self.papka, rel)
+            if os.path.isfile(src):
+                os.makedirs(os.path.dirname(os.path.join(kopiya, rel)), exist_ok=True)
+                shutil.copy2(src, os.path.join(kopiya, rel))
+        zapisat_json_atomno(put, self.d)                                        # паспорт последним: есть он — копия полная
+        return copy.deepcopy(self.d)
+
+    def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False) -> dict | None:
+        """После прогона. Новая модель (другая генерация) не «готово» → паспорт и файлы прежней на место, новая попытка — в `istoriya` с причиной и в
+        `<папка>/istoriya/<N>/`. Та же модель, перепроверенная новыми правилами, — свежий вердикт главнее; новой модели нет вовсе (сбой машины при новом фото) —
+        как раньше: прежний результат старого входа не держим. `i_bez_novoj` — вернуть и без новой модели (сухой прогон, пропуск уже отвергнутого).
+        → запись истории или {} (вернули, а новой попытки не было) либо None (не возвращали)."""
+        kopiya = os.path.join(self.papka, PREZHNYAYA)
+        novyj, novaya_sha, staraya_sha = self.d, sha_modeli(self.d), sha_modeli(staryj)
+        if novyj['itog']['status'] == 'gotovo' or (not i_bez_novoj and novaya_sha in (None, staraya_sha)):
+            shutil.rmtree(kopiya, ignore_errors=True)
+            return None
+        n = len(staryj.get('istoriya') or []) + 1
+        arhiv = os.path.join(ISTORIYA, str(n))
+        dengi = round(float(novyj['dollary_vsego']) - float(staryj['dollary_vsego']), 6)
+        byla = novaya_sha not in (None, staraya_sha) or dengi > 0              # сухой прогон и пропуск отвергнутого — не попытка
+        novye = self._fayly_shagov()
+        self.d = copy.deepcopy(staryj)
+        starye = self._fayly_shagov()
+        for rel in sorted(novye | starye):
+            put, prezhnij = os.path.join(self.papka, rel), os.path.join(kopiya, rel)
+            menyalsya = os.path.isfile(put) and not (rel in starye and os.path.isfile(prezhnij) and K.sha_fayla(put) == K.sha_fayla(prezhnij))
+            if menyalsya and byla:
+                os.makedirs(os.path.dirname(os.path.join(self.papka, arhiv, rel)), exist_ok=True)
+                shutil.move(put, os.path.join(self.papka, arhiv, rel))
+            elif menyalsya and rel in starye and not os.path.isfile(prezhnij):   # убранный чисткой промежуточный пересоздан: оставить — «файл изменён»
+                os.remove(put)                                                  # и следующий прогон снял бы годной шаги
+            if os.path.isfile(prezhnij):
+                shutil.copy2(prezhnij, put)
+        zapis = {}
+        if byla:
+            zapis = {'kogda': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'itog': novyj['itog']['status'], 'prichina': _prichina_popytki(novyj), 'papka': arhiv,
+                     'dollary': dengi, 'model_byla': bool(novaya_sha), 'popytki': novyj['popytki'][len(staryj['popytki']):],
+                     'vhod': {z['imya']: z.get('vhod_sha') for z in novyj['shagi']},
+                     'shagi': {z['imya']: {'status': z['status'], 'prichina': z.get('prichina', '')} for z in novyj['shagi']}}
+            self.d.setdefault('istoriya', []).append(zapis)
+        self.d['dollary_vsego'] = novyj['dollary_vsego']                        # потраченное не забываем: потолок на товар считается по нему
+        self.d['versiya_koda'] = novyj['versiya_koda']
+        self.zapisat()
+        shutil.rmtree(kopiya, ignore_errors=True)
+        return zapis
+
+    def otvergnuto(self, imya: str, vhod_sha: str) -> bool:
+        """Этот вход шага уже давал модель хуже прежней годной — второй раз за него не платим."""
+        return any(z.get('model_byla') and (z.get('vhod') or {}).get(imya) == vhod_sha for z in self.d.get('istoriya') or [])
 
     def proverit_fayly(self, poryadok) -> list:
         """Сверить с диском: файл выхода пропал или его sha не тот → запись этого шага и всех следующих снимается (перезапись GLB снимает приёмку).

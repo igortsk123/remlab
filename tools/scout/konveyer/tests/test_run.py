@@ -790,3 +790,68 @@ def test_shagi_json_popytka_po_resheniyu_94():
     ozhid = {"put": ["put", "foto_glavnoe"], "gen": ["put", "foto_glavnoe", "seed_formy_plus", "seed_tekstury_plus"], "forma": ["povorot_kodom"],
              "cvet": ["chasti_po_materialam", "seed_tekstury_plus"], "upak": ["stupen_upak"]}
     assert {k: v.get("popytka") for k, v in cfg["shagi"].items() if k in ozhid} == ozhid
+
+
+def test_peredelka_ne_zaslonyaet_godnuyu():
+    '''Директор 13.12, шкаф 93965:3620374419694125847: переделка вышла хуже — в паспорте остаётся прежняя «готово», новая — в истории с причиной;
+    повтор той же команды за отвергнутое не платит.'''
+    n = '93965:3620374419694125847'
+    bez_peredelki = {'peredelka': False}
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([n], kont(d, dop=dict(bez_peredelki)), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, n)
+        p0 = P.Pasport.otkryt(papka, n)
+        assert p0.gotov()
+        sha0, itog0 = P.sha_modeli(p0.d), open(p0.abs_put(p0.zapis('forma')['vyhod']['glb'][0]), encoding='utf-8').read()
+        def forma_strogaya(t, k):                                                  # не проходит только новая модель
+            with open(t.fayl('glb_syroy'), encoding='utf-8') as f:
+                model = f.read()
+            if 'другое фото' in model:
+                return K.Rezultat('ne_proshla', prichina='наклон 13°')
+            return K.Rezultat('proshla', vyhod={'glb': _zap(t.novyj_put('glb'), 'итог:x')})
+
+        huzhe = {**mk_shagi(tekst='другое фото', ver='9'), 'forma': (forma_strogaya, '9')}
+        s = R.vypolnit([n], kont(d, dop=dict(bez_peredelki)), CFG, huzhe, log=tihij)
+        z, p = s['tovary'][n], P.Pasport.otkryt(papka, n)
+        assert CHISLO['gen'] == 2 and z['itog'] == 'gotovo' and 'прежняя годная' in z['prichina'] and 'наклон' in z['prichina'], z
+        assert p.gotov() and P.sha_modeli(p.d) == sha0 and p.vyhod_na_meste('gen') and p.vyhod_na_meste('forma')
+        assert open(p.abs_put(p.zapis('forma')['vyhod']['glb'][0]), encoding='utf-8').read() == itog0
+        [zapis] = p.d['istoriya']
+        assert zapis['itog'] == 'ne_gotovo' and 'наклон' in zapis['prichina'] and abs(p.d['dollary_vsego'] - 0.1) < 1e-9, (zapis, p.d['dollary_vsego'])
+        with open(os.path.join(papka, zapis['papka'], 'glb_syroy.glb'), encoding='utf-8') as f:     # новая модель не потеряна
+            assert f.read() == 'glb:другое фото'
+        assert not os.path.exists(os.path.join(papka, 'prezhnyaya'))
+        s = R.vypolnit([n], kont(d, dop=dict(bez_peredelki)), CFG, huzhe, log=tihij)
+        p = P.Pasport.otkryt(papka, n)
+        assert CHISLO['gen'] == 2 and s['potracheno_zapusk'] == 0 and p.gotov() and P.sha_modeli(p.d) == sha0 and len(p.d['istoriya']) == 1, (CHISLO, p.d)
+
+
+def test_pereproverka_toj_zhe_modeli_novym_pravilom_glavnee():
+    '''Не переделка: та же генерация, шаг стал строже — свежий вердикт остаётся.'''
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, mk_shagi(), log=tihij)
+        s = R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, mk_shagi(otkaz_forma=True, ver='10'), log=tihij)
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert CHISLO['gen'] == 1 and s['tovary'][N1]['itog'] == 'ne_gotovo' and not p.gotov() and 'istoriya' not in p.d, (CHISLO, p.d)
+        assert not os.path.exists(os.path.join(K.papka_tovara(d, N1), 'prezhnyaya'))
+
+
+def test_vozvrat_godnoj_ne_ostavlyaet_peresozdannyj_ubrannyj_fajl():
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        p = P.Pasport.otkryt(papka, N1)
+        rgba = p.abs_put(p.zapis('put')['vyhod']['rgba'][0])
+        os.remove(rgba)                                                          # чистка убрала промежуточный
+        p.zapis('put')['ubrano'] = ['rgba']
+        p.zapisat()
+        godnaya = p.zapomnit_godnuyu()
+        _zap(rgba, 'пересоздан иначе')
+        p._sbrosit_itog("прогон не досчитал")
+        assert p.vernut_godnuyu(godnaya, i_bez_novoj=True) == {}
+        p = P.Pasport.otkryt(papka, N1)
+        assert not os.path.exists(rgba) and p.proverit_fayly(CFG['poryadok']) == [] and p.gotov()

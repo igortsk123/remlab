@@ -247,3 +247,14 @@ def test_korobka_nedoshedshego_na_proverke_a_ne_brak(tmp_path, prichina):
     SK.iz_pasportov(tovary, [str(tmp_path / 'progon-1')], {}, SK.Otpechatki({}))
     vidimye = SK.pokazat(tovary[BEZ])
     assert vidimye[-1]['zapas'] and SK.vid_tovara(vidimye) == 'proverka' and SK.SLOVA[vidimye[-1]['vid']] == 'НА ПРОВЕРКЕ'
+
+
+def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
+    '''Директор 13.12: новая модель не прошла, прежняя была «годен» — на странице остаётся прежняя (по метке, не по времени).'''
+    n = nastrojka(tmp_path)
+    staraya = modeli_ryada(ryad(sobrat(n, tmp_path)[1], GOD))
+    pasport(tmp_path / 'progon-2', GOD, [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'ne_proshla', 'ΔE 5.1')], 'ne_gotovo', glb=False,
+            t=1_700_003_000)
+    model(tmp_path / 'progon-2' / GOD.replace(':', '_') / 'glb_syroy.glb', 'novaya huzhe', 1_700_003_000)
+    r = ryad(sobrat(n, tmp_path)[1], GOD)
+    assert modeli_ryada(r) == staraya and 'Цвет не как на фото' not in r, r
