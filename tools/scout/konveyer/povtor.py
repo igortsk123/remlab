@@ -190,6 +190,8 @@ def sostoyanie(pasport: dict) -> dict:
 
 def mv_dostupen(pasport: dict, st: dict) -> bool:
     put = pasport.get('put') or {}
+    if str((pasport.get('gen') or {}).get('vetka') or '').startswith('hunyuan-forma'):    # к3 делает форму по одному фото: «mv» взял бы готовую форму — платная покраска на том же дефекте
+        return False
     return (not st['mv_byl']) and (not put.get('vrashchayushcheesya')) and int(put.get('rakursov_raznyh') or 0) >= 2
 
 
@@ -198,9 +200,10 @@ def foto_dostupno(pasport: dict, st: dict) -> bool:
 
 
 def _zerno_uzhe_menyali(pasport: dict) -> bool:
-    """Форма к3 уже считалась не на первом зерне мимо `popytki` (ручные пачки 43/44): паспорт помнит зерно — ещё одно было бы вторым запасным."""
+    """Форма к3 уже считалась не на первом зерне мимо `popytki` (ручные пачки 43/44): паспорт помнит зерно — ещё одно было бы вторым запасным.
+    Зерно ФОРМЫ паспорт помнит только у формы без покраски; у покрашенной модели `gen.seed` — зерно покраски (12345), про форму он молчит."""
     g = pasport.get('gen') or {}
-    return str(g.get('vetka') or '').startswith('hunyuan-forma') and int(g.get('seed') or 0) > ZERNO_FORMY_K3
+    return str(g.get('vetka') or '').startswith('hunyuan-forma без покраски') and int(g.get('seed') or 0) > ZERNO_FORMY_K3
 
 
 def rychag_dostupen(rychag: str, pasport: dict, st: dict) -> bool:
