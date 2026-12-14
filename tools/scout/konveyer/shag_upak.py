@@ -377,7 +377,13 @@ def _rovno(rez, tovar, kontekst) -> None:
     if NP.myagkij(imya) or any(rol.startswith(w) for w in myagkie):
         return
     put = rez.vyhod.get('glb') or next(iter(rez.vyhod.values()))
-    M, sboj = KR.dovorot_fajla(put)
+    modeli = [getattr(tovar, 'fayly', {}).get('glb_syroy'), *sorted(set(rez.vyhod.values()))]
+    ne = KR.pochemu_ne_trogat(tovar, kontekst, modeli)
+    if ne and KR.dovernuta_ranshe(tovar):
+        ne = ''
+    if ne:
+        rez.chisla['bez_dovorota'] = ne
+    M, sboj = (None, '') if ne else KR.dovorot_fajla(put)
     if M is not None:
         for p in sorted(set(rez.vyhod.values())):
             NP.dovernut(p, M)
@@ -385,6 +391,9 @@ def _rovno(rez, tovar, kontekst) -> None:
     zamer = {'oshibka': sboj} if sboj else KR.izmerit(put)
     rez.chisla['krivo'] = zamer
     why = KR.prichiny(zamer)
+    if why and ne and KR.odobrena(tovar, kontekst, modeli):     # слово человека об этой модели главнее: только пометка
+        rez.chisla['krivo_ostavleno'] = f'годен по слову человека; по замеру криво: {", ".join(why)}'
+        return
     if why and rez.status in (PROSHLA, NE_PRIMENYAETSYA):
         rez.status, rez.prichina = NE_PROSHLA, f'решает глаз: криво: {", ".join(why)}' + (f' | {rez.prichina}' if rez.prichina else '')
         rez.chisla['polosa'] = 'glazom'

@@ -167,7 +167,7 @@ def run(tovar, kontekst):
     F.vertikal_korpusa(rez, kar, tovar, status_glazom='ne_proshla')   # корпус не остаётся наклонённым и в конвейере 2
     F.proverka_naklona(rez, kar, tovar, status_glazom='ne_proshla')
     F.proverka_sverhu(rez, kar, tovar)
-    F.proverka_krivo(rez, kar, tovar, status_glazom='ne_proshla')
+    F.proverka_krivo(rez, kar, tovar, status_glazom='ne_proshla', kontekst=kontekst)
     F.po_resheniyu_cheloveka(rez, tovar, kontekst)
     K.otmetit_net_klyucha(rez, rez.chisla.get('shagi_postanovki'))
     return rez

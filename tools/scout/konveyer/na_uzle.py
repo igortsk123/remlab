@@ -137,6 +137,8 @@ def upakovat(modul: str, tovar, kontekst, vhod, nomera=()) -> bytes:
                          'popytka': puti(tovar.popytka, n), 'razresheno': None if tovar.razresheno is None else sorted(tovar.razresheno),
                          'postavlen_pri_neproverennom': tovar.postavlen_pri_neproverennom, 'ubrano': ubrano},
                'kontekst': {'potolok': kontekst.potolok, 'potracheno': kontekst.potracheno, 'versiya_koda': kontekst.versiya_koda, 'dop': puti(dict(kontekst.dop or {}), n)}}
+    from tools.scout.konveyer import krivo as KR  # noqa: PLC0415 — решения человека лежат только дома: «можно ли доворачивать» снимаем здесь
+    zadanie['kontekst']['dop'][KR.KLYUCH_SVERKI] = KR.pochemu_ne_trogat(tovar, kontekst, [tovar.fayly.get('glb_syroy')])
     try:
         tekst = json.dumps(zadanie, ensure_ascii=False)
     except TypeError as e:

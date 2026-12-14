@@ -87,6 +87,16 @@ def naiti(klyuch: str, nomer: str, puti_glb: list[str], nastrojka: str | None = 
     return itog
 
 
+def sudil(klyuch: str, pasport: dict, nomer: str, puti_glb=(), nastrojka: str | None = None) -> bool:
+    """Сказал ли человек хоть что-то о любой модели этого товара (выходы из паспорта и свежие файлы). Такую модель программа не меняет: сменится sha — решение потеряется."""
+    shas = {str(v[1])[:12] for z in pasport.get('shagi') or [] for a, v in (z.get('vyhod') or {}).items() if a in VYHODY_MODELI}
+    shas |= {s for s in (_sha(p) for p in puti_glb) if s}
+    if not shas:
+        return False
+    karta = {**(pasport.get('soderzhimoe') or {}), **_karta(list(puti_glb))}
+    return any(True for _ in _stroki(_nastrojka(nastrojka), klyuch, nomer, SK.K.te_zhe(karta, shas)))
+
+
 def o_forme(n: dict, klyuch: str, pasport: dict) -> str | None:
     """→ 'ok' | 'brak' | None: что человек решил о форме нынешней модели товара (по sha выходов из паспорта). «брак» всего товара без поля `forma`
     мог быть за цвет — он лишь снимает прежнее «годна»; «на проверке» без поля прежнее решение не трогает."""

@@ -1,11 +1,13 @@
 """Автопроверка «криво» (владелец TG 2919–2928): низ, вертикаль, грани, фасад. Без сети и без Blender: модели — ящики из вершин.
     pytest tools/scout/konveyer/tests/test_krivo.py"""
+import json
 import math
 import os
 import sys
 import types
 
 import numpy as np
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -265,3 +267,86 @@ def test_stranica_ne_povorachivaet_vtoroj_raz_to_chto_zapisano_v_fajle(tmp_path)
     assert abs(SK.ugol_po_foto(44.0, PS.vokrug_y(math.radians(-44.0)), vv, syroj, True)) == 90.0      # на стыке четвертей — не боком
     assert SK.ugol_po_foto(None, M, vv, syroj, True) is None
     assert SK.ugol_po_foto(15.0, None, NP.vershiny(syroj), None, False) == 15.0
+
+
+# ── otvet-42: решение человека и посчитанный платный шаг «криво» не доворачивает ──
+
+NOMER = '112923:4242424242424242'
+
+
+def _tovar_s_pasportom(tmp_path, monkeypatch, itog=None, dollary=0.0):
+    """Наклонённая модель в папке товара: паспорт с формой и шагом после неё, строка человека о ней (или ни одной)."""
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    V, Fc = yashchik()
+    glb = _glb(tmp_path, povernut(V, 2, 9.0), Fc)
+    sha = K.sha_fayla(glb)
+    shagi = [{'imya': 'forma', 'status': 'proshla', 'vyhod': {'glb_forma': ['m.glb', sha]}},
+             {'imya': 'chasti', 'status': 'proshla' if dollary else 'ne_primenyaetsya', 'dollary': dollary, 'vyhod': {}}]
+    (tmp_path / 'pasport.json').write_text(json.dumps({'nomer': NOMER, 'shagi': shagi}), encoding='utf-8')
+    stroki = [{'nomer': NOMER, 'itog': itog, 'kto': 'директор', 'sha_glb': sha[:12]}] if itog else []
+    (tmp_path / 'itogi.jsonl').write_text(''.join(json.dumps(z, ensure_ascii=False) + '\n' for z in stroki), encoding='utf-8')
+    n = tmp_path / 'konvejery.json'
+    n.write_text(json.dumps({'shtatnaya': str(tmp_path / 'stranica'), 'konvejery': [{'klyuch': 'k1', 'itogi': [str(tmp_path / 'itogi.jsonl')]}]}), encoding='utf-8')
+    monkeypatch.setattr(RC.SK, 'NASTROJKA', str(n))
+    return types.SimpleNamespace(nomer=NOMER, papka=str(tmp_path), fayly={}, postavlen_pri_neproverennom=False), glb, sha
+
+
+@pytest.mark.parametrize('itog, dollary, status', [('годен', 0.0, 'proshla'), ('брак', 0.0, 'ne_proshla'), (None, 0.2, 'ne_proshla')])
+def test_upak_ne_dovorachivaet_s_resheniem_cheloveka_i_platnym_shagom(tmp_path, monkeypatch, itog, dollary, status):
+    from tools.scout.konveyer import shag_upak as U
+    tovar, glb, sha = _tovar_s_pasportom(tmp_path, monkeypatch, itog, dollary)
+    rez = K.Rezultat('proshla', vyhod={'glb': glb})
+    U._rovno(rez, tovar, None)
+    assert K.sha_fayla(glb) == sha and 'dovorot_grad' not in rez.chisla and rez.chisla['bez_dovorota']   # файл тот же — решение и платный вход на месте
+    assert rez.status == status and KR.prichiny(rez.chisla['krivo'])                                      # пометка есть
+    assert ('krivo_ostavleno' in rez.chisla) is (itog == 'годен')
+
+
+def test_upak_bez_resheniya_i_platnogo_dovorachivaet(tmp_path, monkeypatch):
+    from tools.scout.konveyer import shag_upak as U
+    tovar, glb, sha = _tovar_s_pasportom(tmp_path, monkeypatch)
+    rez = K.Rezultat('proshla', vyhod={'glb': glb})
+    U._rovno(rez, tovar, None)
+    assert K.sha_fayla(glb) != sha and rez.chisla['dovorot_grad'] == 9.0 and rez.status == 'proshla'
+
+
+@pytest.mark.parametrize('itog, dollary', [('годен', 0.0), (None, 0.2)])
+def test_forma_s_resheniem_cheloveka_i_platnym_shagom_tolko_pomechaet(tmp_path, monkeypatch, itog, dollary):
+    tovar, glb, sha = _tovar_s_pasportom(tmp_path, monkeypatch, itog, dollary)
+    rez = K.Rezultat('proshla', vyhod={'glb_forma': glb}, chisla={'polosa': 'godna'})
+    F.proverka_krivo(rez, {'role': 'комод'}, tovar)
+    assert rez.status == 'proshla' and rez.vyhod == {'glb_forma': glb} and K.sha_fayla(glb) == sha and 'по замеру криво' in rez.chisla['krivo_ostavleno']
+
+
+def test_upak_uzhe_dovernutuyu_dovorachivaet_snova(tmp_path, monkeypatch):
+    """Человек принял довёрнутую модель: пересчёт упаковки обязан дать тот же поворот, а не вернуть кривую."""
+    from tools.scout.konveyer import shag_upak as U
+    tovar, glb, sha = _tovar_s_pasportom(tmp_path, monkeypatch, 'годен')
+    p = tmp_path / 'pasport.json'
+    d = json.loads(p.read_text(encoding='utf-8'))
+    d['shagi'].append({'imya': 'upak', 'status': 'proshla', 'chisla': {'dovorot_grad': 9.0}, 'vyhod': {}})
+    p.write_text(json.dumps(d), encoding='utf-8')
+    rez = K.Rezultat('proshla', vyhod={'glb': glb})
+    U._rovno(rez, tovar, None)
+    assert K.sha_fayla(glb) != sha and rez.chisla['dovorot_grad'] == 9.0 and 'bez_dovorota' not in rez.chisla
+
+
+def test_na_uzel_edet_reshenie_snyatoe_doma(tmp_path, monkeypatch):
+    """На машине Salad файлов решений нет: причина «не трогать» снимается дома и едет в задании."""
+    import io
+    import zipfile
+    from tools.scout.konveyer import na_uzle as N
+    from tools.scout.konveyer import shag_upak as U
+    (tmp_path / 'progon' / 'tovar').mkdir(parents=True)
+    tovar, glb, sha = _tovar_s_pasportom(tmp_path / 'progon' / 'tovar', monkeypatch, 'годен')
+    tovar.__dict__.update(popytka=0, razresheno=None, ubrano={})
+    kontekst = types.SimpleNamespace(papka_progona=str(tmp_path / 'progon'), potolok=1.0, potracheno=0.0, versiya_koda='x', dop={})
+    with zipfile.ZipFile(io.BytesIO(N.upakovat('tools.scout.konveyer.shag_upak', tovar, kontekst, []))) as z:
+        dop = json.loads(z.read('zadanie.json'))['kontekst']['dop']
+    assert dop[KR.KLYUCH_SVERKI] == 'есть решение человека'
+    (tmp_path / 'net.json').write_text('{}', encoding='utf-8')
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    monkeypatch.setattr(RC.SK, 'NASTROJKA', str(tmp_path / 'net.json'))       # «на узле»: решений не прочитать
+    rez = K.Rezultat('proshla', vyhod={'glb': glb})
+    U._rovno(rez, tovar, types.SimpleNamespace(dop=dop))
+    assert K.sha_fayla(glb) == sha and rez.chisla['bez_dovorota'] == 'есть решение человека'

@@ -182,6 +182,70 @@ def dovorot_fajla(glb: str, R: dict | None = None):
     return (None if np.allclose(M, np.eye(3), atol=1e-4) else M), ''
 
 
+KLYUCH_SVERKI = 'krivo_ne_trogat'     # dop задания на узел: причина, снятая дома ('' — доворачивать можно); файлов решений на узле нет
+
+
+def dovernuta_ranshe(tovar) -> bool:
+    """Прежняя упаковка этого товара уже записала доворот: человек мог судить довёрнутую модель — пересчёт доворачивает её так же, иначе sha сменится."""
+    try:
+        with open(os.path.join(tovar.papka, 'pasport.json'), encoding='utf-8') as f:
+            shagi = json.load(f).get('shagi') or []
+    except (AttributeError, TypeError, OSError, ValueError):
+        return False
+    return any(z.get('imya') == 'upak' and (z.get('chisla') or {}).get('dovorot_grad') is not None for z in shagi)
+
+
+def platnoe_posle_formy(pasport: dict) -> bool:
+    """После формы уже посчитан платный шаг (части или шаг с расходом) — новый файл формы или модели заставил бы считать его заново."""
+    shagi = pasport.get('shagi') or []
+    imena = [z.get('imya') for z in shagi]
+    if 'forma' not in imena:
+        return False
+    return any(float(z.get('dollary') or 0) > 0 or (z.get('imya') == 'chasti' and z.get('status') == 'proshla') for z in shagi[imena.index('forma') + 1:])
+
+
+def _klyuch(kontekst) -> str:
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    return RC.klyuch_po_shagam((getattr(kontekst, 'dop', None) or {}).get('put_shagov', ''))
+
+
+def pochemu_ne_trogat(tovar, kontekst, puti) -> str:
+    """Почему модель этого товара нельзя доворачивать и переводить «на глаз» в шаге формы ('' — можно): о ней сказал человек или после формы посчитан платный шаг
+    (советник otvet-42). Не прочиталось — не трогаем: «криво» готового файла шаг упаковки всё равно меряет."""
+    dop = getattr(kontekst, 'dop', None) or {}
+    if KLYUCH_SVERKI in dop:
+        return str(dop[KLYUCH_SVERKI])
+    pasport: dict = {}
+    papka = getattr(tovar, 'papka', None)
+    try:
+        if papka and os.path.isfile(os.path.join(papka, 'pasport.json')):
+            with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as f:
+                pasport = json.load(f)
+        if platnoe_posle_formy(pasport):
+            return 'после формы посчитан платный шаг'
+        nomer = getattr(tovar, 'nomer', None)
+        if nomer:
+            from tools.scout.konveyer import reshenie_cheloveka as RC
+            if RC.sudil(_klyuch(kontekst), pasport, nomer, [p for p in puti if p]):
+                return 'есть решение человека'
+    except Exception as e:  # noqa: BLE001
+        return f'решения человека не прочитаны ({type(e).__name__})'
+    return ''
+
+
+def odobrena(tovar, kontekst, puti) -> bool:
+    """«Годен» человека именно об этой модели (по содержимому свежих файлов, не по прежним записям паспорта: о другой модели решение не переносится)."""
+    nomer = getattr(tovar, 'nomer', None)
+    if not nomer:
+        return False
+    try:
+        from tools.scout.konveyer import reshenie_cheloveka as RC
+        r = RC.naiti(_klyuch(kontekst), nomer, [p for p in puti if p])
+    except Exception:  # noqa: BLE001 — не прочитали: годной не называем
+        return False
+    return bool(r) and (r['vid'] == 'ok' or r['stroka'].get('forma') == 'годна')
+
+
 def _setka(glb: str):
     import mesh_rovno_razmer as RR
     with tempfile.TemporaryDirectory(prefix='krivo-') as td:
