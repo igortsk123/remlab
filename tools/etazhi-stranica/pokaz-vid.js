@@ -116,6 +116,107 @@
     };
   }
 
+  // Камера, которой нарисован кадр окна комнаты (нужна прогулке), — тем же крючком three
+  var kadr = null;
+  function slushat(r) {
+    var f = r.render;
+    r.pokazKadr = true;
+    r.render = function (sc, cam) {
+      var el = r.domElement;
+      if (cam && cam.isPerspectiveCamera && el.clientHeight && Math.abs(cam.aspect - el.clientWidth / el.clientHeight) < 0.02) kadr = {cam: cam, el: el};
+      return f.apply(this, arguments);
+    };
+  }
+
+  // ПРОГУЛКА (владелец TG 3361): мягко пульсирующая точка на полу в другом конце комнаты — «сюда можно тапнуть»; человек тапнул
+  // куда угодно и переместился — точки больше нет (понял). После перемещения — «Развернуться» (взгляд на 180°), сама гаснет через 2 с.
+  var TOCHKA_KLYUCH = 'pokaz_tochka', ponyal = false, tochkaTam = null, tochka = null, tap = null, nazhal = null, razv = null, razvT = 0;
+  try { ponyal = !!localStorage.getItem(TOCHKA_KLYUCH); } catch (e) {}
+  var PO_EN = q.get('lang') === 'en';
+  function vProgulke() {
+    return okno() && typeof VW !== 'undefined' && VW.mode === 'walk' && !!kadr && kadr.el.isConnected && !!kadr.el.clientWidth &&
+      typeof LIVE !== 'undefined' && LIVE.state === 'ready' && !!LIVE.scene;
+  }
+  function naEkrane(cam, x, z, W, H) {                     // точка пола (метры) → место на кадре; позади камеры — null
+    var m = cam.matrixWorld.elements;
+    if ((x - m[12]) * -m[8] + (0 - m[13]) * -m[9] + (z - m[14]) * -m[10] <= 0) return null;
+    var p = cam.position.clone().set(x, 0, z).project(cam);
+    return {x: (p.x + 1) / 2 * W, y: (1 - p.y) / 2 * H};
+  }
+  function zanyato(x, y) {                                  // сантиметры комнаты: под мебелью (с запасом) встать нельзя
+    return items.some(function (it) {
+      if (/ков[её]р|картин|зеркал|штор|люстр|светильник/i.test(it.role)) return false;
+      var k = skuOf(it) || {}, bokom = Math.abs(Math.round((+it.rot || 0) / 90)) % 2 === 1;
+      var w = +it.w || +k.w || 60, d = +it.d || +k.d || 60;
+      return Math.abs(x - it.x) < (bokom ? d : w) / 2 + 25 && Math.abs(y - it.y) < (bokom ? w : d) / 2 + 25;
+    });
+  }
+  function vybratMesto() {                                  // самое дальнее свободное место пола, которое сейчас видно
+    var v = allVariants()[cur], R = v && D.rooms_geo && D.rooms_geo[roomIdOf(v)];
+    if (!R) return null;
+    var cam = kadr.cam, W = kadr.el.clientWidth, H = kadr.el.clientHeight, r = kadr.el.getBoundingClientRect(), vse = [];
+    for (var x = 40; x <= R.w - 40; x += 20) for (var y = 40; y <= R.d - 40; y += 20) {
+      var e = !zanyato(x, y) && naEkrane(cam, x / 100, y / 100, W, H);
+      if (e && e.x > 50 && e.x < W - 50 && e.y > 110 && e.y < H - 140) vse.push({x: x / 100, z: y / 100, ex: e.x, ey: e.y, d: Math.hypot(x / 100 - cam.position.x, y / 100 - cam.position.z)});
+    }
+    vse.sort(function (a, b) { return b.d - a.d; });
+    for (var i = 0; i < vse.length && i < 30; i++) if (LIVE.scene.itemAt(r.left + vse[i].ex, r.top + vse[i].ey) < 0) return {x: vse[i].x, z: vse[i].z, komnata: roomIdOf(v)};
+    return null;
+  }
+  function razvorot(pokazat) {
+    if (!razv) {
+      if (!pokazat) return;
+      razv = document.createElement('div');
+      razv.className = 'pokaz-razv';
+      var b = document.createElement('button'), x = document.createElement('button');
+      b.type = x.type = 'button';
+      b.textContent = PO_EN ? '↻ Turn around' : '↻ Развернуться';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', PO_EN ? 'Close' : 'Закрыть');
+      b.onclick = function () { razvorot(false); if (LIVE.scene && LIVE.scene.turn) LIVE.scene.turn(180); };
+      x.onclick = function () { razvorot(false); };
+      razv.append(b, x);
+      document.body.appendChild(razv);
+    }
+    clearTimeout(razvT);
+    razv.classList.toggle('on', pokazat);
+    if (pokazat) razvT = setTimeout(function () { razv.classList.remove('on'); }, 2000);
+  }
+  function peremestilsya() {
+    if (!ponyal) { ponyal = true; try { localStorage.setItem(TOCHKA_KLYUCH, '1'); } catch (e) {} }
+    setTimeout(function () { if (vProgulke()) razvorot(true); }, 700);   // сначала дойти, потом предлагать развернуться
+  }
+  function progulka() {
+    var est = vProgulke(), cam = est && kadr.cam;
+    if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
+    if (tap && Math.hypot(cam.position.x - tap.x, cam.position.z - tap.z) > 0.15) { tap = null; peremestilsya(); }
+    if (!est) razvorot(false);
+    var vidno = est && !ponyal && VW.sel == null;
+    if (vidno && (!tochkaTam || tochkaTam.komnata !== roomIdOf(allVariants()[cur]))) tochkaTam = vybratMesto();
+    var e = vidno && tochkaTam && naEkrane(cam, tochkaTam.x, tochkaTam.z, kadr.el.clientWidth, kadr.el.clientHeight);
+    if (!e || e.x < 10 || e.x > kadr.el.clientWidth - 10 || e.y < 70 || e.y > kadr.el.clientHeight - 60) { if (tochka) tochka.hidden = true; return; }
+    if (!tochka) {
+      tochka = document.createElement('div');
+      tochka.className = 'pokaz-tochka';
+      var i = document.createElement('i'), s = document.createElement('span');
+      s.textContent = PO_EN ? 'Tap here to walk' : 'Сюда можно тапнуть';
+      tochka.append(i, s);
+      document.body.appendChild(tochka);
+    }
+    var r = kadr.el.getBoundingClientRect();
+    tochka.hidden = false;
+    tochka.style.left = Math.round(r.left + e.x) + 'px';
+    tochka.style.top = Math.round(r.top + e.y) + 'px';
+  }
+  // тап по кадру (не поворот пальцем и не кнопка): запоминаем, где стояли, — сдвинулись после него, значит переместились
+  addEventListener('pointerdown', function (e) {
+    nazhal = e.isTrusted && vProgulke() && e.target.closest && e.target.closest('#shot') && !e.target.closest('button,a,.vcard') ? {x: e.clientX, y: e.clientY} : null;
+  }, true);
+  addEventListener('pointerup', function (e) {
+    if (nazhal && Math.hypot(e.clientX - nazhal.x, e.clientY - nazhal.y) < 10) tap = {t: Date.now(), x: kadr.cam.position.x, z: kadr.cam.position.z};
+    nazhal = null;
+  }, true);
+
   function fon() {
     var s = window.__vidyKvartiry && window.__vidyKvartiry.state(), top = !!(s && s.open && s.style !== 'walk');
     novye = novye.filter(function (sc) { var g = zemlya(sc); if (g) { sceny.push({sc: sc, g: g}); if (sceny.length > 3) sceny.shift(); } return !g; });
@@ -127,9 +228,11 @@
     risovalki.forEach(function (r) {
       var p = r.domElement && r.domElement.parentNode;
       if (p && p.id === 'vkStage' && !r.pokazVpis) kryuchok(r);
+      if (p && !r.pokazKadr && r.domElement.closest('#shot')) slushat(r);
       if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
     });
     knopki();
+    progulka();
     var zum = document.getElementById('pokazZum');
     if (zum && zum.hidden === top) zum.hidden = !top;
     if (sverhuGotov()) {                                   // вошли во «3D вид» или сменился размер экрана — вписать заново

@@ -74,3 +74,14 @@
 .pokaz-vid.pokaz-plan [data-pen] { display: none !important; }   /* значок правки ✎ клиенту не показываем */
 .pokaz-magazin .vcard .pokaz-vmag { display: block; width: 100%; height: 40px; margin: 8px 0 0; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; }
 .pokaz-magazin .vcard .pokaz-vmag[hidden] { display: none; }
+
+/* Прогулка (TG 3361): точка на полу «сюда можно тапнуть» и кнопка «Развернуться» после перемещения */
+.pokaz-tochka{position:fixed;z-index:2000;pointer-events:none;width:0;height:0}
+.pokaz-tochka[hidden]{display:none}
+.pokaz-tochka i{position:absolute;left:-17px;top:-10px;width:34px;height:20px;border-radius:50%;background:rgba(232,128,56,.95);animation:pokazPuls 1.6s ease-out infinite}
+.pokaz-tochka span{position:absolute;bottom:22px;left:0;transform:translateX(-50%);white-space:nowrap;padding:7px 12px;border-radius:999px;background:rgba(28,22,20,.74);color:#fff;font:600 13px/1.2 system-ui,sans-serif}
+@keyframes pokazPuls{0%{box-shadow:0 0 0 0 rgba(232,128,56,.6)}100%{box-shadow:0 0 0 24px rgba(232,128,56,0)}}
+.pokaz-razv{position:fixed;z-index:2000;left:50%;bottom:120px;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(28,22,20,.8);white-space:nowrap;opacity:0;visibility:hidden;transition:opacity .6s,visibility 0s .6s}
+.pokaz-razv.on{opacity:1;visibility:visible;transition:opacity .2s}
+.pokaz-razv button{height:38px;border:0;border-radius:999px;background:transparent;color:#fff;font:600 14px/1 system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.pokaz-razv button+button{width:38px;padding:0;opacity:.75}
