@@ -475,3 +475,9 @@ def test_predel_peredelok_na_tovar_po_vsem_konvejeram(tmp_path, monkeypatch):
     sosed('k3', [zapis(3)])
     r, pochemu, okonchatelno = reshenie()
     assert r is None and okonchatelno and 'брак окончательный: переделок уже 3 по всем конвейерам' in pochemu, pochemu
+
+
+@pytest.mark.parametrize('kod', ['dyra', 'net_polki', 'perekos', 'lishnij_kusok', 'visyashchaya_nozhka'])
+def test_kod_posle_slova_brak_uznayotsya(kod):
+    """14.12: шаг постановки пишет «брак: <код>: …» — такие отказы молча уходили в «причина вне словаря» и не переделывались."""
+    assert V.klassificirovat('forma', f'брак: {kod}: форма: проверка не пройдена', {}) == kod
