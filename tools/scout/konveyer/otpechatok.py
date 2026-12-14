@@ -18,7 +18,7 @@ SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VYKL_ENV = 'KONVEYER_BEZ_OTPECHATKA'     # выключатель (или dop['bez_otpechatka']): остаётся ручная `versiya`
 # прогон, паспорт, деньги, замки, диск, страницы: модель от них не меняется. kodom/list/pozy сюда не входят — они её строят.
 SLUZHEBNYE = {'__init__', 'chistka', 'dorogi', 'kontrakt', 'na_uzle', 'otpechatok', 'pamyat', 'partiya', 'pasport', 'povtor', 'run', 'schet', 'shag_salad', 'stranica',
-              'stranica_konvejerov', 'sverka_etalon', 'sverka_razmera', 'tarif', 'vorota', 'zamok', 'zapas', 'zhurnal_tovara',
+              'stranica_konvejerov', 'sverka_etalon', 'sverka_razmera', 'tarif', 'vorota', 'zamok', 'zapas', 'zapusk_chastej', 'zhurnal_tovara',
               'env_keys', 'remlab_tmp', 'disk_guard', 'heavy_slot', 'opus_agent', 'uchetki', 'openai_budget'}
 SPISOK = os.path.join(SCOUT, 'konveyer', 'zavisit.json')
 _FAJL = re.compile(r'[\'"/]([A-Za-z0-9_.-]+\.(?:json|mjs))[\'"]')

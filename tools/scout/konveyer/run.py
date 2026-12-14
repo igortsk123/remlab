@@ -715,7 +715,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
         t0 = time.time()
-        zamena = (lambda *a: VZ.zamenit(*a, log=log)) if imya == 'gen' else None       # Salad не дал машину → та же пачка на Clore (P-072)
+        zamena = (lambda *a, sh=imya: VZ.zamenit(*a, log=log, shag=sh)) if imya in VZ.KLYUCHI else None   # Salad не дал машину → та же пачка на Clore (P-072)
         otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst, zamena)
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)

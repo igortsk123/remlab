@@ -264,11 +264,15 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     """(исходник воркера, env.sh, start.sh) из тела группы Salad: ровно то, что запустил бы Salad, включая список весов mv и pip-пины."""
     c = telo_salad['container']
     env = dict(c.get('environment_variables') or {})
-    if 'TRIAL_WORKER_Z' not in env:
-        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z)')
-    src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
+    komanda = c.get('command') or []
+    if 'KIT_WORKER_Z' in env and komanda[1:-1] == ['-u', '-c']:      # общий набор (`kit_worker.bundle`): код — в env, команда — загрузчик его же
+        src, pre, python = komanda[-1].encode(), '', komanda[0]
+    elif 'TRIAL_WORKER_Z' in env:
+        src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
+        pre, python = razobrat_komandu(komanda)
+    else:
+        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z / KIT_WORKER_Z)')
     env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items() if k not in NE_NUZHNY)
-    pre, python = razobrat_komandu(c.get('command'))
     start_sh = ('cd /opt/w || exit 1\n' + OKRUZHENIE_OBRAZA + '. ./env.sh\nmkdir -p "${HF_HOME:-/data/hf}" "${OUT_DIR:-/data/out}"\n' + SVOY_VENV
                 + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n')
     return src, env_sh, start_sh
@@ -520,8 +524,9 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
-                 derzhat: bool = False, prezhniy: dict | None = None):
+                 derzhat: bool = False, prezhniy: dict | None = None, karta: str = ''):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
+        self.karta = karta                                                  # пусто — `karta` из настроек
         self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
         self.cena_h = prezhniy['cena_h'] if prezhniy else CA.cena_v_sutki(server) / 24.0   # цена держимого заказа — с аренды
         if cap_usd <= 0:
@@ -725,7 +730,7 @@ class CloreMashina:
         m = re.search(r'^([^,\n]+),\s*(\d+)\.', out, re.M) if rc == 0 else None
         n = nastrojki()
         minimum = int(n['drayver_min'])
-        if m and model_karty(n['karta']) in m[1] and int(m[2]) >= minimum:
+        if m and model_karty(self.karta or n['karta']) in m[1] and int(m[2]) >= minimum:
             return True
         self.karta_sboy += 1
         if not m and self.karta_sboy < KARTA_SBOEV_MAX:
@@ -852,7 +857,7 @@ class HodGateway:
                 self.m.otmetit_hod('health', (d.get('phase'), (d.get('progress') or {}).get('hf_gb'), d.get('warm')))
             elif path.startswith('/job/') and isinstance(d, dict):
                 self.m.otmetit_hod('job', (path, d.get('status'), d.get('stage'), d.get('step')))
-            elif path == '/generate' or path.startswith('/glb/'):
+            elif path in ('/generate', '/run') or path.startswith(('/glb/', '/file/')):
                 self.m.otmetit_hod('rezultat', (method, path, self.m.clock()))
         return code, d
 
@@ -862,8 +867,11 @@ class CloreMG:
     API = CA.API
     svoy_predel = True                                 # `kit_driver.api_retry`: ворота машин Salad не спрашивать — свои (`proverit_vorota`)
 
-    def __init__(self, m: CloreMashina, base_mg, stop_serii=None):
+    def __init__(self, m: CloreMashina, base_mg, stop_serii=None, tarif: tuple | None = None):
         self.m, self.base, self.stop_serii, self.sozdana = m, base_mg, stop_serii, False
+        if tarif:                                          # (карта профиля, тариф) — `kit_driver.gpu_class` берёт цену отсюда, а не у Salad
+            karta, tier = tarif
+            self.gpu_items = lambda: [{'name': karta, 'id': 'clore', 'prices': [{'priority': tier, 'price': m.cena_h}]}]
 
     def env_from_file(self) -> None:
         self.base.env_from_file()
@@ -943,12 +951,24 @@ class BezSalad:
         return f'Clore: {self.m.prichina}' if self.m.prichina else ''
 
 
-def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
-    """`trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе, кроме «держать» (`m.derzhat`)."""
+def _progon_nabora(a, m: CloreMashina, base_mg, spec, image_gib=None, **run_kw) -> int:
+    """Проба общего набора (`kit_driver`: «части») на машине Clore — тот же цикл, что на Salad. Заказ снимается при любом исходе."""
+    import kit_driver as KD
+    prof = KD.resource_profile(spec.work_type)
+    a.probe_cap = a.cap                                    # до первого задания — тот же потолок (по деньгам машину не гасим)
+    a.reuse, a.tier_fallback, a.disk_guard = None, False, False      # группы, лестница тарифов и пересадка по диску — про Salad
+    mg = CloreMG(m, base_mg, KD.series_stop_reason, tarif=(prof['card'], a.tier))
+    run_kw = {k: v for k, v in run_kw.items() if v is not None}
+    return KD._run_probe_once(a, mg, CloreBR(m, a), spec, gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
+                              ledger=lambda rec: None, **run_kw)          # деньги Clore пишет свой rashod.tsv
+
+
+def zapusk(a, m: CloreMashina, base_mg, spec=None, **run_kw) -> int:
+    """`spec` задан — проба общего набора; без него — `trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе, кроме «держать» (`m.derzhat`)."""
     a.max_min = BEZ_PREDELA_MIN                            # `--max-min` у `run()` — про аренду Salad; здесь каким бы ключ ни пришёл, не применяется
     import kit_driver as KD
     import trellis_trial as TT
-    prof = KD.resource_profile(TT.WORK_TYPES.get(a.model, ''))
+    prof = KD.resource_profile(spec.work_type if spec else TT.WORK_TYPES.get(a.model, ''))
     if name_of(a) != m.name:
         raise CloreOtkaz(f'имя машины {m.name} ≠ имя прогона {name_of(a)}')
     bylo_card, bylo_ceny, cap = dict(TT.CARD), dict(TT.LIVE_PRICES), a.cap
@@ -960,8 +980,11 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     mg = CloreMG(m, base_mg, KD.series_stop_reason)
     out = None
     try:
-        rc = TT.run(a, mg, CloreBR(m, a), gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
-                    driver_gate=lambda name, bad: KD.DriverGate(name, bad, max_culls=0), **run_kw)      # негодный драйвер — гасим, не «пересаживаем»
+        if spec:
+            rc = _progon_nabora(a, m, base_mg, spec, **run_kw)
+        else:
+            rc = TT.run(a, mg, CloreBR(m, a), gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
+                        driver_gate=lambda name, bad: KD.DriverGate(name, bad, max_culls=0), **run_kw)      # негодный драйвер — гасим, не «пересаживаем»
         out = a.out
     finally:
         if not KD.stop_until_verified(m.snyat, m.name, say, m.sleep, m.clock):
@@ -977,7 +1000,8 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
             d = json.load(f)
         d.update(ploshchadka='clore', order_id=m.oid, server=m.server['id'], cap_usd=cap, cost_usd_est=round(m.stoimost_progona(), 3),
                  stop_verified=m.snyat_ok or m.ostavlena, derzhim=m.ostavlena)
-        if any(j.get('status') == 'done' for j in d.get('jobs') or []):
+        zadaniya = d.get('jobs') or []                                        # у набора — словарь «ключ → итог», у trellis — список
+        if any(j.get('status') == 'done' for j in (zadaniya.values() if isinstance(zadaniya, dict) else zadaniya)):
             m.sdelano = True
             with zamok(m.papka):
                 podryad_zapisat(m.papka, m.osnova, 0)                          # работа сделана — счёт заказов подряд с нуля
@@ -1003,7 +1027,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
         if prezhniy:
             server = prezhniy['server_karta']
         else:
-            server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
+            server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, gpu=kw_m.get('karta') or None, papka=papka)
             if server is None:
                 say(net_mashiny())
                 break
@@ -1090,7 +1114,7 @@ def snyat_derzhimye(osnova: str, papka: str, klient, clock=time.time) -> int:
 
 
 def name_of(a) -> str:
-    return f'trial-{a.model}-{a.suffix}'
+    return getattr(a, 'imya_progona', None) or f'trial-{a.model}-{a.suffix}'
 
 
 # ——— из конвейера: `trial` с ключами trellis_trial.py ———
@@ -1176,8 +1200,45 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         TT.run_auto, sys.argv = bylo_run, bylo_argv
 
 
+def parts(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) -> int:
+    """Шаг «части» на Clore: ключи — те же, что у `salad/parts/parts_trial.py` (разбирает их его же `main`). Карта — из профиля `parts_segment`, а не из
+    настроек: образ частей не поддерживает RTX 5090."""
+    klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
+    papka = os.path.expanduser((mashina_kw or {}).get('papka') or PAPKA)
+    if '--stop-only' in argv:
+        return snyat_po_imeni(f"trial-parts-{znachenie(argv, '--model', 'partllm')}-{znachenie(argv, '--suffix', '')}", papka, klient)
+    import kit_driver as KD
+    if os.path.join(SALAD, 'parts') not in sys.path:
+        sys.path.append(os.path.join(SALAD, 'parts'))
+    import parts_trial as PT
+
+    def zamer(a, MG, BR, spec, pull_guard=None) -> int:
+        MG.env_from_file()
+        ok, why, gib = (run_kw.get('image_check') or KD.check_image)(a.image, MG.ghcr_auth())
+        if not ok:
+            say(why)
+            return 2
+        karta = '1x NVIDIA GeForce ' + KD.resource_profile(spec.work_type)['card'].split(' (')[0]
+        c = klient()
+        if not a.apply:
+            s = vybrat_server(c.marketplace(), gpu=karta, papka=papka)
+            say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(papka))}' if s else net_mashiny()) + ', ничего не арендовано')
+            return 0
+        kw_m = dict(mashina_kw or {})
+        kw_m['karta'] = karta
+        if not kw_m.get('pub'):
+            with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
+                kw_m['pub'] = f.read().strip()
+        a.imya_progona = f'{spec.prefix}-{a.suffix}'
+        return zapusk_seriya(a, c, MG, gib, mashina_kw=kw_m, spec=spec, **run_kw)
+
+    return PT.main(argv, probe=zamer)
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['parts']:
+        return parts(argv[1:])
     if len(argv) == 2 and argv[0] == 'storozh':
         return storozh(argv[1], CA.Clore(CA.chitat_klyuch()))
     if argv[:1] == ['trial']:
@@ -1192,7 +1253,7 @@ def main(argv=None) -> int:
             zapisat_json(os.path.join(papka, 'podryad.json'), {})
         say('счёт заказов подряд сброшен')
         return 0
-    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj | sbros', file=sys.stderr)
+    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | parts <ключи parts_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj | sbros', file=sys.stderr)
     return 2
 
 

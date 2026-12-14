@@ -1,6 +1,6 @@
 """Salad не дал машину (no_machine после `zhdat_mashinu_min`) → та же пачка САМА уходит на Clore (P-072, владелец TG 2938/2940).
 
-Одно место для всех конвейеров: `run.py` отдаёт сюда ответ пакетного шага `gen`. Clore не заказывается, когда в кошельке меньше `koshelek_min_usd`
+Одно место для всех конвейеров: `run.py` отдаёт сюда ответ пакетных шагов на машине (`gen`, `forma_t2`, `chasti`). Clore не заказывается, когда в кошельке меньше `koshelek_min_usd`
 (rules/clore.json): строка в журнал и директору «❓ пополнить», товары «ждёт ресурса».
 """
 from __future__ import annotations
@@ -61,20 +61,25 @@ def _zapisat(kontekst, log, stroka: str) -> None:
         pass
 
 
-def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print) -> dict:
-    """`otvet` — {номер: Rezultat} первого вызова. → он же; товары без машины Salad заменены ответом того же пакетного шага на Clore."""
+# у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
+KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
+PODMENY = ('zapusk', 'chasti_zapusk')                                    # подменные драйверы в dop (готовые файлы пачки, проверки)
+
+
+def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print, shag: str = 'gen') -> dict:
+    """`otvet` — {номер: Rezultat} первого вызова шага `shag`. → он же; товары без машины Salad заменены ответом того же пакетного шага на Clore."""
     try:
-        return _zamenit(f_paket, tovary, kontekst, otvet, log)
+        return _zamenit(f_paket, tovary, kontekst, otvet, log, KLYUCHI[shag])
     except Exception as e:  # noqa: BLE001 — сбой замены не стирает уже оплаченные ответы Salad
         log(f'   ❗ замена на Clore не прошла: {type(e).__name__}: {str(e)[:150]}')
         return otvet
 
 
-def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log) -> dict:
+def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, klyuch: str) -> dict:
     dop = kontekst.dop or {}
-    if kontekst.suho or str(dop.get('ploshchadka') or '') == 'clore':
+    if kontekst.suho or str(dop.get(klyuch) or '') == 'clore':
         return otvet
-    if dop.get('zapusk') and 'koshelek_clore' not in dop:       # подменный драйвер (готовые файлы пачки, проверки) — настоящих машин здесь не заказывают
+    if any(dop.get(k) for k in PODMENY) and 'koshelek_clore' not in dop:    # настоящих машин при подменном драйвере не заказывают
         return otvet
     idut = [t for t in tovary if bez_mashiny(otvet.get(t.nomer))]
     if not idut:
@@ -96,7 +101,7 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log) -> dict:
             otvet[t.nomer] = dataclasses.replace(r, prichina=f'{r.prichina}; Clore не заказан: {tekst}')
         return otvet
     _zapisat(kontekst, log, f'Salad машину не дал — та же пачка ({len(idut)} товаров) уходит на Clore; в кошельке {usd:.2f} долл.')
-    vtoroj = dataclasses.replace(kontekst, dop={**dop, 'ploshchadka': 'clore'}, clore_platno=kontekst.potolok > 0)
+    vtoroj = dataclasses.replace(kontekst, dop={**dop, klyuch: 'clore'}, clore_platno=kontekst.potolok > 0)
     try:
         novye = f_paket(idut, vtoroj)
     except Exception as e:  # noqa: BLE001 — сбой Clore не стирает ответ Salad

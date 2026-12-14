@@ -473,5 +473,76 @@ D.tronut(p + '.puls')
 os.utime(p + '.puls', (k() - 700, k() - 700))
 ok('номера в состоянии нет — находит по серверу и снимает только свой', D.storozh(p, c, clock=k, sleep=k.sleep) == 0 and c.cancels == [501] and [o['id'] for o in c.orders] == [1], str(c.cancels))
 
+print('[5] «части» (общий набор kit_driver) на Clore: тот же parts_trial, карта 4090, ключ Salad никуда не уходит')
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', 'salad', 'parts')))
+import kit_driver as KD  # noqa: E402
+import kit_worker as KW  # noqa: E402
+import parts_trial as PT  # noqa: E402
+
+PT.check_faces = lambda glb, faces: {'count_ok': True, 'order_ok': True, 'adj_agree': 1.0}      # настоящая мерка — в test_shag_chasti
+
+
+class PartsGW(FakeGW):
+    def call(self, method, path, body=None, timeout=60, raw=False):
+        if path == '/health':
+            self.n += 1
+            return 200, {'phase': 'ready' if self.n >= 3 else 'loading', 'version': 'v', 'model': 'partllm', 'load_s': 1}
+        if path == '/run':
+            self.jobs[body['job_id']] = 'done'
+            return 202, {}
+        if path.startswith('/job/'):
+            return 200, {'state': 'done', 'results': [{'rc': 0, 'sec_cold': 5, 'n_parts': 3}]}
+        if path.startswith('/file/'):
+            return 200, b'FAJL'
+        return 404, {}
+
+
+class SaladMG(BaseMG):
+    API = 'https://salad.invalid/projects/p'
+
+    def gpu_items(self):
+        return [{'name': PT.CARD, 'id': 'x', 'prices': [{'priority': 'low', 'price': 0.2}]}]
+
+
+def chasti(argv, c, papka, smi='NVIDIA GeForce RTX 4090, 580.95.05'):
+    k = c.k
+    ssh = FakeSSH(c, smi=smi)
+    zaprosy, bylo_get, bylo_mg = [], KD._get_json, sys.modules.get('migrate_groups')
+    KD._get_json = lambda url, h: zaprosy.append(url) or {}
+    sys.modules['migrate_groups'] = SaladMG()
+    try:
+        rc = D.parts(argv, klient=lambda: c, mashina_kw=dict(ssh_factory=ssh, papka=papka, storozh_start=lambda p: None, gateway_cls=PartsGW, clock=k, sleep=k.sleep,
+                                                             pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False),
+                     image_check=lambda img, auth: (True, 'ok', 8.0), slot_check=lambda: None)
+    finally:
+        KD._get_json = bylo_get
+        sys.modules.pop('migrate_groups', None)
+        if bylo_mg is not None:
+            sys.modules['migrate_groups'] = bylo_mg
+    return types.SimpleNamespace(rc=rc, c=c, ssh=ssh, zaprosy=zaprosy)
+
+
+tmp = tempfile.mkdtemp(prefix='cd-')
+open(os.path.join(tmp, 'a.glb'), 'wb').write(b'glb')
+json.dump([{'sid': 'a_1', 'path': os.path.join(tmp, 'a.glb'), 'role': 'диван'}], open(os.path.join(tmp, 'items.json'), 'w'))
+papka, out = os.path.join(tmp, 'clore'), os.path.join(tmp, 'out')
+c = FakeClore(Chasy())
+s4090 = server(21, cena=8.0)
+s4090['specs']['gpu'] = '1x NVIDIA GeForce RTX 4090'
+c.servers = [server(7, cena=5.0), s4090]                                    # 5090 дешевле, но образ частей на ней не работает
+klyuchi = ['--model', 'partllm', '--image', IMG, '--items', os.path.join(tmp, 'items.json'), '--out', out, '--suffix', 't9', '--cap', '0.3', '--max-meshes', '1', '--apply']
+r = chasti(klyuchi, c, papka)
+sp = os.path.join(out, 'summary-trial-parts-partllm-t9.json')
+s = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
+ok('проба прошла: задание сделано, метки скачаны, машина снята', r.rc == 0 and os.path.isfile(os.path.join(out, 'a_1', 'faces.npy')) and c.cancels == [501] and s.get('stop_verified') is True,
+   f'rc={r.rc} {s.get("stopped_by")} {c.cancels}')
+ok('взята 4090 из профиля, а не 5090 из настроек', [b['renting_server'] for b in c.bodies] == [21], str([b['renting_server'] for b in c.bodies]))
+ok('в сводке — Clore и настоящие деньги с заказа', s.get('ploshchadka') == 'clore' and s.get('cost_usd_est', 0) > 0, str({x: s.get(x) for x in ('ploshchadka', 'cost_usd_est')}))
+fajly = {os.path.basename(p): v for p, v in r.ssh.files.items()}
+ok('на машину уехали загрузчик набора и код в env; ключа Salad там нет', fajly.get('worker.py') == KW.BOOT.encode() and b'KIT_WORKER_Z=' in fajly.get('env.sh', b'')
+   and b'SEKRET-SALAD' not in b''.join(fajly.values()) and 'SEKRET-SALAD' not in json.dumps(c.bodies))
+ok('за ценами к площадке с ключом Salad не ходили', not r.zaprosy, str(r.zaprosy))
+ok('--stop-only по тому же суффиксу: снимать нечего — подтверждено', D.parts([*klyuchi[:-1], '--stop-only'], klient=lambda: c, mashina_kw=dict(papka=papka)) == 0)
+
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

@@ -19,6 +19,7 @@ from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import run as RUN  # noqa: E402
 from tools.scout.konveyer import shag_chasti as S  # noqa: E402
 from tools.scout.konveyer import shag_cvet as CV  # noqa: E402
+from tools.scout.konveyer import vzamen_clore as VZ  # noqa: E402
 
 N_GRANEJ = 12                                                    # коробка trimesh: 12 треугольников
 
@@ -385,3 +386,41 @@ def test_u_konvejerov_s_chastyami_svoi_gruppy_salad():
         with open(os.path.join(os.path.dirname(HERE), fajl), encoding='utf-8') as f:
             gruppy[n] = json.load(f)['dop']['chasti_gruppa']
     assert gruppy == {n: f'trial-parts-partllm-{n}' for n in ('k1', 'k3', 'k4', 'k5')} and obshchaya not in gruppy.values()
+
+
+class ZapuskNetSalad(Zapusk):
+    """Salad машину не даёт (сводка no_machine), Clore (`clore_driver.py parts`) — делает."""
+    def __call__(self, cmd, log, env=None, cwd=None):
+        if any(str(c).endswith('clore_driver.py') for c in cmd) or '--stop-only' in cmd:
+            return super().__call__(cmd, log, env, cwd)
+        self.vyzovy.append(cmd)
+        json.dump({'stopped_by': 'no_machine', 'cost_usd_est': 0, 'jobs': {}}, open(os.path.join(cmd[cmd.index('--out') + 1], 'summary-g.json'), 'w'))
+        return 1
+
+
+def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path):
+    t, z, stroki = _tovar(tmp_path), ZapuskNetSalad(), []
+    kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append, ploshchadka='clore')   # `ploshchadka` к3/к4 — про покраску
+    out = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))
+    r = out[t.nomer]
+    zapuski = [c for c in z.vyzovy if '--stop-only' not in c]
+    assert r.status == 'proshla' and r.chisla['vzamen'] and r.dollary_clore == r.dollary == 0.03 and not stroki, r
+    assert len(zapuski) == 2 and 'parts' in zapuski[1] and '--reuse' not in zapuski[1] and '--running-min' not in zapuski[1], zapuski
+    assert not any(str(c).endswith('clore_driver.py') for c in zapuski[0]) and zapuski[0][zapuski[0].index('--running-min') + 1] == '30', zapuski[0]
+    papki = [c[c.index('--out') + 1] for c in zapuski]
+    assert papki[0] != papki[1], papki                                    # оба захода в одну минуту: ответ Salad не читается как ответ Clore
+    assert _otmetka(t)['po_chastyam']
+
+
+def test_clore_bez_podhodyashchej_mashiny_eto_ozhidanie_a_ne_brak(tmp_path):
+    t = _tovar(tmp_path)
+
+    def zapusk(cmd, log, env=None, cwd=None):
+        if '--stop-only' in cmd:
+            return 0
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('12:00:00 подходящей машины нет\n')
+        return 1
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=zapusk, chasti_ploshchadka='clore')).proverit()
+    assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: машину не дали: на Clore подходящей машины нет'), r.prichina
