@@ -209,3 +209,92 @@ def test_bez_braka_pri_neproverennom_rannem_ni_goden_ni_brak(pozdnij):
 def test_otkaz_vhoda_ne_brak_tovara():
     d = {'itog': {'status': 'ne_gotovo', 'prichina': ''}, 'popytki': [], 'shagi': [{'imya': 'put', 'status': 'ne_proshla', 'prichina': 'что-то на входе'}]}
     assert SK.sut_pasporta(NOMER, d, {}, True)[0] == '?'
+
+
+def _versiya_iz_pasporta(d, **kw):
+    vid, pochemu, g = SK.sut_pasporta(NOMER, d, {}, True)
+    return {'vid': vid, 'pochemu': pochemu, 'gruppa': g, 'iz_pasporta': True, 'odobrena': False, 'proverka': '', 'sha': 'a' * 12, **kw}
+
+
+CVET_BRAK = {'imya': 'cvet', 'status': 'ne_proshla', 'prichina': 'брак: цвет'}
+
+
+@pytest.mark.parametrize('itog', ['не проверен', None])
+def test_stroka_cheloveka_bez_resheniya_brak_ne_pryachet(itog):
+    """Директор 13.12: «не проверен» и строка без `itog` — заметка; вид и причина по паспорту, и чужой версии она не портит."""
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    prichina = v['pochemu']
+    z = {'kto': 'директор', 'pochemu': 'не гнали: нет размера', **({'itog': itog} if itog else {})}
+    t = {'versii': {'a': v}, 'pochemu': ''}
+    SK.reshenie(t, v, z)
+    SK.reshenie(t, v, z)                                      # та же строка из двух источников — заметка одна
+    assert v['vid'] == 'brak' and v['proverka'] == '' and not v['odobrena']
+    assert v['pochemu'] == f'{prichina.rstrip(". ")}. Заметка директора: не гнали: нет размера'
+    SK.reshenie(t, None, z)
+    assert not t.get('prezhnee')
+
+
+def test_brak_cheloveka_glavnee_godnogo_pasporta():
+    d = {'itog': {'status': 'gotovo', 'prichina': ''}, 'popytki': [], 'shagi': [{'imya': 'gen', 'status': 'proshla'}]}
+    v = _versiya_iz_pasporta(d)
+    assert v['vid'] == 'ok'
+    SK.reshenie({'versii': {'a': v}, 'pochemu': ''}, v, {'kto': 'директор', 'itog': 'брак', 'pochemu': 'нет ножки'})
+    assert (v['vid'], v['pochemu']) == ('brak', 'нет ножки')
+
+
+def test_godnost_cheloveka_na_novuyu_model_ne_perenositsya():
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    t = {'versii': {'novaya': v}, 'pochemu': ''}
+    SK.reshenie(t, None, {'kto': 'директор', 'itog': 'годен'})
+    assert t['prezhnee']
+    SK.pometit_prezhnee(t)
+    assert v['vid'] == '?'
+
+
+@pytest.mark.parametrize('forma,pripiska', [
+    ({'status': 'ne_provereno', 'prichina': 'форма не проверена: нет ключа'}, SK.FORMA_NE_PROVERENA),      # форму будут гнать снова
+    ({'status': 'ne_provereno', 'prichina': 'глазом: оси карточки переставлены? — решает глаз'}, SK.FORMA_ZHDET_GLAZA),
+    ({'status': 'ne_proshla', 'chisla': {'polosa': 'glazom'}}, SK.FORMA_ZHDET_GLAZA),
+    ({'status': 'proshla'}, None)])
+def test_brak_cveta_pri_nezachtennoj_forme_s_pripiskoj(forma, pripiska):
+    d = {'itog': {'status': 'ne_gotovo', 'prichina': ''}, 'popytki': [],
+         'shagi': [{'imya': 'gen', 'status': 'proshla'}, {'imya': 'forma', **forma}, CVET_BRAK]}
+    vid, pochemu, _ = SK.sut_pasporta(NOMER, d, {}, True)
+    assert vid == 'brak' and pochemu.startswith('Цвет не как на фото')
+    assert [s for s in (SK.FORMA_NE_PROVERENA, SK.FORMA_ZHDET_GLAZA) if s in pochemu] == ([pripiska] if pripiska else [])
+
+
+@pytest.mark.parametrize('kto', ['Директор ', ' владелец'])
+def test_kto_s_probelom_ostayotsya_chelovekom(kto):
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    SK.reshenie({'versii': {'a': v}, 'pochemu': ''}, v, {'kto': kto, 'pochemu': 'заметка'})
+    assert v['pochemu'].endswith(f'. Заметка {SK.ZAMETKA_CHYA[kto.strip().lower()]}: заметка')
+
+
+@pytest.mark.parametrize('prezhnee', ['годен', 'брак'])
+def test_ne_proveren_otzyvaet_reshenie_cheloveka_i_vozvraschaet_pasport(prezhnee):
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', {'imya': 'cvet', 'status': 'ne_provereno'}, itog='ne_provereno'))
+    do = (v['vid'], v['pochemu'])
+    t = {'versii': {'a': v}, 'pochemu': ''}
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': prezhnee, 'pochemu': 'прежние слова'})
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'не проверен', 'pochemu': 'модель не поставлена'})
+    assert v['vid'] == do[0] and v['proverka'] == '' and not v['odobrena']
+    assert v['pochemu'] == f'{do[1].rstrip(". ")}. Заметка директора: модель не поставлена'
+
+
+def test_stroka_bez_itoga_reshenie_cheloveka_ne_snimaet():
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    t = {'versii': {'a': v}, 'pochemu': ''}
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'годен', 'pochemu': 'как на фото'})
+    SK.reshenie(t, v, {'kto': 'директор', 'pochemu': 'кромка чуть неровная'})
+    assert v['vid'] == 'ok' and v['pochemu'] == 'как на фото. Заметка директора: кромка чуть неровная'
+
+
+@pytest.mark.parametrize('sha,vid', [('b' * 12, 'ok'), (None, 'ok'), ('a' * 12, 'brak')])
+def test_ne_proveren_o_drugom_fajle_godnost_pokazannoj_ne_snimaet(sha, vid):
+    """Директор 14.12: «годен» по отпечатку показанной модели; прежняя «не проверен» о сырой модели из другого списка идёт позже и только добавляет заметку."""
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    t = {'versii': {'a': v}, 'pochemu': ''}
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'годен', 'sha_glb': 'a' * 12, 'pochemu': 'как на фото'})
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'не проверен', 'pochemu': 'волны на ровной вставке', **({'sha_glb': sha} if sha else {})})
+    assert v['vid'] == vid and v['pochemu'].endswith('. Заметка директора: волны на ровной вставке')
