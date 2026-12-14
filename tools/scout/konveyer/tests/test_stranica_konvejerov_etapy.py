@@ -100,6 +100,10 @@ def test_krashenaya_glavnee_goloj_i_brak_formy_ostaetsya_brakom(tmp_path):
     assert 'Брак: Форма не совпала' in h and 'class=mv' in h
 
 
+def test_sklonenie_tovarov():
+    assert [P.tovarov(n) for n in (1, 2, 5, 11, 12, 21, 104, 111)] == ['1 товар', '2 товара', '5 товаров', '11 товаров', '12 товаров', '21 товар', '104 товара', '111 товаров']
+
+
 def test_model_kodom_ne_schitaetsya_goloj(tmp_path):
     t = P.pustoj_tovar()
     t['versii'] = {'z': _v('z', 1, src=_glb(tmp_path / 'z.glb'), gruppa='zerkalo')}
