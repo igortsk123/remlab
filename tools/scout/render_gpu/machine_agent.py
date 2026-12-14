@@ -45,9 +45,13 @@ def put(name, data):
         return False
 
 
+# отметка готовности: у воркера на Clore своя (`READY_NAME=ready-clore.json`), чтобы площадки не затирали друг друга
+READY_NAME = os.environ.get('READY_NAME') or 'ready.json'
+
+
 def beat():
     STATE['ts'] = round(time.time(), 1)
-    return put('ready.json', json.dumps(STATE, ensure_ascii=False).encode())
+    return put(READY_NAME, json.dumps(STATE, ensure_ascii=False).encode())
 
 
 def gpu_alive():
