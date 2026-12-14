@@ -237,6 +237,8 @@ def main() -> int:
     else:
         mids = [int(r[0]) for r in db(
             'select distinct shop_mid from products where shop_mid is not null') if r and r[0]]
+        import category_map                              # hoff — не Гдеслон: в его поиске этих товаров нет
+        mids = [m for m in mids if m not in category_map.HOFF_SHOPS]
     t0 = time.time()
     total = 0
     errors = 0

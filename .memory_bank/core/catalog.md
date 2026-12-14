@@ -3,7 +3,7 @@ tier: 1
 topic: catalog
 scope: Каталог — фиды, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
-updated: 2026-12-10
+updated: 2026-12-14
 importance: high
 source: manual
 status: working
@@ -25,6 +25,11 @@ API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пуст
 роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236; детское — `rug_kids.py`, `category_map.py:soft_kids`; свет —
 `category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`; защита ВЫКЛ — `tools/scout/rules/component-guard.json`, ждёт миграции 019),
 `in_stock` (`stock_truth.reconcile()`).
+
+**Фид не Гдеслона — hoff (14.12, TG 3157/3160):** партнёрка advcake, **только Москва** (`region=moskva`). Источник — `tools/scout/feed-sources.json`
+(магазин, номер, регион, сеть; адрес фида с ключом вебмастера — только в `.env` под именем `HOFF_FEED_URL`, в git не класть); `hoff_feed.py` (шаг `hoff_feed`) переводит YML в вид выгрузок Гдеслона; роль — по разделу
+(`category_map.py:hoff_role`); проверки Гдеслона (снятие программы, API) и обход страниц (hoff.ru отвечает 401) его пропускают —
+наличие по фиду.
 
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
 (commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 прогона подряд (`missing_runs`) → `archived`.
