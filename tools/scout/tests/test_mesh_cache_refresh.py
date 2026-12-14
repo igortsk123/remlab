@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Кэш мешей службы рендера берёт новую модель из галереи (директор 14.12: снимок рисовал старую модель). Без сети и пакетов."""
+import ast
 import hashlib
 import json
 import os
@@ -109,4 +110,61 @@ assert read(cache('p2')) == SAME_SIZE and read(cache('p2')[:-4] + '.reg') == b'c
 
 assert not [n for n in os.listdir(os.environ['SCENE3D_CACHE']) if '.tmp-' in n], 'остались временные файлы'
 tmp.cleanup()
+
+# ——— смена записи реестра меняет ключ кадра (так вход комнаты берёт меш: `render_input.assets_of` → `mesh_file` → sha256)
+import render_input as RI  # noqa: E402
+
+
+def key_part(sid: str) -> str:
+    out: list = []
+    RI._asset('mesh', f'mesh:{sid}', SI.mesh_file(sid), out)
+    return RI.sha(RI.canon(out))
+
+
+publish({'k1': 'aaaa'}, 4000)
+put(cache('k1'), OLD)
+put(gallery('k1'), OLD)
+before = key_part('k1')
+put(gallery('k1'), NEW)
+assert key_part('k1') == before, 'неопубликованное не должно менять ключ'
+publish({'k1': 'bbbb'}, 5000)
+assert key_part('k1') != before, 'реестр сменился, а ключ кадра прежний'
+
+# ——— СТОРОЖ ЧТЕНИЙ ВЫГРУЗЧИКА (авария 14.12). Прежние проверки не поймали: реестр был временным файлом и без сторожа. Здесь реестр — НАСТОЯЩИЙ файл репозитория
+SCOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+sys.path.insert(0, os.path.join(SCOUT, 'cycles_probe'))
+import read_guard as RG  # noqa: E402
+
+# ① настоящий выгрузчик берёт путь БЕЗ сверки с реестром
+tree = ast.parse(read(os.path.join(SCOUT, 'cycles_probe', 'export_scene.py')).decode('utf-8'))
+wired = [ast.unparse(k.value) for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'DR.HERMETIC.update'
+         for k in n.keywords if k.arg == 'mesh_file' and ast.unparse(k.value) != 'None']
+assert wired == ['SI.mesh_path'], wired
+
+# ② под сторожем выгрузчика этот путь чист, а путь со сверкой — ловится (значит, проверка способна найти аварию)
+del os.environ['SCENE_INPUTS_RUNTIME']
+with open(os.path.join(SI.REPO, 'data', 'flat3d', 'runtime-meshes.json'), encoding='utf-8') as f:
+    real = next(k for k, v in json.load(f)['meshes'].items() if v.get('src_sha') and '/' not in k)
+put(cache(real), OLD)
+put(gallery(real), OLD)
+SI.mesh_file(real)                                  # служба: сверка и отметка — до выгрузчика
+inputs = {'assets': [{'logical': f'mesh:{real}', 'sha256': SI.full_sha(SI.mesh_path(real))}]}
+
+
+def under_guard(lookup) -> list:
+    scene = os.path.join(tmp.name, 'job-' + lookup.__name__, 'scene')
+    os.makedirs(scene)
+    SI._REG.clear()                                 # выгрузчик — свежий процесс: памяти реестра у него нет
+    assert RG.begin(scene, {'hermetic': 1})
+    try:
+        read(lookup(real))
+    finally:
+        report = RG.end(scene)
+    return RI.check_reads_py(inputs, report)
+
+
+assert under_guard(SI.mesh_path) == []
+caught = under_guard(SI.mesh_file)
+assert any('runtime-meshes.json' in b for b in caught), caught
+
 print('passed: 11 случаев')
