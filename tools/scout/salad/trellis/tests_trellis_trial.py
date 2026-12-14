@@ -593,6 +593,22 @@ class OutsideBR(FakeBR):
 
 rc, mg, br, s = go(d, suffix='t5e', br=OutsideBR(running_after=10 ** 6))
 ok('группу погасили снаружи → выходим сразу, не ждём час', s['stopped_by'] == 'stopped_outside' and rc == 1 and br.n < 0.2 * polls, (s['stopped_by'], br.n, polls))
+class GoneBR(FakeBR):
+    """Как OutsideBR, но с 5-го опроса чтение отвечает `kod` без состояния: 404 — группу удалили, 500 — сбой API."""
+    kod = 404
+
+    def group_state(self, name):
+        if self.n >= 5:
+            return self.kod, None, None
+        return 200, ('stopped' if self.n == 0 else 'deploying'), {}
+
+
+rc, mg, br, s = go(d, suffix='t5g', br=GoneBR(running_after=10 ** 6))
+ok('группу удалили снаружи (404) → выходим сразу', s['stopped_by'] == 'stopped_outside' and rc == 1 and br.n < 0.2 * polls, (s['stopped_by'], br.n, polls))
+sboy = GoneBR(running_after=10 ** 6)
+sboy.kod = 500
+rc, mg, br, s = go(d, suffix='t5h', br=sboy)
+ok('чтение группы отвечает 500 — не гашение, ждём машину', s['stopped_by'] != 'stopped_outside' and br.n >= polls, (s['stopped_by'], br.n, polls))
 zhivaya = OutsideBR(running_after=10 ** 6)
 zhivaya.off = False
 rc, mg, br, s = go(d, suffix='t5f', br=zhivaya)
