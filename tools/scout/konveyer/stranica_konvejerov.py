@@ -36,6 +36,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import kodom as KD
 from . import kontrakt as K
 from . import zapas as ZP
 from . import dorogi as DG
@@ -154,6 +155,18 @@ def ne_doshel_slovami(pr: str) -> str:
 def zhdet_glaza(z: dict) -> bool:
     """Шаг не зачтён, но брака нет и файл готов — решает человек."""
     return K.na_proverke(z) or str(z.get('prichina') or '').startswith('глазом:')
+
+
+KOVER_BEZ_RAZMERA = 'Ковёр — плоскостью с фото; нет размера в MCP.'   # не «не дошёл»: ковры в 3D не делаем, не хватает только размера (директор 14.12)
+
+
+def kover_zhdet_razmera(nomer: str, spisok: list, kart: dict) -> bool:
+    """Ковёр, которому не из чего строить плоскость: хоть один паспорт встал на «нет размера», и ни в одном на входе размера нет."""
+    prichiny = [str(S.shag_stop(d).get('prichina') or '') for _, d in spisok]
+    if not (KD.kover((kart.get(nomer) or {}).get('role')) or any(p.startswith('ковёр:') for p in prichiny)):
+        return False
+    s_razmerom = any(((d.get('vhod') or {}).get('razmery') or {}).get(x) for _, d in spisok for x in ('sh', 'g'))
+    return not s_razmerom and any('нет размер' in p for p in prichiny)
 
 
 def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, str]:
@@ -307,6 +320,10 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
                     versiya(t, put, sha(put)).update(vid='?', pochemu=otkaz_slovami(po, nomer), zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
                     break
         _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
+        if all(v.get('zapas') for v in t['versii'].values()) and kover_zhdet_razmera(nomer, spisok, kart):
+            t['pochemu'] = KOVER_BEZ_RAZMERA
+            for v in t['versii'].values():
+                v['pochemu'] = KOVER_BEZ_RAZMERA
 
 
 def prichina_otkaza(o: dict) -> str:
