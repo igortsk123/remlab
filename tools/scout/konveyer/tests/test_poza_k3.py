@@ -603,3 +603,33 @@ def test_disk_polon_na_shvah_k3_ne_krasim(tmp_path, disk_polon):
     _zhdet(r)
     assert 'fasad_shvy.py не запускался' in r.prichina
     assert [os.path.basename(c[1]) for c in komandy] == ['shape_align.py', 'fasad_shvy.py'], 'в покраску не пошли'
+
+
+@pytest.mark.parametrize('svodka,zhdet', [
+    (None, True),                                                                        # драйвер сняли — сводки нет
+    ({'stopped_by': 'no_machine', 'by_sku': {'1:11': {'status': 'not_run'}}}, True),       # машину не дали, задание не запускалось
+    ({'stopped_by': 'done', 'by_sku': {'1:11': {'status': 'not_run'}}}, True),
+    ({'stopped_by': 'done', 'by_sku': {'1:11': {'status': 'failed', 'fail_class': 'uvatlas'}}}, False),   # задание на машине упало — отказ товара
+])
+def test_kraska_bez_mashiny_zhdet_a_ne_brak(tmp_path, monkeypatch, svodka, zhdet):
+    def zapusk(cmd, log, env, cwd):
+        if '--stop-only' not in cmd and svodka is not None:
+            out = cmd[cmd.index('--out') + 1]
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, 'summary-trial-x.json'), 'w', encoding='utf-8') as f:
+                json.dump(svodka, f)
+        return 0
+
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
+    forma = tmp_path / '1_11-1024-43-0.clean.glb'
+    forma.write_bytes(b'f')
+    (tmp_path / (forma.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
+    kontekst = types.SimpleNamespace(dop={'zapusk': zapusk, 'k3_forma': {'1:11': str(forma)}, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    r = G.run_paket([_fake_tovar(tmp_path, '1:11')], kontekst)['1:11']
+    r.proverit()
+    if zhdet:
+        assert r.status == 'ne_provereno' and 'ждёт ресурса' in r.prichina and not r.vyhod
+    else:
+        assert r.status == 'ne_proshla' and 'покраска не вернула модель' in r.prichina and r.vyhod['glb_syroy']

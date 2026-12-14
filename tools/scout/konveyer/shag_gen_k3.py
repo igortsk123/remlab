@@ -415,8 +415,18 @@ def _zapomnit_krasku(x: dict) -> None:
         json.dump({'forma_sha': K.sha_fayla(x['forma'])}, f)
 
 
+def _zadanie_otrabotalo(svodki: list, nomer: str) -> bool:
+    """Задание покраски этого товара дошло до машины и кончилось (упало, либо группа доработала без файла). Нет сводки (драйвер снят) или задание не запускалось — нет."""
+    for s in svodki:
+        status = ((s.get('by_sku') or {}).get(nomer) or {}).get('status')
+        if status in ('failed', 'done') or (status != 'not_run' and s.get('stopped_by') == 'done'):
+            return True
+    return False
+
+
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:
-    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин."""
+    """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин.
+    `x['zhdet']` — краски нет, потому что машина задание не выполнила: это ожидание ресурса, а не отказ товара."""
     clore = G.na_clore(_dop(kontekst))
     nado = []
     for x in tovary:
@@ -428,6 +438,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         G.tolko_low(_dop(kontekst), 'k3_tier_kraski')
 
     def odna(i, pachka):
+        for x in pachka:
+            x['zhdet'] = True                       # остаётся, если пачка упала по дороге к машине
         suf = G._suffix(pachka[0]['k'], 50 + i)
         metka = K.sha_dannyh({x['nomer']: K.sha_fayla(x['forma']) for x in pachka})[:8]      # другая форма — другая папка: прежняя краска под неё не подставится
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}-{metka}')
@@ -445,7 +457,9 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             klyuchi += ['--worker-env', e]
         klyuchi += G.env_ploshchadki(ploshchadka)
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
+        svodki = G._svodki(out)
         for x in pachka:
+            x['zhdet'] = not _zadanie_otrabotalo(svodki, x['nomer'])
             x['dollary'] += vsego / len(pachka)
             if clore:
                 x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
@@ -572,7 +586,11 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     if krasit:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
-        if not x.get('pokr'):
+        if not x.get('pokr') and x.get('zhdet'):
+            d = round(x.get('dollary', 0.0), 4)
+            rez[x['nomer']] = K.ne_provereno('gen к3: ждёт ресурса — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
+                                             chisla={'dollary': d}, dollary=d)
+        elif not x.get('pokr'):
             rez[x['nomer']] = _ne_doshel(x, 'gen к3: покраска не вернула модель — нет результата (журнал k3-kraska)')
         else:
             gotovye.append(x)
