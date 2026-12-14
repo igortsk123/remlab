@@ -56,6 +56,7 @@ def test_net_mashiny_salad_ta_zhe_pachka_na_clore(tmp_path):
     assert vyzovy == [('salad', [N1, N2], False), ('clore', [N1], True)]      # на Clore — только те, кому Salad не дал машину
     assert out[N1].status == 'proshla' and out[N1].dollary_clore == 0.2 and out[N1].chisla['vzamen']
     assert out[N2].status == 'proshla' and not stroki and 'уходит на Clore' in log
+    assert 'из них Clore по замене: 0.20 долл. (товаров 1)' in log
 
 
 def test_koshelek_nizhe_poroga_clore_ne_zovyom(tmp_path):
@@ -125,3 +126,11 @@ def test_porog_i_stroka_direktoru():
     assert puls.stroka_direktoru('❓ пополнить', run=run) == ''
     assert vyzovy[0][1]['input'] == '❓ пополнить' and '[конвейер] ' in vyzovy[0][0][-1] and 'paste-buffer' in vyzovy[0][0][-1]
     assert puls.stroka_direktoru('x', run=lambda *a, **k: types.SimpleNamespace(returncode=3, stderr=''))     # окно занято выбором — причина, не пустая строка
+
+
+def test_k2_est_zamena_na_clore(tmp_path):
+    """otvet-37: у к2 замена есть — тот же образ и окружение Direct3D через драйвер Clore, отдельного текста «к2 без замены» не нужно."""
+    from tools.scout.konveyer import shag_gen_k2 as K2
+    kontekst = K2._k2(K.Kontekst(str(tmp_path), suho=False, potolok=5.0, dop={'ploshchadka': 'clore'}))
+    assert G.drajver_trellis(kontekst.dop)[0] == G.CLORE_DRAJVER and G.obraz_k1(kontekst.dop) == K2.OBRAZ
+    assert kontekst.dop['gen_worker_env']['PIXTEX_D3D_FETCH'] == '1'

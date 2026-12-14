@@ -985,6 +985,7 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                   'potracheno_ranshe': round(ranshe + ranshe_clore, 6),
                   'potracheno_zapusk': round(kontekst.potracheno - ranshe + kontekst.potracheno_clore - ranshe_clore, 6),
                   'potracheno_clore': round(kontekst.potracheno_clore, 6),                # из potracheno; в потолок не входит
+                  'clore_po_zamene': float(kontekst.dop.get('clore_po_zamene') or 0),     # этот запуск: Salad не дал машину → Clore
                   'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),
@@ -1078,7 +1079,7 @@ def main(argv=None) -> int:
     except PT.NeSMain as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 5
-    print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл., '
+    print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл. (из них Clore по замене: {svodka["clore_po_zamene"]:.2f} долл.), '
           f'{"--suho " if a.suho else ""}сводка {os.path.join(kontekst.papka_progona, "svodka.json")}')
     return 0
 

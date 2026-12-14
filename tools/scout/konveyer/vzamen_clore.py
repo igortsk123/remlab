@@ -111,4 +111,9 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log) -> dict:
         if n.status != 'proshla':
             n.prichina = f'после отказа Salad — на Clore: {n.prichina}'
         otvet[t.nomer] = n
+    zameneny = [otvet[t.nomer] for t in idut if otvet[t.nomer].chisla.get('vzamen')]
+    usd_z = sum(r.dollary_clore for r in zameneny)
+    if kontekst.dop is not None:                                        # строка отчёта прогона (директор, по otvet-37)
+        kontekst.dop['clore_po_zamene'] = round(float(kontekst.dop.get('clore_po_zamene') or 0) + usd_z, 4)
+    _zapisat(kontekst, log, f'из них Clore по замене: {usd_z:.2f} долл. (товаров {len(zameneny)})')
     return otvet
