@@ -68,7 +68,9 @@ def test_divan_vysota_iz_stroki_razmery(tekst, v):
     (('https://www.divan.ru/product/krovat-modulnaya-kalvi',), True), (('https://www.divan.ru/product/detskaya-krovat-immi-90',), True),
     (('Диван-кровать Мини',), False), (('Диван кровать Мини',), False), (('Кресло-кровать Рейн',), False), (('Кровать-диван Нильс',), False),
     (('тумба прикроватная', 'Тумба прикроватная Трикси'), False), (('Ящик под кровать',), False), (('Покрывало на кровать',), False), (('Полка над кроватью',), False),
-    (('Стол на основании металл',), False), (('https://www.divan.ru/product/divan-krovat-mini',), False), ((None,), False), ((), False),
+    (('Стол на основании металл',), False), (('https://www.divan.ru/product/divan-krovat-mini',), False), ((None,), False), (('',), False),
+    # известная роль решает одна; нет роли — название
+    (('тумба', 'Кровать + тумба Лео'), False), (('стол', 'Кровать-чердак со столом'), False), (('', 'Кровать Лео'), True), ((None, 'Двуспальная кровать Лео'), True),
     # лицом как диван: спинка вдоль длинной стороны
     (('кровать', 'Кровать выдвижная детская divan.ru Велди 90'), False), (('кровать', 'Выдвижная кровать Рио'), False), (('кровать', 'Кровать-тахта Lancaster 1'), False),
     (('кровать', 'Кровать-софа Porto (левая)'), False), (('Кушетка Марсель',), False), (('кровать', 'https://www.divan.ru/product/krovat-vydvizhnaya-veldi-90'), False),
@@ -81,7 +83,7 @@ def test_veldi_dlina_ostayotsya_shirinoj_a_obychnaya_krovat_net():
     """«Велди» 213×107: спинка вдоль длинной стороны, модель стоит лицом как диван. «Имми» 212×105 — обычная: изголовье 105."""
     tekst = 'Размеры: Длина 213 см х Ширина 107 см х Высота 87 см'
     for nazvanie, sh, g in (('Кровать выдвижная детская divan.ru Велди 90', 213.0, 107.0), ('Детская кровать divan.ru Имми 90', 107.0, 213.0)):
-        r = RS.prochitat('https://www.divan.ru/product/x', lambda u: tekst, ('кровать', None, nazvanie))
+        r = RS.prochitat('https://www.divan.ru/product/x', lambda u: tekst, ('кровать', nazvanie))
         assert (r['razmery']['sh'], r['razmery']['g']) == (sh, g), nazvanie
         ch = [{'name': 'Длина, см', 'value': '213'}, {'name': 'Ширина, см', 'value': '107'}]
         assert (V.razmery_iz_mcp(ch, nazvanie)['sh'], V.razmery_iz_mcp(ch, nazvanie)['g']) == (sh, g), nazvanie
@@ -91,7 +93,7 @@ def test_mcp_i_stranica_chitayut_dlinu_odinakovo():
     ch = [{'name': 'Длина, см', 'value': '217'}, {'name': 'Ширина, см', 'value': '221'}]
     for nazvanie, ozhidaem in (('Кровать Кальви', {'sh': 221.0, 'g': 217.0}), ('Стол Трикси', {'sh': 217.0, 'g': 221.0})):
         mcp = V.razmery_iz_mcp(ch, nazvanie)
-        stranica = RS.razmery_iz_teksta('Размеры: Длина 217 см х Ширина 221 см', RI.krovat(nazvanie))
+        stranica = RS.razmery_iz_teksta('Размеры: Длина 217 см х Ширина 221 см', RI.krovat('', nazvanie))
         assert {o: mcp[o] for o in ozhidaem} == stranica == ozhidaem
 
 
