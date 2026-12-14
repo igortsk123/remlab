@@ -61,4 +61,14 @@
   .pokaz-vid .pg-two:not(.nosrc) .pg-src .pg-img { max-height: calc(100vh - 130px); object-fit: contain; }
 }
 /* 3D вид: вокруг дома — спокойный молочно-серый в тон странице (владелец TG 3356) */
+/* свои надписи загрузки страницы («Собираем квартиру…») прячем: загрузку показывает оболочка (владелец TG 3388) */
+.pokaz-vid #vkLoad, .pokaz-vid #shot .vload { visibility: hidden !important; }
 .pokaz-vid #vkBox, .pokaz-vid #vkStage { background: radial-gradient(130% 95% at 50% 42%, #fbfaf8 0%, #f1efeb 55%, #e3dfd8 100%) !important; }
+/* «+» и «−» в «3D виде» — полупрозрачные, справа под вкладками (TG 3399) */
+.pokaz-vid #pokazZum { position: absolute; right: 10px; top: 60px; z-index: 2147483000; display: flex; flex-direction: column; gap: 10px; }
+.pokaz-vid #pokazZum[hidden] { display: none; }
+.pokaz-vid #pokazZum button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(58, 50, 45, .42); color: #fff; font: 500 24px/44px system-ui, sans-serif; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* «Планировка»: чертёж только смотреть — нажатия до него не доходят (TG 3410); тап открывает его на весь экран */
+.pokaz-vid.pokaz-plan #screen-plan, .pokaz-vid.pokaz-plan #screen-plan * { pointer-events: none !important; }
+.pokaz-vid.pokaz-plan body { cursor: zoom-in; }
+.pokaz-vid.pokaz-plan [data-pen] { display: none !important; }   /* значок правки ✎ клиенту не показываем */

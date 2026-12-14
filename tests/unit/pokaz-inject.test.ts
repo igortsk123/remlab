@@ -5,6 +5,41 @@ const c = chitat();
 const slovar = JSON.parse(c.i18n) as Record<"ru" | "en", Record<string, string>>;
 
 describe("слой показа /try", () => {
+  it("листание «Фото»: полоска суммы переезжает только вместе с комнатой; спрятанная страница 3D её не двигает", () => {
+    const stroka = (s: string) => c.skript.split("\n").find((l) => l.startsWith(s))!;
+    const funkciya = (s: string) => c.skript.slice(c.skript.indexOf(s), c.skript.indexOf("\n}\n", c.skript.indexOf(s)) + 3);
+    const kod = [stroka("const fotos ="), stroka("const vseFoto ="), funkciya("function plashka("), funkciya("function go("), funkciya("function komnataIzTriDe(")].join("\n");
+    const tut = { style: { left: "", width: "" }, before: () => {} };
+    const bar = { dataset: {}, querySelector: () => tut, querySelectorAll: () => [] };
+    const plate = { querySelector: () => bar, children: [{}, {}, bar, {}] };
+    const D = { komnaty: [{ id: "living", cena: 200 }, { id: "bedroom", cena: 100 }], vidy: { foto: ["living", "living", "bedroom", "bedroom"].map((komnata, i) => ({ komnata, src: String(i) })) } };
+    const S = { room: 0, shot: 0, tab: "foto" };
+    const items = (k: { cena: number }) => [k.cena];
+    const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+    let risovat = () => {};
+    const api = new Function("D", "S", "$", "el", "t", "money", "sum", "items", "room", "draw", "PROD", `${kod}\nreturn {go, plashka, komnataIzTriDe};`)(
+      D, S, () => plate, () => ({}), (k: string) => k, String, sum, items, () => D.komnaty[S.room], () => risovat(), null,
+    ) as { go: (n: number) => void; plashka: (all: number[]) => void; komnataIzTriDe: (d: { id: string }) => void };
+    risovat = () => api.plashka(D.komnaty.flatMap(items));
+    risovat();
+    const hod: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const bylo = { left: tut.style.left, room: S.room };
+      api.go(1);
+      expect(tut.style.left !== bylo.left, `шаг ${i + 1}`).toBe(S.room !== bylo.room);
+      hod.push(D.komnaty[S.room]!.id);
+    }
+    expect(hod).toEqual(["living", "bedroom", "bedroom", "living"]);
+    for (const tab of ["foto", "plan"]) {
+      S.tab = tab;
+      api.komnataIzTriDe({ id: "bedroom" });
+      expect(S.room, tab).toBe(0);
+    }
+    S.tab = "interyer";
+    api.komnataIzTriDe({ id: "bedroom" });
+    expect(S.room).toBe(1);
+  });
+
   it("подписи есть на обоих языках, в английских нет русских букв", () => {
     expect(Object.keys(slovar.en).sort()).toEqual(Object.keys(slovar.ru).sort());
     for (const [k, v] of Object.entries(slovar.en)) expect(v, k).not.toMatch(/[А-Яа-яЁё]/);
@@ -46,7 +81,7 @@ describe("слой показа /try", () => {
   it("боевой тур: «Перейти к планировке» не открывает старую вкладку внутри рамки, а уводит оболочку на «План»", () => {
     let nazhali: ((e: unknown) => void) | undefined;
     const poslano: unknown[] = [];
-    const doc = { documentElement: { classList: { add: () => {} } }, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === "click") nazhali ??= f; } };
+    const doc = { documentElement: { classList: { add: () => {}, toggle: () => {} } }, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === "click") nazhali ??= f; } };
     const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: (m: unknown) => poslano.push(m) } };
     try { new Function("window", "document", "location", "addEventListener", "setInterval", c.vid)(win, doc, { origin: "x", search: "" }, () => {}, () => 0); } catch { /* дальше скрипту нужна вся страница */ }
     let ostanovil = 0;
@@ -63,11 +98,11 @@ describe("слой показа /try", () => {
     const poslano: Soob[] = [];
     let tik: (() => void) | undefined;
     const variant = { items: [{ role: "кровать 1", sku: { msid: "1", name: "Bed", price: 100 } }] };
-    const doc = { documentElement: { classList: { add: () => {} } }, addEventListener: () => {}, getElementById: (id: string) => (id === "shot" ? { classList: { contains: () => true } } : null), querySelector: () => null, baseURI: "http://x/" };
+    const doc = { documentElement: { classList: { add: () => {}, toggle: () => {} } }, addEventListener: () => {}, getElementById: (id: string) => (id === "shot" ? { classList: { contains: () => true } } : null), querySelector: () => null, baseURI: "http://x/" };
     const win = { __POKAZ: { q: "lang=en" }, parent: { postMessage: (m: Soob) => poslano.push(m) }, __trText: (t: string) => (t === "кровать" ? "bed" : ""),
       __vidyKvartiry: { has: () => true, state: () => ({ open: false }), close: () => {}, open: () => {} } };
     const stranica = { window: win, document: doc, location: { origin: "x", search: "" }, addEventListener: () => {}, setInterval: (f: () => void) => (tik = f), requestAnimationFrame: () => 0, LANG: "en",
-      allVariants: () => [variant], roomIdOf: () => "bedroom-1", vwOpenVariant: () => {}, vwMode: () => {}, vwItemAt: () => null, D: { apartment_rooms: [{ id: "bedroom-1", kind: "bedroom", titleEn: "Bedroom" }] },
+      allVariants: () => [variant], sceneModule: () => new Promise(() => {}), rtMeshes: () => new Promise(() => {}), roomIdOf: () => "bedroom-1", vwOpenVariant: () => {}, vwMode: () => {}, vwItemAt: () => null, D: { apartment_rooms: [{ id: "bedroom-1", kind: "bedroom", titleEn: "Bedroom" }] },
       items: [], cur: -1, baseRole: (r: string) => r.replace(/\s+\d+$/, ""), itemName: (s: { name: string }) => s.name, toCard: (n: number) => n, VW: { sel: null as number | null } };
     new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
     tik!();
@@ -82,14 +117,18 @@ describe("слой показа /try", () => {
   it("ссылка покупателя: площадь и название на чертеже не правятся; агенту с ключом — как было (TG 3410)", () => {
     const zapusk = (search: string) => {
       const prav = () => "правка";
+      const slushayu: Record<string, (e: unknown) => void> = {};
+      let tolko = false;
       const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} }, areaEdit: prav, areaBind: prav,
         areaLine: () => ({ t: "~12 м² ✎", a: { fill: "#B4531C", "data-area": "living-1", role: "button", tabindex: "0", style: "cursor:pointer" } }) };
-      const stranica = { window: win, document: { documentElement: { classList: { add: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search },
-        addEventListener: () => {}, setInterval: () => 0, requestAnimationFrame: () => 0 };
+      const stranica = { window: win, document: { documentElement: { classList: { add: () => {}, toggle: (_: string, v: boolean) => { tolko = v; } } }, addEventListener: () => {}, getElementById: () => null }, location: { origin: "x", search },
+        addEventListener: (imya: string, f: (e: unknown) => void) => { slushayu[imya] = f; }, setInterval: () => 0, requestAnimationFrame: () => 0 };
       new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
-      return win;
+      slushayu.message!({ origin: "x", source: win.parent, data: { type: "vid", vid: "plan", komnata: "living-1" } });
+      return { ...win, tolkoSmotret: () => tolko };
     };
     const pokupatel = zapusk("?quiz=1");
+    expect([pokupatel.tolkoSmotret(), zapusk(`?k=${"b".repeat(22)}`).tolkoSmotret()]).toEqual([true, false]);
     expect(pokupatel.areaLine()).toEqual({ t: "~12 м²", a: { fill: "#B4531C", "text-decoration": "none" } });
     expect([pokupatel.areaBind(), pokupatel.areaEdit()]).toEqual([undefined, undefined]);
     const agent = zapusk(`?k=${"a".repeat(22)}`);
@@ -101,7 +140,7 @@ describe("слой показа /try", () => {
     const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} },
       outcomeTxt: (id: string) => (id === "living-1" ? "не разобрана" : "нет входа"),
       vwRotPlace: (...a: unknown[]) => { ceny.push(a[7] as number); return null; } };
-    const stranica = { window: win, document: { documentElement: { classList: { add: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search: "" },
+    const stranica = { window: win, document: { documentElement: { classList: { add: () => {}, toggle: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search: "" },
       addEventListener: () => {}, setInterval: () => 0, requestAnimationFrame: () => 0, LANG: "ru", unreadShort: () => "не разобрана", unreadTxt: () => "Не удалось разобрать эту комнату на плане",
       vwItemAt: () => ({}), skuOf: () => ({ price: 17990 }), VW: { sel: 0 } };
     new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));

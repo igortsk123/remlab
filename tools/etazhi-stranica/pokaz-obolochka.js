@@ -53,23 +53,38 @@ function src3d() {
   return u.href;
 }
 
+// загрузка 3D: сколько загружено сообщает страница 3D; долго или не вышло — кнопка «Повторить»
+let gz = {}, gzOt = 0, gzTik = 0;
+function gruzka() {
+  const tri = S.tab === 'tur' || S.tab === 'interyer', svoy = gz.vid === S.tab, box = $('gruz');
+  box.hidden = !tri || (svoy && gz.gotovo);
+  if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
+  if (!gzOt) { gzOt = Date.now(); gzTik = setTimeout(gruzka, 60500); }
+  const beda = svoy && gz.oshibka, pct = svoy ? gz.pct : 0;
+  $('gtext').textContent = t(beda ? 'nevyshlo' : 'gruzim');
+  $('gpol').style.width = Math.max(4, pct) + '%';
+  $('gschet').textContent = !beda && svoy && gz.m ? `${gz.n} ${t('iz')} ${gz.m}` : '';
+  $('gpovtor').textContent = t('povtor'); $('gpovtor').hidden = !beda && Date.now() - gzOt < 60000;
+}
+
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
   const bylSkryt = pan.hidden;
-  pan.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : gotovo;
+  pan.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : true;
   no.textContent = t(foto ? 'nofoto' : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
     if (img.getAttribute('src') !== src) { img.onload = seredina; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
   }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
-    if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; no.hidden = false; }
+    if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
   $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length || (!PROD && !fotos().length);   // на показе снимать нечем: страница 3D заказала бы рендер на машине — кнопка только там, где снимок комнаты уже есть   // фото снимает страница 3D — только в комнате с мебелью
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
+  gruzka();
   Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
 }
 
@@ -301,6 +316,7 @@ $('snap').onclick = () => {                 // «Сделать фото» — �
   if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
 };
 $('next').onclick = () => go(1);
+$('gpovtor').onclick = () => { $('d3').dataset.lang = ''; drawView(); };
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('veil').hidden = true; $('card').hidden = true; } });
@@ -315,8 +331,18 @@ $('ssyl').onclick = async () => {   // агенту: ссылка для пок�
     b.textContent = t('copied'); setTimeout(() => { b.textContent = t('ssylka'); }, 2200);
   } catch (e) { if (e.name !== 'AbortError') window.prompt(t('ssylka'), url); }
 };
+// Человек прошёл в другую комнату в 3D. На «Фото» и «Планировке» страница 3D спрятана — оттуда комнату (а с ней полоску суммы)
+// она не двигает: полоска переезжает только вместе с тем, что человек видит (TG 3412).
+function komnataIzTriDe(d) {
+  if (S.tab === 'foto' || S.tab === 'plan') return;
+  const i = D.komnaty.findIndex(x => x.id === d.id);
+  const vid = d.vid === 'interyer' ? d.vid : S.tab;
+  if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
+}
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
-  if (e.origin !== location.origin || e.source !== $('d3').contentWindow || !e.data) return;
+  if (!D || e.origin !== location.origin || !e.data) return;
+  if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
+  if (e.source !== $('d3').contentWindow) return;
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
@@ -330,14 +356,12 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     return;
   }
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
+  if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
   if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
-  if (e.data.type !== 'komnata') return;
-  const i = D.komnaty.findIndex(x => x.id === e.data.id);
-  const vid = e.data.vid === 'interyer' ? e.data.vid : S.tab;
-  if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
+  if (e.data.type === 'komnata') komnataIzTriDe(e.data);
 });
 
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку

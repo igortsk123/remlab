@@ -34,6 +34,10 @@
     "back": "Назад",
     "rakurs": "Ракурс",
     "etakom": "Эта комната",
+    "gruzim": "Подождите, загружаю…",
+    "iz": "из",
+    "nevyshlo": "3D не загрузилось",
+    "povtor": "Повторить",
     "chip": "Мебель и отделка",
     "svernut": "Свернуть"
   },
@@ -72,6 +76,10 @@
     "back": "Back",
     "rakurs": "View",
     "etakom": "This room",
+    "gruzim": "Please wait, loading…",
+    "iz": "of",
+    "nevyshlo": "3D didn’t load",
+    "povtor": "Try again",
     "chip": "Furniture and finishes",
     "svernut": "Collapse"
   }
