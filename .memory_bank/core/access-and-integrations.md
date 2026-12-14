@@ -3,7 +3,7 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-11-30
+updated: 2026-12-14
 importance: high
 source: manual
 status: working
@@ -33,11 +33,9 @@ review_after: 2027-01-09
 
 ## Прочие доступы (детали — `../domain/integrations.md`)
 - **Мост мешей DEV↔прод:** `MESH_REVIEW_SECRET` + `MESH_REVIEW_MACHINE_TOKEN` — Tier 2.
-- **SaladCloud + GHCR (31.08):** GPU под меши вместо fal; орг `prodstore`/`dmodel`, ключи в
-  `_secrets/`, образ только digest'ом. События машин — `log-entries` (бесплатно, [[mesh-pool]] Tier 2 § 6). Грабли API — ADR-0137.
-  GHCR — единственная копия образа (ADR-0232), вход `GHCR_TOKEN` (Tier 2). `HF_TOKEN` (DINOv3, 18.11) — Tier 2 § env_keys.
-- **RunPod (19.11):** карты ≥40 ГБ — Tier 2.
-- **GitHub CI (19.11):** ключ чтения Actions до ≈17.02.2027 — Tier 2.
+- **SaladCloud + GHCR (31.08):** GPU под меши; орг `prodstore`/`dmodel`, образ только digest'ом; события — `log-entries` ([[mesh-pool]]); грабли — ADR-0137.
+  GHCR — единственная копия образа (ADR-0232); `GHCR_TOKEN`, `HF_TOKEN` — Tier 2 § env_keys.
+- **Clore.ai (13.12)** — запас GPU к Salad, публичные образы; **RunPod (19.11)** — карты ≥40 ГБ; **GitHub CI** — ключ Actions до ≈17.02.2027; всё — Tier 2.
 - **Гдеслон (03.09):** фиды первичны, API — комиссия; связь по `article` (id округлён) — ADR-0171.
 - **divan.ru MCP (10.12)** — Tier 2.
 - **Telegram `@remlabservice_bot`:** токен в `tools/scout/.env.alert` (+ сторож каталога на сервере); клиентский бот, UptimeRobot — Tier 2.
