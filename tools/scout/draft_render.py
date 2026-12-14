@@ -2944,7 +2944,7 @@ def _scene3d_glb(sid: str) -> str | None:
     os.makedirs(SCENE3D_CACHE, exist_ok=True)
     dst = os.path.join(SCENE3D_CACHE, sid + '.glb')
     try:
-        import scene_inputs                               # в образе draft модуля может не быть (там и галереи нет)
+        import scene_inputs                               # в образе draft галереи нет — кэш там не меняется
         scene_inputs.sync_mesh(sid)                       # модель в галерее сменилась — кэш берёт новую
     except ImportError:
         pass

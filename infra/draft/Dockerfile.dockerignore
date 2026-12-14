@@ -28,6 +28,7 @@
 !tools/scout/log_stamp.py
 !tools/scout/refs_check.py
 !tools/scout/env_keys.py
+!tools/scout/scene_inputs.py
 !tools/scout/orient_policy.py
 !tools/scout/styles.json
 !tools/scout/rug_mask.py
