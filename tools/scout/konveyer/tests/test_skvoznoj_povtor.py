@@ -4,6 +4,7 @@
     python3 -m pytest tools/scout/konveyer/tests/test_skvoznoj_povtor.py"""
 import json
 import os
+import pathlib
 import sys
 
 import pytest
@@ -13,7 +14,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', '..', '..')))
 try:
     from tools.scout.konveyer import povtor  # noqa: F401
-    import test_shag_put_gen as TP
+    import test_shag_put_gen as TP  # noqa: E402
+    import test_sverka_razmera as TSR
 except ImportError as e:                                                         # ветки konv-povtor / konv-salad не в сборке
     pytest.skip(f'нет povtor.py или put/gen в сборке: {e}', allow_module_level=True)
 
@@ -35,7 +37,7 @@ def _forma_otkazyvaet_odin_raz(chisl):
         if len(chisl) == 1:
             return K.Rezultat('ne_proshla', prichina='perekos: перекос 14°')
         p = t.novyj_put('glb')
-        open(p, 'wb').write(b'forma-ok')
+        TSR._glb(pathlib.Path(p), (TP.RAZ['sh'], TP.RAZ['v'], TP.RAZ['g']))     # настоящий GLB в размере карточки: «готово» это проверяет
         return K.Rezultat('proshla', vyhod={'glb': p})
     return forma
 
