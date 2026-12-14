@@ -8,6 +8,7 @@
 • Временные файлы тяжёлых шагов — на диске, не в /tmp (tmpfs с квотой: 12.12 форма на модели 50 МБ падала «Disk quota exceeded»).
 Заявка шага — `pamyat_gb` в shagi.json (0 — без слота и без процесса), иначе по модулю из `PO_UMOLCHANIYU`. `KONVEYER_PAMYAT=0` — выключить всё (тесты)."""
 import dataclasses
+import glob
 import multiprocessing
 import os
 import re
@@ -87,6 +88,24 @@ def _v_detyah(modul: str, tovar, kontekst, kanal):
     kanal.close()
 
 
+SROK_SHAGA_S = 7200                                    # общий срок местного тяжёлого шага одного товара; дольше — завис
+SROK_VYHODA_S = 60                                     # ответ получен — столько ждём, пока процесс выйдет сам
+
+
+def _potomki(pid: int) -> list:
+    """PID всех потомков процесса (/proc/<pid>/task/*/children): Blender, очередь тяжёлого. Только по родству — не по имени."""
+    out = []
+    for f in glob.glob(f'/proc/{pid}/task/*/children'):
+        try:
+            with open(f, encoding='ascii') as fh:
+                deti = [int(x) for x in fh.read().split()]
+        except (OSError, ValueError):
+            continue
+        for d in deti:
+            out += [d, *_potomki(d)]
+    return out
+
+
 def v_processe(modul: str, tovar, kontekst):
     """Шаг `modul.run(tovar, kontekst)` в отдельном свежем процессе → Rezultat; None — передать нечем (несериализуемое в dop), считать в своём процессе."""
     ctx = multiprocessing.get_context('spawn')
@@ -100,12 +119,29 @@ def v_processe(modul: str, tovar, kontekst):
         peredacha.close()
         return None
     peredacha.close()
+    srok = float(os.environ.get('KONVEYER_SROK_SHAGA_S') or SROK_SHAGA_S)
+    visit = False
     try:
-        rez = priem.recv()
+        visit = not priem.poll(srok)
+        rez = None if visit else priem.recv()
     except (EOFError, OSError):
         rez = None
-    p.join()
+    p.join(0 if visit else SROK_VYHODA_S)
+    if p.is_alive():                                   # завис: свой дочерний процесс снимаем сами, паспорт run.py запишет как обычно
+        potomki = _potomki(p.pid)                      # пока он жив: после его смерти родство по /proc пропадает
+        p.terminate()
+        p.join(SROK_VYHODA_S)
+        if p.is_alive():
+            p.kill()
+            p.join()
+        for d in potomki:
+            try:
+                os.kill(d, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
     priem.close()
+    if visit:
+        return K.ne_provereno(f'сбой шага: не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
     if rez is not None:
         return rez
     kod = p.exitcode or 0
@@ -119,7 +155,7 @@ RC_ZHDET = 75                       # EX_TEMPFAIL: heavy-slot команду н�
 OTKAZ_ENV = 'HEAVY_SLOT_OTKAZ'      # heavy_slot.py пишет сюда причину, только когда команду НЕ запустил
 OTKAZY: list = []                   # (команда, причина) за процесс; потоки машин только дописывают
 _TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
-_NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
+NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
 
 
 class ZhdetResursa(Exception):
@@ -170,8 +206,8 @@ def po_resursu(rezultaty: dict, tovary: list, s_nomera: int) -> dict:
         prichina = next((p for p, kogo in novye if not kogo or t.nomer in kogo), None)
         if prichina is None and _TEKST.search(rez.prichina or ''):
             prichina = 'нет места на диске'
-        if prichina is None and _NET_MASHINY.search(rez.prichina or ''):
-            prichina = 'Salad не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
+        if prichina is None and NET_MASHINY.search(rez.prichina or ''):
+            prichina = ('Clore' if 'на Clore' in rez.prichina else 'Salad') + ' не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
         if prichina is not None:
             out[t.nomer] = zhdet(prichina, rez)
     return out
@@ -198,4 +234,5 @@ def otkaz_pod_slotom(cmd: list, log: str) -> bool:
 
 def cherez_slot(cmd: list, metka: str) -> list:
     """Команда драйвера Salad под лёгким держателем heavy-slot."""
-    return [HEAVY, metka, '--min-gb', str(DRAJVER_GB), '--cores', '1', '--prio', '2', '--short', '--', *cmd]
+    zhdat = int(float(os.environ.get('KONVEYER_ZHDAT_SLOTA_S') or 3600))            # не дождались замка — «ждёт ресурса», а не ожидание без конца
+    return [HEAVY, metka, '--min-gb', str(DRAJVER_GB), '--cores', '1', '--prio', '2', '--short', '--timeout', str(zhdat), '--', *cmd]

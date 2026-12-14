@@ -531,6 +531,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         for x in pachka:
             x['zhdet'] = not _zadanie_otrabotalo(svodki, x['nomer'])
             x['otkaz'] = otkaz if x['zhdet'] else None
+            x['net_mashiny'] = x['zhdet'] and any(s.get('stopped_by') == 'no_machine' for s in svodki)
             x['dollary'] += vsego / len(pachka)
             if clore:
                 x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
@@ -656,6 +657,8 @@ def _bez_mashiny(x: dict, tovar) -> K.Rezultat:
     else:
         r = K.ne_provereno(f'gen к3: ждёт ресурса ({raz}-й раз подряд) — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
                            chisla={'dollary': d}, dollary=d)
+    if x.get('net_mashiny'):                       # те же слова, что у остальных конвейеров: по ним видно «нет машины» (замена на Clore, «ждёт ресурса»)
+        r.prichina = f'{r.prichina}; группа остановлена: no_machine'
     r.chisla = {**r.chisla, 'zhdet_raz': raz, 'zhdet_s': s}
     return r
 

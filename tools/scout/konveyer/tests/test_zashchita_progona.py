@@ -146,6 +146,37 @@ def test_tyazhelyj_shag_v_otdelnom_processe_pod_slotom_i_snyatie_ne_ronyaet_prog
     assert _zapis(pamyat_on, N1)['status'] == 'proshla'
 
 
+def test_zavisshij_shag_snimaetsya_po_sroku_i_ostalnye_idut(pamyat_on, monkeypatch):
+    """Astra, замечание 3: у процесса шага не было срока — зависший держал прогон без конца."""
+    monkeypatch.setenv('PROBA_VISNET', '1')
+    monkeypatch.setenv('KONVEYER_SROK_SHAGA_S', '40')
+    monkeypatch.setenv('PROBA_VNUK', str(pamyat_on / 'vnuk.pid'))
+    monkeypatch.setenv('HOME', str(pamyat_on / 'dom'))
+    cfg = _cfg(modul='tools.scout.konveyer.tests.shag_pamyat_proba', pamyat_gb=1.5)
+    R.vypolnit([N1, N2], _k(pamyat_on, 'p'), cfg, log=lambda s: None)
+    assert _zapis(pamyat_on, N1)['prichina'].startswith('сбой шага: не уложился в срок') and _zapis(pamyat_on, N1)['status'] == 'ne_provereno'
+    assert _zapis(pamyat_on, N2)['status'] == 'proshla'
+    stat = f'/proc/{int((pamyat_on / "vnuk.pid").read_text())}/stat'
+    for _ in range(100):                                                   # подпроцесс шага снят вместе с ним (или уже только «зомби»)
+        if not os.path.exists(stat) or open(stat).read().rsplit(')', 1)[1].split()[0] == 'Z':
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError('подпроцесс зависшего шага остался жить')
+
+
+def test_lyogkij_zamok_drajvera_so_srokom(monkeypatch):
+    monkeypatch.setenv('KONVEYER_ZHDAT_SLOTA_S', '90')
+    cmd = PM.cherez_slot(['x'], 'konv-salad-t')
+    assert cmd[cmd.index('--timeout') + 1] == '90' and cmd[-2:] == ['--', 'x']
+
+
+def test_formy_k3_na_salad_zhdut_mashinu_so_srokom_i_pri_clore(monkeypatch):
+    from tools.scout.konveyer import shag_gen as G
+    w = G.ozhidanie_mashiny({'ploshchadka': 'clore'})                      # так зовут формы к3 (Salad) при площадке Clore
+    assert w[0] == '--node-wait-min' and float(w[1]) > 0 and w == G.ozhidanie_mashiny({})
+
+
 def _zapis(tmp, nomer):
     from tools.scout.konveyer import pasport as P
     return P.Pasport.otkryt(K.papka_tovara(str(tmp / 'p'), nomer), nomer, 't').zapis('put')

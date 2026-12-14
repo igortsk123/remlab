@@ -82,7 +82,7 @@ def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: floa
     reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
     skript = G.drajver_trellis(dop)
     start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{K.cap_drajveru(potolok):.2f}',
-             '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, *G.ozhidanie_mashiny(dop), '--apply']
+             '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, *([] if G.na_clore(dop) else G.ozhidanie_mashiny(dop)), '--apply']
     for nom, prichina in (obhod or {}).items():
         start += ['--views-bypass', f'{G.VG.norm(nom)}={prichina}']
     stop = [py, '-u', *skript, *obshchie, '--stop-only', '--suffix', suf, *reuse]
