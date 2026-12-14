@@ -44,6 +44,7 @@ import importlib
 import inspect
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -990,7 +991,20 @@ def vypolnit(nomera, kontekst: K.Kontekst, cfg: dict, podmena: dict | None = Non
         kontekst.dop = {}
     for k, v in (cfg.get('dop') or {}).items():                                    # настройки конвейера из файла шагов (к3, к4: цвет только по частям); --dop главнее
         kontekst.dop.setdefault(k, v)
-    nomera = list(nomera)
+    with _ochered(cfg):
+        return _s_dengami(list(nomera), kontekst, cfg, podmena, log)
+
+
+def _ochered(cfg: dict):
+    """Очередь heavy-slot прогона — из rules/konvejery-75.json `slot`: шаги конвейеров главной задачи (имя shagi-файла по `konvejer_re`) встают классом `prio`;
+    после `predupredit_min` минут ожидания наших ядер — ❗ «на Salad»."""
+    with open(PRAVILA_PARTII, encoding='utf-8') as f:
+        s = json.load(f).get('slot') or {}
+    glavnyj = bool(s.get('konvejer_re')) and re.fullmatch(s['konvejer_re'], cfg.get('konvejer', 'shagi')) is not None
+    return PM.ochered(s.get('prio') if glavnyj else None, s.get('predupredit_min'))
+
+
+def _s_dengami(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
     tarif.tolko_low(kontekst.dop)
     # решается ДО общего счёта: он может срезать `potolok` до нуля (режет шаги Salad), а заказы Clore идут — их предел баланс кошелька
     kontekst.clore_platno = not kontekst.suho and kontekst.potolok > 0 and kontekst.dop.get('ploshchadka') == 'clore'
@@ -1042,6 +1056,8 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
         log(DG.stroka(dorogi))
+        if PM.stroka_ozhidaniya():                                              # ещё раз в хвосте журнала: середину долгого прогона не читают
+            log(PM.stroka_ozhidaniya())
     return svodka
 
 

@@ -7,6 +7,7 @@
   Машину Salad ждём только вне очереди: run.py, запущенный под обычным слотом, драйвер не пускает (`otkaz_pod_slotom`); «машину не дали за срок» — «ждёт ресурса».
 • Временные файлы тяжёлых шагов — на диске, не в /tmp (tmpfs с квотой: 12.12 форма на модели 50 МБ падала «Disk quota exceeded»).
 Заявка шага — `pamyat_gb` в shagi.json (0 — без слота и без процесса), иначе по модулю из `PO_UMOLCHANIYU`. `KONVEYER_PAMYAT=0` — выключить всё (тесты)."""
+import contextlib
 import dataclasses
 import glob
 import multiprocessing
@@ -16,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 from . import kontrakt as K
 
@@ -26,6 +28,34 @@ HEAVY = os.path.join(OPS, 'heavy-slot.sh')
 PO_UMOLCHANIYU = {'tools.scout.konveyer.shag_forma': 2.0, 'tools.scout.konveyer.shag_cvet': 2.0,
                   'tools.scout.konveyer.shag_upak': 2.0, 'tools.scout.konveyer.list': 2.0}
 DRAJVER_GB = 0.3
+# Ожидание НАШИХ ядер за прогон (директор 14.12: довод к1 — 1 ч 55 мин очереди из 2 ч 48 мин, никто не заметил). Порог — rules/konvejery-75.json `slot`.
+ZHDALI = {'s': 0.0, 'porog_min': None, 'skazano': False}
+
+
+@contextlib.contextmanager
+def ochered(prio: int | None, porog_min: float | None):
+    """На время прогона: `prio` — класс heavy-slot всех шагов и их подпроцессов (HEAVY_SLOT_PRIO, уже заданный выше не понижаем); `porog_min` — после стольких минут
+    ожидания наших ядер (по всем шагам прогона) пишется ❗ «на Salad». None — не менять / не предупреждать."""
+    bylo = os.environ.get('HEAVY_SLOT_PRIO')
+    ZHDALI.update(s=0.0, porog_min=porog_min, skazano=False)
+    if prio is not None:
+        os.environ['HEAVY_SLOT_PRIO'] = str(max(int(prio), int(bylo) if (bylo or '').isdigit() else 0))
+    try:
+        yield
+    finally:
+        if prio is not None:
+            if bylo is None:
+                os.environ.pop('HEAVY_SLOT_PRIO', None)
+            else:
+                os.environ['HEAVY_SLOT_PRIO'] = bylo
+
+
+def stroka_ozhidaniya(sejchas_s: float = 0.0) -> str:
+    """'' — ждали в пределах порога; иначе строка ❗ для журнала прогона (`sejchas_s` — идущее ожидание, ещё не в сумме)."""
+    porog, vsego = ZHDALI['porog_min'], ZHDALI['s'] + sejchas_s
+    if porog is None or vsego <= porog * 60:
+        return ''
+    return f'❗ конвейер ждал наших ядер {vsego / 60:.0f} мин (> {porog:g}) — на Salad (dop na_salad или rules/salad-shag.json vklyucheno)'
 
 
 def vklyucheno() -> bool:
@@ -56,13 +86,28 @@ class Slot:
             if OPS not in sys.path:
                 sys.path.append(OPS)
             import heavy_slot as HS  # noqa: PLC0415
-            cm = HS.heavy_slot(f'konveyer-{self.imya}', min_gb=self.gb, cores=2, say=self.log,
+            t0 = time.time()
+
+            def govorit(msg):                                   # heavy-slot зовёт раз в несколько минут ожидания — тут и видно, что ждём долго
+                self.log(msg)
+                self._dolgo(time.time() - t0)
+            cm = HS.heavy_slot(f'konveyer-{self.imya}', min_gb=self.gb, cores=2, say=govorit,
                                timeout=self.zhdat_s if self.zhdat_s is not None else float(os.environ.get('KONVEYER_ZHDAT_SLOTA_S') or 3600))
-            cm.__enter__()
-            self.cm = cm
+            try:
+                cm.__enter__()
+                self.cm = cm
+            finally:
+                self._dolgo(time.time() - t0)
+                ZHDALI['s'] += time.time() - t0
         except Exception as e:  # noqa: BLE001 — не дождались памяти / диск забит: шаг «не проверен», run.py жив
             self.otkaz = f'не взял heavy-slot под шаг ({self.gb:g} ГБ): {type(e).__name__}: {str(e)[:160]}'
         return self.otkaz
+
+    def _dolgo(self, sejchas_s: float):
+        s = '' if ZHDALI['skazano'] else stroka_ozhidaniya(sejchas_s)
+        if s:
+            ZHDALI['skazano'] = True
+            self.log(f'{s}; шаг «{self.imya}»')
 
     def otpustit(self):
         if self.cm is not None:

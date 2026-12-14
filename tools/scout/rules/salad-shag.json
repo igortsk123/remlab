@@ -1,6 +1,6 @@
 {
- "_about": "бесплатный шаг конвейера на Salad, когда heavy-slot не дал слот (konveyer/shag_salad.py, путь — tools/ops/salad_recount.py; T-20261213-salad-prov, владелец TG 2510/2512). vklyucheno — включить для всех прогонов (решение директора), иначе только dop.na_salad",
- "vklyucheno": false,
+ "_about": "бесплатный шаг конвейера на Salad, когда heavy-slot не дал слот (konveyer/shag_salad.py, путь — tools/ops/salad_recount.py; T-20261213-salad-prov, владелец TG 2510/2512). vklyucheno — включить для всех прогонов (решение директора; включено 14.12, владелец TG 3096), dop.na_salad главнее",
+ "vklyucheno": true,
  "obraz": "ghcr.io/igortsk123/mesh-konv-trial@sha256:8d27f24c145051976fb35c8fb52a34c154df07615e93255e39c76ef638f60174",
  "moduli": [
   "tools.scout.konveyer.shag_forma",

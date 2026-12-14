@@ -146,10 +146,14 @@ def test_chuzhoj_otvet_ne_pishet_mimo(tmp_path):
     assert U.primenit(b'not zip', tovar, kontekst).status == 'ne_provereno'
 
 
-def test_nastrojka_po_umolchaniyu_vyklyuchena(tmp_path):
+def test_nastrojka_po_umolchaniyu_vklyuchena(tmp_path):
     kontekst = K.Kontekst(papka_progona=str(tmp_path))
     rs = {'pamyat': 2.0, 'sh': {'modul': 'tools.scout.konveyer.shag_cvet_k2'}}
-    assert SL.pravila()['vklyucheno'] is False and SL.nastrojka(rs, kontekst) is None
+    assert SL.pravila()['vklyucheno'] is True                                    # владелец TG 3096: не дождались своих ядер — пачка на Salad
+    assert SL.nastrojka(rs, kontekst)['zhdat_slota_s'] == SL.pravila()['zhdat_slota_s'] >= 600
+    assert SL.nastrojka(rs, kontekst, {**SL.pravila(), 'vklyucheno': False}) is None
+    kontekst.dop = {'na_salad': False}                                           # разовый запрет главнее правил
+    assert SL.nastrojka(rs, kontekst) is None
     p = {**SL.pravila(), 'obraz': 'ghcr.io/x/y@sha256:' + 'a' * 64}
     kontekst.dop = {'na_salad': True, 'salad_zhdat_s': 5}
     assert SL.nastrojka(rs, kontekst, p)['zhdat_slota_s'] == 5
