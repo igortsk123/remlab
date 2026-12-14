@@ -244,6 +244,9 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
         n += len(wait)
     if n >= cap:
         return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {len(wait)})' if wait else '')
+    import api_opus
+    if api_opus.put(env) == 'api':        # чтение по API (рубильник): окна подписки ни при чём, остаётся суточный потолок прогонов
+        return None
     five = five_pause(env)
     try:
         p5, r5, _p7, _r7 = numbers()
@@ -4107,7 +4110,13 @@ def main(argv=None) -> int:
     f.add_argument('--no-slot', action='store_true')
     a = ap.parse_args(argv)
     if a.cmd == 'job':
-        return run_job(a)
+        import api_opus
+        if api_opus.otmetit_zadanie(os.environ, a.job_id) == 'api':     # подписка или API — решается здесь, один раз на фазу задания
+            print('чтение листа: API Vercel (рубильник trial-opus-put)', flush=True)
+        try:
+            return run_job(a)
+        finally:
+            api_opus.konec_zadaniya(a.workdir, a.job_id, a.phase)
     if a.cmd == 'agent-fon':
         return run_agent_fon(a)
     if a.cmd == 'sverka':
