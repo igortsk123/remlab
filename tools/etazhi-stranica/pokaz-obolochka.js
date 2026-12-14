@@ -347,7 +347,7 @@ function komnataIzTriDe(d) {
   if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
 }
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
-  if (!D || e.origin !== location.origin || !e.data) return;
+  if (e.origin !== location.origin || !e.data) return;   // без «!D»: в боевом туре данные сами приходят сообщением
   if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
   if (e.source !== $('d3').contentWindow) return;
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);

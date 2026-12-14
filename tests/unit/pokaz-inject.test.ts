@@ -40,6 +40,18 @@ describe("слой показа /try", () => {
     expect(S.room).toBe(1);
   });
 
+  it("боевой тур: пока колонки ещё нет, данные и «готова» от страницы тура принимаются — иначе через 25 с уход в старый тур", () => {
+    const telo = c.skript.match(/addEventListener\('message', (e => \{[\s\S]*?\n\})\);/)![1];
+    const d3 = {};
+    const bylo: string[] = [];
+    const slushat = new Function("D", "location", "PROD", "$", "S", "prishli", "clearTimeout", "gotovo", `return ${telo}`)(
+      undefined, { origin: "x" }, {}, () => ({ contentWindow: d3 }), { zhdat: 7 }, () => bylo.push("dannye"), (n: number) => bylo.push(`stop ${n}`), false,
+    ) as (e: object) => void;
+    for (const type of ["gotovo", "dannye"]) slushat({ origin: "x", source: d3, data: { type } });
+    slushat({ origin: "x", source: {}, data: { type: "dannye" } });
+    expect(bylo).toEqual(["stop 7", "dannye"]);
+  });
+
   it("«Планировка»: нажатия человека гасятся, а свои (закрыть окно комнаты) проходят — иначе вместо чертежа квартиры оставалась схема комнаты", () => {
     const telo = [...c.vid.matchAll(/addEventListener\('click', (function \(e\) \{[\s\S]*?\n  \}), true\);/g)].map((m) => m[1]!).find((s) => s.includes("kartinkaPlana"))!;
     const gasit = (vid: string, isTrusted: boolean, pokupatel = true) => {
