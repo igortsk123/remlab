@@ -312,3 +312,7 @@ def test_sbor_start_upal_a_izvestnym_otchyot_vsyo_ravno_uhodit(bot):
 def test_bez_tokena_tishina(tmp_path, env):
     e = dict(env, REMLABMONEY_ENV_FILE=str(tmp_path / 'net'))
     assert TM.obhod(e) == {'подписчиков': 0, 'отчётов': 0} and TM.start_fon(lambda _s: None, e) is None
+
+
+def test_pod_pytest_boevogo_bota_net():
+    assert TM.token() is None                                # фикстура _rubilnik_podpiska уводит файл ключа в пустоту

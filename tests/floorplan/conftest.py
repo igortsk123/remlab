@@ -44,10 +44,11 @@ def _srok_perezamera_v_testah():
 
 @pytest.fixture(autouse=True)
 def _rubilnik_podpiska(tmp_path_factory):
-    """Рубильник «подписка / API» и журнал трат в тестах — свои пустые: включённый владельцем на этой машине API тестов не касается."""
+    """Рубильник «подписка / API», журнал трат и ключ бота в тестах — свои пустые: включённый владельцем API и боевой бот тестов не касаются."""
     d = tmp_path_factory.getbasetemp() / 'bez-rubilnika'
-    was = {k: os.environ.get(k) for k in ('TRIAL_OPUS_PUT_FILE', 'TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_API_DIR')}
-    os.environ.update(TRIAL_OPUS_PUT_FILE=str(d / 'net-fajla'), TRIAL_API_DIR=str(d / 'traty'))
+    was = {k: os.environ.get(k) for k in ('TRIAL_OPUS_PUT_FILE', 'TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_API_DIR', 'REMLABMONEY_ENV_FILE')}
+    os.environ.update(TRIAL_OPUS_PUT_FILE=str(d / 'net-fajla'), TRIAL_API_DIR=str(d / 'traty'),
+                      REMLABMONEY_ENV_FILE=str(d / 'net-tokena'))   # тест не тронет боевого бота
     os.environ.pop('TRIAL_OPUS_PUT', None)
     os.environ.pop('TRIAL_OPUS_ZADANIE', None)
     try:
