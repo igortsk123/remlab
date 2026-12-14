@@ -689,6 +689,7 @@ def run(tovar, kontekst):
     proverka_naklona(rez, kar, tovar)
     proverka_sverhu(rez, kar, tovar)
     proverka_krivo(rez, kar, tovar, kontekst=kontekst)
+    proverka_reek(rez, kar, tovar)
     po_resheniyu_cheloveka(rez, tovar, kontekst)
     K.otmetit_net_klyucha(rez, (rez.chisla.get('postanovka') or {}).get('shagi'))
     return rez
@@ -702,6 +703,26 @@ def _reshaet_glaz(rez, tovar, status_glazom: str, put: str, prichina: str) -> No
         put2 = tovar.novyj_put('glb_postavlen')
         os.replace(put, put2)
         rez.vyhod = {'glb_postavlen': put2}
+
+
+def proverka_reek(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
+    """Корпусная мебель с длинными прямыми рейками: кромки реек (нарисованы краской) меряются на готовом файле. До калибровки порога — только число в паспорте,
+    статус формы не меняется (`rejki_reshaet_glaz`, otvet-58): 2 мм — это 1 пиксель снимка, по замерам комод (4,7 мм) и шкаф-купе (3,3–4,3) не разделяются."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    import rejki as RK
+    try:
+        shag, tekst = RK.proverit(put, kar, PO.rules())
+    except Exception as e:  # noqa: BLE001 — мерка не посчиталась: это не брак товара
+        shag, tekst = {'status': 'ne_provereno', 'pochemu': f'{type(e).__name__}: {str(e)[:120]}'}, None
+    rez.chisla['rejki'] = shag
+    if not tekst or not PO.rules().get('rejki_reshaet_glaz'):
+        return
+    rez.chisla['glazom'] = list(rez.chisla.get('glazom') or []) + [tekst]
+    if rez.status == PROSHLA:
+        _reshaet_glaz(rez, tovar, status_glazom, put, tekst)
 
 
 def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:

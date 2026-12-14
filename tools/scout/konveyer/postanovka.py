@@ -607,6 +607,75 @@ def volny_fasada(V, F, kar, R):
     return shag, None
 
 
+# ---------- 5в. местный нарост на боках и задней стенке корпуса ----------
+def korpusnaya(role, R: dict) -> bool:
+    """Корпусная мебель — по началу названия роли из `korpus_roli`: «шкаф» берёт и «шкаф-купе», и «шкаф для одежды», «тумба» — и «тумба прикроватная»."""
+    r = str(role or '').strip().lower()
+    return any(r.startswith(k) for k in R.get('korpus_roli') or [])
+
+
+def vystupy(V, F, kar, R):
+    """Местный нарост, торчащий из бока или задней стенки корпусной мебели (коробочка внизу бока, «ручка» на задней стенке — шкаф-купе 93965:14065369684880576403):
+    он сросся с телом, поэтому проверка оторванных кусков его не видит. Плоскость грани подгоняется по самым наружным точкам ячеек (наклон и клин бока не в счёт);
+    нарост — пятно ячеек дальше порога. Полоса почти на всю ширину грани (карниз, цоколь) и большое пятно — не нарост. Пометка «глазом», не брак.
+    → (шаг для паспорта, строка «глазом» | None)."""
+    if not R.get('vystup_vorota', True):
+        return {'status': 'vyklyuchen'}, None
+    if not korpusnaya(kar.get('role'), R) or str(kar.get('role')).strip().lower().startswith(tuple(R.get('vystup_bez_roley') or [])):   # открытые — без плоских боков
+        return {'status': 'ne_primenimo'}, None
+    card = kar.get('card_cm')
+    if not (card and card[1]):
+        return {'status': 'ne_provereno', 'prichina': 'нет высоты в карточке — сантиметры не посчитать'}, None
+    import forma_check as FC
+    from scipy import ndimage
+    pts = FC._surface_samples(V, F, 300000)
+    lo = pts.min(0)
+    sm = float(card[1]) / float(pts[:, 1].max() - lo[1])                        # сантиметров в единице модели — по высоте карточки
+    porog = max(R['vystup_min_sm'], R['vystup_min_dolya'] * float(card[1])) / sm
+    step = R['vystup_yacheyka_sm'] / sm
+    naydeno = []
+    for os_, znak, vdol, gran in ((0, 1.0, 2, 'правый бок'), (0, -1.0, 2, 'левый бок'), (2, -1.0, 0, 'задняя стенка')):
+        i = ((pts[:, 1] - lo[1]) / step).astype(int)
+        j = ((pts[:, vdol] - lo[vdol]) / step).astype(int)
+        m = np.full((i.max() + 1, j.max() + 1), -np.inf)
+        np.maximum.at(m, (i, j), znak * pts[:, os_])
+        cnt = np.isfinite(m).sum(axis=1)
+        est = cnt >= 0.8 * np.percentile(cnt, 75)                          # ряды, где корпуса нет (только ножки под ним), и стык «ножки — дно» не судим
+        est[1:] &= est[:-1].copy()
+        m[~est] = -np.inf
+        ii, jj = np.nonzero(np.isfinite(m))
+        if len(ii) < 10:
+            continue
+        v = m[ii, jj]
+        A = np.c_[np.ones(len(v)), ii, jj]
+        w = np.ones(len(v), bool)
+        k = np.zeros(3)
+        for _ in range(8):
+            k = np.linalg.lstsq(A[w], v[w], rcond=None)[0]
+            r = v - A @ k
+            w = np.abs(r - np.median(r[w])) < porog / 2
+            if w.sum() < 10:
+                break
+        r = v - A @ k
+        r = r - np.median(r[np.abs(r - np.median(r)) < porog])
+        out = np.zeros(m.shape, bool)
+        out[ii[r > porog], jj[r > porog]] = True
+        lab, n = ndimage.label(out, structure=np.ones((3, 3)))
+        r_setka = np.zeros(m.shape)
+        r_setka[ii, jj] = r
+        for c in range(1, n + 1):
+            yi, xi = np.nonzero(lab == c)
+            dolya = len(yi) / len(v)
+            shirina = (xi.max() - xi.min() + 1) / m.shape[1]
+            if len(yi) < 2 or dolya > R['vystup_max_dolya_grani'] or shirina > R['vystup_max_shirina']:
+                continue
+            naydeno.append({'gran': gran, 'na_sm': round(float(r_setka[yi, xi].max()) * sm, 1), 'ot_pola_sm': [round(float(yi.min() * step * sm)), round(float((yi.max() + 1) * step * sm))]})
+    if not naydeno:
+        return {'status': 'proshla'}, None
+    tekst = '; '.join(f'{x["gran"]}: на {x["na_sm"]} см, высота {x["ot_pola_sm"][0]}–{x["ot_pola_sm"][1]} см от пола' for x in naydeno[:4])
+    return {'status': 'ne_proshla', 'chisla': {'narosty': naydeno}}, f'нарост на корпусе ({tekst}) — смотрит глаз (пометка, не брак)'
+
+
 # ---------- 6. опоры ----------
 def _stoit_na_ostalnyh(V, F, o, pol, dop, visyat, R):
     """Висящая ножка — брак, только если тело на остальных не стоит (З «ложная висячая ножка», комод 15473120 k2: одна ножка выше на 20 мм, остальные 4 на полу, корпус ровный).
@@ -946,6 +1015,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         h['shagi']['volny'] = vf
         if vf_txt:
             h['glazom'].append(vf_txt)
+        vy, vy_txt = vystupy(V3, F1, kar, R)
+        h['shagi']['vystup'] = vy
+        if vy_txt:
+            h['glazom'].append(vy_txt)
         o, why_o = opory(V3, F1, kar, R)
         h['shagi']['opory'] = o
         if why_o:
