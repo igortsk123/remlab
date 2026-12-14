@@ -164,6 +164,7 @@ def room_of(data: dict, variant: dict) -> dict:
 
 
 _DRESSED: dict = {}        # комната тура как пришла → она же с проёмами и отделкой (node зовётся раз на комнату)
+DRESSED_MAX = 256
 
 
 def dress_tour_room(room: dict) -> dict:
@@ -187,6 +188,8 @@ def dress_tour_room(room: dict) -> dict:
         out = RI.canon_num(out)
         if out.get('fixtures_ir'):                       # node не отработал — не запоминаем: следующий заказ повторит
             _DRESSED[key] = out
+            while len(_DRESSED) > DRESSED_MAX:           # служба живёт долго, туров тысячи: самые давние выбрасываем
+                _DRESSED.pop(next(iter(_DRESSED)), None)
     return copy.deepcopy(out)
 
 

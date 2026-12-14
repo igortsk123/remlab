@@ -43,6 +43,12 @@ assert 'fixtures_ir' not in RS.dress_tour_room(other)
 node_ok[0] = True
 assert RS.dress_tour_room(other)['fixtures_ir'] and len(calls) == 3
 
+# память не растёт без конца: сверх предела выбрасываются самые давние комнаты
+RS.DRESSED_MAX = 3
+for w in range(400, 408):
+    RS.dress_tour_room({**ROOM, 'w': w})
+assert len(RS._DRESSED) == 3 and all(f'"w": {w}' in k for w, k in zip((405, 406, 407), RS._DRESSED))
+
 # снимок тура несёт отделку и в комнату задания, и в отпечаток; снимок витрины — как был
 item = {'role': 'диван', 'x': 100, 'y': 100, 'rot': 0, 'sku': {'sid': 'a_1', 'w': 200, 'd': 90, 'h': 80}}
 cam = lambda n: {'name': n, 'x': 10, 'y': 10, 'z': 150, 'tx': 200, 'ty': 200, 'tz': 80, 'fov': 90}  # noqa: E731
