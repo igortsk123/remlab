@@ -956,3 +956,43 @@ def test_forma_u_krovati_berjot_dlinu_vglub_iz_polej_kartochki(tmp_path):
         rol = 'диван' if nazvanie.startswith('Диван') else 'кровать'
         kt = K.Kontekst(str(tmp_path), dop={'kartochki': {N1: {'role': rol, 'name': nazvanie, 'params': params}}})
         assert F.kartochka(K.Tovar(N1, str(tmp_path), {}), kt)['card_cm'] == ozhidaem, nazvanie
+
+
+_IMMI = {'Размеры: Длина габаритная': '212см', 'Размеры: Ширина габаритная': '105см', 'Размеры: Высота габаритная': '82см'}
+
+
+@pytest.mark.parametrize('rol, karta, v_dop, v_pasporte, stalo', [
+    ('кровать детская', None, (118, 230), (230, 118), (118, 230)),                                  # «Табия»: put кадр не берёт, верное — в dop
+    ('кровать', {'name': 'Детская кровать Имми 90', 'params': _IMMI}, (212, 105), (212, 105), (105, 212)),    # старый dop, верное — в полях карточки
+    ('кровать', None, (230, 118), (118, 230), (118, 230)),                                          # старый dop исправленное не переворачивает
+    ('диван', None, (118, 230), (230, 118), (230, 118)),
+    ('кровать', {'name': 'Тахта Мини'}, (118, 230), (230, 118), (230, 118)),
+    ('кровать', None, (120, 230), (230, 118), (230, 118)),                                          # другие числа — не перестановка
+])
+def test_storony_krovati_v_pasporte_ispravlyayutsya_bez_put(tmp_path, rol, karta, v_dop, v_pasporte, stalo):
+    from tools.scout.konveyer import shag_forma as F
+    d = str(tmp_path)
+    papka = K.papka_tovara(d, N1)
+    pas = P.Pasport.otkryt(papka, N1)
+    pas.d['vhod'] = {'razmery': {'sh': v_pasporte[0], 'g': v_pasporte[1], 'v': 82, 'istochnik': {'sh': 'mcp', 'g': 'mcp', 'v': 'mcp'}}}
+    pas.zapisat()
+    dop = {'roli': {N1: rol}, 'razmery': {N1: {'sh': v_dop[0], 'g': v_dop[1], 'v': 82}}, 'kartochki': {N1: karta} if karta else {}}
+    R.Sostoyanie(N1, K.Kontekst(d, dop=dop), CFG, tihij)
+    rz = P.Pasport.otkryt(papka, N1).d['vhod']['razmery']
+    assert (rz['sh'], rz['g']) == stalo
+    R.Sostoyanie(N1, K.Kontekst(d), CFG, tihij)                                                     # следующий прогон без dop
+    assert F.kartochka(K.Tovar(N1, papka, {}), K.Kontekst(d, dop={}))['card_cm'] == [float(stalo[0]), 82.0, float(stalo[1])]
+
+
+def test_storony_krovati_v_sukhom_progone_pasport_ne_menyayut(tmp_path):
+    d, zhurnal = str(tmp_path), []
+    papka = K.papka_tovara(d, N1)
+    pas = P.Pasport.otkryt(papka, N1)
+    pas.d['vhod'] = {'razmery': {'sh': 230, 'g': 118, 'v': 82}}
+    pas.zapisat()
+    dop = {'roli': {N1: 'кровать'}, 'razmery': {N1: {'sh': 118, 'g': 230, 'v': 82}}}
+    st = R.Sostoyanie(N1, K.Kontekst(d, dop=dop, suho=True), CFG, zhurnal.append)
+    st.pas.zapisat()                                                                                # шаги сухого прогона паспорт сохраняют — вход и тогда прежний
+    assert P.Pasport.otkryt(papka, N1).d['vhod']['razmery'] == {'sh': 230, 'g': 118, 'v': 82}
+    assert any('исправил бы: Ш 230 → 118.0, Г 118 → 230.0' in s for s in zhurnal), zhurnal
+

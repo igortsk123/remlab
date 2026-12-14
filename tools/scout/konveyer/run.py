@@ -54,6 +54,7 @@ from . import kontrakt as K
 from . import pamyat as PM
 from . import partiya as PT
 from . import pasport as P
+from . import razmery_istochniki as RI
 from . import shag_salad as SL
 from . import schet as SCH
 from . import tarif
@@ -235,6 +236,35 @@ def vhod_shaga(imya: str, cfg_shaga: dict, versiya: str, tovar: K.Tovar, f_vnesh
     return K.vhod_sha_shaga(imya, str(cfg_shaga.get('versiya', '0')) if bez_koda else versiya, sha_vhodov)     # «данные»: версия из shagi.json остаётся (рычаг «результат шага изменился»), sha модуля — нет
 
 
+def _popravit_storony_krovati(pas, tovar: K.Tovar, kontekst: K.Kontekst, log) -> None:
+    """Переставленные стороны кровати в `vhod.razmery` паспорта — исправить ДО шагов (14.12, «Табия»): пишет это поле только `put`, а старый кадр он может уже не брать
+    («класс не определён») или его нет в цепочке, и прогон без разового dop снова считал бы по переставленным. Верные стороны: поля карточки («Длина» — вглубь), нет их — dop['razmery']."""
+    dop = kontekst.dop or {}
+    rz = (pas.d.get('vhod') or {}).get('razmery')
+    kart = (dop.get('kartochki') or {}).get(tovar.nomer) or {}
+    if not isinstance(rz, dict) or not RI.krovat(kart.get('role') or (dop.get('roli') or {}).get(tovar.nomer), kart.get('name')):
+        return
+    verno = None
+    if kart.get('razmery_sm') or kart.get('params'):
+        from . import shag_forma as SF                                          # тянет numpy — только кровати с карточкой
+        k = SF.kartochka(tovar, kontekst)
+        if k['istochnik'].startswith('kontekst.'):
+            verno = (k['card_cm'][0], k['card_cm'][2])
+    if verno is None:
+        d = (dop.get('razmery') or {}).get(tovar.nomer) or {}
+        verno = (d.get('sh'), d.get('g'))
+    novye = RI.storony_krovati(rz, verno)
+    if not novye:
+        return
+    bylo_stalo = f'Ш {rz.get("sh")} → {novye["sh"]}, Г {rz.get("g")} → {novye["g"]}'
+    if kontekst.suho:                                                          # пробный прогон вход паспорта не меняет (и в памяти: записи шагов сохранили бы его)
+        log(f'   {tovar.nomer}: стороны кровати в паспорте переставлены — исправил бы: {bylo_stalo}')
+        return
+    pas.d['vhod'] = {**pas.d['vhod'], 'razmery': novye}
+    pas.zapisat()
+    log(f'   {tovar.nomer}: стороны кровати в паспорте были переставлены: {bylo_stalo}')
+
+
 class Sostoyanie:
     """Товар в прогоне: паспорт, файлы, что считали, деньги, причина остановки."""
 
@@ -246,6 +276,7 @@ class Sostoyanie:
             log(f'   {nomer}: шаг {im} снят — {pr}')
         self.tovar = K.Tovar(nomer, papka, self.pas.fayly())
         self.tovar.ubrano = self.pas.ubrannye()
+        _popravit_storony_krovati(self.pas, self.tovar, kontekst, log)
         # платный шаг за формой (части PartLLM к3/к4, читают форму или сделанное из неё): непринятый поставленный файл сменил бы его вход и потратил деньги
         por = list(cfg.get('poryadok') or [])
         posle_formy = por[por.index('forma') + 1:] if 'forma' in por else []
