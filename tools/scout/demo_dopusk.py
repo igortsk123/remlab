@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""ДОПУСК В НАБОРЫ /demo (разбор советника otvet-59 §6, слово директора 14.12).
+
+Случай: ночная пересборка 14.12 поставила в set1 люстру с бракованной покраской — отбор пускал любую модель, которую никто не
+смотрел. Правило: в наборы витрины встаёт только то, что есть в ПОСТОЯННОМ списке `data/demo/dopushcheny.json`, ключ —
+(товар, sha модели): перекрашенная модель того же товара — снова новая. С прошлой версией витрины не сравниваем (она «отмыла»
+бы всё, что раз туда попало). Брак из журнала решений (`mesh_decisions`) не проходит, даже если он в списке.
+
+Набор с непроверенным предметом не выходит: вместо него — последний допущенный набор (`demo-dopushcheny-nabory.json`), нет
+такого — прежний или новый без непроверенных предметов (место пустое, ❗). Списка нет или он не читается — сборка и выкладка
+останавливаются, на сайте остаётся живая версия. Ленты замен и комплекты-карточки этим правилом не проверяются.
+
+  demo_dopusk.py --check <demo-data.json>     # перед выкладкой: код 1 — есть недопущенное
+  demo_dopusk.py --posev <demo-data.json>     # первый посев списка и наборов (поверх существующего списка — отказ)
+  demo_dopusk.py --godno <sid> [<sid>…]       # после «годен» глаза: предмет из «ждут глаза» — в список
+"""
+import copy
+import hashlib
+import json
+import os
+import sys
+
+import atomic_io as _AIO
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIELDS = ('items', 'decor')
+NEW, BRAK = 'не в списке', 'брак в журнале'
+
+
+class NoList(RuntimeError):
+    """Списка допущенных нет или он не читается — ничего не выкладываем."""
+
+
+def _path(env: str, default: str) -> str:
+    return os.path.expanduser(os.environ.get(env) or default)
+
+
+def list_path() -> str:
+    return _path('DEMO_DOPUSK', os.path.join(HERE, '..', '..', 'data', 'demo', 'dopushcheny.json'))
+
+
+def state_path() -> str:
+    return _path('DEMO_DOPUSK_STATE', '~/scout-scenes/demo-dopushcheny-nabory.json')
+
+
+def wait_path() -> str:
+    return _path('DEMO_DOPUSK_WAIT', '~/scout-scenes/demo-zhdut-glaza.json')
+
+
+def model_sha(msid: str) -> str:
+    """Первые 16 знаков sha256 модели из галереи; модели нет (плоскость, ткань) — «-»."""
+    p = os.path.join(_path('DEMO_DOPUSK_GALLERY', '~/scout-scenes/mesh-pilot-gallery'), msid or '', 'model.glb')
+    if not msid or not os.path.isfile(p):
+        return '-'
+    with open(p, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()[:16]
+
+
+def load_list() -> set:
+    try:
+        with open(list_path(), encoding='utf-8') as f:
+            out = {(r['sid'], r['sha']) for r in json.load(f)['items']}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise NoList(f'список допущенных не читается ({list_path()}): {repr(e)[:120]}') from e
+    if not out:
+        raise NoList(f'список допущенных пуст ({list_path()})')
+    return out
+
+
+def load_rejected() -> frozenset:
+    """'mid:eid' из журнала решений. База не ответила — журнал и посев без неё (громко)."""
+    import mesh_decisions as MD
+    if os.environ.get('DEMO_DOPUSK_NO_DB') == '1':
+        return frozenset(MD.load(with_db=False))
+    try:
+        return frozenset(MD.load())
+    except Exception as e:  # noqa: BLE001 — без базы брак из файлов всё равно действует
+        print(f'WARN:demo_dopusk: журнал решений без базы: {repr(e)[:120]}', flush=True)
+        return frozenset(MD.load(with_db=False))
+
+
+def verdict(sku: dict, allowed: set, rejected, sha_of=model_sha) -> str | None:
+    sid, msid = str(sku.get('sid') or ''), str(sku.get('msid') or '')
+    if any(s and s.replace('_', ':', 1) in rejected for s in (sid, msid)):
+        return BRAK
+    if not sid or (sid, sha_of(msid)) not in allowed:
+        return NEW
+    return None
+
+
+def bad_items(variant: dict, allowed: set, rejected, sha_of=model_sha) -> list:
+    """[(поле, предмет, причина)] — предметы набора, которым на витрину нельзя."""
+    out = []
+    for field in FIELDS:
+        for x in variant.get(field) or []:
+            why = verdict(x['sku'], allowed, rejected, sha_of) if x.get('sku') else None
+            if why:
+                out.append((field, x, why))
+    return out
+
+
+def _available(sid: str) -> bool:
+    from catalog_media import available
+    mid, _, eid = sid.partition('_')
+    return bool(available(mid, eid))
+
+
+def _fresh_prices(data: dict) -> dict:
+    """{sid: карточка новой сборки} — цены в возвращённом наборе берём свежие."""
+    out = {}
+    for feed in (data.get('feeds') or {}).values():
+        for p in feed:
+            if p.get('sid'):
+                out[p['sid']] = p
+    for v in data.get('variants') or []:
+        for field in FIELDS:
+            for x in v.get(field) or []:
+                sku = x.get('sku') or {}
+                if sku.get('sid'):
+                    out[sku['sid']] = sku
+    return out
+
+
+def _size(x: dict) -> tuple:
+    sku = x.get('sku') or {}
+    return x.get('w') or sku.get('w'), x.get('d') or sku.get('d')
+
+
+def substitute(field: str, x: dict, base: dict, pool: list, available) -> dict | None:
+    """Замена по месту: первый допущенный предмет той же роли, в наличии и не крупнее (шире не более чем на 0 см, уже — до 40;
+    глубже — нет, мельче — до 10) — на том же месте ничего не наедет. Сначала из наборов того же стиля. Нет такого — None."""
+    w0, d0 = _size(x)
+    taken = {(y.get('sku') or {}).get('sid') for f in FIELDS for y in base.get(f) or []}
+    found = []
+    for style, f, y in pool:
+        sid = y['sku'].get('sid')
+        if f != field or y.get('role') != x.get('role') or y.get('strategy') != x.get('strategy') or sid in taken:
+            continue
+        w, d = _size(y)
+        if w0 and d0:
+            if not (w and d and w0 - 40 <= w <= w0 and d0 - 10 <= d <= d0):
+                continue
+        try:
+            if not available(sid):
+                continue
+        except Exception:  # noqa: BLE001 — наличие не проверилось: не берём
+            continue
+        found.append((style != base.get('style'), (w0 or 0) - (w or 0) + (d0 or 0) - (d or 0), sid, y))
+    if not found:
+        return None
+    y = min(found, key=lambda t: t[:3])[3]
+    out = copy.deepcopy(x)
+    out['sku'] = copy.deepcopy(y['sku'])
+    for k in ('w', 'd', 'h', 'dims_src'):
+        if k in out and y.get(k) is not None:
+            out[k] = y[k]
+    return out
+
+
+def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha_of=model_sha, available=_available):
+    """Меняет `data['variants']` и `state`; → ({(sid, sha): карточка «ждёт глаза»}, строки журнала)."""
+    before = {v.get('id'): v for v in (prev or {}).get('variants') or []}
+    fresh = _fresh_prices(data)
+    waiting, lines = {}, []
+    for i, v in enumerate(data.get('variants') or []):
+        vid = v.get('id')
+        bad = bad_items(v, allowed, rejected, sha_of)
+        for _, x, why in bad:
+            if why != NEW:
+                continue
+            sku = x['sku']
+            key = (str(sku.get('sid') or ''), sha_of(str(sku.get('msid') or '')))
+            card = waiting.setdefault(key, {'sid': key[0], 'sha': key[1], 'msid': sku.get('msid'), 'role': x.get('role'),
+                                            'name': sku.get('name'), 'img': sku.get('img'), 'variants': []})
+            card['variants'].append(vid)
+        if not bad:
+            state[vid] = copy.deepcopy(v)
+            continue
+        olds = [o for o in (state.get(vid), before.get(vid)) if o]
+        clean = next((o for o in olds if not bad_items(o, allowed, rejected, sha_of)), None)
+        base = copy.deepcopy(clean or (olds[0] if olds else v))
+        pool = [(o.get('style'), f, y) for o in list(state.values()) + data['variants'] for f in FIELDS for y in o.get(f) or []
+                if y.get('sku') and not verdict(y['sku'], allowed, rejected, sha_of)]
+        for field in FIELDS:
+            for n, x in reversed(list(enumerate(base.get(field) or []))):
+                sku = x.get('sku')
+                if not sku:
+                    continue
+                sid = str(sku.get('sid') or '')
+                why = verdict(sku, allowed, rejected, sha_of)
+                upd = fresh.get(sid) or {}
+                for k in ('price', 'price_at', 'price_basis'):
+                    if upd.get(k) is not None:
+                        sku[k] = upd[k]
+                gone = False
+                if sid:
+                    try:
+                        gone = not available(sid)
+                    except Exception as e:  # noqa: BLE001 — наличие не проверилось: держим, но видно
+                        lines.append(f'WARN:demo_dopusk: {vid}: наличие {sid} не проверено: {repr(e)[:80]}')
+                if not why and not gone:
+                    continue
+                reason = why or 'снят с продажи'
+                repl = substitute(field, x, base, pool, available)
+                if repl:
+                    base[field][n] = repl
+                    lines.append(f'DIGEST:/demo {vid}: {x.get("role")} {sid} — {reason}, на его месте допущенный {repl["sku"]["sid"]}')
+                elif why or field == 'decor':
+                    del base[field][n]
+                    lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: место пустое')
+                else:
+                    lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: стоит, нужен глаз')
+        if not bad_items(base, allowed, rejected, sha_of):
+            state[vid] = copy.deepcopy(base)
+        data['variants'][i] = base
+        what = '; '.join(f'{x.get("role")} {x["sku"].get("sid")} — {why}' for _, x, why in bad)
+        kept = 'набор прежний' if olds else 'прежнего набора нет, предметы сняты'
+        lines.append(f'WARN:demo_dopusk: {vid} — {kept}: {what}')
+    return waiting, lines
+
+
+def _read(path: str, default):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def apply(data: dict, prev: dict | None, **kw) -> list:
+    """Шаг сборки витрины: ворота + запись допущенных наборов и очереди глаза. Нет списка — `NoList` (сборка падает)."""
+    allowed, rejected = load_list(), load_rejected()
+    state = _read(state_path(), {})
+    waiting, lines = gate(data, prev, allowed, rejected, state, **kw)
+    os.makedirs(os.path.dirname(state_path()), exist_ok=True)
+    _AIO.write_json(state_path(), state, ensure_ascii=False, indent=1)
+    _AIO.write_json(wait_path(), list(waiting.values()), ensure_ascii=False, indent=1)
+    lines.append(f'DIGEST:ждут глаза для /demo: {len(waiting)}' + (f' (список — {wait_path()})' if waiting else ''))
+    return lines
+
+
+def check(path: str) -> int:
+    try:
+        allowed = load_list()
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        rejected = load_rejected()
+        bad = [(v.get('id'), x, why) for v in data['variants'] for _, x, why in bad_items(v, allowed, rejected)]
+    except Exception as e:  # noqa: BLE001 — закрыто при сбое
+        print(f'demo_dopusk: ОТКАЗ — {e if isinstance(e, NoList) else repr(e)[:200]}')
+        return 1
+    for vid, x, why in bad[:20]:
+        print(f'demo_dopusk: {vid}: {x.get("role")} {x["sku"].get("sid")} — {why}')
+    if bad:
+        print(f'demo_dopusk: ОТКАЗ — недопущенных предметов в наборах: {len(bad)}; на сайте остаётся прежняя версия')
+        return 1
+    print(f'demo_dopusk: OK — наборы из допущенных ({len(data["variants"])})')
+    return 0
+
+
+def seed(path: str) -> int:
+    if os.path.exists(list_path()):
+        print(f'demo_dopusk: список уже есть ({list_path()}) — посев не повторяется, добавляйте --godno')
+        return 1
+    with open(path, encoding='utf-8') as f:
+        data = json.load(f)
+    rows = {}
+    for v in data['variants']:
+        for field in FIELDS:
+            for x in v.get(field) or []:
+                sku = x.get('sku') or {}
+                if sku.get('sid'):
+                    sha = model_sha(str(sku.get('msid') or ''))
+                    rows[(sku['sid'], sha)] = {'sid': sku['sid'], 'sha': sha, 'role': x.get('role'), 'name': sku.get('name')}
+    os.makedirs(os.path.dirname(list_path()), exist_ok=True)
+    _AIO.write_json(list_path(), {'_about': 'Что можно ставить в наборы /demo: ключ (товар, sha модели). Добавлять только по «годен» глаза '
+                                            '(tools/scout/demo_dopusk.py --godno). Посев — /demo до пересборки 14.12 18:12.',
+                                  'items': [rows[k] for k in sorted(rows)]}, ensure_ascii=False, indent=1)
+    os.makedirs(os.path.dirname(state_path()), exist_ok=True)
+    _AIO.write_json(state_path(), {v['id']: v for v in data['variants']}, ensure_ascii=False, indent=1)
+    print(f'demo_dopusk: посеяно {len(rows)} пар товар-модель, наборов {len(data["variants"])}')
+    return 0
+
+
+def approve(sids: list) -> int:
+    cards = [c for c in _read(wait_path(), []) if c.get('sid') in sids]
+    missing = sorted(set(sids) - {c['sid'] for c in cards})
+    if missing:
+        print(f'demo_dopusk: нет в «ждут глаза»: {", ".join(missing)} — ничего не добавлено')
+        return 1
+    with open(list_path(), encoding='utf-8') as f:
+        doc = json.load(f)
+    have = {(r['sid'], r['sha']) for r in doc['items']}
+    add = [{k: c.get(k) for k in ('sid', 'sha', 'role', 'name')} for c in cards if (c['sid'], c['sha']) not in have]
+    doc['items'] = sorted(doc['items'] + add, key=lambda r: (r['sid'], r['sha']))
+    _AIO.write_json(list_path(), doc, ensure_ascii=False, indent=1)
+    print(f'demo_dopusk: добавлено {len(add)} — закоммитить {list_path()}')
+    return 0
+
+
+def main(argv: list) -> int:
+    if len(argv) == 2 and argv[0] == '--check':
+        return check(argv[1])
+    if len(argv) == 2 and argv[0] == '--posev':
+        return seed(argv[1])
+    if len(argv) >= 2 and argv[0] == '--godno':
+        return approve(argv[1:])
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -346,6 +346,8 @@ esac
 # --guard`) — отказ код 1 до съёмки, на проде прежняя витрина, `DIGEST:!`; во всех комнатах, спальни тоже (после T-22); сам сторож
 # не сработал (нет node) — WARN, выкладку не держит
 "${PUB_PYTHON:-python3}" "$HERE/priced_vs_3d.py" --guard "$PUB_SRC/demo-data.json" || exit 1
+# НА /demo — ТОЛЬКО ДОПУЩЕННОЕ ГЛАЗОМ (otvet-59 §6): предмет вне data/demo/dopushcheny.json, брак или нет списка — отказ
+if [ "$PUB_DIR" = demo ]; then "${PUB_PYTHON:-python3}" "$HERE/demo_dopusk.py" --check "$PUB_SRC/demo-data.json" || exit 1; fi
 # ФОТО НЕЙРОСЕТИ ДО ВЫКЛАДКИ — И У РУЧНОЙ ТОЖЕ (план photo-before-publish-01, T-20261107-34; владелец 07.11 TG 341: «нельзя без
 # визуалки ничего показывать в 3D»). Ночь снимает фото новой сборки сама и зовёт публикацию с `PUB_PHOTOS_DONE=1`; ручная выкладка
 # главной без этой отметки сперва снимает те же фото тем же шагом (`tools/ops/demo-real.sh` с `DEMO_LOCAL=<сборка>`: потолок,
