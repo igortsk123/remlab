@@ -418,10 +418,10 @@ def test_syraya_model_s_pometkoj_a_korobka_nazvana_korobkoj(tmp_path):
     assert SK.NE_POSTAVLENA not in SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
     v.update(zapas=True)
     r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
-    assert SK.MODELI_NET in r and SK.KOROBKA_ZNACHOK in r and 'data-v="net"' in r and 'НА ПРОВЕРКЕ' not in r
+    assert SK.MODELI_NET in r and SK.MODELI_NET_ZNACHOK in r and 'class=mv' not in r and 'data-v="net"' in r and 'НА ПРОВЕРКЕ' not in r
     v.update(vid='brak', pochemu='Дыра в модели.')
     r = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
-    assert SK.KOROBKA_ZNACHOK in r and 'Брак: Дыра в модели.' in r and 'БРАК<' not in r
+    assert SK.MODELI_NET_ZNACHOK in r and 'class=mv' not in r and 'Брак: Дыра в модели.' in r and 'БРАК<' not in r
 
 
 @pytest.mark.parametrize('syrye', [False, True])

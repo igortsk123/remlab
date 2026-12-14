@@ -104,8 +104,8 @@ def test_cvet_bez_chastej_ne_daet_goden(tmp_path, shagi):
 
 
 @pytest.mark.parametrize('klyuch,shagi', [('k3', 'shagi-k3.json'), ('k4', 'shagi-k4.json')])
-def test_stranica_ne_pokazyvaet_goluyu_formu_ni_iz_odnogo_istochnika(tmp_path, monkeypatch, klyuch, shagi):
-    """P1 №3: голая форма не попадает на вкладку ни из паспорта, ни из папки моделей, ни из памяти прежней страницы."""
+def test_stranica_golaya_forma_s_pometkoj_iz_lyubogo_istochnika_bez_kubov(tmp_path, monkeypatch, klyuch, shagi):
+    """Владелец TG 2944–2949: голая форма из паспорта, папки моделей и памяти прежней страницы — на вкладке, с пометкой «покраски нет», не кубом."""
     monkeypatch.setattr(SK.ZP, "razmery", lambda *a, **kw: (80.0, 45.0, 40.0))       # размеры карточки есть, как у товара
     _konvejer(tmp_path / 'progon', shagi, {})                                  # все GLB заглушек — голые
     out = tmp_path / 'out'
@@ -117,12 +117,9 @@ def test_stranica_ne_pokazyvaet_goluyu_formu_ni_iz_odnogo_istochnika(tmp_path, m
     byli = {N: {'staraya': dict(pamyat, fajl='m/staraya.glb', src='')}}
     modeli = [str(tmp_path / 'modeli' / '*.glb')]
 
-    kontrol, _ = _na_stranice(tmp_path / 'progon', 'k1', out, byli, modeli=modeli)
-    assert len(kontrol['versii']) == 3, 'сторож не пустой: без запрета все три источника дают по голой модели'
     t, vidimye = _na_stranice(tmp_path / 'progon', klyuch, out, byli, modeli=modeli)
-    assert vidimye and all(v.get('zapas') and not SK.golaya(v, str(out)) for v in vidimye), vidimye
-    assert all(v.get('zapas') for v in t['versii'].values()), 'голых не осталось и среди скрытых версий'
-    assert SK.vid_tovara(vidimye) == 'proverka' and vidimye[0]['pochemu'].startswith('Не дошёл: покраска')
+    assert len(t['versii']) == 3 and all(v['bez_kraski'] and not v.get('zapas') for v in t['versii'].values()), t['versii']
+    assert vidimye and SK.bez_modeli(vidimye) and not SK.korobka(vidimye), vidimye
 
 
 def _git(repo, *a):

@@ -168,10 +168,10 @@ def test_progon_i_stranica_u_tovara_bez_kraski_est_model_i_pometka(monkeypatch):
     RUN.vypolnit([NOMERA[0]], kt, cfg, {'put': (put, '1'), 'gen': (G4.run, '1'), 'upak': (upak, '1')}, lambda *a: None)
     assert zapuski() == 1, d.komandy                                           # и повтор команды по той же папке не платит второй раз
     out = os.path.join(TMP, 'stranica')
-    SK.sobrat({'sayt': {}, 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'bez_goloj_formy': True, 'progony': [kt.papka_progona]}]}, out, szhimat=False)
+    SK.sobrat({'sayt': {}, 'konvejery': [{'klyuch': 'k4', 'nazvanie': 'Конвейер 4', 'progony': [kt.papka_progona]}]}, out, szhimat=False)
     with open(os.path.join(out, 'index.html'), encoding='utf-8') as f:
         html = f.read()
-    assert 'Не дошёл: покраска — ' in html and 'прежней попытки' not in html and 'Без модели' not in html       # голую форму не показываем — коробка с причиной
+    assert 'Не дошёл: покраска — ' in html and 'прежней попытки' not in html and 'Без модели' not in html       # голая форма показана с пометкой, не кубом
     assert 'одно фото — не дошёл ни один из 1' in html
 
 

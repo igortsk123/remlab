@@ -38,7 +38,6 @@
       "klyuch": "k3",
       "nazvanie": "Конвейер 3: по вашему рецепту",
       "pro": "Форма, доворот под ракурс фото, покраска Pixal3D в ComfyUI (узел ComfyUI-Trellis2, текстура 2048), доливка непрокрашенного.",
-      "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/k3b", "~/remlab-logs/konveyer-75/k3c", "~/remlab-logs/konveyer-75/k3f", "~/remlab-logs/konveyer-75/kodom"],
       "komnata": {"zapisi": ["~/remlab-logs/konveyer-75/k3-clore/gotovo/*.json"], "papka": "/mnt/hdd/remlab-logs/T-20261212-konvejery/komnata-k3"},
       "ne_brat": ["~/remlab-logs/konveyer-75/k3-clore/*/out-*/*-tex.glb"],
@@ -49,7 +48,6 @@
       "klyuch": "k4",
       "nazvanie": "Конвейер 4: WanGP",
       "pro": "Форма и покраска Pixal3D в программе WanGP, до 4 фото.",
-      "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/konveyer-75/k4", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": ["~/remlab-logs/T-20261212-24/k4/clore/paket/*-kraska-*.glb"],
       "syrye_modeli": true,
@@ -59,7 +57,6 @@
       "klyuch": "k5",
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D. Собирается: появятся здесь сами.",
-      "bez_goloj_formy": true,
       "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k5/itogi.jsonl"]

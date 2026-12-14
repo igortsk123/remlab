@@ -188,8 +188,13 @@ def otkaz_slovami(pr: str, nomer: str) -> str:
 
 
 def korobka(vidimye: list[dict]) -> bool:
-    """Показана коробка по размерам, а не модель товара: в счётах это «без модели»."""
+    """Формы нет вовсе, есть только запись коробки по размерам: коробку не рисуем, в счётах это «без модели»."""
     return bool(vidimye) and bool(vidimye[-1].get('zapas'))
+
+
+def bez_modeli(vidimye: list[dict]) -> bool:
+    """Модели товара нет: формы нет вовсе или показана голая форма без покраски."""
+    return korobka(vidimye) or bool(vidimye) and bool(vidimye[-1].get('bez_kraski'))
 
 
 def beret_postavlennuyu(klyuch: str) -> bool:
@@ -441,51 +446,15 @@ def golaya(v: dict, out: str) -> bool:
         return False
 
 
-RAZMER_NEIZVESTEN = 'Размер не известен: коробка условная. '
+RAZMER_NEIZVESTEN = 'Размер не известен. '
 
 
-def korobka_vmesto(nomer: str, t: dict, v: dict, out: str) -> tuple[str, str]:
-    """Коробка по размеру с фото вместо снятой голой формы → (путь, '') или ('', почему не вышло). Размеры — из паспорта, нет — габарит самой формы.
-    Готовую берём, только пока размеры те же."""
-    dst = os.path.join(out, 'kodom', f'{nomer.replace(":", "_", 1)}.glb')
-    try:
-        tri = t.get('razmery')
-        if not tri:
-            src = next((x for x in (v.get('gotovaya'), v.get('forma'), v.get('src'), os.path.join(out, v.get('fajl') or '-')) if x and os.path.isfile(x)), None)
-            if src is None and os.path.isfile(dst):
-                return dst, ''
-            vv = NP.vershiny(src)
-            tri = [float(x) * 100 for x in (vv.max(0) - vv.min(0))]
-        if os.path.isfile(dst):
-            import trimesh
-            est = trimesh.load(dst, force='scene').geometry.get('korobka')
-            if est is not None and all(abs(float(a) * 100 - float(b)) < 0.1 for a, b in zip(est.extents, tri)):
-                return dst, ''
-        kartinka = t.get('vyrezka') or t.get('foto')
-        ZP.korobka_glb(kartinka if kartinka and os.path.isfile(kartinka) else None, dst, *tri)
-    except Exception as e:  # noqa: BLE001 — без коробки товар честно «без модели», страницу не роняем
-        return '', f'{type(e).__name__}: {str(e)[:100]}'
-    return dst, ''
-
-
-def ubrat_golye(tovary: dict, sha: Otpechatki, out: str) -> None:
-    """Голую форму на странице не показываем (владелец: Hunyuan не показывать): вместо неё коробка «не дошёл: покраска». Настоящий брак формы остаётся браком."""
-    for nomer, t in tovary.items():
-        golye = [v for v in po_poryadku(t) if golaya(v, out)]
-        if not golye:
-            continue
-        for v in golye:
-            t['versii'] = {s: x for s, x in t['versii'].items() if x is not v}
-        if t['versii']:
-            continue
-        v = golye[-1]
-        pochemu = v['pochemu'] if v['pochemu'].startswith('Не дошёл:') else 'Не дошёл: покраска.' + (f' {v["pochemu"]}' if v['vid'] == 'brak' else '')
-        put, oshibka = korobka_vmesto(nomer, t, v, out)
-        if put:
-            versiya(t, put, sha(put)).update(vid='brak' if v['vid'] == 'brak' else '?', pochemu=('' if t.get('razmery') else RAZMER_NEIZVESTEN) + pochemu, zapas=True, iz_pasporta=True)
-        else:
-            print('коробка вместо голой формы не построена:', nomer, oshibka, flush=True)
-            t['pochemu'] = pochemu
+def pometit_bez_kraski(tovary: dict, out: str) -> None:
+    """Голую форму (и Hunyuan) показываем с пометкой «покраски нет» — кубов на странице нет (владелец TG 2944–2949, прежнее «Hunyuan не показывать»
+    снято). Моделью товара она не считается. Модели кодом (зеркало, картина) не голые."""
+    for t in tovary.values():
+        for v in t['versii'].values():
+            v['bez_kraski'] = not sdelana_kodom(v) and golaya(v, out)
 
 
 ZHDET_POVOROTA = 'Покрашен, поворот в комнату ждёт.'
@@ -627,8 +596,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         if t.get('prezhnee'):
             pometit_prezhnee(t)
         bez_postanovki(t)
-    if k.get('bez_goloj_formy'):
-        ubrat_golye(tovary, sha, out)                                              # после решений: строка о форме не должна переехать на другую модель
+    pometit_bez_kraski(tovary, out)
     if S.est_shag_dozalivka(k.get('klyuch') or ''):
         pometit_bez_dozalivki(tovary)                                              # последним: ни паспорт, ни решение не делают такую модель годной
     return tovary
@@ -660,7 +628,8 @@ def pokazat(t: dict) -> list[dict]:
     по метке, не по времени), иначе самая новая; промежуточные этапы не показываем.
     Крашеной нет — последняя достигнутая (форма) с пометкой «брак / не дошёл»: у каждого товара модель с пометкой (TG 5625, приёмка 316)."""
     vse = po_poryadku(t)
-    vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее коробки
+    vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее записи «модели нет»
+    vse = [v for v in vse if not v.get('bez_kraski')] or vse         # крашеная главнее голой формы, что бы та ни новее
     vse = [v for v in vse if not v.get('bez_dozalivki')] or vse      # проверенная на непрокраску главнее непроверенной, что бы та ни новее
     ryad = [v for v in vse if not promezhutochnaya(v)] or vse
     godnye = [v for v in ryad if v.get('vid') == 'ok' and not v.get('krivo')]
@@ -891,8 +860,10 @@ def podpis_postavki(v: dict) -> str:
 
 
 NE_POSTAVLENA = 'Не поставлена: размер и поворот ей ещё не задавали, показана как есть.'
-MODELI_NET = 'Модели нет — это коробка по размеру товара.'
-KOROBKA_ZNACHOK = 'МОДЕЛИ НЕТ — КОРОБКА'
+MODELI_NET = 'Модели нет.'
+MODELI_NET_ZNACHOK = 'МОДЕЛИ НЕТ'
+BEZ_KRASKI = 'Покраски нет — это только форма.'
+BEZ_KRASKI_ZNACHOK = 'ПОКРАСКИ НЕТ'
 
 
 def syraya(v: dict) -> bool:
@@ -923,15 +894,17 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         mv = f'<div class=mv data-src="{rel}"{tel}>3D-модель загружается…</div>' if rel else '<div class=mv>модель ещё готовится</div>'
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
         syr = f'<div class=help><b>{NE_POSTAVLENA}</b></div>' if syraya(v) else ''
-        korob = f'<div class=help><b>{MODELI_NET}</b></div>' if v.get('zapas') else ''
-        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{korob}{syr}{mv}</div>'
+        golo = f'<div class=help><b>{BEZ_KRASKI}</b></div>' if v.get('bez_kraski') else ''
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{golo}{syr}{mv}</div>'
+        if v.get('zapas'):                        # кубов нет: пустая карточка с причиной
+            model = f'<div class=ver><div class=help><b>{MODELI_NET}</b></div></div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
     znak = znachok(vid, metka)
     if peresobrat(vidimye):
         model, slovo, vid, znak = '', '', 'net', '<span class="v net">ПЕРЕСОБРАТЬ</span>'
-    if korobka(vidimye):                          # коробка — не модель: значок говорит это; брак формы, из-за которого она стоит, остаётся в причине
+    if bez_modeli(vidimye):                       # это не модель товара: значок говорит, чего нет; брак формы остаётся в причине
         slovo = 'Брак: ' if vidimye[-1]['vid'] == 'brak' else ''
-        vid, znak = 'net', f'<span class="v net">{KOROBKA_ZNACHOK}</span>'
+        vid, znak = 'net', f'<span class="v net">{MODELI_NET_ZNACHOK if korobka(vidimye) else BEZ_KRASKI_ZNACHOK}</span>'
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znak}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
@@ -981,7 +954,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, resh
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
-        if not vidimye or korobka(vidimye) or peresobrat(vidimye):
+        if not vidimye or bez_modeli(vidimye) or peresobrat(vidimye):
             out['nedostayet'].append(n)
             prichina = vidimye[-1].get('pochemu') if vidimye else (t.get('pochemu') if t else 'Не дошёл: в этом конвейере ещё не запускали.')
             out['prichiny'][n] = ' '.join(str(prichina or '').split())              # одна строка без TAB
@@ -1114,7 +1087,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 v['myagkij'] = NP.myagkij(imya(n))
                 v['metka'] = metka_versii(v, k)
             for v in pokazat(t):
-                if v.get('bez_dozalivki'):                                                     # не показываем — и не сжимаем
+                if v.get('bez_dozalivki') or v.get('zapas'):                                    # не показываем — и не сжимаем
                     v.update(pokaz='', tel_fajl='', krivo=False)
                     continue
                 try:
@@ -1123,18 +1096,19 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                     propal('карточка', n, e)
                     v.update(pokaz='', tel_fajl='', krivo=False)
         metka = lambda n: (pokazat(tovary[n])[-1].get('metka') or '') if pokazat(tovary[n]) and vid_tovara(pokazat(tovary[n])) == 'brak' and not pokazat(tovary[n])[-1].get('krivo') and not promezhutochnaya(pokazat(tovary[n])[-1]) else ''  # noqa: E731
-        vidy = {n: 'net' if korobka(pokazat(t)) else vid_tovara(pokazat(t)) for n, t in tovary.items()}   # коробки — в конце списка, без модели
+        vidy = {n: 'net' if bez_modeli(pokazat(t)) else vid_tovara(pokazat(t)) for n, t in tovary.items()}   # без модели — в конце списка
         ryady = sorted(tovary.items(), key=lambda x: (VIDY.index(vidy[x[0]]), imya(x[0]) or x[0]))
         s_modelyu = [(n, t) for n, t in ryady if pokazat(t)]
         bez = [(n, t) for n, t in ryady if not pokazat(t)]
-        korobki = {n for n, t in s_modelyu if korobka(pokazat(t))}
+        pustye = {n for n, t in s_modelyu if bez_modeli(pokazat(t))}
+        golye = sum(not korobka(pokazat(tovary[n])) for n in pustye)
         skrytye = sum(peresobrat(pokazat(t)) for _, t in s_modelyu)
-        est = len(s_modelyu) - len(korobki) - skrytye
-        schet = {v: sum(x == v and n not in korobki for n, x in vidy.items()) for v in VIDY}
-        schet['net'] += len(korobki)
+        est = len(s_modelyu) - len(pustye) - skrytye
+        schet = {v: sum(x == v and n not in pustye for n, x in vidy.items()) for v in VIDY}
+        schet['net'] += len(pustye)
         perepr = sum(bool(metka(n)) for n in tovary)
         html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n)) for n, t in s_modelyu]
-        versii = [v for _, t in s_modelyu for v in pokazat(t) if not v.get('bez_dozalivki')]
+        versii = [v for _, t in s_modelyu for v in pokazat(t) if not (v.get('bez_dozalivki') or v.get('zapas'))]
         itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=est, версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
         from . import reshenie_cheloveka as RC                       # лениво: тот сам берёт правила привязки у страницы
@@ -1146,7 +1120,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
         telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · ждёт глаза директора {schet["zhdet_dir"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
-                + (f' · без модели {schet["net"]} (из них коробкой по размерам {len(korobki)})' if korobki else '')
+                + (f' · без модели {schet["net"]}' + (f' (из них форма без покраски {golye})' if golye else '') if schet['net'] else '')
                 + (f' · пересобрать {skrytye}' if skrytye else '') + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
                 + f'<div class=sum>{S.esc(stroka_dorog(tovary, reshenie))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
