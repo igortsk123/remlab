@@ -2,7 +2,8 @@
 """ВХОД КОНВЕЙЕРА ДЛЯ divan.ru — ИЗ MCP (слова владельца TG 5048, 5053, 5055–5060, 12.12; план `plans/divan-mcp-01.md`).
 
 Правила (одно общее место, без номеров товаров):
-  1. Размеры товара divan.ru — СНАЧАЛА из MCP (`characteristics`: Длина → ширина, Глубина/Ширина → глубина, Высота). Карточка/фид — только по той мере, которую MCP не дал; MCP главнее.
+  1. Размеры товара divan.ru — СНАЧАЛА из MCP (`characteristics`: Длина → ширина, Глубина/Ширина → глубина, Высота; у КРОВАТИ наоборот: Длина → глубина,
+     Ширина → ширина — `razmery_iz_mcp(…, название)`). Карточка/фид — только по той мере, которую MCP не дал; MCP главнее.
   2. Размеров нет и в MCP (меньше трёх мер и не текстиль) → товар в конвейер НЕ ВХОДИТ: строка «нет размеров в MCP» на входе списка, а не «брак» внутри.
      Товара вообще нет в MCP (нет его записи) → тоже не входит: «нет в MCP».
   3. Исключение — текстиль без высоты по природе (`dimless.TEKSTIL_BEZ_VYSOTY`: подушка, плед, шторы): две меры достаточны, третью даёт модель на шаге «форма». Подставных размеров нет:
@@ -53,23 +54,23 @@ def _chislo(s) -> float:
     return float(m.group(0).replace(',', '.')) if m else 0.0
 
 
-def razmery_iz_mcp(characteristics) -> dict:
+def razmery_iz_mcp(characteristics, nazvanie: str = '') -> dict:
     """`characteristics` MCP (список {name,value} или словарь) → {'sh','g','v'} в см; чего нет — 0. «Глубина» главнее «Ширины» (у зеркала «Ширина» может быть толщиной)."""
     items = characteristics.items() if isinstance(characteristics, dict) else [((c or {}).get('name') or (c or {}).get('title'), (c or {}).get('value')) for c in (characteristics or [])]
+    from . import razmery_istochniki as RI
     out = {'sh': 0.0, 'g': 0.0, 'v': 0.0}
-    gl = 0.0
+    gl = dlina = shirina = 0.0
     for k, v in items:
         k = str(k or '').strip().lower()
         if k.startswith('длина'):
-            out['sh'] = _chislo(v)
+            dlina = _chislo(v)
         elif k.startswith('ширина'):
-            out['g'] = _chislo(v)
+            shirina = _chislo(v)
         elif k.startswith('глубина'):
             gl = _chislo(v)
         elif k.startswith('высота'):
             out['v'] = _chislo(v)
-    if gl:
-        out['g'] = gl
+    out['sh'], out['g'] = (shirina, gl or dlina) if RI.krovat(nazvanie) else (dlina, gl or shirina)
     return out
 
 

@@ -4,7 +4,9 @@
 Порядок источников — в `razmery_istochniki.py` (вторая таблица → MCP → страница). Здесь код САМ читает страницу, а не ждёт чужой файл:
   1. адрес — ссылка товара в каталоге (`products.url`/`room_catalog.url`, партнёрский редирект): настоящая страница — в параметре `goto`;
   2. на странице ищем только то, что магазин пишет прямо: «Габариты (ШхГхВ) 143x40x45 см» (подписи осей читаем по буквам Ш/Г/В, любой порядок);
-     у divan.ru — «Размеры: Длина 217 см х Ширина 221 см» (длина кровати — её глубина) и одиночную «Высота изголовья: 95 см» (список вариантов не берём);
+     у divan.ru — «Размеры: Длина 217 см х Ширина 221 см» (у кровати длина — глубина, у остального — ширина: `razmery_istochniki.krovat`)
+     высоту — из той же строки («… х Высота 76 см»), а нет её там — одиночную «Высота изголовья: 95 см» (список вариантов не берём; высоту
+     спального места из «Спальное место: …» не берём);
   3. страницы нет (404 — товар снят) или цифр нет — товар «ждёт размера», НИЧЕГО не подставляем (владелец TG 5053): типичных и «похожих» значений здесь нет;
   4. сеть не ответила — это «не прочитали», а не «размера нет»: попадает в `ne_prochitali`, прогон это видит.
 Найденное кладётся в `dop["razmery_stranicy"][номер]` = {sh, g, v, istochnik: 'страница магазина <адрес>'}: уже известную меру `razmery_istochniki.dobrat` не перебивает.
@@ -44,7 +46,7 @@ def _f(x) -> float:
     return float(str(x).replace(',', '.'))
 
 
-def razmery_iz_teksta(tekst: str) -> dict:
+def razmery_iz_teksta(tekst: str, krovat: bool = False) -> dict:
     """{sh, g, v} из того, что магазин пишет прямо; чего нет — ключа нет. Ничего не выводим и не округляем."""
     t = str(tekst or '')
     res: dict = {}
@@ -55,11 +57,13 @@ def razmery_iz_teksta(tekst: str) -> dict:
         res = {o: _f(v) for o, v in zip(osi, m.group(4, 5, 6)) if _f(v) > 0}
         break
     if len(res) < 3:
-        m = re.search(r'Размеры:\s*Длина\s*' + _CH + r'\s*см\s*' + _X + r'\s*Ширина\s*' + _CH + r'\s*см', t)       # divan.ru: длина кровати/дивана — его глубина
+        m = re.search(r'Размеры:\s*Длина\s*' + _CH + r'\s*см\s*' + _X + r'\s*Ширина\s*' + _CH + r'\s*см(?:\s*' + _X + r'\s*Высота\s*' + _CH + r'\s*см(?!\s*' + _CH + r'\s*см))?', t)   # «Длина» — глубина только у кровати
         if m:
-            for o, v in (('g', m.group(1)), ('sh', m.group(2))):
+            for o, v in zip(('g', 'sh') if krovat else ('sh', 'g'), m.group(1, 2)):
                 if o not in res and _f(v) > 0:
                     res[o] = _f(v)
+            if m.group(3) and 'v' not in res and _f(m.group(3)) > 0:
+                res['v'] = _f(m.group(3))
         m = re.search(r'Высота изголовья:\s*' + _CH + r'\s*см(?!\s*' + _CH + r'\s*см)', t)                      # одно значение; «95 см 110 см 130 см» — варианты, не берём
         if m and 'v' not in res and _f(m.group(1)) > 0:
             res['v'] = _f(m.group(1))
@@ -80,7 +84,7 @@ def fetch_http(url: str, tmo: float = 40.0):
         raise OSError(f'{type(e).__name__}: {e} {url}') from e
 
 
-def prochitat(ssylka: str, fetch=None) -> dict:
+def prochitat(ssylka: str, fetch=None, priznaki: tuple = ()) -> dict:
     """→ {'adres', 'status': 'est'|'net_stranicy'|'net_cifr'|'net_adresa', 'razmery': {sh,g,v}}; сбой сети — OSError наверх."""
     adres = adres_stranicy(ssylka)
     if not adres:
@@ -88,7 +92,8 @@ def prochitat(ssylka: str, fetch=None) -> dict:
     razmetka = (fetch or fetch_http)(adres)
     if razmetka is None:
         return {'adres': adres, 'status': 'net_stranicy', 'razmery': {}}
-    rz = razmery_iz_teksta(tekst_stranicy(razmetka))
+    from . import razmery_istochniki as RI
+    rz = razmery_iz_teksta(tekst_stranicy(razmetka), RI.krovat(*priznaki, adres))
     return {'adres': adres, 'status': 'est' if rz else 'net_cifr', 'razmery': rz}
 
 
@@ -138,8 +143,9 @@ def dopolnit(dop: dict, nomera: list, mcp: dict | None = None, fetch=None, adres
     adresa = adresa if adresa is not None else adresa_tovarov(nado, db)
     stranicy = dop.setdefault('razmery_stranicy', {})
     for n in nado:
+        kart = (dop.get('kartochki') or {}).get(n) or {}
         try:
-            r = prochitat(adresa.get(n, ''), fetch)
+            r = prochitat(adresa.get(n, ''), fetch, ((dop.get('roli') or {}).get(n), kart.get('role'), kart.get('name')))
         except OSError as e:
             itog['ne_prochitali'][n] = str(e)[:200]
             say(f'страница магазина {n}: не прочитали ({str(e)[:120]})')
