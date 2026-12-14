@@ -34,6 +34,7 @@
     "load": "Не удалось открыть данные квартиры",
     "snap": "Сделать фото",
     "back": "Назад",
+    "rakurs": "Ракурс",
     "chip": "Мебель и отделка",
     "svernut": "Свернуть"
   },
@@ -72,6 +73,7 @@
     "load": "Could not load the flat data",
     "snap": "Take photo",
     "back": "Back",
+    "rakurs": "View",
     "chip": "Furniture and finishes",
     "svernut": "Collapse"
   }

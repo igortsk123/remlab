@@ -55,10 +55,14 @@ function src3d() {
 
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
-  const img = $('photo'), fr = $('d3'), no = $('empty');
-  img.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : gotovo;
+  const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
+  const bylSkryt = pan.hidden;
+  pan.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : gotovo;
   no.textContent = t(foto ? 'nofoto' : 'zhdem');
-  if (list.length) { S.shot = (S.shot + list.length) % list.length; img.src = list[S.shot].src; img.alt = L(room(), 'title'); }
+  if (list.length) {
+    S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
+    if (img.getAttribute('src') !== src) { img.onload = seredina; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
+  }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; no.hidden = false; }
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
@@ -78,6 +82,12 @@ function go(step) {                      // следующий снимок; к�
   S.room = D.komnaty.findIndex(x => x.id === f.komnata);
   S.shot = fotos().indexOf(f);
   draw();
+}
+
+const seredina = () => { const p = $('pan'); p.scrollLeft = (p.scrollWidth - p.clientWidth) / 2; };   // новый снимок — с середины
+function vesEkran() {                 // тап по снимку — во весь экран, снимки этой комнаты (как на /demo)
+  const list = fotos(); if (!list.length) return;
+  Foto.zoom(list[S.shot].src, list.map(f => ({url: f.src})), {en: S.lang === 'en', names: list.map((_, i) => t('rakurs') + ' ' + (i + 1)), onPick: i => { S.shot = i; drawView(); }});
 }
 
 // Свой выпадающий список в цветах страницы вместо системного (владелец TG 3279).
@@ -269,6 +279,7 @@ for (const box of document.querySelectorAll('.sel')) {
 addEventListener('click', e => { if (!e.target.closest('.sel')) zakryt(); });
 addEventListener('blur', () => zakryt());   // щелчок по 3D (другой документ) тоже закрывает список
 $('prev').onclick = () => go(-1);
+Foto.wire($('pan'), {many: () => vseFoto().length > 1, go, open: vesEkran});
 $('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
   Sh.set(0);
   if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть

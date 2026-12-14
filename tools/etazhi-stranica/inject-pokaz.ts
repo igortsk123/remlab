@@ -18,7 +18,7 @@ const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 
 export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
   const f = (n: string) => readFileSync(path.join(dir, n), "utf8");
-  return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: `${f("pokaz-shtorka.js")}\n${f("pokaz-obolochka.js")}`,
+  return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: `${f("pokaz-shtorka.js")}\n${f("pokaz-foto.js")}\n${f("pokaz-obolochka.js")}`,
     vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css") };
 }
 
