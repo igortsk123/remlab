@@ -231,6 +231,10 @@ function razdel(r) {
   Sh.texts(() => '⌃ ' + t('chip') + (n ? ` · ${n} (${money(sum(items(r)))})` : ''), '⌄ ' + t('svernut'));
 }
 
+function agentu() {                   // кнопки агента внизу списка (по его ключу); от данных квартиры не зависят — видны и во время загрузки
+  $('prav').hidden = $('ssyl').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka'); $('ssyl').textContent = t('ssylka');
+}
+
 function draw() {
   const r = room(), all = D.komnaty.flatMap(items), res = S.ekran === 'rezultat';
   document.documentElement.lang = S.lang; document.title = t('title');
@@ -239,7 +243,7 @@ function draw() {
   if (res) return drawResult();
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
-  $('prav').hidden = $('ssyl').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka'); $('ssyl').textContent = t('ssylka');   // правка плана — агенту, внизу рядом с RU|EN
+  agentu();
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
@@ -346,11 +350,11 @@ function prishli(d) {                 // состав квартиры от ст
 }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
   S.tab = S.tab || 'interyer';
-  otmetitYazyk();
+  otmetitYazyk(); agentu();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
   fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
-  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('prav').hidden = $('ssyl').hidden = true;
+  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
   Sh.layout();
 }
