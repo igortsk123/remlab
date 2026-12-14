@@ -107,7 +107,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         try:
             x['rgba'] = t.fayl('rgba')
             with open(os.path.join(dop.get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
-                x['row'] = json.load(f)[t.nomer]
+                x['row'] = PUT.stroka_popytki(t, json.load(f)[t.nomer], x['rgba'])
             x['metka'] = _metka(x, kontekst)
         except (K.NetFayla, OSError, ValueError, KeyError) as e:
             rez[t.nomer] = K.ne_provereno(f'форма к5: нет вырезки или строки товара в inputs.json: {str(e)[:150]}')

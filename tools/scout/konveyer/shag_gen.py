@@ -394,6 +394,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         row = None
     if not row:
         return K.ne_provereno('нет строки товара в inputs.json вырезок (драйверу нужны роль и название)')
+    row = PUT.stroka_popytki(tovar, row, rgba)
     probe = os.path.join(tovar.papka, 'gen', 'vhod-probe')
     os.makedirs(probe, exist_ok=True)
     shutil.copyfile(rgba, os.path.join(probe, k + '.rgba.png'))

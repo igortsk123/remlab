@@ -69,6 +69,7 @@ def _podgotovit(tovar: K.Tovar, kontekst: K.Kontekst):
         row = None
     if not row:
         return K.ne_provereno('нет строки товара в inputs.json вырезок (драйверу нужны роль и метка происхождения)')
+    row = PUT.stroka_popytki(tovar, row, rgba)
     pop = PUT.popytka_tovara(tovar)
     return {'tovar': tovar, 'nomer': nomer, 'k': k, 'rgba': rgba, 'row': row, 'n_foto': n_foto, 'seed': SEED + int(pop['seed']) + int(pop['seed_tex']), 'popytka': pop,
             'obhod': G.obhod_iz_pasporta(tovar) or ODNO_FOTO}

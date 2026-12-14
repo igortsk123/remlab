@@ -161,9 +161,9 @@ def _dlya_seti(raw: bytes, r: dict) -> bytes:
     return out.getvalue()
 
 
-def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pravila_vorot=None):
+def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pravila_vorot=None, kadr: str = 'v0.png'):
     """Вход из v0 MCP → (строка inputs.json, '') и PNG в `dst`; не вышло → (None, причина простыми словами). Без сети: кадры уже скачаны в `foto75`."""
-    foto = os.path.join(foto75, nomer.replace(':', '_', 1), 'v0.png')
+    foto = os.path.join(foto75, nomer.replace(':', '_', 1), kadr)
     if not os.path.isfile(foto):
         return None, 'в MCP нет фото'
     for d in ('salad', os.path.join('salad', 'trellis')):
@@ -174,13 +174,15 @@ def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pra
     with open(foto, 'rb') as f:
         raw = f.read()
     r = VG.rules(pravila_vorot)
-    orig = os.path.join(os.path.dirname(os.path.abspath(foto75)), 'raw', nomer.replace(':', '_', 1), 'v0.png')      # тот же снимок до обрезки: только по нему видно касание рамки
+    orig = os.path.join(os.path.dirname(os.path.abspath(foto75)), 'raw', nomer.replace(':', '_', 1), kadr)          # тот же снимок до обрезки: только по нему видно касание рамки
     with Image.open(io.BytesIO(raw)) as kadr_im:
         kl, pochemu_kl, zamery = KF.klass(kadr_im, Image.open(orig) if os.path.isfile(orig) else None, r)
     pometka = ''
     if kl == 'interyer':                      # v0 divan.ru берём всегда (TG 5604, 5625): брак — пометкой, вырезка сетью, «как есть» не идёт
         kos = (zamery.get('kasanie') or 0) > KF.pravila(r)['kasanie_max']
         pometka = 'брак: кадр касается рамки' if kos else f'брак: кадр — интерьер ({pochemu_kl})'
+    if pometka and kadr != 'v0.png':          # «берём всегда» — только про главный кадр (TG 5604); другой негодный кадр не берём
+        return None, f'кадр {kadr}: {pometka}'
     import cutout_one as CO1                  # numpy — только когда вырезка действительно есть
     import cutout_origin as CO
     import mesh_photo as MP
@@ -218,7 +220,7 @@ def vhod_iz_mcp(nomer: str, role: str, staraya: dict, foto75: str, dst: str, pra
         f.write(data)
     return {**{x: staraya[x] for x in ('name', 'hard', 'image_url') if x in staraya}, 'role': role, 'input_png_sha256': hashlib.sha256(data).hexdigest(),
             'input_hash_generator': origin['photo_sha256'][:16], 'size': list(shape.size), 'origin': origin,
-            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': metod, 'kadr': 'v0.png', 'klass': kl, 'klass_prichina': pochemu_kl, 'klass_zamery': zamery, **({'pometka': pometka} if pometka else {})}, ''
+            'mask': {x: info[x] for x in ('verdict', 'reason') if x in info}, 'metod': metod, 'kadr': kadr, 'klass': kl, 'klass_prichina': pochemu_kl, 'klass_zamery': zamery, **({'pometka': pometka} if pometka else {})}, ''
 
 
 def foto_ok(nomer: str, foto75: str, pravila_vorot=None) -> dict:

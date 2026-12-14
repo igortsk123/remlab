@@ -765,3 +765,51 @@ def test_disk_polon_ne_brak_k1_k2(konvejer, disk_polon):
 
 if __name__ == '__main__':
     sys.exit(main())
+
+
+def test_put_drugoe_foto_rezhet_sam_i_metka_idet_s_vyrezkoj(monkeypatch):
+    """Переделка «другое фото»: готовой вырезки .f1 нет — put режет пригодный ракурс сам, форма и краска получают метку именно этой вырезки."""
+    from tools.scout.konveyer import vhod_mcp as VM
+    vzyato = []
+
+    def rezka(nomer, role, staraya, foto75, dst, pravila_vorot=None, kadr='v0.png'):
+        vzyato.append(kadr)
+        png(dst, 'wide', colour=(200, 200, 10, 255))
+        return {**staraya, 'role': role, 'input_png_sha256': K.sha_fayla(dst), 'kadr': kadr}, ''
+
+    monkeypatch.setattr(VM, 'vhod_iz_mcp', rezka)
+    kt = kont()
+    t = tovar(A, kt, {'foto_glavnoe': 1, 'put': None})
+    r = S.run(t, kt).proverit()
+    assert r.status == 'proshla' and vzyato and vzyato[0] != 'v0.png', (r, vzyato)
+    glavnaya = json.load(open(os.path.join(VYR, 'inputs.json')))[SK[A]]
+    svoya = S.stroka_popytki(t, glavnaya, r.vyhod['rgba'])
+    assert svoya['input_png_sha256'] == K.sha_fayla(r.vyhod['rgba']) != glavnaya['input_png_sha256'] and svoya['kadr'] == vzyato[0]
+    assert S.stroka_popytki(t, glavnaya, os.path.join(VYR, A + '.rgba.png')) == glavnaya, 'главное фото — строка входа'
+    assert S.stroka_popytki(t, glavnaya, os.path.join(VYR, B + '.rgba.png')) == glavnaya, 'чужой файл метку не получает — сверка откажет'
+    r9 = S.run(tovar(A, kont(), {'foto_glavnoe': 9}), kont())
+    assert r9.status == 'ne_proshla' and 'нет пригодного фото' in r9.prichina and len(vzyato) == 1, r9
+
+
+def test_put_drugoe_foto_negodnyj_kadr_ne_berem(monkeypatch):
+    from tools.scout.konveyer import vhod_mcp as VM
+    monkeypatch.setattr(VM, 'vhod_iz_mcp', lambda *a, **kw: (None, 'кадр v1.png: брак: кадр касается рамки'))
+    kt = kont()
+    r = S.run(tovar(A, kt, {'foto_glavnoe': 1}), kt)
+    assert r.status == 'ne_proshla' and 'касается рамки' in r.prichina, r
+
+
+def test_gen_berjot_vyrezku_drugogo_foto_s_eyo_metkoj():
+    """Второе место обрыва: даже готовую вырезку .f1 генерация не принимала — в задание уходила метка главного фото."""
+    zapusk = Zapusk()
+    kt = kont(gen_stop_pauza_s=0, zapusk=zapusk)
+    t = tovar(B, kt, {'foto_glavnoe': 1})
+    rp = S.run(t, kt).proverit()
+    assert rp.status == 'proshla', rp
+    t.fayly = dict(rp.vyhod)
+    rg = G.run(t, kt)
+    zapuski = [c for c in zapusk.calls if '--inputs' in c]
+    assert zapuski, rg
+    stage = zapuski[0][zapuski[0].index('--inputs') + 1]
+    v_zadanii = json.load(open(os.path.join(stage, 'inputs.json')))[SK[B]]
+    assert v_zadanii['input_png_sha256'] == K.sha_fayla(rp.vyhod['rgba']) == K.sha_fayla(os.path.join(stage, B + '.rgba.png'))
