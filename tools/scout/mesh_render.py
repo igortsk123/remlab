@@ -10,18 +10,97 @@
 
   ~/venvs/scout/bin/python mesh_render.py model.glb --yaw 155 --out t.png
 """
+import contextlib
+import json
 import math
 import os
+import shutil
+import struct
+import subprocess
 import sys
+import tempfile
 
 import numpy as np
 import trimesh
 from PIL import Image
 
 
+# СЖАТЫЕ МОДЕЛИ (директор 14.12): конвейер отдаёт GLB с EXT_meshopt_compression + KHR_mesh_quantization + KHR_texture_transform. Браузер их читает, trimesh — нет:
+# модель выходила ПУСТОЙ, фото с ней не собиралось. Распаковывает декодер meshoptimizer (`gltfpack -noq`, ставит `tools/ops/ustanovit_gltfpack.py`); сдвиг и масштаб
+# текстуры trimesh не знает — переносим их в развёртку сами.
+NUZHEN_DEKODER = ('EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform')
+
+
+def gltfpack_put() -> str | None:
+    p = os.environ.get('GLTFPACK') or os.path.expanduser('~/.local/bin/gltfpack')
+    return p if os.path.isfile(p) else shutil.which('gltfpack')
+
+
+def glb_json(path) -> dict:
+    """JSON-часть GLB; не GLB — пусто."""
+    with open(path, 'rb') as f:
+        head = f.read(20)
+        if len(head) < 20 or head[:4] != b'glTF' or head[16:20] != b'JSON':
+            return {}
+        return json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
+
+
+def _sdvig_tekstur_v_razvertku(path: str) -> None:
+    """KHR_texture_transform основной текстуры → прямо в UV (после `gltfpack -noq` они float; правим байты на месте, файл временный)."""
+    with open(path, 'rb') as f:
+        b = bytearray(f.read())
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = json.loads(b[20:20 + n])
+    sdelano: dict = {}
+    for mesh in j.get('meshes', []):
+        for pr in mesh.get('primitives', []):
+            mat = j['materials'][pr['material']] if 'material' in pr else {}
+            tex = (mat.get('pbrMetallicRoughness') or {}).get('baseColorTexture') or {}
+            t = (tex.get('extensions') or {}).get('KHR_texture_transform')
+            if not t:
+                continue
+            i = pr['attributes'].get(f'TEXCOORD_{t.get("texCoord", tex.get("texCoord", 0))}')
+            kak = (tuple(t.get('offset', (0, 0))), tuple(t.get('scale', (1, 1))))
+            if i is None or t.get('rotation') or sdelano.get(i, kak) != kak:
+                raise ValueError('сдвиг текстуры, который загрузчик не умеет (поворот, нет развёртки или она общая с другим сдвигом)')
+            if i in sdelano:
+                continue
+            sdelano[i] = kak
+            a = j['accessors'][i]
+            v = j['bufferViews'][a['bufferView']]
+            if a['componentType'] != 5126 or a['type'] != 'VEC2':
+                raise ValueError('развёртка после распаковки не float')
+            nachalo = 20 + n + 8 + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            uv = np.ndarray((a['count'], 2), '<f4', buffer=b, offset=nachalo, strides=(v.get('byteStride') or 8, 4))
+            uv[:] = uv * np.asarray(kak[1], np.float32) + np.asarray(kak[0], np.float32)
+    if sdelano:
+        with open(path, 'wb') as f:
+            f.write(b)
+
+
+@contextlib.contextmanager
+def chitaemyj(path):
+    """→ путь к той же модели, который читает trimesh: сжатую распаковываем во временный файл, обычную отдаём как есть."""
+    j = glb_json(path) if str(path).lower().endswith('.glb') and os.path.isfile(path) else {}
+    if not set(j.get('extensionsUsed') or []) & set(NUZHEN_DEKODER):
+        yield path
+        return
+    exe = gltfpack_put()
+    if not exe:
+        raise RuntimeError('модель сжата meshopt, а декодера gltfpack нет (GLTFPACK или ~/.local/bin/gltfpack)')
+    with tempfile.TemporaryDirectory(prefix='glb-') as td:
+        out = os.path.join(td, 'flat.glb')
+        r = subprocess.run([exe, '-i', str(path), '-o', out, '-noq', '-km'], capture_output=True, text=True, timeout=300)
+        if r.returncode or not os.path.isfile(out):
+            raise RuntimeError(f'gltfpack не распаковал {os.path.basename(str(path))}: {(r.stderr or r.stdout)[-200:]}')
+        _sdvig_tekstur_v_razvertku(out)
+        yield out
+
+
 def load_parts(path: str) -> list:
     """GLB → список частей со своими текстурами, вписанных в единичный куб."""
-    scene = trimesh.load(path, force='scene')
+    with chitaemyj(path) as p:
+        scene = trimesh.load(p, force='scene')
     if hasattr(scene, 'geometry'):
         parts = []
         for name, geom in scene.geometry.items():
@@ -253,7 +332,30 @@ def render(parts, yaw_deg: float, pitch_deg: float = 18.0,
                                       (alpha * 255).astype(np.uint8)]), 'RGBA')
 
 
+def pochemu_ne_otkroetsya(path: str) -> str:
+    """'' — служба фото модель откроет (тем же загрузчиком: есть грани, текстура читается); иначе причина. Ворота выкладки (`mesh_publish`)."""
+    try:
+        j = glb_json(path)
+        if not j:
+            return 'не GLB'
+        chuzhoe = {'KHR_texture_basisu', 'KHR_draco_mesh_compression', 'EXT_texture_webp'} & set(j.get('extensionsRequired') or [])
+        if chuzhoe:
+            return f'загрузчик службы не читает {", ".join(sorted(chuzhoe))}'
+        parts = load_parts(path)
+        if not sum(len(getattr(p, 'faces', [])) for p in parts):
+            return 'в модели нет граней'
+        if j.get('images') and not any(texture_of(p)[0] is not None for p in parts):
+            return 'текстура не прочиталась'
+    except Exception as e:  # noqa: BLE001 — любая причина не открыть = не публиковать
+        return f'{type(e).__name__}: {str(e)[:160]}'
+    return ''
+
+
 def main() -> None:
+    if sys.argv[1] == '--proverit':                                  # по строке на модель: путь<таб>причина (пусто — откроется)
+        for p in sys.argv[2:]:
+            print(f'{p}\t{pochemu_ne_otkroetsya(p)}', flush=True)
+        return
     path = sys.argv[1]
     yaw = float(sys.argv[sys.argv.index('--yaw') + 1]) if '--yaw' in sys.argv else 30.0
     pitch = float(sys.argv[sys.argv.index('--pitch') + 1]) if '--pitch' in sys.argv else 18.0

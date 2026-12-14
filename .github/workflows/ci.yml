@@ -355,6 +355,7 @@ jobs:
       - run: pip install -r requirements-ci-scout-render.txt
       # распаковщик сжатых моделей: мерка наклона и упаковка конвейера зовут его из PATH (без него 3 теста test_krivo — «наклон не измерен»)
       - run: python tools/ops/ustanovit_gltfpack.py "$RUNNER_TEMP/gltfpack" && echo "$RUNNER_TEMP/gltfpack" >> "$GITHUB_PATH"
+      - run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
       - run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py -q -p no:cacheprovider $PYTEST_POTOKI   # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
           PYTEST_POTOKI: -n auto
