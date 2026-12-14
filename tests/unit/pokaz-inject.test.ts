@@ -96,6 +96,21 @@ describe("слой показа /try", () => {
     }
   });
 
+  it("шторка под окном подбора (скрыта) не двигается за экран: запоминает положение, после закрытия перекладывается", () => {
+    const nach = c.skript.indexOf("const skryta = sd =>");
+    const kod = c.skript.slice(nach, c.skript.indexOf("\n  }\n", c.skript.indexOf("function set(pos)", nach)) + 5);
+    for (const [vidno, dvigali] of [[0, 0], [1, 1]] as const) {
+      const sd = { dataset: { pos: "3" }, getClientRects: () => ({ length: vidno }) };
+      let apply = 0;
+      new Function("g", "tel", "edges", "apply", "mid", `${kod}\nset(0);`)(
+        (id: string) => (id === "panel" ? sd : { scrollTop: 5 }), () => true, () => ({ min: 0, max: 800 }), () => { apply++; }, () => 0);
+      expect(apply).toBe(dvigali);
+      if (!vidno) expect(sd.dataset.pos).toBe("0");
+    }
+    expect(c.skript).toContain("if (!sd || app.hidden || skryta(sd)) return;");
+    expect(c.skript).toContain("if (!e.data.open) Sh.layout();");
+  });
+
   it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {
     expect(c.skript).toContain("$('snap').hidden = !PROD ||");
     for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);

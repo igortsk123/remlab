@@ -45,18 +45,21 @@ const Sh = (() => {
     g('xsh').hidden = pos !== 3;
   }
 
+  const skryta = sd => !!sd.getClientRects && !sd.getClientRects().length;   // display:none — мерить нечего, вышла бы за экран
+
   // 0 — свернуть, 2 — средняя, 3 — до верха; без числа (тап по ручке) — открыть целиком ↔ свернуть
   function set(pos) {
     const sd = g('panel'); if (!sd || !tel()) return;
     const e = edges();
     if (pos === undefined) pos = +sd.dataset.pos === 3 ? 0 : 3;
     if (pos === 0) g('scroll').scrollTop = 0;
+    if (skryta(sd)) { sd.dataset.pos = String(pos); return; }   // колонку закрыло окно подбора: положение применит layout()
     apply(pos <= 0 ? e.min : pos >= 3 ? e.max : mid(e), true);
   }
 
   // после каждой перерисовки и смены размеров: высота шапки могла измениться, положение шторки — сохранить
   function layout() {
-    const sd = g('panel'), app = g('app'); if (!sd || app.hidden) return;
+    const sd = g('panel'), app = g('app'); if (!sd || app.hidden || skryta(sd)) return;
     const cta = g('snap'), row = g('sumrow'), vtop = g('vtop'), niz = document.querySelector('.bottom');
     const ico = tel() && matchMedia(MALY).matches;
     const kuda = !tel() ? niz : ico ? row : vtop;               // на телефоне кнопка фото — в шапке шторки, как на /demo

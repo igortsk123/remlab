@@ -370,6 +370,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'panel') {
     document.querySelector('.view').classList.toggle('vybor', !!e.data.open); clearTimeout(zabyt);
     if (!e.data.open) zabyt = setTimeout(() => { zhdu = null; }, 3000);    // закрыл без выбора: следующая новая колонка (стиль) — не замена
+    if (!e.data.open) Sh.layout();                                         // колонка снова видна — шторка на своё место
     return;
   }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
