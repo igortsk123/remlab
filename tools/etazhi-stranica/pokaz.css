@@ -92,6 +92,14 @@ a{color:inherit;text-decoration:none}
 .sheet header{display:flex;justify-content:space-between;font-weight:700;font-size:17px}
 .sheet .item{width:100%;text-align:left}
 .toast{position:fixed;left:50%;top:76px;transform:translateX(-50%);background:#222;color:#fff;border-radius:999px;padding:9px 16px;z-index:6}
+/* Большие экраны (владелец TG 3272/3274): как на /demo и /try, только крупнее, чтобы на 2К шрифт не был мелким. */
+:root{--z:1}
+@media (min-width:1800px){:root{--z:1.15}}
+@media (min-width:2400px){:root{--z:1.32}}
+.panel,.top,.arrow,.bottom,.face,.card,.toast,.sheet,.res{zoom:var(--z)}
+.app{grid-template-columns:minmax(0,1fr) calc(420px * var(--z))}
+.res{height:calc(100dvh / var(--z))}
+.sheet{max-height:calc(80dvh / var(--z))}
 @media (max-width:900px){
  body{overflow:auto}
  .app{display:block;height:auto}
