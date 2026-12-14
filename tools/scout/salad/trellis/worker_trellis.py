@@ -2183,6 +2183,17 @@ def patch_vbmv_sdpa(ext: str) -> None:
     open(p, 'w', encoding='utf-8').write(t.replace(a, "sparseconfig.set_attn_backend('sdpa')"))
 
 
+VBMV_SEED_ZADANIYA = 43      # `seed` обычного задания конвейера (shag_gen_k3.SEED_KRASKI): граф идёт как в файле владельца
+
+
+def vbmv_zerno(api: dict, params: dict) -> int:
+    """Переделка «другое зерно текстуры»: задание с `seed` больше обычного на N сдвигает зерно узла покраски на N. → зерно, с которым пойдёт граф."""
+    sdvig = int(params.get('seed') or 0) - VBMV_SEED_ZADANIYA
+    if sdvig > 0:
+        api['27']['inputs']['seed'] += sdvig
+    return api['27']['inputs']['seed']
+
+
 def comfy_vbmv_graph(jid: str) -> dict:
     """Граф файла владельца в API-форме (номера узлов — как в файле; узел предпросмотра 30 не нужен)."""
     node = lambda cls, **inputs: {'class_type': cls, 'inputs': inputs}
@@ -2237,6 +2248,7 @@ class ComfyVBBackend(ComfyBackend):
         rgba = crop_square_rgba(image)
         rgba.save(os.path.join(inp, f'in_{jid}.png'))
         api = comfy_vbmv_graph(jid)
+        zerno = vbmv_zerno(api, params)
         t = time.time()
         stop, box = threading.Event(), {}
         th = threading.Thread(target=self._vram_watch, args=(stop, box), daemon=True)
@@ -2273,7 +2285,7 @@ class ComfyVBBackend(ComfyBackend):
         if not outs:
             raise RuntimeError('ComfyUI: GLB в output/3d не появился')
         shutil.copyfile(outs[-1], path)
-        return {'mode': 'comfy_vbmv', 'variant': 'pixal3d', 'ext_ref': VBMV_EXT_REF, 'graph_sha': hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest(),
+        return {'tex_seed': zerno, 'mode': 'comfy_vbmv', 'variant': 'pixal3d', 'ext_ref': VBMV_EXT_REF, 'graph_sha': hashlib.sha256(json.dumps(api, sort_keys=True).encode()).hexdigest(),
                 'gen_s': round(time.time() - t, 1), 'peak_vram_gb': round(box.get('peak_mb', 0) / 1024, 2), 'config': dict(STATE.get('config') or {})}
 
 

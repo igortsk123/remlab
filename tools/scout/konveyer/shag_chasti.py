@@ -57,12 +57,17 @@ def _papka_chastej(tovar) -> str:
     return os.path.join(tovar.papka, 'chasti')
 
 
+def _zanovo(tovar) -> bool:
+    """Переделка «пересчитать части» (`povtor.py`): прежнее разбиение этой же сетки не берём — нужна новая сегментация."""
+    return bool((getattr(tovar, 'popytka', None) or {}).get('chasti_po_materialam'))
+
+
 def _zapisat_otmetku(tovar, glb_sha: str, po_chastyam: bool, prichina: str, **kw) -> None:
     """chasti/chasti.json — для шага цвета: есть ли части и почему нет."""
     d = _papka_chastej(tovar)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'chasti.json'), 'w', encoding='utf-8') as f:
-        json.dump({'glb_sha': glb_sha, 'po_chastyam': po_chastyam, 'prichina': prichina, **kw}, f, ensure_ascii=False, indent=1)
+        json.dump({'glb_sha': glb_sha, 'po_chastyam': po_chastyam, 'prichina': prichina, 'zanovo': _zanovo(tovar), **kw}, f, ensure_ascii=False, indent=1)
 
 
 def _gotovye_chasti(tovar, glb_sha: str):
@@ -73,7 +78,7 @@ def _gotovye_chasti(tovar, glb_sha: str):
             o = json.load(f)
     except (OSError, ValueError):
         return None
-    if not o.get('po_chastyam') or o.get('glb_sha') != glb_sha:
+    if not o.get('po_chastyam') or o.get('glb_sha') != glb_sha or (_zanovo(tovar) and not o.get('zanovo')):
         return None
     if not all(os.path.isfile(os.path.join(d, n)) for n in ('mesh.glb', 'faces.npy', 'names.json')):
         return None

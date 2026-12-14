@@ -30,6 +30,7 @@ ZACHTENO = ('proshla', 'ne_primenyaetsya')                                      
 # логические имена файлов товара → имя на диске (шаг может положить и своё, но логическое имя — из этого списка)
 IMYA_FAYLA = {
     'rgba': 'rgba.png',
+    'forma_t2': 'forma_t2.glb',          # форма TRELLIS.2 конвейера 5 (лежит в папке прогона, не товара)
     'glb_syroy': 'glb_syroy.glb',
     'glb_forma': 'glb_forma.glb',
     'glb_postavlen': 'glb_postavlen.glb',
