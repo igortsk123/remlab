@@ -148,6 +148,8 @@ def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
     return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'ok': bool(dl >= P['dl_min'] and de <= P['de_max'])}
 
 
+from tools.scout.konveyer import nalezanie as NZ  # noqa: E402
+
 PCC_IZMERENO = ('брак', 'проходит', 'проверено частично')      # ответы paint_color_check, означающие «проверка состоялась»
 
 
@@ -501,6 +503,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     pre = merka_vseh(fa)                       # мерка модели ДО сдвига: часть уже в мерке — не трогаем (подбор по самой освещённой стороне иначе ломает тёмное с тенями — Кела 216007)
     sf = np.zeros((H, Wd, 3), np.float32)
     mat_rep = []
+    metall_tov = NZ.metall(j, binc, tex.shape[:2])
     for ps in gm['группы']:
         ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
         row = {'части': [nmx[p] for p in ps], 'доля': round(sum(share[p] for p in ps), 3)}
@@ -517,8 +520,11 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         kl = max(cand, key=lambda k_: ents[k_][0][0])           # самая освещённая вертикальная сторона
         T, mdl, _w = ents[kl]
         sh, flags = ogranichit_sdvig(T, mdl, P)
-        for p in ps:
-            sf[atlas_t == p] = sh
+        for p in ps:                                      # только точки своего материала: кромка другого цвета внутри метки части остаётся как есть
+            sel = atlas_t == p
+            if sel.any():
+                sf[sel] = sh * NZ.ves_svoego(tex_lab[sel], np.asarray(mdl))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан
+                sf[NZ.detal(metall_tov, sel)] = 0.0       # мелкий металл внутри части — своего цвета
         row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])], 'обрезано': flags})
         mat_rep.append(row)
     new_tex = np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
@@ -635,7 +641,25 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     os.replace(tmp, out)
     prichina = '; '.join(x for x in (rep['причина'], pometka) if x)
     from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
-    return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
+    status, prichina = proverit_nalezanie(glb, out, rep['статус'], prichina, rep['числа'])
+    return PY.vorota(K.Rezultat(status=status, prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
+
+
+def proverit_nalezanie(glb_do: str, glb_posle: str, status: str, prichina: str, chisla: dict, chasti: dict | None = None) -> tuple[str, str]:
+    """После цвета мелкая деталь другого цвета и металл должны остаться собой. Нарушено — «не прошла»; сравнить не вышло — «не проверено», файл цел."""
+    try:
+        dolya = NZ.utyanuto(glb_do, glb_posle, np.load(chasti['faces']) if chasti else None)
+    except Exception as e:  # noqa: BLE001 — сбой проверки не брак товара
+        dolya = None
+        chisla['nalezanie_oshibka'] = f'{type(e).__name__}: {str(e)[:120]}'
+    if dolya is None:
+        chisla.setdefault('ne_izmereno', []).append('не проверено, не налезла ли краска на другой материал')
+        return status, prichina
+    chisla['nalezanie'] = round(dolya, 4)
+    if dolya <= NZ.POROG:
+        return status, prichina
+    tekst = f'брак: краска налезла на другой материал ({dolya:.1%} поверхности)'
+    return NE_PROSHLA, ' | '.join(x for x in (tekst, prichina) if x)
 
 
 def _kadr_setki(put: str, syr: str, post: str, dopusk_m: float = 0.02) -> str | None:
@@ -829,7 +853,8 @@ def run(tovar, kontekst):
     if not chasti_tov:                                                              # З6: частей PartLLM нет — красим одной частью и ЯВНО говорим об этом (модель идёт дальше)
         prichina = f'{prichina}; {_pometka_bez_chastej(tovar)}' if prichina else _pometka_bez_chastej(tovar)
     os.replace(tmp, out)
-    r = K.Rezultat(status=rep['статус'], prichina=prichina, chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    status, prichina = proverit_nalezanie(glb, out, rep['статус'], prichina, chisla, chasti_tov_v)
+    r = K.Rezultat(status=status, prichina=prichina, chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
     from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
     return PY.vorota(r).proverit()
 

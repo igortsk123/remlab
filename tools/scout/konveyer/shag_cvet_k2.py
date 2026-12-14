@@ -19,6 +19,7 @@ import tempfile
 import numpy as np
 
 from . import kontrakt as K
+from . import nalezanie as NZ
 from . import shag_cvet as C
 
 DEFAULTS = {
@@ -108,6 +109,7 @@ def rovnyj_blesk(j: dict, binc: bytes, maska: np.ndarray) -> tuple[dict, bytes, 
     ii = j['textures'][mr['index']]['source']
     a = np.array(Image.open(io.BytesIO(A.image_bytes(j, binc, ii))).convert('RGB'))
     m = maska if a.shape[:2] == maska.shape else np.array(Image.fromarray(maska).resize((a.shape[1], a.shape[0]), Image.NEAREST))
+    m = m & (a[..., 2] <= NZ.METALL)                       # настоящий металл (штанга, ножки) не красим матовым, даже если по цвету он «главный материал»
     if not m.any():
         return j, binc, False
     a[m] = (255, int(np.median(a[..., 1][m])), 0)          # R — затенение, G — шероховатость, B — металл
@@ -227,10 +229,17 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
         jb, bb, chisla['блеск_выровнен'] = rovnyj_blesk(j, binc, tm_c[nomer])
         P['sdvig_l_vverh'] = P['sdvig_l_rovnaya']
 
+    ispolz = np.zeros(tex.shape[:2], bool)                        # занятые краской точки картинки (пустое поле развёртки в долю не идёт)
+    ispolz[np.clip((uvc[:, 1] * tex.shape[0]).astype(int), 0, tex.shape[0] - 1), np.clip((uvc[:, 0] * tex.shape[1]).astype(int), 0, tex.shape[1] - 1)] = True
+    mm = NZ.metall(j, binc, tex.shape[:2])
+    cel_detali = mm if NZ.detal(mm, ispolz).any() else None       # мелкий металл остаётся своего цвета
+
     def zapisat(sdvig, png=None):
         t = baza.copy()
         t[tm_c] += sdvig
         rgb = np.round(CF.lab_to_rgb(t)[0]).astype(np.uint8)[nomer]
+        if cel_detali is not None:
+            rgb[cel_detali] = tex[cel_detali][:, :3]
         nj, nb = A.swap_texture(jb, bb, (png or png_bystro)(rgb))
         A.write_glb(out_glb, nj, nb)
 
