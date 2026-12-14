@@ -217,6 +217,15 @@ def kody_formy(z: dict) -> list[str]:
     return kody
 
 
+def forma_otklonena(z: dict) -> str | None:
+    """Почему отклонена форма на шаге gen — простыми словами; None — это не отказ формы (машина, запуск)."""
+    pr = str(z.get('prichina') or '')
+    if 'поза формы по фото не найдена' in pr:
+        return 'не встала по фото'
+    kody = [k for k in kody_formy(z) if k in KOD_FORMY and (k != 'forma_drugoe' or pr.startswith('forma_drugoe:'))]
+    return ', '.join(dict.fromkeys(nadpis_formy(k) for k in kody)) or None
+
+
 def brak_formy(kody: list[str]) -> str:
     return 'Брак: ' + ', '.join(dict.fromkeys(nadpis_formy(k) for k in kody)) + '.'
 
@@ -259,7 +268,9 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
         posl = d['shagi'][-1].get('imya') if d['shagi'] else None
         return 'vrabote', f'Дошли до шага «{SHAG_RU.get(posl, posl)}», дальше не проверяли.' if posl else 'Ещё не проверяли.'
     if imya == 'gen' and 'совмещение формы с фото' in pr:
-        return 'forma', 'Брак: форма не совпала с фото — не красили.'
+        return 'forma', 'Форма отклонена: не совпала с фото — не красили.'
+    if imya == 'gen' and st == 'ne_proshla' and (otkl := forma_otklonena(z)):          # форму построили и отклонили — это не «не проверяли»
+        return 'forma', f'Форма отклонена: {otkl}.'
     if imya == 'gen':
         return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':

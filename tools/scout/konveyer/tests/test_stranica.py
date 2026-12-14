@@ -312,3 +312,18 @@ def test_rashod_odnogo_pasporta_raven_ego_summe_na_zhivyh():
         if abs(summa - float(d.get('dollary_vsego') or 0)) > 1e-5:
             plohie.append((p, summa, d.get('dollary_vsego')))
     assert not plohie, plohie[:5]
+
+
+@pytest.mark.parametrize('prichina, slova', [
+    ('proporcii: пропорции модели и карточки расходятся на 245 % (> 75 %); proporcii: силуэт', 'пропорции не как у товара'),
+    ('dyra: форма: в модели провал там, где в фото предмет', 'в модели дыра'),
+    ('lishnij_kusok: форма: в модели лишнее вне силуэта фото', 'у модели лишний кусок'),
+    ('neverna_glubina: построена вглубь', 'глубина не та'),
+    ('совмещение формы с фото: IoU 76 % < 90 %; модель без краски', 'не совпала с фото — не красили'),
+    ('поза формы по фото не найдена (shape_align rc=3, журнал k3/k3.log)', 'не встала по фото'),
+])
+def test_otklonyonnaya_forma_nazvana_otklonyonnoj_a_ne_neproverennoj(tmp_path, prichina, slova):
+    polozhit(tmp_path, 'a', stop('gen', 'ne_proshla', prichina), {'glb_syroy.glb': b'g' * 6000})
+    res = S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'))
+    html = (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8')
+    assert res['gruppy'] == {'forma': 1} and f'Форма отклонена: {slova}.' in html and 'не проверяли' not in html
