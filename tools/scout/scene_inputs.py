@@ -189,11 +189,18 @@ def sync_mesh(sid) -> None:
 
 
 def mesh_file(sid) -> str | None:
-    """Путь GLB меша — как его берёт дампер (`demo_scene_dump.mjs`): кэш мешей, затем галерея. Без «последнего известного» хеша из индекса: нет файла — None."""
+    """Путь GLB меша для СЛУЖБЫ (вход комнаты и ключ кадра): сперва сверка кэша с реестром мешей (`sync_mesh`), затем `mesh_path`."""
+    sync_mesh(sid)
+    return mesh_path(sid)
+
+
+def mesh_path(sid) -> str | None:
+    """Путь GLB меша КАК ЕСТЬ — как его берёт дампер (`demo_scene_dump.mjs`): кэш мешей, затем галерея. Без «последнего известного» хеша из индекса: нет файла — None.
+    Это путь ГЕРМЕТИЧНОГО ВЫГРУЗЧИКА: сверку с реестром служба уже сделала, когда считала вход, и в ключ вошёл сверенный файл. Выгрузчику реестр и отметки `.reg`
+    читать нельзя (авария 14.12: каждый новый кадр падал `inputs_undeclared`), а менять файл после его хеша — тем более."""
     sid = str(sid or '')
     if not sid or '/' in sid or sid.startswith('.'):
         return None
-    sync_mesh(sid)
     for p in (os.path.join(_mesh_cache_dir(), sid + '.glb'), os.path.join(_gallery_dir(), sid, 'model.glb')):
         if os.path.isfile(p) and os.path.getsize(p) > 1000:
             return p

@@ -346,7 +346,7 @@ def _main_export(D, idx, out, hermetic=False):
     if hermetic:
         import read_guard as RG
         import scene_inputs as SI
-        DR.HERMETIC.update(on=True, orient=dict(D.get('orient') or {}), demo_base=BASE_URL, violate=RG.violation, mesh_file=SI.mesh_file, img_file=SI.img_file, public_file=SI.public_file)
+        DR.HERMETIC.update(on=True, orient=dict(D.get('orient') or {}), demo_base=BASE_URL, violate=RG.violation, mesh_file=SI.mesh_path, img_file=SI.img_file, public_file=SI.public_file)
     _wrap_once(MR, DR, _OIR)
     payload = payload_of(D, idx)
     os.makedirs(os.path.join(out, 'tex'), exist_ok=True)
