@@ -246,6 +246,34 @@ def tovary_iz(kandidaty: str) -> dict:
     return out
 
 
+# Паспорта всех прогонов конвейеров. Где gen уже записан, другие байты вырезки = другой вход gen = платный пересчёт (otvet-42) — такие на Salad не режем.
+PASPORTA = ('~/remlab-logs/konveyer-75', '/mnt/hdd/remlab-logs/konveyer-75')
+
+
+def gen_zapisan(pasport: dict) -> bool:
+    if pasport.get('gen') or any(h.get('model_byla') for h in pasport.get('istoriya') or []):
+        return True
+    return any(z.get('imya') == 'gen' and (z.get('status') not in ('ne_provereno', 'ne_primenyaetsya') or z.get('vyhod')) for z in pasport.get('shagi') or [])
+
+
+def s_gen(korni) -> set:
+    """Номера товаров с записанным gen в любом прогоне. Паспортов не видно вовсе или один не читается — отказ: пустой список пропустил бы всех."""
+    puti = []
+    for k in korni:
+        k = os.path.expanduser(k)
+        puti += glob.glob(os.path.join(k, '*', 'pasport.json')) + glob.glob(os.path.join(k, '*', '*', 'pasport.json'))
+    if not puti:
+        raise SystemExit(f'❗ паспортов конвейера не найдено в {", ".join(korni)} — не могу проверить, у кого gen уже посчитан')
+    out = set()
+    for put in puti:
+        p = chitat_json(put, None)
+        if p is None:
+            raise SystemExit(f'❗ паспорт не читается: {put}')
+        if gen_zapisan(p):
+            out.add(str(p.get('nomer') or os.path.basename(os.path.dirname(put)).replace('_', ':', 1)))
+    return out
+
+
 def zadanie(a) -> int:
     from konveyer import na_uzle as NU
     sha = subprocess.run(['git', '-C', REPO, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
@@ -255,6 +283,14 @@ def zadanie(a) -> int:
         return 2
     vse = tovary_iz(a.kandidaty)
     nomera = a.nomera or sorted(s.replace('_', ':', 1) for s in os.listdir(a.kadry) if os.path.isfile(os.path.join(a.kadry, s, 'kadry.json')))
+    zanyatye = s_gen(a.pasporta or PASPORTA)
+    propushcheny = [n for n in nomera if n in zanyatye]
+    nomera = [n for n in nomera if n not in zanyatye]
+    if propushcheny:
+        print(f'с записанным gen не режем ({len(propushcheny)}): {", ".join(propushcheny[:10])}{" …" if len(propushcheny) > 10 else ""}')
+    if not nomera:
+        print('❗ резать нечего: у всех названных gen уже записан')
+        return 2
     papka = os.path.abspath(a.papka)
     kontrol = os.path.join(papka, 'kontrol')
     NU.kontrol(kontrol)
@@ -331,9 +367,13 @@ def svesti(a) -> int:
     kuda = os.path.abspath(a.kuda or a.vyr)
     itog = chitat_json(a.v, {})
     n = sboev = 0
+    zanyatye = s_gen(a.pasporta or PASPORTA)                  # пока считал узел, товар мог получить gen
     for papka, r in _itogi(a.otvet, a.vyr):
         sid = r.pop('nomer')
         r.pop('uzel', None)
+        if sid in zanyatye:
+            print(f'{sid}: уже есть gen — местную вырезку не трогаем')
+            continue
         cel = os.path.join(kuda, klyuch(sid))
         os.makedirs(cel, exist_ok=True)
         for f in glob.glob(os.path.join(papka, '*.rgba.png*')):
@@ -369,6 +409,7 @@ def main(argv=None) -> int:
     z.add_argument('--glavnyj', action='store_true', help='только главный ракурс на товар (пачка); остальные — по требованию без этого ключа')
     z.add_argument('--fajlami', action='store_true', help='слать кадры файлами (если узлу адрес не отдаётся); без ключа узел качает их сам')
     z.add_argument('--timeout', type=int, default=3000)
+    z.add_argument('--pasporta', action='append', help='папки прогонов конвейера с паспортами (по умолчанию konveyer-75); товары с записанным gen не режем')
     z.add_argument('nomera', nargs='*')
     for imya in ('sverka', 'svesti'):
         x = s.add_parser(imya)
@@ -377,6 +418,7 @@ def main(argv=None) -> int:
         x.add_argument('--v', required=imya == 'svesti')
         if imya == 'svesti':
             x.add_argument('--kuda')
+            x.add_argument('--pasporta', action='append')
     args = p.parse_args(a)
     return {'zadanie': zadanie, 'sverka': sverka, 'svesti': svesti}[args.rezhim](args)
 

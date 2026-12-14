@@ -21,6 +21,40 @@ def _recount():
     return m
 
 
+def _pasport(koren, sid, **polya):
+    d = koren / 'k1' / sid.replace(':', '_', 1)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'pasport.json').write_text(json.dumps({'nomer': sid, 'shagi': [], **polya}), encoding='utf-8')
+
+
+@pytest.fixture(autouse=True)
+def _pasporta(tmp_path, monkeypatch):
+    koren = tmp_path / 'pasporta'
+    _pasport(koren, '9:9')                      # паспорта есть, gen ни у кого из тестовых товаров нет
+    monkeypatch.setattr(VS, 'PASPORTA', (str(koren),))
+    return koren
+
+
+def test_tovary_s_zapisannym_gen_ne_rezhem(tmp_path, monkeypatch, _pasporta, capsys):
+    _pasport(_pasporta, '1:0', shagi=[{'imya': 'gen', 'status': 'proshla', 'vyhod': {'glb': ['a', 'b']}}])
+    _pasport(_pasporta, '1:1', shagi=[{'imya': 'gen', 'status': 'ne_provereno'}])              # не запускался — резать можно
+    _pasport(_pasporta, '1:2', gen={'seed': 1}, shagi=[{'imya': 'gen', 'status': 'ne_provereno'}])
+    assert VS.s_gen(VS.PASPORTA) == {'1:0', '1:2'}
+    assert VS.gen_zapisan({'istoriya': [{'model_byla': True}]})
+    with pytest.raises(SystemExit):
+        VS.s_gen([str(tmp_path / 'net-takoj')])
+
+
+def test_svesti_ne_trogaet_vyrezku_tovara_s_gen(tmp_path, _pasporta, capsys):
+    vyr, otvet, v, kuda = str(tmp_path / 'vyr'), tmp_path / 'otvet', tmp_path / 'vyrezki.json', tmp_path / 'kuda'
+    d = otvet / vyr.lstrip('/') / '1_0'
+    d.mkdir(parents=True)
+    (d / 'itog.json').write_text(json.dumps({'nomer': '1:0', 'rol': 'armchair', 'itog': 'est', 'kadry': [], 'uzel': {}}), encoding='utf-8')
+    _pasport(_pasporta, '1:0', shagi=[{'imya': 'gen', 'status': 'proshla'}])
+    assert VS.main(['svesti', '--otvet', str(otvet), '--vyr', vyr, '--v', str(v), '--kuda', str(kuda)]) == 0
+    assert '1:0' not in json.loads(v.read_text(encoding='utf-8')) and not kuda.exists()
+
+
 def _vhody(tmp_path, n=3):
     kadry = tmp_path / 'kadry'
     kandidaty = {'кресло': []}
