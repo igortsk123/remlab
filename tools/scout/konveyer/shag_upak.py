@@ -314,7 +314,7 @@ def _v_razmer_kartochki(tovar, src: str, td: str) -> str:
         return src
     from . import shag_cvet as SC  # noqa: PLC0415
     p = SC._po_postavlennomu(tovar, src, {'mesh': src}, td)
-    return p[0] if p else src
+    return p[0] if p else ''                                  # '' — в чьём кадре вход, неизвестно: паковать нельзя
 
 
 def run(tovar, kontekst=None):
@@ -335,6 +335,8 @@ def run(tovar, kontekst=None):
             vhod = _v_razmer_kartochki(tovar, src, td)
         except Exception as e:  # noqa: BLE001 — молча отдать модель в 2 м нельзя
             return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
+        if not vhod:
+            return K.ne_provereno('кадр сетки не определён — размер по карточке не поставлен')
         r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         if vhod != src:
             r['chisla']['поставлена_по_карточке'] = True

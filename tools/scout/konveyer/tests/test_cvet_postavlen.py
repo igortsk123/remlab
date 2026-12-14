@@ -237,6 +237,21 @@ def test_upak_postavlennyj_vhod_i_bez_postavlennogo_ne_trogaet(tovar_s_chastyami
     assert poluchil['put'] == syr and 'поставлена_по_карточке' not in chisla
 
 
+def test_upak_kadr_ne_opredelyon_ne_pakuet_molcha(tovar_s_chastyami, monkeypatch):
+    """Вход ни в сыром, ни в поставленном кадре — размер неизвестен: «не проверено», а не модель в чужом размере (советник 14.12, otvet-26)."""
+    tmp_path, tovar, _chasti, syr, _post = tovar_s_chastyami
+    vhod = str(tmp_path / 'chuzhoj.glb')
+    m = trimesh.load(syr, force='mesh', process=False)
+    m.apply_scale(3.0)
+    m.export(vhod)
+    tovar.fayly['glb_cvet'] = vhod
+    zvali = []
+    monkeypatch.setattr(SU, 'upakovat', lambda *a, **k: zvali.append(a))
+    rez = SU.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    assert (rez.status, rez.prichina) == ('ne_provereno', 'кадр сетки не определён — размер по карточке не поставлен')
+    assert not zvali and not rez.vyhod
+
+
 def test_upak_dop_vhod_tolko_pri_postavlennom(tovar_s_chastyami):
     tmp_path, tovar, _chasti, _syr, post = tovar_s_chastyami
     assert SU.dop_vhod(tovar, None) == {'postavlen': K.sha_fayla(post)}                        # новый поставленный файл переупакует — бесплатно
