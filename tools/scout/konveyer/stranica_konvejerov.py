@@ -267,6 +267,24 @@ def ne_v_razmer(tovary: dict) -> None:
                 v.update(odobrena=False, proverka='', pochemu=pochemu[:1].upper() + pochemu[1:] + '.')
 
 
+ZASTRYAL_S = 3600                                                            # шаг после формы не начат дольше — конвейер стоит, а не считает
+NE_NACHAT = ('нет входа от предыдущих шагов', 'нужна машина (--suho)', K.PRICHINA_POTOLOK)      # «не проверено», потому что шаг не запускался
+
+
+def stoit_posle_formy(pasport: dict) -> str:
+    """Форма прошла, а следующий за ней шаг так и не начат (записи нет или в ней «не запускался») → имя шага; всё идёт своим чередом — ''.
+    14.12: пятый конвейер 10 часов стоял с девятью товарами, и этого нигде не было видно."""
+    z = {s.get('imya'): s for s in pasport.get('shagi') or []}
+    if (z.get('forma') or {}).get('status') != 'proshla':
+        return ''
+    poryadok = list(S.SHAG_RU)
+    for imya in poryadok[poryadok.index('forma') + 1:]:
+        s = z.get(imya)
+        if s and s.get('status') != 'ne_primenyaetsya':
+            return imya if s.get('status') == 'ne_provereno' and str(s.get('prichina') or '').startswith(NE_NACHAT) else ''
+    return 'следующий'
+
+
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
@@ -276,6 +294,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
         t['foto'] = S.foto_tovara(nomer, spisok, None)
         _, vybrannyj, _ = S.vybrat_pasport(spisok)
         t['pasport'] = vybrannyj
+        papka, d = spisok[-1]                                                  # свежий паспорт: на нём конвейер и стоит
+        t['stoit'] = stoit_posle_formy(d) if time.time() - os.path.getmtime(os.path.join(papka, 'pasport.json')) > ZASTRYAL_S else ''
         t['popytki'] = [p['otkaz'] for p in vybrannyj.get('popytki') or [] if p.get('otkaz')]
         for papka, d in spisok:                                                  # от старого к свежему: свежий вердикт той же модели главнее
             do = {s: dict(x) for s, x in t['versii'].items()}                      # пропал файл на середине — полуверсии не оставляем
@@ -1104,6 +1124,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, resh
     out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
     out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
                              for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
+    out['stoit'] = sum(bool((tovary.get(n) or {}).get('stoit')) for n in spisok)
     out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')], reshenie), S.SHAG_RU)
     return out
 
@@ -1141,7 +1162,8 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
             + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
-            + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else ''))        # товары ждут денег прогона — обход должен это видеть
+            + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else '')          # товары ждут денег прогона — обход должен это видеть
+            + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else ''))
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
@@ -1298,7 +1320,10 @@ def otpechatok(nastrojka: dict) -> tuple:
         puti += razvernut((k.get('komnata') or {}).get('zapisi'))
     puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
     vozrast = time.time() - MOLODOJ
-    return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
+    est = tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
+    # паспорт перешагнул час без записи — тоже перемена: при вставшем конвейере файлы не меняются, а ❗ «не начат больше часа» должен появиться
+    starye = sum(t < time.time() - ZASTRYAL_S for p, t in est if p.endswith('pasport.json'))
+    return (*est, ('паспортов старше часа', starye))
 
 
 def sledit(a, run=subprocess.run, spat=time.sleep) -> None:

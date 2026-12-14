@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -356,6 +357,34 @@ def test_schet_vidno_chto_stoit_na_potolke_deneg(status, prichina, stoit):
     s = SK.schet_spiska(['1', '2'], {'1': t})                     # второго в этом конвейере ещё не запускали
     assert s['potolok'] == stoit
     assert ('❗ стоит: потолок папки 1' in SK.stroka_scheta('k4', s, 2)) == bool(stoit)
+
+
+@pytest.mark.parametrize('shagi,shag', [
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')], 'chasti'),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нужна машина (--suho): шаг не вызывался')], 'chasti'),
+    ([('forma', 'proshla', '')], 'следующий'),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_primenyaetsya', ''), ('cvet', 'proshla', '')], ''),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'цвет не по частям: PartLLM не отдал метки (rc=2)')], ''),
+    ([('forma', 'ne_proshla', 'dyra'), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')], ''),
+])
+def test_forma_proshla_a_dalshe_ne_nachato(shagi, shag):
+    assert SK.stoit_posle_formy({'shagi': [{'imya': i, 'status': s, 'prichina': p} for i, s, p in shagi]}) == shag
+
+
+def test_prostoj_posle_formy_viden_v_schete_cherez_chas(tmp_path):
+    '''Директор 14.12: пятый конвейер 10 часов стоял с 9 товарами незаметно.'''
+    stoyashchij = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')]
+    pasport(tmp_path / 'p', BRAK, stoyashchij, 'ne_provereno', t=time.time() - 2 * SK.ZASTRYAL_S)
+    svezhij = pasport(tmp_path / 'p', GOD, stoyashchij, 'ne_provereno', t=time.time() - 60)
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'p')], {}, SK.Otpechatki({}))
+    s = SK.schet_spiska([BRAK, GOD], tovary)
+    assert s['stoit'] == 1 and 'форма прошла, следующий шаг не начат больше часа: 1' in SK.stroka_scheta('k5', s, 2)
+    n = {'konvejery': [{'klyuch': 'k5', 'progony': [str(tmp_path / 'p')]}]}
+    do = SK.otpechatok(n)
+    os.utime(svezhij / 'pasport.json', (time.time() - 2 * SK.ZASTRYAL_S,) * 2)
+    posle = SK.otpechatok(n)
+    assert (do[-1][1], posle[-1][1]) == (1, 2)                                 # сторож пересоберёт страницу, хотя прогонов не было
 
 
 def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
