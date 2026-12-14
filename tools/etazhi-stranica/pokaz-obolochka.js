@@ -63,6 +63,7 @@ function gruzka() {
   const beda = svoy && gz.oshibka, pct = svoy ? gz.pct : 0;
   $('gtext').textContent = t(beda ? 'nevyshlo' : 'gruzim');
   $('gpol').style.width = Math.max(4, pct) + '%';
+  $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
   $('gschet').textContent = !beda && svoy && gz.m ? `${gz.n} ${t('iz')} ${gz.m}` : '';
   $('gpovtor').textContent = t('povtor'); $('gpovtor').hidden = !beda && Date.now() - gzOt < 60000;
 }
@@ -158,12 +159,12 @@ function itemRow(x) {
   const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid})}) : null)
     : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
   const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
-  const link = url ? el('a', {class: dots ? 'go' : 'txt', href: url, target: '_blank', rel: 'noopener', text: t('shop') + (dots ? ' ↗' : '')}) : null;
+  const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
   const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy'}) : el('span', {class: 'bez'});
   return el('article', {class: 'item'}, vMagazin(pic),
     el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: x.price ? money(cost(x)) : ''})),
-      dots, el('div', {class: dots ? 'acts' : 'acts plain'}, swap || (dots ? el('span') : null), link)));
+      dots, el('div', {class: 'acts'}, swap || el('span'), link)));
 }
 
 function openSwap(x) {

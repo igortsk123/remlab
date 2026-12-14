@@ -36,7 +36,7 @@
     "etakom": "Эта комната",
     "gruzim": "Подождите, загружаю…",
     "iz": "из",
-    "nevyshlo": "3D не загрузилось",
+    "nevyshlo": "Не загрузилось — проверьте интернет",
     "povtor": "Повторить",
     "chip": "Мебель и отделка",
     "svernut": "Свернуть"
@@ -78,7 +78,7 @@
     "etakom": "This room",
     "gruzim": "Please wait, loading…",
     "iz": "of",
-    "nevyshlo": "3D didn’t load",
+    "nevyshlo": "Didn’t load — check your connection",
     "povtor": "Try again",
     "chip": "Furniture and finishes",
     "svernut": "Collapse"

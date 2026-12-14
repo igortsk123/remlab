@@ -72,3 +72,5 @@
 .pokaz-vid.pokaz-plan #screen-plan, .pokaz-vid.pokaz-plan #screen-plan * { pointer-events: none !important; }
 .pokaz-vid.pokaz-plan body { cursor: zoom-in; }
 .pokaz-vid.pokaz-plan [data-pen] { display: none !important; }   /* значок правки ✎ клиенту не показываем */
+.pokaz-magazin .vcard .pokaz-vmag { display: block; width: 100%; height: 40px; margin: 8px 0 0; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; }
+.pokaz-magazin .vcard .pokaz-vmag[hidden] { display: none; }

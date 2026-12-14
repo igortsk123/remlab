@@ -40,6 +40,20 @@ describe("слой показа /try", () => {
     expect(S.room).toBe(1);
   });
 
+  it("«Планировка»: нажатия человека гасятся, а свои (закрыть окно комнаты) проходят — иначе вместо чертежа квартиры оставалась схема комнаты", () => {
+    const telo = [...c.vid.matchAll(/addEventListener\('click', (function \(e\) \{[\s\S]*?\n  \}), true\);/g)].map((m) => m[1]!).find((s) => s.includes("kartinkaPlana"))!;
+    const gasit = (vid: string, isTrusted: boolean, pokupatel = true) => {
+      let stop = false;
+      const f = new Function("pokupatel", "want", "document", "window", "location", "kartinkaPlana", `return ${telo}`)(pokupatel, { vid }, { querySelector: () => null }, {}, {}, null) as (e: object) => void;
+      f({ isTrusted, preventDefault: () => {}, stopPropagation: () => (stop = true) });
+      return stop;
+    };
+    expect(gasit("plan", true)).toBe(true);
+    expect(gasit("plan", false)).toBe(false);
+    expect(gasit("interyer", true)).toBe(false);
+    expect(gasit("plan", true, false)).toBe(false);   // агенту с ключом правка остаётся
+  });
+
   it("подписи есть на обоих языках, в английских нет русских букв", () => {
     expect(Object.keys(slovar.en).sort()).toEqual(Object.keys(slovar.ru).sort());
     for (const [k, v] of Object.entries(slovar.en)) expect(v, k).not.toMatch(/[А-Яа-яЁё]/);

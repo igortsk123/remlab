@@ -179,7 +179,9 @@
       // на телефоне две сцены сразу не держим: пока смотрят квартиру сверху, сцену окна комнаты освобождаем
       if (done && s.style !== 'walk' && typeof isTouchUI === 'function' && isTouchUI() && typeof LIVE !== 'undefined' && LIVE.scene && typeof liveDrop === 'function') liveDrop();
     } else if (want.vid === 'interyer' && okno() && typeof LIVE !== 'undefined') {
-      done = LIVE.ok === false || VW.mode !== 'walk' || (!!liveHere() && LIVE.state !== 'warming');
+      // 3D комнаты выключилось не из-за устройства (не скачалось) — вместо схемы комнаты наша «не загрузилось» с «Повторить» (TG 3430)
+      if (LIVE.ok === false && !/видеоконтекст|медленный кадр|программный рендер|webgl/i.test(String(LIVE.why))) oshibka = true;
+      else done = LIVE.ok === false || VW.mode !== 'walk' || (!!liveHere() && LIVE.state !== 'warming');
     }
     var vse = spisokModeley(), gotovy = vse.filter(function (u) { return est[u]; }).length;
     var etap = !ready() ? 8 : vse.length ? 20 + 75 * gotovy / vse.length : 20;
@@ -209,7 +211,8 @@
   function tolkoSmotret() { document.documentElement.classList.toggle('pokaz-plan', pokupatel && want.vid === 'plan'); }
   tolkoSmotret();
   addEventListener('click', function (e) {
-    if (!pokupatel || want.vid !== 'plan') return;
+    // свои нажатия (show() закрывает окно комнаты крестиком) пропускаем: иначе на «Планировке» оставалось окно со схемой комнаты (TG 3430)
+    if (!pokupatel || want.vid !== 'plan' || !e.isTrusted) return;
     e.preventDefault(); e.stopPropagation();
     var svg = document.querySelector('#flatRooms > svg'), r = svg && svg.getBoundingClientRect();
     if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
@@ -318,8 +321,29 @@
   // Название и картинка в панели выделенного предмета — в магазин, новой вкладкой (владелец TG 3298). На EN ссылок магазинов нет, как в /demo.
   if (!en()) {
     document.documentElement.classList.add('pokaz-magazin');
+    // Явная кнопка «В магазин» в карточке предмета (TG 3435): карточка у страницы одна и переиспользуется — кнопку дописываем один раз
+    setInterval(function () {
+      var c = document.querySelector('.vcard');
+      if (!c) return;
+      var b = c.querySelector('.pokaz-vmag');
+      if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'pokaz-vmag'; b.textContent = 'В магазин ↗'; c.appendChild(b); c.parentNode._w = 0; }
+      var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' && VW.sel != null ? vwItemAt(VW.sel) : null;
+      var net = !/^(\/go\/|https:\/\/)/.test((it && (skuOf(it) || {}).url) || '');
+      if (b.hidden !== net) { b.hidden = net; c.parentNode._w = 0; }   // высота карточки изменилась — страница меряет заново
+    }, 200);
+    // Сверху кадра лежат вкладки оболочки — странице они не видны: место под ними объявляем занятым, карточка туда не встаёт
+    if (typeof vwRotPlace === 'function') {
+      var mesto = vwRotPlace;
+      vwRotPlace = function (box, fr, pad, kept) {
+        var a = [].slice.call(arguments), s = kept.concat({left: fr.left, right: fr.right, top: fr.top, bottom: fr.top + 58}), n = s.length;
+        a[3] = s;
+        var r = mesto.apply(this, a);
+        kept.push.apply(kept, s.slice(n));
+        return r;
+      };
+    }
     document.addEventListener('click', function (e) {
-      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth')) return;
+      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth, .vcard .pokaz-vmag')) return;
       var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null, url = it && (skuOf(it) || {}).url;
       if (!/^(\/go\/|https:\/\/)/.test(url || '')) return;
       e.preventDefault(); e.stopPropagation();
