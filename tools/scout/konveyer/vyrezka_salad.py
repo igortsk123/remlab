@@ -62,6 +62,19 @@ def bez_3d():
 
 # ---------- вырезка одного товара (правила — vhod_mcp и views_gate, своих нет) ----------
 
+def original_ryadom(kadry_dir, sid, view):
+    """Прозрачный кадр берётся «как есть», только если `vhod_mcp` видит тот же снимок ДО обрезки (`raw/` рядом с папкой кадров, проверка касания рамки).
+    Наши кадры — сами оригиналы магазина: кладём жёсткую ссылку, иначе всё прозрачное уходит в сеть (правка c3, 14.12)."""
+    src = os.path.join(kadry_dir, klyuch(sid), view)
+    dst = os.path.join(os.path.dirname(os.path.abspath(kadry_dir)), 'raw', klyuch(sid), view)
+    if os.path.isfile(src) and not os.path.isfile(dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try:
+            os.link(src, dst)
+        except OSError:                                    # другой диск или без жёстких ссылок
+            shutil.copyfile(src, dst)
+
+
 def rezat_tovar(x, kadry_dir, vyr_dir, glavnyj=False, do_kadra=None):
     """`x` = {nomer, rol, name} → {nomer, rol, itog: est|net|ploskost, kadry: [{view, chto, …}]}; вырезки — `vyr_dir/<shop_id>/vN.rgba.png`.
     `glavnyj` — только главный ракурс: первый по порядку кадр, который взят (остальные — по требованию). `do_kadra(k)` зовётся перед кадром (узел качает его тогда)."""
@@ -80,6 +93,7 @@ def rezat_tovar(x, kadry_dir, vyr_dir, glavnyj=False, do_kadra=None):
         if do_kadra:
             do_kadra(k)
         dst = os.path.join(papka, k['view'].replace('.png', '.rgba.png'))
+        original_ryadom(kadry_dir, sid, k['view'])
         try:
             row, pochemu = VM.vhod_iz_mcp(sid, rol, {'name': x['name']}, kadry_dir, dst, kadr=k['view'])
         except Exception as e:  # noqa: BLE001 — один кадр не роняет остальные
@@ -254,8 +268,9 @@ def zadanie(a) -> int:
             spisok = chitat_json(os.path.join(kadry, klyuch(n), 'kadry.json'), [])
             po_adresu[n] = [] if a.fajlami else [{'view': k['view'], 'url': k['url'], 'sha256': _sha(os.path.join(kadry, klyuch(n), k['view']))} for k in spisok if k.get('url')]
             iz_seti = {os.path.join(kadry, klyuch(n), k['view']) for k in po_adresu[n]}
-            files += sorted(f for f in glob.glob(os.path.join(kadry, klyuch(n), '*')) + glob.glob(os.path.join(ryadom, klyuch(n), '*'))
-                            if os.path.isfile(f) and f not in iz_seti)
+            snimki = [f for f in glob.glob(os.path.join(ryadom, klyuch(n), '*'))                  # ссылку на сам кадр узел сделает сам
+                      if not (os.path.isfile(os.path.join(kadry, klyuch(n), os.path.basename(f))) and os.path.samefile(f, os.path.join(kadry, klyuch(n), os.path.basename(f))))]
+            files += sorted(f for f in glob.glob(os.path.join(kadry, klyuch(n), '*')) + snimki if os.path.isfile(f) and f not in iz_seti)
         jobs.append({'id': f't{i // a.po:04d}', 'files': files, 'outputs': [os.path.join(vyr, klyuch(n)) for n in chast], 'args': {'chto': 'rezat', 'kuda': '-'},
                      'data': {'sha': sha, 'gpu': a.gpu, 'glavnyj': a.glavnyj, 'kadry': kadry,'vyr': vyr,
                               'tovary': [{'nomer': n, 'rol': vse[n]['rol'], 'name': vse[n]['name'], 'kadry': po_adresu[n]} for n in chast]},

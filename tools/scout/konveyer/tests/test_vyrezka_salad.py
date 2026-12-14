@@ -117,6 +117,18 @@ def test_tolko_glavnyj_ostanavlivaetsya_na_pervom_vzyatom(tmp_path, monkeypatch)
     assert zvali == ['v0.png', 'v1.png']                       # третий кадр не качаем и не режем
 
 
+def test_original_lezhit_ryadom_do_vyrezki(tmp_path):
+    d = tmp_path / 'kadry' / '1_2'
+    d.mkdir(parents=True)
+    (d / 'v0.png').write_bytes(b'x')
+    VS.original_ryadom(str(tmp_path / 'kadry'), '1:2', 'v0.png')
+    assert (tmp_path / 'raw' / '1_2' / 'v0.png').read_bytes() == b'x'
+    (tmp_path / 'raw' / '1_2' / 'v1.png').write_bytes(b'nastoyashchij')   # настоящий снимок до обрезки не затираем
+    (d / 'v1.png').write_bytes(b'y')
+    VS.original_ryadom(str(tmp_path / 'kadry'), '1:2', 'v1.png')
+    assert (tmp_path / 'raw' / '1_2' / 'v1.png').read_bytes() == b'nastoyashchij'
+
+
 def test_ploskost_bez_seti_i_papka_vyhoda_est(tmp_path, monkeypatch):
     d = tmp_path / 'kadry' / '1_3'
     d.mkdir(parents=True)
