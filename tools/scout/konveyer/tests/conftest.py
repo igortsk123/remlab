@@ -18,6 +18,7 @@ def _svoi_zamki_bez_ocheredi(tmp_path_factory):
         mp.setattr(R, '_prichina_ne_main', lambda: '')
         mp.setattr(R, 'klyuch_shlyuza_est', lambda: True)          # в CI ключа нет; проверка ключа — test_noch_zashchity
         mp.setattr(R, '_papki_konvejera', lambda klyuch: [])
+        mp.setattr(R, '_papki_vseh_konvejerov', lambda: [])
         mp.setattr(R.PT, 'RASHOD_CLORE', str(d / 'rashod.tsv'))
         yield
 

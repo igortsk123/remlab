@@ -3,8 +3,12 @@
     python3 tools/scout/konveyer/tests/test_povtor.py          (или pytest tools/scout/konveyer/tests/test_povtor.py)"""
 import copy
 import os
+import json
 import re
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -13,6 +17,8 @@ sys.path.insert(0, ROOT)
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import povtor as V  # noqa: E402
+from tools.scout.konveyer import run as R  # noqa: E402
+from tools.scout.konveyer import schet as SCH  # noqa: E402
 
 NOMER = '112923:10588882839817258224'
 KTX = K.Kontekst(papka_progona='/nonexistent')
@@ -426,3 +432,46 @@ def test_otpechatok_bez_vremeni_sha_deneg_i_okruglyaet():
     c = dict(b, proporcii=1.35)
     assert V.otpechatok_otkaza("forma", "dyra", a) != V.otpechatok_otkaza("forma", "dyra", c)
     assert V.otpechatok_otkaza("forma", "dyra", a) != V.otpechatok_otkaza("forma", "naklon", a)
+
+
+@pytest.mark.parametrize('v_istorii', [0, 1, 3])
+def test_bolshe_tryoh_peredelok_ne_delaem(v_istorii):
+    """Владелец TG 3586: на товар не больше 3 переделок — считаются и те, что после отката лежат в istoriya."""
+    zapis = lambda r, i: {'prichina': V.tekst_popytki('cvet', 'cvet', r, f'o{i}', 0.0, 'проба'), 'parametry': {}}  # noqa: E731
+    vse = [zapis(r, i) for i, r in enumerate(('povtor_koda', 'povtor_koda', 'povtor_koda'))]
+    d = pasp('cvet', 'брак: цвет — часть вне мерки: Door')
+    assert V.reshit(d, KTX).reshenie == 'popytka'
+    d['popytki'] = vse[v_istorii:]
+    d['istoriya'] = [{'popytki': vse[:v_istorii]}]
+    r = V.reshit(d, KTX)
+    assert V.peredelok(d) == 3 and r.reshenie == 'stop' and 'брак окончательный: переделок уже 3' in r.prichina, r
+    d['popytki'], d['istoriya'] = vse[1:] , []
+    assert V.reshit(d, KTX).reshenie == 'popytka'                                        # две — ещё можно
+    d['popytki'].append(zapis('povtor_zadaniya', 9))                                        # сбой задания переделкой не считается
+    assert V.peredelok(d) == 2
+
+
+def test_predel_peredelok_na_tovar_po_vsem_konvejeram(tmp_path, monkeypatch):
+    """У товара паспорт в каждом конвейере; три переделки в СОСЕДНИХ папках запрещают четвёртую, копия той же попытки не удваивается."""
+    zapis = lambda i, r='povtor_koda': {'prichina': V.tekst_popytki('cvet', 'cvet', r, f'o{i}', 0.0, 'проба'), 'parametry': {}}  # noqa: E731
+    d = pasp('cvet', 'брак: цвет — часть вне мерки: Door')
+    nastrojka = tmp_path / 'konvejery.json'
+    nastrojka.write_text(json.dumps({'konvejery': [{'klyuch': k, 'progony': [str(tmp_path / k)]} for k in ('k1', 'k2', 'k3')]}), encoding='utf-8')
+    monkeypatch.setattr(SCH, 'NASTROJKA_STRANICY', str(nastrojka))
+    monkeypatch.setattr(R, '_papki_vseh_konvejerov', SCH.vse_papki_konvejerov)
+
+    def sosed(konv, popytki):
+        papka = tmp_path / konv / NOMER.replace(':', '_', 1)
+        papka.mkdir(parents=True, exist_ok=True)
+        (papka / 'pasport.json').write_text(json.dumps({'nomer': NOMER, 'popytki': popytki}), encoding='utf-8')
+
+    def reshenie():
+        pas = SimpleNamespace(d=d)
+        return R.reshenie_o_peredelke(pas, KTX, V.reshit, None)
+
+    sosed('k1', [zapis(1), zapis(2)])
+    sosed('k2', [zapis(2)])                                                    # скопированная из k1 — та же переделка
+    assert V.peredelok(*SCH.pasporta_tovara(NOMER, SCH.vse_papki_konvejerov())) == 2 and reshenie()[0]
+    sosed('k3', [zapis(3)])
+    r, pochemu, okonchatelno = reshenie()
+    assert r is None and okonchatelno and 'брак окончательный: переделок уже 3 по всем конвейерам' in pochemu, pochemu
