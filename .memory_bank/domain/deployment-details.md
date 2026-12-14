@@ -373,3 +373,8 @@ DEV `GET /credits` через туннель (снаружи `/api/draft/credits
 ## Диск HDD и бэкапы на pakardev (20.11, владелец TG 50/58–60)
 - Второй диск `sdb1` ext4 → `/mnt/hdd` (fstab `nofail`). Неактивное переносится копия→сверка→ссылка на месте (`~/remlab-logs/hdd_move.sh`).
 - `~/.local/bin/bekap-hdd` (cron 06:20): rsync без delete `remlab-backups`, `~/backups`, VPN/backups, tamara/data/backups → `/mnt/hdd/backups`; `git bundle --all` по воскресеньям; логи `~/remlab-logs` старше 7 сут → HDD со ссылкой. Журнал `/mnt/hdd/backups/bekap-hdd.log`.
+
+## Служба страницы конвейеров (14.12, владелец TG 3473, otvet-58/59)
+- Юнит `tools/scout/systemd/remlab-stranica-konvejerov.service` (пользователь pakar). Работает из своей копии `~/remlab-wt/stranica` (= `origin/main`, обновляется в `ExecStartPre`), `CPUQuota=50%` + idle; после 2 неудачных сборок подряд — ❗ в строке к1 у обхода.
+- Включить: один раз `git -C ~/igor/remlab worktree add --detach ~/remlab-wt/stranica origin/main`, юнит скопировать в `~/.config/systemd/user/`, `systemctl --user daemon-reload && systemctl --user enable --now remlab-stranica-konvejerov`. Выключить: `systemctl --user disable --now remlab-stranica-konvejerov`. Журнал — `journalctl --user -u remlab-stranica-konvejerov`.
+- Код и `konvejery.json` служба берёт из `origin/main` только при своём запуске (раз в сутки, `--chasov 24`): правка `stranica_konvejerov.py` или `konvejery.json` → push → `systemctl --user restart remlab-stranica-konvejerov`, иначе новый конвейер/строка `itogi` появится до суток спустя.
