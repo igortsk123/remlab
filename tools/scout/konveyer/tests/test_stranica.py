@@ -65,6 +65,23 @@ SLUCHAI += [
 ]
 
 
+def _otkaz_bez_peredelki(ne_godem, pochemu):
+    """Товар с отказом формы и итогом «переделка не идёт — …» (как пишет run.py)."""
+    d = pasport('ne_gotovo', shag('put'), shag('gen'), shag('forma', 'ne_proshla', 'dyra: форма: провал', chisla={'prichiny_kody': ['dyra']}), popytki=[OTKAZ_DYRA])
+    d['itog'].update(ne_godem=ne_godem, prichina=f'отказ без переделки: шаг forma: dyra; переделка не идёт — {pochemu}; попыток 1')
+    return d
+
+
+NET_PUT = f"переделка вернулась бы на шаг 'put', а {K.PRICHINA_NET_V_PORYADKE} (gen, forma, cvet) — запускать с shagi.json, где put есть"
+SLUCHAI += [
+    ('ne-probovali-net-shaga', _otkaz_bez_peredelki(False, NET_PUT), '', 'ne_probovali',
+     'Переделку не пробовали: в запуске не было нужного шага. Повторить с полным порядком шагов.'),
+    # то же слово при «не годен» (ne_godem=true) или другая причина «не пробовали» (--suho) — прежние группы
+    ('ne-probovali-suho-ostalos-forma', _otkaz_bez_peredelki(False, 'переделка в --suho не запускается'), '', 'forma', 'Брак: в модели дыра.'),
+    ('ne-godem-ostalos-forma', _otkaz_bez_peredelki(True, NET_PUT), '', 'forma', 'Брак: в модели дыра.'),
+]
+
+
 @pytest.mark.parametrize('d,rol,gruppa,nadpis', [s[1:] for s in SLUCHAI], ids=[s[0] for s in SLUCHAI])
 def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
     assert S.razobrat(d, rol) == (gruppa, nadpis)
