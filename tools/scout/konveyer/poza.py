@@ -64,11 +64,20 @@ def povorot(az: float, el: float) -> np.ndarray:
     return Rx @ Ry
 
 
+MERKA = 2   # по какой мерке силуэта считана камера: 1 (без поля) — рамка растянута в квадрат, 2 — дополнена полями
+
+
 def _ramka(maska: np.ndarray) -> np.ndarray:
+    """Силуэт по своей рамке, по центру квадрата; до квадрата — пустыми полями. Растягивать рамку в квадрат нельзя: пропорции пропадают из сравнения, и камера
+    «находится» сверху у снимка спереди (диван 112923:13755710248006612839: 23°, совпадение 98 %, а силуэт на 40 % выше фото)."""
     import cv2
     ys, xs = np.where(maska)
     c = maska[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.uint8) * 255
-    return cv2.resize(c, (_pr()['poza_holst'],) * 2, interpolation=cv2.INTER_LINEAR) > 127
+    h, w = c.shape
+    n = max(h, w)
+    kv = np.zeros((n, n), np.uint8)
+    kv[(n - h) // 2:(n - h) // 2 + h, (n - w) // 2:(n - w) // 2 + w] = c
+    return cv2.resize(kv, (_pr()['poza_holst'],) * 2, interpolation=cv2.INTER_LINEAR) > 127
 
 
 def maska_foto(rgba: str) -> np.ndarray:
@@ -121,12 +130,43 @@ def bez_perspektivy(V: np.ndarray, k: dict) -> np.ndarray:
 
 
 def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None = None) -> tuple[float, int, int]:
-    """→ (IoU, азимут, высота): грубо по 4°, затем по 1° вокруг лучшего. `fov` — камера кадра с перспективой (None — камера узла покраски)."""
-    def ball(a, e):
-        W = V @ povorot(a, e).T
-        return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
-    _, a0, e0 = max(ball(a, e) for a in range(-32, 33, 4) for e in range(-8, 25, 4))
-    return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
+    """→ (IoU, азимут, высота): грубо по обычной сетке (`poza_setka`), затем по 1° вокруг лучшего. Лучший упёрся в край обычной — тот же грубый поиск по широкой
+    (`poza_setka_shirokaya`): снятое сбоку или сверху не должно получать камеру «у края» (кровать 112923:649887378626656061: у края 0,89, на 65° — 0,96).
+    `fov` — камера кадра с перспективой (None — камера узла покраски)."""
+    def po_setke(s):
+        return max(_ball(V, F, foto, fov, a, e) for a in range(-s['az'], s['az'] + 1, s['shag']) for e in range(s['el'][0], s['el'][1] + 1, s['shag']))
+
+    s = _pr()['poza_setka']
+    luchshij = po_setke(s)
+    if abs(luchshij[1]) >= s['az'] or not s['el'][0] < luchshij[2] < s['el'][1]:
+        luchshij = max(luchshij, po_setke(_pr()['poza_setka_shirokaya']))
+    _, a0, e0 = luchshij
+    return _vokrug(V, F, foto, fov, a0, e0)
+
+
+def _ball(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None, a: int, e: int) -> tuple[float, int, int]:
+    W = V @ povorot(a, e).T
+    return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
+
+
+def _vokrug(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None, a0: int, e0: int) -> tuple[float, int, int]:
+    """Лучшая камера по 1° вокруг (a0, e0)."""
+    return max(_ball(V, F, foto, fov, a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
+
+
+def zerkalo(V: np.ndarray, F: np.ndarray, foto: np.ndarray, iou: float, az: int, el: int, fov: float) -> tuple[float, int, int, dict]:
+    """Силуэт коробки при повороте az и −az почти один. → (IoU, азимут, высота, отметка): из выбранного и зеркального берётся БОЛЬШИЙ IoU (грубая сетка может пройти мимо:
+    обувница 112923:…275262 — выбранный 0,972, зеркальный и верный глазом 0,978), а разница меньше `poza_zerkalo_raznica` — лево и право по контуру не различить, такой угол
+    не считаем решённым молча (ответ советника 21): отметка {'zerkalo': '?', 'zerkalo_ugly': [взятый, другой]}, иначе {}."""
+    if abs(az) <= _pr()['poza_zerkalo_az']:
+        return iou, az, el, {}
+    pervyj = (iou, az, el)
+    vtoroj = _vokrug(V, F, foto, None if fov == _pr()['poza_fov_uzla'] else fov, -az, el)
+    if vtoroj[0] > iou:
+        pervyj, vtoroj = vtoroj, pervyj
+    if pervyj[0] - vtoroj[0] >= _pr()['poza_zerkalo_raznica']:
+        return *pervyj, {}
+    return *pervyj, {'zerkalo': '?', 'zerkalo_ugly': [{'az': a, 'el': e, 'iou': round(i, 4)} for i, a, e in (pervyj, vtoroj)]}
 
 
 def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float, bool]:
@@ -147,12 +187,21 @@ def _verdikt(iou: float, fov: float, bez: float, ne_ocenena: bool) -> dict:
     """Поля позы про ворота и камеру — одни для `pod_kameru` и `poza_foto`; `fov_spisok` — по какой мерке считано (сменится список — кэш перемерят)."""
     porog = _pr()['poza_iou_min']
     out = {'iou': round(iou, 4), 'porog': porog, 'godna': iou >= porog and not ne_ocenena, 'fov_kadra': fov, 'iou_bez_perspektivy': round(bez, 4),
-           'fov_spisok': list(_pr()['poza_fov_kadra'])}
+           'fov_spisok': list(_pr()['poza_fov_kadra']), 'merka': MERKA}
     if ne_ocenena:
         out['kamera_ne_ocenena'] = True
     elif porog <= iou < porog + _pr()['poza_na_poroge']:
         out['na_poroge'] = True
     return out
+
+
+def _kamera(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, dict]:
+    """Камера фото целиком — одна для `pod_kameru` и `poza_foto`: → (IoU, азимут, высота, поля вердикта с отметкой «зеркало?»)."""
+    iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
+    iou, az, el, zerk = zerkalo(V, F, foto, iou, az, el, fov)
+    if fov == _pr()['poza_fov_uzla']:
+        bez = iou
+    return iou, az, el, {**_verdikt(iou, fov, bez, ne_ocenena), **zerk}
 
 
 def _na_pol(V: np.ndarray) -> np.ndarray:
@@ -173,7 +222,8 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
+        _iou, az, el, verdikt = _kamera(*_kopiya_poiska(V, F), foto)
+        fov = verdikt['fov_kadra']
         M = povorot(az, el)
         k = None
         if fov != _pr()['poza_fov_uzla']:
@@ -183,7 +233,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
             P._glb(vyhod, W + sdvig, F)
         else:
             P.bake(flat, vyhod, M, _na_pol(V @ M.T))
-    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **_verdikt(iou, fov, bez, ne_ocenena)}
+    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **verdikt}
     if k:
         poza['perekos'] = k
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
@@ -249,17 +299,18 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
-    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena)}
+        _iou, az, el, verdikt = _kamera(*_kopiya_poiska(V, F), foto)
+    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **verdikt}
 
 
 def peremerit(forma: str, rgba: str) -> str | None:
-    """Кэш формы, померенный по старой мерке (нет полей камеры или другой список углов): вердикт ворот пересчитывается на той же форме, без новой формы и
-    покраски. → чем вердикт сменился (тогда кэш не трогаем), иначе None, и поза.json дописывается, чтобы не считать второй раз."""
+    """Кэш формы, померенный по старой мерке (нет полей камеры, другой список углов или другая `MERKA`): вердикт ворот пересчитывается на той же форме, без новой
+    формы и покраски. → чем вердикт сменился (тогда кэш не трогаем), иначе None, и поза.json дописывается, чтобы не считать второй раз. Записанные `az/el/iou`
+    не переписываются никогда: по ним `v_komnatu` разворачивает уже покрашенную модель; камера по новой мерке — в `peremerena`."""
     put = forma + '.poza.json'
     with open(put, encoding='utf-8') as f:
         poza = json.load(f)
-    if 'fov_kadra' in poza and 'iou_bez_perspektivy' in poza and poza.get('fov_spisok') == _pr()['poza_fov_kadra']:
+    if poza.get('merka') == MERKA and 'fov_kadra' in poza and 'iou_bez_perspektivy' in poza and poza.get('fov_spisok') == _pr()['poza_fov_kadra']:
         return None
     novaya = poza_foto(forma, rgba)
     bylo = poza['iou'] >= _pr()['poza_iou_min'] and not poza.get('kamera_ne_ocenena')
@@ -268,7 +319,9 @@ def peremerit(forma: str, rgba: str) -> str | None:
         return f'было «{slovo[bylo]}» (IoU {poza["iou"] * 100:.1f} %), по новой «{slovo[novaya["godna"]]}» (IoU {novaya["iou"] * 100:.1f} %, угол {novaya["fov_kadra"]})'
     poza.setdefault('fov_kadra', _pr()['poza_fov_uzla'])               # форма в кэше поставлена под этот угол
     poza.setdefault('iou_bez_perspektivy', poza['iou'])
-    poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra']})
+    poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), merka=MERKA,
+                peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra'], 'az': novaya.get('az'), 'el': novaya.get('el'),
+                             **{k: novaya[k] for k in ('zerkalo', 'zerkalo_ugly') if k in novaya}})
     with open(put, 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return None

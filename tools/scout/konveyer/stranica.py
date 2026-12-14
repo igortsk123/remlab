@@ -478,7 +478,7 @@ def stroka_sovmeshcheniya(d: dict) -> str:
     for z in d.get('shagi') or []:
         ch = z.get('chisla') or {}
         if z.get('imya') == 'gen' and ch.get('iou_sovmeshcheniya') is not None:
-            return f'<div class=s>Форма совпала с фото на {ch["iou_sovmeshcheniya"] * 100:.0f} % (нужно не меньше {ch.get("iou_porog", 0.9) * 100:.0f} %).</div>'
+            return f'<div class=s>Форма совпала с фото на {ch["iou_sovmeshcheniya"] * 100:.0f} % (нужно не меньше {ch.get("iou_porog", 0.9) * 100:.0f} %).</div>' + (f'<div class=r>{esc(ch["zerkalo"].capitalize())}</div>' if ch.get('zerkalo') else '')
     return ''
 
 
