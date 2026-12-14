@@ -180,6 +180,8 @@ _CY_LOCK = threading.Lock()
 _CY_DATA: list = [0.0, None, '']                      # [mtime, данные витрины, источник]
 RENDER_DIR = os.environ.get('RENDER_DIR') or os.path.join(os.path.dirname(DR.FRAMES_DIR), 'render-cycles')
 DEMO_DATA_FILE = os.environ.get('DEMO_DATA_FILE') or os.path.expanduser('~/scout-scenes/flat215-demo/demo-data.json')
+POKAZ_DATA_FILE = os.environ.get('POKAZ_DATA_FILE') or os.path.expanduser('~/scout-scenes/pokaz-demo/demo-data.json')
+_POKAZ_DATA: list = [0.0, None]
 _KEY_RE = re.compile(r'^[0-9a-f]{32}$')
 CY_FRAME_URL = re.compile(r'^/render/cycles/frame/([0-9a-f]{32})/(C[12])\.jpg$')
 CY_UNAVAILABLE = {'error': 'Снимок сейчас недоступен. Попробуйте позже.', 'error_en': 'The photo is unavailable right now. Try again later.',
@@ -219,6 +221,17 @@ def _demo_data() -> dict:
     if _CY_DATA[1] is None or _CY_DATA[0] != mt:
         _CY_DATA[:] = [mt, json.load(open(DEMO_DATA_FILE, encoding='utf-8')), 'demo']
     return _CY_DATA[1]
+
+
+def _pokaz_data() -> dict:
+    """Данные страницы показа (`set: 'pokaz'` в заказе): комнаты и товары того плана, что на странице. Перечитываются при смене файла."""
+    try:
+        mt = os.path.getmtime(POKAZ_DATA_FILE)
+    except OSError:
+        raise FileNotFoundError('нет данных страницы показа')
+    if _POKAZ_DATA[1] is None or _POKAZ_DATA[0] != mt:
+        _POKAZ_DATA[:] = [mt, json.load(open(POKAZ_DATA_FILE, encoding='utf-8'))]
+    return _POKAZ_DATA[1]
 
 
 def _abs_img(u):
@@ -784,7 +797,7 @@ class H(BaseHTTPRequestHandler):
         else:
             tid = ''
             try:
-                data, source = _demo_data(), 'demo'
+                data, source = (_pokaz_data(), 'pokaz') if payload.get('set') == 'pokaz' else (_demo_data(), 'demo')
             except (OSError, ValueError):
                 return self._send(503, CY_UNAVAILABLE)
         try:

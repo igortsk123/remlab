@@ -43,6 +43,7 @@ SID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 ID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 PID_RE = re.compile(r'^p1:[0-9a-f]{24}$')     # публичный ключ товара тура (`trial_bundle.pid_of`); в `sid`/`msid` он не попадает никогда
 CAM_NAMES = ('C1', 'C2')
+LIVE_SLACK_M = 1.0           # камера «с экрана» — в пределах комнаты ± метр
 
 
 class SnapshotError(Exception):
@@ -329,6 +330,32 @@ def _cam(raw, room: dict) -> dict:
     return out
 
 
+def _live_cam(raw, room: dict) -> dict:
+    """КАМЕРА «КАК НА ЭКРАНЕ» (T-20261214, TG 3365; формат — `window.liveCamera`, читает `render_cycles.py --live-cam`): положение и направления в метрах осей three
+    (x, высота, план_y), вертикальный угол, холст в CSS-пикселях, `off_y` — сдвиг видимого окна вниз долей высоты. Есть она — кадр один, C1."""
+    def bad():
+        return SnapshotError(422, 'bad_cams', 'Расстановка не принята: ракурс с экрана не распознан.', 'The layout was not accepted: the on-screen view could not be read.')
+    if not isinstance(raw, dict):
+        raise bad()
+
+    def vec(key):
+        v = raw.get(key)
+        if not isinstance(v, list) or len(v) != 3:
+            raise bad()
+        return [_num(x, -1000, 1000, 'live_cam.' + key, 4) for x in v]
+    w_m, d_m = float(room['w']) / 100.0, float(room['d']) / 100.0
+    pos = vec('pos')
+    if not (-LIVE_SLACK_M <= pos[0] <= w_m + LIVE_SLACK_M and 0.2 <= pos[1] <= 3.5 and -LIVE_SLACK_M <= pos[2] <= d_m + LIVE_SLACK_M):
+        raise bad()
+    dirv, up = vec('dir'), vec('up')
+    if sum(x * x for x in dirv) < 0.25 or sum(x * x for x in up) < 0.25:
+        raise bad()
+    off = raw.get('off_y')
+    return {'pos': pos, 'dir': dirv, 'up': up, 'vfov': _num(raw.get('vfov'), 20, 120, 'live_cam.vfov', 2),
+            'w': int(_num(raw.get('w'), 64, 2048, 'live_cam.w', 0)), 'h': int(_num(raw.get('h'), 64, 2048, 'live_cam.h', 0)),
+            'off_y': _num(0 if off is None else off, -0.5, 0.5, 'live_cam.off_y', 4)}
+
+
 def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     """Запрос страницы + данные → снимок: {'v', 'source', 'scene_hash', 'key', 'variant' (всё для сборки сцены), 'brief' (что в хеше)}.
     Отказ — `SnapshotError`. Данные не меняются."""
@@ -340,7 +367,7 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     room = room_of(data, base)
     if not (room.get('w') and room.get('d')):
         raise SnapshotError(409, 'not_ready', 'Данные комнаты неполные.', 'The room data is incomplete.')
-    if source == 'trial':                                # у /demo всё это кладёт сборка витрины, у тура — никто
+    if source in ('trial', 'pokaz'):                    # у /demo всё это кладёт сборка витрины, у тура и страницы показа — никто
         room = dress_tour_room(room)
     if req.get('room_id') is not None and req['room_id'] != (base.get('room_id') or 'living'):
         raise SnapshotError(409, 'stale', 'Кадры сняты в другой комнате. Откройте эту комнату заново.',
@@ -361,16 +388,21 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
         raise SnapshotError(422, 'bad_snapshot', 'Расстановка не принята: число предметов вне допустимого.',
                             'The layout was not accepted: the number of items is out of range.')
     items = [_item(r, base_items, roles, skus, room, pids) for r in raw_items]
+    live = None if req.get('live_cam') is None else _live_cam(req['live_cam'], room)
     raw_cams = req.get('cams')
-    if raw_cams is None:
-        raw_cams = [c for c in base.get('cams') or [] if c.get('name') in CAM_NAMES]
-    if not isinstance(raw_cams, list) or len(raw_cams) != 2:
-        raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
-                            'The layout was not accepted: two views, C1 and C2, are required.')
-    cams = sorted((_cam(c, room) for c in raw_cams), key=lambda c: c['name'])
-    if [c['name'] for c in cams] != list(CAM_NAMES):
-        raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
-                            'The layout was not accepted: two views, C1 and C2, are required.')
+    if live:                                             # один кадр «как на экране»: `cams` запроса не нужны
+        hfov = math.degrees(2 * math.atan(math.tan(math.radians(live['vfov']) / 2) * live['w'] / live['h']))
+        cams = [{'name': 'C1', 'x': round(live['pos'][0] * 100, 1), 'y': round(live['pos'][2] * 100, 1), 'rot': 0.0, 'fov': round(hfov, 1), 'live': live}]
+    else:
+        if raw_cams is None:
+            raw_cams = [c for c in base.get('cams') or [] if c.get('name') in CAM_NAMES]
+        if not isinstance(raw_cams, list) or len(raw_cams) != 2:
+            raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
+                                'The layout was not accepted: two views, C1 and C2, are required.')
+        cams = sorted((_cam(c, room) for c in raw_cams), key=lambda c: c['name'])
+        if [c['name'] for c in cams] != list(CAM_NAMES):
+            raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
+                                'The layout was not accepted: two views, C1 and C2, are required.')
     decor = copy.deepcopy(base.get('decor') or [])
     decor = [_bez_dalnego_foto(d) for d in decor]
     # состав хеша: всё, что меняет картинку; данные декора — по составу (товар и места), сборка данных — отдельным полем
@@ -393,7 +425,8 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     # Включён `RENDER_KEY_V2` — `scene_hash` и есть этот отпечаток (его видят задания, кэш подготовки, meta); выключен — прежний `scene_hash`, v2 лежит рядом (`scene_digest`).
     fi = RI.build(room, variant, cams, rules)
     return {'v': SNAPSHOT_VERSION, 'source': source, 'scene_hash': fi['digest'] if RI.v2_on() else scene_hash, 'legacy_hash': scene_hash, 'scene_digest': fi['digest'],
-            'frame_inputs': {k: fi[k] for k in ('schema', 'scene', 'assets', 'missing')}, 'variant': variant, 'room': dict(room), 'brief': brief, 'rules': rules}
+            'frame_inputs': {k: fi[k] for k in ('schema', 'scene', 'assets', 'missing')}, 'variant': variant, 'room': dict(room), 'brief': brief, 'rules': rules,
+            **({'live_cam': live} if live else {})}
 
 
 def synthetic_data(data: dict, snap: dict) -> dict:

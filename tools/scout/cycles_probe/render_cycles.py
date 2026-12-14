@@ -1061,13 +1061,14 @@ def setup_camera(cam_name):
     if a.live_cam:
         # КАМЕРА ЖИВОЙ 3D КАК НА СТРАНИЦЕ (владелец TG 1504/1505): положение, взгляд и угол — из `live_cam.json` (`demo_scene_dump.mjs livecam=…`: тот же
         # движок и те же вызовы, что у /demo). Оси: три (x, высота, план_y, метры) → Blender (x, −план_y, высота). Без позы «Б» и подгонок.
+        # off_y — сдвиг видимого окна вниз долей высоты (camera.view.offsetY/fullHeight на странице); у кадра сервера это минус shift_y. Нет поля — 0, как было.
         _lc = json.load(open(a.live_cam, encoding='utf-8'))
         _cv = lambda v: Vector((v[0], -v[2], v[1]))
         _lf, _lu = _cv(_lc['dir']).normalized(), _cv(_lc['up']).normalized()
         _lr = _lf.cross(_lu).normalized()
         _asp = _lc['w'] / _lc['h']
         cd.update({'eye': list(_cv(_lc['pos'])), 'fwd': list(_lf), 'up': list(_lu), 'right': list(_lr),
-                   'fov': math.degrees(2 * math.atan(math.tan(math.radians(_lc['vfov']) / 2) * _asp)), 'shift_y': 0.0,
+                   'fov': math.degrees(2 * math.atan(math.tan(math.radians(_lc['vfov']) / 2) * _asp)), 'shift_y': -float(_lc.get('off_y') or 0),
                    'w': int(round(_lc['w'] * a.live_scale)), 'h': int(round(_lc['h'] * a.live_scale))})
         print('камера живой 3D:', [round(x, 3) for x in cd['eye']], 'взгляд', [round(x, 3) for x in cd['fwd']], 'угол по горизонтали', round(cd['fov'], 1), 'кадр', cd['w'], 'x', cd['h'])
     elif a.eye and a.aim:
