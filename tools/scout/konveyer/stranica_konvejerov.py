@@ -1346,19 +1346,40 @@ def otpechatok(nastrojka: dict) -> tuple:
     return (*est, ('паспортов старше часа', starye))
 
 
+def otmetit_sboj(out: str, raz: int) -> None:
+    """Сборка не проходит раз за разом (советник 58): ❗ в строку к1 страницы на диске — обход берёт хвост этой строки как есть. На сайт отметка не уходит,
+    удачная сборка пишет страницу заново. Время файла не трогаем: по нему обход отдельно видит, что страница старая."""
+    put = os.path.join(out, 'index.html')
+    try:
+        bylo = os.stat(put)
+        with open(put, encoding='utf-8') as f:
+            tekst = f.read()
+    except OSError:
+        return                                                                      # страницы нет вовсе — обход сам скажет «нет чисел страницы»
+    otmetka = f' · ❗ сборка страницы не проходит {raz} раз подряд (journalctl --user -u remlab-stranica-konvejerov)'
+    tekst = re.sub(r' · ❗ сборка страницы не проходит [^<\n]*', '', tekst)
+    tekst, n = re.subn(r'(Из списка: к\d+ [^<\n]+)(</div>)', lambda m: m[1] + otmetka + m[2], tekst, count=1)
+    if n:
+        zapisat_zamenoj(put, tekst)
+        os.utime(put, ns=(bylo.st_atime_ns, bylo.st_mtime_ns))
+
+
 def sledit(a, run=subprocess.run, spat=time.sleep) -> None:
     """Каждые `a.sledit` минут: источники изменились — пересобрать отдельным запуском под heavy-slot (сам сторож слот не держит)."""
     cmd = [*([] if getattr(a, 'bez_slota', False) else SLOT), sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
     cmd += ['--bez-szhatiya'] * a.bez_szhatiya + ['--publikovat'] * a.publikovat
-    konec, byl = time.time() + a.chasov * 3600, None
+    konec, byl, sboev = time.time() + a.chasov * 3600, None, 0
     while time.time() <= konec:
         try:
             with open(a.nastrojka, encoding='utf-8') as f:
                 est = otpechatok(json.load(f))
             if est != byl:
                 byl = est if run(cmd, cwd=REPO).returncode == 0 else None
+                sboev = 0 if byl is not None else sboev + 1
                 if byl is None:
-                    print('сборка не прошла — повторю на следующей проверке', flush=True)
+                    print(f'сборка не прошла (подряд: {sboev}) — повторю на следующей проверке', flush=True)
+                if sboev >= 2:
+                    otmetit_sboj(a.vyhod, sboev)
         except (OSError, ValueError) as e:                                          # файл решений или настройки пишут прямо сейчас
             byl = None
             print(f'сбой проверки: {type(e).__name__}: {e}', flush=True)

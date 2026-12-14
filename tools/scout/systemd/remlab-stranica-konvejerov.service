@@ -1,15 +1,21 @@
 # СТОРОЖ СТРАНИЦЫ КОНВЕЙЕРОВ (директор 14.12): раз в 30 мин смотрит, менялись ли паспорта и решения, и пересобирает страницу
-# (сборка ≈10 мин, ≈280 МБ, меньше половины ядра; в покое почти ничего). Пользовательский юнит pakar (linger включён), работает из основной копии.
-# --chasov 24 + Restart=always: раз в сутки перезапускается сам и берёт свежий код. Ставить ТОЛЬКО по слову владельца:
-#   cp ~/igor/remlab/tools/scout/systemd/remlab-stranica-konvejerov.service ~/.config/systemd/user/
+# (сборка ≈10 мин, ≈280 МБ; в покое почти ничего). Пользовательский юнит pakar (linger включён).
+# Работает из СВОЕЙ копии git ~/remlab-wt/stranica, не из основной (советник 58: в основной идут ff посреди сборки и лежат незакоммиченные правки).
+# Копия обновляется до origin/main при каждом запуске; --chasov 24 + Restart=always — то есть не реже раза в сутки. Ставить ТОЛЬКО по слову владельца:
+#   git -C ~/igor/remlab worktree add --detach ~/remlab-wt/stranica origin/main
+#   cp ~/remlab-wt/stranica/tools/scout/systemd/remlab-stranica-konvejerov.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now remlab-stranica-konvejerov
 # Ручной сторож (T-20261213-publik/storozh.py) перед этим остановить. Журнал: journalctl --user -u remlab-stranica-konvejerov
+# Две неудачные сборки подряд → ❗ в строке к1, которую берёт обход; удачная сборка её убирает.
 [Unit]
 Description=remlab: сторож страницы конвейеров (пересборка и выкладка при переменах)
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory=%h/igor/remlab
+WorkingDirectory=%h/remlab-wt/stranica
+# «-»: нет сети или обновить не вышло — работаем тем, что в копии, а не стоим
+ExecStartPre=-/usr/bin/git fetch -q origin main
+ExecStartPre=-/usr/bin/git checkout -q --detach origin/main
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1
 # выкладка ходит по ssh ключом из ~/.ssh, как у ручного сторожа
 UnsetEnvironment=SSH_AUTH_SOCK
@@ -17,6 +23,8 @@ ExecStart=%h/venvs/scout/bin/python -u -B -m tools.scout.konveyer.stranica_konve
 Restart=always
 RestartSec=60
 Nice=10
+CPUQuota=50%
+IOSchedulingClass=idle
 MemoryMax=4G
 
 [Install]
