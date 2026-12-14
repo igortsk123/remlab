@@ -2,6 +2,7 @@
 
 Источники и правила привязки те же, что у страницы конвейеров (`konvejery.json` → `itogi`, `stranica_konvejerov.py`): строка с `kto` директор|владелец и `itog`;
 модель — по `sha_glb`, иначе по файлу `glb`, иначе по памяти страницы (`versii.json` → `privyazki`), иначе по списку `glb_iz`. О другой модели решение не переносится.
+Та же модель с другими байтами метаданных — не другая: сравнивается и sha содержимого (`soderzhimoe` паспорта, `kontrakt.te_zhe`).
 Последняя подходящая строка главнее. Только чтение.
 
 Решение о ФОРМЕ отдельно от всего товара — поле `"forma": "годна"|"брак"` в той же строке (цвет ещё не решён: `"itog": "на проверке"`, `"forma": "годна"`).
@@ -59,11 +60,27 @@ def _stroki(n: dict, klyuch: str, nomer: str, shas: set):
             yield z
 
 
+def _karta(puti: list[str]) -> dict:
+    """`soderzhimoe` паспортов рядом с моделями плюс сами модели (свежий выход шага в паспорт ещё не записан)."""
+    karta = {}
+    for p in puti:
+        if not p or not os.path.isfile(p):
+            continue
+        try:
+            with open(os.path.join(os.path.dirname(p), 'pasport.json'), encoding='utf-8') as f:
+                karta.update(json.load(f).get('soderzhimoe') or {})
+        except (OSError, ValueError, AttributeError):
+            pass
+        karta[_sha(p)] = SK.K.sha_soderzhimogo(p)
+    return karta
+
+
 def naiti(klyuch: str, nomer: str, puti_glb: list[str], nastrojka: str | None = None) -> dict | None:
     """→ {'vid': 'ok'|'brak'|'proverka'|'?', 'kto', 'pochemu', 'stroka'} по последней строке человека об одной из этих моделей; None — человек о них не судил."""
     shas = {s for s in (_sha(p) for p in puti_glb or []) if s}
     if not shas:
         return None
+    shas = SK.K.te_zhe(_karta(puti_glb), shas)
     itog = None
     for z in _stroki(_nastrojka(nastrojka), klyuch, nomer, shas):
         itog = {'vid': SK.ITOG_SLOVOM.get(z['itog'], '?'), 'kto': str(z['kto']).lower(), 'pochemu': z.get('pochemu') or '', 'stroka': z}
@@ -74,6 +91,7 @@ def o_forme(n: dict, klyuch: str, pasport: dict) -> str | None:
     """→ 'ok' | 'brak' | None: что человек решил о форме нынешней модели товара (по sha выходов из паспорта). «брак» всего товара без поля `forma`
     мог быть за цвет — он лишь снимает прежнее «годна»; «на проверке» без поля прежнее решение не трогает."""
     shas = {str(v[1])[:12] for z in pasport.get('shagi') or [] for a, v in (z.get('vyhod') or {}).items() if a in VYHODY_MODELI}
+    shas = SK.K.te_zhe(pasport.get('soderzhimoe') or {}, shas)
     out = None
     for z in _stroki(n, klyuch, str(pasport.get('nomer') or ''), shas):
         if z.get('forma') in FORMA_SLOVOM:

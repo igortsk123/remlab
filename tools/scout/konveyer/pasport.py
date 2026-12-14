@@ -137,7 +137,9 @@ class Pasport:
             if bad:
                 raise K.KontraktError(f'паспорт {put} не годен: ' + '; '.join(bad[:5]))
             d['versiya_koda'] = versiya_koda
-            return cls(papka, d)
+            pas = cls(papka, d)
+            pas.zapomnit_soderzhimoe()                              # пока прежние файлы на диске: шаг их перезапишет
+            return pas
         return cls(papka, novyj(nomer, versiya_koda))
 
     # ----- чтение -----
@@ -196,7 +198,20 @@ class Pasport:
 
     # ----- запись -----
 
+    def zapomnit_soderzhimoe(self) -> None:
+        """`soderzhimoe`: байтовый sha12 → sha12 содержимого (`K.sha_soderzhimogo`) всех GLB, какие были у товара. Зовётся при открытии и перед записью;
+        старые записи не удаляются: строка человека ссылается на байты файла, которого уже нет."""
+        karta = dict(self.d.get('soderzhimoe') or {})
+        for z in self.d.get('shagi') or []:
+            for put, sha in (z.get('vyhod') or {}).values():
+                p = self.abs_put(put)
+                if put.endswith('.glb') and str(sha)[:12] not in karta and os.path.isfile(p):
+                    karta[K.sha_fayla(p)[:12]] = K.sha_soderzhimogo(p)
+        if karta:
+            self.d['soderzhimoe'] = karta
+
     def zapisat(self) -> None:
+        self.zapomnit_soderzhimoe()
         bad = proverit_pasport(self.d)
         if bad:
             raise K.KontraktError('паспорт не годен, не пишу: ' + '; '.join(bad[:5]))
