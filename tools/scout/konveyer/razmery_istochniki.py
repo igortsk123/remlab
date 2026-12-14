@@ -36,6 +36,51 @@ def krovat(rol, *zapas) -> bool:
     return any(_SPALNOE.search(p) for p in (t[:1] if t[0] else t[1:]))
 
 
+# длинное сиденье: длинная сторона — по фасаду (Ш). Имя читаем только у ролей, где так бывает: «Комод к дивану» — не диван
+_DLINNOE = re.compile(r'(?<!\w)(?:банкетк\w*|скамь\w*|скамейк\w*|диван\w*|тахт\w*|кушетк\w*|софа)(?!\w)')
+_ROLI_DLINNOGO = ('', 'диван', 'пуф', 'прихожая', 'обувница', 'кровать', 'кровать детская')
+OSI_PREDEL = 0.75       # расхождение пропорций модели и карточки: больше в ЛЮБОМ порядке — размер не сходится (то же число, что брак пропорций постановки)
+OSI_VYIGRYSH = 0.30     # высоту карточки меняем, только если другой порядок лучше на столько: шум формы порядок не переворачивает
+
+
+def dlinnoe_sidenie(rol, name='') -> bool:
+    r = str(rol or '').strip().lower()
+    return r in _ROLI_DLINNOGO and not krovat(rol, name) and (r == 'диван' or bool(_DLINNOE.search(f'{r} {str(name or "").lower()}')))
+
+
+def osi_po_modeli(modeli: list, karta, rol='', name='') -> tuple[list | None, dict]:
+    """ПОРЯДКУ трёх чисел карточки не верим (директор 14.12, TG 2986; все товары): сопоставляем их с осями модели.
+    `modeli` — габариты [Ш, В, Г] ровной модели, повёрнутой по своим граням (по одному на кандидата поворота), В — вверх (по фото); `karta` — [Ш, В, Г] из карточки.
+    → (карта по осям | None «не сходится ни в каком порядке», сведения). Высоту выбирает форма модели (у кроватей и длинных сидений — не самое большое число);
+    пару по полу — тип: диван, банкетка, скамья — длинная по ширине, кровать — в глубину (набор с тумбами — как в карточке), прочие — как стоят в карточке."""
+    if not karta or len(karta) != 3 or not all(_mera(x) for x in karta):
+        return (list(karta) if karta else karta), {'primenimo': False}
+    k = [float(x) for x in karta]
+    dlinnoe, spalnoe = dlinnoe_sidenie(rol, name), krovat(rol, name)
+
+    def otkl(model, nado):
+        r = [a / b for a, b in zip(model, nado)]
+        return max(r) / min(r) - 1.0 if min(r) > 0 else 9.9
+
+    def po_vysote(i):
+        a, b = [k[j] for j in range(3) if j != i]
+        return min(otkl(m, (p, k[i], q)) for m in modeli for p, q in ((a, b), (b, a)))
+
+    mozhno = [i for i in range(3) if not ((dlinnoe or spalnoe) and k[i] >= max(k) and k.count(max(k)) == 1)]
+    d = {i: po_vysote(i) for i in mozhno}
+    luchshij = min(d, key=d.get)
+    vys = 1 if 1 in d and d[1] - d[luchshij] < OSI_VYIGRYSH else luchshij
+    info = {'primenimo': True, 'vysota_iz': ('Ш', 'В', 'Г')[vys], 'otklonenie': round(d[vys], 3), 'karta_kartochki': k}
+    if d[vys] > OSI_PREDEL:
+        return None, info
+    a, b = [k[j] for j in range(3) if j != vys]
+    if dlinnoe:
+        a, b = max(a, b), min(a, b)
+    elif spalnoe and 'тумб' not in str(name or '').lower():
+        a, b = min(a, b), max(a, b)
+    return [a, k[vys], b], info
+
+
 def _mera(x) -> float:
     try:
         v = float(x)

@@ -104,6 +104,21 @@ def chitat_kartochki(fajly: list[str] | None) -> dict:
     return out
 
 
+PREZHNYAYA = 'prezhnyaya'       # то же имя, что pasport.PREZHNYAYA
+
+
+def prinyatyj_pasport(papka: str, d: dict) -> dict:
+    """Идёт пересчёт (или он убит) — в `prezhnyaya/` лежит прежний результат: читатели берут его и копии переписываемых файлов, а не недописанный кандидат."""
+    prezhnij = chitat_json(os.path.join(papka, PREZHNYAYA, 'pasport.json'))
+    if not isinstance(prezhnij, dict) or not isinstance(prezhnij.get('shagi'), list):
+        return d
+    for z in prezhnij['shagi']:
+        for v in (z.get('vyhod') or {}).values():
+            if not os.path.isabs(v[0]) and os.path.isfile(os.path.join(papka, PREZHNYAYA, v[0])):
+                v[0] = os.path.join(PREZHNYAYA, v[0])
+    return prezhnij
+
+
 def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
     """→ ({номер: [(папка товара, паспорт), …] от старого к свежему}, [нечитаемые паспорта])."""
     vse, bitye = {}, []
@@ -113,6 +128,7 @@ def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
             if not isinstance(d, dict) or not d.get('nomer') or not isinstance(d.get('shagi'), list):
                 bitye.append(p)
                 continue
+            d = prinyatyj_pasport(os.path.dirname(p), d)
             if (d.get('itog') or {}).get('status') == 'gotovo' and 'sha_glb' in d['itog']:    # «готово» — только пока файл тот же (proishozhdenie.py)
                 pochemu = PR.pochemu_ne_gotovo(os.path.dirname(p), d)
                 if pochemu:

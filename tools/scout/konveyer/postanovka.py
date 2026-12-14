@@ -795,6 +795,20 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     else:
         kand = [fa, fb]
         rep3['reshenie'] = 'свидетели разошлись на %.1f°: решает силуэт' % _raznica90(fa, fb)
+    # 3а. числа карточки — по осям модели: порядку в карточке не верим (директор 14.12, TG 2986). Не сходится ни в каком — не ставим, решает глаз.
+    karta0 = kar.get('card_cm')
+    if karta0 and all(karta0) and kar.get('os_tolshchiny') is None:
+        import razmery_istochniki as RI
+        nov, out['shagi']['razmer'] = RI.osi_po_modeli([[float(x) for x in _gab(V2 @ _yaw(math.radians(kd)).T)] for kd in kand], karta0, kar.get('role'), kar.get('name'))
+        if nov is None:
+            chisla = '×'.join(f'{float(x):g}' for x in karta0)
+            return stop(f'размер не сходится: карточка {chisla} см не ложится на модель ни в каком порядке '
+                        f'(расхождение пропорций {100 * out["shagi"]["razmer"]["otklonenie"]:.0f} %)', 'размер')
+        if nov != [float(x) for x in karta0]:
+            out['karta_sm'] = nov
+            out['zametki'].append(f'числа карточки расставлены по осям модели: Ш×В×Г {"×".join(f"{x:g}" for x in nov)} см')
+            kar = dict(kar, card_cm=nov)
+
     # 4. перёд (для каждого кандидата поворота; при двух — берём тот, чей лучший IoU выше)
     cands = []
     for kd in kand:

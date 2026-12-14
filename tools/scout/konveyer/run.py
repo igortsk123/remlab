@@ -44,8 +44,10 @@ import importlib
 import inspect
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
 import time
 
 from .. import remlab_tmp as RTMP
@@ -272,6 +274,9 @@ class Sostoyanie:
         self.nomer = nomer
         papka = K.papka_tovara(kontekst.papka_progona, nomer)
         self.pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
+        vernuli = self.pas.vosstanovit_ostatok(cfg['poryadok'], platnye_shagi(cfg))
+        if vernuli:
+            log(f'   {nomer}: прошлый прогон оборван ({vernuli}) — вернул прежний результат')
         for im, pr in self.pas.proverit_fayly(cfg['poryadok']):
             log(f'   {nomer}: шаг {im} снят — {pr}')
         self.tovar = K.Tovar(nomer, papka, self.pas.fayly())
@@ -285,13 +290,17 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
-        self.godnaya = self.pas.zapomnit_godnuyu()                                 # был «готов» → новая попытка хуже его не заслонит
+        self.godnaya = self.pas.zapomnit_godnuyu()                                 # прежний результат: ни обрыв, ни сбой, ни худшая попытка его не сотрут
         self.otvergnutoe = False                                                   # этот вход уже давал модель хуже годной — дальше по товару не идём
         self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
         self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
         self.prichina_ne_godem = ''
         self.ne_godem = True
+
+
+def platnye_shagi(cfg: dict) -> set:
+    return {i for i, s in (cfg.get('shagi') or {}).items() if s.get('mashina')}
 
 
 def razobrat_shag(imya: str, cfg: dict, podmena: dict | None = None) -> dict:
@@ -559,12 +568,10 @@ def _sberech_godnuyu(st: Sostoyanie, imya: str, vid: str, cfg: dict, kontekst: K
     por, m = cfg['poryadok'], P.SHAG_MODELI
     if vid != 'vyzvat':
         imena = set()                                                           # шаг файлов не пишет — только паспорт
-    elif imya == m:
+    elif imya == m and st.godnaya['itog']['status'] == 'gotovo':
         imena = None
-    elif kontekst.suho or st.otvergnutoe or (m in por and por.index(imya) < por.index(m)):
-        imena = {imya}
     else:
-        return                                                                   # перепроверка той же модели: свежий вердикт главнее, возвращать нечего
+        imena = {imya}                                                          # и перепроверка той же модели: обрыв или сбой вернут прежнее
     if not st.pas.sberech_godnuyu(st.godnaya, imena) and imena is None:
         log(f'   {K.korotkij_nomer(st.nomer)}: прежняя модель до новой генерации перепроверена и переписана — держим свежий вердикт')
         st.pas.zabyt_godnuyu()
@@ -779,6 +786,46 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
     if kontekst.dop is None:
         kontekst.dop = {}
     sostoyaniya = [Sostoyanie(n, kontekst, cfg, log) for n in nomera]
+    try:
+        with _term_kak_isklyuchenie():
+            return _krugi_i_itog(sostoyaniya, nomera, kontekst, cfg, podmena, log)
+    except BaseException:
+        _vernut_pri_obryve(sostoyaniya, cfg, log)
+        raise
+
+
+@contextlib.contextmanager
+def _term_kak_isklyuchenie():
+    """SIGTERM (timeout, systemctl stop) без обработчика убивает процесс мимо `except`/`finally` — делаем из него обычное исключение."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    def stop(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)                           # второй SIGTERM убивает сразу: раскрутка не держит остановку
+        sys.exit(143)
+    prezhnij = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, prezhnij if prezhnij is not None else signal.SIG_DFL)
+
+
+def _vernut_pri_obryve(sostoyaniya: list, cfg: dict, log) -> None:
+    """Прогон оборван: у кого записи прежнего результата уже сняты, а новые не дописаны, — вернуть прежний. Паспорт читаем с диска."""
+    for st in sostoyaniya:
+        if not st.godnaya:
+            continue
+        try:
+            z = P.Pasport.otkryt(st.tovar.papka, st.nomer).vernut_godnuyu(st.godnaya, poryadok=cfg['poryadok'], platnye=platnye_shagi(cfg), tolko_poteri=True)
+        except Exception as e:  # noqa: BLE001 — один товар не мешает вернуть остальные
+            log(f'   {st.nomer}: прежний результат не вернулся ({type(e).__name__}: {e}) — копия в prezhnyaya/')
+            continue
+        if z is not None:
+            log(f'   {st.nomer}: прогон оборван ({z.get("poterya")}) — вернул прежний результат')
+
+
+def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> list:
+    poryadok = cfg['poryadok']
     reshit = zagruzit_povtor(podmena)
     for st in sostoyaniya:
         st.podmena = podmena
@@ -834,12 +881,14 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
         if st.godnaya:                                                           # после журнала: в нём остаётся и отвергнутая попытка
-            zapis = pas.vernut_godnuyu(st.godnaya, i_bez_novoj=kontekst.suho or st.otvergnutoe)
+            zapis = pas.vernut_godnuyu(st.godnaya, i_bez_novoj=kontekst.suho or st.otvergnutoe, poryadok=poryadok, platnye=platnye_shagi(cfg))
+            st.godnaya = None                                                    # решено — обрыв дальше по списку этот товар не трогает
             if zapis is not None:
-                pochemu = zapis.get('prichina') or (st.stop if st.otvergnutoe else 'новой модели не получилось')
-                rezultaty[-1].update(itog=pas.d['itog']['status'], prichina=f'оставлена прежняя годная модель; новая попытка: {pochemu}',
+                chto = 'оставлен прежний результат' if zapis.get('poterya') else 'оставлена прежняя годная модель'
+                pochemu = zapis.get('poterya') or zapis.get('prichina') or (st.stop if st.otvergnutoe else 'новой модели не получилось')
+                rezultaty[-1].update(itog=pas.d['itog']['status'], prichina=f'{chto}; новая попытка: {pochemu}',
                                      shagi={z['imya']: z['status'] for z in pas.d['shagi']}, pasport=pas.d)
-                log(f'   {K.korotkij_nomer(st.nomer)}: оставлена прежняя годная модель ({pochemu})')
+                log(f'   {K.korotkij_nomer(st.nomer)}: {chto} ({pochemu})')
     if not kontekst.suho and (kontekst.dop or {}).get('chistka', True):           # после листа промежуточные сетки не храним (chistka.py)
         mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya) / 1e6
         if mb:
