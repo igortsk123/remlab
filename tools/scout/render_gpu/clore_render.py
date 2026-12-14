@@ -3,7 +3,8 @@
 
 Зовут `render_machine.py tick` (раз в минуту) и `off`. Выключатель `render_machine.clore.enabled` по умолчанию выкл: выключен и заказов нет — ни одного
 обращения к Clore. Заказ пишется в состояние ДО `create_order` (упали посередине — найдём и снимем), номер берётся из `my_orders` (ответ заказа его не несёт).
-Воркер ставится по ssh: три файла из репозитория поверх образа, запуск с `JOB_FILE=job-clore.json` и своей отметкой `ready-<метка>.json`.
+Образ машины рендера закрытый, а входить в реестр Clore не умеет: берём открытый базовый (`clore.image`), а код и `clore_boot.sh` (пакеты, Blender с
+официального сайта по sha256) кладём по ssh. Воркер — с `JOB_FILE=job-clore.json` и своей отметкой `ready-<метка>.json`.
 Токен приёмника уходит на машину только во входе ssh — не в аргументах и не на диск.
 """
 import json
@@ -20,8 +21,10 @@ import clore_driver as D  # noqa: E402
 import clore_proba as CP  # noqa: E402
 import clore_rules as R  # noqa: E402
 
-WORKER_FILES = ('render_worker.py', 'jobs_proto.py', 'machine_agent.py')
-PY = '/opt/blender/5.3/python/bin/python3.13'
+# что кладём на машину: тот же состав, что стадии code + worker в Dockerfile.render
+FILES = (('render_worker.py', '/app/render_worker.py'), ('jobs_proto.py', '/app/jobs_proto.py'), ('machine_agent.py', '/app/machine_agent.py'),
+         ('ready_probe.py', '/app/ready_probe.py'), ('../cycles_probe/render_cycles.py', '/app/render_cycles.py'),
+         ('../../../data/flat3d/wall-art.json', '/data/flat3d/wall-art.json'), ('clore_boot.sh', '/app/boot.sh'))
 LEDGER = 'render-orders.jsonl'
 
 
@@ -53,7 +56,9 @@ class Hands:
         """→ номер заказа или None (создан ли — неизвестно: запись остаётся, номер доищет `find`)."""
         pub = self._pub if self._pub is not None else open(os.path.expanduser(D.KLYUCH_SSH + '.pub'), encoding='utf-8').read().strip()
         was = set(rec.get('was') or ())
-        d = self.client.create_order(D.telo_zakaza(server, image, hours, pub))
+        body = D.telo_zakaza(server, image, hours, pub)
+        body['env']['NVIDIA_DRIVER_CAPABILITIES'] = 'all'     # без `graphics` не примонтируется OptiX
+        d = self.client.create_order(body)
         return d.get('order_id') or d.get('id') or CP.svoy_zakaz(self.client, was, server['id'], rec['t0'], self.sleep)
 
     def find(self, rec: dict) -> dict | None:
@@ -62,34 +67,39 @@ class Hands:
         return next((o for o in orders if o.get('id') == oid), None)
 
     def cancel(self, rec: dict) -> str:
-        """'' — снят (или такого заказа нет); иначе причина, по которой снять не удалось."""
+        """'' — снят (или такого заказа нет); иначе причина, по которой снять не удалось. Без номера не снимаем (otvet-51): «новый заказ на том же
+        сервере» может быть чужим — конвейеры заказывают с той же учётки."""
         try:
             o = self.find(rec)
         except (CA.CloreError, OSError) as e:
             return f'my_orders: {str(e)[:120]}'
         if o is None:
             return ''
+        if not rec.get('order_id'):
+            return f"номер неизвестен, а на сервере {rec.get('server')} есть новый заказ {o.get('id')} — вслепую не снимаю, проверь на clore.ai"
         return D.snyat_zakaz(self.client, o['id'])
 
     def start_worker(self, rec: dict, env: dict) -> str:
-        """'' — воркер запущен; иначе причина (машина ещё грузится — повторим на следующей отметке)."""
+        """'' — установка и воркер запущены (или уже были); иначе причина (машина ещё грузится — повторим на следующей отметке)."""
         o = self.find(rec)
         addr = D.adres(o)
         if not addr:
             return 'нет адреса'
         box = self.ssh(addr[0], addr[1], os.path.join(self.state_dir, f"known_hosts-{rec['tag']}"))
-        rc, out = box.run(f'test -x {PY} && test -f /app/render_cycles.py && nvidia-smi -L', timeout=30)
+        rc, out = box.run('nvidia-smi -L > /dev/null && mkdir -p /app /data/flat3d && if test -e /app/started; then echo UZHE; fi', timeout=30)
         if rc != 0:
             return f'ssh rc={rc}: {out.strip()[-120:]}'
-        for name in WORKER_FILES:
+        if 'UZHE' in out:                                     # запуск уже был, а состояние его не запомнило
+            return ''
+        for name, dst in FILES:
             with open(os.path.join(HERE, name), 'rb') as f:
-                rc, out = box.run(f'cat > /app/{name}', stdin=f.read(), timeout=60)
+                rc, out = box.run(f'cat > {dst}', stdin=f.read(), timeout=60)
             if rc != 0:
                 return f'файл {name} не доехал (rc={rc})'
         script = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items())
-        script += f'cd /app && setsid nohup {PY} -u render_worker.py > /root/worker.log 2>&1 < /dev/null &\n'
+        script += 'cd /app && touch started && setsid nohup bash boot.sh > /root/boot.log 2>&1 < /dev/null &\n'
         rc, out = box.run('bash -s', stdin=script.encode(), timeout=30)
-        return '' if rc == 0 else f'запуск воркера rc={rc}'
+        return '' if rc == 0 else f'запуск установки rc={rc}'
 
 
 def ledger_rows(state_dir: str) -> list:
@@ -126,7 +136,9 @@ def _drop(hands: Hands, s: dict, rec: dict, io: dict) -> None:
     why = hands.cancel(rec)
     if why:
         s.setdefault('stuck', []).append(rec)
-        io['alert'](f"❗ Clore: заказ {rec.get('order_id') or rec.get('tag')} не снят ({why}) — повторяю каждую минуту")
+        if not rec.get('alerted'):                            # проверяем каждую минуту, человека зовём один раз
+            rec['alerted'] = True
+            io['alert'](f"❗ Clore: заказ {rec.get('order_id') or rec.get('tag')} не снят: {why}")
 
 
 def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
@@ -138,6 +150,9 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
 
     ready_tags, keep = [], []
     for o in s.get('orders', []):
+        if not o.get('order_id'):                             # упали между create_order и записью номера: гадать, чья машина, нельзя
+            _drop(hands, s, o, io)
+            continue
         if not o.get('started'):
             try:
                 why = hands.start_worker(o, io['env'](o['tag']))

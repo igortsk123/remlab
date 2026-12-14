@@ -105,10 +105,13 @@ def test_order_start_race_won():
     SSH.up, SSH.log = True, []
     s = CR.tick(hands, box(s), CL, NOW + 120, io)
     assert s['orders'][0]['started']
-    assert [c for c, _ in SSH.log if c.startswith('cat >')] == [f'cat > /app/{n}' for n in CR.WORKER_FILES]
+    assert [c for c, _ in SSH.log if c.startswith('cat >')] == [f'cat > {d}' for _, d in CR.FILES]
+    assert all(os.path.isfile(os.path.join(CR.HERE, n)) for n, _ in CR.FILES)
     assert not any('SEKRET' in c for c, _ in SSH.log), 'токен только во входе, не в команде'
     script = SSH.log[-1][1].decode()
-    assert 'export MESH_SINK_TOKEN=SEKRET' in script and 'export JOB_FILE=job-clore.json' in script and 'render_worker.py' in script
+    assert 'export MESH_SINK_TOKEN=SEKRET' in script and 'export JOB_FILE=job-clore.json' in script and 'bash boot.sh' in script
+    boot = open(os.path.join(CR.HERE, 'clore_boot.sh'), encoding='utf-8').read()
+    assert boot.rstrip().endswith('-u render_worker.py') and 'sha256sum -c' in boot
 
     got['marks'][o['tag']] = {'ready': True, 'ts': NOW + 170}
     s = CR.tick(hands, box(s), CL, NOW + 180, io)
@@ -116,6 +119,19 @@ def test_order_start_race_won():
 
     s = CR.tick(hands, box(s), CL, NOW + 400, io)                # отметка замолчала дольше silent_s
     assert s['orders'] == [] and fake.orders == [] and CR.ledger_rows(hands.state_dir)[-1]['why'] == 'silent'
+
+
+def test_second_start_does_not_launch_twice():
+    fake, hands, got, io = setup('twice')
+    fake.orders.append({'id': 5, 'si': 7, 'ct': NOW, 'pub_cluster': ['h'], 'tcp_ports': ['22:4022']})
+
+    class Started(SSH):
+        def run(self, cmd, stdin=None, timeout=0):
+            SSH.log.append((cmd, stdin))
+            return 0, 'UZHE'
+
+    hands.ssh = Started
+    assert hands.start_worker({'tag': 't', 'order_id': 5}, {}) == '' and len(SSH.log) == 1
 
 
 def test_salad_first_cancels_clore():
@@ -139,7 +155,7 @@ def test_cancel_failure_is_retried():
     assert not s.get('stuck') and fake.orders == []
 
 
-def test_order_without_number_is_found_and_cancelled():
+def test_order_without_number_is_not_cancelled_blind():
     fake, hands, got, io = setup('lost')
     real = fake.create_order
 
@@ -151,7 +167,21 @@ def test_order_without_number_is_found_and_cancelled():
     chuzhoy = {'id': 500, 'si': 7, 'ct': NOW - 30}
     fake.orders.append(chuzhoy)
     s = CR.tick(hands, box(), CL, NOW, io)
-    assert s['orders'] == [] and fake.orders == [chuzhoy], 'заказ создался, а ответ пропал — снят свой, чужой на том же сервере не тронут'
+    assert s['orders'] == [] and len(fake.orders) == 2 and not any(c.startswith('cancel') for c in fake.calls), 'без номера не снимаем'
+    assert s['stuck'] and len(got['alerts']) == 1 and '❗' in got['alerts'][0]
+    s = CR.tick(hands, box(s, waiting=False), CL, NOW + 60, io)
+    assert s['stuck'] and len(got['alerts']) == 1, 'зовём человека один раз'
+    fake.orders = [chuzhoy]                                       # человек снял (или Clore закрыл сам)
+    s = CR.tick(hands, box(s, waiting=False), CL, NOW + 120, io)
+    assert not s.get('stuck') and fake.orders == [chuzhoy]
+
+
+def test_crash_before_number_saved_touches_no_machine():
+    fake, hands, got, io = setup('crash')
+    fake.orders.append({'id': 600, 'si': 7, 'ct': NOW, 'pub_cluster': ['h'], 'tcp_ports': ['22:4022']})
+    half = {'seq': 1, 'orders': [{'tag': 'render-1-1', 'ordered_at': NOW, 'ready_at': None, 'lease_until': None, 'server': 7, 't0': NOW, 'was': []}]}
+    s = CR.tick(hands, box(half, waiting=False), CL, NOW + 60, io)
+    assert s['orders'] == [] and s['stuck'] and SSH.log == [] and not fake.calls and got['alerts']
 
 
 def test_off_cancels_all():
