@@ -1,0 +1,114 @@
+"""Salad не дал машину (no_machine после `zhdat_mashinu_min`) → та же пачка САМА уходит на Clore (P-072, владелец TG 2938/2940).
+
+Одно место для всех конвейеров: `run.py` отдаёт сюда ответ пакетного шага `gen`. Clore не заказывается, когда в кошельке меньше `koshelek_min_usd`
+(rules/clore.json): строка в журнал и директору «❓ пополнить», товары «ждёт ресурса».
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+import sys
+import time
+
+from . import pamyat as PM
+from . import shag_gen as G
+
+_SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DIREKTOR = os.path.join(os.path.dirname(_SCOUT), 'direktor')
+ZHURNAL = 'clore-vzamen.log'
+
+
+def bez_mashiny(rez) -> bool:
+    return rez is not None and rez.status != 'proshla' and bool(PM.NET_MASHINY.search(rez.prichina or ''))
+
+
+def porog_usd() -> float:
+    return float(G.nastrojki_ploshchadki('clore')['koshelek_min_usd'])
+
+
+def koshelek_usd(dop: dict) -> float:
+    """Остаток кошелька Clore, долл. Ключ читает сам `clore_api` и никуда не печатается."""
+    f = dop.get('koshelek_clore')
+    if f is not None:
+        return float(f() if callable(f) else f)
+    clore = os.path.join(_SCOUT, 'clore')
+    if clore not in sys.path:
+        sys.path.insert(0, clore)
+    import clore_api as CA
+    return float(CA.Clore(CA.chitat_klyuch()).wallets().get('USD-Blockchain') or 0)
+
+
+def soobschit(dop: dict, stroka: str) -> str:
+    """Строка директору в его окно (та же вставка, что у пульса). → '' — ушла, иначе причина."""
+    f = dop.get('stroka_direktoru')
+    if f is not None:
+        return f(stroka) or ''
+    if _DIREKTOR not in sys.path:
+        sys.path.insert(0, _DIREKTOR)
+    try:
+        import puls
+        return puls.stroka_direktoru(stroka)
+    except Exception as e:  # noqa: BLE001 — сообщение не ушло — прогон не падает, строка остаётся в журнале
+        return f'{type(e).__name__}: {str(e)[:120]}'
+
+
+def _zapisat(kontekst, log, stroka: str) -> None:
+    log(f'   {stroka}')
+    try:
+        with open(os.path.join(kontekst.papka_progona, ZHURNAL), 'a', encoding='utf-8') as f:
+            f.write(f'{time.strftime("%d.%m %H:%M")} {stroka}\n')
+    except OSError:
+        pass
+
+
+def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print) -> dict:
+    """`otvet` — {номер: Rezultat} первого вызова. → он же; товары без машины Salad заменены ответом того же пакетного шага на Clore."""
+    try:
+        return _zamenit(f_paket, tovary, kontekst, otvet, log)
+    except Exception as e:  # noqa: BLE001 — сбой замены не стирает уже оплаченные ответы Salad
+        log(f'   ❗ замена на Clore не прошла: {type(e).__name__}: {str(e)[:150]}')
+        return otvet
+
+
+def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log) -> dict:
+    dop = kontekst.dop or {}
+    if kontekst.suho or G.na_clore(dop):
+        return otvet
+    if dop.get('zapusk') and 'koshelek_clore' not in dop:       # подменный драйвер (готовые файлы пачки, проверки) — настоящих машин здесь не заказывают
+        return otvet
+    idut = [t for t in tovary if bez_mashiny(otvet.get(t.nomer))]
+    if not idut:
+        return otvet
+    porog = porog_usd()
+    try:
+        usd, pochemu = koshelek_usd(dop), ''
+    except Exception as e:  # noqa: BLE001 — не знаем остаток — не заказываем
+        usd, pochemu = None, f'кошелёк не прочитан ({type(e).__name__}: {str(e)[:100]})'
+    if usd is None or usd < porog:
+        tekst = pochemu or f'в кошельке {usd:.2f} долл., порог {porog:g}'
+        stroka = f'❓ пополнить кошелёк Clore: {tekst}; Salad машину не дал, товаров ждёт ресурса: {len(idut)}; папка {kontekst.papka_progona}'
+        _zapisat(kontekst, log, stroka)
+        net = soobschit(dop, stroka)
+        if net:
+            _zapisat(kontekst, log, f'❗ строка директору не ушла: {net}')
+        for t in idut:
+            r = otvet[t.nomer]
+            otvet[t.nomer] = dataclasses.replace(r, prichina=f'{r.prichina}; Clore не заказан: {tekst}')
+        return otvet
+    _zapisat(kontekst, log, f'Salad машину не дал — та же пачка ({len(idut)} товаров) уходит на Clore; в кошельке {usd:.2f} долл.')
+    vtoroj = dataclasses.replace(kontekst, dop={**dop, 'ploshchadka': 'clore'}, clore_platno=kontekst.potolok > 0)
+    try:
+        novye = f_paket(idut, vtoroj)
+    except Exception as e:  # noqa: BLE001 — сбой Clore не стирает ответ Salad
+        _zapisat(kontekst, log, f'❗ Clore не запустился: {type(e).__name__}: {str(e)[:150]}')
+        return otvet
+    for t in idut:
+        n, r = (novye or {}).get(t.nomer), otvet[t.nomer]
+        if n is None or str(n.prichina).startswith('не подключено'):       # на Clore этой дороги нет (несколько фото) — ждёт Salad
+            continue
+        n.dollary = round(n.dollary + r.dollary, 6)
+        n.chisla = {**n.chisla, 'vzamen': 'Salad не дал машину → Clore'}
+        if n.status != 'proshla':
+            n.prichina = f'после отказа Salad — на Clore: {n.prichina}'
+        otvet[t.nomer] = n
+    return otvet

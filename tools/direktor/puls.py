@@ -38,7 +38,7 @@ def tekst(vid: str, papka: str = HERE) -> str:
     return t
 
 
-def skript(okno: str, vid: str, proba: bool = False) -> str:
+def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None) -> str:
     """Команда для машины директора; текст сообщения приходит на stdin (многострочный — вставкой, не клавишами)."""
     s = ('LC_ALL=C.UTF-8; export LC_ALL; '
          f'p={shlex.quote(okno)}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
@@ -48,7 +48,7 @@ def skript(okno: str, vid: str, proba: bool = False) -> str:
         s += f'case "$ekran" in *"to edit queued messages"*) exit {OCHERED};; esac; '
     if proba:
         return s + 'exit 0'
-    shapka = f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
+    shapka = shapka or f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
     return s + (f'tmux load-buffer -b {BUFER} - && tmux send-keys -t "$p" -l {shlex.quote(shapka)} && '
                 f'tmux paste-buffer -p -d -b {BUFER} -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter')
 
@@ -56,6 +56,17 @@ def skript(okno: str, vid: str, proba: bool = False) -> str:
 def komanda(mashina: str, sh: str) -> list[str]:
     host = KTO.MASHINY[mashina].ssh
     return ['bash', '-c', sh] if host is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, sh]
+
+
+def stroka_direktoru(stroka: str, plan: str = KTO.PLAN, run=subprocess.run) -> str:
+    """Строка от конвейера в окно директора — той же вставкой, что пульс. → '' — вставлена, иначе причина."""
+    try:
+        mashina = KTO.iz_plana(plan)
+        sh = skript(KTO.MASHINY[mashina].okno, 'stroka', shapka='[конвейер] ')
+        r = run(komanda(mashina, sh), input=stroka, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
+    except (KTO.NeOpredelen, OSError, subprocess.SubprocessError) as e:
+        return f'{type(e).__name__}: {e}'[:200]
+    return '' if r.returncode == 0 else KODY.get(r.returncode, f'код {r.returncode} {(r.stderr or "").strip()[-120:]}')
 
 
 def main(argv=None, run=subprocess.run) -> int:

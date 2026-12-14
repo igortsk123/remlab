@@ -119,7 +119,7 @@ RC_ZHDET = 75                       # EX_TEMPFAIL: heavy-slot команду н�
 OTKAZ_ENV = 'HEAVY_SLOT_OTKAZ'      # heavy_slot.py пишет сюда причину, только когда команду НЕ запустил
 OTKAZY: list = []                   # (команда, причина) за процесс; потоки машин только дописывают
 _TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
-_NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
+NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
 
 
 class ZhdetResursa(Exception):
@@ -170,8 +170,8 @@ def po_resursu(rezultaty: dict, tovary: list, s_nomera: int) -> dict:
         prichina = next((p for p, kogo in novye if not kogo or t.nomer in kogo), None)
         if prichina is None and _TEKST.search(rez.prichina or ''):
             prichina = 'нет места на диске'
-        if prichina is None and _NET_MASHINY.search(rez.prichina or ''):
-            prichina = 'Salad не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
+        if prichina is None and NET_MASHINY.search(rez.prichina or ''):
+            prichina = ('Clore' if 'на Clore' in rez.prichina else 'Salad') + ' не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
         if prichina is not None:
             out[t.nomer] = zhdet(prichina, rez)
     return out

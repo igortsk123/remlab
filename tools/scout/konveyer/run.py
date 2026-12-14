@@ -59,6 +59,7 @@ from . import shag_salad as SL
 from . import schet as SCH
 from . import tarif
 from . import vorota as VR
+from . import vzamen_clore as VZ
 from . import chistka as CH
 from . import dorogi as DG
 from . import zapas as ZP
@@ -480,7 +481,7 @@ def _vyzvat_odin(R: dict, slot: PM.Slot, st: Sostoyanie, kontekst: K.Kontekst) -
     return _vyzvat(R['f'], st.tovar, kontekst)
 
 
-def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
+def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst, zamena=None) -> dict:
     """`run_paket(tovary, kontekst) -> {номер: Rezultat}` ОДИН раз на всех, кому шаг нужен. → {номер: Rezultat}; нет ответа на товар / сбой — ne_provereno."""
     tovary = [s.tovar for s in sostoyaniya]
     nachalo = len(PM.OTKAZY)
@@ -488,6 +489,8 @@ def _vyzvat_paket(f_paket, sostoyaniya: list, kontekst: K.Kontekst) -> dict:
         otvet = f_paket(tovary, kontekst)
         if not isinstance(otvet, dict):
             raise K.KontraktError(f'run_paket вернул {type(otvet).__name__}, а не словарь {{номер: Rezultat}}')
+        if zamena:                                  # до «ждёт ресурса»: замене нужна причина первого ответа
+            otvet = zamena(f_paket, tovary, kontekst, otvet)
     except Exception as e:  # noqa: BLE001
         pr = f'сбой пакета: {type(e).__name__}: {str(e)[:200]}'
         return PM.po_resursu({s.nomer: K.ne_provereno(pr) for s in sostoyaniya}, tovary, nachalo)
@@ -645,7 +648,8 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
         t0 = time.time()
-        otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst)
+        zamena = (lambda *a: VZ.zamenit(*a, log=log)) if imya == 'gen' else None       # Salad не дал машину → та же пачка на Clore (P-072)
+        otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst, zamena)
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
             if not kontekst.suho:
