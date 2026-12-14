@@ -93,7 +93,7 @@ def prochitat(ssylka: str, fetch=None, priznaki: tuple = ()) -> dict:
     if razmetka is None:
         return {'adres': adres, 'status': 'net_stranicy', 'razmery': {}}
     from . import razmery_istochniki as RI
-    rz = razmery_iz_teksta(tekst_stranicy(razmetka), RI.krovat(*priznaki, adres))
+    rz = razmery_iz_teksta(tekst_stranicy(razmetka), RI.krovat(*(priznaki or ('',)), adres))
     return {'adres': adres, 'status': 'est' if rz else 'net_cifr', 'razmery': rz}
 
 
@@ -145,7 +145,7 @@ def dopolnit(dop: dict, nomera: list, mcp: dict | None = None, fetch=None, adres
     for n in nado:
         kart = (dop.get('kartochki') or {}).get(n) or {}
         try:
-            r = prochitat(adresa.get(n, ''), fetch, ((dop.get('roli') or {}).get(n), kart.get('role'), kart.get('name')))
+            r = prochitat(adresa.get(n, ''), fetch, ((dop.get('roli') or {}).get(n) or kart.get('role'), kart.get('name')))
         except OSError as e:
             itog['ne_prochitali'][n] = str(e)[:200]
             say(f'страница магазина {n}: не прочитали ({str(e)[:120]})')

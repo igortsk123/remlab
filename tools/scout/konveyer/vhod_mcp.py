@@ -70,7 +70,7 @@ def razmery_iz_mcp(characteristics, nazvanie: str = '') -> dict:
             gl = _chislo(v)
         elif k.startswith('высота'):
             out['v'] = _chislo(v)
-    out['sh'], out['g'] = (shirina, gl or dlina) if RI.krovat(nazvanie) else (dlina, gl or shirina)
+    out['sh'], out['g'] = (shirina, gl or dlina) if RI.krovat('', nazvanie) else (dlina, gl or shirina)
     return out
 
 
