@@ -3,7 +3,10 @@
     python3 tools/scout/konveyer/tests/test_run.py          (или pytest tools/scout/konveyer/tests/test_run.py)"""
 import json
 import os
+import signal
 import sys
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -889,7 +892,7 @@ def test_kopiya_godnoj_lenivaya():
             vidno.append(sorted(f for _, _, fs in os.walk(kopiya) for f in fs))
             return mk_shagi()['forma'][0](t, k)
         R.vypolnit([N1], kont(d, dop={'peredelka': False}), CFG, {**mk_shagi(), 'forma': (smotrim, '11')}, log=tihij)
-        assert CHISLO['gen'] == 1 and vidno == [[]] and not os.path.exists(kopiya), vidno
+        assert CHISLO['gen'] == 1 and vidno == [['glb.glb', 'pasport.json']] and not os.path.exists(kopiya), vidno   # только то, что шаг может переписать
 
         def gen_smotrim(t, k):
             vidno.append(sorted(f for _, _, fs in os.walk(kopiya) for f in fs))
@@ -996,3 +999,126 @@ def test_storony_krovati_v_sukhom_progone_pasport_ne_menyayut(tmp_path):
     assert P.Pasport.otkryt(papka, N1).d['vhod']['razmery'] == {'sh': 230, 'g': 118, 'v': 82}
     assert any('исправил бы: Ш 230 → 118.0, Г 118 → 230.0' in s for s in zhurnal), zhurnal
 
+
+
+CFG_CEP = {'poryadok': ['put', 'gen', 'forma', 'upak'], 'obyazatelnye': ['put', 'gen', 'forma', 'upak'], 'ostanovka_posle_otkaza': True,
+           'shagi': {**CFG['shagi'], 'upak': {'modul': 'x.upak', 'vhod': ['glb_forma'], 'popytka': [], 'mashina': False, 'versiya': '1'}}}
+
+
+def mk_cep(tekst='x', forma=None, upak=None, ver='1'):
+    """put → gen (платный) → forma (пишет glb_forma) → upak (пишет glb). `forma`/`upak` — подмена поведения шага при пересчёте."""
+    def f_forma(t, k):
+        return K.Rezultat('proshla', vyhod={'glb_forma': _zap(t.novyj_put('glb_forma'), 'форма:' + tekst)})
+
+    def f_upak(t, k):
+        return K.Rezultat('proshla', vyhod={'glb': _zap(t.novyj_put('glb'), 'итог:' + tekst)})
+    baza = mk_shagi()
+    return {'put': baza['put'], 'gen': baza['gen'], 'forma': (forma or f_forma, ver), 'upak': (upak or f_upak, ver)}
+
+
+def _snimok(papka):
+    out = {}
+    for koren, _, fajly in os.walk(papka):
+        for f in fajly:
+            if f == 'pasport.json' or f.startswith('glb'):
+                with open(os.path.join(koren, f), 'rb') as h:
+                    out[os.path.relpath(os.path.join(koren, f), papka)] = h.read()
+    return out
+
+
+class Obryv(BaseException):
+    """Процесс остановлен посреди пачки (SIGTERM, Ctrl-C): мимо `except Exception` шагов."""
+
+
+def _perepisat_i_upast(t, k):
+    _zap(t.novyj_put('glb'), 'недописанный файл')
+    raise Obryv()
+
+
+def _sigterm(t, k):
+    _zap(t.novyj_put('glb'), 'недописанный файл')
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(5)
+    raise AssertionError('SIGTERM не прервал прогон')
+
+
+@pytest.mark.parametrize('sluchaj', ['obryv_na_upak', 'sigterm', 'sboj_upak', 'sboj_formy', 'zhdet_resursa'])
+@pytest.mark.parametrize('gotov', [True, False])
+def test_peresčet_toj_zhe_modeli_ne_stiraet_prezhnij_rezultat(sluchaj, gotov):
+    """14.12: оборванная пачка стёрла записи upak и list у 7 товаров; Astra 2: сбой пересчёта лишал товар прежнего готового."""
+    import pytest as pt
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        cfg = CFG_CEP
+        na_glaz = lambda t, k: K.Rezultat('ne_proshla', prichina='решает глаз', chisla={'polosa': sorted(K.NA_PROVERKE_POLOSY)[0]},  # noqa: E731
+                                          vyhod={'glb_forma': _zap(t.novyj_put('glb_forma'), 'форма:x')})
+        baza = mk_cep(forma=None if gotov else na_glaz)
+        R.vypolnit([N1, N2], kont(d, dop={'peredelka': False}), dict(cfg, ostanovka_posle_otkaza=False), baza, log=tihij)
+        papki = [K.papka_tovara(d, n) for n in (N1, N2)]
+        bylo = [_snimok(p) for p in papki]
+        assert all(P.Pasport.otkryt(p, n).gotov() is gotov and 'glb.glb' in s for p, n, s in zip(papki, (N1, N2), bylo))
+
+        def padaet(t, k):
+            raise RuntimeError('диск кончился')
+        novaya_forma = lambda t, k: K.Rezultat('proshla', vyhod={'glb_forma': _zap(t.novyj_put('glb_forma'), 'форма:новая')})  # noqa: E731
+        huzhe = {'obryv_na_upak': mk_cep(forma=novaya_forma, upak=_perepisat_i_upast, ver='2'),
+                 'sigterm': mk_cep(forma=novaya_forma, upak=_sigterm, ver='2'),
+                 'sboj_upak': mk_cep(forma=novaya_forma, upak=padaet, ver='2'),
+                 'sboj_formy': mk_cep(forma=padaet, ver='2'),
+                 'zhdet_resursa': mk_cep(forma=lambda t, k: K.ne_provereno('ждёт ресурса: нет памяти'), ver='2')}[sluchaj]
+        zapusk = lambda: R.vypolnit([N1, N2], kont(d, dop={'peredelka': False}), dict(cfg, ostanovka_posle_otkaza=False), huzhe, log=tihij)  # noqa: E731
+        if sluchaj == 'sigterm' and threading.current_thread() is not threading.main_thread():
+            pt.skip('обработчик сигнала ставится только из главного потока')
+        if sluchaj in ('obryv_na_upak', 'sigterm'):
+            with pt.raises(Obryv if sluchaj == 'obryv_na_upak' else SystemExit):
+                zapusk()
+        else:
+            zapusk()
+        for p, s in zip(papki, bylo):
+            stalo = _snimok(p)
+            assert {k: stalo.get(k) for k in s} == s, (sluchaj, [k for k in s if stalo.get(k) != s[k]])
+            assert not os.path.exists(os.path.join(p, 'prezhnyaya'))
+        assert CHISLO['gen'] == 2                                                # по разу на товар: платное не пересчитывали
+
+
+def test_ubityj_progon_chitatel_vidit_prezhnee_a_sleduyushchij_zapusk_vozvrashchaet():
+    """kill -9: `except` не отработал. Пока копия лежит, страница читает прежний паспорт и прежние файлы; следующий запуск возвращает их на место."""
+    from tools.scout.konveyer import stranica as S
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), CFG_CEP, mk_cep(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        bylo = _snimok(papka)
+        p = P.Pasport.otkryt(papka, N1, 'test')
+        staryj = p.zapomnit_godnuyu()
+        assert p.sberech_godnuyu(staryj, {'forma', 'upak'})
+        p.snyat_posle('forma', CFG_CEP['poryadok'])                              # состояние на диске в момент kill -9: записи сняты, файл переписан
+        _zap(os.path.join(papka, 'glb.glb'), 'недописанный файл')
+        p.zapisat()
+        vse, bitye = S.chitat_progony([d])
+        (put_papki, viden), = vse[N1]
+        assert not bitye and viden['itog']['status'] == 'gotovo' and [z['imya'] for z in viden['shagi']] == CFG_CEP['poryadok'], viden
+        with open(os.path.join(put_papki, viden['shagi'][-1]['vyhod']['glb'][0]), 'rb') as f:
+            assert f.read() == bylo['glb.glb']
+        CHISLO['gen'] = 0
+        zvali = []
+        schet = lambda t, k: zvali.append(t.nomer) or K.ne_provereno('сбой шага: не должны звать')
+        R.vypolnit([N1], kont(d), CFG_CEP, mk_cep(forma=schet, upak=schet), log=tihij)
+        assert _snimok(papka) == bylo and CHISLO['gen'] == 0 and not zvali, zvali     # вернули ДО работы: пересчитывать нечего
+
+
+@pytest.mark.parametrize('status,prichina', [('ne_proshla', 'наклон 13°'), ('ne_provereno', 'перёд не решён')])
+def test_brak_pri_pereschete_i_novaya_model_ne_otkatyvayutsya(status, prichina):
+    """Свежий вердикт той же модели (брак или «не решить») главнее прежнего «прошла» — это не пропажа."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        neprinyat = dict(CFG_CEP, ostanovka_posle_otkaza=False)
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), neprinyat, mk_cep(), log=tihij)
+        brak = lambda t, k: K.Rezultat(status, prichina=prichina)                # noqa: E731
+        R.vypolnit([N1], kont(d, dop={'peredelka': False}), dict(neprinyat, ostanovka_posle_otkaza=True), mk_cep(forma=brak, ver='2'), log=tihij)
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert p.zapis('forma')['status'] == status and p.zapis('upak')['status'] == 'ne_provereno'
+        assert not os.path.exists(os.path.join(K.papka_tovara(d, N1), 'prezhnyaya'))

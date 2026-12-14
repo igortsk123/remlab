@@ -245,6 +245,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
             do = {s: dict(x) for s, x in t['versii'].items()}                      # пропал файл на середине — полуверсии не оставляем
             try:
                 put = os.path.join(papka, 'glb_syroy.glb')
+                prezhnij = os.path.join(papka, S.PREZHNYAYA, 'glb_syroy.glb')   # идёт новая генерация — показываем прежнюю сетку вместе с прежним паспортом
+                put = prezhnij if os.path.isfile(prezhnij) else put
                 m = S.model_tovara([(papka, d)])
                 put = put if est_model(put) else (m[1] if m else '')                 # модель кодом (зеркало, картина) сырой копии не имеет
                 if not put:

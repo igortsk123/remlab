@@ -100,9 +100,10 @@ def proverit_pasport(d: dict) -> list[str]:
     return bad
 
 
-PREZHNYAYA = 'prezhnyaya'       # копия годной модели на время прогона
+PREZHNYAYA = 'prezhnyaya'       # копия прежнего результата (паспорт и то, что шаг может переписать) на время пересчёта
 ISTORIYA = 'istoriya'           # отвергнутые новые попытки
 SHAG_MODELI = 'gen'              # шаг, дающий НОВУЮ модель (`glb_syroy`)
+SBOJ = ('сбой', 'ждёт ресурса')  # начало причины «не проверено», когда шаг не отработал (run.py «сбой шага/пакета», pamyat.ZHDET), а не судил
 
 
 def sha_modeli(d: dict) -> str | None:
@@ -313,13 +314,13 @@ class Pasport:
         return {p for z in self.d['shagi'] for p, _ in (z.get('vyhod') or {}).values() if not os.path.isabs(p)}
 
     def zapomnit_godnuyu(self) -> dict | None:
-        """Прогон начинается по «готовому» товару → паспорт годной модели в память (на диск — `sberech_godnuyu` перед шагом, который что-то перепишет).
-        Копия прерванного прогона на диске — она и есть годная. → паспорт годной модели или None."""
+        """Прогон начинается по товару с готовой моделью (выход `glb`) → паспорт прежнего результата в память (на диск — `sberech_godnuyu` перед шагом,
+        который что-то перепишет). Копия прерванного прогона на диске — она и есть прежний результат. → паспорт или None."""
         put = os.path.join(self.papka, PREZHNYAYA, IMYA_FAYLA_PASPORTA)
         if os.path.exists(put):
             with open(put, encoding='utf-8') as f:
                 return json.load(f)
-        if self.d['itog']['status'] != 'gotovo' or not sha_modeli(self.d):
+        if not (self.d['itog']['status'] == 'gotovo' and sha_modeli(self.d)) and self.sha_vyhoda('glb') is None:
             return None
         return copy.deepcopy(self.d)
 
@@ -352,15 +353,39 @@ class Pasport:
     def zabyt_godnuyu(self) -> None:
         shutil.rmtree(os.path.join(self.papka, PREZHNYAYA), ignore_errors=True)
 
-    def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False) -> dict | None:
-        """После прогона. Новая модель (другая генерация) не «готово» → паспорт и файлы прежней на место, новая попытка — в `istoriya` с причиной и в
-        `<папка>/istoriya/<N>/`. Та же модель, перепроверенная новыми правилами, — свежий вердикт главнее; новой модели нет вовсе (сбой машины при новом фото) —
-        как раньше: прежний результат старого входа не держим. `i_bez_novoj` — вернуть и без новой модели (сухой прогон, пропуск уже отвергнутого).
-        → запись истории или {} (вернули, а новой попытки не было) либо None (не возвращали)."""
+    def poteryano(self, staryj: dict, poryadok, platnye) -> str:
+        """Пересчёт ТОЙ ЖЕ модели не довёл до прежнего результата не из-за брака → что пропало; '' — прежнее держать незачем.
+        Не держим: новое «готово»; настоящий брак (свежий вердикт главнее); сменились выход или статус платного шага (другая модель или другой вход).
+        Пропажа: записи шага больше нет (пачка оборвана) или прошедший шаг не отработал (`SBOJ`). «Не проверено» как вердикт шага — свежее и главнее."""
+        if self.d['itog']['status'] == 'gotovo' or any(z['status'] == 'ne_proshla' and not K.na_proverke(z) for z in self.d['shagi']):
+            return ''
+        novye = {z['imya']: z for z in self.d['shagi']}
+        slepok = lambda z: (z['status'], {k: v[1] for k, v in (z.get('vyhod') or {}).items()})  # noqa: E731
+        bylo = [z for z in staryj['shagi'] if z['imya'] in poryadok]
+        if any(z['imya'] in platnye and (z['imya'] not in novye or slepok(novye[z['imya']]) != slepok(z)) for z in bylo):
+            return ''
+        propali = [z['imya'] for z in bylo if z['imya'] not in novye]
+        if propali:
+            return f'пропали записи {", ".join(propali)}'
+        sboj = [z['imya'] for z in bylo if (z['status'] == 'proshla' or K.na_proverke(z)) and novye[z['imya']]['status'] == 'ne_provereno'
+                and str(novye[z['imya']].get('prichina') or '').startswith(SBOJ)]
+        return f'сбой шага {", ".join(sboj)}' if sboj else ''
+
+    def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False, poryadok=(), platnye=(), tolko_poteri: bool = False) -> dict | None:
+        """После прогона. Прежний результат (паспорт и файлы) на место в двух случаях: был «готово», а новая модель (другая генерация) не «готово» —
+        новая попытка в `istoriya` и `<папка>/istoriya/<N>/`; или пересчёт той же модели оборван либо сорвался (`poteryano`). Та же модель, честно
+        перепроверенная новыми правилами, — свежий вердикт главнее; новой модели нет вовсе (сбой машины при новом фото) — прежний результат старого входа
+        не держим. `i_bez_novoj` — вернуть «готовую» и без новой модели (сухой прогон, пропуск уже отвергнутого).
+        `tolko_poteri` — прогон оборван на середине: возвращаем только потерю, копию иначе НЕ трогаем (досчитает следующий запуск).
+        → запись истории, {} (вернули, а новой попытки не было) или {'poterya': …}; None — не возвращали."""
         kopiya = os.path.join(self.papka, PREZHNYAYA)
         novyj, novaya_sha, staraya_sha = self.d, sha_modeli(self.d), sha_modeli(staryj)
-        if novyj['itog']['status'] == 'gotovo' or (not i_bez_novoj and novaya_sha in (None, staraya_sha)):
-            shutil.rmtree(kopiya, ignore_errors=True)
+        po_godnoj = (not tolko_poteri and staryj['itog']['status'] == 'gotovo' and novyj['itog']['status'] != 'gotovo'
+                     and (i_bez_novoj or novaya_sha not in (None, staraya_sha)))
+        poterya = '' if po_godnoj else self.poteryano(staryj, list(poryadok), set(platnye))
+        if not po_godnoj and not poterya:
+            if not tolko_poteri:
+                shutil.rmtree(kopiya, ignore_errors=True)
             return None
         n = len(staryj.get('istoriya') or []) + 1
         arhiv = os.path.join(ISTORIYA, str(n))
@@ -381,9 +406,9 @@ class Pasport:
                 os.remove(put)                                                  # и следующий прогон снял бы годной шаги
             if os.path.isfile(prezhnij):
                 shutil.copy2(prezhnij, put)
-        zapis = {}
+        zapis = {'poterya': poterya} if poterya else {}
         if byla:
-            zapis = {'kogda': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'itog': novyj['itog']['status'], 'prichina': _prichina_popytki(novyj), 'papka': arhiv,
+            zapis = {**zapis, 'kogda': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'itog': novyj['itog']['status'], 'prichina': _prichina_popytki(novyj), 'papka': arhiv,
                      'dollary': dengi, 'model_byla': bool(novaya_sha), 'popytki': novyj['popytki'][len(staryj['popytki']):],
                      'vhod': {z['imya']: z.get('vhod_sha') for z in novyj['shagi']},
                      'shagi': {z['imya']: {'status': z['status'], 'prichina': z.get('prichina', '')} for z in novyj['shagi']}}
@@ -391,10 +416,21 @@ class Pasport:
         self.d['dollary_vsego'] = novyj['dollary_vsego']                        # потраченное не забываем: потолок на товар считается по нему
         if 'dollary_clore' in novyj:
             self.d['dollary_clore'] = novyj['dollary_clore']
-        self.d['versiya_koda'] = novyj['versiya_koda']
+        if po_godnoj or byla:                                                   # потеря без трат — паспорт прежний байт в байт
+            self.d['versiya_koda'] = novyj['versiya_koda']
         self.zapisat()
         shutil.rmtree(kopiya, ignore_errors=True)
         return zapis
+
+    def vosstanovit_ostatok(self, poryadok, platnye) -> str:
+        """Копия от убитого прогона (его `finally` не отработал): пропавший прежний результат возвращаем ДО всякой работы. → что вернули или ''."""
+        put = os.path.join(self.papka, PREZHNYAYA, IMYA_FAYLA_PASPORTA)
+        if not os.path.isfile(put):
+            return ''
+        with open(put, encoding='utf-8') as f:
+            staryj = json.load(f)
+        z = self.vernut_godnuyu(staryj, poryadok=poryadok, platnye=platnye, tolko_poteri=True)
+        return (z or {}).get('poterya', '')
 
     def otvergnuto(self, imya: str, vhod_sha: str) -> bool:
         """Этот вход шага уже давал модель хуже прежней годной — второй раз за него не платим."""
