@@ -272,11 +272,25 @@ def _cy_order(key) -> dict:
     return {'meta': meta, 'order': order, 'dir': d, 'sha': sha}
 
 
+def _one_view(key) -> bool:
+    """Фото «как на экране» — один кадр, а «Улучшить» берёт два: отказ честный, а не «рендер устарел» (otvet-51 §1 а)."""
+    if not _KEY_RE.match(str(key)):
+        return False
+    try:
+        with open(os.path.join(RENDER_DIR, str(key), 'meta.json'), encoding='utf-8') as f:
+            return json.load(f).get('cams') == ['C1']
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _apply_render_order(payload: dict):
     """«Улучшить» ИЗ РЕНДЕРА: заказ с `render_key` → расстановка, комната, стиль и позы — из СНИМКА рендера (не слова страницы), два кадра
     — готовые рендеры (кладутся в хранилище кадров под sha256 — тем же путём, что кадры браузера). Рендера нет — (код, ответ) для отказа.
     Поле `render` из тела заказа выбрасывается всегда: признак «вход — рендер» (другой промпт, `improve_mode.render_source`) ставит только сервис по `render_key`."""
     payload.pop('render', None)
+    if _one_view(payload.get('render_key')):
+        return (409, {'error': 'Для фото «как на экране» улучшение пока недоступно.',
+                      'error_en': 'Enhancement is not available yet for an on-screen photo.', 'code': 'improve_one_view'})
     try:
         o = _cy_order(payload.get('render_key'))
     except Exception:  # noqa: BLE001
