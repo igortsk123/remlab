@@ -623,10 +623,22 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
 
 
+def _kadr_setki(put: str, syr: str, post: str, dopusk_m: float = 0.02) -> str | None:
+    """В чьём кадре сетка: 'post' (уже поставленная), 'syr' (сырая) или None. По границам: швы режут грани (sha и число вершин не годятся), а постановка растягивает по карточке и
+    кладёт низ на пол. Обе подошли одинаково (аффинное тождественное) — 'post': переносить нечего."""
+    import trimesh
+    g = {k: np.asarray(trimesh.load(p, force='mesh', process=False).bounds, float) for k, p in (('x', put), ('post', post), ('syr', syr))}
+    d_post, d_syr = (float(np.abs(g['x'] - g[k]).max()) for k in ('post', 'syr'))
+    if min(d_post, d_syr) > dopusk_m:
+        return None
+    return 'post' if d_post <= d_syr else 'syr'
+
+
 def _po_postavlennomu(tovar, glb: str, chasti: dict | None, td: str):
     """Цвет по поставленной геометрии (директор common 13.12, цель владельца «ровно»): форма не принята, поставленный файл есть (`glb_postavlen`), а части посчитаны по сырой.
-    Постановка не меняет порядок граней и UV, вершины — точное аффинное от сырой, поэтому метки частей (faces.npy) годятся без пересчёта, платного нет. То же аффинное применяем к сетке
-    для цвета и к сетке меток (они могут быть разными: швы). → (glb, chasti, число) или None — всё как раньше (сырая)."""
+    Постановка не меняет порядок граней и UV, вершины — точное аффинное от сырой, поэтому метки частей (faces.npy) годятся без пересчёта, платного нет. Аффинное применяем ТОЛЬКО к тому,
+    что ещё в кадре сырой: вход цвета часто уже поставленный (`glb_forma` подменён на `glb_postavlen`), и повторное применение удваивало масштаб (14.12, диван …612839: 420 см вместо 205).
+    → (glb, chasti, число) или None — всё как раньше."""
     if not chasti:
         return None
     post, syr = tovar.fayly.get('glb_postavlen'), tovar.fayly.get('glb_syroy')
@@ -636,14 +648,21 @@ def _po_postavlennomu(tovar, glb: str, chasti: dict | None, td: str):
     af = FP.affinnoe(syr, post)
     if af is None:
         return None
-    nov_glb = os.path.join(td, 'glb.glb')
-    FP.postavit_affinno(glb, nov_glb, *af)
-    nov_mesh = nov_glb
-    if os.path.abspath(chasti['mesh']) != os.path.abspath(glb):
-        K = _kontrakt()
-        if K.sha_fayla(chasti['mesh']) != K.sha_fayla(glb):
-            nov_mesh = os.path.join(td, 'mesh.glb')
-            FP.postavit_affinno(chasti['mesh'], nov_mesh, *af)
+    K = _kontrakt()
+    odna = os.path.abspath(chasti['mesh']) == os.path.abspath(glb) or K.sha_fayla(chasti['mesh']) == K.sha_fayla(glb)
+
+    def v_kadr_posta(put: str, imya: str) -> str | None:
+        kadr = _kadr_setki(put, syr, post)
+        if kadr != 'syr':
+            return put if kadr == 'post' else None
+        novyj = os.path.join(td, imya)
+        FP.postavit_affinno(put, novyj, *af)
+        return novyj
+
+    nov_glb = v_kadr_posta(glb, 'glb.glb')
+    nov_mesh = nov_glb if odna or nov_glb is None else v_kadr_posta(chasti['mesh'], 'mesh.glb')
+    if nov_glb is None or nov_mesh is None:
+        return None
     import trimesh
     gab = [round(float(x) * 100, 1) for x in np.diff(trimesh.load(nov_glb, force='mesh', process=False).bounds, axis=0)[0]]
     return nov_glb, {**chasti, 'mesh': nov_mesh}, gab

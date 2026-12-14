@@ -114,6 +114,38 @@ def test_run_krasit_po_postavlennoj(tovar_s_chastyami, monkeypatch):
     assert poluchil['gab'] == KARTA and poluchil['mesh_gab'] == KARTA and poluchil['faces'] == chasti['faces']
 
 
+@pytest.mark.parametrize('shvy', [False, True])
+def test_vhod_uzhe_postavlennyj_masshtab_ne_dvazhdy(tovar_s_chastyami, shvy):
+    """Диван …612839 (k5-10 14.12): форма «на глаз», вход цвета — сам поставленный файл (подмена glb_forma → glb_postavlen) или он же после швов: масштаб второй раз не применяется."""
+    tmp_path, tovar, chasti, syr, post = tovar_s_chastyami
+    vhod = post
+    if shvy:                                                                                  # швы перестроили грани: тот же кадр, другая сетка
+        vhod = str(tmp_path / 'glb_shvy.glb')
+        trimesh.load(post, force='mesh', process=False).subdivide().export(vhod)
+    do = K.sha_fayla(vhod)
+    td = tmp_path / 'td'
+    td.mkdir()
+    glb, ch, gab = SC._postavlennye(tovar, vhod, chasti, str(td))
+    assert glb == vhod and K.sha_fayla(glb) == do                                             # уже в кадре поставленной — не трогаем
+    assert [round(x) for x in gab] == KARTA == gabarit_sm(glb) == gabarit_sm(ch['mesh'])      # сетка меток перенесена из сырой, габарит = карточка, не квадрат растяжки
+    assert ch['mesh'] != chasti['mesh'] and ch['faces'] == chasti['faces']
+
+
+def test_run_vhod_podmenen_postavlennym(tovar_s_chastyami, monkeypatch):
+    tmp_path, tovar, chasti, syr, post = tovar_s_chastyami
+    (tmp_path / 'r.png').write_bytes(b'x')
+    tovar.fayly['glb_forma'] = post                     # так делает run.py при «на глаз»: zamena_vhoda glb_forma → glb_postavlen
+    poluchil = {}
+
+    def vypolnit(glb, foto, out_glb, chasti=None, **kw):
+        poluchil['gab'], poluchil['mesh_gab'] = gabarit_sm(glb), gabarit_sm(chasti['mesh'])
+        return {'статус': 'ne_provereno', 'причина': 'опыт', 'числа': {}, 'части': [], 'материалы': [], 'svet_tura': None, 'камера': [None, None]}
+    monkeypatch.setattr(SC, 'vypolnit', vypolnit)
+    monkeypatch.setattr(SC, '_chasti_tovara', lambda t, k: chasti)
+    SC.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    assert poluchil == {'gab': KARTA, 'mesh_gab': KARTA}
+
+
 @pytest.fixture
 def tovar_forma_po_slovu_cheloveka(tmp_path):
     """Части по сырой (6а), форма принята по слову человека: `glb_postavlen` нет, есть `glb_forma` (то же аффинное от сырой), вход цвета — она же."""
