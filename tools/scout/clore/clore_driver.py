@@ -570,6 +570,10 @@ class CloreMashina:
         """Деньги этого прогона: у держимой машины — с конца прошлого (простой между ними тоже здесь)."""
         return max(0.0, self.trata() - self.uchteno)
 
+    def potolok_ne_derzhit(self) -> bool:
+        """Под явным потолком держим, только пока остаток покрывает простой до сторожа: сторож про потолок не знает."""
+        return self.predel_usd is not None and self.predel_usd - self.stoimost_progona() <= self.cena_h * prostoj_s() / 3600.0
+
     def _nadzor(self) -> None:
         """Пульс драйвера и независимый сторож."""
         self.nadzor_est = True
@@ -689,7 +693,9 @@ class CloreMashina:
         if not self.otpravlen or self.snyat_ok:
             return True
         if self.derzhat and (self.gotov or self.prikreplen) and self.prichina not in ZAMENYAEM:      # мёртвую снимаем и при «держать»
-            return self.ostavit()
+            if not self.potolok_ne_derzhit():
+                return self.ostavit()
+            self.prichina = self.prichina or PRICHINA_POTOLOK       # потолок денег сильнее «держать» (TG 2671)
         self.zakryt_tunnel()
         try:
             if self.oid is None and self.najti(3) is None:

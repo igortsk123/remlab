@@ -325,7 +325,7 @@ finally:
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 
 
-def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, smert_s=None, osnova='k5'):
+def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, smert_s=None, osnova='k5', potolok=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     papka = papka or os.path.join(tmp, 'clore')
@@ -337,7 +337,7 @@ def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, sme
     storozha: list = []
     kw = dict(ssh_factory=ssh, papka=papka, storozh_start=storozha.append, gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test',
               say_fn=lambda *x: None, puls=False, osnova=osnova, mashin=1, derzhat=derzhat)
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, mashina_kw=kw, hf_head=lambda p, t: 200)
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, mashina_kw=kw, hf_head=lambda p, t: 200, potolok_serii=potolok)
     sp = os.path.join(tmp, 'out', f'summary-{D.name_of(a)}.json')
     s = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
     sost = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(papka, 'zakaz-*.json')))]
@@ -380,6 +380,17 @@ ok('сторож снимает держимую, только если Clore п
    and r6.c.cancels == [501], f'{r6.c.cancels}')
 def sost_put(r):
     return glob.glob(os.path.join(r.papka, 'zakaz-*.json'))[0]
+
+
+# потолок денег сильнее «держать» (otvet-55 §2): иначе машина живёт дальше потолка
+trata = derzhim().s['cost_usd_est']
+r7 = derzhim(potolok=round(max(0.11, trata - 0.005), 3))
+ok('развернулась, держать просили, остаток меньше трат — машина СНЯТА, не оставлена', r7.c.cancels == [501] and r7.sost[0]['snyat'] and not r7.sost[0]['svobodna']
+   and not r7.s.get('derzhim') and r7.a.popytki[0]['prichina'] == 'potolok_deneg', f'{trata} {r7.c.cancels} {r7.sost[0]["svobodna"]} {r7.a.popytki}')
+r8 = derzhim(potolok=round(trata + 0.01, 3))
+ok('остатка не хватает на простой до сторожа — тоже снимаем', r8.c.cancels == [501] and r8.sost[0]['snyat'], f'{trata} {r8.c.cancels} {r8.a.popytki}')
+r9 = derzhim(potolok=50.0)
+ok('потолок с запасом — держим, как без него', r9.c.cancels == [] and r9.sost[0]['svobodna'] and r9.s.get('derzhim'), f'{r9.c.cancels}')
 
 
 r7 = derzhim()
