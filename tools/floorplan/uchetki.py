@@ -372,6 +372,9 @@ def journal(rec: dict) -> None:
 
 def main_claude(argv: list[str]) -> int:
     """`uchetki_claude.py <ключи claude>` — вместо claude. Вход (JSON сообщения) — со stdin, ответ — в stdout (+ строка `uchetka`)."""
+    import api_opus
+    if api_opus.beret_na_sebya(argv):      # задание /try помечено рубильником «api» — вместо подписки шлюз Vercel (владелец TG 3100/3104)
+        return api_opus.main_claude(argv)
     try:
         if '-p' in argv:
             rc, out, err = run_claude(argv, sys.stdin.buffer.read().decode('utf-8'))
@@ -389,6 +392,10 @@ def main_claude(argv: list[str]) -> int:
 def main_limit(argv: list[str]) -> int:
     """`uchetki_limit.py --chisla` — вместо limit-tekst: «п5 сброс5 п7 сброс7» лучшей учётки."""
     if argv and argv[0] == '--chisla':
+        import api_opus
+        if api_opus.v_zadanii_api():       # путь по API: окна подписки ни при чём
+            print(0, 0, 0, 0)
+            return 0
         try:
             print(*best_numbers())
         except ValueError as e:

@@ -8,6 +8,7 @@
 Исключение — `test_try_korobki.py`: он сам проверяет запрос (read-only) и всегда передаёт `run=` явно."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -39,6 +40,25 @@ def _srok_perezamera_v_testah():
     finally:
         if was is not None:
             TE._zamer_timeout = was
+
+
+@pytest.fixture(autouse=True)
+def _rubilnik_podpiska(tmp_path_factory):
+    """Рубильник «подписка / API», журнал трат и ключ бота в тестах — свои пустые: включённый владельцем API и боевой бот тестов не касаются."""
+    d = tmp_path_factory.getbasetemp() / 'bez-rubilnika'
+    was = {k: os.environ.get(k) for k in ('TRIAL_OPUS_PUT_FILE', 'TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_API_DIR', 'REMLABMONEY_ENV_FILE')}
+    os.environ.update(TRIAL_OPUS_PUT_FILE=str(d / 'net-fajla'), TRIAL_API_DIR=str(d / 'traty'),
+                      REMLABMONEY_ENV_FILE=str(d / 'net-tokena'))   # тест не тронет боевого бота
+    os.environ.pop('TRIAL_OPUS_PUT', None)
+    os.environ.pop('TRIAL_OPUS_ZADANIE', None)
+    try:
+        yield
+    finally:
+        for k, v in was.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 @pytest.fixture(autouse=True)

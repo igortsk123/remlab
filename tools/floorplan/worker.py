@@ -525,6 +525,9 @@ class Worker:
         Опрос — раз в минуту."""
         if self.cfg.reader != 'etazhi':
             return None
+        import api_opus
+        if api_opus.put() == 'api':       # чтение по API: учётки подписки не ограничивают (остаются память и суточный потолок)
+            return None
         now = time.time() if now is None else now
         at, val = self.room_seen
         if val is not None and now - at < 60:
@@ -1306,6 +1309,12 @@ def main(argv=None) -> int:
         signal.signal(s, _stop)
     cfg.base.mkdir(parents=True, exist_ok=True)
     log(f'{VERSION} старт: {cfg.url} как {cfg.worker_id}')
+    if cfg.reader == 'etazhi':
+        try:                              # рассылка трат по API — отдельный поток; её сбой воркеру не мешает
+            import tg_money
+            tg_money.start_fon(log)
+        except Exception as e:  # noqa: BLE001
+            log(f'бот трат не запущен: {type(e).__name__}')
     w.loop()
     return 0
 

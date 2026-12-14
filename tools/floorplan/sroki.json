@@ -18,6 +18,7 @@
  "env": {
   "TRIAL_AGENT_EFFORT": {"tip": "odno_iz", "znacheniya": ["low", "medium", "high", "xhigh", "max"], "pusto": "medium", "chto": "уровень размышления агента; значение вне списка — снимок (opus_agent.set_effort) откажет, и ВСЕ задания станут ошибкой (совет 122 § 4.4)"},
   "TRIAL_AGENT_SROK_S": {"tip": "chislo", "min": 1, "pusto": 600, "chto": "срок чтения агентом, с (мусор и ≤ 0 код молча заменяет на 600 — здесь это ошибка)"},
+  "TRIAL_API_DIR": {"tip": "put", "chto": "папка журнала трат API (traty.jsonl); пусто — ~/remlab-logs/trial-api"},
   "TRIAL_API_URL": {"tip": "url", "chto": "адрес сайта для воркера"},
   "TRIAL_BEDROOM_TIMEOUT_S": {"tip": "chislo", "min": 1, "chto": "срок мебели спален (прежний путь)"},
   "TRIAL_CARDS": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "снимки карточек комнат; код: всё, кроме 0, — вкл"},
@@ -38,6 +39,9 @@
   "TRIAL_MARKS_BOT": {"tip": "sekret", "chto": "бот пометок владельца — значение не печатается"},
   "TRIAL_MARKS_CHAT": {"tip": "tekst", "chto": "чат пометок владельца"},
   "TRIAL_MEM_MIN_GB": {"tip": "chislo", "min": 0, "chto": "свободной памяти не меньше, ГБ, — иначе задание не берётся"},
+  "TRIAL_OPUS_PUT": {"tip": "odno_iz", "znacheniya": ["podpiska", "api"], "pusto": "podpiska", "chto": "каким путём читать это задание; воркер сам ставит из файла рубильника, «api» — только по слову владельца"},
+  "TRIAL_OPUS_PUT_FILE": {"tip": "put", "chto": "файл рубильника «подписка / API»; пусто — ~/.config/remlab/trial-opus-put"},
+  "TRIAL_OPUS_ZADANIE": {"tip": "tekst", "chto": "номер задания для журнала трат; воркер ставит сам"},
   "TRIAL_POOL_MAX": {"tip": "chislo", "min": 1, "chto": "аварийный потолок заданий одновременно; пусто — без потолка (по ОЗУ и запасу учёток), 1 — по одному как до пула (код: 0 и меньше — 1)"},
   "TRIAL_POOL_MB_NA_LIST": {"tip": "chislo", "min": 1, "pusto": 600, "chto": "ОЗУ на один лист в пуле, МБ: новое задание берётся, пока свободно сверх TRIAL_MEM_MIN_GB хватает на все идущие и новое"},
   "TRIAL_POOL_PCT_NA_CHTENIE": {"tip": "chislo", "min": 0.5, "pusto": 3, "chto": "% пятичасового окна учётки на одно чтение агентом — по нему считается, сколько чтений учётки ещё выдержат"},
