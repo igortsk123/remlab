@@ -64,6 +64,7 @@ def _sql(q: str) -> str:
 
 
 def check(live: dict = None) -> list:
+    import category_map                                  # фиды других партнёрок: в кабинете Гдеслона их нет и не будет
     live = shops() if live is None else live
     # Считаем по ВСЕМ товарам магазина, а не только по `in_stock`: иначе магазин, чьи товары уже
     # сняты проверкой карточек, исчезает из отчёта и его закрытую программу никто не заметит.
@@ -75,6 +76,9 @@ def check(live: dict = None) -> list:
         if len(p) < 3:
             continue
         mid, shop, cnt = int(p[0]), p[1], int(p[2])
+        if mid in category_map.HOFF_SHOPS:
+            print(f'  mid {mid:7d}  {shop:20s} товаров {cnt:6d}  не Гдеслон — фид advcake')
+            continue
         mark = 'доступен' if mid in live else 'НЕДОСТУПЕН — программы нет в кабинете'
         print(f'  mid {mid:7d}  {shop:20s} товаров {cnt:6d}  {mark}')
         if mid not in live:

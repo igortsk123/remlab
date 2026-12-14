@@ -244,6 +244,8 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     role = None
     if o['mid'] in category_map.BATH_SHOPS:
         role, o['bath_note'] = category_map.bath_role(o['name'], o['direct_url'])   # тип по разделу сайта (T-20261208-20)
+    elif o['mid'] in category_map.HOFF_SHOPS:
+        role, o['hoff_note'] = category_map.hoff_role(o.get('cat_path') or '', o['name'])   # тип по разделу фида (T-20261214)
     elif key in catrole:
         role = catrole[key]
     elif f'{o["mid"]}:{o["cid"]}' in mixed and hasattr(category_map, 'role_by_name'):
@@ -266,10 +268,12 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     # САД ПО НАЗВАНИЮ (T-20261214-mebel-sotnya): стул из ветки кресел и т. п. — без роли
     role, o['garden_note'] = category_map.garden_role(role, o['name'])
     o['role'] = role
-    o['known'] = key in known
+    o['known'] = key in known or o['mid'] in category_map.HOFF_SHOPS      # разделы hoff — по таблице, не «новые категории»
     o['accepted'] = accepted
     if role:
-        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], role, desc=o.get('desc_full'))
+        # hoff даёт размеры тумбы под раковину параметрами, а не текстом, как сантехнические магазины (`bath_dims`)
+        drole = 'тумба' if o['mid'] in category_map.HOFF_SHOPS and role == 'тумба под раковину' else role
+        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], drole, desc=o.get('desc_full'))
         # ГЛУБИНА С ЧЕРТЕЖА (conv-15): диваны mnogomebeli/divanboss без глубины в карточке — принятая `drawing_dims` d из
         # кэша, без сети; только при сверенном sha чертежа, карточка главнее. Нет кэша — как раньше
         dims, ev, dsrc = _drawing_overlay(o, role, dims, ev, dsrc)

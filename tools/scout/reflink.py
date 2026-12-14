@@ -27,6 +27,12 @@ def direct(url):
     """Партнёрская ссылка (или уже прямая) → прямой адрес карточки товара."""
     m = re.search(r'goto=(.+)$', url or '')
     u = urllib.parse.unquote(m.group(1)) if m else (url or '')
+    p = urllib.parse.urlparse(url or '')
+    if p.netloc == 'go.2038.pro':        # advcake (hoff): карточка в dl=, метка рекламы erid — отдельным параметром ссылки
+        q = urllib.parse.parse_qs(p.query)
+        dl, erid = (q.get('dl') or [''])[0], (q.get('erid') or [''])[0]
+        if dl:
+            u = dl + (('&' if '?' in dl else '?') + 'erid=' + erid if erid else '')
     u = u.replace(':443/', '/')
     # РАЗДЕЛИТЕЛЬ ПАРАМЕТРА erid (26.08, находка владельца): партнёрка отдаёт ссылку вида
     # `.../путь/&erid=XXX` — без «?». nonton.ru на такой URL отвечает 404, divan.ru — 502, то есть

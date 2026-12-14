@@ -80,6 +80,7 @@ sys.path.insert(0, HERE)
 from page_alive import PARSER_V2, PROBE_VERSION, classify_full, extract_page_facts, schema_state, url_key   # noqa: E402
 from stock_truth import (CONFIRM_GAP_MIN, audit, db, fold, gate, q,   # noqa: E402
                          reconcile)
+import category_map   # noqa: E402
 import stock_canary   # noqa: E402 — канарейка адреса как гейт перед применением
 
 REPORT = os.path.join(HERE, 'stock-report.json')
@@ -273,6 +274,7 @@ def candidates(limit: int, only_shop: str = '') -> list:
      where coalesce(p.direct_url, p.url) <> ''
        and coalesce(e.status, p.status) = 'active'
        and coalesce(s.program_state, 'active') <> 'retired'
+       and p.shop_mid not in ({','.join(map(str, sorted(category_map.HOFF_SHOPS)))})   -- hoff.ru отвечает роботам 401: наличие по фиду
        {f"and p.shop = {q(only_shop)}" if only_shop else ''};
     """)
     sets = _sets_skus()
