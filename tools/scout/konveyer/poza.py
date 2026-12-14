@@ -133,18 +133,36 @@ def najti_kameru(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | No
     """→ (IoU, азимут, высота): грубо по обычной сетке (`poza_setka`), затем по 1° вокруг лучшего. Лучший упёрся в край обычной — тот же грубый поиск по широкой
     (`poza_setka_shirokaya`): снятое сбоку или сверху не должно получать камеру «у края» (кровать 112923:649887378626656061: у края 0,89, на 65° — 0,96).
     `fov` — камера кадра с перспективой (None — камера узла покраски)."""
-    def ball(a, e):
-        W = V @ povorot(a, e).T
-        return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
     def po_setke(s):
-        return max(ball(a, e) for a in range(-s['az'], s['az'] + 1, s['shag']) for e in range(s['el'][0], s['el'][1] + 1, s['shag']))
+        return max(_ball(V, F, foto, fov, a, e) for a in range(-s['az'], s['az'] + 1, s['shag']) for e in range(s['el'][0], s['el'][1] + 1, s['shag']))
 
     s = _pr()['poza_setka']
     luchshij = po_setke(s)
     if abs(luchshij[1]) >= s['az'] or not s['el'][0] < luchshij[2] < s['el'][1]:
         luchshij = max(luchshij, po_setke(_pr()['poza_setka_shirokaya']))
     _, a0, e0 = luchshij
-    return max(ball(a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
+    return _vokrug(V, F, foto, fov, a0, e0)
+
+
+def _ball(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None, a: int, e: int) -> tuple[float, int, int]:
+    W = V @ povorot(a, e).T
+    return iou_speredi(pod_perspektivu(W, fov)[0] if fov else W, F, foto), a, e
+
+
+def _vokrug(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None, a0: int, e0: int) -> tuple[float, int, int]:
+    """Лучшая камера по 1° вокруг (a0, e0)."""
+    return max(_ball(V, F, foto, fov, a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
+
+
+def zerkalo(V: np.ndarray, F: np.ndarray, foto: np.ndarray, iou: float, az: int, el: int, fov: float) -> dict:
+    """Силуэт коробки при повороте az и −az почти один: по контуру лево и право не различить (обувница 112923:…275262: 0,972 против 0,971). Такой угол не считаем
+    решённым молча (ответ советника 21): → {'zerkalo': '?', 'zerkalo_ugly': [выбранный, зеркальный]} или {}."""
+    if abs(az) <= _pr()['poza_zerkalo_az']:
+        return {}
+    drugoj = _vokrug(V, F, foto, None if fov == _pr()['poza_fov_uzla'] else fov, -az, el)
+    if iou - drugoj[0] >= _pr()['poza_zerkalo_raznica']:
+        return {}
+    return {'zerkalo': '?', 'zerkalo_ugly': [{'az': az, 'el': el, 'iou': round(iou, 4)}, {'az': drugoj[1], 'el': drugoj[2], 'iou': round(drugoj[0], 4)}]}
 
 
 def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float, bool]:
@@ -191,7 +209,9 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
+        Vk, Fk = _kopiya_poiska(V, F)
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(Vk, Fk, foto)
+        zerk = zerkalo(Vk, Fk, foto, iou, az, el, fov)
         M = povorot(az, el)
         k = None
         if fov != _pr()['poza_fov_uzla']:
@@ -201,7 +221,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
             P._glb(vyhod, W + sdvig, F)
         else:
             P.bake(flat, vyhod, M, _na_pol(V @ M.T))
-    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **_verdikt(iou, fov, bez, ne_ocenena)}
+    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **_verdikt(iou, fov, bez, ne_ocenena), **zerk}
     if k:
         poza['perekos'] = k
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
@@ -267,8 +287,10 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(*_kopiya_poiska(V, F), foto)
-    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena)}
+        Vk, Fk = _kopiya_poiska(V, F)
+        iou, az, el, fov, bez, ne_ocenena = _ocenit(Vk, Fk, foto)
+        zerk = zerkalo(Vk, Fk, foto, iou, az, el, fov)
+    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena), **zerk}
 
 
 def peremerit(forma: str, rgba: str) -> str | None:
@@ -288,7 +310,8 @@ def peremerit(forma: str, rgba: str) -> str | None:
     poza.setdefault('fov_kadra', _pr()['poza_fov_uzla'])               # форма в кэше поставлена под этот угол
     poza.setdefault('iou_bez_perspektivy', poza['iou'])
     poza.update(fov_spisok=list(_pr()['poza_fov_kadra']), merka=MERKA,
-                peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra'], 'az': novaya.get('az'), 'el': novaya.get('el')})
+                peremerena={'iou': novaya['iou'], 'fov_kadra': novaya['fov_kadra'], 'az': novaya.get('az'), 'el': novaya.get('el'),
+                             **{k: novaya[k] for k in ('zerkalo', 'zerkalo_ugly') if k in novaya}})
     with open(put, 'w', encoding='utf-8') as f:
         json.dump(poza, f, ensure_ascii=False, indent=1)
     return None

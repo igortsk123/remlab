@@ -649,3 +649,59 @@ def test_upjorlis_v_kraj_setki_ischem_shire(tmp_path, az, el):
     _foto(rgba, V, F, az, el)
     iou, a, e = Z.najti_kameru(V, F, Z.maska_foto(rgba))
     assert iou > 0.95 and abs(a - az) <= 3 and abs(e - el) <= 3, (iou, a, e)
+
+
+def test_zerkalo_po_konturu_ne_razlichit(tmp_path):
+    """Коробка без деталей: силуэты при повороте az и −az одинаковы — угол не считаем решённым, пишем оба и зовём глаз."""
+    from tools.scout.konveyer import stranica as S
+    P, _ = Z._libs()
+    V, F = P._box(np.array((1.0, 1.6, 0.5)))
+    V = V - (V.min(0) + V.max(0)) / 2
+    forma, rgba = str(tmp_path / "rovno.glb"), str(tmp_path / "foto.png")
+    P._glb(forma, V, F)
+    _foto(rgba, V, F, 20, 0)                                                     # прямо сбоку-спереди, без наклона: два поворота — один силуэт
+    poza = Z.pod_kameru(forma, rgba, str(tmp_path / "kamera.glb"))
+    a, b = (u["az"] for u in poza["zerkalo_ugly"])
+    assert poza.get("zerkalo") == "?" and abs(a) > 5 and abs(a + b) <= 3 and a == poza["az"], poza
+    assert Z.poza_foto(forma, rgba)["zerkalo"] == "?"
+    chisla, brak = G._porog(str(tmp_path / "kamera.glb"))
+    assert brak is None and "зеркало?" in chisla["zerkalo"]                      # не брак и не стоп: смотрит человек
+    assert "Глаз: зеркало?" in S.stroka_sovmeshcheniya({"shagi": [{"imya": "gen", "chisla": chisla}]})
+
+
+def test_zerkalo_ne_krichit_gde_storony_raznye_i_speredi(tmp_path):
+    V, F = _telo()
+    rgba = str(tmp_path / "foto.png")
+    _foto(rgba, V, F, -16, 8)
+    foto = Z.maska_foto(rgba)
+    iou, az, el = Z.najti_kameru(V, F, foto)
+    fov = Z._pr()["poza_fov_uzla"]
+    assert Z.zerkalo(V, F, foto, iou, az, el, fov) == {}                        # полка слева: с другой стороны силуэт другой
+    assert Z.zerkalo(V, F, foto, iou, 4, el, fov) == {}                         # почти спереди: зеркалить нечего
+
+
+def test_zapisannaya_kamera_ne_menyaetsya_i_vhod_platnogo_shaga_tot_zhe(tmp_path, monkeypatch):
+    """Условие вливания (ответ советника 21): у товара с записанным .poza.json новая мерка не меняет az/el — по ним разворачивают покрашенное, — и вход gen тот же."""
+    P, _ = Z._libs()
+    V, F = _telo()
+    forma, rgba, rovnaya = str(tmp_path / "kamera.glb"), str(tmp_path / "foto.png"), str(tmp_path / "rovno.glb")
+    P._glb(rovnaya, V, F)
+    _foto(rgba, V, F, -16, 8)
+    bylo = Z.pod_kameru(rovnaya, rgba, forma)
+    staraya = {k: v for k, v in bylo.items() if k != "merka"}                     # запись до этой мерки
+    with open(forma + ".poza.json", "w", encoding="utf-8") as f:
+        json.dump(staraya, f)
+    kontekst = KT.Kontekst(papka_progona=str(tmp_path), potolok=1.0, dop={})
+    tovar = KT.Tovar("1:11", str(tmp_path), {"rgba": rgba})
+    cfg = RUN.zagruzit_konfig(os.path.join(os.path.dirname(os.path.abspath(G.__file__)), "shagi-k3.json"))
+    vhod = lambda: (G.vneshnij_vhod(tovar, kontekst), RUN.vhod_shaga("gen", cfg["shagi"]["gen"], "v", tovar, G.vneshnij_vhod, kontekst, bez_koda=True))
+    do = vhod()
+    monkeypatch.setattr(Z, "poza_foto", lambda g, r: {"iou": 0.99, "fov_kadra": 0.1, "godna": True, "az": 16, "el": 30, "zerkalo": "?", "zerkalo_ugly": []})
+    assert G._po_staroj_merke({"forma": forma, "rgba": rgba}) is None
+    stalo = json.loads((tmp_path / "kamera.glb.poza.json").read_text(encoding="utf-8"))
+    assert {k: stalo[k] for k in staraya} == staraya and stalo["peremerena"]["az"] == 16
+    chisla = G._porog(forma)[0]
+    assert (chisla["azimut_kamery"], chisla["vysota_kamery"]) == (bylo["az"], bylo["el"]) and "zerkalo" not in chisla
+    r = Z.v_komnatu(forma, forma, str(tmp_path / "komnata.glb"))
+    assert r["ok"] and (r["az"], r["el"]) == (bylo["az"], bylo["el"]), r
+    assert vhod() == do

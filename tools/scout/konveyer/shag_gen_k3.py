@@ -349,6 +349,9 @@ def _porog(forma: str):
         chisla.update(ugol_kamery_kadra=poza['fov_kadra'], iou_bez_perspektivy=poza['iou_bez_perspektivy'])
     if poza.get('kamera_ne_ocenena'):
         return chisla, _otkaz('ne_provereno', f'камера не оценена: лучший угол {poza["fov_kadra"]} — край списка, совмещение к краю растёт', chisla=chisla)
+    if poza.get('zerkalo'):
+        a, b = (u['az'] for u in poza['zerkalo_ugly'])
+        chisla['zerkalo'] = f'глаз: зеркало? поворот {a}° или {b}° — по контуру не различить'
     if poza.get('na_poroge'):
         chisla['na_poroge'] = 'совмещение прошло меньше чем на пункт — посмотреть глазом'
     if poza['iou'] < Z.IOU_MIN:
