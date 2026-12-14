@@ -150,6 +150,11 @@ describe("слой показа /try", () => {
     expect(c.skript).toContain("if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();");
   });
 
+  it("опрос о стиле на телефоне — на весь экран: место под спрятанную панель не держим", () => {
+    const tel = c.css.slice(c.css.indexOf("@media (max-width:700px){"));
+    expect(tel).toContain(".app.opros .view{bottom:0}");
+  });
+
   it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {
     expect(c.skript).toContain("$('snap').hidden = !PROD ||");
     for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);

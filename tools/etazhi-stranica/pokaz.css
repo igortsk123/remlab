@@ -170,6 +170,7 @@ h3 a.tovar:hover{text-decoration:underline}
  .app{display:block;height:100dvh;--vsh:170px;--dy:0px}
  .view{position:fixed;left:0;right:0;top:0;bottom:var(--vsh);height:auto;min-height:0}
  .view.vybor{bottom:0}
+ .app.opros .view{bottom:0}   /* опрос о стиле — панели нет, 3D-страница на весь экран */
  body:has(#d3:not([hidden])),.app:has(#d3:not([hidden])){background:#e7e4de}   /* 3D: под скруглениями шторки — тот же молочно-серый */
  .pan{touch-action:pan-y}
  .pan .photo{width:auto;min-width:100%;max-width:none}
