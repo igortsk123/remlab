@@ -412,6 +412,19 @@ test("тур: язык по телефону, переключатель вни�
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.locator("#ssyl").click(); // агенту — ссылка покупателю, без ключа правки
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${TRIAL_BASE}/try/${id}/tour?quiz=1`);
+  // «Планировка»: у покупателя на чертеже ничего не нажимается (TG 3410), у агента с ключом правка остаётся
+  const pokupatel = await (await page.context().browser()!.newContext()).newPage();
+  const podpis = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms svg text");
+  const pravimye = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms [data-area][role=button]");
+  await pokupatel.goto(`${TRIAL_BASE}/try/${id}/tour?quiz=1&vid=plan`);
+  await expect(podpis(pokupatel)).toHaveText("12 м²");
+  await expect(pravimye(pokupatel)).toHaveCount(0);
+  await page.goto(`${tour}&vid=plan`);
+  await expect(podpis(page)).toHaveText("12 м² ✎");
+  await expect(pravimye(page)).toHaveCount(1);
+  await pokupatel.context().close();
+  // один адрес — две страницы по `Sec-Fetch-Dest`: кэш должен это знать
+  expect((await request.get(`${TRIAL_BASE}/try/${id}/tour?quiz=1`)).headers()["vary"]).toContain("Sec-Fetch-Dest");
   await knopka("EN").click();
   await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/[?&]lang=en/);

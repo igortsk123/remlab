@@ -133,7 +133,7 @@ describe("слой показа /try", () => {
       const prav = () => "правка";
       const slushayu: Record<string, (e: unknown) => void> = {};
       let tolko = false;
-      const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} }, areaEdit: prav, areaBind: prav,
+      const win = { __POKAZ: { q: `lang=ru&${search.slice(1)}` }, parent: { postMessage: () => {} }, areaEdit: prav, areaBind: prav,
         areaLine: () => ({ t: "~12 м² ✎", a: { fill: "#B4531C", "data-area": "living-1", role: "button", tabindex: "0", style: "cursor:pointer" } }) };
       const stranica = { window: win, document: { documentElement: { classList: { add: () => {}, toggle: (_: string, v: boolean) => { tolko = v; } } }, addEventListener: () => {}, getElementById: () => null }, location: { origin: "x", search },
         addEventListener: (imya: string, f: (e: unknown) => void) => { slushayu[imya] = f; }, setInterval: () => 0, requestAnimationFrame: () => 0 };

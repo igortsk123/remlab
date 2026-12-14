@@ -207,7 +207,7 @@
     c.setAttribute('width', 1600); c.setAttribute('height', Math.round(1600 * v.height / v.width));
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
   }
-  var pokupatel = !/[?&]k=[A-Za-z0-9_-]{22}/.test(location.search);
+  var pokupatel = !/^[A-Za-z0-9_-]{22}$/.test(q.get('k') || '');
   function tolkoSmotret() { document.documentElement.classList.toggle('pokaz-plan', pokupatel && want.vid === 'plan'); }
   tolkoSmotret();
   addEventListener('click', function (e) {

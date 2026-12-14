@@ -144,7 +144,7 @@ function cached(body: Uint8Array | string, tag: string, type: string, deps: Tour
 async function pageResponse(out: string, deps: TourDeps, cookie: string | null): Promise<Response> {
   const tag = contentTag(out);
   const br = acceptsBrotli(deps.acceptEncoding);
-  const h = headers({ "Content-Type": HTML, Vary: "Accept-Encoding", ...(cookie ? { "Set-Cookie": cookie } : {}) });
+  const h = headers({ "Content-Type": HTML, Vary: deps.vid ? "Accept-Encoding, Sec-Fetch-Dest" : "Accept-Encoding", ...(cookie ? { "Set-Cookie": cookie } : {}) });
   if (!deps.keyed) {
     Object.assign(h, { "Cache-Control": REVALIDATE, ETag: br ? encodedTag(tag, "br") : tag });
     if (tagMatches(deps.ifNoneMatch, tag)) return new Response(null, { status: 304, headers: h });
@@ -220,6 +220,8 @@ export async function tourResponse(id: string, parts: readonly string[], deps: T
     // карта готовых снимков карточек — в саму страницу: карточка с картинкой с первого кадра (T-20261112-29)
     const cookie = gate.pass ? keyCookie(id, gate.pass, deps.gate?.secure ?? false) : null;
     // человеку — оболочка по кадру; страницу тура она берёт этим же адресом в рамку (`vnutri`)
+    // новая оболочка не дождалась страницы 3D за 25 с и сама ушла в прежний тур — считаем такие случаи по журналу
+    if (deps.vid?.rezhim === "staryj" && new URLSearchParams(deps.vid.q).get("otkat") === "1") console.warn(`trial ${id}: tour_otkat_25s`);
     if (deps.vid?.rezhim === "obolochka") return pageResponse(obolochkaTura(deps.vid.lang), deps, cookie);
     const tur = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id));
     const out = deps.vid?.rezhim === "vnutri" ? vnutriOboloch(tur, deps.vid.q) : tur;

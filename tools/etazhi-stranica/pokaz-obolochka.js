@@ -287,8 +287,8 @@ function naEkran(ekran) {             // «было | стало» и обрат
   history.pushState(null, '', u); draw();
 }
 $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); };
-function staryj(plan) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
-  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
+function staryj(plan, sam) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
+  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (sam) u.searchParams.set('otkat', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
 }
 $('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
@@ -377,14 +377,15 @@ function zapusk() {                   // боевой: сперва страни
   S.tab = S.tab || 'interyer';
   otmetitYazyk(); agentu();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
-  fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
+  fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(false, true); }, 25000); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
   $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
   Sh.layout();
 }
 const json = u => fetch(u, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
+if (PROD && window.frameElement && window.frameElement.id === 'd3') { const u = new URL(location.href); u.searchParams.set('embed', '1'); location.replace(u.href); }
+else if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   D = K = d;
   const i = D.komnaty.findIndex(x => x.id === q.get('komnata'));
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
