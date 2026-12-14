@@ -936,10 +936,12 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado:
 def _gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado: list | None, td: str) -> None:
     from . import shag_upak as U  # noqa: PLC0415
     src = v['src']
+    v.pop('razmer_mcp', None)
     f = U.mnozhitel_mcp(src, nado) if nado and syraya(v) and not obrabotannyj_fajl(v) else None
     if f:                                                                            # сырая сетка (~2 м): и копия, и постановка на пол — от копии в размере MCP
         metka = hashlib.sha256(f'{v["sha"]}|{f:.4f}'.encode()).hexdigest()[:12]
-        src = U.po_mnozhitelyu(src, f, os.path.join(td, 'glb_syroy.glb'))
+        src = U.po_mnozhitelyu(src, f, os.path.join(td, 'glb_syroy.glb'), U.po_chemu(nado))
+        v['razmer_mcp'] = [round(float(f), 3), U.po_chemu(nado)]
         v['fajl'] = model_na_stranitsu(src, nomer, metka, out, kesh, szhimat)
     else:
         v['fajl'] = v.get('fajl') or model_na_stranitsu(src, nomer, v['sha'], out, kesh, szhimat)
@@ -984,6 +986,14 @@ def proverit_krivo(v: dict, out: str) -> None:
             v.update(krivo_net_zamera=True, krivo_klyuch=None)          # в следующий раз мерим заново
         else:
             v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
+
+
+def podpis_razmera(v: dict, pasport: dict | None = None) -> str:
+    """Подпись модели, у которой размер подогнан множителем (сырая форма без постановки): у копии страницы — из `_gotovit`, у файла упаковки — из записи upak."""
+    x = v.get('razmer_mcp')
+    if not x and v.get('iz_pasporta') and obrabotannyj_fajl(v):
+        x = next((z.get('chisla', {}).get('razmer_mcp') for z in (pasport or {}).get('shagi') or [] if z.get('imya') == 'upak'), None)
+    return f'<div class=help><b>размер подогнан по {x[1]} MCP ×{x[0]:g} — сырая форма</b></div>' if x else ''
 
 
 def podpis_postavki(v: dict) -> str:
@@ -1043,7 +1053,7 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
         syr = f'<div class=help><b>{NE_POSTAVLENA}</b></div>' if syraya(v) else ''
         golo = f'<div class=help><b>{BEZ_KRASKI}</b></div>' if v.get('bez_kraski') else ''
-        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{golo}{syr}{mv}</div>'
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{golo}{syr}{podpis_razmera(v, t.get("pasport"))}{mv}</div>'
         if v.get('zapas'):                        # кубов нет: пустая карточка с причиной
             model = f'<div class=ver><div class=help><b>{MODELI_NET}</b></div></div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
