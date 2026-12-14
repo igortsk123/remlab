@@ -403,9 +403,11 @@ def vybor_180(k0: int, iou0: float, iou_protiv: float, R: dict) -> tuple[int, bo
     return (k0 if min(k0, 4 - k0) <= min(kb, 4 - kb) else kb), True
 
 
-def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs):
-    """→ (k, отчёт, причина «не проверено» или None). k — сколько раз повернуть на 90° от кандидата."""
+def pered(V, F, foto, kar, kandidat_grad, R, FC, Rs, chet=None):
+    """→ (k, отчёт, причина «не проверено» или None). k — сколько раз повернуть на 90° от кандидата. `chet` — разрешённые чётности k (кровать: задаёт карточка)."""
     res = _sil_po_chetyrem(V, F, foto, Rs, FC, kandidat_grad)
+    if chet:
+        res = [r for r in res if r['k'] % 2 in chet]                    # прочие повороты не рассматриваем ни силуэтом, ни нейросетью
     card = kar['card_cm']
     ordr = sorted(res, key=lambda r: -r['iou_dop'])
     best = ordr[0]
@@ -524,13 +526,15 @@ def sosednyaya_gran(V, yaw: float, k: int, karta, R, bez_pereda: bool = False) -
     return k_new, f'перёд: ближняя грань не сходится с карточкой ({dev * 100:.0f} %) — взята соседняя ({dev_sosed * 100:.0f} %)'
 
 
-def izgolovie(V, yaw: float, k0: int, kar, R) -> tuple[int, str]:
+def izgolovie(V, yaw: float, k0: int, kar, R, chet=None) -> tuple[int, str]:
     """Кровать: перёд — изножье, изголовье (самая высокая сторона) сзади. → (k, пометка); пометка пуста — поворот не меняли."""
     t = f'{kar.get("role") or ''} {kar.get("name") or ''}'.lower()
     if not any(w in t for w in R.get('izgolovie_roli', [])):
         return k0, ''
     card, hody = kar.get('card_cm'), {}
     for k in range(4):
+        if chet and k % 2 not in chet:
+            continue
         W = V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T
         sz = _gab(W) * 100
         dev = _dev(sz, card) if card and all(card) else 0.0
@@ -542,6 +546,8 @@ def izgolovie(V, yaw: float, k0: int, kar, R) -> tuple[int, str]:
     luchshij = min(d for d, _ in hody.values())
     godnye = [k for k, (d, _) in hody.items() if d <= luchshij + R['izgolovie_dev_zapas']]
     k = max(godnye, key=lambda i: hody[i][1])
+    if k0 not in hody:                                                  # поворот не той чётности не возвращаем
+        return k, 'перёд: кровать повёрнута по карточке, изголовье назад'
     if k == k0 or hody[k][1] < R['izgolovie_min'] or hody[k][1] - hody[k0][1] < R['izgolovie_min']:
         return k0, ''
     return k, f'перёд: изголовье повёрнуто назад (перепад высот {hody[k][1] * 100:.0f} % против {hody[k0][1] * 100:.0f} %)'
@@ -800,14 +806,17 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         kand = [fa, fb]
         rep3['reshenie'] = 'свидетели разошлись на %.1f°: решает силуэт' % _raznica90(fa, fb)
     # 3а. числа карточки — по осям модели: порядку в карточке не верим (директор 14.12, TG 2986). Не сходится ни в каком — не ставим, решает глаз.
-    karta0 = kar.get('card_cm')
+    karta0, chetnosti = kar.get('card_cm'), {}                             # chetnosti: кандидат → разрешённые k % 2 (только у кровати)
     if karta0 and all(karta0) and kar.get('os_tolshchiny') is None:
         import razmery_istochniki as RI
         nov, out['shagi']['razmer'] = RI.osi_po_modeli([[float(x) for x in _gab(V2 @ _yaw(math.radians(kd)).T)] for kd in kand], karta0, kar.get('role'), kar.get('name'))
         if nov is None:
             chisla = '×'.join(f'{float(x):g}' for x in karta0)
-            return stop(f'размер не сходится: карточка {chisla} см не ложится на модель ни в каком порядке '
+            return stop(f'размер не сходится: карточка {chisla} см не ложится на модель '
                         f'(расхождение пропорций {100 * out["shagi"]["razmer"]["otklonenie"]:.0f} %)', 'размер')
+        if 'chetnosti' in out['shagi']['razmer']:                                  # кровать: кандидаты, не сошедшиеся ни одной стороной, не берём
+            chetnosti = {kand[i]: p for i, p in out['shagi']['razmer']['chetnosti'].items()}
+            kand = [kd for kd in kand if kd in chetnosti]
         if nov != [float(x) for x in karta0]:
             out['karta_sm'] = nov
             out['zametki'].append(f'числа карточки расставлены по осям модели: Ш×В×Г {"×".join(f"{x:g}" for x in nov)} см')
@@ -816,7 +825,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     # 4. перёд (для каждого кандидата поворота; при двух — берём тот, чей лучший IoU выше)
     cands = []
     for kd in kand:
-        k, rep4, why4, res4 = pered(V2, F1, foto, kar, kd, R, FC, Rs)
+        k, rep4, why4, res4 = pered(V2, F1, foto, kar, kd, R, FC, Rs, chetnosti.get(kd))
         iou = max((r['iou_dop'] for r in rep4['po_povorotam']), default=0.0)
         kam = rep4.get('kamera_grad')
         cands.append({'yaw': kd, 'k': k, 'rep': rep4, 'why': why4, 'iou': iou, 'res': res4, 'ost': 99.0 if kam is None else abs(float(kam))})
@@ -883,8 +892,12 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             if pometka:
                 out['zametki'].append(pometka)
             best['rep']['reshen'] = 'kamera'
+    chet = chetnosti.get(best['yaw'])
+    if chet and best['k'] is not None and best['k'] % 2 not in chet:          # камера или ось генератора поставили торцом вперёд — берём соседнюю грань, что обращена к камере
+        best['k'] = (best['k'] - (1 if k_kamere(best['yaw']) > 0 else -1)) % 4
+        out['zametki'].append('перёд: кровать повёрнута ещё на 90° — торцом вперёд размеры карточки не ложатся')
     if best['k'] is None:
-        k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td, cvet=kraska())
+        k_v = _vlm_pered(V2, F1, best['yaw'], sorted(r['k'] for r in best['res']), best['res'], foto, kar, R, out, td, cvet=kraska())
         if k_v is None:
             return stop(best['why'], 'перёд')
         best['k'] = k_v
@@ -967,7 +980,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             out['shagi']['pered_180'] = {'iou_a': round(iou_a, 4), 'iou_b': round(iou_b, 4), 'k_vybran': k_v, 'vybran': 'нейросеть ориентации (VLM): ничья силуэта', 'spornyj': False}
     if k_vybran != k0:
         k0, me = k_vybran, sosed
-    k_izg, pometka_izg = izgolovie(V2, best['yaw'], k0, kar, R)
+    k_izg, pometka_izg = izgolovie(V2, best['yaw'], k0, kar, R, chet)
     if pometka_izg:
         k0, spornyj = k_izg, False
         out['zametki'].append(pometka_izg)
