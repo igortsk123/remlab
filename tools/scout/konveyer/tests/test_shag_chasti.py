@@ -398,19 +398,26 @@ class ZapuskNetSalad(Zapusk):
         return 1
 
 
-def test_chasti_v_zamene_vyklyucheny_zhdut_salad(tmp_path):
-    """Настройки из репозитория: образ частей 17 ГБ на Clore не встаёт — заказа нет, товар ждёт Salad (директор 14.12)."""
+def test_chasti_v_zamene_tolko_s_lyogkim_obrazom():
+    """Настоящий rules/clore.json: части в замене есть, и идут открытым базовым образом — закрытый 17 ГБ на Clore не встаёт (директор 14.12)."""
+    scout = os.path.dirname(os.path.dirname(HERE))
+    with open(os.path.join(scout, 'rules', 'clore.json'), encoding='utf-8') as f:
+        d = json.load(f)
+    assert 'chasti' in d['vzamen_shagi'] and 'chasti' in VZ.vzamen_shagi()
+    assert d['chasti_baza']['obraz'].startswith('pytorch/pytorch:') and os.path.isfile(os.path.join(scout, d['chasti_baza']['skript']))
+
+
+def test_shag_vne_spiska_zameny_zhdyot_salad(tmp_path, monkeypatch):
+    monkeypatch.setattr(VZ, 'vzamen_shagi', lambda: ['gen', 'forma_t2'])
     t, z, stroki, log = _tovar(tmp_path), ZapuskNetSalad(), [], []
     kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append)
     r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=log.append, shag='chasti'))[t.nomer]
     assert r.status == 'ne_provereno' and not r.chisla.get('vzamen') and not stroki, r
     assert not any(str(c).endswith('clore_driver.py') for cmd in z.vyzovy for c in cmd), z.vyzovy
     assert 'для «chasti» выключена' in '\n'.join(log)
-    assert 'chasti' not in VZ.vzamen_shagi() and {'gen', 'forma_t2'} <= set(VZ.vzamen_shagi())
 
 
-def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path, monkeypatch):
-    monkeypatch.setattr(VZ, 'vzamen_shagi', lambda: ['gen', 'forma_t2', 'chasti'])      # сама дорога жива — для лёгкого образа
+def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path):
     t, z, stroki = _tovar(tmp_path), ZapuskNetSalad(), []
     kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append, ploshchadka='clore')   # `ploshchadka` к3/к4 — про покраску
     out = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))
