@@ -1,4 +1,9 @@
 {
+ "uborka": {"starshe_h": 48, "pytest_starshe_h": 24, "base": "origin/main", "zhurnal": "~/.local/state/remlab/uborka.log",
+            "ne_trogat": ["konveyer-75", "etazhi-walls", "t-{segodnya}"], "korni_zadach": ["~/remlab-logs", "/mnt/hdd/remlab-logs"],
+            "skripty_progonov": ["~/remlab-logs/konveyer-75", "~/remlab-logs/etazhi-walls", "/mnt/hdd/remlab-logs/konveyer-75"],
+            "pytest_korni": ["/tmp", "~/tmp", "~/remlab-scratch", "~/remlab-logs", "/mnt/hdd/remlab-logs"]},
+ "_uborka_why": "T-20261214-uborka, владелец TG 3324: tools/ops/uborka_kopij.py — копии кода только влитые, чистые, старше 2 сут и никем не занятые; pytest-of-* старше суток",
  "_about": "DEV: место на / (T-20261107-48). 07.11 на диске pakardev осталось 10–21 ГБ из 391 при резерве соседнего проекта 25 ГБ; рабочие папки задач копились без уборки. Сторож — tools/ops/disk-keeper.py (шаг disk_keeper ночного tools/scout/refresh_daily.sh): только БЕЛЫЙ СПИСОК папок ниже, не «всё старое»; сухой режим по умолчанию.",
  "start_min_free_gb": 15,
  "_start_why": "T-20261123-35 (владелец TG 2227/2230, P-072): свободно на start_guard_path меньше стольких ГБ — heavy-slot и платные старты (kit_driver.require_slot: stage_trial, loop5, sg_salad, runpod_trial) НЕ стартуют, ❗ в журнал ~/remlab-logs/disk-guard.log и в Telegram через alert.sh (канал красного CI), код 3. 23.11 диск дошёл до 0: платный 09 упал на записи результатов уже после оплаты. DISK_GUARD=0 в окружении — осознанное отключение (уборка/перенос на HDD)",
