@@ -806,8 +806,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
         nov, out['shagi']['razmer'] = RI.osi_po_modeli([[float(x) for x in _gab(V2 @ _yaw(math.radians(kd)).T)] for kd in kand], karta0, kar.get('role'), kar.get('name'))
         if nov is None:
             chisla = '×'.join(f'{float(x):g}' for x in karta0)
-            return stop(f'размер не сходится: карточка {chisla} см не ложится на модель ни в каком порядке '
+            return stop(f'размер не сходится: карточка {chisla} см не ложится на модель '
                         f'(расхождение пропорций {100 * out["shagi"]["razmer"]["otklonenie"]:.0f} %)', 'размер')
+        if 'podhodyat' in out['shagi']['razmer']:                                  # кровать: повороты, не сошедшиеся с карточкой, не берём
+            kand = [kand[i] for i in out['shagi']['razmer']['podhodyat']]
         if nov != [float(x) for x in karta0]:
             out['karta_sm'] = nov
             out['zametki'].append(f'числа карточки расставлены по осям модели: Ш×В×Г {"×".join(f"{x:g}" for x in nov)} см')

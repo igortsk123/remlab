@@ -14,12 +14,16 @@ def test_banketka_dlinnaya_storona_po_shirine():
         assert nov == [141, 42, 52] and info['vysota_iz'] == 'В'
 
 
-def test_krovat_dlina_v_glubinu():
-    # 112923:14356914619450256505: в карточке 230×70×118, модель в своих осях 110×85×196
-    assert RI.osi_po_modeli([[110, 85, 196]], [230, 70, 118], 'кровать', 'Кровать')[0] == [118, 70, 230]
+def test_tahta_storony_pola_iz_kartochki():
+    # 112923:14356914619450256505 (тахта, спинка по длинной стороне): карточка 230×70×118, у модели в плане перед — торец 110×85×196
+    nov, info = RI.osi_po_modeli([[110, 85, 196]], [230, 70, 118], 'кровать', 'Кровать')
+    assert nov is None and info['otklonenie'] > RI.OSI_PREDEL                        # стороны не переставляем — на глаз
+    nov, info = RI.osi_po_modeli([[110, 85, 196], [196, 85, 110]], [230, 70, 118], 'кровать', 'Кровать')
+    assert nov == [230, 70, 118] and info['podhodyat'] == [1]                        # берём только поворот, что сошёлся
 
 
-def test_krovat_s_tumbami_kak_v_kartochke():
+def test_krovat_s_kartochkoj_dlina_v_glubine():
+    assert RI.osi_po_modeli([[110, 85, 196]], [118, 70, 230], 'кровать', 'Кровать')[0] == [118, 70, 230]
     assert RI.osi_po_modeli([[280, 100, 220]], [280, 100, 220], 'кровать', 'Кровать с тумбами')[0] == [280, 100, 220]
 
 
