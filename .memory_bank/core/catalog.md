@@ -22,14 +22,9 @@ review_after: 2027-01-09
 фото, `original_picture → image_url_hd` (без HD и ревизии меша; иначе `hd_backfill.py`), `article`, цена, категория, params, описание (пустое не затирает).
 API (`catalog_api_sync.py`, ежедневно, ADR-0239) — `charge`, пустые HD и описание; каноном состава НЕ является;
 комиссия — `article` (иначе картинка, API ≤14 дн), HD — картинка → название, описание — картинка. Вычисляем: размеры (`dim_resolver.py`; глубина с чертежа — [[stock-and-dims]]),
-роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236; детское — `rug_kids.py`, `category_map.py:soft_kids`; свет —
-`category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`; защита ВЫКЛ — `tools/scout/rules/component-guard.json`, ждёт миграции 019),
-`in_stock` (`stock_truth.reconcile()`).
+роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236), `in_stock` (`stock_truth.reconcile()`).
 
-**Фид не Гдеслона — hoff (14.12, TG 3157/3160):** партнёрка advcake, **только Москва** (`region=moskva`). Источник — `tools/scout/feed-sources.json`
-(магазин, номер, регион, сеть; адрес фида с ключом вебмастера — только в `.env` под именем `HOFF_FEED_URL`, в git не класть); `hoff_feed.py` (шаг `hoff_feed`) переводит YML в вид выгрузок Гдеслона; роль — по разделу
-(`category_map.py:hoff_role`); проверки Гдеслона (снятие программы, API) и обход страниц (hoff.ru отвечает 401) его пропускают —
-наличие по фиду.
+**hoff — фид не Гдеслона** (14.12): только Москва, наличие по фиду, адрес фида с ключом — лишь в `.env` (`HOFF_FEED_URL`); Tier 2 § «14.12».
 
 **Дельта (`load3.py:HASH_VERSION` = 10; смена правил `dim_resolver` — подъём, сторож `RULES_FINGERPRINT`):** text/geometry/image/attrs → `stale`
 (commercial и image_hd — счётчики), смена контракта → baseline. Исчез → `missing`; 3 прогона подряд (`missing_runs`) → `archived`.
