@@ -180,8 +180,13 @@ def _sha(put):
     return h.hexdigest()
 
 
+def kartinka(data: bytes) -> bool:
+    return data[:8] == b'\x89PNG\r\n\x1a\n' or data[:3] == b'\xff\xd8\xff' or (data[:4] == b'RIFF' and data[8:12] == b'WEBP')
+
+
 def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
-    """Кадры, которых нет на месте, узел качает сам по адресам задания и сверяет sha256 с тем, что видели у нас. Не тот байт — задание падает."""
+    """Кадры, которых нет на месте, узел качает сам по адресам задания. Есть sha256 (кадр видели у нас) — сверяет, не тот байт — отказ;
+    нет (кадр у нас не скачивали) — по адресу должна быть картинка."""
     if skachat is None:
         from konveyer import foto_mcp as FM
         skachat = FM.skachat
@@ -189,7 +194,7 @@ def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
     for x in tovary:
         for k in x.get('kadry') or []:
             put = os.path.join(kadry_dir, klyuch(x['nomer']), k['view'])
-            if os.path.isfile(put) and _sha(put) == k['sha256']:
+            if os.path.isfile(put) and (not k.get('sha256') or _sha(put) == k['sha256']):
                 continue
             for popytka in (1, 2, 3):
                 try:
@@ -199,13 +204,24 @@ def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
                     if popytka == 3:
                         raise
                     time.sleep(pauza * popytka)
-            if hashlib.sha256(data).hexdigest() != k['sha256']:
+            if k.get('sha256') and hashlib.sha256(data).hexdigest() != k['sha256']:
                 raise RuntimeError(f"{x['nomer']} {k['view']}: по адресу другой файл, чем у нас — нужен запуск с --fajlami")
+            if not k.get('sha256') and not kartinka(data):
+                raise RuntimeError(f"{x['nomer']} {k['view']}: по адресу не картинка")
+            if not k.get('sha256'):
+                k['sha256_skachan'] = hashlib.sha256(data).hexdigest()   # площадка может сменить фото по тому же адресу — знать, с какого резали
             os.makedirs(os.path.dirname(put), exist_ok=True)
             with open(put, 'wb') as f:
                 f.write(data)
             n += 1
     return n
+
+
+def spisok_na_meste(x, kadry_dir):
+    """`kadry.json` товара, чьи кадры у нас не скачивали, — из адресов задания (по нему идёт `rezat_tovar`)."""
+    put = os.path.join(kadry_dir, klyuch(x['nomer']), 'kadry.json')
+    if not os.path.isfile(put) and x.get('kadry'):
+        pisat_json(put, [{'view': k['view'], 'url': k['url']} for k in x['kadry']])
 
 
 def uzel(data_put: str) -> int:
@@ -229,7 +245,15 @@ def uzel(data_put: str) -> int:
         def do_kadra(k, x=x, adresa=adresa):
             if k['view'] in adresa:
                 skachat_kadry([{'nomer': x['nomer'], 'kadry': [adresa[k['view']]]}], d['kadry'])
-        r = rezat_tovar(x, d['kadry'], d['vyr'], glavnyj=d.get('glavnyj', False), do_kadra=do_kadra)
+        try:
+            spisok_na_meste(x, d['kadry'])
+            r = rezat_tovar(x, d['kadry'], d['vyr'], glavnyj=d.get('glavnyj', False), do_kadra=do_kadra)
+        except Exception as e:  # noqa: BLE001 — сбой одного товара (адрес, диск) не роняет остальные товары задания
+            os.makedirs(os.path.join(d['vyr'], klyuch(x['nomer'])), exist_ok=True)
+            r = {'nomer': x['nomer'], 'rol': x['rol'], 'itog': 'sboj', 'pochemu': f'{type(e).__name__}: {str(e)[:200]}', 'kadry': []}
+        skachany = {v: k['sha256_skachan'] for v, k in adresa.items() if k.get('sha256_skachan')}
+        if skachany:
+            r['kadry_sha'] = skachany
         r['uzel'] = {'sek': round(time.time() - t1, 1),'ustanovka_s': ust, 'zagruzka_s': zagruzka, 'karta': bool(d['gpu']), 'potokov': os.cpu_count()}
         pisat_json(os.path.join(d['vyr'], klyuch(x['nomer']), 'itog.json'), r)
         print(x['nomer'], r['rol'], r['itog'], r['uzel']['sek'], 'с', flush=True)
@@ -288,8 +312,17 @@ def zadanie(a) -> int:
     nomera = [n for n in nomera if n not in zanyatye]
     if propushcheny:
         print(f'с записанным gen не режем ({len(propushcheny)}): {", ".join(propushcheny[:10])}{" …" if len(propushcheny) > 10 else ""}')
+    gotovye = {n for n, r in (chitat_json(a.v, {}) if a.v else {}).items() if r.get('itog') != 'net'}
+    if gotovye & set(nomera):
+        print(f'уже в списке вырезок, не повторяем: {len(gotovye & set(nomera))}')
+        nomera = [n for n in nomera if n not in gotovye]
+    adresa = chitat_json(a.adresa, {}) if a.adresa else {}
+    bez = [n for n in nomera if not os.path.isfile(os.path.join(os.path.abspath(a.kadry), klyuch(n), 'kadry.json')) and not adresa.get(n)]
+    if bez:
+        print(f'без кадров и без адресов, пропущены ({len(bez)}): {", ".join(bez[:10])}{" …" if len(bez) > 10 else ""}')
+        nomera = [n for n in nomera if n not in set(bez)]
     if not nomera:
-        print('❗ резать нечего: у всех названных gen уже записан')
+        print('❗ резать нечего')
         return 2
     papka = os.path.abspath(a.papka)
     kontrol = os.path.join(papka, 'kontrol')
@@ -301,7 +334,10 @@ def zadanie(a) -> int:
         chast = nomera[i:i + a.po]
         files, po_adresu = [], {}
         for n in chast:
-            spisok = chitat_json(os.path.join(kadry, klyuch(n), 'kadry.json'), [])
+            spisok = chitat_json(os.path.join(kadry, klyuch(n), 'kadry.json'), None)
+            if spisok is None:                                    # кадры у нас не скачивали: узлу — одни адреса
+                po_adresu[n] = [{'view': k['view'], 'url': k['url'], 'sha256': None} for k in adresa[n]]
+                continue
             po_adresu[n] = [] if a.fajlami else [{'view': k['view'], 'url': k['url'], 'sha256': _sha(os.path.join(kadry, klyuch(n), k['view']))} for k in spisok if k.get('url')]
             iz_seti = {os.path.join(kadry, klyuch(n), k['view']) for k in po_adresu[n]}
             snimki = [f for f in glob.glob(os.path.join(ryadom, klyuch(n), '*'))                  # ссылку на сам кадр узел сделает сам
@@ -363,6 +399,19 @@ def sverka(a) -> int:
     return 0
 
 
+def _polozhit(otkuda, kuda):
+    """Жёсткая ссылка (на том же диске пачка не занимает место дважды), иначе копия; замена целиком. Файл по такой ссылке общий с папкой пачки:
+    писать вырезку можно только заменой (tmp + os.replace), не открытием на месте — иначе изменятся обе копии."""
+    tmp = kuda + '.tmp'
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    try:
+        os.link(otkuda, tmp)
+    except OSError:
+        shutil.copy2(otkuda, tmp)
+    os.replace(tmp, kuda)
+
+
 def svesti(a) -> int:
     kuda = os.path.abspath(a.kuda or a.vyr)
     itog = chitat_json(a.v, {})
@@ -374,10 +423,14 @@ def svesti(a) -> int:
         if sid in zanyatye:
             print(f'{sid}: уже есть gen — местную вырезку не трогаем')
             continue
+        if r.get('itog') == 'sboj':
+            print(f"{sid}: сбой на узле, не сводим — {r.get('pochemu', '')[:150]}")
+            sboev += 1
+            continue
         cel = os.path.join(kuda, klyuch(sid))
         os.makedirs(cel, exist_ok=True)
         for f in glob.glob(os.path.join(papka, '*.rgba.png*')):
-            shutil.copy2(f, os.path.join(cel, os.path.basename(f)))
+            _polozhit(f, os.path.join(cel, os.path.basename(f)))
         for k in r['kadry']:
             if 'fajl' in k:
                 k['fajl'] = os.path.join(cel, os.path.basename(k['fajl']))
@@ -410,6 +463,8 @@ def main(argv=None) -> int:
     z.add_argument('--fajlami', action='store_true', help='слать кадры файлами (если узлу адрес не отдаётся); без ключа узел качает их сам')
     z.add_argument('--timeout', type=int, default=3000)
     z.add_argument('--pasporta', action='append', help='папки прогонов конвейера с паспортами (по умолчанию konveyer-75); товары с записанным gen не режем')
+    z.add_argument('--adresa', help='{номер: [{view, url}]} — для товаров, чьи кадры не скачивали')
+    z.add_argument('--v', help='общий список вырезок: что в нём уже есть, не повторяем')
     z.add_argument('nomera', nargs='*')
     for imya in ('sverka', 'svesti'):
         x = s.add_parser(imya)
