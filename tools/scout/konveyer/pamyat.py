@@ -8,6 +8,7 @@
 • Временные файлы тяжёлых шагов — на диске, не в /tmp (tmpfs с квотой: 12.12 форма на модели 50 МБ падала «Disk quota exceeded»).
 Заявка шага — `pamyat_gb` в shagi.json (0 — без слота и без процесса), иначе по модулю из `PO_UMOLCHANIYU`. `KONVEYER_PAMYAT=0` — выключить всё (тесты)."""
 import dataclasses
+import glob
 import multiprocessing
 import os
 import re
@@ -91,6 +92,20 @@ SROK_SHAGA_S = 7200                                    # общий срок м�
 SROK_VYHODA_S = 60                                     # ответ получен — столько ждём, пока процесс выйдет сам
 
 
+def _potomki(pid: int) -> list:
+    """PID всех потомков процесса (/proc/<pid>/task/*/children): Blender, очередь тяжёлого. Только по родству — не по имени."""
+    out = []
+    for f in glob.glob(f'/proc/{pid}/task/*/children'):
+        try:
+            with open(f, encoding='ascii') as fh:
+                deti = [int(x) for x in fh.read().split()]
+        except (OSError, ValueError):
+            continue
+        for d in deti:
+            out += [d, *_potomki(d)]
+    return out
+
+
 def v_processe(modul: str, tovar, kontekst):
     """Шаг `modul.run(tovar, kontekst)` в отдельном свежем процессе → Rezultat; None — передать нечем (несериализуемое в dop), считать в своём процессе."""
     ctx = multiprocessing.get_context('spawn')
@@ -113,11 +128,17 @@ def v_processe(modul: str, tovar, kontekst):
         rez = None
     p.join(0 if visit else SROK_VYHODA_S)
     if p.is_alive():                                   # завис: свой дочерний процесс снимаем сами, паспорт run.py запишет как обычно
+        potomki = _potomki(p.pid)                      # пока он жив: после его смерти родство по /proc пропадает
         p.terminate()
         p.join(SROK_VYHODA_S)
         if p.is_alive():
             p.kill()
             p.join()
+        for d in potomki:
+            try:
+                os.kill(d, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
     priem.close()
     if visit:
         return K.ne_provereno(f'шаг не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
