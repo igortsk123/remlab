@@ -111,6 +111,18 @@ describe("слой показа /try", () => {
     expect(c.skript).toContain("if (!e.data.open) Sh.layout();");
   });
 
+  it("прогулка: «Развернуться» — только когда человек встал, на ходу не предлагается (TG 3361)", () => {
+    const nach = c.vid.indexOf("function kogdaVstal(");
+    const kod = c.vid.slice(nach, c.vid.indexOf("\n  }\n", nach) + 5);
+    const put = [0.3, 1.1, 1.9, 2.0, 2.0, 2.0, 2.0];                  // метры по замерам раз в 300 мс: идёт, идёт, встал
+    const kadr = { cam: { position: { x: 0, z: 0 } } };
+    let zamer = 0, pokazano = 0;
+    const setTimeout = (fn: () => void) => { kadr.cam.position.x = put[Math.min(zamer++, put.length - 1)]!; fn(); };
+    new Function("kadr", "vProgulke", "razvorot", "setTimeout", `${kod}\nkogdaVstal(null, 0, 0);`)(
+      kadr, () => true, () => { pokazano = zamer; }, setTimeout);
+    expect(pokazano).toBe(6);                                          // два замера подряд на месте после остановки
+  });
+
   it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {
     expect(c.skript).toContain("$('snap').hidden = !PROD ||");
     for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);

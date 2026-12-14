@@ -184,7 +184,16 @@
   }
   function peremestilsya() {
     if (!ponyal) { ponyal = true; try { localStorage.setItem(TOCHKA_KLYUCH, '1'); } catch (e) {} }
-    setTimeout(function () { if (vProgulke()) razvorot(true); }, 700);   // сначала дойти, потом предлагать развернуться
+    razvorot(false);
+    kogdaVstal(null, 0, 0);
+  }
+  // Предлагаем развернуться, только когда человек встал: на ходу шаг сам доворачивает взгляд по пути, и разворот теряется
+  function kogdaVstal(bylo, stoit, n) {
+    setTimeout(function () {
+      if (!vProgulke()) return;
+      var p = kadr.cam.position, tot = bylo && Math.hypot(p.x - bylo.x, p.z - bylo.z) < 0.01 ? stoit + 1 : 0;
+      if (tot >= 2 || n > 20) razvorot(true); else kogdaVstal({x: p.x, z: p.z}, tot, n + 1);   // дважды на месте — дошёл
+    }, 300);
   }
   function progulka() {
     var est = vProgulke(), cam = est && kadr.cam;
