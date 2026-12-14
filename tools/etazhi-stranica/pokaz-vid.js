@@ -6,6 +6,13 @@
   if ((!boi && q.get('embed') !== '1') || window.parent === window) return;
   function en() { return (typeof LANG === 'string' ? LANG : q.get('lang')) === 'en'; }
   document.documentElement.classList.add('pokaz-vid');
+  // «Перейти к планировке» открыла бы вкладку старой страницы внутри рамки без её меню — уводим оболочку в старый тур на «План»
+  if (boi) document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('[data-trph="plan"],[data-tr-confirm]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    window.parent.postMessage({type: 'staryj', plan: true}, location.origin);
+  }, true);
   if (!boi) document.documentElement.classList.add('pokaz-demo');   // показ: своих заказов фото у страницы нет
   if (q.get('chist') === '1') document.documentElement.classList.add('pokaz-chist');
   var want = {vid: q.get('vid') || 'interyer', komnata: q.get('komnata') || ''}, shown = '', here = '';

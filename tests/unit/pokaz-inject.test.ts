@@ -43,6 +43,21 @@ describe("слой показа /try", () => {
     expect(kuda(`${t}&staryj=1`)).toBe("");
   });
 
+  it("боевой тур: «Перейти к планировке» не открывает старую вкладку внутри рамки, а уводит оболочку на «План»", () => {
+    let nazhali: ((e: unknown) => void) | undefined;
+    const poslano: unknown[] = [];
+    const doc = { documentElement: { classList: { add: () => {} } }, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === "click") nazhali ??= f; } };
+    const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: (m: unknown) => poslano.push(m) } };
+    try { new Function("window", "document", "location", "addEventListener", "setInterval", c.vid)(win, doc, { origin: "x", search: "" }, () => {}, () => 0); } catch { /* дальше скрипту нужна вся страница */ }
+    let ostanovil = 0;
+    const knopka = (est: boolean) => ({ target: { closest: () => (est ? {} : null) }, preventDefault: () => {}, stopPropagation: () => { ostanovil += 1; } });
+    nazhali!(knopka(false));
+    expect(poslano).toEqual([]);
+    nazhali!(knopka(true));
+    expect(poslano).toEqual([{ type: "staryj", plan: true }]);
+    expect(ostanovil).toBe(1);
+  });
+
   it("переходник вставляется один раз и при повторе заменяется", () => {
     const tour = "<html><head></head><body><p>тур</p></body></html>";
     const raz = vstavitVid(tour, c);

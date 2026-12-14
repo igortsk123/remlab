@@ -209,11 +209,11 @@ function naEkran(ekran) {             // «было | стало» и обрат
   history.pushState(null, '', u); draw();
 }
 $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); };
-function staryj() {                  // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
-  const u = new URL(location.href); u.searchParams.set('staryj', '1'); location.replace(u.href);
+function staryj(plan) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
+  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
 }
 $('do').onclick = () => naEkran('rezultat');
-$('prav').onclick = staryj;
+$('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
 $('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
 for (const box of document.querySelectorAll('.sel')) {
@@ -248,7 +248,7 @@ $('share').onclick = async () => {
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
   if (e.origin !== location.origin || e.source !== $('d3').contentWindow || !e.data) return;
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
-  if (PROD && e.data.type === 'staryj') return staryj();
+  if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
   if (e.data.type === 'gotovo') { gotovo = true; clearTimeout(S.zhdat); if (!D) return; }
   if (!D) return;
