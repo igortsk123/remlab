@@ -136,6 +136,14 @@ def test_second_start_does_not_launch_twice():
     assert hands.start_worker({'tag': 't', 'order_id': 5}, {}) == '' and len(SSH.log) == 1
 
 
+def test_ready_mark_passes_a_nearly_full_receiver():
+    sys.path.insert(0, os.path.join(SCOUT, 'salad'))
+    import receiver as RC
+    name = CR.ready_name('render-1797276576-12')
+    assert RC.is_machine_mark(RULES['sink_prefix'], name, 400), 'иначе при малом месте 507 и машина «не прогревается» никогда'
+    assert not RC.is_machine_mark(RULES['sink_prefix'], 'ready-render-1.json', 400)
+
+
 def test_salad_first_cancels_clore():
     fake, hands, got, io = setup('lose')
     s = CR.tick(hands, box(), CL, NOW, io)
@@ -238,7 +246,7 @@ def test_controller_step_enabled_runs_tick():
         assert RM.clore_step({**RULES, 'clore': CL}) == ' clore=[5]'
         with RM.Box() as b:
             assert b.state['clore']['orders'][0]['order_id'] == 5
-        assert seen['env']['READY_NAME'] == 'ready-t1.json' and seen['env']['JOB_FILE'] == 'job-clore.json' and seen['env']['MESH_SINK_URL'] == 'u'
+        assert seen['env']['READY_NAME'] == CR.ready_name('t1') and seen['env']['JOB_FILE'] == 'job-clore.json' and seen['env']['MESH_SINK_URL'] == 'u'
     finally:
         CR.tick, CR.Hands, RM.Salad = keep
 

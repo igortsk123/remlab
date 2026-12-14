@@ -4,7 +4,7 @@
 Зовут `render_machine.py tick` (раз в минуту) и `off`. Выключатель `render_machine.clore.enabled` по умолчанию выкл: выключен и заказов нет — ни одного
 обращения к Clore. Заказ пишется в состояние ДО `create_order` (упали посередине — найдём и снимем), номер берётся из `my_orders` (ответ заказа его не несёт).
 Образ машины рендера закрытый, а входить в реестр Clore не умеет: берём открытый базовый (`clore.image`), а код и `clore_boot.sh` (пакеты, Blender с
-официального сайта по sha256) кладём по ssh. Воркер — с `JOB_FILE=job-clore.json` и своей отметкой `ready-<метка>.json`.
+официального сайта по sha256) кладём по ssh. Воркер — с `JOB_FILE=job-clore.json` и своей отметкой `ready_name(метка)`.
 Токен приёмника уходит на машину только во входе ssh — не в аргументах и не на диск.
 """
 import json
@@ -101,6 +101,12 @@ class Hands:
         script += 'cd /app && touch started || exit 1\nsetsid nohup bash boot.sh > /root/boot.log 2>&1 < /dev/null &\n'
         rc, out = box.run('bash -s', stdin=script.encode(), timeout=30)
         return '' if rc == 0 else f'запуск установки rc={rc}'
+
+
+def ready_name(tag: str) -> str:
+    """Отметка готовности машины. Начинается с `controller`: при малом месте приёмник берёт только метки `ready.json` / `controller*.json`
+    (`receiver.is_machine_mark`), остальному 507 (проба 14.12). Сторож сервера видит в ней «группу», которой в Salad нет, и ничего не делает."""
+    return f'controller-ready-{tag}.json'
 
 
 def ledger_rows(state_dir: str) -> list:
