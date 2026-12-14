@@ -38,6 +38,7 @@ import opus_stulya as OS  # noqa: E402
 import mesh_photo as MP  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
+UMENSHENA = 'уменьшена'          # почему у `choose`: ни одна модель не подошла по форме — взята и уменьшена (правило `bez_korobok`)
 BOX = 'opus_box'                 # `strategy` предмета без модели: 3D рисует коробку его размера (`lib/configurator/fromDemo.ts`)
 
 
@@ -204,6 +205,12 @@ def misfit(w: float, d: float, p: dict, cfg: dict) -> float | None:
     return abs(math.log(rw)) + abs(math.log(rd))
 
 
+def vpisat(w: float, d: float, p: dict) -> tuple[float, float, float]:
+    """Габарит модели, вписанной в место w×d одним коэффициентом по трём сторонам (без искажения; не увеличиваем) → (w, d, h)."""
+    k = min(1.0, w / p['w'], d / p['d'])
+    return p['w'] * k, p['d'] * k, p['h'] * k
+
+
 def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict | None, str]:
     """(товар с моделью | None, почему коробка: '' | 'нет товара' | 'нет модели' | 'форма'). Из моделей вида — ближайшая по размеру;
     ни одна не подходит без заметного искажения — коробка."""
@@ -215,7 +222,11 @@ def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict
         return None, 'нет модели'
     fits = [(m, p) for p in with_mesh if (m := misfit(w, d, p, cfg)) is not None]
     if not fits:
-        return None, 'форма'
+        if not cfg.get('bez_korobok'):
+            return None, 'форма'
+        # без коробок (T-20261214, показ): модель вида с самой похожей пропорцией, уменьшенная целиком (`vpisat`)
+        return min(with_mesh, key=lambda p: (round(abs(math.log((w / d) / (p['w'] / p['d']))), 3), round(abs(math.log(w / p['w'])), 3),
+                                             p['sid'])), UMENSHENA
     return min(fits, key=lambda x: (round(x[0], 3), x[1]['sid']))[1], ''
 
 
@@ -398,6 +409,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     stats['ploskie'] += 1
                 elif mesh:
                     sid, h = prod['sid'], prod['h']
+                    if why == UMENSHENA:
+                        w, d, h = vpisat(w, d, prod)
+                        stats['umensheno'] = stats.get('umensheno', 0) + 1
                 else:
                     stats['pochemu_korobka'][why] = stats['pochemu_korobka'].get(why, 0) + 1
                 ru, en = it['ru'], it['en']
