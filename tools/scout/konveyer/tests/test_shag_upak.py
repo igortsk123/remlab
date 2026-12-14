@@ -395,6 +395,25 @@ def test_syraya_forma_hunyuan_na_liste_v_razmer_iz_mcp(tmp_path, monkeypatch):
     assert UP._v_razmer_kartochki(t, syr, str(tmp_path)) == (syr, '') and UP.dop_vhod(t, None) is None
 
 
+def test_syraya_forma_na_stranice_v_razmer_iz_mcp(tmp_path):
+    """Там, где upak не запускался (брак формы в к1/к2), страница берёт сырую сетку сама."""
+    trimesh = pytest.importorskip('trimesh')
+    from tools.scout.konveyer import stranica_konvejerov as ST, sverka_razmera as SR
+
+    syr = str(tmp_path / 'glb_syroy.glb')
+    trimesh.creation.box((1.992, 1.719, 1.483)).export(syr)
+    out = str(tmp_path / 'out')
+    os.makedirs(out)
+    v = {'src': syr, 'sha': 'a' * 12, 'postavlena': False, 'gruppa': 'glaz', 'vid': 'brak', 'fajl': 'modeli/staraya.glb'}
+    ST.gotovit('112923:1', v, out, [], True, ST.mery({'razmery': (32, 41, 32)}))
+    kopiya = os.path.join(out, v['pokaz'])
+    g = SR.gabarit(kopiya)
+    assert g[1] == pytest.approx(41, abs=0.1) and v['fajl'] != 'modeli/staraya.glb', g
+    j = ST.NP._chitat(kopiya)[0]
+    assert ST.NP.granicy(j)[0][1] == pytest.approx(0, abs=1e-3)              # и стоит на полу, а не считана по двухметровой
+    assert SR.gabarit(syr)[1] == pytest.approx(171.9, abs=0.1) and ST.syraya(v)  # сырой файл и пометка «без размера» — как были
+
+
 def test_predel_vesa_odin_dlya_upakovki_i_stranicy():
     from tools.scout.konveyer import shag_upak, stranica
     assert shag_upak.LIMIT_BYTES == stranica.LIM == 5_000_000

@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import fcntl
 import glob
+import hashlib
 import json
 import math
 import os
@@ -251,14 +252,20 @@ def bez_postanovki(t: dict) -> None:
             v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
 
 
+def mery(t: dict) -> list:
+    """[Ш, В, Г] см из MCP: паспорт, иначе размеры карточки; неизвестное — None."""
+    from . import sverka_razmera as SR  # noqa: PLC0415
+    nado = SR.karta(t.get('pasport') or {})
+    if sum(n is not None for n in nado) < 2:
+        nado = [float(x) or None for x in t.get('razmery') or (0, 0, 0)]
+    return nado
+
+
 def ne_v_razmer(tovary: dict) -> None:
     """«Годен» (глазом или программой) у модели не в размере карточки не засчитывается ни в каком порядке сторон — «ждёт глаза» с пометкой (директор 14.12, TG 2986)."""
     from . import sverka_razmera as SR  # noqa: PLC0415
     for t in tovary.values():
-        p = t.get('pasport') or {}
-        nado = SR.karta(p)
-        if sum(n is not None for n in nado) < 2:
-            nado = [float(x) or None for x in t.get('razmery') or (0, 0, 0)]
+        nado = mery(t)
         for v in t['versii'].values():
             if v.get('vid') != 'ok' or v.get('zapas') or v.get('gruppa') == 'ne3d':
                 continue
@@ -920,9 +927,22 @@ def prinyata_glazom(v: dict) -> bool:
     return bool(v.get('odobrena')) or (v.get('vid') == 'ok' and str(v.get('proverka') or '').startswith('глазами'))
 
 
-def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> None:
+def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado: list | None = None) -> None:
     """Копия ОКОНЧАТЕЛЬНОЙ модели (обработанная, если есть, иначе сырая), поставленная на пол; `v['pokaz']` — её путь, `v['krivo']` — стоит криво."""
-    v['fajl'] = v.get('fajl') or model_na_stranitsu(v['src'], nomer, v['sha'], out, kesh, szhimat)
+    with tempfile.TemporaryDirectory(prefix='str-razmer-') as td:
+        _gotovit(nomer, v, out, kesh, szhimat, nado, td)
+
+
+def _gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado: list | None, td: str) -> None:
+    from . import shag_upak as U  # noqa: PLC0415
+    src = v['src']
+    f = U.mnozhitel_mcp(src, nado) if nado and syraya(v) and not obrabotannyj_fajl(v) else None
+    if f:                                                                            # сырая сетка (~2 м): и копия, и постановка на пол — от копии в размере MCP
+        metka = hashlib.sha256(f'{v["sha"]}|{f:.4f}'.encode()).hexdigest()[:12]
+        src = U.po_mnozhitelyu(src, f, os.path.join(td, 'glb_syroy.glb'))
+        v['fajl'] = model_na_stranitsu(src, nomer, metka, out, kesh, szhimat)
+    else:
+        v['fajl'] = v.get('fajl') or model_na_stranitsu(src, nomer, v['sha'], out, kesh, szhimat)
     rel2 = v.get('gotovaya_fajl') or ''
     obr = obrabotannyj_fajl(v)
     if obr:
@@ -932,7 +952,7 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> No
     rel = rel2 if obrabotannaya else v['fajl']
     v['pokaz'] = rel
     if rel and os.path.isfile(os.path.join(out, rel)):
-        postavka_versii(v, obr if obrabotannaya else v.get('src'), obrabotannaya, os.path.join(out, rel))
+        postavka_versii(v, obr if obrabotannaya else src, obrabotannaya, os.path.join(out, rel))
     v['tel_fajl'] = ''
     if obrabotannaya and v.get('tel') and os.path.isfile(v['tel']):
         v['tel_fajl'] = rel2[:-4] + '-tel.glb'
@@ -1224,7 +1244,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                     v.update(pokaz='', tel_fajl='', krivo=False)
                     continue
                 try:
-                    gotovit(n, v, out, kesh, szhimat and not tolko_novye)
+                    gotovit(n, v, out, kesh, szhimat and not tolko_novye, mery(t))
                 except FileNotFoundError as e:                                                 # одна карточка «модель ещё готовится», остальные — как есть
                     propal('карточка', n, e)
                     v.update(pokaz='', tel_fajl='', krivo=False)
