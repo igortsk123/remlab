@@ -84,7 +84,7 @@ def fetch_http(url: str, tmo: float = 40.0):
         raise OSError(f'{type(e).__name__}: {e} {url}') from e
 
 
-def prochitat(ssylka: str, fetch=None, krovat: bool = False) -> dict:
+def prochitat(ssylka: str, fetch=None, priznaki: tuple = ()) -> dict:
     """→ {'adres', 'status': 'est'|'net_stranicy'|'net_cifr'|'net_adresa', 'razmery': {sh,g,v}}; сбой сети — OSError наверх."""
     adres = adres_stranicy(ssylka)
     if not adres:
@@ -93,7 +93,7 @@ def prochitat(ssylka: str, fetch=None, krovat: bool = False) -> dict:
     if razmetka is None:
         return {'adres': adres, 'status': 'net_stranicy', 'razmery': {}}
     from . import razmery_istochniki as RI
-    rz = razmery_iz_teksta(tekst_stranicy(razmetka), krovat or RI.krovat(adres))
+    rz = razmery_iz_teksta(tekst_stranicy(razmetka), RI.krovat(*priznaki, adres))
     return {'adres': adres, 'status': 'est' if rz else 'net_cifr', 'razmery': rz}
 
 
@@ -142,11 +142,10 @@ def dopolnit(dop: dict, nomera: list, mcp: dict | None = None, fetch=None, adres
         return itog
     adresa = adresa if adresa is not None else adresa_tovarov(nado, db)
     stranicy = dop.setdefault('razmery_stranicy', {})
-    from . import razmery_istochniki as RI
     for n in nado:
         kart = (dop.get('kartochki') or {}).get(n) or {}
         try:
-            r = prochitat(adresa.get(n, ''), fetch, RI.krovat((dop.get('roli') or {}).get(n), kart.get('role'), kart.get('name')))
+            r = prochitat(adresa.get(n, ''), fetch, ((dop.get('roli') or {}).get(n), kart.get('role'), kart.get('name')))
         except OSError as e:
             itog['ne_prochitali'][n] = str(e)[:200]
             say(f'страница магазина {n}: не прочитали ({str(e)[:120]})')

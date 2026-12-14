@@ -61,11 +61,30 @@ def test_divan_vysota_iz_stroki_razmery(tekst, v):
     assert RS.razmery_iz_teksta(tekst).get('v') == v
 
 
-@pytest.mark.parametrize('nazvanie,eto', [('Кровать модульная divan.ru Кальви 200', True), ('кровать', True), ('Детская кровать Трикси', True),
-                                          ('https://www.divan.ru/product/krovat-modulnaya-kalvi', True), ('Диван-кровать Мини', False), ('Тумба прикроватная', False),
-                                          ('https://www.divan.ru/product/divan-krovat-mini', False), ('Ящик под кровать', False), (None, False)])
-def test_chto_takoe_krovat(nazvanie, eto):
-    assert RI.krovat(nazvanie) is eto
+@pytest.mark.parametrize('priznaki,eto', [
+    (('кровать',), True), (('кровать детская', ''), True), (('Кровать модульная divan.ru Кальви 200',), True), (('Односпальная кровать Велди',), True),
+    (('Двуспальная кровать с выдвижными ящиками',), True), (('Подростковая кровать Трикси',), True), (('Кровать-чердак Леон',), True),
+    (('Матрас Орматек Flex',), True), (('Наматрасник Dry',), True), (('Топпер Soft',), True), (('основание', 'Основание Lux'), True), (('Основание для кровати',), True),
+    (('https://www.divan.ru/product/krovat-modulnaya-kalvi',), True), (('https://www.divan.ru/product/detskaya-krovat-immi-90',), True),
+    (('Диван-кровать Мини',), False), (('Диван кровать Мини',), False), (('Кресло-кровать Рейн',), False), (('Кровать-диван Нильс',), False),
+    (('тумба прикроватная', 'Тумба прикроватная Трикси'), False), (('Ящик под кровать',), False), (('Покрывало на кровать',), False), (('Полка над кроватью',), False),
+    (('Стол на основании металл',), False), (('https://www.divan.ru/product/divan-krovat-mini',), False), ((None,), False), ((), False),
+    # лицом как диван: спинка вдоль длинной стороны
+    (('кровать', 'Кровать выдвижная детская divan.ru Велди 90'), False), (('кровать', 'Выдвижная кровать Рио'), False), (('кровать', 'Кровать-тахта Lancaster 1'), False),
+    (('кровать', 'Кровать-софа Porto (левая)'), False), (('Кушетка Марсель',), False), (('кровать', 'https://www.divan.ru/product/krovat-vydvizhnaya-veldi-90'), False),
+])
+def test_chto_takoe_krovat(priznaki, eto):
+    assert RI.krovat(*priznaki) is eto
+
+
+def test_veldi_dlina_ostayotsya_shirinoj_a_obychnaya_krovat_net():
+    """«Велди» 213×107: спинка вдоль длинной стороны, модель стоит лицом как диван. «Имми» 212×105 — обычная: изголовье 105."""
+    tekst = 'Размеры: Длина 213 см х Ширина 107 см х Высота 87 см'
+    for nazvanie, sh, g in (('Кровать выдвижная детская divan.ru Велди 90', 213.0, 107.0), ('Детская кровать divan.ru Имми 90', 107.0, 213.0)):
+        r = RS.prochitat('https://www.divan.ru/product/x', lambda u: tekst, ('кровать', None, nazvanie))
+        assert (r['razmery']['sh'], r['razmery']['g']) == (sh, g), nazvanie
+        ch = [{'name': 'Длина, см', 'value': '213'}, {'name': 'Ширина, см', 'value': '107'}]
+        assert (V.razmery_iz_mcp(ch, nazvanie)['sh'], V.razmery_iz_mcp(ch, nazvanie)['g']) == (sh, g), nazvanie
 
 
 def test_mcp_i_stranica_chitayut_dlinu_odinakovo():

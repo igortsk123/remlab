@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 sys.path.insert(0, ROOT)
 sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import pytest  # noqa: E402
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_run')
 
@@ -905,3 +906,37 @@ def test_cvet_besplatnyj():
             sh = json.load(f)["shagi"]["cvet"]
         assert sh["mashina"] is False and sh["ocenka_dollary"] == 0.0, fajl
         assert not R.nuzhna_mashina({"sh": sh, "bez": None}, None), fajl
+
+
+# ----- смена размеров не оплачивает генерацию заново (совет 22, 13.12) -----
+
+@pytest.mark.parametrize('fajl', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k4-bez-chastej.json', 'shagi-k5.json'])
+def test_smena_razmerov_menyaet_vhod_put_i_forma_no_ne_gen(tmp_path, fajl):
+    import importlib
+    cfg = json.load(open(os.path.join(os.path.dirname(R.__file__), fajl), encoding='utf-8'))
+    hesh = {}
+    for metka, rz in (('bylo', {'sh': 212, 'g': 105, 'v': 82}), ('stalo', {'sh': 105, 'g': 212, 'v': 82})):
+        papka = tmp_path / metka
+        papka.mkdir()
+        (papka / 'pasport.json').write_text(json.dumps({'nomer': N1, 'vhod': {'razmery': rz}}), encoding='utf-8')
+        for imya in ('rgba', 'glb_syroy'):
+            (papka / imya).write_bytes(b'odno i to zhe')
+        tovar = K.Tovar(N1, str(papka), {imya: str(papka / imya) for imya in ('rgba', 'glb_syroy')})
+        kt = K.Kontekst(str(tmp_path), dop={'razmery': {N1: rz}, 'roli': {N1: 'кровать'}})
+        for shag in ('put', 'gen', 'forma'):
+            sh = cfg['shagi'][shag]
+            f_vnesh = getattr(importlib.import_module(sh['modul']), 'vneshnij_vhod', None)
+            hesh[metka, shag] = R.vhod_shaga(shag, sh, '1', tovar, f_vnesh, kt)
+    assert hesh['bylo', 'put'] != hesh['stalo', 'put']
+    assert hesh['bylo', 'forma'] != hesh['stalo', 'forma']
+    assert hesh['bylo', 'gen'] == hesh['stalo', 'gen'], 'смена размеров заставит платить за генерацию заново'
+
+
+def test_forma_u_krovati_berjot_dlinu_vglub_iz_polej_kartochki(tmp_path):
+    from tools.scout.konveyer import shag_forma as F
+    params = {'Размеры: Длина габаритная': '212см', 'Размеры: Ширина габаритная': '105см', 'Размеры: Высота габаритная': '82см'}
+    for nazvanie, ozhidaem in (('Детская кровать divan.ru Имми 90', [105.0, 82.0, 212.0]), ('Кровать выдвижная детская divan.ru Велди 90', [212.0, 82.0, 105.0]),
+                               ('Диван divan.ru Мини', [212.0, 82.0, 105.0])):
+        rol = 'диван' if nazvanie.startswith('Диван') else 'кровать'
+        kt = K.Kontekst(str(tmp_path), dop={'kartochki': {N1: {'role': rol, 'name': nazvanie, 'params': params}}})
+        assert F.kartochka(K.Tovar(N1, str(tmp_path), {}), kt)['card_cm'] == ozhidaem, nazvanie
