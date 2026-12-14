@@ -94,8 +94,9 @@ def proverit_pasport(d: dict) -> list[str]:
         if not str(p.get('prichina', '')).strip():
             bad.append(f'попытка {p.get("nomer")}: «повтор не удался» без причины')
     if d['itog'].get('status') == 'gotovo':
+        zamena = K.zamenennye(d['shagi'])
         for z in d['shagi']:
-            if z.get('status') not in K.ZACHTENO:
+            if not K.zachten(z.get('imya'), z, zamena):
                 bad.append(f'итог «gotovo», а шаг {z.get("imya")} — {z.get("status")}')
     return bad
 

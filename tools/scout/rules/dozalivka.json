@@ -3,6 +3,8 @@
  "dl": 2.0,
  "hroma_k": 0.65,
  "hroma_min": 4.0,
+ "bescvetnyj_dl": 16.0,
+ "belyj_l": 80.0,
  "foto_max": 0.01,
  "zalivat_ot": 0.005,
  "brak_ot": 0.01,

@@ -168,7 +168,16 @@ def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     return {'кусков_всего': int(nc), 'лишних': extra}
 
 
-def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
+def bez_dyr(Vw: np.ndarray, R: dict, role: str | None) -> bool:
+    """Лист (зеркало, картина, постер): открытый край — это сам край предмета, а не дыра. По типу или по форме (толщина ≪ габарита)."""
+    if any((role or '').lower().startswith(w) for w in R.get('bez_dyr_roli', [])):
+        return True
+    Q = Vw - Vw.mean(0)
+    ext = np.ptp(Q @ np.linalg.svd(Q, full_matrices=False)[2].T, axis=0)
+    return bool(ext.min() < R.get('list_tolshchina', 0.08) * ext.max())
+
+
+def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict, role: str | None = None) -> dict:
     """Открытые рёбра (ребро в одной грани) после склейки → контуры. Дыра = контур, чей габарит ≥ hole_min_size от габарита модели."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -178,6 +187,8 @@ def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     bd = ed[first[cnt == 1]]
     if len(bd) == 0:
         return {'открытых_рёбер': 0, 'контуров': 0, 'крупные': []}
+    if bez_dyr(Vw, R, role):
+        return {'открытых_рёбер': int(len(bd)), 'контуров': 0, 'крупные': [], 'лист': True}
     vi = np.unique(bd)
     remap = -np.ones(len(Vw), np.int64)
     remap[vi] = np.arange(len(vi))
@@ -187,9 +198,13 @@ def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     big = []
     for c in range(nc):
         P = Vw[vi[lab == c]]
-        if len(P) < R['hole_min_edges']:
-            continue
         size = float(np.linalg.norm(P.max(0) - P.min(0))) / diag_all
+        if len(P) < R['hole_min_edges']:            # мало вершин — дыра, только если контур широк в обе стороны (квад); щель и шов вытянуты в нитку
+            if len(P) < 3:
+                continue
+            Q = P - P.mean(0)
+            if float(np.ptp(Q @ np.linalg.svd(Q, full_matrices=False)[2][1])) / diag_all < R['hole_min_size']:
+                continue
         if size >= R['hole_min_size']:
             big.append({'вершин': int(len(P)), 'габарит_доля': round(size, 3)})
     big.sort(key=lambda x: -x['габарит_доля'])
@@ -440,7 +455,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['острова'] = isl
     if isl['лишних']:
         why.append(f'лишние куски: {len(isl["лишних"])} (самый крупный {isl["лишних"][0]["граней"]} граней, {isl["лишних"][0]["габарит_доля"]} габарита)')
-    hs = holes(Vw, Fw, R['dyry'])
+    hs = holes(Vw, Fw, R['dyry'], role)
     rep['дыры'] = hs
     if len(hs['крупные']) >= 1:
         why.append(f'дыры в оболочке: {len(hs["крупные"])} контуров ≥ {R["dyry"]["hole_min_size"]} габарита (крупнейший {hs["крупные"][0]["габарит_доля"]})')

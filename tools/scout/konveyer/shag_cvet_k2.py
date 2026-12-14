@@ -272,6 +272,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
             brak_pyatna = f'брак: на фото {dolya_p:.0%} видимого материала другого цвета, на модели его нет — ΔL {mp["ΔL"]}, ΔE {mp["ΔE"]}'
     pc = (pcc or C._pcc_na_foto)(out_glb, foto, None, rol=rol, kamery=[(yaw, el, 0.0)])      # «цвета нет на фото» по всей модели, как в общем cvet: мерка одного материала полку-короб не видит
     chisla['paint_color_check'] = {k: pc[k] for k in ('итог', 'причины', 'ошибка') if pc and k in pc}      # причины и ошибка — для сверки с глазом
+    if chisla['paint_color_check'].get('итог') not in C.PCC_IZMERENO:
+        chisla['ne_izmereno'] = [f'цвет, которого нет на фото (paint_color_check): {chisla["paint_color_check"].get("ошибка") or chisla["paint_color_check"].get("итог") or "не запускалась"}']
     why = [] if m['ok'] else [f'брак: цвет при свете тура — ΔL {m["ΔL"]}, ΔE {m["ΔE"]} (нужно ΔL ≥ −5 и ΔE ≤ 5)']
     if brak_pyatna:
         why.append(brak_pyatna)

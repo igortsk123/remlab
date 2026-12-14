@@ -2,6 +2,7 @@
  "_about": "Конвейер 5 (T-20261213-k5, владелец TG 2656): то же, что к3, но форма — TRELLIS.2 отдельным шагом forma_t2 (shag_forma_k5.py), покраска Pixal3D — gen (shag_gen_k5.py).",
  "dop": {
   "cvet_tolko_po_chastyam": true,
+    "cvet_odin_cvet_bez_chastej": true,
   "ploshchadka": "clore",
   "clore_konvejer": "k5",
   "clore_mashin": 1,

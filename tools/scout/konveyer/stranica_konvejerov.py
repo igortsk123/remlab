@@ -154,7 +154,7 @@ def ne_doshel_slovami(pr: str) -> str:
 
 def zhdet_glaza(z: dict) -> bool:
     """Шаг не зачтён, но брака нет и файл готов — решает человек."""
-    return K.na_proverke(z) or str(z.get('prichina') or '').startswith('глазом:')
+    return K.na_proverke(z) or bool(K.ne_izmereno(z)) or str(z.get('prichina') or '').startswith('глазом:')
 
 
 KOVER_BEZ_RAZMERA = 'Ковёр — плоскостью с фото; нет размера в MCP.'   # не «не дошёл»: ковры в 3D не делаем, не хватает только размера (директор 14.12)
@@ -1047,7 +1047,8 @@ def zhdet_chego(t: dict) -> str:
         return 'pasport'
     if v.get('postavlena') is False:
         return 'forma'
-    z = next((z for z in t['pasport'].get('shagi') or [] if z.get('status') not in K.ZACHTENO), None)
+    zamena = K.zamenennye(t['pasport'].get('shagi') or [])
+    z = next((z for z in t['pasport'].get('shagi') or [] if not K.zachten(z.get('imya'), z, zamena)), None)
     if z is None or zhdet_glaza(z):
         return 'glaz'
     return z['imya']

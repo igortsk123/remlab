@@ -349,6 +349,23 @@ def na_proverke(z: dict | None) -> bool:
 
 # ---------- итог товара ----------
 
+def ne_izmereno(z: dict | None) -> list:
+    """Обязательные измерения, которые у прошедшего шага не состоялись (`chisla.ne_izmereno`): файл шаг отдал, но «прошёл» тут не значит «проверен»."""
+    return [str(x) for x in (z.get('chisla') or {}).get('ne_izmereno') or []] if z and z.get('status') == 'proshla' else []
+
+
+def zamenennye(zapisi) -> set:
+    """Шаги, которые ЭТОМУ товару не нужны: прошедший шаг назвал их в `chisla.zamenyaet` (цвет одноцветного товара заменяет получение частей)."""
+    return {imya for z in zapisi if z.get('status') == 'proshla' for imya in (z.get('chisla') or {}).get('zamenyaet') or []}
+
+
+def zachten(imya: str, z: dict, zamena=()) -> bool:
+    """Шаг выполнен для итога. Заменить можно только «не проверено»: брак заменой не снимается."""
+    if z.get('status') == 'ne_provereno' and imya in zamena:
+        return True
+    return z.get('status') in ZACHTENO and not ne_izmereno(z)
+
+
 def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_diske: str | None, sha_tel: str | None = None) -> dict:
     """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги и все записанные необязательные (швы, части)
     `proshla`/`ne_primenyaetsya` и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи обязательного НИКОГДА не дают «готово»."""
@@ -359,12 +376,16 @@ def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_
         if z is not None and z.get('status') == 'ne_proshla' and not na_proverke(z):
             itog.update(status='ne_gotovo', prichina=f'шаг {imya}: {z.get("prichina", "")}'.strip())
             return itog
+    zamena = zamenennye(zapisi.values())
     for imya in shagi:
         z = zapisi.get(imya)
         if z is None:
             itog['prichina'] = f'шаг {imya} не выполнялся'
             return itog
-        if z.get('status') not in ZACHTENO:
+        if not zachten(imya, z, zamena):
+            if ne_izmereno(z):
+                itog['prichina'] = f'шаг {imya}: не проверено — {"; ".join(ne_izmereno(z))}'
+                return itog
             chto = 'на проверке' if na_proverke(z) else z.get('status')
             itog['prichina'] = f'шаг {imya}: {chto} — {z.get("prichina", "")}'.strip()
             return itog
