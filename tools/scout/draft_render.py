@@ -2943,6 +2943,11 @@ def _scene3d_glb(sid: str) -> str | None:
         return HERMETIC['mesh_file'](sid)
     os.makedirs(SCENE3D_CACHE, exist_ok=True)
     dst = os.path.join(SCENE3D_CACHE, sid + '.glb')
+    try:
+        import scene_inputs                               # в образе draft модуля может не быть (там и галереи нет)
+        scene_inputs.sync_mesh(sid)                       # модель в галерее сменилась — кэш берёт новую
+    except ImportError:
+        pass
     if os.path.exists(dst) and os.path.getsize(dst) > 1000:
         _touch(dst)       # «свежий»: потолок кэша стирает самые давние по доступу, а файл нужен ещё до конца сборки кадра
         return dst

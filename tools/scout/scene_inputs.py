@@ -17,6 +17,7 @@
 import hashlib
 import json
 import os
+import shutil
 import threading
 import time
 
@@ -107,11 +108,33 @@ def full_sha(path: str) -> str:
     return sha
 
 
+def sync_mesh(sid) -> None:
+    """МОДЕЛЬ СМЕНИЛАСЬ — КЭШ БЕРЁТ НОВУЮ (директор 14.12): кэш мешей сам не перекачивается никогда, и снимок рисовал старую модель (14.12: 3 модели из 143
+    расходились с сайтом). Источник — галерея (то, что отдаёт сайт): её файл есть и отличается от кэша по размеру или sha — кладём поверх, подменой. Нет модели
+    в галерее или в кэше — ничего не делаем."""
+    sid = str(sid or '')
+    if not sid or '/' in sid or sid.startswith('.'):
+        return
+    src, dst = os.path.join(_gallery_dir(), sid, 'model.glb'), os.path.join(_mesh_cache_dir(), sid + '.glb')
+    tmp = f'{dst}.tmp-{os.getpid()}-{threading.get_ident()}'
+    try:
+        if not (os.path.isfile(src) and os.path.isfile(dst) and os.path.getsize(src) > 1000):
+            return
+        if os.path.getsize(src) == os.path.getsize(dst) and file_sha(src) == file_sha(dst):
+            return
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    except OSError:
+        if os.path.isfile(tmp):
+            os.remove(tmp)
+
+
 def mesh_file(sid) -> str | None:
     """Путь GLB меша — как его берёт дампер (`demo_scene_dump.mjs`): кэш мешей, затем галерея. Без «последнего известного» хеша из индекса: нет файла — None."""
     sid = str(sid or '')
     if not sid or '/' in sid or sid.startswith('.'):
         return None
+    sync_mesh(sid)
     for p in (os.path.join(_mesh_cache_dir(), sid + '.glb'), os.path.join(_gallery_dir(), sid, 'model.glb')):
         if os.path.isfile(p) and os.path.getsize(p) > 1000:
             return p
@@ -163,6 +186,7 @@ def mesh_sha(sid) -> str:
     sid = str(sid or '')
     if not sid or '/' in sid or sid.startswith('.'):
         return ''
+    sync_mesh(sid)                                        # новая модель → новый хеш → новый ключ кадра: старый готовый снимок не вернётся
     for p in (os.path.join(_mesh_cache_dir(), sid + '.glb'), os.path.join(_gallery_dir(), sid, 'model.glb')):
         if os.path.isfile(p) and os.path.getsize(p) > 1000:      # как `_scene3d_glb`: огрызок меньше 1 КБ — не меш
             sha = file_sha(p)

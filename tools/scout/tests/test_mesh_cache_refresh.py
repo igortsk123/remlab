@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Кэш мешей службы рендера берёт новую модель из галереи (директор 14.12: снимок рисовал старую модель). Без сети и пакетов."""
+import hashlib
+import os
+import sys
+import tempfile
+
+tmp = tempfile.TemporaryDirectory()
+os.environ['SCENE3D_CACHE'] = os.path.join(tmp.name, 'cache')
+os.environ['SCENE_INPUTS_GALLERY'] = os.path.join(tmp.name, 'gallery')
+os.environ['SCENE_INPUTS_INDEX'] = os.path.join(tmp.name, 'idx', 'i.json')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import scene_inputs as SI  # noqa: E402
+
+
+def put(path: str, data: bytes) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def read(path: str) -> bytes:
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def cache(sid: str) -> str:
+    return os.path.join(os.environ['SCENE3D_CACHE'], sid + '.glb')
+
+
+def gallery(sid: str) -> str:
+    return os.path.join(os.environ['SCENE_INPUTS_GALLERY'], sid, 'model.glb')
+
+
+OLD, NEW, SAME_SIZE = b'a' * 2000, b'b' * 2500, b'c' * 2000
+sha = lambda b: hashlib.sha256(b).hexdigest()[:16]  # noqa: E731 — длина как у `file_sha`
+
+# новая модель другого размера: и хеш (а значит ключ кадра), и файл в кэше — новые
+put(cache('s1'), OLD)
+put(gallery('s1'), NEW)
+assert SI.mesh_sha('s1') == sha(NEW), 'хеш ключа кадра остался от старой модели'
+assert read(cache('s1')) == NEW
+
+# тот же размер, другое содержимое
+put(cache('s2'), OLD)
+put(gallery('s2'), SAME_SIZE)
+assert SI.mesh_file('s2') == cache('s2') and read(cache('s2')) == SAME_SIZE
+
+# совпадают — кэш не переписываем
+put(cache('s3'), OLD)
+put(gallery('s3'), OLD)
+os.utime(cache('s3'), (1000, 1000))
+SI.sync_mesh('s3')
+assert os.stat(cache('s3')).st_mtime == 1000
+
+# модели в галерее нет или она обрывок — кэш как был; в кэше нет — не создаём (его наполняет загрузка службы)
+put(cache('s4'), OLD)
+SI.sync_mesh('s4')
+put(gallery('s4'), b'x' * 10)
+SI.sync_mesh('s4')
+assert read(cache('s4')) == OLD
+put(gallery('s5'), NEW)
+SI.sync_mesh('s5')
+assert not os.path.exists(cache('s5')) and SI.mesh_file('s5') == gallery('s5')
+
+assert sorted(os.listdir(os.environ['SCENE3D_CACHE'])) == ['s1.glb', 's2.glb', 's3.glb', 's4.glb'], 'остались временные файлы'
+tmp.cleanup()
+print('passed: 5 случаев')
