@@ -3,13 +3,13 @@ tier: 1
 topic: manager-links
 scope: Ссылка менеджера покупателю — сигналы, страница, бот
 tier2: "../domain/manager-links.md"
-updated: 2026-11-18
+updated: 2026-12-14
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-11
-review_after: 2026-12-13
+last_verified: 2026-12-14
+review_after: 2027-01-14
 ---
 
 # Ссылка от менеджера — Tier 1 (план b2b-02, ADR-0257)

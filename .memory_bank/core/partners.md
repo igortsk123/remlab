@@ -3,13 +3,13 @@ tier: 1
 topic: partners
 scope: Застройщик, ЖК, квартира, цена — данные
 tier2: "../completed_plans/b2b-06-apartment-as-data.md"
-updated: 2026-12-11
+updated: 2026-12-14
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-11
-review_after: 2026-12-13
+last_verified: 2026-12-14
+review_after: 2027-01-14
 ---
 
 # Застройщики и квартиры — Tier 1 (план b2b-06, ADR-0258)
