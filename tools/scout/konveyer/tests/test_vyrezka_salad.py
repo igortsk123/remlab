@@ -233,3 +233,21 @@ def test_svesti_dopisyvaet_spisok_i_menyaet_puti(tmp_path):
     assert sorted(itog) == ['1:2', '9:9'] and 'uzel' not in itog['1:2']
     assert itog['1:2']['kadry'][0]['fajl'] == str(kuda / '1_2' / 'v0.rgba.png')
     assert (kuda / '1_2' / 'v0.rgba.png').read_bytes() == b'png'
+
+
+def test_sboj_tovara_ne_popadaet_v_spisok_i_povtoritsya(tmp_path, capsys):
+    """Сбой на узле (адрес, диск) — не «вырезки нет»: в общий список не пишется, поэтому следующее задание берёт товар снова."""
+    vyr, otvet = str(tmp_path / 'vyr'), tmp_path / 'otvet'
+    d = otvet / vyr.lstrip('/') / '1_2'
+    d.mkdir(parents=True)
+    (d / 'itog.json').write_text(json.dumps({'nomer': '1:2', 'rol': 'armchair', 'itog': 'sboj', 'pochemu': 'OSError: адрес', 'kadry': []}), encoding='utf-8')
+    v = tmp_path / 'vyrezki.json'
+    assert VS.main(['svesti', '--otvet', str(otvet), '--vyr', vyr, '--v', str(v), '--kuda', str(tmp_path / 'kuda')]) == 0
+    assert json.loads(v.read_text(encoding='utf-8')) == {} and 'не сводим' in capsys.readouterr().out
+
+
+def test_kadr_bez_sha_zapominaet_kakoj_fajl_skachan(tmp_path):
+    jpg = b'\xff\xd8\xff' + b'0' * 40
+    k = {'view': 'v0.png', 'url': 'u', 'sha256': None}
+    assert VS.skachat_kadry([{'nomer': '1:2', 'kadry': [k]}], str(tmp_path), skachat=lambda u: jpg) == 1
+    assert k['sha256_skachan'] == hashlib.sha256(jpg).hexdigest() and k['sha256'] is None

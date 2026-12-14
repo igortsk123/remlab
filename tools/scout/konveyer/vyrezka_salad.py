@@ -208,6 +208,8 @@ def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
                 raise RuntimeError(f"{x['nomer']} {k['view']}: по адресу другой файл, чем у нас — нужен запуск с --fajlami")
             if not k.get('sha256') and not kartinka(data):
                 raise RuntimeError(f"{x['nomer']} {k['view']}: по адресу не картинка")
+            if not k.get('sha256'):
+                k['sha256_skachan'] = hashlib.sha256(data).hexdigest()   # площадка может сменить фото по тому же адресу — знать, с какого резали
             os.makedirs(os.path.dirname(put), exist_ok=True)
             with open(put, 'wb') as f:
                 f.write(data)
@@ -249,6 +251,9 @@ def uzel(data_put: str) -> int:
         except Exception as e:  # noqa: BLE001 — сбой одного товара (адрес, диск) не роняет остальные товары задания
             os.makedirs(os.path.join(d['vyr'], klyuch(x['nomer'])), exist_ok=True)
             r = {'nomer': x['nomer'], 'rol': x['rol'], 'itog': 'sboj', 'pochemu': f'{type(e).__name__}: {str(e)[:200]}', 'kadry': []}
+        skachany = {v: k['sha256_skachan'] for v, k in adresa.items() if k.get('sha256_skachan')}
+        if skachany:
+            r['kadry_sha'] = skachany
         r['uzel'] = {'sek': round(time.time() - t1, 1),'ustanovka_s': ust, 'zagruzka_s': zagruzka, 'karta': bool(d['gpu']), 'potokov': os.cpu_count()}
         pisat_json(os.path.join(d['vyr'], klyuch(x['nomer']), 'itog.json'), r)
         print(x['nomer'], r['rol'], r['itog'], r['uzel']['sek'], 'с', flush=True)
@@ -395,7 +400,8 @@ def sverka(a) -> int:
 
 
 def _polozhit(otkuda, kuda):
-    """Жёсткая ссылка (на том же диске пачка не занимает место дважды), иначе копия; замена целиком."""
+    """Жёсткая ссылка (на том же диске пачка не занимает место дважды), иначе копия; замена целиком. Файл по такой ссылке общий с папкой пачки:
+    писать вырезку можно только заменой (tmp + os.replace), не открытием на месте — иначе изменятся обе копии."""
     tmp = kuda + '.tmp'
     if os.path.lexists(tmp):
         os.remove(tmp)
