@@ -1079,7 +1079,7 @@ def main(argv=None) -> int:
     except PT.NeSMain as e:
         print('ОТКАЗ:', e, file=sys.stderr)
         return 5
-    print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл. (из них Clore по замене: {svodka["clore_po_zamene"]:.2f} долл.), '
+    print(f'ИТОГ: товаров {svodka["tovarov"]}, итоги {svodka["itogi"]}, потрачено {svodka["potracheno"]:.3f} долл. (из них Clore по замене: {svodka.get("clore_po_zamene", 0):.2f} долл.), '
           f'{"--suho " if a.suho else ""}сводка {os.path.join(kontekst.papka_progona, "svodka.json")}')
     return 0
 

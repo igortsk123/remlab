@@ -154,7 +154,7 @@ def test_zavisshij_shag_snimaetsya_po_sroku_i_ostalnye_idut(pamyat_on, monkeypat
     monkeypatch.setenv('HOME', str(pamyat_on / 'dom'))
     cfg = _cfg(modul='tools.scout.konveyer.tests.shag_pamyat_proba', pamyat_gb=1.5)
     R.vypolnit([N1, N2], _k(pamyat_on, 'p'), cfg, log=lambda s: None)
-    assert 'не уложился в срок' in _zapis(pamyat_on, N1)['prichina'] and _zapis(pamyat_on, N1)['status'] == 'ne_provereno'
+    assert _zapis(pamyat_on, N1)['prichina'].startswith('сбой шага: не уложился в срок') and _zapis(pamyat_on, N1)['status'] == 'ne_provereno'
     assert _zapis(pamyat_on, N2)['status'] == 'proshla'
     stat = f'/proc/{int((pamyat_on / "vnuk.pid").read_text())}/stat'
     for _ in range(100):                                                   # подпроцесс шага снят вместе с ним (или уже только «зомби»)

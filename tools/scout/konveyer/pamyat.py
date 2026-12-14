@@ -141,7 +141,7 @@ def v_processe(modul: str, tovar, kontekst):
                 pass
     priem.close()
     if visit:
-        return K.ne_provereno(f'шаг не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
+        return K.ne_provereno(f'сбой шага: не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
     if rez is not None:
         return rez
     kod = p.exitcode or 0

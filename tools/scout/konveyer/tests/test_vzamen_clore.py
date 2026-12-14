@@ -134,3 +134,12 @@ def test_k2_est_zamena_na_clore(tmp_path):
     kontekst = K2._k2(K.Kontekst(str(tmp_path), suho=False, potolok=5.0, dop={'ploshchadka': 'clore'}))
     assert G.drajver_trellis(kontekst.dop)[0] == G.CLORE_DRAJVER and G.obraz_k1(kontekst.dop) == K2.OBRAZ
     assert kontekst.dop['gen_worker_env']['PIXTEX_D3D_FETCH'] == '1'
+
+
+def test_itog_progona_iz_svodki_bez_klyucha_zameny(tmp_path, monkeypatch, capsys):
+    """otvet-38: ранний выход и подменный прогон дают сводку без `clore_po_zamene` — итог печатается, а не падает."""
+    monkeypatch.setattr(R, 'vypolnit', lambda nomera, k, cfg: {'tovarov': 1, 'itogi': {}, 'potracheno': 0.0})
+    monkeypatch.setattr(R, 'klyuch_shlyuza_est', lambda: True)
+    (tmp_path / 'spisok.txt').write_text('112923:40000000000000000001\n')
+    assert R.main(['--spisok', str(tmp_path / 'spisok.txt'), '--papka', str(tmp_path / 'p'), '--suho']) == 0
+    assert 'Clore по замене: 0.00 долл.' in capsys.readouterr().out
