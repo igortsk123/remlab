@@ -173,6 +173,7 @@ def tick(hands: Hands, box: dict, cr: dict, now: float, io: dict) -> dict:
         fresh = bool(mark and mark.get('ready') and now - float(mark.get('ts', 0)) <= io['ready_stale_s'])
         if fresh:
             o['seen_at'] = now
+            o['caps'] = mark.get('caps')                      # что умеет воркер (jpg, маски) — исполнителю для задания на эту машину
             ready_tags.append(o['tag'])
         elif o.get('ready_at') and now - o.get('seen_at', o['ready_at']) >= io['silent_s']:   # была готова и замолчала — платить не за что
             write_row(hands.state_dir, {'t': now, 'platform': 'clore', 'tag': o['tag'], 'why': 'silent', 'minutes': round((now - o['ordered_at']) / 60, 1),

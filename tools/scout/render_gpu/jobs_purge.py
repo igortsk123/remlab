@@ -21,6 +21,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.append(os.path.join(HERE, '..', 'salad'))
+import clore_rules as CL  # noqa: E402
 import jobs_proto as JP  # noqa: E402
 
 KEEP_H = float(os.environ.get('RENDERJOBS_KEEP_H', '24'))
@@ -66,7 +67,7 @@ def aborted_jobs(sink, listing: dict, now: float, min_age_s: float = ABORTED_MIN
             names = {f.get('name') for f in sink.ls(f'{JP.PREFIX}/{n}').get('files', [])}
         except JP.SinkError:
             continue
-        if not names & {'job.json', 'result.json', 'cancel.json'}:
+        if not names & {*CL.JOB_FILES.values(), 'result.json', 'cancel.json'}:
             out.append(n)
     return sorted(out)
 
@@ -109,10 +110,13 @@ def live_refs(sink, listing: dict) -> set:
         n = d.get('name', '')
         if not n or n.startswith('.') or '/' in n or n == JP.HOT_DIR:
             continue
-        try:
-            job = sink.get_json(f'{JP.PREFIX}/{n}/job.json')
-        except (JP.SinkError, ValueError):
-            continue
+        job = None
+        for name in CL.JOB_FILES.values():              # задание лежит под именем своей площадки (Salad или Clore)
+            try:
+                job = sink.get_json(f'{JP.PREFIX}/{n}/{name}')
+                break
+            except (JP.SinkError, ValueError):
+                continue
         if isinstance(job, dict) and job.get('v') == JP.PROTO2 and isinstance(job.get('assets'), list):
             refs |= {a.get('sha256') for a in job['assets'] if isinstance(a, dict)}
     return refs

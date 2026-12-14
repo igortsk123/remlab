@@ -115,9 +115,10 @@ def test_order_start_race_won():
     boot = open(os.path.join(CR.HERE, 'clore_boot.sh'), encoding='utf-8').read()
     assert boot.rstrip().endswith('-u render_worker.py') and 'sha256sum -c' in boot
 
-    got['marks'][o['tag']] = {'ready': True, 'ts': NOW + 170}
+    got['marks'][o['tag']] = {'ready': True, 'ts': NOW + 170, 'caps': {'frames': ['png', 'jpg'], 'masks': 1}}
     s = CR.tick(hands, box(s), CL, NOW + 180, io)
     assert got['salad_stopped'] == 1 and s['orders'][0]['ready_at'] == NOW + 180 and len(fake.orders) == 1
+    assert s['orders'][0]['caps'] == {'frames': ['png', 'jpg'], 'masks': 1}, 'что умеет воркер Clore — в записи заказа'
 
     s = CR.tick(hands, box(s), CL, NOW + 400, io)                # отметка замолчала дольше silent_s
     assert s['orders'] == [] and fake.orders == [] and CR.ledger_rows(hands.state_dir)[-1]['why'] == 'silent'

@@ -786,7 +786,7 @@ def clore_step(rules: dict, salad_ready: bool = False, off: bool = False) -> str
 
         def env(tag: str) -> dict:
             return {**sal.sink_env(), 'AGENT_PREFIX': rules['sink_prefix'], 'NVIDIA_DRIVER_CAPABILITIES': 'all',
-                    'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt', 'JOB_FILE': 'job-clore.json', 'READY_NAME': CR.ready_name(tag)}
+                    'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt', 'JOB_FILE': CR.R.JOB_FILES['clore'], 'READY_NAME': CR.ready_name(tag)}
 
         io = {'salad_ready': salad_ready, 'image': cr['image'], 'env': env, 'ready': lambda tag: read_ready(rules, CR.ready_name(tag)),
               'ready_stale_s': rules['ready_stale_s'], 'silent_s': rules['silent_min'] * 60, 'stop_salad': stop_salad, 'save': save,

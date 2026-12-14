@@ -359,7 +359,7 @@ class DevTimeline:
     """Линейка времени заказа на стороне DEV (T-20261118-09/5 ❷): метки этапов (`mark`) и каждое обращение к приёмнику (`wrap` оборачивает клиент: что, когда от начала заказа, сколько) —
     чтобы «остальное» между известными частями заказа (подготовка, выгрузка, Blender, кадры) стало видно по секундам. В `timing['dev']`: `marks` {этап: с от начала} и `calls`
     [{op, t, s}] — опросы `result.json`/`progress.json` схлопнуты в одну строку «опрос ×N» (число, сумма секунд, первый и последний момент). Только измерение, заказ не меняется."""
-    LABEL = {'result.json': 'result', 'progress.json': 'progress', 'job.json': 'job.json', 'cancel.json': 'cancel'}
+    LABEL = {'result.json': 'result', 'progress.json': 'progress', 'job.json': 'job.json', 'job-clore.json': 'job.json', 'cancel.json': 'cancel'}
 
     def __init__(self, now, t0: float):
         self.now, self.t0 = now, t0
@@ -645,6 +645,34 @@ class SceneExecutor:
     ГДЕ считается Blender (`LocalCpuExecutor`, `SaladGpuExecutor`)."""
     name = 'base'
 
+    # ——— вторая площадка машины фото (план render-salad-clore-01, часть 1). Выключатель `clore.enabled` выкл — всё как раньше
+    def clore_cfg(self, rules: dict) -> dict:
+        cr = rules.get('clore') or {}
+        return cr if cr.get('enabled') is True else {}
+
+    def clore_live(self, rules: dict, st: dict) -> dict | None:
+        """Машина Clore, готовая сейчас (запись её заказа из состояния контроллера), или None."""
+        cr = self.clore_cfg(rules)
+        if not cr:
+            return None
+        import clore_rules as CL
+        stale = max(float(rules.get('ready_stale_s', 120)), float(rules.get('silent_min', 0)) * 60)      # порог, по которому контроллер сам снимает молчащий заказ
+        return CL.live(st.get('clore'), cr, self.now(), stale)
+
+    def clore_booting(self, rules: dict, st: dict) -> dict | None:
+        cr = self.clore_cfg(rules)
+        if not cr:
+            return None
+        import clore_rules as CL
+        return CL.booting(st.get('clore'), cr)
+
+    def pulse(self, m, rules: dict, busy_s: float, human: bool) -> None:
+        """Отметка активности. Заказ ЧЕЛОВЕКА при включённой второй площадке помечаем особо: по нему Clore вступает в гонку и продлевает аренду."""
+        if human and self.clore_cfg(rules):
+            m.pulse(busy_s=busy_s, kind='order')
+        else:
+            m.pulse(busy_s=busy_s)
+
     # ——— включение машины по заказу человека (T-20261118-10/7)
     def wake_cfg(self, rules: dict | None = None) -> tuple:
         """(включать ли по заказу, потолок ожидания прогрева с, типичный прогрев с) — из правил `executor`; нет ключа `wake_on_order` — не включаем (как раньше: запасной сразу)."""
@@ -665,8 +693,10 @@ class SceneExecutor:
         m = self.machine()
         rules, st = m.rules(), m.state() or {}
         ok, why = JP.machine_verdict(st, self.now(), rules)
-        if ok:
+        if ok or self.clore_live(rules, st):             # готова ЛЮБАЯ площадка
             return 'ready'
+        if self.clore_booting(rules, st):
+            return 'warming'
         if why not in ('off', 'warming'):
             return 'degraded'
         if not self.wake_cfg(rules)[0]:
@@ -710,7 +740,9 @@ class SceneExecutor:
             if phase not in ('warming', 'off_wakeable'):
                 return (0, 0, 0)
             _, ceil_s, typ_s = self.wake_cfg(rules)
-            el = max(0.0, self.now() - float(st.get('on_at') or self.now())) if phase == 'warming' else 0.0
+            boot = self.clore_booting(rules, st) if st.get('desired') != 'on' else None      # ждём Clore: отсчёт — от его заказа
+            since = boot.get('ordered_at') if boot else st.get('on_at')
+            el = max(0.0, self.now() - float(since or self.now())) if phase == 'warming' else 0.0
             eta = typ_s - el if el < typ_s else min(120.0, ceil_s - el)
             return (int(max(20.0, eta)), int(max(20.0, typ_s * 0.6 - el)), int(max(30.0, ceil_s - el)))
         except Exception:  # noqa: BLE001
@@ -734,28 +766,33 @@ class SceneExecutor:
         # запасной путь: текст и срок («Снимок будет готов через ≈N мин…») подставляет очередь по замерам запасного исполнителя (`RenderQueue._fill`); причина — в журнале и коде
         return {'state': 'fallback', 'text': '', 'text_en': '', 'eta_s': 0}
 
-    def _gate_or_wake(self) -> tuple:
+    def _gate_or_wake(self, human: bool = True) -> tuple:
         """→ (правила, готова ли машина сейчас). Не годна, но заказ может её дождаться — включаем (выключена) и ждём прогрева после подготовки сцены; иначе `ExecutorUnavailable`."""
         try:
             return self.gate(), True
         except ExecutorUnavailable:
             phase = self.wake_phase()
+            second = human and bool(self.clore_cfg(self.machine().rules()))      # Salad не дождаться — заказ человека ещё может взять Clore
             if phase == 'warming':
                 return self.machine().rules(), False
             if phase == 'off_wakeable':
-                if self.wake('order') in ('ok', 'already'):
+                if self.wake('order') in ('ok', 'already') or second:
                     return self.machine().rules(), False
                 raise ExecutorUnavailable(*(WAKE_TEXT['cap'] if self.wake_phase() == 'cap' else WAKE_TEXT['wake_failed'])) from None
+            if second and phase in ('cap', 'degraded'):
+                return self.machine().rules(), False
             if phase == 'cap':
                 raise ExecutorUnavailable(*WAKE_TEXT['cap']) from None
             raise
 
-    def _await_ready(self, rules: dict, t_order: float, progress, busy_s: float) -> dict:
+    def _await_ready(self, rules: dict, t_order: float, progress, busy_s: float, human: bool = True) -> dict:
         """Ждать, пока машина прогреется, не дольше потолка от начала заказа (`wake_max_s`). Погасили/сбой/потолок — `ExecutorUnavailable` с честным текстом (запасной). → правила."""
         _, ceil_s, _ = self.wake_cfg(rules)
         poll = max(0.5, float((rules.get('executor') or {}).get('poll_s', 3)))
         note = getattr(progress, 'note', None)
         announced = False
+        t_wait = self.now()
+        grace = float(self.clore_cfg(rules).get('order_grace_s', 0)) if human else 0.0      # столько ждём, пока контроллер закажет Clore (отметка раз в минуту)
         while True:
             try:
                 return self.gate()
@@ -763,14 +800,14 @@ class SceneExecutor:
                 phase = self.wake_phase()
                 if phase == 'ready':
                     continue
-                if phase != 'warming':
+                if phase != 'warming' and not self.now() - t_wait < grace:
                     raise ExecutorUnavailable(*GATE_TEXT['off' if phase in ('off_wakeable', 'disabled') else 'degraded']) from None
             if self.now() - t_order >= ceil_s:
                 raise ExecutorUnavailable(*WAKE_TEXT['warm_timeout'])
             if not announced:
                 progress('machine')                          # стадия «ждём машину»: процента у неё нет (очередь отдаёт `machine.state = warming`)
                 announced = True
-            self.machine().pulse(busy_s=busy_s)             # ждём — машину не гасим
+            self.pulse(self.machine(), rules, busy_s, human)             # ждём — машину не гасим
             self.sleep(poll)
 
     def available(self) -> bool:
@@ -1293,8 +1330,8 @@ class LocalMachine:
         except (OSError, ValueError):
             return {}
 
-    def pulse(self, busy_s: float = 0.0) -> None:
-        self.RM.pulse(busy_s)
+    def pulse(self, busy_s: float = 0.0, kind: str | None = None) -> None:
+        self.RM.pulse(busy_s, kind=kind)
 
     def turn_on(self, by: str) -> str:
         """Включить машину тем же путём, что кнопка бота (`render_machine.py on`): предел дня и замок — в контроллере. → строка ответа."""
@@ -1332,6 +1369,21 @@ PHOTO_NEXT_S = 25.0                              # запас, если в пр�
 WAKE_MAX_S, WAKE_TYPICAL_S = 360.0, 180.0      # потолок ожидания прогрева заказом и типичный прогрев (замеры 18.11: 2,1 и 6,4 мин); настройка — `render_machine.executor.wake_max_s/wake_typical_s`
 
 GPU_FAILED = NO_PHOTO
+
+
+class _Moved(Exception):
+    """Площадку задания сняли, а результата нет: задание отменено, его надо отдать заново (новый номер) другой площадке."""
+
+
+class _CapsOf:
+    """Заявленное воркером Clore (`caps` отметки готовности) в том же виде, что `state.frames` / `state.masks` машины Salad."""
+
+    def __init__(self, order: dict):
+        self.order = order
+
+    def state(self) -> dict:
+        import render_machine as RM
+        return {'frames': RM.caps_frames(self.order), 'masks': RM.caps_masks(self.order)}
 
 
 class _Fmt2Skip(Exception):
@@ -1518,10 +1570,20 @@ class SaladGpuExecutor(SceneExecutor):
         import jobs_proto as JP
         m = self.machine()
         rules = m.rules()
-        ok, why = JP.machine_verdict(m.state(), self.now(), rules)
-        if not ok:
+        st = m.state()
+        ok, why = JP.machine_verdict(st, self.now(), rules)
+        if not ok and not self.clore_live(rules, st or {}):
             raise ExecutorUnavailable(*GATE_TEXT.get(why, GATE_TEXT['degraded']))
         return rules
+
+    def platform(self, m, rules: dict) -> tuple:
+        """Кому отдать задание СЕЙЧАС → (площадка, чьи `caps` читать): годный Salad; иначе готовый Clore; ни того ни другого — Salad (приговор вынесет `_wait`)."""
+        import jobs_proto as JP
+        if not self.clore_cfg(rules):
+            return 'salad', m
+        st = m.state() or {}
+        order = None if JP.machine_verdict(st, self.now(), rules)[0] else self.clore_live(rules, st)
+        return ('clore', _CapsOf(order)) if order else ('salad', m)
 
     def available(self) -> bool:
         """Машина годна сейчас по данным контроллера (то же решение, что `gate`, без исключения). Сбой чтения — «нет»: срок честнее длинный."""
@@ -1609,7 +1671,7 @@ class SaladGpuExecutor(SceneExecutor):
             small[rel] = p
         return small, assets, src
 
-    def _send_fmt1(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, masks: bool = False, cams: tuple = CAMS, extra: tuple = ()) -> None:
+    def _send_fmt1(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, masks: bool = False, cams: tuple = CAMS, extra: tuple = (), name: str = 'job.json') -> None:
         """fmt 1: всё одним пакетом (как в T-24/2). Не принял приёмник — `gpu_upload`; пакет больше потолка — `gpu_bundle_big`."""
         import jobs_proto as JP
         t1 = self.now()
@@ -1626,13 +1688,13 @@ class SaladGpuExecutor(SceneExecutor):
             sink.put_file(f'{JP.PREFIX}/{jid}/{bundle}', tgz)
             jobj = JP.new_job(jid, bundle, sha, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags'], *extra],
                               {'blenderSec': pr['limits']['blenderSecPerFrame']}, cams=cams, now=self.now(), masks=masks)
-            sink.put(f'{JP.PREFIX}/{jid}/job.json', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
+            sink.put(f'{JP.PREFIX}/{jid}/{name}', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
         except JP.SinkError as e:
             print(f'рендер: хранилище не приняло пакет: {e}', flush=True)
             raise self._gpu_unavailable('gpu_upload') from None
         timing['upload'] = round(self.now() - t1, 1)
 
-    def _send_fmt2(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, frames: str = 'png', masks: bool = False, cams: tuple = CAMS, extra: tuple = ()) -> None:
+    def _send_fmt2(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, frames: str = 'png', masks: bool = False, cams: tuple = CAMS, extra: tuple = (), name: str = 'job.json') -> None:
         """fmt 2 (T-20261117-24/5): ассеты — по хешу в `renderassets` приёмника (спросили «каких нет» и досылаем недостающее ДО `job.json`), маленький пакет —
         в каталог задания, `job.json` (v=2, манифест) ПОСЛЕДНИМ. Любой сбой до задания — `_Fmt2Skip` (заказ пойдёт по fmt 1), машине ничего не ушло."""
         import jobs_proto as JP
@@ -1670,7 +1732,7 @@ class SaladGpuExecutor(SceneExecutor):
             render = hashlib.sha256(json.dumps(self.versions(), sort_keys=True).encode()).hexdigest()[:16]
             jobj = JP.new_job2(jid, bundle, assets, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags'], *extra],
                                {'blenderSec': pr['limits']['blenderSecPerFrame']}, render, cams=cams, now=self.now(), frames=frames, jpeg_q=int(pr['jpegQuality']), masks=masks)
-            sink.put(f'{JP.PREFIX}/{jid}/job.json', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
+            sink.put(f'{JP.PREFIX}/{jid}/{name}', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
         except JP.SinkError as e:
             raise _Fmt2Skip(f'выгрузка: {e}') from None
         timing['upload'] = round(self.now() - t1, 1)
@@ -1702,7 +1764,8 @@ class SaladGpuExecutor(SceneExecutor):
         import jobs_proto as JP
         pr = preset()
         t_order = self.now()
-        rules, ready = self._gate_or_wake()          # машина выключена/прогревается — заказ её включает/ждёт (T-20261118-10/7), подготовка сцены идёт параллельно прогреву
+        human = not getattr(progress, 'warm', False)      # заготовка кадров — не заказ человека: вторую площадку ради неё не заказываем
+        rules, ready = self._gate_or_wake(human)     # машина выключена/прогревается — заказ её включает/ждёт (T-20261118-10/7), подготовка сцены идёт параллельно прогреву
         ex = rules.get('executor') or {}
         busy_s, poll_s = float(ex.get('busy_s', 90)), float(ex.get('poll_s', 3))
         pickup_s, pair_max_s = float(ex.get('pickup_s', 90)), float(ex.get('pair_max_s', 900))
@@ -1716,7 +1779,7 @@ class SaladGpuExecutor(SceneExecutor):
         tl = DevTimeline(self.now, t0)
         sink = tl.wrap(sink)           # линейка обращений к приёмнику (timing['dev']); сам клиент и порядок вызовов те же
         jids: list = []
-        m.pulse(busy_s=600)            # ЗАКАЗ = событие: отсчёт простоя с этого момента, и пока задание в работе — машину не гасим
+        self.pulse(m, rules, 600, human)      # ЗАКАЗ = событие: отсчёт простоя с этого момента, и пока задание в работе — машину не гасим
         try:
             with self._slot('photo-render-' + snap['scene_hash'][:8], pr) as hs:
                 timing['slot_wait'] = round(float(hs.get('waited_s', 0)), 1) if isinstance(hs, dict) else 0
@@ -1724,7 +1787,7 @@ class SaladGpuExecutor(SceneExecutor):
             tl.mark('prep_end')
             if not ready:
                 t_w = self.now()
-                rules = self._await_ready(rules, t_order, progress, busy_s)
+                rules = self._await_ready(rules, t_order, progress, busy_s, human)
                 ex = rules.get('executor') or {}
                 timing['machine_wait'] = round(self.now() - t_w, 1)       # сколько после подготовки ждали прогрев (в срок заказа на прогретой не входит)
                 timing['woke'] = 1
@@ -1735,28 +1798,44 @@ class SaladGpuExecutor(SceneExecutor):
                     raise RenderBrak(brak, 'до рендера')
             use2 = bool(ex.get('fmt2')) and self.now() >= self._fmt2_dead_until
             res = None
-            for fmt in ((2, 1) if use2 else (1,)):
+            fmts, moves = [2, 1] if use2 else [1], 0
+            while fmts:
+                fmt = fmts[0]
+                plat, caps = self.platform(m, rules)          # задание — ровно одной площадке
+                import clore_rules as CL
                 jid = f"{snap['scene_hash'][:12]}-{int(self.now())}-{uuid.uuid4().hex[:4]}"      # хвост: два заказа одной сцены в одну секунду не делят каталог заданий
                 jids.append(jid)
                 tl.mark('send_start')
                 if fmt == 2:
                     try:
-                        self._send_fmt2(sink, job, jid, pr, ex, timing, frames=self._frames_for(m, ex), masks=self._masks_for(m),
-                                        cams=frame_cams(snap), extra=live_flags(snap, pr))
+                        self._send_fmt2(sink, job, jid, pr, ex, timing, frames=self._frames_for(caps, ex), masks=self._masks_for(caps),
+                                        cams=frame_cams(snap), extra=live_flags(snap, pr), name=CL.JOB_FILES[plat])
                     except _Fmt2Skip as e:
                         print(f'рендер: fmt 2 не вышел ({e}) — шлю по fmt 1', flush=True)
+                        fmts.pop(0)
                         continue
                 else:
-                    self._send_fmt1(sink, job, jid, pr, ex, timing, masks=self._masks_for(m), cams=frame_cams(snap), extra=live_flags(snap, pr))
+                    self._send_fmt1(sink, job, jid, pr, ex, timing, masks=self._masks_for(caps), cams=frame_cams(snap), extra=live_flags(snap, pr),
+                                    name=CL.JOB_FILES[plat])
                 tl.mark('job_sent')
                 try:
-                    res = self._wait(sink, m, jid, progress, busy_s, poll_s, pickup_s, pair_max_s, tl=tl)
+                    res = self._wait(sink, m, jid, progress, busy_s, poll_s, pickup_s, pair_max_s, tl=tl, plat=plat, since=t_order, human=human)
+                except _Moved:
+                    moves += 1
+                    if moves > 2:                             # площадки меняются по кругу — не гоняем заказ без конца
+                        raise self._gpu_unavailable('gpu_off') from None
+                    rules = self._await_ready(rules, t_order, progress, busy_s, human)
+                    timing['moved'] = moves
+                    continue
                 except ExecutorUnavailable as e:
                     if fmt == 2 and e.code in ('gpu_asset', 'gpu_bad_job'):      # машина не приняла ассеты/версию — тот же заказ по fmt 1, не сразу на процессор
                         print(f'рендер: машина не приняла fmt 2 ({e.code}) — шлю по fmt 1', flush=True)
+                        fmts.pop(0)
                         continue
                     raise
                 timing['fmt'] = fmt
+                if self.clore_cfg(rules):
+                    timing['platform'] = plat
                 break
             if res is None:
                 raise self._gpu_unavailable('gpu_upload')
@@ -1833,24 +1912,44 @@ class SaladGpuExecutor(SceneExecutor):
                 self._bg = [t for t in getattr(self, '_bg', []) if t.is_alive()] + [th]
             else:
                 cleanup()
-            m.pulse(0)                 # конец пары (или отказ) — тоже событие; «занято» снято, до автостопа 20 мин от этого момента
+            self.pulse(m, rules, 0, human)                 # конец пары (или отказ) — тоже событие; «занято» снято, до автостопа 20 мин от этого момента
+
+    def _platform_gone(self, m, jid: str, plat: str, since: float, now: float) -> str:
+        """'' — площадка задания на месте; 'gpu_off' — сняли и ждать некого (запасной); 'gpu_moved' — отдать другой (или той, что поднимается)."""
+        import jobs_proto as JP
+        rules, st = m.rules(), m.state()
+        ok, reason = JP.machine_verdict(st, now, rules)
+        if not self.clore_cfg(rules):
+            return 'gpu_off' if not ok and reason == 'off' else ''
+        if plat == 'salad' and reason != 'off':
+            return ''
+        import clore_rules as CL
+        live = [p for p, up in (('salad', ok), ('clore', self.clore_live(rules, st or {}))) if up]
+        move = CL.assign({jid: {'machine': plat, 'since': since}}, live, now, self.wake_cfg(rules)[1])
+        if jid not in move:
+            return ''
+        if move[jid] in ('salad', 'clore') or (move[jid] is None and (reason == 'warming' or self.clore_booting(rules, st or {}))):
+            return 'gpu_moved'
+        return 'gpu_off'
 
     def drain_bg(self, timeout: float = 30) -> None:
         """Дождаться фоновой уборки заданий на приёмнике (тесты, остановка сервиса)."""
         for t in list(getattr(self, '_bg', [])):
             t.join(timeout)
 
-    def _wait(self, sink, m, jid: str, progress, busy_s: float, poll_s: float, pickup_s: float, pair_max_s: float, tl=None) -> dict:
+    def _wait(self, sink, m, jid: str, progress, busy_s: float, poll_s: float, pickup_s: float, pair_max_s: float, tl=None, plat: str = 'salad', since: float | None = None,
+              human: bool = True) -> dict:
         """Ждать result.json: ход — по progress.json воркера; не взяли за pickup_s / не уложились в pair_max_s / машину выключили — снять задание
         (`cancel.json`) и `ExecutorUnavailable`. Пока ждём — продлеваем «занято» (автостоп не сработает)."""
         import jobs_proto as JP
         t0 = last_beat = t_pick = self.now()
+        since = t0 if since is None else since
         stage = None
         progress('pickup')                       # задание на машине, она его ещё не начала: страница честно пишет очередь, если машина доделывает заготовку (render_jobs.ahead_of)
         while True:
             now = self.now()
             if now - last_beat >= 15:
-                m.pulse(busy_s=busy_s)
+                self.pulse(m, m.rules(), busy_s, human)
                 last_beat = now
             try:
                 res = sink.get_json(f'{JP.PREFIX}/{jid}/result.json')
@@ -1895,17 +1994,17 @@ class SaladGpuExecutor(SceneExecutor):
                 why = 'gpu_timeout'
             else:
                 try:
-                    ok, reason = JP.machine_verdict(m.state(), now, m.rules())
+                    why = self._platform_gone(m, jid, plat, since, now)
                 except Exception:  # noqa: BLE001
-                    ok, reason = True, 'ready'
-                if not ok and reason == 'off':
-                    why = 'gpu_off'
+                    why = ''
             if why:
-                print(f'рендер: {why} через {elapsed:.0f} с — снимаю задание, запасной путь', flush=True)
+                print(f'рендер: {why} через {elapsed:.0f} с — снимаю задание, ' + ('отдаю другой площадке' if why == 'gpu_moved' else 'запасной путь'), flush=True)
                 try:
                     sink.put(f'{JP.PREFIX}/{jid}/cancel.json', json.dumps({'why': why, 'ts': now}).encode())
                 except JP.SinkError:
                     pass
+                if why == 'gpu_moved':
+                    raise _Moved()
                 raise self._gpu_unavailable(why)
             self.sleep(min(poll_s, 0.15) if stage == 'save' else min(poll_s, 0.3) if stage == 'C2' else poll_s)       # результат вот-вот: чаще (запросы на готовом соединении дешёвые)
 

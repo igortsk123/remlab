@@ -1946,6 +1946,182 @@ ok('контроль: не снятое задание — result.json есть,
 os.environ['FAKE_BLENDER'] = 'ok'
 os.environ.pop('FAKE_FRAME_S', None)
 
+# ═══ 14. две площадки (план render-salad-clore-01, часть 1): заказ → ОДНО задание у ОДНОЙ площадки
+import clore_rules as CL  # noqa: E402
+import jobs_purge as PG  # noqa: E402
+
+CLORE_ON = {'enabled': True, 'rental_hours': 2, 'order_grace_s': 0.3}
+
+
+def clore_order(**kw):
+    o = {'tag': 'render-1-1', 'ordered_at': time.time() - 200, 'ready_at': time.time() - 30, 'seen_at': time.time(), 'caps': {'frames': ['png', 'jpg']}}
+    o.update(kw)
+    return o
+
+
+class Two(FakeMachine):
+    """Машина с двумя площадками: состояние Salad как у `FakeMachine`, заказы Clore — в `state.clore`. `hook(self)` меняет мир по ходу заказа."""
+
+    def __init__(self, orders=(), clore=CLORE_ON, hook=None, **st):
+        super().__init__(**st)
+        self.rules_ = {'executor': dict(self.rules_['executor'], wake_on_order=True, wake_max_s=5), 'controller_stale_s': 300, 'ready_stale_s': 120,
+                       'day_cap_usd': 3.0, 'clore': clore}
+        self.st['clore'] = {'orders': list(orders)}
+        self.hook, self.kinds, self.turned = hook, [], []
+
+    def state(self):
+        if self.hook:
+            self.hook(self)
+        for o in self.st['clore']['orders']:
+            if o.get('ready_at'):
+                o['seen_at'] = time.time()
+        return super().state()
+
+    def pulse(self, busy_s=0.0, kind=None):
+        self.calls.append(busy_s)
+        self.kinds.append(kind)
+
+    def turn_on(self, by):
+        self.turned.append(by)
+        return 'отказ контроллера'
+
+
+def job_puts(sink):
+    return [(rel.split('/')[-2], rel.split('/')[-1]) for op, rel in sink.log if op == 'put' and rel.split('/')[-1] in CL.JOB_FILES.values()]
+
+
+def two(m, worker_file, progress=None):
+    """Заказ на двух площадках с одним воркером (берёт только `worker_file`). → (итог | исключение, sink, заказ-исполнитель)."""
+    sink = FakeSink()
+    ex = Exec(sink, m, PUBLIC)
+    before, RW.JOB_FILE = RW.JOB_FILE, worker_file
+    stop = threading.Event()
+    t = run_worker_thread(new_worker(sink), stop)
+    try:
+        out = ex.render(SNAP, os.path.join(TMP, 'o14'), progress or (lambda s: None))
+    except RE.ExecutorUnavailable as e:
+        out = e
+    finally:
+        stop.set()
+        t.join(5)
+        RW.JOB_FILE = before
+        ex.drain_bg()
+    return out, sink, ex
+
+
+ok('чьё задание: имена файлов площадок разные, воркер Salad по умолчанию берёт job.json', CL.JOB_FILES == {'salad': 'job.json', 'clore': 'job-clore.json'} and RW.JOB_FILE == 'job.json')
+ok('live: выключено, не готова, отметка протухла, аренда кончилась — не площадка; готовая свежая — площадка',
+   CL.live({'orders': [clore_order()]}, {'enabled': False, 'rental_hours': 2}, time.time(), 120) is None
+   and CL.live({'orders': [clore_order(ready_at=None)]}, CLORE_ON, time.time(), 120) is None
+   and CL.live({'orders': [clore_order(seen_at=time.time() - 500)]}, CLORE_ON, time.time(), 120) is None
+   and CL.live({'orders': [clore_order(ordered_at=time.time() - 3 * 3600)]}, CLORE_ON, time.time(), 120) is None
+   and CL.live({'orders': [clore_order()]}, CLORE_ON, time.time(), 120) is not None and CL.booting({'orders': [clore_order(ready_at=None)]}, CLORE_ON) is not None)
+
+m = Two([clore_order()], desired='off')
+out, sink, ex = two(m, 'job-clore.json')
+ok('Salad выключен, Clore готов: задание одно и только Clore (job-clore.json), Salad не будим, заказ помечен для аренды',
+   isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job-clore.json'] and m.turned == [] and 'order' in m.kinds and out['timing'].get('platform') == 'clore')
+
+m = Two([clore_order()])
+out, sink, ex = two(m, 'job.json')
+ok('готовы обе: задание одно, у Salad', isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job.json'] and out['timing'].get('platform') == 'salad')
+
+
+def salad_stopped_by_race(mm):
+    if mm.sink_ref and job_puts(mm.sink_ref[0]) and mm.st['desired'] == 'on':
+        mm.st['desired'] = 'off'
+        mm.st['clore'] = {'orders': [clore_order()]}
+
+
+class Watch(Two):
+    sink_ref: list = []
+
+
+class Seen(Exec):
+    def __init__(self, sink, machine, public):
+        super().__init__(sink, machine, public)
+        machine.sink_ref = [sink]
+
+
+_Exec, Exec = Exec, Seen
+m = Watch(hook=salad_stopped_by_race)
+out, sink, ex = two(m, 'job-clore.json')
+puts = job_puts(sink)
+old = puts[0][0] if puts else ''
+ok('гонку выиграл Clore после отправки на Salad: старое задание отменено, новое с новым номером — только Clore; кадры взяты из него',
+   isinstance(out, dict) and [n for _, n in puts] == ['job.json', 'job-clore.json'] and puts[0][0] != puts[1][0]
+   and f'{JP.PREFIX}/{old}/cancel.json' in sink.hist and f'{JP.PREFIX}/{old}/result.json' not in sink.hist and out['timing'].get('moved') == 1)
+
+
+def clore_gone_salad_up(mm):
+    if mm.sink_ref and job_puts(mm.sink_ref[0]) and mm.st['clore']['orders']:
+        mm.st['clore'] = {'orders': []}
+        mm.st['desired'] = 'on'
+
+
+m = Watch([clore_order()], hook=clore_gone_salad_up, desired='off')
+out, sink, ex = two(m, 'job.json')
+puts = job_puts(sink)
+ok('Clore сняли без результата, Salad уже годен — задание переезжает на Salad (отмена + новый номер)',
+   isinstance(out, dict) and [n for _, n in puts] == ['job-clore.json', 'job.json'] and puts[0][0] != puts[1][0] and f'{JP.PREFIX}/{puts[0][0]}/cancel.json' in sink.hist)
+
+
+def clore_gone(mm):
+    if mm.sink_ref and job_puts(mm.sink_ref[0]):
+        mm.st['clore'] = {'orders': []}
+
+
+m = Watch([clore_order()], hook=clore_gone, desired='off')
+out, sink, ex = two(m, 'job.json')
+ok('Clore сняли, а второй площадки нет — запасной путь (gpu_off), задание отменено и было одно',
+   isinstance(out, RE.ExecutorUnavailable) and out.code == 'gpu_off' and [n for _, n in job_puts(sink)] == ['job-clore.json']
+   and any(k.endswith('/cancel.json') for k in sink.hist))
+Exec = _Exec
+
+seen14 = {'n': 0}
+
+
+def boots(mm):
+    seen14['n'] += 1
+    o = mm.st['clore']['orders'][0]
+    if seen14['n'] > 3 and not o['ready_at']:
+        o['ready_at'] = time.time()
+
+
+m = Two([clore_order(ready_at=None)], hook=boots, desired='off', spent_usd=9.0)
+out, sink, ex = two(m, 'job-clore.json')
+ok('предел дня Salad исчерпан, машина Clore поднимается: ждём её, задание — одно, Clore', isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job-clore.json'] and m.turned == [])
+
+m = Two(desired='off', spent_usd=9.0)
+out, sink, ex = two(m, 'job-clore.json')
+ok('Salad не будет, Clore так и не заказан: после короткого ожидания запасной, заданий нет, заказ был помечен (контроллер мог заказать)',
+   isinstance(out, RE.ExecutorUnavailable) and job_puts(sink) == [] and 'order' in m.kinds)
+
+warm14 = lambda s: None  # noqa: E731
+warm14.warm = True
+m = Two([clore_order()], desired='off')
+out, sink, ex = two(m, 'job-clore.json', progress=warm14)
+ok('заготовка кадров на готовом Clore идёт, но заказом человека не помечается (аренду не продлевает)',
+   isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job-clore.json'] and set(m.kinds) == {None})
+
+OFF14 = dict(CLORE_ON, enabled=False)
+m = Two([clore_order()], clore=OFF14, desired='off')
+m.rules_['executor']['wake_on_order'] = False
+out, sink, ex = two(m, 'job-clore.json')
+ok('выключатель выкл: записи Clore не видны — gpu_off, заданий нет', isinstance(out, RE.ExecutorUnavailable) and out.code == 'gpu_off' and job_puts(sink) == [])
+m = Two([clore_order()], clore=OFF14)
+out, sink, ex = two(m, 'job.json')
+ok('выключатель выкл, Salad годен: как раньше — job.json, отметки без вида', isinstance(out, dict) and [n for _, n in job_puts(sink)] == ['job.json']
+   and set(m.kinds) == {None} and 'platform' not in out['timing'])
+
+# уборка приёмника знает оба имени задания
+s15 = FakeSink()
+s15.put(f'{JP.PREFIX}/cl1/job-clore.json', json.dumps({'v': JP.PROTO2, 'assets': [{'sha256': 'a' * 64}]}).encode())
+s15.put(f'{JP.PREFIX}/ab1/bundle-x.tgz', b'x')
+later = time.time() + 3600
+ok('брошенные отправки: каталог с job-clore.json — задание, не мусор', PG.aborted_jobs(s15, s15.ls(JP.PREFIX), later) == ['ab1'])
+ok('ассеты задания Clore не удаляются', 'a' * 64 in PG.live_refs(s15, s15.ls(JP.PREFIX)))
+
 shutil.rmtree(TMP, ignore_errors=True)
 print('итог:', 'чисто' if not BAD else f'ПРОВАЛЕНО {len(BAD)}: {BAD}')
 sys.exit(1 if BAD else 0)
