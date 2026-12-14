@@ -6,9 +6,14 @@ const q = new URLSearchParams(location.search);
 const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.json$/.test(v) && !v.startsWith('/') && !v.includes('..') ? v : dflt; };
 // Боевой тур /try (POKAZ_PROD ставит сервер): данные присылает сама страница тура внутри, pokaz.json нет.
 const PROD = window.POKAZ_PROD || null;
-const S = {lang: (PROD ? PROD.lang : q.get('lang')) === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
+const LANG_KEY = 'remlab-lang';   // тот же ключ, что у страниц загрузки: выбранный там язык действует и здесь
+function vybran() { try { return localStorage.getItem(LANG_KEY); } catch (e) { return null; } }
+// адрес → ручной выбор → язык телефона (его читает сервер), TG 3329
+function yazykPriOtkrytii() { const a = q.get('lang'); return !PROD || a === 'ru' || a === 'en' ? a : vybran() || PROD.lang; }
+const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
+if (PROD && !q.get('lang') && S.lang !== PROD.lang) { const u = new URL(location.href); u.searchParams.set('lang', S.lang); history.replaceState(null, '', u); }
 
 function el(tag, props, ...kids) {
   const n = document.createElement(tag);
@@ -170,16 +175,19 @@ function drawResult() {              // экран результата /try: л
   list.src = PROD ? new URL(location.pathname.replace(/\/+$/, '') + '/source?k=' + encodeURIComponent(q.get('k')), location.origin).href : D.list;
   list.alt = t('list');
   $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');
-  document.querySelectorAll('#reslang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
   const fr = $('resplan');
   if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; const u = new URL(src3d()); u.searchParams.set('vid', 'plan'); u.searchParams.set('chist', '1'); fr.src = u.href; }
 }
+
+const otmetitYazyk = () => document.querySelectorAll('#reslang button, #lang3d button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
 
 function draw() {
   const r = room(), all = D.komnaty.flatMap(items), res = S.ekran === 'rezultat';
   document.documentElement.lang = S.lang; document.title = t('title');
   $('res').hidden = !res; $('app').hidden = res;
+  otmetitYazyk();
   if (res) return drawResult();
+  if (S.ustarel) return zanovo();
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
   $('share').firstElementChild.textContent = t('share');
@@ -216,7 +224,22 @@ function staryj(plan) {              // прежний тур со всеми и
 $('do').onclick = () => naEkran('rezultat');
 $('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
-$('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
+function smenitYazyk(e) {
+  const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l;
+  try { localStorage.setItem(LANG_KEY, l); } catch (x) { /* без хранилища выбор живёт в адресе */ }
+  const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u);
+  if (!PROD) return draw();
+  if (D && S.ekran !== 'rezultat') return zanovo();
+  if (!D) return zanovo();
+  S.ustarel = true; draw();           // «План до»: надписи сразу, комнату перегрузим по возвращении
+}
+function zanovo() {                  // боевой: названия и цены на новом языке знает только страница тура — грузим её заново, старые цифры не показываем
+  S.ustarel = false; if (D) q.set('komnata', room().id);
+  D = K = null; gotovo = false; clearTimeout(S.zhdat);
+  for (const id of ['tabs', 'flat', 'title', 'sub', 'list']) $(id).replaceChildren();
+  zapusk();
+}
+$('reslang').onclick = $('lang3d').onclick = smenitYazyk;
 for (const box of document.querySelectorAll('.sel')) {
   const btn = box.firstElementChild, ul = box.lastElementChild;
   btn.onclick = () => (ul.hidden ? otkryt(box) : zakryt());
@@ -241,7 +264,7 @@ $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; 
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('veil').hidden = true; $('card').hidden = true; } });
 function ssylka() {                  // боевой: ссылка покупателя (без ключа правки и служебного)
   if (!PROD) return location.href;
-  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); u.searchParams.set('lang', S.lang); return u.href;
+  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); return u.href;   // без языка: у покупателя — по его телефону (TG 3329)
 }
 $('share').onclick = async () => {
   try { if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({title: document.title, url: ssylka()}); else { await navigator.clipboard.writeText(ssylka()); toast(t('copied')); } } catch (e) { if (e.name !== 'AbortError') toast(ssylka()); }
@@ -281,6 +304,7 @@ function prishli(d) {                 // состав квартиры от ст
 }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
   S.tab = S.tab || 'interyer';
+  $('share').firstElementChild.textContent = t('share'); otmetitYazyk();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
   fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;

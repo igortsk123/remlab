@@ -78,6 +78,22 @@ describe("слой показа /try", () => {
     for (const sel of [".pokaz-vid #vOtherTop", ".pokaz-vid .tr-src2 > .s"]) expect(c.vidCss, sel).toContain(sel);
   });
 
+  it("боевой тур: комната без 3D подписана понятно, цена есть в карточке предмета и без ценников (телефон)", () => {
+    const ceny: number[] = [];
+    const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} },
+      outcomeTxt: (id: string) => (id === "living-1" ? "не разобрана" : "нет входа"),
+      vwRotPlace: (...a: unknown[]) => { ceny.push(a[7] as number); return null; } };
+    const stranica = { window: win, document: { documentElement: { classList: { add: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search: "" },
+      addEventListener: () => {}, setInterval: () => 0, LANG: "ru", unreadShort: () => "не разобрана", unreadTxt: () => "Не удалось разобрать эту комнату на плане",
+      vwItemAt: () => ({}), skuOf: () => ({ price: 17990 }), VW: { sel: 0 } };
+    new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
+    expect(win.outcomeTxt("living-1")).toBe("в 3D без мебели");
+    expect(win.outcomeTxt("hall-1")).toBe("нет входа");
+    win.vwRotPlace(null, null, 4, [], [], null, null, 0);
+    win.vwRotPlace(null, null, 4, [], [], null, null, 5);
+    expect(ceny).toEqual([17990, 5]);
+  });
+
   it("переходник вставляется один раз и при повторе заменяется", () => {
     const tour = "<html><head></head><body><p>тур</p></body></html>";
     const raz = vstavitVid(tour, c);

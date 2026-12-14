@@ -114,6 +114,21 @@
     }, true);
   }
 
+  // Комната без мебели на чертеже: страница пишет «не разобрана», хотя план прочитан и мебель на нём нарисована — не построена комната в 3D. Так и говорим.
+  var ishod = window.outcomeTxt;
+  if (typeof ishod === 'function') window.outcomeTxt = function () {
+    var t = ishod.apply(this, arguments);
+    if (typeof unreadShort === 'function' && t === unreadShort()) return en() ? 'not in 3D' : 'в 3D без мебели';
+    if (typeof unreadTxt === 'function' && t === unreadTxt()) return en() ? 'We couldn’t build this room in 3D, so it has no furniture' : 'Не получилось построить эту комнату в 3D — мебель в неё не поставили';
+    return t;
+  };
+  // Цена в карточке выделенного предмета: страница берёт её из ценника предмета, а на телефоне ценников нет — берём из самого товара.
+  var karta = window.vwRotPlace;
+  if (typeof karta === 'function') window.vwRotPlace = function (box, fr, pad0, kept, all, hit, underHint, pr) {
+    var it = !pr && typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null;
+    return karta.call(this, box, fr, pad0, kept, all, hit, underHint, pr || (it && +(skuOf(it) || {}).price) || 0);
+  };
+
   // Боевой тур /try (?dannye=1): состав квартиры оболочке — из самой страницы тура, тем же кодом цен и названий, что в её списке.
   var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false, ushli = false;
   function predmetyIz(v, zhivye) {

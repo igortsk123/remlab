@@ -394,4 +394,25 @@ test("язык: браузер → переключатель → сохранё
   await page.goto(`${TRIAL_BASE}/try/${"Z".repeat(22)}?lang=ru`); // адрес главнее сохранённого
   await expect(page.getByRole("heading", { name: "Тур не найден" })).toBeVisible();
 });
+
+test("тур: язык по телефону, переключатель поверх 3D, ручной выбор главнее (TG 3329)", async ({ page, request }) => {
+  const id = await upload(page, BEZ_RAZMEROV, "ru");
+  const k = new URL(page.url()).searchParams.get("k")!;
+  const lease = await claim(request, id);
+  await publish(request, lease, "awaiting_check");
+  await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
+  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Открыть тур" })).toBeVisible({ timeout: 10_000 });
+  const tour = `${TRIAL_BASE}/try/${id}/tour/?k=${k}`;
+  const knopka = (name: string) => page.locator("#lang3d").getByRole("button", { name });
+  await page.goto(tour);
+  await expect(knopka("RU")).toHaveAttribute("aria-pressed", "true"); // браузер русский, языка в адресе нет
+  await knopka("EN").click();
+  await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/[?&]lang=en/);
+  await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached();
+  await page.goto(tour);
+  await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true"); // выбор запомнен
+  await page.goto(`${tour}&lang=ru`);
+  await expect(knopka("RU")).toHaveAttribute("aria-pressed", "true"); // адрес главнее выбора
+});
 });
