@@ -408,6 +408,20 @@ def test_ischerpavshij_peredelki_ne_zabytyj(tmp_path):
     assert (s['okonchatelno'], s['zabyto']) == (1, 0), s
 
 
+def test_u_okonchatelnogo_braka_vidna_prichina(tmp_path):
+    """Директор 14.12 (otvet-62): «брак окончательный» без причины последнего отказа не читается."""
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n' + GOD + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'))
+    popytki = [{'prichina': PV.tekst_popytki('forma', 'dyra', 'povtor_koda', f'x{i}', 0.0, 'проба')} for i in range(3)]
+    for nomer in (BRAK, GOD):
+        pasport(tmp_path / 'progon-2', nomer, FORMA_BRAK, 'ne_gotovo', popytki=popytki, t=1_600_000_000)
+    html = sobrat(n, tmp_path)[1]
+    brak = ryad(html.split('<section data-k=k1>')[1], BRAK)
+    assert 'Брак окончательный (переделок 3): ' in brak and brak.split('Брак окончательный (переделок 3): ')[1].split('</div>')[0].strip(), brak
+    assert 'Брак окончательный' not in ryad(html.split('<section data-k=k1>')[1], GOD)                # годный в этом конвейере — не брак
+
+
 def test_fajl_statusov_chitaetsya_stranicej_i_budit_storozha(tmp_path):
     n = nastrojka(tmp_path)
     (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')

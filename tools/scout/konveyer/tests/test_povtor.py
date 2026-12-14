@@ -481,3 +481,13 @@ def test_predel_peredelok_na_tovar_po_vsem_konvejeram(tmp_path, monkeypatch):
 def test_kod_posle_slova_brak_uznayotsya(kod):
     """14.12: шаг постановки пишет «брак: <код>: …» — такие отказы молча уходили в «причина вне словаря» и не переделывались."""
     assert V.klassificirovat('forma', f'брак: {kod}: форма: проверка не пройдена', {}) == kod
+
+
+@pytest.mark.parametrize('put,dop,probnaya', [('k5-proba1', None, True), ('kodom-proba/progon2', None, True), ('k5-s1', {'proba': True}, True), ('k5-s1', {}, False)])
+def test_popytki_probnyh_papok_v_schet_ne_idut(tmp_path, put, dop, probnaya):
+    papka = tmp_path / put / NOMER.replace(':', '_', 1)
+    papka.mkdir(parents=True)
+    (papka / 'pasport.json').write_text(json.dumps({'nomer': NOMER}), encoding='utf-8')
+    if dop is not None:
+        (tmp_path / put / 'dop.json').write_text(json.dumps(dop), encoding='utf-8')
+    assert len(SCH.pasporta_tovara(NOMER, [str(tmp_path / put)])) == (0 if probnaya else 1)

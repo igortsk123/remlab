@@ -27,10 +27,24 @@ def vse_papki_konvejerov(nastrojka: str | None = None) -> list:
     return sorted({p for k in klyuchi for p in papki_konvejera(k)})
 
 
+def probnaya(papka: str) -> bool:
+    """Папка пробы (имя или имя родителя с «proba»: k5-proba1, kodom-proba/progon — либо `dop.proba`): её попытки в счёт переделок товара не идут.
+    `--potolok` в паспорте не записан; в боевые папки такие прогоны не пускает `run.proba_v_boevuyu`."""
+    if any('proba' in c for c in os.path.normpath(papka).split(os.sep)[-2:]):
+        return True
+    try:
+        with open(os.path.join(papka, 'dop.json'), encoding='utf-8') as f:
+            return json.load(f).get('proba') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def pasporta_tovara(nomer: str, papki: list) -> list:
-    """Паспорта одного товара из папок прогонов; битый или чужой файл — мимо."""
+    """Паспорта одного товара из боевых папок прогонов; пробы, битый или чужой файл — мимо."""
     out = []
     for d in papki:
+        if probnaya(d):
+            continue
         try:
             with open(os.path.join(d, nomer.replace(':', '_', 1), 'pasport.json'), encoding='utf-8') as f:
                 out.append(json.load(f))

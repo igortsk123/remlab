@@ -1058,7 +1058,7 @@ def syraya(v: dict) -> bool:
     return src.endswith('glb_syroy.glb') and not (v.get('postavlena') or v.get('forma') or v.get('gotovaya'))
 
 
-def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '') -> str:
+def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: bool, metka: str = '', peredelok: int = 0) -> str:
     """Карточка: фото товара + одна окончательная модель + пометка «годен / брак: почему / на проверке»."""
     vidimye = pokazat(t)
     vid = vid_tovara(vidimye)
@@ -1088,6 +1088,12 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         vid, znak = 'net', f'<span class="v net">{MODELI_NET_ZNACHOK if korobka(vidimye) else BEZ_KRASKI_ZNACHOK}</span>'
     if str(pochemu).startswith('Форма отклонена'):   # надпись сама говорит, что это брак: «Брак: Форма отклонена: …» не пишем
         slovo = ''
+    pas = t.get('pasport')
+    brak = (vidimye and vidimye[-1]['vid'] == 'brak') or vid == 'brak' or (vid == 'net' and pas and PV.pervyj_otkaz(pas))
+    if peredelok >= PV.MAX_PEREDELOK and vid not in ('ok', 'zhdet_dir') and brak:     # владелец TG 3586: больше не переделываем — причина на виду
+        if not pochemu and t['popytki']:
+            pochemu = prichina_otkaza(t['popytki'][-1])
+        slovo = f'Брак окончательный (переделок {peredelok}): '
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znak}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
@@ -1311,7 +1317,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         schet = {v: sum(x == v and n not in pustye for n, x in vidy.items()) for v in VIDY}
         schet['net'] += len(pustye)
         perepr = sum(bool(metka(n)) for n in tovary)
-        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n)) for n, t in s_modelyu]
+        html_ryady = [stroka(n, t, imya(n), out, kesh, szhimat and not tolko_novye, metka(n), peredelki.get(n, 0)) for n, t in s_modelyu]
         versii = [v for _, t in s_modelyu for v in pokazat(t) if not (v.get('bez_dozalivki') or v.get('zapas'))]
         itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=est, версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
@@ -1331,7 +1337,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {tovarov(len(bez))} (почему)</summary>'
-                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n)) for n, t in bez) + '</details>')
+                     + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n), peredelki.get(n, 0)) for n, t in bez) + '</details>')
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
