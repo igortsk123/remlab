@@ -96,7 +96,8 @@ def test_zerno_tekstury_menyaet_hesh_gen_a_pervaya_popytka_net(tmp_path, fayl):
     assert R.popytka_shaga(cfg, _tovar(tmp_path, seed_tekstury_plus=1)) == {'seed_tekstury_plus': 1}
 
 
-def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
+def _kraska_na_zerne(tmp_path, otvet):
+    """Подставной драйвер покраски: GLB и сводка, где воркер называет `tex_seed` = otvet(seed задания). → (запуски, красить(plus))."""
     zapuski = []
 
     def zapusk(cmd, *a):
@@ -108,6 +109,8 @@ def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, f'{K_}-1024-{seed}-0-tex.glb'), 'wb') as f:
             f.write(b'kraska' + seed.encode())
+        with open(os.path.join(out, 'summary-t.json'), 'w', encoding='utf-8') as f:
+            json.dump({'jobs': [{'sku': NOMER, 'status': 'done', 'metrics': otvet(int(seed))}], 'by_sku': {NOMER: {'status': 'done'}}}, f)
         return 0
 
     t = _tovar(tmp_path)
@@ -120,7 +123,14 @@ def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
         x = {'tovar': t, 'nomer': NOMER, 'k': K_, 'var': '', 'seed': 42, 'seed_kraski': K3.SEED_KRASKI + plus, 'rgba': rgba,
              'row': {'role': 'стул'}, 'forma': t.fayly['glb_forma'], 'dollary': 0.0}
         K3._krasit(kont, [x], 5.0)
-        return x['pokr']
+        return x
+
+    return zapuski, krasit
+
+
+def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
+    zapuski, vsyo = _kraska_na_zerne(tmp_path, lambda seed: {'tex_seed': 12345 + seed - 43})
+    krasit = lambda plus: vsyo(plus)['pokr']
 
     pervaya = krasit(0)
     assert pervaya and krasit(0) and [z[0] for z in zapuski] == ['43']              # та же форма и зерно — краска из прошлого запуска
@@ -128,6 +138,17 @@ def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
     assert [z[0] for z in zapuski] == ['43', '44'] and zapuski[0][1] != zapuski[1][1] and zapuski[0][2] == zapuski[1][2]
     with open(vtoraya, 'rb') as f:
         assert f.read() == b'kraska44'                                             # не прежний файл под новым именем
+
+
+@pytest.mark.parametrize('otvet', [{}, {'tex_seed': 12345}, {'tex_seed': None}])
+def test_obraz_bez_sdviga_zerna_ne_prinimaetsya_i_vtoroj_raz_ne_oplachivaetsya(tmp_path, otvet):
+    zapuski, krasit = _kraska_na_zerne(tmp_path, lambda seed: otvet)
+    assert krasit(0)['pokr']                                                      # обычная покраска сверки не требует
+    x = krasit(1)
+    assert x['pokr'] is None and 'образ без сдвига зерна' in x['bez_sdviga'] and len(zapuski) == 2
+    x = krasit(1)
+    assert x['pokr'] is None and 'образ без сдвига зерна' in x['bez_sdviga'] and len(zapuski) == 2
+    assert krasit(2)['bez_sdviga'] and len(zapuski) == 3                          # следующее зерно — новый запуск
 
 
 def _vorker():

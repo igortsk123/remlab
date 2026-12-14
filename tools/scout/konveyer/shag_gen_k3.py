@@ -40,6 +40,7 @@ ZHDET_PREDEL = 3              # «не дошёл» у ждущего машин
 ZHDET_MIN_S = 3 * 3600        # …И с первого прошло не меньше этого: часовой провал Salad не списывает всех ждущих разом (otvet-29 п.3)
 SEED_FORMY = 42
 SEED_KRASKI = 43
+ZERNO_GRAFA = 12345           # seed узла покраски в `comfy_vbmv_graph` воркера; переделка на зерне 43+N обязана вернуть tex_seed = 12345+N
 KARTA_PAINT = 'RTX 5090 (32 GB)'
 IMAGE_PAINT = G.IMAGE
 ENV_PAINT = ('PIXTEX_SHAPE_FROM=comfy-vbmv', 'PIXTEX_COMFY_QUANT=int8')
@@ -429,6 +430,37 @@ def _zapomnit_krasku(x: dict) -> None:
         json.dump({'forma_sha': K.sha_fayla(x['forma']), 'seed': x.get('seed_kraski', SEED_KRASKI)}, f)
 
 
+def _metka_bez_sdviga(x: dict) -> str:
+    return os.path.join(x['tovar'].papka, 'k3', x['k'] + '.bez-sdviga.json')
+
+
+def _zerno_ne_to(x: dict, svodki: list) -> str | None:
+    """Переделка «другое зерно текстуры»: воркер не назвал зерно или назвал не то (образ без сдвига) → причина словами, и отметка на диске, чтобы за это зерно не платить снова."""
+    sdvig = x.get('seed_kraski', SEED_KRASKI) - SEED_KRASKI
+    if not sdvig:
+        return None
+    gotovye = [j for s in svodki for j in s.get('jobs') or [] if j.get('sku') == x['nomer'] and j.get('status') == 'done']
+    otvet = (gotovye[-1].get('metrics') or {}).get('tex_seed') if gotovye else None
+    if otvet == ZERNO_GRAFA + sdvig:
+        return None
+    pochemu = f'образ без сдвига зерна: просили зерно графа {ZERNO_GRAFA + sdvig}, воркер назвал {otvet if otvet is not None else "ничего"}'
+    p = _metka_bez_sdviga(x)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({'forma_sha': K.sha_fayla(x['forma']), 'seed': x['seed_kraski'], 'pochemu': pochemu}, f)
+    return pochemu
+
+
+def _uzhe_bez_sdviga(x: dict) -> str | None:
+    """За эту форму и это зерно уже заплачено, а сдвига не было → та же причина без нового запуска."""
+    try:
+        with open(_metka_bez_sdviga(x), encoding='utf-8') as f:
+            o = json.load(f)
+        return o['pochemu'] if o['forma_sha'] == K.sha_fayla(x['forma']) and o['seed'] == x.get('seed_kraski', SEED_KRASKI) else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _zadanie_otrabotalo(svodki: list, nomer: str) -> bool:
     """Задание покраски этого товара дошло до машины и кончилось (упало, либо группа доработала без файла). Нет сводки (драйвер снят) или задание не запускалось — нет."""
     for s in svodki:
@@ -451,7 +483,9 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
     for x in tovary:
         x['pokr'] = _prezhnyaya_kraska(x)
         if not x['pokr']:
-            nado.append(x)
+            x['bez_sdviga'] = _uzhe_bez_sdviga(x)
+            if not x['bez_sdviga']:
+                nado.append(x)
     root = os.path.join(kontekst.papka_progona, 'k3-kraska')
     if nado:
         G.tolko_low(_dop(kontekst), 'k3_tier_kraski')
@@ -491,7 +525,11 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['pokr'] = hits[-1] if hits else None
             if x['pokr']:
-                _zapomnit_krasku(x)
+                x['bez_sdviga'] = _zerno_ne_to(x, svodki)
+                if x['bez_sdviga']:
+                    x['pokr'] = None                          # краска та же, что в прошлой попытке: в кэш переделки не кладём
+                else:
+                    _zapomnit_krasku(x)
         return vsego
     for z in sorted({x.get('seed_kraski', SEED_KRASKI) for x in nado}):     # зерно задаётся на запуск драйвера — переделки идут своими пачками
         _po_mashinam(kontekst, [x for x in nado if x.get('seed_kraski', SEED_KRASKI) == z], odna, G.clore_mashin(_dop(kontekst)) if clore else None)
@@ -646,7 +684,10 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     if krasit:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
-        if not x.get('pokr') and x.get('otkaz'):
+        if x.get('bez_sdviga'):
+            d = round(x.get('dollary', 0.0), 4)
+            rez[x['nomer']] = K.ne_provereno(f'gen к3: {x["bez_sdviga"]}; повторно за это зерно не плачу', chisla={'dollary': d}, dollary=d)
+        elif not x.get('pokr') and x.get('otkaz'):
             rez[x['nomer']] = _ne_pustili(x, next(t for t in tovary if t.nomer == x['nomer']))
         elif not x.get('pokr') and x.get('zhdet'):
             d = round(x.get('dollary', 0.0), 4)
