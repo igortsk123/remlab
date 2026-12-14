@@ -431,6 +431,7 @@ jobs:
       - run: python tools/scout/tests/test_scene_items_guard.py   # модель из галереи берётся; предмета нет в сцене — фото не снимаем и называем его
       - run: python tools/scout/tests/test_live_cam_snapshot.py   # заказ фото «как на экране»: live_cam — один кадр C1, в отпечатке, плохая камера — отказ (T-20261214)
       - run: python tools/scout/tests/test_mesh_cache_refresh.py   # кэш мешей службы берёт новую модель из галереи
+      - run: python tools/scout/tests/test_export_hermetic.py   # герметичный выгрузчик только со сторожем чтений; путь к мешу под сторожем чист (авария 14.12)
       - run: python tools/scout/tests/test_render_tint.py   # цвет рендера как в живой 3D: подкраска товара доходит до сцены, пресет — тон Neutral и небо (T-20261117-23)
       - run: python tools/scout/tests/test_match_luma.py   # нормировка яркости ответа «Улучшить» по входному рендеру (T-20261118-01/3)
       - run: python tools/scout/tests/test_tame_new_light.py   # приглушение «солнечных пятен» ответа «Улучшить» (T-20261118-05)

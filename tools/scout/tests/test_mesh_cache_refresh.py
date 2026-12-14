@@ -109,4 +109,24 @@ assert read(cache('p2')) == SAME_SIZE and read(cache('p2')[:-4] + '.reg') == b'c
 
 assert not [n for n in os.listdir(os.environ['SCENE3D_CACHE']) if '.tmp-' in n], 'остались временные файлы'
 tmp.cleanup()
+
+# ——— смена записи реестра меняет ключ кадра (так вход комнаты берёт меш: `render_input.assets_of` → `mesh_file` → sha256)
+import render_input as RI  # noqa: E402
+
+
+def key_part(sid: str) -> str:
+    out: list = []
+    RI._asset('mesh', f'mesh:{sid}', SI.mesh_file(sid), out)
+    return RI.sha(RI.canon(out))
+
+
+publish({'k1': 'aaaa'}, 4000)
+put(cache('k1'), OLD)
+put(gallery('k1'), OLD)
+before = key_part('k1')
+put(gallery('k1'), NEW)
+assert key_part('k1') == before, 'неопубликованное не должно менять ключ'
+publish({'k1': 'bbbb'}, 5000)
+assert key_part('k1') != before, 'реестр сменился, а ключ кадра прежний'
+
 print('passed: 11 случаев')

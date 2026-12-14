@@ -334,8 +334,12 @@ def _get_json(url: str, headers: dict | None = None, timeout: int = 60) -> dict:
 def gpu_class(MG, name: str, tier: str, fetch: Callable[[str, dict], dict] | None = None) -> tuple[str | None, float | None]:
     """Класс карты по имени → (id, ЖИВАЯ цена $/ч на тарифе). Снимок цен в rules/ устаревает (19.11: 4090 high $0,44 против $0,33). Нет класса/ответа — (None, None)."""
     try:
-        url = MG.API.split('/projects/')[0] + '/gpu-classes'
-        d = (fetch or (lambda u, h: _get_json(u, h)))(url, {'Salad-Api-Key': os.environ['SALAD_API_KEY']})
+        svoi = getattr(MG, 'gpu_items', None)          # площадка со своими ценами (Clore): за классами Salad не ходим и ключ Salad ей не шлём
+        if svoi:
+            d = {'items': svoi()}
+        else:
+            url = MG.API.split('/projects/')[0] + '/gpu-classes'
+            d = (fetch or (lambda u, h: _get_json(u, h)))(url, {'Salad-Api-Key': os.environ['SALAD_API_KEY']})
         for c in d.get('items') or []:
             if c.get('name') == name and c.get('id'):
                 price = None

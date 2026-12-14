@@ -123,7 +123,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     root = os.path.join(kontekst.papka_progona, 'k5-forma-zapusk')
 
     def odna(i, pachka):
-        suf = G._suffix(pachka[0]['k'], 70 + i)
+        suf = G._suffix(pachka[0]['k'], 70 + i) + ('c' if clore else '')   # «c»: заход на Clore в ту же минуту не читает папку Salad
         stage, out = K3._stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}')
         formy = _pustyshki(os.path.join(stage, 'forma-pustyshka'), pachka)
         potolok = ostatok * len(pachka) / len(nado)          # предела на товар нет (TG 6234)
@@ -134,8 +134,12 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
         for e in ENV_FORMA + ENV_PEREDACHA:
             klyuchi += ['--worker-env', e]
         vsego = K3._drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
+        net_mashiny = not clore and any(sv.get('stopped_by') == 'no_machine' for sv in G._svodki(out))
         for x in pachka:
             x['dollary'] += vsego / len(pachka)
+            x['net_mashiny'] = net_mashiny
+            if clore:
+                x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '*.sdecim.glb')), key=os.path.getmtime)
             if hits:
                 os.makedirs(os.path.dirname(x['dst']), exist_ok=True)
@@ -152,7 +156,11 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             rez[x['nomer']] = _proshla(x, x['dst'])
         else:
             d = round(x['dollary'], 4)
-            rez[x['nomer']] = K.ne_provereno('форма к5: TRELLIS.2 не вернул сетку (журнал k5-forma-zapusk)', dollary=d, chisla={'dollary': d})
+            pr = 'форма к5: TRELLIS.2 не вернул сетку (журнал k5-forma-zapusk)'
+            if x.get('net_mashiny'):                   # по этим словам run.py переводит пачку на Clore
+                pr += '; группа остановлена: no_machine'
+            rez[x['nomer']] = K.ne_provereno(pr, dollary=d, chisla={'dollary': d})
+        rez[x['nomer']].dollary_clore = min(round(x.get('dollary_clore', 0.0), 4), rez[x['nomer']].dollary)
     return rez
 
 

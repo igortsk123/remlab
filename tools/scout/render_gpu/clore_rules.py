@@ -15,6 +15,25 @@ Clore файлом `job-clore.json` (запечённый воркер Salad е�
 import copy
 
 OFF = {'enabled': False}
+# чьё задание: Salad берёт `job.json`; воркер на Clore запускается с `JOB_FILE` и видит только свой файл — двух хозяев у задания нет
+JOB_FILES = {'salad': 'job.json', 'clore': 'job-clore.json'}
+
+
+def live(state: dict, rules: dict, now: float, stale_s: float) -> dict | None:
+    """Запись заказа Clore, чья машина готова СЕЙЧАС (была готова, отметка не протухла, аренда не кончилась), или None; выключено — None."""
+    if rules.get('enabled') is not True:
+        return None
+    for o in (state or {}).get('orders') or []:
+        if o.get('ready_at') and now - o.get('seen_at', o['ready_at']) <= stale_s and now < o['ordered_at'] + rules['rental_hours'] * 3600:
+            return o
+    return None
+
+
+def booting(state: dict, rules: dict) -> dict | None:
+    """Заказанная и ещё не готовая машина Clore (её стоит дождаться) или None."""
+    if rules.get('enabled') is not True:
+        return None
+    return next((o for o in (state or {}).get('orders') or [] if not o.get('ready_at')), None)
 
 
 def cost_usd(rules: dict, minutes: float, price_h: float) -> float:

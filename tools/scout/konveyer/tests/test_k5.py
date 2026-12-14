@@ -78,6 +78,31 @@ def test_forma_bez_setki_ne_provereno(tmp_path):
     assert r.status == 'ne_provereno' and 'не вернул сетку' in r.prichina
 
 
+def test_salad_ne_dal_mashinu_forma_k5_uhodit_na_clore(tmp_path):
+    from tools.scout.konveyer import vzamen_clore as VZ
+    komandy, stroki = [], []
+
+    def zapusk(cmd, log, env, cwd):
+        if '--stop-only' in cmd:
+            return 0
+        komandy.append(cmd)
+        out = cmd[cmd.index('--out') + 1]
+        os.makedirs(out, exist_ok=True)
+        if not any(str(c).endswith('clore_driver.py') for c in cmd):
+            with open(os.path.join(out, 'summary-g.json'), 'w', encoding='utf-8') as f:
+                json.dump({'stopped_by': 'no_machine', 'cost_usd_est': 0, 'jobs': []}, f)
+            return 1
+        with open(os.path.join(out, K_ + '-clean-official-x2.sdecim.glb'), 'wb') as f:
+            f.write(b'forma')
+        return 0
+
+    t, k = _sreda(tmp_path, zapusk)
+    k.dop.update({'ploshchadka': 'salad', 'koshelek_clore': 5.0, 'stroka_direktoru': stroki.append})
+    st = [type('S', (), {'nomer': NOMER, 'tovar': t})()]
+    r = R._vyzvat_paket(F5.run_paket, st, k, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='forma_t2'))[NOMER]
+    assert r.status == 'proshla' and r.chisla['vzamen'] and len(komandy) == 2 and not stroki, (r, komandy)
+
+
 def test_bez_formy_pokraska_k3_ne_zovetsya(tmp_path, monkeypatch):
     t, k = _sreda(tmp_path, lambda *a: 0)
     monkeypatch.setattr(K3, 'run_paket', lambda *a: (_ for _ in ()).throw(AssertionError('к3 заказал бы Hunyuan')))

@@ -15,6 +15,7 @@
   набралось столько не из main без правок — отказ (код выхода 5); меньше — проба из ветки, в сводке `proba_ne_s_main`. Тариф — только low (код выхода 2). Числа — rules/konvejery-75.json.
 • Потолок денег `--potolok` (долл., на папку прогона; поверх него — общий на конвейер по всем папкам, для любого платного прогона): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
+• ПРОБА (`--potolok` > 0 или `dop.proba`) не пишет в боевые папки `~/remlab-logs/konveyer-75`: отказ до первой записи, пробуют на копии (`proba_v_boevuyu`).
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
 • Замок по СПИСКУ (`zamok.py`): товар того же конвейера (имя файла шагов) не считается двумя прогонами сразу даже из разных папок — отказ, код выхода 3.
   Без замка: `--suho`, `--potolok 0` (платить нечем) и `dop.zamok_tovarov = false`.
@@ -73,6 +74,7 @@ from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
+BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # папки, паспорта из которых читает страница конвейеров
 PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
 KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4', 'shagi-k4-bez-chastej': 'k4'}
 
@@ -715,7 +717,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
         t0 = time.time()
-        zamena = (lambda *a: VZ.zamenit(*a, log=log)) if imya == 'gen' else None       # Salad не дал машину → та же пачка на Clore (P-072)
+        zamena = (lambda *a, sh=imya: VZ.zamenit(*a, log=log, shag=sh)) if imya in VZ.KLYUCHI else None   # Salad не дал машину → та же пачка на Clore (P-072)
         otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst, zamena)
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
@@ -1080,11 +1082,54 @@ def _s_dengami(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | No
         return _vypolnit(nomera, kontekst, cfg, podmena, log)
 
 
+@contextlib.contextmanager
+def potolok_clore_v_srede(kontekst: K.Kontekst, SREDA_POTOLKA_CLORE: str = 'CLORE_POTOLOK_SERII'):
+    """Явный `--potolok` — драйверу Clore (он отдельный процесс) остаток потолка папки: по нему он не берёт новых машин и снимает живую. Без ключа — ничего.
+
+    Остаток считается заново перед КАЖДЫМ запуском (`PM.PERED_ZAPUSKOM`). Внутри одного пакетного шага паспорта ещё не переписаны — поэтому драйвер пишет
+    траты машин в журнал, и берётся большее из «паспорта сейчас» и «паспорта на входе + журнал»."""
+    if kontekst.potolok_serii is None:
+        yield
+        return
+    papka = kontekst.papka_progona
+    zhurnal = os.path.join(papka, f'clore-potolok-{os.getpid()}.txt')
+    with contextlib.suppress(OSError):
+        os.unlink(zhurnal)
+
+    def po_pasportam() -> float:
+        return potracheno_v_papke(papka) + potracheno_clore_v_papke(papka)
+
+    vhod = po_pasportam()
+
+    def svezhij(sreda: dict) -> None:
+        try:
+            with open(zhurnal, encoding='utf-8') as f:
+                mashiny = sum(float(s) for s in f.read().split())
+        except FileNotFoundError:
+            mashiny = 0.0
+        sreda[SREDA_POTOLKA_CLORE] = f'{max(0.0, kontekst.potolok_serii - max(po_pasportam(), vhod + mashiny)):.3f}'
+        sreda['CLORE_POTOLOK_ZHURNAL'] = zhurnal
+
+    klyuchi = (SREDA_POTOLKA_CLORE, 'CLORE_POTOLOK_ZHURNAL')
+    bylo = {k: os.environ.get(k) for k in klyuchi}
+    svezhij(os.environ)
+    PM.PERED_ZAPUSKOM.append(svezhij)
+    try:
+        yield
+    finally:
+        PM.PERED_ZAPUSKOM.remove(svezhij)
+        for k, v in bylo.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
     itogi = [0, {}]
     platnyj = not kontekst.suho and (kontekst.potolok > 0 or kontekst.clore_platno) and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
-    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
+    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona), potolok_clore_v_srede(kontekst):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         ranshe_clore = kontekst.potracheno_clore = potracheno_clore_v_papke(kontekst.papka_progona)
@@ -1150,6 +1195,18 @@ def chitat_listy(put: str | None) -> list:
     return sorted(d) if isinstance(d, (dict, list)) else []
 
 
+def proba_v_boevuyu(papka: str, potolok: float | None, dop: dict) -> str:
+    """Почему проба не пустится в эту папку; '' — можно. Проба — `--potolok` больше нуля (денежный предел ставят только пробам, TG 6234) или `dop.proba`.
+    Страница берёт самый свежий паспорт товара: проба в боевой папке пересчитывает и прячет уже годную модель (14.12, товар 473120, проба новой группы частей)."""
+    if not (dop.get('proba') is True or (potolok is not None and potolok > 0)):
+        return ''
+    koren, cel = os.path.realpath(BOEVYE), os.path.realpath(papka)
+    if os.path.commonpath([koren, cel]) != koren:
+        return ''
+    return (f'проба не пишет в боевые папки конвейера ({koren}): скопируйте папки нужных товаров в свою папку и запускайте на копии; '
+            'это не проба — запускайте без --potolok')
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Конвейер 75: одна команда на список номеров.')
     ap.add_argument('--spisok', help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
@@ -1172,6 +1229,9 @@ def main(argv=None) -> int:
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
         dop = chitat_dop(a.dop)
+        if pochemu := proba_v_boevuyu(a.papka, a.potolok, dop):
+            print('ОТКАЗ:', pochemu, file=sys.stderr)
+            return 2
         dop['put_shagov'] = str(a.shagi or '')                      # по нему шаг формы берёт решения человека своего конвейера
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
@@ -1202,7 +1262,8 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop,
+                          potolok_serii=None if a.potolok is None else potolok)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except tarif.TarifVyshe as e:

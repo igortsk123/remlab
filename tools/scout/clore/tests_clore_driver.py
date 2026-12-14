@@ -259,12 +259,14 @@ finally:
 os.environ.pop('SALAD_ALERT_FILE', None)
 
 
-def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05'):
+def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
+           potolok=None, c=None, mashin=1, predel_min=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
-    c = FakeClore(k, zagruzka_s=zagruzka_s)
-    c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
+    if c is None:
+        c = FakeClore(k, zagruzka_s=zagruzka_s)
+        c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
     if cancel_ne_prohodit:
         def ne(oid):
             c.cancels.append(oid)
@@ -273,8 +275,8 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     FakeGW.stoit, FakeGW.bases = False, []
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200,
-                         mashina_kw=dict(ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min,
+                         mashina_kw=dict(mashin=mashin, ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
 
@@ -294,10 +296,74 @@ ok('деньги серию не обрывают: берутся все 3 за�
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
+print('[3п] явный потолок денег серии (директор 14.12, перерасход пробы 0,393 при разрешённых 0,2): ≥ потолка — новых не берём, живую снимаем')
+r = seriya(po_serveru={7: 10 ** 9})                                 # без потолка: первая не развернулась, взята вторая — мерка для потолков ниже
+pervaya = r.a.popytki[0]['usd']
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya + 0.05)          # первая съела почти всё: остаток меньше комиссии заказа
+ok('вторая машина при исчерпанном потолке не заказывается', r.servery == [7] and r.c.cancels == [501] and len(r.a.popytki) == 1, f'{r.servery} {r.a.popytki} {pervaya}')
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya / 2)
+ok('живую машину снимают, дойдя до потолка, и другую не берут', r.servery == [7] and r.c.cancels == [501] and [o['id'] for o in r.c.orders] == [1]
+   and r.a.popytki[0]['prichina'] == 'potolok_deneg' and r.a.popytki[0]['usd'] <= pervaya / 2 + 0.05, f'{r.servery} {r.a.popytki}')
+r = seriya(po_serveru={7: 10 ** 9}, potolok=50.0)
+ok('потолок с запасом — замена идёт как без него', r.rc == 0 and r.servery == [7, 8], f'{r.rc} {r.servery}')
+os.environ['CLORE_POTOLOK_SERII'] = f'{pervaya / 2:.3f}'              # так потолок приходит от конвейера (run.py --potolok)
+try:
+    r = seriya(po_serveru={7: 10 ** 9})
+    ok('потолок из среды действует так же', r.servery == [7] and r.a.popytki[0]['prichina'] == 'potolok_deneg', f'{r.servery} {r.a.popytki}')
+    os.environ['CLORE_POTOLOK_SERII'] = '0.000'
+    r = seriya()
+    ok('остаток потолка 0 — ни одного заказа', r.servery == [] and r.rc == 1, f'{r.servery}')
+    os.environ['CLORE_POTOLOK_SERII'] = 'mnogo'
+    try:
+        seriya()
+        upalo = False
+    except ValueError:
+        upalo = True
+    ok('нечисло в потолке — не заказываем молча без потолка', upalo)
+finally:
+    os.environ.pop('CLORE_POTOLOK_SERII', None)
+
+z = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True, potolok=50.0, mashin=2)          # снятие зависло: заказ жив и тратит
+z2 = seriya(papka=z.papka, k=z.k, c=z.c, potolok=50.0, mashin=2)
+ok('под потолком машина одна: пока снятие первой зависло, следующий прогон не заказывает (mashin=2)', len(z2.c.bodies) == 1 and z2.rc == 1, f'{z2.servery}')
+z3 = seriya(papka=z.papka, k=z.k, c=z.c, mashin=2)
+ok('без потолка вторую машину конвейеру можно, как было', len(z3.c.bodies) == 2, f'{z3.servery}')
+put_zh = os.path.join(tempfile.mkdtemp(prefix='zh-'), 'zh.txt')
+os.environ['CLORE_POTOLOK_ZHURNAL'] = put_zh
+try:
+    r = seriya(po_serveru={7: 10 ** 9})
+finally:
+    os.environ.pop('CLORE_POTOLOK_ZHURNAL', None)
+stroki = [float(x) for x in open(put_zh, encoding='utf-8').read().split()]
+ok('траты каждой машины пишутся в журнал потолка', len(stroki) == 2 and abs(sum(stroki) - sum(p['usd'] for p in r.a.popytki)) < 0.003, f'{stroki} {r.a.popytki}')
+
+print('[3ч] части на Clore: сервер с быстрым входом под тяжёлый образ, свой предел развёртывания; сервер без цены (директор 14.12, otvet-55 §2)')
+bystryj = server(31, cena=9)
+medlennyj = dict(server(32, cena=4), specs={**server(32)['specs'], 'net': {'down': 400, 'up': 400}})
+mp = tempfile.mkdtemp(prefix='cd-')
+ok('образ 17,4 ГиБ: по замеру входа не успевает за 3 мин — не берём, хоть и дешевле; без предела берём дешёвый',
+   D.vybrat_server([bystryj, medlennyj], papka=mp, obraz_gib=17.4, za_min=3)['id'] == 31 and D.vybrat_server([bystryj, medlennyj], papka=mp)['id'] == 32,
+   str([D.vhod_mbit(x)['vhod'] for x in (bystryj, medlennyj)]))
+r = seriya(zagruzka_s=10 ** 9, predel_min=9)
+ceny = {s['id']: D.CA.cena_v_sutki(s) / 24.0 for s in r.c.marketplace()}
+minut = (r.a.popytki[0]['usd'] - D.KOMISSIYA_USD) / ceny[r.a.popytki[0]['server']] * 60
+ok('предел частей в настройках — 9 мин: заказ короче 10 мин без комиссии Clore', D.nastrojki()['chasti_zagruzka_max_min'] == 9 == D.CHASTI_ZAGRUZKA_MIN)
+ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 8 <= minut < 10,
+   f'{r.servery} {minut:.1f}')
+ok('за короткий предел в общий чёрный список не пишем', not set(r.servery) & set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
+bez_ceny = dict(server(33), price={})
+try:
+    D.CloreMashina(FakeClore(Chasy()), bez_ceny, IMG, 1.0, 'x', papka=mp)
+    otkaz = ''
+except D.CloreOtkaz as e:
+    otkaz = str(e)
+ok('сервер без цены — понятный отказ, а не TypeError; отбор и описание на нём не падают', 'нет цены' in otkaz and D.vybrat_server([bez_ceny], papka=mp) is None
+   and 'цены нет' in D.opisanie(bez_ceny, {}), otkaz)
+
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 
 
-def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, smert_s=None, osnova='k5'):
+def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, smert_s=None, osnova='k5', potolok=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     papka = papka or os.path.join(tmp, 'clore')
@@ -309,7 +375,7 @@ def derzhim(papka=None, c=None, k=None, ssh=None, suffix='t1', derzhat=True, sme
     storozha: list = []
     kw = dict(ssh_factory=ssh, papka=papka, storozh_start=storozha.append, gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test',
               say_fn=lambda *x: None, puls=False, osnova=osnova, mashin=1, derzhat=derzhat)
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, mashina_kw=kw, hf_head=lambda p, t: 200)
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, mashina_kw=kw, hf_head=lambda p, t: 200, potolok_serii=potolok)
     sp = os.path.join(tmp, 'out', f'summary-{D.name_of(a)}.json')
     s = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
     sost = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(papka, 'zakaz-*.json')))]
@@ -352,6 +418,17 @@ ok('сторож снимает держимую, только если Clore п
    and r6.c.cancels == [501], f'{r6.c.cancels}')
 def sost_put(r):
     return glob.glob(os.path.join(r.papka, 'zakaz-*.json'))[0]
+
+
+# потолок денег сильнее «держать» (otvet-55 §2): иначе машина живёт дальше потолка
+trata = derzhim().s['cost_usd_est']
+r7 = derzhim(potolok=round(max(0.11, trata - 0.005), 3))
+ok('развернулась, держать просили, остаток меньше трат — машина СНЯТА, не оставлена', r7.c.cancels == [501] and r7.sost[0]['snyat'] and not r7.sost[0]['svobodna']
+   and not r7.s.get('derzhim') and r7.a.popytki[0]['prichina'] == 'potolok_deneg', f'{trata} {r7.c.cancels} {r7.sost[0]["svobodna"]} {r7.a.popytki}')
+r8 = derzhim(potolok=round(trata + 0.01, 3))
+ok('остатка не хватает на простой до сторожа — тоже снимаем', r8.c.cancels == [501] and r8.sost[0]['snyat'], f'{trata} {r8.c.cancels} {r8.a.popytki}')
+r9 = derzhim(potolok=50.0)
+ok('потолок с запасом — держим, как без него', r9.c.cancels == [] and r9.sost[0]['svobodna'] and r9.s.get('derzhim'), f'{r9.c.cancels}')
 
 
 r7 = derzhim()
@@ -472,6 +549,77 @@ D.zapisat_json(p, {**st, 'order_id': None, 'server': 7, 't0': k(), 'snyat': Fals
 D.tronut(p + '.puls')
 os.utime(p + '.puls', (k() - 700, k() - 700))
 ok('номера в состоянии нет — находит по серверу и снимает только свой', D.storozh(p, c, clock=k, sleep=k.sleep) == 0 and c.cancels == [501] and [o['id'] for o in c.orders] == [1], str(c.cancels))
+
+print('[5] «части» (общий набор kit_driver) на Clore: тот же parts_trial, карта 4090, ключ Salad никуда не уходит')
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, '..', 'salad', 'parts')))
+import kit_driver as KD  # noqa: E402
+import kit_worker as KW  # noqa: E402
+import parts_trial as PT  # noqa: E402
+
+PT.check_faces = lambda glb, faces: {'count_ok': True, 'order_ok': True, 'adj_agree': 1.0}      # настоящая мерка — в test_shag_chasti
+
+
+class PartsGW(FakeGW):
+    def call(self, method, path, body=None, timeout=60, raw=False):
+        if path == '/health':
+            self.n += 1
+            return 200, {'phase': 'ready' if self.n >= 3 else 'loading', 'version': 'v', 'model': 'partllm', 'load_s': 1}
+        if path == '/run':
+            self.jobs[body['job_id']] = 'done'
+            return 202, {}
+        if path.startswith('/job/'):
+            return 200, {'state': 'done', 'results': [{'rc': 0, 'sec_cold': 5, 'n_parts': 3}]}
+        if path.startswith('/file/'):
+            return 200, b'FAJL'
+        return 404, {}
+
+
+class SaladMG(BaseMG):
+    API = 'https://salad.invalid/projects/p'
+
+    def gpu_items(self):
+        return [{'name': PT.CARD, 'id': 'x', 'prices': [{'priority': 'low', 'price': 0.2}]}]
+
+
+def chasti(argv, c, papka, smi='NVIDIA GeForce RTX 4090, 580.95.05'):
+    k = c.k
+    ssh = FakeSSH(c, smi=smi)
+    zaprosy, bylo_get, bylo_mg = [], KD._get_json, sys.modules.get('migrate_groups')
+    KD._get_json = lambda url, h: zaprosy.append(url) or {}
+    sys.modules['migrate_groups'] = SaladMG()
+    try:
+        rc = D.parts(argv, klient=lambda: c, mashina_kw=dict(ssh_factory=ssh, papka=papka, storozh_start=lambda p: None, gateway_cls=PartsGW, clock=k, sleep=k.sleep,
+                                                             pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False),
+                     image_check=lambda img, auth: (True, 'ok', 8.0), slot_check=lambda: None)
+    finally:
+        KD._get_json = bylo_get
+        sys.modules.pop('migrate_groups', None)
+        if bylo_mg is not None:
+            sys.modules['migrate_groups'] = bylo_mg
+    return types.SimpleNamespace(rc=rc, c=c, ssh=ssh, zaprosy=zaprosy)
+
+
+tmp = tempfile.mkdtemp(prefix='cd-')
+open(os.path.join(tmp, 'a.glb'), 'wb').write(b'glb')
+json.dump([{'sid': 'a_1', 'path': os.path.join(tmp, 'a.glb'), 'role': 'диван'}], open(os.path.join(tmp, 'items.json'), 'w'))
+papka, out = os.path.join(tmp, 'clore'), os.path.join(tmp, 'out')
+c = FakeClore(Chasy())
+s4090 = server(21, cena=8.0)
+s4090['specs']['gpu'] = '1x NVIDIA GeForce RTX 4090'
+c.servers = [server(7, cena=5.0), s4090]                                    # 5090 дешевле, но образ частей на ней не работает
+klyuchi = ['--model', 'partllm', '--image', IMG, '--items', os.path.join(tmp, 'items.json'), '--out', out, '--suffix', 't9', '--cap', '0.3', '--max-meshes', '1', '--apply']
+r = chasti(klyuchi, c, papka)
+sp = os.path.join(out, 'summary-trial-parts-partllm-t9.json')
+s = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
+ok('проба прошла: задание сделано, метки скачаны, машина снята', r.rc == 0 and os.path.isfile(os.path.join(out, 'a_1', 'faces.npy')) and c.cancels == [501] and s.get('stop_verified') is True,
+   f'rc={r.rc} {s.get("stopped_by")} {c.cancels}')
+ok('взята 4090 из профиля, а не 5090 из настроек', [b['renting_server'] for b in c.bodies] == [21], str([b['renting_server'] for b in c.bodies]))
+ok('в сводке — Clore и настоящие деньги с заказа', s.get('ploshchadka') == 'clore' and s.get('cost_usd_est', 0) > 0, str({x: s.get(x) for x in ('ploshchadka', 'cost_usd_est')}))
+fajly = {os.path.basename(p): v for p, v in r.ssh.files.items()}
+ok('на машину уехали загрузчик набора и код в env; ключа Salad там нет', fajly.get('worker.py') == KW.BOOT.encode() and b'KIT_WORKER_Z=' in fajly.get('env.sh', b'')
+   and b'SEKRET-SALAD' not in b''.join(fajly.values()) and 'SEKRET-SALAD' not in json.dumps(c.bodies))
+ok('за ценами к площадке с ключом Salad не ходили', not r.zaprosy, str(r.zaprosy))
+ok('--stop-only по тому же суффиксу: снимать нечего — подтверждено', D.parts([*klyuchi[:-1], '--stop-only'], klient=lambda: c, mashina_kw=dict(papka=papka)) == 0)
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

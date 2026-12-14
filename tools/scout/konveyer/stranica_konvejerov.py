@@ -274,6 +274,24 @@ def ne_v_razmer(tovary: dict) -> None:
                 v.update(odobrena=False, proverka='', pochemu=pochemu[:1].upper() + pochemu[1:] + '.')
 
 
+ZASTRYAL_S = 3600                                                            # шаг после формы не начат дольше — конвейер стоит, а не считает
+NE_NACHAT = ('нет входа от предыдущих шагов', 'нужна машина (--suho)', K.PRICHINA_POTOLOK)      # «не проверено», потому что шаг не запускался
+
+
+def stoit_posle_formy(pasport: dict) -> str:
+    """Форма прошла, а следующий за ней шаг так и не начат (записи нет или в ней «не запускался») → имя шага; всё идёт своим чередом — ''.
+    14.12: пятый конвейер 10 часов стоял с девятью товарами, и этого нигде не было видно."""
+    z = {s.get('imya'): s for s in pasport.get('shagi') or []}
+    if (z.get('forma') or {}).get('status') != 'proshla':
+        return ''
+    poryadok = list(S.SHAG_RU)
+    for imya in poryadok[poryadok.index('forma') + 1:]:
+        s = z.get(imya)
+        if s and s.get('status') != 'ne_primenyaetsya':
+            return imya if s.get('status') == 'ne_provereno' and str(s.get('prichina') or '').startswith(NE_NACHAT) else ''
+    return 'следующий'
+
+
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
@@ -283,6 +301,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
         t['foto'] = S.foto_tovara(nomer, spisok, None)
         _, vybrannyj, _ = S.vybrat_pasport(spisok)
         t['pasport'] = vybrannyj
+        papka, d = spisok[-1]                                                  # свежий паспорт: на нём конвейер и стоит
+        t['stoit'] = stoit_posle_formy(d) if time.time() - os.path.getmtime(os.path.join(papka, 'pasport.json')) > ZASTRYAL_S else ''
         t['popytki'] = [p['otkaz'] for p in vybrannyj.get('popytki') or [] if p.get('otkaz')]
         for papka, d in spisok:                                                  # от старого к свежему: свежий вердикт той же модели главнее
             do = {s: dict(x) for s, x in t['versii'].items()}                      # пропал файл на середине — полуверсии не оставляем
@@ -936,10 +956,12 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado:
 def _gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado: list | None, td: str) -> None:
     from . import shag_upak as U  # noqa: PLC0415
     src = v['src']
+    v.pop('razmer_mcp', None)
     f = U.mnozhitel_mcp(src, nado) if nado and syraya(v) and not obrabotannyj_fajl(v) else None
     if f:                                                                            # сырая сетка (~2 м): и копия, и постановка на пол — от копии в размере MCP
         metka = hashlib.sha256(f'{v["sha"]}|{f:.4f}'.encode()).hexdigest()[:12]
-        src = U.po_mnozhitelyu(src, f, os.path.join(td, 'glb_syroy.glb'))
+        src = U.po_mnozhitelyu(src, f, os.path.join(td, 'glb_syroy.glb'), U.po_chemu(nado))
+        v['razmer_mcp'] = [round(float(f), 3), U.po_chemu(nado)]
         v['fajl'] = model_na_stranitsu(src, nomer, metka, out, kesh, szhimat)
     else:
         v['fajl'] = v.get('fajl') or model_na_stranitsu(src, nomer, v['sha'], out, kesh, szhimat)
@@ -984,6 +1006,14 @@ def proverit_krivo(v: dict, out: str) -> None:
             v.update(krivo_net_zamera=True, krivo_klyuch=None)          # в следующий раз мерим заново
         else:
             v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
+
+
+def podpis_razmera(v: dict, pasport: dict | None = None) -> str:
+    """Подпись модели, у которой размер подогнан множителем (сырая форма без постановки): у копии страницы — из `_gotovit`, у файла упаковки — из записи upak."""
+    x = v.get('razmer_mcp')
+    if not x and v.get('iz_pasporta') and obrabotannyj_fajl(v):
+        x = next((z.get('chisla', {}).get('razmer_mcp') for z in (pasport or {}).get('shagi') or [] if z.get('imya') == 'upak'), None)
+    return f'<div class=help><b>размер подогнан по {x[1]} MCP ×{x[0]:g} — сырая форма</b></div>' if x else ''
 
 
 def podpis_postavki(v: dict) -> str:
@@ -1043,7 +1073,7 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
         glazami = f'<div class=help>проверка: {S.esc(v["proverka"])}</div>' if str(v.get('proverka') or '').startswith('глазами') else ''
         syr = f'<div class=help><b>{NE_POSTAVLENA}</b></div>' if syraya(v) else ''
         golo = f'<div class=help><b>{BEZ_KRASKI}</b></div>' if v.get('bez_kraski') else ''
-        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{golo}{syr}{mv}</div>'
+        model = f'<div class=ver>{podpis_postavki(v)}{glazami}{golo}{syr}{podpis_razmera(v, t.get("pasport"))}{mv}</div>'
         if v.get('zapas'):                        # кубов нет: пустая карточка с причиной
             model = f'<div class=ver><div class=help><b>{MODELI_NET}</b></div></div>'
     slovo = 'Брак: ' if vid == 'brak' and not (vidimye and promezhutochnaya(vidimye[-1])) else ''
@@ -1124,6 +1154,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, resh
     out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
     out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
                              for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
+    out['stoit'] = sum(bool((tovary.get(n) or {}).get('stoit')) for n in spisok)
     out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')], reshenie), S.SHAG_RU)
     return out
 
@@ -1161,7 +1192,8 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
             + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
-            + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else ''))        # товары ждут денег прогона — обход должен это видеть
+            + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else '')          # товары ждут денег прогона — обход должен это видеть
+            + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else ''))
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
@@ -1318,22 +1350,46 @@ def otpechatok(nastrojka: dict) -> tuple:
         puti += razvernut((k.get('komnata') or {}).get('zapisi'))
     puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
     vozrast = time.time() - MOLODOJ
-    return tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
+    est = tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
+    # паспорт перешагнул час без записи — тоже перемена: при вставшем конвейере файлы не меняются, а ❗ «не начат больше часа» должен появиться
+    starye = sum(t < time.time() - ZASTRYAL_S for p, t in est if p.endswith('pasport.json'))
+    return (*est, ('паспортов старше часа', starye))
+
+
+def otmetit_sboj(out: str, raz: int) -> None:
+    """Сборка не проходит раз за разом (советник 58): ❗ в строку к1 страницы на диске — обход берёт хвост этой строки как есть. На сайт отметка не уходит,
+    удачная сборка пишет страницу заново. Время файла не трогаем: по нему обход отдельно видит, что страница старая."""
+    put = os.path.join(out, 'index.html')
+    try:
+        bylo = os.stat(put)
+        with open(put, encoding='utf-8') as f:
+            tekst = f.read()
+    except OSError:
+        return                                                                      # страницы нет вовсе — обход сам скажет «нет чисел страницы»
+    otmetka = f' · ❗ сборка страницы не проходит {raz} раз подряд (journalctl --user -u remlab-stranica-konvejerov)'
+    tekst = re.sub(r' · ❗ сборка страницы не проходит [^<\n]*', '', tekst)
+    tekst, n = re.subn(r'(Из списка: к\d+ [^<\n]+)(</div>)', lambda m: m[1] + otmetka + m[2], tekst, count=1)
+    if n:
+        zapisat_zamenoj(put, tekst)
+        os.utime(put, ns=(bylo.st_atime_ns, bylo.st_mtime_ns))
 
 
 def sledit(a, run=subprocess.run, spat=time.sleep) -> None:
     """Каждые `a.sledit` минут: источники изменились — пересобрать отдельным запуском под heavy-slot (сам сторож слот не держит)."""
-    cmd = [*SLOT, sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
+    cmd = [*([] if getattr(a, 'bez_slota', False) else SLOT), sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
     cmd += ['--bez-szhatiya'] * a.bez_szhatiya + ['--publikovat'] * a.publikovat
-    konec, byl = time.time() + a.chasov * 3600, None
+    konec, byl, sboev = time.time() + a.chasov * 3600, None, 0
     while time.time() <= konec:
         try:
             with open(a.nastrojka, encoding='utf-8') as f:
                 est = otpechatok(json.load(f))
             if est != byl:
                 byl = est if run(cmd, cwd=REPO).returncode == 0 else None
+                sboev = 0 if byl is not None else sboev + 1
                 if byl is None:
-                    print('сборка не прошла — повторю на следующей проверке', flush=True)
+                    print(f'сборка не прошла (подряд: {sboev}) — повторю на следующей проверке', flush=True)
+                if sboev >= 2:
+                    otmetit_sboj(a.vyhod, sboev)
         except (OSError, ValueError) as e:                                          # файл решений или настройки пишут прямо сейчас
             byl = None
             print(f'сбой проверки: {type(e).__name__}: {e}', flush=True)
@@ -1357,6 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--publikovat', action='store_true')
     ap.add_argument('--sledit', type=int, help='пересобирать при изменении источников, проверяя каждые МИН минут')
     ap.add_argument('--chasov', type=float, default=8.0)
+    ap.add_argument('--bez-slota', action='store_true', help='сборка сторожа без heavy-slot (директор 13.12): страница лёгкая и не должна ждать очереди')
     a = ap.parse_args(argv)
     if a.sledit:
         sledit(a)

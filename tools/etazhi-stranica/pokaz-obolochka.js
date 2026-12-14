@@ -68,6 +68,66 @@ function gruzka() {
   $('gpovtor').textContent = t('povtor'); $('gpovtor').hidden = !beda && Date.now() - gzOt < 60000;
 }
 
+// ФОТО ПО КНОПКЕ (TG 3365/3418/3419): 📷 снимает ровно то, что на экране, — страница 3D отдаёт расстановку и камеру, заказ и
+// ожидание здесь (переживают смену вкладки). Кнопки нет, пока комнату не меняли; при первом появлении — подсказка, один раз.
+let sn = null;                                             // {komnata, st: hod|gotovo|oshibka, pct, eta, text, url}
+const izm = {};                                            // комната → {izm, mozhno} со слов страницы 3D
+const SNIMOK_KLYUCH = 'pokaz_podskazka_foto';
+const snimokVkl = () => q.get('snimok') === '1' || !!K.foto_po_knopke;   // включаем, когда служба рендера принимает такой заказ
+function byloPodskazano() { try { return !!localStorage.getItem(SNIMOK_KLYUCH); } catch (e) { return false; } }
+function podskazkaUbrat() { S.podsk = false; $('podsk').hidden = true; }
+function podskazkaMesto() {                               // над кнопкой, где бы она ни стояла (шторка ездит)
+  const p = $('podsk'); if (p.hidden) return;
+  const r = $('snap').getBoundingClientRect();
+  p.style.bottom = Math.max(8, innerHeight - r.top + 14) + 'px';
+  const sered = r.left + r.width / 2, sleva = Math.max(10, Math.min(sered - p.offsetWidth / 2, innerWidth - p.offsetWidth - 10));
+  p.style.left = Math.round(sleva) + 'px';
+  p.style.setProperty('--strela', Math.round(Math.min(Math.max(sered - sleva, 16), p.offsetWidth - 16)) + 'px');
+  requestAnimationFrame(podskazkaMesto);
+}
+function snimokUi() {
+  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D, кнопка есть, пока нет снимка
+    $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length;
+    return;
+  }
+  const m = izm[room().id], est = snimokVkl() && S.tab === 'interyer' && !!m && m.izm && m.mozhno, idet = !!sn && sn.st === 'hod';
+  const bylaKnopka = !$('snap').hidden;
+  $('snap').hidden = !est || idet;
+  if (bylaKnopka === $('snap').hidden) Sh.layout();    // кнопка появилась или ушла — высота шапки шторки другая
+  if (!$('snap').hidden && S.podsk == null && !byloPodskazano()) { S.podsk = true; try { localStorage.setItem(SNIMOK_KLYUCH, '1'); } catch (e) {} }
+  const p = $('podsk'), byla = !p.hidden;
+  p.hidden = !S.podsk || $('snap').hidden;
+  $('podsktext').textContent = t('podsk');
+  if (!p.hidden && !byla) requestAnimationFrame(podskazkaMesto);
+  $('snimok').hidden = !sn;
+  if (!sn) return;
+  const zhdat = sn.eta > 60 ? ' · ~' + Math.ceil(sn.eta / 60) + ' ' + t('minut') : sn.pct ? ' ' + Math.round(sn.pct) + '%' : '';
+  $('snimok').textContent = sn.st === 'hod' ? (sn.text || t('snimaem')) + zhdat : sn.st === 'gotovo' ? t('gotovofoto') : (sn.text || t('nesnyalos'));
+  $('snimok').dataset.st = sn.st;
+}
+function pokazatSnimok() { Foto.zoom(sn.url, [{url: sn.url}], {en: S.lang === 'en'}); }
+function zakazat(komnata, body) {
+  const beda = j => { sn = {komnata, st: 'oshibka', text: j && (S.lang === 'en' ? j.error_en : j.error)}; snimokUi(); };
+  const gotovoFoto = url => {
+    sn = {komnata, st: 'gotovo', url};
+    D.vidy = D.vidy || {}; D.vidy.foto = (D.vidy.foto || []).concat({komnata, src: url});   // и во вкладку «Фото» этой комнаты
+    drawView();
+    if (S.tab === 'interyer' && room().id === komnata) pokazatSnimok();
+  };
+  if (!body) return beda();
+  const do_ = Date.now() + 20 * 60000;                     // холодная машина греется минуты; дольше 20 — не ждём
+  const otvet = r => r.json();
+  const zhdat = job => setTimeout(() => fetch('/api/job?id=' + encodeURIComponent(job), {cache: 'no-store'}).then(otvet).then(v => {
+    if (v.status === 'done' && v.frames && v.frames.length) return gotovoFoto(v.frames[0].url);
+    if (v.status === 'error' || (v.code && !v.status) || Date.now() > do_) return beda(v);
+    const mc = v.machine || {};
+    sn = {komnata, st: 'hod', pct: v.percent, eta: v.eta, text: mc.state === 'warming' || mc.state === 'fallback' ? (S.lang === 'en' ? mc.text_en : mc.text) : ''};
+    snimokUi(); zhdat(job);
+  }).catch(() => (Date.now() > do_ ? beda() : zhdat(job))), 2000);
+  fetch('/api/render/cycles', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})
+    .then(otvet).then(j => (j && j.job ? zhdat(j.job) : beda(j))).catch(() => beda());
+}
+
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
@@ -83,7 +143,7 @@ function drawView() {
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
-  $('snap').hidden = !PROD || S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length;   // на показе снимать нечем (TG 3365/3418); в боевом туре снимок настоящий
+  snimokUi();
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
   gruzka();
   Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
@@ -263,7 +323,7 @@ function draw() {
   document.documentElement.lang = S.lang; document.title = t('title');
   $('res').hidden = !res; $('app').hidden = res; document.body.classList.toggle('na-rezultate', res);
   otmetitYazyk();
-  if (res) return drawResult();
+  if (res) { $('podsk').hidden = true; return drawResult(); }
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
   agentu();
@@ -317,11 +377,24 @@ addEventListener('click', e => { if (!e.target.closest('.sel')) zakryt(); });
 addEventListener('blur', () => zakryt());   // щелчок по 3D (другой документ) тоже закрывает список
 $('prev').onclick = () => go(-1);
 Foto.wire($('pan'), {many: () => vseFoto().length > 1, go, open: vesEkran});
-$('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
-  Sh.set(0);
-  if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
-  S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
-  if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
+$('snap').onclick = () => {                 // один снимок того, что сейчас на экране, за одно нажатие
+  if (PROD) {                               // боевой тур: «Сделать фото» — та же кнопка, что на странице 3D
+    Sh.set(0);
+    if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
+    S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
+    if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
+    return;
+  }
+  if (sn && sn.st === 'hod') return;
+  podskazkaUbrat();
+  sn = {komnata: room().id, st: 'hod'}; snimokUi();
+  tell({type: 'snimok', komnata: room().id});
+};
+$('podskx').onclick = podskazkaUbrat;
+$('snimok').onclick = () => {
+  if (!sn || sn.st === 'hod') return;
+  if (sn.st === 'gotovo') pokazatSnimok();
+  sn = null; snimokUi();
 };
 $('next').onclick = () => go(1);
 $('gpovtor').onclick = () => { $('d3').dataset.lang = ''; drawView(); };
@@ -367,6 +440,8 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
   if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
+  if (e.data.type === 'snimat') { izm[e.data.komnata] = {izm: !!e.data.izm, mozhno: !!e.data.mozhno}; snimokUi(); return; }
+  if (!PROD && e.data.type === 'zakaz-foto') { if (sn && sn.st === 'hod' && sn.komnata === e.data.komnata) zakazat(e.data.komnata, e.data.body); return; }
   if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
   if (e.data.type === 'panel') {
     document.querySelector('.view').classList.toggle('vybor', !!e.data.open); clearTimeout(zabyt);

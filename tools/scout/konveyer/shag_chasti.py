@@ -7,6 +7,8 @@
 Нет частей (образ не задан, Salad не поднялся, потолок, метки негодные) — это НЕ брак товара: шаг отвечает `ne_provereno` с причиной «цвет не по частям: …»,
 пишет `chasti/chasti.json` с `po_chastyam: false`, шаг цвета красит как раньше (одна часть) и ставит в паспорт пометку «цвет не по частям»; модель идёт дальше (владелец/директор 12.12).
 Поэтому шаг НЕ в `obyazatelnye` (shagi.json) и никогда не отвечает `ne_proshla` (иначе `ostanovka_posle_otkaza` остановил бы товар).
+Salad не дал машину за `zhdat_mashinu_min` (rules/salad-mashiny.json) → `run.py` повторяет пачку на Clore (`vzamen_clore`, ключ `dop.chasti_ploshchadka`): тот же
+`parts_trial` через `clore/clore_driver.py parts`, карта — из профиля `parts_segment` (образ не поддерживает RTX 5090).
 Модель из кода (зеркало, картина) — `ne_primenyaetsya`: частей нет и не нужно. Уже посчитанные части (хеш `glb_forma` тот же) — берём с диска, деньги 0.
 Деньги: потолок пачки и пробы, цена на модель — `rules/chasti.json`; образ PartLLM — только digest в правилах (`obraz`; пусто — шаг не запускает Salad: новые образы без слова директора нельзя).
 Подмена запуска в тестах: `kontekst.dop['chasti_zapusk'](cmd, log, env, cwd) -> rc`. Готовые метки вручную — `kontekst.dop['chasti'][номер]` (как у shag_cvet)."""
@@ -183,6 +185,12 @@ def _sohranit_vyvod(tovar, vyvod: list) -> None:
             f.write('\n'.join(vyvod[-300:]) + '\n')
 
 
+def na_clore(dop: dict) -> bool:
+    """Площадка «частей» — свой ключ `chasti_ploshchadka` (`ploshchadka` у к3/к4 — про покраску)."""
+    from tools.scout.konveyer import zapusk_chastej as ZCh   # лениво: запуск машин на ноде Salad не нужен
+    return ZCh.na_clore(dop)
+
+
 def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, chislo: int) -> tuple:
     """→ (команда запуска, команда гашения той же группы). Запуск — под heavy-slot (`obertka` в правилах), как требует драйвер для платного."""
     py = dop.get('chasti_python') or sys.executable
@@ -191,8 +199,13 @@ def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, 
     obertka = [str(x).replace('{metka}', f'chasti-{suf}') for x in (R.get('obertka') or [])]
     gruppa = dop.get('chasti_gruppa') if 'chasti_gruppa' in dop else R.get('gruppa')       # готовая группа: --reuse <имя> и в запуске, и в гашении (иначе гасится не та)
     reuse = ['--reuse', str(gruppa)] if gruppa else []
-    start = [*obertka, py, drajver, *obshchie, *reuse, '--cap', f'{K.cap_drajveru(potolok):.3f}', '--max-meshes', str(chislo), '--apply']
-    stop = [py, drajver, *obshchie, *reuse, '--stop-only']
+    if na_clore(dop):                              # группы и ожидание машины — только про Salad; заказ Clore находится по суффиксу
+        skript, reuse, zhdat = [os.path.join(SCOUT, 'clore', 'clore_driver.py'), 'parts'], [], []
+    else:
+        from tools.scout.konveyer import zapusk_chastej as ZCh
+        skript, zhdat = [drajver], ZCh.ozhidanie_salad(dop)
+    start = [*obertka, py, *skript, *obshchie, *reuse, *zhdat, '--cap', f'{K.cap_drajveru(potolok):.3f}', '--max-meshes', str(chislo), '--apply']
+    stop = [py, *skript, *obshchie, *reuse, '--stop-only']
     return start, stop
 
 
@@ -259,7 +272,7 @@ def _porcii(spisok: list, maks: int) -> list:
 def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) -> dict:
     dop = kontekst.dop or {}
     t0 = time.time()
-    suf = f'ch{time.strftime("%d%H%M")}p{os.getpid() % 1000}{nomer_p}'
+    suf = f'ch{time.strftime("%d%H%M")}p{os.getpid() % 1000}{nomer_p}' + ('c' if na_clore(dop) else '')   # «c»: заход на Clore в ту же минуту не читает папку Salad
     root = os.path.join(kontekst.papka_progona, 'chasti-paket')
     out = os.path.join(root, f'out-{suf}')
     os.makedirs(out, exist_ok=True)
@@ -291,11 +304,13 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
                 time.sleep(float(dop.get('chasti_stop_pauza_s', 30)))
     vsego = _dengi_pachki(out, len(porciya), R)
     na_model = round(vsego / max(1, len(porciya)), 4)
+    dengi = {'dollary': na_model, **({'dollary_clore': na_model} if na_clore(dop) else {})}   # деньги Clore не идут в потолок Salad
     mery = _mery()
     vremya = round((time.time() - t0) / max(1, len(porciya)), 1)
     pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
+    net_clore = na_clore(dop) and any('подходящей машины нет' in s for s in vyvod)   # заказа не было — и сводки нет
     zanyata = any('готовой группы нет' in s for s in vyvod)          # `--reuse <группа>`: её держит другой прогон — драйвер новую не создаёт и выходит
     net_gruppy = next((m.group(1) for s in vyvod if (m := re.search(r'\(группы (\S+) нет\)', s))), None)   # не занята, а не заведена: ждать нечего (otvet-47 §1)
     res = {}
@@ -308,8 +323,10 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
         chisla = {**chisla, 'dollary': na_model}
         if pr:
             _sohranit_vyvod(x['tovar'], vyvod)
-        zhdat = pripiska if nikto else None
-        if sboj and pr == 'PartLLM не отдал метки' and not nikto:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
+        zhdat = ' (группа остановлена: no_machine)' + pripiska if nikto else None      # по этим словам run.py переводит пачку на Clore
+        if net_clore:
+            zhdat = ': на Clore подходящей машины нет' + pripiska
+        elif sboj and pr == 'PartLLM не отдал метки' and not nikto:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
             if net_gruppy:
                 pr = f'группа частей не создана: {net_gruppy}'
             elif zanyata:
@@ -317,11 +334,11 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
             else:
                 pr = f'пачка PartLLM вышла с ошибкой, по товару ответа нет: {(vyvod[-1] if vyvod else "вывода нет")[:150]}'
         if zhdat is not None and pr == 'PartLLM не отдал метки':
-            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], zhdat, chisla=chisla, dollary=na_model, vremya_s=vremya)
+            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], zhdat, chisla=chisla, vremya_s=vremya, **dengi)
         elif pr:
-            res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, dollary=na_model, vremya_s=vremya)
+            res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, vremya_s=vremya, **dengi)
         else:
-            res[x['tovar'].nomer] = K.Rezultat(status='proshla', prichina=pripiska.lstrip('; '), chisla=chisla, dollary=na_model, vremya_s=vremya)
+            res[x['tovar'].nomer] = K.Rezultat(status='proshla', prichina=pripiska.lstrip('; '), chisla=chisla, vremya_s=vremya, **dengi)
     return res
 
 
@@ -346,6 +363,9 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     cap_vsego = ostatok
     porcii = _porcii(zadaniya, int(R['pachka_max']))
     cap = cap_vsego / len(porcii)
+    if na_clore(dop):                                   # на Clore потолок Salad не помеха (TG 6165), как у формы
+        from tools.scout.konveyer import zapusk_chastej as ZCh
+        cap = ZCh.potolok_clore(cap, kontekst.clore_platno)
     if cap < float(R['dollary_na_model']) * min(len(p) for p in porcii):
         for x in zadaniya:
             rez[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], f'потолок денег: на пачку {cap:.2f} долл., нужно ≈ {float(R["dollary_na_model"]) * len(porcii[0]):.2f}')

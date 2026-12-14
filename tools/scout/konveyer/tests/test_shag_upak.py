@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import math
 import os
 import sys
 
@@ -386,6 +387,7 @@ def test_syraya_forma_hunyuan_na_liste_v_razmer_iz_mcp(tmp_path, monkeypatch):
     trimesh.creation.box((1.992, 1.719, 1.483)).export(syr)
     t = K.Tovar('112923:1', str(papka), {'glb_syroy': syr, 'glb_cvet': syr})
     assert UP.dop_vhod(t, None) == {'syraya_po_razmeru_mcp': [32.0, 41.0, 32.0]}
+    assert UP.mnozhitel_mcp(syr, [50.0, None, 40.0]) == pytest.approx(50 / 199.2, rel=1e-3)   # у MCP нет высоты (текстиль) — по большей горизонтали
     glb = UP.run(t, None).vyhod['glb']
     glb = glb[0] if isinstance(glb, (list, tuple)) else glb
     g = SR.gabarit(glb)                                                     # см; этот файл берут лист и страница
@@ -412,6 +414,47 @@ def test_syraya_forma_na_stranice_v_razmer_iz_mcp(tmp_path):
     j = ST.NP._chitat(kopiya)[0]
     assert ST.NP.granicy(j)[0][1] == pytest.approx(0, abs=1e-3)              # и стоит на полу, а не считана по двухметровой
     assert SR.gabarit(syr)[1] == pytest.approx(171.9, abs=0.1) and ST.syraya(v)  # сырой файл и пометка «без размера» — как были
+
+
+def _naklonnyj_yashchik(put: str) -> None:
+    """Коробка с пропорциями 32×41×32 втрое крупнее, заваленная на 15°: по осям файла она на 17 % выше самой себя."""
+    import trimesh
+    m = trimesh.creation.box((0.96, 1.23, 0.96))
+    m.apply_transform(trimesh.transformations.rotation_matrix(math.radians(15), (1, 0, 0)))
+    m.export(put)
+
+
+@pytest.mark.parametrize('cherez', ['upak', 'stranica'])
+def test_naklonennaya_syraya_forma_v_vysotu_mcp(tmp_path, monkeypatch, cherez):
+    """otvet-55 §1: множитель считаем по поставленной на пол копии — высота равна MCP, а не занижена на наклон."""
+    import shutil
+    pytest.importorskip('trimesh')
+    from tools.scout.konveyer import kontrakt as K, shag_upak as UP, stranica_konvejerov as ST
+
+    syr = str(tmp_path / 'glb_syroy.glb')
+    _naklonnyj_yashchik(syr)
+    if cherez == 'upak':
+        def kak_est(vhod, dst, **kw):
+            shutil.copyfile(vhod, dst)
+            return {'status': 'proshla', 'prichina': '', 'vyhod': {'glb': dst}, 'chisla': {}, 'detali': [], 'popytki': []}
+        monkeypatch.setattr(UP, 'upakovat', kak_est)
+        monkeypatch.setattr(UP, '_rovno', lambda *a: None)
+        (tmp_path / 'pasport.json').write_text(json.dumps({'vhod': {'razmery': {'sh': 32, 'g': 32, 'v': 41}}}), encoding='utf-8')
+        rez = UP.run(K.Tovar('112923:1', str(tmp_path), {'glb_syroy': syr, 'glb_cvet': syr}), None)
+        glb = rez.vyhod['glb']
+        kopiya = glb[0] if isinstance(glb, (list, tuple)) else glb
+        podpis = ST.podpis_razmera({'iz_pasporta': True, 'src': kopiya, 'gotovaya': kopiya}, {'shagi': [{'imya': 'upak', 'chisla': rez.chisla}]})
+        assert rez.chisla['razmer_mcp'][1] == 'высоте'
+    else:
+        out = str(tmp_path / 'out')
+        os.makedirs(out)
+        v = {'src': syr, 'sha': 'a' * 12, 'postavlena': False, 'gruppa': 'glaz', 'vid': 'brak'}
+        ST.gotovit('112923:1', v, out, [], True, ST.mery({'razmery': (32, 41, 32)}))
+        kopiya = os.path.join(out, v['pokaz'])
+        podpis = ST.podpis_razmera(v)
+    vv = ST.NP.vershiny(kopiya) * 100
+    assert vv.max(0)[1] - vv.min(0)[1] == pytest.approx(41, abs=1) and vv.min(0)[1] == pytest.approx(0, abs=0.1)
+    assert 'размер подогнан по высоте MCP ×0.333 — сырая форма' in podpis
 
 
 def test_predel_vesa_odin_dlya_upakovki_i_stranicy():

@@ -169,7 +169,8 @@ def make_spec(a, plan, price_ref):
                    z_keys=('KIT_WORKER_Z',), worker_file=WORKER, cuda_archs=CUDA_ARCHS, before_job=before_job, work_type=WORK_TYPE)
 
 
-def main() -> int:
+def main(argv: list | None = None, probe=None) -> int:
+    """`probe` — чем гнать пробу вместо Salad (`clore_driver.py parts`); ключи и сборка задания те же."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--model', required=True, choices=MODELS)
     ap.add_argument('--image', required=True, help='ghcr.io/igortsk123/mesh-parts-trial@sha256:…')
@@ -197,7 +198,7 @@ def main() -> int:
     ap.add_argument('--reuse', nargs='?', const='auto', default=None, metavar='ГРУППА', help='не создавать группу, а взять готовую stopped с тем же образом и ресурсами (с именем — только её; замок flock; после работы stop, не delete) — совет 320 ❓1')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.pre:
         sys.exit('--pre не поддерживается на kit: заплатка к образу = пересборка образа или правка воркера (он едет в env группы)')
     if a.probe_cap is None:
@@ -231,7 +232,7 @@ def main() -> int:
     def pg(group):
         return KD.PullGuard(group, max_culls=a.max_realloc)               # общий бюджет пересадок node_health подключает сам PullGuard
 
-    return KD.run_probe(a, MG, BR, spec, pull_guard=pg)
+    return (probe or KD.run_probe)(a, MG, BR, spec, pull_guard=pg)
 
 
 if __name__ == '__main__':

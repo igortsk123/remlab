@@ -3,6 +3,7 @@
     python3 tools/scout/konveyer/tests/test_povtor.py          (или pytest tools/scout/konveyer/tests/test_povtor.py)"""
 import copy
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +17,17 @@ from tools.scout.konveyer import povtor as V  # noqa: E402
 NOMER = '112923:10588882839817258224'
 KTX = K.Kontekst(papka_progona='/nonexistent')
 KTX_SUHO = K.Kontekst(papka_progona='/nonexistent', suho=True)
+
+
+def vetka_k3(bez_kraski: bool = False) -> str:
+    """`gen.vetka` конвейера 3 — из самого shag_gen_k3, а не копия: переименуют там — тесты povtor это увидят."""
+    from tools.scout.konveyer import shag_gen_k3 as G3
+    if bez_kraski:
+        return G3._pasport_bez_kraski(__file__, 'брак постановки')['gen']['vetka']
+    with open(G3.__file__, encoding='utf-8') as f:                                    # покрашенная ветка пишется прямо в run() — отдельного имени нет
+        naydeno = set(re.findall(r"'vetka': '(hunyuan-forma \+ [^']+)'", f.read()))
+    assert len(naydeno) == 1, naydeno
+    return naydeno.pop()
 
 
 def pasp(shag='forma', prichina='дыра в боковине', chisla=None, put=None, dollary=0.12):
@@ -342,7 +354,7 @@ DYRA_GEN = 'dyra: форма: в модели провал там, где в ф�
 def pasp_k3(prichina=DYRA_GEN, foto=5, seed=43):
     d = pasp(shag='gen', prichina=prichina, chisla={'shvy': '', 'dollary': 0.0057},
              put={'put': 'odno', 'rakursov_raznyh': foto, 'vrashchayushcheesya': False, 'foto_vsego': foto})
-    d['gen'] = {'vetka': 'hunyuan-forma без покраски (брак постановки)', 'seed': seed}
+    d['gen'] = {'vetka': vetka_k3(bez_kraski=True), 'seed': seed}
     return d
 
 
@@ -378,17 +390,17 @@ def test_raznye_ogrehi_formy_na_gen_ne_odinakovye_otkazy():
 
 def test_zerno_k3_u_pokrashennogo_seed_pokraski_ne_zerno_formy():
     d = pasp(prichina='lishnij_kusok: форма: в модели лишнее вне силуэта фото')
-    d['gen'] = {'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345}
+    d['gen'] = {'vetka': vetka_k3(), 'seed': 12345}
     r = V.reshit(d, KTX)
     assert (r.reshenie, r.rychag, r.parametry['seed_formy_plus']) == ('popytka', 'zerno_plus1', 1)
-    d['gen'] = {'vetka': 'hunyuan-forma без покраски (брак постановки)', 'seed': 43}   # контроль: зерно формы уже меняли — второго запасного нет
+    d['gen'] = {'vetka': vetka_k3(bez_kraski=True), 'seed': 43}   # контроль: зерно формы уже меняли — второго запасного нет
     assert V.reshit(d, KTX).rychag != 'zerno_plus1'
 
 
 def test_k3_brak_formy_bez_mv_a_drugoe_foto():
     d = pasp(prichina='дыра в боковине')
     assert V.reshit(d, KTX).rychag == 'mv'                                          # контроль: не к3 — «несколько фото»
-    d['gen'] = {'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345}
+    d['gen'] = {'vetka': vetka_k3(), 'seed': 12345}
     assert V.reshit(d, KTX).rychag == 'drugoe_foto'
 
 
