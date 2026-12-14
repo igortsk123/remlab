@@ -581,15 +581,15 @@ class SaladMG(BaseMG):
         return [{'name': PT.CARD, 'id': 'x', 'prices': [{'priority': 'low', 'price': 0.2}]}]
 
 
-def chasti(argv, c, papka, smi='NVIDIA GeForce RTX 4090, 580.95.05'):
+def chasti(argv, c, papka, smi='NVIDIA GeForce RTX 4090, 580.95.05', ssh=None, slova=None):
     k = c.k
-    ssh = FakeSSH(c, smi=smi)
+    ssh = ssh or FakeSSH(c, smi=smi)
     zaprosy, bylo_get, bylo_mg = [], KD._get_json, sys.modules.get('migrate_groups')
     KD._get_json = lambda url, h: zaprosy.append(url) or {}
     sys.modules['migrate_groups'] = SaladMG()
     try:
         rc = D.parts(argv, klient=lambda: c, mashina_kw=dict(ssh_factory=ssh, papka=papka, storozh_start=lambda p: None, gateway_cls=PartsGW, clock=k, sleep=k.sleep,
-                                                             pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False),
+                                                             pub='ssh-ed25519 AAAA test', say_fn=lambda *x: (slova if slova is not None else []).append(' '.join(map(str, x))), puls=False),
                      image_check=lambda img, auth: (True, 'ok', 8.0), slot_check=lambda: None)
     finally:
         KD._get_json = bylo_get
@@ -620,6 +620,53 @@ ok('на машину уехали загрузчик набора и код в 
    and b'SEKRET-SALAD' not in b''.join(fajly.values()) and 'SEKRET-SALAD' not in json.dumps(c.bodies))
 ok('за ценами к площадке с ключом Salad не ходили', not r.zaprosy, str(r.zaprosy))
 ok('--stop-only по тому же суффиксу: снимать нечего — подтверждено', D.parts([*klyuchi[:-1], '--stop-only'], klient=lambda: c, mashina_kw=dict(papka=papka)) == 0)
+
+print('[3б] части на открытом базовом образе: веса и пакеты ставит скрипт по ssh (директор 14.12, otvet-59 §3)')
+baza = D.nastrojki()['chasti_baza']
+skript = open(os.path.join(D.os.path.dirname(D.__file__), '..', baza['skript']), 'rb').read()
+ok('заказан открытый образ, а не закрытый 17 ГБ; скрипт из репозитория уехал, окружение образа задано',
+   c.bodies[0]['image'] == baza['obraz'] and baza['obraz'].startswith('pytorch/pytorch:') and fajly.get('ustanovka.sh') == skript
+   and b"export MODEL=partllm\n" in fajly.get('env.sh', b'') and b'export MODEL_PATH=/opt/weights/partllm' in fajly.get('env.sh', b''), c.bodies[0]['image'])
+
+
+class UstSSH(FakeSSH):
+    def __init__(self, c, itog='ok', minut=8, **kw):
+        super().__init__(c, smi='NVIDIA GeForce RTX 4090, 580.95.05', **kw)
+        self.itog, self.minut, self.nachalo, self.vorker_na = itog, minut, None, None
+
+    def run(self, cmd, stdin=None, timeout=120):
+        if cmd == D.USTANOVKA_SOSTOYANIE and self.zhiva():
+            self.nachalo = self.nachalo or self.clore.k()
+            if self.clore.k() - self.nachalo < self.minut * 60:
+                return 0, 'idet\nZAMER пакеты системы: 40 с от начала установки\n'
+            return 0, self.itog + '\nZAMER пакеты системы: 40 с от начала установки\nZAMER веса: 9400 МиБ за 100 с = 788 Мбит/с\n'
+        if 'start.sh > /var/log' in cmd:
+            self.vorker_na = self.clore.k()
+        return super().run(cmd, stdin=stdin, timeout=timeout)
+
+
+def ustanovka(**kw):
+    t = tempfile.mkdtemp(prefix='cd-')
+    c2 = FakeClore(Chasy())
+    c2.servers = [s4090]
+    ssh, slova = UstSSH(c2, **kw), []
+    kl = [*klyuchi]
+    kl[kl.index('--out') + 1] = os.path.join(t, 'out')
+    kl[kl.index('--cap') + 1] = '1.0'
+    r = chasti(kl, c2, os.path.join(t, 'clore'), ssh=ssh, slova=slova)
+    return r, '\n'.join(slova)
+
+
+r2, log = ustanovka(minut=8)
+ok('установка 8 мин (дольше 5 мин «молчит»): машину не сняли, воркер запущен после неё, задание сделано',
+   r2.rc == 0 and len(r2.c.bodies) == 1 and r2.ssh.vorker_na is not None and r2.ssh.vorker_na - r2.ssh.nachalo >= 8 * 60, f'rc={r2.rc} {len(r2.c.bodies)} {log[-600:]}')
+ok('замер скорости весов — в логе драйвера, каждая строка один раз', log.count('788 Мбит/с') == 1 and log.count('пакеты системы') == 1, log[-600:])
+r3, log = ustanovka(itog='sboy', minut=1)
+ok('установка упала: машина снята, воркер не запускался, вторую не заказываем',
+   r3.rc != 0 and len(r3.c.bodies) == 1 and r3.c.cancels == [501] and r3.ssh.vorker_na is None and 'установка не вышла' in log, f'rc={r3.rc} {r3.c.cancels} {log[-600:]}')
+r4, log = ustanovka(minut=10 ** 6)
+ok('установка зависла: по пределу ustanovka_max_min машину снимаем', len(r4.c.bodies) == 1 and r4.c.cancels == [501] and 'установка не вышла' in log
+   and r4.c.k() - r4.ssh.nachalo < (baza['ustanovka_max_min'] + 4) * 60, f'{r4.c.cancels} {(r4.c.k() - r4.ssh.nachalo) / 60:.1f} мин')
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
