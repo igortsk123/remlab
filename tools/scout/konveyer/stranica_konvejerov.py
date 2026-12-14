@@ -42,6 +42,7 @@ from . import kontrakt as K
 from . import zapas as ZP
 from . import dorogi as DG
 from . import povtor as PV
+from . import schet as SCH
 from . import status_braka as SB
 from . import stranica as S
 from . import foto_mcp as FM
@@ -1130,16 +1131,19 @@ def chitat_spisok(put) -> list[str]:
         return []
 
 
-def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, reshenie=None, statusy: dict | None = None) -> dict:
+def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, reshenie=None, statusy: dict | None = None,
+                 peredelki: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
-    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={}, zabytye={})
+    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={}, zabytye={}, okonchatelno=0)
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
         znachok = ((vidy or {}).get(n) or vid_tovara(vidimye)) if vidimye else ''
         pas = (t or {}).get('pasport')
         if znachok != 'ok' and (znachok == 'brak' or (pas and PV.pervyj_otkaz(pas))):   # брак — и тот, у которого из-за него нет модели
-            chego = SB.zabytyj(pas, (statusy or {}).get(n))
+            sdelano = (peredelki or {}).get(n, 0)
+            out['okonchatelno'] += sdelano >= PV.MAX_PEREDELOK
+            chego = SB.zabytyj(pas, (statusy or {}).get(n), sdelano)
             if chego:
                 out['zabytye'][n] = chego
         if not vidimye or bez_modeli(vidimye) or peresobrat(vidimye):
@@ -1203,7 +1207,8 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
             + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
             + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else '')          # товары ждут денег прогона — обход должен это видеть
             + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else '')
-            + (f' · ❗ брак без переделки и без причины: {s["zabyto"]}' if s.get('zabyto') else ''))
+            + (f' · ❗ брак без переделки и без причины: {s["zabyto"]}' if s.get('zabyto') else '')
+            + (f' · брак окончательный, переделки исчерпаны: {s["okonchatelno"]}' if s.get('okonchatelno') else ''))
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
@@ -1270,6 +1275,8 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 t['original'] = FM.original(n, foto_kesh)
     spisok = chitat_spisok(nastrojka.get('spisok'))
     statusy = SB.chitat(razvernut(nastrojka.get('peredelka_status')))
+    papki = razvernut([m for k in nastrojka['konvejery'] for m in k.get('progony') or []])
+    peredelki = {n: PV.peredelok(*SCH.pasporta_tovara(n, papki)) for n in spisok or []}   # предел переделок — на товар по всем конвейерам
     scheta = {}
     itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
@@ -1312,7 +1319,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         reshenie = RC.dlya_dorog(key, nastrojka)
         stroka75 = ''
         if spisok:
-            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie, {n: z for (kl, n), z in statusy.items() if kl == key})
+            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie, {n: z for (kl, n), z in statusy.items() if kl == key}, peredelki)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny', 'zabytye')}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')

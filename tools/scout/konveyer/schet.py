@@ -21,6 +21,24 @@ def papki_konvejera(konvejer: str) -> list:
     return sorted({p for m in maski for p in glob.glob(os.path.expanduser(m), recursive=True)})
 
 
+def vse_papki_konvejerov(nastrojka: str | None = None) -> list:
+    with open(nastrojka or NASTROJKA_STRANICY, encoding='utf-8') as f:
+        klyuchi = [k['klyuch'] for k in json.load(f)['konvejery']]
+    return sorted({p for k in klyuchi for p in papki_konvejera(k)})
+
+
+def pasporta_tovara(nomer: str, papki: list) -> list:
+    """Паспорта одного товара из папок прогонов; битый или чужой файл — мимо."""
+    out = []
+    for d in papki:
+        try:
+            with open(os.path.join(d, nomer.replace(':', '_', 1), 'pasport.json'), encoding='utf-8') as f:
+                out.append(json.load(f))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 class Zanyato(RuntimeError):
     """Эта папка уже в платном прогоне."""
 

@@ -398,6 +398,16 @@ def test_nechem_vyvoditsya_samo_a_brak_glazom_trebuet_stroki(tmp_path):
     assert list(s['zabytye']) == [GOD] and 'глазом' in s['zabytye'][GOD], s
 
 
+def test_ischerpavshij_peredelki_ne_zabytyj(tmp_path):
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'))
+    popytki = [{'prichina': PV.tekst_popytki('forma', 'dyra', 'povtor_koda', f'x{i}', 0.0, 'проба')} for i in range(3)]
+    pasport(tmp_path / 'progon-2', BRAK, FORMA_BRAK, 'ne_gotovo', popytki=popytki, t=1_600_000_000)   # переделки — в соседней папке
+    s = sobrat(n, tmp_path)[0]['k1']['iz_spiska']
+    assert (s['okonchatelno'], s['zabyto']) == (1, 0), s
+
+
 def test_fajl_statusov_chitaetsya_stranicej_i_budit_storozha(tmp_path):
     n = nastrojka(tmp_path)
     (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')

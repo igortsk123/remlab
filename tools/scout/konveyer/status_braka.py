@@ -46,10 +46,12 @@ def dejstvuet(z: dict, popytok: int) -> bool:
     return z.get('popytok') == popytok                                 # попытка прошла, а товар всё брак — прежняя очередь не в счёт
 
 
-def zabytyj(pasport: dict | None, zapis: dict | None) -> str:
-    """→ '' — статус есть; иначе чего не хватает. Зовётся только для бракованного товара."""
+def zabytyj(pasport: dict | None, zapis: dict | None, peredelok: int = 0) -> str:
+    """→ '' — статус есть; иначе чего не хватает. Зовётся только для бракованного товара. `peredelok` — счёт переделок товара по всем конвейерам."""
     if zapis and dejstvuet(zapis, len((pasport or {}).get('popytki') or [])):
         return ''
+    if max(peredelok, V.peredelok(pasport or {})) >= V.MAX_PEREDELOK:
+        return ''                                                       # брак окончательный (владелец TG 3586): переделывать больше нечего
     if not pasport or not V.pervyj_otkaz(pasport):
         return 'брак глазом или по постановке: нет строки «в очереди / нечем / держим»'
     r = V.reshit(pasport, SimpleNamespace(suho=False))
