@@ -381,8 +381,10 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         v['etap'] = str(z['etap'])
     if not ot_cheloveka and v['iz_pasporta']:
         return
+    pokazannaya = str(z.get('sha_glb') or '')[:12] == (v.get('sha_pokaza') or v['sha'])       # строка о модели, что стоит на странице, а не об исходном файле
+    chuzhaya = v.get('po_otpechatku') and not pokazannaya           # о показанной уже судили, а строка без отпечатка или о другом файле
     if v['iz_pasporta'] and z.get('itog') in NE_RESHENIE:           # сюда доходит только человек
-        if z.get('itog') == 'не проверен':
+        if z.get('itog') == 'не проверен' and not chuzhaya:
             v.update(v.pop('do_cheloveka', {}))
         if pochemu and pochemu not in v['pochemu']:
             v['pochemu'] = f'{v["pochemu"].rstrip(". ")}. Заметка {ZAMETKA_CHYA.get(kto, kto)}: {pochemu}'
@@ -390,8 +392,7 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if not z.get('itog'):
         v['pochemu'] = pochemu or v['pochemu']
         return
-    pokazannaya = str(z.get('sha_glb') or '')[:12] == (v.get('sha_pokaza') or v['sha'])       # строка о модели, что стоит на странице, а не об исходном файле
-    if v.get('po_otpechatku') and not pokazannaya:           # о показанной уже судили: строка без отпечатка или о другом файле не перебивает, в каком бы списке ни стояла
+    if chuzhaya:                                             # не перебивает, в каком бы списке ни стояла
         return
     if ot_cheloveka and pokazannaya:
         v['po_otpechatku'] = True

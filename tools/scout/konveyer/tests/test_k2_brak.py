@@ -213,7 +213,7 @@ def test_otkaz_vhoda_ne_brak_tovara():
 
 def _versiya_iz_pasporta(d, **kw):
     vid, pochemu, g = SK.sut_pasporta(NOMER, d, {}, True)
-    return {'vid': vid, 'pochemu': pochemu, 'gruppa': g, 'iz_pasporta': True, 'odobrena': False, 'proverka': '', **kw}
+    return {'vid': vid, 'pochemu': pochemu, 'gruppa': g, 'iz_pasporta': True, 'odobrena': False, 'proverka': '', 'sha': 'a' * 12, **kw}
 
 
 CVET_BRAK = {'imya': 'cvet', 'status': 'ne_proshla', 'prichina': 'брак: цвет'}
@@ -288,3 +288,13 @@ def test_stroka_bez_itoga_reshenie_cheloveka_ne_snimaet():
     SK.reshenie(t, v, {'kto': 'директор', 'itog': 'годен', 'pochemu': 'как на фото'})
     SK.reshenie(t, v, {'kto': 'директор', 'pochemu': 'кромка чуть неровная'})
     assert v['vid'] == 'ok' and v['pochemu'] == 'как на фото. Заметка директора: кромка чуть неровная'
+
+
+@pytest.mark.parametrize('sha,vid', [('b' * 12, 'ok'), (None, 'ok'), ('a' * 12, 'brak')])
+def test_ne_proveren_o_drugom_fajle_godnost_pokazannoj_ne_snimaet(sha, vid):
+    """Директор 14.12: «годен» по отпечатку показанной модели; прежняя «не проверен» о сырой модели из другого списка идёт позже и только добавляет заметку."""
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    t = {'versii': {'a': v}, 'pochemu': ''}
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'годен', 'sha_glb': 'a' * 12, 'pochemu': 'как на фото'})
+    SK.reshenie(t, v, {'kto': 'директор', 'itog': 'не проверен', 'pochemu': 'волны на ровной вставке', **({'sha_glb': sha} if sha else {})})
+    assert v['vid'] == vid and v['pochemu'].endswith('. Заметка директора: волны на ровной вставке')
