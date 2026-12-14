@@ -524,3 +524,13 @@ def test_goden_po_syroj_setke_ne_perehodit_na_postavlennuyu(tmp_path, po_chemu, 
     assert (SK.GODEN_PO_SYROJ in v['pochemu']) is not odobrena, v['pochemu']
     if not odobrena:
         assert SK.vid_tovara(SK.pokazat(tovary[GOD])) == ('zhdet_dir' if status == 'gotovo' else 'proverka')
+
+
+def test_otklonennaya_forma_bez_dvojnoj_pristavki(tmp_path):
+    t = SK.pustoj_tovar()
+    p = tmp_path / 'glb_syroy.glb'
+    p.write_bytes(b'x')
+    v = SK.versiya(t, str(p), 'a' * 12)
+    v.update(vid='brak', pochemu='Форма отклонена: не совпала с фото — не красили.', gruppa='forma', iz_pasporta=True, pokaz='modeli/a.glb')
+    h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert 'Форма отклонена: не совпала с фото' in h and 'Брак: Форма отклонена' not in h

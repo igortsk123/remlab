@@ -963,6 +963,8 @@ def stroka(nomer: str, t: dict, imya: str, out: str, kesh: list[str], szhimat: b
     if bez_modeli(vidimye):                       # это не модель товара: значок говорит, чего нет; брак формы остаётся в причине
         slovo = 'Брак: ' if vidimye[-1]['vid'] == 'brak' else ''
         vid, znak = 'net', f'<span class="v net">{MODELI_NET_ZNACHOK if korobka(vidimye) else BEZ_KRASKI_ZNACHOK}</span>'
+    if str(pochemu).startswith('Форма отклонена'):   # надпись сама говорит, что это брак: «Брак: Форма отклонена: …» не пишем
+        slovo = ''
     return (f'<div class=row data-n="{S.esc(nomer)}" data-v="{vid}"><div class=h><b>{S.esc(imya or nomer)}</b>{znak}</div>'
             f'<div class=why>{slovo}{S.esc(pochemu)}</div><div class=pair>{pic}{model}</div></div>')
 
