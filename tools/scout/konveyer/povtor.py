@@ -31,6 +31,7 @@ MAX_GENERACIJ = 3                                   # первая + 2 пере�
 MAX_ZAMEN_FOTO = 2                                  # put: «следующее фото» и forma: «другое главное фото» — вместе не больше 2 замен на товар
 MAX_STUPENEJ_UPAK = 3
 MAX_POVTOROV_ZADANIYA = 3                           # gen: сеть/таймаут/нет машины — повтор не попытка, но бесконечным не бывает
+ZERNO_FORMY_K3 = 42                                 # = shag_gen_k3.SEED_FORMY (тест сверяет; сам шаг не импортирует константу: правка его файла пересчитала бы все формы платно)
 STOIMOST = {
     'mv': 0.12, 'drugoe_foto': 0.08, 'zerno_plus1': 0.08, 'zerno_tekstury': 0.08,
     'pereschet_chastej': 0.013,
@@ -57,6 +58,8 @@ PRICHINY = {
     # к4: форма оплачена, покраски нет — повтор задания снова платит за форму, поэтому рычагов НЕТ (код ставит шаг в chisla['kod']; словами не ищем: у к3 форма берётся готовой)
     'pokraska_ne_doshla':   {'shag': 'gen',   'slova': (), 'rychagi': ()},
     'sovmeshchenie':        {'shag': 'gen',   'slova': ('совмещение формы с фото',), 'rychagi': ('drugoe_foto',)},   # к3, TG 5602: IoU < 0,90 — в покраску не идёт
+    # к3 проверяет форму внутри gen: отказ формы («dyra: …», «proporcii: …») — брак модели, не техсбой. mv нет: шаг gen к3 берёт одно фото. Зерно +1 — последним и один раз.
+    'forma_na_gen':         {'shag': 'gen',   'slova': (), 'rychagi': ('drugoe_foto', 'zerno_plus1')},
     'net_fajla':            {'shag': 'gen',   'slova': ('нет файла', 'файл не записан', 'нет результата'), 'rychagi': ('povtor_zadaniya',)},
     'set':                  {'shag': 'gen',   'slova': ('сбой сети', 'сеть', 'connection', 'обрыв'), 'rychagi': ('povtor_zadaniya',)},
     'taimaut':              {'shag': 'gen',   'slova': ('таймаут', 'timeout', 'не дождались'), 'rychagi': ('povtor_zadaniya',)},
@@ -105,6 +108,10 @@ def klassificirovat(shag: str, prichina: str = '', chisla: dict | None = None) -
         for kl in ('kod', 'prichina_kod'):
             if _kod_shaga(shag, chisla.get(kl)):
                 return _kod_shaga(shag, chisla.get(kl))
+    if shag == 'gen':                                                       # явный код формы на gen — не «нет файла»: повтор того же задания дал бы тот же брак
+        yavnye = [m.group(1) if m else None] + ([chisla.get('kod'), chisla.get('prichina_kod')] if isinstance(chisla, dict) else [])
+        if any(_kod_shaga('forma', k) for k in yavnye if k):
+            return 'forma_na_gen'
     kandidaty = [k for k in (_ORDER_FORMA_KLYUCHEJ if shag == 'forma' else PRICHINY) if PRICHINY[k]['shag'] == shag]
     for k in kandidaty:
         if any(s in tekst for s in PRICHINY[k]['slova']):
@@ -190,6 +197,12 @@ def foto_dostupno(pasport: dict, st: dict) -> bool:
     return st['zamen_foto'] < MAX_ZAMEN_FOTO and int((pasport.get('put') or {}).get('foto_vsego') or 1) > 1 + st['zamen_foto']
 
 
+def _zerno_uzhe_menyali(pasport: dict) -> bool:
+    """Форма к3 уже считалась не на первом зерне мимо `popytki` (ручные пачки 43/44): паспорт помнит зерно — ещё одно было бы вторым запасным."""
+    g = pasport.get('gen') or {}
+    return str(g.get('vetka') or '').startswith('hunyuan-forma') and int(g.get('seed') or 0) > ZERNO_FORMY_K3
+
+
 def rychag_dostupen(rychag: str, pasport: dict, st: dict) -> bool:
     """Можно ли этим рычагом СЕЙЧАС (не использован, есть чем, не упёрлись в предел рычага). Лимиты денег и генераций — отдельно в `reshit`."""
     if rychag == 'mv':
@@ -197,7 +210,7 @@ def rychag_dostupen(rychag: str, pasport: dict, st: dict) -> bool:
     if rychag in ('drugoe_foto', 'sleduyushchee_foto'):
         return foto_dostupno(pasport, st)
     if rychag == 'zerno_plus1':
-        return st['zerno_formy'] < 1                      # второе запасное зерно запрещено
+        return st['zerno_formy'] < 1 and not _zerno_uzhe_menyali(pasport)     # второе запасное зерно запрещено
     if rychag == 'zerno_tekstury':
         return st['zerno_tekstury'] < 1
     if rychag == 'pereschet_chastej':
@@ -272,7 +285,11 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, prichina=str(chisla['bez_peredelki']))
     st = sostoyanie(pasport)
     tekst_otkaza = str(z.get('prichina') or kod)
-    otpechatok = otpechatok_otkaza(shag, kod, chisla)
+    if kod == 'forma_na_gen':                                               # код один на все огрехи формы — в отпечаток идут сами огрехи, иначе «дыра» и «наклон» выглядят одинаково
+        ogrehi = sorted(k for k in set(re.findall(r'([a-z_0-9]+):', tekst_otkaza.lower())) if _kod_shaga('forma', k))
+        otpechatok = otpechatok_otkaza(shag, kod, {**chisla, 'ogrehi': ogrehi})
+    else:
+        otpechatok = otpechatok_otkaza(shag, kod, chisla)
 
     if kod == NEIZVESTNO or kod not in PRICHINY:
         return _stop(NEIZVESTNO, shag, f'причина вне словаря (шаг {shag}: «{tekst_otkaza[:80]}») — разбор человеком, деньги не тратились')
@@ -302,6 +319,9 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
             'popytka', kod=kod, shag_otkaza=shag, prichina=poyasn, rychag=rychag, shag_vozvrata=vernut,
             parametry=parametry_popytki(rychag, st, nomer), popytka_tekst=tekst_popytki(shag, kod, rychag, otpechatok, cena, poyasn),
             schitaetsya_generaciej=gen, stoimost_ocenka=cena)
+    if kod in ('forma_na_gen', 'sovmeshchenie'):                            # не «не годен»: модель есть, решает человек (глаз/владелец)
+        gde = 'замены фото исчерпаны' if st['zamen_foto'] else 'нет другого фото'
+        return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, prichina=f'{gde} — ждёт глаза/владельца; отказ: {tekst_otkaza[:120]}')
     return _stop(kod, shag, _ischerpano(kod, shag, pasport, st, tekst_otkaza))
 
 

@@ -334,6 +334,53 @@ def test_stroka_popytki_prinimaetsya_pasportom():
     assert V.sostoyanie(d)['generacij'] == 2 and V.sostoyanie(d)['mv_byl']
 
 
+# ---------- к3: проверки формы внутри gen (14.12) ----------
+
+DYRA_GEN = 'dyra: форма: в модели провал там, где в фото предмет: кусок 0.0159 площади; lishnij_kusok: форма: в модели лишнее'
+
+
+def pasp_k3(prichina=DYRA_GEN, foto=5, seed=43):
+    d = pasp(shag='gen', prichina=prichina, chisla={'shvy': '', 'dollary': 0.0057},
+             put={'put': 'odno', 'rakursov_raznyh': foto, 'vrashchayushcheesya': False, 'foto_vsego': foto})
+    d['gen'] = {'vetka': 'hunyuan-forma без покраски (брак постановки)', 'seed': seed}
+    return d
+
+
+def test_otkaz_formy_na_gen_eto_drugoe_foto_a_ne_net_fajla():
+    for prichina in (DYRA_GEN, 'proporcii: пропорции расходятся на 254 %; naklon: стойки наклонены'):
+        r = V.reshit(pasp_k3(prichina), KTX)
+        assert (r.reshenie, r.kod, r.rychag, r.shag_vozvrata) == ('popytka', 'forma_na_gen', 'drugoe_foto', 'put'), prichina
+        assert r.parametry['foto_glavnoe'] == 1 and r.parametry['put'] is None and r.parametry['seed_formy_plus'] == 0
+
+
+def test_otkaz_formy_na_gen_bez_drugogo_foto_i_s_menyannym_zernom_zhdyot_glaza():
+    for prichina in (DYRA_GEN, 'совмещение формы с фото: IoU 75 % < 90 %; модель без краски'):
+        for seed in (43, 44):
+            r = V.reshit(pasp_k3(prichina, foto=1, seed=seed), KTX)
+            assert r.reshenie == 'ne_provereno' and 'нет другого фото — ждёт глаза/владельца' in r.prichina, (prichina, seed)
+
+
+def test_otkaz_formy_na_gen_na_pervom_zerne_bez_foto_odno_zerno():
+    d = pasp_k3(foto=1, seed=42)
+    pr = projti(d, 'gen', DYRA_GEN)
+    assert rychagi_iz(pr) == ['zerno_plus1'] and pr[-1].reshenie != 'popytka'
+
+
+def test_raznye_ogrehi_formy_na_gen_ne_odinakovye_otkazy():
+    d = pasp_k3()
+    r = V.reshit(d, KTX)
+    d['popytki'].append({'nomer': 1, 'prichina': r.popytka_tekst})
+    d['shagi'][0]['prichina'] = 'naklon: стойки наклонены вбок'
+    assert V.reshit(d, KTX).rychag == 'drugoe_foto'
+    d['shagi'][0]['prichina'] = DYRA_GEN
+    assert 'два одинаковых отказа' in V.reshit(d, KTX).prichina
+
+
+def test_zerno_k3_sveryaetsya_s_shagom():
+    from tools.scout.konveyer import shag_gen_k3
+    assert V.ZERNO_FORMY_K3 == shag_gen_k3.SEED_FORMY
+
+
 if __name__ == '__main__':
     n = 0
     for nm, fn in sorted(globals().items()):
