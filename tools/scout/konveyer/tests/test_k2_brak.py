@@ -251,12 +251,24 @@ def test_godnost_cheloveka_na_novuyu_model_ne_perenositsya():
     assert v['vid'] == '?'
 
 
-@pytest.mark.parametrize('forma,pripiska', [('ne_provereno', True), ('proshla', False)])
+@pytest.mark.parametrize('forma,pripiska', [
+    ({'status': 'ne_provereno', 'prichina': 'форма не проверена: нет ключа'}, SK.FORMA_NE_PROVERENA),      # форму будут гнать снова
+    ({'status': 'ne_provereno', 'prichina': 'глазом: оси карточки переставлены? — решает глаз'}, SK.FORMA_ZHDET_GLAZA),
+    ({'status': 'ne_proshla', 'chisla': {'polosa': 'glazom'}}, SK.FORMA_ZHDET_GLAZA),
+    ({'status': 'proshla'}, None)])
 def test_brak_cveta_pri_nezachtennoj_forme_s_pripiskoj(forma, pripiska):
     d = {'itog': {'status': 'ne_gotovo', 'prichina': ''}, 'popytki': [],
-         'shagi': [{'imya': 'gen', 'status': 'proshla'}, {'imya': 'forma', 'status': forma}, CVET_BRAK]}
+         'shagi': [{'imya': 'gen', 'status': 'proshla'}, {'imya': 'forma', **forma}, CVET_BRAK]}
     vid, pochemu, _ = SK.sut_pasporta(NOMER, d, {}, True)
-    assert vid == 'brak' and pochemu.startswith('Цвет не как на фото') and (SK.FORMA_NE_PROVERENA in pochemu) is pripiska
+    assert vid == 'brak' and pochemu.startswith('Цвет не как на фото')
+    assert [s for s in (SK.FORMA_NE_PROVERENA, SK.FORMA_ZHDET_GLAZA) if s in pochemu] == ([pripiska] if pripiska else [])
+
+
+@pytest.mark.parametrize('kto', ['Директор ', ' владелец'])
+def test_kto_s_probelom_ostayotsya_chelovekom(kto):
+    v = _versiya_iz_pasporta(_pasport('ne_provereno', CVET_BRAK))
+    SK.reshenie({'versii': {'a': v}, 'pochemu': ''}, v, {'kto': kto, 'pochemu': 'заметка'})
+    assert v['pochemu'].endswith(f'. Заметка {SK.ZAMETKA_CHYA[kto.strip().lower()]}: заметка')
 
 
 @pytest.mark.parametrize('prezhnee', ['годен', 'брак'])
