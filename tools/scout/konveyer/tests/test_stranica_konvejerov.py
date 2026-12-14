@@ -384,8 +384,8 @@ def test_godna_tolko_s_razmerom_i_povorotom(tmp_path, forma, vyhod, godna):
     (tmp_path / 'out').mkdir()
     tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
     v, = tovary[GOD]['versii'].values()
-    assert (v['vid'] == 'ok', v['odobrena']) == (godna, godna), v
-    assert godna or v['pochemu'] == SK.NET_POSTANOVKI
+    assert (v['vid'] == 'ok', v['odobrena']) == (True, godna), v       # непоставленная с «годен»: вид «ждёт глаза», одобрения нет
+    assert godna or (v['pochemu'] == SK.NE_POSTAVLEN and SK.vid_tovara([v]) == 'zhdet_dir')
 
 
 @pytest.mark.parametrize('klyuch,postavlena', [('k1', True), ('k2', False), ('k3', True), ('k4', True)])
@@ -432,7 +432,7 @@ def test_modeli_iz_pachki_generatora_syrye(tmp_path, syrye):
     k = {'klyuch': 'k4', 'modeli': [str(tmp_path / 'paket' / '*.glb')], 'itogi': [str(tmp_path / 'itogi.jsonl')], 'syrye_modeli': syrye}
     tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
     v, = tovary[GOD]['versii'].values()
-    assert (v['vid'] == 'ok') is not syrye and SK.syraya(v) is syrye, v
+    assert v['odobrena'] is not syrye and SK.syraya(v) is syrye and SK.vid_tovara([v]) == ('zhdet_dir' if syrye else 'ok'), v
 
 
 def _glb_kruglyj_niz(put):
@@ -466,7 +466,7 @@ def test_prinyataya_bez_postanovki_ne_ustupaet_brakovannoj_peredelke():
                     'b': dict(obshee, sha='b', kogda=2, vid='brak', odobrena=False, postavlena=False)}}
     SK.bez_postanovki(t)
     vidimye = SK.pokazat(t)
-    assert [v['sha'] for v in vidimye] == ['a'] and SK.vid_tovara(vidimye) == 'proverka'
+    assert [v['sha'] for v in vidimye] == ['a'] and SK.vid_tovara(vidimye) == 'zhdet_dir' and vidimye[0]['pochemu'] == SK.NE_POSTAVLEN
     SK.bez_postanovki(t)                                                                    # повторный проход принятие не теряет
     assert SK.pokazat(t)[0]['sha'] == 'a'
 
@@ -486,3 +486,41 @@ def test_goden_tolko_po_resheniyu_cheloveka(tmp_path, stroka_itoga, ok, zhdet):
     assert (itog['k1']['ok'], itog['k1']['zhdet_dir']) == (ok, zhdet), itog['k1']
     assert f'годен {ok} · ждёт глаза директора {zhdet} · брак' in (tmp_path / 'schet' / 'schet.txt').read_text(encoding='utf-8').split('\n')[0]
 
+
+
+@pytest.mark.parametrize('syraya_vid', ['ok', 'brak'])
+def test_postavlennaya_glavnee_syroj_a_syraya_tolko_kogda_postavlennoj_net(syraya_vid):
+    """Директор 14.12: сырой файл, принятый глазом 12.12, заслонял поставленную переделку с браком — владелец видел «криво»."""
+    obshee = {'zapas': False, 'etap': '', 'gruppa': '', 'proverka': '', 'pochemu': ''}
+    syraya = dict(obshee, sha='a', kogda=2, vid=syraya_vid, odobrena=syraya_vid == 'ok', postavlena=False)
+    postavlennaya = dict(obshee, sha='b', kogda=1, vid='brak', odobrena=False, postavlena=True)
+    t = {'versii': {'a': syraya, 'b': postavlennaya}}
+    SK.bez_postanovki(t)
+    vidimye = SK.pokazat(t)
+    assert [v['sha'] for v in vidimye] == ['b'] and SK.vid_tovara(vidimye) == 'brak'
+    del t['versii']['b']
+    vidimye = SK.pokazat(t)
+    assert [v['sha'] for v in vidimye] == ['a']
+    assert SK.vid_tovara(vidimye) == ('zhdet_dir' if syraya_vid == 'ok' else 'brak')
+
+
+@pytest.mark.parametrize('po_chemu,odobrena', [('syroj', False), ('postavlennoj', True)])
+@pytest.mark.parametrize('status', ['gotovo', 'ne_gotovo'])
+def test_goden_po_syroj_setke_ne_perehodit_na_postavlennuyu(tmp_path, po_chemu, odobrena, status):
+    """«Годен» по отпечатку сырой сетки не засчитывается, когда на странице уже поставленная копия; по отпечатку поставленной — засчитывается."""
+    k1 = tmp_path / 'progon-1'
+    papka = pasport(k1, GOD, [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'proshla', '')], status)
+    model(papka / 'glb_forma.glb', 'postavlennaya', 1_700_000_100)
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['shagi'][1]['vyhod'] = {'glb_forma': ['glb_forma.glb', SK.K.sha_fayla(str(papka / 'glb_forma.glb'))]}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    fajl = papka / ('glb_syroy.glb' if po_chemu == 'syroj' else 'glb_forma.glb')
+    stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'itog': 'годен', 'kto': 'директор', 'sha_glb': SK.K.sha_fayla(str(fajl))[:12]})
+    k = {'klyuch': 'k1', 'progony': [str(tmp_path / 'progon-*')], 'itogi': [str(tmp_path / 'itogi.jsonl')]}
+    (tmp_path / 'out').mkdir()
+    tovary = SK.tovary_konvejera(k, {}, SK.Otpechatki({}), {}, {}, str(tmp_path / 'out'))
+    v, = tovary[GOD]['versii'].values()
+    assert v['odobrena'] is odobrena, v
+    assert (SK.GODEN_PO_SYROJ in v['pochemu']) is not odobrena, v['pochemu']
+    if not odobrena:
+        assert SK.vid_tovara(SK.pokazat(tovary[GOD])) == ('zhdet_dir' if status == 'gotovo' else 'proverka')

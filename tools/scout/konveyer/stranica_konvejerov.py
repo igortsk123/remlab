@@ -66,6 +66,8 @@ NE_PROVERENA = 'Ещё не проверена.'
 PEREDELYVALI = 'Переделывали: эта модель не прошла проверки.'
 PREZHNYAYA = 'Решение было по прежней модели → на проверке.'
 NET_POSTANOVKI = 'Без размера и поворота.'
+NE_POSTAVLEN = 'Не поставлен: «годен» по непоставленной модели не засчитан — поставить и посмотреть снова.'
+GODEN_PO_SYROJ = '«Годен» был по непоставленной модели — не засчитан, посмотреть поставленную.'
 ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'sha_pokaza', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata', 'dozalivka')
 
 
@@ -215,13 +217,16 @@ def postavlena(d: dict, beret: bool = True) -> bool:
 
 
 def bez_postanovki(t: dict) -> None:
-    """Модель без постановки «годной» не бывает — ни по паспорту, ни по решению человека (директор 13.12: столы приняты глазом при 0,95 м вместо 2 м)."""
+    """Модель без постановки «годной» не бывает — ни по паспорту, ни по решению человека (директор 13.12: столы приняты глазом при 0,95 м вместо 2 м).
+    «Годен» человека по такой модели не засчитывается: товар «ждёт глаза» с причиной «не поставлен» (директор 14.12: владелец увидел принятые сырые файлы «криво»)."""
     for v in t['versii'].values():
         if v.get('postavlena') is not False or v.get('zapas') or v.get('gruppa') == 'ne3d':
             continue
-        if v['vid'] == 'ok':
-            v['prinyata_bez_postanovki'] = v.get('prinyata_bez_postanovki') or v['odobrena']   # годной не бывает, но товар показывает её (`pokazat`)
-            v.update(vid='?', odobrena=False, proverka='', pochemu=NET_POSTANOVKI)
+        if v['vid'] == 'ok' and (v['odobrena'] or v.get('prinyata_bez_postanovki')):
+            v['prinyata_bez_postanovki'] = True                             # годной не бывает; пока поставленной нет, товар показывает её (`pokazat`)
+            v.update(vid='ok', odobrena=False, proverka='', pochemu=NE_POSTAVLEN)   # ok без одобрения = «ждёт глаза директора»
+        elif v['vid'] == 'ok':
+            v.update(vid='?', proverka='', pochemu=NET_POSTANOVKI)
         elif NET_POSTANOVKI not in v['pochemu']:
             v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
 
@@ -376,6 +381,13 @@ def prostymi(tekst: str) -> str:
     return tekst[:1].upper() + tekst[1:]
 
 
+def goden_po_syroj(v: dict, z: dict, pokazannaya: bool) -> bool:
+    """Судили по сырому файлу, а на странице теперь обработанный (поставленный) — отпечаток строки от исходной сетки, не от показанной копии.
+    Строка без `sha_glb` (названа путём) сюда не входит: что человек видел, по ней не узнать — непоставленную отсекает `bez_postanovki`."""
+    metka = str(z.get('sha_glb') or '')[:12]
+    return bool(metka) and not pokazannaya and v.get('sha_pokaza') not in (None, '', v['sha']) and metka in K.te_zhe(v.get('soderzhimoe') or {}, {v['sha']})
+
+
 def reshenie(t: dict, v: dict | None, z: dict) -> None:
     """Строка `itogi`: решение человека («kto») поверх всего; запись программы — только модели без паспорта (паспорт подробнее). Строка человека без решения
     (`NE_RESHENIE`) у модели с паспортом — заметка рядом; «не проверен» ещё и отзывает прежнее решение человека: вид и причина снова по паспорту.
@@ -407,6 +419,9 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         return
     if chuzhaya:                                             # не перебивает, в каком бы списке ни стояла
         return
+    if ot_cheloveka and ITOG_SLOVOM.get(z['itog']) == 'ok' and goden_po_syroj(v, z, pokazannaya):
+        v['pochemu'] = f'{v["pochemu"].rstrip(". ")}. {GODEN_PO_SYROJ}' if GODEN_PO_SYROJ not in v['pochemu'] else v['pochemu']
+        return                                                # вид остаётся по паспорту и программе: «годная» программой — «ждёт глаза»
     if ot_cheloveka and pokazannaya:
         v['po_otpechatku'] = True
     vid = ITOG_SLOVOM.get(z['itog'], '?')
@@ -629,6 +644,7 @@ def pokazat(t: dict) -> list[dict]:
     Крашеной нет — последняя достигнутая (форма) с пометкой «брак / не дошёл»: у каждого товара модель с пометкой (TG 5625, приёмка 316)."""
     vse = po_poryadku(t)
     vse = [v for v in vse if not v.get('zapas')] or vse              # настоящая модель, даже только форма, главнее записи «модели нет»
+    vse = [v for v in vse if not syraya(v)] or vse                   # есть поставленная — показываем её; сырую только когда поставленной нет (директор 14.12)
     vse = [v for v in vse if not v.get('bez_kraski')] or vse         # крашеная главнее голой формы, что бы та ни новее
     vse = [v for v in vse if not v.get('bez_dozalivki')] or vse      # проверенная на непрокраску главнее непроверенной, что бы та ни новее
     ryad = [v for v in vse if not promezhutochnaya(v)] or vse
