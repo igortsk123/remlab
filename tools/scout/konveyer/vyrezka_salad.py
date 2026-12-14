@@ -62,8 +62,9 @@ def bez_3d():
 
 # ---------- вырезка одного товара (правила — vhod_mcp и views_gate, своих нет) ----------
 
-def rezat_tovar(x, kadry_dir, vyr_dir):
-    """`x` = {nomer, rol, name} → {nomer, rol, itog: est|net|ploskost, kadry: [{view, chto, …}]}; вырезки — `vyr_dir/<shop_id>/vN.rgba.png`."""
+def rezat_tovar(x, kadry_dir, vyr_dir, glavnyj=False, do_kadra=None):
+    """`x` = {nomer, rol, name} → {nomer, rol, itog: est|net|ploskost, kadry: [{view, chto, …}]}; вырезки — `vyr_dir/<shop_id>/vN.rgba.png`.
+    `glavnyj` — только главный ракурс: первый по порядку кадр, который взят (остальные — по требованию). `do_kadra(k)` зовётся перед кадром (узел качает его тогда)."""
     from konveyer import vhod_mcp as VM
     from views_gate import _iou, _silhouette, rules
     sid, rol = x['nomer'], x['rol']
@@ -74,6 +75,10 @@ def rezat_tovar(x, kadry_dir, vyr_dir):
         return {'nomer': sid, 'rol': rol, 'itog': 'ploskost', 'kadry': [{'view': k['view'], 'chto': 'не режем: плоскость с фото'} for k in spisok[:1]]}
     porog, vzyatye, out = rules()['same_angle_iou'], [], []
     for k in spisok:
+        if glavnyj and vzyat_est(out):
+            break
+        if do_kadra:
+            do_kadra(k)
         dst = os.path.join(papka, k['view'].replace('.png', '.rgba.png'))
         try:
             row, pochemu = VM.vhod_iz_mcp(sid, rol, {'name': x['name']}, kadry_dir, dst, kadr=k['view'])
@@ -90,7 +95,11 @@ def rezat_tovar(x, kadry_dir, vyr_dir):
         vzyatye += [sil] if sil is not None else []
         out.append({'view': k['view'], 'chto': 'как есть (прозрачный)' if row['metod'] == 'mcp_alpha' else 'вырезали сетью', 'klass': row['klass'],
                     'pometka': row.get('pometka', ''), 'fajl': dst})
-    return {'nomer': sid, 'rol': rol, 'itog': 'est' if any('fajl' in k for k in out) else 'net', 'kadry': out}
+    return {'nomer': sid, 'rol': rol, 'itog': 'est' if vzyat_est(out) else 'net', 'kadry': out}
+
+
+def vzyat_est(kadry) -> bool:
+    return any('fajl' in k for k in kadry)
 
 
 # ---------- на узле ----------
@@ -187,9 +196,6 @@ def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
 
 def uzel(data_put: str) -> int:
     d = chitat_json(data_put, None)
-    t_kadry = time.time()
-    skachano = skachat_kadry(d['tovary'], d['kadry'])
-    print(f'кадров скачано {skachano} за {time.time() - t_kadry:.0f} с', flush=True)
     ust = postavit(d['gpu'])
     import cutout_origin as CO
     CO.code_version = lambda root=None: d['sha'][:9]            # на узле нет git: версия кода — SHA, по которому приехал код
@@ -204,8 +210,13 @@ def uzel(data_put: str) -> int:
     zagruzka = round(time.time() - t0, 1)
     for x in d['tovary']:
         t1 = time.time()
-        r = rezat_tovar(x, d['kadry'], d['vyr'])
-        r['uzel'] = {'sek': round(time.time() - t1, 1), 'ustanovka_s': ust, 'zagruzka_s': zagruzka, 'karta': bool(d['gpu']), 'potokov': os.cpu_count()}
+        adresa = {k['view']: k for k in x.get('kadry') or []}
+
+        def do_kadra(k, x=x, adresa=adresa):
+            if k['view'] in adresa:
+                skachat_kadry([{'nomer': x['nomer'], 'kadry': [adresa[k['view']]]}], d['kadry'])
+        r = rezat_tovar(x, d['kadry'], d['vyr'], glavnyj=d.get('glavnyj', False), do_kadra=do_kadra)
+        r['uzel'] = {'sek': round(time.time() - t1, 1),'ustanovka_s': ust, 'zagruzka_s': zagruzka, 'karta': bool(d['gpu']), 'potokov': os.cpu_count()}
         pisat_json(os.path.join(d['vyr'], klyuch(x['nomer']), 'itog.json'), r)
         print(x['nomer'], r['rol'], r['itog'], r['uzel']['sek'], 'с', flush=True)
     return 0
@@ -246,7 +257,7 @@ def zadanie(a) -> int:
             files += sorted(f for f in glob.glob(os.path.join(kadry, klyuch(n), '*')) + glob.glob(os.path.join(ryadom, klyuch(n), '*'))
                             if os.path.isfile(f) and f not in iz_seti)
         jobs.append({'id': f't{i // a.po:04d}', 'files': files, 'outputs': [os.path.join(vyr, klyuch(n)) for n in chast], 'args': {'chto': 'rezat', 'kuda': '-'},
-                     'data': {'sha': sha, 'gpu': a.gpu, 'kadry': kadry, 'vyr': vyr,
+                     'data': {'sha': sha, 'gpu': a.gpu, 'glavnyj': a.glavnyj, 'kadry': kadry,'vyr': vyr,
                               'tovary': [{'nomer': n, 'rol': vse[n]['rol'], 'name': vse[n]['name'], 'kadry': po_adresu[n]} for n in chast]},
                      'weight': 60 * len(chast)})
     env = {'HF_HUB_OFFLINE': '0', 'THREADS': '8', 'OMP_NUM_THREADS': '8'}
@@ -275,11 +286,11 @@ def sverka(a) -> int:
         print(f"{sid} {r['rol']} {r['itog']} на узле {r['uzel']['sek']} с (установка {r['uzel']['ustanovka_s']}, модель {r['uzel']['zagruzka_s']})")
         u = [f"{k['view'][:-4]}:{k['chto'][:8]}" for k in r['kadry']]
         if sid in mestnye:
-            m = [f"{k['view'][:-4]}:{k['chto'][:8]}" for k in mestnye[sid]['kadry']]
+            m = [f"{k['view'][:-4]}:{k['chto'][:8]}" for k in mestnye[sid]['kadry']][:len(u)]      # «только главный»: узел смотрит не все кадры
             print('   решения по кадрам', 'те же' if u == m else f'РАЗНЫЕ: узел {u} / местные {m}')
         nashi = sorted(os.path.basename(f) for f in glob.glob(os.path.join(a.vyr, klyuch(sid), '*.rgba.png')))
         ihnie = sorted(os.path.basename(f) for f in glob.glob(os.path.join(papka, '*.rgba.png')))
-        if nashi != ihnie:
+        if not set(ihnie) <= set(nashi) or (len(r['kadry']) == len(mestnye.get(sid, {}).get('kadry', r['kadry'])) and nashi != ihnie):
             print(f'   файлы РАЗНЫЕ: местные {nashi} / узел {ihnie}')
         for f in sorted(set(nashi) & set(ihnie)):
             p, q = os.path.join(a.vyr, klyuch(sid), f), os.path.join(papka, f)
@@ -340,6 +351,7 @@ def main(argv=None) -> int:
     z.add_argument('--vyr', required=True)
     z.add_argument('--po', type=int, default=5)
     z.add_argument('--gpu', action='store_true')
+    z.add_argument('--glavnyj', action='store_true', help='только главный ракурс на товар (пачка); остальные — по требованию без этого ключа')
     z.add_argument('--fajlami', action='store_true', help='слать кадры файлами (если узлу адрес не отдаётся); без ключа узел качает их сам')
     z.add_argument('--timeout', type=int, default=3000)
     z.add_argument('nomera', nargs='*')

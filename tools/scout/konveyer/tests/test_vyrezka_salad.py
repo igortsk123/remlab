@@ -104,6 +104,19 @@ def test_reshenie_po_kadram_i_povtor_ugla(tmp_path, monkeypatch):
     assert os.path.isfile(tmp_path / 'vyr' / '1_2' / 'v1.rgba.png.povtor')
 
 
+def test_tolko_glavnyj_ostanavlivaetsya_na_pervom_vzyatom(tmp_path, monkeypatch):
+    d = tmp_path / 'kadry' / '1_2'
+    d.mkdir(parents=True)
+    otvety = {'v0.png': 'нет', 'v1.png': 'A', 'v2.png': 'B'}
+    (d / 'kadry.json').write_text(json.dumps([{'view': v} for v in otvety]), encoding='utf-8')
+    _podstavit(monkeypatch, otvety)
+    zvali = []
+    r = VS.rezat_tovar({'nomer': '1:2', 'rol': 'armchair', 'name': 'к'}, str(tmp_path / 'kadry'), str(tmp_path / 'vyr'), glavnyj=True,
+                       do_kadra=lambda k: zvali.append(k['view']))
+    assert r['itog'] == 'est' and [k['view'] for k in r['kadry']] == ['v0.png', 'v1.png']
+    assert zvali == ['v0.png', 'v1.png']                       # третий кадр не качаем и не режем
+
+
 def test_ploskost_bez_seti_i_papka_vyhoda_est(tmp_path, monkeypatch):
     d = tmp_path / 'kadry' / '1_3'
     d.mkdir(parents=True)
