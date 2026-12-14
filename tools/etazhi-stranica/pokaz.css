@@ -137,7 +137,6 @@ h3 a.tovar:hover{text-decoration:underline}
  .bar{width:100%;padding:3px;gap:0}
  .tabs{flex:1}
  .tabs button{flex:1 0 auto;padding:6px 7px;font-size:13px}
- .share{padding:6px 9px}.share span{display:none}
  .arrow{width:36px;height:36px;margin-top:-18px}.arrow.l{left:10px}.arrow.r{right:10px}
  .bottom{left:10px;right:80px;bottom:10px;gap:6px}
  .bottom>*{padding:7px 11px;font-size:13px}
@@ -165,6 +164,7 @@ h3 a.tovar:hover{text-decoration:underline}
  .app{display:block;height:100dvh;--vsh:170px;--dy:0px}
  .view{position:fixed;left:0;right:0;top:0;bottom:var(--vsh);height:auto;min-height:0}
  .view.vybor{bottom:0}
+ body:has(#d3:not([hidden])),.app:has(#d3:not([hidden])){background:#e7e4de}   /* 3D: под скруглениями шторки — тот же молочно-серый */
  .pan{touch-action:pan-y}
  .pan .photo{width:auto;min-width:100%;max-width:none}
  .app:has(.view.vybor) .panel{display:none}
@@ -188,6 +188,9 @@ h3 a.tovar:hover{text-decoration:underline}
  .vtop button.snap{display:block;width:100%;height:44px;margin-bottom:8px;border:0;border-radius:9px;background:var(--t);color:#fff;font:inherit;font-weight:600;font-size:15px}
  .sumrow button.snap{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:0;box-shadow:0 2px 8px rgba(0,0,0,.14)}
  .sumrow button.snap::before{content:"📷";font-size:19px}
+ .sumrow .share{flex:none;flex-direction:column;justify-content:center;gap:2px;min-width:86px;height:54px;padding:4px 10px;border-radius:12px;background:var(--t);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer}
+ .sumrow .share span{display:block;order:2}
+ .sumrow .share svg{width:20px;height:20px}
  .xsh{display:grid;place-items:center;position:absolute;top:10px;right:12px;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:17px;box-shadow:0 2px 8px rgba(0,0,0,.14)}
  .scroll{flex:1;min-height:0;overflow:hidden;touch-action:none;overscroll-behavior:contain;display:flex;flex-direction:column}
  .scroll>*{flex:none}

@@ -61,6 +61,8 @@ const Sh = (() => {
     const ico = tel() && matchMedia(MALY).matches;
     const kuda = !tel() ? niz : ico ? row : vtop;               // на телефоне кнопка фото — в шапке шторки, как на /demo
     if (cta.parentElement !== kuda) kuda.append(cta);
+    const sh = g('share'), bar = document.querySelector('.top .bar');   // «Поделиться»: на телефоне — крупная рядом с суммой (TG 3358)
+    if (sh.parentElement !== (tel() ? row : bar)) (tel() ? row : bar).append(sh);
     app.classList.toggle('sh-small', ico);
     if (!tel()) { sd.style.height = sd.style.transform = sd.style.transition = ''; app.style.removeProperty('--vsh'); app.style.removeProperty('--dy'); app.classList.remove('sh-high'); const sc = g('scroll'); sc.style.overflowY = sc.style.touchAction = ''; g('xsh').hidden = true; return; }
     const e = edges(); sd.style.height = e.max + 'px';
@@ -75,7 +77,7 @@ const Sh = (() => {
   function wire() {
     const sd = g('panel'), sc = g('scroll'), grip = g('grip'), vtop = g('vtop'), row = g('sumrow');
     const heads = [g('vpill'), row, grip, vtop];
-    const own = t => t && t.closest && t.closest('#snap');
+    const own = t => t && t.closest && t.closest('#snap, #share');
     let st = null;
     const begin = (y, id, fromGrip) => { st = {y0: y, vis0: V.vis || edges().min, id, grip: fromGrip, moved: false, smp: [[performance.now(), y]]}; };
     const drag = y => {

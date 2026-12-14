@@ -17,6 +17,36 @@
   if (q.get('chist') === '1') document.documentElement.classList.add('pokaz-chist');
   var want = {vid: q.get('vid') || 'interyer', komnata: q.get('komnata') || ''}, shown = '', here = '';
 
+  // Вид сверху — на молочно-сером фоне вместо зелёной земли вокруг дома (владелец TG 3356). В прогулке земля и небо за окнами
+  // остаются. Сцену и рисовалку берём крючком инструментов three — сам движок и страница /demo не меняются.
+  var novye = [], sceny = [], risovalki = [];
+  var kryuk = window.__THREE_DEVTOOLS__ || (window.__THREE_DEVTOOLS__ = new EventTarget());
+  kryuk.addEventListener('observe', function (e) {
+    var o = e.detail;
+    if (o && o.isScene) { novye.push(o); if (novye.length > 24) novye.shift(); }
+    else if (o && typeof o.setClearColor === 'function') { risovalki.push(o); if (risovalki.length > 8) risovalki.shift(); }
+  });
+  function zemlya(sc) {
+    return sc.children.filter(function (g) {
+      return g.isGroup && g.children.some(function (m) { return m.isMesh && m.material && m.material.color && m.material.color.getHex() === 0x7e8a6c; });
+    })[0];
+  }
+  function fon() {
+    var s = window.__vidyKvartiry && window.__vidyKvartiry.state(), top = !!(s && s.open && s.style !== 'walk');
+    novye = novye.filter(function (sc) { var g = zemlya(sc); if (g) { sceny.push({sc: sc, g: g}); if (sceny.length > 3) sceny.shift(); } return !g; });
+    sceny.forEach(function (x) {
+      if (x.g.visible !== !top) x.g.visible = !top;
+      if (top && x.sc.background) { x.fon = x.sc.background; x.sc.background = null; }
+      else if (!top && x.fon) { x.sc.background = x.fon; x.fon = null; }
+    });
+    risovalki.forEach(function (r) {
+      var p = r.domElement && r.domElement.parentNode;
+      if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
+    });
+    requestAnimationFrame(fon);
+  }
+  requestAnimationFrame(fon);
+
   function ready() {
     var k = window.__vidyKvartiry;
     return !!(k && k.has() && typeof allVariants === 'function' && allVariants().length);
@@ -25,6 +55,7 @@
 
   function okno() { var s = document.getElementById('shot'); return !!s && s.classList.contains('on'); }
 
+  var sverhu = true;                                       // вкладка «3D вид» открывается видом сверху; дальше — куда зашёл человек
   function show() {
     var key = want.vid + '|' + want.komnata;
     if (key === shown || !ready()) return;
@@ -36,6 +67,7 @@
       if (okno()) document.getElementById('shotx').click();
       return;
     }
+    if (want.vid === 'tur' && sverhu) return void k.open('axon');   // кукольный домик: крутить и смотреть (TG 3356)
     if (want.vid === 'tur' || i < 0) return void k.open('walk', want.komnata || undefined);   // без товаров окна комнаты нет — идём прогулкой
     if (k.state().open) k.close();
     vwOpenVariant(i);
@@ -72,6 +104,8 @@
     else if (d.type === 'foto') foto = String(d.komnata || '');
     else if (d.type === 'podbor') podbor = {komnata: String(d.komnata || ''), msid: String(d.msid || ''), popytki: 0};
     else if (d.type === 'vid') {
+      if (d.snova || String(d.vid) !== want.vid) sverhu = true;
+      else if (String(d.komnata || '') !== want.komnata) sverhu = false;   // комнату выбрали в списке — заходим в неё
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
       show();
@@ -210,6 +244,7 @@
       return;
     }
     var s = window.__vidyKvartiry.state();                 // человек прошёл в другую комнату — правая колонка идёт за ним
+    if (s.open && s.style === 'walk' && want.vid === 'tur') sverhu = false;
     if (s.open && s.style === 'walk' && s.here && s.here !== here) {
       here = s.here; want.komnata = s.here; shown = want.vid + '|' + s.here;
       window.parent.postMessage({type: 'komnata', id: s.here}, location.origin);

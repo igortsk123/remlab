@@ -60,3 +60,5 @@
   .pokaz-vid .pg-two:not(.nosrc) .pg-src { margin-bottom: 8px; }
   .pokaz-vid .pg-two:not(.nosrc) .pg-src .pg-img { max-height: calc(100vh - 130px); object-fit: contain; }
 }
+/* 3D вид: вокруг дома — спокойный молочно-серый в тон странице (владелец TG 3356) */
+.pokaz-vid #vkBox, .pokaz-vid #vkStage { background: radial-gradient(130% 95% at 50% 42%, #fbfaf8 0%, #f1efeb 55%, #e3dfd8 100%) !important; }

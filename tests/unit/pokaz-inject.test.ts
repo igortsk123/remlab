@@ -66,7 +66,7 @@ describe("слой показа /try", () => {
     const doc = { documentElement: { classList: { add: () => {} } }, addEventListener: () => {}, getElementById: (id: string) => (id === "shot" ? { classList: { contains: () => true } } : null), querySelector: () => null, baseURI: "http://x/" };
     const win = { __POKAZ: { q: "lang=en" }, parent: { postMessage: (m: Soob) => poslano.push(m) }, __trText: (t: string) => (t === "кровать" ? "bed" : ""),
       __vidyKvartiry: { has: () => true, state: () => ({ open: false }), close: () => {}, open: () => {} } };
-    const stranica = { window: win, document: doc, location: { origin: "x", search: "" }, addEventListener: () => {}, setInterval: (f: () => void) => (tik = f), LANG: "en",
+    const stranica = { window: win, document: doc, location: { origin: "x", search: "" }, addEventListener: () => {}, setInterval: (f: () => void) => (tik = f), requestAnimationFrame: () => 0, LANG: "en",
       allVariants: () => [variant], roomIdOf: () => "bedroom-1", vwOpenVariant: () => {}, vwMode: () => {}, vwItemAt: () => null, D: { apartment_rooms: [{ id: "bedroom-1", kind: "bedroom", titleEn: "Bedroom" }] },
       items: [], cur: -1, baseRole: (r: string) => r.replace(/\s+\d+$/, ""), itemName: (s: { name: string }) => s.name, toCard: (n: number) => n, VW: { sel: null as number | null } };
     new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
@@ -85,7 +85,7 @@ describe("слой показа /try", () => {
       outcomeTxt: (id: string) => (id === "living-1" ? "не разобрана" : "нет входа"),
       vwRotPlace: (...a: unknown[]) => { ceny.push(a[7] as number); return null; } };
     const stranica = { window: win, document: { documentElement: { classList: { add: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search: "" },
-      addEventListener: () => {}, setInterval: () => 0, LANG: "ru", unreadShort: () => "не разобрана", unreadTxt: () => "Не удалось разобрать эту комнату на плане",
+      addEventListener: () => {}, setInterval: () => 0, requestAnimationFrame: () => 0, LANG: "ru", unreadShort: () => "не разобрана", unreadTxt: () => "Не удалось разобрать эту комнату на плане",
       vwItemAt: () => ({}), skuOf: () => ({ price: 17990 }), VW: { sel: 0 } };
     new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
     expect(win.outcomeTxt("living-1")).toBe("в 3D без мебели");
