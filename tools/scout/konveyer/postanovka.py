@@ -608,6 +608,12 @@ def volny_fasada(V, F, kar, R):
 
 
 # ---------- 5в. местный нарост на боках и задней стенке корпуса ----------
+def korpusnaya(role, R: dict) -> bool:
+    """Корпусная мебель — по началу названия роли из `korpus_roli`: «шкаф» берёт и «шкаф-купе», и «шкаф для одежды», «тумба» — и «тумба прикроватная»."""
+    r = str(role or '').strip().lower()
+    return any(r.startswith(k) for k in R.get('korpus_roli') or [])
+
+
 def vystupy(V, F, kar, R):
     """Местный нарост, торчащий из бока или задней стенки корпусной мебели (коробочка внизу бока, «ручка» на задней стенке — шкаф-купе 93965:14065369684880576403):
     он сросся с телом, поэтому проверка оторванных кусков его не видит. Плоскость грани подгоняется по самым наружным точкам ячеек (наклон и клин бока не в счёт);
@@ -615,8 +621,7 @@ def vystupy(V, F, kar, R):
     → (шаг для паспорта, строка «глазом» | None)."""
     if not R.get('vystup_vorota', True):
         return {'status': 'vyklyuchen'}, None
-    role = (kar.get('role') or '').lower()
-    if role not in R['korpus_roli']:
+    if not korpusnaya(kar.get('role'), R) or str(kar.get('role')).strip().lower().startswith(tuple(R.get('vystup_bez_roley') or [])):   # открытые — без плоских боков
         return {'status': 'ne_primenimo'}, None
     card = kar.get('card_cm')
     if not (card and card[1]):

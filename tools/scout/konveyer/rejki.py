@@ -116,7 +116,11 @@ def proverit(glb: str, kar: dict, R: dict):
     """→ (шаг для паспорта, текст «глазом» или None). Только корпусные роли (`korpus_roli`); нет краски или высоты — не проверено."""
     if not R.get('rejki_vorota', True):
         return {'status': 'vyklyuchen'}, None
-    if str(kar.get('role') or '').lower() not in set(R.get('korpus_roli') or []):
+    try:
+        from . import postanovka as PO
+    except ImportError:                               # боевой запуск зовёт соседей коротко
+        import postanovka as PO
+    if not PO.korpusnaya(kar.get('role'), R):
         return {'status': 'ne_primenimo'}, None
     karta = kar.get('card_cm')
     if not karta or not karta[1]:

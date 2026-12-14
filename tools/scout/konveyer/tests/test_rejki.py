@@ -50,3 +50,29 @@ def test_ne_korpus_i_bez_kraski(tmp_path):
     trimesh.creation.box(extents=(1.6, 2.2, 0.6)).export(put)
     shag, tekst = RK.proverit(put, KAR, PO.DEFAULTS)
     assert shag['status'] == 'ne_provereno' and tekst is None, shag
+
+
+def test_do_kalibrovki_rejki_tolko_chislo(tmp_path, monkeypatch):
+    """Порог в 1 пиксель не калиброван: кривые рейки пишутся числом, товар не останавливают (otvet-58)."""
+    import types
+
+    from tools.scout.konveyer import shag_forma as SF
+    put = _fayl(tmp_path, volna_mm=8.0)
+    for vklyucheno in (False, True):
+        pravila = {**PO.rules(), 'rejki_reshaet_glaz': vklyucheno}
+        import postanovka as PK
+        monkeypatch.setattr(PK, 'rules', lambda p=pravila: p)
+        zvali = []
+        monkeypatch.setattr(SF, '_reshaet_glaz', lambda *a: zvali.append(a))
+        rez = types.SimpleNamespace(vyhod={'glb_postavlen': put}, chisla={}, status=SF.PROSHLA)
+        SF.proverka_reek(rez, KAR, None)
+        assert rez.chisla['rejki']['status'] == 'ne_proshla' and bool(zvali) is vklyucheno and bool(rez.chisla.get('glazom')) is vklyucheno, (vklyucheno, rez.chisla)
+    assert not PO.DEFAULTS.get('rejki_reshaet_glaz')
+
+
+def test_korpusnaya_po_nachalu_roli():
+    R = PO.DEFAULTS
+    assert all(PO.korpusnaya(r, R) for r in ('шкаф для одежды', 'Шкаф-купе', 'тумба прикроватная', 'тв-тумба', 'пенал', 'стеллаж', 'буфет'))
+    assert not any(PO.korpusnaya(r, R) for r in ('диван', 'стол', '', None))
+    for rol in ('стеллаж', 'прихожая'):                                  # открытые: края полок — не нарост (овальный стеллаж 9044530246550714802)
+        assert PO.vystupy(None, None, {'role': rol, 'card_cm': [100, 80, 40]}, R)[0] == {'status': 'ne_primenimo'}
