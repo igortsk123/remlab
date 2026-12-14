@@ -163,6 +163,20 @@
     return karta.call(this, box, fr, pad0, kept, all, hit, underHint, pr || (it && +(skuOf(it) || {}).price) || 0);
   };
 
+  // Ссылка покупателя (без ключа): чертёж только смотреть — площадь и название комнаты не правятся (владелец TG 3410).
+  // Агенту с ключом всё как было. Нажатие на саму комнату по-прежнему открывает её интерьер.
+  if (!/[?&]k=[A-Za-z0-9_-]{22}/.test(location.search)) {
+    var liniya = window.areaLine;
+    if (typeof liniya === 'function') window.areaLine = function () {
+      var l = liniya.apply(this, arguments);
+      l.t = l.t.replace(' ✎', '');
+      ['data-area', 'role', 'tabindex', 'style'].forEach(function (k) { delete l.a[k]; });
+      l.a['text-decoration'] = 'none';
+      return l;
+    };
+    window.areaBind = window.areaEdit = function () {};
+  }
+
   // Боевой тур /try (?dannye=1): состав квартиры оболочке — из самой страницы тура, тем же кодом цен и названий, что в её списке.
   var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false, ushli = false;
   function predmetyIz(v, zhivye) {

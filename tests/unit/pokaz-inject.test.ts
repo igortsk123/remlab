@@ -79,6 +79,23 @@ describe("слой показа /try", () => {
     for (const sel of [".pokaz-vid #vOtherTop", ".pokaz-vid .tr-src2 > .s"]) expect(c.vidCss, sel).toContain(sel);
   });
 
+  it("ссылка покупателя: площадь и название на чертеже не правятся; агенту с ключом — как было (TG 3410)", () => {
+    const zapusk = (search: string) => {
+      const prav = () => "правка";
+      const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} }, areaEdit: prav, areaBind: prav,
+        areaLine: () => ({ t: "~12 м² ✎", a: { fill: "#B4531C", "data-area": "living-1", role: "button", tabindex: "0", style: "cursor:pointer" } }) };
+      const stranica = { window: win, document: { documentElement: { classList: { add: () => {} } }, addEventListener: () => {} }, location: { origin: "x", search },
+        addEventListener: () => {}, setInterval: () => 0, requestAnimationFrame: () => 0 };
+      new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
+      return win;
+    };
+    const pokupatel = zapusk("?quiz=1");
+    expect(pokupatel.areaLine()).toEqual({ t: "~12 м²", a: { fill: "#B4531C", "text-decoration": "none" } });
+    expect([pokupatel.areaBind(), pokupatel.areaEdit()]).toEqual([undefined, undefined]);
+    const agent = zapusk(`?k=${"a".repeat(22)}`);
+    expect([agent.areaLine().t, agent.areaBind(), agent.areaEdit()]).toEqual(["~12 м² ✎", "правка", "правка"]);
+  });
+
   it("боевой тур: комната без 3D подписана понятно, цена есть в карточке предмета и без ценников (телефон)", () => {
     const ceny: number[] = [];
     const win = { __POKAZ: { q: "lang=ru" }, parent: { postMessage: () => {} },
