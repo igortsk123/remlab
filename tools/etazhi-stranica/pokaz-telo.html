@@ -1,0 +1,45 @@
+<section class="res" id="res" hidden>
+  <div class="res2">
+    <figure><figcaption id="resc1"></figcaption><img id="reslist" alt=""></figure>
+    <figure><figcaption id="resc2"></figcaption><iframe id="resplan" tabindex="-1"></iframe></figure>
+  </div>
+  <div class="resfoot"><div class="lang" id="reslang"><button data-l="ru">RU</button><button data-l="en">EN</button></div><button class="big fill" id="res3d"></button></div>
+</section>
+<div class="app" id="app">
+  <main class="view">
+    <img class="photo" id="photo" alt="" hidden>
+    <iframe id="d3" allow="fullscreen; xr-spatial-tracking" hidden></iframe>
+    <div class="empty" id="empty" hidden></div>
+    <div class="top">
+      <nav class="tabs pill" id="tabs" role="tablist"></nav>
+      <div class="right">
+        <div class="lang pill" id="lang"><button data-l="ru">RU</button><button data-l="en">EN</button></div>
+        <button class="share pill" id="share"><span></span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+        </button>
+      </div>
+    </div>
+    <button class="arrow l pill" id="prev" aria-label="‹">‹</button>
+    <button class="arrow r pill" id="next" aria-label="›">›</button>
+    <div class="bottom">
+      <select class="pill" id="room"></select>
+      <span class="pill" id="roomsum"></span>
+      <select class="pill" id="style"></select>
+    </div>
+    <div class="card" id="card" hidden></div>
+    <button class="face" id="face" aria-expanded="false"></button>
+  </main>
+  <aside class="panel">
+    <div class="scroll">
+      <div class="flat" id="flat"></div>
+      <section class="room">
+        <h2 id="title"></h2>
+        <div class="sub" id="sub" role="tablist"></div>
+        <div id="list"></div>
+      </section>
+    </div>
+    <div class="total"><div><span id="tl"></span><span id="ts"></span></div><p id="tc"></p></div>
+  </aside>
+</div>
+<div class="veil" id="veil" hidden><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast" hidden></div>
