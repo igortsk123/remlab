@@ -1,5 +1,6 @@
 {
  "_about": "ЕДИНСТВЕННОЕ место порядка шагов конвейера (P0-1, konveyer-noch-razbivka.md § 2): put → gen → forma → cvet → upak → list. Цвет — до упаковки, на несжатом файле. Порядок и составы читает run.py; в коде шагов порядка нет. Шаг — модуль с функцией run(tovar, kontekst) -> Rezultat (kontrakt.py). Модуля нет — шаг не подключён: ne_provereno «шаг не подключён», а не «прошла».",
+ "dop": {"chasti_gruppa": "trial-parts-partllm-k1"},
  "poryadok": ["put", "gen", "forma", "cvet", "upak", "list"],
  "obyazatelnye": ["put", "gen", "forma", "cvet", "upak", "list"],
  "ostanovka_posle_otkaza": true,
