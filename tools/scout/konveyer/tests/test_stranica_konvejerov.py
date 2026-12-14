@@ -2,7 +2,9 @@
 Без сети; настоящих моделей не нужно."""
 import json
 import os
+import re
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -307,6 +309,66 @@ def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe
     assert os.path.isfile(os.path.join(SK.REPO, SK.SLOT[1]))
 
 
+def test_sluzhba_storozha_zapuskaet_stranicu_bez_slota_i_s_publikaciej(tmp_path, monkeypatch):
+    """Директор 14.12: сторож, запущенный руками, сам кончался через 10 часов — служба живёт постоянно. Юнит разбирается самой программой."""
+    with open(os.path.join(SK.REPO, 'tools/scout/systemd/remlab-stranica-konvejerov.service'), encoding='utf-8') as f:
+        stroki_yunita = f.read().splitlines()
+    assert {'Restart=always', 'CPUQuota=50%', 'IOSchedulingClass=idle', 'WorkingDirectory=%h/remlab-wt/stranica'} <= set(stroki_yunita)
+    assert 'ExecStartPre=-/usr/bin/git checkout -q --detach origin/main' in stroki_yunita and any(x.startswith('MemoryMax=') for x in stroki_yunita)
+    args = next(x for x in stroki_yunita if x.startswith('ExecStart=')).split(' -m tools.scout.konveyer.stranica_konvejerov ')[1].split()
+    vzyat = []
+    monkeypatch.setattr(SK, 'sledit', vzyat.append)
+    assert SK.main(args) == 0
+    a = vzyat[0]
+    assert a.bez_slota and a.publikovat and a.sledit == 30 and a.vyhod.endswith('T-20261212-konvejery/stranica')
+
+    put = tmp_path / 'n.json'
+    put.write_text(json.dumps(nastrojka(tmp_path)), encoding='utf-8')
+    vyzovy = []
+    monkeypatch.undo()
+    b = SimpleNamespace(vyhod=str(tmp_path / 'out'), nastrojka=str(put), sledit=1, chasov=1, bez_szhatiya=False, publikovat=True, bez_slota=True)
+
+    def spat(_):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        SK.sledit(b, run=lambda cmd, **k: vyzovy.append(cmd) or SimpleNamespace(returncode=0), spat=spat)
+    assert vyzovy and 'tools/ops/heavy-slot.sh' not in vyzovy[0] and vyzovy[0][0] == sys.executable, vyzovy
+
+
+def test_sborka_ne_prohodit_raz_za_razom_vidna_obhodu(tmp_path, monkeypatch):
+    """Советник 58: сторож молча повторял неудачную сборку каждые 30 мин. После 2 подряд — ❗ в строке, которую читает обход; одна неудача — тишина."""
+    schet = iter(range(100))
+    monkeypatch.setattr(SK, 'otpechatok', lambda n: next(schet))                # источники «меняются» на каждой проверке — после удачной сборка тоже зовётся
+    put = tmp_path / 'n.json'
+    put.write_text(json.dumps(nastrojka(tmp_path)), encoding='utf-8')
+    out = tmp_path / 'out'
+    out.mkdir()
+    stranica = out / 'index.html'
+    stranica.write_text('<div>Из списка: к1 5/75 · годен 2</div>\n<div>Из списка: к2 7/75 · годен 1</div>\n', encoding='utf-8')
+    os.utime(stranica, (1000, 1000))
+
+    def progon(kody):
+        kody = list(kody)
+
+        def spat(_):
+            if not kody:
+                raise KeyboardInterrupt
+
+        b = SimpleNamespace(vyhod=str(out), nastrojka=str(put), sledit=1, chasov=1, bez_szhatiya=False, publikovat=True, bez_slota=True)
+        with pytest.raises(KeyboardInterrupt):
+            SK.sledit(b, run=lambda cmd, **k: SimpleNamespace(returncode=kody.pop(0)), spat=spat)
+        return stranica.read_text(encoding='utf-8')
+
+    assert '❗' not in progon([1])
+    tekst = progon([1, 1, 1])
+    assert tekst.count('сборка страницы не проходит 3 раз подряд') == 1 and tekst.count('❗') == 1, tekst
+    assert re.findall(r'Из списка: (к\d+ [^<\n]+)</div>', tekst)[0].startswith('к1 5/75 · годен 2 · ❗ сборка')   # тем же образцом, что у обхода
+    assert os.path.getmtime(stranica) == 1000                                                                     # «страница старая» обход видит по-прежнему
+    stranica.write_text('<div>Из списка: к1 5/75 · годен 2</div>\n', encoding='utf-8')
+    assert '❗' not in progon([1, 0, 1])                                                                             # удачная сборка сбрасывает счёт
+
+
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
@@ -356,6 +418,34 @@ def test_schet_vidno_chto_stoit_na_potolke_deneg(status, prichina, stoit):
     s = SK.schet_spiska(['1', '2'], {'1': t})                     # второго в этом конвейере ещё не запускали
     assert s['potolok'] == stoit
     assert ('❗ стоит: потолок папки 1' in SK.stroka_scheta('k4', s, 2)) == bool(stoit)
+
+
+@pytest.mark.parametrize('shagi,shag', [
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')], 'chasti'),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нужна машина (--suho): шаг не вызывался')], 'chasti'),
+    ([('forma', 'proshla', '')], 'следующий'),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_primenyaetsya', ''), ('cvet', 'proshla', '')], ''),
+    ([('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'цвет не по частям: PartLLM не отдал метки (rc=2)')], ''),
+    ([('forma', 'ne_proshla', 'dyra'), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')], ''),
+])
+def test_forma_proshla_a_dalshe_ne_nachato(shagi, shag):
+    assert SK.stoit_posle_formy({'shagi': [{'imya': i, 'status': s, 'prichina': p} for i, s, p in shagi]}) == shag
+
+
+def test_prostoj_posle_formy_viden_v_schete_cherez_chas(tmp_path):
+    '''Директор 14.12: пятый конвейер 10 часов стоял с 9 товарами незаметно.'''
+    stoyashchij = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('chasti', 'ne_provereno', 'нет входа от предыдущих шагов: glb_forma')]
+    pasport(tmp_path / 'p', BRAK, stoyashchij, 'ne_provereno', t=time.time() - 2 * SK.ZASTRYAL_S)
+    svezhij = pasport(tmp_path / 'p', GOD, stoyashchij, 'ne_provereno', t=time.time() - 60)
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'p')], {}, SK.Otpechatki({}))
+    s = SK.schet_spiska([BRAK, GOD], tovary)
+    assert s['stoit'] == 1 and 'форма прошла, следующий шаг не начат больше часа: 1' in SK.stroka_scheta('k5', s, 2)
+    n = {'konvejery': [{'klyuch': 'k5', 'progony': [str(tmp_path / 'p')]}]}
+    do = SK.otpechatok(n)
+    os.utime(svezhij / 'pasport.json', (time.time() - 2 * SK.ZASTRYAL_S,) * 2)
+    posle = SK.otpechatok(n)
+    assert (do[-1][1], posle[-1][1]) == (1, 2)                                 # сторож пересоберёт страницу, хотя прогонов не было
 
 
 def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):

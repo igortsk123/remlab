@@ -44,4 +44,5 @@ Push в `main` → CI gate → `Deploy prod` (`deploy.yml`). Сервер — `i
 ## Сторожа
 Каталог (ADR-0172), диск `cleanup.sh` (ADR-0005), `disk-watchdog.sh`, доступность `health-watch.sh` → Telegram. Правка сервера = бэкап + rollback.
 Правило для web-образа — исключением в `.dockerignore`, сторож `tools/ops/docker_context.py` (урок 674).
+**Страница конвейеров** (pakardev, юнит пользователя, слово владельца TG 3473): `tools/scout/systemd/remlab-stranica-konvejerov.service`. Работает из своей копии `~/remlab-wt/stranica` (= `origin/main`). Включить: команды в шапке юнита (копия → скопировать в `~/.config/systemd/user/`), `systemctl --user daemon-reload && systemctl --user enable --now remlab-stranica-konvejerov`; выключить: `systemctl --user disable --now remlab-stranica-konvejerov`; журнал — `journalctl --user -u remlab-stranica-konvejerov`.
 **Tier 2:** `domain/deployment-details.md` — конвейер, две базы, Caddy, сторожа, DEV: `docker-prune.timer`, HDD и бэкапы `bekap-hdd`.
