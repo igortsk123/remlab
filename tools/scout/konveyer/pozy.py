@@ -24,7 +24,9 @@ import tempfile
 import numpy as np
 
 from . import pamyat as PM
+from . import pasport as PS
 from . import pozy_geom as G
+from . import zamok as ZM
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.abspath(os.path.join(HERE, '..'))
@@ -185,20 +187,19 @@ def zapisat_vhod(k: str, nomer: str, cut_path: str, row: dict, order: list, res:
         cut = f.read()
     data, _ = G.sobrat_vhod(cut, order, res['poses'], fotos, res['pts'], res['d'], os.path.join(mv_papka, 'set', k))
     dst = os.path.join(mv_papka, k + '.rgba.png')
-    tmp = dst + '.tmp'
-    with open(tmp, 'wb') as f:
-        f.write(data)
-    os.replace(tmp, dst)
     ij = os.path.join(mv_papka, 'inputs.json')
-    try:
-        with open(ij, encoding='utf-8') as f:
-            allrows = json.load(f)
-    except (OSError, ValueError):
-        allrows = {}
-    allrows[nomer] = {**row, 'input_png_sha256': G.sha(data)}
-    with open(ij + '.tmp', 'w', encoding='utf-8') as f:
-        json.dump(allrows, f, ensure_ascii=False, indent=1)
-    os.replace(ij + '.tmp', ij)
+    with ZM.fajl(ij):                                                     # файл входа и его метка в общем inputs.json — одной операцией
+        tmp = dst + '.tmp'
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        os.replace(tmp, dst)
+        try:
+            with open(ij, encoding='utf-8') as f:
+                allrows = json.load(f)
+        except (OSError, ValueError):
+            allrows = {}
+        allrows[nomer] = {**row, 'input_png_sha256': G.sha(data)}
+        PS.zapisat_json_atomno(ij, allrows)
     return dst
 
 

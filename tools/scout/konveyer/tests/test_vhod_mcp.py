@@ -2,6 +2,8 @@
 вырезка из MCP, если в каталоге dev её нет. Без сети и БД: MCP-ответы — уже разобранные."""
 import json
 import os
+import time
+import threading
 import shutil
 import sys
 import tempfile
@@ -444,3 +446,29 @@ def test_perenesti_mv_tolko_iz_kadrov_s_galkoj():
     assert sorted(os.listdir(v)) == ['112923_1.rgba.png', 'inputs.json'] and json.load(open(os.path.join(v, 'inputs.json'))) == {'112923:1': {'n': 1}}
     assert sorted(os.listdir(iz)) == do and V.perenesti_mv(iz, v, rows) == [], 'повтор не перетирает'
     assert V.perenesti_mv(None, v, rows) == [] and V.perenesti_mv(v, v, rows) == []
+
+
+def _medlennoe_chtenie(monkeypatch, modul):
+    """Чтение inputs.json тянется 0,2 с — без замка два писателя прочтут одно и то же и один затрёт другого."""
+    def load(f):
+        d = json.load(f)
+        time.sleep(0.2)
+        return d
+    monkeypatch.setattr(modul, 'json', types.SimpleNamespace(load=load, loads=json.loads, dumps=json.dumps, dump=json.dump))
+
+
+def _razom(*dela):
+    potoki = [threading.Thread(target=d) for d in dela]
+    for p in potoki:
+        p.start()
+    for p in potoki:
+        p.join()
+
+
+def test_podgotovka_ne_stiraet_chuzhie_stroki(tmp_path, monkeypatch):
+    ij = tmp_path / 'inputs.json'
+    ij.write_text(json.dumps({'9:9': {'role': 'staraya'}, '3:3': {'role': 'otsejan-teper'}}), encoding='utf-8')
+    _medlennoe_chtenie(monkeypatch, V)
+    _razom(lambda: V.zapisat_inputs(str(tmp_path), ['1:1', '3:3'], {'1:1': {'role': 'a'}}),
+           lambda: V.zapisat_inputs(str(tmp_path), ['2:2'], {'2:2': {'role': 'b'}}))
+    assert set(json.loads(ij.read_text(encoding='utf-8'))) == {'9:9', '1:1', '2:2'}

@@ -39,6 +39,8 @@ import dimless as DL  # noqa: E402
 import asset_strategy as AS  # noqa: E402  канон `no_3d_roles`
 import views_gate as VG  # noqa: E402  канон `mcp_shops`
 from . import klass_foto as KF  # noqa: E402
+from . import pasport as PS  # noqa: E402
+from . import zamok as ZM  # noqa: E402
 
 LINE_NET_RAZMEROV = 'нет размеров в MCP'
 LINE_NET_V_MCP = 'нет в MCP'
@@ -263,12 +265,12 @@ def perenesti_mv(iz: str | None, v: str, rows: dict) -> list:
         vzyato[n] = starye[n]
     if vzyato:
         put = os.path.join(v, 'inputs.json')
-        byli = {}
-        if os.path.isfile(put):
-            with open(put, encoding='utf-8') as f:
-                byli = json.load(f)
-        with open(put, 'w', encoding='utf-8') as f:
-            json.dump({**byli, **vzyato}, f, ensure_ascii=False, indent=1)
+        with ZM.fajl(put):
+            byli = {}
+            if os.path.isfile(put):
+                with open(put, encoding='utf-8') as f:
+                    byli = json.load(f)
+            PS.zapisat_json_atomno(put, {**byli, **vzyato})
     return sorted(vzyato)
 
 
@@ -380,8 +382,7 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
                 itog['razmer_dopolnen_kartoy'] += 1
         else:
             itog['ok_kartochka_magazin_bez_mcp'] += 1
-    with open(os.path.join(vyrezki_v, 'inputs.json'), 'w', encoding='utf-8') as f:
-        json.dump(novye_inputs, f, ensure_ascii=False, indent=1)
+    zapisat_inputs(vyrezki_v, nomera, novye_inputs)
     dop2 = dict(dop)
     dop2['vyrezki'] = vyrezki_v
     # З4: входы «нескольких фото» — своя папка этого входа (позы шаг put считает по кадрам foto_ok); готовые входы прежних дней он иначе берёт первыми, не глядя на ✓
@@ -390,6 +391,17 @@ def sobrat(nomera: list, dop: dict, mcp_razmery: dict, foto75: str, vyrezki_iz: 
         itog['mv_gotovye'] = len(perenesti_mv(dop.get('mv_vhody'), dop2['mv_vhody'], json.load(f)))
     dop2['razmery'] = {**karta, **novye_razmery}
     return {'ostalis': ostalis, 'otsev': otsev, 'dop': dop2, 'itog': itog}
+
+
+def zapisat_inputs(papka: str, nomera: list, novye: dict) -> None:
+    """Строки ЭТОЙ подготовки заменяются (отсеянные убираются), строки других товаров того же файла остаются."""
+    ij = os.path.join(papka, 'inputs.json')
+    with ZM.fajl(ij):
+        byli = {}
+        if os.path.isfile(ij):
+            with open(ij, encoding='utf-8') as f:
+                byli = json.load(f)
+        PS.zapisat_json_atomno(ij, {**{n: r for n, r in byli.items() if n not in set(nomera)}, **novye})
 
 
 def _ubrat(dst: str) -> None:
