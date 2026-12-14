@@ -93,6 +93,10 @@ DOLGIJ_KOD = re.compile(r'^(tools/floorplan/[^/]+\.(py|json)|tools/floorplan/rul
 # сторож выключателей (T-20261208-02): новый или изменённый .json правил — всегда запускаем его, хотя файл никто не «упоминает» (08.12 дважды: зелёный prepush у рабочего,
 # красный сторож только при вливании). Какие файлы считать правилами, решает сам сторож (`rules_files`) — своего списка путей здесь нет
 SWITCH_GUARD = 'tools/ops/rule_switch_guard.py'
+# постоянный слой правил (бюджет 20 КБ): ни один тест эти файлы не «упоминает», а CI на них краснеет (e28409b7, 14.12: prepush зелёный, CI — RULES-BUDGET)
+SLOJ_PRAVIL = re.compile(r'^(CLAUDE\.md|\.memory_bank/INDEX\.md|\.claude/rules/[^/]+\.md)$')
+SLOJ_PROVERKI = (('tools/memory-project-audit.mjs', 'node tools/memory-project-audit.mjs .'),      # = pnpm -s memory:project-audit
+                 ('tools/rules-lint.mjs', 'node tools/rules-lint.mjs --check .'))
 SELF = 'tools/ops/prepush_check.py'
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
@@ -430,6 +434,11 @@ def select(units: list, changed: list, root: str) -> list:
                 have['why'] = sorted(set(have['why']) | set(rules))
             else:
                 direct.append(dict(gu, why=rules))
+    sloj = [f for f in changed if SLOJ_PRAVIL.match(f)]
+    if sloj:
+        for skript, cmd in SLOJ_PROVERKI:
+            if os.path.isfile(os.path.join(root, skript)):
+                direct.append({'job': 'memory', 'cmd': cmd, 'env': {}, 'paths': [skript], 'slow': False, 'why': sloj, 'obyazatelna': True})
     return always + direct + indirect
 
 
