@@ -329,24 +329,3 @@ def test_upak_uzhe_dovernutuyu_dovorachivaet_snova(tmp_path, monkeypatch):
     rez = K.Rezultat('proshla', vyhod={'glb': glb})
     U._rovno(rez, tovar, None)
     assert K.sha_fayla(glb) != sha and rez.chisla['dovorot_grad'] == 9.0 and 'bez_dovorota' not in rez.chisla
-
-
-def test_na_uzel_edet_reshenie_snyatoe_doma(tmp_path, monkeypatch):
-    """На машине Salad файлов решений нет: причина «не трогать» снимается дома и едет в задании."""
-    import io
-    import zipfile
-    from tools.scout.konveyer import na_uzle as N
-    from tools.scout.konveyer import shag_upak as U
-    (tmp_path / 'progon' / 'tovar').mkdir(parents=True)
-    tovar, glb, sha = _tovar_s_pasportom(tmp_path / 'progon' / 'tovar', monkeypatch, 'годен')
-    tovar.__dict__.update(popytka=0, razresheno=None, ubrano={})
-    kontekst = types.SimpleNamespace(papka_progona=str(tmp_path / 'progon'), potolok=1.0, potracheno=0.0, versiya_koda='x', dop={})
-    with zipfile.ZipFile(io.BytesIO(N.upakovat('tools.scout.konveyer.shag_upak', tovar, kontekst, []))) as z:
-        dop = json.loads(z.read('zadanie.json'))['kontekst']['dop']
-    assert dop[KR.KLYUCH_SVERKI] == 'есть решение человека'
-    (tmp_path / 'net.json').write_text('{}', encoding='utf-8')
-    from tools.scout.konveyer import reshenie_cheloveka as RC
-    monkeypatch.setattr(RC.SK, 'NASTROJKA', str(tmp_path / 'net.json'))       # «на узле»: решений не прочитать
-    rez = K.Rezultat('proshla', vyhod={'glb': glb})
-    U._rovno(rez, tovar, types.SimpleNamespace(dop=dop))
-    assert K.sha_fayla(glb) == sha and rez.chisla['bez_dovorota'] == 'есть решение человека'

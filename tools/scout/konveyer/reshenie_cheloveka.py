@@ -41,10 +41,33 @@ def _nastrojka(put: str | None = None) -> dict:
         return {}
 
 
+SNYATYE: dict = {}   # (ключ конвейера, номер) → [[sha12 модели, строка]]: снято дома (`snyat`); на узле Salad файлов решений нет, только это
+
+
+def snyat(klyuch: str, nomer: str, nastrojka: str | None = None) -> list:
+    """Все строки человека о товаре с уже найденной моделью каждой (`sha12`) — для задания на узел."""
+    return [[metka, z] for metka, z in _s_metkoj(_nastrojka(nastrojka), klyuch, nomer) if metka]
+
+
+def prinyat(klyuch: str, nomer: str, stroki: list) -> None:
+    """На узле: решения об этом товаре — те, что сняты дома."""
+    SNYATYE[(klyuch, nomer)] = [(str(metka), z) for metka, z in stroki]
+
+
 def _stroki(n: dict, klyuch: str, nomer: str, shas: set):
     """Строки человека с `itog` об одной из моделей `shas` (sha12) — по порядку источников."""
+    if not shas:
+        return
+    snyatye = SNYATYE.get((klyuch, nomer))
+    for metka, z in _s_metkoj(n, klyuch, nomer) if snyatye is None else snyatye:
+        if metka in shas:
+            yield z
+
+
+def _s_metkoj(n: dict, klyuch: str, nomer: str):
+    """(sha12 модели, о которой строка; строка человека с `itog`) — по порядку источников."""
     k = next((x for x in n.get('konvejery') or [] if x.get('klyuch') == klyuch), None)
-    if not k or not shas:
+    if not k:
         return
     pamyat = SK.chitat_pamyat(os.path.expanduser(n.get('shtatnaya') or ''))
     privyazki = (pamyat.get('privyazki') or {}).get(klyuch) or {}
@@ -56,8 +79,7 @@ def _stroki(n: dict, klyuch: str, nomer: str, shas: set):
         else:
             metka = (_sha(os.path.expanduser(z.get('glb') or '')) or privyazki.get(json.dumps(z, ensure_ascii=False, sort_keys=True))
                      or _sha(os.path.expanduser(podskazka or '')))
-        if metka in shas:
-            yield z
+        yield metka, z
 
 
 def _karta(puti: list[str]) -> dict:

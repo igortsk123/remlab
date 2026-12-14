@@ -137,8 +137,12 @@ def upakovat(modul: str, tovar, kontekst, vhod, nomera=()) -> bytes:
                          'popytka': puti(tovar.popytka, n), 'razresheno': None if tovar.razresheno is None else sorted(tovar.razresheno),
                          'postavlen_pri_neproverennom': tovar.postavlen_pri_neproverennom, 'ubrano': ubrano},
                'kontekst': {'potolok': kontekst.potolok, 'potracheno': kontekst.potracheno, 'versiya_koda': kontekst.versiya_koda, 'dop': puti(dict(kontekst.dop or {}), n)}}
-    from tools.scout.konveyer import krivo as KR  # noqa: PLC0415 — решения человека лежат только дома: «можно ли доворачивать» снимаем здесь
-    zadanie['kontekst']['dop'][KR.KLYUCH_SVERKI] = KR.pochemu_ne_trogat(tovar, kontekst, [tovar.fayly.get('glb_syroy')])
+    from tools.scout.konveyer import reshenie_cheloveka as RC  # noqa: PLC0415 — решения человека лежат только дома: снимаем здесь, на узле их применяют шаги
+    klyuch = RC.klyuch_po_shagam((kontekst.dop or {}).get('put_shagov', ''))
+    try:
+        zadanie['resheniya'] = {'klyuch': klyuch, 'stroki': RC.snyat(klyuch, n)}
+    except Exception as e:  # noqa: BLE001 — без решений не отправляем: товар посчитают дома
+        raise NeOtpravit(f'решения человека не прочитаны: {type(e).__name__}: {str(e)[:120]}') from e
     try:
         tekst = json.dumps(zadanie, ensure_ascii=False)
     except TypeError as e:
@@ -205,6 +209,9 @@ def vypolnit_zadanie(papka: str) -> str:
                     postavlen_pri_neproverennom=t['postavlen_pri_neproverennom'], ubrano={r(k): v for k, v in t['ubrano'].items()})
     kk = z['kontekst']
     kontekst = K.Kontekst(papka_progona=progon, suho=False, potolok=kk['potolok'], potracheno=kk['potracheno'], versiya_koda=kk['versiya_koda'], dop=r(kk['dop']))
+    if z.get('resheniya') is not None:
+        from tools.scout.konveyer import reshenie_cheloveka as RC  # noqa: PLC0415
+        RC.prinyat(z['resheniya']['klyuch'], t['nomer'], z['resheniya']['stroki'])
     bylo = _otpechatki(doma)
     f, _versiya, net = R.najti_shag('shag', {'modul': z['modul']})
     rez = K.ne_provereno(net) if f is None else R._vyzvat(f, tovar, kontekst)

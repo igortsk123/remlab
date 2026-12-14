@@ -182,9 +182,6 @@ def dovorot_fajla(glb: str, R: dict | None = None):
     return (None if np.allclose(M, np.eye(3), atol=1e-4) else M), ''
 
 
-KLYUCH_SVERKI = 'krivo_ne_trogat'     # dop задания на узел: причина, снятая дома ('' — доворачивать можно); файлов решений на узле нет
-
-
 def dovernuta_ranshe(tovar) -> bool:
     """Прежняя упаковка этого товара уже записала доворот: человек мог судить довёрнутую модель — пересчёт доворачивает её так же, иначе sha сменится."""
     try:
@@ -212,9 +209,6 @@ def _klyuch(kontekst) -> str:
 def pochemu_ne_trogat(tovar, kontekst, puti) -> str:
     """Почему модель этого товара нельзя доворачивать и переводить «на глаз» в шаге формы ('' — можно): о ней сказал человек или после формы посчитан платный шаг
     (советник otvet-42). Не прочиталось — не трогаем: «криво» готового файла шаг упаковки всё равно меряет."""
-    dop = getattr(kontekst, 'dop', None) or {}
-    if KLYUCH_SVERKI in dop:
-        return str(dop[KLYUCH_SVERKI])
     pasport: dict = {}
     papka = getattr(tovar, 'papka', None)
     try:
