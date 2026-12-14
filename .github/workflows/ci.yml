@@ -424,6 +424,7 @@ jobs:
       - run: python tools/scout/tests/test_match_luma.py   # нормировка яркости ответа «Улучшить» по входному рендеру (T-20261118-01/3)
       - run: python tools/scout/tests/test_tame_new_light.py   # приглушение «солнечных пятен» ответа «Улучшить» (T-20261118-05)
       - run: python tools/scout/tests/test_light_shoulder.py   # плечо светов рендера: функция и числа пресета = data/flat3d/light-rules.json (T-20261118-08/1)
+      - run: python tools/scout/tests/test_frame_black_ceiling.py   # чёрный потолок в кадре — брак сторожа (по самому кадру), ворота публикации не пропускают
       - run: python tools/scout/tests/test_ceiling_seen.py   # потолок в кадре не чёрный: камерному лучу цвет паспорта (--ceil-seen), свету комнаты не прибавляет (T-20261209-04 п.3; разбор исходника, Blender не нужен)
       - run: python tools/scout/tests/test_light_metrics.py   # мерка пересвета кадра (T-20261118-08/1)
       - run: python tools/scout/tests/test_export_tex_memo.py   # выгрузка сцены: памятка по картинкам мешей даёт те же имена/файлы PNG, что прежний путь (T-20261118-10/1)

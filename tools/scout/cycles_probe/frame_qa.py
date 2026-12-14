@@ -458,7 +458,20 @@ def cover_fraction(np, lab, rect, own_codes) -> float:
     return float(((sub >= 2) & ~np.isin(sub, own_codes)).mean())
 
 
-def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rules: dict, art: dict | None = None, cam: dict | None = None, anom: dict | None = None) -> dict:
+def ceiling_finding(dark: list[bool], rules: dict) -> dict | None:
+    """ЧЁРНЫЙ ПОТОЛОК: `dark` — по одному значению на луч камеры, попавший в высоту потолка (True — пиксель кадра там почти чёрный).
+    Чёрной мебели это не касается: считаем только потолок. Мало лучей (потолка в кадре почти нет) — судить не о чем."""
+    t = rules.get("ceiling")
+    if not t or len(dark) < t["minRays"]:
+        return None
+    share = sum(dark) / len(dark)
+    if share < t["brakShare"]:
+        return None
+    return {"code": "BLACK_CEILING", "level": "brak", "why": f"потолок в кадре чёрный ({share:.0%} его точек) — накладка или поверхность без света перед плитой потолка"}
+
+
+def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rules: dict, art: dict | None = None, cam: dict | None = None, anom: dict | None = None,
+                   ceil: list[bool] | None = None) -> dict:
     """Разбор одного кадра по маске.
     expect  слот → класс (обязательные в сцене); present — слот → сколько объектов в сцене; px — слот (у картины `слот:canvas`) → пикселей;
     geo     слот → {inFrame, clipped (доля прямоугольника, что внутри кадра), rect (x0,y0,x1,y1 в долях)}; cover(rect, слот) → доля прямоугольника, закрытая ДРУГИМИ предметами;
@@ -532,6 +545,9 @@ def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rule
             bad.append(f"объектив {cam['lensErrFrac']:.0%}")
         if bad:
             frame.append({"code": "CAMERA_MISMATCH", "level": "brak", "why": "камера в момент кадра не та, что поставили: " + ", ".join(bad)})
+    bc = ceiling_finding(ceil or [], rules)
+    if bc:
+        frame.append(bc)
     levels = [r["level"] for r in res] + [f["level"] for f in frame]
     verdict = "brak" if "brak" in levels else "warn" if "warn" in levels else "indeterminate" if "indeterminate" in levels else "ok"
     return {"verdict": verdict, "slots": res, "frame": frame}
@@ -590,6 +606,35 @@ def verify(frame_path: str) -> tuple[bool, str]:
 
 def _lin(v: float) -> float:
     return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def ceiling_dark(bpy, sc, cam, frame_rgb, t: dict) -> list[bool]:
+    """Сетка лучей камеры: для каждого, чьё первое пересечение лежит в высоте потолка (плита `ceiling`), — чёрный ли пиксель кадра там.
+    `frame_rgb` — пиксели кадра как у Blender: строки снизу вверх, значения 0…1."""
+    import mathutils
+    slab = bpy.data.objects.get("ceiling")
+    if slab is None:
+        return []
+    bpy.context.view_layer.update()
+    mw = slab.matrix_world
+    h_m = min((mw @ mathutils.Vector(c)).z for c in slab.bound_box)
+    tr, br, bl, tl = (cam.matrix_world @ v for v in cam.data.view_frame(scene=sc))
+    eye = cam.matrix_world.translation
+    dg = bpy.context.evaluated_depsgraph_get()
+    hh, ww = frame_rgb.shape[:2]
+    out: list[bool] = []
+    nx, ny = t["grid"]
+    for j in range(ny):
+        for i in range(nx):
+            u, v = (i + 0.5) / nx, (j + 0.5) / ny
+            p = bl.lerp(br, u).lerp(tl.lerp(tr, u), v)
+            d = (p - eye).normalized()
+            if d.z <= 0:
+                continue
+            hit, loc, *_ = sc.ray_cast(dg, eye, d)
+            if hit and abs(loc.z - h_m) <= t["tolM"]:
+                out.append(bool(frame_rgb[int(v * (hh - 1)), int(u * (ww - 1))].max() <= t["blackLevel"]))
+    return out
 
 
 class Guard:
@@ -951,8 +996,8 @@ class Guard:
             bpy.data.images.remove(img)
             counts = np.bincount(lab.ravel(), minlength=64)
             px = {n: int(counts[c]) for n, c in code.items()}
-            anom = {}
-            if pals and os.path.exists(fr["out"]):
+            anom, ceil = {}, []
+            if os.path.exists(fr["out"]):
                 try:
                     fi = bpy.data.images.load(fr["out"], check_existing=False)
                     fi.colorspace_settings.name = "Non-Color"
@@ -963,9 +1008,11 @@ class Guard:
                         for s_, pal_ in pals.items():
                             if s_ in code and px.get(s_, 0) >= self.rules["minPx"].get(expect.get(s_, ""), 100):
                                 anom[s_] = slot_anomaly(np, frame_rgb, lab == code[s_], lab == 1, pal_, self.rules["anomaly"])
+                        if self.rules.get("ceiling"):
+                            ceil = ceiling_dark(bpy, sc, cam, frame_rgb, self.rules["ceiling"])
                     bpy.data.images.remove(fi)
                 except Exception as e:  # noqa: BLE001
-                    print("СТОРОЖ осколки: сбой", repr(e), flush=True)
+                    print("СТОРОЖ осколки/потолок: сбой", repr(e), flush=True)
             # геометрия: проекция габаритов слота в кадр
             geo = {}
             for s, obs in reg.items():
@@ -994,7 +1041,7 @@ class Guard:
             dot = max(-1.0, min(1.0, sum(p * q for p, q in zip(ex["fwd"], ac["fwd"]))))
             camrec = {"posErrM": posd, "dirErrDeg": math.degrees(math.acos(dot)), "lensErrFrac": abs(ac["lens"] - ex["lens"]) / max(ex["lens"], 1e-9)}
             present = {s: len(obs) for s, obs in reg.items()}
-            ev = evaluate_frame(expect, present, px, geo, cover, self.rules, art, camrec, anom)
+            ev = evaluate_frame(expect, present, px, geo, cover, self.rules, art, camrec, anom, ceil)
             ev["camera"] = {**camrec, "expected": {"pos": ex["pos"], "lens": ex["lens"]}, "actual": {"pos": ac["pos"], "lens": ac["lens"]}}
             ev["maskFile"] = os.path.basename(mp)
             ev["geo"] = {k: {"nearCam": v.get("nearCam", False), "inFrame": v["inFrame"], "clipped": round(v["clipped"], 3), "rect": [round(x, 3) for x in v["rect"]] if v["rect"] else None, "behind": v.get("behind", 0)} for k, v in geo.items()}
