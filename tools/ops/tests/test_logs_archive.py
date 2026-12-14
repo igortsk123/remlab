@@ -650,6 +650,27 @@ def test_hdd_prune_never_removes_etalons_markup_and_raw_sheets(world):
         assert not ok and 'хранить всегда' in line and (dst / n / cases[n]).is_file()
 
 
+def test_hdd_prune_never_removes_marked_keep_and_owner_registry(world, tmp_path, monkeypatch):
+    src, dst, repo, r = _hdd_world(world)                              # директор 14.12: ночной таймер удаляет этим путём — метка и реестр держат
+    marks = {'old-readme': ('README.md', 'ХРАНИТЬ до приёмки'), 'old-readme-deep': ('a/b/README', 'не удалять'), 'old-dot': ('a/.hranit', '')}
+    for n, (f, text) in marks.items():
+        mk(dst / n, {'x.bin': 10, f: 1}, 20)
+        (dst / n / f).write_text(text, encoding='utf-8')
+        os.utime(dst / n / f, (NOW - 20 * DAY,) * 2)
+    mk(dst / 'old-reestr', {'y/iz-reestra.png': 10}, 20)
+    (tmp_path / 'reestr.json').write_text(f'[{{"fajl": "{dst}/old-reestr/y/iz-reestra.png"}}]')
+    monkeypatch.setenv('REMLAB_VLADELEC', str(tmp_path / 'reestr.json'))
+    mk(dst / 'old-obychnaya', {'x.bin': 10, 'README.md': 10}, 20)      # контроль: обычный README не держит
+    later = NOW + 15 * DAY
+    todo, skipped = la.hdd_candidates(r, str(repo), now=later, live=lambda: {})
+    sk, held = dict(skipped), [*marks, 'old-reestr']
+    assert all('хранить всегда' in sk[n] for n in held), {n: sk.get(n) for n in held}
+    assert not set(held) & set(names(todo)) and 'old-obychnaya' in names(todo)
+    for n in held:                                                     # и при прямой подаче на удаление
+        ok, line = la.prune_one({'name': n, 'path': str(dst / n), 'total': 1}, r, now=later, live=lambda: {})
+        assert not ok and 'хранить всегда' in line and (dst / n).is_dir()
+
+
 def test_main_prune_hdd_dry_by_default_and_apply_needs_flag(world, monkeypatch, capsys, tmp_path):
     src, dst, repo, r = _hdd_world(world)
     rules = tmp_path / 'rules2.json'
