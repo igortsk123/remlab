@@ -3,9 +3,11 @@
 
 До пересчёта — архив `<папка>/<k>/<магазин_номер>/{glb_cvet.glb, glb.glb}` и опись `<папка>/opis.jsonl` ({k, nomer, sha_glb, papka}). После пересчёта:
     python -m tools.scout.konveyer.perenos_reshenij --arhiv <папка>            # только отчёт
-    python -m tools.scout.konveyer.perenos_reshenij --arhiv <папка> --pisat    # и дописать строки в itogi конвейера
+    python -m tools.scout.konveyer.perenos_reshenij --arhiv <папка> --pisat    # и дописать строки в itogi конвейера (рядом копия .bak-<время>)
+    python -m tools.scout.konveyer.perenos_reshenij --otmenit                  # убрать все строки переноса из itogi (тоже с копией)
 Переносим, только если ВСЁ: геометрия, UV, материалы и узлы — те же байты; картинок столько же и тех же размеров; в glb_cvet каждый пиксель и каждый канал
-отличается не больше чем на 2 из 255; в glb.glb та же упаковка текстуры (формат, размер, таблицы сжатия). Остальные — на глаз человека, с причиной.
+отличается не больше чем на 2 из 255; в glb.glb та же упаковка текстуры (формат, размер, таблицы сжатия) и расшифрованная картинка в среднем по каждому
+каналу сдвинута не больше чем на 2 из 255. Остальные — на глаз человека, с причиной.
 Новая строка: прежние `kto` и `itog`, новый `sha_glb`, `perenos_ot` — отменяется удалением строки."""
 import argparse
 import collections
@@ -13,14 +15,16 @@ import hashlib
 import io
 import json
 import os
-import struct
+import shutil
+import time
 
-from PIL import Image, ImageChops, JpegImagePlugin
+from PIL import Image, ImageChops, ImageStat, JpegImagePlugin
 
 from . import reshenie_cheloveka as RC
 from . import stranica_konvejerov as SK
 
 POROG = 2                                   # из 255, по максимуму на пикселе и канале: среднее пропустило бы маленькое перекрашенное пятно
+SREDNEE = 2                                 # из 255, glb.glb: пересжатие даёт выбросы до 13, а другая обработка (яркость, гамма) сдвигает среднее
 
 
 def razobrat(put: str) -> tuple[str, list[bytes]]:
@@ -79,9 +83,12 @@ def sravnit(staraya: str, novaya: str) -> tuple[str, int]:
                 ia, ib = Image.open(io.BytesIO(x)), Image.open(io.BytesIO(y))
                 if ia.size != ib.size:
                     return f'{imya}: размер текстуры {ia.size} → {ib.size}', delta
-                if imya == 'glb.glb':                                   # пиксели сжатой копии не мерка (пересжатие само даёт десяток уровней) — только вид упаковки
+                if imya == 'glb.glb':                                   # пятна ловит glb_cvet по максимуму; здесь — вид упаковки и сдвиг всей картинки
                     if ia.format not in ('JPEG', 'PNG') or upakovka(ia) != upakovka(ib):
                         return f'{imya}: упаковка текстуры другая', delta
+                    sdvig = max(ImageStat.Stat(ImageChops.difference(ia.convert('RGBA'), ib.convert('RGBA'))).mean)
+                    if sdvig > SREDNEE:
+                        return f'{imya}: картинка на странице в среднем отличается на {sdvig:.1f}/255', delta
                     continue
                 if ia.mode.startswith(('I', 'F')) or ib.mode.startswith(('I', 'F')):
                     return f'{imya}: текстура {ia.mode} → {ib.mode} не сравнивается', delta
@@ -127,9 +134,48 @@ def odin(n: dict, z: dict, arhiv: str) -> tuple[str, str, dict | None]:
 
 
 def kuda_pisat(n: dict, klyuch: str) -> str:
-    """Первый обычный файл `itogi` конвейера (не маска)."""
+    """Первый обычный файл `itogi` конвейера (не маска); '' — такого нет."""
     k = next(x for x in n['konvejery'] if x['klyuch'] == klyuch)
-    return os.path.expanduser(next(s for s in k['itogi'] if isinstance(s, str) and '*' not in s))
+    put = next((s for s in k.get('itogi') or [] if isinstance(s, str) and '*' not in s), '')
+    return os.path.expanduser(put)
+
+
+def bekap(put: str) -> str:
+    """Копия файла решений рядом: `<файл>.bak-<время>` (под маски `*.jsonl` не попадает), прежнюю не затирает."""
+    kuda = osnova = f'{put}.bak-{time.strftime("%Y%m%d-%H%M%S")}'
+    i = 0
+    while os.path.exists(kuda):
+        i += 1
+        kuda = f'{osnova}-{i}'
+    shutil.copy2(put, kuda)
+    return kuda
+
+
+def perenesena(stroka: bytes) -> bool:
+    try:
+        return 'perenos_ot' in json.loads(stroka)
+    except (ValueError, TypeError):
+        return False
+
+
+def otmenit(nastrojka: str | None = None) -> dict:
+    """Убрать строки переноса (`perenos_ot` есть только у них) из тех же файлов, куда их пишет `--pisat`. → {файл: сколько убрано}."""
+    n = RC._nastrojka(nastrojka)
+    out = {}
+    for put in sorted({kuda_pisat(n, k['klyuch']) for k in n.get('konvejery') or []}):
+        if not os.path.isfile(put):
+            continue
+        with open(put, 'rb') as f:
+            stroki = f.read().splitlines(keepends=True)
+        ostayutsya = [s for s in stroki if not perenesena(s)]
+        if len(ostayutsya) == len(stroki):
+            continue
+        bekap(put)
+        with open(put + '.tmp', 'wb') as f:
+            f.write(b''.join(ostayutsya))
+        os.replace(put + '.tmp', put)
+        out[put] = len(stroki) - len(ostayutsya)
+    return out
 
 
 def vypolnit(arhiv: str, nastrojka: str | None = None, pisat: bool = False) -> dict:
@@ -137,11 +183,15 @@ def vypolnit(arhiv: str, nastrojka: str | None = None, pisat: bool = False) -> d
     with open(os.path.join(arhiv, 'opis.jsonl'), encoding='utf-8') as f:
         opis = [json.loads(s) for s in f if s.strip()]
     itog = collections.defaultdict(list)
+    s_kopiej = set()
     for z in opis:
         chto, pochemu, stroka = odin(n, z, arhiv)
         itog[chto].append({'k': z['k'], 'nomer': z['nomer'], 'itog': z.get('itog'), 'pochemu': pochemu})
         if stroka and pisat:
             put = kuda_pisat(n, z['k'])
+            if put not in s_kopiej and os.path.isfile(put):
+                bekap(put)                                              # до первой дописанной строки
+            s_kopiej.add(put)
             with open(put, 'a+b') as f:                                 # последняя строка файла могла остаться без перевода строки
                 if f.seek(0, os.SEEK_END):
                     f.seek(-1, os.SEEK_END)
@@ -153,10 +203,20 @@ def vypolnit(arhiv: str, nastrojka: str | None = None, pisat: bool = False) -> d
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--arhiv', required=True)
+    ap.add_argument('--arhiv', help='папка с opis.jsonl')
     ap.add_argument('--nastrojka', help='konvejery.json (по умолчанию пакета)')
-    ap.add_argument('--pisat', action='store_true', help='дописать строки переноса в itogi')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--pisat', action='store_true', help='дописать строки переноса в itogi')
+    g.add_argument('--otmenit', action='store_true', help='убрать все строки переноса из itogi')
     a = ap.parse_args(argv)
+    if a.otmenit:
+        ubrano = otmenit(a.nastrojka)
+        print('убрано строк переноса:', sum(ubrano.values()))
+        for put, skolko in ubrano.items():
+            print(f'  {put}: {skolko}')
+        return
+    if not a.arhiv:
+        ap.error('нужен --arhiv')
     itog = vypolnit(a.arhiv, a.nastrojka, a.pisat)
     imena = {'perenos': 'перенесено' if a.pisat else 'перенесётся', 'glaz': 'на глаз', 'derzhitsya': 'держится само', 'ne_pereschitan': 'не пересчитано'}
     print(' · '.join(f'{imya}: {len(itog.get(k, []))}' for k, imya in imena.items()))
