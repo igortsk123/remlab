@@ -1281,6 +1281,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         last_wait_say = -1e9
         dep_guard = KD.DeployGuard.from_rules(None, t_start)           # deploying без единой ноды дольше N мин → стоп с проверкой и новый /start (правило deploy_guard)
         gone = KD.StoppedOutside()
+        gone.reset()                                                              # свой /start уже был: не поднялась за NEVER_UP_S — выходим
         stall = KD.JobStall(getattr(a, 'stuck_min', KD.STUCK_MIN))      # шаг задания не меняется и GPU < порога дольше N мин → стоп
         w = types.SimpleNamespace(ready_at=None, run_since=None, started_since=None, ever_ok=False, gb_hist=[], last_cull=0.0, banked=0.0, cost=lambda _t: 0.0)
         lost_obs = node_restarts = 0                                    # нода пропала у прогретой группы (`KD.node_lost_step`)

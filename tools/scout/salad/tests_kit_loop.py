@@ -872,6 +872,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(sm.get('stopped_by') == 'stopped_outside' and rc != 0 and sm.get('stop_verified') and waited < 800 and 'остановлена снаружи' in out,
           f'группу погасили снаружи на 10-й минуте → драйвер выходит сам за минуту, не ждёт машину ({sm.get("stopped_by")}, прошло {waited:.0f} с)')
 
+class NeverUpBR(OutsideBR):
+    """/start принят, а группа так и читается только «stopped»."""
+    lag, off_at = 10 ** 9, 10 ** 9
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=NeverUpBR, running_min=60)
+    check(sm.get('stopped_by') == 'stopped_outside' and rc != 0 and br.waited < 900 and 'не поднялась после /start' in out,
+          f'первый /start молча не сработал → выход через 10 мин с понятной строкой ({sm.get("stopped_by")}, прошло {br.waited:.0f} с)')
+
+
 class GoneBR(OutsideBR):
     """С `off_at` чтение группы отвечает `kod` без состояния: 404 — удалена, 500 — сбой API."""
     kod = 404

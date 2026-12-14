@@ -72,6 +72,15 @@ check(gasit(b, 'auto') == (True, []), '− то же с --reuse без имен�
 check(gasit(a) == (True, [Z]), '+ своя взятая группа гасится')
 check(gasit(a, 'auto') == (True, [Z]), '+ своя взятая гасится и при --reuse без имени')
 check(gasit(a, None) == (True, [Z]), '+ гашение без --reuse (так зовёт шаг формы) тоже гасит взятую, а не несуществующее своё имя')
+import holder_registry as HR  # noqa: E402
+
+H = os.environ['SALAD_HOLDERS_DIR']
+HR.write(Z, pid=os.getppid(), d=H)                              # держатель группы — другой живой процесс, а метка осталась прежней (новая не записалась)
+check(gasit(a) == (True, []), '− группу держит другой живой драйвер: по старой метке не гасим')
+with open(os.path.join(os.environ['SALAD_REUSE_LOCKS'], Z + '.run'), 'w', encoding='utf-8') as f:
+    f.write(f'{a}\n{os.getppid()}\n')                          # тот же живой процесс и есть взявший: зависшую пачку гасят, пока её драйвер работает
+check(gasit(a) == (True, [Z]), '+ свой ещё живой драйвер не считается чужим — зависшая группа гасится')
+HR.clear(Z, d=H)
 
 GR.release(Z)                                                   # драйвер A кончился
 b, vzyal_b = vzyat('b2')
