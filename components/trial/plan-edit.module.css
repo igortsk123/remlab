@@ -17,7 +17,7 @@
 .pic[data-busy="1"] svg { opacity: .35; filter: grayscale(.6); }
 button.pic { cursor: zoom-in; }
 button.pic:focus-visible, .expand:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
-.expand { position: absolute; right: 8px; top: 8px; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; border: 0; padding: 0;
+.expand { position: absolute; right: 8px; top: 8px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 0; padding: 0;
   background: color-mix(in srgb, var(--color-bg-primary) 92%, transparent); color: var(--color-text-primary); box-shadow: var(--shadow-lg); cursor: zoom-in; }
 .approx { margin: 8px 2px 0; font-size: 13px; color: var(--color-text-tertiary); }
 
@@ -57,17 +57,17 @@ button.pic:focus-visible, .expand:focus-visible { outline: 2px solid var(--color
 .x { border: 0; background: none; font: inherit; font-size: 18px; color: var(--color-text-tertiary); cursor: pointer; padding: 0 4px; min-width: 44px; min-height: 32px; }
 .ctrls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 8px; }
 .grp { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--color-text-tertiary); }
-.grp button { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--color-border-primary); background: var(--color-bg-primary);
+.grp button { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--color-border-primary); background: var(--color-bg-primary);
   color: var(--color-text-primary); font: inherit; font-size: 22px; font-weight: 600; cursor: pointer; }
 .grp output { min-width: 58px; text-align: center; font-weight: 700; color: var(--color-text-primary); }
-.delBtn { margin-left: auto; min-height: 44px; font: inherit; font-size: 14px; font-weight: 600; border-radius: 10px; padding: 8px 14px; cursor: pointer;
+.delBtn { margin-left: auto; min-height: 44px; font: inherit; font-size: 14px; font-weight: 600; border-radius: 999px; padding: 8px 14px; cursor: pointer;
   border: 1px solid var(--color-border-error_subtle); background: var(--color-bg-error-primary); color: var(--color-text-error-primary); }
 .eh2 { margin: 8px 0 0; font-size: 13px; color: var(--color-text-quaternary); }
 @media (max-width: 600px) { .delBtn { margin-left: 0; flex: 1 1 100%; } }
 
 .addbar { display: flex; align-items: center; gap: 10px; }
 .addbar span { flex: 1 1 auto; font-size: 14px; }
-.addbar button { font: inherit; font-size: 14px; font-weight: 600; border-radius: 10px; padding: 8px 12px; min-height: 40px;
+.addbar button { font: inherit; font-size: 14px; font-weight: 600; border-radius: 999px; padding: 8px 12px; min-height: 40px;
   border: 1px solid var(--color-border-primary); background: var(--color-bg-primary); color: var(--color-text-primary); cursor: pointer; }
 
 .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px; padding: 12px; border-radius: 12px;

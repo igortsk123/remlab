@@ -27,7 +27,7 @@
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--color-text-brand-secondary);
   background: var(--color-brand-50); border: 1px solid var(--color-brand-100); padding: 4px 10px; border-radius: 999px; }
 .lead { color: var(--color-text-tertiary); font-size: 17px; margin: 12px 0 0; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 12px 22px; border-radius: 12px;
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 12px 22px; border-radius: 999px;
   font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1.2; text-decoration: none; border: 1px solid transparent; cursor: pointer; }
 .root .btnPrimary { background: var(--color-brand-500); color: var(--color-text-white); }
 .root .btnPrimary:hover { background: var(--color-brand-600); }

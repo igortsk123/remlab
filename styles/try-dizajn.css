@@ -1,0 +1,16 @@
+/* Вид страниц /try до тура — по кадру владельца (14.12, TG 3201/3283): белые поля, тёмный текст, тонкие линии, терракота.
+   Тема действует только внутри `.try-dizajn` (`app/try/layout.tsx`); палитра остального сайта — `brand.css`. */
+.try-dizajn {
+  --color-brand-50: rgb(251 241 237);
+  --color-brand-500: rgb(176 106 72);
+  --color-bg-primary: rgb(255 255 255);
+  --color-bg-primary_alt: rgb(247 246 245);
+  --color-bg-secondary: rgb(255 255 255);
+  --color-text-primary: rgb(34 34 36);
+  --color-text-secondary: rgb(74 74 78);
+  --color-text-tertiary: rgb(112 112 116);
+  --color-border-secondary: rgb(231 229 227);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-family: var(--font-inter), system-ui, sans-serif;
+}
