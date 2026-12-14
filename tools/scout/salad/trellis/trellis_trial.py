@@ -1743,7 +1743,7 @@ def main() -> int:
     import migrate_groups as MG
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_ladder(BR, a.reuse if a.reuse and a.reuse != 'auto' else f'trial-{a.model}-{a.suffix}') else 1
+        return 0 if KD.stop_ladder(BR, f'trial-{a.model}-{a.suffix}', a.reuse) else 1
     if not a.image and a.model != 'hunyuan21':            # контролю образ берётся у боевой группы-образца
         sys.exit('нужен --image')
     if a.image and not KD.DIGEST_RE.match(a.image):

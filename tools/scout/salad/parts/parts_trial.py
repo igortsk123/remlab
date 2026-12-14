@@ -208,7 +208,7 @@ def main() -> int:
     name = f'trial-parts-{a.model}-{a.suffix}'
     if a.stop_only:
         MG.env_from_file()
-        return 0 if KD.stop_ladder(BR, a.reuse if a.reuse and a.reuse != 'auto' else name) else 1
+        return 0 if KD.stop_ladder(BR, name, a.reuse) else 1
     items = json.load(open(a.items))
     _keep, a.no_3d = NG.gate([str(i['sid']) for i in items], rows={str(i['sid']): i for i in items}, say=say, who='parts_trial')       # ковёр и картина — не 3D (слово владельца TG 4964/4611): до группы и денег
     items = [i for i in items if str(i['sid']) in set(_keep)]

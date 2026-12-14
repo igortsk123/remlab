@@ -847,8 +847,22 @@ def ladder_variants(BR, name: str) -> tuple[list, list]:
     return found, unknown
 
 
-def stop_ladder(BR, name: str) -> bool:
-    """`--stop-only` драйвера: гасим группу И её ступени выше. Драйвер, убитый внешним таймаутом после подъёма тарифа, сам их не погасит, а вызывающий знает только исходное имя (T-20261205-19).
+def stop_ladder(BR, name: str, reuse: str | None = None) -> bool:
+    """`--stop-only` всех драйверов: гасим ТОЛЬКО своё (урок 1361). `name` — имя, под которым прогон создал бы группу; `reuse` — значение `--reuse`.
+    Своё — это группа `name` (со ступенями выше) или готовые группы, взятые этим прогоном под замок (`group_reuse.vzyatye`). Названную в `--reuse` группу, которую
+    этот прогон не брал (занята другим, отказ, не дошёл до неё), не трогаем: гасить нечего → True."""
+    import group_reuse as GR
+    vzyal = GR.vzyatye(name)
+    if reuse and reuse != 'auto' and reuse not in vzyal:
+        say(f'группу {reuse} этот прогон не брал (занята другим, отказ или до неё не дошёл) — не гашу')
+    ok = True
+    for g in vzyal or ([] if reuse else [name]):
+        ok = _stop_s_lestnicej(BR, g) and ok
+    return ok
+
+
+def _stop_s_lestnicej(BR, name: str) -> bool:
+    """Гасим группу И её ступени выше. Драйвер, убитый внешним таймаутом после подъёма тарифа, сам их не погасит, а вызывающий знает только исходное имя (T-20261205-19).
     True — все существующие погашены с проверкой «0 нод»; непрочитанная ступень — False (гасить вручную)."""
     ok = stop_and_verify(BR, name)
     found, unknown = ladder_variants(BR, name)
