@@ -50,6 +50,38 @@ def release(name: str) -> None:
         f.close()
 
 
+def pometit(name: str, chey: str) -> None:
+    """Метка «готовую группу взял этот прогон»: `chey` — имя, под которым прогон создал бы свою (trial-…-<suffix>). Переживает смерть драйвера; следующий взявший переписывает.
+    По ней `--stop-only` отличает своё от чужого (урок 1361). Не записалась — строка в журнал: гасить брошенное будет сторож по мёртвому держателю."""
+    if not chey:
+        return
+    try:
+        os.makedirs(lock_dir(), exist_ok=True)
+        with open(os.path.join(lock_dir(), f'{name}.run'), 'w', encoding='utf-8') as f:
+            f.write(chey + '\n')
+    except OSError as e:
+        KD.say(f'!! метка взявшего группу {name} не записана ({type(e).__name__})')
+
+
+def vzyatye(chey: str) -> list:
+    """Готовые группы, которые последним взял прогон `chey`."""
+    out = []
+    try:
+        fayly = sorted(os.listdir(lock_dir()))
+    except OSError:
+        return out
+    for fn in fayly:
+        if not fn.endswith('.run'):
+            continue
+        try:
+            with open(os.path.join(lock_dir(), fn), encoding='utf-8') as f:
+                if f.read().strip() == chey:
+                    out.append(fn[:-len('.run')])
+        except OSError:
+            continue
+    return out
+
+
 def _ts(s) -> float | None:
     try:
         return calendar.timegm(time.strptime(str(s)[:19], '%Y-%m-%dT%H:%M:%S'))
@@ -136,6 +168,7 @@ def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float |
     if explicit and not groups:
         return None, f'группы {explicit} нет'
     old_name, attempts, last = body.get('name', ''), 0, 'подходящей готовой группы (тот же образ и ресурсы) нет'
+    svoyo = str(old_name or '')                      # имя, под которым прогон создал бы свою группу, — оно же у его `--stop-only`
     for g in groups:
         name = g.get('name', '')
         why = unsuitable(g, body, now, bool(explicit), strogo)
@@ -155,6 +188,7 @@ def pick(MG, body: dict, explicit: str | None = None, say_fn=print, now: float |
             attempts += 1
             why = adopt(MG, name, fresh, body, patch, sleep)
         if not why:
+            pometit(name, svoyo)
             say_fn(f'готовая группа {name}: взята под замок, окружение и команда переписаны, осталась stopped — новую не создаю')
             return name, ''
         say_fn(f'готовая группа {name} не годится: {why}')
