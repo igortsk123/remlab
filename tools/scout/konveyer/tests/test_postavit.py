@@ -65,7 +65,51 @@ def test_v_kadre_kamery_po_vetke_iz_pasporta(tmp_path):
     assert PO.v_kadre_kamery(str(tmp_path / 'net')) is False
 
 
+def test_pered_po_osi_tolko_v_45():
+    from tools.scout.konveyer import postanovka as PO
+    for yaw in (-44.0, -12.0, 0.0, 30.0, 44.0, -68.0, 100.0, 172.0):
+        for hotel in (0, 1, 2, 3, None):
+            k, pometka = PO.pered_po_osi(yaw, hotel)
+            itog = (yaw + 90 * k + 180) % 360 - 180
+            assert abs(itog) <= 45 and bool(pometka) == (hotel != k), (yaw, hotel, k, pometka)
+
+
+def test_os_z_ustupaet_kartochke_kogda_dlinnaya_storona_poperjok():
+    """Диван-кровать: сетка 100×80×200 (перёд +Z — торец), карточка «ширина 200» — ось не навязываем; карточка «ширина 100», квадратная или пустая — ось годится."""
+    from tools.scout.konveyer import postanovka as PO
+    V = trimesh.creation.box((1.0, 0.8, 2.0)).vertices
+    for card, godna in (([200, 80, 100], False), ([100, 80, 200], True), ([140, 80, 150], True), (None, True), ([0, 80, 200], True)):
+        for yaw in (0.0, 3.0, -3.0):
+            assert PO.os_z_po_karte(V, yaw, card, PO.DEFAULTS) is godna, (card, yaw)
+
+
+def test_u_formy_hunyuan_perjod_ne_povorachivaetsya_po_siluetu(tmp_path):
+    """14.12 к4: кресло и тумба вставали боком. Фото здесь — вид СБОКУ сетки: без правила постановка поворачивает на 90°, с осью генератора — нет."""
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import postanovka as PO
+
+    def b(sx, sy, sz, x, y, z):
+        return trimesh.creation.box((sx, sy, sz), trimesh.transformations.translation_matrix((x, y, z)))
+    nozhki = [b(0.05, 0.4, 0.05, x, 0.2, z) for x in (-0.3, 0.3) for z in (-0.3, 0.3)]
+    m = trimesh.util.concatenate(nozhki + [b(0.65, 0.08, 0.65, 0, 0.44, 0), b(0.65, 0.5, 0.08, 0, 0.73, -0.285)])
+    glb, rgba = str(tmp_path / 's.glb'), str(tmp_path / 'rgba.png')
+    m.export(glb)
+    V = m.vertices @ trimesh.transformations.rotation_matrix(np.radians(90), (0, 1, 0))[:3, :3].T
+    k = 700 / max(np.ptp(V[:, 0]), np.ptp(V[:, 1]))
+    foto = Image.new('RGBA', (900, 900), (0, 0, 0, 0))
+    for t in m.faces:
+        ImageDraw.Draw(foto).polygon([(450 + V[i, 0] * k, 800 - V[i, 1] * k) for i in t], fill=(150, 110, 80, 255))
+    foto.save(rgba)
+    kar = {'role': 'кресло', 'name': 'кресло', 'card_cm': [65, 98, 65]}
+    for vetka, ostalas in (('kod', False), ('wangp/hunyuan3d21+pixal3d', True)):
+        (tmp_path / 'pasport.json').write_text(json.dumps({'gen': {'vetka': vetka}}), encoding='utf-8')
+        out = PO.postanovka(glb, rgba, dict(kar), R={**PO.DEFAULTS, 'vlm_pered': False})
+        assert np.allclose(out['M'], np.eye(3), atol=0.02) is ostalas, (vetka, out['M'], out['shagi'].get('pered'))
+    assert out['shagi']['pered']['reshen'] == 'os_z'
+
+
 def test_vtoroj_povorot_tolko_dovodka(monkeypatch):
+
     normali = iter([(0.0, -np.cos(np.radians(12)), np.sin(np.radians(12))), (0.0, -np.cos(np.radians(30)), np.sin(np.radians(30)))])
     monkeypatch.setattr(NP, 'opora', lambda v, g=41.0: np.array(next(normali)))
     M, do = PS.k_polu(np.zeros((4, 3)), PS.pravila())

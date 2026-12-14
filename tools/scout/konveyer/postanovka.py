@@ -667,14 +667,38 @@ def k_kamere(grad: float) -> float:
     return (grad + 45.0) % 90.0 - 45.0
 
 
-def v_kadre_kamery(papka: str, R: dict | None = None) -> bool:
-    """Сетка построена в камере фото? — по ветке генератора из паспорта товара (правило `setka_v_kadre_kamery`). Паспорта нет (список форм) или ветка другая — нет."""
+def _po_vetke(papka: str, klyuch: str, R: dict | None) -> bool:
+    """Ветка генератора из паспорта товара начинается с одной из перечисленных в правиле `klyuch`. Паспорта нет (список форм) — нет."""
     try:
         with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as fh:
             vetka = str(json.load(fh)['gen']['vetka'])
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return vetka.startswith(tuple((R or DEFAULTS).get('setka_v_kadre_kamery') or ()))
+    return vetka.startswith(tuple((R or DEFAULTS).get(klyuch) or ()))
+
+
+def v_kadre_kamery(papka: str, R: dict | None = None) -> bool:
+    """Сетка построена в камере фото? — по ветке генератора (правило `setka_v_kadre_kamery`)."""
+    return _po_vetke(papka, 'setka_v_kadre_kamery', R)
+
+
+def os_z_po_karte(V, yaw: float, card, R: dict) -> bool:
+    """Годится ли ось +Z передом: пропорции в плане при ней не заметно хуже (на pered_os_z_dev_zapas), чем при повороте на 90°. Нет карточки — годится."""
+    if not (card and all(card)):
+        return True
+    k_os = pered_v_kamere(yaw, None)[0]
+    dev_os, dev_bok = (_dev(_gab(V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T) * 100, card) for k in (k_os, k_os + 1))
+    return bool(dev_os <= dev_bok + R['pered_os_z_dev_zapas'])
+
+
+def pered_po_osi(yaw: float, k: int | None) -> tuple[int, str]:
+    """Перёд сетки — ось +Z сырой формы (ветки `pered_os_z`): итоговый поворот yaw + 90·k только в ±45° — на бок и задом не ставим, что бы ни показали силуэт и карточка.
+    → (k, пометка; '' — они хотели того же)."""
+    k_os = pered_v_kamere(yaw, k)[0]
+    if k == k_os:
+        return k_os, ''
+    hotel = 'перёд не решили' if k is None else f'хотели повернуть ещё на {90 * ((k - k_os) % 4)}°'
+    return k_os, f'перёд взят по оси генератора: силуэт и карточка {hotel}'
 
 
 def pered_v_kamere(yaw: float, k: int | None) -> tuple[int, str]:
@@ -821,6 +845,15 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             best['rep']['simmetriya'] = {'povorot90': dev90}
             out['zametki'].append('перёд: неприменимо (тип из списка, в плане симметрично)')
     v_kamere = kar['v_kadre_kamery'] if 'v_kadre_kamery' in kar else v_kadre_kamery(os.path.dirname(rgba), R)
+    po_osi = not v_kamere and _po_vetke(os.path.dirname(rgba), 'pered_os_z', R)
+    if po_osi and not os_z_po_karte(V2, best['yaw'], kar.get('card_cm'), R):  # длинная сторона поперёк оси генератора (диван-кровать с выкатным ящиком) — решают прежние доводы
+        po_osi = False
+        out['zametki'].append('перёд: ось генератора не сходится с карточкой в плане — решают силуэт и карточка')
+    if po_osi:                                                              # перёд сетки известен (ось +Z) — не гадаем по силуэту и не спрашиваем нейросеть
+        best['k'], pometka = pered_po_osi(best['yaw'], best['k'])
+        if pometka:
+            out['zametki'].append(pometka)
+        best['rep']['reshen'] = 'os_z'
     if v_kamere:                                                             # З18: сетка в камере фото — силуэт и карточка перёд не разворачивают
         best['k'], pometka = pered_v_kamere(best['yaw'], best['k'])
         if pometka:
@@ -896,7 +929,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     # 180°: силуэт спереди и сзади почти не различается (разница IoU < siluet_raznica) — это шум, а не довод (Дигарс 0,964 против 0,969 встал задом, r3 12.12):
     # оставляем поворот входа (ближний к k=0), а спорный перёд помечаем — его решает нейросеть ориентации (план konveyer-75-vse-01, З1), а не проверки «зад/перёд»
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
-    k_vybran, spornyj = (k0, False) if v_kamere else vybor_180(k0, iou_a, iou_b, R)          # в камере фото спора «перёд или зад» нет
+    k_vybran, spornyj = (k0, False) if v_kamere or po_osi else vybor_180(k0, iou_a, iou_b, R)  # в камере фото и при известной оси спора «перёд или зад» нет
     spornyj = spornyj and not best['rep'].get('kruglost')                               # тело вращения: ни 90°, ни 180° не различимы и не нужны
     if spornyj and simmetriya_nuzhna(kar.get('role'), R, kar.get('name')):
         s180, dev180 = simmetrichno(V2, 180, R)
