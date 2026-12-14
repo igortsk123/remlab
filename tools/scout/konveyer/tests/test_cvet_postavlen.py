@@ -12,6 +12,7 @@ from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import postanovka as PO
 from tools.scout.konveyer import shag_cvet as SC
 from tools.scout.konveyer import shag_forma_post as FP
+from tools.scout.konveyer import shag_upak as SU
 
 KARTA = [200, 75, 90]
 NOMER = '112923:1111111111111111111'
@@ -196,6 +197,51 @@ def test_dop_vhod_forma_kadr_tolko_pri_chastyah_po_syroj(tovar_forma_po_slovu_ch
     assert set(SC.dop_vhod(tovar, kt)) == {'mesh', 'faces', 'names', 'forma_kadr'}                  # смена glb_forma (слово человека) пересчитает цвет — бесплатно
     shutil.copyfile(forma, chasti['mesh'])                                                           # части по форме — ключ прежний, пересчёта нет
     assert set(SC.dop_vhod(tovar, kt)) == {'mesh', 'faces', 'names'}
+
+
+def _upakovat_vhod(tovar, tmp_path, monkeypatch):
+    """Запустить шаг «upak» без самой упаковки: что ему дали паковать (путь, габарит, числа шага)."""
+    poluchil = {}
+
+    def upakovat(src, dst, **kw):
+        poluchil.update(gab=gabarit_sm(src), put=src)
+        return {'status': 'ne_provereno', 'prichina': 'опыт', 'chisla': {}, 'vyhod': {}, 'detali': [], 'popytki': []}
+    monkeypatch.setattr(SU, 'upakovat', upakovat)
+    rez = SU.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    return poluchil, rez.chisla
+
+
+@pytest.mark.parametrize('posle_pokraski', [False, True])
+def test_upak_bez_chastej_stavit_razmer_kartochki(tovar_s_chastyami, monkeypatch, posle_pokraski):
+    """Десять товаров к4 (14.12): форма «на глаз», частей нет — покраска либо не дала файла (вход упаковки — сырая после швов), либо дала в кадре сырой."""
+    tmp_path, tovar, _chasti, syr, _post = tovar_s_chastyami
+    shutil.rmtree(tmp_path / 'chasti')
+    vhod = str(tmp_path / 'vhod.glb')
+    m = trimesh.load(syr, force='mesh', process=False)
+    (m if posle_pokraski else m.subdivide()).export(vhod)                                     # швы перестроили грани: тот же кадр, другая сетка
+    tovar.fayly['glb_cvet'] = vhod
+    do = K.sha_fayla(vhod)
+    poluchil, chisla = _upakovat_vhod(tovar, tmp_path, monkeypatch)
+    assert poluchil['gab'] == KARTA and chisla['поставлена_по_карточке'] is True
+    assert K.sha_fayla(vhod) == do                                                             # файл прошлого шага не переписан
+
+
+def test_upak_postavlennyj_vhod_i_bez_postavlennogo_ne_trogaet(tovar_s_chastyami, monkeypatch):
+    tmp_path, tovar, _chasti, syr, post = tovar_s_chastyami
+    tovar.fayly['glb_cvet'] = post                                                            # с частями цвет уже поставил — второй раз не растягиваем
+    poluchil, chisla = _upakovat_vhod(tovar, tmp_path, monkeypatch)
+    assert poluchil == {'gab': KARTA, 'put': post} and 'поставлена_по_карточке' not in chisla
+    tovar.fayly.pop('glb_postavlen')                                                          # форма прошла — поставленного «на глаз» нет
+    tovar.fayly['glb_cvet'] = syr
+    poluchil, chisla = _upakovat_vhod(tovar, tmp_path, monkeypatch)
+    assert poluchil['put'] == syr and 'поставлена_по_карточке' not in chisla
+
+
+def test_upak_dop_vhod_tolko_pri_postavlennom(tovar_s_chastyami):
+    tmp_path, tovar, _chasti, _syr, post = tovar_s_chastyami
+    assert SU.dop_vhod(tovar, None) == {'postavlen': K.sha_fayla(post)}                        # новый поставленный файл переупакует — бесплатно
+    tovar.fayly.pop('glb_postavlen')
+    assert SU.dop_vhod(tovar, None) is None                                                    # остальные товары: хеш прежний
 
 
 if __name__ == '__main__':
