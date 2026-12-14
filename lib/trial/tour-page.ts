@@ -74,12 +74,12 @@ const stepsJs = (): string => JSON.stringify({ ru: confirmStepText("ru"), en: co
 export const editorLimits = (): Record<string, number> =>
   Object.fromEntries(Object.entries(PLAN_EDITOR).flatMap(([k, v]): [string, number][] => (!k.startsWith("_") && typeof v === "number" && Number.isFinite(v) ? [[k, v]] : [])));
 /** Выключатели экрана тура (`tools/scout/rules/tur-ekran.json`) → `window.__TOUR_EKRAN`: только значения (`_why` остаются в файле). */
-const ekranJs = (): string => JSON.stringify(Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number")))).replace(/</g, "\\u003c");
+const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...dop }).replace(/</g, "\\u003c");
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.
  *  `cards` — готовые снимки карточек комнат «ключ расстановки → адрес» (`tour-cards.ts:pageCards`, T-20261112-29). */
-export function injectTour(html: string, id: string, version = 0, cards: Record<string, string> = {}): string {
+export function injectTour(html: string, id: string, version = 0, cards: Record<string, string> = {}, ekran: Record<string, boolean> = {}): string {
   if (!TOKEN_RE.test(id)) throw new Error("bad id");
   const m = html.match(/<head[^>]*>/i);
   if (!m || m.index === undefined) throw new Error("no head");
@@ -89,7 +89,7 @@ window.__TOUR_VER=${Number.isInteger(version) ? version : 0};
 window.__TOUR_CARDS=${cardsJs(cards)};
 window.__TOUR_STEPS=${stepsJs()};
 window.__TOUR_EDITOR=${editorJs()};
-window.__TOUR_EKRAN=${ekranJs()};
+window.__TOUR_EKRAN=${ekranJs(ekran)};
 var PRE=${JSON.stringify(prefix)};
 if(!/\\/$/.test(location.pathname))history.replaceState(history.state,'',location.pathname+'/'+location.search+location.hash);
 var P=Storage.prototype,G=P.getItem,S=P.setItem,R=P.removeItem,K=P.key,L=Object.getOwnPropertyDescriptor(P,'length');

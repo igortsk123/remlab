@@ -109,6 +109,7 @@ export function roomEditDbTests(c: () => Ctx): void {
     it("отказы: чужой ключ 403, устарела 409 stale (+версия), нет комнаты 422, идёт «Обустроить» 409 busy, лимит 429", async () => {
       const id = await doneJob();
       expect((await send(id, body({ k: "X".repeat(22) }))).status).toBe(403);
+      expect((await send(id, body({ k: undefined }))).status).toBe(400);   // без ключа — не проходит даже разбор
       expect(await send(id, body({ base_version: 2 }))).toMatchObject({ status: 409, body: { error: "stale", version: 1 } });
       expect(await send(id, body({ room: "kitchen-9" }))).toMatchObject({ status: 422, body: { error: "bad_room" } });
       expect((await send(id, body({ w_cm: 10 }))).status).toBe(400);

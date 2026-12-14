@@ -8,8 +8,9 @@ const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.jso
 const PROD = window.POKAZ_PROD || null;
 const LANG_KEY = 'remlab-lang';   // тот же ключ, что у страниц загрузки: выбранный там язык действует и здесь
 function vybran() { try { return localStorage.getItem(LANG_KEY); } catch (e) { return null; } }
-// адрес → ручной выбор → язык телефона (его читает сервер), TG 3329
-function yazykPriOtkrytii() { const a = q.get('lang'); return !PROD || a === 'ru' || a === 'en' ? a : vybran() || PROD.lang; }
+// язык: ?lang= важнее; боевой тур — дальше ручной выбор, потом язык телефона (его читает сервер); показ — язык телефона или браузера (владелец TG 3329)
+const poBrauzeru = () => /^ru/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '') ? 'ru' : 'en';
+function yazykPriOtkrytii() { const a = q.get('lang'); if (a === 'ru' || a === 'en') return a; return PROD ? vybran() || PROD.lang : poBrauzeru(); }
 const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
@@ -52,19 +53,40 @@ function src3d() {
   return u.href;
 }
 
+// загрузка 3D: сколько загружено сообщает страница 3D; долго или не вышло — кнопка «Повторить»
+let gz = {}, gzOt = 0, gzTik = 0;
+function gruzka() {
+  const tri = S.tab === 'tur' || S.tab === 'interyer', svoy = gz.vid === S.tab, box = $('gruz');
+  box.hidden = !tri || (svoy && gz.gotovo);
+  if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
+  if (!gzOt) { gzOt = Date.now(); gzTik = setTimeout(gruzka, 60500); }
+  const beda = svoy && gz.oshibka, pct = svoy ? gz.pct : 0;
+  $('gtext').textContent = t(beda ? 'nevyshlo' : 'gruzim');
+  $('gpol').style.width = Math.max(4, pct) + '%';
+  $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
+  $('gschet').textContent = !beda && svoy && gz.m ? `${gz.n} ${t('iz')} ${gz.m}` : '';
+  $('gpovtor').textContent = t('povtor'); $('gpovtor').hidden = !beda && Date.now() - gzOt < 60000;
+}
+
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
-  const img = $('photo'), fr = $('d3'), no = $('empty');
-  img.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : gotovo;
+  const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
+  const bylSkryt = pan.hidden;
+  pan.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : true;
   no.textContent = t(foto ? 'nofoto' : 'zhdem');
-  if (list.length) { S.shot = (S.shot + list.length) % list.length; img.src = list[S.shot].src; img.alt = L(room(), 'title'); }
+  if (list.length) {
+    S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
+    if (img.getAttribute('src') !== src) { img.onload = seredina; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
+  }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
-    if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; no.hidden = false; }
+    if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
-  $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length || (!PROD && !fotos().length);   // на показе снимать нечем: страница 3D заказала бы рендер на машине — кнопка только там, где снимок комнаты уже есть   // фото снимает страница 3D — только в комнате с мебелью
+  $('snap').hidden = !PROD || S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length;   // на показе снимать нечем (TG 3365/3418); в боевом туре снимок настоящий
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
+  gruzka();
+  Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
 }
 
 const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata));
@@ -76,6 +98,12 @@ function go(step) {                      // следующий снимок; к�
   S.room = D.komnaty.findIndex(x => x.id === f.komnata);
   S.shot = fotos().indexOf(f);
   draw();
+}
+
+const seredina = () => { const p = $('pan'); p.scrollLeft = (p.scrollWidth - p.clientWidth) / 2; };   // новый снимок — с середины
+function vesEkran() {                 // тап по снимку — во весь экран, снимки этой комнаты (как на /demo)
+  const list = fotos(); if (!list.length) return;
+  Foto.zoom(list[S.shot].src, list.map(f => ({url: f.src})), {en: S.lang === 'en', names: list.map((_, i) => t('rakurs') + ' ' + (i + 1)), onPick: i => { S.shot = i; drawView(); }});
 }
 
 // Свой выпадающий список в цветах страницы вместо системного (владелец TG 3279).
@@ -96,7 +124,7 @@ function spisok(id, punkty, vybran, vybrat) {
 }
 
 function setRoom(i, shot, quiet) {
-  S.room = i; S.shot = shot || 0; draw(); if (!quiet) tell({type: 'komnata', id: room().id});
+  S.room = i; S.shot = shot || 0; $('scroll').scrollTop = 0; draw(); if (!quiet) tell({type: 'komnata', id: room().id});
 }
 
 function recolor(x, c) {              // тот же товар в другом цвете
@@ -104,6 +132,7 @@ function recolor(x, c) {              // тот же товар в другом 
   zamenit3d(x); draw();
 }
 
+let zhdu = null, zabyt = 0;           // строка, у которой нажали «Заменить» в боевом туре: {kom, msid}
 function prinyat(d) {                 // товар сменили в самой 3D (панель у предмета) — та же строка колонки
   const r = D.komnaty.find(k => k.id === d.komnata), n = d.tovar;
   if (!r || !n) return;
@@ -128,15 +157,15 @@ function swatches(x) {
 
 function itemRow(x) {
   const dots = swatches(x);
-  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid})}) : null)
+  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
     : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
   const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
-  const link = url ? el('a', {class: dots ? 'go' : 'txt', href: url, target: '_blank', rel: 'noopener', text: t('shop') + (dots ? ' ↗' : '')}) : null;
+  const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
   const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy'}) : el('span', {class: 'bez'});
   return el('article', {class: 'item'}, vMagazin(pic),
     el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: x.price ? money(cost(x)) : ''})),
-      dots, el('div', {class: dots ? 'acts' : 'acts plain'}, swap || (dots ? el('span') : null), link)));
+      dots, el('div', {class: 'acts'}, swap || el('span'), link)));
 }
 
 function openSwap(x) {
@@ -144,9 +173,15 @@ function openSwap(x) {
   const KEYS = ['msid', 'name', 'name_en', 'shop', 'price', 'img', 'url', 'cveta'];
   const vzyat = o => Object.fromEntries(KEYS.map(k => [k, o[k]]));
   $('sheet').replaceChildren(el('header', {}, el('span', {text: t('swap')}), el('button', {text: '✕', 'aria-label': 'close', onclick: close})),
-    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); draw(); }},
+    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); kZamene(); draw(); }},
       el('img', {src: v.img, alt: ''}), el('div', {}, el('h3', {text: L(v, 'name')}), el('div', {class: 'line'}, el('span', {text: hideShops() ? '' : v.shop}), el('b', {text: money(conv(v.price))}))))));
   $('veil').hidden = false;
+}
+
+// Выбрал замену — как на /demo: список не мешает и новый товар сразу перед глазами в 3D (TG 3414)
+function kZamene() {
+  if (S.tab !== 'interyer') { S.tab = 'interyer'; S.shot = 0; S.snova = true; }
+  if (Sh.tel()) Sh.set(0);
 }
 
 function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
@@ -169,29 +204,69 @@ function drawCard() {
 
 function drawResult() {              // экран результата /try: лист из объявления и чертёж с мебелью
   $('resc1').textContent = t('list'); $('resc2').textContent = t('chertezh'); $('res3d').textContent = t('v3d');
-  // боевой тур: исходный лист отдаётся только агенту по его ключу (`tour/source`); нет листа (срок вышел) — остаётся один план
-  const list = $('reslist');
-  list.onerror = () => { list.closest('figure').hidden = true; };
-  list.src = PROD ? new URL(location.pathname.replace(/\/+$/, '') + '/source?k=' + encodeURIComponent(q.get('k')), location.origin).href : D.list;
-  list.alt = t('list');
-  $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');
+  $('reslist').src = D.list; $('reslist').alt = t('list');
   const fr = $('resplan');
   if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; const u = new URL(src3d()); u.searchParams.set('vid', 'plan'); u.searchParams.set('chist', '1'); fr.src = u.href; }
 }
 
-const otmetitYazyk = () => document.querySelectorAll('#reslang button, #lang3d button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
+const otmetitYazyk = () => document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
+
+function yazyk(l) {                  // переключатель RU/EN — в самом низу списка и на экране «было | стало»; выбор остаётся в адресе
+  if (!l || l === S.lang) return;
+  S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u);
+  if (!PROD) return draw();
+  try { localStorage.setItem(LANG_KEY, l); } catch (x) { /* без хранилища выбор живёт в адресе */ }
+  zanovo();
+}
+function zanovo() {                  // боевой: названия и цены на новом языке знает только страница тура — грузим её заново, старые цифры не показываем
+  if (D) q.set('komnata', room().id);
+  D = K = null; gotovo = false; clearTimeout(S.zhdat);
+  for (const id of ['tabs', 'flat', 'title', 'sub', 'list', 'plate', 'grow']) $(id).replaceChildren();
+  zapusk();
+}
+
+// верх шторки — стоимость всей планировки и полоска из долей комнат (владелец TG 3339, 3374): выбранная комната выделена и при
+// смене комнаты переезжает по полоске. Узлы не пересоздаются, иначе переезд не виден.
+function plashka(all) {
+  const box = $('plate');
+  if (PROD && !sum(all)) return box.replaceChildren();
+  if (!box.querySelector('.pbar')) box.replaceChildren(el('span'), el('b'), el('div', {class: 'pbar', 'aria-hidden': 'true'}, el('i', {class: 'tut'})), el('em'));
+  const [nazv, summa, bar, komn] = box.children, vsego = sum(all) || 1, tut = bar.querySelector('.tut');
+  nazv.textContent = t('total'); summa.textContent = money(sum(all));
+  let do_ = 0; const doli = D.komnaty.map(x => { const d = {ot: do_, shir: sum(items(x)) / vsego * 100}; do_ += d.shir; return d; });
+  const pct = v => v.toFixed(2) + '%', key = doli.map(d => pct(d.shir)).join();
+  if (bar.dataset.key !== key) {      // разделы — по одному на комнату с товарами
+    bar.dataset.key = key; bar.querySelectorAll('s').forEach(n => n.remove());
+    tut.before(...doli.filter(d => d.shir > 0).map(d => el('s', {style: `left:${pct(d.ot)};width:${pct(d.shir)}`})));
+  }
+  tut.style.left = pct(doli[S.room].ot); tut.style.width = pct(doli[S.room].shir);
+  komn.textContent = PROD && !sum(items(room())) ? '' : `${t('etakom')} ${money(sum(items(room())))}`;   // боевой: нет цен — не «0»
+}
+
+// разделы списка на телефоне — как на /demo: строка «Отделка ›», внутри «← Назад»
+function razdel(r) {
+  const fin = S.sub === 'fin', g = S.gruppy.find(x => x.kind !== 'walls') || S.gruppy[0];
+  const v = g && g.variants.find(x => x.id === (S.otd[g.id] || g.vybrano));
+  $('app').classList.toggle('v-fin', fin);
+  $('grow').replaceChildren(el('b', {text: t('fin')}), el('span', {text: v ? `${t(g.kind === 'walls' ? 'steny' : 'pol')}: ${v.name}` : ''}), el('i', {text: '›'}));
+  $('gback').textContent = '← ' + t('back'); $('gtitle').textContent = t('fin');
+  const n = items(r).length;
+  Sh.texts(() => '⌃ ' + t('chip') + (n ? ` · ${n} (${money(sum(items(r)))})` : ''), '⌄ ' + t('svernut'));
+}
+
+function agentu() {                   // кнопки агента внизу списка (по его ключу); от данных квартиры не зависят — видны и во время загрузки
+  $('prav').hidden = $('ssyl').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka'); $('ssyl').textContent = t('ssylka');
+}
 
 function draw() {
   const r = room(), all = D.komnaty.flatMap(items), res = S.ekran === 'rezultat';
   document.documentElement.lang = S.lang; document.title = t('title');
-  $('res').hidden = !res; $('app').hidden = res;
+  $('res').hidden = !res; $('app').hidden = res; document.body.classList.toggle('na-rezultate', res);
   otmetitYazyk();
   if (res) return drawResult();
-  if (S.ustarel) return zanovo();
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
-  $('share').firstElementChild.textContent = t('share');
-  $('do').textContent = t('do'); $('do').hidden = !!PROD && !q.get('k');
+  agentu();
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
@@ -207,10 +282,11 @@ function draw() {
   document.querySelector('.total').hidden = PROD && !sum(all);
   $('tl').textContent = t('total'); $('ts').textContent = money(sum(all));
   $('tc').textContent = `${t('picked')}: ${all.length} ${plural(all.length)}`;
+  $('xsh').setAttribute('aria-label', t('svernut'));
+  plashka(all); razdel(r);
   drawCard(); drawView();
 }
 
-function toast(text) { const n = $('toast'); n.textContent = text; n.hidden = false; setTimeout(() => { n.hidden = true; }, 2200); }
 
 function naEkran(ekran) {             // «было | стало» и обратно; адрес помнит экран — «назад» работает
   S.ekran = ekran; const u = new URL(location.href);
@@ -218,28 +294,15 @@ function naEkran(ekran) {             // «было | стало» и обрат
   history.pushState(null, '', u); draw();
 }
 $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); };
-function staryj(plan) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
-  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
+function staryj(plan, sam) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
+  const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (sam) u.searchParams.set('otkat', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
 }
-$('do').onclick = () => naEkran('rezultat');
 $('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
-function smenitYazyk(e) {
-  const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l;
-  try { localStorage.setItem(LANG_KEY, l); } catch (x) { /* без хранилища выбор живёт в адресе */ }
-  const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u);
-  if (!PROD) return draw();
-  if (D && S.ekran !== 'rezultat') return zanovo();
-  if (!D) return zanovo();
-  S.ustarel = true; draw();           // «План до»: надписи сразу, комнату перегрузим по возвращении
-}
-function zanovo() {                  // боевой: названия и цены на новом языке знает только страница тура — грузим её заново, старые цифры не показываем
-  S.ustarel = false; if (D) q.set('komnata', room().id);
-  D = K = null; gotovo = false; clearTimeout(S.zhdat);
-  for (const id of ['tabs', 'flat', 'title', 'sub', 'list']) $(id).replaceChildren();
-  zapusk();
-}
-$('reslang').onclick = $('lang3d').onclick = smenitYazyk;
+$('reslang').onclick = $('langniz').onclick = e => yazyk(e.target.dataset.l);
+$('grow').onclick = () => { S.sub = 'fin'; $('scroll').scrollTop = 0; draw(); };
+$('gback').onclick = () => { S.sub = 'items'; $('scroll').scrollTop = 0; draw(); };
+Sh.wire();
 for (const box of document.querySelectorAll('.sel')) {
   const btn = box.firstElementChild, ul = box.lastElementChild;
   btn.onclick = () => (ul.hidden ? otkryt(box) : zakryt());
@@ -253,24 +316,42 @@ for (const box of document.querySelectorAll('.sel')) {
 addEventListener('click', e => { if (!e.target.closest('.sel')) zakryt(); });
 addEventListener('blur', () => zakryt());   // щелчок по 3D (другой документ) тоже закрывает список
 $('prev').onclick = () => go(-1);
+Foto.wire($('pan'), {many: () => vseFoto().length > 1, go, open: vesEkran});
 $('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
+  Sh.set(0);
   if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
   S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
   if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
 };
 $('next').onclick = () => go(1);
+$('gpovtor').onclick = () => { $('d3').dataset.lang = ''; drawView(); };
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('veil').hidden = true; $('card').hidden = true; } });
-function ssylka() {                  // боевой: ссылка покупателя (без ключа правки и служебного)
-  if (!PROD) return location.href;
-  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); return u.href;   // без языка: у покупателя — по его телефону (TG 3329)
+function ssylka() {                  // ссылка покупателя: без ключа правки и служебного; без языка — у покупателя по его телефону (TG 3329)
+  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); return u.href;
 }
-$('share').onclick = async () => {
-  try { if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({title: document.title, url: ssylka()}); else { await navigator.clipboard.writeText(ssylka()); toast(t('copied')); } } catch (e) { if (e.name !== 'AbortError') toast(ssylka()); }
+$('ssyl').onclick = async () => {   // агенту: ссылка для покупателя — без ключа правки
+  const b = $('ssyl'), url = ssylka();
+  try {
+    if (navigator.share && matchMedia('(pointer:coarse)').matches) return await navigator.share({title: document.title, url});
+    await navigator.clipboard.writeText(url);
+    b.textContent = t('copied'); setTimeout(() => { b.textContent = t('ssylka'); }, 2200);
+  } catch (e) { if (e.name !== 'AbortError') window.prompt(t('ssylka'), url); }
 };
+// Человек прошёл в другую комнату в 3D. На «Фото» и «Планировке» страница 3D спрятана — оттуда комнату (а с ней полоску суммы)
+// она не двигает: полоска переезжает только вместе с тем, что человек видит (TG 3412).
+function komnataIzTriDe(d) {
+  if (S.tab === 'foto' || S.tab === 'plan') return;
+  const i = D.komnaty.findIndex(x => x.id === d.id);
+  const vid = d.vid === 'interyer' ? d.vid : S.tab;
+  if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
+}
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
-  if (e.origin !== location.origin || e.source !== $('d3').contentWindow || !e.data) return;
+  if (e.origin !== location.origin || !e.data) return;   // без «!D»: в боевом туре данные сами приходят сообщением
+  if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
+  if (e.source !== $('d3').contentWindow) return;
+  if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
@@ -283,15 +364,18 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     for (const [gid, vid] of Object.entries(S.otd)) vStsenu({type: 'otdelka', gid, vid});
     return;
   }
-  if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.sub === 'fin' && S.ekran !== 'rezultat') draw(); return; }
+  if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
+  if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
-  if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
+  if (e.data.type === 'panel') {
+    document.querySelector('.view').classList.toggle('vybor', !!e.data.open); clearTimeout(zabyt);
+    if (!e.data.open) zabyt = setTimeout(() => { zhdu = null; }, 3000);    // закрыл без выбора: следующая новая колонка (стиль) — не замена
+    if (!e.data.open) Sh.layout();                                         // колонка снова видна — шторка на своё место
+    return;
+  }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
-  if (e.data.type !== 'komnata') return;
-  const i = D.komnaty.findIndex(x => x.id === e.data.id);
-  const vid = e.data.vid === 'interyer' ? e.data.vid : S.tab;
-  if (i >= 0 && (i !== S.room || vid !== S.tab)) { S.room = i; S.tab = vid; S.shot = 0; draw(); }
+  if (e.data.type === 'komnata') komnataIzTriDe(e.data);
 });
 
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку
@@ -300,19 +384,32 @@ function prishli(d) {                 // состав квартиры от ст
   const i = D.komnaty.findIndex(x => x.id === bylo);
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
   if (!tabs().includes(S.tab)) S.tab = 'interyer';
+  const k = zhdu && D.komnaty.find(r => r.id === zhdu.kom);      // выбранное в окне подбора доезжает новой колонкой
+  if (k && items(k).length && !items(k).some(x => String(x.msid) === zhdu.msid)) { zhdu = null; kZamene(); }
   draw();
 }
+// В прежний тур сами уходим, только если рамка МОЛЧИТ 25 с (ни хода, ни данных): на медленной сети ход идёт — ждём до 60 с,
+// как надпись «не загрузилось». Считаем случаи на сервере (`otkat=1`).
+let zhdatS = 0, slyshno = 0;
+function proverit() {
+  if (gotovo) return;
+  const ostalos = Math.min(slyshno + 25000, zhdatS + 60000) - Date.now();
+  if (ostalos > 0) S.zhdat = setTimeout(proverit, ostalos); else staryj(false, true);
+}
+function zhdatRamku() { zhdatS = slyshno = Date.now(); S.zhdat = setTimeout(proverit, 25000); }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
   S.tab = S.tab || 'interyer';
-  $('share').firstElementChild.textContent = t('share'); otmetitYazyk();
+  otmetitYazyk(); agentu();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
-  fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
+  fr.onload = () => { if (!gotovo) zhdatRamku(); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
-  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('do').hidden = true;
+  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
+  Sh.layout();
 }
 const json = u => fetch(u, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
+if (PROD && window.frameElement && window.frameElement.id === 'd3') { const u = new URL(location.href); u.searchParams.set('embed', '1'); location.replace(u.href); }
+else if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   D = K = d;
   const i = D.komnaty.findIndex(x => x.id === q.get('komnata'));
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));

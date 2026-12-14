@@ -17,6 +17,322 @@
   if (q.get('chist') === '1') document.documentElement.classList.add('pokaz-chist');
   var want = {vid: q.get('vid') || 'interyer', komnata: q.get('komnata') || ''}, shown = '', here = '';
 
+  // Вид сверху — на молочно-сером фоне вместо зелёной земли вокруг дома (владелец TG 3356). В прогулке земля и небо за окнами
+  // остаются. Сцену и рисовалку берём крючком инструментов three — сам движок и страница /demo не меняются.
+  var novye = [], sceny = [], risovalki = [];
+  var kryuk = window.__THREE_DEVTOOLS__ || (window.__THREE_DEVTOOLS__ = new EventTarget());
+  kryuk.addEventListener('observe', function (e) {
+    var o = e.detail;
+    if (o && o.isScene) { novye.push(o); if (novye.length > 24) novye.shift(); }
+    else if (o && typeof o.setClearColor === 'function') { risovalki.push(o); if (risovalki.length > 8) risovalki.shift(); }
+  });
+  function zemlya(sc) {
+    return sc.children.filter(function (g) {
+      return g.isGroup && g.children.some(function (m) { return m.isMesh && m.material && m.material.color && m.material.color.getHex() === 0x7e8a6c; });
+    })[0];
+  }
+  // КВАРТИРА ПО ЦЕНТРУ И ВПИСАНА (владелец TG 3393/3394): угол камеры не трогаем. Меряем, где квартира на экране, и двигаем
+  // только окно камеры (увеличение и сдвиг): нажатия и вращение пальцем остаются точными.
+  var nadoVpisat = false, klyuch = '', vhod = 0;
+  function sverhuGotov() {
+    var k = window.__vidyKvartiry, s = k && k.state(), l = document.getElementById('vkLoad');
+    return !!(s && s.open && s.style !== 'walk' && s.ready && l && getComputedStyle(l).display === 'none');
+  }
+  // Масштаб человека (кнопки «+»/«−», щипок, колесо) — в узких пределах вокруг вписанного вида (TG 3399).
+  var U_MIN = 0.85, U_MAX = 1.35, u = 1, vid = null;
+  function masshtab(k) { u = Math.min(U_MAX, Math.max(U_MIN, u * k)); if (vid) primenit(); }
+  function tochki(sc) {                                     // углы всего видимого в пространстве квартиры
+    var V = sc.position.constructor, t = [];
+    (function obhod(o) {
+      if (!o.visible || o.name === 'contact-shadow') return;       // мягкая тень под квартирой шире самой квартиры
+      var g = o.isMesh && o.geometry;
+      if (g) {
+        if (!g.boundingBox) g.computeBoundingBox();
+        var bb = g.boundingBox;
+        for (var i = 0; i < 8; i++) t.push(new V(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(o.matrixWorld));
+      }
+      o.children.forEach(obhod);
+    })(sc);
+    return t;
+  }
+  function primenit() {                                     // окно камеры: квартира — в середине свободного места экрана
+    var c = vid.cam, k = vid.z * u;
+    c.zoom = k;
+    c.setViewOffset(vid.W, vid.H, vid.cx * k, vid.cy * k + vid.H / 2 - (SVERH + vid.H - NIZ) / 2, vid.W, vid.H);
+    c.updateProjectionMatrix();
+  }
+  var SVERH = 66, NIZ = 66, BOK = 14;                       // сверху вкладки, снизу выбор комнаты и стиля
+  function zamer(cam) {                                     // где квартира при увеличении 1 и без сдвига
+    cam.zoom = 1; cam.clearViewOffset(); cam.updateProjectionMatrix();
+    var p = vid.t[0].clone(), x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    vid.t.forEach(function (q) { p.copy(q).project(cam); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
+    var W = vid.W, H = vid.H, w = (x1 - x0) / 2 * W, h = (y1 - y0) / 2 * H;
+    vid.cx = (x0 + x1) / 4 * W;                             // середина квартиры от середины экрана, пиксели
+    vid.cy = -(y0 + y1) / 4 * H;
+    return Math.min(2.6, Math.max(0.5, Math.min((W - 2 * BOK) / w, (H - SVERH - NIZ) / h)));
+  }
+  function vpisat(sc, cam, el) {
+    var W = el.clientWidth, H = el.clientHeight;
+    if (!W || H <= SVERH + NIZ) return;
+    var t = tochki(sc);
+    if (!t.length) return;
+    vid = {cam: cam, W: W, H: H, t: t, povorot: cam.quaternion.clone(), shir: cam.right - cam.left};
+    vid.z = vid.z0 = zamer(cam);
+    u = 1; primenit();
+    nadoVpisat = false;
+  }
+  // камеру подвинула сама страница (докручивает свой кадр) или крутят пальцем — квартира остаётся вписанной и в середине
+  function povernuli(cam) {
+    if (!vid || vid.cam !== cam) return;
+    var shir = cam.right - cam.left, kadr = Math.abs(shir - vid.shir) > vid.shir * 0.001;
+    if (!kadr && vid.povorot.equals(cam.quaternion)) return;
+    vid.povorot.copy(cam.quaternion); vid.shir = shir;
+    var z = zamer(cam);
+    if (kadr) vid.z = vid.z0 = z; else vid.z = Math.min(vid.z0, z);
+    primenit();
+  }
+  function knopki() {
+    var box = document.getElementById('vkBox');
+    if (!box || document.getElementById('pokazZum')) return;
+    var d = document.createElement('div');
+    d.id = 'pokazZum';
+    [['+', 1.12], ['\u2212', 1 / 1.12]].forEach(function (x) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = x[0]; b.onclick = function () { masshtab(x[1]); };
+      b.setAttribute('aria-label', x[0]);
+      d.appendChild(b);
+    });
+    box.appendChild(d);
+  }
+  function kryuchok(r) {
+    var f = r.render;
+    r.pokazVpis = true;
+    r.render = function (sc, cam) {
+      if (cam && cam.isOrthographicCamera && sceny.some(function (x) { return x.sc === sc; })) {
+        if (nadoVpisat) { sc.updateMatrixWorld(); vpisat(sc, cam, r.domElement); }
+        else povernuli(cam);
+      }
+      return f.apply(this, arguments);
+    };
+  }
+
+  // Камера, которой нарисован кадр окна комнаты (нужна прогулке), — тем же крючком three
+  var kadr = null;
+  function slushat(r) {
+    var f = r.render;
+    r.pokazKadr = true;
+    r.render = function (sc, cam) {
+      var el = r.domElement;
+      if (cam && cam.isPerspectiveCamera && el.clientHeight && Math.abs(cam.aspect - el.clientWidth / el.clientHeight) < 0.02) kadr = {cam: cam, el: el};
+      return f.apply(this, arguments);
+    };
+  }
+
+  // ПРОГУЛКА (владелец TG 3361): мягко пульсирующая точка на полу в другом конце комнаты — «сюда можно тапнуть»; человек тапнул
+  // куда угодно и переместился — точки больше нет (понял). После перемещения — «Развернуться» (взгляд на 180°), сама гаснет через 2 с.
+  var TOCHKA_KLYUCH = 'pokaz_tochka', ponyal = false, tochkaTam = null, tochka = null, tap = null, nazhal = null, razv = null, razvT = 0;
+  try { ponyal = !!localStorage.getItem(TOCHKA_KLYUCH); } catch (e) {}
+  var PO_EN = q.get('lang') === 'en';
+  function vProgulke() {
+    return okno() && typeof VW !== 'undefined' && VW.mode === 'walk' && !!kadr && kadr.el.isConnected && !!kadr.el.clientWidth &&
+      typeof LIVE !== 'undefined' && LIVE.state === 'ready' && !!LIVE.scene;
+  }
+  function naEkrane(cam, x, z, W, H) {                     // точка пола (метры) → место на кадре; позади камеры — null
+    var m = cam.matrixWorld.elements;
+    if ((x - m[12]) * -m[8] + (0 - m[13]) * -m[9] + (z - m[14]) * -m[10] <= 0) return null;
+    var p = cam.position.clone().set(x, 0, z).project(cam);
+    return {x: (p.x + 1) / 2 * W, y: (1 - p.y) / 2 * H};
+  }
+  function zanyato(x, y) {                                  // сантиметры комнаты: под мебелью (с запасом) встать нельзя
+    return items.some(function (it) {
+      if (/ков[её]р|картин|зеркал|штор|люстр|светильник/i.test(it.role)) return false;
+      var k = skuOf(it) || {}, bokom = Math.abs(Math.round((+it.rot || 0) / 90)) % 2 === 1;
+      var w = +it.w || +k.w || 60, d = +it.d || +k.d || 60;
+      return Math.abs(x - it.x) < (bokom ? d : w) / 2 + 25 && Math.abs(y - it.y) < (bokom ? w : d) / 2 + 25;
+    });
+  }
+  function vybratMesto() {                                  // самое дальнее свободное место пола, которое сейчас видно
+    var v = allVariants()[cur], R = v && D.rooms_geo && D.rooms_geo[roomIdOf(v)];
+    if (!R) return null;
+    var cam = kadr.cam, W = kadr.el.clientWidth, H = kadr.el.clientHeight, r = kadr.el.getBoundingClientRect(), vse = [];
+    for (var x = 40; x <= R.w - 40; x += 20) for (var y = 40; y <= R.d - 40; y += 20) {
+      var e = !zanyato(x, y) && naEkrane(cam, x / 100, y / 100, W, H);
+      if (e && e.x > 50 && e.x < W - 50 && e.y > 110 && e.y < H - 140) vse.push({x: x / 100, z: y / 100, ex: e.x, ey: e.y, d: Math.hypot(x / 100 - cam.position.x, y / 100 - cam.position.z)});
+    }
+    vse.sort(function (a, b) { return b.d - a.d; });
+    for (var i = 0; i < vse.length && i < 30; i++) if (LIVE.scene.itemAt(r.left + vse[i].ex, r.top + vse[i].ey) < 0) return {x: vse[i].x, z: vse[i].z, komnata: roomIdOf(v)};
+    return null;
+  }
+  function razvorot(pokazat) {
+    if (!razv) {
+      if (!pokazat) return;
+      razv = document.createElement('div');
+      razv.className = 'pokaz-razv';
+      var b = document.createElement('button'), x = document.createElement('button');
+      b.type = x.type = 'button';
+      b.textContent = PO_EN ? '↻ Turn around' : '↻ Развернуться';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', PO_EN ? 'Close' : 'Закрыть');
+      b.onclick = function () { razvorot(false); if (LIVE.scene && LIVE.scene.turn) LIVE.scene.turn(180); };
+      x.onclick = function () { razvorot(false); };
+      razv.append(b, x);
+      document.body.appendChild(razv);
+    }
+    clearTimeout(razvT);
+    razv.classList.toggle('on', pokazat);
+    if (pokazat) razvT = setTimeout(function () { razv.classList.remove('on'); }, 2000);
+  }
+  function peremestilsya() {
+    if (!ponyal) { ponyal = true; try { localStorage.setItem(TOCHKA_KLYUCH, '1'); } catch (e) {} }
+    razvorot(false);
+    kogdaVstal(null, 0, 0);
+  }
+  // Предлагаем развернуться, только когда человек встал: на ходу шаг сам доворачивает взгляд по пути, и разворот теряется
+  // Сравниваем только после нового кадра: у перегруженного телефона кадры реже наших проверок, и «на месте» было бы посреди шага
+  function kogdaVstal(bylo, stoit, n) {
+    function posle() {
+      if (!vProgulke()) return;
+      var p = kadr.cam.position, tot = bylo && Math.hypot(p.x - bylo.x, p.z - bylo.z) < 0.01 ? stoit + 1 : 0;
+      if (tot >= 2 || n > 20) razvorot(true); else kogdaVstal({x: p.x, z: p.z}, tot, n + 1);   // дважды на месте — дошёл
+    }
+    setTimeout(function () { requestAnimationFrame(function () { requestAnimationFrame(posle); }); }, 300);
+  }
+  function progulka() {
+    var est = vProgulke(), cam = est && kadr.cam;
+    if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
+    if (tap && Math.hypot(cam.position.x - tap.x, cam.position.z - tap.z) > 0.15) { tap = null; peremestilsya(); }
+    if (!est) razvorot(false);
+    var vidno = est && !ponyal && VW.sel == null;
+    if (vidno && (!tochkaTam || tochkaTam.komnata !== roomIdOf(allVariants()[cur]))) tochkaTam = vybratMesto();
+    var e = vidno && tochkaTam && naEkrane(cam, tochkaTam.x, tochkaTam.z, kadr.el.clientWidth, kadr.el.clientHeight);
+    if (!e || e.x < 10 || e.x > kadr.el.clientWidth - 10 || e.y < 70 || e.y > kadr.el.clientHeight - 60) { if (tochka) tochka.hidden = true; return; }
+    if (!tochka) {
+      tochka = document.createElement('div');
+      tochka.className = 'pokaz-tochka';
+      var i = document.createElement('i'), s = document.createElement('span');
+      s.textContent = PO_EN ? 'Tap here to walk' : 'Сюда можно тапнуть';
+      tochka.append(i, s);
+      document.body.appendChild(tochka);
+    }
+    var r = kadr.el.getBoundingClientRect();
+    tochka.hidden = false;
+    tochka.style.left = Math.round(r.left + e.x) + 'px';
+    tochka.style.top = Math.round(r.top + e.y) + 'px';
+  }
+  // тап по кадру (не поворот пальцем и не кнопка): запоминаем, где стояли, — сдвинулись после него, значит переместились
+  addEventListener('pointerdown', function (e) {
+    nazhal = e.isTrusted && vProgulke() && e.target.closest && e.target.closest('#shot') && !e.target.closest('button,a,.vcard') ? {x: e.clientX, y: e.clientY} : null;
+  }, true);
+  addEventListener('pointerup', function (e) {
+    if (nazhal && Math.hypot(e.clientX - nazhal.x, e.clientY - nazhal.y) < 10) tap = {t: Date.now(), x: kadr.cam.position.x, z: kadr.cam.position.z};
+    nazhal = null;
+  }, true);
+
+  function fon() {
+    var s = window.__vidyKvartiry && window.__vidyKvartiry.state(), top = !!(s && s.open && s.style !== 'walk');
+    novye = novye.filter(function (sc) { var g = zemlya(sc); if (g) { sceny.push({sc: sc, g: g}); if (sceny.length > 3) sceny.shift(); } return !g; });
+    sceny.forEach(function (x) {
+      if (x.g.visible !== !top) x.g.visible = !top;
+      if (top && x.sc.background) { x.fon = x.sc.background; x.sc.background = null; }
+      else if (!top && x.fon) { x.sc.background = x.fon; x.fon = null; }
+    });
+    risovalki.forEach(function (r) {
+      var p = r.domElement && r.domElement.parentNode;
+      if (p && p.id === 'vkStage' && !r.pokazVpis) kryuchok(r);
+      if (p && !r.pokazKadr && r.domElement.closest('#shot')) slushat(r);
+      if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
+    });
+    knopki();
+    progulka();
+    var zum = document.getElementById('pokazZum');
+    if (zum && zum.hidden === top) zum.hidden = !top;
+    if (sverhuGotov()) {                                   // вошли во «3D вид» или сменился размер экрана — вписать заново
+      var st = document.getElementById('vkStage'), kl = st.clientWidth + 'x' + st.clientHeight + '|' + vhod;
+      if (kl !== klyuch) {
+        klyuch = kl;
+        var vse = document.getElementById('vkAll'); if (vse) vse.click();   // камера снова на всю квартиру, а не на комнату
+        nadoVpisat = true;
+      }
+    }
+    requestAnimationFrame(fon);
+  }
+  requestAnimationFrame(fon);
+
+  // СКОЛЬКО ЗАГРУЖЕНО — оболочке: полоса и «N из M» вместо пустого экрана (владелец TG 3386). M известно до загрузки и не растёт
+  // (TG 3408): это все модели расстановки — тем же расчётом, что берёт сцена; в «3D виде» — по всем комнатам, в «Интерьере» — по своей.
+  var est = {}, spiski = {}, pct = 0, gvid = '', oshibka = false, MOD = /\.(glb|gltf)(\?|$)/;
+  function spisokModeley() {
+    if (!ready()) return [];
+    var vse = want.vid === 'tur' || variantOf(want.komnata) < 0, kl = vse ? '*' : want.komnata;
+    if (spiski[kl]) return spiski[kl];
+    var moy = spiski[kl] = [];
+    Promise.all([sceneModule(), rtMeshes()]).then(function (r) {
+      var komnaty = {}, u = {};
+      allVariants().forEach(function (v, i) { var id = roomIdOf(v); if (!komnaty[id] || i === cur) komnaty[id] = v; });   // по одному набору на комнату
+      Object.keys(komnaty).forEach(function (id) {
+        var v = komnaty[id], R = D.rooms_geo && D.rooms_geo[id];
+        if (!R || (!vse && id !== kl)) return;
+        r[0].sceneMeshUrls({room: trRoom3d(R), items: clone(v.items), decor: clone((v.decor || []).filter(in3dDecor)), base: location.href, runtimeMeshes: r[1], lite: isTouchUI()})
+          .forEach(function (x) { u[new URL(x, document.baseURI).href] = 1; });
+      });
+      Array.prototype.push.apply(moy, Object.keys(u));
+    }).catch(function () {});                               // не посчиталось — полоса без счёта
+    return moy;
+  }
+  try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (MOD.test(e.name)) est[e.name] = 1; }); }).observe({type: 'resource', buffered: true}); } catch (e) {}
+  document.addEventListener('webglcontextlost', function (e) { var p = e.target.parentNode; if (p && p.id === 'vkStage') oshibka = true; }, true);   // телефон отобрал видеопамять
+  function gruz() {
+    if (want.vid === 'plan') return;
+    var key = want.vid;
+    if (key !== gvid) { gvid = key; pct = 0; oshibka = false; }
+    var k = window.__vidyKvartiry, s = k && k.state(), l = document.getElementById('vkLoad'), done = false;
+    if (s && s.open) {
+      var vidno = l && getComputedStyle(l).display !== 'none';
+      if (vidno && /Не удалось|Could not/.test(l.textContent)) oshibka = true;
+      done = !vidno && s.ready && (want.vid !== 'tur' || s.style !== 'walk');
+      // на телефоне две сцены сразу не держим: пока смотрят квартиру сверху, сцену окна комнаты освобождаем
+      if (done && s.style !== 'walk' && typeof isTouchUI === 'function' && isTouchUI() && typeof LIVE !== 'undefined' && LIVE.scene && typeof liveDrop === 'function') liveDrop();
+    } else if (want.vid === 'interyer' && okno() && typeof LIVE !== 'undefined') {
+      // 3D комнаты выключилось не из-за устройства (не скачалось) — вместо схемы комнаты наша «не загрузилось» с «Повторить» (TG 3430)
+      if (LIVE.ok === false && !/видеоконтекст|медленный кадр|программный рендер|webgl/i.test(String(LIVE.why))) oshibka = true;
+      else done = LIVE.ok === false || VW.mode !== 'walk' || (!!liveHere() && LIVE.state !== 'warming');
+    }
+    var vse = spisokModeley(), gotovy = vse.filter(function (u) { return est[u]; }).length;
+    var etap = !ready() ? 8 : vse.length ? 20 + 75 * gotovy / vse.length : 20;
+    pct = done ? 100 : Math.min(97, Math.max(etap, pct + 0.4));
+    window.parent.postMessage({type: 'gruz', vid: want.vid, pct: Math.round(pct), gotovo: done, oshibka: oshibka, n: gotovy, m: vse.length}, location.origin);
+  }
+
+  // «Планировка» у клиента — только смотреть (TG 3410): на чертеже ничего не нажимается, правка — у риелтора по его ссылке. Тап по
+  // чертежу открывает его на весь экран тем же просмотром, что фото (щипок, крестик) — это всё, что делает нажатие (TG 3416).
+  var SVOJSTVA = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
+    'display', 'visibility', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-anchor', 'dominant-baseline', 'paint-order', 'vector-effect'];
+  function kartinkaPlana(svg) {                             // чертёж одной картинкой: оформление берём то, что видно на экране
+    var c = svg.cloneNode(true), a = svg.querySelectorAll('*'), b = c.querySelectorAll('*');
+    for (var i = 0; i < a.length; i++) {
+      var cs = getComputedStyle(a[i]);
+      for (var j = 0; j < SVOJSTVA.length; j++) b[i].style.setProperty(SVOJSTVA[j], cs.getPropertyValue(SVOJSTVA[j]));
+    }
+    var v = svg.viewBox.baseVal, fon = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    ['x', 'y', 'width', 'height'].forEach(function (k) { fon.setAttribute(k, v[k]); });
+    fon.setAttribute('fill', '#fff');
+    c.insertBefore(fon, c.firstChild);
+    c.removeAttribute('style'); c.removeAttribute('class');
+    c.setAttribute('width', 1600); c.setAttribute('height', Math.round(1600 * v.height / v.width));
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
+  }
+  var pokupatel = !/^[A-Za-z0-9_-]{22}$/.test(q.get('k') || '');
+  function tolkoSmotret() { document.documentElement.classList.toggle('pokaz-plan', pokupatel && want.vid === 'plan'); }
+  tolkoSmotret();
+  addEventListener('click', function (e) {
+    // свои нажатия (show() закрывает окно комнаты крестиком) пропускаем: иначе на «Планировке» оставалось окно со схемой комнаты (TG 3430)
+    if (!pokupatel || want.vid !== 'plan' || !e.isTrusted) return;
+    e.preventDefault(); e.stopPropagation();
+    var svg = document.querySelector('#flatRooms > svg'), r = svg && svg.getBoundingClientRect();
+    if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    window.parent.postMessage({type: 'plan-kadr', url: kartinkaPlana(svg)}, location.origin);
+  }, true);
+
   function ready() {
     var k = window.__vidyKvartiry;
     return !!(k && k.has() && typeof allVariants === 'function' && allVariants().length);
@@ -24,6 +340,17 @@
   function variantOf(id) { return allVariants().findIndex(function (v) { return roomIdOf(v) === id; }); }
 
   function okno() { var s = document.getElementById('shot'); return !!s && s.classList.contains('on'); }
+
+  // «3D вид» — только смотреть снаружи на всю квартиру: крутить и приближать можно, тап по комнате ничего не делает (TG 3397).
+  var modul;
+  Object.defineProperty(window, 'RemlabScene', {configurable: true, get: function () { return modul; }, set: function (M) {
+    modul = M && M.createFlatScene ? Object.assign({}, M, {createFlatScene: function (cv, o) {
+      var s = M.createFlatScene(cv, o);
+      s.pickRoom = function () { return null; };
+      s.zoom = function (d) { masshtab(Math.exp(-d / 1500)); };   // щипок и колесо — в тех же пределах, что кнопки
+      return s;
+    }}) : M;
+  }});
 
   function show() {
     var key = want.vid + '|' + want.komnata;
@@ -36,7 +363,8 @@
       if (okno()) document.getElementById('shotx').click();
       return;
     }
-    if (want.vid === 'tur' || i < 0) return void k.open('walk', want.komnata || undefined);   // без товаров окна комнаты нет — идём прогулкой
+    if (want.vid === 'tur') { vhod++; return void k.open('axon'); }   // кукольный домик: крутить и смотреть (TG 3356)
+    if (i < 0) return void k.open('walk', want.komnata || undefined);   // без товаров окна комнаты нет — идём прогулкой
     if (k.state().open) k.close();
     vwOpenVariant(i);
     vwMode('walk');
@@ -74,7 +402,9 @@
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
+      tolkoSmotret();
       show();
+      gruz();                                             // загрузка на экране сразу, без вида прежней сцены
     }
   });
 
@@ -105,8 +435,29 @@
   // Название и картинка в панели выделенного предмета — в магазин, новой вкладкой (владелец TG 3298). На EN ссылок магазинов нет, как в /demo.
   if (!en()) {
     document.documentElement.classList.add('pokaz-magazin');
+    // Явная кнопка «В магазин» в карточке предмета (TG 3435): карточка у страницы одна и переиспользуется — кнопку дописываем один раз
+    setInterval(function () {
+      var c = document.querySelector('.vcard');
+      if (!c) return;
+      var b = c.querySelector('.pokaz-vmag');
+      if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'pokaz-vmag'; b.textContent = 'В магазин ↗'; c.appendChild(b); c.parentNode._w = 0; }
+      var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' && VW.sel != null ? vwItemAt(VW.sel) : null;
+      var net = !/^(\/go\/|https:\/\/)/.test((it && (skuOf(it) || {}).url) || '');
+      if (b.hidden !== net) { b.hidden = net; c.parentNode._w = 0; }   // высота карточки изменилась — страница меряет заново
+    }, 200);
+    // Сверху кадра лежат вкладки оболочки — странице они не видны: место под ними объявляем занятым, карточка туда не встаёт
+    if (typeof vwRotPlace === 'function') {
+      var mesto = vwRotPlace;
+      vwRotPlace = function (box, fr, pad, kept) {
+        var a = [].slice.call(arguments), s = kept.concat({left: fr.left, right: fr.right, top: fr.top, bottom: fr.top + 58}), n = s.length;
+        a[3] = s;
+        var r = mesto.apply(this, a);
+        kept.push.apply(kept, s.slice(n));
+        return r;
+      };
+    }
     document.addEventListener('click', function (e) {
-      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth')) return;
+      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth, .vcard .pokaz-vmag')) return;
       var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null, url = it && (skuOf(it) || {}).url;
       if (!/^(\/go\/|https:\/\/)/.test(url || '')) return;
       e.preventDefault(); e.stopPropagation();
@@ -128,6 +479,20 @@
     var it = !pr && typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null;
     return karta.call(this, box, fr, pad0, kept, all, hit, underHint, pr || (it && +(skuOf(it) || {}).price) || 0);
   };
+
+  // Ссылка покупателя (без ключа): чертёж только смотреть — площадь и название комнаты не правятся (владелец TG 3410).
+  // Агенту с ключом всё как было. Нажатие на саму комнату по-прежнему открывает её интерьер.
+  if (pokupatel) {
+    var liniya = window.areaLine;
+    if (typeof liniya === 'function') window.areaLine = function () {
+      var l = liniya.apply(this, arguments);
+      l.t = l.t.replace(' ✎', '');
+      ['data-area', 'role', 'tabindex', 'style'].forEach(function (k) { delete l.a[k]; });
+      l.a['text-decoration'] = 'none';
+      return l;
+    };
+    window.areaBind = window.areaEdit = function () {};
+  }
 
   // Боевой тур /try (?dannye=1): состав квартиры оболочке — из самой страницы тура, тем же кодом цен и названий, что в её списке.
   var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false, ushli = false;
@@ -178,6 +543,7 @@
 
   var skazano = false;
   setInterval(function () {
+    gruz();
     if (!ready()) return;
     poslat();
     if (!skazano) { skazano = true; window.parent.postMessage({type: 'gotovo'}, location.origin); }
@@ -189,6 +555,7 @@
     okna(); podobrat();
     otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
     if (zamena.length) {
+      spiski = {};                                          // товар заменили — список моделей считаем заново
       zamena.splice(0).forEach(function (d) {
         window.parent.postMessage({type: 'zameneno', msid: d.msid, ok: zamenit(d)}, location.origin);
       });
@@ -201,12 +568,6 @@
       foto = '';
       if (TRIAL() && !trPhotoHere()) vwMode('photo');      // размеры не подтверждены — страница не снимает и сама пишет, что фото ещё нет
       else vwRealistic();
-      return;
-    }
-    if (want.vid === 'plan' && okno()) {                    // нажали комнату на чертеже — это уже «Интерьер» той комнаты
-      var v = allVariants()[cur], id = v ? roomIdOf(v) : want.komnata;
-      want = {vid: 'interyer', komnata: id}; here = id; shown = 'interyer|' + id;
-      window.parent.postMessage({type: 'komnata', id: id, vid: 'interyer'}, location.origin);
       return;
     }
     var s = window.__vidyKvartiry.state();                 // человек прошёл в другую комнату — правая колонка идёт за ним
