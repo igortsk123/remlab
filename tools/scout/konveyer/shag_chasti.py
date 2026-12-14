@@ -157,15 +157,26 @@ def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, 
     return start, stop
 
 
+def _svodki_pachki(out: str) -> list:
+    """Сводки драйвера пачки (`summary*.json`); битая или пропавшая — пропуск."""
+    res = []
+    for p in sorted(glob.glob(os.path.join(out, '**', 'summary*.json'), recursive=True)):
+        try:
+            with open(p, encoding='utf-8') as f:
+                res.append(dict(json.load(f)))
+        except (OSError, ValueError, TypeError):
+            pass
+    return res
+
+
 def _dengi_pachki(out: str, chislo: int, R: dict) -> float:
     """Расход пачки по сводкам драйвера (`summary*.json`, cost_usd_est); нет сводки — оценка по цене модели."""
     vsego, nashli = 0.0, False
-    for p in glob.glob(os.path.join(out, '**', 'summary*.json'), recursive=True):
+    for sv in _svodki_pachki(out):
         try:
-            with open(p, encoding='utf-8') as f:
-                vsego += float(json.load(f).get('cost_usd_est') or 0)
+            vsego += float(sv.get('cost_usd_est') or 0)
             nashli = True
-        except (OSError, ValueError):
+        except ValueError:
             pass
     return round(vsego if nashli else 0.0, 4)
 
@@ -242,9 +253,12 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     mery = _mery()
     vremya = round((time.time() - t0) / max(1, len(porciya)), 1)
     pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
+    pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     res = {}
     for x in porciya:
         pr, chisla = _polozhit(x['tovar'], x['glb'], x['sha'], os.path.join(out, x['k']), mery) if not oshibka else (oshibka, {})
+        if pogasheny and pr == 'PartLLM не отдал метки':             # своей ошибки у задания нет — до него не дошли, группу остановили снаружи
+            pr = 'не дошёл: машины погашены'
         chisla = {**chisla, 'dollary': na_model}
         if pr:
             res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, dollary=na_model, vremya_s=vremya)

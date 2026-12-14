@@ -54,6 +54,7 @@ ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_drive
     'pull_slow': 'сервер не успел',
     'download_stalled': 'сервер не успел',
     'no_machine': 'свободного сервера не нашлось',
+    'stopped_outside': 'машины погашены',
     'no_start': 'сервер не запустился',
     'no_health': 'сервер не запустился',
     'warm_failed': 'сервер не запустился',

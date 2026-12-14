@@ -691,6 +691,8 @@ def _prichina_kod(svodki: list, jobs: list, rc, log: str, nomer: str | None = No
     sb = next((sv.get('stopped_by') for sv in svodki if sv.get('stopped_by')), None)
     ne_zapushcheno = bool(moj and moj.get('status') == 'not_run') or sum((sv.get('fail_classes') or {}).get('not_run', 0) for sv in svodki) > 0
     isk = _isklyuchenie_iz_loga(log)
+    if sb == 'stopped_outside':
+        return 'net_mashiny', f'net_mashiny: не дошёл: машины погашены; форма не получена — группа остановлена: {sb}{", до запуска не дошла" if ne_zapushcheno else ""} {konec}'
     if sb and sb != 'done':
         return 'net_mashiny', f'net_mashiny: форма не получена — группа остановлена: {sb}{", до запуска не дошла" if ne_zapushcheno else ""} {konec}'
     if ne_zapushcheno:
