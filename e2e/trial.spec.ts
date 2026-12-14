@@ -408,6 +408,10 @@ test("тур: язык по телефону, переключатель вни�
   await expect(knopka("RU")).toHaveAttribute("aria-pressed", "true"); // браузер русский, языка в адресе нет
   await expect(page.getByRole("button", { name: "План до" })).toHaveCount(0); // лист «до» — во вкладке «Планировка»
   await expect(page.locator("#prav")).toHaveText("Правка плана"); // агенту, по его ключу
+  await expect(page.getByRole("button", { name: "Поделиться" })).toHaveCount(0); // TG 3381
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#ssyl").click(); // агенту — ссылка покупателю, без ключа правки
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${TRIAL_BASE}/try/${id}/tour?quiz=1`);
   await knopka("EN").click();
   await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/[?&]lang=en/);

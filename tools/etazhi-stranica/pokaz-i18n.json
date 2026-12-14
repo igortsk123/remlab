@@ -1,6 +1,6 @@
 {
   "ru": {
-    "zakryt": "Закрыть", "pravka": "Правка плана",
+    "zakryt": "Закрыть", "pravka": "Правка плана", "ssylka": "Ссылка покупателю", "copied": "Ссылка скопирована",
     "list": "Было: лист из объявления",
     "chertezh": "Стало: план с мебелью",
     "v3d": "Смотреть в 3D →",
@@ -9,8 +9,6 @@
     "interyer": "Интерьер",
     "plan": "Планировка",
     "tur": "3D вид",
-    "share": "Поделиться",
-    "copied": "Ссылка скопирована",
     "items": "Предметы интерьера",
     "fin": "Отделка",
     "pol": "Пол",
@@ -35,11 +33,12 @@
     "snap": "Сделать фото",
     "back": "Назад",
     "rakurs": "Ракурс",
+    "etakom": "Эта комната",
     "chip": "Мебель и отделка",
     "svernut": "Свернуть"
   },
   "en": {
-    "zakryt": "Close", "pravka": "Edit plan",
+    "zakryt": "Close", "pravka": "Edit plan", "ssylka": "Buyer link", "copied": "Link copied",
     "list": "Before: sheet from the listing",
     "chertezh": "After: plan with furniture",
     "v3d": "View in 3D →",
@@ -48,8 +47,6 @@
     "interyer": "Interior",
     "plan": "Floor plan",
     "tur": "3D view",
-    "share": "Share",
-    "copied": "Link copied",
     "items": "Furniture",
     "fin": "Finishes",
     "pol": "Floor",
@@ -74,6 +71,7 @@
     "snap": "Take photo",
     "back": "Back",
     "rakurs": "View",
+    "etakom": "This room",
     "chip": "Furniture and finishes",
     "svernut": "Collapse"
   }

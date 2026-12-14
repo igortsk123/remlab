@@ -202,10 +202,22 @@ function zanovo() {                  // боевой: названия и цен
   zapusk();
 }
 
-// верх шторки — стоимость всей планировки (владелец TG 3339: сумма наверху, без полоски)
+// верх шторки — стоимость всей планировки и полоска из долей комнат (владелец TG 3339, 3374): выбранная комната выделена и при
+// смене комнаты переезжает по полоске. Узлы не пересоздаются, иначе переезд не виден.
 function plashka(all) {
-  if (PROD && !sum(all)) return $('plate').replaceChildren();
-  $('plate').replaceChildren(el('span', {text: t('total')}), el('b', {text: money(sum(all))}));
+  const box = $('plate');
+  if (PROD && !sum(all)) return box.replaceChildren();
+  if (!box.querySelector('.pbar')) box.replaceChildren(el('span'), el('b'), el('div', {class: 'pbar', 'aria-hidden': 'true'}, el('i', {class: 'tut'})), el('em'));
+  const [nazv, summa, bar, komn] = box.children, vsego = sum(all) || 1, tut = bar.querySelector('.tut');
+  nazv.textContent = t('total'); summa.textContent = money(sum(all));
+  let do_ = 0; const doli = D.komnaty.map(x => { const d = {ot: do_, shir: sum(items(x)) / vsego * 100}; do_ += d.shir; return d; });
+  const pct = v => v.toFixed(2) + '%', key = doli.map(d => pct(d.shir)).join();
+  if (bar.dataset.key !== key) {      // разделы — по одному на комнату с товарами
+    bar.dataset.key = key; bar.querySelectorAll('s').forEach(n => n.remove());
+    tut.before(...doli.filter(d => d.shir > 0).map(d => el('s', {style: `left:${pct(d.ot)};width:${pct(d.shir)}`})));
+  }
+  tut.style.left = pct(doli[S.room].ot); tut.style.width = pct(doli[S.room].shir);
+  komn.textContent = PROD && !sum(items(room())) ? '' : `${t('etakom')} ${money(sum(items(room())))}`;   // боевой: нет цен — не «0»
 }
 
 // разделы списка на телефоне — как на /demo: строка «Отделка ›», внутри «← Назад»
@@ -227,8 +239,7 @@ function draw() {
   if (res) return drawResult();
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
-  $('share').firstElementChild.textContent = t('share'); $('share').setAttribute('aria-label', t('share'));
-  $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');   // правка плана — агенту, внизу рядом с RU|EN
+  $('prav').hidden = $('ssyl').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka'); $('ssyl').textContent = t('ssylka');   // правка плана — агенту, внизу рядом с RU|EN
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
@@ -249,7 +260,6 @@ function draw() {
   drawCard(); drawView();
 }
 
-function toast(text) { const n = $('toast'); n.textContent = text; n.hidden = false; setTimeout(() => { n.hidden = true; }, 2200); }
 
 function naEkran(ekran) {             // «было | стало» и обратно; адрес помнит экран — «назад» работает
   S.ekran = ekran; const u = new URL(location.href);
@@ -290,12 +300,16 @@ $('next').onclick = () => go(1);
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
 addEventListener('keydown', e => { if (e.key === 'Escape') { $('veil').hidden = true; $('card').hidden = true; } });
-function ssylka() {                  // боевой: ссылка покупателя (без ключа правки и служебного)
-  if (!PROD) return location.href;
-  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); return u.href;   // без языка: у покупателя — по его телефону (TG 3329)
+function ssylka() {                  // ссылка покупателя: без ключа правки и служебного; без языка — у покупателя по его телефону (TG 3329)
+  const u = new URL(location.pathname.replace(/\/+$/, ''), location.origin); u.searchParams.set('quiz', '1'); return u.href;
 }
-$('share').onclick = async () => {
-  try { if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({title: document.title, url: ssylka()}); else { await navigator.clipboard.writeText(ssylka()); toast(t('copied')); } } catch (e) { if (e.name !== 'AbortError') toast(ssylka()); }
+$('ssyl').onclick = async () => {   // агенту: ссылка для покупателя — без ключа правки
+  const b = $('ssyl'), url = ssylka();
+  try {
+    if (navigator.share && matchMedia('(pointer:coarse)').matches) return await navigator.share({title: document.title, url});
+    await navigator.clipboard.writeText(url);
+    b.textContent = t('copied'); setTimeout(() => { b.textContent = t('ssylka'); }, 2200);
+  } catch (e) { if (e.name !== 'AbortError') window.prompt(t('ssylka'), url); }
 };
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
   if (e.origin !== location.origin || e.source !== $('d3').contentWindow || !e.data) return;
@@ -332,11 +346,11 @@ function prishli(d) {                 // состав квартиры от ст
 }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
   S.tab = S.tab || 'interyer';
-  $('share').firstElementChild.textContent = t('share'); otmetitYazyk();
+  otmetitYazyk();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
   fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
-  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('prav').hidden = true;
+  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('prav').hidden = $('ssyl').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
   Sh.layout();
 }
