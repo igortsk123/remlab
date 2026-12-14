@@ -271,6 +271,17 @@ def to_b(p):
     return np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1) / 100.0
 
 
+def hermetic_hooks(D: dict) -> dict:
+    """Перехватчики герметичного выгрузчика — ЕДИНСТВЕННАЯ дорога в этот режим, и для тестов тоже (`tests/hermetic_export.py`): без включённого сторожа
+    чтений — отказ. Меш берётся `mesh_path`, не `mesh_file`: сверку с реестром мешей служба сделала при расчёте входа, выгрузчику реестр читать нельзя."""
+    import read_guard as RG
+    import scene_inputs as SI
+    if not RG.active():
+        raise RuntimeError('герметичный выгрузчик без сторожа чтений')
+    return dict(on=True, orient=dict(D.get('orient') or {}), demo_base=BASE_URL, violate=RG.violation, mesh_file=SI.mesh_path, img_file=SI.img_file,
+                public_file=SI.public_file)
+
+
 def payload_of(D, idx):
     v = D['variants'][idx]
     geo = D['rooms_geo'].get(v['room_id']) or D['room']
@@ -344,9 +355,7 @@ def _main_export(D, idx, out, hermetic=False):
     trace('imports_scene')
     DR.S3_LITE[0] = False                      # ПОЛНЫЕ меши — как у платного кадра
     if hermetic:
-        import read_guard as RG
-        import scene_inputs as SI
-        DR.HERMETIC.update(on=True, orient=dict(D.get('orient') or {}), demo_base=BASE_URL, violate=RG.violation, mesh_file=SI.mesh_path, img_file=SI.img_file, public_file=SI.public_file)
+        DR.HERMETIC.update(hermetic_hooks(D))
     _wrap_once(MR, DR, _OIR)
     payload = payload_of(D, idx)
     os.makedirs(os.path.join(out, 'tex'), exist_ok=True)
