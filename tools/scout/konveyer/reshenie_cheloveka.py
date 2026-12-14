@@ -4,6 +4,9 @@
 модель — по `sha_glb`, иначе по файлу `glb`, иначе по памяти страницы (`versii.json` → `privyazki`), иначе по списку `glb_iz`. О другой модели решение не переносится.
 Последняя подходящая строка главнее. Только чтение.
 
+Решение о ФОРМЕ отдельно от всего товара — поле `"forma": "годна"|"брак"` в той же строке (цвет ещё не решён: `"itog": "на проверке"`, `"forma": "годна"`).
+`itog` «годен» годность формы включает. Им закрывается шаг «форма» для дорог (`o_forme`, `dorogi.dorogi`): вердикт из свободного `pochemu` не читается.
+
 Пример (шаг формы):
     r = reshenie_cheloveka.naiti('k3', nomer, [glb_syroy, glb_gotovaya])
     if r and r['vid'] == 'ok':   # принят глазом: дальше к частям и цвету, с пометкой reshenie_cheloveka.pometka(r)
@@ -25,22 +28,25 @@ def _sha(put: str) -> str:
     return SK.K.sha_fayla(put)[:12] if put and os.path.isfile(put) else ''
 
 
-def naiti(klyuch: str, nomer: str, puti_glb: list[str], nastrojka: str | None = None) -> dict | None:
-    """→ {'vid': 'ok'|'brak'|'proverka'|'?', 'kto', 'pochemu', 'stroka'} по последней строке человека об одной из этих моделей; None — человек о них не судил."""
-    shas = {s for s in (_sha(p) for p in puti_glb or []) if s}
-    if not shas:
-        return None
+VYHODY_MODELI = ('glb_syroy', 'glb_forma', 'glb_postavlen', 'glb')   # выходы шагов с моделью этой формы: сырая, после формы и та, что на странице
+FORMA_SLOVOM = {'годна': 'ok', 'брак': 'brak'}
+
+
+def _nastrojka(put: str | None = None) -> dict:
     try:
-        with open(nastrojka or SK.NASTROJKA, encoding='utf-8') as f:
-            n = json.load(f)
+        with open(put or SK.NASTROJKA, encoding='utf-8') as f:
+            return json.load(f)
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def _stroki(n: dict, klyuch: str, nomer: str, shas: set):
+    """Строки человека с `itog` об одной из моделей `shas` (sha12) — по порядку источников."""
     k = next((x for x in n.get('konvejery') or [] if x.get('klyuch') == klyuch), None)
-    if not k:
-        return None
+    if not k or not shas:
+        return
     pamyat = SK.chitat_pamyat(os.path.expanduser(n.get('shtatnaya') or ''))
     privyazki = (pamyat.get('privyazki') or {}).get(klyuch) or {}
-    itog = None
     for z, podskazka in SK.stroki_itogov(k):
         if z.get('nomer') != nomer or not z.get('itog') or not SK.chelovek(z):
             continue
@@ -50,8 +56,39 @@ def naiti(klyuch: str, nomer: str, puti_glb: list[str], nastrojka: str | None = 
             metka = (_sha(os.path.expanduser(z.get('glb') or '')) or privyazki.get(json.dumps(z, ensure_ascii=False, sort_keys=True))
                      or _sha(os.path.expanduser(podskazka or '')))
         if metka in shas:
-            itog = {'vid': SK.ITOG_SLOVOM.get(z['itog'], '?'), 'kto': str(z['kto']).lower(), 'pochemu': z.get('pochemu') or '', 'stroka': z}
+            yield z
+
+
+def naiti(klyuch: str, nomer: str, puti_glb: list[str], nastrojka: str | None = None) -> dict | None:
+    """→ {'vid': 'ok'|'brak'|'proverka'|'?', 'kto', 'pochemu', 'stroka'} по последней строке человека об одной из этих моделей; None — человек о них не судил."""
+    shas = {s for s in (_sha(p) for p in puti_glb or []) if s}
+    if not shas:
+        return None
+    itog = None
+    for z in _stroki(_nastrojka(nastrojka), klyuch, nomer, shas):
+        itog = {'vid': SK.ITOG_SLOVOM.get(z['itog'], '?'), 'kto': str(z['kto']).lower(), 'pochemu': z.get('pochemu') or '', 'stroka': z}
     return itog
+
+
+def o_forme(n: dict, klyuch: str, pasport: dict) -> str | None:
+    """→ 'ok' | 'brak' | None: что человек решил о форме нынешней модели товара (по sha выходов из паспорта). «брак» всего товара без поля `forma`
+    мог быть за цвет — он лишь снимает прежнее «годна»; «на проверке» без поля прежнее решение не трогает."""
+    shas = {str(v[1])[:12] for z in pasport.get('shagi') or [] for a, v in (z.get('vyhod') or {}).items() if a in VYHODY_MODELI}
+    out = None
+    for z in _stroki(n, klyuch, str(pasport.get('nomer') or ''), shas):
+        if z.get('forma') in FORMA_SLOVOM:
+            out = FORMA_SLOVOM[z['forma']]
+        elif SK.ITOG_SLOVOM.get(z['itog']) == 'ok':
+            out = 'ok'
+        elif SK.ITOG_SLOVOM.get(z['itog']) == 'brak':
+            out = None
+    return out
+
+
+def dlya_dorog(klyuch: str, n: dict | None = None):
+    """Функция «паспорт → решение о форме» для `dorogi.dorogi`; `n` — настройка конвейеров (по умолчанию из файла)."""
+    n = _nastrojka() if n is None else n
+    return lambda pasport: o_forme(n, klyuch, pasport)
 
 
 def pometka(r: dict) -> str:

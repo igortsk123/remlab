@@ -975,7 +975,8 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
             for im, st in r['shagi'].items():
                 po_shagam.setdefault(im, {})
                 po_shagam[im][st] = po_shagam[im].get(st, 0) + 1
-        dorogi = DG.dorogi([r['pasport'] for r in rezultaty])
+        from tools.scout.konveyer import reshenie_cheloveka as RC
+        dorogi = DG.dorogi([r['pasport'] for r in rezultaty], RC.dlya_dorog(RC.klyuch_po_shagam(kontekst.dop.get('put_shagov', ''))))
         svodka = {'konvejer': cfg.get('konvejer', 'shagi'), 'suho': kontekst.suho, 'potolok': K.potolok_chislom(kontekst.potolok), 'potracheno': round(kontekst.potracheno + kontekst.potracheno_clore, 6),
                   'potracheno_ranshe': round(ranshe + ranshe_clore, 6),
                   'potracheno_zapusk': round(kontekst.potracheno - ranshe + kontekst.potracheno_clore - ranshe_clore, 6),
