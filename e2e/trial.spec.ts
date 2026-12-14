@@ -395,7 +395,7 @@ test("язык: браузер → переключатель → сохранё
   await expect(page.getByRole("heading", { name: "Тур не найден" })).toBeVisible();
 });
 
-test("тур: язык по телефону, переключатель поверх 3D, ручной выбор главнее (TG 3329)", async ({ page, request }) => {
+test("тур: язык по телефону, переключатель внизу списка, ручной выбор главнее (TG 3329, 3339)", async ({ page, request }) => {
   const id = await upload(page, BEZ_RAZMEROV, "ru");
   const k = new URL(page.url()).searchParams.get("k")!;
   const lease = await claim(request, id);
@@ -403,9 +403,38 @@ test("тур: язык по телефону, переключатель пов�
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
   const tour = `${TRIAL_BASE}/try/${id}/tour/?k=${k}`;
-  const knopka = (name: string) => page.locator("#lang3d").getByRole("button", { name });
+  const knopka = (name: string) => page.locator("#langniz").getByRole("button", { name });
   await page.goto(tour);
   await expect(knopka("RU")).toHaveAttribute("aria-pressed", "true"); // браузер русский, языка в адресе нет
+  await expect(page.getByRole("button", { name: "План до" })).toHaveCount(0); // лист «до» — во вкладке «Планировка»
+  await expect(page.locator("#prav")).toHaveText("Правка плана"); // агенту, по его ключу
+  await expect(page.getByRole("button", { name: "Поделиться" })).toHaveCount(0); // TG 3381
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#ssyl").click(); // агенту — ссылка покупателю, без ключа правки
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${TRIAL_BASE}/try/${id}/tour?quiz=1`);
+  // «Планировка»: у покупателя на чертеже ничего не нажимается (TG 3410), у агента с ключом правка остаётся
+  const ver = ((await (await page.request.get(`${TRIAL_BASE}/try/${id}/tour/version.json`)).json()) as { bundle: number }).bundle;
+  const podtverdil = await request.post(`${TRIAL_BASE}/api/trial/${id}/confirm`,
+    { data: { k, request_id: `e2e-plan-${id.slice(0, 8)}`, base_version: ver, rooms_ok: [] } });
+  expect(podtverdil.status()).toBe(202); // покупателю тур открыт только после подтверждения агентом
+  const pokupatel = await (await page.context().browser()!.newContext()).newPage();
+  const podpis = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms svg text");
+  const pravimye = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms [data-area][role=button]");
+  await pokupatel.goto(`${TRIAL_BASE}/try/${id}/tour?quiz=1&vid=plan`);
+  await expect(podpis(pokupatel)).toHaveText("12 м²");
+  await expect(pravimye(pokupatel)).toHaveCount(0);
+  // то же в прежнем туре (самооткат или `&staryj=1`): там рамки нет, чертёж прямо на странице
+  await pokupatel.goto(`${TRIAL_BASE}/try/${id}/tour?quiz=1&staryj=1`);
+  await expect(pokupatel.locator("#flatRooms svg text")).toHaveText("12 м²");
+  await expect(pokupatel.locator("#flatRooms [data-area][role=button]")).toHaveCount(0);
+  await page.goto(`${tour}&staryj=1`);
+  await expect(page.locator("#flatRooms svg text")).toHaveText("12 м² ✎");
+  await page.goto(`${tour}&vid=plan`);
+  await expect(podpis(page)).toHaveText("12 м² ✎");
+  await expect(pravimye(page)).toHaveCount(1);
+  await pokupatel.context().close();
+  // один адрес — две страницы по `Sec-Fetch-Dest`: кэш должен это знать
+  expect((await request.get(`${TRIAL_BASE}/try/${id}/tour?quiz=1`)).headers()["vary"]).toContain("Sec-Fetch-Dest");
   await knopka("EN").click();
   await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/[?&]lang=en/);

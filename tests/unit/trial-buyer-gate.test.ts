@@ -188,4 +188,13 @@ describe("ворота покупателя: ответы тура", () => {
     const r = await tourResponse(ID, [], { view, dir, ifNoneMatch: tag, gate: { access: acc(closed), creds: NONE } });
     expect(r.status).toBe(403);
   });
+
+  it("страница: покупателю площади на чертеже не правятся (TG 3410); агенту и старому заданию без ключа — как были", async () => {
+    const text = async (a: TourAccess, creds: TourCreds = NONE) => (await get([], a, creds)).text();
+    const ok = { keyHash: HASH, confirmed: true };
+    expect(await text(ok)).toContain('"area_edit":false');
+    expect(await text(ok, { ...NONE, urlKey: "x".repeat(22) })).toContain('"area_edit":false');
+    expect(await text(ok, { ...NONE, urlKey: K })).toContain('"area_edit":true');
+    expect(await text({ keyHash: null, confirmed: false })).toContain('"area_edit":true');
+  });
 });

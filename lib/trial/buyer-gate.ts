@@ -56,6 +56,13 @@ export async function agentOnly(g: TourGate | undefined, id: string): Promise<bo
   return Boolean(a?.keyHash) && editKeyMatches(g.creds.urlKey, a!.keyHash!);
 }
 
+/** Покупатель: у задания есть ключ агента, а в адресе его нет или чужой. Старое задание без ключа — не покупатель (как раньше). */
+export async function isBuyer(g: TourGate | undefined, id: string): Promise<boolean> {
+  const a = g && await g.access(id);
+  if (!g || !a?.keyHash) return false;
+  return !(g.creds.urlKey && editKeyMatches(g.creds.urlKey, a.keyHash));
+}
+
 export const KEY_COOKIE = "trial_tk";
 const COOKIE_DAYS = 30;                          // как срок результата (`config.ts:trialResultDays`): дольше тур не живёт
 const PASS_RE = /^[A-Za-z0-9_-]{43}$/;

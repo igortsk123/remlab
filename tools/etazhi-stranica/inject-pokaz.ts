@@ -13,12 +13,12 @@ export { type Chasti, obolochka };
 
 /** Старый тур `t/` по прямой ссылке — сразу в новый дизайн, на экран «было | стало» (владелец TG 3296). Внутри оболочки и с любым
  *  служебным параметром (`?staryj=1`, `embed`, `vid`…) страница остаётся как есть — ею пользуются оболочка и проверки. */
-export const PEREHOD = `<!--pokaz-g--><script>(function(){var q=new URLSearchParams(location.search),lishnie=false;q.forEach(function(v,k){if(k!=="p"&&k!=="lang")lishnie=true;});if(window.parent!==window||lishnie)return;location.replace(new URL("../?ekran=rezultat"+(q.get("lang")==="en"?"&lang=en":""),location.href).href);})();</script><!--/pokaz-g-->`;
+export const PEREHOD = `<!--pokaz-g--><script>(function(){var q=new URLSearchParams(location.search),lishnie=false;q.forEach(function(v,k){if(k!=="p"&&k!=="lang")lishnie=true;});if(window.parent!==window||lishnie)return;location.replace(new URL("../?ekran=rezultat"+(/^(ru|en)$/.test(q.get("lang"))?"&lang="+q.get("lang"):""),location.href).href);})();</script><!--/pokaz-g-->`;
 const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 
 export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
   const f = (n: string) => readFileSync(path.join(dir, n), "utf8");
-  return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: f("pokaz-obolochka.js"),
+  return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: `${f("pokaz-shtorka.js")}\n${f("pokaz-foto.js")}\n${f("pokaz-obolochka.js")}`,
     vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css") };
 }
 
