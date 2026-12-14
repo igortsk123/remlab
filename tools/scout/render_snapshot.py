@@ -332,6 +332,32 @@ def _cam(raw, room: dict) -> dict:
     return out
 
 
+FLOOR_MAPS = ('baseColorUrl', 'baseColorLiteUrl', 'normalUrl', 'roughnessUrl', 'aoUrl')
+FLOOR_URL = re.compile(r'/flat3d/materials/[a-z0-9-]{2,80}\.(?:webp|jpg|png)\Z')
+
+
+def _floor(raw) -> dict:
+    """Пол «как на экране» (директор 14.12): материал, который стоит в живой сцене. От страницы берём только карты из папки материалов сайта
+    (файл есть у нас) и числа в пределах — всё остальное отбрасываем."""
+    bad = lambda: SnapshotError(422, 'bad_floor', 'Расстановка не принята: пол задан неверно. Обновите страницу.', 'The layout was not accepted: the floor is invalid.')  # noqa: E731
+    if not isinstance(raw, dict) or not re.fullmatch(r'[a-z0-9-]{2,60}', str(raw.get('id') or '')) or not raw.get('baseColorUrl'):
+        raise bad()
+    tile = raw.get('tileCm')
+    if not isinstance(tile, list) or len(tile) != 2 or not re.fullmatch(r'#[0-9a-fA-F]{6}', str(raw.get('colorHex') or '')):
+        raise bad()
+    out = {'id': str(raw['id']), 'titleRu': 'Пол', 'titleEn': 'Floor', 'colorHex': str(raw['colorHex']).lower(),
+           'roughness': _num(raw.get('roughness', 0.7), 0, 1, 'floor.roughness', 3), 'metalness': _num(raw.get('metalness', 0), 0, 1, 'floor.metalness', 3),
+           'tileCm': [_num(x, 20, 400, 'floor.tileCm', 1) for x in tile]}
+    for key in FLOOR_MAPS:
+        url = raw.get(key)
+        if url is None:
+            continue
+        if not isinstance(url, str) or not FLOOR_URL.match(url) or not SI.public_file(url):
+            raise bad()
+        out[key] = url
+    return out
+
+
 def _live_cam(raw, room: dict) -> dict:
     """КАМЕРА «КАК НА ЭКРАНЕ» (T-20261214, TG 3365; формат — `window.liveCamera`, читает `render_cycles.py --live-cam`): положение и направления в метрах осей three
     (x, высота, план_y), вертикальный угол, холст в CSS-пикселях, `off_y` — сдвиг видимого окна вниз долей высоты. Есть она — кадр один, C1."""
@@ -394,6 +420,7 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
                             'The layout was not accepted: the number of items is out of range.')
     items = [_item(r, base_items, roles, skus, room, pids) for r in raw_items]
     live = None if req.get('live_cam') is None else _live_cam(req['live_cam'], room)
+    floor = _floor(req['floor']) if live and req.get('floor') is not None else None      # только фото «как на экране»: у прочих заказов всё как было
     raw_cams = req.get('cams')
     if live:                                             # один кадр «как на экране»: `cams` запроса не нужны
         hfov = math.degrees(2 * math.atan(math.tan(math.radians(live['vfov']) / 2) * live['w'] / live['h']))
@@ -420,10 +447,10 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
              'decor': sorted(({'role': d.get('role'), 'sid': (d.get('sku') or {}).get('sid'), 'strategy': d.get('strategy'),
                                'place': d.get('place'), 'look': d.get('look'), **_pid_in_hash(d.get('sku') or {}), **_sku_inputs(d.get('sku') or {}, mesh=False)} for d in decor),
                              key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False)),
-             'cams': cams, 'env': SI.env_sha()}
+             'cams': cams, 'env': SI.env_sha(), **({'floor': floor} if floor else {})}
     scene_hash = hashlib.sha256(json.dumps(brief, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
     variant = {k: copy.deepcopy(v) for k, v in base.items() if k not in ('items', 'decor', 'cams')}
-    variant.update(items=items, decor=decor, cams=cams)
+    variant.update(items=items, decor=decor, cams=cams, **({'floor': floor} if floor else {}))      # дампер берёт пол отсюда (`demo_scene_dump.mjs`)
     sr = (data.get('rules') or {}).get('soft_roles')
     rules = {'soft_roles': sr} if isinstance(sr, list) else {}
     # КЛЮЧ ПО КОМНАТЕ (T-20261118-04/16/1): вход рендера v2 — отпечаток сцены этой комнаты без метки выкладки и правил экрана (`render_input.py`).

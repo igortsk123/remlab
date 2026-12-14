@@ -56,6 +56,36 @@ def test_camera_in_doorway_is_put_inside_room():
     assert pos == [0.03, 1.52, 4.97]
 
 
+FLOOR = {'id': 'scan-laminate-oak-light', 'titleRu': 'Ламинат', 'baseColorUrl': '/flat3d/materials/scan-laminate-oak-light-v1.webp',
+         'normalUrl': '/flat3d/materials/scan-laminate-oak-light-v1-n.webp', 'colorHex': '#cab497', 'roughness': 0.682, 'metalness': 0, 'tileCm': [170, 170]}
+
+
+def test_screen_floor_goes_to_scene_and_key():
+    plain, got = snap(live_cam=LIVE), snap(live_cam=LIVE, floor=FLOOR)
+    floor = got['variant']['floor']
+    assert floor['id'] == FLOOR['id'] and floor['baseColorUrl'] == FLOOR['baseColorUrl'] and floor['tileCm'] == [170, 170]
+    assert got['brief']['floor'] == floor and got['frame_inputs']['scene']['floor'] == floor
+    assert got['scene_hash'] != plain['scene_hash'] and got['scene_digest'] != plain['scene_digest']
+    assets = {a['logical'] for a in got['frame_inputs']['assets']}
+    assert {'material:scan-laminate-oak-light-v1.webp', 'material:scan-laminate-oak-light-v1-n.webp'} <= assets
+    assert 'floor' not in plain['variant'] and 'floor' not in plain['brief']
+
+
+def test_floor_without_live_cam_is_ignored():
+    assert 'floor' not in snap(floor=FLOOR)['variant']
+
+
+def test_bad_floor_is_refused():
+    for bad in [{**FLOOR, 'baseColorUrl': '/flat3d/materials/../../.env'}, {**FLOOR, 'baseColorUrl': 'https://x.y/a.webp'},
+                {**FLOOR, 'normalUrl': '/flat3d/materials/net-takogo.webp'}, {**FLOOR, 'tileCm': [1, 170]}, {**FLOOR, 'colorHex': 'red'},
+                {**FLOOR, 'id': '../x'}, 'пол']:
+        try:
+            snap(live_cam=LIVE, floor=bad)
+        except RS.SnapshotError:
+            continue
+        raise AssertionError(f'принят: {bad}')
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

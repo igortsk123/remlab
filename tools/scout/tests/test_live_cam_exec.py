@@ -67,6 +67,35 @@ def test_one_frame_result_is_served():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_floor_lies_like_on_screen():
+    """Браузер: u = x / тайл, v = (глубина − z) / тайл (`viewer3d/rooms.ts`); Blender: y = −z, узел Mapping даёт scale·p + location."""
+    path = os.path.join(HERE, '..', 'cycles_probe', 'render_cycles.py')
+    fn = next(n for n in ast.parse(open(path, encoding='utf-8').read()).body if isinstance(n, ast.FunctionDef) and n.name == 'floor_mapping')
+    ns: dict = {}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), path, 'exec'), ns)
+    tile, depth = [170.0, 120.0], 567.0
+    scale, loc = ns['floor_mapping'](tile, depth)
+    for x_cm, z_cm in [(0, 0), (100, 50), (362, 567)]:
+        u, v = scale[0] * x_cm / 100 + loc[0], scale[1] * -z_cm / 100 + loc[1]
+        assert abs(u - x_cm / tile[0]) < 1e-9 and abs(v - (depth - z_cm) / tile[1]) < 1e-9, (x_cm, z_cm, u, v)
+
+
+def test_order_floor_reaches_scene_builder():
+    probe = os.path.join(HERE, '..', 'cycles_probe')
+    assert 'floor: v.floor' in open(os.path.join(probe, 'demo_scene_dump.mjs'), encoding='utf-8').read()
+    assert 'a.decor, a.floor,' in open(os.path.join(probe, 'demo_scene_entry.ts'), encoding='utf-8').read()
+
+
+def test_other_floor_in_scene_stops_the_order():
+    d = tempfile.mkdtemp(prefix='remlab-floor-')
+    try:
+        json.dump({'rooms': [{'floor': {'maps': {'color': '/flat3d/materials/finish-floor-v1.webp'}}}]}, open(os.path.join(d, 'scene-export.json'), 'w'))
+        assert RE.floor_lost(d, {'baseColorUrl': '/flat3d/materials/scan-laminate-oak-light-v1.webp'})
+        assert not RE.floor_lost(d, {'baseColorUrl': '/flat3d/materials/finish-floor-v1.webp'}) and not RE.floor_lost(d, None)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

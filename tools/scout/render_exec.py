@@ -66,7 +66,19 @@ def lost_items(dump: str, scene_dir: str) -> list:
         return []
 
 
-def check_items_found(job: str) -> None:
+def floor_lost(dump: str, floor: dict | None) -> bool:
+    """Заказ несёт пол с экрана, а собранная сцена положила другой (директор 14.12: на первом фото был пол по умолчанию)."""
+    if not floor:
+        return False
+    with open(os.path.join(dump, 'scene-export.json'), encoding='utf-8') as f:
+        maps = json.load(f)['rooms'][0]['floor'].get('maps') or {}
+    return maps.get('color') != floor['baseColorUrl']
+
+
+def check_items_found(job: str, floor: dict | None = None) -> None:
+    if floor_lost(os.path.join(job, 'dump'), floor):
+        print(f'рендер: фото не снимаем — в сцене не тот пол, что на экране ({floor["id"]})', flush=True)
+        raise RenderError('floor_lost', 'Фото не сделано: пол не совпал бы с тем, что на экране.', 'The photo was not made: the floor would not match the screen.')
     lost = lost_items(os.path.join(job, 'dump'), os.path.join(job, 'scene'))
     if lost:
         print(f'рендер: фото не снимаем — в сцене нет предметов: {", ".join(lost)}', flush=True)
@@ -944,14 +956,14 @@ class SceneExecutor:
             key = self._prep_key(snap, self._bundle(log), pr)
             hit = os.path.join(root, key)
             if os.path.isfile(os.path.join(hit, '.ok')) and self._prep_load(hit, job):
-                check_items_found(job)
+                check_items_found(job, snap.get('variant', {}).get('floor'))
                 progress('scene')
                 timing['export'], timing['dump'], timing['prep_hit'] = round(time.time() - t1, 1), 0.0, 1
                 return os.path.join(job, 'dump')
         except OSError:
             root = None
         dump = self._prepare_fresh(snap, job, log, pr, progress, timing)
-        check_items_found(job)              # до кэша: неполную сцену не запоминаем
+        check_items_found(job, snap.get('variant', {}).get('floor'))              # до кэша: неполную сцену не запоминаем
         timing['prep_hit'] = 0
         if root and key:
             self._prep_store(root, key, job)

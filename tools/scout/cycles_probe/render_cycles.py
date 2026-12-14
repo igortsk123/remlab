@@ -372,6 +372,11 @@ PUB = a.public or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
 _room0 = EXP['rooms'][0] if EXP else None
 
 
+def floor_mapping(tile_cm, depth_cm):
+    """(масштаб, сдвиг) узла Mapping для пола: u = x / тайл, v = (глубина − z) / тайл — как UV пола в браузере (`viewer3d/rooms.ts`); у Blender y = −z."""
+    return (100.0 / tile_cm[0], 100.0 / tile_cm[1], 1.0), (0.0, depth_cm / tile_cm[1], 0.0)
+
+
 def finish_material(name, surf):
     """Материал поверхности по записи экспорта: карта цвета × tintHex, нормали (как три: сила 0.7), шероховатость карты × roughness."""
     m = bpy.data.materials.new(name)
@@ -392,7 +397,10 @@ def finish_material(name, surf):
     mp = nt.nodes.new('ShaderNodeMapping')
     # метры → повторы: один повтор карты = tileCm сантиметров (то же, что `materials.ts:tiled` в браузере)
     # стена: вертикаль (Z) — вторая сторона тайла, обе горизонтали — первая (кирпичный тайл 210×105 не квадратный); пол и штукатурка — как были
-    if name.startswith('wall'):
+    floor = name == 'floor'
+    if floor:
+        mp.inputs['Scale'].default_value, mp.inputs['Location'].default_value = floor_mapping(surf['tileCm'], D)
+    elif name.startswith('wall'):
         mp.inputs['Scale'].default_value = (100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][1])
     else:
         mp.inputs['Scale'].default_value = (100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][1], 100.0 / surf['tileCm'][0])
@@ -404,7 +412,7 @@ def finish_material(name, surf):
         img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
         n.image = img
         n.interpolation = 'Cubic'
-        n.projection = 'BOX'              # пол и стены без развёртки: плоская проекция по оси нормали
+        n.projection = 'FLAT' if floor else 'BOX'    # без развёртки. Пол — по (x, y): «коробка» клала доски пола поперёк экрана (14.12); стены — по оси нормали
         n.projection_blend = 0.0
         nt.links.new(mp.outputs['Vector'], n.inputs['Vector'])
         return n

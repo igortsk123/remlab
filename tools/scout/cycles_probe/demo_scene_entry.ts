@@ -201,7 +201,7 @@ const hotLib = new MeshLibrary();
   return "warmed";
 };
 
-(window as Any).buildDemoScene = async (a: { room: Any; items: Any[]; decor: Any[]; base: string; runtime?: Any; lite?: boolean; cams?: Any[]; style?: string; settle?: boolean; persist?: boolean }) => {
+(window as Any).buildDemoScene = async (a: { room: Any; items: Any[]; decor: Any[]; base: string; runtime?: Any; lite?: boolean; cams?: Any[]; style?: string; floor?: Any; settle?: boolean; persist?: boolean }) => {
   GLTF_CACHE_ON = !!a.persist;
   REUSE_CANVAS = !!a.persist && !(window as Any).__noReuseCanvas;
   ORDER_N++;
@@ -222,7 +222,7 @@ const hotLib = new MeshLibrary();
   const mark = (name: string) => trace.push({ name, s: ((performance.now() - T0) / 1000).toFixed(2) });
   // 1) описание сцены для рендера (`scene-export.ts`) — с ЖИВОЙ таблицей runtime-копий (`/demo/rt-meshes.json`, a.runtime): хеши и «нет лёгкой копии»
   setRuntimeMeshes(a.runtime ?? {});
-  const first = liveApartment(a.room, a.items, a.base, a.decor, undefined, undefined, a.style);
+  const first = liveApartment(a.room, a.items, a.base, a.decor, a.floor, undefined, a.style);
   if (!first) throw new Error("пустая расстановка");
   const sc0 = resolveScene(first.apartment, first.catalogue, defaultConfiguration(first.apartment, first.catalogue));
   (window as Any).__export = exportScene(first.apartment, first.catalogue, sc0, { lite: false });
