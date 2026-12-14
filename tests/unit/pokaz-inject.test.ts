@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chitat, obolochka, vstavitVid } from "../../tools/etazhi-stranica/inject-pokaz";
 
 const c = chitat();
@@ -121,6 +121,33 @@ describe("слой показа /try", () => {
     new Function("kadr", "vProgulke", "razvorot", "setTimeout", "requestAnimationFrame", `${kod}\nkogdaVstal(null, 0, 0);`)(
       kadr, () => true, () => { pokazano = zamer; }, setTimeout, (fn: () => void) => fn());
     expect(pokazano).toBe(6);                                          // два замера подряд на месте после остановки
+  });
+
+  it("прежний тур сам — только если рамка молчит 25 с; идёт ход — ждём до 60 с (otvet-52 §2)", () => {
+    const nach = c.skript.indexOf("let zhdatS = 0");
+    const kod = c.skript.slice(nach, c.skript.indexOf("function zapusk() {", nach));
+    // ход: `gruz` раз в секунду до указанной секунды; `gotovo` — на указанной секунде
+    const progon = (gruzDo: number, gotovoNa = 1000) => {
+      vi.useFakeTimers();
+      const ushli: [number, boolean][] = [], S: { zhdat?: ReturnType<typeof setTimeout> } = {}, t0 = Date.now();
+      const api = new Function("S", "staryj", `let gotovo = false;\n${kod}\nreturn {zhdatRamku, hod: () => { slyshno = Date.now(); }, gotov: () => { gotovo = true; clearTimeout(S.zhdat); }};`)(
+        S, (_p: boolean, sam: boolean) => ushli.push([Math.round((Date.now() - t0) / 1000), sam])) as { zhdatRamku(): void; hod(): void; gotov(): void };
+      api.zhdatRamku();
+      for (let sek = 1; sek <= 90; sek++) {
+        vi.advanceTimersByTime(1000);
+        if (sek <= gruzDo) api.hod();
+        if (sek === gotovoNa) api.gotov();
+      }
+      vi.useRealTimers();
+      return ushli;
+    };
+    expect(progon(0)).toEqual([[25, true]]);        // тишина
+    expect(progon(90, 40)).toEqual([]);             // ход идёт, поднялась на 40-й секунде
+    expect(progon(90)).toEqual([[60, true]]);       // ход идёт, но так и не поднялась
+    expect(progon(10)).toEqual([[35, true]]);       // ход оборвался — 25 с тишины после него
+    expect(progon(0, 20)).toEqual([]);              // поднялась до 25 с
+    expect(c.skript).toContain("fr.onload = () => { if (!gotovo) zhdatRamku(); };");
+    expect(c.skript).toContain("if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();");
   });
 
   it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {

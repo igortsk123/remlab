@@ -351,6 +351,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.origin !== location.origin || !e.data) return;   // без «!D»: в боевом туре данные сами приходят сообщением
   if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
   if (e.source !== $('d3').contentWindow) return;
+  if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
@@ -387,11 +388,20 @@ function prishli(d) {                 // состав квартиры от ст
   if (k && items(k).length && !items(k).some(x => String(x.msid) === zhdu.msid)) { zhdu = null; kZamene(); }
   draw();
 }
+// В прежний тур сами уходим, только если рамка МОЛЧИТ 25 с (ни хода, ни данных): на медленной сети ход идёт — ждём до 60 с,
+// как надпись «не загрузилось». Считаем случаи на сервере (`otkat=1`).
+let zhdatS = 0, slyshno = 0;
+function proverit() {
+  if (gotovo) return;
+  const ostalos = Math.min(slyshno + 25000, zhdatS + 60000) - Date.now();
+  if (ostalos > 0) S.zhdat = setTimeout(proverit, ostalos); else staryj(false, true);
+}
+function zhdatRamku() { zhdatS = slyshno = Date.now(); S.zhdat = setTimeout(proverit, 25000); }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
   S.tab = S.tab || 'interyer';
   otmetitYazyk(); agentu();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
-  fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(false, true); }, 25000); };
+  fr.onload = () => { if (!gotovo) zhdatRamku(); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
   $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
