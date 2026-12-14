@@ -324,11 +324,26 @@ def _syraya_ne_v_razmer(tovar, src: str | None) -> tuple[list, float] | None:
     return (nado, f) if f else None
 
 
+def vyrovnennaya(src: str) -> tuple:
+    """(поворот на пол 3×3, низ, верх) сетки в метрах, уже стоящей на полу: у наклонённой коробка по осям файла выше самой вещи, и множитель по ней занижен.
+    Вершины не читаются — коробка как в файле."""
+    from . import na_polu as NP, postavit as PS  # noqa: PLC0415
+    v = NP.vershiny(src)
+    if v is None:
+        lo, hi = NP.granicy(NP._chitat(src)[0])
+        return np.eye(3), lo, hi
+    M, _ = PS.k_polu(v, PS.pravila())
+    v = v @ M.T
+    return M, v.min(0), v.max(0)
+
+
 def mnozhitel_mcp(src: str, nado: list) -> float | None:
-    """Во сколько раз изменить сетку (сырая бывает и крупнее, и мельче), чтобы вышли меры MCP [Ш, В, Г] см (неизвестная — None); уже в размере или мерить не с чем — None. Его же берёт страница конвейеров."""
+    """Во сколько раз изменить сетку (сырая бывает и крупнее, и мельче), чтобы вышли меры MCP [Ш, В, Г] см (неизвестная — None); уже в размере или мерить не с чем — None.
+    Меры берём у сетки, поставленной на пол (`vyrovnennaya`): высота тогда равна MCP точно, а расхождение по Ш/Г — настоящий брак. Его же берёт страница конвейеров."""
     from . import sverka_razmera as SR  # noqa: PLC0415
     try:
-        model = SR.gabarit(src)
+        _, lo, hi = vyrovnennaya(src)
+        model = [round(float(x) * 100, 1) for x in hi - lo]
         if SR.sravnit(model, nado)[0] != 'ne_tot':
             return None
         f = nado[1] / model[1] if nado[1] else max(n for n in (nado[0], nado[2]) if n) / max(model[0], model[2])
@@ -337,17 +352,35 @@ def mnozhitel_mcp(src: str, nado: list) -> float | None:
     return f if abs(f - 1) > 0.02 else None
 
 
-def po_mnozhitelyu(src: str, f: float, out: str) -> str:
-    """Копия GLB с узлом-множителем над корнями: низ на y=0, середина в x=z=0. Геометрия, сжатие и материалы не трогаются."""
+def po_mnozhitelyu(src: str, f: float, out: str, po: str = 'высоте') -> str:
+    """Копия GLB с узлом над корнями: поставить на пол, умножить на `f`, низ на y=0, середина в x=z=0. Геометрия, сжатие и материалы не трогаются."""
     from . import na_polu as NP  # noqa: PLC0415
+    povorot, lo, hi = vyrovnennaya(src)
     j, hvost = NP._chitat(src)
-    lo, hi = NP.granicy(j)
-    M = np.diag([f, f, f, 1.0])
+    M = np.eye(4)
+    M[:3, :3] = f * povorot
     M[:3, 3] = [-f * (lo[0] + hi[0]) / 2, -f * lo[1], -f * (lo[2] + hi[2]) / 2]
-    j['nodes'].append({'name': 'razmer-mcp', 'children': list(NP._korni(j)), 'matrix': [float(x) for x in M.T.ravel()]})
+    j['nodes'].append({'name': UZEL_RAZMERA, 'children': list(NP._korni(j)), 'matrix': [float(x) for x in M.T.ravel()], 'extras': {'mnozhitel': round(float(f), 3), 'po': po}})
     j['scenes'][j.get('scene', 0)]['nodes'] = [len(j['nodes']) - 1]
     NP._zapisat(out, j, hvost)
     return out
+
+
+UZEL_RAZMERA = 'razmer-mcp'
+
+
+def po_chemu(nado: list) -> str:
+    return 'высоте' if nado[1] else 'большей стороне'
+
+
+def razmer_v_fajle(put: str) -> list | None:
+    """[множитель, 'по чему'] из узла `po_mnozhitelyu`; файл не подгоняли — None."""
+    from . import na_polu as NP  # noqa: PLC0415
+    try:
+        x = next(n['extras'] for n in NP._chitat(put)[0]['nodes'] if n.get('name') == UZEL_RAZMERA)
+        return [x['mnozhitel'], x['po']]
+    except (OSError, ValueError, KeyError, StopIteration):
+        return None
 
 
 def _v_razmer_kartochki(tovar, src: str, td: str) -> tuple[str, str]:
@@ -357,7 +390,7 @@ def _v_razmer_kartochki(tovar, src: str, td: str) -> tuple[str, str]:
     post = _postavlennyj(tovar)
     if not post:
         syraya = _syraya_ne_v_razmer(tovar, src)
-        return (po_mnozhitelyu(src, syraya[1], os.path.join(td, 'po-razmeru.glb')), '') if syraya else (src, '')
+        return (po_mnozhitelyu(src, syraya[1], os.path.join(td, 'po-razmeru.glb'), po_chemu(syraya[0])), '') if syraya else (src, '')
     from . import shag_cvet as SC  # noqa: PLC0415
     kadr = SC._kadr_setki(src, tovar.fayly['glb_syroy'], post)
     if kadr == 'post':
@@ -391,6 +424,8 @@ def run(tovar, kontekst=None):
         r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         if vhod != src:
             r['chisla']['поставлена_по_карточке'] = True
+            if razmer := razmer_v_fajle(vhod):
+                r['chisla']['razmer_mcp'] = razmer               # подпись на странице
     vyhod = dict(r['vyhod']) if r['status'] in (PROSHLA, NE_PRIMENYAETSYA) else {}
     prichina = r['prichina'] or ''
     if r['status'] != PROSHLA and not prichina.strip():
