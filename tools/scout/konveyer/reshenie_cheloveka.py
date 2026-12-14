@@ -36,7 +36,7 @@ FORMA_SLOVOM = {'годна': 'ok', 'брак': 'brak'}
 def _nastrojka(put: str | None = None) -> dict:
     try:
         with open(put or SK.NASTROJKA, encoding='utf-8') as f:
-            return json.load(f)
+            return SK.pometit_obshchie(json.load(f))
     except (OSError, ValueError):
         return {}
 

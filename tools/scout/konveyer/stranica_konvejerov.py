@@ -12,6 +12,7 @@
   itogi   — файлы .jsonl: {"nomer": "112923:…", "itog": "годен|брак|не проверен", "pochemu": "простыми словами", "glb": путь, "foto": путь, "kto": "директор"};
             строка с "kto": "директор|владелец" — решение человека, главнее всего; без "kto" — запись программы конвейера (берётся, только если у модели нет паспорта; технический текст переводится в простые слова);
             с "glb" — про эту модель, без — про самую новую из уже бывших на странице (и на следующие не переезжает);
+            "k": "k3" — конвейер строки; обязательно, когда один файл записан у нескольких конвейеров (без "k" такая строка не берётся);
             "etap" — модели не переделки, а этапы одного конвейера (P-065): подпись этапа вместо «Прежняя/Новая», значок товара — по последнему этапу;
             все поля, кроме nomer, необязательны;
   записи itogi вида {"fajly": маска, "glb_iz": список.jsonl}: решения без "glb" — про модели из этого списка (человек смотрел именно их).
@@ -34,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -511,17 +513,36 @@ def maski_itogov(k: dict) -> list[str]:
     return [s if isinstance(s, str) else s['fajly'] for s in k.get('itogi') or []]
 
 
+def nomer_konvejera(x) -> str:
+    """«k3», «К3», «3» → '3'."""
+    return str(x or '').strip().lower().lstrip('kк')
+
+
+def pometit_obshchie(nastrojka: dict) -> dict:
+    """Помечает у каждого конвейера источники решений, записанные не только у него: строка без «k» из такого файла ничья."""
+    konvejery = nastrojka.get('konvejery') or []
+    skolko = Counter(m for k in konvejery for m in set(maski_itogov(k)))
+    for k in konvejery:
+        k['obshchie_itogi'] = [m for m in maski_itogov(k) if skolko[m] > 1]
+    return nastrojka
+
+
 def stroki_itogov(k: dict):
     """(строка решения, модель из списка `glb_iz` или None) по порядку источников: последняя строка о модели главнее.
+    Строка — это конвейер + товар (+ модель): с «k» другого конвейера она сюда не идёт, без «k» из общего файла — никуда
+    (14.12: строки к3 в общем файле сняли «брак» у моделей к1 тех же товаров).
     `kogda` у источника — время для строк разового листа, где его не записали (без времени «годен» не снимает «криво», `proverit_krivo`)."""
     for s in k.get('itogi') or []:
+        maska = s if isinstance(s, str) else s['fajly']
         spisok = '' if isinstance(s, str) else s.get('glb_iz') or ''
         kogda = '' if isinstance(s, str) else s.get('kogda') or ''
         po = {z['nomer']: z.get('glb') for z in chitat_stroki(razvernut([spisok] if spisok else []))}
-        for z in chitat_stroki(razvernut([s if isinstance(s, str) else s['fajly']])):
-            if kogda and z.get('sha_glb') and not z.get('kogda'):      # строку без отпечатка не трогаем: по ней помнится привязка
-                z = dict(z, kogda=kogda)
-            yield z, po.get(z['nomer'])
+        for z in chitat_stroki(razvernut([maska])):
+            chej = nomer_konvejera(z.get('k'))
+            if (chej == nomer_konvejera(k.get('klyuch'))) if chej else (maska not in (k.get('obshchie_itogi') or ())):
+                if kogda and z.get('sha_glb') and not z.get('kogda'):      # строку без отпечатка не трогаем: по ней помнится привязка
+                    z = dict(z, kogda=kogda)
+                yield z, po.get(z['nomer'])
 
 
 def golaya(v: dict, out: str) -> bool:
@@ -1257,6 +1278,11 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     """Пишет `out/index.html` (+ foto/, modeli/, versii.json). `tolko_novye` — сжимать лишь самую новую модель товара (быстрый первый проход).
     → {ключ вкладки: {всего, моделей, версий, не_сжато, ok, proverka, brak, ?, net}}."""
     os.makedirs(out, exist_ok=True)
+    pometit_obshchie(nastrojka)
+    for k in nastrojka['konvejery']:
+        nichi = sum(not z.get('k') for z in chitat_stroki(razvernut(k['obshchie_itogi'])))
+        if nichi:
+            print(f'❗ {k["klyuch"]}: строк без «k» в общем файле решений — {nichi}, не учтены', flush=True)
     kart = S.chitat_kartochki(razvernut(nastrojka.get('kartochki')))
     kesh = razvernut(nastrojka.get('kesh'))
     pamyat = chitat_pamyat(out)

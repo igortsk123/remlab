@@ -732,3 +732,56 @@ def test_arhiv_papok_s_prichinoj_i_ne_v_progony():
         assert a['papka'].startswith('~/remlab-logs/konveyer-75/') and a['prichina'].strip(), a
         assert not any(fnmatch.fnmatch(a['papka'], m) for m in chitaet), a
         time.strptime(a['do'], '%Y-%m-%d %H:%M')                        # без даты разбора запись не действует
+
+
+def test_stroka_sosednego_konvejera_v_obshchem_fajle_ne_perebivaet_reshenie(tmp_path, capsys):
+    """14.12: один файл решений у двух конвейеров — ключ строки «конвейер + товар (+ модель)»."""
+    n = nastrojka(tmp_path)
+    pasport(tmp_path / 'progon-2', BRAK, GOTOVO, 'gotovo', t=1_700_000_500)
+    syraya2 = model(tmp_path / 'progon-2' / BRAK.replace(':', '_') / 'glb_syroy.glb', 'drugaya', 1_700_000_500)
+    obshchij = str(tmp_path / 'obshchij.jsonl')
+    n['konvejery'][0].update(progony=[str(tmp_path / 'progon-1')], itogi=[obshchij])
+    n['konvejery'][1].update(modeli=[], progony=[str(tmp_path / 'progon-2')], itogi=[obshchij])
+    stroki(tmp_path / 'obshchij.jsonl',
+           {'nomer': BRAK, 'k': 'k2', 'itog': 'годен', 'pochemu': 'принял второй', 'kto': 'директор', 'sha_glb': SK.K.sha_fayla(str(syraya2))[:12]},
+           {'nomer': GOD, 'itog': 'брак', 'pochemu': 'ничья строка', 'kto': 'директор'})
+    html = sobrat(n, tmp_path)[1]
+    k1, k2 = (html.split(f'<section data-k={k}>')[1].split('</section>')[0] for k in ('k1', 'k2'))
+    assert 'БРАК' in ryad(k1, BRAK) and 'В модели дыра' in ryad(k1, BRAK) and SK.PREZHNYAYA not in ryad(k1, BRAK), ryad(k1, BRAK)
+    assert 'ГОДЕН' in ryad(k2, BRAK) and 'принял второй' in ryad(k2, BRAK), ryad(k2, BRAK)
+    assert 'ничья строка' not in html and 'строк без «k» в общем файле решений — 1' in capsys.readouterr().out
+
+
+def test_glaz261_obshchij_fajl_stroka_soseda_ne_snimaet_brak_u_k1(tmp_path, capsys):
+    """Как в konvejery.json: один файл решений (glaz261) подключён к двум конвейерам записью {"fajly", "kogda"} (реально — к1 и к3;
+    пара k1/k2 — потому что у к3 свой набор обязательных шагов, а отбор по «k» от пары не зависит).
+    Строка «k2: годен» не снимает «брак» у модели k1 того же товара; строка без «k» из общего файла не берётся ни тем, ни другим (14.12)."""
+    n = nastrojka(tmp_path)
+    pasport(tmp_path / 'progon-2', BRAK, GOTOVO, 'gotovo', t=1_700_000_500)
+    syraya2 = model(tmp_path / 'progon-2' / BRAK.replace(':', '_') / 'glb_syroy.glb', 'drugaya', 1_700_000_500)
+    istochnik = {'fajly': str(tmp_path / 'glaz261.jsonl'), 'kogda': '2026-12-14 15:47'}
+    n['konvejery'][0].update(progony=[str(tmp_path / 'progon-1')], itogi=[istochnik])
+    n['konvejery'][1].update(modeli=[], progony=[str(tmp_path / 'progon-2')], itogi=[istochnik])
+    stroki(tmp_path / 'glaz261.jsonl',
+           {'nomer': BRAK, 'k': 'k2', 'itog': 'годен', 'pochemu': 'принял второй', 'kto': 'директор', 'sha_glb': SK.K.sha_fayla(str(syraya2))[:12]},
+           {'nomer': GOD, 'itog': 'брак', 'pochemu': 'ничья строка', 'kto': 'директор'})
+    html = sobrat(n, tmp_path)[1]
+    k1, k2 = (html.split(f'<section data-k={k}>')[1].split('</section>')[0] for k in ('k1', 'k2'))
+    assert 'БРАК' in ryad(k1, BRAK) and 'В модели дыра' in ryad(k1, BRAK) and SK.PREZHNYAYA not in ryad(k1, BRAK), ryad(k1, BRAK)
+    assert 'ГОДЕН' in ryad(k2, BRAK) and 'принял второй' in ryad(k2, BRAK), ryad(k2, BRAK)
+    assert 'ничья строка' not in html and 'строк без «k» в общем файле решений — 1' in capsys.readouterr().out
+
+
+def test_kogda_istochnika_dopisyvaetsya_v_tu_zhe_stroku_tolko_svoemu_konvejeru(tmp_path):
+    """`kogda` у источника {"fajly", "kogda"} дописывается в строку с отпечатком модели (sha_glb), где времени нет, — и только в строки своего конвейера:
+    своё время строки остаётся, строка без отпечатка не меняется, строка соседа до конвейера не доходит."""
+    obshchij = tmp_path / 'glaz261.jsonl'
+    stroki(obshchij,
+           {'nomer': '1:2', 'k': 'k1', 'itog': 'годен', 'sha_glb': 'a' * 12},
+           {'nomer': '1:3', 'k': 'k1', 'itog': 'годен', 'sha_glb': 'b' * 12, 'kogda': '2026-12-15 01:00'},
+           {'nomer': '1:4', 'k': 'k1', 'itog': 'годен'},
+           {'nomer': '1:5', 'k': 'k3', 'itog': 'годен', 'sha_glb': 'c' * 12})
+    n = SK.pometit_obshchie({'konvejery': [{'klyuch': k, 'itogi': [{'fajly': str(obshchij), 'kogda': '2026-12-14 15:47'}]} for k in ('k1', 'k3')]})
+    k1, k3 = n['konvejery']
+    assert {z['nomer']: z.get('kogda') for z, _ in SK.stroki_itogov(k1)} == {'1:2': '2026-12-14 15:47', '1:3': '2026-12-15 01:00', '1:4': None}
+    assert {z['nomer']: z.get('kogda') for z, _ in SK.stroki_itogov(k3)} == {'1:5': '2026-12-14 15:47'}
