@@ -84,13 +84,32 @@ describe("коробки мебели на 2D-плане /try", () => {
   const L1 = [{ t: "Гостиная", k: 1, a: { "font-weight": "600" } }];
   const R1r = { x: 1, y: 0.5, w: 6, d: 4 };
 
-  it("подпись комнаты уходит со значков мебели в свободное место; ковёр не мешает", () => {
+  it("подпись комнаты уходит со значков мебели в свободное место", () => {
     const B = api.trLabelBoxes(R1, [], [quad(1, 5.2)])["living"]!;
     [...B.strict, ...B.loose].forEach((r) => expect(r.x).toBeGreaterThanOrEqual(5.2 - 6 / 32));
     const z = api.trFitLabel(B, L1, R1r)!;
     expect(z.cx - 0.3).toBeGreaterThanOrEqual(5.2 - 6 / 32);
-    const rug = api.trFitLabel(api.trLabelBoxes(R1, [], [{ ...quad(1, 5.2), flat: true }])["living"], L1, R1r)!;
-    expect(rug.cx).toBeCloseTo(4, 0);                  // ковёр подпись не двигает — как без мебели
+  });
+
+  it("с ковра подпись тоже уходит, когда есть куда; ковёр на всю комнату — подпись остаётся на нём той же", () => {
+    const kover = (x0: number, x1: number) => [{ ...quad(x0, x1), flat: true }];
+    const chast = api.trFitLabel(api.trLabelBoxes(R1, [], kover(1, 4.2))["living"], L1, R1r)!;
+    expect(chast.cx - 0.5).toBeGreaterThanOrEqual(4.2 - 6 / 32);
+    const ves = api.trFitLabel(api.trLabelBoxes(R1, [], kover(0.9, 7.1))["living"], L1, R1r)!;
+    expect(ves).toEqual(api.trFitLabel(api.trLabelBoxes(R1, [])["living"], L1, R1r));
+  });
+
+  it("дверь — препятствие: мимо ковра только через дверь — подпись остаётся на прежнем месте", () => {
+    const kover = [{ ...quad(1, 4.2), flat: true }];
+    const dver = [{ kind: "door", pts: [[7, 0.5], [7, 4.5], [7, 0.5], [2, 0.5], [7, 5.5]] }];   // правая часть комнаты — под открыванием
+    const s = api.trFitLabel(api.trLabelBoxes(R1, dver, kover)["living"], L1, R1r)!;
+    expect(s).toEqual(api.trFitLabel(api.trLabelBoxes(R1, dver)["living"], L1, R1r));
+  });
+
+  it("мимо ковра — только узкая щель: подпись не мельчает ради ковра", () => {
+    const bez = api.trFitLabel(api.trLabelBoxes(R1, [])["living"], L1, R1r)!;
+    const shchel = api.trFitLabel(api.trLabelBoxes(R1, [], [{ ...quad(1, 6.4), flat: true }])["living"], L1, R1r)!;
+    expect(shchel.fs).toBeCloseTo(bez.fs, 6);
   });
 
   it("мебель закрыла комнату целиком — подпись остаётся посреди (как раньше), не пропадает", () => {

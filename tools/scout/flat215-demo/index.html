@@ -2383,6 +2383,8 @@ function trPlanFrame(P,doors,pad,em){
 function trLabelBoxes(R,doors,furn,walls){
   const P=R.map(r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]), out={};
   const DR=(doors||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=5), PAD=0.06, FU=(furn||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3);   // FU — коробки мебели: подпись уходит с них
+  const RG=(furn||[]).filter(f=>f&&f.flat&&f.pts&&f.pts.length>=3);   // RG — ковры: с них тоже, когда в комнате есть куда встать (T-20261214-r3, e099)
+  const DV=(doors||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=2), TR_DVER_POLE=0.3;
   const vStene=c=>(walls||[]).some(w=>w.rings.filter(k=>trInPoly(c,k)).length%2===1);   // стены настоящей толщины заходят внутрь контура комнаты
   R.forEach((r,i)=>{
     const N=TR_GRID, cw=r.w/N, ch=r.d/N;
@@ -2391,7 +2393,7 @@ function trLabelBoxes(R,doors,furn,walls){
     // ed: 1 — сектор двери занят, 2 — заняты только её линии, 0 — двери не учитываем
     const grid=(ex,ed,nf)=>{const g=[]; let any=false;
       for(let y=0;y<N;y++){const row=[]; for(let x=0;x<N;x++){const c=[r.x+(x+.5)*cw, r.y+(y+.5)*ch];
-        const ok=trInPoly(c,P[i])&&!vStene(c)&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)))&&!(nf&&FU.some(f=>trInPoly(c,f.pts)));
+        const ok=trInPoly(c,P[i])&&!vStene(c)&&!(ex&&oth.some(q=>trInPoly(c,q)))&&!(ed===1&&dr.some(o=>trInDoor(c,o,PAD)))&&!(ed===2&&dr.some(o=>trOnDoor(c,o,PAD)))&&!(nf&&FU.some(f=>trInPoly(c,f.pts)))&&!(nf===2&&(RG.some(f=>trInPoly(c,f.pts))||DV.some(o=>trSegDist(c,o.pts[0],o.pts[1])<TR_DVER_POLE)));
         row.push(ok); any=any||ok;} g.push(row);}
       return any?g:null;};
     const strict=grid(true,1)||grid(false,1), loose=grid(true,2)||grid(false,2)||grid(true,0)||grid(false,0);
@@ -2400,6 +2402,8 @@ function trLabelBoxes(R,doors,furn,walls){
     // с коробками: те же клетки без клеток под мебелью — подпись ляжет туда; `alt` (как раньше, поверх мебели) — когда свободного места мало (`trFitLabel`)
     if(FU.length){ const s1=grid(true,1,1)||grid(false,1,1), l1=grid(true,2,1)||grid(false,2,1)||grid(true,0,1)||grid(false,0,1);
       if(s1||l1)out[r.id]={strict:s1?trRects(s1,r,cw,ch):[], loose:l1?trRects(l1,r,cw,ch):[], alt:out[r.id]}; }
+    if(RG.length){ const s2=grid(true,1,2)||grid(false,1,2);   // мимо ковра — только и мимо дверей (сектор и сам проём); негде — как раньше
+      if(s2&&out[r.id]){const R2=trRects(s2,r,cw,ch); out[r.id]={strict:R2, loose:R2, alt:out[r.id], kovry:RG.map(f=>f.pts)};} }
   });
   return out;
 }
@@ -2429,8 +2433,12 @@ function trFitLabel(B,L,r){
   const best=rects=>{ if(!rects||!rects.length)return null; let z=fit(rects,L.length);
     for(let n=L.length-1;n>=1&&(!z||z.fs<TR_FS_MIN);n--){const z2=fit(rects,n); if(z2)z=z2;} return z; };
   const pick=S=>{ let z=best(S.strict); if(!z||z.fs<TR_FS_MIN){const z2=best(S.loose); if(z2&&(!z||z2.fs>z.fs))z=z2;} return z; };
-  let z=pick(B);
-  if(B.alt&&(!z||z.fs<TR_FS_MIN)){const z2=pick(B.alt); if(z2&&(!z||z2.fs>z.fs))z=z2;}   // вне мебели не влезает — как раньше, поверх неё
+  const vybor=X=>{ if(X.kovry){const y2=vybor(X.alt); if(!y2||!naKovre(y2,X.kovry))return y2;   // прежнее место не на ковре — не трогаем
+      const y=pick(X); return !y||y.n<y2.n||y.fs<Math.max(TR_FS_MIN,y2.fs*0.75)?y2:y;}   // мимо ковра — если не теряем строку и кегль не мельче ¾
+    let y=pick(X); if(X.alt&&(!y||y.fs<TR_FS_MIN)){const y2=vybor(X.alt); if(y2&&(!y||y2.fs>y.fs))y=y2;} return y; };   // вне мебели не влезает — как раньше, поверх неё
+  const naKovre=(y,K)=>{const w=Math.max(...L.slice(0,y.n).map(l=>trTextEm(l.t,(l.a||{})['font-weight'])*l.k))*y.fs, h=y.fs*(1.2*(y.n-1)+1);
+    for(let i=0;i<=4;i++)for(let j=0;j<=2;j++)if(K.some(f=>trInPoly([y.cx-w/2+w*i/4, y.cy-h/2+h*j/2],f)))return true; return false;};
+  const z=vybor(B);
   return z&&z.fs<TR_FS_TINY?{fs:TR_FS_MIN, cx:r.x+r.w/2, cy:r.y+r.d/2, n:0}:z;
 }
 // TRLABEL END
@@ -4822,6 +4830,8 @@ function planTypo(svg,LBL,env){
     const hard=R=>grid(R,0.04).every(p=>trInPoly(p,mine))&&placed.every(q=>apartR(R,q))&&!env.lines.some(([u,v,pad])=>planSegHit(u,v,{x0:R.x0-pad,y0:R.y0-pad,x1:R.x1+pad,y1:R.y1+pad}));
     const apart=R=>hard(R)&&!grid(R,0).some(p=>others.some(q=>trInPoly(p,q)));
     const clean=R=>apart(R)&&!onFurn(R);
+    const onRug=R=>(env.rugs||[]).some(f=>grid(R,0).some(p=>trInPoly(p,f))||f.some(([x,y])=>x>R.x0&&x<R.x1&&y>R.y0&&y<R.y1));
+    const uDveri=R=>(env.doors||[]).some(o=>planSegHit(o.pts[0],o.pts[1],{x0:R.x0-0.3,y0:R.y0-0.3,x1:R.x1+0.3,y1:R.y1+0.3})||(o.pts.length>=5&&grid(R,0.05).some(p=>trInDoor(p,o,0.06))));
     const cover=R=>{const p=grid(R,0); return p.filter(q=>env.furn.some(f=>trInPoly(q,f))).length/p.length;}, under=max=>R=>apart(R)&&cover(R)<=max;   // без мебели не встать — берём, где её под подписью меньше
     const spots=[]; for(let i=1;i<24;i++)for(let j=1;j<24;j++)spots.push([r.x+r.w*i/24, r.y+r.d*j/24]);
     const near=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
@@ -4836,7 +4846,7 @@ function planTypo(svg,LBL,env){
     few.forEach(ok=>Object.assign(ok,{small:1}));
     const levels=[clean,...few,apart,hard];
     const steps=planLabelSteps(o.fs*o.k*px);
-    let hit=null;   // имя важнее кегля и мебели: прячем его, только когда не встаёт нигде
+    let hit=null, won=null;   // имя важнее кегля и мебели: прячем его, только когда не встаёт нигде
     // тесная комната (санузел, узкий балкон): одна площадь — вдоль комнаты, затем без «м²»; не встала и так — не показываем
     const last=steps[steps.length-1], tight=o.area>0?[{turn:true},{short:true},{short:true,turn:true}].map(v=>[Object.assign({},last,v)]):[];
     const parts=[steps.filter(z=>z.show),steps.filter(z=>!z.show),...tight];
@@ -4844,9 +4854,20 @@ function planTypo(svg,LBL,env){
     for(const max of wet.length?[0.1,0.3,0.6,1]:[1]){
       for(const part of parts){
         for(const ok of levels){hit=planLabelPlace(ok.small?part.slice().reverse():part,spots,z=>box(z,rowsOf(z)),[(R,z)=>hides(R)<=max&&ok(R,z)]); if(hit)break;}
-        if(hit)break;
+        if(hit){won=part; break;}
       }
       if(hit){most=max; break;}
+    }
+    // КОВЁР (T-20261214-r3): подпись легла на него — тем же набором строк ищем место без ковра, мебели, дверей и не у самой стены; нет — как было
+    const b0=hit&&(env.rugs||[]).length?box(hit.z,rowsOf(hit.z)):null;
+    if(b0&&onRug(rect(hit.p,b0.w,b0.h))){
+      // дёшево (совет 14.12): сетка 24×24, дешёвые отказы первыми; мельчайший кегль не встал — крупнее тоже не встанет; частая 48×48 только вокруг найденного
+      const mozhno=R=>!onRug(R)&&grid(R,0.12).every(p=>trInPoly(p,mine))&&!uDveri(R)&&hides(R)<=most&&clean(R);
+      const podhod=won.filter(z=>z.name>=hit.z.name*0.75), poisk=(st,m)=>planLabelPlace(st,m,z=>box(z,rowsOf(z)),[mozhno]);
+      let h2=poisk(podhod.slice(-1),spots);
+      if(h2){h2=poisk(podhod,spots)||h2;
+        const ryadom=[]; for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)ryadom.push([h2.p[0]+r.w*i/48, h2.p[1]+r.d*j/48]);
+        ryadom.sort((u,v)=>near(u,[o.cx,o.cy])-near(v,[o.cx,o.cy])); hit=poisk([h2.z],ryadom)||h2;}
     }
     const z=hit?hit.z:{name:11,rest:11,show:false}, at=hit?hit.p:[o.cx,o.cy];
     const rows=hit?rowsOf(z).slice():[];   // не встала никуда — не кладём поверх двери: остаётся подсказкой комнаты
@@ -5126,7 +5147,8 @@ function flatPlan(){
     if(TCL)L.splice(f?1:2,0,TCL);
     else if(TRIAL()&&br&&trEditable()&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
     if(OVK&&br)L.splice(f?1:2,0,{t:(TR_EN()?'overlaps ':'наезжает на ')+OVK.map(k=>String((map[k]||{}).title||k)).join(', '),k:0.7,a:{fill:'#A1452B','font-weight':'600','data-tr-ovl':br.id}});
-    if(TRLB){const z=trFitLabel(TRLB[r.id],L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; if(!vidOdin())L.length=z.n;}}   // проба: подпись целиком в стенах
+    if(TRLB){let B=TRLB[r.id]; if(B&&B.kovry&&vidOdin()&&!L.some(l=>l.a&&l.a['data-tr-ic']))B=B.alt;   // такие подписи с ковра уводит `planTypo`
+      const z=trFitLabel(B,L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; if(!vidOdin())L.length=z.n;}}   // проба: подпись целиком в стенах
     const LH=fs*1.2; let y=cy-LH*(L.length-1)/2+fs*0.35;
     const tg=ABOVE?el('g',{},ABOVE):g;
     const nodes=[];
@@ -5205,6 +5227,8 @@ function flatPlan(){
   if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}}
   if(LBL.length){
     const env={rooms:R, furn:(FURN||[]).filter(f=>f&&!f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
+      doors:(OPS||[]).filter(o=>o&&o.kind==='door'&&o.pts&&o.pts.length>=2),
+      rugs:(FURN||[]).filter(f=>f&&f.flat&&f.pts&&f.pts.length>=3).map(f=>f.pts),
       wet:(FURN||[]).filter(f=>f&&f.pts&&f.pts.length>=3&&PLAN_WET.test(f.type)).map(f=>f.pts),
       lines:planLines(svg)};
     const fit=()=>planTypo(svg,LBL,env); fit(); if(window.ResizeObserver)new ResizeObserver(fit).observe(svg);

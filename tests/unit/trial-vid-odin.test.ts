@@ -601,13 +601,13 @@ describe("тесная комната: площадь вдоль, без «м²�
   const txt = (textContent: string): Txt => ({ textContent, a: {},
     setAttribute(k, v) { this.a[k] = String(v); }, removeAttribute(k) { delete this.a[k]; }, getAttribute(k) { return this.a[k] ?? null; },
     getComputedTextLength() { return this.textContent.length * 0.55 * Number(this.a["font-size"] ?? 0.3); } });
-  const draw = (w: number, d: number, area = "~2,49 м²", wet: number[][][] = []) => {
+  const draw = (w: number, d: number, area = "~2,49 м²", wet: number[][][] = [], rugs: number[][][] = []) => {
     const texts = [txt("Санузел"), txt(area)], tips: { textContent: string }[] = [];
     const g = { querySelector: () => null, appendChild: (n: { textContent: string }) => { tips.push(n); return n; } };
     const r = { id: "wc", x: 0, y: 0, w, d };
     run<void>(`${fn("trInPoly")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("areaPen")}\n${fn("planTypo")}
-      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:wet,wet,lines:[]});`, {
-      wet, r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
+      planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, {rooms:[r],furn:wet,wet,rugs,lines:[]});`, {
+      wet, rugs, r, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Санузел", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
     });
     return { area: texts[1]!, name: texts[0]!, tips };
   };
@@ -630,6 +630,44 @@ describe("тесная комната: площадь вдоль, без «м²�
     const tight = draw(2, 1.2, "~2,49 м²", bath(0.7));
     expect([tight.name.a.display, tight.area.a.display]).toEqual(["none", undefined]);
     expect(Number(tight.area.a.y)).toBeGreaterThan(0.7);
+  });
+  it("ковёр: подпись уходит с него, когда есть куда; ковёр на всю комнату — имя и площадь остаются (e099)", () => {
+    const kover = (y1: number) => [[[0, 0], [4, 0], [4, y1], [0, y1]]];
+    const mimo = draw(4, 3, "16,6 м²", [], kover(1.8));
+    expect(Number(mimo.name.a.y) - Number(mimo.name.a["font-size"])).toBeGreaterThanOrEqual(1.8);
+    const ves = draw(4, 3, "16,6 м²", [], kover(3));
+    expect([ves.name.a.display, ves.area.a.display]).toEqual([undefined, undefined]);
+    expect(ves.name.a.y).toBe(draw(4, 3, "16,6 м²").name.a.y);
+  });
+  it("e099 «Гостиная»: с ковра — вниз, мимо дверей; мимо дверей и ковра негде — как было (директор 14.12)", () => {
+    const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    // геометрия листа с живой страницы: комната, мебель, ковёр и двери (проём + петля, конец полотна, свободный конец)
+    const r = { id: "p0-r0", x: 1.37, y: 1.43, w: 5.07, d: 4.01 };
+    const furn = [box(2.7, 1.75, 4.9, 2.65), box(5.18, 1.88, 6.03, 2.73), box(3.3, 2.85, 4.3, 3.45), box(2.8, 4.84, 4.4, 5.29), box(1.8, 1.8, 2.2, 2.2)];
+    const rugs = [box(2.65, 2.55, 4.95, 4.15)];
+    const door = (p: number[][]) => ({ kind: "door", pts: p });
+    const doors = [door([[1.37, 4.51], [1.37, 3.84], [1.37, 4.51], [2.04, 4.51], [1.37, 3.84]]), door([[6.24, 5.44], [5.42, 5.44], [6.24, 5.44], [6.24, 4.62], [5.42, 5.44]]), door([[6.44, 3.53], [6.44, 4.43], [6.44, 4.43], [7.34, 4.43], [6.44, 3.53]])];
+    const e099 = (kovry: number[][][], dveri: unknown[], a = 48.47) => {
+      const texts = [txt("Гостиная"), txt("16,6 м²")], g = { querySelector: () => null, appendChild: (n: unknown) => n };
+      run<void>(`${fn("trSegDist")}\n${cut("// TRLEAF START", "// TRLEAF END")}\n${cut("function planLabelSteps(", "// PLANTYPO END")}\n${fn("areaPen")}\n${fn("planTypo")}
+        planTypo({getScreenCTM:()=>({a:${a}}),clientWidth:300}, LBL, {rooms:[r],furn,rugs,doors,lines:[]});`, {
+        r, furn, rugs: kovry, doors: dveri, LBL: [{ r, g, cx: 3.91, cy: 4.12, fs: 0.32, k: 1, area: 1, name: "Гостиная", texts }], document: { createElementNS: () => ({ textContent: "", setAttribute: () => {} }) },
+      });
+      return texts.map((t) => [Number(t.a.x), Number(t.a.y), Number(t.a["font-size"])]);
+    };
+    const bylo = e099([], doors, 60), [name, area] = e099(rugs, doors, 60);   // крупный экран: под ковром хватает места
+    expect(name![1]! - name![2]!).toBeGreaterThanOrEqual(4.15);   // ниже ковра
+    expect(area![1]!).toBeLessThanOrEqual(4.84);                  // и выше тумбы
+    expect(name![0]!).toBeLessThan(5.42 - 0.6);                   // не у двери спальни справа и не у двери внизу
+    expect(name![2]!).toBeGreaterThanOrEqual(bylo[0]![2]! * 0.75);
+    // проём посреди нижней стены, дверь внутрь: полоса под ковром — в её секторе
+    const zanyato = [...doors, door([[2.6, 5.44], [4.6, 5.44], [2.6, 5.44], [2.6, 3.44], [4.6, 5.44]])];
+    const ostalos = e099(rugs, zanyato);
+    expect(ostalos[0]![1]! - ostalos[0]![2]!).toBeLessThan(4.15);
+    expect(ostalos).toEqual(e099([], zanyato));
+    // 48,47 px/м: щель под ковром 1 см, грубая сетка её не берёт — подпись остаётся как была; начнёт находить — тест скажет
+    expect(e099(rugs, doors)).toEqual(e099([], doors));
+    expect(e099(rugs, doors, 41.6)).toEqual(e099([], doors, 41.6));   // экран ПК: под ковром не хватает 2 см — как было
   });
   it("чуть уже строки — без «м²»", () => {
     const o = draw(1.35, 0.6);
