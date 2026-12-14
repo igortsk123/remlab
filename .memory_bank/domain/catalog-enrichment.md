@@ -3,7 +3,7 @@ tier: 2
 topic: catalog-enrichment
 scope: Обогащение каталога — реестр моделей и цен, каскад, дельта, статусы
 tier1: "../core/catalog.md"
-updated: 2026-12-10
+updated: 2026-12-14
 importance: high
 source: manual
 status: working
@@ -571,3 +571,16 @@ catalog_ready  -- товар → роль → стиль → размеры → 
 - Грабля: `img_alive.sync_db` судит `photo_alive` только по `image_url` (SD), а витрина показывает `coalesce(image_url_hd, image_url)` — замена HD товар не оживляет (6 554 tvoydom false при живом HD). Решение директора 10.12: вердикт по показываемому адресу, одно выражение; сперва сухой подсчёт по магазинам (a1).
 - Запись (a1, 3eca04a16): `tools/scout/photo_proof.py --apply-sha` пишет только совпавших байт в байт — меш не станет `stale`; `photo_alive` — вердикт по показываемому адресу (`mesh_photo.photo_sql`: HD, иначе `image_url`) для `img_alive.sync_db`, обхода пула, `candidates.py` и фото комнат. Сухо 10.12: tvoydom false→true 6 629, true→false 1; divan.ru 15 / 9; gipfel 72 false → «не проверено» (HD 403, фид 404 — показ в браузере не проверен).
 - Доделка по Astra (a1, 10.12): своего `coalesce(image_url_hd, image_url)` в `tools/` не осталось (сторож — `tools/scout/tests/test_mesh_photo.py`, сквозной «отбор → показываемый адрес» — `tools/scout/tests/test_photo_alive_shown.py`); совпадение имени файла в `photo_proof` — кандидат на проверку, не доказательство; `role_funnel` считает «проверено живо» и «допущено отбором» отдельно. Сухие числа строкой выше сняты при старом правиле имени файла — перед ссылкой на них пересчитать.
+
+## 14.12 — фид не Гдеслона: hoff (TG 3157/3160)
+
+Партнёрка advcake, **только Москва** (`region=moskva`). Источник — `tools/scout/feed-sources.json`
+(магазин, номер, регион, сеть; адрес фида с ключом вебмастера — только в `.env` под именем `HOFF_FEED_URL`, в git не класть); `hoff_feed.py` (шаг `hoff_feed`) переводит YML в вид выгрузок Гдеслона; роль — по разделу
+(`category_map.py:hoff_role`); проверки Гдеслона (снятие программы, API) и обход страниц (hoff.ru отвечает 401) его пропускают —
+наличие по фиду.
+
+## 14.12 — роли товара: порядок (перенесено из `core/catalog.md`)
+
+Роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236; детское — `rug_kids.py`, `category_map.py:soft_kids`; свет —
+`category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`; защита ВЫКЛ — `tools/scout/rules/component-guard.json`, ждёт миграции 019),
+`in_stock` (`stock_truth.reconcile()`).
