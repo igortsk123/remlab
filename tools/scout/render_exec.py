@@ -33,6 +33,57 @@ REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 PROBE = os.path.join(HERE, 'cycles_probe')
 PRESET_FILE = os.path.join(PROBE, 'render-preset.json')
 CAMS = ('C1', 'C2')
+LIVE_MAX_SIDE = 1600                  # длинная сторона готового кадра «как на экране», px (otvet-49): больше — уменьшаем масштаб, не отказываем
+# Предметы сцены, без которых фото не снимаем (директор 14.12: на первом кадре «как на экране» молча пропали 6 предметов из 11)
+ITEM_LOST_CODES = ('NOT_IN_SCENE', 'EXPORT_MISSING', 'GEOM_MISSING', 'GEOM_EMPTY')
+
+
+def frame_cams(snap: dict) -> tuple:
+    """Ракурсы заказа: «как на экране» (`live_cam`) — один кадр C1, обычный — пара."""
+    return ('C1',) if snap.get('live_cam') else CAMS
+
+
+def live_flags(snap: dict, pr: dict) -> list:
+    """Камера с экрана → флаги `render_cycles.py`. Строкой, а не файлом: воркер машины путей в аргументах не подставляет (образ не меняется), а в задании
+    разрешены только `[A-Za-z0-9_.,:=+- ]` до 100 знаков — поэтому `v=` и 13 чисел. Нет камеры — пусто."""
+    c = snap.get('live_cam')
+    if not c:
+        return []
+    nums = [round(float(x), 3) for x in c['pos']] + [round(float(x), 4) for x in (*c['dir'], *c['up'])]
+    nums += [round(float(c['vfov']), 2), int(c['w']), int(c['h']), round(float(c.get('off_y') or 0), 4)]
+    scale = min(2.0, int(LIVE_MAX_SIDE * 100000 / (max(c['w'], c['h']) * pr['pct'])) / 1000.0)
+    return ['--live-cam', 'v=' + ','.join(f'{x:g}' for x in nums), '--live-scale', f'{scale:g}']
+
+
+def lost_items(dump: str, scene_dir: str) -> list:
+    """Оплачиваемые предметы, которых нет в собранной сцене (по предпроверке сторожа), — названия для человека. Не зависит от выключателя ворот
+    сторожа: кадр без стульев не нужен никому. Сломалась сама проверка — пусто (пишем в журнал)."""
+    try:
+        r = frame_qa_mod().preflight(dump, os.path.join(dump, 'scene-export.json'), scene_dir)
+        return sorted({f['slot'].split('#')[0] for f in r['findings'] if f['level'] == 'error' and f['code'] in ITEM_LOST_CODES and f.get('slot')})
+    except Exception as e:  # noqa: BLE001
+        print(f'рендер: проверка «все предметы на месте» не выполнена ({e!r})', flush=True)
+        return []
+
+
+def floor_lost(dump: str, floor: dict | None) -> bool:
+    """Заказ несёт пол с экрана, а собранная сцена положила другой (директор 14.12: на первом фото был пол по умолчанию)."""
+    if not floor:
+        return False
+    with open(os.path.join(dump, 'scene-export.json'), encoding='utf-8') as f:
+        maps = json.load(f)['rooms'][0]['floor'].get('maps') or {}
+    return maps.get('color') != floor['baseColorUrl']
+
+
+def check_items_found(job: str, floor: dict | None = None) -> None:
+    if floor_lost(os.path.join(job, 'dump'), floor):
+        print(f'рендер: фото не снимаем — в сцене не тот пол, что на экране ({floor["id"]})', flush=True)
+        raise RenderError('floor_lost', 'Фото не сделано: пол не совпал бы с тем, что на экране.', 'The photo was not made: the floor would not match the screen.')
+    lost = lost_items(os.path.join(job, 'dump'), os.path.join(job, 'scene'))
+    if lost:
+        print(f'рендер: фото не снимаем — в сцене нет предметов: {", ".join(lost)}', flush=True)
+        raise RenderError('items_missing', f'Фото не сделано: не нашлись модели — {", ".join(lost)}.',
+                          f'The photo was not made: {len(lost)} item model(s) could not be found.')
 sys.path.append(os.path.join(HERE, 'render_gpu'))     # jobs_proto (протокол заданий машины рендера); render_machine — через LocalMachine
 
 
@@ -905,12 +956,14 @@ class SceneExecutor:
             key = self._prep_key(snap, self._bundle(log), pr)
             hit = os.path.join(root, key)
             if os.path.isfile(os.path.join(hit, '.ok')) and self._prep_load(hit, job):
+                check_items_found(job, snap.get('variant', {}).get('floor'))
                 progress('scene')
                 timing['export'], timing['dump'], timing['prep_hit'] = round(time.time() - t1, 1), 0.0, 1
                 return os.path.join(job, 'dump')
         except OSError:
             root = None
         dump = self._prepare_fresh(snap, job, log, pr, progress, timing)
+        check_items_found(job, snap.get('variant', {}).get('floor'))              # до кэша: неполную сцену не запоминаем
         timing['prep_hit'] = 0
         if root and key:
             self._prep_store(root, key, job)
@@ -1139,6 +1192,8 @@ class SceneExecutor:
         timing['total'] = round(time.time() - t0, 1)
         meta = {'scene_hash': snap['scene_hash'], 'snapshot_version': snap['v'], 'size': size, 'sha': sha, 'versions': self.versions(), 'timing': timing,
                 'executor': self.name, 'ts': int(time.time()), 'source': snap.get('source')}
+        if snap.get('live_cam'):
+            meta['cams'] = list(frame_cams(snap))
         if snap.get('scene_digest') and self.versions().get('space'):       # ключ v2: что лежит под ключом — отпечаток сцены и версии программы (сверка принятого кадра — этап 2)
             meta.update(space=self.versions()['space'], scene_digest=snap['scene_digest'])
         json.dump(meta, open(os.path.join(tmp, 'meta.json'), 'w', encoding='utf-8'), ensure_ascii=False)
@@ -1195,14 +1250,14 @@ class LocalCpuExecutor(SceneExecutor):
                     raise RenderBrak(brak, 'до рендера')
             # 3) Blender по кадру на ракурс
             outs = {}
-            for cam in CAMS:
+            for cam in frame_cams(snap):
                 progress(cam)
                 t1 = time.time()
                 png = os.path.join(job, f'{cam}.png')
                 cmd = [self.blender, '-b', '-P', os.path.join(PROBE, 'render_cycles.py'), '--', '--scene-dir', os.path.join(job, 'scene'),
                        '--cam', cam, '--out', png, '--samples', str(pr['samples']), '--pct', str(pr['pct']), '--threads', str(pr['threads']),
                        '--demo-glb', os.path.join(dump, 'demo_nodes.glb'), '--demo-nodes', os.path.join(dump, 'demo_nodes_uuids.json'),
-                       '--export', os.path.join(dump, 'scene-export.json'), '--public', self.public, *pr['flags']]
+                       '--export', os.path.join(dump, 'scene-export.json'), '--public', self.public, *pr['flags'], *live_flags(snap, pr)]
                 if masks_wanted():
                     import jobs_proto as _JP
                     cmd += ['--mask-out', os.path.join(job, f'{cam}.mask.png'), '--mask-scale', str(_JP.MASK_SCALE)]     # маска пола/стен 1/4 размера после кадра — для «Улучшить»
@@ -1554,7 +1609,7 @@ class SaladGpuExecutor(SceneExecutor):
             small[rel] = p
         return small, assets, src
 
-    def _send_fmt1(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, masks: bool = False) -> None:
+    def _send_fmt1(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, masks: bool = False, cams: tuple = CAMS, extra: tuple = ()) -> None:
         """fmt 1: всё одним пакетом (как в T-24/2). Не принял приёмник — `gpu_upload`; пакет больше потолка — `gpu_bundle_big`."""
         import jobs_proto as JP
         t1 = self.now()
@@ -1569,15 +1624,15 @@ class SaladGpuExecutor(SceneExecutor):
         t1 = self.now()
         try:
             sink.put_file(f'{JP.PREFIX}/{jid}/{bundle}', tgz)
-            jobj = JP.new_job(jid, bundle, sha, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags']],
-                              {'blenderSec': pr['limits']['blenderSecPerFrame']}, now=self.now(), masks=masks)
+            jobj = JP.new_job(jid, bundle, sha, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags'], *extra],
+                              {'blenderSec': pr['limits']['blenderSecPerFrame']}, cams=cams, now=self.now(), masks=masks)
             sink.put(f'{JP.PREFIX}/{jid}/job.json', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
         except JP.SinkError as e:
             print(f'рендер: хранилище не приняло пакет: {e}', flush=True)
             raise self._gpu_unavailable('gpu_upload') from None
         timing['upload'] = round(self.now() - t1, 1)
 
-    def _send_fmt2(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, frames: str = 'png', masks: bool = False) -> None:
+    def _send_fmt2(self, sink, job: str, jid: str, pr: dict, ex: dict, timing: dict, frames: str = 'png', masks: bool = False, cams: tuple = CAMS, extra: tuple = ()) -> None:
         """fmt 2 (T-20261117-24/5): ассеты — по хешу в `renderassets` приёмника (спросили «каких нет» и досылаем недостающее ДО `job.json`), маленький пакет —
         в каталог задания, `job.json` (v=2, манифест) ПОСЛЕДНИМ. Любой сбой до задания — `_Fmt2Skip` (заказ пойдёт по fmt 1), машине ничего не ушло."""
         import jobs_proto as JP
@@ -1613,8 +1668,8 @@ class SaladGpuExecutor(SceneExecutor):
                 for f in futs:
                     f.result()                                              # недостающие ассеты — ДО задания
             render = hashlib.sha256(json.dumps(self.versions(), sort_keys=True).encode()).hexdigest()[:16]
-            jobj = JP.new_job2(jid, bundle, assets, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags']],
-                               {'blenderSec': pr['limits']['blenderSecPerFrame']}, render, now=self.now(), frames=frames, jpeg_q=int(pr['jpegQuality']), masks=masks)
+            jobj = JP.new_job2(jid, bundle, assets, ['--samples', pr['samples'], '--pct', pr['pct'], '--threads', pr['threads'], *pr['flags'], *extra],
+                               {'blenderSec': pr['limits']['blenderSecPerFrame']}, render, cams=cams, now=self.now(), frames=frames, jpeg_q=int(pr['jpegQuality']), masks=masks)
             sink.put(f'{JP.PREFIX}/{jid}/job.json', json.dumps(jobj, ensure_ascii=False).encode())       # ПОСЛЕДНИМ
         except JP.SinkError as e:
             raise _Fmt2Skip(f'выгрузка: {e}') from None
@@ -1686,12 +1741,13 @@ class SaladGpuExecutor(SceneExecutor):
                 tl.mark('send_start')
                 if fmt == 2:
                     try:
-                        self._send_fmt2(sink, job, jid, pr, ex, timing, frames=self._frames_for(m, ex), masks=self._masks_for(m))
+                        self._send_fmt2(sink, job, jid, pr, ex, timing, frames=self._frames_for(m, ex), masks=self._masks_for(m),
+                                        cams=frame_cams(snap), extra=live_flags(snap, pr))
                     except _Fmt2Skip as e:
                         print(f'рендер: fmt 2 не вышел ({e}) — шлю по fmt 1', flush=True)
                         continue
                 else:
-                    self._send_fmt1(sink, job, jid, pr, ex, timing, masks=self._masks_for(m))
+                    self._send_fmt1(sink, job, jid, pr, ex, timing, masks=self._masks_for(m), cams=frame_cams(snap), extra=live_flags(snap, pr))
                 tl.mark('job_sent')
                 try:
                     res = self._wait(sink, m, jid, progress, busy_s, poll_s, pickup_s, pair_max_s, tl=tl)
@@ -1705,7 +1761,7 @@ class SaladGpuExecutor(SceneExecutor):
             if res is None:
                 raise self._gpu_unavailable('gpu_upload')
             if qa_gate_on():          # кадровый брак по отчёту машины (`result.json:qa` — урезанный `.qa.json` каждого кадра): кадры не скачиваем и не публикуем
-                brak = [b for cam in CAMS for b in qa_frame_brak((res.get('qa') or {}).get(cam), cam)]
+                brak = [b for cam in frame_cams(snap) for b in qa_frame_brak((res.get('qa') or {}).get(cam), cam)]
                 if brak:
                     raise RenderBrak(brak, 'кадр машины рендера')
             tl.mark('result_seen')
@@ -1737,8 +1793,8 @@ class SaladGpuExecutor(SceneExecutor):
                         pass
             tl.mark('frames_start')
             try:
-                with ThreadPoolExecutor(max_workers=max(2, len(CAMS) * 2)) as dl:          # кадры и маски — параллельно (каждый вызов ≈ один заход на приёмник)
-                    ff = [dl.submit(get_frame, cam) for cam in CAMS]
+                with ThreadPoolExecutor(max_workers=max(2, len(frame_cams(snap)) * 2)) as dl:          # кадры и маски — параллельно (каждый вызов ≈ один заход на приёмник)
+                    ff = [dl.submit(get_frame, cam) for cam in frame_cams(snap)]
                     mf = [dl.submit(get_mask, cam) for cam in (res.get('masks') or {})]
                     for f in ff:
                         cam, fp = f.result()

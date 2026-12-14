@@ -201,7 +201,7 @@ class RenderStore:
             meta = json.load(open(os.path.join(d, 'meta.json'), encoding='utf-8'))
         except (OSError, ValueError):
             return None
-        if not all(os.path.isfile(os.path.join(d, f'{c}.jpg')) for c in CAMS):
+        if not all(os.path.isfile(os.path.join(d, f'{c}.jpg')) for c in meta.get('cams') or CAMS):
             return None
         return meta
 
@@ -483,7 +483,7 @@ class RenderQueue:
         return {'status': 'done', 'key': key, 'scene_hash': meta.get('scene_hash'), 'cached': cached, 'sec': round(sec, 1),
                 'kind': 'render', 'versions': meta.get('versions') or {},
                 'frames': [{'camera': c, 'url': f'/api/render/cycles/frame/{key}/{c}.jpg', 'id': (meta.get('sha') or {}).get(c),
-                            'w': (meta.get('size') or [0, 0])[0], 'h': (meta.get('size') or [0, 0])[1]} for c in CAMS],
+                            'w': (meta.get('size') or [0, 0])[0], 'h': (meta.get('size') or [0, 0])[1]} for c in meta.get('cams') or CAMS],
                 'timing': meta.get('timing') or {}}
 
     def view(self, jid: str) -> dict | None:
@@ -492,7 +492,7 @@ class RenderQueue:
             if not j:
                 return None
             if j['status'] == 'done':
-                return {**j['result'], 'percent': 100, 'frames_done': 2, 'frame': None}
+                return {**j['result'], 'percent': 100, 'frames_done': len(j['result'].get('frames') or CAMS), 'frame': None}
             if j['status'] == 'error':
                 return {'kind': 'render', **{k: v for k, v in j.items() if k in ('status', 'error', 'error_en', 'code', 'retry')}}
             out = {'status': j['status'], 'kind': 'render', 'stage': j.get('stage') or '', 'sec': round(time.time() - j['ts'], 1),
@@ -517,12 +517,13 @@ class RenderQueue:
         per = max(10.0, (self.avg_sec() * 0.92) / 2)
         el = max(0.0, time.time() - (j.get('stage_ts') or time.time()))
         inner = min(0.95, el / per)
+        one = bool((((j.get('body') or {}).get('snap')) or {}).get('live_cam'))      # «как на экране» — один кадр: ему весь ход
         if stage == 'C1':
-            pct, done = 8 + 46 * inner, 0
+            pct, done = 8 + (91 if one else 46) * inner, 0
         elif stage == 'C2':
             pct, done = 54 + 45 * inner, 1
         elif stage == 'save':
-            pct, done = 99, 2
+            pct, done = 99, 1 if one else 2
         else:
             pct, done = 8 * min(0.95, el / 60.0), 0
         return {'percent': min(99, int(pct)), 'frames_done': done, 'frame': stage if stage in ('C1', 'C2') else None}

@@ -2951,6 +2951,13 @@ def _scene3d_glb(sid: str) -> str | None:
     if os.path.exists(dst) and os.path.getsize(dst) > 1000:
         _touch(dst)       # «свежий»: потолок кэша стирает самые давние по доступу, а файл нужен ещё до конца сборки кадра
         return dst
+    try:
+        from scene_inputs import mesh_file                # не все модели выложены на сайт (набор показа лежит только в галерее) — иначе предмет молча пропадал с фото
+        found = mesh_file(sid)
+        if found:
+            return found
+    except ImportError:
+        pass
     base = os.environ.get('MESH_HTTP', 'https://remont-lab.online/test/mesh-pilot10')
     try:
         data = urllib.request.urlopen(f'{base}/{sid}/model.glb', timeout=60).read()
