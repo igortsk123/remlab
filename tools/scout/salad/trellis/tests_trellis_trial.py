@@ -579,6 +579,7 @@ ok('нода не вышла в running за час → стоп (платили
 polls = br.n
 rc, mg, br, s = go(d, suffix='t5b', br=FakeBR(running_after=10 ** 6), node_wait_min=30)
 ok('--node-wait-min 30, машины нет → стоп вдвое раньше часа (платили 0)', s['stopped_by'] == 'no_machine' and s['cost_usd_est'] == 0.0 and br.n < 0.6 * polls)
+ok('…и своя группа погашена с подтверждением (СТОП ПОДТВЕРЖДЁН)', s['stop_verified'] is True and br.stops != [])
 rc, mg, br, s = go(d, suffix='t5c', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5))
 kontrol = br.n
 rc, mg, br, s = go(d, suffix='t5d', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5), node_wait_min=30)

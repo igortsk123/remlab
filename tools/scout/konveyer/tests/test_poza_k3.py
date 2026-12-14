@@ -584,6 +584,14 @@ def test_disk_polon_ne_brak_k3_poza(tmp_path, disk_polon):
     assert 'shape_align.py не запускался' in r.prichina
 
 
+def test_k3_mashinu_zhdem_ne_dolshe_sroka(tmp_path):
+    """Директор 14.12: у к3 своя сборка команды — срок ожидания машины тот же, что у к1/к4."""
+    komandy = []
+    kt = KT.Kontekst(papka_progona=str(tmp_path), versiya_koda='t', dop={'zapusk': lambda cmd, log, env, cwd: (komandy.append(cmd), 0)[1]})
+    G._drajver(kt, str(tmp_path), 's', ['--model', 'x'], [], 1.0, str(tmp_path / 'out'))
+    assert komandy[0][komandy[0].index('--node-wait-min') + 1] == '30'
+
+
 def test_disk_polon_na_shvah_k3_ne_krasim(tmp_path, disk_polon):
     """Отказ на прорезке швов читался как «не резали» (тот же код 3) — и неразрезанная форма уходила в платную покраску."""
     hy = tmp_path / 'formy-hy'

@@ -153,7 +153,8 @@ def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok
     """Один запуск `trellis_trial.py` (или того же на Clore) на пачку + гашение машины в любом случае. → потрачено по сводкам, долл."""
     py = _dop(kontekst).get('gen_python') or sys.executable
     obshchie = [py, '-u', *(G.drajver_trellis(_dop(kontekst)) if clore else [G.TRELLIS]), *klyuchi]
-    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{K.cap_drajveru(potolok):.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary)]
+    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{K.cap_drajveru(potolok):.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary),
+           *([] if clore else G.ozhidanie_mashiny(_dop(kontekst)))]
     log = os.path.join(root, f'salad-{suf}.log')
     zapusk = _zapusk(kontekst)
     try:

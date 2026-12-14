@@ -4,6 +4,8 @@
 import os
 import subprocess
 import sys
+import time
+import types
 
 import pytest
 
@@ -158,7 +160,8 @@ def test_vsyo_poschitano_slot_ne_berem(pamyat_on):
 
 
 def test_drajver_salad_lyogkij_derzhatel_a_gashenie_bez_ocheredi(tmp_path, monkeypatch):
-    monkeypatch.delenv('KONVEYER_PAMYAT', raising=False)
+    for k in ('KONVEYER_PAMYAT', 'HEAVY_SLOT_HELD'):                   # набор может идти под heavy-slot (prepush) — это не «run.py под слотом»
+        monkeypatch.delenv(k, raising=False)
     vyzovy = []
 
     def fake(cmd, **kw):
@@ -174,6 +177,69 @@ def test_drajver_salad_lyogkij_derzhatel_a_gashenie_bez_ocheredi(tmp_path, monke
     assert start[start.index('--min-gb') + 1] == '0.3' and start[start.index('--prio') + 1] == '2' and start[start.index('--cores') + 1] == '1'
     assert start[start.index('--') + 1:] == ['py', 'trial.py', '--apply'] and stop == ['py', 'trial.py', '--stop-only']
     assert vyzovy[0][1]['pass_fds'] == fd and fd
+
+
+# ---------- машину Salad ждём вне очереди тяжёлых (директор 14.12) ----------
+
+def _hs():
+    if PM.OPS not in sys.path:
+        sys.path.append(PM.OPS)
+    import heavy_slot as HS  # noqa: PLC0415
+    return HS
+
+
+def test_zanyataya_ochered_drajver_salad_ne_zhdet(pamyat_on, monkeypatch):
+    for k, v in {'HEAVY_SLOT_SLOTS': '1', 'HEAVY_SLOT_MAX_SLOTS': '1', 'HEAVY_SLOT_PRIO_SLOTS': '0'}.items():
+        monkeypatch.setenv(k, v)
+    derzhatel = subprocess.Popen([PM.HEAVY, 'chuzhoj', '--min-gb', '1', '--', sys.executable, '-c', 'import sys; print("vzyal", flush=True); sys.stdin.read()'],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert 'vzyal\n' in iter(derzhatel.stdout.readline, '')
+        assert subprocess.run(PM.cherez_slot([sys.executable, '-c', 'pass'], 'konv-salad-t'), timeout=60).returncode == 0
+    finally:
+        derzhatel.stdin.close()
+        derzhatel.wait(timeout=30)
+    assert 'ЛЁГКИЙ' in (pamyat_on / 'slot.log').read_text(encoding='utf-8')
+
+
+def test_dolgij_lyogkij_derzhatel_ne_nazvan_slotom(pamyat_on, monkeypatch):
+    """14.12: «держит слот дольше 45 мин» про лёгкий замок драйвера Salad читалось как «очередь стоит из-за него»."""
+    monkeypatch.setenv('HEAVY_SLOT_LONG_S', '0.1')
+    monkeypatch.setenv('HEAVY_SLOT_SAMPLE', '0.05')
+    with _hs().heavy_slot('konv-salad-t', min_gb=0.3, cores=1, prio=2, say=lambda s: None):
+        time.sleep(0.6)
+    assert 'держит лёгкий замок (очередь не держит) дольше' in (pamyat_on / 'slot.log').read_text(encoding='utf-8')
+
+
+def test_pod_chuzhim_slotom_drajver_ne_zapuskaetsya(pamyat_on, monkeypatch):
+    """run.py под `heavy-slot` ждал бы машину, держа очередь: драйвер не пускаем, товар «ждёт ресурса»; гашение проходит всегда."""
+    vyzovy = []
+    monkeypatch.setattr(G.subprocess, 'run', lambda cmd, **kw: (vyzovy.append(cmd), subprocess.CompletedProcess(cmd, 0))[1])
+    monkeypatch.setattr(PM, 'OTKAZY', [])
+    log, HS = str(pamyat_on / 'salad-kv1.log'), _hs()
+    with HS.heavy_slot('k3', min_gb=1.5, say=lambda s: None):
+        assert HS.slot_predka() == 'k3'
+        assert G.zapusk_po_umolchaniyu(['py', 'trial.py', '--skus', N1, '--apply'], log) == PM.RC_ZHDET and vyzovy == []
+        G.zapusk_po_umolchaniyu(['py', 'trial.py', '--stop-only'], log)
+        assert len(vyzovy) == 1
+    tovar = types.SimpleNamespace(nomer=N1, papka='')
+    rez = PM.po_resursu({N1: K.ne_provereno('форма не получена')}, [tovar], 0)[N1]
+    assert PM.zhdet_li(rez.prichina) and '«k3»' in rez.prichina
+    assert 'ждёт ресурса' in open(log, encoding='utf-8').read()
+    assert HS.slot_predka() == ''
+    with HS.heavy_slot('lyogkij', min_gb=0.3, cores=1, prio=2, say=lambda s: None):      # лёгкий держатель очередь не держит
+        assert HS.slot_predka() == ''
+
+
+def test_mashinu_ne_vydali_za_srok_zhdet_resursa():
+    tovar = types.SimpleNamespace(nomer=N1, papka='')
+
+    def itog(stopped_by, hvost=''):
+        pr = G._prichina([{'stopped_by': stopped_by, 'jobs': []}], [], 1, '/net/takogo/loga', N1) + hvost
+        return PM.po_resursu({N1: K.ne_provereno(pr)}, [tovar], len(PM.OTKAZY))[N1].prichina
+    assert PM.zhdet_li(itog('no_machine')) and 'гашение' not in itog('no_machine')
+    assert '❗ гашение группы не подтверждено' in itog('no_machine', '; ❗ гашение группы не подтверждено').split('(было:')[0]
+    assert not PM.zhdet_li(itog('job_stuck'))
 
 
 # ---------- З10: предохранитель «< 90 % картинок» ----------
