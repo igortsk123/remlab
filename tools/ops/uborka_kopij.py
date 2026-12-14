@@ -100,10 +100,29 @@ def zhivoj_progon(put: str, vetka: str, p: dict, snap: list) -> tuple[str, str]:
     return '', ''
 
 
+def status_z(cwd: str) -> list | None:
+    """[(код, путь)] из `git status --porcelain -z --ignored`; None — git не ответил. Только с -z: без него кириллица приходит экранированной,
+    такой путь «не находится», и игнорируемый файл (хоть .glb) стёрся бы вместе с копией."""
+    r = subprocess.run(['git', 'status', '--porcelain', '-z', '--ignored', '--untracked-files=normal'], cwd=cwd, capture_output=True,
+                       encoding='utf-8', errors='surrogateescape')
+    if r.returncode != 0:
+        return None
+    zapisi, chasti = [], iter(r.stdout.split('\0'))
+    for s in chasti:
+        if not s:
+            continue
+        if 'R' in s[:2] or 'C' in s[:2]:
+            next(chasti, None)              # у переименования следом идёт прежнее имя
+        zapisi.append((s[:2], s[3:].rstrip('/')))
+    return zapisi
+
+
 def cennoe_vnutri(put: str, big_mb: float = 200) -> str:
     """Что ценного в этом игнорируемом файле или папке (пусто — можно стирать вместе с копией). Ссылки не раскрываем: стирается только сама ссылка."""
     if os.path.islink(put):
         return ''
+    if not os.path.lexists(put):
+        return f'путь из git status не найден: {put}'       # не смогли посмотреть — не стираем
     if os.path.isfile(put):
         fajly = [put]
     else:
@@ -159,20 +178,19 @@ def pochemu_ostavit(repo: str, w: dict, p: dict, snap: list, v_sluzhbah: str, no
     ct = int(WP.git(repo, 'log', '-1', '--format=%ct', head).stdout.strip() or now)
     if ct >= porog or WP.newest_write(real, floor=porog) >= porog:
         return f"моложе {p['starshe_h']:g} ч", ''
-    st = WP.git(repo, 'status', '--porcelain', '--ignored', cwd=real)
-    if st.returncode != 0:
-        return 'git status не отвечает', st.stderr.strip()[:120]
+    zapisi = status_z(real)
+    if zapisi is None:
+        return 'git status не отвечает', ''
     ignor = []
-    for ln in st.stdout.splitlines():
-        rel = ln[3:].strip().strip('"').rstrip('/')
-        if any(VOSSTANOVIMOE.match(x) for x in rel.split('/')) and not ln[:2].strip().startswith(('M', 'T', 'D', 'A', 'R')):
+    for kod, rel in zapisi:
+        if any(VOSSTANOVIMOE.match(x) for x in rel.split('/')) and not kod.strip().startswith(('M', 'T', 'D', 'A', 'R')):
             continue
-        if ln.startswith('!!'):
+        if kod == '!!':
             ignor.append(rel)
-        elif ln.startswith('??'):
+        elif kod == '??':
             return 'есть неотслеживаемые файлы', rel
         else:
-            return 'есть изменённые файлы', f'{ln[:2].strip()} {rel}'
+            return 'есть изменённые файлы', f'{kod.strip()} {rel}'
     for rel in ignor:
         chto = cennoe_vnutri(os.path.join(real, rel))
         if chto:
@@ -210,8 +228,8 @@ def pytest_papki(p: dict, snap: list, now: float) -> list[str]:
 
 def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list | None = None, v_sluzhbah: str | None = None,
           tolko: set | None = None) -> int:
-    def say(*a):
-        print(*a, file=out or sys.stdout, flush=True)
+    def say(*a):     # имя не в UTF-8 не должно ронять прогон
+        print(*(str(x).encode('utf-8', 'replace').decode('utf-8') for x in a), file=out or sys.stdout, flush=True)
 
     if fetch and WP.git(repo, 'fetch', '-q', 'origin').returncode != 0:
         say('⚠ fetch не удался — влитым считается меньше (это только осторожнее)')

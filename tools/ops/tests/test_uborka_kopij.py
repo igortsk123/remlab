@@ -176,6 +176,24 @@ def test_tolko_iz_spiska(stend):
     assert not odna.exists() and drugaya.is_dir()
 
 
+def test_kirillica_sredi_ignoriruemyh(stend):
+    tmp, repo, p, kopiya, pusk = stend
+    (repo / '.git' / 'info' / 'exclude').write_text('*.glb\n')
+    fajl, papka = kopiya('kir-fajl'), kopiya('kir-papka')
+    (fajl / 'фото.glb').write_bytes(b'x')
+    (papka / 'выход').mkdir()
+    (papka / 'выход' / 'm.glb').write_bytes(b'x')
+    for d in (fajl, papka):
+        sostarit(d)
+    rc, out = pusk(True)
+    assert rc == 0 and (fajl / 'фото.glb').is_file() and (papka / 'выход' / 'm.glb').is_file(), out
+    assert 'ценное среди игнорируемых 2' in out, out
+
+
+def test_put_iz_git_ne_najden(tmp_path):
+    assert 'не найден' in U.cennoe_vnutri(str(tmp_path / 'net-takogo'))
+
+
 def test_krupnyj_ignoriruemyj_fajl(tmp_path, monkeypatch):
     monkeypatch.setenv('REMLAB_VLADELEC', str(tmp_path / 'reestr.json'))
     f = tmp_path / 'kadr.bin'
