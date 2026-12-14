@@ -11,6 +11,8 @@ import types
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, os.path.join(HERE, '..', 'render_gpu'))
+import remlab_tmp             # noqa: E402 — временное теста на диске, не в /tmp (T-20261107-13)
+remlab_tmp.use('test_live_cam_exec')
 import jobs_proto as JP        # noqa: E402
 import render_exec as RE       # noqa: E402
 import render_jobs as RJ       # noqa: E402
