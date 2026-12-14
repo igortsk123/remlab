@@ -6,12 +6,15 @@ import os
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_mesh_cache_refresh')
+
 tmp = tempfile.TemporaryDirectory()
 os.environ['SCENE_INPUTS_RUNTIME'] = os.path.join(tmp.name, 'runtime.json')
 os.environ['SCENE3D_CACHE'] = os.path.join(tmp.name, 'cache')
 os.environ['SCENE_INPUTS_GALLERY'] = os.path.join(tmp.name, 'gallery')
 os.environ['SCENE_INPUTS_INDEX'] = os.path.join(tmp.name, 'idx', 'i.json')
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import scene_inputs as SI  # noqa: E402
 
 
