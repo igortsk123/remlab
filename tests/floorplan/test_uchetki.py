@@ -119,6 +119,15 @@ def test_guard_preference_puts_accounts_passing_both_guards_first():
     assert r['order'] == ['a', 'c', 'b']                                                         # предпочтение 100/100 = выключено: чистое «5 часов, потом неделя»
 
 
+def test_vse_vyshe_predpochteniya_nedeli_berutsya_do_poroga_a_ne_otkaz():
+    rl = rules(('a', 'b', 'c'))
+    rl['porog'].update(nedelya=97, predpochtenie_pyat_chasov=70, predpochtenie_nedelya=60)    # свободнее 60 % нет ни одной
+    nums = {'a': (10, FUT, 96, FUT2), 'b': (5, FUT, 97, FUT2), 'c': (20, FUT, 60, FUT2)}
+    r = U.pick(rl, env={}, run=Fake(nums), now=NOW)
+    assert r['order'] == ['a', 'c'] and r['best']['name'] == 'a' and not r['blocked']
+    assert 'неделя 97' in r['skipped']['b']
+
+
 def test_disabled_account_never_asked():
     rl = rules(('a', 'b'))
     rl['uchetki'][0]['enabled'] = False

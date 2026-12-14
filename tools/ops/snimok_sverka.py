@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -68,6 +69,17 @@ def okruzhenie_sluzhby(unit: str = SLUZHBA) -> dict:
         return {}
 
 
+def razbor_dopuska(src: str):
+    """`week_allow` из ТЕКСТА `opus_agent.py` снимка (им читает читалка), не из репозитория: формат допуска у снимка может отставать. Берутся только сам разбор,
+    его образец и исключение — остальной модуль не исполняется и в папку снимка ничего не пишется."""
+    nuzhny = [n for n in ast.parse(src).body
+              if (isinstance(n, ast.ClassDef) and n.name == 'AgentStop') or (isinstance(n, ast.FunctionDef) and n.name == 'week_allow')
+              or (isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == 'ALLOW_RX' for t in n.targets))]
+    ns = {'os': os, 're': re, 'time': time}
+    exec(compile(ast.Module(body=nuzhny, type_ignores=[]), 'opus_agent.py снимка', 'exec'), ns)  # noqa: S102 — свой же снимок, сверенный по SHA256SUMS
+    return ns['week_allow']
+
+
 def stop_chitalki(src: str, env, now: float) -> tuple[int, str]:
     """С какого % недели читалка с таким `opus_agent.py` встаёт в день `now` (UTC) → (%, почему) — те же условия, что `opus_agent.gate`. Даты допуска —
     отдельные дни (одна или две), не диапазон: так читает `week_allow` снимка."""
@@ -77,9 +89,8 @@ def stop_chitalki(src: str, env, now: float) -> tuple[int, str]:
     stop = int(m.group(1))
     if 'def week_allow' not in src:
         return stop, 'WEEK_STOP снимка, разовых допусков он не знает'
-    import opus_agent as AG                                    # только разбор строки допуска
     hard = int((env.get('OPUS_AGENT_WEEK_HARD') or '').strip() or stop)
-    allow = AG.week_allow(env.get('OPUS_AGENT_WEEK_ALLOW') or '')
+    allow = razbor_dopuska(src)(env.get('OPUS_AGENT_WEEK_ALLOW') or '')
     if allow is None:
         return min(stop, hard), 'WEEK_STOP снимка, допуска нет'
     den = time.strftime('%Y-%m-%d', time.gmtime(now))

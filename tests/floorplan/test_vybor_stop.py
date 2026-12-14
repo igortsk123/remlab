@@ -1,5 +1,6 @@
 """Выбор учёток выше стопа читалки снимка → тревога (tools/ops/snimok_sverka.py#vybor_vyshe_stopa; советник 17 § 4, 13.12: стоп в снимке 60 %,
 а учётки берутся до 97 % — задания упираются в стоп). Снимок и правила — временные, дата подставная."""
+import ast
 import calendar
 import json
 import os
@@ -15,6 +16,10 @@ sys.path.insert(0, os.path.join(ROOT, 'tools', 'floorplan'))
 import snimok_sverka as SS  # noqa: E402
 import worker as W  # noqa: E402
 
+_AGENT = open(os.path.join(ROOT, 'tools', 'floorplan', 'opus_agent.py'), encoding='utf-8').read()
+RAZBOR = ''.join(ast.get_source_segment(_AGENT, n) + '\n' for n in ast.parse(_AGENT).body      # настоящий разбор допуска — в подменный снимок
+                 if getattr(n, 'name', None) in ('AgentStop', 'week_allow') or any(getattr(t, 'id', None) == 'ALLOW_RX' for t in getattr(n, 'targets', [])))
+
 SEGODNYA = calendar.timegm(time.strptime('2026-12-12 12:00', '%Y-%m-%d %H:%M'))
 ZAVTRA = SEGODNYA + 86400
 
@@ -22,7 +27,7 @@ ZAVTRA = SEGODNYA + 86400
 def stend(tmp_path, nedelya: int, stop: int, allow: str = '', hard: str = '', s_dopuskom: bool = True) -> tuple[str, dict]:
     snap = tmp_path / 'snap'
     (snap / 'tools' / 'floorplan').mkdir(parents=True)
-    kod = 'WEEK_STOP = %d                                       # %% недели\n' % stop + ('def week_allow(s=None):\n    pass\n' if s_dopuskom else '')
+    kod = 'WEEK_STOP = %d                                       # %% недели\n' % stop + (RAZBOR if s_dopuskom else '')
     (snap / 'tools' / 'floorplan' / 'opus_agent.py').write_text(kod, encoding='utf-8')
     rules = tmp_path / 'uchetki.json'
     rules.write_text(json.dumps({'porog': {'nedelya': nedelya}, 'uchetki': [{'name': 'a', 'claude': 'c', 'limit': 'l'}]}), encoding='utf-8')
@@ -71,6 +76,16 @@ def test_bitaya_nastrojka_ne_molchit(tmp_path, porcha):
     if porcha == 'pravila':
         env['UCHETKI_RULES'] = str(tmp_path / 'net.json')
     assert 'не сверены' in SS.vybor_vyshe_stopa(snap, env, SEGODNYA)
+
+
+def test_dopusk_razbiraet_snimok_a_ne_repozitorij(tmp_path):
+    snap, env = stend(tmp_path, 97, 60, '3000:2026-12-12/2026-12-13:TG6251', '97', s_dopuskom=False)
+    agent = os.path.join(snap, 'tools', 'floorplan', 'opus_agent.py')
+    with open(agent, 'a', encoding='utf-8') as f:            # старый снимок: знает только одну дату и на двух падает
+        f.write("def week_allow(s=None):\n    raise ValueError('снимок не понимает две даты')\n")
+    t = SS.vybor_vyshe_stopa(snap, env, SEGODNYA)
+    assert 'не сверены' in t and 'снимок не понимает две даты' in t
+    assert not os.path.isdir(os.path.join(snap, 'tools', 'floorplan', '__pycache__'))
 
 
 def test_vorker_pishet_trevogu_pri_starte(tmp_path, monkeypatch):

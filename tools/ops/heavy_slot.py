@@ -2624,7 +2624,8 @@ def child_env() -> dict:
     return remlab_tmp.child_env()
 
 
-THREAD_VARS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')
+THREAD_VARS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS',
+               'OPENCV_FOR_THREADS_NUM')     # cv2 других переменных не слушает и берёт все ядра (13.12: 15 потоков, load 93)
 
 
 def thread_env(env: dict, cores) -> dict:
