@@ -55,6 +55,35 @@ def test_svesti_ne_trogaet_vyrezku_tovara_s_gen(tmp_path, _pasporta, capsys):
     assert '1:0' not in json.loads(v.read_text(encoding='utf-8')) and not kuda.exists()
 
 
+def test_zadanie_po_adresam_bez_skachannyh_kadrov(tmp_path, monkeypatch):
+    kadry = _vhody(tmp_path, 1)                                       # 1:0 скачан, 1:1 и 1:2 — только адреса и никаких
+    kand = {'кресло': [{'mid': '1', 'eid': str(i), 'rol': 'armchair', 'name': 'к'} for i in range(3)]}
+    (tmp_path / 'k.json').write_text(json.dumps(kand), encoding='utf-8')
+    (tmp_path / 'a.json').write_text(json.dumps({'1:1': [{'view': 'v0.png', 'url': 'https://x/1.png'}]}), encoding='utf-8')
+    (tmp_path / 'v.json').write_text(json.dumps({'1:0': {'itog': 'net'}}), encoding='utf-8')
+    monkeypatch.setattr(VS.subprocess, 'run', lambda cmd, **k: types.SimpleNamespace(stdout='abc\n' if 'rev-parse' in cmd else ''))
+    from tools.scout.konveyer import na_uzle as NU
+    monkeypatch.setattr(NU, 'kontrol', lambda kuda: os.makedirs(kuda, exist_ok=True))
+    papka = tmp_path / 'p'
+    assert VS.main(['zadanie', '--papka', str(papka), '--kandidaty', str(tmp_path / 'k.json'), '--kadry', str(kadry), '--vyr', str(tmp_path / 'vyr'),
+                    '--adresa', str(tmp_path / 'a.json'), '--v', str(tmp_path / 'v.json'), '1:0', '1:1', '1:2']) == 0
+    job = json.loads((papka / 'spec.json').read_text(encoding='utf-8'))['jobs'][1]
+    tovary = {x['nomer']: x for x in job['data']['tovary']}
+    assert sorted(tovary) == ['1:0', '1:1'] and tovary['1:1']['kadry'] == [{'view': 'v0.png', 'url': 'https://x/1.png', 'sha256': None}]
+    assert not any('1_1' in f for f in job['files'])
+
+
+def test_uzel_bez_sha_beryot_tolko_kartinku_i_pishet_spisok(tmp_path):
+    png = b'\x89PNG\r\n\x1a\n123'
+    x = {'nomer': '1:1', 'kadry': [{'view': 'v0.png', 'url': 'u', 'sha256': None}]}
+    VS.spisok_na_meste(x, str(tmp_path))
+    assert json.loads((tmp_path / '1_1' / 'kadry.json').read_text(encoding='utf-8')) == [{'view': 'v0.png', 'url': 'u'}]
+    assert VS.skachat_kadry([x], str(tmp_path), skachat=lambda u: png, pauza=0) == 1
+    os.remove(tmp_path / '1_1' / 'v0.png')
+    with pytest.raises(RuntimeError):
+        VS.skachat_kadry([x], str(tmp_path), skachat=lambda u: b'<html>403</html>', pauza=0)
+
+
 def _vhody(tmp_path, n=3):
     kadry = tmp_path / 'kadry'
     kandidaty = {'кресло': []}
