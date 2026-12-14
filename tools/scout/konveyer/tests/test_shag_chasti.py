@@ -324,3 +324,16 @@ def test_platnyj_drajver_ne_nasleduet_chuzhoj_slot(tmp_path, monkeypatch):
     S.zapusk_po_umolchaniyu(['slot', '--apply'], str(tmp_path / 'a.log'), env, str(tmp_path))
     S.zapusk_po_umolchaniyu(['drajver', '--stop-only'], str(tmp_path / 'a.log'), env, str(tmp_path))
     assert vyzovy == [{'X': '1'}, env] and env['HEAVY_SLOT_HELD'] == '123'
+
+
+@pytest.mark.parametrize('stopped_by, est, net', [('stopped_outside', 'не дошёл: машины погашены', 'не отдал метки'), ('no_machine', 'PartLLM не отдал метки', 'машины погашены')])
+def test_pachku_pogasili_snaruzhi_ne_doshyol(tmp_path, stopped_by, est, net):
+    t = _tovar(tmp_path)
+
+    def zapusk(cmd, log, env=None, cwd=None):
+        if '--stop-only' in cmd:
+            return 0
+        json.dump({'stopped_by': stopped_by, 'cost_usd_est': 0, 'jobs': {}}, open(os.path.join(cmd[cmd.index('--out') + 1], 'summary-g.json'), 'w'))
+        return 1
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=zapusk)).proverit()
+    assert r.status == 'ne_provereno' and est in r.prichina and net not in r.prichina

@@ -91,3 +91,9 @@ def test_kod_pervym_slovom_i_ponyaten_povtoru():
 
 def test_prichina_staraya_obertka_i_kod_v_chislah_rezultata():
     assert G._prichina([{'stopped_by': 'pull_slow', 'jobs': []}], [], 1, log(''), N).startswith('net_mashiny:')
+
+
+def test_gruppu_pogasili_snaruzhi_ne_doshyol():
+    """Группу остановили снаружи (`stopped_outside`): товар без формы помечен «не дошёл: машины погашены», код — net_mashiny (повтор заданием)."""
+    kod, pr = kod_i_tekst([{'stopped_by': 'stopped_outside', 'jobs': {}}])
+    assert kod == 'net_mashiny' and pr.startswith('net_mashiny: не дошёл: машины погашены')
