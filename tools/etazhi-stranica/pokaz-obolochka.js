@@ -157,7 +157,8 @@ function drawCard() {
   $('face').style.backgroundImage = `url("${a.foto}")`;
   $('face').setAttribute('aria-label', t('agent'));
   const tel = el('button', {class: 'big soft', text: t('phone'), onclick: e => { const n = L(a, 'tel'); e.target.replaceWith(el('a', {class: 'big soft', href: 'tel:' + n.replace(/[^+\d]/g, ''), text: n})); }});
-  $('card').replaceChildren(el('div', {class: 'who'}, el('i', {style: photo}), el('div', {}, el('b', {text: L(a, 'imya')}), el('span', {text: t('agent')}))),
+  const zakr = el('button', {class: 'zakr', type: 'button', text: '✕', 'aria-label': t('zakryt'), onclick: () => { $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); }});
+  $('card').replaceChildren(zakr, el('div', {class: 'who'}, el('i', {style: photo}), el('div', {}, el('b', {text: L(a, 'imya')}), el('span', {text: t('agent')}))),
     el('a', {class: 'big fill', href: 'mailto:' + a.mail, text: t('contact')}), tel);
 }
 

@@ -52,7 +52,9 @@ button,.sel li{-webkit-tap-highlight-color:transparent}
 .face{position:absolute;right:30px;bottom:44px;width:68px;height:68px;border-radius:50%;border:5px solid #fff;background:#ddd center/cover;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 .face::after{content:"";position:absolute;right:-3px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#2fb866;border:2px solid #fff}
 .card{position:absolute;right:24px;bottom:124px;width:349px;max-width:calc(100% - 32px);background:#fff;border-radius:14px;padding:12px;box-shadow:0 10px 36px rgba(0,0,0,.28);z-index:3}
-.who{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.who{display:flex;gap:10px;align-items:center;margin-bottom:8px;padding-right:30px}
+.zakr{position:absolute;top:6px;right:6px;width:32px;height:32px;border:0;border-radius:50%;background:none;color:var(--gr);font-size:17px;line-height:1;cursor:pointer}
+.zakr:hover{background:#f1efea}
 .who i{width:54px;height:54px;border-radius:50%;background:#ddd center/cover;flex:none}
 .who b{display:block;font-weight:500;font-size:15px}
 .who span{color:var(--gr)}
