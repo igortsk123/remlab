@@ -374,7 +374,8 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
     for s in (a, b):
         s.pop('_about')
     dop = b.pop('dop')
-    assert dop == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1} and 'dop' not in a   # настройки конвейера — не расхождение шагов
+    assert dop == {'cvet_tolko_po_chastyam': True, 'cvet_odin_cvet_bez_chastej': True, 'chasti_gruppa': 'trial-parts-partllm-k4', 'ploshchadka': 'clore', 'clore_konvejer': 'k4', 'clore_mashin': 1}   # настройки конвейера — не расхождение шагов
+    assert set(a.pop('dop', {})) <= {'chasti_gruppa'}                   # у к1 настроек нет, кроме своей группы Salad — она законна у каждого конвейера (директор 14.12)
     b.pop('_dop')
     b['poryadok'].remove('chasti')                                      # шаг chasti (части PartLLM) — только в k3/k4; у shagi.json (к1) его нет (директор 13.12)
     b['shagi'].pop('chasti')
