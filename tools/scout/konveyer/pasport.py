@@ -288,8 +288,13 @@ class Pasport:
                   'vyhod': vyhod, 'vremya_s': round(float(rez.vremya_s), 3), 'dollary': round(float(rez.dollary), 6)}
         if dannye_sha:
             novaya['dannye_sha'] = dannye_sha
-        izmenilos = staraya is None or staraya['status'] != novaya['status'] or \
-            {k: v[1] for k, v in (staraya.get('vyhod') or {}).items()} != {k: v[1] for k, v in vyhod.items()}
+        bylo = {k: v[1] for k, v in ((staraya or {}).get('vyhod') or {}).items()}
+        stalo = {k: v[1] for k, v in vyhod.items()}
+        for k, sha in stalo.items():          # шаг раньше не объявлял файл выходом, но писал его sha в числа: то же содержимое — не «другой результат»
+            prezhnij = str(((staraya or {}).get('chisla') or {}).get(f'sha_{k}') or '')
+            if k not in bylo and prezhnij and sha.startswith(prezhnij):
+                bylo[k] = sha
+        izmenilos = staraya is None or staraya['status'] != novaya['status'] or bylo != stalo
         snyato = self.snyat_posle(imya, poryadok, prichina=f'шаг {imya} дал другой результат') if izmenilos else []
         if staraya is None:
             self.d['shagi'].append(novaya)

@@ -40,12 +40,41 @@ def _metka(x: dict, kontekst) -> str:
     return K.sha_dannyh({'rgba': K.sha_fayla(x['rgba']), **vneshnij_vhod(x['tovar'], kontekst)})
 
 
+def _cela(dst: str) -> bool:
+    """Файл формы на месте и тот же, что скачан. Пропал или испорчен — кладём назад из скачанного оригинала (тот же файл, бесплатно)."""
+    try:
+        with open(dst + '.vhod.json', encoding='utf-8') as f:
+            o = json.load(f)
+    except (OSError, ValueError):
+        return False
+    iz = str(o.get('iz') or '')
+    original = K.sha_fayla(iz) if os.path.isfile(iz) else None
+    sha = o.get('sha') or original                                # старые отметки без sha — сверяем с оригиналом
+    if os.path.isfile(dst) and (sha is None or K.sha_fayla(dst) == sha):
+        return True
+    if original is None or original != sha:
+        return False
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(iz, dst)
+    return True
+
+
 def _gotovaya(dst: str, metka: str) -> bool:
     try:
         with open(dst + '.vhod.json', encoding='utf-8') as f:
-            return os.path.isfile(dst) and json.load(f)['metka'] == metka
+            svoya = json.load(f)['metka'] == metka
     except (OSError, ValueError, KeyError):
         return False
+    return svoya and _cela(dst)
+
+
+def dop_vhod(tovar, kontekst):
+    """Уже посчитанная форма пропала и из оригинала не вернулась → другой хеш входа, шаг идёт снова (и у старых паспортов, где файл не объявлен выходом).
+    Форма на месте или ещё не считалась — в хеш не входит ничего: готовые товары не пересчитываются."""
+    if getattr(tovar, 'papka', None) and KD.est(tovar):
+        return None
+    dst = put_formy(tovar, kontekst)
+    return {'forma_propala': True} if os.path.isfile(dst + '.vhod.json') and not _cela(dst) else None
 
 
 def _pustyshki(papka: str, pachka: list) -> str:
@@ -59,7 +88,7 @@ def _pustyshki(papka: str, pachka: list) -> str:
 
 def _proshla(x: dict, dst: str) -> K.Rezultat:
     d = round(x['dollary'], 4)
-    return K.Rezultat(status='proshla', dollary=d, chisla={'dollary': d, 'sha_forma_t2': K.sha_fayla(dst)[:16]})
+    return K.Rezultat(status='proshla', dollary=d, vyhod={'forma_t2': dst}, chisla={'dollary': d, 'sha_forma_t2': K.sha_fayla(dst)[:16]})
 
 
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
@@ -112,7 +141,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
                 os.makedirs(os.path.dirname(x['dst']), exist_ok=True)
                 shutil.copyfile(hits[-1], x['dst'])
                 with open(x['dst'] + '.vhod.json', 'w', encoding='utf-8') as f:
-                    json.dump({'metka': x['metka'], 'iz': hits[-1]}, f, ensure_ascii=False)
+                    json.dump({'metka': x['metka'], 'iz': hits[-1], 'sha': K.sha_fayla(x['dst'])}, f, ensure_ascii=False)
                 x['est'] = True
         return vsego
 

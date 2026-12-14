@@ -147,3 +147,68 @@ def test_vorker_sdvigaet_zerno_grafa_tolko_u_peredelki():
     kak_v_fajle = w['comfy_vbmv_graph']('x')['27']['inputs']['seed']
     assert zerno({}) == zerno({'seed': 42}) == zerno({'seed': 43}) == kak_v_fajle
     assert zerno({'seed': 44}) == kak_v_fajle + 1
+
+
+# ---------- 9: форма к5 — выход шага ----------
+
+def _k5(tmp_path):
+    from tools.scout.konveyer import shag_forma_k5 as F5
+    vyrezki = tmp_path / 'vyrezki'
+    vyrezki.mkdir()
+    (vyrezki / 'inputs.json').write_text(json.dumps({NOMER: {'role': 'стул'}}), encoding='utf-8')
+    zapuski = []
+
+    def zapusk(cmd, log, env, cwd):
+        if '--out' in cmd and '--stop-only' not in cmd:
+            zapuski.append(cmd)
+            out = cmd[cmd.index('--out') + 1]
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, K_ + '-clean-official-x2.sdecim.glb'), 'wb') as f:
+                f.write(b'forma')
+        return 0
+
+    t = _tovar(tmp_path)
+    rgba = os.path.join(t.papka, 'rgba.png')
+    with open(rgba, 'wb') as f:
+        f.write(b'png')
+    t.fayly = {'rgba': rgba}
+    kont = K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=1.0, dop={'vyrezki': str(vyrezki), 'ploshchadka': 'clore', 'clore_konvejer': 'k5', 'zapusk': zapusk})
+    return F5, t, kont, zapuski
+
+
+def _chitat(put):
+    with open(put, 'rb') as f:
+        return f.read()
+
+
+def test_forma_k5_obyavlena_vyhodom_shaga(tmp_path):
+    F5, t, kont, zapuski = _k5(tmp_path)
+    assert F5.dop_vhod(t, kont) is None                                   # ещё не считалась — в хеш не входит
+    r = F5.run_paket([t], kont)[NOMER]
+    r.proverit()
+    assert r.vyhod == {'forma_t2': F5.put_formy(t, kont)} and F5.dop_vhod(t, kont) is None
+
+
+@pytest.mark.parametrize('beda', ['udalyon', 'isporchen'])
+def test_propavshaya_forma_k5_vozvrashchaetsya_iz_originala_besplatno(tmp_path, beda):
+    F5, t, kont, zapuski = _k5(tmp_path)
+    F5.run_paket([t], kont)
+    dst = F5.put_formy(t, kont)
+    if beda == 'udalyon':
+        os.remove(dst)
+    else:
+        with open(dst, 'wb') as f:
+            f.write(b'obryvok')
+    assert F5.dop_vhod(t, kont) is None and _chitat(dst) == b'forma' and len(zapuski) == 1
+
+
+def test_formu_k5_ne_vernut_vhod_shaga_drugoj_i_ona_zakazyvaetsya_snova(tmp_path):
+    F5, t, kont, zapuski = _k5(tmp_path)
+    F5.run_paket([t], kont)
+    dst = F5.put_formy(t, kont)
+    with open(dst + '.vhod.json', encoding='utf-8') as f:
+        os.remove(json.load(f)['iz'])
+    os.remove(dst)
+    assert F5.dop_vhod(t, kont) == {'forma_propala': True}
+    assert F5.run_paket([t], kont)[NOMER].status == 'proshla' and len(zapuski) == 2 and _chitat(dst) == b'forma'
+    assert F5.dop_vhod(t, kont) is None
