@@ -24,6 +24,7 @@ import html
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -354,6 +355,37 @@ def collapse_variants(rows: list) -> list:
     return out
 
 
+def sluzhba_ne_otkroet(puti: list, kesh: str) -> dict:
+    """{путь: причина} — модели, которые служба фото не откроет: в галерею их не кладём (из неё везут на прод и `batch_show`, и перекраска — мимо ворот
+    `mesh_publish`). Отдельным процессом, пачками; нет ответа — тоже не кладём. Открывшиеся помним по размеру и времени файла: сборка идёт каждый цикл."""
+    try:
+        with open(kesh, encoding='utf-8') as f:
+            pomnyu = json.load(f)
+    except (OSError, ValueError):
+        pomnyu = {}
+    metka = {p: [os.path.getsize(p), os.stat(p).st_mtime_ns] for p in puti if os.path.isfile(p)}
+    novye = sorted(p for p in metka if pomnyu.get(p) != metka[p])
+    zagruzchik = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mesh_render.py')
+    ploho = {}
+    for n in range(0, len(novye), 40):
+        pachka = novye[n:n + 40]
+        try:
+            vyvod = subprocess.run([sys.executable, zagruzchik, '--proverit', *pachka], capture_output=True, text=True, timeout=1800).stdout
+        except subprocess.TimeoutExpired:
+            vyvod = ''
+        otvet = dict(ln.split('\t', 1) for ln in vyvod.splitlines() if '\t' in ln)
+        for p in pachka:
+            prichina = otvet.get(p, 'проверка загрузчиком не ответила')
+            if prichina:
+                ploho[p] = prichina
+            else:
+                pomnyu[p] = metka[p]
+        with open(kesh + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(pomnyu, f)
+        os.replace(kesh + '.tmp', kesh)
+    return ploho
+
+
 def build() -> str:
     rows = []
     # СПИСОК ОТБОРА (13.10). Без него галерея копирует ВЕСЬ склад мешей: 4 222 модели ≈ 25 ГБ, и
@@ -417,7 +449,13 @@ def build() -> str:
         print(f'[галерея] выбор файла: по привязке {n_b} / по mtime {n_m} / крашеных {n_p} / нет ничего {none} '
               f'(по mtime: нет строки привязки {no_row}, файл привязки не годен для показа {n_m - no_row}; '
               f'отказы привязки {bad or "—"})', flush=True)
-    for d in [e['dir'] for e in entries if chosen.get(e['sku']) == e['dir']]:
+    vybrannye = [e['dir'] for e in entries if chosen.get(e['sku']) == e['dir']]
+    os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
+    ploho = sluzhba_ne_otkroet([os.path.join(d, 'model.glb') for d in vybrannye], OUT.rstrip('/') + '-proverka.json')
+    if ploho:
+        print(f'WARN:gallery_build: служба фото не откроет {len(ploho)} моделей — в галерею не кладу: '
+              + '; '.join(f'{os.path.basename(os.path.dirname(p))} ({w[:80]})' for p, w in sorted(ploho.items())[:5]), flush=True)
+    for d in vybrannye:
         man = mans[d]
         model_src = os.path.join(d, 'model.glb')
         sku = man['sku'].replace(':', '_')
@@ -430,6 +468,10 @@ def build() -> str:
             if not os.path.exists(s):
                 continue
             t = os.path.join(item_dir, f)
+            if s in ploho:
+                if os.path.exists(t) and os.path.getsize(t) == os.path.getsize(s) and os.path.getmtime(t) >= os.path.getmtime(s):
+                    os.replace(t, t + '.ne-otkroetsya')     # эта же негодная модель уже лежит с прошлой сборки: везти нечего
+                continue
             if os.path.exists(t) and os.path.getmtime(t) >= os.path.getmtime(s) \
                     and os.path.getsize(t) == os.path.getsize(s):
                 continue
@@ -442,6 +484,10 @@ def build() -> str:
             pbr = {'status': v.get('status') or '—', 'problems': []}
         except Exception:  # noqa: BLE001 — приёмки ещё не было: страница важнее статуса
             pbr = {'status': 'не принят', 'problems': []}
+        if model_src in ploho:                              # в карточке — только то, что реально лежит в галерее (прежняя годная)
+            model_src = os.path.join(item_dir, 'model.glb')
+            if not os.path.exists(model_src):
+                continue
         rows.append({'sku': sku, 'man': man, 'pbr': pbr,
                      'ver': int(os.path.getmtime(model_src)), 'glb_sha': (glb_sha(model_src) or '')[:16] or None})
 

@@ -30,6 +30,21 @@ def test_bez_klyucha_pachka_ne_nachinaetsya(tmp_path, capsys, monkeypatch, pusti
     assert R.main(_argv(tmp_path, '--suho', '--shagi', cfg)) == 0
 
 
+def test_bez_gltfpack_pachka_ne_nachinaetsya(tmp_path, capsys, monkeypatch, pustili):
+    """Нет программы — сбой машины: отказ до первого шага, а не «на глаз» у всех товаров (советник 14.12)."""
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(R.__file__), '..'))
+    import mesh_rovno_razmer as RR
+    monkeypatch.setattr(R, 'klyuch_shlyuza_est', lambda: True)
+    monkeypatch.setattr(RR, 'GLTFPACK', str(tmp_path / 'net-takoj-gltfpack'))
+    cfg = os.path.join(os.path.dirname(R.__file__), 'shagi.json')
+    assert R.main(_argv(tmp_path, '--suho', '--shagi', cfg)) == 2 and not pustili
+    assert 'нет программы gltfpack' in capsys.readouterr().err and not (tmp_path / 'p').exists()
+    monkeypatch.setattr(RR, 'GLTFPACK', sys.executable)                  # любой запускаемый файл: проверка только о наличии
+    assert R.main(_argv(tmp_path, '--suho', '--shagi', cfg)) == 0
+
+
 def test_net_klyucha_svoya_prichina_i_vosklicanie():
     shagi = {'pered_vlm': [{'prichina': 'нейросеть недоступна: SystemExit: нет VERCEL_AI_GATEWAY_KEY — см. …'}]}
     rez = K.ne_provereno('глазом: перёд спорный')

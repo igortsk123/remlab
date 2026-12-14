@@ -253,7 +253,11 @@ def main() -> int:
     # до 186 за один заход. Индекс теперь не копируется, а пересобирается по тому, что реально
     # лежит на сервере, — такой способ не умеет терять записи.
     if rooms_only:
-        plohie = ne_otkroet_sluzhba(room_ids)
+        try:
+            plohie = ne_otkroet_sluzhba(room_ids)
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            print(f'WARN:mesh_publish: проверить модели загрузчиком не вышло ({str(e)[:160]}) — на прод ничего не везу', flush=True)
+            return 0
         room_ids = [i for i in room_ids if i not in plohie]
         code, out = rsync_rooms(room_ids)
     else:
