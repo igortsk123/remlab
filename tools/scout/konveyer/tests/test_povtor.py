@@ -385,6 +385,13 @@ def test_zerno_k3_u_pokrashennogo_seed_pokraski_ne_zerno_formy():
     assert V.reshit(d, KTX).rychag != 'zerno_plus1'
 
 
+def test_k3_brak_formy_bez_mv_a_drugoe_foto():
+    d = pasp(prichina='дыра в боковине')
+    assert V.reshit(d, KTX).rychag == 'mv'                                          # контроль: не к3 — «несколько фото»
+    d['gen'] = {'vetka': 'hunyuan-forma + pixal3d-mv-texturing', 'seed': 12345}
+    assert V.reshit(d, KTX).rychag == 'drugoe_foto'
+
+
 def test_zerno_k3_sveryaetsya_s_shagom():
     from tools.scout.konveyer import shag_gen_k3
     assert V.ZERNO_FORMY_K3 == shag_gen_k3.SEED_FORMY

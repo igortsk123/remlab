@@ -190,6 +190,8 @@ def sostoyanie(pasport: dict) -> dict:
 
 def mv_dostupen(pasport: dict, st: dict) -> bool:
     put = pasport.get('put') or {}
+    if str((pasport.get('gen') or {}).get('vetka') or '').startswith('hunyuan-forma'):    # к3 делает форму по одному фото: «mv» взял бы готовую форму — платная покраска на том же дефекте
+        return False
     return (not st['mv_byl']) and (not put.get('vrashchayushcheesya')) and int(put.get('rakursov_raznyh') or 0) >= 2
 
 
