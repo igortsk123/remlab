@@ -344,10 +344,11 @@ mp = tempfile.mkdtemp(prefix='cd-')
 ok('образ 17,4 ГиБ: по замеру входа не успевает за 3 мин — не берём, хоть и дешевле; без предела берём дешёвый',
    D.vybrat_server([bystryj, medlennyj], papka=mp, obraz_gib=17.4, za_min=3)['id'] == 31 and D.vybrat_server([bystryj, medlennyj], papka=mp)['id'] == 32,
    str([D.vhod_mbit(x)['vhod'] for x in (bystryj, medlennyj)]))
-r = seriya(zagruzka_s=10 ** 9, predel_min=10)
+r = seriya(zagruzka_s=10 ** 9, predel_min=9)
 ceny = {s['id']: D.CA.cena_v_sutki(s) / 24.0 for s in r.c.marketplace()}
 minut = (r.a.popytki[0]['usd'] - D.KOMISSIYA_USD) / ceny[r.a.popytki[0]['server']] * 60
-ok('свой предел 10 мин вместо общих 30: не встала — сняли около 10-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 9 <= minut <= 13,
+ok('предел частей в настройках — 9 мин: заказ короче 10 мин без комиссии Clore', D.nastrojki()['chasti_zagruzka_max_min'] == 9 == D.CHASTI_ZAGRUZKA_MIN)
+ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 8 <= minut < 10,
    f'{r.servery} {minut:.1f}')
 ok('за короткий предел в общий чёрный список не пишем', not set(r.servery) & set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
 bez_ceny = dict(server(33), price={})
