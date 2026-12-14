@@ -20,6 +20,7 @@ import os
 import shutil
 import threading
 import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -28,6 +29,7 @@ _MEMO: dict = {}          # путь → ((размер, mtime_ns), sha)
 _FULL_MEMO: dict = {}     # то же, полный sha256
 _INDEX: dict | None = None
 _ENV_MEMO: dict = {}
+_REG: dict = {}           # реестр мешей: путь → (mtime_ns, записи)
 
 
 def _public() -> str:
@@ -108,23 +110,70 @@ def full_sha(path: str) -> str:
     return sha
 
 
+def published_sha(sid: str) -> str:
+    """Отпечаток ОПУБЛИКОВАННОЙ модели из реестра мешей (`data/flat3d/runtime-meshes.json`, `src_sha` = исходник + рецепт) — тот же, что стоит в `?v=` у 3D; нет записи — ''."""
+    p = os.environ.get('SCENE_INPUTS_RUNTIME') or os.path.join(REPO, 'data', 'flat3d', 'runtime-meshes.json')
+    try:
+        mt = os.stat(p).st_mtime_ns
+        with _LOCK:
+            hit = _REG.get(p)
+        if not hit or hit[0] != mt:
+            with open(p, encoding='utf-8') as f:
+                hit = (mt, json.load(f).get('meshes') or {})
+            with _LOCK:
+                _REG[p] = hit
+    except (OSError, ValueError, AttributeError):
+        return ''
+    return str((hit[1].get(sid) or {}).get('src_sha') or '')
+
+
+def _fetch(sid: str, tmp: str) -> bool:
+    """Модель с сайта (машина без галереи): тот же адрес, что у загрузки службы."""
+    base = os.environ.get('MESH_HTTP', 'https://remont-lab.online/test/mesh-pilot10')
+    try:
+        req = urllib.request.Request(f'{base}/{sid}/model.glb', headers={'User-Agent': 'remlab-build'})
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
+            shutil.copyfileobj(r, f)
+        return os.path.getsize(tmp) > 1000
+    except (OSError, ValueError):
+        return False
+
+
 def sync_mesh(sid) -> None:
-    """МОДЕЛЬ СМЕНИЛАСЬ — КЭШ БЕРЁТ НОВУЮ (директор 14.12): кэш мешей сам не перекачивается никогда, и снимок рисовал старую модель (14.12: 3 модели из 143
-    расходились с сайтом). Источник — галерея (то, что отдаёт сайт): её файл есть и отличается от кэша по размеру или sha — кладём поверх, подменой. Нет модели
-    в галерее или в кэше — ничего не делаем."""
+    """МОДЕЛЬ СМЕНИЛАСЬ — КЭШ БЕРЁТ НОВУЮ (директор 14.12: кэш сам не перекачивался никогда, снимок рисовал старую модель). «Новая в 3D» = «новая на снимке»:
+    у модели есть запись в реестре мешей — кэш следит за её отпечатком (отметка `<sid>.reg` рядом с файлом; сменился — берём заново: галерея, нет её — сайт),
+    непубликованное из галереи не берём. Записи нет (3D грузит исходник) — следим за галереей: размер и sha. В кэше модели нет — ничего не делаем."""
     sid = str(sid or '')
     if not sid or '/' in sid or sid.startswith('.'):
         return
     src, dst = os.path.join(_gallery_dir(), sid, 'model.glb'), os.path.join(_mesh_cache_dir(), sid + '.glb')
-    tmp = f'{dst}.tmp-{os.getpid()}-{threading.get_ident()}'
+    if not os.path.isfile(dst):
+        return
+    tmp, mark = f'{dst}.tmp-{os.getpid()}-{threading.get_ident()}', dst[:-4] + '.reg'
+    reg = published_sha(sid)
     try:
-        if not (os.path.isfile(src) and os.path.isfile(dst) and os.path.getsize(src) > 1000):
+        have_src = os.path.isfile(src) and os.path.getsize(src) > 1000
+        if reg:
+            if os.path.isfile(mark):
+                with open(mark, encoding='utf-8') as f:
+                    if f.read() == reg:
+                        return
+        elif not have_src:
             return
-        if os.path.getsize(src) == os.path.getsize(dst) and file_sha(src) == file_sha(dst):
-            return
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dst)
+        if have_src:
+            if os.path.getsize(src) != os.path.getsize(dst) or file_sha(src) != file_sha(dst):
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+        else:
+            if not _fetch(sid, tmp):
+                return                                      # сеть не ответила — старая модель и без отметки: следующий заказ повторит
+            os.replace(tmp, dst)
+        if reg:
+            with open(mark, 'w', encoding='utf-8') as f:
+                f.write(reg)
     except OSError:
+        pass
+    finally:
         if os.path.isfile(tmp):
             os.remove(tmp)
 

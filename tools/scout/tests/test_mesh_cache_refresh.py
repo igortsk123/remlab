@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Кэш мешей службы рендера берёт новую модель из галереи (директор 14.12: снимок рисовал старую модель). Без сети и пакетов."""
 import hashlib
+import json
 import os
 import sys
 import tempfile
 
 tmp = tempfile.TemporaryDirectory()
+os.environ['SCENE_INPUTS_RUNTIME'] = os.path.join(tmp.name, 'runtime.json')
 os.environ['SCENE3D_CACHE'] = os.path.join(tmp.name, 'cache')
 os.environ['SCENE_INPUTS_GALLERY'] = os.path.join(tmp.name, 'gallery')
 os.environ['SCENE_INPUTS_INDEX'] = os.path.join(tmp.name, 'idx', 'i.json')
@@ -64,5 +66,33 @@ SI.sync_mesh('s5')
 assert not os.path.exists(cache('s5')) and SI.mesh_file('s5') == gallery('s5')
 
 assert sorted(os.listdir(os.environ['SCENE3D_CACHE'])) == ['s1.glb', 's2.glb', 's3.glb', 's4.glb'], 'остались временные файлы'
+
+
+def publish(records: dict, stamp: int) -> None:
+    put(os.environ['SCENE_INPUTS_RUNTIME'], json.dumps({'meshes': {k: {'src_sha': v} for k, v in records.items()}}).encode())
+    os.utime(os.environ['SCENE_INPUTS_RUNTIME'], (stamp, stamp))
+
+
+# есть запись в реестре: кэш следит за опубликованной моделью
+publish({'p1': 'aaaa', 'p2': 'aaaa'}, 1000)
+put(cache('p1'), OLD)
+put(gallery('p1'), NEW)
+assert SI.mesh_sha('p1') == sha(NEW) and read(cache('p1')) == NEW
+put(gallery('p1'), SAME_SIZE)                      # в галерее новее, но не опубликовано — на снимок не берём
+SI.sync_mesh('p1')
+assert read(cache('p1')) == NEW
+publish({'p1': 'bbbb', 'p2': 'aaaa'}, 2000)        # опубликовали — берём
+assert SI.mesh_sha('p1') == sha(SAME_SIZE)
+
+# машина без галереи берёт с сайта; сайт молчит — старая модель остаётся и отметка не ставится
+put(cache('p2'), OLD)
+os.environ['MESH_HTTP'] = 'file://' + os.path.join(tmp.name, 'site')
+SI.sync_mesh('p2')
+assert read(cache('p2')) == OLD and not os.path.exists(cache('p2')[:-4] + '.reg')
+put(os.path.join(tmp.name, 'site', 'p2', 'model.glb'), NEW)
+SI.sync_mesh('p2')
+assert read(cache('p2')) == NEW and read(cache('p2')[:-4] + '.reg') == b'aaaa'
+
+assert not [n for n in os.listdir(os.environ['SCENE3D_CACHE']) if '.tmp-' in n], 'остались временные файлы'
 tmp.cleanup()
-print('passed: 5 случаев')
+print('passed: 9 случаев')
