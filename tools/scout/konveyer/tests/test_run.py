@@ -982,3 +982,17 @@ def test_storony_krovati_v_pasporte_ispravlyayutsya_bez_put(tmp_path, rol, karta
     assert (rz['sh'], rz['g']) == stalo
     R.Sostoyanie(N1, K.Kontekst(d), CFG, tihij)                                                     # следующий прогон без dop
     assert F.kartochka(K.Tovar(N1, papka, {}), K.Kontekst(d, dop={}))['card_cm'] == [float(stalo[0]), 82.0, float(stalo[1])]
+
+
+def test_storony_krovati_v_sukhom_progone_pasport_ne_menyayut(tmp_path):
+    d, zhurnal = str(tmp_path), []
+    papka = K.papka_tovara(d, N1)
+    pas = P.Pasport.otkryt(papka, N1)
+    pas.d['vhod'] = {'razmery': {'sh': 230, 'g': 118, 'v': 82}}
+    pas.zapisat()
+    dop = {'roli': {N1: 'кровать'}, 'razmery': {N1: {'sh': 118, 'g': 230, 'v': 82}}}
+    st = R.Sostoyanie(N1, K.Kontekst(d, dop=dop, suho=True), CFG, zhurnal.append)
+    st.pas.zapisat()                                                                                # шаги сухого прогона паспорт сохраняют — вход и тогда прежний
+    assert P.Pasport.otkryt(papka, N1).d['vhod']['razmery'] == {'sh': 230, 'g': 118, 'v': 82}
+    assert any('исправил бы: Ш 230 → 118.0, Г 118 → 230.0' in s for s in zhurnal), zhurnal
+

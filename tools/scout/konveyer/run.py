@@ -254,10 +254,15 @@ def _popravit_storony_krovati(pas, tovar: K.Tovar, kontekst: K.Kontekst, log) ->
         d = (dop.get('razmery') or {}).get(tovar.nomer) or {}
         verno = (d.get('sh'), d.get('g'))
     novye = RI.storony_krovati(rz, verno)
-    if novye:
-        pas.d['vhod'] = {**pas.d['vhod'], 'razmery': novye}
-        pas.zapisat()
-        log(f'   {tovar.nomer}: стороны кровати в паспорте были переставлены: Ш {rz.get("sh")} → {novye["sh"]}, Г {rz.get("g")} → {novye["g"]}')
+    if not novye:
+        return
+    bylo_stalo = f'Ш {rz.get("sh")} → {novye["sh"]}, Г {rz.get("g")} → {novye["g"]}'
+    if kontekst.suho:                                                          # пробный прогон вход паспорта не меняет (и в памяти: записи шагов сохранили бы его)
+        log(f'   {tovar.nomer}: стороны кровати в паспорте переставлены — исправил бы: {bylo_stalo}')
+        return
+    pas.d['vhod'] = {**pas.d['vhod'], 'razmery': novye}
+    pas.zapisat()
+    log(f'   {tovar.nomer}: стороны кровати в паспорте были переставлены: {bylo_stalo}')
 
 
 class Sostoyanie:
