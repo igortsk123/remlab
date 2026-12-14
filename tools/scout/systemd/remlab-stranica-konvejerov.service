@@ -1,0 +1,23 @@
+# СТОРОЖ СТРАНИЦЫ КОНВЕЙЕРОВ (директор 14.12): раз в 30 мин смотрит, менялись ли паспорта и решения, и пересобирает страницу
+# (сборка ≈10 мин, ≈280 МБ, меньше половины ядра; в покое почти ничего). Пользовательский юнит pakar (linger включён), работает из основной копии.
+# --chasov 24 + Restart=always: раз в сутки перезапускается сам и берёт свежий код. Ставить ТОЛЬКО по слову владельца:
+#   cp ~/igor/remlab/tools/scout/systemd/remlab-stranica-konvejerov.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now remlab-stranica-konvejerov
+# Ручной сторож (T-20261213-publik/storozh.py) перед этим остановить. Журнал: journalctl --user -u remlab-stranica-konvejerov
+[Unit]
+Description=remlab: сторож страницы конвейеров (пересборка и выкладка при переменах)
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/igor/remlab
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1
+# выкладка ходит по ssh ключом из ~/.ssh, как у ручного сторожа
+UnsetEnvironment=SSH_AUTH_SOCK
+ExecStart=%h/venvs/scout/bin/python -u -B -m tools.scout.konveyer.stranica_konvejerov --vyhod /mnt/hdd/remlab-logs/T-20261212-konvejery/stranica --publikovat --sledit 30 --chasov 24 --bez-slota
+Restart=always
+RestartSec=60
+Nice=10
+MemoryMax=4G
+
+[Install]
+WantedBy=default.target

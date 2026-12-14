@@ -1348,7 +1348,7 @@ def otpechatok(nastrojka: dict) -> tuple:
 
 def sledit(a, run=subprocess.run, spat=time.sleep) -> None:
     """Каждые `a.sledit` минут: источники изменились — пересобрать отдельным запуском под heavy-slot (сам сторож слот не держит)."""
-    cmd = [*SLOT, sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
+    cmd = [*([] if getattr(a, 'bez_slota', False) else SLOT), sys.executable, '-m', 'tools.scout.konveyer.stranica_konvejerov', '--vyhod', os.path.abspath(a.vyhod), '--nastrojka', os.path.abspath(a.nastrojka)]
     cmd += ['--bez-szhatiya'] * a.bez_szhatiya + ['--publikovat'] * a.publikovat
     konec, byl = time.time() + a.chasov * 3600, None
     while time.time() <= konec:
@@ -1382,6 +1382,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--publikovat', action='store_true')
     ap.add_argument('--sledit', type=int, help='пересобирать при изменении источников, проверяя каждые МИН минут')
     ap.add_argument('--chasov', type=float, default=8.0)
+    ap.add_argument('--bez-slota', action='store_true', help='сборка сторожа без heavy-slot (директор 13.12): страница лёгкая и не должна ждать очереди')
     a = ap.parse_args(argv)
     if a.sledit:
         sledit(a)

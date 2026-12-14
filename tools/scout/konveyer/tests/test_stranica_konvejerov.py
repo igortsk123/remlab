@@ -308,6 +308,32 @@ def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe
     assert os.path.isfile(os.path.join(SK.REPO, SK.SLOT[1]))
 
 
+def test_sluzhba_storozha_zapuskaet_stranicu_bez_slota_i_s_publikaciej(tmp_path, monkeypatch):
+    """Директор 14.12: сторож, запущенный руками, сам кончался через 10 часов — служба живёт постоянно. Юнит разбирается самой программой."""
+    with open(os.path.join(SK.REPO, 'tools/scout/systemd/remlab-stranica-konvejerov.service'), encoding='utf-8') as f:
+        stroki_yunita = f.read().splitlines()
+    assert 'Restart=always' in stroki_yunita and any(x.startswith('MemoryMax=') for x in stroki_yunita)
+    args = next(x for x in stroki_yunita if x.startswith('ExecStart=')).split(' -m tools.scout.konveyer.stranica_konvejerov ')[1].split()
+    vzyat = []
+    monkeypatch.setattr(SK, 'sledit', vzyat.append)
+    assert SK.main(args) == 0
+    a = vzyat[0]
+    assert a.bez_slota and a.publikovat and a.sledit == 30 and a.vyhod.endswith('T-20261212-konvejery/stranica')
+
+    put = tmp_path / 'n.json'
+    put.write_text(json.dumps(nastrojka(tmp_path)), encoding='utf-8')
+    vyzovy = []
+    monkeypatch.undo()
+    b = SimpleNamespace(vyhod=str(tmp_path / 'out'), nastrojka=str(put), sledit=1, chasov=1, bez_szhatiya=False, publikovat=True, bez_slota=True)
+
+    def spat(_):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        SK.sledit(b, run=lambda cmd, **k: vyzovy.append(cmd) or SimpleNamespace(returncode=0), spat=spat)
+    assert vyzovy and 'tools/ops/heavy-slot.sh' not in vyzovy[0] and vyzovy[0][0] == sys.executable, vyzovy
+
+
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
