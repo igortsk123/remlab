@@ -68,6 +68,30 @@
     }
   });
 
+  // Панель /demo у выделенного предмета меняет товар прямо в 3D — оболочке докладываем, чтобы колонка и сумма не врали.
+  var sostav = {kom: null, msid: []}, vydelen = false, panel = false;
+  function sverit() {
+    var v = allVariants()[cur];
+    if (!v || typeof vwItemAt !== 'function') return;
+    var kom = roomIdOf(v), n = items.length + (v.decor || []).length, byl = sostav.kom === kom ? sostav.msid : [], stal = [];
+    for (var i = 0; i < n; i++) {
+      var it = vwItemAt(i), sku = it && skuOf(it);
+      stal[i] = sku && sku.msid ? String(sku.msid) : '';
+      if (!byl[i] || !stal[i] || byl[i] === stal[i]) continue;
+      var c = vwCardInfo(it);                              // имя и снимок — как в строке самой страницы (на языке показа)
+      window.parent.postMessage({type: 'predmet', komnata: kom, tip: baseRole(it.role), byl: byl[i],
+        tovar: {msid: stal[i], name: c.name, img: c.img || sku.img, price: +sku.price || 0, url: sku.url || '', shop: sku.shop || ''}}, location.origin);
+    }
+    sostav = {kom: kom, msid: stal};
+  }
+  function okna() {                                        // выделение и окно выбора замены — оболочке убрать своё с дороги
+    var v = typeof VW !== 'undefined' && VW.sel != null && okno();
+    if (v !== vydelen) { vydelen = v; if (v) window.parent.postMessage({type: 'vydelen'}, location.origin); }
+    var sh = document.getElementById('sheet'), ic = document.getElementById('itemCard');
+    var p = !!((sh && sh.classList.contains('open')) || (ic && ic.offsetWidth));
+    if (p !== panel) { panel = p; window.parent.postMessage({type: 'panel', open: p}, location.origin); }
+  }
+
   var skazano = false;
   setInterval(function () {
     if (!ready()) return;
@@ -76,6 +100,7 @@
       var gg = gruppy();
       if (gg.length) { spisok = true; window.parent.postMessage({type: 'otdelka-spisok', gruppy: gg}, location.origin); }
     }
+    sverit(); okna();
     otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
     if (zamena.length) {
       zamena.splice(0).forEach(function (d) {

@@ -6,7 +6,7 @@
 .pokaz-vid #vRooms,
 .pokaz-vid #shot .vmodes,
 .pokaz-vid #shot .vprice,
-.pokaz-vid #vpins,
+.pokaz-vid #vpins > :not(.vacts):not(.vcarry),   /* ценники спрятаны; панель выделенного предмета и перенос — как на /demo */
 .pokaz-vid #vside,
 .pokaz-vid #vkTop,
 .pokaz-vid #vkRooms,

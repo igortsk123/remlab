@@ -94,6 +94,22 @@ function recolor(x, c) {              // тот же товар в другом 
   zamenit3d(x); draw();
 }
 
+function prinyat(d) {                 // товар сменили в самой 3D (панель у предмета) — та же строка колонки
+  const r = D.komnaty.find(k => k.id === d.komnata), n = d.tovar;
+  if (!r || !n) return;
+  const list = items(r), msid = String(n.msid);
+  const x = list.find(v => String(v.msid) === String(d.byl)) || list.find(v => v.tip === d.tip);
+  if (!x || String(x.msid) === msid) return;
+  const zapas = (x.zamena || []).find(v => String(v.msid) === msid), cvet = (x.cveta || []).find(v => String(v.msid) === msid);
+  if (zapas) Object.assign(x, Object.fromEntries(['msid', 'name', 'name_en', 'name_ru', 'shop', 'price', 'img', 'url', 'cveta'].filter(k => k in zapas).map(k => [k, zapas[k]])));
+  else {
+    Object.assign(x, {msid: n.msid, name: n.name, name_ru: n.name, name_en: n.name, price: n.price, img: n.img, url: n.url, shop: n.shop || x.shop});
+    if (!cvet) x.cveta = null;
+  }
+  S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};
+  draw();
+}
+
 function swatches(x) {
   if (!x.cveta || !x.cveta.length) return null;
   return el('div', {class: 'dots'}, ...x.cveta.map(c => el('button', {class: 'dot', style: 'background:' + (/^#[0-9a-f]{3,8}$/i.test(c.hex) ? c.hex : '#ccc'), title: c.name, 'aria-label': c.name,
@@ -206,6 +222,9 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     return;
   }
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.sub === 'fin' && S.ekran !== 'rezultat') draw(); return; }
+  if (e.data.type === 'predmet') { prinyat(e.data); return; }
+  if (e.data.type === 'vydelen') { $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
+  if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
   if (e.data.type !== 'komnata') return;
   const i = D.komnaty.findIndex(x => x.id === e.data.id);

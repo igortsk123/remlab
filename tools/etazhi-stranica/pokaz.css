@@ -108,6 +108,8 @@ button,.sel li{-webkit-tap-highlight-color:transparent}
 .app{grid-template-columns:minmax(0,1fr) calc(420px * var(--z))}
 .res{height:calc(100dvh / var(--z))}
 .sheet{max-height:calc(80dvh / var(--z))}
+/* открыт выбор замены внутри 3D — свои кнопки поверх него не держим */
+.view.vybor>:not(iframe){display:none!important}
 @media (max-width:900px){
  body{overflow:auto}
  .app{display:block;height:auto}
