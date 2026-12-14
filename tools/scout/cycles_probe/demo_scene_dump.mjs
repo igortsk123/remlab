@@ -224,8 +224,11 @@ if (extra.export) {
   // потолка) в выгрузку не идёт — иначе накладывается на плиту и даёт серые «треугольники» z-fighting (T-20261117-19/2 п.1, все комнаты).
   // Люстра/плафон (`ceiling:люстра#…`, `Mesh<ceiling:…:lamp`) — не оболочка, их ключ `ceiling` берёт как раньше
   const isShellCeiling = (n) => /^ceiling:[^<:]+<room:/.test(n.chain);
+  // ТЕНЬ СТЫКА (`joint`, `joint-floor:<комната>`, `joint-ceiling:<комната>`; `lib/viewer3d/walk-aim.ts:isShadeOverlay`) — накладка живой 3D: чёрная плоскость,
+  // прозрачная по `alphaMap`. glTF `alphaMap` не переносит → в фото она сплошной ЧЁРНЫЙ потолок (комнаты с контуром: тур /try). Тень стыка Cycles считает сам.
+  const isShade = (n) => /^joint(?:-floor|-ceiling)?(?::|<|$)/.test(n.chain);
   // шторы оболочки — правилом выше (`noCur`, T-20261117-16/3); правило T-19/2 `isShellCurtain` при слиянии поглощено им
-  const pick = info.nodes.filter((n) => n.visible && n.type === 'Mesh' && !noGeom.has(n.slot) && !isShellCeiling(n) && ((n.slot === 'radiator' && !noRad) || (n.chain.includes('curtains') && !noCur) || !keys || keys.some((k) => k === 'rod'
+  const pick = info.nodes.filter((n) => n.visible && n.type === 'Mesh' && !noGeom.has(n.slot) && !isShellCeiling(n) && !isShade(n) && ((n.slot === 'radiator' && !noRad) || (n.chain.includes('curtains') && !noCur) || !keys || keys.some((k) => k === 'rod'
     ? n.chain.includes('fixtures:') && n.min[1] > 2.0 && n.max[1] < 2.69 : k === 'plant' ? n.plant : (n.slot + '|' + n.chain).includes(k)))).map((n) => n.uuid);
   say('выгружаю узлов', pick.length);
   tr('pick');
