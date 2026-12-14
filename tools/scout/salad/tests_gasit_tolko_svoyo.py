@@ -8,7 +8,8 @@ import tempfile
 import types
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
-import remlab_tmp  # noqa: E402,F401  временное теста — на диске, папка убирается при выходе
+import remlab_tmp  # noqa: E402  временное теста — на диске, папка убирается при выходе
+remlab_tmp.use('tests_gasit_tolko_svoyo')
 TMP = tempfile.mkdtemp(prefix="gasit-svoyo-")
 os.environ['SALAD_REUSE_LOCKS'] = os.path.join(TMP, 'locks')
 os.environ['SALAD_HOLDERS_DIR'] = os.path.join(TMP, 'holders')
