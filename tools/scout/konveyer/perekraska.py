@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..')))
@@ -70,27 +71,42 @@ def list_kadrov(gotovye: list, out: str) -> None:
         s.save(f'{out}/kadry-{part // 12 + 1}.png')
 
 
+def _metka(out: str, k: str, pasport: str) -> str:
+    return os.path.join(out, f'{k}_{os.path.basename(os.path.dirname(pasport))}', 'itog.json')
+
+
+def zapisat(metka: str, k: str, it: dict) -> None:
+    os.makedirs(os.path.dirname(metka), exist_ok=True)
+    with open(metka, 'w', encoding='utf-8') as f:
+        json.dump(it, f, ensure_ascii=False, default=str)
+    print(k, os.path.basename(os.path.dirname(metka)), it['статус'], str(it.get('причина'))[:100], it.get('налезание_было'), it.get('налезание_стало'), flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--spisok', required=True)
+    ap.add_argument('--spisok')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--odin', nargs=2, metavar=('K', 'PASPORT'), help='один товар (так main зовёт сам себя)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.odin:
+        try:
+            it = odin(a.odin[0], a.odin[1], a.out)
+        except Exception as e:  # noqa: BLE001 — один товар не валит список
+            it = {'статус': 'сбой', 'причина': f'{type(e).__name__}: {str(e)[:200]}'}
+        zapisat(_metka(a.out, *a.odin), a.odin[0], it)
+        return 0
     for line in open(a.spisok, encoding='utf-8'):
         if not line.strip():
             continue
         k, pasport = line.split()
-        metka = os.path.join(a.out, f'{k}_{os.path.basename(os.path.dirname(pasport))}', 'itog.json')
+        metka = _metka(a.out, k, pasport)
         if os.path.isfile(metka):
             continue
-        try:
-            it = odin(k, pasport, a.out)
-        except Exception as e:  # noqa: BLE001 — один товар не валит список
-            it = {'статус': 'сбой', 'причина': f'{type(e).__name__}: {str(e)[:200]}'}
-        os.makedirs(os.path.dirname(metka), exist_ok=True)
-        with open(metka, 'w', encoding='utf-8') as f:
-            json.dump(it, f, ensure_ascii=False, default=str)
-        print(k, os.path.basename(os.path.dirname(metka)), it['статус'], str(it.get('причина'))[:100], it.get('налезание_было'), it.get('налезание_стало'), flush=True)
+        # отдельным процессом: тяжёлая модель (нехватка памяти) убивает только его, память между товарами освобождается
+        rc = subprocess.run([sys.executable, '-u', os.path.abspath(__file__), '--odin', k, pasport, '--out', a.out]).returncode
+        if not os.path.isfile(metka):
+            zapisat(metka, k, {'статус': 'сбой', 'причина': f'процесс товара умер (rc={rc}; -9 — не хватило памяти)'})
     vse = [(os.path.basename(os.path.dirname(p)), json.load(open(p, encoding='utf-8'))) for p in sorted(glob.glob(a.out + '/*/itog.json'))]
     with open(a.out + '/svod.txt', 'w', encoding='utf-8') as f:
         for imya, it in vse:
