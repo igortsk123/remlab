@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import fcntl
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -148,8 +149,47 @@ def na_karte():
     CO1.mask_net = maska
 
 
+def _sha(put):
+    h = hashlib.sha256()
+    with open(put, 'rb') as f:
+        for kusok in iter(lambda: f.read(1 << 22), b''):
+            h.update(kusok)
+    return h.hexdigest()
+
+
+def skachat_kadry(tovary, kadry_dir, skachat=None, pauza=3.0) -> int:
+    """Кадры, которых нет на месте, узел качает сам по адресам задания и сверяет sha256 с тем, что видели у нас. Не тот байт — задание падает."""
+    if skachat is None:
+        from konveyer import foto_mcp as FM
+        skachat = FM.skachat
+    n = 0
+    for x in tovary:
+        for k in x.get('kadry') or []:
+            put = os.path.join(kadry_dir, klyuch(x['nomer']), k['view'])
+            if os.path.isfile(put) and _sha(put) == k['sha256']:
+                continue
+            for popytka in (1, 2, 3):
+                try:
+                    data = skachat(k['url'])
+                    break
+                except OSError:
+                    if popytka == 3:
+                        raise
+                    time.sleep(pauza * popytka)
+            if hashlib.sha256(data).hexdigest() != k['sha256']:
+                raise RuntimeError(f"{x['nomer']} {k['view']}: по адресу другой файл, чем у нас — нужен запуск с --fajlami")
+            os.makedirs(os.path.dirname(put), exist_ok=True)
+            with open(put, 'wb') as f:
+                f.write(data)
+            n += 1
+    return n
+
+
 def uzel(data_put: str) -> int:
     d = chitat_json(data_put, None)
+    t_kadry = time.time()
+    skachano = skachat_kadry(d['tovary'], d['kadry'])
+    print(f'кадров скачано {skachano} за {time.time() - t_kadry:.0f} с', flush=True)
     ust = postavit(d['gpu'])
     import cutout_origin as CO
     CO.code_version = lambda root=None: d['sha'][:9]            # на узле нет git: версия кода — SHA, по которому приехал код
@@ -198,12 +238,16 @@ def zadanie(a) -> int:
     ryadom = os.path.join(os.path.dirname(kadry), 'raw')          # тот же снимок до обрезки: по нему vhod_mcp видит касание рамки
     for i in range(0, len(nomera), a.po):
         chast = nomera[i:i + a.po]
-        files = []
+        files, po_adresu = [], {}
         for n in chast:
-            files += sorted(f for f in glob.glob(os.path.join(kadry, klyuch(n), '*')) + glob.glob(os.path.join(ryadom, klyuch(n), '*')) if os.path.isfile(f))
+            spisok = chitat_json(os.path.join(kadry, klyuch(n), 'kadry.json'), [])
+            po_adresu[n] = [] if a.fajlami else [{'view': k['view'], 'url': k['url'], 'sha256': _sha(os.path.join(kadry, klyuch(n), k['view']))} for k in spisok if k.get('url')]
+            iz_seti = {os.path.join(kadry, klyuch(n), k['view']) for k in po_adresu[n]}
+            files += sorted(f for f in glob.glob(os.path.join(kadry, klyuch(n), '*')) + glob.glob(os.path.join(ryadom, klyuch(n), '*'))
+                            if os.path.isfile(f) and f not in iz_seti)
         jobs.append({'id': f't{i // a.po:04d}', 'files': files, 'outputs': [os.path.join(vyr, klyuch(n)) for n in chast], 'args': {'chto': 'rezat', 'kuda': '-'},
                      'data': {'sha': sha, 'gpu': a.gpu, 'kadry': kadry, 'vyr': vyr,
-                              'tovary': [{'nomer': n, 'rol': vse[n]['rol'], 'name': vse[n]['name']} for n in chast]},
+                              'tovary': [{'nomer': n, 'rol': vse[n]['rol'], 'name': vse[n]['name'], 'kadry': po_adresu[n]} for n in chast]},
                      'weight': 60 * len(chast)})
     env = {'HF_HUB_OFFLINE': '0', 'THREADS': '8', 'OMP_NUM_THREADS': '8'}
     spec = {'sha': sha, 'code_paths': list(KOD_PUTI), 'code_dir': KOD_NA_UZLE, 'control': 'kontrol', 'procs': 1, 'timeout_s': a.timeout, 'env': env,
@@ -296,6 +340,7 @@ def main(argv=None) -> int:
     z.add_argument('--vyr', required=True)
     z.add_argument('--po', type=int, default=5)
     z.add_argument('--gpu', action='store_true')
+    z.add_argument('--fajlami', action='store_true', help='слать кадры файлами (если узлу адрес не отдаётся); без ключа узел качает их сам')
     z.add_argument('--timeout', type=int, default=3000)
     z.add_argument('nomera', nargs='*')
     for imya in ('sverka', 'svesti'):

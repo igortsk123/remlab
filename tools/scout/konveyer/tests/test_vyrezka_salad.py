@@ -1,10 +1,12 @@
 """Вырезка на Salad: задание для salad_recount годно, решения по кадрам — как у местной нарезки, сбор ответа не теряет прежнее."""
+import hashlib
 import importlib.util
 import json
 import os
 import sys
 import types
 
+import pytest
 from PIL import Image
 
 from tools.scout.konveyer import vyrezka_salad as VS
@@ -48,7 +50,8 @@ def test_zadanie_godno_dlya_salad_recount(tmp_path, monkeypatch):
     assert R.spec_problems(spec) == []
     assert [j['id'] for j in spec['jobs']] == ['kontrol', 't0000', 't0001']
     assert [len(j['outputs']) for j in spec['jobs']] == [1, 2, 1]
-    assert spec['jobs'][1]['files'] == sorted(spec['jobs'][1]['files']) and len(spec['jobs'][1]['files']) == 4
+    assert [os.path.basename(f) for f in spec['jobs'][1]['files']] == ['kadry.json', 'kadry.json']      # сами кадры узел качает по адресам
+    assert [k['view'] for k in spec['jobs'][1]['data']['tovary'][0]['kadry']] == ['v0.png']
     assert spec['procs'] == 1 and spec['env']['HF_HUB_OFFLINE'] == '0'
     assert spec['cmd'][-3:] == ['{chto}', '{data}', '{kuda}']
 
@@ -109,6 +112,23 @@ def test_ploskost_bez_seti_i_papka_vyhoda_est(tmp_path, monkeypatch):
     rol = sorted(VS.bez_3d())[0]
     r = VS.rezat_tovar({'nomer': '1:3', 'rol': rol, 'name': 'ковёр'}, str(tmp_path / 'kadry'), str(tmp_path / 'vyr'))
     assert r['itog'] == 'ploskost' and os.path.isdir(tmp_path / 'vyr' / '1_3')
+
+
+def test_uzel_kachaet_kadry_i_sveryaet_sha(tmp_path):
+    bylo = b'kadr'
+    x = [{'nomer': '1:2', 'kadry': [{'view': 'v0.png', 'url': 'u', 'sha256': hashlib.sha256(bylo).hexdigest()}]}]
+    obryvy = [OSError('сеть')]
+
+    def skachat(url):
+        if obryvy:
+            raise obryvy.pop()
+        return bylo
+    assert VS.skachat_kadry(x, str(tmp_path), skachat, pauza=0) == 1
+    assert (tmp_path / '1_2' / 'v0.png').read_bytes() == bylo
+    assert VS.skachat_kadry(x, str(tmp_path), lambda u: b'', pauza=0) == 0          # уже на месте и тот же — не качаем
+    x[0]['kadry'][0]['sha256'] = '0' * 64
+    with pytest.raises(RuntimeError, match='другой файл'):
+        VS.skachat_kadry(x, str(tmp_path), skachat, pauza=0)
 
 
 def test_svesti_dopisyvaet_spisok_i_menyaet_puti(tmp_path):
