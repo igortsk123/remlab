@@ -79,6 +79,21 @@ describe("слой показа /try", () => {
     }
   });
 
+  it("боевой тур: выбор по «Заменить» из колонки сворачивает список, смена товара без него (стиль) — нет (TG 3414)", () => {
+    const nach = c.skript.indexOf("function prinyat(d)");
+    const kod = c.skript.slice(nach, c.skript.indexOf("\n}\n", nach) + 3);
+    expect(c.skript).toContain("zhdu = String(x.msid); vStsenu({type: 'podbor'");
+    for (const [zhdu, raz] of [["a1", 1], ["", 0], ["другой", 0]] as const) {
+      const x = { msid: "a1", tip: "кровать" };
+      const D = { komnaty: [{ id: "r1" }] };
+      let svernuto = 0;
+      new Function("D", "S", "items", "draw", "kZamene", "zhdu", `${kod}\nprinyat({komnata: "r1", tip: "кровать", byl: "a1", tovar: {msid: "b2", price: 1}});`)(
+        D, { zam: {} }, () => [x], () => {}, () => { svernuto++; }, zhdu);
+      expect(x.msid).toBe("b2");
+      expect(svernuto).toBe(raz);
+    }
+  });
+
   it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {
     expect(c.skript).toContain("$('snap').hidden = !PROD ||");
     for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);

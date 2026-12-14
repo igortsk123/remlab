@@ -132,6 +132,7 @@ function recolor(x, c) {              // тот же товар в другом 
   zamenit3d(x); draw();
 }
 
+let zhdu = '';                        // msid строки, у которой нажали «Заменить» в боевом туре
 function prinyat(d) {                 // товар сменили в самой 3D (панель у предмета) — та же строка колонки
   const r = D.komnaty.find(k => k.id === d.komnata), n = d.tovar;
   if (!r || !n) return;
@@ -145,6 +146,7 @@ function prinyat(d) {                 // товар сменили в самой
     if (!cvet) x.cveta = null;
   }
   S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};
+  if (zhdu && String(d.byl) === zhdu) { zhdu = ''; kZamene(); }   // выбрал по «Заменить» из колонки; смена стиля — не это
   draw();
 }
 
@@ -156,7 +158,7 @@ function swatches(x) {
 
 function itemRow(x) {
   const dots = swatches(x);
-  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid})}) : null)
+  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = String(x.msid); vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
     : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
   const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
