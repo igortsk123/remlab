@@ -534,3 +534,23 @@ def test_otklonennaya_forma_bez_dvojnoj_pristavki(tmp_path):
     v.update(vid='brak', pochemu='Форма отклонена: не совпала с фото — не красили.', gruppa='forma', iz_pasporta=True, pokaz='modeli/a.glb')
     h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
     assert 'Форма отклонена: не совпала с фото' in h and 'Брак: Форма отклонена' not in h
+
+
+@pytest.mark.parametrize('svoyo,chuzhie,schet', [
+    (None, ['годен'], (1, 0)),                       # решение из соседнего конвейера о том же файле действует
+    ('брак', ['годен'], (0, 1)),                     # своё главнее чужого
+    ('годен', ['брак'], (1, 0)),
+    (None, ['годен', 'брак'], (0, 1)),               # чужие спорят — строже
+])
+def test_reshenie_o_tom_zhe_fajle_iz_drugogo_konvejera(tmp_path, svoyo, chuzhie, schet):
+    """Директор 14.12: ковёр кодом один и тот же в к1, к3, к4; «годен» записан у соседа, а здесь висело «ждёт глаза»."""
+    konvejery = []
+    for i, itog in enumerate([svoyo, *chuzhie]):
+        put = model(tmp_path / f'p{i}' / (GOD.replace(':', '_') + '-tex') / 'm.glb', 'kovyor', 1_700_000_000)
+        spisok = tmp_path / f'itogi{i}.jsonl'
+        if itog:
+            stroki(spisok, {'nomer': GOD, 'itog': itog, 'kto': 'директор', 'sha_glb': SK.K.sha_fayla(str(put))[:12]})
+        konvejery.append({'klyuch': f'k{i + 1}', 'nazvanie': f'Конвейер {i + 1}', 'modeli': [str(tmp_path / f'p{i}' / '**' / '*.glb')], 'itogi': [str(spisok)]})
+    n = {'sayt': {'host': 'h', 'papka': '/p', 'url': 'u'}, 'konvejery': konvejery}
+    itog, _ = sobrat(n, tmp_path)
+    assert (itog['k1']['ok'], itog['k1']['brak']) == schet, itog['k1']

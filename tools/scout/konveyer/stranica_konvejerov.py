@@ -593,7 +593,26 @@ def peresobrat(vidimye: list[dict]) -> bool:
     return bool(vidimye) and bool(vidimye[-1].get('bez_dozalivki'))
 
 
-def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str) -> dict:
+STROGOST = {'ok': 0, 'proverka': 1, 'brak': 2}
+
+
+def chuzhie_resheniya(konvejery: list[dict]) -> dict[str, list[dict]]:
+    """→ {ключ конвейера: решения человека по отпечатку из ДРУГИХ конвейеров}. Тот же файл модели — то же решение (ковёр кодом один во всех конвейерах,
+    а каждый читает только свой список — директор 14.12). Внутри конвейера главнее последняя строка, между конвейерами — строже (брак, «на проверке», «годен»)."""
+    svoi = {k['klyuch']: {(z['nomer'], str(z['sha_glb'])[:12]): z for z, _ in stroki_itogov(k) if chelovek(z) and z.get('sha_glb')} for k in konvejery}
+    itog = {}
+    for klyuch in svoi:
+        obshchie = {}
+        for drugoj, resheniya in svoi.items():
+            for metka, z in resheniya.items() if drugoj != klyuch else ():
+                vid = ITOG_SLOVOM.get(z.get('itog'))
+                if vid and (metka not in obshchie or STROGOST[vid] > STROGOST[ITOG_SLOVOM[obshchie[metka]['itog']]]):
+                    obshchie[metka] = z
+        itog[klyuch] = list(obshchie.values())
+    return itog
+
+
+def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str, chuzhie: list = ()) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
     iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(k.get('klyuch') or ''))
@@ -638,14 +657,23 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
             propal('решение', z['nomer'], e)
         if v:
             novaya_proverka(v, z)
+    resheno = set()                                                                  # модели, о которых человек сказал в этом конвейере
     for z, podskazka in stroki_itogov(k):
         t = tovary.setdefault(z['nomer'], pustoj_tovar())
         try:
-            reshenie(t, versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka), z)
+            v = versiya_iz_stroki(t, z, sha, byli.get(z['nomer']) or {}, privyazki, podskazka)
+            reshenie(t, v, z)
+            if v and chelovek(z):
+                resheno.add((z['nomer'], v['sha']))
         except FileNotFoundError as e:
             propal('решение', z['nomer'], e)
         if z.get('foto') and os.path.isfile(os.path.expanduser(z['foto'])):
             t['foto'] = os.path.expanduser(z['foto'])
+    for z in chuzhie:                                                                # своё решение конвейера главнее чужого
+        t = tovary.get(z['nomer'])
+        v = versiya_iz_stroki(t, z, sha, {}, privyazki) if t else None
+        if v and (z['nomer'], v['sha']) not in resheno:
+            reshenie(t, v, z)
     if k.get('ne_brat'):
         ubrat_v_poze_kamery(tovary, razvernut(k['ne_brat']), sha)
     for t in tovary.values():
@@ -1100,7 +1128,9 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     pamyat = chitat_pamyat(out)
     sha = Otpechatki(pamyat.get('sha') or {})
     privyazki = pamyat.get('privyazki') or {}
-    vkladki = [(k, tovary_konvejera(k, kart, sha, (pamyat.get('pomnim') or {}).get(k['klyuch']) or {}, privyazki.setdefault(k['klyuch'], {}), out))
+    chuzhie = chuzhie_resheniya(nastrojka['konvejery'])
+    vkladki = [(k, tovary_konvejera(k, kart, sha, (pamyat.get('pomnim') or {}).get(k['klyuch']) or {}, privyazki.setdefault(k['klyuch'], {}), out,
+                                    chuzhie[k['klyuch']]))
                for k in nastrojka['konvejery']]
     peredy = chitat_peredy(nastrojka.get('pered'))
     for _, tovary in vkladki:
