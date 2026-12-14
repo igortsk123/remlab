@@ -437,6 +437,11 @@ def _zadanie_otrabotalo(svodki: list, nomer: str) -> bool:
     return False
 
 
+def _otkaz_zapuska(suf: str, s_nomera: int):
+    """Почему запуск этой пачки не пустили (код 75: слот, диск, чужой слот); None — запускали. Список отказов общий для потоков машин — свой ищем по суффиксу."""
+    return next((p for cmd, p in PM.OTKAZY[s_nomera:] if suf in cmd and '--stop-only' not in cmd), None)
+
+
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:
     """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин.
     `x['zhdet']` — краски нет, потому что машина задание не выполнила: это ожидание ресурса, а не отказ товара."""
@@ -469,10 +474,13 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
         klyuchi += G.env_ploshchadki(ploshchadka)
+        bylo = len(PM.OTKAZY)
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
+        otkaz = _otkaz_zapuska(suf, bylo)
         svodki = G._svodki(out)
         for x in pachka:
             x['zhdet'] = not _zadanie_otrabotalo(svodki, x['nomer'])
+            x['otkaz'] = otkaz if x['zhdet'] else None
             x['dollary'] += vsego / len(pachka)
             if clore:
                 x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
@@ -595,6 +603,15 @@ def _bez_mashiny(x: dict, tovar) -> K.Rezultat:
     return r
 
 
+def _ne_pustili(x: dict, tovar) -> K.Rezultat:
+    """Запуск не пустили — машину не заказывали: «ждёт ресурса», счёт «машин не было» переписан из прежней записи без роста и без сброса."""
+    raz, s = _zhdal(tovar)
+    d = round(x.get('dollary', 0.0), 4)
+    r = PM.zhdet(f'покраска не запускалась — {x["otkaz"]}')
+    r.chisla, r.dollary = {'dollary': d, 'zhdet_raz': raz, 'zhdet_s': s}, d
+    return r
+
+
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
     rez, novye, krasit, gotovye = {}, [], [], []
@@ -622,7 +639,9 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     if krasit:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
-        if not x.get('pokr') and x.get('zhdet'):
+        if not x.get('pokr') and x.get('otkaz'):
+            rez[x['nomer']] = _ne_pustili(x, next(t for t in tovary if t.nomer == x['nomer']))
+        elif not x.get('pokr') and x.get('zhdet'):
             d = round(x.get('dollary', 0.0), 4)
             rez[x['nomer']] = _bez_mashiny(x, next(t for t in tovary if t.nomer == x['nomer']))
         elif not x.get('pokr'):
