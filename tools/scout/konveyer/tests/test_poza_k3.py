@@ -795,6 +795,7 @@ def test_zhdet_resursa_ne_beskonechno(tmp_path, monkeypatch, chasy, itogi):
     if itogi[-1] != 'ne_proshla':
         return
     assert 'не дошёл: машин не было' in r.prichina and 'k3_zhdat_snova' in r.prichina
+    assert 'не удалять' in r.prichina and 'не удалять' in G.vneshnij_vhod.__doc__
     bylo = G.vneshnij_vhod(tovar, kontekst)
     kontekst.dop['k3_zhdat_snova'] = {'1:11': '14.12'}                 # вернуть: вход шага этого товара меняется, счёт — заново
     assert G.vneshnij_vhod(tovar, kontekst) == {**bylo, 'snova': '14.12'}

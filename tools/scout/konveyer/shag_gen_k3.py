@@ -56,6 +56,8 @@ def _put(kontekst, klyuch, nomer) -> str | None:
 
 
 def vneshnij_vhod(tovar, kontekst):
+    """Что извне входит в хеш входа gen: модель и форма из dop, решение «форма годна», `k3_zhdat_snova` (вернуть «не дошёл: машин не было»).
+    Ключ k3_zhdat_snova не удалять: удаление = платный повтор gen (вход снова сменится); второй повтор — новой датой."""
     out = {}
     for imya, p in (('sha', _put(kontekst, 'k3_glb', tovar.nomer)), ('forma', _put(kontekst, 'k3_forma', tovar.nomer))):
         out[imya] = K.sha_fayla(p) if p and os.path.isfile(p) else 'net'
@@ -584,7 +586,7 @@ def _bez_mashiny(x: dict, tovar) -> K.Rezultat:
     raz, s = raz + 1, s or teper
     if raz >= ZHDET_PREDEL and teper - s >= ZHDET_MIN_S:
         r = _ne_doshel(x, f'машин не было: {raz} раз подряд за {(teper - s) // 3600} ч, сам больше не прошу; вернуть — в dop.json пачки '
-                          f'"k3_zhdat_snova": {{"{x["nomer"]}": "дата"}}')
+                          f'"k3_zhdat_snova": {{"{x["nomer"]}": "дата"}}; ключ k3_zhdat_snova не удалять: удаление = платный повтор gen; второй повтор — новой датой')
     else:
         r = K.ne_provereno(f'gen к3: ждёт ресурса ({raz}-й раз подряд) — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
                            chisla={'dollary': d}, dollary=d)
