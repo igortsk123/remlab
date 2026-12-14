@@ -33,6 +33,8 @@ SLUCHAI = [
     ('forma-povtor', pasport('ne_provereno', shag('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), popytki=[OTKAZ_DYRA]), '',
      'forma', 'Брак: в модели дыра. Повторить не получилось: сервер не успел.'),
     ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом: слабый клин'), '', 'forma_glaz', 'Форму проверить не смогли.'),
+    ('forma-glazom-bez-braka', pasport('ne_provereno', shag('forma', 'ne_provereno', 'глазом: пропорции расходятся на 29 % (20–75 %): смотрит глаз', chisla={'polosa': 'glazom'})), '',
+     'forma_glaz', 'Форму нужно посмотреть глазами.'),
     ('cvet', stop('cvet', 'ne_proshla', 'часть вне мерки', 'ne_gotovo'), '', 'cvet', 'Брак: цвет не как на фото.'),
     ('razmery', stop('put', 'ne_proshla', 'нет размеров в карточке: известно 2 из 3 габаритов (ширина, высота, глубина)'), '',
      'razmery', 'Не запускали: в карточке нет всех размеров.'),
@@ -110,6 +112,15 @@ def test_na_stranice_net_kodov_i_chisel_merki(tmp_path):
     assert 'Брак: форма не похожа на товар.' in vidno and 'Шаг «цвет» не запускался.' in vidno
     for musor in ('novyj_kod', 'IoU', 'ΔE', '100001', 'пробовали', 'зерно', '1×2×3', 'паспорт'):
         assert musor not in vidno, musor
+
+
+def test_zagolovok_gruppy_ne_govorit_chto_ne_smogli_kogda_reshaet_glaz(tmp_path):
+    d = pasport('ne_provereno', shag('forma', 'ne_provereno', 'глазом: пропорции расходятся на 29 %', chisla={'polosa': 'glazom'}))
+    polozhit(tmp_path, 'a', d)
+    S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'), {'9:100001': {'name': 'Диван', 'role': 'диван'}})
+    vidno = re.sub(r'<style>.*?</style>|<script.*?</script>|<[^>]+>', ' ', (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8'), flags=re.S)
+    assert 'Форма — посмотреть глазами' in vidno and 'Форму нужно посмотреть глазами.' in vidno
+    assert 'не смогли' not in vidno and '29' not in vidno                  # числа мерки на странице владельца не пишем
 
 
 def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
