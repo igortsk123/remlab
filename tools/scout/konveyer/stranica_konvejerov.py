@@ -42,6 +42,7 @@ from . import zapas as ZP
 from . import dorogi as DG
 from . import stranica as S
 from . import foto_mcp as FM
+from . import krivo as KR
 import numpy as np
 
 from . import na_polu as NP
@@ -69,7 +70,7 @@ PREZHNYAYA = 'Решение было по прежней модели → на 
 NET_POSTANOVKI = 'Без размера и поворота.'
 NE_POSTAVLEN = 'Не поставлен: «годен» по непоставленной модели не засчитан — поставить и посмотреть снова.'
 GODEN_PO_SYROJ = '«Годен» был по непоставленной модели — не засчитан, посмотреть поставленную.'
-ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'sha_pokaza', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata', 'dozalivka')
+ZAPOMINAT = ('kogda', 'vid', 'pochemu', 'proverka', 'gruppa', 'odobrena', 'fajl', 'gotovaya_fajl', 'sha_gotovoj', 'sha_pokaza', 'etap', 'klyuch_post', 'naklon', 'povorot', 'naklon_do', 'yaw', 'opora', 'pravilo', 'zapas', 'postavlena', 'komnata', 'dozalivka', 'resheno', 'krivo_klyuch', 'krivo_zamer')
 
 
 def razvernut(maski: list[str] | None) -> list[str]:
@@ -470,6 +471,8 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
     if ot_cheloveka and v['iz_pasporta']:
         v.setdefault('do_cheloveka', {a: v.get(a, '') for a in ('vid', 'pochemu', 'gruppa', 'proverka', 'odobrena')})
     v.update(vid=vid, proverka=f'глазами ({kto})' if ot_cheloveka else '', pochemu=pochemu or zapasnaya, odobrena=vid == 'ok' and ot_cheloveka)
+    if ot_cheloveka:
+        v['resheno'] = str(z.get('kogda') or '')
     if ot_cheloveka and z.get('nastoyashchij'):                                         # директор: брак НАСТОЯЩИЙ у этой модели — подписи «перепроверяем» у неё не будет (совет 308 P2)
         v['nastoyashchij'] = True
 
@@ -733,6 +736,8 @@ def vid_tovara(vidimye: list[dict]) -> str:
         return 'net'
     if promezhutochnaya(v):
         return 'brak'
+    if v.get('krivo_avto') and v.get('vid') != 'brak':          # не «годен», пока человек не посмотрел; «брак» остаётся браком
+        return 'proverka'
     if v['odobrena']:
         return 'ok'
     if v.get('krivo'):
@@ -927,10 +932,29 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> No
         if v.get('povorot') is not None:
             NP.postavit(dst, v['povorot'], NP.vershiny(obr))
     v['krivo'] = (v.get('naklon') or 0) > PS.pravila()['brak_grad'] and v.get('vid') != 'ok' and not v.get('odobrena')
+    proverit_krivo(v, out)
+
+
+def proverit_krivo(v: dict, out: str) -> None:
+    """`v['krivo_avto']` — чем показанная модель кривая (`krivo.py`). Замер помнится по копии и повороту. «Годен» человека снимает пометку, только если сказан
+    уже после появления проверки (`glaz_posle`): прежние «годен» наклона не видели (TG 2919–2928)."""
+    v['krivo_avto'] = []
+    put = os.path.join(out, v.get('pokaz') or '')
+    if not v.get('pokaz') or not os.path.isfile(put) or v.get('myagkij') or v.get('komnata') or sdelana_kodom(v):
+        return
+    R = KR.pravila()
+    klyuch = f'{v["pokaz"]}|{json.dumps(v.get("povorot"))}|{R["versiya"]}'
+    if v.get('krivo_klyuch') != klyuch or not v.get('krivo_zamer'):
+        v.update(krivo_zamer=KR.izmerit(put, R), krivo_klyuch=klyuch)
+    if not (v.get('odobrena') and str(v.get('resheno') or '') >= R['glaz_posle']):
+        v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
 
 
 def podpis_postavki(v: dict) -> str:
     """Подпись о постановке. Принятую (vid ok) браком не называет; «проверено глазом» — только если смотрел человек."""
+    if v.get('krivo_avto'):
+        zagolovok = 'Криво' if v.get('vid') == 'brak' else 'На проверке: криво'
+        return f'<div class=help><b>{zagolovok}</b> — {", ".join(v["krivo_avto"])}</div>'
     R = PS.pravila()
     ok = v.get('vid') == 'ok'
     glaz = 'проверено глазом' if ok and str(v.get('proverka') or '').startswith('глазами') else 'проверить глазом'

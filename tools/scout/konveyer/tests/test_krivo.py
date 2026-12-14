@@ -1,0 +1,147 @@
+"""Автопроверка «криво» (владелец TG 2919–2928): низ, вертикаль, грани, фасад. Без сети и без Blender: модели — ящики из вершин.
+    pytest tools/scout/konveyer/tests/test_krivo.py"""
+import math
+import os
+import sys
+import types
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+sys.path.insert(0, ROOT)
+sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_krivo')
+
+from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import krivo as KR  # noqa: E402
+from tools.scout.konveyer import shag_forma as F  # noqa: E402
+from tools.scout.konveyer import stranica_konvejerov as SK  # noqa: E402
+
+
+def yashchik(dx=1.0, dy=0.8, dz=0.4, n=6):
+    """Корпус из мелких треугольников: крышка, дно и четыре стенки."""
+    V, Fc = [], []
+    g = np.linspace(-0.5, 0.5, n + 1)
+    for os_, znak in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
+        a, b = [i for i in range(3) if i != os_]
+        nachalo = len(V)
+        for u in g:
+            for v in g:
+                p = [0.0, 0.0, 0.0]
+                p[os_], p[a], p[b] = 0.5 * znak, u, v
+                V.append(p)
+        for i in range(n):
+            for j in range(n):
+                k = nachalo + i * (n + 1) + j
+                Fc += [[k, k + n + 1, k + 1], [k + 1, k + n + 1, k + n + 2]]
+    V = np.array(V) * [dx, dy, dz]
+    V[:, 1] += dy / 2
+    return V, np.array(Fc)
+
+
+def povernut(V, os_, grad):
+    a = math.radians(grad)
+    c, s = math.cos(a), math.sin(a)
+    i, j = [k for k in range(3) if k != os_]
+    M = np.eye(3)
+    M[i, i] = M[j, j] = c
+    M[i, j], M[j, i] = -s, s
+    return V @ M.T
+
+
+def chem(V, Fc):
+    return ' | '.join(KR.prichiny(KR.zamer(V, Fc)))
+
+
+def test_rovnyj_yashchik_prohodit():
+    assert chem(*yashchik()) == ''
+
+
+def test_naklon_na_6_gradusov_ne_prohodit_a_na_2_prohodit():
+    V, Fc = yashchik()
+    why = chem(povernut(V, 2, 6.0), Fc)
+    assert 'корпус наклонён' in why and 'грани под углом' in why and 'низ не на полу' in why
+    assert chem(povernut(V, 2, 1.0), Fc) == ''
+
+
+def test_povernutyj_fasad_ne_prohodit():
+    V, Fc = yashchik()
+    assert chem(povernut(V, 1, 15.0), Fc) == 'фасад повёрнут (15°)'
+    assert chem(povernut(V, 1, 4.0), Fc) == ''
+
+
+def test_fasad_tolko_kogda_oba_zamera_soglasny():
+    d = {'plan_grad': 30.0, 'zerkalo_grad': 1.0}                     # угловая или круглая: план повёрнут, зеркало — нет
+    assert KR.prichiny(d) == []
+    assert KR.prichiny({'plan_grad': 12.0, 'zerkalo_grad': -20.0}) == []
+    assert KR.prichiny({'plan_grad': -18.0, 'zerkalo_grad': -28.0}) == ['фасад повёрнут (18°)']
+
+
+def test_porogi_po_zameru_vladelca():
+    """Числа 4 кривых владельца (замер 14.12) — не проходят; годные с самыми большими числами — проходят."""
+    for korp, dolya, gor, gd in ((3.62, 0.93, 4.68, 0.17), (7.06, 0.79, 7.05, 0.5), (7.01, 0.97, 6.91, 0.3), (5.23, 0.59, 5.97, 0.39)):
+        assert KR.prichiny({'korpus_grad': korp, 'korpus_dolya': dolya, 'grani_grad': gor, 'grani_dolya': gd})
+    for korp, dolya, gor, gd in ((3.67, 0.45, 3.9, 0.32), (3.19, 0.95, 3.26, 0.49), (0.0, 0.93, 13.13, 0.02)):
+        assert KR.prichiny({'korpus_grad': korp, 'korpus_dolya': dolya, 'grani_grad': gor, 'grani_dolya': gd}) == []
+
+
+def test_ne_prochitalos_eto_ne_rovno_i_ne_brak(tmp_path):
+    d = KR.izmerit(str(tmp_path / 'net.glb'))
+    assert 'oshibka' in d and KR.prichiny(d) == []
+
+
+def _rez(tmp_path, monkeypatch, zamer):
+    put = tmp_path / 'm.glb'
+    put.write_bytes(b'x')
+    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None: zamer)
+    return K.Rezultat('proshla', vyhod={'glb_forma': str(put)}, chisla={'polosa': 'godna'})
+
+
+def test_shag_forma_krivaya_reshaet_glaz(tmp_path, monkeypatch):
+    rez = _rez(tmp_path, monkeypatch, {'korpus_grad': 6.0, 'korpus_dolya': 0.9})
+    F.proverka_krivo(rez, {'role': 'комод'}, types.SimpleNamespace(postavlen_pri_neproverennom=False), status_glazom='ne_proshla')
+    assert rez.status == 'ne_proshla' and rez.chisla['polosa'] == 'glazom' and 'криво: корпус наклонён (6.0°)' in rez.prichina and K.na_proverke is not None
+    rovnaya = _rez(tmp_path, monkeypatch, {'korpus_grad': 0.5, 'korpus_dolya': 0.9})
+    F.proverka_krivo(rovnaya, {'role': 'комод'}, types.SimpleNamespace(postavlen_pri_neproverennom=False))
+    assert rovnaya.status == 'proshla' and rovnaya.chisla['polosa'] == 'godna'
+
+
+def _versiya(tmp_path, monkeypatch, zamer):
+    (tmp_path / 'modeli').mkdir(exist_ok=True)
+    (tmp_path / 'modeli' / 'm.glb').write_bytes(b'x')
+    vyzovy = []
+    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None: vyzovy.append(p) or zamer)
+    return {'pokaz': 'modeli/m.glb', 'vid': 'ok', 'odobrena': True, 'resheno': '2026-12-13 10:00', 'povorot': None}, vyzovy
+
+
+def test_stranica_prezhnij_goden_ne_snimaet_a_novyj_snimaet(tmp_path, monkeypatch):
+    v, vyzovy = _versiya(tmp_path, monkeypatch, {'korpus_grad': 7.0, 'korpus_dolya': 0.9})
+    SK.proverit_krivo(v, str(tmp_path))
+    assert v['krivo_avto'] == ['корпус наклонён (7.0°)'] and SK.vid_tovara([v]) == 'proverka' and 'На проверке: криво' in SK.podpis_postavki(v)
+    v['resheno'] = '2026-12-14 12:00'
+    SK.proverit_krivo(v, str(tmp_path))
+    assert v['krivo_avto'] == [] and SK.vid_tovara([v]) == 'ok' and len(vyzovy) == 1          # замер помнится
+
+
+def test_stranica_brak_cheloveka_ostayotsya_brakom_i_vybor_versii_tot_zhe(tmp_path, monkeypatch):
+    v, _ = _versiya(tmp_path, monkeypatch, {'korpus_grad': 7.0, 'korpus_dolya': 0.9})
+    v.update(vid='brak', odobrena=False)
+    SK.proverit_krivo(v, str(tmp_path))
+    assert SK.vid_tovara([v]) == 'brak' and '<b>Криво</b>' in SK.podpis_postavki(v)
+    staraya, novaya = {'sha': 'a', 'vid': 'ok', 'odobrena': False, 'kogda': 1}, {'sha': 'b', 'vid': 'ok', 'odobrena': False, 'kogda': 2, 'krivo_avto': ['x']}
+    assert SK.pokazat({'versii': {'a': staraya, 'b': novaya}}) == [novaya]      # пометка не подменяет модель прежней
+
+
+def test_porogi_iz_fajla_pravil():
+    R = KR.pravila()
+    assert R['opora_max_grad'] == 3.0 and KR.prichiny({'opora_grad': 1.9}) == [] and KR.prichiny({'opora_grad': 8.0}) == ['низ не на полу (8.0°)']
+
+
+def test_stranica_myagkoe_i_sdelannoe_kodom_ne_merim(tmp_path, monkeypatch):
+    for lishnee in ({'myagkij': True}, {'komnata': True}, {'gruppa': 'zerkalo'}):
+        v, vyzovy = _versiya(tmp_path, monkeypatch, {'korpus_grad': 7.0, 'korpus_dolya': 0.9})
+        v.update(lishnee)
+        SK.proverit_krivo(v, str(tmp_path))
+        assert v['krivo_avto'] == [] and not vyzovy, lishnee

@@ -1,0 +1,143 @@
+"""Автопроверка «криво» (владелец TG 2919–2928, директор 14.12): то, что человек видит как наклон и перекос. Один замер и одно правило — для шага «форма»
+и для страницы конвейеров. Пороги — rules/forma-postanovka.json, ключ «krivo». Только читает файл; мерить тот файл, который показывают (с поворотом страницы).
+
+Четыре признака (любой → «на проверке: криво», не годен):
+  пол    — нижняя плоскость опоры лежит под углом;
+  корпус — вертикаль модели (по крышкам и полкам) отклонена от вертикали;
+  грани  — горизонтальные грани в середине лежат под углом (ловит волнистую крышку при ровном корпусе);
+  фасад  — тело повёрнуто в плане: прямоугольник плана И плоскость зеркала лево-право согласны (по одному — ложные на угловых и круглых).
+
+    python -m tools.scout.konveyer.krivo модель.glb […]        # замер и приговор строкой JSON на файл
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (os.path.dirname(_HERE), _HERE):
+    if _p not in sys.path:
+        sys.path.append(_p)
+
+import na_polu as NP  # noqa: E402
+import vertikal as VK  # noqa: E402
+
+
+def pravila() -> dict:
+    with open(os.path.join(os.path.dirname(_HERE), 'rules', 'forma-postanovka.json'), encoding='utf-8') as f:
+        return json.load(f)['krivo']
+
+
+def _grani(V, F):
+    """→ (медиана наклона почти горизонтальных граней по площади, их доля площади); (None, доля) — таких граней нет."""
+    t = V[F]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    a = np.linalg.norm(n, axis=1)
+    ok = a > 0
+    ot_vert = np.degrees(np.arccos(np.clip(np.abs(n[ok, 1] / a[ok]), 0, 1)))
+    a = a[ok]
+    m = ot_vert < 25
+    if not m.any():
+        return None, 0.0
+    x, w = ot_vert[m], a[m]
+    i = np.argsort(x)
+    c = np.cumsum(w[i])
+    return float(x[i][np.searchsorted(c, c[-1] / 2)]), float(w.sum() / a.sum())
+
+
+def _tochki(V, F, n, rng):
+    t = V[F]
+    a = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    i = rng.choice(len(F), n, p=a / a.sum())
+    r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
+    return (1 - r1)[:, None] * t[i, 0] + (r1 * (1 - r2))[:, None] * t[i, 1] + (r1 * r2)[:, None] * t[i, 2]
+
+
+def _povorot_zerkala(V, F) -> float:
+    """Поворот в плане лучшей плоскости зеркала лево-право, °."""
+    from scipy import optimize
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(0)
+    P, Q = _tochki(V, F, 4000, rng), _tochki(V, F, 30000, rng)
+    gab = float(np.ptp(V, axis=0).max())
+    tree, cap = cKDTree(Q), 0.05 * gab
+
+    def normal(yaw, kren):
+        a, b = math.radians(yaw), math.radians(kren)
+        return np.array([math.cos(a) * math.cos(b), math.sin(b), -math.sin(a) * math.cos(b)])
+
+    def cena(x, A):
+        n = normal(x[0], x[1])
+        R = A - 2 * (A @ n - x[2])[:, None] * n
+        return float(np.minimum(tree.query(R)[0], cap).mean()) / gab
+
+    c = (Q.min(0) + Q.max(0)) / 2
+    starty = sorted(((y, 0.0, float(normal(y, 0) @ c)) for y in (-30, -20, -10, 0, 10, 20, 30)), key=lambda x: cena(x, P[:1200]))
+    best = None
+    for x0 in starty[:3]:
+        x0 = np.array(x0)
+        sx = np.array([x0, x0 + [6, 0, 0], x0 + [0, 4, 0], x0 + [0, 0, 0.03 * gab]])
+        r = optimize.minimize(cena, x0, args=(P,), method='Nelder-Mead', options={'initial_simplex': sx, 'xatol': 0.05, 'fatol': 1e-6, 'maxiter': 250})
+        if best is None or r.fun < best.fun:
+            best = r
+    return float(best.x[0])
+
+
+def zamer(V, F, R: dict | None = None) -> dict:
+    """V, F — модель как её видят (метры или любой масштаб, верх — +Y)."""
+    from postanovka import _koroben_yaw
+    R = R or pravila()
+    V, F = np.asarray(V, float), np.asarray(F)
+    opora = NP.ugol_opory(V, R['opora_iskat_do_grad'])
+    u, dolya = VK.vverh(V, F)
+    gor, gor_dolya = _grani(V, F)
+    plan = _koroben_yaw(V)[0]
+    d = {'opora_grad': None if opora is None else round(opora, 2), 'korpus_grad': round(math.degrees(math.acos(min(1.0, float(u[1])))), 2),
+         'korpus_dolya': round(float(dolya), 2), 'grani_grad': None if gor is None else round(gor, 2), 'grani_dolya': round(gor_dolya, 2),
+         'plan_grad': None if plan is None else round(float(plan), 1)}
+    if plan is not None and abs(plan) > R['fasad_max_grad']:        # подгонка зеркала дорогая — только когда план уже показывает поворот
+        d['zerkalo_grad'] = round(_povorot_zerkala(V, F), 1)
+    return d
+
+
+def prichiny(d: dict, R: dict | None = None) -> list[str]:
+    """Чем модель кривая — словами; [] — ровная (или мерить нечем)."""
+    R = R or pravila()
+    out = []
+    if (d.get('opora_grad') or 0) > R['opora_max_grad']:
+        out.append(f'низ не на полу ({d["opora_grad"]:.1f}°)')
+    if (d.get('korpus_grad') or 0) > R['korpus_max_grad'] and (d.get('korpus_dolya') or 0) >= R['korpus_dolya_ot']:
+        out.append(f'корпус наклонён ({d["korpus_grad"]:.1f}°)')
+    if (d.get('grani_grad') or 0) > R['grani_max_grad'] and (d.get('grani_dolya') or 0) >= R['grani_dolya_ot']:
+        out.append(f'горизонтальные грани под углом ({d["grani_grad"]:.1f}°)')
+    p, z = d.get('plan_grad'), d.get('zerkalo_grad')
+    if p is not None and z is not None and min(abs(p), abs(z)) > R['fasad_max_grad'] and p * z > 0:
+        out.append(f'фасад повёрнут ({abs(p):.0f}°)')
+    return out
+
+
+def izmerit(glb: str, R: dict | None = None) -> dict:
+    """Замер файла glb. Не прочитался — {'oshibka': …}: это «не измерено», а не «ровно»."""
+    try:
+        import mesh_rovno_razmer as RR
+        with tempfile.TemporaryDirectory(prefix='krivo-') as td:
+            V, F = RR.P.load(RR.flatten(glb, td)[0])
+            return zamer(V, F, R)
+    except Exception as e:  # noqa: BLE001
+        return {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+
+
+def main(argv=None) -> int:
+    for put in (sys.argv[1:] if argv is None else argv):
+        d = izmerit(put)
+        print(json.dumps({'fajl': put, 'krivo': prichiny(d), 'zamer': d}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

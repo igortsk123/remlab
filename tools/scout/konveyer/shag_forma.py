@@ -688,6 +688,7 @@ def run(tovar, kontekst):
     vertikal_korpusa(rez, kar, tovar)
     proverka_naklona(rez, kar, tovar)
     proverka_sverhu(rez, kar, tovar)
+    proverka_krivo(rez, kar, tovar)
     po_resheniyu_cheloveka(rez, tovar, kontekst)
     K.otmetit_net_klyucha(rez, (rez.chisla.get('postanovka') or {}).get('shagi'))
     return rez
@@ -754,6 +755,22 @@ def proverka_sverhu(rez, kar: dict, tovar) -> None:
     if why:
         rez.chisla.update(polosa='brak', prichina_kod='trapeciya', prichiny_kody=['trapeciya'], bez_peredelki='новое правило формы: платная переделка только по слову директора')
         rez.status, rez.prichina = NE_PROSHLA, f'trapeciya: {why}'
+
+
+def proverka_krivo(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> None:
+    """«Годной» кривая не бывает (владелец TG 2919–2928): низ не на полу, наклон корпуса или горизонтальных граней, повёрнутый фасад → решает глаз. Правило — `krivo.py`."""
+    put = (rez.vyhod or {}).get('glb_forma') or (rez.vyhod or {}).get('glb_postavlen')
+    if rez.status != PROSHLA or not put or not os.path.isfile(put):
+        return
+    import postanovka as PO
+    if any((kar.get('role') or '').lower().startswith(w) for w in PO.rules().get('niz_po_karte_roli', [])):
+        return
+    from tools.scout.konveyer import krivo as KR
+    d = KR.izmerit(put)
+    rez.chisla['krivo'] = d
+    why = KR.prichiny(d)
+    if why:
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'криво: {", ".join(why)}')
 
 
 def po_resheniyu_cheloveka(rez, tovar, kontekst) -> None:
