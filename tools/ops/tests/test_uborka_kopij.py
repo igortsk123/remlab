@@ -163,6 +163,19 @@ def test_zhivye_progony(stend):
     assert 'живой прогон или задача сегодняшнего дня 2' in out and 'живой процесс в папке задачи 1' in out, out
 
 
+def test_tolko_iz_spiska(stend):
+    tmp, repo, p, kopiya, pusk = stend
+    odna, drugaya = kopiya('odna'), kopiya('drugaya')
+    for d in (odna, drugaya):
+        sostarit(d)
+    spisok = tmp / 'spisok.tsv'
+    spisok.write_text(f'что\tпуть\nкопия\t{odna}\n', encoding='utf-8')
+    cfg = tmp / 'cfg.json'
+    cfg.write_text(json.dumps({'uborka': {**p, 'ne_trogat': [], 'skripty_progonov': [], 'korni_zadach': []}}), encoding='utf-8')
+    assert U.main(['--primenit', '--repo', str(repo), '--config', str(cfg), '--spisok', str(spisok), '--no-fetch']) == 0
+    assert not odna.exists() and drugaya.is_dir()
+
+
 def test_krupnyj_ignoriruemyj_fajl(tmp_path, monkeypatch):
     monkeypatch.setenv('REMLAB_VLADELEC', str(tmp_path / 'reestr.json'))
     f = tmp_path / 'kadr.bin'

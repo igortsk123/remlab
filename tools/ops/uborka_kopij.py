@@ -208,7 +208,8 @@ def pytest_papki(p: dict, snap: list, now: float) -> list[str]:
     return out
 
 
-def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list | None = None, v_sluzhbah: str | None = None) -> int:
+def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list | None = None, v_sluzhbah: str | None = None,
+          tolko: set | None = None) -> int:
     def say(*a):
         print(*a, file=out or sys.stdout, flush=True)
 
@@ -224,6 +225,9 @@ def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list 
     kopii = WP.list_worktrees(repo)[1:]
     for w in kopii:
         put = w['worktree']
+        if tolko is not None and put not in tolko:
+            ostavleny['не из списка'] = ostavleny.get('не из списка', 0) + 1
+            continue
         try:
             prichina, podrobno = pochemu_ostavit(repo, w, p, snap, v_sluzhbah, now)
         except FileNotFoundError as e:     # копию или файл в ней убрали, пока смотрели: в этот раз не трогаем
@@ -254,7 +258,7 @@ def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list 
             say(f'  снял {put} ({razmer} МБ)')
         snyato += 1
         mb += razmer
-    papki, pmb = pytest_papki(p, snap, now), 0
+    papki, pmb = [d for d in pytest_papki(p, snap, now) if tolko is None or d in tolko], 0
     for d in list(papki):
         if not os.path.isdir(d):
             papki.remove(d)
@@ -287,6 +291,7 @@ def main(argv=None) -> int:
     ap.add_argument('--repo', default=None, help='основная копия (по умолчанию — репозиторий этого скрипта)')
     ap.add_argument('--config', default=PRAVILA)
     ap.add_argument('--starshe-h', type=float, default=None, help='перекрыть uborka.starshe_h (для сухой оценки)')
+    ap.add_argument('--spisok', default=None, help='удалять только пути из проверенного списка (путь в строке или вторая колонка TSV); все защиты проверяются заново')
     ap.add_argument('--no-fetch', action='store_true')
     a = ap.parse_args(argv)
     p = pravila(a.config)
@@ -296,7 +301,11 @@ def main(argv=None) -> int:
     if repo is None:
         r = WP.git(ROOT, 'rev-parse', '--path-format=absolute', '--git-common-dir')
         repo = os.path.dirname(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else ROOT
-    return ubrat(os.path.abspath(repo), a.primenit, p, not a.no_fetch)
+    tolko = None
+    if a.spisok:
+        with open(a.spisok, encoding='utf-8') as f:
+            tolko = {(s.split('\t') + [s])[1] for s in (ln.rstrip('\n') for ln in f) if s}
+    return ubrat(os.path.abspath(repo), a.primenit, p, not a.no_fetch, tolko=tolko)
 
 
 if __name__ == '__main__':
