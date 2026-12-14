@@ -140,3 +140,15 @@ def test_kraj_lista_i_zerkala_ne_dyra():
 def test_belyj_tovar_ne_proveren(tmp_path, monkeypatch):
     D, r = _bescvetnyj(tmp_path, monkeypatch, 1.0)                                            # краска модели целиком белая
     assert r['itog'] == D.ITOG_NE and 'белый' in r['prichina']
+
+
+def test_list_po_kartochke_a_ne_po_modeli():
+    """Плоская модель шкафа 80×200×60 — дыра считается (otvet-39 § 6); зеркало-карточка 2 см — лист; без размеров в карточке решает модель."""
+    import forma_check as FC
+    V = np.array(KUB, float) * [1, 1, 0.02]
+    F = np.array([t for a, b, c, d in BOKA for t in ((a, b, c), (a, c, d))])
+    R = {'hole_min_size': 0.06, 'hole_min_edges': 12}
+    karta = lambda sh, g, v: {'Размеры: Длина габаритная': f'{sh}см', 'Размеры: Глубина габаритная': f'{g}см', 'Размеры: Высота габаритная': f'{v}см'}
+    assert FC.holes(V, F, R, 'шкаф', karta(80, 60, 200))['крупные']
+    assert FC.holes(np.array(KUB, float), F, R, 'декор', karta(80, 2, 100)).get('лист')
+    assert FC.holes(V, F, R, 'шкаф', None).get('лист')

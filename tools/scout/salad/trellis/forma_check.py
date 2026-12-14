@@ -168,16 +168,22 @@ def islands(Vw: np.ndarray, Fw: np.ndarray, R: dict) -> dict:
     return {'кусков_всего': int(nc), 'лишних': extra}
 
 
-def bez_dyr(Vw: np.ndarray, R: dict, role: str | None) -> bool:
-    """Лист (зеркало, картина, постер): открытый край — это сам край предмета, а не дыра. По типу или по форме (толщина ≪ габарита)."""
+def bez_dyr(Vw: np.ndarray, R: dict, role: str | None, card_params: dict | None = None) -> bool:
+    """Лист (зеркало, картина, постер): открытый край — это сам край предмета, а не дыра. По типу или по КАРТОЧКЕ (меньшая сторона ≪ большей).
+    По форме модели — только когда размеров в карточке нет: плоская «открытка» вместо объёмной вещи — сам дефект, он не должен снимать проверку дыр."""
     if any((role or '').lower().startswith(w) for w in R.get('bez_dyr_roli', [])):
         return True
+    if card_params:
+        import forma_prop as FPR
+        cm = FPR.MD.card_dims_flat(card_params)[0]
+        if cm is not None:
+            return bool(min(cm) < R.get('list_tolshchina', 0.08) * max(cm))
     Q = Vw - Vw.mean(0)
     ext = np.ptp(Q @ np.linalg.svd(Q, full_matrices=False)[2].T, axis=0)
     return bool(ext.min() < R.get('list_tolshchina', 0.08) * ext.max())
 
 
-def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict, role: str | None = None) -> dict:
+def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict, role: str | None = None, card_params: dict | None = None) -> dict:
     """Открытые рёбра (ребро в одной грани) после склейки → контуры. Дыра = контур, чей габарит ≥ hole_min_size от габарита модели."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -187,7 +193,7 @@ def holes(Vw: np.ndarray, Fw: np.ndarray, R: dict, role: str | None = None) -> d
     bd = ed[first[cnt == 1]]
     if len(bd) == 0:
         return {'открытых_рёбер': 0, 'контуров': 0, 'крупные': []}
-    if bez_dyr(Vw, R, role):
+    if bez_dyr(Vw, R, role, card_params):
         return {'открытых_рёбер': int(len(bd)), 'контуров': 0, 'крупные': [], 'лист': True}
     vi = np.unique(bd)
     remap = -np.ones(len(Vw), np.int64)
@@ -455,7 +461,7 @@ def check(glb: str, photo_path: str | None, role: str | None = None, R: dict | N
     rep['острова'] = isl
     if isl['лишних']:
         why.append(f'лишние куски: {len(isl["лишних"])} (самый крупный {isl["лишних"][0]["граней"]} граней, {isl["лишних"][0]["габарит_доля"]} габарита)')
-    hs = holes(Vw, Fw, R['dyry'], role)
+    hs = holes(Vw, Fw, R['dyry'], role, card_params)
     rep['дыры'] = hs
     if len(hs['крупные']) >= 1:
         why.append(f'дыры в оболочке: {len(hs["крупные"])} контуров ≥ {R["dyry"]["hole_min_size"]} габарита (крупнейший {hs["крупные"][0]["габарит_доля"]})')
