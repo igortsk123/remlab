@@ -163,7 +163,12 @@ function drawCard() {
 
 function drawResult() {              // экран результата /try: лист из объявления и чертёж с мебелью
   $('resc1').textContent = t('list'); $('resc2').textContent = t('chertezh'); $('res3d').textContent = t('v3d');
-  $('reslist').src = D.list; $('reslist').alt = t('list');
+  // боевой тур: исходный лист отдаётся только агенту по его ключу (`tour/source`); нет листа (срок вышел) — остаётся один план
+  const list = $('reslist');
+  list.onerror = () => { list.closest('figure').hidden = true; };
+  list.src = PROD ? new URL(location.pathname.replace(/\/+$/, '') + '/source?k=' + encodeURIComponent(q.get('k')), location.origin).href : D.list;
+  list.alt = t('list');
+  $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');
   document.querySelectorAll('#reslang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
   const fr = $('resplan');
   if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; const u = new URL(src3d()); u.searchParams.set('vid', 'plan'); u.searchParams.set('chist', '1'); fr.src = u.href; }
@@ -177,7 +182,7 @@ function draw() {
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
   $('share').firstElementChild.textContent = t('share');
-  $('do').textContent = t(PROD ? 'pravka' : 'do'); $('do').hidden = !!PROD && !q.get('k');
+  $('do').textContent = t('do'); $('do').hidden = !!PROD && !q.get('k');
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
@@ -207,7 +212,8 @@ $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); 
 function staryj() {                  // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
   const u = new URL(location.href); u.searchParams.set('staryj', '1'); location.replace(u.href);
 }
-$('do').onclick = () => (PROD ? staryj() : naEkran('rezultat'));
+$('do').onclick = () => naEkran('rezultat');
+$('prav').onclick = staryj;
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
 $('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
 for (const box of document.querySelectorAll('.sel')) {
