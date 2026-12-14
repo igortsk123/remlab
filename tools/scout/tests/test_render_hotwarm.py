@@ -71,6 +71,16 @@ def hots():
     return [r[1] for r in rows() if r[0] == 'hot']
 
 
+def wait_for(cond, t=20.0):
+    """Ждать события, а не спать наугад: под нагрузкой сон короче события; потолок — чтобы поломка не висела."""
+    t0 = time.time()
+    while time.time() - t0 < t:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
 def fresh(sids, hot_gb=1.0, name='a'):
     if os.path.exists(log):
         os.remove(log)
@@ -89,8 +99,9 @@ RX.tree_rss_gb = lambda pid: 0.2
 
 c = fresh(['s1', 's2', 's3'])
 order(c)
-check('сразу после заказа прогрева нет (тишина ещё не прошла)', hots() == [])
-time.sleep(1.8)
+wait_for(lambda: len(hots()) >= 3)
+ex_t = [float(r[1]) for r in rows() if r[0] == 'export'][-1]
+check('сразу после заказа прогрева нет (тишина ещё не прошла)', all(float(r[2]) - ex_t >= 0.3 for r in rows() if r[0] == 'hot'))
 check('в тишине прогреты все меши списка по порядку, по одному разу', hots() == ['s1', 's2', 's3'])
 order(c)
 time.sleep(1.0)
@@ -100,17 +111,15 @@ c.kill()
 # заказ посреди прогрева: ждёт не дольше одного меша, прогрев встаёт и продолжается после
 c = fresh(['p1', 'p2', 'p3', 'p4', 'p5', 'p6'])
 order(c)
-time.sleep(0.9)                                  # 0,3 тишина + прогрев идёт
-n_before = len(hots())
+wait_for(lambda: len(hots()) >= 1)               # прогрев идёт
 t0 = time.time()
 order(c)
-waited = time.time() - t0
-check('заказ, пришедший в прогрев, ждёт не дольше одного меша (<0,3+0,2+запас)', waited < 0.8)
 rows_now = rows()
 ex_t = [float(r[1]) for r in rows_now if r[0] == 'export'][-1]
+check('заказ, пришедший в прогрев, ждёт не дольше одного меша', len([r for r in rows_now if r[0] == 'hot' and t0 < float(r[2]) < ex_t]) <= 1)
 hot_after = [r for r in rows_now if r[0] == 'hot' and float(r[2]) > ex_t]
 check('после заказа прогрев не стартует сразу: тишина HOT_IDLE_S', all(float(r[2]) - ex_t >= 0.3 for r in hot_after) or not hot_after)
-time.sleep(3.0)
+wait_for(lambda: len(hots()) >= 6)
 check('после заказа прогрев продолжился и дошёл до конца списка', hots() == ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'])
 c.kill()
 
@@ -126,7 +135,8 @@ RX.tree_rss_gb = lambda pid: 0.2
 # процесс ответил «потолок» — прогрев останавливается
 c = fresh(['q1', 'STOP', 'q3'])
 order(c)
-time.sleep(1.8)
+wait_for(lambda: len(hots()) >= 2)
+time.sleep(1.0)                                  # дать шанс лишнему мешу — его быть не должно
 check('ответ «ceiling» от процесса — дальше не греем', hots() == ['q1', 'STOP'])
 c.kill()
 
@@ -140,11 +150,11 @@ c.kill()
 # процесс перезапущен — список заново
 c = fresh(['r1', 'r2'])
 order(c)
-time.sleep(1.4)
+wait_for(lambda: len(hots()) >= 2)
 c.kill()
 os.remove(log)
 order(c)
-time.sleep(1.4)
+wait_for(lambda: len(hots()) >= 2)
 check('новый процесс после kill — прогрев заново (hot_done сброшен)', hots() == ['r1', 'r2'])
 c.kill()
 

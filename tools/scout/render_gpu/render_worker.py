@@ -44,6 +44,8 @@ WORK = os.environ.get('WORK', '/work')
 POLL = float(os.environ.get('JOB_POLL_S', '0.5'))    # было 3 с (T-24/4), потом 1 с; T-24/11 — 0,5 с: ожидание задания в среднем 0,25 с
 MAX_AGE = float(os.environ.get('JOB_MAX_AGE_S', '7200'))
 CANCEL_POLL_S = float(os.environ.get('JOB_CANCEL_POLL_S', '2'))   # как часто смотрим cancel.json у задания, которое уже считается (гонка уступки заготовки, T-20261210-p-demofoto/2, советник 54 п. P2.1)
+# ЧЬЁ ЗАДАНИЕ (план render-salad-clore-01): Salad берёт `job.json`; воркер на Clore запускается с `JOB_FILE=job-clore.json` и чужих не видит. Переезд — новое задание.
+JOB_FILE = os.environ.get('JOB_FILE') or 'job.json'
 ABORT_S = float(os.environ.get('JOB_ABORT_S', '120'))          # каталог без job.json старше этого — отправка брошена (job.json пишется последним): навсегда пропускаем, не пере-проверяем (≈0,6 с на каталог на каждом круге)
 CACHE_N = int(os.environ.get('CACHE_N', '3'))
 CACHE_GB = float(os.environ.get('CACHE_GB', '1.5'))
@@ -465,7 +467,7 @@ class Worker:
 
         def read_job():
             try:
-                out['job'] = self.sink.get_json(f'{JP.PREFIX}/{n}/job.json')
+                out['job'] = self.sink.get_json(f'{JP.PREFIX}/{n}/{JOB_FILE}')
             except Exception:  # noqa: BLE001 — нет файла/сбой: run_job прочитает сам
                 out['job'] = None
         fut = self.io_probe.submit(read_job)          # постоянный поток (соединение тёплое), параллельно с `ls` в этом потоке
@@ -524,10 +526,10 @@ class Worker:
             if 'result.json' in names or 'cancel.json' in names:
                 self.done.add(n)
                 continue
-            if 'job.json' not in names and now - float(d.get('mtime', 0)) > ABORT_S:
+            if JOB_FILE not in names and now - float(d.get('mtime', 0)) > ABORT_S:
                 self.done.add(n)                   # брошенная отправка (T-20261118-09/8): не пере-проверяем на каждом круге
                 continue
-            if 'job.json' in names:
+            if JOB_FILE in names:
                 self.jr.job_seen(n, time.time())
                 if isinstance(pr['job'], dict):
                     self.pre[n] = pr['job']
@@ -681,7 +683,7 @@ class Worker:
         return res
 
     def _run_job(self, jid: str) -> dict:
-        job = self.pre.pop(jid, None) or self.sink.get_json(f'{JP.PREFIX}/{jid}/job.json')
+        job = self.pre.pop(jid, None) or self.sink.get_json(f'{JP.PREFIX}/{jid}/{JOB_FILE}')
         why = JP.validate_job(job, expect_id=jid)
         if why:
             return err('bad_job', 'Задание рендера не принято машиной.', 'The render job was rejected by the machine.', note=why)

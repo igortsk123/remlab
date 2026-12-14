@@ -136,6 +136,21 @@ def test_uspeh_vhod_i_otmena():
     assert f.paths().index('create_order') < f.paths().index('cancel_order')
 
 
+def test_nomer_ne_v_otvete_snimaem_svoy():
+    """Настоящий ответ create_order номера не несёт: берём новый заказ своего сервера, чужой (конвейера) не трогаем."""
+    chuzhoy = {'id': 500, 'si': 5, 'ct': 990, 'status': 'running'}
+    moy = {'id': 501, 'si': 5, 'ct': 1001, 'status': 'running', 'connection': {'ssh': 'ssh root@h -p 40022'}}
+    out, f = _proba(Fake(orders_seq=[[chuzhoy], [chuzhoy, moy]], create={'code': 0}), lambda *a: (0, 'ok'))
+    assert out['itog'] == 'vhod_ok' and out['order_id'] == 501 and out['otmenen']
+    assert [b for _, p, b, _ in f.calls if p == 'cancel_order'] == [{'id': 501}]
+
+
+def test_nomer_ne_nayden_chuzhoy_ne_snimaem():
+    chuzhoy = {'id': 500, 'si': 5, 'ct': 1001, 'status': 'running'}
+    out, f = _proba(Fake(orders_seq=[[chuzhoy]], create={'code': 0}), lambda *a: (0, 'ok'))
+    assert out['itog'] == 'nomer_zakaza_ne_nayden' and 'cancel_order' not in f.paths() and 'otmenen' not in out
+
+
 def test_molchit_net_running():
     out, f = _proba(Fake(orders_seq=[[{'id': 77, 'status': 'pending'}]]), lambda *a: (255, ''), zr=10)
     assert out['itog'] == 'molchit_net_running' and out['otmenen'] and 10 <= out['minut'] < 12

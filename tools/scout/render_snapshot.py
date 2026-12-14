@@ -27,6 +27,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 
@@ -160,6 +161,36 @@ def product_key(sku: dict):
 def room_of(data: dict, variant: dict) -> dict:
     rid = variant.get('room_id') or 'living'
     return (data.get('rooms_geo') or {}).get(rid) or data.get('room') or {}
+
+
+_DRESSED: dict = {}        # комната тура как пришла → она же с проёмами и отделкой (node зовётся раз на комнату)
+DRESSED_MAX = 256
+
+
+def dress_tour_room(room: dict) -> dict:
+    """КОМНАТА ТУРА — КАК У /demo (директор 14.12, TG 3422: снимки тура были тёмными, потолок «светился»): проёмы с видом, отделка, плинтус, карниз и
+    заглушка светильника — той же функцией, что собирает /demo (`flat215_demo.room_ir`). Комната, где это уже есть, и место без пакета витрины — как есть."""
+    if room.get('openings_ir') or room.get('fixtures_ir'):
+        return room
+    key = json.dumps(room, sort_keys=True, ensure_ascii=False)
+    out = _DRESSED.get(key)
+    if out is None:
+        try:
+            import flat215_demo as FD
+        except ImportError as e:
+            print(f'WARN:tour_room: отделка комнаты тура не добавлена ({e})', flush=True)
+            return room
+        out = copy.deepcopy(room)
+        view = FD.demo_apartment().get('windowView')
+        if view and not out.get('window_view'):
+            out['window_view'] = view
+        FD.room_ir(out, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'), 'снимок тура: ')
+        out = RI.canon_num(out)
+        if out.get('fixtures_ir'):                       # node не отработал — не запоминаем: следующий заказ повторит
+            _DRESSED[key] = out
+            while len(_DRESSED) > DRESSED_MAX:           # служба живёт долго, туров тысячи: самые давние выбрасываем
+                _DRESSED.pop(next(iter(_DRESSED)), None)
+    return copy.deepcopy(out)
 
 
 def _find_variant(data: dict, vid) -> dict:
@@ -312,6 +343,8 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     room = room_of(data, base)
     if not (room.get('w') and room.get('d')):
         raise SnapshotError(409, 'not_ready', 'Данные комнаты неполные.', 'The room data is incomplete.')
+    if source == 'trial':                                # у /demo всё это кладёт сборка витрины, у тура — никто
+        room = dress_tour_room(room)
     if req.get('room_id') is not None and req['room_id'] != (base.get('room_id') or 'living'):
         raise SnapshotError(409, 'stale', 'Кадры сняты в другой комнате. Откройте эту комнату заново.',
                             'The views were taken in another room. Open this room again.')
