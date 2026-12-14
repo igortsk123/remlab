@@ -247,7 +247,11 @@ def legs_yaw(t):
 
 def lean_posts(t):
     """Наклон стоек вбок (сдвиг: все стойки завалены в одну сторону, а не разведены): центры горизонтальных срезов нижней зоны (LEAN_ZONE высоты) уходят вбок с ростом высоты.
-    Разведённые в разные стороны ножки центр не сдвигают — это форма. -> (наклон по x °, наклон по z °) или None."""
+    Разведённые в разные стороны ножки центр не сдвигают — это форма. -> (наклон по x °, наклон по z °) или None.
+
+    Стойки ищутся по пятнам у пола. Если выше (верхняя полоса LEAN_ZONE) пятен БОЛЬШЕ, чем у пола, часть ног до пола не достаёт: тогда стойки берутся по верхней
+    полосе и каждая мерится по высоте своих точек. Иначе в одну «стойку» попадали две ноги и разводка читалась завалом (стол 3006281657332922245: 29,7° при ногах
+    врозь). Что ноги не достают до пола — дело проверки опор (postanovka.opory), не этой меры."""
     y0, H = float(t[:, 1].min()), float(t[:, 1].max() - t[:, 1].min())
     p, y = t[:, [0, 2]], t[:, 1]
     feet = p[y < y0 + 0.04 * H]
@@ -256,31 +260,44 @@ def lean_posts(t):
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     size = float(max(np.ptp(t[:, 0]), np.ptp(t[:, 2])))
-    tr = cKDTree(feet)
-    pairs = tr.query_pairs(0.04 * size, output_type='ndarray')
-    n = len(feet)
     import scipy.sparse as sp
-    g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs) else sp.coo_matrix((n, n))
-    _, lab = connected_components(g, directed=False)
-    cnt = np.bincount(lab)
-    cent = np.array([feet[lab == i].mean(0) for i in range(len(cnt)) if cnt[i] >= 5])
+
+    def pyatna(q):
+        pairs = cKDTree(q).query_pairs(0.04 * size, output_type='ndarray')
+        n = len(q)
+        g = sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs) else sp.coo_matrix((n, n))
+        _, lab = connected_components(g, directed=False)
+        cnt = np.bincount(lab)
+        return np.array([q[lab == i].mean(0) for i in range(len(cnt)) if cnt[i] >= 5])
+
+    cent = pyatna(feet)
     if len(cent) < 2:
         return None
     bands = []
     for a, b in ((LEAN_ZONE[0] + 0.02, LEAN_ZONE[0] + 0.12), (LEAN_ZONE[1] - 0.10, LEAN_ZONE[1])):
         m = (y >= y0 + a * H) & (y < y0 + b * H)
-        bands.append((p[m], float(y[m].mean()) if m.any() else 0.0))
-    (pa, ya), (pb, yb) = bands
-    if len(pa) < 20 or len(pb) < 20 or yb - ya < 0.1 * H:
+        bands.append((p[m], y[m]))
+    (pa, hya), (pb, hyb) = bands
+    if len(pa) < 20 or len(pb) < 20:
         return None
+    ya, yb = float(hya.mean()), float(hyb.mean())
+    if yb - ya < 0.1 * H:
+        return None
+    verh = pyatna(pb)
+    ne_vse_na_polu = len(verh) > len(cent)                  # ног выше больше, чем пятен у пола: пятна у пола — не все ноги
+    if ne_vse_na_polu:
+        cent = verh
     ctr = cKDTree(cent)
+    ia, ib = ctr.query(pa)[1], ctr.query(pb)[1]
     va = []
     for i in range(len(cent)):
-        ca = pa[ctr.query(pa)[1] == i]
-        cb = pb[ctr.query(pb)[1] == i]
+        ca, cb = pa[ia == i], pb[ib == i]
         if len(ca) < 8 or len(cb) < 8:
             continue
-        va.append((cb.mean(0) - ca.mean(0)) / (yb - ya))
+        dy = float(hyb[ib == i].mean() - hya[ia == i].mean()) if ne_vse_na_polu else yb - ya    # короткая нога занимает нижнюю полосу не целиком
+        if dy < 0.05 * H:
+            continue
+        va.append((cb.mean(0) - ca.mean(0)) / dy)
     if len(va) < 2:
         return None
     va = np.array(va)
