@@ -386,6 +386,7 @@ def test_syraya_forma_hunyuan_na_liste_v_razmer_iz_mcp(tmp_path, monkeypatch):
     trimesh.creation.box((1.992, 1.719, 1.483)).export(syr)
     t = K.Tovar('112923:1', str(papka), {'glb_syroy': syr, 'glb_cvet': syr})
     assert UP.dop_vhod(t, None) == {'syraya_po_razmeru_mcp': [32.0, 41.0, 32.0]}
+    assert UP.mnozhitel_mcp(syr, [50.0, None, 40.0]) == pytest.approx(50 / 199.2, rel=1e-3)   # у MCP нет высоты (текстиль) — по большей горизонтали
     glb = UP.run(t, None).vyhod['glb']
     glb = glb[0] if isinstance(glb, (list, tuple)) else glb
     g = SR.gabarit(glb)                                                     # см; этот файл берут лист и страница
