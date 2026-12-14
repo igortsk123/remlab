@@ -19,6 +19,7 @@ const AUTH = { Authorization: `Bearer ${TRIAL_TOKEN}` };
 const VIEWS = [{ tag: "375x667", width: 375, height: 667 }, { tag: "1280x800", width: 1280, height: 800 }];
 const W = uluchshWords("ru");
 let pg: ReturnType<typeof postgres>;
+const moiZadaniya: string[] = [];                                               // их отметки убираются после файла
 
 test.beforeAll(async () => {
   pg = postgres(TRIAL_DB!, { max: 2, onnotice: () => undefined });
@@ -29,7 +30,10 @@ test.beforeAll(async () => {
   });
   await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
 });
-test.afterAll(async () => { await pg?.end(); });
+test.afterAll(async () => {
+  if (pg && moiZadaniya.length) await pg`delete from trial_owner_marks where job_id in ${pg(moiZadaniya)}`;
+  await pg?.end();
+});
 
 const ip = () => `10.8.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 const c = (v: number | null, why: string | null = null) => ({ v, yellow: !!why, why, src: v === null ? null : "plan" });
@@ -56,7 +60,9 @@ async function upload(page: Page): Promise<{ id: string; k: string }> {
   await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru`), { timeout: 15_000 });
   const u = new URL(page.url());
-  return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
+  const id = u.pathname.split("/").pop()!;
+  moiZadaniya.push(id);
+  return { id, k: u.searchParams.get("k")! };
 }
 
 async function toE2(request: APIRequestContext, id: string, doc: unknown = DOC) {
@@ -69,6 +75,19 @@ async function toE2(request: APIRequestContext, id: string, doc: unknown = DOC) 
 
 const uluchsh = (request: APIRequestContext, id: string, data: Record<string, unknown>) =>
   request.post(`${BASE}/api/trial/worker/${id}/uluchsh`, { headers: AUTH, data: { id, ...data } });
+
+type Otmetka = { id: number; jobId: string; mark: string; rules: { code: string }[]; comment: string };
+// Ручка отдаёт 20 старейших незаписанных отметок, а в общей тестовой базе копятся чужие: листаем очередь, как воркер (POST ids — «записал»), до своей.
+async function otmetkaUVorkera(request: APIRequestContext, jobId: string): Promise<Otmetka | undefined> {
+  for (let i = 0; i < 100; i++) {
+    const r = await request.get(`${BASE}/api/trial/worker/marks`, { headers: AUTH });
+    const { marks } = (await r.json()) as { marks: Otmetka[] };
+    const svoya = marks.find((x) => x.jobId === jobId);
+    if (svoya || !marks.length) return svoya;
+    const ack = await request.post(`${BASE}/api/trial/worker/marks`, { headers: AUTH, data: { ids: marks.map((x) => x.id) } });
+    expect(ack.status(), await ack.text()).toBe(200);
+  }
+}
 
 async function snap(page: Page, name: string) {
   const dir = process.env.TRY_SNIMKI;
@@ -125,9 +144,7 @@ test("плашка «идёт» → «готово» → окно исходно
   // отметка — в базе и у воркера (журнал владельца → агент разбора: «комментарий для обучения», правило uluchshatel)
   const m = (await pg`select mark, reader, rules, comment from trial_owner_marks where job_id = ${id}`)[0]!;
   expect(m).toMatchObject({ mark: "learn", reader: "uluchshatel", rules: [{ code: "uluchshatel", text: "ok" }], comment: "Перерисовка потеряла дверь в санузел" });
-  const marks = await request.get(`${BASE}/api/trial/worker/marks`, { headers: AUTH });
-  const got = ((await marks.json()) as { marks: { jobId: string; mark: string; rules: { code: string }[]; comment: string }[] }).marks;
-  expect(got.find((x) => x.jobId === id)).toMatchObject({ mark: "learn", rules: [{ code: "uluchshatel" }], comment: "Перерисовка потеряла дверь в санузел" });
+  expect(await otmetkaUVorkera(request, id)).toMatchObject({ mark: "learn", rules: [{ code: "uluchshatel" }], comment: "Перерисовка потеряла дверь в санузел" });
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
