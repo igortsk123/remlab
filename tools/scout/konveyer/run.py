@@ -75,7 +75,7 @@ from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
-BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # папки, паспорта из которых читает страница конвейеров
+BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # только pakardev: там боевые папки, паспорта из которых читает страница конвейеров
 PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
 KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4', 'shagi-k4-bez-chastej': 'k4'}
 
