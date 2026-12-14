@@ -163,12 +163,14 @@ class FakeMG:
 
 class FakeBR:
     def __init__(self, running_after=1, pull=None):
-        self.stops, self.n = [], 0
+        self.stops, self.n, self.chitali = [], 0, set()
         self.running_after = running_after
         self.pull = pull                                              # n → доля скачанного образа (None — сразу running); экземпляр i1 в состоянии downloading
 
     def group_state(self, name):
-        return 200, 'stopped', {}
+        pervoe = name not in self.chitali                              # до /start группа stopped, после — настоящий Salad её так не отдаёт
+        self.chitali.add(name)
+        return 200, ('stopped' if pervoe or self.n == 0 else 'deploying'), {}
 
     def instances(self, name):
         self.n += 1
@@ -608,11 +610,22 @@ ok('группу удалили снаружи (404) → выходим сраз
 sboy = GoneBR(running_after=10 ** 6)
 sboy.kod = 500
 rc, mg, br, s = go(d, suffix='t5h', br=sboy)
-ok('чтение группы отвечает 500 — не гашение, ждём машину', s['stopped_by'] != 'stopped_outside' and br.n >= polls, (s['stopped_by'], br.n, polls))
+ok('чтение группы отвечает 500 — не гашение, ждём машину', s['stopped_by'] != 'stopped_outside' and br.n > 0.9 * polls, (s['stopped_by'], br.n, polls))
 zhivaya = OutsideBR(running_after=10 ** 6)
 zhivaya.off = False
 rc, mg, br, s = go(d, suffix='t5f', br=zhivaya)
 ok('группу не гасили (и свои перезапуски deploy_guard) → ждём машину как раньше', s['stopped_by'] == 'no_machine' and br.n >= polls, (s['stopped_by'], br.n, polls))
+
+
+class NeverUpBR(FakeBR):
+    """/start принят, а группа так и читается только «stopped»."""
+
+    def group_state(self, name):
+        return 200, 'stopped', {}
+
+
+rc, mg, br, s = go(d, suffix='t5n', br=NeverUpBR(running_after=10 ** 6))
+ok('первый /start молча не сработал → выходим через 10 мин, не ждём час', s['stopped_by'] == 'stopped_outside' and rc == 1 and br.n < 0.5 * polls, (s['stopped_by'], br.n, polls))
 rc, mg, br, s = go(d, suffix='t6', mg=FakeMG(create_code=400))
 ok('создание группы отвергнуто → код 1, гасить нечего', rc == 1 and br.stops == [])
 

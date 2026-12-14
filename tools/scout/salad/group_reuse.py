@@ -58,7 +58,7 @@ def pometit(name: str, chey: str) -> None:
     try:
         os.makedirs(lock_dir(), exist_ok=True)
         with open(os.path.join(lock_dir(), f'{name}.run'), 'w', encoding='utf-8') as f:
-            f.write(chey + '\n')
+            f.write(f'{chey}\n{os.getpid()}\n')
     except OSError as e:
         KD.say(f'!! метка взявшего группу {name} не записана ({type(e).__name__})')
 
@@ -75,11 +75,20 @@ def vzyatye(chey: str) -> list:
             continue
         try:
             with open(os.path.join(lock_dir(), fn), encoding='utf-8') as f:
-                if f.read().strip() == chey:
+                if f.read().split('\n')[0].strip() == chey:
                     out.append(fn[:-len('.run')])
         except OSError:
             continue
     return out
+
+
+def kto_vzyal(name: str) -> int | None:
+    """pid драйвера из метки взявшего группу `name`."""
+    try:
+        with open(os.path.join(lock_dir(), f'{name}.run'), encoding='utf-8') as f:
+            return int(f.read().split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _ts(s) -> float | None:

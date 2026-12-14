@@ -604,12 +604,12 @@ def foreign_conflict(code: int, resp, tries: int, rules: dict | None = None) -> 
     return (not tries) and _is_conflict(api_rules(rules), code, resp)
 
 
-def foreign_holder(name: str) -> bool:
+def foreign_holder(name: str, vzyavshiy: int | None = None) -> bool:
     """В реестре держателей этой машины под именем записан ДРУГОЙ живой процесс — группа не наша. Реестр недоступен/записи нет — False (решает правило первой попытки)."""
     try:
         m = _hr()
         rec = m.read(name) if m is not None else None
-        return bool(rec) and rec.get('pid') != os.getpid() and m.holder_state(rec) == 'alive'
+        return bool(rec) and rec.get('pid') not in (os.getpid(), vzyavshiy) and m.holder_state(rec) == 'alive'
     except Exception:  # noqa: BLE001 — реестр не должен ронять платный драйвер
         return False
 
@@ -857,6 +857,9 @@ def stop_ladder(BR, name: str, reuse: str | None = None) -> bool:
         say(f'группу {reuse} этот прогон не брал (занята другим, отказ или до неё не дошёл) — не гашу')
     ok = True
     for g in vzyal or ([] if reuse else [name]):
+        if g in vzyal and foreign_holder(g, GR.kto_vzyal(g)):   # метка нового взявшего могла не записаться; свой ещё живой драйвер (гашение «не поднялась за 30 мин») — не чужой
+            say(f'группу {g} сейчас держит другой живой драйвер — не гашу')
+            continue
         ok = _stop_s_lestnicej(BR, g) and ok
     return ok
 
@@ -2008,7 +2011,7 @@ class StoppedOutside:
 
     def slovami(self, st: str | None) -> str:
         chto = 'читается stopped' if st else 'удалена, 404'
-        return f'остановлена снаружи ({chto})' if self.seen else f'не поднялась после перезапуска: {self.never_up_s / 60:.0f} мин только это ({chto})'
+        return f'остановлена снаружи ({chto})' if self.seen else f'не поднялась после /start: {self.never_up_s / 60:.0f} мин только это ({chto})'
 
 
 class DeployGuard:
@@ -2631,6 +2634,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
         guard.configure(image_gib)                                                           # норма докачки — от размера образа (ожидаемое × 2,5), не константы мешей
     dep_guard = DeployGuard.from_rules(None, t_start)                  # группа в deploying без ноды дольше N мин → стоп и повторный старт через ворота (T-20261125-58/5)
     gone = StoppedOutside()
+    gone.reset()                                                       # свой /start уже был: не поднялась за NEVER_UP_S — выходим
     gw = None
     streak = 0
     busy_waits = 0
