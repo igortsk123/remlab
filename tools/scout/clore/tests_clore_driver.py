@@ -260,12 +260,13 @@ os.environ.pop('SALAD_ALERT_FILE', None)
 
 
 def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
-           potolok=None):
+           potolok=None, c=None, mashin=1):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
-    c = FakeClore(k, zagruzka_s=zagruzka_s)
-    c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
+    if c is None:
+        c = FakeClore(k, zagruzka_s=zagruzka_s)
+        c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
     if cancel_ne_prohodit:
         def ne(oid):
             c.cancels.append(oid)
@@ -275,7 +276,7 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
     rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok,
-                         mashina_kw=dict(ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+                         mashina_kw=dict(mashin=mashin, ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
 
@@ -321,6 +322,20 @@ try:
     ok('нечисло в потолке — не заказываем молча без потолка', upalo)
 finally:
     os.environ.pop('CLORE_POTOLOK_SERII', None)
+
+z = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True, potolok=50.0, mashin=2)          # снятие зависло: заказ жив и тратит
+z2 = seriya(papka=z.papka, k=z.k, c=z.c, potolok=50.0, mashin=2)
+ok('под потолком машина одна: пока снятие первой зависло, следующий прогон не заказывает (mashin=2)', len(z2.c.bodies) == 1 and z2.rc == 1, f'{z2.servery}')
+z3 = seriya(papka=z.papka, k=z.k, c=z.c, mashin=2)
+ok('без потолка вторую машину конвейеру можно, как было', len(z3.c.bodies) == 2, f'{z3.servery}')
+put_zh = os.path.join(tempfile.mkdtemp(prefix='zh-'), 'zh.txt')
+os.environ['CLORE_POTOLOK_ZHURNAL'] = put_zh
+try:
+    r = seriya(po_serveru={7: 10 ** 9})
+finally:
+    os.environ.pop('CLORE_POTOLOK_ZHURNAL', None)
+stroki = [float(x) for x in open(put_zh, encoding='utf-8').read().split()]
+ok('траты каждой машины пишутся в журнал потолка', len(stroki) == 2 and abs(sum(stroki) - sum(p['usd'] for p in r.a.popytki)) < 0.003, f'{stroki} {r.a.popytki}')
 
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 

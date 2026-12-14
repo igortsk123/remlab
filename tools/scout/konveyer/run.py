@@ -1082,20 +1082,45 @@ def _s_dengami(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | No
 
 @contextlib.contextmanager
 def potolok_clore_v_srede(kontekst: K.Kontekst, SREDA_POTOLKA_CLORE: str = 'CLORE_POTOLOK_SERII'):
-    """Явный `--potolok` — драйверу Clore (он отдельный процесс) остаток потолка папки: по нему он не берёт новых машин и снимает живую. Без ключа — ничего."""
+    """Явный `--potolok` — драйверу Clore (он отдельный процесс) остаток потолка папки: по нему он не берёт новых машин и снимает живую. Без ключа — ничего.
+
+    Остаток считается заново перед КАЖДЫМ запуском (`PM.PERED_ZAPUSKOM`). Внутри одного пакетного шага паспорта ещё не переписаны — поэтому драйвер пишет
+    траты машин в журнал, и берётся большее из «паспорта сейчас» и «паспорта на входе + журнал»."""
     if kontekst.potolok_serii is None:
         yield
         return
-    bylo = os.environ.get(SREDA_POTOLKA_CLORE)
-    ushlo = potracheno_v_papke(kontekst.papka_progona) + potracheno_clore_v_papke(kontekst.papka_progona)
-    os.environ[SREDA_POTOLKA_CLORE] = f'{max(0.0, kontekst.potolok_serii - ushlo):.3f}'
+    papka = kontekst.papka_progona
+    zhurnal = os.path.join(papka, f'clore-potolok-{os.getpid()}.txt')
+    with contextlib.suppress(OSError):
+        os.unlink(zhurnal)
+
+    def po_pasportam() -> float:
+        return potracheno_v_papke(papka) + potracheno_clore_v_papke(papka)
+
+    vhod = po_pasportam()
+
+    def svezhij(sreda: dict) -> None:
+        try:
+            with open(zhurnal, encoding='utf-8') as f:
+                mashiny = sum(float(s) for s in f.read().split())
+        except FileNotFoundError:
+            mashiny = 0.0
+        sreda[SREDA_POTOLKA_CLORE] = f'{max(0.0, kontekst.potolok_serii - max(po_pasportam(), vhod + mashiny)):.3f}'
+        sreda['CLORE_POTOLOK_ZHURNAL'] = zhurnal
+
+    klyuchi = (SREDA_POTOLKA_CLORE, 'CLORE_POTOLOK_ZHURNAL')
+    bylo = {k: os.environ.get(k) for k in klyuchi}
+    svezhij(os.environ)
+    PM.PERED_ZAPUSKOM.append(svezhij)
     try:
         yield
     finally:
-        if bylo is None:
-            os.environ.pop(SREDA_POTOLKA_CLORE, None)
-        else:
-            os.environ[SREDA_POTOLKA_CLORE] = bylo
+        PM.PERED_ZAPUSKOM.remove(svezhij)
+        for k, v in bylo.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:

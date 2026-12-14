@@ -63,6 +63,7 @@ BEZ_POTOLKA = 1e6                                      # что отдаём run
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
 KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min', 'disk_min_gb', 'ram_min_gb', 'mrl_min_ch', 'prostoj_max_min')
 CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], CA.BELYE_FAYLY[1]      # сюда пишет драйвер
+SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда пишем траты каждой машины — конвейер вычитает их до паспортов
 SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
@@ -1043,7 +1044,9 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
     probovali: set = set()
     popytki: list = []
     rc = 1
-    kw_m = mashina_kw or {}
+    kw_m = dict(mashina_kw or {})
+    if potolok is not None:
+        kw_m['mashin'] = 1             # остаток у машины один на всех: вторую параллельную (и при зависшем снятии первой) под потолком не берём
     for _ in range(ZAKAZOV_PODRYAD_MAX):
         potracheno = sum(p['usd'] for p in popytki)
         ostatok = None if potolok is None else potolok - potracheno
@@ -1067,7 +1070,10 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break
-        rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
+        try:
+            rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
+        finally:
+            v_zhurnal_potolka(m.stoimost_progona())
         popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.stoimost_progona(), 3), 'prichina': m.prichina})
         nezachem = m.sdelano or (m.otpravlen and not m.snyat_ok) or not (m.prichina in ZAMENYAEM or m.otkaz_ploshchadki)
         if nezachem:
@@ -1082,6 +1088,17 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
         zapisat_json(sp, d)
     say('серия:', json.dumps(popytki, ensure_ascii=False))
     return rc
+
+
+def v_zhurnal_potolka(usd: float) -> None:
+    put = os.environ.get(SREDA_ZHURNALA_POTOLKA)
+    if not put or usd <= 0:
+        return
+    try:
+        with open(put, 'a', encoding='utf-8') as f:
+            f.write(f'{usd:.3f}\n')
+    except OSError as e:
+        say('траты в журнал потолка не записаны:', type(e).__name__)
 
 
 def vzyat_derzhimuyu(papka: str, osnova: str, obraz: str, c, clock=time.time) -> dict | None:

@@ -212,12 +212,18 @@ class ZhdetResursa(Exception):
     """Шаг не должен идти дальше без результата команды, которую не запустили (к3: швы перед платной покраской)."""
 
 
+PERED_ZAPUSKOM: list = []           # f(env) прямо перед запуском: то, что обязано быть свежим на каждом вызове (остаток потолка Clore)
+
+
 def zapustit(cmd: list, env: dict | None = None, **kw):
     """Единственный запуск команды под heavy-slot: слот или диск отказали → returncode RC_ZHDET и запись в OTKAZY. `kw` — как у subprocess.run."""
     fd, metka = tempfile.mkstemp(prefix='otkaz-')
     os.close(fd)
     try:
-        p = subprocess.run(cmd, env={**(os.environ if env is None else env), OTKAZ_ENV: metka}, **kw)
+        sreda = dict(os.environ if env is None else env)
+        for f_sredy in PERED_ZAPUSKOM:
+            f_sredy(sreda)
+        p = subprocess.run(cmd, env={**sreda, OTKAZ_ENV: metka}, **kw)
         with open(metka, encoding='utf-8') as f:
             prichina = f.read().strip()
     finally:
