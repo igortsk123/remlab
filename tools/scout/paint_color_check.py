@@ -239,8 +239,9 @@ def label_faces(centers: np.ndarray, labeled_glbs: list[str], faces_npy: str) ->
 
 
 # ───────────────────────────── фото ─────────────────────────────
-def photo_lab(path: str, rules: dict) -> np.ndarray:
-    """Цвета предмета на фото (Lab, (N,3)): фон — медиана рамки, предмет — всё, что от фона отличается."""
+def photo_lab(path: str, rules: dict, maska: str | None = None) -> np.ndarray:
+    """Цвета предмета на фото (Lab, (N,3)): фон — медиана рамки, предмет — всё, что от фона отличается. `maska` — прозрачность вырезки: предмет по ней
+    (без неё заливка дыр брала белый фон в просветах — между ножками стола 57 % «предмета», доли настоящих цветов вдвое занижались, 13.12)."""
     from PIL import Image
     from scipy import ndimage
     p = rules['photo']
@@ -248,9 +249,12 @@ def photo_lab(path: str, rules: dict) -> np.ndarray:
     b = max(2, int(p['border_px']))
     ring = np.concatenate([im[:b].reshape(-1, 3), im[-b:].reshape(-1, 3), im[:, :b].reshape(-1, 3), im[:, -b:].reshape(-1, 3)])
     bg = np.median(ring, axis=0)
-    fg = np.linalg.norm(im - bg, axis=2) > p['bg_dist']
-    if int(p.get('close_px', 0)) > 0:                         # светлый предмет на светлом фоне: контур есть, середина «как фон» — замыкаем контур и заливаем (0 — не заливать)
-        fg = ndimage.binary_fill_holes(ndimage.binary_closing(fg, iterations=int(p['close_px'])))
+    if maska:
+        fg = np.asarray(Image.open(maska).convert('L')) > 127
+    else:
+        fg = np.linalg.norm(im - bg, axis=2) > p['bg_dist']
+        if int(p.get('close_px', 0)) > 0:                     # светлый предмет на светлом фоне: контур есть, середина «как фон» — замыкаем контур и заливаем (0 — не заливать)
+            fg = ndimage.binary_fill_holes(ndimage.binary_closing(fg, iterations=int(p['close_px'])))
     fg = ndimage.binary_erosion(fg, iterations=int(p['erode_px']))
     px = im[fg]
     if len(px) < p['min_fg_px']:
@@ -258,14 +262,15 @@ def photo_lab(path: str, rules: dict) -> np.ndarray:
     return srgb_to_lab(px.astype(np.uint8))
 
 
-def color_excess(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules: dict) -> tuple[np.ndarray, np.ndarray]:
+def color_excess(lab: np.ndarray, area: np.ndarray, photo_px: np.ndarray, rules: dict, vidimo: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Цвета модели, которых на фото нет или их на фото заметно меньше, чем в модели.
 
     Цвета модели складываем в клетки `cell` (Lab). Для цвета клетки: M — доля площади модели в радиусе `radius_de` (ΔE со взвешенной светлотой), P — доля предмета на фото в том же радиусе.
     Вес «лишнего» у граней клетки = 1 − ratio·P/M (не меньше 0, не больше 1): цвет, занимающий на модели не больше `ratio`-кратной доли того, что на фото, — норма
-    (задний бок фото не видит, нужен запас). Возвращает (лишнее на грань в долях площади модели, «чужой» признак на грань: вес ≥ 0,5)."""
+    (задний бок фото не видит, нужен запас). Явно цветной цвет, который на фото есть, — `est_na_foto` (`vidimo` — площадь граней, видимая камере фото).
+    Возвращает (лишнее на грань в долях площади модели, «чужой» признак на грань: вес ≥ 0,5)."""
     c = rules['color_excess']
-    wgt, _ = _excess_weights(lab, area, photo_px, rules, c['ratio'], c['white_forgive'], c['min_cluster_frac'], c['min_peak_frac'])
+    wgt, _ = _excess_weights(lab, area, photo_px, rules, c['ratio'], c['white_forgive'], c['min_cluster_frac'], c['min_peak_frac'], vidimo=vidimo)
     tot = float(area.sum()) or 1.0
     return area / tot * wgt, wgt >= 0.5
 
@@ -296,8 +301,35 @@ def _photo_white_share(px: np.ndarray, c: dict) -> float:
     return float(np.mean(neutral & (px[:, 0] >= c['white_shade_l_min'])))
 
 
+def _est_na_foto(lab: np.ndarray, area: np.ndarray, vidimo: np.ndarray | None, inv: np.ndarray, m_near: np.ndarray, blizkie: list, p_ref: np.ndarray,
+                 photo_px: np.ndarray, ratio: float, e: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Клетки явно цветных цветов, которые на фото ЕСТЬ → (каких клеток это касается, их вес «лишнего»). Приёмка к2 13.12: столешница, видная на фото почти с ребра,
+    и зелёный кант, на фото в тени, шли в брак. 1) Доля на фото — большая из «в радиусе» и «того же оттенка, бледнее или чуть ярче» (тень и ворс гасят насыщенность).
+    2) Сравниваем с долей, ВИДНОЙ камере фото (площадь × косинус), а не всей поверхности. Не касается: серого и слабоцветного; цвета меньше `photo_min` фото;
+    цвета, которого по всей поверхности больше `surface_max` долей фото (целый бок цвета мелкой детали)."""
+    a = np.bincount(inv, weights=area)
+    cvet = np.stack([np.bincount(inv, weights=area * lab[:, k]) / np.maximum(a, 1e-12) for k in range(3)], axis=1)      # цвет клетки в Lab без весов светлоты
+    step = max(1, len(photo_px) // 60000)
+    px = photo_px[::step]
+    c_px, h_px = chroma(px), np.arctan2(px[:, 2], px[:, 1])
+    c_bin, h_bin = chroma(cvet), np.arctan2(cvet[:, 2], cvet[:, 1])
+    p = np.asarray(p_ref, dtype=np.float64).copy()
+    cvetnye = np.where(c_bin >= e['chroma_min'])[0]
+    for i in cvetnye:
+        ton = (np.abs(np.angle(np.exp(1j * (h_px - h_bin[i])))) <= np.radians(e['hue_deg'])) & (c_px >= c_bin[i] / e['chroma_ratio']) \
+            & (c_px <= c_bin[i] * e['chroma_over']) & (np.abs(px[:, 0] - cvet[i, 0]) <= e['l_delta'])
+        p[i] = max(p[i], float(ton.mean()))
+    m_vid = m_near
+    if vidimo is not None and vidimo.sum() > 0:
+        v = np.bincount(inv, weights=vidimo, minlength=len(m_near)) / float(vidimo.sum())
+        m_vid = np.array([v[nb].sum() for nb in blizkie])
+    kasaetsya = (c_bin >= e['chroma_min']) & (p >= e['photo_min']) & (m_near <= e['surface_max'] * p)
+    return kasaetsya, np.clip(1.0 - ratio * p / np.maximum(m_vid, 1e-12), 0.0, 1.0)
+
+
 def _excess_weights(lab: np.ndarray, area: np.ndarray, ref_px: np.ndarray, rules: dict, ratio: float, white_forgive: float,
-                    min_cluster: float, min_peak: float, ref_area: np.ndarray | None = None, ref_white_share: float | None = None) -> tuple[np.ndarray, dict]:
+                    min_cluster: float, min_peak: float, ref_area: np.ndarray | None = None, ref_white_share: float | None = None,
+                    vidimo: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """Вес «лишнего» на точку цвета `lab` (площади `area`) относительно опорного набора `ref_px` (для прямой проверки — цвета фото, для обратной — цвета модели)."""
     from scipy.spatial import cKDTree
     c = rules['color_excess']
@@ -314,8 +346,12 @@ def _excess_weights(lab: np.ndarray, area: np.ndarray, ref_px: np.ndarray, rules
         tr = cKDTree(cen_r)
         p_ref = np.array([m_r[nb].sum() for nb in tr.query_ball_point(cen, r=r)])
     tm = cKDTree(cen)
-    m_near = np.array([m[nb].sum() for nb in tm.query_ball_point(cen, r=r)])
+    blizkie = list(tm.query_ball_point(cen, r=r))
+    m_near = np.array([m[nb].sum() for nb in blizkie])
     wgt_bin = np.clip(1.0 - ratio * p_ref / np.maximum(m_near, 1e-12), 0.0, 1.0)
+    if ref_area is None and c.get('est_na_foto'):                     # только прямая проверка: опора — пиксели фото
+        kasaetsya, ves = _est_na_foto(lab, area, vidimo, inv, m_near, blizkie, p_ref, ref_px, ratio, c['est_na_foto'])
+        wgt_bin = np.where(kasaetsya, np.minimum(wgt_bin, ves), wgt_bin)
     wgt = wgt_bin[inv]
     # Белое: светлота белого на фото зависит от света (тень, ракурс), у модели текстура чисто белая. Прощаем белое модели, но не больше доли белого на фото (× white_forgive):
     # непокрашенная белая модель при фото с деревом/цветом — не прощается (поправка по приёмке 305).
@@ -385,13 +421,31 @@ def ne_vidno_na_foto(final: dict, rules: dict, rol: str = '', kamery=()) -> np.n
     niz = (n[:, 1] <= -c['normal_y']) & (h >= c['h_min_m']) & (h <= c['h_max_m'])
     if not kamery:
         return niz
-    vidno = none.copy()
+    return niz | ~(_kosinusy(n, kamery) > 0)
+
+
+def _kosinusy(n: np.ndarray, kamery) -> np.ndarray:
+    """Косинус нормали грани с направлением на камеру фото — лучший по камерам `[(yaw, el, rx)]` (перёд +z, rx — наклон модели перед кадром)."""
+    k = np.full(len(n), -1.0)
     for yaw, el, rx in kamery:
         yw, e, a = np.radians(yaw), np.radians(el), np.radians(rx)
         k_kamere = np.array([np.cos(e) * np.sin(yw), np.sin(e), np.cos(e) * np.cos(yw)])
         povorot = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
-        vidno |= (n @ povorot.T @ k_kamere) > 0
-    return niz | ~vidno
+        k = np.maximum(k, n @ povorot.T @ k_kamere)
+    return k
+
+
+def vidimaya_ploshchad(final: dict, area: np.ndarray, kamery) -> np.ndarray | None:
+    """Площадь граней, видимая камере фото (площадь × косинус, отвёрнутые — 0; заслонение не считаем). Нет камеры или нормали вывернуты — None."""
+    if not kamery:
+        return None
+    v, f = np.asarray(final['verts'], dtype=np.float64), np.asarray(final['faces'])
+    tri = v[f] - v.mean(axis=0)
+    if float(np.einsum('ij,ij->i', tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) <= 0:
+        return None
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    return area * np.clip(_kosinusy(n, kamery), 0.0, None)
 
 
 # ───────────────────────────── разбор ─────────────────────────────
@@ -400,7 +454,8 @@ def _excluded(name: str, rules: dict) -> bool:
     return any(w.lower() in low for w in rules['exclude_parts']['words'])
 
 
-def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True, rol: str = '', kamery=()) -> dict:
+def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo_px: np.ndarray, rules: dict, labels_ok: bool = True, rol: str = '', kamery=(),
+            predmet_px: np.ndarray | None = None) -> dict:
     """Числа по товару (без вердикта): части (цвет в модели / на фото / ΔE), пары частей, чужой цвет, цвет фото, которого нет в модели, покрытие проверок."""
     lab, area, centers = face_colors(final)
     lw = rules['l_weight']
@@ -449,7 +504,9 @@ def measure(final: dict, labels: np.ndarray, names: dict, rec_parts: dict, photo
         ex = np.zeros(len(lab))
         alien = np.zeros(len(lab), dtype=bool)
         if sub.any():
-            ex_s, alien_s = color_excess(lab[sub], area[sub], photo_px, rules)
+            vid = vidimaya_ploshchad(final, area, kamery)
+            ex_s, alien_s = color_excess(lab[sub], area[sub], photo_px if predmet_px is None or not len(predmet_px) else predmet_px, rules,
+                                         None if vid is None else vid[sub])
             ex[sub] = ex_s * (area[sub].sum() / tot)               # доля площади ВСЕЙ модели (стекло/зеркало не считаем)
             alien[sub] = alien_s
         ce = {'доля_площади': round(float(ex.sum()), 4), 'na': False}
@@ -539,8 +596,11 @@ def check_sku(konv: str, sku: str, rules: dict | None = None) -> dict:
                 labels = np.zeros(len(centers), dtype=np.int64)
                 names, rec_parts, labels_ok = {'0': 'всё'}, {}, False
                 out['пропущено'] = ['проверки по частям (1, 3) пропущены: %s' % ('меток частей нет (шаг chasti их не дал)' if not os.path.lexists(os.path.join(konv, 'parts', sku, 'names.json')) else '%s: %s' % (type(e).__name__, str(e)[:140]))]
+            maska = os.path.join(konv, 'img', sku + '-a.png')
             px = photo_lab(photo, rules) if os.path.exists(photo) else np.zeros((0, 3))
-            meas = measure(final, labels, names, rec_parts, px, rules, labels_ok, rec.get('роль') or '', rec.get('камеры') or ())
+            # «чужой цвет» — по предмету без просветов (маска вырезки); обратную проверку маска не трогает: её пороги калиброваны на прежнем наборе
+            predmet = photo_lab(photo, rules, maska) if os.path.exists(maska) and os.path.exists(photo) else None
+            meas = measure(final, labels, names, rec_parts, px, rules, labels_ok, rec.get('роль') or '', rec.get('камеры') or (), predmet)
         out.update(verdict(meas, rules))
         out.update({'части': meas['части'], 'пары': meas['пары'], 'чужой_цвет': meas['чужой_цвет'], 'нет_в_модели': meas['нет_в_модели'], 'покрытие': meas['покрытие']})
     except Exception as e:  # noqa: BLE001 — отчёт, не падение: «не измерено» с причиной
