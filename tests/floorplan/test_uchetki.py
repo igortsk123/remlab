@@ -119,6 +119,15 @@ def test_guard_preference_puts_accounts_passing_both_guards_first():
     assert r['order'] == ['a', 'c', 'b']                                                         # предпочтение 100/100 = выключено: чистое «5 часов, потом неделя»
 
 
+def test_vse_vyshe_predpochteniya_nedeli_berutsya_do_poroga_a_ne_otkaz():
+    rl = rules(('a', 'b', 'c'))
+    rl['porog'].update(nedelya=97, predpochtenie_pyat_chasov=70, predpochtenie_nedelya=60)    # свободнее 60 % нет ни одной
+    nums = {'a': (10, FUT, 96, FUT2), 'b': (5, FUT, 97, FUT2), 'c': (20, FUT, 60, FUT2)}
+    r = U.pick(rl, env={}, run=Fake(nums), now=NOW)
+    assert r['order'] == ['a', 'c'] and r['best']['name'] == 'a' and not r['blocked']
+    assert 'неделя 97' in r['skipped']['b']
+
+
 def test_disabled_account_never_asked():
     rl = rules(('a', 'b'))
     rl['uchetki'][0]['enabled'] = False
@@ -151,7 +160,7 @@ def test_none_answered_is_error_not_silence():
 def test_repo_rules_file_is_valid_and_has_four_accounts():
     r = U.load_rules()
     assert [a['name'] for a in r['uchetki']] == ['pakardev', 'algor', 'common', 'router']
-    assert U.thresholds(r, {}) == (100, 97, 70, 60)       # неделя 97 — правило владельца «≥ 97 % — пусто», как в снимке чтения (T-20261204-20); предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
+    assert U.thresholds(r, {}) == (100, 97, 70, 97)       # неделя 97 — правило владельца «≥ 97 % — пусто», как в снимке чтения (T-20261204-20); предпочтение = пороги стражей opus_agent (FIVE_PAUSE, WEEK_STOP)
     import importlib.util                                                                       # свежая копия: try_komment.main() в соседнем тесте двигает oa.WEEK_STOP у общего модуля
     sp = importlib.util.spec_from_file_location('opus_agent_fresh_uchetki', FP / 'opus_agent.py')
     fresh = importlib.util.module_from_spec(sp)

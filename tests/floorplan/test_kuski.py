@@ -2,12 +2,15 @@
 Хороший молчит: ВЫКЛ — сообщение агенту прежнее байт в байт; мелкий лист — кусков нет; лист — первая картинка.
 Плохой ловит: баннер → рамка по подписям, не весь лист; рамка накрывает подписи и касающиеся линии; куски покрывают рамку с перекрытием;
 ≤ 4 куска, сторона ≤ предела; подпись куска = вырез; нет подписей → маска; нет маски → весь лист. Без сети, без модели."""
+import ast
 import base64
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import textwrap
+import types
 
 import cv2
 import numpy as np
@@ -263,3 +266,86 @@ def test_one_on_sends_crops_and_logs_them(agent):
     assert r['kuski_n'] == len(ks['kuski']) >= 2 and [x['sha256'] for x in r['kuski']] == [k['sha256'] for k in ks['kuski']]
     assert r['kuski_vyigrysh'] == meta['kuski_vyigrysh'] and r['tokens_in'] == 9003 and r['tokens_out'] == 7000 and r['sec'] is not None
     assert r['text_sha256'] == hashlib.sha256(PROMPT.encode()).hexdigest()   # задание без приписки — то же, что без кусков (сверка с кнопкой «Задание»)
+
+
+def test_black_bar_of_screenshot_not_taken_for_walls():
+    """Снимок экрана с чёрной полосой справа и бледными тонкими стенами: рамка была полосой (9 % ширины), куски резали пустоту."""
+    a = np.full((912, 1157, 3), 190, np.uint8)
+    a[:, 1095:] = 0
+    for x0, y0, x1, y1 in ((60, 40, 480, 160), (180, 160, 360, 390), (160, 390, 460, 650), (470, 40, 800, 650), (810, 150, 1060, 650)):
+        cv2.rectangle(a, (x0, y0), (x1, y1), (110, 110, 110), 2)
+    assert KU.rama(a, [], on_rules(), RU) == ((0, 0, 1157, 912), 'весь лист')
+
+
+def test_narrow_real_plan_keeps_its_frame():
+    w, h, plan = 2000, 1600, (300, 300, 900, 1300)                         # план в 30 % ширины листа — это план, а не полоса
+    box, kak = KU.rama(plan_sheet(w, h, plan, t=14), [], on_rules(), RU)
+    assert kak == 'маска стен' and inside(plan, box, tol=20) and box != (0, 0, w, h)
+
+
+# ---------------- раннер чтения кладёт куски (без этого выключатель ничего не включает) ----------------
+
+def _list_i_meta():
+    a = plan_sheet(3000, 2000, (100, 100, 2900, 1900))
+    return Image.fromarray(a), {'k': 1.0, 'sha256': hashlib.sha256(IMG).hexdigest()}
+
+
+def test_runner_calls_polozhit():
+    src = open(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'floorplan', 'etazhi', 'run_sb100.agent.py'), encoding='utf-8').read()
+    calls = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == 'polozhit']
+    assert len(calls) == 1 and [getattr(x, 'id', None) for x in (calls[0].args[0], calls[0].args[2])] == ['AG', '_m']
+
+
+def test_polozhit_off_changes_nothing(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    im, m = _list_i_meta()
+    off = dict(KU.rules(), on=False)                                    # явное «выкл»: тест не зависит от боевого файла
+    assert KU.polozhit(AG, im, m, off)['kuski_on'] is False and AG.KUSKI == {} and AG.IMG_META == {}
+
+
+def test_polozhit_on_puts_crops_and_frame_in_journal(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {hashlib.sha256(IMG).hexdigest(): {'k': 1.0}})
+    im, m = _list_i_meta()
+    KU.polozhit(AG, im, m, on_rules())
+    sha = m['sha256']
+    assert len(AG.KUSKI[sha]['kuski']) >= 2
+    assert AG.IMG_META[sha]['k'] == 1.0 and AG.IMG_META[sha]['kuski_ramka_kak'] == 'маска стен' and AG.IMG_META[sha]['kuski_n'] == len(AG.KUSKI[sha]['kuski'])
+
+
+def test_polozhit_crash_does_not_break_reading(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setattr(KU, 'rama', lambda *a, **k: 1 / 0)
+    im, m = _list_i_meta()
+    KU.polozhit(AG, im, m, on_rules())
+    assert AG.KUSKI == {} and 'сбой нарезки: ZeroDivisionError' in AG.IMG_META[m['sha256']]['kuski_pochemu']
+
+
+def test_polozhit_broken_rules_says_off_with_reason(monkeypatch):
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setattr(KU, 'rules', lambda *a, **k: 1 / 0)
+    im, m = _list_i_meta()
+    mm = KU.polozhit(AG, im, m)
+    assert mm['kuski_on'] is False and 'сбой правил: ZeroDivisionError' in mm['kuski_pochemu']
+    assert AG.KUSKI == {} and AG.IMG_META[m['sha256']] == mm
+
+
+@pytest.mark.parametrize('sboj', ['net_modulya', 'net_polozhit'])
+def test_runner_without_kuski_reads_as_before(monkeypatch, sboj):
+    """Кусок раннера «куски» как есть: модуля нет или он старый — чтение идёт, сообщение агенту прежнее, причина в журнале (ответ 16 § 3)."""
+    src = open(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'floorplan', 'etazhi', 'run_sb100.agent.py'), encoding='utf-8').read()
+    lines = src.split('\n')
+    a = next(i for i, x in enumerate(lines) if x.strip().startswith('try:') and 'старый kuski.py' in x)
+    b = next(i for i in range(a, len(lines)) if lines[i].strip().startswith("print(sid, 'куски:'"))
+    blok = textwrap.dedent('\n'.join(lines[a:b + 1]))
+    monkeypatch.setattr(AG, 'KUSKI', {})
+    monkeypatch.setattr(AG, 'IMG_META', {})
+    monkeypatch.setitem(sys.modules, 'kuski', None if sboj == 'net_modulya' else types.ModuleType('kuski'))
+    do = AG.build_message(PROMPT, IMG)
+    im, m = _list_i_meta()
+    exec(compile(blok, 'run_sb100.agent.py', 'exec'), {'AG': AG, 'im': im, '_m': m, 'sid': 'a1'})
+    assert AG.build_message(PROMPT, IMG, AG.KUSKI.get(m['sha256'])) == do
+    assert AG.IMG_META[m['sha256']]['kuski_on'] is False and 'сбой кусков' in AG.IMG_META[m['sha256']]['kuski_pochemu']

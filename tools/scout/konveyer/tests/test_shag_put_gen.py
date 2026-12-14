@@ -308,6 +308,30 @@ def test_gen_odno_komanda_dengi_gashenie():
     assert os.path.isfile(os.path.join(stage, 'forma-c', f'{B}-1024-42-0.clean.glb')), 'куб-заглушка для --shape-dir'
 
 
+class ZapuskZapas(Zapusk):
+    """Сводка, где воркер посчитал форму запасным вниманием (`metrics.vnimanie`)."""
+
+    def __call__(self, cmd, log, env=None, cwd=None):
+        rc = super().__call__(cmd, log, env, cwd)
+        if '--stop-only' not in cmd:
+            f = os.path.join(cmd[cmd.index('--out') + 1], 'summary-1.json')
+            with open(f, encoding='utf-8') as fh:
+                s = json.load(fh)
+            for j in s['jobs']:
+                j['metrics'] = {'vnimanie': 'причина: D3K1024 «must be contiguous»'}
+            with open(f, 'w', encoding='utf-8') as fh:
+                json.dump(s, fh)
+        return rc
+
+
+def test_gen_zapasnoe_vnimanie_vidno_v_pasporte():
+    """T-20261213-noch-k2: в паспорте строка «запасное sdpa, причина» — только у товара, посчитанного запасным путём."""
+    kt, t = put_i_gen(B, zapusk=ZapuskZapas())
+    assert G.run(t, kt).proverit().pasport['gen']['vnimanie'] == 'запасное sdpa, причина: D3K1024 «must be contiguous»'
+    kt, t = put_i_gen(B, zapusk=Zapusk())
+    assert 'vnimanie' not in G.run(t, kt).proverit().pasport['gen']
+
+
 def test_gen_obhod_put_peredaetsya_drajveru_views_bypass():
     """Обход ворот принят шагом put (паспорт put.obhod) — драйвер проверяет ворота сам и без `--views-bypass АРТИКУЛ=причина` откажет «в задании одно фото» (р.1, 12.12)."""
     z = Zapusk()
@@ -351,6 +375,20 @@ def test_gen_ne_pogashena_vidno():
     r = G.run(t, kt)
     assert r.status == 'proshla' and r.pasport['gen']['pogashena'] is False and 'predupr' in r.pasport['gen']
     assert sum('--stop-only' in c for c in z.calls) == G.STOP_TRIES
+
+
+def test_gen_predupr_pogasheniya_snimaetsya_novym_zapuskom():
+    """13.12: паспортные поля шага СЛИВАЮТСЯ — предупреждение «гашение не подтверждено» от сорвавшегося запуска жило в паспорте после удачного. Теперь удачный запуск перекрывает его пустым."""
+    z1 = Zapusk(stop_rc=1)
+    kt1, t1 = put_i_gen(B, zapusk=z1)
+    r1 = G.run(t1, kt1)
+    assert r1.pasport['gen']['pogashena'] is False and r1.pasport['gen']['predupr']
+    z2 = Zapusk()
+    kt2, t2 = put_i_gen(B, zapusk=z2)
+    r2 = G.run(t2, kt2)
+    assert r2.pasport['gen']['pogashena'] is True and r2.pasport['gen']['predupr'] == ''
+    slito = {**r1.pasport['gen'], **r2.pasport['gen']}                  # как pasport.slit_polya
+    assert not slito['predupr'], 'старое предупреждение пережило удачный запуск'
 
 
 def test_gen_mv_bez_drivera_ne_provereno_i_s_driverom_razvorot():
@@ -397,6 +435,31 @@ def test_gen_mv_drajver_po_umolchaniyu_iz_repo_i_obraz_mv():
         os.makedirs(tv.papka, exist_ok=True)
         json.dump({'put': {'put': put}}, open(os.path.join(tv.papka, 'pasport.json'), 'w'))
     assert G.vneshnij_vhod(t2, kt2)['mv_image'] == dg and 'mv_image' not in G.vneshnij_vhod(t1, kont(mv_image=dg)), 'готовые «одно фото» от смены образа mv не пересчитываются'
+
+
+def test_mv_obraz_po_umolchaniyu_digest_a_ne_teg_i_hesh_gotovogo_ne_menyaetsya():
+    """Защита TG 2671 (T-20261213-noch-k1): у товара пути mv в dop НЕТ `mv_image` — драйвер всё равно получает боевой digest, не тег (13.12 20:47 драйвер отказал по тегу, дорога оборвалась);
+    запрос gen (хеш входа шага) без `mv_image` в dop остаётся прежним — готовые mv-товары за деньги не пересчитываются."""
+    import re
+    assert re.fullmatch(r'ghcr\.io/igortsk123/mesh-pixal3d-trial@sha256:[0-9a-f]{64}', G.MV_IMAGE), G.MV_IMAGE
+    assert ':pixal3d-mv' not in G.MV_IMAGE
+    # (а) dop без mv_image: и запуск, и гашение — по digest из одного источника
+    z = Zapusk()
+    kt, t = put_i_gen(A, zapusk=z)
+    assert 'mv_image' not in (kt.dop or {})
+    G.run(t, kt).proverit()
+    assert len(z.calls) == 2, z.calls
+    for c in z.calls:
+        img = c[c.index('--image') + 1]
+        assert img == G.MV_IMAGE and '@sha256:' in img and not img.endswith(':pixal3d-mv'), img
+    # (б) хеш входа gen готового mv-товара без mv_image в dop — как до защиты (ключа `mv_image` во входе нет)
+    os.makedirs(t.papka, exist_ok=True)
+    json.dump({'put': {'put': 'mv'}}, open(os.path.join(t.papka, 'pasport.json'), 'w'))
+    res = G.vneshnij_vhod(t, kt)
+    assert 'mv_image' not in res, res
+    ranshe = {'variant': (kt.dop or {}).get('gen_tex_align', 'fit'), 'image': (kt.dop or {}).get('gen_image') or G.IMAGE, 'mv_skript': (kt.dop or {}).get('mv_skript') or '', 'obhod': G.obhod_iz_pasporta(t)}
+    assert {k: v for k, v in res.items() if k != 'gotovyj'} == ranshe, 'вход шага gen без mv_image в dop изменился — готовые mv пересчитались бы за деньги'
+    assert K.sha_dannyh({k: v for k, v in res.items() if k != 'gotovyj'}) == K.sha_dannyh(ranshe)
 
 
 def test_mv_drajver_bez_zashityh_putej_i_bez_pip():

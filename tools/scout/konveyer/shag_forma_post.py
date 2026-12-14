@@ -66,6 +66,32 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm) -> dict:
             'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
 
 
+def affinnoe(syroj: str, postavlen: str, dopusk_m: float = 1e-4):
+    """Аффинное преобразование «сырая → поставленная» (поворот постановки, растяжка по карточке, сдвиг низом на пол). Постановка сетку не перестраивает — порядок граней и вершин, UV те же,
+    вершины поставленной = точное аффинное от сырой (опыт 13.12 на товаре к4: ошибка 0,0 м). → (M2 3×3, сдвиг 3) для `P.bake` или None: число вершин разное / не аффинное (> `dopusk_m`)."""
+    import trimesh
+    a = trimesh.load(syroj, force='mesh', process=False)
+    b = trimesh.load(postavlen, force='mesh', process=False)
+    if len(a.vertices) != len(b.vertices) or len(a.faces) != len(b.faces) or not np.array_equal(a.faces, b.faces):
+        return None
+    A = np.c_[np.asarray(a.vertices, float), np.ones(len(a.vertices))]
+    X, *_ = np.linalg.lstsq(A, np.asarray(b.vertices, float), rcond=None)
+    if float(np.abs(A @ X - np.asarray(b.vertices, float)).max()) > dopusk_m:
+        return None
+    return X[:3].T, X[3]
+
+
+def postavit_affinno(glb: str, dst: str, M2, sdvig) -> None:
+    """Применить найденное `affinnoe` к другой сетке в том же кадре (после швов, до цвета): текстура и порядок граней сохраняются, как в `postavit`."""
+    _, _, P = PS._libs()
+    import mesh_rovno_razmer as RR
+    with tempfile.TemporaryDirectory(prefix='forma-post-') as td:
+        flat, _cut = RR.flatten(glb, td)
+        tmp = os.path.join(td, 'glb_postavlen.glb')
+        P.bake(flat, tmp, np.asarray(M2, float), np.asarray(sdvig, float))
+        shutil.copyfile(tmp, dst)
+
+
 def proverki_formy(glb: str, rgba: str, kar: dict, R: dict) -> dict:
     """Проверки шага 4 канона (`forma_check`: подложка, куски, дыры, силуэт, ниши, задняя стенка, спинка, пропорции) на поставленной модели. Только пометка «смотреть глазом»:
     брак ставит постановка твёрдыми кодами (совет 312), пороги forma_check дают ложные срабатывания. Рябь граней — не причина (та же, что в шаге «форма»)."""
@@ -142,4 +168,8 @@ def run(tovar, kontekst):
     F.proverka_naklona(rez, kar, tovar, status_glazom='ne_proshla')
     F.proverka_sverhu(rez, kar, tovar)
     F.po_resheniyu_cheloveka(rez, tovar, kontekst)
+    K.otmetit_net_klyucha(rez, rez.chisla.get('shagi_postanovki'))
     return rez
+
+
+nuzhen_klyuch = PS.nuzhen_klyuch                        # run.py: без ключа пачку не начинать

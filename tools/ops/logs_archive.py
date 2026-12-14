@@ -52,6 +52,8 @@ HUNYUAN — С HDD НЕ УДАЛЯЕТСЯ НИКОГДА (T-20261207-19, вла
 Переопределения для проверки: LOGS_ARCHIVE_RULES (файл правил), LOGS_ARCHIVE_REPO (репозиторий для поиска ссылок)."""
 from __future__ import annotations
 
+import blok1  # noqa: E402 — общий реестр файлов владельца (лежит рядом)
+import glb_kopii  # noqa: E402 — не терять единственную копию модели
 import fnmatch
 import json
 import os
@@ -74,7 +76,7 @@ DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days':
 PROTECTED_DEFAULT = ['~/remlab-inputs']   # входы наборов (T-20261125-75/2): не переносить, не удалять; правило `archive.protected` только ДОБАВЛЯЕТ папки
 HUNYUAN_NAMES = ('mesh-models*', 'meshes-hunyuan*')   # владелец TG 4086: модели Hunyuan и их архивы с HDD не удаляются никогда
 ARCHIVE_ENDS = ('.tar', '.tgz', '.zip', '.zst', '.gz', '.xz', '.7z')   # файл с таким именем — архив моделей; план mesh-models-*.md в копии репозитория не держит
-KEEP_FOREVER = ('*etalon*', '*эталон*', '*zamoroz*', '*razmetk*', '*ru-plans*_raw',   # эталоны, замороженное, ручная разметка, сырьё листов —
+KEEP_FOREVER = ('*vladel*', '*владел*', '*etalon*', '*эталон*', '*zamoroz*', '*razmetk*', '*ru-plans*_raw',   # эталоны, замороженное, ручная разметка, сырьё листов —
                 '*brauzer-sbor*', 'gdeslon_raw')                                        # сырой сбор ЖК и снимок фида партнёра (урок 1192): с HDD не удаляются никогда
 
 
@@ -165,7 +167,15 @@ def hunyuan_in(path: str) -> str:
 def keep_in(path: str) -> str:
     """Что в path (она сама или любая глубина, папка или файл) надо хранить всегда: KEEP_FOREVER, `ru-plans*/_raw`, `*_raw` где-то внутри `*sbor*`; нет — ''.
     По ссылкам не ходим. «Внутри» считается от самой path: имена папок выше неё не учитываются (кроме её родителя для `ru-plans*/_raw`)."""
+    pomecheno = blok1.hranit(os.path.realpath(path))     # README «хранить» в самой папке или выше
+    if pomecheno:
+        return pomecheno
+    reestr = blok1.reestr_vladelca()     # файлы владельца по реестру vladelec-fajl, где бы ни лежали
+    if reestr is None:
+        return path
     def kept(name: str, above: list) -> bool:
+        if name in reestr[1]:
+            return True
         low = name.lower()
         if any(fnmatch.fnmatchcase(low, g) for g in KEEP_FOREVER) or (low == '_raw' and above and 'ru-plans' in above[-1]):
             return True
@@ -176,6 +186,8 @@ def keep_in(path: str) -> str:
         return path
     base = os.path.dirname(os.path.normpath(path))
     for dp, dn, fn in os.walk(path):
+        if blok1.metka(dp):
+            return dp
         above = os.path.relpath(dp, base).lower().split(os.sep)
         for n in dn + fn:
             if kept(n, above):
@@ -880,6 +892,12 @@ def half_moved(r: dict, name: str) -> str:
     return ''
 
 
+def v_belom_spiske(name: str, r: dict) -> bool:
+    """Удалять со второго диска можно только папки прогонов (владелец TG 2658): маски имён `hdd_prune.only`; ключа нет — без ограничения."""
+    only = (r.get('hdd_prune') or {}).get('only')
+    return only is None or any(fnmatch.fnmatchcase(name, g) for g in only)
+
+
 def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live=None, plans=None, busy=None, services=None) -> tuple[list, list]:
     """(удалил бы с HDD, оставляю с причинами). Запись: {name, path, total, age_d}. Возраст — от самого позднего: свежий файл внутри / момент переноса."""
     now = time.time() if now is None else now
@@ -899,6 +917,9 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if n in (r.get('never') or []):
             skipped.append((n, 'в never'))
             continue
+        if not v_belom_spiske(n, r):
+            skipped.append((n, 'не папка прогона (белый список hdd_prune.only)'))
+            continue
         hit = protected_by(p, r)
         if hit:
             skipped.append((n, f'защищено ({hit}): входы наборов'))
@@ -910,6 +931,12 @@ def hdd_candidates(r: dict, repo: str, now: float | None = None, refs=None, live
         if hy:
             skipped.append((n, f'модели Hunyuan — не удаляются никогда ({os.path.relpath(hy, dst)})'))
             continue
+        if (r.get('hdd_prune') or {}).get('only'):
+            poterya = glb_kopii.obshchie().poterya(p)
+            glb_kopii.obshchie().sohranit()
+            if poterya:
+                skipped.append((n, f'модель/кадр не терять ({poterya})'))
+                continue
         kp = keep_in(p)
         if kp:
             skipped.append((n, f'хранить всегда: эталоны, замороженное, разметка, сырьё листов ({os.path.relpath(kp, dst)})'))
@@ -965,6 +992,8 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str |
         return False, f'❗ {n}: защищено ({hit}) — отказ удалять'
     if os.path.islink(p) or not os.path.isdir(p) or os.path.dirname(os.path.realpath(p)) != dst:
         return False, f'{n}: не папка прямо в {dst} — пропуск'
+    if not v_belom_spiske(n, r):
+        return False, f'❗ {n}: не папка прогона (белый список) — отказ удалять'
     days = float((r.get('hdd_prune') or {}).get('days', 14))
     if newest_mtime(p, floor=now - days * 86400) >= now - days * 86400:
         return False, f'{n}: появился свежий файл — пропуск'
@@ -977,6 +1006,10 @@ def prune_one(c: dict, r: dict, now: float | None = None, live=None, repo: str |
     kp = keep_in(p)
     if kp:
         return False, f'❗ {n}: хранить всегда ({kp}) — отказ удалять'
+    if (r.get('hdd_prune') or {}).get('only'):
+        poterya = glb_kopii.obshchie().poterya(p)
+        if poterya:
+            return False, f'❗ {n}: модель/кадр не терять ({poterya}) — отказ удалять'
     if repo is not None:                                             # код мог получить ссылку после выбора кандидатов: перед rmtree — широкая перепроверка
         hit_ref = (refs([n], repo) if refs else repo_refs([n], repo, r.get('refs_exclude') or [], r.get('refs_scope'), broad=True))
         if n in hit_ref:

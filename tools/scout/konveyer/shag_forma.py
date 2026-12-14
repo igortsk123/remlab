@@ -101,6 +101,12 @@ def _pasport_razmery(tovar) -> list | None:
         return None
 
 
+def _pole_karty(D, params: dict, imya: str):
+    """«Длина»/«Ширина» карточки, см: сперва «Размеры: … габаритная», нет — плоское поле."""
+    v = params.get(f'Размеры: {imya} габаритная')
+    return D._cm(v) if v else D._cm_flat(params.get(imya))
+
+
 def kartochka(tovar, kontekst) -> dict:
     """→ {'role', 'name', 'params', 'card_cm' [Ш, В, Г] или None, 'istochnik'}."""
     k = ((getattr(kontekst, 'dop', None) or {}).get('kartochki') or {}).get(tovar.nomer) or {}
@@ -117,6 +123,12 @@ def kartochka(tovar, kontekst) -> dict:
             dl_gl_v, why = D.card_dims_flat(out['params'])
             if dl_gl_v:
                 out.update(card_cm=[dl_gl_v[0], dl_gl_v[2], dl_gl_v[1]], istochnik='kontekst.params')
+                from . import razmery_istochniki as RI
+                rol = out['role'] or ((getattr(kontekst, 'dop', None) or {}).get('roli') or {}).get(tovar.nomer)
+                if RI.krovat(rol, out['name']):                                     # card_dims берёт в ширину наибольшую горизонталь, а у кровати это длина — вглубь
+                    dlina, shirina = _pole_karty(D, out['params'], 'Длина'), _pole_karty(D, out['params'], 'Ширина')
+                    if dlina and shirina:
+                        out['card_cm'] = [shirina, dl_gl_v[2], dlina]
                 return out
         except ImportError:                                                         # pragma: no cover
             pass
@@ -633,6 +645,11 @@ def vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_leve
     return st, why, chisla
 
 
+def nuzhen_klyuch() -> bool:
+    from tools.scout.konveyer import postanovka as PS
+    return PS.nuzhen_klyuch()
+
+
 def run(tovar, kontekst):
     t0 = time.time()
     from tools.scout.konveyer import kodom as KD        # внутри функции: файл запускают и скриптом
@@ -666,6 +683,7 @@ def run(tovar, kontekst):
     proverka_naklona(rez, kar, tovar)
     proverka_sverhu(rez, kar, tovar)
     po_resheniyu_cheloveka(rez, tovar, kontekst)
+    K.otmetit_net_klyucha(rez, (rez.chisla.get('postanovka') or {}).get('shagi'))
     return rez
 
 

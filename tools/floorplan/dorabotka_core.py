@@ -9,6 +9,8 @@ import json
 import math
 import re
 
+from zapyataya import pochinit
+
 GLOBALNYE = ('version', 'name', 'units', 'sheet_view', 'image_px')
 VIDY = ('walls', 'openings', 'rooms', 'furniture', 'stairs')
 EPS = 1e-3                      # м: сдвиг проёма вместе со стеной меньше миллиметра — не правка
@@ -28,7 +30,14 @@ def extract_json(raw):
     try:
         d = json.loads(t) if t else None
     except ValueError as e:
-        raise PlanError('в ответе не разобрался JSON: %s' % e)
+        chinenoe, n = pochinit(t)                              # только висячая запятая; прочее битое — прежний отказ
+        try:
+            d = json.loads(chinenoe) if n else None
+        except ValueError:
+            d = None
+        if d is None:
+            raise PlanError('в ответе не разобрался JSON: %s' % e)
+        print('доработка: исправлена запятая (висячих: %d)' % n, flush=True)
     if not isinstance(d, dict):
         raise PlanError('в ответе нет JSON-объекта плана')
     return d

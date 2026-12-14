@@ -53,6 +53,35 @@ SLUCHAI = [
 ]
 
 
+FORMA_NE_PROVERENA = shag('forma', 'ne_provereno', 'форма не проверена: нет ключа')
+BRAK_CVETA = shag('cvet', 'ne_proshla', 'брак: цвет')
+SLUCHAI += [
+    ('cvet-pri-neproverennoj-forme', pasport('ne_gotovo', FORMA_NE_PROVERENA, BRAK_CVETA), '', 'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-pri-neproverennoj-dozalivke', pasport('ne_gotovo', shag('forma'), shag('dozalivka', 'ne_provereno', 'товар бесцветный'), BRAK_CVETA), '',
+     'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-posle-otkaza-formy', pasport('ne_gotovo', FORMA_NE_PROVERENA, BRAK_CVETA, popytki=[OTKAZ_DYRA]), '', 'cvet', 'Брак: цвет не как на фото.'),
+    ('cvet-na-glaz-ne-brak', pasport('ne_provereno', FORMA_NE_PROVERENA, shag('cvet', 'ne_proshla', 'глазом', chisla={'polosa': 'glazom'})), '',
+     'forma_glaz', 'Форму проверить не смогли.'),
+]
+
+
+def _otkaz_bez_peredelki(ne_godem, pochemu):
+    """Товар с отказом формы и итогом «переделка не идёт — …» (как пишет run.py)."""
+    d = pasport('ne_gotovo', shag('put'), shag('gen'), shag('forma', 'ne_proshla', 'dyra: форма: провал', chisla={'prichiny_kody': ['dyra']}), popytki=[OTKAZ_DYRA])
+    d['itog'].update(ne_godem=ne_godem, prichina=f'отказ без переделки: шаг forma: dyra; переделка не идёт — {pochemu}; попыток 1')
+    return d
+
+
+NET_PUT = f"переделка вернулась бы на шаг 'put', а {K.PRICHINA_NET_V_PORYADKE} (gen, forma, cvet) — запускать с shagi.json, где put есть"
+SLUCHAI += [
+    ('ne-probovali-net-shaga', _otkaz_bez_peredelki(False, NET_PUT), '', 'ne_probovali',
+     'Переделку не пробовали: в запуске не было нужного шага. Повторить с полным порядком шагов.'),
+    # то же слово при «не годен» (ne_godem=true) или другая причина «не пробовали» (--suho) — прежние группы
+    ('ne-probovali-suho-ostalos-forma', _otkaz_bez_peredelki(False, 'переделка в --suho не запускается'), '', 'forma', 'Брак: в модели дыра.'),
+    ('ne-godem-ostalos-forma', _otkaz_bez_peredelki(True, NET_PUT), '', 'forma', 'Брак: в модели дыра.'),
+]
+
+
 @pytest.mark.parametrize('d,rol,gruppa,nadpis', [s[1:] for s in SLUCHAI], ids=[s[0] for s in SLUCHAI])
 def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
     assert S.razobrat(d, rol) == (gruppa, nadpis)
@@ -60,6 +89,8 @@ def test_pasport_v_gruppu_i_nadpis(d, rol, gruppa, nadpis):
 
 @pytest.mark.parametrize('prichina,slovami', [
     ('форма не получена: pull_slow (код выхода 1); лог /a/b/c.log', 'сервер не успел'),
+    ('net_fajla: форма не получена — группа закончила работу, GLB товара в выходе нет (код выхода 0); лог /a/b.log', 'сервер не вернул модель'),
+    ('net_mashiny: форма не получена — группа остановлена: no_machine, до запуска не дошла (код выхода 1); лог /a/b.log', 'свободного сервера не нашлось'),
     ('форма не получена: причина не указана (код выхода 1); лог /a/b/c.log', 'причина не записана'),
     ('форма не получена: novyj_ishod (код выхода 1); лог /a/b/c.log', 'причина не записана'),
     ('что-то новое; лог /a/b/c.log', 'причина не записана'),
@@ -209,3 +240,63 @@ def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
     vse, _ = S.chitat_progony([str(tmp_path / x) for x in 'abc'])
     papka, d, povtor = S.vybrat_pasport(vse[n])
     assert not povtor and d['itog']['status'] == 'ne_gotovo' and papka.startswith(str(tmp_path / 'c'))
+
+
+@pytest.mark.parametrize('isport,chto', [
+    (lambda d: d['shagi'][-1].update(status='ne_proshla', prichina=''), 'без причины'),        # «генерации нет» без причины
+    (lambda d: d['shagi'][-1].update(status='ne_provereno', prichina=' '), 'без причины'),
+    (lambda d: d['itog'].update(status='ne_provereno', prichina=''), 'итог ne_provereno без причины'),
+    (lambda d: d.update(popytki=[{'nomer': 2, 'prichina': ''}]), 'повтор не удался'),
+])
+def test_bez_prichiny_narushenie(isport, chto):
+    from tools.scout.konveyer import pasport as P
+    d = pasport('ne_provereno', shag('put'), shag('gen', 'ne_provereno', 'нет машины'))
+    d.update(skhema=K.SHEMA, versiya_koda='t', vhod={}, put={}, gen={}, dollary_vsego=0.0)
+    d['itog'].setdefault('prichina', '')
+    d['itog']['prichina'] = d['itog']['prichina'] or 'шаг gen: нет машины'
+    for z in d['shagi']:
+        z.setdefault('vhod_sha', 'x') if z['status'] == 'proshla' else None
+    assert not [x for x in P.proverit_pasport(d) if 'причин' in x], P.proverit_pasport(d)
+    isport(d)
+    assert any(chto in x for x in P.proverit_pasport(d)), P.proverit_pasport(d)
+
+
+def _platnyj(vsego, *zahody, istoriya=()):
+    """Паспорт только с деньгами: заходы (шаг, долл., длительность)."""
+    return {'dollary_vsego': vsego, 'istoriya': [{'kogda': k, 'dollary': x} for k, x in istoriya],
+            'shagi': [{'imya': i, 'vhod_sha': 'v', 'dollary': x, 'vremya_s': s} for i, x, s in zahody]}
+
+
+@pytest.mark.parametrize('pasporta,itogo', [
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:2', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:3', _platnyj(0.1, ('gen', 0.1, 5.0)))], 0.3),  # пачка: три товара
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.1, ('gen', 0.1, 5.0)))], 0.1),                               # тот же паспорт в двух прогонах
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.2, ('gen', 0.1, 5.0), ('chasti', 0.1, 2.0)))], 0.2),         # копия доплатила
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.0, ('gen', 0.1, 5.0)))], 0.1),                               # взято готовое
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.1, ('gen', 0.1, 7.5)))], 0.2),                               # повтор того же входа
+    ([('9:1', _platnyj(0.3, ('gen', 0.1, 5.0), istoriya=[('t1', 0.1)]))], 0.3),                                                   # архив попыток и остаток
+])
+def test_rashod_po_platyozham(pasporta, itogo):
+    vse = {}
+    for i, (nomer, d) in enumerate(pasporta):
+        vse.setdefault(nomer, []).append((str(i), d))
+    assert S.potracheno(vse) == pytest.approx(itogo)
+
+
+def test_rashod_odnogo_pasporta_raven_ego_summe_na_zhivyh():
+    """Инвариант на настоящих паспортах папок, которые показывает страница конвейеров; в CI их нет."""
+    with open(os.path.join(os.path.dirname(S.__file__), 'konvejery.json'), encoding='utf-8') as f:
+        maski = [m for k in json.load(f)['konvejery'] for m in k.get('progony') or []]
+    puti = [p for m in maski for p in glob.glob(os.path.expanduser(m) + '/*/pasport.json')]
+    if not puti:
+        pytest.skip('живых паспортов нет')
+    plohie = []
+    for p in puti:
+        try:
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+            summa = sum(S.platezhi_pasporta(d.get('nomer'), d).values())
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue                                                    # чужой или недописанный живым прогоном файл
+        if abs(summa - float(d.get('dollary_vsego') or 0)) > 1e-5:
+            plohie.append((p, summa, d.get('dollary_vsego')))
+    assert not plohie, plohie[:5]

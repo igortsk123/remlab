@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 sys.path.insert(0, ROOT)
 sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
+import pytest  # noqa: E402
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_run')
 
@@ -177,6 +178,22 @@ def test_smena_vhoda_i_otkaz():
         # отказ формы: итог ne_gotovo с причиной
         s = R.vypolnit([N2], kont(d), CFG, mk_shagi(otkaz_forma=True), log=tihij)
         assert s['tovary'][N2]['itog'] == 'ne_gotovo' and 'наклон' in s['tovary'][N2]['prichina']
+
+
+def test_neobyazatelnyj_shag_ne_proveren_pachka_ne_padaet():
+    """Части (необязательный платный шаг) «не проверено», обязательные прошли: паспорт пишется «не проверено», остальные товары считаются (13.12, товар 979270)."""
+    cfg = {**CFG, 'poryadok': ['put', 'gen', 'forma', 'chasti'],
+           'shagi': {**CFG['shagi'], 'chasti': {'modul': 'x.chasti', 'vhod': ['glb'], 'popytka': [], 'mashina': False, 'versiya': '1'}}}
+
+    def chasti(t, k):
+        return K.ne_provereno('части не посчитаны: нужна машина')
+
+    with remlab_tmp.tmpdir('konv-') as d:
+        s = R.vypolnit([N1, N2], kont(d), cfg, {**mk_shagi(), 'chasti': (chasti, '1')}, log=tihij)
+        assert s['itogi'] == {'ne_provereno': 2}, s['itogi']
+        for n in (N1, N2):
+            p = P.Pasport.otkryt(K.papka_tovara(d, n), n)
+            assert p.d['itog']['status'] == 'ne_provereno' and 'chasti' in p.d['itog']['prichina']
 
 
 def test_smena_koda_platnogo_shaga_ne_zhzhet_i_ne_teryaet():
@@ -390,6 +407,26 @@ def test_peredelka_forma_potom_gotovo():
         assert CHISLO == n and s2['tovary'][N1]['schitano'] == [] and s2['tovary'][N1]['itog'] == 'gotovo', (s2['tovary'][N1], CHISLO)
 
 
+def test_peredelka_kotoroj_net_v_pachke_ne_zatiraet_brak():
+    """TG 2671 (13.12): пачка готовых файлов нового seed не имеет — переделка снимала шаги, `gen` отвечал «нет файла», брак формы превращался в «не проверено»."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        sprosili = []
+
+        def net(nomer, parametry, rychag):
+            sprosili.append((nomer, parametry['seed_formy_plus'], rychag))
+            return 'нет seed 43 в пачке'
+        kt = kont(d)
+        kt.dop = {**(kt.dop or {}), 'peredelka_dostupna': net}
+        z = R.vypolnit([N1], kt, CFG, {**shagi_peredelki(), '_povtor': reshit_zerno}, log=tihij)['tovary'][N1]
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        st = {s['imya']: s['status'] for s in p.d['shagi']}
+        assert st['gen'] == 'proshla' and st['forma'] == 'ne_proshla', st
+        assert CHISLO['gen'] == 1 and p.d['popytki'] == [] and sprosili == [(N1, 1, 'zerno_formy')], (CHISLO, sprosili)
+        assert z['itog'] == 'ne_gotovo' and 'нет seed 43 в пачке' in p.d['itog']['prichina'] and p.d['itog']['ne_godem'] is False, p.d['itog']
+
+
 def test_peredelka_hesh_vhoda_s_parametrami():
     t1, t2, t3 = K.Tovar(N1, '/x', {}), K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 1}), K.Tovar(N1, '/x', {}, popytka={'foto_glavnoe': 2})
     t0 = K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 0, 'povorot_kodom': None, 'luchshee_iz_dvuh_po_merke': True})
@@ -441,6 +478,22 @@ def test_peredelka_ne_godem_i_limity():
         plohoj = lambda pas, k: reshenie(pas, 'net-takogo', {'seed_formy_plus': 1})  # noqa: E731
         s = R.vypolnit([N3], kont(d), CFG, {**shagi_peredelki(zerno_nuzhno=9), '_povtor': plohoj}, log=tihij)
         assert 'неизвестный шаг' in s['tovary'][N3]['prichina']
+
+
+def test_peredelka_na_shag_kotorogo_net_v_poryadke_ne_ne_goden():
+    """13.12 (к1-gen, порядок без put): povtor вернул put (рычаг «другое фото») — это не «неизвестный шаг» и не «не годен»: переделку не пробовали → ne_godem = false, причина словами.
+    Шаг, которого не знает и сам povtor, остаётся ошибкой с прежним текстом."""
+    import types
+    pas = types.SimpleNamespace(d={'popytki': [], 'shagi': [{'imya': 'forma', 'status': 'ne_proshla', 'prichina': 'dyra: провал'}]})
+    kt = K.Kontekst('x', versiya_koda='t', dop={})
+    cfg = {**CFG, 'poryadok': ['gen', 'forma']}
+    otkaz = {'imya': 'forma', 'status': 'ne_proshla'}
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'put', {'rychag': 'drugoe_foto'}, 'дыра → другое фото', rychag='drugoe_foto'), otkaz, cfg)
+    assert r is None and okonchatelno is False and 'нет' in pochemu and "'put'" in pochemu and 'gen, forma' in pochemu and 'неизвестный' not in pochemu, pochemu
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'net-takogo', {'rychag': 'x'}), otkaz, cfg)
+    assert r is None and okonchatelno is True and 'неизвестный шаг' in pochemu, pochemu
+    r, pochemu, okonchatelno = R.reshenie_o_peredelke(pas, kt, lambda p, k: reshenie(p, 'put', {'rychag': 'drugoe_foto'}), otkaz, CFG)
+    assert r is not None and r['vernut_na'] == 'put', 'в порядке с put переделка идёт как раньше'
 
 
 def test_tot_zhe_otkaz_dvazhdy_stop():
@@ -869,3 +922,37 @@ def test_cvet_besplatnyj():
             sh = json.load(f)["shagi"]["cvet"]
         assert sh["mashina"] is False and sh["ocenka_dollary"] == 0.0, fajl
         assert not R.nuzhna_mashina({"sh": sh, "bez": None}, None), fajl
+
+
+# ----- смена размеров не оплачивает генерацию заново (совет 22, 13.12) -----
+
+@pytest.mark.parametrize('fajl', ['shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k4-bez-chastej.json', 'shagi-k5.json'])
+def test_smena_razmerov_menyaet_vhod_put_i_forma_no_ne_gen(tmp_path, fajl):
+    import importlib
+    cfg = json.load(open(os.path.join(os.path.dirname(R.__file__), fajl), encoding='utf-8'))
+    hesh = {}
+    for metka, rz in (('bylo', {'sh': 212, 'g': 105, 'v': 82}), ('stalo', {'sh': 105, 'g': 212, 'v': 82})):
+        papka = tmp_path / metka
+        papka.mkdir()
+        (papka / 'pasport.json').write_text(json.dumps({'nomer': N1, 'vhod': {'razmery': rz}}), encoding='utf-8')
+        for imya in ('rgba', 'glb_syroy'):
+            (papka / imya).write_bytes(b'odno i to zhe')
+        tovar = K.Tovar(N1, str(papka), {imya: str(papka / imya) for imya in ('rgba', 'glb_syroy')})
+        kt = K.Kontekst(str(tmp_path), dop={'razmery': {N1: rz}, 'roli': {N1: 'кровать'}})
+        for shag in ('put', 'gen', 'forma'):
+            sh = cfg['shagi'][shag]
+            f_vnesh = getattr(importlib.import_module(sh['modul']), 'vneshnij_vhod', None)
+            hesh[metka, shag] = R.vhod_shaga(shag, sh, '1', tovar, f_vnesh, kt)
+    assert hesh['bylo', 'put'] != hesh['stalo', 'put']
+    assert hesh['bylo', 'forma'] != hesh['stalo', 'forma']
+    assert hesh['bylo', 'gen'] == hesh['stalo', 'gen'], 'смена размеров заставит платить за генерацию заново'
+
+
+def test_forma_u_krovati_berjot_dlinu_vglub_iz_polej_kartochki(tmp_path):
+    from tools.scout.konveyer import shag_forma as F
+    params = {'Размеры: Длина габаритная': '212см', 'Размеры: Ширина габаритная': '105см', 'Размеры: Высота габаритная': '82см'}
+    for nazvanie, ozhidaem in (('Детская кровать divan.ru Имми 90', [105.0, 82.0, 212.0]), ('Кровать выдвижная детская divan.ru Велди 90', [212.0, 82.0, 105.0]),
+                               ('Диван divan.ru Мини', [212.0, 82.0, 105.0])):
+        rol = 'диван' if nazvanie.startswith('Диван') else 'кровать'
+        kt = K.Kontekst(str(tmp_path), dop={'kartochki': {N1: {'role': rol, 'name': nazvanie, 'params': params}}})
+        assert F.kartochka(K.Tovar(N1, str(tmp_path), {}), kt)['card_cm'] == ozhidaem, nazvanie

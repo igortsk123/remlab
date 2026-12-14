@@ -343,6 +343,25 @@ def _povorot_uzlov(glb: str) -> bool:
     return any(k in n and not np.allclose(n[k], v, atol=1e-6) for n in j.get('nodes', []) for k, v in edin.items())
 
 
+def kak_otdaem(glb: str, papka: str) -> str:
+    """Модель с тем материалом, что уйдёт покупателю: упаковка снимает карту блеска (`runtime_mesh.snyat_karty`), а кадр несжатой модели показывал блик,
+    которого на сайте нет — стул 13.12 «брак» ΔE 17,9 по блику на спинке. Карты остаются только по правилу упаковки → файл тот же; иначе копия в `papka`."""
+    import a1_tone as A
+    assets = os.path.join(os.path.dirname(SCOUT), 'assets')
+    if assets not in sys.path:
+        sys.path.append(assets)
+    import runtime_mesh as RM
+    j, binc = A.read_glb(glb)
+    mrule = RM.weight_rule().get('material') or {}
+    if RM.ostayutsya_karty(j, mrule):
+        return glb
+    for m in j.get('materials', []):
+        RM.snyat_karty(m)
+    put = os.path.join(papka, 'kak-otdaem.glb')
+    A.write_glb(put, j, binc)
+    return put
+
+
 def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
     """Кадры модели при свете тура (свет сайта 0,9) с камерой `color_fidelity.project`: тот же угол обзора и расстояние, поэтому точки кадра
     совпадают с точками кадра без света. Рисует `sides_sheet` (тот же, что у листа) — второго рисовальщика нет."""
@@ -361,7 +380,7 @@ def kadry_tura(glb: str, views: list, rx: float, px: int) -> list:
     sh = dict(sh, size=px, radius='98%', views=[{'name': f'{i}', 'dtheta': yaw, 'elev': el} for i, (_f, yaw, el) in enumerate(views)],
               site=dict(sh['site'], fov=CF.FOV_DEG, distance_k=1.0))
     with tempfile.TemporaryDirectory(prefix='shag-cvet-tur-') as tmp:
-        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(glb), 'photo': views[0][0], 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
+        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(kak_otdaem(glb, tmp)), 'photo': views[0][0], 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
         st = t.get('m') or {}
         if not st.get('ok'):
             raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])
@@ -604,6 +623,83 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     return PY.vorota(K.Rezultat(status=rep['статус'], prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
 
 
+def _kadr_setki(put: str, syr: str, post: str, dopusk_m: float = 0.02) -> str | None:
+    """В чьём кадре сетка: 'post' (уже поставленная), 'syr' (сырая) или None. По границам: швы режут грани (sha и число вершин не годятся), а постановка растягивает по карточке и
+    кладёт низ на пол. Обе подошли одинаково (аффинное тождественное) — 'post': переносить нечего."""
+    import trimesh
+    g = {k: np.asarray(trimesh.load(p, force='mesh', process=False).bounds, float) for k, p in (('x', put), ('post', post), ('syr', syr))}
+    d_post, d_syr = (float(np.abs(g['x'] - g[k]).max()) for k in ('post', 'syr'))
+    if min(d_post, d_syr) > dopusk_m:
+        return None
+    return 'post' if d_post <= d_syr else 'syr'
+
+
+def _po_postavlennomu(tovar, glb: str, chasti: dict | None, td: str):
+    """Цвет по поставленной геометрии (директор common 13.12, цель владельца «ровно»): форма не принята, поставленный файл есть (`glb_postavlen`), а части посчитаны по сырой.
+    Постановка не меняет порядок граней и UV, вершины — точное аффинное от сырой, поэтому метки частей (faces.npy) годятся без пересчёта, платного нет. Аффинное применяем ТОЛЬКО к тому,
+    что ещё в кадре сырой: вход цвета часто уже поставленный (`glb_forma` подменён на `glb_postavlen`), и повторное применение удваивало масштаб (14.12, диван …612839: 420 см вместо 205).
+    → (glb, chasti, число) или None — всё как раньше."""
+    if not chasti:
+        return None
+    post, syr = tovar.fayly.get('glb_postavlen'), tovar.fayly.get('glb_syroy')
+    if not (post and syr and os.path.isfile(post) and os.path.isfile(syr)):
+        return None
+    from tools.scout.konveyer import shag_forma_post as FP
+    af = FP.affinnoe(syr, post)
+    if af is None:
+        return None
+    K = _kontrakt()
+    odna = os.path.abspath(chasti['mesh']) == os.path.abspath(glb) or K.sha_fayla(chasti['mesh']) == K.sha_fayla(glb)
+
+    def v_kadr_posta(put: str, imya: str) -> str | None:
+        kadr = _kadr_setki(put, syr, post)
+        if kadr != 'syr':
+            return put if kadr == 'post' else None
+        novyj = os.path.join(td, imya)
+        FP.postavit_affinno(put, novyj, *af)
+        return novyj
+
+    nov_glb = v_kadr_posta(glb, 'glb.glb')
+    nov_mesh = nov_glb if odna or nov_glb is None else v_kadr_posta(chasti['mesh'], 'mesh.glb')
+    if nov_glb is None or nov_mesh is None:
+        return None
+    import trimesh
+    gab = [round(float(x) * 100, 1) for x in np.diff(trimesh.load(nov_glb, force='mesh', process=False).bounds, axis=0)[0]]
+    return nov_glb, {**chasti, 'mesh': nov_mesh}, gab
+
+
+def _po_forme_cheloveka(tovar, glb: str, chasti: dict | None, td: str):
+    """Случай «части посчитаны по сырой (6а: форма «на глаз»), а цвет идёт по `glb_forma` после слова человека» (совет 11, дополнение п. 3): `glb_postavlen` уже нет (стал `glb_forma`),
+    сетка меток — в кадре сырой, вход цвета — в кадре формы. То же аффинное «сырая → glb_forma» (порядок граней тот же) переносит сетку меток; вход цвета не трогаем.
+    Сетка цвета и сетка меток должны иметь одни и те же грани, иначе None — как раньше (платных частей это не касается)."""
+    if not chasti:
+        return None
+    syr, forma = tovar.fayly.get('glb_syroy'), tovar.fayly.get('glb_forma')
+    if not (syr and forma and os.path.isfile(syr) and os.path.isfile(forma)):
+        return None
+    K = _kontrakt()
+    if K.sha_fayla(chasti['mesh']) != K.sha_fayla(syr) or K.sha_fayla(glb) == K.sha_fayla(syr):
+        return None                                                              # части не по сырой или цвет сам по сырой — переносить нечего
+    from tools.scout.konveyer import shag_forma_post as FP
+    af = FP.affinnoe(syr, forma)
+    if af is None:
+        return None
+    import trimesh
+    nov_mesh = os.path.join(td, 'mesh.glb')
+    FP.postavit_affinno(chasti['mesh'], nov_mesh, *af)
+    a = trimesh.load(nov_mesh, force='mesh', process=False)
+    b = trimesh.load(glb, force='mesh', process=False)
+    if len(a.faces) != len(b.faces) or not np.array_equal(a.faces, b.faces):
+        return None                                                              # швы (З15) перестроили грани цвета — метки сюда не ляжут
+    gab = [round(float(x) * 100, 1) for x in np.diff(b.bounds, axis=0)[0]]
+    return glb, {**chasti, 'mesh': nov_mesh}, gab
+
+
+def _postavlennye(tovar, glb: str, chasti: dict | None, td: str):
+    """Цвет по поставленной геометрии без пересчёта платных частей: сперва `glb_postavlen` (форма не принята), иначе — `glb_forma` после слова человека. Нет случая — None (красим как раньше)."""
+    return _po_postavlennomu(tovar, glb, chasti, td) or _po_forme_cheloveka(tovar, glb, chasti, td)
+
+
 def dop_vhod(tovar, kontekst):
     """Вход сверх файлов (run.py `vhod_shaga`): метки частей товара. Частей нет — None: хеш прежний, ранее посчитанный цвет не пересчитывается; появились/изменились — цвет считается заново."""
     c = _chasti_tovara(tovar, kontekst)
@@ -616,7 +712,14 @@ def dop_vhod(tovar, kontekst):
             v['po_glavnomu'] = _kontrakt().sha_fayla(os.path.join(HERE, 'shag_cvet_k2.py'))
         return v
     _K = _kontrakt()
-    return {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
+    vhod = {k: _K.sha_fayla(c[k]) for k in ('mesh', 'faces', 'names') if os.path.isfile(c[k])}
+    post = tovar.fayly.get('glb_postavlen')
+    if post and os.path.isfile(post) and tovar.fayly.get('glb_syroy'):          # цвет по поставленной геометрии: смена поставленного файла пересчитывает цвет; нет его — хеш прежний
+        vhod['postavlen'] = _K.sha_fayla(post)
+    elif c and os.path.isfile(c['mesh']) and tovar.fayly.get('glb_forma') and tovar.fayly.get('glb_syroy') and os.path.isfile(tovar.fayly['glb_forma']) \
+            and os.path.isfile(tovar.fayly['glb_syroy']) and _K.sha_fayla(c['mesh']) == _K.sha_fayla(tovar.fayly['glb_syroy']):
+        vhod['forma_kadr'] = _K.sha_fayla(tovar.fayly['glb_forma'])           # части в кадре сырой, форма прошла по слову человека: смена `glb_forma` пересчитывает цвет
+    return vhod
 
 
 def bez_mashiny(tovar) -> bool:
@@ -682,8 +785,19 @@ def run(tovar, kontekst):
     tmp = os.path.join(tovar.papka, 'cvet-neproverennyj.glb')
     chasti_tov = _chasti_tovara(tovar, kontekst)
     rol = _rol_tovara(tovar, kontekst)
+    import tempfile
+    gab_post = None
     try:
-        rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
+        with tempfile.TemporaryDirectory(prefix='cvet-post-') as td:
+            try:
+                p = _postavlennye(tovar, glb, chasti_tov, td)
+            except Exception:  # noqa: BLE001 — не вышло поставить: красим по сырой, как раньше
+                p = None
+            if p:
+                glb, chasti_tov_v, gab_post = p
+            else:
+                chasti_tov_v = chasti_tov
+            rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov_v, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
@@ -693,6 +807,9 @@ def run(tovar, kontekst):
     if rep['статус'] == NE_PROVERENO:
         return K.ne_provereno(rep['причина'] or 'не проверено', chisla=chisla, vremya_s=round(time.time() - t0, 1))
     chisla['po_chastyam'] = bool(chasti_tov)
+    if gab_post:
+        chisla['po_postavlennoj'] = True
+        chisla['gabarit_sm'] = gab_post
     prichina = rep['причина']
     if not chasti_tov:                                                              # З6: частей PartLLM нет — красим одной частью и ЯВНО говорим об этом (модель идёт дальше)
         prichina = f'{prichina}; {_pometka_bez_chastej(tovar)}' if prichina else _pometka_bez_chastej(tovar)

@@ -88,6 +88,9 @@ def stroki(sheet, ws_dir, povoroty=(0,)) -> list:
     """OCR листа движком `words_on_sheet` на каждом повороте → [[текст, уверенность, поворот°]]. 0° — ровно `ocr_items` (как раньше)."""
     sys.path.insert(0, str(ws_dir))
     import words_on_sheet as WS
+    sys.path.append(str(Path(__file__).resolve().parent))       # под -I папки скрипта в пути нет; в конец — words_on_sheet остаётся из ws_dir
+    import ocr_potoki
+    ocr_potoki.ogranichit()                                     # движок words_on_sheet создаётся лениво, уже с пределом потоков
     out = []
     img = None
     for p in _pov(povoroty):

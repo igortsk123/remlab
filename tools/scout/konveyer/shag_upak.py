@@ -294,6 +294,29 @@ def _upakovat(src: str, dst: str, limit, stupeni, optimise, shrink, ssim, phone,
     return res
 
 
+def _postavlennyj(tovar) -> str:
+    """`glb_postavlen` товара (форма «на глаз»), если есть и он, и сырая, от которой считать перенос; иначе пусто."""
+    post, syr = tovar.fayly.get('glb_postavlen'), tovar.fayly.get('glb_syroy')
+    return post if post and syr and os.path.isfile(post) and os.path.isfile(syr) else ''
+
+
+def dop_vhod(tovar, kontekst):
+    """Вход сверх файлов (run.py `vhod_shaga`): поставленный файл — от него зависит размер упакованной модели. Его нет — None: хеш прежний."""
+    from . import kontrakt as K  # noqa: PLC0415
+    post = _postavlennyj(tovar)
+    return {'postavlen': K.sha_fayla(post)} if post else None
+
+
+def _v_razmer_kartochki(tovar, src: str, td: str) -> str:
+    """Что паковать. Форма «на глаз» и частей нет (или покраска не дала файла) — вход ещё в кадре сырой (≈2 м вместо карточки, 10 товаров к4 14.12): переносим его той же
+    постановкой, что шаг цвета переносит модель с частями; сеткой меток служит сама модель. Уже поставленный вход и товар без `glb_postavlen` — как есть."""
+    if not _postavlennyj(tovar):
+        return src
+    from . import shag_cvet as SC  # noqa: PLC0415
+    p = SC._po_postavlennomu(tovar, src, {'mesh': src}, td)
+    return p[0] if p else src
+
+
 def run(tovar, kontekst=None):
     """Шаг по договору частей (`kontrakt.py`): вход — `glb_cvet` (несжатый, цвет принят), выход — `glb` и `glb_tel` в папке товара. Паспорт не пишет.
     Файлы отдаются только при `proshla`/`ne_primenyaetsya`: «не проверено» и отказ не выглядят готовыми (договор: ne_provereno без файлов).
@@ -307,7 +330,14 @@ def run(tovar, kontekst=None):
         src = tovar.fayl('glb_cvet')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
-    r = upakovat(src, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+    with tempfile.TemporaryDirectory(prefix='upak-post-') as td:
+        try:
+            vhod = _v_razmer_kartochki(tovar, src, td)
+        except Exception as e:  # noqa: BLE001 — молча отдать модель в 2 м нельзя
+            return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
+        r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
+        if vhod != src:
+            r['chisla']['поставлена_по_карточке'] = True
     vyhod = dict(r['vyhod']) if r['status'] in (PROSHLA, NE_PRIMENYAETSYA) else {}
     prichina = r['prichina'] or ''
     if r['status'] != PROSHLA and not prichina.strip():

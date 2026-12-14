@@ -18,7 +18,7 @@ review_after: 2026-12-24
 
 ## По коду (подробно — Tier 2, § «Справка по коду»)
 - **Задание:** `app/try/page.tsx` → `POST /api/trial` → `trial_jobs` (`db/init/022-trial-jobs.sql` … 056; 056 — стадии verify/redraw второго прохода); лимиты ADR-0371.
-- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; чтение — стоп с 60 % недели, по допуску 90 (P-072).
+- **Воркер DEV:** `tools/floorplan/worker.py`, юнит `remlab-trial-worker`; не берёт при < 3 ГБ, ≥ 2 ждущих в heavy-slot, прод не 200, сбоях подряд; стоп чтения — в коде main 97 % (TG 6251), но живая читалка — из снимка v10 (60 % + `OPUS_AGENT_WEEK_HARD/ALLOW` службы); выбор учёток — внешний `UCHETKI_RULES`.
   **Пул** (с 02.12): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
   запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному.
 - **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде) — `pipeline.py`; `etazhi` — `try_etazhi.py`; **живой воркер — `etazhi`**.
@@ -31,7 +31,6 @@ review_after: 2026-12-24
 - build: агент Opus (`agent_step`, `heavy_slot`, срок 600 с) → подтяжка, поиск формы, пластилин → `result.json` (второй проход для плохих по В3 — ВЫКЛ с 07.12, `tools/scout/rules/try-vtoroj-prohod.json`, ADR-0543); 3D (v1-walls) — только
   после ответа агента: чтение листа и 3D не параллельны.
 - Честное число «хороших» — по В3, не по сырому «на линии» (ADR-0539).
-- Вызов агента: повтор при переустановке claude (`tools/floorplan/uchetki.py:zapustit`); потолок выхода по усилию — `opus_agent.py:potolok` (`tools/floorplan/rules/opus_agent.json`).
-- ВЫКЛ на живом: второй проход, улучшатель, агент фоном, приписка, проверка GPT (выключатели — Tier 2).
+- ВЫКЛ на живом: второй проход, улучшатель, агент фоном, приписка, проверка GPT, куски (выключатели и вызов агента — Tier 2).
 
 Детали — Tier 2; уроки — `lessons/floorplan-trial.md`.

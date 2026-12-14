@@ -189,9 +189,9 @@ def test_success_resets_failure_streak(env):
 
 
 def test_week_limit_stops_without_call(env):
-    env.limit('10 4102444800 61 4102444800')
+    env.limit('10 4102444800 98 4102444800')
     assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
-    assert env.count() == 0 and 'неделя 61' in (env.out / 'STOP').read_text()
+    assert env.count() == 0 and 'неделя 98' in (env.out / 'STOP').read_text()
 
 
 def test_five_hour_pause_then_goes(env):
@@ -376,9 +376,9 @@ def test_attach_replaces_paid_reader(env):
 
 def test_gate_thresholds():
     now = 1000
-    assert AG.gate((69, 2000, 59, 2000), now)[0] == 'ok'
+    assert AG.gate((69, 2000, 96, 2000), now)[0] == 'ok'
     assert AG.gate((70, 2000, 10, 2000), now)[0] == 'pause'
-    assert AG.gate((10, 2000, 60, 2000), now)[0] == 'stop'
+    assert AG.gate((10, 2000, 97, 2000), now)[0] == 'stop'
     assert AG.gate((90, 900, 10, 900), now)[0] == 'ok'            # окно уже сброшено — старый процент не считаем
 
 

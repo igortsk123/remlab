@@ -34,7 +34,9 @@ with open(os.path.join(HERE, '..', 'rules', 'model-ves.json'), encoding='utf-8')
 VIEWS = (1, 2, 3, 6)           # нижний ряд листа («свет сайта»): 0 фото, 1 перед, 2 три четверти, 3 бок, 4 зад, 5 другой бок, 6 верх
 MODELI = ('glb', 'glb_cvet', 'glb_forma', 'glb_postavlen', 'glb_syroy')
 FAJL_MODELI = {'glb': 'glb.glb', 'glb_cvet': 'glb_cvet.glb', 'glb_forma': 'glb_forma.glb', 'glb_postavlen': 'glb_postavlen.glb', 'glb_syroy': 'glb_syroy.glb'}
-SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
+SHAG_RU = {'put': 'фото и размеры', 'gen': 'генерация', 'forma': 'форма', 'shvy': 'швы', 'chasti': 'части', 'dozalivka': 'докраска пустых мест',
+           'cvet': 'цвет', 'upak': 'сжатие', 'list': 'кадры'}
+POZDNIE = ('shvy', 'chasti', 'dozalivka', 'cvet', 'upak', 'list')                  # шаги после формы: «не прошла» на них — брак товара
 KOD_FORMY = {
     'proporcii': 'пропорции не как у товара',
     'dyra': 'в модели дыра',
@@ -61,11 +63,13 @@ ISHODY_MASHINY = {  # исходы платной машины (`salad/kit_drive
     'zakaza_net': 'сервер перестал отвечать',
     'zakaz_ne_poyavilsya': 'сервер не запустился',
 }
+PERESOBRAT = 'Пересобрать: модель сделана без проверки на непрокраску — не показываем.'
 GRUPPY = (  # порядок на странице; (ключ, заголовок, пояснение)
     ('gotovo', 'Прошли проверки — посмотреть глазами', 'Программа ошибок не нашла. Годится или нет — решаем глазами.'),
     ('forma', 'Брак: форма', 'Модель есть, но она не похожа на товар.'),
     ('forma_glaz', 'Форму проверить не смогли', 'Нужно посмотреть глазами.'),
     ('cvet', 'Брак: цвет', 'Цвет модели не как на фото.'),
+    ('ne_probovali', 'Переделку не пробовали', 'Брака нет: запуск шёл без нужного шага, переделка не началась. Надо повторить с полным порядком шагов.'),
     ('razmery', 'Нет размеров', 'Без всех размеров модель не делаем.'),
     ('netfoto', 'Нет подходящего фото', 'Ни одно фото товара не годится.'),
     ('netvhoda', 'Фото не подготовлено', 'С фото не убран фон.'),
@@ -116,14 +120,21 @@ def chitat_progony(progony: list[str]) -> tuple[dict, list[str]]:
     return {k: [(papka, d) for _, papka, d in sorted(v, key=lambda x: (x[0], x[1]))] for k, v in vse.items()}, bitye
 
 
+def nastoyashchij_brak(z: dict) -> bool:
+    """Шаг выполнен и не пройден — не «решает глаз» и не «не проверено»."""
+    return z.get('status') == 'ne_proshla' and not K.na_proverke(z)
+
+
+def brak_pozdnego(z: dict) -> bool:
+    return z.get('imya') in POZDNIE and nastoyashchij_brak(z)
+
+
 def shag_stop(d: dict) -> dict:
-    """Первый шаг, на котором товар остановился (или пусто)."""
+    """Шаг, на котором товар остановился (или пусто): первый найденный брак, а без брака — первый незачтённый. Непроверенный ранний шаг брак позднего не отменяет."""
     ost = [z for z in d['shagi'] if z.get('status') not in ('proshla', 'ne_primenyaetsya')]
     if not ost:
         return {}
-    if K.na_proverke(ost[0]):                                                     # форма ждёт глаза, а дальше настоящий брак (цвет) — показываем брак
-        return next((z for z in ost[1:] if z.get('status') == 'ne_proshla' and not K.na_proverke(z)), ost[0])
-    return ost[0]
+    return next((z for z in ost if nastoyashchij_brak(z)), ost[0])
 
 
 def otkazy_formy(d: dict) -> list[dict]:
@@ -181,6 +192,13 @@ def nadpis_generacii(pr: str) -> str:
         return 'ещё не запускали'
     if 'потолок' in pr:
         return 'кончились деньги на запуск'
+    ostanovka = re.search(r'группа остановлена: ([a-z_]+)', pr)
+    if ostanovka and ostanovka.group(1) in ISHODY_MASHINY:
+        return ISHODY_MASHINY[ostanovka.group(1)]
+    if 'net_fajla: форма не получена' in pr:          # машина отработала, файла этого товара в ответе нет
+        return 'сервер не вернул модель'
+    if 'net_mashiny: форма не получена' in pr:
+        return 'запуск сорвался'
     m = re.search(r'форма не получена: ([a-z_]+)', pr)
     return ISHODY_MASHINY.get(m.group(1) if m else '', 'причина не записана')
 
@@ -218,8 +236,10 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
         if 'картин' in pr:
             return 'ne3d', 'Картина плоская — без генерации. Пока не сделана.'
         return 'ne3d', 'Ковёр: кладём плоской картинкой.' if 'ков' in pr else 'Объёмную модель не делаем.'
+    if d['itog'].get('ne_godem') is False and K.PRICHINA_NET_V_PORYADKE in str(d['itog'].get('prichina') or ''):
+        return 'ne_probovali', 'Переделку не пробовали: в запуске не было нужного шага. Повторить с полным порядком шагов.'
     otk = otkazy_formy(d)
-    if otk and not (z.get('imya') == 'forma' and z.get('status') == 'ne_proshla'):
+    if otk and not (z.get('imya') == 'forma' and z.get('status') == 'ne_proshla') and not brak_pozdnego(z):
         povtor = 'Повторить не получилось' if z.get('imya') == 'gen' else 'Повтор не закончен'
         hvost = f': {nadpis_generacii(pr)}' if z.get('imya') == 'gen' else ''
         return 'forma', f'{brak_formy([otk[-1].get("kod") or "forma_drugoe"])} {povtor}{hvost}.'
@@ -242,6 +262,8 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if imya == 'gen':
         return 'gen', f'Генерации нет: {nadpis_generacii(pr)}.'
     if imya == 'forma':
+        if K.net_klyucha(z):
+            return 'forma_glaz', 'Форму проверить не смогли: нет ключа шлюза.'
         if K.na_proverke(z) and (z.get('chisla') or {}).get('polosa') == 'glazom':
             return 'forma_glaz', 'Форму нужно посмотреть глазами.'
         if st == 'ne_proshla' and not K.na_proverke(z):
@@ -281,6 +303,38 @@ def model_tovara(spisok: list) -> tuple[str, str, str] | None:
             if os.path.isfile(put) and os.path.getsize(put) > 5000:
                 return vid, put, papka
     return None
+
+
+def est_shag_dozalivka(konvejer: str) -> bool:
+    """Есть ли в цепочке конвейера шаг «dozalivka» (к3, к5 — красит генератор). `konvejer` — ключ вкладки (`k3`) или `konvejer` из svodka.json прогона (`shagi-k3`)."""
+    if not konvejer:
+        return False
+    imya = konvejer if konvejer.startswith('shagi') else 'shagi' if konvejer == 'k1' else f'shagi-{konvejer}'
+    return 'dozalivka' in ((chitat_json(os.path.join(HERE, imya + '.json')) or {}).get('poryadok') or [])
+
+
+def konvejer_progona(papka_tovara: str) -> str:
+    """Каким конвейером посчитан прогон: `svodka.json` рядом с товарами; нет её (прогон идёт или оборван) — копия shagi*.json там же."""
+    progon = os.path.dirname(papka_tovara)
+    k = (chitat_json(os.path.join(progon, 'svodka.json')) or {}).get('konvejer')
+    if k:
+        return str(k)
+    kopii = glob.glob(os.path.join(progon, 'shagi*.json'))
+    return os.path.basename(kopii[0])[:-5] if len(kopii) == 1 else ''
+
+
+def est_zapis_dozalivki(d: dict) -> bool:
+    """Паспорт знает о проверке на непрокраску: запись шага «dozalivka» есть, или модель строит код (красить нечему)."""
+    return (d.get('put') or {}).get('put') == 'kod' or any(z.get('imya') == 'dozalivka' for z in d.get('shagi') or [])
+
+
+def nado_peresobrat(spisok: list) -> bool:
+    """Показываемая модель крашена конвейером с шагом «dozalivka», а записи о нём в её паспорте нет — модель не показываем (P-068, директор 13.12)."""
+    m = model_tovara(spisok)
+    if not m:
+        return False
+    d = next((x for papka, x in reversed(spisok) if papka == m[2]), None)
+    return d is not None and est_shag_dozalivka(konvejer_progona(m[2])) and not est_zapis_dozalivki(d)
 
 
 def legkaya_kopiya(src: str, dst: str) -> tuple[bool, str]:
@@ -355,15 +409,36 @@ def usd(x: float) -> str:
     return f'{x:.3f}'.replace('.', ',')
 
 
+def platezhi_pasporta(nomer: str, d: dict) -> dict:
+    """Деньги одного паспорта {ключ платежа: долл.}; сумма равна его `dollary_vsego`. Ключи: платный шаг (вход, сумма, длительность — повтор того же входа
+    длится иначе), запись архива попыток и остаток — деньги перезаписанных попыток, ни к одной записи не привязанные. Копия паспорта несёт те же ключи.
+    Шаги принесли платежей больше, чем паспорт тратил (взято готовое из другого паспорта) — считается только его сумма."""
+    vsego = float(d.get('dollary_vsego') or 0)
+    out = {}
+    for z in d.get('shagi') or []:
+        x = float(z.get('dollary') or 0)
+        if x > 0:
+            out[(nomer, z.get('imya'), z.get('vhod_sha'), round(x, 6), z.get('vremya_s'))] = x
+    for z in d.get('istoriya') or []:
+        x = float(z.get('dollary') or 0)
+        if x > 0:
+            out[(nomer, 'istoriya', z.get('kogda'), round(x, 6))] = x
+    ostatok = vsego - sum(out.values())
+    if ostatok < -1e-6:
+        return {(nomer, 'ostatok', round(vsego, 4)): vsego} if vsego > 0 else {}
+    if ostatok > 1e-6:
+        out[(nomer, 'ostatok', round(ostatok, 4))] = ostatok
+    return out
+
+
 def potracheno(vse: dict) -> float:
-    """Расход по паспортам; один и тот же платный заход, перенесённый в другой прогон, считается раз (номер, группа машин, пакет, сумма)."""
-    zahody = {}
+    """Расход по паспортам: платёж, перенесённый копией паспорта в другой прогон, считается раз. Предел: копия, перезаписавшая платный шаг, и самостоятельный
+    прогон по паспортам неразличимы — прежний платёж тогда посчитан и записью, и остатком."""
+    platezhi = {}
     for k, spisok in vse.items():
         for _, d in spisok:
-            g = d.get('gen') or {}
-            x = d.get('dollary_vsego') or 0
-            zahody[(k, g.get('gruppa'), g.get('paket'), round(x, 4))] = x
-    return sum(zahody.values())
+            platezhi.update(platezhi_pasporta(k, d))
+    return sum(platezhi.values())
 
 
 def esc(s) -> str:
@@ -375,6 +450,8 @@ def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: boo
     if not m:
         return ''
     vid, src, papka = m
+    if nado_peresobrat(spisok):
+        return f'<div class=r>{PERESOBRAT}</div>'
     baza = f'{nomer.replace(":", "_", 1)}-{K.sha_fayla(src)[:12]}'
     os.makedirs(os.path.join(out, 'modeli'), exist_ok=True)
     jpg = f'modeli/{baza}-kadry.jpg'
@@ -463,8 +540,10 @@ def sobrat(progony: list[str], out: str, kartochki: dict | None = None, spisok: 
         if k not in vse:
             gr['prochee'].append(f'<div class=row data-g=prochee data-n="{esc(k)}"><b>{esc(kart.get("name") or k)}</b><div class=r>Не запускали.</div></div>')
             continue
-        _, d, _ = vybrat_pasport(vse[k])
+        papka, d, _ = vybrat_pasport(vse[k])
         g, nadpis = razobrat(d, kart.get('role') or '')
+        if g == 'gotovo' and nado_peresobrat([(papka, d)]):          # «прошли проверки» без проверки на непрокраску — неправда
+            g, nadpis = 'vrabote', PERESOBRAT
         if g == 'gen' and model_tovara(vse[k]):                       # «машина не дала модель» при лежащей модели прежней попытки — неправда
             g, nadpis = 'vrabote', 'Модель есть от прежней попытки, её не проверяли.'
         gr[g].append(stroka(k, g, nadpis, vse[k], d, kart, out, vyrezki, kadry))

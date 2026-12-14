@@ -17,6 +17,7 @@ from tools.scout.konveyer import shag_gen_k3 as K3
 from tools.scout.konveyer import shag_put as PUT
 
 ENV_FORMA = ('PIXTEX_SHAPE_FROM=comfy', 'PIXTEX_COMFY_QUANT=int8')
+ENV_PEREDACHA = ('PIXTEX_FORMA_TOLKO_ITOG=1',)   # что качать с машины, а не что считать: в хеш входа не входит, готовые формы не пересчитываются
 VARIANT = 'official'
 
 
@@ -101,7 +102,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             potolok = G.potolok_clore(potolok, ostatok / len(K3._porcii(nado, G.clore_mashin(dop))))
         klyuchi = ['--model', 'pixal3d-tex', '--image', dop.get('k3_image') or K3.IMAGE_PAINT, '--tex-align', pachka[0]['tok'], '--gpu', K3.KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', K3.MAX_MIN, '--ready-min', '45']
-        for e in ENV_FORMA:
+        for e in ENV_FORMA + ENV_PEREDACHA:
             klyuchi += ['--worker-env', e]
         vsego = K3._drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
         for x in pachka:

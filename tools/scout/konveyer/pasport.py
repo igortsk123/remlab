@@ -88,6 +88,11 @@ def proverit_pasport(d: dict) -> list[str]:
                 bad.append(f'шаг {im}: выход {imya_f} без [путь, sha]')
     if d['itog'].get('status') not in K.STATUSY_ITOGA:
         bad.append(f'итог: статус {d["itog"].get("status")!r}')
+    if d['itog'].get('status') != 'gotovo' and not str(d['itog'].get('prichina', '')).strip():
+        bad.append(f'итог {d["itog"].get("status")} без причины')
+    for p in d['popytki']:
+        if not str(p.get('prichina', '')).strip():
+            bad.append(f'попытка {p.get("nomer")}: «повтор не удался» без причины')
     if d['itog'].get('status') == 'gotovo':
         for z in d['shagi']:
             if z.get('status') not in K.ZACHTENO:
@@ -198,10 +203,12 @@ class Pasport:
         zapisat_json_atomno(self.put, self.d)
 
     def slit_polya(self, polya: dict) -> None:
+        """Поля верхнего уровня (`vhod`, `put`, `gen`), которые отдал шаг. Имя «слить» — историческое: поле ЗАМЕНЯЕТСЯ целиком; по частям в одно поле не пишет ни один шаг (git grep 13.12:
+        put/vhod — только `shag_put` и `kodom`, gen — `shag_gen*`/`kodom`, каждый отдаёт поле полностью). Нужна дозапись — отдельным явным способом, не слиянием по умолчанию."""
         for k, v in polya.items():
             if k not in K.POLYA_OT_SHAGA:
                 raise K.KontraktError(f'поле паспорта {k!r} шаг писать не может')
-            self.d[k] = {**self.d.get(k, {}), **v}
+            self.d[k] = dict(v)          # поле шага — ЦЕЛИКОМ (13.12): условный ключ прошлого запуска (forma_glb, ne_mv, pozy, predupr…) не переживает новый; шаг, не отдавший поле, его не трогает
 
     def dobavit_popytku(self, prichina: str, parametry: dict | None = None, generaciya: bool = False, vernut_na: str | None = None, otkaz: dict | None = None) -> int:
         """Запись о попытке. `parametry` (переделка run.py) — полный набор параметров по шагам, с которым идёт следующая попытка; `generaciya` — считается в лимит генераций;

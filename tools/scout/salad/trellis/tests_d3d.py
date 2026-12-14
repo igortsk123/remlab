@@ -35,7 +35,8 @@ def ok(name, cond, extra=''):
     bad += 0 if cond else 1
 
 
-def run_job(cls, params, skip_stage=()):
+def run_job(cls, params, skip_stage=(), oshibki=(), otpravki=None):
+    """oshibki — ошибки графа (execution_error) для первых отправок по порядку; otpravki — сюда складываются все отправленные графы."""
     """generate() с подставным ComfyUI → (отправленный граф, ответ, содержимое итогового GLB, имена файлов рядом с ним)."""
     with tempfile.TemporaryDirectory() as d:
         be = cls()
@@ -51,6 +52,9 @@ def run_job(cls, params, skip_stage=()):
             if isinstance(req, urllib.request.Request):
                 api = json.loads(req.data)['prompt']
                 sent['api'] = api
+                sent['n'] = sent.get('n', 0) + 1
+                if otpravki is not None:
+                    otpravki.append(api)
                 saves = [n['inputs']['filename_prefix'] for n in api.values() if n['class_type'] == 'Save3DAdvanced']
                 saves.sort(key=lambda p: '-d3d' in p)              # ветки и копии этапов «сохранены» ПОЗЖЕ итога — итог всё равно должен быть выбран верно
                 now = time.time()
@@ -62,7 +66,10 @@ def run_job(cls, params, skip_stage=()):
                         f.write(prefix)
                     os.utime(p, (now + i, now + i))
                 return io.BytesIO(b'{"prompt_id": "p1"}')
-            return io.BytesIO(json.dumps({'p1': {'status': {'completed': True, 'status_str': 'success'}, 'outputs': {}}}).encode())
+            st = {'completed': True, 'status_str': 'success'}
+            if sent['n'] <= len(oshibki):
+                st = {'completed': False, 'status_str': 'error', 'messages': [['execution_error', oshibki[sent['n'] - 1]]]}
+            return io.BytesIO(json.dumps({'p1': {'status': st, 'outputs': {}}}).encode())
 
         img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
         img.paste((200, 30, 30, 255), (16, 16, 48, 48))
@@ -396,6 +403,46 @@ W.patch_vbmv_sdpa(_ext)
 ok('vbmv: разреженное внимание — sdpa, не xformers', open(os.path.join(_ext, 'nodes.py'), encoding='utf-8').read() == "    sparseconfig.set_attn_backend('sdpa')\n")
 for k in ('MODEL', 'PIXTEX_SHAPE_FROM'):
     os.environ.pop(k, None)
+
+print('запасное внимание (T-20261213-noch-k2): только D3K1024 «must be contiguous»')
+CONTIG = {'node_id': 'D3K1024', 'node_type': 'KSampler', 'exception_type': 'RuntimeError',
+          'exception_message': 'sage_sdpa_prequantized: quantized tensors and output must be contiguous\n'}
+P = {'job_id': 't1', 'd3d': {'res': 1024}}
+smi, W.nvidia_smi = W.nvidia_smi, lambda: {'memory_total_mib': 32607}      # RTX 5090
+graf, obychnyj, _g, _f = run_job(W.ComfyD3DBackend, P)
+ok('обычный товар — по графу: узла внимания на 1024 нет, строки «внимание» нет', 'D3Att1024' not in graf and graf['D3C1024']['inputs']['model'] == ['D3M1024', 0] and 'vnimanie' not in obychnyj)
+vse = []
+api2, res2, _g, _f = run_job(W.ComfyD3DBackend, P, oshibki=[CONTIG], otpravki=vse)
+ok('отказ «contiguous» → тот же товар ровно ещё раз, первый граф обычный', len(vse) == 2 and 'D3Att1024' not in vse[0], len(vse))
+ok('повтор: D3K1024 берёт модель через pytorch attention', api2['D3Att1024'] == {'class_type': 'ModelAttentionBackend', 'inputs': {'model': ['D3M1024', 0], 'attention': 'pytorch attention'}}
+   and api2['D3C1024']['inputs']['model'] == ['D3Att1024', 0], api2.get('D3Att1024'))
+ok('повтор меняет только это: зерно и остальные узлы те же', {n for n in api2 if api2[n] != vse[0].get(n)} == {'D3Att1024', 'D3C1024'} and set(vse[0]) <= set(api2))
+ok('в ответе причина и отпечаток графа, которым посчитано', 'contiguous' in res2.get('vnimanie', '') and res2['graph_sha'] != obychnyj['graph_sha'], res2.get('vnimanie'))
+for nazv, oshibki, raz in (('другая ошибка того же узла — без повтора', [dict(CONTIG, exception_message='CUDA out of memory')], 1),
+                           ('«contiguous» на другом узле — без повтора', [dict(CONTIG, node_id='D3K1536')], 1),
+                           ('повтор тоже упал — отказ, третьего раза нет', [CONTIG, CONTIG], 2)):
+    vse = []
+    try:
+        run_job(W.ComfyD3DBackend, P, oshibki=oshibki, otpravki=vse)
+        ok(nazv, False, 'отказа нет')
+    except RuntimeError as e:
+        ok(nazv, len(vse) == raz and str(e).startswith('ComfyUI: '), (len(vse), str(e)[:120]))
+vse = []
+try:
+    run_job(W.ComfyBackend, {'job_id': 't1'}, oshibki=[CONTIG], otpravki=vse)
+    ok('режим comfy (без Direct3D) запасного пути не имеет', False)
+except RuntimeError:
+    ok('режим comfy (без Direct3D) запасного пути не имеет', len(vse) == 1, len(vse))
+for nazv, karta in (('карта 24 ГБ — запасной не запускаем, отказ с причиной', {'memory_total_mib': 24564}), ('память карты неизвестна — тоже отказ', {})):
+    W.nvidia_smi = lambda karta=karta: karta
+    vse = []
+    try:
+        run_job(W.ComfyD3DBackend, P, oshibki=[CONTIG], otpravki=vse)
+        ok(nazv, False, 'отказа нет')
+    except RuntimeError as e:
+        ok(nazv, len(vse) == 1 and 'запасной путь требует 32 ГБ' in str(e)[:300], (len(vse), str(e)[:200]))
+W.nvidia_smi = smi
+ok('причина в паспорте называет требование 32 ГБ', 'требует 32 ГБ' in res2.get('vnimanie', ''), res2.get('vnimanie'))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

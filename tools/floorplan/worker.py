@@ -1268,6 +1268,19 @@ def _newest(d: Path) -> float:
     return t
 
 
+def sverit_vybor(cfg) -> None:
+    """При старте: выбор учёток выше стопа читалки снимка → ❗ в журнал (советник 17 § 4; та же функция даёт строку в обход через snimok_sverka)."""
+    if cfg.reader != 'etazhi':
+        return
+    try:
+        import snimok_sverka
+        why = snimok_sverka.vybor_vyshe_stopa(cfg.etazhi_snap)
+    except Exception as e:  # noqa: BLE001
+        why = f'выбор учёток и стоп читалки не сверены: {type(e).__name__}: {str(e)[:200]}'
+    if why:
+        log(f'❗ {why}')
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true', help='настройки и предохранитель; заданий не брать')
@@ -1277,6 +1290,7 @@ def main(argv=None) -> int:
         log('нет TRIAL_WORKER_TOKEN в окружении (юнит: EnvironmentFile=%h/.config/remlab/env) — выход')
         return 2
     w = Worker(cfg)
+    sverit_vybor(cfg)
     if a.check:
         log(f'url={cfg.url} worker={cfg.worker_id} base={cfg.base} token=задан ({len(cfg.token)} симв.)')
         log(f'предохранитель: {w.breaker() or "нет — брал бы задания"}')

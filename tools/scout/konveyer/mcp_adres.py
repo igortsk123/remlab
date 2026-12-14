@@ -48,8 +48,8 @@ def _tovar(call, slug: str) -> dict | None:
     return p if p.get('images') else None
 
 
-def _razmery_ne_sporyat(nashi: dict | None, p: dict) -> bool:
-    ih = razmery_iz_mcp(p.get('characteristics'))
+def _razmery_ne_sporyat(nashi: dict | None, p: dict, nazvanie: str = '') -> bool:
+    ih = razmery_iz_mcp(p.get('characteristics'), nazvanie)
     return all(abs(float(nashi[x]) - ih[x]) <= DOPUSK_SM for x in OSI if (nashi or {}).get(x) and ih.get(x))
 
 
@@ -69,7 +69,7 @@ def najti(call, nazvanie: str, ssylka: str, razmery: dict | None = None) -> dict
         if _slova(k.get('name')) != imya or (vid and ih_vid and not (vid.startswith(ih_vid) or ih_vid.startswith(vid))):
             continue
         p = _tovar(call, k.get('slug'))
-        if p and _razmery_ne_sporyat(razmery, p):
+        if p and _razmery_ne_sporyat(razmery, p, nazvanie):
             godnye.append(k['slug'])
     out['kandidaty'] = godnye
     if len(godnye) == 1:

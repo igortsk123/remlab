@@ -24,7 +24,10 @@
 Новый или изменённый .json правил (пути — `rules_files` сторожа выключателей) — всегда `rule_switch_guard.py --check` (T-20261208-02).
 Изменённый .json — ещё и правка модулей (.py, .mjs), чей КОД его читает (T-20261208-35): берутся проверки, что запускают или импортируют такой модуль-читатель, хотя сами
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
-Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI.
+Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключение: правка в `tools/scout/flat215-demo/` — ВСЕ
+vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12).
+ОКРУЖЕНИЕ КАК В CI: диски /mnt проверкам не видны (bwrap, /mnt пуст и только для чтения; `crontab -l` там — «крона нет»); в копии без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules — ln -s …»
+вместо FAIL кода. Обязательным проверкам — свой потолок, не меньше 900 с.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
 T-20261112-121; страж заморозки `tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py`, T-try-etazhi-0 28.11 — в CI GitHub он без списков
 «ПРОПУЩЕНО», настоящая проверка только здесь — поэтому здесь ему ставится FROZEN_LISTS_REQUIRED=1 (`STEP_ENV`): нет списков → КРАСНЫЙ, не зелёный,
@@ -50,6 +53,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -94,6 +98,18 @@ SELF = 'tools/ops/prepush_check.py'
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
 PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
 PROMPTY_TEST = 'tests/floorplan/test_prompty.py'
+# vitest (`pnpm test`) целиком локально не гоняем, но тесты, читающие файлы страницы демо, берём ВСЕ при любой правке в её папке: они вырезают из index.html
+# настоящие функции (13.12, мерж 7af0755d4: крюк 19/0, CI красный на tests/unit/stranica-3d-sotni.test.ts)
+VITEST_PAPKA = 'tools/scout/flat215-demo/'
+VITEST_BIN = 'node_modules/vitest/vitest.mjs'
+VITEST_POTOKOV = '4'     # без HEAVY_SLOT_CORES vitest берёт nproc − 1 процессов
+# обязательные проверки (ALWAYS и vitest страницы) не бросаем по общему потолку: под нагрузкой 120 с им мало, а ручной прогон их проходил (13.12, load ~30).
+# Из памяти их не берём: они читают весь репозиторий и файлы вне него, отпечаток по путям этого не видит
+ALWAYS_BUDGET = 900.0
+# нет node_modules (свежий git worktree) — это не поломка кода: пакет не найден, а не свой файл
+NET_MODULEJ = re.compile(r"Cannot find package '[^']+'|Cannot find module '(?![./])[^']+'|Cannot find module '[^']*/node_modules/")
+# как в CI: проверки не видят дисков /mnt (13.12: test_storozha_318 здесь зелёный, в CI PermissionError '/mnt/hdd' — диска там нет и создать нечем)
+MNT = '/mnt'
 
 
 def _strip_installs(cmd: str) -> str:
@@ -395,6 +411,16 @@ def select(units: list, changed: list, root: str) -> list:
             cmd = 'python -m pytest ' + DOLGIJ_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, env=dict(bu['env'], TRIAL_TEST_DOLGIE='1'), paths=[DOLGIJ_TEST], tests=[DOLGIJ_TEST],
                                pytest=dict(pt, tests=[DOLGIJ_TEST]), why=kod))
+    stranica = [f for f in changed if f.startswith(VITEST_PAPKA)]
+    pnpm = next((u for u in units if u['cmd'] == 'pnpm test'), None)
+    if stranica and pnpm:
+        chitayut = {t: [f for f in stranica if mentions(t, src(t), f, unique(f))] for t in files if t.startswith('tests/unit/') and t.endswith('.test.ts')}
+        chitayut = {t: w for t, w in chitayut.items() if w}
+        if chitayut:
+            tt = sorted(chitayut)
+            direct.append({'job': pnpm['job'], 'cmd': 'node ' + VITEST_BIN + ' run ' + ' '.join(shlex.quote(t) for t in tt), 'paths': tt, 'slow': False,
+                           'env': dict(pnpm['env']) if os.environ.get('HEAVY_SLOT_CORES') else dict(pnpm['env'], HEAVY_SLOT_CORES=VITEST_POTOKOV),
+                           'why': sorted({f for w in chitayut.values() for f in w}), 'obyazatelna': True})
     rules = rule_files_changed(changed, root)      # T-20261208-02: сторож выключателей — шагом CI, один раз; файлы правил в причинах (их содержимое видит память «зелёного»)
     if rules:
         gu = next((u for u in units if not u['slow'] and SWITCH_GUARD in u['paths'] and '--check' in u['cmd'].split()), None)
@@ -493,6 +519,90 @@ def nodb_bin(runner_temp: str) -> str:
     return d
 
 
+# pytest по выбранным файлам-скриптам (свой main, ни одной тестовой функции) выходит с кодом 5 «тестов не нашлось»: в CI они идут вместе с папкой и шаг
+# зелёный, здесь крюк останавливал пуш (13.12: tools/ops/tests/test_prompt_swap.py при правке prepush_check.py)
+PYTEST_TEST = re.compile(r'^\s*(async\s+)?def test|^class Test', re.M)
+
+
+def bez_testov(root: str, fajly: list) -> bool:
+    """Во всех названных файлах нет ни одного теста pytest; файл не читается (или это папка) — считаем, что тесты есть."""
+    try:
+        for f in fajly:
+            with open(os.path.join(root, f), encoding='utf-8') as fh:
+                if PYTEST_TEST.search(fh.read()):
+                    return False
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(fajly)
+
+
+def node_modules_podskazka(root: str) -> str:
+    """Что сделать, когда в копии нет node_modules: ссылка на node_modules основной копии."""
+    main_root = root
+    try:
+        r = subprocess.run(['git', '-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True, timeout=10,
+                           env=strip_git_env(os.environ))
+        if r.returncode == 0:
+            main_root = os.path.dirname(r.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if os.path.realpath(main_root) == os.path.realpath(root):
+        return 'нет node_modules — pnpm install'
+    return f'нет node_modules — ln -s {shlex.quote(os.path.join(main_root, "node_modules"))} {shlex.quote(os.path.join(root, "node_modules"))}'
+
+
+def bez_diskov(nuzhny: list) -> list:
+    """Приставка к команде проверки: своё пространство монтирования (bwrap), где /mnt пуст и только для чтения — как на раннере CI. `nuzhny` — папки, без
+    которых проверке не жить (копия репозитория, временная): лежащие под /mnt остаются видны, их родители — только для чтения. [] — прятать нечего или нечем."""
+    if not (os.path.isdir(MNT) and os.listdir(MNT) and shutil.which('bwrap')):
+        return []
+    cmd = ['bwrap', '--die-with-parent', '--dev-bind', '/', '/', '--perms', '0555', '--tmpfs', MNT]
+    sdelany = {MNT}
+    for p in sorted({os.path.realpath(x) for x in nuzhny if x}):
+        if not p.startswith(MNT + '/') or not os.path.isdir(p):
+            continue
+        roditeli = []
+        d = os.path.dirname(p)
+        while d not in sdelany:
+            roditeli.append(d)
+            d = os.path.dirname(d)
+        for d in reversed(roditeli):
+            cmd += ['--perms', '0555', '--dir', d]
+            sdelany.add(d)
+        cmd += ['--bind', p, p]
+    try:
+        if subprocess.run(cmd + ['true'], capture_output=True, timeout=20).returncode != 0:
+            return []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return cmd
+
+
+# подмена `crontab` в песочнице /mnt: внутри bwrap бит setgid не действует и настоящий `crontab -l` даёт «Permission denied» — уборка логов по праву держит всё,
+# а test_logs_archive падали и на чистом main (13.12, 1ae0cbfe1). Чиним песочницу, не уборку: отказ чтения крона в бою по-прежнему «держим всё» (удаление
+# необратимо). Ответ — как у чистого раннера CI; всё, кроме чтения, отклоняется: настоящий crontab машины из проверки не переписать.
+CRONTAB_SHIM = """#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = "-l" ]; then
+  echo "no crontab for $(id -un)" >&2
+  exit 1
+fi
+echo "crontab в песочнице крюка: только -l, записи нет" >&2
+exit 1
+"""
+
+
+def kron_kak_v_ci(runner_temp: str) -> list:
+    """Добавка к приставке bwrap: поверх программы `crontab` — подмена «крона нет». [] — программы нет, подменять нечего."""
+    cron = shutil.which('crontab')
+    if not cron:
+        return []
+    f = os.path.join(runner_temp, 'bwrap-crontab')
+    with open(f, 'w', encoding='utf-8') as fh:
+        fh.write(CRONTAB_SHIM)
+    os.chmod(f, 0o755)
+    return ['--ro-bind', f, os.path.realpath(cron)]
+
+
 DEFAULT_DUR = 20.0     # длительность проверки, которой в состоянии ещё нет (для порядка «от быстрых»), с
 STATE_V = 1
 
@@ -556,13 +666,15 @@ def fingerprint(u: dict, root: str, py: str, salt: str = '') -> str:
 
 
 def order_units(sel: list, units_state: dict, default: float = DEFAULT_DUR) -> list:
-    """ALWAYS — первыми и в своём порядке; остальные — по длительности прошлого зелёного прогона по возрастанию (неизвестные — `default` с); порядок равных — как был."""
+    """ALWAYS — первыми и в своём порядке, за ними прочие обязательные; остальные — по длительности прошлого зелёного прогона по возрастанию (неизвестные —
+    `default` с); порядок равных — как был."""
     def est(u):
         rec = units_state.get(unit_key(u))
         return float(rec['dur']) if rec and isinstance(rec.get('dur'), (int, float)) else default
     always = [u for u in sel if u.get('always')]
-    rest = [u for u in sel if not u.get('always')]
-    return always + sorted(rest, key=est)
+    nado = [u for u in sel if u.get('obyazatelna') and not u.get('always')]
+    rest = [u for u in sel if not u.get('always') and not u.get('obyazatelna')]
+    return always + nado + sorted(rest, key=est)
 
 
 def git_salt(root: str) -> str:
@@ -574,10 +686,12 @@ def git_salt(root: str) -> str:
 
 
 def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | None = None, out=sys.stdout,
-              nodb: bool = True, jobs: int = 4, state_path: str | None = None, memory: bool = False, salt: str = '') -> int:
-    """Запуск выбранных проверок в `jobs` потоков под общим потолком `budget`.
+              nodb: bool = True, jobs: int = 4, state_path: str | None = None, memory: bool = False, salt: str = '',
+              always_budget: float | None = None, nomnt: bool = True) -> int:
+    """Запуск выбранных проверок в `jobs` потоков под общим потолком `budget`; обязательные (ALWAYS, `obyazatelna`) — под своим: не меньше `always_budget`
+    (по умолчанию PREPUSH_ALWAYS_BUDGET или 900 с). nomnt — проверки не видят /mnt (как в CI); кроме тех, кому STEP_ENV нужен здешний набор файлов.
     state_path — файл состояния: по нему проверки идут от быстрых (длительность прошлых зелёных прогонов) и пишется результат; без него порядок как в `sel`.
-    memory — пропускать проверку, у которой отпечаток (команда, файлы, соль) тот же, что в последнем её зелёном прогоне; ALWAYS не пропускаются никогда."""
+    memory — пропускать проверку, у которой отпечаток (команда, файлы, соль) тот же, что в последнем её зелёном прогоне; обязательные не пропускаются никогда."""
     py = py or _python()
     t0 = time.time()
     fails, late, swallowed, notrun, skipped = [], [], [], [], []
@@ -589,8 +703,18 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
     updates = {}
     have_pytest = None
     todo = []
+    if always_budget is None:
+        always_budget = float(os.environ.get('PREPUSH_ALWAYS_BUDGET') or ALWAYS_BUDGET)
+    no_nm = not os.path.exists(os.path.join(root, 'node_modules'))
+    pryatki = bez_diskov([root, runner_temp, os.environ.get('REMLAB_TMP') or os.path.expanduser('~/remlab-scratch')]) if nomnt else []
+    if pryatki:
+        pryatki += kron_kak_v_ci(runner_temp)
+
+    def potolok(u):
+        return max(budget, always_budget) if u.get('always') or u.get('obyazatelna') else budget
+
     for i, u in enumerate(sel):
-        if budget - (time.time() - t0) <= 1:
+        if potolok(u) - (time.time() - t0) <= 1:
             late.append(u)
             continue
         if u.get('pytest'):      # нет pytest в этом python — проверка не запустилась: СТОП (код 1) с причиной, не тишина и не «0 находок» (урок дня 27.11, п. 8 приёмки)
@@ -600,15 +724,19 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
                 notrun.append(u)
                 print(f"FAIL НЕ ЗАПУЩЕНА: в {py} нет pytest — поставь (pip install pytest в venv scout): {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
                 continue
+        if no_nm and VITEST_BIN in u['cmd']:
+            notrun.append(u)
+            print(f"НЕ ЗАПУЩЕНА: {node_modules_podskazka(root)}: {u['cmd'].splitlines()[0][:90]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
+            continue
         fp = fingerprint(u, root, py, salt) if state is not None else ''
-        if memory and state is not None and not u.get('always') and fp and state['units'].get(unit_key(u), {}).get('fp') == fp:
+        if memory and state is not None and not u.get('always') and not u.get('obyazatelna') and fp and state['units'].get(unit_key(u), {}).get('fp') == fp:
             skipped.append(u)
             print(f"ok   память  {u['cmd'].splitlines()[0][:110]} (без изменений с зелёного прогона)", file=out, flush=True)
             continue
         todo.append((i, u, fp))
 
     def work(i, u, fp):
-        left = budget - (time.time() - t0)
+        left = potolok(u) - (time.time() - t0)
         if left <= 1:
             return ('late', u)
         env = dict(strip_git_env(os.environ), **u['env'], CI='true', GITHUB_ACTIONS='true', RUNNER_TEMP=runner_temp)
@@ -622,7 +750,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
             env['PREPUSH_NODB_LOG'] = hits_log
             open(hits_log, 'w').close()
         t = time.time()
-        p = subprocess.Popen(['bash', '-c', _localize(u['cmd'], py)], cwd=root, env=env, stdout=subprocess.PIPE,
+        pristavka = [] if u['cmd'] in STEP_ENV or not pryatki else pryatki + ['--chdir', os.path.realpath(root)]
+        p = subprocess.Popen(pristavka + ['bash', '-c', _localize(u['cmd'], py)], cwd=root, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
             text, _ = p.communicate(timeout=left)
@@ -631,7 +760,12 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
             p.communicate()
             return ('late', u)
         dur = time.time() - t
-        ok = p.returncode == 0
+        pt = u.get('pytest')
+        ok = p.returncode == 0 or bool(p.returncode == 5 and pt and not pt.get('nodeid') and bez_testov(root, pt['tests']))
+        if not ok and no_nm and NET_MODULEJ.search(text or ''):
+            with lock:
+                print(f"НЕ ЗАПУЩЕНА: {node_modules_podskazka(root)}: {u['cmd'].splitlines()[0][:90]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
+            return ('nomodules', u)
         hits = []
         if ok and nodb:
             try:
@@ -651,6 +785,8 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
     for r in results:
         if r[0] == 'late':
             late.append(r[1])
+        elif r[0] == 'nomodules':
+            notrun.append(r[1])
         elif r[0] == 'fail':
             fails.append(r[1])
         else:
@@ -661,17 +797,18 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
     if state is not None:
         save_state(state_path, updates)
     for u in late:
-        if u.get('always'):
+        if u.get('always') or u.get('obyazatelna'):
             fails.append(u)
-            print(f"FAIL не успел в {budget:.0f} с — проверка обязательная: {u['cmd'].splitlines()[0][:110]}", file=out)
+            print(f"FAIL не успел в {potolok(u):.0f} с — проверка обязательная: {u['cmd'].splitlines()[0][:110]}", file=out)
             continue
         print(f"не успел в {budget:.0f} с (проверит CI): {u['cmd'].splitlines()[0][:110]}", file=out)
-    late = [u for u in late if not u.get('always')]
+    late = [u for u in late if not u.get('always') and not u.get('obyazatelna')]
     if swallowed:
         print(f'prepush: ⚠ {len(swallowed)} проверок ходили в живую базу и проглотили отказ (не стоп; подменить базу в тесте): ' +
               '; '.join(u['cmd'].splitlines()[0][:60] for u, _ in swallowed[:5]), file=out)
     print(f'prepush: проверок {len(sel)}, упало {len(fails)}, не успел {len(late)}' + (f', из памяти {len(skipped)}' if skipped else '') +
-          (f', НЕ ЗАПУЩЕНО {len(notrun)} (нет pytest)' if notrun else '') +
+          (f', НЕ ЗАПУЩЕНО {len(notrun)} ({", ".join(sorted({"нет pytest" if u.get("pytest") and not have_pytest else "нет node_modules" for u in notrun}))})'
+           if notrun else '') +
           (' — ПУШ ОСТАНОВЛЕН, почини и повтори (обойти: git push --no-verify)' if fails or notrun else ''), file=out)
     return 1 if fails or notrun else 0
 
@@ -749,9 +886,11 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
 КЛЮЧИ.
   --files a b c      подставной список файлов вместо git diff
   --dry              только показать, что запустил бы (проверка → за какой файл), ничего не запускать
-  --budget N         потолок времени, секунд (по умолчанию 120); не успевшие проверки не стоп — их проверит CI
+  --budget N         потолок времени, секунд (по умолчанию 120); не успевшие проверки не стоп — их проверит CI. Обязательным (всегдашние три и vitest
+                     страницы демо) — не меньше 900 с (PREPUSH_ALWAYS_BUDGET)
+  --with-mnt         не прятать от проверок диски /mnt (только для разбора; в CI их нет; то же PREPUSH_WITH_MNT=1)
   --jobs N           потоков (по умолчанию 4); проверки идут от быстрых по длительности прошлых зелёных прогонов (~/.cache/remlab-prepush/state.json, PREPUSH_STATE)
-  --no-memory        не пропускать проверки, зелёные с прошлого раза при тех же файлах (то же PREPUSH_NO_MEMORY=1); ALWAYS не пропускаются в любом случае
+  --no-memory        не пропускать проверки, зелёные с прошлого раза при тех же файлах (то же PREPUSH_NO_MEMORY=1); обязательные не пропускаются в любом случае
   --root ПАПКА       корень копии репозитория (по умолчанию — корень git текущей папки)
   --with-db          разрешить живую базу (только для разбора; в хуке перед пушем не использовать; то же PREPUSH_WITH_DB=1)
   --stdin-refs       читать протокол pre-push из stdin при ручном запуске
@@ -790,7 +929,8 @@ def main(argv: list) -> int:
     nodb = '--with-db' not in argv and os.environ.get('PREPUSH_WITH_DB') != '1'
     print('prepush: без живой базы (docker подменён, как в CI)' if nodb else 'prepush: --with-db — ЖИВАЯ БАЗА ДОСТУПНА (не как в CI)')
     with remlab_tmp.tmpdir('prepush-') as rt:
-        return run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root))
+        nomnt = '--with-mnt' not in argv and os.environ.get('PREPUSH_WITH_MNT') != '1'
+        return run_units(sel, root, budget, rt, nodb=nodb, jobs=jobs, state_path=default_state_path(), memory=memory, salt=git_salt(root), nomnt=nomnt)
 
 
 def _selftest() -> int:
@@ -990,6 +1130,8 @@ jobs:
     check('python tools/scout/bank_run.py --selftest' in s, 'настоящий ci.yml: модуль из цикла scout-selftest — свой селфтест', s[:5])
     s = [u['cmd'] for u in select(real, ['tools/scout/flat215-demo/index.html'], ROOT_DEFAULT)]
     check('python tools/scout/tests/test_img_fallback.py' in s, 'настоящий ci.yml: правка страницы демо запускает test_img_fallback (07.11, 6f2395bc)', s)
+    check(any(VITEST_BIN in x and 'tests/unit/stranica-3d-sotni.test.ts' in x and 'tests/unit/demo-cams.test.ts' in x for x in s),
+          'настоящий ci.yml: правка страницы демо запускает читающие её vitest (13.12, stranica-3d-sotni)', [x[:100] for x in s])
     s = [u['cmd'] for u in select(real, ['tools/floorplan/etazhi/steny_core.py'], ROOT_DEFAULT)]
     check(any(x.startswith('python -m pytest tests/floorplan/test_sboi_try.py') for x in s),
           'настоящий ci.yml: правка любого файла tools/floorplan/** запускает набор сбоев /try test_sboi_try (T-20261206-17)', s[:8])
@@ -1026,11 +1168,97 @@ jobs:
           'нет pytest в python проверки — СТОП: код 1, строка «НЕ ЗАПУЩЕНА» с причиной и счётчик, «ПУШ ОСТАНОВЛЕН» (не тишина, не «0 находок»)', (rc, buf.getvalue()))
     rc = run_units(select(units, ['tools/scout/m2.py'], root), root, 60, rt, py=fake_ok, out=io.StringIO())
     check(rc == 0, 'нет pytest, но pytest-шагов в выборке нет — не стоп (python без pytest не мешает остальным проверкам)', rc)
+    fake5 = os.path.join(rt, 'fakepy-pytest-pusto')
+    with open(fake5, 'w', encoding='utf-8') as f:
+        f.write('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\necho "no tests ran"\nexit 5\n')
+    os.chmod(fake5, 0o755)
+    for imya, body, kod, chto in (('skript_t', 'def main():\n    pass\n', 0, 'файл-скрипт без тестовых функций — не FAIL (в CI идёт вместе с папкой)'),
+                                  ('test_est', 'def test_a():\n    pass\n', 1, '(−) тесты в файле есть, а pytest не нашёл — FAIL')):
+        put = f'tools/scout/{imya}.py'
+        with open(os.path.join(root, put), 'w', encoding='utf-8') as f:
+            f.write(body)
+        u5 = {'job': 'x', 'cmd': f'python -m pytest {put} -q', 'env': {}, 'paths': [put], 'slow': False, 'why': [put],
+              'pytest': {'tests': [put], 'opts': ['-q'], 'nodeid': False}}
+        buf = io.StringIO()
+        rc = run_units([u5], root, 60, rt, py=fake5, out=buf)
+        check(rc == kod, f'pytest код 5: {chto}', (rc, buf.getvalue()))
     # обязательная проверка, не успевшая в потолок, — стоп (а обычная — «проверит CI», см. выше)
     buf = io.StringIO()
     slow = dict(select(units, ['tools/scout/slow.py'], root)[0], always=True)
-    rc = run_units([slow], root, 3, rt, py=sys.executable, out=buf)
-    check(rc == 1 and 'обязательная' in buf.getvalue(), 'обязательная проверка не успела — код 1', (rc, buf.getvalue()))
+    rc = run_units([slow], root, 3, rt, py=sys.executable, out=buf, always_budget=3)
+    check(rc == 1 and 'обязательная' in buf.getvalue(), 'обязательная проверка не успела в свой потолок — код 1', (rc, buf.getvalue()))
+    # свой потолок обязательных (13.12: крюк под нагрузкой рубил conveyor_check на 120 с)
+    with open(os.path.join(root, 'tools/scout/dve.py'), 'w', encoding='utf-8') as f:
+        f.write('import time\ntime.sleep(3)\n')
+    dve = {'job': 'x', 'cmd': 'python tools/scout/dve.py', 'env': {}, 'paths': [], 'slow': False, 'why': ['всегда']}
+    for flag in ('always', 'obyazatelna'):
+        buf = io.StringIO()
+        rc = run_units([dict(dve, **{flag: True})], root, 2, rt, py=sys.executable, out=buf, always_budget=60)
+        check(rc == 0 and 'не успел' not in buf.getvalue().split('prepush:')[0] and 'упало 0' in buf.getvalue(),
+              f'{flag}: общий потолок 2 с мал, свой 60 с — проверка доделана', (rc, buf.getvalue()))
+    buf = io.StringIO()
+    rc = run_units([dve], root, 2, rt, py=sys.executable, out=buf, always_budget=60)
+    check(rc == 0 and 'не успел в 2 с (проверит CI)' in buf.getvalue(), '(−) обычной проверке свой потолок не положен — как раньше', (rc, buf.getvalue()))
+    # vitest страницы демо: все тесты, читающие изменённый файл, одной обязательной проверкой
+    for p, body in (('tools/scout/flat215-demo/index.html', '<p>\n'), ('tests/unit/a.test.ts', 'readFileSync("tools/scout/flat215-demo/index.html")\n'),
+                    ('tests/unit/b.test.ts', 'new URL("../../tools/scout/flat215-demo/index.html", import.meta.url)\n'), ('tests/unit/c.test.ts', 'x\n')):
+        os.makedirs(os.path.dirname(os.path.join(root, p)), exist_ok=True)
+        with open(os.path.join(root, p), 'w', encoding='utf-8') as f:
+            f.write(body)
+    vt = [u for u in select(units, ['tools/scout/flat215-demo/index.html'], root) if VITEST_BIN in u['cmd']]
+    check(len(vt) == 1 and vt[0]['tests' if 'tests' in vt[0] else 'paths'] == ['tests/unit/a.test.ts', 'tests/unit/b.test.ts'] and vt[0]['obyazatelna']
+          and vt[0]['job'] == 'gate', 'правка index.html демо — все читающие его vitest (путь целиком и относительный), не читающий — нет', vt)
+    check(not [u for u in select(units, ['tools/scout/m1.py'], root) if VITEST_BIN in u['cmd']], '(−) правка вне папки демо vitest не запускает')
+    # нет node_modules — не FAIL кода, а что сделать
+    buf = io.StringIO()
+    rc = run_units(vt, root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'НЕ ЗАПУЩЕНА: нет node_modules' in buf.getvalue() and 'нет node_modules)' in buf.getvalue() and 'FAIL' not in buf.getvalue(),
+          'vitest без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules», не FAIL кода; пуш стоит', (rc, buf.getvalue()))
+    for imya, tekst in (('net_paketa', "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'yaml' imported from /x/y.mjs"),
+                        ('net_svoego', "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/x/tools/ops/net.mjs' imported from /x/y.mjs")):
+        with open(os.path.join(root, f'tools/scout/{imya}.py'), 'w', encoding='utf-8') as f:
+            f.write(f'import sys\nprint({tekst!r})\nsys.exit(1)\n')
+    u_nm = lambda n: [dict(dve, cmd=f'python tools/scout/{n}.py', why=[n])]
+    buf = io.StringIO()
+    rc = run_units(u_nm('net_paketa'), root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'нет node_modules — ' in buf.getvalue() and 'FAIL' not in buf.getvalue(), 'пакет не найден и node_modules нет — подсказка, не FAIL', buf.getvalue())
+    buf = io.StringIO()
+    rc = run_units(u_nm('net_svoego'), root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'FAIL' in buf.getvalue() and 'нет node_modules' not in buf.getvalue(), '(−) не найден свой файл — это FAIL кода', buf.getvalue())
+    os.makedirs(os.path.join(root, 'node_modules'))
+    buf = io.StringIO()
+    rc = run_units(u_nm('net_paketa'), root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'FAIL' in buf.getvalue() and 'нет node_modules' not in buf.getvalue(), '(−) node_modules есть, пакета нет — FAIL, как в CI', buf.getvalue())
+    # диски /mnt проверкам не видны (там, где есть что прятать и есть bwrap; в CI GitHub /mnt пуст для нас или bwrap нет — тогда и прятать нечего)
+    if bez_diskov([root, rt]):
+        with open(os.path.join(root, 'tools/scout/disk.py'), 'w', encoding='utf-8') as f:
+            f.write('import os, sys\nif os.listdir("/mnt"):\n    sys.exit(3)\ntry:\n    os.makedirs("/mnt/hdd/x", exist_ok=True)\nexcept PermissionError:\n    sys.exit(0)\nsys.exit(4)\n')
+        buf = io.StringIO()
+        rc = run_units(u_nm('disk'), root, 30, rt, py=sys.executable, out=buf)
+        check(rc == 0, '/mnt пуст и только для чтения: makedirs под ним — PermissionError, как в CI', buf.getvalue())
+        buf = io.StringIO()
+        rc = run_units(u_nm('disk'), root, 30, rt, py=sys.executable, out=buf, nomnt=False)
+        check(rc == 1, '--with-mnt: диски видны', buf.getvalue())
+        if shutil.which('crontab'):
+            with open(os.path.join(root, 'tools/scout/kron.py'), 'w', encoding='utf-8') as f:    # только чтение: настоящий crontab машины проверка не трогает
+                f.write('import shutil, subprocess, sys\ncp = subprocess.run(["crontab", "-l"], capture_output=True, text=True)\n'
+                        'podmena = open(shutil.which("crontab"), "rb").read(2) == b"#!"\n'
+                        'sys.exit(0 if podmena and cp.returncode == 1 and "no crontab" in cp.stderr else 3)\n')
+            buf = io.StringIO()
+            rc = run_units(u_nm('kron'), root, 30, rt, py=sys.executable, out=buf)
+            check(rc == 0, 'под bwrap `crontab -l` — «no crontab», как в CI, а не Permission denied', buf.getvalue())
+            buf = io.StringIO()
+            rc = run_units(u_nm('kron'), root, 30, rt, py=sys.executable, out=buf, nomnt=False)
+            check(rc == 1, '(−) без песочницы — настоящий crontab машины, без подмены', buf.getvalue())
+    else:
+        print('OK   /mnt прятать нечем или нечего — проверка пропущена')
+    # сама подмена — проверяется везде (и там, где bwrap нет): чтение отвечает «крона нет», запись отклонена
+    pod = kron_kak_v_ci(rt)
+    if pod:
+        cp = subprocess.run([pod[1], '-l'], capture_output=True, text=True, timeout=20)
+        check(cp.returncode == 1 and 'no crontab' in cp.stderr, 'подмена crontab -l: «no crontab»', cp.stderr)
+        cp = subprocess.run([pod[1], '-'], input='', capture_output=True, text=True, timeout=20)
+        check(cp.returncode == 1 and 'записи нет' in cp.stderr, '(−) запись через подмену отклонена', cp.stderr)
     # без живой базы (урок 757, T-20261119-111): `docker exec … remlab-devdb` в проверке → отказ, как в CI, а не молчаливый заход в базу DEV
     nd = tempfile.mkdtemp(prefix='prepush-nodb-')
     os.makedirs(os.path.join(nd, 'tools', 'scout'))
@@ -1167,6 +1395,9 @@ jobs:
         check(rc == 1 and 'FAIL' in o and 'красная' in o and 'память' not in o, f'(−) упавшая проверка не запоминается: прогон {k} — снова FAIL', (rc, o))
     rc, o = go([mk('ok_a', why=['tools/scout/dep.json'], always=True)])
     check(rc == 0 and 'память' not in o and 'ok  ' in o, '(−) ALWAYS не пропускается даже при зелёной памяти той же команды', (rc, o))
+    for k in (1, 2):
+        rc, o = go([dict(mk('ok_a', why=['tools/scout/dep.json']), obyazatelna=True)])
+    check(rc == 0 and 'память' not in o and 'ok  ' in o, '(−) vitest страницы (obyazatelna) из памяти не берётся: читает код вне отпечатка', (rc, o))
     t = time.time()
     rc, o = go([mk(f'sl{n}') for n in (1, 2, 3, 4)])
     dt = time.time() - t

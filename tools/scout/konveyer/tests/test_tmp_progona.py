@@ -76,3 +76,13 @@ def test_plohie_mesta():
     for put in ('/tmp/x', '/mnt/hdd/remlab-logs/x', '/dev/shm/x'):
         assert R.tmp_progona(put) != os.path.join(put, '.tmp'), put
     assert R.tmp_progona('/home/pakar/net-takoj-papki/k3') == '/home/pakar/net-takoj-papki/k3/.tmp'    # боевые папки тут не брать: их переносят ссылкой на HDD
+
+
+def test_papka_ssylkoj_na_vtoroj_disk(tmp_path, monkeypatch):
+    """Папку прогона перенесли на второй диск и оставили ссылку: временное — в общем месте (на полный HDD его не заводим)."""
+    hdd = tmp_path / 'hdd'
+    hdd.mkdir()
+    (tmp_path / 'progon').symlink_to(hdd)
+    monkeypatch.setattr(R, 'PLOHIE_DLYA_TMP', (os.path.realpath(str(hdd)),))
+    monkeypatch.setattr(R.RTMP, 'root', lambda env=None: '/obshchee')
+    assert R.tmp_progona(str(tmp_path / 'progon')) == '/obshchee'

@@ -115,7 +115,10 @@ def rama(rgb, pts, r=None, ru=None):
     x0, x1 = np.percentile(xs, g['mask_pct'])
     y0, y1 = np.percentile(ys, g['mask_pct'])
     p = g['mask_pad'] * max(w, h)
-    return _clip_box(x0 - p, y0 - p, x1 + p, y1 + p, w, h), 'маска стен'
+    box = _clip_box(x0 - p, y0 - p, x1 + p, y1 + p, w, h)
+    if min((box[2] - box[0]) / w, (box[3] - box[1]) / h) < g['min_storona']:
+        return (0, 0, w, h), 'весь лист'
+    return box, 'маска стен'
 
 
 def narezat(box, w, h, r=None):
@@ -184,6 +187,29 @@ def dlya_modeli(im, meta_lista, pts, r=None, ru=None):
                     'podpis': podpis(i, len(boxes), d, k), 'data': data, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)})
     meta.update(kuski_n=len(out), kuski_pochemu='куски: выигрыш ×%.2f' % vy)
     return {'pripiska': PRIPISKA, 'kuski': out}, meta
+
+
+def polozhit(AG, im, meta_lista, r=None):
+    """Раннер чтения: куски листа → `AG.KUSKI[sha256 байт листа для модели]`, почему так (рамка, выигрыш) — в поля журнала того же вызова (`AG.IMG_META`).
+    Рамка — по линиям чертежа, точки labels5 не берём: так мерено (T-20261213-dveri); с точками — отдельный замер. Выключено — ничего не меняется.
+    Сбой нарезки не роняет чтение: лист уходит без кусков, причина — в журнале."""
+    sha = meta_lista['sha256']
+    vkl = False
+    try:
+        r = r or rules()
+        vkl = bool(r['on'])                                    # «включено» — только по прочитанному правилу, не по месту сбоя (ответ 16 § 3)
+        ks, mm = dlya_modeli(im, meta_lista, [], r)
+    except Exception as e:  # noqa: BLE001
+        ks, mm = None, {'kuski_on': vkl, 'kuski_n': 0, 'kuski_pochemu': 'сбой %s: %s: %s' % ('нарезки' if vkl else 'правил', type(e).__name__, str(e)[:120])}
+    else:
+        if not mm.get('kuski_on'):
+            return mm
+    AG.IMG_META.setdefault(sha, {}).update(mm)
+    if ks:
+        AG.KUSKI[sha] = ks
+    else:
+        AG.KUSKI.pop(sha, None)
+    return mm
 
 
 def podpisi_do_opus(sids, have, call, budget_ok):

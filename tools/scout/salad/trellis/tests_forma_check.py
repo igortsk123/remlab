@@ -205,6 +205,28 @@ _M = _stul()
 cv2.rectangle(_M, (180, 200), (190, 398), 1, -1)                                       # третья тонкая ножка, провала рядом нет (совет 329)
 s = _sr(_M, _stul())
 ok('327: лишняя тонкая ножка у тела (двойника нет) — лишнее', _lishnee(s), str(s['лишнее_макс_кусок']))
+# тонкие трубки — на глаз, а не брак: настоящие силуэты вешалки …35271 (модель как на фото, камера легла неточно)
+import tempfile  # noqa: E402
+_z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'tonkoe-glaz-35271.npz'))
+_M, _P = (np.unpackbits(_z[k]).reshape(400, 400).astype(bool) for k in 'MP')
+s = FC.sravnit_siluety(_M, _P, Rs)
+ok('трубки: вешалка …35271 по порогам силуэта — брак', _proval(s) and _lishnee(s), f"{s['провал_макс_кусок']}/{s['лишнее_макс_кусок']} iou {s['iou_допуск']}")
+ok('трубки: вешалка …35271 — решает глаз', FC.tonkoe_glazom(s, Rs), f"тонкость {s['тонкость']}")
+ok('трубки: кусок крупнее 0,12 — не на глаз', not FC.tonkoe_glazom(dict(s, провал_макс_кусок=0.13), Rs))
+ok('трубки: силуэт не тот (IoU < 0,8) — не на глаз', not FC.tonkoe_glazom(dict(s, iou_допуск=0.79), Rs))
+ok('трубки: не тонкий предмет — не на глаз', not FC.tonkoe_glazom(dict(s, тонкость=0.36), Rs))
+_orig_sil = FC.silhouette_check
+FC.silhouette_check = lambda *a, **kw: dict(s, iou=0.405, камера=(20, 0))             # весь check на этих силуэтах: итог — глаз, а не огрех
+try:
+    with tempfile.TemporaryDirectory() as _td:
+        _g, _f = os.path.join(_td, 'm.glb'), os.path.join(_td, 'f.png')
+        box((0.6, 1.7, 0.4), (0, 0.85, 0)).export(_g)
+        Image.new('RGBA', (8, 8), (0, 0, 0, 255)).save(_f)
+        r = FC.check(_g, _f, 'вешалка')
+finally:
+    FC.silhouette_check = _orig_sil
+ok('трубки: check отдаёт силуэт глазу, в огрехах его нет', any('силуэт: глазом:' in x for x in r['не_проверено']) and not any('силуэт' in x for x in r['причины']), str((r['итог'], r['причины'], r['не_проверено']))[:300])
+
 
 import forma_niche as _FN0  # noqa: E402
 _Rn = FC.rules()['niche']

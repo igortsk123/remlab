@@ -143,10 +143,41 @@ def test_neproverennoe_otdayot_tolko_postavlennyj_i_pasport_peredayot_ego_dalshe
 def test_sosednyaya_gran(nomer, telo, yaw, karta, itog):
     """Настоящие числа двух моделей mv (директор 13.12): берётся соседняя грань, обращённая к камере; где ближняя сходится или соседняя лучше меньше чем на vglub_vyigrysh — не трогаем (пересмотр к1 13.12: кушетка стояла боком при обеих мимо карточки)."""
     V = trimesh.creation.box(extents=telo).vertices @ PO._yaw(math.radians(yaw))
-    k, pometka, spor = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
-    assert (round((yaw + 90 * k + 180) % 360 - 180, 2), bool(pometka), spor) == (itog, itog != yaw, False), nomer
+    k, pometka = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
+    assert (round((yaw + 90 * k + 180) % 360 - 180, 2), bool(pometka)) == (itog, itog != yaw), nomer
 
 
-def test_sosednyaya_gran_kamera_smotrela_na_bokovinu():
-    V = trimesh.creation.box(extents=(42.0, 33.0, 90.0)).vertices @ PO._yaw(math.radians(1.0))
-    assert PO.sosednyaya_gran(V, 1.0, 0, [212, 82, 105], PO.DEFAULTS)[2] is True
+@pytest.mark.parametrize('yaw, povernut', [(-0.48, False), (9.5, False), (-9.5, False), (10.5, True), (-10.5, True)])
+def test_sosednyaya_gran_anfas_ne_krutit(yaw, povernut):
+    """Кресло 112923:5797944114757567751 (сырая модель 77,7×59,3×96,9 против карточки 132×75×88, фото анфас): на 90° ради карточки не поворачиваем, расхождение — брак
+    по пропорциям у мерок. На фото в три четверти (отворот больше anfas_grad) соседняя грань берётся, как раньше."""
+    karta = [132.0, 75.0, 88.0]
+    V = trimesh.creation.box(extents=(77.7, 59.3, 96.9)).vertices @ PO._yaw(math.radians(yaw))
+    k, pometka = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
+    assert (k != 0, 'взята соседняя' in pometka, 'пропорции не сходятся' in pometka) == (povernut, povernut, not povernut)
+
+
+def test_sosednyaya_gran_bez_pereda_krutit_i_anfas():
+    """Пуф 112923:9516552720674323005 (сырая 73×41,8×98,4 против карточки 88×44×66, фото анфас): переда у него нет — поворот по карточке остаётся."""
+    V = trimesh.creation.box(extents=(73.0, 41.8, 98.4)).vertices @ PO._yaw(math.radians(0.1))
+    assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS, True)[0] != 0
+    assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS)[0] == 0
+
+
+@pytest.mark.parametrize('rol, nuzhna', [('пуф', True), ('банкетка', True), ('столик', True), ('столик журнальный', True), ('столик кофейный', True),
+                                         ('столик приставной', True), ('столик прикроватный', False), ('столик туалетный', False),
+                                         ('столик компьютерный', False), ('столик письменный', False), ('тумба прикроватная', False)])
+def test_simmetriya_tumbochki_ne_stolik(rol, nuzhna):
+    """Советник 25: «столик» в simmetriya_roli по началу слова брал и тумбочку-столик — у неё ящик, дверца или зеркало, а коробка в плане после 180° совпадает с собой."""
+    with open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-postanovka.json'), encoding='utf-8') as f:
+        pravila = json.load(f)
+    assert PO.simmetriya_nuzhna(rol, pravila) is nuzhna
+
+
+def test_stolik_prikrovatnyj_korobkoj_anfas_ne_krutitsya():
+    """Коробка совпадает сама с собой после 180°, но у тумбочки-столика перёд есть: анфас на соседнюю грань не крутим; у пуфа той же формы — крутим."""
+    V = trimesh.creation.box(extents=(73.0, 41.8, 98.4)).vertices @ PO._yaw(math.radians(0.1))
+    for rol, povernut in (('пуф', True), ('столик прикроватный', False)):
+        bez_pereda = PO.simmetriya_nuzhna(rol, PO.DEFAULTS)                            # коробка симметрична — решает только тип
+        assert (PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS, bez_pereda)[0] != 0) is povernut, rol
+

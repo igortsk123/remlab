@@ -164,7 +164,7 @@ def kadr_tura(glb: str, foto: str, yaw: float, el: float, px: int) -> np.ndarray
     sh = SS.load_rules()
     sh = dict(sh, size=px, radius='98%', views=[{'name': '0', 'dtheta': yaw, 'elev': el}], site=dict(sh['site'], fov=CF.FOV_DEG, distance_k=1.0))
     with tempfile.TemporaryDirectory(prefix='cvet-k2-tur-') as tmp:
-        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(glb), 'photo': foto, 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
+        t = SS.batch([{'id': 'm', 'glb': os.path.abspath(C.kak_otdaem(glb, tmp)), 'photo': foto, 'az': 0.0}], tmp, rules=sh, light='site', keep_work=True)
         st = t.get('m') or {}
         if not st.get('ok'):
             raise RuntimeError('кадр тура не снят: ' + '; '.join(str(x) for x in st.get('notes', []))[:200])

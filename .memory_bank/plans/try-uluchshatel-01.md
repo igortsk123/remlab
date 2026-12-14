@@ -3,12 +3,14 @@ tier: 2
 topic: try-uluchshatel
 title: "/try С3: улучшатель плохих фото служебным шагом — плашка, ход, окно «исходное / улучшенное / задание / комментарий»"
 scope: Включение перерисовки A8 в /try только на листах «плохой» по проверке листа OpenCV; показ владельцу и комментарии через страницу
-status: in_progress
-updated: 2026-11-29
+status: partial
+updated: 2026-12-14
 owner_source: TG 2122/2124/2125/2126/2127/2128/2130/2132/2137 (ок плана и кода 2137)
 parent: try-skvoznoy-02 (срез С3)
 adviser: fable-1126/otvet-93-try-uluchshatel.md (bc266201)
 importance: high
+pause_reason: "код влит (T-try-S3); владелец выключил улучшатель 06.12 — «не сильно помогает» (TG 3711, ADR-0537, TRIAL_ULUCHSH=off)"
+resume_trigger: "слово владельца включить улучшатель на /try"
 ---
 
 # /try С3 — улучшатель служебным шагом (директор router, 29.11; после совета 93)

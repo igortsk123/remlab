@@ -102,6 +102,10 @@ def stop_and_verify(name, timeout_s=300):
     t0 = now()
     while now() - t0 < timeout_s:
         c, st, cnt = group_state(name)
+        if c == 404:        # группы нет (не создана или уже удалена) — нечего гасить и нечего тратить (T-20261213-noch-k1: stop → 404 валил драйвер)
+            say('ГРУППЫ НЕТ (404) — остановлено:', name)
+            return True
+        cnt = cnt or {}     # не 200 (сеть, 5xx) — состояния нет: ждём следующего опроса, не падаем
         n = sum(int(cnt.get(k, 0) or 0) for k in ('allocating_count', 'creating_count', 'running_count', 'stopping_count'))
         if st == 'stopped' and n == 0:
             say('СТОП ПОДТВЕРЖДЁН:', name, st, cnt)

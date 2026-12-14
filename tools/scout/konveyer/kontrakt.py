@@ -295,6 +295,26 @@ def ne_primenyaetsya(prichina: str, **kw) -> Rezultat:
 NA_PROVERKE_POLOSY = ('glazom', 'ne_provereno')
 
 
+NET_KLYUCHA = 'нет ключа шлюза (копия без .env?)'        # своя причина, не «форму проверить не смогли» (директор 13.12)
+
+
+PRICHINA_NET_V_PORYADKE = 'в порядке шагов этого запуска его нет'   # run.py пишет в itog.prichina, stranica.py узнаёт по ней группу «Переделку не пробовали»
+
+
+def net_klyucha(z: dict | None) -> bool:
+    """Шаг не прошёл, потому что нейросеть не спрошена из-за ключа: по причине или по числам старых паспортов."""
+    if not z or not (z.get('status') == 'ne_provereno' or na_proverke(z)):      # готовый брак остаётся браком
+        return False
+    return str(z.get('prichina') or '').startswith(NET_KLYUCHA) or 'нет VERCEL_AI_GATEWAY_KEY' in json.dumps(z.get('chisla') or {}, ensure_ascii=False)
+
+
+def otmetit_net_klyucha(rez, shagi: dict | None) -> None:
+    """`shagi` — отчёт постановки: `pered_vlm` не смог спросить нейросеть из-за ключа → причина начинается с `NET_KLYUCHA`."""
+    bez_braka = rez.status == 'ne_provereno' or na_proverke({'status': rez.status, 'chisla': rez.chisla})
+    if bez_braka and any('VERCEL_AI_GATEWAY_KEY' in str(x.get('prichina')) for x in (shagi or {}).get('pered_vlm') or []):
+        rez.prichina = f'{NET_KLYUCHA}: {rez.prichina}'[:600]
+
+
 def na_proverke(z: dict | None) -> bool:
     """Запись формы, где брака НЕТ: «не прошла» значит «решает глаз» или «не проверено» (`chisla.polosa` постановки, shag_forma_post). Статус не `ne_provereno`, потому что
     шаг отдаёт поставленный файл, а непроверенному файлы отдавать нельзя. Итог товара, страница и переделка читают признак отсюда."""
@@ -304,15 +324,16 @@ def na_proverke(z: dict | None) -> bool:
 # ---------- итог товара ----------
 
 def schitat_itog(zapisi: dict, obyazatelnye, sha_zapisannyj: str | None, sha_na_diske: str | None, sha_tel: str | None = None) -> dict:
-    """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги `proshla`/`ne_primenyaetsya`
-    и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи НИКОГДА не дают «готово»."""
+    """Итог по записям шагов (`zapisi`: имя шага → запись паспорта). «Готово» — только когда все обязательные шаги и все записанные необязательные (швы, части)
+    `proshla`/`ne_primenyaetsya` и sha итогового GLB на диске равен записанному в паспорте. `ne_provereno` и отсутствие записи обязательного НИКОГДА не дают «готово»."""
     itog = {'status': 'ne_provereno', 'prichina': '', 'sha_glb': sha_zapisannyj, 'sha_glb_tel': sha_tel}
-    for imya in obyazatelnye:
+    shagi = list(obyazatelnye) + [imya for imya in zapisi if imya not in obyazatelnye]     # как проверка паспорта: «готово» с незачтённым шагом не пишется
+    for imya in shagi:
         z = zapisi.get(imya)
         if z is not None and z.get('status') == 'ne_proshla' and not na_proverke(z):
             itog.update(status='ne_gotovo', prichina=f'шаг {imya}: {z.get("prichina", "")}'.strip())
             return itog
-    for imya in obyazatelnye:
+    for imya in shagi:
         z = zapisi.get(imya)
         if z is None:
             itog['prichina'] = f'шаг {imya} не выполнялся'

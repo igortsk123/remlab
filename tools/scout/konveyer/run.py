@@ -67,7 +67,7 @@ from . import zhurnal_tovara as ZH
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
 PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
-KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4'}
+KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4', 'shagi-k4-bez-chastej': 'k4'}
 
 
 def pravila_partii(konvejer: str) -> tuple:
@@ -140,6 +140,24 @@ def najti_shag(imya: str, cfg_shaga: dict, podmena: dict | None = None):
     if not callable(f):
         return None, 'oshibka', f'в модуле {modul} нет функции run'
     return f, f'{cfg_shaga.get("versiya", "0")}-{sha_modulya(mod)}', ''
+
+
+def klyuch_shlyuza_est() -> bool:
+    from tools.scout import env_keys
+    return bool(env_keys.get('VERCEL_AI_GATEWAY_KEY', legacy=()))          # значение не печатается и никуда не пишется
+
+
+def shagi_bez_klyucha(cfg: dict) -> list[str]:
+    """Шаги, которым нужен ключ шлюза (`nuzhen_klyuch` модуля), когда ключа нет."""
+    nuzhny = []
+    for imya in cfg['poryadok']:
+        try:
+            f = getattr(importlib.import_module(cfg['shagi'][imya]['modul']), 'nuzhen_klyuch', None)
+        except Exception:  # noqa: BLE001 — сбой импорта назовёт сам прогон (`najti_shag`)
+            continue
+        if f and f():
+            nuzhny.append(imya)
+    return [] if not nuzhny or klyuch_shlyuza_est() else nuzhny
 
 
 class Zamok:
@@ -647,6 +665,20 @@ def razobrat_reshenie(r) -> dict:
     return d
 
 
+def _net_v_poryadke(vernut_na: str, poryadok: list) -> str:
+    """Шаг возврата известен povtor, но его нет в порядке шагов ЭТОГО запуска (13.12: к1-gen гнали с `shagi-gen/shagi.json` без `put` — переделка «другое фото» вернулась на put и товар
+    объявили «не годен», хотя переделку не пробовали). → причина словами; '' — шаг povtor тоже неизвестен (настоящая ошибка povtor)."""
+    try:
+        from . import povtor  # noqa: PLC0415
+        izvestnye = set(povtor.SHAG_VOZVRATA.values())
+    except (ImportError, AttributeError):
+        return ''
+    if vernut_na not in izvestnye:
+        return ''
+    return (f'переделка вернулась бы на шаг {vernut_na!r}, а {K.PRICHINA_NET_V_PORYADKE} ({", ".join(poryadok)}) — '
+            f'запускать с shagi.json, где {vernut_na} есть; «не годен» не ставлю: переделку не пробовали')
+
+
 def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
     """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, `ne_provereno` от повтора): товар не объявляется «не годен».
     `reshit(pasport, kontekst) -> Reshenie` (р.1, `povtor.py`): 'stop' → «не годен: …», 'ne_provereno' → «отказ без переделки», 'popytka' → шаг возврата `shag_vozvrata`
@@ -688,7 +720,8 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
     if cfg is not None:
         poryadok = cfg['poryadok']
         if vernut_na not in poryadok:
-            return None, f'povtor.reshit вернул неизвестный шаг {vernut_na!r}', True
+            net = _net_v_poryadke(vernut_na, poryadok)
+            return None, net or f'povtor.reshit вернул неизвестный шаг {vernut_na!r}', not net      # шаг известен, но в этом запуске его нет — переделку не пробовали, «не годен» не пишем
         if otkaz is not None and otkaz['imya'] in poryadok and poryadok.index(vernut_na) > poryadok.index(otkaz['imya']):
             return None, f'возврат на {vernut_na} позже отказа на {otkaz["imya"]} — переделка ничего не исправит', True
         generaciya = generaciya_li(cfg, vernut_na) and d.get('rychag') != 'povtor_zadaniya'      # признак ставит run.py по порядку шагов; повтор задания (сеть/таймаут) — не попытка
@@ -698,6 +731,11 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
             return None, f'уже {generacij} генераций из {int(dop.get("limit_generacij", LIMIT_GENERACIJ))}', True
     if parametry == tekushchaya_popytka(pas) and pas.d['popytki']:
         return None, 'повтор предложил то же самое, что уже пробовали', True
+    dostupna = dop.get('peredelka_dostupna')                                        # пачка готовых файлов (clore_v_pasporta): новой генерации там может не быть
+    if dostupna is not None and vernut_na in ('put', 'gen'):                        # без этого переделка снимает шаги, а `gen` отвечает «нет файла» — брак затёрт
+        net = dostupna(pas.d.get('nomer'), parametry, str(d.get('rychag', '')))
+        if net:
+            return None, net, False
     tekst = str(d.get('popytka_tekst') or '').strip() or f'shag={kod["shag"]}; kod={kod["kod"]}; rychag={d.get("rychag", "")}; {d.get("prichina", "")}'
     return {'vernut_na': vernut_na, 'popytka': parametry, 'prichina': tekst, 'generaciya': generaciya, 'otkaz': kod, 'rychag': d.get('rychag', ''),
             'kratko': str(d.get('prichina', ''))}, '', True
@@ -970,6 +1008,10 @@ def main(argv=None) -> int:
         return 2
     if not nomera:
         print('ОШИБКА: в списке нет номеров', file=sys.stderr)
+        return 2
+    bez_klyucha = shagi_bez_klyucha(cfg)
+    if bez_klyucha:                                                 # и с --suho: постановка спрашивает нейросеть о спорном перёде
+        print(f'ОТКАЗ: {K.NET_KLYUCHA} — шагу {", ".join(bez_klyucha)} нужен VERCEL_AI_GATEWAY_KEY, пачка не начата', file=sys.stderr)
         return 2
     potolok_pravil = pravila_partii(cfg['konvejer'])[0]
     potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
