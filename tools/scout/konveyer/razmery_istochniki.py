@@ -53,7 +53,8 @@ def osi_po_modeli(modeli: list, karta, rol='', name='') -> tuple[list | None, di
     `modeli` — габариты [Ш, В, Г] ровной модели, повёрнутой по своим граням (по одному на кандидата поворота), В — вверх (по фото); `karta` — [Ш, В, Г] из карточки.
     → (карта по осям | None «не сходится ни в каком порядке», сведения). Высоту выбирает форма модели (у кроватей и длинных сидений — не самое большое число);
     пару по полу — тип: диван, банкетка, скамья — длинная по ширине, прочие — как стоят в карточке. У кровати пару по полу НЕ переставляем (директор 14.12:
-    тахта со спинкой по длинной стороне; «Длина» → глубина правит источник размера, `krovat`): модель обязана с ней сойтись, `podhodyat` — номера сошедшихся кандидатов."""
+    тахта со спинкой по длинной стороне; «Длина» → глубина правит источник размера, `krovat`): карточка задаёт ЧЁТНОСТЬ поворота на 90° (кандидаты стоят по осям,
+    какой стороной вперёд — решает «перёд»): `chetnosti` = {номер кандидата: [чётности k, при которых модель сходится с карточкой]}; не сошлась ни одна — None."""
     if not karta or len(karta) != 3 or not all(_mera(x) for x in karta):
         return (list(karta) if karta else karta), {'primenimo': False}
     k = [float(x) for x in karta]
@@ -76,11 +77,11 @@ def osi_po_modeli(modeli: list, karta, rol='', name='') -> tuple[list | None, di
         return None, info
     a, b = [k[j] for j in range(3) if j != vys]
     if spalnoe:
-        po = [otkl(m, (a, k[vys], b)) for m in modeli]
-        info['otklonenie'] = round(min(po), 3)
-        if min(po) > OSI_PREDEL:
+        po = [(otkl(m, (a, k[vys], b)), otkl((m[2], m[1], m[0]), (a, k[vys], b))) for m in modeli]   # как есть и повёрнутая на 90°
+        info['otklonenie'] = round(min(min(x) for x in po), 3)
+        info['chetnosti'] = {i: [p for p in (0, 1) if x[p] <= OSI_PREDEL] for i, x in enumerate(po) if min(x) <= OSI_PREDEL}
+        if not info['chetnosti']:
             return None, info
-        info['podhodyat'] = [i for i, x in enumerate(po) if x <= OSI_PREDEL]
     elif dlinnoe:
         a, b = max(a, b), min(a, b)
     return [a, k[vys], b], info
