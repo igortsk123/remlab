@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -356,10 +357,25 @@ def test_chrome_razmer_ne_tot(tmp_path):
     assert e.value.why == 'oshibka' and list((tmp_path / 'tmp').iterdir()) == []
 
 
+def _pod_bwrap() -> bool:
+    try:
+        return 'bwrap' in Path('/proc/self/attr/current').read_text(encoding='utf-8')
+    except OSError:
+        return False
+
+
 @pytest.mark.skipif(not shutil.which('google-chrome') and not Path(U.CHROME_DEFAULT).exists(), reason='нет Chrome на машине (в CI — заглушка выше)')
 def test_chrome_nastoyashchij(tmp_path):
     out = tmp_path / 'o.png'
-    U.svg_v_png(SVG_OK, 398, 418, out, tmp_path / 'tmp', env={'TRY_ULUCHSH_LOCK': str(tmp_path / 'l')})
+
+    def run(cmd, **kw):
+        # Проверки перед пушем идут в bwrap (диски /mnt спрятаны). Там Ubuntu (AppArmor unpriv_bwrap) не даёт Chrome собрать свою
+        # песочницу, и он падает с rc=-6 ещё до работы. Только в этом случае и только в тесте — без неё; картинка своя, из репозитория.
+        if _pod_bwrap():
+            cmd = cmd[:1] + ['--no-sandbox'] + cmd[1:]
+        return subprocess.run(cmd, **kw)
+
+    U.svg_v_png(SVG_OK, 398, 418, out, tmp_path / 'tmp', env={'TRY_ULUCHSH_LOCK': str(tmp_path / 'l')}, run=run)
     from PIL import Image
     im = Image.open(out).convert('L')
     assert im.size == (398, 418)
