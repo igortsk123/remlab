@@ -307,14 +307,21 @@ def dop_vhod(tovar, kontekst):
     return {'postavlen': K.sha_fayla(post)} if post else None
 
 
-def _v_razmer_kartochki(tovar, src: str, td: str) -> str:
-    """Что паковать. Форма «на глаз» и частей нет (или покраска не дала файла) — вход ещё в кадре сырой (≈2 м вместо карточки, 10 товаров к4 14.12): переносим его той же
-    постановкой, что шаг цвета переносит модель с частями; сеткой меток служит сама модель. Уже поставленный вход и товар без `glb_postavlen` — как есть."""
-    if not _postavlennyj(tovar):
-        return src
+def _v_razmer_kartochki(tovar, src: str, td: str) -> tuple[str, str]:
+    """Что паковать → (путь, '') или ('', причина «не проверено»). Форма «на глаз» и частей нет (или покраска не дала файла) — вход ещё в кадре сырой (≈2 м вместо карточки,
+    10 товаров к4 14.12): переносим его той же постановкой, что шаг цвета переносит модель с частями; сеткой меток служит сама модель. Вход уже в кадре поставленного и товар
+    без `glb_postavlen` — как есть: аффинность «сырая → поставленная» нужна только для переноса."""
+    post = _postavlennyj(tovar)
+    if not post:
+        return src, ''
     from . import shag_cvet as SC  # noqa: PLC0415
+    kadr = SC._kadr_setki(src, tovar.fayly['glb_syroy'], post)
+    if kadr == 'post':
+        return src, ''
+    if kadr is None:
+        return '', 'кадр сетки не определён — размер по карточке не поставлен'
     p = SC._po_postavlennomu(tovar, src, {'mesh': src}, td)
-    return p[0] if p else src
+    return (p[0], '') if p else ('', 'сырая и поставленная не аффинны — размер по карточке не поставлен')
 
 
 def run(tovar, kontekst=None):
@@ -332,9 +339,11 @@ def run(tovar, kontekst=None):
         return K.ne_provereno(str(e))
     with tempfile.TemporaryDirectory(prefix='upak-post-') as td:
         try:
-            vhod = _v_razmer_kartochki(tovar, src, td)
+            vhod, pochemu = _v_razmer_kartochki(tovar, src, td)
         except Exception as e:  # noqa: BLE001 — молча отдать модель в 2 м нельзя
             return K.ne_provereno(f'не вышло поставить по размеру карточки: {type(e).__name__}: {str(e)[:160]}')
+        if not vhod:
+            return K.ne_provereno(pochemu)
         r = upakovat(vhod, tovar.novyj_put('glb'), limit=LIMIT_BYTES - PR.ZAPAS_METKI, stupeni=tuple(map(tuple, ((getattr(kontekst, 'dop', None) or {}).get('upak_stupeni') or STUPENI))))            # телефонная копия ляжет рядом: glb-tel.glb = IMYA_FAYLA['glb_tel']
         if vhod != src:
             r['chisla']['поставлена_по_карточке'] = True

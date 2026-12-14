@@ -237,6 +237,21 @@ def test_upak_postavlennyj_vhod_i_bez_postavlennogo_ne_trogaet(tovar_s_chastyami
     assert poluchil['put'] == syr and 'поставлена_по_карточке' not in chisla
 
 
+def test_upak_kadr_ne_opredelyon_ne_pakuet_molcha(tovar_s_chastyami, monkeypatch):
+    """Вход ни в сыром, ни в поставленном кадре — размер неизвестен: «не проверено», а не модель в чужом размере (советник 14.12, otvet-26)."""
+    tmp_path, tovar, _chasti, syr, _post = tovar_s_chastyami
+    vhod = str(tmp_path / 'chuzhoj.glb')
+    m = trimesh.load(syr, force='mesh', process=False)
+    m.apply_scale(3.0)
+    m.export(vhod)
+    tovar.fayly['glb_cvet'] = vhod
+    zvali = []
+    monkeypatch.setattr(SU, 'upakovat', lambda *a, **k: zvali.append(a))
+    rez = SU.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    assert (rez.status, rez.prichina) == ('ne_provereno', 'кадр сетки не определён — размер по карточке не поставлен')
+    assert not zvali and not rez.vyhod
+
+
 def test_upak_dop_vhod_tolko_pri_postavlennom(tovar_s_chastyami):
     tmp_path, tovar, _chasti, _syr, post = tovar_s_chastyami
     assert SU.dop_vhod(tovar, None) == {'postavlen': K.sha_fayla(post)}                        # новый поставленный файл переупакует — бесплатно
@@ -247,3 +262,25 @@ def test_upak_dop_vhod_tolko_pri_postavlennom(tovar_s_chastyami):
 if __name__ == '__main__':
     sys_exit = pytest.main([__file__, '-q'])
     raise SystemExit(sys_exit)
+
+
+@pytest.mark.parametrize('vhod_v', ['post', 'syr'])
+def test_upak_postavlennyj_ne_affinen_syroj(tovar_s_chastyami, monkeypatch, vhod_v):
+    """Постановка перестроила сетку (аффинного «сырая → поставленная» нет): вход в кадре поставленного пакуется как есть, вход в кадре сырой — «не проверено» с причиной."""
+    tmp_path, tovar, _chasti, syr, post = tovar_s_chastyami
+    drugaya = str(tmp_path / 'post-drugaya.glb')
+    trimesh.load(post, force='mesh', process=False).subdivide().export(drugaya)
+    tovar.fayly['glb_postavlen'] = drugaya
+    tovar.fayly['glb_cvet'] = post if vhod_v == 'post' else syr
+    poluchil = {}
+
+    def upakovat(src, dst, **kw):
+        poluchil.update(gab=gabarit_sm(src), put=src)
+        return {'status': 'ne_provereno', 'prichina': 'опыт', 'chisla': {}, 'vyhod': {}, 'detali': [], 'popytki': []}
+    monkeypatch.setattr(SU, 'upakovat', upakovat)
+    rez = SU.run(tovar, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='t'))
+    if vhod_v == 'post':
+        assert poluchil == {'gab': KARTA, 'put': post} and 'поставлена_по_карточке' not in rez.chisla
+    else:
+        assert not poluchil and rez.status == 'ne_provereno' and 'не аффинны' in rez.prichina
+
