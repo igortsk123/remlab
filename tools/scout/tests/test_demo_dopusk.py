@@ -80,15 +80,36 @@ def sofa(sid, w, d=90):
 for sofas, rej, avail, want, name in (
         ([sofa('1_fit', 190), sofa('1_big', 230)], {'1:lamp'}, lambda s: True, '1_fit', 'брак → допущенный по размеру'),
         ([sofa('1_fit', 190)], frozenset(), lambda s: s != '1_lamp', '1_fit', 'снятый → допущенный'),
-        ([sofa('1_big', 230)], {'1:lamp'}, lambda s: True, None, 'крупнее — не берём, место пустое')):
+        ([sofa('1_big', 230)], {'1:lamp'}, lambda s: True, None, 'крупнее — не берём, набор не выходит')):
     allow = ALLOWED | {(s['sku']['sid'], '-') for s in sofas}
     state = {'set1': data(sofa('1_lamp', 200))['variants'][0], 'set2': {'id': 'set2', 'items': sofas, 'decor': []}}
     new = data(sofa('1_lamp' if rej else '1_new', 200))   # снятое ищется в возвращённом наборе
     D.gate(new, None, allow, rej, state, sha_of=lambda m: SHA.get(m, '-'), available=avail)
-    got = new['variants'][0]['items']
+    got = [x for v in new['variants'] for x in v['items']]
     ok([x['sku']['sid'] for x in got] == ([want] if want else []), 'замена по месту: ' + name)
+    ok(bool(new.get('incomplete_styles')) == (want is None), 'стиль скрыт только без замены: ' + name)
     if want:
         ok((got[0]['x'], got[0]['y'], got[0]['w']) == (10, 20, 190), 'замена по месту: место прежнее, размер нового')
+
+
+# гостиная без дивана: стиль скрыт и на следующую ночь тоже; спальни и снятый с продажи диван это не задевает
+def room(vid, style, *items, room_id=None):
+    return dict({'id': vid, 'style': style, 'items': list(items), 'decor': []}, **({'room_id': room_id} if room_id else {}))
+
+
+rug = {'role': 'ковёр', 'sku': {'sid': '1_old', 'msid': '1_old'}}
+state = {'set7': room('set7', 'минимализм', sofa('1_lamp', 200), rug)}
+for night in (1, 2):
+    new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200), rug), room('set1', 'сканди', rug),
+                        room('bedroom-1', 'лофт', sofa('1_lamp', 200), room_id='bedroom-1')], 'incomplete_styles': []}
+    D.gate(new, None, ALLOWED, {'1:lamp'}, state, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+    ok([v['id'] for v in new['variants']] == ['set1', 'bedroom-1'], f'ночь {night}: гостиная без дивана не выходит, остальные на месте')
+    ok([(e['style'], e['missing']) for e in new['incomplete_styles']] == [('минимализм', [])]
+       and '1_lamp' in new['incomplete_styles'][0]['artifacts'][0], f'ночь {night}: стиль записан скрытым с причиной')
+    ok(D.has_sofa(state['set7']), f'ночь {night}: набор без дивана не запомнен как допущенный')
+new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200))], 'incomplete_styles': []}
+D.gate(new, None, ALLOWED, frozenset(), {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: False)
+ok(len(new['variants']) == 1 and not new['incomplete_styles'], 'диван снят с продажи без замены — набор остаётся, нужен глаз')
 
 # (г) нет списка — выкладки нет; и сама проверка перед выкладкой
 box = tempfile.mkdtemp()

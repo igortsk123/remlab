@@ -157,11 +157,15 @@ def substitute(field: str, x: dict, base: dict, pool: list, available) -> dict |
     return out
 
 
+def has_sofa(v: dict) -> bool:
+    return any(x.get('role') == 'диван' for x in v.get('items') or [])
+
+
 def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha_of=model_sha, available=_available):
     """Меняет `data['variants']` и `state`; → ({(sid, sha): карточка «ждёт глаза»}, строки журнала)."""
     before = {v.get('id'): v for v in (prev or {}).get('variants') or []}
     fresh = _fresh_prices(data)
-    waiting, lines = {}, []
+    waiting, lines, hidden = {}, [], {}
     for i, v in enumerate(data.get('variants') or []):
         vid = v.get('id')
         bad = bad_items(v, allowed, rejected, sha_of)
@@ -210,12 +214,23 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
                     lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: место пустое')
                 else:
                     lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: стоит, нужен глаз')
-        if not bad_items(base, allowed, rejected, sha_of):
+        # ГОСТИНАЯ БЕЗ ДИВАНА не показывается (otvet-63 §1): сняли, а замены нет → стиль скрыт до замены, как у ворот артефактов.
+        # Такой набор и не запоминаем: иначе следующей ночью он сошёл бы за «последний допущенный» и вышел пустым
+        lost = (v.get('room_id') or 'living') == 'living' and any(has_sofa(o) for o in olds + [v]) and not has_sofa(base)
+        if lost:
+            hidden[vid] = '; '.join(dict.fromkeys(f'диван {x["sku"].get("sid")} — {why}, замены из допущенных нет' for o in olds + [v]
+                                    for _, x, why in bad_items(o, allowed, rejected, sha_of) if x.get('role') == 'диван'))[:300]
+        elif not bad_items(base, allowed, rejected, sha_of):
             state[vid] = copy.deepcopy(base)
         data['variants'][i] = base
         what = '; '.join(f'{x.get("role")} {x["sku"].get("sid")} — {why}' for _, x, why in bad)
         kept = 'набор прежний' if olds else 'прежнего набора нет, предметы сняты'
         lines.append(f'WARN:demo_dopusk: {vid} — {kept}: {what}')
+    for v in [v for v in data.get('variants') or [] if v.get('id') in hidden]:
+        data.setdefault('incomplete_styles', []).append({'style': v.get('style'), 'missing': [], 'artifacts': [hidden[v['id']]]})
+        lines.append(f'DIGEST:!/demo {v["id"]}: стиль «{v.get("style")}» скрыт до замены дивана — {hidden[v["id"]]}')
+    if hidden:
+        data['variants'] = [v for v in data['variants'] if v.get('id') not in hidden]
     return waiting, lines
 
 
