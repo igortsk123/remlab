@@ -44,5 +44,4 @@ Push в `main` → CI gate → `Deploy prod` (`deploy.yml`). Сервер — `i
 ## Сторожа
 Каталог (ADR-0172), диск `cleanup.sh` (ADR-0005), `disk-watchdog.sh`, доступность `health-watch.sh` → Telegram. Правка сервера = бэкап + rollback.
 Правило для web-образа — исключением в `.dockerignore`, сторож `tools/ops/docker_context.py` (урок 674).
-**Страница конвейеров** — служба `remlab-stranica-konvejerov` (pakardev, TG 3473); правка её кода или `konvejery.json` → push → `systemctl --user restart` (Tier 2).
-**Tier 2:** `domain/deployment-details.md` — конвейер, две базы, Caddy, сторожа, DEV: `docker-prune.timer`, HDD и бэкапы `bekap-hdd`.
+**Tier 2:** `domain/deployment-details.md` — конвейер, две базы, Caddy, сторожа, DEV: `docker-prune.timer`, HDD, `bekap-hdd`, служба страницы конвейеров (рестарт после push).
