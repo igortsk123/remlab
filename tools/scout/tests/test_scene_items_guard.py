@@ -6,6 +6,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import remlab_tmp             # noqa: E402 — временное теста на диске, не в /tmp (T-20261107-13)
+remlab_tmp.use('test_scene_items_guard')
 TMP = tempfile.mkdtemp(prefix='remlab-items-')
 os.environ['SCENE3D_CACHE'] = os.path.join(TMP, 'cache')
 import draft_render as DR      # noqa: E402
