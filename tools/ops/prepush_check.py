@@ -858,26 +858,32 @@ def changed_files(root: str, argv: list, stdin) -> list:
 
 
 METKA_KONFLIKTA = re.compile(r'^(.+:\d+): leftover conflict marker$')
+METKA_V_DEREVE = r'^(<{7}|={7}|>{7}|[|]{7})([[:space:]]|$)'       # те же строки, что зовёт меткой `git diff --check`
 
 
 def metki_konflikta(root: str, protokol: list) -> list:
     """Метки конфликта в ДОБАВЛЕННЫХ строках того, что пушим → ['путь:строка']. 14.12 в main уехала строка «|||||||» из разрешённого слияния (otvet-33 п.3).
-    Ищет сам git (`git diff --check`); из вывода берём только метки — пробелы в конце строк не наше дело. protokol — строки pre-push из stdin; пусто — ручной запуск."""
+    Ищет сам git (`git diff --check`); из вывода берём только метки — пробелы в конце строк не наше дело. Диапазон не прочитан (удалённого sha у нас нет) —
+    `git grep` меток по всему дереву пушимого. protokol — строки pre-push из stdin; пусто — ручной запуск."""
     git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True, env=dict(os.environ, LC_ALL='C'))
     diapazony, pushi = [], [p for p in (ln.split() for ln in protokol) if len(p) == 4]
     for p in pushi:
         if p[1] == ZERO:      # удаление ветки
             continue
         base = p[3] if p[3] != ZERO else git('merge-base', p[1], 'origin/main').stdout.strip()
-        diapazony.append(f'{base or "origin/main"}...{p[1]}')
+        diapazony.append((f'{base or "origin/main"}...{p[1]}', p[1]))
     if not pushi:
-        diapazony = ['origin/main...HEAD']
+        diapazony = [('origin/main...HEAD', 'HEAD')]
     out = []
-    for d in diapazony:
+    for d, sha in diapazony:
         r = git('diff', '--check', d)
-        if r.returncode not in (0, 2):      # 2 — есть находки; иное — диапазон не прочитан
-            print(f'prepush: ⚠ метки конфликта не проверены ({d}): {r.stderr.strip().splitlines()[:1]}')
-        out += [m.group(1) for m in map(METKA_KONFLIKTA.match, r.stdout.splitlines()) if m]
+        if r.returncode in (0, 2):      # 2 — есть находки
+            out += [m.group(1) for m in map(METKA_KONFLIKTA.match, r.stdout.splitlines()) if m]
+            continue
+        g = git('grep', '-nIE', METKA_V_DEREVE, sha)      # строки вывода — «sha:путь:строка:текст»; 1 — меток нет
+        if g.returncode > 1:
+            print(f'prepush: ⚠ метки конфликта не проверены ({d}): {g.stderr.strip().splitlines()[:1]}')
+        out += [':'.join(ln.split(':', 3)[1:3]) for ln in g.stdout.splitlines()]
     return sorted(set(out))
 
 
@@ -1527,10 +1533,21 @@ jobs:
         c2 = kommit('||||||| base\n')
         r = zapusk()
         check(r.returncode == 1 and 'a.md:4' in r.stdout and 'МЕТКИ КОНФЛИКТА' in r.stdout, '(+) метки: добавленная «||||||| base» — отказ с путём и строкой', (r.returncode, r.stdout, r.stderr))
-        r = zapusk('origin', 'git@example.invalid:r.git', stdin=f'refs/heads/x {c2} refs/heads/main {c1}\n')
+        def huk(stdin):      # как зовёт git: ровно два аргумента, корень — по cwd; лишний ключ — и stdin не читается (14.12: тест проходил мимо протокола)
+            return subprocess.run([sys.executable, os.path.abspath(__file__), 'origin', 'git@example.invalid:r.git'], input=stdin, capture_output=True, text=True,
+                                  timeout=120, env=cisto, cwd=mr)
+
+        g('checkout', '-q', c1)      # копия чистая: отказ может прийти только из протокола
+        r = huk(f'refs/heads/x {c2} refs/heads/main {c1}\n')
         check(r.returncode == 1 and 'a.md:4' in r.stdout, '(+) метки: то же из протокола pre-push (удалённый sha → локальный)', (r.returncode, r.stdout, r.stderr))
         check(metki_konflikta(mr, [f'refs/heads/x {c1} refs/heads/main {c0}']) == [] and metki_konflikta(mr, [f'(delete) {ZERO} refs/heads/x {c2}']) == [],
               '(−) метки: в пушимом диапазоне метки нет и удаление ветки — проход')
+        net = '1' * 40      # удалённого sha у нас нет — диапазон не прочитать
+        r = huk(f'refs/heads/x {c2} refs/heads/main {net}\n')
+        check(r.returncode == 1 and 'a.md:4' in r.stdout, '(+) метки: неизвестный удалённый sha + метка в дереве — отказ', (r.returncode, r.stdout, r.stderr))
+        g('checkout', '-q', c2)      # копия с меткой: проход возможен только если читан протокол
+        r = huk(f'refs/heads/x {c1} refs/heads/main {net}\n')
+        check(r.returncode == 0 and '⚠' not in r.stdout, '(−) метки: неизвестный удалённый sha, дерево чистое — проход без ⚠', (r.returncode, r.stdout, r.stderr))
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
