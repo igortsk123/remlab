@@ -18,6 +18,8 @@
     "gap_min_size": 0.05
   },
   "dyry": {
+    "list_tolshchina": 0.08,
+    "bez_dyr_roli": ["зеркало", "картина", "постер"],
     "hole_min_size": 0.06,
     "hole_min_edges": 12
   },

@@ -148,6 +148,9 @@ def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
     return {'ΔL': round(dl, 1), 'ΔE': round(de, 1), 'ok': bool(dl >= P['dl_min'] and de <= P['de_max'])}
 
 
+PCC_IZMERENO = ('брак', 'проходит', 'проверено частично')      # ответы paint_color_check, означающие «проверка состоялась»
+
+
 def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | None = None) -> tuple[str, str, dict]:
     """Свёртка. chasti {p: {'статус': 'ok'|'ne_ok'|'ne_provereno', 'имя', …}}; share {p: доля атласа}; pcc — отчёт paint_color_check или None.
     → (статус шага, причина, числа). ne_proshla: любая видимая часть не в мерке ИЛИ чужой/пропавший цвет (paint_color_check «брак»). proshla — только при покрытии ≥ cover_min.
@@ -166,6 +169,8 @@ def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | Non
     if pit == 'брак':
         why.append('paint_color_check: брак — ' + '; '.join(str(x.get('причина', x)) if isinstance(x, dict) else str(x) for x in ((pcc or {}).get('причины') or [])[:3]))
     nums['paint_color_check'] = pit
+    if pit not in PCC_IZMERENO:
+        nums['ne_izmereno'] = [f'цвет, которого нет на фото (paint_color_check): {(pcc or {}).get("ошибка") or pit or "не запускалась"}']
     if why:
         return NE_PROSHLA, ' | '.join(why), nums
     if cover < P['cover_min'] or not meas:
@@ -182,6 +187,7 @@ def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | Non
     if tur is None:
         pometka = f'цвет при свете тура не измерен: {oshibka or "нет кадра"}'
         nums.update({'свет_тура': 'не измерен', 'сбой_кадра_тура': oshibka, 'пометка': pometka})
+        nums['ne_izmereno'] = [pometka, *nums.get('ne_izmereno', [])]
     else:
         izm = [c for c in tur.values() if c['статус'] in ('ok', 'ne_ok')]
         nums['свет_тура'] = 'измерен'
@@ -611,6 +617,11 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     try:
         rol = _rol_tovara(tovar, kontekst)
         rep = K2.vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}))
+        odin, _chisla = odin_cvet_na_foto(foto)
+        if odin:                                                                # один цвет — части этому товару не нужны
+            rep['числа']['zamenyaet'] = ['chasti']
+        else:                                                                   # несколько цветов без частей: проверен только главный — «готово» не даётся
+            rep['числа'].setdefault('ne_izmereno', []).append('на фото несколько цветов, а частей нет — проверен только главный')
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     rep['числа'] = {**rep['числа'], **(chisla_foto or {})}

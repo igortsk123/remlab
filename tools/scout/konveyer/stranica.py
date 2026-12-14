@@ -148,7 +148,8 @@ def brak_pozdnego(z: dict) -> bool:
 
 def shag_stop(d: dict) -> dict:
     """Шаг, на котором товар остановился (или пусто): первый найденный брак, а без брака — первый незачтённый. Непроверенный ранний шаг брак позднего не отменяет."""
-    ost = [z for z in d['shagi'] if z.get('status') not in ('proshla', 'ne_primenyaetsya')]
+    zamena = K.zamenennye(d['shagi'])
+    ost = [z for z in d['shagi'] if not K.zachten(z.get('imya'), z, zamena)]
     if not ost:
         return {}
     return next((z for z in ost if nastoyashchij_brak(z)), ost[0])
@@ -297,6 +298,8 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
         if st == 'ne_proshla' and not K.na_proverke(z):
             return 'forma', brak_formy(kody_formy(z))
         return 'forma_glaz', 'Форму проверить не смогли.'
+    if imya == 'cvet' and K.ne_izmereno(z):
+        return 'prochee', 'Цвет не проверен — посмотреть глазами.'
     if imya == 'cvet' and st == 'ne_proshla':
         return 'cvet', 'Брак: цвет не как на фото.'
     return 'prochee', f'Остановились на шаге «{SHAG_RU.get(imya, "проверка")}».'

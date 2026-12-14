@@ -5,7 +5,8 @@
 
 Непрокрашенный тексель — «белёсый»: светлее и бесцветнее материала самой модели (L − медиана > `dl` и хрома < `hroma_k` × медианной). Светлое бесцветное бывает и настоящим цветом товара (белые
 ножки, ручки, ящики), поэтому модель сверяется с фото: есть такое на фото (доля ≥ `foto_max`) — отличить нельзя, файл не трогаем, `ne_provereno`. Иначе дозаливка соседним цветом той же
-поверхности (`salad/trellis/tex_fill.py` `fill`), и в GLB меняется ТОЛЬКО картинка цвета: карта блеска, материал, нормали и сетка остаются как были (`tex_fill.write_glb` их выбрасывает).
+поверхности (`salad/trellis/tex_fill.py` `fill`). У бесцветного товара (белый, серый, чёрный) проверка своя: заметно светлых мест на модели
+нет — чисто, есть — глазом, заливки нет, и в GLB меняется ТОЛЬКО картинка цвета: карта блеска, материал, нормали и сетка остаются как были (`tex_fill.write_glb` их выбрасывает).
 Пороги — `rules/dozalivka.json`.
 """
 from __future__ import annotations
@@ -90,9 +91,9 @@ def proverit(glb: str, rgba: str, R: dict | None = None) -> dict:
         return itog(ITOG_NE, 'в вырезке нет товара — сверить не с чем')
     foto = _lab(im[..., :3][vnutri])
     med_foto = _mediany(foto)
-    if med_foto[1] < R['hroma_min']:
-        return itog(ITOG_NE, f'товар бесцветный (хрома фото {med_foto[1]:.1f}) — непрокрашенное от его цвета не отличить')
-    chisla['nepokrasheno_foto'] = round(float(_belyosye(foto, med_foto, R).mean()), 4)
+    bescvetnyj = med_foto[1] < R['hroma_min']                                    # белый/серый/чёрный: по хроме непрокрашенное не отличить — своя проверка по светлоте
+    svetlye = lambda lab, med: float((lab[:, 0] - med[0] > R['bescvetnyj_dl']).mean())      # заметно светлее материала
+    chisla['nepokrasheno_foto'] = round(svetlye(foto, med_foto) if bescvetnyj else float(_belyosye(foto, med_foto, R).mean()), 4)
 
     geoms = TC.load_geoms(glb)
     if len(geoms) != 1:
@@ -104,6 +105,14 @@ def proverit(glb: str, rgba: str, R: dict | None = None) -> dict:
     tex = g['tex'] if g['tex'].shape[:2] == (T, T) else np.asarray(Image.fromarray(g['tex']).resize((T, T), Image.BILINEAR))
     lab = _lab(tex.reshape(-1, 3)[ti])
     mediany = _mediany(lab)
+    if bescvetnyj:                                                              # заливки тут нет: светлое может быть деталью товара. Чисто — только если светлых пятен нет вовсе
+        dolya = svetlye(lab, mediany)
+        chisla['nepokrasheno_do'] = chisla['nepokrasheno_posle'] = round(dolya, 4)
+        if max(med_foto[0], mediany[0]) > R['belyj_l']:                        # белое: непрокрас не светлее материала настолько, чтобы его увидеть
+            return itog(ITOG_NE, 'товар белый: непрокрашенное по светлоте не отличить — посмотреть глазом')
+        if dolya <= R['brak_ot']:
+            return itog(ITOG_CHISTO)
+        return itog(ITOG_NE, f"товар бесцветный: на модели {dolya * 100:.1f} % заметно светлых мест (на фото {chisla['nepokrasheno_foto'] * 100:.1f} %) — посмотреть глазом")
     bel = _belyosye(lab, mediany, R)
     chisla['nepokrasheno_do'] = round(float(bel.mean()), 4)
     if chisla['nepokrasheno_foto'] >= R['foto_max']:
