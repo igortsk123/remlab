@@ -168,6 +168,19 @@
    },
    "basis_note": "карта, vCPU и время — замер T-184 22.11 (см. measured); RAM 16 ГБ, диск 10 ГБ, shm 1024 — прежние числа пробы, пики не мерили"
   },
+  "vyrezka_gpu": {
+   "card": "RTX 3060 (12 GB)",
+   "card_fallbacks": ["RTX 4060 Ti (16 GB)", "RTX 3090 (24 GB)"],
+   "cpu": 8,
+   "memory_mb": 16384,
+   "storage_gb": 30,
+   "shm_mb": 1024,
+   "tier": "low",
+   "expect": {},
+   "basis": "estimate",
+   "basis_note": "память карты и скорость BiRefNet fp32 на этих картах не мерили — проба вырезки и есть замер",
+   "_about": "T-20261214-c6: вырезка мебели с маской на видеокарте (BiRefNet fp32 1024, веса 444 МБ + torch CUDA докачиваются на узле); замера памяти карты нет — по оценке"
+  },
   "cpu_stage": {
    "card": "GTX 1650 (4 GB)",
    "card_fallbacks": [

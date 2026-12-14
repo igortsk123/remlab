@@ -1,0 +1,127 @@
+"""Вырезка на Salad: задание для salad_recount годно, решения по кадрам — как у местной нарезки, сбор ответа не теряет прежнее."""
+import importlib.util
+import json
+import os
+import sys
+import types
+
+from PIL import Image
+
+from tools.scout.konveyer import vyrezka_salad as VS
+
+REPO = VS.REPO
+
+
+def _recount():
+    spec = importlib.util.spec_from_file_location('salad_recount_test', os.path.join(REPO, 'tools', 'ops', 'salad_recount.py'))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _vhody(tmp_path, n=3):
+    kadry = tmp_path / 'kadry'
+    kandidaty = {'кресло': []}
+    for i in range(n):
+        d = kadry / f'1_{i}'
+        d.mkdir(parents=True)
+        Image.new('RGB', (8, 8), 'white').save(d / 'v0.png')
+        (d / 'kadry.json').write_text(json.dumps([{'view': 'v0.png', 'url': 'u'}]), encoding='utf-8')
+        kandidaty['кресло'].append({'mid': 1, 'eid': i, 'rol': 'armchair', 'name': f'к{i}'})
+    (tmp_path / 'k.json').write_text(json.dumps(kandidaty), encoding='utf-8')
+    return kadry
+
+
+def test_zadanie_godno_dlya_salad_recount(tmp_path, monkeypatch):
+    kadry = _vhody(tmp_path)
+    nastoyashchij = VS.subprocess.run
+
+    def git(cmd, **kw):
+        if 'status' in cmd:
+            return types.SimpleNamespace(stdout='', returncode=0)
+        return nastoyashchij(cmd, **kw)
+    monkeypatch.setattr(VS.subprocess, 'run', git)
+    papka = tmp_path / 'progon'
+    assert VS.main(['zadanie', '--papka', str(papka), '--kandidaty', str(tmp_path / 'k.json'), '--kadry', str(kadry), '--vyr', str(tmp_path / 'vyr'), '--po', '2']) == 0
+    R = _recount()
+    spec = R.load_spec(str(papka / 'spec.json'))
+    assert R.spec_problems(spec) == []
+    assert [j['id'] for j in spec['jobs']] == ['kontrol', 't0000', 't0001']
+    assert [len(j['outputs']) for j in spec['jobs']] == [1, 2, 1]
+    assert spec['jobs'][1]['files'] == sorted(spec['jobs'][1]['files']) and len(spec['jobs'][1]['files']) == 4
+    assert spec['procs'] == 1 and spec['env']['HF_HUB_OFFLINE'] == '0'
+    assert spec['cmd'][-3:] == ['{chto}', '{data}', '{kuda}']
+
+
+def test_zadanie_s_nezakommichennym_kodom_ne_sobiraetsya(tmp_path, monkeypatch, capsys):
+    kadry = _vhody(tmp_path, 1)
+
+    def git(cmd, **kw):
+        return types.SimpleNamespace(stdout=' M tools/scout/x.py\n' if 'status' in cmd else 'a' * 40 + '\n', returncode=0)
+    monkeypatch.setattr(VS.subprocess, 'run', git)
+    assert VS.main(['zadanie', '--papka', str(tmp_path / 'p'), '--kandidaty', str(tmp_path / 'k.json'), '--kadry', str(kadry), '--vyr', str(tmp_path / 'vyr')]) == 2
+    assert 'незакоммиченное' in capsys.readouterr().out
+    assert not (tmp_path / 'p' / 'spec.json').exists()
+
+
+def _podstavit(monkeypatch, otvety):
+    """vhod_iz_mcp и мерки силуэта — подмены: проверяем только порядок решений по кадрам."""
+    def vhod(nomer, rol, staraya, foto75, dst, kadr='v0.png'):
+        chto = otvety[kadr]
+        if chto == 'сбой':
+            raise OSError('битый кадр')
+        if chto == 'нет':
+            return None, 'кадр не годен'
+        with open(dst, 'wb') as f:
+            f.write(chto.encode())
+        return {'metod': 'mcp_set', 'klass': 'studiya'}, ''
+    vg = types.ModuleType('views_gate')
+    vg.rules = lambda *a: {'same_angle_iou': 0.9}
+    vg._silhouette = lambda p: open(p, 'rb').read()
+    vg._iou = lambda a, b: 1.0 if a == b else 0.0
+    import konveyer
+    vm = types.ModuleType('konveyer.vhod_mcp')
+    vm.vhod_iz_mcp = vhod
+    monkeypatch.setitem(sys.modules, 'views_gate', vg)
+    monkeypatch.setitem(sys.modules, 'konveyer.vhod_mcp', vm)
+    monkeypatch.setattr(konveyer, 'vhod_mcp', vm, raising=False)
+
+
+def test_reshenie_po_kadram_i_povtor_ugla(tmp_path, monkeypatch):
+    d = tmp_path / 'kadry' / '1_2'
+    d.mkdir(parents=True)
+    otvety = {'v0.png': 'A', 'v1.png': 'A', 'v2.png': 'нет', 'v3.png': 'сбой', 'v4.png': 'B'}
+    (d / 'kadry.json').write_text(json.dumps([{'view': v} for v in otvety]), encoding='utf-8')
+    _podstavit(monkeypatch, otvety)
+    r = VS.rezat_tovar({'nomer': '1:2', 'rol': 'armchair', 'name': 'к'}, str(tmp_path / 'kadry'), str(tmp_path / 'vyr'))
+    assert r['itog'] == 'est'
+    assert [k['chto'] for k in r['kadry']] == ['вырезали сетью', 'не берём', 'не берём', 'не берём', 'вырезали сетью']
+    assert r['kadry'][1]['pochemu'] == 'повтор того же угла'
+    assert r['kadry'][3]['pochemu'].startswith('сбой OSError')
+    assert os.path.isfile(tmp_path / 'vyr' / '1_2' / 'v1.rgba.png.povtor')
+
+
+def test_ploskost_bez_seti_i_papka_vyhoda_est(tmp_path, monkeypatch):
+    d = tmp_path / 'kadry' / '1_3'
+    d.mkdir(parents=True)
+    (d / 'kadry.json').write_text(json.dumps([{'view': 'v0.png'}]), encoding='utf-8')
+    _podstavit(monkeypatch, {})
+    rol = sorted(VS.bez_3d())[0]
+    r = VS.rezat_tovar({'nomer': '1:3', 'rol': rol, 'name': 'ковёр'}, str(tmp_path / 'kadry'), str(tmp_path / 'vyr'))
+    assert r['itog'] == 'ploskost' and os.path.isdir(tmp_path / 'vyr' / '1_3')
+
+
+def test_svesti_dopisyvaet_spisok_i_menyaet_puti(tmp_path):
+    vyr, otvet, kuda = str(tmp_path / 'vyr'), tmp_path / 'otvet', tmp_path / 'kuda'
+    d = otvet / vyr.lstrip('/') / '1_2'
+    d.mkdir(parents=True)
+    (d / 'v0.rgba.png').write_bytes(b'png')
+    (d / 'itog.json').write_text(json.dumps({'nomer': '1:2', 'rol': 'armchair', 'itog': 'est', 'uzel': {'sek': 1},
+                                             'kadry': [{'view': 'v0.png', 'chto': 'вырезали сетью', 'fajl': vyr + '/1_2/v0.rgba.png'}]}), encoding='utf-8')
+    v = tmp_path / 'vyrezki.json'
+    v.write_text(json.dumps({'9:9': {'itog': 'net'}}), encoding='utf-8')
+    assert VS.main(['svesti', '--otvet', str(otvet), '--vyr', vyr, '--v', str(v), '--kuda', str(kuda)]) == 0
+    itog = json.loads(v.read_text(encoding='utf-8'))
+    assert sorted(itog) == ['1:2', '9:9'] and 'uzel' not in itog['1:2']
+    assert itog['1:2']['kadry'][0]['fajl'] == str(kuda / '1_2' / 'v0.rgba.png')
+    assert (kuda / '1_2' / 'v0.rgba.png').read_bytes() == b'png'
