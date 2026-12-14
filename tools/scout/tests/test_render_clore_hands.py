@@ -110,6 +110,8 @@ def test_order_start_race_won():
     assert not any('SEKRET' in c for c, _ in SSH.log), 'токен только во входе, не в команде'
     script = SSH.log[-1][1].decode()
     assert 'export MESH_SINK_TOKEN=SEKRET' in script and 'export JOB_FILE=job-clore.json' in script and 'bash boot.sh' in script
+    last = script.rstrip().splitlines()[-1]
+    assert last.startswith('setsid nohup bash boot.sh') and last.endswith('< /dev/null &') and '&&' not in last, 'в фон — только установка'
     boot = open(os.path.join(CR.HERE, 'clore_boot.sh'), encoding='utf-8').read()
     assert boot.rstrip().endswith('-u render_worker.py') and 'sha256sum -c' in boot
 

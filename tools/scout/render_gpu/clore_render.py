@@ -97,7 +97,8 @@ class Hands:
             if rc != 0:
                 return f'файл {name} не доехал (rc={rc})'
         script = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items())
-        script += 'cd /app && touch started && setsid nohup bash boot.sh > /root/boot.log 2>&1 < /dev/null &\n'
+        # в фон — только установку: `a && b && c &` уводит всю цепочку в подоболочку, и та держит канал ssh открытым (проба 14.12: rc=124)
+        script += 'cd /app && touch started || exit 1\nsetsid nohup bash boot.sh > /root/boot.log 2>&1 < /dev/null &\n'
         rc, out = box.run('bash -s', stdin=script.encode(), timeout=30)
         return '' if rc == 0 else f'запуск установки rc={rc}'
 
