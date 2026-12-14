@@ -32,18 +32,66 @@
     vwMode('walk');
   }
 
+  // замена товара и отделка — функциями самой страницы, теми же, что у её кнопки «Заменить» и раздела отделки
+  var zamena = [], otdelka = [], spisok = false, foto = '';
+  function zamenit(d) {
+    var i = variantOf(d.komnata);
+    if (i < 0) return false;
+    vwOpenVariant(i);
+    var it = items.find(function (x) { return baseRole(x.role) === d.tip; });
+    var p = (byRoom(D.feeds, d.tip) || []).find(function (x) { return String(x.msid) === String(d.msid); });
+    if (!it || !p) return false;
+    sel = it;
+    return tryOn(p) !== false;
+  }
+  function gruppy() {
+    if (typeof devGroups !== 'function') return [];
+    var en = q.get('lang') === 'en';
+    return devGroups().filter(function (g) { return g.kind === 'flooring' || g.kind === 'walls'; }).map(function (g) {
+      return {id: g.id, kind: g.kind, vybrano: (devPick(g) || {}).id, variants: g.variants.map(function (v) {
+        var m = v.material || {};
+        return {id: v.id, name: (en && v.name_en) || v.name, hex: m.colorHex || null, img: m.previewUrl ? new URL(m.previewUrl, document.baseURI).href : null};
+      })};
+    });
+  }
+
   addEventListener('message', function (e) {
     var d = e.data;
-    if (e.origin !== location.origin || e.source !== window.parent || !d || d.type !== 'vid') return;
-    want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
-    show();
+    if (e.origin !== location.origin || e.source !== window.parent || !d) return;
+    if (d.type === 'zamena') zamena.push(d);
+    else if (d.type === 'otdelka') otdelka.push(d);
+    else if (d.type === 'foto') foto = String(d.komnata || '');
+    else if (d.type === 'vid') {
+      want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
+      if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
+      show();
+    }
   });
 
   var skazano = false;
   setInterval(function () {
     if (!ready()) return;
     if (!skazano) { skazano = true; window.parent.postMessage({type: 'gotovo'}, location.origin); }
+    if (!spisok) {
+      var gg = gruppy();
+      if (gg.length) { spisok = true; window.parent.postMessage({type: 'otdelka-spisok', gruppy: gg}, location.origin); }
+    }
+    otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
+    if (zamena.length) {
+      zamena.splice(0).forEach(function (d) {
+        window.parent.postMessage({type: 'zameneno', msid: d.msid, ok: zamenit(d)}, location.origin);
+      });
+      shown = ''; show();                                  // вернуть тот вид, что был до замены
+      return;
+    }
     show();
+    // «Сделать фото» — той же функцией, что кнопка страницы, когда окно этой комнаты уже открыто
+    if (foto && foto === want.komnata && want.vid === 'interyer' && okno() && typeof vwRealistic === 'function') {
+      foto = '';
+      if (TRIAL() && !trPhotoHere()) vwMode('photo');      // размеры не подтверждены — страница не снимает и сама пишет, что фото ещё нет
+      else vwRealistic();
+      return;
+    }
     if (want.vid === 'plan' && okno()) {                    // нажали комнату на чертеже — это уже «Интерьер» той комнаты
       var v = allVariants()[cur], id = v ? roomIdOf(v) : want.komnata;
       want = {vid: 'interyer', komnata: id}; here = id; shown = 'interyer|' + id;

@@ -27,11 +27,12 @@
     "floor": "этаж",
     "m2": "м²",
     "scandi": "Сканди",
-    "nofoto": "Фото этой комнаты скоро появится",
+    "nofoto": "Фото этой комнаты ещё нет — нажмите «Сделать фото»",
     "none": "В этой комнате предметов нет",
     "nofin": "Отделка этой комнаты скоро появится",
     "title": "remlab — квартира в 3D",
-    "load": "Не удалось открыть данные квартиры"
+    "load": "Не удалось открыть данные квартиры",
+    "snap": "Сделать фото"
   },
   "en": {
     "list": "Sheet from the listing",
@@ -61,10 +62,11 @@
     "floor": "floor",
     "m2": "m²",
     "scandi": "Scandi",
-    "nofoto": "Photos of this room are coming soon",
+    "nofoto": "No photo of this room yet — tap “Take photo”",
     "none": "No items in this room",
     "nofin": "Finishes for this room are coming soon",
     "title": "remlab — the flat in 3D",
-    "load": "Could not load the flat data"
+    "load": "Could not load the flat data",
+    "snap": "Take photo"
   }
 }

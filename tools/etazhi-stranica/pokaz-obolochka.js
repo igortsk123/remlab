@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 // данные только с этого же адреса: чужой JSON по параметру не берём
 const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.json$/.test(v) && !v.startsWith('/') && !v.includes('..') ? v : dflt; };
-const S = {lang: q.get('lang') === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', fin: {}, ekran: q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
+const S = {lang: q.get('lang') === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
 
@@ -26,8 +26,14 @@ const items = r => r.predmety || [];
 const plural = n => { if (S.lang === 'en') return n === 1 ? 'item' : 'items'; const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'позиция' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'позиции' : 'позиций'; };
 const m2 = v => (+v).toLocaleString(S.lang === 'en' ? 'en-GB' : 'ru-RU', {maximumFractionDigits: 1}) + ' ' + t('m2');
 const tell = msg => $('d3').contentWindow && !$('d3').hidden && $('d3').contentWindow.postMessage(msg, location.origin);
+const vStsenu = msg => gotovo && $('d3').contentWindow.postMessage(msg, location.origin);   // замены и отделка — и пока 3D скрыта вкладкой «Фото»
+function zamenit3d(x) {                                    // то же в 3D; выбор помним и повторяем, если страницу 3D загрузили заново
+  const m = {type: 'zamena', komnata: room().id, tip: x.tip, msid: x.msid};
+  if (!m.msid) return;
+  S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m);
+}
 const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id);
-const tabs = () => ['foto', 'interyer', 'plan', 'tur'].filter(k => k !== 'foto' || ((D.vidy && D.vidy.foto) || []).length);
+const tabs = () => ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
 
 function src3d() {
   const u = new URL('t/', location.href), p = u.searchParams;
@@ -44,14 +50,22 @@ function drawView() {
   if (list.length) { S.shot = (S.shot + list.length) % list.length; img.src = list[S.shot].src; img.alt = L(room(), 'title'); }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; no.hidden = false; }
-    else tell({type: 'vid', vid: S.tab, komnata: room().id});
+    else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
+    S.snova = false;
   }
-  $('prev').hidden = $('next').hidden = S.tab === 'plan' ? true : foto ? list.length < 2 && D.komnaty.length < 2 : false;
+  $('snap').hidden = S.tab === 'plan' || !items(room()).length;   // фото снимает страница 3D — только в комнате с мебелью
+  $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
 }
 
-function go(step) {                      // стрелки: следующий кадр комнаты, дальше — соседняя комната
-  if (S.tab === 'foto') { const n = fotos().length; if (S.shot + step >= 0 && S.shot + step < n) { S.shot += step; return drawView(); } }
-  setRoom((S.room + step + D.komnaty.length) % D.komnaty.length, step < 0 ? -1 : 0);
+const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata));
+function go(step) {                      // следующий снимок; кончились в комнате — снимки следующей
+  const all = vseFoto();
+  if (all.length < 2) return;
+  const now = all.indexOf(fotos()[S.shot]);
+  const f = all[now < 0 ? (step > 0 ? 0 : all.length - 1) : (now + step + all.length) % all.length];
+  S.room = D.komnaty.findIndex(x => x.id === f.komnata);
+  S.shot = fotos().indexOf(f);
+  draw();
 }
 
 function setRoom(i, shot, quiet) {
@@ -60,7 +74,7 @@ function setRoom(i, shot, quiet) {
 
 function recolor(x, c) {              // тот же товар в другом цвете
   for (const k of ['msid', 'img', 'price', 'url']) if (c[k] != null) x[k] = c[k];
-  draw();
+  zamenit3d(x); draw();
 }
 
 function swatches(x) {
@@ -84,18 +98,16 @@ function openSwap(x) {
   const KEYS = ['msid', 'name', 'name_en', 'shop', 'price', 'img', 'url', 'cveta'];
   const vzyat = o => Object.fromEntries(KEYS.map(k => [k, o[k]]));
   $('sheet').replaceChildren(el('header', {}, el('span', {text: t('swap')}), el('button', {text: '✕', 'aria-label': 'close', onclick: close})),
-    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); close(); draw(); }},
+    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); draw(); }},
       el('img', {src: v.img, alt: ''}), el('div', {}, el('h3', {text: L(v, 'name')}), el('div', {class: 'line'}, el('span', {text: hideShops() ? '' : v.shop}), el('b', {text: money(conv(v.price))}))))));
   $('veil').hidden = false;
 }
 
-function finishes() {
-  const o = room().otdelka || D.otdelka || {};
-  const groups = ['pol', 'steny'].filter(k => (o[k] || []).length);
-  if (!groups.length) return el('p', {class: 'none', text: t('nofin')});
-  return el('div', {class: 'fin'}, ...groups.flatMap(k => [el('h4', {text: t(k)}), ...o[k].map((f, i) => el('button', {'aria-pressed': String((S.fin[room().id + k] || 0) === i),
-    onclick: () => { S.fin[room().id + k] = i; tell({type: 'otdelka', komnata: room().id, chast: k, id: f.id || i}); draw(); }},
-    f.img ? el('img', {src: f.img, alt: ''}) : el('i'), el('span', {text: L(f, 'name')})))]));
+function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
+  if (!S.gruppy.length) return el('p', {class: 'none', text: t('nofin')});
+  return el('div', {class: 'fin'}, ...S.gruppy.flatMap(g => [el('h4', {text: t(g.kind === 'walls' ? 'steny' : 'pol')}), ...g.variants.map(v => el('button', {'aria-pressed': String((S.otd[g.id] || g.vybrano) === v.id),
+    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); draw(); }},
+    v.img ? el('img', {src: v.img, alt: ''}) : el('i', {style: /^#[0-9a-f]{3,8}$/i.test(v.hex) ? 'background:' + v.hex : null}), el('span', {text: v.name})))]));
 }
 
 function drawCard() {
@@ -120,8 +132,8 @@ function draw() {
   document.documentElement.lang = S.lang; document.title = t('title');
   $('res').hidden = !res; $('app').hidden = res;
   if (res) return drawResult();
-  $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; draw(); }})));
-  document.querySelectorAll('#lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
+  $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
+  $('snap').textContent = '📷 ' + t('snap');
   $('share').firstElementChild.textContent = t('share');
   $('room').replaceChildren(...D.komnaty.map((x, i) => el('option', {value: i, text: L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')})));
   $('room').value = S.room;
@@ -143,9 +155,14 @@ function toast(text) { const n = $('toast'); n.textContent = text; n.hidden = fa
 
 $('res3d').onclick = () => { S.ekran = '3d'; const u = new URL(location.href); u.searchParams.delete('ekran'); history.pushState(null, '', u); draw(); };
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
-$('lang').onclick = $('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
+$('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
 $('room').onchange = e => setRoom(+e.target.value);
 $('prev').onclick = () => go(-1);
+$('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
+  if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
+  S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
+  if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
+};
 $('next').onclick = () => go(1);
 $('face').onclick = () => { $('card').hidden = !$('card').hidden; $('face').setAttribute('aria-expanded', String(!$('card').hidden)); };
 $('veil').onclick = e => { if (e.target === $('veil')) $('veil').hidden = true; };
@@ -155,7 +172,15 @@ $('share').onclick = async () => {
 };
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
   if (!D || e.origin !== location.origin || e.source !== $('d3').contentWindow || !e.data) return;
-  if (e.data.type === 'gotovo') { gotovo = true; drawView(); return; }
+  if (e.data.type === 'gotovo') {
+    gotovo = true; drawView();
+    Object.values(S.zam).forEach(vStsenu);
+    if (S.snap) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
+    for (const [gid, vid] of Object.entries(S.otd)) vStsenu({type: 'otdelka', gid, vid});
+    return;
+  }
+  if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.sub === 'fin' && S.ekran !== 'rezultat') draw(); return; }
+  if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
   if (e.data.type !== 'komnata') return;
   const i = D.komnaty.findIndex(x => x.id === e.data.id);
   const vid = e.data.vid === 'interyer' ? e.data.vid : S.tab;
@@ -165,8 +190,10 @@ addEventListener('message', e => {   // от страницы 3D: «готова
 const json = u => fetch(u, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
 json(rel('data', 'pokaz.json')).then(d => {
   D = K = d;
-  if (!tabs().includes(S.tab)) S.tab = tabs()[0];
   const i = D.komnaty.findIndex(x => x.id === q.get('komnata'));
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
+  if (!tabs().includes(S.tab)) S.tab = fotos().length ? 'foto' : 'interyer';
   draw();
+  $('card').hidden = !matchMedia('(min-width:701px)').matches;   // на ПК карточка риелтора открыта, как в кадре; на телефоне — по фото
+  $('face').setAttribute('aria-expanded', String(!$('card').hidden));
 }).catch(e => { $('empty').hidden = false; $('empty').textContent = T[S.lang].load; console.error(e); });
