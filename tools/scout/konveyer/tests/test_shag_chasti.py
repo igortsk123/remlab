@@ -145,7 +145,8 @@ def test_driver_ne_otdal_metok_gashenie_vse_ravno(tmp_path):
 
 @pytest.mark.parametrize('stroka, est', [
     ('14:48:06 готовой группы нет (trial-parts-partllm-z6r2: не готова) — новую НЕ создаю', 'ждёт ресурса: машину не дали: готовая группа занята'),
-    ('Traceback: KeyError price', 'по товару ответа нет: Traceback: KeyError price')])
+    ('Traceback: KeyError price', 'по товару ответа нет: Traceback: KeyError price'),
+    ('14:48:06 готовой группы нет (группы trial-parts-partllm-k3 нет) — новую НЕ создаю', 'группа частей не создана: trial-parts-partllm-k3')])
 def test_zapusk_ne_sostoyalsya_chestnaya_prichina_i_vyvod_u_tovara(tmp_path, stroka, est):
     """Банкетка к5 (14.12): PartLLM не запускался, а причина говорила «не отдал метки»; вывод драйвера не оставался у товара."""
     t = _tovar(tmp_path)
