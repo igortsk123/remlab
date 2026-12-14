@@ -857,6 +857,30 @@ def changed_files(root: str, argv: list, stdin) -> list:
     return sorted(set(out))
 
 
+METKA_KONFLIKTA = re.compile(r'^(.+:\d+): leftover conflict marker$')
+
+
+def metki_konflikta(root: str, protokol: list) -> list:
+    """Метки конфликта в ДОБАВЛЕННЫХ строках того, что пушим → ['путь:строка']. 14.12 в main уехала строка «|||||||» из разрешённого слияния (otvet-33 п.3).
+    Ищет сам git (`git diff --check`); из вывода берём только метки — пробелы в конце строк не наше дело. protokol — строки pre-push из stdin; пусто — ручной запуск."""
+    git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True, env=dict(os.environ, LC_ALL='C'))
+    diapazony, pushi = [], [p for p in (ln.split() for ln in protokol) if len(p) == 4]
+    for p in pushi:
+        if p[1] == ZERO:      # удаление ветки
+            continue
+        base = p[3] if p[3] != ZERO else git('merge-base', p[1], 'origin/main').stdout.strip()
+        diapazony.append(f'{base or "origin/main"}...{p[1]}')
+    if not pushi:
+        diapazony = ['origin/main...HEAD']
+    out = []
+    for d in diapazony:
+        r = git('diff', '--check', d)
+        if r.returncode not in (0, 2):      # 2 — есть находки; иное — диапазон не прочитан
+            print(f'prepush: ⚠ метки конфликта не проверены ({d}): {r.stderr.strip().splitlines()[:1]}')
+        out += [m.group(1) for m in map(METKA_KONFLIKTA.match, r.stdout.splitlines()) if m]
+    return sorted(set(out))
+
+
 def here_root() -> str:
     """Корень копии, из которой пуш (хук зовут в её корне; worktree — своя копия), иначе — копия скрипта."""
     try:
@@ -871,7 +895,8 @@ def here_root() -> str:
 
 HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быстрые самопроверки CI, которые касаются изменённых файлов.
 
-ЧТО ДЕЛАЕТ. Берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
+ЧТО ДЕЛАЕТ. Первым делом — метки конфликта слияния в добавленных строках (`git diff --check`): нашлись — отказ с путём и строкой.
+Дальше берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
 ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
 (какие — решает сторож выключателей) запускает rule_switch_guard.py --check. Изменённый .json тянет и проверки тех, кто берёт его
@@ -914,7 +939,14 @@ def main(argv: list) -> int:
     budget = float(argv[argv.index('--budget') + 1]) if '--budget' in argv else 120.0
     jobs = int(argv[argv.index('--jobs') + 1]) if '--jobs' in argv else 4
     memory = '--no-memory' not in argv and os.environ.get('PREPUSH_NO_MEMORY') != '1'
-    changed = changed_files(root, argv, sys.stdin)
+    protokol = sys.stdin.read() if from_git_hook(argv) and hook_stdin(sys.stdin) else ''      # stdin читается один раз на обе проверки
+    metki = [] if '--dry' in argv else metki_konflikta(root, protokol.splitlines())
+    if metki:
+        print('prepush: остались МЕТКИ КОНФЛИКТА слияния — пуш остановить, убрать их и закоммитить:')
+        for m in metki:
+            print(f'  {m}')
+        return 1
+    changed = changed_files(root, argv, io.StringIO(protokol))
     if not changed:
         print('prepush: изменённых файлов нет — проверять нечего')
         return 0
@@ -1464,6 +1496,41 @@ jobs:
     check(unit_key(odin[0]) == unit_key(split_pytest(fl, 8, xdist=4)[0]), 'память проверки не зависит от числа потоков')
     uzk = split_pytest(select(fl, ['tests/floorplan/test_sboi_try.py'], ROOT_DEFAULT), 8, xdist=6)
     check(len(uzk) == 1 and ' -n 6 ' in uzk[0]['cmd'] and uzk[0]['tests'] == ['tests/floorplan/test_sboi_try.py'], 'после отбора шаг остаётся параллельным', [u['cmd'] for u in uzk])
+    # метки конфликта: временный репо, настоящий git
+    with remlab_tmp.tmpdir('prepush-metki-') as mr:
+        cisto = strip_git_env(dict(os.environ))
+
+        def g(*a):
+            return subprocess.run(['git', '-C', mr, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *a],
+                                  capture_output=True, text=True, env=cisto, check=True).stdout.strip()
+
+        def kommit(tekst):
+            with open(os.path.join(mr, 'a.md'), 'a', encoding='utf-8') as fh:
+                fh.write(tekst)
+            g('add', '-A')
+            g('commit', '-qm', 'x')
+            return g('rev-parse', 'HEAD')
+
+        def zapusk(*a, stdin=''):
+            return subprocess.run([sys.executable, os.path.abspath(__file__), *a, '--root', mr], input=stdin, capture_output=True, text=True, timeout=120, env=cisto, cwd=mr)
+
+        g('init', '-q')
+        os.makedirs(os.path.join(mr, '.github', 'workflows'))
+        with open(os.path.join(mr, '.github', 'workflows', 'ci.yml'), 'w', encoding='utf-8') as fh:
+            fh.write('jobs: {}\n')
+        c0 = kommit('начало\n')
+        g('update-ref', 'refs/remotes/origin/main', c0)
+        c1 = kommit('## a\nстрока с пробелом в конце \n')
+        r = zapusk('--dry')
+        got = metki_konflikta(mr, [])
+        check(got == [] and r.returncode == 0, '(−) метки: заголовок «## a» и пробел в конце — проход', (got, r.returncode, r.stdout))
+        c2 = kommit('||||||| base\n')
+        r = zapusk()
+        check(r.returncode == 1 and 'a.md:4' in r.stdout and 'МЕТКИ КОНФЛИКТА' in r.stdout, '(+) метки: добавленная «||||||| base» — отказ с путём и строкой', (r.returncode, r.stdout, r.stderr))
+        r = zapusk('origin', 'git@example.invalid:r.git', stdin=f'refs/heads/x {c2} refs/heads/main {c1}\n')
+        check(r.returncode == 1 and 'a.md:4' in r.stdout, '(+) метки: то же из протокола pre-push (удалённый sha → локальный)', (r.returncode, r.stdout, r.stderr))
+        check(metki_konflikta(mr, [f'refs/heads/x {c1} refs/heads/main {c0}']) == [] and metki_konflikta(mr, [f'(delete) {ZERO} refs/heads/x {c2}']) == [],
+              '(−) метки: в пушимом диапазоне метки нет и удаление ветки — проход')
     print(f'prepush_check selftest: ошибок {len(bad)}')
     return 1 if bad else 0
 
