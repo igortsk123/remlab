@@ -14,6 +14,7 @@ import dataclasses
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -296,6 +297,7 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
     zanyata = any('готовой группы нет' in s for s in vyvod)          # `--reuse <группа>`: её держит другой прогон — драйвер новую не создаёт и выходит
+    net_gruppy = next((m.group(1) for s in vyvod if (m := re.search(r'\(группы (\S+) нет\)', s))), None)   # не занята, а не заведена: ждать нечего (otvet-47 §1)
     res = {}
     for x in porciya:
         out_k = os.path.join(out, x['k'])
@@ -308,7 +310,9 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
             _sohranit_vyvod(x['tovar'], vyvod)
         zhdat = pripiska if nikto else None
         if sboj and pr == 'PartLLM не отдал метки' and not nikto:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
-            if zanyata:
+            if net_gruppy:
+                pr = f'группа частей не создана: {net_gruppy}'
+            elif zanyata:
                 zhdat = ': готовая группа занята другим прогоном' + pripiska
             else:
                 pr = f'пачка PartLLM вышла с ошибкой, по товару ответа нет: {(vyvod[-1] if vyvod else "вывода нет")[:150]}'

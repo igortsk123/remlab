@@ -145,7 +145,8 @@ def test_driver_ne_otdal_metok_gashenie_vse_ravno(tmp_path):
 
 @pytest.mark.parametrize('stroka, est', [
     ('14:48:06 готовой группы нет (trial-parts-partllm-z6r2: не готова) — новую НЕ создаю', 'ждёт ресурса: машину не дали: готовая группа занята'),
-    ('Traceback: KeyError price', 'по товару ответа нет: Traceback: KeyError price')])
+    ('Traceback: KeyError price', 'по товару ответа нет: Traceback: KeyError price'),
+    ('14:48:06 готовой группы нет (группы trial-parts-partllm-k3 нет) — новую НЕ создаю', 'группа частей не создана: trial-parts-partllm-k3')])
 def test_zapusk_ne_sostoyalsya_chestnaya_prichina_i_vyvod_u_tovara(tmp_path, stroka, est):
     """Банкетка к5 (14.12): PartLLM не запускался, а причина говорила «не отдал метки»; вывод драйвера не оставался у товара."""
     t = _tovar(tmp_path)
@@ -265,13 +266,14 @@ def test_komanda_gruppa_reuse_v_zapuske_i_gashenii():
 
 
 def test_k4_svoya_gruppa_chasti_iz_shagi_k4(tmp_path):
-    """Совет 321: shagi-k4.json несёт dop.chasti_gruppa — отдельную от к3 группу; run.py кладёт её в dop (--dop главнее), у к1–к3 её нет."""
+    """Совет 321: shagi-k4.json несёт dop.chasti_gruppa — отдельную группу; run.py кладёт её в dop (--dop главнее), у к2 (без частей) её нет."""
     from tools.scout.konveyer import kontrakt as KK
     from tools.scout.konveyer import run as RUN
     cfg = {f: RUN.zagruzit_konfig(os.path.join(os.path.dirname(RUN.__file__), f)) for f in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json')}
     g4 = cfg['shagi-k4.json']['dop']['chasti_gruppa']
     assert g4 and g4 != S.pravila()['gruppa']
-    assert all('chasti_gruppa' not in (cfg[f].get('dop') or {}) for f in ('shagi.json', 'shagi-k2.json', 'shagi-k3.json'))
+    assert 'chasti_gruppa' not in (cfg['shagi-k2.json'].get('dop') or {})
+    assert g4 not in (cfg['shagi.json']['dop']['chasti_gruppa'], cfg['shagi-k3.json']['dop']['chasti_gruppa'])
     for iz_fajla, zhdem in (({}, g4), ({'chasti_gruppa': 'trial-svoya'}, 'trial-svoya')):
         kontekst = KK.Kontekst(papka_progona=str(tmp_path / zhdem), suho=True, dop=dict(iz_fajla))
         RUN.vypolnit([], kontekst, cfg['shagi-k4.json'], log=lambda s: None)
@@ -376,10 +378,10 @@ def test_staryj_pasport_gotov_pri_obryve_chitaetsya_kak_ne_provereno(tmp_path):
 
 
 def test_u_konvejerov_s_chastyami_svoi_gruppy_salad():
-    """Одна общая группа на всех: пачка к5 упиралась в чужую и выходила без частей (банкетка, 14.12). К4 и К5 держат свои (директор)."""
+    """Одна общая группа на всех: пачка к5 упиралась в чужую и выходила без частей (банкетка, 14.12). Каждый конвейер с частями держит свою (директор)."""
     obshchaya = S.pravila()['gruppa']
     gruppy = {}
-    for n in ('k4', 'k5'):
-        with open(os.path.join(os.path.dirname(HERE), f'shagi-{n}.json'), encoding='utf-8') as f:
+    for n, fajl in (('k1', 'shagi.json'), ('k3', 'shagi-k3.json'), ('k4', 'shagi-k4.json'), ('k5', 'shagi-k5.json')):
+        with open(os.path.join(os.path.dirname(HERE), fajl), encoding='utf-8') as f:
             gruppy[n] = json.load(f)['dop']['chasti_gruppa']
-    assert gruppy == {'k4': 'trial-parts-partllm-k4', 'k5': 'trial-parts-partllm-k5'} and obshchaya not in gruppy.values()
+    assert gruppy == {n: f'trial-parts-partllm-{n}' for n in ('k1', 'k3', 'k4', 'k5')} and obshchaya not in gruppy.values()
