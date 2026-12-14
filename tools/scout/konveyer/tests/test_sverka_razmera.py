@@ -87,3 +87,27 @@ def test_zapusk_po_progonu(tmp_path, capsys):
     _tovar(tmp_path, *SYRYE[0])
     assert SR.main([str(tmp_path)]) == 1
     assert 'ne_tot\tразмер не тот' in capsys.readouterr().out
+
+
+def test_sverka_po_chislam_formy_a_osi_reshaet_glaz(tmp_path):
+    # банкетка 93965:7295114486075102409: во входе паспорта Ш/Г переставлены, форма ставила по [141,42,52]
+    d = _tovar(tmp_path, '93965:7295114486075102409', (52, 42, 141), (141, 42, 52), forma={'karta_sm': [141, 42, 52]})
+    assert SR.sverit(str(d))['status'] == 'sovpal'
+    # тот же файл без чисел формы — стороны переставлены: программа сама не засчитывает, человек может
+    karta = [52.0, 42.0, 141.0]
+    assert SR.ne_v_razmer(str(d / 'glb.glb'), karta) == ''
+    assert SR.ne_v_razmer(str(d / 'glb.glb'), karta, osi=True).startswith('решает глаз: оси переставлены')
+
+
+def test_stranica_osi_programme_ne_zachityvaet_a_cheloveku_da(tmp_path):
+    from tools.scout.konveyer import stranica as S
+    from tools.scout.konveyer import stranica_konvejerov as SK
+    d = _tovar(tmp_path, '93965:7295114486075102409', (52, 42, 141), (141, 42, 52))
+    glb = str(d / 'glb.glb')
+    versiya = lambda odobrena: {'vid': 'ok', 'odobrena': odobrena, 'proverka': 'глазами (директор)' if odobrena else '', 'pochemu': '', 'src': glb, 'forma': glb, 'gotovaya': ''}  # noqa: E731
+    t = {'pasport': {'vhod': {'razmery': {'sh': 52, 'v': 42, 'g': 141}}, 'shagi': []}, 'versii': {'programma': versiya(False), 'chelovek': versiya(True)}}
+    SK.ne_v_razmer({'x': t})
+    assert t['versii']['programma']['pochemu'].startswith('Решает глаз: оси переставлены')
+    assert t['versii']['chelovek']['odobrena'] is True and t['versii']['chelovek']['proverka']
+    itog = {'shagi': [{'imya': 'forma', 'status': 'proshla'}], 'itog': {'status': 'ne_provereno', 'prichina': 'решает глаз: оси переставлены (…)'}}
+    assert S.razobrat(itog) == ('vrabote', 'Стороны модели стоят не как в карточке — решает глаз.')

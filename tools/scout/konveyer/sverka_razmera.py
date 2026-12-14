@@ -38,13 +38,14 @@ def _mera(x) -> float | None:
 
 
 def karta(pasport: dict) -> list:
-    """[Ш, В, Г] в см; чего карточка не называет — None."""
+    """[Ш, В, Г] в см; чего карточка не называет — None. Числа, по которым шаг «форма» ставил модель (расставлены по её осям), главнее входа."""
     r = (pasport.get('vhod') or {}).get('razmery') or {}
     out = [_mera(r.get(k)) for k in ('sh', 'v', 'g')]
     for shag in pasport.get('shagi') or []:
         c = shag.get('chisla') or {}
-        if c.get('tolshchina_podushki') and len(c.get('karta_sm') or []) == 3:
-            out = [_mera(x) for x in c['karta_sm']]
+        k = c.get('karta_sm') or []
+        if len(k) == 3 and (shag.get('imya') == 'forma' or c.get('tolshchina_podushki')) and sum(_mera(x) is not None for x in k) >= 2:
+            out = [_mera(x) for x in k]
     return out
 
 
@@ -80,8 +81,9 @@ def sravnit(model: list, nado: list) -> tuple[str, str]:
     return 'osi', f'оси переставлены ({stoit}): {chisla}'
 
 
-def ne_v_razmer(glb: str | None, nado: list) -> str:
-    """Почему файл нельзя засчитать «годен» ('' — можно): размер не тот при любом порядке сторон или файл не читается. Переставленные стороны — не отказ."""
+def ne_v_razmer(glb: str | None, nado: list, osi: bool = False) -> str:
+    """Почему файл нельзя засчитать «годен» ('' — можно): размер не тот при любом порядке сторон или файл не читается.
+    Переставленные стороны — не отказ; `osi` — программе самой их не засчитывать: «решает глаз» (человек решить может)."""
     if not glb or not os.path.isfile(glb) or sum(n is not None for n in nado) < 2:
         return ''
     try:
@@ -89,6 +91,8 @@ def ne_v_razmer(glb: str | None, nado: list) -> str:
     except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error) as e:
         return f'размер не сходится: модель не читается ({type(e).__name__})'
     status, prichina = sravnit(model, nado)
+    if status == 'osi' and osi:
+        return f'решает глаз: {prichina}'
     return f'размер не сходится: {prichina.removeprefix("размер не тот: ")}' if status in OTKAZ else ''
 
 

@@ -479,7 +479,7 @@ class Pasport:
         self.d['itog'] = K.schitat_itog(self.zapisi(), list(obyazatelnye), sha_zap, sha_disk, sha_tel)
         if self.d['itog']['status'] == 'gotovo':                        # «годен» — только в размере карточки (директор 14.12: два «годен» лежали сырыми)
             from . import sverka_razmera as SR  # noqa: PLC0415
-            ne = SR.ne_v_razmer(put, SR.karta(self.d))
+            ne = SR.ne_v_razmer(put, SR.karta(self.d), osi=True)
             if ne:
                 self.d['itog'].update(status='ne_provereno', prichina=ne)
         self.zapisat()

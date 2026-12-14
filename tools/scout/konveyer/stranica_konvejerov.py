@@ -261,7 +261,7 @@ def ne_v_razmer(tovary: dict) -> None:
         for v in t['versii'].values():
             if v.get('vid') != 'ok' or v.get('zapas') or v.get('gruppa') == 'ne3d':
                 continue
-            pochemu = SR.ne_v_razmer(obrabotannyj_fajl(v) or v.get('src'), nado)
+            pochemu = SR.ne_v_razmer(obrabotannyj_fajl(v) or v.get('src'), nado, osi=not v.get('odobrena'))   # переставленные стороны человек принять может, программа — нет
             if pochemu:
                 v.update(odobrena=False, proverka='', pochemu=pochemu[:1].upper() + pochemu[1:] + '.')
 

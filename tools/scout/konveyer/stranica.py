@@ -282,6 +282,11 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
         return 'mv', 'Не запускали: модель по нескольким фото пока не делаем.'
     imya, st = z.get('imya'), z.get('status')
     if not imya:
+        itog = str(d['itog'].get('prichina') or '')
+        if itog.startswith('решает глаз: оси'):
+            return 'vrabote', 'Стороны модели стоят не как в карточке — решает глаз.'
+        if itog.startswith('размер не сходится'):
+            return 'vrabote', 'Размер не сходится с карточкой — решает глаз.'
         posl = d['shagi'][-1].get('imya') if d['shagi'] else None
         return 'vrabote', f'Дошли до шага «{SHAG_RU.get(posl, posl)}», дальше не проверяли.' if posl else 'Ещё не проверяли.'
     if imya == 'gen' and 'совмещение формы с фото' in pr:
