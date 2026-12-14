@@ -972,7 +972,7 @@ def chitat_spisok(put) -> list[str]:
         return []
 
 
-def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
+def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, reshenie=None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
     out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
     for n in spisok:
@@ -998,7 +998,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> d
     out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
     out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
                              for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
-    out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')]), S.SHAG_RU)
+    out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')], reshenie), S.SHAG_RU)
     return out
 
 
@@ -1049,9 +1049,9 @@ def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
     zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
 
 
-def stroka_dorog(tovary: dict) -> str:
+def stroka_dorog(tovary: dict, reshenie=None) -> str:
     pasporta = [t['pasport'] for t in tovary.values() if t.get('pasport')]
-    return DG.stroka(DG.dorogi(pasporta)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
+    return DG.stroka(DG.dorogi(pasporta, reshenie)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
 
 
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
@@ -1134,9 +1134,11 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         versii = [v for _, t in s_modelyu for v in pokazat(t) if not v.get('bez_dozalivki')]
         itog[key] = dict(schet, перепроверяем=perepr, всего=len(tovary), моделей=est, версий=len(versii), не_сжато=sum(not v.get('pokaz') for v in versii))
         pomnim[key] = {n: {s: {a: v[a] for a in ZAPOMINAT if a in v} for s, v in t['versii'].items() if v.get('fajl')} for n, t in tovary.items() if t['versii']}
+        from . import reshenie_cheloveka as RC                       # лениво: тот сам берёт правила привязки у страницы
+        reshenie = RC.dlya_dorog(key, nastrojka)
         stroka75 = ''
         if spisok:
-            scheta[key] = schet_spiska(spisok, tovary, vidy)
+            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny')}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
@@ -1144,7 +1146,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 + (f' · без модели {schet["net"]} (из них коробкой по размерам {len(korobki)})' if korobki else '')
                 + (f' · пересобрать {skrytye}' if skrytye else '') + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
-                + f'<div class=sum>{S.esc(stroka_dorog(tovary))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
+                + f'<div class=sum>{S.esc(stroka_dorog(tovary, reshenie))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'

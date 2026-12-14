@@ -1,7 +1,10 @@
 """Дороги конвейера и обрывы (чек-лист приёмки п.12): сводка прогона и строка на странице."""
+import hashlib
 import json
 import os
 import sys
+
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -9,6 +12,7 @@ sys.path.insert(0, REPO)
 
 from tools.scout.konveyer import dorogi as DG  # noqa: E402
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import reshenie_cheloveka as RC  # noqa: E402
 from tools.scout.konveyer import run as RUN  # noqa: E402
 from tools.scout.konveyer import stranica_konvejerov as SK  # noqa: E402
 
@@ -76,3 +80,67 @@ def test_svodka_progona_i_stranica_govoryat_ob_obryve(tmp_path):
     html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
     assert 'несколько фото — ОБОРВАНА на шаге gen' in html.split('<section data-k=k1>')[1].split('</section>')[0]
     assert 'Дороги: не проверены — прогонов с паспортами нет.' in html.split('<section data-k=k2>')[1].split('</section>')[0]
+
+
+N1 = '112923:1'
+
+
+def _stroki(tmp_path, *stroki):
+    (tmp_path / 'itogi.jsonl').write_text(''.join(json.dumps(z, ensure_ascii=False) + '\n' for z in stroki), encoding='utf-8')
+    return {'shtatnaya': str(tmp_path / 'stranica'), 'sayt': {}, 'konvejery': [{'klyuch': 'k1', 'nazvanie': 'Конвейер 1', 'itogi': [str(tmp_path / 'itogi.jsonl')]}]}
+
+
+def _mv(sha):
+    shagi = [{'imya': 'put', 'status': 'proshla'}, {'imya': 'forma', 'status': 'ne_provereno', 'prichina': 'глазом: сторож углов'},
+             {'imya': 'upak', 'status': 'proshla', 'vyhod': {'glb': ['glb.glb', sha + '0' * 52]}}]
+    return {'nomer': N1, 'put': {'put': 'mv'}, 'shagi': shagi}
+
+
+@pytest.mark.parametrize('stroki, ozhidaem', [
+    ([{'itog': 'на проверке', 'forma': 'годна', 'kto': 'директор'}], 'ok'),                                  # форма принята, цвет ещё нет
+    ([{'itog': 'годен', 'kto': 'владелец'}], 'ok'),
+    ([{'itog': 'на проверке', 'forma': 'брак', 'kto': 'директор'}], 'brak'),
+    ([{'itog': 'годен', 'kto': 'директор'}, {'itog': 'на проверке', 'kto': 'директор'}], 'ok'),                # уточнение без `forma` решение не снимает
+    ([{'itog': 'годен', 'kto': 'директор'}, {'itog': 'брак', 'kto': 'директор'}], None),                        # поздний брак товара снимает «годна»
+    ([{'itog': 'на проверке', 'pochemu': 'форма годна', 'kto': 'директор'}], None),                          # свободный текст не читается
+    ([{'itog': 'годен', 'forma': 'годна', 'kto': 'r2'}], None),                                              # не человек
+    ([{'itog': 'годен', 'forma': 'годна', 'kto': 'директор', 'sha_glb': 'b' * 12}], None),                   # о другой модели
+    ([], None),
+])
+def test_reshenie_cheloveka_o_forme_zakryvaet_shag_formy_dlya_dorogi(tmp_path, stroki, ozhidaem):
+    n = _stroki(tmp_path, *({'nomer': N1, 'sha_glb': 'a' * 12, **z} for z in stroki))
+    p = _mv('a' * 12)
+    assert RC.o_forme(n, 'k1', p) == ozhidaem
+    mv = next(x for x in DG.dorogi([p], RC.dlya_dorog('k1', n)) if x['doroga'] == 'несколько фото')
+    assert [o['shag'] for o in mv['obryvy']] == ([] if ozhidaem else ['forma'])
+
+
+def test_bez_resheniya_dorogi_schitayutsya_po_pasportam():
+    mv = next(x for x in DG.dorogi([_mv('a' * 12)]) if x['doroga'] == 'несколько фото')
+    assert [o['shag'] for o in mv['obryvy']] == ['forma']
+
+
+def test_svodka_i_stranica_berut_reshenie_iz_itogov(tmp_path, monkeypatch):
+    def put(tovar, kontekst):
+        return K.Rezultat(status='proshla', pasport={'put': {'put': 'mv'}})
+
+    def forma(tovar, kontekst):
+        put_glb = tovar.novyj_put('glb_postavlen')
+        with open(put_glb, 'wb') as f:
+            f.write(b'model')
+        return K.Rezultat(status='ne_provereno', prichina='глазом: сторож углов', vyhod={'glb_postavlen': put_glb})
+
+    cfg = {'poryadok': ['put', 'forma'], 'obyazatelnye': ['put', 'forma'],
+           'shagi': {'put': {'modul': 'x', 'vyhod': []}, 'forma': {'modul': 'x', 'vyhod': ['glb_forma']}}}
+    n = _stroki(tmp_path, {'nomer': N1, 'itog': 'на проверке', 'forma': 'годна', 'kto': 'директор', 'sha_glb': hashlib.sha256(b'model').hexdigest()[:12]})
+    (tmp_path / 'konvejery.json').write_text(json.dumps(n), encoding='utf-8')
+    monkeypatch.setattr(SK, 'NASTROJKA', str(tmp_path / 'konvejery.json'))
+    svodka = RUN.vypolnit([N1], K.Kontekst(str(tmp_path / 'progon')), cfg, {'put': (put, '1'), 'forma': (forma, '1')}, [].append)
+    assert svodka['doroga_oborvana'] == []
+    n['konvejery'][0]['progony'] = [str(tmp_path / 'progon')]
+    for stroki, est_obryv in ((n['konvejery'][0]['itogi'], False), ([], True)):                                # + решение есть → не оборвана; − нет → оборвана
+        n['konvejery'][0]['itogi'] = stroki
+        SK.sobrat(n, str(tmp_path / 'out'), szhimat=False)
+        html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
+        assert ('несколько фото — ОБОРВАНА на шаге forma' in html) == est_obryv, est_obryv
+

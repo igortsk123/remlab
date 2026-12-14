@@ -42,8 +42,9 @@ def _ne_doshel(zapisi: dict) -> bool:
     return any(str(z.get('prichina') or '').startswith('не дошёл:') for z in zapisi.values())
 
 
-def dorogi(pasporta: list) -> list[dict]:
-    """Паспорта товаров одного конвейера → [{doroga, tovarov, doshlo, obryvy: [{shag, tovarov, prichina}]}]; дорога без товаров тоже в списке (tovarov 0)."""
+def dorogi(pasporta: list, reshenie=None) -> list[dict]:
+    """Паспорта товаров одного конвейера → [{doroga, tovarov, doshlo, obryvy: [{shag, tovarov, prichina}]}]; дорога без товаров тоже в списке (tovarov 0).
+    `reshenie(паспорт)` → 'ok'|'brak'|None — решение человека о форме (`reshenie_cheloveka.dlya_dorog`): шаг «форма», оставленный программой на глаз, им закрыт."""
     gruppy = {d: [] for d in DOROGI}
     est_chasti, s_chastyami, poryadok = False, [], []
     for p in pasporta:
@@ -51,6 +52,8 @@ def dorogi(pasporta: list) -> list[dict]:
         poryadok += [i for i in z if i not in poryadok]
         d = PUT.get((p.get('put') or {}).get('put'))
         if d:
+            if reshenie and (z.get('forma') or {}).get('status') == 'ne_provereno' and (slovo := reshenie(p)):
+                z = {**z, 'forma': {**z['forma'], 'status': 'proshla' if slovo == 'ok' else 'ne_proshla'}}
             gruppy[d].append(z)
         if 'chasti' in z:
             est_chasti = True
