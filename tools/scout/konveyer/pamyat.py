@@ -87,6 +87,10 @@ def _v_detyah(modul: str, tovar, kontekst, kanal):
     kanal.close()
 
 
+SROK_SHAGA_S = 7200                                    # общий срок местного тяжёлого шага одного товара; дольше — завис
+SROK_VYHODA_S = 60                                     # ответ получен — столько ждём, пока процесс выйдет сам
+
+
 def v_processe(modul: str, tovar, kontekst):
     """Шаг `modul.run(tovar, kontekst)` в отдельном свежем процессе → Rezultat; None — передать нечем (несериализуемое в dop), считать в своём процессе."""
     ctx = multiprocessing.get_context('spawn')
@@ -100,12 +104,23 @@ def v_processe(modul: str, tovar, kontekst):
         peredacha.close()
         return None
     peredacha.close()
+    srok = float(os.environ.get('KONVEYER_SROK_SHAGA_S') or SROK_SHAGA_S)
+    visit = False
     try:
-        rez = priem.recv()
+        visit = not priem.poll(srok)
+        rez = None if visit else priem.recv()
     except (EOFError, OSError):
         rez = None
-    p.join()
+    p.join(0 if visit else SROK_VYHODA_S)
+    if p.is_alive():                                   # завис: свой дочерний процесс снимаем сами, паспорт run.py запишет как обычно
+        p.terminate()
+        p.join(SROK_VYHODA_S)
+        if p.is_alive():
+            p.kill()
+            p.join()
     priem.close()
+    if visit:
+        return K.ne_provereno(f'шаг не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
     if rez is not None:
         return rez
     kod = p.exitcode or 0
@@ -198,4 +213,5 @@ def otkaz_pod_slotom(cmd: list, log: str) -> bool:
 
 def cherez_slot(cmd: list, metka: str) -> list:
     """Команда драйвера Salad под лёгким держателем heavy-slot."""
-    return [HEAVY, metka, '--min-gb', str(DRAJVER_GB), '--cores', '1', '--prio', '2', '--short', '--', *cmd]
+    zhdat = int(float(os.environ.get('KONVEYER_ZHDAT_SLOTA_S') or 3600))            # не дождались замка — «ждёт ресурса», а не ожидание без конца
+    return [HEAVY, metka, '--min-gb', str(DRAJVER_GB), '--cores', '1', '--prio', '2', '--short', '--timeout', str(zhdat), '--', *cmd]

@@ -226,9 +226,8 @@ def potolok_clore(potolok: float, ostatok: float, platno: bool = False) -> float
 
 def ozhidanie_mashiny(dop: dict) -> list:
     """Сколько драйверу ждать машину Salad до стопа `no_machine`: `dop.gen_node_wait_min`, иначе `zhdat_mashinu_min` площадки — один на все конвейеры формы.
-    У Clore своё ожидание (rules/clore.json)."""
-    if na_clore(dop):
-        return []
+    Только для команд Salad: по площадке конвейера не судим — формы к3 идут на Salad и при `ploshchadka=clore` (иначе ждали вечно). У Clore своё ожидание
+    (rules/clore.json), команды Clore этих ключей не берут — решает зовущий."""
     zhdat = dop.get('gen_node_wait_min') or nastrojki_ploshchadki('salad').get('zhdat_mashinu_min')
     return ['--node-wait-min', str(zhdat)] if zhdat else []
 
@@ -259,7 +258,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
-    start += ozhidanie_mashiny(dop)
+    start += [] if clore else ozhidanie_mashiny(dop)
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
