@@ -291,7 +291,7 @@ if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   D = K = d;
   const i = D.komnaty.findIndex(x => x.id === q.get('komnata'));
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
-  if (!tabs().includes(S.tab)) S.tab = fotos().length ? 'foto' : 'interyer';
+  if (!tabs().includes(S.tab)) S.tab = 'interyer';   // открываемся на комнате: на ней кнопка «Сделать фото» (TG 3314)
   draw();
   $('card').hidden = !matchMedia('(min-width:701px)').matches;   // на ПК карточка риелтора открыта, как в кадре; на телефоне — по фото
   $('face').setAttribute('aria-expanded', String(!$('card').hidden));
