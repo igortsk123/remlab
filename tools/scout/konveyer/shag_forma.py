@@ -381,6 +381,8 @@ def _postavit(glb_syroy: str, rgba: str, kar: dict, flat0: str, td: str, chisla:
         chisla['postanovka'] = {'status': 'upala', 'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
         return NE_PROVERENO, f'постановка формы упала: {type(e).__name__}: {str(e)[:160]}', None, []
     chisla['postanovka'] = {k: v for k, v in PO._bez_massivov(po).items() if k in ('status', 'prichiny', 'glazom', 'ne_provereno', 'zametki', 'shagi', 'vremya_s')}
+    if po.get('karta_sm'):
+        chisla['karta_po_modeli'] = po['karta_sm']             # числа карточки, расставленные по осям модели (razmery_istochniki.osi_po_modeli): дальше — только они
     if po.get('M') is not None:
         chisla['_M'] = po['M']                                  # поворот найден — пригодится и при браке (`postavlennyj`); забирает `_vypolnit`
     tverd, somn = PO.razdelit(po.get('prichiny') or [], PO.DEFAULTS)
@@ -454,6 +456,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         if R.get('postanovka_obshchaya', True):                                                    # ОБЩАЯ постановка — первым шагом: боком/задом не оставляет (TG 5646)
             st_po, why_po, posed, glazom_po = _postavit(glb_syroy, rgba, kar, flat0, td, chisla)
             M = chisla.pop('_M', None)
+            if chisla.get('karta_po_modeli'):
+                card = chisla['karta_po_modeli']
+                kar = dict(kar, card_cm=card)
+                chisla['karta_sm'] = card
             if hran is not None and M is not None:
                 hran['M'] = M
             if st_po is not None:

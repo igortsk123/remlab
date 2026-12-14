@@ -471,5 +471,10 @@ class Pasport:
         sha_disk = K.sha_fayla(put) if put and os.path.isfile(put) else None
         sha_tel = self.sha_vyhoda(imya_glb_tel)
         self.d['itog'] = K.schitat_itog(self.zapisi(), list(obyazatelnye), sha_zap, sha_disk, sha_tel)
+        if self.d['itog']['status'] == 'gotovo':                        # «годен» — только в размере карточки (директор 14.12: два «годен» лежали сырыми)
+            from . import sverka_razmera as SR  # noqa: PLC0415
+            ne = SR.ne_v_razmer(put, SR.karta(self.d))
+            if ne:
+                self.d['itog'].update(status='ne_provereno', prichina=ne)
         self.zapisat()
         return self.d['itog']

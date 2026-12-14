@@ -80,6 +80,18 @@ def sravnit(model: list, nado: list) -> tuple[str, str]:
     return 'osi', f'оси переставлены ({stoit}): {chisla}'
 
 
+def ne_v_razmer(glb: str | None, nado: list) -> str:
+    """Почему файл нельзя засчитать «годен» ('' — можно): размер не тот при любом порядке сторон или файл не читается. Переставленные стороны — не отказ."""
+    if not glb or not os.path.isfile(glb) or sum(n is not None for n in nado) < 2:
+        return ''
+    try:
+        model = gabarit(glb)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error) as e:
+        return f'размер не сходится: модель не читается ({type(e).__name__})'
+    status, prichina = sravnit(model, nado)
+    return f'размер не сходится: {prichina.removeprefix("размер не тот: ")}' if status in OTKAZ else ''
+
+
 def sverit(papka: str) -> dict:
     """Один товар: папка с `pasport.json` и `glb.glb`."""
     with open(os.path.join(papka, 'pasport.json'), encoding='utf-8') as f:

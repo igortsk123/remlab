@@ -231,6 +231,22 @@ def bez_postanovki(t: dict) -> None:
             v['pochemu'] = f'{v["pochemu"]} {NET_POSTANOVKI}'
 
 
+def ne_v_razmer(tovary: dict) -> None:
+    """«Годен» (глазом или программой) у модели не в размере карточки не засчитывается ни в каком порядке сторон — «ждёт глаза» с пометкой (директор 14.12, TG 2986)."""
+    from . import sverka_razmera as SR  # noqa: PLC0415
+    for t in tovary.values():
+        p = t.get('pasport') or {}
+        nado = SR.karta(p)
+        if sum(n is not None for n in nado) < 2:
+            nado = [float(x) or None for x in t.get('razmery') or (0, 0, 0)]
+        for v in t['versii'].values():
+            if v.get('vid') != 'ok' or v.get('zapas') or v.get('gruppa') == 'ne3d':
+                continue
+            pochemu = SR.ne_v_razmer(obrabotannyj_fajl(v) or v.get('src'), nado)
+            if pochemu:
+                v.update(odobrena=False, proverka='', pochemu=pochemu[:1].upper() + pochemu[1:] + '.')
+
+
 def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True) -> None:
     vse, bitye = S.chitat_progony(progony)
     for p in bitye:
@@ -613,6 +629,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         if t.get('prezhnee'):
             pometit_prezhnee(t)
         bez_postanovki(t)
+    ne_v_razmer(tovary)
     pometit_bez_kraski(tovary, out)
     if S.est_shag_dozalivka(k.get('klyuch') or ''):
         pometit_bez_dozalivki(tovary)                                              # последним: ни паспорт, ни решение не делают такую модель годной
