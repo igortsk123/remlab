@@ -255,6 +255,7 @@ class Kontekst:
     versiya_koda: str = 'neizvestno'
     dop: dict = dataclasses.field(default_factory=dict)                         # прочее для шагов (список полных номеров, пути и т.п.)
     clore_platno: bool = False                                                  # платный прогон на Clore: заказы Clore общий потолок не режет (TG 6165)
+    potolok_serii: float | None = None                                          # --potolok задан явно (проба): его держит и драйвер Clore (TG 2671)
 
     def ostatok(self) -> float:
         return max(0.0, self.potolok - self.potracheno)

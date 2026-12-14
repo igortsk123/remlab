@@ -259,7 +259,8 @@ finally:
 os.environ.pop('SALAD_ALERT_FILE', None)
 
 
-def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05'):
+def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
+           potolok=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
@@ -273,7 +274,7 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     FakeGW.stoit, FakeGW.bases = False, []
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200,
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok,
                          mashina_kw=dict(ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
@@ -293,6 +294,33 @@ r = seriya(zagruzka_s=10 ** 9, cap=0.35)
 ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
+
+print('[3п] явный потолок денег серии (директор 14.12, перерасход пробы 0,393 при разрешённых 0,2): ≥ потолка — новых не берём, живую снимаем')
+r = seriya(po_serveru={7: 10 ** 9})                                 # без потолка: первая не развернулась, взята вторая — мерка для потолков ниже
+pervaya = r.a.popytki[0]['usd']
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya + 0.05)          # первая съела почти всё: остаток меньше комиссии заказа
+ok('вторая машина при исчерпанном потолке не заказывается', r.servery == [7] and r.c.cancels == [501] and len(r.a.popytki) == 1, f'{r.servery} {r.a.popytki} {pervaya}')
+r = seriya(po_serveru={7: 10 ** 9}, potolok=pervaya / 2)
+ok('живую машину снимают, дойдя до потолка, и другую не берут', r.servery == [7] and r.c.cancels == [501] and [o['id'] for o in r.c.orders] == [1]
+   and r.a.popytki[0]['prichina'] == 'potolok_deneg' and r.a.popytki[0]['usd'] <= pervaya / 2 + 0.05, f'{r.servery} {r.a.popytki}')
+r = seriya(po_serveru={7: 10 ** 9}, potolok=50.0)
+ok('потолок с запасом — замена идёт как без него', r.rc == 0 and r.servery == [7, 8], f'{r.rc} {r.servery}')
+os.environ['CLORE_POTOLOK_SERII'] = f'{pervaya / 2:.3f}'              # так потолок приходит от конвейера (run.py --potolok)
+try:
+    r = seriya(po_serveru={7: 10 ** 9})
+    ok('потолок из среды действует так же', r.servery == [7] and r.a.popytki[0]['prichina'] == 'potolok_deneg', f'{r.servery} {r.a.popytki}')
+    os.environ['CLORE_POTOLOK_SERII'] = '0.000'
+    r = seriya()
+    ok('остаток потолка 0 — ни одного заказа', r.servery == [] and r.rc == 1, f'{r.servery}')
+    os.environ['CLORE_POTOLOK_SERII'] = 'mnogo'
+    try:
+        seriya()
+        upalo = False
+    except ValueError:
+        upalo = True
+    ok('нечисло в потолке — не заказываем молча без потолка', upalo)
+finally:
+    os.environ.pop('CLORE_POTOLOK_SERII', None)
 
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 

@@ -1080,11 +1080,29 @@ def _s_dengami(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | No
         return _vypolnit(nomera, kontekst, cfg, podmena, log)
 
 
+@contextlib.contextmanager
+def potolok_clore_v_srede(kontekst: K.Kontekst, SREDA_POTOLKA_CLORE: str = 'CLORE_POTOLOK_SERII'):
+    """Явный `--potolok` — драйверу Clore (он отдельный процесс) остаток потолка папки: по нему он не берёт новых машин и снимает живую. Без ключа — ничего."""
+    if kontekst.potolok_serii is None:
+        yield
+        return
+    bylo = os.environ.get(SREDA_POTOLKA_CLORE)
+    ushlo = potracheno_v_papke(kontekst.papka_progona) + potracheno_clore_v_papke(kontekst.papka_progona)
+    os.environ[SREDA_POTOLKA_CLORE] = f'{max(0.0, kontekst.potolok_serii - ushlo):.3f}'
+    try:
+        yield
+    finally:
+        if bylo is None:
+            os.environ.pop(SREDA_POTOLKA_CLORE, None)
+        else:
+            os.environ[SREDA_POTOLKA_CLORE] = bylo
+
+
 def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
     itogi = [0, {}]
     platnyj = not kontekst.suho and (kontekst.potolok > 0 or kontekst.clore_platno) and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
-    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
+    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona), potolok_clore_v_srede(kontekst):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         ranshe_clore = kontekst.potracheno_clore = potracheno_clore_v_papke(kontekst.papka_progona)
@@ -1202,7 +1220,8 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop,
+                          potolok_serii=None if a.potolok is None else potolok)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except tarif.TarifVyshe as e:
