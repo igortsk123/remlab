@@ -56,11 +56,9 @@ export async function agentOnly(g: TourGate | undefined, id: string): Promise<bo
   return Boolean(a?.keyHash) && editKeyMatches(g.creds.urlKey, a!.keyHash!);
 }
 
-/** Покупатель: у задания есть ключ агента, а в адресе его нет или чужой. Старое задание без ключа — не покупатель (как раньше). */
+/** Покупатель — все, кроме агента со своим ключом в адресе: чужой ключ, без ключа и задание без ключа (править некому). Без ворот — нет. */
 export async function isBuyer(g: TourGate | undefined, id: string): Promise<boolean> {
-  const a = g && await g.access(id);
-  if (!g || !a?.keyHash) return false;
-  return !(g.creds.urlKey && editKeyMatches(g.creds.urlKey, a.keyHash));
+  return Boolean(g) && !(await agentOnly(g, id));
 }
 
 export const KEY_COOKIE = "trial_tk";
