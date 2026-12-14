@@ -83,7 +83,7 @@ function drawView() {
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
-  $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length || (!PROD && !fotos().length);   // на показе снимать нечем: страница 3D заказала бы рендер на машине — кнопка только там, где снимок комнаты уже есть   // фото снимает страница 3D — только в комнате с мебелью
+  $('snap').hidden = !PROD || S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length;   // на показе снимать нечем (TG 3365/3418); в боевом туре снимок настоящий
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
   gruzka();
   Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая

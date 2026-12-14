@@ -79,6 +79,11 @@ describe("слой показа /try", () => {
     }
   });
 
+  it("пока снимать нечем, 📷 на показе нет и подписи нажать её не зовут; в боевом туре кнопка остаётся", () => {
+    expect(c.skript).toContain("$('snap').hidden = !PROD ||");
+    for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);
+  });
+
   it("подписи есть на обоих языках, в английских нет русских букв", () => {
     expect(Object.keys(slovar.en).sort()).toEqual(Object.keys(slovar.ru).sort());
     for (const [k, v] of Object.entries(slovar.en)) expect(v, k).not.toMatch(/[А-Яа-яЁё]/);
