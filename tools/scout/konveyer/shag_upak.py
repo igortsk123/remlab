@@ -369,7 +369,7 @@ def _rovno(rez, tovar, kontekst) -> None:
     from . import na_polu as NP  # noqa: PLC0415
     try:
         from . import shag_forma as F  # noqa: PLC0415
-        import postanovka as PO  # noqa: PLC0415
+        from . import postanovka as PO  # noqa: PLC0415
         kar = F.kartochka(tovar, kontekst)
         rol, imya, myagkie = (kar.get('role') or '').lower(), kar.get('name') or '', PO.rules().get('niz_po_karte_roli', [])
     except Exception:  # noqa: BLE001 — роли не узнать: проверяем как обычный товар
