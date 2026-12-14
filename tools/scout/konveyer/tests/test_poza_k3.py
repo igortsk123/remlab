@@ -763,7 +763,12 @@ def test_kraska_bez_mashiny_zhdet_a_ne_brak(tmp_path, monkeypatch, svodka, zhdet
         assert r.status == 'ne_proshla' and 'покраска не вернула модель' in r.prichina and r.vyhod['glb_syroy']
 
 
-def test_zhdet_resursa_ne_beskonechno(tmp_path):
+@pytest.mark.parametrize('chasy,itogi', [
+    ((0, 0.5, 1), ('ne_provereno',) * 3),                              # три прогона за час — машин не было недолго
+    ((0, 1.5, 3), ('ne_provereno', 'ne_provereno', 'ne_proshla')),    # три за 3 ч — «не дошёл»
+    ((0, 4), ('ne_provereno',) * 2),                                    # долго, но только два раза
+])
+def test_zhdet_resursa_ne_beskonechno(tmp_path, monkeypatch, chasy, itogi):
     vyr = tmp_path / 'vyr'
     vyr.mkdir()
     (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
@@ -772,11 +777,33 @@ def test_zhdet_resursa_ne_beskonechno(tmp_path):
     (tmp_path / (forma.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
     kontekst = types.SimpleNamespace(dop={'zapusk': lambda *a: 0, 'k3_forma': {'1:11': str(forma)}, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
     tovar = _fake_tovar(tmp_path, '1:11')
-    for raz, status in ((1, 'ne_provereno'), (2, 'ne_provereno'), (3, 'ne_proshla')):   # третий раз подряд — дальше машину не просим
+    chas = [0.0]
+    monkeypatch.setattr(G, 'time', types.SimpleNamespace(time=lambda: 1_700_000_000 + chas[0] * 3600))
+
+    def progon(metka):
         r = G.run_paket([tovar], kontekst)['1:11']
         r.proverit()
-        assert (r.status, r.chisla['zhdet_raz']) == (status, raz)
-        assert ('не дошёл: ' in r.prichina) == (status == 'ne_proshla')
         pas = G.P.Pasport.otkryt(tovar.papka, tovar.nomer)              # как это делает run.py: ответ шага — в паспорт
-        pas.zapisat_shag('gen', r, f'vhod-{raz}', ['gen'])
+        pas.zapisat_shag('gen', r, metka, ['gen'])
         pas.zapisat()
+        return r
+
+    for n, (h, status) in enumerate(zip(chasy, itogi), 1):
+        chas[0] = h
+        r = progon(f'vhod-{n}')
+        assert (r.status, r.chisla['zhdet_raz']) == (status, n)
+    if itogi[-1] != 'ne_proshla':
+        return
+    assert 'не дошёл: машин не было' in r.prichina and 'k3_zhdat_snova' in r.prichina
+    bylo = G.vneshnij_vhod(tovar, kontekst)
+    kontekst.dop['k3_zhdat_snova'] = {'1:11': '14.12'}                 # вернуть: вход шага этого товара меняется, счёт — заново
+    assert G.vneshnij_vhod(tovar, kontekst) == {**bylo, 'snova': '14.12'}
+    r = progon('vhod-snova')
+    assert (r.status, r.chisla['zhdet_raz']) == ('ne_provereno', 1)
+
+    from tools.scout.konveyer import stranica_konvejerov as ST           # на странице — не брак и отдельной строкой
+    pochemu = ST.ne_doshel_slovami('не дошёл: машин не было: 3 раз подряд за 3 ч; модель без краски')
+    assert pochemu.startswith(ST.BEZ_MASHIN)
+    s = ST.schet_spiska(['1'], {'1': {'versii': {'a': {'vid': '?', 'pochemu': pochemu, 'sha': 'a', 'kogda': 1, 'odobrena': False, 'src': 'm.glb'}}}})
+    assert (s['bez_mashin'], s['proverka'], s['brak']) == (1, 0, 0)
+    assert '❗ не дошёл: машин не было 1' in ST.stroka_scheta('k5', s, 1)
