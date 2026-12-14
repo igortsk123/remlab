@@ -119,7 +119,7 @@ def vzyat_est(kadry) -> bool:
 # ---------- на узле ----------
 
 @contextlib.contextmanager
-def _zamok(put):
+def _po_odnomu(put):
     with open(put, 'w', encoding='utf-8') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
@@ -128,7 +128,7 @@ def _zamok(put):
 def postavit(gpu: bool) -> float:
     """Нет torch — ставим (ЦП-сборка или с CUDA). → секунды установки."""
     t0 = time.time()
-    with _zamok('/tmp/vyrezka-pip.lock'):
+    with _po_odnomu('/tmp/vyrezka-pip.lock'):
         if importlib.util.find_spec('torch') is None or importlib.util.find_spec('transformers') is None:
             pip = [sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--quiet']
             subprocess.run([*pip, *TORCH, *([] if gpu else ['--index-url', TORCH_CPU])], check=True)

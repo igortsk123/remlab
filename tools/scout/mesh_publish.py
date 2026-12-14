@@ -45,6 +45,8 @@ import bank_paths as _BP  # noqa: E402
 
 SALAD = os.path.join(HERE, 'salad')
 PY = os.path.expanduser('~/venvs/scout/bin/python')
+if not os.path.exists(PY):                                  # CI и другие машины: окружения scout нет — тот же питон, что у выкладки
+    PY = sys.executable
 GALLERY = os.path.expanduser('~/scout-scenes/mesh-pilot-gallery')
 SETS = _BP.LIVE
 HOST = 'root@89.167.127.0'
