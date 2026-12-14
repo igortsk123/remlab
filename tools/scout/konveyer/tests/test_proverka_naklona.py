@@ -38,3 +38,14 @@ def test_reshenie_cheloveka_glavnee(tmp_path, monkeypatch, vid, status):
     rez = K.Rezultat(status='ne_proshla', prichina='пропорции', chisla={}, vyhod={'glb_forma': stol(tmp_path, 0)})
     F.po_resheniyu_cheloveka(rez, types.SimpleNamespace(fayly={}, nomer='1:2'), types.SimpleNamespace(dop={'put_shagov': 'shagi-k2.json'}))
     assert rez.status == status and 'пропорции' in rez.prichina
+
+
+@pytest.mark.parametrize('pri_neproverennom', [True, False])
+def test_reshaet_glaz_ne_lomaet_dogovor_i_pri_platnom_shage_za_formoj(tmp_path, pri_neproverennom):
+    # к3/к4 (за формой платный шаг): прошедшая форма с наклоном уходит на глаз — файл обязан стать glb_postavlen, его вход у платных шагов отсекает run._bez_postavlen
+    put = stol(tmp_path, 12)
+    rez = K.Rezultat(status=F.PROSHLA, chisla={}, vyhod={'glb_forma': put})
+    tovar = types.SimpleNamespace(postavlen_pri_neproverennom=pri_neproverennom, novyj_put=lambda imya: str(tmp_path / f'{imya}.glb'))
+    F.proverka_naklona(rez, {'role': 'Журнальный стол', 'name': ''}, tovar)
+    assert rez.status == 'ne_provereno' and list(rez.vyhod) == ['glb_postavlen'] and os.path.isfile(rez.vyhod['glb_postavlen'])
+    assert set(rez.vyhod) <= set(K.MOZHNO_BEZ_PROVERKI)

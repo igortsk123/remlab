@@ -697,7 +697,7 @@ def _reshaet_glaz(rez, tovar, status_glazom: str, put: str, prichina: str) -> No
     """Программа модель не бракует, но и «годной» не называет: решает глаз."""
     rez.status, rez.prichina = status_glazom, f'решает глаз: {prichina}'
     rez.chisla['polosa'] = 'glazom'
-    if status_glazom == NE_PROVERENO and tovar.postavlen_pri_neproverennom:
+    if status_glazom == NE_PROVERENO:                 # и при платном шаге за формой: «на глаз» не отдаёт glb_forma, вход платных шагов отсекает run._bez_postavlen
         put2 = tovar.novyj_put('glb_postavlen')
         os.replace(put, put2)
         rez.vyhod = {'glb_postavlen': put2}
