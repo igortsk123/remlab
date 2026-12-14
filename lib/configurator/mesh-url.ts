@@ -12,7 +12,8 @@ export const MESH_BASE = process.env.NEXT_PUBLIC_FLAT3D_MESH_BASE ?? "/test/mesh
 /** Лёгкие runtime-копии: отдельный immutable-маршрут (ADR-0212). */
 export const RUNTIME_BASE = process.env.NEXT_PUBLIC_FLAT3D_RT_BASE ?? "/rt/";
 
-export type RuntimeEntry = { size?: number; "size-lite"?: number; src_sha?: string; "src_sha-lite"?: string };
+/** `base` — своя папка копий вместо `/rt/`: тестовая страница показывает модели, которых в боевой раздаче нет, и боевую не трогает. */
+export type RuntimeEntry = { size?: number; "size-lite"?: number; src_sha?: string; "src_sha-lite"?: string; base?: string };
 let runtimeMeshes: Record<string, RuntimeEntry> = (runtimeJson as { meshes?: Record<string, RuntimeEntry> }).meshes ?? {};
 
 /** Запись о runtime-копиях меша (размеры и отпечатки исходника) — для экспорта сцены: хеш неизменённого меша мебели. */
@@ -35,8 +36,9 @@ export function meshUrl(meshId: string, runtimeUrl?: string, lite = false): stri
   if (runtimeUrl) return runtimeUrl;
   const entry = runtimeMeshes[meshId];
   if (entry) {
-    if (lite && entry["size-lite"]) return `${RUNTIME_BASE}${meshId}-lite.glb${entry["src_sha-lite"] ? `?v=${entry["src_sha-lite"]}` : ""}`;
-    if (entry.size) return `${RUNTIME_BASE}${meshId}.glb${entry.src_sha ? `?v=${entry.src_sha}` : ""}`;
+    const root = entry.base ?? RUNTIME_BASE;
+    if (lite && entry["size-lite"]) return `${root}${meshId}-lite.glb${entry["src_sha-lite"] ? `?v=${entry["src_sha-lite"]}` : ""}`;
+    if (entry.size) return `${root}${meshId}.glb${entry.src_sha ? `?v=${entry.src_sha}` : ""}`;
   }
   return `${MESH_BASE}${meshId}/model.glb`;
 }

@@ -62,7 +62,11 @@ def prod(sid, w, d, msid=None, role='диван', h=80.0):
 def test_choose_blizhajshaya_model_ili_prichina():
     cat = {'диван': [prod('1_a', 220, 95, 'm1'), prod('1_b', 160, 90, 'm2'), prod('1_c', 200, 90)], 'стул': [prod('1_d', 45, 45)]}
     assert O.choose('диван', 210, 90, cat, CFG)[0]['sid'] == '1_a'
-    assert O.choose('диван', 900, 90, cat, CFG) == (None, 'форма')
+    # форма не подходит ни у одной модели: без правила — коробка с причиной, с правилом «без коробок» (T-20261214) — уменьшенная модель
+    assert O.choose('диван', 900, 90, cat, {**CFG, 'bez_korobok': 0}) == (None, 'форма')
+    p, why = O.choose('диван', 900, 90, cat, {**CFG, 'bez_korobok': 1})
+    w, d, _h = O.vpisat(900, 90, p)
+    assert (p['sid'], why) == ('1_a', O.UMENSHENA) and w <= 900 and d <= 90 + 1e-6
     assert O.choose('стул', 45, 45, cat, CFG) == (None, 'нет модели')
     assert O.choose('ванна', 170, 70, cat, CFG) == (None, 'нет товара')
 
