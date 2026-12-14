@@ -60,6 +60,8 @@ export type ObjectSpec =
       roomId: string;
       titleRu: string;
       placement: Placement;
+      /** Вид предмета («ванна», «кухня-ряд», …) — по нему рисуется модель кодом (`kits/fixtures.ts`). */
+      features: string[];
     }
   | {
       kind: "bed" | "wardrobe" | "rug";
@@ -204,7 +206,8 @@ export function planObjects(
     }
 
     if (asset.kit === "box") {
-      out.push({ kind: "box", slotId: item.slotId, roomId: item.roomId, titleRu: item.titleRu, placement: item.placement });
+      out.push({ kind: "box", slotId: item.slotId, roomId: item.roomId, titleRu: item.titleRu, placement: item.placement,
+        features: [...(asset.features ?? [])] });
       continue;
     }
 

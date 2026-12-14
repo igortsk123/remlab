@@ -24,6 +24,7 @@ import { buildBathroom } from "@/lib/viewer3d/kits/bathroom";
 import { buildBed, buildRug, buildWardrobe } from "@/lib/viewer3d/kits/bedroom";
 import { buildTv } from "@/lib/viewer3d/kits/tv";
 import { buildBox } from "@/lib/viewer3d/kits/box";
+import { buildFixture } from "@/lib/viewer3d/kits/fixtures";
 import { blockedByName, fitPlant, measureThroat, mountOf, pickPlant, placePlant, plantKindOf, PLANTS_IN_PHOTO, plantSize, plantUrl, type PlantDef, type PlantKind, type PlantLogEntry, type PlantMount, type Throat } from "@/lib/viewer3d/kits/plants";
 import { buildWallPlane } from "@/lib/viewer3d/kits/wall-plane";
 import type { KitCtx } from "@/lib/viewer3d/kits/common";
@@ -912,7 +913,9 @@ export class FlatViewer {
         vanityMaterialId: spec.vanityMaterialId,
       });
     } else if (spec.kind === "box") {
-      group = buildBox({ widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm });
+      const boxRoom = findRoom(this.apartment, spec.roomId);
+      group = buildFixture(this.kitCtx, { role: spec.features[0] ?? "", widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm,
+        windowBehind: boxRoom ? windowBehind(boxRoom, p) : false }) ?? buildBox({ widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm });
     } else if (spec.kind === "tv") {
       group = buildTv(this.kitCtx, { widthCm: p.wCm, heightCm: p.hCm, depthCm: p.dCm, hung: spec.hung });
     } else if (spec.kind === "wall-plane") {
@@ -2749,6 +2752,16 @@ function farFromDoor(room: Room, p: Placement): "start" | "end" {
   return local < 0 ? "end" : "start";
 }
 
+/** За спиной ряда мебели (у ближайшей стены комнаты) есть окно, перекрывающее его по длине. */
+function windowBehind(room: Room, p: Placement): boolean {
+  const gaps = { west: p.x - room.x, east: room.x + room.w - p.x, north: room.y + room.d - p.y, south: p.y - room.y };
+  const wall = (Object.keys(gaps) as (keyof typeof gaps)[]).sort((a, b) => gaps[a] - gaps[b])[0];
+  const along = wall === "west" || wall === "east" ? p.y - room.y : p.x - room.x;
+  return room.openings.some(
+    (o) => o.kind === "window" && o.wall === wall && o.offsetCm < along + p.wCm / 2 && o.offsetCm + o.widthCm > along - p.wCm / 2,
+  );
+}
+
 /** Место и поворот предмета — во внешнюю группу (центр следа на плане, низ на полу + подъём). */
 /** Сколько ждать модель, прежде чем показать на её месте серую коробку. */
 const STUB_SHOW_MS = 15_000;
@@ -2779,7 +2792,7 @@ function signatureOf(spec: ObjectSpec): string {
   }
   if (spec.kind === "bathroom") return `bath|${spec.level}|${spec.features.join(",")}|${spec.vanityMaterialId}|${geom}|${at}`;
   if (spec.kind === "tv") return `tv|${spec.hung}|${geom}`;
-  if (spec.kind === "box") return `box|${geom}`;
+  if (spec.kind === "box") return `box|${spec.features.join(",")}|${geom}`;
   if (spec.kind === "wall-plane") return `plane|${spec.mirror}|${spec.materialId}|${geom}`;
   // штора собрана в координатах своего окна — сдвиг места тоже пересборка
   if (spec.kind === "textile") return `textile|${spec.shape}|${spec.opening ?? "-"}|${spec.sheer}|${spec.label ? "label" : "-"}|${spec.materialId}|${geom}|${at}`;
