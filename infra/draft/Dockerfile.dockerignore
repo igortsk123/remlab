@@ -20,6 +20,7 @@
 !tools/scout/improve_mode.py
 !tools/scout/render_config.py
 !tools/scout/mesh_render.py
+!tools/ops/ustanovit_gltfpack.py
 !tools/scout/scene_mesh.py
 !tools/scout/opening_ir.py
 !tools/scout/view_consistency.py

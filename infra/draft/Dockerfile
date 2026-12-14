@@ -11,6 +11,9 @@ RUN pip install --no-cache-dir numpy==2.5.2 scipy==1.18.1 trimesh==4.5.3 shapely
 # OpenCV — тон товара для списка промпта v4 (`refs_check`, T-20261118-20/9: без него 18.11 каждый заказ фото в контейнере отказывал). Версия — как у DEV-рендера;
 # колесо cp37-abi3 manylinux2014_aarch64 (36 МБ) есть — образ arm64
 RUN pip install --no-cache-dir opencv-python-headless==5.0.0.93
+# Модели конвейера сжаты meshopt, trimesh их не читает: декодер gltfpack (версия и сумма — в скрипте). `-v` — ловим несовместимый образ на сборке
+COPY tools/ops/ustanovit_gltfpack.py /tmp/
+RUN python /tmp/ustanovit_gltfpack.py /usr/local/bin && gltfpack -v
 WORKDIR /app
 COPY services/planner-solver/planner/ /app/planner/
 COPY services/planner-solver/rules/ /app/rules/

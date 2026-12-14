@@ -251,11 +251,18 @@ def main() -> int:
     # до 186 за один заход. Индекс теперь не копируется, а пересобирается по тому, что реально
     # лежит на сервере, — такой способ не умеет терять записи.
     if rooms_only:
+        plohie = ne_otkroet_sluzhba(room_ids)
+        room_ids = [i for i in room_ids if i not in plohie]
         code, out = rsync_rooms(room_ids)
     else:
-        code, out = sh(f'rsync -a --info=stats1 --exclude=mesh-index.json '
-                       f'-e "ssh -p 22222 -o BatchMode=yes" '
-                       f'{GALLERY}/ {HOST}:{PROD_DIR}/', 3600)
+        cmd = f'rsync -a --info=stats1 --exclude=mesh-index.json -e "ssh -p 22222 -o BatchMode=yes" {GALLERY}/ {HOST}:{PROD_DIR}/'
+        try:
+            plohie = ne_otkroet_sluzhba(k_otpravke(cmd))
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            print(f'WARN:mesh_publish: проверить модели загрузчиком не вышло ({str(e)[:160]}) — на прод ничего не везу', flush=True)
+            return 0
+        room_ids = [i for i in room_ids if i not in plohie]
+        code, out = sh(cmd.replace('rsync ', 'rsync ' + ''.join(f'--exclude=/{i}/ ' for i in sorted(plohie)), 1), 3600)
     sent = [l for l in out.splitlines() if 'files transferred' in l or 'Number of' in l]
     print(f'[публикация] выложено: код {code}; {"; ".join(sent)[:200]}', flush=True)
     if code:
@@ -309,6 +316,33 @@ def rooms_stage(rplans: list, living: set) -> list:
         if R['status'] == 'ok':
             ids += R['staged'] + R['same']
     return sorted(set(ids))
+
+
+def ne_otkroet_sluzhba(ids: list, gallery: str = GALLERY) -> dict:
+    """{id: причина} — модели, которые служба фото не откроет (директор 14.12: сжатые meshopt не читались). Отдельным процессом (trimesh не отдаёт память);
+    модель без ответа проверки — тоже не публикуем."""
+    plohie, puti = {}, {os.path.join(gallery, i, 'model.glb'): i for i in ids}
+    spisok = sorted(p for p in puti if os.path.isfile(p))
+    for n in range(0, len(spisok), 40):
+        pachka = spisok[n:n + 40]
+        r = subprocess.run([PY, os.path.join(HERE, 'mesh_render.py'), '--proverit', *pachka], capture_output=True, text=True, timeout=1800)
+        otvet = dict(ln.split('\t', 1) for ln in r.stdout.splitlines() if '\t' in ln)
+        for p in pachka:
+            prichina = otvet.get(p, 'проверка загрузчиком не ответила')
+            if prichina:
+                plohie[puti[p]] = prichina
+    if plohie:
+        print(f'WARN:mesh_publish: служба фото не откроет {len(plohie)} моделей — НЕ публикую: '
+              + '; '.join(f'{i} ({w[:80]})' for i, w in sorted(plohie.items())[:5]), flush=True)
+    return plohie
+
+
+def k_otpravke(cmd: str) -> list:
+    """Какие модели повезёт этот rsync (сухой прогон) — проверяем только их."""
+    code, out = sh(cmd.replace('rsync ', "rsync -n --out-format='>> %n' ", 1), 3600)
+    if code:
+        raise RuntimeError(f'сухой rsync не прошёл: {out[-160:]}')
+    return sorted({ln[3:].split('/')[-2] for ln in out.splitlines() if ln.startswith('>> ') and ln.endswith('/model.glb')})
 
 
 def bytes_of(ids: list, gallery: str = GALLERY) -> int:
@@ -386,6 +420,8 @@ def _selftest() -> int:
         open(os.path.join(gal, 'index.html'), 'w').write('<html>')
         ok('байты к выкладке — только папки, которых нет в индексе прода', bytes_to_send(gal, {'1_a'}) == 500)
         ok('индекс прода не ответил (пустой) — считаем всю галерею', bytes_to_send(gal, set()) == 800)
+        plohie = ne_otkroet_sluzhba(['1_a', '1_b', 'нет'], gal)
+        ok('ворота выкладки: файл, который загрузчик службы фото не открывает, не публикуется', sorted(plohie) == ['1_a', '1_b'] and plohie['1_a'] == 'не GLB')
     # комнаты (T-20261105-47): без настройки — ни плана, ни команд; с настройкой — rsync только списком
     import room_publish as RP
     ok('без ROOM_PUBLISH — комнат нет (гостиная как прежде)', RP.plans({}, rows={}) == ([], []))
