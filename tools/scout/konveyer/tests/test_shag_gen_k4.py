@@ -388,6 +388,8 @@ def test_shagi_k4_otlichaetsya_tolko_gen():
         s['zamena_vhoda']['glb_cvet'] = 'glb_forma'
         for imya in [x for x in ('chasti', 'cvet') if x in s['shagi']]:
             s['shagi'][imya]['vhod'] = [x if x != 'glb_shvy' else 'glb_forma' for x in s['shagi'][imya]['vhod']]
+    fa, fb = a['shagi']['forma'].pop('versiya'), b['shagi']['forma'].pop('versiya')
+    assert int(fb) > int(fa)                    # к4: перёд Hunyuan, pered_os_z — отпечаток формы не видит postanovka.py, версия шага поднята только у к4
     assert a == b
     assert gb['modul'] == 'tools.scout.konveyer.shag_gen_k4' and gb['vhod'] == ga['vhod'] and gb['mashina']
 
