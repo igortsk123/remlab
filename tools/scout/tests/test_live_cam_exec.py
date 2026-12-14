@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'render_gpu'))
 import jobs_proto as JP        # noqa: E402
 import render_exec as RE       # noqa: E402
 import render_jobs as RJ       # noqa: E402
+import render_snapshot as RS   # noqa: E402
 
 LIVE = {'pos': [3.12, 1.52, 4.01], 'dir': [-0.7447, -0.641, -0.1857], 'up': [-0.622, 0.7675, -0.1551], 'vfov': 91.52, 'w': 375, 'h': 530, 'off_y': 0.08}
 PR = {'pct': 75}
@@ -39,6 +40,16 @@ def test_longest_string_passes_machine_argument_rule():
     worst = {'pos': [-11.999, 3.499, -11.999], 'dir': [-0.1234] * 3, 'up': [-0.1234] * 3, 'vfov': 119.99, 'w': 2048, 'h': 2048, 'off_y': -0.1234}
     flags = RE.live_flags({'live_cam': worst}, PR)
     job = JP.new_job('j1', 'bundle-0123456789ab.tgz', '0123456789ab', ['--samples', 64, *flags], {'blenderSec': 60}, cams=RE.frame_cams({'live_cam': worst}), now=1.0)
+    assert JP.validate_job(job, 'j1') == '', (JP.validate_job(job, 'j1'), flags)
+
+
+def test_longest_order_from_page_passes_too():
+    raw = {'pos': [19.999, 3.499, 19.999], 'dir': [-999.9999] * 3, 'up': [-999.9999, -999.9999, 999.9999], 'vfov': 119.99, 'w': 2048, 'h': 2048, 'off_y': -0.4999}
+    cam = RS._live_cam(raw, {'w': 2100, 'd': 2100})
+    assert all(abs(sum(x * x for x in cam[k]) - 1) < 1e-3 for k in ('dir', 'up'))
+    flags = RE.live_flags({'live_cam': cam}, PR)
+    assert len(flags[1]) <= 100, (len(flags[1]), flags[1])
+    job = JP.new_job('j1', 'bundle-0123456789ab.tgz', '0123456789ab', ['--samples', 64, *flags], {'blenderSec': 60}, cams=('C1',), now=1.0)
     assert JP.validate_job(job, 'j1') == '', (JP.validate_job(job, 'j1'), flags)
 
 

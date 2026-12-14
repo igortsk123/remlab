@@ -379,6 +379,8 @@ def _live_cam(raw, room: dict) -> dict:
     dirv, up = vec('dir'), vec('up')
     if sum(x * x for x in dirv) < 0.25 or sum(x * x for x in up) < 0.25:
         raise bad()
+    # единичная длина: иначе большие числа раздувают строку камеры и машина рендера отвергнет задание, которое процессор снял бы (otvet-51 §1 б)
+    dirv, up = ([round(x / sum(c * c for c in v) ** 0.5, 4) + 0.0 for x in v] for v in (dirv, up))
     off = raw.get('off_y')
     w, h = int(_num(raw.get('w'), 64, 2048, 'live_cam.w', 0)), int(_num(raw.get('h'), 64, 2048, 'live_cam.h', 0))
     if not LIVE_RATIO[0] <= w / h <= LIVE_RATIO[1]:
