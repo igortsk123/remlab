@@ -31,6 +31,14 @@ def _tovar(tmp_path, **fayly):
     return K.Tovar(NOMER, str(papka), pu, razresheno=None)
 
 
+@pytest.fixture(autouse=True)
+def _bez_zamera_krivo(monkeypatch):
+    """Подставные GLB без геометрии замер «криво» не читает. Замер и его сбой в упаковке проверяет test_krivo.py."""
+    from tools.scout.konveyer import krivo as KR
+    monkeypatch.setattr(KR, 'dovorot_fajla', lambda *a, **k: (None, ''))
+    monkeypatch.setattr(KR, 'izmerit', lambda *a, **k: {})
+
+
 def _glb(chto: str) -> bytes:
     """Наименьший настоящий GLB: шаг пишет в отданные файлы метку происхождения, не GLB он не принимает."""
     js = json.dumps({'asset': {'version': '2.0', 'generator': chto}}).encode()
