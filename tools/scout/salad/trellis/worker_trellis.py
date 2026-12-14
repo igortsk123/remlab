@@ -872,14 +872,16 @@ def fit_similarity(A, M, max_iter: int = 120, fix_sigma: bool = False):
     return float(sigma), float(tx), float(ty), float(best)
 
 
-def fit_photo(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N) -> dict:
-    """Поза формы под фото (`_fit_pose`) с проверкой «верха»: если стоя силуэт совпал хуже UP_TRY_BELOW, пробуем повороты вокруг X на ±90°
-    и берём другой «верх» только при выигрыше IoU ≥ UP_GAIN. В ответе `up_deg` и `iou_by_up`; дальше форму ставить `to_cube(..., up_deg=…)`."""
+def fit_photo(verts, faces, rgba, fov: float, dist: float, mesh_scale: float = 1.0, n: int = FIT_N, drugie_verhi: bool = False) -> dict:
+    """Поза формы под фото (`_fit_pose`). «Верх» — как в файле: наши генераторы отдают сетку стоя по Y, и прибавка силуэта его не меняет
+    (так легли набок стул и банкетка к5: 0,55 → 0,67 и 0,73 → 0,79, владелец TG 2982). `drugie_verhi` — только для чужой сетки, про которую
+    известно, что «верх» у неё по другой оси: тогда при IoU стоя < UP_TRY_BELOW пробуются повороты вокруг X на ±90°, берётся при выигрыше ≥ UP_GAIN.
+    В ответе `up_deg` и `iou_by_up`; дальше форму ставить `to_cube(..., up_deg=…)`."""
     import numpy as np
     v = np.asarray(verts, dtype=np.float64)
     best = dict(_fit_pose(v, faces, rgba, fov, dist, mesh_scale, n), up_deg=0)
     upright, by_up = best['iou'], {'0': best['iou']}
-    if upright < UP_TRY_BELOW:
+    if drugie_verhi and upright < UP_TRY_BELOW:
         for up in UP_ALT_DEG:
             cand = _fit_pose(v @ rot_x(up).T, faces, rgba, fov, dist, mesh_scale, n)
             by_up[str(up)] = cand['iou']
@@ -1052,7 +1054,7 @@ def texture_on_shape(pipe, mesh, image, cam: dict, params: dict, hooks: dict | N
     has_uv = uv is not None and len(uv) == len(verts)
 
     rgba = crop_square_rgba(image)
-    fit = fit_photo(verts, faces, rgba, float(cam['camera_angle_x']), float(cam['distance']), mscale)
+    fit = fit_photo(verts, faces, rgba, float(cam['camera_angle_x']), float(cam['distance']), mscale, drugie_verhi=bool(params.get('drugie_verhi')))
     lap('fit')
     min_iou = float(params.get('min_fit_iou', MIN_FIT_IOU))
     if fit['iou'] < min_iou:

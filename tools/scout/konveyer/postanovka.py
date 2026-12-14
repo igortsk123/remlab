@@ -141,6 +141,10 @@ def niz(V, R, RR):
         return np.eye(3), rep, None
     tilt = min(deg, tmin)
     if tilt > R['niz_max_grad']:
+        from . import na_polu as NP
+        if NP.verh_rovnyj(V):
+            rep['zametka'] = f'нижняя грань наклонена на {tilt:.1f}°, но крышка ровная: стоит как в сетке'
+            return np.eye(3), rep, None
         return None, rep, f'низ: наклон {tilt:.1f}° > {R["niz_max_grad"]:g}° — положение неясно'
     M = np.eye(3)
     if deg <= R['niz_max_grad'] and deg >= RR.LEVEL_MIN_DEG:
