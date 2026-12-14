@@ -1052,6 +1052,17 @@ def apply_lens_hide(camobj):
         ob_.hide_render = want_
 
 
+def live_cam_str(spec):
+    """`--live-cam v=px,py,pz,dx,dy,dz,ux,uy,uz,vfov,w,h,off_y` → тот же словарь, что в live_cam.json; не строка `v=` — None (это путь к файлу).
+    Строкой камера доходит и до машины рендера: воркер путей в аргументах задания не подставляет (`render_exec.live_flags`)."""
+    if not spec.startswith('v='):
+        return None
+    v = [float(t) for t in spec[2:].split(',')]
+    if len(v) != 13:
+        raise ValueError(f'--live-cam: нужно 13 чисел, пришло {len(v)}')
+    return {'pos': v[0:3], 'dir': v[3:6], 'up': v[6:9], 'vfov': v[9], 'w': v[10], 'h': v[11], 'off_y': v[12]}
+
+
 def setup_camera(cam_name):
     """Ракурс `cam_name` целиком (поза, правила позы «Б», объектив) — глобальные cd/cam/co/right/up/fwd/pose_b обновляются."""
     global cd, pose_b, cam, co, right, up, fwd, rot, mat4, _wins
@@ -1062,7 +1073,7 @@ def setup_camera(cam_name):
         # КАМЕРА ЖИВОЙ 3D КАК НА СТРАНИЦЕ (владелец TG 1504/1505): положение, взгляд и угол — из `live_cam.json` (`demo_scene_dump.mjs livecam=…`: тот же
         # движок и те же вызовы, что у /demo). Оси: три (x, высота, план_y, метры) → Blender (x, −план_y, высота). Без позы «Б» и подгонок.
         # off_y — сдвиг видимого окна вниз долей высоты (camera.view.offsetY/fullHeight на странице); у кадра сервера это минус shift_y. Нет поля — 0, как было.
-        _lc = json.load(open(a.live_cam, encoding='utf-8'))
+        _lc = live_cam_str(a.live_cam) or json.load(open(a.live_cam, encoding='utf-8'))
         _cv = lambda v: Vector((v[0], -v[2], v[1]))
         _lf, _lu = _cv(_lc['dir']).normalized(), _cv(_lc['up']).normalized()
         _lr = _lf.cross(_lu).normalized()

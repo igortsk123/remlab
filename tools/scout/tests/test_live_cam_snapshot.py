@@ -43,12 +43,17 @@ def test_off_y_defaults_to_zero():
 
 def test_bad_live_cam_is_refused():
     for bad in [{**LIVE, 'vfov': 150}, {**LIVE, 'w': 4000}, {**LIVE, 'pos': [9.0, 1.5, 1.0]}, {**LIVE, 'pos': [1.0, 9.0, 1.0]},
-                {**LIVE, 'dir': [0, 0, 0]}, {**LIVE, 'up': [0, 1]}, {**LIVE, 'off_y': 2}, 'камера']:
+                {**LIVE, 'dir': [0, 0, 0]}, {**LIVE, 'up': [0, 1]}, {**LIVE, 'off_y': 2}, {**LIVE, 'w': 300, 'h': 900}, {**LIVE, 'w': 900, 'h': 300}, 'камера']:
         try:
             snap(live_cam=bad)
         except RS.SnapshotError:
             continue
         raise AssertionError(f'принята плохая камера: {bad}')
+
+
+def test_camera_in_doorway_is_put_inside_room():
+    pos = snap(live_cam={**LIVE, 'pos': [-0.3, 1.52, 5.2]})['live_cam']['pos']
+    assert pos == [0.03, 1.52, 4.97]
 
 
 if __name__ == '__main__':

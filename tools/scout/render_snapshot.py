@@ -43,7 +43,9 @@ SID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 ID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 PID_RE = re.compile(r'^p1:[0-9a-f]{24}$')     # публичный ключ товара тура (`trial_bundle.pid_of`); в `sid`/`msid` он не попадает никогда
 CAM_NAMES = ('C1', 'C2')
-LIVE_SLACK_M = 1.0           # камера «с экрана» — в пределах комнаты ± метр
+LIVE_SLACK_M = 0.5           # камера «с экрана» дальше полуметра за стеной — не отсюда: отказ
+LIVE_PAD_M = 0.03            # ближе к стене (и за ней — проём двери) камеру ставим внутрь, как все камеры сервера: иначе кадр «из-за стены»
+LIVE_RATIO = (0.4, 2.5)      # ширина/высота холста (otvet-49)
 
 
 class SnapshotError(Exception):
@@ -347,12 +349,15 @@ def _live_cam(raw, room: dict) -> dict:
     pos = vec('pos')
     if not (-LIVE_SLACK_M <= pos[0] <= w_m + LIVE_SLACK_M and 0.2 <= pos[1] <= 3.5 and -LIVE_SLACK_M <= pos[2] <= d_m + LIVE_SLACK_M):
         raise bad()
+    pos = [round(min(max(pos[0], LIVE_PAD_M), w_m - LIVE_PAD_M), 4), pos[1], round(min(max(pos[2], LIVE_PAD_M), d_m - LIVE_PAD_M), 4)]
     dirv, up = vec('dir'), vec('up')
     if sum(x * x for x in dirv) < 0.25 or sum(x * x for x in up) < 0.25:
         raise bad()
     off = raw.get('off_y')
-    return {'pos': pos, 'dir': dirv, 'up': up, 'vfov': _num(raw.get('vfov'), 20, 120, 'live_cam.vfov', 2),
-            'w': int(_num(raw.get('w'), 64, 2048, 'live_cam.w', 0)), 'h': int(_num(raw.get('h'), 64, 2048, 'live_cam.h', 0)),
+    w, h = int(_num(raw.get('w'), 64, 2048, 'live_cam.w', 0)), int(_num(raw.get('h'), 64, 2048, 'live_cam.h', 0))
+    if not LIVE_RATIO[0] <= w / h <= LIVE_RATIO[1]:
+        raise bad()
+    return {'pos': pos, 'dir': dirv, 'up': up, 'vfov': _num(raw.get('vfov'), 20, 120, 'live_cam.vfov', 2), 'w': w, 'h': h,
             'off_y': _num(0 if off is None else off, -0.5, 0.5, 'live_cam.off_y', 4)}
 
 

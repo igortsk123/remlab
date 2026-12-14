@@ -424,6 +424,8 @@ jobs:
       - run: python tools/scout/cycles_probe/read_guard.py   # сторож чтений Python-выгрузчика: чтения пишутся, сеть запрещена, нарушение остаётся в reads-py.json (T-20261118-04/17/1)
       - run: python tools/scout/tests/test_render_input.py   # ключ кадра по комнате (room-frame/v2): правка поля комнаты — её ключи, файла — его потребители, лишние файлы и правила экрана — никого, программа и пресет — всех; сторож чтений дампера; заготовка после выкладки правил экрана не пересчитывает ничего (T-20261118-04/16/1)
       - run: python tools/scout/tests/test_tour_room_dress.py   # комнате тура перед снимком — проёмы, отделка и светильник, как у /demo
+      - run: python tools/scout/tests/test_live_cam_exec.py   # камера с экрана доходит до Blender строкой, кадр один, аргумент проходит проверку машины
+      - run: python tools/scout/tests/test_scene_items_guard.py   # модель из галереи берётся; предмета нет в сцене — фото не снимаем и называем его
       - run: python tools/scout/tests/test_live_cam_snapshot.py   # заказ фото «как на экране»: live_cam — один кадр C1, в отпечатке, плохая камера — отказ (T-20261214)
       - run: python tools/scout/tests/test_mesh_cache_refresh.py   # кэш мешей службы берёт новую модель из галереи
       - run: python tools/scout/tests/test_render_tint.py   # цвет рендера как в живой 3D: подкраска товара доходит до сцены, пресет — тон Neutral и небо (T-20261117-23)

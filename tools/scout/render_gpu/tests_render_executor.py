@@ -261,6 +261,22 @@ ok('карты — только существующие в public (чужой �
    not os.path.exists(os.path.join(bd, 'x', 'public', 'flat3d', 'none.jpg')))
 ok('рабочая папка исполнителя убрана', not [d for d in os.listdir(os.path.join(TMP, 'rwork')) if d.startswith('gjob-')])
 
+# ═══ 3a. фото «как на экране» (otvet-49): камера доходит до машины флагом, кадр один — задание, стадии, скачивание, мета
+sink, m = FakeSink(), FakeMachine()
+w = new_worker(sink)
+stop = threading.Event()
+run_worker_thread(w, stop)
+live = {'pos': [1.0, 1.5, 2.0], 'dir': [0.0, -0.2, -1.0], 'up': [0.0, 1.0, 0.0], 'vfov': 72.0, 'w': 375, 'h': 530, 'off_y': 0.0}
+out = os.path.join(TMP, 'out3a')
+stages = []
+Exec(sink, m, PUBLIC).render({**SNAP, 'live_cam': live}, out, stages.append)
+stop.set()
+jj = json.loads(sink.hist[next(k for k in sink.hist if k.endswith('job.json'))])
+ok('«как на экране»: задание с одним C1 и камерой строкой, машина его принимает',
+   jj['cams'] == ['C1'] and jj['args'][jj['args'].index('--live-cam') + 1].startswith('v=1,1.5,2,') and '--live-scale' in jj['args'] and JP.validate_job(jj) == '')
+ok('«как на экране»: один кадр C1.jpg и meta с cams=[C1]; стадии scene → pickup → C1 → save',
+   sorted(os.listdir(out)) == ['C1.jpg', 'meta.json'] and json.load(open(os.path.join(out, 'meta.json')))['cams'] == ['C1'] and stages == ['scene', 'pickup', 'C1', 'save'])
+
 # ═══ 3b. уборка задания в фоне (T-20261118-09/5 ❸): заказ не ждёт ответа приёмника на DELETE
 class SlowDelSink(FakeSink):
     def delete(self, rel):
