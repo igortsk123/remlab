@@ -260,7 +260,7 @@ os.environ.pop('SALAD_ALERT_FILE', None)
 
 
 def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
-           potolok=None, c=None, mashin=1):
+           potolok=None, c=None, mashin=1, predel_min=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
@@ -275,7 +275,7 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     FakeGW.stoit, FakeGW.bases = False, []
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok,
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min,
                          mashina_kw=dict(mashin=mashin, ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
@@ -336,6 +336,28 @@ finally:
     os.environ.pop('CLORE_POTOLOK_ZHURNAL', None)
 stroki = [float(x) for x in open(put_zh, encoding='utf-8').read().split()]
 ok('траты каждой машины пишутся в журнал потолка', len(stroki) == 2 and abs(sum(stroki) - sum(p['usd'] for p in r.a.popytki)) < 0.003, f'{stroki} {r.a.popytki}')
+
+print('[3ч] части на Clore: сервер с быстрым входом под тяжёлый образ, свой предел развёртывания; сервер без цены (директор 14.12, otvet-55 §2)')
+bystryj = server(31, cena=9)
+medlennyj = dict(server(32, cena=4), specs={**server(32)['specs'], 'net': {'down': 400, 'up': 400}})
+mp = tempfile.mkdtemp(prefix='cd-')
+ok('образ 17,4 ГиБ: по замеру входа не успевает за 3 мин — не берём, хоть и дешевле; без предела берём дешёвый',
+   D.vybrat_server([bystryj, medlennyj], papka=mp, obraz_gib=17.4, za_min=3)['id'] == 31 and D.vybrat_server([bystryj, medlennyj], papka=mp)['id'] == 32,
+   str([D.vhod_mbit(x)['vhod'] for x in (bystryj, medlennyj)]))
+r = seriya(zagruzka_s=10 ** 9, predel_min=10)
+ceny = {s['id']: D.CA.cena_v_sutki(s) / 24.0 for s in r.c.marketplace()}
+minut = (r.a.popytki[0]['usd'] - D.KOMISSIYA_USD) / ceny[r.a.popytki[0]['server']] * 60
+ok('свой предел 10 мин вместо общих 30: не встала — сняли около 10-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 9 <= minut <= 13,
+   f'{r.servery} {minut:.1f}')
+ok('за короткий предел в общий чёрный список не пишем', not set(r.servery) & set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
+bez_ceny = dict(server(33), price={})
+try:
+    D.CloreMashina(FakeClore(Chasy()), bez_ceny, IMG, 1.0, 'x', papka=mp)
+    otkaz = ''
+except D.CloreOtkaz as e:
+    otkaz = str(e)
+ok('сервер без цены — понятный отказ, а не TypeError; отбор и описание на нём не падают', 'нет цены' in otkaz and D.vybrat_server([bez_ceny], papka=mp) is None
+   and 'цены нет' in D.opisanie(bez_ceny, {}), otkaz)
 
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 
