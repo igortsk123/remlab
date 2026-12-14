@@ -86,12 +86,33 @@ def test_bez_priznakov_trevoga_novaya_gruppa_net_i_zapis_reestra():
     assert not rows['trial-n-new-1'].startswith('❗')
 
 
-def test_kachaet_obraz_bolshe_30_min_trevoga_dazhe_s_protsessom():
+def test_obraz_na_vydannoj_mashine_zhdem_bez_sroka_bez_trevogi():
+    """P-072 (владелец TG 2459, директор 14.12): образ качается на УЖЕ выданной машине — ждём без срока, денег не берёт: строка «•», не ❗, даже при 40 мин > 30."""
     procs = [('pakardev', 7, 40, 'python trellis_trial.py --model pixal3d-tex --skus 1:2 --suffix d3dt4')]
     t = run([grp('trial-pixal3d-tex-d3dt4', status='deploying', start=40), grp('trial-pixal3d-tex-c2g1', status='deploying', start=20)], procs=procs + [('pakardev', 8, 20, 'python trellis_trial.py --suffix c2g1')])
     rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
-    assert rows['trial-pixal3d-tex-d3dt4'].startswith('❗') and 'качает образ 40 мин' in rows['trial-pixal3d-tex-d3dt4'] and '> 30' in rows['trial-pixal3d-tex-d3dt4']
+    d3 = rows['trial-pixal3d-tex-d3dt4']
+    assert not d3.startswith('❗') and 'качает образ 40 мин' in d3 and 'ждём без срока' in d3 and 'нода медленная' not in d3
     assert not rows['trial-pixal3d-tex-c2g1'].startswith('❗') and 'качает образ 20 мин' in rows['trial-pixal3d-tex-c2g1']
+    assert not any(r.startswith('❗') for r in t[1:])
+
+
+def grp_bez_mashiny(name, start):
+    """Группа deploying: Salad ещё ищет узел (allocating 1), экземпляра нет."""
+    g = grp(name, status='deploying', start=start, run=0)
+    g['current_state']['instance_status_counts']['allocating_count'] = 1
+    return g
+
+
+def test_mashiny_net_bolshe_30_min_otdelnaya_trevoga_clore():
+    """Машины Salad нет (allocating, экземпляра нет) дольше 30 мин — ❗ «машины нет», пачка уходит на Clore (P-072); до 30 мин — без ❗.
+    Строка про «нет машины» не называется «качает образ» (это про выданную машину — без ❗)."""
+    procs = [('pakardev', 7, 45, 'python trellis_trial.py --suffix nm45'), ('pakardev', 8, 10, 'python trellis_trial.py --suffix nm10')]
+    t = run([grp_bez_mashiny('trial-pixal3d-tex-nm45', 45), grp_bez_mashiny('trial-pixal3d-tex-nm10', 10)], procs=procs)
+    rows = {r.split(' · ')[0].lstrip('• ❗'): r for r in t[1:]}
+    nm = rows['trial-pixal3d-tex-nm45']
+    assert nm.startswith('❗') and 'ждёт машину 45 мин' in nm and 'машины нет 45 мин' in nm and 'Clore' in nm and 'качает образ' not in nm
+    assert not rows['trial-pixal3d-tex-nm10'].startswith('❗') and 'ждёт машину 10 мин' in rows['trial-pixal3d-tex-nm10']
 
 
 def test_derzhatel_zhiv_po_protsessu_pri_starom_pulse_i_recount_bez_zapisi():
