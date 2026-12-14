@@ -139,6 +139,19 @@ def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_
     return rec
 
 
+def reestr_stranicy(data: dict, rec: dict) -> dict:
+    """Готовые кадры листа → то, что читает страница сотни (`foto/<лист>.json`, вид ответа «список фото»). `prebuilt` — кадр снят по данным страницы:
+    годен, пока расстановку комнаты не меняли. Папка `<out>` кладётся рядом со страницей под именем `foto/`."""
+    by = {v.get('id'): v for v in data.get('variants') or []}
+    out = []
+    for n, (vid, fr) in enumerate(rec['frames'].items(), 1):
+        v = by.get(vid) or {}
+        out.append({'ts': n, 'quality': 'render', 'prebuilt': True, 'room_id': str(v.get('room_id') or 'living'), 'variant_id': vid,
+                    'style': v.get('style') or '', 'variant': v.get('title') or '',
+                    'shots': [{'url': f'foto/{fr[c]}', 'thumb': f'foto/{fr[c]}', 'camera': c} for c in ('C1', 'C2')]})
+    return {'shots': out}
+
+
 def batches(plan: dict, limit: int) -> list:
     """Листы пачками по ≤ `limit` кадров (лист не режется; лист больше лимита — своя пачка). Заготовка тура живёт в очереди `ttl_s` (30 мин) и потом снимается — всю сотню разом
     ставить нельзя: машина (один рабочий на заготовки) успеет только часть, остальное пропадёт. Пачка должна считаться заметно быстрее срока."""
@@ -242,6 +255,7 @@ def main(argv: list) -> int:
             m = copy_frames(name, plan[name][1], plan[name][2], results, out, jobs_path)
             RT.finish(jid_of(name))
             json.dump(m, open(os.path.join(out, f'manifest-{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            json.dump(reestr_stranicy(plan[name][0], m), open(os.path.join(out, f'{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
             ready_n += len(m['frames'])
             miss += len(m['missing'])
         print(f'пачка готова: кадров всего {ready_n}, не дождались в пачке {miss}, за прогон потрачено {spent_today() - start_spent:.3f} долл.', flush=True)

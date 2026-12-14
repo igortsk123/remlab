@@ -8391,7 +8391,7 @@ function srvShotsOf(data){
         // комната и вариант кадра (onb-07 основа): пишет страница в запрос (`payload`), реестр сервера — когда научится; нет — гостиная
         room_id:rec.room_id||'',variant_id:rec.variant_id||'',
         stateId:rec.stateId||'',cams:rec.cams||null,engine:rec.backend||'',
-        model:rec.model||'',sources:rec.sources||'',srv:true}));
+        model:rec.model||'',sources:rec.sources||'',srv:true,prebuilt:rec.prebuilt===true}));
     });
     return out;
 }
@@ -8573,6 +8573,7 @@ function productsSig(list){ const m={}; (list||[]).forEach(p=>{if(p&&p.name)m[p.
 function shotFits(s, v){
   if(!s||!v)return false;
   if(!shotCamOk(s,camsOfVariant(v)))return false;
+  if(s.prebuilt)return variantStateOf(v)===pubStateOf(v);   // снят заранее по данным страницы (этажи, `foto/<лист>.json`): годен, пока комнату не меняли
   if(s.stateId)return s.stateId===variantStateOf(v);
   return !!(s.products&&s.products.length)&&productsSig(s.products)===productsSig(variantProducts(v));
 }
