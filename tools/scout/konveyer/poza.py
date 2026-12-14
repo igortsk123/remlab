@@ -154,15 +154,19 @@ def _vokrug(V: np.ndarray, F: np.ndarray, foto: np.ndarray, fov: float | None, a
     return max(_ball(V, F, foto, fov, a, e) for a in range(a0 - 3, a0 + 4) for e in range(e0 - 3, e0 + 4))
 
 
-def zerkalo(V: np.ndarray, F: np.ndarray, foto: np.ndarray, iou: float, az: int, el: int, fov: float) -> dict:
-    """Силуэт коробки при повороте az и −az почти один: по контуру лево и право не различить (обувница 112923:…275262: 0,972 против 0,971). Такой угол не считаем
-    решённым молча (ответ советника 21): → {'zerkalo': '?', 'zerkalo_ugly': [выбранный, зеркальный]} или {}."""
+def zerkalo(V: np.ndarray, F: np.ndarray, foto: np.ndarray, iou: float, az: int, el: int, fov: float) -> tuple[float, int, int, dict]:
+    """Силуэт коробки при повороте az и −az почти один. → (IoU, азимут, высота, отметка): из выбранного и зеркального берётся БОЛЬШИЙ IoU (грубая сетка может пройти мимо:
+    обувница 112923:…275262 — выбранный 0,972, зеркальный и верный глазом 0,978), а разница меньше `poza_zerkalo_raznica` — лево и право по контуру не различить, такой угол
+    не считаем решённым молча (ответ советника 21): отметка {'zerkalo': '?', 'zerkalo_ugly': [взятый, другой]}, иначе {}."""
     if abs(az) <= _pr()['poza_zerkalo_az']:
-        return {}
-    drugoj = _vokrug(V, F, foto, None if fov == _pr()['poza_fov_uzla'] else fov, -az, el)
-    if iou - drugoj[0] >= _pr()['poza_zerkalo_raznica']:
-        return {}
-    return {'zerkalo': '?', 'zerkalo_ugly': [{'az': az, 'el': el, 'iou': round(iou, 4)}, {'az': drugoj[1], 'el': drugoj[2], 'iou': round(drugoj[0], 4)}]}
+        return iou, az, el, {}
+    pervyj = (iou, az, el)
+    vtoroj = _vokrug(V, F, foto, None if fov == _pr()['poza_fov_uzla'] else fov, -az, el)
+    if vtoroj[0] > iou:
+        pervyj, vtoroj = vtoroj, pervyj
+    if pervyj[0] - vtoroj[0] >= _pr()['poza_zerkalo_raznica']:
+        return *pervyj, {}
+    return *pervyj, {'zerkalo': '?', 'zerkalo_ugly': [{'az': a, 'el': e, 'iou': round(i, 4)} for i, a, e in (pervyj, vtoroj)]}
 
 
 def _ocenit(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, float, float, bool]:
@@ -191,6 +195,15 @@ def _verdikt(iou: float, fov: float, bez: float, ne_ocenena: bool) -> dict:
     return out
 
 
+def _kamera(V: np.ndarray, F: np.ndarray, foto: np.ndarray) -> tuple[float, int, int, dict]:
+    """Камера фото целиком — одна для `pod_kameru` и `poza_foto`: → (IoU, азимут, высота, поля вердикта с отметкой «зеркало?»)."""
+    iou, az, el, fov, bez, ne_ocenena = _ocenit(V, F, foto)
+    iou, az, el, zerk = zerkalo(V, F, foto, iou, az, el, fov)
+    if fov == _pr()['poza_fov_uzla']:
+        bez = iou
+    return iou, az, el, {**_verdikt(iou, fov, bez, ne_ocenena), **zerk}
+
+
 def _na_pol(V: np.ndarray) -> np.ndarray:
     """Сдвиг: низ на y = 0, центр по x и z."""
     return -np.array([(V[:, 0].min() + V[:, 0].max()) / 2, V[:, 1].min(), (V[:, 2].min() + V[:, 2].max()) / 2])
@@ -209,9 +222,8 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-k3-') as work:
         flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        Vk, Fk = _kopiya_poiska(V, F)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(Vk, Fk, foto)
-        zerk = zerkalo(Vk, Fk, foto, iou, az, el, fov)
+        _iou, az, el, verdikt = _kamera(*_kopiya_poiska(V, F), foto)
+        fov = verdikt['fov_kadra']
         M = povorot(az, el)
         k = None
         if fov != _pr()['poza_fov_uzla']:
@@ -221,7 +233,7 @@ def pod_kameru(forma: str, rgba: str, vyhod: str) -> dict:
             P._glb(vyhod, W + sdvig, F)
         else:
             P.bake(flat, vyhod, M, _na_pol(V @ M.T))
-    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **_verdikt(iou, fov, bez, ne_ocenena), **zerk}
+    poza = {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), **verdikt}
     if k:
         poza['perekos'] = k
     with open(vyhod + '.poza.json', 'w', encoding='utf-8') as f:
@@ -287,10 +299,8 @@ def poza_foto(forma: str, rgba: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='poza-f-') as work:
         _flat, V, F = chitat(forma, work)
         rovno = iou_speredi(V, F, foto)
-        Vk, Fk = _kopiya_poiska(V, F)
-        iou, az, el, fov, bez, ne_ocenena = _ocenit(Vk, Fk, foto)
-        zerk = zerkalo(Vk, Fk, foto, iou, az, el, fov)
-    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **_verdikt(iou, fov, bez, ne_ocenena), **zerk}
+        _iou, az, el, verdikt = _kamera(*_kopiya_poiska(V, F), foto)
+    return {'az': az, 'el': el, 'iou_rovno': round(rovno, 4), 'istochnik': 'silhuet', **verdikt}
 
 
 def peremerit(forma: str, rgba: str) -> str | None:

@@ -676,8 +676,34 @@ def test_zerkalo_ne_krichit_gde_storony_raznye_i_speredi(tmp_path):
     foto = Z.maska_foto(rgba)
     iou, az, el = Z.najti_kameru(V, F, foto)
     fov = Z._pr()["poza_fov_uzla"]
-    assert Z.zerkalo(V, F, foto, iou, az, el, fov) == {}                        # полка слева: с другой стороны силуэт другой
-    assert Z.zerkalo(V, F, foto, iou, 4, el, fov) == {}                         # почти спереди: зеркалить нечего
+    assert Z.zerkalo(V, F, foto, iou, az, el, fov) == (iou, az, el, {})         # полка слева: с другой стороны силуэт другой
+    assert Z.zerkalo(V, F, foto, iou, 4, el, fov) == (iou, 4, el, {})           # почти спереди: зеркалить нечего
+    plohoj = Z._vokrug(V, F, foto, None, -az, el)
+    luchshij = Z.zerkalo(V, F, foto, plohoj[0], plohoj[1], plohoj[2], fov)
+    assert luchshij[1] < -5 and luchshij[0] > plohoj[0] and luchshij[3] == {}    # пришли не с той стороны: берём лучший и без отметки
+
+
+def test_iz_dvuh_zerkalnyh_uglov_beretsya_luchshij(tmp_path, monkeypatch):
+    """Обувница 112923:…275262: грубый перебор выбрал отражённый угол, а зеркальный совпадает лучше, хоть и меньше чем на 0,01 — берём его и всё равно зовём глаз."""
+    P, _ = Z._libs()
+    V1, F1 = P._box(np.array((1.0, 1.6, 0.5)))
+    V2, F2 = P._box(np.array((0.04, 0.4, 0.3)))                                  # мелкая деталь сбоку: стороны почти, но не совсем одинаковы
+    V = np.vstack([V1 - (V1.min(0) + V1.max(0)) / 2, V2 - (V2.min(0) + V2.max(0)) / 2 + np.array((-0.52, 0, 0))])
+    F = np.vstack([F1, F2 + len(V1)])
+    forma, rgba = str(tmp_path / "rovno.glb"), str(tmp_path / "foto.png")
+    P._glb(forma, V, F)
+    _foto(rgba, V, F, 18, 0)
+    foto = Z.maska_foto(rgba)
+    huzhe = Z._vokrug(V, F, foto, None, -18, 0)
+    uzel = Z._pr()["poza_fov_uzla"]
+    monkeypatch.setattr(Z, "_ocenit", lambda *_: (huzhe[0], huzhe[1], huzhe[2], uzel, huzhe[0], False))
+    poza = Z.pod_kameru(forma, rgba, str(tmp_path / "kamera.glb"))
+    vzyat, drugoj = poza["zerkalo_ugly"]
+    assert poza["az"] > 5 and poza["iou"] > round(huzhe[0], 4) and poza["iou_bez_perspektivy"] == poza["iou"], poza
+    assert poza["zerkalo"] == "?" and (vzyat["az"], vzyat["el"]) == (poza["az"], poza["el"]) and drugoj["az"] == huzhe[1] < -5, poza
+    assert vzyat["iou"] > drugoj["iou"] and vzyat["iou"] - drugoj["iou"] < Z._pr()["poza_zerkalo_raznica"]
+    with open(str(tmp_path / "kamera.glb") + ".poza.json", encoding="utf-8") as f:
+        assert json.load(f)["az"] == poza["az"]
 
 
 def test_zapisannaya_kamera_ne_menyaetsya_i_vhod_platnogo_shaga_tot_zhe(tmp_path, monkeypatch):
