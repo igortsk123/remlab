@@ -87,15 +87,15 @@ def test_porogi_po_zameru_vladelca():
         assert KR.prichiny({'korpus_grad': korp, 'korpus_dolya': dolya, 'grani_grad': gor, 'grani_dolya': gd}) == []
 
 
-def test_ne_prochitalos_eto_ne_rovno_i_ne_brak(tmp_path):
+def test_ne_prochitalos_eto_ne_rovno(tmp_path):
     d = KR.izmerit(str(tmp_path / 'net.glb'))
-    assert 'oshibka' in d and KR.prichiny(d) == []
+    assert 'oshibka' in d and KR.prichiny(d)[0].startswith('наклон не измерен')
 
 
 def _rez(tmp_path, monkeypatch, zamer):
     put = tmp_path / 'm.glb'
     put.write_bytes(b'x')
-    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None: zamer)
+    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None, posle_dovorota=False: zamer)
     return K.Rezultat('proshla', vyhod={'glb_forma': str(put)}, chisla={'polosa': 'godna'})
 
 
@@ -112,7 +112,7 @@ def _versiya(tmp_path, monkeypatch, zamer):
     (tmp_path / 'modeli').mkdir(exist_ok=True)
     (tmp_path / 'modeli' / 'm.glb').write_bytes(b'x')
     vyzovy = []
-    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None: vyzovy.append(p) or zamer)
+    monkeypatch.setattr(KR, 'izmerit', lambda p, R=None, posle_dovorota=False: vyzovy.append(p) or zamer)
     return {'pokaz': 'modeli/m.glb', 'vid': 'ok', 'odobrena': True, 'resheno': '2026-12-13 10:00', 'povorot': None}, vyzovy
 
 
@@ -145,3 +145,93 @@ def test_stranica_myagkoe_i_sdelannoe_kodom_ne_merim(tmp_path, monkeypatch):
         v.update(lishnee)
         SK.proverit_krivo(v, str(tmp_path))
         assert v['krivo_avto'] == [] and not vyzovy, lishnee
+
+
+# ── доворот в сам файл (директор 14.12 08:26) и тесты из замечания 5 Astra ──
+
+def _glb(tmp_path, V, Fc, imya='m.glb'):
+    import trimesh
+    put = str(tmp_path / imya)
+    trimesh.Trimesh(vertices=V, faces=Fc, process=False).export(put)
+    return put
+
+
+def test_dovorot_vyravnivaet_naklon_i_fasad_a_rovnoe_ne_trogaet():
+    V, Fc = yashchik()
+    assert np.allclose(KR.dovorot(V, Fc), np.eye(3))
+    for krivoj in (povernut(V, 2, 8.0), povernut(V, 0, -12.0), povernut(V, 1, 15.0), povernut(povernut(V, 1, -12.0), 2, 7.0)):
+        M = KR.dovorot(krivoj, Fc)
+        assert KR.prichiny(KR.zamer(krivoj @ M.T, Fc)) == []
+
+
+def test_dovorot_zapisan_v_fajl_i_vtoroj_raz_ne_pishetsya(tmp_path):
+    from tools.scout.konveyer import na_polu as NP
+    V, Fc = yashchik()
+    put = _glb(tmp_path, povernut(V, 2, 9.0), Fc)
+    assert 'корпус наклонён' in ' '.join(KR.prichiny(KR.izmerit(put)))
+    assert KR.prichiny(KR.izmerit(put, posle_dovorota=True)) == []
+    M, sboj = KR.dovorot_fajla(put)
+    assert sboj == '' and M is not None and NP.dovernut(put, M) and NP.dovernut_li(put)
+    assert KR.prichiny(KR.izmerit(put)) == [] and abs(float(NP.vershiny(put)[:, 1].min())) < 1e-5
+    assert not NP.dovernut(put, M)
+    NP.postavit(put, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])           # копия страницы оборачивает узел файла своим
+    assert NP.dovernut_li(put)
+
+
+def test_upak_dovorachivaet_otdannye_fajly(tmp_path):
+    from tools.scout.konveyer import shag_upak as U
+    V, Fc = yashchik()
+    glb, tel = _glb(tmp_path, povernut(V, 2, 9.0), Fc), _glb(tmp_path, povernut(V, 2, 9.0), Fc, 'tel.glb')
+    rez = K.Rezultat('proshla', vyhod={'glb': glb, 'glb_tel': tel})
+    U._rovno(rez, types.SimpleNamespace(), None)
+    assert rez.status == 'proshla' and rez.chisla['dovorot_grad'] == 9.0
+    assert KR.prichiny(KR.izmerit(glb)) == [] and KR.prichiny(KR.izmerit(tel)) == []
+
+
+def test_upak_sboj_izmeritelya_ne_ostavlyaet_uspeh(tmp_path):
+    from tools.scout.konveyer import shag_upak as U
+    put = tmp_path / 'bityj.glb'
+    put.write_bytes(b'ne glb')
+    rez = K.Rezultat('proshla', vyhod={'glb': str(put)})
+    U._rovno(rez, types.SimpleNamespace(), None)
+    assert rez.status == 'ne_proshla' and rez.chisla['polosa'] == 'glazom' and 'наклон не измерен' in rez.prichina and rez.vyhod == {'glb': str(put)}
+    rez.proverit()
+
+
+def test_sboj_prezhnego_izmeritelya_naklona_eto_glaz(tmp_path, monkeypatch):
+    import mesh_rovno_razmer as RR
+    put = tmp_path / 'm.glb'
+    put.write_bytes(b'x')
+
+    def padaet(*a, **k):
+        raise RuntimeError('нет gltfpack')
+    monkeypatch.setattr(RR, 'flatten', padaet)
+    rez = K.Rezultat('proshla', vyhod={'glb_forma': str(put)}, chisla={'polosa': 'godna'})
+    F.proverka_naklona(rez, {'role': 'комод'}, types.SimpleNamespace(postavlen_pri_neproverennom=False), status_glazom='ne_proshla')
+    assert rez.status == 'ne_proshla' and rez.chisla['polosa'] == 'glazom' and 'наклон не измерен' in rez.prichina
+
+
+def test_ne_provereno_s_formoj_ne_teryaet_model(tmp_path, monkeypatch):
+    """к3–к5 (`postavlen_pri_neproverennom` False): «не проверено» + glb_forma договор отвергал, и модель пропадала."""
+    rez = _rez(tmp_path, monkeypatch, {'korpus_grad': 6.0, 'korpus_dolya': 0.9})
+    novyj = tmp_path / 'glb_postavlen.glb'
+    F.proverka_krivo(rez, {'role': 'комод'}, types.SimpleNamespace(postavlen_pri_neproverennom=False, novyj_put=lambda i: str(novyj)))
+    rez.proverit()
+    assert rez.status == 'ne_provereno' and rez.vyhod == {'glb_postavlen': str(novyj)} and novyj.is_file()
+
+
+def test_volnistaya_kryshka_pri_rovnom_korpuse():
+    V, Fc = yashchik(n=12)
+    W = V.copy()
+    verh = np.isclose(W[:, 1], W[:, 1].max())
+    W[verh, 1] += 0.012 * np.sin(W[verh, 0] * 50)
+    d = KR.zamer(W, Fc)
+    assert d['korpus_grad'] < 3.5 and any('грани под углом' in p for p in KR.prichiny(d))
+
+
+def test_stranica_ne_izmerilos_ne_krivo_i_ne_molchit(tmp_path, monkeypatch):
+    (tmp_path / 'm.glb').write_bytes(b'ne glb')
+    v = {'pokaz': 'm.glb', 'vid': 'ok'}
+    SK.proverit_krivo(v, str(tmp_path))
+    assert v['krivo_avto'] == [] and v['krivo_net_zamera'] and v['krivo_klyuch'] is None
+    assert 'наклон не измерен' in SK.podpis_postavki(v)

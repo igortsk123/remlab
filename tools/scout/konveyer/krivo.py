@@ -88,7 +88,7 @@ def _povorot_zerkala(V, F) -> float:
     return float(best.x[0])
 
 
-def zamer(V, F, R: dict | None = None) -> dict:
+def zamer(V, F, R: dict | None = None, fasad: bool = True) -> dict:
     """V, F — модель как её видят (метры или любой масштаб, верх — +Y)."""
     from postanovka import _koroben_yaw
     R = R or pravila()
@@ -100,14 +100,16 @@ def zamer(V, F, R: dict | None = None) -> dict:
     d = {'opora_grad': None if opora is None else round(opora, 2), 'korpus_grad': round(math.degrees(math.acos(min(1.0, float(u[1])))), 2),
          'korpus_dolya': round(float(dolya), 2), 'grani_grad': None if gor is None else round(gor, 2), 'grani_dolya': round(gor_dolya, 2),
          'plan_grad': None if plan is None else round(float(plan), 1)}
-    if plan is not None and abs(plan) > R['fasad_max_grad']:        # подгонка зеркала дорогая — только когда план уже показывает поворот
+    if fasad and plan is not None and abs(plan) > R['fasad_max_grad']:        # подгонка зеркала дорогая — только когда план уже показывает поворот
         d['zerkalo_grad'] = round(_povorot_zerkala(V, F), 1)
     return d
 
 
 def prichiny(d: dict, R: dict | None = None) -> list[str]:
-    """Чем модель кривая — словами; [] — ровная (или мерить нечем)."""
+    """Чем модель кривая — словами; [] — ровная. Не измерилось — это не «ровная»."""
     R = R or pravila()
+    if d.get('oshibka'):
+        return [f'наклон не измерен ({d["oshibka"][:80]})']
     out = []
     if (d.get('opora_grad') or 0) > R['opora_max_grad']:
         out.append(f'низ не на полу ({d["opora_grad"]:.1f}°)')
@@ -121,13 +123,64 @@ def prichiny(d: dict, R: dict | None = None) -> list[str]:
     return out
 
 
-def izmerit(glb: str, R: dict | None = None) -> dict:
-    """Замер файла glb. Не прочитался — {'oshibka': …}: это «не измерено», а не «ровно»."""
+def dovorot(V, F, R: dict | None = None) -> np.ndarray:
+    """Матрица 3×3, которую надо записать в файл. Наклон: что ровнее по замеру — как есть, по опорной грани (как ставит страница) или по вертикали корпуса.
+    Фасад: по прямоугольнику плана, только когда его подтверждает плоскость зеркала. Доворачивать нечего — единичная."""
+    from postanovka import _koroben_yaw
+    from tools.scout.konveyer import postavit as PS
+    R = R or pravila()
+    V, F = np.asarray(V, float), np.asarray(F)
+    E = np.eye(3)
+    kandidaty = [PS.k_polu(V, PS.pravila())[0]]
+    u, dolya = VK.vverh(V, F)
+    if dolya >= R['korpus_dolya_ot'] and math.degrees(math.acos(min(1.0, float(u[1])))) <= R['opora_iskat_do_grad']:
+        if float(u[1]) < 1 - 1e-9:
+            kandidaty.append(PS._k_vertikali(-np.asarray(u, float)))
+
+    def ochki(M):
+        d = zamer(V @ M.T, F, R, fasad=False)
+        x = [(d['opora_grad'] or 0) / R['opora_max_grad'],
+             d['korpus_grad'] / R['korpus_max_grad'] if d['korpus_dolya'] >= R['korpus_dolya_ot'] else 0.0,
+             (d['grani_grad'] or 0) / R['grani_max_grad'] if d['grani_dolya'] >= R['grani_dolya_ot'] else 0.0]
+        return max(x), sum(x)
+
+    bylo = ochki(E)
+    luchshe, M = min(((ochki(M), M) for M in kandidaty), key=lambda x: x[0])
+    if not (bylo[0] - luchshe[0] > 0.1 or (luchshe[0] <= bylo[0] and bylo[1] - luchshe[1] > 0.2)):
+        M = E                                                        # заметно ровнее не стало — файл не трогаем
+    W = V @ M.T
+    plan = _koroben_yaw(W)[0]
+    if plan is not None and abs(plan) > R['fasad_max_grad']:
+        z = _povorot_zerkala(W, F)
+        if abs(z) > R['fasad_max_grad'] and z * plan > 0:
+            M = PS.vokrug_y(-math.radians(plan)) @ M
+    return M
+
+
+def dovorot_fajla(glb: str, R: dict | None = None):
+    """→ (матрица | None — доворачивать нечего, причина, если не измерилось)."""
     try:
-        import mesh_rovno_razmer as RR
-        with tempfile.TemporaryDirectory(prefix='krivo-') as td:
-            V, F = RR.P.load(RR.flatten(glb, td)[0])
-            return zamer(V, F, R)
+        V, F = _setka(glb)
+        M = dovorot(V, F, R)
+    except Exception as e:  # noqa: BLE001
+        return None, f'{type(e).__name__}: {str(e)[:160]}'
+    return (None if np.allclose(M, np.eye(3), atol=1e-4) else M), ''
+
+
+def _setka(glb: str):
+    import mesh_rovno_razmer as RR
+    with tempfile.TemporaryDirectory(prefix='krivo-') as td:
+        V, F = RR.P.load(RR.flatten(glb, td)[0])
+        return np.asarray(V, float), np.asarray(F)
+
+
+def izmerit(glb: str, R: dict | None = None, posle_dovorota: bool = False) -> dict:
+    """Замер файла glb (`posle_dovorota` — каким он станет после записи поворота в файл). Не прочитался — {'oshibka': …}: это «не измерено», а не «ровно»."""
+    try:
+        V, F = _setka(glb)
+        if posle_dovorota:
+            V = V @ dovorot(V, F, R).T
+        return zamer(V, F, R)
     except Exception as e:  # noqa: BLE001
         return {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
 

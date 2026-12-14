@@ -15,6 +15,7 @@ import numpy as np
 
 UZEL = 'na-polu'
 POROG = 3.0                                                                          # градусы: больше — «низ не выровнен»
+ROVNO = 'remlab_rovno'                                                               # узел с поворотом конвейера в самом файле
 OPORA_MAX = 41.0                                                                     # круче этого грань опорой не считаем (как rules/postavit.json)
 SERYJ = {'name': 'forma-seraya', 'pbrMetallicRoughness': {'baseColorFactor': [0.6, 0.6, 0.62, 1.0], 'metallicFactor': 0.0, 'roughnessFactor': 0.8}, 'doubleSided': True}
 _TIP = {5120: ('i1', 127.0), 5121: ('u1', 255.0), 5122: ('<i2', 32767.0), 5123: ('<u2', 65535.0), 5125: ('<u4', 4294967295.0), 5126: ('<f4', 1.0)}
@@ -129,11 +130,56 @@ def postavit(put: str, povorot=None, vershiny=None) -> bool:
         uzel['matrix'] = [float(x) for x in M.T.ravel()]
         uzel['extras'] = {'povorot': kod}
     j['scenes'][j.get('scene', 0)]['nodes'] = [nomer]
+    _zapisat(put, j, hvost)
+    return True
+
+
+def _zapisat(put: str, j: dict, hvost: bytes) -> None:
     js = json.dumps(j, separators=(',', ':')).encode()
     js += b' ' * (-len(js) % 4)
     with open(put + '.tmp', 'wb') as f:
         f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(js) + len(hvost)) + struct.pack('<I4s', len(js), b'JSON') + js + hvost)
     os.replace(put + '.tmp', put)
+
+
+def dovernut_li(put: str) -> bool:
+    """В файл уже записан поворот конвейера (`dovernut`) — страница его второй раз не ставит на пол."""
+    try:
+        j = _chitat(put)[0]
+        return any(j['nodes'][i].get('name') == ROVNO for i in _vse_korni(j))
+    except (OSError, ValueError, KeyError, IndexError):
+        return False
+
+
+def _vse_korni(j: dict) -> list:
+    """Корни сцены и дети узла страницы над ними."""
+    out = []
+    for i in _korni(j):
+        out.append(i)
+        if j['nodes'][i].get('name') == UZEL:
+            out += j['nodes'][i].get('children', [])
+    return out
+
+
+def dovernut(put: str, povorot) -> bool:
+    """Поворот (3×3) — в сам файл: узел ROVNO над прежними корнями, низ на y=0, середина в x=z=0. Геометрия, сжатие и материалы не трогаются, любой
+    просмотрщик glTF видит модель ровной. Уже записан или вершины не прочитать — False."""
+    try:
+        v = vershiny(put)
+        j, hvost = _chitat(put)
+        korni = _korni(j)
+        if v is None or dovernut_li(put):
+            return False
+        R = np.array(povorot, float).reshape(3, 3)
+        w = v @ R.T
+        lo, hi = w.min(0), w.max(0)
+        M = np.eye(4)
+        M[:3, :3], M[:3, 3] = R, [-(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2]
+        j['nodes'].append({'name': ROVNO, 'children': list(korni), 'matrix': [float(x) for x in M.T.ravel()]})
+        j['scenes'][j.get('scene', 0)]['nodes'] = [len(j['nodes']) - 1]
+        _zapisat(put, j, hvost)
+    except (OSError, ValueError, KeyError, IndexError):
+        return False
     return True
 
 

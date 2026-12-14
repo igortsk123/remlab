@@ -723,6 +723,7 @@ def proverka_naklona(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -
         o = PL.ostatok(np.asarray(V, float), np.asarray(F), R)
     except Exception as e:  # noqa: BLE001 — не измерилось ≠ брак: пишем причину
         rez.chisla['naklon'] = {'oshibka': f'{type(e).__name__}: {str(e)[:160]}'}
+        _reshaet_glaz(rez, tovar, status_glazom, put, f'наклон не измерен: {type(e).__name__}')     # сбой измерителя не оставляет успех
         return
     if o is not None:
         rez.chisla['naklon'] = o[1]
@@ -766,7 +767,7 @@ def proverka_krivo(rez, kar: dict, tovar, status_glazom: str = NE_PROVERENO) -> 
     if any((kar.get('role') or '').lower().startswith(w) for w in PO.rules().get('niz_po_karte_roli', [])):
         return
     from tools.scout.konveyer import krivo as KR
-    d = KR.izmerit(put)
+    d = KR.izmerit(put, posle_dovorota=True)     # наклон, который уберёт запись поворота в файл (шаг upak), — не повод на глаз
     rez.chisla['krivo'] = d
     why = KR.prichiny(d)
     if why:

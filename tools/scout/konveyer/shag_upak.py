@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import sys
 import tempfile
@@ -356,7 +357,37 @@ def run(tovar, kontekst=None):
     popytki = [f"ступень {x['stupen']}: текстуры {x['storona']}/q{x['kachestvo']}, доля граней {x['dolya_granej']}: " + ('влезло' if x['ok'] else str(x.get('prichina')))
                + (f", ssim {x['ssim']}" if x.get('ssim') is not None else '') for x in r['popytki']]
     rez = K.Rezultat(status=r['status'], prichina=prichina, chisla=r['chisla'], vyhod=vyhod, vremya_s=r['chisla'].get('vremya_s', 0.0), dollary=0.0, popytki=popytki)
+    if rez.vyhod:
+        _rovno(rez, tovar, kontekst)
     return _s_metkoj(rez, tovar, kontekst).proverit()
+
+
+def _rovno(rez, tovar, kontekst) -> None:
+    """Доворот — в сам файл (директор 14.12): любой потребитель видит модель ровной, а не только страница. Затем «криво» по готовому файлу: не прошла → решает
+    глаз, файлы остаются. Мягкое без плоского дна не трогаем."""
+    from . import krivo as KR  # noqa: PLC0415
+    from . import na_polu as NP  # noqa: PLC0415
+    try:
+        from . import shag_forma as F  # noqa: PLC0415
+        import postanovka as PO  # noqa: PLC0415
+        kar = F.kartochka(tovar, kontekst)
+        rol, imya, myagkie = (kar.get('role') or '').lower(), kar.get('name') or '', PO.rules().get('niz_po_karte_roli', [])
+    except Exception:  # noqa: BLE001 — роли не узнать: проверяем как обычный товар
+        rol, imya, myagkie = '', '', []
+    if NP.myagkij(imya) or any(rol.startswith(w) for w in myagkie):
+        return
+    put = rez.vyhod.get('glb') or next(iter(rez.vyhod.values()))
+    M, sboj = KR.dovorot_fajla(put)
+    if M is not None:
+        for p in sorted(set(rez.vyhod.values())):
+            NP.dovernut(p, M)
+        rez.chisla['dovorot_grad'] = round(math.degrees(math.acos(max(-1.0, min(1.0, (float(M.trace()) - 1) / 2)))), 1)
+    zamer = {'oshibka': sboj} if sboj else KR.izmerit(put)
+    rez.chisla['krivo'] = zamer
+    why = KR.prichiny(zamer)
+    if why and rez.status in (PROSHLA, NE_PRIMENYAETSYA):
+        rez.status, rez.prichina = NE_PROSHLA, f'решает глаз: криво: {", ".join(why)}' + (f' | {rez.prichina}' if rez.prichina else '')
+        rez.chisla['polosa'] = 'glazom'
 
 
 def _s_metkoj(rez, tovar, kontekst):

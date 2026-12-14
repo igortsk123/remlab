@@ -885,7 +885,7 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
         if vv is None:
             v.update(povorot=None, naklon=-1, opora=None, naklon_do=None, klyuch_post=klyuch)
         else:
-            M, do = PS.k_polu(vv, R)
+            M, do = (np.eye(3), None) if NP.dovernut_li(est) else PS.k_polu(vv, R)     # поворот уже в файле — пол не переставляем
             ugol = yaw
             if ugol and obrabotannaya:
                 syraya = NP.vershiny(v['src']) if v.get('src') and os.path.isfile(v['src']) else None
@@ -938,16 +938,21 @@ def gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool) -> No
 def proverit_krivo(v: dict, out: str) -> None:
     """`v['krivo_avto']` — чем показанная модель кривая (`krivo.py`). Замер помнится по копии и повороту. «Годен» человека снимает пометку, только если сказан
     уже после появления проверки (`glaz_posle`): прежние «годен» наклона не видели (TG 2919–2928)."""
-    v['krivo_avto'] = []
-    put = os.path.join(out, v.get('pokaz') or '')
-    if not v.get('pokaz') or not os.path.isfile(put) or v.get('myagkij') or v.get('komnata') or sdelana_kodom(v):
+    v['krivo_avto'], v['krivo_net_zamera'] = [], False
+    # по самому файлу, а не по копии с доворотом страницы (директор 14.12); копия — только когда файла уже нет
+    put = next((p for p in (obrabotannyj_fajl(v), v.get('src'), os.path.join(out, v.get('pokaz') or '')) if p and os.path.isfile(p)), '')
+    if not v.get('pokaz') or not put or v.get('myagkij') or v.get('komnata') or sdelana_kodom(v):
         return
     R = KR.pravila()
-    klyuch = f'{v["pokaz"]}|{json.dumps(v.get("povorot"))}|{R["versiya"]}'
+    st = os.stat(put)
+    klyuch = f'{put}|{st.st_size}|{st.st_mtime_ns}|{R["versiya"]}'
     if v.get('krivo_klyuch') != klyuch or not v.get('krivo_zamer'):
         v.update(krivo_zamer=KR.izmerit(put, R), krivo_klyuch=klyuch)
     if not (v.get('odobrena') and str(v.get('resheno') or '') >= R['glaz_posle']):
-        v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
+        if v['krivo_zamer'].get('oshibka'):
+            v.update(krivo_net_zamera=True, krivo_klyuch=None)          # в следующий раз мерим заново
+        else:
+            v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
 
 
 def podpis_postavki(v: dict) -> str:
@@ -955,6 +960,8 @@ def podpis_postavki(v: dict) -> str:
     if v.get('krivo_avto'):
         zagolovok = 'Криво' if v.get('vid') == 'brak' else 'На проверке: криво'
         return f'<div class=help><b>{zagolovok}</b> — {", ".join(v["krivo_avto"])}</div>'
+    if v.get('krivo_net_zamera'):
+        return '<div class=help>наклон не измерен — проверить глазом</div>'
     R = PS.pravila()
     ok = v.get('vid') == 'ok'
     glaz = 'проверено глазом' if ok and str(v.get('proverka') or '').startswith('глазами') else 'проверить глазом'
