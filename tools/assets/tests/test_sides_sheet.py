@@ -29,8 +29,8 @@ def ok(cond, name):
     FAIL += 0 if cond else 1
 
 
-def box_glb(path, rgba):
-    p = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
+def box_glb(path, rgba, h=1.0):
+    p = [(x, y * h, z) for x, y, z in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
     idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]
     pos = b''.join(struct.pack('<3f', *v) for v in p)
     ind = struct.pack(f'<{len(idx)}H', *idx) + b'\x00' * (-len(idx) * 2 % 4)
@@ -38,7 +38,7 @@ def box_glb(path, rgba):
     js = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
           'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]}],
           'materials': [{'pbrMetallicRoughness': {'baseColorFactor': list(rgba), 'metallicFactor': 0, 'roughnessFactor': 1}}],
-          'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 8, 'type': 'VEC3', 'min': [-1, -1, -1], 'max': [1, 1, 1]},
+          'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 8, 'type': 'VEC3', 'min': [-1, -h, -1], 'max': [1, h, 1]},
                         {'bufferView': 1, 'componentType': 5123, 'count': len(idx), 'type': 'SCALAR'}],
           'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': len(pos)}, {'buffer': 0, 'byteOffset': len(pos), 'byteLength': len(idx) * 2}],
           'buffers': [{'byteLength': len(binc)}]}
@@ -144,6 +144,8 @@ with tempfile.TemporaryDirectory() as t:
     e4, l4 = SS.node_env({'node_fallback': {'paths': []}}, root, {})
     ok('NODE_PATH' not in e4 and l4 and 'не найден' in l4, 'node: ничего не нашли — честная строка, а не тихий провал')
 ok(SS.load_rules().get('node_fallback', {}).get('paths'), 'правила: node_fallback.paths заданы в sides-sheet.json, а не в коде')
+KOMNATA = SH['list_komnata']
+ok(0.002 < KOMNATA['flat_lift_m'] <= 0.005 < KOMNATA['flat_h_m'] < 0.01, 'плоская модель (ковёр) в комнате поднята над полом и сеткой (2 мм), не выше 5 мм; обычный товар под порог не попадает')
 
 # 3. настоящая съёмка (Chromium + model-viewer), в CI включена
 if os.environ.get('REMLAB_SHEET_E2E') == '1':
@@ -161,6 +163,11 @@ if os.environ.get('REMLAB_SHEET_E2E') == '1':
         ccells = [cl[hp:, (i + 1) * S:(i + 2) * S] for i in range(len(SH['views']))]
         gr = [float(np.abs(c[..., 0] - c[..., 2]).mean()) for c in ccells]
         ok(tc['boxc']['ok'] is True and all(g_ < 8 for g_ in gr), f'лист «глина»: белый материал без цвета ящика (разброс R−B {[round(g_, 1) for g_ in gr]})')
+        kover = os.path.join(t, 'k.glb'); box_glb(kover, (0.8, 0.1, 0.1, 1), h=0.0)
+        komnata = dict(SH, size=KOMNATA['size'], views=[{'name': 'в комнате', 'dtheta': KOMNATA['dtheta'], 'elev': 0}], room=KOMNATA)
+        tk = SS.batch([{'id': i, 'glb': g, 'photo': ph, 'az': 0.0} for i, g in (('kover', kover), ('yashik', glb))], os.path.join(t, 'ok'), rules=komnata, light='site')
+        podyom = (tk['kover'].get('podyom_m'), tk['yashik'].get('podyom_m'))
+        ok(podyom == (KOMNATA['flat_lift_m'], 0), f'в комнате плоский ковёр поднят над полом, ящик стоит на полу (подъём, м: {podyom})')
 else:
     print('  · настоящая съёмка пропущена: REMLAB_SHEET_E2E=1 (нужны node, Playwright с Chromium, сеть) — в CI включена')
 

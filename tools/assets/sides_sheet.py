@@ -145,7 +145,8 @@ def batch(items: list, out: str, node: str = 'node', rules: dict | None = None, 
             assemble(sh, it.get('photo'), os.path.join(work, it['id']), os.path.join(out, it['id'] + '.png'))
             if clay:                                                     # второй лист — «глина» (те же виды, белый материал): рядом, <id>.clay.png
                 assemble(sh, None, os.path.join(work, it['id']), os.path.join(out, it['id'] + '.clay.png'), '.clay')
-        times[it['id']] = {'ok': bool(r_.get('ok')), 'seconds': r_.get('seconds'), 'notes': r_.get('notes', [])[:3], **({'gabarit': r_['gabarit']} if r_.get('gabarit') else {})}
+        times[it['id']] = {'ok': bool(r_.get('ok')), 'seconds': r_.get('seconds'), 'notes': r_.get('notes', [])[:3], **({'gabarit': r_['gabarit']} if r_.get('gabarit') else {}),
+                           'podyom_m': r_.get('podyom_m', 0)}
     times['_total'] = {'seconds': round(time.time() - t0, 1), 'items': len(items)}
     tp = os.path.join(out, 'times.json')
     prev = {}

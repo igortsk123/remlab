@@ -53,7 +53,10 @@ loader.load('https://models.local/m.glb', (g) => {
   const fb = new THREE.Box3().setFromObject(g.scene), size = fb.getSize(new THREE.Vector3()), fc = fb.getCenter(new THREE.Vector3());
   window.__gabarit = [size.x, size.y, size.z];
   if (ROOM) {                                                                    // модель на полу у дальней стены, передом к камере
-    g.scene.position.set(-fc.x, -fb.min.y, -fc.z);
+    // плоская модель (ковёр кодом: высота 0) вровень с полом мерцает с ним — поднята над полом (числа — list_komnata)
+    const podyom = size.y < (ROOM.flat_h_m || 0) ? (ROOM.flat_lift_m || 0) : 0;
+    window.__podyom = podyom;
+    g.scene.position.set(-fc.x, podyom - fb.min.y, -fc.z);
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     const ext = Math.max(4, rad * 2), s = sun.shadow;
     sun.castShadow = true; s.mapSize.set(1024, 1024); s.bias = -0.0005;
@@ -91,6 +94,7 @@ loader.load('https://models.local/m.glb', (g) => {
     if (err) throw new Error('загрузка модели: ' + err);
     fs.mkdirSync(`${spec.out}/${it.id}`, { recursive: true });
     rep.gabarit = await page.evaluate(() => window.__gabarit);
+    rep.podyom_m = await page.evaluate(() => window.__podyom || 0);
     const shoot = async (suffix) => {
       for (const o of it.orbits) {
         const [th, polar, rad] = o.orbit.split(' ').map((x) => parseFloat(x));
