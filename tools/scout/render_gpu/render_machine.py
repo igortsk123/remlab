@@ -396,11 +396,16 @@ class Salad:
     def running_count(self, cnt) -> int:
         return int(cnt.get('running_count', 0) or 0)
 
-    def create(self, image: str) -> None:
+    def sink_env(self) -> dict:
+        """Адрес и токен приёмника — из группы-образца (их же получает машина Clore по ssh)."""
         code, donor = self.MG.api(f"/{self.r['donor_group']}")
         if code != 200:
             raise RuntimeError(f"образец {self.r['donor_group']}: HTTP {code}")
         denv = (donor.get('container') or {}).get('environment_variables') or {}
+        return {k: denv[k] for k in ('MESH_SINK_URL', 'MESH_SINK_TOKEN')}
+
+    def create(self, image: str) -> None:
+        denv = self.sink_env()
         body = {
             'name': self.r['group'], 'display_name': self.r['group'],
             'container': {
@@ -429,9 +434,9 @@ class Salad:
         return self.MG.api(f"/{self.r['group']}/stop", 'POST')[0]
 
 
-def read_ready(rules: dict) -> dict | None:
+def read_ready(rules: dict, name: str = 'ready.json') -> dict | None:
     """ready.json от машины. Свежесть — по времени файла НА СЕРВЕРЕ (`ts` кладём из mtime): часы контейнера не участвуют."""
-    p = f"{SINK_ROOT}/{rules['sink_prefix']}/.staging/ready.json"
+    p = f"{SINK_ROOT}/{rules['sink_prefix']}/.staging/{name}"
     try:
         r = subprocess.run(SERVER + [f'stat -c %Y {p} 2>/dev/null && cat {p}'], capture_output=True, text=True, timeout=40)
         first, _, body = r.stdout.partition('\n')
@@ -590,6 +595,10 @@ def execute(sal: Salad, rules: dict, acts: list, lang: str, spent: float) -> lis
 # ───────────────────────── команды ─────────────────────────
 def cmd_on(a, rules) -> str:
     journal('on', a.by, 'cmd_on')
+    if by_class(a.by) == 'order':                           # до всех отказов Salad: их и должен закрыть Clore
+        with Box() as b:
+            _mark_order(b.state, time.time(), float((rules.get('executor') or {}).get('wake_max_s', 360)))
+            b.save()
     sal = Salad(rules)
     with Box() as b:
         s = b.state
@@ -631,6 +640,14 @@ def cmd_on(a, rules) -> str:
 
 def cmd_off(a, rules) -> str:
     journal('off', a.by, 'cmd_off')
+    with Box() as b:                                        # выключили руками — ждущий заказ не должен тут же заказать Clore снова
+        _mark_order(b.state, time.time(), 0)
+        b.save()
+    try:
+        clore_step(rules, off=True)                         # первым: Clore снимаем, даже если Salad не отвечает
+    except Exception as e:  # noqa: BLE001 — Salad всё равно гасим
+        say('clore off ОШИБКА', type(e).__name__, str(e)[:160])
+        alert(rules, '❗ Clore: выключение не прошло — проверь заказы на clore.ai')
     sal = Salad(rules)
     with Box() as b:
         s = b.state
@@ -681,13 +698,22 @@ def _cmd_status(a, rules) -> str:
         return tr('st_starting', a.lang, st=obs['status'] or 'создаётся', age=age, spent=spent)
 
 
-def pulse(busy_s: float = 0.0, now: float | None = None) -> None:
+def _mark_order(s: dict, now: float, busy_s: float) -> None:
+    """Заказ ЧЕЛОВЕКА — по этим полям Clore вступает в гонку и продлевает аренду (clore_rules.lease)."""
+    if busy_s > 0:
+        s['order_at'] = now
+    s['order_busy_until'] = now + busy_s if busy_s > 0 else 0
+
+
+def pulse(busy_s: float = 0.0, now: float | None = None, kind: str | None = None) -> None:
     """Событие по заказу: последняя активность = сейчас. busy_s>0 — «задание в работе»: автостоп не сработает, пока не истекут busy_s секунд
     (ждущий исполнитель обновляет метку); busy_s=0 — задание кончилось, метка сброшена, отсчёт простоя идёт с этого момента."""
     now = time.time() if now is None else now
     with Box() as b:
         b.state['last_activity'] = now
         b.state['busy_until'] = now + busy_s if busy_s > 0 else 0
+        if kind == 'order':
+            _mark_order(b.state, now, busy_s)
         b.save()
 
 
@@ -724,7 +750,63 @@ def cmd_pulse(a, rules) -> str:
     return 'ok'
 
 
+def clore_step(rules: dict, salad_ready: bool = False, off: bool = False) -> str:
+    """Вторая площадка (clore_render). Выключатель выкл и заказов нет — ничего не трогаем. Сеть и ssh — вне замка состояния (пульс исполнителя не
+    ждёт), от второй отметки поверх первой — свой замок `clore.lock`."""
+    cr = rules.get('clore') or {}
+    with Box() as b:
+        had = b.state.get('clore') or {}
+    if cr.get('enabled') is not True and not (had.get('orders') or had.get('stuck')):
+        return ''
+    import clore_render as CR
+
+    with open(os.path.join(STATE_DIR, 'clore.lock'), 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if off else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return ' clore=занято прошлой отметкой'
+        with Box() as b:
+            box = dict(b.state)
+        now = time.time()
+        if not off and not CR.needed(cr, box, now):
+            return ''
+        sal = Salad(rules)
+
+        def save(s: dict) -> None:
+            with Box() as b:
+                b.state['clore'] = s
+                b.save()
+
+        def stop_salad() -> None:
+            journal('stop', 'tick', 'clore_step race')
+            with Box() as b:
+                b.state.update(desired='off', stop_reason='clore', running_since=0)
+                b.save()
+            say('гонку выиграл Clore — остановка Salad', 'подтверждена' if stop_and_verify(sal) else 'НЕ подтверждена')
+
+        def env(tag: str) -> dict:
+            return {**sal.sink_env(), 'AGENT_PREFIX': rules['sink_prefix'], 'NVIDIA_DRIVER_CAPABILITIES': 'all',
+                    'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt', 'JOB_FILE': 'job-clore.json', 'READY_NAME': f'ready-{tag}.json'}
+
+        io = {'salad_ready': salad_ready, 'image': image_of(rules), 'env': env, 'ready': lambda tag: read_ready(rules, f'ready-{tag}.json'),
+              'ready_stale_s': rules['ready_stale_s'], 'silent_s': rules['silent_min'] * 60, 'stop_salad': stop_salad, 'save': save,
+              'say': say, 'alert': lambda text: alert(rules, text), 'day_of': london_date}
+        try:
+            s = (CR.off if off else CR.tick)(CR.Hands(STATE_DIR), box, cr, now, io)
+        except Exception as e:  # noqa: BLE001 — сбой второй площадки не должен ронять отметку Salad
+            say('clore ОШИБКА', type(e).__name__, str(e)[:200])
+            return f' clore=ошибка {type(e).__name__}'
+        save(s)
+    return f" clore={[o.get('order_id') for o in s.get('orders', [])]}"
+
+
 def cmd_tick(a, rules) -> str:
+    said, salad_ready = _salad_tick(rules)
+    return said + clore_step(rules, salad_ready)
+
+
+def _salad_tick(rules: dict) -> tuple[str, bool]:
+    """→ (строка отметки, готова ли машина Salad — тогда Clore в гонке проиграл)."""
     with Box() as b:
         now = time.time()
         beat_server(rules, now)                           # отметка для сторожа — первой: контроллер жив, даже если Salad не ответил
@@ -732,10 +814,10 @@ def cmd_tick(a, rules) -> str:
             sal = Salad(rules)
             obs = observe(sal, rules)
         except Exception as e:  # noqa: BLE001
-            return f'tick: Salad недоступен ({type(e).__name__}) — состояние не менял'
+            return f'tick: Salad недоступен ({type(e).__name__}) — состояние не менял', False
         if not retire_previous(rules, b.state, now, obs['price']):
             b.save()
-            return 'tick: смена группы — прежняя ещё не остановилась, новую не веду; повтор на следующей отметке'
+            return 'tick: смена группы — прежняя ещё не остановилась, новую не веду; повтор на следующей отметке', False
         s, acts = plan(b.state, obs, rules, now)
         b.state = s
         b.save()
@@ -746,7 +828,10 @@ def cmd_tick(a, rules) -> str:
             if st in ('stopped', None):                   # подтверждённый стоп закрывает расход
                 _acc(b.state, time.time(), False, obs['price'])
         b.save()
-        return f"tick: желаемое={s['desired']} статус={obs['status']} действия={[x[0] for x in acts]} потрачено=${s['spent_usd']:.3f}"
+        ready = obs.get('ready') or {}
+        salad_ready = (s['desired'] == 'on' and obs['status'] == 'running' and bool(ready.get('ready'))
+                       and now - float(ready.get('ts', 0)) <= rules['ready_stale_s'])
+        return f"tick: желаемое={s['desired']} статус={obs['status']} действия={[x[0] for x in acts]} потрачено=${s['spent_usd']:.3f}", salad_ready
 
 
 def main() -> int:
