@@ -53,8 +53,8 @@ SLOT = ['bash', 'tools/ops/heavy-slot.sh', 'konvejery-stranica', '--min-gb', '2'
 MOLODOJ = 60                                                                        # моложе, сек, — файл модели мог не дописаться
 NASTROJKA = os.path.join(HERE, 'konvejery.json')
 NOMER = re.compile(r'(?<!\d)(\d{4,6})_(\d{10,25})(?!\d)')
-VIDY = ('ok', 'proverka', 'brak', '?', 'net')
-SLOVA = {'ok': 'ГОДЕН', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НА ПРОВЕРКЕ', 'net': 'НЕТ МОДЕЛИ'}
+VIDY = ('ok', 'zhdet_dir', 'proverka', 'brak', '?', 'net')
+SLOVA = {'ok': 'ГОДЕН', 'zhdet_dir': 'ЖДЁТ ГЛАЗА ДИРЕКТОРА', 'proverka': 'НА ПРОВЕРКЕ', 'brak': 'БРАК', '?': 'НА ПРОВЕРКЕ', 'net': 'НЕТ МОДЕЛИ'}
 ITOG_SLOVOM = {'годен': 'ok', 'годна': 'ok', 'брак': 'brak', 'на проверке': 'proverka'}
 PEREPROVERKA = 'брак — перепроверяем новым правилом'                                # подпись брака, который директор не назвал настоящим (конвейер: `brak_podpis`)
 ODOBRYAYUT = ('директор', 'владелец')
@@ -661,7 +661,8 @@ def pokazat(t: dict) -> list[dict]:
 
 
 def vid_tovara(vidimye: list[dict]) -> str:
-    """Значок товара — три пометки: «годен», «брак» (и когда модель стоит криво), «на проверке»."""
+    """Значок товара: «годен» — только решение человека (P-064), «ждёт глаза директора» — программа ошибок не нашла, а человек не смотрел,
+    «брак» (и когда модель стоит криво), «на проверке»."""
     if not vidimye:
         return 'net'
     v = vidimye[-1]
@@ -673,7 +674,9 @@ def vid_tovara(vidimye: list[dict]) -> str:
         return 'ok'
     if v.get('krivo'):
         return 'brak'
-    return v['vid'] if v['vid'] in ('ok', 'brak') else 'proverka'
+    if v['vid'] == 'ok':                                              # паспорт gotovo или запись программы — это ещё не «годен»
+        return 'zhdet_dir'
+    return 'brak' if v['vid'] == 'brak' else 'proverka'
 
 
 def model_na_stranitsu(src: str, nomer: str, sha: str, out: str, kesh: list[str], szhimat: bool) -> str:
@@ -727,7 +730,7 @@ CSS = ('body{font:15px/1.4 system-ui,sans-serif;margin:auto;padding:10px;backgro
        '.tabs button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #999;border-radius:8px;background:#eee}.tabs button.on{background:#222;color:#fff}'
        '.sum{font-weight:600;margin:8px 0}.help{color:#555;font-size:13px}.row{background:#fff;border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}'
        '.h{display:flex;justify-content:space-between;gap:8px;align-items:center}.v{font-weight:700;border-radius:6px;padding:3px 10px;white-space:nowrap}'
-       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px;white-space:normal}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.why{margin:4px 0}'
+       '.v.ok{background:#cfc}.v.brak{background:#fcc}.v.q{background:#ffe9b0}.v.pere{background:#ffd9a0;font-size:12px;white-space:normal}.v.proverka{background:#cfe3ff}.v.net{background:#e5e5e5}.v.zhdet_dir{background:#e6d5ff;white-space:normal}.why{margin:4px 0}'
        '.pair{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}.foto{display:block;cursor:zoom-in}.foto img{display:block;width:360px;max-width:100%;height:auto;border-radius:6px}#big{position:fixed;inset:0;background:#000e;z-index:9;overflow:auto;cursor:zoom-out;display:flex}#big img{margin:auto;max-width:100vw;max-height:100vh}#big.full img{max-width:none;max-height:none}.ver{flex:1;min-width:300px}'
        '.mv{height:380px;background:#f1f1f1;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}'
        '.mv model-viewer{width:100%;height:100%}.alt{font:inherit;margin-top:6px;min-height:40px;padding:6px 12px}section{display:none}section.on{display:block}'
@@ -966,7 +969,7 @@ def chitat_spisok(put) -> list[str]:
 
 def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
-    out = dict(modelej=0, goden=0, brak=0, proverka=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
+    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
@@ -977,7 +980,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> d
             continue
         out['modelej'] += 1
         vid = (vidy or {}).get(n) or vid_tovara(vidimye)
-        vid = 'goden' if vid == 'ok' else 'brak' if vid == 'brak' else 'proverka'
+        vid = 'goden' if vid == 'ok' else vid if vid in ('brak', 'zhdet_dir') else 'proverka'
         out[vid] += 1
         if vid == 'proverka':
             chego = zhdet_chego(t)
@@ -1019,7 +1022,7 @@ def stroka_zhdet(zhdet: dict) -> str:
 
 
 def stroka_scheta(key: str, s: dict, vsego: int) -> str:
-    return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · брак {s["brak"]} · на проверке {s["proverka"]}{stroka_zhdet(s.get("zhdet") or {})} '
+    return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · ждёт глаза директора {s["zhdet_dir"]} · брак {s["brak"]} · на проверке {s["proverka"]}{stroka_zhdet(s.get("zhdet") or {})} '
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
             + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else ''))        # товары ждут денег прогона — обход должен это видеть
@@ -1128,7 +1131,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny')}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
-        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
+        telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · ждёт глаза директора {schet["zhdet_dir"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
                 + (f' · без модели {schet["net"]} (из них коробкой по размерам {len(korobki)})' if korobki else '')
                 + (f' · пересобрать {skrytye}' if skrytye else '') + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
@@ -1140,7 +1143,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
-            f'<div class=help>Обновлено {now} (Лондон). «Годен» и «брак» — по проверкам программы, если рядом нет решения человека. '
+            f'<div class=help>Обновлено {now} (Лондон). «Годен» — только решение директора или владельца; где программа ошибок не нашла, а человек не смотрел — «ждёт глаза директора». «Брак» — по проверкам программы, если рядом нет решения человека. '
             f'На каждый товар — одна последняя модель. Модель крутится сама; пальцем или мышью — повернуть.</div>'
             f'<div class=tabs>{"".join(knopki)}</div>{"".join(sekcii)}{S.VIEWER}{JS}</body></html>')
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))

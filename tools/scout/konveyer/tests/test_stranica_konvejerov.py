@@ -72,12 +72,12 @@ def modeli_ryada(r):
 
 def test_vse_modeli_i_brak_s_prichinoj(tmp_path):
     itog, html = sobrat(nastrojka(tmp_path), tmp_path)
-    assert itog['k1'] == {'ok': 1, 'proverka': 0, 'brak': 1, 'перепроверяем': 0, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog
+    assert itog['k1'] == {'ok': 0, 'zhdet_dir': 1, 'proverka': 0, 'brak': 1, 'перепроверяем': 0, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog
     assert itog['k2']['моделей'] == 1 and itog['k2']['proverka'] == 1 and itog['k3']['всего'] == 0
     assert all(f'Конвейер {i}' in html for i in (1, 2, 3)) and 'auto-rotate' in html
     b = ryad(html, BRAK)
     assert 'БРАК' in b and 'В модели дыра' in b and modeli_ryada(b) and 'foto/112923_1111111111111111.jpg' in b, b
-    assert 'ГОДЕН' in ryad(html, GOD)
+    assert 'ЖДЁТ ГЛАЗА ДИРЕКТОРА' in ryad(html, GOD) and 'ГОДЕН' not in ryad(html, GOD)      # паспорт gotovo без решения — не «годен» (P-064)
     assert 'Без модели — 1' in html and 'НЕТ МОДЕЛИ' in ryad(html, BEZ) and not modeli_ryada(ryad(html, BEZ))
     assert 'НА ПРОВЕРКЕ' in ryad(html, PROBA) and modeli_ryada(ryad(html, PROBA))              # модель из папки проб, паспорта нет
     for rel in modeli_ryada(b) + modeli_ryada(ryad(html, PROBA)):
@@ -469,3 +469,20 @@ def test_prinyataya_bez_postanovki_ne_ustupaet_brakovannoj_peredelke():
     assert [v['sha'] for v in vidimye] == ['a'] and SK.vid_tovara(vidimye) == 'proverka'
     SK.bez_postanovki(t)                                                                    # повторный проход принятие не теряет
     assert SK.pokazat(t)[0]['sha'] == 'a'
+
+
+@pytest.mark.parametrize('stroka_itoga, ok, zhdet', [(None, 0, 1), ({'itog': 'годен', 'kto': 'директор'}, 1, 0), ({'itog': 'годен'}, 0, 1),
+                                                     ({'itog': 'брак', 'kto': 'директор'}, 0, 0)])
+def test_goden_tolko_po_resheniyu_cheloveka(tmp_path, stroka_itoga, ok, zhdet):
+    """Паспорт с итогом gotovo: «годен» даёт только строка человека; без неё и по записи программы — «ждёт глаза директора» (директор 14.12)."""
+    n = nastrojka(tmp_path)
+    n['spisok'] = str(tmp_path / 'spisok.txt')
+    (tmp_path / 'spisok.txt').write_text(GOD + '\n', encoding='utf-8')
+    n['schet_papka'] = str(tmp_path / 'schet')
+    if stroka_itoga:
+        smotreli = tmp_path / 'progon-1' / GOD.replace(':', '_') / 'glb_syroy.glb'              # строка человека называет модель, о которой судит
+        stroki(tmp_path / 'itogi.jsonl', {'nomer': GOD, 'glb': str(smotreli), **stroka_itoga})
+    itog, html = sobrat(n, tmp_path)
+    assert (itog['k1']['ok'], itog['k1']['zhdet_dir']) == (ok, zhdet), itog['k1']
+    assert f'годен {ok} · ждёт глаза директора {zhdet} · брак' in (tmp_path / 'schet' / 'schet.txt').read_text(encoding='utf-8').split('\n')[0]
+
