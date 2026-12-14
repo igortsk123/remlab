@@ -398,7 +398,19 @@ class ZapuskNetSalad(Zapusk):
         return 1
 
 
-def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path):
+def test_chasti_v_zamene_vyklyucheny_zhdut_salad(tmp_path):
+    """Настройки из репозитория: образ частей 17 ГБ на Clore не встаёт — заказа нет, товар ждёт Salad (директор 14.12)."""
+    t, z, stroki, log = _tovar(tmp_path), ZapuskNetSalad(), [], []
+    kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append)
+    r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=log.append, shag='chasti'))[t.nomer]
+    assert r.status == 'ne_provereno' and not r.chisla.get('vzamen') and not stroki, r
+    assert not any(str(c).endswith('clore_driver.py') for cmd in z.vyzovy for c in cmd), z.vyzovy
+    assert 'для «chasti» выключена' in '\n'.join(log)
+    assert 'chasti' not in VZ.vzamen_shagi() and {'gen', 'forma_t2'} <= set(VZ.vzamen_shagi())
+
+
+def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path, monkeypatch):
+    monkeypatch.setattr(VZ, 'vzamen_shagi', lambda: ['gen', 'forma_t2', 'chasti'])      # сама дорога жива — для лёгкого образа
     t, z, stroki = _tovar(tmp_path), ZapuskNetSalad(), []
     kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append, ploshchadka='clore')   # `ploshchadka` к3/к4 — про покраску
     out = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))

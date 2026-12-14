@@ -21,6 +21,12 @@ def bez_mashiny(rez) -> bool:
     return rez is not None and rez.status != 'proshla' and bool(PM.NET_MASHINY.search(rez.prichina or ''))
 
 
+def vzamen_shagi() -> list:
+    """Какие пакетные шаги уходят на Clore сами (rules/clore.json `vzamen_shagi`). Части выключены, пока образ 17 ГБ там не встаёт (директор 14.12)."""
+    from . import shag_gen as G
+    return list(G.nastrojki_ploshchadki('clore').get('vzamen_shagi', list(KLYUCHI)))
+
+
 def porog_usd() -> float:
     from . import shag_gen as G            # здесь, а не сверху: run.py грузят и на ноде Salad, где кода gen нет
     return float(G.nastrojki_ploshchadki('clore')['koshelek_min_usd'])
@@ -69,20 +75,23 @@ PODMENY = ('zapusk', 'chasti_zapusk')                                    # по�
 def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print, shag: str = 'gen') -> dict:
     """`otvet` — {номер: Rezultat} первого вызова шага `shag`. → он же; товары без машины Salad заменены ответом того же пакетного шага на Clore."""
     try:
-        return _zamenit(f_paket, tovary, kontekst, otvet, log, KLYUCHI[shag])
+        return _zamenit(f_paket, tovary, kontekst, otvet, log, shag)
     except Exception as e:  # noqa: BLE001 — сбой замены не стирает уже оплаченные ответы Salad
         log(f'   ❗ замена на Clore не прошла: {type(e).__name__}: {str(e)[:150]}')
         return otvet
 
 
-def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, klyuch: str) -> dict:
-    dop = kontekst.dop or {}
+def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> dict:
+    dop, klyuch = kontekst.dop or {}, KLYUCHI[shag]
     if kontekst.suho or str(dop.get(klyuch) or '') == 'clore':
         return otvet
     if any(dop.get(k) for k in PODMENY) and 'koshelek_clore' not in dop:    # настоящих машин при подменном драйвере не заказывают
         return otvet
     idut = [t for t in tovary if bez_mashiny(otvet.get(t.nomer))]
     if not idut:
+        return otvet
+    if shag not in vzamen_shagi():
+        _zapisat(kontekst, log, f'Salad машину не дал; замена на Clore для «{shag}» выключена (rules/clore.json vzamen_shagi) — товаров ждёт Salad: {len(idut)}')
         return otvet
     porog = porog_usd()
     try:
