@@ -596,6 +596,14 @@ def test_vidimaya_ploschad_kuba():
     assert C.vidimaya_ploshchad(final, np.full(12, 0.5), ()) is None
 
 
+def test_na_foto_tusklyj_ne_po_ottenku():
+    """Приёмка 14.12: тусклая серо-бурая каша (насыщенность 11) «совпадала» оттенком с мелким декором фото и проходила. У почти серого оттенок случаен — брак."""
+    px = np.vstack([lab_cloud([80, 1, 3], 9500, 1.0), lab_cloud([28, 3, 11], 500, 1.0)])
+    lab = np.vstack([lab_cloud([80, 1, 3], 900, 1.0), lab_cloud([46, 3, 11], 100, 1.0)])
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), px, RULES)
+    assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':
