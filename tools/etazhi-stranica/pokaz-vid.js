@@ -116,7 +116,7 @@
     };
   }
 
-  // Камера, которой нарисован кадр окна комнаты (нужна прогулке), — тем же крючком three
+  // Камера, которой нарисован кадр окна комнаты, — тем же крючком three: нужна прогулке и фото «как на экране»
   var kadr = null;
   function slushat(r) {
     var f = r.render;
@@ -126,6 +126,51 @@
       if (cam && cam.isPerspectiveCamera && el.clientHeight && Math.abs(cam.aspect - el.clientWidth / el.clientHeight) < 0.02) kadr = {cam: cam, el: el};
       return f.apply(this, arguments);
     };
+  }
+
+  // ФОТО ПО КНОПКЕ «КАК НА ЭКРАНЕ» (TG 3365/3418)
+  function kameraEkrana() {                                 // формат службы рендера: метры, оси three (x, высота, план_y)
+    if (!kadr || !kadr.el.isConnected || !kadr.el.clientWidth) return null;
+    var c = kadr.cam, m = c.matrixWorld.elements;
+    function okr(x) { return Math.round(x * 10000) / 10000; }
+    function os(i, z) { var l = Math.hypot(m[i], m[i + 1], m[i + 2]) || 1; return [okr(z * m[i] / l), okr(z * m[i + 1] / l), okr(z * m[i + 2] / l)]; }
+    return {pos: [okr(m[12]), okr(m[13]), okr(m[14])], dir: os(8, -1), up: os(4, 1), vfov: okr(c.getEffectiveFOV()), w: kadr.el.clientWidth, h: kadr.el.clientHeight,
+      off_y: c.view && c.view.enabled ? okr(c.view.offsetY / c.view.fullHeight) : 0};
+  }
+  window.pokazKamera = kameraEkrana;
+
+  // Оболочке — «комнату меняли» (замена или перестановка; до этого кнопки 📷 нет) и «здесь фото возможно»: сервер снимает
+  // комнату, где каждый предмет — товар из данных (ковёр, картину и зеркало берёт из варианта); кухню и санузел — пока нет
+  var byloRasst = {}, soobshcheno = '';
+  function podpis() {
+    return items.map(function (it) { var k = skuOf(it) || {}; return [k.sid || k.pid || k.msid || '', Math.round(it.x), Math.round(it.y), Math.round(it.rot || 0)].join(':'); }).join('|');
+  }
+  function mozhnoSnyat() {
+    return items.length > 0 && items.every(function (it) { var k = skuOf(it) || {}; return !!(k.sid || k.pid) || /ков[её]р|картин|зеркал/i.test(it.role); });
+  }
+  function zapomnit() { var v = allVariants()[cur], kom = v && roomIdOf(v); if (kom && byloRasst[kom] == null) byloRasst[kom] = podpis(); }
+  function snimatMozhno() {
+    if (!okno() || typeof VW === 'undefined' || VW.mode !== 'walk' || !kameraEkrana()) return;
+    var v = allVariants()[cur];
+    if (!v) return;
+    zapomnit();
+    var m = {type: 'snimat', komnata: roomIdOf(v), izm: podpis() !== byloRasst[roomIdOf(v)], mozhno: mozhnoSnyat()}, s = JSON.stringify(m);
+    if (s !== soobshcheno) { soobshcheno = s; window.parent.postMessage(m, location.origin); }
+  }
+  function zakazFoto(komnata) {                             // что и откуда видно — оболочке; заказ и ожидание ведёт она
+    var body = null;
+    try {
+      var v = allVariants()[cur], cam = kameraEkrana();
+      if (v && roomIdOf(v) === komnata && cam && okno()) {
+        body = vwRenderReq();                               // расстановка — той же функцией, что у кнопки самой страницы
+        delete body.cams;
+        body.set = 'pokaz';
+        body.live_cam = cam;
+        var pol = devFloor();                              // пол с экрана (тот же, что отдан живой сцене): без него фото снималось бы с полом по умолчанию
+        if (pol) body.floor = pol;
+      }
+    } catch (e) { body = null; }
+    window.parent.postMessage({type: 'zakaz-foto', komnata: komnata, body: body}, location.origin);
   }
 
   // ПРОГУЛКА (владелец TG 3361): мягко пульсирующая точка на полу в другом конце комнаты — «сюда можно тапнуть»; человек тапнул
@@ -376,6 +421,7 @@
     var i = variantOf(d.komnata);
     if (i < 0) return false;
     vwOpenVariant(i);
+    zapomnit();                                             // как было до первой замены
     var it = items.find(function (x) { return baseRole(x.role) === d.tip; });
     var p = (byRoom(D.feeds, d.tip) || []).find(function (x) { return String(x.msid) === String(d.msid); });
     if (!it || !p) return false;
@@ -397,7 +443,8 @@
     if (e.origin !== location.origin || e.source !== window.parent || !d) return;
     if (d.type === 'zamena') zamena.push(d);
     else if (d.type === 'otdelka') otdelka.push(d);
-    else if (d.type === 'foto') foto = String(d.komnata || '');
+    else if (d.type === 'foto') foto = String(d.komnata || '');          // боевой тур: снимает сама страница
+    else if (d.type === 'snimok') zakazFoto(String(d.komnata || ''));    // показ: расстановку и камеру — оболочке
     else if (d.type === 'podbor') podbor = {komnata: String(d.komnata || ''), msid: String(d.msid || ''), popytki: 0};
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
@@ -553,6 +600,7 @@
     }
     if (!sdannymi) sverit();
     okna(); podobrat();
+    if (!sdannymi) snimatMozhno();                         // боевой тур снимает своим путём — ему это не нужно
     otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
     if (zamena.length) {
       spiski = {};                                          // товар заменили — список моделей считаем заново
@@ -563,7 +611,7 @@
       return;
     }
     show();
-    // «Сделать фото» — той же функцией, что кнопка страницы, когда окно этой комнаты уже открыто
+    // боевой тур: «Сделать фото» — той же функцией, что кнопка страницы, когда окно этой комнаты уже открыто
     if (foto && foto === want.komnata && want.vid === 'interyer' && okno() && typeof vwRealistic === 'function') {
       foto = '';
       if (TRIAL() && !trPhotoHere()) vwMode('photo');      // размеры не подтверждены — страница не снимает и сама пишет, что фото ещё нет
