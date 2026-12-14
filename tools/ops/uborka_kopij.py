@@ -43,7 +43,8 @@ def pravila(path: str) -> dict:
     with open(path, encoding='utf-8') as f:
         r = json.load(f)['uborka']                  # нет раздела — ошибка: пороги не выдумываем
     return {'starshe_h': float(r['starshe_h']), 'pytest_starshe_h': float(r['pytest_starshe_h']), 'pytest_korni': list(r['pytest_korni']),
-            'zhurnal': os.path.expanduser(r['zhurnal']), 'base': r.get('base') or 'origin/main'}
+            'zhurnal': os.path.expanduser(r['zhurnal']), 'base': r.get('base') or 'origin/main',
+            'ne_trogat': list(r['ne_trogat']), 'skripty_progonov': list(r['skripty_progonov']), 'korni_zadach': list(r['korni_zadach'])}
 
 
 def sluzhby() -> str:
@@ -62,6 +63,41 @@ def sluzhby() -> str:
     except (OSError, subprocess.TimeoutExpired):
         pass
     return '\n'.join(teksty).replace('%h', os.path.expanduser('~'))
+
+
+def skripty(p: dict) -> str:
+    """Тексты скриптов живых прогонов (два уровня): копия, названная там, нужна прогону, даже если сейчас он стоит."""
+    teksty = []
+    for k in p.get('skripty_progonov', []):
+        k = os.path.expanduser(k)
+        for f in glob.glob(k + '/*') + glob.glob(k + '/*/*'):
+            if f.endswith(('.sh', '.py')) and os.path.isfile(f) and os.path.getsize(f) < 1 << 20:
+                with open(f, encoding='utf-8', errors='ignore') as h:
+                    teksty.append(h.read())
+    return '\n'.join(teksty).replace('$HOME', os.path.expanduser('~')).replace('~/', os.path.expanduser('~') + '/')
+
+
+def papka_zadachi(put: str, p: dict) -> str | None:
+    """Папка задачи или прогона — первый уровень под корнем рабочих папок (`uborka.korni_zadach`)."""
+    for k in p.get('korni_zadach', []):
+        k = os.path.realpath(os.path.expanduser(k))
+        if put.startswith(k + '/'):
+            return os.path.join(k, put[len(k) + 1:].split('/')[0])
+    return None
+
+
+def zhivoj_progon(put: str, vetka: str, p: dict, snap: list) -> tuple[str, str]:
+    """Живые прогоны и сегодняшние задачи (`uborka.ne_trogat`, {segodnya} — сегодняшняя дата) и папки задач, где кто-то сейчас работает."""
+    real = os.path.realpath(put)
+    gde = f'{put} {real} {vetka}'.casefold()
+    for shablon in p.get('ne_trogat', []):
+        if shablon.replace('{segodnya}', time.strftime('%Y%m%d')).casefold() in gde:
+            return 'живой прогон или задача сегодняшнего дня', shablon
+    for z in {papka_zadachi(os.path.abspath(put), p), papka_zadachi(real, p)} - {None, put, real}:
+        kto = LA.held_in(z, snap)
+        if kto:
+            return 'живой процесс в папке задачи', kto
+    return '', ''
 
 
 def cennoe_vnutri(put: str, big_mb: float = 200) -> str:
@@ -109,10 +145,13 @@ def pochemu_ostavit(repo: str, w: dict, p: dict, snap: list, v_sluzhbah: str, no
     if any(s == real or s.startswith(real + '/') for s in svoi):
         return 'из неё запущен скрипт', ''
     if any(x + k in v_sluzhbah for x in {put, real} for k in ('/', ' ', '\n', '"', "'")) or v_sluzhbah.endswith((put, real)):
-        return 'названа в службе или кроне', ''
+        return 'названа в службе, кроне или скрипте прогона', ''
     kto = LA.held_in(put, snap)
     if kto:
         return 'процесс внутри', kto
+    prichina, podrobno = zhivoj_progon(put, w.get('branch', ''), p, snap)
+    if prichina:
+        return prichina, podrobno
     head = w.get('HEAD', '')
     if WP.git(repo, 'merge-base', '--is-ancestor', head, p['base']).returncode != 0:
         return 'коммиты ещё не в main', ''
@@ -154,11 +193,18 @@ def pytest_papki(p: dict, snap: list, now: float) -> list[str]:
         if real in vidennye or not os.path.isdir(real) or NIKOGDA.search(real) or blok1.hranit(real):
             continue
         vidennye.add(real)
-        for e in sorted(os.scandir(real), key=lambda e: e.path):
-            if not e.is_dir(follow_symlinks=False) or LA.held_in(e.path, snap):
+        try:
+            vnutri = sorted(os.scandir(real), key=lambda e: e.path)
+        except FileNotFoundError:
+            continue
+        for e in vnutri:
+            try:
+                if not e.is_dir(follow_symlinks=False) or LA.held_in(e.path, snap) or zhivoj_progon(e.path, '', p, snap)[0]:
+                    continue
+                if WP.newest_write(e.path, floor=porog) < porog and not LA.hunyuan_in(e.path):
+                    out.append(e.path)
+            except FileNotFoundError:      # pytest сам прореживает старые прогоны: папка исчезла, пока смотрели
                 continue
-            if WP.newest_write(e.path, floor=porog) < porog and not LA.hunyuan_in(e.path):
-                out.append(e.path)
     return out
 
 
@@ -173,12 +219,15 @@ def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list 
         return 2
     now = time.time()
     snap = LA.proc_snapshot('/proc', None, holders=True) if snap is None else snap
-    v_sluzhbah = sluzhby() if v_sluzhbah is None else v_sluzhbah
+    v_sluzhbah = (sluzhby() if v_sluzhbah is None else v_sluzhbah) + '\n' + skripty(p)
     ostavleny, chto_menyali, snyato, mb, otkazy = {}, {}, 0, 0, 0
     kopii = WP.list_worktrees(repo)[1:]
     for w in kopii:
         put = w['worktree']
-        prichina, podrobno = pochemu_ostavit(repo, w, p, snap, v_sluzhbah, now)
+        try:
+            prichina, podrobno = pochemu_ostavit(repo, w, p, snap, v_sluzhbah, now)
+        except FileNotFoundError as e:     # копию или файл в ней убрали, пока смотрели: в этот раз не трогаем
+            prichina, podrobno = 'изменилась по ходу проверки', str(e)
         if prichina:
             ostavleny[prichina] = ostavleny.get(prichina, 0) + 1
             if prichina == 'есть изменённые файлы':
@@ -206,7 +255,10 @@ def ubrat(repo: str, primenit: bool, p: dict, fetch: bool, out=None, snap: list 
         snyato += 1
         mb += razmer
     papki, pmb = pytest_papki(p, snap, now), 0
-    for d in papki:
+    for d in list(papki):
+        if not os.path.isdir(d):
+            papki.remove(d)
+            continue
         razmer = WP.size_mb(d)
         if primenit:
             shutil.rmtree(d, ignore_errors=True)

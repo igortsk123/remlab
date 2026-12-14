@@ -86,7 +86,7 @@ def test_snimaet_tolko_bezopasnoe(stend):
     assert rc == 0 and f'снял бы {vlitaya}' in out and out.count('снял бы /') == 1, out
     assert vlitaya.is_dir()                                        # сухой режим ничего не трогает
     for slovo in ('коммиты ещё не в main 1', 'есть изменённые файлы 1', 'есть неотслеживаемые файлы 1', 'ценное среди игнорируемых 2',
-                  'защита: имя пути 1', 'процесс внутри 1', 'названа в службе или кроне 1', 'моложе 48 ч 1'):
+                  'защита: имя пути 1', 'процесс внутри 1', 'названа в службе, кроне или скрипте прогона 1', 'моложе 48 ч 1'):
         assert slovo in out, (slovo, out)
 
     rc, out = pusk(True, snap, sluzhby)
@@ -121,6 +121,46 @@ def test_pytest_papki(stend):
     assert (koren / 'pytest-1').is_dir()
     rc, out = pusk(True, snap)
     assert rc == 0 and not (koren / 'pytest-1').exists() and (koren / 'pytest-2').is_dir() and (koren / 'pytest-3').is_dir(), out
+
+
+def test_papka_ischezla_po_hodu(stend, monkeypatch):
+    tmp, repo, p, kopiya, pusk = stend
+    koren = tmp / 'tmp' / 'pytest-of-u'
+    for imya in ('pytest-1', 'pytest-2'):
+        (koren / imya).mkdir(parents=True)
+    sostarit(koren)
+    kopiya('propala')
+    nastoyashchaya = U.WP.newest_write
+
+    def propala(path, floor):
+        if os.path.basename(path) in ('pytest-1', 'propala'):
+            raise FileNotFoundError(path)
+        return nastoyashchaya(path, floor)
+
+    monkeypatch.setattr(U.WP, 'newest_write', propala)
+    sostarit(tmp / 'propala')
+    rc, out = pusk(True)
+    assert rc == 0 and (koren / 'pytest-1').is_dir() and not (koren / 'pytest-2').exists(), out
+    assert 'изменилась по ходу проверки 1' in out and (tmp / 'propala').is_dir(), out
+
+
+def test_zhivye_progony(stend):
+    tmp, repo, p, kopiya, pusk = stend
+    (tmp / 'logs' / 'konveyer-75').mkdir(parents=True)
+    (tmp / 'logs' / 'T-1').mkdir()
+    po_imeni = kopiya('konveyer-75-wt')
+    po_vetke = kopiya('staroe-imya', f"t-{time.strftime('%Y%m%d')}-x")
+    v_skripte = kopiya('kod-progona')
+    (tmp / 'logs' / 'konveyer-75' / 'pusk.sh').write_text(f'cd {v_skripte} && python3 x.py\n')
+    v_zadache = kopiya('logs/T-1/wt')
+    svobodnaya = kopiya('svobodnaya')
+    for d in (po_imeni, po_vetke, v_skripte, v_zadache, svobodnaya):
+        sostarit(d)
+    p.update(ne_trogat=['konveyer-75', 't-{segodnya}'], skripty_progonov=[str(tmp / 'logs' / 'konveyer-75')], korni_zadach=[str(tmp / 'logs')])
+    snap = [{'pid': 1, 'cwd': str(tmp / 'logs' / 'T-1'), 'cmd': 'bash', 'fds': [], 'pypath': [], 'holder': False}]
+    rc, out = pusk(True, snap)
+    assert rc == 0 and not svobodnaya.exists() and all(d.is_dir() for d in (po_imeni, po_vetke, v_skripte, v_zadache)), out
+    assert 'живой прогон или задача сегодняшнего дня 2' in out and 'живой процесс в папке задачи 1' in out, out
 
 
 def test_krupnyj_ignoriruemyj_fajl(tmp_path, monkeypatch):
