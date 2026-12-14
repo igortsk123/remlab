@@ -43,6 +43,9 @@ SID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 ID_RE = re.compile(r'^[0-9A-Za-z_.:\-]{1,80}$')
 PID_RE = re.compile(r'^p1:[0-9a-f]{24}$')     # публичный ключ товара тура (`trial_bundle.pid_of`); в `sid`/`msid` он не попадает никогда
 CAM_NAMES = ('C1', 'C2')
+LIVE_SLACK_M = 0.5           # камера «с экрана» дальше полуметра за стеной — не отсюда: отказ
+LIVE_PAD_M = 0.03            # ближе к стене (и за ней — проём двери) камеру ставим внутрь, как все камеры сервера: иначе кадр «из-за стены»
+LIVE_RATIO = (0.4, 2.5)      # ширина/высота холста (otvet-49)
 
 
 class SnapshotError(Exception):
@@ -332,6 +335,63 @@ def _cam(raw, room: dict) -> dict:
     return out
 
 
+FLOOR_MAPS = ('baseColorUrl', 'baseColorLiteUrl', 'normalUrl', 'roughnessUrl', 'aoUrl')
+FLOOR_URL = re.compile(r'/flat3d/materials/[a-z0-9-]{2,80}\.(?:webp|jpg|png)\Z')
+
+
+def _floor(raw) -> dict:
+    """Пол «как на экране» (директор 14.12): материал, который стоит в живой сцене. От страницы берём только карты из папки материалов сайта
+    (файл есть у нас) и числа в пределах — всё остальное отбрасываем."""
+    bad = lambda: SnapshotError(422, 'bad_floor', 'Расстановка не принята: пол задан неверно. Обновите страницу.', 'The layout was not accepted: the floor is invalid.')  # noqa: E731
+    if not isinstance(raw, dict) or not re.fullmatch(r'[a-z0-9-]{2,60}', str(raw.get('id') or '')) or not raw.get('baseColorUrl'):
+        raise bad()
+    tile = raw.get('tileCm')
+    if not isinstance(tile, list) or len(tile) != 2 or not re.fullmatch(r'#[0-9a-fA-F]{6}', str(raw.get('colorHex') or '')):
+        raise bad()
+    out = {'id': str(raw['id']), 'titleRu': 'Пол', 'titleEn': 'Floor', 'colorHex': str(raw['colorHex']).lower(),
+           'roughness': _num(raw.get('roughness', 0.7), 0, 1, 'floor.roughness', 3), 'metalness': _num(raw.get('metalness', 0), 0, 1, 'floor.metalness', 3),
+           'tileCm': [_num(x, 20, 400, 'floor.tileCm', 1) for x in tile]}
+    for key in FLOOR_MAPS:
+        url = raw.get(key)
+        if url is None:
+            continue
+        if not isinstance(url, str) or not FLOOR_URL.match(url) or not SI.public_file(url):
+            raise bad()
+        out[key] = url
+    return out
+
+
+def _live_cam(raw, room: dict) -> dict:
+    """КАМЕРА «КАК НА ЭКРАНЕ» (T-20261214, TG 3365; формат — `window.liveCamera`, читает `render_cycles.py --live-cam`): положение и направления в метрах осей three
+    (x, высота, план_y), вертикальный угол, холст в CSS-пикселях, `off_y` — сдвиг видимого окна вниз долей высоты. Есть она — кадр один, C1."""
+    def bad():
+        return SnapshotError(422, 'bad_cams', 'Расстановка не принята: ракурс с экрана не распознан.', 'The layout was not accepted: the on-screen view could not be read.')
+    if not isinstance(raw, dict):
+        raise bad()
+
+    def vec(key):
+        v = raw.get(key)
+        if not isinstance(v, list) or len(v) != 3:
+            raise bad()
+        return [_num(x, -1000, 1000, 'live_cam.' + key, 4) for x in v]
+    w_m, d_m = float(room['w']) / 100.0, float(room['d']) / 100.0
+    pos = vec('pos')
+    if not (-LIVE_SLACK_M <= pos[0] <= w_m + LIVE_SLACK_M and 0.2 <= pos[1] <= 3.5 and -LIVE_SLACK_M <= pos[2] <= d_m + LIVE_SLACK_M):
+        raise bad()
+    pos = [round(min(max(pos[0], LIVE_PAD_M), w_m - LIVE_PAD_M), 4), pos[1], round(min(max(pos[2], LIVE_PAD_M), d_m - LIVE_PAD_M), 4)]
+    dirv, up = vec('dir'), vec('up')
+    if sum(x * x for x in dirv) < 0.25 or sum(x * x for x in up) < 0.25:
+        raise bad()
+    # единичная длина: иначе большие числа раздувают строку камеры и машина рендера отвергнет задание, которое процессор снял бы (otvet-51 §1 б)
+    dirv, up = ([round(x / sum(c * c for c in v) ** 0.5, 4) + 0.0 for x in v] for v in (dirv, up))
+    off = raw.get('off_y')
+    w, h = int(_num(raw.get('w'), 64, 2048, 'live_cam.w', 0)), int(_num(raw.get('h'), 64, 2048, 'live_cam.h', 0))
+    if not LIVE_RATIO[0] <= w / h <= LIVE_RATIO[1]:
+        raise bad()
+    return {'pos': pos, 'dir': dirv, 'up': up, 'vfov': _num(raw.get('vfov'), 20, 120, 'live_cam.vfov', 2), 'w': w, 'h': h,
+            'off_y': _num(0 if off is None else off, -0.5, 0.5, 'live_cam.off_y', 4)}
+
+
 def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     """Запрос страницы + данные → снимок: {'v', 'source', 'scene_hash', 'key', 'variant' (всё для сборки сцены), 'brief' (что в хеше)}.
     Отказ — `SnapshotError`. Данные не меняются."""
@@ -343,7 +403,7 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
     room = room_of(data, base)
     if not (room.get('w') and room.get('d')):
         raise SnapshotError(409, 'not_ready', 'Данные комнаты неполные.', 'The room data is incomplete.')
-    if source == 'trial':                                # у /demo всё это кладёт сборка витрины, у тура — никто
+    if source in ('trial', 'pokaz'):                    # у /demo всё это кладёт сборка витрины, у тура и страницы показа — никто
         room = dress_tour_room(room)
     if req.get('room_id') is not None and req['room_id'] != (base.get('room_id') or 'living'):
         raise SnapshotError(409, 'stale', 'Кадры сняты в другой комнате. Откройте эту комнату заново.',
@@ -364,16 +424,22 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
         raise SnapshotError(422, 'bad_snapshot', 'Расстановка не принята: число предметов вне допустимого.',
                             'The layout was not accepted: the number of items is out of range.')
     items = [_item(r, base_items, roles, skus, room, pids) for r in raw_items]
+    live = None if req.get('live_cam') is None else _live_cam(req['live_cam'], room)
+    floor = _floor(req['floor']) if live and req.get('floor') is not None else None      # только фото «как на экране»: у прочих заказов всё как было
     raw_cams = req.get('cams')
-    if raw_cams is None:
-        raw_cams = [c for c in base.get('cams') or [] if c.get('name') in CAM_NAMES]
-    if not isinstance(raw_cams, list) or len(raw_cams) != 2:
-        raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
-                            'The layout was not accepted: two views, C1 and C2, are required.')
-    cams = sorted((_cam(c, room) for c in raw_cams), key=lambda c: c['name'])
-    if [c['name'] for c in cams] != list(CAM_NAMES):
-        raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
-                            'The layout was not accepted: two views, C1 and C2, are required.')
+    if live:                                             # один кадр «как на экране»: `cams` запроса не нужны
+        hfov = math.degrees(2 * math.atan(math.tan(math.radians(live['vfov']) / 2) * live['w'] / live['h']))
+        cams = [{'name': 'C1', 'x': round(live['pos'][0] * 100, 1), 'y': round(live['pos'][2] * 100, 1), 'rot': 0.0, 'fov': round(hfov, 1), 'live': live}]
+    else:
+        if raw_cams is None:
+            raw_cams = [c for c in base.get('cams') or [] if c.get('name') in CAM_NAMES]
+        if not isinstance(raw_cams, list) or len(raw_cams) != 2:
+            raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
+                                'The layout was not accepted: two views, C1 and C2, are required.')
+        cams = sorted((_cam(c, room) for c in raw_cams), key=lambda c: c['name'])
+        if [c['name'] for c in cams] != list(CAM_NAMES):
+            raise SnapshotError(422, 'bad_cams', 'Расстановка не принята: нужны два ракурса C1 и C2.',
+                                'The layout was not accepted: two views, C1 and C2, are required.')
     decor = copy.deepcopy(base.get('decor') or [])
     decor = [_bez_dalnego_foto(d) for d in decor]
     # состав хеша: всё, что меняет картинку; данные декора — по составу (товар и места), сборка данных — отдельным полем
@@ -386,17 +452,18 @@ def canonicalize(data: dict, req: dict, source: str = 'demo') -> dict:
              'decor': sorted(({'role': d.get('role'), 'sid': (d.get('sku') or {}).get('sid'), 'strategy': d.get('strategy'),
                                'place': d.get('place'), 'look': d.get('look'), **_pid_in_hash(d.get('sku') or {}), **_sku_inputs(d.get('sku') or {}, mesh=False)} for d in decor),
                              key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False)),
-             'cams': cams, 'env': SI.env_sha()}
+             'cams': cams, 'env': SI.env_sha(), **({'floor': floor} if floor else {})}
     scene_hash = hashlib.sha256(json.dumps(brief, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
     variant = {k: copy.deepcopy(v) for k, v in base.items() if k not in ('items', 'decor', 'cams')}
-    variant.update(items=items, decor=decor, cams=cams)
+    variant.update(items=items, decor=decor, cams=cams, **({'floor': floor} if floor else {}))      # дампер берёт пол отсюда (`demo_scene_dump.mjs`)
     sr = (data.get('rules') or {}).get('soft_roles')
     rules = {'soft_roles': sr} if isinstance(sr, list) else {}
     # КЛЮЧ ПО КОМНАТЕ (T-20261118-04/16/1): вход рендера v2 — отпечаток сцены этой комнаты без метки выкладки и правил экрана (`render_input.py`).
     # Включён `RENDER_KEY_V2` — `scene_hash` и есть этот отпечаток (его видят задания, кэш подготовки, meta); выключен — прежний `scene_hash`, v2 лежит рядом (`scene_digest`).
     fi = RI.build(room, variant, cams, rules)
     return {'v': SNAPSHOT_VERSION, 'source': source, 'scene_hash': fi['digest'] if RI.v2_on() else scene_hash, 'legacy_hash': scene_hash, 'scene_digest': fi['digest'],
-            'frame_inputs': {k: fi[k] for k in ('schema', 'scene', 'assets', 'missing')}, 'variant': variant, 'room': dict(room), 'brief': brief, 'rules': rules}
+            'frame_inputs': {k: fi[k] for k in ('schema', 'scene', 'assets', 'missing')}, 'variant': variant, 'room': dict(room), 'brief': brief, 'rules': rules,
+            **({'live_cam': live} if live else {})}
 
 
 def synthetic_data(data: dict, snap: dict) -> dict:

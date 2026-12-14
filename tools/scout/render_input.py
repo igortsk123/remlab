@@ -130,7 +130,8 @@ def _entry(o: dict) -> dict:
 
 def scene_of(room: dict, variant: dict, cams: list, rules: dict | None = None) -> dict:
     sr = (rules or {}).get('soft_roles')
-    return {'room': {k: v for k, v in (room or {}).items() if k not in ROOM_DROP}, 'style': variant.get('style') or '',
+    return {**({'floor': variant['floor']} if variant.get('floor') else {}),      # нет поля — отпечаток прежний
+            'room': {k: v for k, v in (room or {}).items() if k not in ROOM_DROP}, 'style': variant.get('style') or '',
             'items': [_entry(i) for i in variant.get('items') or []], 'decor': [_entry(d) for d in variant.get('decor') or []],
             'cams': cams, 'soft_roles': sr if isinstance(sr, list) else None}
 
@@ -209,6 +210,9 @@ def assets_of(scene: dict) -> list:
     ft = ((((room.get('finish') or {}).get('floor') or {}).get('tex')) or {}).get('src')       # фактура пола ночной сборки: `draft_render._floor_image` берёт её с диска
     if isinstance(ft, str) and re.fullmatch(r'[a-z0-9-]{2,60}\.(?:webp|jpg|png)', ft) and once(('mat', ft)):
         _asset('material-map', f'material:{ft}', SI.public_file(f'flat3d/materials/{ft}'), out)
+    for key, v in (scene.get('floor') or {}).items():                          # пол «как на экране»: карты читают и дампер, и Blender
+        if key.endswith('Url') and once(('mat', os.path.basename(v))):
+            _asset('material-map', f'material:{os.path.basename(v)}', SI.public_file(v), out)
     # материалы отделки: записи finish-wall / finish-floor и акцентной стены стиля + их карты
     mats = {m.get('id'): m for m in (_data_json('materials.json').get('materials') or []) if isinstance(m, dict)}
     base = str(_data_json('materials.json').get('baseUrl') or '/flat3d/materials/')

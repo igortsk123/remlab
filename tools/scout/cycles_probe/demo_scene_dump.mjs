@@ -176,7 +176,7 @@ try { const body = await new Promise((res, rej) => https.get({ host: REMOTE, pat
 }
 tr('rt_meshes_fetch');
 const lite = extra.lite === '1';       // телефон: LITE_QUALITY, лёгкие карты
-const sceneArgs = { prof: process.env.DUMP_PROF === '1', room, items: v.items, decor, base: `http://127.0.0.1:${port}/demo/`, runtime, lite, cams: v.cams || [], style: v.style, settle: extra.settle !== '0', persist: PERSIST };
+const sceneArgs = { prof: process.env.DUMP_PROF === '1', room, items: v.items, decor, base: `http://127.0.0.1:${port}/demo/`, runtime, lite, cams: v.cams || [], style: v.style, floor: v.floor, settle: extra.settle !== '0', persist: PERSIST };
 // DUMP_CPUPROF=<папка>: профиль JS страницы за сборку сцены (CDP Profiler, .cpuprofile) — разбор «что внутри `syncObjects`», на заказ не влияет
 let cdp = null;
 if (process.env.DUMP_CPUPROF) {

@@ -15,6 +15,16 @@ const camOk = (x: Shot) => !x.bad;   // в странице — `shotCamOk(x, v.
 const pick = (list: Shot[], cam = "C1") => realPubPick(list, "S-now", "set1", cam, camOk)?.url ?? null;
 const sh = (url: string, o: Partial<Shot>): Shot => ({ url, quality: "realistic", vid: "set1", camera: "C1", ts: 1, ...o });
 
+describe("«Улучшить фото» — только когда есть что улучшать", () => {
+  const kind = (improveSrc: unknown) => (new Function("VW", "VJ", "vwPhotoKind", "vwImproveSrc", "TRIAL", "trPhotoHere", "vwSlotsOpen", "vwRealShots",
+    `${src.slice(src.indexOf("function vwCtaKind("), src.indexOf("function vwCtaUi("))};return vwCtaKind();`) as (...a: unknown[]) => string)(
+    { mode: "photo" }, { job: null }, () => "render", () => improveSrc, () => false, () => true, () => false, () => []);
+  it("у фото «как на экране» кадр один — кнопки нет; два кадра рендера — есть", () => {
+    expect(kind(null)).toBe("");
+    expect(kind({ key: "a", views: [] })).toBe("improve");
+  });
+});
+
 describe("realisticPublishedShot — порядок и запреты", () => {
   it("1) фото нейросети этой расстановки; точка cam важнее, нет её — другая точка того же состояния", () => {
     const list = [sh("old", { stateId: "S-old", ts: 9 }), sh("now-c2", { stateId: "S-now", camera: "C2" }), sh("now-c1", { stateId: "S-now" })];

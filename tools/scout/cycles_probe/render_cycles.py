@@ -372,6 +372,11 @@ PUB = a.public or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
 _room0 = EXP['rooms'][0] if EXP else None
 
 
+def floor_mapping(tile_cm, depth_cm):
+    """(масштаб, сдвиг) узла Mapping для пола: u = x / тайл, v = (глубина − z) / тайл — как UV пола в браузере (`viewer3d/rooms.ts`); у Blender y = −z."""
+    return (100.0 / tile_cm[0], 100.0 / tile_cm[1], 1.0), (0.0, depth_cm / tile_cm[1], 0.0)
+
+
 def finish_material(name, surf):
     """Материал поверхности по записи экспорта: карта цвета × tintHex, нормали (как три: сила 0.7), шероховатость карты × roughness."""
     m = bpy.data.materials.new(name)
@@ -392,7 +397,10 @@ def finish_material(name, surf):
     mp = nt.nodes.new('ShaderNodeMapping')
     # метры → повторы: один повтор карты = tileCm сантиметров (то же, что `materials.ts:tiled` в браузере)
     # стена: вертикаль (Z) — вторая сторона тайла, обе горизонтали — первая (кирпичный тайл 210×105 не квадратный); пол и штукатурка — как были
-    if name.startswith('wall'):
+    floor = name == 'floor'
+    if floor:
+        mp.inputs['Scale'].default_value, mp.inputs['Location'].default_value = floor_mapping(surf['tileCm'], D)
+    elif name.startswith('wall'):
         mp.inputs['Scale'].default_value = (100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][1])
     else:
         mp.inputs['Scale'].default_value = (100.0 / surf['tileCm'][0], 100.0 / surf['tileCm'][1], 100.0 / surf['tileCm'][0])
@@ -404,7 +412,7 @@ def finish_material(name, surf):
         img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
         n.image = img
         n.interpolation = 'Cubic'
-        n.projection = 'BOX'              # пол и стены без развёртки: плоская проекция по оси нормали
+        n.projection = 'FLAT' if floor else 'BOX'    # без развёртки. Пол — по (x, y): «коробка» клала доски пола поперёк экрана (14.12); стены — по оси нормали
         n.projection_blend = 0.0
         nt.links.new(mp.outputs['Vector'], n.inputs['Vector'])
         return n
@@ -1052,6 +1060,17 @@ def apply_lens_hide(camobj):
         ob_.hide_render = want_
 
 
+def live_cam_str(spec):
+    """`--live-cam v=px,py,pz,dx,dy,dz,ux,uy,uz,vfov,w,h,off_y` → тот же словарь, что в live_cam.json; не строка `v=` — None (это путь к файлу).
+    Строкой камера доходит и до машины рендера: воркер путей в аргументах задания не подставляет (`render_exec.live_flags`)."""
+    if not spec.startswith('v='):
+        return None
+    v = [float(t) for t in spec[2:].split(',')]
+    if len(v) != 13:
+        raise ValueError(f'--live-cam: нужно 13 чисел, пришло {len(v)}')
+    return {'pos': v[0:3], 'dir': v[3:6], 'up': v[6:9], 'vfov': v[9], 'w': v[10], 'h': v[11], 'off_y': v[12]}
+
+
 def setup_camera(cam_name):
     """Ракурс `cam_name` целиком (поза, правила позы «Б», объектив) — глобальные cd/cam/co/right/up/fwd/pose_b обновляются."""
     global cd, pose_b, cam, co, right, up, fwd, rot, mat4, _wins
@@ -1061,13 +1080,14 @@ def setup_camera(cam_name):
     if a.live_cam:
         # КАМЕРА ЖИВОЙ 3D КАК НА СТРАНИЦЕ (владелец TG 1504/1505): положение, взгляд и угол — из `live_cam.json` (`demo_scene_dump.mjs livecam=…`: тот же
         # движок и те же вызовы, что у /demo). Оси: три (x, высота, план_y, метры) → Blender (x, −план_y, высота). Без позы «Б» и подгонок.
-        _lc = json.load(open(a.live_cam, encoding='utf-8'))
+        # off_y — сдвиг видимого окна вниз долей высоты (camera.view.offsetY/fullHeight на странице); у кадра сервера это минус shift_y. Нет поля — 0, как было.
+        _lc = live_cam_str(a.live_cam) or json.load(open(a.live_cam, encoding='utf-8'))
         _cv = lambda v: Vector((v[0], -v[2], v[1]))
         _lf, _lu = _cv(_lc['dir']).normalized(), _cv(_lc['up']).normalized()
         _lr = _lf.cross(_lu).normalized()
         _asp = _lc['w'] / _lc['h']
         cd.update({'eye': list(_cv(_lc['pos'])), 'fwd': list(_lf), 'up': list(_lu), 'right': list(_lr),
-                   'fov': math.degrees(2 * math.atan(math.tan(math.radians(_lc['vfov']) / 2) * _asp)), 'shift_y': 0.0,
+                   'fov': math.degrees(2 * math.atan(math.tan(math.radians(_lc['vfov']) / 2) * _asp)), 'shift_y': -float(_lc.get('off_y') or 0),
                    'w': int(round(_lc['w'] * a.live_scale)), 'h': int(round(_lc['h'] * a.live_scale))})
         print('камера живой 3D:', [round(x, 3) for x in cd['eye']], 'взгляд', [round(x, 3) for x in cd['fwd']], 'угол по горизонтали', round(cd['fov'], 1), 'кадр', cd['w'], 'x', cd['h'])
     elif a.eye and a.aim:

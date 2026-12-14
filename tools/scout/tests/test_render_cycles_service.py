@@ -238,6 +238,12 @@ bad = DS._apply_render_order({'render_key': 'e' * 32})
 ok(bad and bad[0] == 410 and bad[1]['code'] == 'render_gone' and bad[1]['error_en'], 'нет рендера — 410 render_gone')
 bad = DS._apply_render_order({'render_key': '../x'})
 ok(bad and bad[0] == 410, 'кривой ключ — 410')
+one = os.path.join(DS.RENDER_DIR, 'a' * 32)
+os.makedirs(one, exist_ok=True)
+with open(os.path.join(one, 'meta.json'), 'w', encoding='utf-8') as f:
+    json.dump({'cams': ['C1'], 'sha': {'C1': 'b' * 64}}, f)
+bad = DS._apply_render_order({'render_key': 'a' * 32})
+ok(bad and bad[0] == 409 and bad[1]['code'] == 'improve_one_view' and bad[1]['error_en'], 'фото «как на экране» (один вид) — честный отказ, а не «рендер устарел»')
 
 print('прод → DEV')
 DEV_PORT = dev_port
