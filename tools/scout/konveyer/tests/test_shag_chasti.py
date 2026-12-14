@@ -373,3 +373,13 @@ def test_staryj_pasport_gotov_pri_obryve_chitaetsya_kak_ne_provereno(tmp_path):
     assert P.proverit_pasport(d)                                    # как записан — противоречие
     P.chestnyj_itog(d)
     assert not P.proverit_pasport(d) and d['itog']['status'] == 'ne_provereno' and 'не отдал метки' in d['itog']['prichina']
+
+
+def test_u_konvejerov_s_chastyami_svoi_gruppy_salad():
+    """Одна общая группа на всех: пачка к5 упиралась в чужую и выходила без частей (банкетка, 14.12). К4 и К5 держат свои (директор)."""
+    obshchaya = S.pravila()['gruppa']
+    gruppy = {}
+    for n in ('k4', 'k5'):
+        with open(os.path.join(os.path.dirname(HERE), f'shagi-{n}.json'), encoding='utf-8') as f:
+            gruppy[n] = json.load(f)['dop']['chasti_gruppa']
+    assert gruppy == {'k4': 'trial-parts-partllm-k4', 'k5': 'trial-parts-partllm-k5'} and obshchaya not in gruppy.values()
