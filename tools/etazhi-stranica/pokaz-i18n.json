@@ -1,8 +1,9 @@
 {
   "ru": {
-    "list": "Лист из объявления",
-    "chertezh": "План с мебелью",
-    "v3d": "Перейти в 3D",
+    "do": "План до",
+    "list": "Было: лист из объявления",
+    "chertezh": "Стало: план с мебелью",
+    "v3d": "Смотреть в 3D →",
     "zhdem": "Загружаем квартиру…",
     "foto": "Фото",
     "interyer": "Интерьер",
@@ -34,9 +35,10 @@
     "snap": "Сделать фото"
   },
   "en": {
-    "list": "Sheet from the listing",
-    "chertezh": "Plan with furniture",
-    "v3d": "Go to 3D",
+    "do": "Original plan",
+    "list": "Before: sheet from the listing",
+    "chertezh": "After: plan with furniture",
+    "v3d": "View in 3D →",
     "zhdem": "Loading the flat…",
     "foto": "Photos",
     "interyer": "Interior",

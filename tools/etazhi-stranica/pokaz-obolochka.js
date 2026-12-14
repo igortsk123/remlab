@@ -121,8 +121,10 @@ function itemRow(x) {
   const swap = (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
   const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: dots ? 'go' : 'txt', href: url, target: '_blank', rel: 'noopener', text: t('shop') + (dots ? ' ↗' : '')}) : null;
-  return el('article', {class: 'item'}, el('img', {src: x.img, alt: '', loading: 'lazy'}),
-    el('div', {}, el('h3', {text: L(x, 'name')}), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: money(cost(x))})),
+  const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
+  const pic = el('img', {src: x.img, alt: '', loading: 'lazy'});
+  return el('article', {class: 'item'}, vMagazin(pic),
+    el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: money(cost(x))})),
       dots, el('div', {class: dots ? 'acts' : 'acts plain'}, swap || (dots ? el('span') : null), link)));
 }
 
@@ -168,6 +170,7 @@ function draw() {
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
   $('share').firstElementChild.textContent = t('share');
+  $('do').textContent = t('do');
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
   const f = K.kvartira, rooms = f.komnat || D.komnaty.filter(x => /^(living|bedroom|room)/.test(x.id)).length;
@@ -184,7 +187,13 @@ function draw() {
 
 function toast(text) { const n = $('toast'); n.textContent = text; n.hidden = false; setTimeout(() => { n.hidden = true; }, 2200); }
 
-$('res3d').onclick = () => { S.ekran = '3d'; const u = new URL(location.href); u.searchParams.delete('ekran'); history.pushState(null, '', u); draw(); };
+function naEkran(ekran) {             // «было | стало» и обратно; адрес помнит экран — «назад» работает
+  S.ekran = ekran; const u = new URL(location.href);
+  if (ekran === 'rezultat') u.searchParams.set('ekran', ekran); else u.searchParams.delete('ekran');
+  history.pushState(null, '', u); draw();
+}
+$('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); };
+$('do').onclick = () => naEkran('rezultat');
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
 $('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
 for (const box of document.querySelectorAll('.sel')) {

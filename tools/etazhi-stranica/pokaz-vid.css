@@ -45,3 +45,6 @@
 .pokaz-vid.pokaz-chist .pg-our #flatRooms > svg { height: calc(100vh - 24px) !important; }
 /* отмены ↶/↷ страницы в кадре владельца нет */
 .pokaz-vid #shot .vhist { display: none !important; }
+/* название и картинка выделенного предмета — ссылка в магазин */
+.pokaz-magazin .vcard .vcnm, .pokaz-magazin .vcard .vcth { cursor: pointer; }
+.pokaz-magazin .vcard .vcnm:hover { text-decoration: underline; }

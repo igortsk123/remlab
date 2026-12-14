@@ -24,8 +24,26 @@ describe("слой показа /try", () => {
     expect(html.split("</script>").length - 1).toBe(2);
   });
 
+  it("прямая ссылка на старый тур ведёт в новый дизайн; внутри оболочки и со служебными параметрами — нет", () => {
+    const kod = vstavitVid("<html><head></head><body></body></html>", c).match(/<!--pokaz-g--><script>([\s\S]*?)<\/script>/)![1]!;
+    const kuda = (adres: string, vRamke = false): string => {
+      let ushli = "";
+      const u = new URL(adres);
+      const win: { parent?: unknown } = {};
+      win.parent = vRamke ? {} : win;
+      new Function("window", "location", kod)(win, { search: u.search, href: u.href, replace: (x: string) => (ushli = x) });
+      return ushli;
+    };
+    const t = "https://x.test/test/try-pokaz/t/?p=e089-e55ec1fa";
+    expect(kuda(t)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat");
+    expect(kuda(`${t}&lang=en`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=en");
+    expect(kuda(t, true)).toBe("");
+    expect(kuda(`${t}&embed=1`)).toBe("");
+    expect(kuda(`${t}&staryj=1`)).toBe("");
+  });
+
   it("переходник вставляется один раз и при повторе заменяется", () => {
-    const tour = "<html><body><p>тур</p></body></html>";
+    const tour = "<html><head></head><body><p>тур</p></body></html>";
     const raz = vstavitVid(tour, c);
     expect(raz).toContain("pokaz-vid");
     expect(vstavitVid(raz, c)).toBe(raz);

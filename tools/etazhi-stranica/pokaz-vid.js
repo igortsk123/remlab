@@ -92,6 +92,18 @@
     if (p !== panel) { panel = p; window.parent.postMessage({type: 'panel', open: p}, location.origin); }
   }
 
+  // Название и картинка в панели выделенного предмета — в магазин, новой вкладкой (владелец TG 3298). На EN ссылок магазинов нет, как в /demo.
+  if (q.get('lang') !== 'en') {
+    document.documentElement.classList.add('pokaz-magazin');
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth')) return;
+      var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null, url = it && (skuOf(it) || {}).url;
+      if (!/^(\/go\/|https:\/\/)/.test(url || '')) return;
+      e.preventDefault(); e.stopPropagation();
+      window.open(url, '_blank', 'noopener');
+    }, true);
+  }
+
   var skazano = false;
   setInterval(function () {
     if (!ready()) return;
