@@ -282,6 +282,8 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
         return 'mv', 'Не запускали: модель по нескольким фото пока не делаем.'
     imya, st = z.get('imya'), z.get('status')
     if not imya:
+        if any(s.get('ustarelo') for s in d['shagi']):
+            return 'vrabote', 'Форма изменилась — покраска устарела: нужна перекраска.'
         itog = str(d['itog'].get('prichina') or '')
         if itog.startswith('решает глаз: оси'):
             return 'vrabote', 'Стороны модели стоят не как в карточке — решает глаз.'

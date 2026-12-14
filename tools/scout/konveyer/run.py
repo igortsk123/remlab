@@ -54,6 +54,7 @@ import time
 from .. import remlab_tmp as RTMP
 from . import kodom as KD
 from . import kontrakt as K
+from . import otpechatok as OT
 from . import pamyat as PM
 from . import partiya as PT
 from . import pasport as P
@@ -296,6 +297,7 @@ class Sostoyanie:
         self.otvergnutoe = False                                                   # этот вход уже давал модель хуже годной — дальше по товару не идём
         self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
+        self.pochemu: dict = {}                                                     # шаг → почему пересчитан по отпечатку
         self.sokhraneno: list = []                                                 # шаги, где неудачная новая попытка не затёрла прошедший результат
         self.prichina_ne_godem = ''
         self.ne_godem = True
@@ -396,6 +398,33 @@ def _zapusk_dlya_vozvrata(st: Sostoyanie, cfg: dict, kontekst: K.Kontekst):
     return zapustit
 
 
+def _po_otpechatku(st: Sostoyanie, imya: str, z: dict, cfg: dict, kontekst: K.Kontekst) -> str:
+    """Бесплатный шаг с тем же входом: изменились ли его зависимости (otpechatok.py). → причина пересчёта или ''.
+    Нет поля у старой записи — считаем совпавшим и записываем. Если после шага есть посчитанные платные, не пересчитываем НИЧЕГО (форма и краска остаются
+    парой одного поколения), в запись — `ustarelo`, товар — на глаз; заново — отдельным запуском с dop `otpechatok_platnye` и потолком."""
+    if not OT.besplatnyj(imya, cfg['shagi'][imya]) or z.get('status') == 'ne_provereno':
+        return ''
+    tek, bylo = OT.snimok(cfg['shagi'][imya]), z.get('zavisit')
+    if not OT.raznica(bylo, tek):
+        if tek and (bylo != tek or 'ustarelo' in z):                              # поля ещё нет, список дополнили или код вернулся прежним
+            z['zavisit'] = tek
+            z.pop('ustarelo', None)
+            st.pas.zapisat()
+        return ''
+    dop = kontekst.dop or {}
+    if dop.get('bez_otpechatka') or os.environ.get(OT.VYKL_ENV):
+        return ''
+    pochemu = OT.prichina(bylo, tek)
+    platnye = OT.platnye_posle(st.pas, imya, cfg)
+    if platnye and not (dop.get('otpechatok_platnye') and not kontekst.suho and kontekst.potolok > 0):
+        metka = f'{pochemu}; после него посчитаны платные: {", ".join(platnye)}'
+        if z.get('ustarelo') != metka:
+            z['ustarelo'] = metka
+            st.pas.zapisat()
+        return ''
+    return pochemu
+
+
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
@@ -409,7 +438,14 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
         if z:
             _ne_prim_zapomnit(st, imya, z['status'], z.get('prichina', ''), cfg)
         return 'propusk', None, vsha                                                # сменился только код шага, вход тот же, результат цел — не пересчитываем
-    if stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho):
+    tot_zhe = stop is None and not pas.nuzhen_pereschet(imya, vsha, suho=kontekst.suho)
+    if tot_zhe and z:
+        pochemu = _po_otpechatku(st, imya, z, cfg, kontekst)
+        if pochemu:
+            st.pochemu[imya] = pochemu
+            st.log(f'   {tovar.nomer}: {imya} — пересчёт: {pochemu}')
+            tot_zhe = False
+    if tot_zhe:
         if z and z['status'] == 'ne_proshla' and cfg.get('ostanovka_posle_otkaza', True):
             st.stop = st.stop or f'шаг {imya} не прошёл: {z.get("prichina", "")}'  # отказ прошлого запуска держит и этот: на отклонённое денег не тратим
         if z:
@@ -529,7 +565,14 @@ def _zapisat_rez(st: Sostoyanie, imya: str, rez: K.Rezultat, vsha: str, t0: floa
         st.schitano.append(imya)
         st.sokhraneno.append(imya)
         return
-    st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'], dannye_sha=st.dannye.get(imya))
+    polya = {}
+    if imya in cfg['shagi'] and OT.besplatnyj(imya, cfg['shagi'][imya]):
+        tek = OT.snimok(cfg['shagi'][imya])
+        if tek:
+            polya['zavisit'] = tek
+        if st.pochemu.get(imya):
+            polya['pereschet_pochemu'] = st.pochemu.pop(imya)
+    st.pas.zapisat_shag(imya, rez, vsha, cfg['poryadok'], dannye_sha=st.dannye.get(imya), polya=polya)
     st.tovar.fayly = st.pas.fayly()
     st.tovar.ubrano = st.pas.ubrannye()
     _uchest(kontekst, rez)
@@ -790,6 +833,8 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
     poryadok = cfg['poryadok']
     if kontekst.dop is None:
         kontekst.dop = {}
+    for imya in poryadok:                                                          # отпечатки — по коду на начало запуска (правку посреди пачки живой процесс не видит)
+        OT.snimok(cfg['shagi'].get(imya) or {})
     sostoyaniya = [Sostoyanie(n, kontekst, cfg, log) for n in nomera]
     try:
         with _term_kak_isklyuchenie():
@@ -1051,6 +1096,7 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                   'clore_po_zamene': float(kontekst.dop.get('clore_po_zamene') or 0),     # этот запуск: Salad не дал машину → Clore
                   'kodom_zapas': sum(bool(r['zapas']) for r in rezultaty),
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
+                  'pokraska_ustarela': sum(any(z.get('ustarelo') for z in r['pasport']['shagi']) for r in rezultaty),
                   'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),
                   'dorogi': dorogi, 'doroga_oborvana': DG.oborvannye(dorogi),        # «дорога оборвана» (чек-лист приёмки п.12)
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
@@ -1090,7 +1136,7 @@ def chitat_listy(put: str | None) -> list:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Конвейер 75: одна команда на список номеров.')
-    ap.add_argument('--spisok', required=True, help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
+    ap.add_argument('--spisok', help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
     ap.add_argument('--papka', required=True, help='папка прогона (паспорта — в <папка>/<магазин>_<хеш>/pasport.json)')
     ap.add_argument('--suho', action='store_true', help='без Salad: шаги с машиной не вызываются (ne_provereno)')
     ap.add_argument('--potolok', type=float, default=None, help='потолок денег на папку прогона (с учётом прежних запусков), долл.; у партии — ещё и общий на конвейер по всем папкам; число — в rules/konvejery-75.json, ключом только уменьшить')
@@ -1098,7 +1144,13 @@ def main(argv=None) -> int:
     ap.add_argument('--shagi', default=SHAGI_JSON, help='порядок шагов (по умолчанию shagi.json пакета)')
     ap.add_argument('--dop', help='файл JSON с настройками шагов → kontekst.dop (папки вырезок/входов mv, обход ворот, образ, скрипт mv)')
     ap.add_argument('--vorota', action='store_true', help='ворота «первая модель»: после первой модели ждать <папка>/vorota-otvet.txt («годна» / «брак: …»)')
+    ap.add_argument('--skolko-peresschet', action='store_true', help='только посчитать по паспортам --papka, что пересчитается по отпечатку зависимостей: ничего не зовёт и не пишет')
     a = ap.parse_args(argv)
+    if a.skolko_peresschet:
+        print(json.dumps(OT.skolko(a.papka, zagruzit_konfig(a.shagi)), ensure_ascii=False))
+        return 0
+    if not a.spisok:
+        ap.error('the following arguments are required: --spisok')
     try:
         cfg = zagruzit_konfig(a.shagi)
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))

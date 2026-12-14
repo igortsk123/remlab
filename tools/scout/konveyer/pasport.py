@@ -120,6 +120,9 @@ def _prichina_popytki(d: dict) -> str:
     return f'шаг {z["imya"]}: {z.get("prichina", "")}' if z else str(d['itog'].get('prichina', ''))
 
 
+USTARELO = 'форма изменилась — покраска устарела'
+
+
 class Pasport:
     def __init__(self, papka: str, d: dict):
         self.papka = papka
@@ -273,7 +276,7 @@ class Pasport:
     def gotov(self) -> bool:
         return self.d['itog'].get('status') == 'gotovo'
 
-    def zapisat_shag(self, imya: str, rez: K.Rezultat, vhod_sha: str, poryadok, dannye_sha: str | None = None) -> list:
+    def zapisat_shag(self, imya: str, rez: K.Rezultat, vhod_sha: str, poryadok, dannye_sha: str | None = None, polya: dict | None = None) -> list:
         """Записать результат шага. → имена снятых следующих шагов (новый выход, другой статус — следующие шаги устарели).
         `dannye_sha` — хеш входа БЕЗ версии кода шага: по нему run.py отличает «сменился код» от «сменился вход» (платный шаг при смене одного кода не пересчитывается)."""
         poryadok = list(poryadok)
@@ -290,6 +293,7 @@ class Pasport:
                   'vyhod': vyhod, 'vremya_s': round(float(rez.vremya_s), 3), 'dollary': round(float(rez.dollary), 6)}
         if dannye_sha:
             novaya['dannye_sha'] = dannye_sha
+        novaya.update(polya or {})
         bylo = {k: v[1] for k, v in ((staraya or {}).get('vyhod') or {}).items()}
         stalo = {k: v[1] for k, v in vyhod.items()}
         for k, sha in stalo.items():          # шаг раньше не объявлял файл выходом, но писал его sha в числа: то же содержимое — не «другой результат»
@@ -477,6 +481,9 @@ class Pasport:
         sha_disk = K.sha_fayla(put) if put and os.path.isfile(put) else None
         sha_tel = self.sha_vyhoda(imya_glb_tel)
         self.d['itog'] = K.schitat_itog(self.zapisi(), list(obyazatelnye), sha_zap, sha_disk, sha_tel)
+        star = [f"{z['imya']}: {z['ustarelo']}" for z in self.d['shagi'] if z.get('ustarelo')]
+        if star and self.d['itog']['status'] in ('gotovo', 'ne_provereno'):
+            self.d['itog'].update(status='ne_provereno', prichina=f'{USTARELO} ({"; ".join(star)})')
         if self.d['itog']['status'] == 'gotovo':                        # «годен» — только в размере карточки (директор 14.12: два «годен» лежали сырыми)
             from . import sverka_razmera as SR  # noqa: PLC0415
             ne = SR.ne_v_razmer(put, SR.karta(self.d), osi=True)
