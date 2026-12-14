@@ -56,6 +56,8 @@ DEFAULTS = {
     'yaw_iou': 0.08,        # на столько силуэт спереди может быть хуже силуэта со спины, прежде чем считать, что фото снято сзади
     'win': (60, 90),        # «светлые места» части на фото и в модели: перцентили L*
     'side_vertical': (0, 1, 4, 5),   # стороны нормали: ±x, ±z (ось y — вертикаль: верх и низ не берём целью)
+    'iznanka_max': 0.15,    # изнанка (низ столешницы) занимает в кадре больше — камера ниже фото, берём ракурс повыше (kamera_sverhu; 122989: 0,28 при 0°, 0,07 при 8°)
+    'iznanka_iou': 0.1,     # и силуэт повыше хуже подобранного не более чем на столько (122989: 0,87 → 0,81)
     # «на фото один главный цвет» — тогда цвет без частей правится способом к2 (ключ dop `cvet_odin_cvet_bez_chastej`, владелец 13.12 TG 2598)
     'odin_otn': 0.09,       # свой цвет: a*/(L+16), b*/(L+16) не дальше этого от главного (тень той же краски это отношение почти не меняет)
     'odin_dl': 32.0,        # и светлота не дальше этой (белое и чёрное различаются только ею)
@@ -282,6 +284,35 @@ def atlas_chastei(lab_glb, faces, S, H, Wd, uvc):
     return atlas, atlas[rr, cc], uniq
 
 
+def dolya_iznanki(V, F, yaw: float, el: float) -> float:
+    """Доля силуэта, занятая горизонтальными гранями выше камеры, — изнанкой (низ столешницы, дно полки). Порядок обхода граней не важен."""
+    import color_fidelity as CF
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    lo, hi = V.min(0), V.max(0)
+    kamera_y = (lo[1] + hi[1]) / 2 + float(np.linalg.norm(hi - lo) / 2) / np.sin(np.radians(CF.FOV_DEG / 2)) * 0.98 * np.sin(np.radians(el))   # как в CF.project
+    iznanka = (np.abs(n[:, 1]) > 0.7 * (np.linalg.norm(n, axis=1) + 1e-12)) & (V[F][:, :, 1].mean(1) > kamera_y)
+    _img, idm, msk = CF.render_flat2(V, F, np.zeros((len(F), 3), np.uint8), iznanka.astype(np.int64), yaw, el, CF.VIEW_PX)
+    return float(((idm == 2) & msk).sum() / max(int(msk.sum()), 1))
+
+
+def kamera_sverhu(V, F, pmask, key: tuple, iou: float, R: dict, P: dict | None = None) -> tuple[tuple, dict]:
+    """Силуэт не отличает вид сверху от вида снизу (круглая столешница: 0° и 8° почти одного контура), а в каталоге мебель не снимают из-под столешницы: освещённый верх
+    на фото сравнивался с теневой изнанкой и перекрашивал её (стол 122989, 14.12: ΔL −42 вместо −3). Если в подобранном кадре изнанка занимает больше `iznanka_max`
+    силуэта — берём лучший по силуэту ракурс повыше, где её не больше и силуэт хуже не более чем на `iznanka_iou`. → ((yaw, el), запись в журнал)."""
+    import color_fidelity as CF
+    P = {**DEFAULTS, **(P or {})}
+    bylo = dolya_iznanki(V, F, *key)
+    if bylo <= P['iznanka_max']:
+        return key, {}
+    vyshe = [(CF.fit_view(pmask, {(y, e): CF.silhouette(V, F, y, e, 192)}, R['view_px'])[1], (y, e)) for y in CF.YAWS for e in CF.ELS if e > key[1]]
+    for v, k in sorted(vyshe, reverse=True):
+        if v < iou - P['iznanka_iou']:
+            break
+        if dolya_iznanki(V, F, *k) <= P['iznanka_max']:
+            return k, {'kamera_el_bylo': key[1], 'kamera_el': k[1], 'kamera_yaw': k[0], 'iznanka_bylo': round(bylo, 3)}
+    return key, {'iznanka_bylo': round(bylo, 3), 'kamera': 'ракурса сверху с похожим силуэтом нет'}
+
+
 def rakurs_ot_pereda(V, F, fa, prgb, pmask, yaw: float, el: float, P: dict | None = None) -> tuple[float, str, dict]:
     """Ракурс фото считается от переда постановки (+z после forma), а не по цвету (совет 324): прежний разворот по средней ΔE принимал ровную тыльную стенку комода за перёд,
     камера уезжала назад, в тень света тура, и одна и та же краска получала ΔE 19 вместо 6. Силуэт перёд и спину не различает, поэтому ракурс дальше 90° от переда —
@@ -413,9 +444,10 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     yaw_log: list = []
     if views is None:                                              # ракурсы из настроек (несколько фото) берём как есть
         prgb, pmask = CF.load_photo(foto)
-        key, _iou = CF.camera(V, F, pmask, R)
+        key, iou_k = CF.camera(V, F, pmask, R)
+        key, zap_k = kamera_sverhu(V, F, pmask, key, iou_k, R, P)
         yaw, otkaz, zap = rakurs_ot_pereda(V, F, CF.face_colors(tex, uvc), prgb, pmask, key[0], key[1], P)
-        yaw_log = [{'фото': os.path.basename(foto), **zap}]
+        yaw_log = [{'фото': os.path.basename(foto), **zap_k, **zap}]
         if otkaz:
             return {'статус': NE_PROVERENO, 'причина': otkaz, 'числа': {'ракурс': round(yaw)}, 'части': [], 'материалы': [], 'камера': [], 'yaw_журнал': yaw_log, 'svet_tura': None}
         views = [(foto, yaw, key[1])]

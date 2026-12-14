@@ -181,7 +181,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     R = dict(CF.rules())
     j, binc, _ii, tex, V, F, uvc = CF.load_glb(glb)
     prgb, pmask = CF.load_photo(foto)
-    (yaw, el), iou = CF.camera(V, F, pmask, R)
+    key, iou = CF.camera(V, F, pmask, R)
+    (yaw, el), _zap_k = C.kamera_sverhu(V, F, pmask, key, iou, R)
     PX = CF.VIEW_PX
     fa = CF.face_colors(tex, uvc)
     yaw, otkaz, zap = C.rakurs_ot_pereda(V, F, fa, prgb, pmask, yaw, el)

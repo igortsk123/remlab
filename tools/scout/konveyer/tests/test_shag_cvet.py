@@ -481,6 +481,72 @@ def test_merka_tura_po_peredu_postanovki():
         assert temnyj_pered['статус'] == S.NE_PROSHLA and temnyj_pered['части'][0]['ΔL'] < -5, temnyj_pered['причина']
 
 
+# ───────────── камера не под столешницей (14.12, стол 122989: ΔL −42 — освещённый верх на фото сравнивали с изнанкой) ─────────────
+def _stol_glb(path, verh, iznanka):
+    """Круглый стол на ножке: всё цвета `verh`, грани, смотрящие вниз, — цвета `iznanka`."""
+    import trimesh
+    from PIL import Image
+    det = []
+    for radius, h, y in ((0.5, 0.04, 0.2), (0.12, 0.4, 0.0)):
+        c = trimesh.creation.cylinder(radius=radius, height=h, sections=64)
+        c.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, (1, 0, 0)))
+        c.apply_translation((0.0, y, 0.0))
+        det.append(c)
+    m = trimesh.util.concatenate(det)
+    verts = m.vertices[m.faces].reshape(-1, 3)
+    faces = np.arange(len(verts)).reshape(-1, 3)
+    uv = np.repeat(np.where(m.face_normals[:, 1:2] < -0.7, 0.75, 0.25), 3, axis=0)
+    uv = np.column_stack([uv[:, 0], np.full(len(verts), 0.5)])
+    img = Image.new('RGB', (64, 64), tuple(verh))
+    img.paste(Image.new('RGB', (32, 64), tuple(iznanka)), (32, 0))
+    trimesh.Trimesh(verts, faces, visual=trimesh.visual.TextureVisuals(uv=uv, image=img), process=False).export(path)
+
+
+def _stol_i_foto(d):
+    """→ (модель с тёмной изнанкой, фото). На фото светлый верх, а контур тот же, что у модели при камере 0° — так он и совпал у 122989: силуэт верх и низ не различает."""
+    import color_fidelity as CF
+    from PIL import Image
+    svetlyj, glb = os.path.join(d, 'svetlyj.glb'), os.path.join(d, 'stol.glb')
+    _stol_glb(svetlyj, (220, 180, 130), (220, 180, 130))
+    _stol_glb(glb, (220, 180, 130), (90, 62, 40))
+    _j, _b, _ii, tex, V, F, uvc = CF.load_glb(svetlyj)
+    img, msk = CF.render_flat(V, F, CF.face_colors(tex, uvc), 0.0, 0.0, 384)
+    foto = os.path.join(d, 'foto.rgba.png')
+    Image.fromarray(np.dstack([img, (msk * 255).astype(np.uint8)]), 'RGBA').save(foto)
+    return glb, foto
+
+
+def test_kamera_ne_smotrit_na_iznanku_stoleshnicy():
+    if not _have_geo():
+        return
+    import color_fidelity as CF
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb, foto = _stol_i_foto(d)
+        _j, _b, _ii, _tex, V, F, _uvc = CF.load_glb(glb)
+        _rgb, pmask = CF.load_photo(foto)
+        R = CF.rules()
+        assert S.dolya_iznanki(V, F, 0, 0) > S.DEFAULTS['iznanka_max'] >= S.dolya_iznanki(V, F, 0, 8)
+        key, iou = CF.camera(V, F, pmask, R)
+        assert key[1] == 0, key                                                       # прежний подбор по одному силуэту — из-под столешницы
+        (yaw, el), zap = S.kamera_sverhu(V, F, pmask, key, iou, R)
+        assert el > 0 and zap['kamera_el_bylo'] == 0, (yaw, el, zap)
+        assert S.kamera_sverhu(V, F, pmask, (0, 8), 1.0, R) == ((0, 8), {})            # уже сверху — не трогаем
+        korobka = os.path.join(d, 'k.glb')
+        _box_glb(korobka, (150, 100, 80))
+        _j, _b, _ii, _tex, V, F, _uvc = CF.load_glb(korobka)
+        assert S.kamera_sverhu(V, F, pmask, (0, 0), 1.0, R) == ((0, 0), {})            # комод спереди: изнанки нет
+
+
+def test_e2e_stol_cvet_meryaetsya_po_verhu_a_ne_po_iznanke():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        glb, foto = _stol_i_foto(d)
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=_tur())
+        assert rep['камера'][0]['el'] > 0, (rep['камера'], rep['yaw_журнал'])
+        assert rep['части'][0]['ΔL'] >= -5.0 and rep['статус'] == S.PROSHLA, (rep['статус'], rep['причина'], rep['части'])
+
+
 if __name__ == '__main__':
     fails = 0
     for name, fn in sorted(globals().items()):
