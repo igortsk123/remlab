@@ -111,6 +111,9 @@ button,.sel li{-webkit-tap-highlight-color:transparent}
 .sheet{max-height:calc(80dvh / var(--z))}
 a.tovar{color:inherit;text-decoration:none}
 h3 a.tovar:hover{text-decoration:underline}
+.app.opros{grid-template-columns:minmax(0,1fr)}
+.app.opros .panel,.app.opros .view>:not(iframe){display:none!important}
+.item .bez{display:block;width:64px;height:64px;border-radius:8px;background:#f2efea}
 /* открыт выбор замены внутри 3D — свои кнопки поверх него не держим */
 .view.vybor>:not(iframe){display:none!important}
 @media (max-width:900px){

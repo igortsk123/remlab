@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { chitat, obolochka, vstavitVid } from "../../tools/etazhi-stranica/inject-pokaz";
 

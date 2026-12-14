@@ -1,5 +1,6 @@
 {
   "ru": {
+    "pravka": "Правка плана",
     "do": "План до",
     "list": "Было: лист из объявления",
     "chertezh": "Стало: план с мебелью",
@@ -35,6 +36,7 @@
     "snap": "Сделать фото"
   },
   "en": {
+    "pravka": "Edit plan",
     "do": "Original plan",
     "list": "Before: sheet from the listing",
     "chertezh": "After: plan with furniture",

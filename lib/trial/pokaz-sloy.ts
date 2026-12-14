@@ -1,0 +1,41 @@
+// Слой нового дизайна тура (владелец TG 3201, 3283): оболочка по кадру и переходник внутри страницы тура. Чистые функции без
+// чтения файлов — ими пользуются и показ (`tools/etazhi-stranica/inject-pokaz.ts`), и боевой тур (`tour-novyj.ts`).
+
+export type Chasti = { css: string; telo: string; i18n: string; skript: string; vid: string; vidCss: string };
+
+const NACHALO = "<!--pokaz-->";
+const KONEC = "<!--/pokaz-->";
+
+/** `</script` и `<!--` внутри вставляемого текста оборвали бы тег — экранируем. */
+const vTeg = (s: string): string => s.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+
+/** Страница-оболочка. `boevoj` — боевой тур: данные присылает сама страница тура внутри (`window.POKAZ_PROD`). */
+export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }): string {
+  const i18n = vTeg(JSON.stringify(JSON.parse(c.i18n)));
+  const prod = boevoj ? `<script>window.POKAZ_PROD=${JSON.stringify({ lang: boevoj.lang === "en" ? "en" : "ru" })};</script>\n` : "";
+  return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>remlab — квартира в 3D</title>
+<style>
+${vTeg(c.css)}</style>
+</head>
+<body>
+${c.telo}<script>window.POKAZ_I18N=${i18n};</script>
+${prod}<script>
+${vTeg(c.skript)}</script>
+</body>
+</html>
+`;
+}
+
+/** Переходник — перед последним `</body>` страницы; повторный вызов заменяет свою же вставку. Нет `</body>` — страница как есть. */
+export function vstavitPerehodnik(stranica: string, c: Chasti): string {
+  const bylo = stranica.replace(new RegExp(`${NACHALO}[\\s\\S]*?${KONEC}\\n`), "");
+  const at = bylo.lastIndexOf("</body>");
+  if (at < 0) return bylo;
+  return `${bylo.slice(0, at)}${NACHALO}<style>\n${vTeg(c.vidCss)}</style><script>\n${vTeg(c.vid)}</script>${KONEC}\n${bylo.slice(at)}`;
+}
