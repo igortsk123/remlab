@@ -236,3 +236,30 @@ def test_dve_visyashchie_na_ravnoj_vysote_brak():
         v, f = _komod_na_nozhkah(zazory)
         o, why = PO.opory(v, f, kar, PO.DEFAULTS)
         assert why is not None and o['visyat'] == visyat and o['pol_mm'] < 1, (zazory, o)
+
+
+def _stol_nogi_vroz(korotkie=(0, 0, 0, 0), zaval=0.0, razvod=0.15):
+    """Стол 46 см на четырёх круглых ногах (по умолчанию врозь, 8,5°); korotkie — на сколько нога не достаёт до пола, м; zaval — все ноги вбок в одну сторону."""
+    rng = np.random.default_rng(3)
+    pts = []
+    for (fx, fz), h0 in zip(((-0.3, -0.2), (0.3, -0.2), (-0.3, 0.2), (0.3, 0.2)), korotkie):
+        y, a = rng.uniform(h0, 0.45, 3000), rng.uniform(0, 2 * np.pi, 3000)
+        vroz = razvod * (0.45 - y)
+        pts.append(np.c_[fx + np.sign(fx) * vroz + zaval * y + 0.02 * np.cos(a), y, fz + np.sign(fz) * vroz + 0.02 * np.sin(a)])
+    pts.append(np.c_[rng.uniform(-0.35, 0.35, 2000), np.full(2000, 0.46), rng.uniform(-0.25, 0.25, 2000)])
+    return np.vstack(pts)
+
+
+def test_nogi_vroz_ne_naklon_dazhe_esli_ne_vse_na_polu():
+    """Стол 3006281657332922245 (14.12): две ноги из четырёх не доставали до пола, в одну «стойку» мерки попадали две ноги — разводка читалась завалом 29,7°.
+    Ноги врозь — не брак «наклон»; что ноги не достают до пола, говорит проверка опор."""
+    import mesh_rovno_razmer as RR
+    nofaces = np.zeros((0, 3), int)
+    kar = {'role': 'стол', 'name': 'Стол', 'card_cm': None}
+    for korotkie in ((0, 0, 0, 0), (0.03, 0.03, 0, 0), (0.03, 0, 0.03, 0)):
+        v = _stol_nogi_vroz(korotkie)
+        ln = RR.lean_posts(v)
+        assert ln is not None and max(abs(ln[0]), abs(ln[1])) < 1.0, (korotkie, ln)
+        assert (PO.opory(v, nofaces, kar, PO.DEFAULTS)[1] is not None) == any(korotkie), korotkie
+        ln = RR.lean_posts(_stol_nogi_vroz(korotkie, zaval=0.15, razvod=0.0))                  # настоящий завал всех ног вбок виден и так
+        assert ln is not None and ln[0] > RR.LEAN_REFUSE_DEG and abs(ln[1]) < 1.0, (korotkie, ln)
