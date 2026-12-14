@@ -259,3 +259,44 @@ def test_bez_prichiny_narushenie(isport, chto):
     assert not [x for x in P.proverit_pasport(d) if 'причин' in x], P.proverit_pasport(d)
     isport(d)
     assert any(chto in x for x in P.proverit_pasport(d)), P.proverit_pasport(d)
+
+
+def _platnyj(vsego, *zahody, istoriya=()):
+    """Паспорт только с деньгами: заходы (шаг, долл., длительность)."""
+    return {'dollary_vsego': vsego, 'istoriya': [{'kogda': k, 'dollary': x} for k, x in istoriya],
+            'shagi': [{'imya': i, 'vhod_sha': 'v', 'dollary': x, 'vremya_s': s} for i, x, s in zahody]}
+
+
+@pytest.mark.parametrize('pasporta,itogo', [
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:2', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:3', _platnyj(0.1, ('gen', 0.1, 5.0)))], 0.3),  # пачка: три товара
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.1, ('gen', 0.1, 5.0)))], 0.1),                               # тот же паспорт в двух прогонах
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.2, ('gen', 0.1, 5.0), ('chasti', 0.1, 2.0)))], 0.2),         # копия доплатила
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.0, ('gen', 0.1, 5.0)))], 0.1),                               # взято готовое
+    ([('9:1', _platnyj(0.1, ('gen', 0.1, 5.0))), ('9:1', _platnyj(0.1, ('gen', 0.1, 7.5)))], 0.2),                               # повтор того же входа
+    ([('9:1', _platnyj(0.3, ('gen', 0.1, 5.0), istoriya=[('t1', 0.1)]))], 0.3),                                                   # архив попыток и остаток
+])
+def test_rashod_po_platyozham(pasporta, itogo):
+    vse = {}
+    for i, (nomer, d) in enumerate(pasporta):
+        vse.setdefault(nomer, []).append((str(i), d))
+    assert S.potracheno(vse) == pytest.approx(itogo)
+
+
+def test_rashod_odnogo_pasporta_raven_ego_summe_na_zhivyh():
+    """Инвариант на настоящих паспортах папок, которые показывает страница конвейеров; в CI их нет."""
+    with open(os.path.join(os.path.dirname(S.__file__), 'konvejery.json'), encoding='utf-8') as f:
+        maski = [m for k in json.load(f)['konvejery'] for m in k.get('progony') or []]
+    puti = [p for m in maski for p in glob.glob(os.path.expanduser(m) + '/*/pasport.json')]
+    if not puti:
+        pytest.skip('живых паспортов нет')
+    plohie = []
+    for p in puti:
+        try:
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+            summa = sum(S.platezhi_pasporta(d.get('nomer'), d).values())
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue                                                    # чужой или недописанный живым прогоном файл
+        if abs(summa - float(d.get('dollary_vsego') or 0)) > 1e-5:
+            plohie.append((p, summa, d.get('dollary_vsego')))
+    assert not plohie, plohie[:5]

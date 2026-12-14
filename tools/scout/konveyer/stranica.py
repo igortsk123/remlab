@@ -409,15 +409,36 @@ def usd(x: float) -> str:
     return f'{x:.3f}'.replace('.', ',')
 
 
+def platezhi_pasporta(nomer: str, d: dict) -> dict:
+    """Деньги одного паспорта {ключ платежа: долл.}; сумма равна его `dollary_vsego`. Ключи: платный шаг (вход, сумма, длительность — повтор того же входа
+    длится иначе), запись архива попыток и остаток — деньги перезаписанных попыток, ни к одной записи не привязанные. Копия паспорта несёт те же ключи.
+    Шаги принесли платежей больше, чем паспорт тратил (взято готовое из другого паспорта) — считается только его сумма."""
+    vsego = float(d.get('dollary_vsego') or 0)
+    out = {}
+    for z in d.get('shagi') or []:
+        x = float(z.get('dollary') or 0)
+        if x > 0:
+            out[(nomer, z.get('imya'), z.get('vhod_sha'), round(x, 6), z.get('vremya_s'))] = x
+    for z in d.get('istoriya') or []:
+        x = float(z.get('dollary') or 0)
+        if x > 0:
+            out[(nomer, 'istoriya', z.get('kogda'), round(x, 6))] = x
+    ostatok = vsego - sum(out.values())
+    if ostatok < -1e-6:
+        return {(nomer, 'ostatok', round(vsego, 4)): vsego} if vsego > 0 else {}
+    if ostatok > 1e-6:
+        out[(nomer, 'ostatok', round(ostatok, 4))] = ostatok
+    return out
+
+
 def potracheno(vse: dict) -> float:
-    """Расход по паспортам; один и тот же платный заход, перенесённый в другой прогон, считается раз (номер, группа машин, пакет, сумма)."""
-    zahody = {}
+    """Расход по паспортам: платёж, перенесённый копией паспорта в другой прогон, считается раз. Предел: копия, перезаписавшая платный шаг, и самостоятельный
+    прогон по паспортам неразличимы — прежний платёж тогда посчитан и записью, и остатком."""
+    platezhi = {}
     for k, spisok in vse.items():
         for _, d in spisok:
-            g = d.get('gen') or {}
-            x = d.get('dollary_vsego') or 0
-            zahody[(k, g.get('gruppa'), g.get('paket'), round(x, 4))] = x
-    return sum(zahody.values())
+            platezhi.update(platezhi_pasporta(k, d))
+    return sum(platezhi.values())
 
 
 def esc(s) -> str:
