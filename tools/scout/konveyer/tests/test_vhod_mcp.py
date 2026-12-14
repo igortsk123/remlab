@@ -390,6 +390,19 @@ def test_ten_v_rodnoj_alfe_ne_beryom_kak_est():
     assert dlya_seti.getpixel((400, 250)) == (120, 60, 60) and dlya_seti.getpixel((180, 470)) == (20, 20, 20), 'сам предмет и ножки на месте'
 
 
+def test_ten_na_polu_ne_vtoroj_predmet():
+    """Кресло 112923:2295103692483064794 (14.12): тень под ним (альфа ≈50) считалась вторым «крупным куском» и выбрасывала чистые виды как интерьер."""
+    from PIL import Image, ImageDraw
+    from tools.scout.konveyer import klass_foto as KF
+    kreslo = Image.new('L', (2500, 1656), 0)
+    d = ImageDraw.Draw(kreslo)
+    d.rectangle([700, 100, 1800, 1300], fill=255)
+    d.rectangle([700, 1556, 1800, 1640], fill=52)                       # тень отдельно от предмета
+    assert KF.kuskov(kreslo, 0.03) == 1
+    d.rectangle([2000, 600, 2400, 1100], fill=255)                      # настоящий второй предмет по-прежнему виден
+    assert KF.kuskov(kreslo, 0.03) == 2
+
+
 def test_sobrat_pishet_spisok_foto_ok_i_shag_put_beret_ego_a_ne_zhivye_vorota(monkeypatch, bez_torch):
     """З4 (konveyer-75-vse-01): вход 1а записывает в inputs.json список кадров, принятых воротами (с хешами); шаг put берёт его; файл изменился — список устарел, живые ворота."""
     from tools.scout.konveyer import shag_put as SP

@@ -59,13 +59,15 @@ def ten(kadr) -> float:
 
 
 def kuskov(a, ot: float) -> int:
-    """Число крупных связных кусков (площадь ≥ `ot` всей непрозрачной). Считаем на уменьшенной маске; порог низкий, чтобы тонкая ножка не рвала связь."""
+    """Число крупных связных кусков: плотная (альфа ≥ `ALFA`) площадь куска ≥ `ot` всей плотной. Связность считаем на уменьшенной маске по низкому порогу,
+    чтобы тонкая ножка не рвала связь; полупрозрачное пятно без плотных точек (тень на полу, альфа ≈50) — не предмет (кресло 2295103692483064794, 14.12)."""
     from PIL import Image
     k = 256 / max(a.size)
     m = a.resize((max(1, round(a.width * k)), max(1, round(a.height * k))), Image.BOX) if k < 1 else a
     w, h = m.size
-    px = bytearray(1 if v >= ALFA // 2 else 0 for v in m.tobytes())
-    vsego, ploshchadi = sum(px), []
+    dannye = m.tobytes()
+    px = bytearray(1 if v >= ALFA // 2 else 0 for v in dannye)
+    plotnye = []                                                  # плотных точек в каждом связном куске
     for start in range(w * h):
         if not px[start]:
             continue
@@ -73,15 +75,16 @@ def kuskov(a, ot: float) -> int:
         stek, n = [start], 0
         while stek:
             i = stek.pop()
-            n += 1
+            n += dannye[i] >= ALFA
             x, y = i % w, i // w
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
                 xx, yy = x + dx, y + dy
                 if 0 <= xx < w and 0 <= yy < h and px[yy * w + xx]:
                     px[yy * w + xx] = 0
                     stek.append(yy * w + xx)
-        ploshchadi.append(n)
-    return sum(1 for n in ploshchadi if n >= ot * max(1, vsego))
+        plotnye.append(n)
+    vsego = max(1, sum(plotnye))
+    return sum(1 for n in plotnye if n >= ot * vsego)
 
 
 def _lab(rgb):
