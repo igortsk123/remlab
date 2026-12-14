@@ -198,6 +198,8 @@ def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
         z = []
         rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur(0.6, z))
         assert z == [(out, 2, 384)]                                         # кадры тура (ракурс фото и перёд) сняты с ВЫХОДНОГО файла
+        ris = rep['числа']['risunok']                                        # наблюдение «рисунок»: посчитано и на однотонном товаре мало
+        assert ris['iou'] >= 0.85 and ris['rasklad'] < 10, ris
         assert rep['статус'] == S.NE_PROSHLA and rep['причина'].startswith('брак: цвет'), (rep['статус'], rep['причина'])
         assert rep['части'][0]['ΔL'] < -5 and rep['части_без_света'][0]['статус'] == 'ok'   # без света цвет в мерке, при свете тура — нет
         assert os.path.getsize(out) > 0

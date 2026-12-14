@@ -197,6 +197,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, P: dict | None = None, tur=None,
     ids = grani.astype(np.int32)
     _img, idm, msk = CF.render_flat2(V, F, fa, ids, yaw, el, PX)
     pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
+    from tools.scout.konveyer import risunok as RS
+    chisla['risunok'] = RS.nablyudenie(pr, pm, _img, msk)                        # только число, статус не меняет
     obl = CF.erode(CF.erode(msk & pm, R['edge_px']) & (idm == 2), 1)     # render_flat2 кладёт номер+1: 2 = главный материал
     if obl.sum() < C.DEFAULTS['min_px']:
         return {'статус': C.NE_PROVERENO, 'причина': 'главный материал на кадре камеры фото почти не виден', 'числа': chisla}
