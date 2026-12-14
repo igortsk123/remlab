@@ -105,6 +105,18 @@ def test_fajl_iz_reestra_perenesennyj_v_druguju_papku(disk):
     assert kopija.exists() and not drugoe.exists()
 
 
+@pytest.mark.parametrize('imja, tekst', [('README.md', 'ХРАНИТЬ до приёмки'), ('README', 'не удалять'), ('.hranit', '')])
+def test_metka_hranit_ostanavlivaet_chistku(disk, imja, tekst):
+    svoj = [fajl(disk, 'logs/T-20260101-h/render.png'),                 # метка на папке задачи
+            fajl(disk, 'logs/T-20260101-n/node_modules/a/b.js')]        # метка внутри тяжёлого каталога
+    lishnee = fajl(disk, 'logs/T-20260101-n/render.png')                # контроль: рядом чистка работает
+    for m in (disk / 'logs/T-20260101-h' / imja, disk / 'logs/T-20260101-n/node_modules/a' / imja):
+        m.write_text(tekst, encoding='utf-8')
+        os.utime(m, (STARO, STARO))                                     # иначе папка «свежая» и тест ничего не проверяет
+    prognat(disk)
+    assert all(p.exists() for p in svoj) and not lishnee.exists()
+
+
 def test_reestr_bityj_nichego_ne_udaljaem(disk):
     (disk / 'reestr.json').write_text('{не json', encoding='utf-8')
     p = fajl(disk, 'logs/T-20260101-z/render.png')
