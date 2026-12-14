@@ -367,6 +367,34 @@ def test_porcha_tekstury_vnutri_silueta_ne_razbavlyaetsya_fonom():
     assert U.ssim_vnutri(Image.new('RGBA', (50, 50)), Image.new('RGBA', (50, 50))) is None
 
 
+def test_syraya_forma_hunyuan_na_liste_v_razmer_iz_mcp(tmp_path, monkeypatch):
+    """011458: форму забраковали до постановки — сырая сетка (~2 м) шла как есть в `glb`, из него — лист и страница."""
+    import shutil
+    trimesh = pytest.importorskip('trimesh')
+    from tools.scout.konveyer import kontrakt as K, shag_upak as UP, sverka_razmera as SR
+
+    def kak_est(vhod, dst, **kw):
+        shutil.copyfile(vhod, dst)
+        return {'status': 'proshla', 'prichina': '', 'vyhod': {'glb': dst}, 'chisla': {}, 'detali': [], 'popytki': []}
+
+    monkeypatch.setattr(UP, 'upakovat', kak_est)
+    monkeypatch.setattr(UP, '_rovno', lambda *a: None)
+    papka = tmp_path / 'tovar'
+    papka.mkdir()
+    (papka / 'pasport.json').write_text(json.dumps({'vhod': {'razmery': {'sh': 32, 'g': 32, 'v': 41}}}), encoding='utf-8')
+    syr = str(papka / 'glb_syroy.glb')
+    trimesh.creation.box((1.992, 1.719, 1.483)).export(syr)
+    t = K.Tovar('112923:1', str(papka), {'glb_syroy': syr, 'glb_cvet': syr})
+    assert UP.dop_vhod(t, None) == {'syraya_po_razmeru_mcp': [32.0, 41.0, 32.0]}
+    glb = UP.run(t, None).vyhod['glb']
+    glb = glb[0] if isinstance(glb, (list, tuple)) else glb
+    g = SR.gabarit(glb)                                                     # см; этот файл берут лист и страница
+    assert g[1] == pytest.approx(41, abs=0.1) and g[0] == pytest.approx(41 * 1.992 / 1.719, abs=0.2), g
+    assert SR.gabarit(syr)[1] == pytest.approx(171.9, abs=0.1)              # сырой файл не тронут
+    trimesh.creation.box((0.32, 0.41, 0.32)).export(syr)                    # контроль: уже в размере — как есть, хеш входа прежний
+    assert UP._v_razmer_kartochki(t, syr, str(tmp_path)) == (syr, '') and UP.dop_vhod(t, None) is None
+
+
 def test_predel_vesa_odin_dlya_upakovki_i_stranicy():
     from tools.scout.konveyer import shag_upak, stranica
     assert shag_upak.LIMIT_BYTES == stranica.LIM == 5_000_000

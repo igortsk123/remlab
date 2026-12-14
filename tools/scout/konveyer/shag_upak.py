@@ -302,19 +302,58 @@ def _postavlennyj(tovar) -> str:
 
 
 def dop_vhod(tovar, kontekst):
-    """Вход сверх файлов (run.py `vhod_shaga`): поставленный файл — от него зависит размер упакованной модели. Его нет — None: хеш прежний."""
+    """Вход сверх файлов (run.py `vhod_shaga`): поставленный файл — от него зависит размер упакованной модели; нет его, а вход — сырая сетка не в размере MCP — меры MCP.
+    Иначе None: хеш прежний, готовое не пересчитывается."""
     from . import kontrakt as K  # noqa: PLC0415
     post = _postavlennyj(tovar)
-    return {'postavlen': K.sha_fayla(post)} if post else None
+    if post:
+        return {'postavlen': K.sha_fayla(post)}
+    syraya = _syraya_ne_v_razmer(tovar, tovar.fayly.get('glb_cvet'))
+    return {'syraya_po_razmeru_mcp': syraya[0]} if syraya else None
+
+
+def _syraya_ne_v_razmer(tovar, src: str | None) -> tuple[list, float] | None:
+    """Вход — сама сырая сетка нейросети (форму забраковали до постановки, 011458: 1,99 м вместо 41 см) и она не в размере MCP → (меры [Ш, В, Г] см, множитель); иначе None.
+    Множитель один на все оси — по высоте (без неё — по большей горизонтали): по осям не растягиваем, брак пропорций должен остаться виден на листе."""
+    from . import kontrakt as K, shag_forma as F, sverka_razmera as SR  # noqa: PLC0415
+    syr = tovar.fayly.get('glb_syroy')
+    if not (src and syr and os.path.isfile(src) and os.path.isfile(syr)) or K.sha_fayla(src) != K.sha_fayla(syr):
+        return None
+    nado = F._pasport_razmery(tovar) or F._pasport_razmery_2(tovar)
+    if not nado:
+        return None
+    try:
+        model = SR.gabarit(src)
+        if SR.sravnit(model, nado)[0] != 'ne_tot':
+            return None
+        f = nado[1] / model[1] if nado[1] else max(n for n in (nado[0], nado[2]) if n) / max(model[0], model[2])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
+        return None
+    return (nado, f) if abs(f - 1) > 0.02 else None
+
+
+def _umenshit(src: str, f: float, td: str) -> str:
+    """Копия GLB с узлом-множителем над корнями: низ на y=0, середина в x=z=0. Геометрия, сжатие и материалы не трогаются."""
+    from . import na_polu as NP  # noqa: PLC0415
+    j, hvost = NP._chitat(src)
+    lo, hi = NP.granicy(j)
+    M = np.diag([f, f, f, 1.0])
+    M[:3, 3] = [-f * (lo[0] + hi[0]) / 2, -f * lo[1], -f * (lo[2] + hi[2]) / 2]
+    j['nodes'].append({'name': 'razmer-mcp', 'children': list(NP._korni(j)), 'matrix': [float(x) for x in M.T.ravel()]})
+    j['scenes'][j.get('scene', 0)]['nodes'] = [len(j['nodes']) - 1]
+    out = os.path.join(td, 'po-razmeru.glb')
+    NP._zapisat(out, j, hvost)
+    return out
 
 
 def _v_razmer_kartochki(tovar, src: str, td: str) -> tuple[str, str]:
     """Что паковать → (путь, '') или ('', причина «не проверено»). Форма «на глаз» и частей нет (или покраска не дала файла) — вход ещё в кадре сырой (≈2 м вместо карточки,
     10 товаров к4 14.12): переносим его той же постановкой, что шаг цвета переносит модель с частями; сеткой меток служит сама модель. Вход уже в кадре поставленного и товар
-    без `glb_postavlen` — как есть: аффинность «сырая → поставленная» нужна только для переноса."""
+    без `glb_postavlen` — как есть, кроме самой сырой сетки не в размере MCP: её уменьшаем одним множителем (`_syraya_ne_v_razmer`)."""
     post = _postavlennyj(tovar)
     if not post:
-        return src, ''
+        syraya = _syraya_ne_v_razmer(tovar, src)
+        return (_umenshit(src, syraya[1], td), '') if syraya else (src, '')
     from . import shag_cvet as SC  # noqa: PLC0415
     kadr = SC._kadr_setki(src, tovar.fayly['glb_syroy'], post)
     if kadr == 'post':
