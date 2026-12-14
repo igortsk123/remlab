@@ -1,6 +1,7 @@
 """Конвейер 3: доворот под камеру фото, обратный доворот в комнату и порог совмещения (TG 5597/5602). Без сети и денег."""
 import json
 import os
+import sys
 import types
 
 import numpy as np
@@ -769,6 +770,42 @@ def test_kraska_bez_mashiny_zhdet_a_ne_brak(tmp_path, monkeypatch, svodka, zhdet
         assert r.status == 'ne_provereno' and 'ждёт ресурса' in r.prichina and not r.vyhod
     else:
         assert r.status == 'ne_proshla' and 'покраска не вернула модель' in r.prichina and r.vyhod['glb_syroy']
+
+
+def test_zapusk_ne_pustili_schet_mashin_ne_rastet(tmp_path, monkeypatch):
+    """Код 75 (слот, диск): команду не пустили, машину не заказывали — счёт «машин не было» не растёт и не сбрасывается (otvet-35 п.1)."""
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
+    forma = tmp_path / '1_11-1024-43-0.clean.glb'
+    forma.write_bytes(b'f')
+    (tmp_path / (forma.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
+    pustit = [False]
+    otkazat = 'import os, sys; open(os.environ["HEAVY_SLOT_OTKAZ"], "w").write("слот занят"); sys.exit(75)'
+
+    def zapusk(cmd, log, env, cwd):
+        if '--stop-only' in cmd or pustit[0]:                          # пустили, но сводки нет — машину не дали
+            return 0
+        return G.PM.zapustit([sys.executable, '-c', otkazat, *cmd]).returncode
+
+    monkeypatch.setattr(G.PM, 'OTKAZY', [])
+    kontekst = types.SimpleNamespace(dop={'zapusk': zapusk, 'k3_forma': {'1:11': str(forma)}, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    tovar = _fake_tovar(tmp_path, '1:11')
+    chas = [0.0]
+    monkeypatch.setattr(G, 'time', types.SimpleNamespace(time=lambda: 1_700_000_000 + chas[0] * 3600))
+    nado = [(0, False, 0), (2, False, 0), (4, False, 0), (5, True, 1), (9, False, 1), (10, True, 2)]     # (час, пустили, счёт)
+    s = []
+    for n, (h, da, raz) in enumerate(nado):
+        chas[0], pustit[0] = h, da
+        r = G.run_paket([tovar], kontekst)['1:11']
+        r.proverit()
+        assert (r.status, r.chisla['zhdet_raz']) == ('ne_provereno', raz), (n, r.prichina)
+        assert 'ждёт ресурса' in r.prichina and ('слот занят' in r.prichina) == (not da)
+        s.append(r.chisla['zhdet_s'])
+        pas = G.P.Pasport.otkryt(tovar.papka, tovar.nomer)
+        pas.zapisat_shag('gen', r, f'vhod-{n}', ['gen'])
+        pas.zapisat()
+    assert s[3] == 1_700_000_000 + 5 * 3600 and s[3:] == [s[3]] * 3            # начало ожидания — первый настоящий отказ машины
 
 
 @pytest.mark.parametrize('chasy,itogi', [
