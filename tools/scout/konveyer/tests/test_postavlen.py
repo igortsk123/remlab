@@ -155,3 +155,10 @@ def test_sosednyaya_gran_anfas_ne_krutit(yaw, povernut):
     V = trimesh.creation.box(extents=(77.7, 59.3, 96.9)).vertices @ PO._yaw(math.radians(yaw))
     k, pometka = PO.sosednyaya_gran(V, yaw, 0, karta, PO.DEFAULTS)
     assert (k != 0, 'взята соседняя' in pometka, 'пропорции не сходятся' in pometka) == (povernut, povernut, not povernut)
+
+
+def test_sosednyaya_gran_bez_pereda_krutit_i_anfas():
+    """Пуф 112923:9516552720674323005 (сырая 73×41,8×98,4 против карточки 88×44×66, фото анфас): переда у него нет — поворот по карточке остаётся."""
+    V = trimesh.creation.box(extents=(73.0, 41.8, 98.4)).vertices @ PO._yaw(math.radians(0.1))
+    assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS, True)[0] != 0
+    assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS)[0] == 0
