@@ -113,6 +113,15 @@ def test_na_stranice_net_kodov_i_chisel_merki(tmp_path):
         assert musor not in vidno, musor
 
 
+def test_zagolovok_gruppy_ne_govorit_chto_ne_smogli_kogda_reshaet_glaz(tmp_path):
+    d = pasport('ne_provereno', shag('forma', 'ne_provereno', 'глазом: пропорции расходятся на 29 %', chisla={'polosa': 'glazom'}))
+    polozhit(tmp_path, 'a', d)
+    S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'), {'9:100001': {'name': 'Диван', 'role': 'диван'}})
+    vidno = re.sub(r'<style>.*?</style>|<script.*?</script>|<[^>]+>', ' ', (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8'), flags=re.S)
+    assert 'Форма — посмотреть глазами' in vidno and 'Форму нужно посмотреть глазами.' in vidno
+    assert 'не смогли' not in vidno and '29' not in vidno                  # числа мерки на странице владельца не пишем
+
+
 def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
     assert {s[3] for s in SLUCHAI} == {g for g, _, _ in S.GRUPPY}
 
