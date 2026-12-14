@@ -17,9 +17,9 @@ from tools.scout.konveyer import reshenie_cheloveka as RC  # noqa: E402
 N = '112923:1111111111111111'
 
 
-def tekstura(format='PNG', razmer=8, pyatno=(0, 0), quality=80):
-    """Серая картинка; `pyatno` = (канал, сдвиг) одного пикселя."""
-    im = Image.new('RGBA' if format == 'PNG' else 'RGB', (razmer, razmer), (100, 100, 100, 200) if format == 'PNG' else (100, 100, 100))
+def tekstura(format='PNG', razmer=8, pyatno=(0, 0), quality=80, fon=100):
+    """Серая картинка; `pyatno` = (канал, сдвиг) одного пикселя, `fon` — яркость всей картинки."""
+    im = Image.new('RGBA' if format == 'PNG' else 'RGB', (razmer, razmer), (fon, fon, fon, 200) if format == 'PNG' else (fon, fon, fon))
     p = list(im.getpixel((3, 3)))
     p[pyatno[0]] += pyatno[1]
     im.putpixel((3, 3), tuple(p))
@@ -82,6 +82,7 @@ def test_perenos_pri_sdvige_na_dva_urovnya(tmp_path):
     ({'cvet_kw': {'geom': b'drug'}}, 'геометрия'),
     ({'glb_kw': {'cvet': 0.5}}, 'геометрия, UV, материалы'),
     ({'cvet_kw': {'kartinka': tekstura(pyatno=(0, 1))}, 'glb_kw': {'kartinka': tekstura('JPEG', quality=60)}}, 'упаковка текстуры другая'),
+    ({'glb_kw': {'kartinka': tekstura('JPEG', fon=104)}}, 'в среднем отличается на 4.0/255'),     # та же glb_cvet, а на странице светлее
 ])
 def test_na_glaz_i_strok_ne_pishet(tmp_path, izmenenie, pochemu):
     arhiv, nastr, _, _, _ = para(tmp_path, **izmenenie)
@@ -94,3 +95,20 @@ def test_na_glaz_i_strok_ne_pishet(tmp_path, izmenenie, pochemu):
 def test_poslednyaya_stroka_ne_reshenie(tmp_path):
     arhiv, nastr, _, _, _ = para(tmp_path, cvet_kw={'kartinka': tekstura(pyatno=(0, 1))}, stroka={'itog': 'на проверке'})
     assert 'переносить нечего' in P.vypolnit(arhiv, nastr)['glaz'][0]['pochemu']
+
+
+def test_bekap_i_otmena(tmp_path, capsys):
+    arhiv, nastr, n, papka, staryj = para(tmp_path, cvet_kw={'kartinka': tekstura(pyatno=(0, 1))})
+    itogi = tmp_path / 'itogi.jsonl'
+    bylo = itogi.read_bytes()
+    kopii = lambda: sorted(tmp_path.glob('itogi.jsonl.bak-*'))
+    P.vypolnit(arhiv, nastr)
+    assert not kopii()                                                                   # отчёт ничего не пишет
+    P.vypolnit(arhiv, nastr, pisat=True)
+    assert [p.read_bytes() for p in kopii()] == [bylo]                                   # копия — до первой строки
+    P.main(['--otmenit', '--nastrojka', nastr])
+    assert 'убрано строк переноса: 1' in capsys.readouterr().out
+    assert itogi.read_bytes() == bylo + b'\n'                                            # строка человека на месте
+    assert len(kopii()) == 2 and b'perenos_ot' in kopii()[-1].read_bytes()
+    assert list(RC._stroki(n, 'k1', N, {K.sha_fayla(str(papka / 'glb.glb'))[:12]})) == []
+    assert P.otmenit(nastr) == {} and len(kopii()) == 2                                  # убирать нечего — файл не трогаем

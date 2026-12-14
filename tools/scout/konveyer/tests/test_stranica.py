@@ -120,7 +120,7 @@ def test_zagolovok_gruppy_ne_govorit_chto_ne_smogli_kogda_reshaet_glaz(tmp_path)
     S.sobrat([str(tmp_path / 'a')], str(tmp_path / 'str'), {'9:100001': {'name': 'Диван', 'role': 'диван'}})
     vidno = re.sub(r'<style>.*?</style>|<script.*?</script>|<[^>]+>', ' ', (tmp_path / 'str' / 'index.html').read_text(encoding='utf-8'), flags=re.S)
     assert 'Форма — посмотреть глазами' in vidno and 'Форму нужно посмотреть глазами.' in vidno
-    assert 'не смогли' not in vidno and '87' not in vidno                  # числа мерки на странице владельца не пишем
+    assert 'не смогли' not in vidno and not re.search(r'\b87\b', vidno)                  # числа мерки на странице владельца не пишем
 
 
 def test_kazhdaya_gruppa_stranicy_pokryta_sluchaem():
