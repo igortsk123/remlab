@@ -22,6 +22,7 @@ from PIL import Image, ImageChops, ImageStat, JpegImagePlugin
 
 from . import reshenie_cheloveka as RC
 from . import stranica_konvejerov as SK
+from . import zamok as ZM
 
 POROG = 2                                   # из 255, по максимуму на пикселе и канале: среднее пропустило бы маленькое перекрашенное пятно
 SREDNEE = 2                                 # из 255, glb.glb: пересжатие даёт выбросы до 13, а другая обработка (яркость, гамма) сдвигает среднее
@@ -165,16 +166,23 @@ def otmenit(nastrojka: str | None = None) -> dict:
     for put in sorted({kuda_pisat(n, k['klyuch']) for k in n.get('konvejery') or []}):
         if not os.path.isfile(put):
             continue
-        with open(put, 'rb') as f:
-            stroki = f.read().splitlines(keepends=True)
-        ostayutsya = [s for s in stroki if not perenesena(s)]
-        if len(ostayutsya) == len(stroki):
-            continue
-        bekap(put)
-        with open(put + '.tmp', 'wb') as f:
-            f.write(b''.join(ostayutsya))
-        os.replace(put + '.tmp', put)
-        out[put] = len(stroki) - len(ostayutsya)
+        with ZM.fajl(put):
+            while True:
+                with open(put, 'rb') as f:
+                    bylo = f.read()
+                stroki = bylo.splitlines(keepends=True)
+                ostayutsya = [s for s in stroki if not perenesena(s)]
+                if len(ostayutsya) == len(stroki):
+                    break
+                bekap(put)
+                with open(put + '.tmp', 'wb') as f:
+                    f.write(b''.join(ostayutsya))
+                with open(put, 'rb') as f:
+                    if f.read() != bylo:                        # дописали мимо замка (рукой, `>>`) — перечитать, строку не терять
+                        continue
+                os.replace(put + '.tmp', put)
+                out[put] = len(stroki) - len(ostayutsya)
+                break
     return out
 
 
@@ -189,15 +197,16 @@ def vypolnit(arhiv: str, nastrojka: str | None = None, pisat: bool = False) -> d
         itog[chto].append({'k': z['k'], 'nomer': z['nomer'], 'itog': z.get('itog'), 'pochemu': pochemu})
         if stroka and pisat:
             put = kuda_pisat(n, z['k'])
-            if put not in s_kopiej and os.path.isfile(put):
-                bekap(put)                                              # до первой дописанной строки
-            s_kopiej.add(put)
-            with open(put, 'a+b') as f:                                 # последняя строка файла могла остаться без перевода строки
-                if f.seek(0, os.SEEK_END):
-                    f.seek(-1, os.SEEK_END)
-                    if f.read(1) != b'\n':
-                        f.write(b'\n')
-                f.write((json.dumps(stroka, ensure_ascii=False) + '\n').encode())
+            with ZM.fajl(put):
+                if put not in s_kopiej and os.path.isfile(put):
+                    bekap(put)                                              # до первой дописанной строки
+                s_kopiej.add(put)
+                with open(put, 'a+b') as f:                                 # последняя строка файла могла остаться без перевода строки
+                    if f.seek(0, os.SEEK_END):
+                        f.seek(-1, os.SEEK_END)
+                        if f.read(1) != b'\n':
+                            f.write(b'\n')
+                    f.write((json.dumps(stroka, ensure_ascii=False) + '\n').encode())
     return dict(itog)
 
 

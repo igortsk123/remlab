@@ -112,3 +112,21 @@ def test_bekap_i_otmena(tmp_path, capsys):
     assert len(kopii()) == 2 and b'perenos_ot' in kopii()[-1].read_bytes()
     assert list(RC._stroki(n, 'k1', N, {K.sha_fayla(str(papka / 'glb.glb'))[:12]})) == []
     assert P.otmenit(nastr) == {} and len(kopii()) == 2                                  # убирать нечего — файл не трогаем
+
+
+def test_otmena_ne_stiraet_reshenie_dopisannoe_tem_vremenem(tmp_path, monkeypatch):
+    itogi = tmp_path / 'itogi.jsonl'
+    itogi.write_bytes(b'{"nomer": "1:1", "itog": "ok"}\n{"nomer": "1:2", "itog": "ok", "perenos_ot": "a"}\n')
+    nastr = tmp_path / 'konvejery.json'
+    nastr.write_text(json.dumps({'konvejery': [{'klyuch': 'k1', 'itogi': [str(itogi)]}]}), encoding='utf-8')
+    bekap = P.bekap
+
+    def s_dopiskoj(put):                                               # решение пришло между чтением и заменой файла, мимо замка
+        monkeypatch.setattr(P, 'bekap', bekap)
+        with open(put, 'ab') as f:
+            f.write(b'{"nomer": "1:3", "itog": "brak"}\n')
+        return bekap(put)
+
+    monkeypatch.setattr(P, 'bekap', s_dopiskoj)
+    assert P.otmenit(str(nastr)) == {str(itogi): 1}
+    assert [json.loads(s)['nomer'] for s in itogi.read_text(encoding='utf-8').splitlines()] == ['1:1', '1:3']

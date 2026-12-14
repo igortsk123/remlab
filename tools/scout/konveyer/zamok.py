@@ -6,6 +6,7 @@
 • дескрипторы отдаются драйверу Salad (`fd_dlya_drajverov`): run.py убит, а драйвер жив и тратит — перезапуск всё равно откажет.
 Конвейер — имя файла шагов (`shagi.json`, `shagi-k2.json`, …): к1–к4 считают одни и те же 75 товаров одновременно и друг другу не мешают.
 Папка замков — `~/.cache/remlab-konveyer/zamki` (переменная `KONVEYER_ZAMKI`)."""
+import contextlib
 import fcntl
 import json
 import os
@@ -13,6 +14,20 @@ import time
 
 PAPKA_ENV = 'KONVEYER_ZAMKI'
 _derzhim: set = set()
+
+
+@contextlib.contextmanager
+def fajl(put: str):
+    """Общий файл (`inputs.json`, журнал решений): замок держится на всё «прочитал — изменил — записал». Это `flock` на папку файла — рядом с
+    данными ничего не появляется; вложенно для файлов одной папки не брать (второй захват ждал бы сам себя)."""
+    papka = os.path.dirname(os.path.abspath(put))
+    os.makedirs(papka, exist_ok=True)
+    fd = os.open(papka, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 class ZanyatoError(RuntimeError):

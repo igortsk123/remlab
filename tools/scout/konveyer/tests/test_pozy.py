@@ -6,6 +6,9 @@
     python3 tools/scout/konveyer/tests/test_pozy.py          (или pytest)"""
 import json
 import os
+import types
+import time
+import threading
 import sys
 import tempfile
 import shutil
@@ -273,6 +276,34 @@ def test_net_vesov_prichina_a_ne_traceback():
     r = dict(RUL, vggt_dir=os.path.join(TMP, 'net-takoj-papki'))
     with pytest.raises(RuntimeError, match='нет весов'):
         P.zapusk_vggt(['x.png'], r)
+
+
+def _medlennoe_chtenie(monkeypatch, modul):
+    """Чтение inputs.json тянется 0,2 с — без замка два писателя прочтут одно и то же и один затрёт другого."""
+    def load(f):
+        d = json.load(f)
+        time.sleep(0.2)
+        return d
+    monkeypatch.setattr(modul, 'json', types.SimpleNamespace(load=load, loads=json.loads, dumps=json.dumps, dump=json.dump))
+
+
+def _razom(*dela):
+    potoki = [threading.Thread(target=d) for d in dela]
+    for p in potoki:
+        p.start()
+    for p in potoki:
+        p.join()
+
+
+def test_dva_vhoda_razom_sohranyayut_obe_stroki(tmp_path, monkeypatch):
+    (tmp_path / 'inputs.json').write_text('{}', encoding='utf-8')
+    (tmp_path / 'cut.png').write_bytes(b'c')
+    monkeypatch.setattr(P.G, 'sobrat_vhod', lambda cut, *a: (b'vhod', None))
+    _medlennoe_chtenie(monkeypatch, P)
+    res = {'poses': {}, 'pts': None, 'd': 1}
+    pisat = lambda n: lambda: P.zapisat_vhod(n.replace(':', '_'), n, str(tmp_path / 'cut.png'), {'role': 'x'}, [], res, {}, str(tmp_path))
+    _razom(pisat('1:1'), pisat('2:2'))
+    assert set(json.loads((tmp_path / 'inputs.json').read_text(encoding='utf-8'))) == {'1:1', '2:2'}
 
 
 if __name__ == '__main__':
