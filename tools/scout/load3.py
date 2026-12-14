@@ -263,6 +263,8 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     role, o['seat_note'] = category_map.seat_role(role, o['name'])
     # КОВЁР ПО НАЗВАНИЮ (T-20261107-22/5): подложка/крепёж из ветки ковров — без роли (строка грузится, в архив не уходит)
     role, o['rug_note'] = category_map.rug_role(role, o['name'])
+    # САД ПО НАЗВАНИЮ (T-20261214-mebel-sotnya): стул из ветки кресел и т. п. — без роли
+    role, o['garden_note'] = category_map.garden_role(role, o['name'])
     o['role'] = role
     o['known'] = key in known
     o['accepted'] = accepted
