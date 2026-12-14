@@ -500,17 +500,20 @@ def _vlm_pered(V2, F1, yaw_kand, ks, res, foto, kar, R, out, td, cvet=None):
 
 
 # ---------- 5. мерки в своих осях ----------
-def sosednyaya_gran(V, yaw: float, k: int, karta, R) -> tuple[int, str, bool]:
-    """Сетка в камере фото (директор 13.12): ближняя грань не сходится с карточкой (> prop_godna), а соседняя сходится — передом берём соседнюю, ту из двух, что
-    обращена к камере (на фото в три четверти ближней бывает боковина). Это выбор грани модели, не перестановка осей карточки. → (k, пометка, перёд/зад не различить)."""
+def sosednyaya_gran(V, yaw: float, k: int, karta, R, bez_pereda: bool = False) -> tuple[int, str]:
+    """Сетка в камере фото (директор 13.12): ближняя грань не сходится с карточкой (> prop_godna), а соседняя сходится — на фото в три четверти (отворот ближней грани
+    от камеры > anfas_grad) передом берём соседнюю, ту из двух, что обращена к камере. Фото анфас — не поворачиваем: перёд виден, а расхождение с карточкой — это
+    пропорции модели, их бракуют мерки (кресло 5797944114757567751 ради карточки вставало боком). Это выбор грани модели, не перестановка осей карточки. → (k, пометка).
+    bez_pereda — у вещи переда нет (тип из simmetriya_roli, в плане симметрична): поворот по карточке безвреден и при фото анфас (пуф 9516552720674323005)."""
     sz = _gab(V @ (_yaw(math.radians(90 * k)) @ _yaw(math.radians(yaw))).T) * 100
     dev, dev_sosed = _dev(sz, karta), _dev([sz[2], sz[1], sz[0]], karta)
     if dev <= R['prop_godna'] or (dev_sosed > R['prop_godna'] and dev - dev_sosed < R['vglub_vyigrysh']):
-        return k, '', False
+        return k, ''
     ostatok = k_kamere(yaw)                                             # насколько ближняя грань отвёрнута от камеры, ±45°
+    if abs(ostatok) <= R['anfas_grad'] and not bez_pereda:
+        return k, f'перёд: пропорции не сходятся с карточкой ({dev * 100:.0f} %) — фото анфас (отворот {abs(ostatok):.0f}°), на 90° ради карточки не поворачиваем'
     k_new = (k - (1 if ostatok > 0 else -1)) % 4
-    pometka = f'перёд: ближняя грань не сходится с карточкой ({dev * 100:.0f} %) — взята соседняя ({dev_sosed * 100:.0f} %)'
-    return k_new, pometka, abs(ostatok) < R['yaw_svideteli_grad']
+    return k_new, f'перёд: ближняя грань не сходится с карточкой ({dev * 100:.0f} %) — взята соседняя ({dev_sosed * 100:.0f} %)'
 
 
 def izgolovie(V, yaw: float, k0: int, kar, R) -> tuple[int, str]:
@@ -820,11 +823,10 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             out['zametki'].append(pometka)
         karta = kar.get('card_cm')
         if karta and all(karta):
-            best['k'], pometka, spor = sosednyaya_gran(V2, best['yaw'], best['k'], karta, R)
+            bez_pereda = simmetriya_nuzhna(kar.get('role'), R) and simmetrichno(V2, 180, R)[0]
+            best['k'], pometka = sosednyaya_gran(V2, best['yaw'], best['k'], karta, R, bez_pereda)
             if pometka:
                 out['zametki'].append(pometka)
-                if spor:
-                    out['glazom'].append('перёд и зад не различить: камера смотрела прямо на боковину — решает глаз')
             best['rep']['reshen'] = 'kamera'
     if best['k'] is None:
         k_v = _vlm_pered(V2, F1, best['yaw'], [0, 1, 2, 3], best['res'], foto, kar, R, out, td, cvet=kraska())

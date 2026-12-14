@@ -1629,16 +1629,23 @@ def _clone(api: dict, ids: set, suffix: str) -> dict:
 D3D_CONTIG = 'must be contiguous'                                       # отказ int8-ядра внимания comfy-kitchen (`sage_sdpa_prequantized`), к2 13.12: три товара из трёх
 
 
+D3D_ZAPAS_MIN_MIB = 32000                                              # запасной путь требует 32 ГБ: пик 30,6 ГБ (кресло, 13.12); RTX 5090 = 32607 МиБ, карта 24 ГБ = 24564
+
+
 def d3d_zapasnoe_vnimanie(api: dict, errs: list) -> str | None:
     """T-20261213-noch-k2: ТОЛЬКО когда D3K1024 падает с «must be contiguous», на ступень 1024 ставим узел ModelAttentionBackend «pytorch attention» (torch sdpa).
-    Обычные товары идут по графу как есть (TG 5116). Ставим один раз; зерно и остальные настройки не меняются. → причина или None."""
+    Обычные товары идут по графу как есть (TG 5116). Ставим один раз; зерно и остальные настройки не меняются. → причина или None.
+    На карте меньше D3D_ZAPAS_MIN_MIB (или память неизвестна) запасной путь не запускаем — отказ задания с причиной."""
     if 'D3Att1024' in api or 'D3M1024' not in api or 'D3C1024' not in api:
         return None
     if not any(e.get('node_id') == 'D3K1024' and D3D_CONTIG in str(e.get('exception_message')) for e in errs):
         return None
+    vram = nvidia_smi().get('memory_total_mib')
+    if (vram or 0) < D3D_ZAPAS_MIN_MIB:
+        raise RuntimeError(f'ComfyUI: D3K1024 «{D3D_CONTIG}»; запасной путь требует 32 ГБ видеопамяти, на карте {vram or "неизвестно сколько"} МиБ — не запускаем')
     api['D3Att1024'] = {'class_type': 'ModelAttentionBackend', 'inputs': {'model': ['D3M1024', 0], 'attention': 'pytorch attention'}}
     api['D3C1024']['inputs']['model'] = ['D3Att1024', 0]
-    return 'причина: D3K1024 «must be contiguous» на int8-внимании comfy-kitchen'
+    return 'причина: D3K1024 «must be contiguous» на int8-внимании comfy-kitchen; запасной путь требует 32 ГБ видеопамяти'
 
 
 def comfy_d3d_outputs(d3d: dict) -> tuple:
