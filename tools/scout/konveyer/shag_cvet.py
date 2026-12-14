@@ -529,6 +529,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
         tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
     status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P, bez_sveta=bez_sveta)
+    from tools.scout.konveyer import risunok as RS
+    nums['risunok'] = RS.nablyudenie(vs[0]['pr'], vs[0]['pm'], vs[0]['img'], vs[0]['msk'])          # только число, статус не меняет
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
             'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
             'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb,
