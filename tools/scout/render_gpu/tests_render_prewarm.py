@@ -137,12 +137,21 @@ try:
     # человек обгоняет ждущие заготовки, когда машина прогрета
     st, ex, q, m = build(delay=0.15)
     ex.up = True
+    gate, began, free_render = threading.Event(), [], ex.render
+
+    def held(snp, out_dir, progress):   # заготовка «считается», пока не придёт человек: со сном наугад под нагрузкой успевали пройти две заготовки
+        began.append(1)
+        gate.wait(10)
+        return free_render(snp, out_dir, progress)
+    ex.render = held
     for i in range(4):
         q.submit(snap(f'a{i}'), f'ka{i}', tour=f'demo:a{i}', warm=True)
-    time.sleep(0.05)
+    wait_for(lambda: began, 10)
     hh = q.submit(snap('hh'), 'khh', ip='5.5.5.5')
-    wait_for(lambda: len(ex.calls) >= 3, 5)
-    ok('hh' in ex.calls[:2], f'заказ человека — вторым после уже идущей заготовки, не в хвосте: {ex.calls[:4]}')
+    running = len(began)
+    gate.set()
+    wait_for(lambda: 'hh' in ex.calls, 10)
+    ok('hh' in ex.calls[:running + 1], f'заказ человека — сразу после уже идущей заготовки, не в хвосте: {ex.calls[:4]}')
     q.close()
 
     # машину погасили посреди заготовки: не ошибка, ждёт
@@ -153,12 +162,15 @@ try:
         pass
     orig = ex.render
 
+    lost = []
+
     def lose(snp, out_dir, progress):
+        lost.append(1)
         ex.up = False
         raise RX.ExecutorUnavailable('gpu_off', 'ру', 'en')
     ex.render = lose
     q.submit(snap('lost'), 'klost', tour='demo:lost', warm=True)
-    time.sleep(0.4)
+    wait_for(lambda: lost and all(j['status'] == 'queued' for j in st.jobs.values() if j.get('warm')), 10)
     jb = [j for j in st.jobs.values() if j.get('warm')]
     ok(jb and jb[0]['status'] == 'queued', 'машину вытеснили посреди заготовки — заготовка снова в очереди, не ошибка')
     ex.render = orig
@@ -198,7 +210,7 @@ try:
 
     def on_then_human(by):                       # пока шла заготовка, пришёл заказ человека (его считает машина)
         r_ = orig_on(by)
-        threading.Thread(target=lambda: (time.sleep(0.05), human(q, ex, 'hum1')), daemon=True).start()
+        human(q, ex, 'hum1')                  # прямо здесь: поток со сном под нагрузкой опаздывал за конец прохода
         return r_
     m.turn_on = on_then_human
     r = p.once()
