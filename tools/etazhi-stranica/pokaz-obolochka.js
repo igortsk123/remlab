@@ -68,6 +68,23 @@ function go(step) {                      // следующий снимок; к�
   draw();
 }
 
+// Свой выпадающий список в цветах страницы вместо системного (владелец TG 3279).
+function zakryt() {
+  for (const box of document.querySelectorAll('.sel')) { box.lastElementChild.hidden = true; box.firstElementChild.setAttribute('aria-expanded', 'false'); }
+}
+function otkryt(box) {
+  zakryt();
+  const ul = box.lastElementChild;
+  ul.hidden = false; box.firstElementChild.setAttribute('aria-expanded', 'true');
+  (ul.querySelector('[aria-selected=true]') || ul.firstElementChild).focus();
+}
+function spisok(id, punkty, vybran, vybrat) {
+  const box = $(id), btn = box.firstElementChild;
+  btn.firstElementChild.textContent = punkty[vybran] || '';
+  box.lastElementChild.replaceChildren(...punkty.map((text, i) => el('li', {role: 'option', tabindex: '-1', 'aria-selected': String(i === vybran), text,
+    onclick: () => { zakryt(); btn.focus(); if (i !== vybran) vybrat(i); }})));
+}
+
 function setRoom(i, shot, quiet) {
   S.room = i; S.shot = shot || 0; draw(); if (!quiet) tell({type: 'komnata', id: room().id});
 }
@@ -135,9 +152,8 @@ function draw() {
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
   $('share').firstElementChild.textContent = t('share');
-  $('room').replaceChildren(...D.komnaty.map((x, i) => el('option', {value: i, text: L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')})));
-  $('room').value = S.room;
-  $('style').replaceChildren(el('option', {text: t('scandi')}));
+  spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
+  spisok('style', [t('scandi')], 0, () => {});
   const f = K.kvartira, rooms = f.komnat || D.komnaty.filter(x => /^(living|bedroom|room)/.test(x.id)).length;
   const area = f.area_m2 || D.komnaty.reduce((a, x) => a + (+x.area_m2 || 0), 0);
   $('flat').replaceChildren(el('span', {class: 'chip', text: t('choice')}), el('div', {class: 'price', text: money(f.cena[S.lang])}),
@@ -155,7 +171,18 @@ function toast(text) { const n = $('toast'); n.textContent = text; n.hidden = fa
 $('res3d').onclick = () => { S.ekran = '3d'; const u = new URL(location.href); u.searchParams.delete('ekran'); history.pushState(null, '', u); draw(); };
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
 $('reslang').onclick = e => { const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); draw(); };
-$('room').onchange = e => setRoom(+e.target.value);
+for (const box of document.querySelectorAll('.sel')) {
+  const btn = box.firstElementChild, ul = box.lastElementChild;
+  btn.onclick = () => (ul.hidden ? otkryt(box) : zakryt());
+  box.onkeydown = e => {             // стрелки ходят по пунктам, Enter выбирает, Escape закрывает
+    const vse = [...ul.children], i = vse.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (ul.hidden) return otkryt(box); vse[(i + (e.key === 'ArrowDown' ? 1 : -1) + vse.length) % vse.length].focus(); }
+    else if (i >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); vse[i].click(); }
+    else if (e.key === 'Escape' && !ul.hidden) { e.stopPropagation(); zakryt(); btn.focus(); }
+  };
+}
+addEventListener('click', e => { if (!e.target.closest('.sel')) zakryt(); });
+addEventListener('blur', () => zakryt());   // щелчок по 3D (другой документ) тоже закрывает список
 $('prev').onclick = () => go(-1);
 $('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
   if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть

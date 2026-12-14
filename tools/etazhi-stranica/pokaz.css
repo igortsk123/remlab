@@ -37,9 +37,17 @@ a{color:inherit;text-decoration:none}
 .arrow.l{left:24px}.arrow.r{right:24px}
 .bottom{position:absolute;left:24px;right:110px;bottom:24px;display:flex;flex-wrap:wrap;gap:8px}
 .bottom>*{padding:10px 16px}
-.bottom select{appearance:none;border:0;font:inherit;color:#fff;background-color:var(--dark);padding-right:34px;cursor:pointer;
- background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='white' stroke-width='1.6'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
-.bottom option{color:#222}
+.bottom>.sel{position:relative;padding:0}
+.sel>button{display:flex;align-items:center;gap:10px;padding:10px 16px;color:#fff;background:var(--dark)}
+.sel>button::after{content:"";width:7px;height:7px;border:solid #fff;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);flex:none}
+.sel>button[aria-expanded=true]::after{transform:translateY(2px) rotate(-135deg)}
+.sel ul{position:absolute;left:0;bottom:calc(100% + 8px);min-width:max(100%,220px);max-height:calc(62dvh / var(--z));overflow-y:auto;list-style:none;padding:6px;
+ background:rgba(28,22,20,.84);backdrop-filter:blur(10px);border-radius:22px;box-shadow:0 10px 36px rgba(0,0,0,.28);z-index:4;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent}
+.sel li{padding:11px 16px;border-radius:999px;color:#fff;font-size:16px;white-space:nowrap;cursor:pointer;outline:none}
+.sel li:hover,.sel li:focus-visible{background:rgba(255,255,255,.16)}
+.sel li[aria-selected=true]{background:var(--t);font-weight:600}
+button,.sel li{-webkit-tap-highlight-color:transparent}
+.sel button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .face{position:absolute;right:30px;bottom:44px;width:68px;height:68px;border-radius:50%;border:5px solid #fff;background:#ddd center/cover;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 .face::after{content:"";position:absolute;right:-3px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#2fb866;border:2px solid #fff}
 .card{position:absolute;right:24px;bottom:124px;width:349px;max-width:calc(100% - 32px);background:#fff;border-radius:14px;padding:12px;box-shadow:0 10px 36px rgba(0,0,0,.28);z-index:3}
@@ -113,7 +121,10 @@ a{color:inherit;text-decoration:none}
  .arrow{width:36px;height:36px;margin-top:-18px}.arrow.l{left:10px}.arrow.r{right:10px}
  .bottom{left:10px;right:80px;bottom:10px;gap:6px}
  .bottom>*{padding:7px 11px;font-size:13px}
- .bottom select{padding-right:30px}
+ .bottom>.sel{padding:0}
+ .sel>button{padding:7px 11px;gap:8px}
+ .sel ul{max-height:calc(60dvh - 110px);min-width:max(100%,200px)}
+ .sel li{padding:9px 14px;font-size:15px}
  .face{right:12px;bottom:12px;width:56px;height:56px;border-width:4px}
  .card{right:12px;bottom:76px}
  .bottom button.snap{position:absolute;left:0;bottom:calc(100% + 6px)}
