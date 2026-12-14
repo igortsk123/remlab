@@ -33,6 +33,8 @@ SLUCHAI = [
     ('forma-povtor', pasport('ne_provereno', shag('gen', 'ne_provereno', 'задание x: задание не закончилось за 30 мин'), popytki=[OTKAZ_DYRA]), '',
      'forma', 'Брак: в модели дыра. Повторить не получилось: сервер не успел.'),
     ('forma-glaz', stop('forma', 'ne_provereno', 'форма не проверена: углы: глазом: слабый клин'), '', 'forma_glaz', 'Форму проверить не смогли.'),
+    ('forma-glazom-bez-braka', pasport('ne_provereno', shag('forma', 'ne_provereno', 'глазом: пропорции расходятся на 29 % (20–75 %): смотрит глаз', chisla={'polosa': 'glazom'})), '',
+     'forma_glaz', 'Форму нужно посмотреть глазами.'),
     ('cvet', stop('cvet', 'ne_proshla', 'часть вне мерки', 'ne_gotovo'), '', 'cvet', 'Брак: цвет не как на фото.'),
     ('razmery', stop('put', 'ne_proshla', 'нет размеров в карточке: известно 2 из 3 габаритов (ширина, высота, глубина)'), '',
      'razmery', 'Не запускали: в карточке нет всех размеров.'),

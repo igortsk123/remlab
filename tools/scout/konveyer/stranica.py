@@ -264,7 +264,7 @@ def razobrat(d: dict, rol: str = '') -> tuple[str, str]:
     if imya == 'forma':
         if K.net_klyucha(z):
             return 'forma_glaz', 'Форму проверить не смогли: нет ключа шлюза.'
-        if K.na_proverke(z) and (z.get('chisla') or {}).get('polosa') == 'glazom':
+        if (z.get('chisla') or {}).get('polosa') == 'glazom' and (K.na_proverke(z) or st == 'ne_provereno'):   # конвейеры 3–5 пишут «глазом» как ne_provereno
             return 'forma_glaz', 'Форму нужно посмотреть глазами.'
         if st == 'ne_proshla' and not K.na_proverke(z):
             return 'forma', brak_formy(kody_formy(z))
