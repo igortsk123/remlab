@@ -19,6 +19,7 @@
 }
 /* боевой тур: опрос покупателя внутри страницы — без наших отступов */
 .pokaz-vid #qzBox, .pokaz-vid #mixBox { padding: 0 !important; }
+.pokaz-demo #vCta, .pokaz-demo #shotNow { display: none !important; }
 /* окно комнаты — на всё место, без рамки и колонки справа */
 .pokaz-vid #shot.on { padding: 0 !important; }
 .pokaz-vid #shot.on .box {

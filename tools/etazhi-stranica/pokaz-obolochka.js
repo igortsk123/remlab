@@ -58,7 +58,7 @@ function drawView() {
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
-  $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length;   // фото снимает страница 3D — только в комнате с мебелью
+  $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length || (!PROD && !fotos().length);   // на показе снимать нечем: страница 3D заказала бы рендер на машине — кнопка только там, где снимок комнаты уже есть   // фото снимает страница 3D — только в комнате с мебелью
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
 }
 

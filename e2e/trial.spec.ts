@@ -124,7 +124,7 @@ test("загрузка → задание в базе → шаги → гото�
   await expect(page.getByText("Scale not verified.")).toHaveCount(0);
   await expect(page.getByTestId("grey-tour")).toHaveCount(0); // серого тура больше нет
   await page.waitForURL(tourUrl(id, "en"), { timeout: 10_000 }); // сам, без нажатия
-  await expect(page.locator("body[data-e2e-tour]")).toBeAttached(); // тур открылся: закреплённая копия витрины (заглушка DEMO_DIR)
+  await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached(); // тур открылся (внутри оболочки нового дизайна): закреплённая копия витрины (заглушка DEMO_DIR)
   expect((await pg`select status from trial_jobs where id = ${id}`)[0]!.status).toBe("done");
 });
 
@@ -237,7 +237,10 @@ test("серый тур: пока версии нет — тур «готови�
   await publish(request, lease, "awaiting_check");                         // как у плана без гостиной: комната ждёт проверки
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
+  // новый дизайн (TG 3283): оболочка по кадру, прежняя страница тура — внутри неё
   await page.goto(tour);
+  await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached();
+  await page.goto(`${tour}&staryj=1`);
   await expect(page.locator("body[data-e2e-tour]")).toBeAttached();
   // данные: страница агента — по cookie-пропуску (закреплённая страница грузит их без ключа); чужой запрос без ключа — 403 (T-20261112-40)
   expect((await page.request.get(`${TRIAL_BASE}/try/${id}/tour/demo-data.json`)).status()).toBe(200);
@@ -266,7 +269,7 @@ test("ссылка покупателя: до «Подтвердить план�
     expect(await en.text()).toContain("This link isn’t active yet — please contact your agent");
     // агент по своей ссылке — тур; в ТОМ ЖЕ браузере ссылка покупателя — по-прежнему заглушка (cookie открывает только данные)
     await page.goto(`${TRIAL_BASE}/try/${id}/tour/?lang=ru&k=${k}`);
-    await expect(page.locator("body[data-e2e-tour]")).toBeAttached();
+    await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached();
     expect((await page.request.get(`${TRIAL_BASE}/try/${id}/tour/demo-data.json`)).status()).toBe(200);
     expect((await page.goto(buyerUrl))?.status()).toBe(403);
     // «Подтвердить планировку» агентом
@@ -276,7 +279,7 @@ test("ссылка покупателя: до «Подтвердить план�
     expect(c.status()).toBe(202);
     const r1 = await bp.goto(buyerUrl);
     expect(r1?.status()).toBe(200);
-    await expect(bp.locator("body[data-e2e-tour]")).toBeAttached();
+    await expect(bp.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached();
     expect((await request.get(`${TRIAL_BASE}/try/${id}/tour/demo-data.json`)).status()).toBe(200);
     expect((await request.get(`${TRIAL_BASE}/api/trial/${id}/result`)).status()).toBe(200);
     await buyer.close();

@@ -1,16 +1,20 @@
 // Тур /try в новом дизайне (владелец TG 3283–3288): адрес тура отдаёт оболочку по кадру, прежняя страница тура — внутри неё в рамке.
 // Всё прежнее работает: ворота, ключ агента, данные и версии — те же ответы `tour.ts`. `?staryj=1` — прежний тур без оболочки
 // (туда же ведёт «Правка плана» и туда уходит сама оболочка, если страница внутри не поднялась). Выключатель —
-// `novyj_dizajn` в `tools/scout/rules/tur-ekran.json` (false — прежний тур всем).
+// `novyj_dizajn` в `tools/scout/rules/tur-ekran.json` (false — прежний тур всем; вшит в сборку) или без сборки и перезапуска —
+// пустой файл `tur-staryj` в папке данных пробы (прод: `docker exec remlab-app touch /app/data/trial/tur-staryj`; убрать файл — вернуть).
+import { existsSync } from "node:fs";
+import path from "node:path";
 import SLOY from "@/tools/etazhi-stranica/pokaz-sloy.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
+import { trialDir } from "./config";
 import { obolochka, vstavitPerehodnik } from "./pokaz-sloy";
 
 /** Что просит браузер: `obolochka` — человек открыл адрес тура; `vnutri` — это рамка самой оболочки; `staryj` — прежний тур. */
 export type VidTura = { rezhim: "obolochka" | "vnutri" | "staryj"; lang: "ru" | "en"; q: string };
 
-export function vidTura(q: URLSearchParams, dest: string | null, lang: "ru" | "en"): VidTura {
-  const vklyuchen = (TUR_EKRAN as Record<string, unknown>).novyj_dizajn !== false;
+export function vidTura(q: URLSearchParams, dest: string | null, lang: "ru" | "en", dir = trialDir()): VidTura {
+  const vklyuchen = (TUR_EKRAN as Record<string, unknown>).novyj_dizajn !== false && !existsSync(path.join(dir, "tur-staryj"));
   // `Sec-Fetch-Dest: iframe` — и при перезагрузке рамки, даже если страница переписала свой адрес и убрала `embed`
   const vnutri = q.get("embed") === "1" || dest === "iframe";
   const rezhim = !vklyuchen || q.get("staryj") === "1" ? "staryj" : vnutri ? "vnutri" : "obolochka";

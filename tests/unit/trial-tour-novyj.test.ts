@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { chitat } from "../../tools/etazhi-stranica/inject-pokaz";
 import SLOY from "../../tools/etazhi-stranica/pokaz-sloy.json";
@@ -18,6 +20,14 @@ describe("тур /try в новом дизайне", () => {
     expect(vidTura(q("lang=ru"), "iframe", "ru").rezhim).toBe("vnutri");   // страница переписала адрес и перезагрузилась
     expect(vidTura(q("staryj=1"), "document", "ru").rezhim).toBe("staryj");
     expect(vidTura(q("staryj=1&embed=1"), "iframe", "ru").rezhim).toBe("staryj");
+  });
+
+  it("откат без сборки: файл tur-staryj в папке данных — прежний тур всем", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "tur-"));
+    expect(vidTura(q("lang=ru"), "document", "ru", dir).rezhim).toBe("obolochka");
+    writeFileSync(path.join(dir, "tur-staryj"), "");
+    expect(vidTura(q("lang=ru"), "document", "ru", dir).rezhim).toBe("staryj");
+    expect(vidTura(q("embed=1"), "iframe", "ru", dir).rezhim).toBe("staryj");
   });
 
   it("оболочка боевая: знает язык, данных показа не требует, чужих имён и адресов в себе не несёт", () => {
