@@ -184,8 +184,12 @@ def simmetrichno(V, grad, R):
     return dev <= R['simmetriya_dopusk'], round(dev, 4)
 
 
-def simmetriya_nuzhna(role, R) -> bool:
-    """Правило «симметричному перёд не нужен» — только типам из списка `simmetriya_roli`: у мебели с дверцами и ящиками перёд есть, даже если силуэты одинаковы."""
+def simmetriya_nuzhna(role, R, name: str = '') -> bool:
+    """Правило «симметричному перёд не нужен» — только типам из списка `simmetriya_roli`: у мебели с дверцами и ящиками перёд есть, даже если силуэты одинаковы.
+    `simmetriya_ne` (в роли или названии) снимает: «столик» по началу слова берёт и прикроватный, и туалетный — у них перёд есть (совет 25)."""
+    t = f'{role or ""} {name or ""}'.lower()
+    if any(w in t for w in R.get('simmetriya_ne', [])):
+        return False
     return bool(R.get('simmetriya_pered')) and any((role or '').lower().startswith(w) for w in R.get('simmetriya_roli', []))
 
 
@@ -803,7 +807,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             best['k'] = max(best['res'], key=lambda r: r['iou_dop'])['k']
             best['rep']['reshen'] = 'krugloe (тело вращения: перёд не нужен)'
             best['rep']['kruglost'] = krug_rep
-    if best['k'] is None and simmetriya_nuzhna(kar.get('role'), R) and simmetrichno(V2, 180, R)[0]:
+    if best['k'] is None and simmetriya_nuzhna(kar.get('role'), R, kar.get('name')) and simmetrichno(V2, 180, R)[0]:
         card = kar.get('card_cm')
         s90, dev90 = simmetrichno(V2, 90, R)
         po_karte = bool(card and card[0] and card[2] and abs(card[0] / card[2] - 1) > R['karta_razlichie'])
@@ -823,7 +827,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
             out['zametki'].append(pometka)
         karta = kar.get('card_cm')
         if karta and all(karta):
-            bez_pereda = simmetriya_nuzhna(kar.get('role'), R) and simmetrichno(V2, 180, R)[0]
+            bez_pereda = simmetriya_nuzhna(kar.get('role'), R, kar.get('name')) and simmetrichno(V2, 180, R)[0]
             best['k'], pometka = sosednyaya_gran(V2, best['yaw'], best['k'], karta, R, bez_pereda)
             if pometka:
                 out['zametki'].append(pometka)
@@ -894,7 +898,7 @@ def postanovka(glb_syroy: str, rgba: str, kar: dict, R: dict | None = None, rabo
     iou_a, iou_b = float(me['iou_dop']), float(sosed['iou_dop'])
     k_vybran, spornyj = (k0, False) if v_kamere else vybor_180(k0, iou_a, iou_b, R)          # в камере фото спора «перёд или зад» нет
     spornyj = spornyj and not best['rep'].get('kruglost')                               # тело вращения: ни 90°, ни 180° не различимы и не нужны
-    if spornyj and simmetriya_nuzhna(kar.get('role'), R):
+    if spornyj and simmetriya_nuzhna(kar.get('role'), R, kar.get('name')):
         s180, dev180 = simmetrichno(V2, 180, R)
         if s180:
             spornyj = False
