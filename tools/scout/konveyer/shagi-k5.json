@@ -99,7 +99,7 @@
    "vhod": [
     "glb_forma"
    ],
-   "popytka": [],
+   "popytka": ["chasti_po_materialam"],
    "mashina": true,
    "ocenka_dollary": 0.02,
    "versiya": "1",

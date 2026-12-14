@@ -40,7 +40,7 @@ GENERACIYA = {'mv', 'drugoe_foto', 'zerno_plus1', 'zerno_tekstury'}      # ры�
 SHAG_VOZVRATA = {                                                         # с какого шага идти снова
     'mv': 'put', 'drugoe_foto': 'put', 'sleduyushchee_foto': 'put',
     'zerno_plus1': 'gen', 'zerno_tekstury': 'gen', 'povtor_zadaniya': 'gen',
-    'povtor_koda': 'forma', 'pereschet_chastej': 'cvet', 'stupen_upak': 'upak',
+    'povtor_koda': 'forma', 'pereschet_chastej': 'chasti', 'stupen_upak': 'upak',
 }
 
 # ---------- словарь причин: код → шаг, ключевые слова (в нижнем регистре), порядок рычагов ----------
@@ -295,8 +295,11 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         if cena > 0 and getattr(kontekst, 'suho', False):
             return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, rychag=rychag, prichina=f'сухой прогон: переделка «{rychag}» стоит денег и не запускается')
         poyasn = f'{kod} → {rychag}'
+        vernut = SHAG_VOZVRATA[rychag]
+        if vernut == 'chasti' and not any(zp.get('imya') == 'chasti' for zp in pasport.get('shagi') or []):
+            vernut = 'cvet'                                   # к1/к2: отдельного шага частей нет, части строит сам шаг цвета
         return Reshenie(
-            'popytka', kod=kod, shag_otkaza=shag, prichina=poyasn, rychag=rychag, shag_vozvrata=SHAG_VOZVRATA[rychag],
+            'popytka', kod=kod, shag_otkaza=shag, prichina=poyasn, rychag=rychag, shag_vozvrata=vernut,
             parametry=parametry_popytki(rychag, st, nomer), popytka_tekst=tekst_popytki(shag, kod, rychag, otpechatok, cena, poyasn),
             schitaetsya_generaciej=gen, stoimost_ocenka=cena)
     return _stop(kod, shag, _ischerpano(kod, shag, pasport, st, tekst_otkaza))

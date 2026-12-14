@@ -71,7 +71,7 @@
    "versiya": "2",
    "_about": "поворот в плане → ровно → размер по карточке → проверки формы; кладёт glb_forma"
   },
-  "chasti": {"modul": "tools.scout.konveyer.shag_chasti", "vhod": ["glb_forma"], "popytka": [], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1", "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"},
+  "chasti": {"modul": "tools.scout.konveyer.shag_chasti", "vhod": ["glb_forma"], "popytka": ["chasti_po_materialam"], "mashina": true, "ocenka_dollary": 0.02, "versiya": "1", "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"},
   "dozalivka": {"modul": "tools.scout.konveyer.dozalivka_k3", "vhod": ["glb_forma", "rgba"], "popytka": [], "mashina": false, "ocenka_dollary": 0.0, "versiya": "1", "_about": "непрокрашенное после краски (белёсое, чего нет на фото) заливается соседним цветом; бесплатно; пишет glb_shvy только если залил; выше порога — брак «непрокрашено» (dozalivka_k3.py)"},
   "cvet": {
    "modul": "tools.scout.konveyer.shag_cvet",
