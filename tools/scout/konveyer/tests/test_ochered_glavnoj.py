@@ -1,4 +1,4 @@
-"""Директор 14.12: шаги конвейера главной задачи (к1–к5) встают в heavy-slot классом 3; ждали наших ядер дольше 30 мин — ❗ «на Salad» (довод к1: 1 ч 55 мин очереди из 2 ч 48 мин).
+"""Директор 14.12: шаги конвейера главной задачи (к1–к5) встают в heavy-slot классом 2; ждали наших ядер дольше 30 мин — ❗ «на Salad» (довод к1: 1 ч 55 мин очереди из 2 ч 48 мин).
     python3 tools/scout/konveyer/tests/test_ochered_glavnoj.py          (или pytest)"""
 import contextlib
 import json
@@ -22,11 +22,11 @@ BOEVYE = os.path.join(HERE, '..', '..', 'rules', 'konvejery-75.json')      # н�
 
 
 @pytest.mark.parametrize('imya', ['shagi', 'shagi-k2', 'shagi-k3', 'shagi-k4', 'shagi-k4-bez-chastej', 'shagi-k5'])
-def test_konvejery_glavnoj_zadachi_vstayut_klassom_3(imya, monkeypatch):
+def test_konvejery_glavnoj_zadachi_vstayut_klassom_2(imya, monkeypatch):
     monkeypatch.setattr(R, 'PRAVILA_PARTII', BOEVYE)
     monkeypatch.delenv('HEAVY_SLOT_PRIO', raising=False)
     with R._ochered({'konvejer': imya}):
-        assert os.environ['HEAVY_SLOT_PRIO'] == '3'
+        assert os.environ['HEAVY_SLOT_PRIO'] == '2'
     assert 'HEAVY_SLOT_PRIO' not in os.environ
 
 
@@ -36,23 +36,23 @@ def test_prochie_progony_klass_ne_menyayut(monkeypatch):
     with R._ochered({'konvejer': 'proba-salad-c6'}):
         assert os.environ['HEAVY_SLOT_PRIO'] == '1'
     with R._ochered({'konvejer': 'shagi'}):
-        assert os.environ['HEAVY_SLOT_PRIO'] == '3'
+        assert os.environ['HEAVY_SLOT_PRIO'] == '2'
     assert os.environ['HEAVY_SLOT_PRIO'] == '1'
 
 
 def test_klass_vidit_nastoyashchij_put_progona(tmp_path, monkeypatch):
-    """Не только помощник: шаг внутри `vypolnit` видит класс 3 (его же наследуют подпроцессы шага и heavy-slot.sh)."""
+    """Не только помощник: шаг внутри `vypolnit` видит класс 2 (его же наследуют подпроцессы шага и heavy-slot.sh)."""
     pr = tmp_path / 'pravila.json'
     with open(R.PRAVILA_PARTII, encoding='utf-8') as f:
         d = json.load(f)
-    d['slot'] = {'prio': 3, 'konvejer_re': 'shagi', 'predupredit_min': 30}
+    d['slot'] = {'prio': 2, 'konvejer_re': 'shagi', 'predupredit_min': 30}
     pr.write_text(json.dumps(d), encoding='utf-8')
     monkeypatch.setattr(R, 'PRAVILA_PARTII', str(pr))
     monkeypatch.delenv('HEAVY_SLOT_PRIO', raising=False)
     videli = []
     monkeypatch.setattr(R, '_s_dengami', lambda *a: videli.append(os.environ.get('HEAVY_SLOT_PRIO')) or {})
     R.vypolnit([], R.K.Kontekst(papka_progona=str(tmp_path)), {'konvejer': 'shagi'})
-    assert videli == ['3']
+    assert videli == ['2']
 
 
 def _slot_s_ozhidaniem(monkeypatch, chasy: list, zhdat_s: float, ne_dozhdalsya: bool = False):
