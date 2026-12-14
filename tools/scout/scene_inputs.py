@@ -30,6 +30,8 @@ _FULL_MEMO: dict = {}     # то же, полный sha256
 _INDEX: dict | None = None
 _ENV_MEMO: dict = {}
 _REG: dict = {}           # реестр мешей: путь → (mtime_ns, записи)
+_MISS: dict = {}          # sid → (отпечаток реестра, когда): сайт не отдал новую модель — не спрашиваем заново на каждом вызове
+FETCH_TIMEOUT_S, MISS_S = 15, 600
 
 
 def _public() -> str:
@@ -132,7 +134,7 @@ def _fetch(sid: str, tmp: str) -> bool:
     base = os.environ.get('MESH_HTTP', 'https://remont-lab.online/test/mesh-pilot10')
     try:
         req = urllib.request.Request(f'{base}/{sid}/model.glb', headers={'User-Agent': 'remlab-build'})
-        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
+        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as r, open(tmp, 'wb') as f:
             shutil.copyfileobj(r, f)
         return os.path.getsize(tmp) > 1000
     except (OSError, ValueError):
@@ -142,7 +144,9 @@ def _fetch(sid: str, tmp: str) -> bool:
 def sync_mesh(sid) -> None:
     """МОДЕЛЬ СМЕНИЛАСЬ — КЭШ БЕРЁТ НОВУЮ (директор 14.12: кэш сам не перекачивался никогда, снимок рисовал старую модель). «Новая в 3D» = «новая на снимке»:
     у модели есть запись в реестре мешей — кэш следит за её отпечатком (отметка `<sid>.reg` рядом с файлом; сменился — берём заново: галерея, нет её — сайт),
-    непубликованное из галереи не берём. Записи нет (3D грузит исходник) — следим за галереей: размер и sha. В кэше модели нет — ничего не делаем."""
+    непубликованное из галереи не берём. Порядок публикации — сперва галерея, потом реестр: `src_sha` считается из файла галереи
+    (`tools/assets/runtime_mesh.py:fetch_source`). Сайт такого порядка не обещает: отметку ставим, только если с него пришёл другой файл;
+    не пришёл — не спрашиваем `MISS_S`. Записи нет (3D грузит исходник) — следим за галереей: размер и sha. В кэше модели нет — ничего не делаем."""
     sid = str(sid or '')
     if not sid or '/' in sid or sid.startswith('.'):
         return
@@ -165,8 +169,14 @@ def sync_mesh(sid) -> None:
                 shutil.copyfile(src, tmp)
                 os.replace(tmp, dst)
         else:
-            if not _fetch(sid, tmp):
-                return                                      # сеть не ответила — старая модель и без отметки: следующий заказ повторит
+            miss = _MISS.get(sid)
+            if miss and miss[0] == reg and time.monotonic() - miss[1] < MISS_S:
+                return
+            if not _fetch(sid, tmp) or (os.path.getsize(tmp) == os.path.getsize(dst) and file_sha(tmp) == file_sha(dst)):
+                _MISS[sid] = (reg, time.monotonic())        # сеть молчит или отдаёт прежний файл — старая модель и без отметки: повторим позже
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                return
             os.replace(tmp, dst)
         if reg:
             with open(mark, 'w', encoding='utf-8') as f:

@@ -94,8 +94,19 @@ SI.sync_mesh('p2')
 assert read(cache('p2')) == OLD and not os.path.exists(cache('p2')[:-4] + '.reg')
 put(os.path.join(tmp.name, 'site', 'p2', 'model.glb'), NEW)
 SI.sync_mesh('p2')
+assert read(cache('p2')) == OLD, 'после отказа сайт спросили снова сразу'
+SI.MISS_S = 0                                       # срок памяти об отказе прошёл
+SI.sync_mesh('p2')
 assert read(cache('p2')) == NEW and read(cache('p2')[:-4] + '.reg') == b'aaaa'
+
+# реестр обновился раньше сайта: пришёл прежний файл — отметку не ставим и возьмём новый, когда появится
+publish({'p1': 'bbbb', 'p2': 'cccc'}, 3000)
+SI.sync_mesh('p2')
+assert read(cache('p2')[:-4] + '.reg') == b'aaaa'
+put(os.path.join(tmp.name, 'site', 'p2', 'model.glb'), SAME_SIZE)
+SI.sync_mesh('p2')
+assert read(cache('p2')) == SAME_SIZE and read(cache('p2')[:-4] + '.reg') == b'cccc'
 
 assert not [n for n in os.listdir(os.environ['SCENE3D_CACHE']) if '.tmp-' in n], 'остались временные файлы'
 tmp.cleanup()
-print('passed: 9 случаев')
+print('passed: 11 случаев')
