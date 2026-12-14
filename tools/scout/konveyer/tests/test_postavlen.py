@@ -162,3 +162,22 @@ def test_sosednyaya_gran_bez_pereda_krutit_i_anfas():
     V = trimesh.creation.box(extents=(73.0, 41.8, 98.4)).vertices @ PO._yaw(math.radians(0.1))
     assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS, True)[0] != 0
     assert PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS)[0] == 0
+
+
+@pytest.mark.parametrize('rol, nuzhna', [('пуф', True), ('банкетка', True), ('столик', True), ('столик журнальный', True), ('столик кофейный', True),
+                                         ('столик приставной', True), ('столик прикроватный', False), ('столик туалетный', False),
+                                         ('столик компьютерный', False), ('столик письменный', False), ('тумба прикроватная', False)])
+def test_simmetriya_tumbochki_ne_stolik(rol, nuzhna):
+    """Советник 25: «столик» в simmetriya_roli по началу слова брал и тумбочку-столик — у неё ящик, дверца или зеркало, а коробка в плане после 180° совпадает с собой."""
+    with open(os.path.join(ROOT, 'tools', 'scout', 'rules', 'forma-postanovka.json'), encoding='utf-8') as f:
+        pravila = json.load(f)
+    assert PO.simmetriya_nuzhna(rol, pravila) is nuzhna
+
+
+def test_stolik_prikrovatnyj_korobkoj_anfas_ne_krutitsya():
+    """Коробка совпадает сама с собой после 180°, но у тумбочки-столика перёд есть: анфас на соседнюю грань не крутим; у пуфа той же формы — крутим."""
+    V = trimesh.creation.box(extents=(73.0, 41.8, 98.4)).vertices @ PO._yaw(math.radians(0.1))
+    for rol, povernut in (('пуф', True), ('столик прикроватный', False)):
+        bez_pereda = PO.simmetriya_nuzhna(rol, PO.DEFAULTS)                            # коробка симметрична — решает только тип
+        assert (PO.sosednyaya_gran(V, 0.1, 0, [88.0, 44.0, 66.0], PO.DEFAULTS, bez_pereda)[0] != 0) is povernut, rol
+
