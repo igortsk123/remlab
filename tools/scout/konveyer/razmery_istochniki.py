@@ -44,6 +44,19 @@ def _mera(x) -> float:
     return v if v > 0 else 0.0
 
 
+def storony_krovati(rz: dict | None, verno: tuple) -> dict | None:
+    """Кровать записана шире длины (Ш > Г), а вход говорит ровно обратное (те же два числа, Ш < Г) → исправленная копия `rz`; иначе None.
+    Только в одну сторону: старый dop с переставленными сторонами уже исправленный паспорт назад не перевернёт."""
+    sh, g = _mera((rz or {}).get('sh')), _mera((rz or {}).get('g'))
+    if not (sh > g > 0 and (_mera(verno[0]), _mera(verno[1])) == (g, sh)):
+        return None
+    out = {**rz, 'sh': g, 'g': sh}
+    ist = rz.get('istochnik')
+    if isinstance(ist, dict):
+        out['istochnik'] = {**ist, 'sh': ist.get('g', ist.get('sh')), 'g': ist.get('sh', ist.get('g'))}
+    return out
+
+
 def dobrat(rz: dict | None, nomer: str, dop: dict) -> dict:
     """→ копия `rz` с дозаполненными мерами; `istochnik` дозаполненных — по каждой мере. Нечего добавить — `rz` как есть."""
     rz = dict(rz or {})
