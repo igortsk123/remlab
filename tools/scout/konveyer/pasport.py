@@ -101,6 +101,14 @@ def proverit_pasport(d: dict) -> list[str]:
     return bad
 
 
+def chestnyj_itog(d: dict) -> None:
+    """Паспорт, записанный «готовым» при оборванных частях (до 14.12, `K.obryv`), читается как «не проверено» с причиной — не отвергается целиком."""
+    itog = d.get('itog') or {}
+    z = next((z for z in d.get('shagi') or [] if z.get('status') == 'ne_provereno' and K.obryv(z.get('imya'), z)), None)
+    if z and itog.get('status') == 'gotovo':
+        itog.update(status='ne_provereno', prichina=f'шаг {z["imya"]}: ne_provereno — {z.get("prichina", "")}'.strip())
+
+
 PREZHNYAYA = 'prezhnyaya'       # копия прежнего результата (паспорт и то, что шаг может переписать) на время пересчёта
 ISTORIYA = 'istoriya'           # отвергнутые новые попытки
 SHAG_MODELI = 'gen'              # шаг, дающий НОВУЮ модель (`glb_syroy`)
@@ -138,6 +146,7 @@ class Pasport:
                 d = json.load(f)
             if d.get('nomer') != K.polnyj_nomer(nomer):
                 raise K.KontraktError(f'паспорт в {papka} — товара {d.get("nomer")}, а нужен {nomer}')
+            chestnyj_itog(d)
             bad = proverit_pasport(d)
             if bad:
                 raise K.KontraktError(f'паспорт {put} не годен: ' + '; '.join(bad[:5]))

@@ -160,6 +160,28 @@ def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str
         return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env).returncode
 
 
+def _razmer(put: str) -> int:
+    return os.path.getsize(put) if os.path.isfile(put) else 0
+
+
+def _stroki_loga(log: str, s_bajta: int) -> list:
+    """Непустые строки, дописанные в лог пачки после `s_bajta`, — вывод одного вызова драйвера (stdout и stderr вместе)."""
+    try:
+        with open(log, 'rb') as f:
+            f.seek(s_bajta)
+            return [x for x in f.read().decode('utf-8', 'replace').splitlines() if x.strip()]
+    except OSError:
+        return []
+
+
+def _sohranit_vyvod(tovar, vyvod: list) -> None:
+    """Вывод драйвера остаётся у товара без частей (`chasti/drajver.log`): по нему разбирают причину."""
+    if vyvod:
+        os.makedirs(_papka_chastej(tovar), exist_ok=True)
+        with open(os.path.join(_papka_chastej(tovar), 'drajver.log'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(vyvod[-300:]) + '\n')
+
+
 def komanda(R: dict, dop: dict, items: str, out: str, suf: str, potolok: float, chislo: int) -> tuple:
     """→ (команда запуска, команда гашения той же группы). Запуск — под heavy-slot (`obertka` в правилах), как требует драйвер для платного."""
     py = dop.get('chasti_python') or sys.executable
@@ -249,11 +271,13 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
     env.pop('TMPDIR', None)
     rc, oshibka = None, ''
+    nachalo, vyvod = _razmer(log), []
     try:
         rc = zapusk(start, log, env, os.path.abspath(os.path.join(SCOUT, '..', '..')))
     except Exception as e:  # noqa: BLE001 — гашение группы в finally всё равно будет
         oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
     finally:
+        vyvod = _stroki_loga(log, nachalo)           # до гашения: только то, что сказал сам запуск
         pogashena = False
         for i in range(STOP_TRIES):
             try:
@@ -271,14 +295,25 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
+    zanyata = any('готовой группы нет' in s for s in vyvod)          # `--reuse <группа>`: её держит другой прогон — драйвер новую не создаёт и выходит
     res = {}
     for x in porciya:
-        pr, chisla = _polozhit(x['tovar'], x['glb'], x['sha'], os.path.join(out, x['k']), mery) if not oshibka else (oshibka, {})
+        out_k = os.path.join(out, x['k'])
+        sboj = rc not in (0, None) and not any(os.path.isfile(os.path.join(out_k, n)) for n in ('faces.npy', 'meta.json'))
+        pr, chisla = _polozhit(x['tovar'], x['glb'], x['sha'], out_k, mery) if not oshibka else (oshibka, {})
         if pogasheny and pr == 'PartLLM не отдал метки':             # своей ошибки у задания нет — до него не дошли, группу остановили снаружи
             pr = 'не дошёл: машины погашены'
         chisla = {**chisla, 'dollary': na_model}
-        if nikto and pr == 'PartLLM не отдал метки':
-            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], pripiska, chisla=chisla, dollary=na_model, vremya_s=vremya)
+        if pr:
+            _sohranit_vyvod(x['tovar'], vyvod)
+        zhdat = pripiska if nikto else None
+        if sboj and pr == 'PartLLM не отдал метки' and not nikto:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
+            if zanyata:
+                zhdat = ': готовая группа занята другим прогоном' + pripiska
+            else:
+                pr = f'пачка PartLLM вышла с ошибкой, по товару ответа нет: {(vyvod[-1] if vyvod else "вывода нет")[:150]}'
+        if zhdat is not None and pr == 'PartLLM не отдал метки':
+            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], zhdat, chisla=chisla, dollary=na_model, vremya_s=vremya)
         elif pr:
             res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, dollary=na_model, vremya_s=vremya)
         else:

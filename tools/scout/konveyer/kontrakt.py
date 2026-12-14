@@ -359,9 +359,15 @@ def zamenennye(zapisi) -> set:
     return {imya for z in zapisi if z.get('status') == 'proshla' for imya in (z.get('chisla') or {}).get('zamenyaet') or []}
 
 
+def obryv(imya: str, z: dict) -> bool:
+    """Дорога частей оборвана: PartLLM не спросили или ответа нет (в записи нет `chisla.chastej`). Такое заменить нечем — товар не «готово», причина
+    остаётся в итоге (директор 14.12: банкетка к5 — группа Salad занята, PartLLM не запускался, а товар стал «готов» по цвету одним материалом)."""
+    return imya == 'chasti' and 'chastej' not in (z.get('chisla') or {})
+
+
 def zachten(imya: str, z: dict, zamena=()) -> bool:
-    """Шаг выполнен для итога. Заменить можно только «не проверено»: брак заменой не снимается."""
-    if z.get('status') == 'ne_provereno' and imya in zamena:
+    """Шаг выполнен для итога. Заменить можно только «не проверено», и не обрыв дороги (`obryv`); брак заменой не снимается."""
+    if z.get('status') == 'ne_provereno' and imya in zamena and not obryv(imya, z):
         return True
     return z.get('status') in ZACHTENO and not ne_izmereno(z)
 

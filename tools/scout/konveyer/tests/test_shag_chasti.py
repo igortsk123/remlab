@@ -139,8 +139,29 @@ def test_plohie_metki_ne_brak_tovara_a_cvet_ne_po_chastyam(tmp_path, metki, chas
 def test_driver_ne_otdal_metok_gashenie_vse_ravno(tmp_path):
     t, z = _tovar(tmp_path), Zapusk(kladyom=False, rc=2, cost=0.0)
     r = S.run(t, _kont(tmp_path, chasti_zapusk=z)).proverit()
-    assert r.status == 'ne_provereno' and 'PartLLM не отдал метки' in r.prichina and '(rc=2)' in r.prichina
+    assert r.status == 'ne_provereno' and 'по товару ответа нет' in r.prichina and '(rc=2)' in r.prichina
     assert '--stop-only' in z.vyzovy[-1]
+
+
+@pytest.mark.parametrize('stroka, est', [
+    ('14:48:06 готовой группы нет (trial-parts-partllm-z6r2: не готова) — новую НЕ создаю', 'ждёт ресурса: машину не дали: готовая группа занята'),
+    ('Traceback: KeyError price', 'по товару ответа нет: Traceback: KeyError price')])
+def test_zapusk_ne_sostoyalsya_chestnaya_prichina_i_vyvod_u_tovara(tmp_path, stroka, est):
+    """Банкетка к5 (14.12): PartLLM не запускался, а причина говорила «не отдал метки»; вывод драйвера не оставался у товара."""
+    t = _tovar(tmp_path)
+
+    def zapusk(cmd, log, env=None, cwd=None):
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('вывод гашения\n' if '--stop-only' in cmd else stroka + '\n')
+        return 0 if '--stop-only' in cmd else 2
+    r = S.run(t, _kont(tmp_path, chasti_zapusk=zapusk)).proverit()
+    assert r.status == 'ne_provereno' and est in r.prichina and 'не отдал метки' not in r.prichina, r.prichina
+    with open(os.path.join(t.papka, 'chasti', 'drajver.log'), encoding='utf-8') as f:
+        assert f.read() == stroka + '\n'
+    zz = {'chasti': {'status': r.status, 'prichina': r.prichina, 'chisla': r.chisla},
+          'cvet': {'status': 'proshla', 'prichina': '', 'chisla': {'zamenyaet': ['chasti']}}}
+    it = K.schitat_itog(zz, ['cvet'], 'a', 'a')
+    assert it['status'] == 'ne_provereno' and est in it['prichina']
 
 
 def test_driver_upal_gashenie_vse_ravno(tmp_path):
@@ -341,3 +362,14 @@ def test_pachku_pogasili_snaruzhi_ne_doshyol(tmp_path, stopped_by, est, net):
         assert r.prichina.startswith(est) and 'rc=' not in r.prichina, r.prichina
         metka = json.load(open(os.path.join(S._papka_chastej(t), 'chasti.json'), encoding='utf-8'))
         assert not metka['po_chastyam'] and metka['prichina'].startswith('цвет не по частям: ' + est)          # шаг цвета показывает ту же причину
+
+
+def test_staryj_pasport_gotov_pri_obryve_chitaetsya_kak_ne_provereno(tmp_path):
+    from tools.scout.konveyer import pasport as P
+    z = {'chasti': {'imya': 'chasti', 'status': 'ne_provereno', 'prichina': 'PartLLM не отдал метки (rc=2)', 'chisla': {'dollary': 0.0}},
+         'cvet': {'imya': 'cvet', 'status': 'proshla', 'prichina': '', 'vhod_sha': 'x', 'chisla': {'zamenyaet': ['chasti']}}}
+    d = {'skhema': 1, 'nomer': '1:2', 'versiya_koda': 'x', 'vhod': {}, 'put': {}, 'gen': {}, 'shagi': list(z.values()), 'popytki': [],
+         'dollary_vsego': 0, 'itog': {'status': 'gotovo', 'prichina': ''}}
+    assert P.proverit_pasport(d)                                    # как записан — противоречие
+    P.chestnyj_itog(d)
+    assert not P.proverit_pasport(d) and d['itog']['status'] == 'ne_provereno' and 'не отдал метки' in d['itog']['prichina']
