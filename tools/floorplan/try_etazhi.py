@@ -1551,6 +1551,18 @@ def gemini_dlya_opus(ctx: Ctx, chitat=None) -> str | None:
     return md5
 
 
+def flag_ocr_zaranee(ctx: Ctx) -> None:
+    """Флаг «слова на листе» — с пределом потоков OCR в кэш прогона до прогонщика снимка (`ocr_flag`): сам прогонщик считал бы его без предела."""
+    import komnaty_tablica as KT
+    import ocr_flag
+    sheet = next(iter(sorted((Path(ctx.plans) / ctx.sid).glob('plan.*'))), None)     # тот же файл, что `sheet_file` прогонщика
+    if sheet is None or not ocr_ready():
+        return
+    t = time.time()
+    ok = ocr_flag.zapolnit(ctx.vdir, ctx.run, sheet, os.path.expanduser(os.environ.get('OCR_TRIAL_PY') or KT.OCR_PY_DEFAULT))
+    log(f'флаг «слова на листе» заранее: {"готов" if ok else "не вышел — посчитает прогонщик"}, {time.time() - t:.0f} с')
+
+
 def agent_step(ctx: Ctx) -> int:
     """Агент по подписке → чистка → сверка → наложение → сторож: `run_sb100.agent.py` снимка на одном листе (вход — папка листа, выход — `<run>/<id>/opus/*`).
     Под общей очередью тяжёлых (1 ядро), потоки библиотек = 1. Пока агент читает — стадия «labels» (читается), как только ответ лёг — «walls» (проверяется)."""
@@ -1582,6 +1594,7 @@ def agent_step(ctx: Ctx) -> int:
     try:
         with slot as s:
             ctx.t['slot_wait'] = round(float((s or {}).get('waited_s') or 0.0), 1) if isinstance(s, dict) else 0.0
+            flag_ocr_zaranee(ctx)                              # под той же очередью тяжёлых, до прогонщика
             ctx.t['agent_t0'] = t_a = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
                 p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT,
