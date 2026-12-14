@@ -23,7 +23,6 @@ import { buildKitchen } from "@/lib/viewer3d/kits/kitchen";
 import { buildBathroom } from "@/lib/viewer3d/kits/bathroom";
 import { buildBed, buildRug, buildWardrobe } from "@/lib/viewer3d/kits/bedroom";
 import { buildTv } from "@/lib/viewer3d/kits/tv";
-import { buildBox } from "@/lib/viewer3d/kits/box";
 import { buildFixture } from "@/lib/viewer3d/kits/fixtures";
 import { blockedByName, fitPlant, measureThroat, mountOf, pickPlant, placePlant, plantKindOf, PLANTS_IN_PHOTO, plantSize, plantUrl, type PlantDef, type PlantKind, type PlantLogEntry, type PlantMount, type Throat } from "@/lib/viewer3d/kits/plants";
 import { buildWallPlane } from "@/lib/viewer3d/kits/wall-plane";
@@ -915,7 +914,7 @@ export class FlatViewer {
     } else if (spec.kind === "box") {
       const boxRoom = findRoom(this.apartment, spec.roomId);
       group = buildFixture(this.kitCtx, { role: spec.features[0] ?? "", widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm,
-        windowBehind: boxRoom ? windowBehind(boxRoom, p) : false }) ?? buildBox({ widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm });
+        windowBehind: boxRoom ? windowBehind(boxRoom, p) : false }) ?? new THREE.Group();          // вида нет в списке — не ставим
     } else if (spec.kind === "tv") {
       group = buildTv(this.kitCtx, { widthCm: p.wCm, heightCm: p.hCm, depthCm: p.dCm, hung: spec.hung });
     } else if (spec.kind === "wall-plane") {
