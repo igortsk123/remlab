@@ -192,6 +192,12 @@ def korobka(vidimye: list[dict]) -> bool:
     return bool(vidimye) and bool(vidimye[-1].get('zapas'))
 
 
+def tovarov(n: int) -> str:
+    """«1 товар», «2 товара», «5 товаров», «11 товаров»."""
+    slovo = 'товаров' if 11 <= n % 100 <= 14 else {1: 'товар', 2: 'товара', 3: 'товара', 4: 'товара'}.get(n % 10, 'товаров')
+    return f'{n} {slovo}'
+
+
 def bez_modeli(vidimye: list[dict]) -> bool:
     """Модели товара нет: формы нет вовсе или показана голая форма без покраски."""
     return korobka(vidimye) or bool(vidimye) and bool(vidimye[-1].get('bez_kraski'))
@@ -1126,7 +1132,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 + f'<div class=sum>{S.esc(stroka_dorog(tovary, reshenie))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
-            telo += (f'<details><summary>Без модели — {len(bez)} товаров (почему)</summary>'
+            telo += (f'<details><summary>Без модели — {tovarov(len(bez))} (почему)</summary>'
                      + ''.join(stroka(n, t, imya(n), out, kesh, szhimat, metka(n)) for n, t in bez) + '</details>')
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
