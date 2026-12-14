@@ -53,8 +53,15 @@ def test_kontrol_plyus_izmerennyj_cvet_gotov():
 
 # ── части и дозаливка: по надобности ──
 def test_odnocvetnomu_chasti_ne_nuzhny():
-    it = _itog(_z('gen'), _z('chasti', 'ne_provereno', 'образ не задан'), _z('cvet', zamenyaet=['chasti']))
+    it = _itog(_z('gen'), _z('chasti', 'ne_provereno', 'частей 1, допустимо 2…12', chastej=1), _z('cvet', zamenyaet=['chasti']))
     assert it['status'] == 'gotovo'
+
+
+@pytest.mark.parametrize('prichina', ['образ PartLLM не задан', 'PartLLM не отдал метки (rc=2)', 'ждёт ресурса: машину не дали', 'потолок денег'])
+def test_oborvannye_chasti_zamenoj_ne_snimayutsya(prichina):
+    """Директор 14.12: PartLLM не спросили или он не ответил — товар не «готово», причина в итоге."""
+    it = _itog(_z('gen'), _z('chasti', 'ne_provereno', prichina, dollary=0.0), _z('cvet', zamenyaet=['chasti']))
+    assert it['status'] == 'ne_provereno' and 'chasti' in it['prichina'] and prichina in it['prichina']
 
 
 @pytest.mark.parametrize('cvet', [_z('cvet'), _z('cvet', 'ne_provereno', 'не один цвет'), _z('cvet', ne_izmereno=['несколько цветов'])])
@@ -67,7 +74,7 @@ def test_brak_zamenoj_ne_snimaetsya():
 
 
 def test_pasport_soglasen_s_itogom():
-    zz = [_z('chasti', 'ne_provereno'), _z('cvet', zamenyaet=['chasti'])]
+    zz = [_z('chasti', 'ne_provereno', chastej=1), _z('cvet', zamenyaet=['chasti'])]
     zam = K.zamenennye(zz)
     assert all(K.zachten(z['imya'], z, zam) for z in zz) and not K.zachten('cvet', _z('cvet', ne_izmereno=['x']))
 

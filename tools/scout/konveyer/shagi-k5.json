@@ -3,6 +3,7 @@
  "dop": {
   "cvet_tolko_po_chastyam": true,
     "cvet_odin_cvet_bez_chastej": true,
+  "chasti_gruppa": "trial-parts-partllm-k5",
   "ploshchadka": "clore",
   "clore_konvejer": "k5",
   "clore_mashin": 1,
