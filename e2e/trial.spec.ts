@@ -401,7 +401,7 @@ test("тур: язык по телефону, переключатель пов�
   const lease = await claim(request, id);
   await publish(request, lease, "awaiting_check");
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
-  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Открыть тур" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
   const tour = `${TRIAL_BASE}/try/${id}/tour/?k=${k}`;
   const knopka = (name: string) => page.locator("#lang3d").getByRole("button", { name });
   await page.goto(tour);
