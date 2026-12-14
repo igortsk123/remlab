@@ -129,7 +129,7 @@ def _kraska_na_zerne(tmp_path, otvet):
 
 
 def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
-    zapuski, vsyo = _kraska_na_zerne(tmp_path, lambda seed: {'tex_seed': 12345 + seed - 43})
+    zapuski, vsyo = _kraska_na_zerne(tmp_path, lambda seed: {'tex_seed': K3.ZERNO_GRAFA + seed - 43})
     krasit = lambda plus: vsyo(plus)['pokr']
 
     pervaya = krasit(0)
@@ -140,7 +140,7 @@ def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
         assert f.read() == b'kraska44'                                             # не прежний файл под новым именем
 
 
-@pytest.mark.parametrize('otvet', [{}, {'tex_seed': 12345}, {'tex_seed': None}])
+@pytest.mark.parametrize('otvet', [{}, {'tex_seed': K3.ZERNO_GRAFA}, {'tex_seed': None}])
 def test_obraz_bez_sdviga_zerna_ne_prinimaetsya_i_vtoroj_raz_ne_oplachivaetsya(tmp_path, otvet):
     zapuski, krasit = _kraska_na_zerne(tmp_path, lambda seed: otvet)
     assert krasit(0)['pokr']                                                      # обычная покраска сверки не требует
