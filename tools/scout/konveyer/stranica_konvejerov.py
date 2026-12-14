@@ -134,9 +134,14 @@ def po_poryadku(t: dict) -> list[dict]:
     return sorted(t['versii'].values(), key=lambda v: (v['kogda'], v['sha']))
 
 
+BEZ_MASHIN = 'Не дошёл: машин не было'   # не брак и не «на проверке»: в счёте отдельной строкой с ❗ (otvet-29 п.3)
+
+
 def ne_doshel_slovami(pr: str) -> str:
     """«не дошёл: покраска — drajver_…; модель без краски» → «Не дошёл: покраска — запуск сорвался.»; причины без простого слова — как есть, без путей."""
     ostalnoe = pr.removeprefix('не дошёл:').split('; модель без краски')[0].strip()
+    if 'машин не было' in ostalnoe:
+        return f'{BEZ_MASHIN}. Вернуть: k3_zhdat_snova в dop.json пачки.'
     slovo = S.nadpis_generacii(ostalnoe)
     if slovo == 'причина не записана':
         return f'Не дошёл: {S.chistaya(ostalnoe, 160)}.'
@@ -969,7 +974,7 @@ def chitat_spisok(put) -> list[str]:
 
 def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
-    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
+    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
@@ -977,10 +982,13 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> d
             out['nedostayet'].append(n)
             prichina = vidimye[-1].get('pochemu') if vidimye else (t.get('pochemu') if t else 'Не дошёл: в этом конвейере ещё не запускали.')
             out['prichiny'][n] = ' '.join(str(prichina or '').split())              # одна строка без TAB
+            out['bez_mashin'] += out['prichiny'][n].startswith(BEZ_MASHIN)
             continue
         out['modelej'] += 1
         vid = (vidy or {}).get(n) or vid_tovara(vidimye)
         vid = 'goden' if vid == 'ok' else vid if vid in ('brak', 'zhdet_dir') else 'proverka'
+        if vid == 'proverka' and str(vidimye[-1].get('pochemu') or '').startswith(BEZ_MASHIN):
+            vid = 'bez_mashin'
         out[vid] += 1
         if vid == 'proverka':
             chego = zhdet_chego(t)
@@ -1025,6 +1033,7 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
     return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · ждёт глаза директора {s["zhdet_dir"]} · брак {s["brak"]} · на проверке {s["proverka"]}{stroka_zhdet(s.get("zhdet") or {})} '
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
+            + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
             + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else ''))        # товары ждут денег прогона — обход должен это видеть
 
 

@@ -20,12 +20,14 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from tools.scout.konveyer import kodom as KD
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import pamyat as PM
+from tools.scout.konveyer import pasport as P
 from tools.scout.konveyer import poza as Z
 from tools.scout.konveyer import shag_gen as G
 from tools.scout.konveyer import shag_put as PUT
@@ -34,6 +36,8 @@ GRUPP = 3                     # машин параллельно на шаг (�
 YADER = 4                     # процессов позы и постановки на наших ядрах
 DOLYA_FORM = 0.45             # доля остатка денег на формы, остальное — покраска
 MAX_MIN = '180'
+ZHDET_PREDEL = 3              # «не дошёл» у ждущего машину — только когда ожиданий подряд не меньше стольких…
+ZHDET_MIN_S = 3 * 3600        # …И с первого прошло не меньше этого: часовой провал Salad не списывает всех ждущих разом (otvet-29 п.3)
 SEED_FORMY = 42
 SEED_KRASKI = 43
 KARTA_PAINT = 'RTX 5090 (32 GB)'
@@ -58,6 +62,9 @@ def vneshnij_vhod(tovar, kontekst):
     godna = (_dop(kontekst).get('k3_forma_godna') or {}).get(tovar.nomer)
     if godna:                                      # ключ только когда задан — иначе сменились бы ключи всех товаров к3
         out['godna'] = godna
+    snova = (_dop(kontekst).get('k3_zhdat_snova') or {}).get(tovar.nomer)
+    if snova:                                      # вернуть «не дошёл: машин не было» — только этому товару; без ключа хеши прежние
+        out['snova'] = snova
     return out
 
 
@@ -562,6 +569,29 @@ def _odna_poza(kontekst, x: dict):
         return _ne_doshel(x, f'gen к3: {type(e).__name__}: {str(e)[:180]}')
 
 
+def _zhdal(tovar) -> tuple:
+    """→ (сколько ожиданий машины подряд, время первого) по записи gen паспорта. Любой другой итог, в том числе «не дошёл», начинает счёт заново."""
+    z = P.Pasport.otkryt(tovar.papka, tovar.nomer).zapis('gen') or {}
+    ch = (z.get('chisla') or {}) if z.get('status') == 'ne_provereno' else {}
+    return int(ch.get('zhdet_raz') or 0), int(ch.get('zhdet_s') or 0)
+
+
+def _bez_mashiny(x: dict, tovar) -> K.Rezultat:
+    """Машина задание не выполнила: ждём; долго и много раз — «не дошёл» со способом вернуть."""
+    d = round(x.get('dollary', 0.0), 4)
+    raz, s = _zhdal(tovar)
+    teper = int(time.time())
+    raz, s = raz + 1, s or teper
+    if raz >= ZHDET_PREDEL and teper - s >= ZHDET_MIN_S:
+        r = _ne_doshel(x, f'машин не было: {raz} раз подряд за {(teper - s) // 3600} ч, сам больше не прошу; вернуть — в dop.json пачки '
+                          f'"k3_zhdat_snova": {{"{x["nomer"]}": "дата"}}')
+    else:
+        r = K.ne_provereno(f'gen к3: ждёт ресурса ({raz}-й раз подряд) — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
+                           chisla={'dollary': d}, dollary=d)
+    r.chisla = {**r.chisla, 'zhdet_raz': raz, 'zhdet_s': s}
+    return r
+
+
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
     rez, novye, krasit, gotovye = {}, [], [], []
@@ -591,8 +621,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     for x in krasit:
         if not x.get('pokr') and x.get('zhdet'):
             d = round(x.get('dollary', 0.0), 4)
-            rez[x['nomer']] = K.ne_provereno('gen к3: ждёт ресурса — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
-                                             chisla={'dollary': d}, dollary=d)
+            rez[x['nomer']] = _bez_mashiny(x, next(t for t in tovary if t.nomer == x['nomer']))
         elif not x.get('pokr'):
             rez[x['nomer']] = _ne_doshel(x, 'gen к3: покраска не вернула модель — нет результата (журнал k3-kraska)')
         else:
