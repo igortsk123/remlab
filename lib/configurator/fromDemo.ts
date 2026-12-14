@@ -13,6 +13,7 @@
 // данных: диван 162 см шириной стоит в x=166 при комнате 439 см, то есть 85…247 — у стены.
 // Поворот витрины — градусы по часовой, 0 — «лицом на +y», тоже как у нас.
 
+import { isFixtureRole } from "@/lib/viewer3d/fixture-roles";
 import { isDoubleDoor } from "@/lib/viewer3d/opening-ir";
 import { alternatives, feedForStyle, placeOf, roomFeedKey, type FeedItem } from "@/lib/configurator/demo-feeds";
 import { planRooms, type RoomAt, type RoomGeo } from "@/lib/configurator/demo-rooms";
@@ -376,7 +377,7 @@ const isOpusRoom = (v: DemoVariant): boolean => String(v.id).startsWith("opus-")
 
 /** Что ставит вариант: предметы с моделью и габаритами (без меша серая коробка хуже отсутствия) и коробки ответа нейросети. */
 const placeable = (v: DemoVariant): DemoItem[] =>
-  (v.items ?? []).filter((it) => it.w && it.d && it.h && (it.sku?.msid || (isBox(it) && !isRugRole(it.role))) && !isWallPlane(it));
+  (v.items ?? []).filter((it) => it.w && it.d && it.h && (it.sku?.msid || (isBox(it) && isFixtureRole(String(it.role ?? "")))) && !isWallPlane(it));
 
 /** Запись каталога до проверки схемой (материал, опция): у всех есть id. */
 type Mat = Record<string, unknown> & { id: string };

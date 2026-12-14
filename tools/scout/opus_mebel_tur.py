@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ТУР С МЕБЕЛЬЮ ПО ОТВЕТУ НЕЙРОСЕТИ (T-20261208-41, владелец TG 4940/4941): `demo-data.json` тура, где во ВСЕХ комнатах стоит мебель
 из поля `furniture` ответа — центр и размер РОВНО из ответа (ADR-0543: кодом не двигаем и не режем). У вида есть годная модель
-подходящей формы — модель (растянута в размер из ответа), иначе коробка того же размера (`strategy: opus_box`). На 2D-плане тура —
+подходящей формы — модель (растянута в размер из ответа), иначе — только для видов из `data/flat3d/fixture-roles.json` —
+рисунок кодом (`strategy: opus_box`), остальное не ставится. На 2D-плане тура —
 значки (`trial.mebel_znachki`, `trial.panels[].furniture`). Комната тура — весь контур комнаты (`rooms_geo[].poly`), не вырезанное «ядро»:
 мебель стоит там, где её поставила нейросеть, в любой части комнаты.
 
@@ -310,6 +311,13 @@ def assign(levels_items: list, rooms: list) -> dict:
     return out
 
 
+def vidy_kodom() -> frozenset:
+    """Виды, которые 3D рисует кодом, когда модели нет (`data/flat3d/fixture-roles.json`); остальное без модели не ставим."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'flat3d', 'fixture-roles.json')
+    with open(path, encoding='utf-8') as f:
+        return frozenset(v for vidy in json.load(f)['roles'].values() for v in vidy)
+
+
 def furniture_of(plan: dict, kcfg: dict) -> list:
     """Мебель по этажам плана в сантиметрах: [[предмет], …] — тот же разбор, что у коробок T-29 (`korobki.predmet`);
     `rot_est` — назвала ли нейросеть поворот (разбор отсутствующий поворот пишет нулём)."""
@@ -350,7 +358,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0},
-             'dveri_ubrano': [], 'dveri_u_dveri': []}
+             'dveri_ubrano': [], 'dveri_u_dveri': [], 'net_modeli': {}}
+    kodom = vidy_kodom()
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -396,6 +405,10 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 flat = tip in cfg.get('ploskie', {})
                 prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
                 mesh = prod is not None and not flat
+                if not mesh and not flat and tip not in kodom:      # не «брусок её размера»: кровать без модели выглядела бы дубовой тумбой
+                    stats['net_modeli'][tip] = stats['net_modeli'].get(tip, 0) + 1
+                    print(f'opus_mebel: нет модели вида «{tip}» ({why}), комната {rid} — не ставим', flush=True)
+                    continue
                 if flat and prod:                     # плита каталожного размера вдоль длинной стороны места (центр и поворот — ответа)
                     long_, short_ = max(prod['w'], prod['d']), min(prod['w'], prod['d'])
                     stats['ploskie_otlichie'].append(round(max(abs(max(w, d) - long_) / max(w, d), abs(min(w, d) - short_) / min(w, d)), 3))
@@ -475,7 +488,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         else:
             p.pop('furniture', None)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
     return stats
 
 

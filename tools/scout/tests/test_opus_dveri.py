@@ -140,7 +140,8 @@ def _tour(monkeypatch, plan, rules=None):
     if rules:
         monkeypatch.setattr(O, 'rules', lambda: rules)
     res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
-    return O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    shkaf = {'sid': 'w_1', 'msid': 'mw', 'w': 100.0, 'd': 60.0, 'h': 200.0, 'role': 'шкаф', 'name': 'Шкаф', 'origin': 'products', 'foto': None}
+    return O.build(JOB, res, plan, catalog={'шкаф': [shkaf]}, ctx=CTX)          # без модели шкаф не ставится вовсе
 
 
 def test_v_ture_shkaf_v_dveri_sdvinut_i_schyot(monkeypatch):

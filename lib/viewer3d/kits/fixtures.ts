@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 
+import { TABLE_ROLES, isFixtureRole } from "@/lib/viewer3d/fixture-roles";
 import { DARK_GLASS, GLASS, METAL, WHITE_GLOSS, boxOn, cylinder, handle, type KitCtx } from "@/lib/viewer3d/kits/common";
 import { buildKitchen } from "@/lib/viewer3d/kits/kitchen";
 
@@ -23,9 +24,6 @@ const STEEL = new THREE.MeshStandardMaterial({ color: 0xd4d6d6, roughness: 0.35,
 const SEAM = new THREE.MeshStandardMaterial({ color: 0x8c877f, roughness: 0.8 });
 const WATER = new THREE.MeshStandardMaterial({ color: 0xe6ebee, roughness: 0.1 });
 const MIRROR = new THREE.MeshStandardMaterial({ color: 0xd8e2e6, roughness: 0.08, metalness: 0.45 });
-
-/** Мелочь на стенах и полках, которую брусок только портил бы: не рисуется вовсе. */
-const SKIP = new Set(["лампа", "люстра", "бра", "часы", "статуэтка", "ваза", "подушка", "плед", "шторы", "зеркало"]);
 
 /** Тумба/шкаф с фасадами: корпус на цоколе, шов между дверцами и ручки. */
 function cabinet(g: THREE.Group, w: number, d: number, h: number, y0: number, front: THREE.Material): void {
@@ -106,10 +104,10 @@ function table(g: THREE.Group, w: number, d: number, h: number): void {
   for (const x of [-w / 2 + 3, w / 2 - 3]) for (const z of [-d / 2 + 3, d / 2 - 3]) g.add(boxOn(4, h - 3, 4, x, 0, z, OAK));
 }
 
-/** Модель предмета по его виду. `null` — вид не назван (вызывающий рисует прежний брусок). */
+/** Модель предмета по его виду. `null` — вида нет в списке (`data/flat3d/fixture-roles.json`): предмет не ставится. */
 export function buildFixture(ctx: KitCtx, p: FixtureSpec): THREE.Group | null {
   const role = p.role.replace(/\s+\d+$/, "");
-  if (!role) return null;
+  if (!isFixtureRole(role)) return null;
   const { widthCm: w, depthCm: d } = p;
   const h = Math.max(1, p.heightCm);
   if (role === "кухня-ряд") {
@@ -125,7 +123,6 @@ export function buildFixture(ctx: KitCtx, p: FixtureSpec): THREE.Group | null {
     });
   }
   const g = new THREE.Group();
-  if (SKIP.has(role)) return g;
   if (role === "кухня-плечо" || role === "кухня-глухой-конец") {
     cabinet(g, w, d, 86, 0, SAGE);
     g.add(boxOn(w, 4, d, 0, 86, 0, OAK));
@@ -149,7 +146,7 @@ export function buildFixture(ctx: KitCtx, p: FixtureSpec): THREE.Group | null {
   } else if (role === "зеркало-шкаф") {
     cabinet(g, w, d, Math.min(h, 75), 120, WHITE_GLOSS);
     g.add(boxOn(w - 2, Math.min(h, 75) - 2, 0.8, 0, 121, d / 2 - 1.2, MIRROR));
-  } else if (role.includes("стол") && role !== "стол обеденный") table(g, w, d, Math.min(h, 76));
-  else cabinet(g, w, d, h, 0, role === "кухня-колонна" || role === "пенал" ? SAGE : OAK);
+  } else if (TABLE_ROLES.has(role)) table(g, w, d, Math.min(h, 76));
+  else cabinet(g, w, d, h, 0, SAGE);          // кухня-колонна, пенал
   return g;
 }

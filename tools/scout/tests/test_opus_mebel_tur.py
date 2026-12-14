@@ -250,15 +250,29 @@ def test_stulya_vyklyuchatel():
     assert new == [] and st['dobavleno'] == 0
 
 
+def test_bez_modeli_stavim_tolko_vidy_kotorye_risuem_kodom(monkeypatch):
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    tipy = ['диван', 'кровать', 'шкаф', 'ванна', 'холодильник', 'стол обеденный']
+    plan = {'units': 'm', 'levels': [{'furniture': [{'id': f'f{i}', 'type': t, 'room': 'r1', 'center': [1.0 + i * 0.5, 1.0 + i * 0.4], 'size': [0.6, 0.6],
+                                                    'rotation': 0} for i, t in enumerate(tipy)]}]}
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    korobki = [i for i in data['variants'][0]['items'] if i.get('strategy') == O.BOX]
+    assert korobki and all(i['role'].rstrip(' 0123456789') in O.vidy_kodom() for i in korobki)     # ни одного бруска без вида из списка
+    assert {'диван', 'кровать', 'шкаф'} <= set(st['net_modeli']) and st['vne_komnat'] == 0
+    assert not {x['type'] for x in data['trial']['panels'][0].get('furniture', [])} & {'диван', 'кровать', 'шкаф'}
+
+
 def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
     monkeypatch.setattr(TB, "scene_live", lambda skus: {})
     plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
     res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
-    data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    data, st = O.build(JOB, res, plan, catalog={"стул": [prod("s_1", 45, 50, "ms", role="стул", h=85.0)]}, ctx=CTX)
     assert st["stulya"]["dobavleno"] >= 2 and st["items"] == 1 + st["stulya"]["dobavleno"] and st["vne_komnat"] == 0
     its = data["variants"][0]["items"]
     chairs = [i for i in its if i["dims_src"] == "правило стульев"]
-    assert len(chairs) == st["stulya"]["dobavleno"] and all(i["strategy"] == O.BOX for i in chairs)        # нет товара — серая коробка
+    assert len(chairs) == st["stulya"]["dobavleno"] and all(i["sku"]["msid"] == "ms" and "strategy" not in i for i in chairs)
+    assert st["net_modeli"] == {} and its[0]["strategy"] == O.BOX      # стол без модели рисуется кодом
     assert [i for i in its if i["dims_src"] == "нейросеть"][0]["w"] in (140.0, 80.0)                         # стол — как в ответе
 
 

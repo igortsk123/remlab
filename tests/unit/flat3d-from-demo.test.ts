@@ -66,6 +66,12 @@ describe("мост витрина → конфигуратор", () => {
     expect(opt.asset.kind === "kit" && opt.asset.kit).toBe("box");
   });
 
+  it("opus_box вида не из списка (кровать, диван, шкаф) — не ставится вовсе", () => {
+    const items = ["кровать", "диван 2", "шкаф", "ванна"].map((role, i) => ({ role, x: 40 + i * 60, y: 100, rot: 0, w: 60, d: 60, h: 60, strategy: "opus_box", sku: { name: role } }));
+    const r = fromDemoVariant({ ...data, variants: [{ ...data.variants[0]!, id: "opus-r1", items, decor: [] }] }, "opus-r1", CTX)!;
+    expect(r.apartment.slots.filter((s) => s.kind === "furniture").map((s) => s.id)).toEqual(["ванна#0"]);
+  });
+
   it("сохраняет координаты и поворот как есть — конвенции совпадают", () => {
     const r = fromDemoVariant(data, "set16", CTX)!;
     const sofa = r.apartment.slots[0]!;
