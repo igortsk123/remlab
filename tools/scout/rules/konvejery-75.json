@@ -1,6 +1,7 @@
 {
   "_about": "potolok_dollary = null — потолка денег у конвейера НЕТ (владелец 13.12, TG 6234); расход считается и пишется строкой. Контроль четырёх конвейеров в каждом обходе директора (владелец TG 5652/5653). Читает ~/.local/bin/obhod-shablon, блок «Конвейеры». stadiya: peredelka | vorota | salad | gotovo; srok «ЧЧ:ММ» по Лондону в день den; potolok_dollary — потолок денег на конвейер. N из списка считает ТОЛЬКО tools/scout/konveyer/proishozhdenie.py --reestr (одно место истины): модель = файл .glb из масок modeli, sha которого записан в паспорте товара рядом (промежуточные и подменённые файлы без записи не в счёте; брак с пометкой — тоже модель); «готово» — итог паспорта и sha итогового файла. Стадию, срок и потолок правит директор.",
   "vorota_ot_tovarov": 10,
+  "slot": {"prio": 3, "konvejer_re": "shagi(-k[1-5][-a-z]*)?", "predupredit_min": 30, "_why": "директор 14.12: шаги конвейера главной задачи (к1–к5) встают в heavy-slot классом 3, выше тестов рабочих (довод к1: 1 ч 55 мин очереди из 2 ч 48 мин); ждали наших ядер дольше predupredit_min минут за прогон — ❗ «на Salad». 3 — тот же класс, что у заказа покупателя «Фото по кнопке» (heavy-slot.json priority.order_class)."},
   "schet_deneg": "~/remlab-logs/konveyer-75/dengi",
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
   "zhdut_razmera": ["~/remlab-logs/T-20261212-25/vhod-1a/zhdut-razmera.txt"],
