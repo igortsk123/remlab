@@ -906,5 +906,10 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=Lag, running_min=30)
     check(sm.get('stopped_by') == 'no_machine', f'«stopped» сразу после /start (запаздывание) — не повод выходить ({sm.get("stopped_by")})')
 
+g = KD.StoppedOutside()
+check(not g.step(0, 'deploying') and g.seen, 'до перезапуска группа была в работе')
+g.reset()                                                      # свой перезапуск deploy_guard (k5-s2 14.12 04:37)
+check([g.step(t, 'stopped') for t in (10, 100, 609, 611)] == [False, False, False, True], 'после перезапуска только «stopped» → выход через 10 мин')
+
 print('\nИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not FAILS else f'ПАДЕНИЙ {len(FAILS)}')
 sys.exit(1 if FAILS else 0)

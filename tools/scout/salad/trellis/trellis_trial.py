@@ -1294,7 +1294,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             code_g, st, cnt = BR.group_state(name)
             _, ins = BR.instances(name)
             if gone.step(t, st, code_g):
-                say(f'!! группа {name} остановлена снаружи ({"читается stopped" if st else "удалена, 404"}) — ждать нечего, выхожу')
+                say(f'!! группа {name} {gone.slovami(st)} — ждать нечего, выхожу')
                 summary['stopped_by'] = 'stopped_outside'
                 break
             if gate is not None:

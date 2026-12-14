@@ -1967,28 +1967,34 @@ class Watch:
 
 STOPPED_OUTSIDE_S = 60                                        # «stopped» (или 404 — удалена) столько подряд у группы, уже бывшей в работе, — её погасили снаружи
 
+NEVER_UP_S = 600                                              # после СВОЕГО перезапуска столько подряд только «stopped»/404 — группа уже не поднимется (запаздывание Salad — минуты)
+
 
 class StoppedOutside:
     """Группу погасили мимо этого драйвера (`--stop-only`, серверный сторож, кабинет): сама она не стартует, ждать нечего (14.12: драйвер ждал пустую stopped-группу ещё
-    46 мин). Пока после старта группа читается только «stopped» (запаздывание Salad) — молчим; после своего перезапуска — `reset`.
+    46 мин). Пока после старта группа читается только «stopped» (запаздывание Salad) — молчим; после своего перезапуска — `reset`, и тогда «только stopped» ждём не дольше `never_up_s`.
     Удалённая группа читается без состояния с ответом 404. Иной ответ без состояния (5xx, 429, сеть) — сбой чтения, не гашение: живую платную группу из-за него не бросаем."""
 
-    def __init__(self, after_s: float = STOPPED_OUTSIDE_S):
-        self.after_s = after_s
-        self.reset()
+    def __init__(self, after_s: float = STOPPED_OUTSIDE_S, never_up_s: float = NEVER_UP_S):
+        self.after_s, self.never_up_s = after_s, never_up_s
+        self.seen, self.since, self.restarted = False, None, False
 
     def reset(self) -> None:
-        self.seen, self.since = False, None
+        self.seen, self.since, self.restarted = False, None, True
 
     def step(self, t: float, st: str | None, code: int = 200) -> bool:
         if st != 'stopped' and not (st is None and code == 404):
             self.seen, self.since = self.seen or st is not None, None
             return False
-        if not self.seen:
+        if not self.seen and not self.restarted:
             return False
         if self.since is None:
             self.since = t
-        return t - self.since >= self.after_s
+        return t - self.since >= (self.after_s if self.seen else self.never_up_s)
+
+    def slovami(self, st: str | None) -> str:
+        chto = 'читается stopped' if st else 'удалена, 404'
+        return f'остановлена снаружи ({chto})' if self.seen else f'не поднялась после перезапуска: {self.never_up_s / 60:.0f} мин только это ({chto})'
 
 
 class DeployGuard:
@@ -2641,7 +2647,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
             _, ins = BR.instances(name)
             last_ins = ins
             if gone.step(t, st, code_g):
-                say(f'!! группа {name} остановлена снаружи ({"читается stopped" if st else "удалена, 404"}) — ждать нечего, выхожу')
+                say(f'!! группа {name} {gone.slovami(st)} — ждать нечего, выхожу')
                 summary['stopped_by'] = 'stopped_outside'
                 break
             if guard is not None and w.run_since is None and guard.step(t, ins):       # образ качается слишком медленно → пересадка (бесплатно: до running не списывается)
