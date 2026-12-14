@@ -326,7 +326,7 @@ def test_platnyj_drajver_ne_nasleduet_chuzhoj_slot(tmp_path, monkeypatch):
     assert vyzovy == [{'X': '1'}, env] and env['HEAVY_SLOT_HELD'] == '123'
 
 
-@pytest.mark.parametrize('stopped_by, est, net', [('stopped_outside', 'не дошёл: машины погашены', 'не отдал метки'), ('no_machine', 'PartLLM не отдал метки', 'машины погашены')])
+@pytest.mark.parametrize('stopped_by, est, net', [('stopped_outside', 'не дошёл: машины погашены', 'не отдал метки'), ('no_machine', 'ждёт ресурса: машину не дали', 'не отдал метки')])
 def test_pachku_pogasili_snaruzhi_ne_doshyol(tmp_path, stopped_by, est, net):
     t = _tovar(tmp_path)
 
@@ -337,3 +337,7 @@ def test_pachku_pogasili_snaruzhi_ne_doshyol(tmp_path, stopped_by, est, net):
         return 1
     r = S.run(t, _kont(tmp_path, chasti_zapusk=zapusk)).proverit()
     assert r.status == 'ne_provereno' and est in r.prichina and net not in r.prichina
+    if stopped_by == 'no_machine':                                  # ожидание ресурса читается по началу причины, код выхода в паспорт не идёт
+        assert r.prichina.startswith(est) and 'rc=' not in r.prichina, r.prichina
+        metka = json.load(open(os.path.join(S._papka_chastej(t), 'chasti.json'), encoding='utf-8'))
+        assert not metka['po_chastyam'] and metka['prichina'].startswith('цвет не по частям: ' + est)          # шаг цвета показывает ту же причину

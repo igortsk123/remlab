@@ -10,6 +10,7 @@
 Модель из кода (зеркало, картина) — `ne_primenyaetsya`: частей нет и не нужно. Уже посчитанные части (хеш `glb_forma` тот же) — берём с диска, деньги 0.
 Деньги: потолок пачки и пробы, цена на модель — `rules/chasti.json`; образ PartLLM — только digest в правилах (`obraz`; пусто — шаг не запускает Salad: новые образы без слова директора нельзя).
 Подмена запуска в тестах: `kontekst.dop['chasti_zapusk'](cmd, log, env, cwd) -> rc`. Готовые метки вручную — `kontekst.dop['chasti'][номер]` (как у shag_cvet)."""
+import dataclasses
 import glob
 import json
 import os
@@ -89,6 +90,14 @@ def _ne_po_chastyam(tovar, glb_sha: str, prichina: str, **kw) -> K.Rezultat:
     prichina = f'{PRIZNAK}: {prichina}'
     _zapisat_otmetku(tovar, glb_sha, False, prichina)
     return K.ne_provereno(prichina, **kw)
+
+
+def _zhdet_mashinu(tovar, glb_sha: str, pripiska: str, **kw) -> K.Rezultat:
+    """Машину не дали за весь срок — до задания не дошли: это ожидание ресурса, а не ответ PartLLM. Метка для цвета — с прежним признаком «цвет не по частям»."""
+    from tools.scout.konveyer import pamyat as PM   # лениво: модуль читают и отдельно из папки konveyer
+    r = PM.zhdet('машину не дали' + pripiska)
+    _zapisat_otmetku(tovar, glb_sha, False, f'{PRIZNAK}: {r.prichina}')
+    return dataclasses.replace(r, **kw)
 
 
 def proverit_metki(faces_path: str, glb: str, names: list | None, mery: dict) -> tuple:
@@ -261,13 +270,16 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     vremya = round((time.time() - t0) / max(1, len(porciya)), 1)
     pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
+    nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
     res = {}
     for x in porciya:
         pr, chisla = _polozhit(x['tovar'], x['glb'], x['sha'], os.path.join(out, x['k']), mery) if not oshibka else (oshibka, {})
         if pogasheny and pr == 'PartLLM не отдал метки':             # своей ошибки у задания нет — до него не дошли, группу остановили снаружи
             pr = 'не дошёл: машины погашены'
         chisla = {**chisla, 'dollary': na_model}
-        if pr:
+        if nikto and pr == 'PartLLM не отдал метки':
+            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], pripiska, chisla=chisla, dollary=na_model, vremya_s=vremya)
+        elif pr:
             res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, dollary=na_model, vremya_s=vremya)
         else:
             res[x['tovar'].nomer] = K.Rezultat(status='proshla', prichina=pripiska.lstrip('; '), chisla=chisla, dollary=na_model, vremya_s=vremya)
