@@ -57,7 +57,7 @@
       "klyuch": "k5",
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D. Собирается: появятся здесь сами.",
-      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*"],
+      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k5/itogi.jsonl"]
     }
