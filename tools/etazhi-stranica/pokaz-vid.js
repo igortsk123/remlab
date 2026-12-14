@@ -188,12 +188,14 @@
     kogdaVstal(null, 0, 0);
   }
   // Предлагаем развернуться, только когда человек встал: на ходу шаг сам доворачивает взгляд по пути, и разворот теряется
+  // Сравниваем только после нового кадра: у перегруженного телефона кадры реже наших проверок, и «на месте» было бы посреди шага
   function kogdaVstal(bylo, stoit, n) {
-    setTimeout(function () {
+    function posle() {
       if (!vProgulke()) return;
       var p = kadr.cam.position, tot = bylo && Math.hypot(p.x - bylo.x, p.z - bylo.z) < 0.01 ? stoit + 1 : 0;
       if (tot >= 2 || n > 20) razvorot(true); else kogdaVstal({x: p.x, z: p.z}, tot, n + 1);   // дважды на месте — дошёл
-    }, 300);
+    }
+    setTimeout(function () { requestAnimationFrame(function () { requestAnimationFrame(posle); }); }, 300);
   }
   function progulka() {
     var est = vProgulke(), cam = est && kadr.cam;

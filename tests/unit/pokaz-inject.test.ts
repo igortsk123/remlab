@@ -118,8 +118,8 @@ describe("слой показа /try", () => {
     const kadr = { cam: { position: { x: 0, z: 0 } } };
     let zamer = 0, pokazano = 0;
     const setTimeout = (fn: () => void) => { kadr.cam.position.x = put[Math.min(zamer++, put.length - 1)]!; fn(); };
-    new Function("kadr", "vProgulke", "razvorot", "setTimeout", `${kod}\nkogdaVstal(null, 0, 0);`)(
-      kadr, () => true, () => { pokazano = zamer; }, setTimeout);
+    new Function("kadr", "vProgulke", "razvorot", "setTimeout", "requestAnimationFrame", `${kod}\nkogdaVstal(null, 0, 0);`)(
+      kadr, () => true, () => { pokazano = zamer; }, setTimeout, (fn: () => void) => fn());
     expect(pokazano).toBe(6);                                          // два замера подряд на месте после остановки
   });
 
