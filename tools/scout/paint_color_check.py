@@ -315,7 +315,7 @@ def _est_na_foto(lab: np.ndarray, area: np.ndarray, vidimo: np.ndarray | None, i
     c_bin, h_bin = chroma(cvet), np.arctan2(cvet[:, 2], cvet[:, 1])
     p = np.asarray(p_ref, dtype=np.float64).copy()
     cvetnye = np.where(c_bin >= e['chroma_min'])[0]
-    for i in cvetnye[c_bin[cvetnye] >= e['hue_chroma_min']]:      # у почти серого оттенок случаен: серо-бурая каша «совпала» бы с декором фото
+    for i in cvetnye:
         ton = (np.abs(np.angle(np.exp(1j * (h_px - h_bin[i])))) <= np.radians(e['hue_deg'])) & (c_px >= c_bin[i] / e['chroma_ratio']) \
             & (c_px <= c_bin[i] * e['chroma_over']) & (np.abs(px[:, 0] - cvet[i, 0]) <= e['l_delta'])
         p[i] = max(p[i], float(ton.mean()))

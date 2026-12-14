@@ -604,6 +604,15 @@ def test_na_foto_tusklyj_ne_po_ottenku():
     assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
 
 
+def test_na_foto_stul_248982_seraja_spinka():
+    """Барный стул 248982 (директор 14.12): на фото спинка сзади — рыжее дерево, в модели белёсо-серая в пятнах (насыщенность ~11). Сзади камере не видно,
+    и правило «на фото есть» прощало. Данные — выборка 6000 пикселей фото и 6000 граней этой модели."""
+    d = np.load(os.path.join(HERE, 'fixtures', 'paint-color-stul-248982.npz'))
+    lab = d['lab'].astype(np.float64)
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), d['px'].astype(np.float64), RULES, d['vid'].astype(np.float64))
+    assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':
