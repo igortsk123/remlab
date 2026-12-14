@@ -125,7 +125,9 @@
   "wall": 15394528,
   "side_wall": 14606290,
   "door": 12165247,
-  "grid": 12099704
+  "grid": 12099704,
+  "flat_h_m": 0.006,
+  "flat_lift_m": 0.004
  },
  "node_fallback": {
   "_about": "Где искать playwright, если в этой копии репозитория нет node_modules (git worktree): основная копия на pakardev. sides_sheet.py подставляет первый существующий путь в NODE_PATH для node и пишет строку в журнал; свой NODE_PATH с playwright или node_modules рядом — не трогаем.",
