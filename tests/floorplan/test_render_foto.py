@@ -48,6 +48,22 @@ def test_prepare_adres_foto_perepisan_po_pravilu_chuzhoj_ne_tronut_ishodnik_cel(
     assert data2['variants'][0]['items'][0]['sku']['img'] == PREF + 'aa.jpg'   # нет правила — адрес прежний
 
 
+def test_prepare_adres_stranicy_sotni_otnositelnyj_perepisan():
+    # данные листов сотни пишут фото товара относительно страницы («../dimg/…») — без этой строки правила комната с таким товаром кадра не получала (T-20261214)
+    src = {'apartment_rooms': [{'id': 'living'}], 'variants': [{'id': 'v', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1', 'img': '../dimg/aa.jpg'}}]}]}
+    data, _ = RF.prepare(src, RULES)
+    assert data['variants'][0]['items'][0]['sku']['img'] == 'img/aa.jpg'
+
+
+def test_reestr_stranicy_kadry_komnaty_po_variantu():
+    data = {'variants': [{'id': 'v1', 'room_id': 'hall-1', 'style': 'сканди', 'title': 'Сканди'}]}
+    rec = {'frames': {'v1': {'key': 'k', 'C1': 'e001/v1-C1.jpg', 'C2': 'e001/v1-C2.jpg'}}, 'skip': {}, 'missing': ['v2']}
+    r = RF.reestr_stranicy(data, rec)['shots']
+    assert len(r) == 1 and (r[0]['room_id'], r[0]['variant_id'], r[0]['quality'], r[0]['prebuilt']) == ('hall-1', 'v1', 'render', True)
+    assert [(s['camera'], s['url']) for s in r[0]['shots']] == [('C1', 'foto/e001/v1-C1.jpg'), ('C2', 'foto/e001/v1-C2.jpg')]
+    assert RF.reestr_stranicy(data, {'frames': {}}) == {'shots': []}
+
+
 def test_jid_alfavit_spool_stabilen_i_razlichen():
     a, b = RF.jid_of('e001-01942f62'), RF.jid_of('e002-044ee918')
     assert re.fullmatch(r'[A-Za-z0-9_-]{22}', a) and a == RF.jid_of('e001-01942f62') and a != b

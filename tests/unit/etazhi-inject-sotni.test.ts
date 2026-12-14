@@ -37,7 +37,7 @@ function zapustit(search: string) {
   runInNewContext(boot, ctx);
   runInNewContext(route, ctx);
   const ls = new Storage();
-  return { ls, store, calls, fetch: (ctx.window as { fetch: (i: string) => Promise<unknown> }).fetch };
+  return { ls, store, calls, win, fetch: (ctx.window as { fetch: (i: string) => Promise<unknown> }).fetch };
 }
 
 describe("страница сотни: хранилище на лист", () => {
@@ -70,6 +70,23 @@ describe("страница сотни: хранилище на лист", () => 
   it("прежней приставки тура (общей на все листы) в собранной странице нет", () => {
     expect(html).not.toContain('var PRE="trial:t41sotnyaetazhimebel01:";');
     expect(html).toContain('var PRE="trial:t41-"+PL+":";');
+  });
+
+  it("список фото комнат — из `foto/<лист>.json`, только чтение и только при включённом `gotovye_foto`", async () => {
+    const a = zapustit("?p=e050-7a1a7504");
+    const w = a.win as { __TOUR_EKRAN?: Record<string, boolean> };
+    expect(w.__TOUR_EKRAN?.gotovye_foto).toBe(true);   // собранная страница несёт выключатель из tur-ekran.json
+    w.__TOUR_EKRAN = { gotovye_foto: false };
+    await a.fetch("/api/trial//photos");
+    expect(a.calls.filter((c) => c.startsWith("foto/"))).toEqual([]);
+    w.__TOUR_EKRAN = { gotovye_foto: true };
+    await a.fetch("/api/trial//photos");
+    await a.fetch("/api/trial/t41sotnyaetazhimebel01/photos?k=x");
+    expect(a.calls.slice(-2)).toEqual(["foto/e050-7a1a7504.json", "foto/e050-7a1a7504.json"]);
+    const n = a.calls.filter((c) => c.startsWith("foto/")).length;
+    await a.fetch("/api/trial//photo");
+    await (a.fetch as (i: string, o: unknown) => Promise<unknown>)("/api/trial//photos", { method: "POST" });
+    expect(a.calls.filter((c) => c.startsWith("foto/")).length).toBe(n);
   });
 
   it("данные листа — `d/<лист>.json` вместо `demo-data.json`; прочие адреса идут как были", async () => {

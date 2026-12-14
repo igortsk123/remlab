@@ -1,6 +1,6 @@
 {
   "enabled": 1,
-  "img_remap": {"/test/etazhi-sotnya-v8/dimg/": "img/"},
+  "img_remap": {"/test/etazhi-sotnya-v8/dimg/": "img/", "../dimg/": "img/"},
   "max_frames": 400,
   "batch_frames": 20,
   "cap_usd": 3.0,
