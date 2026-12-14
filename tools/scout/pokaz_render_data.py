@@ -1,4 +1,4 @@
-"""Данные страницы показа для фото по кнопке (T-20261214, TG 3365/3418): комнаты и товары страницы → `~/scout-scenes/pokaz-demo/demo-data.json`.
+"""Данные страницы показа для фото по кнопке (T-20261214, TG 3365/3418): комнаты и товары страницы → `~/scout-scenes/pokaz-demo/pokaz-data.json`.
 
 Служба принимает заказ с `set: "pokaz"` и сверяет расстановку с этим файлом. Картинки товаров на странице записаны адресами сайта
 (`/demo/img/…`, `/test/…/dimg/…`), а рендер читает их из каталога витрины как `img/<имя>`: пути переписываются, недостающие файлы скачиваются.
@@ -11,7 +11,7 @@ import urllib.request
 
 SITE = os.environ.get('POKAZ_SITE') or 'https://remont-lab.online'
 DEMO_DIR = os.environ.get('DEMO_LOCAL_DIR') or os.path.expanduser('~/scout-scenes/flat215-demo')
-OUT = os.environ.get('POKAZ_DATA_FILE') or os.path.expanduser('~/scout-scenes/pokaz-demo/demo-data.json')
+OUT = os.environ.get('POKAZ_DATA_FILE') or os.path.expanduser('~/scout-scenes/pokaz-demo/pokaz-data.json')
 
 
 def local_img(url: str) -> str:
