@@ -48,6 +48,13 @@ def test_prepare_adres_foto_perepisan_po_pravilu_chuzhoj_ne_tronut_ishodnik_cel(
     assert data2['variants'][0]['items'][0]['sku']['img'] == PREF + 'aa.jpg'   # нет правила — адрес прежний
 
 
+def test_prepare_adres_stranicy_sotni_otnositelnyj_perepisan():
+    # данные листов сотни пишут фото товара относительно страницы («../dimg/…») — без этой строки правила комната с таким товаром кадра не получала (T-20261214)
+    src = {'apartment_rooms': [{'id': 'living'}], 'variants': [{'id': 'v', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1', 'img': '../dimg/aa.jpg'}}]}]}
+    data, _ = RF.prepare(src, RULES)
+    assert data['variants'][0]['items'][0]['sku']['img'] == 'img/aa.jpg'
+
+
 def test_jid_alfavit_spool_stabilen_i_razlichen():
     a, b = RF.jid_of('e001-01942f62'), RF.jid_of('e002-044ee918')
     assert re.fullmatch(r'[A-Za-z0-9_-]{22}', a) and a == RF.jid_of('e001-01942f62') and a != b
