@@ -717,7 +717,7 @@ def _krug(sostoyaniya: list, cfg: dict, kontekst: K.Kontekst, podmena: dict | No
             continue
         log(f'   шаг {imya}: пачка из {len(nuzhny)} товаров одним вызовом')
         t0 = time.time()
-        zamena = (lambda *a: VZ.zamenit(*a, log=log)) if imya == 'gen' else None       # Salad не дал машину → та же пачка на Clore (P-072)
+        zamena = (lambda *a, sh=imya: VZ.zamenit(*a, log=log, shag=sh)) if imya in VZ.KLYUCHI else None   # Salad не дал машину → та же пачка на Clore (P-072)
         otvety = _vyzvat_paket(R['f_paket'], [s for s, _ in nuzhny], kontekst, zamena)
         for st, vsha in nuzhny:
             _zapisat_rez(st, imya, otvety[st.nomer], vsha, t0, cfg, kontekst)
@@ -1082,11 +1082,54 @@ def _s_dengami(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | No
         return _vypolnit(nomera, kontekst, cfg, podmena, log)
 
 
+@contextlib.contextmanager
+def potolok_clore_v_srede(kontekst: K.Kontekst, SREDA_POTOLKA_CLORE: str = 'CLORE_POTOLOK_SERII'):
+    """Явный `--potolok` — драйверу Clore (он отдельный процесс) остаток потолка папки: по нему он не берёт новых машин и снимает живую. Без ключа — ничего.
+
+    Остаток считается заново перед КАЖДЫМ запуском (`PM.PERED_ZAPUSKOM`). Внутри одного пакетного шага паспорта ещё не переписаны — поэтому драйвер пишет
+    траты машин в журнал, и берётся большее из «паспорта сейчас» и «паспорта на входе + журнал»."""
+    if kontekst.potolok_serii is None:
+        yield
+        return
+    papka = kontekst.papka_progona
+    zhurnal = os.path.join(papka, f'clore-potolok-{os.getpid()}.txt')
+    with contextlib.suppress(OSError):
+        os.unlink(zhurnal)
+
+    def po_pasportam() -> float:
+        return potracheno_v_papke(papka) + potracheno_clore_v_papke(papka)
+
+    vhod = po_pasportam()
+
+    def svezhij(sreda: dict) -> None:
+        try:
+            with open(zhurnal, encoding='utf-8') as f:
+                mashiny = sum(float(s) for s in f.read().split())
+        except FileNotFoundError:
+            mashiny = 0.0
+        sreda[SREDA_POTOLKA_CLORE] = f'{max(0.0, kontekst.potolok_serii - max(po_pasportam(), vhod + mashiny)):.3f}'
+        sreda['CLORE_POTOLOK_ZHURNAL'] = zhurnal
+
+    klyuchi = (SREDA_POTOLKA_CLORE, 'CLORE_POTOLOK_ZHURNAL')
+    bylo = {k: os.environ.get(k) for k in klyuchi}
+    svezhij(os.environ)
+    PM.PERED_ZAPUSKOM.append(svezhij)
+    try:
+        yield
+    finally:
+        PM.PERED_ZAPUSKOM.remove(svezhij)
+        for k, v in bylo.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | None, log) -> dict:
     itogi = [0, {}]
     platnyj = not kontekst.suho and (kontekst.potolok > 0 or kontekst.clore_platno) and kontekst.dop.get('zamok_tovarov', True)
     zamok_spiska = ZT.ZamokTovarov(cfg.get('konvejer', 'shagi'), nomera, kontekst.papka_progona) if platnyj else contextlib.nullcontext()
-    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona):
+    with Zamok(kontekst.papka_progona), zamok_spiska, vremennoe_progona(kontekst.papka_progona), potolok_clore_v_srede(kontekst):
         ranshe = potracheno_v_papke(kontekst.papka_progona)                      # потолок — на папку прогона, а не на запуск: прежние траты уже в счёт
         kontekst.potracheno = ranshe
         ranshe_clore = kontekst.potracheno_clore = potracheno_clore_v_papke(kontekst.papka_progona)
@@ -1219,7 +1262,8 @@ def main(argv=None) -> int:
         if not _ok:
             print('ОШИБКА: глаз включён, но учётка не готова — выключите (dop glaz=false) или задайте учётку', file=sys.stderr)
             return 2
-    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop)
+    kontekst = K.Kontekst(papka_progona=os.path.abspath(a.papka), suho=a.suho, potolok=potolok, versiya_koda=K.versiya_koda(), dop=dop,
+                          potolok_serii=None if a.potolok is None else potolok)
     try:
         svodka = vypolnit(nomera, kontekst, cfg)
     except tarif.TarifVyshe as e:

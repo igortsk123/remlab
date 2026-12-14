@@ -13,6 +13,8 @@
 
 Свои ворота Clore (владелец TG 5968; предел машин Salad не касается): одна машина на основу, ≤3 заказа подряд без сделанной работы.
 Потолка денег НЕТ (владелец TG 6165: предел — баланс кошелька): машину снимают только «не развернулась», «мертва», «нет хода» и молчащий драйвер; `--cap 0` — ничего не заказывать.
+Кроме явно заданного (пробы): `--potolok-serii` или `run.py --potolok` (среда CLORE_POTOLOK_SERII) — сумма по заказам серии ≥ потолка: новых не берём,
+живую снимаем (14.12: проба на 0,2 долл. истратила 0,393 — `--cap` у Clore деньги не держит).
 Числа (предел развёртывания, цена, рейтинг, вход, часы аренды) — `tools/scout/rules/clore.json`, перечитываются на каждой проверке (TG 6060).
 Машину берём из подходящих самую дешёвую; из белого списка (`belyj-spisok.txt` и `.tsv`) — первыми и без отсева по рейтингу и входу, не развернувшиеся за предел (`chernyj-spisok.txt`, прежние записи — `.tsv`) не берём;
 списки лежат в папке состояния (`~/remlab-logs/clore`): `.tsv` белого (быстро развернулась) и чёрный пишет драйвер (и сторож), `.txt` белого — люди.
@@ -61,6 +63,9 @@ BEZ_POTOLKA = 1e6                                      # что отдаём run
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
 KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min', 'disk_min_gb', 'ram_min_gb', 'mrl_min_ch', 'prostoj_max_min')
 CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], CA.BELYE_FAYLY[1]      # сюда пишет драйвер
+CHASTI_ZAGRUZKA_MIN = 9                                         # образ частей не встал за столько — берём другую; комиссия Clore — за заказ дольше 10 мин
+SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда пишем траты каждой машины — конвейер вычитает их до паспортов
+SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
@@ -106,7 +111,8 @@ def nastrojki() -> dict:
         karta = d['karta']
         if not isinstance(karta, str) or not model_karty(karta):
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
-        d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta}
+        d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
+             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN))}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
             raise CloreOtkaz(f'настройки Clore не читаются: {NASTROJKI}: {type(e).__name__}') from e
@@ -168,11 +174,13 @@ def vremya_zagruzki_s(obraz_gib: float | None, down_mbit: float | None) -> float
 
 def opisanie(server: dict, belye: dict) -> str:
     r, v = server.get('rating') or {}, vhod_mbit(server)
-    return (f'машина {server.get("id")}: {CA.cena_v_sutki(server) / 24:.3f} долл/ч, рейтинг {float(r.get("avg") or 0):.1f}×{r.get("cnt")}, '
+    c = CA.cena_v_sutki(server)
+    return (f'машина {server.get("id")}: {f"{c / 24:.3f} долл/ч" if c else "цены нет"}, рейтинг {float(r.get("avg") or 0):.1f}×{r.get("cnt")}, '
             f'вход {v["vhod"]:.0f} Мбит/с (медиана {v["mediana"]:.0f}, свежий {v["svezhiy"]:.0f})' + (', из белого списка' if server.get('id') in belye else ''))
 
 
-def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA) -> dict | None:
+def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
+                  za_min: float | None = None) -> dict | None:
     """Свободный сервер: отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек; цена ≤ `cena_max_h`, не в чёрном списке.
     Из подходящих — белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
     `tolko_belye` в настройках — берём только белые."""
@@ -180,8 +188,16 @@ def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | Non
     cena_max_h = n['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
     ok = [s for s in CA.podhodyat(servers, gpu=gpu or n['karta'], disk_min=n['disk_min_gb'], ram_min=n['ram_min_gb'], mrl_min=int(n['mrl_min_ch']), down_min=n['vhod_min_mbit'], ocenok=int(n['otzyvov_min']), reyting_min=n['reyting_min'], cuda_min=n['cuda_min'], papka=papka)
-          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not n['tolko_belye'] or s.get('id') in belye)]
+          if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not n['tolko_belye'] or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
     return min(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod'])) if ok else None
+
+
+def uspeet_skachat(server: dict, obraz_gib: float | None, za_min: float | None) -> bool:
+    """По замеру входа Clore образ скачается за `za_min`. Замер бывает старым и завышен — настоящая защита всё равно предел развёртывания."""
+    if not obraz_gib or not za_min:
+        return True
+    t = vremya_zagruzki_s(obraz_gib, vhod_mbit(server)['vhod'])
+    return t is not None and t <= za_min * 60.0
 
 
 def net_mashiny() -> str:
@@ -264,11 +280,15 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     """(исходник воркера, env.sh, start.sh) из тела группы Salad: ровно то, что запустил бы Salad, включая список весов mv и pip-пины."""
     c = telo_salad['container']
     env = dict(c.get('environment_variables') or {})
-    if 'TRIAL_WORKER_Z' not in env:
-        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z)')
-    src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
+    komanda = c.get('command') or []
+    if 'KIT_WORKER_Z' in env and komanda[1:-1] == ['-u', '-c']:      # общий набор (`kit_worker.bundle`): код — в env, команда — загрузчик его же
+        src, pre, python = komanda[-1].encode(), '', komanda[0]
+    elif 'TRIAL_WORKER_Z' in env:
+        src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
+        pre, python = razobrat_komandu(komanda)
+    else:
+        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z / KIT_WORKER_Z)')
     env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items() if k not in NE_NUZHNY)
-    pre, python = razobrat_komandu(c.get('command'))
     start_sh = ('cd /opt/w || exit 1\n' + OKRUZHENIE_OBRAZA + '. ./env.sh\nmkdir -p "${HF_HOME:-/data/hf}" "${OUT_DIR:-/data/out}"\n' + SVOY_VENV
                 + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n')
     return src, env_sh, start_sh
@@ -520,9 +540,14 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
-                 derzhat: bool = False, prezhniy: dict | None = None):
+                 derzhat: bool = False, prezhniy: dict | None = None, karta: str = '', predel_usd: float | None = None, zagruzka_max_min: float | None = None):
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
+        self.karta = karta                                                  # пусто — `karta` из настроек
+        self.predel_usd = predel_usd                                        # остаток явного потолка серии, долл.; None — потолка нет (TG 6165)
+        self.zagruzka_max_min = zagruzka_max_min                            # свой предел развёртывания (короче общего); None — общий
         self.osnova, self.mashin = osnova or obraz, max(1, int(mashin))      # ворота: конвейер (без него — образ) и сколько машин ему можно
+        if not prezhniy and not CA.cena_v_sutki(server):
+            raise CloreOtkaz(f'сервер {server.get("id")}: нет цены в долларах')
         self.cena_h = prezhniy['cena_h'] if prezhniy else CA.cena_v_sutki(server) / 24.0   # цена держимого заказа — с аренды
         if cap_usd <= 0:
             raise CloreOtkaz('--cap 0: платное не заказываю')
@@ -561,6 +586,10 @@ class CloreMashina:
         """Деньги этого прогона: у держимой машины — с конца прошлого (простой между ними тоже здесь)."""
         return max(0.0, self.trata() - self.uchteno)
 
+    def potolok_ne_derzhit(self) -> bool:
+        """Под явным потолком держим, только пока остаток покрывает простой до сторожа: сторож про потолок не знает."""
+        return self.predel_usd is not None and self.predel_usd - self.stoimost_progona() <= self.cena_h * prostoj_s() / 3600.0
+
     def _nadzor(self) -> None:
         """Пульс драйвера и независимый сторож."""
         self.nadzor_est = True
@@ -585,7 +614,8 @@ class CloreMashina:
     # — пределы: по нынешним настройкам, не по запомненным при запуске —
     @property
     def predel_s(self) -> float:
-        return nastrojki()['zagruzka_max_min'] * 60.0
+        obshchiy = nastrojki()['zagruzka_max_min']
+        return min(obshchiy, self.zagruzka_max_min or obshchiy) * 60.0
 
     # — деньги и состояние —
     def vremya_usd(self) -> float:
@@ -680,7 +710,9 @@ class CloreMashina:
         if not self.otpravlen or self.snyat_ok:
             return True
         if self.derzhat and (self.gotov or self.prikreplen) and self.prichina not in ZAMENYAEM:      # мёртвую снимаем и при «держать»
-            return self.ostavit()
+            if not self.potolok_ne_derzhit():
+                return self.ostavit()
+            self.prichina = self.prichina or PRICHINA_POTOLOK       # потолок денег сильнее «держать» (TG 2671)
         self.zakryt_tunnel()
         try:
             if self.oid is None and self.najti(3) is None:
@@ -725,7 +757,7 @@ class CloreMashina:
         m = re.search(r'^([^,\n]+),\s*(\d+)\.', out, re.M) if rc == 0 else None
         n = nastrojki()
         minimum = int(n['drayver_min'])
-        if m and model_karty(n['karta']) in m[1] and int(m[2]) >= minimum:
+        if m and model_karty(self.karta or n['karta']) in m[1] and int(m[2]) >= minimum:
             return True
         self.karta_sboy += 1
         if not m and self.karta_sboy < KARTA_SBOEV_MAX:
@@ -777,6 +809,8 @@ class CloreMashina:
         if not self.otpravlen or self.snyat_ok or self.ostavlena:
             return None
         t = self.clock()
+        if self.predel_usd is not None and self.stoimost_progona() >= self.predel_usd:
+            self.prichina = self.prichina or PRICHINA_POTOLOK        # не из ZAMENYAEM: другую машину не берём
         if self.rashod_t is None:
             self.rashod_t = self.t0
         if t - self.rashod_t >= RASHOD_KAZHDYE_S:
@@ -814,7 +848,8 @@ class CloreMashina:
                         self.prichina = self.prichina or 'mashina_mertva'
                 elif t - self.t0 >= self.predel_s:
                     self.prichina = self.prichina or 'obraz_ne_zagruzilsya'
-                if self.prichina == 'obraz_ne_zagruzilsya' and not self.v_chernom:
+                if (self.prichina == 'obraz_ne_zagruzilsya' and not self.v_chernom       # в общий чёрный список — только за общий предел:
+                        and t - self.t0 >= nastrojki()['zagruzka_max_min'] * 60.0):        # не успеть с тяжёлым образом — не брак сервера
                     self.v_chernom = True
                     v_chernyj(self.papka, self.server['id'], f'образ не развернулся за {self.predel_s / 60:.0f} мин')
             else:
@@ -852,7 +887,7 @@ class HodGateway:
                 self.m.otmetit_hod('health', (d.get('phase'), (d.get('progress') or {}).get('hf_gb'), d.get('warm')))
             elif path.startswith('/job/') and isinstance(d, dict):
                 self.m.otmetit_hod('job', (path, d.get('status'), d.get('stage'), d.get('step')))
-            elif path == '/generate' or path.startswith('/glb/'):
+            elif path in ('/generate', '/run') or path.startswith(('/glb/', '/file/')):
                 self.m.otmetit_hod('rezultat', (method, path, self.m.clock()))
         return code, d
 
@@ -862,8 +897,11 @@ class CloreMG:
     API = CA.API
     svoy_predel = True                                 # `kit_driver.api_retry`: ворота машин Salad не спрашивать — свои (`proverit_vorota`)
 
-    def __init__(self, m: CloreMashina, base_mg, stop_serii=None):
+    def __init__(self, m: CloreMashina, base_mg, stop_serii=None, tarif: tuple | None = None):
         self.m, self.base, self.stop_serii, self.sozdana = m, base_mg, stop_serii, False
+        if tarif:                                          # (карта профиля, тариф) — `kit_driver.gpu_class` берёт цену отсюда, а не у Salad
+            karta, tier = tarif
+            self.gpu_items = lambda: [{'name': karta, 'id': 'clore', 'prices': [{'priority': tier, 'price': m.cena_h}]}]
 
     def env_from_file(self) -> None:
         self.base.env_from_file()
@@ -943,12 +981,24 @@ class BezSalad:
         return f'Clore: {self.m.prichina}' if self.m.prichina else ''
 
 
-def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
-    """`trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе, кроме «держать» (`m.derzhat`)."""
+def _progon_nabora(a, m: CloreMashina, base_mg, spec, image_gib=None, **run_kw) -> int:
+    """Проба общего набора (`kit_driver`: «части») на машине Clore — тот же цикл, что на Salad. Заказ снимается при любом исходе."""
+    import kit_driver as KD
+    prof = KD.resource_profile(spec.work_type)
+    a.probe_cap = a.cap                                    # до первого задания — тот же потолок (по деньгам машину не гасим)
+    a.reuse, a.tier_fallback, a.disk_guard = None, False, False      # группы, лестница тарифов и пересадка по диску — про Salad
+    mg = CloreMG(m, base_mg, KD.series_stop_reason, tarif=(prof['card'], a.tier))
+    run_kw = {k: v for k, v in run_kw.items() if v is not None}
+    return KD._run_probe_once(a, mg, CloreBR(m, a), spec, gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
+                              ledger=lambda rec: None, **run_kw)          # деньги Clore пишет свой rashod.tsv
+
+
+def zapusk(a, m: CloreMashina, base_mg, spec=None, **run_kw) -> int:
+    """`spec` задан — проба общего набора; без него — `trellis_trial.run()` на машине Clore. `a` — те же аргументы, что у пробы на Salad. Заказ снимается при любом исходе, кроме «держать» (`m.derzhat`)."""
     a.max_min = BEZ_PREDELA_MIN                            # `--max-min` у `run()` — про аренду Salad; здесь каким бы ключ ни пришёл, не применяется
     import kit_driver as KD
     import trellis_trial as TT
-    prof = KD.resource_profile(TT.WORK_TYPES.get(a.model, ''))
+    prof = KD.resource_profile(spec.work_type if spec else TT.WORK_TYPES.get(a.model, ''))
     if name_of(a) != m.name:
         raise CloreOtkaz(f'имя машины {m.name} ≠ имя прогона {name_of(a)}')
     bylo_card, bylo_ceny, cap = dict(TT.CARD), dict(TT.LIVE_PRICES), a.cap
@@ -960,8 +1010,11 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     mg = CloreMG(m, base_mg, KD.series_stop_reason)
     out = None
     try:
-        rc = TT.run(a, mg, CloreBR(m, a), gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
-                    driver_gate=lambda name, bad: KD.DriverGate(name, bad, max_culls=0), **run_kw)      # негодный драйвер — гасим, не «пересаживаем»
+        if spec:
+            rc = _progon_nabora(a, m, base_mg, spec, **run_kw)
+        else:
+            rc = TT.run(a, mg, CloreBR(m, a), gw_factory=m.gw_factory, sleep=m.sleep, clock=m.clock, pull_guard=lambda name: BezSalad(m),
+                        driver_gate=lambda name, bad: KD.DriverGate(name, bad, max_culls=0), **run_kw)      # негодный драйвер — гасим, не «пересаживаем»
         out = a.out
     finally:
         if not KD.stop_until_verified(m.snyat, m.name, say, m.sleep, m.clock):
@@ -977,7 +1030,8 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
             d = json.load(f)
         d.update(ploshchadka='clore', order_id=m.oid, server=m.server['id'], cap_usd=cap, cost_usd_est=round(m.stoimost_progona(), 3),
                  stop_verified=m.snyat_ok or m.ostavlena, derzhim=m.ostavlena)
-        if any(j.get('status') == 'done' for j in d.get('jobs') or []):
+        zadaniya = d.get('jobs') or []                                        # у набора — словарь «ключ → итог», у trellis — список
+        if any(j.get('status') == 'done' for j in (zadaniya.values() if isinstance(zadaniya, dict) else zadaniya)):
             m.sdelano = True
             with zamok(m.papka):
                 podryad_zapisat(m.papka, m.osnova, 0)                          # работа сделана — счёт заказов подряд с нуля
@@ -988,33 +1042,56 @@ def zapusk(a, m: CloreMashina, base_mg, **run_kw) -> int:
     return rc
 
 
-def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = None, *, mashina_kw: dict | None = None, **run_kw) -> int:
-    """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа; потолка денег нет (TG 6165).
+def potolok_serii_zadan(znachenie_klyucha: float | None) -> float | None:
+    """Явный потолок денег серии: ключ `--potolok-serii` или среда (ставит `konveyer/run.py --potolok`). Не задан — None: пачки идут без потолка (TG 6165).
+    Нечисло — исключение: молча без потолка не заказываем."""
+    if znachenie_klyucha is not None:
+        return znachenie_klyucha
+    s = os.environ.get(SREDA_POTOLKA, '').strip()
+    return float(s) if s else None
+
+
+def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = None, *, mashina_kw: dict | None = None, potolok_serii: float | None = None,
+                  zagruzka_max_min: float | None = None, **run_kw) -> int:
+    """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа. Потолка денег по умолчанию нет (TG 6165);
+    задан явно (`potolok_serii_zadan`) — сумма по заказам серии ≥ потолка: новых не заказываем, живую машину снимаем (TG 2671, перерасход пробы 14.12).
     Замена — только пока ничего не сделано и прошлый заказ ПОДТВЕРЖДЁННО снят."""
+    potolok = potolok_serii_zadan(potolok_serii)
     papka = os.path.expanduser((mashina_kw or {}).get('papka') or PAPKA)
     probovali: set = set()
     popytki: list = []
     rc = 1
-    kw_m = mashina_kw or {}
+    kw_m = dict(mashina_kw or {})
+    if potolok is not None:
+        kw_m['mashin'] = 1             # остаток у машины один на всех: вторую параллельную (и при зависшем снятии первой) под потолком не берём
     for _ in range(ZAKAZOV_PODRYAD_MAX):
+        potracheno = sum(p['usd'] for p in popytki)
+        ostatok = None if potolok is None else potolok - potracheno
+        if ostatok is not None and ostatok <= KOMISSIYA_USD:               # одна комиссия заказа уже не влезает
+            say(f'потолок серии {potolok:g} долл. исчерпан (потрачено {potracheno:.3f}) — новую машину не заказываю')
+            break
         prezhniy = None
         if kw_m.get('derzhat'):
             prezhniy = vzyat_derzhimuyu(papka, kw_m.get('osnova') or a.image, a.image, c, kw_m.get('clock', time.time))
         if prezhniy:
             server = prezhniy['server_karta']
         else:
-            server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, papka=papka)
+            server = vybrat_server([s for s in c.marketplace() if s.get('id') not in probovali], cena_max_h, gpu=kw_m.get('karta') or None, papka=papka,
+                                   obraz_gib=obraz_gib, za_min=zagruzka_max_min)
             if server is None:
                 say(net_mashiny())
                 break
             say(opisanie(server, CA.belyj_spisok(papka)))
         probovali.add(server['id'])
         try:
-            m = CloreMashina(c, server, a.image, a.cap, name_of(a), prezhniy=prezhniy, **kw_m)
+            m = CloreMashina(c, server, a.image, a.cap, name_of(a), prezhniy=prezhniy, predel_usd=ostatok, zagruzka_max_min=zagruzka_max_min, **kw_m)
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break
-        rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
+        try:
+            rc = zapusk(a, m, base_mg, image_gib=obraz_gib, **run_kw)
+        finally:
+            v_zhurnal_potolka(m.stoimost_progona())
         popytki.append({'server': server['id'], 'order_id': m.oid, 'usd': round(m.stoimost_progona(), 3), 'prichina': m.prichina})
         nezachem = m.sdelano or (m.otpravlen and not m.snyat_ok) or not (m.prichina in ZAMENYAEM or m.otkaz_ploshchadki)
         if nezachem:
@@ -1029,6 +1106,17 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
         zapisat_json(sp, d)
     say('серия:', json.dumps(popytki, ensure_ascii=False))
     return rc
+
+
+def v_zhurnal_potolka(usd: float) -> None:
+    put = os.environ.get(SREDA_ZHURNALA_POTOLKA)
+    if not put or usd <= 0:
+        return
+    try:
+        with open(put, 'a', encoding='utf-8') as f:
+            f.write(f'{usd:.3f}\n')
+    except OSError as e:
+        say('траты в журнал потолка не записаны:', type(e).__name__)
 
 
 def vzyat_derzhimuyu(papka: str, osnova: str, obraz: str, c, clock=time.time) -> dict | None:
@@ -1090,7 +1178,7 @@ def snyat_derzhimye(osnova: str, papka: str, klient, clock=time.time) -> int:
 
 
 def name_of(a) -> str:
-    return f'trial-{a.model}-{a.suffix}'
+    return getattr(a, 'imya_progona', None) or f'trial-{a.model}-{a.suffix}'
 
 
 # ——— из конвейера: `trial` с ключами trellis_trial.py ———
@@ -1133,7 +1221,7 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
     """Ключи — те же, что у `trellis_trial.py` (их разбирает и проверяет его же `main`), а перед ними свои: `--cena-max-h`, `--konvejer`, `--mashin`, `--derzhat 1`.
     Замер — `zapusk_seriya`."""
     klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
-    svoi = {'--cena-max-h': '', '--konvejer': '', '--mashin': '1', '--derzhat': ''}
+    svoi = {'--cena-max-h': '', '--konvejer': '', '--mashin': '1', '--derzhat': '', '--potolok-serii': ''}
     while argv[:1] and argv[0] in svoi:
         svoi[argv[0]], argv = argv[1], argv[2:]
     cena_max_h = float(svoi['--cena-max-h']) if svoi['--cena-max-h'] else None       # нет ключа — из настроек, каждый выбор заново
@@ -1166,7 +1254,8 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         if not kw_m.get('pub'):
             with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
                 kw_m['pub'] = f.read().strip()
-        return zapusk_seriya(a, c, MG, gib, cena_max_h, mashina_kw=kw_m, image_check=image_check, **kw, **run_kw)
+        return zapusk_seriya(a, c, MG, gib, cena_max_h, mashina_kw=kw_m, potolok_serii=float(svoi['--potolok-serii']) if svoi['--potolok-serii'] else None,
+                             image_check=image_check, **kw, **run_kw)
 
     bylo_run, bylo_argv = TT.run_auto, sys.argv
     TT.run_auto, sys.argv = zamer, ['clore_driver.py trial', *argv]
@@ -1176,8 +1265,49 @@ def trial(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
         TT.run_auto, sys.argv = bylo_run, bylo_argv
 
 
+def parts(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) -> int:
+    """Шаг «части» на Clore: ключи — те же, что у `salad/parts/parts_trial.py` (разбирает их его же `main`). Карта — из профиля `parts_segment`, а не из
+    настроек: образ частей не поддерживает RTX 5090."""
+    klient = klient or (lambda: CA.Clore(CA.chitat_klyuch()))
+    papka = os.path.expanduser((mashina_kw or {}).get('papka') or PAPKA)
+    potolok_serii = None
+    if argv[:1] == ['--potolok-serii']:                                    # свой ключ драйвера — до ключей parts_trial
+        potolok_serii, argv = float(argv[1]), argv[2:]
+    if '--stop-only' in argv:
+        return snyat_po_imeni(f"trial-parts-{znachenie(argv, '--model', 'partllm')}-{znachenie(argv, '--suffix', '')}", papka, klient)
+    import kit_driver as KD
+    if os.path.join(SALAD, 'parts') not in sys.path:
+        sys.path.append(os.path.join(SALAD, 'parts'))
+    import parts_trial as PT
+
+    def zamer(a, MG, BR, spec, pull_guard=None) -> int:
+        MG.env_from_file()
+        ok, why, gib = (run_kw.get('image_check') or KD.check_image)(a.image, MG.ghcr_auth())
+        if not ok:
+            say(why)
+            return 2
+        karta = '1x NVIDIA GeForce ' + KD.resource_profile(spec.work_type)['card'].split(' (')[0]
+        c = klient()
+        za_min = nastrojki()['chasti_zagruzka_max_min']
+        if not a.apply:
+            s = vybrat_server(c.marketplace(), gpu=karta, papka=papka, obraz_gib=gib, za_min=za_min)
+            say('сухо: ' + (f'взяли бы: {opisanie(s, CA.belyj_spisok(papka))}' if s else net_mashiny()) + ', ничего не арендовано')
+            return 0
+        kw_m = dict(mashina_kw or {})
+        kw_m['karta'] = karta
+        if not kw_m.get('pub'):
+            with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
+                kw_m['pub'] = f.read().strip()
+        a.imya_progona = f'{spec.prefix}-{a.suffix}'
+        return zapusk_seriya(a, c, MG, gib, mashina_kw=kw_m, potolok_serii=potolok_serii, zagruzka_max_min=za_min, spec=spec, **run_kw)
+
+    return PT.main(argv, probe=zamer)
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['parts']:
+        return parts(argv[1:])
     if len(argv) == 2 and argv[0] == 'storozh':
         return storozh(argv[1], CA.Clore(CA.chitat_klyuch()))
     if argv[:1] == ['trial']:
@@ -1192,7 +1322,7 @@ def main(argv=None) -> int:
             zapisat_json(os.path.join(papka, 'podryad.json'), {})
         say('счёт заказов подряд сброшен')
         return 0
-    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj | sbros', file=sys.stderr)
+    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | parts <ключи parts_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj | sbros', file=sys.stderr)
     return 2
 
 
