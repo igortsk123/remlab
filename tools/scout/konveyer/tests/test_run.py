@@ -17,6 +17,7 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_run')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import pamyat as PM  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
 
@@ -1042,7 +1043,7 @@ def _sigterm(t, k):
     raise AssertionError('SIGTERM не прервал прогон')
 
 
-@pytest.mark.parametrize('sluchaj', ['obryv_na_upak', 'sigterm', 'sboj_upak', 'sboj_formy', 'zhdet_resursa'])
+@pytest.mark.parametrize('sluchaj', ['obryv_na_upak', 'sigterm', 'sboj_upak', 'sboj_formy', 'zhdet_resursa', 'snyat_po_sroku'])
 @pytest.mark.parametrize('gotov', [True, False])
 def test_peresčet_toj_zhe_modeli_ne_stiraet_prezhnij_rezultat(sluchaj, gotov):
     """14.12: оборванная пачка стёрла записи upak и list у 7 товаров; Astra 2: сбой пересчёта лишал товар прежнего готового."""
@@ -1066,7 +1067,8 @@ def test_peresčet_toj_zhe_modeli_ne_stiraet_prezhnij_rezultat(sluchaj, gotov):
                  'sigterm': mk_cep(forma=novaya_forma, upak=_sigterm, ver='2'),
                  'sboj_upak': mk_cep(forma=novaya_forma, upak=padaet, ver='2'),
                  'sboj_formy': mk_cep(forma=padaet, ver='2'),
-                 'zhdet_resursa': mk_cep(forma=lambda t, k: K.ne_provereno('ждёт ресурса: нет памяти'), ver='2')}[sluchaj]
+                 'zhdet_resursa': mk_cep(forma=lambda t, k: K.ne_provereno('ждёт ресурса: нет памяти'), ver='2'),
+                 'snyat_po_sroku': mk_cep(forma=lambda t, k: K.ne_provereno(PM.prichina_sroka(7200)), ver='2')}[sluchaj]
         zapusk = lambda: R.vypolnit([N1, N2], kont(d, dop={'peredelka': False}), dict(cfg, ostanovka_posle_otkaza=False), huzhe, log=tihij)  # noqa: E731
         if sluchaj == 'sigterm' and threading.current_thread() is not threading.main_thread():
             pt.skip('обработчик сигнала ставится только из главного потока')

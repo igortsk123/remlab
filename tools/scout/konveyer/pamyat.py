@@ -151,6 +151,11 @@ def _potomki(pid: int) -> list:
     return out
 
 
+def prichina_sroka(srok: float) -> str:
+    """Причина снятия зависшего шага; начинается со «сбой» (`pasport.SBOJ`) — прежний готовый результат товара не теряется."""
+    return f'сбой шага: не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает'
+
+
 def v_processe(modul: str, tovar, kontekst):
     """Шаг `modul.run(tovar, kontekst)` в отдельном свежем процессе → Rezultat; None — передать нечем (несериализуемое в dop), считать в своём процессе."""
     ctx = multiprocessing.get_context('spawn')
@@ -186,7 +191,7 @@ def v_processe(modul: str, tovar, kontekst):
                 pass
     priem.close()
     if visit:
-        return K.ne_provereno(f'сбой шага: не уложился в срок {srok / 60:.0f} мин и снят; прогон идёт дальше, повтор той же команды досчитает')
+        return K.ne_provereno(prichina_sroka(srok))
     if rez is not None:
         return rez
     kod = p.exitcode or 0
