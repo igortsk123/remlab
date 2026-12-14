@@ -147,7 +147,9 @@ def turn_mv(src: str, dst: str) -> None:
 def zapusk_po_umolchaniyu(cmd: list, log: str, env: dict | None = None, cwd: str | None = None) -> int:
     os.makedirs(os.path.dirname(log), exist_ok=True)
     if '--stop-only' not in cmd and PM.vklyucheno():          # гашение группы очередь не ждёт никогда: это деньги
-        cmd = PM.cherez_slot(cmd, 'konv-salad-' + os.path.splitext(os.path.basename(log))[0].removeprefix('salad-'))
+        if PM.otkaz_pod_slotom(cmd, log):
+            return PM.RC_ZHDET
+        cmd = PM.cherez_slot(cmd,'konv-salad-' + os.path.splitext(os.path.basename(log))[0].removeprefix('salad-'))
     with open(log, 'ab') as f, SL.StorozhLoga(log):           # pass_fds: пока драйвер жив, замок по списку держится и без run.py
         return PM.zapustit(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env=env, pass_fds=ZT.fd_dlya_drajverov()).returncode
 
@@ -222,6 +224,15 @@ def potolok_clore(potolok: float, ostatok: float, platno: bool = False) -> float
     return max(potolok, CLORE_MIN_POTOLOK if platno else min(CLORE_MIN_POTOLOK, ostatok))
 
 
+def ozhidanie_mashiny(dop: dict) -> list:
+    """Сколько драйверу ждать машину Salad до стопа `no_machine`: `dop.gen_node_wait_min`, иначе `zhdat_mashinu_min` площадки — один на все конвейеры формы.
+    У Clore своё ожидание (rules/clore.json)."""
+    if na_clore(dop):
+        return []
+    zhdat = dop.get('gen_node_wait_min') or nastrojki_ploshchadki('salad').get('zhdat_mashinu_min')
+    return ['--node-wait-min', str(zhdat)] if zhdat else []
+
+
 def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: float, variant: str, seed: int = SEED, obhod: dict | None = None) -> tuple[list, list]:
     """→ (команда запуска, команда гашения той же группы). `skus` — один номер или список (пачка: один запуск, одна прогретая машина). Гашение — тот же драйвер
     с теми же общими ключами (модель, образ, env), `--stop-only` и суффиксом группы."""
@@ -248,9 +259,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
              '--suffix', suf, '--out', out, '--apply']
     if dop.get('gen_create_wait_min'):                                 # образ с весами (≈23,5 ГиБ): группа создаётся дольше 10 мин; ключа нет — прежняя команда байт в байт
         start += ['--create-wait-min', str(dop['gen_create_wait_min'])]
-    zhdat = 0 if clore else (dop.get('gen_node_wait_min') or nastrojki_ploshchadki('salad').get('zhdat_mashinu_min'))
-    if zhdat:                                                          # сколько ждать машину Salad до стопа; у Clore своё ожидание (rules/clore.json)
-        start += ['--node-wait-min', str(zhdat)]
+    start += ozhidanie_mashiny(dop)
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
@@ -449,9 +458,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     except Exception as e:  # noqa: BLE001 — гашение группы в finally всё равно будет
         oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
     finally:
-        pogashena = False
+        pogashena = ne_zapuskali = rc == PM.RC_ZHDET                            # слот/диск не пустили команду: машину не заказывали, гасить нечего
         svoya_gruppa = bool(dop.get('gen_reuse')) and not na_clore(dop)
-        for i in range(0 if svoya_gruppa else STOP_TRIES):                       # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
+        for i in range(0 if svoya_gruppa or ne_zapuskali else STOP_TRIES):       # reuse: группу гасит сам драйвер (stop_verified в summary), своей по suffix нет
             try:
                 if zapusk(stop_cmd, log, env, TRELLIS_DIR) == 0:
                     pogashena = True
@@ -461,7 +470,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
     svodki = _svodki(out)
-    if svoya_gruppa:
+    if svoya_gruppa and not ne_zapuskali:
         pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki)
     _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)

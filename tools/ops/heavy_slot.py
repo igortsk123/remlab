@@ -900,6 +900,20 @@ def _nested() -> int | None:
     return pid if pid in _ancestors() and any(is_held(k) for k in range(1, all_slots() + light_slots() + 1)) else None
 
 
+def slot_predka() -> str:
+    """Метка держателя ОБЫЧНОГО слота (очередь тяжёлых), под которым мы запущены; '' — не под ним (слота нет или предок — лёгкий держатель).
+    Для тех, кому ждать долго и не на наших ядрах (машина Salad): под таким слотом ожидание держит очередь всем."""
+    parent = _nested()
+    if parent is None:
+        return ''
+    d = os.path.dirname(_lock_file())
+    for k in range(1, all_slots() + 1):
+        kv = _read_kv(_holder_file(d, k)) or {}
+        if kv.get('pid') == str(parent) and is_held(k):
+            return kv.get('label') or f'слот {k}'
+    return ''
+
+
 def _noslot_parent() -> int | None:
     """Предок пущен с `--no-slot` (исключение по слову ведущего, T-20261106-97) — вложенные шаги его команды тоже без очереди.
     Признак — `HEAVY_SLOT_NOSLOT` = pid обхода; чужой процесс с тем же env, но не потомок, — ждёт как обычно."""
@@ -1357,7 +1371,8 @@ class _Meter(threading.Thread):
             held = time.time() - self.t0
             if not self.warned and held > self.long_s:
                 self.warned = True
-                log(self.label, f'WARN: держит слот дольше {self.long_s / 60:g} мин ({_sec(held)} с), '
+                chto = 'лёгкий замок (очередь не держит)' if (_read_kv(self.holder) or {}).get('light') == '1' else 'слот'
+                log(self.label, f'WARN: держит {chto} дольше {self.long_s / 60:g} мин ({_sec(held)} с), '
                                 f'пик памяти дерева пока {self.peak:.2f} ГБ')
             if self._stop_ev.wait(self.every):
                 return

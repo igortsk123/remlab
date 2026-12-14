@@ -400,6 +400,15 @@ def test_disk_polon_ne_brak_k4(disk_polon):
         assert r.status == 'ne_provereno' and r.prichina.startswith('ждёт ресурса: ') and 'диск' in r.prichina and not r.vyhod, r
 
 
+def test_otkaz_slota_k4_ne_gasit_nazvannuyu_gruppu():
+    """Команду не пустили (код 75) — группу `gen_gruppy` не брали, гасить её нельзя: на ней может идти чужой прогон. Срок ожидания машины — тот же, что у к1."""
+    calls = []
+    kt = kontekst(lambda cmd, log, env=None, cwd=None: (calls.append(list(cmd)), 75)[1])
+    G4.run_paket(tovary(kt, NOMERA[:1]), kt)
+    assert len(calls) == 1 and '--stop-only' not in calls[0], calls
+    assert calls[0][calls[0].index('--node-wait-min') + 1] == '30'
+
+
 if __name__ == '__main__':
     for imya, fn in list(globals().items()):
         if imya.startswith('test_'):

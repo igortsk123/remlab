@@ -4,6 +4,7 @@
   товар получит ne_provereno «снят системой», повтор той же команды досчитает.
 • На время шага — `heavy-slot` с честной заявкой (`Slot`; run.py уже под слотом — вложенный вызов не ждёт).
 • Драйвер Salad — лёгкий держатель (`cherez_slot`: --min-gb 0.3 --cores 1 --prio 2): сам он почти ничего не ест и очередь тяжёлых не занимает.
+  Машину Salad ждём только вне очереди: run.py, запущенный под обычным слотом, драйвер не пускает (`otkaz_pod_slotom`); «машину не дали за срок» — «ждёт ресурса».
 • Временные файлы тяжёлых шагов — на диске, не в /tmp (tmpfs с квотой: 12.12 форма на модели 50 МБ падала «Disk quota exceeded»).
 Заявка шага — `pamyat_gb` в shagi.json (0 — без слота и без процесса), иначе по модулю из `PO_UMOLCHANIYU`. `KONVEYER_PAMYAT=0` — выключить всё (тесты)."""
 import dataclasses
@@ -118,6 +119,7 @@ RC_ZHDET = 75                       # EX_TEMPFAIL: heavy-slot команду н�
 OTKAZ_ENV = 'HEAVY_SLOT_OTKAZ'      # heavy_slot.py пишет сюда причину, только когда команду НЕ запустил
 OTKAZY: list = []                   # (команда, причина) за процесс; потоки машин только дописывают
 _TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
+_NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
 
 
 class ZhdetResursa(Exception):
@@ -168,9 +170,30 @@ def po_resursu(rezultaty: dict, tovary: list, s_nomera: int) -> dict:
         prichina = next((p for p, kogo in novye if not kogo or t.nomer in kogo), None)
         if prichina is None and _TEKST.search(rez.prichina or ''):
             prichina = 'нет места на диске'
+        if prichina is None and _NET_MASHINY.search(rez.prichina or ''):
+            prichina = 'Salad не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
         if prichina is not None:
             out[t.nomer] = zhdet(prichina, rez)
     return out
+
+
+def otkaz_pod_slotom(cmd: list, log: str) -> bool:
+    """True — платную команду НЕ запускать: мы под обычным heavy-slot, и ожидание машины держало бы очередь тяжёлых всем (директор 14.12). Слот берут сами
+    шаги — только на локальную работу (`Slot`). Отказ идёт той же дорогой, что отказ слота: товары «ждёт ресурса», не брак."""
+    if not vklyucheno():
+        return False
+    if OPS not in sys.path:
+        sys.path.append(OPS)
+    import heavy_slot as HS  # noqa: PLC0415
+    metka = HS.slot_predka()
+    if not metka:
+        return False
+    prichina = f'запуск идёт под heavy-slot «{metka}», ожидание машины держало бы очередь — запустить run.py без heavy-slot (шаги берут слот сами)'
+    OTKAZY.append(([str(a) for a in cmd], prichina))
+    print(f'   ❗ {prichina}', flush=True)
+    with open(log, 'a', encoding='utf-8') as f:
+        f.write(f'{ZHDET}: {prichina}\n')
+    return True
 
 
 def cherez_slot(cmd: list, metka: str) -> list:

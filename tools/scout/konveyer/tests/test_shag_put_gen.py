@@ -721,12 +721,26 @@ def test_gen_komanda_create_wait_min_iz_dop():
 
 
 def test_gen_komanda_node_wait_min_iz_dop():
-    """dop.gen_node_wait_min → `--node-wait-min` драйверу; без ключа команда прежняя."""
-    s0, _ = G.komanda('odno', {}, '/st', [B], '/out', 'a', 0.3, 'fit')
-    s1, p1 = G.komanda('odno', {'gen_node_wait_min': 30}, '/st', [B], '/out', 'a', 0.3, 'fit')
-    assert '--node-wait-min' not in s0 and s1[s1.index('--node-wait-min') + 1] == '30' and '--node-wait-min' not in p1
-    i = s1.index('--node-wait-min')
-    assert s1[:i] + s1[i + 2:] == s0
+    """`--node-wait-min` драйверу: без ключа — срок площадки (30 мин, директор 14.12), `dop.gen_node_wait_min` его меняет; гашение ключа не получает."""
+    s0, p0 = G.komanda('odno', {}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    s1, p1 = G.komanda('odno', {'gen_node_wait_min': 45}, '/st', [B], '/out', 'a', 0.3, 'fit')
+    i = s0.index('--node-wait-min')
+    assert s0[i + 1] == '30' and s1[i + 1] == '45' and '--node-wait-min' not in p0 + p1
+    assert s1[:i + 1] + ['30'] + s1[i + 2:] == s0
+
+
+def test_gen_otkaz_slota_nichego_ne_gasit():
+    """Команду не пустили (код 75: слот или диск) — машину не заказывали: гашения нет и «не подтверждено» не пишем."""
+    for dop in ({}, {'gen_reuse': 'trial-a'}):
+        calls = []
+
+        def z(cmd, log, env=None, cwd=None):
+            calls.append(list(cmd))
+            return 75
+        kt, t = put_i_gen(B, zapusk=z, **dop)
+        r = G.run(t, kt)
+        assert len(calls) == 1 and '--stop-only' not in calls[0], calls
+        assert 'гашение' not in r.prichina and r.pasport['gen']['pogashena'] is True, r
 
 
 def main() -> int:

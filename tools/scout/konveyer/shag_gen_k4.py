@@ -81,7 +81,7 @@ def komanda(dop: dict, stage: str, skus: list, out: str, suf: str, potolok: floa
     reuse = [] if G.na_clore(dop) else ['--reuse', gruppa]
     skript = G.drajver_trellis(dop)
     start = [py, '-u', *skript, *obshchie, '--inputs', stage, '--skus', *skus, '--seed', str(seed), '--job-timeout', '15', '--cap', f'{K.cap_drajveru(potolok):.2f}',
-             '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, '--apply']
+             '--max-min', str(int(dop.get('gen_max_min', MAX_MIN))), '--ready-min', '45', '--suffix', suf, '--out', out, *reuse, *G.ozhidanie_mashiny(dop), '--apply']
     for nom, prichina in (obhod or {}).items():
         start += ['--views-bypass', f'{G.VG.norm(nom)}={prichina}']
     stop = [py, '-u', *skript, *obshchie, '--stop-only', '--suffix', suf, *reuse]
@@ -116,7 +116,8 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
     except Exception as e:  # noqa: BLE001 — гашение группы в finally всё равно будет
         oshibka = f'драйвер упал: {type(e).__name__}: {str(e)[:150]}'
     finally:
-        for popytka in range(G.STOP_TRIES):
+        pogashena = rc == G.PM.RC_ZHDET                        # слот/диск не пустили команду: группу не брали — названную чужую не гасим
+        for popytka in range(0 if pogashena else G.STOP_TRIES):
             try:
                 if zapusk(stop_cmd, log, env, G.TRELLIS_DIR) == 0:
                     pogashena = True
