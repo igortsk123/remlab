@@ -62,7 +62,7 @@
 }
 /* 3D вид: вокруг дома — спокойный молочно-серый в тон странице (владелец TG 3356) */
 /* свои надписи загрузки страницы («Собираем квартиру…») прячем: загрузку показывает оболочка (владелец TG 3388) */
-.pokaz-vid #vkLoad, .pokaz-vid #shot .vload { visibility: hidden !important; }
+.pokaz-vid #vkLoad, .pokaz-vid #shot .vload:not(.corner) { visibility: hidden !important; }   /* уголок «Обновляем…» после замены — как на /demo (TG 3414) */
 .pokaz-vid #vkBox, .pokaz-vid #vkStage { background: radial-gradient(130% 95% at 50% 42%, #fbfaf8 0%, #f1efeb 55%, #e3dfd8 100%) !important; }
 /* «+» и «−» в «3D виде» — полупрозрачные, справа под вкладками (TG 3399) */
 .pokaz-vid #pokazZum { position: absolute; right: 10px; top: 60px; z-index: 2147483000; display: flex; flex-direction: column; gap: 10px; }

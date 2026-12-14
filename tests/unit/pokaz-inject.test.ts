@@ -54,6 +54,19 @@ describe("слой показа /try", () => {
     expect(gasit("plan", true, false)).toBe(false);   // агенту с ключом правка остаётся
   });
 
+  it("замена товара: список закрывается, шторка на телефоне сворачивается и открыт «Интерьер»", () => {
+    const kod = c.skript.slice(c.skript.indexOf("function kZamene()"), c.skript.indexOf("\n}\n", c.skript.indexOf("function kZamene()")) + 3);
+    expect(c.skript).toContain("zamenit3d(x); close(); kZamene(); draw();");
+    for (const [tab, tel] of [["foto", true], ["tur", false], ["interyer", true]] as const) {
+      const S = { tab, shot: 3, snova: false };
+      const shtorka: number[] = [];
+      new Function("S", "Sh", `${kod}\nkZamene();`)(S, { tel: () => tel, set: (p: number) => shtorka.push(p) });
+      expect(S.tab).toBe("interyer");
+      expect(S.snova).toBe(tab !== "interyer");
+      expect(shtorka).toEqual(tel ? [0] : []);
+    }
+  });
+
   it("подписи есть на обоих языках, в английских нет русских букв", () => {
     expect(Object.keys(slovar.en).sort()).toEqual(Object.keys(slovar.ru).sort());
     for (const [k, v] of Object.entries(slovar.en)) expect(v, k).not.toMatch(/[А-Яа-яЁё]/);

@@ -172,9 +172,15 @@ function openSwap(x) {
   const KEYS = ['msid', 'name', 'name_en', 'shop', 'price', 'img', 'url', 'cveta'];
   const vzyat = o => Object.fromEntries(KEYS.map(k => [k, o[k]]));
   $('sheet').replaceChildren(el('header', {}, el('span', {text: t('swap')}), el('button', {text: '✕', 'aria-label': 'close', onclick: close})),
-    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); draw(); }},
+    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); kZamene(); draw(); }},
       el('img', {src: v.img, alt: ''}), el('div', {}, el('h3', {text: L(v, 'name')}), el('div', {class: 'line'}, el('span', {text: hideShops() ? '' : v.shop}), el('b', {text: money(conv(v.price))}))))));
   $('veil').hidden = false;
+}
+
+// Выбрал замену — как на /demo: список не мешает и новый товар сразу перед глазами в 3D (TG 3414)
+function kZamene() {
+  if (S.tab !== 'interyer') { S.tab = 'interyer'; S.shot = 0; S.snova = true; }
+  if (Sh.tel()) Sh.set(0);
 }
 
 function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
