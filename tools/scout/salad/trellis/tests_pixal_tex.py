@@ -164,7 +164,9 @@ except ValueError:
 
 # «верх» чужой сетки (T-20261212-18, TG 5257): та же форма, но «лёжа» (верх по Z) — поворотом вокруг вертикали не чинится
 Vz = V @ W.rot_x(90).T
-fz = W.fit_photo(Vz, F, ph, FOV, DIST)
+f0 = W.fit_photo(Vz, F, ph, FOV, DIST)
+ok('по умолчанию «верх» не меняется ради прибавки силуэта (стул и банкетка к5 легли набок, TG 2982)', f0['up_deg'] == 0 and list(f0['iou_by_up']) == ['0'], str(f0))
+fz = W.fit_photo(Vz, F, ph, FOV, DIST, drugie_verhi=True)
 ok('форма «лёжа»: найден другой «верх», поворот 90°, IoU ≥ 0,93; стоя было хуже', fz['up_deg'] == -90 and fz['yaw_deg'] == 90 and fz['iou'] >= 0.93 and fz['iou_by_up']['0'] < fz['iou'] - 0.05, str(fz))
 pz = W.to_cube(Vz, fz['yaw_deg'], fz['pitch_deg'], 1.0, fz['up_deg'])
 ok('to_cube с up_deg ставит лежащую форму так же, как стоящую; обратное преобразование возвращает вершины', np.allclose(pz[0], W.to_cube(V, fz['yaw_deg'], fz['pitch_deg'])[0], atol=1e-9) and np.allclose(W.from_cube(pz[0], *pz[1:]), Vz, atol=1e-9))

@@ -68,7 +68,19 @@ def vneshnij_vhod(tovar, kontekst):
     snova = (_dop(kontekst).get('k3_zhdat_snova') or {}).get(tovar.nomer)
     if snova:                                      # вернуть «не дошёл: машин не было» — только этому товару; без ключа хеши прежние
         out['snova'] = snova
+    verh = (_dop(kontekst).get('k3_verh_zanovo') or {}).get(tovar.nomer)
+    if verh:                                       # позу считали со сменой «верха» (модель легла) — пересчитать этот товар; ключ не удалять, как k3_zhdat_snova
+        out['verh'] = verh
     return out
+
+
+def _verh_smenyon(papka: str) -> bool:
+    """Прошлая поза перевернула «верх» формы (старое правило): готовую довёрнутую форму из кэша не берём."""
+    try:
+        with open(os.path.join(papka, 'align.json'), encoding='utf-8') as f:
+            return bool(json.load(f).get('up_deg'))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _godna(kontekst, nomer: str, forma: str) -> bool:
@@ -285,7 +297,7 @@ def _ustavit(kontekst, x: dict):
     except Exception:  # noqa: BLE001 — срез не вышел: идём с сырой формой, постановка плиту забракует сама
         _sled_v_zhurnal(x)
     gotovaya = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
-    if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']):
+    if os.path.isfile(gotovaya) and os.path.isfile(gotovaya + '.poza.json') and os.path.getmtime(gotovaya) >= os.path.getmtime(x['hy']) and not _verh_smenyon(papka):
         x['forma'], x['shvy'] = gotovaya, 'из прошлого запуска'
         return _po_staroj_merke(x)
     log = os.path.join(papka, 'k3.log')

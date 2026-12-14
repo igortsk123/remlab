@@ -186,7 +186,24 @@ def opora(v: np.ndarray, max_grad: float = OPORA_MAX) -> np.ndarray | None:
     if not nashlis.any():
         return None
     k = n[nashlis]
-    return k[np.argmin(k[:, 1])].copy()
+    luchshaya = k[np.argmin(k[:, 1])]
+    if luchshaya[1] > -math.cos(math.radians(KRUTO)) and verh_rovnyj(v):             # крышка ровная — модель уже стоит, крутая грань не низ
+        return np.array([0.0, -1.0, 0.0])
+    return luchshaya.copy()
+
+
+KRUTO = 20.0            # опора круче этого — уже не «слегка кривые ножки» (= niz_max_grad постановки)
+
+
+def verh_rovnyj(v: np.ndarray, tolshchina: float = 0.01, dolya: float = 0.6) -> bool:
+    """Крышка ровная и широкая: верхний слой (1 % высоты) занимает ≥ 60 % габарита в плане по обеим осям. Обувница на двух передних ножках с задней
+    тумбой у стены (Торвалль, владелец TG 2977) стоит ровно, а по грани «ножки — тумба» её клали на 38°. У опрокинутой модели такого слоя нет."""
+    v = np.asarray(v, dtype=float)
+    h, plan = float(np.ptp(v[:, 1])), np.ptp(v[:, [0, 2]], axis=0)
+    if h <= 0 or (plan <= 0).any():
+        return False
+    sloj = v[v[:, 1] >= v[:, 1].max() - tolshchina * h][:, [0, 2]]
+    return bool((np.ptp(sloj, axis=0) >= dolya * plan).all())
 
 
 def ugol_opory(v: np.ndarray, max_grad: float = OPORA_MAX) -> float | None:
