@@ -42,8 +42,8 @@
 .pokaz-vid #planFoot, .pokaz-vid #screen-plan button, .pokaz-vid #screen-plan h2, .pokaz-vid #screen-plan h3, .pokaz-vid .pg-cap { display: none !important; }
 .pokaz-vid .pg-our #flatRooms > svg { width: 100%; height: calc(100vh - 190px) !important; max-height: none !important; }
 @media (max-width: 700px) {
-  .pokaz-vid .wrap { padding-top: 96px; padding-bottom: 52px; }
-  .pokaz-vid .pg-our #flatRooms > svg { height: calc(100vh - 170px) !important; }
+  .pokaz-vid .wrap { padding-top: 56px; padding-bottom: 52px; }
+  .pokaz-vid .pg-our #flatRooms > svg { height: calc(100vh - 130px) !important; }
 }
 /* экран результата (&chist=1): поверх чертежа ничего нет — отступы не нужны */
 .pokaz-vid.pokaz-chist .wrap { padding: 0 !important; }
@@ -58,5 +58,5 @@
 @media (max-width: 700px) {
   .pokaz-vid .pg-two:not(.nosrc) .pg-src, .pokaz-vid .pg-two:not(.nosrc) .pg-our { display: block !important; }
   .pokaz-vid .pg-two:not(.nosrc) .pg-src { margin-bottom: 8px; }
-  .pokaz-vid .pg-two:not(.nosrc) .pg-src .pg-img { max-height: calc(100vh - 170px); object-fit: contain; }
+  .pokaz-vid .pg-two:not(.nosrc) .pg-src .pg-img { max-height: calc(100vh - 130px); object-fit: contain; }
 }

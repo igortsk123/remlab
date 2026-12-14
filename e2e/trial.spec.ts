@@ -395,7 +395,7 @@ test("язык: браузер → переключатель → сохранё
   await expect(page.getByRole("heading", { name: "Тур не найден" })).toBeVisible();
 });
 
-test("тур: язык по телефону, переключатель поверх 3D, ручной выбор главнее (TG 3329)", async ({ page, request }) => {
+test("тур: язык по телефону, переключатель внизу списка, ручной выбор главнее (TG 3329, 3339)", async ({ page, request }) => {
   const id = await upload(page, BEZ_RAZMEROV, "ru");
   const k = new URL(page.url()).searchParams.get("k")!;
   const lease = await claim(request, id);
@@ -403,9 +403,11 @@ test("тур: язык по телефону, переключатель пов�
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
   const tour = `${TRIAL_BASE}/try/${id}/tour/?k=${k}`;
-  const knopka = (name: string) => page.locator("#lang3d").getByRole("button", { name });
+  const knopka = (name: string) => page.locator("#langniz").getByRole("button", { name });
   await page.goto(tour);
   await expect(knopka("RU")).toHaveAttribute("aria-pressed", "true"); // браузер русский, языка в адресе нет
+  await expect(page.getByRole("button", { name: "План до" })).toHaveCount(0); // лист «до» — во вкладке «Планировка»
+  await expect(page.locator("#prav")).toHaveText("Правка плана"); // агенту, по его ключу
   await knopka("EN").click();
   await expect(knopka("EN")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/[?&]lang=en/);

@@ -1,7 +1,6 @@
 {
   "ru": {
     "zakryt": "Закрыть", "pravka": "Правка плана",
-    "do": "План до",
     "list": "Было: лист из объявления",
     "chertezh": "Стало: план с мебелью",
     "v3d": "Смотреть в 3D →",
@@ -33,11 +32,13 @@
     "nofin": "Отделка этой комнаты скоро появится",
     "title": "remlab — квартира в 3D",
     "load": "Не удалось открыть данные квартиры",
-    "snap": "Сделать фото"
+    "snap": "Сделать фото",
+    "back": "Назад",
+    "chip": "Мебель и отделка",
+    "svernut": "Свернуть"
   },
   "en": {
     "zakryt": "Close", "pravka": "Edit plan",
-    "do": "Original plan",
     "list": "Before: sheet from the listing",
     "chertezh": "After: plan with furniture",
     "v3d": "View in 3D →",
@@ -69,6 +70,9 @@
     "nofin": "Finishes for this room are coming soon",
     "title": "remlab — the flat in 3D",
     "load": "Could not load the flat data",
-    "snap": "Take photo"
+    "snap": "Take photo",
+    "back": "Back",
+    "chip": "Furniture and finishes",
+    "svernut": "Collapse"
   }
 }

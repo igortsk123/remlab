@@ -37,6 +37,7 @@ describe("слой показа /try", () => {
     const t = "https://x.test/test/try-pokaz/t/?p=e089-e55ec1fa";
     expect(kuda(t)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat");
     expect(kuda(`${t}&lang=en`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=en");
+    expect(kuda(`${t}&lang=ru`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=ru");
     expect(kuda(t, true)).toBe("");
     expect(kuda(`${t}&embed=1`)).toBe("");
     expect(kuda(`${t}&staryj=1`)).toBe("");

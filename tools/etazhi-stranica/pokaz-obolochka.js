@@ -8,8 +8,9 @@ const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.jso
 const PROD = window.POKAZ_PROD || null;
 const LANG_KEY = 'remlab-lang';   // тот же ключ, что у страниц загрузки: выбранный там язык действует и здесь
 function vybran() { try { return localStorage.getItem(LANG_KEY); } catch (e) { return null; } }
-// адрес → ручной выбор → язык телефона (его читает сервер), TG 3329
-function yazykPriOtkrytii() { const a = q.get('lang'); return !PROD || a === 'ru' || a === 'en' ? a : vybran() || PROD.lang; }
+// язык: ?lang= важнее; боевой тур — дальше ручной выбор, потом язык телефона (его читает сервер); показ — язык телефона или браузера (владелец TG 3329)
+const poBrauzeru = () => /^ru/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '') ? 'ru' : 'en';
+function yazykPriOtkrytii() { const a = q.get('lang'); if (a === 'ru' || a === 'en') return a; return PROD ? vybran() || PROD.lang : poBrauzeru(); }
 const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
@@ -65,6 +66,7 @@ function drawView() {
   }
   $('snap').hidden = S.tab === 'plan' || (foto && list.length > 0) || !items(room()).length || (!PROD && !fotos().length);   // на показе снимать нечем: страница 3D заказала бы рендер на машине — кнопка только там, где снимок комнаты уже есть   // фото снимает страница 3D — только в комнате с мебелью
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
+  Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
 }
 
 const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata));
@@ -96,7 +98,7 @@ function spisok(id, punkty, vybran, vybrat) {
 }
 
 function setRoom(i, shot, quiet) {
-  S.room = i; S.shot = shot || 0; draw(); if (!quiet) tell({type: 'komnata', id: room().id});
+  S.room = i; S.shot = shot || 0; $('scroll').scrollTop = 0; draw(); if (!quiet) tell({type: 'komnata', id: room().id});
 }
 
 function recolor(x, c) {              // тот же товар в другом цвете
@@ -169,29 +171,54 @@ function drawCard() {
 
 function drawResult() {              // экран результата /try: лист из объявления и чертёж с мебелью
   $('resc1').textContent = t('list'); $('resc2').textContent = t('chertezh'); $('res3d').textContent = t('v3d');
-  // боевой тур: исходный лист отдаётся только агенту по его ключу (`tour/source`); нет листа (срок вышел) — остаётся один план
-  const list = $('reslist');
-  list.onerror = () => { list.closest('figure').hidden = true; };
-  list.src = PROD ? new URL(location.pathname.replace(/\/+$/, '') + '/source?k=' + encodeURIComponent(q.get('k')), location.origin).href : D.list;
-  list.alt = t('list');
-  $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');
+  $('reslist').src = D.list; $('reslist').alt = t('list');
   const fr = $('resplan');
   if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; const u = new URL(src3d()); u.searchParams.set('vid', 'plan'); u.searchParams.set('chist', '1'); fr.src = u.href; }
 }
 
-const otmetitYazyk = () => document.querySelectorAll('#reslang button, #lang3d button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
+const otmetitYazyk = () => document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === S.lang)));
+
+function yazyk(l) {                  // переключатель RU/EN — в самом низу списка и на экране «было | стало»; выбор остаётся в адресе
+  if (!l || l === S.lang) return;
+  S.lang = l; const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u);
+  if (!PROD) return draw();
+  try { localStorage.setItem(LANG_KEY, l); } catch (x) { /* без хранилища выбор живёт в адресе */ }
+  zanovo();
+}
+function zanovo() {                  // боевой: названия и цены на новом языке знает только страница тура — грузим её заново, старые цифры не показываем
+  if (D) q.set('komnata', room().id);
+  D = K = null; gotovo = false; clearTimeout(S.zhdat);
+  for (const id of ['tabs', 'flat', 'title', 'sub', 'list', 'plate', 'grow']) $(id).replaceChildren();
+  zapusk();
+}
+
+// верх шторки — стоимость всей планировки (владелец TG 3339: сумма наверху, без полоски)
+function plashka(all) {
+  if (PROD && !sum(all)) return $('plate').replaceChildren();
+  $('plate').replaceChildren(el('span', {text: t('total')}), el('b', {text: money(sum(all))}));
+}
+
+// разделы списка на телефоне — как на /demo: строка «Отделка ›», внутри «← Назад»
+function razdel(r) {
+  const fin = S.sub === 'fin', g = S.gruppy.find(x => x.kind !== 'walls') || S.gruppy[0];
+  const v = g && g.variants.find(x => x.id === (S.otd[g.id] || g.vybrano));
+  $('app').classList.toggle('v-fin', fin);
+  $('grow').replaceChildren(el('b', {text: t('fin')}), el('span', {text: v ? `${t(g.kind === 'walls' ? 'steny' : 'pol')}: ${v.name}` : ''}), el('i', {text: '›'}));
+  $('gback').textContent = '← ' + t('back'); $('gtitle').textContent = t('fin');
+  const n = items(r).length;
+  Sh.texts(() => '⌃ ' + t('chip') + (n ? ` · ${n} (${money(sum(items(r)))})` : ''), '⌄ ' + t('svernut'));
+}
 
 function draw() {
   const r = room(), all = D.komnaty.flatMap(items), res = S.ekran === 'rezultat';
   document.documentElement.lang = S.lang; document.title = t('title');
-  $('res').hidden = !res; $('app').hidden = res;
+  $('res').hidden = !res; $('app').hidden = res; document.body.classList.toggle('na-rezultate', res);
   otmetitYazyk();
   if (res) return drawResult();
-  if (S.ustarel) return zanovo();
   $('tabs').replaceChildren(...tabs().map(k => el('button', {role: 'tab', 'aria-selected': String(S.tab === k), text: t(k), onclick: () => { S.tab = k; S.shot = 0; S.snova = true; draw(); }})));
   $('snap').textContent = '📷 ' + t('snap');
-  $('share').firstElementChild.textContent = t('share');
-  $('do').textContent = t('do'); $('do').hidden = !!PROD && !q.get('k');
+  $('share').firstElementChild.textContent = t('share'); $('share').setAttribute('aria-label', t('share'));
+  $('prav').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka');   // правка плана — агенту, внизу рядом с RU|EN
   $('room').hidden = $('style').hidden = false;
   spisok('room', D.komnaty.map(x => L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')), S.room, setRoom);
   spisok('style', [t('scandi')], 0, () => {});
@@ -207,6 +234,8 @@ function draw() {
   document.querySelector('.total').hidden = PROD && !sum(all);
   $('tl').textContent = t('total'); $('ts').textContent = money(sum(all));
   $('tc').textContent = `${t('picked')}: ${all.length} ${plural(all.length)}`;
+  $('xsh').setAttribute('aria-label', t('svernut'));
+  plashka(all); razdel(r);
   drawCard(); drawView();
 }
 
@@ -221,25 +250,12 @@ $('res3d').onclick = () => { S.tab = 'interyer'; S.snova = true; naEkran('3d'); 
 function staryj(plan) {              // прежний тур со всеми инструментами: правка, подтверждение, свои кнопки; туда же — если новая оболочка не поднялась
   const u = new URL(location.href); u.searchParams.set('staryj', '1'); if (plan === true) u.hash = 'plan'; location.replace(u.href);
 }
-$('do').onclick = () => naEkran('rezultat');
 $('prav').onclick = () => staryj(true);
 addEventListener('popstate', () => { if (!D) return; S.ekran = new URLSearchParams(location.search).get('ekran') === 'rezultat' ? 'rezultat' : '3d'; draw(); });
-function smenitYazyk(e) {
-  const l = e.target.dataset.l; if (!l || l === S.lang) return; S.lang = l;
-  try { localStorage.setItem(LANG_KEY, l); } catch (x) { /* без хранилища выбор живёт в адресе */ }
-  const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u);
-  if (!PROD) return draw();
-  if (D && S.ekran !== 'rezultat') return zanovo();
-  if (!D) return zanovo();
-  S.ustarel = true; draw();           // «План до»: надписи сразу, комнату перегрузим по возвращении
-}
-function zanovo() {                  // боевой: названия и цены на новом языке знает только страница тура — грузим её заново, старые цифры не показываем
-  S.ustarel = false; if (D) q.set('komnata', room().id);
-  D = K = null; gotovo = false; clearTimeout(S.zhdat);
-  for (const id of ['tabs', 'flat', 'title', 'sub', 'list']) $(id).replaceChildren();
-  zapusk();
-}
-$('reslang').onclick = $('lang3d').onclick = smenitYazyk;
+$('reslang').onclick = $('langniz').onclick = e => yazyk(e.target.dataset.l);
+$('grow').onclick = () => { S.sub = 'fin'; $('scroll').scrollTop = 0; draw(); };
+$('gback').onclick = () => { S.sub = 'items'; $('scroll').scrollTop = 0; draw(); };
+Sh.wire();
 for (const box of document.querySelectorAll('.sel')) {
   const btn = box.firstElementChild, ul = box.lastElementChild;
   btn.onclick = () => (ul.hidden ? otkryt(box) : zakryt());
@@ -254,6 +270,7 @@ addEventListener('click', e => { if (!e.target.closest('.sel')) zakryt(); });
 addEventListener('blur', () => zakryt());   // щелчок по 3D (другой документ) тоже закрывает список
 $('prev').onclick = () => go(-1);
 $('snap').onclick = () => {                 // «Сделать фото» — та же кнопка, что на странице 3D
+  Sh.set(0);
   if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
   S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
   if (gotovo) { vStsenu({type: 'foto', komnata: S.snap}); S.snap = ''; }
@@ -283,7 +300,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     for (const [gid, vid] of Object.entries(S.otd)) vStsenu({type: 'otdelka', gid, vid});
     return;
   }
-  if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.sub === 'fin' && S.ekran !== 'rezultat') draw(); return; }
+  if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
   if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
@@ -291,7 +308,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type !== 'komnata') return;
   const i = D.komnaty.findIndex(x => x.id === e.data.id);
   const vid = e.data.vid === 'interyer' ? e.data.vid : S.tab;
-  if (i >= 0 && (i !== S.room || vid !== S.tab)) { S.room = i; S.tab = vid; S.shot = 0; draw(); }
+  if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
 });
 
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку
@@ -308,8 +325,9 @@ function zapusk() {                   // боевой: сперва страни
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
   fr.onload = () => { if (!gotovo) S.zhdat = setTimeout(() => { if (!gotovo) staryj(); }, 25000); };
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
-  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('do').hidden = true;
+  $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true; $('prav').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
+  Sh.layout();
 }
 const json = u => fetch(u, {cache: 'no-cache'}).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
 if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {

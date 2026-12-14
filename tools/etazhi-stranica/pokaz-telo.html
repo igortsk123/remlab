@@ -3,7 +3,7 @@
     <figure><figcaption id="resc1"></figcaption><img id="reslist" alt=""></figure>
     <figure><figcaption id="resc2"></figcaption><iframe id="resplan" tabindex="-1"></iframe></figure>
   </div>
-  <div class="resfoot"><div class="lang" id="reslang"><button data-l="ru">RU</button><button data-l="en">EN</button></div><button class="big" id="prav" type="button" hidden></button><button class="big fill" id="res3d"></button></div>
+  <div class="resfoot"><div class="lang" id="reslang"><button data-l="ru">RU</button><button data-l="en">EN</button></div><button class="big fill" id="res3d"></button></div>
 </section>
 <div class="app" id="app">
   <main class="view">
@@ -11,11 +11,9 @@
     <iframe id="d3" allow="fullscreen; xr-spatial-tracking" hidden></iframe>
     <div class="empty" id="empty" hidden></div>
     <div class="top">
-      <nav class="tabs pill" id="tabs" role="tablist"></nav>
-      <div class="right">
-        <div class="lang pill" id="lang3d"><button type="button" data-l="ru">RU</button><button type="button" data-l="en">EN</button></div>
-        <button class="dop pill" id="do" type="button"></button>
-        <button class="share pill" id="share"><span></span>
+      <div class="bar pill">
+        <nav class="tabs" id="tabs" role="tablist"></nav>
+        <button class="share" id="share" type="button"><span></span>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
         </button>
       </div>
@@ -30,17 +28,26 @@
     <div class="card" id="card" hidden></div>
     <button class="face" id="face" aria-expanded="false"></button>
   </main>
-  <aside class="panel">
-    <div class="scroll">
+  <aside class="panel" id="panel" data-pos="0">
+    <i class="vpill" id="vpill" aria-hidden="true"></i>
+    <div class="sumrow" id="sumrow"><div class="plate" id="plate"></div></div>
+    <button class="grip" id="grip" type="button" aria-expanded="false"><span class="gchip" id="gchip"></span></button>
+    <div class="vtop" id="vtop"></div>
+    <button class="xsh" id="xsh" type="button" hidden>✕</button>
+    <div class="scroll" id="scroll">
       <div class="flat" id="flat"></div>
       <section class="room">
         <h2 id="title"></h2>
         <div class="sub" id="sub" role="tablist"></div>
+        <button class="grow" id="grow" type="button"></button>
+        <div class="gsec" id="gsec"><button type="button" id="gback"></button><b id="gtitle"></b></div>
         <div id="list"></div>
       </section>
+      <div class="yaz"><div class="lang" id="langniz"><button type="button" data-l="ru">RU</button><button type="button" data-l="en">EN</button></div><button class="prav" id="prav" type="button" hidden></button></div>
     </div>
     <div class="total"><div><span id="tl"></span><span id="ts"></span></div><p id="tc"></p></div>
   </aside>
 </div>
+<i id="sat"></i>
 <div class="veil" id="veil" hidden><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast" hidden></div>
