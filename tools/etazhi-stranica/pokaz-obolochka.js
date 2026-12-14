@@ -137,7 +137,6 @@ function draw() {
   $('share').firstElementChild.textContent = t('share');
   $('room').replaceChildren(...D.komnaty.map((x, i) => el('option', {value: i, text: L(x, 'title') + (x.area_m2 ? ' ' + m2(x.area_m2) : '')})));
   $('room').value = S.room;
-  $('roomsum').textContent = `${t('sum')}: ${money(sum(items(r)))}`;
   $('style').replaceChildren(el('option', {text: t('scandi')}));
   const f = K.kvartira, rooms = f.komnat || D.komnaty.filter(x => /^(living|bedroom|room)/.test(x.id)).length;
   const area = f.area_m2 || D.komnaty.reduce((a, x) => a + (+x.area_m2 || 0), 0);
