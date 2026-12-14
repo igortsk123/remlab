@@ -244,6 +244,8 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
                 v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True, postavlena=bool(v.get('postavlena')) or postavlena(d, beret))
                 if S.est_zapis_dozalivki(d):
                     v['dozalivka'] = True
+                if d.get('soderzhimoe'):                                              # та же модель с новыми байтами — решение о прежней в силе
+                    v['soderzhimoe'] = {**v.get('soderzhimoe', {}), **d['soderzhimoe']}
                 if m and m[0] == 'glb' and m[1] != put:
                     v.update(gotovaya=m[1], sha_gotovoj=sha(m[1]))
                 f = S.fajly_pasporta(papka, d)
@@ -310,7 +312,8 @@ def versiya_iz_stroki(t: dict, z: dict, sha: Otpechatki, vidennye: dict, privyaz
     которую никто не смотрел. Строка человека без ссылки, когда на странице ничего не видели (сборка без памяти), — ни к какой модели (директор 13.12)."""
     if z.get('sha_glb'):
         metka = str(z['sha_glb'])[:12]
-        return t['versii'].get(metka) or next((v for v in reversed(po_poryadku(t)) if metka in (v.get('sha_gotovoj'), v.get('sha_pokaza'))), None)
+        return t['versii'].get(metka) or next((v for v in reversed(po_poryadku(t))
+                                               if metka in K.te_zhe(v.get('soderzhimoe') or {}, {v['sha'], v.get('sha_gotovoj'), v.get('sha_pokaza')} - {None, ''})), None)
     put = os.path.expanduser(z.get('glb') or '')
     if est_model(put):
         return versiya(t, put, sha(put))
@@ -386,7 +389,7 @@ def reshenie(t: dict, v: dict | None, z: dict) -> None:
         v['etap'] = str(z['etap'])
     if not ot_cheloveka and v['iz_pasporta']:
         return
-    pokazannaya = str(z.get('sha_glb') or '')[:12] == (v.get('sha_pokaza') or v['sha'])       # строка о модели, что стоит на странице, а не об исходном файле
+    pokazannaya = str(z.get('sha_glb') or '')[:12] in K.te_zhe(v.get('soderzhimoe') or {}, {v.get('sha_pokaza') or v['sha']})   # о показанной, не об исходной
     chuzhaya = v.get('po_otpechatku') and not pokazannaya           # о показанной уже судили, а строка без отпечатка или о другом файле
     if v['iz_pasporta'] and z.get('itog') in NE_RESHENIE:           # сюда доходит только человек
         if z.get('itog') == 'не проверен' and not chuzhaya:

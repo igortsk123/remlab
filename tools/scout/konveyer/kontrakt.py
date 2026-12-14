@@ -121,6 +121,28 @@ def chitat_spisok(put: str, polnye=()) -> list[str]:
 
 # ---------- хеши ----------
 
+def sha_soderzhimogo(put: str) -> str:
+    """12 знаков содержимого модели: у GLB всё, кроме блока `asset` (метаданные: версия кода, конвейер), — геометрия, UV, текстуры, материалы, узлы;
+    у прочих файлов — байты. Пересборка той же модели даёт тот же отпечаток: по нему решение человека не теряется (урок 1360 п. 6)."""
+    with open(put, 'rb') as f:
+        b = f.read()
+    if b[:4] == b'glTF':
+        try:
+            n = int.from_bytes(b[12:16], 'little')
+            j = json.loads(b[20:20 + n])
+            j.pop('asset', None)
+            b = json.dumps(j, sort_keys=True).encode() + b[20 + n:]
+        except (ValueError, AttributeError):                                    # не разобрался — сравниваем байты целиком
+            pass
+    return hashlib.sha256(b).hexdigest()[:12]
+
+
+def te_zhe(karta: dict, shas) -> set:
+    """`karta` — `soderzhimoe` паспорта (байтовый sha12 → sha12 содержимого). → `shas` плюс все байтовые отпечатки с тем же содержимым."""
+    soderzhimoe = {karta[s] for s in shas if s in karta}
+    return set(shas) | {s for s, c in karta.items() if c in soderzhimoe}
+
+
 def sha_fayla(put: str) -> str:
     h = hashlib.sha256()
     with open(put, 'rb') as f:
