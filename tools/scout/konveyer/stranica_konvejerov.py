@@ -862,6 +862,21 @@ def _snyat_povorot(kopiya: str) -> None:
     NP.postavit(kopiya, None if _povorot_v_kopii(kopiya) is None else [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 
 
+def ugol_po_foto(yaw, zapisan, vv, syroj: str | None, obrabotannaya) -> float | None:
+    """На сколько странице повернуть модель по углу с фото (`yaw` — снят по сырой форме). Фасад уже выставлен в самом файле (`zapisan` повёрнут вокруг
+    вертикали) — только целыми четвертями: чтобы не развернуть второй раз и не оставить боком."""
+    if yaw is None:
+        return None
+    v_fajle = 0.0 if zapisan is None else math.degrees(PS.yaw_iz(zapisan))
+    if abs(v_fajle) > 1:
+        return 90.0 * round((PO.k_kamere(yaw) - v_fajle) / 90.0)
+    if yaw and obrabotannaya:
+        syraya = NP.vershiny(syroj) if syroj and os.path.isfile(syroj) else None
+        if syraya is None or abs((ugol_v_plane(vv) - ugol_v_plane(syraya) + 45) % 90 - 45) > 5:
+            return None
+    return PO.k_kamere(yaw)
+
+
 def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, kopiya: str = '') -> None:
     """Шаг «поставить» для ПОКАЗАННОГО файла: низ — по его же вершинам (`ishodnik` — файл без поворота, `kopiya` — копия на странице).
     Угол «перёд к камере» посчитан по сырой модели — обработанной он нужен, только если формовка её не поворачивала (иначе поворот накладывался
@@ -885,13 +900,9 @@ def postavka_versii(v: dict, ishodnik: str = '', obrabotannaya: bool = False, ko
         if vv is None:
             v.update(povorot=None, naklon=-1, opora=None, naklon_do=None, klyuch_post=klyuch)
         else:
-            M, do = (np.eye(3), None) if NP.dovernut_li(est) else PS.k_polu(vv, R)     # поворот уже в файле — пол не переставляем
-            ugol = yaw
-            if ugol and obrabotannaya:
-                syraya = NP.vershiny(v['src']) if v.get('src') and os.path.isfile(v['src']) else None
-                if syraya is None or abs((ugol_v_plane(vv) - ugol_v_plane(syraya) + 45) % 90 - 45) > 5:
-                    ugol = None
-            ugol = None if ugol is None else PO.k_kamere(ugol)
+            zapisan = NP.zapisannyj_povorot(est)
+            M, do = (np.eye(3), None) if zapisan is not None else PS.k_polu(vv, R)      # поворот уже в файле — пол не переставляем
+            ugol = ugol_po_foto(yaw, zapisan, vv, v.get('src') if obrabotannaya else None, obrabotannaya)
             if ugol:
                 M = PS.vokrug_y(math.radians(ugol)) @ M
             posle = NP.ugol_opory(vv @ M.T, R['opora_max_grad'])

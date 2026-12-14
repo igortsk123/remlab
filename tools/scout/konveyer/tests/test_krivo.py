@@ -235,3 +235,33 @@ def test_stranica_ne_izmerilos_ne_krivo_i_ne_molchit(tmp_path, monkeypatch):
     SK.proverit_krivo(v, str(tmp_path))
     assert v['krivo_avto'] == [] and v['krivo_net_zamera'] and v['krivo_klyuch'] is None
     assert 'наклон не измерен' in SK.podpis_postavki(v)
+
+
+def test_dovorot_ne_portit_korpus_radi_niza():
+    V, Fc = yashchik()
+    dno = V[:, 1] < 1e-9
+    V[dno, 1] += (V[dno, 0] + 0.5) * math.tan(math.radians(8.0))          # дно скошено, корпус и крышка ровные
+    bylo = KR.zamer(V, Fc, fasad=False)
+    stalo = KR.zamer(V @ KR.dovorot(V, Fc).T, Fc, fasad=False)
+    R = KR.pravila()
+    for k, p in (("korpus_grad", R["korpus_max_grad"]), ("grani_grad", R["grani_max_grad"])):
+        assert (stalo[k] or 0) <= max(bylo[k] or 0, p) + 0.2, (k, bylo, stalo)
+
+
+def test_stranica_ne_povorachivaet_vtoroj_raz_to_chto_zapisano_v_fajle(tmp_path):
+    from tools.scout.konveyer import na_polu as NP
+    from tools.scout.konveyer import postavit as PS
+    V, Fc = yashchik()
+    syroj = _glb(tmp_path, povernut(V, 1, 15.0), Fc, 'syroj.glb')
+    put = _glb(tmp_path, povernut(V, 1, 15.0), Fc)
+    assert NP.zapisannyj_povorot(put) is None
+    M, _ = KR.dovorot_fajla(put)
+    assert NP.dovernut(put, M) and np.allclose(NP.zapisannyj_povorot(put), M, atol=1e-6)
+    v_fajle = math.degrees(PS.yaw_iz(M))
+    assert abs(abs(v_fajle) - 15.0) < 1.0
+    vv = NP.vershiny(put)
+    for yaw in (v_fajle, v_fajle + 90.0, v_fajle + 2.0):
+        assert SK.ugol_po_foto(yaw, NP.zapisannyj_povorot(put), vv, syroj, True) == 0.0
+    assert abs(SK.ugol_po_foto(44.0, PS.vokrug_y(math.radians(-44.0)), vv, syroj, True)) == 90.0      # на стыке четвертей — не боком
+    assert SK.ugol_po_foto(None, M, vv, syroj, True) is None
+    assert SK.ugol_po_foto(15.0, None, NP.vershiny(syroj), None, False) == 15.0

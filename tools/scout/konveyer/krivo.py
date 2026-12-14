@@ -124,30 +124,45 @@ def prichiny(d: dict, R: dict | None = None) -> list[str]:
 
 
 def dovorot(V, F, R: dict | None = None) -> np.ndarray:
-    """Матрица 3×3, которую надо записать в файл. Наклон: что ровнее по замеру — как есть, по опорной грани (как ставит страница) или по вертикали корпуса.
+    """Матрица 3×3, которую надо записать в файл. Наклон: по опорной грани (как ставит страница) или по вертикали корпуса — что ровнее по замеру; кандидат,
+    от которого низ, корпус или грани стали хуже (и выше порога), не берётся: кровать 112923:…164805 по полу кренилась в другую сторону. До трёх проходов.
     Фасад: по прямоугольнику плана, только когда его подтверждает плоскость зеркала. Доворачивать нечего — единичная."""
     from postanovka import _koroben_yaw
     from tools.scout.konveyer import postavit as PS
     R = R or pravila()
     V, F = np.asarray(V, float), np.asarray(F)
-    E = np.eye(3)
-    kandidaty = [PS.k_polu(V, PS.pravila())[0]]
-    u, dolya = VK.vverh(V, F)
-    if dolya >= R['korpus_dolya_ot'] and math.degrees(math.acos(min(1.0, float(u[1])))) <= R['opora_iskat_do_grad']:
-        if float(u[1]) < 1 - 1e-9:
-            kandidaty.append(PS._k_vertikali(-np.asarray(u, float)))
+    porogi = (R['opora_max_grad'], R['korpus_max_grad'], R['grani_max_grad'])
 
-    def ochki(M):
+    def ugly(M):
         d = zamer(V @ M.T, F, R, fasad=False)
-        x = [(d['opora_grad'] or 0) / R['opora_max_grad'],
-             d['korpus_grad'] / R['korpus_max_grad'] if d['korpus_dolya'] >= R['korpus_dolya_ot'] else 0.0,
-             (d['grani_grad'] or 0) / R['grani_max_grad'] if d['grani_dolya'] >= R['grani_dolya_ot'] else 0.0]
+        return (d['opora_grad'] or 0.0,
+                d['korpus_grad'] if d['korpus_dolya'] >= R['korpus_dolya_ot'] else 0.0,
+                (d['grani_grad'] or 0.0) if d['grani_dolya'] >= R['grani_dolya_ot'] else 0.0)
+
+    def ochki(u):
+        x = [a / p for a, p in zip(u, porogi)]
         return max(x), sum(x)
 
-    bylo = ochki(E)
-    luchshe, M = min(((ochki(M), M) for M in kandidaty), key=lambda x: x[0])
-    if not (bylo[0] - luchshe[0] > 0.1 or (luchshe[0] <= bylo[0] and bylo[1] - luchshe[1] > 0.2)):
-        M = E                                                        # заметно ровнее не стало — файл не трогаем
+    M = np.eye(3)
+    bylo = ugly(M)
+    for _ in range(3):
+        W = V @ M.T
+        kandidaty = [PS.k_polu(W, PS.pravila())[0]]
+        u, dolya = VK.vverh(W, F)
+        if dolya >= R['korpus_dolya_ot'] and math.degrees(math.acos(min(1.0, float(u[1])))) <= R['opora_iskat_do_grad'] and float(u[1]) < 1 - 1e-9:
+            kandidaty.append(PS._k_vertikali(-np.asarray(u, float)))
+        godnye = []
+        for povorot in kandidaty:
+            N = povorot @ M
+            stalo = ugly(N)
+            if all(n <= max(b + 0.2, p) for n, b, p in zip(stalo, bylo, porogi)):
+                godnye.append((ochki(stalo), stalo, N))
+        if not godnye:
+            break
+        luchshe, stalo, N = min(godnye, key=lambda x: x[0])
+        if not (ochki(bylo)[0] - luchshe[0] > 0.1 or (luchshe[0] <= ochki(bylo)[0] and ochki(bylo)[1] - luchshe[1] > 0.2)):
+            break                                                    # заметно ровнее не стало
+        M, bylo = N, stalo
     W = V @ M.T
     plan = _koroben_yaw(W)[0]
     if plan is not None and abs(plan) > R['fasad_max_grad']:

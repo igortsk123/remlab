@@ -151,6 +151,18 @@ def dovernut_li(put: str) -> bool:
         return False
 
 
+def zapisannyj_povorot(put: str) -> np.ndarray | None:
+    """Поворот 3×3, записанный конвейером в файл (`dovernut`); не записан или не прочитать — None."""
+    try:
+        j = _chitat(put)[0]
+        for i in _vse_korni(j):
+            if j['nodes'][i].get('name') == ROVNO:
+                return np.array(j['nodes'][i]['matrix'], float).reshape(4, 4).T[:3, :3]
+    except (OSError, ValueError, KeyError, IndexError):
+        pass
+    return None
+
+
 def _vse_korni(j: dict) -> list:
     """Корни сцены и дети узла страницы над ними."""
     out = []
