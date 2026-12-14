@@ -872,6 +872,28 @@ with tempfile.TemporaryDirectory() as tmp:
     check(sm.get('stopped_by') == 'stopped_outside' and rc != 0 and sm.get('stop_verified') and waited < 800 and 'остановлена снаружи' in out,
           f'группу погасили снаружи на 10-й минуте → драйвер выходит сам за минуту, не ждёт машину ({sm.get("stopped_by")}, прошло {waited:.0f} с)')
 
+class GoneBR(OutsideBR):
+    """С `off_at` чтение группы отвечает `kod` без состояния: 404 — удалена, 500 — сбой API."""
+    kod = 404
+
+    def group_state(self, name):
+        code, st, n = super().group_state(name)
+        if self.t0 is not None and self.clock() - self.t0 >= self.off_at:
+            return self.kod, None, None
+        return code, st, n
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=GoneBR, running_min=60)
+    check(sm.get('stopped_by') == 'stopped_outside' and rc != 0 and br.waited < 800 and 'удалена, 404' in out,
+          f'группу удалили снаружи на 10-й минуте → выход сам за минуту ({sm.get("stopped_by")}, прошло {br.waited:.0f} с)')
+
+with tempfile.TemporaryDirectory() as tmp:
+    class Sboy(GoneBR):
+        kod = 500
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=Sboy, running_min=30)
+    check(sm.get('stopped_by') == 'no_machine' and br.waited >= 30 * 60, f'чтение группы отвечает 500 → это не гашение, ждём как раньше ({sm.get("stopped_by")})')
+
 with tempfile.TemporaryDirectory() as tmp:
     class Live(OutsideBR):
         off_at = 10 ** 9

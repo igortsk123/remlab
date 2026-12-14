@@ -1965,12 +1965,13 @@ class Watch:
         return None, ''
 
 
-STOPPED_OUTSIDE_S = 60                                        # «stopped» столько подряд у группы, уже бывшей в работе, — её погасили снаружи
+STOPPED_OUTSIDE_S = 60                                        # «stopped» (или 404 — удалена) столько подряд у группы, уже бывшей в работе, — её погасили снаружи
 
 
 class StoppedOutside:
     """Группу погасили мимо этого драйвера (`--stop-only`, серверный сторож, кабинет): сама она не стартует, ждать нечего (14.12: драйвер ждал пустую stopped-группу ещё
-    46 мин). Пока после старта группа читается только «stopped» (запаздывание Salad) — молчим; после своего перезапуска — `reset`."""
+    46 мин). Пока после старта группа читается только «stopped» (запаздывание Salad) — молчим; после своего перезапуска — `reset`.
+    Удалённая группа читается без состояния с ответом 404. Иной ответ без состояния (5xx, 429, сеть) — сбой чтения, не гашение: живую платную группу из-за него не бросаем."""
 
     def __init__(self, after_s: float = STOPPED_OUTSIDE_S):
         self.after_s = after_s
@@ -1979,8 +1980,8 @@ class StoppedOutside:
     def reset(self) -> None:
         self.seen, self.since = False, None
 
-    def step(self, t: float, st: str | None) -> bool:
-        if st != 'stopped':
+    def step(self, t: float, st: str | None, code: int = 200) -> bool:
+        if st != 'stopped' and not (st is None and code == 404):
             self.seen, self.since = self.seen or st is not None, None
             return False
         if not self.seen:
@@ -2636,11 +2637,11 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
                 say(f'!! {why_stop} — гашу {name} и выхожу')
                 summary['stopped_by'], summary['planned_reason'] = 'planned', f'series_stop: {why_stop}'
                 break
-            _, st, _cnt = BR.group_state(name)
+            code_g, st, _cnt = BR.group_state(name)
             _, ins = BR.instances(name)
             last_ins = ins
-            if gone.step(t, st):
-                say(f'!! группа {name} остановлена снаружи (читается stopped) — ждать нечего, выхожу')
+            if gone.step(t, st, code_g):
+                say(f'!! группа {name} остановлена снаружи ({"читается stopped" if st else "удалена, 404"}) — ждать нечего, выхожу')
                 summary['stopped_by'] = 'stopped_outside'
                 break
             if guard is not None and w.run_since is None and guard.step(t, ins):       # образ качается слишком медленно → пересадка (бесплатно: до running не списывается)

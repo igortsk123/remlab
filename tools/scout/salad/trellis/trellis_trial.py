@@ -1291,10 +1291,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         hold_t0 = None                                                        # пауза «проба → ок → партия» на ТЁПЛОЙ ноде (T-20261121-172): момент начала ожидания файла-разрешения
         while True:
             t = clock()
-            _, st, cnt = BR.group_state(name)
+            code_g, st, cnt = BR.group_state(name)
             _, ins = BR.instances(name)
-            if gone.step(t, st):
-                say(f'!! группа {name} остановлена снаружи (читается stopped) — ждать нечего, выхожу')
+            if gone.step(t, st, code_g):
+                say(f'!! группа {name} остановлена снаружи ({"читается stopped" if st else "удалена, 404"}) — ждать нечего, выхожу')
                 summary['stopped_by'] = 'stopped_outside'
                 break
             if gate is not None:
