@@ -29,7 +29,7 @@ import urllib.request
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-sys.path.insert(0, '/home/pakar/igor/remlab/services/planner-solver')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'services', 'planner-solver'))   # путь от файла: на CI копии DEV нет
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from planner.scene import Camera, cameras_for, clay_render, compile_scene  # noqa: E402
