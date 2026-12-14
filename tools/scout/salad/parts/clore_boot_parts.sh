@@ -34,5 +34,8 @@ test -s /opt/weights/partllm/model-00001-of-00002.safetensors
 test -s /opt/weights/partllm/model-00002-of-00002.safetensors
 
 python -c "import torch, spconv.pytorch, torch_scatter, torch_cluster, flash_attn, transformers, pymeshlab, trimesh; assert torch.cuda.is_available(), 'нет CUDA'"
+# версии пакетов этой машины — в лог драйвера: по ним закрепляем (otvet-62); не вышло — установку не роняем
+python -m pip list --format=freeze 2>/dev/null | tr '\n' ' ' | fold -s -w 900 | sed 's/^/ZAMER versii: /' || true
+echo
 zamer "готово"
 touch /opt/w/ustanovka.ok
