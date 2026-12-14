@@ -62,7 +62,43 @@ def test_neotkryvaemaya_model_nazvana():
         assert MR.pochemu_ne_otkroetsya(put) == 'не GLB'
 
 
+def test_galereya_ne_beryot_neotkryvaemuyu():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'salad'))
+    import gallery_build as GB
+    with tempfile.TemporaryDirectory() as d:
+        godnaya, negodnaya, kesh = os.path.join(d, 'a.glb'), os.path.join(d, 'b.glb'), os.path.join(d, 'k.json')
+        _model(godnaya)
+        with open(negodnaya, 'wb') as f:
+            f.write(b'x' * 100)
+        assert GB.sluzhba_ne_otkroet([godnaya, negodnaya], kesh) == {negodnaya: 'не GLB'}
+        sprosheno = []
+        nastoyashchij = subprocess.run
+        subprocess.run = lambda a, **k: sprosheno.extend(a[3:]) or nastoyashchij(a, **k)      # без pytest: CI зовёт файл как скрипт
+        try:
+            assert GB.sluzhba_ne_otkroet([godnaya, negodnaya], kesh) == {negodnaya: 'не GLB'} and sprosheno == [negodnaya]   # годную второй раз не грузим
+        finally:
+            subprocess.run = nastoyashchij
+
+
+def test_na_prod_v_papku_modelej_tolko_cherez_galereyu():
+    """Служба фото берёт модели из `mesh-pilot10`: новая дорога туда обязана идти после `gallery_build` (там проверка загрузчиком)."""
+    koren = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')
+    r = subprocess.run(['git', '-C', koren, 'grep', '-l', '/opt/remlab/test/mesh-pilot10', '--', 'tools'], capture_output=True, text=True, check=True)
+    vozyat = set()
+    for put in r.stdout.split():
+        with open(os.path.join(koren, put), encoding='utf-8') as f:
+            tekst = f.read()
+        if ('rsync ' in tekst or 'scp ' in tekst) and '/tests/' not in put:
+            vozyat.add(put)
+    razresheny = {'tools/scout/mesh_publish.py', 'tools/scout/salad/batch_show.py', 'tools/scout/salad/recolor_rollback.sh',
+                  'tools/scout/salad/recolor_window.py',
+                  'tools/scout/orient_review.py'}                      # папку только читает: кладёт в test/orient-review
+    assert vozyat and vozyat <= razresheny, vozyat - razresheny
+
+
 if __name__ == '__main__':
-    test_szhataya_model_daet_kadr()
-    test_neotkryvaemaya_model_nazvana()
-    print('test_mesh_szhatye: ok')
+    testy = [f for imya, f in list(globals().items()) if imya.startswith('test_')]     # все, списком не перечисляем: новый тест не выпадет
+    for f in testy:
+        f()
+        print('OK ', f.__name__)
+    print(f'тестов {len(testy)}: все прошли')

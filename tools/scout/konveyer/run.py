@@ -45,6 +45,7 @@ import inspect
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import tempfile
@@ -164,6 +165,21 @@ def shagi_bez_klyucha(cfg: dict) -> list[str]:
         if f and f():
             nuzhny.append(imya)
     return [] if not nuzhny or klyuch_shlyuza_est() else nuzhny
+
+
+SHAGI_S_GLTFPACK = ('shag_forma', 'shag_forma_post', 'shag_upak')     # читают и пакуют сжатые модели
+
+
+def shagi_bez_programm(cfg: dict) -> list[str]:
+    """Шаги, которым нужен gltfpack, когда его нет: это сбой машины, а не брак товаров — без него все сжатые модели ушли бы «на глаз»."""
+    nuzhny = [i for i in cfg['poryadok'] if cfg['shagi'][i]['modul'].rsplit('.', 1)[-1] in SHAGI_S_GLTFPACK]
+    if not nuzhny:
+        return []
+    scout = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if scout not in sys.path:
+        sys.path.insert(0, scout)
+    import mesh_rovno_razmer as RR  # путь берём тот же, которым пользуются сами шаги
+    return [] if shutil.which(RR.GLTFPACK) else nuzhny
 
 
 class Zamok:
@@ -1166,6 +1182,11 @@ def main(argv=None) -> int:
     bez_klyucha = shagi_bez_klyucha(cfg)
     if bez_klyucha:                                                 # и с --suho: постановка спрашивает нейросеть о спорном перёде
         print(f'ОТКАЗ: {K.NET_KLYUCHA} — шагу {", ".join(bez_klyucha)} нужен VERCEL_AI_GATEWAY_KEY, пачка не начата', file=sys.stderr)
+        return 2
+    bez_programm = shagi_bez_programm(cfg)
+    if bez_programm:                                                # и с --suho, как ключ
+        print(f'ОТКАЗ: нет программы gltfpack — она нужна шагу {", ".join(bez_programm)}, пачка не начата '
+              '(поставить: python3 tools/ops/ustanovit_gltfpack.py ~/.local/bin)', file=sys.stderr)
         return 2
     potolok_pravil = pravila_partii(cfg['konvejer'])[0]
     potolok = potolok_pravil if a.potolok is None else min(a.potolok, potolok_pravil)
