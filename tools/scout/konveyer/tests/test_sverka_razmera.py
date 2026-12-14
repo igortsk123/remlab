@@ -87,3 +87,13 @@ def test_zapusk_po_progonu(tmp_path, capsys):
     _tovar(tmp_path, *SYRYE[0])
     assert SR.main([str(tmp_path)]) == 1
     assert 'ne_tot\tразмер не тот' in capsys.readouterr().out
+
+
+def test_sverka_po_chislam_formy_a_osi_reshaet_glaz(tmp_path):
+    # банкетка 93965:7295114486075102409: во входе паспорта Ш/Г переставлены, форма ставила по [141,42,52]
+    d = _tovar(tmp_path, '93965:7295114486075102409', (52, 42, 141), (141, 42, 52), forma={'karta_sm': [141, 42, 52]})
+    assert SR.sverit(str(d))['status'] == 'sovpal'
+    # тот же файл без чисел формы — стороны переставлены: программа сама не засчитывает, человек может
+    karta = [52.0, 42.0, 141.0]
+    assert SR.ne_v_razmer(str(d / 'glb.glb'), karta) == ''
+    assert SR.ne_v_razmer(str(d / 'glb.glb'), karta, osi=True).startswith('решает глаз: оси переставлены')
