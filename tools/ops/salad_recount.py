@@ -801,7 +801,7 @@ def run_cmd(a, spec: dict) -> int:
     say('образ:', why)
     if not ok_img:
         return 3
-    prof = KD.resource_profile(WORK_TYPE)
+    prof = KD.resource_profile(a.work_type)
     tier = (KD.allowed_tiers() or ['low'])[0]           # старт — нижняя ступень лестницы; пустую лестницу отвергнет group_body
     card, class_id, price = None, None, None
     for c in ([a.card] if a.card else [prof['card'], *prof['card_fallbacks']]):
@@ -810,7 +810,7 @@ def run_cmd(a, spec: dict) -> int:
             card = c
             break
     if not card:
-        say('нет карты из профиля', WORK_TYPE)
+        say('нет карты из профиля', a.work_type)
         return 3
     resources = KD.profile_resources(prof, VARIANT)
     command, worker_z = KW.bundle(WORKER)
@@ -819,7 +819,7 @@ def run_cmd(a, spec: dict) -> int:
     env = {'PORT': str(PORT), 'KIT_WORKER_Z': worker_z, 'PROCS': str(procs_mashiny(spec, resources['cpu'])), 'MAX_LIFETIME_S': str(int(a.max_min * 60) + 300), 'IDLE_S': '600'}
 
     def body(name, t, cid):
-        return KD.group_body(name, a.image, t, cid, PORT, env, MG.ghcr_auth(), command, work_type=WORK_TYPE, variant=VARIANT, card=card)
+        return KD.group_body(name, a.image, t, cid, PORT, env, MG.ghcr_auth(), command, work_type=a.work_type, variant=VARIANT, card=card)
     bodies = {n: body(n, tier, class_id) for n in names}
     say(f'карта {card}, {tier} {price} долл./ч (нет машин — выше по лестнице {" → ".join(KD.allowed_tiers())}), {resources["cpu"]} vCPU, групп {a.groups}, потолок {a.cap} долл., '
         f'потолок времени {a.max_min} мин')
@@ -922,6 +922,7 @@ def main(argv=None) -> int:
     ap.add_argument('--groups', type=int, default=0)
     ap.add_argument('--cap', type=float, default=0.0)
     ap.add_argument('--card')
+    ap.add_argument('--work-type', default=WORK_TYPE, help='строка профиля ресурсов (rules/salad-resources.json): vyrezka_gpu — расчёты с видеокартой')
     ap.add_argument('--series', help='метка серии (штатный стоп: salad_ceiling.py --stop-series)')
     ap.add_argument('--max-min', type=float, default=45)
     ap.add_argument('--max-fail', type=int, default=3)
