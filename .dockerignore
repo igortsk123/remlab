@@ -42,3 +42,5 @@ services/knowledge-db
 !tools/scout/rules/progulka-prohody.json
 # «Прогулка» тура (T-20261210-a4-kamera): читает lib/viewer3d
 !tools/scout/rules/progulka-tesnye.json
+# новый дизайн тура /try: lib/trial/tour-novyj.ts импортирует собранный слой оболочки — без строки next build в образе упадёт
+!tools/etazhi-stranica/pokaz-sloy.json

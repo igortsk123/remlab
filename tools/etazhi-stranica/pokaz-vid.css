@@ -6,7 +6,7 @@
 .pokaz-vid #vRooms,
 .pokaz-vid #shot .vmodes,
 .pokaz-vid #shot .vprice,
-.pokaz-vid #vpins,
+.pokaz-vid #vpins > :not(.vacts):not(.vcarry),   /* ценники спрятаны; панель выделенного предмета и перенос — как на /demo */
 .pokaz-vid #vside,
 .pokaz-vid #vkTop,
 .pokaz-vid #vkRooms,
@@ -17,6 +17,12 @@
 .pokaz-vid #shot .cap {
   display: none !important;
 }
+/* «Сменить стиль» страницы: стиль выбирают кнопкой оболочки. Исходный лист рядом с чертежом — тоже её дело («План до») */
+.pokaz-vid #vOtherTop, .pokaz-vid .tr-src2 > .s, .pokaz-vid .tr-src-cap, .pokaz-vid .tr-src-seg { display: none !important; }
+.pokaz-vid .tr-src2 { display: block !important; }
+/* боевой тур: опрос покупателя внутри страницы — без наших отступов */
+.pokaz-vid #qzBox, .pokaz-vid #mixBox { padding: 0 !important; }
+.pokaz-demo #vCta, .pokaz-demo #shotNow { display: none !important; }
 /* окно комнаты — на всё место, без рамки и колонки справа */
 .pokaz-vid #shot.on { padding: 0 !important; }
 .pokaz-vid #shot.on .box {
@@ -45,3 +51,6 @@
 .pokaz-vid.pokaz-chist .pg-our #flatRooms > svg { height: calc(100vh - 24px) !important; }
 /* отмены ↶/↷ страницы в кадре владельца нет */
 .pokaz-vid #shot .vhist { display: none !important; }
+/* название и картинка выделенного предмета — ссылка в магазин */
+.pokaz-magazin .vcard .vcnm, .pokaz-magazin .vcard .vcth { cursor: pointer; }
+.pokaz-magazin .vcard .vcnm:hover { text-decoration: underline; }

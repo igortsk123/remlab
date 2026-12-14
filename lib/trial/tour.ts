@@ -10,6 +10,7 @@ import type { TrialJobView } from "@/contracts/trial";
 import type { LatestBundle } from "@/lib/trial/repo-bundle";
 import { gateCheck, keyCookie, OPEN, type TourGate } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS, trialDemoDir, trialDir } from "@/lib/trial/config";
+import { obolochkaTura, type VidTura, vnutriOboloch } from "@/lib/trial/tour-novyj";
 import { validId } from "@/lib/trial/http";
 import { acceptsBrotli, brotliPage } from "@/lib/trial/tour-brotli";
 import { contentTag, encodedTag, IMMUTABLE, REVALIDATE, tagMatches } from "@/lib/trial/tour-cache";
@@ -96,6 +97,8 @@ export type TourDeps = {
   gate?: TourGate;
   /** Чертёж агента (`tour-source.ts`): строка файлов задания; нет — 404 (юнит-тесты прочих веток). */
   source?: SourceDeps["source"];
+  /** Новый дизайн тура (`tour-novyj.ts`, владелец TG 3283); нет — прежняя страница (юнит-тесты прочих веток). */
+  vid?: VidTura;
 };
 const NO_LATEST = async (): Promise<LatestBundle> => "not_ready";
 
@@ -215,8 +218,12 @@ export async function tourResponse(id: string, parts: readonly string[], deps: T
     const html = await readRegular(path.join(releaseDir(dir, release), "index.html"));
     if (!html) return notOpen(true, 404, "not ready", "wait", id, deps);
     // карта готовых снимков карточек — в саму страницу: карточка с картинкой с первого кадра (T-20261112-29)
-    const out = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id));
-    return pageResponse(out, deps, gate.pass ? keyCookie(id, gate.pass, deps.gate?.secure ?? false) : null);
+    const cookie = gate.pass ? keyCookie(id, gate.pass, deps.gate?.secure ?? false) : null;
+    // человеку — оболочка по кадру; страницу тура она берёт этим же адресом в рамку (`vnutri`)
+    if (deps.vid?.rezhim === "obolochka") return pageResponse(obolochkaTura(deps.vid.lang), deps, cookie);
+    const tur = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id));
+    const out = deps.vid?.rezhim === "vnutri" ? vnutriOboloch(tur, deps.vid.q) : tur;
+    return pageResponse(out, deps, cookie);
   }
   if (target.kind === "data") {
     const data = await readTourData(dir, id, deps.latest ?? NO_LATEST);

@@ -7,10 +7,14 @@
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export type Chasti = { css: string; telo: string; i18n: string; skript: string; vid: string; vidCss: string };
+import { type Chasti, obolochka, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
 
-const NACHALO = "<!--pokaz-->";
-const KONEC = "<!--/pokaz-->";
+export { type Chasti, obolochka };
+
+/** Старый тур `t/` по прямой ссылке — сразу в новый дизайн, на экран «было | стало» (владелец TG 3296). Внутри оболочки и с любым
+ *  служебным параметром (`?staryj=1`, `embed`, `vid`…) страница остаётся как есть — ею пользуются оболочка и проверки. */
+export const PEREHOD = `<!--pokaz-g--><script>(function(){var q=new URLSearchParams(location.search),lishnie=false;q.forEach(function(v,k){if(k!=="p"&&k!=="lang")lishnie=true;});if(window.parent!==window||lishnie)return;location.replace(new URL("../?ekran=rezultat"+(q.get("lang")==="en"?"&lang=en":""),location.href).href);})();</script><!--/pokaz-g-->`;
+const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 
 export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
   const f = (n: string) => readFileSync(path.join(dir, n), "utf8");
@@ -18,41 +22,21 @@ export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")):
     vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css") };
 }
 
-/** `</script` и `<!--` внутри вставляемого текста оборвали бы тег — экранируем. */
-const vTeg = (s: string) => s.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
-
-export function obolochka(c: Chasti): string {
-  const i18n = vTeg(JSON.stringify(JSON.parse(c.i18n)));
-  return `<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="robots" content="noindex,nofollow">
-<title>remlab — квартира в 3D</title>
-<style>
-${vTeg(c.css)}</style>
-</head>
-<body>
-${c.telo}<script>window.POKAZ_I18N=${i18n};</script>
-<script>
-${vTeg(c.skript)}</script>
-</body>
-</html>
-`;
-}
-
 export function vstavitVid(tour: string, c: Chasti): string {
-  const bylo = tour.replace(new RegExp(`${NACHALO}[\\s\\S]*?${KONEC}\\n`), "");
-  if (bylo.split("</body>").length !== 2) throw new Error("в странице сотни не один </body>");
-  const vstavka = `${NACHALO}<style>\n${vTeg(c.vidCss)}</style><script>\n${vTeg(c.vid)}</script>${KONEC}\n`;
-  return bylo.replace("</body>", () => `${vstavka}</body>`);
+  const golova = tour.replace(BYLOE_G, "");
+  if (!/<head[^>]*>/i.test(golova) || !golova.includes("</body>")) throw new Error("в странице сотни нет <head> или </body>");
+  return vstavitPerehodnik(golova.replace(/<head[^>]*>/i, (m) => `${m}${PEREHOD}`), c);
 }
+
+/** Файлы слоя одним куском для боевого тура (`lib/trial/tour-novyj.ts`): в образ сайта `tools/` целиком не входит. */
+export const sobratSloy = (dir = path.join(process.cwd(), "tools/etazhi-stranica")): void =>
+  writeFileSync(path.join(dir, "pokaz-sloy.json"), `${JSON.stringify(chitat(dir), null, 1)}\n`);
 
 // Командная строка: только когда файл запущен как программа (при импорте из теста ничего не читается и не пишется).
 if (typeof process !== "undefined" && process.argv[1] && /inject-pokaz[\w-]*\.(cjs|ts|js)$/.test(process.argv[1])) {
   const site = process.argv[2];
-  if (!site) throw new Error("нужна папка показа (в ней t/index.html)");
+  if (!site) throw new Error("нужна папка показа (в ней t/index.html) или --sloy");
+  if (site === "--sloy") { sobratSloy(); process.exit(0); }
   const c = chitat();
   const tour = path.join(site, "t/index.html");
   writeFileSync(tour, vstavitVid(readFileSync(tour, "utf8"), c));

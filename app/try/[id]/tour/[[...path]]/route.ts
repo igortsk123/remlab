@@ -8,6 +8,7 @@ import { latestBundle } from "@/lib/trial/repo-bundle";
 import { jobView } from "@/lib/trial/repo-public";
 import { sourceRow } from "@/lib/trial/repo-source";
 import { tourResponse } from "@/lib/trial/tour";
+import { vidTura } from "@/lib/trial/tour-novyj";
 import { ensureJobRelease } from "@/lib/trial/tour-bundle";
 
 export const dynamic = "force-dynamic";
@@ -18,5 +19,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string; pat
   const q = new URL(req.url).searchParams;
   const lang = parseLang(q.get("lang")) ?? langFromAccept(req.headers.get("accept-language"));
   return tourResponse(id, path ?? [], { view: jobView, latest: latestBundle, pin: ensureJobRelease, stub: { lang, k: q.get("k") },
-    gate: requestGate(req), source: sourceRow, ifNoneMatch: req.headers.get("if-none-match"), keyed: q.has("k"), acceptEncoding: req.headers.get("accept-encoding") });
+    gate: requestGate(req), source: sourceRow, ifNoneMatch: req.headers.get("if-none-match"), keyed: q.has("k"), acceptEncoding: req.headers.get("accept-encoding"),
+    vid: vidTura(q, req.headers.get("sec-fetch-dest"), lang) });
 }
