@@ -658,7 +658,7 @@ def opory(V, F, kar, R):
     g = sorted(z for z in o['zazory_mm'] if z is not None)
     if len(g) < 3:
         return dict(o, ok=True, zametka='меньше трёх ножек с вершинами: пол по низшей'), None
-    pol = g[2]                                                                       # пол — плоскость по низам трёх самых низких ножек; четвёртая выше неё — висит
+    pol = g[0]                                                                       # пол — по самой низкой ножке: по третьей две висящие на равной высоте проходили
     dop = max(R['noga_dopusk_mm'], R['noga_dopusk_dolya'] * max(float(_gab(V)[0]), float(_gab(V)[2])) * 1000)
     visyat = [z for z in g if z - pol > dop]
     o2 = dict(o, pol_mm=pol, dopusk_mm=round(dop, 1), visyat=len(visyat), ok=not visyat)
@@ -668,7 +668,7 @@ def opory(V, F, kar, R):
         if uch['stoit']:
             o2.update(ok=True, polosa='glazom', zametka=uch['tekst'])
             return o2, None
-    return o2, (None if not visyat else f'ножки не касаются пола: {len(visyat)} из {o["nozhek"]} выше пола по трём низшим больше чем на {dop:.1f} мм ({", ".join(f"{z - pol:.1f}" for z in visyat)})')
+    return o2, (None if not visyat else f'ножки не касаются пола: {len(visyat)} из {o["nozhek"]} выше самой низкой больше чем на {dop:.1f} мм ({", ".join(f"{z - pol:.1f}" for z in visyat)})')
 
 
 # ---------- сама постановка ----------

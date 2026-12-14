@@ -227,3 +227,12 @@ def test_niz_po_nozhkam_vidit_korotyshki_vyshe_nizhney_polosy():
     a = np.radians(5)
     M = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])                  # длинные ножки с одной стороны в воздухе
     assert PO.niz_po_nozhkam(V, F, M, dict(PO.DEFAULTS)) is None                                  # ровно поставить можно только бросив коротышки в воздухе
+
+
+def test_dve_visyashchie_na_ravnoj_vysote_brak():
+    """Стул Эйлин (14.12): ножки 0, 0, 53, 45 мм проходили как «одна, 7,8 мм» — пол брали по третьей. Пол — по самой низкой."""
+    kar = {'role': 'комод', 'name': 'Комод', 'card_cm': None}
+    for zazory, visyat in (([0, 0, 0, 20, 20], 2), ([0, 0, 50, 50, 50], 3), ([0, 0, 53, 45, 45], 3)):
+        v, f = _komod_na_nozhkah(zazory)
+        o, why = PO.opory(v, f, kar, PO.DEFAULTS)
+        assert why is not None and o['visyat'] == visyat and o['pol_mm'] < 1, (zazory, o)
