@@ -62,6 +62,20 @@ def najti_zakaz(orders: list, order_id):
     return next((o for o in orders if str(o.get('id', o.get('order_id'))) == str(order_id)), None)
 
 
+def svoy_zakaz(c: CA.Clore, bylo: set, server_id, t0: float, sleep, raz: int = 6):
+    """Номер только что созданного заказа. Ответ `create_order` его не несёт (14.12: проба ждала номер из ответа и свой заказ не сняла бы до конца аренды) —
+    ищем в `my_orders` среди НОВЫХ (не из `bylo`: на той же учётке заказывают конвейеры) по серверу и времени."""
+    for _ in range(raz):
+        try:
+            oid = D.moy_zakaz([o for o in c.my_orders() if o.get('id') not in bylo], server_id, t0)
+        except CA.CloreError:
+            oid = None
+        if oid is not None:
+            return oid
+        sleep(5)
+    return None
+
+
 def predel_min() -> float:
     """Сколько ждать новую машину от заказа, мин — то же число, что у боевого драйвера (rules/clore.json)."""
     return D.nastrojki()['zagruzka_max_min']
@@ -72,11 +86,15 @@ def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_mi
     cena = CA.cena_v_sutki(server)
     itog = {'itog': 'ne_nachat', 'order_id': None, 'minut': 0.0, 'dollary_ocenka': 0.0}
     t0 = clock()
-    oid = None
+    oid, bylo = None, None
     try:
+        bylo = {o.get('id') for o in c.my_orders()}
         d = c.create_order(body)
-        oid = d.get('order_id') or d.get('id')
+        oid = d.get('order_id') or d.get('id') or svoy_zakaz(c, bylo, server['id'], t0, sleep)
         itog['order_id'] = oid
+        if oid is None:
+            itog['itog'] = 'nomer_zakaza_ne_nayden'
+            return itog
         say(f'заказ создан: order_id {oid}, цена {cena} USD/сутки ({cena / 24:.3f} USD/ч)')
         # 1) ждём running
         o = None
@@ -114,6 +132,10 @@ def proba(c: CA.Clore, server: dict, body: dict, potolok: float, zhdu_running_mi
                 return itog
             sleep(30)
     finally:
+        if oid is None and bylo is not None:                  # заказ мог создаться, а ответ или список — не дойти: ищем ещё раз перед выходом
+            oid = itog['order_id'] = svoy_zakaz(c, bylo, server['id'], t0, sleep, raz=3)
+            if oid is None:
+                say('❗ номер заказа не найден в my_orders — проверить список и снять вручную: --otmena <order_id>')
         if oid is not None:
             try:
                 c.cancel_order(oid)
