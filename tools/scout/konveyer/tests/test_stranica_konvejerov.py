@@ -486,3 +486,13 @@ def test_goden_tolko_po_resheniyu_cheloveka(tmp_path, stroka_itoga, ok, zhdet):
     assert (itog['k1']['ok'], itog['k1']['zhdet_dir']) == (ok, zhdet), itog['k1']
     assert f'годен {ok} · ждёт глаза директора {zhdet} · брак' in (tmp_path / 'schet' / 'schet.txt').read_text(encoding='utf-8').split('\n')[0]
 
+
+
+def test_otklonennaya_forma_bez_dvojnoj_pristavki(tmp_path):
+    t = SK.pustoj_tovar()
+    p = tmp_path / 'glb_syroy.glb'
+    p.write_bytes(b'x')
+    v = SK.versiya(t, str(p), 'a' * 12)
+    v.update(vid='brak', pochemu='Форма отклонена: не совпала с фото — не красили.', gruppa='forma', iz_pasporta=True, pokaz='modeli/a.glb')
+    h = SK.stroka('112923:1', t, 'Стол', str(tmp_path), [], False)
+    assert 'Форма отклонена: не совпала с фото' in h and 'Брак: Форма отклонена' not in h
