@@ -41,6 +41,8 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import zapas as ZP
 from . import dorogi as DG
+from . import povtor as PV
+from . import status_braka as SB
 from . import stranica as S
 from . import foto_mcp as FM
 from . import krivo as KR
@@ -1128,12 +1130,18 @@ def chitat_spisok(put) -> list[str]:
         return []
 
 
-def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, reshenie=None) -> dict:
+def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, reshenie=None, statusy: dict | None = None) -> dict:
     """Счётчик по списку: у скольких товаров есть модель и с какой пометкой; «кодом» — модель построена не нейросетью."""
-    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={})
+    out = dict(modelej=0, goden=0, zhdet_dir=0, brak=0, proverka=0, bez_mashin=0, kodom=0, nedostayet=[], prichiny={}, zhdet={}, zabytye={})
     for n in spisok:
         t = tovary.get(n)
         vidimye = pokazat(t) if t else []
+        znachok = ((vidy or {}).get(n) or vid_tovara(vidimye)) if vidimye else ''
+        pas = (t or {}).get('pasport')
+        if znachok != 'ok' and (znachok == 'brak' or (pas and PV.pervyj_otkaz(pas))):   # брак — и тот, у которого из-за него нет модели
+            chego = SB.zabytyj(pas, (statusy or {}).get(n))
+            if chego:
+                out['zabytye'][n] = chego
         if not vidimye or bez_modeli(vidimye) or peresobrat(vidimye):
             out['nedostayet'].append(n)
             prichina = vidimye[-1].get('pochemu') if vidimye else (t.get('pochemu') if t else 'Не дошёл: в этом конвейере ещё не запускали.')
@@ -1151,6 +1159,7 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, resh
             out['zhdet'][chego] = out['zhdet'].get(chego, 0) + 1
         out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
     out['ne_doshel'] = len(out['nedostayet'])
+    out['zabyto'] = len(out['zabytye'])
     out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
     out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
                              for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
@@ -1193,7 +1202,8 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
             + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
             + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else '')          # товары ждут денег прогона — обход должен это видеть
-            + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else ''))
+            + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else '')
+            + (f' · ❗ брак без переделки и без причины: {s["zabyto"]}' if s.get('zabyto') else ''))
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
@@ -1205,6 +1215,7 @@ def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
     os.makedirs(papka, exist_ok=True)
     for key, s in scheta.items():
         zapisat_zamenoj(os.path.join(papka, f'nedostayet-{key}.txt'), ''.join(f'{n}\t{s["prichiny"][n]}\n' for n in s['nedostayet']))
+        zapisat_zamenoj(os.path.join(papka, f'zabyto-{key}.txt'), ''.join(f'{n}\t{p}\n' for n, p in s.get('zabytye', {}).items()))
     zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
 
 
@@ -1258,6 +1269,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
             for n, t in tovary.items():
                 t['original'] = FM.original(n, foto_kesh)
     spisok = chitat_spisok(nastrojka.get('spisok'))
+    statusy = SB.chitat(razvernut(nastrojka.get('peredelka_status')))
     scheta = {}
     itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
@@ -1300,8 +1312,8 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         reshenie = RC.dlya_dorog(key, nastrojka)
         stroka75 = ''
         if spisok:
-            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie)
-            itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny')}
+            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie, {n: z for (kl, n), z in statusy.items() if kl == key})
+            itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny', 'zabytye')}
             stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
         telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · ждёт глаза директора {schet["zhdet_dir"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
@@ -1348,7 +1360,7 @@ def otpechatok(nastrojka: dict) -> tuple:
         puti += [p for d in razvernut(k.get('progony')) for p in glob.glob(os.path.join(d, '*', 'pasport.json'))]
         puti += razvernut(k.get('modeli')) + razvernut(maski_itogov(k)) + razvernut(k.get('pereschet'))
         puti += razvernut((k.get('komnata') or {}).get('zapisi'))
-    puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or ''])
+    puti += razvernut(nastrojka.get('pered')) + razvernut([nastrojka.get('spisok') or '']) + razvernut(nastrojka.get('peredelka_status'))
     vozrast = time.time() - MOLODOJ
     est = tuple(sorted((p, os.path.getmtime(p)) for p in puti if os.path.exists(p) and (not p.endswith('.glb') or os.path.getmtime(p) <= vozrast)))
     # паспорт перешагнул час без записи — тоже перемена: при вставшем конвейере файлы не меняются, а ❗ «не начат больше часа» должен появиться

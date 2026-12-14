@@ -63,5 +63,6 @@
     }
   ],
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",
+  "peredelka_status": ["~/remlab-logs/konveyer-75/peredelka-status.jsonl"],
   "schet_papka": "~/remlab-logs/konveyer-75"
 }
