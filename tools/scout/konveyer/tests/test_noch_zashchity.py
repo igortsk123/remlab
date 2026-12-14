@@ -78,3 +78,21 @@ def test_oba_shaga_formy_prosyat_klyuch_i_pomechayut():
     for m in (shag_forma, shag_forma_post):
         assert m.nuzhen_klyuch() is True                     # rules/forma-postanovka.json: vlm_pered
         assert 'K.otmetit_net_klyucha(rez' in inspect.getsource(m.run), m.__name__
+
+
+def test_proba_ne_pishet_v_boevye_papki(tmp_path, capsys, monkeypatch, pustili):
+    boevye = tmp_path / 'konveyer-75'
+    (boevye / 'k3f').mkdir(parents=True)
+    monkeypatch.setattr(R, 'BOEVYE', str(boevye))
+    argv = _argv(tmp_path)
+    argv[argv.index('--papka') + 1] = str(boevye / 'k3f')
+    assert R.main([*argv, '--potolok', '0.6']) == 2 and not pustili
+    assert 'проба не пишет в боевые папки' in capsys.readouterr().err
+    assert not list((boevye / 'k3f').iterdir())                                  # отказ до первой записи
+    (tmp_path / 'ssylka').symlink_to(boevye / 'k3f')                            # ссылка на боевую папку — тоже боевая
+    assert R.proba_v_boevuyu(str(tmp_path / 'ssylka'), 0.6, {})
+    assert R.proba_v_boevuyu(str(boevye / 'k5-proba'), None, {'proba': True})
+    assert not R.proba_v_boevuyu(str(boevye / 'k3f'), None, {})                    # обычная пачка — без предела
+    assert not R.proba_v_boevuyu(str(boevye / 'k3f'), 0.0, {})                     # платить нечем — доделка бесплатных шагов
+    assert not R.proba_v_boevuyu(str(tmp_path / 'kopiya'), 0.6, {})                 # проба на копии
+    assert not R.proba_v_boevuyu(str(tmp_path / 'konveyer-75-proba'), 0.6, {})      # похожее имя рядом — не боевая

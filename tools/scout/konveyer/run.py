@@ -15,6 +15,7 @@
   набралось столько не из main без правок — отказ (код выхода 5); меньше — проба из ветки, в сводке `proba_ne_s_main`. Тариф — только low (код выхода 2). Числа — rules/konvejery-75.json.
 • Потолок денег `--potolok` (долл., на папку прогона; поверх него — общий на конвейер по всем папкам, для любого платного прогона): шаг, который по оценке не влезает, не вызывается — ne_provereno «потолок денег».
 • Сбой шага (исключение, нарушение договора, нет файла) — ne_provereno с причиной; прогон по остальным товарам идёт дальше.
+• ПРОБА (`--potolok` > 0 или `dop.proba`) не пишет в боевые папки `~/remlab-logs/konveyer-75`: отказ до первой записи, пробуют на копии (`proba_v_boevuyu`).
 • Замок `.konveyer.lock` в папке прогона: второй одновременный запуск на ту же папку отказывает.
 • Замок по СПИСКУ (`zamok.py`): товар того же конвейера (имя файла шагов) не считается двумя прогонами сразу даже из разных папок — отказ, код выхода 3.
   Без замка: `--suho`, `--potolok 0` (платить нечем) и `dop.zamok_tovarov = false`.
@@ -73,6 +74,7 @@ from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
+BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # папки, паспорта из которых читает страница конвейеров
 PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
 KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4', 'shagi-k4-bez-chastej': 'k4'}
 
@@ -1150,6 +1152,18 @@ def chitat_listy(put: str | None) -> list:
     return sorted(d) if isinstance(d, (dict, list)) else []
 
 
+def proba_v_boevuyu(papka: str, potolok: float | None, dop: dict) -> str:
+    """Почему проба не пустится в эту папку; '' — можно. Проба — `--potolok` больше нуля (денежный предел ставят только пробам, TG 6234) или `dop.proba`.
+    Страница берёт самый свежий паспорт товара: проба в боевой папке пересчитывает и прячет уже годную модель (14.12, товар 473120, проба новой группы частей)."""
+    if not (dop.get('proba') is True or (potolok is not None and potolok > 0)):
+        return ''
+    koren, cel = os.path.realpath(BOEVYE), os.path.realpath(papka)
+    if os.path.commonpath([koren, cel]) != koren:
+        return ''
+    return (f'проба не пишет в боевые папки конвейера ({koren}): скопируйте папки нужных товаров в свою папку и запускайте на копии; '
+            'это не проба — запускайте без --potolok')
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Конвейер 75: одна команда на список номеров.')
     ap.add_argument('--spisok', help='файл номеров: «магазин:хеш» или 6 последних цифр, по номеру на строку')
@@ -1172,6 +1186,9 @@ def main(argv=None) -> int:
         polnye = chitat_listy(a.listy or os.path.join(a.papka, 'listy.json'))
         nomera = K.chitat_spisok(a.spisok, polnye)
         dop = chitat_dop(a.dop)
+        if pochemu := proba_v_boevuyu(a.papka, a.potolok, dop):
+            print('ОТКАЗ:', pochemu, file=sys.stderr)
+            return 2
         dop['put_shagov'] = str(a.shagi or '')                      # по нему шаг формы берёт решения человека своего конвейера
     except (K.KontraktError, K.NomerError, OSError, json.JSONDecodeError) as e:
         print('ОШИБКА:', e, file=sys.stderr)
