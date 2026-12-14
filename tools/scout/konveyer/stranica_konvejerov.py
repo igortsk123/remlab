@@ -985,6 +985,8 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None) -> d
         out['kodom'] += '/kodom' in str(vidimye[-1].get('src') or '')
     out['ne_doshel'] = len(out['nedostayet'])
     out['net_klyucha'] = sum(any(z.get('imya') == 'forma' and K.net_klyucha(z) for z in (tovary.get(n) or {}).get('pasport', {}).get('shagi') or []) for n in spisok)
+    out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
+                             for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
     out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')]), S.SHAG_RU)
     return out
 
@@ -1019,7 +1021,8 @@ def stroka_zhdet(zhdet: dict) -> str:
 def stroka_scheta(key: str, s: dict, vsego: int) -> str:
     return (f'к{key.lstrip("k")} {s["modelej"]}/{vsego} · годен {s["goden"]} · брак {s["brak"]} · на проверке {s["proverka"]}{stroka_zhdet(s.get("zhdet") or {})} '
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
-            + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else ''))
+            + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
+            + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else ''))        # товары ждут денег прогона — обход должен это видеть
 
 
 def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:

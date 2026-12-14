@@ -344,6 +344,20 @@ def test_korobka_ne_schitaetsya_modelyu():
     assert (s['modelej'], s['proverka'], s['ne_doshel']) == (0, 0, 1) and SK.korobka(SK.pokazat(t))
 
 
+@pytest.mark.parametrize('status,prichina,stoit', [
+    ('ne_provereno', 'потолок денег: потрачено 0.296 из 0.82 долл., шагу нужно ≈ 0.02 (+ 0.52 отложено на пачку)', 1),
+    ('ne_provereno', 'нет меток частей — цвет не правился', 0),
+    ('proshla', '', 0),
+])
+def test_schet_vidno_chto_stoit_na_potolke_deneg(status, prichina, stoit):
+    '''13.12 (к4): 21 товар тихо ждал из-за потолка папки — в schet.txt этого не было видно.'''
+    t = SK.pustoj_tovar()
+    t['pasport'] = {'shagi': [{'imya': 'gen', 'status': 'proshla', 'prichina': ''}, {'imya': 'chasti', 'status': status, 'prichina': prichina}]}
+    s = SK.schet_spiska(['1', '2'], {'1': t})                     # второго в этом конвейере ещё не запускали
+    assert s['potolok'] == stoit
+    assert ('❗ стоит: потолок папки 1' in SK.stroka_scheta('k4', s, 2)) == bool(stoit)
+
+
 def test_peredelka_ne_zaslonyaet_godnuyu(tmp_path):
     '''Директор 13.12: новая модель не прошла, прежняя была «годен» — на странице остаётся прежняя (по метке, не по времени).'''
     n = nastrojka(tmp_path)

@@ -214,6 +214,9 @@ def cap_drajveru(p: float) -> float:
     return min(p, BEZ_PREDELA_DRAJVERU)
 
 
+PRICHINA_POTOLOK = 'потолок денег'   # начало причины «не проверено: не хватило денег» — пишет run.py, считает страница (строка «стоит: потолок папки N»)
+
+
 def potolok_chislom(p: float):
     """Потолок для файлов (в JSON бесконечности нет): None — потолка нет."""
     return None if p == BEZ_POTOLKA else p

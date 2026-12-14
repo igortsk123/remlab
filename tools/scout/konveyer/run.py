@@ -403,7 +403,7 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
         return 'rez', K.ne_provereno('нужна машина (--suho): шаг не вызывался'), vsha
     clore = imya == 'gen' and kontekst.clore_platno                             # на Clore только шаг gen; Salad внутри него (форма к3) режет сам шаг
     if mashina and not clore and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
-        return 'rez', K.ne_provereno(f'потолок денег: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
+        return 'rez', K.ne_provereno(f'{K.PRICHINA_POTOLOK}: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
                                      + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
     return 'vyzvat', None, vsha
 
