@@ -27,6 +27,8 @@
   python3 tools/ops/logs_archive.py --worktrees      # СУХО: рабочие копии git, которые можно снять + крупные выходы внутри (T-20261123-38)
   python3 tools/ops/logs_archive.py --days 2         # разовый порог суток (прикинуть, сколько освободит); без --days порог АДАПТИВНЫЙ (ниже)
   python3 tools/ops/logs_archive.py --apply --digest --if-low   # ЧАСОВОЙ запуск: свободно ≥ верхней ступени — выходит сразу, иначе переносит с адаптивным порогом
+СТОРОЖ ДЛЯ ДИРЕКТОРА (TG 2671; dev-disk.json archive.direktor_*): тот же часовой запуск пишет строку в окно директора, пока на / меньше 20 ГБ или
+ночной таймер remlab-logs-archive.timer не активен. Ничего не включает и не удаляет.
 АДАПТИВНЫЙ ПОРОГ (T-20261124-20, rules archive.adaptive): свободно на диске src < 20 ГБ → days=1, < 25 → 2, иначе archive.days (5). 24.11 днём диск падал
 до 14,4 ГБ (старт тяжёлых прогонов закрыт при < 15, dev-disk.json start_min_free_gb) — ночного порога 5 суток не хватало при 5–10 ГБ прогонов в день.
 Часовой и ночной запуски не идут вместе (замок на время --apply). Перенос, как и раньше, только rsync со ссылкой на месте; рабочие копии git остаются (worktrees_block).
@@ -72,7 +74,8 @@ RULES_PATH = os.path.join(ROOT, 'tools', 'scout', 'rules', 'dev-disk.json')
 GB = 1024 ** 3
 DEFAULTS = {'src': '~/remlab-logs', 'dst': '/mnt/hdd/remlab-logs-arhiv', 'days': 5, 'min_hdd_free_gb': 50, 'never': [], 'worktrees_block': True, 'refs_exclude': [], 'adaptive': [], 'refs_scope': None, 'memory_paths': None, 'hdd_prune': {'days': 14}, 'protected': [],
             'monitor_max_h': None, 'stale_holder_hours': None, 'grow_alert_gb': None, 'grow_window_h': None, 'grow_top': None, 'grow_alert_every_h': None, 'forecast_window_h': None, 'forecast_warn_h': None,
-            'forecast_relief_enabled': None, 'forecast_relief_window_h': None, 'forecast_relief_cap': None, 'forecast_relief_gap_h': None}   # T-89: нет ключа в rules — наблюдатели держат как прежде, сторож роста выключен (чисел порогов в коде нет — они в dev-disk.json)
+            'forecast_relief_enabled': None, 'forecast_relief_window_h': None, 'forecast_relief_cap': None, 'forecast_relief_gap_h': None,
+            'direktor_free_lt_gb': None, 'direktor_timer': None, 'direktor_every_h': None}   # T-89: нет ключа в rules — наблюдатели держат как прежде, сторож роста выключен (чисел порогов в коде нет — они в dev-disk.json)
 PROTECTED_DEFAULT = ['~/remlab-inputs']   # входы наборов (T-20261125-75/2): не переносить, не удалять; правило `archive.protected` только ДОБАВЛЯЕТ папки
 HUNYUAN_NAMES = ('mesh-models*', 'meshes-hunyuan*')   # владелец TG 4086: модели Hunyuan и их архивы с HDD не удаляются никогда
 ARCHIVE_ENDS = ('.tar', '.tgz', '.zip', '.zst', '.gz', '.xz', '.7z')   # файл с таким именем — архив моделей; план mesh-models-*.md в копии репозитория не держит
@@ -1551,6 +1554,87 @@ def growth_check(r: dict, now: float | None = None, du=None, state_path: str | N
     return msg, '\n'.join(x for x in (warn, stop_warn) if x)
 
 
+# ───────────── сторож диска для директора (владелец TG 2671 «защита от повтора») ─────────────
+# 13.12 ночной таймер архива пропал из systemd; заметили 14.12, когда на / осталось меньше 15 ГБ и heavy-slot перестал запускать прогоны. Часовой запуск
+# (--apply --if-low) пишет строку в окно директора, пока свободно на / меньше direktor_free_lt_gb или таймер direktor_timer не активен. Только строка:
+# ничего не включает, не переносит и не удаляет. Те же причины — не чаще direktor_every_h; новая причина (в т.ч. переход ниже start_min_free_gb) — сразу;
+# недоставленная строка повторяется следующим запуском. Нет ключей в rules — выключено.
+def storozh_state_path() -> str:
+    return os.environ.get('LOGS_STOROZH_STATE') or os.path.expanduser('~/.cache/remlab-logs-growth/storozh.json')
+
+
+def timer_state(unit: str, run=subprocess.run) -> str:
+    """'' — таймер активен; иначе что с ним: пропал, не активен или состояние не узнать (молчать о непроверенном нельзя)."""
+    try:
+        p = run(['systemctl', '--user', 'show', '-p', 'LoadState', '-p', 'ActiveState', unit], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f'состояние не узнать ({type(e).__name__})'
+    s = dict(x.split('=', 1) for x in (p.stdout or '').splitlines() if '=' in x)
+    if p.returncode != 0 or 'ActiveState' not in s:
+        return f'состояние не узнать (systemctl код {p.returncode})'
+    if s['ActiveState'] == 'active':
+        return ''
+    if s.get('LoadState') == 'not-found':
+        return 'пропал (юнит не найден)'
+    return f'не активен ({s["ActiveState"]})'
+
+
+def send_direktoru(line: str) -> str:
+    """Строка в окно директора той же вставкой, что пульс. '' — вставлена, иначе причина."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor'))
+        import puls
+        return puls.stroka_direktoru(line)
+    except Exception as e:
+        return f'{type(e).__name__}: {e}'[:200]
+
+
+def storozh_check(r: dict, stop_gb: float | None = None, now: float | None = None) -> str:
+    """Строка отчёта часового запуска ('' — сторожить нечего или всё в порядке)."""
+    thr, unit = r.get('direktor_free_lt_gb'), r.get('direktor_timer')
+    if thr is None and not unit:
+        return ''
+    now = time.time() if now is None else now
+    prichiny = {}
+    if thr is not None:
+        free = free_gb('/')
+        if free < float(thr):
+            prichiny['disk'] = f'на / свободно {free:.1f} ГБ (меньше {float(thr):g})'
+            if stop_gb is not None and free < float(stop_gb):
+                prichiny['stop'] = f'ниже {float(stop_gb):g} ГБ — старты прогонов закрыты'
+    if unit:
+        chto = timer_state(unit)
+        if chto:
+            prichiny['timer'] = f'ночной таймер архива {unit} {chto}'
+    sp = storozh_state_path()
+    try:
+        with open(sp, encoding='utf-8') as f:
+            sent = {k: float(v) for k, v in json.load(f)['sent'].items() if k in prichiny}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        sent = {}
+
+    def zapomnit(chto: dict) -> None:
+        try:
+            os.makedirs(os.path.dirname(sp), exist_ok=True)
+            with open(sp, 'w', encoding='utf-8') as f:
+                json.dump({'sent': chto}, f)
+        except OSError:
+            pass
+
+    every = float(r.get('direktor_every_h') or 0) * 3600
+    if not any(k not in sent or now - sent[k] >= every for k in prichiny):
+        zapomnit(sent)                  # пропавшая причина забывается: вернётся — строка уйдёт сразу
+        return 'сторож диска: причины те же, строка директору уже ушла' if prichiny else ''
+    line = 'диск pakardev: ' + '; '.join(prichiny.values())
+    err = send_direktoru(line)
+    if err:
+        zapomnit(sent)
+        alert(f'❗ сторож диска: строка директору не ушла ({err}): {line}', tg=False)
+        return f'❗ сторож диска: строка директору не ушла ({err}): {line}'
+    zapomnit({k: now for k in prichiny})
+    return f'сторож диска: директору — {line}'
+
+
 def main(argv: list) -> int:
     apply_ = '--apply' in argv
     REF_WARNS.clear()
@@ -1568,6 +1652,14 @@ def main(argv: list) -> int:
             print(gmsg)
         if gwarn:
             print(gwarn)
+    if '--apply' in argv and '--if-low' in argv:              # часовой запуск: сторож диска для директора — до выхода «места хватает»
+        try:
+            with open(os.environ.get('LOGS_ARCHIVE_RULES') or RULES_PATH, encoding='utf-8') as f:
+                sline = storozh_check(r, stop_gb=json.load(f).get('start_min_free_gb'))
+        except Exception as e:                                # сторож не должен ронять сам перенос
+            sline = f'❗ сторож диска не отработал: {type(e).__name__}: {e}'
+        if sline:
+            print(sline)
     for what, path in (('src', r['src']), ('dst', r['dst'])):
         hit = protected_by(path, r)
         if hit:
