@@ -79,17 +79,19 @@ describe("слой показа /try", () => {
     }
   });
 
-  it("боевой тур: выбор по «Заменить» из колонки сворачивает список, смена товара без него (стиль) — нет (TG 3414)", () => {
-    const nach = c.skript.indexOf("function prinyat(d)");
+  it("боевой тур: новая колонка после «Заменить» сворачивает список; без выбора или без «Заменить» — нет (TG 3414)", () => {
+    const nach = c.skript.indexOf("function prishli(d)");
     const kod = c.skript.slice(nach, c.skript.indexOf("\n}\n", nach) + 3);
-    expect(c.skript).toContain("zhdu = String(x.msid); vStsenu({type: 'podbor'");
-    for (const [zhdu, raz] of [["a1", 1], ["", 0], ["другой", 0]] as const) {
-      const x = { msid: "a1", tip: "кровать" };
-      const D = { komnaty: [{ id: "r1" }] };
+    expect(c.skript).toContain("zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor'");
+    const kolonka = (...msid: string[]) => ({ komnaty: [{ id: "r1", predmety: msid.map(m => ({ msid: m })) }] });
+    for (const [zhdu, msid, raz] of [
+      [{ kom: "r1", msid: "a1" }, ["b2"], 1], [{ kom: "r1", msid: "a1" }, ["a1"], 0],
+      [{ kom: "r1", msid: "a1" }, [], 0], [null, ["b2"], 0],
+    ] as const) {
       let svernuto = 0;
-      new Function("D", "S", "items", "draw", "kZamene", "zhdu", `${kod}\nprinyat({komnata: "r1", tip: "кровать", byl: "a1", tovar: {msid: "b2", price: 1}});`)(
-        D, { zam: {} }, () => [x], () => {}, () => { svernuto++; }, zhdu);
-      expect(x.msid).toBe("b2");
+      new Function("D", "K", "S", "q", "room", "items", "tabs", "draw", "kZamene", "zhdu", "d", `${kod}\nprishli(d);`)(
+        kolonka("a1"), null, { tab: "interyer" }, new URLSearchParams(), () => ({ id: "r1" }),
+        (r: { predmety: unknown[] }) => r.predmety, () => ["interyer"], () => {}, () => { svernuto++; }, zhdu, kolonka(...msid));
       expect(svernuto).toBe(raz);
     }
   });

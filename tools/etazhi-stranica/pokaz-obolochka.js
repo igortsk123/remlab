@@ -132,7 +132,7 @@ function recolor(x, c) {              // тот же товар в другом 
   zamenit3d(x); draw();
 }
 
-let zhdu = '';                        // msid строки, у которой нажали «Заменить» в боевом туре
+let zhdu = null, zabyt = 0;           // строка, у которой нажали «Заменить» в боевом туре: {kom, msid}
 function prinyat(d) {                 // товар сменили в самой 3D (панель у предмета) — та же строка колонки
   const r = D.komnaty.find(k => k.id === d.komnata), n = d.tovar;
   if (!r || !n) return;
@@ -146,7 +146,6 @@ function prinyat(d) {                 // товар сменили в самой
     if (!cvet) x.cveta = null;
   }
   S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};
-  if (zhdu && String(d.byl) === zhdu) { zhdu = ''; kZamene(); }   // выбрал по «Заменить» из колонки; смена стиля — не это
   draw();
 }
 
@@ -158,7 +157,7 @@ function swatches(x) {
 
 function itemRow(x) {
   const dots = swatches(x);
-  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = String(x.msid); vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
+  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
     : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
   const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
@@ -368,7 +367,11 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
-  if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
+  if (e.data.type === 'panel') {
+    document.querySelector('.view').classList.toggle('vybor', !!e.data.open); clearTimeout(zabyt);
+    if (!e.data.open) zabyt = setTimeout(() => { zhdu = null; }, 3000);    // закрыл без выбора: следующая новая колонка (стиль) — не замена
+    return;
+  }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
   if (e.data.type === 'komnata') komnataIzTriDe(e.data);
 });
@@ -379,6 +382,8 @@ function prishli(d) {                 // состав квартиры от ст
   const i = D.komnaty.findIndex(x => x.id === bylo);
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
   if (!tabs().includes(S.tab)) S.tab = 'interyer';
+  const k = zhdu && D.komnaty.find(r => r.id === zhdu.kom);      // выбранное в окне подбора доезжает новой колонкой
+  if (k && items(k).length && !items(k).some(x => String(x.msid) === zhdu.msid)) { zhdu = null; kZamene(); }
   draw();
 }
 function zapusk() {                   // боевой: сперва страница тура, колонка — когда она пришлёт данные
