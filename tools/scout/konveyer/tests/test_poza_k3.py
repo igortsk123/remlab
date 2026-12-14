@@ -761,3 +761,22 @@ def test_kraska_bez_mashiny_zhdet_a_ne_brak(tmp_path, monkeypatch, svodka, zhdet
         assert r.status == 'ne_provereno' and 'ждёт ресурса' in r.prichina and not r.vyhod
     else:
         assert r.status == 'ne_proshla' and 'покраска не вернула модель' in r.prichina and r.vyhod['glb_syroy']
+
+
+def test_zhdet_resursa_ne_beskonechno(tmp_path):
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
+    forma = tmp_path / '1_11-1024-43-0.clean.glb'
+    forma.write_bytes(b'f')
+    (tmp_path / (forma.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
+    kontekst = types.SimpleNamespace(dop={'zapusk': lambda *a: 0, 'k3_forma': {'1:11': str(forma)}, 'vyrezki': str(vyr)}, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    tovar = _fake_tovar(tmp_path, '1:11')
+    for raz, status in ((1, 'ne_provereno'), (2, 'ne_provereno'), (3, 'ne_proshla')):   # третий раз подряд — дальше машину не просим
+        r = G.run_paket([tovar], kontekst)['1:11']
+        r.proverit()
+        assert (r.status, r.chisla['zhdet_raz']) == (status, raz)
+        assert ('не дошёл: ' in r.prichina) == (status == 'ne_proshla')
+        pas = G.P.Pasport.otkryt(tovar.papka, tovar.nomer)              # как это делает run.py: ответ шага — в паспорт
+        pas.zapisat_shag('gen', r, f'vhod-{raz}', ['gen'])
+        pas.zapisat()

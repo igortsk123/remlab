@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tools.scout.konveyer import kodom as KD
 from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import pamyat as PM
+from tools.scout.konveyer import pasport as P
 from tools.scout.konveyer import poza as Z
 from tools.scout.konveyer import shag_gen as G
 from tools.scout.konveyer import shag_put as PUT
@@ -34,6 +35,7 @@ GRUPP = 3                     # машин параллельно на шаг (�
 YADER = 4                     # процессов позы и постановки на наших ядрах
 DOLYA_FORM = 0.45             # доля остатка денег на формы, остальное — покраска
 MAX_MIN = '180'
+ZHDET_PREDEL = 3              # «ждёт ресурса» столько раз подряд у одного товара — дальше машину не просим: «не дошёл», разбор человеком
 SEED_FORMY = 42
 SEED_KRASKI = 43
 KARTA_PAINT = 'RTX 5090 (32 GB)'
@@ -562,6 +564,12 @@ def _odna_poza(kontekst, x: dict):
         return _ne_doshel(x, f'gen к3: {type(e).__name__}: {str(e)[:180]}')
 
 
+def _zhdal_raz(tovar) -> int:
+    """Сколько раз подряд прошлые прогоны кончались у этого товара «ждёт ресурса»: число в записи gen; любой другой итог записывает её без числа."""
+    z = P.Pasport.otkryt(tovar.papka, tovar.nomer).zapis('gen')
+    return int(((z or {}).get('chisla') or {}).get('zhdet_raz') or 0)
+
+
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
     rez, novye, krasit, gotovye = {}, [], [], []
@@ -591,8 +599,13 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     for x in krasit:
         if not x.get('pokr') and x.get('zhdet'):
             d = round(x.get('dollary', 0.0), 4)
-            rez[x['nomer']] = K.ne_provereno('gen к3: ждёт ресурса — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
-                                             chisla={'dollary': d}, dollary=d)
+            raz = 1 + _zhdal_raz(next(t for t in tovary if t.nomer == x['nomer']))
+            if raz >= ZHDET_PREDEL:
+                rez[x['nomer']] = _ne_doshel(x, f'gen к3: машины не было {raz} раза подряд — больше сам не прошу, нужен разбор (журнал k3-kraska)')
+                rez[x['nomer']].chisla['zhdet_raz'] = raz
+                continue
+            rez[x['nomer']] = K.ne_provereno(f'gen к3: ждёт ресурса ({raz} из {ZHDET_PREDEL}) — машина задание покраски не выполнила (нет машины или драйвер снят), это не брак (журнал k3-kraska)',
+                                             chisla={'dollary': d, 'zhdet_raz': raz}, dollary=d)
         elif not x.get('pokr'):
             rez[x['nomer']] = _ne_doshel(x, 'gen к3: покраска не вернула модель — нет результата (журнал k3-kraska)')
         else:
