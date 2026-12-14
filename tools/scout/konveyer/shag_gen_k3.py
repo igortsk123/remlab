@@ -601,7 +601,7 @@ def _podgotovit(t, kontekst):
     try:
         x['rgba'] = t.fayl('rgba')
         with open(os.path.join(_dop(kontekst).get('vyrezki') or '', 'inputs.json'), encoding='utf-8') as f:
-            x['row'] = json.load(f)[nomer]
+            x['row'] = PUT.stroka_popytki(t, json.load(f)[nomer], x['rgba'])
     except (K.NetFayla, OSError, ValueError, KeyError) as e:
         return K.ne_provereno(f'gen к3: нет вырезки или строки товара в inputs.json: {str(e)[:150]}')
     if os.path.isfile(x['rgba']) and x['row'].get('input_png_sha256') not in (None, K.sha_fayla(x['rgba'])):

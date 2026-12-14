@@ -51,6 +51,35 @@ def _key(nomer: str) -> str:
     return nomer.replace(':', '_', 1)
 
 
+STROKA_FOTO = os.path.join('put-foto', 'stroka.json')      # в папке товара: строка inputs.json под вырезку другого фото
+
+
+def stroka_popytki(tovar, row, rgba):
+    """Строка inputs.json под ту вырезку, которую шаг put положил товару: главное фото — строка входа, другое фото (переделка) — своя, из папки товара.
+    Ни одна метка не совпала — строка входа как есть: сверка метки дальше откажет. Читают все, кто отдаёт вырезку в форму или краску."""
+    if not row or not rgba or not os.path.isfile(rgba) or not getattr(tovar, 'papka', None):
+        return row
+    sha = K.sha_fayla(rgba)
+    if row.get('input_png_sha256') in (None, sha):
+        return row
+    try:
+        with open(os.path.join(tovar.papka, STROKA_FOTO), encoding='utf-8') as f:
+            svoya = json.load(f)
+    except (OSError, ValueError):
+        return row
+    return svoya if svoya.get('input_png_sha256') == sha else row
+
+
+def _narezat(tovar, row: dict, role: str, pv: dict, r: dict, n: int, dst: str, pravila_vorot) -> tuple:
+    """Вырезка другого фото №n из пригодных ракурсов тем же модулем, что главного (бесплатно) → (строка, '') или (None, причина)."""
+    drugie = [u['view'] for u in pv['usable'] if u.get('view') not in ('v0.png', 'card')]
+    if n > len(drugie):
+        return None, f'пригодных других фото {len(drugie)}, нужно №{n}'
+    from . import vhod_mcp as VM
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    return VM.vhod_iz_mcp(tovar.nomer, role, row, VG.foto_dir(r), dst, pravila_vorot, kadr=drugie[n - 1])
+
+
 def _inputs(papka: str) -> dict:
     p = os.path.join(papka or '', 'inputs.json')
     try:
@@ -341,17 +370,26 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     multi = multi and not kruzhitsya
     if pop['foto'] > 0 and pop['put'] != 'mv':                                      # попытка «следующее/другое главное фото»: одно другое фото вместо первого
         alt = os.path.join(vyrezki, f'{k}.f{pop["foto"]}.rgba.png')
-        meta = ((row.get('foto_dop') or {}).get(str(pop['foto'])) or {})
-        if not os.path.isfile(alt):
-            return _ne_proshla(f'нет пригодного фото: следующего фото №{pop["foto"]} в карточке нет ({alt})', chisla=chisla)
-        if meta.get('input_png_sha256') != K.sha_fayla(alt):
-            return K.ne_provereno(f'у фото №{pop["foto"]} нет метки происхождения или она не совпала (inputs.json: foto_dop): не берём')
-        if _vyrezka_pusta(alt):
-            return _ne_proshla(f'вырезка пустая: фото №{pop["foto"]} без пикселей товара', chisla=chisla)
         stage = os.path.join(tovar.papka, 'put-foto')
-        os.makedirs(stage, exist_ok=True)
         ist = os.path.join(stage, k + '.rgba.png')
-        shutil.copyfile(alt, ist)
+        if os.path.isfile(alt):                                                     # вырезка уже приготовлена входом
+            meta = ((row.get('foto_dop') or {}).get(str(pop['foto'])) or {})
+            if meta.get('input_png_sha256') != K.sha_fayla(alt):
+                return K.ne_provereno(f'у фото №{pop["foto"]} нет метки происхождения или она не совпала (inputs.json: foto_dop): не берём')
+            os.makedirs(stage, exist_ok=True)
+            shutil.copyfile(alt, ist)
+            stroka = {**row, **meta}
+        else:                                                                       # режем сами: раньше такую вырезку не готовил никто, рычаг был мёртв (14.12)
+            try:
+                stroka, pochemu = _narezat(tovar, row, role0 or row.get('role'), pv, r, pop['foto'], ist, dop.get('views_rules'))
+            except Exception as e:  # noqa: BLE001 — нет сети вырезки, битый кадр: не брак товара
+                return K.ne_provereno(f'вырезка фото №{pop["foto"]} не посчиталась: {type(e).__name__}: {str(e)[:150]}')
+            if not stroka:
+                return _ne_proshla(f'нет пригодного фото: {pochemu}', chisla=chisla)
+        if _vyrezka_pusta(ist):
+            return _ne_proshla(f'вырезка пустая: фото №{pop["foto"]} без пикселей товара', chisla=chisla)
+        with open(os.path.join(tovar.papka, STROKA_FOTO), 'w', encoding='utf-8') as f:
+            json.dump(stroka, f, ensure_ascii=False, indent=1)
         inputs_dir = stage
         bypass = [*bypass, f'{VG.norm(nomer)}=переделка: другое главное фото №{pop["foto"]} (совет 91, слово владельца TG 5545)']
         multi = False
