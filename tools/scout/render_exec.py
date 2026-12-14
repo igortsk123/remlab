@@ -70,9 +70,12 @@ def floor_lost(dump: str, floor: dict | None) -> bool:
     """Заказ несёт пол с экрана, а собранная сцена положила другой (директор 14.12: на первом фото был пол по умолчанию)."""
     if not floor:
         return False
-    with open(os.path.join(dump, 'scene-export.json'), encoding='utf-8') as f:
-        maps = json.load(f)['rooms'][0]['floor'].get('maps') or {}
-    return maps.get('color') != floor['baseColorUrl']
+    try:
+        with open(os.path.join(dump, 'scene-export.json'), encoding='utf-8') as f:
+            color = (json.load(f)['rooms'][0]['floor'].get('maps') or {}).get('color')
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return True                                   # пол в выгрузке не прочитать — тот же понятный отказ `floor_lost`, а не KeyError
+    return color not in {u for u in (floor['baseColorUrl'], floor.get('baseColorLiteUrl')) if u}     # лёгкая выгрузка кладёт лёгкую карту
 
 
 def check_items_found(job: str, floor: dict | None = None) -> None:

@@ -13581,7 +13581,7 @@ try{matchMedia(VW_SMALL_MQ).addEventListener('change',()=>{if(document.getElemen
 function vwCtaKind(){
   const m=VW.mode; if(m==='plan')return 'plan';
   if(VJ.job)return 'busy';
-  if(m==='photo')return vwPhotoKind()==='render'&&(!TRIAL()||trPhotoHere())?'improve':'';
+  if(m==='photo')return vwPhotoKind()==='render'&&vwImproveSrc()&&(!TRIAL()||trPhotoHere())?'improve':'';   // «Улучшить» берёт два кадра рендера: у фото «как на экране» он один — кнопки нет
   if(vwSlotsOpen())return 'make';                     // выбор ракурсов уже начат — кнопка нужна и при готовом фото
   return vwRealShots().length?'':'make';
 }

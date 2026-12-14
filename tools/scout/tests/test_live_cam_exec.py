@@ -103,6 +103,19 @@ def test_other_floor_in_scene_stops_the_order():
         json.dump({'rooms': [{'floor': {'maps': {'color': '/flat3d/materials/finish-floor-v1.webp'}}}]}, open(os.path.join(d, 'scene-export.json'), 'w'))
         assert RE.floor_lost(d, {'baseColorUrl': '/flat3d/materials/scan-laminate-oak-light-v1.webp'})
         assert not RE.floor_lost(d, {'baseColorUrl': '/flat3d/materials/finish-floor-v1.webp'}) and not RE.floor_lost(d, None)
+        lite = {'id': 'lite-floor', 'baseColorUrl': '/flat3d/materials/a-v1.webp', 'baseColorLiteUrl': '/flat3d/materials/finish-floor-v1.webp'}
+        assert not RE.floor_lost(d, lite), 'лёгкая выгрузка: сравниваем с baseColorLiteUrl'
+        for broken in ({}, {'rooms': []}, {'rooms': [{}]}):
+            json.dump(broken, open(os.path.join(d, 'scene-export.json'), 'w'))
+            assert RE.floor_lost(d, lite), broken
+        try:
+            os.makedirs(os.path.join(d, 'job', 'dump'))
+            json.dump({}, open(os.path.join(d, 'job', 'dump', 'scene-export.json'), 'w'))
+            RE.check_items_found(os.path.join(d, 'job'), lite)
+        except RE.RenderError as e:
+            assert e.code == 'floor_lost'
+        else:
+            raise AssertionError('выгрузка без пола прошла')
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
