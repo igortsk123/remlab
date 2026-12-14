@@ -120,6 +120,7 @@ h3 a.tovar:hover{text-decoration:underline}
  body{overflow:auto}
  .app{display:block;height:auto}
  .view{height:60dvh;min-height:380px}
+ .view.vybran>.top{visibility:hidden}
  .panel{border-left:0}
  .scroll{overflow:visible}
  .top{top:10px;left:10px;right:10px;flex-direction:column;align-items:flex-start;gap:6px}

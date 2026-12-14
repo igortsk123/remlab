@@ -58,6 +58,26 @@ describe("слой показа /try", () => {
     expect(ostanovil).toBe(1);
   });
 
+  it("боевой тур на EN: тип товара в колонке переведён; выделение предмета оболочка узнаёт и при появлении, и при снятии", () => {
+    const poslano: Record<string, any>[] = [];
+    let tik: (() => void) | undefined;
+    const variant = { items: [{ role: "кровать 1", sku: { msid: "1", name: "Bed", price: 100 } }] };
+    const doc = { documentElement: { classList: { add: () => {} } }, addEventListener: () => {}, getElementById: (id: string) => (id === "shot" ? { classList: { contains: () => true } } : null), querySelector: () => null, baseURI: "http://x/" };
+    const win = { __POKAZ: { q: "lang=en" }, parent: { postMessage: (m: Record<string, any>) => poslano.push(m) }, __trText: (t: string) => (t === "кровать" ? "bed" : ""),
+      __vidyKvartiry: { has: () => true, state: () => ({ open: false }), close: () => {}, open: () => {} } };
+    const stranica = { window: win, document: doc, location: { origin: "x", search: "" }, addEventListener: () => {}, setInterval: (f: () => void) => (tik = f), LANG: "en",
+      allVariants: () => [variant], roomIdOf: () => "bedroom-1", vwOpenVariant: () => {}, vwMode: () => {}, vwItemAt: () => null, D: { apartment_rooms: [{ id: "bedroom-1", kind: "bedroom", titleEn: "Bedroom" }] },
+      items: [], cur: -1, baseRole: (r: string) => r.replace(/\s+\d+$/, ""), itemName: (s: { name: string }) => s.name, toCard: (n: number) => n, VW: { sel: null as number | null } };
+    new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
+    tik!();
+    const dannye = poslano.find((m) => m.type === "dannye")!.d;
+    expect(dannye.komnaty[0].predmety[0]).toMatchObject({ tip: "кровать", tip_en: "bed" });
+    stranica.VW.sel = 0; tik!();
+    stranica.VW.sel = null; tik!();
+    expect(poslano.filter((m) => m.type === "vydelen").map((m) => m.open)).toEqual([true, false]);
+    for (const sel of [".pokaz-vid #vOtherTop", ".pokaz-vid .tr-src2 > .s"]) expect(c.vidCss, sel).toContain(sel);
+  });
+
   it("переходник вставляется один раз и при повторе заменяется", () => {
     const tour = "<html><head></head><body><p>тур</p></body></html>";
     const raz = vstavitVid(tour, c);

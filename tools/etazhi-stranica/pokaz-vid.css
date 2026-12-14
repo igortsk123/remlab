@@ -17,6 +17,9 @@
 .pokaz-vid #shot .cap {
   display: none !important;
 }
+/* «Сменить стиль» страницы: стиль выбирают кнопкой оболочки. Исходный лист рядом с чертежом — тоже её дело («План до») */
+.pokaz-vid #vOtherTop, .pokaz-vid .tr-src2 > .s, .pokaz-vid .tr-src-cap, .pokaz-vid .tr-src-seg { display: none !important; }
+.pokaz-vid .tr-src2 { display: block !important; }
 /* боевой тур: опрос покупателя внутри страницы — без наших отступов */
 .pokaz-vid #qzBox, .pokaz-vid #mixBox { padding: 0 !important; }
 .pokaz-demo #vCta, .pokaz-demo #shotNow { display: none !important; }

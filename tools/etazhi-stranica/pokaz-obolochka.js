@@ -261,7 +261,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   }
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.sub === 'fin' && S.ekran !== 'rezultat') draw(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
-  if (e.data.type === 'vydelen') { $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
+  if (e.data.type === 'vydelen') { document.querySelector('.view').classList.toggle('vybran', e.data.open !== false); if (e.data.open === false) return; $('card').hidden = true; $('face').setAttribute('aria-expanded', 'false'); return; }   // панель предмета не под карточкой риелтора
   if (e.data.type === 'panel') { document.querySelector('.view').classList.toggle('vybor', !!e.data.open); return; }
   if (e.data.type === 'zameneno') { if (!e.data.ok) console.warn('замена не легла в 3D:', e.data.msid); return; }
   if (e.data.type !== 'komnata') return;

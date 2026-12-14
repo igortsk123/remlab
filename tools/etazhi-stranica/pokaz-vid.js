@@ -96,7 +96,7 @@
   }
   function okna() {                                        // выделение и окно выбора замены — оболочке убрать своё с дороги
     var v = typeof VW !== 'undefined' && VW.sel != null && okno();
-    if (v !== vydelen) { vydelen = v; if (v) window.parent.postMessage({type: 'vydelen'}, location.origin); }
+    if (!!v !== vydelen) { vydelen = !!v; window.parent.postMessage({type: 'vydelen', open: vydelen}, location.origin); }
     var sh = document.getElementById('sheet'), ic = document.getElementById('itemCard');
     var p = !!((sh && sh.classList.contains('open')) || (ic && ic.offsetWidth));
     if (p !== panel) { panel = p; window.parent.postMessage({type: 'panel', open: p}, location.origin); }
@@ -125,7 +125,7 @@
       var klyuch = s.msid ? String(s.msid) : String(s.name);
       if (po[klyuch]) { po[klyuch].sht++; return; }
       var rol = baseRole(it.role), feed = typeof byRoomOf === 'function' ? byRoomOf(v, D.feeds, rol) : (D.feeds || {})[rol];
-      res.push(po[klyuch] = {msid: klyuch, tip: rol, name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
+      res.push(po[klyuch] = {msid: klyuch, tip: rol, tip_en: (window.__trText && window.__trText(rol)) || 'item', name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
         img: s.img ? new URL(s.img, document.baseURI).href : '', url: mask ? '' : s.url || '', sht: 1, podbor: !!(feed && feed.length > 1)});
     });
     return res;
