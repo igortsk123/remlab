@@ -1,0 +1,47 @@
+/* Внутри оболочки показа видны только сцена и чертёж: шапки, ряды вкладок, ценники и колонка товаров — у оболочки свои.
+   Правила действуют только при ?embed=1 (класс на <html> ставит pokaz-vid.js). */
+.pokaz-vid #hmHd,
+.pokaz-vid #pgBar,
+.pokaz-vid #langSw,
+.pokaz-vid #vRooms,
+.pokaz-vid #shot .vmodes,
+.pokaz-vid #shot .vprice,
+.pokaz-vid #vpins,
+.pokaz-vid #vside,
+.pokaz-vid #vkTop,
+.pokaz-vid #vkRooms,
+.pokaz-vid #vkInfo,
+.pokaz-vid #shotx,
+.pokaz-vid #vShare,
+.pokaz-vid #vFav,
+.pokaz-vid #shot .cap {
+  display: none !important;
+}
+/* окно комнаты — на всё место, без рамки и колонки справа */
+.pokaz-vid #shot.on { padding: 0 !important; }
+.pokaz-vid #shot.on .box {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+}
+.pokaz-vid #shot .vw { display: grid !important; grid-template-columns: minmax(0, 1fr) !important; height: 100%; --vsh: 0px; --vsv: 0px; }
+/* кнопки оболочки лежат поверх снизу и сверху — ракурсы и чертёж отодвигаем */
+.pokaz-vid .wrap { padding-top: 64px; padding-bottom: 80px; }
+/* слева — только вид, как в кадре владельца: ни переключателя ракурсов, ни своих кнопок и заголовков на чертеже */
+.pokaz-vid #shot .vcams, .pokaz-vid #shot .vslots { display: none !important; }
+.pokaz-vid #planFoot, .pokaz-vid #screen-plan button, .pokaz-vid #screen-plan h2, .pokaz-vid #screen-plan h3, .pokaz-vid .pg-cap { display: none !important; }
+.pokaz-vid .pg-our #flatRooms > svg { width: 100%; height: calc(100vh - 190px) !important; max-height: none !important; }
+@media (max-width: 700px) {
+  .pokaz-vid .wrap { padding-top: 96px; padding-bottom: 52px; }
+  .pokaz-vid .pg-our #flatRooms > svg { height: calc(100vh - 170px) !important; }
+}
+/* экран результата (&chist=1): поверх чертежа ничего нет — отступы не нужны */
+.pokaz-vid.pokaz-chist .wrap { padding: 0 !important; }
+.pokaz-vid.pokaz-chist #screen-plan .panel { padding: 6px !important; margin: 0 !important; border: 0 !important; box-shadow: none !important; }
+.pokaz-vid.pokaz-chist .pg-our #flatRooms > svg { height: calc(100vh - 24px) !important; }
+/* отмены ↶/↷ страницы в кадре владельца нет */
+.pokaz-vid #shot .vhist { display: none !important; }
