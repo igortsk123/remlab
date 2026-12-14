@@ -530,6 +530,89 @@ def test_rules_and_no_ids_in_code():
         assert not re.findall(r'\b\d{12,}\b', txt), 'в %s есть ID товара' % path
 
 
+def test_na_foto_stoleshnica_s_rebra():
+    """Приёмка к2 13.12: столешница на фото видна почти с ребра (13 % предмета), а это 37 % поверхности модели. Сравниваем с тем, что видит камера, — не брак."""
+    px = np.vstack([lab_cloud([55, -6, 14], 8700), lab_cloud([47, 13, 32], 1300)])            # олива и 13 % дерева
+    lab = np.vstack([lab_cloud([55, -6, 14], 630), lab_cloud([47, 13, 32], 370)])
+    area = np.ones(len(lab))
+    ex0, _ = C.color_excess(lab, area, px, RULES)
+    assert ex0.sum() >= RULES['color_excess']['min_area_frac'], ex0.sum()                      # без камеры сравнивать не с чем — как было
+    vidimo = np.r_[np.ones(630), np.full(370, 0.18)]                                           # верх почти ребром: видно ~10 %
+    ex, alien = C.color_excess(lab, area, px, RULES, vidimo)
+    assert ex.sum() < RULES['color_excess']['min_area_frac'] and not alien[630:].any(), (ex.sum(), alien[630:].mean())
+
+
+def test_na_foto_kant_v_teni():
+    """Кант того же зелёного оттенка, на фото в тени и ворсе вдвое бледнее: цвет на фото есть — не брак. Другой оттенок (розовый) тем же объёмом — брак."""
+    px = np.vstack([lab_cloud([62, 1, 2], 9700, 1.0), lab_cloud([32, -8, 6], 300, 1.0)])
+    lab = np.vstack([lab_cloud([62, 1, 2], 930, 1.0), lab_cloud([36, -17, 13], 70, 1.0)])
+    ex, alien = C.color_excess(lab, np.ones(len(lab)), px, RULES)
+    assert ex.sum() < RULES['color_excess']['min_area_frac'] and not alien.any(), (ex.sum(), alien.sum())
+    rozovyi = np.vstack([lab_cloud([62, 1, 2], 930, 1.0), lab_cloud([55, 30, 8], 70, 1.0)])
+    ex2, _ = C.color_excess(rozovyi, np.ones(len(rozovyi)), px, RULES)
+    assert ex2.sum() >= RULES['color_excess']['min_area_frac'], ex2.sum()
+
+
+def test_na_foto_ne_proschaet():
+    """Не прощаем: бледную модель вместо дерева (брак 416345 остаётся), целый зад цвета мелкой детали и серое непокрашенное место."""
+    derevo = np.vstack([lab_cloud([62, 6, 19], 6000, 3.0), lab_cloud([87, 2, 13], 2200), lab_cloud([95, 0, 0], 1800, 0.5)])
+    blednaya = np.vstack([lab_cloud([85, 1, 10], 930), lab_cloud([95, 0, 0], 70, 0.5)])
+    ex, _ = C.color_excess(blednaya, np.ones(len(blednaya)), derevo, RULES, np.ones(len(blednaya)))
+    assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
+    px = np.vstack([lab_cloud([90, 0, 1], 9700, 1.0), lab_cloud([50, 12, 30], 300, 1.0)])       # белый шкаф на деревянных ножках (3 % фото)
+    zad = np.vstack([lab_cloud([90, 0, 1], 750, 1.0), lab_cloud([50, 12, 30], 250, 1.0)])      # четверть поверхности — сзади деревом
+    ex2, _ = C.color_excess(zad, np.ones(len(zad)), px, RULES, np.r_[np.ones(750), np.zeros(250)])
+    assert ex2.sum() >= RULES['color_excess']['min_area_frac'] * 2, ex2.sum()
+    px3 = np.vstack([lab_cloud([47, 13, 32], 9350), lab_cloud([55, 0, 0], 650, 1.0)])
+    seroe = np.vstack([lab_cloud([47, 13, 32], 630), lab_cloud([55, 0, 0], 370, 1.0)])
+    ex3, _ = C.color_excess(seroe, np.ones(len(seroe)), px3, RULES, np.r_[np.ones(630), np.full(370, 0.18)])
+    assert ex3.sum() >= RULES['color_excess']['min_area_frac'] * 2, ex3.sum()
+
+
+def test_na_foto_prosvety_ne_predmet():
+    """Рамка-«стол»: белый просвет внутри — не предмет, когда есть прозрачность вырезки."""
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as d:
+        a = np.zeros((200, 200), dtype=np.uint8)
+        a[40:160, 40:160] = 255
+        a[60:140, 60:140] = 0                                                                  # просвет
+        rgb = np.full((200, 200, 3), 255, dtype=np.uint8)
+        rgb[a > 0] = (120, 90, 60)
+        Image.fromarray(rgb).save(os.path.join(d, 'f.png'))
+        Image.fromarray(a).save(os.path.join(d, 'a.png'))
+        bez = C.photo_lab(os.path.join(d, 'f.png'), RULES)
+        s = C.photo_lab(os.path.join(d, 'f.png'), RULES, os.path.join(d, 'a.png'))
+        assert np.mean(bez[:, 0] > 98) > 0.3 and not np.any(s[:, 0] > 98), (np.mean(bez[:, 0] > 98), np.mean(s[:, 0] > 98))
+
+
+def test_vidimaya_ploschad_kuba():
+    """Куб, камера спереди (+z): видна только передняя грань; без камеры — None."""
+    v = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], dtype=np.float64)
+    q = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]    # нормали наружу
+    f = np.array([t for a, b, c, d in q for t in ((a, b, c), (a, c, d))])
+    final = {'verts': v, 'faces': f}
+    vid = C.vidimaya_ploshchad(final, np.full(12, 0.5), [(0.0, 0.0, 0.0)])
+    assert abs(vid.sum() - 1.0) < 1e-9, vid
+    assert C.vidimaya_ploshchad(final, np.full(12, 0.5), ()) is None
+
+
+def test_na_foto_tusklyj_ne_po_ottenku():
+    """Приёмка 14.12: тусклая серо-бурая каша (насыщенность 11) «совпадала» оттенком с мелким декором фото и проходила. У почти серого оттенок случаен — брак."""
+    px = np.vstack([lab_cloud([80, 1, 3], 9500, 1.0), lab_cloud([28, 3, 11], 500, 1.0)])
+    lab = np.vstack([lab_cloud([80, 1, 3], 900, 1.0), lab_cloud([46, 3, 11], 100, 1.0)])
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), px, RULES)
+    assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
+
+
+def test_na_foto_stul_248982_seraja_spinka():
+    """Барный стул 248982 (директор 14.12): на фото спинка сзади — рыжее дерево, в модели белёсо-серая в пятнах (насыщенность ~11). Сзади камере не видно,
+    и правило «на фото есть» прощало. Данные — выборка 6000 пикселей фото и 6000 граней этой модели."""
+    d = np.load(os.path.join(HERE, 'fixtures', 'paint-color-stul-248982.npz'))
+    lab = d['lab'].astype(np.float64)
+    ex, _ = C.color_excess(lab, np.ones(len(lab)), d['px'].astype(np.float64), RULES, d['vid'].astype(np.float64))
+    assert ex.sum() >= RULES['color_excess']['min_area_frac'], ex.sum()
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
 
 if __name__ == '__main__':

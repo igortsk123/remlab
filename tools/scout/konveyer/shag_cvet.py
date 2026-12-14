@@ -313,6 +313,8 @@ def _pcc_na_foto(glb_cvet, foto, chasti, sku='tovar', rol='', kamery=()):
             bg = Image.new('RGBA', im.size, (255, 255, 255, 255))
             bg.alpha_composite(im)
             bg.convert('RGB').save(os.path.join(tmp, 'img', sku + '-f.jpg'), quality=95)
+            if im.getchannel('A').getextrema()[0] < 128:      # у вырезки есть прозрачность — предмет на фото по ней (просветы — не предмет)
+                im.getchannel('A').save(os.path.join(tmp, 'img', sku + '-a.png'))
             if chasti:
                 os.symlink(os.path.abspath(chasti['mesh']), os.path.join(tmp, 'in', sku + '.glb'))
                 os.symlink(os.path.abspath(chasti['faces']), os.path.join(tmp, 'parts', sku, 'faces.npy'))
