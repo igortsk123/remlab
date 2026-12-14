@@ -1280,6 +1280,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
         pending = list(jobs)
         last_wait_say = -1e9
         dep_guard = KD.DeployGuard.from_rules(None, t_start)           # deploying без единой ноды дольше N мин → стоп с проверкой и новый /start (правило deploy_guard)
+        gone = KD.StoppedOutside()
         stall = KD.JobStall(getattr(a, 'stuck_min', KD.STUCK_MIN))      # шаг задания не меняется и GPU < порога дольше N мин → стоп
         w = types.SimpleNamespace(ready_at=None, run_since=None, started_since=None, ever_ok=False, gb_hist=[], last_cull=0.0, banked=0.0, cost=lambda _t: 0.0)
         lost_obs = node_restarts = 0                                    # нода пропала у прогретой группы (`KD.node_lost_step`)
@@ -1292,6 +1293,10 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             t = clock()
             _, st, cnt = BR.group_state(name)
             _, ins = BR.instances(name)
+            if gone.step(t, st):
+                say(f'!! группа {name} остановлена снаружи (читается stopped) — ждать нечего, выхожу')
+                summary['stopped_by'] = 'stopped_outside'
+                break
             if gate is not None:
                 ins = gate.fresh(t, ins)
             if bad_node is not None:
@@ -1333,6 +1338,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
                     summary['stopped_by'] = 'start_failed'
                     break
                 dep_guard.restarted(clock())
+                gone.reset()
                 held_t = clock()
                 continue
             if run_since is None and t - last_wait_say >= 120:          # до первого running лог молчал 15–25 мин (образ тянется): строка хода раз в 2 мин, P-039

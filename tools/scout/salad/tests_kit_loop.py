@@ -136,9 +136,9 @@ def make_spec(keys):
 LEDGER = []
 
 
-def drive(tmp, keys, job_s, job_min, price=0.6, gw_cls=None, **kw):
+def drive(tmp, keys, job_s, job_min, price=0.6, gw_cls=None, br_cls=None, **kw):
     clock = Clock()
-    mg, br = MG(), BR(clock)
+    mg, br = MG(), (br_cls or BR)(clock)
     KD.gpu_class = lambda MG_, name, tier, fetch=None: ('cls', price)
     orig = mg.api
 
@@ -845,6 +845,44 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     rc, sm, out, br = drive_deploy(tmp, [3 * 60], R15)
     check('deploy_restarts' not in sm and sm.get('stopped_by') == 'done' and br.starts == 1, 'цикл: нода выдана за 3 мин — сторож молчит')
+
+class OutsideBR(BR):
+    """После /start: `lag` с состояние ещё «stopped», потом deploying без ноды; с `off_at` группу гасят снаружи."""
+    lag, off_at = 0, 600
+
+    def group_state(self, name):
+        age = None if self.t0 is None else self.clock() - self.t0
+        if age is None or age < self.lag or age >= self.off_at:
+            return 200, 'stopped', 1
+        return 200, 'deploying', 1
+
+    def instances(self, name):
+        return 200, []
+
+    def stop_and_verify(self, name):                               # свой перезапуск (deploy_guard): после /stop группа снова «stopped»
+        self.stopped += 1
+        if self.t0 is not None:
+            self.waited, self.t0 = self.clock() - self.t0, None
+        return True
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=OutsideBR, running_min=60)
+    waited = br.waited
+    check(sm.get('stopped_by') == 'stopped_outside' and rc != 0 and sm.get('stop_verified') and waited < 800 and 'остановлена снаружи' in out,
+          f'группу погасили снаружи на 10-й минуте → драйвер выходит сам за минуту, не ждёт машину ({sm.get("stopped_by")}, прошло {waited:.0f} с)')
+
+with tempfile.TemporaryDirectory() as tmp:
+    class Live(OutsideBR):
+        off_at = 10 ** 9
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=Live, running_min=30)
+    check(sm.get('stopped_by') == 'no_machine' and br.waited >= 30 * 60, f'группу не гасили → ждём машину как раньше ({sm.get("stopped_by")})')
+
+with tempfile.TemporaryDirectory() as tmp:
+    class Lag(OutsideBR):
+        lag, off_at = 300, 10 ** 9
+    rc, sm, out, br = drive(tmp, 'a', job_s=100.0, job_min=0, br_cls=Lag, running_min=30)
+    check(sm.get('stopped_by') == 'no_machine', f'«stopped» сразу после /start (запаздывание) — не повод выходить ({sm.get("stopped_by")})')
 
 print('\nИТОГ:', 'ВСЁ ЗЕЛЁНОЕ' if not FAILS else f'ПАДЕНИЙ {len(FAILS)}')
 sys.exit(1 if FAILS else 0)

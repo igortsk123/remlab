@@ -581,6 +581,22 @@ rc, mg, br, s = go(d, suffix='t5c', br=FakeBR(running_after=10 ** 6, pull=lambda
 kontrol = br.n
 rc, mg, br, s = go(d, suffix='t5d', br=FakeBR(running_after=10 ** 6, pull=lambda n: 0.5), node_wait_min=30)
 ok('--node-wait-min 30, машина есть и качает образ → на 30-й минуте не гасим: опросов столько же, сколько без ключа', s['stopped_by'] == 'no_machine' and br.n == kontrol)
+
+
+class OutsideBR(FakeBR):
+    """Машины нет; группа 5 опросов в deploying, дальше погашена снаружи (`off=False` — не гасили)."""
+    off = True
+
+    def group_state(self, name):
+        return 200, ('stopped' if self.n == 0 or (self.off and self.n >= 5) else 'deploying'), {}      # до старта — stopped
+
+
+rc, mg, br, s = go(d, suffix='t5e', br=OutsideBR(running_after=10 ** 6))
+ok('группу погасили снаружи → выходим сразу, не ждём час', s['stopped_by'] == 'stopped_outside' and rc == 1 and br.n < 0.2 * polls, (s['stopped_by'], br.n, polls))
+zhivaya = OutsideBR(running_after=10 ** 6)
+zhivaya.off = False
+rc, mg, br, s = go(d, suffix='t5f', br=zhivaya)
+ok('группу не гасили (и свои перезапуски deploy_guard) → ждём машину как раньше', s['stopped_by'] == 'no_machine' and br.n >= polls, (s['stopped_by'], br.n, polls))
 rc, mg, br, s = go(d, suffix='t6', mg=FakeMG(create_code=400))
 ok('создание группы отвергнуто → код 1, гасить нечего', rc == 1 and br.stops == [])
 

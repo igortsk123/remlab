@@ -1965,6 +1965,31 @@ class Watch:
         return None, ''
 
 
+STOPPED_OUTSIDE_S = 60                                        # «stopped» столько подряд у группы, уже бывшей в работе, — её погасили снаружи
+
+
+class StoppedOutside:
+    """Группу погасили мимо этого драйвера (`--stop-only`, серверный сторож, кабинет): сама она не стартует, ждать нечего (14.12: драйвер ждал пустую stopped-группу ещё
+    46 мин). Пока после старта группа читается только «stopped» (запаздывание Salad) — молчим; после своего перезапуска — `reset`."""
+
+    def __init__(self, after_s: float = STOPPED_OUTSIDE_S):
+        self.after_s = after_s
+        self.reset()
+
+    def reset(self) -> None:
+        self.seen, self.since = False, None
+
+    def step(self, t: float, st: str | None) -> bool:
+        if st != 'stopped':
+            self.seen, self.since = self.seen or st is not None, None
+            return False
+        if not self.seen:
+            return False
+        if self.since is None:
+            self.since = t
+        return t - self.since >= self.after_s
+
+
 class DeployGuard:
     """Сторож «группа в deploying без ноды» (T-20261125-58/5): после /start Salad иногда не выдаёт машину десятки минут (замер 21–25.11: 274 группы, p90 30 мин, макс 53), а деньги ещё не идут —
     ждать незачем. `step` → True, когда группа в deploying и экземпляров НЕТ дольше `after_min` (от /start или от прошлого пересоздания) и пересозданий меньше `max_restarts`; драйвер гасит группу
@@ -2584,6 +2609,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
     if guard is not None:
         guard.configure(image_gib)                                                           # норма докачки — от размера образа (ожидаемое × 2,5), не константы мешей
     dep_guard = DeployGuard.from_rules(None, t_start)                  # группа в deploying без ноды дольше N мин → стоп и повторный старт через ворота (T-20261125-58/5)
+    gone = StoppedOutside()
     gw = None
     streak = 0
     busy_waits = 0
@@ -2613,6 +2639,10 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
             _, st, _cnt = BR.group_state(name)
             _, ins = BR.instances(name)
             last_ins = ins
+            if gone.step(t, st):
+                say(f'!! группа {name} остановлена снаружи (читается stopped) — ждать нечего, выхожу')
+                summary['stopped_by'] = 'stopped_outside'
+                break
             if guard is not None and w.run_since is None and guard.step(t, ins):       # образ качается слишком медленно → пересадка (бесплатно: до running не списывается)
                 w.last_cull = t
                 summary['pull_culls'] = guard.culls
@@ -2635,6 +2665,7 @@ def _run_probe_once(a, MG, BR, spec: Spec, gw_factory=Gateway, sleep=time.sleep,
                     summary['stopped_by'] = why_r
                     break
                 dep_guard.restarted(clock())
+                gone.reset()
                 w.last_cull = clock()                                      # «нода не выдана» (running_min) считаем заново, как после пересадки
                 continue
             lost_obs, node_restarts, lost_act = node_lost_step(w, t, ins, lost_obs, cur, pending, int(getattr(a, 'max_node_restarts', 3)), node_restarts)
