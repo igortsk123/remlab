@@ -423,6 +423,12 @@ test("тур: язык по телефону, переключатель вни�
   await pokupatel.goto(`${TRIAL_BASE}/try/${id}/tour?quiz=1&vid=plan`);
   await expect(podpis(pokupatel)).toHaveText("12 м²");
   await expect(pravimye(pokupatel)).toHaveCount(0);
+  // то же в прежнем туре (самооткат или `&staryj=1`): там рамки нет, чертёж прямо на странице
+  await pokupatel.goto(`${TRIAL_BASE}/try/${id}/tour?quiz=1&staryj=1`);
+  await expect(pokupatel.locator("#flatRooms svg text")).toHaveText("12 м²");
+  await expect(pokupatel.locator("#flatRooms [data-area][role=button]")).toHaveCount(0);
+  await page.goto(`${tour}&staryj=1`);
+  await expect(page.locator("#flatRooms svg text")).toHaveText("12 м² ✎");
   await page.goto(`${tour}&vid=plan`);
   await expect(podpis(page)).toHaveText("12 м² ✎");
   await expect(pravimye(page)).toHaveCount(1);

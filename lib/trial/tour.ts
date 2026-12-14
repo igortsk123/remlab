@@ -8,7 +8,7 @@ import path from "node:path";
 
 import type { TrialJobView } from "@/contracts/trial";
 import type { LatestBundle } from "@/lib/trial/repo-bundle";
-import { gateCheck, keyCookie, OPEN, type TourGate } from "@/lib/trial/buyer-gate";
+import { gateCheck, isBuyer, keyCookie, OPEN, type TourGate } from "@/lib/trial/buyer-gate";
 import { TRIAL_HEADERS, trialDemoDir, trialDir } from "@/lib/trial/config";
 import { obolochkaTura, type VidTura, vnutriOboloch } from "@/lib/trial/tour-novyj";
 import { validId } from "@/lib/trial/http";
@@ -223,7 +223,9 @@ export async function tourResponse(id: string, parts: readonly string[], deps: T
     // новая оболочка не дождалась страницы 3D за 25 с и сама ушла в прежний тур — считаем такие случаи по журналу
     if (deps.vid?.rezhim === "staryj" && new URLSearchParams(deps.vid.q).get("otkat") === "1") console.warn(`trial ${id}: tour_otkat_25s`);
     if (deps.vid?.rezhim === "obolochka") return pageResponse(obolochkaTura(deps.vid.lang), deps, cookie);
-    const tur = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id));
+    // покупателю чертёж только смотреть — и в прежнем туре (TG 3410): выключатель правки площади `area_edit`
+    const tur = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id),
+      await isBuyer(deps.gate, id) ? { area_edit: false } : {});
     const out = deps.vid?.rezhim === "vnutri" ? vnutriOboloch(tur, deps.vid.q) : tur;
     return pageResponse(out, deps, cookie);
   }
