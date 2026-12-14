@@ -11,7 +11,6 @@ import sys
 import time
 
 from . import pamyat as PM
-from . import shag_gen as G
 
 _SCOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DIREKTOR = os.path.join(os.path.dirname(_SCOUT), 'direktor')
@@ -23,6 +22,7 @@ def bez_mashiny(rez) -> bool:
 
 
 def porog_usd() -> float:
+    from . import shag_gen as G            # здесь, а не сверху: run.py грузят и на ноде Salad, где кода gen нет
     return float(G.nastrojki_ploshchadki('clore')['koshelek_min_usd'])
 
 
@@ -72,7 +72,7 @@ def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print) -> dict:
 
 def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log) -> dict:
     dop = kontekst.dop or {}
-    if kontekst.suho or G.na_clore(dop):
+    if kontekst.suho or str(dop.get('ploshchadka') or '') == 'clore':
         return otvet
     if dop.get('zapusk') and 'koshelek_clore' not in dop:       # подменный драйвер (готовые файлы пачки, проверки) — настоящих машин здесь не заказывают
         return otvet
