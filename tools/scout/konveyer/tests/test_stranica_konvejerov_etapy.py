@@ -62,67 +62,52 @@ def _glb(put, **lishnee):
     return str(put)
 
 
-def test_golaya_forma_ne_pokazyvaetsya(tmp_path):
-    """Совет 318 P1: голой формы Hunyuan на странице нет — вместо неё коробка «не дошёл: покраска», и это «на проверке», а не брак."""
-    out = str(tmp_path / 'out')
-    gola = _glb(tmp_path / 'progon' / 'forma.glb')
-    t = P.pustoj_tovar()
-    t['razmery'] = (80.0, 45.0, 40.0)
-    t['versii']['g'] = _v('g', 1, src=gola, fajl='', pokaz='', pochemu='Генерации нет: сбой машины.')
-    P.ubrat_golye({'112923:1': t}, P.Otpechatki({}), out)
-    (v,) = t['versii'].values()
-    assert v['zapas'] and v['src'] != gola and v['pochemu'] == 'Не дошёл: покраска.' and P.vid_tovara(P.pokazat(t)) == 'proverka'
-    assert os.path.isfile(v['src']) and not P.golaya(v, out)
+def _gotovo(t, out):
+    P.pometit_bez_kraski({'112923:1': t}, out)
+    return P.stroka('112923:1', t, 'Тумба', out, [], False)
 
 
-def test_golaya_s_brakom_formy_ostaetsya_brakom_a_krashenaya_i_kod_ne_trogayutsya(tmp_path):
+def test_golaya_forma_trellis_i_hunyuan_pokazana_s_pometkoj(tmp_path):
+    """Владелец TG 2944–2949: кубов нет нигде — голую форму (любую, и Hunyuan) показываем с пометкой «покраски нет»; моделью товара она не считается."""
+    for imya, pochemu in (('trellis', 'Не дошёл: покраска — машин не было.'), ('hunyuan', 'Генерации нет: сбой машины.')):
+        t = P.pustoj_tovar()
+        t['versii']['g'] = _v('g', 1, src=_glb(tmp_path / imya / 'forma.glb'), pochemu=pochemu)
+        h = _gotovo(t, str(tmp_path / 'out'))
+        assert h.count('class=mv') == 1 and 'modeli/g.glb' in h and P.BEZ_KRASKI in h and P.BEZ_KRASKI_ZNACHOK in h and P.MODELI_NET not in h
+        assert 'data-v="net"' in h and pochemu in h
+        c = P.schet_spiska(['112923:1'], {'112923:1': t})
+        assert c['modelej'] == 0 and c['ne_doshel'] == 1
+
+
+def test_net_formy_pustaya_kartochka_a_ne_kub(tmp_path):
+    t = P.pustoj_tovar()
+    t['versii']['z'] = _v('z', 1, src=_glb(tmp_path / 'kodom' / 'zapas.glb'), zapas=True, pochemu='Не дошёл: put — нет фото товара.')
+    h = _gotovo(t, str(tmp_path / 'out'))
+    assert 'class=mv' not in h and 'zapas.glb' not in h and 'modeli/z.glb' not in h
+    assert P.MODELI_NET in h and P.MODELI_NET_ZNACHOK in h and 'нет фото товара' in h and 'data-v="net"' in h
+
+
+def test_krashenaya_glavnee_goloj_i_brak_formy_ostaetsya_brakom(tmp_path):
     out = str(tmp_path / 'out')
     t = P.pustoj_tovar()
-    t['versii']['g'] = _v('g', 1, src=_glb(tmp_path / 'a.glb'), fajl='', vid='brak', pochemu='Брак: форма не совпала с фото — не красили.')
-    t['razmery'] = (80.0, 45.0, 40.0)
-    P.ubrat_golye({'112923:2': t}, P.Otpechatki({}), out)
-    (v,) = t['versii'].values()
-    assert P.vid_tovara(P.pokazat(t)) == 'brak' and v['pochemu'] == 'Не дошёл: покраска. Брак: форма не совпала с фото — не красили.'
-    t = P.pustoj_tovar()                                                    # ни размеров, ни сетки — без коробки, причина остаётся
-    t['versii']['g'] = _v('g', 1, src=_glb(tmp_path / 'b.glb'), fajl='')
-    P.ubrat_golye({'112923:4': t}, P.Otpechatki({}), out)
-    assert not t['versii'] and t['pochemu'] == 'Не дошёл: покраска.' and P.vid_tovara(P.pokazat(t)) == 'net'
+    t['versii'] = {'k': _v('k', 1, src=_glb(tmp_path / 'k.glb', images=[{}])), 'g': _v('g', 2, src=_glb(tmp_path / 'g.glb')),
+                   'z': _v('z', 3, src=_glb(tmp_path / 'kodom' / 'z.glb'), zapas=True)}
+    h = _gotovo(t, out)
+    assert 'modeli/k.glb' in h and P.BEZ_KRASKI not in h and not P.bez_modeli(P.pokazat(t))
     t = P.pustoj_tovar()
-    t['versii'] = {'k': _v('k', 1, src=_glb(tmp_path / 'k.glb', images=[{}]), fajl=''),
-                   'g': _v('g', 2, src=_glb(tmp_path / 'g.glb'), fajl=''),
-                   'z': _v('z', 3, src=_glb(tmp_path / 'kodom' / 'z.glb'), fajl='')}
-    P.ubrat_golye({'112923:3': t}, P.Otpechatki({}), out)
-    assert set(t['versii']) == {'k', 'z'}
+    t['versii']['g'] = _v('g', 1, src=_glb(tmp_path / 'a.glb'), vid='brak', pochemu='Форма не совпала с фото — не красили.')
+    h = _gotovo(t, out)
+    assert 'Брак: Форма не совпала' in h and 'class=mv' in h
+
+
+def test_model_kodom_ne_schitaetsya_goloj(tmp_path):
+    t = P.pustoj_tovar()
+    t['versii'] = {'z': _v('z', 1, src=_glb(tmp_path / 'z.glb'), gruppa='zerkalo')}
+    assert P.BEZ_KRASKI not in _gotovo(t, str(tmp_path / 'out')) and not P.bez_modeli(P.pokazat(t))
 
 
 def test_korobka_ne_doshel_ne_brak_i_predel_odin():
     from tools.scout.konveyer import shag_upak, stranica
     assert stranica.LIM == shag_upak.LIMIT_BYTES == 5_000_000
     konf = json.load(open(os.path.join(os.path.dirname(P.__file__), 'konvejery.json'), encoding='utf-8'))
-    po = {k['klyuch']: k for k in konf['konvejery']}
-    assert po['k3']['bez_goloj_formy'] and po['k4']['bez_goloj_formy'] and not any('formy' in k or 'Hunyuan' in k['pro'] for k in konf['konvejery'])
-
-
-def test_korobka_vmesto_perestraivaetsya_pri_smene_razmerov(tmp_path):
-    import trimesh
-    from tools.scout.konveyer import stranica_konvejerov as P
-    razmer = lambda p: [round(float(x) * 100, 1) for x in trimesh.load(p, force='scene').geometry['korobka'].extents]
-    put, oshibka = P.korobka_vmesto('1:2', {'razmery': [80, 40, 30]}, {}, str(tmp_path))
-    assert not oshibka and razmer(put) == [80.0, 40.0, 30.0], oshibka
-    os.utime(put, (1, 1))
-    assert P.korobka_vmesto('1:2', {'razmery': [80, 40, 30]}, {}, str(tmp_path)) == (put, '') and os.path.getmtime(put) == 1     # тот же размер — не пересобираем
-    P.korobka_vmesto('1:2', {'razmery': [120, 40, 30]}, {}, str(tmp_path))
-    assert razmer(put) == [120.0, 40.0, 30.0]
-
-
-def test_korobka_bez_mer_podpisana_razmer_ne_izvesten(tmp_path):
-    from tools.scout.konveyer import stranica_konvejerov as P
-    t = {'versii': {}, 'razmery': None}
-    v = {'vid': '?', 'pochemu': ''}
-    out = str(tmp_path)
-    forma = tmp_path / 'f.glb'
-    import trimesh
-    trimesh.creation.box(extents=(0.3, 0.4, 0.2)).export(str(forma))
-    t['versii'] = {'s': dict(v, src=str(forma), sha='s', kogda=0)}
-    P.ubrat_golye({'1:2': t}, lambda p: 'h', out)
-    assert [x['pochemu'] for x in t['versii'].values()] == [P.RAZMER_NEIZVESTEN + 'Не дошёл: покраска.']
+    assert not any('bez_goloj_formy' in k or 'Hunyuan' in k['pro'] for k in konf['konvejery'])
