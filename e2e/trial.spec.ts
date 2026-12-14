@@ -413,6 +413,10 @@ test("тур: язык по телефону, переключатель вни�
   await page.locator("#ssyl").click(); // агенту — ссылка покупателю, без ключа правки
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${TRIAL_BASE}/try/${id}/tour?quiz=1`);
   // «Планировка»: у покупателя на чертеже ничего не нажимается (TG 3410), у агента с ключом правка остаётся
+  const ver = ((await (await page.request.get(`${TRIAL_BASE}/try/${id}/tour/version.json`)).json()) as { bundle: number }).bundle;
+  const podtverdil = await request.post(`${TRIAL_BASE}/api/trial/${id}/confirm`,
+    { data: { k, request_id: `e2e-plan-${id.slice(0, 8)}`, base_version: ver, rooms_ok: [] } });
+  expect(podtverdil.status()).toBe(202); // покупателю тур открыт только после подтверждения агентом
   const pokupatel = await (await page.context().browser()!.newContext()).newPage();
   const podpis = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms svg text");
   const pravimye = (p: typeof page) => p.frameLocator("#d3").locator("#flatRooms [data-area][role=button]");
