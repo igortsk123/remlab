@@ -85,3 +85,65 @@ def test_povtor_chastej_zovyot_segmentaciyu_zanovo_a_potom_berjot_iz_kesha(tmp_p
     t.popytka = {'chasti_po_materialam': True}
     assert C.run(t, kont).status == 'proshla' and len(zapuski) == 2      # переделка: сегментация заново
     assert C.run(t, kont).chisla.get('iz_kesha') and len(zapuski) == 2   # второй раз за неё не платим
+
+
+# ---------- 7: зерно текстуры к3/к5 ----------
+
+@pytest.mark.parametrize('fayl', ['shagi-k3.json', 'shagi-k5.json'])
+def test_zerno_tekstury_menyaet_hesh_gen_a_pervaya_popytka_net(tmp_path, fayl):
+    cfg = _shag(fayl, 'gen')
+    assert R.popytka_shaga(cfg, _tovar(tmp_path, seed_tekstury_plus=0)) == {}
+    assert R.popytka_shaga(cfg, _tovar(tmp_path, seed_tekstury_plus=1)) == {'seed_tekstury_plus': 1}
+
+
+def test_povtor_tekstury_menyaet_zerno_zadaniya_i_sohranyaet_formu(tmp_path):
+    zapuski = []
+
+    def zapusk(cmd, *a):
+        if '--stop-only' in cmd:
+            return 0
+        out, formy = cmd[cmd.index('--out') + 1], cmd[cmd.index('--shape-dir') + 1]
+        seed = cmd[cmd.index('--seed') + 1]
+        zapuski.append((seed, out, sorted(os.listdir(formy))))
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, f'{K_}-1024-{seed}-0-tex.glb'), 'wb') as f:
+            f.write(b'kraska' + seed.encode())
+        return 0
+
+    t = _tovar(tmp_path)
+    rgba = os.path.join(t.papka, 'rgba.png')
+    with open(rgba, 'wb') as f:
+        f.write(b'png')
+    kont = K.Kontekst(papka_progona=str(tmp_path / 'progon'), potolok=5.0, dop={'zapusk': zapusk, 'gen_stop_pauza_s': 0})
+
+    def krasit(plus):
+        x = {'tovar': t, 'nomer': NOMER, 'k': K_, 'var': '', 'seed': 42, 'seed_kraski': K3.SEED_KRASKI + plus, 'rgba': rgba,
+             'row': {'role': 'стул'}, 'forma': t.fayly['glb_forma'], 'dollary': 0.0}
+        K3._krasit(kont, [x], 5.0)
+        return x['pokr']
+
+    pervaya = krasit(0)
+    assert pervaya and krasit(0) and [z[0] for z in zapuski] == ['43']              # та же форма и зерно — краска из прошлого запуска
+    vtoraya = krasit(1)
+    assert [z[0] for z in zapuski] == ['43', '44'] and zapuski[0][1] != zapuski[1][1] and zapuski[0][2] == zapuski[1][2]
+    with open(vtoraya, 'rb') as f:
+        assert f.read() == b'kraska44'                                             # не прежний файл под новым именем
+
+
+def _vorker():
+    with open(WORKER, encoding='utf-8') as f:
+        uzly = [n for n in ast.parse(f.read()).body
+                if (isinstance(n, ast.FunctionDef) and n.name in ('comfy_vbmv_graph', 'vbmv_zerno'))
+                or (isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == 'VBMV_SEED_ZADANIYA' for t in n.targets))]
+    ns = {}
+    exec(compile(ast.Module(body=uzly, type_ignores=[]), 'vbmv', 'exec'), ns)
+    return ns
+
+
+def test_vorker_sdvigaet_zerno_grafa_tolko_u_peredelki():
+    w = _vorker()
+    assert w['VBMV_SEED_ZADANIYA'] == K3.SEED_KRASKI
+    zerno = lambda params: w['vbmv_zerno'](w['comfy_vbmv_graph']('x'), params)
+    kak_v_fajle = w['comfy_vbmv_graph']('x')['27']['inputs']['seed']
+    assert zerno({}) == zerno({'seed': 42}) == zerno({'seed': 43}) == kak_v_fajle
+    assert zerno({'seed': 44}) == kak_v_fajle + 1

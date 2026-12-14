@@ -414,8 +414,9 @@ def _prezhnyaya_kraska(x: dict) -> str | None:
     p = os.path.join(x['tovar'].papka, 'k3', x['k'] + '.pokr.glb')
     try:
         with open(p + '.json', encoding='utf-8') as f:
-            sha = json.load(f)['forma_sha']
-        return p if os.path.isfile(p) and sha == K.sha_fayla(x['forma']) else None
+            o = json.load(f)
+        svoya = o['forma_sha'] == K.sha_fayla(x['forma']) and o.get('seed', SEED_KRASKI) == x.get('seed_kraski', SEED_KRASKI)
+        return p if os.path.isfile(p) and svoya else None
     except (OSError, ValueError, KeyError):
         return None
 
@@ -425,7 +426,7 @@ def _zapomnit_krasku(x: dict) -> None:
     os.makedirs(os.path.dirname(p), exist_ok=True)
     shutil.copyfile(x['pokr'], p)
     with open(p + '.json', 'w', encoding='utf-8') as f:
-        json.dump({'forma_sha': K.sha_fayla(x['forma'])}, f)
+        json.dump({'forma_sha': K.sha_fayla(x['forma']), 'seed': x.get('seed_kraski', SEED_KRASKI)}, f)
 
 
 def _zadanie_otrabotalo(svodki: list, nomer: str) -> bool:
@@ -460,6 +461,9 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             x['zhdet'] = True                       # остаётся, если пачка упала по дороге к машине
         suf = G._suffix(pachka[0]['k'], 50 + i)
         metka = K.sha_dannyh({x['nomer']: K.sha_fayla(x['forma']) for x in pachka})[:8]      # другая форма — другая папка: прежняя краска под неё не подставится
+        zerno = pachka[0].get('seed_kraski', SEED_KRASKI)
+        if zerno != SEED_KRASKI:
+            metka += f'-s{zerno}'
         stage, out = _stage(os.path.join(root, f'vhod-{suf}'), pachka), os.path.join(root, f'out-{suf}-{metka}')
         formy = os.path.join(stage, 'forma-k3')
         os.makedirs(formy, exist_ok=True)
@@ -469,7 +473,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         if clore:
             potolok = G.potolok_clore(potolok, max(ostatok, 0.0) / len(_porcii(nado, G.clore_mashin(_dop(kontekst)))), kontekst.clore_platno)   # заказы разом — в пределах остатка
         ploshchadka = 'clore' if clore else 'salad'
-        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or G.obraz_ploshchadki(ploshchadka, 'pixal3d-tex', IMAGE_PAINT), '--seed', str(SEED_KRASKI), '--texture', '2048', '--gpu', KARTA_PAINT,
+        klyuchi = ['--model', 'pixal3d-tex', '--image', _dop(kontekst).get('k3_image') or G.obraz_ploshchadki(ploshchadka, 'pixal3d-tex', IMAGE_PAINT), '--seed', str(zerno), '--texture', '2048', '--gpu', KARTA_PAINT,
                    '--inputs', stage, '--shape-dir', formy, '--job-timeout', '25', '--max-min', MAX_MIN, '--ready-min', '45']
         for e in ENV_PAINT:
             klyuchi += ['--worker-env', e]
@@ -489,8 +493,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
             if x['pokr']:
                 _zapomnit_krasku(x)
         return vsego
-    if nado:
-        _po_mashinam(kontekst, nado, odna, G.clore_mashin(_dop(kontekst)) if clore else None)
+    for z in sorted({x.get('seed_kraski', SEED_KRASKI) for x in nado}):     # зерно задаётся на запуск драйвера — переделки идут своими пачками
+        _po_mashinam(kontekst, [x for x in nado if x.get('seed_kraski', SEED_KRASKI) == z], odna, G.clore_mashin(_dop(kontekst)) if clore else None)
 
 
 # ---------- 6. в комнату ----------
@@ -526,9 +530,12 @@ def _podgotovit(t, kontekst):
     nomer, k = t.nomer, t.nomer.replace(':', '_', 1)
     forma, pokr = _put(kontekst, 'k3_forma', nomer), _put(kontekst, 'k3_glb', nomer)
     seed, var = _variant(t)
-    x = {'tovar': t, 'nomer': nomer, 'k': k, 'dollary': 0.0, 'forma': None, 'pokr': None, 'seed': seed, 'var': var}
+    x = {'tovar': t, 'nomer': nomer, 'k': k, 'dollary': 0.0, 'forma': None, 'pokr': None, 'seed': seed, 'var': var,
+         'seed_kraski': SEED_KRASKI + PUT.popytka_tovara(t).get('seed_tex', 0)}
     if var:                                                                     # переделка: заранее заготовленные форма и краска первой попытки не годятся
         forma = pokr = None
+    if x['seed_kraski'] != SEED_KRASKI:                                        # другое зерно текстуры: форма та же, готовая краска не годится
+        pokr = None
     if forma and os.path.isfile(forma + '.poza.json'):
         x['forma'] = forma
         x['godna'] = _godna(kontekst, nomer, forma)
