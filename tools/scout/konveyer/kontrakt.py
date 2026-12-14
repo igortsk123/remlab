@@ -298,6 +298,9 @@ NA_PROVERKE_POLOSY = ('glazom', 'ne_provereno')
 NET_KLYUCHA = 'нет ключа шлюза (копия без .env?)'        # своя причина, не «форму проверить не смогли» (директор 13.12)
 
 
+PRICHINA_NET_V_PORYADKE = 'в порядке шагов этого запуска его нет'   # run.py пишет в itog.prichina, stranica.py узнаёт по ней группу «Переделку не пробовали»
+
+
 def net_klyucha(z: dict | None) -> bool:
     """Шаг не прошёл, потому что нейросеть не спрошена из-за ключа: по причине или по числам старых паспортов."""
     if not z or not (z.get('status') == 'ne_provereno' or na_proverke(z)):      # готовый брак остаётся браком

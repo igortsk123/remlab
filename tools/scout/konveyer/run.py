@@ -675,7 +675,7 @@ def _net_v_poryadke(vernut_na: str, poryadok: list) -> str:
         return ''
     if vernut_na not in izvestnye:
         return ''
-    return (f'переделка вернулась бы на шаг {vernut_na!r}, а в порядке шагов этого запуска его нет ({", ".join(poryadok)}) — '
+    return (f'переделка вернулась бы на шаг {vernut_na!r}, а {K.PRICHINA_NET_V_PORYADKE} ({", ".join(poryadok)}) — '
             f'запускать с shagi.json, где {vernut_na} есть; «не годен» не ставлю: переделку не пробовали')
 
 
