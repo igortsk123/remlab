@@ -295,6 +295,7 @@
       if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
     });
     knopki();
+    if (PO_EN) document.querySelectorAll('a.mini.link').forEach(function (a) { if (a.textContent === 'To shop') a.textContent = 'To the shop'; });
     progulka(top);
     var zum = document.getElementById('pokazZum');
     if (zum && zum.hidden === top) zum.hidden = !top;

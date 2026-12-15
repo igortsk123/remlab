@@ -339,6 +339,13 @@ describe("слой показа /try", () => {
     expect(zapusk(false)).toBe("");
   });
 
+  it("EN: ссылка в списке замены подписана «To the shop», как остальные кнопки, а не «To shop» словаря страницы", () => {
+    const stroka = c.vid.split("\n").find((s) => s.includes("'To the shop'; });"))!;
+    const ssylki = [{ textContent: "To shop" }, { textContent: "Replace" }];
+    new Function("PO_EN", "document", stroka)(true, { querySelectorAll: () => ssylki });
+    expect(ssylki.map((a) => a.textContent)).toEqual(["To the shop", "Replace"]);
+  });
+
   it("боевой тур на EN: «To the shop» ведёт в магазин — в колонке и в карточке предмета; название магазина не пишем (TG 3472)", () => {
     type El = { tag: string; a: Record<string, string>; k: (El | null)[] };
     const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });
