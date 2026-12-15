@@ -441,6 +441,13 @@ def test_nastrojka_v_repozitorii_chitaetsya():
     assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
 
 
+def test_k3_chitaet_papku_peredelki_formy():
+    """Без неё три товара с отклонённой формой выглядели на странице как «ещё не запускали» (15.12)."""
+    with open(SK.NASTROJKA, encoding='utf-8') as f:
+        k3 = next(k for k in json.load(f)['konvejery'] if k['klyuch'] == 'k3')
+    assert '~/remlab-logs/konveyer-75/k3-75-formy-peredelka' in k3['progony']
+
+
 @pytest.mark.parametrize('prichina', ['не дошёл: gen — потолок денег: потрачено 14 из 14 долл.', 'не дошёл: gen — машина не поднялась'])
 def test_korobka_nedoshedshego_na_proverke_a_ne_brak(tmp_path, prichina):
     """Совет 318 P2: товар не дошёл из-за потолка или машины — коробка из паспорта «на проверке»: брака модели тут нет, её не было."""
