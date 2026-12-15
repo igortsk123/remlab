@@ -36,6 +36,7 @@ GRUPP = 3                     # машин параллельно на шаг (�
 YADER = 4                     # процессов позы и постановки на наших ядрах
 DOLYA_FORM = 0.45             # доля остатка денег на формы, остальное — покраска
 MAX_MIN = '180'
+BEZ_KRASKI_PREDEL = 2       # оплаченных заданий покраски без модели на одну форму и зерно — дальше сам не плачу
 ZHDET_PREDEL = 3              # «не дошёл» у ждущего машину — только когда ожиданий подряд не меньше стольких…
 ZHDET_MIN_S = 3 * 3600        # …И с первого прошло не меньше этого: часовой провал Salad не списывает всех ждущих разом (otvet-29 п.3)
 SEED_FORMY = 42
@@ -491,6 +492,41 @@ def _otkaz_zapuska(suf: str, s_nomera: int):
     return next((p for cmd, p in PM.OTKAZY[s_nomera:] if suf in cmd and '--stop-only' not in cmd), None)
 
 
+def _metka_bez_kraski(x: dict) -> str:
+    return os.path.join(x['tovar'].papka, 'k3', x['k'] + '.bez-kraski.json')
+
+
+def _bez_kraski(kontekst, x: dict) -> tuple:
+    """→ (сколько оплаченных заданий этой формы и зерна кончились без модели, отметка). Новая дата в `k3_krasit_snova` начинает счёт заново."""
+    snova = (_dop(kontekst).get('k3_krasit_snova') or {}).get(x['nomer'])
+    try:
+        with open(_metka_bez_kraski(x), encoding='utf-8') as f:
+            o = json.load(f)
+        if o['forma_sha'] == K.sha_fayla(x['forma']) and o['seed'] == x.get('seed_kraski', SEED_KRASKI) and (not snova or o.get('snova') == snova):
+            return int(o['raz']), o
+    except (OSError, ValueError, KeyError):
+        pass
+    return 0, {'snova': snova}
+
+
+def _zhdet_kraski(kontekst, x: dict) -> K.Rezultat:
+    """Задание покраски отработало (или уже отрабатывало), а модели нет: это не брак товара (директор 15.12) — «ждёт покраски».
+    Платных заданий на одну форму и зерно — не больше BEZ_KRASKI_PREDEL, дальше только по дате в `k3_krasit_snova`."""
+    raz, o = _bez_kraski(kontekst, x)
+    if not x.get('ne_plachu'):                                        # задание было в этом запуске — записать
+        raz += 1
+        p = _metka_bez_kraski(x)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump({'forma_sha': K.sha_fayla(x['forma']), 'seed': x.get('seed_kraski', SEED_KRASKI), 'raz': raz, 'snova': o.get('snova'), 'upalo': x.get('upalo')}, f)
+    upalo = x.get('upalo') or o.get('upalo')
+    dalshe = (f'сам больше не плачу; вернуть — в dop.json пачки "k3_krasit_snova": {{"{x["nomer"]}": "дата"}}' if raz >= BEZ_KRASKI_PREDEL
+              else 'следующий запуск попробует ещё раз')
+    d = round(x.get('dollary', 0.0), 4)
+    return K.ne_provereno(f'gen к3: ждёт покраски — задание отработало, покраска не вернула модель{f" ({upalo})" if upalo else ""}, {raz}-й раз на эту форму '
+                          f'(журнал k3-kraska); {dalshe}', chisla={'dollary': d, 'bez_kraski_raz': raz}, dollary=d)
+
+
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:
     """Дописывает `x['pokr']` (покрашенный GLB): пачки по машинам параллельно; на Clore (`ploshchadka`) — не больше `clore_mashin` машин.
     `x['zhdet']` — краски нет, потому что машина задание не выполнила: это ожидание ресурса, а не отказ товара."""
@@ -500,7 +536,8 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         x['pokr'] = _prezhnyaya_kraska(x)
         if not x['pokr']:
             x['bez_sdviga'] = _uzhe_bez_sdviga(x)
-            if not x['bez_sdviga']:
+            x['ne_plachu'] = _bez_kraski(kontekst, x)[0] >= BEZ_KRASKI_PREDEL
+            if not x['bez_sdviga'] and not x['ne_plachu']:
                 nado.append(x)
     root = os.path.join(kontekst.papka_progona, 'k3-kraska')
     if nado:
@@ -538,6 +575,7 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
                 x['otkaz_drajvera'], x['zhdet'], x['pokr'] = otkazy[x['nomer']], False, None
                 continue
             x['zhdet'] = not _zadanie_otrabotalo(svodki, x['nomer'])
+            x['upalo'] = next((z['fail_class'] for s in svodki if (z := (s.get('by_sku') or {}).get(x['nomer']) or {}).get('fail_class')), None)
             x['otkaz'] = otkaz if x['zhdet'] else None
             x['net_mashiny'] = x['zhdet'] and any(s.get('stopped_by') == 'no_machine' for s in svodki)
             x['dollary'] += dolya
@@ -726,7 +764,7 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
             d = round(x.get('dollary', 0.0), 4)
             rez[x['nomer']] = _bez_mashiny(x, next(t for t in tovary if t.nomer == x['nomer']))
         elif not x.get('pokr'):
-            rez[x['nomer']] = _ne_doshel(x, 'gen к3: покраска не вернула модель — нет результата (журнал k3-kraska)')
+            rez[x['nomer']] = _zhdet_kraski(kontekst, x)
         else:
             gotovye.append(x)
     for x in gotovye:

@@ -265,6 +265,18 @@ def zapomnit_ryad(papka: str, glb_sha: str, png: str) -> None:
         json.dump({'glb': glb_sha}, f)
 
 
+def list_modeli(papka: str, sha_glb: str) -> str:
+    """→ путь `list.jpg` товара, только если на нём нарисована модель `sha_glb` (12+ знаков; что рисовали, записано в `list-byl/seychas.json`), иначе '' — «нет свежего листа».
+    Всякий список «ждут глаза» берёт лист только отсюда: 15.12 одиннадцать белых листов первой попытки приняты за поставленные модели."""
+    try:
+        with open(os.path.join(papka, ISTORIYA, 'seychas.json'), encoding='utf-8') as f:
+            na_liste = str(json.load(f)['glb'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ''
+    put = os.path.join(papka, 'list.jpg')
+    return put if len(sha_glb or '') >= 12 and na_liste.startswith(sha_glb) and os.path.isfile(put) else ''
+
+
 def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=None, rules: dict | None = None, node: str = 'node', cvet: dict | None = None,
                 drugie: list | tuple = (), byl: str | None = None) -> dict:
     """→ {status, prichina, chisla{}, vyhod{list: [путь, sha]}, ryad: кадр модели при свете тура}. `drugie` — другие фото карточки, `byl` — кадр прошлой модели.

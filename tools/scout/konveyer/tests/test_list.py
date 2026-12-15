@@ -238,6 +238,27 @@ def test_foto_vseh_rakursov_vidy_vhoda_i_drugie_foto_bez_povtorov(tmp_path):
     assert im.width == 2940 and im.height > 864 + 3 * 444
 
 
+def test_list_na_glaz_tolko_s_toj_zhe_modeli(tmp_path, monkeypatch):
+    """15.12: цепочка не дошла до листа — в папке остался белый лист первой попытки, по нему одиннадцати товарам поставили «брак»."""
+    from tools.scout.konveyer import list as LP  # noqa: PLC0415
+    monkeypatch.setattr(SS, 'batch', FakeBatch())
+    papka = tmp_path / 't'
+    papka.mkdir()
+    glb, rgba = papka / 'glb.glb', papka / 'rgba.png'
+    Image.new('RGBA', (40, 30), (1, 2, 3, 255)).save(rgba)
+    glb.write_bytes(b'glTF-bez-kraski')
+    from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
+    t = K.Tovar('1:2', str(papka), {'glb': str(glb), 'rgba': str(rgba)})
+    assert LP.list_modeli(str(papka), LP.sha256_file(str(glb))[:12]) == ''        # листа ещё нет
+    r = LP.run(t)
+    assert r.status == LP.PROSHLA, r.prichina
+    byla = LP.sha256_file(str(glb))
+    assert LP.list_modeli(str(papka), byla[:12]) == str(papka / 'list.jpg')
+    glb.write_bytes(b'glTF-krashenaya')                                           # модель сменилась, лист не перерисован
+    assert LP.list_modeli(str(papka), LP.sha256_file(str(glb))[:12]) == ''
+    assert LP.list_modeli(str(papka), '') == '' and LP.list_modeli(str(papka), byla[:4]) == ''
+
+
 def test_bylo_stalo_posle_peredelki_modeli(tmp_path, monkeypatch):
     from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
     from tools.scout.konveyer import list as LP  # noqa: PLC0415

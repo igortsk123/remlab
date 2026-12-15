@@ -347,11 +347,13 @@ def test_sboj_koda_v_poze_ne_doshel_s_modelyu(tmp_path, monkeypatch):
     _brak_s_modelyu_po_dogovoru(S._odna_poza(None, x), 'не дошёл: gen к3: RuntimeError')
 
 
-def test_kraska_ne_vernulas_ne_doshel_s_modelyu_i_povtorom(tmp_path, monkeypatch):
+def test_kraska_ne_vernulas_zhdet_kraski_a_ne_brak(tmp_path, monkeypatch):
     S, x = _posle_formy(tmp_path, monkeypatch)
+    x['tovar'].papka = str(tmp_path)
     r = S.run_paket([x['tovar']], _Dengi())['d:1']
-    _brak_s_modelyu_po_dogovoru(r, 'не дошёл: gen к3: покраска не вернула модель')
-    assert 'нет результата' in r.prichina                              # слова povtor.py для повторного задания
+    r.proverit()
+    assert r.status == 'ne_provereno' and 'ждёт покраски' in r.prichina and not r.vyhod, r
+    assert r.chisla['bez_kraski_raz'] == 1 and 'глаз' not in r.prichina      # «глаз» в причине увёл бы товар в «ждут глаза»
 
 
 def test_sboj_vozvrata_ne_doshel_s_modelyu(tmp_path, monkeypatch):
@@ -769,7 +771,43 @@ def test_kraska_bez_mashiny_zhdet_a_ne_brak(tmp_path, monkeypatch, svodka, zhdet
     if zhdet:
         assert r.status == 'ne_provereno' and 'ждёт ресурса' in r.prichina and not r.vyhod
     else:
-        assert r.status == 'ne_proshla' and 'покраска не вернула модель' in r.prichina and r.vyhod['glb_syroy']
+        assert r.status == 'ne_provereno' and 'ждёт покраски' in r.prichina and '(uvatlas)' in r.prichina and not r.vyhod
+
+
+def test_kraska_bez_modeli_platim_ne_bolshe_dvuh_raz(tmp_path, monkeypatch):
+    zapuski = []
+
+    def zapusk(cmd, log, env, cwd):
+        if '--stop-only' not in cmd:
+            zapuski.append(cmd)
+            out = cmd[cmd.index('--out') + 1]
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, 'summary-trial-x.json'), 'w', encoding='utf-8') as f:
+                json.dump({'stopped_by': 'done', 'by_sku': {'1:11': {'status': 'done'}}}, f)
+        return 0
+
+    vyr = tmp_path / 'vyr'
+    vyr.mkdir()
+    (vyr / 'inputs.json').write_text(json.dumps({'1:11': {'role': 'tumba'}}), encoding='utf-8')
+    forma = tmp_path / '1_11-1024-43-0.clean.glb'
+    forma.write_bytes(b'f')
+    (tmp_path / (forma.name + '.poza.json')).write_text(json.dumps({'az': -18, 'el': 7, **Z._verdikt(0.95, 0.1, 0.95, False)}), encoding='utf-8')
+    dop = {'zapusk': zapusk, 'k3_forma': {'1:11': str(forma)}, 'vyrezki': str(vyr)}
+    kontekst = types.SimpleNamespace(dop=dop, papka_progona=str(tmp_path / 'progon'), ostatok=lambda: 1.0)
+    tovar = _fake_tovar(tmp_path, '1:11')
+
+    def raz():
+        r = G.run_paket([tovar], kontekst)['1:11']
+        r.proverit()
+        assert r.status == 'ne_provereno' and 'ждёт покраски' in r.prichina
+        return r
+
+    assert [raz().chisla['bez_kraski_raz'] for _ in range(4)] == [1, 2, 2, 2] and len(zapuski) == 2
+    assert 'k3_krasit_snova' in raz().prichina
+    dop['k3_krasit_snova'] = {'1:11': '15.12'}
+    assert [raz().chisla['bez_kraski_raz'] for _ in range(3)] == [1, 2, 2] and len(zapuski) == 4
+    del dop['k3_krasit_snova']                                             # убранный ключ не повод платить снова
+    assert raz().chisla['bez_kraski_raz'] == 2 and len(zapuski) == 4
 
 
 def test_zapusk_ne_pustili_schet_mashin_ne_rastet(tmp_path, monkeypatch):
