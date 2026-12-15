@@ -300,7 +300,10 @@ class Sostoyanie:
         self.nomer = nomer
         papka = K.papka_tovara(kontekst.papka_progona, nomer)
         self.pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
-        vernuli = self.pas.vosstanovit_ostatok(cfg['poryadok'], platnye_shagi(cfg))
+        # --suho по товару с паспортом: ни паспорта, ни файлов не трогаем (15.12: сухой прогон к2 снял glb у …635164805). Нового товара это не касается —
+        # в пустой папке сухой прогон по-прежнему кладёт пробный паспорт: по нему собирают настройки и смотрят, что встанет
+        self.tolko_chtenie = self.pas.tolko_chtenie = kontekst.suho and os.path.isfile(os.path.join(papka, P.IMYA_FAYLA_PASPORTA))
+        vernuli = '' if self.tolko_chtenie else self.pas.vosstanovit_ostatok(cfg['poryadok'], platnye_shagi(cfg))
         if vernuli:
             log(f'   {nomer}: прошлый прогон оборван ({vernuli}) — вернул прежний результат')
         for im, pr in self.pas.proverit_fayly(cfg['poryadok']):
@@ -316,7 +319,7 @@ class Sostoyanie:
         self.schitano: list = []
         self.dollary = 0.0
         self.stop = None
-        self.godnaya = self.pas.zapomnit_godnuyu()                                 # прежний результат: ни обрыв, ни сбой, ни худшая попытка его не сотрут
+        self.godnaya = None if self.tolko_chtenie else self.pas.zapomnit_godnuyu()  # прежний результат: ни обрыв, ни сбой, ни худшая попытка его не сотрут
         self.otvergnutoe = False                                                   # этот вход уже давал модель хуже годной — дальше по товару не идём
         self.ne_prim = None                                                        # «шаг к товару не относится» (ковёр/картина) — причина; остальные шаги тоже ne_primenyaetsya
         self.dannye: dict = {}                                                     # шаг → хеш входа без кода, посчитанный в этом запуске
@@ -488,7 +491,7 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     if R['f'] is None:
         return 'rez', K.ne_provereno(R['net']), vsha
     net_f = [fn for fn in sh.get('vhod', []) if fn not in tovar.fayly or not os.path.isfile(tovar.fayly[fn])]
-    if net_f and all(tovar.fayly.get(fn) in tovar.ubrano for fn in net_f):
+    if net_f and not st.tolko_chtenie and all(tovar.fayly.get(fn) in tovar.ubrano for fn in net_f):
         beda = CH.vernut(pas, [tovar.fayly[fn] for fn in net_f], _zapusk_dlya_vozvrata(st, cfg, kontekst), st.log)
         st.tovar.ubrano = pas.ubrannye()
         tovar.razresheno = frozenset(sh.get('vhod', []))
@@ -506,6 +509,8 @@ def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv
     if mashina and not clore and not kontekst.mozhno_potratit(float(sh.get('ocenka_dollary', 0)) + rezerv):
         return 'rez', K.ne_provereno(f'{K.PRICHINA_POTOLOK}: потрачено {kontekst.potracheno:.3f} из {kontekst.potolok:.2f} долл., шагу нужно ≈ {sh.get("ocenka_dollary", 0)}'
                                      + (f' (+ {rezerv:.2f} отложено на пачку)' if rezerv else '')), vsha
+    if st.tolko_chtenie:                                                        # и бесплатный шаг пишет файлы в папку товара — не вызываем
+        return 'rez', K.ne_provereno('нужен пересчёт (--suho): шаг не вызывался, паспорт и файлы не тронуты'), vsha
     return 'vyzvat', None, vsha
 
 
@@ -958,7 +963,8 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
                           'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno,
                           'zapas': (pas.d.get('zapas') or {}).get('pochemu', ''), 'pasport': pas.d})
         try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
-            ZH.dopisat(st.tovar.papka, pas.d)
+            if not st.tolko_chtenie:
+                ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
         if st.godnaya:                                                           # после журнала: в нём остаётся и отвергнутая попытка

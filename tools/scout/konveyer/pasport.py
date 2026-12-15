@@ -225,7 +225,11 @@ class Pasport:
         if karta:
             self.d['soderzhimoe'] = karta
 
+    tolko_chtenie = False                        # --suho по существующему паспорту: считаем в памяти, на диск не пишем ничего
+
     def zapisat(self) -> None:
+        if self.tolko_chtenie:
+            return
         self.zapomnit_soderzhimoe()
         bad = proverit_pasport(self.d)
         if bad:

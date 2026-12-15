@@ -492,6 +492,26 @@ def test_istoriya_schitaet_peredelku_a_nesostoyavshuyusya_net():
     assert PV.peredelok({'istoriya': [{**z, 'poterya': 'сбой шага cvet'}]}) == 1
 
 
+def _slepok_papki(papka):
+    return {os.path.relpath(os.path.join(koren, f), papka): K.sha_fayla(os.path.join(koren, f)) for koren, _, fayly in os.walk(papka) for f in fayly}
+
+
+@pytest.mark.parametrize('huzhe', [{'tekst': 'другое фото', 'ver': '9'}, {'ver': '9'}], ids=['сменился вход', 'сменился код'])
+def test_suho_ne_trogaet_pasport_i_fayly(huzhe):
+    """Директор 15.12: сухой прогон к2 записал паспорт и снял glb. С паспортом на месте --suho не меняет в папке товара ни байта."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        bylo = _slepok_papki(papka)
+        for k in CHISLO:
+            CHISLO[k] = 0
+        for dop in ({}, {'pereschet': True}):
+            s = R.vypolnit([N1], kont(d, suho=True, dop=dict(dop)), CFG, mk_shagi(**huzhe), log=tihij)
+            assert _slepok_papki(papka) == bylo, sorted(set(_slepok_papki(papka).items()) ^ set(bylo.items()))
+        assert not any(CHISLO.values()), 'в --suho по существующему паспорту шаги не вызываются'
+        assert s['tovary'][N1]['schitano'], 'что пересчиталось бы — в сводке видно'
+
+
 def test_peredelka_hesh_vhoda_s_parametrami():
     t1, t2, t3 = K.Tovar(N1, '/x', {}), K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 1}), K.Tovar(N1, '/x', {}, popytka={'foto_glavnoe': 2})
     t0 = K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 0, 'povorot_kodom': None, 'luchshee_iz_dvuh_po_merke': True})
