@@ -69,6 +69,7 @@ def _zapisat(kontekst, log, stroka: str) -> None:
 
 # у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
 KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
+NE_POGASHENA, ZHDUT_SALAD = 'гашение группы не подтверждено', 'части ждут Salad'      # слова шагов, по ним решаем
 PODMENY = ('zapusk', 'chasti_zapusk')                                    # подменные драйверы в dop (готовые файлы пачки, проверки)
 
 
@@ -93,6 +94,16 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> di
     if shag not in vzamen_shagi():
         _zapisat(kontekst, log, f'Salad машину не дал; замена на Clore для «{shag}» выключена (rules/clore.json vzamen_shagi) — товаров ждёт Salad: {len(idut)}')
         return otvet
+    visyat = [t for t in idut if NE_POGASHENA in str(otvet[t.nomer].prichina)]
+    if visyat:                                           # группа Salad могла остаться жить — с заказом Clore платили бы за обе (otvet-62 §4)
+        stroka = f'❗ гашение группы Salad не подтверждено — Clore не заказываю (платили бы за обе), ждут Salad: {len(visyat)}; папка {kontekst.papka_progona}'
+        _zapisat(kontekst, log, stroka)
+        net = soobschit(dop, stroka)
+        if net:
+            _zapisat(kontekst, log, f'❗ строка директору не ушла: {net}')
+        idut = [t for t in idut if t not in visyat]
+        if not idut:
+            return otvet
     porog = porog_usd()
     try:
         usd, pochemu = koshelek_usd(dop), ''
@@ -127,6 +138,13 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> di
         otvet[t.nomer] = n
     zameneny = [otvet[t.nomer] for t in idut if otvet[t.nomer].chisla.get('vzamen')]
     usd_z = sum(r.dollary_clore for r in zameneny)
+    ne_vstali = [r for r in zameneny if ZHDUT_SALAD in str(r.prichina)]
+    if ne_vstali:
+        stroka = f'❗ {ZHDUT_SALAD}: установка на Clore не прошла (GitHub, HF или PyG) — товаров {len(ne_vstali)}; папка {kontekst.papka_progona}'
+        _zapisat(kontekst, log, stroka)
+        net = soobschit(dop, stroka)
+        if net:
+            _zapisat(kontekst, log, f'❗ строка директору не ушла: {net}')
     if kontekst.dop is not None:                                        # строка отчёта прогона (директор, по otvet-37)
         kontekst.dop['clore_po_zamene'] = round(float(kontekst.dop.get('clore_po_zamene') or 0) + usd_z, 4)
     _zapisat(kontekst, log, f'из них Clore по замене: {usd_z:.2f} долл. (товаров {len(zameneny)})')

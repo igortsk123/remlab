@@ -36,6 +36,37 @@ SHA = {'1_old': 'aaa', '1_new': 'bbb', '1_lamp': 'ccc'}
 ALLOWED = {('1_old', 'aaa'), ('1_lamp', 'ccc')}
 
 
+def lenta():
+    """Ленты, каталог спальни и комплекты с одним забракованным диваном (1:bad)."""
+    p = lambda sid, w, **k: dict({'sid': sid, 'msid': sid, 'w': w, 'url': 'u/' + sid, 'img': 'i', 'price': w}, **k)
+    kit = lambda *rows: {'roles': {r: {'w': c['w'], 'url': c['url'], 'price': c['price']} for r, c in rows}, 'sum': 0}
+    bad, small, big = p('1_bad', 190), p('1_fit', 180), p('1_big', 240)
+    bed = p('1_bedbad', 160)
+    return {'feeds': {'диван': [bad, small, big], 'стул': [p('1_other', 40, msid='1_bad')]}, 'sofa_feed': [bad, small, big],
+            'bedroom_catalog': {'roles': {'кровать': [bed]}},
+            'sets': [kit(('диван', bad), ('стул', p('1_x', 40))), kit(('кровать', bed)), kit(('диван', big))], 'variants': []}
+
+
+D_BAD = {'1:bad', '1:bedbad'}
+d = lenta()
+lines = D.clean_lanes(d, D_BAD)
+ok([x['sid'] for x in d['feeds']['диван']] == ['1_fit', '1_big'] and [x['sid'] for x in d['sofa_feed']] == ['1_fit', '1_big'],
+   'забракованного нет в ленте и в ленте диванов')
+ok('стул' not in d['feeds'] and d['bedroom_catalog']['roles']['кровать'] == [], 'брак по модели; каталог комнаты тоже чистится')
+ok([sorted(k['roles']) for k in d['sets']] == [['диван', 'стул'], ['диван']] and d['sets'][0]['roles']['диван']['url'] == 'u/1_fit'
+   and d['sets'][0]['sum'] == 220, 'комплект: замена не шире; без замены комплект снят; сумма пересчитана')
+ok('убрано забракованного: 3' in lines[0] and not D.lane_brak(d, D_BAD), 'строка журнала и чисто после')
+ok(D.clean_lanes(lenta(), frozenset()) == [], 'брака нет — ничего не трогаем')
+sha = lambda m: '-' if m == '1_big' else 's'
+os.environ['DEMO_DOPUSK_LENTA'] = os.path.join(tempfile.mkdtemp(), 'lenta.json')
+ok('новых моделей в лентах: 1 ' in D.new_in_lanes(d, set(), sha) and 'базы ленты' in D.new_in_lanes(d, set(), sha),
+   'без базы считаются все модели без глаза (товары без модели не в счёт)')
+ok('новых моделей в лентах: 0 ' in D.new_in_lanes(d, {('1_fit', 's')}, sha), 'допущенная модель — не новая')
+with open(os.environ['DEMO_DOPUSK_LENTA'], 'w', encoding='utf-8') as f:
+    json.dump({'models': [['1_fit', 's']]}, f)
+ok('новых моделей в лентах: 0 ' in D.new_in_lanes(d, set(), sha), 'бывшая в ленте до 14.12 — не новая')
+
+
 def gate(new, prev=None, rejected=frozenset(), state=None, sha=SHA, available=lambda s: True):
     state = {} if state is None else state
     waiting, lines = D.gate(new, prev, ALLOWED, rejected, state, sha_of=lambda m: sha.get(m, '-'), available=available)
@@ -80,15 +111,36 @@ def sofa(sid, w, d=90):
 for sofas, rej, avail, want, name in (
         ([sofa('1_fit', 190), sofa('1_big', 230)], {'1:lamp'}, lambda s: True, '1_fit', 'брак → допущенный по размеру'),
         ([sofa('1_fit', 190)], frozenset(), lambda s: s != '1_lamp', '1_fit', 'снятый → допущенный'),
-        ([sofa('1_big', 230)], {'1:lamp'}, lambda s: True, None, 'крупнее — не берём, место пустое')):
+        ([sofa('1_big', 230)], {'1:lamp'}, lambda s: True, None, 'крупнее — не берём, набор не выходит')):
     allow = ALLOWED | {(s['sku']['sid'], '-') for s in sofas}
     state = {'set1': data(sofa('1_lamp', 200))['variants'][0], 'set2': {'id': 'set2', 'items': sofas, 'decor': []}}
     new = data(sofa('1_lamp' if rej else '1_new', 200))   # снятое ищется в возвращённом наборе
     D.gate(new, None, allow, rej, state, sha_of=lambda m: SHA.get(m, '-'), available=avail)
-    got = new['variants'][0]['items']
+    got = [x for v in new['variants'] for x in v['items']]
     ok([x['sku']['sid'] for x in got] == ([want] if want else []), 'замена по месту: ' + name)
+    ok(bool(new.get('incomplete_styles')) == (want is None), 'стиль скрыт только без замены: ' + name)
     if want:
         ok((got[0]['x'], got[0]['y'], got[0]['w']) == (10, 20, 190), 'замена по месту: место прежнее, размер нового')
+
+
+# гостиная без дивана: стиль скрыт и на следующую ночь тоже; спальни и снятый с продажи диван это не задевает
+def room(vid, style, *items, room_id=None):
+    return dict({'id': vid, 'style': style, 'items': list(items), 'decor': []}, **({'room_id': room_id} if room_id else {}))
+
+
+rug = {'role': 'ковёр', 'sku': {'sid': '1_old', 'msid': '1_old'}}
+state = {'set7': room('set7', 'минимализм', sofa('1_lamp', 200), rug)}
+for night in (1, 2):
+    new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200), rug), room('set1', 'сканди', rug),
+                        room('bedroom-1', 'лофт', sofa('1_lamp', 200), room_id='bedroom-1')], 'incomplete_styles': []}
+    D.gate(new, None, ALLOWED, {'1:lamp'}, state, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+    ok([v['id'] for v in new['variants']] == ['set1', 'bedroom-1'], f'ночь {night}: гостиная без дивана не выходит, остальные на месте')
+    ok([(e['style'], e['missing']) for e in new['incomplete_styles']] == [('минимализм', [])]
+       and '1_lamp' in new['incomplete_styles'][0]['artifacts'][0], f'ночь {night}: стиль записан скрытым с причиной')
+    ok(D.has_sofa(state['set7']), f'ночь {night}: набор без дивана не запомнен как допущенный')
+new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200))], 'incomplete_styles': []}
+D.gate(new, None, ALLOWED, frozenset(), {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: False)
+ok(len(new['variants']) == 1 and not new['incomplete_styles'], 'диван снят с продажи без замены — набор остаётся, нужен глаз')
 
 # (г) нет списка — выкладки нет; и сама проверка перед выкладкой
 box = tempfile.mkdtemp()

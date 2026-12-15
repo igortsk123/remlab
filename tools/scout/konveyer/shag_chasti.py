@@ -95,10 +95,10 @@ def _ne_po_chastyam(tovar, glb_sha: str, prichina: str, **kw) -> K.Rezultat:
     return K.ne_provereno(prichina, **kw)
 
 
-def _zhdet_mashinu(tovar, glb_sha: str, pripiska: str, **kw) -> K.Rezultat:
+def _zhdet_mashinu(tovar, glb_sha: str, pripiska: str, chto: str = 'машину не дали', **kw) -> K.Rezultat:
     """Машину не дали за весь срок — до задания не дошли: это ожидание ресурса, а не ответ PartLLM. Метка для цвета — с прежним признаком «цвет не по частям»."""
     from tools.scout.konveyer import pamyat as PM   # лениво: модуль читают и отдельно из папки konveyer
-    r = PM.zhdet('машину не дали' + pripiska)
+    r = PM.zhdet(chto + pripiska)
     _zapisat_otmetku(tovar, glb_sha, False, f'{PRIZNAK}: {r.prichina}')
     return dataclasses.replace(r, **kw)
 
@@ -310,6 +310,7 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
+    ne_vstala = any(sv.get('stopped_by') == 'ustanovka_ne_proshla' for sv in _svodki_pachki(out))   # машина Clore есть, пакеты или веса не скачались
     net_clore = na_clore(dop) and any('подходящей машины нет' in s for s in vyvod)   # заказа не было — и сводки нет
     zanyata = any('готовой группы нет' in s for s in vyvod)          # `--reuse <группа>`: её держит другой прогон — драйвер новую не создаёт и выходит
     net_gruppy = next((m.group(1) for s in vyvod if (m := re.search(r'\(группы (\S+) нет\)', s))), None)   # не занята, а не заведена: ждать нечего (otvet-47 §1)
@@ -326,14 +327,16 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
         zhdat = ' (группа остановлена: no_machine)' + pripiska if nikto else None      # по этим словам run.py переводит пачку на Clore
         if net_clore:
             zhdat = ': на Clore подходящей машины нет' + pripiska
-        elif sboj and pr == 'PartLLM не отдал метки' and not nikto:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
+        elif sboj and pr == 'PartLLM не отдал метки' and not nikto and not ne_vstala:    # PartLLM тут ни при чём: запуск не состоялся или оборвался
             if net_gruppy:
                 pr = f'группа частей не создана: {net_gruppy}'
             elif zanyata:
                 zhdat = ': готовая группа занята другим прогоном' + pripiska
             else:
                 pr = f'пачка PartLLM вышла с ошибкой, по товару ответа нет: {(vyvod[-1] if vyvod else "вывода нет")[:150]}'
-        if zhdat is not None and pr == 'PartLLM не отдал метки':
+        if ne_vstala and pr == 'PartLLM не отдал метки':
+            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], pripiska, chto='установка на Clore не прошла — части ждут Salad', chisla=chisla, vremya_s=vremya, **dengi)
+        elif zhdat is not None and pr == 'PartLLM не отдал метки':
             res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], zhdat, chisla=chisla, vremya_s=vremya, **dengi)
         elif pr:
             res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, vremya_s=vremya, **dengi)
