@@ -14,6 +14,7 @@
   "konvejery": [
     {
       "klyuch": "k1",
+      "nastrojki": ["~/remlab-logs/T-20261213-neprognano/dop-k1*.json", "~/remlab-logs/T-20261213-neprognano/dop-v15-k1.json"],
       "dorogi": ["odno", "mv", "kod"],
       "nazvanie": "Конвейер 1: Pixal3D",
       "pro": "Нейросеть Pixal3D по одному фото; зеркала и картины — кодом.",
@@ -50,6 +51,7 @@
     },
     {
       "klyuch": "k4",
+      "nastrojki": ["~/remlab-logs/T-20261213-neprognano/dop-k4*.json", "~/remlab-logs/T-20261213-neprognano/dop-v15-k4.json"],
       "dorogi": ["odno", "mv", "kod"],
       "nazvanie": "Конвейер 4: WanGP",
       "pro": "Форма и покраска Pixal3D в программе WanGP, до 4 фото.",
