@@ -853,3 +853,20 @@ def test_zhdet_resursa_ne_beskonechno(tmp_path, monkeypatch, chasy, itogi):
     s = ST.schet_spiska(['1'], {'1': {'versii': {'a': {'vid': '?', 'pochemu': pochemu, 'sha': 'a', 'kogda': 1, 'odobrena': False, 'src': 'm.glb'}}}})
     assert (s['bez_mashin'], s['proverka'], s['brak']) == (1, 0, 0)
     assert '❗ не дошёл: машин не было 1' in ST.stroka_scheta('k5', s, 1)
+
+
+def test_k3_otkaz_drajvera_ne_zhdet_mashinu_i_ne_stoit_deneg(tmp_path, monkeypatch):
+    """Товар, не взятый драйвером в пачку, — отказ с причиной: ни формы, ни «ждёт машину», ни доли денег; соседу достаётся весь расход."""
+    def drajver(kontekst, root, suf, klyuchi, tovary, potolok, out, clore=False):
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, 'otkazy-hunyuan21-x.json'), 'w', encoding='utf-8') as f:
+            json.dump({'d:1': 'вход формы без актуальной метки происхождения'}, f, ensure_ascii=False)
+        return 0.2
+    monkeypatch.setattr(G, '_drajver', drajver)
+    monkeypatch.setattr(G, '_gotovaya_forma_hy', lambda *a: None)
+    monkeypatch.setattr(G, '_stage', lambda *a: str(tmp_path))
+    xs = [{'nomer': n, 'k': n.replace(':', '_'), 'seed': 42, 'var': 'fit', 'dollary': 0.0} for n in ('d:1', 'd:2')]
+    G._formy_hy(types.SimpleNamespace(dop={}, papka_progona=str(tmp_path / 'progon')), xs, 1.0)
+    assert xs[0]['otkaz_drajvera'].startswith('вход формы') and xs[0]['dollary'] == 0 and abs(xs[1]['dollary'] - 0.2) < 1e-9, xs
+    r = G._otkaz_drajvera(xs[0])
+    assert r.status == 'ne_provereno' and r.chisla['prichina_kod'] == 'otkaz_drajvera' and r.dollary == 0

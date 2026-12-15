@@ -430,3 +430,22 @@ if __name__ == '__main__':
             fn()
             print('  ✓', imya)
     print('ИТОГО: всё в норме')
+
+
+class DrajverOtkaz(Drajver):
+    def __call__(self, cmd, log, env, cwd):
+        if '--stop-only' in cmd:
+            return super().__call__(cmd, log, env, cwd)
+        i = cmd.index('--skus') + 1
+        os.makedirs(cmd[cmd.index('--out') + 1], exist_ok=True)
+        with open(os.path.join(cmd[cmd.index('--out') + 1], 'otkazy-wangp-x.json'), 'w', encoding='utf-8') as f:
+            json.dump({cmd[i]: 'ворота «несколько фото»: в задании одно фото'}, f, ensure_ascii=False)
+        return super().__call__(cmd[:i] + cmd[i + 1:], log, env, cwd)
+
+
+def test_otkaz_odnogo_tovara_ne_ronyaet_pachku():
+    kt = kontekst(DrajverOtkaz())
+    res = G4.run_paket(tovary(kt, NOMERA[:2]), kt)
+    plohoj, horoshij = res[NOMERA[0]], res[NOMERA[1]]
+    assert plohoj.status == 'ne_provereno' and plohoj.chisla['prichina_kod'] == 'otkaz_drajvera' and 'одно фото' in plohoj.prichina and plohoj.dollary == 0, plohoj
+    assert horoshij.status == 'proshla' and abs(horoshij.dollary - 0.1) < 1e-9, horoshij

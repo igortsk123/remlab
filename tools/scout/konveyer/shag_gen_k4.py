@@ -132,7 +132,8 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
     svodki = G._svodki(out)
     G._stroka_prichin(log, svodki)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
-    dollary = G._delit_dengi(round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4), jobs, nomera)
+    otkazy = G._otkazy(out)
+    dollary = G._delit_dengi(round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4), jobs, [n for n in nomera if n not in otkazy])
     vremya = round((time.time() - t0) / max(1, len(spisok)), 1)
     group = svodki[0].get('group') if svodki else gruppa
     gpu = next((str(s.get('card')) for s in svodki if s.get('card')), '')
@@ -153,7 +154,10 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
         glb = os.path.join(out, f'{k}-kraska-{seed}-0.glb')
         if not os.path.isfile(glb):
             moi = [j for j in jobs if G._tovar_zadaniya(j, nomer, k)]
-            kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else G._prichina_kod(svodki, moi or jobs, rc, log, nomer)
+            if nomer in otkazy:
+                kod, pr = 'otkaz_drajvera', f'otkaz_drajvera: {otkazy[nomer]}'
+            else:
+                kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else G._prichina_kod(svodki, moi or jobs, rc, log, nomer)
             status, vyhod, chisla = 'ne_provereno', {}, {'dollary': d, 'prichina_kod': kod}
             if gen.get('forma_glb'):          # З19: форма есть — брак «не дошёл» с моделью без краски, как к3 (у ne_provereno файла быть не может — договор)
                 pr = f'не дошёл: покраска — {pr}; модель без краски'

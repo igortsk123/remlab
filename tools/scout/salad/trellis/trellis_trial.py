@@ -960,6 +960,30 @@ class Gateway:
             return -1, {}
 
 
+def otbrosit(skus: list[str], otkazy: dict, novye: dict) -> list[str]:
+    """Отказ ОДНОГО товара до группы не роняет пачку: товар с причиной уходит в `otkazy` (файл и сводка), остальные идут. → кто остался."""
+    for sku, why in novye.items():
+        say(f'ОТКАЗ ТОВАРА {sku}: {why} — остальные товары идут')
+    otkazy.update(novye)
+    return [s for s in skus if s not in novye]
+
+
+def bez_otbroshennyh(klyuchi, ushli) -> list:
+    """Ключи `--views-bypass АРТИКУЛ=причина` / `--zagotovka-mv АРТИКУЛ` уже отсеянных товаров — вон: иначе ворота примут их за опечатку и уронят всю пачку."""
+    net = {VG.norm(s) for s in ushli}
+    return [x for x in klyuchi or [] if VG.norm(str(x).partition('=')[0].strip()) not in net]
+
+
+def zapisat_otkazy(a, otkazy: dict) -> None:
+    """`otkazy-<группа>.json` рядом со сводкой: шаг конвейера берёт причину товара оттуда (сводки группы может не быть вовсе). Только настоящий запуск."""
+    if not otkazy or not getattr(a, 'apply', False):
+        return
+    out = getattr(a, 'out', None) or default_out(a.model)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, f'otkazy-{a.model}-{a.suffix}.json'), 'w', encoding='utf-8') as f:
+        json.dump(otkazy, f, ensure_ascii=False, indent=1)
+
+
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
         image_check=None, driver_gate=None, oom_gate=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
@@ -968,19 +992,25 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     skus = a.skus or [k for k, v in inputs.items() if isinstance(v, dict) and v.get('input_png_sha256')]      # без --skus — весь набор из inputs.json (30 товаров)
     _sp = a.set or os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'set30.json')
     _meta = {x['sku']: x for x in json.load(open(_sp, encoding='utf-8'))} if os.path.exists(_sp) else {}
+    vse = list(skus)
+    otkazy: dict = {}                                     # товар → причина отказа до группы; отказ одного не роняет остальных
+    if result is not None:
+        result['otkazy'] = otkazy
     skus, _no3d = drop_no_3d_skus(skus, inputs, _meta)    # ковёр и картина — не 3D (канон `no_3d_roles`): до метки происхождения, группы и денег; строку на каждого печатает сама функция
+    otkazy.update({s: 'в 3D не отправляется: ковёр, картина или роль товара нигде не определена' for s in vse if s not in skus})      # строки об этих уже напечатаны
     if result is not None:
         result['no_3d'] = _no3d
     if not skus:
+        zapisat_otkazy(a, otkazy)
         say(f'ОТКАЗ: все товары — «не 3D» (ковёр, картина; пропущено {_no3d["no_3d_skipped"]}): в пакет нечего слать, группа не создаётся')
         return 2
-    perr = CORIGIN.inputs_errors(inputs, [k for k in skus if k in inputs], a.inputs)      # метка в inputs.json И внутри PNG, sha файла — ДО группы и денег
-    if perr:
-        say(f'ОТКАЗ: входы формы без актуальной метки происхождения ({len(perr)}): ' + ' | '.join(perr[:3]) + (' …' if len(perr) > 3 else '')
-            + ' — сделай входы заново: salad/trellis/make_inputs.py (единый модуль вырезки); группа не создаётся')
-        return 2
+    perr = {s: CORIGIN.inputs_errors(inputs, [s], a.inputs) for s in skus}      # метка в inputs.json И внутри PNG, sha файла — ДО группы и денег
+    skus = otbrosit(skus, otkazy, {s: 'вход формы без актуальной метки происхождения: ' + '; '.join(x.removeprefix(f'{s}: ') for x in e)
+                                   + ' — сделай вход заново: salad/trellis/make_inputs.py (единый модуль вырезки)' for s, e in perr.items() if e})
     if VG.applies_to_model(a.model):      # ворота — для моделей ФОРМЫ; покраска готовой формы (`paint_models` в views-gate.json) берёт готовую модель, не фото (приёмка 83, P1-б)
-        verr, _views = VG.check_launch(skus, inputs, getattr(a, 'views_bypass', None), say=say, inputs_dir=a.inputs, prep_items=getattr(a, 'zagotovka_mv', None))    # ВОРОТА «несколько фото» (TG 5377): до группы и денег; фото считаются по ФАЙЛУ входа (приёмка 79), не по полю inputs.json
+        ushli = set(vse) - set(skus)
+        verr, _views = VG.check_launch(skus, inputs, bez_otbroshennyh(getattr(a, 'views_bypass', None), ushli), say=say, inputs_dir=a.inputs,
+                                       prep_items=bez_otbroshennyh(getattr(a, 'zagotovka_mv', None), ushli))    # ВОРОТА «несколько фото» (TG 5377): до групп
     else:
         verr, _views = [], []
         say(f'ворота «несколько фото» не для модели {a.model} (покраска готовой формы)')
@@ -989,8 +1019,18 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     _prep = [x['sku'] for x in _views if x.get('verdict') == 'zagotovka_mv']
     if _prep:
         say(f'ЗАГОТОВКА для mv ({len(_prep)}): {", ".join(_prep)} — форма по одному фото, итоговой НЕ считается; принять/выложить — только через views_gate.final_gate после шага mv')
-    if verr:
+    po_vorotam = {x['sku']: x['reason'] for x in _views if x.get('verdict') in ('refused', 'unchecked')}
+    obshchie = [e for e in verr if e not in po_vorotam.values()]        # ошибка самого запуска (опечатка в ключе), а не товара, — отказ всему запуску
+    if obshchie:
         say(f'ОТКАЗ: ворота «несколько фото» ({len(verr)}): ' + ' | '.join(verr) + ' — группа не создаётся; обход только явным ключом `--views-bypass АРТИКУЛ=причина`')
+        return 2
+    skus = otbrosit(skus, otkazy, {s: 'ворота «несколько фото»: ' + str(w).removeprefix(f'{s}: ') + '; обход только явным ключом `--views-bypass АРТИКУЛ=причина`'
+                                   for s, w in po_vorotam.items()})
+    if a.model in MULTI_TEX_MODELS and getattr(a, 'shape_dir', None) and not getattr(a, 'texture_mesh', None):
+        skus = otbrosit(skus, otkazy, {s: f'нет формы (ни clean2, ни clean) в {a.shape_dir}' for s in skus if find_shape(a.shape_dir, s) is None})
+    zapisat_otkazy(a, otkazy)
+    if not skus:
+        say(f'ОТКАЗ: отклонены все товары пачки ({len(otkazy)}) — группа не создаётся')
         return 2
     jobs = build_jobs(skus, parse_plan(a.plan), inputs, a.seed)
     name = f'trial-{a.model}-{a.suffix}'
@@ -1199,7 +1239,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             return 3
         image_gib = gib if image_gib is None else image_gib
     summary = {'group': name, 'model': a.model, 'image': a.image, 'tier': a.tier, 'price_usd_h': price, 'cap_usd': a.cap, 'jobs': [], 'failed': 0,
-               'stop_verified': False, 'stopped_by': None, 'views': _views, 'zagotovka_mv': _prep, **KD.API_COUNTERS, **_no3d}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
+               'stop_verified': False, 'stopped_by': None, 'views': _views, 'zagotovka_mv': _prep, **KD.API_COUNTERS, **_no3d, **({'otkazy': otkazy} if otkazy else {})}      # _no3d: пропуски «ковёр — не 3D» — в итог прогона (no_3d_skipped, no_3d_by_role, no_3d_keys)
     if result is not None:
         result['summary'] = summary
     code, resp, _n = 200, {}, 0

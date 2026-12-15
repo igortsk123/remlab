@@ -433,8 +433,34 @@ T.CORIGIN.write_test_inputs(tp, ('a:1', 'b:2', 'c:3'))      # c:3 есть ср�
 cat = tempfile.mkdtemp(prefix='shp-')                         # каталог форм: у a:1 есть clean2, у b:2 только clean, у c:3 ничего (T-20261119-06/5/2)
 for fn_ in ('a_1-1024-42-0.clean2.glb', 'b_2-1024-42-0.clean.glb'):
     open(os.path.join(cat, fn_), 'wb').write(b'glTF')
-rc = T.run(types.SimpleNamespace(**{**base, 'skus': ['a:1', 'b:2', 'c:3'], 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
-ok('несколько товаров из каталога форм, но у c:3 формы нет — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', rc == 2)
+def run_do_salad(**kw):
+    """(дошли ли до Salad, код, отказы по товарам)."""
+    res: dict = {}
+    try:
+        return False, T.run(types.SimpleNamespace(**{**base, 'image': 'ghcr.io/x/y:t', **kw}), NoTouchMG(), NoTouchMG(), result=res), res.get('otkazy')
+    except AssertionError:
+        return True, None, res.get('otkazy')
+
+
+doshli, rc, otk = run_do_salad(skus=['a:1', 'b:2', 'c:3'], shape_dir=cat)
+ok('у c:3 формы нет — отклонён только он, a:1 и b:2 идут дальше (к Salad)', doshli and list(otk) == ['c:3'] and 'нет формы' in otk['c:3'], str((doshli, rc, otk)))
+doshli, rc, otk = run_do_salad(skus=['c:3'], shape_dir=cat)
+ok('отклонены все товары пачки — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', not doshli and rc == 2 and list(otk) == ['c:3'], str((doshli, rc, otk)))
+tp_o = tempfile.mkdtemp(prefix='ptxo-')
+T.CORIGIN.write_test_inputs(tp_o, ('a:1', 'b:2'))
+with open(os.path.join(tp_o, 'inputs.json'), encoding='utf-8') as f:
+    rows_o = json.load(f)
+rows_o['b:2'].pop('origin')
+with open(os.path.join(tp_o, 'inputs.json'), 'w', encoding='utf-8') as f:
+    json.dump(rows_o, f)
+doshli, rc, otk = run_do_salad(inputs=tp_o, skus=['a:1', 'b:2'], shape_dir=cat)
+ok('у b:2 вход без метки происхождения — отклонён только он, a:1 идёт дальше', doshli and list(otk) == ['b:2'] and 'метк' in otk['b:2'], str((doshli, rc, otk)))
+doshli, rc, otk = run_do_salad(skus=['a:1', 'нет:входа'], shape_dir=cat)
+ok('товар без роли отсеян и попал в причины, остальные идут', doshli and list(otk) == ['нет:входа'], str((doshli, rc, otk)))
+out_o = tempfile.mkdtemp(prefix='otk-')
+doshli, rc, otk = run_do_salad(skus=['c:3'], shape_dir=cat, apply=True, out=out_o)
+with open(os.path.join(out_o, 'otkazy-pixal3d-tex-t.json'), encoding='utf-8') as f:
+    ok('настоящий запуск пишет причину товара в otkazy-<группа>.json — шаг конвейера берёт её оттуда', rc == 2 and 'нет формы' in json.load(f)['c:3'])
 rc = T.run(types.SimpleNamespace(**{**base, 'skus': ['a:1', 'b:2'], 'texture_mesh': shp_glb, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
 ok('и --texture-mesh, и --shape-dir сразу — отказ до Salad', rc == 2)
 js = [{'job_id': 'a_1-1024-42-0'}]
