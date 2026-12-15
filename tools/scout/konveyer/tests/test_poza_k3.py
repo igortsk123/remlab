@@ -353,7 +353,8 @@ def test_kraska_ne_vernulas_zhdet_kraski_a_ne_brak(tmp_path, monkeypatch):
     r = S.run_paket([x['tovar']], _Dengi())['d:1']
     r.proverit()
     assert r.status == 'ne_provereno' and 'ждёт покраски' in r.prichina and not r.vyhod, r
-    assert r.chisla['bez_kraski_raz'] == 1 and 'глаз' not in r.prichina      # «глаз» в причине увёл бы товар в «ждут глаза»
+    assert r.chisla['bez_kraski_raz'] == 1 and 'глаз' not in r.prichina
+    assert (tmp_path / 'out' / 'glb_syroy.glb').read_bytes() == b'forma'          # форма без краски — файлом в папке товара: страница покажет её с «покраски нет»      # «глаз» в причине увёл бы товар в «ждут глаза»
 
 
 def test_sboj_vozvrata_ne_doshel_s_modelyu(tmp_path, monkeypatch):

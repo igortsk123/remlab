@@ -387,22 +387,30 @@ def _porog(forma: str):
     return chisla, None
 
 
+def _syraya_kopiya(x: dict) -> str | None:
+    """Пишет в папку товара `glb_syroy.glb` — довёрнутая форма в комнатной позе, иначе сама форма, иначе сырая форма генератора; нет формы — None."""
+    iz = next((f for f in (x.get('forma'), x.get('hy')) if f and os.path.isfile(f)), None)
+    if not iz:
+        return None
+    dst = x['tovar'].novyj_put('glb_syroy')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    try:
+        v_komnate = os.path.isfile(iz + '.poza.json') and Z.v_komnatu(iz, iz, dst)['ok']
+    except Exception:  # noqa: BLE001 — не вернулась в комнату — отдаём как есть
+        v_komnate = False
+    if not v_komnate:
+        shutil.copyfile(iz, dst)
+    return dst
+
+
 def _model_bez_kraski(x: dict, rez):
-    """К отказу или сбою прикладывает модель без краски (`glb_syroy`): довёрнутая форма в комнатной позе, иначе сама форма, иначе сырая форма генератора."""
+    """К отказу или сбою прикладывает модель без краски (`glb_syroy`)."""
     if rez.status == 'ne_provereno':                                  # договор: у непроверенного файлов нет
         return rez
     try:
-        iz = next((f for f in (x.get('forma'), x.get('hy')) if f and os.path.isfile(f)), None)
-        if not iz:
+        dst = _syraya_kopiya(x)
+        if not dst:
             return rez
-        dst = x['tovar'].novyj_put('glb_syroy')
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        try:
-            v_komnate = os.path.isfile(iz + '.poza.json') and Z.v_komnatu(iz, iz, dst)['ok']
-        except Exception:  # noqa: BLE001 — не вернулась в комнату — отдаём как есть
-            v_komnate = False
-        if not v_komnate:
-            shutil.copyfile(iz, dst)
         rez.vyhod = {'glb_syroy': dst}
         rez.pasport = _pasport_bez_kraski(dst, 'без покраски', x['seed'])
         rez.prichina += '; модель без краски'
@@ -522,9 +530,13 @@ def _zhdet_kraski(kontekst, x: dict) -> K.Rezultat:
     upalo = x.get('upalo') or o.get('upalo')
     dalshe = (f'сам больше не плачу; вернуть — в dop.json пачки "k3_krasit_snova": {{"{x["nomer"]}": "дата"}}' if raz >= BEZ_KRASKI_PREDEL
               else 'следующий запуск попробует ещё раз')
+    try:                                          # договор не даёт ne_provereno файлов в результате, а страница берёт `glb_syroy.glb` из папки товара: форма видна с пометкой «покраски нет» (TG 2944–2949)
+        _syraya_kopiya(x)
+    except Exception:  # noqa: BLE001 — показ формы важен, но не важнее честного ответа шага
+        pass
     d = round(x.get('dollary', 0.0), 4)
     return K.ne_provereno(f'gen к3: ждёт покраски — задание отработало, покраска не вернула модель{f" ({upalo})" if upalo else ""}, {raz}-й раз на эту форму '
-                          f'(журнал k3-kraska); {dalshe}', chisla={'dollary': d, 'bez_kraski_raz': raz}, dollary=d)
+                          f'(журнал k3-kraska); {dalshe}', chisla={'dollary': d, 'bez_kraski_raz': raz, 'upalo': upalo or '', 'ne_plachu': raz >= BEZ_KRASKI_PREDEL}, dollary=d)
 
 
 def _krasit(kontekst, tovary: list, ostatok: float) -> None:

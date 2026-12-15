@@ -1182,6 +1182,14 @@ def schet_spiska(spisok: list[str], tovary: dict, vidy: dict | None = None, resh
     out['potolok'] = sum(any(str(z.get('prichina') or '').startswith(K.PRICHINA_POTOLOK) and z.get('status') == 'ne_provereno'
                              for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []) for n in spisok)
     out['stoit'] = sum(bool((tovary.get(n) or {}).get('stoit')) for n in spisok)
+    kraska = [z.get('chisla') or {} for n in spisok for z in ((tovary.get(n) or {}).get('pasport') or {}).get('shagi') or []
+              if z.get('imya') == 'gen' and z.get('status') == 'ne_provereno' and (z.get('chisla') or {}).get('bez_kraski_raz')]
+    out['zhdet_kraski'] = len(kraska)                                         # покраска не вернула модель: ждёт, не брак (otvet-68/69)
+    out['ne_plachu'] = {}
+    for ch in kraska:
+        if ch.get('ne_plachu'):
+            klass = ch.get('upalo') or 'класс не записан'
+            out['ne_plachu'][klass] = out['ne_plachu'].get(klass, 0) + 1
     out['dorogi'] = DG.vosklicaniya(DG.dorogi([t['pasport'] for t in tovary.values() if t.get('pasport')], reshenie), S.SHAG_RU)
     return out
 
@@ -1219,6 +1227,8 @@ def stroka_scheta(key: str, s: dict, vsego: int) -> str:
             f'· не дошёл {s["ne_doshel"]} · кодом {s["kodom"]}' + ''.join(f' · {x}' for x in s.get('dorogi') or [])
             + (f' · ❗ {K.NET_KLYUCHA}: форма не проверена у {s["net_klyucha"]}' if s.get('net_klyucha') else '')
             + (f' · ❗ не дошёл: машин не было {s["bez_mashin"]}' if s.get('bez_mashin') else '')
+            + (f' · ждут покраски {s["zhdet_kraski"]}' + (f'; ❗ сам больше не плачу {sum(s["ne_plachu"].values())} (по классам сбоя: '
+               + ', '.join(f'{a} {b}' for a, b in sorted(s['ne_plachu'].items())) + ')' if s.get('ne_plachu') else '') if s.get('zhdet_kraski') else '')
             + (f' · ❗ стоит: потолок папки {s["potolok"]}' if s.get('potolok') else '')          # товары ждут денег прогона — обход должен это видеть
             + (f' · ❗ форма прошла, следующий шаг не начат больше часа: {s["stoit"]}' if s.get('stoit') else '')
             + (f' · ❗ брак без переделки и без причины: {s["zabyto"]}' if s.get('zabyto') else '')
