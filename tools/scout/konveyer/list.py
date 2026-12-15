@@ -277,6 +277,11 @@ def list_modeli(papka: str, sha_glb: str) -> str:
     return put if len(sha_glb or '') >= 12 and na_liste.startswith(sha_glb) and os.path.isfile(put) else ''
 
 
+def list_drugoj_modeli(papka: str, sha_glb: str) -> bool:
+    """В папке лист есть, но нарисован не с этой модели (или не записано, с какой): кадры из него брать нельзя."""
+    return not list_modeli(papka, sha_glb) and os.path.exists(os.path.join(papka, 'list.jpg'))
+
+
 def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=None, rules: dict | None = None, node: str = 'node', cvet: dict | None = None,
                 drugie: list | tuple = (), byl: str | None = None) -> dict:
     """→ {status, prichina, chisla{}, vyhod{list: [путь, sha]}, ryad: кадр модели при свете тура}. `drugie` — другие фото карточки, `byl` — кадр прошлой модели.

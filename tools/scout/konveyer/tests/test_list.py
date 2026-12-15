@@ -259,6 +259,44 @@ def test_list_na_glaz_tolko_s_toj_zhe_modeli(tmp_path, monkeypatch):
     assert LP.list_modeli(str(papka), '') == '' and LP.list_modeli(str(papka), byla[:4]) == ''
 
 
+def test_list_jpg_v_dvizhke_chitaetsya_tolko_cherez_list_modeli():
+    """otvet-69: имя list.jpg не встречается в коде движка, кроме list.py (рисует) и kontrakt.py (имя в договоре) — все прочие берут лист через `list_modeli`."""
+    import re
+    korni = os.path.abspath(os.path.join(HERE, '..'))
+    chuzhie = []
+    for imya in sorted(os.listdir(korni)):
+        if not imya.endswith('.py') or imya in ('list.py', 'kontrakt.py'):
+            continue
+        with open(os.path.join(korni, imya), encoding='utf-8') as f:
+            for n, s in enumerate(f, 1):
+                if re.search(r"list\.jpg|fayl\(['\"]list['\"]\)|novyj_put\(['\"]list['\"]\)", s):
+                    chuzhie.append(f'{imya}:{n}: {s.strip()[:100]}')
+    assert not chuzhie, chuzhie
+
+
+def test_blok_modeli_ne_beryot_kadry_iz_lista_drugoj_modeli(tmp_path, monkeypatch):
+    """15.12: на карточке стояли кадры из старого белого листа — страница режет кадры только из листа этой же модели."""
+    from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
+    from tools.scout.konveyer import stranica as S
+    papka = tmp_path / 'p'
+    papka.mkdir()
+    glb = papka / 'glb.glb'
+    glb.write_bytes(b'g' * 6000)
+    Image.new('RGB', (70, 10), 'white').save(papka / 'list.jpg')
+    (papka / 'list-byl').mkdir()
+    (papka / 'list-byl' / 'seychas.json').write_text('{"glb": "' + 'a' * 64 + '"}', encoding='utf-8')
+    vyrezano = []
+    monkeypatch.setattr(S, 'vyrezat_kadry', lambda lj, dst: vyrezano.append(lj))
+    monkeypatch.setattr(S, 'legkaya_kopiya', lambda src, dst: (True, ''))
+    monkeypatch.setattr(S, 'model_tovara', lambda spisok: ('glb', str(glb), str(papka)))
+    monkeypatch.setattr(S, 'nado_peresobrat', lambda spisok: False)
+    S.blok_modeli('1:2', [], str(tmp_path / 'out'), None, False)
+    assert vyrezano == []                                                          # лист нарисован с другой модели — кадры из него не берём
+    (papka / 'list-byl' / 'seychas.json').write_text('{"glb": "' + K.sha_fayla(str(glb)) + '"}', encoding='utf-8')
+    S.blok_modeli('1:2', [], str(tmp_path / 'out'), None, False)
+    assert vyrezano == [str(papka / 'list.jpg')]
+
+
 def test_bylo_stalo_posle_peredelki_modeli(tmp_path, monkeypatch):
     from tools.scout.konveyer import kontrakt as K  # noqa: PLC0415
     from tools.scout.konveyer import list as LP  # noqa: PLC0415

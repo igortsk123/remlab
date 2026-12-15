@@ -22,6 +22,9 @@ def pasport(progon, nomer, sha, shagi, itog, t, vetka='pixal3d-tex/comfy'):
     (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
     (papka / 'glb.glb').write_bytes(b'glTF')
     (papka / 'list.jpg').write_bytes(b'jpg')
+    import hashlib  # noqa: PLC0415 — лист записан с этой же моделью: журнал берёт кадр только такой (list_modeli)
+    (papka / 'list-byl').mkdir(exist_ok=True)
+    (papka / 'list-byl' / 'seychas.json').write_text(json.dumps({'glb': hashlib.sha256(b'glTF').hexdigest()}), encoding='utf-8')
     os.utime(papka / 'pasport.json', (t, t))
     return str(papka), d
 

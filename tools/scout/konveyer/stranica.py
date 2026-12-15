@@ -493,14 +493,19 @@ def blok_modeli(nomer: str, spisok: list, out: str, foto: str | None, kadry: boo
     baza = f'{nomer.replace(":", "_", 1)}-{K.sha_fayla(src)[:12]}'
     os.makedirs(os.path.join(out, 'modeli'), exist_ok=True)
     jpg = f'modeli/{baza}-kadry.jpg'
-    if not os.path.exists(os.path.join(out, jpg)):
-        lj = os.path.join(papka, 'list.jpg')
-        if vid == 'glb' and os.path.exists(lj):
+    from .list import list_drugoj_modeli, list_modeli
+    lj = list_modeli(papka, K.sha_fayla(src))                                  # лист — только с этой моделью (otvet-69: старый белый лист показали как модель)
+    chuzhoj = list_drugoj_modeli(papka, K.sha_fayla(src))                      # лист в папке есть, а нарисован с другой модели: прежний кадр из него не годится
+    narisovan = False
+    if chuzhoj or not os.path.exists(os.path.join(out, jpg)):
+        if vid == 'glb' and lj:
             vyrezat_kadry(lj, os.path.join(out, jpg))
+            narisovan = True
         elif kadry:
             risovat_kadry(src, foto, os.path.join(out, jpg))
+            narisovan = True
     h = ''
-    if os.path.exists(os.path.join(out, jpg)):
+    if os.path.exists(os.path.join(out, jpg)) and (narisovan or not chuzhoj):
         h += f'<a class=td href="{jpg}"><img src="{jpg}" alt="модель: спереди, три четверти, сбоку, сверху" loading=lazy></a>'
     glb = f'modeli/{baza}.glb'
     ok, msg = (True, '') if os.path.exists(os.path.join(out, glb)) else legkaya_kopiya(src, os.path.join(out, glb))
