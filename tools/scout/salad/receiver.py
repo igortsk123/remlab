@@ -408,7 +408,9 @@ class Handler(BaseHTTPRequestHandler):
             mark = is_machine_mark(prefix, name, n)
             why = _would_refuse(n, served, mark=mark)
             if why:
-                if not served and not mark:       # задания рендера и метку машины не сносим: `.staging` машины держит её ready.json и файлы-пробы (приёмка 67, P2)
+                # Задания рендера и префикс машины не сносим ни при каком отказе: в `.staging` машины лежат отметки контроллера и ready.json,
+                # комплектов там нет (приёмка 67, P2; 14.12 отказ на файл-не-метку стёр отметки контроллера).
+                if not served and prefix.strip('/').split('/')[0] not in MACHINE_PREFIXES:
                     # байты уже легших файлов комплекта учтены — вычесть, иначе счётчик только растёт
                     gone = _walk_bytes(d) if os.path.isdir(d) else 0
                     shutil.rmtree(d, ignore_errors=True)

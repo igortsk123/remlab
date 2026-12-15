@@ -398,19 +398,26 @@ class ZapuskNetSalad(Zapusk):
         return 1
 
 
-def test_chasti_v_zamene_vyklyucheny_zhdut_salad(tmp_path):
-    """Настройки из репозитория: образ частей 17 ГБ на Clore не встаёт — заказа нет, товар ждёт Salad (директор 14.12)."""
+def test_chasti_v_zamene_tolko_s_lyogkim_obrazom():
+    """Настоящий rules/clore.json: части в замене есть, и идут открытым базовым образом — закрытый 17 ГБ на Clore не встаёт (директор 14.12)."""
+    scout = os.path.dirname(os.path.dirname(HERE))
+    with open(os.path.join(scout, 'rules', 'clore.json'), encoding='utf-8') as f:
+        d = json.load(f)
+    assert 'chasti' in d['vzamen_shagi'] and 'chasti' in VZ.vzamen_shagi()
+    assert d['chasti_baza']['obraz'].startswith('pytorch/pytorch:') and os.path.isfile(os.path.join(scout, d['chasti_baza']['skript']))
+
+
+def test_shag_vne_spiska_zameny_zhdyot_salad(tmp_path, monkeypatch):
+    monkeypatch.setattr(VZ, 'vzamen_shagi', lambda: ['gen', 'forma_t2'])
     t, z, stroki, log = _tovar(tmp_path), ZapuskNetSalad(), [], []
     kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append)
     r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=log.append, shag='chasti'))[t.nomer]
     assert r.status == 'ne_provereno' and not r.chisla.get('vzamen') and not stroki, r
     assert not any(str(c).endswith('clore_driver.py') for cmd in z.vyzovy for c in cmd), z.vyzovy
     assert 'для «chasti» выключена' in '\n'.join(log)
-    assert 'chasti' not in VZ.vzamen_shagi() and {'gen', 'forma_t2'} <= set(VZ.vzamen_shagi())
 
 
-def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path, monkeypatch):
-    monkeypatch.setattr(VZ, 'vzamen_shagi', lambda: ['gen', 'forma_t2', 'chasti'])      # сама дорога жива — для лёгкого образа
+def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path):
     t, z, stroki = _tovar(tmp_path), ZapuskNetSalad(), []
     kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append, ploshchadka='clore')   # `ploshchadka` к3/к4 — про покраску
     out = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))
@@ -422,6 +429,38 @@ def test_salad_ne_dal_mashinu_chasti_uhodyat_na_clore(tmp_path, monkeypatch):
     papki = [c[c.index('--out') + 1] for c in zapuski]
     assert papki[0] != papki[1], papki                                    # оба захода в одну минуту: ответ Salad не читается как ответ Clore
     assert _otmetka(t)['po_chastyam']
+
+
+def test_salad_ne_pogashen_clore_ne_zakazyvaem(tmp_path):
+    """Команда гашения Salad не прошла — группа могла остаться жить: Clore не заказываем, иначе платим за обе (otvet-62 §4)."""
+    class NeGasitsya(ZapuskNetSalad):
+        def __call__(self, cmd, log, env=None, cwd=None):
+            if '--stop-only' in cmd:
+                self.vyzovy.append(cmd)
+                return 1
+            return super().__call__(cmd, log, env, cwd)
+    t, z, stroki = _tovar(tmp_path), NeGasitsya(), []
+    kont = _kont(tmp_path, chasti_zapusk=z, koshelek_clore=5.0, stroka_direktoru=stroki.append)
+    r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))[t.nomer]
+    assert not any(str(c).endswith('clore_driver.py') for cmd in z.vyzovy for c in cmd), z.vyzovy
+    assert r.status == 'ne_provereno' and not r.chisla.get('vzamen') and 'гашение группы не подтверждено' in r.prichina, r
+    assert len(stroki) == 1 and 'Clore не заказываю' in stroki[0], stroki
+
+
+def test_ustanovka_na_clore_ne_proshla_chasti_zhdut_salad(tmp_path):
+    """GitHub, HF или PyG не отдали пакеты — это не ответ PartLLM: товар ждёт Salad, директору строка «части ждут Salad» (otvet-62 §4)."""
+    class NeStavitsya(ZapuskNetSalad):
+        def __call__(self, cmd, log, env=None, cwd=None):
+            if any(str(c).endswith('clore_driver.py') for c in cmd) and '--stop-only' not in cmd:
+                self.vyzovy.append(cmd)
+                json.dump({'stopped_by': 'ustanovka_ne_proshla', 'cost_usd_est': 0.11, 'jobs': {}}, open(os.path.join(cmd[cmd.index('--out') + 1], 'summary-c.json'), 'w'))
+                return 1
+            return super().__call__(cmd, log, env, cwd)
+    t, stroki = _tovar(tmp_path), []
+    kont = _kont(tmp_path, chasti_zapusk=NeStavitsya(), koshelek_clore=5.0, stroka_direktoru=stroki.append)
+    r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))[t.nomer]
+    assert r.status == 'ne_provereno' and 'части ждут Salad' in r.prichina and r.prichina.count('ждёт ресурса') == 1 and r.dollary_clore == 0.11, r
+    assert len(stroki) == 1 and 'части ждут Salad' in stroki[0] and 'товаров 1' in stroki[0], stroki
 
 
 def test_clore_bez_podhodyashchej_mashiny_eto_ozhidanie_a_ne_brak(tmp_path):

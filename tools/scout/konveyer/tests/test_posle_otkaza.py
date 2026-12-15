@@ -16,7 +16,7 @@ def _zap(put, tekst):
     return put
 
 
-def _progon(tmp_path, vyzovy, mashina_cvet=False, posle=('upak', 'list')):
+def _progon(tmp_path, vyzovy, mashina_cvet=False, posle=('upak', 'list'), peredelka=False):
     def put(t, k):
         return K.Rezultat('proshla', vyhod={'rgba': _zap(t.novyj_put('rgba'), 'foto')})
 
@@ -45,6 +45,8 @@ def _progon(tmp_path, vyzovy, mashina_cvet=False, posle=('upak', 'list')):
            'zamena_vhoda': R.zagruzit_konfig(R.SHAGI_JSON)['zamena_vhoda'],
            'shagi': {i: {'modul': 'x.' + i, 'vhod': vhody[i], 'popytka': [], 'mashina': i == 'cvet' and mashina_cvet, 'versiya': '1'} for i in IMENA}}
     podmena = {i: (f, '1') for i, f in zip(IMENA, (put, gen, forma, cvet, upak, lst))}
+    if not peredelka:
+        podmena['_povtor'] = None            # здесь проверяется только `posle_otkaza`; переделка по «брак: dyra» — отдельным тестом ниже
     return R.vypolnit_tovar(NOMER, K.Kontekst(papka_progona=str(tmp_path), versiya_koda='test'), cfg, podmena, log=lambda *a: None)
 
 
@@ -75,6 +77,16 @@ def test_bez_klyucha_kak_ranshe(tmp_path):
     vyzovy = []
     _progon(tmp_path, vyzovy, posle=())
     assert vyzovy == ['forma']
+
+
+def test_dyra_idet_v_peredelku_odin_raz_i_stop(tmp_path):
+    """«брак: dyra» от общей постановки узнаётся: одна переделка с новым зерном; тот же отказ второй раз — стоп."""
+    vyzovy = []
+    _progon(tmp_path, vyzovy, posle=(), peredelka=True)
+    assert vyzovy == ['forma', 'forma']
+    pas = json.loads((tmp_path / NOMER.replace(':', '_') / 'pasport.json').read_text(encoding='utf-8'))
+    assert len(pas['popytki']) == 1 and 'rychag=zerno_plus1' in pas['popytki'][0]['prichina']
+    assert 'два одинаковых отказа подряд' in pas['itog']['prichina']
 
 
 def test_v_obshchem_poryadke_posle_braka_tolko_besplatnye():
