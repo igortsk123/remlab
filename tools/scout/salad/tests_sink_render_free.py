@@ -130,6 +130,19 @@ try:
     check(200 <= c < 300, f'PUT rendermachine/ready.json → {c} (метка машины принята)')
     c = put('rendermachine/controller-g1.json', b'{"alive": 1}')
     check(200 <= c < 300, f'PUT rendermachine/controller-g1.json → {c}')
+    staging = os.path.join(os.environ['MESH_ROOT'], 'rendermachine', '.staging')
+    marks = ['controller-g1.json', 'ready.json']
+    for name in ('ready-proba.json', 'notes.json'):               # не метки: 507, а отметки контроллера и машины остаются (14.12: сносились все)
+        c = put(f'rendermachine/{name}', b'{"n": 1}')
+        check(c == 507, f'PUT rendermachine/{name} (не метка) → {c}, ждём 507')
+        have = sorted(os.listdir(staging)) if os.path.isdir(staging) else []
+        check(have == marks, f'после отказа на {name} отметки на месте: {have}')
+    os.makedirs(os.path.join(os.environ['MESH_ROOT'], 'mesh-888', '.staging'), exist_ok=True)
+    with open(os.path.join(os.environ['MESH_ROOT'], 'mesh-888', '.staging', 'part.bin'), 'wb') as f:
+        f.write(b'x' * 10)
+    c = put('mesh-888/meta.json', b'{"n": 1}')
+    check(c == 507 and not os.path.exists(os.path.join(os.environ['MESH_ROOT'], 'mesh-888', '.staging')),
+          f'контроль: у меша отказ по-прежнему убирает недокачанный комплект ({c})')
     c = put('mesh-777/meta.json', b'{"n": 1}')
     check(c == 507, f'PUT mesh-777/meta.json (малый json меша) → {c}, ждём 507')
     c = put('mesh-777/ready.json', b'{"ready": true}')

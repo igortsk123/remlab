@@ -62,6 +62,7 @@ from . import partiya as PT
 from . import pasport as P
 from . import razmery_istochniki as RI
 from . import shag_salad as SL
+from . import povtor as PV
 from . import schet as SCH
 from . import tarif
 from . import vorota as VR
@@ -74,7 +75,7 @@ from . import zhurnal_tovara as ZH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAGI_JSON = os.path.join(HERE, 'shagi.json')
-BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # папки, паспорта из которых читает страница конвейеров
+BOEVYE = os.path.expanduser('~/remlab-logs/konveyer-75')          # только pakardev: там боевые папки, паспорта из которых читает страница конвейеров
 PRAVILA_PARTII = os.path.join(HERE, '..', 'rules', 'konvejery-75.json')
 KLYUCH_KONVEJERA = {'shagi': 'k1', 'shagi-k2': 'k2', 'shagi-k3': 'k3', 'shagi-k4': 'k4', 'shagi-k4-bez-chastej': 'k4'}
 
@@ -88,6 +89,10 @@ def pravila_partii(konvejer: str) -> tuple:
     return po.get(KLYUCH_KONVEJERA.get(konvejer, konvejer), min(po.values())), int(pr['vorota_ot_tovarov']), pr['schet_deneg']
 def _prichina_ne_main() -> str:
     return K.ne_s_main()
+
+
+def _papki_vseh_konvejerov() -> list:
+    return SCH.vse_papki_konvejerov()
 
 
 def _papki_konvejera(klyuch: str) -> list:
@@ -806,6 +811,10 @@ def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: di
         return None, str(d.get('prichina') or 'повтор: стоп без причины'), True
     if d['reshenie'] == 'ne_provereno':
         return None, str(d.get('prichina') or 'повтор: не проверено'), False
+    if d.get('rychag') not in PV.NE_PEREDELKA:                                   # предел — на товар, а не на паспорт: те же товары идут по всем конвейерам
+        sdelano = PV.peredelok(pas.d, *SCH.pasporta_tovara(str(pas.d.get('nomer') or ''), _papki_vseh_konvejerov()))
+        if sdelano >= PV.MAX_PEREDELOK:
+            return None, f'брак окончательный: переделок уже {sdelano} по всем конвейерам, больше {PV.MAX_PEREDELOK} не делаем (владелец TG 3586)', True
     vernut_na = d.get('shag_vozvrata')
     parametry = d.get('parametry')
     if not vernut_na:

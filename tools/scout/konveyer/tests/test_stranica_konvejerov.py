@@ -12,6 +12,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 sys.path.insert(0, ROOT)
+from tools.scout.konveyer import povtor as PV  # noqa: E402
 from tools.scout.konveyer import stranica_konvejerov as SK  # noqa: E402
 
 BRAK, GOD, BEZ, PROBA = '112923:1111111111111111', '112923:2222222222222222', '112923:3333333333333333', '112923:4444444444444444'
@@ -367,6 +368,71 @@ def test_sborka_ne_prohodit_raz_za_razom_vidna_obhodu(tmp_path, monkeypatch):
     assert os.path.getmtime(stranica) == 1000                                                                     # «страница старая» обход видит по-прежнему
     stranica.write_text('<div>Из списка: к1 5/75 · годен 2</div>\n', encoding='utf-8')
     assert '❗' not in progon([1, 0, 1])                                                                             # удачная сборка сбрасывает счёт
+
+
+def test_zabytyj_brak_viden_v_stroke_konvejera(tmp_path):
+    """Директор 14.12 (TG 2671): 42 бракованных товара не попали в переделку, и это было видно только как «брак». Здесь товар забыт нарочно."""
+    cvet = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'ne_proshla', 'брак: цвет — часть вне мерки: Door (ΔL -6.1, ΔE 6.5)')]
+    pasport(tmp_path / 'p', BRAK, cvet, 'ne_gotovo')
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'p')], {}, SK.Otpechatki({}))
+    schet = lambda st: SK.schet_spiska([BRAK], tovary, statusy=st)  # noqa: E731
+    s = schet({})
+    assert s['zabyto'] == 1 and 'pereschet_chastej' in s['zabytye'][BRAK], s
+    assert '❗ брак без переделки и без причины: 1' in SK.stroka_scheta('k5', s, 1)
+    assert schet({BRAK: {'status': 'v_ocheredi', 'popytok': 0}})['zabyto'] == 0
+    assert schet({BRAK: {'status': 'v_ocheredi', 'popytok': 1}})['zabyto'] == 1                 # попытка прошла — прежняя очередь не в счёт
+    assert schet({BRAK: {'status': 'derzhim', 'pochemu': 'полка'}})['zabyto'] == 1              # «держим» без того, чьё слово
+    assert schet({BRAK: {'status': 'derzhim', 'kto': 'директор'}})['zabyto'] == 0
+    assert schet({BRAK: {'status': 'nechem', 'pochemu': 'способ исчерпан'}})['zabyto'] == 0
+
+
+def test_nechem_vyvoditsya_samo_a_brak_glazom_trebuet_stroki(tmp_path):
+    popytki = [{'prichina': PV.tekst_popytki('cvet', 'cvet', r, f'x{i}', 0.0, 'проба')} for i, r in enumerate(('pereschet_chastej', 'zerno_tekstury'))]
+    cvet = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('cvet', 'ne_proshla', 'брак: цвет — часть вне мерки: Door (ΔL -6.1, ΔE 6.5)')]
+    pasport(tmp_path / 'p', BRAK, cvet, 'ne_gotovo', popytki=popytki)                        # оба рычага цвета уже пробовали
+    pasport(tmp_path / 'p', GOD, GOTOVO, 'gotovo')                                            # программа годен, человек посмотрел и забраковал
+    tovary = {}
+    SK.iz_pasportov(tovary, [str(tmp_path / 'p')], {}, SK.Otpechatki({}))
+    s = SK.schet_spiska([BRAK, GOD], tovary, vidy={GOD: 'brak'})
+    assert list(s['zabytye']) == [GOD] and 'глазом' in s['zabytye'][GOD], s
+
+
+def test_ischerpavshij_peredelki_ne_zabytyj(tmp_path):
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'))
+    popytki = [{'prichina': PV.tekst_popytki('forma', 'dyra', 'povtor_koda', f'x{i}', 0.0, 'проба')} for i in range(3)]
+    pasport(tmp_path / 'progon-2', BRAK, FORMA_BRAK, 'ne_gotovo', popytki=popytki, t=1_600_000_000)   # переделки — в соседней папке
+    s = sobrat(n, tmp_path)[0]['k1']['iz_spiska']
+    assert (s['okonchatelno'], s['zabyto']) == (1, 0), s
+
+
+def test_u_okonchatelnogo_braka_vidna_prichina(tmp_path):
+    """Директор 14.12 (otvet-62): «брак окончательный» без причины последнего отказа не читается."""
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n' + GOD + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'))
+    popytki = [{'prichina': PV.tekst_popytki('forma', 'dyra', 'povtor_koda', f'x{i}', 0.0, 'проба')} for i in range(3)]
+    for nomer in (BRAK, GOD):
+        pasport(tmp_path / 'progon-2', nomer, FORMA_BRAK, 'ne_gotovo', popytki=popytki, t=1_600_000_000)
+    html = sobrat(n, tmp_path)[1]
+    brak = ryad(html.split('<section data-k=k1>')[1], BRAK)
+    assert 'Брак окончательный (переделок 3): ' in brak and brak.split('Брак окончательный (переделок 3): ')[1].split('</div>')[0].strip(), brak
+    assert 'Брак окончательный' not in ryad(html.split('<section data-k=k1>')[1], GOD)                # годный в этом конвейере — не брак
+
+
+def test_fajl_statusov_chitaetsya_stranicej_i_budit_storozha(tmp_path):
+    n = nastrojka(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')
+    n.update(spisok=str(tmp_path / 'spisok.txt'), schet_papka=str(tmp_path / 'schet'), peredelka_status=[str(tmp_path / 'status.jsonl')])
+    itog, html = sobrat(n, tmp_path)
+    assert itog['k1']['iz_spiska']['zabyto'] == 1 and '❗ брак без переделки и без причины: 1' in html
+    assert (tmp_path / 'schet' / 'zabyto-k1.txt').read_text(encoding='utf-8').startswith(BRAK + '\t')
+    do = SK.otpechatok(n)
+    stroki(tmp_path / 'status.jsonl', {'konv': 'k1', 'nomer': BRAK, 'status': 'v_ocheredi', 'popytok': 0})
+    assert SK.otpechatok(n) != do
+    assert sobrat(n, tmp_path)[0]['k1']['iz_spiska']['zabyto'] == 0
 
 
 def test_nastrojka_v_repozitorii_chitaetsya():

@@ -22,7 +22,7 @@ def bez_mashiny(rez) -> bool:
 
 
 def vzamen_shagi() -> list:
-    """Какие пакетные шаги уходят на Clore сами (rules/clore.json `vzamen_shagi`). Части выключены, пока образ 17 ГБ там не встаёт (директор 14.12)."""
+    """Какие пакетные шаги уходят на Clore сами (rules/clore.json `vzamen_shagi`). Части — только с лёгким образом `chasti_baza`: образ 17 ГБ там не встаёт (директор 14.12)."""
     from . import shag_gen as G
     return list(G.nastrojki_ploshchadki('clore').get('vzamen_shagi', list(KLYUCHI)))
 
