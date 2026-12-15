@@ -242,6 +242,8 @@
     }
     setTimeout(function () { requestAnimationFrame(function () { requestAnimationFrame(posle); }); }, 300);
   }
+  // Подпись стоит по центру точки, а точка бывает у самого края — на сколько px сдвинуть подпись, чтобы она осталась в кадре
+  function sdvigPodpisi(x, w, ot, do_) { return Math.round(Math.max(ot + 8 - (x - w / 2), Math.min(0, do_ - 8 - (x + w / 2)))); }
   function progulka() {
     var est = vProgulke(), cam = est && kadr.cam;
     if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
@@ -263,6 +265,8 @@
     tochka.hidden = false;
     tochka.style.left = Math.round(r.left + e.x) + 'px';
     tochka.style.top = Math.round(r.top + e.y) + 'px';
+    var podpis_ = tochka.lastChild;
+    podpis_.style.marginLeft = sdvigPodpisi(r.left + e.x, podpis_.offsetWidth, r.left, r.right) + 'px';
   }
   // тап по кадру (не поворот пальцем и не кнопка): запоминаем, где стояли, — сдвинулись после него, значит переместились
   addEventListener('pointerdown', function (e) {
@@ -479,38 +483,39 @@
     if (p !== panel) { panel = p; window.parent.postMessage({type: 'panel', open: p}, location.origin); }
   }
 
-  // Название и картинка в панели выделенного предмета — в магазин, новой вкладкой (владелец TG 3298). На EN ссылок магазинов нет, как в /demo.
-  if (!en()) {
-    document.documentElement.classList.add('pokaz-magazin');
-    // Явная кнопка «В магазин» в карточке предмета (TG 3435): карточка у страницы одна и переиспользуется — кнопку дописываем один раз
-    setInterval(function () {
-      var c = document.querySelector('.vcard');
-      if (!c) return;
-      var b = c.querySelector('.pokaz-vmag');
-      if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'pokaz-vmag'; b.textContent = 'В магазин ↗'; c.appendChild(b); c.parentNode._w = 0; }
-      var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' && VW.sel != null ? vwItemAt(VW.sel) : null;
-      var net = !/^(\/go\/|https:\/\/)/.test((it && (skuOf(it) || {}).url) || '');
-      if (b.hidden !== net) { b.hidden = net; c.parentNode._w = 0; }   // высота карточки изменилась — страница меряет заново
-    }, 200);
-    // Сверху кадра лежат вкладки оболочки — странице они не видны: место под ними объявляем занятым, карточка туда не встаёт
-    if (typeof vwRotPlace === 'function') {
-      var mesto = vwRotPlace;
-      vwRotPlace = function (box, fr, pad, kept) {
-        var a = [].slice.call(arguments), s = kept.concat({left: fr.left, right: fr.right, top: fr.top, bottom: fr.top + 58}), n = s.length;
-        a[3] = s;
-        var r = mesto.apply(this, a);
-        kept.push.apply(kept, s.slice(n));
-        return r;
-      };
-    }
-    document.addEventListener('click', function (e) {
-      if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth, .vcard .pokaz-vmag')) return;
-      var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null, url = it && (skuOf(it) || {}).url;
-      if (!/^(\/go\/|https:\/\/)/.test(url || '')) return;
-      e.preventDefault(); e.stopPropagation();
-      window.open(url, '_blank', 'noopener');
-    }, true);
+  // Название и картинка в панели выделенного предмета — в магазин, новой вкладкой (владелец TG 3298).
+  // На EN — тоже в российский магазин, кнопка «To the shop» (владелец 14.12, TG 3472).
+  document.documentElement.classList.add('pokaz-magazin');
+  // Явная кнопка «В магазин» в карточке предмета (TG 3435): карточка у страницы одна и переиспользуется — кнопку дописываем один раз
+  setInterval(function () {
+    var c = document.querySelector('.vcard');
+    if (!c) return;
+    var b = c.querySelector('.pokaz-vmag');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'pokaz-vmag'; c.appendChild(b); c.parentNode._w = 0; }
+    var nadpis = en() ? 'To the shop ↗' : 'В магазин ↗';
+    if (b.textContent !== nadpis) b.textContent = nadpis;
+    var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' && VW.sel != null ? vwItemAt(VW.sel) : null;
+    var net = !/^(\/go\/|https:\/\/)/.test((it && (skuOf(it) || {}).url) || '');
+    if (b.hidden !== net) { b.hidden = net; c.parentNode._w = 0; }   // высота карточки изменилась — страница меряет заново
+  }, 200);
+  // Сверху кадра лежат вкладки оболочки — странице они не видны: место под ними объявляем занятым, карточка туда не встаёт
+  if (typeof vwRotPlace === 'function') {
+    var mesto = vwRotPlace;
+    vwRotPlace = function (box, fr, pad, kept) {
+      var a = [].slice.call(arguments), s = kept.concat({left: fr.left, right: fr.right, top: fr.top, bottom: fr.top + 58}), n = s.length;
+      a[3] = s;
+      var r = mesto.apply(this, a);
+      kept.push.apply(kept, s.slice(n));
+      return r;
+    };
   }
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest || !e.target.closest('.vcard .vcnm, .vcard .vcth, .vcard .pokaz-vmag')) return;
+    var it = typeof vwItemAt === 'function' && typeof VW !== 'undefined' ? vwItemAt(VW.sel) : null, url = it && (skuOf(it) || {}).url;
+    if (!/^(\/go\/|https:\/\/)/.test(url || '')) return;
+    e.preventDefault(); e.stopPropagation();
+    window.open(url, '_blank', 'noopener');
+  }, true);
 
   // Комната без мебели на чертеже: страница пишет «не разобрана», хотя план прочитан и мебель на нём нарисована — не построена комната в 3D. Так и говорим.
   var ishod = window.outcomeTxt;
@@ -553,7 +558,7 @@
       if (po[klyuch]) { po[klyuch].sht++; return; }
       var rol = baseRole(it.role), feed = typeof byRoomOf === 'function' ? byRoomOf(v, D.feeds, rol) : (D.feeds || {})[rol];
       res.push(po[klyuch] = {msid: klyuch, tip: rol, tip_en: (window.__trText && window.__trText(rol)) || 'item', name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
-        img: s.img ? new URL(s.img, document.baseURI).href : '', url: mask ? '' : s.url || '', sht: 1, podbor: !!(feed && feed.length > 1)});
+        img: s.img ? new URL(s.img, document.baseURI).href : '', url: s.url || '', sht: 1, podbor: !!(feed && feed.length > 1)});
     });
     return res;
   }

@@ -306,6 +306,54 @@ describe("слой показа /try", () => {
     expect(ostanovil).toBe(1);
   });
 
+  it("прогулка: подпись «сюда можно тапнуть» не выходит за край кадра — у края сдвигается внутрь", () => {
+    const nachalo = c.vid.indexOf("function sdvigPodpisi(");
+    const sdvig = new Function(`${c.vid.slice(nachalo, c.vid.indexOf("\n", nachalo))}\nreturn sdvigPodpisi;`)() as (x: number, w: number, ot: number, do_: number) => number;
+    for (const x of [10, 60, 188, 320, 365]) {
+      const levo = x - 71 + sdvig(x, 142, 0, 375);
+      expect(levo, `x=${x}`).toBeGreaterThanOrEqual(8);
+      expect(levo + 142, `x=${x}`).toBeLessThanOrEqual(367);
+    }
+    expect(sdvig(188, 142, 0, 375)).toBe(0);   // посередине подпись стоит над точкой, как была
+    expect(c.vid).toContain("marginLeft = sdvigPodpisi(");
+  });
+
+  it("боевой тур на EN: «To the shop» ведёт в магазин — в колонке и в карточке предмета; название магазина не пишем (TG 3472)", () => {
+    type El = { tag: string; a: Record<string, string>; k: (El | null)[] };
+    const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });
+    const vse = (e: El | null): El[] => (e ? [e, ...e.k.flatMap(vse)] : []);
+    const funkciya = c.skript.slice(c.skript.indexOf("function itemRow("), c.skript.indexOf("\n}\n", c.skript.indexOf("function itemRow(")) + 3);
+    const kod = `${c.skript.split("\n").find((l) => l.startsWith("const hideShops ="))}\n${funkciya}\nreturn itemRow;`;
+    const itemRow = new Function("PROD", "S", "K", "el", "t", "L", "swatches", kod)(
+      {}, { lang: "en" }, { bez_magazinov_en: true }, el, (k: string) => slovar.en[k], (x: Record<string, string>, k: string) => x[k], () => null,
+    ) as (x: object) => El;
+    const uzly = vse(itemRow({ name: "Bed", tip: "bed", shop: "divan.ru", url: "https://shop.example/bed", sht: 1 }));
+    expect(uzly.find((u) => u.a.class === "go")!.a).toMatchObject({ href: "https://shop.example/bed", text: "To the shop ↗" });
+    expect(uzly.map((u) => u.a.text).join(" ")).not.toContain("divan.ru");
+
+    type Knopka = { textContent?: string; hidden?: boolean };
+    let knopka: Knopka | null = null;
+    const karta = { querySelector: () => knopka, appendChild: (b: Knopka) => { knopka = b; }, parentNode: {} };
+    const tiki: (() => void)[] = [];
+    const poslano: { type: string; d?: { komnaty: { predmety: unknown[] }[] } }[] = [];
+    let url = "https://shop.example/bed";
+    const variant = { items: [{ role: "кровать 1", sku: { msid: "1", name: "Bed", price: 100, shop: "divan.ru", url } }] };
+    const doc = { documentElement: { classList: { add: () => {}, toggle: () => {} } }, addEventListener: () => {}, createElement: () => ({ hidden: false }), querySelector: (s: string) => (s === ".vcard" ? karta : null),
+      getElementById: (id: string) => (id === "shot" ? { classList: { contains: () => true } } : null), baseURI: "http://x/" };
+    const win = { __POKAZ: { q: "lang=en" }, parent: { postMessage: (m: (typeof poslano)[number]) => poslano.push(m) }, __trText: () => "bed",
+      __vidyKvartiry: { has: () => true, state: () => ({ open: false }), close: () => {}, open: () => {} } };
+    const stranica = { window: win, document: doc, location: { origin: "x", search: "" }, addEventListener: () => {}, setInterval: (f: () => void) => tiki.push(f), requestAnimationFrame: () => 0, LANG: "en",
+      MASK: () => ({ hideShops: true }), allVariants: () => [variant], sceneModule: () => new Promise(() => {}), rtMeshes: () => new Promise(() => {}), roomIdOf: () => "bedroom-1", vwOpenVariant: () => {}, vwMode: () => {},
+      vwItemAt: () => ({}), skuOf: () => ({ url }), D: { apartment_rooms: [{ id: "bedroom-1", kind: "bedroom", area_m2: 12 }] }, items: [], cur: -1, baseRole: (r: string) => r.replace(/\s+\d+$/, ""),
+      itemName: (s: { name: string }) => s.name, toCard: (n: number) => n, VW: { sel: 0 } };
+    new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
+    tiki.forEach((f) => f());
+    expect(poslano.find((m) => m.type === "dannye")!.d!.komnaty[0]!.predmety[0]).toMatchObject({ url: "https://shop.example/bed", shop: "" });
+    expect(knopka).toMatchObject({ textContent: "To the shop ↗", hidden: false });
+    url = ""; tiki.forEach((f) => f());
+    expect(knopka!.hidden).toBe(true);
+  });
+
   it("боевой тур на EN: тип товара в колонке переведён; выделение предмета оболочка узнаёт и при появлении, и при снятии", () => {
     type Soob = { type: string; open?: boolean; d?: { komnaty: { predmety: unknown[] }[] } };
     const poslano: Soob[] = [];
