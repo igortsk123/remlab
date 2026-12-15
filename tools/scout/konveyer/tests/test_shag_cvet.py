@@ -67,8 +67,15 @@ def test_sdvig_neutral_model_not_hue_limited():
 
 
 def test_sdvig_lightness_capped():
-    sh, fl = S.ogranichit_sdvig(_lab(90, 0, 0), _lab(50, 0, 0))
-    assert sh[0] == S.DEFAULTS['dl_max'] and 'светлота' in fl
+    sh, fl = S.ogranichit_sdvig(_lab(95, 0, 0), _lab(45, 0, 0))
+    assert sh[0] == S.DEFAULTS['dl_max_vverh'] and 'светлота' in fl
+    sh, fl = S.ogranichit_sdvig(_lab(50, 0, 0), _lab(90, 0, 0))     # темнить по-прежнему не больше 16
+    assert sh[0] == -S.DEFAULTS['dl_max'] and 'светлота' in fl
+
+
+def test_sdvig_pochti_chernaya_seraya_dohodit_do_foto():
+    sh, fl = S.ogranichit_sdvig(_lab(45, 0, 1), _lab(12, 1, 0))     # тумба 072640: генератор покрасил серое почти чёрным (15.12)
+    assert abs(sh[0] - 33) < 1e-6 and 'светлота' not in fl
 
 
 # ───────────── светлая ткань: решает глаз, не брак ─────────────

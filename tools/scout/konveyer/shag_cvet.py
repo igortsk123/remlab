@@ -43,7 +43,8 @@ DEFAULTS = {
     'sat_max': 1.5,         # множитель насыщенности (хроматичность цели / хроматичность модели) ≤ 1,5
     'hue_max_deg': 15.0,    # сдвиг тона ≤ 15°
     'chroma_min': 8.0,      # у почти серого тон не определён — ограничение тона и множителя не применяется
-    'dl_max': 16.0,         # сдвиг светлоты материала не больше (как у color_fidelity)
+    'dl_max': 16.0,         # сдвиг светлоты материала вниз не больше (как у color_fidelity)
+    'dl_max_vverh': 40.0,   # вверх — до 40, как `sdvig_l_rovnaya` пути по главному цвету: генератор красит серое почти чёрным, нужно 20–36 (13.12, 15.12)
     'ab_max': 30.0,         # и сдвиг a*, b*
     'min_px': 120,          # меньше точек части в кадре — «не проверено»
     'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
@@ -127,7 +128,7 @@ def ogranichit_sdvig(target, model, P: dict | None = None) -> tuple[np.ndarray, 
     t, m = np.asarray(target, float), np.asarray(model, float)
     d = t - m
     flags = []
-    dl = float(np.clip(d[0], -P['dl_max'], P['dl_max']))
+    dl = float(np.clip(d[0], -P['dl_max'], max(P['dl_max'], P['dl_max_vverh'])))
     if abs(dl - d[0]) > 1e-6:
         flags.append('светлота')
     ab = np.clip(d[1:], -P['ab_max'], P['ab_max'])
