@@ -275,7 +275,8 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
             sku = x['sku']
             key = (str(sku.get('sid') or ''), sha_of(str(sku.get('msid') or '')))
             card = waiting.setdefault(key, {'sid': key[0], 'sha': key[1], 'msid': sku.get('msid'), 'role': x.get('role'),
-                                            'name': sku.get('name'), 'img': sku.get('img'), 'variants': []})
+                                            'name': sku.get('name'), 'img': sku.get('img'), 'tint': sku.get('tint'), 'yaw': sku.get('yaw'),
+                                            'variants': []})
             card['variants'].append(vid)
         if not bad:
             state[vid] = copy.deepcopy(v)
