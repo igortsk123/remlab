@@ -484,6 +484,7 @@ def test_ustanovka_na_clore_ne_proshla_chasti_zhdut_salad(tmp_path):
     t, stroki = _tovar(tmp_path), []
     kont = _kont(tmp_path, chasti_zapusk=NeStavitsya(), koshelek_clore=5.0, stroka_direktoru=stroki.append)
     r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))[t.nomer]
+    assert r.chisla['zhdut_salad'] is True, r.chisla
     assert r.status == 'ne_provereno' and 'части ждут Salad' in r.prichina and r.prichina.count('ждёт ресурса') == 1 and r.dollary_clore == 0.11, r
     assert len(stroki) == 1 and 'части ждут Salad' in stroki[0] and 'товаров 1' in stroki[0], stroki
 

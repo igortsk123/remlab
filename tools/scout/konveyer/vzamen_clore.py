@@ -69,7 +69,6 @@ def _zapisat(kontekst, log, stroka: str) -> None:
 
 # у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
 KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
-ZHDUT_SALAD = 'части ждут Salad'                         # слова шага частей, по ним решаем
 # подменный драйвер в dop — ключ у каждого шага свой: clore_v_pasporta подменяет `zapusk` (формы из готовых файлов), а части идут на настоящем Salad
 KRYUKI = {'gen': 'zapusk', 'forma_t2': 'zapusk', 'chasti': 'chasti_zapusk'}
 
@@ -135,9 +134,9 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> di
         otvet[t.nomer] = n
     zameneny = [otvet[t.nomer] for t in idut if otvet[t.nomer].chisla.get('vzamen')]
     usd_z = sum(r.dollary_clore for r in zameneny)
-    ne_vstali = [r for r in zameneny if ZHDUT_SALAD in str(r.prichina)]
+    ne_vstali = [r for r in zameneny if r.chisla.get('zhdut_salad')]
     if ne_vstali:
-        stroka = f'❗ {ZHDUT_SALAD}: установка на Clore не прошла (GitHub, HF или PyG) — товаров {len(ne_vstali)}; папка {kontekst.papka_progona}'
+        stroka = f'❗ {PM.ZHDUT_SALAD}: установка на Clore не прошла (GitHub, HF или PyG) — товаров {len(ne_vstali)}; папка {kontekst.papka_progona}'
         _zapisat(kontekst, log, stroka)
         net = soobschit(dop, stroka)
         if net:

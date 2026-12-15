@@ -207,6 +207,7 @@ OTKAZY: list = []                   # (команда, причина) за пр
 _TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
 NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
 NE_POGASHENA = 'гашение группы не подтверждено'      # единственный источник этих слов; код решает по chisla['ne_pogashena'] (директор 15.12)
+ZHDUT_SALAD = 'части ждут Salad'                          # слова для человека; код решает по chisla['zhdut_salad']
 
 
 def ne_pogashena(kontekst, gde: str, kryuk: str = 'zapusk') -> None:

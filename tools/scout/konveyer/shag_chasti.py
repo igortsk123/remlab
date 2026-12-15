@@ -338,7 +338,7 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
             else:
                 pr = f'пачка PartLLM вышла с ошибкой, по товару ответа нет: {(vyvod[-1] if vyvod else "вывода нет")[:150]}'
         if ne_vstala and pr == 'PartLLM не отдал метки':
-            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], pripiska, chto='установка на Clore не прошла — части ждут Salad', chisla=chisla, vremya_s=vremya, **dengi)
+            res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], pripiska, chto=f'установка на Clore не прошла — {PMG.ZHDUT_SALAD}', chisla={**chisla, 'zhdut_salad': True}, vremya_s=vremya, **dengi)
         elif zhdat is not None and pr == 'PartLLM не отдал метки':
             res[x['tovar'].nomer] = _zhdet_mashinu(x['tovar'], x['sha'], zhdat, chisla=chisla, vremya_s=vremya, **dengi)
         elif pr:
