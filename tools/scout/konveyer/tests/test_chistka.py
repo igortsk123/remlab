@@ -82,9 +82,41 @@ def test_vozvrat_cepochkoj(tmp_path):
 
 def test_brak_bez_fajla_idyot_s_predydushchim_i_povtor_pust(tmp_path):
     vyzovy, est, _p = _progon(tmp_path, bez_fajla=('cvet',), dop={'peredelka': False})
-    assert vyzovy == PORYADOK and 'glb_forma' not in est and 'glb' in est
+    assert vyzovy == PORYADOK and 'glb_forma' in est and 'glb' in est          # цвет не прошёл — его вход glb_forma остаётся (otvet-69 п.4)
     vyzovy, _e, _p = _progon(tmp_path, bez_fajla=('cvet',), dop={'peredelka': False})
     assert vyzovy == []
+
+
+def test_potrebitel_ne_proshyol_vhod_ne_ubiraem():
+    """Шаг цвета «ждёт ресурса» / брак / не запускался: его вход `glb_forma` чистка не трогает, а вход прошедших потребителей — убирает."""
+    cfg = _cfg()
+    proshli = {i: {'imya': i, 'status': 'proshla'} for i in PORYADOK}
+    assert CH.potrebiteli_proshli(proshli, cfg, 'glb_forma') and CH.potrebiteli_proshli(proshli, cfg, 'glb_cvet')
+    for status in ('ne_provereno', 'ne_proshla'):
+        zapisi = {**proshli, 'cvet': {'imya': 'cvet', 'status': status}}
+        assert not CH.potrebiteli_proshli(zapisi, cfg, 'glb_forma'), status          # цвет читает glb_forma
+        assert CH.potrebiteli_proshli(zapisi, cfg, 'glb_cvet')                        # glb_cvet читает upak — он прошёл
+    assert not CH.potrebiteli_proshli({i: z for i, z in proshli.items() if i != 'cvet'}, cfg, 'glb_forma')   # цвет не запускался
+
+
+def test_conveyor_check_vhod_ubran_a_potrebitel_ne_proshyol(tmp_path):
+    import json  # noqa: PLC0415
+
+    from tools.ops import conveyor_check as CC  # noqa: PLC0415
+    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+
+    def pasport(imya, cvet):
+        papka = tmp_path / 'k5-s1' / imya
+        papka.mkdir(parents=True)
+        shagi = [{'imya': 'forma', 'status': 'proshla', 'ubrano': ['glb_forma']}] + [{'imya': i, 'status': 'proshla'} for i in ('chasti', 'dozalivka', 'upak', 'list')]
+        shagi.append({'imya': 'cvet', 'status': cvet})
+        (papka / 'pasport.json').write_text(json.dumps({'nomer': '1:' + imya, 'shagi': shagi}), encoding='utf-8')
+
+    pasport('a', 'proshla')
+    assert CC.vhod_ubran_potrebitel_ne_proshyol(repo, str(tmp_path)) == []
+    pasport('b', 'ne_provereno')
+    r = CC.vhod_ubran_potrebitel_ne_proshyol(repo, str(tmp_path))
+    assert len(r) == 1 and r[0].startswith('вход убран, а шаг-потребитель не прошёл: 1 (паспортов просмотрено 2)') and 'cvet' in r[0], r
 
 
 def test_chuzhoj_i_izmenyonnyj_fajl_ne_trogaem(tmp_path):

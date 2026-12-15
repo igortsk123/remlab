@@ -292,6 +292,50 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     return bez_do + out
 
 
+def vhod_ubran_potrebitel_ne_proshyol(root: str, baza: str | None = None) -> list:
+    """Паспорт, где файл убран чисткой (`ubrano`), а шаг, читающий его (`vhod` в shagi*.json конвейера), не прошёл (otvet-69 п.4): переделке шага входа не будет
+    («нет входа glb_forma»). Паспорта — `<baza>/<kN…>/[<папка>/]<товар>/pasport.json`; шаги конвейера — `shagi.json` (k1) или `shagi-<kN>.json`. Нет папки — сверять нечего."""
+    baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
+    if not os.path.isdir(baza):
+        return []
+    papka_shagov = os.path.join(root, 'tools/scout/konveyer')
+    chitayut = {}
+
+    def kto_chitaet(k):
+        if k not in chitayut:
+            try:
+                with open(os.path.join(papka_shagov, 'shagi.json' if k == 'k1' else f'shagi-{k}.json'), encoding='utf-8') as f:
+                    cfg = json.load(f)
+            except (OSError, ValueError):
+                cfg = {}
+            tab = {}
+            for s in cfg.get('poryadok') or []:
+                for fajl in ((cfg.get('shagi') or {}).get(s) or {}).get('vhod') or []:
+                    if isinstance(fajl, str):
+                        tab.setdefault(fajl, []).append(s)
+            chitayut[k] = tab
+        return chitayut[k]
+
+    vsego, plohie = 0, []
+    for p in glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')):
+        m = re.match(r'k\d+', os.path.relpath(p, baza))
+        try:
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not m or not isinstance(d, dict):
+            continue
+        vsego += 1
+        zapisi = {z.get('imya'): z for z in d.get('shagi') or [] if isinstance(z, dict)}
+        for z in zapisi.values():
+            for fajl in z.get('ubrano') or []:
+                ne_proshli = [s for s in kto_chitaet(m.group(0)).get(fajl, []) if (zapisi.get(s) or {}).get('status') != 'proshla']
+                if ne_proshli:
+                    plohie.append(f'{d.get("nomer")}: {fajl} убран, {"/".join(ne_proshli)} не прошёл')
+    return [f'вход убран, а шаг-потребитель не прошёл: {len(plohie)} (паспортов просмотрено {vsego}); например {"; ".join(plohie[:3])}'] if plohie else []
+
+
 def dorogi_bez_vhodov(root: str) -> list:
     """Дорога «несколько фото» без входов: в настройках запуска конвейера (`konvejery.json` → `nastrojki`) нет `mv_vhody` — новый товар с двумя фото уйдёт по
     одному или встанет на генерации (15.12, к2: генератор настроек выбрасывал ключ). Где файлов настроек нет (CI) — нечего сверять."""
@@ -485,6 +529,8 @@ def main(argv: list) -> int:
     for f in fails:
         print('FAIL ' + f)
     for w in papki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
+        print('❗ ' + w)
+    for w in vhod_ubran_potrebitel_ne_proshyol(root):                       # тоже состояние машины: чистка убрала вход шагу, который ещё не прошёл
         print('❗ ' + w)
     for w in dorogi_bez_vhodov(root):                                        # тоже состояние машины: настройки запуска лежат в журналах
         print('❗ ' + w)

@@ -1,6 +1,7 @@
 """Чистка промежуточных сеток товара после листа — общее правило конвейеров (директор 12.12, T-20261212-12). Что убирать — `rules/konveyer-hranenie.json`.
 
-Убираются только выходы БЕСПЛАТНЫХ шагов (`mashina: false`, 0 долл.) из списка `ubirat`, и только когда лист товара построен и ни один шаг не «не проверен».
+Убираются только выходы БЕСПЛАТНЫХ шагов (`mashina: false`, 0 долл.) из списка `ubirat`, и только когда лист товара построен, ни один шаг не «не проверен»
+и каждый шаг, читающий этот файл (`vhod`), прошёл (`potrebiteli_proshli`).
 Платное (`glb_syroy`, краска на машине), итог (`glb`, `glb_tel`), лист и вырезка остаются. Удаляется только файл внутри папки товара в папке прогона, не ссылка,
 с тем же sha, что в паспорте. В записи шага паспорта — `ubrano: [имена]`: отсутствие такого файла не повод пересчитывать. Понадобился как вход (сменился
 следующий шаг) — файл делается заново тем же бесплатным шагом (`vernut`). Выключить на прогон: dop `chistka: false`."""
@@ -29,11 +30,23 @@ def mozhno(pas, cfg: dict, P: dict) -> bool:
     return all(i in cfg['poryadok'] and zapisi.get(i, {}).get('status') == 'proshla' and pas.vyhod_na_meste(i) for i in P['posle_shagov'])
 
 
+def potrebiteli(cfg: dict, imya: str) -> list:
+    """Шаги порядка, у которых файл `imya` — в `vhod` (shagi.json)."""
+    return [s for s in cfg['poryadok'] if imya in ((cfg['shagi'].get(s) or {}).get('vhod') or [])]
+
+
+def potrebiteli_proshli(zapisi: dict, cfg: dict, imya: str) -> bool:
+    """Файл можно убрать, только когда каждый шаг, который его читает, прошёл (otvet-69 п.4: брак цвета без файла шёл дальше с предыдущим, чистка убирала `glb_forma`,
+    а переделке цвета входа не было — «нет входа glb_forma»). «Ждёт ресурса», «не проверен», брак и «не запускался» — файл остаётся."""
+    return all((zapisi.get(s) or {}).get('status') == 'proshla' for s in potrebiteli(cfg, imya))
+
+
 def ubrat(pas, papka_progona: str, cfg: dict, P: dict | None = None) -> int:
     """→ освобождено байт."""
     P = P or pravila()
     if not mozhno(pas, cfg, P):
         return 0
+    zapisi = {z['imya']: z for z in pas.d['shagi']}
     tovar = os.path.realpath(pas.papka)
     if not _vnutri(tovar, os.path.realpath(papka_progona)):
         return 0
@@ -43,7 +56,7 @@ def ubrat(pas, papka_progona: str, cfg: dict, P: dict | None = None) -> int:
         besplatno = sh is not None and not sh.get('mashina') and not z.get('dollary')
         for imya, (put, sha) in (z.get('vyhod') or {}).items():
             p = pas.abs_put(put)
-            po_fajlu.setdefault(os.path.realpath(p), []).append((z, imya, sha, p, besplatno and imya in P['ubirat']))
+            po_fajlu.setdefault(os.path.realpath(p), []).append((z, imya, sha, p, besplatno and imya in P['ubirat'] and potrebiteli_proshli(zapisi, cfg, imya)))
     udalit = []
     for real, ssylki in po_fajlu.items():
         _z, _imya, sha, p, _m = ssylki[0]
