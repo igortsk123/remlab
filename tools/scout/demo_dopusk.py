@@ -172,8 +172,9 @@ def lanes(data: dict) -> list:
 
 
 def lane_brak(data: dict, rejected) -> list:
-    """Всё забракованное, что ещё предлагается гостю на замену."""
+    """Всё забракованное, что ещё предлагается гостю: ленты замен, каталоги комнат и комплекты."""
     rows = [p for box, role in lanes(data) for p in box[role]] + list(data.get('sofa_feed') or [])
+    rows += [p for kit in data.get('sets') or [] for p in (kit.get('roles') or {}).values()]
     return [p for p in rows if is_brak(p, rejected)]
 
 
@@ -369,8 +370,11 @@ def check(path: str) -> int:
         return 1
     left = lane_brak(data, rejected)
     if left:
-        print(f'demo_dopusk: ОТКАЗ — в лентах замен забракованное: {len(left)} (например {left[0].get("sid")}); пересобрать /demo')
+        print(f'demo_dopusk: ОТКАЗ — в лентах замен и комплектах забракованное: {len(left)} (например {left[0].get("sid")}); пересобрать /demo')
         return 1
+    blind = sum(1 for kit in data.get('sets') or [] for p in (kit.get('roles') or {}).values() if not p.get('sid'))
+    if blind:
+        print(f'demo_dopusk: ВНИМАНИЕ — в комплектах товаров без кода: {blind}, брак в них не проверен')
     for vid, x, why in bad[:20]:
         print(f'demo_dopusk: {vid}: {x.get("role")} {x["sku"].get("sid")} — {why}')
     if bad:

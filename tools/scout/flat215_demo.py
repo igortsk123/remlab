@@ -2399,7 +2399,9 @@ def build() -> dict:
             roles[role] = {'name': _PN.name_of(f"{it['mid']}_{it['eid']}" if it.get('mid') and it.get('eid') else None, it.get('name')),
                            'w': it.get('w'), 'd': it.get('d'),
                            'h': it.get('h'), 'price': _price(it)[0], 'img': it.get('img'),
-                           'url': it.get('url'), 'shop': it.get('shop')}
+                           'url': it.get('url'), 'shop': it.get('shop'),
+                           # код товара — чтобы --check ворот допуска видел брак и в комплектах (`demo_dopusk.lane_brak`)
+                           'sid': (f"{it['mid']}_{it['eid']}" if it.get('mid') and it.get('eid') else None)}
         if roles:
             product_sets.append({'id': f'kit{n}', 'title': f'Комплект {BANKS.index(n) + 1}',
                                  'roles': roles,
