@@ -340,9 +340,10 @@ describe("слой показа /try", () => {
   });
 
   it("EN: ссылка в списке замены подписана «To the shop», как остальные кнопки, а не «To shop» словаря страницы", () => {
-    const stroka = c.vid.split("\n").find((s) => s.includes("'To the shop'; });"))!;
+    const stroka = c.vid.split("\n").find((s) => s.includes("function kakKnopki("))!;
     const ssylki = [{ textContent: "To shop" }, { textContent: "Replace" }];
-    new Function("PO_EN", "document", stroka)(true, { querySelectorAll: () => ssylki });
+    (new Function("document", `${stroka}\nreturn kakKnopki;`)({ querySelectorAll: () => ssylki }) as () => void)();
+    expect(c.vid).toContain("new window.MutationObserver(kakKnopki)");
     expect(ssylki.map((a) => a.textContent)).toEqual(["To the shop", "Replace"]);
   });
 

@@ -180,6 +180,9 @@
   var PO_EN = q.get('lang') === 'en';
   // EN: магазин не называем, но ссылку даём и в списке замены, и в подсказках предмета (владелец 14.12, TG 3472)
   if (PO_EN && typeof window.itemUrl === 'function') window.itemUrl = function (p) { return String((p && p.url) || ''); };
+  // переводчик страницы подписывает эту ссылку «To shop» — держим «To the shop», как на остальных кнопках
+  function kakKnopki() { document.querySelectorAll('a.mini.link').forEach(function (a) { if (a.textContent === 'To shop') a.textContent = 'To the shop'; }); }
+  if (PO_EN && window.MutationObserver) new window.MutationObserver(kakKnopki).observe(document.body, {childList: true, subtree: true, characterData: true});
   function vProgulke() {
     return okno() && typeof VW !== 'undefined' && VW.mode === 'walk' && !!kadr && kadr.el.isConnected && !!kadr.el.clientWidth &&
       typeof LIVE !== 'undefined' && LIVE.state === 'ready' && !!LIVE.scene;
@@ -295,7 +298,6 @@
       if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
     });
     knopki();
-    if (PO_EN) document.querySelectorAll('a.mini.link').forEach(function (a) { if (a.textContent === 'To shop') a.textContent = 'To the shop'; });
     progulka(top);
     var zum = document.getElementById('pokazZum');
     if (zum && zum.hidden === top) zum.hidden = !top;
