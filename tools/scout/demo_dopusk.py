@@ -8,11 +8,13 @@
 
 Набор с непроверенным предметом не выходит: вместо него — последний допущенный набор (`demo-dopushcheny-nabory.json`), нет
 такого — прежний или новый без непроверенных предметов (место пустое, ❗). Списка нет или он не читается — сборка и выкладка
-останавливаются, на сайте остаётся живая версия. Ленты замен и комплекты-карточки этим правилом не проверяются.
+останавливаются, на сайте остаётся живая версия. В лентах замен, каталогах комнат и комплектах список не требуется —
+оттуда убирается только брак из журнала решений; сколько там моделей без глаза, идёт строкой в обход.
 
   demo_dopusk.py --check <demo-data.json>     # перед выкладкой: код 1 — есть недопущенное
   demo_dopusk.py --posev <demo-data.json>     # первый посев списка и наборов (поверх существующего списка — отказ)
   demo_dopusk.py --godno <sid> [<sid>…]       # после «годен» глаза: предмет из «ждут глаза» — в список
+  demo_dopusk.py --posev-lenty <demo-data.json>  # база «что уже было в лентах» для счёта новых моделей
 """
 import copy
 import hashlib
@@ -79,9 +81,14 @@ def load_rejected() -> frozenset:
         return frozenset(MD.load(with_db=False))
 
 
+def is_brak(sku: dict, rejected) -> bool:
+    """Одна проверка брака для наборов, лент и комплектов: по товару или по модели, которую он показывает."""
+    return any(s and s.replace('_', ':', 1) in rejected for s in (str(sku.get('sid') or ''), str(sku.get('msid') or '')))
+
+
 def verdict(sku: dict, allowed: set, rejected, sha_of=model_sha) -> str | None:
     sid, msid = str(sku.get('sid') or ''), str(sku.get('msid') or '')
-    if any(s and s.replace('_', ':', 1) in rejected for s in (sid, msid)):
+    if is_brak(sku, rejected):
         return BRAK
     if not sid or (sid, sha_of(msid)) not in allowed:
         return NEW
@@ -155,6 +162,99 @@ def substitute(field: str, x: dict, base: dict, pool: list, available) -> dict |
         if k in out and y.get(k) is not None:
             out[k] = y[k]
     return out
+
+
+def lanes(data: dict) -> list:
+    """[(контейнер, роль)] всех лент замен: `feeds` и каталоги комнат (`<тип>_catalog`)."""
+    boxes = [data.get('feeds') or {}] + [c['roles'] for k, c in data.items()
+                                          if k.endswith('_catalog') and isinstance(c, dict) and isinstance(c.get('roles'), dict)]
+    return [(box, role) for box in boxes for role in list(box)]
+
+
+def lane_brak(data: dict, rejected) -> list:
+    """Всё забракованное, что ещё предлагается гостю на замену."""
+    rows = [p for box, role in lanes(data) for p in box[role]] + list(data.get('sofa_feed') or [])
+    return [p for p in rows if is_brak(p, rejected)]
+
+
+def clean_lanes(data: dict, rejected) -> list:
+    """Брак из лент, каталогов и комплектов вон (меняет `data`); → строки журнала."""
+    shown = lane_brak(data, rejected) + [x['sku'] for v in data.get('variants') or [] for f in FIELDS for x in v.get(f) or []
+                                         if x.get('sku') and is_brak(x['sku'], rejected)]
+    if not shown:
+        return []
+    urls = {p.get('url') for p in shown if p.get('url')}         # у товара комплекта нет sid — узнаём по ссылке
+    removed = {p.get('sid') for p in lane_brak(data, rejected)}
+    for box, role in lanes(data):
+        box[role] = [p for p in box[role] if not is_brak(p, rejected)]
+        if not box[role] and box is data.get('feeds'):
+            del box[role]
+    if 'sofa_feed' in data:
+        data['sofa_feed'] = [p for p in data['sofa_feed'] if not is_brak(p, rejected)]
+    kits, fixed, dropped = [], 0, 0
+    for kit in data.get('sets') or []:
+        ok = True
+        for role, p in list((kit.get('roles') or {}).items()):
+            if p.get('url') not in urls and not is_brak(p, rejected):
+                continue
+            # замена — ближайший не шире из очищенной ленты; нет такого — комплект не показываем (без дивана он не комплект)
+            pool = [c for c in (data.get('feeds') or {}).get(role.split(' ')[0]) or []
+                    if c.get('img') and c.get('url') not in urls and (c.get('w') or 0) <= (p.get('w') or 0)]
+            if not pool:
+                ok = False
+                break
+            kit['roles'][role] = dict(max(pool, key=lambda c: c.get('w') or 0))
+            fixed += 1
+        if ok:
+            kit['sum'] = sum((p.get('price') or 0) for p in kit['roles'].values())
+            kits.append(kit)
+        else:
+            dropped += 1
+    if 'sets' in data:
+        data['sets'] = kits
+    return [f'DIGEST:/demo: из лент замен убрано забракованного: {len(removed)}; в комплектах заменено {fixed}, комплектов снято {dropped}']
+
+
+def baseline_path() -> str:
+    return _path('DEMO_DOPUSK_LENTA', os.path.join(HERE, '..', '..', 'data', 'demo', 'lenta-do-1412.json'))
+
+
+def lane_models(data: dict, sha_of=model_sha) -> dict:
+    """{(модель, sha): [товары]} — модели, которые можно поставить заменой."""
+    out, shas = {}, {}
+    for box, role in lanes(data):
+        for p in box[role]:
+            msid = str(p.get('msid') or '')
+            if not msid:
+                continue
+            if msid not in shas:
+                shas[msid] = sha_of(msid)
+            if shas[msid] != '-':
+                out.setdefault((msid, shas[msid]), []).append(str(p.get('sid') or ''))
+    return out
+
+
+def new_in_lanes(data: dict, allowed: set, sha_of=model_sha) -> str:
+    """Строка обхода: сколько моделей в лентах не смотрел глаз (сверх того, что было в лентах до 14.12)."""
+    old = {tuple(r) for r in _read(baseline_path(), {}).get('models', [])}
+    n = sum(1 for (msid, sha), sids in lane_models(data, sha_of).items()
+            if (msid, sha) not in old and not any((sid, sha) in allowed for sid in sids))
+    return f'DIGEST:новых моделей в лентах: {n}' + (' (не смотрены глазом; сверх ленты до 14.12)' if old else
+                                                    ' (не смотрены глазом; базы ленты до 14.12 нет — это все)')
+
+
+def seed_lanes(path: str) -> int:
+    if os.path.exists(baseline_path()):
+        print(f'demo_dopusk: база ленты уже есть ({baseline_path()}) — посев не повторяется')
+        return 1
+    with open(path, encoding='utf-8') as f:
+        models = sorted(lane_models(json.load(f)))
+    os.makedirs(os.path.dirname(baseline_path()), exist_ok=True)
+    _AIO.write_json(baseline_path(), {'_about': 'Модели (модель, sha), что уже были в лентах замен до пересборки 14.12 18:12: в счёте '
+                                               '«новых моделей в лентах» не идут. Глазом они НЕ приняты — это не список допущенных.',
+                                      'models': [list(m) for m in models]}, ensure_ascii=False, indent=1)
+    print(f'demo_dopusk: база ленты — моделей {len(models)}')
+    return 0
 
 
 def has_sofa(v: dict) -> bool:
@@ -246,7 +346,9 @@ def apply(data: dict, prev: dict | None, **kw) -> list:
     """Шаг сборки витрины: ворота + запись допущенных наборов и очереди глаза. Нет списка — `NoList` (сборка падает)."""
     allowed, rejected = load_list(), load_rejected()
     state = _read(state_path(), {})
+    lane_lines = clean_lanes(data, rejected)
     waiting, lines = gate(data, prev, allowed, rejected, state, **kw)
+    lines = lane_lines + lines + [new_in_lanes(data, allowed, kw.get('sha_of', model_sha))]
     os.makedirs(os.path.dirname(state_path()), exist_ok=True)
     _AIO.write_json(state_path(), state, ensure_ascii=False, indent=1)
     _AIO.write_json(wait_path(), list(waiting.values()), ensure_ascii=False, indent=1)
@@ -263,6 +365,10 @@ def check(path: str) -> int:
         bad = [(v.get('id'), x, why) for v in data['variants'] for _, x, why in bad_items(v, allowed, rejected)]
     except Exception as e:  # noqa: BLE001 — закрыто при сбое
         print(f'demo_dopusk: ОТКАЗ — {e if isinstance(e, NoList) else repr(e)[:200]}')
+        return 1
+    left = lane_brak(data, rejected)
+    if left:
+        print(f'demo_dopusk: ОТКАЗ — в лентах замен забракованное: {len(left)} (например {left[0].get("sid")}); пересобрать /demo')
         return 1
     for vid, x, why in bad[:20]:
         print(f'demo_dopusk: {vid}: {x.get("role")} {x["sku"].get("sid")} — {why}')
@@ -318,6 +424,8 @@ def main(argv: list) -> int:
         return check(argv[1])
     if len(argv) == 2 and argv[0] == '--posev':
         return seed(argv[1])
+    if len(argv) == 2 and argv[0] == '--posev-lenty':
+        return seed_lanes(argv[1])
     if len(argv) >= 2 and argv[0] == '--godno':
         return approve(argv[1:])
     print(__doc__)

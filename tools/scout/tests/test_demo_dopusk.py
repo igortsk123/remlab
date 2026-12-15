@@ -36,6 +36,37 @@ SHA = {'1_old': 'aaa', '1_new': 'bbb', '1_lamp': 'ccc'}
 ALLOWED = {('1_old', 'aaa'), ('1_lamp', 'ccc')}
 
 
+def lenta():
+    """Ленты, каталог спальни и комплекты с одним забракованным диваном (1:bad)."""
+    p = lambda sid, w, **k: dict({'sid': sid, 'msid': sid, 'w': w, 'url': 'u/' + sid, 'img': 'i', 'price': w}, **k)
+    kit = lambda *rows: {'roles': {r: {'w': c['w'], 'url': c['url'], 'price': c['price']} for r, c in rows}, 'sum': 0}
+    bad, small, big = p('1_bad', 190), p('1_fit', 180), p('1_big', 240)
+    bed = p('1_bedbad', 160)
+    return {'feeds': {'диван': [bad, small, big], 'стул': [p('1_other', 40, msid='1_bad')]}, 'sofa_feed': [bad, small, big],
+            'bedroom_catalog': {'roles': {'кровать': [bed]}},
+            'sets': [kit(('диван', bad), ('стул', p('1_x', 40))), kit(('кровать', bed)), kit(('диван', big))], 'variants': []}
+
+
+D_BAD = {'1:bad', '1:bedbad'}
+d = lenta()
+lines = D.clean_lanes(d, D_BAD)
+ok([x['sid'] for x in d['feeds']['диван']] == ['1_fit', '1_big'] and [x['sid'] for x in d['sofa_feed']] == ['1_fit', '1_big'],
+   'забракованного нет в ленте и в ленте диванов')
+ok('стул' not in d['feeds'] and d['bedroom_catalog']['roles']['кровать'] == [], 'брак по модели; каталог комнаты тоже чистится')
+ok([sorted(k['roles']) for k in d['sets']] == [['диван', 'стул'], ['диван']] and d['sets'][0]['roles']['диван']['url'] == 'u/1_fit'
+   and d['sets'][0]['sum'] == 220, 'комплект: замена не шире; без замены комплект снят; сумма пересчитана')
+ok('убрано забракованного: 3' in lines[0] and not D.lane_brak(d, D_BAD), 'строка журнала и чисто после')
+ok(D.clean_lanes(lenta(), frozenset()) == [], 'брака нет — ничего не трогаем')
+sha = lambda m: '-' if m == '1_big' else 's'
+os.environ['DEMO_DOPUSK_LENTA'] = os.path.join(tempfile.mkdtemp(), 'lenta.json')
+ok('новых моделей в лентах: 1 ' in D.new_in_lanes(d, set(), sha) and 'базы ленты' in D.new_in_lanes(d, set(), sha),
+   'без базы считаются все модели без глаза (товары без модели не в счёт)')
+ok('новых моделей в лентах: 0 ' in D.new_in_lanes(d, {('1_fit', 's')}, sha), 'допущенная модель — не новая')
+with open(os.environ['DEMO_DOPUSK_LENTA'], 'w', encoding='utf-8') as f:
+    json.dump({'models': [['1_fit', 's']]}, f)
+ok('новых моделей в лентах: 0 ' in D.new_in_lanes(d, set(), sha), 'бывшая в ленте до 14.12 — не новая')
+
+
 def gate(new, prev=None, rejected=frozenset(), state=None, sha=SHA, available=lambda s: True):
     state = {} if state is None else state
     waiting, lines = D.gate(new, prev, ALLOWED, rejected, state, sha_of=lambda m: sha.get(m, '-'), available=available)
