@@ -630,7 +630,7 @@ ok('заказан открытый образ, а не закрытый 17 ГБ
 
 stroki_ust = [s for s in skript.decode().splitlines() if 'pip install' in s and '--no-deps' not in s and not s.startswith('#')]
 ok('каждая установка пакетов — с файлом ограничений (версии образа Salad), torch — тот же, что в базовом образе',
-   len(stroki_ust) == 3 and all('-c "$OGR"' in s for s in stroki_ust) and b'transformers==4.57.3' in skript
+   len(stroki_ust) == 3 and all('-c "$OGR"' in s for s in stroki_ust) and b'transformers==4.57.3' in skript and b'spconv-cu120==2.3.6' in skript
    and f"torch=={baza['obraz'].split(':')[1].split('-')[0]} ".encode() in skript, stroki_ust)
 
 
