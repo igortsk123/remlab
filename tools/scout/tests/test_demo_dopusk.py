@@ -56,6 +56,8 @@ ok('стул' not in d['feeds'] and d['bedroom_catalog']['roles']['кроват�
 ok([sorted(k['roles']) for k in d['sets']] == [['диван', 'стул'], ['диван']] and d['sets'][0]['roles']['диван']['url'] == 'u/1_fit'
    and d['sets'][0]['sum'] == 220, 'комплект: замена не шире; без замены комплект снят; сумма пересчитана')
 ok('убрано забракованного: 3' in lines[0] and not D.lane_brak(d, D_BAD), 'строка журнала и чисто после')
+only_kit = {'feeds': {}, 'sets': [{'roles': {'диван': {'sid': '1_bad', 'url': 'u/x'}}}]}
+ok([p['sid'] for p in D.lane_brak(only_kit, D_BAD)] == ['1_bad'], 'брак только в комплекте — --check его видит')
 ok(D.clean_lanes(lenta(), frozenset()) == [], 'брака нет — ничего не трогаем')
 sha = lambda m: '-' if m == '1_big' else 's'
 os.environ['DEMO_DOPUSK_LENTA'] = os.path.join(tempfile.mkdtemp(), 'lenta.json')
