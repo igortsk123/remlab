@@ -182,6 +182,10 @@ put(env['DEMO_DOPUSK_WAIT'], [{'sid': '1_new', 'sha': '-', 'role': 'стелла
 ok(run('--godno', '1_нет').returncode == 1, '«годен» чужому артикулу — отказ')
 ok(run('--godno', '1_new').returncode == 0 and run('--check', dd).returncode == 0, 'после «годен» предмет проходит')
 
+put(dd, {**data(item('1_new')), 'sets': [{'roles': {'диван': {'w': 1}}}]})
+r = run('--check', dd)
+ok(r.returncode == 1 and 'без кода' in r.stdout, 'товар комплекта без кода — отказ: брак в нём не проверить')
+
 publish = open(os.path.join(SCOUT, 'publish_demo.sh'), encoding='utf-8').read()
 ok('demo_dopusk.py" --check' in publish, 'выкладка /demo зовёт проверку')
 build = open(os.path.join(SCOUT, 'flat215_demo.py'), encoding='utf-8').read()
