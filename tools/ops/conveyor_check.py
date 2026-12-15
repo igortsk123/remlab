@@ -245,6 +245,8 @@ def dorogi_bez_vhodov(root: str) -> list:
         konvejery = json.load(f)['konvejery']
     out = []
     for k in konvejery:
+        if 'mv' not in (k.get('dorogi') or ['mv']):                 # дорога не объявлена — входов ей не нужно
+            continue
         for put in sorted(x for maska in k.get('nastrojki') or [] for x in glob.glob(os.path.expanduser(maska))):
             try:
                 with open(put, encoding='utf-8') as f:
@@ -343,7 +345,8 @@ def _selftest() -> int:
             with open(os.path.join(d, imya), 'w', encoding='utf-8') as f:
                 json.dump(telo, f)
         with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
-            json.dump({'konvejery': [{'klyuch': 'k2', 'nastrojki': [os.path.join(d, '*.json')]}, {'klyuch': 'k3'}]}, f)
+            json.dump({'konvejery': [{'klyuch': 'k2', 'nastrojki': [os.path.join(d, '*.json')]}, {'klyuch': 'k3'},
+                                     {'klyuch': 'k5', 'dorogi': ['odno', 'kod'], 'nastrojki': [os.path.join(d, '*.json')]}]}, f)
         naydeno = dorogi_bez_vhodov(d)
         ok('дорога «несколько фото» без входов видна', len(naydeno) == 2 and 'b-net.json' in naydeno[0] and 'c-pusto.json' in naydeno[1], str(naydeno))
     with open(os.path.join(ROOT_DEFAULT, 'tools/scout/konveyer/konvejery.json'), encoding='utf-8') as f:

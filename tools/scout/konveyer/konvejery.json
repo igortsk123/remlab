@@ -14,6 +14,7 @@
   "konvejery": [
     {
       "klyuch": "k1",
+      "dorogi": ["odno", "mv", "kod"],
       "nazvanie": "Конвейер 1: Pixal3D",
       "pro": "Нейросеть Pixal3D по одному фото; зеркала и картины — кодом.",
       "progony": ["~/remlab-logs/T-20261211-konveyer/progon-*", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon2", "/mnt/hdd/remlab-logs/T-20261212-11/kodom-proba/progon5", "~/remlab-logs/konveyer-75/k1", "~/remlab-logs/konveyer-75/k1-gen-1213", "~/remlab-logs/konveyer-75/kodom"],
@@ -26,6 +27,7 @@
     },
     {
       "klyuch": "k2",
+      "dorogi": ["odno", "mv", "kod"],
       "nazvanie": "Конвейер 2: Pixal3D + Direct3D",
       "pro": "Сначала Pixal3D, потом уточнение формы Direct3D.",
       "nastrojki": ["~/remlab-logs/T-20261212-12/k2/dop-k2*.json"],
@@ -37,6 +39,7 @@
     },
     {
       "klyuch": "k3",
+      "dorogi": ["odno", "kod"],
       "nazvanie": "Конвейер 3: по вашему рецепту",
       "pro": "Форма, доворот под ракурс фото, покраска Pixal3D в ComfyUI (узел ComfyUI-Trellis2, текстура 2048), доливка непрокрашенного.",
       "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/k3b", "~/remlab-logs/konveyer-75/k3c", "~/remlab-logs/konveyer-75/k3f", "~/remlab-logs/konveyer-75/k3-75-formy-peredelka", "~/remlab-logs/konveyer-75/kodom"],
@@ -47,6 +50,7 @@
     },
     {
       "klyuch": "k4",
+      "dorogi": ["odno", "mv", "kod"],
       "nazvanie": "Конвейер 4: WanGP",
       "pro": "Форма и покраска Pixal3D в программе WanGP, до 4 фото.",
       "progony": ["~/remlab-logs/konveyer-75/k4", "~/remlab-logs/konveyer-75/kodom"],
@@ -56,6 +60,7 @@
     },
     {
       "klyuch": "k5",
+      "dorogi": ["odno", "kod"],
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D. Собирается: появятся здесь сами.",
       "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*", "~/remlab-logs/konveyer-75/kodom"],

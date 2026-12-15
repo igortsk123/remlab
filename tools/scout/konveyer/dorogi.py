@@ -42,7 +42,12 @@ def _ne_doshel(zapisi: dict) -> bool:
     return any(str(z.get('prichina') or '').startswith('не дошёл:') for z in zapisi.values())
 
 
-def dorogi(pasporta: list, reshenie=None) -> list[dict]:
+def _probnyj(zapisi: dict) -> bool:
+    """Пробный паспорт `--suho`: платный шаг не запускали — дорогой этот товар ещё не шёл, «оборвана» по нему не пишем."""
+    return any(str(z.get('prichina') or '').startswith(('нужна машина (--suho)', 'нужен пересчёт (--suho)')) for z in zapisi.values())
+
+
+def dorogi(pasporta: list, reshenie=None, obyavleny: list | None = None) -> list[dict]:
     """Паспорта товаров одного конвейера → [{doroga, tovarov, doshlo, obryvy: [{shag, tovarov, prichina}]}]; дорога без товаров тоже в списке (tovarov 0).
     `reshenie(паспорт)` → 'ok'|'brak'|None — решение человека о форме (`reshenie_cheloveka.dlya_dorog`): шаг «форма», оставленный программой на глаз, им закрыт."""
     gruppy = {d: [] for d in DOROGI}
@@ -51,7 +56,7 @@ def dorogi(pasporta: list, reshenie=None) -> list[dict]:
         z = _zapisi(p)
         poryadok += [i for i in z if i not in poryadok]
         d = PUT.get((p.get('put') or {}).get('put'))
-        if d:
+        if d and not _probnyj(z):
             if reshenie and (z.get('forma') or {}).get('status') == 'ne_provereno' and (slovo := reshenie(p)):
                 z = {**z, 'forma': {**z['forma'], 'status': 'proshla' if slovo == 'ok' else 'ne_proshla'}}
             gruppy[d].append(z)
@@ -72,7 +77,9 @@ def dorogi(pasporta: list, reshenie=None) -> list[dict]:
                 obryvy.append({'shag': shag, 'tovarov': o[0], 'prichina': o[1]})
                 break                                               # первый оборванный шаг — дальше всё следом за ним
         konec = 'chasti' if doroga == CHASTI else KONEC
-        out.append({'doroga': doroga, 'tovarov': len(tovary), 'doshlo': sum(_proshel(z.get(konec)) and not _ne_doshel(z) for z in tovary), 'obryvy': obryvy})
+        net = obyavleny is not None and not tovary and any(PUT[i] == doroga for i in PUT if i not in obyavleny)
+        out.append({**({'net': 'конвейер берёт одно фото' if doroga == PUT['mv'] else 'такой дороги у конвейера нет'} if net else {}),
+                    'doroga': doroga, 'tovarov': len(tovary), 'doshlo': sum(_proshel(z.get(konec)) and not _ne_doshel(z) for z in tovary), 'obryvy': obryvy})
     return out
 
 
@@ -98,7 +105,7 @@ def stroka(spisok: list) -> str:
     chasti = []
     for d in spisok:
         if not d['tovarov']:
-            chasti.append(f'{d["doroga"]} — товаров не было')
+            chasti.append(f'{d["doroga"]} — ' + (f'N/A: {d["net"]}' if d.get('net') else 'товаров не было'))
         elif d['obryvy']:
             o = d['obryvy'][0]
             chasti.append(f'❗ {d["doroga"]} — ОБОРВАНА на шаге {o["shag"]} ({o["tovarov"]} из {d["tovarov"]}: {o["prichina"]}), дошли {d["doshlo"]}')

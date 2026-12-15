@@ -569,6 +569,15 @@ def test_pasport_perepisali_vo_vremya_pachki():
         assert s['tovary'][N2]['itog'] == 'gotovo' and not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], s['tovary'][N2]
 
 
+def test_dorogi_obyavlennye_i_probnyj_pasport():
+    from tools.scout.konveyer import dorogi as DG
+    probnyj = {'put': {'put': 'odno'}, 'shagi': [{'imya': 'put', 'status': 'proshla'},
+                                                 {'imya': 'gen', 'status': 'ne_provereno', 'prichina': 'нужна машина (--suho): шаг не вызывался'}]}
+    s = DG.stroka(DG.dorogi([probnyj], obyavleny=['odno', 'kod']))
+    assert 'ОБОРВАНА' not in s and 'несколько фото — N/A: конвейер берёт одно фото' in s and 'одно фото — товаров не было' in s, s
+    assert 'несколько фото — товаров не было' in DG.stroka(DG.dorogi([probnyj])), 'дороги не объявлены — как было'
+
+
 def _na_proverke(status):
     """Паспорт товара, где модель есть, а брака нет: форма «решить глазом» (15.12: 8 товаров к1) — `status` записи формы."""
     z = {'imya': 'forma', 'status': status, 'prichina': 'решить глазом', 'chisla': {'polosa': 'glazom'}}

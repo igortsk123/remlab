@@ -1230,9 +1230,9 @@ def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
     zapisat_zamenoj(os.path.join(papka, 'schet.txt'), ''.join(stroka_scheta(k, s, vsego) + '\n' for k, s in scheta.items()))
 
 
-def stroka_dorog(tovary: dict, reshenie=None) -> str:
+def stroka_dorog(tovary: dict, reshenie=None, obyavleny: list | None = None) -> str:
     pasporta = [t['pasport'] for t in tovary.values() if t.get('pasport')]
-    return DG.stroka(DG.dorogi(pasporta, reshenie)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
+    return DG.stroka(DG.dorogi(pasporta, reshenie, obyavleny)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
 
 
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:
@@ -1333,7 +1333,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
                 + (f' · без модели {schet["net"]}' + (f' (из них форма без покраски {golye})' if golye else '') if schet['net'] else '')
                 + (f' · пересобрать {skrytye}' if skrytye else '') + '</div>'
                 + (f'<div class=help>{S.esc(k["pro"])}</div>' if k.get('pro') else '')
-                + f'<div class=sum>{S.esc(stroka_dorog(tovary, reshenie))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
+                + f'<div class=sum>{S.esc(stroka_dorog(tovary, reshenie, k.get('dorogi')))}</div>'                        # чек-лист п.12: оборванная дорога видна, пока не починена
                 + (''.join(html_ryady) or '<p>Моделей пока нет — появятся здесь сами после прогона.</p>'))
         if bez:
             telo += (f'<details><summary>Без модели — {tovarov(len(bez))} (почему)</summary>'
