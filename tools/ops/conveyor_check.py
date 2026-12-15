@@ -294,43 +294,62 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
 
 def vhod_ubran_potrebitel_ne_proshyol(root: str, baza: str | None = None) -> list:
     """Паспорт, где файл убран чисткой (`ubrano`), а шаг, читающий его (`vhod` в shagi*.json конвейера), не прошёл (otvet-69 п.4): переделке шага входа не будет
-    («нет входа glb_forma»). Паспорта — `<baza>/<kN…>/[<папка>/]<товар>/pasport.json`; шаги конвейера — `shagi.json` (k1) или `shagi-<kN>.json`. Нет папки — сверять нечего."""
+    («нет входа glb_forma»). Паспорта — `<baza>/<папка прогона>/<товар>/pasport.json`; конвейер папки — по `progony` в `konvejery.json`, шаги — из его `shagi*.json` (где порядок содержит все шаги паспорта). Папки нет ни в одном `progony` — не смотрим (о ней говорит `papki_vne_progony`). Нет baza — сверять нечего."""
     baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
-    if not os.path.isdir(baza):
+    nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
+    if not (os.path.isdir(baza) and os.path.isfile(nastrojka)):
         return []
+    with open(nastrojka, encoding='utf-8') as f:
+        n = json.load(f)
     papka_shagov = os.path.join(root, 'tools/scout/konveyer')
-    chitayut = {}
-
-    def kto_chitaet(k):
-        if k not in chitayut:
+    # папка прогона → конвейеры, у которых она в `progony` (konvejery.json — источник истины, не имя папки); их файлы шагов — `shagi.json` (k1) и `shagi-<kN>[-…].json`
+    # (так же `run.KLYUCH_KONVEJERA`); из файлов конвейера берётся тот, чей порядок содержит все шаги паспорта
+    po_papke = {}
+    for k in n['konvejery']:
+        for maska in k.get('progony') or []:
+            for x in glob.glob(os.path.expanduser(maska), recursive=True):
+                po_papke.setdefault(os.path.realpath(x), set()).add(k['klyuch'])
+    faily = {}
+    for imya in sorted(os.listdir(papka_shagov)):
+        m = re.fullmatch(r'shagi(?:-(k\d+)[\w-]*)?\.json', imya)
+        if m:
             try:
-                with open(os.path.join(papka_shagov, 'shagi.json' if k == 'k1' else f'shagi-{k}.json'), encoding='utf-8') as f:
-                    cfg = json.load(f)
+                with open(os.path.join(papka_shagov, imya), encoding='utf-8') as f:
+                    faily.setdefault(m.group(1) or 'k1', []).append(json.load(f))
             except (OSError, ValueError):
-                cfg = {}
-            tab = {}
-            for s in cfg.get('poryadok') or []:
-                for fajl in ((cfg.get('shagi') or {}).get(s) or {}).get('vhod') or []:
-                    if isinstance(fajl, str):
-                        tab.setdefault(fajl, []).append(s)
-            chitayut[k] = tab
-        return chitayut[k]
+                continue
+
+    def kto_chitaet(klyuchi, imena):
+        for k in sorted(klyuchi):
+            for cfg in faily.get(k, []):
+                if set(imena) <= set(cfg.get('poryadok') or []):
+                    tab = {}
+                    for s in cfg['poryadok']:
+                        for fajl in ((cfg.get('shagi') or {}).get(s) or {}).get('vhod') or []:
+                            if isinstance(fajl, str):
+                                tab.setdefault(fajl, []).append(s)
+                    return tab
+        return {}
 
     vsego, plohie = 0, []
     for p in glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')):
-        m = re.match(r'k\d+', os.path.relpath(p, baza))
+        progon = os.path.dirname(os.path.dirname(p))
+        if os.path.isfile(os.path.join(progon, 'pasport.json')):                 # history внутри папки товара — не прогон
+            progon = os.path.dirname(progon)
         try:
             with open(p, encoding='utf-8') as f:
                 d = json.load(f)
         except (OSError, ValueError):
             continue
-        if not m or not isinstance(d, dict):
+        klyuchi = po_papke.get(os.path.realpath(progon))
+        if not klyuchi or not isinstance(d, dict):
             continue
         vsego += 1
         zapisi = {z.get('imya'): z for z in d.get('shagi') or [] if isinstance(z, dict)}
+        chitayut = kto_chitaet(klyuchi, zapisi)
         for z in zapisi.values():
             for fajl in z.get('ubrano') or []:
-                ne_proshli = [s for s in kto_chitaet(m.group(0)).get(fajl, []) if (zapisi.get(s) or {}).get('status') != 'proshla']
+                ne_proshli = [s for s in chitayut.get(fajl, []) if (zapisi.get(s) or {}).get('status') != 'proshla']
                 if ne_proshli:
                     plohie.append(f'{d.get("nomer")}: {fajl} убран, {"/".join(ne_proshli)} не прошёл')
     return [f'вход убран, а шаг-потребитель не прошёл: {len(plohie)} (паспортов просмотрено {vsego}); например {"; ".join(plohie[:3])}'] if plohie else []

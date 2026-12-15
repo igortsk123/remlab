@@ -260,18 +260,45 @@ def test_list_na_glaz_tolko_s_toj_zhe_modeli(tmp_path, monkeypatch):
 
 
 def test_list_jpg_v_dvizhke_chitaetsya_tolko_cherez_list_modeli():
-    """otvet-69: имя list.jpg не встречается в коде движка, кроме list.py (рисует) и kontrakt.py (имя в договоре) — все прочие берут лист через `list_modeli`."""
+    """otvet-69/70: имя list.jpg и обходы через словарь файлов (`['list']`, `.get('list')`) не встречаются в коде движка (всё дерево konveyer/, кроме тестов), кроме list.py
+    (рисует) и kontrakt.py (имя в договоре) — все прочие берут лист через `list_modeli`. Вне движка (tools/**) файл, читающий папки товаров (`konveyer`, `pasport.json`,
+    `papka_tovara`) и называющий list.jpg, — тоже красный. Разрешённые места — списком ниже, с причиной."""
     import re
+    shablon = re.compile(r"list\.jpg|fayl\(['\"]list['\"]\)|novyj_put\(['\"]list['\"]\)|\[['\"]list['\"]\]|get\(['\"]list['\"]")
+    razresheno = {
+        ('run.py', "fayly.get('list')"): 'лист из паспорта товара, только что прогнанного в воротах (запись паспорта привязана к входу шага)',
+        ('stranica.py', "['vyhod']['list']"): 'лист, нарисованный сейчас во временной папке из этой же glb (`risovat_kadry`)',
+    }
     korni = os.path.abspath(os.path.join(HERE, '..'))
     chuzhie = []
-    for imya in sorted(os.listdir(korni)):
-        if not imya.endswith('.py') or imya in ('list.py', 'kontrakt.py'):
-            continue
-        with open(os.path.join(korni, imya), encoding='utf-8') as f:
-            for n, s in enumerate(f, 1):
-                if re.search(r"list\.jpg|fayl\(['\"]list['\"]\)|novyj_put\(['\"]list['\"]\)", s):
-                    chuzhie.append(f'{imya}:{n}: {s.strip()[:100]}')
+    for papka, podpapki, fajly in os.walk(korni):
+        podpapki[:] = sorted(d for d in podpapki if d not in ('tests', '__pycache__'))
+        for imya in sorted(fajly):
+            otn = os.path.relpath(os.path.join(papka, imya), korni)
+            if not imya.endswith('.py') or otn in ('list.py', 'kontrakt.py'):
+                continue
+            with open(os.path.join(papka, imya), encoding='utf-8') as f:
+                for n, s in enumerate(f, 1):
+                    if shablon.search(s) and not any(imya == i and chast in s for (i, chast) in razresheno):
+                        chuzhie.append(f'{otn}:{n}: {s.strip()[:100]}')
     assert not chuzhie, chuzhie
+    # вне движка: читатель папок товаров, называющий лист
+    repo = os.path.abspath(os.path.join(korni, '..', '..', '..'))
+    vne = []
+    for papka, podpapki, fajly in os.walk(os.path.join(repo, 'tools')):
+        podpapki[:] = sorted(d for d in podpapki if d not in ('tests', '__pycache__', 'node_modules', '.git') and os.path.join(papka, d) != korni)
+        for imya in sorted(fajly):
+            if not imya.endswith(('.py', '.mjs', '.js', '.ts', '.sh')):
+                continue
+            put = os.path.join(papka, imya)
+            try:
+                with open(put, encoding='utf-8') as f:
+                    tekst = f.read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if 'list.jpg' in tekst and re.search(r"konveyer|pasport\.json|papka_tovara", tekst):
+                vne.append(os.path.relpath(put, repo))
+    assert not vne, vne
 
 
 def test_blok_modeli_ne_beryot_kadry_iz_lista_drugoj_modeli(tmp_path, monkeypatch):

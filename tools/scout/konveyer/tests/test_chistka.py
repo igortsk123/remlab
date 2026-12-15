@@ -100,22 +100,32 @@ def test_potrebitel_ne_proshyol_vhod_ne_ubiraem():
 
 
 def test_conveyor_check_vhod_ubran_a_potrebitel_ne_proshyol(tmp_path):
+    """Папка прогона → конвейер — по `progony` в konvejery.json (имя папки не угадываем); шаги — из shagi*.json конвейера."""
     import json  # noqa: PLC0415
 
     from tools.ops import conveyor_check as CC  # noqa: PLC0415
-    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+    root = tmp_path / 'root'
+    papka_k = root / 'tools' / 'scout' / 'konveyer'
+    papka_k.mkdir(parents=True)
+    baza = tmp_path / 'baza'
+    (papka_k / 'konvejery.json').write_text(json.dumps({'konvejery': [{'klyuch': 'k5', 'progony': [str(baza / 'strannoe-imya')]}]}), encoding='utf-8')
+    (papka_k / 'shagi-k5.json').write_text(json.dumps(
+        {'poryadok': ['forma', 'chasti', 'dozalivka', 'cvet', 'upak', 'list'],
+         'shagi': {'forma': {'vhod': []}, 'chasti': {'vhod': ['glb_forma']}, 'dozalivka': {'vhod': ['glb_forma']}, 'cvet': {'vhod': ['glb_forma']},
+                   'upak': {'vhod': ['glb_cvet']}, 'list': {'vhod': ['glb']}}}), encoding='utf-8')
 
-    def pasport(imya, cvet):
-        papka = tmp_path / 'k5-s1' / imya
+    def pasport(progon, imya, cvet):
+        papka = baza / progon / imya
         papka.mkdir(parents=True)
         shagi = [{'imya': 'forma', 'status': 'proshla', 'ubrano': ['glb_forma']}] + [{'imya': i, 'status': 'proshla'} for i in ('chasti', 'dozalivka', 'upak', 'list')]
         shagi.append({'imya': 'cvet', 'status': cvet})
         (papka / 'pasport.json').write_text(json.dumps({'nomer': '1:' + imya, 'shagi': shagi}), encoding='utf-8')
 
-    pasport('a', 'proshla')
-    assert CC.vhod_ubran_potrebitel_ne_proshyol(repo, str(tmp_path)) == []
-    pasport('b', 'ne_provereno')
-    r = CC.vhod_ubran_potrebitel_ne_proshyol(repo, str(tmp_path))
+    pasport('strannoe-imya', 'a', 'proshla')
+    assert CC.vhod_ubran_potrebitel_ne_proshyol(str(root), str(baza)) == []
+    pasport('strannoe-imya', 'b', 'ne_provereno')
+    pasport('k5-ne-v-progony', 'v', 'ne_provereno')                       # папка ни у одного конвейера — не считаем (о ней — papki_vne_progony)
+    r = CC.vhod_ubran_potrebitel_ne_proshyol(str(root), str(baza))
     assert len(r) == 1 and r[0].startswith('вход убран, а шаг-потребитель не прошёл: 1 (паспортов просмотрено 2)') and 'cvet' in r[0], r
 
 
