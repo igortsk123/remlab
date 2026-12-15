@@ -178,6 +178,11 @@
   var TOCHKA_KLYUCH = 'pokaz_tochka', ponyal = false, tochkaTam = null, tochka = null, tap = null, nazhal = null, razv = null, razvT = 0;
   try { ponyal = !!localStorage.getItem(TOCHKA_KLYUCH); } catch (e) {}
   var PO_EN = q.get('lang') === 'en';
+  // EN: магазин не называем, но ссылку даём и в списке замены, и в подсказках предмета (владелец 14.12, TG 3472)
+  if (PO_EN && typeof window.itemUrl === 'function') window.itemUrl = function (p) { return String((p && p.url) || ''); };
+  // переводчик страницы подписывает эту ссылку «To shop» — держим «To the shop», как на остальных кнопках
+  function kakKnopki() { document.querySelectorAll('a.mini.link').forEach(function (a) { if (a.textContent === 'To shop') a.textContent = 'To the shop'; }); }
+  if (PO_EN && window.MutationObserver) new window.MutationObserver(kakKnopki).observe(document.body, {childList: true, subtree: true, characterData: true});
   function vProgulke() {
     return okno() && typeof VW !== 'undefined' && VW.mode === 'walk' && !!kadr && kadr.el.isConnected && !!kadr.el.clientWidth &&
       typeof LIVE !== 'undefined' && LIVE.state === 'ready' && !!LIVE.scene;
@@ -244,12 +249,13 @@
   }
   // Подпись стоит по центру точки, а точка бывает у самого края — на сколько px сдвинуть подпись, чтобы она осталась в кадре
   function sdvigPodpisi(x, w, ot, do_) { return Math.round(Math.max(ot + 8 - (x - w / 2), Math.min(0, do_ - 8 - (x + w / 2)))); }
-  function progulka() {
+  function progulka(sverhu) {   // sverhu — открыт «3D вид»: там не гуляют
     var est = vProgulke(), cam = est && kadr.cam;
     if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
     if (tap && Math.hypot(cam.position.x - tap.x, cam.position.z - tap.z) > 0.15) { tap = null; peremestilsya(); }
-    if (!est) razvorot(false);
-    var vidno = est && !ponyal && VW.sel == null;
+    var list = document.getElementById('sheet'), zakryt = !!list && list.classList.contains('open');   // список замены поверх кадра
+    if (!est || zakryt || sverhu) razvorot(false);
+    var vidno = est && !zakryt && !sverhu && !ponyal && VW.sel == null;
     if (vidno && (!tochkaTam || tochkaTam.komnata !== roomIdOf(allVariants()[cur]))) tochkaTam = vybratMesto();
     var e = vidno && tochkaTam && naEkrane(cam, tochkaTam.x, tochkaTam.z, kadr.el.clientWidth, kadr.el.clientHeight);
     if (!e || e.x < 10 || e.x > kadr.el.clientWidth - 10 || e.y < 70 || e.y > kadr.el.clientHeight - 60) { if (tochka) tochka.hidden = true; return; }
@@ -292,7 +298,7 @@
       if (p && p.id === 'vkStage' && r.pokazTop !== top) { r.pokazTop = top; r.setClearColor(0x000000, top ? 0 : 1); }
     });
     knopki();
-    progulka();
+    progulka(top);
     var zum = document.getElementById('pokazZum');
     if (zum && zum.hidden === top) zum.hidden = !top;
     if (sverhuGotov()) {                                   // вошли во «3D вид» или сменился размер экрана — вписать заново

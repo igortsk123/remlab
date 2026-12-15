@@ -318,6 +318,35 @@ describe("слой показа /try", () => {
     expect(c.vid).toContain("marginLeft = sdvigPodpisi(");
   });
 
+  it("прогулка: при открытом списке замены подсказка и «Развернуться» не рисуются поверх него", () => {
+    expect(c.vid).toContain("list.classList.contains('open')");
+    expect(c.vid).toContain("if (!est || zakryt || sverhu) razvorot(false);");
+    expect(c.vid).toContain("var vidno = est && !zakryt && !sverhu && !ponyal && VW.sel == null;");
+  });
+
+  it("прогулка: на «3D вид» сверху подсказки нет — туда передаётся тот же признак, что прячет землю", () => {
+    expect(c.vid).toContain("progulka(top);");
+  });
+
+  it("EN: список замены тоже даёт ссылку в магазин — маска названий её не обнуляет; на RU функция не трогается", () => {
+    const stroka = c.vid.split("\n").find((s) => s.includes("window.itemUrl = function"))!;
+    const zapusk = (en: boolean) => {
+      const okno = { itemUrl: (_p: { url?: string }) => "" };
+      new Function("PO_EN", "window", stroka)(en, okno);
+      return okno.itemUrl({ url: "https://xf.gdeslon.ru/x" });
+    };
+    expect(zapusk(true)).toBe("https://xf.gdeslon.ru/x");
+    expect(zapusk(false)).toBe("");
+  });
+
+  it("EN: ссылка в списке замены подписана «To the shop», как остальные кнопки, а не «To shop» словаря страницы", () => {
+    const stroka = c.vid.split("\n").find((s) => s.includes("function kakKnopki("))!;
+    const ssylki = [{ textContent: "To shop" }, { textContent: "Replace" }];
+    (new Function("document", `${stroka}\nreturn kakKnopki;`)({ querySelectorAll: () => ssylki }) as () => void)();
+    expect(c.vid).toContain("new window.MutationObserver(kakKnopki)");
+    expect(ssylki.map((a) => a.textContent)).toEqual(["To the shop", "Replace"]);
+  });
+
   it("боевой тур на EN: «To the shop» ведёт в магазин — в колонке и в карточке предмета; название магазина не пишем (TG 3472)", () => {
     type El = { tag: string; a: Record<string, string>; k: (El | null)[] };
     const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });
