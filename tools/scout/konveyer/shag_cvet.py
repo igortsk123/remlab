@@ -65,9 +65,17 @@ DEFAULTS = {
     'odin_chuzhoe': 0.18,   # и крупных пятен другого цвета не больше этой доли (калибровка на 29 фото 13.12: один цвет ≤ 0,12, два цвета ≥ 0,24)
     'odin_tolshchina': 20,  # крупное пятно — шире 2·(корень из площади силуэта / это число): тонкие ножки и рамка не в счёт
 }
+# Светлая ткань (директор 15.12, otvet-68 §5): свет тура и тень ворса букле темнят светлую обивку, ложный «брак» запускал платную переделку — такой товар решает глаз.
+DEFAULTS.update({
+    'tkan_roli': ('диван', 'кресло', 'кровать', 'пуф', 'банкетка', 'кушетка'),
+    'tkan_L': 70.0,         # «светлая»: светлые места части на фото не темнее этого L*
+    'tkan_dl_pol': -15.0,   # темнее этого — уже не свет и не ворс, остаётся брак (почерневший диван глазу не отдаём)
+})
+
 LEG = ('leg', 'foot', 'feet', 'rod', 'caster', 'glide', 'runner', 'stand')
 SMALL = ('handle', 'knob', 'button', 'piping', 'trim', 'pull', 'strip', 'bar')
 
+NZ_POROG = 0.005          # тот же порог, что `nalezanie.POROG` (сам модуль импортируется ниже)
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = 'proshla', 'ne_proshla', 'ne_provereno', 'ne_primenyaetsya'
 
 
@@ -153,6 +161,32 @@ def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
 from tools.scout.konveyer import nalezanie as NZ  # noqa: E402
 
 PCC_IZMERENO = ('брак', 'проходит', 'проверено частично')      # ответы paint_color_check, означающие «проверка состоялась»
+
+
+def _svetlaya_tkan(p: dict, P: dict) -> bool:
+    """Часть не прошла мерку только тем, что светлая ткань вышла темнее фото: тон тот же (расхождение без светлоты ≤ de_max), темнота не глубже пола."""
+    imya, foto = str(p.get('имя') or '').lower(), p.get('фото_Lab')
+    if not foto or foto[0] < P['tkan_L'] or any(w in imya for w in LEG + SMALL):
+        return False
+    dl, de = float(p['ΔL']), float(p['ΔE'])
+    return P['tkan_dl_pol'] <= dl < 0 and max(de * de - dl * dl, 0.0) ** 0.5 <= P['de_max']
+
+
+def reshaet_glaz(chasti: list, rol: str, chisla: dict, P: dict | None = None) -> str:
+    """«Решает глаз» вместо брака для светлой мягкой мебели: все не прошедшие части — светлая ткань чуть темнее фото; «краска налезла» на такой обивке —
+    тень ворса, не другой материал. «Цвета нет на фото» (paint_color_check) остаётся браком. → чем объяснить глазу; пусто — решение не меняется."""
+    P = {**DEFAULTS, **(P or {})}
+    pcc = chisla.get('paint_color_check')
+    if str(rol or '').strip().lower() not in P['tkan_roli'] or (pcc.get('итог') if isinstance(pcc, dict) else pcc) == 'брак':
+        return ''
+    izm = [p for p in chasti if p.get('статус') in ('ok', 'ne_ok')]
+    plohie = [p for p in izm if p['статус'] == 'ne_ok']
+    if not izm or not all(_svetlaya_tkan(p, P) for p in plohie):
+        return ''
+    glavnaya = max(izm, key=lambda p: p.get('доля', 0))
+    if not plohie and not ((glavnaya.get('фото_Lab') or [0])[0] >= P['tkan_L'] and chisla.get('nalezanie', 0) > NZ_POROG):
+        return ''
+    return 'глазом: светлая ткань (%s)' % (', '.join('%s ΔL %s' % (p.get('имя'), p['ΔL']) for p in plohie[:4]) or '«краска налезла» на ворсе')
 
 
 def itog_shaga(chasti: dict, share: dict, pcc: dict | None = None, P: dict | None = None) -> tuple[str, str, dict]:
@@ -672,9 +706,12 @@ def po_glavnomu_cvetu(tovar, kontekst, glb: str, foto: str, pometka: str = '', c
     out = tovar.novyj_put('glb_cvet')
     os.replace(tmp, out)
     prichina = '; '.join(x for x in (rep['причина'], pometka) if x)
-    from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
     status, prichina = proverit_nalezanie(glb, out, rep['статус'], prichina, rep['числа'])
-    return PY.vorota(K.Rezultat(status=status, prichina=prichina, chisla=rep['числа'], vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))).proverit()
+    n, chasti = rep['числа'], []
+    if 'ΔL' in n and 'фото_Lab' in n and ' | ' not in rep['причина']:        # второй брак мерки (пятно другого цвета, цвета нет на фото) глазу не отдаём
+        chasti = [{'имя': 'главный материал', 'доля': 1.0, 'статус': 'ne_ok' if rep['причина'] else 'ok', 'ΔL': n['ΔL'], 'ΔE': n['ΔE'], 'фото_Lab': n['фото_Lab']}]
+    r = K.Rezultat(status=status, prichina=prichina, chisla=n, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    return _posle_vorot(r, chasti, _rol_tovara(tovar, kontekst)).proverit()
 
 
 def proverit_nalezanie(glb_do: str, glb_posle: str, status: str, prichina: str, chisla: dict, chasti: dict | None = None) -> tuple[str, str]:
@@ -887,8 +924,20 @@ def run(tovar, kontekst):
     os.replace(tmp, out)
     status, prichina = proverit_nalezanie(glb, out, rep['статус'], prichina, chisla, chasti_tov_v)
     r = K.Rezultat(status=status, prichina=prichina, chisla=chisla, vyhod={'glb_cvet': out}, vremya_s=round(time.time() - t0, 1))
+    return _posle_vorot(r, rep['части'], rol).proverit()
+
+
+def _posle_vorot(r, chasti: list, rol: str):
+    """Крап на отданной краске (З16), потом правило светлой ткани: крап остаётся браком, остальное на светлой обивке может уйти глазу."""
     from tools.scout.konveyer import pyatna as PY                                # З16: крап на отданной краске — пометка «брак», не стоп
-    return PY.vorota(r).proverit()
+    do = r.prichina
+    r = PY.vorota(r)
+    if r.status == NE_PROSHLA and r.prichina == do:
+        glazu = reshaet_glaz(chasti, rol, r.chisla)
+        if glazu:
+            r.chisla['polosa'] = 'glazom'
+            r.prichina = f'{glazu} | {r.prichina}'
+    return r
 
 
 def main(argv=None) -> int:
