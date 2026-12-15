@@ -235,6 +235,28 @@ def peredelki_vne_progony(root: str, baza: str | None = None) -> list:
     return out
 
 
+def dorogi_bez_vhodov(root: str) -> list:
+    """Дорога «несколько фото» без входов: в настройках запуска конвейера (`konvejery.json` → `nastrojki`) нет `mv_vhody` — новый товар с двумя фото уйдёт по
+    одному или встанет на генерации (15.12, к2: генератор настроек выбрасывал ключ). Где файлов настроек нет (CI) — нечего сверять."""
+    nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
+    if not os.path.isfile(nastrojka):
+        return []
+    with open(nastrojka, encoding='utf-8') as f:
+        konvejery = json.load(f)['konvejery']
+    out = []
+    for k in konvejery:
+        for put in sorted(x for maska in k.get('nastrojki') or [] for x in glob.glob(os.path.expanduser(maska))):
+            try:
+                with open(put, encoding='utf-8') as f:
+                    vhod = str(json.load(f).get('mv_vhody') or '').strip()
+            except (OSError, ValueError, AttributeError):
+                out.append(f'{k["klyuch"]}: настройки запуска не читаются: {put}')
+                continue
+            if not vhod:
+                out.append(f'{k["klyuch"]}: у дороги «несколько фото» нет входов — в {put} нет mv_vhody')
+    return out
+
+
 def _selftest() -> int:
     import tempfile
     fails = 0
@@ -315,6 +337,17 @@ def _selftest() -> int:
         naydeno = sorted(x.rsplit('/', 1)[1] for x in peredelki_vne_progony(d, baza))
         ok('переделка вне progony своего конвейера видна', naydeno == ['bez-konvejera-peredelka', 'k3-net-peredelka', 'k5-chuzhaya-peredelka'], str(naydeno))
         ok('нет папки прогонов (CI) — сверять нечего', peredelki_vne_progony(d, os.path.join(d, 'net')) == [])
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
+        for imya, telo in (('a-est.json', {'mv_vhody': '/x/mv'}), ('b-net.json', {'vyrezki': '/x'}), ('c-pusto.json', {'mv_vhody': ''})):
+            with open(os.path.join(d, imya), 'w', encoding='utf-8') as f:
+                json.dump(telo, f)
+        with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
+            json.dump({'konvejery': [{'klyuch': 'k2', 'nastrojki': [os.path.join(d, '*.json')]}, {'klyuch': 'k3'}]}, f)
+        naydeno = dorogi_bez_vhodov(d)
+        ok('дорога «несколько фото» без входов видна', len(naydeno) == 2 and 'b-net.json' in naydeno[0] and 'c-pusto.json' in naydeno[1], str(naydeno))
+    with open(os.path.join(ROOT_DEFAULT, 'tools/scout/konveyer/konvejery.json'), encoding='utf-8') as f:
+        ok('у к2 названы настройки запуска — есть что сверять', any(k['klyuch'] == 'k2' and k.get('nastrojki') for k in json.load(f)['konvejery']))
     print('FAILS', fails)
     return 1 if fails else 0
 
@@ -343,6 +376,8 @@ def main(argv: list) -> int:
     for f in fails:
         print('FAIL ' + f)
     for w in peredelki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
+        print('❗ ' + w)
+    for w in dorogi_bez_vhodov(root):                                        # тоже состояние машины: настройки запуска лежат в журналах
         print('❗ ' + w)
     n = sum(len(m.get(k) or []) for k in ('tracked', 'live'))
     print(f'реестр конвейера: записей {n}, нарушений {len(fails)}')
