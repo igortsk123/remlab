@@ -926,6 +926,10 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
             if r['vernut_na'] not in poryadok:
                 st.prichina_ne_godem = f'povtor.reshit вернул неизвестный шаг {r["vernut_na"]!r}'
                 continue
+            if P.sha_modeli(pas.d) and not (st.godnaya and st.godnaya['itog']['status'] == 'gotovo'):   # держим самую свежую модель: переделка может не состояться
+                pas.zapisat_itog(cfg['obyazatelnye'])                              # в копию — брак с честным итогом
+                pas.zabyt_godnuyu()
+                st.godnaya = pas.zapomnit_godnuyu()
             pas.dobavit_popytku(r['prichina'], parametry=r['popytka'], generaciya=bool(r.get('generaciya')), vernut_na=r['vernut_na'], otkaz=r.get('otkaz'))
             pas.snyat_posle(r['vernut_na'], poryadok, vklyuchaya=True, prichina=f'переделка: {r["kratko"] or r["prichina"]}')
             pas.zapisat()
