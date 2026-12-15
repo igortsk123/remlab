@@ -3,7 +3,7 @@ tier: 1
 topic: demo-planner
 scope: Демо для партнёра
 tier2: "../domain/demo-planner-ui.md"
-updated: 2026-11-18
+updated: 2026-12-15
 importance: high
 source: manual
 status: working
@@ -34,6 +34,5 @@ review_after: 2027-01-09
 встраивание — `/embed/<партнёр>/<квартира>` (ADR-0283).
 - **Кадры (ADR-0280/0291/0304/0320/0329/0332):** прогрев `tools/ops/demo-warm.mjs`; одна расстановка и пара точек — `index.html:camPairAll`.
   Обложка `camPosterBad`; `cams_own` — на стиль (`tools/flat3d/demo-cams.mjs`); `camPairV2` — [[demo-planner-camera]].
-- **22–24.10 (ADR-0319…0326) и 12.11:** без формы только плед (`tools/scout/flat215-demo/index.html`); цвета образцами; карточка выбранного (12.11 — вариант Б,
-  `index.html:vwCardInfo`); свайп у края фото = ракурс — [[demo-planner-window]].
-- **Сценарии, дефекты, живые проверки** — [[demo-scenarios]].
+- **22–24.10 (ADR-0319…0326) и 12.11:** без формы только плед (`tools/scout/flat215-demo/index.html`); цвета образцами; карточка выбранного (`index.html:vwCardInfo`); свайп у края фото = ракурс — [[demo-planner-window]].
+- **Сценарии, дефекты, живые проверки** — [[demo-scenarios]]; допущенное — `data/demo/dopushcheny.json` ([[demo-planner-ui]]).
