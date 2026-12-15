@@ -25,6 +25,7 @@ import json
 import re
 
 from .kontrakt import na_proverke
+from .pasport import NE_SOSTOYALAS
 
 # ---------- лимиты и цены (оценка по плану § 5: ≈ 0,033 долл. за задание на прогретой машине, ≈ 0,12 за товар mv с частями; точную даст ступень A — менять только здесь) ----------
 MAX_GENERACIJ = 3                                   # первая + 2 переделки
@@ -176,6 +177,8 @@ def peredelok(*pasporta: dict) -> int:
     for pas in pasporta:
         popytki = list(pas.get('popytki') or [])
         for x in pas.get('istoriya') or []:
+            if str(x.get('poterya') or '').startswith(NE_SOSTOYALAS):        # переделка не состоялась (сбой машины) — не в счёт (otvet-62 §1)
+                continue
             popytki += x.get('popytki') or []
         teksty |= {t for t in (z.get('prichina', '') for z in popytki) if razobrat_popytku(t).get('rychag') not in (None, *NE_PEREDELKA)}
     return len(teksty)

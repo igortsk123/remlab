@@ -19,6 +19,7 @@ remlab_tmp.use('test_run')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
 from tools.scout.konveyer import pamyat as PM  # noqa: E402
+from tools.scout.konveyer import povtor as PV  # noqa: E402
 from tools.scout.konveyer import pasport as P  # noqa: E402
 from tools.scout.konveyer import run as R  # noqa: E402
 
@@ -462,6 +463,7 @@ def test_nesostoyavshayasya_peredelka_ne_stiraet_model(srazu, dollary):
         assert z['itog'] == 'ne_gotovo' and 'переделка не состоялась' in z['prichina'] and 'ждёт ресурса' in z['prichina'], z
         assert p.d['popytki'] == [] and abs(p.d['dollary_vsego'] - 0.05 - dollary) < 1e-9 and not os.path.exists(os.path.join(papka, 'prezhnyaya')), p.d
         assert len(p.d.get('istoriya') or []) == (1 if dollary else 0), 'платная попытка остаётся в истории, бесплатной — не было'
+        assert PV.peredelok(p.d) == 0, 'сбой машины — не переделка: в счёт трёх не идёт'
         z = R.vypolnit([N1], kont(d), CFG, {**shagi_peredelki(), '_povtor': reshit_zerno}, log=tihij)['tovary'][N1]
         assert z['itog'] == 'gotovo', z
 
@@ -482,6 +484,32 @@ def test_peredelka_bez_verdikta_ne_derzhit_staroe_pri_novom_foto_i_novoj_modeli(
         p.d['popytki'] = [{'nomer': 1, 'prichina': 'x', 'parametry': {'seed_formy_plus': 1}}]
         next(z for z in p.d['shagi'] if z['imya'] == 'gen')['vyhod']['glb_syroy'][1] = 'novaya'
         assert p.peredelka_bez_verdikta(staryj) == ''
+
+
+def test_istoriya_schitaet_peredelku_a_nesostoyavshuyusya_net():
+    z = {'popytki': [{'nomer': 1, 'prichina': 'shag=forma; kod=x; rychag=zerno_plus1; gen=1; otkaz=1; usd=0.05 — x'}]}
+    assert PV.peredelok({'istoriya': [z]}) == 1 and PV.peredelok({'istoriya': [{**z, 'poterya': P.NE_SOSTOYALAS + ' — gen: ждёт ресурса'}]}) == 0
+    assert PV.peredelok({'istoriya': [{**z, 'poterya': 'сбой шага cvet'}]}) == 1
+
+
+def _slepok_papki(papka):
+    return {os.path.relpath(os.path.join(koren, f), papka): K.sha_fayla(os.path.join(koren, f)) for koren, _, fayly in os.walk(papka) for f in fayly}
+
+
+@pytest.mark.parametrize('huzhe', [{'tekst': 'другое фото', 'ver': '9'}, {'ver': '9'}], ids=['сменился вход', 'сменился код'])
+def test_suho_ne_trogaet_pasport_i_fayly(huzhe):
+    """Директор 15.12: сухой прогон к2 записал паспорт и снял glb. С паспортом на месте --suho не меняет в папке товара ни байта."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        bylo = _slepok_papki(papka)
+        for k in CHISLO:
+            CHISLO[k] = 0
+        for dop in ({}, {'pereschet': True}):
+            s = R.vypolnit([N1], kont(d, suho=True, dop=dict(dop)), CFG, mk_shagi(**huzhe), log=tihij)
+            assert _slepok_papki(papka) == bylo, sorted(set(_slepok_papki(papka).items()) ^ set(bylo.items()))
+        assert not any(CHISLO.values()), 'в --suho по существующему паспорту шаги не вызываются'
+        assert s['tovary'][N1]['schitano'], 'что пересчиталось бы — в сводке видно'
 
 
 def test_peredelka_hesh_vhoda_s_parametrami():

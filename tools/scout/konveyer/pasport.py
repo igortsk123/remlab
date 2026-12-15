@@ -109,6 +109,7 @@ def chestnyj_itog(d: dict) -> None:
         itog.update(status='ne_provereno', prichina=f'шаг {z["imya"]}: ne_provereno — {z.get("prichina", "")}'.strip())
 
 
+NE_SOSTOYALAS = 'переделка не состоялась'   # начало причины в istoriya: такую попытку povtor.peredelok не считает
 PREZHNYAYA = 'prezhnyaya'       # копия прежнего результата (паспорт и то, что шаг может переписать) на время пересчёта
 ISTORIYA = 'istoriya'           # отвергнутые новые попытки
 SHAG_MODELI = 'gen'              # шаг, дающий НОВУЮ модель (`glb_syroy`)
@@ -224,7 +225,11 @@ class Pasport:
         if karta:
             self.d['soderzhimoe'] = karta
 
+    tolko_chtenie = False                        # --suho по существующему паспорту: считаем в памяти, на диск не пишем ничего
+
     def zapisat(self) -> None:
+        if self.tolko_chtenie:
+            return
         self.zapomnit_soderzhimoe()
         bad = proverit_pasport(self.d)
         if bad:
@@ -406,7 +411,7 @@ class Pasport:
             return ''
         z = next((z for z in self.d['shagi'] if z['status'] != 'proshla'), None)
         chto = f'{z["imya"]}: {str(z.get("prichina") or z["status"])[:200]}' if z else 'записи шагов сняты'
-        return f'переделка не состоялась — {chto}'
+        return f'{NE_SOSTOYALAS} — {chto}'
 
     def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False, poryadok=(), platnye=(), tolko_poteri: bool = False) -> dict | None:
         """После прогона. Прежний результат (паспорт и файлы) на место в двух случаях: был «готово», а новая модель (другая генерация) не «готово» —
