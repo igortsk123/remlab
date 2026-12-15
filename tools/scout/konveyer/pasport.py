@@ -22,6 +22,7 @@ import shutil
 import time
 
 from . import kontrakt as K
+from . import zamok as ZM
 
 IMYA_FAYLA_PASPORTA = 'pasport.json'
 
@@ -132,6 +133,10 @@ def _prichina_popytki(d: dict) -> str:
 USTARELO = 'форма изменилась — покраска устарела'
 
 
+class PasportIzmenyon(K.KontraktError):
+    """Паспорт на диске не тот, что читали, или его держит другой прогон: не перезаписываем."""
+
+
 class Pasport:
     def __init__(self, papka: str, d: dict):
         self.papka = papka
@@ -143,6 +148,7 @@ class Pasport:
         """Есть паспорт — читаем (битый или другого товара — ошибка, не затираем); нет — новый (на диск попадёт при первой записи)."""
         put = os.path.join(papka, IMYA_FAYLA_PASPORTA)
         if os.path.exists(put):
+            otpechatok = K.sha_fayla(put)                                   # сперва отпечаток: подмена между ним и чтением даст отказ, а не затирание
             with open(put, encoding='utf-8') as f:
                 d = json.load(f)
             if d.get('nomer') != K.polnyj_nomer(nomer):
@@ -153,9 +159,12 @@ class Pasport:
                 raise K.KontraktError(f'паспорт {put} не годен: ' + '; '.join(bad[:5]))
             d['versiya_koda'] = versiya_koda
             pas = cls(papka, d)
+            pas.na_diske = otpechatok
             pas.zapomnit_soderzhimoe()                              # пока прежние файлы на диске: шаг их перезапишет
             return pas
-        return cls(papka, novyj(nomer, versiya_koda))
+        pas = cls(papka, novyj(nomer, versiya_koda))
+        pas.na_diske = None
+        return pas
 
     # ----- чтение -----
 
@@ -227,14 +236,44 @@ class Pasport:
 
     tolko_chtenie = False                        # --suho по существующему паспорту: считаем в памяти, на диск не пишем ничего
 
+    na_diske = False      # отпечаток файла паспорта на момент чтения или своей записи; None — файла не было; False — не сверяем (собран не через otkryt)
+    konflikt = ''         # почему паспорт больше не пишем
+    bez_otkaza = False    # движок: вместо исключения — пометка `konflikt`, остальные товары пачки досчитываются
+
+    def _otkazat(self, beda: str) -> None:
+        """Чужое не затираем, своё не теряем (в нём могут быть оплаченные шаги): наша версия ложится рядом."""
+        kopiya = f'{self.put}.ne-zapisan-{os.getpid()}'
+        zapisat_json_atomno(kopiya, self.d)
+        self.konflikt, self.tolko_chtenie = f'{beda} — не перезаписываю; моя версия: {os.path.basename(kopiya)}', True
+        if not self.bez_otkaza:
+            raise PasportIzmenyon(f'{self.put}: {self.konflikt}')
+
+    def _sverit(self) -> bool:
+        """Паспорт всё ещё тот, что читали (или писали сами). False — отказ (`konflikt`)."""
+        if self.konflikt:
+            return False
+        if self.na_diske is not False and (K.sha_fayla(self.put) if os.path.isfile(self.put) else None) != self.na_diske:
+            self._otkazat('паспорт изменился на диске с момента чтения (другой процесс)')
+            return False
+        return True
+
     def zapisat(self) -> None:
         if self.tolko_chtenie:
             return
+        with ZM.tovar(self.papka) as moy:
+            if not moy:
+                self._otkazat('товар сейчас считает другой прогон')
+            elif self._sverit():
+                self._zapisat()
+
+    def _zapisat(self) -> None:
         self.zapomnit_soderzhimoe()
         bad = proverit_pasport(self.d)
         if bad:
             raise K.KontraktError('паспорт не годен, не пишу: ' + '; '.join(bad[:5]))
         zapisat_json_atomno(self.put, self.d)
+        if self.na_diske is not False:
+            self.na_diske = K.sha_fayla(self.put)
 
     def slit_polya(self, polya: dict) -> None:
         """Поля верхнего уровня (`vhod`, `put`, `gen`), которые отдал шаг. Имя «слить» — историческое: поле ЗАМЕНЯЕТСЯ целиком; по частям в одно поле не пишет ни один шаг (git grep 13.12:
@@ -396,19 +435,28 @@ class Pasport:
         return f'сбой шага {", ".join(sboj)}' if sboj else ''
 
     def peredelka_bez_verdikta(self, staryj: dict) -> str:
-        """Переделка сняла шаги и не дошла до нового вердикта на бракованном шаге (не дали машину или диск, сеть, фото для рычага кончились)
-        → причина: прежнюю модель с её вердиктом не стираем (пуф 138496, 14.12: «ждёт ресурса» затёрло дошедшую модель). '' — не тот случай:
-        есть другая модель; переделки не было; сменились фото карточки (прежняя модель — от старого входа); бракованный шаг отработал заново."""
-        byla = sha_modeli(staryj)
-        if byla is None or sha_modeli(self.d) not in (None, byla) or not any('parametry' in p for p in self.d['popytki']):
+        """Переделка или перепроход не дали ни новой модели, ни нового вердикта (не дали машину или диск, сеть, позы не посчитаны, фото для рычага кончились)
+        → причина: прежнюю модель с её вердиктом не стираем (пуф 138496, 14.12: «ждёт ресурса» затёрло дошедшую модель). Правило (директор 15.12):
+        прежняя модель держится, пока нет новой, — был в ней брак или нет (8 товаров к1 «решить глазом» остались без модели). '' — не тот случай:
+        есть другая модель; сменились фото карточки (прежняя — от старого входа); шаг «не относится»; переделки в этот раз не было, а товар был «готово»
+        (сменился вход — старую не держим, сбой разбирает `poteryano`) или пришёл свежий брак (он главнее); модель та же, а оспоренный шаг отработал заново."""
+        byla, est = sha_modeli(staryj), sha_modeli(self.d)
+        if byla is None or est not in (None, byla):
             return ''
         foto = (staryj.get('vhod') or {}).get('foto')
-        if (self.d.get('vhod') or {}).get('foto', foto) != foto:
+        if (self.d.get('vhod') or {}).get('foto', foto) != foto or any(z['status'] == 'ne_primenyaetsya' for z in self.d['shagi']):
             return ''
-        brak = next((z['imya'] for z in staryj['shagi'] if z['status'] == 'ne_proshla' and not K.na_proverke(z)), None)
-        novye = {z['imya']: z for z in self.d['shagi']}
-        if brak is None or (sha_modeli(self.d) == byla and (novye.get(brak) or {}).get('status') in ('proshla', 'ne_proshla')):
-            return ''
+        brak = lambda z: z['status'] == 'ne_proshla' and not K.na_proverke(z)  # noqa: E731
+        glazom = lambda z: (z.get('chisla') or {}).get('polosa') in K.NA_PROVERKE_POLOSY  # noqa: E731
+        if est is None:
+            if len(self.d['popytki']) <= len(staryj['popytki']) and (staryj['itog']['status'] == 'gotovo' or any(brak(z) for z in self.d['shagi'])):
+                return ''
+        else:                                                               # модель на месте: держим, только если переделка сняла оспоренный шаг и не судила заново
+            sporny = next((z['imya'] for z in staryj['shagi'] if brak(z)), None) or next((z['imya'] for z in staryj['shagi'] if glazom(z)), None)
+            novyj = next((z for z in self.d['shagi'] if z['imya'] == sporny), {})
+            if (sporny is None or not any('parametry' in p for p in self.d['popytki'])
+                    or novyj.get('status') in ('proshla', 'ne_proshla') or glazom(novyj)):
+                return ''
         z = next((z for z in self.d['shagi'] if z['status'] != 'proshla'), None)
         chto = f'{z["imya"]}: {str(z.get("prichina") or z["status"])[:200]}' if z else 'записи шагов сняты'
         return f'{NE_SOSTOYALAS} — {chto}'
@@ -420,6 +468,8 @@ class Pasport:
         не держим. `i_bez_novoj` — вернуть «готовую» и без новой модели (сухой прогон, пропуск уже отвергнутого).
         `tolko_poteri` — прогон оборван на середине: возвращаем только потерю, копию иначе НЕ трогаем (досчитает следующий запуск).
         → запись истории, {} (вернули, а новой попытки не было) или {'poterya': …}; None — не возвращали."""
+        if not self.tolko_chtenie and not self._sverit():                      # до перемещения файлов: чужой паспорт — чужие и файлы
+            return None
         kopiya = os.path.join(self.papka, PREZHNYAYA)
         novyj, novaya_sha, staraya_sha = self.d, sha_modeli(self.d), sha_modeli(staryj)
         po_godnoj = (not tolko_poteri and staryj['itog']['status'] == 'gotovo' and novyj['itog']['status'] != 'gotovo'

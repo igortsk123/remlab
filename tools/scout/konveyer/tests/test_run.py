@@ -2,6 +2,7 @@
 --suho не даёт «прошла» шагам с машиной, потолок денег, сбой шага не валит прогон, замок, разбор команды. Без сети, без Salad, 0 долл.
     python3 tools/scout/konveyer/tests/test_run.py          (или pytest tools/scout/konveyer/tests/test_run.py)"""
 import copy
+import fcntl
 import json
 import os
 import signal
@@ -15,6 +16,7 @@ sys.path.insert(0, ROOT)
 sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
 import pytest  # noqa: E402
 import remlab_tmp  # noqa: E402
+from tools.scout.konveyer import zamok as ZM
 remlab_tmp.use('test_run')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
@@ -510,6 +512,116 @@ def test_suho_ne_trogaet_pasport_i_fayly(huzhe):
             assert _slepok_papki(papka) == bylo, sorted(set(_slepok_papki(papka).items()) ^ set(bylo.items()))
         assert not any(CHISLO.values()), 'в --suho по существующему паспорту шаги не вызываются'
         assert s['tovary'][N1]['schitano'], 'что пересчиталось бы — в сводке видно'
+
+
+def test_pasport_izmenivshijsya_na_diske_ne_perezapisyvaetsya():
+    """15.12: старая копия, загруженная до ожидания, легла поверх свежих паспортов трёх товаров."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        staryj, svezhij = P.Pasport.otkryt(papka, N1), P.Pasport.otkryt(papka, N1)
+        svezhij.d['popytki'].append({'prichina': 'чужая свежая запись'})
+        svezhij.zapisat()
+        svezhij.zapisat()                                                         # своя же запись — не «чужая»
+        bylo = K.sha_fayla(svezhij.put)
+        with pytest.raises(P.PasportIzmenyon, match='изменился на диске'):
+            staryj.zapisat()
+        assert K.sha_fayla(svezhij.put) == bylo and os.path.isfile(f'{staryj.put}.ne-zapisan-{os.getpid()}')
+        assert staryj.vernut_godnuyu(staryj.d) is None and K.sha_fayla(svezhij.put) == bylo
+
+
+def test_zanyatyj_tovar_ne_schitaetsya_i_ne_pishetsya():
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        bylo = _slepok_papki(papka)
+        os.makedirs(os.path.dirname(ZM.put_zamka_tovara(papka)), exist_ok=True)
+        fd = os.open(ZM.put_zamka_tovara(papka), os.O_RDWR | os.O_CREAT, 0o644)      # отдельное открытие = «другой процесс»
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for k in CHISLO:
+                CHISLO[k] = 0
+            s = R.vypolnit([N1, N2], kont(d), CFG, mk_shagi(tekst='новое', ver='9'), log=tihij)
+            assert 'другой прогон' in s['tovary'][N1]['prichina'] and s['tovary'][N1]['itog'] == 'ne_provereno' and not s['tovary'][N1]['schitano']
+            assert _slepok_papki(papka) == bylo and s['tovary'][N2]['itog'] == 'gotovo', s['tovary']
+        finally:
+            os.close(fd)
+        assert not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], 'замки пачки отпущены'
+        assert R.vypolnit([N1], kont(d), CFG, mk_shagi(tekst='новое', ver='9'), log=tihij)['tovary'][N1]['schitano'], 'замок снят — считаем'
+
+
+def test_pasport_perepisali_vo_vremya_pachki():
+    """Чужой процесс переписал паспорт, пока шёл прогон: его версия остаётся, наша — рядом, остальные товары досчитываются."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1, N2], kont(d), CFG, mk_shagi(), log=tihij)
+        put = os.path.join(K.papka_tovara(d, N1), P.IMYA_FAYLA_PASPORTA)
+        chuzhoj = {}
+
+        def put_s_podmenoj(t, k):
+            if t.nomer == N1 and not chuzhoj:
+                with open(put, 'a', encoding='utf-8') as f:
+                    f.write('\n')
+                chuzhoj['sha'] = K.sha_fayla(put)
+            return mk_shagi(tekst='новое')['put'][0](t, k)
+        s = R.vypolnit([N1, N2], kont(d), CFG, {**mk_shagi(tekst='новое'), 'put': (put_s_podmenoj, '9')}, log=tihij)
+        assert chuzhoj and K.sha_fayla(put) == chuzhoj['sha'], 'чужая версия не затёрта'
+        assert 'изменился на диске' in s['tovary'][N1]['prichina'] and os.path.isfile(f'{put}.ne-zapisan-{os.getpid()}')
+        assert s['tovary'][N2]['itog'] == 'gotovo' and not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], s['tovary'][N2]
+
+
+def test_dorogi_obyavlennye_i_probnyj_pasport():
+    from tools.scout.konveyer import dorogi as DG
+    probnyj = {'put': {'put': 'odno'}, 'shagi': [{'imya': 'put', 'status': 'proshla'},
+                                                 {'imya': 'gen', 'status': 'ne_provereno', 'prichina': 'нужна машина (--suho): шаг не вызывался'}]}
+    s = DG.stroka(DG.dorogi([probnyj], obyavleny=['odno', 'kod']))
+    assert 'ОБОРВАНА' not in s and 'несколько фото — N/A: конвейер берёт одно фото' in s and 'одно фото — товаров не было' in s, s
+    assert 'несколько фото — товаров не было' in DG.stroka(DG.dorogi([probnyj])), 'дороги не объявлены — как было'
+
+
+def _na_proverke(status):
+    """Паспорт товара, где модель есть, а брака нет: форма «решить глазом» (15.12: 8 товаров к1) — `status` записи формы."""
+    z = {'imya': 'forma', 'status': status, 'prichina': 'решить глазом', 'chisla': {'polosa': 'glazom'}}
+    return [{'imya': 'put', 'status': 'proshla'}, {'imya': 'gen', 'status': 'proshla', 'vyhod': {'glb_syroy': ['m.glb', 'a' * 64]}}, z]
+
+
+def _peredelka_na(novye, popytki=1, bylo='ne_provereno'):
+    p = P.Pasport.__new__(P.Pasport)
+    staryj = {'shagi': _na_proverke(bylo), 'popytki': [], 'vhod': {'foto': 'f'}, 'itog': {'status': 'ne_provereno'}}
+    p.d = {'shagi': novye, 'popytki': [{'parametry': {'put': 'mv'}}] * popytki, 'vhod': {'foto': 'f'}}
+    return p.peredelka_bez_verdikta(staryj)
+
+
+@pytest.mark.parametrize('bylo', ['ne_provereno', 'ne_proshla'])
+def test_bez_braka_prezhnyaya_model_derzhitsya_poka_net_novoj(bylo):
+    np = lambda i, pr: {'imya': i, 'status': 'ne_provereno', 'prichina': pr}  # noqa: E731
+    pusto = [np('put', 'позы не посчитаны, mv невозможен'), np('gen', 'не запускался'), np('forma', 'не запускался')]
+    assert 'переделка не состоялась — put: позы' in _peredelka_na(pusto, bylo=bylo)
+    assert 'переделка не состоялась' in _peredelka_na(pusto, popytki=0, bylo=bylo), 'перепроход без переделки модель тоже не стирает'
+    brak = [{'imya': 'put', 'status': 'ne_proshla', 'prichina': 'это комплект'}]
+    assert _peredelka_na(brak, popytki=0, bylo=bylo) == '', 'свежий брак без переделки главнее'
+    assert _peredelka_na([{'imya': 'gen', 'status': 'ne_primenyaetsya', 'prichina': 'ковёр'}], bylo=bylo) == ''
+    ta_zhe = _na_proverke(bylo)[:2]
+    assert 'переделка не состоялась' in _peredelka_na(ta_zhe + [np('forma', 'ждёт ресурса: диск')], bylo=bylo), 'оспоренный шаг не отработал'
+    assert _peredelka_na(ta_zhe + [{'imya': 'forma', 'status': 'proshla'}], bylo=bylo) == '', 'отработал заново — свежий вердикт'
+    assert _peredelka_na(_na_proverke('ne_provereno'), bylo=bylo) == '', 'снова «решить глазом» — тоже вердикт'
+
+
+@pytest.mark.parametrize('dollary', [0.0, 0.05], ids=['бесплатно', 'платно'])
+def test_na_proverke_neudachnaya_peredelka_vozvrashchaet_model(dollary):
+    """Живой ход: форма «решить глазом», следующий перепроход пересчитывает put/gen и машину не получает — модель и вердикт остаются на месте."""
+    def put_nov(t, k):
+        return K.ne_provereno('позы не посчитаны, mv невозможен', dollary=dollary)
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        p = P.Pasport.otkryt(papka, N1)
+        next(z for z in p.d['shagi'] if z['imya'] == 'forma').update(status='ne_provereno', prichina='решить глазом', chisla={'polosa': 'glazom'}, vyhod={})
+        p.zapisat_itog(CFG['obyazatelnye'])
+        bylo = {z['imya']: z['status'] for z in p.d['shagi']}
+        z = R.vypolnit([N1], kont(d), CFG, {**mk_shagi(), 'put': (put_nov, '9')}, log=tihij)['tovary'][N1]
+        p = P.Pasport.otkryt(papka, N1)
+        assert {z['imya']: z['status'] for z in p.d['shagi']} == bylo and p.vyhod_na_meste('gen'), (z, p.d['shagi'])
+        assert 'переделка не состоялась' in z['prichina'], z
 
 
 def test_peredelka_hesh_vhoda_s_parametrami():

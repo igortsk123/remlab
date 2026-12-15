@@ -277,6 +277,32 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     return out
 
 
+def dorogi_bez_vhodov(root: str) -> list:
+    """Дорога «несколько фото» без входов: в настройках запуска конвейера (`konvejery.json` → `nastrojki`) нет `mv_vhody` — новый товар с двумя фото уйдёт по
+    одному или встанет на генерации (15.12, к2: генератор настроек выбрасывал ключ). Где файлов настроек нет (CI) — нечего сверять."""
+    nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
+    if not os.path.isfile(nastrojka):
+        return []
+    with open(nastrojka, encoding='utf-8') as f:
+        konvejery = json.load(f)['konvejery']
+    out = []
+    for k in konvejery:
+        if 'mv' not in (k.get('dorogi') or ['mv']):                 # дорога не объявлена — входов ей не нужно
+            continue
+        if 'mv' in (k.get('dorogi') or []) and not k.get('nastrojki'):
+            out.append(f'{k["klyuch"]}: дорога «несколько фото» объявлена, а настройки запуска (nastrojki) не названы — mv_vhody сверить негде')
+        for put in sorted(x for maska in k.get('nastrojki') or [] for x in glob.glob(os.path.expanduser(maska))):
+            try:
+                with open(put, encoding='utf-8') as f:
+                    vhod = str(json.load(f).get('mv_vhody') or '').strip()
+            except (OSError, ValueError, AttributeError):
+                out.append(f'{k["klyuch"]}: настройки запуска не читаются: {put}')
+                continue
+            if not vhod:
+                out.append(f'{k["klyuch"]}: у дороги «несколько фото» нет входов — в {put} нет mv_vhody')
+    return out
+
+
 def _selftest() -> int:
     import tempfile
     fails = 0
@@ -382,6 +408,23 @@ def _selftest() -> int:
         ok('счёт: сколько товаров и сколько только там', any('k3g — товаров списка 2 (готовых 1), свежее читаемого 1, из них только там 1' in x
                                                             for x in stroki), str(stroki))
         ok('нет папки прогонов (CI) — сверять нечего', papki_vne_progony(d, os.path.join(d, 'net')) == [])
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
+        for imya, telo in (('a-est.json', {'mv_vhody': '/x/mv'}), ('b-net.json', {'vyrezki': '/x'}), ('c-pusto.json', {'mv_vhody': ''})):
+            with open(os.path.join(d, imya), 'w', encoding='utf-8') as f:
+                json.dump(telo, f)
+        with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
+            json.dump({'konvejery': [{'klyuch': 'k2', 'nastrojki': [os.path.join(d, '*.json')]}, {'klyuch': 'k3'},
+                                     {'klyuch': 'k5', 'dorogi': ['odno', 'kod'], 'nastrojki': [os.path.join(d, '*.json')]}]}, f)
+        naydeno = dorogi_bez_vhodov(d)
+        ok('дорога «несколько фото» без входов видна', len(naydeno) == 2 and 'b-net.json' in naydeno[0] and 'c-pusto.json' in naydeno[1], str(naydeno))
+        with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
+            json.dump({'konvejery': [{'klyuch': 'k1', 'dorogi': ['odno', 'mv']}]}, f)
+        naydeno = dorogi_bez_vhodov(d)
+        ok('объявленная дорога без названных настроек видна', len(naydeno) == 1 and 'не названы' in naydeno[0], str(naydeno))
+    with open(os.path.join(ROOT_DEFAULT, 'tools/scout/konveyer/konvejery.json'), encoding='utf-8') as f:
+        ok('у всех конвейеров с дорогой «несколько фото» названы настройки запуска',
+           all(k.get('nastrojki') for k in json.load(f)['konvejery'] if 'mv' in k.get('dorogi', [])))
     print('FAILS', fails)
     return 1 if fails else 0
 
@@ -410,6 +453,8 @@ def main(argv: list) -> int:
     for f in fails:
         print('FAIL ' + f)
     for w in papki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
+        print('❗ ' + w)
+    for w in dorogi_bez_vhodov(root):                                        # тоже состояние машины: настройки запуска лежат в журналах
         print('❗ ' + w)
     n = sum(len(m.get(k) or []) for k in ('tracked', 'live'))
     print(f'реестр конвейера: записей {n}, нарушений {len(fails)}')
