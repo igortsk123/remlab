@@ -71,6 +71,49 @@ def test_sdvig_lightness_capped():
     assert sh[0] == S.DEFAULTS['dl_max'] and 'светлота' in fl
 
 
+# ───────────── светлая ткань: решает глаз, не брак ─────────────
+def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
+    return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}
+
+
+def test_svetlaya_tkan_temnee_glazom():
+    assert S.reshaet_glaz([_tk(), _tk('Base', 84.0, -6.9, 6.9, dolya=0.6)], 'диван', {}).startswith('глазом: светлая ткань')
+
+
+def test_svetlaya_tkan_ostaetsya_brakom():
+    assert S.reshaet_glaz([_tk()], 'стол детский', {}) == ''                     # не мягкая мебель
+    assert S.reshaet_glaz([_tk(foto=45.0)], 'диван', {}) == ''                   # тёмная обивка
+    assert S.reshaet_glaz([_tk(dl=-28.0, de=28.1)], 'диван', {}) == ''           # почернела
+    assert S.reshaet_glaz([_tk(dl=10.9, de=11.2)], 'диван', {}) == ''            # светлее фото
+    assert S.reshaet_glaz([_tk(dl=-6.0, de=14.0)], 'диван', {}) == ''            # другой тон
+    assert S.reshaet_glaz([_tk(), _tk('Leg', 60.0, -9.0, 9.0)], 'диван', {}) == ''
+    assert S.reshaet_glaz([_tk()], 'диван', {'paint_color_check': 'брак'}) == ''
+    assert S.reshaet_glaz([_tk()], 'диван', {'paint_color_check': {'итог': 'брак'}}) == ''
+
+
+def test_svetlaya_tkan_tolko_nalezla_kraska():
+    ok = _tk(dl=-1.0, de=2.0, st='ok')
+    assert 'ворсе' in S.reshaet_glaz([ok], 'диван', {'nalezanie': 0.163})
+    assert S.reshaet_glaz([ok], 'диван', {'nalezanie': 0.0}) == ''
+    assert S.reshaet_glaz([_tk(foto=40.0, dl=-1.0, de=2.0, st='ok')], 'диван', {'nalezanie': 0.163}) == ''
+    assert S.NZ_POROG == S.NZ.POROG
+
+
+def test_posle_vorot_stavit_polosu_glazom(monkeypatch):
+    from tools.scout.konveyer import kontrakt as K, pyatna as PY
+    monkeypatch.setattr(PY, 'vorota', lambda r: r)
+    r = S._posle_vorot(K.Rezultat(status='ne_proshla', prichina='брак: цвет', chisla={}), [_tk()], 'диван')
+    assert r.chisla['polosa'] == 'glazom' and K.na_proverke({'status': r.status, 'chisla': r.chisla}) and r.prichina.startswith('глазом:')
+
+    def krap(r):
+        r.prichina += '; брак: пятна'
+        return r
+
+    monkeypatch.setattr(PY, 'vorota', krap)
+    r = S._posle_vorot(K.Rezultat(status='ne_proshla', prichina='брак: цвет', chisla={}), [_tk()], 'диван')
+    assert 'polosa' not in r.chisla
+
+
 # ───────────── мерка по части ─────────────
 def test_merka_thresholds():
     assert S.merka_chasti(_lab(60, 0, 0), _lab(56, 0, 0))['ok']           # ΔL −4, ΔE 4 — в мерке
