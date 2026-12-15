@@ -38,7 +38,7 @@
       "klyuch": "k3",
       "nazvanie": "Конвейер 3: по вашему рецепту",
       "pro": "Форма, доворот под ракурс фото, покраска Pixal3D в ComfyUI (узел ComfyUI-Trellis2, текстура 2048), доливка непрокрашенного.",
-      "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/k3b", "~/remlab-logs/konveyer-75/k3c", "~/remlab-logs/konveyer-75/k3f", "~/remlab-logs/konveyer-75/k3-75-formy-peredelka", "~/remlab-logs/konveyer-75/kodom"],
+      "progony": ["~/remlab-logs/T-20261212-18/priemka", "~/remlab-logs/T-20261212-18/progon*", "~/remlab-logs/konveyer-75/k3", "~/remlab-logs/konveyer-75/k3b", "~/remlab-logs/konveyer-75/k3c", "~/remlab-logs/konveyer-75/k3f", "~/remlab-logs/konveyer-75/k3g", "~/remlab-logs/konveyer-75/k3-75-formy-peredelka", "~/remlab-logs/konveyer-75/kodom"],
       "komnata": {"zapisi": ["~/remlab-logs/konveyer-75/k3-clore/gotovo/*.json"], "papka": "/mnt/hdd/remlab-logs/T-20261212-konvejery/komnata-k3"},
       "ne_brat": ["~/remlab-logs/konveyer-75/k3-clore/*/out-*/*-tex.glb"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
