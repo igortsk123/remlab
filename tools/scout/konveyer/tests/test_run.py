@@ -1,6 +1,7 @@
 """run.py (P0-1 этап 2): порядок из shagi.json, 4 статуса на вымышленных шагах, повтор = 0 пересчётов, смена входа снимает следующие шаги,
 --suho не даёт «прошла» шагам с машиной, потолок денег, сбой шага не валит прогон, замок, разбор команды. Без сети, без Salad, 0 долл.
     python3 tools/scout/konveyer/tests/test_run.py          (или pytest tools/scout/konveyer/tests/test_run.py)"""
+import copy
 import json
 import os
 import signal
@@ -429,6 +430,58 @@ def test_peredelka_kotoroj_net_v_pachke_ne_zatiraet_brak():
         assert st['gen'] == 'proshla' and st['forma'] == 'ne_proshla', st
         assert CHISLO['gen'] == 1 and p.d['popytki'] == [] and sprosili == [(N1, 1, 'zerno_formy')], (CHISLO, sprosili)
         assert z['itog'] == 'ne_gotovo' and 'нет seed 43 в пачке' in p.d['itog']['prichina'] and p.d['itog']['ne_godem'] is False, p.d['itog']
+
+
+def shagi_bez_mashiny(dollary=0.0, zerno_nuzhno=1):
+    """Как shagi_peredelki, но gen переделки не считается: машину/диск не дали («ждёт ресурса»)."""
+    p = shagi_peredelki(zerno_nuzhno)
+    gen = p['gen'][0]
+
+    def gen_bez(t, k):
+        if t.popytka:
+            return K.ne_provereno('ждёт ресурса: диск 14.9 ГБ', dollary=dollary)
+        return gen(t, k)
+    return {**p, 'gen': (gen_bez, '1')}
+
+
+@pytest.mark.parametrize('srazu', [False, True], ids=['брак с прошлого запуска', 'брак и переделка в одном запуске'])
+@pytest.mark.parametrize('dollary', [0.0, 0.05], ids=['бесплатно', 'платно'])
+def test_nesostoyavshayasya_peredelka_ne_stiraet_model(srazu, dollary):
+    """Директор 15.12 (пуф 138496): переделка без машины оставляла товар без модели. Прежняя модель и её брак остаются; следующий запуск переделывает."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        podmena = {**shagi_bez_mashiny(dollary), '_povtor': reshit_zerno}
+        if not srazu:
+            kt = kont(d)
+            kt.dop = {**(kt.dop or {}), 'peredelka': False}
+            R.vypolnit([N1], kt, CFG, podmena, log=tihij)
+        z = R.vypolnit([N1], kont(d), CFG, podmena, log=tihij)['tovary'][N1]
+        papka = K.papka_tovara(d, N1)
+        p = P.Pasport.otkryt(papka, N1)
+        st = {s['imya']: s['status'] for s in p.d['shagi']}
+        assert st['gen'] == 'proshla' and st['forma'] == 'ne_proshla' and p.vyhod_na_meste('gen'), (st, z)
+        assert z['itog'] == 'ne_gotovo' and 'переделка не состоялась' in z['prichina'] and 'ждёт ресурса' in z['prichina'], z
+        assert p.d['popytki'] == [] and abs(p.d['dollary_vsego'] - 0.05 - dollary) < 1e-9 and not os.path.exists(os.path.join(papka, 'prezhnyaya')), p.d
+        assert len(p.d.get('istoriya') or []) == (1 if dollary else 0), 'платная попытка остаётся в истории, бесплатной — не было'
+        z = R.vypolnit([N1], kont(d), CFG, {**shagi_peredelki(), '_povtor': reshit_zerno}, log=tihij)['tovary'][N1]
+        assert z['itog'] == 'gotovo', z
+
+
+def test_peredelka_bez_verdikta_ne_derzhit_staroe_pri_novom_foto_i_novoj_modeli():
+    with remlab_tmp.tmpdir('konv-') as d:
+        kt = kont(d)
+        kt.dop = {**(kt.dop or {}), 'peredelka': False}
+        R.vypolnit([N1], kt, CFG, shagi_peredelki(), log=tihij)
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        staryj = copy.deepcopy(p.d)
+        p.d['popytki'] = [{'nomer': 1, 'prichina': 'x', 'parametry': {'seed_formy_plus': 1}}]
+        p.d['shagi'] = [z for z in p.d['shagi'] if z['imya'] == 'put']
+        assert p.peredelka_bez_verdikta(staryj).startswith('переделка не состоялась')
+        p.d['vhod'] = {**p.d['vhod'], 'foto': ['другое']}
+        assert p.peredelka_bez_verdikta(staryj) == ''
+        p.d = copy.deepcopy(staryj)
+        p.d['popytki'] = [{'nomer': 1, 'prichina': 'x', 'parametry': {'seed_formy_plus': 1}}]
+        next(z for z in p.d['shagi'] if z['imya'] == 'gen')['vyhod']['glb_syroy'][1] = 'novaya'
+        assert p.peredelka_bez_verdikta(staryj) == ''
 
 
 def test_peredelka_hesh_vhoda_s_parametrami():

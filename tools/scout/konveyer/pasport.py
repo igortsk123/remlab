@@ -339,7 +339,7 @@ class Pasport:
         if os.path.exists(put):
             with open(put, encoding='utf-8') as f:
                 return json.load(f)
-        if not (self.d['itog']['status'] == 'gotovo' and sha_modeli(self.d)) and self.sha_vyhoda('glb') is None:
+        if sha_modeli(self.d) is None and self.sha_vyhoda('glb') is None:            # есть модель (и бракованная) — есть что терять
             return None
         return copy.deepcopy(self.d)
 
@@ -390,6 +390,24 @@ class Pasport:
                 and str(novye[z['imya']].get('prichina') or '').startswith(SBOJ)]
         return f'сбой шага {", ".join(sboj)}' if sboj else ''
 
+    def peredelka_bez_verdikta(self, staryj: dict) -> str:
+        """Переделка сняла шаги и не дошла до нового вердикта на бракованном шаге (не дали машину или диск, сеть, фото для рычага кончились)
+        → причина: прежнюю модель с её вердиктом не стираем (пуф 138496, 14.12: «ждёт ресурса» затёрло дошедшую модель). '' — не тот случай:
+        есть другая модель; переделки не было; сменились фото карточки (прежняя модель — от старого входа); бракованный шаг отработал заново."""
+        byla = sha_modeli(staryj)
+        if byla is None or sha_modeli(self.d) not in (None, byla) or not any('parametry' in p for p in self.d['popytki']):
+            return ''
+        foto = (staryj.get('vhod') or {}).get('foto')
+        if (self.d.get('vhod') or {}).get('foto', foto) != foto:
+            return ''
+        brak = next((z['imya'] for z in staryj['shagi'] if z['status'] == 'ne_proshla' and not K.na_proverke(z)), None)
+        novye = {z['imya']: z for z in self.d['shagi']}
+        if brak is None or (sha_modeli(self.d) == byla and (novye.get(brak) or {}).get('status') in ('proshla', 'ne_proshla')):
+            return ''
+        z = next((z for z in self.d['shagi'] if z['status'] != 'proshla'), None)
+        chto = f'{z["imya"]}: {str(z.get("prichina") or z["status"])[:200]}' if z else 'записи шагов сняты'
+        return f'переделка не состоялась — {chto}'
+
     def vernut_godnuyu(self, staryj: dict, i_bez_novoj: bool = False, poryadok=(), platnye=(), tolko_poteri: bool = False) -> dict | None:
         """После прогона. Прежний результат (паспорт и файлы) на место в двух случаях: был «готово», а новая модель (другая генерация) не «готово» —
         новая попытка в `istoriya` и `<папка>/istoriya/<N>/`; или пересчёт той же модели оборван либо сорвался (`poteryano`). Та же модель, честно
@@ -401,7 +419,7 @@ class Pasport:
         novyj, novaya_sha, staraya_sha = self.d, sha_modeli(self.d), sha_modeli(staryj)
         po_godnoj = (not tolko_poteri and staryj['itog']['status'] == 'gotovo' and novyj['itog']['status'] != 'gotovo'
                      and (i_bez_novoj or novaya_sha not in (None, staraya_sha)))
-        poterya = '' if po_godnoj else self.poteryano(staryj, list(poryadok), set(platnye))
+        poterya = '' if po_godnoj else (self.peredelka_bez_verdikta(staryj) or self.poteryano(staryj, list(poryadok), set(platnye)))
         if not po_godnoj and not poterya:
             if not tolko_poteri:
                 shutil.rmtree(kopiya, ignore_errors=True)
