@@ -127,6 +127,27 @@ def test_stranica_prezhnij_goden_ne_snimaet_a_novyj_snimaet(tmp_path, monkeypatc
     assert v['krivo_avto'] == [] and SK.vid_tovara([v]) == 'ok' and len(vyzovy) == 1          # замер помнится
 
 
+def test_stranica_neschitannyj_goden_ob_yasnyaetsya_na_kartochke(tmp_path, monkeypatch):
+    v, _ = _versiya(tmp_path, monkeypatch, {'korpus_grad': 7.0, 'korpus_dolya': 0.9})
+    SK.proverit_krivo(v, str(tmp_path))
+    assert 'сказан 2026-12-13 10:00, до проверки' in SK.podpis_postavki(v)
+    v['resheno'] = ''
+    SK.proverit_krivo(v, str(tmp_path))
+    assert 'записан без времени (нет kogda)' in SK.podpis_postavki(v)
+    v['odobrena'] = False                                          # «годен» нет — объяснять нечего
+    SK.proverit_krivo(v, str(tmp_path))
+    assert '«Годен» уже есть' not in SK.podpis_postavki(v)
+
+
+def test_vremya_razovogo_lista_beryotsya_u_istochnika(tmp_path):
+    list_ = tmp_path / 'itogi.jsonl'
+    list_.write_text('{"nomer": "1:1", "sha_glb": "aaaaaaaaaaaa", "kto": "директор", "itog": "годен"}\n'
+                     '{"nomer": "1:2", "sha_glb": "bbbbbbbbbbbb", "kogda": "2026-12-15 01:00"}\n{"nomer": "1:3"}\n', encoding='utf-8')
+    z = [x for x, _ in SK.stroki_itogov({'itogi': [{'fajly': str(list_), 'kogda': '2026-12-14 15:47'}]})]
+    assert [x.get('kogda') for x in z] == ['2026-12-14 15:47', '2026-12-15 01:00', None]
+    assert [x.get('kogda') for x, _ in SK.stroki_itogov({'itogi': [str(list_)]})] == [None, '2026-12-15 01:00', None]
+
+
 def test_stranica_brak_cheloveka_ostayotsya_brakom_i_vybor_versii_tot_zhe(tmp_path, monkeypatch):
     v, _ = _versiya(tmp_path, monkeypatch, {'korpus_grad': 7.0, 'korpus_dolya': 0.9})
     v.update(vid='brak', odobrena=False)
