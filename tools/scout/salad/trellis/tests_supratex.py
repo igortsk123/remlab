@@ -440,8 +440,29 @@ T.CORIGIN.write_test_inputs(tp, ('a:1', 'b:2', 'c:3'))      # c:3 есть ср�
 cat = tempfile.mkdtemp(prefix='shp-')                         # каталог форм: у a:1 есть clean2, у b:2 только clean, у c:3 ничего (T-20261119-06/5/2)
 for fn_ in ('a_1-1024-42-0.clean2.glb', 'b_2-1024-42-0.clean.glb'):
     open(os.path.join(cat, fn_), 'wb').write(b'glTF')
-rc = T.run(NS(**{**base, 'skus': ['a:1', 'b:2', 'c:3'], 'texture_mesh': None, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
-ok('несколько товаров из каталога форм, но у c:3 формы нет — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', rc == 2)
+
+
+class Doshli(Exception):
+    pass
+
+
+class DoshliMG(NoTouchMG):
+    def env_from_file(self):
+        raise Doshli()
+
+
+buf_o = io.StringIO()
+doshel = False
+try:
+    with redirect_stdout(buf_o):
+        T.run(NS(**{**base, 'skus': ['a:1', 'b:2', 'c:3'], 'texture_mesh': None, 'shape_dir': cat}), DoshliMG(), DoshliMG())
+except Doshli:
+    doshel = True
+ok('несколько товаров из каталога форм, у c:3 формы нет — отказ ОДНОГО товара с причиной, остальные идут к Salad (отказ одного не роняет пачку)',
+   doshel and 'ОТКАЗ ТОВАРА c:3: нет формы' in buf_o.getvalue() and 'остальные товары идут' in buf_o.getvalue(), buf_o.getvalue()[-300:])
+with redirect_stdout(io.StringIO()):
+    rc = T.run(NS(**{**base, 'skus': ['c:3'], 'texture_mesh': None, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
+ok('формы нет ни у одного товара пачки — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', rc == 2)
 rc = T.run(NS(**{**base, 'skus': ['a:1', 'b:2'], 'texture_mesh': shape_path, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
 ok('и --texture-mesh, и --shape-dir сразу — отказ до Salad (форма задаётся одним способом)', rc == 2)
 

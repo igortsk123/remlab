@@ -866,8 +866,15 @@ make_inputs(d, ('a:1', 'b:2', 'c:3'))
 mg0 = FakeMG()
 for model in ('supratex', 'mvpainter', 'mvadapter-i2tex', 'pixal3d-tex'):
     mg0 = FakeMG()
-    rc, mg0, br0, _ = go(d, mg=mg0, model=model, skus=['a:1', 'c:3'], shape_dir=cat, texture_mesh=None, tex_align='fit', suffix='r-' + model)
-    ok(f'{model}: форма есть не у всех (нет у c:3) — отказ (код 2) ДО группы: к Salad ни одного обращения, остановка не нужна', rc == 2 and mg0.calls == [] and br0.stops == [], str((rc, mg0.calls)))
+    buf_o = io.StringIO()
+    with __import__('contextlib').redirect_stdout(buf_o):
+        rc, mg0, br0, _ = go(d, mg=mg0, model=model, skus=['a:1', 'c:3'], shape_dir=cat, texture_mesh=None, tex_align='fit', suffix='r-' + model)
+    ok(f'{model}: формы нет у c:3 — отказ ОДНОГО товара с причиной, пачка не отвергается целиком (не код 2): a:1 идёт дальше (отказ одного не роняет остальных)',
+       rc != 2 and 'ОТКАЗ ТОВАРА c:3: нет формы' in buf_o.getvalue() and 'остальные товары идут' in buf_o.getvalue(), str((rc, buf_o.getvalue()[-200:])))
+    mg0 = FakeMG()
+    with __import__('contextlib').redirect_stdout(io.StringIO()):
+        rc, mg0, br0, _ = go(d, mg=mg0, model=model, skus=['c:3'], shape_dir=cat, texture_mesh=None, tex_align='fit', suffix='r0-' + model)
+    ok(f'{model}: формы нет ни у одного товара пачки — отказ (код 2) ДО группы: к Salad ни одного обращения, остановка не нужна', rc == 2 and mg0.calls == [] and br0.stops == [], str((rc, mg0.calls)))
 for model in ('supratex', 'mvpainter', 'mvadapter-i2tex'):                        # профиль ресурсов (P-066): без строки в salad-resources.json способ не запускается — отказ до группы
     mgx = FakeMG()
     rc, mgx, brx, _ = go(d, mg=mgx, model=model, skus=['a:1', 'b:2'], shape_dir=cat, texture_mesh=None, apply=False, suffix='np-' + model)
