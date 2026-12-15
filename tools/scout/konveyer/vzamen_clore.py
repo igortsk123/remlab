@@ -70,7 +70,8 @@ def _zapisat(kontekst, log, stroka: str) -> None:
 # у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
 KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
 ZHDUT_SALAD = 'части ждут Salad'                         # слова шага частей, по ним решаем
-PODMENY = ('zapusk', 'chasti_zapusk')                                    # подменные драйверы в dop (готовые файлы пачки, проверки)
+# подменный драйвер в dop — ключ у каждого шага свой: clore_v_pasporta подменяет `zapusk` (формы из готовых файлов), а части идут на настоящем Salad
+KRYUKI = {'gen': 'zapusk', 'forma_t2': 'zapusk', 'chasti': 'chasti_zapusk'}
 
 
 def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print, shag: str = 'gen') -> dict:
@@ -86,7 +87,7 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> di
     dop, klyuch = kontekst.dop or {}, KLYUCHI[shag]
     if kontekst.suho or str(dop.get(klyuch) or '') == 'clore':
         return otvet
-    if any(dop.get(k) for k in PODMENY) and 'koshelek_clore' not in dop:    # настоящих машин при подменном драйвере не заказывают
+    if dop.get(KRYUKI[shag]) and 'koshelek_clore' not in dop:    # настоящих машин при подменном драйвере ЭТОГО шага не заказывают
         return otvet
     idut = [t for t in tovary if bez_mashiny(otvet.get(t.nomer))]
     if not idut:

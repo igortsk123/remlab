@@ -4,6 +4,8 @@ import os
 import sys
 import types
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 sys.path.insert(0, ROOT)
@@ -93,6 +95,21 @@ def test_bez_zameny_suho_clore_ploshchadka_i_drugaya_prichina(tmp_path):
     drugaya = lambda t, k: vyzovy.append(1) or {x.nomer: K.ne_provereno('set: сети нет') for x in t}       # noqa: E731
     _progon(tmp_path, drugaya, _dop(5.0, []))
     assert vyzovy == [1]
+
+
+@pytest.mark.parametrize('shag, podmenen, na_clore', [
+    ('chasti', 'zapusk', True),            # clore_v_pasporta: формы из готовых файлов, части — настоящий Salad → через 30 мин на Clore (TG 2940)
+    ('chasti', 'chasti_zapusk', False),
+    ('gen', 'zapusk', False),
+    ('gen', 'chasti_zapusk', True),
+])
+def test_zamenu_otmenyaet_tolko_podmena_drajvera_svoego_shaga(tmp_path, monkeypatch, shag, podmenen, na_clore):
+    monkeypatch.setattr(VZ, 'koshelek_usd', lambda dop: 5.0)          # настоящий кошелёк в тесте не читаем
+    kontekst = K.Kontekst(str(tmp_path), potolok=5.0, dop={podmenen: object(), 'stroka_direktoru': [].append})
+    sost = [types.SimpleNamespace(nomer=n, tovar=types.SimpleNamespace(nomer=n, papka='')) for n in (N1, N2)]
+    vyzovy = []
+    R._vyzvat_paket(_paket(vyzovy), sost, kontekst, lambda *a: VZ.zamenit(*a, log=lambda s: None, shag=shag))
+    assert len(vyzovy) == (2 if na_clore else 1), vyzovy
 
 
 def test_net_dorogi_na_clore_zhdet_salad(tmp_path):
