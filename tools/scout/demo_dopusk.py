@@ -374,7 +374,8 @@ def check(path: str) -> int:
         return 1
     blind = sum(1 for kit in data.get('sets') or [] for p in (kit.get('roles') or {}).values() if not p.get('sid'))
     if blind:
-        print(f'demo_dopusk: ВНИМАНИЕ — в комплектах товаров без кода: {blind}, брак в них не проверен')
+        print(f'demo_dopusk: ОТКАЗ — в комплектах товаров без кода: {blind}, брак в них не проверен')
+        return 1
     for vid, x, why in bad[:20]:
         print(f'demo_dopusk: {vid}: {x.get("role")} {x["sku"].get("sid")} — {why}')
     if bad:
