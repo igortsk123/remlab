@@ -318,6 +318,12 @@ describe("слой показа /try", () => {
     expect(c.vid).toContain("marginLeft = sdvigPodpisi(");
   });
 
+  it("прогулка: при открытом списке замены подсказка и «Развернуться» не рисуются поверх него", () => {
+    expect(c.vid).toContain("list.classList.contains('open')");
+    expect(c.vid).toContain("if (!est || zakryt) razvorot(false);");
+    expect(c.vid).toContain("var vidno = est && !zakryt && !ponyal && VW.sel == null;");
+  });
+
   it("боевой тур на EN: «To the shop» ведёт в магазин — в колонке и в карточке предмета; название магазина не пишем (TG 3472)", () => {
     type El = { tag: string; a: Record<string, string>; k: (El | null)[] };
     const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });

@@ -248,8 +248,9 @@
     var est = vProgulke(), cam = est && kadr.cam;
     if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
     if (tap && Math.hypot(cam.position.x - tap.x, cam.position.z - tap.z) > 0.15) { tap = null; peremestilsya(); }
-    if (!est) razvorot(false);
-    var vidno = est && !ponyal && VW.sel == null;
+    var list = document.getElementById('sheet'), zakryt = !!list && list.classList.contains('open');   // список замены поверх кадра
+    if (!est || zakryt) razvorot(false);
+    var vidno = est && !zakryt && !ponyal && VW.sel == null;
     if (vidno && (!tochkaTam || tochkaTam.komnata !== roomIdOf(allVariants()[cur]))) tochkaTam = vybratMesto();
     var e = vidno && tochkaTam && naEkrane(cam, tochkaTam.x, tochkaTam.z, kadr.el.clientWidth, kadr.el.clientHeight);
     if (!e || e.x < 10 || e.x > kadr.el.clientWidth - 10 || e.y < 70 || e.y > kadr.el.clientHeight - 60) { if (tochka) tochka.hidden = true; return; }
