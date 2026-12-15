@@ -3,7 +3,7 @@ tier: 1
 topic: mesh-run
 scope: Прогон мешей — РАБОЧИЙ вариант, старт, остановка
 tier2: "../domain/mesh-run-playbook.md"
-updated: 2026-12-13
+updated: 2026-12-15
 importance: high
 source: manual
 status: working
@@ -28,20 +28,20 @@ review_after: 2027-01-09
 > **Путь С (09.12):** пакет = запуск пробы по шаблону владельца (SHA графа в отчёте); ковёр и картина — не меш нейросетью (урок 1274).
 
 ## Три команды
-- **Старт** (единственный законный): `tools/scout/mesh_wave_start.sh --launch --rub-cap N` (₽ обязателен вручную);
+- **Старт:** `tools/scout/mesh_wave_start.sh --launch --rub-cap N` (₽ обязателен вручную);
   автоволны — крон `tools/scout/salad/wave_guard.py` (15 мин) по `wave-lease.json` (нехватка — продлевать самим, ADR-0437/0438).
 - **Наблюдение:** лог `$MESH_BATCH_LOG`; цена — `tools/scout/salad/mesh_price.py`.
 - **Остановка:** `touch ~/scout-scenes/mesh-batch.PAUSE` — выход на границе пачки; конец работы гасит группы сразу
-  (`batch_show.py:wave_tail`); `mesh-draining` групп НЕ гасит; срочно — стоп группы через API. Лечение — только `--heal`.
+  (`batch_show.py:wave_tail`); `mesh-draining` не гасит; срочно — стоп через API. Лечение — только `--heal`.
 
 **Перед стартом — чек-лист Tier 2 § 1.**
 
 ## Запреты (каждый уже стоил денег или часов)
 - **НЕ собирать снимок очереди руками** и не обнулять курсор: он позиционный, новый снимок
   переставит сделанные меши (`tools/scout/mesh_wave_start.sh`).
-- **НЕ `kill -9` / `pkill -f`** по конвейеру (сироты).
+- **НЕ `kill -9` / `pkill -f`** по конвейеру.
 - **НЕ менять образ/ресурсы/GPU у живой группы** — только новой (`tools/scout/salad/recreate_group.py`; ADR-0154). **НЕ удалять с приёмника мимо API** (ADR-0178). **НЕ лечить цвет перегоном
-  по seed** — уходит в форму (ADR-0145).
+  по seed** — уходит в форму (ADR-0145). Паспорта конвейера 75 — Tier 2 § «Паспорта».
 
 **Tier 2:** `../domain/mesh-run-playbook.md` (чек-лист, остановка, тупики с ценой) ·
 [[mesh-pipeline]] · [[mesh-pool]] · [[mesh-owner-audit]] · [[pipeline-order]].

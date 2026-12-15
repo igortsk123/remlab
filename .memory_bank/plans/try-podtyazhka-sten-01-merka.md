@@ -4,9 +4,11 @@ topic: try-podtyazhka-sten
 workstream: try
 slug: try-podtyazhka-sten-01-merka
 title: "Мерка «подтяжка стен» фаза 1 — числа, кадры, разбор (к плану try-podtyazhka-sten-01)"
-status: in_progress
+status: partial
+pause_reason: "фокус /try сменился на этажи и v13 (TG 3602); мерка фазы 1 сделана 30.11, фаза 2 не начата"
+resume_trigger: "слово владельца вернуться к подтяжке стен /try"
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-15
 importance: medium
 ---
 

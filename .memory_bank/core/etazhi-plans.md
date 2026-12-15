@@ -3,8 +3,8 @@ tier: 1
 topic: etazhi-plans
 scope: Этажи — РФ-планы → 3D
 tier2: ../domain/etazhi-vneshnee-issledovanie-2026-11-26.md
-last_verified: 2026-12-08
-updated: 2026-12-14
+last_verified: 2026-12-15
+updated: 2026-12-15
 importance: high
 source: manual
 status: working
@@ -20,7 +20,7 @@ review_after: 2026-12-25
 - Читает Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`uchetki.py`); неделя ≥97 % — стоп (TG 6251).
 - Двери 2D — полотно 30°; сторона — от нейросети, нет — `door-side.ts` (кладовка < 1 м², санузел, вход — наружу; TG 4541).
 - Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (Opus v10, Gemini v3-3; ADR-0544/0547); замена — `tools/ops/prompt_swap.py`. Gemini /try — из рабочей копии (1247).
-- Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`opus_mebel_tur.py`); `TRIAL_ETAZHI_FURNISH` (`2` — по нейросети; на живом ВЫКЛ до слова владельца — env службы). «~» у площади (TG 2635) при живом v10 ставит код (`lib/trial/areas-approx.ts`), нейросеть — с v11.
+- Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`opus_mebel_tur.py`); `TRIAL_ETAZHI_FURNISH=2` на живом с 14.12 (откат `=1`); показ, v13+4, двери — урок 1368. «~» у площади (TG 2635) при живом v10 ставит код (`lib/trial/areas-approx.ts`), нейросеть — с v11.
 - /try = этажи (TG 5339–5353): страница одна (`tools/scout/flat215-demo/index.html`), сведение — `plans/try-kak-etazhi-01.md`
 - «Хорошие планы» кодом не считать. Ссылка сотни (ADR-0550): фото | 2D; комната — 3D, площадь — правка (`lib/etazhi/ruchnaya-pravka.ts`).
 - Площадь — как на листе, без округления (ADR-0541); контур по осям стен (1172).

@@ -446,6 +446,7 @@ def test_k3_chitaet_papku_peredelki_formy():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         k3 = next(k for k in json.load(f)['konvejery'] if k['klyuch'] == 'k3')
     assert '~/remlab-logs/konveyer-75/k3-75-formy-peredelka' in k3['progony']
+    assert '~/remlab-logs/konveyer-75/k3g' in k3['progony']          # четыре готовых (зеркала, картины) были видны только там
 
 
 @pytest.mark.parametrize('prichina', ['не дошёл: gen — потолок денег: потрачено 14 из 14 долл.', 'не дошёл: gen — машина не поднялась'])

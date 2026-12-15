@@ -18,10 +18,14 @@ zamer "пакеты системы"
 mkdir -p /opt/PartLLM
 curl -fsSL --retry 3 "https://github.com/czvvd/PartLLM/archive/$CODE_COMMIT.tar.gz" | tar xz -C /opt/PartLLM --strip-components=1
 cd /opt/PartLLM
-python -m pip install -q -r requirements.txt
-python -m pip install -q "$PYG/torch_scatter-2.1.2%2Bpt28cu128-cp311-cp311-linux_x86_64.whl" "$PYG/torch_cluster-1.6.3%2Bpt28cu128-cp311-cp311-linux_x86_64.whl" spconv-cu120 pymeshlab
+# Ограничения версий — как в образе Salad (/opt/BUILD_INFO_PARTS.txt, рецепт Dockerfile.partllm): без них pip берёт свежие, и однажды
+# установка упадёт или посчитает иначе. На первой пробе без них разошлись ray (2.61.0 против 2.60.0) и timm (1.0.32 против 1.0.31).
+OGR=/opt/PartLLM/ogranicheniya.txt
+printf '%s\n' numpy==1.26.4 peft==0.22.0 pymeshlab==2025.7.post1 ray==2.60.0 spconv-cu120==2.3.6 timm==1.0.31 torch==2.8.0 transformers==4.57.3 > "$OGR"
+python -m pip install -q -c "$OGR" -r requirements.txt
+python -m pip install -q -c "$OGR" "$PYG/torch_scatter-2.1.2%2Bpt28cu128-cp311-cp311-linux_x86_64.whl" "$PYG/torch_cluster-1.6.3%2Bpt28cu128-cp311-cp311-linux_x86_64.whl" spconv-cu120 pymeshlab
 python -m pip install -q --no-deps "$FLASH"
-python -m pip install -q -e .
+python -m pip install -q -c "$OGR" -e .
 python scripts/patch_transformers.py && python scripts/patch_transformers.py --check
 zamer "зависимости PartLLM"
 

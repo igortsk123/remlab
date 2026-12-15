@@ -28,7 +28,7 @@ const vTure = () => { const w = $('d3').contentWindow; return PROD && w && typeo
 const money = v => vTure() ? vTure().fmtCard(v) : S.lang === 'en' ? '£' + Math.round(v).toLocaleString('en-GB') : Math.round(v).toLocaleString('ru-RU') + ' ₽';
 const conv = rub => PROD ? Math.round(+rub || 0) : S.lang === 'en' ? Math.round((+rub || 0) * K.fx * K.nacenka) : +rub || 0;   // как /demo EN: курс × наценка
 const cost = x => conv(x.price) * (+x.sht || 1);                                                    // сумма = сумме показанных цен
-const hideShops = () => (PROD || S.lang === 'en') && !!K.bez_magazinov_en;                                        // /demo EN: без магазина и ссылки
+const hideShops = () => (PROD || S.lang === 'en') && !!K.bez_magazinov_en;                                        // EN: название магазина не пишем (как /demo EN); ссылку даём (владелец 14.12, TG 3472)
 const sum = items => items.reduce((a, x) => a + cost(x), 0);
 const room = () => D.komnaty[S.room];
 const items = r => r.predmety || [];
@@ -219,7 +219,7 @@ function itemRow(x) {
   const dots = swatches(x);
   const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
     : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
-  const url = !hideShops() && /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
+  const url = /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
   const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy'}) : el('span', {class: 'bez'});

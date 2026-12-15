@@ -216,22 +216,64 @@ def warnings(m: dict) -> list:
             for e in m.get(k) or [] for w in e.get('writers') or [] if isinstance(w, dict) and w.get('legacy')]
 
 
-def peredelki_vne_progony(root: str, baza: str | None = None) -> list:
-    """Папка прогона `*-peredelka`, которой нет в `progony` своего конвейера: страница пишет по её товарам «ещё не запускали» вместо брака
-    (15.12, k3-75-formy-peredelka). Сверяет настоящие папки прогонов этой машины (имя начинается с конвейера: k3-…); где их нет (CI) — нечего сверять."""
+def papki_vne_progony(root: str, baza: str | None = None) -> list:
+    """Папка прогона с паспортами товаров списка, которой нет в `progony` своего конвейера, и паспорт там свежее всех читаемых (или товар есть только
+    там): страница пишет по товару «ещё не запускали» или старый итог вместо нынешнего (15.12, k3-75-formy-peredelka; otvet-65 §4). Признак —
+    паспорта (`<папка>/<товар>/pasport.json`, как читает `stranica.chitat_progony`), а не имя папки. Конвейер — по началу имени (k3-…); без него
+    годится любой. Где настоящих папок прогонов или списка нет (CI) — сверять нечего."""
     nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
     baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
     if not (os.path.isfile(nastrojka) and os.path.isdir(baza)):
         return []
     with open(nastrojka, encoding='utf-8') as f:
-        progony = {k['klyuch']: {os.path.realpath(x) for maska in k.get('progony') or [] for x in glob.glob(os.path.expanduser(maska), recursive=True)}
-                   for k in json.load(f)['konvejery']}
+        n = json.load(f)
+    spisok = os.path.expanduser(str(n.get('spisok') or ''))
+    if not os.path.isfile(spisok):
+        return []
+    with open(spisok, encoding='utf-8') as f:
+        nomera = {s.split()[0] for s in f if s.strip()}
+
+    def pasporta(puti):
+        """{папка прогона (как названа, не цель ссылки): {номер из списка: (готов ли, когда писан)}} по паспортам."""
+        out = {}
+        for p in puti:
+            tovar = os.path.dirname(p)
+            progon = os.path.dirname(tovar)
+            if os.path.isfile(os.path.join(progon, 'pasport.json')):   # history внутри папки товара — не прогон
+                continue
+            try:
+                with open(p, encoding='utf-8') as f:
+                    d = json.load(f)
+                kogda = os.path.getmtime(p)
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and d.get('nomer') in nomera:
+                out.setdefault(progon, {})[d['nomer']] = ((d.get('itog') or {}).get('status') == 'gotovo', kogda)
+        return out
+
+    progony = {k['klyuch']: {os.path.realpath(x) for maska in k.get('progony') or [] for x in glob.glob(os.path.expanduser(maska), recursive=True)}
+               for k in n['konvejery']}
+    vse = set().union(*progony.values())
+    vidno = {}
     out = []
-    for papka in sorted(glob.glob(os.path.join(baza, '*-peredelka')) + glob.glob(os.path.join(baza, '*', '*-peredelka'))):
-        k = re.match(r'k\d+', os.path.basename(papka))
-        put, svoi = os.path.realpath(papka), progony.get(k.group(0) if k else '', set())
-        if os.path.isdir(papka) and not any(put == x or put.startswith(x + os.sep) for x in svoi):
-            out.append(f'папка переделки не в progony своего конвейера (tools/scout/konveyer/konvejery.json): {papka}')
+    naydeno = pasporta(glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')))
+    for papka, tovary in sorted(naydeno.items()):
+        imya = os.path.relpath(papka, baza)
+        m = re.match(r'k\d+', imya)
+        k = m.group(0) if m else ''
+        svoi = progony.get(k, set()) if k else vse
+        if os.path.realpath(papka) in svoi:
+            continue
+        if k not in vidno:
+            vidno[k] = {}
+            for t in pasporta(p for s in svoi for p in glob.glob(os.path.join(s, '*', 'pasport.json'))).values():
+                for nomer, (_, kogda) in t.items():
+                    vidno[k][nomer] = max(kogda, vidno[k].get(nomer, 0))
+        svezhee = [nomer for nomer, (_, kogda) in tovary.items() if kogda > vidno[k].get(nomer, 0)]
+        if svezhee:
+            out.append(f'папка с паспортами не в progony своего конвейера (tools/scout/konveyer/konvejery.json), страница её не читает: {papka} — '
+                       f'товаров списка {len(tovary)} (готовых {sum(g for g, _ in tovary.values())}), свежее читаемого {len(svezhee)}, '
+                       f'из них только там {sum(n not in vidno[k] for n in svezhee)}')
     return out
 
 
@@ -332,15 +374,40 @@ def _selftest() -> int:
         ok('обход: файл и флаг есть — без FAIL', not any('force_guard' in x for x in check(d, m, files)))
     with tempfile.TemporaryDirectory() as d:
         baza = os.path.join(d, 'konveyer-75')
-        for imya in ('k3-est-peredelka', 'k3-net-peredelka', 'k5-chuzhaya-peredelka', 'k3-prosto', 'bez-konvejera-peredelka'):
-            os.makedirs(os.path.join(baza, imya))
+
+        def pasport(papka, nomer, status='ne_gotovo', kogda=2000):
+            os.makedirs(os.path.join(baza, papka), exist_ok=True)
+            with open(os.path.join(baza, papka, 'pasport.json'), 'w', encoding='utf-8') as f:
+                json.dump({'nomer': nomer, 'itog': {'status': status}}, f)
+            os.utime(os.path.join(baza, papka, 'pasport.json'), (kogda, kogda))
+
+        pasport('k3-est/t1', '1:1')                                  # в progony своего конвейера
+        pasport('k3g/t2', '1:2', 'gotovo')                           # вне progony, имя любое
+        pasport('k3g/t1', '1:1')
+        pasport('k5-chuzhaya/t2', '1:2')                             # только в progony чужого конвейера
+        pasport('k3-clore/prov/t2', '1:2')                           # вложенный прогон
+        pasport('k3-postoronnie/t9', '9:9')                          # не из списка
+        pasport('k3-est/t1/history', '1:1')                          # копия внутри папки товара
+        pasport('bez-konvejera/t1', '1:1', kogda=2500)               # без конвейера в имени и ни у кого не в progony
+        pasport('kodom/t1', '1:1')                                   # без конвейера в имени, но читается
+        pasport('k3-staraya/t1', '1:1', kogda=1000)                  # вне progony, но читаемый паспорт свежее — терять нечего
+        pasport('k3-novee/t1', '1:1', kogda=3000)                    # вне progony и свежее читаемого
+        pasport('../drugoj-disk/t2', '1:2', kogda=2500)              # папка-ссылка: конвейер — по имени ссылки
+        os.symlink(os.path.join(d, 'drugoj-disk'), os.path.join(baza, 'k5-ssylka'))
+        os.makedirs(os.path.join(baza, 'k3-pusto-peredelka'))
         os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
+        with open(os.path.join(d, 'spisok.txt'), 'w', encoding='utf-8') as f:
+            f.write('1:1\n1:2\n')
         with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
-            json.dump({'konvejery': [{'klyuch': 'k3', 'progony': [os.path.join(baza, 'k3-est-peredelka'), os.path.join(baza, 'k5-chuzhaya-peredelka')]},
-                                     {'klyuch': 'k5', 'progony': []}]}, f)
-        naydeno = sorted(x.rsplit('/', 1)[1] for x in peredelki_vne_progony(d, baza))
-        ok('переделка вне progony своего конвейера видна', naydeno == ['bez-konvejera-peredelka', 'k3-net-peredelka', 'k5-chuzhaya-peredelka'], str(naydeno))
-        ok('нет папки прогонов (CI) — сверять нечего', peredelki_vne_progony(d, os.path.join(d, 'net')) == [])
+            json.dump({'spisok': os.path.join(d, 'spisok.txt'), 'konvejery': [
+                {'klyuch': 'k3', 'progony': [os.path.join(baza, 'k3-est'), os.path.join(baza, 'kodom')]},
+                {'klyuch': 'k5', 'progony': [os.path.join(baza, 'k5-chuzhaya')]}]}, f)
+        stroki = papki_vne_progony(d, baza)
+        naydeno = sorted(os.path.relpath(x.split(': ', 1)[1].split(' — ')[0], baza) for x in stroki)
+        ok('папки с паспортами вне progony видны по паспортам, а не по имени', naydeno == ['bez-konvejera', 'k3-clore/prov', 'k3-novee', 'k3g', 'k5-ssylka'], str(naydeno))
+        ok('счёт: сколько товаров и сколько только там', any('k3g — товаров списка 2 (готовых 1), свежее читаемого 1, из них только там 1' in x
+                                                            for x in stroki), str(stroki))
+        ok('нет папки прогонов (CI) — сверять нечего', papki_vne_progony(d, os.path.join(d, 'net')) == [])
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
         for imya, telo in (('a-est.json', {'mv_vhody': '/x/mv'}), ('b-net.json', {'vyrezki': '/x'}), ('c-pusto.json', {'mv_vhody': ''})):
@@ -385,7 +452,7 @@ def main(argv: list) -> int:
         print('WARN ' + w)
     for f in fails:
         print('FAIL ' + f)
-    for w in peredelki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
+    for w in papki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
         print('❗ ' + w)
     for w in dorogi_bez_vhodov(root):                                        # тоже состояние машины: настройки запуска лежат в журналах
         print('❗ ' + w)
