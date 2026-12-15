@@ -512,6 +512,52 @@ def test_suho_ne_trogaet_pasport_i_fayly(huzhe):
         assert s['tovary'][N1]['schitano'], 'что пересчиталось бы — в сводке видно'
 
 
+def _na_proverke(status):
+    """Паспорт товара, где модель есть, а брака нет: форма «решить глазом» (15.12: 8 товаров к1) — `status` записи формы."""
+    z = {'imya': 'forma', 'status': status, 'prichina': 'решить глазом', 'chisla': {'polosa': 'glazom'}}
+    return [{'imya': 'put', 'status': 'proshla'}, {'imya': 'gen', 'status': 'proshla', 'vyhod': {'glb_syroy': ['m.glb', 'a' * 64]}}, z]
+
+
+def _peredelka_na(novye, popytki=1, bylo='ne_provereno'):
+    p = P.Pasport.__new__(P.Pasport)
+    staryj = {'shagi': _na_proverke(bylo), 'popytki': [], 'vhod': {'foto': 'f'}, 'itog': {'status': 'ne_provereno'}}
+    p.d = {'shagi': novye, 'popytki': [{'parametry': {'put': 'mv'}}] * popytki, 'vhod': {'foto': 'f'}}
+    return p.peredelka_bez_verdikta(staryj)
+
+
+@pytest.mark.parametrize('bylo', ['ne_provereno', 'ne_proshla'])
+def test_bez_braka_prezhnyaya_model_derzhitsya_poka_net_novoj(bylo):
+    np = lambda i, pr: {'imya': i, 'status': 'ne_provereno', 'prichina': pr}  # noqa: E731
+    pusto = [np('put', 'позы не посчитаны, mv невозможен'), np('gen', 'не запускался'), np('forma', 'не запускался')]
+    assert 'переделка не состоялась — put: позы' in _peredelka_na(pusto, bylo=bylo)
+    assert 'переделка не состоялась' in _peredelka_na(pusto, popytki=0, bylo=bylo), 'перепроход без переделки модель тоже не стирает'
+    brak = [{'imya': 'put', 'status': 'ne_proshla', 'prichina': 'это комплект'}]
+    assert _peredelka_na(brak, popytki=0, bylo=bylo) == '', 'свежий брак без переделки главнее'
+    assert _peredelka_na([{'imya': 'gen', 'status': 'ne_primenyaetsya', 'prichina': 'ковёр'}], bylo=bylo) == ''
+    ta_zhe = _na_proverke(bylo)[:2]
+    assert 'переделка не состоялась' in _peredelka_na(ta_zhe + [np('forma', 'ждёт ресурса: диск')], bylo=bylo), 'оспоренный шаг не отработал'
+    assert _peredelka_na(ta_zhe + [{'imya': 'forma', 'status': 'proshla'}], bylo=bylo) == '', 'отработал заново — свежий вердикт'
+    assert _peredelka_na(_na_proverke('ne_provereno'), bylo=bylo) == '', 'снова «решить глазом» — тоже вердикт'
+
+
+@pytest.mark.parametrize('dollary', [0.0, 0.05], ids=['бесплатно', 'платно'])
+def test_na_proverke_neudachnaya_peredelka_vozvrashchaet_model(dollary):
+    """Живой ход: форма «решить глазом», следующий перепроход пересчитывает put/gen и машину не получает — модель и вердикт остаются на месте."""
+    def put_nov(t, k):
+        return K.ne_provereno('позы не посчитаны, mv невозможен', dollary=dollary)
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        p = P.Pasport.otkryt(papka, N1)
+        next(z for z in p.d['shagi'] if z['imya'] == 'forma').update(status='ne_provereno', prichina='решить глазом', chisla={'polosa': 'glazom'}, vyhod={})
+        p.zapisat_itog(CFG['obyazatelnye'])
+        bylo = {z['imya']: z['status'] for z in p.d['shagi']}
+        z = R.vypolnit([N1], kont(d), CFG, {**mk_shagi(), 'put': (put_nov, '9')}, log=tihij)['tovary'][N1]
+        p = P.Pasport.otkryt(papka, N1)
+        assert {z['imya']: z['status'] for z in p.d['shagi']} == bylo and p.vyhod_na_meste('gen'), (z, p.d['shagi'])
+        assert 'переделка не состоялась' in z['prichina'], z
+
+
 def test_peredelka_hesh_vhoda_s_parametrami():
     t1, t2, t3 = K.Tovar(N1, '/x', {}), K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 1}), K.Tovar(N1, '/x', {}, popytka={'foto_glavnoe': 2})
     t0 = K.Tovar(N1, '/x', {}, popytka={'seed_formy_plus': 0, 'povorot_kodom': None, 'luchshee_iz_dvuh_po_merke': True})

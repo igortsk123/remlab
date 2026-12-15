@@ -396,19 +396,28 @@ class Pasport:
         return f'сбой шага {", ".join(sboj)}' if sboj else ''
 
     def peredelka_bez_verdikta(self, staryj: dict) -> str:
-        """Переделка сняла шаги и не дошла до нового вердикта на бракованном шаге (не дали машину или диск, сеть, фото для рычага кончились)
-        → причина: прежнюю модель с её вердиктом не стираем (пуф 138496, 14.12: «ждёт ресурса» затёрло дошедшую модель). '' — не тот случай:
-        есть другая модель; переделки не было; сменились фото карточки (прежняя модель — от старого входа); бракованный шаг отработал заново."""
-        byla = sha_modeli(staryj)
-        if byla is None or sha_modeli(self.d) not in (None, byla) or not any('parametry' in p for p in self.d['popytki']):
+        """Переделка или перепроход не дали ни новой модели, ни нового вердикта (не дали машину или диск, сеть, позы не посчитаны, фото для рычага кончились)
+        → причина: прежнюю модель с её вердиктом не стираем (пуф 138496, 14.12: «ждёт ресурса» затёрло дошедшую модель). Правило (директор 15.12):
+        прежняя модель держится, пока нет новой, — был в ней брак или нет (8 товаров к1 «решить глазом» остались без модели). '' — не тот случай:
+        есть другая модель; сменились фото карточки (прежняя — от старого входа); шаг «не относится»; переделки в этот раз не было, а товар был «готово»
+        (сменился вход — старую не держим, сбой разбирает `poteryano`) или пришёл свежий брак (он главнее); модель та же, а оспоренный шаг отработал заново."""
+        byla, est = sha_modeli(staryj), sha_modeli(self.d)
+        if byla is None or est not in (None, byla):
             return ''
         foto = (staryj.get('vhod') or {}).get('foto')
-        if (self.d.get('vhod') or {}).get('foto', foto) != foto:
+        if (self.d.get('vhod') or {}).get('foto', foto) != foto or any(z['status'] == 'ne_primenyaetsya' for z in self.d['shagi']):
             return ''
-        brak = next((z['imya'] for z in staryj['shagi'] if z['status'] == 'ne_proshla' and not K.na_proverke(z)), None)
-        novye = {z['imya']: z for z in self.d['shagi']}
-        if brak is None or (sha_modeli(self.d) == byla and (novye.get(brak) or {}).get('status') in ('proshla', 'ne_proshla')):
-            return ''
+        brak = lambda z: z['status'] == 'ne_proshla' and not K.na_proverke(z)  # noqa: E731
+        glazom = lambda z: (z.get('chisla') or {}).get('polosa') in K.NA_PROVERKE_POLOSY  # noqa: E731
+        if est is None:
+            if len(self.d['popytki']) <= len(staryj['popytki']) and (staryj['itog']['status'] == 'gotovo' or any(brak(z) for z in self.d['shagi'])):
+                return ''
+        else:                                                               # модель на месте: держим, только если переделка сняла оспоренный шаг и не судила заново
+            sporny = next((z['imya'] for z in staryj['shagi'] if brak(z)), None) or next((z['imya'] for z in staryj['shagi'] if glazom(z)), None)
+            novyj = next((z for z in self.d['shagi'] if z['imya'] == sporny), {})
+            if (sporny is None or not any('parametry' in p for p in self.d['popytki'])
+                    or novyj.get('status') in ('proshla', 'ne_proshla') or glazom(novyj)):
+                return ''
         z = next((z for z in self.d['shagi'] if z['status'] != 'proshla'), None)
         chto = f'{z["imya"]}: {str(z.get("prichina") or z["status"])[:200]}' if z else 'записи шагов сняты'
         return f'{NE_SOSTOYALAS} — {chto}'
