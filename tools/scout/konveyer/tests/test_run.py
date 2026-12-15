@@ -2,6 +2,7 @@
 --suho не даёт «прошла» шагам с машиной, потолок денег, сбой шага не валит прогон, замок, разбор команды. Без сети, без Salad, 0 долл.
     python3 tools/scout/konveyer/tests/test_run.py          (или pytest tools/scout/konveyer/tests/test_run.py)"""
 import copy
+import fcntl
 import json
 import os
 import signal
@@ -15,6 +16,7 @@ sys.path.insert(0, ROOT)
 sys.path.append(os.path.join(ROOT, 'tools', 'scout'))
 import pytest  # noqa: E402
 import remlab_tmp  # noqa: E402
+from tools.scout.konveyer import zamok as ZM
 remlab_tmp.use('test_run')
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
@@ -510,6 +512,61 @@ def test_suho_ne_trogaet_pasport_i_fayly(huzhe):
             assert _slepok_papki(papka) == bylo, sorted(set(_slepok_papki(papka).items()) ^ set(bylo.items()))
         assert not any(CHISLO.values()), 'в --suho по существующему паспорту шаги не вызываются'
         assert s['tovary'][N1]['schitano'], 'что пересчиталось бы — в сводке видно'
+
+
+def test_pasport_izmenivshijsya_na_diske_ne_perezapisyvaetsya():
+    """15.12: старая копия, загруженная до ожидания, легла поверх свежих паспортов трёх товаров."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        staryj, svezhij = P.Pasport.otkryt(papka, N1), P.Pasport.otkryt(papka, N1)
+        svezhij.d['popytki'].append({'prichina': 'чужая свежая запись'})
+        svezhij.zapisat()
+        svezhij.zapisat()                                                         # своя же запись — не «чужая»
+        bylo = K.sha_fayla(svezhij.put)
+        with pytest.raises(P.PasportIzmenyon, match='изменился на диске'):
+            staryj.zapisat()
+        assert K.sha_fayla(svezhij.put) == bylo and os.path.isfile(f'{staryj.put}.ne-zapisan-{os.getpid()}')
+        assert staryj.vernut_godnuyu(staryj.d) is None and K.sha_fayla(svezhij.put) == bylo
+
+
+def test_zanyatyj_tovar_ne_schitaetsya_i_ne_pishetsya():
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1], kont(d), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        bylo = _slepok_papki(papka)
+        os.makedirs(os.path.dirname(ZM.put_zamka_tovara(papka)), exist_ok=True)
+        fd = os.open(ZM.put_zamka_tovara(papka), os.O_RDWR | os.O_CREAT, 0o644)      # отдельное открытие = «другой процесс»
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for k in CHISLO:
+                CHISLO[k] = 0
+            s = R.vypolnit([N1, N2], kont(d), CFG, mk_shagi(tekst='новое', ver='9'), log=tihij)
+            assert 'другой прогон' in s['tovary'][N1]['prichina'] and s['tovary'][N1]['itog'] == 'ne_provereno' and not s['tovary'][N1]['schitano']
+            assert _slepok_papki(papka) == bylo and s['tovary'][N2]['itog'] == 'gotovo', s['tovary']
+        finally:
+            os.close(fd)
+        assert not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], 'замки пачки отпущены'
+        assert R.vypolnit([N1], kont(d), CFG, mk_shagi(tekst='новое', ver='9'), log=tihij)['tovary'][N1]['schitano'], 'замок снят — считаем'
+
+
+def test_pasport_perepisali_vo_vremya_pachki():
+    """Чужой процесс переписал паспорт, пока шёл прогон: его версия остаётся, наша — рядом, остальные товары досчитываются."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        R.vypolnit([N1, N2], kont(d), CFG, mk_shagi(), log=tihij)
+        put = os.path.join(K.papka_tovara(d, N1), P.IMYA_FAYLA_PASPORTA)
+        chuzhoj = {}
+
+        def put_s_podmenoj(t, k):
+            if t.nomer == N1 and not chuzhoj:
+                with open(put, 'a', encoding='utf-8') as f:
+                    f.write('\n')
+                chuzhoj['sha'] = K.sha_fayla(put)
+            return mk_shagi(tekst='новое')['put'][0](t, k)
+        s = R.vypolnit([N1, N2], kont(d), CFG, {**mk_shagi(tekst='новое'), 'put': (put_s_podmenoj, '9')}, log=tihij)
+        assert chuzhoj and K.sha_fayla(put) == chuzhoj['sha'], 'чужая версия не затёрта'
+        assert 'изменился на диске' in s['tovary'][N1]['prichina'] and os.path.isfile(f'{put}.ne-zapisan-{os.getpid()}')
+        assert s['tovary'][N2]['itog'] == 'gotovo' and not [p for p in ZM._tovary if p.startswith(os.path.realpath(d))], s['tovary'][N2]
 
 
 def _na_proverke(status):

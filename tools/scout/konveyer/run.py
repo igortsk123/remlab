@@ -299,10 +299,17 @@ class Sostoyanie:
     def __init__(self, nomer: str, kontekst: K.Kontekst, cfg: dict, log=print):
         self.nomer = nomer
         papka = K.papka_tovara(kontekst.papka_progona, nomer)
+        suho_po_gotovomu = kontekst.suho and os.path.isfile(os.path.join(papka, P.IMYA_FAYLA_PASPORTA))
+        # замок на товар — на всё время пачки: читаем паспорт уже под ним (15.12: старая копия легла поверх свежих паспортов)
+        self.zamok = papka if not suho_po_gotovomu and ZT.vzyat_tovar(papka) else None
+        zanyat = not suho_po_gotovomu and not self.zamok
         self.pas = P.Pasport.otkryt(papka, nomer, kontekst.versiya_koda)
+        self.pas.bez_otkaza = True
+        if zanyat:
+            self.pas.konflikt = 'товар сейчас считает другой прогон — не трогаю'
         # --suho по товару с паспортом: ни паспорта, ни файлов не трогаем (15.12: сухой прогон к2 снял glb у …635164805). Нового товара это не касается —
         # в пустой папке сухой прогон по-прежнему кладёт пробный паспорт: по нему собирают настройки и смотрят, что встанет
-        self.tolko_chtenie = self.pas.tolko_chtenie = kontekst.suho and os.path.isfile(os.path.join(papka, P.IMYA_FAYLA_PASPORTA))
+        self.tolko_chtenie = self.pas.tolko_chtenie = suho_po_gotovomu or zanyat
         vernuli = '' if self.tolko_chtenie else self.pas.vosstanovit_ostatok(cfg['poryadok'], platnye_shagi(cfg))
         if vernuli:
             log(f'   {nomer}: прошлый прогон оборван ({vernuli}) — вернул прежний результат')
@@ -454,6 +461,8 @@ def _po_otpechatku(st: Sostoyanie, imya: str, z: dict, cfg: dict, kontekst: K.Ko
 def _plan_shaga(st: Sostoyanie, R: dict, cfg: dict, kontekst: K.Kontekst, rezerv: float = 0.0) -> tuple:
     """Что делать с шагом у товара. → ('propusk'|'rez'|'vyzvat', Rezultat | None, вход-sha). `rezerv` — деньги, уже отложенные под других в той же пачке."""
     imya, sh, pas, tovar = R['imya'], R['sh'], st.pas, st.tovar
+    if pas.konflikt:                                                              # паспорт чужой: по товару ничего не делаем и не платим
+        return 'propusk', None, ''
     _podstavit_vhody(tovar, sh, cfg, _bez_postavlen(pas, tovar, imya, cfg))
     vsha = vhod_shaga(imya, sh, R['versiya'], tovar, R['f_vnesh'], kontekst)
     stop = None if imya in (cfg.get('posle_otkaza') or ()) and not sh.get('mashina') else st.stop   # брак выше этому шагу не помеха
@@ -867,13 +876,20 @@ def vypolnit_tovary(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict
         kontekst.dop = {}
     for imya in poryadok:                                                          # отпечатки — по коду на начало запуска (правку посреди пачки живой процесс не видит)
         OT.snimok(cfg['shagi'].get(imya) or {})
-    sostoyaniya = [Sostoyanie(n, kontekst, cfg, log) for n in nomera]
+    sostoyaniya: list = []
     try:
-        with _term_kak_isklyuchenie():
-            return _krugi_i_itog(sostoyaniya, nomera, kontekst, cfg, podmena, log)
-    except BaseException:
-        _vernut_pri_obryve(sostoyaniya, cfg, log)
-        raise
+        for n in nomera:
+            sostoyaniya.append(Sostoyanie(n, kontekst, cfg, log))
+        try:
+            with _term_kak_isklyuchenie():
+                return _krugi_i_itog(sostoyaniya, nomera, kontekst, cfg, podmena, log)
+        except BaseException:
+            _vernut_pri_obryve(sostoyaniya, cfg, log)
+            raise
+    finally:
+        for st in sostoyaniya:
+            if st.zamok:
+                ZT.otpustit_tovar(st.zamok)
 
 
 @contextlib.contextmanager
@@ -895,7 +911,7 @@ def _term_kak_isklyuchenie():
 def _vernut_pri_obryve(sostoyaniya: list, cfg: dict, log) -> None:
     """Прогон оборван: у кого записи прежнего результата уже сняты, а новые не дописаны, — вернуть прежний. Паспорт читаем с диска."""
     for st in sostoyaniya:
-        if not st.godnaya:
+        if not st.godnaya or st.pas.konflikt:
             continue
         try:
             z = P.Pasport.otkryt(st.tovar.papka, st.nomer).vernut_godnuyu(st.godnaya, poryadok=cfg['poryadok'], platnye=platnye_shagi(cfg), tolko_poteri=True)
@@ -922,7 +938,7 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
         for st in aktivnye:
             pas = st.pas
             otkaz = next((z for z in sorted(pas.d['shagi'], key=lambda z: poryadok.index(z['imya']) if z['imya'] in poryadok else 99) if z['status'] == 'ne_proshla' and not K.na_proverke(z)), None)
-            if otkaz is None:
+            if otkaz is None or pas.konflikt:
                 continue
             r, pochemu, okonchatelno = reshenie_o_peredelke(pas, kontekst, reshit, otkaz, cfg)
             if r is None:
@@ -951,7 +967,7 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
     rezultaty = []
     for st in sostoyaniya:
         pas = st.pas
-        if not kontekst.suho:
+        if not kontekst.suho and not pas.konflikt:
             ZP.zakryt(st.tovar, pas, kontekst.dop, kontekst.potolok, log)
         itog = pas.zapisat_itog(cfg['obyazatelnye'])
         if st.prichina_ne_godem and itog['status'] == 'ne_gotovo':
@@ -963,11 +979,11 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
                           'shagi': {z['imya']: z['status'] for z in pas.d['shagi']}, 'schitano': st.schitano, 'dollary': round(st.dollary, 6), 'sokhraneno': st.sokhraneno,
                           'zapas': (pas.d.get('zapas') or {}).get('pochemu', ''), 'pasport': pas.d})
         try:                                                                    # журнал товара дописывается сам (T-20261212-15); его сбой прогон не роняет, но виден
-            if not st.tolko_chtenie:
+            if not st.tolko_chtenie and not pas.konflikt:
                 ZH.dopisat(st.tovar.papka, pas.d)
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f'   {K.korotkij_nomer(st.nomer)}: в журнал товара не записано ({type(e).__name__}: {e})')
-        if st.godnaya:                                                           # после журнала: в нём остаётся и отвергнутая попытка
+        if st.godnaya and not pas.konflikt:                                      # после журнала: в нём остаётся и отвергнутая попытка
             zapis = pas.vernut_godnuyu(st.godnaya, i_bez_novoj=kontekst.suho or st.otvergnutoe, poryadok=poryadok, platnye=platnye_shagi(cfg))
             st.godnaya = None                                                    # решено — обрыв дальше по списку этот товар не трогает
             if zapis is not None:
@@ -976,8 +992,11 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
                 rezultaty[-1].update(itog=pas.d['itog']['status'], prichina=f'{chto}; новая попытка: {pochemu}',
                                      shagi={z['imya']: z['status'] for z in pas.d['shagi']}, pasport=pas.d)
                 log(f'   {K.korotkij_nomer(st.nomer)}: {chto} ({pochemu})')
+        if pas.konflikt:
+            rezultaty[-1].update(itog='ne_provereno', prichina=f'❗ {pas.konflikt}')
+            log(f'   ❗ {K.korotkij_nomer(st.nomer)}: {pas.konflikt}')
     if not kontekst.suho and (kontekst.dop or {}).get('chistka', True):           # после листа промежуточные сетки не храним (chistka.py)
-        mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya) / 1e6
+        mb = sum(CH.ubrat(st.pas, kontekst.papka_progona, cfg) for st in sostoyaniya if not st.pas.konflikt) / 1e6
         if mb:
             log(f'   чистка после листа: убрано {mb:.0f} МБ промежуточных сеток (пересчитываются бесплатно)')
     return rezultaty

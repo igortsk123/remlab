@@ -58,6 +58,8 @@ def ubrat(pas, papka_progona: str, cfg: dict, P: dict | None = None) -> int:
     if not udalit:
         return 0
     pas.zapisat()                                                            # сперва метка, потом удаление
+    if pas.konflikt:                                                         # паспорт чужой — его файлы не удаляем
+        return 0
     osvobozhdeno = 0
     for p in udalit:
         osvobozhdeno += os.path.getsize(p)

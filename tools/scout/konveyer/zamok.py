@@ -8,6 +8,7 @@
 Папка замков — `~/.cache/remlab-konveyer/zamki` (переменная `KONVEYER_ZAMKI`)."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import time
@@ -36,6 +37,51 @@ class ZanyatoError(RuntimeError):
 
 def papka_zamkov() -> str:
     return os.path.expanduser(os.environ.get(PAPKA_ENV) or '~/.cache/remlab-konveyer/zamki')
+
+
+_tovary: dict = {}                                                               # папка товара → [дескриптор, сколько раз взят этим процессом]
+
+
+def put_zamka_tovara(papka: str) -> str:
+    return os.path.join(papka_zamkov(), 'pasporta', hashlib.sha1(os.path.realpath(papka).encode('utf-8')).hexdigest() + '.lock')
+
+
+def vzyat_tovar(papka: str) -> bool:
+    """Замок на папку товара (паспорт и файлы) — `flock` без ожидания, свой процесс берёт повторно. False — держит другой процесс."""
+    p = os.path.realpath(papka)
+    if p in _tovary:
+        _tovary[p][1] += 1
+        return True
+    put = put_zamka_tovara(p)
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    fd = os.open(put, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    _tovary[p] = [fd, 1]
+    return True
+
+
+def otpustit_tovar(papka: str) -> None:
+    p = os.path.realpath(papka)
+    vzyat = _tovary.get(p)
+    if vzyat:
+        vzyat[1] -= 1
+        if not vzyat[1]:
+            os.close(_tovary.pop(p)[0])
+
+
+@contextlib.contextmanager
+def tovar(papka: str):
+    """На одну запись: → взят ли замок (False — товар держит другой процесс)."""
+    moy = vzyat_tovar(papka)
+    try:
+        yield moy
+    finally:
+        if moy:
+            otpustit_tovar(papka)
 
 
 def fd_dlya_drajverov() -> tuple:

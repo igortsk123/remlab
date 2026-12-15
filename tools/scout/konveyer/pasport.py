@@ -22,6 +22,7 @@ import shutil
 import time
 
 from . import kontrakt as K
+from . import zamok as ZM
 
 IMYA_FAYLA_PASPORTA = 'pasport.json'
 
@@ -132,6 +133,10 @@ def _prichina_popytki(d: dict) -> str:
 USTARELO = 'форма изменилась — покраска устарела'
 
 
+class PasportIzmenyon(K.KontraktError):
+    """Паспорт на диске не тот, что читали, или его держит другой прогон: не перезаписываем."""
+
+
 class Pasport:
     def __init__(self, papka: str, d: dict):
         self.papka = papka
@@ -143,6 +148,7 @@ class Pasport:
         """Есть паспорт — читаем (битый или другого товара — ошибка, не затираем); нет — новый (на диск попадёт при первой записи)."""
         put = os.path.join(papka, IMYA_FAYLA_PASPORTA)
         if os.path.exists(put):
+            otpechatok = K.sha_fayla(put)                                   # сперва отпечаток: подмена между ним и чтением даст отказ, а не затирание
             with open(put, encoding='utf-8') as f:
                 d = json.load(f)
             if d.get('nomer') != K.polnyj_nomer(nomer):
@@ -153,9 +159,12 @@ class Pasport:
                 raise K.KontraktError(f'паспорт {put} не годен: ' + '; '.join(bad[:5]))
             d['versiya_koda'] = versiya_koda
             pas = cls(papka, d)
+            pas.na_diske = otpechatok
             pas.zapomnit_soderzhimoe()                              # пока прежние файлы на диске: шаг их перезапишет
             return pas
-        return cls(papka, novyj(nomer, versiya_koda))
+        pas = cls(papka, novyj(nomer, versiya_koda))
+        pas.na_diske = None
+        return pas
 
     # ----- чтение -----
 
@@ -227,14 +236,44 @@ class Pasport:
 
     tolko_chtenie = False                        # --suho по существующему паспорту: считаем в памяти, на диск не пишем ничего
 
+    na_diske = False      # отпечаток файла паспорта на момент чтения или своей записи; None — файла не было; False — не сверяем (собран не через otkryt)
+    konflikt = ''         # почему паспорт больше не пишем
+    bez_otkaza = False    # движок: вместо исключения — пометка `konflikt`, остальные товары пачки досчитываются
+
+    def _otkazat(self, beda: str) -> None:
+        """Чужое не затираем, своё не теряем (в нём могут быть оплаченные шаги): наша версия ложится рядом."""
+        kopiya = f'{self.put}.ne-zapisan-{os.getpid()}'
+        zapisat_json_atomno(kopiya, self.d)
+        self.konflikt, self.tolko_chtenie = f'{beda} — не перезаписываю; моя версия: {os.path.basename(kopiya)}', True
+        if not self.bez_otkaza:
+            raise PasportIzmenyon(f'{self.put}: {self.konflikt}')
+
+    def _sverit(self) -> bool:
+        """Паспорт всё ещё тот, что читали (или писали сами). False — отказ (`konflikt`)."""
+        if self.konflikt:
+            return False
+        if self.na_diske is not False and (K.sha_fayla(self.put) if os.path.isfile(self.put) else None) != self.na_diske:
+            self._otkazat('паспорт изменился на диске с момента чтения (другой процесс)')
+            return False
+        return True
+
     def zapisat(self) -> None:
         if self.tolko_chtenie:
             return
+        with ZM.tovar(self.papka) as moy:
+            if not moy:
+                self._otkazat('товар сейчас считает другой прогон')
+            elif self._sverit():
+                self._zapisat()
+
+    def _zapisat(self) -> None:
         self.zapomnit_soderzhimoe()
         bad = proverit_pasport(self.d)
         if bad:
             raise K.KontraktError('паспорт не годен, не пишу: ' + '; '.join(bad[:5]))
         zapisat_json_atomno(self.put, self.d)
+        if self.na_diske is not False:
+            self.na_diske = K.sha_fayla(self.put)
 
     def slit_polya(self, polya: dict) -> None:
         """Поля верхнего уровня (`vhod`, `put`, `gen`), которые отдал шаг. Имя «слить» — историческое: поле ЗАМЕНЯЕТСЯ целиком; по частям в одно поле не пишет ни один шаг (git grep 13.12:
@@ -429,6 +468,8 @@ class Pasport:
         не держим. `i_bez_novoj` — вернуть «готовую» и без новой модели (сухой прогон, пропуск уже отвергнутого).
         `tolko_poteri` — прогон оборван на середине: возвращаем только потерю, копию иначе НЕ трогаем (досчитает следующий запуск).
         → запись истории, {} (вернули, а новой попытки не было) или {'poterya': …}; None — не возвращали."""
+        if not self.tolko_chtenie and not self._sverit():                      # до перемещения файлов: чужой паспорт — чужие и файлы
+            return None
         kopiya = os.path.join(self.papka, PREZHNYAYA)
         novyj, novaya_sha, staraya_sha = self.d, sha_modeli(self.d), sha_modeli(staryj)
         po_godnoj = (not tolko_poteri and staryj['itog']['status'] == 'gotovo' and novyj['itog']['status'] != 'gotovo'
