@@ -17,6 +17,8 @@
     python3 tools/ops/stage_outputs.py --table       # этап → выход → кто читает (ORPHAN-OUTPUT, T-20261125-82)
     python3 tools/ops/conveyor_check.py --selftest
 """
+import glob
+import json
 import os
 import re
 import subprocess
@@ -214,6 +216,25 @@ def warnings(m: dict) -> list:
             for e in m.get(k) or [] for w in e.get('writers') or [] if isinstance(w, dict) and w.get('legacy')]
 
 
+def peredelki_vne_progony(root: str, baza: str | None = None) -> list:
+    """Папка прогона `*-peredelka`, которой нет в `progony` своего конвейера: страница пишет по её товарам «ещё не запускали» вместо брака
+    (15.12, k3-75-formy-peredelka). Сверяет настоящие папки прогонов этой машины (имя начинается с конвейера: k3-…); где их нет (CI) — нечего сверять."""
+    nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
+    baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
+    if not (os.path.isfile(nastrojka) and os.path.isdir(baza)):
+        return []
+    with open(nastrojka, encoding='utf-8') as f:
+        progony = {k['klyuch']: {os.path.realpath(x) for maska in k.get('progony') or [] for x in glob.glob(os.path.expanduser(maska), recursive=True)}
+                   for k in json.load(f)['konvejery']}
+    out = []
+    for papka in sorted(glob.glob(os.path.join(baza, '*-peredelka')) + glob.glob(os.path.join(baza, '*', '*-peredelka'))):
+        k = re.match(r'k\d+', os.path.basename(papka))
+        put, svoi = os.path.realpath(papka), progony.get(k.group(0) if k else '', set())
+        if os.path.isdir(papka) and not any(put == x or put.startswith(x + os.sep) for x in svoi):
+            out.append(f'папка переделки не в progony своего конвейера (tools/scout/konveyer/konvejery.json): {papka}')
+    return out
+
+
 def _selftest() -> int:
     import tempfile
     fails = 0
@@ -283,6 +304,17 @@ def _selftest() -> int:
         ok('обход: флага в файле нет — FAIL', any('--no-exam' in x and 'promo.py' in x for x in check(d, m, files)))
         m['force_guard'] = [{'path': 'tools/x/promo.py', 'flags': ['--force'], 'why': 'проба'}]
         ok('обход: файл и флаг есть — без FAIL', not any('force_guard' in x for x in check(d, m, files)))
+    with tempfile.TemporaryDirectory() as d:
+        baza = os.path.join(d, 'konveyer-75')
+        for imya in ('k3-est-peredelka', 'k3-net-peredelka', 'k5-chuzhaya-peredelka', 'k3-prosto', 'bez-konvejera-peredelka'):
+            os.makedirs(os.path.join(baza, imya))
+        os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
+        with open(os.path.join(d, 'tools/scout/konveyer/konvejery.json'), 'w', encoding='utf-8') as f:
+            json.dump({'konvejery': [{'klyuch': 'k3', 'progony': [os.path.join(baza, 'k3-est-peredelka'), os.path.join(baza, 'k5-chuzhaya-peredelka')]},
+                                     {'klyuch': 'k5', 'progony': []}]}, f)
+        naydeno = sorted(x.rsplit('/', 1)[1] for x in peredelki_vne_progony(d, baza))
+        ok('переделка вне progony своего конвейера видна', naydeno == ['bez-konvejera-peredelka', 'k3-net-peredelka', 'k5-chuzhaya-peredelka'], str(naydeno))
+        ok('нет папки прогонов (CI) — сверять нечего', peredelki_vne_progony(d, os.path.join(d, 'net')) == [])
     print('FAILS', fails)
     return 1 if fails else 0
 
@@ -310,6 +342,8 @@ def main(argv: list) -> int:
         print('WARN ' + w)
     for f in fails:
         print('FAIL ' + f)
+    for w in peredelki_vne_progony(root):                                   # не стоп: состояние папок машины, а не коммита
+        print('❗ ' + w)
     n = sum(len(m.get(k) or []) for k in ('tracked', 'live'))
     print(f'реестр конвейера: записей {n}, нарушений {len(fails)}')
     # правило, которое читает сборка витрины, а в списке входов метки его нет, — красный (`build_inputs.py`)
