@@ -731,3 +731,4 @@ def test_arhiv_papok_s_prichinoj_i_ne_v_progony():
     for a in arhiv:
         assert a['papka'].startswith('~/remlab-logs/konveyer-75/') and a['prichina'].strip(), a
         assert not any(fnmatch.fnmatch(a['papka'], m) for m in chitaet), a
+        time.strptime(a['do'], '%Y-%m-%d %H:%M')                        # без даты разбора запись не действует

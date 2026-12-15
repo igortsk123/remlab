@@ -223,16 +223,26 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     паспорта (`<папка>/<товар>/pasport.json`, как читает `stranica.chitat_progony`), а не имя папки. Конвейер — по началу имени (k3-…); без него
     годится любой. Где настоящих папок прогонов или списка нет (CI) — сверять нечего.
     Папку, разобранную и оставленную на месте (физически не переносим: счётчик переделок читает паспорта), пишут в `arhiv` конвейера
-    {papka, prichina, do}: о ней молчим, пока в ней нет паспорта новее `do` (`ГГГГ-ММ-ДД ЧЧ:ММ`; без `do` — молчим всегда)."""
+    {papka, prichina, do}: о ней молчим, пока в ней нет паспорта новее `do` (`ГГГГ-ММ-ДД ЧЧ:ММ`). `do` обязателен: запись без него
+    не действует и сама идёт строкой ❗ (и в CI, где настоящих папок нет)."""
     nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
     baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
-    if not (os.path.isfile(nastrojka) and os.path.isdir(baza)):
+    if not os.path.isfile(nastrojka):
         return []
     with open(nastrojka, encoding='utf-8') as f:
         n = json.load(f)
+    arhiv, bez_do = {}, []
+    for k in n.get('konvejery') or []:
+        for a in k.get('arhiv') or []:
+            try:
+                arhiv[os.path.realpath(os.path.expanduser(a['papka']))] = time.mktime(time.strptime(a['do'], '%Y-%m-%d %H:%M'))
+            except (KeyError, TypeError, ValueError):
+                bez_do.append(f"запись arhiv конвейера {k.get('klyuch')} без do (дата разбора «ГГГГ-ММ-ДД ЧЧ:ММ») — не действует: {a.get('papka')}")
+    if not os.path.isdir(baza):
+        return bez_do
     spisok = os.path.expanduser(str(n.get('spisok') or ''))
     if not os.path.isfile(spisok):
-        return []
+        return bez_do
     with open(spisok, encoding='utf-8') as f:
         nomera = {s.split()[0] for s in f if s.strip()}
 
@@ -257,8 +267,6 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     progony = {k['klyuch']: {os.path.realpath(x) for maska in k.get('progony') or [] for x in glob.glob(os.path.expanduser(maska), recursive=True)}
                for k in n['konvejery']}
     vse = set().union(*progony.values())
-    arhiv = {os.path.realpath(os.path.expanduser(a['papka'])): time.mktime(time.strptime(a['do'], '%Y-%m-%d %H:%M')) if a.get('do') else float('inf')
-             for k in n['konvejery'] for a in k.get('arhiv') or []}
     vidno = {}
     out = []
     naydeno = pasporta(glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')))
@@ -281,7 +289,7 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
             out.append(f'папка с паспортами не в progony своего конвейера (tools/scout/konveyer/konvejery.json), страница её не читает: {papka} — '
                        f'товаров списка {len(tovary)} (готовых {sum(g for g, _ in tovary.values())}), свежее читаемого {len(svezhee)}, '
                        f'из них только там {sum(n not in vidno[k] for n in svezhee)}')
-    return out
+    return bez_do + out
 
 
 def dorogi_bez_vhodov(root: str) -> list:
@@ -418,7 +426,7 @@ def _selftest() -> int:
         nastrojka = os.path.join(d, 'tools/scout/konveyer/konvejery.json')
         with open(nastrojka, encoding='utf-8') as f:
             n = json.load(f)
-        n['konvejery'][0]['arhiv'] = [{'papka': os.path.join(baza, 'k3g'), 'prichina': 'разобрана'},
+        n['konvejery'][0]['arhiv'] = [{'papka': os.path.join(baza, 'k3g'), 'prichina': 'разобрана', 'do': '2026-12-15 05:00'},
                                       {'papka': os.path.join(baza, 'k3-novee'), 'prichina': 'разобрана', 'do': '2026-12-15 05:00'}]
         with open(nastrojka, 'w', encoding='utf-8') as f:
             json.dump(n, f)
@@ -426,6 +434,12 @@ def _selftest() -> int:
         ok('папка из arhiv молчит', naydeno == ['bez-konvejera', 'k3-clore/prov', 'k5-ssylka'], str(naydeno))
         pasport('k3-novee/t2', '1:2', kogda=int(time.time()) + 10 ** 8)         # после разбора в архивную папку снова пишут
         ok('паспорт новее даты разбора — снова виден', any('k3-novee — товаров списка 1' in x for x in papki_vne_progony(d, baza)))
+        del n['konvejery'][0]['arhiv'][0]['do']
+        with open(nastrojka, 'w', encoding='utf-8') as f:
+            json.dump(n, f)
+        stroki = papki_vne_progony(d, baza)
+        ok('запись arhiv без do — ❗ и папку не прячет', any('без do' in x and 'k3g' in x for x in stroki) and any('k3g — товаров' in x for x in stroki), str(stroki))
+        ok('без do — ❗ и там, где папок прогонов нет', any('без do' in x for x in papki_vne_progony(d, os.path.join(d, 'net'))))
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
         for imya, telo in (('a-est.json', {'mv_vhody': '/x/mv'}), ('b-net.json', {'vyrezki': '/x'}), ('c-pusto.json', {'mv_vhody': ''})):
