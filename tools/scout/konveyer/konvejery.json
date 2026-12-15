@@ -22,7 +22,7 @@
       "modeli": ["~/remlab-logs/T-20261211-konveyer/progon-*/gen-paket/out*/**/*-tex*.glb"],
       "syrye_modeli": true,
       "pereschet": ["~/remlab-logs/T-20261212-10/itogi.jsonl"],
-      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl", "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl", "~/remlab-logs/T-20261214-r3-astra/glaz261/itogi.jsonl"],
+      "itogi": ["~/remlab-logs/T-20261211-konveyer/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261212-10/glaz-direktor-*.jsonl", "glb_iz": "~/remlab-logs/T-20261212-10/itogi.jsonl"}, "~/remlab-logs/T-20261212-10/lozhnyj-reshenie-k1.jsonl", "~/remlab-logs/konveyer-75/k1/ne-gnali.jsonl", {"fajly": "~/remlab-logs/T-20261214-r3-astra/glaz261/itogi.jsonl", "kogda": "2026-12-14 15:47"}],
       "brak_podpis": true,
       "brak_podpis_do": "2026-12-12T16:29:00+00:00"
     },
@@ -47,7 +47,7 @@
       "komnata": {"zapisi": ["~/remlab-logs/konveyer-75/k3-clore/gotovo/*.json"], "papka": "/mnt/hdd/remlab-logs/T-20261212-konvejery/komnata-k3"},
       "ne_brat": ["~/remlab-logs/konveyer-75/k3-clore/*/out-*/*-tex.glb"],
       "modeli": ["/mnt/hdd/remlab-proby-T-20261212-18/*.glb"],
-      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl", "~/remlab-logs/T-20261214-r3-astra/glaz261/itogi.jsonl"]
+      "itogi": ["~/remlab-logs/T-20261212-18/itogi.jsonl", {"fajly": "~/remlab-logs/T-20261214-r3-astra/glaz261/itogi.jsonl", "kogda": "2026-12-14 15:47"}]
     },
     {
       "klyuch": "k4",

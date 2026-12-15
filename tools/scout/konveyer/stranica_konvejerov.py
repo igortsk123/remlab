@@ -512,11 +512,15 @@ def maski_itogov(k: dict) -> list[str]:
 
 
 def stroki_itogov(k: dict):
-    """(строка решения, модель из списка `glb_iz` или None) по порядку источников: последняя строка о модели главнее."""
+    """(строка решения, модель из списка `glb_iz` или None) по порядку источников: последняя строка о модели главнее.
+    `kogda` у источника — время для строк разового листа, где его не записали (без времени «годен» не снимает «криво», `proverit_krivo`)."""
     for s in k.get('itogi') or []:
         spisok = '' if isinstance(s, str) else s.get('glb_iz') or ''
+        kogda = '' if isinstance(s, str) else s.get('kogda') or ''
         po = {z['nomer']: z.get('glb') for z in chitat_stroki(razvernut([spisok] if spisok else []))}
         for z in chitat_stroki(razvernut([s if isinstance(s, str) else s['fajly']])):
+            if kogda and z.get('sha_glb') and not z.get('kogda'):      # строку без отпечатка не трогаем: по ней помнится привязка
+                z = dict(z, kogda=kogda)
             yield z, po.get(z['nomer'])
 
 
@@ -994,7 +998,7 @@ def _gotovit(nomer: str, v: dict, out: str, kesh: list[str], szhimat: bool, nado
 def proverit_krivo(v: dict, out: str) -> None:
     """`v['krivo_avto']` — чем показанная модель кривая (`krivo.py`). Замер помнится по копии и повороту. «Годен» человека снимает пометку, только если сказан
     уже после появления проверки (`glaz_posle`): прежние «годен» наклона не видели (TG 2919–2928)."""
-    v['krivo_avto'], v['krivo_net_zamera'] = [], False
+    v['krivo_avto'], v['krivo_net_zamera'], v['krivo_goden'] = [], False, ''
     # по самому файлу, а не по копии с доворотом страницы (директор 14.12); копия — только когда файла уже нет
     put = next((p for p in (obrabotannyj_fajl(v), v.get('src'), os.path.join(out, v.get('pokaz') or '')) if p and os.path.isfile(p)), '')
     if not v.get('pokaz') or not put or v.get('myagkij') or v.get('komnata') or sdelana_kodom(v):
@@ -1009,6 +1013,9 @@ def proverit_krivo(v: dict, out: str) -> None:
             v.update(krivo_net_zamera=True, krivo_klyuch=None)          # в следующий раз мерим заново
         else:
             v['krivo_avto'] = KR.prichiny(v['krivo_zamer'], R)
+            if v['krivo_avto'] and v.get('odobrena'):                  # «годен» есть, а пометка стоит — сказать почему, иначе «страница его не видит»
+                kogda = f'сказан {v["resheno"]}, до проверки «криво»' if v.get('resheno') else 'записан без времени (нет kogda)'
+                v['krivo_goden'] = f'«Годен» уже есть, но {kogda}: посмотреть по листу с поворотом и записать «годен» с kogda.'
 
 
 def podpis_razmera(v: dict, pasport: dict | None = None) -> str:
@@ -1023,7 +1030,8 @@ def podpis_postavki(v: dict) -> str:
     """Подпись о постановке. Принятую (vid ok) браком не называет; «проверено глазом» — только если смотрел человек."""
     if v.get('krivo_avto'):
         zagolovok = 'Криво' if v.get('vid') == 'brak' else 'На проверке: криво'
-        return f'<div class=help><b>{zagolovok}</b> — {", ".join(v["krivo_avto"])}</div>'
+        hvost = f'. {v["krivo_goden"]}' if v.get('krivo_goden') and v.get('vid') != 'brak' else ''
+        return f'<div class=help><b>{zagolovok}</b> — {", ".join(v["krivo_avto"])}{hvost}</div>'
     if v.get('krivo_net_zamera'):
         return '<div class=help>наклон не измерен — проверить глазом</div>'
     R = PS.pravila()
