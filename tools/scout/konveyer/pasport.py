@@ -113,6 +113,8 @@ def chestnyj_itog(d: dict) -> None:
 NE_SOSTOYALAS = 'переделка не состоялась'   # начало причины в istoriya: такую попытку povtor.peredelok не считает
 PREZHNYAYA = 'prezhnyaya'       # копия прежнего результата (паспорт и то, что шаг может переписать) на время пересчёта
 ISTORIYA = 'istoriya'           # отвергнутые новые попытки
+PREZHNYAYA_MODEL = 'prezhnyaya-model'   # прежние модели, переписанные на месте свежим вердиктом: не удаляем (директор 15.12, тумба 072640)
+FAJLY_MODELI = ('glb', 'glb_tel')
 SHAG_MODELI = 'gen'              # шаг, дающий НОВУЮ модель (`glb_syroy`)
 SBOJ = ('сбой', 'ждёт ресурса')  # начало причины «не проверено», когда шаг не отработал (run.py «сбой шага/пакета», pamyat.ZHDET), а не судил
 
@@ -414,7 +416,42 @@ class Pasport:
         return celaya
 
     def zabyt_godnuyu(self) -> None:
+        self.otlozhit_prezhnyuyu_model()
         shutil.rmtree(os.path.join(self.papka, PREZHNYAYA), ignore_errors=True)
+
+    def otlozhit_prezhnyuyu_model(self) -> dict | None:
+        """Перед удалением `prezhnyaya/`: шаг переписал модель на месте → прежняя переезжает в `prezhnyaya-model/<N>/` и записывается в паспорт
+        (`prezhnie_modeli`) — её можно показать и вернуть. Модель на месте та же или такая уже отложена — не копим. → запись или None."""
+        kopiya = os.path.join(self.papka, PREZHNYAYA)
+        put = os.path.join(kopiya, IMYA_FAYLA_PASPORTA)
+        if not os.path.isfile(put):
+            return None
+        with open(put, encoding='utf-8') as f:
+            staryj = json.load(f)
+        fayly = {}
+        for z in staryj['shagi']:
+            for imya_f, (rel, sha) in (z.get('vyhod') or {}).items():
+                if imya_f not in FAJLY_MODELI or os.path.isabs(rel) or not os.path.isfile(os.path.join(kopiya, rel)):
+                    continue
+                est = os.path.join(self.papka, rel)
+                if not (os.path.isfile(est) and K.sha_fayla(est) == sha):
+                    fayly[imya_f] = [rel, sha]
+        spisok = self.d.get('prezhnie_modeli') or []
+        if not fayly or any(all((x['fayly'].get(k) or [None, None])[1] == v[1] for k, v in fayly.items()) for x in spisok):
+            return None
+        n = len(spisok) + 1
+        while os.path.exists(os.path.join(self.papka, PREZHNYAYA_MODEL, str(n))):
+            n += 1
+        papka = os.path.join(PREZHNYAYA_MODEL, str(n))
+        for rel, _sha in fayly.values():
+            dst = os.path.join(self.papka, papka, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(os.path.join(kopiya, rel), dst)
+        zapis = {'kogda': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'papka': papka, 'itog': staryj['itog'].get('status'),
+                 'prichina': str(staryj['itog'].get('prichina') or '')[:300], 'fayly': fayly}
+        self.d['prezhnie_modeli'] = spisok + [zapis]
+        self.zapisat()
+        return zapis
 
     def poteryano(self, staryj: dict, poryadok, platnye) -> str:
         """Пересчёт ТОЙ ЖЕ модели не довёл до прежнего результата не из-за брака → что пропало; '' — прежнее держать незачем.
@@ -477,7 +514,7 @@ class Pasport:
         poterya = '' if po_godnoj else (self.peredelka_bez_verdikta(staryj) or self.poteryano(staryj, list(poryadok), set(platnye)))
         if not po_godnoj and not poterya:
             if not tolko_poteri:
-                shutil.rmtree(kopiya, ignore_errors=True)
+                self.zabyt_godnuyu()                                            # свежий вердикт главнее, но прежнюю модель не теряем
             return None
         n = len(staryj.get('istoriya') or []) + 1
         arhiv = os.path.join(ISTORIYA, str(n))
@@ -505,6 +542,8 @@ class Pasport:
                      'vhod': {z['imya']: z.get('vhod_sha') for z in novyj['shagi']},
                      'shagi': {z['imya']: {'status': z['status'], 'prichina': z.get('prichina', '')} for z in novyj['shagi']}}
             self.d.setdefault('istoriya', []).append(zapis)
+        if novyj.get('prezhnie_modeli'):                                        # отложенное за этот прогон не выпадает из паспорта
+            self.d['prezhnie_modeli'] = novyj['prezhnie_modeli']
         self.d['dollary_vsego'] = novyj['dollary_vsego']                        # потраченное не забываем: потолок на товар считается по нему
         if 'dollary_clore' in novyj:
             self.d['dollary_clore'] = novyj['dollary_clore']

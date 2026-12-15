@@ -1073,6 +1073,37 @@ def test_pereproverka_toj_zhe_modeli_novym_pravilom_glavnee():
         assert not os.path.exists(os.path.join(K.papka_tovara(d, N1), 'prezhnyaya'))
 
 
+def test_prezhnyaya_model_ne_propadaet_pri_perezapisi_na_meste():
+    '''Директор 15.12, тумба 072640: новый шаг переписал glb той же генерации и получил брак — прежняя модель остаётся в prezhnyaya-model/ и в паспорте.'''
+    def temnit(tekst):
+        def forma(t, k):
+            return K.Rezultat('ne_proshla', prichina='почти чёрное', vyhod={'glb': _zap(t.novyj_put('glb'), tekst)})
+        return forma
+
+    with remlab_tmp.tmpdir('konv-') as d:
+        bez = {'peredelka': False}
+        R.vypolnit([N1], kont(d, dop=dict(bez)), CFG, mk_shagi(), log=tihij)
+        papka = K.papka_tovara(d, N1)
+        p = P.Pasport.otkryt(papka, N1)
+        rel = p.zapis('forma')['vyhod']['glb'][0]
+        with open(p.abs_put(rel), encoding='utf-8') as f:
+            bylo = f.read()
+
+        def chitat(n):
+            with open(os.path.join(papka, 'prezhnyaya-model', str(n), rel), encoding='utf-8') as f:
+                return f.read()
+
+        for _ in range(2):                                                       # повтор той же команды копий не плодит
+            R.vypolnit([N1], kont(d, dop=dict(bez)), CFG, {**mk_shagi(), 'forma': (temnit('тёмная'), '10')}, log=tihij)
+        p = P.Pasport.otkryt(papka, N1)
+        [zapis] = p.d['prezhnie_modeli']
+        assert zapis['itog'] == 'gotovo' and zapis['fayly']['glb'][0] == rel and chitat(1) == bylo, zapis
+        assert not p.gotov() and not os.path.exists(os.path.join(papka, 'prezhnyaya'))
+        R.vypolnit([N1], kont(d, dop=dict(bez)), CFG, {**mk_shagi(), 'forma': (temnit('ещё темнее'), '11')}, log=tihij)
+        p = P.Pasport.otkryt(papka, N1)
+        assert len(p.d['prezhnie_modeli']) == 2 and chitat(1) == bylo and chitat(2) == 'тёмная', p.d['prezhnie_modeli']   # первая не затёрта
+
+
 def test_kopiya_godnoj_lenivaya():
     '''Совет 325: копии всех «готовых» разом — ENOSPC. Перепроверка той же модели файлы не копирует; перед новой генерацией — все, и только тогда.'''
     with remlab_tmp.tmpdir('konv-') as d:
