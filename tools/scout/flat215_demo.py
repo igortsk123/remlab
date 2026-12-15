@@ -3052,6 +3052,12 @@ def main() -> None:
         prev = json.load(open(os.path.join(OUT, 'demo-data.json'), encoding='utf-8'))
     except (OSError, ValueError):
         prev = None
+    # ДОПУСК В НАБОРЫ /demo (otvet-59 §6): непроверенный предмет не встаёт — набор прежний, предмет ждёт глаза. Только витрина
+    # /demo: сборка в сторону (копия банка в /test/) для глаза показывает всё. Нет списка — сборка падает, на сайте прежнее
+    if _BP.same(OUT, _BP.DEMO_OUT_DEFAULT):
+        import demo_dopusk as _DOP
+        for line in _DOP.apply(data, prev):
+            print(line, flush=True)
     data['variant_aliases'] = merge_aliases(prev, data['variants'])
     fallback = room_style_fallback(data, root)
     if fallback:

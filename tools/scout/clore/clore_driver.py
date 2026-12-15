@@ -100,6 +100,13 @@ def model_karty(karta: str) -> str:
     return re.sub(r'^\s*\d+x\s+', '', karta).strip()
 
 
+def _baza(b) -> dict | None:
+    """`chasti_baza`: пусто — части идут своим образом; задано не полностью — ошибка настроек, а не тихий возврат к тяжёлому образу."""
+    if not b:
+        return None
+    return {**b, 'obraz': str(b['obraz']), 'skript': str(b['skript']), **{k: float(b[k]) for k in ('obraz_gib', 'vesa_gib', 'ustanovka_max_min')}}
+
+
 def nastrojki() -> dict:
     """Числа Clore из `NASTROJKI`; читается КАЖДЫЙ раз. Файл в эту секунду не читается (его правят) — действуют прежние значения этого процесса."""
     try:
@@ -112,7 +119,7 @@ def nastrojki() -> dict:
         if not isinstance(karta, str) or not model_karty(karta):
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
         d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
-             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN))}
+             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza'))}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
             raise CloreOtkaz(f'настройки Clore не читаются: {NASTROJKI}: {type(e).__name__}') from e
@@ -293,6 +300,13 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
                 + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n')
     return src, env_sh, start_sh
 
+
+# установка на открытом базовом образе (`chasti_baza`): в фоне и один раз; `&` — только у setsid, иначе ssh держит канал открытым
+PRICHINA_USTANOVKA = 'ustanovka_ne_proshla'                # не в ZAMENYAEM: скрипт общий, на другой машине упадёт так же
+USTANOVKA_PUSK = ('if [ -f /opt/w/ustanovka.pid ]; then exit 0; fi; setsid nohup bash /opt/w/ustanovka.sh > /opt/w/ustanovka.log 2>&1 < /dev/null '
+                  '& echo $! > /opt/w/ustanovka.pid')
+USTANOVKA_SOSTOYANIE = ('cd /opt/w || exit 1; if [ -f ustanovka.ok ]; then echo ok; elif kill -0 "$(cat ustanovka.pid)" 2>/dev/null; then echo idet; else echo sboy; fi; '
+                        'grep "^ZAMER " ustanovka.log; tail -n 4 ustanovka.log')
 
 PORT_SVOBODEN = ('python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\'0.0.0.0\', 8000))"')
 # прежний воркер гасим группой процессов (setsid: pid = группа); его задания и результаты отодвигаем — иначе новое задание с тем же именем вернёт старый ответ
@@ -540,7 +554,10 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
 class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
-                 derzhat: bool = False, prezhniy: dict | None = None, karta: str = '', predel_usd: float | None = None, zagruzka_max_min: float | None = None):
+                 derzhat: bool = False, prezhniy: dict | None = None, karta: str = '', predel_usd: float | None = None, zagruzka_max_min: float | None = None,
+                 baza: dict | None = None):
+        self.baza = baza                                                    # открытый базовый образ и скрипт установки по ssh (rules/clore.json `chasti_baza`)
+        self.ustanovleno, self.ustanovka_idet, self.ust_t, self.zamery = False, False, None, []
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
         self.karta = karta                                                  # пусто — `karta` из настроек
         self.predel_usd = predel_usd                                        # остаток явного потолка серии, долл.; None — потолка нет (TG 6165)
@@ -736,8 +753,41 @@ class CloreMashina:
         return True
 
     # — вход на машину —
+    def ustanovit(self) -> bool:
+        """Открытый базовый образ: пакеты, код и веса ставит скрипт по ssh в фоне. True — стоит; пока идёт — `ustanovka_idet` (машина не «молчит»)."""
+        if self.ustanovleno:
+            return True
+        if self.ust_t is None:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', self.baza['skript']), 'rb') as f:
+                skript = f.read()
+            for cmd, data in (('mkdir -p /opt/w', None), ('cat > /opt/w/ustanovka.sh', skript), (USTANOVKA_PUSK, None)):
+                if self.ssh.run(cmd, stdin=data)[0] != 0:
+                    return False
+            self.ust_t = self.clock()
+            self.say('установка на открытом базовом образе пошла:', self.baza['obraz'])
+        rc, out = self.ssh.run(USTANOVKA_SOSTOYANIE, timeout=40)
+        stroki = out.strip().splitlines()
+        if rc != 0 or not stroki:
+            return False
+        for s in stroki[1:]:
+            if s.startswith('ZAMER ') and s not in self.zamery:
+                self.zamery.append(s)
+                self.say('установка:', s[6:])
+        if stroki[0] == 'ok':
+            self.ustanovleno, self.hod_t = True, self.clock()          # счётчик «нет хода» — с готовой машины
+            self.say(f'установка готова: {(self.clock() - self.ust_t) / 60:.1f} мин')
+            return True
+        if stroki[0] == 'sboy' or self.clock() - self.ust_t >= float(self.baza['ustanovka_max_min']) * 60.0:
+            self.prichina = self.prichina or PRICHINA_USTANOVKA
+            self.say('установка не вышла:', ' | '.join(stroki[-4:])[:600])
+            return False
+        self.ustanovka_idet = True
+        return False
+
     def razvernut(self) -> None:
         src, env_sh, start_sh = paket(self.telo_salad)
+        if self.baza:                                                  # то, что в своём образе задано ENV; значения группы — ниже и главнее
+            env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in (self.baza.get('env') or {}).items()) + env_sh
         for cmd, data in (('mkdir -p /opt/w', None), ('umask 077; cat > /opt/w/worker.py', src), ('umask 077; cat > /opt/w/env.sh', env_sh.encode()),
                           ('umask 077; cat > /opt/w/start.sh', start_sh.encode()), (komanda_starta(self.metka, smenit=self.prikreplen), None)):
             rc, out = self.ssh.run(cmd, stdin=data)
@@ -770,6 +820,7 @@ class CloreMashina:
         return False
 
     def svyaz(self, o: dict) -> bool:
+        self.ustanovka_idet = False
         if o.get('online') is False:
             return False
         if self.tunnel is not None and self.tunnel.poll() is None:
@@ -795,6 +846,8 @@ class CloreMashina:
                 v_belyj(self.papka, self.server['id'], self.minut_vhoda)
         try:
             if not self.vorker:
+                if self.baza and not self.ustanovit():
+                    return False
                 self.razvernut()
         except (OSError, CloreOtkaz) as e:
             self.say('развёртывание не вышло:', str(e)[:200])
@@ -838,7 +891,7 @@ class CloreMashina:
         elif self.tunnel is not None or self.proba_t is None or t - self.proba_t >= PROBA_SSH_S:      # упавший туннель поднимаем сразу
             self.proba_t = t
             est = self.svyaz(o)
-        if est:
+        if est or self.ustanovka_idet:                  # идёт установка по ssh — машина отвечает, просто воркера ещё нет
             self.molchit_s = None
         else:
             if not self.gotov:      # контейнер ещё ни разу не откликнулся: статусу Clore не верим (TG 2453, 2477) — ждём весь предел от заказа
@@ -1052,7 +1105,7 @@ def potolok_serii_zadan(znachenie_klyucha: float | None) -> float | None:
 
 
 def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = None, *, mashina_kw: dict | None = None, potolok_serii: float | None = None,
-                  zagruzka_max_min: float | None = None, **run_kw) -> int:
+                  zagruzka_max_min: float | None = None, baza: dict | None = None, **run_kw) -> int:
     """Замер с заменой машины (владелец TG 5968/5970): не развернулась — снять и взять другую; ≤3 заказа. Потолка денег по умолчанию нет (TG 6165);
     задан явно (`potolok_serii_zadan`) — сумма по заказам серии ≥ потолка: новых не заказываем, живую машину снимаем (TG 2671, перерасход пробы 14.12).
     Замена — только пока ничего не сделано и прошлый заказ ПОДТВЕРЖДЁННО снят."""
@@ -1072,7 +1125,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
             break
         prezhniy = None
         if kw_m.get('derzhat'):
-            prezhniy = vzyat_derzhimuyu(papka, kw_m.get('osnova') or a.image, a.image, c, kw_m.get('clock', time.time))
+            prezhniy = vzyat_derzhimuyu(papka, kw_m.get('osnova') or a.image, baza['obraz'] if baza else a.image, c, kw_m.get('clock', time.time))
         if prezhniy:
             server = prezhniy['server_karta']
         else:
@@ -1084,7 +1137,10 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
             say(opisanie(server, CA.belyj_spisok(papka)))
         probovali.add(server['id'])
         try:
-            m = CloreMashina(c, server, a.image, a.cap, name_of(a), prezhniy=prezhniy, predel_usd=ostatok, zagruzka_max_min=zagruzka_max_min, **kw_m)
+            if baza:
+                kw_m.setdefault('osnova', a.image)                          # ворота и держимая — по конвейеру, а не по общему базовому образу
+            m = CloreMashina(c, server, baza['obraz'] if baza else a.image, a.cap, name_of(a), prezhniy=prezhniy, predel_usd=ostatok,
+                             zagruzka_max_min=zagruzka_max_min, baza=baza, **kw_m)
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break
@@ -1282,10 +1338,14 @@ def parts(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
 
     def zamer(a, MG, BR, spec, pull_guard=None) -> int:
         MG.env_from_file()
-        ok, why, gib = (run_kw.get('image_check') or KD.check_image)(a.image, MG.ghcr_auth())
-        if not ok:
-            say(why)
-            return 2
+        baza = nastrojki().get('chasti_baza') or None          # открытый образ + установка по ssh; пусто — тот же образ, что на Salad
+        if baza:
+            gib = float(baza['obraz_gib']) + float(baza['vesa_gib'])          # скачать машине надо и образ, и веса — по этому отбираем вход
+        else:
+            ok, why, gib = (run_kw.get('image_check') or KD.check_image)(a.image, MG.ghcr_auth())
+            if not ok:
+                say(why)
+                return 2
         karta = '1x NVIDIA GeForce ' + KD.resource_profile(spec.work_type)['card'].split(' (')[0]
         c = klient()
         za_min = nastrojki()['chasti_zagruzka_max_min']
@@ -1299,7 +1359,7 @@ def parts(argv: list, *, klient=None, mashina_kw: dict | None = None, **run_kw) 
             with open(os.path.expanduser(KLYUCH_SSH + '.pub'), encoding='utf-8') as f:
                 kw_m['pub'] = f.read().strip()
         a.imya_progona = f'{spec.prefix}-{a.suffix}'
-        return zapusk_seriya(a, c, MG, gib, mashina_kw=kw_m, potolok_serii=potolok_serii, zagruzka_max_min=za_min, spec=spec, **run_kw)
+        return zapusk_seriya(a, c, MG, gib, mashina_kw=kw_m, potolok_serii=potolok_serii, zagruzka_max_min=za_min, baza=baza, spec=spec, **run_kw)
 
     return PT.main(argv, probe=zamer)
 

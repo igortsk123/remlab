@@ -171,7 +171,9 @@ def test_schet_spiska(tmp_path):
     s = P.schet_spiska([a, b, c], tovary)
     assert (s['modelej'], s['goden'], s['brak'], s['proverka'], s['kodom'], s['nedostayet']) == (2, 1, 1, 0, 1, [c])
     P.pisat_schet(str(tmp_path), {'k1': s}, 3)
-    assert (tmp_path / 'schet.txt').read_text(encoding='utf-8') == 'к1 2/3 · годен 1 · ждёт глаза директора 0 · брак 1 · на проверке 0 · не дошёл 1 · кодом 1\n'
+    assert (tmp_path / 'schet.txt').read_text(encoding='utf-8') == ('к1 2/3 · годен 1 · ждёт глаза директора 0 · брак 1 · на проверке 0 · не дошёл 1 · кодом 1'
+                                                                     ' · ❗ брак без переделки и без причины: 1\n')     # у брака a нет ни паспорта, ни строки статуса
+    assert (tmp_path / 'zabyto-k1.txt').read_text(encoding='utf-8').startswith(a + '\t')
     assert (tmp_path / 'nedostayet-k1.txt').read_text(encoding='utf-8') == c + '\tНе дошёл: нет фото.\n'
 
 

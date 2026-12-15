@@ -37,6 +37,8 @@ STOIMOST = {
     'pereschet_chastej': 0.013,
     'sleduyushchee_foto': 0.0, 'povtor_koda': 0.0, 'stupen_upak': 0.0, 'povtor_zadaniya': 0.0,
 }
+MAX_PEREDELOK = 3                                      # владелец TG 3586: на товар не больше трёх переделок, дальше — брак окончательный
+NE_PEREDELKA = {'povtor_zadaniya', 'stupen_upak'}        # задание после сбоя сети/машины и ступень сжатия модель не переделывают — в счёт не идут
 GENERACIYA = {'mv', 'drugoe_foto', 'zerno_plus1', 'zerno_tekstury'}      # рычаги, которые заново генерируют модель: идут в лимит 3
 SHAG_VOZVRATA = {                                                         # с какого шага идти снова
     'mv': 'put', 'drugoe_foto': 'put', 'sleduyushchee_foto': 'put',
@@ -100,7 +102,7 @@ def _kod_shaga(shag: str, kod) -> str | None:
 def klassificirovat(shag: str, prichina: str = '', chisla: dict | None = None) -> str:
     """Причина отказа шага → код из `PRICHINY` (или `neizvestno`). Явный код главнее слов: «kod=trapeciya …», «proporcii: …» (так пишет шаг формы),
     `chisla['kod']` / `chisla['prichina_kod']`; названия кодов упаковки — через `ALIASY`."""
-    tekst = str(prichina or '').strip().lower()
+    tekst = re.sub(r'^брак\s*:\s*', '', str(prichina or '').strip().lower())   # общая постановка пишет «брак: dyra: …» — без этого 17 отказов формы к2 были «вне словаря» (14.12)
     m = re.match(r'^(?:kod\s*[=:]\s*)?([a-z_0-9]+)\s*(?:[:;]|$)', tekst)
     if m and _kod_shaga(shag, m.group(1)):
         return _kod_shaga(shag, m.group(1))
@@ -166,6 +168,18 @@ def razobrat_popytku(tekst: str) -> dict:
 
 
 # ---------- состояние по паспорту ----------
+
+def peredelok(*pasporta: dict) -> int:
+    """Сколько раз модель товара уже переделывали: попытки паспортов и те, что ушли в `istoriya` (откат к прежней годной их из `popytki` убирает).
+    Паспортов товара несколько (по конвейерам и пачкам); одна и та же попытка, скопированная в соседнюю папку, считается один раз."""
+    teksty = set()
+    for pas in pasporta:
+        popytki = list(pas.get('popytki') or [])
+        for x in pas.get('istoriya') or []:
+            popytki += x.get('popytki') or []
+        teksty |= {t for t in (z.get('prichina', '') for z in popytki) if razobrat_popytku(t).get('rychag') not in (None, *NE_PEREDELKA)}
+    return len(teksty)
+
 
 def sostoyanie(pasport: dict) -> dict:
     """Что уже пробовали (из `popytki` паспорта) и сколько потрачено. Первая генерация — всегда одна (до всяких попыток)."""
@@ -305,8 +319,9 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
         return _stop(kod, shag, f'платное задание не повторяем; отказ: {tekst_otkaza[:160]}')
 
     nomer = len(pasport.get('popytki') or []) + 1
+    sdelano = peredelok(pasport)
     for rychag in PRICHINY[kod]['rychagi']:
-        if not rychag_dostupen(rychag, pasport, st):
+        if (sdelano >= MAX_PEREDELOK and rychag not in NE_PEREDELKA) or not rychag_dostupen(rychag, pasport, st):
             continue
         gen = rychag in GENERACIYA
         cena = STOIMOST[rychag]
@@ -322,6 +337,8 @@ def reshit(pasport: dict, kontekst, otkaz: dict | None = None) -> Reshenie:
             'popytka', kod=kod, shag_otkaza=shag, prichina=poyasn, rychag=rychag, shag_vozvrata=vernut,
             parametry=parametry_popytki(rychag, st, nomer), popytka_tekst=tekst_popytki(shag, kod, rychag, otpechatok, cena, poyasn),
             schitaetsya_generaciej=gen, stoimost_ocenka=cena)
+    if sdelano >= MAX_PEREDELOK:
+        return _stop(kod, shag, f'брак окончательный: переделок уже {sdelano}, больше {MAX_PEREDELOK} не делаем (владелец TG 3586); {tekst_otkaza[:140]}')
     if kod in ('forma_na_gen', 'sovmeshchenie'):                            # не «не годен»: модель есть, решает человек (глаз/владелец)
         gde = 'замены фото исчерпаны' if st['zamen_foto'] else 'нет другого фото'
         return Reshenie('ne_provereno', kod=kod, shag_otkaza=shag, prichina=f'{gde} — ждёт глаза/владельца; отказ: {tekst_otkaza[:120]}')
