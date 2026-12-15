@@ -127,6 +127,8 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
                 pass
             if popytka + 1 < G.STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
+    if not pogashena:
+        G.PM.ne_pogashena(kontekst, f'gen к4, заход {suf}')
     svodki = G._svodki(out)
     G._stroka_prichin(log, svodki)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
@@ -142,7 +144,7 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
                'zapros_sha': zapros, 'gruppa': group, 'pogashena': pogashena, 'paket': len(spisok), 'popytka': x['popytka']}
         if _obraz_zapuska(dop) != _image(dop):
             gen['obraz_zapuska'] = _obraz_zapuska(dop)
-        gen['predupr'] = '' if pogashena else 'гашение группы не подтверждено — проверить руками'      # '' перекрывает старое предупреждение (паспортные поля сливаются)
+        gen['predupr'] = '' if pogashena else f'{G.PM.NE_POGASHENA} — проверить руками'      # '' перекрывает старое предупреждение (паспортные поля сливаются)
         d = dollary.get(nomer, 0.0)
         popytki = ['одно фото: форма Hunyuan3D 2.1, покраска Pixal3D']
         forma = os.path.join(out, f'{k}-forma-{seed}-0.glb')
@@ -158,13 +160,16 @@ def _zapustit(i: int, spisok: list, kontekst: K.Kontekst, potolok: float, gruppa
                 status, vyhod = 'ne_proshla', {'glb_syroy': tovar.novyj_put('glb_syroy')}
                 chisla['kod'] = 'pokraska_ne_doshla'          # без повтора: второе задание = вторая оплата формы
                 shutil.copyfile(forma, vyhod['glb_syroy'])
-            res[nomer] = K.Rezultat(status=status, vyhod=vyhod, prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
+            res[nomer] = K.Rezultat(status=status, vyhod=vyhod, prichina=pr + ('' if pogashena else f'; ❗ {G.PM.NE_POGASHENA}'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla=chisla)
             continue
         dst = tovar.novyj_put('glb_syroy')
         shutil.copyfile(glb, dst)
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
                                 chisla={'dollary': d, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': 1, 'paket': len(spisok)})
+    if not pogashena:
+        for r in res.values():
+            r.chisla['ne_pogashena'] = True
     if G.na_clore(dop):
         for r in res.values():
             r.dollary_clore = r.dollary

@@ -307,7 +307,10 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
     dengi = {'dollary': na_model, **({'dollary_clore': na_model} if na_clore(dop) else {})}   # деньги Clore не идут в потолок Salad
     mery = _mery()
     vremya = round((time.time() - t0) / max(1, len(porciya)), 1)
-    pripiska = '' if pogashena else '; ❗ гашение группы не подтверждено — проверить руками'
+    from tools.scout.konveyer import pamyat as PMG   # лениво: модуль читают и отдельно из папки konveyer
+    pripiska = '' if pogashena else f'; ❗ {PMG.NE_POGASHENA} — проверить руками'
+    if not pogashena:
+        PMG.ne_pogashena(kontekst, f'части, заход {suf}', 'chasti_zapusk')
     pogasheny = any(sv.get('stopped_by') == 'stopped_outside' for sv in _svodki_pachki(out))
     nikto = any(sv.get('stopped_by') == 'no_machine' for sv in _svodki_pachki(out))
     ne_vstala = any(sv.get('stopped_by') == 'ustanovka_ne_proshla' for sv in _svodki_pachki(out))   # машина Clore есть, пакеты или веса не скачались
@@ -342,6 +345,9 @@ def _zapustit(nomer_p: int, porciya: list, kontekst, R: dict, potolok: float) ->
             res[x['tovar'].nomer] = _ne_po_chastyam(x['tovar'], x['sha'], pr + pripiska + (f' (rc={rc})' if rc not in (0, None) else ''), chisla=chisla, vremya_s=vremya, **dengi)
         else:
             res[x['tovar'].nomer] = K.Rezultat(status='proshla', prichina=pripiska.lstrip('; '), chisla=chisla, vremya_s=vremya, **dengi)
+    if not pogashena:
+        for r in res.values():
+            r.chisla['ne_pogashena'] = True
     return res
 
 

@@ -182,6 +182,18 @@ def test_prichina_ne_doshel_prostymi_slovami():
     assert SK.ne_doshel_slovami('не дошёл: швы /home/a/b/c.log; модель без краски') == 'Не дошёл: швы …/c.log.'
 
 
+def test_ne_pogashena_stroka_direktoru_i_flag():
+    class NeGasitsya(Drajver):
+        def __call__(self, cmd, log, env=None, cwd=None):
+            rc = super().__call__(cmd, log, env, cwd)
+            return 1 if '--stop-only' in cmd else rc
+    stroki = []
+    kt = kontekst(NeGasitsya(), stroka_direktoru=stroki.append)
+    res = G4.run_paket(tovary(kt, NOMERA[:1]), kt)
+    assert res[NOMERA[0]].chisla['ne_pogashena'] is True, res[NOMERA[0]].chisla
+    assert len(stroki) == 1 and 'гашение группы не подтверждено' in stroki[0] and 'к4' in stroki[0], stroki
+
+
 def test_drajver_upal_gashenie_est():
     d = Drajver(padaet=True)
     kt = kontekst(d)

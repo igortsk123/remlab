@@ -377,6 +377,15 @@ def test_gen_ne_pogashena_vidno():
     assert sum('--stop-only' in c for c in z.calls) == G.STOP_TRIES
 
 
+def test_gen_ne_pogashena_stroka_direktoru_i_flag():
+    stroki = []
+    kt, t = put_i_gen(B, zapusk=Zapusk(stop_rc=1))
+    kt.dop['stroka_direktoru'] = stroki.append
+    r = G.run(t, kt)
+    assert r.chisla['ne_pogashena'] is True, r.chisla
+    assert len(stroki) == 1 and 'гашение группы не подтверждено' in stroki[0] and 'gen' in stroki[0], stroki
+
+
 def test_gen_predupr_pogasheniya_snimaetsya_novym_zapuskom():
     """13.12: паспортные поля шага СЛИВАЮТСЯ — предупреждение «гашение не подтверждено» от сорвавшегося запуска жило в паспорте после удачного. Теперь удачный запуск перекрывает его пустым."""
     z1 = Zapusk(stop_rc=1)

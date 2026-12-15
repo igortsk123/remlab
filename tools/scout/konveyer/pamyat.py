@@ -206,6 +206,20 @@ OTKAZ_ENV = 'HEAVY_SLOT_OTKAZ'      # heavy_slot.py пишет сюда прич
 OTKAZY: list = []                   # (команда, причина) за процесс; потоки машин только дописывают
 _TEKST = re.compile(r'DiskLow|No space left on device|Disk quota exceeded|\[Errno (28|122)\]')
 NET_MASHINY = re.compile(r'группа остановлена: no_machine\b')       # за срок не выдали ни одной машины (платили 0)
+NE_POGASHENA = 'гашение группы не подтверждено'      # единственный источник этих слов; код решает по chisla['ne_pogashena'] (директор 15.12)
+
+
+def ne_pogashena(kontekst, gde: str, kryuk: str = 'zapusk') -> None:
+    """Группа могла остаться жить и стоит денег: строка директору СРАЗУ (разбор за 10 минут) и в журнал прогона."""
+    from tools.scout.konveyer import vzamen_clore as VZ      # лениво: vzamen_clore сам читает pamyat
+    dop = kontekst.dop or {}
+    stroka = f'❗ {NE_POGASHENA}: {gde} — живая группа стоит денег, разобрать за 10 мин; папка {kontekst.papka_progona}'
+    VZ._zapisat(kontekst, print, stroka)
+    if dop.get(kryuk) and 'stroka_direktoru' not in dop:      # подменён драйвер ЭТОГО шага — настоящей группы нет (чужая подмена не в счёт: clore_v_pasporta)
+        return
+    net = VZ.soobschit(dop, stroka)
+    if net:
+        VZ._zapisat(kontekst, print, f'❗ строка директору не ушла: {net}')
 
 
 class ZhdetResursa(Exception):
@@ -263,7 +277,7 @@ def po_resursu(rezultaty: dict, tovary: list, s_nomera: int) -> dict:
         if prichina is None and _TEKST.search(rez.prichina or ''):
             prichina = 'нет места на диске'
         if prichina is None and NET_MASHINY.search(rez.prichina or ''):
-            prichina = ('Clore' if 'на Clore' in rez.prichina else 'Salad') + ' не выдал машину (no_machine)' + ('; ❗ гашение группы не подтверждено' if 'гашение группы не подтверждено' in rez.prichina else '')
+            prichina = ('Clore' if 'на Clore' in rez.prichina else 'Salad') + ' не выдал машину (no_machine)' + (f'; ❗ {NE_POGASHENA}' if rez.chisla.get('ne_pogashena') else '')
         if prichina is not None:
             out[t.nomer] = zhdet(prichina, rez)
     return out
