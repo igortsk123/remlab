@@ -242,6 +242,8 @@
     }
     setTimeout(function () { requestAnimationFrame(function () { requestAnimationFrame(posle); }); }, 300);
   }
+  // Подпись стоит по центру точки, а точка бывает у самого края — на сколько px сдвинуть подпись, чтобы она осталась в кадре
+  function sdvigPodpisi(x, w, ot, do_) { return Math.round(Math.max(ot + 8 - (x - w / 2), Math.min(0, do_ - 8 - (x + w / 2)))); }
   function progulka() {
     var est = vProgulke(), cam = est && kadr.cam;
     if (tap && (!est || Date.now() - tap.t > 4000)) tap = null;
@@ -263,6 +265,8 @@
     tochka.hidden = false;
     tochka.style.left = Math.round(r.left + e.x) + 'px';
     tochka.style.top = Math.round(r.top + e.y) + 'px';
+    var podpis_ = tochka.lastChild;
+    podpis_.style.marginLeft = sdvigPodpisi(r.left + e.x, podpis_.offsetWidth, r.left, r.right) + 'px';
   }
   // тап по кадру (не поворот пальцем и не кнопка): запоминаем, где стояли, — сдвинулись после него, значит переместились
   addEventListener('pointerdown', function (e) {

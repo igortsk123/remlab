@@ -306,6 +306,18 @@ describe("слой показа /try", () => {
     expect(ostanovil).toBe(1);
   });
 
+  it("прогулка: подпись «сюда можно тапнуть» не выходит за край кадра — у края сдвигается внутрь", () => {
+    const nachalo = c.vid.indexOf("function sdvigPodpisi(");
+    const sdvig = new Function(`${c.vid.slice(nachalo, c.vid.indexOf("\n", nachalo))}\nreturn sdvigPodpisi;`)() as (x: number, w: number, ot: number, do_: number) => number;
+    for (const x of [10, 60, 188, 320, 365]) {
+      const levo = x - 71 + sdvig(x, 142, 0, 375);
+      expect(levo, `x=${x}`).toBeGreaterThanOrEqual(8);
+      expect(levo + 142, `x=${x}`).toBeLessThanOrEqual(367);
+    }
+    expect(sdvig(188, 142, 0, 375)).toBe(0);   // посередине подпись стоит над точкой, как была
+    expect(c.vid).toContain("marginLeft = sdvigPodpisi(");
+  });
+
   it("боевой тур на EN: «To the shop» ведёт в магазин — в колонке и в карточке предмета; название магазина не пишем (TG 3472)", () => {
     type El = { tag: string; a: Record<string, string>; k: (El | null)[] };
     const el = (tag: string, a: Record<string, string> = {}, ...k: (El | null)[]): El => ({ tag, a, k });
