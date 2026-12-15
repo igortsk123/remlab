@@ -1,5 +1,6 @@
 """Страница конвейеров (владелец TG 5250; 5715–5719): на товар ОДНА окончательная модель — принятая человеком, иначе самая новая; причина простыми словами.
 Без сети; настоящих моделей не нужно."""
+import fnmatch
 import json
 import os
 import re
@@ -718,3 +719,15 @@ def test_reshenie_o_tom_zhe_fajle_iz_drugogo_konvejera(tmp_path, svoyo, chuzhie,
     n = {'sayt': {'host': 'h', 'papka': '/p', 'url': 'u'}, 'konvejery': konvejery}
     itog, _ = sobrat(n, tmp_path)
     assert (itog['k1']['ok'], itog['k1']['brak']) == schet, itog['k1']
+
+
+def test_arhiv_papok_s_prichinoj_i_ne_v_progony():
+    """Разобранные папки прогонов (директор 15.12) лежат на месте и записаны в `arhiv` конвейера: с причиной, и страница их не читает."""
+    with open(SK.NASTROJKA, encoding='utf-8') as f:
+        n = json.load(f)
+    chitaet = {m for k in n['konvejery'] for m in k.get('progony') or []}
+    arhiv = [a for k in n['konvejery'] for a in k.get('arhiv') or []]
+    assert len(arhiv) >= 8
+    for a in arhiv:
+        assert a['papka'].startswith('~/remlab-logs/konveyer-75/') and a['prichina'].strip(), a
+        assert not any(fnmatch.fnmatch(a['papka'], m) for m in chitaet), a

@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT_DEFAULT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -220,7 +221,9 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     """Папка прогона с паспортами товаров списка, которой нет в `progony` своего конвейера, и паспорт там свежее всех читаемых (или товар есть только
     там): страница пишет по товару «ещё не запускали» или старый итог вместо нынешнего (15.12, k3-75-formy-peredelka; otvet-65 §4). Признак —
     паспорта (`<папка>/<товар>/pasport.json`, как читает `stranica.chitat_progony`), а не имя папки. Конвейер — по началу имени (k3-…); без него
-    годится любой. Где настоящих папок прогонов или списка нет (CI) — сверять нечего."""
+    годится любой. Где настоящих папок прогонов или списка нет (CI) — сверять нечего.
+    Папку, разобранную и оставленную на месте (физически не переносим: счётчик переделок читает паспорта), пишут в `arhiv` конвейера
+    {papka, prichina, do}: о ней молчим, пока в ней нет паспорта новее `do` (`ГГГГ-ММ-ДД ЧЧ:ММ`; без `do` — молчим всегда)."""
     nastrojka = os.path.join(root, 'tools/scout/konveyer/konvejery.json')
     baza = os.path.expanduser(baza or '~/remlab-logs/konveyer-75')
     if not (os.path.isfile(nastrojka) and os.path.isdir(baza)):
@@ -254,6 +257,8 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
     progony = {k['klyuch']: {os.path.realpath(x) for maska in k.get('progony') or [] for x in glob.glob(os.path.expanduser(maska), recursive=True)}
                for k in n['konvejery']}
     vse = set().union(*progony.values())
+    arhiv = {os.path.realpath(os.path.expanduser(a['papka'])): time.mktime(time.strptime(a['do'], '%Y-%m-%d %H:%M')) if a.get('do') else float('inf')
+             for k in n['konvejery'] for a in k.get('arhiv') or []}
     vidno = {}
     out = []
     naydeno = pasporta(glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')))
@@ -264,6 +269,8 @@ def papki_vne_progony(root: str, baza: str | None = None) -> list:
         svoi = progony.get(k, set()) if k else vse
         if os.path.realpath(papka) in svoi:
             continue
+        if os.path.realpath(papka) in arhiv:                          # в архиве — повод только паспорт, писанный после разбора
+            tovary = {nomer: t for nomer, t in tovary.items() if t[1] > arhiv[os.path.realpath(papka)]}
         if k not in vidno:
             vidno[k] = {}
             for t in pasporta(p for s in svoi for p in glob.glob(os.path.join(s, '*', 'pasport.json'))).values():
@@ -408,6 +415,17 @@ def _selftest() -> int:
         ok('счёт: сколько товаров и сколько только там', any('k3g — товаров списка 2 (готовых 1), свежее читаемого 1, из них только там 1' in x
                                                             for x in stroki), str(stroki))
         ok('нет папки прогонов (CI) — сверять нечего', papki_vne_progony(d, os.path.join(d, 'net')) == [])
+        nastrojka = os.path.join(d, 'tools/scout/konveyer/konvejery.json')
+        with open(nastrojka, encoding='utf-8') as f:
+            n = json.load(f)
+        n['konvejery'][0]['arhiv'] = [{'papka': os.path.join(baza, 'k3g'), 'prichina': 'разобрана'},
+                                      {'papka': os.path.join(baza, 'k3-novee'), 'prichina': 'разобрана', 'do': '2026-12-15 05:00'}]
+        with open(nastrojka, 'w', encoding='utf-8') as f:
+            json.dump(n, f)
+        naydeno = sorted(os.path.relpath(x.split(': ', 1)[1].split(' — ')[0], baza) for x in papki_vne_progony(d, baza))
+        ok('папка из arhiv молчит', naydeno == ['bez-konvejera', 'k3-clore/prov', 'k5-ssylka'], str(naydeno))
+        pasport('k3-novee/t2', '1:2', kogda=int(time.time()) + 10 ** 8)         # после разбора в архивную папку снова пишут
+        ok('паспорт новее даты разбора — снова виден', any('k3-novee — товаров списка 1' in x for x in papki_vne_progony(d, baza)))
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, 'tools/scout/konveyer'))
         for imya, telo in (('a-est.json', {'mv_vhody': '/x/mv'}), ('b-net.json', {'vyrezki': '/x'}), ('c-pusto.json', {'mv_vhody': ''})):
