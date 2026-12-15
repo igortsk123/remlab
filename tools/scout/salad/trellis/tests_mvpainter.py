@@ -384,8 +384,15 @@ T.CORIGIN.write_test_inputs(tp, ('a:1', 'b:2', 'c:3'))      # c:3 есть ср�
 cat = tempfile.mkdtemp(prefix='shp-')                         # каталог форм: у a:1 есть clean2, у b:2 только clean, у c:3 ничего (T-20261119-06/5/2)
 for fn_ in ('a_1-1024-42-0.clean2.glb', 'b_2-1024-42-0.clean.glb'):
     open(os.path.join(cat, fn_), 'wb').write(b'glTF')
-rc = T.run(NS(**{**base, 'skus': ['a:1', 'b:2', 'c:3'], 'texture_mesh': None, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
-ok('несколько товаров из каталога форм, но у c:3 формы нет — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', rc == 2)
+res_o: dict = {}
+try:
+    T.run(NS(**{**base, 'skus': ['a:1', 'b:2', 'c:3'], 'texture_mesh': None, 'shape_dir': cat}), NoTouchMG(), NoTouchMG(), result=res_o)
+    doshli = False
+except AssertionError:
+    doshli = True
+ok('несколько товаров из каталога форм, у c:3 формы нет — отклонён только он, остальные идут дальше (к Salad)', doshli and list(res_o['otkazy']) == ['c:3'], str((doshli, res_o.get('otkazy'))))
+rc = T.run(NS(**{**base, 'skus': ['c:3'], 'texture_mesh': None, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
+ok('отклонены все товары пачки — отказ (код 2) ДО обращения к Salad: группа не создаётся, денег 0', rc == 2)
 rc = T.run(NS(**{**base, 'skus': ['a:1', 'b:2'], 'texture_mesh': shape_path, 'shape_dir': cat}), NoTouchMG(), NoTouchMG())
 ok('и --texture-mesh, и --shape-dir сразу — отказ до Salad (форма задаётся одним способом)', rc == 2)
 

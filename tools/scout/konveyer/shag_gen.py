@@ -277,6 +277,18 @@ def _svodki(out: str) -> list:
     return res
 
 
+def _otkazy(out: str) -> dict:
+    """{товар: причина} — кого драйвер не взял в пачку до группы (`otkazy-*.json`, trellis_trial): остальные посчитаны, денег за этих нет."""
+    res = {}
+    for p in sorted(glob.glob(os.path.join(out, 'otkazy-*.json'))):
+        try:
+            with open(p, encoding='utf-8') as f:
+                res.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+    return res
+
+
 def obhod_iz_pasporta(tovar: K.Tovar) -> str:
     """Причина обхода ворот, записанная шагом put (`put.obhod` и `put.prichina` в паспорте товара); нет обхода — ''. Читается так же, как шаг «форма» читает размеры."""
     try:
@@ -469,15 +481,15 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
                 pass
             if i + 1 < STOP_TRIES:
                 time.sleep(float(dop.get('gen_stop_pauza_s', 30)))
-    svodki = _svodki(out)
+    svodki, otkazy = _svodki(out), _otkazy(out)
     if svoya_gruppa and not ne_zapuskali:
-        pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki)
+        pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki) or not svodki and set(nomera) <= set(otkazy)      # отклонены все — группу не брали
     if not pogashena:
         PM.ne_pogashena(kontekst, f'gen, заход {suf}')
     _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
-    dollary = _delit_dengi(vsego, jobs, nomera)
+    dollary = _delit_dengi(vsego, jobs, [n for n in nomera if n not in otkazy])
     vremya = round((time.time() - t0) / max(1, len(spisok)), 1)
     gruppa = svodki[0].get('group') if svodki else ''
     gpu = next((str(s.get('card')) for s in svodki if s.get('card')), '')
@@ -499,7 +511,10 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         d = dollary.get(nomer, 0.0)
         glb = _najti_glb(out, k, put, x['seed'], dop.get('gen_vid') or '')
         if not glb:
-            kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else _prichina_kod(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log, nomer)
+            if nomer in otkazy:
+                kod, pr = 'otkaz_drajvera', f'otkaz_drajvera: {otkazy[nomer]}'
+            else:
+                kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else _prichina_kod(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log, nomer)
             res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else f'; ❗ {PM.NE_POGASHENA}'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
             continue
@@ -646,7 +661,7 @@ def _stroka_prichin(log: str, svodki: list) -> None:
 
 _ISKLYUCHENIE = re.compile(r'^(?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*(?:Error|Exception|Interrupt|Exit)\b.*$')
 _SET = re.compile(r'urlerror|name resolution|connectionerror|connection reset|connection refused|gaierror|ssl|remotedisconnected|timed out|temporary failure', re.I)
-KODY_GEN = ('net_mashiny', 'set', 'taimaut', 'net_fajla', 'uvatlas', 'oom_ram', 'oom_gpu', 'shape_changed', 'cuda', 'other', 'drajver_upal', 'drajver_bez_svodki', 'gruppa_upala', 'neizvestno')
+KODY_GEN = ('net_mashiny', 'set', 'taimaut', 'net_fajla', 'uvatlas', 'oom_ram', 'oom_gpu', 'shape_changed', 'cuda', 'other', 'drajver_upal', 'drajver_bez_svodki', 'gruppa_upala', 'otkaz_drajvera', 'neizvestno')
 
 
 def _isklyuchenie_iz_loga(log: str) -> str:

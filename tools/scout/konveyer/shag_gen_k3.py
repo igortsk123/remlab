@@ -219,8 +219,12 @@ def _formy_hy(kontekst, tovary: list, ostatok: float) -> float:
             return 0.0
         vsego = _drajver(kontekst, root, suf, ['--model', 'hunyuan21', '--hy-shape-only', '--inputs', stage, '--plan', '1024:1', '--seed', str(seed), '--max-min', MAX_MIN],
                          pachka, potolok, out)
+        otkazy = G._otkazy(out)
         for x in pachka:
-            x['dollary'] += vsego / len(pachka)
+            if x['nomer'] in otkazy:
+                x['otkaz_drajvera'] = otkazy[x['nomer']]
+            else:
+                x['dollary'] += vsego / sum(y['nomer'] not in otkazy for y in pachka)
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['hy'] = hits[-1] if hits else None
         return vsego
@@ -527,14 +531,18 @@ def _krasit(kontekst, tovary: list, ostatok: float) -> None:
         bylo = len(PM.OTKAZY)
         vsego = _drajver(kontekst, root, suf, klyuchi, pachka, potolok, out, **({'clore': True} if clore else {}))
         otkaz = _otkaz_zapuska(suf, bylo)
-        svodki = G._svodki(out)
+        svodki, otkazy = G._svodki(out), G._otkazy(out)
+        dolya = vsego / max(1, sum(x['nomer'] not in otkazy for x in pachka))
         for x in pachka:
+            if x['nomer'] in otkazy:                      # драйвер товар не взял: это не ожидание машины и не деньги
+                x['otkaz_drajvera'], x['zhdet'], x['pokr'] = otkazy[x['nomer']], False, None
+                continue
             x['zhdet'] = not _zadanie_otrabotalo(svodki, x['nomer'])
             x['otkaz'] = otkaz if x['zhdet'] else None
             x['net_mashiny'] = x['zhdet'] and any(s.get('stopped_by') == 'no_machine' for s in svodki)
-            x['dollary'] += vsego / len(pachka)
+            x['dollary'] += dolya
             if clore:
-                x['dollary_clore'] = x.get('dollary_clore', 0.0) + vsego / len(pachka)
+                x['dollary_clore'] = x.get('dollary_clore', 0.0) + dolya
             hits = sorted(glob.glob(os.path.join(out, x['k'] + '-*.glb')))
             x['pokr'] = hits[-1] if hits else None
             if x['pokr']:
@@ -672,6 +680,11 @@ def _ne_pustili(x: dict, tovar) -> K.Rezultat:
     return r
 
 
+def _otkaz_drajvera(x: dict) -> K.Rezultat:
+    d = round(x.get('dollary', 0.0), 4)
+    return K.ne_provereno(f'gen к3: otkaz_drajvera: {x["otkaz_drajvera"]}', chisla={'dollary': d, 'prichina_kod': 'otkaz_drajvera'}, dollary=d)
+
+
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat}. Сбой машины или кода — `ne_provereno` с причиной (это не брак товара)."""
     rez, novye, krasit, gotovye = {}, [], [], []
@@ -690,6 +703,9 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     ostatok = max(kontekst.ostatok(), 0.0) if (novye or krasit) else 0.0
     if novye:
         ostatok -= _formy_hy(kontekst, novye, ostatok)
+        for x in [x for x in novye if x.get('otkaz_drajvera')]:
+            rez[x['nomer']] = _otkaz_drajvera(x)
+        novye = [x for x in novye if not x.get('otkaz_drajvera')]
         with ThreadPoolExecutor(max_workers=max(1, int(_dop(kontekst).get('k3_yader', YADER)))) as ex:
             for x, otkaz in zip(novye, ex.map(lambda x: _odna_poza(kontekst, x), novye)):
                 if otkaz:
@@ -699,7 +715,9 @@ def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     if krasit:
         _krasit(kontekst, krasit, ostatok)
     for x in krasit:
-        if x.get('bez_sdviga'):
+        if x.get('otkaz_drajvera'):
+            rez[x['nomer']] = _otkaz_drajvera(x)
+        elif x.get('bez_sdviga'):
             d = round(x.get('dollary', 0.0), 4)
             rez[x['nomer']] = K.ne_provereno(f'gen к3: {x["bez_sdviga"]}; повторно за это зерно не плачу', chisla={'dollary': d}, dollary=d)
         elif not x.get('pokr') and x.get('otkaz'):

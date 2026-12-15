@@ -822,3 +822,49 @@ def test_gen_berjot_vyrezku_drugogo_foto_s_eyo_metkoj():
     stage = zapuski[0][zapuski[0].index('--inputs') + 1]
     v_zadanii = json.load(open(os.path.join(stage, 'inputs.json')))[SK[B]]
     assert v_zadanii['input_png_sha256'] == K.sha_fayla(rp.vyhod['rgba']) == K.sha_fayla(os.path.join(stage, B + '.rgba.png'))
+
+
+class ZapuskOtkaz(Zapusk):
+    """Драйвер не взял в пачку товары `plohie` (пишет `otkazy-*.json`), остальные считает; `vse` — отклонил всех: сводки группы нет, код 2."""
+
+    def __init__(self, plohie=1, **kw):
+        super().__init__(**kw)
+        self.plohie, self.otbrosheny = plohie, []
+
+    def __call__(self, cmd, log, env=None, cwd=None):
+        if '--stop-only' in cmd:
+            return super().__call__(cmd, log, env, cwd)
+        out, i = cmd[cmd.index('--out') + 1], cmd.index('--skus') + 1
+        n = 0
+        while i + n < len(cmd) and not cmd[i + n].startswith('--'):
+            n += 1
+        k = min(self.plohie, n)
+        self.otbrosheny = cmd[i:i + k]
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, 'otkazy-pixal3d-tex-x.json'), 'w', encoding='utf-8') as f:
+            json.dump({s: 'ворота «несколько фото»: в задании одно фото' for s in self.otbrosheny}, f, ensure_ascii=False)
+        if k == n:
+            self.calls.append(list(cmd))
+            return 2
+        return super().__call__(cmd[:i] + cmd[i + k:], log, env, cwd)
+
+
+def test_gen_otkaz_odnogo_tovara_ne_ronyaet_pachku():
+    """15.12: один товар с одним фото при двух ракурсах уронил пачку из 6 — машину не взяли."""
+    z = ZapuskOtkaz(tcost=0.14)
+    kt, ts = put_vse(PACK, zapusk=z)
+    rez = G.run_paket(ts, kt)
+    (bad,) = z.otbrosheny
+    r = rez[bad]
+    assert r.status == 'ne_provereno' and r.chisla['prichina_kod'] == 'otkaz_drajvera' and 'в задании одно фото' in r.prichina and r.dollary == 0, r
+    ostalnye = [v for k, v in rez.items() if k != bad]
+    assert len(ostalnye) == 7 and all(v.status == 'proshla' and v.proverit() for v in ostalnye)
+    assert all(abs(v.dollary - 0.02) < 1e-9 for v in ostalnye), 'деньги пачки поделены только между теми, кого считали'
+
+
+@pytest.mark.parametrize('dop', [{}, {'gen_reuse': 'trellis-g1'}])
+def test_gen_otkloneny_vse_bez_lozhnogo_preduprezhdeniya_o_gruppe(dop):
+    z = ZapuskOtkaz(plohie=99)
+    kt, ts = put_vse(PACK[:2], zapusk=z, **dop)
+    rez = G.run_paket(ts, kt)
+    assert all(r.chisla['prichina_kod'] == 'otkaz_drajvera' and r.dollary == 0 and r.pasport['gen']['pogashena'] for r in rez.values()), rez
