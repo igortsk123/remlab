@@ -472,6 +472,8 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
     svodki = _svodki(out)
     if svoya_gruppa and not ne_zapuskali:
         pogashena = bool(svodki) and all(x.get('stop_verified') for x in svodki)
+    if not pogashena:
+        PM.ne_pogashena(kontekst, f'gen, заход {suf}')
     _stroka_prichin(log, svodki)
     vsego = round(sum(float(s.get('cost_usd_est') or 0) for s in svodki), 4)
     jobs = [j for s in svodki for j in (s.get('jobs') or [])]
@@ -490,7 +492,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         if put == 'odno' and obraz_k1(dop) != (dop.get('gen_image') or IMAGE):
             gen['obraz_zapuska'] = obraz_k1(dop)
         popytki = [f'{put}: {variant if put == "odno" else "по позам"}']
-        gen['predupr'] = '' if pogashena else 'гашение группы не подтверждено — проверить руками'      # '' перекрывает старое предупреждение: паспортные поля шага сливаются (slit_polya), ключ без значения жил бы вечно (13.12)
+        gen['predupr'] = '' if pogashena else f'{PM.NE_POGASHENA} — проверить руками'      # '' перекрывает старое предупреждение: паспортные поля шага сливаются (slit_polya), ключ без значения жил бы вечно (13.12)
         vnimanie = _vnimanie([j for j in jobs if _tovar_zadaniya(j, nomer, k)])
         if vnimanie:
             gen['vnimanie'] = vnimanie
@@ -498,7 +500,7 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
         glb = _najti_glb(out, k, put, x['seed'], dop.get('gen_vid') or '')
         if not glb:
             kod, pr = ('drajver_upal', f'drajver_upal: {oshibka}') if oshibka else _prichina_kod(svodki, [j for j in jobs if _tovar_zadaniya(j, nomer, k)] or jobs, rc, log, nomer)
-            res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else '; ❗ гашение группы не подтверждено'), dollary=d, vremya_s=vremya,
+            res[nomer] = K.Rezultat(status='ne_provereno', prichina=pr + ('' if pogashena else f'; ❗ {PM.NE_POGASHENA}'), dollary=d, vremya_s=vremya,
                                     pasport={'gen': gen}, popytki=popytki, chisla={'dollary': d, 'prichina_kod': kod})
             continue
         sovm, otkaz = _sovmeshchenie(dop, glb[:-len(_hvost(dop))] + '.glb', glb) if put == 'odno' else ({}, '')
@@ -516,6 +518,9 @@ def _zapustit(nomer_zadaniya: int, spisok: list, kontekst: K.Kontekst, potolok: 
             continue
         res[nomer] = K.Rezultat(status='proshla', vyhod={'glb_syroy': dst}, dollary=d, vremya_s=vremya, pasport={'gen': gen}, popytki=popytki,
                                 chisla={**sovm, 'dollary': d, 'put': put, 'sha_glb_syroy': K.sha_fayla(dst)[:16], 'fotografij': x['n_foto'], 'paket': len(spisok)})
+    if not pogashena:
+        for r in res.values():
+            r.chisla['ne_pogashena'] = True
     if na_clore(dop):
         for r in res.values():
             r.dollary_clore = r.dollary

@@ -69,7 +69,7 @@ def _zapisat(kontekst, log, stroka: str) -> None:
 
 # у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
 KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
-NE_POGASHENA, ZHDUT_SALAD = 'гашение группы не подтверждено', 'части ждут Salad'      # слова шагов, по ним решаем
+ZHDUT_SALAD = 'части ждут Salad'                         # слова шага частей, по ним решаем
 PODMENY = ('zapusk', 'chasti_zapusk')                                    # подменные драйверы в dop (готовые файлы пачки, проверки)
 
 
@@ -94,13 +94,9 @@ def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> di
     if shag not in vzamen_shagi():
         _zapisat(kontekst, log, f'Salad машину не дал; замена на Clore для «{shag}» выключена (rules/clore.json vzamen_shagi) — товаров ждёт Salad: {len(idut)}')
         return otvet
-    visyat = [t for t in idut if NE_POGASHENA in str(otvet[t.nomer].prichina)]
+    visyat = [t for t in idut if otvet[t.nomer].chisla.get('ne_pogashena')]
     if visyat:                                           # группа Salad могла остаться жить — с заказом Clore платили бы за обе (otvet-62 §4)
-        stroka = f'❗ гашение группы Salad не подтверждено — Clore не заказываю (платили бы за обе), ждут Salad: {len(visyat)}; папка {kontekst.papka_progona}'
-        _zapisat(kontekst, log, stroka)
-        net = soobschit(dop, stroka)
-        if net:
-            _zapisat(kontekst, log, f'❗ строка директору не ушла: {net}')
+        _zapisat(kontekst, log, f'❗ {PM.NE_POGASHENA} — Clore не заказываю (платили бы за обе), ждут Salad: {len(visyat)}')   # директору уже сказал сам шаг
         idut = [t for t in idut if t not in visyat]
         if not idut:
             return otvet

@@ -265,11 +265,11 @@ def test_pod_chuzhim_slotom_drajver_ne_zapuskaetsya(pamyat_on, monkeypatch):
 def test_mashinu_ne_vydali_za_srok_zhdet_resursa():
     tovar = types.SimpleNamespace(nomer=N1, papka='')
 
-    def itog(stopped_by, hvost=''):
+    def itog(stopped_by, hvost='', **chisla):
         pr = G._prichina([{'stopped_by': stopped_by, 'jobs': []}], [], 1, '/net/takogo/loga', N1) + hvost
-        return PM.po_resursu({N1: K.ne_provereno(pr)}, [tovar], len(PM.OTKAZY))[N1].prichina
+        return PM.po_resursu({N1: K.ne_provereno(pr, chisla=chisla)}, [tovar], len(PM.OTKAZY))[N1].prichina
     assert PM.zhdet_li(itog('no_machine')) and 'гашение' not in itog('no_machine')
-    assert '❗ гашение группы не подтверждено' in itog('no_machine', '; ❗ гашение группы не подтверждено').split('(было:')[0]
+    assert '❗ гашение группы не подтверждено' in itog('no_machine', '; ❗ гашение группы не подтверждено', ne_pogashena=True).split('(было:')[0]
     assert not PM.zhdet_li(itog('job_stuck'))
 
 

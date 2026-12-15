@@ -444,7 +444,32 @@ def test_salad_ne_pogashen_clore_ne_zakazyvaem(tmp_path):
     r = RUN._vyzvat_paket(S.run_paket, [types.SimpleNamespace(nomer=t.nomer, tovar=t)], kont, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='chasti'))[t.nomer]
     assert not any(str(c).endswith('clore_driver.py') for cmd in z.vyzovy for c in cmd), z.vyzovy
     assert r.status == 'ne_provereno' and not r.chisla.get('vzamen') and 'гашение группы не подтверждено' in r.prichina, r
-    assert len(stroki) == 1 and 'Clore не заказываю' in stroki[0], stroki
+    assert r.chisla['ne_pogashena'] is True and len(stroki) == 1 and 'гашение группы не подтверждено' in stroki[0], (r.chisla, stroki)
+
+
+def test_gashenie_ne_podtverzhdeno_stroka_direktoru_srazu(tmp_path):
+    """Части посчитались, а группу погасить не вышло — она стоит денег: строка директору сразу, не дожидаясь отказов (otvet-64)."""
+    class NeGasitsya(Zapusk):
+        def __call__(self, cmd, log, env=None, cwd=None):
+            rc = super().__call__(cmd, log, env, cwd)
+            return 1 if '--stop-only' in cmd else rc
+    stroki = []
+    r = S.run(_tovar(tmp_path), _kont(tmp_path, chasti_zapusk=NeGasitsya(), stroka_direktoru=stroki.append)).proverit()
+    assert r.status == 'proshla' and r.chisla['ne_pogashena'] is True, r
+    assert len(stroki) == 1 and 'гашение группы не подтверждено' in stroki[0] and 'части' in stroki[0], stroki
+
+
+def test_stroka_o_gashenii_molchit_tolko_pri_podmene_svoego_drajvera(tmp_path, monkeypatch):
+    """clore_v_pasporta подменяет zapusk (формы из готовых файлов), а части идут на настоящей машине — строка о них обязана уйти."""
+    from tools.scout.konveyer import pamyat as PM
+    from tools.scout.konveyer import vzamen_clore as VZ
+    ushlo = []
+    monkeypatch.setattr(VZ, 'soobschit', lambda dop, stroka: ushlo.append(stroka) or '')
+    kt = _kont(tmp_path, zapusk=print)
+    kt.dop.pop('chasti_zapusk', None)
+    PM.ne_pogashena(kt, 'части', 'chasti_zapusk')
+    PM.ne_pogashena(kt, 'gen')
+    assert len(ushlo) == 1 and 'части' in ushlo[0], ushlo
 
 
 def test_ustanovka_na_clore_ne_proshla_chasti_zhdut_salad(tmp_path):
