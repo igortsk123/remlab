@@ -15,7 +15,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
   "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
-  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit"];
+  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -426,6 +426,113 @@ describe("Ц1 · подпись тяги стены и кадр без сдви�
   it("страница не шире окна: у тела, шапки и плана нет фиксированной ширины больше вьюпорта (кадр 01 — снимок окна, не вырезка элемента)", () => {
     expect(html).not.toMatch(/#flatRooms\s*\{[^}]*min-width\s*:\s*\d{4,}px/);
     expect(html).not.toMatch(/\.tr-add\s*\{[^}]*(?:min-width|width)\s*:\s*\d{4,}px/);
+  });
+});
+
+describe("П1 · кусок стены до ближайшего перехода (T-20261216-plan-pravka; владелец TG 5787/5812)", () => {
+  const rooms = PANEL.rooms, ops = PANEL.openings, near = 45, tol = 12;
+  const edgeY = { a: [11, 244] as Pt, u: [1, 0] as Pt, L: 626 };
+  const piece = (e: { a: Pt; u: Pt; L: number }, p: Pt, o = ops) => L.trWallPiece(rooms, o, e, p, near, tol);
+  it("общая стена с дверью: до двери и после неё — два разных куска; край куска — край двери, второй — угол", () => {
+    const left = piece(edgeY, [40, 244]);
+    expect([left.lo, left.hi]).toEqual([11, 65]);                  // дверь 104 ± 39 → от 65 до 143
+    expect(left.ends).toEqual([{ type: "corner" }, { type: "opening", i: 4 }]);
+    const right = piece(edgeY, [400, 244]);
+    expect([right.lo, right.hi]).toEqual([143, 637]);
+    expect(right.ends).toEqual([{ type: "opening", i: 4 }, { type: "corner" }]);
+    expect(right.rooms.sort()).toEqual(["living", "other-1"]);
+    expect(right.exterior).toBe(false);
+  });
+  it("нажали на саму дверь — это проём, не стена", () => {
+    expect(piece(edgeY, [104, 244])).toEqual({ opening: 4 });
+  });
+  it("окно на наружной стене делит её на куски; наружная стена помечена `exterior` (её не удаляют)", () => {
+    const e = { a: [637, 11] as Pt, u: [0, 1] as Pt, L: 233 };     // правая стена «Комнаты 1»: окно 105,5 ± 57,5 → 48…163
+    const a = piece(e, [637, 30]), b = piece(e, [637, 200]);
+    expect([a.lo, a.hi]).toEqual([11, 48]); expect([b.lo, b.hi]).toEqual([163, 244]);
+    expect(a.exterior).toBe(true); expect(a.rooms).toEqual(["other-1"]);
+    expect(piece(e, [637, 105])).toEqual({ opening: 0 });
+  });
+  it("проём (kind: opening) режет стену так же, как дверь и окно", () => {
+    const o = [{ kind: "opening", c: [300, 244] as Pt, widthCm: 100, exterior: false }];
+    const r = piece(edgeY, [500, 244], o);
+    expect([r.lo, r.hi]).toEqual([350, 637]);
+    expect(piece(edgeY, [100, 244], o).hi).toBe(250);
+  });
+  it("T-стык: перегородка, примыкающая к стене, — «угол»; кусок кончается на ней", () => {
+    const rs = [
+      { id: "a", bbox: { x: 0, y: 0, w: 200, d: 100 }, contour: [[0, 0], [200, 0], [200, 100], [0, 100]] },
+      { id: "b", bbox: { x: 0, y: 100, w: 100, d: 100 }, contour: [[0, 100], [100, 100], [100, 200], [0, 200]] },
+      { id: "c", bbox: { x: 100, y: 100, w: 100, d: 100 }, contour: [[100, 100], [200, 100], [200, 200], [100, 200]] },
+    ];
+    const e = { a: [0, 100] as Pt, u: [1, 0] as Pt, L: 200 };
+    const l = L.trWallPiece(rs, [], e, [50, 100], near, tol), r = L.trWallPiece(rs, [], e, [150, 100], near, tol);
+    expect([l.lo, l.hi]).toEqual([0, 100]); expect([r.lo, r.hi]).toEqual([100, 200]);
+    expect(l.rooms.sort()).toEqual(["a", "b"]); expect(r.rooms.sort()).toEqual(["a", "c"]);
+  });
+  it("косая стена — {skew}; без проёмов кусок = стена целиком", () => {
+    expect(L.trWallPiece(rooms, [], { a: [0, 0], u: [0.6, 0.8], L: 100 }, [30, 40], near, tol).skew).toBe(true);
+    const w = piece({ a: [429, 675] as Pt, u: [0, 1] as Pt, L: 185 }, [429, 760]);
+    expect([w.axis, w.pos, w.lo, w.hi]).toEqual(["x", 429, 675, 860]);
+  });
+  it("сдвиг ЧАСТИ стены: за куском стена остаётся на месте, на границе — уступ; площадь меняется на длину куска × сдвиг", () => {
+    const p = piece(edgeY, [400, 244], [] as typeof ops);          // без дверей: кусок = вся стена → тот же результат, что у целой
+    const whole = L.trWallMove(rooms, [], L.trWallFrom(rooms, edgeY, tol), 50, { side_min_cm: 50, wall_gap_cm: 10 }, near);
+    const same = L.trWallMove(rooms, [], p.wall, 50, { side_min_cm: 50, wall_gap_cm: 10 }, near);
+    expect(same.rooms).toEqual(whole.rooms);
+    // кусок 143…637 (после двери): левая часть стены (11…143) стоит
+    const q = piece(edgeY, [400, 244]), lim = { side_min_cm: 50, wall_gap_cm: 10 };
+    const r = L.trWallMove(rooms, ops, q.wall, 50, lim, near);
+    expect(r.ok).toBe(true);
+    const liv = r.rooms.find((x: { id: string }) => x.id === "living"), up = r.rooms.find((x: { id: string }) => x.id === "other-1");
+    expect(up.contour).toEqual([[11, 11], [637, 11], [637, 294], [143, 294], [143, 244], [11, 244]]);
+    expect(liv.contour).toEqual([[11, 244], [143, 244], [143, 294], [637, 294], [637, 558], [11, 558]]);
+    const a = Object.fromEntries(r.areas.map((x: { id: string; before: number; after: number }) => [x.id, x]));
+    expect(a["other-1"].after).toBeCloseTo(a["other-1"].before + 2.47, 1);   // 4,94 м × 0,5 м
+    expect(a.living.after).toBeCloseTo(a.living.before - 2.47, 1);
+    expect(r.moves).toEqual([]);                                     // дверь (104, 244) — вне куска, стоит
+    expect(rooms[1]!.contour).toEqual(PANEL.rooms[1]!.contour);
+  });
+  it("тяга перпендикулярной стены у угла — это и есть «длиннее/короче» куска (`trWallEndWall`)", () => {
+    const q = piece(edgeY, [400, 244]);                              // конец 637 — угол, там стена x = 637 («наружная»)
+    const w = L.trWallEndWall(rooms, q, 1, tol);
+    expect(w.axis).toBe("x"); expect(w.pos).toBe(637);
+    expect(L.trWallEndWall(rooms, q, 0, tol)).toBeNull();            // на другом конце — дверь: тянут её край, не стену
+  });
+});
+
+describe("П2 · страница: единая кнопка, кусок стены, «Удалить» с подтверждением (T-20261216-plan-pravka; владелец TG 5787/5812)", () => {
+  it("кнопка входа — «Отредактировать планировку» RU/EN; на /try «как на этажах» её не прячут и полоса рисуется, когда подтверждать нечего", () => {
+    expect(html).toContain("Отредактировать планировку','Edit the layout'");
+    expect(html).not.toContain("'Окна и двери','Windows & doors'");
+    expect(html).not.toMatch(/body\.tr-kak-etazhi :is\(\[data-tr-op="open"\]/);          // кнопку правки не скрывает стиль «как на этажах»
+    expect(html).toContain("(trKakEtazhi()&&trCanEdit())");                                // и полоса над планом строится
+  });
+  it("нажатие на стену выделяет кусок (`troPieceSelect`), а не открывает выбор «Окно / Дверь / Проём»; нажатие рядом с проёмом выбирает проём", () => {
+    expect(html).toContain("function troPieceSelect(w,p)");
+    expect(html).toContain("TRO.pick=null; TRO.ask=false; const w=troWallAt(p,tol); if(w)troPieceSelect(w,p)");
+    expect(html).toContain("if(pc.opening!=null){TRO.sel=");
+  });
+  it("ручки — прежние: середина — `troWallGrab`, конец у проёма — `troGrab` (край проёма), конец у угла — `troWallGrab` перпендикулярной стены; кнопок «Длиннее / Короче / Шире / Уже» нет", () => {
+    const fn = cut("function troPieceEnd(", "// «Удалить» кусок стены");
+    expect(fn).toContain("troGrab(s,e,op,h,true)");
+    expect(fn).toContain("trWallEndWall(");
+    expect(fn).toContain("troWallGrab(s,e)");
+    expect(html).not.toMatch(/data-tr-op="(longer|shorter|wider|narrower)"/);
+    expect(html).not.toMatch(/>(Длиннее|Короче|Шире|Уже)</);
+  });
+  it("«Удалить» — одна кнопка и с подтверждением: del → вопрос → «Да, удалить» убирает; наружную стену не убирают, длиннее 6 м — отказ", () => {
+    expect(html).toContain("if(a==='del'){TRO.ask=true; flatPlan();}");
+    expect(html).toContain("a==='delyes'");
+    expect(html).toContain("data-tr-op=\"delno\"");
+    const fn = cut("function troPieceDelete(){", "// «Сохранить»");
+    expect(fn).toContain("pc.exterior");
+    expect(fn).toContain("kind:'opening'");
+    expect(fn).toContain("wall_piece_long");
+    for (const k of ["wall_exterior", "wall_piece_long"]) expect(L.TRE_TXT[k] ?? html.includes(`${k}:[`)).toBeTruthy();
+  });
+  it("после правок окон и дверей кусок стены не двигают (как «Двигать стену»): сначала «Сохранить»", () => {
+    expect(cut("if(h&&d2(p,h)<=tol*1.3){", "TRO.wall=null; TRO.ask=false;}")).toContain("wall_after_ops");
   });
 });
 

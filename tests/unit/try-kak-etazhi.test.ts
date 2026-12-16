@@ -81,7 +81,9 @@ describe("лишнее под «Планировкой» убрано, «Под�
   });
   it("кнопки и подписи, которых нет у этажей, скрыты стилями — по тем же меткам, что ставит сама страница; «Подтвердить» не скрыта", () => {
     const rule = cut("body.tr-kak-etazhi :is(", "{display:none!important}");
-    for (const sel of ['[data-tr-op="open"]', "[data-tr-walk]", "[data-tcf-walk-row]", "[data-tr-add-bar]", "#trPlan2d", "#trHead .tr-scale", "#planFoot .ar-hint"]) expect(rule).toContain(sel);
+    for (const sel of ["[data-tr-walk]", "[data-tcf-walk-row]", "[data-tr-add-bar]", "#trPlan2d", "#trHead .tr-scale", "#planFoot .ar-hint"]) expect(rule).toContain(sel);
+    // «Отредактировать планировку» (владелец TG 5787, позже TG 5350 «всё лишнее убрать») — кнопка правки на плане СТОИТ, стилем не прячется
+    expect(rule).not.toContain('[data-tr-op="open"]');
     for (const mark of ['data-tr-op="open"', 'data-tr-walk="1"', 'data-tr-walk="soft"', 'data-tcf-walk-row="1"', "data-tr-add-bar", "box.id='trPlan2d'", "scaleNoteHtml(['p','tr-scale'])", 'class="ar-hint"'])
       expect(html).toContain(mark);
     expect(rule).not.toMatch(/tcf-go|data-tcf-act|data-tr-furnish|ar-note|plan3d/);
@@ -94,7 +96,9 @@ describe("лишнее под «Планировкой» убрано, «Под�
   });
   it("план: под выключателем не строится ни одна заметка — ни о размерах, ни «Мебель не получилось расставить»", () => {
     const plan = cut("function flatPlan(){", "\n// ЧЕРТЁЖ АГЕНТА");
-    expect(plan).toContain("if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov))box.insertAdjacentHTML('beforeend',troBarHtml());");
+    expect(plan).toContain("if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov||(trKakEtazhi()&&trCanEdit())))box.insertAdjacentHTML('beforeend',troBarHtml());");
+    // подтверждать нечего — в полосе одна кнопка «Отредактировать планировку», без «Подтвердить планировку»
+    expect(cut("function troBarHtml(){", "// концы и середина проёма")).toContain("if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return");
     expect(plan).toContain("if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}}");
   });
 });
