@@ -470,6 +470,21 @@ describe("П1 · кусок стены до ближайшего переход�
     expect([l.lo, l.hi]).toEqual([0, 100]); expect([r.lo, r.hi]).toEqual([100, 200]);
     expect(l.rooms.sort()).toEqual(["a", "b"]); expect(r.rooms.sort()).toEqual(["a", "c"]);
   });
+  it("дверь на ПЕРПЕНДИКУЛЯРНОЙ стене у самого угла стену не режет (её центр ближе 45 см к линии, но она стоит на другом ребре)", () => {
+    const rs = [
+      { id: "a", bbox: { x: 0, y: 0, w: 200, d: 100 }, contour: [[0, 0], [200, 0], [200, 100], [0, 100]] },
+      { id: "b", bbox: { x: 0, y: 100, w: 100, d: 100 }, contour: [[0, 100], [100, 100], [100, 200], [0, 200]] },
+      { id: "c", bbox: { x: 100, y: 100, w: 100, d: 100 }, contour: [[100, 100], [200, 100], [200, 200], [100, 200]] },
+    ];
+    const door = [{ kind: "door", c: [100, 130] as Pt, widthCm: 60, exterior: false }];     // на стене x = 100, 30 см от угла (100, 100)
+    const e = { a: [0, 100] as Pt, u: [1, 0] as Pt, L: 200 };
+    const l = L.trWallPiece(rs, door, e, [50, 100], near, tol);
+    expect([l.lo, l.hi]).toEqual([0, 100]);                          // край куска — угол, не «край двери» на 70
+    expect(l.ends).toEqual([{ type: "corner" }, { type: "corner" }]);
+    const own = [{ kind: "door", c: [150, 100] as Pt, widthCm: 60, exterior: false }];      // а своя дверь на этой стене режет, как раньше
+    expect(L.trWallPiece(rs, own, e, [50, 100], near, tol).hi).toBe(100);
+    expect(L.trWallPiece(rs, own, e, [190, 100], near, tol).lo).toBe(180);
+  });
   it("косая стена — {skew}; без проёмов кусок = стена целиком", () => {
     expect(L.trWallPiece(rooms, [], { a: [0, 0], u: [0.6, 0.8], L: 100 }, [30, 40], near, tol).skew).toBe(true);
     const w = piece({ a: [429, 675] as Pt, u: [0, 1] as Pt, L: 185 }, [429, 760]);
@@ -524,6 +539,11 @@ describe("П2 · страница: единая кнопка, кусок сте�
   it("«Удалить» — одна кнопка и с подтверждением: del → вопрос → «Да, удалить» убирает; наружную стену не убирают, длиннее 6 м — отказ", () => {
     expect(html).toContain("if(a==='del'){TRO.ask=true; flatPlan();}");
     expect(html).toContain("a==='delyes'");
+    expect(html).toContain("else if(pcs||op)pop.innerHTML=");                              // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
+    expect(html).toContain("s.y-pop.offsetHeight-18>=barB");                               // окошко не уходит под липкую полосу с подсказкой (320 px)
+    const shown = html.split("\n").filter((l) => /^\s*wall_(exterior|piece_long):|Кусок стены, |Нажмите на стену, дверь или окно|Удалить этот кусок стены/.test(l)).join("\n");
+    expect(shown.length).toBeGreaterThan(300);
+    expect(shown).not.toMatch(/[—–]/);                                                     // длинного тире в новых подсказках и вопросах нет (владелец TG 5804)
     expect(html).toContain("data-tr-op=\"delno\"");
     const fn = cut("function troPieceDelete(){", "// «Сохранить»");
     expect(fn).toContain("pc.exterior");

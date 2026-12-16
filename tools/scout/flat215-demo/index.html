@@ -1645,7 +1645,9 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
   box-shadow:0 4px 18px rgba(0,0,0,.16);transform:translate(-50%,calc(-100% - 14px));white-space:nowrap}
 .tr-op-pop .chip{padding:7px 14px;font-size:14px;min-height:36px}
 .tr-op-pop .del{border:0;background:none;color:#A1452B;font:inherit;font-size:14px;font-weight:600;padding:7px 10px;cursor:pointer;min-height:36px}
-.tr-op-pop .ask{font-size:14px;font-weight:600;color:#292524;padding:0 4px 0 10px}
+.tr-op-pop{max-width:calc(100% - 8px)}
+.tr-op-pop .ask{font-size:14px;font-weight:600;color:#292524;padding:0 4px 0 10px;white-space:normal;flex:1 1 100%;text-align:center}
+.tr-op-pop:has(.ask){flex-wrap:wrap;justify-content:center;white-space:normal;border-radius:20px;width:max-content;max-width:calc(100% - 8px)}
 /* ——— КОМПЬЮТЕР ≥ 1024 px — СВОЙ ВИД (T-20261113-20, владелец TG 1572–1575: «на вебе как мобильный, кнопка во всю ширину — нелогично»;
    Codex `_intake/codex/2026-11-13-web-layout-answer.md`). Правило одно на /demo и туры (одна страница); телефон и планшет (< 1024) — без
    изменений. Главная: слева фото комнаты, справа колонка комнат постоянной ширины `--hm-side`; итог «Выбрано / сертификат» и «Отправить
@@ -3077,7 +3079,12 @@ function trWallPiece(rooms,openings,e,p,near,tol){
   const whole=trWallFrom(rooms,e,tol); if(whole.skew)return {skew:true};
   const ax=whole.axis, k=ax==='y'?1:0, j=1-k, pos=whole.pos, s=p[j], cuts=[{v:whole.lo,t:'corner'},{v:whole.hi,t:'corner'}], ops=[];
   rooms.forEach(r=>{if(!r||!r.bbox)return; tredPoly(r).forEach(v=>{if(Math.abs(v[k]-pos)<=tol&&v[j]>whole.lo+1&&v[j]<whole.hi-1)cuts.push({v:v[j],t:'corner'});});});
-  (openings||[]).forEach((o,i)=>{const c=o&&o.c, w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||Math.abs(c[k]-pos)>near||c[j]<whole.lo-1||c[j]>whole.hi+1)return;
+  // проём — на ЭТОЙ стене, только если ближайшее к нему ребро идёт вдоль неё по этой линии: дверь на перпендикулярной стене у самого угла (её центр ближе `near`
+  // к линии) стену не режет
+  const onLine=c=>{let best=null; rooms.forEach(r=>{if(!r||!r.bbox)return; const P=tredPoly(r);
+    for(let q=0;q<P.length;q++){const a=P[q], b=P[(q+1)%P.length], d=tredSegD(c,a,b); if(!best||d<best.d)best={d, ax:tredAxis(a,b), pos:(a[k]+b[k])/2};}});
+    return !!best&&best.ax===ax&&Math.abs(best.pos-pos)<=tol;};
+  (openings||[]).forEach((o,i)=>{const c=o&&o.c, w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||Math.abs(c[k]-pos)>near||c[j]<whole.lo-1||c[j]>whole.hi+1||!onLine(c))return;
     ops.push({i, a:c[j]-w/2, b:c[j]+w/2});});
   const inside=ops.find(o=>s>o.a&&s<o.b); if(inside)return {opening:inside.i};
   ops.forEach(o=>{cuts.push({v:o.a,t:'opening',i:o.i},{v:o.b,t:'opening',i:o.i});});
@@ -3276,8 +3283,8 @@ Object.assign(TRE_TXT,{
   wall_skew:['Косую стену тянуть нельзя: двигаются только прямые стены','Slanted walls can’t be moved, only straight ones'],
   wall_opening:['На этой стене окно или дверь, они не поместятся. Стену дальше не сдвинуть','A window or door on this wall wouldn’t fit. The wall can’t go further'],
   wall_after_ops:['Сначала сохраните окна и двери, потом двигайте стену','Save the windows and doors first, then move the wall'],
-  wall_exterior:['Наружную стену удалить нельзя — за ней улица. Её можно сдвинуть или поставить окно или дверь','An outer wall can’t be deleted. You can move it or add a window or door'],
-  wall_piece_long:['Этот кусок стены длиннее 6 м — убрать целиком нельзя. Сдвиньте его или уберите частями','This piece of wall is longer than 6 m and can’t be removed at once. Move it or remove it in parts'],
+  wall_exterior:['Наружную стену удалить нельзя: за ней улица. Её можно сдвинуть или поставить окно или дверь','An outer wall can’t be deleted. You can move it or add a window or door'],
+  wall_piece_long:['Этот кусок стены длиннее 6 м. Убрать целиком нельзя, сдвиньте его или уберите частями','This piece of wall is longer than 6 m and can’t be removed at once. Move it or remove it in parts'],
   wall_sized:['У этой комнаты уже есть размеры, которые не подтверждены. Нажмите «Подтвердить планировку» и тяните стену','This room has sizes that aren’t confirmed yet. Press “Confirm the layout”, then move the wall'],
   bad_contour:['Стена встала так, что комната стала неправильной формы. Сбросьте стены и сдвиньте ещё раз','The wall left the room an invalid shape. Reset the walls and move it again'],
   side_min:[`Сторона комнаты не может быть меньше ${String(TRED.side_min_cm/100).replace('.',',')} м`,`A room side can’t be shorter than ${TRED.side_min_cm/100} m`],
@@ -3343,7 +3350,7 @@ function troBarHtml(){
     return tcfBarHtml(open)+troWallNote();}
   const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0);
   const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
-    :T('Нажмите на стену, дверь или окно. Тяните за середину — сдвинуть, за концы — длиннее или короче.',
+    :T('Нажмите на стену, дверь или окно. Тяните за середину, чтобы сдвинуть, за концы, чтобы удлинить или укоротить.',
       'Tap a wall, door or window. Drag the middle to move it, the ends to make it longer or shorter.');
   return troWallNote(true)+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="acts"><button class="btn ghost" type="button" data-tr-op="cancel"${TRO.busy?' disabled':''}>${T('Отмена','Cancel')}</button>`+
@@ -3413,11 +3420,12 @@ function troPopup(wrap,svg){
   // кусок стены — только «Удалить»; «Удалить» у куска и у проёма сперва спрашивает (владелец TG 5812), «Да, удалить» убирает
   if(on&&TRO.ask)pop.innerHTML=`<span class="ask">${pcs?(EN?'Delete this piece of wall?':'Удалить этот кусок стены?'):(EN?'Delete?':'Удалить?')}</span>`+
     `<button type="button" class="del" data-tr-op="delyes">${EN?'Yes, delete':'Да, удалить'}</button><button type="button" class="chip" data-tr-op="delno">${EN?'No':'Нет'}</button>`;
-  else if(pcs)pop.innerHTML=`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`;
+  else if(pcs||op)pop.innerHTML=`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`;
   wrap.appendChild(pop);
   const half=pop.offsetWidth/2, x=Math.max(half+4,Math.min(r.width-half-4,s.x-r.left)), y=s.y-r.top;
   pop.style.left=x+'px';
-  if(y>=pop.offsetHeight+18)pop.style.top=y+'px';
+  const bb=document.querySelector('[data-tr-op-bar]'), barB=bb?bb.getBoundingClientRect().bottom:0;   // липкая полоса сверху (подсказка, «Отмена», «Сохранить») окошко не закрывает: не помещается выше неё — оно под проёмом
+  if(y>=pop.offsetHeight+18&&s.y-pop.offsetHeight-18>=barB)pop.style.top=y+'px';
   else{let low=Math.max(...S.map(p=>p.y))+(on?12:0);                     // у верхнего края — под проёмом
     const lb=op&&svg.querySelector('[data-tr-op-lbl]');
     if(lb){const px=1/(m.a||60), E=at.slice(1), y0=Math.min(E[0][1],E[1][1])-px*14, vb=svg.viewBox.baseVal;   // подпись — над проёмом, под ней не закрыть
@@ -3585,7 +3593,7 @@ function troWallMid(W,delta){ const w=W.wall, mid=(w.lo+w.hi)/2; return w.axis==
 function troWallInfo(){
   const W=TRO.wall, EN=TR_EN(); if(!W)return '';
   if(W.err)return (TRE_TXT[W.err]||TRE_TXT._)[EN?1:0];
-  if(W.piece&&!W.delta)return EN?`Piece of wall, ${Math.round(W.piece.len)} cm. Drag the middle to move it, the ends to make it longer or shorter`:`Кусок стены, ${Math.round(W.piece.len)} см. Тяните за середину — сдвинуть, за концы — длиннее или короче`;
+  if(W.piece&&!W.delta)return EN?`Piece of wall, ${Math.round(W.piece.len)} cm. Drag the middle or the ends`:`Кусок стены, ${Math.round(W.piece.len)} см. Тяните за середину или за концы`;
   if(!W.res||!W.delta)return EN?'Drag the dot across the wall (5 cm steps)':'Потяните точку поперёк стены (шаг 5 см)';
   const mp=planRoomMap(), nm=id=>String((mp[id]||{}).title||id);
   return (W.delta>0?'+':'−')+Math.abs(W.delta)+(EN?' cm · ':' см · ')+W.res.areas.map(a=>`${nm(a.id)} ${trFmt(a.before,2)} → ${trFmt(a.after,2)} ${EN?'m²':'м²'}`).join(' · ');
