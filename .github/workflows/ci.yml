@@ -355,6 +355,7 @@ jobs:
       - run: pip install -r requirements-ci-scout-render.txt
       # распаковщик сжатых моделей: мерка наклона и упаковка конвейера зовут его из PATH (без него 3 теста test_krivo — «наклон не измерен»)
       - run: python tools/ops/ustanovit_gltfpack.py "$RUNNER_TEMP/gltfpack" && echo "$RUNNER_TEMP/gltfpack" >> "$GITHUB_PATH"
+      - run: python tools/scout/tests/test_gltfpack_arch.py   # установщик: x86-64 — готовый бинарь, arm64 — из исходников (16.12: «Exec format error» в образе кадров)
       - run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
       - run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py -q -p no:cacheprovider $PYTEST_POTOKI   # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
@@ -565,6 +566,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: DOCKER_BUILDKIT=1 docker build -f infra/draft/Dockerfile --build-arg DRAFT_VERSION=ci -t remlab-draft:ci .
+      # Прод-образ — arm64, а этот шаг собирает amd64: 16.12 готовый x86-64 gltfpack упал в Deploy («Exec format error»), CI был зелёным. Стадию gltfpack собираем под arm64
+      # (qemu, ≈3,5 мин; её `gltfpack -v` внутри — проверка, что бинарь запускается); остальное в образе — колёса и питон, архитектурно проверены Deploy.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Декодер gltfpack собирается и запускается на arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/draft/Dockerfile
+          platforms: linux/arm64
+          target: gltfpack
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=draft-arm64-gltfpack
+          cache-to: type=gha,mode=max,scope=draft-arm64-gltfpack
       - name: Сервис кадров отвечает на /health
         run: |
           set -x

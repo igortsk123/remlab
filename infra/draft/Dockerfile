@@ -3,6 +3,13 @@
 # планировщик (`services/planner-solver/planner` + его `rules/`) и четыре правила scout. Зависимости — с
 # версиями, снятыми с работающего контейнера 13.10. Сборка: контекст — корень репозитория, список файлов —
 # `infra/draft/Dockerfile.dockerignore` (без него в контекст уехали бы гигабайты tools/).
+# Стадия gltfpack: образ службы — arm64, а готовый бинарь релиза только x86-64 (Deploy prod 16.12: «gltfpack: Exec format error», образ не собрался, кадры остались
+# на старой версии). Здесь он собирается из исходников v0.24 (сумма архива — в скрипте; на x86-64 скрипт берёт готовый). `-v` — ловим негодный бинарь на сборке
+FROM python:3.12-slim AS gltfpack
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make && rm -rf /var/lib/apt/lists/*
+COPY tools/ops/ustanovit_gltfpack.py /tmp/
+RUN python /tmp/ustanovit_gltfpack.py /out && /out/gltfpack -v
+
 FROM python:3.12-slim
 ARG DRAFT_VERSION=dev
 ENV PYTHONUNBUFFERED=1 DRAFT_VERSION=${DRAFT_VERSION}
@@ -11,9 +18,9 @@ RUN pip install --no-cache-dir numpy==2.5.2 scipy==1.18.1 trimesh==4.5.3 shapely
 # OpenCV — тон товара для списка промпта v4 (`refs_check`, T-20261118-20/9: без него 18.11 каждый заказ фото в контейнере отказывал). Версия — как у DEV-рендера;
 # колесо cp37-abi3 manylinux2014_aarch64 (36 МБ) есть — образ arm64
 RUN pip install --no-cache-dir opencv-python-headless==5.0.0.93
-# Модели конвейера сжаты meshopt, trimesh их не читает: декодер gltfpack (версия и сумма — в скрипте). `-v` — ловим несовместимый образ на сборке
-COPY tools/ops/ustanovit_gltfpack.py /tmp/
-RUN python /tmp/ustanovit_gltfpack.py /usr/local/bin && gltfpack -v
+# Модели конвейера сжаты meshopt, trimesh их не читает: декодер gltfpack из стадии выше. `-v` — ловим несовместимый образ на сборке
+COPY --from=gltfpack /out/gltfpack /usr/local/bin/gltfpack
+RUN gltfpack -v
 WORKDIR /app
 COPY services/planner-solver/planner/ /app/planner/
 COPY services/planner-solver/rules/ /app/rules/
