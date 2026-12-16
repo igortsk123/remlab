@@ -12,8 +12,11 @@ import { type Chasti, obolochka, vstavitPerehodnik } from "../../lib/trial/pokaz
 export { type Chasti, obolochka };
 
 /** Старый тур `t/` по прямой ссылке — сразу в новый дизайн, на экран «было | стало» (владелец TG 3296). Внутри оболочки и с любым
- *  служебным параметром (`?staryj=1`, `embed`, `vid`…) страница остаётся как есть — ею пользуются оболочка и проверки. */
-export const PEREHOD = `<!--pokaz-g--><script>(function(){var q=new URLSearchParams(location.search),lishnie=false;q.forEach(function(v,k){if(k!=="p"&&k!=="lang")lishnie=true;});if(window.parent!==window||lishnie)return;location.replace(new URL("../?ekran=rezultat"+(/^(ru|en)$/.test(q.get("lang"))?"&lang="+q.get("lang"):""),location.href).href);})();</script><!--/pokaz-g-->`;
+ *  служебным параметром (`?staryj=1`, `embed`, `vid`…) страница остаётся как есть — ею пользуются оболочка и проверки.
+ *  Параметры, которые понимает САМА оболочка (`lang`, `live` — включить/выключить 3D на программном рендере), переходу не мешают и едут на новую
+ *  страницу: ссылка владельца с `&live=force` иначе осталась бы старой страницей (TG 5683). Новый такой параметр — в СКВОЗНЫЕ. */
+export const SKVOZNYE = { p: /^[\w-]{1,40}$/, lang: /^(ru|en)$/, live: /^(force|0)$/ } as const;
+export const PEREHOD = `<!--pokaz-g--><script>(function(){var S={p:${SKVOZNYE.p.toString()},lang:${SKVOZNYE.lang.toString()},live:${SKVOZNYE.live.toString()}},q=new URLSearchParams(location.search),lishnie=false,hvost="";q.forEach(function(v,k){if(!Object.prototype.hasOwnProperty.call(S,k))lishnie=true;});if(window.parent!==window||lishnie)return;["lang","live"].forEach(function(k){if(S[k].test(q.get(k)||""))hvost+="&"+k+"="+q.get(k);});location.replace(new URL("../?ekran=rezultat"+hvost,location.href).href);})();</script><!--/pokaz-g-->`;
 const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 
 export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {

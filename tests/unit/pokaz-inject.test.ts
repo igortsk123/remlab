@@ -286,6 +286,12 @@ describe("слой показа /try", () => {
     expect(kuda(t)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat");
     expect(kuda(`${t}&lang=en`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=en");
     expect(kuda(`${t}&lang=ru`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=ru");
+    // ссылка владельца с `live=force` (TG 5683: кнопка «Посмотреть в 3D» открывала старый тур) — тоже в новый дизайн, параметр едет с ней
+    expect(kuda(`${t}&lang=ru&live=force`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&lang=ru&live=force");
+    expect(kuda(`${t}&live=0`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat&live=0");
+    expect(kuda(`${t}&live=chto-to`)).toBe("https://x.test/test/try-pokaz/?ekran=rezultat");        // чужое значение не переносим
+    expect(kuda(`${t}&live=force&vid=tur`)).toBe("");                                                // служебный рядом — страница остаётся как есть
+    expect(kuda(`${t}&constructor=1`)).toBe("");                                                      // имя из прототипа — не сквозное
     expect(kuda(t, true)).toBe("");
     expect(kuda(`${t}&embed=1`)).toBe("");
     expect(kuda(`${t}&staryj=1`)).toBe("");
