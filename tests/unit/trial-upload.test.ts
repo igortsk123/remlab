@@ -3,7 +3,6 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { TRIAL_FILE_MAX_BYTES } from "@/lib/trial/config";
-import { LISTING_REQUIRED } from "@/lib/trial/listing-rule";
 import { receiveUpload } from "@/lib/trial/upload";
 import { multipart, png, streamRequest, uploadParts } from "./_trial-helpers";
 
@@ -90,16 +89,18 @@ describe("receiveUpload", () => {
     expect(await files()).toEqual([]);
   });
 
-  it("текст обязателен (TG 2725): нет поля, пусто, одни пробелы — 400 listing_required без следов; «45» — принято", async () => {
-    const noField = multipart(uploadParts(png(100)).slice(1));
-    expect(await send(noField.body, noField.type)).toMatchObject({ ok: false, status: 400, error: LISTING_REQUIRED });
+  it("текст НЕ обязателен (владелец TG 5804, до того TG 2725): нет поля, пусто, одни пробелы — принято, listing пустой; «45» — принято как есть", async () => {
+    const taken = async (m: { body: Buffer; type: string }) => {            // принято → снимаем .part (имя задания одно на все отправки теста)
+      const r = await send(m.body, m.type);
+      if (r.ok) await fs.rm(r.partPath);
+      return r;
+    };
+    expect(await taken(multipart(uploadParts(png(100)).slice(1)))).toMatchObject({ ok: true, listing: null });
     for (const v of ["", "   ", "\n\t "]) {
-      const m = multipart([{ name: "listing", value: v }, ...uploadParts(png(100)).slice(1)]);
-      expect(await send(m.body, m.type)).toMatchObject({ ok: false, status: 400, error: LISTING_REQUIRED });
+      const r = await taken(multipart([{ name: "listing", value: v }, ...uploadParts(png(100)).slice(1)]));
+      expect(r, JSON.stringify(v)).toMatchObject({ ok: true, listing: null });
     }
-    expect(await files()).toEqual([]);
-    const ok = multipart([{ name: "listing", value: " 45 " }, ...uploadParts(png(100)).slice(1)]);
-    expect(await send(ok.body, ok.type)).toMatchObject({ ok: true, listing: "45" });
+    expect(await taken(multipart([{ name: "listing", value: " 45 " }, ...uploadParts(png(100)).slice(1)]))).toMatchObject({ ok: true, listing: "45" });
   });
 
   it("битая разметка multipart — 400 без следов", async () => {

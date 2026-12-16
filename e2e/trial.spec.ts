@@ -328,39 +328,15 @@ test("лендинг: тексты макета, «See an example» ведёт �
   await expect(page.locator("form").getByRole("alert")).toHaveText("Please choose a floor plan file first.");
 });
 
-// Текст к плану обязателен (владелец TG 2725, T-20261130-kommentarij-obyazatelen): форма не шлёт пустое, ручка не принимает обход формы
-test("текст обязателен: пусто или пробелы → сообщение под полем, фокус в поле, запроса нет (RU/EN); ручка без текста — 400", async ({ page, request }) => {
-  const NEED = { en: 'Write at least the total flat area, e.g. "45 m²"', ru: "Напишите хотя бы общую площадь квартиры, например «45 м²»" };
-  let posts = 0;
-  page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/trial") posts += 1; });
-  for (const lang of ["en", "ru"] as const) {
-    await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
-    await page.goto(lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`);
-    await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
-    const field = page.getByTestId("try-listing");
-    await expect(field).toBeVisible();                                    // поле раскрыто на любом экране
-    await expect(page.locator("form summary")).toContainText(lang === "en" ? "required: at least the total area" : "обязательно: хотя бы общая площадь");
-    for (const v of ["", "   \n "]) {
-      await field.fill(v);
-      await page.locator("form").getByRole("button", { name: UP[lang].button }).click();
-      const need = page.getByTestId("try-listing-need");
-      await expect(need).toHaveText(NEED[lang]);
-      await expect(field).toBeFocused();
-      await expect(field).toHaveAttribute("aria-invalid", "true");
-      await expect(page).toHaveURL(lang === "en" ? /\/try$/ : /\/try\?lang=ru$/);
-    }
-    await field.fill("45 м²");                                            // начал писать — сообщение ушло
-    await expect(page.getByTestId("try-listing-need")).toHaveCount(0);
-  }
-  expect(posts).toBe(0);
-  // обход формы: та же ручка без текста или с пробелами — 400 listing_required (правило одно — lib/trial/listing-rule.ts)
+// Текст к плану НЕ обязателен (владелец TG 5804, 16.12; до этого — обязателен, TG 2725): ручка принимает план без текста и с пробелами
+test("текст не обязателен: загрузка без площади и с пробелами — 201, задание создано (правило — lib/trial/listing-rule.ts)", async ({ request }) => {
   for (const listing of [undefined, "  "]) {
     const r = await request.post(`${TRIAL_BASE}/api/trial`, {
       headers: { "x-forwarded-for": ip() },
       multipart: { consent: "yes", ...(listing === undefined ? {} : { listing }), file: { name: "plan-D.png", mimeType: "image/png", buffer: PNG } },
     });
-    expect(r.status(), await r.text()).toBe(400);
-    expect(((await r.json()) as { error?: string }).error).toBe("listing_required");
+    expect(r.status(), await r.text()).toBe(201);
+    expect(((await r.json()) as { url?: string }).url).toMatch(/^\/try\/[A-Za-z0-9_-]{22}/);
   }
 });
 
