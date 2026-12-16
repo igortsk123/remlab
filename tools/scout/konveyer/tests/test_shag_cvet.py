@@ -193,6 +193,32 @@ def test_svetlye_svetlaya_chast_i_polovina_svetlogo_ne_menyayutsya():
     assert np.allclose(S._svetlye(polovina, R, S.DEFAULTS['win'])[0], S._svetlye(polovina, R, S.DEFAULTS['win'], S.DEFAULTS['blik_dl'])[0])
 
 
+# ───────────── A2: после покраски часть не дальше от фото, чем была ─────────────
+def _r(foto, model):
+    return {'статус': 'ok', 'фото_Lab': list(foto), 'модель_Lab': list(model), 'ΔL': model[0] - foto[0], 'ΔE': 0.0, 'точек': 500}
+
+
+def test_zashchita_belaya_podushka_187309_ne_temneet_ot_obshchego_sdviga():
+    pre, posle = {0: _r((92, 0, 2), (90, 0, 2))}, {0: _r((92, 0, 2), (82, 0, 2))}      # белая подушка потемнела с 2 до 10 L от фото
+    assert list(S.zashchita_posle(pre, posle)) == [0] and S.zashchita_posle(pre, posle)[0].startswith('белое')
+    assert S.zashchita_posle(pre, {0: _r((92, 0, 2), (91, 0, 2))}) == {}               # приблизилась — не трогаем
+
+
+def test_zashchita_chyornoe_kreslo_064794_ne_svetleet_a_cvet_ne_ushyol_ot_foto():
+    pre, posle = {0: _r((12, 0, 0), (14, 0, 0))}, {0: _r((12, 0, 0), (21, 0, 0))}      # чёрное кресло посветлело с 2 до 9 L от фото
+    assert S.zashchita_posle(pre, posle)[0].startswith('чёрное')
+    # цветность у чёрного шум: ΔE растёт, светлота та же — не защита
+    assert S.zashchita_posle(pre, {0: _r((12, 0, 0), (14, 6, 5))}) == {}
+
+
+def test_zashchita_stol_416345_obychnaya_chast_po_delta_e_i_vtoraya_chast_ne_meshaet():
+    pre = {0: _r((55, 2, 8), (40, 2, 8)), 1: _r((55, 2, 8), (50, 2, 8))}
+    posle = {0: _r((55, 2, 8), (53, 2, 8)), 1: _r((55, 2, 8), (44, 6, 14))}            # одна часть вернулась к фото, другая ушла: 5 → 12.5 ΔE
+    r = S.zashchita_posle(pre, posle)
+    assert list(r) == [1] and r[1].startswith('цвет'), r
+    assert S.zashchita_posle(pre, {0: _r((55, 2, 8), (40.5, 2, 8)), 1: pre[1]}) == {}  # +0.5 в допуске 2
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}

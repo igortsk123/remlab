@@ -65,7 +65,10 @@ DEFAULTS = {
     'edge_px': 4,
     'yaw_predel': 60.0,     # фото повёрнуто от переда постановки дальше — цвет не меряем ('не проверено')
     'yaw_iou': 0.08,        # на столько силуэт спереди может быть хуже силуэта со спины, прежде чем считать, что фото снято сзади
-    'blik_dl': 25.0,        # A3: на тёмной части точки светлее её медианы больше чем на столько L — блик/фон, в «светлые места» не берём
+    'a2_dopusk': 2.0,       # A2: после покраски часть не дальше от фото, чем была, больше чем на столько (ΔE; у белого и чёрного — L)
+    'a2_belyj_l': 85.0,     # A2: «белое» — светлота фото не ниже
+    'a2_chernyj_l': 20.0,   # A2: «чёрное» — светлота фото не выше
+    'blik_dl': 25.0,       # A3: на тёмной части точки светлее её медианы больше чем на столько L — блик/фон, в «светлые места» не берём
     'blik_max_l': 60.0,     # A3: «тёмная» — медиана L части ниже этого
     'blik_dolya': 0.4,      # A3: выбросить можно не больше этой доли точек
     'win': (60, 90),       # «светлые места» части на фото и в модели: перцентили L*
@@ -230,6 +233,29 @@ def sosed_po_teksture(mean_lab_chasti, gruppy_lab: list, P: dict | None = None) 
     d = [float(np.sqrt(((np.asarray(mean_lab_chasti, float) - np.asarray(g, float)) ** 2).sum())) for g in gruppy_lab]
     i = int(np.argmin(d))
     return (i if d[i] <= P['sosed_de'] else None), d[i]
+
+
+def zashchita_posle(pre: dict, posle: dict, P: dict | None = None) -> dict:
+    """A2: после покраски часть не должна быть дальше от фото, чем была до неё. Меряем по светлым местам (`фото_Lab`, `модель_Lab` строки мерки): обычная часть — ΔE76,
+    белая (L фото ≥ `a2_belyj_l`) и чёрная (≤ `a2_chernyj_l`) — отдельно, по одной светлоте |ΔL|: у них цветность на фото шум, ΔE её раздувает, а портит их именно светлота
+    (белое темнеет от общего сдвига материала, чёрное светлеет). Допуск `a2_dopusk`. → {часть: причина} для частей, ушедших от фото дальше."""
+    P = {**DEFAULTS, **(P or {})}
+    out = {}
+    for p, a in pre.items():
+        b = posle.get(p)
+        if not b or a.get('фото_Lab') is None or b.get('фото_Lab') is None or a.get('модель_Lab') is None or b.get('модель_Lab') is None:
+            continue
+        f = np.asarray(a['фото_Lab'], float)
+        da, db = np.asarray(a['модель_Lab'], float) - f, np.asarray(b['модель_Lab'], float) - f
+        if f[0] >= P['a2_belyj_l']:
+            kind, ra, rb = 'белое', abs(da[0]), abs(db[0])
+        elif f[0] <= P['a2_chernyj_l']:
+            kind, ra, rb = 'чёрное', abs(da[0]), abs(db[0])
+        else:
+            kind, ra, rb = 'цвет', float(np.sqrt((da ** 2).sum())), float(np.sqrt((db ** 2).sum()))
+        if rb > ra + P['a2_dopusk']:
+            out[p] = f'{kind}: от фото было {ra:.1f}, стало {rb:.1f} (допуск {P["a2_dopusk"]:g})'
+    return out
 
 
 def shtraf_tura(rep: dict | None, P: dict | None = None) -> float:
@@ -741,13 +767,27 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     el_p = views[0][2]
     _img, idm_p, msk_p = CF.render_flat2(V2, F, fa, lab_f, 0.0, el_p, PX)
     dop_l: dict = {}
-    lucshij, otkat = None, False
+    lucshij, otkat, zapret = None, False, set()
     for prohod in range(1 + P['tur_prohody']):
         new_tex = tekstura(dop_l)
         nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
         A.write_glb(out_glb, nj, nb)
         # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
         bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
+        if prohod == 0:                                   # A2: сдвиг, уведший часть от фото дальше, чем она была, — снимаем у её материала и красим заново
+            plohie = zashchita_posle(pre, bez_sveta, P)
+            snyat = [i for i, g in enumerate(primen) if np.abs(g['sh']).max() > 1e-6 and any(p in plohie for p in g['ps'])]
+            if snyat:
+                for i in snyat:
+                    g = primen[i]
+                    g['row']['защита_A2'] = {'сдвиг_был': [round(float(x), 1) for x in g['sh']], 'части': {nmx[p]: plohie[p] for p in g['ps'] if p in plohie}}
+                    g['row']['сдвиг'] = [0.0, 0.0, 0.0]
+                    g['sh'] = np.zeros(3)
+                    zapret.add(i)
+                new_tex = tekstura(dop_l)
+                nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
+                A.write_glb(out_glb, nj, nb)
+                bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
         # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
         try:
             kadry = (tur or kadry_tura)(out_glb, [*views, (foto, 0.0, el_p)], rx, PX)          # последний кадр — перёд постановки
@@ -767,6 +807,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         if prohod == P['tur_prohody']:
             break
         pop = popravka_tura([(g['ps'], float(g['sh'][0])) for g in primen], tur_rep, dop_l, P)        # Р3: свет тура темнит — добавить светлоты, не светлее фото
+        pop = {i: v for i, v in pop.items() if i not in zapret}          # материал, чей сдвиг снят защитой A2, поправкой не возвращаем
         if not pop:
             break
         for i, dl_ in pop.items():
