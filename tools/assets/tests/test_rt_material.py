@@ -339,5 +339,50 @@ with tempfile.TemporaryDirectory() as d8:
 code8 = open(os.path.join(HERE, '..', 'runtime_mesh.py'), encoding='utf-8').read()
 ok('в коде сборки нет литерала отметки (ни «remlab_stage», ни «08-material»): они в правиле', 'remlab_stage' not in code8 and '08-material' not in code8)
 
+# ——— 8б. вторая отметка «карты исходника проверены» (T-20261216-render, ❓43): карты остаются и без полного этапа 08 ———
+print('8б. maps_mark')
+MM = real['material'].get('maps_mark')
+ok('реальное правило: maps_mark задан (key и value — строки), не совпадает с отметкой этапа 08', isinstance(MM, dict) and MM.get('key') and MM.get('value') and MM != SM, MM)
+RULE_MM = {**RULE_M, 'maps_mark': MM}
+checked = source_glb(mark={MM['key']: MM['value']})
+o_chk, s_chk = RM.optimise(checked, 1024, 82, material=RULE_MM)
+ok('модель с отметкой «карты проверены»: карты остаются (4), нет висячих ссылок', s_chk['maps_out'] == 4 and problems(*RM.parse_glb(o_chk)) == [], s_chk)
+ok('та же модель при правиле БЕЗ maps_mark: карты долой (отметка работает только по правилу)', RM.optimise(checked, 1024, 82, material=RULE_M)[1]['maps_out'] == 0)
+ok('старая модель (без отметок) и с чужим значением второй отметки: карты долой',
+   RM.optimise(old, 1024, 82, material=RULE_MM)[1]['maps_out'] == 0 and RM.optimise(source_glb(mark={MM['key']: 'другое'}), 1024, 82, material=RULE_MM)[1]['maps_out'] == 0)
+ok('отметка этапа 08 по-прежнему работает при двух отметках в правиле', RM.optimise(new, 1024, 82, material=RULE_MM)[1]['maps_out'] == 4)
+ok('keep=false сильнее второй отметки', RM.optimise(checked, 1024, 82, material={**RULE_MM, 'keep': False})[1]['maps_out'] == 0)
+ok('stage_passed: вторая отметка да, правило без неё нет',
+   RM.stage_passed(RM.parse_glb(checked)[0], RULE_MM) and not RM.stage_passed(RM.parse_glb(checked)[0], RULE_M))
+ok('отпечаток: maps_mark в правиле не меняет метку карт у моделей этапа 08 (не перевыпускаем их), а модель с второй отметкой получает метку карт',
+   RM.material_tag({'material': RULE_MM}) == RM.material_tag({'material': RULE_M}) and RM.recipe_for(checked, rcp, {**rule_m, 'material': RULE_MM}) != rcp
+   and RM.recipe_for(old, rcp, {**rule_m, 'material': RULE_MM}) == rcp)
+with tempfile.TemporaryDirectory() as d9:
+    def bad_maps_mark(name, mark):
+        p = os.path.join(d9, name)
+        json.dump({'max_bytes': 100, 'texture': TEX, 'ladder': [], 'material': {**RULE, 'maps_mark': mark}}, open(p, 'w'))
+        try:
+            RM.weight_rule(p)
+            return False
+        except ValueError:
+            return True
+    ok('maps_mark без key / пустое value / не словарь — ошибка правила', bad_maps_mark('n1.json', {'value': 'x'}) and bad_maps_mark('n2.json', {'key': 'k', 'value': ''}) and bad_maps_mark('n3.json', 'x'))
+ok('в коде сборки нет литерала второй отметки (ни «remlab_maps», ни «trellis2-checked»): они в правиле', 'remlab_maps' not in code8 and 'trellis2-checked' not in code8)
+import mark_maps as MK  # noqa: E402
+marked = MK.mark(old, {'material': RULE_MM})
+ok('mark_maps: отметка записана, карты и геометрия на месте, после неё карты в копии для сайта остаются (4)',
+   RM.parse_glb(marked)[0]['asset']['extras'][MM['key']] == MM['value'] and RM.parse_glb(marked)[1] == RM.parse_glb(old)[1]
+   and RM.optimise(marked, 1024, 82, material=RULE_MM)[1]['maps_out'] == 4)
+ok('mark_maps: повтор даёт тот же GLB; исходник без отметки не тронут', MK.mark(marked, {'material': RULE_MM}) == marked and MM['key'] not in ((RM.parse_glb(old)[0].get('asset') or {}).get('extras') or {}))
+def refuses(src, rule):
+    try:
+        MK.mark(src, rule)
+        return False
+    except ValueError:
+        return True
+ok('mark_maps: отказ — правило без maps_mark; модель без карт', refuses(old, {'material': RULE_M}) and refuses(source_glb(with_maps=False), {'material': RULE_MM}))
+code_mk = open(os.path.join(HERE, '..', 'mark_maps.py'), encoding='utf-8').read()
+ok('в mark_maps.py нет литерала отметки (ни «remlab_maps», ни «trellis2-checked»)', 'remlab_maps' not in code_mk and 'trellis2-checked' not in code_mk)
+
 print('\nвсе проверки прошли' if not FAILS else f'\nПРОВАЛЕНО: {len(FAILS)}')
 sys.exit(1 if FAILS else 0)

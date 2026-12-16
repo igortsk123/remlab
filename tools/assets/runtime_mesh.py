@@ -141,7 +141,10 @@ def stage_passed(js: dict, mrule: dict) -> bool:
     if not sm:
         return True
     extras = (js.get("asset") or {}).get("extras")
-    return isinstance(extras, dict) and extras.get(sm["key"]) == sm["value"]
+    if not isinstance(extras, dict):
+        return False
+    # вторая отметка `maps_mark` («карты исходника проверены глазом», T-20261216-render ❓43): карты остаются и у модели без полного этапа 08 — только мебель с глянцем и деревом, ставит `tools/assets/mark_maps.py`
+    return any(mk and extras.get(mk["key"]) == mk["value"] for mk in (sm, mrule.get("maps_mark")))
 
 
 def ostayutsya_karty(js: dict, mrule: dict) -> bool:
@@ -401,6 +404,9 @@ def weight_rule(path: str | None = None) -> dict:
         sm = m.get("stage_mark")
         if sm is not None and (not isinstance(sm, dict) or not all(isinstance(sm.get(k), str) and sm[k] for k in ("key", "value"))):
             raise ValueError(f"{p}: material.stage_mark — {{key: строка, value: строка}} (отметка этапа 08 в asset.extras GLB) или блока нет")
+        mm = m.get("maps_mark")
+        if mm is not None and (not isinstance(mm, dict) or not all(isinstance(mm.get(k), str) and mm[k] for k in ("key", "value"))):
+            raise ValueError(f"{p}: material.maps_mark — {{key: строка, value: строка}} (отметка «карты исходника проверены» в asset.extras GLB) или блока нет")
     elif any("mat_size" in s for s in r.get("ladder") or []):
         raise ValueError(f"{p}: в лестнице есть mat_size, а блока material нет")
     nm = r.get("normals")
@@ -413,6 +419,7 @@ def weight_rule(path: str | None = None) -> dict:
 def material_tag(rule: dict) -> str:
     """Метка правила карт материала для отпечатка копии (`src_sha`): пусто, если карты не хранятся (keep=false или блока нет)."""
     m = rule.get("material") or {}
+    m = {k: v for k, v in m.items() if k != "maps_mark"}     # вторая отметка не меняет отпечаток: модели этапа 08 не перевыпускаются из-за её появления
     return "" if not m.get("keep") else "mat=" + hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()[:8]
 
 

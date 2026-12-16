@@ -93,7 +93,7 @@ rule = RM.weight_rule()
 ok('порог из rules/rt-weight.json: 5 МБ (5 242 880 — решение П-4, TG 2671)', rule['max_bytes'] == 5 * 1024 * 1024, rule['max_bytes'])
 ok('лестница из правила: карты материала 512 → 256, затем цвет 1024 → 512, затем упрощение 0,6 → 0,4 (T-20261123-10: сперва карты, потом цвет)',
    rule['ladder'] == [{'mat_size': 512}, {'mat_size': 256}, {'size': 1024}, {'size': 512}, {'simplify': 0.6}, {'simplify': 0.4}], rule['ladder'])
-ok('карты материала по правилу хранятся (material.keep) у моделей этапа 08 (stage_mark), числа — в правиле', rule['material'] == {'keep': True, 'max_side': 1024, 'quality': 90, 'subsampling': 0, 'stage_mark': {'key': 'remlab_stage', 'value': '08-material'}}, rule.get('material'))
+ok('карты материала по правилу хранятся (material.keep) у моделей этапа 08 (stage_mark), числа — в правиле', rule['material'] == {'keep': True, 'max_side': 1024, 'quality': 90, 'subsampling': 0, 'stage_mark': {'key': 'remlab_stage', 'value': '08-material'}, 'maps_mark': {'key': 'remlab_maps', 'value': 'trellis2-checked'}}, rule.get('material'))
 code_files = [os.path.join(HERE, '..', f) for f in ('runtime_mesh.py', 'publish_rt.sh', 'demo_rt.sh')]
 # ——— 1б. сторона и качество текстуры первой попытки — тоже только в данных (T-20261123-31) ———
 ok('текстура копии из rules/rt-weight.json: сторона ≥ 2048 (1024 съедала мелкий рисунок: шкаф ×5, диван ×1,6 — диагностика T-27), JPEG-качество целое',
