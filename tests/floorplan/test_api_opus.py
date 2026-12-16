@@ -402,6 +402,15 @@ def test_knopka_svodka_otvechaet_tolko_podpischiku_i_s_klaviaturoj(work, slovo):
     assert len(t.sent) == 1                                                         # то же нажатие второй раз не обрабатывается
 
 
+def test_svodka_ostavlyaet_sled_v_zhurnale_i_neponyatnoe_tozhe(work, capsys):
+    """Успех отправки раньше нигде не писался — «не работает» нечем было проверить (16.12): теперь строка в stderr (= worker.log)."""
+    t = TgTela([upd(1, 5), upd(2, 5, 'Сводка'), upd(3, 5, 'сводка за час')])
+    TM.obhod(work, opener=t, key_get=lambda: KEY)
+    err = capsys.readouterr().err
+    assert 'сводка по просьбе — ушла в 1 из 1 чатов' in err and "непонятное сообщение подписчика: 'сводка за час'" in err
+    assert len(t.sent) == 1
+
+
 def test_otchyot_posle_zaprosa_tozhe_s_knopkoj(bot):
     t = TgTela([upd(1, 5)])
     vyzov_row(bot, 'aaaaaaaa1', 0.5, 0)

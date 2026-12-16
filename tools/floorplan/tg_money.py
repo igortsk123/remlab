@@ -109,6 +109,8 @@ def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen) -> li
             chats.remove(cid)
         elif (cmd == '/svodka' or str(m.get('text') or '').strip().lower() == KNOPKA.lower()) and cid in chats and cid not in prosyat:
             prosyat.append(cid)
+        elif cid in chats and m.get('text') and cmd not in ('/start', '/stop', '/svodka'):
+            sys.stderr.write('tg_money: непонятное сообщение подписчика: %r\n' % str(m.get('text'))[:40])        # чем отвечать нечем — но след в журнале остаётся
     st['chats'] = chats
     return [c for c in prosyat if c in chats]
 
@@ -192,6 +194,7 @@ def otvetit_svodkoj(tok: str, chats: list, env=os.environ, now: float | None = N
             n += 1
         except TgOshibka as e:
             sys.stderr.write('tg_money: %s\n' % e)
+    sys.stderr.write('tg_money: сводка по просьбе — ушла в %d из %d чатов (%d зн.)\n' % (n, len(chats), len(msg)))    # след в worker.log: без него успех не виден
     return n
 
 
