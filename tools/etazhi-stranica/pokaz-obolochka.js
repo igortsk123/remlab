@@ -11,7 +11,11 @@ function vybran() { try { return localStorage.getItem(LANG_KEY); } catch (e) { r
 // язык: ?lang= важнее; боевой тур — дальше ручной выбор, потом язык телефона (его читает сервер); показ — язык телефона или браузера (владелец TG 3329)
 const poBrauzeru = () => /^ru/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '') ? 'ru' : 'en';
 function yazykPriOtkrytii() { const a = q.get('lang'); if (a === 'ru' || a === 'en') return a; return PROD ? vybran() || PROD.lang : poBrauzeru(); }
-const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: q.get('vid'), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
+// Вкладка при открытии (владелец TG 5728/5716): ?vkladka= — его пишет сама страница при переключении, поэтому обновление оставляет на той же
+// вкладке; прежний ?vid= читаем так же; ссылка без вкладки — всегда «Фото» (прежнее «Интерьер» по умолчанию отменено)
+const VKLADKI = ['foto', 'interyer', 'plan', 'tur'];
+function nachalnaya() { const v = q.get('vkladka') || q.get('vid'); return VKLADKI.includes(v) ? v : 'foto'; }
+const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: nachalnaya(), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
 if (PROD && !q.get('lang') && S.lang !== PROD.lang) { const u = new URL(location.href); u.searchParams.set('lang', S.lang); history.replaceState(null, '', u); }
@@ -48,7 +52,7 @@ function src3d() {
   // боевой: тот же адрес тура с ?embed=1 (без косой перед «?», иначе переход 308); показ: соседняя папка t/
   const u = PROD ? new URL(location.pathname.replace(/\/+$/, ''), location.origin) : new URL('t/', location.href), p = u.searchParams;
   if (PROD) { q.forEach((v, k) => p.set(k, v)); } else p.set('p', D.plan);
-  p.set('lang', S.lang); p.set('embed', '1'); p.set('vid', S.tab || 'interyer'); if (D) p.set('komnata', room().id);
+  p.set('lang', S.lang); p.set('embed', '1'); p.set('vid', !S.tab || S.tab === 'foto' ? 'interyer' : S.tab); if (D) p.set('komnata', room().id);   // «Фото» — не вид тура: тур в этом случае открываем на «Интерьере»
   if (q.get('live')) p.set('live', q.get('live'));
   return u.href;
 }
@@ -337,8 +341,17 @@ function agentu() {                   // кнопки агента внизу с
   $('prav').hidden = $('ssyl').hidden = !(PROD && q.get('k')); $('prav').textContent = t('pravka'); $('ssyl').textContent = t('ssylka');
 }
 
+// Вкладку пишем в адрес ТОЛЬКО когда человек её переключил (первое открытие адрес не трогает): обновление страницы остаётся на ней, новая
+// ссылка без параметра — «Фото» (TG 5728/5716). replaceState: «назад» не копит по записи на каждую вкладку
+function adresVkladki() {
+  if (S.zapisano === undefined) { S.zapisano = S.tab; return; }
+  if (S.zapisano === S.tab) return;
+  S.zapisano = S.tab;
+  const u = new URL(location.href); u.searchParams.set('vkladka', S.tab); u.searchParams.delete('vid'); history.replaceState(null, '', u);
+}
 function draw() {
   const r = room(), all = D.komnaty.flatMap(items), res = S.ekran === 'rezultat';
+  adresVkladki();
   document.documentElement.lang = S.lang; document.title = t('title');
   $('res').hidden = !res; $('app').hidden = res; document.body.classList.toggle('na-rezultate', res);
   otmetitYazyk();

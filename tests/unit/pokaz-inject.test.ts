@@ -350,6 +350,39 @@ describe("слой показа /try", () => {
     expect(c.skript).toContain("Pl.pravka = !Pl.pravka; Pl.podsk = true; planUi();");   // «Изменить расстановку» снова — подсказка снова
   });
 
+  it("вкладка: ссылка без вкладки — всегда «Фото»; вкладку пишем в адрес только при переключении, обновление остаётся на ней (TG 5728/5716)", () => {
+    const a = c.skript.indexOf("const VKLADKI = ["), kod1 = c.skript.slice(a, c.skript.indexOf("\n", c.skript.indexOf("function nachalnaya(")) + 1);
+    const b = c.skript.indexOf("function adresVkladki() {"), kod2 = c.skript.slice(b, c.skript.indexOf("\n}\n", b) + 3);
+    const otkryt = (adres: string, src1 = kod1) => {
+      const u = new URL(adres), zapisi: string[] = [];
+      const S: { tab: string; zapisano?: string } = { tab: "" };
+      const api = new Function("q", "S", "URL", "location", "history", `${src1}\n${kod2}\nS.tab = nachalnaya();\nreturn {draw: adresVkladki, nachalnaya};`)(
+        u.searchParams, S, URL, { href: u.href }, { replaceState: (_a: unknown, _b: string, x: URL) => zapisi.push(String(x)) }) as { draw(): void };
+      return { S, zapisi, draw: api.draw, adres: u };
+    };
+    for (const bez of ["https://x.test/try/", "https://x.test/try/?lang=ru", "https://x.test/try/?ru=&lang=ru", "https://x.test/try/?vkladka=kakaya-to", "https://x.test/try/?vid=foo"]) expect(otkryt(bez).S.tab).toBe("foto");
+    expect(otkryt("https://x.test/try/?vkladka=plan").S.tab).toBe("plan");
+    expect(otkryt("https://x.test/try/?vid=tur").S.tab).toBe("tur");                      // прежние ссылки с ?vid= живы
+    expect(otkryt("https://x.test/try/?vid=tur&vkladka=interyer").S.tab).toBe("interyer");  // новое важнее
+    // открыли без вкладки: адрес не трогаем, пока не переключили
+    const o = otkryt("https://x.test/try/?lang=ru");
+    o.draw(); o.draw();
+    expect(o.zapisi).toEqual([]);
+    o.S.tab = "plan"; o.draw(); o.draw();                                                  // переключили; второй draw — та же вкладка
+    expect(o.zapisi).toEqual(["https://x.test/try/?lang=ru&vkladka=plan"]);
+    o.S.tab = "interyer"; o.draw();
+    expect(o.zapisi.at(-1)).toBe("https://x.test/try/?lang=ru&vkladka=interyer");
+    // обновили страницу: адрес с вкладкой открывает ту же; без неё — снова «Фото»
+    expect(otkryt(o.zapisi.at(-1)!).S.tab).toBe("interyer");
+    expect(otkryt("https://x.test/try/?lang=ru").S.tab).toBe("foto");
+    const stary = otkryt("https://x.test/try/?vid=plan"); stary.draw(); stary.S.tab = "foto"; stary.draw();
+    expect(stary.zapisi).toEqual(["https://x.test/try/?vkladka=foto"]);                    // ?vid= заменён, чтобы не спорил с новой вкладкой
+    // мутации: по умолчанию «Интерьер» (как было); адрес пишется при открытии
+    expect(otkryt("https://x.test/try/", kod1.replace("VKLADKI.includes(v) ? v : 'foto'", "VKLADKI.includes(v) ? v : 'interyer'")).S.tab).toBe("interyer");
+    expect(c.skript).toContain("p.set('vid', !S.tab || S.tab === 'foto' ? 'interyer' : S.tab);");   // «foto» — не вид тура
+    expect(c.skript).toMatch(/function draw\(\) \{\n  const r = room\(\)[^\n]*\n  adresVkladki\(\);/);
+  });
+
   it("прогулка: при открытом списке замены подсказка и «Развернуться» не рисуются поверх него", () => {
     expect(c.vid).toContain("list.classList.contains('open')");
     expect(c.vid).toContain("if (!est || zakryt || sverhu) razvorot(false);");
