@@ -97,6 +97,7 @@ function snimokUi() {
     $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length;
     return;
   }
+  if (S.tab === 'foto' && !$('empty').hidden) $('empty').textContent = t(fotoTekst());   // фото по заказу делается — вкладка «Фото» не обещает «ещё нет»
   const m = izm[room().id], est = snimokVkl() && S.tab === 'interyer' && !!m && m.izm && m.mozhno, idet = !!sn && sn.st === 'hod';
   const bylaKnopka = !$('snap').hidden;
   $('snap').hidden = !est || idet;
@@ -112,6 +113,8 @@ function snimokUi() {
   $('snimok').textContent = sn.st === 'hod' ? (sn.text || t('snimaem')) + zhdat : sn.st === 'gotovo' ? t('gotovofoto') : (sn.text || t('nesnyalos'));
   $('snimok').dataset.st = sn.st;
 }
+// вместо «Фото этой комнаты ещё нет»: заказ на фото этой комнаты идёт (фотографии создаются, владелец TG 5909)
+const fotoTekst = () => (!PROD && sn && sn.st === 'hod' && sn.komnata === room().id ? 'fotosozd' : 'nofoto');
 function pokazatSnimok() { Foto.zoom(sn.url, [{url: sn.url}], {en: S.lang === 'en'}); }
 function zakazat(komnata, body) {
   const beda = j => { sn = {komnata, st: 'oshibka', text: j && (S.lang === 'en' ? j.error_en : j.error)}; snimokUi(); };
@@ -186,14 +189,16 @@ function drawView() {
   const fon = foto && fr.classList.contains('pred');   // рамка грузится в фоне под «Фото» — в разметке, но невидима (predzagruzka)
   fr.classList.toggle('pred', fon);
   pan.hidden = !(foto && list.length); fr.hidden = foto && !fon; no.hidden = foto ? !!list.length : true;
-  no.textContent = t(foto ? 'nofoto' : 'zhdem');
+  no.textContent = t(foto ? fotoTekst() : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
     if (img.getAttribute('src') !== src) { img.onload = seredina; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
   }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
+    else if (fr.dataset.pred === '1' && stsenaMertva(fr)) { fr.dataset.pred = ''; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }   // в фоне сцена не поднялась — открыли «Интерьер»: грузим заново, уже на виду
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
+    fr.dataset.pred = '';
     S.snova = false;
   }
   if (foto) predSoon();
@@ -208,19 +213,37 @@ function drawView() {
 // невидима (`.pred`), поэтому сцена строится в настоящем размере; нажали «Интерьер» — сцена уже готова (дальше — сообщениями, как всегда).
 // Начинаем, когда первое фото показано и прошла пауза (фото не мешаем); не начинаем при «экономии трафика» и медленной сети (2g).
 // Боевой тур (`PROD`) не трогаем: там страница тура — и есть экран.
-let predT = 0;
+let predT = 0, predOtkaz = false;
+// сцена страницы тура выключена (нет WebGL, программный рендер, медленный кадр) — у той же папки, читаем её признак `nolive` на холсте
+function stsenaMertva(fr) {
+  try { const sh = fr.contentDocument && fr.contentDocument.getElementById('shot'); return !!sh && sh.classList.contains('nolive'); } catch (e) { return false; }
+}
+// контекст WebGL у страницы показа создаётся? Нет — предзагрузку не начинаем (лишний контекст на слабом устройстве хуже, чем ожидание)
+function predGl() {
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return false;
+    const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();     // пробный контекст сразу отдаём браузеру
+    return true;
+  } catch (e) { return false; }
+}
+function predOtkazat(fr) {                 // предзагрузка не удалась — тихо уходим: рамку опустошаем (контекст — браузеру), «Интерьер» загрузит страницу как раньше
+  predOtkaz = true; fr.dataset.pred = ''; fr.dataset.lang = ''; fr.classList.remove('pred'); fr.hidden = true; fr.src = 'about:blank';
+}
 function predSoon() {
   const fr = $('d3');
-  if (PROD || !D || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
+  if (PROD || !D || predOtkaz || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
   const c = navigator.connection;
   if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return;
+  if (!predGl()) { predOtkaz = true; return; }
   clearTimeout(predT);
   predT = setTimeout(() => {
     const im = $('photo');
     if (!im.complete && im.getAttribute('src')) return im.addEventListener('load', predSoon, {once: true});
     if (S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
-    fr.dataset.lang = S.lang; fr.classList.add('pred'); fr.hidden = false;
+    fr.dataset.lang = S.lang; fr.dataset.pred = '1'; fr.classList.add('pred'); fr.hidden = false;
     fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0;
+    fr.addEventListener('load', () => setTimeout(() => { if (fr.dataset.pred === '1' && S.tab === 'foto' && stsenaMertva(fr)) predOtkazat(fr); }, 4000), {once: true});   // в фоне сцена не поднялась — уходим тихо
   }, 700);
 }
 

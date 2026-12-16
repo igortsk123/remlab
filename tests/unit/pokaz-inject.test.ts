@@ -698,18 +698,26 @@ describe("слой показа /try", () => {
   });
 
   it("предзагрузка: пока «Фото», рамка тура с «Интерьером» грузится в фоне невидимой; боевой тур, «экономия трафика», 2g и уже загруженная рамка — без неё (TG 5708)", () => {
-    const i = c.skript.indexOf("let predT = 0;"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
-    type Usl = { prod?: boolean; tab?: string; yaz?: string; conn?: unknown; gotovoFoto?: boolean };
+    const i = c.skript.indexOf("let predT = 0"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
+    type Usl = { prod?: boolean; tab?: string; yaz?: string; conn?: unknown; gotovoFoto?: boolean; gl?: boolean; mertva?: boolean };
     const gon = (o: Usl, kodX = kod) => {
-      const fr = { dataset: { lang: o.yaz ?? "" } as Record<string, string>, hidden: true, src: "", klassy: [] as string[], classList: { add: (x: string) => { fr.klassy.push(x); } } };
+      const slushateli: (() => void)[] = [];
+      let poteryan = 0;
+      const fr = {
+        dataset: { lang: o.yaz ?? "" } as Record<string, string>, hidden: true, src: "", klassy: [] as string[],
+        classList: { add: (x: string) => { fr.klassy.push(x); }, remove: (x: string) => { fr.klassy = fr.klassy.filter((k) => k !== x); } },
+        addEventListener: (_: string, fn: () => void) => { slushateli.push(fn); },
+        contentDocument: { getElementById: () => ({ classList: { contains: (x: string) => x === "nolive" && !!o.mertva } }) },
+      };
       const im = { complete: o.gotovoFoto ?? true, ozhidaet: false, getAttribute: () => "foto/x.jpg", addEventListener: () => { im.ozhidaet = true; } };
       const taimery: (() => void)[] = [];
-      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", `let gotovo = true, gz = {a: 1}, gzOt = 5; ${kodX}; return {predSoon, sost: () => ({gotovo, gz, gzOt})};`)(
-        o.prod ?? false, {}, { tab: o.tab ?? "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), { connection: o.conn }, () => {}, (fn: () => void) => taimery.push(fn), () => "/t/?vid=interyer") as { predSoon: () => void; sost: () => unknown };
+      const doc = { createElement: () => ({ getContext: () => (o.gl === false ? null : { getExtension: () => ({ loseContext: () => { poteryan++; } }) }) }) };
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", `let gotovo = true, gz = {a: 1}, gzOt = 5; ${kodX}; return {predSoon, sost: () => ({gotovo, gz, gzOt})};`)(
+        o.prod ?? false, {}, { tab: o.tab ?? "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), { connection: o.conn }, () => {}, (fn: () => void) => taimery.push(fn), () => "/t/?vid=interyer", doc) as { predSoon: () => void; sost: () => unknown };
       f.predSoon();
       const bylTaimer = taimery.length > 0;
       taimery.forEach((fn) => fn());
-      return { bylTaimer, fr, im, sost: f.sost() };
+      return { bylTaimer, fr, im, sost: f.sost(), poteryan, taimery, slushateli, srabotal: () => { slushateli.forEach((fn) => fn()); taimery.slice(1).forEach((fn) => fn()); } };
     };
     const a = gon({});
     expect([a.bylTaimer, a.fr.src, a.fr.hidden, a.fr.klassy, a.fr.dataset.lang]).toEqual([true, "/t/?vid=interyer", false, ["pred"], "ru"]);   // пошла: рамка на месте, класс «в фоне»
@@ -728,6 +736,64 @@ describe("слой показа /try", () => {
     expect(c.skript).toContain("fr.hidden = foto && !fon;");
     expect(c.css).toContain(".view iframe.pred{visibility:hidden;pointer-events:none}");
     expect(c.css).toContain("#d3:not([hidden]):not(.pred)");
+    // TG 5909/5912: правило невидимости рамки стояло внутри @media (max-width:700px) — на ПК рамка с заглушкой «3D не открывается» лежала поверх фото.
+    // Теперь оно на верхнем уровне (не внутри @media): число открытых скобок перед ним — ноль
+    const k = c.css.indexOf(".view iframe.pred{visibility:hidden");
+    const glubina = (s: string) => s.split("{").length - s.split("}").length;
+    expect(k).toBeGreaterThan(0);
+    expect(glubina(c.css.slice(0, k))).toBe(0);
+    expect(c.css.indexOf(".view iframe.pred{visibility:hidden", k + 1)).toBe(-1);                                                                       // и нет второй копии внутри @media
+    const m0 = c.css.indexOf("@media (max-width:700px)"); let dp = 0, m1 = m0;
+    for (; m1 < c.css.length; m1++) { if (c.css[m1] === "{") dp++; else if (c.css[m1] === "}" && --dp === 0) break; }
+    expect(m0).toBeGreaterThan(0);
+    expect(c.css.slice(m0, m1)).not.toContain(".view iframe.pred");                                                                                  // в телефонном @media рамке-в-фоне правила нет: оно общее
+  });
+
+  it("предзагрузка не ломает 3D: нет WebGL — не начинаем; пробный контекст отдаём сразу; в фоне сцена не поднялась — рамку опустошаем, «Интерьер» грузит заново; в «Фото» заглушки нет (TG 5909)", () => {
+    const i = c.skript.indexOf("let predT = 0"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
+    type U = { gl?: boolean; mertva?: boolean };
+    const gon = (o: U, kodX = kod) => {
+      const sl: (() => void)[] = []; let poteryan = 0;
+      const fr = { dataset: { lang: "" } as Record<string, string>, hidden: true, src: "", klassy: [] as string[],
+        classList: { add: (x: string) => { fr.klassy.push(x); }, remove: (x: string) => { fr.klassy = fr.klassy.filter((k) => k !== x); } },
+        addEventListener: (_: string, fn: () => void) => { sl.push(fn); },
+        contentDocument: { getElementById: () => ({ classList: { contains: (x: string) => x === "nolive" && !!o.mertva } }) } };
+      const im = { complete: true, getAttribute: () => "foto/x.jpg", addEventListener: () => {} };
+      const tm: (() => void)[] = [];
+      const doc = { createElement: () => ({ getContext: () => (o.gl === false ? null : { getExtension: () => ({ loseContext: () => { poteryan++; } }) }) }) };
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", `let gotovo = true, gz = {}, gzOt = 0; ${kodX}; return {predSoon, stsenaMertva, predOtkaz: () => predOtkaz};`)(
+        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc) as { predSoon: () => void; stsenaMertva: (x: unknown) => boolean; predOtkaz: () => boolean };
+      f.predSoon(); tm.forEach((fn) => fn());                           // пауза 0,7 с прошла
+      const posle = { src: fr.src, klassy: [...fr.klassy] };
+      sl.forEach((fn) => fn()); tm.slice(1).forEach((fn) => fn());      // рамка загрузилась, прошла проверка через 4 с
+      return { fr, f, poteryan, posle, otkaz: f.predOtkaz() };
+    };
+    const net = gon({ gl: false });
+    expect([net.fr.src, net.otkaz, net.fr.klassy]).toEqual(["", true, []]);                          // WebGL нет — рамки в фоне нет вовсе
+    const est = gon({});
+    expect([est.posle.src, est.posle.klassy, est.poteryan, est.fr.src, est.otkaz]).toEqual(["/t/?vid=interyer", ["pred"], 1, "/t/?vid=interyer", false]);   // пробный контекст отдан сразу; живая сцена — рамка остаётся
+    const mertva = gon({ mertva: true });
+    expect([mertva.fr.src, mertva.fr.klassy, mertva.fr.hidden, mertva.fr.dataset.lang, mertva.otkaz]).toEqual(["about:blank", [], true, "", true]);   // сцена в фоне не поднялась — тихо ушли: пустая рамка, класс снят
+    expect(mertva.f.stsenaMertva({ contentDocument: { getElementById: () => ({ classList: { contains: () => true } }) } })).toBe(true);
+    expect(mertva.f.stsenaMertva({ get contentDocument() { throw new Error("чужой источник"); } })).toBe(false);                                        // чужая рамка/ошибка — не «мёртвая»
+    expect(gon({ mertva: true }, kod.replace("if (fr.dataset.pred === '1' && S.tab === 'foto' && stsenaMertva(fr)) predOtkazat(fr);", "")).fr.src).toBe("/t/?vid=interyer");   // мутация: без проверки рамка осталась бы с мёртвой сценой
+    // «Интерьер» нажат, а в рамке, загруженной в фоне, сцена мёртва — грузим заново; флаг фона снимается на любой нажатой вкладке 3D
+    expect(c.skript).toContain("else if (fr.dataset.pred === '1' && stsenaMertva(fr)) { fr.dataset.pred = ''; fr.src = src3d();");
+    expect(c.skript).toContain("fr.dataset.pred = '';\n    S.snova = false;");
+  });
+
+  it("«Фото»: пока заказ фото этой комнаты идёт — «Подождите, фотографии создаются», а не «Фото этой комнаты ещё нет» (владелец TG 5909)", () => {
+    expect(slovar.ru.fotosozd).toBe("Подождите, фотографии создаются");
+    expect(slovar.en.fotosozd).toBe("Please wait, the photos are being created");
+    const i = c.skript.indexOf("const fotoTekst = "), kod = c.skript.slice(i, c.skript.indexOf("\n", i));
+    const tekst = (prod: boolean, sn: unknown, komnata: string) => (new Function("PROD", "sn", "room", `${kod}; return fotoTekst();`)(prod, sn, () => ({ id: komnata })) as string);
+    expect(tekst(false, { st: "hod", komnata: "living" }, "living")).toBe("fotosozd");
+    expect(tekst(false, { st: "hod", komnata: "kitchen" }, "living")).toBe("nofoto");              // заказ на другую комнату — этой «ещё нет»
+    expect(tekst(false, { st: "gotovo", komnata: "living" }, "living")).toBe("nofoto");
+    expect(tekst(false, null, "living")).toBe("nofoto");
+    expect(tekst(true, { st: "hod", komnata: "living" }, "living")).toBe("nofoto");                // боевой тур: заказ ведёт сама страница 3D
+    expect(c.skript).toContain("no.textContent = t(foto ? fotoTekst() : 'zhdem');");               // при отрисовке «Фото»
+    expect(c.skript).toContain("$('empty').textContent = t(fotoTekst());");                         // и когда заказ начался/кончился при открытой вкладке
   });
 
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
