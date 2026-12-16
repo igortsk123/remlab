@@ -110,6 +110,18 @@ ap.add_argument('--lens-hide-cm', type=float, default=15.0, help='порог п�
 ap.add_argument('--behind-hide', default='', help='ключевые слова цепочки узлов демо-сцены (например «curtains») и роли предметов, которые камера видит в основном с ИЗНАНКИ (камера за шторой/в проёме): в этом кадре не рисуем (T-20261119-106); пусто — правило выключено')
 ap.add_argument('--qa-inject', default='', help='проверка сторожа: art_nomap[:слот],art_white[:слот],curtain_remove,hide_item:слот,camera,rug_shards[:слот] (через запятую)')
 a = ap.parse_args(argv)
+
+
+def _asset_path(p: str) -> str:
+    """`--hdri` и `--fabric` в задании машины — голое имя файла (воркер принимает в аргументах только `[A-Za-z0-9_.,:=+- ]`, без «/»): файл лежит в корне папки задания,
+    рядом с `public/`. Есть такой файл как есть (путь DEV, пробы) — берём его; иначе ищем рядом с `--public`."""
+    if not p or os.path.isfile(p) or not a.public:
+        return p
+    q = os.path.join(os.path.dirname(os.path.abspath(a.public.rstrip('/'))), p)
+    return q if os.path.isfile(q) else p
+
+
+a.hdri, a.fabric = _asset_path(a.hdri), _asset_path(a.fabric)
 if a.orig and (a.lamp_k == 2800.0 or a.sheen == 0.4 or (a.fabric and a.fabric_tile == 12.0)):
     # прежние очереди пробы (круг 1: оранжевый свет; sheen 0,4 и плетение без маски ножек) заменены новым набором — не тратим на них ядра
     print('пропуск: устаревший вариант пробы обивки')

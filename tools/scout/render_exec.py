@@ -1647,6 +1647,12 @@ class SaladGpuExecutor(SceneExecutor):
                 p = os.path.normpath(os.path.join(self.public, v.lstrip('/')))
                 if p.startswith(self.public + os.sep) and os.path.isfile(p):
                     files['public/' + v.lstrip('/')] = p
+        pf = [str(x) for x in preset().get('flags', [])]
+        for flag in ('--hdri', '--fabric'):           # небо (HDRI) и карта ткани пресета: голое имя файла в корне пакета, сам файл — `data/flat3d/render-assets/` (render_cycles.py:_asset_path)
+            nm = pf[pf.index(flag) + 1] if flag in pf and pf.index(flag) + 1 < len(pf) else ''
+            src = os.path.join(REPO, 'data', 'flat3d', 'render-assets', nm) if nm and os.path.basename(nm) == nm else ''
+            if src and os.path.isfile(src):
+                files[nm] = src
         return files
 
     def _split_assets(self, files: dict) -> tuple:
