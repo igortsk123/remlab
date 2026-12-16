@@ -18,21 +18,14 @@ last_verified: 2026-12-11
 
 **Где код:** маршруты `tools/scout/draft_service.py` (`POST /render/cycles`), `app/api/trial/[id]/photo/route.ts`; снимок
 `tools/scout/render_snapshot.py`; очередь `tools/scout/render_jobs.py`; исполнитель `tools/scout/render_exec.py` по `RENDER_EXECUTOR` из юнита
-`tools/scout/systemd/remlab-render.service` (урок 702); рендер `tools/scout/cycles_probe/render_cycles.py` (пресет v5, плечо светов
-`data/flat3d/light-rules.json`); «Улучшить» — `tools/scout/improve_mode.py` (`PROMPT_VERSION_RENDER` = `improve-render-v5.5+…`, `match_luma`).
+`tools/scout/systemd/remlab-render.service` (урок 702); рендер `tools/scout/cycles_probe/render_cycles.py` (пресет v6 с 16.12: 128 spp, pct 75,
+HDRI + портал, sheen, плетение, 28 мм `--lens-fit`, экспозиция +0,85; ассеты — `data/flat3d/render-assets/`, в ключе кадра и в пакете Salad).
+После смены кода/пресета службу `remlab-render` ПЕРЕЗАПУСКАТЬ — версии читаются при старте. «Улучшить» — `tools/scout/improve_mode.py`.
 
-**Машина (ADR-0429/0430/0432):** Salad 4090, группа — `tools/scout/rules/salad-groups.json` (с 09.12 `render-4090m14`), контроллер
-`tools/scout/render_gpu/render_machine.py` (автостоп 20 мин, $3/день; сироты — `infra/server/render-guard.py`).
-**Заказ человека включает машину** (`on --by order`, ≤360 с, поле `machine`; CPU — только при сбое). Заготовка /demo — `tools/scout/render_prewarm.py`
-(ADR-0434; `RENDER_PREWARM`: умолч. ВЫКЛ, юнит — 1; платные флаги — `tools/scout/rules/paid-switches.json`). Тур греет машину с
-получения фото — `tools/scout/render_tour.py` (ADR-0435; умолч. ВЫКЛ, `TRIAL_TOUR_WARM=1` ставит юнит воркера). Холодный старт 2–6 мин, ≈$0,0025 за рендер. Clore (с 14.12) — `enabled=false`.
+**Машина:** Salad 4090, автостоп 20 мин; заказ человека включает её; заготовка /demo и прогрев тура — за флагами (умолч. ВЫКЛ).
+**Фото страницы показа — только заказом `set: "pokaz"`**: с 12.12 `RENDER_PREWARM=0`, очередь тура (SPOOL) не считает — машина простаивает.
+Подробно (группа, флаги, пути кадров, заказ из тура, ожидание) — tier2 § «Рендер по кнопке».
 
-**Какое фото в окне (ADR-0434):** только снимок текущего состава — `tools/scout/flat215-demo/index.html:realPubPick` + `tools/scout/rules/demo-photo-pick.json`; готовый
-рендер нетронутого варианта — `check` сервиса. Ключ кадра по комнате — `tools/scout/render_input.py` (за `RENDER_KEY_V2`, план `render-key-01`).
-
-**Сторож кадров:** `tools/scout/cycles_probe/frame_qa.py` (выкл `RENDER_QA_GATE=0`); кэш подготовки — урок 707.
-
-**Заказ из тура:** ключ `sku.pid` (`tools/scout/product_pid.py:pid_of`); карточка — сперва из предметов варианта
-(`tools/scout/render_snapshot.py:_item`), замена переносит `pid` (урок 732).
-**Ожидание (ADR-0439):** заказ живёт вне окна — `index.html:ordersResume`. Ключ тура = страницы — ADR-0442, урок 726; скорость — ADR-0444.
-Тёплой не держать (TG 4596); «Запускается рендер…», потом % — `render_jobs.py`, с 11.12; задержки — урок 1294, живая проверка — 1313.
+**Какое фото в окне (ADR-0434):** только снимок текущего состава — `tools/scout/flat215-demo/index.html:realPubPick` +
+`tools/scout/rules/demo-photo-pick.json`. Ключ кадра по комнате — `tools/scout/render_input.py`.
+**Сторож кадров:** `tools/scout/cycles_probe/frame_qa.py` (выкл `RENDER_QA_GATE=0`).
