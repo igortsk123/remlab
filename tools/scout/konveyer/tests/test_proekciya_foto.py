@@ -1,0 +1,205 @@
+"""К5.2 P3: `proekciya_foto.py` — эталон UV на тумбе-коробке с цветными метками (без нейросети) и ключ `cvet_tolko_merka_posle_proekcii`.
+(нужны numpy, scipy, pillow, trimesh, opencv-python-headless):  python tools/scout/konveyer/tests/test_proekciya_foto.py
+
+Эталон: метка на фасаде → пиксель фото → UV → тексель на СВОЕЙ грани (цвет фото = цвет метки); метки на заду и боку — W = 0, цвет задних текселей
+не меняется побайтно, если группа не сдвигалась; группа со сдвигом — сдвиг и спереди, и сзади."""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.append(os.path.join(HERE, '..', '..'))
+import remlab_tmp  # noqa: E402
+remlab_tmp.use('test_proekciya_foto')
+import proekciya_foto as PF  # noqa: E402
+
+TEX = 256
+N = 8                                                    # квадов на сторону грани
+RED, GREEN, BLUE = (230, 30, 30), (30, 200, 30), (30, 30, 230)
+# (имя, начало, ось s, ось t, нормаль наружу): тумба 0,56 × 1,0 × 0,56
+_X, _Y, _Z = 0.28, 0.5, 0.28
+FACES = [
+    ('front', (-_X, -_Y, _Z), (2 * _X, 0, 0), (0, 2 * _Y, 0)),
+    ('back', (_X, -_Y, -_Z), (-2 * _X, 0, 0), (0, 2 * _Y, 0)),
+    ('right', (_X, -_Y, _Z), (0, 0, -2 * _Z), (0, 2 * _Y, 0)),
+    ('left', (-_X, -_Y, -_Z), (0, 0, 2 * _Z), (0, 2 * _Y, 0)),
+    ('top', (-_X, _Y, _Z), (2 * _X, 0, 0), (0, 0, -2 * _Z)),
+    ('bottom', (-_X, -_Y, -_Z), (2 * _X, 0, 0), (0, 0, 2 * _Z)),
+]
+BASE = {'front': (200, 190, 170), 'back': (196, 186, 166), 'right': (190, 180, 160), 'left': (190, 180, 160), 'top': (205, 195, 175), 'bottom': (180, 170, 150)}
+MARKS = {'front': (RED, (0.4, 0.6, 0.6, 0.8)), 'back': (GREEN, (0.4, 0.6, 0.6, 0.8)), 'right': (BLUE, (0.4, 0.6, 0.6, 0.8))}   # (цвет, s0, s1, t0, t1)
+
+
+def _cell(i):
+    return (i % 3) / 3.0 + 0.02, (i // 3) / 2.0 + 0.02            # левый-верхний угол ячейки атласа (u, v_trimesh) и размер 0,29 × 0,46
+
+
+def _tekstura(base=None):
+    base = base or BASE
+    tex = np.zeros((TEX, TEX, 3), np.uint8)
+    for i, (nm, *_r) in enumerate(FACES):
+        u0, v0 = _cell(i)
+        x0, x1 = int(u0 * TEX), int((u0 + 0.29) * TEX)
+        y1, y0 = int((1 - v0) * TEX), int((1 - v0 - 0.46) * TEX)        # trimesh при записи переворачивает v
+        tex[y0:y1, x0:x1] = base[nm]
+        if nm in MARKS:
+            col, (s0, s1, t0, t1) = MARKS[nm]
+            xa, xb = int((u0 + 0.29 * s0) * TEX), int((u0 + 0.29 * s1) * TEX)
+            ya, yb = int((1 - v0 - 0.46 * t1) * TEX), int((1 - v0 - 0.46 * t0) * TEX)
+            tex[ya:yb, xa:xb] = col
+    return tex
+
+
+def _tumba(path, tex):
+    import trimesh
+    from PIL import Image
+    V, F, UV = [], [], []
+    for i, (nm, o, a, b) in enumerate(FACES):
+        o, a, b = np.array(o, float), np.array(a, float), np.array(b, float)
+        u0, v0 = _cell(i)
+        base = len(V)
+        for ti in range(N + 1):
+            for si in range(N + 1):
+                s, t = si / N, ti / N
+                V.append(o + a * s + b * t)
+                UV.append((u0 + 0.29 * s, v0 + 0.46 * t))
+        for ti in range(N):
+            for si in range(N):
+                p = base + ti * (N + 1) + si
+                F += [(p, p + 1, p + N + 2), (p, p + N + 2, p + N + 1)]
+    m = trimesh.Trimesh(np.array(V), np.array(F), visual=trimesh.visual.TextureVisuals(uv=np.array(UV), image=Image.fromarray(tex)), process=False)
+    m.export(path)
+
+
+def _foto(path, tex, glb):
+    """Фото = кадр той же тумбы камерой графа (fov 0,1, перспектива, расстояние при fill 1/1,1): цвета берутся из ТЕКСТУРЫ, переданной в `tex` (она может отличаться от текстуры glb)."""
+    import cv2
+    import color_fidelity as CF
+    from PIL import Image
+    j, binc, ii, _t, V, F, uvc = CF.load_glb(glb)
+    Vn = PF.normirovat(V)
+    S = 800
+    f, D = PF.kamera_graf(Vn, 1 / 1.1)
+    xy, z = PF.proekciya(Vn, f, D, (1, 0, 0), S)
+    col = CF.face_colors(tex, uvc)
+    order = np.argsort(-z[F].mean(1))
+    img = np.zeros((S, S, 3), np.uint8)
+    msk = np.zeros((S, S), np.uint8)
+    pts = np.round(xy[F[order]] * 16).astype(np.int32)
+    for k in range(len(order)):
+        cv2.fillConvexPoly(img, pts[k], tuple(int(c) for c in col[order[k]]), lineType=cv2.LINE_8, shift=4)
+        cv2.fillConvexPoly(msk, pts[k], 255, lineType=cv2.LINE_8, shift=4)
+    Image.fromarray(np.dstack([img, msk]), 'RGBA').save(path)
+
+
+def _have_geo():
+    try:
+        import cv2  # noqa: F401
+        import trimesh  # noqa: F401
+        from scipy import ndimage  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _texel(face, s, t):
+    i = [f[0] for f in FACES].index(face)
+    u0, v0 = _cell(i)
+    return int((1 - (v0 + 0.46 * t)) * TEX), int((u0 + 0.29 * s) * TEX)          # (строка, столбец)
+
+
+def test_etalon_metka_na_fasade_pereshla_v_svoi_teksel_a_zad_i_bok_net():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('proekciya-') as d:
+        tex = _tekstura()
+        glb = os.path.join(d, 'tumba.glb')
+        _tumba(glb, tex)
+        r, c = _texel('front', 0.5, 0.7)
+        assert tuple(tex[r, c]) == RED, 'эталон сам: метка стоит не там'            # проверка допущения про переворот v
+        foto = os.path.join(d, 'foto.rgba.png')
+        _foto(foto, tex, glb)
+        K = PF.karty_pw(glb, foto)
+        assert K['reg_info']['iou_posle'] > 0.98, K['reg_info']
+        assert K['W0'][r, c] > 0.7, K['W0'][r, c]
+        assert np.abs(K['P'][r, c].astype(int) - np.array(RED)).max() < 25, K['P'][r, c]       # пиксель → UV → тексель на своей грани
+        rb, cb = _texel('back', 0.5, 0.7)
+        assert K['W0'][rb, cb] == 0 and not K['vis'][rb, cb], 'задняя метка видна «сквозь» предмет'
+        rr, cr = _texel('right', 0.5, 0.7)
+        assert K['W0'][rr, cr] < 0.05, K['W0'][rr, cr]                                   # бок под скользящим углом
+        # красная метка фасада не попала на заднюю грань и наоборот
+        assert not (np.abs(K['P'][_texel('back', 0.5, 0.7)[0]:_texel('back', 0.5, 0.7)[0] + 1].astype(int) - np.array(RED)).max(-1) < 25).any() or K['W0'][rb, cb] == 0
+
+
+def test_zad_bajty_ne_menyayutsya_esli_gruppa_ne_sdvigalas():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('proekciya-') as d:
+        tex = _tekstura()
+        glb = os.path.join(d, 'tumba.glb')
+        _tumba(glb, tex)
+        foto = os.path.join(d, 'foto.rgba.png')
+        _foto(foto, tex, glb)                                                           # фото того же цвета, что краска: сдвиг группы ≈ 0
+        K = PF.karty_pw(glb, foto)
+        V = PF.varianty(K, None, glb)
+        assert np.abs(np.array(V['sdvigi'][0]['сдвиг'], float)).max() < 1.5, V['sdvigi']
+        # у нулевого сдвига: задние тексели (W = 0) совпадают побайтно
+        rb, cb = _texel('back', 0.5, 0.7)
+        sl = (slice(rb - 6, rb + 6), slice(cb - 6, cb + 6))
+        assert V['chisla']['тексели_W0_без_изменений_байт_ошибок'] == 0, V['chisla']
+        assert (V['C'][sl] == K['tex'][sl]).all()
+        assert tuple(V['C'][rb, cb]) == GREEN
+
+
+def test_gruppa_so_sdvigom_dvigaet_i_pered_i_zad_a_foto_tolko_pered():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('proekciya-') as d:
+        tex = _tekstura()
+        glb = os.path.join(d, 'tumba.glb')
+        _tumba(glb, tex)
+        photo_tex = np.clip(tex.astype(int) + 22, 0, 255).astype(np.uint8)              # на фото всё светлее краски на ~L 8
+        foto = os.path.join(d, 'foto.rgba.png')
+        _foto(foto, photo_tex, glb)
+        K = PF.karty_pw(glb, foto)
+        V = PF.varianty(K, None, glb)
+        dl = V['sdvigi'][0]['сдвиг'][0]
+        assert 4 < dl <= 10 + 1e-6, V['sdvigi']                                          # сдвиг есть и ограничен (dl_max)
+        import color_fidelity as CF
+        rb, cb = _texel('back', 0.1, 0.2)                                               # задний тексель без метки: стал светлее на сдвиг группы
+        L0, L1 = CF.rgb_to_lab(K['tex'][rb:rb + 1, cb:cb + 1].reshape(-1, 3))[0, 0], CF.rgb_to_lab(V['C'][rb:rb + 1, cb:cb + 1].reshape(-1, 3))[0, 0]
+        assert abs((L1 - L0) - dl) < 1.5, (L0, L1, dl)
+        rf, cf = _texel('front', 0.2, 0.3)                                              # спереди — ещё ближе к фото
+        Lf = CF.rgb_to_lab(V['C'][rf:rf + 1, cf:cf + 1].reshape(-1, 3))[0, 0]
+        Lp = CF.rgb_to_lab(photo_tex[rf:rf + 1, cf:cf + 1].reshape(-1, 3))[0, 0]
+        assert abs(Lf - Lp) < abs(L0 - Lp)
+
+
+def test_cvet_tolko_merka_posle_proekcii_ne_menyaet_fajl():
+    """Ключ `cvet_tolko_merka_posle_proekcii`: шаг цвета с P['tolko_merka'] копирует вход байт в байт, сдвига нет; без ключа тот же вход сдвигается."""
+    if not _have_geo():
+        return
+    import shag_cvet as S
+    import test_shag_cvet as T
+    with remlab_tmp.tmpdir('proekciya-') as d:
+        istina = os.path.join(d, 'true.glb')
+        T._dve_chasti(istina, (170, 170, 170), (95, 95, 95), d)
+        foto = T._foto_iz(istina, d)
+        glb = os.path.join(d, 'forma.glb')
+        ch = T._dve_chasti(glb, (125, 125, 125), (125, 125, 125), d)
+        out_a = os.path.join(d, 'cvet-a.glb')
+        rep = S.vypolnit(glb, foto, out_a, chasti=ch, pcc=False, tur=T._tur(), P={'tolko_merka': True})
+        assert open(out_a, 'rb').read() == open(glb, 'rb').read(), 'после проекции цвет не должен менять файл'
+        assert all(m.get('сдвиг') in (None, [0.0, 0.0, 0.0]) for m in rep['материалы']), rep['материалы']
+        out_b = os.path.join(d, 'cvet-b.glb')
+        S.vypolnit(glb, foto, out_b, chasti=ch, pcc=False, tur=T._tur())
+        assert open(out_b, 'rb').read() != open(glb, 'rb').read(), 'контроль: без ключа шаг сдвигает'
+
+
+if __name__ == '__main__':
+    for n, fn in sorted(globals().items()):
+        if n.startswith('test_'):
+            fn()
+            print('ok', n)

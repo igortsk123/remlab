@@ -737,6 +737,10 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         primen.append({'ps': ps, 'sh': sh, 'mdl': mdl, 'row': row})
         row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])] if kl is not None else None, 'цель_из': 'частей' if izm else 'сторон', 'обрезано': flags})
         mat_rep.append(row)
+    if P.get('tolko_merka'):                             # К5.2 P3: цвет уже согласован шагом проекции (`glb_proekciya`) — второго сдвига нет, только мерка (ключ cvet_tolko_merka_posle_proekcii)
+        primen = []
+        for row in mat_rep:
+            row.update({'сдвиг': [0.0, 0.0, 0.0], 'почему': 'после проекции фото в развёртку цвет только меряем, сдвига нет'})
     # Р4: части без видимых точек (ножки, мелочь, скрытые стороны) берут сдвиг ближайшего по текстуре материала со сдвигом, а не остаются цветом генератора
     sdvinutye = [g for g in primen if np.abs(g['sh']).max() > 1e-6]
     zanyaty = {p for g in primen for p in g['ps']} | set(neust)
@@ -768,10 +772,18 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     _img, idm_p, msk_p = CF.render_flat2(V2, F, fa, lab_f, 0.0, el_p, PX)
     dop_l: dict = {}
     lucshij, otkat, zapret = None, False, set()
-    for prohod in range(1 + P['tur_prohody']):
-        new_tex = tekstura(dop_l)
-        nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
-        A.write_glb(out_glb, nj, nb)
+    def _zapis(new_tex_):
+        """Файл результата. После проекции (tolko_merka) — копия входа байт в байт: цвет не меняется вовсе."""
+        if P.get('tolko_merka'):
+            import shutil
+            shutil.copyfile(glb, out_glb)
+            return
+        nj_, nb_ = A.swap_texture(j, binc, CF.texture_png(new_tex_))
+        A.write_glb(out_glb, nj_, nb_)
+
+    for prohod in range(1 + (0 if P.get('tolko_merka') else P['tur_prohody'])):
+        new_tex = tex.copy() if P.get('tolko_merka') else tekstura(dop_l)
+        _zapis(new_tex)
         # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
         bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
         if prohod == 0:                                   # A2: сдвиг, уведший часть от фото дальше, чем она была, — снимаем у её материала и красим заново
@@ -1085,6 +1097,11 @@ def run(tovar, kontekst):
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     dop = getattr(kontekst, 'dop', None) or {}
+    # К5.2 P3: есть `glb_proekciya` (цвет уже согласован с фото на 360°) и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем, второго сдвига нет.
+    gp = tovar.fayly.get('glb_proekciya') if dop.get('cvet_tolko_merka_posle_proekcii') else None
+    tolko_merka = bool(gp and os.path.isfile(gp))
+    if tolko_merka:
+        glb = gp
     # Канон (директор 11.12, владелец TG 5646): цвет правится ТОЛЬКО по частям, один сдвиг на всю модель запрещён. С ключом `cvet_tolko_po_chastyam` товар без меток частей
     # не трогаем: краска остаётся от генератора, в паспорте «не проверено» с причиной. Без ключа поведение прежнее.
     # Исключение (владелец 13.12, TG 2598, ключ `cvet_odin_cvet_bez_chastej`): на фото один главный цвет — правим только главный материал способом к2.
@@ -1126,7 +1143,7 @@ def run(tovar, kontekst):
                 glb, chasti_tov_v, gab_post = p
             else:
                 chasti_tov_v = chasti_tov
-            rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov_v, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'))
+            rep = vypolnit(glb, foto, tmp, **({'rol': rol} if rol else {}), chasti=chasti_tov_v, views=(dop.get('views') or {}).get(tovar.nomer), rx=float((dop.get('rx') or {}).get(tovar.nomer, 0.0)), tur=dop.get('kadry_tura'), **({'P': {'tolko_merka': True}} if tolko_merka else {}))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой шага цвета: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
     with open(os.path.join(tovar.papka, 'cvet-otchet.json'), 'w', encoding='utf-8') as f:
