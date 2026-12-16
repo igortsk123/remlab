@@ -792,6 +792,15 @@ def test_prosmotr_3d_ne_molchit_pri_sboe_i_ne_obryvaet_zagruzku():
     её загрузку (кэш выкладки no-store: каждая перезагрузка 3–5 МБ с нуля)."""
     js = SK.JS
     assert 'addEventListener("error"' in js and 'скачать модель' in js        # ошибка загрузки — видимая надпись и ссылка на файл
-    assert 'getContext("webgl' in js and 'выключен WebGL' in js              # нет WebGL — понятное слово, а не вечная надпись
+    assert "if(!gl)" not in js and "experimental-webgl" in js              # WebGL заранее не отбираем: решает model-viewer, проверка — только справка в надписи (TG 6216)
     assert 'e.isIntersecting?on(e.target):off(e.target)' not in js            # уход с экрана больше не рвёт загрузку
     assert 'alive.length>8' in js                                             # но живых просмотрщиков (контекстов WebGL) не больше 8
+
+
+def test_prosmotr_3d_zapasnoj_pokaz_cherez_15_s():
+    """16.12, владелец TG 6206 (Chrome, серые пустые поля): не загрузилось за 15 с или ошибка — фото товара и причина словами; распаковщик моделей — свой файл
+    рядом со страницей (не только cdn.jsdelivr.net); проверки причины не зависают (таймаут 4 с)."""
+    js = SK.JS
+    assert 'function rezerv(' in js and 'за 15 с не загрузилось' in js and ',15000)' in js
+    assert '.foto img' in js and 'скачать .glb' in js                               # фото и ссылка вместо серого поля
+    assert 'meshopt_decoder.js' in js and 'AbortSignal.timeout(4000)' in js
