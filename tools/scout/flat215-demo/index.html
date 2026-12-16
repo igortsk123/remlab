@@ -5483,12 +5483,18 @@ const rsFrame=(R,t)=>[[[[-t,-t],[R.w+t,-t],[R.w+t,R.d+t],[-t,R.d+t]],[[0,0],[R.w
 function rsGapBetween(a,b){
   const dx=Math.max(0,Math.max(a.x0,b.x0)-Math.min(a.x1,b.x1)), dy=Math.max(0,Math.max(a.y0,b.y0)-Math.min(a.y1,b.y1));
   return Math.hypot(dx,dy);}
+// Исключение из зазора (владелец, TG 5782/❓5): кровать и её прикроватная тумба стоят вплотную — зазор 10 см им не нужен, наезд по-прежнему нельзя
+const RS_OVER_PARA=10;
+const rsPara=(a,b)=>{ const r=o=>String((o&&o.role)||""); return (/^кровать/.test(r(a))&&/прикроват/.test(r(b)))||(/^кровать/.test(r(b))&&/прикроват/.test(r(a))); };
+const rsAreaBox=(a,b)=>Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
 // Годится ли место (x,y): в комнате, не в стене, до «твёрдых» соседей не ближе gap (gap<0 — соседей не считаем; ковёр — подложка)
 function rsFreeAt(it,x,y,others,walls,R,gap){
   const t={x,y,rot:it.rot,w:it.w,d:it.d,role:it.role}, b=rsBox(t);
   if(R&&(b.x0<-0.5||b.y0<-0.5||b.x1>R.w+0.5||b.y1>R.d+0.5))return false;
   if(walls&&walls.length&&rsWallHit(t,walls))return false;
-  if(gap>=0&&!rsRug(it))for(const o of others){ if(o===it||rsRug(o))continue; if(rsGapBetween(b,rsBox(o))<gap-RS_EPS)return false; }
+  if(gap>=0&&!rsRug(it))for(const o of others){ if(o===it||rsRug(o))continue; const ob=rsBox(o);
+    if(rsPara(it,o)){ if(rsAreaBox(b,ob)>RS_OVER_PARA)return false; continue; }              // пара «кровать — прикроватная тумба»: вплотную можно, наезжать нет
+    if(rsGapBetween(b,ob)<gap-RS_EPS)return false; }
   return true;}
 // Ближайшее годное место к текущему: по кругу вокруг, потом вплотную к текущему (до точности 0,05 см). null — в радиусе поиска нет
 function rsNearestFree(it,others,walls,R,gap){

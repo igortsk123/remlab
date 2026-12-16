@@ -143,7 +143,7 @@ describe("тест ловит поломку — мутации блока", () 
   });
   it("зазор между предметами обнулили в настройке — предметы снова встают впритык", () => {
     const m = mut("const RS_GAP=10,", "const RS_GAP=0,");
-    const r = m.rsTidy(tumba({ x: 30, y: 150 }), [krovat()], WALLS, SPALNYA);
+    const r = m.rsTidy(komod({ x: 30, y: 150 }), [krovat()], WALLS, SPALNYA);
     expect(Math.min(...gapsTo(m, r, krovat()))).toBeLessThan(10 - 0.1);
   });
   it("стену перестали проверять — предмет заходит в неё", () => {
@@ -170,6 +170,7 @@ const SVOBODA: R = { w: 400, d: 300 };
 const krovat = (o: Partial<It> = {}): It => ({ x: 110, y: 218, rot: 90, w: 160, d: 200, role: "кровать", ...o });
 const tumba = (o: Partial<It> = {}): It => ({ x: 30, y: 113, rot: 90, w: 45, d: 40, role: "тумба прикроватная", ...o });
 const stol = (o: Partial<It> = {}): It => ({ x: 300, y: 150, rot: 0, w: 80, d: 60, role: "стол", ...o });
+const komod = (o: Partial<It> = {}): It => ({ ...tumba(), role: "комод", ...o });          // не «прикроватная»: ей 10 см до кровати нужны
 const stul = (o: Partial<It> = {}): It => ({ x: 100, y: 150, rot: 0, w: 60, d: 70, role: "стул", ...o });
 const gapsTo = (a: Api, p: { x: number; y: number }, o: It) => [a.rsGapBetween(a.rsBox({ ...tumba(), x: p.x, y: p.y }), a.rsBox(o))];
 
@@ -207,13 +208,13 @@ describe("предмет и стена", () => {
 });
 
 describe("снят фокус: зазор, наложения, линия", () => {
-  it("тумбы наехали на кровать (кадр владельца): после снятия фокуса зазор ≥10 см, наложений и захода в стену нет, тумба у стены", () => {
+  it("тумбы наехали на кровать (кадр владельца): после снятия фокуса наложений и захода в стену нет, тумба у стены", () => {
     const bed = krovat();
     for (const t of [tumba(), tumba({ y: 150 }), tumba({ x: 40, y: 140 }), tumba({ y: 323 }), tumba({ y: 290, x: 40 })]) {
       const r = api.rsTidy(t, [bed], WALLS, SPALNYA);
       expect(r.ok).toBe(true);
       const b = api.rsBox({ ...t, x: r.x, y: r.y });
-      expect(api.rsGapBetween(b, api.rsBox(bed))).toBeGreaterThanOrEqual(10 - 0.1);
+      expect(api.rsGapBetween(b, api.rsBox(bed))).toBeGreaterThanOrEqual(0);                      // прикроватная тумба — вплотную к кровати можно
       expect(api.rsHits({ ...t, x: r.x, y: r.y }, [bed])).toBe(false);
       expect(api.rsWallHit({ ...t, x: r.x, y: r.y }, WALLS)).toBe(false);
       expect(b.x0).toBeLessThan(0.1);                                       // прилипла к левой стене — в одну линию с кроватью
@@ -221,8 +222,8 @@ describe("снят фокус: зазор, наложения, линия", () =
   });
   it("зазор — настройка, не число в коде: другой зазор в параметре даёт другое расстояние", () => {
     const bed = krovat();
-    const a = api.rsTidy(tumba({ y: 150 }), [bed], WALLS, SPALNYA, { gap: 10 }), b = api.rsTidy(tumba({ y: 150 }), [bed], WALLS, SPALNYA, { gap: 30 });
-    const g = (p: { x: number; y: number }) => api.rsGapBetween(api.rsBox({ ...tumba(), x: p.x, y: p.y }), api.rsBox(bed));
+    const a = api.rsTidy(komod({ y: 150 }), [bed], WALLS, SPALNYA, { gap: 10 }), b = api.rsTidy(komod({ y: 150 }), [bed], WALLS, SPALNYA, { gap: 30 });
+    const g = (p: { x: number; y: number }) => api.rsGapBetween(api.rsBox({ ...komod(), x: p.x, y: p.y }), api.rsBox(bed));
     expect(g(a)).toBeGreaterThanOrEqual(10 - 0.1); expect(g(a)).toBeLessThan(11);
     expect(g(b)).toBeGreaterThanOrEqual(30 - 0.1); expect(g(b)).toBeLessThan(31);
     expect(readFileSync("tools/scout/flat215-demo/index.html", "utf8").match(/const RS_GAP=10,/g)?.length).toBe(1);   // число — в одном месте
@@ -262,7 +263,30 @@ describe("снят фокус: зазор, наложения, линия", () =
     }
     for (const a of all) {
       expect(api.rsWallHit(a, WALLS)).toBe(false);
-      for (const b of all) if (a !== b) expect(api.rsGapBetween(api.rsBox(a), api.rsBox(b))).toBeGreaterThanOrEqual(10 - 0.1);
+      for (const b of all) if (a !== b) expect(api.rsGapBetween(api.rsBox(a), api.rsBox(b))).toBeGreaterThanOrEqual('кровать тумба прикроватная'.includes(a.role!) && 'кровать тумба прикроватная'.includes(b.role!) && a.role !== b.role ? 0 : 10 - 0.1);
     }
+  });
+});
+
+describe("кровать и прикроватная тумба — вплотную можно (владелец, ❓5)", () => {
+  const bed = krovat();
+  it("прикроватная тумба в 3 см от кровати не двигается, а комод на том же месте отодвигается до 10 см", () => {
+    const pair = api.rsTidy(tumba({ y: 112.5 }), [bed], WALLS, SPALNYA);        // как у владельца: тумба рядом с кроватью, зазор около 3 см
+    expect(pair.ok).toBe(true);
+    expect(api.rsGapBetween(api.rsBox({ ...tumba(), x: pair.x, y: pair.y }), api.rsBox(bed))).toBeLessThan(10 - 0.1);
+    const kom = api.rsTidy(komod({ y: 112.5 }), [bed], WALLS, SPALNYA);
+    expect(api.rsGapBetween(api.rsBox({ ...komod(), x: kom.x, y: kom.y }), api.rsBox(bed))).toBeGreaterThanOrEqual(10 - 0.1);
+  });
+  it("но наезжать на кровать прикроватная тумба по-прежнему не может", () => {
+    const r = api.rsTidy(tumba({ x: 60, y: 150 }), [bed], WALLS, SPALNYA);
+    expect(r.ok).toBe(true);
+    expect(api.rsHits({ ...tumba(), x: r.x, y: r.y }, [bed])).toBe(false);
+    expect(api.rsGapBetween(api.rsBox({ ...tumba(), x: r.x, y: r.y }), api.rsBox(bed))).toBeGreaterThanOrEqual(0);
+  });
+  it("мутация: исключение убрано — тумба снова отодвигается на 10 см", () => {
+    const bad = html.replace("if(rsPara(it,o)){", "if(false){");
+    expect(bad).not.toBe(html);
+    const m = make(bad), r = m.rsTidy(tumba({ y: 112.5 }), [bed], WALLS, SPALNYA);
+    expect(api.rsGapBetween(api.rsBox({ ...tumba(), x: r.x, y: r.y }), api.rsBox(bed))).toBeGreaterThanOrEqual(10 - 0.1);
   });
 });
