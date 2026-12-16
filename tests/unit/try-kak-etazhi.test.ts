@@ -98,7 +98,7 @@ describe("лишнее под «Планировкой» убрано, «Под�
     const plan = cut("function flatPlan(){", "\n// ЧЕРТЁЖ АГЕНТА");
     expect(plan).toContain("if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov||(trKakEtazhi()&&trCanEdit())))box.insertAdjacentHTML('beforeend',troBarHtml());");
     // подтверждать нечего — в полосе одна кнопка «Отредактировать планировку», без «Подтвердить планировку»
-    expect(cut("function troBarHtml(){", "// концы и середина проёма")).toContain("if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return");
+    expect(cut("function troBarHtml(snizu){", "// концы и середина проёма")).toContain("if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return");
     expect(plan).toContain("if(TRIAL()){const kak=trKakEtazhi(); if(kak)trObustroit(box); else{trPlanNotes(box); trPlanFurnNote(box); trPlanFurnFail(box); trPlanPometki(box); trPlanInfo(box,R);}}");
   });
 });

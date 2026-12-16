@@ -1639,6 +1639,25 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .tr-op-bar .err{color:#96601F;margin-top:6px}
 .tr-op-bar .acts{display:flex;gap:8px;margin-top:8px}.tr-op-bar .acts .btn{padding:7px 14px;font-size:14px;min-height:40px}
 .tr-op-bar .acts .btn:disabled{opacity:.45;cursor:default}
+/* «Как на этажах», правка руками (владелец TG 6097: «должна быть эта часть + оформление как на этажах»): липкая полоса СНИЗУ плана, кнопки — белые пилюли
+   с обводкой, как «Без мебели»; подписи — только на плане (метка «Стена · 1,5 м»), текстовая подсказка — лишь когда ничего не выбрано или есть отказ */
+.tr-ob{position:sticky;bottom:0;z-index:var(--z-sticky);box-sizing:border-box;width:100%;margin-top:8px;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));
+  background:var(--surface,#fff);border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07)}
+.tr-ob .st{font-size:13px;line-height:1.35;color:var(--muted);margin:0 6px 8px;padding:0;border:0;background:none}.tr-ob .st b{color:var(--ink);font-weight:600}.tr-ob .st:has(>b:empty){display:none}
+.tr-ob .err{font-size:13px;line-height:1.35;color:#96601F;margin:0 6px 8px}
+.tr-ob .rw{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center}
+.tr-ob .p{min-height:40px;padding:0 7px;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.tr-ob .p:hover:not(:disabled){border-color:#b06a4a}
+.tr-ob .p:disabled{opacity:.4;cursor:default}
+.tr-ob .p.del{color:#A1452B;border-color:#e3b3a8}
+.tr-ob .p.ic{min-width:32px;padding:0 5px;font-size:16px}
+.tr-ob .p[aria-pressed="true"]{border-color:#b06a4a;background:#f6e9e1}
+.tr-ob .p.cta{background:#b06a47;border-color:#b06a47;color:#fff}
+.tr-ob .sep{display:none}
+.tr-ob .br{display:none}
+@media(max-width:700px){.tr-ob .br{display:block;flex-basis:100%;height:0}}
+.tr-ob .tr-wall-note{margin:0 0 8px}
+@media(max-width:700px){.tr-ob .p{min-height:36px;padding:0 8px;font-size:12.5px}.tr-ob{padding-top:8px}}
 .tr-op-wrap{position:relative;width:100%}
 .tr-op-wrap svg{touch-action:none;-webkit-user-select:none;user-select:none}
 .tr-op-pop{position:absolute;z-index:calc(var(--z-sticky) + 1);display:flex;gap:6px;align-items:center;padding:6px;border-radius:999px;background:var(--surface,#fff);
@@ -2656,7 +2675,7 @@ const TRB={state:'idle', want:null, err:'', base:0};
 // правка комнаты карандашом на плане (T-20261110-36; ниже `trEditOpen`): run — пересборка комнаты идёт, fail — не легла (текст по коду)
 const TRE={state:'idle', err:''};
 // окна и двери агента на плане (T-20261110-39; ниже `troEnter`): on — режим открыт, ops — рабочая копия проёмов, sel — выбранный, pick — точка на стене
-const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null, add:'', hover:null, ask:false};
+const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null, add:'', hover:null, ask:false, hist:[], redo:[]};
 // «КАК У ПОКУПАТЕЛЯ» (T-20261110-40, владелец 10.11 TG 935): `&buyer=1` в ссылке агента — ключ не читаем, страница ровно покупательская
 // (нет «Обустроить», карандаша, «Окна и двери», подсказка «Размеры уточнит агент»); правка планировки — только с ключом
 const trBuyer=()=>/[?&]buyer=1(?:&|$)/.test(location.search);
@@ -3329,8 +3348,8 @@ function troInfo(op){
   const k=op.kind==='window'?(EN?'Window':'Окно'):op.kind==='door'?(EN?'Door':'Дверь'):(EN?'Opening':'Проём');
   return `${k} · ${Math.round(op.w)} ${EN?'cm':'см'} · ${EN?'to the corner':'до угла'} ${Math.round(gap)} ${EN?'cm':'см'}`;
 }
-function troEnter(){ if(!trCanEdit())return; troInit(); TRO.on=true; trRedraw(); }
-function troExit(){ TRO.ask=false; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
+function troEnter(){ if(!trCanEdit())return; troInit(); TRO.hist=[]; TRO.redo=[]; TRO.on=true; trRedraw(); }
+function troExit(){ TRO.ask=false; TRO.on=false; TRO.hist=[]; TRO.redo=[]; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
 // Р4: пометка «стены сдвинуты, не сохранено», «Сохранить» и «Сбросить стены» — в полосе над планом, пока несохранённый сдвиг есть (S4: сохраняется на сервере)
 function troWallNote(inMode){
   if(!TRG.ov)return ''; const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'';
@@ -3339,9 +3358,36 @@ function troWallNote(inMode){
     'Walls are moved but not saved yet. Press “Save”, then “Confirm the layout”')}</span>`+
     sv+`<button class="btn ghost" type="button" data-tr-op="wallreset"${off}>${T('Сбросить стены','Reset walls')}</button></div>`;
 }
+// ИСТОРИЯ «Назад / Вперёд» (↶ ↷): снимок рабочей копии проёмов и сдвига стен ПЕРЕД каждой правкой (потянули, удалили, добавили, сменили вид, сдвинули стену);
+// «Назад» кладёт текущее в «Вперёд», новая правка «Вперёд» очищает. Сдвиг стены меняет контуры комнат (`TRG.ov`) — тогда план пересчитывается и проёмы берутся заново
+// (стену двигают только пока проёмы не тронуты — `wall_after_ops`, поэтому снимки по обе стороны такого шага чистые)
+const troState=()=>({ops:JSON.stringify(TRO.ops), ov:JSON.stringify(TRG.ov||null)});
+function troSnap(){ TRO.hist.push(troState()); if(TRO.hist.length>60)TRO.hist.shift(); TRO.redo=[]; }
+function troRestore(sn){
+  const was=JSON.stringify(TRG.ov||null); TRG.ov=JSON.parse(sn.ov);
+  if(sn.ov!==was){tcfReplan(); troInit();} else TRO.ops=JSON.parse(sn.ops);
+  TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.ask=false; TRO.add=''; TRO.hover=null; TRO.err=''; flatPlan();
+}
+function troUndo(){ if(TRO.busy||!TRO.hist.length)return; TRO.redo.push(troState()); troRestore(TRO.hist.pop()); }
+function troRedo(){ if(TRO.busy||!TRO.redo.length)return; TRO.hist.push(troState()); troRestore(TRO.redo.pop()); }
+// полоса правки «как на этажах» (владелец TG 6097): Удалить | + Окно | + Дверь | + Проём | ↶ ↷ | Отмена | Сохранить (n) — одной липкой полосой снизу плана
+function troBarKak(n){
+  const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'', op=TRO.ops[TRO.sel], pcs=TRO.wall&&TRO.wall.piece&&!TRO.wall.delta;
+  const st=op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
+    :TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`
+    :T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане
+  const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>+ ${T({window:'Окно',door:'Дверь',opening:'Проём'}[k],{window:'Window',door:'Door',opening:'Opening'}[k])}</button>`;
+  return `<div class="tr-ob" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs?'':' disabled'}>${T('Удалить','Delete')}</button>`+add('window')+add('door')+add('opening')+`<i class="br"></i>`+
+    `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
+    `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
+    `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
+    `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
+}
 // полоса над планом: вне режима — кнопка «Окна и двери», в режиме — подсказка / подпись выбранного, ошибка, «Отмена» и «Сохранить»
-function troBarHtml(){
+function troBarHtml(snizu){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru;
+  if(TRO.on&&trKakEtazhi()&&!snizu)return '';   // «как на этажах»: в режиме правки полосу рисуем под планом (`troBarHtml(true)`), над ним её нет
   // вне режима — «Подтвердить планировку» и «Окна и двери» одной полосой; во время пересчёта — его ход (`tcfBarHtml`)
   if(!TRO.on){
     const open=trCanEdit()&&troPanels().length?`<button class="btn" type="button" data-tr-op="open">✎ ${T('Отредактировать планировку','Edit the layout')}</button>`:'';
@@ -3349,6 +3395,7 @@ function troBarHtml(){
     if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return `<div class="tr-op-open">${open}</div>`+troWallNote();
     return tcfBarHtml(open)+troWallNote();}
   const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0);
+  if(trKakEtazhi())return troBarKak(n);
   const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, дверь или окно. Тяните за середину, чтобы сдвинуть, за концы, чтобы удлинить или укоротить.',
       'Tap a wall, door or window. Drag the middle to move it, the ends to make it longer or shorter.');
@@ -3381,15 +3428,30 @@ function troOverlay(svg){
   }else if(TRO.wall){const W=TRO.wall, tf=troTf(W.panel); if(!tf)return; const w=W.wall, h=troToM(tf,troWallMid(W,W.delta));
     const a=troToM(tf,w.axis==='y'?[w.lo,w.pos+W.delta]:[w.pos+W.delta,w.lo]), b=troToM(tf,w.axis==='y'?[w.hi,w.pos+W.delta]:[w.pos+W.delta,w.hi]);
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
-    mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*5),'stroke-dasharray':`${px*10} ${px*6}`,'data-tr-wall-line':'1'});
+    const idle=trKakEtazhi()&&W.piece&&!W.delta;   // «как на этажах»: выбранный кусок — сплошной оранжевый, метка «Стена · 1,5 м», стрелки у ручки (владелец TG 6097)
+    mk('line',Object.assign({x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*(idle?7:5)),'data-tr-wall-line':'1'},idle?{'stroke-linecap':'round'}:{'stroke-dasharray':`${px*10} ${px*6}`}));
     if(W.piece&&!W.delta)[0,1].forEach(i=>{const q=troToM(tf,troPieceEndPt(W.piece,i)); mk('circle',{cx:q[0],cy:q[1],r:px*9,fill:'#fff',stroke:'#C7652B','stroke-width':px*3,'data-tr-piece-end':String(i)});});   // концы куска — «длиннее / короче»
     mk('circle',{cx:h[0],cy:h[1],r:px*11,fill:'#C7652B',stroke:'#fff','stroke-width':px*3,'data-tr-wall-h':'1'});
     // подпись — у ручки сбоку: у горизонтальной стены справа и над линией, у вертикальной справа от ручки; на имя комнаты не ложится
+    if(!idle){
     const hz=w.axis==='y', tx=mk('text',{x:h[0]+px*20,y:hz?h[1]-px*14:h[1]+px*5,'text-anchor':'start','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
       'paint-order':'stroke','data-tr-wall-lbl':'1'});
     tx.textContent=W.err?(TR_EN()?'limit':'предел'):W.delta?(W.delta>0?'+':'−')+Math.abs(W.delta)+(TR_EN()?' cm':' см'):'';   // коротко; площади и причина отказа — в полосе (`troWallInfo`)
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();
       if(vb&&vb.width&&bb.x+bb.width>vb.x+vb.width){tx.setAttribute('text-anchor','end'); tx.setAttribute('x',h[0]-px*20);}}catch(x){}   // у правого края схемы — слева от ручки
+    }else{
+      const hz=w.axis==='y';
+      const ax=hz?[0,1]:[1,0], sz=px*5, o=px*19;   // вдоль какой оси стрелки: у горизонтальной стены — вверх/вниз, у вертикальной — влево/вправо
+      [-1,1].forEach(sg=>{const c=[h[0]+ax[0]*o*sg,h[1]+ax[1]*o*sg], t=[c[0]+ax[0]*sz*sg,c[1]+ax[1]*sz*sg], q=[c[0]-ax[0]*sz*sg,c[1]-ax[1]*sz*sg], r=[ax[1]*sz,ax[0]*sz];
+        mk('path',{d:`M${t[0]} ${t[1]}L${q[0]+r[0]} ${q[1]+r[1]}L${q[0]-r[0]} ${q[1]-r[1]}Z`,fill:'#C7652B'});});
+      const top=a[1]<=b[1]?a:b, EN=TR_EN(), len=trFmt(W.piece.len/100,1)+(EN?' m':' м');
+      const bg=mk('rect',{rx:px*9,ry:px*9,fill:'#2A2F2C','data-tr-wall-tag':'1'}), tx=mk('text',{x:top[0]+px*14,y:top[1]-px*16,'text-anchor':'start','font-size':px*13,'font-weight':'600',fill:'#fff','data-tr-wall-lbl':'1'});
+      tx.textContent=(EN?'Wall · ':'Стена · ')+len;
+      try{const vb=svg.viewBox.baseVal; let bb=tx.getBBox();
+        if(vb&&vb.width&&bb.x+bb.width+px*9>vb.x+vb.width){tx.setAttribute('x',vb.x+vb.width-bb.width-px*9);}
+        if(vb&&vb.width&&bb.y-px*5<vb.y){tx.setAttribute('y',top[1]+px*26);}
+        bb=tx.getBBox(); bg.setAttribute('x',bb.x-px*9); bg.setAttribute('y',bb.y-px*4); bg.setAttribute('width',bb.width+px*18); bg.setAttribute('height',bb.height+px*8);}catch(x){}
+    }
   }else if(TRO.add){const H=TRO.hover, tf=H&&troTf(H.panel);   // режим вставки: ближайшая стена под курсором подсвечена
     if(tf){const a=troToM(tf,H.edge.a), b=troToM(tf,troAt(H.edge,H.edge.L));
       mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
@@ -3405,6 +3467,7 @@ function troPopup(wrap,svg){
   else if(pcs){const tf=troTf(pcs.panel); at=tf&&[troToM(tf,troWallMid(pcs,0)),troToM(tf,troPieceEndPt(pcs.piece,0)),troToM(tf,troPieceEndPt(pcs.piece,1))];}
   else if(TRO.pick){const tf=troTf(TRO.pick.panel), q=tf&&troToM(tf,troAt(TRO.pick.edge,TRO.pick.edge.s)); at=q&&[q];}
   if(!at)return;
+  if(trKakEtazhi()&&on&&!TRO.ask)return;   // «как на этажах»: «Удалить» — в полосе снизу; у самого проёма всплывает только вопрос «Удалить? Да / Нет»
   const m=svg.getScreenCTM(), r=wrap.getBoundingClientRect(); if(!m)return;
   // над ВЕРХНЕЙ точкой проёма (у вертикальной стены середина — между ручками: всплывашка закрыла бы верхнюю, e2e T-39 C)
   const sc=p=>{const pt=svg.createSVGPoint(); pt.x=p[0]; pt.y=p[1]; return pt.matrixTransform(m);};
@@ -3424,7 +3487,7 @@ function troPopup(wrap,svg){
   wrap.appendChild(pop);
   const half=pop.offsetWidth/2, x=Math.max(half+4,Math.min(r.width-half-4,s.x-r.left)), y=s.y-r.top;
   pop.style.left=x+'px';
-  const bb=document.querySelector('[data-tr-op-bar]'), barB=bb?bb.getBoundingClientRect().bottom:0;   // липкая полоса сверху (подсказка, «Отмена», «Сохранить») окошко не закрывает: не помещается выше неё — оно под проёмом
+  const bb=document.querySelector('.tr-op-bar[data-tr-op-bar]'), barB=bb?bb.getBoundingClientRect().bottom:0;   // липкая полоса СВЕРХУ; у полосы снизу (`.tr-ob`) верх свободен   // липкая полоса сверху (подсказка, «Отмена», «Сохранить») окошко не закрывает: не помещается выше неё — оно под проёмом
   if(y>=pop.offsetHeight+18&&s.y-pop.offsetHeight-18>=barB)pop.style.top=y+'px';
   else{let low=Math.max(...S.map(p=>p.y))+(on?12:0);                     // у верхнего края — под проёмом
     const lb=op&&svg.querySelector('[data-tr-op-lbl]');
@@ -3436,7 +3499,7 @@ function troPopup(wrap,svg){
 function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w,svg);
   const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel];
   if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
-  else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
+  else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()&&!TRO.drag?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
 function troDown(svg,e){
   if(TRO.busy)return;
@@ -3497,7 +3560,7 @@ function troPieceDelete(){
   const pn=troPanels().find(x=>x.id===W.panel), cen=pc.axis==='y'?[(pc.lo+pc.hi)/2,pc.pos]:[pc.pos,(pc.lo+pc.hi)/2], w=Math.round(pc.len);
   const e=pn&&troEdge(pn,cen,Math.min(w/2,60)); if(!e)return flatPlan();
   const c=trOpeningCheck('opening',w,e.L,TRED); if(!c.ok){TRO.err=c.why==='open_width'?'wall_piece_long':c.why; return flatPlan();}
-  const key='u'+trReqId().slice(0,12);
+  const key='u'+trReqId().slice(0,12); troSnap();
   TRO.ops[W.panel+'|'+key]={panel:W.panel, key, kind:'opening', w, edge:e, t:Math.max(w/2,Math.min(e.L-w/2,e.s)), c0:null, exterior:false, src:false, removed:false, touched:true};
   TRO.wall=null; TRO.sel=null; TRO.err=''; flatPlan();
 }
@@ -3543,7 +3606,7 @@ function troGrab(svg,e,op,h,fresh){
   const tf=troTf(op.panel), s0=TRO_sAt(svg,op,e,tf), t0=op.t, w0=Math.min(op.w,op.edge.L);
   let moved=false;
   try{svg.setPointerCapture(e.pointerId);}catch(x){}
-  const mv=ev=>{const s=TRO_sAt(svg,op,ev,tf); if(s==null)return; if(!moved&&Math.abs(s-s0)<2)return; moved=true;
+  const mv=ev=>{const s=TRO_sAt(svg,op,ev,tf); if(s==null)return; if(!moved&&Math.abs(s-s0)<2)return; if(!moved)troSnap(); moved=true;
     const L=op.edge.L, lo=t0-w0/2, hi=t0+w0/2;
     if(h==='m'){op.w=w0; op.t=Math.max(w0/2,Math.min(L-w0/2,t0+(s-s0)));}
     else{const fix=h==='a'?hi:lo, end=Math.max(0,Math.min(L,s)); let w=Math.abs(fix-end);
@@ -3567,8 +3630,8 @@ function troKind(kind){
   // Р5: смена вида и новый проём — в пределах ширины ВИДА (дверь 45–160 из plan-editor.json): за пределы — отказ и подсказка, вид не меняется
   if(op&&op.kind!==kind){const c=trOpeningCheck(kind,op.w>0?op.w:TRO_W[kind],op.edge.L,TRED); if(!c.ok){TRO.err=c.why; return flatPlan();}}
   if(!op&&TRO.pick){const e=TRO.pick.edge, c=trOpeningCheck(kind,trOpeningStd(kind,e.L,TRED),e.L,TRED); if(!c.ok){TRO.err=c.why; TRO.pick=null; return flatPlan();}}
-  if(op){if(op.kind!==kind){op.kind=kind; op.touched=true; if(!(op.w>0))op.w=TRO_W[kind];}}
-  else if(TRO.pick){const e=TRO.pick.edge, w=trOpeningStd(kind,e.L,TRED), key='u'+trReqId().slice(0,12);
+  if(op){if(op.kind!==kind){troSnap(); op.kind=kind; op.touched=true; if(!(op.w>0))op.w=TRO_W[kind];}}
+  else if(TRO.pick){troSnap();const e=TRO.pick.edge, w=trOpeningStd(kind,e.L,TRED), key='u'+trReqId().slice(0,12);
     const nw={panel:TRO.pick.panel, key, kind, w, edge:e, t:Math.max(w/2,Math.min(e.L-w/2,e.s)), c0:null, exterior:false, src:false, removed:false, touched:true};
     TRO.ops[nw.panel+'|'+key]=nw; TRO.pick=null;}
   // ВЫБОР ТИПА ЗАКРЫВАЕТ ОКОШКО (T-20261111-05 п.5, владелец TG 997: «нажимаю на окно или дверь — надо сразу закрывать»): как «Удалить» —
@@ -3593,6 +3656,7 @@ function troWallMid(W,delta){ const w=W.wall, mid=(w.lo+w.hi)/2; return w.axis==
 function troWallInfo(){
   const W=TRO.wall, EN=TR_EN(); if(!W)return '';
   if(W.err)return (TRE_TXT[W.err]||TRE_TXT._)[EN?1:0];
+  if(W.piece&&!W.delta&&trKakEtazhi())return '';   // «как на этажах»: длина — меткой «Стена · 1,5 м» на самом плане, строки подсказки нет
   if(W.piece&&!W.delta)return EN?`Piece of wall, ${Math.round(W.piece.len)} cm. Drag the middle or the ends`:`Кусок стены, ${Math.round(W.piece.len)} см. Тяните за середину или за концы`;
   if(!W.res||!W.delta)return EN?'Drag the dot across the wall (5 cm steps)':'Потяните точку поперёк стены (шаг 5 см)';
   const mp=planRoomMap(), nm=id=>String((mp[id]||{}).title||id);
@@ -3614,13 +3678,13 @@ function troWallGrab(svg,e){
 function troWallCommit(base){
   const W=TRO.wall, r=W&&W.res; if(!W)return;
   if(!r||!r.ok||!W.delta){W.err=''; W.res=null; W.delta=0; return flatPlan();}
-  const ov=TRG.ov||{rooms:{}, c:{}};
+  troSnap(); const ov=TRG.ov||{rooms:{}, c:{}};
   r.rooms.forEach(x=>{ov.rooms[x.id]={contour:x.contour, bbox:x.bbox, areaM2:x.areaM2};});
   r.moves.forEach(mv=>{const o=(base.openings||[])[mv.i]; ov.c[W.panel+'|'+(o&&typeof o.key==='string'?o.key:'s'+mv.i)]=mv.c;});
   TRG.ov=ov; TRO.wall=null; tcfReplan(); troInit(); flatPlan();
 }
 function troWallReset(){ TRG.ov=null; TRO.wall=null; TRO.err=''; tcfReplan(); if(TRO.on)troInit(); trRedraw(); }
-function troDel(){ const op=TRO.ops[TRO.sel]; TRO.ask=false; if(!op)return; op.removed=true; op.touched=true; TRO.sel=null; TRO.err=''; flatPlan(); }
+function troDel(){ const op=TRO.ops[TRO.sel]; TRO.ask=false; if(!op)return; troSnap(); op.removed=true; op.touched=true; TRO.sel=null; TRO.err=''; flatPlan(); }
 // «Сохранить»: черновиком (`draft: true`, пересчёт — по «Подтвердить планировку»), по панели, кусками ≤ 30 проёмов, у каждого куска свой
 // request_id; 502 / обрыв связи — повтор того же куска (`tcfPost`), на кнопке «Сохраняю…». Проём вернули как было — сервер снимает черновик
 // Тяга стены (S4): сперва контуры задетых комнат (`room-edit` с `contour`, сервер сам считает охват и площадь), потом проёмы — тронутые и поехавшие
@@ -3673,6 +3737,7 @@ document.addEventListener('click',e=>{
   const a=b.getAttribute('data-tr-op');
   if(a==='open')troEnter(); else if(a==='cancel'){if(!TRO.busy)troExit();} else if(a==='save')troSave(); else if(a==='del'){TRO.ask=true; flatPlan();}                       // «Удалить» — сперва вопрос (владелец TG 5812)
   else if(a==='delyes'){if(TRO.wall&&TRO.wall.piece)troPieceDelete(); else troDel();}
+  else if(a==='undo')troUndo(); else if(a==='redo')troRedo();
   else if(a==='delno'){TRO.ask=false; flatPlan();}
   else if(a==='wallreset')troWallReset();
 },true);
@@ -5335,7 +5400,8 @@ function flatPlan(){
     svg.addEventListener('pointerdown',e=>{if(e.button>0)return; e.preventDefault(); troDown(svg,e);});
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
-  if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());   // Р6: «Добавить окно / дверь / проём» — под планом
+  if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
+  if(TRIAL()&&TRO_ON&&trKakEtazhi())box.insertAdjacentHTML('beforeend',troBarHtml(true));   // липкая полоса правки — под планом (владелец TG 6097)   // Р6: «Добавить окно / дверь / проём» — под планом
   if(TRIAL()&&!trKakEtazhi())trSrcPlan(box,svg,TRO_ON);   // агент: его чертёж рядом (T-20261112-52); «как на этажах» — панелью `trEtazhiPanel`, ниже
   if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
   // проба: под планом — «ждут проверки → Обустроить» и один блок точности размеров (`trPlanInfo`: форма комнат, масштаб, «как есть»,
