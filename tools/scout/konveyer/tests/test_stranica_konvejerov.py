@@ -785,3 +785,13 @@ def test_kogda_istochnika_dopisyvaetsya_v_tu_zhe_stroku_tolko_svoemu_konvejeru(t
     k1, k3 = n['konvejery']
     assert {z['nomer']: z.get('kogda') for z, _ in SK.stroki_itogov(k1)} == {'1:2': '2026-12-14 15:47', '1:3': '2026-12-15 01:00', '1:4': None}
     assert {z['nomer']: z.get('kogda') for z, _ in SK.stroki_itogov(k3)} == {'1:5': '2026-12-14 15:47'}
+
+
+def test_prosmotr_3d_ne_molchit_pri_sboe_i_ne_obryvaet_zagruzku():
+    """16.12, владелец TG 6178–6181 «модели не грузит»: сбой сети/WebGL не должен молча оставлять «загружается…» вечно, а уход модели с экрана — обрывать
+    её загрузку (кэш выкладки no-store: каждая перезагрузка 3–5 МБ с нуля)."""
+    js = SK.JS
+    assert 'addEventListener("error"' in js and 'скачать модель' in js        # ошибка загрузки — видимая надпись и ссылка на файл
+    assert 'getContext("webgl' in js and 'выключен WebGL' in js              # нет WebGL — понятное слово, а не вечная надпись
+    assert 'e.isIntersecting?on(e.target):off(e.target)' not in js            # уход с экрана больше не рвёт загрузку
+    assert 'alive.length>8' in js                                             # но живых просмотрщиков (контекстов WebGL) не больше 8
