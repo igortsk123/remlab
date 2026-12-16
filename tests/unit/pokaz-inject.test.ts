@@ -656,6 +656,15 @@ describe("слой показа /try", () => {
     expect(c.skript).toContain("setTimeout(() => { $('izmtost').hidden = true; }, 2500)");
   });
 
+  it("план: кнопки внизу — «Комната», «Стиль», «Показывать мебель», «Изменить расстановку» (TG 5759)", () => {
+    const poryadok = (telo: string) => ['id="room"', 'id="style"', 'id="mebel"', 'id="rasst"'].map((s) => telo.indexOf(s));
+    const a = poryadok(c.telo);
+    expect(a.every((v) => v > 0)).toBe(true);
+    const poPorjadku = (v: number[]) => [...v].sort((x, y) => x - y).join() === v.join();
+    expect(poPorjadku(a)).toBe(true);
+    expect(poPorjadku(poryadok(c.telo.replace('id="room"', 'id="x"') + 'id="room"'))).toBe(false);   // мутация: «Комната» уехала в конец — тест это видит
+  });
+
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
     expect(slovar.ru.swap).toBe("Заменить в интерьере");
     expect(slovar.en.swap).toBe("Replace in interior");
