@@ -1,5 +1,5 @@
-// Карточка «Getting your tour ready» — блок «waiting» лендинга (макет v3-en-final, TG 420). Одна разметка на три места:
-// неподвижный образец на `/try` (`LandingWaiting`), живое ожидание на `/try/<id>` (`TrialStatus`) и «готово» перед
+// Карточка «Getting your tour ready» (макет v3-en-final, TG 420). Одна разметка на два места (образец на лендинге убран 16.12.2026):
+// живое ожидание на `/try/<id>` (`TrialStatus`) и «готово» перед
 // переходом в тур (`TrialResult`). Тексты — по языку страницы (`lib/trial/i18n.ts`, `wait`).
 
 import type { ReactNode } from "react";

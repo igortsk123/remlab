@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrialJobView } from "@/contracts/trial";
 import { ETAZHI_TITLES, etazhiTitle, pauseOf, progressOf, stepsOf, workAt, workSec, type JobLike } from "@/lib/trial/steps";
-import { landingText } from "@/components/trial/landing-text";
 import { textOf } from "@/lib/trial/i18n";
 
 // T-try-taimer-shagi (владелец 29.11, TG 2361): таймер /try считает только время работы системы (загрузка → таблица, «Далее» → итог);
@@ -232,14 +231,8 @@ describe("шаги: по делу системы, только реально б
 });
 
 describe("один источник текстов шагов и подписи", () => {
-  it("образец на лендинге берёт названия из steps.ts: двух разных списков нет", () => {
-    for (const lang of ["ru", "en"] as const) {
-      const subs = landingText(lang).waiting.subs;
-      expect(Object.keys(subs).every((k) => k in ETAZHI_TITLES)).toBe(true);
-      expect(landingText(lang).waiting).not.toHaveProperty("steps");
-      expect(etazhiTitle("check", lang)).toBe(ETAZHI_TITLES.check[lang]);
-      expect(subs).not.toHaveProperty("table");
-    }
+  it("названия шагов — из steps.ts (образца на лендинге больше нет, список один)", () => {
+    for (const lang of ["ru", "en"] as const) expect(etazhiTitle("check", lang)).toBe(ETAZHI_TITLES.check[lang]);
   });
 
   it("подпись таймера — честная, не «с загрузки»", () => {

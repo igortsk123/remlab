@@ -30,7 +30,7 @@ export const trialQueueMax = (env = process.env) => envInt(env.TRIAL_QUEUE_MAX, 
 /** Результат — 30 дней (потом 410). */
 export const trialResultDays = (env = process.env) => envInt(env.TRIAL_RESULT_RETENTION_DAYS, 30, 365);
 /** Исходный файл — столько же, сколько тур: 30 дней после финального статуса (владелец 10.11, TG 744: «в течение месяца человек может
- *  поправить план»; FAQ `components/trial/landing-text.ts`). `TRIAL_FILE_RETENTION_HOURS` — только короче (диагностика), не дольше тура. */
+ *  поправить план»; до 16.12.2026 — и в FAQ лендинга). `TRIAL_FILE_RETENTION_HOURS` — только короче (диагностика), не дольше тура. */
 export const trialFileHours = (env = process.env) => {
   const tour = trialResultDays(env) * 24;
   return envInt(env.TRIAL_FILE_RETENTION_HOURS, tour, tour);
