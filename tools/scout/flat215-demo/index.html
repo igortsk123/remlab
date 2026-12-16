@@ -14349,6 +14349,7 @@ const TRY_PLURAL={'стул':'стулья','кресло':'кресла','пу�
    ЗАПАСНОЙ ПУТЬ: нет WebGL, программный рендер, кадр дольше 120 мс (p95 после разогрева) или потерян видеоконтекст —
    живую сцену не показываем, остаётся старое фото с полосой «Посмотреть фото с изменениями» (как до demo-01). */
 // `?live=0` — выключить (сравнить с прежним поведением), `?live=force` — включить и на программном рендере (проверки).
+const LIVE_SHELL=/[?&]embed=1(?:&|$)/.test(location.search)||!!window.__POKAZ;   // страница внутри оболочки показа (рамка): оболочка сама говорит «Загружаем…», 3D не гасим по медленному кадру на телефоне
 const LIVE={ok:/[?&]live=0(?:&|$)/.test(location.search)?false:null, force:/[?&]live=force(?:&|$)/.test(location.search),
   scene:null, canvas:null, badge:null, loading:null, why:'', losses:[], lostAt:0, restoreT:0, restoring:false};
 // ПОЗА КАДРА: эскиз, снятый прежней позой камеры, устарел, даже если расстановка та же (номер состояния камеры не включает,
@@ -14476,14 +14477,15 @@ async function livePrefetch(){
     catch(e){ if(ctl.signal.aborted)PRE.n.abort++; else PRE.n.fail++; } } };
   await Promise.all(Array.from({length:Math.min(isTouchUI()?2:3,q.length)},one));
   if(PRE.ctl===ctl){PRE.ctl=null; PRE.key='';}
-  mcSoon();                                      // оболочка и модели этой комнаты есть — дальше по очереди остальные комнаты (Z2)
 }
 // МОДЕЛИ НА УСТРОЙСТВЕ (Z2, владелец TG 5973–5976, 16.12): файлы моделей (`.glb` с `?v=` — отпечаток исходника) кладём в Cache API
 // (`remlab-rt-v1`): обновил страницу — не качаем заново (браузерный кэш на телефоне невелик и сбрасывается); «Интерьер» и «3D вид»
 // берут один и тот же файл (оба грузят через `fetch`, обёртка ниже отдаёт его с устройства). Модель изменили — адрес с другим `?v=`:
 // прежняя запись того же файла снимается. Нет места / нет Cache API — молча качаем как раньше. Только сеть и диск: холста и
 // видеоконтекста тут нет, разбор в сцену — как всегда, при открытии комнаты
-const MC={name:'remlab-rt-v1', ok:typeof caches==='object'&&!!caches&&typeof caches.open==='function', hit:0, miss:0, put:0, fail:0, bytes:0,
+// iPhone/iPad (Safari, любой браузер на iOS): Cache API и очередь здесь НЕ включаем — на устройстве не проверены, а ложная заглушка «3D не открывается» хуже повторной загрузки (владелец TG 6023, 16.12)
+const MC_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const MC={name:'remlab-rt-v1', ok:typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&!MC_IOS, hit:0, miss:0, put:0, fail:0, bytes:0,
   done:new Set(), running:false, t:0, state:'', rooms:[]};
 function mcMine(u){ try{ const x=new URL(u,location.href); return x.origin===location.origin&&/\.glb$/.test(x.pathname)&&x.searchParams.has('v'); }catch(e){ return false; } }
 function mcStale(c,abs){ const x=new URL(abs);
@@ -14517,6 +14519,7 @@ const mcSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
 const mcIdle=()=>new Promise(ok=>{ if(window.requestIdleCallback)requestIdleCallback(()=>ok(),{timeout:1500}); else setTimeout(ok,200); });
 async function mcQueue(){
   if(!MC.ok||MC.running||!D||LIVE.ok===false)return;
+  if(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming'){mcSoon(); return;}   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
   const c=navigator.connection; if(c&&(c.saveData||/(^|slow-)2g$/.test(c.effectiveType||'')))return;   // экономия трафика / 2g — ничего заранее
   const soft=liveSoftGL(); if(soft&&!LIVE.force)return;
   MC.running=true; MC.state='run';
@@ -14525,6 +14528,7 @@ async function mcQueue(){
     const M=await sceneModule(); if(!M.sceneAssetUrls){MC.state='no-engine'; return;}
     const rt=await rtMeshes();
     for(const j of mcRoomJobs()){
+      await mcIdle();                                   // расчёт адресов комнаты — тоже в паузе, не посреди кадра
       let a; try{ a=M.sceneAssetUrls({room:trRoom3d(j.room), items:j.items, decor:j.decor, base:location.href, runtimeMeshes:rt,
         lite:isTouchUI()||soft||!!(LIVE.probe&&LIVE.probe.lite), floor:devFloor()||undefined, wall:devWall()||undefined, style:j.style}); }catch(e){ continue; }
       const q=[...a.meshes, ...a.shell].filter(u=>!MC.done.has(u)); MC.rooms.push(j.id);
@@ -14612,7 +14616,8 @@ function liveEngine(){
         if(pr.p95Ms>120){sc2.dispose(); liveOff('медленный кадр '+Math.round(pr.p95Ms)+' мс (лёгкий режим)'); return null;}
         return liveReady(sc2,cv2,room);
       }
-      if(!LIVE.force&&(pr.software||pr.p95Ms>120)){sc.dispose(); liveOff(pr.software?'программный рендер':'медленный кадр '+Math.round(pr.p95Ms)+' мс'); return null;}
+      if(!LIVE.force&&(pr.software||(pr.p95Ms>120&&!(LIVE_SHELL&&isTouchUI())))){   // телефон в оболочке показа: медленный кадр — не отказ, а «Загружаем…»; заглушка только без WebGL, при потере контекста и программном рендере (TG 6023)
+        sc.dispose(); liveOff(pr.software?'программный рендер':'медленный кадр '+Math.round(pr.p95Ms)+' мс'); return null;}
       return liveReady(sc,cv,room);
     }catch(e){
       if(sc&&sc._lost){try{sc.dispose();}catch(_){} return null;}   // сборка упала из-за потерянного контекста — соберём заново

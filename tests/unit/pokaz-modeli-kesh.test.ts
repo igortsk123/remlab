@@ -10,7 +10,7 @@ const BLOCK = html.slice(a, b);
 const css = readFileSync("tools/etazhi-stranica/pokaz.css", "utf8");
 
 type Room = { id: string; title_ru?: string };
-type Opt = { rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; putFails?: boolean; soft?: boolean; force?: boolean };
+type Opt = { ready?: boolean; ios?: boolean; rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; putFails?: boolean; soft?: boolean; force?: boolean };
 
 function stand(o: Opt = {}) {
   const store = new Map<string, Response>();
@@ -27,10 +27,10 @@ function stand(o: Opt = {}) {
   const rooms = o.rooms ?? [{ id: "kitchen" }, { id: "kids", title_ru: "Детская" }, { id: "living", title_ru: "Гостиная" }, { id: "bedroom", title_ru: "Спальня" }];
   const variants = rooms.map((r) => ({ id: "v-" + r.id, room_id: r.id, items: [{ role: r.id }], decor: [] }));
   const geo: Record<string, Room> = Object.fromEntries(rooms.map((r) => [r.id, r]));
-  const LIVE = { ok: null as boolean | null, force: !!o.force, state: o.state ?? "", probe: null };
+  const LIVE = { ok: (o.ready === false ? null : true) as boolean | null, scene: o.ready === false ? null : {}, force: !!o.force, state: o.state ?? "", probe: null };
   const env = {
     window: win, caches: o.noCaches ? undefined : { open: async () => cache }, location: { href: "https://x.test/test/try-pokaz/t/", origin: "https://x.test" },
-    navigator: { connection: o.saveData ? { saveData: true } : undefined }, LIVE, D: { rooms_geo: geo },
+    MC_IOS: !!o.ios, navigator: { connection: o.saveData ? { saveData: true } : undefined }, LIVE, D: { rooms_geo: geo },
     liveSoftGL: () => !!o.soft, isTouchUI: () => !!o.touch,
     sceneModule: async () => ({ sceneAssetUrls: ({ room }: { room: Room }) => { asked.push(room.id); return { meshes: [`/test/try-pokaz/rt/${room.id}.glb?v=1`, `/test/try-pokaz/rt/${room.id}-lite.glb?v=1`], shell: [`/vendor/${room.id}.webp`] }; } }),
     rtMeshes: async () => ({}), catalogVariants: () => variants, roomIdOf: (v: { room_id: string }) => v.room_id, roomGeoOf: (v: { room_id: string }) => geo[v.room_id],
@@ -128,9 +128,31 @@ describe("модели на устройстве: защита от возвра
   it("блок не строит сцену и не создаёт видеоконтекст — только сеть и диск", () => {
     for (const bad of ["createDemoScene", "getContext", "WebGL", "document.createElement", "iframe"]) expect(BLOCK).not.toContain(bad);
   });
-  it("очередь стартует после готовой сцены и после докачки комнаты в «Фото» тура, не раньше", () => {
+  it("очередь стартует только после готовой сцены (liveReady) и не из «Фото» тура: пока строится и мерится кадр, процессор и канал — сцене (iPhone, TG 6023)", () => {
     expect(html).toMatch(/function liveReady\(sc,cv,room\)\{\n  mcSoon\(\);/);
-    expect(html).toMatch(/PRE\.key='';\}\n  mcSoon\(\);/);
+    const lp = html.slice(html.indexOf("async function livePrefetch()"), html.indexOf("const MC={name"));
+    expect(lp).not.toContain("mcSoon");
+  });
+  it("iPhone/iPad: Cache API и очередь выключены (на устройстве не проверены); везде, кроме них, — включены", () => {
+    const s = html.match(/const MC_IOS=.*;/)![0];
+    const ios = (ua: string, platform = "", pts = 0) => new Function("navigator", `${s}; return MC_IOS;`)({ userAgent: ua, platform, maxTouchPoints: pts }) as boolean;
+    expect(ios("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1")).toBe(true);
+    expect(ios("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)")).toBe(true);
+    expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 5)).toBe(true);   // iPad в режиме «настольного сайта»
+    expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 0)).toBe(false);
+    expect(ios("Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile")).toBe(false);
+    expect(html).toContain("typeof caches.open==='function'&&!MC_IOS");
+    const s1 = stand({ ios: true }); expect(s1.MC.ok).toBe(false); expect(s1.win.__mcWrapped).toBeUndefined();
+  });
+  it("сцена не готова (строится, проба кадра) — очередь не стартует и сети не трогает", async () => {
+    vi.useFakeTimers();
+    const s = stand({ ready: false }); const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(1000); await p;
+    expect(s.net).toHaveLength(0); expect(s.asked).toHaveLength(0);
+  });
+  it("3D на телефоне в оболочке показа гасится только без WebGL/при потере контекста/на программном рендере; «медленный кадр» — не отказ", () => {
+    expect(html).toMatch(/const LIVE_SHELL=\/\[\?&\]embed=1\(\?:&\|\$\)\/\.test\(location\.search\)\|\|!!window\.__POKAZ;/);
+    expect(html).toContain("if(!LIVE.force&&(pr.software||(pr.p95Ms>120&&!(LIVE_SHELL&&isTouchUI())))){");
+    expect(html).toContain("if(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming'){mcSoon(); return;}");
   });
   it("«Загружаем…» поверх вида не ловит нажатия: вкладки и «Заменить» работают, «Повторить» — тоже", () => {
     expect(css).toMatch(/\.gruz\{pointer-events:none\}/);
