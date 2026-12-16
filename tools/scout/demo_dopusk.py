@@ -266,7 +266,7 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
     """Меняет `data['variants']` и `state`; → ({(sid, sha): карточка «ждёт глаза»}, строки журнала)."""
     before = {v.get('id'): v for v in (prev or {}).get('variants') or []}
     fresh = _fresh_prices(data)
-    waiting, lines, hidden = {}, [], {}
+    waiting, lines = {}, []
     for i, v in enumerate(data.get('variants') or []):
         vid = v.get('id')
         bad = bad_items(v, allowed, rejected, sha_of)
@@ -316,23 +316,20 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
                     lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: место пустое')
                 else:
                     lines.append(f'DIGEST:!/demo {vid}: {x.get("role")} {sid} — {reason}, замены из допущенных нет: стоит, нужен глаз')
-        # ГОСТИНАЯ БЕЗ ДИВАНА не показывается (otvet-63 §1): сняли, а замены нет → стиль скрыт до замены, как у ворот артефактов.
-        # Такой набор и не запоминаем: иначе следующей ночью он сошёл бы за «последний допущенный» и вышел пустым
+        # НИ ОДИН НАБОР НЕ СКРЫВАЕТСЯ (владелец TG 5697, директор 16.12; отменяет otvet-63 §1 / d88489674): сняли диван, а замены нет → набор
+        # выходит с пустым местом и строкой ❗ в обходе; новая модель встанет, когда станет «годен». Такой набор не запоминаем: иначе следующей
+        # ночью он сошёл бы за «последний допущенный» и диван с его местом пропал бы насовсем
         lost = (v.get('room_id') or 'living') == 'living' and any(has_sofa(o) for o in olds + [v]) and not has_sofa(base)
         if lost:
-            hidden[vid] = '; '.join(dict.fromkeys(f'диван {x["sku"].get("sid")} — {why}, замены из допущенных нет' for o in olds + [v]
-                                    for _, x, why in bad_items(o, allowed, rejected, sha_of) if x.get('role') == 'диван'))[:300]
+            lines.append(f'DIGEST:!/demo {vid}: гостиная «{v.get("style")}» без дивана — выходит с пустым местом до замены: '
+                         + '; '.join(dict.fromkeys(f'диван {x["sku"].get("sid")} — {why}' for o in olds + [v]
+                                                   for _, x, why in bad_items(o, allowed, rejected, sha_of) if x.get('role') == 'диван'))[:300])
         elif not bad_items(base, allowed, rejected, sha_of):
             state[vid] = copy.deepcopy(base)
         data['variants'][i] = base
         what = '; '.join(f'{x.get("role")} {x["sku"].get("sid")} — {why}' for _, x, why in bad)
         kept = 'набор прежний' if olds else 'прежнего набора нет, предметы сняты'
         lines.append(f'WARN:demo_dopusk: {vid} — {kept}: {what}')
-    for v in [v for v in data.get('variants') or [] if v.get('id') in hidden]:
-        data.setdefault('incomplete_styles', []).append({'style': v.get('style'), 'missing': [], 'artifacts': [hidden[v['id']]]})
-        lines.append(f'DIGEST:!/demo {v["id"]}: стиль «{v.get("style")}» скрыт до замены дивана — {hidden[v["id"]]}')
-    if hidden:
-        data['variants'] = [v for v in data['variants'] if v.get('id') not in hidden]
     return waiting, lines
 
 
