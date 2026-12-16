@@ -2,7 +2,10 @@
 """/try: Opus по API через шлюз Vercel вместо подписки — по рубильнику (T-20261214-landing, владелец TG 3100/3102/3104).
 
 Рубильник — файл ~/.config/remlab/trial-opus-put: `api` — читать по API (платно), всё остальное и отсутствие файла — по подписке, как было.
-Читается при каждом задании: переключение без правки кода и без перезапуска. Сам при нехватке лимита API НЕ включается.
+Читается при каждом задании: переключение без правки кода и без перезапуска.
+С 16.12 (T-20261215-try-api, владелец TG 3624/3625) API включается и САМ, когда свободной учётки подписки нет (`uchetki.net_uchetok`: не ответила ни одна / у всех нет запаса):
+на старте задания (`otmetit_zadanie`), на воротах очереди и пула, и на каждом вызове (`uchetki.main_claude`); владельцу — сообщение в Telegram не чаще раза в час (`tg_money.perehod`).
+Учётка освободилась — следующее задание/вызов идёт по подписке. Выключить: `bez_uchetok: false` в rules/api-opus.json или env TRIAL_OPUS_BEZ_UCHETOK=0.
 
   python3 tools/floorplan/api_opus.py            # что сейчас
   python3 tools/floorplan/api_opus.py api        # включить API
@@ -55,10 +58,58 @@ def put(env=os.environ) -> str:
 
 
 def otmetit_zadanie(env, job_id: str) -> str:
-    """Пометить окружение процесса задания: каким путём читать и чьи это траты. Дальше его наследуют агент, агент фоном и обёртки."""
+    """Пометить окружение процесса задания: каким путём читать и чьи это траты. Дальше его наследуют агент, агент фоном и обёртки.
+    Рубильник не `api`, но учётки нет (ни одна не ответила / у всех нет запаса) — задание идёт по API само, владельцу сообщение (T-20261215-try-api, TG 3624/3625);
+    метка `TRIAL_OPUS_AVTO` — «не рубильник, а нехватка учётки». Учётка освободилась — следующее задание пойдёт по подписке."""
     env['TRIAL_OPUS_PUT'] = put(env)
     env['TRIAL_OPUS_ZADANIE'] = str(job_id)
+    if env['TRIAL_OPUS_PUT'] != 'api' and avto_vkl(env):
+        why = net_uchetok()
+        if why:
+            env['TRIAL_OPUS_PUT'] = 'api'
+            env['TRIAL_OPUS_AVTO'] = '1'
+            _zhurnal_perehoda(why, 'задание %s' % job_id)
+            soobshchit_perehod(why, env)
     return env['TRIAL_OPUS_PUT']
+
+
+def avto_vkl(env=os.environ) -> bool:
+    """Переход на API при нехватке учётки включён: `bez_uchetok` в rules/api-opus.json (по умолчанию да); env TRIAL_OPUS_BEZ_UCHETOK=0 — выключить, не правя файл."""
+    if str(env.get('TRIAL_OPUS_BEZ_UCHETOK', '')).strip().lower() in ('0', 'off', 'net'):
+        return False
+    return bool(rules().get('bez_uchetok', True))
+
+
+def net_uchetok() -> str | None:
+    """Причина «свободной учётки нет» или None. Любой сбой опроса — None (по подписке, как было): платный путь сам по догадке не включаем."""
+    try:
+        import uchetki
+        return uchetki.net_uchetok()
+    except Exception:  # noqa: BLE001 — опрос учёток не должен ронять задание
+        return None
+
+
+def mozhno_bez_uchetok(argv: list, env=os.environ) -> bool:
+    """Вызов `claude -p` можно отдать шлюзу, когда учётки нет: это задание /try (метка `TRIAL_OPUS_ZADANIE`, её у экзаменов и мерок нет) и наша модель."""
+    return avto_vkl(env) and bool(env.get('TRIAL_OPUS_ZADANIE')) and '-p' in argv and _arg(argv, '--model') == rules()['model']
+
+
+def _zhurnal_perehoda(why: str, kto: str) -> None:
+    try:
+        import uchetki
+        uchetki.journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'кто': kto, 'ошибка': why})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def soobshchit_perehod(why: str, env=os.environ) -> str:
+    """Сообщение владельцу в Telegram (бот трат, не чаще раза в час). Ничего не бросает: сообщение — добавка, не условие чтения."""
+    try:
+        import tg_money
+        return tg_money.perehod(why, env)
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write('api_opus: сообщение о переходе не ушло: %s\n' % type(e).__name__)
+        return 'sboj'
 
 
 def v_zadanii_api(env=os.environ) -> bool:
@@ -247,7 +298,11 @@ def main_claude(argv: list) -> int:
     if '-p' not in argv:
         print('api-vercel (%s)' % rules()['model_shlyuza'])
         return 0
-    rc, out, err = vyzov(argv, sys.stdin.buffer.read().decode('utf-8'))
+    return otdat(*vyzov(argv, sys.stdin.buffer.read().decode('utf-8')))
+
+
+def otdat(rc: int, out: str, err: str) -> int:
+    """Ответ вызова — в stdout/stderr процесса, как это делает `claude`."""
     sys.stdout.buffer.write(out.encode('utf-8'))
     sys.stdout.buffer.flush()
     sys.stderr.write(err)

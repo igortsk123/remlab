@@ -46,14 +46,25 @@ def _srok_perezamera_v_testah():
 def _rubilnik_podpiska(tmp_path_factory):
     """Рубильник «подписка / API», журнал трат и ключ бота в тестах — свои пустые: включённый владельцем API и боевой бот тестов не касаются."""
     d = tmp_path_factory.getbasetemp() / 'bez-rubilnika'
-    was = {k: os.environ.get(k) for k in ('TRIAL_OPUS_PUT_FILE', 'TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_API_DIR', 'REMLABMONEY_ENV_FILE')}
+    was = {k: os.environ.get(k) for k in ('TRIAL_OPUS_PUT_FILE', 'TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_OPUS_AVTO', 'TRIAL_OPUS_BEZ_UCHETOK', 'TRIAL_API_DIR',
+                                                   'REMLABMONEY_ENV_FILE')}
     os.environ.update(TRIAL_OPUS_PUT_FILE=str(d / 'net-fajla'), TRIAL_API_DIR=str(d / 'traty'),
                       REMLABMONEY_ENV_FILE=str(d / 'net-tokena'))   # тест не тронет боевого бота
-    os.environ.pop('TRIAL_OPUS_PUT', None)
-    os.environ.pop('TRIAL_OPUS_ZADANIE', None)
+    for k in ('TRIAL_OPUS_PUT', 'TRIAL_OPUS_ZADANIE', 'TRIAL_OPUS_AVTO', 'TRIAL_OPUS_BEZ_UCHETOK'):
+        os.environ.pop(k, None)
+    # «Есть ли свободная учётка» (`uchetki.net_uchetok`) в тестах не спрашивает ssh-счётчики боевых машин: по умолчанию «есть» (None). Тест перехода на API подменяет сам.
+    # Не через `monkeypatch` — см. `_bez_zhivoj_bazy_korobok`: тест вправе звать `monkeypatch.undo()`.
+    d_fp = str(ROOT / 'tools' / 'floorplan')
+    if d_fp not in sys.path:
+        sys.path.insert(0, d_fp)
+    import uchetki
+    net_was = uchetki.net_uchetok
+    uchetki.net_uchetok = lambda *a, **k: None
+    uchetki.net_uchetok.__wrapped__ = net_was                # боевая функция — тесту, который проверяет именно её (test_api_opus)
     try:
         yield
     finally:
+        uchetki.net_uchetok = net_was
         for k, v in was.items():
             if v is None:
                 os.environ.pop(k, None)

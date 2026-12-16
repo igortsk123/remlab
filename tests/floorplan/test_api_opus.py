@@ -316,3 +316,161 @@ def test_bez_tokena_tishina(tmp_path, env):
 
 def test_pod_pytest_boevogo_bota_net():
     assert TM.token() is None                                # фикстура _rubilnik_podpiska уводит файл ключа в пустоту
+
+
+# ── нет учётки — шлюз Vercel сам (T-20261215-try-api, владелец TG 3624/3625) ────────────────────────────────
+
+NET = 'ни у одной учётки нет запаса (pakardev — 5 ч 100 %)'
+
+
+def podpischik(bot, chat=5):
+    st = TM.sostoyanie(bot)
+    st['chats'] = [chat]
+    TM.sohranit(st, bot)
+
+
+def test_soobshchenie_o_perehode_raz_v_chas_s_rashodom(bot):
+    podpischik(bot)
+    A.zapisat({'vid': 'vyzov', 'zadanie': 'J0', 'usd': 0.25, 'ok': True}, bot)
+    t = Tg()
+    kw = dict(opener=t, key_get=lambda: None)
+    now = A.stroki_trat(bot)[0]['t'] + 100
+    assert TM.perehod(NET, bot, now, **kw) == 'otpravleno'
+    assert TM.perehod(NET, bot, now + 60, **kw) == 'rano' and TM.perehod(NET, bot, now + 3599, **kw) == 'rano'
+    assert len(t.sent) == 1
+    text = t.sent[0][1]
+    assert text.startswith('/try: учёток нет — включён шлюз Vercel') and NET in text and 'за сутки $0.25 (запросов: 1), всего $0.25' in text
+    assert TOK not in text and KEY not in text
+    assert TM.perehod(NET, bot, now + 3601, **kw) == 'otpravleno' and len(t.sent) == 2        # через час — снова
+
+
+def test_soobshchenie_o_perehode_bez_bota_podpischikov_i_pri_sboe(tmp_path, bot):
+    t = Tg()
+    kw = dict(opener=t, key_get=lambda: None)
+    assert TM.perehod(NET, dict(bot, REMLABMONEY_ENV_FILE=str(tmp_path / 'net')), 1e9, **kw) == 'net_bota'
+    assert TM.perehod(NET, bot, 1e9, **kw) == 'nikomu' and not t.sent
+    podpischik(bot, chat=7)
+    bad = Tg(blocked=[7])
+    assert TM.perehod(NET, bot, 1e9, opener=bad, key_get=lambda: None) == 'sboj'          # не дошло: час не потрачен
+    assert TM.perehod(NET, bot, 1e9 + 100, opener=t, key_get=lambda: None) == 'rano'            # но и не чаще чем раз в 5 минут
+    assert TM.perehod(NET, bot, 1e9 + 301, opener=t, key_get=lambda: None) == 'otpravleno' and len(t.sent) == 1
+
+
+def test_net_uchetok_pick(monkeypatch):
+    real = U.net_uchetok.__wrapped__
+    monkeypatch.setattr(U, 'pick', lambda *a, **k: {'blocked': False, 'skipped': {}})
+    assert real() is None
+    monkeypatch.setattr(U, 'pick', lambda *a, **k: {'blocked': True, 'skipped': {'pakardev': '5 ч 100 %', 'common': 'неделя 100 %'}})
+    assert 'pakardev — 5 ч 100 %' in real() and 'common — неделя 100 %' in real()
+    monkeypatch.setattr(U, 'pick', lambda *a, **k: (_ for _ in ()).throw(U.NoAccount('ни одна учётка не ответила')))
+    assert real() == 'ни одна учётка не ответила'
+
+
+@pytest.fixture
+def perehod(monkeypatch, tmp_path):
+    """Задание /try без рубильника; сообщение о переходе записывается, журнал выбора — в tmp."""
+    monkeypatch.setenv('UCHETKI_LOG', str(tmp_path / 'uchetki.jsonl'))
+    monkeypatch.setenv('TRIAL_OPUS_ZADANIE', 'J1')
+    said: list = []
+    monkeypatch.setattr(A, 'soobshchit_perehod', lambda why, env=None: said.append(why))
+    return said
+
+
+def vyzov_stub(monkeypatch, rc=0, out='API-OTVET\n'):
+    got = []
+    monkeypatch.setattr(A, 'vyzov', lambda a, d, *x, **k: got.append((a, d)) or (rc, out, ''))
+    return got
+
+
+def stdin(monkeypatch, text):
+    monkeypatch.setattr(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(text.encode('utf-8'))))
+
+
+@pytest.mark.parametrize('otvet', [U.OTVET_NET_ZAPASA + ' (pakardev — 5 ч 100 %)', U.OTVET_NET_UCHETKI + ' — ни одна учётка не ответила'])
+def test_net_uchetki_vyzov_idet_na_api_i_soobshchenie_odin_raz(monkeypatch, capsys, tmp_path, perehod, otvet):
+    stdin(monkeypatch, data())
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (1, json.dumps({'type': 'result', 'is_error': True, 'result': otvet}) + '\n', 'why'))
+    got = vyzov_stub(monkeypatch)
+    assert U.main_claude(argv()) == 0
+    assert capsys.readouterr().out == 'API-OTVET\n' and got == [(argv(), data())]                 # тот же вход, что ушёл бы в claude
+    assert perehod == [otvet]
+    log = [json.loads(ln) for ln in (tmp_path / 'uchetki.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert log[-1]['итог'] == 'нет учётки — шлюз Vercel' and log[-1]['ошибка'] == otvet
+
+
+def test_net_uchetki_noaccount_tozhe_na_api(monkeypatch, capsys, perehod):
+    stdin(monkeypatch, data())
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (_ for _ in ()).throw(U.NoAccount('файл правил учёток не читается')))
+    vyzov_stub(monkeypatch)
+    assert U.main_claude(argv()) == 0 and capsys.readouterr().out == 'API-OTVET\n' and perehod == ['файл правил учёток не читается']
+
+
+def test_uchetka_est_api_ne_trogaem(monkeypatch, capsys, perehod):
+    stdin(monkeypatch, data())
+    ok = json.dumps({'type': 'result', 'is_error': False, 'result': 'готово'}) + '\n'
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (0, ok, ''))
+    monkeypatch.setattr(A, 'vyzov', lambda *a, **k: (_ for _ in ()).throw(AssertionError('шлюз не зовём')))
+    assert U.main_claude(argv()) == 0 and capsys.readouterr().out == ok and perehod == []
+    # обычный отказ по лимиту одной учётки (перебор уже был внутри run_claude) — не «учётки нет»: как раньше
+    lim = json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit reached'}) + '\n'
+    stdin(monkeypatch, data())
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (1, lim, ''))
+    assert U.main_claude(argv()) == 1 and perehod == []
+
+
+def test_net_uchetki_ne_zadanie_try_ili_chuzhaya_model_ne_platim(monkeypatch, capsys, perehod):
+    net = json.dumps({'type': 'result', 'is_error': True, 'result': U.OTVET_NET_ZAPASA + ' (x)'}) + '\n'
+    monkeypatch.setattr(U, 'run_claude', lambda a, d: (1, net, 'x'))
+    monkeypatch.setattr(A, 'vyzov', lambda *a, **k: (_ for _ in ()).throw(AssertionError('платно нельзя')))
+    monkeypatch.delenv('TRIAL_OPUS_ZADANIE')                                    # экзамен/мерка: пометки задания нет
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) == 1 and capsys.readouterr().out == net
+    monkeypatch.setenv('TRIAL_OPUS_ZADANIE', 'J1')
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv('claude-fable-5-2')) == 1                         # другую модель по API не подменяем
+    monkeypatch.setenv('TRIAL_OPUS_BEZ_UCHETOK', '0')                           # выключено
+    stdin(monkeypatch, data())
+    assert U.main_claude(argv()) == 1 and perehod == []
+
+
+def test_zadanie_bez_uchetki_na_starte_idet_na_api_a_s_uchetkoj_na_podpiske(monkeypatch, tmp_path, perehod):
+    e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put')}
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: NET)
+    assert A.otmetit_zadanie(e, 'J7') == 'api' and e['TRIAL_OPUS_PUT'] == 'api' and e['TRIAL_OPUS_AVTO'] == '1' and perehod == [NET]
+    assert A.beret_na_sebya(argv(), e)                                          # дальше весь путь задания — как при рубильнике «api»
+    e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put'), 'TRIAL_OPUS_BEZ_UCHETOK': '0'}
+    assert A.otmetit_zadanie(e, 'J8') == 'podpiska' and 'TRIAL_OPUS_AVTO' not in e   # выключено
+    e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put')}
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: None)                 # учётка освободилась — подписка, сообщения нет
+    assert A.otmetit_zadanie(e, 'J9') == 'podpiska' and 'TRIAL_OPUS_AVTO' not in e and len(perehod) == 1
+    (tmp_path / 'put').write_text('api', encoding='utf-8')                      # рубильник «api» — как был, без опроса учёток и без сообщения
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: (_ for _ in ()).throw(AssertionError('не спрашиваем')))
+    e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put')}
+    assert A.otmetit_zadanie(e, 'J10') == 'api' and 'TRIAL_OPUS_AVTO' not in e and len(perehod) == 1
+
+
+def test_sboj_oprosa_uchetok_ne_vklyuchaet_platnoe(monkeypatch, tmp_path):
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('ssh')))
+    e = {'TRIAL_OPUS_PUT_FILE': str(tmp_path / 'put')}
+    assert A.otmetit_zadanie(e, 'J1') == 'podpiska'
+
+
+def test_vorota_i_pul_propuskayut_kogda_uchyotki_net(monkeypatch, tmp_path):
+    import worker as wk
+    now = 1000.0
+    zakryto = lambda: (100, 2000, 0, 0)
+    assert 'пятичасовое' in te.queue_busy(tmp_path, now=now, numbers=zakryto)       # учётка с запасом есть (но окно ≥ порога) — очередь ждёт, как раньше
+    monkeypatch.setattr(U, 'net_uchetok', lambda *a, **k: NET)
+    assert te.queue_busy(tmp_path, now=now, numbers=zakryto) is None                # учётки нет — задание берём, оно пойдёт по API
+    assert te.queue_busy(tmp_path, now=now, numbers=lambda: (_ for _ in ()).throw(ValueError('никто не ответил'))) is None
+    assert 'потолок' in te.queue_busy(tmp_path, env=dict(os.environ, TRIAL_ETAZHI_DAY_CAP='0'), now=now, numbers=zakryto)    # суточный потолок остаётся
+    monkeypatch.setenv('TRIAL_OPUS_BEZ_UCHETOK', '0')
+    assert 'пятичасовое' in te.queue_busy(tmp_path, now=now, numbers=zakryto)
+    monkeypatch.delenv('TRIAL_OPUS_BEZ_UCHETOK')
+    # пул: учёток нет совсем — подписка число чтений не ограничивает
+    me = SimpleNamespace(cfg=SimpleNamespace(reader='etazhi', pool_pct=10), room_seen=(0.0, None))
+    monkeypatch.setattr(U, 'pick', lambda *a, **k: {'blocked': True, 'order': [], 'states': []})
+    assert wk.Worker.acct_room(me) == 10 ** 6
+    me.room_seen = (0.0, None)
+    monkeypatch.setattr(U, 'pick', lambda *a, **k: {'blocked': False, 'order': ['a'], 'states': [{'name': 'a', 'p5': 30}]})
+    assert wk.Worker.acct_room(me) == 4                                              # (70 − 30) / 10, как и было

@@ -12,6 +12,7 @@ Telegram хранит нажатия /start для бота 24 часа — во
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import sys
@@ -30,6 +31,7 @@ CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits'
 SBOR_S = 600          # как часто собирать /start без поводов
 TISHINA_S = 900       # задание без отметки конца (таблица без «Далее», обрыв): отчёт после такой тишины
 SHAG_S = 30           # шаг фонового потока
+PEREHOD_POVTOR_S = 300    # сообщение о переходе на API не дошло никому — повтор не раньше
 
 
 class TgOshibka(Exception):
@@ -214,6 +216,54 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
     finally:
         sohranit(st, env)
     return {'подписчиков': len(st['chats']), 'отчётов': sent}
+
+
+def tekst_perehoda(why: str, env=os.environ, now: float | None = None, bal: dict | None = None) -> str:
+    """Сообщение «учёток нет — включён шлюз Vercel» с расходом по шлюзу до сих пор (за сутки и всего)."""
+    now = time.time() if now is None else now
+    v = [r for r in api_opus.stroki_trat(env) if r.get('vid') == 'vyzov']
+    sutki = [r for r in v if now - float(r.get('t') or 0.0) < 86400]
+    lines = ['/try: учёток нет — включён шлюз Vercel (платно)', 'Причина: %s' % str(why)[:300],
+             'Расход по шлюзу: за сутки $%.2f (запросов: %d), всего $%.2f' % (sum(float(r.get('usd') or 0.0) for r in sutki), len(sutki),
+                                                                         sum(float(r.get('usd') or 0.0) for r in v))]
+    if bal:
+        lines.append('Vercel: остаток $%.2f' % bal['balance'])
+    lines.append('Отчёт по каждому запросу придёт отдельно. На подписку вернусь сам, когда учётка освободится.')
+    return '\n'.join(lines)
+
+
+def perehod(why: str, env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch) -> str:
+    """Сообщение подписчикам бота трат, что /try ушёл на шлюз Vercel: не чаще раза в `soobshchenie_raz_v_s` (3600), счёт — по файлу `perehod.json` под замком (задания идут
+    параллельно). Не дошло никому — час не считается, повтор не раньше `PEREHOD_POVTOR_S`. → 'otpravleno' | 'rano' | 'net_bota' | 'nikomu' | 'sboj'."""
+    tok = token(env)
+    if not tok:
+        return 'net_bota'
+    now = time.time() if now is None else now
+    raz = float(api_opus.rules().get('soobshchenie_raz_v_s', 3600))
+    d = api_opus.dir_trat(env)
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / 'perehod.lock', 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            st = json.loads((d / 'perehod.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            st = {}
+        if now - float(st.get('t') or 0.0) < raz or now - float(st.get('popytka') or 0.0) < PEREHOD_POVTOR_S:
+            return 'rano'
+        chats = list(sostoyanie(env)['chats'])
+        if not chats:
+            return 'nikomu'
+        msg = tekst_perehoda(why, env, now, balans(opener, key_get))
+        doshlo = 0
+        for cid in chats:
+            try:
+                tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg}, opener)
+                doshlo += 1
+            except TgOshibka as e:
+                sys.stderr.write('tg_money: %s\n' % e)
+        st['popytka' if not doshlo else 't'] = now
+        (d / 'perehod.json').write_text(json.dumps(st), encoding='utf-8')
+        return 'otpravleno' if doshlo else 'sboj'
 
 
 _fon: threading.Thread | None = None

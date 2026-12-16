@@ -539,6 +539,8 @@ class Worker:
             five = try_etazhi.five_pause()
             by = {s['name']: s for s in r['states']}
             val = sum(max(0, int((five - by[n]['p5']) // self.cfg.pool_pct)) for n in r['order'])
+            if r.get('blocked') and api_opus.avto_vkl():     # учёток нет совсем — задания пойдут по API Vercel (api_opus.otmetit_zadanie): подписка не ограничивает
+                val = 10 ** 6                            # «без предела», но закэшировано на минуту (None кэшем не считается); держат память и суточный потолок
         except Exception as e:  # noqa: BLE001 — нет правил учёток / сбой опроса: не гоним пачкой
             log(f'пул: запас учёток не посчитан ({type(e).__name__}: {str(e)[:120]}) — по одному')
             val = 1

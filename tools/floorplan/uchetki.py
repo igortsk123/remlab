@@ -51,6 +51,11 @@ sleep = time.sleep                                   # подменяется в
 NEED_FLAGS = ('--tools', '--effort', '--setting-sources', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', '--input-format', '--output-format')
 
 
+# Начало ответа `run_claude`, когда учётки нет: по нему `main_claude` узнаёт «нет учётки» и переходит на шлюз Vercel (T-20261215-try-api, владелец TG 3624/3625)
+OTVET_NET_UCHETKI = 'usage limit: нет доступной учётки'
+OTVET_NET_ZAPASA = 'usage limit: ни у одной учётки нет запаса'
+
+
 class NoAccount(Exception):
     """Ни одна учётка не ответила / нет включённых: причина — в тексте."""
 
@@ -209,6 +214,17 @@ def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | N
     return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}
 
 
+def net_uchetok(rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None) -> str | None:
+    """None — есть учётка с запасом (вызов пойдёт по подписке); иначе причина «учётки нет»: ни одна не ответила / у всех кончился запас. Тот же `pick`, что выбирает вызов."""
+    try:
+        r = pick(rules, env, run, now)
+    except NoAccount as e:
+        return str(e)
+    if r['blocked']:
+        return 'ни у одной учётки нет запаса (%s)' % '; '.join('%s — %s' % (k, v) for k, v in r['skipped'].items())
+    return None
+
+
 def best_numbers(rules: dict | None = None, env=None, run=subprocess.run, now: float | None = None, log=True) -> tuple[int, int, int, int]:
     """Числа лучшей учётки — для ворот и счётчика потребителей. Нет ответивших — ValueError (потребитель: без счётчика не гоним)."""
     try:
@@ -302,7 +318,7 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
     except NoAccount as e:
         rec['ошибка'] = str(e)
         journal(rec)
-        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit: нет доступной учётки — %s' % e}, ensure_ascii=False) + '\n', str(e)
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': OTVET_NET_UCHETKI + ' — %s' % e}, ensure_ascii=False) + '\n', str(e)
     by = {a['name']: a for a in enabled(rules)}
     order = r['order']
     rec.update(порядок=order, запасы=r['zapasy'], пропущены=r['skipped'], без_запаса=r['blocked'])
@@ -311,7 +327,7 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         rec['итог'] = 'нет запаса'
         journal(rec)
         ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': []}
-        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': 'usage limit: ни у одной учётки нет запаса (%s)' % why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': OTVET_NET_ZAPASA + ' (%s)' % why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
     tries, p, vzyata = [], None, None
     for name in order:
         a = by[name]
@@ -370,17 +386,43 @@ def journal(rec: dict) -> None:
 
 # ── точки входа ────────────────────────────────────────────────────────────────────────────────────────────
 
+def otvet_net_uchetki(out: str) -> str | None:
+    """Ответ `run_claude` — «учётки нет» (не ответила ни одна / у всех нет запаса)? → текст причины из ответа, иначе None."""
+    try:
+        res = str(json.loads(out.split('\n', 1)[0]).get('result') or '')
+    except (ValueError, AttributeError):
+        return None
+    return res if res.startswith((OTVET_NET_UCHETKI, OTVET_NET_ZAPASA)) else None
+
+
+def perehod_na_api(argv: list[str], data: str, why: str) -> int:
+    """Учётки нет — тот же вызов через шлюз Vercel (`api_opus`), строка в журнал выбора, сообщение владельцу в Telegram (не чаще раза в час). На подписку — со следующего вызова,
+    как только учётка освободится: решение берётся на каждый вызов, ничего не запоминается."""
+    import api_opus
+    journal({'режим': 'вызов', 'итог': 'нет учётки — шлюз Vercel', 'ошибка': why})
+    api_opus.soobshchit_perehod(why)
+    return api_opus.otdat(*api_opus.vyzov(argv, data))
+
+
 def main_claude(argv: list[str]) -> int:
-    """`uchetki_claude.py <ключи claude>` — вместо claude. Вход (JSON сообщения) — со stdin, ответ — в stdout (+ строка `uchetka`)."""
+    """`uchetki_claude.py <ключи claude>` — вместо claude. Вход (JSON сообщения) — со stdin, ответ — в stdout (+ строка `uchetka`).
+    Задание /try, у которого учётки нет (не ответила ни одна / нет запаса), идёт по API Vercel само (`api_opus.mozhno_bez_uchetok`)."""
     import api_opus
     if api_opus.beret_na_sebya(argv):      # задание /try помечено рубильником «api» — вместо подписки шлюз Vercel (владелец TG 3100/3104)
         return api_opus.main_claude(argv)
+    data = None
     try:
         if '-p' in argv:
-            rc, out, err = run_claude(argv, sys.stdin.buffer.read().decode('utf-8'))
+            data = sys.stdin.buffer.read().decode('utf-8')
+            rc, out, err = run_claude(argv, data)
+            why = otvet_net_uchetki(out)
+            if why and api_opus.mozhno_bez_uchetok(argv):
+                return perehod_na_api(argv, data, why)
         else:
             rc, out, err = run_plain(argv)
     except NoAccount as e:
+        if data is not None and api_opus.mozhno_bez_uchetok(argv):
+            return perehod_na_api(argv, data, str(e))
         sys.stderr.write('uchetki: %s\n' % e)
         return 2
     sys.stdout.buffer.write(out.encode('utf-8'))

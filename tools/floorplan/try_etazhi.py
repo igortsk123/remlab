@@ -251,10 +251,17 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
     try:
         p5, r5, _p7, _r7 = numbers()
     except (ValueError, OSError, subprocess.SubprocessError) as e:
-        return f'счётчик лимита недоступен: {e}'
+        return None if bez_uchetok(env) else f'счётчик лимита недоступен: {e}'
     if p5 >= five and r5 > now:
-        return f'пятичасовое окно {p5} % ≥ {five} % (сброс {time.strftime("%H:%M UTC", time.gmtime(r5))})'
+        return None if bez_uchetok(env) else f'пятичасовое окно {p5} % ≥ {five} % (сброс {time.strftime("%H:%M UTC", time.gmtime(r5))})'
     return None
+
+
+def bez_uchetok(env=os.environ) -> bool:
+    """Ворота закрылись по окну/счётчику подписки — а свободной учётки нет совсем (T-20261215-try-api, TG 3624/3625): задание всё равно берём, оно пойдёт по API Vercel
+    (`api_opus.otmetit_zadanie`). Есть учётка с запасом (даже выше порога паузы) — как раньше: очередь ждёт."""
+    import api_opus
+    return api_opus.avto_vkl(env) and api_opus.net_uchetok() is not None
 
 
 # ── подписи листа ───────────────────────────────────────────────────────────────────────────────────────────
@@ -4112,7 +4119,7 @@ def main(argv=None) -> int:
     if a.cmd == 'job':
         import api_opus
         if api_opus.otmetit_zadanie(os.environ, a.job_id) == 'api':     # подписка или API — решается здесь, один раз на фазу задания
-            print('чтение листа: API Vercel (рубильник trial-opus-put)', flush=True)
+            print('чтение листа: API Vercel (%s)' % ('нет свободной учётки подписки' if os.environ.get('TRIAL_OPUS_AVTO') else 'рубильник trial-opus-put'), flush=True)
         try:
             return run_job(a)
         finally:
