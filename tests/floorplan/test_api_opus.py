@@ -168,8 +168,8 @@ def test_pul_po_api_ne_schitaet_uchyotki(monkeypatch, tmp_path):
     assert wk.Worker.acct_room(SimpleNamespace(cfg=SimpleNamespace(reader='etazhi'))) is None
 
 
-@pytest.mark.parametrize('put,marks', [('api', 1), ('podpiska', 1)])
-def test_zadanie_pomechaetsya_i_otmechaet_konec_na_api_i_po_podpiske(monkeypatch, tmp_path, put, marks):
+@pytest.mark.parametrize('put,marks', [('api', 1), ('podpiska', 0)])
+def test_zadanie_pomechaetsya_i_otmechaet_konec_tolko_na_api(monkeypatch, tmp_path, put, marks):
     (tmp_path / 'put').write_text(put, encoding='utf-8')
     monkeypatch.setenv('TRIAL_OPUS_PUT_FILE', str(tmp_path / 'put'))
     monkeypatch.setenv('TRIAL_API_DIR', str(tmp_path / 'traty'))
@@ -185,7 +185,8 @@ def test_zadanie_pomechaetsya_i_otmechaet_konec_na_api_i_po_podpiske(monkeypatch
                     '--job-id=J1', '--cap-usd', '0.1', '--phase', 'build']) == 0
     rows = A.stroki_trat()
     assert got['put'] == put and len(rows) == marks
-    assert rows[0]['vid'] == 'konec' and rows[0]['podpisi_usd'] == pytest.approx(0.0046) and rows[0]['put'] == put
+    if marks:
+        assert rows[0]['vid'] == 'konec' and rows[0]['podpisi_usd'] == pytest.approx(0.0046)
 
 
 # ── бот трат ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -258,22 +259,6 @@ def test_otchyot_posle_zaprosa_odin_raz_s_itogom_i_balansom(bot):
     TM.obhod(bot, opener=t, key_get=lambda: KEY)
     assert 'Всего по /try через API: $1.50 (запросов: 2)' in t.sent[-1][1]          # накопительно
     assert KEY not in json.dumps(t.sent) and TOK not in (Path(bot['TRIAL_API_DIR']) / 'bot.json').read_text()
-
-
-def test_zapros_po_podpiske_tozhe_odno_soobshchenie_s_summoj(bot):
-    """TG 5850: после КАЖДОГО запроса — одно сообщение с суммой; по подписке вызовов шлюзу нет, отчёт — по отметке конца."""
-    t = Tg([upd(1, 5)])
-    A.zapisat({'vid': 'konec', 'zadanie': 'pppppppp1', 'phase': 'komnaty', 'podpisi_usd': 0.0, 'put': 'podpiska'}, bot)   # промежуточная фаза — не отчёт
-    assert TM.obhod(bot, opener=t, key_get=lambda: KEY)['отчётов'] == 0
-    A.zapisat({'vid': 'konec', 'zadanie': 'pppppppp1', 'phase': 'build', 'podpisi_usd': 0.0046, 'put': 'podpiska'}, bot)
-    assert TM.obhod(bot, opener=t, key_get=lambda: KEY) == {'подписчиков': 1, 'отчётов': 1}
-    msg = t.sent[0][1]
-    for part in ('по подписке', 'pppppppp', 'по шлюзу $0.000', 'Gemini): $0.005', 'Итого за запрос: $0.005', 'остаток $95.50'):
-        assert part in msg, part
-    TM.obhod(bot, opener=t, key_get=lambda: KEY)
-    assert len(t.sent) == 1                                                     # повторно не шлём
-    A.zapisat({'vid': 'konec', 'zadanie': 'qqqqqqqq2', 'phase': 'all', 'podpisi_usd': 0.0, 'put': 'podpiska'}, bot)
-    assert TM.obhod(bot, opener=t, key_get=lambda: KEY)['отчётов'] == 1 and 'Итого за запрос: $0.000' in t.sent[-1][1]   # у каждого запроса своё сообщение
 
 
 def test_otchyot_zhdyot_konca_zadaniya_ili_tishiny(bot):

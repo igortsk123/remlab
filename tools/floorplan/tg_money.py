@@ -108,15 +108,13 @@ def po_zadaniyam(rows: list) -> dict:
     """{задание: {'vyzovy': [...], 'konec': последняя отметка конца build/all, 'podpisi': цена подписей}}."""
     out: dict = {}
     for r in rows:
-        z = out.setdefault(str(r.get('zadanie') or ''), {'vyzovy': [], 'konec': 0.0, 'podpisi': 0.0, 'podpiska': 0})
+        z = out.setdefault(str(r.get('zadanie') or ''), {'vyzovy': [], 'konec': 0.0, 'podpisi': 0.0})
         if r.get('vid') == 'vyzov':
             z['vyzovy'].append(r)
         elif r.get('vid') == 'konec':
             z['podpisi'] = max(z['podpisi'], float(r.get('podpisi_usd') or 0.0))
             if r.get('phase') in ('build', 'all'):
                 z['konec'] = max(z['konec'], float(r.get('t') or 0.0))
-                if r.get('put') == 'podpiska':
-                    z['podpiska'] += 1
     return out
 
 
@@ -125,10 +123,6 @@ def gotovye(zad: dict, st: dict, now: float) -> list:
     out = []
     for job, z in zad.items():
         v = z['vyzovy']
-        if not v:                                    # по подписке вызовов шлюзу нет: отчёт — по отметке конца запроса
-            if z['podpiska'] > st['otchitano'].get(job, 0):
-                out.append(job)
-            continue
         if len(v) <= st['otchitano'].get(job, 0):
             continue
         last = max(float(x.get('t') or 0.0) for x in v)
@@ -156,8 +150,6 @@ def _n(x: int) -> str:
 
 def tekst(job: str, z: dict, s: int, zad: dict, bal: dict | None) -> str:
     """Отчёт по вызовам задания начиная с s-го (прежние уже посчитаны в прошлом сообщении)."""
-    if not z['vyzovy']:
-        return tekst_podpiski(job, z, bal)
     v = z['vyzovy'][s:]
     opus = sum(float(x.get('usd') or 0.0) for x in v)
     podpisi = z['podpisi'] if s == 0 else 0.0
@@ -173,17 +165,6 @@ def tekst(job: str, z: dict, s: int, zad: dict, bal: dict | None) -> str:
     s_vyzovami = [q for q in zad.values() if q['vyzovy']]
     vsego = sum(float(x.get('usd') or 0.0) for q in s_vyzovami for x in q['vyzovy']) + sum(q['podpisi'] for q in s_vyzovami)
     lines.append('Всего по /try через API: $%.2f (запросов: %d)' % (vsego, len(s_vyzovami)))
-    if bal:
-        lines.append('Vercel: остаток $%.2f, всего потрачено по шлюзу $%.2f' % (bal['balance'], bal['total_used']))
-    return '\n'.join(lines)
-
-
-def tekst_podpiski(job: str, z: dict, bal: dict | None) -> str:
-    """Запрос прошёл по подписке: Opus шлюзу не стоил, из денег — только подписи листа (Gemini)."""
-    lines = ['/try по подписке (шлюз Vercel не использовался)', 'Запрос %s' % (job[:8] or '—'), 'Opus 5.5: по подписке — по шлюзу $0.000']
-    if z['podpisi']:
-        lines.append('Подписи листа (Gemini): $%.3f' % z['podpisi'])
-    lines.append('Итого за запрос: $%.3f' % z['podpisi'])
     if bal:
         lines.append('Vercel: остаток $%.2f, всего потрачено по шлюзу $%.2f' % (bal['balance'], bal['total_used']))
     return '\n'.join(lines)
@@ -231,7 +212,7 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
                 sent += 1
                 if not potracheno:
                     st['oshibka_soobshchena'] = (st['oshibka_soobshchena'] + [job])[-200:]
-            st['otchitano'][job] = len(z['vyzovy']) or z['podpiska']
+            st['otchitano'][job] = len(z['vyzovy'])
     finally:
         sohranit(st, env)
     return {'подписчиков': len(st['chats']), 'отчётов': sent}
