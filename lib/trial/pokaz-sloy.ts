@@ -1,7 +1,9 @@
 // Слой нового дизайна тура (владелец TG 3201, 3283): оболочка по кадру и переходник внутри страницы тура. Чистые функции без
 // чтения файлов — ими пользуются и показ (`tools/etazhi-stranica/inject-pokaz.ts`), и боевой тур (`tour-novyj.ts`).
 
-export type Chasti = { css: string; telo: string; i18n: string; skript: string; vid: string; vidCss: string };
+/** `vetki` — ветки показа и их исключения от основной страницы (`pokaz-vetki.json`): новое исключение — строка там. */
+export type Vetki = Record<string, Record<string, boolean>>;
+export type Chasti = { css: string; telo: string; i18n: string; skript: string; vid: string; vidCss: string; vetki?: Vetki };
 
 const NACHALO = "<!--pokaz-->";
 const KONEC = "<!--/pokaz-->";
@@ -10,7 +12,10 @@ const KONEC = "<!--/pokaz-->";
 const vTeg = (s: string): string => s.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
 
 /** Страница-оболочка. `boevoj` — боевой тур: данные присылает сама страница тура внутри (`window.POKAZ_PROD`). */
-export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }): string {
+export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }, vetka?: string): string {
+  const iskl = vetka ? c.vetki?.[vetka] : undefined;
+  if (vetka && !iskl) throw new Error(`нет ветки показа «${vetka}» в pokaz-vetki.json`);
+  const vk = vetka ? `<script>window.POKAZ_VETKA=${JSON.stringify({ imya: vetka, isklyucheniya: iskl })};</script>\n` : "";
   const i18n = vTeg(JSON.stringify(JSON.parse(c.i18n)));
   const prod = boevoj ? `<script>window.POKAZ_PROD=${JSON.stringify({ lang: boevoj.lang === "en" ? "en" : "ru" })};</script>\n` : "";
   return `<!doctype html>
@@ -25,7 +30,7 @@ ${vTeg(c.css)}</style>
 </head>
 <body>
 ${c.telo}<script>window.POKAZ_I18N=${i18n};</script>
-${prod}<script>
+${prod}${vk}<script>
 ${vTeg(c.skript)}</script>
 </body>
 </html>

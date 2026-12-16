@@ -246,3 +246,5 @@ h3 a.tovar:hover{text-decoration:underline}
 .podsk button{flex:none;width:30px;height:30px;margin-top:-4px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:15px;cursor:pointer}
 .podsk i{position:absolute;top:100%;left:var(--strela,50%);margin-left:-10px;border:10px solid transparent;border-top-color:var(--t);animation:strela .7s ease-in-out infinite alternate}
 @keyframes strela{to{transform:translateY(6px)}}
+/* исключения веток показа (pokaz-vetki.json): bez_rieltora — классифайды без риелтора (владелец TG 5777) */
+.vk-bez-rieltora .face,.vk-bez-rieltora .card{display:none!important}

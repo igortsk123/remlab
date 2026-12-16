@@ -665,6 +665,21 @@ describe("слой показа /try", () => {
     expect(poPorjadku(poryadok(c.telo.replace('id="room"', 'id="x"') + 'id="room"'))).toBe(false);   // мутация: «Комната» уехала в конец — тест это видит
   });
 
+  it("ветка «классифайды»: та же оболочка из той же сборки, отличается ТОЛЬКО строкой признака с исключениями; без риелтора (TG 5777/5778/5782)", () => {
+    const osnova = obolochka(c), vetka = obolochka(c, undefined, "klassifajdy");
+    const stroka = vetka.split("\n").filter((l) => l.startsWith("<script>window.POKAZ_VETKA="));
+    expect(stroka).toHaveLength(1);
+    expect(JSON.parse(stroka[0]!.slice("<script>window.POKAZ_VETKA=".length, -";</script>".length))).toEqual({ imya: "klassifajdy", isklyucheniya: { bez_rieltora: true } });
+    expect(vetka.replace(`${stroka[0]!}\n`, "")).toBe(osnova);                 // md5 основной и ветки расходятся только на эту строку
+    expect(osnova).not.toContain("POKAZ_VETKA=");
+    expect(() => obolochka(c, undefined, "net-takoj")).toThrow();
+    // каждое исключение из списка ветки обязано иметь правило: класс vk-<имя> на <html> ставит скрипт, прячет/меняет — стиль
+    expect(c.skript).toContain("classList.add('vk-' + k.replace(/_/g, '-'))");
+    for (const isk of new Set(Object.values(c.vetki!).flatMap((v) => Object.keys(v)))) expect(c.css, isk).toContain(`.vk-${isk.replace(/_/g, "-")}`);
+    expect(c.css).toMatch(/\.vk-bez-rieltora \.face,\.vk-bez-rieltora \.card\{display:none!important\}/);
+    expect(JSON.parse(readFileSync("tools/etazhi-stranica/pokaz-sloy.json", "utf8")).vetki).toEqual(c.vetki);   // слой боевого тура знает ветки тоже
+  });
+
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
     expect(slovar.ru.swap).toBe("Заменить в интерьере");
     expect(slovar.en.swap).toBe("Replace in interior");

@@ -7,7 +7,7 @@
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { type Chasti, obolochka, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
+import { type Chasti, obolochka, type Vetki, vstavitPerehodnik } from "../../lib/trial/pokaz-sloy";
 
 export { type Chasti, obolochka };
 
@@ -22,7 +22,7 @@ const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
   const f = (n: string) => readFileSync(path.join(dir, n), "utf8");
   return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: `${f("pokaz-shtorka.js")}\n${f("pokaz-foto.js")}\n${f("pokaz-obolochka.js")}`,
-    vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css") };
+    vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css"), vetki: JSON.parse(f("pokaz-vetki.json")) as Vetki };
 }
 
 export function vstavitVid(tour: string, c: Chasti): string {
@@ -44,6 +44,7 @@ if (typeof process !== "undefined" && process.argv[1] && /inject-pokaz[\w-]*\.(c
   const tour = path.join(site, "t/index.html");
   writeFileSync(tour, vstavitVid(readFileSync(tour, "utf8"), c));
   writeFileSync(path.join(site, "index.html"), obolochka(c));
+  for (const vetka of Object.keys(c.vetki ?? {})) writeFileSync(path.join(site, `index-${vetka}.html`), obolochka(c, undefined, vetka));   // ветки — из той же сборки, одной командой
   copyFileSync(path.join(process.cwd(), "tools/etazhi-stranica/pokaz-rieltor.svg"), path.join(site, "rieltor.svg"));
   console.log("показ: оболочка index.html и переходник в t/index.html записаны в", site);
 }

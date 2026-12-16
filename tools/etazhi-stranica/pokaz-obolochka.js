@@ -6,6 +6,9 @@ const q = new URLSearchParams(location.search);
 const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.json$/.test(v) && !v.startsWith('/') && !v.includes('..') ? v : dflt; };
 // Боевой тур /try (POKAZ_PROD ставит сервер): данные присылает сама страница тура внутри, pokaz.json нет.
 const PROD = window.POKAZ_PROD || null;
+// Ветка показа (классифайды и др.): исключения от основной страницы — список в pokaz-vetki.json, сборка кладёт его в window.POKAZ_VETKA; каждое = класс vk-<имя> на <html>, правило — в pokaz.css.
+const VETKA = window.POKAZ_VETKA || {imya: '', isklyucheniya: {}};
+for (const k of Object.keys(VETKA.isklyucheniya)) if (VETKA.isklyucheniya[k]) document.documentElement.classList.add('vk-' + k.replace(/_/g, '-'));
 const LANG_KEY = 'remlab-lang';   // тот же ключ, что у страниц загрузки: выбранный там язык действует и здесь
 function vybran() { try { return localStorage.getItem(LANG_KEY); } catch (e) { return null; } }
 // язык: ?lang= важнее; боевой тур — дальше ручной выбор, потом язык телефона (его читает сервер); показ — язык телефона или браузера (владелец TG 3329)
