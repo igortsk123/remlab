@@ -39,6 +39,8 @@
   "TRIAL_MARKS_BOT": {"tip": "sekret", "chto": "бот пометок владельца — значение не печатается"},
   "TRIAL_MARKS_CHAT": {"tip": "tekst", "chto": "чат пометок владельца"},
   "TRIAL_MEM_MIN_GB": {"tip": "chislo", "min": 0, "chto": "свободной памяти не меньше, ГБ, — иначе задание не берётся"},
+  "TRIAL_OPUS_AVTO": {"tip": "odno_iz", "znacheniya": ["1"], "chto": "метка задания: идёт по API не по рубильнику, а потому что свободной учётки подписки нет; ставит api_opus.otmetit_zadanie сам, руками не ставить"},
+  "TRIAL_OPUS_BEZ_UCHETOK": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "переход на API Vercel, когда свободной учётки нет; 0 — выключить (очередь ждёт сброса), иначе вкл (код: 0/off/net — выкл); по умолчанию — bez_uchetok в rules/api-opus.json"},
   "TRIAL_OPUS_PUT": {"tip": "odno_iz", "znacheniya": ["podpiska", "api"], "pusto": "podpiska", "chto": "каким путём читать это задание; воркер сам ставит из файла рубильника, «api» — только по слову владельца"},
   "TRIAL_OPUS_PUT_FILE": {"tip": "put", "chto": "файл рубильника «подписка / API»; пусто — ~/.config/remlab/trial-opus-put"},
   "TRIAL_OPUS_ZADANIE": {"tip": "tekst", "chto": "номер задания для журнала трат; воркер ставит сам"},
