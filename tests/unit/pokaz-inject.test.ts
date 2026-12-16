@@ -508,6 +508,34 @@ describe("слой показа /try", () => {
     expect(api.prVKomnate({ x: 0, y: 0, w: 4, d: 4 }, { x: 300, y: 300, rot: 0, w: 100, d: 100 })).toBe(true);   // без контура — только прямоугольник комнаты
   });
 
+  it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
+    expect(slovar.ru.swap).toBe("Заменить в интерьере");
+    expect(slovar.en.swap).toBe("Replace in interior");
+    expect(c.vid).toContain("type: 'podbor-okno'");
+    expect(c.vidCss).toMatch(/pokaz-shir #sheet/);
+    const a = c.skript.indexOf("function podborMesto("), kod = c.skript.slice(a, c.skript.indexOf("\n}\n", a) + 3);
+    const run = (src: string, innerWidth: number, innerHeight: number, panel: { left: number; top: number; right: number; bottom: number }, view: { left: number; top: number; right: number; bottom: number }) => {
+      const vars: Record<string, string> = {}, klassy = new Set<string>();
+      const root = { style: { setProperty: (k: string, v: string) => (vars[k] = v) }, classList: { add: (k: string) => klassy.add(k), remove: (k: string) => klassy.delete(k) } };
+      const rect = (r: { left: number; top: number; right: number; bottom: number }) => ({ ...r, width: r.right - r.left, height: r.bottom - r.top });
+      const fr = { contentDocument: { documentElement: root }, parentElement: { getBoundingClientRect: () => rect(view) }, style: { cssText: "" } };
+      const document = { querySelector: () => ({ getBoundingClientRect: () => rect(panel) }) };
+      const fn = new Function("$", "document", "innerWidth", "innerHeight", "clearTimeout", "setTimeout", "podborT", `let podborOtkryt=false;${src}\nreturn podborMesto;`)(
+        () => fr, document, innerWidth, innerHeight, () => {}, () => 0, 0) as (o: boolean) => void;
+      fn(true);
+      return { vars, klassy, css: fr.style.cssText };
+    };
+    const pk = run(kod, 1280, 800, { left: 860, top: 0, right: 1280, bottom: 800 }, { left: 0, top: 0, right: 860, bottom: 800 });
+    expect(pk.css).toContain("width:1280px");
+    expect([pk.vars["--pk-sl"], pk.vars["--pk-sw"], pk.vars["--pk-sh"], pk.vars["--pk-r"]]).toEqual(["860px", "420px", "800px", "420px"]);   // окно — на панели, окно комнаты — в прежних границах
+    expect(pk.klassy.has("pokaz-shir")).toBe(true);
+    const tel = run(kod, 375, 667, { left: 0, top: 497, right: 375, bottom: 667 }, { left: 0, top: 0, right: 375, bottom: 497 });
+    expect([tel.vars["--pk-sl"], tel.vars["--pk-sw"], tel.vars["--pk-sh"], tel.vars["--pk-b"]]).toEqual(["0px", "375px", "667px", "170px"]);   // шторка внизу тоже закрыта
+    // мутация: панель всегда считается «справа» — на телефоне окно встало бы на узкую полоску шторки (не весь экран)
+    const bad = run(kod.replace("P.left >= V.right - 2 && innerWidth > 700", "true"), 375, 667, { left: 0, top: 497, right: 375, bottom: 667 }, { left: 0, top: 0, right: 375, bottom: 497 });
+    expect(bad.vars["--pk-sh"]).not.toBe("667px");
+  });
+
   it("переходник вставляется один раз и при повторе заменяется", () => {
     const tour = "<html><head></head><body><p>тур</p></body></html>";
     const raz = vstavitVid(tour, c);

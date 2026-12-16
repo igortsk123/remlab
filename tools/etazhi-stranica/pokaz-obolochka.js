@@ -439,6 +439,33 @@ function komnataIzTriDe(d) {
   const vid = d.vid === 'interyer' ? d.vid : S.tab;
   if (i >= 0 && (i !== S.room || vid !== S.tab)) { if (i !== S.room) $('scroll').scrollTop = 0; S.room = i; S.tab = vid; S.shot = 0; draw(); }
 }
+// ОКНО ПОДБОРА ТОВАРА — ВСЕГДА ПОВЕРХ ПРАВОЙ ПАНЕЛИ (владелец TG 5703: «открывать поверх правой панели, а не рядом»; кнопка «Заменить
+// в интерьере» и клик по самому товару открывают одно и то же окно). Окно живёт в странице тура и кончается у края её рамки, то есть рядом
+// с панелью, а не над ней. Пока оно открыто, рамка (iframe) растёт до панели, а окно ставится ровно на её место: ПК — панель справа,
+// телефон и узкий экран — весь экран (шторка внизу тоже закрыта). Окно комнаты (`#shot`) держит прежние границы (`pokaz-vid.css`),
+// поэтому сцена не пересчитывается. Закрыли окно — рамка возвращается. Тур перезагрузился — рамку тоже сбрасываем.
+let podborOtkryt = false, podborT = 0;
+function podborMesto(open) {
+  clearTimeout(podborT);
+  const fr = $('d3'), root = fr.contentDocument && fr.contentDocument.documentElement;
+  if (!root) return;
+  podborOtkryt = open;
+  if (!open) {   // окно уезжает за край анимацией — рамку возвращаем, когда оно уехало
+    podborT = setTimeout(() => { fr.style.cssText = ''; root.classList.remove('pokaz-shir'); }, 260);
+    return;
+  }
+  const V = fr.parentElement.getBoundingClientRect(), pn = document.querySelector('.panel'), P = pn ? pn.getBoundingClientRect() : null;
+  const bok = !!P && P.width > 0 && P.left >= V.right - 2 && innerWidth > 700;   // панель справа от 3D; иначе она снизу
+  const T = bok ? {left: Math.min(V.left, P.left), top: Math.min(V.top, P.top), right: Math.max(V.right, P.right), bottom: Math.max(V.bottom, P.bottom)}
+    : {left: 0, top: 0, right: innerWidth, bottom: innerHeight};
+  const Sh = bok ? P : T, put = (k, v) => root.style.setProperty('--pk-' + k, Math.round(v) + 'px');
+  fr.style.cssText = `position:fixed;inset:auto;left:${T.left}px;top:${T.top}px;width:${T.right - T.left}px;height:${T.bottom - T.top}px;z-index:50`;
+  put('l', V.left - T.left); put('t', V.top - T.top); put('r', T.right - V.right); put('b', T.bottom - V.bottom);
+  put('sl', Sh.left - T.left); put('st', Sh.top - T.top); put('sw', Sh.right - Sh.left); put('sh', Sh.bottom - Sh.top);
+  root.classList.add('pokaz-shir');
+}
+$('d3').addEventListener('load', () => { podborOtkryt = false; $('d3').style.cssText = ''; });
+addEventListener('resize', () => { if (podborOtkryt) podborMesto(true); });
 addEventListener('message', e => {   // от страницы 3D: «готова» и «человек перешёл в другую комнату»
   if (e.origin !== location.origin || !e.data) return;   // без «!D»: в боевом туре данные сами приходят сообщением
   if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
@@ -447,6 +474,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
+  if (e.data.type === 'podbor-okno') { podborMesto(!!e.data.open); return; }
   if (e.data.type === 'gotovo') { gotovo = true; clearTimeout(S.zhdat); if (!D) return; }
   if (!D) return;
   if (e.data.type === 'gotovo') {

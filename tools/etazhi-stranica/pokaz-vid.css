@@ -72,6 +72,11 @@
 .pokaz-vid.pokaz-plan #screen-plan, .pokaz-vid.pokaz-plan #screen-plan * { pointer-events: none !important; }
 .pokaz-vid.pokaz-plan body { cursor: zoom-in; }
 .pokaz-vid.pokaz-plan [data-pen] { display: none !important; }   /* значок правки ✎ клиенту не показываем */
+/* Окно подбора товара поверх правой панели оболочки (TG 5703): рамка тура выросла до панели (`pokaz-obolochka.js`, `podborMesto`),
+   окно комнаты держит прежние границы, окно подбора встаёт на место панели (ПК) или на весь экран (телефон) */
+.pokaz-vid.pokaz-shir #shot { left: var(--pk-l) !important; top: var(--pk-t) !important; right: var(--pk-r) !important; bottom: var(--pk-b) !important; }
+.pokaz-vid.pokaz-shir #sheet { left: var(--pk-sl) !important; top: var(--pk-st) !important; width: var(--pk-sw) !important; height: var(--pk-sh) !important;
+  right: auto !important; bottom: auto !important; max-height: none !important; }
 /* «Планировка», мебель (TG 5699): галочка оболочки снимает её с чертежа — остаются стены, двери, окна */
 .pokaz-vid.pokaz-bez-mebeli [data-tr-furn], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-tip], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-legend] { display: none !important; }
 /* «Изменить расстановку»: нажимаются только предметы и ручка поворота, остальное на чертеже по-прежнему не отзывается; палец двигает предмет, а не страницу */

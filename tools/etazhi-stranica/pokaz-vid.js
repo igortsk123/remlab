@@ -787,6 +787,16 @@
     // агенту до «Подтвердить планировку» новая оболочка не помощник: подтверждение и правки — в прежнем туре
     if (!ushli && q.get('k') && typeof trAwaitConfirm === 'function' && trAwaitConfirm()) { ushli = true; window.parent.postMessage({type: 'staryj'}, location.origin); }
   }
+  var podborOtkryt = false;
+  function podborSledim() {                               // окно подбора открылось/закрылось — оболочка ставит его поверх своей правой панели (TG 5703)
+    var s = document.getElementById('sheet');
+    if (!s || s.rsSled) return;
+    s.rsSled = true;
+    new MutationObserver(function () {
+      var o = s.classList.contains('open');
+      if (o !== podborOtkryt) { podborOtkryt = o; window.parent.postMessage({type: 'podbor-okno', open: o}, location.origin); }
+    }).observe(s, {attributes: true, attributeFilter: ['class']});
+  }
   function podobrat() {                                   // «Заменить» из колонки — окно подбора самой страницы тура
     if (!podbor) return;
     var i = variantOf(podbor.komnata);
@@ -808,7 +818,7 @@
       if (gg.length) { spisok = true; window.parent.postMessage({type: 'otdelka-spisok', gruppy: gg}, location.origin); }
     }
     if (!sdannymi) sverit();
-    okna(); podobrat();
+    podborSledim(); okna(); podobrat();
     if (!sdannymi) snimatMozhno();                         // боевой тур снимает своим путём — ему это не нужно
     otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
     if (zamena.length) {
