@@ -63,6 +63,7 @@ const en = {
   form: {
     drop: "Drop your floor plan here", kinds: "PDF or photo", choose: "choose a file", chooseOther: "choose another file",
     upload: "Build 3D", uploading: "Uploading…", mb: "MB", kb: "KB",
+    areaLabel: "Total flat area, optional", areaPlaceholder: "Total flat area · optional", areaUnit: "m²", areaBad: "Enter the area as a number, e.g. 45 (or leave it empty).",
   },
   wait: {
     title: "Getting your tour ready", timerLabel: "System working time", timerCap: "system time", progressLabel: "Progress",
@@ -180,6 +181,7 @@ const ru: TrialText = {
   form: {
     drop: "Перетащите план сюда", kinds: "PDF или фото", choose: "выбрать файл", chooseOther: "выбрать другой файл",
     upload: "Построить 3D", uploading: "Загружаем…", mb: "МБ", kb: "КБ",
+    areaLabel: "Общая площадь квартиры, необязательно", areaPlaceholder: "Общая площадь квартиры · необязательно", areaUnit: "м²", areaBad: "Площадь — числом, например 45 (или оставьте пустым).",
   },
   wait: {
     title: "Готовим ваш тур", timerLabel: "Время работы системы", timerCap: "работа системы", progressLabel: "Ход работы",

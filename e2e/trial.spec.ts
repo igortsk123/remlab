@@ -52,7 +52,7 @@ async function upload(page: Page, listing = "Lounge 3.77 x 4.20 m", lang: "en" |
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.h1);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByText("plan-D.png")).toBeVisible();
-  await expect(page.getByLabel(/room sizes|размеры комнат/i)).toHaveCount(0); // поля площади на экране нет
+  await expect(page.getByLabel(/room sizes|размеры комнат/i)).toHaveCount(0); // многострочного поля размеров нет
   await setListing(page, listing);
   await page.locator("form").getByRole("button", { name: t.button }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=${lang}$`), { timeout: 15_000 }); // язык и ключ агента (Р1) идут дальше
@@ -318,15 +318,21 @@ test("машина не на связи → «busy right now», задание �
 });
 
 // Экран /try — макет «просто» (владелец TG 5804, 16.12.2026): заголовок, фраза, загрузка, «Построить 3D», пример, «Как это работает».
-// Без поля площади, без длинного лендинга, без длинного тире в видимых текстах; на телефоне и на ПК — без прокрутки.
+// Одна необязательная строка «Общая площадь квартиры» под загрузкой (владелец TG 5917), без длинного лендинга, без длинного тире; на телефоне и на ПК — без прокрутки.
 for (const lang of ["en", "ru"] as const) {
-  test(`экран /try: один экран без прокрутки, без поля площади и длинного тире (${lang})`, async ({ page }) => {
+  test(`экран /try: один экран без прокрутки, одна строка площади, без длинного тире (${lang})`, async ({ page }) => {
     const url = lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`;
     for (const vp of [{ width: 375, height: 667 }, { width: 1280, height: 800 }]) {
       await page.setViewportSize(vp);
       await page.goto(url);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(UP[lang].h1);
-      await expect(page.locator("textarea")).toHaveCount(0);                                  // поля площади на экране нет
+      await expect(page.locator("textarea")).toHaveCount(0);                                  // многострочного поля нет
+      const area = page.getByTestId("try-area");                                              // одна строка площади, видна и влезает в экран
+      await expect(area).toBeVisible();
+      await expect(area).toHaveAttribute("placeholder", lang === "en" ? "Total flat area · optional" : "Общая площадь квартиры · необязательно");
+      const box = (await area.boundingBox())!;
+      expect(box.x + box.width, `${vp.width}×${vp.height}: поле шире экрана`).toBeLessThanOrEqual(vp.width);
+      expect(box.height, "поле — одна строка").toBeLessThan(60);
       await expect(page.getByTestId("try-listing")).toHaveAttribute("type", "hidden");        // только для ссылки из имени файла
       for (const id of ["#how", "#faq", "#example", "#waiting"]) await expect(page.locator(id)).toHaveCount(0); // длинного лендинга нет
       const scroll = await page.evaluate(() => ({ h: document.documentElement.scrollHeight, w: window.innerHeight }));
@@ -340,6 +346,59 @@ for (const lang of ["en", "ru"] as const) {
     await expect(page.locator("form").getByRole("alert")).toHaveText(lang === "en" ? "Please choose a floor plan file first." : "Сначала выберите файл с планом.");
   });
 }
+
+/** Загрузка с экрана /try: файл, при `area` — вписать в строку площади, «Построить 3D». Возвращает id задания. */
+async function uploadArea(page: Page, lang: "en" | "ru", area: string | null): Promise<string> {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
+  await expect(page.getByText("plan-D.png")).toBeVisible();
+  if (area !== null) await page.getByTestId("try-area").fill(area);
+  await page.locator("form").getByRole("button", { name: UP[lang].button }).click();
+  await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=${lang}$`), { timeout: 15_000 });
+  return new URL(page.url()).pathname.split("/").pop()!;
+}
+
+// Поле «Общая площадь квартиры» (владелец TG 5917): необязательное; число уходит в текст объявления (`listing_text`) строкой, которую разбирает listing.py
+test("площадь указана: число уходит в текст объявления, RU «Общая площадь: 54,3 м²», EN «Total area: 54.3 m²»", async ({ page }) => {
+  for (const [lang, ввод, ждём] of [["ru", "54,3", "Общая площадь: 54,3 м²"], ["en", "54.3 m²", "Total area: 54.3 m²"]] as const) {
+    const id = await uploadArea(page, lang, ввод);
+    const [row] = await pg`select status, listing_text from trial_jobs where id = ${id}`;
+    expect(row).toMatchObject({ status: "queued", listing_text: ждём });
+  }
+  // созданные задания никто не ведёт — убираем из очереди (иначе очередь пробы «занята» и воркер следующего теста возьмёт чужое)
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+});
+
+test("площадь не указана: план всё равно принят и ставится в очередь, текст объявления пуст", async ({ page }) => {
+  for (const lang of ["ru", "en"] as const) {
+    const id = await uploadArea(page, lang, null);
+    const [row] = await pg`select status, listing_text from trial_jobs where id = ${id}`;
+    expect(row!.status).toBe("queued");
+    expect((row!.listing_text ?? "").trim()).toBe("");
+  }
+  // созданные задания никто не ведёт — убираем из очереди (иначе очередь пробы «занята» и воркер следующего теста возьмёт чужое)
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+});
+
+test("площадь не числом: подсказка под полем, запроса нет, после правки загрузка идёт", async ({ page }) => {
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
+  await page.goto(`${TRIAL_BASE}/try?lang=ru`);
+  await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
+  await page.getByTestId("try-area").fill("много");
+  let posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/trial")) posts += 1; });
+  await page.locator("form").getByRole("button", { name: UP.ru.button }).click();
+  await expect(page.locator("form").getByRole("alert")).toHaveText("Площадь — числом, например 45 (или оставьте пустым).");
+  expect(posts).toBe(0);
+  expect(new URL(page.url()).pathname).toBe("/try");
+  await page.getByTestId("try-area").fill("45");
+  await expect(page.locator("form").getByRole("alert")).toHaveCount(0);                      // начали править — подсказка ушла
+  await page.locator("form").getByRole("button", { name: UP.ru.button }).click();
+  await page.waitForURL(/\/try\/[A-Za-z0-9_-]{22}\?k=/, { timeout: 15_000 });
+  // созданные задания никто не ведёт — убираем из очереди (иначе очередь пробы «занята» и воркер следующего теста возьмёт чужое)
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
+});
 
 // Текст к плану НЕ обязателен (владелец TG 5804, 16.12; до этого — обязателен, TG 2725): ручка принимает план без текста и с пробелами
 test("текст не обязателен: загрузка без площади и с пробелами — 201, задание создано (правило — lib/trial/listing-rule.ts)", async ({ request }) => {

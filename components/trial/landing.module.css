@@ -245,6 +245,13 @@
 .one .drop { flex-direction: column; text-align: center; gap: 6px; padding: 24px 16px; border-radius: var(--radius); }
 .one .drop b { font-size: 16px; }
 .one .btn.build { width: 100%; min-height: 52px; margin-top: 12px; }
+/* «Общая площадь квартиры» — одна необязательная строка под загрузкой (владелец TG 5917); единица справа внутри поля */
+.one .area { position: relative; display: block; margin-top: 12px; }
+.one .area input { display: block; width: 100%; min-height: 46px; box-sizing: border-box; font: inherit; font-size: 15px; color: var(--color-text-primary);
+  background: var(--color-bg-primary_alt); border: 1px solid var(--color-border-primary); border-radius: var(--radius); padding: 0 44px 0 14px; }
+.one .area input::placeholder { color: var(--color-text-quaternary); }
+.one .area input:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+.one .area span { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 15px; color: var(--color-text-tertiary); pointer-events: none; }
 .one .err { text-align: center; }
 .root .exLink { display: block; text-align: center; padding: 14px 8px 10px; font-weight: 600; font-size: 15px; color: var(--color-brand-600); text-decoration: none; }
 .how1 { margin-top: 4px; text-align: center; color: var(--color-text-quaternary); font-size: 13px; }

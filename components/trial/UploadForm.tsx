@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { useState, type DragEvent, type FormEvent } from "react";
 import l from "@/components/trial/landing.module.css";
 import { rememberFileName } from "@/components/trial/useTrialJob";
+import { listingText, parseArea } from "@/lib/trial/area-field";
 import { etagiLink } from "@/lib/trial/etagi-link";
 import { textOf, withLang, type TrialLang } from "@/lib/trial/i18n";
 import { uploadErrorText } from "@/lib/trial/steps";
@@ -68,8 +69,11 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!file) { setError(uploadErrorText("no_file", lang)); return; }
+    const fd = new FormData(e.currentTarget);
+    const a = parseArea(String(fd.get("area") ?? ""));            // площадь НЕ обязательна: пусто — как раньше; не число — просим поправить, не отправляем
+    if (!a.ok) { setError(t.areaBad); return; }
     const data = new FormData();
-    data.set("listing", String(new FormData(e.currentTarget).get("listing") ?? "").trim()); // из поля формы: тесты и имя файла кладут значение туда
+    data.set("listing", listingText(String(fd.get("listing") ?? ""), a.m2, lang)); // скрытое поле (ссылка из имени файла; тесты кладут значение туда) + строка площади
     // TODO(legal): строка согласия — решение владельца
     data.set("consent", "yes");
     data.set("file", file);
@@ -107,6 +111,11 @@ export function UploadForm({ lang }: { lang: TrialLang }) {
           className="sr-only" onChange={(e) => choose(e.target.files?.[0])} disabled={busy} />
       </label>
       <input type="hidden" name="listing" data-testid="try-listing" value={link} readOnly />
+      <label className={l.area}>
+        <input type="text" name="area" data-testid="try-area" inputMode="decimal" autoComplete="off" maxLength={9} disabled={busy}
+          aria-label={t.areaLabel} placeholder={t.areaPlaceholder} onInput={() => { if (error === t.areaBad) setError(null); }} />
+        <span aria-hidden="true">{t.areaUnit}</span>
+      </label>
       {error ? <p className={l.err} role="alert">{error}</p> : null}
       <button className={`${l.btn} ${l.btnPrimary} ${l.build}`} type="submit" disabled={busy}>
         {busy ? `${t.uploading} ${Math.round((progress ?? 0) * 100)}%` : t.upload}
