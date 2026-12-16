@@ -14563,7 +14563,8 @@ const MC_PRE=/[?&]pre=1(?:&|$)/.test(location.search)&&LIVE_SHELL;
 const MC_OFF=/[?&]mc=0(?:&|$)/.test(location.search);   // выключатель: `?mc=0` — без Cache API, очереди и общих загрузок (сравнить с прежним поведением)
 const MC_CAN=!MC_OFF&&typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&(!MC_IOS||MC_PRE);
 const MC={name:'remlab-rt-v1', ok:MC_CAN, read:MC_CAN, hit:0, miss:0, put:0, fail:0, dup:0, bytes:0, seen:new Set(), flight:new Map(),
-  done:new Set(), running:false, t:0, state:'', rooms:[]};
+  done:new Set(), running:false, t:0, state:'', rooms:[], prio:''};
+function mcPrio(id){ id=String(id||''); if(id&&MC.prio!==id)MC.prio=id; }   // комната, на которую переключился человек: её модели в очереди — первые (TG 6268)
 function mcMine(u){ try{ const x=new URL(u,location.href); return x.origin===location.origin&&/\.glb$/.test(x.pathname)&&x.searchParams.has('v'); }catch(e){ return false; } }
 function mcStale(c,abs){ const x=new URL(abs);
   c.keys().then(ks=>ks.forEach(k=>{ const y=new URL(k.url); if(y.pathname===x.pathname&&y.search!==x.search)c.delete(k); })).catch(()=>{}); }
@@ -14615,22 +14616,27 @@ async function mcQueue(){
   try{
     const M=await sceneModule(); if(!M.sceneAssetUrls){MC.state='no-engine'; return;}
     const rt=await rtMeshes();
-    for(const j of mcRoomJobs()){
+    // ОЧЕРЕДЬ — ПО ВЫБОРУ ЧЕЛОВЕКА (владелец TG 6268): комната, на которую переключились (`MC.prio`), — первая; остальные — по прежнему порядку (гостиная → спальня → детская → …).
+    // Файл берём по одному: сменили комнату — следующий файл уже её, а не дотягиваем прежнюю
+    const jobs=mcRoomJobs(), gotovye=new Map();
+    const podgotovit=j=>{ if(!gotovye.has(j.id))gotovye.set(j.id,(async()=>{
       await mcIdle();                                   // расчёт адресов комнаты — тоже в паузе, не посреди кадра
-      let a; try{ a=M.sceneAssetUrls({room:trRoom3d(j.room), items:j.items, decor:j.decor, base:location.href, runtimeMeshes:rt,
-        lite:isTouchUI()||soft||!!(LIVE.probe&&LIVE.probe.lite), floor:devFloor()||undefined, wall:devWall()||undefined, style:j.style}); }catch(e){ continue; }
-      const q=[...a.meshes, ...a.shell].filter(u=>!MC.done.has(u)); MC.rooms.push(j.id);
-      const one=async()=>{ for(let u; (u=q.shift());){
-        if(MC.bytes>cap){q.length=0; MC.state='cap'; return;}
-        while(LIVE.state==='warming'||LIVE.state==='updating'||mcFore())await mcSleep(700);   // сцена строится или «3D вид» открывается — им канал, нам потом
-        if(!MC.ok){q.length=0; MC.state='stop'; return;}   // iPhone: открыли «Интерьер» — докачка снята
-        await mcIdle();
-        try{ if(mcMine(u)&&await mcHas(new URL(u,location.href).href)){MC.done.add(u); continue;}
-          const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); }
-        catch(e){ MC.fail++; } } };
-      await Promise.all(Array.from({length:Math.min(par,q.length)},one));
-      if(MC.state==='cap'||MC.state==='stop')break;
-    }
+      try{ const a=M.sceneAssetUrls({room:trRoom3d(j.room), items:j.items, decor:j.decor, base:location.href, runtimeMeshes:rt,
+        lite:isTouchUI()||soft||!!(LIVE.probe&&LIVE.probe.lite), floor:devFloor()||undefined, wall:devWall()||undefined, style:j.style});
+        MC.rooms.push(j.id); return [...a.meshes, ...a.shell].filter(u=>!MC.done.has(u)); }catch(e){ return []; } })()); return gotovye.get(j.id); };
+    const sleduyushchij=async()=>{
+      const poryadok=MC.prio?[...jobs.filter(j=>j.id===MC.prio), ...jobs.filter(j=>j.id!==MC.prio)]:jobs;
+      for(const j of poryadok){ const q=await podgotovit(j); if(q.length)return q.shift(); }
+      return null; };
+    const one=async()=>{ for(let u; (u=await sleduyushchij());){
+      if(MC.bytes>cap){MC.state='cap'; return;}
+      while(LIVE.state==='warming'||LIVE.state==='updating'||mcFore())await mcSleep(700);   // сцена строится или «3D вид» открывается — им канал, нам потом
+      if(!MC.ok){MC.state='stop'; return;}   // iPhone: открыли «Интерьер» — докачка снята
+      await mcIdle();
+      try{ if(mcMine(u)&&await mcHas(new URL(u,location.href).href)){MC.done.add(u); continue;}
+        const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); }
+      catch(e){ MC.fail++; } } };
+    await Promise.all(Array.from({length:par},one));
     if(MC.state==='run')MC.state='done';
   }catch(e){ MC.state='err'; }
   finally{ MC.running=false; }
@@ -16674,6 +16680,9 @@ function quizPick(rule, answers, available, styleColours){
     st.addEventListener('wheel',function(e){ if(!sc)return; e.preventDefault(); if(openStyle==='axon')sc.zoom(e.deltaY*0.8); },{passive:false});
     st.addEventListener('contextmenu',function(e){ e.preventDefault(); });
   }
+  // ДАННЫЕ ДЛЯ «3D ВИДА» — С ПРАВКАМИ (владелец TG 6287): замена мебели в комнате живёт в живой расстановке (`items`) и в сохранённых правках комнат, а не в `v.items`;
+  // сцена квартиры брала сырые `D.variants` и рисовала прежний диван. Берём то, что видно в «Интерьере» (`variantItems`)
+  function flatData(){ var d=trData3d(); if(!d||!d.variants)return d; return Object.assign({},d,{variants:d.variants.map(function(v){ var it=variantItems(v); return it===v.items?v:Object.assign({},v,{items:it}); })}); }
   async function open(style, roomId){
     if(!haveTour())return;
     if(inWin&&$('vkBox').classList.contains('on')){ setStyle(style, roomId||undefined); return; }   // уже в окне — только сменить вид
@@ -16705,7 +16714,7 @@ function quizPick(rule, answers, available, styleColours){
       var v=allVariants()[cur]||{};
       try{ offRoom=roomIdOf(v)||null; }catch(e){ offRoom=null; }
       here=null;
-      sc=M.createFlatScene(cv,{data:trData3d(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
+      sc=M.createFlatScene(cv,{data:flatData(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
       sc.onRoom(function(id){
         if(openStyle!=='walk'||!id||id===here)return;
         here=id; chips(); showInfo(id); if(inWin)roomSync(id);

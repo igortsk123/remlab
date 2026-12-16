@@ -39,10 +39,10 @@ function stand(o: Opt = {}) {
     trRoom3d: (r: Room) => r, devFloor: () => null, devWall: () => null,
   };
   const names = Object.keys(env);
-  const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs, mcFore};`);
+  const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs, mcFore, mcPrio};`);
   const api = f(...names.map((n) => (env as Record<string, unknown>)[n]), (...x: unknown[]) => (win.fetch as (...y: unknown[]) => unknown)(...x)) as {
     MC: { dup: number; seen: Set<string>; read: boolean; hit: number; miss: number; put: number; fail: number; bytes: number; state: string; rooms: string[]; ok: boolean; running: boolean };
-    mcFore: () => boolean; mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
+    mcFore: () => boolean; mcPrio: (id: string) => void; mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
   };
   return { ...api, store, net, asked, win, LIVE, fetchW: (u: string, init?: unknown) => (win.fetch as (...y: unknown[]) => Promise<Response>)(u, init) };
 }
@@ -122,6 +122,34 @@ describe("модели на устройстве: очередь комнат (Z
     (s.MC as unknown as { bytes: number }).bytes = 81 * 1048576;
     const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(5000); await p;
     expect(s.MC.state).toBe("cap"); expect(s.net).toHaveLength(0);
+  });
+});
+
+describe("очередь моделей — по выбору человека (TG 6268)", () => {
+  const komnaty = (net: string[]) => [...new Set(net.filter((u) => u.includes(".glb")).map((u) => /rt\/([a-z]+)/.exec(u)![1]!))];
+  it("по умолчанию — гостиная → спальня → детская → остальные", async () => {
+    const s = stand(); await s.mcQueue();
+    expect(komnaty(s.net)).toEqual(["living", "bedroom", "kids", "kitchen"]);
+  });
+  it("комната, на которую переключились, — первая; остальные — по прежнему порядку", async () => {
+    const s = stand(); s.mcPrio("kitchen"); await s.mcQueue();
+    expect(komnaty(s.net)).toEqual(["kitchen", "living", "bedroom", "kids"]);
+  });
+  it("переключились посреди докачки — следующий файл уже новой комнаты, а не остаток прежней", async () => {
+    vi.useFakeTimers();
+    const s = stand({ touch: true });                       // телефон: один файл за раз
+    const p = s.mcQueue();
+    await vi.advanceTimersByTimeAsync(1500);
+    const bylo = s.net.filter((u) => u.includes(".glb")).length; expect(bylo).toBeGreaterThan(0);
+    s.mcPrio("kids"); s.net.length = 0;
+    await vi.advanceTimersByTimeAsync(30000); await p;
+    expect(komnaty(s.net)[0]).toBe("kids");
+  });
+  it("страница и слой связаны: `vid` и `komnata` от оболочки ставят комнату в голову очереди", () => {
+    const vid = readFileSync("tools/etazhi-stranica/pokaz-vid.js", "utf8");
+    expect(vid).toContain("mcPrio(want.komnata)");
+    expect(vid).toContain("d.type === 'komnata') { if (typeof mcPrio === 'function') mcPrio(d.id); }");
+    expect(vid).toContain("mcPrio(s.here)");               // сам перешёл в другую комнату в 3D
   });
 });
 
