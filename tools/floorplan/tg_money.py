@@ -8,7 +8,8 @@
   python3 tools/floorplan/tg_money.py --podpischiki   # собрать нажавших /start и показать их число
   python3 tools/floorplan/tg_money.py --obhod         # один проход: подписчики и неотправленные отчёты
 
-Telegram хранит нажатия /start для бота 24 часа — воркер собирает их каждые 10 минут; нажавшему раньше первого запуска — нажать ещё раз.
+Кнопка «Сводка» (и команда /svodka): подписчику — сводка трат /try (`svodka_try.py`: запросы за 15 мин / 1 ч / 24 ч, токены, учётки, API с долл., последний запрос).
+Telegram хранит нажатия /start для бота 24 часа — воркер собирает их каждые 30 секунд; нажавшему раньше первого запуска — нажать ещё раз.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import api_opus  # noqa: E402
+import svodka_try  # noqa: E402
 
 TOKEN_VAR = 'REMLABMONEY_BOT_TOKEN'
 CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits'
@@ -32,6 +34,8 @@ SBOR_S = 600          # как часто собирать /start без пов�
 TISHINA_S = 900       # задание без отметки конца (таблица без «Далее», обрыв): отчёт после такой тишины
 SHAG_S = 30           # шаг фонового потока
 PEREHOD_POVTOR_S = 300    # сообщение о переходе на API не дошло никому — повтор не раньше
+KNOPKA = 'Сводка'         # кнопка под полем ввода (владелец TG 5881/5886); нажатие приходит обычным сообщением «Сводка», как и команда /svodka
+KLAVIATURA = {'keyboard': [[{'text': KNOPKA}]], 'resize_keyboard': True, 'is_persistent': True}
 
 
 class TgOshibka(Exception):
@@ -87,8 +91,10 @@ def sohranit(st: dict, env=os.environ) -> None:
     os.replace(tmp, d / 'bot.json')
 
 
-def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen) -> None:
+def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen) -> list:
+    """Нажавшие /start — в подписчики, /stop и блокировка — из них. → чаты подписчиков, попросивших сводку (кнопка «Сводка» или /svodka): чужим не отвечаем."""
     chats = list(st['chats'])
+    prosyat: list = []
     for u in tg(tok, 'getUpdates', {'offset': st['offset'], 'timeout': 0, 'allowed_updates': ['message', 'my_chat_member']}, opener) or []:
         st['offset'] = max(st['offset'], int(u.get('update_id', 0)) + 1)
         m = u.get('message') or u.get('my_chat_member') or {}
@@ -101,7 +107,10 @@ def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen) -> No
             chats.append(cid)
         elif (cmd == '/stop' or kicked) and cid in chats:
             chats.remove(cid)
+        elif (cmd == '/svodka' or str(m.get('text') or '').strip().lower() == KNOPKA.lower()) and cid in chats and cid not in prosyat:
+            prosyat.append(cid)
     st['chats'] = chats
+    return [c for c in prosyat if c in chats]
 
 
 def po_zadaniyam(rows: list) -> dict:
@@ -170,6 +179,22 @@ def tekst(job: str, z: dict, s: int, zad: dict, bal: dict | None) -> str:
     return '\n'.join(lines)
 
 
+def otvetit_svodkoj(tok: str, chats: list, env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch) -> int:
+    """Сводка трат /try (`svodka_try.tekst`) — в каждый попросивший чат, с кнопкой. Любой сбой подсчёта — в ответе строкой, бот не падает. → сколько ушло."""
+    try:
+        msg = svodka_try.tekst(env, now, balans(opener, key_get))
+    except Exception as e:  # noqa: BLE001 — сводка не должна ронять поток бота
+        msg = 'Сводка /try: не посчиталась (%s)' % type(e).__name__
+    n = 0
+    for cid in chats:
+        try:
+            tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg, 'reply_markup': KLAVIATURA}, opener)
+            n += 1
+        except TgOshibka as e:
+            sys.stderr.write('tg_money: %s\n' % e)
+    return n
+
+
 def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch) -> dict:
     """Один проход: собрать подписчиков (если пора), разослать отчёты по готовым заданиям. → {'подписчиков', 'отчётов'}."""
     now = time.time() if now is None else now
@@ -181,14 +206,16 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
     jobs = gotovye(zad, st, now) if now >= st['povtor_ne_ranshe'] else []
     sent = 0
     try:
-        if jobs or now - st['sobrano'] >= SBOR_S:
-            st['sobrano'] = now
-            try:
-                sobrat_podpischikov(st, tok, opener)
-            except TgOshibka as e:
-                if not st['chats']:                          # слать некому — отчёт не помечаем отправленным
-                    raise
-                sys.stderr.write('tg_money: %s\n' % e)          # новых не собрали — шлём уже известным
+        prosyat: list = []
+        st['sobrano'] = now                                  # getUpdates — каждый проход (30 с): кнопка «Сводка» отвечает сразу; запрос бесплатный
+        try:
+            prosyat = sobrat_podpischikov(st, tok, opener)
+        except TgOshibka as e:
+            if not st['chats']:                              # слать некому — отчёт не помечаем отправленным
+                raise
+            sys.stderr.write('tg_money: %s\n' % e)              # новых не собрали — шлём уже известным
+        if prosyat:
+            otvetit_svodkoj(tok, prosyat, env, now, opener, key_get)
         for job in jobs:
             z = zad[job]
             s = st['otchitano'].get(job, 0)
@@ -199,7 +226,7 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
                 doshlo = 0
                 for cid in list(st['chats']):
                     try:
-                        tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg}, opener)
+                        tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg, 'reply_markup': KLAVIATURA}, opener)
                         doshlo += 1
                     except TgOshibka as e:
                         if e.code == 403:                    # бота заблокировали — отписываем
@@ -257,7 +284,7 @@ def perehod(why: str, env=os.environ, now: float | None = None, opener=urllib.re
         doshlo = 0
         for cid in chats:
             try:
-                tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg}, opener)
+                tg(tok, 'sendMessage', {'chat_id': cid, 'text': msg, 'reply_markup': KLAVIATURA}, opener)
                 doshlo += 1
             except TgOshibka as e:
                 sys.stderr.write('tg_money: %s\n' % e)
@@ -280,6 +307,10 @@ def start_fon(log=print, env=os.environ) -> threading.Thread | None:
 
     def loop():
         bylo = None
+        try:                                                 # «Сводка» в меню команд бота (кнопка «/»): видна сразу, не ждёт первого отчёта
+            tg(token(env), 'setMyCommands', {'commands': [{'command': 'svodka', 'description': 'Сводка трат /try'}]})
+        except Exception as e:  # noqa: BLE001 — меню не обязательно
+            log('бот трат: меню команд не поставилось: ' + (str(e) if isinstance(e, TgOshibka) else type(e).__name__))
         while True:
             try:
                 obhod(env)

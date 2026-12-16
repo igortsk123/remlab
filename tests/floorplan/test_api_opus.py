@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
@@ -316,6 +317,97 @@ def test_bez_tokena_tishina(tmp_path, env):
 
 def test_pod_pytest_boevogo_bota_net():
     assert TM.token() is None                                # фикстура _rubilnik_podpiska уводит файл ключа в пустоту
+
+
+# ── кнопка «Сводка» (T-20261216-traty-svodka, владелец TG 5881/5886) ────────────────────────────────────────
+
+def zapros(papka, job, t, vyzovy=(), shag=None):
+    """Запрос /try: строка в etazhi-runs.jsonl и (если есть) вызовы Opus в <job>/a1-1/etazhi/run/vetka-a/calls.jsonl."""
+    with open(papka / 'etazhi-runs.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps(dict({'t': t, 'job': job}, **({'shag': shag} if shag else {}))) + '\n')
+    if vyzovy:
+        d = papka / job / 'a1-1' / 'etazhi' / 'run' / 'vetka-a'
+        d.mkdir(parents=True)
+        (d / 'calls.jsonl').write_text(''.join(json.dumps(v, ensure_ascii=False) + '\n' for v in vyzovy), encoding='utf-8')
+
+
+def vyzov_opus(uchetka='algor', vhod=1000, vyhod=5000, spisok=0.25):
+    return {'at': '11:29:50', 'учётка': uchetka, 'tokens_in': vhod, 'tokens_out': vyhod, 'usd': 0.0, 'usd_list': spisok, 'ok': True}
+
+
+@pytest.fixture
+def work(tmp_path, bot):
+    (tmp_path / 'work').mkdir()
+    return dict(bot, TRIAL_WORK_DIR=str(tmp_path / 'work'))
+
+
+def test_svodka_schitaet_okna_15_min_1_chas_24_chasa(work):
+    import svodka_try as SV
+    now, w = 1_800_000_000.0, Path(work['TRIAL_WORK_DIR'])
+    zapros(w, 'JOBaaaaaaaa', now - 300, [vyzov_opus(vhod=1000, vyhod=2000), vyzov_opus('pakardev', 10, 20)])      # 15 мин
+    zapros(w, 'JOBbbbbbbbb', now - 2000, [vyzov_opus(vhod=100, vyhod=200)])                                       # 1 ч
+    zapros(w, 'JOBccccccc', now - 5000)                                                                          # 24 ч, вызовов Opus нет
+    zapros(w, 'JOBdddddddd', now - 90000, [vyzov_opus(vhod=7, vyhod=7)])                                           # старше суток — не считается
+    zapros(w, 'JOBeeeeeeee', now - 60, shag='uluchsh')                                                           # улучшатель — не запрос
+    zapros(w, 'JOBbbbbbbbb', now - 1900)                                                                         # то же задание записано дважды — один запрос, вызовы не задваиваются
+    d = SV.schitat(work, now)
+    assert [d['okna'][s]['zaprosov'] for s in (900, 3600, 86400)] == [1, 2, 3]
+    assert d['okna'][900]['vyzovov'] == 2 and d['okna'][900]['vhod'] == 1010 and d['okna'][900]['vyhod'] == 2020
+    assert d['okna'][86400]['vhod'] == 1110 and d['okna'][86400]['bez_vyzovov'] == 1
+    assert set(d['uchetki']) == {'algor', 'pakardev'} and d['uchetki']['algor']['vyzovov'] == 2
+    t = SV.tekst(work, now, {'balance': 95.5, 'total_used': 4.5})
+    for part in ('За 15 мин: запросов 1', 'За 1 ч: запросов 2', 'За 24 ч: запросов 3', 'вход 1 110', 'Темп в час: 2,0 (за 1 ч), 0,1 (за 24 ч)',
+                 'подписка algor: вызовов 2', 'подписка pakardev: вызовов 1', 'API Vercel: вызовов 0', 'Последний запрос:', 'JOBaaaaa',
+                 'остаток $95.50'):
+        assert part in t, part
+    assert 'JOBccccc' not in t.split('Последний запрос:')[0]                                                        # «последний» — по времени: самый поздний из запросов
+
+
+def test_svodka_api_po_traty_a_ne_dvazhdy(work):
+    import svodka_try as SV
+    now, w = time.time(), Path(work['TRIAL_WORK_DIR'])
+    zapros(w, 'JOBapi00000', now - 100, [vyzov_opus('api-vercel', 1000, 2000), vyzov_opus('algor', 5, 6)])
+    vyzov_row(work, 'JOBapi00000', 0.5, 0)                                                                         # настоящие деньги — traty.jsonl
+    t = SV.tekst(work, now)
+    assert 'API Vercel: вызовов 1, вход 1 000, выход 5 000 — $0.500' in t and 'подписка algor: вызовов 1' in t and 'подписка api-vercel' not in t
+
+
+def test_svodka_chego_net_pishet_net_dannyh(work):
+    import svodka_try as SV
+    t = SV.tekst(work, 1_800_000_000.0, None)                                       # ни etazhi-runs.jsonl, ни баланса
+    assert 'Запросы: нет данных' in t and 'баланс — нет данных' in t and 'За 15 мин' not in t
+    w = Path(work['TRIAL_WORK_DIR'])
+    zapros(w, 'JOBnotokens', 1_800_000_000.0 - 10)                                  # запрос есть, вызовов Opus ещё нет
+    t = SV.tekst(work, 1_800_000_000.0, None)
+    assert 'За 15 мин: запросов 1, токены: нет данных' in t and 'по подписке вызовов за 24 ч нет' in t
+
+
+class TgTela(Tg):
+    """Tg, который помнит и тело sendMessage целиком (reply_markup)."""
+
+    def __call__(self, req, timeout):
+        if req.full_url.endswith('/sendMessage'):
+            self.tela = getattr(self, 'tela', []) + [json.loads(req.data)]
+        return super().__call__(req, timeout)
+
+
+@pytest.mark.parametrize('slovo', ['Сводка', '/svodka', '/svodka@remlabmoney_bot', ' сводка '])
+def test_knopka_svodka_otvechaet_tolko_podpischiku_i_s_klaviaturoj(work, slovo):
+    t = TgTela([upd(1, 5), upd(2, 6), upd(3, 5, slovo), upd(4, 9, slovo)])        # 5 и 6 подписаны, 9 — нет
+    r = TM.obhod(work, opener=t, key_get=lambda: KEY)
+    assert r == {'подписчиков': 2, 'отчётов': 0} and [c for c, _ in t.sent] == [5]
+    assert t.sent[0][1].startswith('Сводка /try,') and 'Запросы: нет данных' in t.sent[0][1]
+    assert t.tela[0]['reply_markup']['keyboard'] == [[{'text': 'Сводка'}]] and KEY not in json.dumps(t.sent)
+    TM.obhod(work, opener=t, key_get=lambda: KEY)
+    assert len(t.sent) == 1                                                         # то же нажатие второй раз не обрабатывается
+
+
+def test_otchyot_posle_zaprosa_tozhe_s_knopkoj(bot):
+    t = TgTela([upd(1, 5)])
+    vyzov_row(bot, 'aaaaaaaa1', 0.5, 0)
+    A.zapisat({'vid': 'konec', 'zadanie': 'aaaaaaaa1', 'phase': 'build'}, bot)
+    TM.obhod(bot, opener=t, key_get=lambda: KEY)
+    assert t.tela[0]['reply_markup']['keyboard'][0][0]['text'] == 'Сводка'
 
 
 # ── нет учётки — шлюз Vercel сам (T-20261215-try-api, владелец TG 3624/3625) ────────────────────────────────
