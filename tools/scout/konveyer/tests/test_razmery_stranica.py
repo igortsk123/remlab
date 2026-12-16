@@ -178,3 +178,94 @@ def test_razmery_vysota_musor_otkaz(tekst, krovat):
 def test_razmery_kover_vysota_vorsa_ne_vysota():
     """Ковёр: «Высота ворса: 0.3 см» — не высота товара; высоты в строке «Размеры» нет — ключа нет."""
     assert RS.razmery_iz_teksta('Размеры: Длина 230 см х Ширина 160 см Вид: С ворсом Высота ворса: 0.3 см Материал: Полиэстер') == {'sh': 230.0, 'g': 160.0}
+
+
+# fetch_http и редиректы (16.12, T-20261216-ormatek-307): ormatek.com отвечал 307 на тот же адрес с Set-Cookie; без куки разбор сдавался «HTTP 307»
+class _Sajt:
+    """Местный сервер: что отвечает по пути — в таблице; считает заходы."""
+
+    def __init__(self, otvety):
+        import http.server
+        import threading
+        self.zahody = []
+        zahody, tablica = self.zahody, otvety
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                zahody.append((self.path, self.headers.get('Cookie')))
+                kod, zagolovki, telo = tablica[self.path.split('?')[0]](self.headers, self.server.server_port)
+                self.send_response(kod)
+                for k, v in zagolovki:
+                    self.send_header(k, v)
+                self.send_header('Content-Length', str(len(telo)))
+                self.end_headers()
+                self.wfile.write(telo)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.url = f'http://127.0.0.1:{self.srv.server_port}'
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def _s_kukoj(zagolovki, port):
+    """Как ormatek.com: без куки — 307 на тот же адрес и Set-Cookie; с кукой — страница."""
+    if 'ipp_uid=1' in (zagolovki.get('Cookie') or ''):
+        return 200, [('Content-Type', 'text/html')], 'Габариты (ШхГхВ) 122x46x45 см'.encode()
+    return 307, [('Location', f'http://127.0.0.1:{port}/tovar'), ('Set-Cookie', 'ipp_uid=1; Path=/')], b''
+
+
+def test_fetch_307_na_tot_zhe_adres_s_kukoj_otdaet_stranicu():
+    with _Sajt({'/tovar': _s_kukoj}) as s:
+        t = RS.fetch_http(s.url + '/tovar')
+        assert RS.razmery_iz_teksta(t) == {'sh': 122.0, 'g': 46.0, 'v': 45.0}
+        assert [p for p, _ in s.zahody] == ['/tovar', '/tovar'] and s.zahody[0][1] is None and 'ipp_uid=1' in s.zahody[1][1]
+
+
+def test_fetch_krug_bez_kuki_sdaetsya_oshibkoj_a_ne_krutitsya():
+    krug = lambda z, port: (307, [('Location', f'http://127.0.0.1:{port}/krug')], b'')
+    with _Sajt({'/krug': krug}) as s:
+        with pytest.raises(OSError, match='редирект не закончился'):
+            RS.fetch_http(s.url + '/krug')
+        assert len(s.zahody) <= RS.MAX_PEREHODOV + 2
+
+
+def test_fetch_cepochka_dlinnee_predela_otkaz():
+    def zveno(i):
+        return lambda z, port: (302, [('Location', f'http://127.0.0.1:{port}/z{i + 1}')], b'')
+    with _Sajt({f'/z{i}': zveno(i) for i in range(0, 12)}) as s:
+        with pytest.raises(OSError, match='редирект не закончился'):
+            RS.fetch_http(s.url + '/z0')
+        assert len(s.zahody) == RS.MAX_PEREHODOV + 1                                       # первый заход + разрешённые переходы, дальше не идём
+
+
+def test_fetch_na_chuzhoj_sajt_ne_idet():
+    na_chuzhoj = lambda z, port: (307, [('Location', f'http://localhost:{port}/tam')], b'')   # «localhost» — не тот сайт, что «127.0.0.1»
+    with _Sajt({'/tut': na_chuzhoj, '/tam': lambda z, p: (200, [], b'chuzhoj')}) as s:
+        with pytest.raises(OSError, match='редирект не закончился.*другой сайт'):
+            RS.fetch_http(s.url + '/tut')
+        assert [p for p, _ in s.zahody] == ['/tut']
+
+
+def test_fetch_404_eto_net_stranicy_i_sajt_www_tot_zhe():
+    with _Sajt({'/net': lambda z, p: (404, [], b'')}) as s:
+        assert RS.fetch_http(s.url + '/net') is None
+    assert RS._sajt('https://www.ormatek.com/x') == RS._sajt('https://ormatek.com/y') != RS._sajt('https://ormatek.ru/x')
+
+
+def test_fetch_stranica_proverki_na_bota_eto_ne_prochitali_a_ne_net_cifr():
+    """ormatek.com после куки отдаёт заглушку «..» с капчей (14 КБ, ни цифр, ни товара): не «размера нет», а «не прочитали»."""
+    zaglushka = '<html><head><title>..</title></head><body class="state-loading"><script>var captchaImageExpireSeconds = "" * 1;</script></body></html>'.encode()
+    with _Sajt({'/k': lambda z, p: (200, [('Content-Type', 'text/html')], zaglushka)}) as s:
+        with pytest.raises(OSError, match='проверку на бота'):
+            RS.fetch_http(s.url + '/k')
+        r = RS.dopolnit({'razmery': {}, 'kartochki': {'9:1': {'name': 'Банкетка', 'role': 'банкетка'}}}, ['9:1'], {}, fetch=RS.fetch_http, adresa={'9:1': s.url + '/k'}, say=lambda *a: None)
+        assert r['ne_prochitali'].keys() == {'9:1'} and not r['net_cifr']

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import html
+import http.cookiejar
 import re
 import urllib.error
 import urllib.request
@@ -87,15 +88,42 @@ def razmery_iz_teksta(tekst: str, krovat: bool = False) -> dict:
     return res
 
 
+PRIZNAKI_KAPCHI = ('captchaImageExpireSeconds', 'captchaInputDisabledAtLastsExpireSeconds')   # заглушка Variti на ormatek.com
+MAX_PEREHODOV = 3           # переходов по редиректу за одну страницу
+
+
+def _sajt(url: str) -> str:
+    """Имя сайта без «www.» и порта: переход «ormatek.com → www.ormatek.com» — тот же сайт, на чужой — нет."""
+    h = (urlparse(url).hostname or '').lower()
+    return h[4:] if h.startswith('www.') else h
+
+
+class _TotZheSajt(urllib.request.HTTPRedirectHandler):
+    """Штатный переход по 301/302/303/307/308, но не больше MAX_PEREHODOV и только на тот же сайт."""
+    max_redirections = MAX_PEREHODOV
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _sajt(newurl) != _sajt(req.full_url):
+            raise urllib.error.HTTPError(req.full_url, code, 'редирект на другой сайт ' + newurl, headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch_http(url: str, tmo: float = 40.0):
-    """→ текст страницы | None (страницы нет: 404/410 — товар снят). Сбой сети/сервера — исключением OSError."""
+    """→ текст страницы | None (страницы нет: 404/410 — товар снят). Сбой сети/сервера — исключением OSError.
+    Куки хранит на время одного запроса (ormatek.com: 307 на тот же адрес с Set-Cookie, со вторым заходом — 200; без куки urllib крутился по кругу и сдавался «HTTP 307»)."""
     req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'ru,en;q=0.5'})
+    opener = urllib.request.build_opener(_TotZheSajt, urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     try:
-        with urllib.request.urlopen(req, timeout=tmo) as r:
-            return r.read().decode('utf-8', 'replace')
+        with opener.open(req, timeout=tmo) as r:
+            tekst = r.read().decode('utf-8', 'replace')
+        if any(m in tekst[:6000] for m in PRIZNAKI_KAPCHI):
+            raise OSError(f'магазин показал проверку на бота (капчу), страницу товара не отдал {url}')   # «не прочитали», не «цифр нет»; обходить капчу не пытаемся
+        return tekst
     except urllib.error.HTTPError as e:
         if e.code in (404, 410):
             return None
+        if e.code in (301, 302, 303, 307, 308):
+            raise OSError(f'HTTP {e.code}: редирект не закончился за {MAX_PEREHODOV} переходов на тот же сайт ({e.msg}) {url}') from e
         raise OSError(f'HTTP {e.code} {url}') from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise OSError(f'{type(e).__name__}: {e} {url}') from e
