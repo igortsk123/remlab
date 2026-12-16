@@ -129,6 +129,37 @@ def test_conveyor_check_vhod_ubran_a_potrebitel_ne_proshyol(tmp_path):
     assert len(r) == 1 and r[0].startswith('вход убран, а шаг-потребитель не прошёл: 1 (паспортов просмотрено 2)') and 'cvet' in r[0], r
 
 
+def test_conveyor_check_neobyazatelnyj_shag_bez_zapisi_ne_ne_proshyol(tmp_path):
+    """Необязательный шаг (нет в `obyazatelnye`), которого нет в старом паспорте, — не «не прошёл»; с записью не «прошла» — считается; обязательный без записи — считается."""
+    import json  # noqa: PLC0415
+
+    from tools.ops import conveyor_check as CC  # noqa: PLC0415
+    root = tmp_path / 'root'
+    papka_k = root / 'tools' / 'scout' / 'konveyer'
+    papka_k.mkdir(parents=True)
+    baza = tmp_path / 'baza'
+    (papka_k / 'konvejery.json').write_text(json.dumps({'konvejery': [{'klyuch': 'k5', 'progony': [str(baza / 'p')]}]}), encoding='utf-8')
+    (papka_k / 'shagi-k5.json').write_text(json.dumps(
+        {'poryadok': ['forma', 'chasti', 'proekciya', 'cvet', 'list'], 'obyazatelnye': ['forma', 'cvet', 'list'],
+         'shagi': {'forma': {'vhod': []}, 'chasti': {'vhod': ['glb_forma']}, 'proekciya': {'vhod': ['glb_forma']}, 'cvet': {'vhod': ['glb_forma']}, 'list': {'vhod': ['glb']}}}), encoding='utf-8')
+
+    def pasport(imya, shagi):
+        papka = baza / 'p' / imya
+        papka.mkdir(parents=True)
+        zapisi = [{'imya': 'forma', 'status': 'proshla', 'ubrano': ['glb_forma']}] + [{'imya': i, 'status': s} for i, s in shagi]
+        (papka / 'pasport.json').write_text(json.dumps({'nomer': '1:' + imya, 'shagi': zapisi}), encoding='utf-8')
+
+    vse = [('chasti', 'proshla'), ('cvet', 'proshla'), ('list', 'proshla')]
+    pasport('a', vse)                                                     # proekciya в паспорте нет: шага в том прогоне не стояло
+    assert CC.vhod_ubran_potrebitel_ne_proshyol(str(root), str(baza)) == []
+    pasport('b', vse + [('proekciya', 'ne_provereno')])                   # шаг стоял и не прошёл — считается
+    r = CC.vhod_ubran_potrebitel_ne_proshyol(str(root), str(baza))
+    assert len(r) == 1 and 'proekciya' in r[0], r
+    pasport('c', [('chasti', 'proshla'), ('list', 'proshla')])            # обязательный cvet без записи — тоже считается
+    r = CC.vhod_ubran_potrebitel_ne_proshyol(str(root), str(baza))
+    assert len(r) == 1 and r[0].startswith('вход убран, а шаг-потребитель не прошёл: 2 ') and 'cvet' in r[0], r
+
+
 def test_chuzhoj_i_izmenyonnyj_fajl_ne_trogaem(tmp_path):
     _v, _e, papka = _progon(tmp_path, dop={'chistka': False})
     pas = P.Pasport.otkryt(papka, NOMER, 'test')

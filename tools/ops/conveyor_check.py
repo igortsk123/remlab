@@ -328,8 +328,9 @@ def vhod_ubran_potrebitel_ne_proshyol(root: str, baza: str | None = None) -> lis
                         for fajl in ((cfg.get('shagi') or {}).get(s) or {}).get('vhod') or []:
                             if isinstance(fajl, str):
                                 tab.setdefault(fajl, []).append(s)
-                    return tab
-        return {}
+                    # необязательные шаги конфигурации (нет в `obyazatelnye`): нет записи в паспорте — шаг в том прогоне не стоял, это не «не прошёл»
+                    return tab, set(cfg['poryadok']) - set(cfg.get('obyazatelnye') or cfg['poryadok'])
+        return {}, set()
 
     vsego, plohie = 0, []
     for p in glob.glob(os.path.join(baza, '*', '*', 'pasport.json')) + glob.glob(os.path.join(baza, '*', '*', '*', 'pasport.json')):
@@ -346,10 +347,10 @@ def vhod_ubran_potrebitel_ne_proshyol(root: str, baza: str | None = None) -> lis
             continue
         vsego += 1
         zapisi = {z.get('imya'): z for z in d.get('shagi') or [] if isinstance(z, dict)}
-        chitayut = kto_chitaet(klyuchi, zapisi)
+        chitayut, neobyaz = kto_chitaet(klyuchi, zapisi)
         for z in zapisi.values():
             for fajl in z.get('ubrano') or []:
-                ne_proshli = [s for s in chitayut.get(fajl, []) if (zapisi.get(s) or {}).get('status') != 'proshla']
+                ne_proshli = [s for s in chitayut.get(fajl, []) if (zapisi.get(s) or {}).get('status') != 'proshla' and not (s in neobyaz and s not in zapisi)]
                 if ne_proshli:
                     plohie.append(f'{d.get("nomer")}: {fajl} убран, {"/".join(ne_proshli)} не прошёл')
     return [f'вход убран, а шаг-потребитель не прошёл: {len(plohie)} (паспортов просмотрено {vsego}); например {"; ".join(plohie[:3])}'] if plohie else []
