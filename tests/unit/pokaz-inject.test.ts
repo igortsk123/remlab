@@ -132,8 +132,8 @@ describe("слой показа /try", () => {
       const cam = { position: { x: 0, z: 0 } };
       let pokazano = -1, sejchas = 0;
       const Dt = { now: () => sejchas };
-      const api = new Function("vProgulke", "razvorot", "Date", `${src}\nreturn {nachat: () => { shag = {x: NaN, z: 0, t: Date.now()}; }, kadr: kadrShag};`)(
-        () => true, (p: boolean) => { if (p && pokazano < 0) pokazano = sejchas; }, Dt) as { nachat(): void; kadr(c: typeof cam): void };
+      const api = new Function("vProgulke", "razvorot", "Date", "uSteny", `${src}\nreturn {nachat: () => { shag = {x: NaN, z: 0, t: Date.now()}; }, kadr: kadrShag};`)(
+        () => true, (p: boolean) => { if (p && pokazano < 0) pokazano = sejchas; }, Dt, () => true) as { nachat(): void; kadr(c: typeof cam): void };
       api.nachat();
       let konecHoda = -1;
       for (sejchas = 0; sejchas < 3000 && pokazano < 0; sejchas += 16) {      // кадры по ~60 в секунду, идём 2,6 м/с
@@ -822,8 +822,8 @@ describe("слой показа /try", () => {
     const f3 = gon({ tab: "interyer", komnata: "living", snova: true }); f3.f.vidSkazat(); f3.raf[0]!(); f3.tm[0]!(); expect(f3.tell[0]).toMatchObject({ snova: true });
   });
 
-  it("плашка загрузки (A2/A3): текст по вкладке («Загружаем интерьер/фото/3D вид»), «своя» — вкладка И комната; во «Фото» — пока снимок качается", () => {
-    for (const [k, ru, en] of ([["gruzim_foto", "Загружаем фото…", "Loading photos…"], ["gruzim_interyer", "Загружаем интерьер…", "Loading the interior…"], ["gruzim_tur", "Загружаем 3D вид…", "Loading 3D view…"]] as [string, string, string][])) {
+  it("плашка загрузки (A2/A3): текст по вкладке («Загружаю интерьер/планировку/3D вид/фотографии»), «своя» — вкладка И комната; во «Фото» — пока снимок качается", () => {
+    for (const [k, ru, en] of ([["gruzim_foto", "Загружаю фотографии…", "Loading photos…"], ["gruzim_interyer", "Загружаю интерьер…", "Loading interior…"], ["gruzim_plan", "Загружаю планировку…", "Loading plan…"], ["gruzim_tur", "Загружаю 3D вид…", "Loading 3D view…"]] as [string, string, string][])) {
       expect(slovar.ru[k]).toBe(ru); expect(slovar.en[k]).toBe(en);
     }
     expect(Object.keys(slovar.ru).sort()).toEqual(Object.keys(slovar.en).sort());
@@ -839,6 +839,8 @@ describe("слой показа /try", () => {
     };
     expect(run({ tab: "interyer" }, {})).toMatchObject({ hidden: false, tekst: "gruzim_interyer" });
     expect(run({ tab: "tur" }, {})).toMatchObject({ hidden: false, tekst: "gruzim_tur" });
+    expect(run({ tab: "plan" }, {})).toMatchObject({ hidden: false, tekst: "gruzim_plan" });          // «Планировка» — тоже плашка, пока страница не открыла чертёж (TG 6268)
+    expect(run({ tab: "plan" }, { vid: "plan", komnata: "living", gotovo: true }).hidden).toBe(true);
     expect(run({ tab: "foto" }, {}, false)).toMatchObject({ hidden: false, tekst: "gruzim_foto" });
     expect(run({ tab: "foto" }, {}, true).hidden).toBe(true);
     expect(run({ tab: "interyer" }, { vid: "interyer", komnata: "living", gotovo: true }).hidden).toBe(true);

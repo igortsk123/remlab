@@ -74,12 +74,12 @@ function src3d(pre) {
 
 // загрузка 3D: сколько загружено сообщает страница 3D; долго или не вышло — кнопка «Повторить»
 let gz = {}, gzOt = 0, gzTik = 0;
-// Плашка «Загружаем…» — по выбранной вкладке («интерьер» / «фото» / «3D вид», владелец TG 6074). «Своя» загрузка — этой вкладки И этой комнаты: нажали другую
+// Плашка «Загружаю …» — по выбранной вкладке («интерьер» / «планировку» / «3D вид» / «фотографии», владелец TG 6074, 6268; без «N из M» — непонятно). «Своя» загрузка — этой вкладки И этой комнаты: нажали другую
 // комнату или вкладку — плашка встаёт СРАЗУ, не дожидаясь ответа страницы 3D (она занята сборкой сцены и отвечает с задержкой — это и выглядело как зависание)
-const GRUZ_TEKST = {foto: 'gruzim_foto', interyer: 'gruzim_interyer', tur: 'gruzim_tur'};
+const GRUZ_TEKST = {foto: 'gruzim_foto', interyer: 'gruzim_interyer', plan: 'gruzim_plan', tur: 'gruzim_tur'};
 function gruzka() {
   const foto = S.tab === 'foto' && !!D && fotos().length > 0 && !$('photo').complete;   // снимок ещё качается
-  const tri = S.tab === 'tur' || S.tab === 'interyer', box = $('gruz');
+  const tri = S.tab === 'tur' || S.tab === 'interyer' || S.tab === 'plan', box = $('gruz');
   const svoy = tri && gz.vid === S.tab && (S.tab === 'tur' || !gz.komnata || !D || gz.komnata === room().id);
   box.hidden = !(tri || foto) || (svoy && gz.gotovo);
   if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
@@ -88,7 +88,6 @@ function gruzka() {
   $('gtext').textContent = t(beda ? 'nevyshlo' : GRUZ_TEKST[S.tab] || 'gruzim');
   $('gpol').style.width = Math.max(4, pct) + '%';
   $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
-  $('gschet').textContent = !beda && svoy && gz.m ? `${gz.n} ${t('iz')} ${gz.m}` : '';
   $('gpovtor').textContent = t('povtor'); $('gpovtor').hidden = !beda && Date.now() - gzOt < 60000;
 }
 
@@ -222,6 +221,19 @@ function vidSkazat() {
     tell({type: 'vid', vid: S.tab, komnata: room().id, snova});
   }, 30));
 }
+// ФОТО ГРУЗЯТСЯ ПО ОЧЕРЕДИ (владелец TG 6268): после обновления страницы остальные снимки докачиваем по одному и вполсилы, пока человек смотрит текущий; выбранная комната — первая
+// (её снимки раньше других), следующий не стартует, пока не пришёл предыдущий, — канал и поток не забиваются разом
+const fotoPolucheny = new Set();
+let fotoDT = 0;
+function fotoDalshe() {
+  clearTimeout(fotoDT);
+  if (!D || !$('photo').complete) return;                 // текущий снимок ещё качается — он первый, остальные после него
+  const u = [...fotos(), ...vseFoto()].map(f => f.src).find(s => s && !fotoPolucheny.has(s));
+  if (!u) return;
+  const im = new Image(); im.decoding = 'async'; im.fetchPriority = 'low';
+  im.onload = im.onerror = () => { fotoPolucheny.add(u); fotoDT = setTimeout(fotoDalshe, 250); };
+  im.src = u;
+}
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
@@ -232,7 +244,7 @@ function drawView() {
   no.textContent = t(foto ? fotoTekst() : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
-    if (img.getAttribute('src') !== src) { img.onload = () => { seredina(); gruzka(); }; img.onerror = gruzka; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
+    if (img.getAttribute('src') !== src) { img.onload = () => { seredina(); gruzka(); fotoDalshe(); }; img.onerror = gruzka; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
   }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
@@ -241,7 +253,7 @@ function drawView() {
     fr.dataset.pred = '';
     S.snova = false;
   }
-  if (foto) predSoon();
+  if (foto) { predSoon(); fotoDalshe(); }
   snimokUi();
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
   gruzka();

@@ -19,10 +19,18 @@ export const SKVOZNYE = { p: /^[\w-]{1,40}$/, lang: /^(ru|en)$/, live: /^(force|
 export const PEREHOD = `<!--pokaz-g--><script>(function(){var S={p:${SKVOZNYE.p.toString()},lang:${SKVOZNYE.lang.toString()},live:${SKVOZNYE.live.toString()}},q=new URLSearchParams(location.search),lishnie=false,hvost="";q.forEach(function(v,k){if(!Object.prototype.hasOwnProperty.call(S,k))lishnie=true;});if(window.parent!==window||lishnie)return;["lang","live"].forEach(function(k){if(S[k].test(q.get(k)||""))hvost+="&"+k+"="+q.get(k);});location.replace(new URL("../?ekran=rezultat"+hvost,location.href).href);})();</script><!--/pokaz-g-->`;
 const BYLOE_G = /<!--pokaz-g-->[\s\S]*?<!--\/pokaz-g-->/;
 
-export function chitat(dir = path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
+/** Пороги «Развернуться у стены» — правило `tools/scout/rules/razvernutsya-u-steny.json` (без пояснений `_…`); нет файла — `null`, кнопки в слое нет. */
+function pravilaRazvernutsya(dir: string): string {
+  try {
+    const j = JSON.parse(readFileSync(path.join(dir, "..", "scout", "rules", "razvernutsya-u-steny.json"), "utf8")) as Record<string, unknown>;
+    return JSON.stringify(Object.fromEntries(Object.entries(j).filter(([k]) => !k.startsWith("_"))));
+  } catch { return "null"; }
+}
+
+export function chitat(dir =path.join(process.cwd(), "tools/etazhi-stranica")): Chasti {
   const f = (n: string) => readFileSync(path.join(dir, n), "utf8");
   return { css: f("pokaz.css"), telo: f("pokaz-telo.html"), i18n: f("pokaz-i18n.json"), skript: `${f("pokaz-shtorka.js")}\n${f("pokaz-foto.js")}\n${f("pokaz-obolochka.js")}`,
-    vid: f("pokaz-vid.js"), vidCss: f("pokaz-vid.css"), vetki: JSON.parse(f("pokaz-vetki.json")) as Vetki };
+    vid: f("pokaz-vid.js").replace("/*RAZV*/null", () => pravilaRazvernutsya(dir)), vidCss: f("pokaz-vid.css"), vetki: JSON.parse(f("pokaz-vetki.json")) as Vetki };
 }
 
 export function vstavitVid(tour: string, c: Chasti): string {

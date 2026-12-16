@@ -258,7 +258,32 @@
     shag.x = p.x; shag.z = p.z;
     if (!stoit && Date.now() - shag.t < 8000) return;
     shag = null;
-    if (vProgulke()) razvorot(true);
+    if (vProgulke() && uSteny()) razvorot(true);
+  }
+  // «РАЗВЕРНУТЬСЯ» — ТОЛЬКО У СТЕНЫ (владелец TG 6070/6275; советник, otvet-razvernutsya-05): впереди по взгляду (3 луча ±18°) ближе 1 м (тесная комната — 0,7 м), а сзади
+  // ≥ 1,5 м и на 0,5 м дальше, чем впереди — иначе разворот ничего не даст. Стены — контур комнаты, как `sightCm` в lib/viewer3d/walk-start.ts. Пороги — правило
+  // `tools/scout/rules/razvernutsya-u-steny.json` (вставляется сборкой); нет правила или позы — кнопки нет. Курс: 0 — к +y, 90 — к +x (как у вьюера).
+  var RAZV = /*RAZV*/null;
+  function luchDoSteny(poly, x, y, kurs) {
+    var h = kurs * Math.PI / 180, dx = Math.sin(h), dy = Math.cos(h), best = Infinity;
+    for (var i = 0; i < poly.length; i++) {
+      var a = poly[i], b = poly[(i + 1) % poly.length], ex = b[0] - a[0], ey = b[1] - a[1], det = dx * ey - dy * ex;
+      if (Math.abs(det) < 1e-9) continue;
+      var t = ((a[0] - x) * ey - (a[1] - y) * ex) / det, k = ((a[0] - x) * dy - (a[1] - y) * dx) / det;
+      if (t > 0 && k >= 0 && k <= 1 && t < best) best = t;
+    }
+    return best;
+  }
+  function uSteny() {
+    var v = allVariants()[cur], R = v && D.rooms_geo && D.rooms_geo[roomIdOf(v)], sc = typeof LIVE !== 'undefined' && LIVE.scene, p = sc && sc.pose && sc.pose();
+    if (!RAZV || !R || !p) return false;
+    var poly = R.poly && R.poly.length > 2 ? R.poly : [[0, 0], [R.w, 0], [R.w, R.d], [0, R.d]], vperedi = Infinity, szadi = Infinity;
+    RAZV.luchi_grad.forEach(function (d) {
+      vperedi = Math.min(vperedi, luchDoSteny(poly, p.x, p.y, p.yaw + d));
+      szadi = Math.min(szadi, luchDoSteny(poly, p.x, p.y, p.yaw + 180 + d));
+    });
+    var tesno = R.w * R.d / 10000 <= RAZV.tesno_m2;
+    return vperedi < (tesno ? RAZV.vperedi_tesno_sm : RAZV.vperedi_sm) && szadi >= RAZV.szadi_min_sm && szadi >= vperedi + RAZV.szadi_bolshe_na_sm;
   }
   // Подпись стоит по центру точки, а точка бывает у самого края — на сколько px сдвинуть подпись, чтобы она осталась в кадре
   function sdvigPodpisi(x, w, ot, do_) { return Math.round(Math.max(ot + 8 - (x - w / 2), Math.min(0, do_ - 8 - (x + w / 2)))); }
@@ -292,7 +317,9 @@
     nazhal = e.isTrusted && vProgulke() && e.target.closest && e.target.closest('#shot') && !e.target.closest('button,a,.vcard') ? {x: e.clientX, y: e.clientY} : null;
   }, true);
   addEventListener('pointerup', function (e) {
-    if (nazhal && Math.hypot(e.clientX - nazhal.x, e.clientY - nazhal.y) < 10) tap = {t: Date.now(), x: kadr.cam.position.x, z: kadr.cam.position.z};
+    // тап по предмету (открыть «Заменить», выбрать) — не шаг: камеру после него двигает сама страница (`frameItem`), и «Развернуться» от этого не нужна (TG 6275)
+    var naPredmete = typeof LIVE !== 'undefined' && LIVE.scene && LIVE.scene.itemAt && LIVE.scene.itemAt(e.clientX, e.clientY) >= 0;
+    if (nazhal && !naPredmete && Math.hypot(e.clientX - nazhal.x, e.clientY - nazhal.y) < 10) tap = {t: Date.now(), x: kadr.cam.position.x, z: kadr.cam.position.z};
     nazhal = null;
   }, true);
 
@@ -350,7 +377,12 @@
   try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (MOD.test(e.name)) est[e.name] = 1; }); }).observe({type: 'resource', buffered: true}); } catch (e) {}
   document.addEventListener('webglcontextlost', function (e) { var p = e.target.parentNode; if (p && p.id === 'vkStage') oshibka = true; }, true);   // телефон отобрал видеопамять
   function gruz() {
-    if (want.vid === 'plan' || window.__preOnly) return;   // «Загружаем…» — только когда сцену просили
+    if (window.__preOnly) return;                           // «Загружаю…» — только когда вид просили
+    if (want.vid === 'plan') {                              // планировка — не сцена: готова, когда страница открыла чертёж этой комнаты (плашка до этого — «Загружаю планировку…», TG 6268)
+      var gp = ready() && shown === 'plan|' + want.komnata;
+      window.parent.postMessage({type: 'gruz', vid: 'plan', komnata: want.komnata, pct: gp ? 100 : 40, gotovo: gp, oshibka: false}, location.origin);
+      return;
+    }
     var key = want.vid;
     if (key !== gvid) { gvid = key; pct = 0; oshibka = false; }
     var k = window.__vidyKvartiry, s = k && k.state(), l = document.getElementById('vkLoad'), done = false;
@@ -878,6 +910,7 @@
     if (e.origin !== location.origin || e.source !== window.parent || !d) return;
     if (d.type === 'zamena') zamena.push(d);
     else if (d.type === 'otdelka') otdelka.push(d);
+    else if (d.type === 'komnata') { if (typeof mcPrio === 'function') mcPrio(d.id); }   // сменили комнату (в том числе под «Фото») — её модели качаем первыми
     else if (d.type === 'foto') foto = String(d.komnata || '');          // боевой тур: снимает сама страница
     else if (d.type === 'snimok') zakazFoto(String(d.komnata || ''));    // показ: расстановку и камеру — оболочке
     else if (d.type === 'podbor') podbor = {komnata: String(d.komnata || ''), msid: String(d.msid || ''), popytki: 0};
@@ -885,6 +918,7 @@
     else if (d.type === 'plan-istoriya-do') prIdti(d.dir < 0 ? -1 : 1);
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
+      if (typeof mcPrio === 'function') mcPrio(want.komnata);   // выбранная комната — первая в очереди моделей (TG 6268)
       if (want.vid !== 'plan' && pravka) prRezhim(mebelVkl, false);   // ушли с «Планировки» — правка закрыта
       preOtpustit();                                      // человек ушёл с «Фото» — теперь строим сцену
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
@@ -1075,6 +1109,7 @@
     var s = window.__vidyKvartiry.state();                 // человек прошёл в другую комнату — правая колонка идёт за ним
     if (s.open && s.style === 'walk' && s.here && s.here !== here) {
       here = s.here; want.komnata = s.here; shown = want.vid + '|' + s.here;
+      if (typeof mcPrio === 'function') mcPrio(s.here);
       window.parent.postMessage({type: 'komnata', id: s.here}, location.origin);
     }
   }, 400);
