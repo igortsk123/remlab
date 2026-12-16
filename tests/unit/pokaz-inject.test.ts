@@ -70,7 +70,8 @@ describe("слой показа /try", () => {
 
   it("замена товара: список закрывается, шторка на телефоне сворачивается и открыт «Интерьер»", () => {
     const kod = c.skript.slice(c.skript.indexOf("function kZamene()"), c.skript.indexOf("\n}\n", c.skript.indexOf("function kZamene()")) + 3);
-    expect(c.skript).toContain("zamenit3d(x); close(); kZamene(); draw();");
+    // (свой список оболочки `openSwap` с этим вызовом убран — замену делает лист подбора тура; kZamene остаётся для новой колонки боевого тура)
+    expect(c.skript).toContain("kZamene();");
     for (const [tab, tel] of [["foto", true], ["tur", false], ["interyer", true]] as const) {
       const S = { tab, shot: 3, snova: false };
       const shtorka: number[] = [];
@@ -84,7 +85,7 @@ describe("слой показа /try", () => {
   it("боевой тур: новая колонка после «Заменить» сворачивает список; без выбора или без «Заменить» — нет (TG 3414)", () => {
     const nach = c.skript.indexOf("function prishli(d)");
     const kod = c.skript.slice(nach, c.skript.indexOf("\n}\n", nach) + 3);
-    expect(c.skript).toContain("zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor'");
+    expect(c.skript).toContain("zhdu = {kom: room().id, msid: String(x.msid)};\n  vStsenu({type: 'podbor'");
     const kolonka = (...msid: string[]) => ({ komnaty: [{ id: "r1", predmety: msid.map(m => ({ msid: m })) }] });
     for (const [zhdu, msid, raz] of [
       [{ kom: "r1", msid: "a1" }, ["b2"], 1], [{ kom: "r1", msid: "a1" }, ["a1"], 0],
@@ -722,6 +723,22 @@ describe("слой показа /try", () => {
     // мутация: панель всегда считается «справа» — на телефоне окно встало бы на узкую полоску шторки (не весь экран)
     const bad = run(kod.replace("P.left >= V.right - 2 && innerWidth > 700", "true"), 375, 667, { left: 0, top: 497, right: 375, bottom: 667 }, { left: 0, top: 0, right: 375, bottom: 497 });
     expect(bad.vars["--pk-sh"]).not.toBe("667px");
+  });
+
+  it("«Заменить в интерьере» справа — то же окно подбора, что «Заменить» у предмета в 3D: один код открытия, своего списка оболочки нет (TG 5814–5817)", () => {
+    // оболочка: кнопка строки и в боевом туре, и на /test/ идёт одним путём — сообщение `podbor` странице тура
+    expect(c.skript).not.toContain("function openSwap(");
+    expect(c.skript).not.toMatch(/openSwap\(/);
+    const a = c.skript.indexOf("function otkrytPodbor("), kod = c.skript.slice(a, c.skript.indexOf("\n}\n", a) + 3);
+    expect(kod).toContain("type: 'podbor'");
+    const i = c.skript.indexOf("function itemRow("), строка = c.skript.slice(i, c.skript.indexOf("const url =", i));
+    expect(строка).toContain("onclick: () => otkrytPodbor(x)");
+    expect(строка).toMatch(/PROD \? x\.podbor : \(x\.zamena \|\| \[\]\)\.length/);   // кнопка есть и на /test/ (данные с запасными товарами), и в боевом (лента тура)
+    // страница тура: на `podbor` открывает лист подбора ровно через кнопку строки «Заменить» — ту же, что нажимает карточка предмета в 3D (`vwReplace`)
+    expect(c.vid).toContain("r.querySelector('[data-rep]')");
+    expect(c.vid).toContain("b.click()");
+    // мутация: вернули прежнюю ветку «на /test/ — свой список» — тест это видит
+    expect(строка.replace("otkrytPodbor(x)", "openSwap(x)")).not.toContain("otkrytPodbor");
   });
 
   it("переходник вставляется один раз и при повторе заменяется", () => {

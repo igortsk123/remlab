@@ -269,8 +269,7 @@ function swatches(x) {
 
 function itemRow(x) {
   const dots = swatches(x);
-  const swap = PROD ? (x.podbor ? el('button', {text: t('swap'), onclick: () => { zhdu = {kom: room().id, msid: String(x.msid)}; vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid}); }}) : null)
-    : (x.zamena || []).length ? el('button', {text: t('swap'), onclick: () => openSwap(x)}) : null;
+  const swap = (PROD ? x.podbor : (x.zamena || []).length) ? el('button', {text: t('swap'), onclick: () => otkrytPodbor(x)}) : null;
   const url = /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
@@ -280,14 +279,12 @@ function itemRow(x) {
       dots, el('div', {class: 'acts'}, swap || el('span'), link)));
 }
 
-function openSwap(x) {
-  const close = () => { $('veil').hidden = true; };
-  const KEYS = ['msid', 'name', 'name_en', 'shop', 'price', 'img', 'url', 'cveta'];
-  const vzyat = o => Object.fromEntries(KEYS.map(k => [k, o[k]]));
-  $('sheet').replaceChildren(el('header', {}, el('span', {text: t('swap')}), el('button', {text: '✕', 'aria-label': 'close', onclick: close})),
-    ...x.zamena.map(v => el('button', {class: 'item', onclick: () => { const prev = vzyat(x); Object.assign(x, vzyat(v)); x.zamena = x.zamena.map(z => z === v ? prev : z); zamenit3d(x); close(); kZamene(); draw(); }},
-      el('img', {src: v.img, alt: ''}), el('div', {}, el('h3', {text: L(v, 'name')}), el('div', {class: 'line'}, el('span', {text: hideShops() ? '' : v.shop}), el('b', {text: money(conv(v.price))}))))));
-  $('veil').hidden = false;
+// «ЗАМЕНИТЬ В ИНТЕРЬЕРЕ» — ОДНО окно подбора из обоих мест (владелец TG 5814–5817, недоделка TG 5703): лист самой страницы тура («Выбрать диван (N)»:
+// фильтры-пилюли, карточки «сейчас / по размеру», «Заменить · В магазин»), тот же, что открывает «Заменить» в карточке предмета в 3D. Свой короткий список
+// оболочки (`openSwap`) убран: в боевом туре и на /test/ путь один — сообщение `podbor`; выбранное доезжает сообщением `predmet` (`prinyat`)
+function otkrytPodbor(x) {
+  zhdu = {kom: room().id, msid: String(x.msid)};
+  vStsenu({type: 'podbor', komnata: room().id, tip: x.tip, msid: x.msid});
 }
 
 // Выбрал замену — как на /demo: список не мешает и новый товар сразу перед глазами в 3D (TG 3414)
