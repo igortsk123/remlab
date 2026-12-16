@@ -151,9 +151,23 @@ describe("модели на устройстве: защита от возвра
     const s = stand({ ready: false }); const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(1000); await p;
     expect(s.net).toHaveLength(0); expect(s.asked).toHaveLength(0);
   });
-  it("3D на телефоне в оболочке показа гасится только без WebGL/при потере контекста/на программном рендере; «медленный кадр» — не отказ", () => {
+  it("сторож заглушки (директор 16.12, TG 6023): телефон в оболочке показа — 3D НЕ гасится ни медленным кадром, ни «программным рендером» (swiftshader/llvmpipe); вне телефона-в-оболочке и без force — прежнее правило", () => {
     expect(html).toMatch(/const LIVE_SHELL=\/\[\?&\]embed=1\(\?:&\|\$\)\/\.test\(location\.search\)\|\|!!window\.__POKAZ;/);
-    expect(html).toContain("if(!LIVE.force&&(pr.software||(pr.p95Ms>120&&!(LIVE_SHELL&&isTouchUI())))){");
+    const m = html.match(/if\(!LIVE\.force&&(!\(LIVE_SHELL&&isTouchUI\(\)\)&&\(pr\.software\|\|pr\.p95Ms>120\))\)\{/);
+    expect(m, "условие выключения 3D по пробе не найдено").not.toBeNull();
+    const gasit = (o: { force?: boolean; shell: boolean; touch: boolean; software: boolean; p95: number }) =>
+      new Function("LIVE", "LIVE_SHELL", "isTouchUI", "pr", `return !LIVE.force&&${m![1]};`)({ force: !!o.force }, o.shell, () => o.touch, { software: o.software, p95Ms: o.p95 }) as boolean;
+    for (const software of [false, true]) for (const p95 of [20, 150, 900]) {                    // телефон в оболочке: заглушки нет НИ при каком кадре и рендере
+      expect(gasit({ shell: true, touch: true, software, p95 }), `телефон/оболочка software=${software} p95=${p95}`).toBe(false);
+    }
+    expect(gasit({ shell: false, touch: true, software: true, p95: 20 })).toBe(true);           // вне оболочки (/demo) правило прежнее
+    expect(gasit({ shell: true, touch: false, software: true, p95: 20 })).toBe(true);           // ПК с программным рендером — как было
+    expect(gasit({ shell: true, touch: false, software: false, p95: 150 })).toBe(true);
+    expect(gasit({ shell: true, touch: false, software: false, p95: 20 })).toBe(false);
+    expect(gasit({ force: true, shell: false, touch: false, software: true, p95: 900 })).toBe(false);
+    // а заглушка по-прежнему там, где 3D правда нет: сборка сцены упала (нет WebGL) и повторные потери видеоконтекста
+    expect(html).toContain("liveOff(String(e&&e.message||e)); return null;}");
+    expect(html).toContain("liveOff('видеоконтекст потерян '+LIVE.losses.length+' раза за 2 мин')");
     expect(html).toContain("if(!pre&&(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming')){mcSoon(); return;}");
   });
   it("«Загружаем…» поверх вида не ловит нажатия: вкладки и «Заменить» работают, «Повторить» — тоже", () => {

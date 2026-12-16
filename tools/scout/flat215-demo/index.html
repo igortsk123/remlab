@@ -14633,7 +14633,9 @@ function liveEngine(){
         if(pr.p95Ms>120){sc2.dispose(); liveOff('медленный кадр '+Math.round(pr.p95Ms)+' мс (лёгкий режим)'); return null;}
         return liveReady(sc2,cv2,room);
       }
-      if(!LIVE.force&&(pr.software||(pr.p95Ms>120&&!(LIVE_SHELL&&isTouchUI())))){   // телефон в оболочке показа: медленный кадр — не отказ, а «Загружаем…»; заглушка только без WebGL, при потере контекста и программном рендере (TG 6023)
+      // ТЕЛЕФОН В ОБОЛОЧКЕ ПОКАЗА: ни медленный кадр, ни «программный рендер» (имя видеокарты swiftshader/llvmpipe — у эмуляторов и проверок) заглушку не включают: сцена строится,
+      // оболочка говорит «Загружаем…». Заглушка «3D на этом устройстве не открывается» — только без WebGL (сборка сцены упала) и при повторных потерях контекста (TG 6023, директор 16.12)
+      if(!LIVE.force&&!(LIVE_SHELL&&isTouchUI())&&(pr.software||pr.p95Ms>120)){
         sc.dispose(); liveOff(pr.software?'программный рендер':'медленный кадр '+Math.round(pr.p95Ms)+' мс'); return null;}
       return liveReady(sc,cv,room);
     }catch(e){
