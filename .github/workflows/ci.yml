@@ -14,7 +14,7 @@ jobs:
     # Postgres+pgvector сервис — готов для integration-тестов Stage 1 (пока не используется).
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17   # зеркало: Docker Hub отказывает раннерам GitHub (toomanyrequests, 16.12)
         env:
           POSTGRES_USER: remlab
           POSTGRES_PASSWORD: test
@@ -171,7 +171,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17   # зеркало: Docker Hub отказывает раннерам GitHub (toomanyrequests, 16.12)
         env:
           POSTGRES_USER: remlab
           POSTGRES_PASSWORD: test
