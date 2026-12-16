@@ -16682,7 +16682,7 @@ function quizPick(rule, answers, available, styleColours){
   }
   // ДАННЫЕ ДЛЯ «3D ВИДА» — С ПРАВКАМИ (владелец TG 6287): замена мебели в комнате живёт в живой расстановке (`items`) и в сохранённых правках комнат, а не в `v.items`;
   // сцена квартиры брала сырые `D.variants` и рисовала прежний диван. Берём то, что видно в «Интерьере» (`variantItems`)
-  function flatData(){ var d=trData3d(); if(!d||!d.variants)return d; return Object.assign({},d,{variants:d.variants.map(function(v){ var it=variantItems(v); return it===v.items?v:Object.assign({},v,{items:it}); })}); }
+  function flatData(d){ if(!d||!d.variants)return d; return Object.assign({},d,{variants:d.variants.map(function(v){ var it=variantItems(v); return it===v.items?v:Object.assign({},v,{items:it}); })}); }
   async function open(style, roomId){
     if(!haveTour())return;
     if(inWin&&$('vkBox').classList.contains('on')){ setStyle(style, roomId||undefined); return; }   // уже в окне — только сменить вид
@@ -16714,7 +16714,7 @@ function quizPick(rule, answers, available, styleColours){
       var v=allVariants()[cur]||{};
       try{ offRoom=roomIdOf(v)||null; }catch(e){ offRoom=null; }
       here=null;
-      sc=M.createFlatScene(cv,{data:flatData(),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
+      sc=M.createFlatScene(cv,{data:flatData(trData3d()),variantId:v.id||(D.variants&&D.variants[0]&&D.variants[0].id)||'',base:location.href,runtimeMeshes:rt,lite:typeof isTouchUI==='function'&&isTouchUI(),layout:'plan'});
       sc.onRoom(function(id){
         if(openStyle!=='walk'||!id||id===here)return;
         here=id; chips(); showInfo(id); if(inWin)roomSync(id);

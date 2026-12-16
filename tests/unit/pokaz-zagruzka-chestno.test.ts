@@ -55,10 +55,10 @@ describe("«Развернуться» — только у стены (TG 6275)"
 
 describe("замена в «Интерьере» доходит до «3D вида» (Z36, TG 6287)", () => {
   const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
-  const src = /  function flatData\(\)\{[^\n]*\n/.exec(html)?.[0] ?? "";
+  const src = /  function flatData\(d\)\{[^\n]*\n/.exec(html)?.[0] ?? "";
   type V = { id: string; items: { msid: string }[] };
   const flatData = (d: { variants?: V[] } | null, variantItems: (v: V) => V["items"]) =>
-    new Function("trData3d", "variantItems", `${src}\nreturn flatData();`)(() => d, variantItems) as { variants?: V[] } | null;
+    new Function("trData3d", "variantItems", `${src}\nreturn flatData(trData3d());`)(() => d, variantItems) as { variants?: V[] } | null;
   const staroe = [{ msid: "old" }], novoe = [{ msid: "new" }];
   it("сцена квартиры получает расстановку из «Интерьера» (живую и сохранённую правку), а не сырые items варианта", () => {
     const d = { variants: [{ id: "living", items: staroe }, { id: "bedroom", items: staroe }, { id: "hall", items: staroe }] };
@@ -70,7 +70,7 @@ describe("замена в «Интерьере» доходит до «3D вид
   it("нет данных или вариантов — отдаём как есть; сцену строим из flatData(), не из сырых данных", () => {
     expect(flatData(null, () => [])).toBeNull();
     const d = {}; expect(flatData(d, () => [])).toBe(d);
-    expect(html).toContain("createFlatScene(cv,{data:flatData(),");
+    expect(html).toContain("createFlatScene(cv,{data:flatData(trData3d()),");
     expect(html).not.toContain("createFlatScene(cv,{data:trData3d(),");
   });
 });
