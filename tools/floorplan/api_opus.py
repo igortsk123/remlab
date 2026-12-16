@@ -165,15 +165,15 @@ def stoimost(usage: dict, ceny: dict) -> float:
 
 
 def konec_zadaniya(workdir, job_id: str, phase: str, env=os.environ) -> None:
-    """Конец фазы задания на пути API: отметка для рассылки и цена подписей листа (файл `spent` задания — накопительно). Ничего не бросает."""
+    """Конец фазы задания: отметка для рассылки и цена подписей листа (файл `spent` задания — накопительно). Пишется и на пути API, и по подписке (`put`):
+    владелец хочет отчёт в бот после КАЖДОГО запроса (TG 5850); по подписке — «шлюз не использовался» + подписи Gemini. Ничего не бросает."""
     try:
-        if not v_zadanii_api(env):
-            return
         try:
             podpisi = float((Path(workdir) / 'spent').read_text(encoding='utf-8').strip() or 0)
         except (OSError, ValueError):
             podpisi = 0.0
-        zapisat({'vid': 'konec', 'zadanie': str(job_id), 'phase': phase, 'podpisi_usd': podpisi}, env)
+        zapisat({'vid': 'konec', 'zadanie': str(job_id), 'phase': phase, 'podpisi_usd': podpisi,
+                 'put': 'api' if v_zadanii_api(env) else 'podpiska'}, env)
     except Exception as e:  # noqa: BLE001 — отчёт о тратах не должен ронять задание
         sys.stderr.write('api_opus: конец задания не отмечен: %s\n' % type(e).__name__)
 
