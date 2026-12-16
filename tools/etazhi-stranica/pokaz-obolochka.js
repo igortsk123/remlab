@@ -183,7 +183,9 @@ function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
   const bylSkryt = pan.hidden;
-  pan.hidden = !(foto && list.length); fr.hidden = foto; no.hidden = foto ? !!list.length : true;
+  const fon = foto && fr.classList.contains('pred');   // рамка грузится в фоне под «Фото» — в разметке, но невидима (predzagruzka)
+  fr.classList.toggle('pred', fon);
+  pan.hidden = !(foto && list.length); fr.hidden = foto && !fon; no.hidden = foto ? !!list.length : true;
   no.textContent = t(foto ? 'nofoto' : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
@@ -194,11 +196,32 @@ function drawView() {
     else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
     S.snova = false;
   }
+  if (foto) predSoon();
   snimokUi();
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
   gruzka();
   planUi();
   Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
+}
+
+// ПРЕДЗАГРУЗКА (владелец TG 5708): пока человек смотрит «Фото», страницу тура с «Интерьером» качаем в фоне — рамка стоит на своём месте, но
+// невидима (`.pred`), поэтому сцена строится в настоящем размере; нажали «Интерьер» — сцена уже готова (дальше — сообщениями, как всегда).
+// Начинаем, когда первое фото показано и прошла пауза (фото не мешаем); не начинаем при «экономии трафика» и медленной сети (2g).
+// Боевой тур (`PROD`) не трогаем: там страница тура — и есть экран.
+let predT = 0;
+function predSoon() {
+  const fr = $('d3');
+  if (PROD || !D || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
+  const c = navigator.connection;
+  if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return;
+  clearTimeout(predT);
+  predT = setTimeout(() => {
+    const im = $('photo');
+    if (!im.complete && im.getAttribute('src')) return im.addEventListener('load', predSoon, {once: true});
+    if (S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
+    fr.dataset.lang = S.lang; fr.classList.add('pred'); fr.hidden = false;
+    fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0;
+  }, 700);
 }
 
 const vseFoto = () => ((D.vidy && D.vidy.foto) || []).filter(f => D.komnaty.some(x => x.id === f.komnata));

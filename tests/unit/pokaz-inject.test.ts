@@ -697,6 +697,39 @@ describe("слой показа /try", () => {
     expect(obolochka({ ...c, vetki: { x: { bez_rieltora: true } } }, undefined, "x")).not.toContain("<base");   // мутация: нет dannye_iz — базы нет, и тест выше это бы увидел
   });
 
+  it("предзагрузка: пока «Фото», рамка тура с «Интерьером» грузится в фоне невидимой; боевой тур, «экономия трафика», 2g и уже загруженная рамка — без неё (TG 5708)", () => {
+    const i = c.skript.indexOf("let predT = 0;"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
+    type Usl = { prod?: boolean; tab?: string; yaz?: string; conn?: unknown; gotovoFoto?: boolean };
+    const gon = (o: Usl, kodX = kod) => {
+      const fr = { dataset: { lang: o.yaz ?? "" } as Record<string, string>, hidden: true, src: "", klassy: [] as string[], classList: { add: (x: string) => { fr.klassy.push(x); } } };
+      const im = { complete: o.gotovoFoto ?? true, ozhidaet: false, getAttribute: () => "foto/x.jpg", addEventListener: () => { im.ozhidaet = true; } };
+      const taimery: (() => void)[] = [];
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", `let gotovo = true, gz = {a: 1}, gzOt = 5; ${kodX}; return {predSoon, sost: () => ({gotovo, gz, gzOt})};`)(
+        o.prod ?? false, {}, { tab: o.tab ?? "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), { connection: o.conn }, () => {}, (fn: () => void) => taimery.push(fn), () => "/t/?vid=interyer") as { predSoon: () => void; sost: () => unknown };
+      f.predSoon();
+      const bylTaimer = taimery.length > 0;
+      taimery.forEach((fn) => fn());
+      return { bylTaimer, fr, im, sost: f.sost() };
+    };
+    const a = gon({});
+    expect([a.bylTaimer, a.fr.src, a.fr.hidden, a.fr.klassy, a.fr.dataset.lang]).toEqual([true, "/t/?vid=interyer", false, ["pred"], "ru"]);   // пошла: рамка на месте, класс «в фоне»
+    expect(a.sost).toEqual({ gotovo: false, gz: {}, gzOt: 0 });                                                                                   // прежняя готовность сброшена
+    for (const [nm, o] of Object.entries({ "боевой тур": { prod: true }, "не «Фото»": { tab: "interyer" }, "уже загружена на этом языке": { yaz: "ru" }, "экономия трафика": { conn: { saveData: true } }, "2g": { conn: { effectiveType: "2g" } }, "slow-2g": { conn: { effectiveType: "slow-2g" } } } as Record<string, Usl>)) {
+      const b = gon(o);
+      expect([nm, b.fr.src, b.fr.klassy], nm).toEqual([nm, "", []]);
+    }
+    const g = gon({ gotovoFoto: false });                                                                                                          // первое фото ещё грузится — ждём его, рамку не трогаем
+    expect([g.im.ozhidaet, g.fr.src]).toEqual([true, ""]);
+    expect(gon({ conn: { effectiveType: "4g" } }).fr.src).toBe("/t/?vid=interyer");
+    expect(gon({ prod: true }, kod.replace("if (PROD || !D", "if (!D")).fr.src).toBe("/t/?vid=interyer");     // мутация: без проверки боевого тура — предзагрузка пошла бы и там, тест это видит
+    // сама рамка: в разметке и невидима, пока «Фото»; вкладка нажата — класс снимается и рамка видна (drawView); фон страницы под ней не серый
+    expect(c.skript).toContain("const fon = foto && fr.classList.contains('pred');");
+    expect(c.skript).toContain("fr.classList.toggle('pred', fon);");
+    expect(c.skript).toContain("fr.hidden = foto && !fon;");
+    expect(c.css).toContain(".view iframe.pred{visibility:hidden;pointer-events:none}");
+    expect(c.css).toContain("#d3:not([hidden]):not(.pred)");
+  });
+
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
     expect(slovar.ru.swap).toBe("Заменить в интерьере");
     expect(slovar.en.swap).toBe("Replace in interior");
