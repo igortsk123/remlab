@@ -217,6 +217,33 @@ remont-lab.online {
 		header Cache-Control "public, no-cache"
 	}
 
+	# ПОКАЗ /try (T-20261216-pokaz-skorost; владелец TG 5708): из общего /test/* всё шло с no-store — после обновления страницы заново качалось
+	# 3–9 МБ (движок сцены, модели, снимки), хотя имена файлов уже с хешем. Файл с хешем в имени или с ?v= — навсегда (immutable, год);
+	# страницы и данные без хеша (index.html, pokaz.json, t/d/*.json, foto/*) — no-cache: браузер хранит и перепроверяет по ETag (304 без тела),
+	# свежесть та же, что у no-store (правило владельца 11.08: правка видна сразу). Остальное /test — как было (ниже).
+	# Порядок строк важен: первая объявленная `header` перекрывает следующие, поэтому «с хешем» — раньше, умолчание `?` — последним.
+	handle_path /test/try-pokaz/* {
+		root * /srv/test/try-pokaz
+		file_server browse
+		header X-Robots-Tag "noindex, nofollow"
+		@hash_name path_regexp ^.*\.[0-9a-f]{12}\.(js|css)$
+		@hash_img path_regexp ^/img/([0-9a-f]{16}|[0-9]{10,})\.jpg$
+		@hash_glb {
+			path /rt/*.glb
+			query v=*
+		}
+		header @hash_name Cache-Control "public, max-age=31536000, immutable"
+		header @hash_img Cache-Control "public, max-age=31536000, immutable"
+		header @hash_glb Cache-Control "public, max-age=31536000, immutable"
+		header ?Cache-Control "public, no-cache"
+	}
+	handle_path /test/try-klassifajdy/* {
+		root * /srv/test/try-klassifajdy
+		file_server browse
+		header X-Robots-Tag "noindex, nofollow"
+		header Cache-Control "public, no-cache"
+	}
+
 	handle_path /test/* {
 		root * /srv/test
 		file_server browse
