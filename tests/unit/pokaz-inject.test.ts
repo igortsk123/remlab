@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { chitat, obolochka, vstavitVid } from "../../tools/etazhi-stranica/inject-pokaz";
 
@@ -185,13 +186,14 @@ describe("слой показа /try", () => {
     const pamyat: Record<string, string> = o.video ? { pokaz_podskazka_foto: "1" } : {};
     let risovat = () => {};                       // перерисовка оболочки: в ней и строка хода
     const zakazy: string[] = [], pokazano: string[] = [], zhdut: (() => void)[] = [], otvety = [...(o.otvety ?? [])];
-    const api = new Function("$", "q", "K", "D", "S", "Sh", "room", "t", "Foto", "localStorage", "requestAnimationFrame", "innerHeight", "drawView", "setTimeout", "fetch", "PROD", "fotos", "items",
+    const api = new Function("$", "q", "K", "D", "S", "Sh", "room", "t", "Foto", "localStorage", "requestAnimationFrame", "innerHeight", "drawView", "setTimeout", "fetch", "PROD", "fotos", "items", "addEventListener",
       `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat};`)(
       $, new URLSearchParams(o.vkl === false ? "" : "snimok=1"), {}, D, S, { layout: () => {} }, () => ({ id: "living" }), (k: string) => k,
       { zoom: (url: string) => pokazano.push(url) }, { getItem: (k: string) => pamyat[k] ?? null, setItem: (k: string, v: string) => (pamyat[k] = v) },
       () => {}, 667, () => risovat(), (f: () => void) => zhdut.push(f),
       (url: string) => { zakazy.push(url); return Promise.resolve({ json: () => Promise.resolve(otvety.shift()) }); },
       o.boevoy ? {} : null, () => Array(o.boevoy?.snimki ?? 0).fill({}), () => Array(o.boevoy?.predmety ?? 3).fill({}),
+      () => {},
     ) as { snimokUi: () => void; zakazat: (k: string, body: unknown) => void; izm: Record<string, { izm: boolean; mozhno: boolean }>; podskazkaUbrat: () => void };
     risovat = () => api.snimokUi();
     const dalshe = async () => { for (let i = 0; i < 4; i++) { await new Promise((ok) => globalThis.setTimeout(ok, 0)); zhdut.splice(0).forEach((f) => f()); } };
@@ -564,6 +566,94 @@ describe("слой показа /try", () => {
     expect(api.prVKomnate(g, { x: 150, y: 250, rot: 0, w: 100, d: 100 })).toBe(true);
     expect(api.prVKomnate(g, { x: 220, y: 150, rot: 0, w: 100, d: 120 })).toBe(false);   // одним углом заходит в вырез — нельзя
     expect(api.prVKomnate({ x: 0, y: 0, w: 4, d: 4 }, { x: 300, y: 300, rot: 0, w: 100, d: 100 })).toBe(true);   // без контура — только прямоугольник комнаты
+  });
+
+  // Куски модуля правки плана из слоя: стены, история «Назад/Вперёд», итог «Готово» (TG 5734/5736/5738/5740/5742)
+  const pravkaKod = () => {
+    const funk = (n: string) => { const a = c.vid.indexOf(`  function ${n}(`); return c.vid.slice(a, c.vid.indexOf("\n  }\n", a) + 5); };
+    const nachalo = c.vid.indexOf("  var prStenyKesh");
+    return [c.vid.slice(nachalo, c.vid.indexOf("  function prNapravl(")), funk("prVStene"), funk("prItogi"), funk("prKomId")].join("\n");
+  };
+  const stranicaPravki = (kod: string, stenyOdnoy: number[][][] = []) => {
+    const poslano: { type: string; [k: string]: unknown }[] = [];
+    const sostoyanie = { P: { trFurn: [] as object[], trWalls: stenyOdnoy.length ? [{ rings: stenyOdnoy }] : [] } };
+    const rs = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
+    const blok = rs.slice(rs.indexOf("// RASSTAVKA START"), rs.indexOf("// RASSTAVKA END"));
+    const api = new Function("window", "location", "prPostavit", "prSohranit", "prRis", "prDannye", "prSvg",
+      `${blok}\nvar vybran = null;\n${kod}\nreturn {prSteny, prVStene, prShag, prIdti, prItogi, prSnimok, set nach(v){prNach=v;}, get ist(){return prIst.length;}, get vybran(){return vybran;}};`)(
+      { parent: { postMessage: (m: { type: string }) => poslano.push(m) } }, { origin: "x" },
+      (f: { c: number[]; rot: number }, x: number, y: number, rot: number) => { f.c = [x, y]; f.rot = rot; }, () => {}, () => {}, () => sostoyanie.P, () => null,
+    ) as {
+      prSteny: (P: object, r: object) => number[][][][]; prVStene: (P: object, r: object, R: object, m: object, ad: object, lim: number) => { x: number; y: number } | null;
+      prShag: (f: object, b: object) => void; prIdti: (d: number) => void; prItogi: () => void; prSnimok: (f: object) => { c: number[]; rot: number }; nach: Map<object, object>; ist: number;
+    };
+    return { api, poslano, P: sostoyanie.P };
+  };
+
+  it("план: предмет не заходит в стену — ближайшее место вне стены не дальше 30 см, иначе отказ; стены берутся из чертежа (TG 5734)", () => {
+    const stena = [[[0.9, 1.9], [1.1, 1.9], [1.1, 7], [0.9, 7]]];            // левая стена комнаты (x 1 м): толщина 20 см по оси
+    const r = { id: "bed", x: 1, y: 2, w: 3.62, d: 4.78 }, R = { w: 362, d: 478 };
+    const proverit = (kod: string) => {
+      const { api, P } = stranicaPravki(kod, stena);
+      const ad = { x: 40, y: 200, rot: 0, w: 100, d: 200, role: "кровать" };
+      return { vStene: api.prVStene(P, r, R, { x: 40, y: 200, rot: 0 }, ad, 30), daleko: api.prVStene(P, r, R, { x: 5, y: 200, rot: 0 }, ad, 30), steny: api.prSteny(P, r).length };
+    };
+    const v = proverit(pravkaKod());
+    expect(v.steny).toBe(1);
+    expect(v.vStene!.x).toBeCloseTo(60, 0); expect([v.vStene!.y, (v.vStene as { rot?: number }).rot]).toEqual([200, 0]);                        // лежала на стене (край −10) — встала вплотную (край 10)
+    expect(v.daleko).toBeNull();                                                // в самой стене — не двигаем, отказ
+    expect(proverit(pravkaKod().replace("> lim", "> 9999")).daleko).not.toBeNull();   // мутация: потолок смещения снят — тест это видит
+  });
+
+  it("план: «Назад» и «Вперёд» — перенос, поворот и автопочинка по одному шагу; новое действие после «Назад» стирает «Вперёд» (TG 5740)", () => {
+    const проверка = (kod: string) => {
+      const { api, poslano } = stranicaPravki(kod);
+      const f = { c: [1, 1], rot: 0, rsK: 0 };
+      const шаг = (c: number[], rot: number) => { const bylo = api.prSnimok(f); f.c = c; f.rot = rot; api.prShag(f, bylo); };
+      шаг([2, 1], 0); шаг([2, 1], 90); шаг([2, 1], 90);                            // третий шаг ничего не менял — шагом не считается
+      const флаги = () => { const m = poslano.filter((x) => x.type === "plan-istoriya").pop()!; return [m.nazad, m.vpered]; };
+      const было = [api.ist, флаги()];
+      api.prIdti(-1); const поворотОтменён = [f.c.join(), f.rot];
+      api.prIdti(-1); const переносОтменён = [f.c.join(), f.rot, флаги()];
+      api.prIdti(-1); const некуда = [f.c.join(), f.rot];
+      api.prIdti(1); api.prIdti(1); const вернули = [f.c.join(), f.rot, флаги()];
+      api.prIdti(-1); шаг([5, 5], 0);                                              // новое действие после «Назад»
+      return { было, поворотОтменён, переносОтменён, некуда, вернули, после: [api.ist, флаги()] };
+    };
+    const v = проверка(pravkaKod());
+    expect(v.было).toEqual([2, [true, false]]);
+    expect(v.поворотОтменён).toEqual(["2,1", 0]);
+    expect(v.переносОтменён).toEqual(["1,1", 0, [false, true]]);                  // назад больше некуда — кнопка неактивна
+    expect(v.некуда).toEqual(["1,1", 0]);
+    expect(v.вернули).toEqual(["2,1", 90, [true, false]]);                       // вперёд больше некуда
+    expect(v.после).toEqual([2, [true, false]]);                                  // «Вперёд» стёрто: шаги 1 и новый
+    expect(проверка(pravkaKod().replace("prIst.length = prIstN;", "")).после[0]).toBe(3);   // мутация: «Вперёд» не стирается — старые шаги остаются
+  });
+
+  it("план: «Готово» с правками — итог для оболочки: сколько предметов изменено и в какой комнате больше всего; без правок — тишина (TG 5742)", () => {
+    const проверка = (kod: string, менять: number[]) => {
+      const { api, poslano, P } = stranicaPravki(kod);
+      const вещи = ([["a:kitchen", [1, 1]], ["a:bed", [1, 2]], ["a:bed", [2, 2]], ["a:bed", [3, 2]]] as [string, number[]][]).map(([kom, c]) => ({ kom, c, rot: 0, rsK: 0 }));
+      P.trFurn.push(...вещи);
+      api.nach = new Map(вещи.map((f) => [f, api.prSnimok(f)]));
+      for (const i of менять) { const f = вещи[i]!; f.c = [f.c[0]! + 0.5, f.c[1]!]; }
+      api.prItogi();
+      return poslano.filter((m) => m.type === "plan-gotovo");
+    };
+    expect(проверка(pravkaKod(), [])).toEqual([]);
+    const m = проверка(pravkaKod(), [0, 1, 2]);                                    // кухня 1, спальня 2 — выбирается спальня
+    expect(m).toHaveLength(1);
+    expect([m[0]!.komnata, m[0]!.vsego, m[0]!.kol]).toEqual(["bed", 3, { kitchen: 1, bed: 2 }]);
+    expect(проверка(pravkaKod().replace("kol[id] > kol[luchshaya]", "kol[id] < kol[luchshaya]"), [0, 1, 2])[0]!.komnata).toBe("kitchen");   // мутация: выбрана не та комната
+  });
+
+  it("план: слой чинит порядок, когда фокус снят; направляющая и кнопки есть в оболочке на обоих языках (TG 5736/5738/5740/5742)", () => {
+    expect(c.vid).toContain("if (prev && prev !== f) prPochinit(prev)");
+    expect(c.vid).toContain("rsTidy(ad, prSosedi(P, f, r), prSteny(P, r), R)");
+    expect(c.vid).toContain("data-pokaz-guide");
+    for (const id of ['id="nazad"', 'id="vpered"', 'id="izmtost"', 'id="izm3d"']) expect(obolochka(c)).toContain(id);
+    for (const k of ["nazad", "vpered", "izm", "izm3d"]) for (const l of ["ru", "en"] as const) expect((JSON.parse(c.i18n) as Record<string, Record<string, string>>)[l]![k], `${l}.${k}`).toBeTruthy();
+    expect(c.skript).toContain("setTimeout(() => { $('izmtost').hidden = true; }, 2500)");
   });
 
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {

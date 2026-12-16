@@ -135,7 +135,7 @@ function zakazat(komnata, body) {
 // «ПЛАНИРОВКА»: «Показывать мебель» и «Изменить расстановку» (владелец TG 5699). Двигает и поворачивает страница 3D — на ней чертёж и
 // расстановка, правила те же, что у /demo (`rsMove`, `rsRotateTo`); здесь кнопки и состояние. Страница шлёт `plan-sostav`, когда на плане
 // есть что двигать, и до того кнопок нет. Выключили мебель или ушли с вкладки — правка закрывается.
-const Pl = {est: false, mebel: true, pravka: false, podsk: true};
+const Pl = {est: false, mebel: true, pravka: false, podsk: true, nazad: false, vpered: false};
 function planUi() {
   const pokaz = S.tab === 'plan' && S.ekran !== 'rezultat' && !!D && Pl.est;
   if (!pokaz || !Pl.mebel) Pl.pravka = false;
@@ -144,11 +144,37 @@ function planUi() {
   $('mebeltext').textContent = t('mebel'); $('mebelgalka').checked = Pl.mebel;
   $('rasst').textContent = t(Pl.pravka ? 'gotovo' : 'rasst'); $('rasst').setAttribute('aria-pressed', String(Pl.pravka)); $('rasst').disabled = !Pl.mebel;
   $('rasstpodsk').textContent = t('rasstpodsk'); $('rasstpodsk').hidden = !(pokaz && Pl.pravka && Pl.podsk);
+  const istor = pokaz && Pl.pravka;                       // «Назад» и «Вперёд»: пока правим; неактивны, когда некуда (TG 5740)
+  $('nazad').hidden = $('vpered').hidden = !istor;
+  for (const k of ['nazad', 'vpered']) { $(k).lastChild.textContent = t(k); $(k).setAttribute('aria-label', t(k)); $(k).title = t(k); $(k).disabled = !Pl[k]; }
+  if (!pokaz) $('izmtost').hidden = true;
   tell({type: 'plan-mebel', mebel: Pl.mebel, pravka: Pl.pravka});
   if (bylo !== $('mebel').hidden) Sh.layout();
 }
 $('mebelgalka').onchange = e => { Pl.mebel = e.target.checked; planUi(); };
 $('rasst').onclick = () => { Pl.pravka = !Pl.pravka; Pl.podsk = true; planUi(); };
+$('nazad').onclick = () => tell({type: 'plan-istoriya-do', dir: -1});
+$('vpered').onclick = () => tell({type: 'plan-istoriya-do', dir: 1});
+// ПК: Ctrl+Z — назад, Ctrl+Shift+Z (Ctrl+Y) — вперёд, когда фокус в оболочке; внутри плана то же ловит сам слой
+addEventListener('keydown', e => {
+  if (!Pl.pravka || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = String(e.key).toLowerCase();
+  if (k !== 'z' && k !== 'y' && k !== 'я' && k !== 'н') return;
+  e.preventDefault(); tell({type: 'plan-istoriya-do', dir: k === 'y' || k === 'н' || e.shiftKey ? 1 : -1});
+});
+// «Готово» после правок: сообщение на 2,5 с и кнопка в 3D — в комнату, где изменено больше всего предметов (TG 5742)
+let izmT = 0, izmKom = null;
+function izmPokazat(d) {
+  if (S.tab !== 'plan' || S.ekran === 'rezultat' || !D) return;
+  izmKom = d.komnata; $('izmtext').textContent = t('izm'); $('izm3d').textContent = t('izm3d'); $('izmtost').hidden = false;
+  clearTimeout(izmT); izmT = setTimeout(() => { $('izmtost').hidden = true; }, 2500);
+}
+$('izm3d').onclick = () => {
+  clearTimeout(izmT); $('izmtost').hidden = true;
+  const i = D.komnaty.findIndex(k => k.id === izmKom);
+  if (i >= 0) S.room = i;
+  S.tab = 'tur'; S.shot = 0; S.snova = true; $('scroll').scrollTop = 0; draw();
+};
 
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
@@ -500,6 +526,8 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
   if (e.data.type === 'plan-kasanie') { Pl.podsk = false; planUi(); return; }   // первое касание в правке — подсказка «Перетащите…» убрана (закрывала подпись комнаты на телефоне)
   if (e.data.type === 'plan-sostav') { Pl.est = !!e.data.est; planUi(); return; }   // на плане есть что двигать
+  if (e.data.type === 'plan-istoriya') { Pl.nazad = !!e.data.nazad; Pl.vpered = !!e.data.vpered; planUi(); return; }
+  if (e.data.type === 'plan-gotovo') { izmPokazat(e.data); return; }
   if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'snimat') { izm[e.data.komnata] = {izm: !!e.data.izm, mozhno: !!e.data.mozhno}; snimokUi(); return; }

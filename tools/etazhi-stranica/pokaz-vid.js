@@ -455,6 +455,48 @@
       return trInPoly([r.x + (p.x + q[0] * c - q[1] * s) / 100, r.y + (p.y + q[0] * s + q[1] * c) / 100], r.poly);
     });
   }
+  // СТЕНЫ, ПОРЯДОК И ИСТОРИЯ (владелец TG 5734/5736/5738/5740). Стены — контуры стен чертежа (`trWalls`) в см комнаты: предмет в них не заходит
+  // и липнет к ближайшей; когда фокус снят — зазор, наложения, линия соседа (правила — общий слой RASSTAVKA, числа там же)
+  var prStenyKesh = {}, prIst = [], prIstN = 0, prNach = null;
+  function prSteny(P, r) {
+    if (prStenyKesh[r.id]) return prStenyKesh[r.id];
+    var X = r.w * 100 + 60, Y = r.d * 100 + 60;
+    return (prStenyKesh[r.id] = (P.trWalls || []).map(function (w) {
+      return (w.rings || []).map(function (Rg) { return Rg.map(function (p) { return [(p[0] - r.x) * 100, (p[1] - r.y) * 100]; }); });
+    }).filter(function (rings) { return rings.some(function (Rg) { return Rg.some(function (p) { return p[0] > -60 && p[0] < X && p[1] > -60 && p[1] < Y; }); }); }));
+  }
+  function prSnimok(f) { return {c: [f.c[0], f.c[1]], rot: f.rot || 0}; }
+  function prRazn(a, b) { return Math.abs(a.c[0] - b.c[0]) > 0.0005 || Math.abs(a.c[1] - b.c[1]) > 0.0005 || Math.abs(a.rot - b.rot) > 0.05; }
+  // История: каждое действие человека (перенос, поворот, автопочинка) — один шаг; новое действие после «Назад» стирает «Вперёд»
+  function prShag(f, bylo) {
+    var stalo = prSnimok(f); if (!prRazn(bylo, stalo)) return;
+    prIst.length = prIstN; prIst.push({f: f, bylo: bylo, stalo: stalo}); prIstN = prIst.length; prIstSost();
+  }
+  function prIstSost() { window.parent.postMessage({type: 'plan-istoriya', nazad: prIstN > 0, vpered: prIstN < prIst.length}, location.origin); }
+  function prIdti(dir) {
+    var k = dir < 0 ? prIstN - 1 : prIstN; if (k < 0 || k >= prIst.length) return;
+    var s = prIst[k], to = dir < 0 ? s.bylo : s.stalo;
+    prPostavit(s.f, to.c[0], to.c[1], to.rot); prSohranit(s.f);
+    prIstN = dir < 0 ? k : k + 1; vybran = s.f; prRis(); prIstSost();
+  }
+  function prNapravl(lin, r) {                              // тонкая направляющая: к какой линии соседа притянет, пока тянем
+    var s = prSvg(), g = document.querySelector('[data-pokaz-guide]');
+    if (!lin || !lin.length || !s || !r) { if (g) g.remove(); return; }
+    if (!g || g.parentNode !== s) { if (g) g.remove(); g = prUzel('g', {'data-pokaz-guide': '1', 'pointer-events': 'none'}, s); }
+    while (g.firstChild) g.removeChild(g.firstChild);
+    lin.forEach(function (l) {
+      var v = (l.os === 'x' ? r.x : r.y) + l.v / 100, a = (l.os === 'x' ? r.y : r.x) + (l.a - 12) / 100, b = (l.os === 'x' ? r.y : r.x) + (l.b + 12) / 100;
+      prUzel('line', l.os === 'x' ? {x1: v, x2: v, y1: a, y2: b} : {y1: v, y2: v, x1: a, x2: b},
+        g).setAttribute('style', 'stroke:#2f7bd9;stroke-width:1.5;stroke-dasharray:5 3;vector-effect:non-scaling-stroke');
+    });
+  }
+  // «Фокус снят» с предмета: чиним наезд и вход в стену, равняем, липнем к стене (одним шагом истории)
+  function prPochinit(f) {
+    var P = prDannye(), r = P && f && prKomnata(P, prKomId(f)); if (!r || f.rsK < 0) return;
+    var ad = prPredmet(f, r), R = {w: r.w * 100, d: r.d * 100}, bylo = prSnimok(f), res = rsTidy(ad, prSosedi(P, f, r), prSteny(P, r), R);
+    if (!res.ok || (Math.abs(res.x - ad.x) < 0.05 && Math.abs(res.y - ad.y) < 0.05)) return;
+    prPostavit(f, r.x + res.x / 100, r.y + res.y / 100, f.rot); prSohranit(f); prShag(f, bylo);
+  }
   function prSvg() { return document.querySelector('#flatRooms > svg'); }
   function prTochka(e) {                                    // нажатие → метры чертежа
     var s = prSvg(), m = s && s.getScreenCTM(); if (!m) return null;
@@ -481,7 +523,7 @@
     window.parent.postMessage({type: 'plan-sostav', est: est}, location.origin);
   }
   function prVid() { var P = prDannye(); if (P && ready()) { prSvyaz(P); prSinhron(P); } prSostav(); }
-  function prVybrat(f) { vybran = f; prRis(); }
+  function prVybrat(f) { var prev = vybran; vybran = f; if (prev && prev !== f) prPochinit(prev); prRis(); }   // с предмета снят фокус — порядок (TG 5736)
   function prUzel(t, a, p) { var e = document.createElementNS(NS, t); for (var k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
   // рамка выбранного предмета, кружок поворота на любой угол и стрелки ±90° под ним
   function prRis() {
@@ -522,16 +564,23 @@
   }
   function prPovernut90(dir) {
     var f = vybran, P = prDannye(), r = f && P && prKomnata(P, prKomId(f)); if (!r) return;
-    var ad = prPredmet(f, r), res = rsRotate90(ad, {w: r.w * 100, d: r.d * 100}, dir);
+    var ad = prPredmet(f, r), R = {w: r.w * 100, d: r.d * 100}, bylo = prSnimok(f), res = rsRotate90(ad, R, dir);
+    res = res && prVStene(P, r, R, res, ad, 30);
     if (!res || !prVKomnate(r, {x: res.x, y: res.y, rot: res.rot, w: ad.w, d: ad.d})) return;
     prPostavit(f, r.x + res.x / 100, r.y + res.y / 100, (360 - res.rot) % 360);
-    prSohranit(f); prRis();
+    prSohranit(f); prShag(f, bylo); prRis();
+  }
+  // Место {x,y,rot} в стене? — сдвигаем к ближайшему не в стене (не дальше lim см); null — негде (повернуть/сдвинуть нельзя)
+  function prVStene(P, r, R, m, ad, lim) {
+    var fr = rsNearestFree({x: m.x, y: m.y, rot: m.rot == null ? ad.rot : m.rot, w: ad.w, d: ad.d, role: ad.role}, [], prSteny(P, r), R, -1);
+    if (!fr || Math.hypot(fr.x - m.x, fr.y - m.y) > lim) return null;
+    return {x: fr.x, y: fr.y, rot: m.rot == null ? ad.rot : m.rot};
   }
   function prNachat(e, f, povorot) {
     var P = prDannye(), r = P && prKomnata(P, prKomId(f)), p = prTochka(e); if (!r || !p) return;
     podavit = false;
     tyanu = {id: e.pointerId, povorot: povorot, f: f, r: r, sdvinul: false, x0: e.clientX, y0: e.clientY, dx: p.x - f.c[0], dy: p.y - f.c[1],
-      a0: Math.atan2(p.y - f.c[1], p.x - f.c[0]) * 180 / Math.PI, rot0: prPredmet(f, r).rot};
+      a0: Math.atan2(p.y - f.c[1], p.x - f.c[0]) * 180 / Math.PI, rot0: prPredmet(f, r).rot, bylo: prSnimok(f)};
     try { e.target.setPointerCapture(e.pointerId); } catch { /* без захвата — события идут как обычно */ }
     e.preventDefault(); e.stopPropagation();
     prVybrat(f);
@@ -546,18 +595,35 @@
       var da = Math.atan2(p.y - f.c[1], p.x - f.c[0]) * 180 / Math.PI - t.a0;
       da = da > 180 ? da - 360 : da < -180 ? da + 360 : da;
       var res = rsRotateTo(ad, R, rsSnapAngle(t.rot0 - da));
+      res = res && prVStene(P, r, R, res, ad, 30);              // поворот не заводит предмет в стену: сдвигается от неё
       if (res && prVKomnate(r, {x: res.x, y: res.y, rot: res.rot, w: ad.w, d: ad.d})) { t.sdvinul = true; prPostavit(f, r.x + res.x / 100, r.y + res.y / 100, (360 - res.rot) % 360); }
     } else {
       var mv = rsMove(ad, prSosedi(P, f, r), R, (p.x - t.dx - r.x) * 100, (p.y - t.dy - r.y) * 100);
       t.sdvinul = true;
-      if (prVKomnate(r, {x: mv.x, y: mv.y, rot: ad.rot, w: ad.w, d: ad.d})) prPostavit(f, r.x + mv.x / 100, r.y + mv.y / 100, f.rot);
+      mv = prVStene(P, r, R, {x: mv.x, y: mv.y, rot: ad.rot}, ad, 30);    // у стены скользит вдоль неё, в стену не заходит
+      if (mv && prVKomnate(r, {x: mv.x, y: mv.y, rot: ad.rot, w: ad.w, d: ad.d})) {
+        prPostavit(f, r.x + mv.x / 100, r.y + mv.y / 100, f.rot);
+        var al = rsAlign({x: mv.x, y: mv.y, rot: ad.rot, w: ad.w, d: ad.d, role: ad.role}, prSosedi(P, f, r), prSteny(P, r), R, undefined, -1);
+        prNapravl(al.guides, r);                                // к какой линии соседа притянет, когда отпустим
+      }
     }
     prRis();
   }
   function prKonec(e) {
     var t = tyanu; if (!t || e.pointerId !== t.id) return;
     tyanu = null;
-    if (t.sdvinul) { podavit = true; setTimeout(function () { podavit = false; }, 60); prSohranit(t.f); }   // клик, что мышь шлёт следом, гасим; палец его не шлёт — флаг не должен съесть следующий тап
+    prNapravl(null);
+    if (t.sdvinul) {
+      podavit = true; setTimeout(function () { podavit = false; }, 60);   // клик, что мышь шлёт следом, гасим; палец его не шлёт — флаг не должен съесть следующий тап
+      var P = prDannye(), r = t.r, f = t.f;
+      if (P && !t.povorot) {                                  // отпустили: притянуло к линии соседа (если ближе порога) и прилипло к стене
+        var ad = prPredmet(f, r), R = {w: r.w * 100, d: r.d * 100}, S = prSteny(P, r), others = prSosedi(P, f, r);
+        var al = rsAlign(ad, others, S, R, undefined, -1), me = {x: al.x, y: al.y, rot: ad.rot, w: ad.w, d: ad.d, role: ad.role};
+        var st = rsStick(me, S, undefined, function (x, y) { return rsFreeAt(me, x, y, [], S, R, -1); });
+        prPostavit(f, r.x + st.x / 100, r.y + st.y / 100, f.rot);
+      }
+      prSohranit(f); prShag(f, t.bylo);
+    }
     prRis();
   }
   function prRezhim(mebel, hochu) {                         // от оболочки: галочка «Показывать мебель» и кнопка «Изменить расстановку»
@@ -567,11 +633,34 @@
     if (nado !== pravka) {
       pravka = nado; tyanu = null; kasalsya = false;
       document.documentElement.classList.toggle('pokaz-pravka', pravka);
-      if (pravka) { var P = prDannye(); prSvyaz(P); prSinhron(P); prSledit(); }
+      if (pravka) {
+        var P = prDannye(); prSvyaz(P); prSinhron(P); prSledit();
+        prStenyKesh = {}; prIst = []; prIstN = 0; prNach = new Map();                   // новая правка — история с нуля; исходное место — для итога «Готово»
+        P.trFurn.forEach(function (g) { if (g.rsK >= 0) prNach.set(g, prSnimok(g)); });
+        prIstSost();
+      }
       prVybrat(null);
+      if (!pravka) prItogi();
     }
     prSostav();
   }
+  // «Готово»: что изменилось за правку — оболочка покажет «Вы изменили планировку» и «Посмотреть в 3D» в комнату, где изменений больше всего
+  function prItogi() {
+    var P = prDannye(); if (!P || !prNach) return;
+    var kol = {}, vsego = 0, luchshaya = null;
+    P.trFurn.forEach(function (g) {
+      var b = prNach.get(g);
+      if (b && g.rsK >= 0 && prRazn(b, prSnimok(g))) { var id = prKomId(g); kol[id] = (kol[id] || 0) + 1; vsego++; if (!luchshaya || kol[id] > kol[luchshaya]) luchshaya = id; }
+    });
+    prNach = null;
+    if (vsego) window.parent.postMessage({type: 'plan-gotovo', vsego: vsego, komnata: luchshaya, kol: kol}, location.origin);
+  }
+  document.addEventListener('keydown', function (e) {       // ПК: Ctrl+Z — назад, Ctrl+Shift+Z / Ctrl+Y — вперёд
+    if (!pravka || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var k = String(e.key).toLowerCase();
+    if (k !== 'z' && k !== 'y' && k !== 'я' && k !== 'н') return;
+    e.preventDefault(); prIdti(k === 'y' || k === 'н' || e.shiftKey ? 1 : -1);
+  });
   document.addEventListener('pointerdown', function (e) {
     if (!pravka || want.vid !== 'plan' || !e.target || !e.target.closest) return;
     if (!kasalsya) { kasalsya = true; window.parent.postMessage({type: 'plan-kasanie'}, location.origin); }   // первое касание — подсказка «Перетащите…» больше не нужна (подсказка закрывала подпись комнаты на телефоне)
@@ -657,6 +746,7 @@
     else if (d.type === 'snimok') zakazFoto(String(d.komnata || ''));    // показ: расстановку и камеру — оболочке
     else if (d.type === 'podbor') podbor = {komnata: String(d.komnata || ''), msid: String(d.msid || ''), popytki: 0};
     else if (d.type === 'plan-mebel') prRezhim(d.mebel !== false, !!d.pravka);
+    else if (d.type === 'plan-istoriya-do') prIdti(d.dir < 0 ? -1 : 1);
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
       if (want.vid !== 'plan' && pravka) prRezhim(mebelVkl, false);   // ушли с «Планировки» — правка закрыта

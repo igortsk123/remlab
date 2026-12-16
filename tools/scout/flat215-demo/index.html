@@ -5441,6 +5441,114 @@ function rsRotateTo(it,R,rot){
   if(b.x0<-0.5||b.y0<-0.5||b.x1>R.w+0.5||b.y1>R.d+0.5)return null;
   return {rot:t.rot,x:t.x,y:t.y};}
 const rsRotate90=(it,R,dir)=>rsRotateTo(it,R,(it.rot||0)+dir*90);
+// ПОРЯДОК НА ПЛАНЕ (владелец TG 5734/5736/5738): предмет не заходит в стену, липнет к ближайшей; когда с него снят фокус — зазор до
+// соседей не меньше RS_GAP, наложения и вход в стену чинятся сдвигом к ближайшему свободному месту, край или центр в пределах RS_LINE
+// от линии соседа встаёт на неё. Стены — `walls`: список стен, стена = список колец [[x,y],…] в см комнаты (чётно-нечётная заливка;
+// кольцо — контур стены толщиной, не осевая линия). Нет данных о стенах — `rsFrame(R,t)` строит рамку вокруг прямоугольника комнаты.
+// Числа — только здесь (см): зазор, порог «в линию» (та же настройка, TG 5738), дальность прилипания, радиус поиска, допуск касания.
+const RS_GAP=10, RS_LINE=RS_GAP, RS_STICK=25, RS_SEARCH=250, RS_EPS=0.05;
+// Углы предмета, чуть втянутые на eps (касание стеной — не наезд). rot — против часовой (как у items); чертёж y вниз, поэтому угол −rot
+function rsQuad(it,eps){
+  const a=-(it.rot||0)*Math.PI/180, c=Math.cos(a), s=Math.sin(a), w=it.w/2-eps, d=it.d/2-eps;
+  return [[-w,-d],[w,-d],[w,d],[-w,d]].map(q=>[it.x+q[0]*c-q[1]*s, it.y+q[0]*s+q[1]*c]);}
+function rsPtIn(p,rings){
+  let c=false;
+  rings.forEach(Rg=>{ for(let i=0,j=Rg.length-1;i<Rg.length;j=i++){ const a=Rg[i], b=Rg[j];
+    if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c; } });
+  return c;}
+function rsSegCross(p,q,a,b){
+  const k=(u,v,w)=>(v[0]-u[0])*(w[1]-u[1])-(v[1]-u[1])*(w[0]-u[0]);
+  const d1=k(a,b,p), d2=k(a,b,q), d3=k(p,q,a), d4=k(p,q,b);
+  return ((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0));}
+function rsQuadHas(Q,p){
+  let pos=0, neg=0;
+  for(let i=0;i<4;i++){ const a=Q[i], b=Q[(i+1)%4], k=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]); if(k>0)pos++; else if(k<0)neg++; }
+  return !(pos&&neg);}
+// Предмет заходит в стену? (касание — нет)
+function rsWallHit(it,walls,eps){
+  const Q=rsQuad(it,eps==null?RS_EPS:eps), x0=Math.min(...Q.map(p=>p[0])), x1=Math.max(...Q.map(p=>p[0])), y0=Math.min(...Q.map(p=>p[1])), y1=Math.max(...Q.map(p=>p[1]));
+  return (walls||[]).some(rings=>{
+    if(Q.some(p=>rsPtIn(p,rings)))return true;
+    return rings.some(Rg=>{
+      for(let i=0,j=Rg.length-1;i<Rg.length;j=i++){
+        const a=Rg[i], b=Rg[j];
+        if(Math.max(a[0],b[0])<x0||Math.min(a[0],b[0])>x1||Math.max(a[1],b[1])<y0||Math.min(a[1],b[1])>y1)continue;
+        if(rsQuadHas(Q,a))return true;
+        for(let k=0;k<4;k++)if(rsSegCross(Q[k],Q[(k+1)%4],a,b))return true;
+      }
+      return false;});});}
+// Рамка стены толщиной t снаружи прямоугольника комнаты R — когда настоящих стен нет (тесты, запасной путь)
+const rsFrame=(R,t)=>[[[[-t,-t],[R.w+t,-t],[R.w+t,R.d+t],[-t,R.d+t]],[[0,0],[R.w,0],[R.w,R.d],[0,R.d]]]];
+// Расстояние между габаритами двух предметов, см (0 — касаются или наезжают)
+function rsGapBetween(a,b){
+  const dx=Math.max(0,Math.max(a.x0,b.x0)-Math.min(a.x1,b.x1)), dy=Math.max(0,Math.max(a.y0,b.y0)-Math.min(a.y1,b.y1));
+  return Math.hypot(dx,dy);}
+// Годится ли место (x,y): в комнате, не в стене, до «твёрдых» соседей не ближе gap (gap<0 — соседей не считаем; ковёр — подложка)
+function rsFreeAt(it,x,y,others,walls,R,gap){
+  const t={x,y,rot:it.rot,w:it.w,d:it.d,role:it.role}, b=rsBox(t);
+  if(R&&(b.x0<-0.5||b.y0<-0.5||b.x1>R.w+0.5||b.y1>R.d+0.5))return false;
+  if(walls&&walls.length&&rsWallHit(t,walls))return false;
+  if(gap>=0&&!rsRug(it))for(const o of others){ if(o===it||rsRug(o))continue; if(rsGapBetween(b,rsBox(o))<gap-RS_EPS)return false; }
+  return true;}
+// Ближайшее годное место к текущему: по кругу вокруг, потом вплотную к текущему (до точности 0,05 см). null — в радиусе поиска нет
+function rsNearestFree(it,others,walls,R,gap){
+  if(rsFreeAt(it,it.x,it.y,others,walls,R,gap))return {x:it.x,y:it.y};
+  const c=[];
+  for(let dx=-RS_SEARCH;dx<=RS_SEARCH;dx+=RS_GRID)for(let dy=-RS_SEARCH;dy<=RS_SEARCH;dy+=RS_GRID)c.push([dx,dy,dx*dx+dy*dy]);
+  c.sort((a,b)=>a[2]-b[2]);
+  const q=c.find(v=>rsFreeAt(it,it.x+v[0],it.y+v[1],others,walls,R,gap));
+  if(!q)return null;
+  let lo=0, hi=1;
+  for(let i=0;i<14;i++){ const m=(lo+hi)/2; if(rsFreeAt(it,it.x+q[0]*m,it.y+q[1]*m,others,walls,R,gap))hi=m; else lo=m; }
+  return {x:it.x+q[0]*hi,y:it.y+q[1]*hi};}
+// Прилипание: по каждой оси предмета (с учётом поворота) — до ближайшей стены, если она ближе maxd; ok(x,y) — годится ли итог
+function rsStick(it,walls,maxd,ok){
+  maxd=maxd==null?RS_STICK:maxd;
+  const a=-(it.rot||0)*Math.PI/180, axes=[[Math.cos(a),Math.sin(a)],[-Math.sin(a),Math.cos(a)]];
+  let x=it.x, y=it.y;
+  axes.forEach(ax=>{
+    let best=null;
+    [1,-1].forEach(sg=>{
+      const v=[ax[0]*sg,ax[1]*sg], at=t=>!rsWallHit({x:x+v[0]*t,y:y+v[1]*t,rot:it.rot,w:it.w,d:it.d},walls);
+      if(!at(0))return;
+      let t=1; while(t<=maxd&&at(t))t++;
+      if(t>maxd)return;
+      let lo=t-1, hi=t; for(let i=0;i<20;i++){ const m=(lo+hi)/2; if(at(m))lo=m; else hi=m; }
+      if(!best||lo<best.t)best={t:lo,v};
+    });
+    if(best&&(!ok||ok(x+best.v[0]*best.t,y+best.v[1]*best.t))){ x+=best.v[0]*best.t; y+=best.v[1]*best.t; }
+  });
+  return {x,y};}
+// «В линию»: край или центр предмета ближе thr к линии соседа — встаёт на неё; дальше thr не трогаем. → {x,y,guides:[{os:'x'|'y',v,a,b}]}
+// (guides — линии, к которым притянуло, для тонкой направляющей: v — координата линии, a..b — отрезок вдоль неё)
+function rsAlign(it,others,walls,R,thr,gap){
+  thr=thr==null?RS_LINE:thr;
+  const sol=others.filter(o=>o!==it&&!rsRug(o)), out={x:it.x,y:it.y,guides:[]};
+  if(rsRug(it))return out;
+  [['x','y'],['y','x']].forEach(([os,ot])=>{
+    const b=rsBox({x:out.x,y:out.y,rot:it.rot,w:it.w,d:it.d}), me=[b[os+'0'],(b[os+'0']+b[os+'1'])/2,b[os+'1']], cand=[];
+    sol.forEach(o=>{ const q=rsBox(o); [q[os+'0'],(q[os+'0']+q[os+'1'])/2,q[os+'1']].forEach(l=>me.forEach(m=>{ const dl=l-m; if(Math.abs(dl)<thr&&Math.abs(dl)>0.01)cand.push({dl,l,q}); })); });
+    cand.sort((p,q)=>Math.abs(p.dl)-Math.abs(q.dl));
+    for(const c of cand){
+      const nx=os==='x'?out.x+c.dl:out.x, ny=os==='y'?out.y+c.dl:out.y;
+      if(!rsFreeAt(it,nx,ny,others,walls,R,gap))continue;
+      out.x=nx; out.y=ny;
+      const nb=rsBox({x:nx,y:ny,rot:it.rot,w:it.w,d:it.d});
+      out.guides.push({os,v:c.l,a:Math.min(nb[ot+'0'],c.q[ot+'0']),b:Math.max(nb[ot+'1'],c.q[ot+'1'])});
+      break;
+    }
+  });
+  return out;}
+// Что будет, когда с предмета снят фокус: чиним наезд и вход в стену, равняем в линию, липнем к стене. → {x,y,ok,guides}; ok=false — свободного места
+// рядом нет, предмет остаётся как был. Прилипание — последнее: стена важнее линии соседа
+function rsTidy(it,others,walls,R,opt){
+  opt=opt||{};
+  const gap=opt.gap==null?RS_GAP:opt.gap, thr=opt.line==null?gap:opt.line, f=rsNearestFree(it,others,walls,R,gap);
+  if(!f)return {x:it.x,y:it.y,ok:false,guides:[]};
+  const cur={x:f.x,y:f.y,rot:it.rot,w:it.w,d:it.d,role:it.role}, al=rsAlign(cur,others,walls,R,thr,gap);
+  cur.x=al.x; cur.y=al.y;
+  const st=rsStick(cur,walls,opt.stick,(x,y)=>rsFreeAt(cur,x,y,others,walls,R,gap));
+  return {x:st.x,y:st.y,ok:true,guides:al.guides};}
 // RASSTAVKA END
 
 // ——— ТОЧКА СЪЁМКИ НА ПЛАНЕ (владелец 01.09: «чтоб на плане можно было двигать точку съёмки
