@@ -67,7 +67,13 @@
 /* «+» и «−» в «3D виде» — полупрозрачные, справа под вкладками (TG 3399) */
 .pokaz-vid #pokazZum { position: absolute; right: 10px; top: 60px; z-index: 2147483000; display: flex; flex-direction: column; gap: 10px; }
 .pokaz-vid #pokazZum[hidden] { display: none; }
-.pokaz-vid #pokazZum button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(58, 50, 45, .42); color: #fff; font: 500 24px/44px system-ui, sans-serif; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* «Планировка»: те же «+» и «−» (владелец TG 6084), у правого верхнего угла чертежа; рамка чертежа обрезает приближенное, чертёж двигается пальцем (touch-action: none) */
+.pokaz-vid #pokazPlanZum { position: fixed; right: 20px; top: 78px; z-index: 2147483000; display: flex; flex-direction: column; gap: 10px; }
+.pokaz-vid #pokazPlanZum[hidden] { display: none; }
+.pokaz-vid #pokazPlanZum button:disabled { opacity: .4; cursor: default; }
+.pokaz-vid.pokaz-plan:not(.pokaz-chist), .pokaz-vid.pokaz-plan:not(.pokaz-chist) body { touch-action: none; }
+.pokaz-vid.pokaz-plan #screen-plan .pg-win.pokaz-pz { overflow: hidden; }
+.pokaz-vid #pokazZum button, .pokaz-vid #pokazPlanZum button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(58, 50, 45, .42); color: #fff; font: 500 24px/44px system-ui, sans-serif; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 /* «Планировка»: чертёж только смотреть — нажатия до него не доходят (TG 3410); тап открывает его на весь экран */
 .pokaz-vid.pokaz-plan #screen-plan, .pokaz-vid.pokaz-plan #screen-plan * { pointer-events: none !important; }
 .pokaz-vid.pokaz-plan body { cursor: zoom-in; }
@@ -81,11 +87,12 @@
 .pokaz-vid.pokaz-bez-mebeli [data-tr-furn], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-tip], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-legend] { display: none !important; }
 /* «Изменить расстановку»: нажимаются только предметы и ручка поворота, остальное на чертеже по-прежнему не отзывается; палец двигает предмет, а не страницу */
 .pokaz-vid.pokaz-pravka #screen-plan [data-furn], .pokaz-vid.pokaz-pravka #screen-plan [data-furn] *,
-.pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka], .pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka] * { pointer-events: auto !important; }
+.pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka], .pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka] *,
+.pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-peretyan], .pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-peretyan] * { pointer-events: auto !important; }
 .pokaz-vid.pokaz-pravka, .pokaz-vid.pokaz-pravka body, .pokaz-vid.pokaz-pravka #screen-plan { touch-action: none; }
 .pokaz-vid.pokaz-pravka body { cursor: default; }
 .pokaz-vid.pokaz-pravka [data-furn] { cursor: grab; }
-.pokaz-vid.pokaz-pravka [data-furn]:active, .pokaz-vid.pokaz-pravka [data-pokaz-ruchka]:active { cursor: grabbing; }
+.pokaz-vid.pokaz-pravka [data-furn]:active, .pokaz-vid.pokaz-pravka [data-pokaz-ruchka]:active, .pokaz-vid.pokaz-pravka [data-pokaz-peretyan]:active { cursor: grabbing; }
 #pokazRot { position: fixed; z-index: 2147483000; display: flex; gap: 10px; transform: translateX(-50%); }
 #pokazRot[hidden] { display: none; }
 #pokazRot button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(28, 22, 20, .78); color: #fff; font: 500 24px/44px system-ui, sans-serif; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }

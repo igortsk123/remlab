@@ -385,8 +385,10 @@
   addEventListener('click', function (e) {
     // свои нажатия (show() закрывает окно комнаты крестиком) пропускаем: иначе на «Планировке» оставалось окно со схемой комнаты (TG 3430)
     if (!pokupatel || want.vid !== 'plan' || !e.isTrusted || pravka) return;   // в правке расстановки тап — выбор предмета, а не чертёж на весь экран
+    if (e.target.closest && e.target.closest('#pokazPlanZum')) return;          // «+» и «−» приближения — свои кнопки, чертёж на весь экран не открывают
     e.preventDefault(); e.stopPropagation();
-    var svg = document.querySelector('#flatRooms > svg'), r = svg && svg.getBoundingClientRect();
+    if (pzGasit > Date.now()) return;                       // палец двигал чертёж или щипал — это не тап
+    var svg = document.querySelector('#flatRooms > svg'), r = svg && (pzOkno() || svg).getBoundingClientRect();   // приближенный чертёж шире своего окна: тап считаем по окну
     if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
     window.parent.postMessage({type: 'plan-kadr', url: kartinkaPlana(svg)}, location.origin);
   }, true);
@@ -538,10 +540,18 @@
       prUzel('circle', {r: 14, fill: 'transparent'}, h);                 // зона нажатия крупнее значка — палец
       prUzel('circle', {r: 9, fill: '#b06a48', stroke: '#fff', 'stroke-width': 2}, h);
       prUzel('path', {d: 'M-4 1a4 4 0 1 0 1.6-3.2M-2.4-4.4v2.4h2.4', fill: 'none', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none'}, h);
+      g.rsRot = h;
+      // ручка «перетащить» — крестик из стрелок, крупнее кружка поворота (владелец TG 6084: на телефоне мелкий предмет пальцем не попасть, тянем за ручку)
+      var m = prUzel('g', {'data-pokaz-peretyan': '1', style: 'cursor:grab'}, g);
+      prUzel('circle', {r: 22, fill: 'transparent'}, m);
+      prUzel('circle', {r: 13, fill: '#b06a48', stroke: '#fff', 'stroke-width': 2}, m);
+      prUzel('path', {d: 'M0-7.5V7.5M-7.5 0H7.5M0-7.5l-2.6 2.6M0-7.5l2.6 2.6M0 7.5l-2.6-2.6M0 7.5l2.6-2.6M-7.5 0l2.6-2.6M-7.5 0l2.6 2.6M7.5 0l-2.6-2.6M7.5 0l-2.6 2.6', fill: 'none', stroke: '#fff', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none'}, m);
+      g.rsPer = m;
     }
     g.setAttribute('transform', 'translate(' + f.c[0] + ' ' + f.c[1] + ') rotate(' + f.rot + ')');
     var rc = g.firstChild; rc.setAttribute('x', -f.w / 2 - ot); rc.setAttribute('y', -f.d / 2 - ot); rc.setAttribute('width', f.w + 2 * ot); rc.setAttribute('height', f.d + 2 * ot);
-    g.lastChild.setAttribute('transform', 'translate(' + (f.w / 2 + ot) + ' ' + (-f.d / 2 - ot) + ') rotate(' + -f.rot + ') scale(' + 1 / px + ')');
+    g.rsRot.setAttribute('transform', 'translate(' + (f.w / 2 + ot) + ' ' + (-f.d / 2 - ot) + ') rotate(' + -f.rot + ') scale(' + 1 / px + ')');
+    g.rsPer.setAttribute('transform', 'translate(' + (-f.w / 2 - ot) + ' ' + (-f.d / 2 - ot) + ') rotate(' + -f.rot + ') scale(' + 1 / px + ') translate(-9 -9)');   // у левого верхнего угла рамки, чуть наружу
     prKnopki();
   }
   function prKnopki() {
@@ -665,11 +675,13 @@
     if (!pravka || want.vid !== 'plan' || !e.target || !e.target.closest) return;
     if (!kasalsya) { kasalsya = true; window.parent.postMessage({type: 'plan-kasanie'}, location.origin); }   // первое касание — подсказка «Перетащите…» больше не нужна (подсказка закрывала подпись комнаты на телефоне)
     if (e.target.closest('#pokazRot')) return;
-    var P = prDannye(), n = e.target.closest('[data-furn]'), ruchka = e.target.closest('[data-pokaz-ruchka]');
+    var P = prDannye(), n = e.target.closest('[data-furn]'), ruchka = e.target.closest('[data-pokaz-ruchka]'), per = e.target.closest('[data-pokaz-peretyan]');
+    if (pzTochki.size) return;                              // чертёж щиплют/двигают другим пальцем — предмет не хватаем
     if (ruchka && vybran) return prNachat(e, vybran, true);
+    if (per && vybran) return prNachat(e, vybran, false);   // за ручку «перетащить» — предмет идёт за пальцем с тем же сдвигом
     var f = n && P && P.trFurn.filter(function (x) { return x.node === n; })[0];
     if (f && f.rsK >= 0) return prNachat(e, f, false);
-    prVybrat(null);
+    if (!pzNado()) prVybrat(null);                          // на «Планировке» покупателя пустое место может быть началом сдвига чертежа: фокус снимает тап (pzKonec)
   }, true);
   document.addEventListener('pointermove', prDvigat, {passive: false});
   document.addEventListener('pointerup', prKonec);
@@ -683,6 +695,106 @@
     prSledim = true;
     new MutationObserver(function () { if (pravka) prRis(); }).observe(b, {childList: true});
   }
+
+  // ——— «ПЛАНИРОВКА»: приближение и сдвиг чертежа (владелец TG 6084–6089). «+» и «−» — как в «3D виде»; приближение не больше чем вдвое
+  // (на экране половина плана), не меньше исходного; приближено — чертёж двигается одним пальцем по пустому месту (в правке по предмету
+  // и его ручке двигается предмет, не чертёж); щипок двумя пальцами и колесо мыши — тот же предел. Двигаем рамку `#flatRooms` (CSS):
+  // сам чертёж и его снимок для «на весь экран» не меняются, предметы и их ручки считают место по `getScreenCTM` — масштаб им не мешает.
+  var PZ_MAX = 2, PZ_SHAG = 1.25, pz = {k: 1, x: 0, y: 0}, pzTochki = new Map(), pzG = null, pzGasit = 0;
+  function pzOkno() { var b = document.getElementById('flatRooms'); return b && b.closest('.pg-win'); }   // рамка нашего чертежа (рамок `.pg-win` на странице несколько)
+  function pzNado() { return pokupatel && want.vid === 'plan' && q.get('chist') !== '1'; }
+  function pzPrimenit() {
+    var b = document.getElementById('flatRooms'), o = pzOkno();
+    if (!b || !o) return;
+    var w = o.clientWidth, h = o.clientHeight;
+    pz.k = Math.min(PZ_MAX, Math.max(1, pz.k));
+    if (pz.k < 1.001) { pz.k = 1; pz.x = pz.y = 0; }
+    pz.x = Math.min(0, Math.max(w * (1 - pz.k), pz.x)); pz.y = Math.min(0, Math.max(h * (1 - pz.k), pz.y));
+    b.style.transformOrigin = '0 0';
+    b.style.transform = pz.k === 1 ? '' : 'translate(' + pz.x + 'px,' + pz.y + 'px) scale(' + pz.k + ')';
+    o.classList.toggle('pokaz-pz', pz.k > 1);
+    var zum = document.getElementById('pokazPlanZum');
+    if (zum) { zum.children[0].disabled = pz.k >= PZ_MAX - 0.001; zum.children[1].disabled = pz.k <= 1.001; }
+    if (pravka) prRis();
+  }
+  function pzMasshtab(nk, px, py) {                         // приблизить к точке (px, py) окна: она остаётся на месте
+    nk = Math.min(PZ_MAX, Math.max(1, nk));
+    pz.x = px - (px - pz.x) * nk / pz.k; pz.y = py - (py - pz.y) * nk / pz.k; pz.k = nk;
+    pzPrimenit();
+  }
+  function pzObnovit() {                                    // вкладка сменилась: кнопки только на «Планировке»; ушли — масштаб снова 1
+    var zum = document.getElementById('pokazPlanZum'), nado = pzNado();
+    if (nado && !zum && document.body) {
+      zum = document.createElement('div'); zum.id = 'pokazPlanZum';
+      [['+', PZ_SHAG], ['−', 1 / PZ_SHAG]].forEach(function (x) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = x[0]; b.setAttribute('aria-label', x[0]);
+        b.onclick = function () { var o = pzOkno(); if (o) pzMasshtab(pz.k * x[1], o.clientWidth / 2, o.clientHeight / 2); };
+        zum.appendChild(b);
+      });
+      document.body.appendChild(zum);
+    }
+    if (zum) zum.hidden = !nado;
+    if (!nado && pz.k !== 1) { pz.k = 1; pz.x = pz.y = 0; }
+    pzPrimenit(); pzSledit();
+  }
+  var pzSledim = false;
+  function pzSledit() {                                     // страница перерисовала окно чертежа (комната, язык) — масштаб ставим заново
+    var s = document.getElementById('screen-plan');
+    if (pzSledim || !s) return;
+    pzSledim = true;
+    new MutationObserver(function () { var b = document.getElementById('flatRooms'); if (b && pz.k > 1 && !b.style.transform) pzPrimenit(); }).observe(s, {childList: true, subtree: true});
+  }
+  function pzVOkne(e) {
+    var o = pzOkno(), r = o && o.getBoundingClientRect();
+    return !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  }
+  function pzStart() {                                      // опорные значения жеста: один палец — сдвиг, два — щипок
+    var t = Array.from(pzTochki.values()), o = pzOkno(), r = o && o.getBoundingClientRect();
+    if (!t.length || !r) { pzG = null; return; }
+    var a = t[0], c = t[1];
+    pzG = {k0: pz.k, x0: pz.x, y0: pz.y, dvizh: !!(pzG && pzG.dvizh), l: r.left, t: r.top,
+      ax: c ? (a.x + c.x) / 2 : a.x, ay: c ? (a.y + c.y) / 2 : a.y, d0: c ? Math.hypot(a.x - c.x, a.y - c.y) || 1 : 0, dva: !!c};
+  }
+  document.addEventListener('pointerdown', function (e) {
+    if (!pzNado() || tyanu || !pzVOkne(e) || (e.target.closest && e.target.closest('#pokazRot,#pokazPlanZum'))) return;
+    if (!pzTochki.size) pzG = null;
+    pzTochki.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    pzStart();
+  }, true);
+  document.addEventListener('pointermove', function (e) {
+    var tk = pzTochki.get(e.pointerId); if (!tk || !pzG || tyanu) return;
+    tk.x = e.clientX; tk.y = e.clientY;
+    var t = Array.from(pzTochki.values()), a = t[0], c = t[1], g = pzG;
+    if (g.dva && c) {                                       // щипок: расстояние между пальцами — масштаб, середина — сдвиг
+      var mx = (a.x + c.x) / 2 - g.l, my = (a.y + c.y) / 2 - g.t, nk = Math.min(PZ_MAX, Math.max(1, g.k0 * Math.hypot(a.x - c.x, a.y - c.y) / g.d0));
+      pz.x = mx - (g.ax - g.l - g.x0) * nk / g.k0; pz.y = my - (g.ay - g.t - g.y0) * nk / g.k0; pz.k = nk;
+      g.dvizh = true; pzPrimenit(); e.preventDefault(); return;
+    }
+    if (g.dva) return;                                      // второй палец поднят — продолжаем, только когда начнём заново
+    var dx = e.clientX - g.ax, dy = e.clientY - g.ay;
+    if (!g.dvizh && Math.hypot(dx, dy) < 8) return;         // меньше 8 px — ещё тап
+    g.dvizh = true;
+    if (pz.k > 1) { pz.x = g.x0 + dx; pz.y = g.y0 + dy; pzPrimenit(); e.preventDefault(); }
+  }, {passive: false, capture: true});
+  function pzKonec(e) {
+    if (!pzTochki.has(e.pointerId)) return;
+    pzTochki.delete(e.pointerId);
+    var bylDvizh = !!(pzG && pzG.dvizh), bylTap = !!pzG && !pzG.dvizh && !pzG.dva;
+    if (pzTochki.size) { pzG = null; pzStart(); if (pzG) { pzG.dvizh = true; } return; }   // остался один палец после щипка: новый сдвиг с этого места
+    pzG = null;
+    if (bylDvizh) pzGasit = Date.now() + 400;               // и «клик», что браузер шлёт следом, на чертёж на весь экран не открывает
+    else if (bylTap && pravka && e.type === 'pointerup' && pzVOkne(e)) prVybrat(null);   // тап по пустому месту — фокус с предмета снят
+  }
+  document.addEventListener('pointerup', pzKonec, true);
+  document.addEventListener('pointercancel', pzKonec, true);
+  document.addEventListener('wheel', function (e) {         // ПК: колесо — те же «+/−» к точке под курсором
+    if (!pzNado() || !pzVOkne(e)) return;
+    e.preventDefault();
+    var o = pzOkno(), r = o.getBoundingClientRect();
+    pzMasshtab(pz.k * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, {passive: false, capture: true});
+  addEventListener('resize', pzPrimenit);
+  document.addEventListener('DOMContentLoaded', pzObnovit);
 
   // «3D вид» — только смотреть снаружи на всю квартиру: крутить и приближать можно, тап по комнате ничего не делает (TG 3397).
   var modul;
@@ -752,8 +864,9 @@
       if (want.vid !== 'plan' && pravka) prRezhim(mebelVkl, false);   // ушли с «Планировки» — правка закрыта
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
       tolkoSmotret();
+      pzObnovit();                                        // «+/−» чертежа — только на «Планировке»
       show();
-      gruz();                                             // загрузка на экране сразу, без вида прежней сцены
+      gruz();                                           // загрузка на экране сразу, без вида прежней сцены
     }
   });
 

@@ -55,12 +55,13 @@ describe("слой показа /try", () => {
 
   it("«Планировка»: нажатия человека гасятся, а свои (закрыть окно комнаты) проходят — иначе вместо чертежа квартиры оставалась схема комнаты", () => {
     const telo = [...c.vid.matchAll(/addEventListener\('click', (function \(e\) \{[\s\S]*?\n  \}), true\);/g)].map((m) => m[1]!).find((s) => s.includes("kartinkaPlana"))!;
-    const gasit = (vid: string, isTrusted: boolean, pokupatel = true, pravka = false) => {
+    const gasit = (vid: string, isTrusted: boolean, pokupatel = true, pravka = false, knopka = false) => {
       let stop = false;
-      const f = new Function("pokupatel", "want", "pravka", "document", "window", "location", "kartinkaPlana", `return ${telo}`)(pokupatel, { vid }, pravka, { querySelector: () => null }, {}, {}, null) as (e: object) => void;
-      f({ isTrusted, preventDefault: () => {}, stopPropagation: () => (stop = true) });
+      const f = new Function("pokupatel", "want", "pravka", "document", "window", "location", "kartinkaPlana", "pzGasit", "pzOkno", `return ${telo}`)(pokupatel, { vid }, pravka, { querySelector: () => null }, {}, {}, null, 0, () => null) as (e: object) => void;
+      f({ isTrusted, target: { closest: () => (knopka ? {} : null) }, preventDefault: () => {}, stopPropagation: () => (stop = true) });
       return stop;
     };
+    expect(gasit("plan", true, true, false, true)).toBe(false);   // «+» и «−» приближения чертежа — свои кнопки: клик до них доходит (TG 6084)
     expect(gasit("plan", true)).toBe(true);
     expect(gasit("plan", false)).toBe(false);
     expect(gasit("interyer", true)).toBe(false);

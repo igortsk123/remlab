@@ -2,6 +2,16 @@
 const T = window.POKAZ_I18N;
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search);
+// Щипок не приближает саму страницу (владелец TG 6085–6089: «после увеличения не возвращается обратно»): iOS не слушает `user-scalable=no`, и страница
+// оставалась увеличенной, а над шторкой (`touch-action:none`) щипком её не вернуть. Увеличиваем только чертёж и фото — своими «+/−» и щипком в них;
+// та же защита у страницы тура внутри (`__noZoom` в flat215-demo). Если страница уже увеличена — `maximum-scale=1` возвращает масштаб 1.
+(() => {
+  const o = {passive: false}, s = e => e.preventDefault();
+  for (const n of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(n, s, o);
+  document.addEventListener('touchmove', e => { if ((e.touches && e.touches.length > 1) || (typeof e.scale === 'number' && e.scale !== 1)) e.preventDefault(); }, o);
+  const m = document.querySelector('meta[name=viewport]');
+  if (m && !/maximum-scale/.test(m.content)) m.content += ',maximum-scale=1';
+})();
 // данные только с этого же адреса: чужой JSON по параметру не берём
 const rel = (name, dflt) => { const v = q.get(name); return v && /^[\w./-]+\.json$/.test(v) && !v.startsWith('/') && !v.includes('..') ? v : dflt; };
 // Боевой тур /try (POKAZ_PROD ставит сервер): данные присылает сама страница тура внутри, pokaz.json нет.
@@ -147,7 +157,8 @@ function planUi() {
   if (!pokaz || !Pl.mebel) Pl.pravka = false;
   const bylo = $('mebel').hidden;
   $('mebel').hidden = $('rasst').hidden = !pokaz;
-  $('mebeltext').textContent = t('mebel'); $('mebelgalka').checked = Pl.mebel;
+  document.body.classList.toggle('pl-rezhim', pokaz);   // телефон: внизу только «☑ Мебель» и «Изменить расстановку», комнаты и стиля нет (владелец TG 6084)
+  $('mebeltext').textContent = t('mebel'); $('mebelkr').textContent = t('mebelKr'); $('mebelgalka').checked = Pl.mebel;
   $('rasst').textContent = t(Pl.pravka ? 'gotovo' : 'rasst'); $('rasst').setAttribute('aria-pressed', String(Pl.pravka)); $('rasst').disabled = !Pl.mebel;
   $('rasstpodsk').textContent = t('rasstpodsk'); $('rasstpodsk').hidden = !(pokaz && Pl.pravka && Pl.podsk);
   const istor = pokaz && Pl.pravka;                       // «Назад» и «Вперёд»: пока правим; неактивны, когда некуда (TG 5740)
