@@ -131,7 +131,7 @@ function zakazat(komnata, body) {
 // «ПЛАНИРОВКА»: «Показывать мебель» и «Изменить расстановку» (владелец TG 5699). Двигает и поворачивает страница 3D — на ней чертёж и
 // расстановка, правила те же, что у /demo (`rsMove`, `rsRotateTo`); здесь кнопки и состояние. Страница шлёт `plan-sostav`, когда на плане
 // есть что двигать, и до того кнопок нет. Выключили мебель или ушли с вкладки — правка закрывается.
-const Pl = {est: false, mebel: true, pravka: false};
+const Pl = {est: false, mebel: true, pravka: false, podsk: true};
 function planUi() {
   const pokaz = S.tab === 'plan' && S.ekran !== 'rezultat' && !!D && Pl.est;
   if (!pokaz || !Pl.mebel) Pl.pravka = false;
@@ -139,12 +139,12 @@ function planUi() {
   $('mebel').hidden = $('rasst').hidden = !pokaz;
   $('mebeltext').textContent = t('mebel'); $('mebelgalka').checked = Pl.mebel;
   $('rasst').textContent = t(Pl.pravka ? 'gotovo' : 'rasst'); $('rasst').setAttribute('aria-pressed', String(Pl.pravka)); $('rasst').disabled = !Pl.mebel;
-  $('rasstpodsk').textContent = t('rasstpodsk'); $('rasstpodsk').hidden = !(pokaz && Pl.pravka);
+  $('rasstpodsk').textContent = t('rasstpodsk'); $('rasstpodsk').hidden = !(pokaz && Pl.pravka && Pl.podsk);
   tell({type: 'plan-mebel', mebel: Pl.mebel, pravka: Pl.pravka});
   if (bylo !== $('mebel').hidden) Sh.layout();
 }
 $('mebelgalka').onchange = e => { Pl.mebel = e.target.checked; planUi(); };
-$('rasst').onclick = () => { Pl.pravka = !Pl.pravka; planUi(); };
+$('rasst').onclick = () => { Pl.pravka = !Pl.pravka; Pl.podsk = true; planUi(); };
 
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
@@ -485,6 +485,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     return;
   }
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
+  if (e.data.type === 'plan-kasanie') { Pl.podsk = false; planUi(); return; }   // первое касание в правке — подсказка «Перетащите…» убрана (закрывала подпись комнаты на телефоне)
   if (e.data.type === 'plan-sostav') { Pl.est = !!e.data.est; planUi(); return; }   // на плане есть что двигать
   if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }

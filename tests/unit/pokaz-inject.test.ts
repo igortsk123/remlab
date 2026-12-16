@@ -341,6 +341,15 @@ describe("слой показа /try", () => {
     expect(c.vid).toContain("marginLeft = sdvigPodpisi(");
   });
 
+  it("план: подсказка «Перетащите предмет…» гаснет через 4 с или после первого касания — не закрывает подпись комнаты (телефон)", () => {
+    expect(c.css).toMatch(/\.podskrasst\{[^}]*animation:podskgasnet \.4s 3\.6s forwards/);
+    expect(c.vid).toContain("window.parent.postMessage({type: 'plan-kasanie'}, location.origin)");
+    expect(c.vid).toContain("pravka = nado; tyanu = null; kasalsya = false;");      // каждое включение правки — касание считается заново
+    expect(c.skript).toContain("$('rasstpodsk').hidden = !(pokaz && Pl.pravka && Pl.podsk);");
+    expect(c.skript).toContain("if (e.data.type === 'plan-kasanie') { Pl.podsk = false; planUi(); return; }");
+    expect(c.skript).toContain("Pl.pravka = !Pl.pravka; Pl.podsk = true; planUi();");   // «Изменить расстановку» снова — подсказка снова
+  });
+
   it("прогулка: при открытом списке замены подсказка и «Развернуться» не рисуются поверх него", () => {
     expect(c.vid).toContain("list.classList.contains('open')");
     expect(c.vid).toContain("if (!est || zakryt || sverhu) razvorot(false);");

@@ -404,7 +404,7 @@
   // Правила места — общий слой страницы RASSTAVKA (`rsMove`, `rsRotateTo`, `rsRotate90`, `rsSnapAngle`): те же, что у перетаскивания
   // в /demo — сетка 5 см, прилипание к стене, предметы не наезжают друг на друга, у стены поворот заводит предмет внутрь комнаты.
   // Предмет плана связан с предметом комнаты (`items` варианта): двигаем на плане — то же место в 3D, и наоборот (`prSinhron`).
-  var mebelVkl = true, pravka = false, vybran = null, tyanu = null, soobshil = null, podavit = false, NS = 'http://www.w3.org/2000/svg';
+  var mebelVkl = true, pravka = false, kasalsya = false, vybran = null, tyanu = null, soobshil = null, podavit = false, NS = 'http://www.w3.org/2000/svg';
   function prDannye() {
     var P = typeof D !== 'undefined' && D && D.plan;
     return P && P.trFurn && P.trFurn.length && P.rooms && typeof rsMove === 'function' ? P : null;
@@ -565,7 +565,7 @@
     document.documentElement.classList.toggle('pokaz-bez-mebeli', !mebel);
     var nado = !!(hochu && mebel && want.vid === 'plan' && prDannye());
     if (nado !== pravka) {
-      pravka = nado; tyanu = null;
+      pravka = nado; tyanu = null; kasalsya = false;
       document.documentElement.classList.toggle('pokaz-pravka', pravka);
       if (pravka) { var P = prDannye(); prSvyaz(P); prSinhron(P); prSledit(); }
       prVybrat(null);
@@ -574,6 +574,7 @@
   }
   document.addEventListener('pointerdown', function (e) {
     if (!pravka || want.vid !== 'plan' || !e.target || !e.target.closest) return;
+    if (!kasalsya) { kasalsya = true; window.parent.postMessage({type: 'plan-kasanie'}, location.origin); }   // первое касание — подсказка «Перетащите…» больше не нужна (подсказка закрывала подпись комнаты на телефоне)
     if (e.target.closest('#pokazRot')) return;
     var P = prDannye(), n = e.target.closest('[data-furn]'), ruchka = e.target.closest('[data-pokaz-ruchka]');
     if (ruchka && vybran) return prNachat(e, vybran, true);
