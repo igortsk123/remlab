@@ -1659,6 +1659,13 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .pg-two:has(>.tr-ob)>#planFoot{display:none}
 @media(min-width:701px){.tr-ob .rw{gap:10px}.tr-ob .p{min-height:42px;padding:0 18px;font-size:14px}.tr-ob .p.ic{min-width:40px;padding:0 10px;font-size:18px}}
 [data-tr-op-svg] [data-tr-furn],[data-tr-op-svg] [data-tr-furn] *{pointer-events:none!important}
+/* экраны подтверждения (кадры 1, 6, 7б; владелец TG 6281): подпись-вопрос, «Сохранено · N правки», ссылка клиента, тихая строка о 3D */
+.tr-pd .trp-lb{font-size:14px;color:var(--muted);margin-right:6px}
+.tr-pd .trp-sv{color:#2F7D4F;font-weight:700}.tr-pd .trp-okt{color:#2F7D4F;font-weight:700;font-size:15px;margin-right:6px}
+.tr-pd .trp-url{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid #e4dbd1;border-radius:999px;background:var(--bg,#faf6f0);color:var(--muted);font-size:13px;white-space:nowrap}
+.tr-pd .trp-q{margin:8px 6px 0;font-size:12.5px;line-height:1.35;color:var(--muted);text-align:center}
+@media(max-width:700px){.tr-pd .trp-l{display:none}.tr-pd .trp-lb{flex:1 1 100%;text-align:center;margin:0 0 2px}.tr-pd .p{flex:1}.tr-pd .p.cta{flex:1.6}
+  .pg-two>.tr-pd{position:sticky;bottom:0;z-index:var(--z-sticky);margin-top:10px;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07);background:var(--surface,#fff)}}
 .tr-ob .br{display:none}
 @media(max-width:700px){.tr-ob .br{display:block;flex-basis:100%;height:0}.tr-ob .sep{display:none}}
 .tr-ob .tr-wall-note{margin:0 0 8px}
@@ -3389,12 +3396,76 @@ function troBarKak(n){
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
     `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
 }
+// ЭКРАНЫ ПОДТВЕРЖДЕНИЯ (совет 6 `sovetnik/otvet-posle-try-06.md`, вариант 1, кадры 1, 6, 7, 7б; владелец TG 6281): вся дорога на одной странице «Ваша планировка».
+// Одна полоса снизу плана. До подтверждения — «Совпадает с листом?» · «✎ Исправить» · «✓ Всё верно, подтвердить» (у сохранённых правок сверху «✓ Сохранено · N правки»);
+// ход пересчёта — прежний (`tcfBarHtml`); после — «✓ Планировка подтверждена» · ссылка клиента · «Скопировать» (и на телефоне — копирование, без окна «Поделиться») · «Смотреть в 3D →».
+// «Всё верно» = одно нажатие: галочки «размеры верны» у всех комнат и тот же `confirm`, что у окна. К правке после подтверждения — только «Правка плана» в оболочке
+// (`?staryj=1#plan`): такая страница снова показывает кадр 1, пока здесь не нажали «Всё верно» (метка `pd=1` в адресе).
+const TRP_KEY='tr-pd-ok:', TRP={err:''};
+const trpBack=()=>/[?&]staryj=1(&|$)/.test(location.search)&&location.hash==='#plan'&&!/[?&]pd=1(&|$)/.test(location.search);
+function trpOk(){
+  if(tcfCount()>0)return false;
+  let f=false; try{ f=localStorage.getItem(TRP_KEY+trJobId())==='1'; }catch(e){}
+  return !!(TCF.ed&&TCF.ed.confirmedAt)||f;
+}
+function trpMark(){
+  try{ localStorage.setItem(TRP_KEY+trJobId(),'1'); }catch(e){}
+  try{ const u=new URL(location.href); u.searchParams.set('pd','1'); history.replaceState(history.state,'',u.href); }catch(e){}
+}
+// ссылка клиента — без ключа правки и служебного (как `ssylka()` оболочки)
+const trpLink=()=>{ const u=new URL(location.pathname.replace(/\/+$/,''),location.origin); u.searchParams.set('quiz','1'); return u.href; };
+const trpShort=()=>location.host+'/try/'+trJobId().slice(0,4)+'…/tour';
+function trpRooms(){ try{ const r=homeRooms(); return {all:r.length, ready:r.filter(x=>x.contentState==='ready').length}; }catch(e){ return {all:0,ready:0}; } }
+function trpBar(){
+  const EN=TR_EN(), T=(ru,en)=>EN?en:ru, n=tcfCount(), rm=trpRooms(), left=rm.all>0&&rm.ready<rm.all;
+  const wrap=(k,h)=>`<div class="tr-ob tr-pd" data-tr-pd="${k}">${h}</div>`;
+  if(TCF.st!=='idle')return wrap(TCF.st,tcfBarHtml(''));   // ход пересчёта / «Готово» / «не получилось» — прежние
+  if(trpOk()&&!trpBack())return wrap('ok',
+    `<div class="rw"><b class="trp-okt">✓ ${T('Планировка подтверждена','Layout confirmed')}</b><span class="trp-url" data-trp-url>${escHtml(trpShort())}</span>`+
+    `<button class="p" type="button" data-trp="copy">${T('Скопировать','Copy link')}</button>`+
+    `<button class="p cta" type="button" data-trp="v3d">${T('Смотреть в 3D','View in 3D')} →</button></div>`+
+    `<div class="trp-q" data-trp-note>${left?T(`Фото комнат догружаются · ${rm.ready} из ${rm.all} — клиент увидит их по той же ссылке`,`Room photos are still loading · ${rm.ready} of ${rm.all} — your client will see them at the same link`)
+      :T('Всё готово — клиент увидит тур по этой ссылке','All set — your client will see the tour at this link')}</div>`);
+  const two=document.getElementById('pgTwo'), sheet=!!two&&!two.classList.contains('nosrc'), can=trCanEdit()&&troPanels().length>0;
+  return wrap('check',
+    (n?`<div class="st"><b class="trp-sv" data-trp-saved>✓ ${T('Сохранено','Saved')} · ${n} ${tcfPlural(n,EN)}</b></div>`:'')+
+    (TRP.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRP.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+    `<div class="rw"><span class="trp-lb">${sheet?T('Совпадает с листом?','Does it match the sheet?'):T('Планировка верна?','Is the layout right?')}</span>`+
+    `<button class="p" type="button" data-tr-op="open"${can?'':' disabled'}>✎ ${T('Исправить','Edit')}</button>`+
+    `<button class="p cta" type="button" data-trp="ok">✓ ${T('Всё верно','All correct')}<span class="trp-l">${T(', подтвердить',', confirm')}</span></button></div>`+
+    `<div class="trp-q" data-trp-note>${left?T(`3D готовим в фоне · комнат готово ${rm.ready} из ${rm.all}`,`Building the 3D in the background · rooms ready ${rm.ready} of ${rm.all}`)
+      :T('3D готов — посмотрите его после подтверждения','The 3D is ready — you can view it after you confirm')}</div>`);
+}
+async function trpCopy(b){
+  const url=trpLink(), T=tcfT, done=()=>{ b.textContent=T('Скопировано ✓','Copied ✓'); setTimeout(()=>{ if(b.isConnected)b.textContent=T('Скопировать','Copy link'); },2200); };
+  try{ await navigator.clipboard.writeText(url); return done(); }catch(e){}
+  try{ const ta=document.createElement('textarea'); ta.value=url; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select(); const ok=document.execCommand('copy'); ta.remove(); if(ok)return done(); }catch(e){}
+  window.prompt(T('Ссылка для клиента','Client link'),url);
+}
+async function trpConfirm(b){
+  if(TCF.busy||tcfBusy()||!trEditable())return;
+  const T=tcfT;
+  if(!tcfCount()&&!trPodtverdit()){ trpMark(); TRP.err=''; return tcfPlanRedraw(); }   // пересчитывать нечего (мебель стоит, правок нет): подтверждено сразу, кадр 7б
+  const ids=homeRooms().filter(r=>(r.contentState==='ready'||TCF.rooms[r.id])&&trPanelRoom(r.id)).map(r=>r.id).slice(0,40);
+  b.disabled=true; b.textContent=T('Сохраняю…','Saving…'); TRP.err='';
+  const res=await tcfConfirmPost(ids,()=>{});
+  if(res.ok){ trpMark(); TRP.auto=true; return; }   // «Готово» → сама перезагрузка (`tcfTick`) и кадр 7б на этой же странице, без «Далее»
+  TRP.err=res.c; tcfPlanRedraw();
+}
+document.addEventListener('click',e=>{
+  const b=e.target&&e.target.closest&&e.target.closest('[data-trp]'); if(!b||!TRIAL())return;
+  e.preventDefault(); e.stopPropagation();
+  const a=b.getAttribute('data-trp');
+  if(a==='ok')trpConfirm(b); else if(a==='copy')trpCopy(b); else if(a==='v3d')plan3dOpen();
+},true);
 // полоса над планом: вне режима — кнопка «Окна и двери», в режиме — подсказка / подпись выбранного, ошибка, «Отмена» и «Сохранить»
 function troBarHtml(snizu){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru;
   if(TRO.on&&trKakEtazhi()&&!snizu)return '';   // «как на этажах»: в режиме правки полосу рисуем под планом (`troBarHtml(true)`), над ним её нет
   // вне режима — «Подтвердить планировку» и «Окна и двери» одной полосой; во время пересчёта — его ход (`tcfBarHtml`)
   if(!TRO.on){
+    if(trKakEtazhi()&&trEditable())return trpBar()+troWallNote();   // экраны подтверждения (совет 6, вариант 1; владелец TG 6281): одна полоса снизу вместо верхних кнопок
     const open=trCanEdit()&&troPanels().length?`<button class="btn" type="button" data-tr-op="open">✎ ${T('Отредактировать планировку','Edit the layout')}</button>`:'';
     // «как на этажах» (владелец TG 5350: всё лишнее убрано) и подтверждать нечего — одна кнопка «Отредактировать планировку» (владелец TG 5787); идёт пересчёт — его ход, как везде
     if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return `<div class="tr-op-open">${open}</div>`+troWallNote();
@@ -3925,7 +3996,7 @@ function tcfTick(){
     e.textContent=(e.getAttribute('data-tcf-pre')||'')+t;});
   document.querySelectorAll('.tcf-bar-p').forEach(tcfProg);
   tcfRoomOv();
-  if(TCF.st==='done'&&!tcfNext()&&!tcfIn3D()&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000)tcfReload();   // «Далее» — только по кнопке
+  if(TCF.st==='done'&&(!tcfNext()||TRP.auto)&&!tcfIn3D()&&!document.querySelector('.tr-ed-back')&&Date.now()-TCF.doneAt>3000)tcfReload();   // «Далее» — только по кнопке
 }
 function tcfReload(){ clearInterval(TCF.tick); TCF.tick=0; trSave(null); location.reload(); }
 function tcfGoNext(){ try{ if(location.hash==='#plan')history.replaceState(history.state,'',location.pathname+location.search); }catch(e){} tcfReload(); }
@@ -4184,6 +4255,21 @@ async function tcfSend(bk,close,u){
   }
   const c=r?trErrKey(r,j):'offline';
   u.err.hidden=false; u.err.textContent=(TRE_TXT[c]||TRE_TXT._)[TR_EN()?1:0];
+}
+// то же подтверждение без окна — для «Всё верно» (`trpConfirm`): принято → ход пересчёта, ответ `{ok:true}`; нет → `{ok:false, c:код ошибки}`
+async function tcfConfirmPost(ok,close){
+  if(TCF.busy)return {ok:false,c:'busy'};
+  TCF.busy=true; TCF.rid=TCF.rid||trReqId();
+  const {r,j}=await tcfPost('confirm',{k:trKey(), request_id:TCF.rid, rooms_ok:ok});
+  TCF.busy=false;
+  if(r&&(r.status===202||(r.status===200&&j.ok))||(r&&r.status===409&&j.error==='busy')){
+    TCF.rid=''; close(); tcfMine(true);
+    if(TCF.ed)TCF.ed=Object.assign({},TCF.ed,{drafts:0});
+    Object.keys(TCF.rooms).forEach(id=>{TCF.hit[id]=1;});
+    TCF.m={st:'run', queued:true, done:0, total:0, eta:null, el:0, rooms:{}}; TCF.at=Date.now(); TCF.st='run'; TCF.sig='';
+    tcfRedraw(); tcfWatch(400); return {ok:true};
+  }
+  return {ok:false,c:r?trErrKey(r,j):'offline'};
 }
 document.addEventListener('click',e=>{
   const b=e.target&&e.target.closest&&e.target.closest('[data-tcf-act]'); if(!b||!TRIAL())return;
@@ -5235,7 +5321,7 @@ function flatPlan(){
   if(!R.length){box.innerHTML=`<div class="hint">${LANG==='en'?'The floor plan is not loaded.':'План не загружен.'}</div>`;return;}
   if(TRIAL()&&TRE.state!=='idle')box.insertAdjacentHTML('beforeend',trBanner());   // правка комнаты: «пересобираю» / «не получилось» — и над планом, где правили
   const TRO_ON=TRIAL()&&TRO.on;                       // проба: режим «Окна и двери» агента — комнаты не открываются, проёмы из рабочей копии
-  if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov||(trKakEtazhi()&&trCanEdit())))box.insertAdjacentHTML('beforeend',troBarHtml());
+  if(TRIAL()&&(trPodtverdit()||TRO.on||TRG.ov||(trKakEtazhi()&&trEditable())))box.insertAdjacentHTML('beforeend',troBarHtml());
   const LB=P.labels||[];                              // подписи этажей (план пробы из этажей распознавания, `trialPlanFromPanels`)
   const PAD=0.5, ns='http://www.w3.org/2000/svg';
   const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
