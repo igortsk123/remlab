@@ -32,7 +32,8 @@ pr = json.load(open(os.path.join(HERE, '..', 'cycles_probe', 'render-preset.json
 fl = pr['flags']
 check('пресет v7: тон AgX (владелец TG 6010; Neutral завышал насыщенность обивки, Standard пересвечивал стены и пол)', fl[fl.index('--transform') + 1] == 'AgX')
 check('пресет v7: экспозиция +0,8 EV при AgX (обивка Адона-Н ΔL +2,3 к фото), насыщенность неба 0,4; объектив 28 мм и `--lens-fit 1` как в v6 (владелец TG 6031: объектив решён, угол не расширяем)',
-      fl[fl.index('--exposure') + 1] == '0.8' and fl[fl.index('--sky-sat') + 1] == '0.4' and fl[fl.index('--lens') + 1] == '28' and fl[fl.index('--lens-fit') + 1] == '1' and pr['version'] == 7)
+      fl[fl.index('--exposure') + 1] == '0.8' and fl[fl.index('--sky-sat') + 1] == '0.4' and fl[fl.index('--lens') + 1] == '28' and fl[fl.index('--lens-fit') + 1] == '1' and pr['version'] == 8)
+check('пресет v8: 64 выборки вместо 128 (замер T-20261216-render на 5 сценах: RMSE к эталону +0,05–0,06, кадр −1,5…−2,1 с), версия 8', pr['samples'] == 64 and pr['version'] == 8)
 check('пресет v7: заполняющий свет белый 6500 К, лампы 12 Вт, люстра 60 Вт (стена R/B 1,05–1,14: замер T-20261216-render/2 — AgX +0,8 даёт 1,05)', fl[fl.index('--fill-k') + 1] == '6500' and fl[fl.index('--lamps') + 1] == '12' and fl[fl.index('--chandelier') + 1] == '60')
 print('итог:', 'чисто' if not fails else f'{len(fails)} провал(ов): {fails}')
 sys.exit(1 if fails else 0)
