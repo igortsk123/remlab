@@ -105,6 +105,7 @@ ap.add_argument('--smooth-deg', type=float, default=50.0, help='угол сгл�
 ap.add_argument('--denoise', type=int, default=1, help='0 — без шумоподавления OIDN (разбор причины артефактов)')
 ap.add_argument('--mr', type=int, default=1, help='1: у мебели своя карта шероховатости/металла меша (как есть), иначе таблица ROUGH')
 ap.add_argument('--qa', type=int, default=1, help='сторож кадров (render-qa-gate-01, frame_qa.py): до рендера — оплачиваемые позиции против выгрузки и сцены; после — маска предметов каждого кадра, отчёт `<кадр>.qa.json`; только отчёт, кадр не блокирует (шаг 5 не включён)')
+ap.add_argument('--lens-fit', type=int, default=0, help='1: объектив `--lens` не уже, чем нужно, чтобы НЕ резать мебель краем кадра (по горизонтали, запас 3 %%); не шире угла ракурса сцены; кадр без `--lens` не меняет')
 ap.add_argument('--lens-hide-roles', default='', help='роли предметов оболочки (через запятую, например door = «дверь», window = «окно»; латиницей — воркер не принимает кириллицу в аргументах), которые не рисуем в кадре, если объектив ближе `--lens-hide-cm` к их габариту (камера в проёме двери: створка в 2–3 см от линзы на косых лучах чернеет — T-20261119-106); пусто — правило выключено')
 ap.add_argument('--lens-hide-cm', type=float, default=15.0, help='порог правила `--lens-hide-roles`, см до габаритного ящика предмета')
 ap.add_argument('--behind-hide', default='', help='ключевые слова цепочки узлов демо-сцены (например «curtains») и роли предметов, которые камера видит в основном с ИЗНАНКИ (камера за шторой/в проёме): в этом кадре не рисуем (T-20261119-106); пусто — правило выключено')
@@ -113,12 +114,15 @@ a = ap.parse_args(argv)
 
 
 def _asset_path(p: str) -> str:
-    """`--hdri` и `--fabric` в задании машины — голое имя файла (воркер принимает в аргументах только `[A-Za-z0-9_.,:=+- ]`, без «/»): файл лежит в корне папки задания,
-    рядом с `public/`. Есть такой файл как есть (путь DEV, пробы) — берём его; иначе ищем рядом с `--public`."""
-    if not p or os.path.isfile(p) or not a.public:
+    """`--hdri` и `--fabric` в задании машины — голое имя файла (воркер принимает в аргументах только `[A-Za-z0-9_.,:=+- ]`, без «/»): файл лежит
+    в `public/render-assets/` пакета задания (рендер на машине), на DEV — в `data/flat3d/render-assets/` репо. Есть такой файл как есть (пробы с путём) — берём его."""
+    if not p or os.path.isfile(p):
         return p
-    q = os.path.join(os.path.dirname(os.path.abspath(a.public.rstrip('/'))), p)
-    return q if os.path.isfile(q) else p
+    for base in ((os.path.join(a.public, 'render-assets') if a.public else ''), os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'data', 'flat3d', 'render-assets')):
+        q = os.path.join(base, p) if base else ''
+        if q and os.path.isfile(q):
+            return q
+    return p
 
 
 a.hdri, a.fabric = _asset_path(a.hdri), _asset_path(a.fabric)
@@ -747,6 +751,7 @@ ROLE_ALIAS = {'door': 'дверь', 'window': 'окно'}
 LENS_ROLES = {ROLE_ALIAS.get(r_.strip(), r_.strip()) for r_ in a.lens_hide_roles.split(',') if r_.strip()}
 LENS_OBJ = []          # предметы этих ролей: в кадре, где объектив ближе порога, скрываются (`apply_lens_hide`)
 BEHIND_KW = {k_.strip() for k_ in a.behind_hide.split(',') if k_.strip()}
+FIT_OBJ = []           # товары с текстурой (мебель, декор): их `--lens-fit` не режет краем кадра
 BEHIND_OBJ = []        # предметы оболочки (роль или цепочка узла демо-сцены из `--behind-hide`): скрываются в кадре, где камера видит их в основном с изнанки
 for o in M['objs']:
     z = np.load(os.path.join(a.scene_dir, o['file']))
@@ -776,6 +781,8 @@ for o in M['objs']:
     ROLE_OBJ.setdefault(o['role'], ob)
     if role in LENS_ROLES:
         LENS_OBJ.append(ob)
+    elif role not in BEHIND_KW:
+        FIT_OBJ.append(ob)         # все предметы: серые тумбы и столики без текстуры тоже не режем; оболочку (тонкую, высокую, огромную) отсекает `--lens-fit` по габариту
     if role in BEHIND_KW:
         BEHIND_OBJ.append(ob)
     if o['tex'] and a.smooth_deg > 0:
@@ -1143,6 +1150,7 @@ def setup_camera(cam_name):
         _fw = _f * math.cos(_t) + Vector((0.0, 0.0, -math.sin(_t)))
         _up = Vector((0.0, 0.0, 1.0)) * math.cos(_t) + _f * math.sin(_t)
         cd.update({'fwd': list(_fw), 'up': list(_up)})
+    cd['fov_scene'] = cd['fov']
     cd['fov'] = math.degrees(2 * math.atan(18.0 / a.lens)) if a.lens > 0 else cd['fov']
     if a.shift_y is not None:
         cd['shift_y'] = a.shift_y
@@ -1170,6 +1178,26 @@ def setup_camera(cam_name):
     sc.render.resolution_x, sc.render.resolution_y = cd['w'], cd['h']
     sc.render.resolution_percentage = a.pct
     print('det камеры', float(np.linalg.det(rot)))
+    if a.lens_fit and a.lens > 0 and FIT_OBJ:
+        # `--lens-fit`: у тесной комнаты длинный объектив режет мебель краем (камера у стены). Берём самый узкий угол, при котором все товары (кроме плоских — ковры, пол — и выше 2 м — шторы,
+        # оболочка) целиком в кадре по горизонтали, но не шире угла ракурса сцены.
+        bpy.context.view_layer.update()
+        _need, _eye_v = 0.0, Vector(cd['eye'])
+        for _ob in FIT_OBJ:
+            _dm = sorted(_ob.dimensions)
+            if _dm[0] < 0.08 or _dm[2] > 3.5 or _ob.dimensions.z > 2.0:
+                continue            # плоское (ковёр, пол, плинтус, рама), выше 2 м (шторы, двери, стены), длиннее 3,5 м (оболочка)
+            for _c in _ob.bound_box:
+                _d = _ob.matrix_world @ Vector(_c) - _eye_v
+                _z = _d.dot(fwd)
+                if _z > 0.3:
+                    _need = max(_need, abs(_d.dot(right)) / _z)
+        if _need > 0:
+            _fov_fit = math.degrees(2 * math.atan(_need * 1.03))
+            _fov0 = cd['fov']
+            cd['fov'] = min(max(_fov0, _fov_fit), cd['fov_scene'] if 'fov_scene' in cd else 72.0)
+            cam.angle = math.radians(cd['fov'])
+            print('lens-fit: объектив %.0f мм (угол %.1f°) → нужно %.1f°, взято %.1f°' % (a.lens, _fov0, _fov_fit, cd['fov']))
 
     # ---------------- правила позы «Б» (T-20261117-12/2, владелец TG 1423): доля пола и чистый передний план ----------------
     def frame_probe(eye):

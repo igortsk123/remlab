@@ -124,6 +124,7 @@ PATH_FLAGS = ('--hdri', '--fabric', '--orig', '--plant-swap', '--live-cam', '--a
 # файлы программы, которые Blender-этап обязан найти в renderer_digest
 BLENDER_PROGRAM = ('tools/scout/cycles_probe/render_cycles.py', 'tools/scout/cycles_probe/frame_qa.py', 'tools/scout/wall_art.py', 'data/flat3d/wall-art.json',
                    'data/flat3d/frame-qa-rules.json', 'data/flat3d/textile.json')
+RENDER_ASSETS = ('data/flat3d/render-assets/sky.hdr', 'data/flat3d/render-assets/fabric_nor.png')   # файлы по `--hdri`/`--fabric` пресета: в renderer_digest через PROGRAM_DATA
 
 
 def check_blender_source(sources: dict, flags: list, program: dict) -> list:
@@ -143,11 +144,19 @@ def check_blender_source(sources: dict, flags: list, program: dict) -> list:
         for sn, what, _ in rows:
             if sn not in text:
                 fails.append(f'Blender-этап: чтение «{what}» пропало или переписано в {rel} — сверь BLENDER_READS')
-    bad = [f for f in flags if f in PATH_FLAGS]
+    prog_all = set(program.get('py') or []) | set(program.get('js') or []) | set(program.get('rules') or [])
+    bad = []
+    for i, f in enumerate(flags):
+        if f not in PATH_FLAGS:
+            continue
+        val = str(flags[i + 1]) if i + 1 < len(flags) else ''
+        if f in ('--hdri', '--fabric') and val and '/' not in val and 'data/flat3d/render-assets/' + val in prog_all:
+            continue            # голое имя файла из `data/flat3d/render-assets/`, сам файл — в renderer_digest (PROGRAM_DATA)
+        bad.append(f)
     if bad:
         fails.append(f'Blender-этап: в flags пресета флаги с путями к файлам {bad} — файл не входит в ключ')
     prog = set(program.get('py') or []) | set(program.get('js') or []) | set(program.get('rules') or [])
-    for need in BLENDER_PROGRAM:
+    for need in BLENDER_PROGRAM + RENDER_ASSETS:
         if need not in prog:
             fails.append(f'Blender-этап: файл программы {need} не входит в renderer_digest')
     return fails
@@ -210,7 +219,7 @@ def _selftest() -> int:
     ok(any('check_export_reads' in f for f in check_python_source(g, ex, dr, 'x = 1')), 'исполнитель не сверяет reads-py.json — красный')
     src_ok = {rel: '\n'.join(sn for sn, _, _ in rows) for rel, rows in BLENDER_READS.items()}
     prog_ok = {'py': ['tools/scout/cycles_probe/render_cycles.py', 'tools/scout/cycles_probe/frame_qa.py', 'tools/scout/wall_art.py'],
-               'js': ['data/flat3d/wall-art.json', 'data/flat3d/frame-qa-rules.json', 'data/flat3d/textile.json'], 'rules': []}
+               'js': ['data/flat3d/wall-art.json', 'data/flat3d/frame-qa-rules.json', 'data/flat3d/textile.json'], 'rules': list(RENDER_ASSETS)}
     ok(check_blender_source(src_ok, ['--view', '2'], prog_ok) == [], 'Blender-этап по образцу — чисто')
     rc = 'tools/scout/cycles_probe/render_cycles.py'
     ok(any('новое чтение' in f for f in check_blender_source({**src_ok, rc: src_ok[rc] + "\n    z = open('/etc/x').read()\n"}, [], prog_ok)), 'новое чтение в render_cycles — красный')
@@ -218,6 +227,8 @@ def _selftest() -> int:
        'новая загрузка картинки в Blender — красный')
     ok(any('пропало' in f for f in check_blender_source({**src_ok, rc: ''}, [], prog_ok)), 'известное чтение пропало — красный')
     ok(any('флаги с путями' in f for f in check_blender_source(src_ok, ['--hdri', '/x/sky.exr'], prog_ok)), 'флаг пресета с путём к файлу — красный')
+    ok(check_blender_source(src_ok, ['--hdri', 'sky.hdr', '--fabric', 'fabric_nor.png'], prog_ok) == [], 'голое имя файла из render-assets (он в ключе) — чисто')
+    ok(any('флаги с путями' in f for f in check_blender_source(src_ok, ['--hdri', 'other.hdr'], prog_ok)), 'голое имя файла, которого нет в ключе — красный')
     ok(any('не входит в renderer_digest' in f for f in check_blender_source(src_ok, [], {**prog_ok, 'js': []})), 'данные Blender-этапа вне renderer_digest — красный')
     real = check(ROOT_DEFAULT)
     for f in real:

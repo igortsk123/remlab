@@ -47,7 +47,8 @@ _LOCK = threading.Lock()
 _MEMO: dict = {}
 TTL_S = 20.0
 # файлы-данные ПРОГРАММЫ, что читает Python-выгрузчик (не репозиторные картинки): входят в renderer_digest; новое чтение файла из репо вне списка — нарушение сторожа
-PROGRAM_DATA = ('tools/scout/rules/asset-strategies.json', 'services/planner-solver/rules/occupancy.json')
+PROGRAM_DATA = ('tools/scout/rules/asset-strategies.json', 'services/planner-solver/rules/occupancy.json',
+                'data/flat3d/render-assets/sky.hdr', 'data/flat3d/render-assets/fabric_nor.png')    # небо и карта ткани пресета (`--hdri`, `--fabric`): сменили файл — ключ кадров другой
 # служебное, на картинку не влияет: пути каталогов (dev-tmp.json), индекс хешей, кэш собственных текстур выгрузчика (по содержимому)
 NEUTRAL_NAMES = frozenset({'dev-tmp.json', 'scene-inputs-sha.json'})
 NEUTRAL_DIRS = ('/render-tex/',)

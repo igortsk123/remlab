@@ -31,7 +31,7 @@ check('данные для сцены: tint товара не теряется �
 pr = json.load(open(os.path.join(HERE, '..', 'cycles_probe', 'render-preset.json'), encoding='utf-8'))
 fl = pr['flags']
 check('пресет: тон Khronos PBR Neutral, как у живой 3D (`viewer.ts`)', fl[fl.index('--transform') + 1] == 'Khronos PBR Neutral')
-check('пресет: экспозиция −0,15 EV (= 0,9 живой сцены), насыщенность неба 0,4', fl[fl.index('--exposure') + 1] == '-0.15' and fl[fl.index('--sky-sat') + 1] == '0.4')
-check('пресет: заполняющий свет белый 6500 К, лампы 1 Вт (стена не теплеет от света сильнее живой)', fl[fl.index('--fill-k') + 1] == '6500' and fl[fl.index('--lamps') + 1] == '1')
+check('пресет v6: экспозиция +0,85 EV (HDRI-небо тусклее Nishita: обивка Адона-Н при −0,15 — ΔL −14 к фото, при +0,85 — 0), насыщенность неба 0,4', fl[fl.index('--exposure') + 1] == '0.85' and fl[fl.index('--sky-sat') + 1] == '0.4')
+check('пресет v6: заполняющий свет белый 6500 К, лампы 12 Вт, люстра 60 Вт (стена R/B 1,05–1,14: замер T-20261216-render/2 — 1,11–1,12)', fl[fl.index('--fill-k') + 1] == '6500' and fl[fl.index('--lamps') + 1] == '12' and fl[fl.index('--chandelier') + 1] == '60')
 print('итог:', 'чисто' if not fails else f'{len(fails)} провал(ов): {fails}')
 sys.exit(1 if fails else 0)
