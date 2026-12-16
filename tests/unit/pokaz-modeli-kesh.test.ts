@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // МОДЕЛИ НА УСТРОЙСТВЕ (Z2, владелец TG 5973–5976): обёртка `fetch` + Cache API по адресу с `?v=` (хеш модели), очередь комнат
 // «гостиная → спальня → детская → остальные», «Интерьер» и «3D вид» берут один файл. Блок страницы — прямо из `flat215-demo/index.html`.
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
-const a = html.indexOf("const MC={name:'remlab-rt-v1'"), b = html.indexOf("window.__MC=MC;");
+const a = html.indexOf("const MC_PRE="), b = html.indexOf("window.__MC=MC;");
 if (a < 0 || b < a) throw new Error("в странице нет блока моделей на устройстве (MC)");
 const BLOCK = html.slice(a, b);
 const css = readFileSync("tools/etazhi-stranica/pokaz.css", "utf8");
 
 type Room = { id: string; title_ru?: string };
-type Opt = { ready?: boolean; ios?: boolean; rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; putFails?: boolean; soft?: boolean; force?: boolean };
+type Opt = { ready?: boolean; ios?: boolean; rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; pre?: boolean; search?: string; vk?: { open: boolean; ready: boolean }; putFails?: boolean; soft?: boolean; force?: boolean };
 
 function stand(o: Opt = {}) {
   const store = new Map<string, Response>();
@@ -22,6 +22,7 @@ function stand(o: Opt = {}) {
     delete: async (k: { url: string }) => store.delete(k.url),
   };
   const win: Record<string, unknown> = {
+    __preOnly: !!o.pre, __vidyKvartiry: o.vk ? { state: () => o.vk } : undefined,
     fetch: async (u: string) => { net.push(String(u)); return new Response(new Uint8Array(1000), { status: 200 }); },
   };
   const rooms = o.rooms ?? [{ id: "kitchen" }, { id: "kids", title_ru: "Детская" }, { id: "living", title_ru: "Гостиная" }, { id: "bedroom", title_ru: "Спальня" }];
@@ -29,7 +30,7 @@ function stand(o: Opt = {}) {
   const geo: Record<string, Room> = Object.fromEntries(rooms.map((r) => [r.id, r]));
   const LIVE = { ok: (o.ready === false ? null : true) as boolean | null, scene: o.ready === false ? null : {}, force: !!o.force, state: o.state ?? "", probe: null };
   const env = {
-    window: win, caches: o.noCaches ? undefined : { open: async () => cache }, location: { href: "https://x.test/test/try-pokaz/t/", origin: "https://x.test" },
+    window: win, caches: o.noCaches ? undefined : { open: async () => cache }, location: { href: "https://x.test/test/try-pokaz/t/", origin: "https://x.test", search: o.search ?? "" }, LIVE_SHELL: true,
     MC_IOS: !!o.ios, navigator: { connection: o.saveData ? { saveData: true } : undefined }, LIVE, D: { rooms_geo: geo },
     liveSoftGL: () => !!o.soft, isTouchUI: () => !!o.touch,
     sceneModule: async () => ({ sceneAssetUrls: ({ room }: { room: Room }) => { asked.push(room.id); return { meshes: [`/test/try-pokaz/rt/${room.id}.glb?v=1`, `/test/try-pokaz/rt/${room.id}-lite.glb?v=1`], shell: [`/vendor/${room.id}.webp`] }; } }),
@@ -38,10 +39,10 @@ function stand(o: Opt = {}) {
     trRoom3d: (r: Room) => r, devFloor: () => null, devWall: () => null,
   };
   const names = Object.keys(env);
-  const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs};`);
+  const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs, mcFore};`);
   const api = f(...names.map((n) => (env as Record<string, unknown>)[n]), (...x: unknown[]) => (win.fetch as (...y: unknown[]) => unknown)(...x)) as {
-    MC: { hit: number; miss: number; put: number; fail: number; bytes: number; state: string; rooms: string[]; ok: boolean; running: boolean };
-    mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
+    MC: { dup: number; seen: Set<string>; read: boolean; hit: number; miss: number; put: number; fail: number; bytes: number; state: string; rooms: string[]; ok: boolean; running: boolean };
+    mcFore: () => boolean; mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
   };
   return { ...api, store, net, asked, win, LIVE, fetchW: (u: string, init?: unknown) => (win.fetch as (...y: unknown[]) => Promise<Response>)(u, init) };
 }
@@ -141,8 +142,9 @@ describe("модели на устройстве: защита от возвра
     expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 5)).toBe(true);   // iPad в режиме «настольного сайта»
     expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 0)).toBe(false);
     expect(ios("Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile")).toBe(false);
-    expect(html).toContain("typeof caches.open==='function'&&!MC_IOS");
-    const s1 = stand({ ios: true }); expect(s1.MC.ok).toBe(false); expect(s1.win.__mcWrapped).toBeUndefined();
+    expect(html).toContain("typeof caches.open==='function'&&(!MC_IOS||MC_PRE)");
+    const s1 = stand({ ios: true }); expect(s1.MC.ok).toBe(false); expect(s1.win.__mcWrapped).toBeUndefined();   // iPhone без «подгрузки без сцены» — как в c2e6b7a06
+    const s2 = stand({ ios: true, search: "?embed=1&pre=1" }); expect(s2.MC.ok).toBe(true); expect(s2.win.__mcWrapped).toBe(true);   // подгрузка без сцены — разрешена (A4)
   });
   it("сцена не готова (строится, проба кадра) — очередь не стартует и сети не трогает", async () => {
     vi.useFakeTimers();
@@ -152,10 +154,55 @@ describe("модели на устройстве: защита от возвра
   it("3D на телефоне в оболочке показа гасится только без WebGL/при потере контекста/на программном рендере; «медленный кадр» — не отказ", () => {
     expect(html).toMatch(/const LIVE_SHELL=\/\[\?&\]embed=1\(\?:&\|\$\)\/\.test\(location\.search\)\|\|!!window\.__POKAZ;/);
     expect(html).toContain("if(!LIVE.force&&(pr.software||(pr.p95Ms>120&&!(LIVE_SHELL&&isTouchUI())))){");
-    expect(html).toContain("if(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming'){mcSoon(); return;}");
+    expect(html).toContain("if(!pre&&(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming')){mcSoon(); return;}");
   });
   it("«Загружаем…» поверх вида не ловит нажатия: вкладки и «Заменить» работают, «Повторить» — тоже", () => {
     expect(css).toMatch(/\.gruz\{pointer-events:none\}/);
     expect(css).toMatch(/\.gruz button\{pointer-events:auto\}/);
+  });
+});
+
+describe("модели на устройстве: подгрузка без сцены и общий счёт (A1/A4, владелец TG 6074/6081)", () => {
+  const U = "https://x.test/test/try-pokaz/rt/a.glb?v=1";
+  it("два одинаковых запроса одновременно («Интерьер» и очередь комнат) — по сети ОДИН, обоим целый ответ", async () => {
+    const s = stand();
+    const [r1, r2] = await Promise.all([s.fetchW(U), s.fetchW(U)]);
+    expect((await r1.arrayBuffer()).byteLength).toBe(1000); expect((await r2.arrayBuffer()).byteLength).toBe(1000);
+    expect(s.net).toHaveLength(1); expect(s.MC.dup).toBe(1);
+  });
+  it("счёт «N из M»: файл с устройства и свежескачанный попадают в MC.seen — плашка не стоит на нуле", async () => {
+    const s = stand();
+    await s.fetchW(U); await new Promise((r) => setTimeout(r, 5));
+    expect(s.MC.seen.has(U)).toBe(true);
+    const s2 = stand(); s2.store.set(U, new Response(new Uint8Array(5)));
+    await s2.fetchW(U); expect(s2.MC.hit).toBe(1); expect(s2.MC.seen.has(U)).toBe(true);
+  });
+  it("«Фото» (pre=1): очередь идёт БЕЗ сцены, видеоконтекст не нужен; на iPhone — тоже", async () => {
+    vi.useFakeTimers();
+    for (const ios of [false, true]) {
+      const s = stand({ ready: false, pre: true, ios, search: "?embed=1&pre=1" });
+      const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(20000); await p;
+      expect(s.asked).toEqual(["living", "bedroom", "kids", "kitchen"]); expect(s.MC.state).toBe("done");
+    }
+  });
+  it("iPhone открыл «Интерьер» (сцена есть, pre снят) — докачка стоит, сцене не мешаем", async () => {
+    vi.useFakeTimers();
+    const s = stand({ ios: true, search: "?embed=1&pre=1" });
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(2000); await p;
+    expect(s.MC.state).toBe("ios-off"); expect(s.net).toHaveLength(0);
+  });
+  it("передний план грузится («Загружаем» в тур-странице) — очередь ждёт, фоном не спорит за канал", async () => {
+    vi.useFakeTimers();
+    const vk = { open: true, ready: false };
+    const s = stand({ vk });
+    expect(s.mcFore()).toBe(true);
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(3000);
+    expect(s.net).toHaveLength(0);
+    vk.ready = true; expect(s.mcFore()).toBe(false);
+    await vi.advanceTimersByTimeAsync(20000); await p; expect(s.net.length).toBeGreaterThan(0);
+  });
+  it("выключатель ?mc=0 — без Cache API, обёртки и очереди (сравнить с прежним поведением)", async () => {
+    const s = stand({ search: "?mc=0" }); expect(s.MC.ok).toBe(false); expect(s.MC.read).toBe(false); expect(s.win.__mcWrapped).toBeUndefined();
+    await s.mcQueue(); expect(s.net).toHaveLength(0);
   });
 });

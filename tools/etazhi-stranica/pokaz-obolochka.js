@@ -61,24 +61,31 @@ function zamenit3d(x) {                                    // то же в 3D; �
 const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id);
 const tabs = () => PROD && !vseFoto().length ? ['interyer', 'plan', 'tur'] : ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
 
-function src3d() {
+function src3d(pre) {
   // боевой: тот же адрес тура с ?embed=1 (без косой перед «?», иначе переход 308); показ: соседняя папка t/
   const u = PROD ? new URL(location.pathname.replace(/\/+$/, ''), location.origin) : new URL('t/', document.baseURI), p = u.searchParams;
   if (PROD) { q.forEach((v, k) => p.set(k, v)); } else p.set('p', D.plan);
   p.set('lang', S.lang); p.set('embed', '1'); p.set('vid', !S.tab || S.tab === 'foto' ? 'interyer' : S.tab); if (D) p.set('komnata', room().id);   // «Фото» — не вид тура: тур в этом случае открываем на «Интерьере»
   if (q.get('live')) p.set('live', q.get('live'));
+  if (q.get('mc')) p.set('mc', q.get('mc'));           // `?mc=0` — выключатель модели-на-устройстве, едет в страницу тура
+  if (pre && !PROD) p.set('pre', '1');                 // подгрузка без сцены (A4)
   return u.href;
 }
 
 // загрузка 3D: сколько загружено сообщает страница 3D; долго или не вышло — кнопка «Повторить»
 let gz = {}, gzOt = 0, gzTik = 0;
+// Плашка «Загружаем…» — по выбранной вкладке («интерьер» / «фото» / «3D вид», владелец TG 6074). «Своя» загрузка — этой вкладки И этой комнаты: нажали другую
+// комнату или вкладку — плашка встаёт СРАЗУ, не дожидаясь ответа страницы 3D (она занята сборкой сцены и отвечает с задержкой — это и выглядело как зависание)
+const GRUZ_TEKST = {foto: 'gruzim_foto', interyer: 'gruzim_interyer', tur: 'gruzim_tur'};
 function gruzka() {
-  const tri = S.tab === 'tur' || S.tab === 'interyer', svoy = gz.vid === S.tab, box = $('gruz');
-  box.hidden = !tri || (svoy && gz.gotovo);
+  const foto = S.tab === 'foto' && !!D && fotos().length > 0 && !$('photo').complete;   // снимок ещё качается
+  const tri = S.tab === 'tur' || S.tab === 'interyer', box = $('gruz');
+  const svoy = tri && gz.vid === S.tab && (S.tab === 'tur' || !gz.komnata || !D || gz.komnata === room().id);
+  box.hidden = !(tri || foto) || (svoy && gz.gotovo);
   if (box.hidden) { gzOt = 0; clearTimeout(gzTik); return; }
   if (!gzOt) { gzOt = Date.now(); gzTik = setTimeout(gruzka, 60500); }
   const beda = svoy && gz.oshibka, pct = svoy ? gz.pct : 0;
-  $('gtext').textContent = t(beda ? 'nevyshlo' : 'gruzim');
+  $('gtext').textContent = t(beda ? 'nevyshlo' : GRUZ_TEKST[S.tab] || 'gruzim');
   $('gpol').style.width = Math.max(4, pct) + '%';
   $('gpol').parentNode.style.visibility = beda ? 'hidden' : '';   // не загрузилось — полоса хода ни к чему
   $('gschet').textContent = !beda && svoy && gz.m ? `${gz.n} ${t('iz')} ${gz.m}` : '';
@@ -193,6 +200,18 @@ $('izm3d').onclick = () => {
   S.tab = 'tur'; S.shot = 0; S.snova = true; $('scroll').scrollTop = 0; draw();
 };
 
+// Смена вида в 3D — ПОСЛЕ отрисовки нажатия (владелец TG 6074: «нажал — сразу переход, а не ждать загрузки»). Страница 3D живёт в одном потоке с оболочкой:
+// её сборка сцены занимает его на секунды, и пока она шла, вкладка и «Загружаем…» не рисовались. Теперь оболочка рисуется первой (кадр + короткая пауза), потом уходит `vid`.
+let vidKd = 0, vidSnova = false;
+function vidSkazat() {
+  vidSnova = vidSnova || !!S.snova;
+  if (vidKd) return;                                     // уже ждёт отрисовки: уйдёт последнее состояние
+  vidKd = requestAnimationFrame(() => setTimeout(() => {
+    vidKd = 0; const snova = vidSnova; vidSnova = false;
+    if (S.tab === 'foto' || S.ekran === 'rezultat' || !D) return;
+    tell({type: 'vid', vid: S.tab, komnata: room().id, snova});
+  }, 30));
+}
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
@@ -203,12 +222,12 @@ function drawView() {
   no.textContent = t(foto ? fotoTekst() : 'zhdem');
   if (list.length) {
     S.shot = (S.shot + list.length) % list.length; const src = list[S.shot].src; img.alt = L(room(), 'title');
-    if (img.getAttribute('src') !== src) { img.onload = seredina; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
+    if (img.getAttribute('src') !== src) { img.onload = () => { seredina(); gruzka(); }; img.onerror = gruzka; img.src = src; } else if (bylSkryt) requestAnimationFrame(seredina);
   }
   if (!foto) {                        // страницу 3D грузим один раз на язык, дальше говорим с ней сообщениями
     if (fr.dataset.lang !== S.lang) { fr.dataset.lang = S.lang; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }
     else if (fr.dataset.pred === '1' && stsenaMertva(fr)) { fr.dataset.pred = ''; fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0; }   // в фоне сцена не поднялась — открыли «Интерьер»: грузим заново, уже на виду
-    else tell({type: 'vid', vid: S.tab, komnata: room().id, snova: S.snova});
+    else vidSkazat();
     fr.dataset.pred = '';
     S.snova = false;
   }
@@ -224,39 +243,27 @@ function drawView() {
 // невидима (`.pred`), поэтому сцена строится в настоящем размере; нажали «Интерьер» — сцена уже готова (дальше — сообщениями, как всегда).
 // Начинаем, когда первое фото показано и прошла пауза (фото не мешаем); не начинаем при «экономии трафика» и медленной сети (2g).
 // Боевой тур (`PROD`) не трогаем: там страница тура — и есть экран.
-// ПРЕДЗАГРУЗКА ВЫКЛЮЧЕНА (16.12, владелец TG 5968/5969/5971: после неё на ПК «Заменить» не открывало окно, на iPhone «Интерьер» не нажимался и сцена была тёмной). Вернёт Z2 (фоновая загрузка по плану владельца)
-const PRED_VKL = false;
+// ПОДГРУЗКА БЕЗ СЦЕНЫ (A4, владелец TG 6074/6081; прежняя предзагрузка со сценой выключена 16.12 — TG 5968/5969/5971: второй скрытый видеоконтекст, «Заменить» не открывало окно,
+// на iPhone «Интерьер» не нажимался и сцена была тёмной). Теперь рамка под «Фото» грузится с `pre=1`: страница тура берёт данные, движок и качает модели комнат
+// (гостиная → спальня → детская → остальные, Cache API по хешу модели), а сцену не строит — видеоконтекста нет. «Интерьер»/«3D вид» — то же окно: приходит `vid`, сцена строится из уже лежащих файлов.
+const PRED_VKL = true;
 let predT = 0, predOtkaz = false;
 // сцена страницы тура выключена (нет WebGL, программный рендер, медленный кадр) — у той же папки, читаем её признак `nolive` на холсте
 function stsenaMertva(fr) {
   try { const sh = fr.contentDocument && fr.contentDocument.getElementById('shot'); return !!sh && sh.classList.contains('nolive'); } catch (e) { return false; }
 }
-// контекст WebGL у страницы показа создаётся? Нет — предзагрузку не начинаем (лишний контекст на слабом устройстве хуже, чем ожидание)
-function predGl() {
-  try {
-    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return false;
-    const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();     // пробный контекст сразу отдаём браузеру
-    return true;
-  } catch (e) { return false; }
-}
-function predOtkazat(fr) {                 // предзагрузка не удалась — тихо уходим: рамку опустошаем (контекст — браузеру), «Интерьер» загрузит страницу как раньше
-  predOtkaz = true; fr.dataset.pred = ''; fr.dataset.lang = ''; fr.classList.remove('pred'); fr.hidden = true; fr.src = 'about:blank';
-}
-function predSoon() {
+function predSoon() {   // WebGL-контекст здесь не создаём вовсе: страница с `pre=1` сцену не строит
   const fr = $('d3');
   if (!PRED_VKL || PROD || !D || predOtkaz || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
   const c = navigator.connection;
   if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return;
-  if (!predGl()) { predOtkaz = true; return; }
   clearTimeout(predT);
   predT = setTimeout(() => {
     const im = $('photo');
     if (!im.complete && im.getAttribute('src')) return im.addEventListener('load', predSoon, {once: true});
     if (S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
     fr.dataset.lang = S.lang; fr.dataset.pred = '1'; fr.classList.add('pred'); fr.hidden = false;
-    fr.src = src3d(); gotovo = false; gz = {}; gzOt = 0;
-    fr.addEventListener('load', () => setTimeout(() => { if (fr.dataset.pred === '1' && S.tab === 'foto' && stsenaMertva(fr)) predOtkazat(fr); }, 4000), {once: true});   // в фоне сцена не поднялась — уходим тихо
+    fr.src = src3d(true); gotovo = false; gz = {}; gzOt = 0;
   }, 700);
 }
 

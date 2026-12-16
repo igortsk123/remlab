@@ -16,6 +16,16 @@
   if (!boi) document.documentElement.classList.add('pokaz-demo');   // показ: своих заказов фото у страницы нет
   if (q.get('chist') === '1') document.documentElement.classList.add('pokaz-chist');
   var want = {vid: q.get('vid') || 'interyer', komnata: q.get('komnata') || ''}, shown = '', here = '';
+  // ПОДГРУЗКА БЕЗ СЦЕНЫ (A4, владелец TG 6074/6081): `?pre=1` — оболочка держит рамку под «Фото». Страница грузит данные и движок, модели комнат качает очередь
+  // страницы (гостиная → спальня → детская → остальные), а сцену и окно комнаты НЕ строит — видеоконтекста нет. Первое же сообщение `vid` снимает режим, и та же
+  // страница строит сцену из уже лежащих файлов, без повторной загрузки страницы.
+  window.__preOnly = !boi && q.get('pre') === '1';
+  function preOtpustit() {
+    if (!window.__preOnly) return;
+    window.__preOnly = false;
+    try { if (typeof MC !== 'undefined' && MC_IOS) MC.ok = false; } catch (e) { /* iPhone: докачка снята, чтение с устройства остаётся */ }
+  }
+  var preStart = false;
 
   // Вид сверху — на молочно-сером фоне вместо зелёной земли вокруг дома (владелец TG 3356). В прогулке земля и небо за окнами
   // остаются. Сцену и рисовалку берём крючком инструментов three — сам движок и страница /demo не меняются.
@@ -340,7 +350,7 @@
   try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (MOD.test(e.name)) est[e.name] = 1; }); }).observe({type: 'resource', buffered: true}); } catch (e) {}
   document.addEventListener('webglcontextlost', function (e) { var p = e.target.parentNode; if (p && p.id === 'vkStage') oshibka = true; }, true);   // телефон отобрал видеопамять
   function gruz() {
-    if (want.vid === 'plan') return;
+    if (want.vid === 'plan' || window.__preOnly) return;   // «Загружаем…» — только когда сцену просили
     var key = want.vid;
     if (key !== gvid) { gvid = key; pct = 0; oshibka = false; }
     var k = window.__vidyKvartiry, s = k && k.state(), l = document.getElementById('vkLoad'), done = false;
@@ -355,10 +365,10 @@
       if (LIVE.ok === false && !/видеоконтекст|медленный кадр|программный рендер|webgl/i.test(String(LIVE.why))) oshibka = true;
       else done = LIVE.ok === false || VW.mode !== 'walk' || (!!liveHere() && LIVE.state !== 'warming');
     }
-    var vse = spisokModeley(), gotovy = vse.filter(function (u) { return est[u]; }).length;
+    var vse = spisokModeley(), gotovy = vse.filter(function (u) { return est[u] || (window.__MC && window.__MC.seen && window.__MC.seen.has(u)); }).length;   // файлы с устройства в журнал загрузок не попадают — считаем и их
     var etap = !ready() ? 8 : vse.length ? 20 + 75 * gotovy / vse.length : 20;
     pct = done ? 100 : Math.min(97, Math.max(etap, pct + 0.4));
-    window.parent.postMessage({type: 'gruz', vid: want.vid, pct: Math.round(pct), gotovo: done, oshibka: oshibka, n: gotovy, m: vse.length}, location.origin);
+    window.parent.postMessage({type: 'gruz', vid: want.vid, komnata: want.komnata, pct: Math.round(pct), gotovo: done, oshibka: oshibka, n: gotovy, m: vse.length}, location.origin);
   }
 
   // «Планировка» у клиента — только смотреть (TG 3410): на чертеже ничего не нажимается, правка — у риелтора по его ссылке. Тап по
@@ -809,7 +819,7 @@
 
   function show() {
     var key = want.vid + '|' + want.komnata;
-    if (key === shown || !ready()) return;
+    if (window.__preOnly || key === shown || !ready()) return;   // подгрузка без сцены: окна комнаты и «3D вида» не открываем
     shown = key;
     here = want.komnata;                                   // свою же смену комнаты оболочке не докладываем
     var k = window.__vidyKvartiry, i = variantOf(want.komnata);
@@ -862,6 +872,7 @@
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
       if (want.vid !== 'plan' && pravka) prRezhim(mebelVkl, false);   // ушли с «Планировки» — правка закрыта
+      preOtpustit();                                      // человек ушёл с «Фото» — теперь строим сцену
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
       tolkoSmotret();
       pzObnovit();                                        // «+/−» чертежа — только на «Планировке»
@@ -1019,6 +1030,7 @@
   setInterval(function () {
     gruz();
     if (!ready()) return;
+    if (window.__preOnly && !preStart) { preStart = true; if (typeof mcSoon === 'function') mcSoon(); }   // сцены не будет — очередь моделей запускаем сами
     poslat();
     if (!skazano) { skazano = true; window.parent.postMessage({type: 'gotovo'}, location.origin); }
     if (!spisok) {
@@ -1026,10 +1038,10 @@
       if (gg.length) { spisok = true; window.parent.postMessage({type: 'otdelka-spisok', gruppy: gg}, location.origin); }
     }
     if (!sdannymi) sverit();
-    podborSledim(); okna(); podobrat();
+    podborSledim(); okna(); if (!window.__preOnly) podobrat();   // подбор открывает окно комнаты — пока «Фото», ждёт
     if (!sdannymi) snimatMozhno();                         // боевой тур снимает своим путём — ему это не нужно
     otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
-    if (zamena.length) {
+    if (zamena.length && !window.__preOnly) {   // замена открывает окно комнаты — пока «Фото», лежит в очереди
       spiski = {};                                          // товар заменили — список моделей считаем заново
       zamena.splice(0).forEach(function (d) {
         window.parent.postMessage({type: 'zameneno', msid: d.msid, ok: zamenit(d)}, location.origin);

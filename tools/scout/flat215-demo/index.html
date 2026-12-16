@@ -14485,13 +14485,18 @@ async function livePrefetch(){
 // видеоконтекста тут нет, разбор в сцену — как всегда, при открытии комнаты
 // iPhone/iPad (Safari, любой браузер на iOS): Cache API и очередь здесь НЕ включаем — на устройстве не проверены, а ложная заглушка «3D не открывается» хуже повторной загрузки (владелец TG 6023, 16.12)
 const MC_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const MC={name:'remlab-rt-v1', ok:typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&!MC_IOS, hit:0, miss:0, put:0, fail:0, bytes:0,
+// A4 (владелец TG 6074/6081): «подгрузка без сцены» — оболочка держит рамку тура под «Фото» с `?pre=1`; страница грузит данные и движок и качает модели комнат, сцену НЕ строит (видеоконтекста нет);
+// нажали «Интерьер»/«3D вид» — оболочка шлёт `vid`, и та же страница строит сцену из уже лежащих файлов. На iPhone/iPad Cache API и очередь — только в этом режиме и только пока сцены нет
+const MC_PRE=/[?&]pre=1(?:&|$)/.test(location.search)&&LIVE_SHELL;
+const MC_OFF=/[?&]mc=0(?:&|$)/.test(location.search);   // выключатель: `?mc=0` — без Cache API, очереди и общих загрузок (сравнить с прежним поведением)
+const MC_CAN=!MC_OFF&&typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&(!MC_IOS||MC_PRE);
+const MC={name:'remlab-rt-v1', ok:MC_CAN, read:MC_CAN, hit:0, miss:0, put:0, fail:0, dup:0, bytes:0, seen:new Set(), flight:new Map(),
   done:new Set(), running:false, t:0, state:'', rooms:[]};
 function mcMine(u){ try{ const x=new URL(u,location.href); return x.origin===location.origin&&/\.glb$/.test(x.pathname)&&x.searchParams.has('v'); }catch(e){ return false; } }
 function mcStale(c,abs){ const x=new URL(abs);
   c.keys().then(ks=>ks.forEach(k=>{ const y=new URL(k.url); if(y.pathname===x.pathname&&y.search!==x.search)c.delete(k); })).catch(()=>{}); }
 function mcPut(c,abs,r){ c.put(abs,r).then(()=>{MC.put++; mcStale(c,abs);}).catch(()=>{MC.fail++;}); }
-if(MC.ok&&!window.__mcWrapped){
+if(MC.read&&!window.__mcWrapped){
   window.__mcWrapped=true;
   const f0=window.fetch.bind(window);
   window.fetch=function(inp,init){
@@ -14500,9 +14505,13 @@ if(MC.ok&&!window.__mcWrapped){
     if(!u||m!=='GET'||!mcMine(u))return f0(inp,init);
     const abs=new URL(u,location.href).href;
     return caches.open(MC.name).then(c=>c.match(abs).then(h=>({c,h})).catch(()=>({c,h:null})),()=>({c:null,h:null})).then(({c,h})=>{
-      if(h){MC.hit++; return h;}
+      if(h){MC.hit++; MC.seen.add(abs); return h;}   // `seen`: «N из M» на экране считает и файлы с устройства (в журнал загрузок браузера они не попадают — счёт стоял на нуле, и загрузка выглядела зависшей)
+      const fl=MC.flight.get(abs);
+      if(fl){MC.dup++; return fl.then(r=>r.clone());}   // этот файл уже качается (очередь комнат или другая сцена) — ждём его, второй раз не качаем
       MC.miss++;
-      return f0(inp,init).then(r=>{ if(c&&r.ok&&r.status===200&&!r.redirected)mcPut(c,abs,r.clone()); return r; });
+      const pr=f0(inp,init).then(r=>{ if(c&&MC.ok&&r.ok&&r.status===200&&!r.redirected)mcPut(c,abs,r.clone()); MC.seen.add(abs); return r; });
+      MC.flight.set(abs,pr); const bye=()=>{ if(MC.flight.get(abs)===pr)MC.flight.delete(abs); }; pr.then(bye,bye);
+      return pr.then(r=>r.clone());   // оригинал остаётся нетронутым: копии берут и этот запрос, и те, что пришли, пока качалось
     });
   };
 }
@@ -14517,9 +14526,16 @@ function mcRoomJobs(){
 }
 const mcSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
 const mcIdle=()=>new Promise(ok=>{ if(window.requestIdleCallback)requestIdleCallback(()=>ok(),{timeout:1500}); else setTimeout(ok,200); });
+// передний план грузится (кукольный «3D вид» открывается, плашка «Загружаем» на экране) — очередь не отнимает у него канал и процессор
+function mcFore(){
+  try{ const k=window.__vidyKvartiry, s=k&&k.state&&k.state(); if(!s||!s.open)return false; if(!s.ready)return true;
+    const l=document.getElementById('vkLoad'); return !!l&&getComputedStyle(l).display!=='none'; }catch(e){ return false; }
+}
 async function mcQueue(){
   if(!MC.ok||MC.running||!D||LIVE.ok===false)return;
-  if(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming'){mcSoon(); return;}   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
+  const pre=!!window.__preOnly;   // подгрузка без сцены (A4): сцены нет и не будет, пока человек на «Фото»
+  if(!pre&&(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming')){mcSoon(); return;}
+  if(MC_IOS&&!pre){MC.state='ios-off'; return;}   // iPhone/iPad: очередь — только пока сцены нет; открыли «Интерьер» — докачка стоит, сцене не мешаем   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
   const c=navigator.connection; if(c&&(c.saveData||/(^|slow-)2g$/.test(c.effectiveType||'')))return;   // экономия трафика / 2g — ничего заранее
   const soft=liveSoftGL(); if(soft&&!LIVE.force)return;
   MC.running=true; MC.state='run';
@@ -14534,13 +14550,14 @@ async function mcQueue(){
       const q=[...a.meshes, ...a.shell].filter(u=>!MC.done.has(u)); MC.rooms.push(j.id);
       const one=async()=>{ for(let u; (u=q.shift());){
         if(MC.bytes>cap){q.length=0; MC.state='cap'; return;}
-        while(LIVE.state==='warming'||LIVE.state==='updating')await mcSleep(700);   // сцена строится — ей канал, нам потом
+        while(LIVE.state==='warming'||LIVE.state==='updating'||mcFore())await mcSleep(700);   // сцена строится или «3D вид» открывается — им канал, нам потом
+        if(!MC.ok){q.length=0; MC.state='stop'; return;}   // iPhone: открыли «Интерьер» — докачка снята
         await mcIdle();
         try{ if(mcMine(u)&&await mcHas(new URL(u,location.href).href)){MC.done.add(u); continue;}
           const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); }
         catch(e){ MC.fail++; } } };
       await Promise.all(Array.from({length:Math.min(par,q.length)},one));
-      if(MC.state==='cap')break;
+      if(MC.state==='cap'||MC.state==='stop')break;
     }
     if(MC.state==='run')MC.state='done';
   }catch(e){ MC.state='err'; }

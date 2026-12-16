@@ -750,55 +750,72 @@ describe("слой показа /try", () => {
     expect(c.css.slice(m0, m1)).not.toContain(".view iframe.pred");                                                                                  // в телефонном @media рамке-в-фоне правила нет: оно общее
   });
 
-  it("предзагрузка не ломает 3D: нет WebGL — не начинаем; пробный контекст отдаём сразу; в фоне сцена не поднялась — рамку опустошаем, «Интерьер» грузит заново; в «Фото» заглушки нет (TG 5909)", () => {
+  it("подгрузка без сцены (A4): рамка под «Фото» берёт адрес с pre=1; пробного WebGL-контекста нет вовсе; «Интерьер» нажали — тот же адрес без pre, сцена строится сообщением vid (владелец TG 6074/6081)", () => {
     const i = c.skript.indexOf("let predT = 0"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
-    type U = { gl?: boolean; mertva?: boolean };
-    const gon = (o: U, kodX = kod) => {
-      const sl: (() => void)[] = []; let poteryan = 0;
-      const fr = { dataset: { lang: "" } as Record<string, string>, hidden: true, src: "", klassy: [] as string[],
-        classList: { add: (x: string) => { fr.klassy.push(x); }, remove: (x: string) => { fr.klassy = fr.klassy.filter((k) => k !== x); } },
-        addEventListener: (_: string, fn: () => void) => { sl.push(fn); },
-        contentDocument: { getElementById: () => ({ classList: { contains: (x: string) => x === "nolive" && !!o.mertva } }) } };
-      const im = { complete: true, getAttribute: () => "foto/x.jpg", addEventListener: () => {} };
-      const tm: (() => void)[] = [];
-      const doc = { createElement: () => ({ getContext: () => (o.gl === false ? null : { getExtension: () => ({ loseContext: () => { poteryan++; } }) }) }) };
-      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", "PRED_VKL", `let gotovo = true, gz = {}, gzOt = 0; ${kodX}; return {predSoon, stsenaMertva, predOtkaz: () => predOtkaz};`)(
-        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc, true) as { predSoon: () => void; stsenaMertva: (x: unknown) => boolean; predOtkaz: () => boolean };
-      f.predSoon(); tm.forEach((fn) => fn());                           // пауза 0,7 с прошла
-      const posle = { src: fr.src, klassy: [...fr.klassy] };
-      sl.forEach((fn) => fn()); tm.slice(1).forEach((fn) => fn());      // рамка загрузилась, прошла проверка через 4 с
-      return { fr, f, poteryan, posle, otkaz: f.predOtkaz() };
-    };
-    const net = gon({ gl: false });
-    expect([net.fr.src, net.otkaz, net.fr.klassy]).toEqual(["", true, []]);                          // WebGL нет — рамки в фоне нет вовсе
-    const est = gon({});
-    expect([est.posle.src, est.posle.klassy, est.poteryan, est.fr.src, est.otkaz]).toEqual(["/t/?vid=interyer", ["pred"], 1, "/t/?vid=interyer", false]);   // пробный контекст отдан сразу; живая сцена — рамка остаётся
-    const mertva = gon({ mertva: true });
-    expect([mertva.fr.src, mertva.fr.klassy, mertva.fr.hidden, mertva.fr.dataset.lang, mertva.otkaz]).toEqual(["about:blank", [], true, "", true]);   // сцена в фоне не поднялась — тихо ушли: пустая рамка, класс снят
-    expect(mertva.f.stsenaMertva({ contentDocument: { getElementById: () => ({ classList: { contains: () => true } }) } })).toBe(true);
-    expect(mertva.f.stsenaMertva({ get contentDocument() { throw new Error("чужой источник"); } })).toBe(false);                                        // чужая рамка/ошибка — не «мёртвая»
-    expect(gon({ mertva: true }, kod.replace("if (fr.dataset.pred === '1' && S.tab === 'foto' && stsenaMertva(fr)) predOtkazat(fr);", "")).fr.src).toBe("/t/?vid=interyer");   // мутация: без проверки рамка осталась бы с мёртвой сценой
-    // «Интерьер» нажат, а в рамке, загруженной в фоне, сцена мёртва — грузим заново; флаг фона снимается на любой нажатой вкладке 3D
-    expect(c.skript).toContain("else if (fr.dataset.pred === '1' && stsenaMertva(fr)) { fr.dataset.pred = ''; fr.src = src3d();");
-    expect(c.skript).toContain("fr.dataset.pred = '';\n    S.snova = false;");
-  });
-
-  it("предзагрузка ВЫКЛЮЧЕНА до Z2: PRED_VKL = false, predSoon ничего не грузит ни при каких условиях (владелец TG 5968/5969/5971)", () => {
-    expect(c.skript).toContain("const PRED_VKL = false;");
-    expect(c.skript).toContain("if (!PRED_VKL || PROD || !D || predOtkaz");
-    const i = c.skript.indexOf("let predT = 0"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
+    expect(c.skript).toContain("const PRED_VKL = true;");
+    expect(kod).not.toMatch(/createElement|getContext|WEBGL_lose_context/);                      // видеоконтекст в оболочке не создаём — беда TG 5968/5969/5971 не вернётся
+    expect(c.skript).not.toContain("function predGl(");
     const gon = (vkl: boolean) => {
       const fr = { dataset: { lang: "" } as Record<string, string>, hidden: true, src: "", classList: { add: () => {}, remove: () => {} }, addEventListener: () => {} };
       const im = { complete: true, getAttribute: () => "foto/x.jpg", addEventListener: () => {} };
-      const tm: (() => void)[] = [];
-      const doc = { createElement: () => ({ getContext: () => ({ getExtension: () => null }) }) };
-      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", "PRED_VKL", `let gotovo = true, gz = {}, gzOt = 0; ${kod}; return {predSoon};`)(
-        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc, vkl) as { predSoon: () => void };
+      const tm: (() => void)[] = []; const adresa: unknown[] = [];
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "PRED_VKL", `let gotovo = true, gz = {}, gzOt = 0; ${kod}; return {predSoon};`)(
+        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), (pre?: boolean) => { adresa.push(pre); return pre ? "/t/?pre=1" : "/t/"; }, vkl) as { predSoon: () => void };
       f.predSoon(); tm.forEach((fn) => fn());
-      return { src: fr.src, hidden: fr.hidden, taimerov: tm.length };
+      return { src: fr.src, hidden: fr.hidden, adresa, taimerov: tm.length };
     };
-    expect(gon(false)).toEqual({ src: "", hidden: true, taimerov: 0 });                         // выключено: рамка не получает адрес, таймера нет
-    expect(gon(true).src).toBe("/t/?vid=interyer");                                             // мутация: флаг включён — предзагрузка пошла бы, тест это видит
+    expect(gon(true)).toEqual({ src: "/t/?pre=1", hidden: false, adresa: [true], taimerov: 1 });
+    expect(gon(false)).toEqual({ src: "", hidden: true, adresa: [], taimerov: 0 });              // мутация: флаг выключен — рамка не получает адрес
+    // адрес: pre=1 только при просьбе и не в боевом туре; ?mc=0 едет в страницу тура
+    const a = c.skript.indexOf("function src3d("), src = c.skript.slice(a, c.skript.indexOf("\n}\n", a) + 3);
+    expect(src).toContain("if (pre && !PROD) p.set('pre', '1');");
+    expect(src).toContain("if (q.get('mc')) p.set('mc', q.get('mc'));");
+    // сообщение vid уходит после отрисовки нажатия, а страница, получив его, снимает режим «без сцены»
+    expect(c.skript).toContain("else vidSkazat();");
+    expect(c.vid).toContain("window.__preOnly = !boi && q.get('pre') === '1';");
+    expect(c.vid).toMatch(/function preOtpustit\(\)/);
+    expect(c.vid).toContain("if (window.__preOnly || key === shown || !ready()) return;");     // пока pre — слой сцену не строит
+  });
+
+  it("кнопки отвечают сразу (A2): `vid` уходит после отрисовки (кадр + пауза), повторные нажатия склеиваются в одно последнее; «Фото» и экран результата — без отправки", () => {
+    const i = c.skript.indexOf("let vidKd = 0"), kod = c.skript.slice(i, c.skript.indexOf("\nfunction drawView()", i));
+    const gon = (S: Record<string, unknown>, D: unknown = {}) => {
+      const raf: (() => void)[] = [], tm: (() => void)[] = [], tell: unknown[] = [];
+      const f = new Function("S", "D", "room", "tell", "requestAnimationFrame", "setTimeout", `${kod}; return {vidSkazat};`)(
+        S, D, () => ({ id: S.komnata }), (m: unknown) => tell.push(m), (fn: () => void) => raf.push(fn) && raf.length, (fn: () => void) => tm.push(fn)) as { vidSkazat: () => void };
+      return { f, raf, tm, tell };
+    };
+    const S1 = { tab: "interyer", komnata: "living", snova: false };
+    const g = gon(S1);
+    g.f.vidSkazat(); expect(g.tell).toHaveLength(0); expect(g.raf).toHaveLength(1);              // сразу ничего не ушло: сперва кадр
+    S1.komnata = "kitchen"; S1.tab = "tur"; g.f.vidSkazat(); expect(g.raf).toHaveLength(1);       // второе нажатие — не вторая отправка
+    g.raf[0]!(); expect(g.tell).toHaveLength(0); g.tm[0]!();
+    expect(g.tell).toEqual([{ type: "vid", vid: "tur", komnata: "kitchen", snova: false }]);    // ушло последнее состояние
+    const f2 = gon({ tab: "foto", komnata: "living" }); f2.f.vidSkazat(); f2.raf[0]!(); f2.tm[0]!(); expect(f2.tell).toHaveLength(0);
+    const f3 = gon({ tab: "interyer", komnata: "living", snova: true }); f3.f.vidSkazat(); f3.raf[0]!(); f3.tm[0]!(); expect(f3.tell[0]).toMatchObject({ snova: true });
+  });
+
+  it("плашка загрузки (A2/A3): текст по вкладке («Загружаем интерьер/фото/3D вид»), «своя» — вкладка И комната; во «Фото» — пока снимок качается", () => {
+    for (const [k, ru, en] of ([["gruzim_foto", "Загружаем фото…", "Loading photos…"], ["gruzim_interyer", "Загружаем интерьер…", "Loading the interior…"], ["gruzim_tur", "Загружаем 3D вид…", "Loading 3D view…"]] as [string, string, string][])) {
+      expect(slovar.ru[k]).toBe(ru); expect(slovar.en[k]).toBe(en);
+    }
+    expect(Object.keys(slovar.ru).sort()).toEqual(Object.keys(slovar.en).sort());
+    const a = c.skript.indexOf("const GRUZ_TEKST"), kod = c.skript.slice(a, c.skript.indexOf("\n}\n", c.skript.indexOf("function gruzka()", a)) + 3);
+    expect(kod).toContain("gz.vid === S.tab && (S.tab === 'tur' || !gz.komnata || !D || gz.komnata === room().id)");
+    const run = (S: Record<string, unknown>, gz: Record<string, unknown>, complete = true) => {
+      type E = { hidden: boolean; textContent: string; style: Record<string, string>; parentNode?: { style: Record<string, string> } };
+      const el: Record<string, E> = {};
+      const $ = (id: string) => (id === "photo" ? { complete } : (el[id] ??= { hidden: true, textContent: "", style: {}, parentNode: { style: {} } }));
+      new Function("S", "D", "$", "gz", "fotos", "room", "t", "setTimeout", "clearTimeout", `let gzOt = 0, gzTik = 0; ${kod}; gruzka();`)(
+        S, {}, $, gz, () => [1], () => ({ id: "living" }), (k: string) => k, () => 0, () => {});
+      return { hidden: el.gruz!.hidden, tekst: el.gtext?.textContent };
+    };
+    expect(run({ tab: "interyer" }, {})).toMatchObject({ hidden: false, tekst: "gruzim_interyer" });
+    expect(run({ tab: "tur" }, {})).toMatchObject({ hidden: false, tekst: "gruzim_tur" });
+    expect(run({ tab: "foto" }, {}, false)).toMatchObject({ hidden: false, tekst: "gruzim_foto" });
+    expect(run({ tab: "foto" }, {}, true).hidden).toBe(true);
+    expect(run({ tab: "interyer" }, { vid: "interyer", komnata: "living", gotovo: true }).hidden).toBe(true);
+    expect(run({ tab: "interyer" }, { vid: "interyer", komnata: "kitchen", gotovo: true }).hidden).toBe(false);   // «готово» было для другой комнаты — для этой плашка стоит сразу
   });
 
   it("«Фото»: пока заказ фото этой комнаты идёт — «Подождите, фотографии создаются», а не «Фото этой комнаты ещё нет» (владелец TG 5909)", () => {
