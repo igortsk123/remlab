@@ -1653,9 +1653,14 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .tr-ob .p.ic{min-width:32px;padding:0 5px;font-size:16px}
 .tr-ob .p[aria-pressed="true"]{border-color:#b06a4a;background:#f6e9e1}
 .tr-ob .p.cta{background:#b06a47;border-color:#b06a47;color:#fff}
-.tr-ob .sep{display:none}
+.tr-ob .sep{width:1px;height:26px;background:#e4dbd1;margin:0 6px}
+.pg-two>.tr-ob{position:static;grid-column:1/-1;width:100%;margin-top:14px;padding:6px 0 0;border-top:0;box-shadow:none;background:transparent}
+.pg-two>.tr-ob .st{text-align:center}
+.pg-two:has(>.tr-ob)>#planFoot{display:none}
+@media(min-width:701px){.tr-ob .rw{gap:10px}.tr-ob .p{min-height:42px;padding:0 18px;font-size:14px}.tr-ob .p.ic{min-width:40px;padding:0 10px;font-size:18px}}
+[data-tr-op-svg] [data-tr-furn],[data-tr-op-svg] [data-tr-furn] *{pointer-events:none!important}
 .tr-ob .br{display:none}
-@media(max-width:700px){.tr-ob .br{display:block;flex-basis:100%;height:0}}
+@media(max-width:700px){.tr-ob .br{display:block;flex-basis:100%;height:0}.tr-ob .sep{display:none}}
 .tr-ob .tr-wall-note{margin:0 0 8px}
 @media(max-width:700px){.tr-ob .p{min-height:36px;padding:0 8px;font-size:12.5px}.tr-ob{padding-top:8px}}
 .tr-op-wrap{position:relative;width:100%}
@@ -3378,7 +3383,7 @@ function troBarKak(n){
     :T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>+ ${T({window:'Окно',door:'Дверь',opening:'Проём'}[k],{window:'Window',door:'Door',opening:'Opening'}[k])}</button>`;
   return `<div class="tr-ob" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
-    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs?'':' disabled'}>${T('Удалить','Delete')}</button>`+add('window')+add('door')+add('opening')+`<i class="br"></i>`+
+    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+add('window')+add('door')+add('opening')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
@@ -3420,7 +3425,7 @@ function troOverlay(svg){
     mk('rect',{x:m[0]-px*6,y:m[1]-px*6,width:px*12,height:px*12,rx:px*3,fill:col,'data-tr-op-h':'m'});
     // подпись — ниже нижнего конца: у проёма на вертикальной стене не ложится на ручку
     const tx=mk('text',{x:m[0],y:Math.max(a[1],b[1])+px*30,'text-anchor':'middle','font-size':px*14,'font-weight':'600',fill:'#2A2F2C',stroke:'#fff',
-      'stroke-width':px*4,'paint-order':'stroke','data-tr-op-lbl':'1'}); tx.textContent=troInfo(op);
+      'stroke-width':px*4,'paint-order':'stroke','data-tr-op-lbl':'1'}); tx.textContent=trKakEtazhi()?'':troInfo(op);   // «как на этажах»: на плане подписей нет — текст в полосе внизу, пока тянут
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();                     // у крайней стены — подпись целиком в пределах схемы
       if(vb&&vb.width){let dx=0; if(bb.x<vb.x)dx=vb.x-bb.x; else if(bb.x+bb.width>vb.x+vb.width)dx=vb.x+vb.width-bb.x-bb.width;
         if(dx)tx.setAttribute('x',m[0]+dx);
@@ -5268,7 +5273,7 @@ function flatPlan(){
   const map=planRoomMap(), m=homeModel(), LAY=homeLayout(m), inc=window.__basket&&window.__basket.included;
   // коробки мебели (есть только при включённом выключателе): подпись комнаты уходит с них в свободное место (`trLabelBoxes`), слой подписей — над ними;
   // без коробок всё рисуется как раньше
-  const FURN=TRIAL()&&!TRO_ON&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
+  const FURN=TRIAL()&&(!TRO_ON||trKakEtazhi())&&(P.trFurn||[]).length?P.trFurn:null, ABOVE=FURN?document.createElementNS(ns,'g'):null;
   if(ABOVE)ABOVE.setAttribute('data-labels','1');
   const TRLB=TRIAL()?trLabelBoxes(R,OPS,FURN,SW):null;      // проба: где в комнате свободно под подпись (контуры распознавания и коробки мебели наезжают)
   const LBL=[];                                      // тур одним экраном: подписи комнат — под одну шкалу после вставки (`planTypo`)
@@ -5401,6 +5406,7 @@ function flatPlan(){
     svg.addEventListener('pointermove',e=>{if(TRO.add&&e.pointerType!=='touch')troHover(svg,e);}); troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
+  document.querySelectorAll('#pgTwo>.tr-ob').forEach(x=>x.remove());   // прежняя полоса правки (она живёт под обеими колонками панели — `trEtazhiPanel`)
   if(TRIAL()&&TRO_ON&&trKakEtazhi())box.insertAdjacentHTML('beforeend',troBarHtml(true));   // липкая полоса правки — под планом (владелец TG 6097)   // Р6: «Добавить окно / дверь / проём» — под планом
   if(TRIAL()&&!trKakEtazhi())trSrcPlan(box,svg,TRO_ON);   // агент: его чертёж рядом (T-20261112-52); «как на этажах» — панелью `trEtazhiPanel`, ниже
   if(FURN){trFurnDraw(svg,FURN,VB); box.insertAdjacentHTML('beforeend',trFurnLegend());}
@@ -17015,6 +17021,7 @@ function quizPick(rule, answers, available, styleColours){
     var im=$('pgImg'); if(url&&im.getAttribute('src')!==url)im.src=url;
     two.classList.toggle('nosrc',!RU.sheet_beside||!has);
     var p=$('pgNote'); if(note&&!p){ p=document.createElement('p'); p.id='pgNote'; p.className='tr-src-note'; im.parentNode.parentNode.appendChild(p); } if(p)p.textContent=note||'';
+    var ob=document.querySelector&&document.querySelector('#flatRooms .tr-ob'); if(ob&&two.appendChild)two.appendChild(ob);   // полоса правки (`troBarHtml(true)`) — внизу карточки по центру, под обеими колонками (макет владельца TG 6148)
     furInit(); furApply();
   };
   if(typeof trEtazhiPanel==='function')trEtazhiPanel();   // план мог отрисоваться раньше этого блока
