@@ -213,6 +213,8 @@ function drawView() {
 // невидима (`.pred`), поэтому сцена строится в настоящем размере; нажали «Интерьер» — сцена уже готова (дальше — сообщениями, как всегда).
 // Начинаем, когда первое фото показано и прошла пауза (фото не мешаем); не начинаем при «экономии трафика» и медленной сети (2g).
 // Боевой тур (`PROD`) не трогаем: там страница тура — и есть экран.
+// ПРЕДЗАГРУЗКА ВЫКЛЮЧЕНА (16.12, владелец TG 5968/5969/5971: после неё на ПК «Заменить» не открывало окно, на iPhone «Интерьер» не нажимался и сцена была тёмной). Вернёт Z2 (фоновая загрузка по плану владельца)
+const PRED_VKL = false;
 let predT = 0, predOtkaz = false;
 // сцена страницы тура выключена (нет WebGL, программный рендер, медленный кадр) — у той же папки, читаем её признак `nolive` на холсте
 function stsenaMertva(fr) {
@@ -232,7 +234,7 @@ function predOtkazat(fr) {                 // предзагрузка не уд
 }
 function predSoon() {
   const fr = $('d3');
-  if (PROD || !D || predOtkaz || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
+  if (!PRED_VKL || PROD || !D || predOtkaz || S.tab !== 'foto' || fr.dataset.lang === S.lang) return;
   const c = navigator.connection;
   if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return;
   if (!predGl()) { predOtkaz = true; return; }

@@ -712,8 +712,8 @@ describe("слой показа /try", () => {
       const im = { complete: o.gotovoFoto ?? true, ozhidaet: false, getAttribute: () => "foto/x.jpg", addEventListener: () => { im.ozhidaet = true; } };
       const taimery: (() => void)[] = [];
       const doc = { createElement: () => ({ getContext: () => (o.gl === false ? null : { getExtension: () => ({ loseContext: () => { poteryan++; } }) }) }) };
-      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", `let gotovo = true, gz = {a: 1}, gzOt = 5; ${kodX}; return {predSoon, sost: () => ({gotovo, gz, gzOt})};`)(
-        o.prod ?? false, {}, { tab: o.tab ?? "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), { connection: o.conn }, () => {}, (fn: () => void) => taimery.push(fn), () => "/t/?vid=interyer", doc) as { predSoon: () => void; sost: () => unknown };
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", "PRED_VKL", `let gotovo = true, gz = {a: 1}, gzOt = 5; ${kodX}; return {predSoon, sost: () => ({gotovo, gz, gzOt})};`)(
+        o.prod ?? false, {}, { tab: o.tab ?? "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), { connection: o.conn }, () => {}, (fn: () => void) => taimery.push(fn), () => "/t/?vid=interyer", doc, true) as { predSoon: () => void; sost: () => unknown };
       f.predSoon();
       const bylTaimer = taimery.length > 0;
       taimery.forEach((fn) => fn());
@@ -729,7 +729,7 @@ describe("слой показа /try", () => {
     const g = gon({ gotovoFoto: false });                                                                                                          // первое фото ещё грузится — ждём его, рамку не трогаем
     expect([g.im.ozhidaet, g.fr.src]).toEqual([true, ""]);
     expect(gon({ conn: { effectiveType: "4g" } }).fr.src).toBe("/t/?vid=interyer");
-    expect(gon({ prod: true }, kod.replace("if (PROD || !D", "if (!D")).fr.src).toBe("/t/?vid=interyer");     // мутация: без проверки боевого тура — предзагрузка пошла бы и там, тест это видит
+    expect(gon({ prod: true }, kod.replace("if (!PRED_VKL || PROD || !D", "if (!PRED_VKL || !D")).fr.src).toBe("/t/?vid=interyer");     // мутация: без проверки боевого тура — предзагрузка пошла бы и там, тест это видит
     // сама рамка: в разметке и невидима, пока «Фото»; вкладка нажата — класс снимается и рамка видна (drawView); фон страницы под ней не серый
     expect(c.skript).toContain("const fon = foto && fr.classList.contains('pred');");
     expect(c.skript).toContain("fr.classList.toggle('pred', fon);");
@@ -761,8 +761,8 @@ describe("слой показа /try", () => {
       const im = { complete: true, getAttribute: () => "foto/x.jpg", addEventListener: () => {} };
       const tm: (() => void)[] = [];
       const doc = { createElement: () => ({ getContext: () => (o.gl === false ? null : { getExtension: () => ({ loseContext: () => { poteryan++; } }) }) }) };
-      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", `let gotovo = true, gz = {}, gzOt = 0; ${kodX}; return {predSoon, stsenaMertva, predOtkaz: () => predOtkaz};`)(
-        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc) as { predSoon: () => void; stsenaMertva: (x: unknown) => boolean; predOtkaz: () => boolean };
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", "PRED_VKL", `let gotovo = true, gz = {}, gzOt = 0; ${kodX}; return {predSoon, stsenaMertva, predOtkaz: () => predOtkaz};`)(
+        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc, true) as { predSoon: () => void; stsenaMertva: (x: unknown) => boolean; predOtkaz: () => boolean };
       f.predSoon(); tm.forEach((fn) => fn());                           // пауза 0,7 с прошла
       const posle = { src: fr.src, klassy: [...fr.klassy] };
       sl.forEach((fn) => fn()); tm.slice(1).forEach((fn) => fn());      // рамка загрузилась, прошла проверка через 4 с
@@ -780,6 +780,24 @@ describe("слой показа /try", () => {
     // «Интерьер» нажат, а в рамке, загруженной в фоне, сцена мёртва — грузим заново; флаг фона снимается на любой нажатой вкладке 3D
     expect(c.skript).toContain("else if (fr.dataset.pred === '1' && stsenaMertva(fr)) { fr.dataset.pred = ''; fr.src = src3d();");
     expect(c.skript).toContain("fr.dataset.pred = '';\n    S.snova = false;");
+  });
+
+  it("предзагрузка ВЫКЛЮЧЕНА до Z2: PRED_VKL = false, predSoon ничего не грузит ни при каких условиях (владелец TG 5968/5969/5971)", () => {
+    expect(c.skript).toContain("const PRED_VKL = false;");
+    expect(c.skript).toContain("if (!PRED_VKL || PROD || !D || predOtkaz");
+    const i = c.skript.indexOf("let predT = 0"), kod = c.skript.slice(i, c.skript.indexOf("\n}\n", c.skript.indexOf("function predSoon()", i)) + 2);
+    const gon = (vkl: boolean) => {
+      const fr = { dataset: { lang: "" } as Record<string, string>, hidden: true, src: "", classList: { add: () => {}, remove: () => {} }, addEventListener: () => {} };
+      const im = { complete: true, getAttribute: () => "foto/x.jpg", addEventListener: () => {} };
+      const tm: (() => void)[] = [];
+      const doc = { createElement: () => ({ getContext: () => ({ getExtension: () => null }) }) };
+      const f = new Function("PROD", "D", "S", "$", "navigator", "clearTimeout", "setTimeout", "src3d", "document", "PRED_VKL", `let gotovo = true, gz = {}, gzOt = 0; ${kod}; return {predSoon};`)(
+        false, {}, { tab: "foto", lang: "ru" }, (id: string) => (id === "d3" ? fr : im), {}, () => {}, (fn: () => void) => tm.push(fn), () => "/t/?vid=interyer", doc, vkl) as { predSoon: () => void };
+      f.predSoon(); tm.forEach((fn) => fn());
+      return { src: fr.src, hidden: fr.hidden, taimerov: tm.length };
+    };
+    expect(gon(false)).toEqual({ src: "", hidden: true, taimerov: 0 });                         // выключено: рамка не получает адрес, таймера нет
+    expect(gon(true).src).toBe("/t/?vid=interyer");                                             // мутация: флаг включён — предзагрузка пошла бы, тест это видит
   });
 
   it("«Фото»: пока заказ фото этой комнаты идёт — «Подождите, фотографии создаются», а не «Фото этой комнаты ещё нет» (владелец TG 5909)", () => {
