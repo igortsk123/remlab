@@ -46,7 +46,8 @@ DEFAULTS = {
     'dl_max': 16.0,         # сдвиг светлоты материала вниз не больше (как у color_fidelity)
     'dl_max_vverh': 40.0,   # вверх — до 40, как `sdvig_l_rovnaya` пути по главному цвету: генератор красит серое почти чёрным, нужно 20–36 (13.12, 15.12)
     'ab_max': 30.0,         # и сдвиг a*, b*
-    'tur_prohody': 2,       # Р3: сколько раз после первой мерки при свете тура добавлять светлоту (каждый проход — кадры тура, Chromium)
+    'sosed_de': 14.0,       # Р4: часть без видимых точек берёт сдвиг материала, чья текстура не дальше этого ΔE (удвоенный порог слияния mat_de — сдвиг относительный)
+    'tur_prohody': 2,      # Р3: сколько раз после первой мерки при свете тура добавлять светлоту (каждый проход — кадры тура, Chromium)
     'tur_dopusk': 2.0,      # темнее фото при свете тура не больше этого L — не трогаем
     'tur_koef': 1.0,        # доля недостачи, добавляемая за проход
     'tur_sverhu': 3.0,      # предел сверху: при свете тура часть не светлее фото больше чем на столько L
@@ -215,6 +216,17 @@ def popravka_tura(gruppy: list, tur_rep: dict, dop_l: dict, P: dict | None = Non
         if dobavka >= P['tur_min_dobavka']:
             out[i] = float(dobavka)
     return out
+
+
+def sosed_po_teksture(mean_lab_chasti, gruppy_lab: list, P: dict | None = None) -> tuple[int | None, float]:
+    """Р4: часть без видимых точек (мала доля, ножка, скрытая сторона) берёт сдвиг ближайшего по текстуре материала, а не остаётся цветом генератора (подушки, ножки у шкафа 576403).
+    gruppy_lab — средний Lab текстуры материалов, которым посчитан сдвиг. → (номер материала, ΔE текстур) или (None, ΔE ближайшего), если ближайший дальше `sosed_de`."""
+    P = {**DEFAULTS, **(P or {})}
+    if not gruppy_lab:
+        return None, float('inf')
+    d = [float(np.sqrt(((np.asarray(mean_lab_chasti, float) - np.asarray(g, float)) ** 2).sum())) for g in gruppy_lab]
+    i = int(np.argmin(d))
+    return (i if d[i] <= P['sosed_de'] else None), d[i]
 
 
 def shtraf_tura(rep: dict | None, P: dict | None = None) -> float:
@@ -689,6 +701,21 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         primen.append({'ps': ps, 'sh': sh, 'mdl': mdl, 'row': row})
         row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])] if kl is not None else None, 'цель_из': 'частей' if izm else 'сторон', 'обрезано': flags})
         mat_rep.append(row)
+    # Р4: части без видимых точек (ножки, мелочь, скрытые стороны) берут сдвиг ближайшего по текстуре материала со сдвигом, а не остаются цветом генератора
+    sdvinutye = [g for g in primen if np.abs(g['sh']).max() > 1e-6]
+    zanyaty = {p for g in primen for p in g['ps']} | set(neust)
+    vzyali: dict = {}
+    for p in range(NP):
+        if p in zanyaty or not cnt[p] or share[p] < P['own_area_small'] or not sdvinutye:
+            continue
+        i, de_ = sosed_po_teksture(mean_lab[p], [np.average([mean_lab[q] for q in g['ps']], axis=0, weights=[max(share[q], 1e-6) for q in g['ps']]) for g in sdvinutye], P)
+        if i is not None:
+            g = sdvinutye[i]
+            g.setdefault('svoi', {})[p] = np.asarray(mean_lab[p], float)
+            g['ps'] = [*g['ps'], p]
+            g['row'].setdefault('взяли_сдвиг_без_точек', []).append({nmx[p]: round(de_, 1)})
+            vzyali[p] = round(de_, 1)
+
     def tekstura(dop_l: dict):
         """Текстура с сдвигами материалов (+ поправка по свету тура `dop_l` {номер материала: добавка L})."""
         sf = np.zeros((H, Wd, 3), np.float32)
@@ -697,7 +724,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
             for p in g['ps']:                                 # только точки своего материала: кромка другого цвета внутри метки части остаётся как есть
                 sel = atlas_t == p
                 if sel.any():
-                    sf[sel] = sh_i * NZ.ves_svoego(tex_lab[sel], np.asarray(g['mdl']))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан
+                    sf[sel] = sh_i * NZ.ves_svoego(tex_lab[sel], np.asarray(g.get('svoi', {}).get(p, g['mdl'])))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан (у части без точек — её средний)
                     sf[NZ.detal(metall_tov, sel)] = 0.0       # мелкий металл внутри части — своего цвета
         return np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
 
@@ -755,7 +782,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     from tools.scout.konveyer import risunok as RS
     nums['risunok'] = RS.nablyudenie(vs[0]['pr'], vs[0]['pm'], vs[0]['img'], vs[0]['msk'])          # только число, статус не меняет
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
-            'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items()},
+            'материалы': mat_rep, 'без_сдвига': {nmx[p]: w for p, w in gm['без_сдвига'].items() if p not in vzyali}, 'взяли_сдвиг_соседа': {nmx[p]: de_ for p, de_ in vzyali.items()},
             'paint_color_check': pc, 'камера': [{'yaw': v['yaw'], 'el': v['el'], 'фото': v['name']} for v in vs], 'yaw_журнал': yaw_log, 'выход': out_glb,
             'svet_tura': 'izmereno' if tur_rep else 'ne_provereno', 'вход_glb': glb, 'tex': [H, Wd]}
 

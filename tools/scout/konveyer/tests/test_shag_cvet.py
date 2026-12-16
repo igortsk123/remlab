@@ -159,6 +159,15 @@ def test_e2e_svet_tura_otnimaet_7_L_vtoroj_prohod_vozvrashchaet_v_vorota():
         assert rep['числа']['schetchik_cvet']['popravka_tura_materialov'] == 1
 
 
+# ───────────── Р4: часть без видимых точек берёт сдвиг соседа по текстуре ─────────────
+def test_sosed_po_teksture_noga_beret_sdvig_materiala_s_toj_zhe_tekstury():
+    i, de = S.sosed_po_teksture(_lab(30, 2, 2), [_lab(70, 0, 0), _lab(33, 1, 3)])               # Leg шкафа 576403: текстура ближе ко второму материалу
+    assert i == 1 and de < 5
+    i, de = S.sosed_po_teksture(_lab(30, 2, 2), [_lab(70, 0, 0), _lab(90, 0, 0)])               # похожей текстуры нет — цвет генератора как был
+    assert i is None and de > S.DEFAULTS['sosed_de']
+    assert S.sosed_po_teksture(_lab(30, 0, 0), []) == (None, float('inf'))
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}
