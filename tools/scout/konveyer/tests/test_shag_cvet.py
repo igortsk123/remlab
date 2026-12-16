@@ -126,6 +126,39 @@ def test_e2e_chasti_raznogo_cveta_na_foto_dayut_svoi_sdvigi():
         assert rep['статус'] == S.PROSHLA, rep['причина']
 
 
+# ───────────── Р3: второй проход по свету тура ─────────────
+def _tur_rep(*dl, tochek=1000):
+    return {i: {'статус': 'ok' if d >= -5 else 'ne_ok', 'ΔL': d, 'точек': tochek} for i, d in enumerate(dl)}
+
+
+def test_popravka_tura_dobavlyaet_nedostachu_ne_svetlee_foto():
+    assert S.popravka_tura([([0, 1], 0.0)], _tur_rep(-11.0, -9.0), {}) == {0: 10.0}                      # недостача по весу точек
+    assert S.popravka_tura([([0, 1], 0.0)], _tur_rep(-11.0, -1.0), {}) == {0: 4.0}                       # вес −6, но вторая часть и так почти фото: она не станет светлее фото больше чем на 3 L (3 − (−1) = 4)
+    assert S.popravka_tura([([0], 0.0)], _tur_rep(-1.5), {}) == {}                                       # в допуске — не трогаем
+    assert S.popravka_tura([([0], 0.0)], _tur_rep(+4.0), {}) == {}                                       # светлее фото — не темним и не светлим
+
+
+def test_popravka_tura_ne_vyhodit_za_predel_sdviga_vverh():
+    assert S.popravka_tura([([0], 35.0)], _tur_rep(-11.0), {}) == {0: 5.0}                              # 40 − 35
+    assert S.popravka_tura([([0], 40.0)], _tur_rep(-11.0), {}) == {}                                     # предел исчерпан
+    assert S.popravka_tura([([0], 20.0)], _tur_rep(-11.0), {0: 9.0}) == {0: 11.0}                       # второй проход: уже добавлено 9, предел 40 − 29 = 11
+
+
+def test_e2e_svet_tura_otnimaet_7_L_vtoroj_prohod_vozvrashchaet_v_vorota():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        foto = _photo_of((170, 115, 90), d)
+        glb = os.path.join(d, 'forma.glb')
+        _box_glb(glb, (150, 100, 80))
+        z = []
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), pcc=False, tur=_tur(0.85, z))      # свет тура темнит на ≈7 L: после первого сдвига ворота не проходятся
+        p = rep['части'][0]
+        assert rep['материалы'][0].get('поправка_тура_L', 0) > 3 and len(z) >= 2, (rep['материалы'], len(z))
+        assert -5.0 <= p['ΔL'] <= S.DEFAULTS['tur_sverhu'] and p['ΔE'] <= 5.0 and rep['статус'] == S.PROSHLA, (p, rep['причина'])
+        assert rep['числа']['schetchik_cvet']['popravka_tura_materialov'] == 1
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}
@@ -319,12 +352,12 @@ def test_e2e_tour_light_darker_is_brak_but_file_goes_on():
         _box_glb(glb, (150, 100, 80))
         out = os.path.join(d, 'cvet.glb')
         z = []
-        rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur(0.6, z))
-        assert z == [(out, 2, 384)]                                         # кадры тура (ракурс фото и перёд) сняты с ВЫХОДНОГО файла
+        rep = S.vypolnit(glb, foto, out, pcc=False, tur=_tur(0.3, z))
+        assert z and all(x == (out, 2, 384) for x in z)                      # кадры тура (ракурс фото и перёд) сняты с ВЫХОДНОГО файла (по одному разу на проход Р3)
         ris = rep['числа']['risunok']                                        # наблюдение «рисунок»: посчитано и на однотонном товаре мало
         assert ris['iou'] >= 0.85 and ris['rasklad'] < 10, ris
         assert rep['статус'] == S.NE_PROSHLA and rep['причина'].startswith('брак: цвет'), (rep['статус'], rep['причина'])
-        assert rep['части'][0]['ΔL'] < -5 and rep['части_без_света'][0]['статус'] == 'ok'   # без света цвет в мерке, при свете тура — нет
+        assert rep["части"][0]["ΔL"] < -5 and rep["части"][0]["статус"] == "ne_ok"   # свет тура темнит так, что двух проходов Р3 мало (поправка не больше 20 L за проход)
         assert os.path.getsize(out) > 0
 
 

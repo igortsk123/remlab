@@ -46,7 +46,14 @@ DEFAULTS = {
     'dl_max': 16.0,         # сдвиг светлоты материала вниз не больше (как у color_fidelity)
     'dl_max_vverh': 40.0,   # вверх — до 40, как `sdvig_l_rovnaya` пути по главному цвету: генератор красит серое почти чёрным, нужно 20–36 (13.12, 15.12)
     'ab_max': 30.0,         # и сдвиг a*, b*
-    'razdel_dl': 8.0,       # Р2: части одного материала, светлые места которых на фото различаются больше этого L, красятся своими сдвигами
+    'tur_prohody': 2,       # Р3: сколько раз после первой мерки при свете тура добавлять светлоту (каждый проход — кадры тура, Chromium)
+    'tur_dopusk': 2.0,      # темнее фото при свете тура не больше этого L — не трогаем
+    'tur_koef': 1.0,        # доля недостачи, добавляемая за проход
+    'tur_sverhu': 3.0,      # предел сверху: при свете тура часть не светлее фото больше чем на столько L
+    'tur_max_dobavka': 20.0,  # за один проход не больше этого L (свет тура так не темнит; больше — признак чужой ошибки, пересвет)
+    'tur_min_dobavka': 0.5, # меньше этого — не стоит прохода
+    'svet_otnyal': 8.0,     # счётчик пачки: свет тура отнял у части больше этого L (ΔL без света − ΔL при свете) — красный флаг
+    'razdel_dl': 8.0,     # Р2: части одного материала, светлые места которых на фото различаются больше этого L, красятся своими сдвигами
     'cel_razhod': 15.0,    # Р1: цель по частям и цель по стороне расходятся больше этого L — «цель неустойчива», шаг не красит (ne_provereno)
     'min_px': 120,          # меньше точек части в кадре — «не проверено»
     'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
@@ -187,6 +194,42 @@ def cel_ustojchiva(cel_chasti, cel_storony, P: dict | None = None) -> tuple[bool
     P = {**DEFAULTS, **(P or {})}
     d = abs(float(cel_chasti[0]) - float(cel_storony[0]))
     return d <= P['cel_razhod'], d
+
+
+def popravka_tura(gruppy: list, tur_rep: dict, dop_l: dict, P: dict | None = None) -> dict:
+    """Р3: второй проход по свету тура. Подбор сдвига идёт по кадру БЕЗ света, а ворота и покупатель видят модель при свете тура, который отнимает у серого и тёмного 5–16 L.
+    По каждому материалу: взвешенная (по точкам) ΔL его частей при свете тура темнее фото больше `tur_dopusk` — добавляем светлоты на ту же величину, но так, чтобы самая светлая часть
+    при свете не стала светлее фото больше чем на `tur_sverhu` (предел сверху — цвет фото) и общий сдвиг вверх не вышел за `dl_max_vverh`.
+    gruppy — [(части, сдвиг L)] по материалам; dop_l — уже добавленное {номер: L}. → {номер материала: добавка L}."""
+    P = {**DEFAULTS, **(P or {})}
+    out = {}
+    for i, (ps, dl0) in enumerate(gruppy):
+        rows = [tur_rep[p] for p in ps if p in tur_rep and tur_rep[p].get('статус') in ('ok', 'ne_ok')]
+        if not rows:
+            continue
+        w = [max(float(r.get('точек') or 1), 1.0) for r in rows]
+        dl = float(np.average([r['ΔL'] for r in rows], weights=w))
+        if dl >= -P['tur_dopusk']:
+            continue
+        dobavka = min(-dl * P['tur_koef'], P['tur_sverhu'] - max(r['ΔL'] for r in rows), P['dl_max_vverh'] - (dl0 + dop_l.get(i, 0.0)), P['tur_max_dobavka'])
+        if dobavka >= P['tur_min_dobavka']:
+            out[i] = float(dobavka)
+    return out
+
+
+def shtraf_tura(rep: dict | None, P: dict | None = None) -> float:
+    """Насколько мерка при свете тура далека от ворот (0 — все части в мерке). Часть «не измерена» — большой штраф (пересвет вывел её из кадра мерки). Нужен второму проходу Р3: проход,
+    который ухудшил мерку, откатывается."""
+    P = {**DEFAULTS, **(P or {})}
+    if rep is None:
+        return 1e9
+    s = 0.0
+    for r in rep.values():
+        if r.get('статус') == 'ne_provereno':
+            s += 100.0 * float(r.get('доля') or 0.0) + 1.0
+        elif r.get('ΔL') is not None:
+            s += max(0.0, P['dl_min'] - r['ΔL']) + max(0.0, r['ΔE'] - P['de_max'])
+    return s
 
 
 def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
@@ -606,20 +649,22 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         return rep_
 
     pre = merka_vseh(fa)                       # мерка модели ДО сдвига: часть уже в мерке — не трогаем (подбор по самой освещённой стороне иначе ломает тёмное с тенями — Кела 216007)
-    sf = np.zeros((H, Wd, 3), np.float32)
     mat_rep = []
+    primen: list = []                                    # материалы, чей сдвиг идёт в текстуру: {ps, sh, mdl, row} (сдвиг может быть нулевым — поправка по свету тура Р3 тоже его двигает)
     neust: dict = {}                                     # часть → причина «цель неустойчива» (Р1): не красим, в отчёте «не проверено»
     metall_tov = NZ.metall(j, binc, tex.shape[:2])
     gruppy = [g for ps0 in gm['группы'] for g in razdelit_po_foto(ps0, {p: pre[p]['фото_Lab'][0] for p in ps0 if pre[p].get('фото_Lab')}, dict(enumerate(share)), P)]
     for ps in gruppy:
-        ents ={k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
+        ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
         row = {'части': [nmx[p] for p in ps], 'доля': round(sum(share[p] for p in ps), 3)}
         pre_st = [pre[p]['статус'] for p in ps]
+        izm = [(pre[p]['фото_Lab'], pre[p]['модель_Lab'], pre[p]['точек']) for p in ps if pre[p].get('фото_Lab')]
         if 'ok' in pre_st and 'ne_ok' not in pre_st:
             row.update({'сдвиг': [0.0, 0.0, 0.0], 'почему': 'модель уже в мерке до сдвига — без сдвига', 'до_сдвига': {nmx[p]: {k_: pre[p].get(k_) for k_ in ('ΔL', 'ΔE')} for p in ps if pre[p]['статус'] == 'ok'}})
             mat_rep.append(row)
+            if izm:
+                primen.append({'ps': ps, 'sh': np.zeros(3), 'mdl': cel_iz_chastej(izm)[1], 'row': row})
             continue
-        izm = [(pre[p]['фото_Lab'], pre[p]['модель_Lab'], pre[p]['точек']) for p in ps if pre[p].get('фото_Lab')]
         if not ents and not izm:
             row.update({'сдвиг': None, 'почему': 'нет хорошо видимых точек на фото — без сдвига'})
             mat_rep.append(row)
@@ -641,28 +686,58 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         else:                                                   # у частей нет измерения, есть только стороны — как прежде
             T, mdl, _w = ents[kl]
         sh, flags = ogranichit_sdvig(T, mdl, P)
-        for p in ps:                                      # только точки своего материала: кромка другого цвета внутри метки части остаётся как есть
-            sel = atlas_t == p
-            if sel.any():
-                sf[sel] = sh * NZ.ves_svoego(tex_lab[sel], np.asarray(mdl))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан
-                sf[NZ.detal(metall_tov, sel)] = 0.0       # мелкий металл внутри части — своего цвета
+        primen.append({'ps': ps, 'sh': sh, 'mdl': mdl, 'row': row})
         row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])] if kl is not None else None, 'цель_из': 'частей' if izm else 'сторон', 'обрезано': flags})
         mat_rep.append(row)
-    new_tex = np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
-    nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
-    A.write_glb(out_glb, nj, nb)
-    # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
-    bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
+    def tekstura(dop_l: dict):
+        """Текстура с сдвигами материалов (+ поправка по свету тура `dop_l` {номер материала: добавка L})."""
+        sf = np.zeros((H, Wd, 3), np.float32)
+        for i, g in enumerate(primen):
+            sh_i = g['sh'] + np.array([dop_l.get(i, 0.0), 0.0, 0.0])
+            for p in g['ps']:                                 # только точки своего материала: кромка другого цвета внутри метки части остаётся как есть
+                sel = atlas_t == p
+                if sel.any():
+                    sf[sel] = sh_i * NZ.ves_svoego(tex_lab[sel], np.asarray(g['mdl']))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан
+                    sf[NZ.detal(metall_tov, sel)] = 0.0       # мелкий металл внутри части — своего цвета
+        return np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
+
+    el_p = views[0][2]
+    _img, idm_p, msk_p = CF.render_flat2(V2, F, fa, lab_f, 0.0, el_p, PX)
+    dop_l: dict = {}
+    lucshij, otkat = None, False
+    for prohod in range(1 + P['tur_prohody']):
+        new_tex = tekstura(dop_l)
+        nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
+        A.write_glb(out_glb, nj, nb)
+        # мерка по каждой видимой части: светлые места части на фото ↔ светлые места той же части в модели «после»
+        bez_sveta = merka_vseh(CF.face_colors(new_tex, uvc))
+        # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
+        try:
+            kadry = (tur or kadry_tura)(out_glb, [*views, (foto, 0.0, el_p)], rx, PX)          # последний кадр — перёд постановки
+            assert len(kadry) == len(vs) + 1, f'кадров тура {len(kadry)}, ракурсов {len(vs) + 1}'
+            tur_rep, tur_oshibka = merka_vseh(kadry=kadry[:-1], pered=(kadry[-1], msk_p, idm_p - 1)), ''
+        except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
+            tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
+            break
+        sh_tura = shtraf_tura(tur_rep, P)
+        if lucshij is not None and sh_tura > lucshij['shtraf'] + 1e-6:      # проход ухудшил мерку (пересвет вывел часть из кадра мерки и т.п.) — возвращаем прежнюю текстуру
+            dop_l, new_tex, bez_sveta, tur_rep = lucshij['dop_l'], lucshij['tex'], lucshij['bez'], lucshij['tur']
+            nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
+            A.write_glb(out_glb, nj, nb)
+            otkat = True
+            break
+        lucshij = {'shtraf': sh_tura, 'dop_l': dict(dop_l), 'tex': new_tex, 'bez': bez_sveta, 'tur': tur_rep}
+        if prohod == P['tur_prohody']:
+            break
+        pop = popravka_tura([(g['ps'], float(g['sh'][0])) for g in primen], tur_rep, dop_l, P)        # Р3: свет тура темнит — добавить светлоты, не светлее фото
+        if not pop:
+            break
+        for i, dl_ in pop.items():
+            dop_l[i] = dop_l.get(i, 0.0) + dl_
+    for i, g in enumerate(primen):
+        if dop_l.get(i):
+            g['row'].update({'сдвиг_до_поправки': [round(float(x), 1) for x in g['sh']], 'поправка_тура_L': round(dop_l[i], 1), 'сдвиг': [round(float(g['sh'][0] + dop_l[i]), 1), *[round(float(x), 1) for x in g['sh'][1:]]]})
     pc = _pcc_na_foto(out_glb, foto, chasti, rol=rol, kamery=[(v['yaw'], v['el'], rx) for v in vs]) if pcc else None
-    # ВОРОТА: та же мерка по частям на кадрах при свете тура — число владельца
-    try:
-        el_p = views[0][2]
-        kadry = (tur or kadry_tura)(out_glb, [*views, (foto, 0.0, el_p)], rx, PX)          # последний кадр — перёд постановки
-        assert len(kadry) == len(vs) + 1, f'кадров тура {len(kadry)}, ракурсов {len(vs) + 1}'
-        _img, idm_p, msk_p = CF.render_flat2(V2, F, fa, lab_f, 0.0, el_p, PX)
-        tur_rep, tur_oshibka = merka_vseh(kadry=kadry[:-1], pered=(kadry[-1], msk_p, idm_p - 1)), ''
-    except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
-        tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
     for rep_ in (bez_sveta, tur_rep):                          # Р1: часть, которую не красили из-за неустойчивой цели, — «не проверено», не «прошла» и не «брак»
         for p, prich in neust.items():
             if rep_ is not None and rep_[p]['статус'] != 'ne_provereno':
@@ -671,6 +746,12 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     if neust:
         nums['cel_neustojchiva'] = sorted({nmx[p] for p in neust})
         nums.setdefault('ne_izmereno', []).append('цель неустойчива (по частям и по стороне разные): ' + ', '.join(sorted({nmx[p] for p in neust})))
+    sdv = [g for g in primen if g['row'].get('цель_из')]            # материалы, которым считали сдвиг (не «уже в мерке»)
+    obr = sum(1 for g in sdv if g['row'].get('обрезано'))
+    svet = [nmx[p] for p in range(NP) if tur_rep and bez_sveta[p].get('ΔL') is not None and tur_rep[p].get('ΔL') is not None and bez_sveta[p]['ΔL'] - tur_rep[p]['ΔL'] > P['svet_otnyal']]
+    nums['schetchik_cvet'] = {'materialov_s_sdvigom': len(sdv), 'materialov_obrezano': obr, 'chastej_svet_otnyal_bolshe_8': svet, 'popravka_tura_materialov': len(dop_l), 'otkat_tura': otkat}
+    if obr or svet:
+        nums['krasnyj_flag'] = 'цвет: обрезано материалов %d, свет тура отнял > %g L у частей: %s' % (obr, P['svet_otnyal'], ', '.join(svet) or '—')
     from tools.scout.konveyer import risunok as RS
     nums['risunok'] = RS.nablyudenie(vs[0]['pr'], vs[0]['pm'], vs[0]['img'], vs[0]['msk'])          # только число, статус не меняет
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
