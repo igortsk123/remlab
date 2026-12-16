@@ -20,6 +20,8 @@
 списки лежат в папке состояния (`~/remlab-logs/clore`): `.tsv` белого (быстро развернулась) и чёрный пишет драйвер (и сторож), `.txt` белого — люди.
 Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
 
+Срок отклика по входу (T-20261216-clore-pull): образ известного размера на машине с известным входом должен откликнуться за расчёт × `zagruzka_koef` + `zagruzka_zapas_min`
+(от `zagruzka_min_min` до `zagruzka_verh_min`, `srok_po_vhodu_s`); не успела — снимаем и берём следующую, сервер на `karantin_ch` часов в `karantin-spisok.tsv` (в чёрный — только за общий предел).
 Сторожа (сигнал `run()` — `a.cap = 0`, причина — в `summary.stopped_by`): контейнер ни разу не откликнулся по ssh за предел из настроек от заказа (TG 2543: 30 мин;
 статус Clore не в счёт); откликавшаяся машина молчит 5 мин; 30 мин без хода.
 Машина без работы гаснет сама (TG 6241): держимая — только пока есть работа, свободной дольше `prostoj_max_min` заказ снимает сторож
@@ -63,7 +65,8 @@ BEZ_POTOLKA = 1e6                                      # что отдаём run
 NASTROJKI = os.path.normpath(os.path.join(HERE, '..', 'rules', 'clore.json'))      # предел развёртывания, цена, рейтинг, вход, часы аренды — только там
 KLYUCHI_NASTROEK = ('zagruzka_max_min', 'arenda_max_ch', 'cena_max_h', 'reyting_min', 'otzyvov_min', 'vhod_min_mbit', 'belyj_do_min', 'cuda_min', 'drayver_min', 'disk_min_gb', 'ram_min_gb', 'mrl_min_ch', 'prostoj_max_min')
 CHERNYJ, BELYJ = CA.CHERNYE_FAYLY[0], CA.BELYE_FAYLY[1]      # сюда пишет драйвер
-CHASTI_ZAGRUZKA_MIN = 9                                         # образ частей не встал за столько — берём другую; комиссия Clore — за заказ дольше 10 мин
+SROK_PO_VHODU = {'zagruzka_koef': 1.0, 'zagruzka_zapas_min': 2.0, 'zagruzka_min_min': 5.0, 'zagruzka_verh_min': 10.0, 'karantin_ch': 24.0}   # запасные значения; боевые — rules/clore.json
+CHASTI_ZAGRUZKA_MIN = 9                                        # образ частей не встал за столько — берём другую; комиссия Clore — за заказ дольше 10 мин
 SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда пишем траты каждой машины — конвейер вычитает их до паспортов
 SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 ZAKAZOV_PODRYAD_MAX = 3                                # подряд без сделанной работы; дальше — разобраться и `clore_driver.py sbros`
@@ -119,7 +122,8 @@ def nastrojki() -> dict:
         if not isinstance(karta, str) or not model_karty(karta):
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
         d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
-             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza'))}
+             'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza')),
+             **{k: float(d.get(k, v)) for k, v in SROK_PO_VHODU.items()}}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
             raise CloreOtkaz(f'настройки Clore не читаются: {NASTROJKI}: {type(e).__name__}') from e
@@ -157,6 +161,36 @@ def v_chernyj(papka: str, server_id: int, pochemu: str) -> None:
         novyj = not os.path.exists(path)
         with open(path, 'a', encoding='utf-8') as f:
             f.write(('# сервер\tкогда\tпочему — эти серверы не брать\n' if novyj else '') + f'{server_id}\t{data_london()}\t{pochemu}\n')
+
+
+def v_karantin(papka: str, server_id: int, pochemu: str, seychas: float, chasov: float) -> None:
+    """Не успела к расчётному сроку (раньше общего предела) — не берём `chasov` часов. Одна строка на сервер, последняя запись заменяет прежнюю.
+    В чёрный список за это не пишем: машина с тем же образом отвечала то за 5 мин, то не отвечала (122470) — навсегда рано."""
+    if chasov <= 0:
+        return
+    with zamok(papka):
+        path = os.path.join(papka, CA.KARANTIN_FAYL)
+        try:
+            with open(path, encoding='utf-8') as f:
+                stroki = [s for s in f.read().splitlines() if s.split('\t')[0].strip() != str(server_id)]
+        except OSError:
+            stroki = ['# сервер\tдо (unix, с)\tкогда\tпочему — временно не брать']
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join([*stroki, f'{server_id}\t{int(seychas + chasov * 3600)}\t{data_london()}\t{pochemu}']) + '\n')
+
+
+def srok_po_vhodu_s(server: dict, obraz_gib: float | None, n: dict | None = None) -> float | None:
+    """За сколько секунд от заказа машина обязана откликнуться по ssh, если образ скачивается по её входу (меньшее из медианы замеров и свежего):
+    расчёт × `zagruzka_koef` + `zagruzka_zapas_min` (старт контейнера), не короче `zagruzka_min_min` и не длиннее `zagruzka_verh_min` (заказ дольше 10 мин — комиссия Clore).
+    Журналы 15 развёртываний 13–16.12: образ 22 ГиБ при входе 286–468 Мбит/с откликался за 2–7 мин (≤0,86 от расчёта), не откликнувшиеся — не откликались никогда (9, 30, 31 мин).
+    None — размер или вход неизвестны, либо `zagruzka_koef` ≤ 0 (правило выключено): остаётся общий предел."""
+    n = n or nastrojki()
+    if n['zagruzka_koef'] <= 0:
+        return None
+    t = vremya_zagruzki_s(obraz_gib, vhod_mbit(server)['vhod'])
+    if t is None:
+        return None
+    return min(n['zagruzka_verh_min'] * 60.0, max(n['zagruzka_min_min'] * 60.0, n['zagruzka_koef'] * t + n['zagruzka_zapas_min'] * 60.0))
 
 
 def v_belyj(papka: str, server_id: int, minut: float) -> None:
@@ -555,8 +589,10 @@ class CloreMashina:
     def __init__(self, c, server: dict, obraz: str, cap_usd: float, name: str, *, ssh_factory=SSH, papka: str = PAPKA, osnova: str = '', mashin: int = 1,
                  storozh_start=zapustit_storozha, gateway_cls=None, clock=time.time, sleep=time.sleep, pub: str = '', say_fn=say, puls: bool = True,
                  derzhat: bool = False, prezhniy: dict | None = None, karta: str = '', predel_usd: float | None = None, zagruzka_max_min: float | None = None,
-                 baza: dict | None = None):
-        self.baza = baza                                                    # открытый базовый образ и скрипт установки по ssh (rules/clore.json `chasti_baza`)
+                 baza: dict | None = None, obraz_gib: float | None = None):
+        self.obraz_gib = obraz_gib                                          # сколько машине качать: по её входу считается срок отклика (`srok_po_vhodu_s`)
+        self.v_karantine = False
+        self.baza = baza                                                   # открытый базовый образ и скрипт установки по ssh (rules/clore.json `chasti_baza`)
         self.ustanovleno, self.ustanovka_idet, self.ust_t, self.zamery = False, False, None, []
         self.c, self.server, self.obraz, self.name, self.say = c, server, obraz, name, say_fn
         self.karta = karta                                                  # пусто — `karta` из настроек
@@ -631,8 +667,10 @@ class CloreMashina:
     # — пределы: по нынешним настройкам, не по запомненным при запуске —
     @property
     def predel_s(self) -> float:
-        obshchiy = nastrojki()['zagruzka_max_min']
-        return min(obshchiy, self.zagruzka_max_min or obshchiy) * 60.0
+        n = nastrojki()
+        obshchiy = n['zagruzka_max_min']
+        po_vhodu = srok_po_vhodu_s(self.server, self.obraz_gib, n)
+        return min(min(obshchiy, self.zagruzka_max_min or obshchiy) * 60.0, po_vhodu if po_vhodu is not None else 1e12)
 
     # — деньги и состояние —
     def vremya_usd(self) -> float:
@@ -905,6 +943,11 @@ class CloreMashina:
                         and t - self.t0 >= nastrojki()['zagruzka_max_min'] * 60.0):        # не успеть с тяжёлым образом — не брак сервера
                     self.v_chernom = True
                     v_chernyj(self.papka, self.server['id'], f'образ не развернулся за {self.predel_s / 60:.0f} мин')
+                elif self.prichina == 'obraz_ne_zagruzilsya' and not self.v_karantine:   # не успела к расчётному сроку по входу — другую берём сразу, эту — не раньше чем через сутки
+                    self.v_karantine = True
+                    n = nastrojki()
+                    v_karantin(self.papka, self.server['id'], f'не откликнулась за {self.predel_s / 60:.1f} мин (расчёт по входу {vhod_mbit(self.server)["vhod"]:.0f} Мбит/с)',
+                               t, n['karantin_ch'])
             else:
                 self.molchit_s = t if self.molchit_s is None else self.molchit_s
                 if t - self.molchit_s >= MERTVA_S:
@@ -1140,7 +1183,7 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
             if baza:
                 kw_m.setdefault('osnova', a.image)                          # ворота и держимая — по конвейеру, а не по общему базовому образу
             m = CloreMashina(c, server, baza['obraz'] if baza else a.image, a.cap, name_of(a), prezhniy=prezhniy, predel_usd=ostatok,
-                             zagruzka_max_min=zagruzka_max_min, baza=baza, **kw_m)
+                             zagruzka_max_min=zagruzka_max_min, baza=baza, obraz_gib=obraz_gib, **kw_m)
         except CloreOtkaz as e:
             say('новую машину не беру:', str(e))
             break

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import zlib
 
@@ -50,7 +51,7 @@ def make_inputs(tmp):
     json.dump({'a:1': {'input_png_sha256': hashlib.sha256(png).hexdigest(), 'origin': T.CORIGIN.example(), 'role': 'диван'}}, open(os.path.join(tmp, 'inputs.json'), 'w'))
 
 
-def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', max_min=240, **ck):
+def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=False, srv=None, gib=GIB, smi='NVIDIA GeForce RTX 5090, 580.95.05', max_min=240, obraz_gib=None, **ck):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = Chasy()
@@ -60,7 +61,7 @@ def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=Fal
     a = args(tmp, cap=cap, max_min=max_min)
     storozha = []
     m = D.CloreMashina(c, srv or server(), a.image, a.cap, D.name_of(a), ssh_factory=ssh, papka=os.path.join(tmp, 'clore'), storozh_start=storozha.append,
-                       gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False)
+                       gateway_cls=FakeGW, clock=k, sleep=k.sleep, pub='ssh-ed25519 AAAA test', say_fn=lambda *x: None, puls=False, obraz_gib=obraz_gib)
     t0 = k()
     try:
         rc = D.zapusk(a, m, BaseMG(), hf_head=lambda p, t: 200, image_gib=gib)
@@ -285,6 +286,18 @@ ok('первая не развернулась — снята, взята дру
    f'{r.rc} {r.servery} {r.c.cancels} {D.podryad(r.papka, IMG)}')
 r = seriya(zanyatye={7})
 ok('площадка отказала в сервере — берём следующий', r.rc == 0 and r.servery == [8], f'{r.rc} {r.servery}')
+def nastrojki_s(**kw):
+    """Файл настроек как боевой, но с правкой: путь к нему. Подставляется в `D.NASTROJKI` (драйвер читает файл на каждой проверке)."""
+    with open(D.NASTROJKI, encoding='utf-8') as f:
+        d = json.load(f)
+    put = os.path.join(tempfile.mkdtemp(prefix='cd-'), 'clore.json')
+    with open(put, 'w', encoding='utf-8') as f:
+        json.dump({**d, **kw}, f)
+    return put
+
+
+BOEVYE_NASTROJKI = D.NASTROJKI
+D.NASTROJKI = nastrojki_s(zagruzka_koef=0)         # ниже, до «[3р]», проверяется прежнее поведение (общий предел, мерка потолков): срок по входу выключен
 r = seriya(zagruzka_s=10 ** 9)
 ok('не развернулась ни одна: ровно 3 заказа, все сняты', r.rc == 1 and r.servery == [7, 8, 9] and r.c.cancels == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.servery} {r.c.cancels}')
 r2 = seriya(papka=r.papka, k=r.k)
@@ -351,6 +364,7 @@ ok('предел частей в настройках — 9 мин: заказ �
 ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 8 <= minut < 10,
    f'{r.servery} {minut:.1f}')
 ok('за короткий предел в общий чёрный список не пишем', not set(r.servery) & set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
+D.NASTROJKI = BOEVYE_NASTROJKI
 bez_ceny = dict(server(33), price={})
 try:
     D.CloreMashina(FakeClore(Chasy()), bez_ceny, IMG, 1.0, 'x', papka=mp)
@@ -359,6 +373,45 @@ except D.CloreOtkaz as e:
     otkaz = str(e)
 ok('сервер без цены — понятный отказ, а не TypeError; отбор и описание на нём не падают', 'нет цены' in otkaz and D.vybrat_server([bez_ceny], papka=mp) is None
    and 'цены нет' in D.opisanie(bez_ceny, {}), otkaz)
+
+print('[3р] срок отклика по входу (T-20261216-clore-pull, 16.12): образ 22 ГиБ на Clore 73285 (вход 665) ждали 29 мин; теперь снимаем за срок по входу и берём следующую')
+GIB22 = 21.96
+
+
+def srok(down, gib=GIB22, **kw):
+    s = D.srok_po_vhodu_s(server(7, down=down), gib, {**D.nastrojki(), **kw})
+    return None if s is None else s / 60.0
+
+
+ok('срок: вход 665 → 6,7 мин (расчёт 4,7 + 2 запас); 468 → 8,7', abs(srok(665) - 6.73) < 0.05 and abs(srok(468) - 8.72) < 0.05, f'{srok(665)} {srok(468)}')
+ok('срок не длиннее 10 мин (дольше — комиссия Clore) и не короче нижнего порога', srok(301) == 10.0 and srok(916, zagruzka_min_min=8) == 8.0, f'{srok(301)} {srok(916, zagruzka_min_min=8)}')
+ok('нет размера образа или правило выключено (zagruzka_koef 0) — срока по входу нет, остаётся общий предел', srok(665, None) is None and srok(665, zagruzka_koef=0) is None)
+r = go(zagruzka_s=10 ** 9, srv=server(7, down=665), obraz_gib=GIB22)
+ok('не откликнулась — снята на 7-й минуте, а не на 30-й; трата ≈ 0,16 вместо ≈ 0,40', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 6.5 < r.min < 8 and r.m.trata() < 0.2,
+   f'{r.s.get("stopped_by")} {r.min:.1f} мин {r.m.trata():.3f}')
+ok('за расчётный срок — карантин на сутки, в общий чёрный список не пишем', not D.chitat_spisok(r.m.papka, D.CHERNYJ) and list(CA.karantin(r.m.papka, seychas=r.m.clock())) == [7],
+   f'{D.chitat_spisok(r.m.papka, D.CHERNYJ)} {CA.karantin(r.m.papka, seychas=r.m.clock())}')
+r = go(zagruzka_s=int(6.5 * 60), srv=server(7, down=665), obraz_gib=GIB22)
+ok('встала за 6,5 мин (в срок) — работает, карантина нет, машина — в белый список', r.rc == 0 and r.s.get('stopped_by') == 'done' and not CA.karantin(r.m.papka, seychas=r.m.clock())
+   and list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7], f'{r.rc} {r.s.get("stopped_by")}')
+r = go(zagruzka_s=10 ** 9, srv=server(7, down=665))
+ok('размер образа неизвестен — прежнее поведение: общий предел 30 мин и чёрный список', 29.5 < r.min < 32 and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], f'{r.min:.1f}')
+r = seriya(po_serveru={7: 10 ** 9})
+minut_vsego = (r.k() - 1_000_000.0) / 60.0
+ok('серия: первая молчит — за срок снята, взята вторая, всё вместе быстрее 15 мин (раньше 30 + 5)', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and minut_vsego < 15,
+   f'{r.rc} {r.servery} {minut_vsego:.1f}')
+ok('в серии первая — в карантине (не в чёрном), вторая — нет', list(CA.karantin(r.papka, seychas=r.k())) == [7] and not D.chitat_spisok(r.papka, D.CHERNYJ), str(CA.karantin(r.papka, seychas=r.k())))
+pk = tempfile.mkdtemp(prefix='cd-')
+D.v_karantin(pk, 7, 'не откликнулась', time.time(), 24)
+D.v_karantin(pk, 7, 'повтор', time.time(), 24)
+dva = [server(7, cena=10), server(9, cena=12)]
+ok('сервер в карантине не берут, одна строка на сервер', D.vybrat_server(dva, papka=pk)['id'] == 9 and [s['id'] for s in CA.podhodyat(dva, papka=pk)] == [9]
+   and open(os.path.join(pk, CA.KARANTIN_FAYL), encoding='utf-8').read().count('\n7\t') == 1)
+pk2 = tempfile.mkdtemp(prefix='cd-')
+D.v_karantin(pk2, 7, 'давно', time.time() - 48 * 3600, 24)
+D.v_karantin(pk2, 8, 'без срока', time.time(), 0)
+ok('карантин кончился — снова берём; 0 часов — запись не пишется', D.vybrat_server(dva, papka=pk2)['id'] == 7 and not CA.karantin(pk2)
+   and '\n8\t' not in open(os.path.join(pk2, CA.KARANTIN_FAYL), encoding='utf-8').read())
 
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 
