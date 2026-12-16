@@ -656,6 +656,45 @@ def nuzhen_klyuch() -> bool:
     return PS.nuzhen_klyuch()
 
 
+PREZHNYAYA_MODEL = 'prezhnyaya-model'                                                      # та же папка, что в pasport.py: прежние модели не удаляем (директор 15.12)
+FAJLY_FORMY = ('glb_forma.glb', 'glb_postavlen.glb', 'glb_forma_glazom.glb')              # что шаг пишет в папку товара и может переписать (глазу — кандидат `glb_forma_glazom`)
+
+
+def sohranit_reshennye(tovar, kontekst) -> list:
+    """Защита «ошибка → защита» (директор 16.12, стул 127484: пересчёт формы переписал `glb_forma_glazom.glb` b841b551, о котором директор уже сказал «годен»).
+    Перед записью: файл формы в папке товара, о котором есть слово человека (`itogi`, kto директор/владелец, по sha), копируется в `prezhnyaya-model/<N>/<имя>` —
+    пересчёт его перепишет, а решение привязано к sha. Тот же sha уже отложен — не копим. Строка в `prezhnyaya-model/zhurnal.txt`; → список записей (идёт в числа шага)."""
+    from tools.scout.konveyer import reshenie_cheloveka as RC
+    klyuch = RC.klyuch_po_shagam((getattr(kontekst, 'dop', None) or {}).get('put_shagov', ''))
+    kor = os.path.join(tovar.papka, PREZHNYAYA_MODEL)
+    zapisi, papka_n = [], None
+    for imya in FAJLY_FORMY:
+        put = os.path.join(tovar.papka, imya)
+        if not os.path.isfile(put):
+            continue
+        r = RC.naiti(klyuch, tovar.nomer, [put])
+        if not r or r['vid'] not in ('ok', 'brak'):
+            continue
+        sha = RC._sha(put)
+        est = [os.path.join(kor, n, imya) for n in sorted(os.listdir(kor)) if os.path.isfile(os.path.join(kor, n, imya))] if os.path.isdir(kor) else []
+        if any(RC._sha(x) == sha for x in est):
+            continue
+        if papka_n is None:
+            n = 1
+            while os.path.exists(os.path.join(kor, str(n))):
+                n += 1
+            papka_n = str(n)
+        dst = os.path.join(kor, papka_n, imya)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(put, dst + '.chast')                                                   # обрезанная копия не должна сойти за целую
+        os.replace(dst + '.chast', dst)
+        zapisi.append({'fajl': imya, 'sha': sha, 'vid': r['vid'], 'kto': r['kto'], 'papka': os.path.join(PREZHNYAYA_MODEL, papka_n)})
+        with open(os.path.join(kor, 'zhurnal.txt'), 'a', encoding='utf-8') as f:
+            f.write(f'{time.strftime("%Y-%m-%d %H:%M")} {imya} {sha}: слово человека ({r["kto"]}, {r["vid"]}); форма пересчитывается и перепишет файл — '
+                    f'прежний отложен в {PREZHNYAYA_MODEL}/{papka_n}/\n')
+    return zapisi
+
+
 def run(tovar, kontekst):
     t0 = time.time()
     from tools.scout.konveyer import kodom as KD        # внутри функции: файл запускают и скриптом
@@ -671,6 +710,7 @@ def run(tovar, kontekst):
         return K.ne_provereno('нет размеров карточки (ширина/высота/глубина): ровно и размер не посчитать', vremya_s=round(time.time() - t0, 2))
     dst = tovar.novyj_put('glb_forma')
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    otlozheno = sohranit_reshennye(tovar, kontekst)                                         # до любой записи: решённую человеком модель пересчёт не теряет
     force = tovar.nomer in ((getattr(kontekst, 'dop', None) or {}).get('forma', {}) or {}).get('force_level', [])
     hran = {'put': dst + '.post'}
     st, why, chisla = vypolnit(src, rgba, dst, kar, R, force_level=force, hran=hran)
@@ -685,6 +725,8 @@ def run(tovar, kontekst):
             rez.chisla['postavlen'] = kak
     if os.path.exists(hran['put']):
         os.remove(hran['put'])
+    if otlozheno:
+        rez.chisla['prezhnyaya_model'] = otlozheno
     vertikal_korpusa(rez, kar, tovar)
     proverka_naklona(rez, kar, tovar)
     proverka_sverhu(rez, kar, tovar)
