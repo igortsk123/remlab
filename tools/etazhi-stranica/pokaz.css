@@ -203,6 +203,8 @@ h3 a.tovar:hover{text-decoration:underline}
  .app:has(.view.vybor) .panel{display:none}
  .bottom,.face,.card{transform:translateY(calc(-1 * var(--dy)));zoom:1}
  /* «Планировка» на телефоне (владелец TG 6084): внизу одна строка — «☑ Мебель» и «Изменить расстановку»; комнаты и стиля нет */
+ .tost{position:absolute;left:50%;top:84px;transform:translate(-50%,-6px);max-width:calc(100% - 32px);padding:8px 16px;border-radius:18px;background:rgba(43,37,34,.92);color:#fff;font:600 14px/1.25 system-ui,sans-serif;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:6}   /* что выбрано · цена — после замены, цвета, пола (Д) */
+ .tost.on{opacity:1;transform:translate(-50%,0)}
  body.pl-rezhim #room,body.pl-rezhim #style{display:none}
  body.pl-rezhim .bottom{flex-wrap:nowrap;align-items:center;gap:6px}
  body.pl-rezhim .bottom>*{flex:none;padding:7px 10px}

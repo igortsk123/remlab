@@ -317,7 +317,22 @@ function setRoom(i, shot, quiet) {
 
 function recolor(x, c) {              // тот же товар в другом цвете
   for (const k of ['msid', 'img', 'price', 'url']) if (c[k] != null) x[k] = c[k];
-  zamenit3d(x); draw();
+  zamenit3d(x); draw(); posleIzmeneniya(podpisTovara(x));
+}
+
+// ПОСЛЕ ИЗМЕНЕНИЯ — как на /demo (`devSet`, `swatchShow`, `vwAfterChange`; владелец TG 6071/6090, T-20261216-pokaz-zam Д): замена, цвет, пол и стены → на телефоне шторка
+// вниз (иначе закрывает сцену), открыт «Интерьер» (не «Фото» и не «Планировка» со старой картинкой), коротко «что выбрано · цена». ПК — колонка рядом, не трогаем.
+let tostT = 0;
+function tost(text) {
+  let b = document.getElementById('tost'); if (!b) { b = el('div', {id: 'tost', class: 'tost', role: 'status'}); document.querySelector('.view').append(b); }
+  b.textContent = text; b.classList.add('on'); clearTimeout(tostT); tostT = setTimeout(() => b.classList.remove('on'), 2600);
+}
+const podpisTovara = x => [L(x, 'name'), x.price ? money(x.price) : ''].filter(Boolean).join(' · ');
+function posleIzmeneniya(podpis) {
+  if (!Sh.tel()) return;
+  if (S.tab === 'foto' || S.tab === 'plan') { S.tab = 'interyer'; S.shot = 0; S.snova = true; draw(); }
+  Sh.set(0);
+  if (podpis) setTimeout(() => tost(podpis), 300);   // после того как шторка уехала вниз
 }
 
 let zhdu = null, zabyt = 0;           // строка, у которой нажали «Заменить» в боевом туре: {kom, msid}
@@ -335,7 +350,7 @@ function prinyat(d) {                 // товар сменили в самой
   }
   S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};
   menyal(d.komnata);
-  draw();
+  draw(); posleIzmeneniya(podpisTovara(x));
 }
 
 function swatches(x) {
@@ -373,7 +388,7 @@ function kZamene() {
 function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
   if (!S.gruppy.length) return el('p', {class: 'none', text: t('nofin')});
   return el('div', {class: 'fin'}, ...S.gruppy.flatMap(g => [el('h4', {text: t(g.kind === 'walls' ? 'steny' : 'pol')}), ...g.variants.map(v => el('button', {'aria-pressed': String((S.otd[g.id] || g.vybrano) === v.id),
-    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id); draw(); }},
+    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id); draw(); posleIzmeneniya(v.name); }},
     v.img ? el('img', {src: v.img, alt: ''}) : el('i', {style: /^#[0-9a-f]{3,8}$/i.test(v.hex) ? 'background:' + v.hex : null}), el('span', {text: v.name})))]));
 }
 
