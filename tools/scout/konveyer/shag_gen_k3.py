@@ -340,7 +340,11 @@ def _ustavit(kontekst, x: dict):
     if h['status'] == 'brak':
         return _brak_postanovki(x, rovno, '; '.join(f'{p["kod"]}: {p["tekst"]}' for p in h['prichiny'])[:300])
     forma = os.path.join(papka, f'{x["k"]}-1024-{SEED_KRASKI}-0.clean.glb')
-    Z.pod_kameru(rovno, x['rgba'], forma)
+    if _dop(kontekst).get('k5_poza_v2'):                                        # К5.2 P1: поза в камере графа без совмещения рамок (`poza_v2.py`, выключатель `rules/k5-2.json: poza_v2`)
+        from tools.scout.konveyer import poza_v2 as V2
+        V2.pod_kameru_v2(rovno, x['rgba'], forma)
+    else:
+        Z.pod_kameru(rovno, x['rgba'], forma)
     x['forma'] = forma
     return None
 
@@ -375,6 +379,14 @@ def _porog(forma: str):
     chisla = {'iou_sovmeshcheniya': poza['iou'], 'iou_porog': Z.IOU_MIN, 'iou_rovnoj_formy': poza.get('iou_rovno'), 'azimut_kamery': poza['az'], 'vysota_kamery': poza['el']}
     if poza.get('fov_kadra'):
         chisla.update(ugol_kamery_kadra=poza['fov_kadra'], iou_bez_perspektivy=poza['iou_bez_perspektivy'])
+    if poza.get('v2'):                                                          # К5.2: ворота поза v2 — align_ok / align_review (идёт в покраску, глазом) / align_failed (с причиной)
+        chisla.update(iou_graf=poza['iou_graf'], iou_graf_so_sdvigom=poza.get('iou_graf_so_sdvigom'), vorota_pozy=poza['vorota'], razmer_k_foto=poza.get('razmer_k_foto'),
+                      sdvig_vyrezki_px=poza.get('sdvig_vyrezki_px'), orientaciya_grafa=(poza.get('orient') or {}).get('vybor_grafa'), orientaciya_verna=(poza.get('orient') or {}).get('verna'))
+        if poza['vorota'] == 'align_failed':
+            return chisla, _otkaz('ne_proshla', f'align_failed: {poza["vorota_prichina"]}', chisla=chisla)
+        if poza['vorota'] == 'align_review':
+            chisla['align_review'] = poza['vorota_prichina']
+        return chisla, None
     if poza.get('kamera_ne_ocenena'):
         return chisla, _otkaz('ne_provereno', f'камера не оценена: лучший угол {poza["fov_kadra"]} — край списка, совмещение к краю растёт', chisla=chisla)
     if poza.get('zerkalo'):

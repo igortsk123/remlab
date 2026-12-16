@@ -22,9 +22,22 @@ def _zabrakovana(tovar, kontekst, forma: str) -> bool:
     return len(sha) >= 12 and K.sha_fayla(forma).startswith(sha)
 
 
+def _poza_v2(kontekst) -> bool:
+    """К5.2 P1: выключатель `rules/k5-2.json: poza_v2` (по умолчанию выкл.) или слово директора в `dop['k5_poza_v2']`. Включён — к3 ставит камеру через `poza_v2.pod_kameru_v2`."""
+    from tools.scout.konveyer import poza_v2 as V2
+    vkl = bool(K3._dop(kontekst).get('k5_poza_v2')) or bool(V2.pravila().get('poza_v2'))
+    if vkl:
+        if getattr(kontekst, 'dop', None) is None:
+            kontekst.dop = {}
+        kontekst.dop['k5_poza_v2'] = True
+    return vkl
+
+
 def vneshnij_vhod(tovar, kontekst):
     forma = F5.put_formy(tovar, kontekst)
     out = {**K3.vneshnij_vhod(tovar, kontekst), 'forma_t2': K.sha_fayla(forma) if os.path.isfile(forma) else 'net'}
+    if _poza_v2(kontekst):
+        out['poza_v2'] = 1                                                       # хеш входа готовых при выключенном — прежний (gen не поднимаем)
     if os.path.isfile(forma) and _zabrakovana(tovar, kontekst, forma):
         out['forma_brak'] = True
     return out
@@ -42,6 +55,7 @@ def _podlozhit(tovar, kontekst, forma: str) -> None:
 def run_paket(tovary: list, kontekst: K.Kontekst) -> dict:
     """→ {номер: Rezultat} — тот же договор, что у к3."""
     rez, idut = {}, []
+    _poza_v2(kontekst)
     for t in tovary:
         if getattr(t, 'papka', None) and KD.est(t):
             idut.append(t)

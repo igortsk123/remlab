@@ -72,7 +72,8 @@
   "tools/scout/rules/cut-floor-shadow.json",
   "tools/scout/rules/cut-kromki.json",
   "tools/scout/rules/divan-alpha.json",
-  "tools/scout/rules/color-fidelity.json"
+  "tools/scout/rules/color-fidelity.json",
+  "tools/scout/rules/k5-2.json"
  ],
  "skip_files": {
   "tools/scout/rules/model-ves.json": "предел веса отдаваемой модели, байт (P-040; konveyer/shag_upak.py и stranica.py, совет 318 P2) — одно число, выключателей нет",
@@ -173,6 +174,11 @@
   "tools/scout/rules/izmer-pix-tovary.json": "данные одного замера экспериментов (T-20261212-08): номера товаров и карточки для izmer_pix.py, выключателей и порогов нет"
  },
  "settings": {
+  "tools/scout/rules/k5-2.json#poza_v2": "К5.2 P1 (план k5-2-dorabotka-01, владелец TG 6254–6258): поза камеры по камере графа (konveyer/poza_v2.py) вместо poza.pod_kameru; выкл по умолчанию — боевой к5 не меняем до слепого A/B (P5); включается dop.k5_poza_v2 или этим выключателем",
+  "tools/scout/rules/k5-2.json#kamera_v_graf": "К5.2 P2 вариант Б: камера и сдвиг вырезки передаются графу явно; выкл по умолчанию до пробы и слепого A/B (директор 16.12)",
+  "tools/scout/rules/k5-2.json#orientaciya_yavno": "К5.2 P2: mesh_orientation узла 27 задаётся явно по товару (поле orient.yavno паспорта позы), не «90 degrees» всем; выкл по умолчанию до пробы",
+  "tools/scout/rules/k5-2.json#proekciya_foto": "К5.2 P3: цвет по развёртке из проекции фото; выкл по умолчанию, не начато",
+  "tools/scout/rules/k5-2.json#tekstura_4096": "К5.2 P2: texture_size узла 27 = 4096 вместо 2048; выкл по умолчанию до пробы A/B",
   "tools/scout/rules/salad-shag.json#vklyucheno": "бесплатный шаг конвейера на Salad, когда heavy-slot не дал слот (konveyer/shag_salad.py, T-20261213-salad-prov, владелец TG 2510/2512): где считать, а не что считать; false — только по dop.na_salad, включить для всех — решение директора (расход Salad)",
     "tools/scout/rules/konveyer-zerkalo.json#on": "заливка зеркала на фасаде ровным тоном до генерации (konveyer/zerkalo_zalivka.py, T-20261212-12): обычная настройка модуля; сверх неё зовётся только при dop.zerkalo=true (проба)",
   "tools/scout/rules/color-fidelity.json#enabled": "общий выключатель шага «поправка цвета по частям после краски» (color_fidelity.py, шаг cvet конвейера tools/scout/konveyer, ADR-0554, ночь 11.12 приёмка 94): false — цвет не правится, модель остаётся как после краски; мерка ΔL ≥ −5, ΔE ≤ 5 — числа, не выключатели",
