@@ -411,6 +411,22 @@ def test_svodka_ostavlyaet_sled_v_zhurnale_i_neponyatnoe_tozhe(work, capsys):
     assert len(t.sent) == 1
 
 
+def test_opros_dolgij_v_fone_i_korotkij_po_umolchaniyu(work):
+    """Нажатие «Сводка» должно приходить сразу (TG 5956: «долго собиралась» — опрос раз в 30 с): в потоке воркера getUpdates ждёт до ZHDAT_S, без аргумента — как раньше (0)."""
+    vidno = []
+
+    class T(Tg):
+        def __call__(self, req, timeout):
+            if req.full_url.endswith('/getUpdates'):
+                vidno.append((json.loads(req.data)['timeout'], timeout))
+            return super().__call__(req, timeout)
+
+    TM.obhod(work, opener=T([upd(1, 5)]), key_get=lambda: KEY)
+    TM.obhod(work, opener=T([]), key_get=lambda: KEY, zhdat=TM.ZHDAT_S)
+    assert vidno[0] == (0, 15) and vidno[1] == (TM.ZHDAT_S, TM.ZHDAT_S + 15)               # срок соединения больше ожидания Telegram — иначе оборвёт до ответа
+    assert 1 <= TM.PAUZA_S <= 2 and TM.ZHDAT_S <= 30 and TM.SHAG_S >= 10                  # без «молотилки» после сбоя
+
+
 def test_otchyot_posle_zaprosa_tozhe_s_knopkoj(bot):
     t = TgTela([upd(1, 5)])
     vyzov_row(bot, 'aaaaaaaa1', 0.5, 0)

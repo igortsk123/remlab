@@ -32,7 +32,9 @@ TOKEN_VAR = 'REMLABMONEY_BOT_TOKEN'
 CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits'
 SBOR_S = 600          # как часто собирать /start без поводов
 TISHINA_S = 900       # задание без отметки конца (таблица без «Далее», обрыв): отчёт после такой тишины
-SHAG_S = 30           # шаг фонового потока
+SHAG_S = 30           # пауза потока после сбоя
+PAUZA_S = 1           # пауза между проходами, когда всё хорошо (сам проход ждёт сообщений до ZHDAT_S)
+ZHDAT_S = 20          # долгий опрос getUpdates: Telegram отвечает сразу, как придёт нажатие, иначе через ZHDAT_S (владелец TG 5956: «долго собиралась»)
 PEREHOD_POVTOR_S = 300    # сообщение о переходе на API не дошло никому — повтор не раньше
 KNOPKA = 'Сводка'         # кнопка под полем ввода (владелец TG 5881/5886); нажатие приходит обычным сообщением «Сводка», как и команда /svodka
 KLAVIATURA = {'keyboard': [[{'text': KNOPKA}]], 'resize_keyboard': True, 'is_persistent': True}
@@ -58,11 +60,11 @@ def token(env=os.environ) -> str | None:
     return None
 
 
-def tg(tok: str, method: str, params: dict, opener=urllib.request.urlopen):
+def tg(tok: str, method: str, params: dict, opener=urllib.request.urlopen, srok: float = 15):
     req = urllib.request.Request('https://api.telegram.org/bot%s/%s' % (tok, method), data=json.dumps(params).encode(),
                                  headers={'Content-Type': 'application/json'})
     try:
-        with opener(req, timeout=15) as r:
+        with opener(req, timeout=srok) as r:
             d = json.loads(r.read())
     except urllib.error.HTTPError as e:
         raise TgOshibka(method, e.code) from None
@@ -91,11 +93,11 @@ def sohranit(st: dict, env=os.environ) -> None:
     os.replace(tmp, d / 'bot.json')
 
 
-def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen) -> list:
+def sobrat_podpischikov(st: dict, tok: str, opener=urllib.request.urlopen, zhdat: int = 0) -> list:
     """Нажавшие /start — в подписчики, /stop и блокировка — из них. → чаты подписчиков, попросивших сводку (кнопка «Сводка» или /svodka): чужим не отвечаем."""
     chats = list(st['chats'])
     prosyat: list = []
-    for u in tg(tok, 'getUpdates', {'offset': st['offset'], 'timeout': 0, 'allowed_updates': ['message', 'my_chat_member']}, opener) or []:
+    for u in tg(tok, 'getUpdates', {'offset': st['offset'], 'timeout': zhdat, 'allowed_updates': ['message', 'my_chat_member']}, opener, zhdat + 15) or []:
         st['offset'] = max(st['offset'], int(u.get('update_id', 0)) + 1)
         m = u.get('message') or u.get('my_chat_member') or {}
         cid = (m.get('chat') or {}).get('id')
@@ -198,7 +200,7 @@ def otvetit_svodkoj(tok: str, chats: list, env=os.environ, now: float | None = N
     return n
 
 
-def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch) -> dict:
+def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlopen, key_get=api_opus.klyuch, zhdat: int = 0) -> dict:
     """Один проход: собрать подписчиков (если пора), разослать отчёты по готовым заданиям. → {'подписчиков', 'отчётов'}."""
     now = time.time() if now is None else now
     tok = token(env)
@@ -212,7 +214,7 @@ def obhod(env=os.environ, now: float | None = None, opener=urllib.request.urlope
         prosyat: list = []
         st['sobrano'] = now                                  # getUpdates — каждый проход (30 с): кнопка «Сводка» отвечает сразу; запрос бесплатный
         try:
-            prosyat = sobrat_podpischikov(st, tok, opener)
+            prosyat = sobrat_podpischikov(st, tok, opener, zhdat)
         except TgOshibka as e:
             if not st['chats']:                              # слать некому — отчёт не помечаем отправленным
                 raise
@@ -315,15 +317,17 @@ def start_fon(log=print, env=os.environ) -> threading.Thread | None:
         except Exception as e:  # noqa: BLE001 — меню не обязательно
             log('бот трат: меню команд не поставилось: ' + (str(e) if isinstance(e, TgOshibka) else type(e).__name__))
         while True:
+            pauza = PAUZA_S
             try:
-                obhod(env)
+                obhod(env, zhdat=ZHDAT_S)                    # getUpdates «долгим опросом»: нажатие «Сводка» приходит сразу, а не в ближайший 30-секундный шаг
                 bylo = None
             except Exception as e:  # noqa: BLE001 — бот не должен мешать воркеру; текст исключения без адресов
                 why = str(e) if isinstance(e, TgOshibka) else type(e).__name__
                 if why != bylo:                              # одна строка на новую причину, а не каждые 30 с
                     log('бот трат: ' + why)
                     bylo = why
-            time.sleep(SHAG_S)
+                pauza = SHAG_S                               # сбой — не молотить запросами
+            time.sleep(pauza)
 
     _fon = threading.Thread(target=loop, name='tg-money', daemon=True)
     _fon.start()
