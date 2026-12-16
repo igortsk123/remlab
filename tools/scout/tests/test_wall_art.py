@@ -222,3 +222,20 @@ def test_art_stats_measures_canvas_as_drawn_in_3d(tmp_path):
     full = str(tmp_path / 'f.jpg')
     Image.new('RGB', (400, 300), (40, 90, 120)).save(full)
     assert abs(WA.art_stats(full, pic_row, R)['luma'] - WA.content_stats(full, R)['luma']) < 1e-6
+
+
+def test_pick_prefers_picture_not_used_elsewhere():
+    """T-20261216-raznye-tovary: картина, уже висящая в другой комнате, проигрывает любой другой в коридоре доли — даже если по ширине она
+    ближе к 2/3 (штраф 0,06 был слабее разницы по ширине: «Рельеф Черный» висел в трёх спальнях). Повтор — только когда других нет."""
+    a, b = pic('a', 120, 80), pic('b', 100, 80)                       # кровать 180: a — ровно цель, b — дальше, но тоже в коридоре
+    assert [p['sid'] for p in WA.pick([a, b], BED, 270, R, used={'a'})] == ['b']
+    assert [p['sid'] for p in WA.pick([a, b], BED, 270, R, used=set())] == ['a']
+    assert [p['sid'] for p in WA.pick([a], BED, 270, R, used={'a'})] == ['a']       # других нет — повтор честно остаётся
+
+
+def test_annotate_three_rooms_one_style_get_three_pictures():
+    """Три комнаты одного стиля под одну опору — три разные картины, пока в пуле есть из чего выбрать."""
+    data = {'room': {'height_cm': 270}, 'variants': [{'id': f'v{i}', 'style': 'сканди', 'items': [dict(BED, x=200, y=100)]} for i in range(3)]}
+    pool = [pic('a', 120, 80), pic('b', 110, 80), pic('c', 130, 80)]
+    got = [names for _, _, names in WA.annotate(data, pool, R, 270)]
+    assert len({tuple(n) for n in got}) == 3 and all(len(n) == 1 for n in got)

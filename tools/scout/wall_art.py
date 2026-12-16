@@ -136,8 +136,12 @@ def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = Non
             continue
         score = (abs(ratio - float(r['share'])) + PAIR_PENALTY * (len(g) - 1) + USED_PENALTY * sum(p.get('sid') in used for p in g)
                  + SERIES_PENALTY * (len({series(p.get('name')) for p in g}) - 1))
-        if best is None or score < best[0]:
-            best = (score, g)
+        # СНАЧАЛА — сколько картин группы уже висит в других вариантах (T-20261216-raznye-tovary, слово директора: разные товары в разных
+        # комнатах): группа без повторов всегда лучше группы с повтором, даже если по ширине та ближе к `share`; повтор остаётся только
+        # когда без него в коридоре доли ничего нет. Раньше штраф 0,06 слабее разницы по ширине — Рельеф Черный висел в трёх спальнях
+        key = (sum(p.get('sid') in used for p in g), score)
+        if best is None or key < best[0]:
+            best = (key, g)
     return best[1] if best else []
 
 
