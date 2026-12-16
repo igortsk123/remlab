@@ -30,8 +30,9 @@ check('данные для сцены: tint товара не теряется �
 
 pr = json.load(open(os.path.join(HERE, '..', 'cycles_probe', 'render-preset.json'), encoding='utf-8'))
 fl = pr['flags']
-check('пресет: тон Khronos PBR Neutral, как у живой 3D (`viewer.ts`)', fl[fl.index('--transform') + 1] == 'Khronos PBR Neutral')
-check('пресет v6: экспозиция +0,85 EV (HDRI-небо тусклее Nishita: обивка Адона-Н при −0,15 — ΔL −14 к фото, при +0,85 — 0), насыщенность неба 0,4', fl[fl.index('--exposure') + 1] == '0.85' and fl[fl.index('--sky-sat') + 1] == '0.4')
-check('пресет v6: заполняющий свет белый 6500 К, лампы 12 Вт, люстра 60 Вт (стена R/B 1,05–1,14: замер T-20261216-render/2 — 1,11–1,12)', fl[fl.index('--fill-k') + 1] == '6500' and fl[fl.index('--lamps') + 1] == '12' and fl[fl.index('--chandelier') + 1] == '60')
+check('пресет v7: тон AgX (владелец TG 6010; Neutral завышал насыщенность обивки, Standard пересвечивал стены и пол)', fl[fl.index('--transform') + 1] == 'AgX')
+check('пресет v7: экспозиция +0,8 EV при AgX (обивка Адона-Н ΔL +2,3 к фото), насыщенность неба 0,4; объектив 28 мм и `--lens-fit 1` как в v6 (владелец TG 6031: объектив решён, угол не расширяем)',
+      fl[fl.index('--exposure') + 1] == '0.8' and fl[fl.index('--sky-sat') + 1] == '0.4' and fl[fl.index('--lens') + 1] == '28' and fl[fl.index('--lens-fit') + 1] == '1' and pr['version'] == 7)
+check('пресет v7: заполняющий свет белый 6500 К, лампы 12 Вт, люстра 60 Вт (стена R/B 1,05–1,14: замер T-20261216-render/2 — AgX +0,8 даёт 1,05)', fl[fl.index('--fill-k') + 1] == '6500' and fl[fl.index('--lamps') + 1] == '12' and fl[fl.index('--chandelier') + 1] == '60')
 print('итог:', 'чисто' if not fails else f'{len(fails)} провал(ов): {fails}')
 sys.exit(1 if fails else 0)
