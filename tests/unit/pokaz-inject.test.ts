@@ -113,15 +113,31 @@ describe("слой показа /try", () => {
   });
 
   it("прогулка: «Развернуться» — только когда человек встал, на ходу не предлагается (TG 3361)", () => {
-    const nach = c.vid.indexOf("function kogdaVstal(");
-    const kod = c.vid.slice(nach, c.vid.indexOf("\n  }\n", nach) + 5);
-    const put = [0.3, 1.1, 1.9, 2.0, 2.0, 2.0, 2.0];                  // метры по замерам раз в 300 мс: идёт, идёт, встал
-    const kadr = { cam: { position: { x: 0, z: 0 } } };
-    let zamer = 0, pokazano = 0;
-    const setTimeout = (fn: () => void) => { kadr.cam.position.x = put[Math.min(zamer++, put.length - 1)]!; fn(); };
-    new Function("kadr", "vProgulke", "razvorot", "setTimeout", "requestAnimationFrame", `${kod}\nkogdaVstal(null, 0, 0);`)(
-      kadr, () => true, () => { pokazano = zamer; }, setTimeout, (fn: () => void) => fn());
-    expect(pokazano).toBe(6);                                          // два замера подряд на месте после остановки
+    // TG 5705: кнопка — в тот же кадр, когда шаг кончился (два кадра подряд на одном месте), не опросом раз в 300 мс
+    const nach = c.vid.indexOf("var shag = null;");
+    const kod = c.vid.slice(nach, c.vid.indexOf("\n  }\n", c.vid.indexOf("function kadrShag(")) + 5);
+    const progon = (src: string, stoitKadrov = 2, hodMs = 1000) => {
+      const cam = { position: { x: 0, z: 0 } };
+      let pokazano = -1, sejchas = 0;
+      const Dt = { now: () => sejchas };
+      const api = new Function("vProgulke", "razvorot", "Date", `${src}\nreturn {nachat: () => { shag = {x: NaN, z: 0, t: Date.now()}; }, kadr: kadrShag};`)(
+        () => true, (p: boolean) => { if (p && pokazano < 0) pokazano = sejchas; }, Dt) as { nachat(): void; kadr(c: typeof cam): void };
+      api.nachat();
+      let konecHoda = -1;
+      for (sejchas = 0; sejchas < 3000 && pokazano < 0; sejchas += 16) {      // кадры по ~60 в секунду, идём 2,6 м/с
+        if (sejchas <= hodMs) cam.position.x = (sejchas * 2.6) / 1000; else if (konecHoda < 0) konecHoda = sejchas - 16;
+        api.kadr(cam);
+      }
+      return { ms: pokazano < 0 ? null : pokazano - konecHoda, naHodu: pokazano >= 0 && pokazano <= hodMs };
+    };
+    const r = progon(kod);
+    expect(r.naHodu).toBe(false);                                      // на ходу не предлагается
+    expect(r.ms).not.toBeNull();
+    expect(r.ms!).toBeLessThanOrEqual(100);                            // замер: после последнего шага ≤100 мс (было ~0,7 с)
+    expect(progon(kod, 2, 9000).ms).toBeNull();                        // идёт без остановки — кнопки нет
+    // мутация: порог остановки «на месте» слишком грубый (5 см за кадр) — кнопка выскочила бы посреди шага
+    expect(progon(kod.replace("< 0.0005", "< 0.05")).naHodu).toBe(true);
+    expect(c.vid).toContain("if (shag && kadr && kadr.cam === cam) kadrShag(cam);");
   });
 
   it("прежний тур сам — только если рамка молчит 25 с; идёт ход — ждём до 60 с (otvet-52 §2)", () => {

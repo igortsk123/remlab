@@ -124,7 +124,9 @@
     r.render = function (sc, cam) {
       var el = r.domElement;
       if (cam && cam.isPerspectiveCamera && el.clientHeight && Math.abs(cam.aspect - el.clientWidth / el.clientHeight) < 0.02) kadr = {cam: cam, el: el};
-      return f.apply(this, arguments);
+      var rez = f.apply(this, arguments);
+      if (shag && kadr && kadr.cam === cam) kadrShag(cam);
+      return rez;
     };
   }
 
@@ -235,17 +237,18 @@
   function peremestilsya() {
     if (!ponyal) { ponyal = true; try { localStorage.setItem(TOCHKA_KLYUCH, '1'); } catch (e) {} }
     razvorot(false);
-    kogdaVstal(null, 0, 0);
+    shag = {x: NaN, z: 0, t: Date.now()};
   }
-  // Предлагаем развернуться, только когда человек встал: на ходу шаг сам доворачивает взгляд по пути, и разворот теряется
-  // Сравниваем только после нового кадра: у перегруженного телефона кадры реже наших проверок, и «на месте» было бы посреди шага
-  function kogdaVstal(bylo, stoit, n) {
-    function posle() {
-      if (!vProgulke()) return;
-      var p = kadr.cam.position, tot = bylo && Math.hypot(p.x - bylo.x, p.z - bylo.z) < 0.01 ? stoit + 1 : 0;
-      if (tot >= 2 || n > 20) razvorot(true); else kogdaVstal({x: p.x, z: p.z}, tot, n + 1);   // дважды на месте — дошёл
-    }
-    setTimeout(function () { requestAnimationFrame(function () { requestAnimationFrame(posle); }); }, 300);
+  // «Развернуться» — в тот же кадр, когда шаг кончился (владелец TG 5705): смотрим на камеру в каждом кадре отрисовки, а не опросом
+  // раз в 300 мс. Встала = два кадра подряд на одном месте; на ходу не предлагаем: шаг сам доворачивает взгляд по пути
+  var shag = null;
+  function kadrShag(cam) {
+    if (!shag) return;
+    var p = cam.position, stoit = shag.x === shag.x && Math.hypot(p.x - shag.x, p.z - shag.z) < 0.0005;
+    shag.x = p.x; shag.z = p.z;
+    if (!stoit && Date.now() - shag.t < 8000) return;
+    shag = null;
+    if (vProgulke()) razvorot(true);
   }
   // Подпись стоит по центру точки, а точка бывает у самого края — на сколько px сдвинуть подпись, чтобы она осталась в кадре
   function sdvigPodpisi(x, w, ot, do_) { return Math.round(Math.max(ot + 8 - (x - w / 2), Math.min(0, do_ - 8 - (x + w / 2)))); }
