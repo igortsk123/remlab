@@ -969,7 +969,7 @@
   }
 
   // Боевой тур /try (?dannye=1): состав квартиры оболочке — из самой страницы тура, тем же кодом цен и названий, что в её списке.
-  var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false;
+  var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false, ushli = false;
   function predmetyIz(v, zhivye) {
     var spisokTov = zhivye ? items.concat(typeof variantDecor === 'function' ? variantDecor(v) : []) : (v.items || []).concat(v.decor || []);
     var po = {}, res = [], mask = typeof MASK === 'function' && MASK();
@@ -1002,9 +1002,10 @@
     if (s !== poslano) { poslano = s; window.parent.postMessage({type: 'dannye', d: d}, location.origin); }
     var qz = document.querySelector('#qzBox.on, #mixBox.on');
     if (!!qz !== opros) { opros = !!qz; window.parent.postMessage({type: 'opros', open: opros}, location.origin); }
-    // Агента с ключом до «Подтвердить планировку» в прежний тур САМИ не уводим (владелец TG 5949/5951, 16.12: «Смотреть в 3D → — новый дизайн, всегда новая
-    // оболочка»): раньше здесь уходило сообщение `staryj`, и «Посмотреть планировку» у заданий с мебелью «после подтверждения» открывала старый тур.
-    // В прежний тур — только по явному действию человека: «Правка плана» оболочки и «Перейти к планировке / Подтвердить» (обработчик выше).
+    // Агент с ключом ДО «Подтвердить планировку» («Посмотреть планировку» у задания с мебелью «после подтверждения») — на страницу мастера: там шаг проверки
+    // («Ваша планировка», лист слева, «Подтвердить»), правка руками «✎ Отредактировать планировку». Слово владельца TG 6039/6041 (16.12, поздней TG 5949/5951):
+    // «в мастере у агента до „Подтвердить планировку“, НЕ в дизайне покупателя». После подтверждения и покупателю — оболочка. Раз за открытие, сразу к плану (`plan: true`).
+    if (!ushli && q.get('k') && typeof trAwaitConfirm === 'function' && trAwaitConfirm()) { ushli = true; window.parent.postMessage({type: 'staryj', plan: true}, location.origin); }
   }
   var podborOtkryt = false;
   function podborSledim() {                               // окно подбора открылось/закрылось — оболочка ставит его поверх своей правой панели (TG 5703)

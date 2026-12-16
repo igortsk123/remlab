@@ -9,14 +9,15 @@ import { obolochkaTura, vidTura, vnutriOboloch } from "../../lib/trial/tour-novy
 const q = (s: string) => new URLSearchParams(s);
 
 describe("тур /try в новом дизайне", () => {
-  it("новая оболочка не уводит агента с ключом в прежний тур сама (владелец TG 5949/5951): сообщение `staryj` шлёт только явное действие человека", () => {
+  it("агент с ключом ДО «Подтвердить планировку» — на страницу мастера (владелец TG 6039/6041, позже TG 5949/5951); после подтверждения и покупатель — оболочка", () => {
     const vid = readFileSync("tools/etazhi-stranica/pokaz-vid.js", "utf8");
-    expect(vid).not.toContain("trAwaitConfirm");                                          // «ждёт подтверждения» больше не причина ухода
     const posts = vid.split("\n").filter((s) => s.includes("type: 'staryj'") && !s.trimStart().startsWith("//"));
-    expect(posts).toHaveLength(1);                                                         // единственное — по клику «Перейти к планировке / Подтвердить» (data-trph="plan", data-tr-confirm)
-    const i = vid.indexOf(posts[0]!);
-    expect(vid.slice(Math.max(0, i - 400), i)).toContain("data-tr-confirm");
-    expect(SLOY.vid).not.toContain("trAwaitConfirm");                                     // и в собранном слое тура
+    expect(posts).toHaveLength(2);                                                         // клик «Перейти к планировке / Подтвердить» и вход агента до подтверждения
+    const auto = posts.find((s) => s.includes("trAwaitConfirm"))!;
+    expect(auto).toContain("q.get('k')");                                                 // покупатель (без ключа) — оболочка, не мастер
+    expect(auto).toContain("!ushli");                                                     // раз за открытие: без петли
+    expect(auto).toContain("plan: true");                                                 // сразу к плану
+    expect(SLOY.vid).toContain("trAwaitConfirm()) { ushli = true;");                      // и в собранном слое тура
   });
   it("собранный слой совпадает с исходниками (пересобрать: inject-pokaz --sloy)", () => {
     expect(SLOY).toEqual(chitat());
