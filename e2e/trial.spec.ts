@@ -92,7 +92,7 @@ async function publish(api: APIRequestContext, lease: { id: string; attempt: num
 
 // Next срезает косую в конце (`/tour/` → `/tour`); страница тура возвращает её сама (ветка worktree-demo-template, `injectTour`)
 const tourUrl = (id: string, lang: string) => new RegExp(`/try/${id}/tour/?\\?lang=${lang}&k=[A-Za-z0-9_-]{22}$`);
-// ссылка «Перейти в 3D» у агента несёт его ключ правки (`tourHref`, Р1); без косой перед `?` — без перехода 308 (T-20261111-23)
+// ссылка «Посмотреть планировку» у агента несёт его ключ правки (`tourHref`, Р1); без косой перед `?` — без перехода 308 (T-20261111-23)
 const tourHrefRe = (id: string, lang: string) => new RegExp(`^/try/${id}/tour\\?lang=${lang}&k=[A-Za-z0-9_-]{22}$`);
 
 test("загрузка → задание в базе → шаги → готово → переход в тур", async ({ page, request }) => {
@@ -119,7 +119,7 @@ test("загрузка → задание в базе → шаги → гото�
   const done = page.getByTestId("trial-done");
   await expect(done.getByRole("heading", { name: "Your 3D is ready" })).toBeVisible({ timeout: 10_000 });
   await expect(stepState(page, "3D ready")).toHaveAttribute("data-state", "done");
-  await expect(done.getByRole("link", { name: "Go to 3D" })).toHaveAttribute("href", tourHrefRe(id, "en"));
+  await expect(done.getByRole("link", { name: "View floor plan" })).toHaveAttribute("href", tourHrefRe(id, "en"));
   await expect(done.getByText(/rooms$/)).toBeVisible(); // сводка из результата: «Ready in м:сс · N rooms»
   await expect(page.getByText("Scale not verified.")).toHaveCount(0);
   await expect(page.getByTestId("grey-tour")).toHaveCount(0); // серого тура больше нет
@@ -149,7 +149,7 @@ test("масштаб не подтверждён → окошко «размер
   const st = await (await request.get(`${TRIAL_BASE}/api/trial/${id}`)).text();
   expect(st).toContain('"listing":"applying"');
   expect(st).not.toContain("Lounge 4.2");
-  await page.getByTestId("trial-done").getByRole("link", { name: "Go to 3D" }).click();
+  await page.getByTestId("trial-done").getByRole("link", { name: "View floor plan" }).click();
   await page.waitForURL(tourUrl(id, "en"), { timeout: 10_000 });
   await pg`update trial_rebuilds set status = 'failed', listing_text = null where job_id = ${id}`; // воркера листинга в e2e нет
 });
@@ -191,8 +191,8 @@ test("по-русски: форма → ожидание → готово → т
   await expect(done.getByTestId("trial-sizes").getByText("Не нашли размеры комнат")).toBeVisible(); // Р2-текст: окошко агенту
   await expect(done.getByLabel("Размеры комнат")).toHaveAttribute("placeholder", /гостиная 4,8 на 3,6/);
   await expect(done.getByRole("button", { name: "Отправить размеры" })).toBeDisabled(); // пустой текст не отправить
-  await expect(done.getByRole("link", { name: "Перейти в 3D" })).toHaveAttribute("href", tourHrefRe(id, "ru"));
-  await done.getByRole("link", { name: "Перейти в 3D" }).click();
+  await expect(done.getByRole("link", { name: "Посмотреть планировку" })).toHaveAttribute("href", tourHrefRe(id, "ru"));
+  await done.getByRole("link", { name: "Посмотреть планировку" }).click();
   await page.waitForURL(tourUrl(id, "ru"), { timeout: 10_000 });
 });
 
@@ -236,7 +236,7 @@ test("серый тур: пока версии нет — тур «готови�
   expect(await early.text()).toContain("Тур ещё готовится");
   await publish(request, lease, "awaiting_check");                         // как у плана без гостиной: комната ждёт проверки
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
-  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Посмотреть планировку" })).toBeVisible({ timeout: 10_000 });
   // новый дизайн (TG 3283): оболочка по кадру, прежняя страница тура — внутри неё
   await page.goto(tour);
   await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached();
@@ -401,7 +401,7 @@ test("тур: язык по телефону, переключатель вни�
   const lease = await claim(request, id);
   await publish(request, lease, "awaiting_check");
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
-  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Перейти в 3D" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("trial-done").getByRole("link", { name: "Посмотреть планировку" })).toBeVisible({ timeout: 10_000 });
   const tour = `${TRIAL_BASE}/try/${id}/tour/?k=${k}`;
   const knopka = (name: string) => page.locator("#langniz").getByRole("button", { name });
   await page.goto(tour);
