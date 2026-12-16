@@ -105,6 +105,9 @@ PROMPTY_TEST = 'tests/floorplan/test_prompty.py'
 # vitest (`pnpm test`) целиком локально не гоняем, но тесты, читающие файлы страницы демо, берём ВСЕ при любой правке в её папке: они вырезают из index.html
 # настоящие функции (13.12, мерж 7af0755d4: крюк 19/0, CI красный на tests/unit/stranica-3d-sotni.test.ts)
 VITEST_PAPKA = 'tools/scout/flat215-demo/'
+# Папка показа /try: слой тура pokaz-sloy.json собирается из её файлов, тест сверки читает папку через inject-pokaz, а не по имени файла —
+# 16.12 правка pokaz-obolochka.js без пересборки слоя прошла крюк и уронила CI gate (trial-tour-novyj). Правка здесь → все vitest, упоминающие папку.
+VITEST_PAPKA_POKAZ = 'tools/etazhi-stranica/'
 VITEST_BIN = 'node_modules/vitest/vitest.mjs'
 VITEST_POTOKOV = '4'     # без HEAVY_SLOT_CORES vitest берёт nproc − 1 процессов
 # обязательные проверки (ALWAYS и vitest страницы) не бросаем по общему потолку: под нагрузкой 120 с им мало, а ручной прогон их проходил (13.12, load ~30).
@@ -415,10 +418,12 @@ def select(units: list, changed: list, root: str) -> list:
             cmd = 'python -m pytest ' + DOLGIJ_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, env=dict(bu['env'], TRIAL_TEST_DOLGIE='1'), paths=[DOLGIJ_TEST], tests=[DOLGIJ_TEST],
                                pytest=dict(pt, tests=[DOLGIJ_TEST]), why=kod))
-    stranica = [f for f in changed if f.startswith(VITEST_PAPKA)]
+    stranica = [f for f in changed if f.startswith((VITEST_PAPKA, VITEST_PAPKA_POKAZ))]
     pnpm = next((u for u in units if u['cmd'] == 'pnpm test'), None)
     if stranica and pnpm:
-        chitayut = {t: [f for f in stranica if mentions(t, src(t), f, unique(f))] for t in files if t.startswith('tests/unit/') and t.endswith('.test.ts')}
+        chitayut = {t: [f for f in stranica if mentions(t, src(t), f, unique(f))
+                        or (f.startswith(VITEST_PAPKA_POKAZ) and VITEST_PAPKA_POKAZ in src(t))]
+                    for t in files if t.startswith('tests/unit/') and t.endswith('.test.ts')}
         chitayut = {t: w for t, w in chitayut.items() if w}
         if chitayut:
             tt = sorted(chitayut)
