@@ -2,7 +2,7 @@
 // чтения файлов — ими пользуются и показ (`tools/etazhi-stranica/inject-pokaz.ts`), и боевой тур (`tour-novyj.ts`).
 
 /** `vetki` — ветки показа и их исключения от основной страницы (`pokaz-vetki.json`): новое исключение — строка там. */
-export type Vetki = Record<string, Record<string, boolean>>;
+export type Vetki = Record<string, Record<string, boolean | string>>;
 export type Chasti = { css: string; telo: string; i18n: string; skript: string; vid: string; vidCss: string; vetki?: Vetki };
 
 const NACHALO = "<!--pokaz-->";
@@ -15,7 +15,9 @@ const vTeg = (s: string): string => s.replace(/<\/(script|style)/gi, "<\\/$1").r
 export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }, vetka?: string): string {
   const iskl = vetka ? c.vetki?.[vetka] : undefined;
   if (vetka && !iskl) throw new Error(`нет ветки показа «${vetka}» в pokaz-vetki.json`);
-  const vk = vetka ? `<script>window.POKAZ_VETKA=${JSON.stringify({ imya: vetka, isklyucheniya: iskl })};</script>\n` : "";
+  const dannye = iskl?.dannye_iz;                  // данные и тур ветка берёт из папки основной: все относительные адреса оболочки идут туда (<base>), своей папке — только index.html
+  if (dannye !== undefined && !(typeof dannye === "string" && /^\/[\w./-]*\/$/.test(dannye) && !dannye.includes(".."))) throw new Error("dannye_iz: нужен абсолютный путь папки с косой на конце");
+  const vk = vetka ? `${typeof dannye === "string" ? `<base href="${dannye}">` : ""}<script>window.POKAZ_VETKA=${JSON.stringify({ imya: vetka, isklyucheniya: iskl })};</script>\n` : "";
   const i18n = vTeg(JSON.stringify(JSON.parse(c.i18n)));
   const prod = boevoj ? `<script>window.POKAZ_PROD=${JSON.stringify({ lang: boevoj.lang === "en" ? "en" : "ru" })};</script>\n` : "";
   return `<!doctype html>
@@ -24,13 +26,14 @@ export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }, vetka?: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+${vk}\
 <title>remlab — квартира в 3D</title>
 <style>
 ${vTeg(c.css)}</style>
 </head>
 <body>
 ${c.telo}<script>window.POKAZ_I18N=${i18n};</script>
-${prod}${vk}<script>
+${prod}<script>
 ${vTeg(c.skript)}</script>
 </body>
 </html>

@@ -667,17 +667,33 @@ describe("слой показа /try", () => {
 
   it("ветка «классифайды»: та же оболочка из той же сборки, отличается ТОЛЬКО строкой признака с исключениями; без риелтора (TG 5777/5778/5782)", () => {
     const osnova = obolochka(c), vetka = obolochka(c, undefined, "klassifajdy");
-    const stroka = vetka.split("\n").filter((l) => l.startsWith("<script>window.POKAZ_VETKA="));
+    const stroka = vetka.split("\n").filter((l) => l.includes("window.POKAZ_VETKA="));
     expect(stroka).toHaveLength(1);
-    expect(JSON.parse(stroka[0]!.slice("<script>window.POKAZ_VETKA=".length, -";</script>".length))).toEqual({ imya: "klassifajdy", isklyucheniya: { bez_rieltora: true } });
+    const priznak = stroka[0]!.slice(stroka[0]!.indexOf("window.POKAZ_VETKA=") + "window.POKAZ_VETKA=".length, -";</script>".length);
+    expect(JSON.parse(priznak)).toEqual({ imya: "klassifajdy", isklyucheniya: { bez_rieltora: true, dannye_iz: "/test/try-pokaz/" } });
     expect(vetka.replace(`${stroka[0]!}\n`, "")).toBe(osnova);                 // md5 основной и ветки расходятся только на эту строку
     expect(osnova).not.toContain("POKAZ_VETKA=");
     expect(() => obolochka(c, undefined, "net-takoj")).toThrow();
     // каждое исключение из списка ветки обязано иметь правило: класс vk-<имя> на <html> ставит скрипт, прячет/меняет — стиль
     expect(c.skript).toContain("classList.add('vk-' + k.replace(/_/g, '-'))");
-    for (const isk of new Set(Object.values(c.vetki!).flatMap((v) => Object.keys(v)))) expect(c.css, isk).toContain(`.vk-${isk.replace(/_/g, "-")}`);
+    for (const isk of new Set(Object.values(c.vetki!).flatMap((v) => Object.entries(v).filter(([, z]) => z === true).map(([k]) => k)))) expect(c.css, isk).toContain(`.vk-${isk.replace(/_/g, "-")}`);
     expect(c.css).toMatch(/\.vk-bez-rieltora \.face,\.vk-bez-rieltora \.card\{display:none!important\}/);
     expect(JSON.parse(readFileSync("tools/etazhi-stranica/pokaz-sloy.json", "utf8")).vetki).toEqual(c.vetki);   // слой боевого тура знает ветки тоже
+  });
+
+  it("ветка «классифайды»: данные, тур и снимки — из папки основной (<base> на абсолютный путь), своей папке только index.html; обновляется автоматом (TG 5778)", () => {
+    const vetka = obolochka(c, undefined, "klassifajdy"), osnova = obolochka(c);
+    const golova = (s: string) => s.slice(0, s.indexOf("</head>"));
+    expect(golova(vetka)).toContain('<base href="/test/try-pokaz/">');                 // fetch('pokaz.json'), картинки и т/ идут в /test/try-pokaz/
+    expect(osnova).not.toContain("<base");
+    expect(vetka.indexOf("<base")).toBeLessThan(vetka.indexOf("<style>"));              // раньше любого адреса страницы
+    expect(c.skript).toContain("new URL('t/', document.baseURI)");                     // рамка 3D — тоже по <base>, а не по адресу страницы
+    expect(c.skript).not.toContain("new URL('t/', location.href)");
+    expect(c.skript).toContain("rel('data', 'pokaz.json')");                           // данные — относительным адресом, значит по <base>
+    for (const плохой of ["../x/", "http://x/", "test/x/", "/test/x"]) {
+      expect(() => obolochka({ ...c, vetki: { x: { dannye_iz: плохой } } }, undefined, "x"), плохой).toThrow();
+    }
+    expect(obolochka({ ...c, vetki: { x: { bez_rieltora: true } } }, undefined, "x")).not.toContain("<base");   // мутация: нет dannye_iz — базы нет, и тест выше это бы увидел
   });
 
   it("замена: кнопка «Заменить в интерьере»; окно подбора встаёт на место правой панели (ПК) или на весь экран (телефон), закрыли — рамка возвращается (TG 5703)", () => {
