@@ -78,6 +78,19 @@ def test_sdvig_pochti_chernaya_seraya_dohodit_do_foto():
     assert abs(sh[0] - 33) < 1e-6 and 'светлота' not in fl
 
 
+# ───────────── Р1: цель — светлые места самой части, а не самая светлая сторона (16.12, T-20261216-cvet-fix) ─────────────
+def test_cel_iz_chastej_srednee_s_vesom_tochek():
+    T, M = S.cel_iz_chastej([(_lab(30, 0, 0), _lab(20, 0, 0), 3000), (_lab(60, 10, 0), _lab(50, 10, 0), 1000)])
+    assert np.allclose(T, [37.5, 2.5, 0]) and np.allclose(M, [27.5, 2.5, 0])
+
+
+def test_cel_shkaf_cel_po_storone_60_a_na_chasti_32_ne_krasit():
+    ust, razhod = S.cel_ustojchiva(_lab(31.9, 0, 0), _lab(60.9, 0, 0))              # шкаф 576403: цель по стороне 60,9, светлые места части на фото 31,9
+    assert not ust and abs(razhod - 29.0) < 1e-6
+    ust, razhod = S.cel_ustojchiva(_lab(45.3, 0, 0), _lab(47.0, 0, 0))              # обычное расхождение стороны и части — красим
+    assert ust and razhod < S.DEFAULTS['cel_razhod']
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}

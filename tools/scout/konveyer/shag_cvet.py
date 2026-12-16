@@ -46,6 +46,7 @@ DEFAULTS = {
     'dl_max': 16.0,         # сдвиг светлоты материала вниз не больше (как у color_fidelity)
     'dl_max_vverh': 40.0,   # вверх — до 40, как `sdvig_l_rovnaya` пути по главному цвету: генератор красит серое почти чёрным, нужно 20–36 (13.12, 15.12)
     'ab_max': 30.0,         # и сдвиг a*, b*
+    'cel_razhod': 15.0,     # Р1: цель по частям и цель по стороне расходятся больше этого L — «цель неустойчива», шаг не красит (ne_provereno)
     'min_px': 120,          # меньше точек части в кадре — «не проверено»
     'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
     'own_area_small': 0.0015,  # ножки, ручки, планки — свои зоны, порог ниже
@@ -149,6 +150,20 @@ def ogranichit_sdvig(target, model, P: dict | None = None) -> tuple[np.ndarray, 
                 tab = np.array([np.cos(hh), np.sin(hh)]) * ct
                 flags.append('тон %d°' % int(P['hue_max_deg']))
     return np.array([dl, tab[0] - m[1], tab[1] - m[2]]), flags
+
+
+def cel_iz_chastej(rows) -> tuple[np.ndarray, np.ndarray]:
+    """Р1: цель и цвет модели материала — по светлым местам САМИХ частей в том же кадре, что и мерка (а не по самой светлой стороне, где цель и мерка расходились:
+    шкаф: цель 60,9 при светлых местах части на фото 31,9). rows — [(фото_Lab, модель_Lab, точек)] по измеренным частям материала → (цель, модель): среднее с весом «точек»."""
+    w = np.array([max(float(r[2]), 1.0) for r in rows])
+    return (np.average(np.array([r[0] for r in rows], float), axis=0, weights=w), np.average(np.array([r[1] for r in rows], float), axis=0, weights=w))
+
+
+def cel_ustojchiva(cel_chasti, cel_storony, P: dict | None = None) -> tuple[bool, float]:
+    """Р1: цель по частям и цель по стороне — один и тот же цвет? Расхождение по светлоте больше `cel_razhod` — цель неустойчива: шаг не красит, пишет ne_provereno. → (устойчива, расхождение L)."""
+    P = {**DEFAULTS, **(P or {})}
+    d = abs(float(cel_chasti[0]) - float(cel_storony[0]))
+    return d <= P['cel_razhod'], d
 
 
 def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
@@ -570,6 +585,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     pre = merka_vseh(fa)                       # мерка модели ДО сдвига: часть уже в мерке — не трогаем (подбор по самой освещённой стороне иначе ломает тёмное с тенями — Кела 216007)
     sf = np.zeros((H, Wd, 3), np.float32)
     mat_rep = []
+    neust: dict = {}                                     # часть → причина «цель неустойчива» (Р1): не красим, в отчёте «не проверено»
     metall_tov = NZ.metall(j, binc, tex.shape[:2])
     for ps in gm['группы']:
         ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
@@ -579,20 +595,34 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
             row.update({'сдвиг': [0.0, 0.0, 0.0], 'почему': 'модель уже в мерке до сдвига — без сдвига', 'до_сдвига': {nmx[p]: {k_: pre[p].get(k_) for k_ in ('ΔL', 'ΔE')} for p in ps if pre[p]['статус'] == 'ok'}})
             mat_rep.append(row)
             continue
-        if not ents:
+        izm = [(pre[p]['фото_Lab'], pre[p]['модель_Lab'], pre[p]['точек']) for p in ps if pre[p].get('фото_Lab')]
+        if not ents and not izm:
             row.update({'сдвиг': None, 'почему': 'нет хорошо видимых точек на фото — без сдвига'})
             mat_rep.append(row)
             continue
-        cand = [k_ for k_ in ents if k_[1] in P['side_vertical']] or list(ents)
-        kl = max(cand, key=lambda k_: ents[k_][0][0])           # самая освещённая вертикальная сторона
-        T, mdl, _w = ents[kl]
+        kl = None
+        if ents:
+            cand = [k_ for k_ in ents if k_[1] in P['side_vertical']] or list(ents)
+            kl = max(cand, key=lambda k_: ents[k_][0][0])       # самая освещённая вертикальная сторона — теперь только для сверки цели
+        if izm:                                                 # Р1: цель — светлые места самих частей в кадре мерки
+            T, mdl = cel_iz_chastej(izm)
+            if kl is not None:
+                ust, razhod = cel_ustojchiva(T, ents[kl][0], P)
+                if not ust:
+                    prich = f'цель неустойчива: по частям L {T[0]:.1f}, по стороне L {ents[kl][0][0]:.1f} (расхождение {razhod:.1f} > {P["cel_razhod"]:g})'
+                    row.update({'сдвиг': None, 'почему': prich, 'цель_неустойчива': True, 'цель_Lab': [round(float(x), 1) for x in T], 'цель_по_стороне_Lab': [round(float(x), 1) for x in ents[kl][0]]})
+                    neust.update({p: prich for p in ps})
+                    mat_rep.append(row)
+                    continue
+        else:                                                   # у частей нет измерения, есть только стороны — как прежде
+            T, mdl, _w = ents[kl]
         sh, flags = ogranichit_sdvig(T, mdl, P)
         for p in ps:                                      # только точки своего материала: кромка другого цвета внутри метки части остаётся как есть
             sel = atlas_t == p
             if sel.any():
                 sf[sel] = sh * NZ.ves_svoego(tex_lab[sel], np.asarray(mdl))[:, None]     # свой — тот цвет, по которому сдвиг и посчитан
                 sf[NZ.detal(metall_tov, sel)] = 0.0       # мелкий металл внутри части — своего цвета
-        row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])], 'обрезано': flags})
+        row.update({'цель_Lab': [round(float(x), 1) for x in T], 'модель_Lab': [round(float(x), 1) for x in mdl], 'сдвиг': [round(float(x), 1) for x in sh], 'сторона': [int(kl[0]), int(kl[1])] if kl is not None else None, 'цель_из': 'частей' if izm else 'сторон', 'обрезано': flags})
         mat_rep.append(row)
     new_tex = np.round(CF.lab_to_rgb(tex_lab + sf)[0]).astype(np.uint8)
     nj, nb = A.swap_texture(j, binc, CF.texture_png(new_tex))
@@ -609,7 +639,14 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         tur_rep, tur_oshibka = merka_vseh(kadry=kadry[:-1], pered=(kadry[-1], msk_p, idm_p - 1)), ''
     except Exception as e:  # noqa: BLE001 — сбой съёмки ≠ брак товара
         tur_rep, tur_oshibka = None, f'{type(e).__name__}: {str(e)[:160]}'
+    for rep_ in (bez_sveta, tur_rep):                          # Р1: часть, которую не красили из-за неустойчивой цели, — «не проверено», не «прошла» и не «брак»
+        for p, prich in neust.items():
+            if rep_ is not None and rep_[p]['статус'] != 'ne_provereno':
+                rep_[p] = {'имя': nmx[p], 'доля': round(share[p], 4), 'статус': 'ne_provereno', 'почему': prich}
     status, why, nums = itog_shaga_tura(tur_rep, tur_oshibka, dict(enumerate(share)), pc, P, bez_sveta=bez_sveta)
+    if neust:
+        nums['cel_neustojchiva'] = sorted({nmx[p] for p in neust})
+        nums.setdefault('ne_izmereno', []).append('цель неустойчива (по частям и по стороне разные): ' + ', '.join(sorted({nmx[p] for p in neust})))
     from tools.scout.konveyer import risunok as RS
     nums['risunok'] = RS.nablyudenie(vs[0]['pr'], vs[0]['pm'], vs[0]['img'], vs[0]['msk'])          # только число, статус не меняет
     return {'статус': status, 'причина': why, 'числа': nums, 'части': [(tur_rep or bez_sveta)[p] for p in range(NP)], 'части_без_света': [bez_sveta[p] for p in range(NP)],
