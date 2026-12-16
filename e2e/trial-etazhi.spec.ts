@@ -39,8 +39,8 @@ async function upload(page: Page, withOwner = true): Promise<{ id: string; k: st
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru${withOwner ? `&o=${OWN}` : ""}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-E.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
-  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
-  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.getByTestId("try-listing").evaluate((el, v) => { (el as HTMLInputElement).value = v; }, BEZ_RAZMEROV);
+  await page.locator("form").getByRole("button", { name: "Построить 3D" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=ru${withOwner ? `&o=${OWN}` : ""}$`), { timeout: 15_000 });
   const u = new URL(page.url());
   return { id: u.pathname.split("/").pop()!, k: u.searchParams.get("k")! };
@@ -390,8 +390,8 @@ test("С4: окна и двери — лист и план в одном мас�
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
-  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
-  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.getByTestId("try-listing").evaluate((el, v) => { (el as HTMLInputElement).value = v; }, BEZ_RAZMEROV);
+  await page.locator("form").getByRole("button", { name: "Построить 3D" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
   const u = new URL(page.url());
   const id = u.pathname.split("/").pop()!;
@@ -681,8 +681,8 @@ test("Наложение: лист и план в одном svg, ползуно
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
-  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
-  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.getByTestId("try-listing").evaluate((el, v) => { (el as HTMLInputElement).value = v; }, BEZ_RAZMEROV);
+  await page.locator("form").getByRole("button", { name: "Построить 3D" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const lease = await claim(request, id);
@@ -735,8 +735,8 @@ test("Наложение: sheet.h в итоге → план на страниц
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
   await page.goto(`${BASE}/try?lang=ru&o=${OWN}`);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-S4.jpg", mimeType: "image/jpeg", buffer: await fs.readFile(S4_SHEET) });
-  await page.getByTestId("try-listing").fill(BEZ_RAZMEROV);
-  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.getByTestId("try-listing").evaluate((el, v) => { (el as HTMLInputElement).value = v; }, BEZ_RAZMEROV);
+  await page.locator("form").getByRole("button", { name: "Построить 3D" }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=`), { timeout: 15_000 });
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const lease = await claim(request, id);

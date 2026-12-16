@@ -45,6 +45,13 @@ describe("язык в адресе", () => {
     expect(tourHref("AbC_-1", "ru")).toBe("/try/AbC_-1/tour?lang=ru");
     expect(tourHref("AbC_-1", "en")).toBe("/try/AbC_-1/tour?lang=en");
   });
+
+  it("тур с вкладкой «Планировка» — ключ правки остаётся, вкладка идёт последней; без вкладки адрес прежний", () => {
+    const k = "A".repeat(22);
+    expect(tourHref("AbC_-1", "ru", k, "plan")).toBe(`/try/AbC_-1/tour?lang=ru&k=${k}&vkladka=plan`);
+    expect(tourHref("AbC_-1", "en", null, "plan")).toBe("/try/AbC_-1/tour?lang=en&vkladka=plan");
+    expect(tourHref("AbC_-1", "en", k)).toBe(`/try/AbC_-1/tour?lang=en&k=${k}`);
+  });
 });
 
 describe("словари", () => {

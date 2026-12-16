@@ -38,8 +38,9 @@ export function withLang(href: string, lang: TrialLang): string {
 /** `k` — ключ правки агента (Р1): только в его ссылке, кривой не переносим; ссылка покупателя строится без него. */
 /** Без косой перед `?` (T-20261111-23): сервер отвечал на `/tour/` переходом 308 на `/tour` — лишние ~0,3 с на телефоне; относительные
  *  адреса страницы чинит первый скрипт тура (`tour-page.ts:injectTour`, `history.replaceState` с косой) — как и после перехода. */
-export const tourHref = (id: string, lang: TrialLang, k?: string | null): string =>
-  `/try/${encodeURIComponent(id)}/tour?lang=${lang}${k && /^[A-Za-z0-9_-]{22}$/.test(k) ? `&k=${k}` : ""}`;
+/** `tab` — вкладка страницы тура при открытии (`?vkladka=`, её читает оболочка `tools/etazhi-stranica/pokaz-obolochka.js`); без неё — «Фото». */
+export const tourHref = (id: string, lang: TrialLang, k?: string | null, tab?: "plan"): string =>
+  `/try/${encodeURIComponent(id)}/tour?lang=${lang}${k && /^[A-Za-z0-9_-]{22}$/.test(k) ? `&k=${k}` : ""}${tab ? `&vkladka=${tab}` : ""}`;
 
 /** Русское число: 1 комната, 2 комнаты, 5 комнат. */
 export function ruPlural(n: number, one: string, few: string, many: string): string {
@@ -56,14 +57,12 @@ const en = {
     jobTitle: "Your tour · RemLab for Agents",
   },
   shell: {
-    how: "How it works", faq: "FAQ", example: "Example", beta: "© 2026 RemLab · Beta", privacy: "Privacy", contact: "Contact",
+    beta: "© 2026 RemLab · Beta", privacy: "Privacy", contact: "Contact",
     langLabel: "Language",
   },
   form: {
     drop: "Drop your floor plan here", kinds: "PDF or photo", choose: "choose a file", chooseOther: "choose another file",
-    sizesSummary: "Flat area and room sizes", required: "required: at least the total area",   // обязательно (TG 2725)
-    sizesLabel: "Room sizes from the listing", sizesPlaceholder: "e.g. total 45 m², living room 4.8 m × 3.6 m",
-    upload: "Upload a floor plan", uploading: "Uploading…", example: "See an example", mb: "MB", kb: "KB",
+    upload: "Build 3D", uploading: "Uploading…", mb: "MB", kb: "KB",
   },
   wait: {
     title: "Getting your tour ready", timerLabel: "System working time", timerCap: "system time", progressLabel: "Progress",
@@ -175,14 +174,12 @@ const ru: TrialText = {
     jobTitle: "Ваш тур · RemLab для агентов",
   },
   shell: {
-    how: "Как это работает", faq: "Вопросы", example: "Пример", beta: "© 2026 RemLab · Бета", privacy: "Конфиденциальность", contact: "Контакты",
+    beta: "© 2026 RemLab · Бета", privacy: "Конфиденциальность", contact: "Контакты",
     langLabel: "Язык",
   },
   form: {
-    drop: "Перетащите сюда план квартиры", kinds: "PDF или фото", choose: "выбрать файл", chooseOther: "выбрать другой файл",
-    sizesSummary: "Площадь квартиры и размеры комнат", required: "обязательно: хотя бы общая площадь",
-    sizesLabel: "Размеры комнат из объявления", sizesPlaceholder: "например, общая 45 м², гостиная 4,8 м × 3,6 м",
-    upload: "Загрузить план", uploading: "Загружаем…", example: "Посмотреть пример", mb: "МБ", kb: "КБ",
+    drop: "Перетащите план сюда", kinds: "PDF или фото", choose: "выбрать файл", chooseOther: "выбрать другой файл",
+    upload: "Построить 3D", uploading: "Загружаем…", mb: "МБ", kb: "КБ",
   },
   wait: {
     title: "Готовим ваш тур", timerLabel: "Время работы системы", timerCap: "работа системы", progressLabel: "Ход работы",

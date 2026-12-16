@@ -1,7 +1,7 @@
 // Оболочка страниц пробы `/try*` (план agent-trial-01, T-C; два языка — agent-trial-08, П): шапка и подвал лендинга
 // (макет v3-en-final, TG 420) вместо сквозных русских (`components/SiteHeader.tsx`, подвал `app/layout.tsx`) — их скрываем
-// стилем страницы, как `app/flat/page.tsx`. Ссылки шапки ведут на блоки `/try` и со страницы задания `/try/<id>`; язык
-// держится в `?lang=`. Переключатель «Русский · English» — в подвале, как у `/demo` (владелец 16.10: внизу, мелко).
+// стилем страницы, как `app/flat/page.tsx`. Язык держится в `?lang=`. Переключатель «Русский · English» — в шапке справа
+// (макет «просто», владелец TG 5804, 16.12.2026; до того был в подвале, как у `/demo`). `fill` — экран одной страницей по центру (`/try`).
 
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -17,9 +17,9 @@ const savedLangJs = (current: TrialLang) =>
   `(function(){try{var s=localStorage.getItem(${JSON.stringify(LANG_KEY)});if((s==="ru"||s==="en")&&s!==${JSON.stringify(current)}){` +
   `var u=new URL(location.href);u.searchParams.set("lang",s);location.replace(u.toString());}}catch(e){}})();`;
 
-type Props = { lang: TrialLang; explicit: boolean; path: string; children: ReactNode };
+type Props = { lang: TrialLang; explicit: boolean; path: string; children: ReactNode; fill?: boolean };
 
-export function TryShell({ lang, explicit, path, children }: Props) {
+export function TryShell({ lang, explicit, path, children, fill }: Props) {
   const t = textOf(lang).shell;
   const home = withLang("/try", lang);
   return (
@@ -29,20 +29,15 @@ export function TryShell({ lang, explicit, path, children }: Props) {
       <header className={l.header}>
         <div className={l.wrap}>
           <Link className={l.logo} href={home}><i>R</i>RemLab</Link>
-          <nav className={l.nav}>
-            <Link className={l.navLink} href={`${home}#how`}>{t.how}</Link>
-            <Link className={l.navLink} href={`${home}#faq`}>{t.faq}</Link>
-            <Link className={`${l.btn} ${l.btnSecondary}`} href={`${home}#example`}>{t.example}</Link>
-          </nav>
+          <LangSwitch lang={lang} path={path} label={t.langLabel} />
         </div>
       </header>
-      <main>{children}</main>
+      <main className={fill ? l.mainFill : undefined}>{children}</main>
       <footer className={l.footer}>
         <div className={l.wrap}>
           <span>{t.beta}</span>
           {/* Контактного адреса в проекте нет (`lib/legal/texts.ts` — {{privacy e-mail}}): «Contact» ведёт на «Who we are». */}
           <span><Link href={`/privacy?lang=${lang}`}>{t.privacy}</Link> · <Link href={`/privacy?lang=${lang}`}>{t.contact}</Link></span>
-          <LangSwitch lang={lang} path={path} label={t.langLabel} />
         </div>
       </footer>
     </div>

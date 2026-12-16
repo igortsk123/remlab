@@ -64,7 +64,7 @@ async function claim(api: APIRequestContext): Promise<Claimed> {
 }
 
 async function toTable(page: Page, api: APIRequestContext, doc: unknown): Promise<string | null> {
-  await page.locator("form").getByRole("button", { name: "Загрузить план" }).click();
+  await page.locator("form").getByRole("button", { name: "Построить 3D" }).click();
   await page.waitForURL(/\/try\/[A-Za-z0-9_-]{22}\?k=/, { timeout: 15_000 });
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const a = await claim(api);
@@ -82,15 +82,11 @@ test("имя voronezh-9786631.jpeg → ссылка в поле → «Взято
   const file = page.locator('input[type="file"]');
   const field = page.getByTestId("try-listing");
   await file.setInputFiles({ name: "voronezh-9786631.jpeg", mimeType: "image/jpeg", buffer: jpeg });
-  await expect(field).toBeVisible();                                                // поле раскрыто и на телефоне — ссылку видно
+  await expect(field).toHaveAttribute("type", "hidden");                            // поля на экране нет (владелец TG 5804): ссылка лежит в скрытом поле
   await expect(field).toHaveValue(LINK);
   await snap(page, "imya-ssylka-v-pole");
   await file.setInputFiles({ name: "plan-K.jpeg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(field).toHaveValue("");                                              // другой файл — нашу ссылку убрали
-  await field.fill("кухня 9 м²");
-  await file.setInputFiles({ name: "voronezh-9786631.jpeg", mimeType: "image/jpeg", buffer: jpeg });
-  await expect(field).toHaveValue("кухня 9 м²");                                    // текст человека не трогаем
-  await field.fill("");
   await file.setInputFiles({ name: "voronezh-9786631.jpeg", mimeType: "image/jpeg", buffer: jpeg });
   await expect(field).toHaveValue(LINK);
 
@@ -115,7 +111,7 @@ test("−контроль: файл не из нашего сбора — пол
   await page.goto(`${BASE}/try?lang=ru`);
   await page.locator('input[type="file"]').setInputFiles({ name: "IMG-20261129.jpeg", mimeType: "image/jpeg", buffer: await fs.readFile(SHEET) });
   await expect(page.getByTestId("try-listing")).toHaveValue("");
-  await page.getByTestId("try-listing").fill("без размеров");               // текст обязателен (TG 2725): человек пишет своё — не ссылка
+  await page.getByTestId("try-listing").evaluate((el, v) => { (el as HTMLInputElement).value = v; }, "без размеров");               // человек поля не видит; значение задаём как «свой текст», не ссылка
   expect(await toTable(page, request, DOC)).toBe("без размеров");
   await expect(page.getByTestId("trial-komnaty").getByLabel(DOC.total.name)).toHaveValue("87,5");
   await expect(page.getByTestId("komnaty-sajt")).toHaveCount(0);

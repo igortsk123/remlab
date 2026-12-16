@@ -36,13 +36,15 @@ test.afterAll(async () => { await pg?.end(); });
 /** Свой адрес на тест: лимит загрузок (3 за 10 мин с адреса) не копится между тестами и повторами. */
 const ip = () => `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 const UP = {
-  en: { h1: "Turn a floor plan into a furnished 3D tour in minutes", sizes: "Room sizes from the listing",
-    open: "Flat area and room sizes", button: "Upload a floor plan" },
-  ru: { h1: "План квартиры — в 3D\u2011тур с мебелью за несколько минут", sizes: "Размеры комнат из объявления",
-    open: "Площадь квартиры и размеры комнат", button: "Загрузить план" },
+  en: { h1: "Your floor plan in 3D in minutes", button: "Build 3D" },
+  ru: { h1: "Ваш план в 3D за минуты", button: "Построить 3D" },
 };
-/** Текст к плану обязателен (TG 2725): там, где раньше грузили без текста, — текст без чисел (ни площади, ни размеров: ветки «размеров нет» те же). */
+/** Поля площади на экране нет (владелец TG 5804): текст к плану кладём в скрытое поле `listing` — как это делает имя файла Этажей. Тесты, которым нужны
+ *  размеры или «текст без чисел» (ветки «размеров нет» те же), задают их так же. */
 const BEZ_RAZMEROV = "без размеров";
+/** Скрытое поле `listing` формы /try (на экране его нет): значение — как если бы его вписало имя файла. */
+export const setListing = (page: Page, v: string) =>
+  page.getByTestId("try-listing").evaluate((el, x) => { (el as HTMLInputElement).value = x; }, v);
 async function upload(page: Page, listing = "Lounge 3.77 x 4.20 m", lang: "en" | "ru" = "en"): Promise<string> {
   const t = UP[lang];
   await page.setExtraHTTPHeaders({ "x-forwarded-for": ip() });
@@ -50,10 +52,8 @@ async function upload(page: Page, listing = "Lounge 3.77 x 4.20 m", lang: "en" |
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.h1);
   await page.locator('input[type="file"]').setInputFiles({ name: "plan-D.png", mimeType: "image/png", buffer: PNG });
   await expect(page.getByText("plan-D.png")).toBeVisible();
-  const sizes = page.getByLabel(t.sizes);
-  await expect(sizes).toBeVisible();                                       // текст обязателен (TG 2725) — поле раскрыто на любом экране
-  await expect(page.locator("form summary")).toContainText(t.open);
-  await sizes.fill(listing);
+  await expect(page.getByLabel(/room sizes|размеры комнат/i)).toHaveCount(0); // поля площади на экране нет
+  await setListing(page, listing);
   await page.locator("form").getByRole("button", { name: t.button }).click();
   await page.waitForURL(new RegExp(`/try/[A-Za-z0-9_-]{22}\\?k=[A-Za-z0-9_-]{22}&lang=${lang}$`), { timeout: 15_000 }); // язык и ключ агента (Р1) идут дальше
   return new URL(page.url()).pathname.split("/").pop()!;
@@ -91,9 +91,9 @@ async function publish(api: APIRequestContext, lease: { id: string; attempt: num
 }
 
 // Next срезает косую в конце (`/tour/` → `/tour`); страница тура возвращает её сама (ветка worktree-demo-template, `injectTour`)
-const tourUrl = (id: string, lang: string) => new RegExp(`/try/${id}/tour/?\\?lang=${lang}&k=[A-Za-z0-9_-]{22}$`);
+const tourUrl = (id: string, lang: string) => new RegExp(`/try/${id}/tour/?\\?lang=${lang}&k=[A-Za-z0-9_-]{22}(&vkladka=plan)?$`);
 // ссылка «Посмотреть планировку» у агента несёт его ключ правки (`tourHref`, Р1); без косой перед `?` — без перехода 308 (T-20261111-23)
-const tourHrefRe = (id: string, lang: string) => new RegExp(`^/try/${id}/tour\\?lang=${lang}&k=[A-Za-z0-9_-]{22}$`);
+const tourHrefRe = (id: string, lang: string) => new RegExp(`^/try/${id}/tour\\?lang=${lang}&k=[A-Za-z0-9_-]{22}&vkladka=plan$`); // сразу вкладка «Планировка»
 
 test("загрузка → задание в базе → шаги → готово → переход в тур", async ({ page, request }) => {
   const id = await upload(page);
@@ -317,16 +317,29 @@ test("машина не на связи → «busy right now», задание �
   await pg`update trial_jobs set status = 'cancelled', finished_at = now() where id = ${id}`;
 });
 
-test("лендинг: тексты макета, «See an example» ведёт к примеру, образец ожидания не нажимается", async ({ page }) => {
-  await page.goto(`${TRIAL_BASE}/try`);
-  await expect(page.getByRole("heading", { name: "What you get for each listing" })).toBeAttached();
-  await page.locator("form").getByRole("link", { name: "See an example" }).click();
-  await expect(page).toHaveURL(/\/try#example$/);
-  await expect(page.locator("#example")).toBeInViewport();
-  await expect(page.locator("#waiting [inert]")).toHaveCount(1); // почта в образце — картинка, не поле
-  await page.locator("form").getByRole("button", { name: "Upload a floor plan" }).click(); // без файла — подсказка, не запрос
-  await expect(page.locator("form").getByRole("alert")).toHaveText("Please choose a floor plan file first.");
-});
+// Экран /try — макет «просто» (владелец TG 5804, 16.12.2026): заголовок, фраза, загрузка, «Построить 3D», пример, «Как это работает».
+// Без поля площади, без длинного лендинга, без длинного тире в видимых текстах; на телефоне и на ПК — без прокрутки.
+for (const lang of ["en", "ru"] as const) {
+  test(`экран /try: один экран без прокрутки, без поля площади и длинного тире (${lang})`, async ({ page }) => {
+    const url = lang === "en" ? `${TRIAL_BASE}/try` : `${TRIAL_BASE}/try?lang=ru`;
+    for (const vp of [{ width: 375, height: 667 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(vp);
+      await page.goto(url);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(UP[lang].h1);
+      await expect(page.locator("textarea")).toHaveCount(0);                                  // поля площади на экране нет
+      await expect(page.getByTestId("try-listing")).toHaveAttribute("type", "hidden");        // только для ссылки из имени файла
+      for (const id of ["#how", "#faq", "#example", "#waiting"]) await expect(page.locator(id)).toHaveCount(0); // длинного лендинга нет
+      const scroll = await page.evaluate(() => ({ h: document.documentElement.scrollHeight, w: window.innerHeight }));
+      expect(scroll.h, `${vp.width}×${vp.height}: страница выше экрана`).toBeLessThanOrEqual(scroll.w);
+      expect(await page.locator("body").innerText(), "длинное тире на экране").not.toContain("—");
+    }
+    await page.getByTestId("try-how").getByText(lang === "en" ? "How it works" : "Как это работает").click(); // «Как это работает» раскрывается
+    await expect(page.getByTestId("try-how").getByRole("listitem")).toHaveCount(4);
+    await expect(page.getByTestId("try-example")).toHaveAttribute("href", `/test/try-pokaz/?lang=${lang}`);
+    await page.locator("form").getByRole("button", { name: UP[lang].button }).click();         // без файла — подсказка, не запрос
+    await expect(page.locator("form").getByRole("alert")).toHaveText(lang === "en" ? "Please choose a floor plan file first." : "Сначала выберите файл с планом.");
+  });
+}
 
 // Текст к плану НЕ обязателен (владелец TG 5804, 16.12; до этого — обязателен, TG 2725): ручка принимает план без текста и с пробелами
 test("текст не обязателен: загрузка без площади и с пробелами — 201, задание создано (правило — lib/trial/listing-rule.ts)", async ({ request }) => {
@@ -338,6 +351,8 @@ test("текст не обязателен: загрузка без площад
     expect(r.status(), await r.text()).toBe(201);
     expect(((await r.json()) as { url?: string }).url).toMatch(/^\/try\/[A-Za-z0-9_-]{22}/);
   }
+  // созданные задания никто не ведёт — убираем из очереди, иначе воркер следующего теста возьмёт чужое
+  await pg`update trial_jobs set status = 'cancelled', finished_at = now(), lease_until = null where status in ('queued', 'running')`;
 });
 
 test("ключ ссылки неизвестен → «We can't find this tour»", async ({ page }) => {
@@ -359,7 +374,7 @@ test("язык: браузер → переключатель → сохранё
   await sw.getByRole("link", { name: "English" }).click();
   await page.waitForURL(/\/try\?lang=en$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(UP.en.h1);
-  await expect(page.getByRole("banner").getByRole("link", { name: "Example" })).toHaveAttribute("href", "/try?lang=en#example");
+  await expect(page.getByRole("banner").getByTestId("trial-lang")).toBeVisible();                       // язык — в шапке справа
   // снова без языка в адресе: браузер русский, но человек выбрал English — открывается English
   await page.goto(`${TRIAL_BASE}/try`);
   await page.waitForURL(/\/try\?lang=en$/);
