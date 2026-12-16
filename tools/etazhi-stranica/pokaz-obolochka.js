@@ -56,7 +56,7 @@ const vStsenu = msg => gotovo && $('d3').contentWindow.postMessage(msg, location
 function zamenit3d(x) {                                    // то же в 3D; выбор помним и повторяем, если страницу 3D загрузили заново
   const m = {type: 'zamena', komnata: room().id, tip: x.tip, msid: x.msid};
   if (!m.msid) return;
-  S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m);
+  S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m); menyal(m.komnata);
 }
 const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id);
 const tabs = () => PROD && !vseFoto().length ? ['interyer', 'plan', 'tur'] : ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
@@ -109,9 +109,22 @@ function podskazkaMesto() {                               // над кнопко
   p.style.setProperty('--strela', Math.round(Math.min(Math.max(sered - sleva, 16), p.offsetWidth - 16)) + 'px');
   requestAnimationFrame(podskazkaMesto);
 }
+// ЧТО КОМНАТУ МЕНЯЛИ (Z6, владелец): замена товара, отделка, правка планировки — после этого 📷 «Сделать фото» появляется; до этого кнопки нет
+const menyali = {}, bazaSostava = {};
+const menyal = id => { if (!id || menyali[id]) return; menyali[id] = true; if (D) snimokUi(); };
+function podskazkaSnimka() {                               // подсказка над кнопкой — один раз за всё время (localStorage), дальше только по ✕/нажатию
+  if (!$('snap').hidden && S.podsk == null && !byloPodskazano()) { S.podsk = true; try { localStorage.setItem(SNIMOK_KLYUCH, '1'); } catch (e) {} }
+  const p = $('podsk'), byla = !p.hidden;
+  p.hidden = !S.podsk || $('snap').hidden;
+  $('podsktext').textContent = t('podsk');
+  if (!p.hidden && !byla) requestAnimationFrame(podskazkaMesto);
+}
 function snimokUi() {
-  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D, кнопка есть, пока нет снимка
-    $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length;
+  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате и пока нет снимка
+    const byla = !$('snap').hidden;
+    $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length || !menyali[room().id];
+    if (byla === $('snap').hidden) Sh.layout();
+    podskazkaSnimka();
     return;
   }
   if (S.tab === 'foto' && !$('empty').hidden) $('empty').textContent = t(fotoTekst());   // фото по заказу делается — вкладка «Фото» не обещает «ещё нет»
@@ -119,11 +132,7 @@ function snimokUi() {
   const bylaKnopka = !$('snap').hidden;
   $('snap').hidden = !est || idet;
   if (bylaKnopka === $('snap').hidden) Sh.layout();    // кнопка появилась или ушла — высота шапки шторки другая
-  if (!$('snap').hidden && S.podsk == null && !byloPodskazano()) { S.podsk = true; try { localStorage.setItem(SNIMOK_KLYUCH, '1'); } catch (e) {} }
-  const p = $('podsk'), byla = !p.hidden;
-  p.hidden = !S.podsk || $('snap').hidden;
-  $('podsktext').textContent = t('podsk');
-  if (!p.hidden && !byla) requestAnimationFrame(podskazkaMesto);
+  podskazkaSnimka();
   $('snimok').hidden = !sn;
   if (!sn) return;
   const zhdat = sn.eta > 60 ? ' · ~' + Math.ceil(sn.eta / 60) + ' ' + t('minut') : sn.pct ? ' ' + Math.round(sn.pct) + '%' : '';
@@ -189,6 +198,7 @@ addEventListener('keydown', e => {
 // «Готово» после правок: сообщение на 2,5 с и кнопка в 3D — в комнату, где изменено больше всего предметов (TG 5742)
 let izmT = 0, izmKom = null;
 function izmPokazat(d) {
+  menyal(d.komnata);                                       // правка планировки — комнату меняли (Z6)
   if (S.tab !== 'plan' || S.ekran === 'rezultat' || !D) return;
   izmKom = d.komnata; $('izmtext').textContent = t('izm'); $('izm3d').textContent = t('izm3d'); $('izmtost').hidden = false;
   clearTimeout(izmT); izmT = setTimeout(() => { $('izmtost').hidden = true; }, 2500);
@@ -324,6 +334,7 @@ function prinyat(d) {                 // товар сменили в самой
     if (!cvet) x.cveta = null;
   }
   S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};
+  menyal(d.komnata);
   draw();
 }
 
@@ -362,7 +373,7 @@ function kZamene() {
 function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
   if (!S.gruppy.length) return el('p', {class: 'none', text: t('nofin')});
   return el('div', {class: 'fin'}, ...S.gruppy.flatMap(g => [el('h4', {text: t(g.kind === 'walls' ? 'steny' : 'pol')}), ...g.variants.map(v => el('button', {'aria-pressed': String((S.otd[g.id] || g.vybrano) === v.id),
-    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); draw(); }},
+    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id); draw(); }},
     v.img ? el('img', {src: v.img, alt: ''}) : el('i', {style: /^#[0-9a-f]{3,8}$/i.test(v.hex) ? 'background:' + v.hex : null}), el('span', {text: v.name})))]));
 }
 
@@ -503,6 +514,7 @@ $('prev').onclick = () => go(-1);
 Foto.wire($('pan'), {many: () => vseFoto().length > 1, go, open: vesEkran});
 $('snap').onclick = () => {                 // один снимок того, что сейчас на экране, за одно нажатие
   if (PROD) {                               // боевой тур: «Сделать фото» — та же кнопка, что на странице 3D
+    podskazkaUbrat();
     Sh.set(0);
     if (fotos().length) { S.tab = 'foto'; S.shot = 0; return draw(); }   // снимок комнаты уже есть
     S.tab = 'interyer'; S.snova = true; S.snap = room().id; draw();
@@ -612,6 +624,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку
   const bylo = D ? room().id : q.get('komnata');
   D = K = d;
+  if (PROD) D.komnaty.forEach(k => { const p = items(k).map(x => String(x.msid)).join('|'); if (!p) return; if (!(k.id in bazaSostava)) bazaSostava[k.id] = p; else if (bazaSostava[k.id] !== p) menyal(k.id); });   // боевой тур: товар заменили в окне подбора 3D — состав комнаты не тот, что пришёл первым (Z6)
   const i = D.komnaty.findIndex(x => x.id === bylo);
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
   if (!tabs().includes(S.tab)) S.tab = 'interyer';

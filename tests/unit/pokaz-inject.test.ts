@@ -93,11 +93,20 @@ describe("слой показа /try", () => {
       [{ kom: "r1", msid: "a1" }, [], 0], [null, ["b2"], 0],
     ] as const) {
       let svernuto = 0;
-      new Function("D", "K", "S", "q", "room", "items", "tabs", "draw", "kZamene", "zhdu", "d", `${kod}\nprishli(d);`)(
+      new Function("D", "K", "S", "q", "room", "items", "tabs", "draw", "kZamene", "zhdu", "d", "PROD", "bazaSostava", "menyal", `${kod}\nprishli(d);`)(
         kolonka("a1"), null, { tab: "interyer" }, new URLSearchParams(), () => ({ id: "r1" }),
-        (r: { predmety: unknown[] }) => r.predmety, () => ["interyer"], () => {}, () => { svernuto++; }, zhdu, kolonka(...msid));
+        (r: { predmety: unknown[] }) => r.predmety, () => ["interyer"], () => {}, () => { svernuto++; }, zhdu, kolonka(...msid), false, {}, () => {});
       expect(svernuto).toBe(raz);
     }
+    // Z6: боевой тур — первый состав комнаты запоминаем, другой (товар заменили в окне подбора 3D) = «комнату меняли»; пустой состав базой не считается
+    const menyali: string[] = [], baza: Record<string, string> = {};
+    const prishli = (d: unknown) => new Function("D", "K", "S", "q", "room", "items", "tabs", "draw", "kZamene", "zhdu", "d", "PROD", "bazaSostava", "menyal", `${kod}\nprishli(d);`)(
+      null, null, { tab: "interyer" }, new URLSearchParams(), () => ({ id: "r1" }), (r: { predmety: unknown[] }) => r.predmety, () => ["interyer"], () => {}, () => {}, null, d,
+      true, baza, (id: string) => menyali.push(id));
+    prishli(kolonka()); prishli(kolonka("a1", "b1")); prishli(kolonka("a1", "b1"));
+    expect(menyali).toEqual([]);                      // пустой первый состав и повтор того же — не изменение
+    prishli(kolonka("a1", "b2"));
+    expect(menyali).toEqual(["r1"]);
   });
 
   it("шторка под окном подбора (скрыта) не двигается за экран: запоминает положение, после закрытия перекладывается", () => {
@@ -189,14 +198,14 @@ describe("слой показа /try", () => {
     let risovat = () => {};                       // перерисовка оболочки: в ней и строка хода
     const zakazy: string[] = [], pokazano: string[] = [], zhdut: (() => void)[] = [], otvety = [...(o.otvety ?? [])];
     const api = new Function("$", "q", "K", "D", "S", "Sh", "room", "t", "Foto", "localStorage", "requestAnimationFrame", "innerHeight", "drawView", "setTimeout", "fetch", "PROD", "fotos", "items", "addEventListener",
-      `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat};`)(
+      `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat, menyal, menyali};`)(
       $, new URLSearchParams(o.vkl === false ? "" : "snimok=1"), {}, D, S, { layout: () => {} }, () => ({ id: "living" }), (k: string) => k,
       { zoom: (url: string) => pokazano.push(url) }, { getItem: (k: string) => pamyat[k] ?? null, setItem: (k: string, v: string) => (pamyat[k] = v) },
       () => {}, 667, () => risovat(), (f: () => void) => zhdut.push(f),
       (url: string) => { zakazy.push(url); return Promise.resolve({ json: () => Promise.resolve(otvety.shift()) }); },
       o.boevoy ? {} : null, () => Array(o.boevoy?.snimki ?? 0).fill({}), () => Array(o.boevoy?.predmety ?? 3).fill({}),
       () => {},
-    ) as { snimokUi: () => void; zakazat: (k: string, body: unknown) => void; izm: Record<string, { izm: boolean; mozhno: boolean }>; podskazkaUbrat: () => void };
+    ) as { snimokUi: () => void; zakazat: (k: string, body: unknown) => void; izm: Record<string, { izm: boolean; mozhno: boolean }>; podskazkaUbrat: () => void; menyal: (id: string) => void };
     risovat = () => api.snimokUi();
     const dalshe = async () => { for (let i = 0; i < 4; i++) { await new Promise((ok) => globalThis.setTimeout(ok, 0)); zhdut.splice(0).forEach((f) => f()); } };
     return { api, $, D, S, pamyat, zakazy, pokazano, dalshe };
@@ -227,15 +236,33 @@ describe("слой показа /try", () => {
     for (const l of ["ru", "en"] as const) expect(slovar[l].nofoto).not.toMatch(/Сделать фото|Make a photo|Take a photo|Take photo/i);
   });
 
-  it("боевой тур: 📷 есть сразу, пока у комнаты нет снимка; заказ ведёт сама страница 3D, а не оболочка показа", () => {
+  it("боевой тур: 📷 только после изменений в комнате (и пока у неё нет снимка); подсказка один раз; заказ ведёт сама страница 3D (Z6)", () => {
     for (const [tab, snimki, predmety, net] of [
       ["interyer", 0, 3, false], ["foto", 0, 3, false], ["foto", 1, 3, true], ["plan", 0, 3, true], ["interyer", 0, 0, true],
     ] as const) {
       const x = obolochkaFoto({ vkl: false, boevoy: { snimki, predmety } });
       x.S.tab = tab;
       x.api.snimokUi();
+      expect([tab, "до изменений", x.$("snap").hidden]).toEqual([tab, "до изменений", true]);   // комнату не меняли — кнопки нет нигде
+      x.api.menyal("living");
+      x.api.snimokUi();
       expect([tab, snimki, predmety, x.$("snap").hidden]).toEqual([tab, snimki, predmety, net]);
     }
+    // подсказка — один раз за всё время: первое появление кнопки показывает, повторное (другая комната, вкладка, новая страница) — нет
+    const p = obolochkaFoto({ vkl: false, boevoy: { snimki: 0, predmety: 3 } });
+    p.api.menyal("living");
+    expect([p.$("snap").hidden, p.$("podsk").hidden, p.pamyat.pokaz_podskazka_foto]).toEqual([false, false, "1"]);
+    p.api.podskazkaUbrat(); p.api.snimokUi();
+    expect(p.$("podsk").hidden).toBe(true);
+    const p2 = obolochkaFoto({ vkl: false, video: true, boevoy: { snimki: 0, predmety: 3 } });   // уже подсказывали
+    p2.api.menyal("living");
+    expect([p2.$("snap").hidden, p2.$("podsk").hidden]).toEqual([false, true]);
+    // что считается изменением комнаты: замена товара (оболочка и 3D), отделка, правка планировки — и только это
+    expect(c.skript).toContain("S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m); menyal(m.komnata);");
+    expect(c.skript).toContain("S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};\n  menyal(d.komnata);");
+    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id);");
+    expect(c.skript).toContain("function izmPokazat(d) {\n  menyal(d.komnata);");
+    expect(c.skript).toContain("podskazkaUbrat();\n    Sh.set(0);");
     expect(c.skript).toContain("vStsenu({type: 'foto', komnata: S.snap})");
     expect(c.skript).toContain("if (!PROD && e.data.type === 'zakaz-foto')");
     expect(c.vid).toContain("if (!sdannymi) snimatMozhno();");
