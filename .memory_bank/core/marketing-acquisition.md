@@ -3,13 +3,13 @@ tier: 1
 topic: marketing-acquisition
 scope: Реклама — Яндекс, семантика
 tier2: "../domain/wordstat-semantics.md"
-updated: 2026-11-18
+updated: 2026-12-16
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
 last_verified: 2026-12-09
-review_after: "2026-12-15"
+review_after: "2027-01-15"
 ---
 
 # Marketing / Acquisition — Tier 1 (RU, Яндекс)
@@ -40,5 +40,4 @@ autotargeting не удалить, только обрезать категор�
 **Tier 2:** `../domain/wordstat-semantics.md` (семантика) · `../advertising/campaign_state.md` (кампания).
 
 
-> Срок перепроверки перенесён на 15.12 (сверка кампаний); причина и что устареет —
-> в `../domain/wordstat-semantics.md`. `last_verified` не двигался.
+> Срок перепроверки — 15.01.2027 (трек стоит); причина — в `../domain/wordstat-semantics.md`.

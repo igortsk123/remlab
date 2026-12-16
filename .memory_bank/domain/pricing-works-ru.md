@@ -3,13 +3,13 @@ tier: 2
 topic: pricing-works-ru
 scope: Нормативы стоимости ремонтных работ РФ — медианы Москвы + региональные коэффициенты (для входа Б)
 tier1: ../core/estimate.md
-updated: 2026-11-18
+updated: 2026-12-16
 importance: med
 source: manual
 status: working
 source_of_truth: canonical
 last_verified: 2026-11-18
-review_after: "2026-12-15"
+review_after: "2027-01-15"
 ---
 
 # Стоимость работ РФ — медианы Москвы + регионы (снимок 2026-07-11)
@@ -58,6 +58,6 @@ Caddy/Cloudflare или MaxMind GeoLite2) · расширение видов р�
 
 **Tier 1:** `../core/marketing-acquisition.md` (реклама ведёт на вход Б).
 
-> **Срок перепроверки 02.10 перенесён на 15.12:** медианы — снимок 11.07 по внешним прайсам;
+> **Срок перепроверки перенесён на 15.01.2027 (16.12 сверено: `WORK_RATES_MSK`, `MATERIAL_RATES`, `REGION_K` в `lib/pricing/works.ts` = таблицам выше, `lib/estimate/companions.ts` на месте):** медианы — снимок 11.07 по внешним прайсам;
 > источники прайсов — решение владельца (CLAUDE.md § «Решения человека»), кодом не проверяется.
 > Устареет от инфляции и смены подрядных ставок. `last_verified` НЕ двигался.

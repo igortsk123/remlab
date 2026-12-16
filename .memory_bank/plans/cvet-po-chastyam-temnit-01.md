@@ -2,9 +2,10 @@
 workstream: mesh
 slug: cvet-po-chastyam-temnit-01
 title: Цвет по частям темнит — найти причину и правило на все товары (к1/к4, модели 75)
-status: approved
+status: in_progress
+owner: рабочий 2 (T-20261216-cvet-fix); «да» владельца 16.12 (TG 5654, 5662)
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 completed:
 ---
 

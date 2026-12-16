@@ -3,7 +3,7 @@ tier: 1
 topic: estimate
 scope: Смета — калькуляторы, /go/ реф
 tier2: "../domain/pricing-works-ru.md"
-updated: 2026-11-18
+updated: 2026-12-16
 importance: high
 source: manual
 status: working

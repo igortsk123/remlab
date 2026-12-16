@@ -3,12 +3,12 @@ tier: 1
 topic: photo-render
 scope: Фото по кнопке — рендер
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-12-11
+updated: 2026-12-16
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-review_after: 2026-12-15
+review_after: "2027-01-15"
 last_verified: 2026-12-11
 ---
 
@@ -25,7 +25,7 @@ last_verified: 2026-12-11
 `tools/scout/render_gpu/render_machine.py` (автостоп 20 мин, $3/день; сироты — `infra/server/render-guard.py`).
 **Заказ человека включает машину** (`on --by order`, ≤360 с, поле `machine`; CPU — только при сбое). Заготовка /demo — `tools/scout/render_prewarm.py`
 (ADR-0434; `RENDER_PREWARM`: умолч. ВЫКЛ, юнит — 1; платные флаги — `tools/scout/rules/paid-switches.json`). Тур греет машину с
-получения фото — `tools/scout/render_tour.py` (ADR-0435; умолч. ВЫКЛ, `TRIAL_TOUR_WARM=1` ставит юнит воркера). Холодный старт 2–6 мин, ≈$0,0025 за рендер.
+получения фото — `tools/scout/render_tour.py` (ADR-0435; умолч. ВЫКЛ, `TRIAL_TOUR_WARM=1` ставит юнит воркера). Холодный старт 2–6 мин, ≈$0,0025 за рендер. Clore (с 14.12) — `enabled=false`.
 
 **Какое фото в окне (ADR-0434):** только снимок текущего состава — `tools/scout/flat215-demo/index.html:realPubPick` + `tools/scout/rules/demo-photo-pick.json`; готовый
 рендер нетронутого варианта — `check` сервиса. Ключ кадра по комнате — `tools/scout/render_input.py` (за `RENDER_KEY_V2`, план `render-key-01`).
