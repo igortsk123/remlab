@@ -100,3 +100,11 @@ def test_plohoj_fajl_etalonov_eto_2(tmp_path, stroki):
 
 def test_bez_pasportov_eto_2(tmp_path):
     assert E.main(['--progon', str(tmp_path / 'pusto'), '--etalony', etalony(tmp_path, et())]) == 2
+
+
+def test_razmer_dayot_stranica_kalvi_i_boss_ne_trebuyut_mcp():
+    """TG 5667: нет размера в MCP — его даёт страница магазина (Кальви, Босс); Кашемир — на странице размеров нет, остаётся «без MCP не входит»."""
+    po_nomeru = {e['nomer']: e for e in E.chitat_etalony(E.ETALONY)}
+    for nomer in ('112923:9946975706398844571', '114082:3999628418760437254'):
+        assert po_nomeru[nomer]['zhdem'] == ['vhodit'] and 'TG 5667' in po_nomeru[nomer]['istochnik'], nomer
+    assert po_nomeru['114667:15720171431240619440']['zhdem'] == ['razmery_iz_mcp']
