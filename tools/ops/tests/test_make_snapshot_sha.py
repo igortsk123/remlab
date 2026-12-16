@@ -385,8 +385,25 @@ def test_ranner_pravka_only_snapshot_folder():
     assert len(diff) == 3 and all(PR.RUNNER_IZ_SNIMKA in x and x.replace(PR.RUNNER_IZ_SNIMKA, "/snap/X") == y for x, y in diff), diff
     assert "versii-kandidat/" not in out and out.replace("/snap/X", PR.RUNNER_IZ_SNIMKA) == src
     assert "prochitat_prompt(a.prompt, __file__)" in out and "PROMPT.md'" in out            # промпт раннер читает из своего снимка (test_runner_prompt)
-    with pytest.raises(PR.PravkaError):                                                   # раннер поправили так, что путей не 3, — сборка откажет, а не соберёт полуправленый
-        PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/другое", 1), "/snap/X")
+    with pytest.raises(PR.PravkaError):                                                   # путь ДРУГОЙ папки снимка остался — сборка откажет, а не соберёт полуправленый
+        PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/home/pakar/remlab-logs/etazhi-walls/voronka/versii/20261126-2234", 1), "/snap/X")
+    with pytest.raises(PR.PravkaError):                                                   # путей нашей папки нет совсем — раннер не тот
+        PR.apply("run_sb100.agent.py", src.replace(PR.RUNNER_IZ_SNIMKA, "/другое"), "/snap/X")
+
+
+def test_ranner_pravka_ne_zavisit_ot_chisla_putej():
+    """кандидат нового промпта собирается из SHA ЖИВОГО снимка, а раннер на нём старше репо (путей папки 4 — до T-20261213-etazhi-12, в репо 3): правка — правило «все вхождения», не число
+    под коммит (иначе «встретилось 4 раз, ждали 3», 16.12). Любое число ≥ 1 — путь каждый раз заменён на папку нового снимка, обратная замена даёт исходный текст."""
+    import make_snapshot_sha_pravki as PR
+
+    p = PR.RUNNER_IZ_SNIMKA
+    for n in (1, 3, 4, 7):
+        src = "".join("P%d = '%s/x%d'\n" % (i, p, i) for i in range(n)) + "# versii/<время>, voronka/versii/<время>\n"
+        out = PR.apply("run_sb100.agent.py", src, "/snap/X")
+        assert p not in out and out.count("/snap/X") == n and out.replace("/snap/X", p) == src
+    four = (REPO / CHTENIE[1][0]).read_text(encoding="utf-8") +"prompt0 = open('%s/planwalk-src/repo/docs/PROMPT.md', encoding='utf-8').read()\n" % p      # раннер до ddcf8a71b: четвёртый путь — зашитый промпт
+    out = PR.apply("run_sb100.agent.py", four, "/snap/Y")
+    assert "versii-kandidat/" not in out and out.count("/snap/Y") == 4
 
 
 # сторож «план стянут в точку»: (путь в репо, путь в снимке)

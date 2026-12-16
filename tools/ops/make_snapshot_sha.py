@@ -86,7 +86,7 @@ REPO_MAP = [                                   # (путь в репо, путь
     ('tools/floorplan/etazhi/tochki.py', 'tochki.py'),
     ('tools/floorplan/etazhi/rules/tochki.json', 'rules/tochki.json'),
     # 04.12 (T-20261204-53, совет 192 шаг Б, совет 217 § 3): промпт и раннер чтения /try — из репо (копия живого снимка побайтно, T-20261204-20); старые внешние копии
-    # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. В раннере 4 пути папки живого снимка заменяет make_snapshot_sha_pravki.
+    # (planwalk-src, t176/ekz) свежим снимком вернули бы прежнее чтение. Пути папки живого снимка в раннере (3 в репо, на старых SHA — 4) заменяет make_snapshot_sha_pravki — все вхождения (VSE).
     (PROMPT_AKTIVNYJ, PROMPT_V_SNIMKE),
     ('tools/floorplan/etazhi/run_sb100.agent.py', 'run_sb100.agent.py'),
     # T-20261208-15: выключатели чистки ответа (стены, имена) — раннер и try_polnyj читают их из корня снимка; без файла чистка выключена
