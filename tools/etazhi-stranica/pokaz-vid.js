@@ -381,7 +381,7 @@
   tolkoSmotret();
   addEventListener('click', function (e) {
     // свои нажатия (show() закрывает окно комнаты крестиком) пропускаем: иначе на «Планировке» оставалось окно со схемой комнаты (TG 3430)
-    if (!pokupatel || want.vid !== 'plan' || !e.isTrusted) return;
+    if (!pokupatel || want.vid !== 'plan' || !e.isTrusted || pravka) return;   // в правке расстановки тап — выбор предмета, а не чертёж на весь экран
     e.preventDefault(); e.stopPropagation();
     var svg = document.querySelector('#flatRooms > svg'), r = svg && svg.getBoundingClientRect();
     if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
@@ -395,6 +395,201 @@
   function variantOf(id) { return allVariants().findIndex(function (v) { return roomIdOf(v) === id; }); }
 
   function okno() { var s = document.getElementById('shot'); return !!s && s.classList.contains('on'); }
+
+  // ——— «ПЛАНИРОВКА»: мебель на чертеже — показать/скрыть и подвинуть/повернуть (владелец TG 5699: «галочка показывать мебель, кнопка
+  // изменить расстановку; логику перенеси с demo, дизайн оставь»). Кнопки — у оболочки (сообщение `plan-mebel`), здесь чертёж.
+  // Правила места — общий слой страницы RASSTAVKA (`rsMove`, `rsRotateTo`, `rsRotate90`, `rsSnapAngle`): те же, что у перетаскивания
+  // в /demo — сетка 5 см, прилипание к стене, предметы не наезжают друг на друга, у стены поворот заводит предмет внутрь комнаты.
+  // Предмет плана связан с предметом комнаты (`items` варианта): двигаем на плане — то же место в 3D, и наоборот (`prSinhron`).
+  var mebelVkl = true, pravka = false, vybran = null, tyanu = null, soobshil = null, podavit = false, NS = 'http://www.w3.org/2000/svg';
+  function prDannye() {
+    var P = typeof D !== 'undefined' && D && D.plan;
+    return P && P.trFurn && P.trFurn.length && P.rooms && typeof rsMove === 'function' ? P : null;
+  }
+  function prKomId(f) { var s = String(f.kom || ''), i = s.indexOf(':'); return i < 0 ? '' : s.slice(i + 1); }
+  function prKomnata(P, id) { return (P.rooms || []).filter(function (r) { return r.id === id; })[0] || null; }
+  // предмет плана ↔ предмет комнаты: по порядку (так их кладёт сборка), а если по порядку не сходится — по ближайшему месту ≤ 15 см
+  function prSvyaz(P) {
+    if (P.trFurn.rsSvyaz) return;
+    P.trFurn.rsSvyaz = true;
+    var po = {};
+    P.trFurn.forEach(function (f) { f.rsK = -1; var id = prKomId(f); if (id) (po[id] = po[id] || []).push(f); });
+    Object.keys(po).forEach(function (id) {
+      var vi = variantOf(id), r = prKomnata(P, id); if (vi < 0 || !r) return;
+      var its = allVariants()[vi].items || [], zanyat = {};
+      po[id].forEach(function (f, n) {
+        var x = (f.c[0] - r.x) * 100, y = (f.c[1] - r.y) * 100;
+        var dist = function (j) { return Math.hypot(its[j].x - x, its[j].y - y); };
+        var svobodno = function (j) { return its[j] && !zanyat[j] && dist(j) <= 15; };
+        var k = svobodno(n) ? n : -1;
+        if (k < 0) its.forEach(function (it, j) { if (svobodno(j) && (k < 0 || dist(j) < dist(k))) k = j; });
+        if (k >= 0) { zanyat[k] = 1; f.rsK = k; }
+      });
+    });
+  }
+  // предмет плана → как его видят правила расстановки: см от угла комнаты, поворот против часовой (как у `items`)
+  function prPredmet(f, r) { return {x: (f.c[0] - r.x) * 100, y: (f.c[1] - r.y) * 100, rot: (360 - (f.rot || 0)) % 360, w: f.w * 100, d: f.d * 100, role: f.flat ? 'ковёр' : String(f.type || '')}; }
+  function prSosedi(P, f, r) { var id = prKomId(f); return P.trFurn.filter(function (g) { return g !== f && prKomId(g) === id; }).map(function (g) { return prPredmet(g, r); }); }
+  function prPostavit(f, cx, cy, rot) {                     // место предмета плана: данные и значок на экране
+    f.c = [cx, cy]; f.rot = rot;
+    if (typeof trFurnQuad === 'function') f.pts = trFurnQuad(f);
+    if (f.node) f.node.setAttribute('transform', 'translate(' + cx + ' ' + cy + ') rotate(' + rot + ')');
+  }
+  function prSinhron(P) {                                   // план берёт место из комнаты: правки в 3D и сохранённые в браузере
+    P.trFurn.forEach(function (f) {
+      if (f.rsK < 0) return;
+      var id = prKomId(f), vi = variantOf(id), r = prKomnata(P, id); if (vi < 0 || !r) return;
+      var it = (variantItems(allVariants()[vi]) || [])[f.rsK]; if (!it) return;
+      var cx = r.x + it.x / 100, cy = r.y + it.y / 100, rot = (360 - (it.rot || 0)) % 360;
+      if (Math.abs(cx - f.c[0]) > 0.0011 || Math.abs(cy - f.c[1]) > 0.0011 || Math.abs(rot - (f.rot || 0)) > 0.01) prPostavit(f, cx, cy, rot);
+    });
+  }
+  // комната — многоугольник (Г-образная, со срезом): предмет целиком внутри него, углы чуть втянуты, чтобы кромка стены не мешала
+  function prVKomnate(r, p) {
+    if (!r.poly || r.poly.length < 3 || typeof trInPoly !== 'function') return true;
+    var a = p.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), w = Math.max(0, p.w / 2 - 1), d = Math.max(0, p.d / 2 - 1);
+    return [[-w, -d], [w, -d], [w, d], [-w, d]].every(function (q) {
+      return trInPoly([r.x + (p.x + q[0] * c - q[1] * s) / 100, r.y + (p.y + q[0] * s + q[1] * c) / 100], r.poly);
+    });
+  }
+  function prSvg() { return document.querySelector('#flatRooms > svg'); }
+  function prTochka(e) {                                    // нажатие → метры чертежа
+    var s = prSvg(), m = s && s.getScreenCTM(); if (!m) return null;
+    var p = s.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+    return p.matrixTransform(m.inverse());
+  }
+  function prSohranit(f) {                                  // новое место — в расстановку комнаты: оттуда его берёт 3D и сохранение в браузере
+    var P = prDannye(), id = prKomId(f), vi = variantOf(id), r = P && prKomnata(P, id);
+    if (!r || vi < 0 || f.rsK < 0) return false;
+    if (vi !== cur) pickVariant(vi);
+    if (!items[f.rsK]) return false;
+    if (typeof histOf === 'function' && histOf().at < 0) histPush();   // первый шаг истории — как было
+    var ad = prPredmet(f, r), it = items[f.rsK];
+    it.x = ad.x; it.y = ad.y; it.rot = ad.rot;
+    histPush();
+    return true;
+  }
+  function prSostav() {                                     // оболочке: на плане есть что двигать — тогда у неё появляются кнопки
+    if (!ready()) return;
+    var P = prDannye(), est = false;
+    if (P) { prSvyaz(P); est = P.trFurn.some(function (f) { return f.rsK >= 0; }); }
+    if (est === soobshil) return;
+    soobshil = est;
+    window.parent.postMessage({type: 'plan-sostav', est: est}, location.origin);
+  }
+  function prVid() { var P = prDannye(); if (P && ready()) { prSvyaz(P); prSinhron(P); } prSostav(); }
+  function prVybrat(f) { vybran = f; prRis(); }
+  function prUzel(t, a, p) { var e = document.createElementNS(NS, t); for (var k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+  // рамка выбранного предмета, кружок поворота на любой угол и стрелки ±90° под ним
+  function prRis() {
+    var kn = document.getElementById('pokazRot'), s = prSvg(), f = vybran, g = document.querySelector('[data-pokaz-sel]');
+    if (!pravka || !f || !s || !f.node || !f.node.isConnected) { if (g) g.remove(); if (kn) kn.hidden = true; return; }
+    var px = (s.getScreenCTM() || {a: 1}).a || 1, ot = 4 / px;
+    if (g && (g.rsF !== f || g.parentNode !== s)) { g.remove(); g = null; }
+    if (!g) {                                               // рамка и кружок строятся один раз на выбор; при движении меняются только положение и поворот
+      g = prUzel('g', {'data-pokaz-sel': '1'}, s); g.rsF = f;
+      prUzel('rect', {rx: 3 / px, fill: 'none', stroke: '#b06a48', 'stroke-width': 2, 'stroke-dasharray': '6 4', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none'}, g);
+      var h = prUzel('g', {'data-pokaz-ruchka': '1', style: 'cursor:grab'}, g);
+      prUzel('circle', {r: 14, fill: 'transparent'}, h);                 // зона нажатия крупнее значка — палец
+      prUzel('circle', {r: 9, fill: '#b06a48', stroke: '#fff', 'stroke-width': 2}, h);
+      prUzel('path', {d: 'M-4 1a4 4 0 1 0 1.6-3.2M-2.4-4.4v2.4h2.4', fill: 'none', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none'}, h);
+    }
+    g.setAttribute('transform', 'translate(' + f.c[0] + ' ' + f.c[1] + ') rotate(' + f.rot + ')');
+    var rc = g.firstChild; rc.setAttribute('x', -f.w / 2 - ot); rc.setAttribute('y', -f.d / 2 - ot); rc.setAttribute('width', f.w + 2 * ot); rc.setAttribute('height', f.d + 2 * ot);
+    g.lastChild.setAttribute('transform', 'translate(' + (f.w / 2 + ot) + ' ' + (-f.d / 2 - ot) + ') rotate(' + -f.rot + ') scale(' + 1 / px + ')');
+    prKnopki();
+  }
+  function prKnopki() {
+    var f = vybran, kn = document.getElementById('pokazRot');
+    if (!kn) {
+      kn = document.createElement('div'); kn.id = 'pokazRot';
+      [['↺', 1, 'Повернуть налево', 'Rotate left'], ['↻', -1, 'Повернуть направо', 'Rotate right']].forEach(function (x) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = x[0]; b.dataset.ru = x[2]; b.dataset.en = x[3];
+        b.onclick = function () { prPovernut90(x[1]); };
+        kn.appendChild(b);
+      });
+      document.body.appendChild(kn);
+    }
+    [].forEach.call(kn.children, function (b) { b.setAttribute('aria-label', en() ? b.dataset.en : b.dataset.ru); });
+    if (!f || !f.node || !f.node.isConnected || tyanu) { kn.hidden = true; return; }
+    var r = f.node.getBoundingClientRect(), niz = r.bottom + 10, w = window.innerHeight;
+    kn.hidden = false;
+    kn.style.left = Math.max(60, Math.min(window.innerWidth - 60, r.left + r.width / 2)) + 'px';
+    kn.style.top = (niz + 52 > w - 70 ? Math.max(8, r.top - 54) : niz) + 'px';
+  }
+  function prPovernut90(dir) {
+    var f = vybran, P = prDannye(), r = f && P && prKomnata(P, prKomId(f)); if (!r) return;
+    var ad = prPredmet(f, r), res = rsRotate90(ad, {w: r.w * 100, d: r.d * 100}, dir);
+    if (!res || !prVKomnate(r, {x: res.x, y: res.y, rot: res.rot, w: ad.w, d: ad.d})) return;
+    prPostavit(f, r.x + res.x / 100, r.y + res.y / 100, (360 - res.rot) % 360);
+    prSohranit(f); prRis();
+  }
+  function prNachat(e, f, povorot) {
+    var P = prDannye(), r = P && prKomnata(P, prKomId(f)), p = prTochka(e); if (!r || !p) return;
+    podavit = false;
+    tyanu = {id: e.pointerId, povorot: povorot, f: f, r: r, sdvinul: false, x0: e.clientX, y0: e.clientY, dx: p.x - f.c[0], dy: p.y - f.c[1],
+      a0: Math.atan2(p.y - f.c[1], p.x - f.c[0]) * 180 / Math.PI, rot0: prPredmet(f, r).rot};
+    try { e.target.setPointerCapture(e.pointerId); } catch { /* без захвата — события идут как обычно */ }
+    e.preventDefault(); e.stopPropagation();
+    prVybrat(f);
+  }
+  function prDvigat(e) {
+    var t = tyanu; if (!t || e.pointerId !== t.id) return;
+    e.preventDefault();
+    if (!t.sdvinul && Math.hypot(e.clientX - t.x0, e.clientY - t.y0) < 6) return;     // тап, а не перетаскивание
+    var p = prTochka(e), P = prDannye(), f = t.f, r = t.r; if (!p || !P) return;
+    var ad = prPredmet(f, r), R = {w: r.w * 100, d: r.d * 100};
+    if (t.povorot) {                                        // кружок: угол от центра предмета, шаг 5° и притяжение к 0/90/180/270 — как на /demo
+      var da = Math.atan2(p.y - f.c[1], p.x - f.c[0]) * 180 / Math.PI - t.a0;
+      da = da > 180 ? da - 360 : da < -180 ? da + 360 : da;
+      var res = rsRotateTo(ad, R, rsSnapAngle(t.rot0 - da));
+      if (res && prVKomnate(r, {x: res.x, y: res.y, rot: res.rot, w: ad.w, d: ad.d})) { t.sdvinul = true; prPostavit(f, r.x + res.x / 100, r.y + res.y / 100, (360 - res.rot) % 360); }
+    } else {
+      var mv = rsMove(ad, prSosedi(P, f, r), R, (p.x - t.dx - r.x) * 100, (p.y - t.dy - r.y) * 100);
+      t.sdvinul = true;
+      if (prVKomnate(r, {x: mv.x, y: mv.y, rot: ad.rot, w: ad.w, d: ad.d})) prPostavit(f, r.x + mv.x / 100, r.y + mv.y / 100, f.rot);
+    }
+    prRis();
+  }
+  function prKonec(e) {
+    var t = tyanu; if (!t || e.pointerId !== t.id) return;
+    tyanu = null;
+    if (t.sdvinul) { podavit = true; setTimeout(function () { podavit = false; }, 60); prSohranit(t.f); }   // клик, что мышь шлёт следом, гасим; палец его не шлёт — флаг не должен съесть следующий тап
+    prRis();
+  }
+  function prRezhim(mebel, hochu) {                         // от оболочки: галочка «Показывать мебель» и кнопка «Изменить расстановку»
+    mebelVkl = mebel;
+    document.documentElement.classList.toggle('pokaz-bez-mebeli', !mebel);
+    var nado = !!(hochu && mebel && want.vid === 'plan' && prDannye());
+    if (nado !== pravka) {
+      pravka = nado; tyanu = null;
+      document.documentElement.classList.toggle('pokaz-pravka', pravka);
+      if (pravka) { var P = prDannye(); prSvyaz(P); prSinhron(P); prSledit(); }
+      prVybrat(null);
+    }
+    prSostav();
+  }
+  document.addEventListener('pointerdown', function (e) {
+    if (!pravka || want.vid !== 'plan' || !e.target || !e.target.closest) return;
+    if (e.target.closest('#pokazRot')) return;
+    var P = prDannye(), n = e.target.closest('[data-furn]'), ruchka = e.target.closest('[data-pokaz-ruchka]');
+    if (ruchka && vybran) return prNachat(e, vybran, true);
+    var f = n && P && P.trFurn.filter(function (x) { return x.node === n; })[0];
+    if (f && f.rsK >= 0) return prNachat(e, f, false);
+    prVybrat(null);
+  }, true);
+  document.addEventListener('pointermove', prDvigat, {passive: false});
+  document.addEventListener('pointerup', prKonec);
+  document.addEventListener('pointercancel', prKonec);
+  document.addEventListener('click', function (e) { if (podavit) { podavit = false; e.stopPropagation(); e.preventDefault(); } }, true);   // после перетаскивания не показываем название
+  addEventListener('resize', function () { if (pravka) prRis(); });
+  var prSledim = false;
+  function prSledit() {                                     // страница перерисовала чертёж (например, сменился язык) — рамку выбора ставим заново
+    var b = document.getElementById('flatRooms');
+    if (prSledim || !b) return;
+    prSledim = true;
+    new MutationObserver(function () { if (pravka) prRis(); }).observe(b, {childList: true});
+  }
 
   // «3D вид» — только смотреть снаружи на всю квартиру: крутить и приближать можно, тап по комнате ничего не делает (TG 3397).
   var modul;
@@ -416,6 +611,7 @@
     if (want.vid === 'plan') {                              // планировка — сама страница: чертёж с мебелью на языке показа
       if (k.state().open) k.close();
       if (okno()) document.getElementById('shotx').click();
+      prVid();                                              // мебель на чертеже — как сейчас в комнатах (правки в 3D) и есть ли что двигать
       return;
     }
     if (want.vid === 'tur') { vhod++; return void k.open('axon'); }   // кукольный домик: крутить и смотреть (TG 3356)
@@ -456,8 +652,10 @@
     else if (d.type === 'foto') foto = String(d.komnata || '');          // боевой тур: снимает сама страница
     else if (d.type === 'snimok') zakazFoto(String(d.komnata || ''));    // показ: расстановку и камеру — оболочке
     else if (d.type === 'podbor') podbor = {komnata: String(d.komnata || ''), msid: String(d.msid || ''), popytki: 0};
+    else if (d.type === 'plan-mebel') prRezhim(d.mebel !== false, !!d.pravka);
     else if (d.type === 'vid') {
       want = {vid: String(d.vid || 'interyer'), komnata: String(d.komnata || '')};
+      if (want.vid !== 'plan' && pravka) prRezhim(mebelVkl, false);   // ушли с «Планировки» — правка закрыта
       if (d.snova) shown = '';                            // нажали вкладку — вернуть этот вид, даже если поверх него фото
       tolkoSmotret();
       show();

@@ -5386,10 +5386,62 @@ const X=x=>PAD+x*S, Y=y=>PAD+y*S;
 // ГАБАРИТ ПОВЁРНУТОГО ПРЕДМЕТА (26.08): предметы вращаются на ЛЮБОЙ угол, поэтому прежняя
 // формула «rot кратен 90 — меняем стороны местами» больше не годится: для 30° она давала
 // габарит меньше реального, и предметы «слипались». Берём описанный прямоугольник.
-function box(it){
+function box(it){ return rsBox(it); }
+// RASSTAVKA START — РАССТАНОВКА ПРЕДМЕТОВ НА ПЛАНЕ: ОДИН СЛОЙ ДЛЯ /demo И ПОКАЗА /try (T-20261216-plan-mebel, владелец TG 5699:
+// «логику перенеси с demo, дизайн оставь»). Чистые функции: ничего не рисуют и не читают страницу — предмет `{x,y,rot,w,d,role}` в см
+// (центр, поворот против часовой — как у `items`), комната `{w,d}` в см. Правила — прежние правила /demo, перенесены без изменений:
+// сетка 5 см, прилипание к стене в 12 см, предметы не наезжают друг на друга (скользят вдоль препятствия, из наезда можно выбраться,
+// вдавить глубже нельзя), ковёр — подложка, у стены поворот заводит предмет внутрь комнаты, а не запрещается. Зовут: перетаскивание и
+// повороты /demo (ниже) и план «Планировки» показа (`tools/etazhi-stranica/pokaz-vid.js`, берёт эти функции из страницы). Тест —
+// `tests/unit/rasstavka.test.ts` (берёт блок отсюда).
+const RS_GRID=5, RS_WALL=12, RS_OVER=200, RS_ROT_SNAP=5, RS_ROT_MAGNET=7;
+const rsRug=it=>!!(it&&it.role&&String(it.role).startsWith('ковёр'));
+function rsBox(it){
   const a=(it.rot||0)*Math.PI/180, c=Math.abs(Math.cos(a)), s2=Math.abs(Math.sin(a));
   const sw=it.w*c+it.d*s2, sd=it.w*s2+it.d*c;
   return {x0:it.x-sw/2,y0:it.y-sd/2,x1:it.x+sw/2,y1:it.y+sd/2,w:sw,d:sd};}
+// площадь пересечения двух габаритов, см²
+function rsCross(a,b){ return Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0)); }
+// суммарная площадь наезда `me` на «твёрдых» соседей `others` (список без самого `me`)
+function rsOverlapArea(me,others){
+  if(rsRug(me))return 0;
+  const a=rsBox(me); let t=0;
+  others.forEach(o=>{ if(o===me||rsRug(o))return; t+=rsCross(a,rsBox(o)); });
+  return t;}
+// наложение с другими «твёрдыми» предметами (ковёр — подложка); 2 дм² — допуск на касание кромок
+function rsHits(me,others){
+  if(rsRug(me))return false;
+  const a=rsBox(me);
+  return others.some(o=>o!==me&&!rsRug(o)&&rsCross(a,rsBox(o))>RS_OVER);}
+// Куда встанет `it`, если его тянут к (nx,ny): в комнату, на сетку, к стене, не вдавливаясь в соседей. → {x,y,nx,ny}; `nx,ny` — желаемое место
+// после сетки и стены (по нему /demo решает, что предмет «двигали»), `x,y` — итог (предмет не меняется)
+function rsMove(it,others,R,nx,ny){
+  const b=rsBox(it);
+  nx=Math.max(b.w/2,Math.min(R.w-b.w/2,nx)); ny=Math.max(b.d/2,Math.min(R.d-b.d/2,ny));
+  nx=Math.round(nx/RS_GRID)*RS_GRID; ny=Math.round(ny/RS_GRID)*RS_GRID;
+  if(Math.abs(nx-b.w/2)<RS_WALL)nx=b.w/2; if(Math.abs(R.w-nx-b.w/2)<RS_WALL)nx=R.w-b.w/2;
+  if(Math.abs(ny-b.d/2)<RS_WALL)ny=b.d/2; if(Math.abs(R.d-ny-b.d/2)<RS_WALL)ny=R.d-b.d/2;
+  const ox=it.x, oy=it.y, cur=rsOverlapArea(it,others);
+  const ok=(x,y)=>rsOverlapArea({x,y,rot:it.rot,w:it.w,d:it.d,role:it.role},others)<=Math.max(RS_OVER,cur+1);
+  let x=ox, y=oy;
+  if(ok(nx,ny)){x=nx;y=ny;} else if(ok(nx,oy)){x=nx;} else if(ok(ox,ny)){y=ny;}   // сразу, потом только по X, потом только по Y
+  return {x,y,nx,ny};}
+// Угол по руке: шаг 5° и притяжение к 0/90/180/270 («ровно вдоль стены» ставится само, любой угол доступен)
+function rsSnapAngle(ang){
+  ang=Math.round(ang/RS_ROT_SNAP)*RS_ROT_SNAP;
+  [0,90,180,270,360].forEach(k=>{if(Math.abs(((ang%360)+360)%360-k)<=RS_ROT_MAGNET)ang=k%360;});
+  return ((ang%360)+360)%360;}
+// Повернуть `it` на угол `rot`: у стены не запрещаем, а заводим центр внутрь комнаты; не влезло и так — null (остаётся как был).
+// Наезд на мебель при повороте разрешён (владелец 31.08). → {rot,x,y} | null
+function rsRotateTo(it,R,rot){
+  const t={x:it.x,y:it.y,rot:((rot%360)+360)%360,w:it.w,d:it.d,role:it.role};
+  let b=rsBox(t);
+  t.x=Math.max(b.w/2,Math.min(R.w-b.w/2,t.x)); t.y=Math.max(b.d/2,Math.min(R.d-b.d/2,t.y));
+  b=rsBox(t);
+  if(b.x0<-0.5||b.y0<-0.5||b.x1>R.w+0.5||b.y1>R.d+0.5)return null;
+  return {rot:t.rot,x:t.x,y:t.y};}
+const rsRotate90=(it,R,dir)=>rsRotateTo(it,R,(it.rot||0)+dir*90);
+// RASSTAVKA END
 
 // ——— ТОЧКА СЪЁМКИ НА ПЛАНЕ (владелец 01.09: «чтоб на плане можно было двигать точку съёмки
 // под углом, и от этого считывался кадр»). Две камеры — по числу видов, которые уходят одним
@@ -8099,8 +8151,8 @@ function shape(it){
 // РУЧКИ ВЫДЕЛЕННОГО ПРЕДМЕТА (владелец 26.08): по углам — вращение на ЛЮБОЙ угол (не только 90°).
 // Ручки рисуются в мировых координатах и сами не поворачиваются, иначе стрелка «вращать»
 // оказывалась вверх ногами. Растягивать предмет нельзя — размер берётся у реального товара.
-const ROT_SNAP = 5;              // шаг вращения, градусы
-const ROT_MAGNET = 7;            // притяжение к 0/90/180/270
+const ROT_SNAP = RS_ROT_SNAP;        // шаг вращения, градусы (общий слой RASSTAVKA)
+const ROT_MAGNET = RS_ROT_MAGNET;    // притяжение к 0/90/180/270
 function handles(it){
   const b=box(it), g=el('g',{});
   const pad=9;
@@ -10395,14 +10447,8 @@ function hideRotOvl(){if(rotBtns){rotBtns.forEach(b=>b.remove());rotBtns=null;}}
 function rotate90(dir){if(!sel||vwEditLock())return;
   // у стены не запрещаем, а ЗАВОДИМ внутрь комнаты (владелец 31.08: «у стены стрелками
   // не поворачивается»): повернули → центр клэмпится по новому габариту
-  const prev=sel.rot, px=sel.x, py=sel.y;
-  sel.rot=(((sel.rot||0)+dir*90)%360+360)%360;
-  let b=box(sel);
-  const R=curRoom();
-  sel.x=Math.max(b.w/2,Math.min(R.w-b.w/2,sel.x));
-  sel.y=Math.max(b.d/2,Math.min(R.d-b.d/2,sel.y));
-  b=box(sel);
-  if(b.x0<-0.5||b.y0<-0.5||b.x1>R.w+0.5||b.y1>R.d+0.5){sel.rot=prev;sel.x=px;sel.y=py;}
+  const r=rsRotate90(sel,curRoom(),dir);   // правило — общий слой RASSTAVKA; не влезло — предмет остаётся как был
+  if(r){sel.rot=r.rot;sel.x=r.x;sel.y=r.y;}
   draw();showTip(sel);updateRotOvl();}
 function updateRotOvl(){if(!rotBtns||!sel){return;}
   // стрелки НА самом предмете, по центру (владелец 31.08), поменьше
@@ -10507,63 +10553,25 @@ stage.addEventListener('pointermove',e=>{
       // тот же шаг ROT_SNAP и то же притяжение к 0/90/180/270, что у предметов. Иначе камера
       // ведёт себя иначе, чем всё остальное на плане, и «ровно вдоль стены» не поставить.
       let ang=Math.atan2(pt.x-c.x,c.y-pt.y)*180/Math.PI;
-      ang=Math.round(ang/ROT_SNAP)*ROT_SNAP;
-      [0,90,180,270,360].forEach(k=>{if(Math.abs(((ang%360)+360)%360-k)<=ROT_MAGNET)ang=k%360;});
-      c.rot=((ang%360)+360)%360;
+      c.rot=rsSnapAngle(ang);
     }
     saveCams();draw();e.preventDefault();return;}
   if(rotDrag&&sel){const pt=loc(e);
     const a=Math.atan2(pt.y-sel.y,pt.x-sel.x)*180/Math.PI;
-    let ang=rotDrag.base-(a-rotDrag.start);   // на сцене предмет повёрнут на -rot
-    ang=Math.round(ang/ROT_SNAP)*ROT_SNAP;
-    [0,90,180,270,360].forEach(k=>{if(Math.abs(((ang%360)+360)%360-k)<=ROT_MAGNET)ang=k%360;});
-    const prev=sel.rot, px=sel.x, py=sel.y; sel.rot=((ang%360)+360)%360;
-    // наезд на мебель при повороте РАЗРЕШЁН (владелец 31.08); у стены не запрещаем,
-    // а заводим внутрь комнаты — как у стрелок ±90
-    let bb=box(sel);
-    const R=curRoom();
-    sel.x=Math.max(bb.w/2,Math.min(R.w-bb.w/2,sel.x));
-    sel.y=Math.max(bb.d/2,Math.min(R.d-bb.d/2,sel.y));
-    bb=box(sel);
-    if(bb.x0<-0.5||bb.y0<-0.5||bb.x1>R.w+0.5||bb.y1>R.d+0.5){sel.rot=prev;sel.x=px;sel.y=py;}
+    const ang=rsSnapAngle(rotDrag.base-(a-rotDrag.start));   // на сцене предмет повёрнут на -rot; шаг и притяжение — общий слой RASSTAVKA
+    // наезд на мебель при повороте РАЗРЕШЁН (владелец 31.08); у стены не запрещаем, а заводим внутрь комнаты — как у стрелок ±90
+    const r=rsRotateTo(sel,curRoom(),ang);
+    if(r){sel.rot=r.rot;sel.x=r.x;sel.y=r.y;}
     draw();showTip(sel);return;}
   if(!drag||!sel)return;const pt=loc(e);
-  let nx=pt.x-drag.dx, ny=pt.y-drag.dy;const b=box(sel);
-  const R=curRoom();
-  nx=Math.max(b.w/2,Math.min(R.w-b.w/2,nx));ny=Math.max(b.d/2,Math.min(R.d-b.d/2,ny));
-  nx=Math.round(nx/5)*5;ny=Math.round(ny/5)*5;                       // сетка 5 см
-  if(Math.abs(nx-b.w/2)<12)nx=b.w/2; if(Math.abs(R.w-nx-b.w/2)<12)nx=R.w-b.w/2;  // прилипание к стенам
-  if(Math.abs(ny-b.d/2)<12)ny=b.d/2; if(Math.abs(R.d-ny-b.d/2)<12)ny=R.d-b.d/2;
-  // ПРЕДМЕТЫ НЕ НАЕЗЖАЮТ ДРУГ НА ДРУГА (владелец 26.08: «чтоб на диван торшер не надвигался»):
-  // пробуем полную позицию, потом только по X, потом только по Y — предмет скользит вдоль
-  // препятствия вместо того, чтобы застревать
-  if(Math.abs(nx-sel.x)>2||Math.abs(ny-sel.y)>2)drag.moved=true;
-  const ox=sel.x, oy=sel.y;
-  // ИЗ НАЕЗДА МОЖНО ВЫБРАТЬСЯ (владелец 31.08: «диван заехал под столик — столик не
-  // двигается»): позиция годится, если пересечение НЕ БОЛЬШЕ текущего — вытащить можно
-  // всегда, вдавить глубже нельзя
-  const cur=ovArea(sel);
-  const tryPos=(x,y)=>{sel.x=x;sel.y=y;const ok=ovArea(sel)<=Math.max(200,cur+1);
-    if(!ok){sel.x=ox;sel.y=oy;}return ok;};
-  if(!tryPos(nx,ny)&&!tryPos(nx,oy)&&!tryPos(ox,ny)){/* некуда — остаёмся на месте */}
+  // ПРЕДМЕТЫ НЕ НАЕЗЖАЮТ ДРУГ НА ДРУГА (владелец 26.08), из наезда можно выбраться (31.08), сетка 5 см, прилипание к стене —
+  // всё в общем слое RASSTAVKA (`rsMove`): предмет скользит вдоль препятствия, а не застревает
+  const mv=rsMove(sel,items.filter(o=>o!==sel),curRoom(),pt.x-drag.dx,pt.y-drag.dy);
+  if(Math.abs(mv.nx-sel.x)>2||Math.abs(mv.ny-sel.y)>2)drag.moved=true;
+  sel.x=mv.x;sel.y=mv.y;
   draw();showTip(sel);});
-function ovArea(me){                     // суммарная площадь наезда на «твёрдых» соседей
-  if(me.role.startsWith('ковёр'))return 0;
-  const a=box(me);let t=0;
-  items.forEach(o=>{
-    if(o===me||o.role.startsWith('ковёр'))return;
-    const b=box(o);
-    t+=Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
-  });return t;}
-function hits(me){                       // наложение с другими «твёрдыми» предметами (ковёр — подложка)
-  if(me.role.startsWith('ковёр'))return false;
-  const a=box(me);
-  return items.some(o=>{
-    if(o===me||o.role.startsWith('ковёр'))return false;
-    const b=box(o);
-    const ov=Math.max(0,Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
-    return ov>200;                       // 2 дм² — допуск на касание кромок
-  });}
+function ovArea(me){ return rsOverlapArea(me,items); }       // суммарная площадь наезда на «твёрдых» соседей
+function hits(me){ return rsHits(me,items); }                // наложение с другими «твёрдыми» предметами (ковёр — подложка)
 stage.addEventListener('pointerup',e=>{
   if(touchTimer){clearTimeout(touchTimer);touchTimer=null;
     if(sel&&e.pointerType==='touch')showRotOvl();}   // короткий тап — стрелки поворота

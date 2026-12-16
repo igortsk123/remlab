@@ -54,9 +54,9 @@ describe("слой показа /try", () => {
 
   it("«Планировка»: нажатия человека гасятся, а свои (закрыть окно комнаты) проходят — иначе вместо чертежа квартиры оставалась схема комнаты", () => {
     const telo = [...c.vid.matchAll(/addEventListener\('click', (function \(e\) \{[\s\S]*?\n  \}), true\);/g)].map((m) => m[1]!).find((s) => s.includes("kartinkaPlana"))!;
-    const gasit = (vid: string, isTrusted: boolean, pokupatel = true) => {
+    const gasit = (vid: string, isTrusted: boolean, pokupatel = true, pravka = false) => {
       let stop = false;
-      const f = new Function("pokupatel", "want", "document", "window", "location", "kartinkaPlana", `return ${telo}`)(pokupatel, { vid }, { querySelector: () => null }, {}, {}, null) as (e: object) => void;
+      const f = new Function("pokupatel", "want", "pravka", "document", "window", "location", "kartinkaPlana", `return ${telo}`)(pokupatel, { vid }, pravka, { querySelector: () => null }, {}, {}, null) as (e: object) => void;
       f({ isTrusted, preventDefault: () => {}, stopPropagation: () => (stop = true) });
       return stop;
     };
@@ -64,6 +64,7 @@ describe("слой показа /try", () => {
     expect(gasit("plan", false)).toBe(false);
     expect(gasit("interyer", true)).toBe(false);
     expect(gasit("plan", true, false)).toBe(false);   // агенту с ключом правка остаётся
+    expect(gasit("plan", true, true, true)).toBe(false);   // в «Изменить расстановку» тап — выбор предмета, а не чертёж на весь экран (TG 5699)
   });
 
   it("замена товара: список закрывается, шторка на телефоне сворачивается и открыт «Интерьер»", () => {
@@ -445,6 +446,66 @@ describe("слой показа /try", () => {
     win.vwRotPlace(null, null, 4, [], [], null, null, 0);
     win.vwRotPlace(null, null, 4, [], [], null, null, 5);
     expect(ceny).toEqual([17990, 5]);
+  });
+
+  it("«Планировка»: галочка мебели и «Изменить расстановку» — кнопки оболочки на обоих языках, а правила места — общие со страницей /demo (TG 5699)", () => {
+    for (const k of ["mebel", "rasst", "gotovo", "rasstpodsk"]) {
+      expect(slovar.ru[k], `ru ${k}`).toBeTruthy();
+      expect(slovar.en[k], `en ${k}`).toBeTruthy();
+    }
+    expect(c.telo).toContain('id="mebelgalka"');
+    expect(c.telo).toContain('id="rasst"');
+    expect(c.skript).toContain("type: 'plan-mebel'");
+    expect(c.skript).toContain("'plan-sostav'");
+    expect(c.vidCss).toMatch(/pokaz-bez-mebeli \[data-tr-furn\]/);
+    for (const f of ["rsMove", "rsRotateTo", "rsRotate90", "rsSnapAngle"]) {
+      expect(c.vid, `слой зовёт ${f} из страницы`).toContain(`${f}(`);
+      expect(c.vid, `свой ${f} в слое — дубль правил`).not.toMatch(new RegExp(`function ${f}\\b|const ${f}\\b`));
+    }
+  });
+
+  it("«Планировка»: сообщение оболочки снимает/возвращает мебель на чертеже; в правку заходит только на «Планировке» и с мебелью", () => {
+    const klassy: Record<string, boolean> = {};
+    let slushat: (e: object) => void = () => {};
+    const d3 = {};
+    const win = { __POKAZ: { q: "" }, parent: d3, postMessage: () => {} };
+    const stranica = { window: win, document: { documentElement: { classList: { add: () => {}, toggle: (k: string, v: boolean) => (klassy[k] = v) } }, addEventListener: () => {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+      location: { origin: "x", search: "" }, addEventListener: (t: string, f: (e: object) => void) => { if (t === "message") slushat = f; }, setInterval: () => 0, requestAnimationFrame: () => 0, LANG: "ru" };
+    Object.assign(win, { parent: d3 });
+    new Function(...Object.keys(stranica), c.vid)(...Object.values(stranica));
+    slushat({ origin: "x", source: d3, data: { type: "plan-mebel", mebel: false, pravka: true } });
+    expect(klassy["pokaz-bez-mebeli"]).toBe(true);
+    expect(klassy["pokaz-pravka"] ?? false).toBe(false);          // мебели нет — править нечего
+    slushat({ origin: "x", source: d3, data: { type: "plan-mebel", mebel: true, pravka: false } });
+    expect(klassy["pokaz-bez-mebeli"]).toBe(false);
+  });
+
+  it("«Планировка»: значок плана ↔ предмет комнаты — см от угла комнаты, поворот против часовой; Г-образная комната не пускает предмет в вырез", () => {
+    const stroka = (s: string) => c.vid.split("\n").find((l) => l.startsWith(`  function ${s}(`))!;
+    const a = c.vid.indexOf("  function prVKomnate("), blok = c.vid.slice(a, c.vid.indexOf("\n  }\n", a) + 5);
+    const kod = [stroka("prPredmet"), blok].join("\n");
+    const vPoly = (p: [number, number], poly: [number, number][]) => {
+      let v = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
+        if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) v = !v;
+      }
+      return v;
+    };
+    const api = new Function("trInPoly", `${kod}\nreturn {prPredmet, prVKomnate};`)(vPoly) as {
+      prPredmet: (f: object, r: object) => { x: number; y: number; rot: number; w: number; d: number; role: string };
+      prVKomnate: (r: object, p: object) => boolean;
+    };
+    const r = { x: 1, y: 2, w: 4, d: 3 };
+    const p = api.prPredmet({ c: [1.58, 4.65], rot: 270, w: 0.9, d: 2, type: "диван" }, r);
+    expect([Math.round(p.x), Math.round(p.y), p.rot, Math.round(p.w), Math.round(p.d), p.role]).toEqual([58, 265, 90, 90, 200, "диван"]);
+    expect(api.prPredmet({ c: [2, 3], rot: 0, w: 1, d: 1, type: "ковёр", flat: true }, r).role).toBe("ковёр");
+    const g = { x: 0, y: 0, w: 4, d: 4, poly: [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]] };   // Г: правый нижний угол срезан
+    expect(api.prVKomnate(g, { x: 100, y: 100, rot: 0, w: 100, d: 100 })).toBe(true);
+    expect(api.prVKomnate(g, { x: 300, y: 300, rot: 0, w: 100, d: 100 })).toBe(false);
+    expect(api.prVKomnate(g, { x: 150, y: 250, rot: 0, w: 100, d: 100 })).toBe(true);
+    expect(api.prVKomnate(g, { x: 220, y: 150, rot: 0, w: 100, d: 120 })).toBe(false);   // одним углом заходит в вырез — нельзя
+    expect(api.prVKomnate({ x: 0, y: 0, w: 4, d: 4 }, { x: 300, y: 300, rot: 0, w: 100, d: 100 })).toBe(true);   // без контура — только прямоугольник комнаты
   });
 
   it("переходник вставляется один раз и при повторе заменяется", () => {

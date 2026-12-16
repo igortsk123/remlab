@@ -72,6 +72,19 @@
 .pokaz-vid.pokaz-plan #screen-plan, .pokaz-vid.pokaz-plan #screen-plan * { pointer-events: none !important; }
 .pokaz-vid.pokaz-plan body { cursor: zoom-in; }
 .pokaz-vid.pokaz-plan [data-pen] { display: none !important; }   /* значок правки ✎ клиенту не показываем */
+/* «Планировка», мебель (TG 5699): галочка оболочки снимает её с чертежа — остаются стены, двери, окна */
+.pokaz-vid.pokaz-bez-mebeli [data-tr-furn], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-tip], .pokaz-vid.pokaz-bez-mebeli [data-tr-furn-legend] { display: none !important; }
+/* «Изменить расстановку»: нажимаются только предметы и ручка поворота, остальное на чертеже по-прежнему не отзывается; палец двигает предмет, а не страницу */
+.pokaz-vid.pokaz-pravka #screen-plan [data-furn], .pokaz-vid.pokaz-pravka #screen-plan [data-furn] *,
+.pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka], .pokaz-vid.pokaz-pravka #screen-plan [data-pokaz-ruchka] * { pointer-events: auto !important; }
+.pokaz-vid.pokaz-pravka, .pokaz-vid.pokaz-pravka body, .pokaz-vid.pokaz-pravka #screen-plan { touch-action: none; }
+.pokaz-vid.pokaz-pravka body { cursor: default; }
+.pokaz-vid.pokaz-pravka [data-furn] { cursor: grab; }
+.pokaz-vid.pokaz-pravka [data-furn]:active, .pokaz-vid.pokaz-pravka [data-pokaz-ruchka]:active { cursor: grabbing; }
+#pokazRot { position: fixed; z-index: 2147483000; display: flex; gap: 10px; transform: translateX(-50%); }
+#pokazRot[hidden] { display: none; }
+#pokazRot button { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(28, 22, 20, .78); color: #fff; font: 500 24px/44px system-ui, sans-serif; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+@media (pointer: fine) { #pokazRot button { width: 38px; height: 38px; font-size: 21px; line-height: 38px; } }
 .pokaz-magazin .vcard .pokaz-vmag { display: block; width: 100%; height: 40px; margin: 8px 0 0; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; }
 .pokaz-magazin .vcard .pokaz-vmag[hidden] { display: none; }
 

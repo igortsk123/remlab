@@ -128,6 +128,24 @@ function zakazat(komnata, body) {
     .then(otvet).then(j => (j && j.job ? zhdat(j.job) : beda(j))).catch(() => beda());
 }
 
+// «ПЛАНИРОВКА»: «Показывать мебель» и «Изменить расстановку» (владелец TG 5699). Двигает и поворачивает страница 3D — на ней чертёж и
+// расстановка, правила те же, что у /demo (`rsMove`, `rsRotateTo`); здесь кнопки и состояние. Страница шлёт `plan-sostav`, когда на плане
+// есть что двигать, и до того кнопок нет. Выключили мебель или ушли с вкладки — правка закрывается.
+const Pl = {est: false, mebel: true, pravka: false};
+function planUi() {
+  const pokaz = S.tab === 'plan' && S.ekran !== 'rezultat' && !!D && Pl.est;
+  if (!pokaz || !Pl.mebel) Pl.pravka = false;
+  const bylo = $('mebel').hidden;
+  $('mebel').hidden = $('rasst').hidden = !pokaz;
+  $('mebeltext').textContent = t('mebel'); $('mebelgalka').checked = Pl.mebel;
+  $('rasst').textContent = t(Pl.pravka ? 'gotovo' : 'rasst'); $('rasst').setAttribute('aria-pressed', String(Pl.pravka)); $('rasst').disabled = !Pl.mebel;
+  $('rasstpodsk').textContent = t('rasstpodsk'); $('rasstpodsk').hidden = !(pokaz && Pl.pravka);
+  tell({type: 'plan-mebel', mebel: Pl.mebel, pravka: Pl.pravka});
+  if (bylo !== $('mebel').hidden) Sh.layout();
+}
+$('mebelgalka').onchange = e => { Pl.mebel = e.target.checked; planUi(); };
+$('rasst').onclick = () => { Pl.pravka = !Pl.pravka; planUi(); };
+
 function drawView() {
   const foto = S.tab === 'foto', list = foto ? fotos() : [];
   const img = $('photo'), pan = $('pan'), fr = $('d3'), no = $('empty');
@@ -146,6 +164,7 @@ function drawView() {
   snimokUi();
   $('prev').hidden = $('next').hidden = !foto || vseFoto().length < 2;   // стрелки листают только снимки
   gruzka();
+  planUi();
   Sh.layout();                        // кнопка фото появилась или ушла — высота шапки шторки другая
 }
 
@@ -438,6 +457,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
     return;
   }
   if (e.data.type === 'otdelka-spisok') { S.gruppy = e.data.gruppy || []; if (S.ekran !== 'rezultat') { if (S.sub === 'fin') draw(); else razdel(room()); } return; }   // строке «Отделка ›» нужен пол сразу
+  if (e.data.type === 'plan-sostav') { Pl.est = !!e.data.est; planUi(); return; }   // на плане есть что двигать
   if (e.data.type === 'gruz') { gz = e.data; gruzka(); return; }
   if (e.data.type === 'predmet') { prinyat(e.data); return; }
   if (e.data.type === 'snimat') { izm[e.data.komnata] = {izm: !!e.data.izm, mozhno: !!e.data.mozhno}; snimokUi(); return; }
