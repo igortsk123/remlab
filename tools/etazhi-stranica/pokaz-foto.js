@@ -14,7 +14,6 @@ const Foto = (() => {
 #vzoom .vzcams button.on{background:#fff;color:#2b2622;opacity:1}
 #vzoom .vzarr{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.9);color:#222;font-size:26px;line-height:1;cursor:pointer;z-index:2;transition:opacity .2s}
 #vzoom .vzarr.l{left:14px}#vzoom .vzarr.r{right:14px}
-#vzoom.nox .vzx,#vzoom.nox .vzcams,#vzoom.nox .vzarr{opacity:0;pointer-events:none}
 @media(hover:none){#vzoom .vzarr{display:none}}
 #vzoom .vzh{position:absolute;left:50%;bottom:calc(68px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(255,255,255,.92);color:#222;border-radius:999px;padding:8px 14px;font:600 13px/1.3 system-ui,sans-serif;width:max-content;max-width:calc(100% - 24px);text-align:center;pointer-events:none}`;
 
@@ -81,7 +80,7 @@ const Foto = (() => {
     const L = list.filter(x => x && x.url); let at = L.findIndex(x => x.url === url); const many = at >= 0 && L.length > 1, at0 = at;
     const im = z.querySelector('img'), bx = z.querySelector('.vzx'), dots = z.querySelector('.vzcams'), arr = [...z.querySelectorAll('.vzarr')];
     bx.setAttribute('aria-label', en ? 'Close' : 'Закрыть'); arr[0].setAttribute('aria-label', en ? 'Back' : 'Назад'); arr[1].setAttribute('aria-label', en ? 'Next' : 'Дальше');
-    im.src = url; z.classList.add('on'); z.classList.remove('nox'); z.style.background = '';
+    im.src = url; z.classList.add('on'); z.style.background = '';
     arr.forEach(a => { a.hidden = !many; }); dots.hidden = !many || !names.length;
     const dotsUi = () => {
       dots.replaceChildren(...(many ? names : []).map((text, i) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.zi = i; b.textContent = text; b.setAttribute('aria-selected', String(i === at)); b.className = i === at ? 'on' : ''; return b; }));
@@ -152,14 +151,14 @@ const Foto = (() => {
       const now = Date.now();
       if (lastTap && now - lastTap.t < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { clearTimeout(tapT); lastTap = null;
         if (k > 1) { k = 1; tx = 0; ty = 0; put(true); } else zoomAt(2.5, e.clientX, e.clientY, true); return; }
-      lastTap = {t: now, x: e.clientX, y: e.clientY}; clearTimeout(tapT); tapT = setTimeout(() => z.classList.toggle('nox'), 280);
+      lastTap = {t: now, x: e.clientX, y: e.clientY}; clearTimeout(tapT); tapT = setTimeout(() => close(), 280);   // повторное нажатие на фото — обратно в обычный вид (владелец TG 6072); двойной тап — увеличить
     };
     z.onpointercancel = e => { pts.delete(e.pointerId); g = null; z.style.background = ''; settle(); };
     z.onwheel = e => { e.preventDefault(); zoomAt(k * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY, false); };
     let seen = false; try { seen = !!localStorage.getItem('remlab-zoom-hint-v2'); } catch (e) {}
     if (!seen && matchMedia('(pointer:coarse)').matches) {
       const h = document.createElement('div'); h.className = 'vzh';
-      h.textContent = en ? 'Double tap to zoom · pinch · swipe down to close' : 'Двойной тап: увеличить · щипок · свайп вниз: закрыть';
+      h.textContent = en ? 'Tap to close · double tap to zoom · pinch' : 'Тап: закрыть · двойной тап: увеличить · щипок';
       z.append(h); setTimeout(() => h.remove(), 3500); try { localStorage.setItem('remlab-zoom-hint-v2', '1'); } catch (e) {}
     }
   }
