@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-12-14
+updated: 2026-12-16
 importance: high
 source: manual
 status: working
@@ -310,6 +310,7 @@ Standard, `isDownloadable:false`, платная модель магазина.
 `tools/scout/.env`, значение не копировать); `AI_GATEWAY_API_KEY` там же даёт `authentication_error` — не тот ключ. При балансе ≤ 0 отвечают
 402 сразу два потребителя: фото на сайте (`AI_PROVIDER=gateway`) и запасной Codex `--profile vercel-sol`. 12.11 в 20:19 баланс −0,0001 $
 (total_used 226) → владелец пополнил на 20 $ (TG 1242, 20:51). Тревога «нет денег» — `gateway_no_credits` в дайджесте DEV.
+**/try по API (14–15.12, ADR-0565):** Opus 5.5 high через шлюз вместо подписки — `tools/floorplan/api_opus.py`, настройки `tools/floorplan/rules/api-opus.json`; рубильник — файл `~/.config/remlab/trial-opus-put` (`api` | `podpiska`, по умолчанию подписка, без перезапуска); `bez_uchetok: true` — нет свободной учётки подписки → сам на API, сообщение владельцу раз в час; расход после КАЖДОГО запроса — `@remlabmoney_bot` (`tools/floorplan/tg_money.py`: токены, цена, накопительно, баланс шлюза; токен бота — `_secrets/remlabmoney-bot.env`).
 
 
 ## fal.ai (2026-08-05 → 28.08)
