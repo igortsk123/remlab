@@ -25,7 +25,7 @@ export const OPEN_TOUR_DELAY_MS = 2500;
 type Summary = { rooms: number; scaleOk: boolean; scaleArea: boolean; dev: string | null };
 
 // `k` — ключ агента: до «Подтвердить планировку» результат отдаётся только с ним (`lib/trial/buyer-gate.ts`, T-20261112-40)
-function useSummary(id: string, version: number, k: string | null): Summary | null {
+function useSummary(id: string, version: number, k: string | null, lang: TrialLang): Summary | null {
   const [sum, setSum] = useState<Summary | null>(null);
   useEffect(() => {
     let alive = true;
@@ -36,11 +36,11 @@ function useSummary(id: string, version: number, k: string | null): Summary | nu
         if (!res.ok) return;
         const r = floorplanResult.parse(((await res.json()) as { result?: unknown }).result);
         if (alive) setSum({ rooms: r.panels.reduce((n, p) => n + p.rooms.length, 0), scaleOk: r.scale.status !== "not_verified",
-          scaleArea: r.scale.status === "area", dev: deviationLine(r.scale) });
+          scaleArea: r.scale.status === "area", dev: deviationLine(r.scale, lang) });
       } catch { /* сводки нет — карточка без неё */ }
     })();
     return () => { alive = false; };
-  }, [id, version, k]);
+  }, [id, version, k, lang]);
   return sum;
 }
 
@@ -55,7 +55,7 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const o = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
   const ownerCheck = job.reader === "etazhi" && okOwnerKey(o);
   const href = ownerCheck ? checkHref(id, o, k) : tourHref(id, lang, k, "plan"); // кнопка «Посмотреть планировку» открывает вкладку «Планировка» (владелец TG 5785, ❓14)
-  const sum = useSummary(id, job.resultVersion, k);
+  const sum = useSummary(id, job.resultVersion, k, lang);
   // Р2-текст: размеров нет — у агента окошко «напишите размеры»; сам в тур не уводим (он пишет), кнопка «Открыть тур» остаётся.
   // Однажды показанное окошко не прячем, пока агент на странице (опрос мог сменить признак, а он уже печатает).
   const [asked, setAsked] = useState(false);

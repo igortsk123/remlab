@@ -187,7 +187,7 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
   const e = summary?.etazhi ?? null;
   const sc = summary ? scaleSentence(summary.scale) : null;
   const note = summary ? sizeNote(summary.scale) : null;
-  const dev = summary ? deviationLine(summary.scale) : null;
+  const dev = summary ? deviationLine(summary.scale, lang) : null;
   return (
     <div className={c.wrapCheck} data-testid="owner-check">
       <h1 className={c.srOnly}>Итог проверки листа</h1>

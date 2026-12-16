@@ -62,11 +62,17 @@ export function sizeNote(scale: FloorplanResult["scale"]): string | null {
   return `Размер не сходится с вашими цифрами: общая площадь ${area} м² не сошлась с начерченным.`;
 }
 
+const SRC_IN_EN: Record<string, string> = { text: "in the listing", sheet: "on the sheet", both: "in the listing and on the sheet", person: "by your figures" };
+const m2En = (v: number): string => v.toLocaleString("en-GB", { maximumFractionDigits: 1 });
 const SRC_IN: Record<string, string> = { text: "в объявлении", sheet: "на листе", both: "в объявлении и на листе", person: "по вашим цифрам" };
 /** «Погрешность планировки: 10 % больше (начерчено 45,9 м², в объявлении 41,8 м²).» — ВСЕГДА с числом, когда оно есть (владелец TG 2505): площадь внутри стен против опоры,
  *  знак словами. Нет чисел (старое задание, нет опоры) — null. */
-export function deviationLine(scale: FloorplanResult["scale"]): string | null {
+export function deviationLine(scale: FloorplanResult["scale"], lang: TrialLang = "ru"): string | null {
   if (scale.devPct === undefined || scale.drawnM2 === undefined || !scale.areaM2) return null;
+  if (lang === "en") {                                                  // страница на EN: те же числа и знак, слова и десятичная точка английские (T-20261216-try-prosto/5)
+    const way = scale.devPct > 0 ? " larger" : scale.devPct < 0 ? " smaller" : "";
+    return `Plan deviation: ${Math.abs(scale.devPct)} %${way} (drawn ${m2En(scale.drawnM2)} m², ${SRC_IN_EN[scale.areaSrc ?? "text"] ?? "in the listing"} ${m2En(scale.areaM2)} m²).`;
+  }
   const way = scale.devPct > 0 ? " больше" : scale.devPct < 0 ? " меньше" : "";
   return `Погрешность планировки: ${Math.abs(scale.devPct)} %${way} (начерчено ${m2Ru(scale.drawnM2)} м², ${SRC_IN[scale.areaSrc ?? "text"] ?? "в объявлении"} ${m2Ru(scale.areaM2)} м²).`;
 }

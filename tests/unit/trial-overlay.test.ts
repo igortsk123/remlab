@@ -76,6 +76,16 @@ describe("погрешность планировки: строка всегда
     expect(deviationLine({ ...base, status: "area", areaM2: 40 })).toBeNull();                       // старое задание — чисел нет
     expect(deviationLine({ ...base, status: "not_verified", devPct: 5, drawnM2: 40 })).toBeNull();   // нет опоры
   });
+  it("строка «Погрешность планировки» на EN: слова и числа английские, русских слов нет", () => {
+    const en = deviationLine({ ...base, status: "not_verified", areaM2: 225.7, areaSrc: "sheet", devPct: -64, drawnM2: 80.9, tier: "off" }, "en");
+    expect(en).toBe("Plan deviation: 64 % smaller (drawn 80.9 m², on the sheet 225.7 m²).");
+    expect(en).not.toMatch(/[А-Яа-яЁё]/);
+    expect(deviationLine({ ...base, status: "area", areaM2: 55.9, areaSrc: "text", devPct: 4, drawnM2: 58.1, tier: "confirmed" }, "en"))
+      .toBe("Plan deviation: 4 % larger (drawn 58.1 m², in the listing 55.9 m²).");
+    expect(deviationLine({ ...base, status: "area", areaM2: 40, areaSrc: "person", devPct: 0, drawnM2: 40, tier: "confirmed" }, "en"))
+      .toBe("Plan deviation: 0 % (drawn 40 m², by your figures 40 m²).");
+    expect(deviationLine({ ...base, status: "area", areaM2: 40 }, "en")).toBeNull();
+  });
   it("«подтверждён» — только ≤ 5 %; 5–15 % — «примерный» с числом", () => {
     const ok = scaleSentence({ ...base, status: "area", areaM2: 55.9, areaSrc: "text", devPct: -4, drawnM2: 53.9, tier: "confirmed" });
     expect(ok.ok && ok.text).toMatch(/^Масштаб подтверждён по общей площади 55,9 м²/);
