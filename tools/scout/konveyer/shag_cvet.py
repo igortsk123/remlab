@@ -65,7 +65,10 @@ DEFAULTS = {
     'edge_px': 4,
     'yaw_predel': 60.0,     # фото повёрнуто от переда постановки дальше — цвет не меряем ('не проверено')
     'yaw_iou': 0.08,        # на столько силуэт спереди может быть хуже силуэта со спины, прежде чем считать, что фото снято сзади
-    'win': (60, 90),        # «светлые места» части на фото и в модели: перцентили L*
+    'blik_dl': 25.0,        # A3: на тёмной части точки светлее её медианы больше чем на столько L — блик/фон, в «светлые места» не берём
+    'blik_max_l': 60.0,     # A3: «тёмная» — медиана L части ниже этого
+    'blik_dolya': 0.4,      # A3: выбросить можно не больше этой доли точек
+    'win': (60, 90),       # «светлые места» части на фото и в модели: перцентили L*
     'side_vertical': (0, 1, 4, 5),   # стороны нормали: ±x, ±z (ось y — вертикаль: верх и низ не берём целью)
     'iznanka_max': 0.15,    # изнанка (низ столешницы) занимает в кадре больше — камера ниже фото, берём ракурс повыше (kamera_sverhu; 122989: 0,28 при 0°, 0,07 при 8°)
     'iznanka_iou': 0.1,     # и силуэт повыше хуже подобранного не более чем на столько (122989: 0,87 → 0,81)
@@ -332,8 +335,10 @@ def itog_shaga_tura(tur: dict | None, oshibka: str, share: dict, pcc: dict | Non
 
 
 # ───────────────────────────── геометрия: перенос var_b_ch.py ─────────────────────────────
-def _svetlye(rgb, R, win):
-    """Светлые места: Lab медиана точек между перцентилями win по L*, без пересвета (copy `cfp_mat._light`)."""
+def _svetlye(rgb, R, win, blik_dl=None):
+    """Светлые места: Lab медиана точек между перцентилями win по L*, без пересвета (copy `cfp_mat._light`).
+    A3: `blik_dl` — на тёмной и тонкой части (медиана L < `blik_max_l`) точки светлее медианы больше чем на blik_dl — блик или фон, просочившийся через край маски; их
+    выбрасываем, иначе «светлые места» тёмной части оказываются светлым фоном и мерка даёт ложный брак. Не больше `blik_dolya` точек (больше — это не блик, а цвет части)."""
     import color_fidelity as CF
     if len(rgb) < 30:
         return None
@@ -341,6 +346,11 @@ def _svetlye(rgb, R, win):
     if ok.sum() < 30:
         return None
     lab = CF.rgb_to_lab(rgb[ok])
+    if blik_dl is not None:
+        med = float(np.median(lab[:, 0]))
+        keep = lab[:, 0] <= med + blik_dl
+        if med < DEFAULTS['blik_max_l'] and 0 < (~keep).sum() <= DEFAULTS['blik_dolya'] * len(lab) and keep.sum() >= 30:
+            lab = lab[keep]
     lo, hi = np.percentile(lab[:, 0], win)
     s = (lab[:, 0] >= lo) & (lab[:, 0] <= hi)
     return np.median(lab[s], axis=0), int(ok.sum())
@@ -618,7 +628,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
             m = CF.erode(both & (v['ids_s'] == sid + 1), 1)
             if m.sum() < P['min_px']:
                 continue
-            a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(v['img'][m], R, P['win'])
+            a, b = _svetlye(v["pr"][m], R, P["win"], P["blik_dl"]), _svetlye(v["img"][m], R, P["win"], P["blik_dl"])
             if a is not None and b is not None:
                 sent.setdefault(int(sid), []).append((a[0], b[0], min(a[1], b[1])))
     gm = gruppy_materialov(mean_lab, share, nmx, P)
@@ -640,7 +650,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
                 m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
                 if m.sum() < P['min_px']:
                     continue
-                a, b = _svetlye(v['pr'][m], R, P['win']), _svetlye(img_v[m], R, P['win'])
+                a, b = _svetlye(v["pr"][m], R, P["win"], P["blik_dl"]), _svetlye(img_v[m], R, P["win"], P["blik_dl"])
                 if a is None or b is None:
                     continue
                 if best is None or m.sum() > best[0]:
@@ -648,7 +658,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
             vid = best[3] if best else ''
             if best is not None and pered is not None:          # покупатель открывает тур спереди: свет тура на другом ракурсе красит ту же краску иначе
                 m = CF.erode(CF.erode(pered[1], R['edge_px']) & (pered[2] == p), 1)
-                b = _svetlye(pered[0][m], R, P['win']) if m.sum() >= P['min_px'] else None
+                b = _svetlye(pered[0][m], R, P["win"], P["blik_dl"]) if m.sum() >= P['min_px'] else None
                 if b is not None:
                     best, vid = (best[0], best[1], b[0], best[3]), 'перёд'
             row = {'имя': nmx[p], 'доля': round(share[p], 4)}

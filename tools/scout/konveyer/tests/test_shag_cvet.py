@@ -168,6 +168,31 @@ def test_sosed_po_teksture_noga_beret_sdvig_materiala_s_toj_zhe_tekstury():
     assert S.sosed_po_teksture(_lab(30, 0, 0), []) == (None, float('inf'))
 
 
+# ───────────── A3: блики и фон не попадают в «светлые места» тёмной и тонкой части ─────────────
+def _rgb_tyomnoj_s_fonom(dolya_fona, temnyj=(40, 30, 25), fon=(235, 235, 235), n=400):
+    shum = np.random.RandomState(0).randint(-6, 7, (n, 1))        # тёмная часть не однотонна: иначе перцентильное окно вырождается
+    rgb = np.clip(np.array(temnyj, int) + shum, 0, 254).astype(np.uint8)
+    rgb[: int(n * dolya_fona)] = fon                       # блик или фон за тонким краем
+    return rgb
+
+
+def test_svetlye_blik_na_tyomnoj_chasti_ne_beryotsya_859672_559221_416345():
+    R = {'clip_max': 255}
+    for dolya in (0.12, 0.3, 0.35):                        # блик 12 % площади (старое тоже тёмное), тонкая ножка 30 % фона, подлокотник 35 % — старое берёт фон
+        rgb = _rgb_tyomnoj_s_fonom(dolya)
+        staroe, _ = S._svetlye(rgb, R, S.DEFAULTS['win'])
+        novoe, _ = S._svetlye(rgb, R, S.DEFAULTS['win'], S.DEFAULTS['blik_dl'])
+        assert novoe[0] < 25 and (staroe[0] > 25 if dolya >= 0.3 else True), (dolya, staroe, novoe)   # светлые места тёмной части — тёмные, не фон
+
+
+def test_svetlye_svetlaya_chast_i_polovina_svetlogo_ne_menyayutsya():
+    R = {'clip_max': 255}
+    svetlaya = np.tile(np.array([200, 190, 180], np.uint8), (400, 1))
+    assert np.allclose(S._svetlye(svetlaya, R, S.DEFAULTS['win'])[0], S._svetlye(svetlaya, R, S.DEFAULTS['win'], S.DEFAULTS['blik_dl'])[0])
+    polovina = _rgb_tyomnoj_s_fonom(0.5)                   # половина светлого — не блик, а цвет части: не выбрасываем
+    assert np.allclose(S._svetlye(polovina, R, S.DEFAULTS['win'])[0], S._svetlye(polovina, R, S.DEFAULTS['win'], S.DEFAULTS['blik_dl'])[0])
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}
