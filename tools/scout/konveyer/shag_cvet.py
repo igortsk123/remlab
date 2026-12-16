@@ -46,7 +46,8 @@ DEFAULTS = {
     'dl_max': 16.0,         # сдвиг светлоты материала вниз не больше (как у color_fidelity)
     'dl_max_vverh': 40.0,   # вверх — до 40, как `sdvig_l_rovnaya` пути по главному цвету: генератор красит серое почти чёрным, нужно 20–36 (13.12, 15.12)
     'ab_max': 30.0,         # и сдвиг a*, b*
-    'cel_razhod': 15.0,     # Р1: цель по частям и цель по стороне расходятся больше этого L — «цель неустойчива», шаг не красит (ne_provereno)
+    'razdel_dl': 8.0,       # Р2: части одного материала, светлые места которых на фото различаются больше этого L, красятся своими сдвигами
+    'cel_razhod': 15.0,    # Р1: цель по частям и цель по стороне расходятся больше этого L — «цель неустойчива», шаг не красит (ne_provereno)
     'min_px': 120,          # меньше точек части в кадре — «не проверено»
     'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
     'own_area_small': 0.0015,  # ножки, ручки, планки — свои зоны, порог ниже
@@ -150,6 +151,28 @@ def ogranichit_sdvig(target, model, P: dict | None = None) -> tuple[np.ndarray, 
                 tab = np.array([np.cos(hh), np.sin(hh)]) * ct
                 flags.append('тон %d°' % int(P['hue_max_deg']))
     return np.array([dl, tab[0] - m[1], tab[1] - m[2]]), flags
+
+
+def razdelit_po_foto(ps, foto_l: dict, share: dict, P: dict | None = None) -> list:
+    """Р2: части одного материала (одна текстура модели), чьи светлые места на фото различаются больше `razdel_dl`, красятся каждая своим сдвигом, а не одним на всех
+    (стол 979270: задняя панель на фото на 21 L темнее остальных — общий сдвиг делал её светлее фото; стеллаж 376658: полки светлее рамы на 14–17 L).
+    foto_l — {часть: L* светлых мест на фото} только по измеренным; невидимая часть остаётся с самой крупной по площади кластером. → список групп (по возрастанию L)."""
+    P = {**DEFAULTS, **(P or {})}
+    izm = sorted((p for p in ps if p in foto_l), key=lambda p: foto_l[p])
+    if len(izm) < 2:
+        return [list(ps)]
+    kl: list = []
+    for p in izm:
+        if kl and foto_l[p] - foto_l[kl[-1][0]] <= P['razdel_dl']:
+            kl[-1].append(p)
+        else:
+            kl.append([p])
+    if len(kl) == 1:
+        return [list(ps)]
+    skrytye = [p for p in ps if p not in foto_l]
+    if skrytye:
+        max(kl, key=lambda c: sum(share[p] for p in c)).extend(skrytye)
+    return [[p for p in ps if p in c] for c in kl]
 
 
 def cel_iz_chastej(rows) -> tuple[np.ndarray, np.ndarray]:
@@ -587,8 +610,9 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
     mat_rep = []
     neust: dict = {}                                     # часть → причина «цель неустойчива» (Р1): не красим, в отчёте «не проверено»
     metall_tov = NZ.metall(j, binc, tex.shape[:2])
-    for ps in gm['группы']:
-        ents = {k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
+    gruppy = [g for ps0 in gm['группы'] for g in razdelit_po_foto(ps0, {p: pre[p]['фото_Lab'][0] for p in ps0 if pre[p].get('фото_Lab')}, dict(enumerate(share)), P)]
+    for ps in gruppy:
+        ents ={k_: v for k_, v in ent_pb.items() if k_[0] in ps and v[2] >= 2 * P['min_px']}
         row = {'части': [nmx[p] for p in ps], 'доля': round(sum(share[p] for p in ps), 3)}
         pre_st = [pre[p]['статус'] for p in ps]
         if 'ok' in pre_st and 'ne_ok' not in pre_st:

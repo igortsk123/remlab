@@ -91,6 +91,41 @@ def test_cel_shkaf_cel_po_storone_60_a_na_chasti_32_ne_krasit():
     assert ust and razhod < S.DEFAULTS['cel_razhod']
 
 
+# ───────────── Р2: материал делится по цвету фото ─────────────
+def test_razdelit_po_foto_polki_svetlee_ramy():
+    share = {0: 0.78, 1: 0.05, 2: 0.06, 3: 0.05, 4: 0.06}
+    g = S.razdelit_po_foto([0, 1, 2, 3, 4], {0: 59.2, 1: 66.2, 2: 73.1, 3: 75.3}, share)            # стеллаж 376658: рама 59, полки 73–76 (часть 4 не видна)
+    assert g == [[0, 1, 4], [2, 3]]
+    assert S.razdelit_po_foto([0, 1], {0: 50.0, 1: 57.5}, {0: 0.5, 1: 0.5}) == [[0, 1]]            # разброс в пределах 8 L — один сдвиг, как прежде
+    assert S.razdelit_po_foto([0, 1], {0: 40.2}, {0: 0.5, 1: 0.5}) == [[0, 1]]                      # измерена одна часть — делить не по чему
+
+
+def _foto_iz(glb, d):
+    import color_fidelity as CF
+    from PIL import Image
+    j, binc, ii, tex, V, F, uvc = CF.load_glb(glb)
+    img, msk = CF.render_flat(V, F, CF.face_colors(tex, uvc), 30.0, 8.0, 384)
+    out = os.path.join(d, 'foto.rgba.png')
+    Image.fromarray(np.dstack([img, (msk * 255).astype(np.uint8)]), 'RGBA').save(out)
+    return out
+
+
+def test_e2e_chasti_raznogo_cveta_na_foto_dayut_svoi_sdvigi():
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('cvet-') as d:
+        istina = os.path.join(d, 'true.glb')
+        _dve_chasti(istina, (170, 170, 170), (95, 95, 95), d)                      # на фото сиденье светлое, основание тёмное
+        foto = _foto_iz(istina, d)
+        glb = os.path.join(d, 'forma.glb')
+        ch = _dve_chasti(glb, (125, 125, 125), (125, 125, 125), d)                 # генератор покрасил обе части одинаково — одна текстура, один материал
+        rep = S.vypolnit(glb, foto, os.path.join(d, 'cvet.glb'), chasti=ch, pcc=False, tur=_tur())
+        sd = {m['части'][0]: m['сдвиг'][0] for m in rep['материалы'] if m.get('сдвиг')}
+        assert sd['Seat'] > 10 and sd['Base'] < -8, rep['материалы']              # один общий сдвиг красил бы основание светлее фото
+        assert all(p['статус'] == 'ok' for p in rep['части']), rep['части']
+        assert rep['статус'] == S.PROSHLA, rep['причина']
+
+
 # ───────────── светлая ткань: решает глаз, не брак ─────────────
 def _tk(imya='Backrest', foto=87.0, dl=-9.4, de=9.4, st='ne_ok', dolya=0.3):
     return {'имя': imya, 'статус': st, 'ΔL': dl, 'ΔE': de, 'фото_Lab': [foto, 1.0, 4.0], 'доля': dolya}
@@ -203,6 +238,31 @@ def _box_glb(path, rgb):
     uv = (verts[:, :2] - verts[:, :2].min(0)) / np.ptp(verts[:, :2], axis=0)
     m = trimesh.Trimesh(verts, faces, visual=trimesh.visual.TextureVisuals(uv=uv, image=Image.new('RGB', (64, 64), tuple(rgb))), process=False)
     m.export(path)
+
+
+def _dve_chasti(path, rgb_a, rgb_b, d=None):
+    """Скамья из двух брусков (части «Seat» слева и «Base» справа) с разной краской по частям и одной общей текстурой-раскладкой. → chasti для vypolnit (метки граней, имена)."""
+    import json
+    import trimesh
+    from PIL import Image
+    verts, faces, uv, lab = [], [], [], []
+    for k, (cx, u0) in enumerate(((-0.25, 0.02), (0.25, 0.52))):
+        b = trimesh.creation.box(extents=(0.5, 0.6, 0.5))
+        v = b.vertices[b.faces].reshape(-1, 3) + np.array([cx, 0, 0])
+        rel = (v[:, :2] - v[:, :2].min(0)) / np.maximum(np.ptp(v[:, :2], axis=0), 1e-9)
+        uv.append(np.stack([u0 + 0.46 * rel[:, 0], rel[:, 1]], 1))
+        verts.append(v)
+        lab += [k] * len(b.faces)
+    verts = np.concatenate(verts)
+    faces = np.arange(len(verts)).reshape(-1, 3)
+    img = np.zeros((64, 64, 3), np.uint8)
+    img[:, :32], img[:, 32:] = rgb_a, rgb_b
+    m = trimesh.Trimesh(verts, faces, visual=trimesh.visual.TextureVisuals(uv=np.concatenate(uv), image=Image.fromarray(img)), process=False)
+    m.export(path)
+    d = d or os.path.dirname(path)
+    np.save(os.path.join(d, 'faces.npy'), np.array(lab))
+    json.dump({'0': 'Seat', '1': 'Base'}, open(os.path.join(d, 'names.json'), 'w'))
+    return {'mesh': path, 'faces': os.path.join(d, 'faces.npy'), 'names': os.path.join(d, 'names.json')}
 
 
 def _photo_of(true_rgb, d):
