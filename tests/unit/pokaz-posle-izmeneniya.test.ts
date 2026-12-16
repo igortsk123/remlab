@@ -32,10 +32,42 @@ describe("после замены / цвета / пола", () => {
     expect(s.log).toEqual([]);
   });
 
+  // Д2: пол выбрали — камера смотрит на пол (из текущей точки, плавно вниз); стены, «Фото»/«3D вид» и повтор выбора после загрузки сцены — взгляд не трогают
+  function stendPol(opts: { kind?: string; vid?: string; pitch?: number; mode?: string }) {
+    const a = c.vid.indexOf("  var PITCH_POL"), b = c.vid.indexOf("\n  }\n", c.vid.indexOf("function vzglyadNaPol")) + 5;
+    if (a < 0 || b < a) throw new Error("в слое нет vzglyadNaPol");
+    const dy: number[] = [], VW = { mode: opts.mode ?? "walk", free: false };
+    const sc = { pose: () => ({ pitch: opts.pitch ?? -10 }), look: (_x: number, y: number) => dy.push(y) };
+    const LIVE = { scene: sc };
+    const f = new Function("devGroups", "want", "LIVE", "VW", "vwCamsUi", "setTimeout", `${c.vid.slice(a, b)}\nreturn vzglyadNaPol;`)(
+      () => [{ id: "pol", kind: opts.kind ?? "flooring" }], { vid: opts.vid ?? "interyer" }, LIVE, VW, () => {}, (fn: () => void) => fn(),
+    ) as (gid: string) => void;
+    f("pol");
+    return { dy, VW };
+  }
+
+  it("пол: взгляд опускается до предела наклона, плавно; уже ниже — не трогаем", () => {
+    const s = stendPol({ pitch: -10 });
+    expect(s.dy.length).toBe(12);
+    expect(s.dy.reduce((t, v) => t + v, 0) * 0.18).toBeCloseTo(-10 - -52, 5);   // look(0, dy): наклон −= dy × 0,18
+    expect(s.VW.free).toBe(true);
+    expect(stendPol({ pitch: -60 }).dy).toEqual([]);
+  });
+
+  it("стены, другая вкладка, не «ходьба» — взгляд не меняется; флаг fokus — только у нажатия человека", () => {
+    expect(stendPol({ kind: "walls" }).dy).toEqual([]);
+    expect(stendPol({ vid: "tur" }).dy).toEqual([]);
+    expect(stendPol({ vid: "plan" }).dy).toEqual([]);
+    expect(stendPol({ mode: "photo" }).dy).toEqual([]);
+    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id, fokus: true})");
+    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid, vid})");                      // повтор после загрузки сцены — без флага
+    expect(c.vid).toContain("if (d.fokus) vzglyadNaPol(d.gid);");
+  });
+
   it("вызвана на всех путях: замена панелью у предмета (prinyat), цвет (recolor), пол и стены (finishes)", () => {
     expect(c.skript).toMatch(/draw\(\); posleIzmeneniya\(podpisTovara\(x\)\);\n\}/);                 // prinyat
     expect(c.skript).toMatch(/zamenit3d\(x\); draw\(\); posleIzmeneniya\(podpisTovara\(x\)\);/);      // recolor
-    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id); draw(); posleIzmeneniya(v.name);");   // finishes
+    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id, fokus: true}); menyal(room().id); draw(); posleIzmeneniya(v.name);");   // finishes
     expect(c.skript).toMatch(/function kZamene\(\) \{[\s\S]*?Sh\.set\(0\)/);                           // замена из окна подбора — как было
     expect(c.css).toContain(".tost.on{opacity:1");
   });

@@ -838,6 +838,20 @@
 
   // замена товара и отделка — функциями самой страницы, теми же, что у её кнопки «Заменить» и раздела отделки
   var zamena = [], otdelka = [], spisok = false, foto = '';
+  // ПОЛ ВЫБРАЛИ — КАМЕРА СМОТРИТ НА ПОЛ (владелец TG 6071/6090, Д2): из текущей точки, без перехода — взгляд опускается плавно до −52° (предел — движка).
+  // Замена товара наводится сама (`frameItem` страницы по `LIVE.focus`, demo-15 п.2); стены видны и так — для них взгляд не меняем.
+  var PITCH_POL = -52;
+  function vzglyadNaPol(gid) {
+    var g = typeof devGroups === 'function' && devGroups().find(function (x) { return x.id === gid; });
+    if (!g || g.kind !== 'flooring' || want.vid !== 'interyer') return;
+    setTimeout(function () {
+      var sc = typeof LIVE !== 'undefined' && LIVE.scene, p = sc && sc.pose && sc.pose();
+      if (!p || !sc.look || typeof VW === 'undefined' || VW.mode !== 'walk' || p.pitch <= PITCH_POL) return;
+      var ostalos = (p.pitch - PITCH_POL) / 0.18, n = 12, i = 0;   // `look(0, dy)`: наклон −= dy × 0,18 — сдвигаем за 12 шагов
+      (function shag() { sc.look(0, ostalos / n); if (++i < n && LIVE.scene === sc) setTimeout(shag, 35); })();
+      VW.free = true; if (typeof vwCamsUi === 'function') vwCamsUi();   // камера ушла с точки ракурса — как после `frameItem`
+    }, 450);   // после того как шторка уехала вниз и сцена приняла пол
+  }
   function zamenit(d) {
     var i = variantOf(d.komnata);
     if (i < 0) return false;
@@ -1041,7 +1055,7 @@
     if (!sdannymi) sverit();
     podborSledim(); okna(); if (!window.__preOnly) podobrat();   // подбор открывает окно комнаты — пока «Фото», ждёт
     if (!sdannymi) snimatMozhno();                         // боевой тур снимает своим путём — ему это не нужно
-    otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); });
+    otdelka.splice(0).forEach(function (d) { devSet(d.gid, d.vid); if (d.fokus) vzglyadNaPol(d.gid); });
     if (zamena.length && !window.__preOnly) {   // замена открывает окно комнаты — пока «Фото», лежит в очереди
       spiski = {};                                          // товар заменили — список моделей считаем заново
       zamena.splice(0).forEach(function (d) {

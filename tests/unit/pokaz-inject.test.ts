@@ -260,7 +260,7 @@ describe("слой показа /try", () => {
     // что считается изменением комнаты: замена товара (оболочка и 3D), отделка, правка планировки — и только это
     expect(c.skript).toContain("S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m); menyal(m.komnata);");
     expect(c.skript).toContain("S.zam[d.komnata + '|' + x.tip] = {type: 'zamena', komnata: d.komnata, tip: x.tip, msid: n.msid};\n  menyal(d.komnata);");
-    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id);");
+    expect(c.skript).toContain("vStsenu({type: 'otdelka', gid: g.id, vid: v.id, fokus: true}); menyal(room().id);");
     expect(c.skript).toContain("function izmPokazat(d) {\n  menyal(d.komnata);");
     expect(c.skript).toContain("podskazkaUbrat();\n    Sh.set(0);");
     expect(c.skript).toContain("vStsenu({type: 'foto', komnata: S.snap})");

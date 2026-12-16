@@ -388,7 +388,7 @@ function kZamene() {
 function finishes() {                     // пол и стены — тот же список, что у страницы 3D; выбор общий на квартиру
   if (!S.gruppy.length) return el('p', {class: 'none', text: t('nofin')});
   return el('div', {class: 'fin'}, ...S.gruppy.flatMap(g => [el('h4', {text: t(g.kind === 'walls' ? 'steny' : 'pol')}), ...g.variants.map(v => el('button', {'aria-pressed': String((S.otd[g.id] || g.vybrano) === v.id),
-    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id}); menyal(room().id); draw(); posleIzmeneniya(v.name); }},
+    onclick: () => { S.otd[g.id] = v.id; vStsenu({type: 'otdelka', gid: g.id, vid: v.id, fokus: true}); menyal(room().id); draw(); posleIzmeneniya(v.name); }},   // fokus — камера на пол (Д2); при повторе выбора после загрузки сцены (:616) флага нет
     v.img ? el('img', {src: v.img, alt: ''}) : el('i', {style: /^#[0-9a-f]{3,8}$/i.test(v.hex) ? 'background:' + v.hex : null}), el('span', {text: v.name})))]));
 }
 
