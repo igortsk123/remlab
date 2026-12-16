@@ -1,0 +1,139 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// МОДЕЛИ НА УСТРОЙСТВЕ (Z2, владелец TG 5973–5976): обёртка `fetch` + Cache API по адресу с `?v=` (хеш модели), очередь комнат
+// «гостиная → спальня → детская → остальные», «Интерьер» и «3D вид» берут один файл. Блок страницы — прямо из `flat215-demo/index.html`.
+const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
+const a = html.indexOf("const MC={name:'remlab-rt-v1'"), b = html.indexOf("window.__MC=MC;");
+if (a < 0 || b < a) throw new Error("в странице нет блока моделей на устройстве (MC)");
+const BLOCK = html.slice(a, b);
+const css = readFileSync("tools/etazhi-stranica/pokaz.css", "utf8");
+
+type Room = { id: string; title_ru?: string };
+type Opt = { rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; putFails?: boolean; soft?: boolean; force?: boolean };
+
+function stand(o: Opt = {}) {
+  const store = new Map<string, Response>();
+  const net: string[] = [], asked: string[] = [];
+  const cache = {
+    match: async (u: string) => store.get(u)?.clone(),
+    put: async (u: string, r: Response) => { if (o.putFails) throw new Error("quota"); store.set(u, r); },
+    keys: async () => [...store.keys()].map((url) => ({ url })),
+    delete: async (k: { url: string }) => store.delete(k.url),
+  };
+  const win: Record<string, unknown> = {
+    fetch: async (u: string) => { net.push(String(u)); return new Response(new Uint8Array(1000), { status: 200 }); },
+  };
+  const rooms = o.rooms ?? [{ id: "kitchen" }, { id: "kids", title_ru: "Детская" }, { id: "living", title_ru: "Гостиная" }, { id: "bedroom", title_ru: "Спальня" }];
+  const variants = rooms.map((r) => ({ id: "v-" + r.id, room_id: r.id, items: [{ role: r.id }], decor: [] }));
+  const geo: Record<string, Room> = Object.fromEntries(rooms.map((r) => [r.id, r]));
+  const LIVE = { ok: null as boolean | null, force: !!o.force, state: o.state ?? "", probe: null };
+  const env = {
+    window: win, caches: o.noCaches ? undefined : { open: async () => cache }, location: { href: "https://x.test/test/try-pokaz/t/", origin: "https://x.test" },
+    navigator: { connection: o.saveData ? { saveData: true } : undefined }, LIVE, D: { rooms_geo: geo },
+    liveSoftGL: () => !!o.soft, isTouchUI: () => !!o.touch,
+    sceneModule: async () => ({ sceneAssetUrls: ({ room }: { room: Room }) => { asked.push(room.id); return { meshes: [`/test/try-pokaz/rt/${room.id}.glb?v=1`, `/test/try-pokaz/rt/${room.id}-lite.glb?v=1`], shell: [`/vendor/${room.id}.webp`] }; } }),
+    rtMeshes: async () => ({}), catalogVariants: () => variants, roomIdOf: (v: { room_id: string }) => v.room_id, roomGeoOf: (v: { room_id: string }) => geo[v.room_id],
+    variantItems: (v: { items: unknown[] }) => v.items, clone: <T,>(x: T) => JSON.parse(JSON.stringify(x)) as T, in3dDecor: () => true,
+    trRoom3d: (r: Room) => r, devFloor: () => null, devWall: () => null,
+  };
+  const names = Object.keys(env);
+  const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs};`);
+  const api = f(...names.map((n) => (env as Record<string, unknown>)[n]), (...x: unknown[]) => (win.fetch as (...y: unknown[]) => unknown)(...x)) as {
+    MC: { hit: number; miss: number; put: number; fail: number; bytes: number; state: string; rooms: string[]; ok: boolean; running: boolean };
+    mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
+  };
+  return { ...api, store, net, asked, win, LIVE, fetchW: (u: string, init?: unknown) => (win.fetch as (...y: unknown[]) => Promise<Response>)(u, init) };
+}
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("модели на устройстве: обёртка fetch + Cache API (Z2 в, г)", () => {
+  const U = "https://x.test/test/try-pokaz/rt/a.glb?v=1";
+  it("первый запрос — сеть и запись; второй (хоть «Интерьер», хоть «3D вид», хоть после обновления страницы) — с устройства, сеть не трогаем", async () => {
+    const s = stand();
+    const r1 = await s.fetchW(U); expect((await r1.arrayBuffer()).byteLength).toBe(1000);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(s.net).toHaveLength(1); expect(s.store.has(U)).toBe(true); expect(s.MC.put).toBe(1);
+    const r2 = await s.fetchW("/test/try-pokaz/rt/a.glb?v=1"); expect((await r2.arrayBuffer()).byteLength).toBe(1000);
+    expect(s.net).toHaveLength(1); expect(s.MC.hit).toBe(1);
+  });
+  it("модель изменили (другой ?v= того же файла) — прежняя запись снимается, чужие файлы остаются", async () => {
+    const s = stand();
+    await s.fetchW(U); await s.fetchW("https://x.test/test/try-pokaz/rt/b.glb?v=7"); await new Promise((r) => setTimeout(r, 5));
+    await s.fetchW("https://x.test/test/try-pokaz/rt/a.glb?v=2"); await new Promise((r) => setTimeout(r, 10));
+    expect([...s.store.keys()].sort()).toEqual(["https://x.test/test/try-pokaz/rt/a.glb?v=2", "https://x.test/test/try-pokaz/rt/b.glb?v=7"]);
+  });
+  it("не модель с хешем (json, glb без ?v=, чужой сайт, POST) — мимо кэша, как раньше", async () => {
+    const s = stand();
+    for (const u of ["/rt-meshes.json", "/test/mesh-pilot10/x/model.glb", "https://other.test/rt/a.glb?v=1", "/rt/a.png?v=1"]) await s.fetchW(u);
+    expect(s.store.size).toBe(0); expect(s.net).toHaveLength(4);
+    expect(s.mcMine("/rt/a.glb?v=1")).toBe(true); expect(s.mcMine("/rt/a.glb")).toBe(false);
+  });
+  it("не хватило места / записать нельзя — молча, ответ сети отдан", async () => {
+    const s = stand({ putFails: true });
+    const r = await s.fetchW(U); expect((await r.arrayBuffer()).byteLength).toBe(1000);
+    await new Promise((x) => setTimeout(x, 5)); expect(s.MC.fail).toBe(1);
+  });
+  it("нет Cache API — обёртки нет, страница работает как раньше", () => {
+    const s = stand({ noCaches: true }); expect(s.MC.ok).toBe(false);
+    expect(s.win.__mcWrapped).toBeUndefined();
+  });
+});
+
+describe("модели на устройстве: очередь комнат (Z2 б)", () => {
+  it("порядок: гостиная → спальня → детская → остальные", () => {
+    expect(stand().mcRoomJobs().map((j) => j.id)).toEqual(["living", "bedroom", "kids", "kitchen"]);
+  });
+  it("очередь обходит все комнаты по порядку и качает только файлы (сеть + запись), без сцены", async () => {
+    vi.useFakeTimers();
+    const s = stand();
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(20000); await p;
+    expect(s.asked).toEqual(["living", "bedroom", "kids", "kitchen"]); expect(s.MC.state).toBe("done");
+    expect(s.net.filter((u) => u.includes(".glb"))).toHaveLength(8);
+    expect(s.net.findIndex((u) => u.includes("living"))).toBeLessThan(s.net.findIndex((u) => u.includes("bedroom")));
+    expect(s.net.findIndex((u) => u.includes("bedroom"))).toBeLessThan(s.net.findIndex((u) => u.includes("kids")));
+  });
+  it("повторный проход (обновили страницу) — файлы уже на устройстве, по сети только оболочка", async () => {
+    vi.useFakeTimers();
+    const s = stand();
+    let p = s.mcQueue(); await vi.advanceTimersByTimeAsync(20000); await p;
+    await vi.advanceTimersByTimeAsync(50);
+    s.net.length = 0; s.MC.state = ""; (s.MC as unknown as { done: Set<string> }).done.clear();
+    p = s.mcQueue(); await vi.advanceTimersByTimeAsync(20000); await p;
+    expect(s.net.filter((u) => u.includes(".glb"))).toHaveLength(0);
+  });
+  it("сцена строится — очередь ждёт, потом идёт; «Загружаем…» не отнимает канал у сцены", async () => {
+    vi.useFakeTimers();
+    const s = stand({ state: "warming" });
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(3000);
+    expect(s.net).toHaveLength(0);
+    s.LIVE.state = "ready"; await vi.advanceTimersByTimeAsync(20000); await p;
+    expect(s.net.length).toBeGreaterThan(0);
+  });
+  it("«экономия трафика» и программный рендер без live=force — ничего заранее", async () => {
+    const a1 = stand({ saveData: true }); await a1.mcQueue(); expect(a1.net).toHaveLength(0); expect(a1.asked).toHaveLength(0);
+    const a2 = stand({ soft: true }); await a2.mcQueue(); expect(a2.net).toHaveLength(0);
+  });
+  it("телефон: потолок объёма — дальше не качаем", async () => {
+    vi.useFakeTimers();
+    const s = stand({ touch: true });
+    (s.MC as unknown as { bytes: number }).bytes = 81 * 1048576;
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(5000); await p;
+    expect(s.MC.state).toBe("cap"); expect(s.net).toHaveLength(0);
+  });
+});
+
+describe("модели на устройстве: защита от возврата беды (TG 5968/5969/5971)", () => {
+  it("блок не строит сцену и не создаёт видеоконтекст — только сеть и диск", () => {
+    for (const bad of ["createDemoScene", "getContext", "WebGL", "document.createElement", "iframe"]) expect(BLOCK).not.toContain(bad);
+  });
+  it("очередь стартует после готовой сцены и после докачки комнаты в «Фото» тура, не раньше", () => {
+    expect(html).toMatch(/function liveReady\(sc,cv,room\)\{\n  mcSoon\(\);/);
+    expect(html).toMatch(/PRE\.key='';\}\n  mcSoon\(\);/);
+  });
+  it("«Загружаем…» поверх вида не ловит нажатия: вкладки и «Заменить» работают, «Повторить» — тоже", () => {
+    expect(css).toMatch(/\.gruz\{pointer-events:none\}/);
+    expect(css).toMatch(/\.gruz button\{pointer-events:auto\}/);
+  });
+});

@@ -25,6 +25,8 @@ a{color:inherit;text-decoration:none}
 .gruz{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(130% 95% at 50% 42%,#fafafa 0%,#f1f1f0 55%,#e7e7e5 100%);color:var(--ink);font-size:16px;text-align:center;padding:0 20px;animation:gruzin .2s .15s both}
 .gruz span{font-size:14px;color:var(--gr);min-height:18px}
 .gruz[hidden]{display:none}
+.gruz{pointer-events:none}   /* «Загружаем…» не блокирует нажатия (вкладки, «Заменить»): уйти в «Фото» можно в любой миг, загрузка идёт дальше (Z2) */
+.gruz button{pointer-events:auto}
 .gbar{width:min(240px,62%);height:8px;border-radius:999px;background:#e6d6cc;overflow:hidden}
 .gbar i{display:block;height:100%;width:4%;background:var(--t);border-radius:999px;transition:width .4s linear}
 .gruz button{padding:11px 22px;border-radius:999px;background:var(--t);color:#fff;font-weight:600}

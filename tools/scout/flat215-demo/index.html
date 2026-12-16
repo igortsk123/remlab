@@ -14476,7 +14476,74 @@ async function livePrefetch(){
     catch(e){ if(ctl.signal.aborted)PRE.n.abort++; else PRE.n.fail++; } } };
   await Promise.all(Array.from({length:Math.min(isTouchUI()?2:3,q.length)},one));
   if(PRE.ctl===ctl){PRE.ctl=null; PRE.key='';}
+  mcSoon();                                      // оболочка и модели этой комнаты есть — дальше по очереди остальные комнаты (Z2)
 }
+// МОДЕЛИ НА УСТРОЙСТВЕ (Z2, владелец TG 5973–5976, 16.12): файлы моделей (`.glb` с `?v=` — отпечаток исходника) кладём в Cache API
+// (`remlab-rt-v1`): обновил страницу — не качаем заново (браузерный кэш на телефоне невелик и сбрасывается); «Интерьер» и «3D вид»
+// берут один и тот же файл (оба грузят через `fetch`, обёртка ниже отдаёт его с устройства). Модель изменили — адрес с другим `?v=`:
+// прежняя запись того же файла снимается. Нет места / нет Cache API — молча качаем как раньше. Только сеть и диск: холста и
+// видеоконтекста тут нет, разбор в сцену — как всегда, при открытии комнаты
+const MC={name:'remlab-rt-v1', ok:typeof caches==='object'&&!!caches&&typeof caches.open==='function', hit:0, miss:0, put:0, fail:0, bytes:0,
+  done:new Set(), running:false, t:0, state:'', rooms:[]};
+function mcMine(u){ try{ const x=new URL(u,location.href); return x.origin===location.origin&&/\.glb$/.test(x.pathname)&&x.searchParams.has('v'); }catch(e){ return false; } }
+function mcStale(c,abs){ const x=new URL(abs);
+  c.keys().then(ks=>ks.forEach(k=>{ const y=new URL(k.url); if(y.pathname===x.pathname&&y.search!==x.search)c.delete(k); })).catch(()=>{}); }
+function mcPut(c,abs,r){ c.put(abs,r).then(()=>{MC.put++; mcStale(c,abs);}).catch(()=>{MC.fail++;}); }
+if(MC.ok&&!window.__mcWrapped){
+  window.__mcWrapped=true;
+  const f0=window.fetch.bind(window);
+  window.fetch=function(inp,init){
+    let u=''; try{ u=typeof inp==='string'?inp:(inp&&(inp.href||inp.url))||''; }catch(e){}
+    const m=String((init&&init.method)||(inp&&typeof inp==='object'&&inp.method)||'GET').toUpperCase();
+    if(!u||m!=='GET'||!mcMine(u))return f0(inp,init);
+    const abs=new URL(u,location.href).href;
+    return caches.open(MC.name).then(c=>c.match(abs).then(h=>({c,h})).catch(()=>({c,h:null})),()=>({c:null,h:null})).then(({c,h})=>{
+      if(h){MC.hit++; return h;}
+      MC.miss++;
+      return f0(inp,init).then(r=>{ if(c&&r.ok&&r.status===200&&!r.redirected)mcPut(c,abs,r.clone()); return r; });
+    });
+  };
+}
+function mcHas(u){ return MC.ok?caches.open(MC.name).then(c=>c.match(u)).then(h=>!!h,()=>false):Promise.resolve(false); }
+// очередь комнат: гостиная → спальня → детская → остальные (владелец TG 5976); по умолчанию — первый вариант каждой комнаты
+const mcRank=(id,t)=>{ const s=String(id||'')+' '+String(t||''); return /living|гостин/i.test(s)?0:/child|kid|det|детск/i.test(s)?2:/bed|спальн/i.test(s)?1:3; };
+function mcRoomJobs(){
+  const seen=new Set(), out=[];
+  catalogVariants().forEach((v,i)=>{ const id=roomIdOf(v), g=roomGeoOf(v); if(!g||seen.has(id))return; seen.add(id);
+    out.push({id, i, rank:mcRank(id,(g&&(g.title_ru||g.title))||''), room:g, items:clone(variantItems(v)), decor:clone((v.decor||[]).filter(in3dDecor)), style:v.style||undefined}); });
+  return out.map((j,n)=>({...j,n})).sort((a,b)=>a.rank-b.rank||a.n-b.n);
+}
+const mcSleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+const mcIdle=()=>new Promise(ok=>{ if(window.requestIdleCallback)requestIdleCallback(()=>ok(),{timeout:1500}); else setTimeout(ok,200); });
+async function mcQueue(){
+  if(!MC.ok||MC.running||!D||LIVE.ok===false)return;
+  const c=navigator.connection; if(c&&(c.saveData||/(^|slow-)2g$/.test(c.effectiveType||'')))return;   // экономия трафика / 2g — ничего заранее
+  const soft=liveSoftGL(); if(soft&&!LIVE.force)return;
+  MC.running=true; MC.state='run';
+  const cap=(isTouchUI()?80:300)*1048576, par=isTouchUI()?1:2;   // телефону — меньше: память и трафик
+  try{
+    const M=await sceneModule(); if(!M.sceneAssetUrls){MC.state='no-engine'; return;}
+    const rt=await rtMeshes();
+    for(const j of mcRoomJobs()){
+      let a; try{ a=M.sceneAssetUrls({room:trRoom3d(j.room), items:j.items, decor:j.decor, base:location.href, runtimeMeshes:rt,
+        lite:isTouchUI()||soft||!!(LIVE.probe&&LIVE.probe.lite), floor:devFloor()||undefined, wall:devWall()||undefined, style:j.style}); }catch(e){ continue; }
+      const q=[...a.meshes, ...a.shell].filter(u=>!MC.done.has(u)); MC.rooms.push(j.id);
+      const one=async()=>{ for(let u; (u=q.shift());){
+        if(MC.bytes>cap){q.length=0; MC.state='cap'; return;}
+        while(LIVE.state==='warming'||LIVE.state==='updating')await mcSleep(700);   // сцена строится — ей канал, нам потом
+        await mcIdle();
+        try{ if(mcMine(u)&&await mcHas(new URL(u,location.href).href)){MC.done.add(u); continue;}
+          const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); }
+        catch(e){ MC.fail++; } } };
+      await Promise.all(Array.from({length:Math.min(par,q.length)},one));
+      if(MC.state==='cap')break;
+    }
+    if(MC.state==='run')MC.state='done';
+  }catch(e){ MC.state='err'; }
+  finally{ MC.running=false; }
+}
+function mcSoon(){ clearTimeout(MC.t); if(MC.ok&&!MC.running&&MC.state!=='done'&&MC.state!=='cap')MC.t=setTimeout(()=>{ if(window.requestIdleCallback)requestIdleCallback(mcQueue,{timeout:4000}); else mcQueue(); },2500); }
+window.__MC=MC;
 // СЦЕНА — ОДНОЙ КОМНАТЫ (T-20261106-77/3): движок строит стены по комнате, переданной при создании (`createDemoScene({room})`), и
 // заменой расстановки их не меняет. Окно другой комнаты в той же сцене ставило мебель спальни 2 в стены спальни 1 (подоконник чужого
 // окна поперёк изголовья, глаз в 3 см от стены). Комната сменилась — сцену освобождаем и строим заново, как при первом открытии;
@@ -14556,6 +14623,7 @@ function liveEngine(){
   return p;
 }
 function liveReady(sc,cv,room){
+  mcSoon();                                      // сцена готова — в паузах докачиваем модели остальных комнат (Z2)
   LIVE.ok=true; LIVE.scene=sc; LIVE.canvas=cv; LIVE.room=room;
   if(LIVE.state==='lost')LIVE.state='warming';
   if(LIVE.lostAt){LIVE.lostAt=0; liveEv('live_restore:ok');}
