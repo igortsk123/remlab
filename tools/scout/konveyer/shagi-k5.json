@@ -2,6 +2,7 @@
  "_about": "Конвейер 5 (T-20261213-k5, владелец TG 2656): то же, что к3, но форма — TRELLIS.2 отдельным шагом forma_t2 (shag_forma_k5.py), покраска Pixal3D — gen (shag_gen_k5.py).",
  "dop": {
   "cvet_tolko_po_chastyam": true,
+  "cvet_tolko_merka_posle_proekcii": true,
     "cvet_odin_cvet_bez_chastej": true,
   "chasti_gruppa": "trial-parts-partllm-k5",
   "ploshchadka": "clore",
@@ -15,6 +16,7 @@
   "gen",
   "forma",
   "chasti",
+  "proekciya",
   "dozalivka",
   "cvet",
   "upak",
@@ -108,9 +110,22 @@
    "versiya": "1",
    "_about": "части PartLLM для цвета по частям (Salad, одна пачка на нодe); НЕ обязательный: нет частей — ne_provereno «цвет не по частям: причина», товар идёт дальше; кладёт chasti/ в папку товара"
   },
+  "proekciya": {
+   "modul": "tools.scout.konveyer.proekciya_foto",
+   "vhod": [
+    "glb_forma",
+    "rgba"
+   ],
+   "popytka": [],
+   "mashina": false,
+   "ocenka_dollary": 0.0,
+   "versiya": "1",
+   "_about": "К5.2 P3: фото в развёртку покрашенной сетки (k3/*.pokr.glb), сдвиг по группам материала, подмешивание спереди; кладёт glb_proekciya. НЕ обязательный и ВЫКЛЮЧЕН (rules/k5-2.json: proekciya_foto = false) — выключен: ne_primenyaetsya, файлов нет, дальше всё как прежде"
+  },
   "dozalivka": {
    "modul": "tools.scout.konveyer.dozalivka_k3",
    "vhod": [
+    "glb_proekciya",
     "glb_forma",
     "rgba"
    ],
@@ -123,6 +138,7 @@
   "cvet": {
    "modul": "tools.scout.konveyer.shag_cvet",
    "vhod": [
+    "glb_proekciya",
     "glb_forma",
     "glb_shvy",
     "rgba"

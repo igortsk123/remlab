@@ -32,29 +32,14 @@ for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT, os.path.dirname(os.pa
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-FOV = 0.1
+def _pravila() -> dict:
+    """Числа проекции — `rules/k5-2.json` → блок `proekciya` (ключи с `_` — пояснения). В коде значений нет."""
+    with open(os.path.join(SCOUT, 'rules', 'k5-2.json'), encoding='utf-8') as fh:
+        return json.load(fh)
 
-DEFAULTS = {
-    'fov': FOV,
-    'registraciya': 'ramka',      # 'ramka' — привести проекцию к силуэту фото (s, tx, ty); 'graf' — камера графа как есть
-    'zbuf_tol': 0.006,            # допуск глубины видимости (куб графа 1,0 по длинной оси)
-    'razryv_glubiny': 0.03,       # разрыв глубины в окне 5×5 — тексель на краю перекрытия
-    'alpha_erode_px': 4.0,        # эрозия маски предмета (на кадре 1024), дальше растушёвка
-    'alpha_feather_px': 8.0,
-    'cos_zero': 0.35, 'cos_full': 0.65,
-    'w_vysokij': 0.7,             # тексели, по которым оценивается сдвиг группы
-    'min_tekseley': 600,          # меньше надёжных текселей в группе — сдвиг 0 («нет образцов»)
-    'dl_max': 10.0, 'dl_max_vverh': 20.0,    # светлота ограничена сильнее, чем в shag_cvet (16/40)
-    'ab_max': 30.0, 'sat_max': 1.5, 'hue_max_deg': 15.0, 'chroma_min': 8.0,
-    'alpha_smes': 0.8,            # потолок подмешивания фото
-    'ostatok_l': 10.0, 'ostatok_spad': 15.0,   # несовпадение освещения: |ΔL| фон. > 10 — вес падает до 0 на 25
-    'ostatok_sigma': 10.0,
-    'gate_dE': 18.0,              # ворота «деталь не из этого места»: после сдвига групп |ΔE(фото, база)| (размыто) выше порога → подмешивание 0 (заплата-подушка на подушке, белая подушка кровати на боку)
-    'gate_sigma': 3.0, 'gate_dilate': 4,
-    'w_sigma': 2.0,              # растушёвка W по текселям
-    'otstup_px': 8,               # заполнение отступа вокруг островов
-    'tekstura': 2048,
-}
+
+DEFAULTS = {k: v for k, v in _pravila()['proekciya'].items() if not k.startswith('_')}
+FOV = DEFAULTS['fov']
 
 
 # ───────────────────────────── цвет ─────────────────────────────
@@ -425,6 +410,65 @@ def zapisat_glb(K: dict, tex_rgb: np.ndarray, out: str) -> str:
     j2, b2 = A.swap_texture(K['j'], K['binc'], CF.texture_png(tex_rgb))
     A.write_glb(out, j2, b2)
     return out
+
+
+def na_glb_formy(K: dict, tex_rgb: np.ndarray, forma: str, out: str) -> str | None:
+    """Новая текстура — в `glb_forma` (та же сетка, что покрашенная в позе камеры, но уже повёрнутая/поставленная): меняется только Base Color.
+    Развёртка формы обязана совпасть с развёрткой краски (число вершин, UV, размер текстуры) — иначе None (шаг скажет «не проверено»)."""
+    import a1_tone as A
+    import color_fidelity as CF
+    j, binc, _ii, tex, V, _F, _uvc = CF.load_glb(forma)
+    prim = j['meshes'][0]['primitives'][0]
+    uv = A.accessor_array(j, binc, prim['attributes']['TEXCOORD_0']).astype(np.float64)
+    if tex.shape != K['tex'].shape or len(V) != len(K['V']) or uv.shape != K['uv'].shape or not np.allclose(uv, K['uv'], atol=1e-6):
+        return None
+    j2, b2 = A.swap_texture(j, binc, CF.texture_png(tex_rgb))
+    A.write_glb(out, j2, b2)
+    return out
+
+
+def vklyuchena(kontekst) -> bool:
+    """Выключатель шага: `rules/k5-2.json: proekciya_foto` (по умолчанию выкл.) или слово директора в `dop['proekciya_foto']`."""
+    dop = getattr(kontekst, 'dop', None) or {}
+    return bool(dop.get('proekciya_foto')) or bool(_pravila().get('proekciya_foto'))
+
+
+def run(tovar, kontekst):
+    """Шаг «proekciya» (К5.2 P3) по договору `kontrakt.py`: покрашенная сетка в позе камеры (`k3/<k>.pokr.glb`) + `rgba` + части → `glb_proekciya`
+    (`glb_forma` с новым Base Color: фото в развёртке, сдвиг по группам материала, подмешивание спереди). Выключен — `ne_primenyaetsya`, файлов не пишет.
+    Цвет после него только меряется (`shag_cvet`, ключ `cvet_tolko_merka_posle_proekcii`). Бесплатно, на наших ядрах."""
+    import glob
+    import time
+
+    from tools.scout.konveyer import kodom as KD
+    from tools.scout.konveyer import kontrakt as K
+    if KD.est(tovar):
+        return K.ne_primenyaetsya('модель строит код — краски генератора нет')
+    if not vklyuchena(kontekst):
+        return K.ne_primenyaetsya('проекция фото выключена (rules/k5-2.json: proekciya_foto)')
+    t0 = time.time()
+    try:
+        forma, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+    except K.NetFayla as e:
+        return K.ne_provereno(str(e))
+    pokr = sorted(glob.glob(os.path.join(tovar.papka, 'k3', '*.pokr.glb')))
+    if not pokr:
+        return K.ne_provereno('нет покрашенной сетки в позе камеры (k3/*.pokr.glb) — проекцию строить не на чем')
+    d = os.path.join(tovar.papka, 'chasti')
+    chasti = {'mesh': d + '/mesh.glb', 'faces': d + '/faces.npy', 'names': d + '/names.json'} if os.path.isfile(d + '/faces.npy') else None
+    try:
+        Kk = karty_pw(pokr[0], foto)
+        Vr = varianty(Kk, chasti, pokr[0])
+        dst = tovar.novyj_put('glb_proekciya')
+        if na_glb_formy(Kk, Vr['C'], forma, dst) is None:
+            return K.ne_provereno('развёртка формы не совпала с развёрткой краски — проекцию в форму переносить нельзя', vremya_s=round(time.time() - t0, 1))
+        import cv2
+        cv2.imwrite(os.path.join(tovar.papka, 'proekciya-P.png'), Kk['P'][:, :, ::-1])
+        cv2.imwrite(os.path.join(tovar.papka, 'proekciya-W.png'), (Vr['W'] * 255).astype(np.uint8))
+    except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
+        return K.ne_provereno(f'сбой проекции: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
+    chisla = {**Vr['chisla'], 'сдвиги_групп': Vr['sdvigi'], 'группы': Vr['gruppy']}
+    return K.Rezultat(status='proshla', prichina='', chisla=chisla, vyhod={'glb_proekciya': dst}, vremya_s=round(time.time() - t0, 1))
 
 
 if __name__ == '__main__':

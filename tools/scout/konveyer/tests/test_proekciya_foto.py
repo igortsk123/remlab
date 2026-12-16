@@ -198,6 +198,40 @@ def test_cvet_tolko_merka_posle_proekcii_ne_menyaet_fajl():
         assert open(out_b, 'rb').read() != open(glb, 'rb').read(), 'контроль: без ключа шаг сдвигает'
 
 
+def _tovar(d, fayly):
+    sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..', '..', '..', '..')))
+    from tools.scout.konveyer import kontrakt as K
+    return K.Tovar(nomer='112923:99', papka=d, fayly=fayly), K
+
+
+def test_shag_vyklyuchen_po_umolchaniyu_ne_pishet_faylov():
+    """`rules/k5-2.json: proekciya_foto` = false: шаг отвечает ne_primenyaetsya и ничего не кладёт в папку товара."""
+    with remlab_tmp.tmpdir('proekciya-run-') as d:
+        t, K = _tovar(d, {})
+        assert PF._pravila()['proekciya_foto'] is False, 'новинка должна быть выключена по умолчанию'
+        r = PF.run(t, K.Kontekst(papka_progona=d))
+        assert r.status == 'ne_primenyaetsya' and not r.vyhod, (r.status, r.vyhod)
+        assert os.listdir(d) == [], os.listdir(d)
+
+
+def test_shag_vklyuchen_bez_pokrashennoj_setki_ne_proveren_s_prichinoj():
+    """Включён словом директора (`dop.proekciya_foto`), но нет `k3/*.pokr.glb`: «не проверено» с причиной, файла нет (не «прошла»)."""
+    with remlab_tmp.tmpdir('proekciya-run-') as d:
+        forma, foto = os.path.join(d, 'glb_forma.glb'), os.path.join(d, 'rgba.png')
+        open(forma, 'wb').write(b'x')
+        open(foto, 'wb').write(b'x')
+        t, K = _tovar(d, {'glb_forma': forma, 'rgba': foto})
+        r = PF.run(t, K.Kontekst(papka_progona=d, dop={'proekciya_foto': True}))
+        assert r.status == 'ne_provereno' and 'pokr' in r.prichina and not r.vyhod, (r.status, r.prichina)
+
+
+def test_chisla_proekcii_zhivut_v_pravilah_a_ne_v_kode():
+    """DEFAULTS целиком из `rules/k5-2.json: proekciya`; каждый ключ блока (без `_`) есть в DEFAULTS и наоборот."""
+    blok = {k for k in PF._pravila()['proekciya'] if not k.startswith('_')}
+    assert blok == set(PF.DEFAULTS), blok ^ set(PF.DEFAULTS)
+    assert PF.FOV == PF.DEFAULTS['fov']
+
+
 if __name__ == '__main__':
     for n, fn in sorted(globals().items()):
         if n.startswith('test_'):

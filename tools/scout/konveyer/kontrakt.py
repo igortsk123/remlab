@@ -34,6 +34,7 @@ IMYA_FAYLA = {
     'glb_syroy': 'glb_syroy.glb',
     'glb_forma': 'glb_forma.glb',
     'glb_postavlen': 'glb_postavlen.glb',
+    'glb_proekciya': 'glb_proekciya.glb',   # К5.2 P3: форма с цветом, согласованным с фото в развёртке (шаг proekciya, выключен по умолчанию)
     'glb_shvy': 'glb_shvy.glb',
     'glb_cvet': 'glb_cvet.glb',
     'glb': 'glb.glb',

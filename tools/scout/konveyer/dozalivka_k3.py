@@ -148,7 +148,11 @@ def run(tovar, kontekst):
     if KD.est(tovar):
         return K.ne_primenyaetsya('модель строит код — краски генератора нет')
     try:
-        src, foto = tovar.fayl('glb_forma'), tovar.fayl('rgba')
+        try:                                                                    # К5.2 P3: после проекции фото в развёртку (шаг proekciya) заливаем её результат, а не форму до проекции
+            src = tovar.fayl('glb_proekciya')
+        except (K.NetFayla, K.KontraktError):
+            src = tovar.fayl('glb_forma')
+        foto = tovar.fayl('rgba')
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     dst = tovar.novyj_put('glb_shvy')
