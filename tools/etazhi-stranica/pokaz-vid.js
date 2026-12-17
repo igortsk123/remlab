@@ -1054,7 +1054,7 @@
       seen[p.name] = true; fam.push(p);
     });
     if (!me) fam.unshift(s);
-    if (fam.length < 2) return null;
+    if (!fam.length || (fam.length === 1 && !fam[0].swatch)) return null;   // один цвет — один кружок (как у показа), но только с цветом по фото
     return fam.map(function (p, k) {
       return {hex: p.swatch || null, name: typeof colourName === 'function' ? colourName(fam, k) : String(p.name || ''), msid: String(p.msid || p.name),
         img: p.img ? new URL(p.img, document.baseURI).href : '', price: p.price ? toCard(p.price) : 0, url: p.url || ''};

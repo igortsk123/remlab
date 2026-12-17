@@ -45,7 +45,7 @@ describe("тур листа сотни = тур клиента = оболочк�
     expect(tur).toContain("podbor:");
     expect(tur).toContain("cveta: cvetaIz(");
   });
-  it("кружки цвета тура — товары ленты той же семьи с фото, по ленте своей комнаты; без семьи — нет кружков", () => {
+  it("кружки цвета тура — товары ленты той же семьи с фото, по ленте своей комнаты; один цвет — один кружок, как у показа; нет ленты — нет кружков", () => {
     const { vid } = chitat();
     const a = vid.indexOf("function cvetaIz("), kod = vid.slice(a, vid.indexOf("\n  }\n", a) + 5);
     const famKey = (p: { fam?: string; msid?: string; name?: string }) => p.fam || p.msid || p.name, look3d = (p: { msid?: string; tint?: number[] }) => `${p.msid || ""}|${(p.tint || []).join(",")}`;
@@ -58,7 +58,9 @@ describe("тур листа сотни = тур клиента = оболочк�
     const r = run(sofa, feed)!;
     expect(r.map((c) => c.msid)).toEqual(["a", "b"]);
     expect(r[0]).toMatchObject({ hex: "#86858e", name: "Серый", img: "https://x.test/try/j/img/a.jpg", price: 25990 });
-    expect(run(sofa, [sofa])).toBeNull();
+    expect(run(sofa, [sofa])!.map((c) => c.msid)).toEqual(["a"]);   // один цвет — один кружок, как у показа
+    expect(run({ ...sofa, msid: "z" }, [{ name: "Другой", msid: "q", img: "img/q.jpg" }])!.map((c) => c.msid)).toEqual(["z"]);
+    expect(run({ ...sofa, swatch: undefined, msid: "z" }, [])).toBeNull();      // цвета по фото нет — пустой серый кружок не рисуем
     expect(run(sofa, null)).toBeNull();
     expect(run({ name: "Ковёр без ленты" }, [])).toBeNull();
   });
