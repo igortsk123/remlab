@@ -25,6 +25,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 RULES = os.path.join(HERE, 'rules', 'render-foto.json')
+EXECUTOR = 'salad-gpu'      # фото комнат — только машина Salad; процессор DEV запасом не берём (владелец, TG 7257)
 DEFAULTS = {'enabled': 1, 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
 
 
@@ -139,6 +140,29 @@ def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_
     return rec
 
 
+def foto_net(data: dict, rec: dict) -> dict:
+    """Комнаты с предметами, у которых нет ни одного кадра: {комната: причина}. Причина — из пропусков листа, «не дождались» или «кадров нет» (молча пропадать комната не должна)."""
+    rooms = {}
+    for v in data.get('variants') or []:
+        if v.get('items'):
+            rooms.setdefault(str(v.get('room_id') or 'living'), []).append(v['id'])
+    out = {}
+    for room, vids in rooms.items():
+        if any(x in rec['frames'] for x in vids):
+            continue
+        why = [rec['skip'][x] for x in vids if x in rec['skip']]
+        out[room] = why[0] if why else ('не дождались кадров' if any(x in rec['missing'] for x in vids) else 'кадров нет')
+    return out
+
+
+def itog_foto(name: str, data: dict, rec: dict) -> str:
+    """Итоговая строка листа: «комнат с фото N из M; без фото: …». Лист без комнат с предметами — «0 из 0»."""
+    n_all = len({str(v.get('room_id') or 'living') for v in data.get('variants') or [] if v.get('items')})
+    net = rec.get('foto_net') or {}
+    s = f'{name}: комнат с фото {n_all - len(net)} из {n_all}'
+    return s + ('; ❗ без фото: ' + '; '.join(f'{r} — {w}' for r, w in net.items()) if net else '')
+
+
 def reestr_stranicy(data: dict, rec: dict) -> dict:
     """Готовые кадры листа → то, что читает страница сотни (`foto/<лист>.json`, вид ответа «список фото»). `prebuilt` — кадр снят по данным страницы:
     годен, пока расстановку комнаты не меняли. Папка `<out>` кладётся рядом со страницей под именем `foto/`."""
@@ -204,7 +228,7 @@ def main(argv: list) -> int:
     scout = os.path.join(REPO, 'tools', 'scout')
     sys.path[:0] = [scout, os.path.join(scout, 'render_gpu'), os.path.join(scout, 'salad')]
     os.environ.setdefault('RENDER_KEY_V2', '1')
-    os.environ.setdefault('RENDER_EXECUTOR', 'salad-gpu,local-cpu')
+    os.environ.setdefault('RENDER_EXECUTOR', EXECUTOR)
     import render_tour as RT
     src_dir, out = opt.get('--src') or os.environ['ETAZHI_TOUR_DATA'], opt.get('--out') or os.environ['ETAZHI_FOTO_OUT']
     results = os.environ.get('RENDER_RESULTS') or os.path.expanduser('~/scout-scenes/render-cycles')
@@ -254,7 +278,9 @@ def main(argv: list) -> int:
         for name in chunk:
             m = copy_frames(name, plan[name][1], plan[name][2], results, out, jobs_path)
             RT.finish(jid_of(name))
-            json.dump(m, open(os.path.join(out, f'manifest-{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            m['foto_net'] = foto_net(plan[name][0], m)
+            print(itog_foto(name, plan[name][0], m), flush=True)
+            json.dump(m,open(os.path.join(out, f'manifest-{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
             json.dump(reestr_stranicy(plan[name][0], m), open(os.path.join(out, f'{name}.json'), 'w', encoding='utf-8'), ensure_ascii=False)
             ready_n += len(m['frames'])
             miss += len(m['missing'])
