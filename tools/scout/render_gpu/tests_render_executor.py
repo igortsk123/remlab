@@ -213,6 +213,12 @@ ok('машина выключена → Fallback уходит на CPU без о
 ex_env = RE.make_executor({'RENDER_EXECUTOR': 'salad-gpu,local-cpu', 'RENDER_WORK': os.path.join(TMP, 'rwork')})
 ok('RENDER_EXECUTOR=salad-gpu,local-cpu: основной salad-gpu, запасной local-cpu',
    isinstance(ex_env, RE.Fallback) and isinstance(ex_env.primary, RE.SaladGpuExecutor) and isinstance(ex_env.backup, RE.LocalCpuExecutor))
+ex_def = RE.make_executor({'RENDER_WORK': os.path.join(TMP, 'rwork')})
+ok('RENDER_EXECUTOR не задан: по умолчанию только машина Salad, процессор не выбирается (владелец 18.12, TG 7257)',
+   isinstance(ex_def, RE.SaladGpuExecutor) and not isinstance(ex_def, (RE.Fallback, RE.LocalCpuExecutor)))
+_unit = open(os.path.join(os.path.dirname(os.path.abspath(RE.__file__)), 'systemd', 'remlab-render.service'), encoding='utf-8').read()
+ok('боевой unit службы кадров: RENDER_EXECUTOR=salad-gpu, local-cpu в нём нет',
+   'Environment=RENDER_EXECUTOR=salad-gpu\n' in _unit and 'local-cpu' not in ''.join(l for l in _unit.splitlines() if l.startswith('Environment=')))
 ok('salad-gpu и local-cpu — один базовый класс сборки сцены (правило одно)', issubclass(RE.SaladGpuExecutor, RE.SceneExecutor) and issubclass(RE.LocalCpuExecutor, RE.SceneExecutor))
 ok('ключ кэша у salad-gpu = у local-cpu (одинаковые версии программ)',
    RE.SaladGpuExecutor({'RENDER_WORK': os.path.join(TMP, 'rwork')}).versions() == RE.LocalCpuExecutor({'RENDER_WORK': os.path.join(TMP, 'rwork')}).versions())
