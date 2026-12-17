@@ -3540,14 +3540,14 @@ function troInit(){
     const c=o&&o.c, w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
     const key=typeof o.key==='string'?o.key:'s'+i, e=troEdge(p,c,Math.min(w*0.5,60));
     if(!e||e.d>TR_WALL_NEAR)return;                                       // на плане не нарисован — и править нечего
-    TRO.ops[p.id+'|'+key]={panel:p.id, key, kind:o.kind, w, edge:e, t:e.s, c0:[+c[0],+c[1]], exterior:!!o.exterior, src:true, draft:!!o.draft, removed:false, touched:false, arc:o.arc};
+    TRO.ops[p.id+'|'+key]={panel:p.id, key, kind:o.kind, w, edge:e, t:e.s, c0:[+c[0],+c[1]], exterior:!!o.exterior, src:true, draft:!!o.draft, removed:false, touched:false, arc:o.arc, swing:o.swing, leaves:o.leaves};   // swing/leaves — сторона и число створок с листа: без них створка рисуется по запасному правилу (Z58)
   }));
 }
 const troC=op=>op.touched?troAt(op.edge,op.t).map(v=>Math.round(v*10)/10):op.c0;
 // панели для рисунка: проёмы — из рабочей копии (снятые не рисуем)
 function troLayoutOps(){
   const PN=troPanels().map(p=>Object.assign({},p,{openings:Object.values(TRO.ops).filter(op=>op.panel===p.id&&!op.removed)
-    .map(op=>({kind:op.kind, c:troC(op), widthCm:op.w, exterior:op.exterior, key:op.key, arc:op.arc}))}));   // arc — факт листа (T-51/2)
+    .map(op=>({kind:op.kind, c:troC(op), widthCm:op.w, exterior:op.exterior, key:op.key, arc:op.arc, swing:op.swing, leaves:op.leaves}))}));   // arc, swing, leaves — факты листа (T-51/2, Z58)
   return trPlanLayout(PN,(D.trial||{}).panels).ops;   // та же рамка листа, что у схемы плана (`tcfReplan`)
 }
 const troTouched=()=>Object.values(TRO.ops).filter(op=>op.touched&&!(op.removed&&!op.src&&!op.draft));   // снятый черновик — тоже правка
@@ -6307,13 +6307,15 @@ function flatPlan(){
   // толщиной WALL), щели между контурами уже ~25 см закрашиваются стеной
   const TR_EXT=WALL-PART/2;
   // СТЕНЫ ИЗ ОТВЕТА (T-20261213-etazhi-12, К1): есть полосы — комнаты это только пол, балкон — плита под стенами, стены настоящей толщины поверх
-  const SW=TRIAL()&&!TRO_ON&&!(P.contour&&P.contour.length)&&(P.trWalls||[]).length?P.trWalls:null;
+  // «Исправить» рисует те же стены, что просмотр (владелец TG 7067/7068/7072): стены из ответа — по данным (`trWalls` пуст, когда геометрия правлена), не по режиму;
+  // тронутый проём (сдвинут/снят/добавлен) — окно из полосы закрашивается стеной, проём рисуется заново по рабочей копии (`OPS`)
+  const SW=TRIAL()&&!(P.contour&&P.contour.length)&&(P.trWalls||[]).length?P.trWalls:null, SWO=TRO_ON&&troTouched().length>0;
   if(SW){
     R.slice().sort((a,b)=>(b.outdoor?1:0)-(a.outdoor?1:0)).forEach(r=>{
       const q=(r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]]).map(p=>p.join(',')).join(' ');
       el('polygon',r.outdoor?{points:q,fill:'#F1EFE9',stroke:'#6E756F','stroke-width':PART*0.45,'stroke-linejoin':'miter','data-outdoor':'1'}:{points:q,fill:'#FBFAF7'});});
-    SW.forEach(w=>el('path',{d:w.rings.map(k=>'M'+k.map(v=>v.join(' ')).join('L')+'Z').join(''),'fill-rule':'evenodd',fill:w.win?'#DCEAF6':'#585E58',
-      stroke:w.win?'#3A3F3B':'none','stroke-width':w.win?0.03:0,'data-tr-wall':w.win?'win':'stena'}));
+    SW.forEach(w=>el('path',{d:w.rings.map(k=>'M'+k.map(v=>v.join(' ')).join('L')+'Z').join(''),'fill-rule':'evenodd',fill:w.win&&!SWO?'#DCEAF6':'#585E58',
+      stroke:w.win&&!SWO?'#3A3F3B':'none','stroke-width':w.win&&!SWO?0.03:0,'data-tr-wall':w.win?'win':'stena'}));
   }
   if(TRIAL()&&!SW&&!(P.contour&&P.contour.length))R.forEach(r=>{if(r.outdoor)return;   // балкон — за стеной дома, своей стены у него нет
     const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
