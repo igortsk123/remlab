@@ -31,7 +31,7 @@ def _env(name: str) -> str | None:
     return env_keys.get(name)
 
 
-def chat(model: str, messages: list, timeout: int = 240, tries: int = 6, direct_fallback: bool = True, **extra) -> dict:
+def _chat_gw(model: str, messages: list, timeout: int = 240, tries: int = 6, direct_fallback: bool = True, **extra) -> dict:
     """Один вызов chat/completions через канал по умолчанию, с повтором и фолбэком.
 
     Фолбэк на прямой OpenAI — только на ОШИБКИ КАНАЛА (нет ключа, 401/403 шлюза), не на 429:
@@ -80,6 +80,27 @@ def chat(model: str, messages: list, timeout: int = 240, tries: int = 6, direct_
     if broke and len(broke) == len(routes):
         raise NoCredits('нет денег на всех каналах LLM: ' + ', '.join(broke) + ' — нужно пополнение')
     raise last or RuntimeError('LLM не ответил')
+
+
+def chat(model: str, messages: list, timeout: int = 240, tries: int = 6, direct_fallback: bool = True, **extra) -> dict:
+    """Шлюз как раньше; запасной канал — только у /try (env LLM_GATEWAY_PODPISKA=sonnet, его ставит try_etazhi): «денег нет» ИЛИ любая ошибка шлюза и в запросе
+    картинка → тот же запрос в Claude Sonnet medium по подписке (podpiska_chat.py, владелец TG 7310–7313). Свой сбой подписки — исходная ошибка шлюза."""
+    try:
+        return _chat_gw(model, messages, timeout, tries, direct_fallback, **extra)
+    except BaseException as e:  # noqa: BLE001 — любая ошибка шлюза, SystemExit (нет ключей) тоже; Ctrl-C не глотаем ниже
+        if isinstance(e, KeyboardInterrupt) or os.environ.get('LLM_GATEWAY_PODPISKA', '').strip().lower() != 'sonnet':
+            raise
+        import sys
+        sys.path.insert(0, os.path.join(HERE, '..', 'floorplan'))
+        import podpiska_chat
+        if not podpiska_chat.est_kartinka(messages):
+            raise
+        try:
+            out = podpiska_chat.chat(messages, max_tokens=extra.get('max_tokens') or podpiska_chat.MAX_OUT)
+        except Exception as f:  # noqa: BLE001 — свой сбой подписки: наверх исходная ошибка шлюза
+            raise e from f
+        print('llm_gateway: шлюз не ответил (%s: %s) — ответ Claude Sonnet по подписке' % (type(e).__name__, str(e)[:120]), file=sys.stderr, flush=True)
+        return out
 
 
 class NoCredits(RuntimeError):

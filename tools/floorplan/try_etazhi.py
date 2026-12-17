@@ -1384,7 +1384,8 @@ def prepare_plans(ctx: Ctx, force: bool = False) -> None:
 
 
 def _env(ctx: Ctx, **kv) -> dict:
-    env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1'}
+    env = {**os.environ, 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1',
+           'LLM_GATEWAY_PODPISKA': 'sonnet'}                       # шлюз ответил ошибкой/«денег нет» — подписи листа читает Claude Sonnet по подписке (TG 7313)
     env.update({k: str(v) for k, v in kv.items()})
     return env
 
