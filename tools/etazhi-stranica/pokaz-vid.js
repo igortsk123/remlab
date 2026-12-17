@@ -455,15 +455,31 @@
   }
   function prKomId(f) { var s = String(f.kom || ''), i = s.indexOf(':'); return i < 0 ? '' : s.slice(i + 1); }
   function prKomnata(P, id) { return (P.rooms || []).filter(function (r) { return r.id === id; })[0] || null; }
+  // Связь «по роли» (выключатель `plan_svyaz_po_roli` в tur-ekran.json, по умолчанию выкл., директор 17.12, ❓10): на /try мебель плана — расстановка нейросети,
+  // а предметы комнаты — вариант каталога, и по месту они расходятся больше чем на 15 см (кровать 21 см) — связи не было, кнопок на «Планировке» тоже.
+  // Здесь: предмет плана ↔ предмет комнаты ТОЙ ЖЕ роли («тумба прикроватная 2» = «тумба прикроватная»), пары берутся от самой близкой, порога расстояния нет.
+  function prRol(s) { return String(s || '').toLowerCase().replace(/\s*\d+\s*$/, ''); }
+  function prSvyazRoli(its, spisok, r) {                    // → для каждого предмета плана номер предмета комнаты или −1
+    var pary = [], k = spisok.map(function () { return -1; });
+    spisok.forEach(function (f, n) {
+      var x = (f.c[0] - r.x) * 100, y = (f.c[1] - r.y) * 100, rol = f.flat ? 'ковёр' : prRol(f.type);
+      its.forEach(function (it, j) { if (prRol(it.role) === rol) pary.push({n: n, j: j, d: Math.hypot(it.x - x, it.y - y)}); });
+    });
+    pary.sort(function (a, b) { return a.d - b.d || a.n - b.n || a.j - b.j; });
+    var zj = {};
+    pary.forEach(function (p) { if (k[p.n] >= 0 || zj[p.j]) return; k[p.n] = p.j; zj[p.j] = 1; });
+    return k;
+  }
   // предмет плана ↔ предмет комнаты: по порядку (так их кладёт сборка), а если по порядку не сходится — по ближайшему месту ≤ 15 см
   function prSvyaz(P) {
     if (P.trFurn.rsSvyaz) return;
     P.trFurn.rsSvyaz = true;
-    var po = {};
+    var po = {}, poRoli = (window.__TOUR_EKRAN || {}).plan_svyaz_po_roli === true;
     P.trFurn.forEach(function (f) { f.rsK = -1; var id = prKomId(f); if (id) (po[id] = po[id] || []).push(f); });
     Object.keys(po).forEach(function (id) {
       var vi = variantOf(id), r = prKomnata(P, id); if (vi < 0 || !r) return;
       var its = allVariants()[vi].items || [], zanyat = {};
+      if (poRoli) { var kk = prSvyazRoli(its, po[id], r); po[id].forEach(function (f, n) { f.rsK = kk[n]; }); return; }
       po[id].forEach(function (f, n) {
         var x = (f.c[0] - r.x) * 100, y = (f.c[1] - r.y) * 100;
         var dist = function (j) { return Math.hypot(its[j].x - x, its[j].y - y); };
