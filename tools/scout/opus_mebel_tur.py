@@ -529,7 +529,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             if out_items and dk.get('enabled') and vd.get(ODK.MIRROR_ROLE) and kind in (dk.get('zerkalo_komnaty') or []):
                 if dekor_kand is None:
                     dekor_kand = getattr(catalog, 'dekor', None) or {}
-                m, lg = ODK.zerkalo(out_items, dekor_kand.get(ODK.MIRROR_ROLE) or [], result.get('ceilingCm'))
+                m, lg = ODK.zerkalo(out_items, dekor_kand.get(ODK.MIRROR_ROLE) or [], result.get('ceilingCm'), P, (x0, y0))
                 for line in lg:
                     print(f'opus_dekor: {rid}: {line}', flush=True)
                 if m:                                          # настенная плоскость: рама без фото, товар — поля магазина (`fromDemo.ts:wallPlanes`)

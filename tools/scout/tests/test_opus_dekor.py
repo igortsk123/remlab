@@ -6,6 +6,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
+import opus_dekor as ODK  # noqa: E402
 import opus_mebel_tur as O  # noqa: E402
 import trial_bundle as TB  # noqa: E402
 from test_opus_mebel_tur import CFG, prod  # noqa: E402
@@ -179,6 +180,15 @@ def test_zerkalo_prihozhej_plosk_nad_konsolyu(monkeypatch):
     assert abs(m[0]['x'] - 150) < 1 and m[0]['sku']['msid'] in (None, '') and st['dekor']['зеркало'] == 1
     m, _ = go({'зеркало': [hall_zerkalo(80, 100)]}, {**cfg, 'zerkalo_komnaty': []})
     assert not m
+
+
+def test_zerkalo_visit_na_stene_a_ne_pered_predmetom():
+    from shapely.geometry import box
+    car = {'role': 'банкетка', 'x': 160.0, 'y': 202.0, 'rot': 0.0, 'w': 90.0, 'd': 40.0, 'h': 45.0}   # нейросеть повернула её лицом к южной стене (7,5 см)
+    m, _ = ODK.zerkalo([car], [{'sid': '9_a', 'mid': '9', 'eid': 'a', 'name': 'З', 'w': 70, 'h': 90}], 262, box(0, 0, 380, 229.5), (0.0, 0.0))
+    assert m['y'] > 215 and m['rot'] == 180.0                                   # у стены, лицом в комнату
+    m, _ = ODK.zerkalo([{**car, 'y': 100.0}], [{'sid': '9_a', 'mid': '9', 'eid': 'a', 'name': 'З', 'w': 70, 'h': 90}], 262, box(0, 0, 380, 229.5), (0.0, 0.0))
+    assert m['y'] < 100 and m['rot'] == 0.0                                      # y=100: ближе северная стена (100 до неё, 129,5 до южной) — за спиной предмета
 
 
 def test_dekor_v_zhivyh_pravilah_vklyuchen_17_12():

@@ -317,7 +317,7 @@ def kashpo_mesto(here: list, P, zones: list, make, size_cm: float = 40.0) -> tup
     return None, ['кашпо: у торцов дивана нет свободного места']
 
 
-def zerkalo(items: list, kand: list, ceil_cm) -> tuple:
+def zerkalo(items: list, kand: list, ceil_cm, room_poly=None, origin=(0.0, 0.0)) -> tuple:
     """Зеркало прихожей — настенная плоскость над низким предметом у стены (консоль, обувница, банкетка, комод): по центру предмета, лицом туда же,
     низ — выше предмета на 25 см (не ниже 100 см), верх — не выше потолка минус 20 см. Ширина — не больше предмета, ближе всего к 0,8 его ширины.
     `items` — предметы комнаты в осях комнаты. → (предмет-плоскость | None, журнал)."""
@@ -333,7 +333,16 @@ def zerkalo(items: list, kand: list, ceil_cm) -> tuple:
             elev = float(max(100, car['h'] + 25))
             u, f = _frame({'rot': car['rot']})
             back = car['d'] / 2 - MIRROR_D_CM / 2
-            return {'role': MIRROR_ROLE, 'x': round(car['x'] - f[0] * back, 1), 'y': round(car['y'] - f[1] * back, 1), 'rot': car['rot'],
+            s, rot = -1, car['rot']                              # по умолчанию — за спиной предмета; нейросеть иногда ставит его лицом к стене
+            if room_poly is not None:
+                from shapely.geometry import Point
+                ox, oy = origin
+
+                def _wall_gap(sg):
+                    return room_poly.exterior.distance(Point(car['x'] + ox + sg * f[0] * (car['d'] / 2 + 5), car['y'] + oy + sg * f[1] * (car['d'] / 2 + 5)))
+                if _wall_gap(1) < _wall_gap(-1):
+                    s, rot = 1, (car['rot'] + 180) % 360         # стена с лицевой стороны — вешаем на неё, лицом в комнату
+            return {'role': MIRROR_ROLE, 'x': round(car['x'] + s * f[0] * back, 1), 'y': round(car['y'] + s * f[1] * back, 1), 'rot': rot,
                     'w': m['w'], 'd': MIRROR_D_CM, 'h': m['h'], 'elev': elev, 'dims_src': 'декор кодом', 'sid': m['sid'], 'name': m['name']}, []
     return None, ['зеркало: нет низкого предмета у стены прихожей']
 
