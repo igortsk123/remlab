@@ -1040,3 +1040,36 @@ def test_v3_pervogo_plana_s_pechatyu_sostoyaniya_sudit_po_heshu_a_ne_po_vremeni_
     os.utime(ov_p, ns=((1_780_000_000 + 60) * 10**9,) * 2)
     with pytest.raises(ValueError, match='замер от другого входа'):
         V.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json'}, opus)
+
+
+# ── схема плана (вынесена из удалённого проверяльщика GPT, Z26 п.6) ──────────────────────────────────────────────────────
+
+def _plan_skhema():
+    return {'version': 1, 'name': 'p', 'units': 'm', 'meta': {'source': 'image'}, 'levels': [{
+        'id': 'L0',
+        'walls': [{'id': 'w1', 'from': [0, 0], 'to': [4, 0]}, {'id': 'w2', 'from': [4, 0], 'to': [4, 3]},
+                  {'id': 'w3', 'from': [4, 3], 'to': [0, 3]}, {'id': 'w4', 'from': [0, 3], 'to': [0, 0]}, {'id': 'w5', 'from': [2, 0], 'to': [2, 3]}],
+        'openings': [{'id': 'd1', 'wall': 'w5', 'type': 'door', 'offset': 1.0, 'width': 0.9}],
+        'rooms': [{'id': 'r1', 'name': 'Кухня', 'polygon': [[0, 0], [2, 0], [2, 3], [0, 3]]},
+                  {'id': 'r2', 'name': '2', 'polygon': [[2, 0], [4, 0], [4, 3], [2, 3]]}]}]}
+
+
+def test_skhema_valid_and_broken_cases():
+    ish = {'units': 'm', 'levels': [{'id': 'L0'}]}
+    assert V.proverit_skhemu(_plan_skhema(), ish) == []
+    assert V.skhema(_plan_skhema()) == []
+    p = _plan_skhema(); p['levels'][0]['walls'].append({'id': 'w1', 'from': [0, 0], 'to': [1, 1]})
+    assert any('повтор' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['levels'][0]['openings'][0]['wall'] = 'нет'
+    assert any('стены' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['levels'][0]['rooms'][0]['polygon'] = [[0, 0], [1, 1]]
+    assert any('polygon' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['levels'][0]['walls'][0]['from'] = [float('nan'), 0]
+    assert any('from/to' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['units'] = 'cm'
+    assert any('единицы' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['levels'][0]['id'] = 'L9'
+    assert any('уровни' in e for e in V.proverit_skhemu(p, ish))
+    p = _plan_skhema(); p['levels'][0]['openings'][0]['type'] = 'arch'
+    assert any('тип' in e for e in V.proverit_skhemu(p, ish))
+    assert V.proverit_skhemu([], ish) == ['план не словарь']

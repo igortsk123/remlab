@@ -4024,8 +4024,6 @@ def run_job(a, chain=None) -> int:
         err = chain.get('polnyj', try_polnyj.step if 'agent' not in chain else (lambda _c: None))(ctx)
         if err:
             raise EtazhiError('pipeline_error', False, err)
-        import try_proverka_gpt                            # T-20261130-proverka-gpt: проверяльщик формы плана (GPT-6 через Codex) — за выключателем try-proverka-gpt.json (умолчание выкл); при подмене агента (тест) — не зовётся
-        chain.get('proverka_gpt', try_proverka_gpt.step if 'agent' not in chain else (lambda _c: None))(ctx)
         log(f'цепочка снимка: rc={rc}, {json.dumps(ctx.t, ensure_ascii=False)}')
         import try_vtoroj_prohod as VT                     # T-20261205-27: второй проход «Claude рисует план заново» для нехороших — за выключателем try-vtoroj-prohod.json (умолчание выкл); при подмене агента (тест) — только по `chain['vtoroj_rules']`
         vt_r = chain.get('vtoroj_rules') or (VT.rules() if 'agent' not in chain else None)

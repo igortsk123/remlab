@@ -92,7 +92,7 @@ def snimok_ne_repo(vdir, repo: Path | None = None) -> list:
 def compute(snap: str, run: str, sid: str, plans: str, plan_path: str | None = None, out: str = 'polnyj', mesto: tuple | None = None) -> dict:
     """Полный путь снимка на одном листе по ответу агента `<run>/<sid>/opus/plan.json` → itog (и файлы в `<run>/<sid>/opus/polnyj/`).
     Цепочка и окружение — копия `pereschet_snimkom.py` (путь `polnyj`); отличие одно: вход — рабочая папка /try, а не сохранённый прогон экзамена.
-    `plan_path` / `out` (T-20261130-proverka-gpt): тот же счёт для ДРУГОГО плана (после проверяльщика GPT) в другую папку `<opus>/<out>/`; по умолчанию — как было.
+    `plan_path` / `out` (T-20261130-proverka-gpt): тот же счёт для ДРУГОГО плана (второй проход, T-20261205-27) в другую папку `<opus>/<out>/`; по умолчанию — как было.
     `mesto` = (план поиска, выправленный лист, fit_g2.json) — T-20261204-68 Б2 (совет 230): те же проверки по НАЙДЕННОМУ положению. План проверок — уже чищенный, тот, что они видели в первый
     раз (`plan_path`, повторно не чистим); меняется один вход — место: замер `overlay_po_poisku.py` вместо своей подгонки. Мерится план, ПОД КОТОРЫЙ искали место (до подтяжки): привязка
     дана в его координатах, а подтянутые стены встают по оси между двойными линиями и замер по чернилам их штрафует. Числа 2б/2в не считаются — они по исходному листу."""
@@ -273,13 +273,9 @@ def mesto_podtverzhdeno(overlay: dict | None) -> bool:
 
 
 def po_mestu(ctx, plan_mesta, sheet2, fit_g2: dict) -> dict | str:
-    """Проверки заново по найденному положению (`plan_mesta` до подтяжки на листе `sheet2` с привязкой `fit_g2`), в `<opus>/po-mestu/`; на место раннера НЕ подкладывается. План — тот, что видели проверки (`polnyj/`, а если принят план
-    проверяльщика GPT — `proverka-gpt/polnyj/`). → {'verdict', 'guard', 'overlay', 'do': прежний itog} или строка причины."""
+    """Проверки заново по найденному положению (`plan_mesta` до подтяжки на листе `sheet2` с привязкой `fit_g2`), в `<opus>/po-mestu/`; на место раннера НЕ подкладывается. План — тот, что видели проверки (`polnyj/`). → {'verdict', 'guard', 'overlay', 'do': прежний itog} или строка причины."""
     opus = Path(ctx.opus)
     src = opus / 'polnyj'
-    with contextlib.suppress(OSError, ValueError):
-        if load(opus / 'proverka-gpt' / 'itog.json').get('prinyato') is True:
-            src = opus / 'proverka-gpt' / 'polnyj'
     if not (src / ITOG).is_file() or not (src / 'plan-clean.json').is_file():
         return 'нет результата первого прохода (%s)' % src.name
     if not Path(str(plan_mesta)).is_file() or not Path(str(sheet2)).is_file() or not fit_g2:
@@ -332,7 +328,7 @@ def install(opus: Path, run: Path, src: str = 'polnyj', *, start: dict | None = 
     `ustanovka_put`: `obmen` — обмен папок, `zapasnoj` — две переименования (см. ниже; такое задание в зачёт не идёт).
     ЧИТАТЕЛЬ, ДЕРЖАЩИЙ ПУТЬ ВНУТРИ СТАРОГО `opus` (открытый файл — не страшно, а вот `os.chdir`/долгий обход каталога/относительные пути из старой папки), ПОСЛЕ ОБМЕНА теряет файлы: старая папка уходит в
     `<opus>.ustanovka-<pid>` и удаляется (`rmtree`). Для коротких чтений (открыл и прочитал файл) приемлемо; долго живущим читателям путь надо собирать заново от `opus` на каждое чтение.
-    `src` — другая папка результата (проверяльщик GPT: `proverka-gpt/polnyj`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути).
+    `src` — другая папка результата (второй проход: `vtoroj-prohod/…`); `put-agent/` при этом не перетирается (там уже то, что было до полного пути).
 
     АТОМАРНО (T-20261206-19, Astra otvet-2): весь прежний итог копируется в соседнюю папку `<opus>.ustanovka-<pid>`, установка (прежняя логика: копия прежнего в put-agent,
     новые файлы, слияние overlay, снятие чужой привязки) выполняется ТОЛЬКО там, потом `opus` и временная папка меняются местами одним системным вызовом `renameat2(RENAME_EXCHANGE)` —
@@ -582,7 +578,7 @@ def _podobrat_ostatki(opus: Path) -> None:
 
 def schitat(ctx, plan_path=None, out: str = 'polnyj', mesto: tuple | None = None) -> str | None:
     """Запуск счёта полного пути отдельным процессом раннера под общей очередью тяжёлых. → None (посчитано, `<opus>/<out>/itog.json` есть) или строка причины.
-    `plan_path`/`out` — другой план в другую папку (проверяльщик GPT, T-20261130-proverka-gpt); по умолчанию — план агента в `polnyj/`. Ничего не бросает."""
+    `plan_path`/`out` — другой план в другую папку (второй проход); по умолчанию — план агента в `polnyj/`. Ничего не бросает."""
     opus = Path(ctx.opus)
     cmd = [ctx.py, '-I', str(HERE / 'try_polnyj.py'), '--snap', str(ctx.vdir), '--run', str(ctx.run), '--sid', ctx.sid, '--plans', str(ctx.plans)]
     if plan_path is not None:

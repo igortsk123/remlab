@@ -512,10 +512,76 @@ def proverki_grafa(plan: dict) -> dict:
             'vershin_vne_uzlov': sum(1 for rm in lv.get('rooms') or [] for q in rm['polygon'] if tuple(q) not in uzly)}
 
 
+SKHEMA_OPENING_TYPES = ('door', 'window', 'passage')
+SKHEMA_COORD_MAX = 10000.0        # метры; всё, что дальше, — мусор (защита от неконечных и взорванных чисел, не правило формы)
+
+
+def _skhema_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= SKHEMA_COORD_MAX
+
+
+def _skhema_pt(v) -> bool:
+    return isinstance(v, (list, tuple)) and len(v) >= 2 and _skhema_num(v[0]) and _skhema_num(v[1])
+
+
+def proverit_skhemu(plan, ishod: dict) -> list:
+    """Схема plan.v1 в объёме, нужном дальше (стены, проёмы на существующих стенах, комнаты); те же уровни и единицы, что у входного плана. → список ошибок (пусто — годен)."""
+    err = []
+    if not isinstance(plan, dict):
+        return ['план не словарь']
+    if plan.get('units') != ishod.get('units'):
+        err.append(f'единицы {plan.get("units")!r} вместо {ishod.get("units")!r}')
+    lv_in = [lv.get('id') for lv in ishod.get('levels') or []]
+    lv = plan.get('levels')
+    if not isinstance(lv, list) or [x.get('id') if isinstance(x, dict) else None for x in lv] != lv_in:
+        return err + [f'уровни не те же: {lv_in}']
+    for L in lv:
+        ws, ops, rms = L.get('walls'), L.get('openings') or [], L.get('rooms') or []
+        if not isinstance(ws, list) or not ws:
+            err.append(f'{L.get("id")}: нет стен')
+            continue
+        ids = set()
+        for w in ws:
+            if not isinstance(w, dict) or not isinstance(w.get('id'), str) or w['id'] in ids:
+                err.append(f'{L.get("id")}: стена без id или id повторён ({w.get("id") if isinstance(w, dict) else w})')
+                continue
+            ids.add(w['id'])
+            if not (_skhema_pt(w.get('from')) and _skhema_pt(w.get('to'))):
+                err.append(f'стена {w["id"]}: from/to не пары чисел')
+            if 'thickness' in w and not (_skhema_num(w['thickness']) and w['thickness'] > 0):
+                err.append(f'стена {w["id"]}: толщина не число > 0')
+        if not isinstance(ops, list) or not isinstance(rms, list):
+            err.append(f'{L.get("id")}: openings/rooms не списки')
+            continue
+        oids = set()
+        for o in ops:
+            if not isinstance(o, dict) or not isinstance(o.get('id'), str) or o['id'] in oids:
+                err.append(f'{L.get("id")}: проём без id или id повторён')
+                continue
+            oids.add(o['id'])
+            if o.get('wall') not in ids:
+                err.append(f'проём {o["id"]}: стены {o.get("wall")!r} нет')
+            if o.get('type') not in SKHEMA_OPENING_TYPES:
+                err.append(f'проём {o["id"]}: тип {o.get("type")!r}')
+            if not (_skhema_num(o.get('offset')) and _skhema_num(o.get('width')) and o['width'] > 0):
+                err.append(f'проём {o["id"]}: offset/width')
+        rids = set()
+        for r in rms:
+            if not isinstance(r, dict) or not isinstance(r.get('id'), str) or r['id'] in rids:
+                err.append(f'{L.get("id")}: комната без id или id повторён')
+                continue
+            rids.add(r['id'])
+            pg = r.get('polygon')
+            if not (isinstance(pg, list) and len(pg) >= 3 and all(_skhema_pt(p) for p in pg)):
+                err.append(f'комната {r["id"]}: polygon < 3 точек или не числа')
+        if not rms:
+            err.append(f'{L.get("id")}: нет комнат')
+    return err
+
+
 def skhema(plan: dict) -> list:
-    """Схема в объёме, нужном дальше (стены, проёмы на существующих стенах, комнаты ≥ 3 точек) — проверка из проверяльщика GPT, но на самом плане."""
-    import try_proverka_gpt as TG
-    return TG.proverit(plan, {'units': plan.get('units'), 'levels': [{'id': lv.get('id')} for lv in _levels(plan)]})
+    """Схема в объёме, нужном дальше (стены, проёмы на существующих стенах, комнаты ≥ 3 точек) — на самом плане. (Проверка вынесена из удалённого проверяльщика GPT, Z26 п.6.)"""
+    return proverit_skhemu(plan, {'units': plan.get('units'), 'levels': [{'id': lv.get('id')} for lv in _levels(plan)]})
 
 
 # ── вызов Claude ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1085,7 +1151,7 @@ def _vtoroj(ctx, col, res, a, klassy, r, itog, opus, snap_opus, peresobrat, zapu
     import try_polnyj as TP
     install_fn(opus, Path(ctx.run), src=DIR + '/po-mestu', **TP.pasport_kw(ctx))      # T-18-pasport: без start установка убирает паспорт у нового итога — план выпал бы из зачёта
     _kopiya(wd / 'polnyj', opus / 'polnyj')                    # шаги build_result, читающие `<opus>/polnyj`, видят новый план
-    itog['v_storonu'] = _v_storonu(opus, set(pre) - {'proverka-gpt'}, wd / 'pervyj-sled')   # резервы и следы первой сборки (и принятый проверяльщик GPT) — в сторону: повторная сборка начинает с чистого
+    itog['v_storonu'] = _v_storonu(opus, set(pre), wd / 'pervyj-sled')   # резервы и следы первой сборки — в сторону: повторная сборка начинает с чистого
     col2, res2 = peresobrat()
     old = {'plan': plan_old, 'ocenka': a, 'celostnost': (res.get('etazhi') or {}).get('celostnost') or [], 'fit': fit_old, 'klassy': klassy, 'kind': KIND}   # нынешний — ГОТОВЫЙ (то, что видит покупатель)
     if r.get('podtyazhka_strahovka') is True and r.get('podtyazhka_novogo') is True and podtyazhka_fn is not None:

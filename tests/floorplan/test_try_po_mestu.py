@@ -79,20 +79,6 @@ def test_te_zhe_proverki_po_najdennomu_mestu(tmp_path, log):
     assert json.loads((opus / 'guard.json').read_text(encoding='utf-8'))['звонки'] == []     # на место раннера не подкладываем
 
 
-def test_prinyatyj_plan_proveryalshchika_gpt(tmp_path, log):
-    """проверяльщик GPT принял свой план — проверки видели его, повтор берёт тот же."""
-    ctx, opus, plan_mesta, sheet2 = prohod(tmp_path)
-    gpt = opus / 'proverka-gpt' / 'polnyj'
-    gpt.mkdir(parents=True)
-    (gpt / 'itog.json').write_text(json.dumps({'verdict': 'проверено'}), encoding='utf-8')
-    (gpt / 'plan-clean.json').write_text(json.dumps({'cleaned': 'gpt'}), encoding='utf-8')
-    (gpt / 'ov-storozh.json').write_text(json.dumps({'overlay_status': 'легло'}), encoding='utf-8')     # настоящий путь пишет его сам (schitat → compute)
-    (opus / 'proverka-gpt' / 'itog.json').write_text(json.dumps({'prinyato': True}), encoding='utf-8')
-    r = tp.po_mestu(ctx, plan_mesta, sheet2, FIT)
-    assert not isinstance(r, str), r
-    assert r['guard']['plan_cleaned'] == 'gpt'
-
-
 def test_net_pervogo_prohoda_ili_vhodov_prichina(tmp_path, log):
     ctx, opus, plan_mesta, sheet2 = prohod(tmp_path)
     net = 'нет плана поиска, выправленного листа или привязки'
