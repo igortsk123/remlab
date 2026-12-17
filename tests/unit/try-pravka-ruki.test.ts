@@ -70,10 +70,11 @@ describe("полоса и метки «как на этажах»", () => {
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
   });
-  it("«+ Стена» (владелец TG 6862): пятая кнопка полосы; щелчок по стене в этом режиме = «Двигать стену» (troKind wall → troWallStart), проёма не создаёт", () => {
+  it("«Двигать стену» (владелец TG 6862/6965, была «+ Стена»): пятая кнопка полосы; щелчок по стене в этом режиме = «Двигать стену» (troKind wall → troWallStart), проёма не создаёт", () => {
     const bar = cut("function troBarKak(n){", "// полоса над планом");
     expect(bar).toContain("+add('window')+add('door')+add('opening')+add('wall')+");
-    expect(bar).toContain("wall:T('Стена','Wall')");
+    expect(bar).toContain("k==='wall'?T('Двигать стену','Move wall')");   // без «+»: это не добавление (владелец TG 6965)
+    expect(bar).not.toContain("wall:T('Стена','Wall')");
     expect(bar).toContain("troAddHint(TRO.add,EN)");
     expect(html).toContain("wall:['стену','wall']");
     expect(cut("function troAddDown(", "function troHover(")).toContain("if(kind==='wall'){TRO.pick=wall; return troKind('wall');}");
