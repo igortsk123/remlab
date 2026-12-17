@@ -61,6 +61,10 @@ def load_kandidaty(fetch=None, model=None) -> dict:
             got.append({**it, '_ext': ext, 'msid': msid, '_base': FD._mesh_base(msid) if role == DD.LAMP_ROLE else None})
         out[role] = got
     out[ART_ROLE] = _kartiny(fetch)
+    rows = fetch("select shop_mid, external_id, name, w_cm, h_cm from products p where "
+                 f"{CR.products_shown_sql()} and cat_role = '{MIRROR_ROLE}' order by shop_mid, external_id")
+    out[MIRROR_ROLE] = [{'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': _f(w), 'h': _f(h)}
+                        for mid, eid, name, w, h in rows if _f(w) and _f(h)]
     return out
 
 
@@ -218,6 +222,120 @@ def lampy(room_type: str, objs: list, room_wd: tuple, kand: list) -> tuple:
         del row['sku']
         out.append(_row(row['role'], row['strategy'], row['place'], it, sk))
     return out, why
+
+
+RUG_ROLE, PLANTER_ROLE, MIRROR_ROLE = 'ковёр', 'кашпо', 'зеркало'
+MIRROR_D_CM = 3.0                                  # толщина настенного зеркала (плоскость: высота больше глубины — `fromDemo.ts:isWallPlane`)
+MIRROR_CARRIERS = ('консоль', 'обувница', 'банкетка', 'комод')     # низкое у стены прихожей, над которым зеркало висит (паспорт прихожей, `over_low`)
+
+
+def _frame(it: dict) -> tuple:
+    """Оси предмета тура в осях комнаты: ширина — вдоль u, лицо — f (диван при rot 90 у левой стены смотрит в +x)."""
+    import math
+    a = math.radians(it['rot'])
+    return (math.cos(a), -math.sin(a)), (math.sin(a), math.cos(a))
+
+
+def _rect(c, u, f, w, d):
+    from shapely.geometry import Polygon
+    hw, hd = w / 2, d / 2
+    return Polygon([(c[0] + sx * hw * u[0] + sy * hd * f[0], c[1] + sx * hw * u[1] + sy * hd * f[1]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+
+def _foot(it: dict):
+    u, f = _frame(it)
+    return _rect(it['c'], u, f, it['w'], it['d'])
+
+
+def kovyor_mesto(room_type: str, here: list, P, choose, make) -> tuple:
+    """Ковёр под диваном (гостиная) или кроватью (спальня) — плоскость каталожного размера с фото (не 3D). Нейросеть дала ковёр в комнате — не добавляем.
+    Диван: ковёр шире дивана, передним краем под диван на 30 см. Кровать: шире кровати на 40 см с каждой стороны, от середины к изножью и ещё на 50 см
+    (изножье — торец, дальше от ближней стены). `choose(w, d)` → товар (размеры `w`, `d`) или None; `make(c, w, d, rot)` → предмет для комнаты.
+    Должен целиком лежать в комнате. → (предмет | None, журнал)."""
+    if any(it['type'] == RUG_ROLE for it in here):
+        return None, []
+    anchor_role = {'living': 'диван', 'bedroom': 'кровать'}.get(room_type)
+    cand = [it for it in here if it['type'] == anchor_role]
+    if not cand:
+        return None, []
+    a = max(cand, key=lambda it: it['w'] * it['d'])
+    u, f = _frame(a)
+    if anchor_role == 'диван':
+        want = (a['w'] + 60, 160.0)                                     # вдоль дивана × вперёд
+        p = choose(*want)
+        if not p:
+            return None, ['ковёр: нет товара']
+        long_, short_ = max(p['w'], p['d']), min(p['w'], p['d'])
+        if not (0.8 * a['w'] <= long_ <= a['w'] + 140 and short_ >= 110):
+            return None, [f"ковёр: «{p.get('sid')}» {long_:.0f}×{short_:.0f} не под диван {a['w']:.0f}"]
+        rw, rd = long_, short_
+        t = rd / 2 - a['d'] / 2 + 30
+        c = (a['c'][0] + f[0] * t, a['c'][1] + f[1] * t)
+    else:
+        along_axis_f = a['d'] >= a['w']
+        L, S = (a['d'], a['w']) if along_axis_f else (a['w'], a['d'])
+        ax = f if along_axis_f else u
+        ends = [(a['c'][0] + ax[0] * L / 2 * s, a['c'][1] + ax[1] * L / 2 * s) for s in (1, -1)]
+        from shapely.geometry import Point
+        foot = max((0, 1), key=lambda k: P.exterior.distance(Point(ends[k])))      # изножье — торец, дальше от ближней стены
+        s = 1 if foot == 0 else -1
+        across, along = S + 80, L * 0.5 + 50
+        want = (across, along) if along_axis_f else (along, across)
+        p = choose(*want)
+        if not p:
+            return None, ['ковёр: нет товара']
+        long_, short_ = max(p['w'], p['d']), min(p['w'], p['d'])
+        import math
+        cost = lambda x, y: abs(math.log(x / across)) + abs(math.log(y / along))     # noqa: E731
+        ra, rl = (long_, short_) if cost(long_, short_) <= cost(short_, long_) else (short_, long_)     # какая сторона ковра поперёк кровати
+        if ra < S + 40 or rl < 100:
+            return None, [f"ковёр: «{p.get('sid')}» {long_:.0f}×{short_:.0f} не под кровать {a['w']:.0f}×{a['d']:.0f}"]
+        rw, rd = (ra, rl) if along_axis_f else (rl, ra)
+        shift = L / 2 + 50 - rl / 2
+        c = (a['c'][0] + ax[0] * s * shift, a['c'][1] + ax[1] * s * shift)
+    rect = _rect(c, u, f, rw, rd)
+    if not P.buffer(2).contains(rect):
+        return None, [f'ковёр {rw:.0f}×{rd:.0f} не лёг в комнату']
+    return make(c, rw, rd, a['rot']), []
+
+
+def kashpo_mesto(here: list, P, zones: list, make, size_cm: float = 40.0) -> tuple:
+    """Кашпо на полу у торца дивана (вровень со спинкой), в комнате, не на предмете (кроме ковра) и не в зоне двери. → (предмет | None, журнал)."""
+    sofas = [it for it in here if it['type'] == 'диван']
+    if not sofas:
+        return None, []
+    a = max(sofas, key=lambda it: it['w'] * it['d'])
+    u, f = _frame(a)
+    others = [_foot(it) for it in here if it is not a and it['type'] != RUG_ROLE]
+    s = size_cm
+    for side in (1, -1):
+        off = a['w'] / 2 + s / 2 + 8
+        c = (a['c'][0] + u[0] * side * off - f[0] * (a['d'] / 2 - s / 2), a['c'][1] + u[1] * side * off - f[1] * (a['d'] / 2 - s / 2))
+        rect = _rect(c, u, f, s, s)
+        if P.buffer(-3).contains(rect) and not any(rect.intersection(o).area > 1 for o in others + list(zones)) and rect.intersection(_foot(a)).area < 1:
+            return make(c, s, s, a['rot']), []
+    return None, ['кашпо: у торцов дивана нет свободного места']
+
+
+def zerkalo(items: list, kand: list, ceil_cm) -> tuple:
+    """Зеркало прихожей — настенная плоскость над низким предметом у стены (консоль, обувница, банкетка, комод): по центру предмета, лицом туда же,
+    низ — выше предмета на 25 см (не ниже 100 см), верх — не выше потолка минус 20 см. Ширина — не больше предмета, ближе всего к 0,8 его ширины.
+    `items` — предметы комнаты в осях комнаты. → (предмет-плоскость | None, журнал)."""
+    if not kand:
+        return None, ['зеркало: нет в каталоге']
+    ceil = float(ceil_cm or 260)
+    for role in MIRROR_CARRIERS:
+        for car in (i for i in items if i['role'].split(' ')[0] == role and 20 <= (i.get('h') or 0) <= 100):
+            ok = [m for m in kand if 40 <= m['w'] <= car['w'] and 50 <= m['h'] <= 140 and max(100, car['h'] + 25) + m['h'] <= ceil - 20]
+            if not ok:
+                continue
+            m = min(ok, key=lambda x: (abs(x['w'] - 0.8 * car['w']), x['mid'], x['eid']))
+            elev = float(max(100, car['h'] + 25))
+            u, f = _frame({'rot': car['rot']})
+            back = car['d'] / 2 - MIRROR_D_CM / 2
+            return {'role': MIRROR_ROLE, 'x': round(car['x'] - f[0] * back, 1), 'y': round(car['y'] - f[1] * back, 1), 'rot': car['rot'],
+                    'w': m['w'], 'd': MIRROR_D_CM, 'h': m['h'], 'elev': elev, 'dims_src': 'декор кодом', 'sid': m['sid'], 'name': m['name']}, []
+    return None, ['зеркало: нет низкого предмета у стены прихожей']
 
 
 def dekor_komnaty(room_type: str, objs: list, room_wd: tuple, ceil_cm, centre, kand: dict, cfg: dict, art_used: set | None = None) -> tuple:

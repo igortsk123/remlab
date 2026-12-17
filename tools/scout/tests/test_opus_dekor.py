@@ -122,6 +122,65 @@ def test_vaza_ne_na_kovre_i_ne_na_polu(monkeypatch):
     assert len(d) == 1 and d[0]['place'] == {} and any(i['role'] == 'столик' for i in v['items'])
 
 
+def rug(sid='1_r', w=240, d=170):
+    return {**prod(sid, w, d, None, role='ковёр', h=1.0), 'foto': 'img/0000000000000002.jpg'}
+
+
+def test_kovyor_pod_divanom_i_krovatyu_ploskost_s_foto(monkeypatch):
+    v, st = tur(monkeypatch, 'living', LIVING, {**CAT_L, 'ковёр': [rug()]}, {})
+    r = [i for i in v['items'] if i['role'] == 'ковёр']
+    assert len(r) == 1 and r[0]['sku']['msid'] in (None, '') and (r[0]['w'], r[0]['d']) == (240, 170)
+    assert abs(r[0]['x'] - 250) < 1 and abs(r[0]['y'] - 280) < 1 and r[0]['dims_src'] == 'каталог' and st['dekor']['ковёр'] == 1   # перед диваном, задним краем под ним
+    v, st = tur(monkeypatch, 'bedroom', BEDROOM, {**CAT_B, 'ковёр': [rug()]}, {})
+    r = [i for i in v['items'] if i['role'] == 'ковёр'][0]
+    assert (r['w'], r['d']) == (240, 170) and r['y'] > 150 + 40                # от середины кровати к изножью (изголовье у ближней стены y=0)
+
+
+def test_kovyor_ne_dobavlyaem_esli_nejroset_dala_i_net_tovara(monkeypatch):
+    living = {'units': 'm', 'levels': [{'furniture': LIVING['levels'][0]['furniture'] + [{'id': 'f4', 'type': 'ковёр', 'room': 'r1', 'center': [2.5, 2.3], 'size': [2.0, 1.4]}]}]}
+    v, st = tur(monkeypatch, 'living', living, {**CAT_L, 'ковёр': [rug()]}, {})
+    assert [i['role'] for i in v['items']].count('ковёр') == 1 and 'ковёр' not in st['dekor']       # один — её, наш не добавлен
+    v, st = tur(monkeypatch, 'living', LIVING, {**CAT_L, 'ковёр': [rug('1_x', 80, 50)]}, {})        # маленький коврик не под диван
+    assert not [i for i in v['items'] if i['role'] == 'ковёр']
+    v, _ = tur(monkeypatch, 'living', LIVING, {**CAT_L, 'ковёр': [rug()]}, {}, {**CFG['dekor'], 'vidy': {**CFG['dekor']['vidy'], 'ковёр': 0}})
+    assert not [i for i in v['items'] if i['role'] == 'ковёр']
+
+
+def test_kashpo_u_torca_divana_na_polu(monkeypatch):
+    pot = prod('1_p', 40, 40, 'mp', role='кашпо', h=70.0)
+    v, st = tur(monkeypatch, 'living', LIVING, {**CAT_L, 'кашпо': [pot]}, {})
+    k = [i for i in v['items'] if i['role'] == 'кашпо']
+    assert len(k) == 1 and k[0]['sku']['msid'] == 'mp' and st['dekor']['кашпо'] == 1
+    sofa = [i for i in v['items'] if i['role'] == 'диван'][0]
+    assert abs(k[0]['x'] - sofa['x']) > sofa['w'] / 2 and abs(k[0]['y'] - sofa['y']) < sofa['d']      # сбоку от дивана, не на нём
+
+
+def hall_zerkalo(w, h, sid='9_m1'):
+    return {'sid': sid, 'mid': '9', 'eid': sid[2:], 'name': f'Зеркало {sid}', 'w': w, 'h': h}
+
+
+def test_zerkalo_prihozhej_plosk_nad_konsolyu(monkeypatch):
+    hall_c = [(500, 0), (800, 0), (800, 200), (500, 200)]
+    plan = {'units': 'm', 'levels': [{'furniture': LIVING['levels'][0]['furniture'] + [
+        {'id': 'f9', 'type': 'консоль', 'room': 'r2', 'center': [6.5, 0.175], 'size': [1.0, 0.35], 'rotation': 0}]}]}
+    cat = {**CAT_L, 'консоль': [prod('1_k', 100, 35, 'mk', role='консоль', h=80.0)]}
+
+    def go(kand, cfg_d):
+        monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+        monkeypatch.setattr(O, 'rules', lambda: {**CFG, 'dekor': cfg_d})
+        c = O.Catalog(cat)
+        c.dekor = kand
+        res = result(panel('p0', [room('r1', 'living', name='Гостиная'), room('r2', 'hall', contour=hall_c, name='Прихожая')], [WINDOW, DOOR]))
+        data, st = O.build(JOB, res, plan, catalog=c, ctx=CTX)
+        return [i for x in data['variants'] for i in x['items'] if i['role'] == 'зеркало'], st
+    cfg = {**CFG['dekor'], 'komnaty': ['living'], 'zerkalo_komnaty': ['hall']}
+    m, st = go({'зеркало': [hall_zerkalo(120, 80, '9_big'), hall_zerkalo(80, 100, '9_m1'), hall_zerkalo(60, 140, '9_tall')]}, cfg)
+    assert len(m) == 1 and m[0]['strategy'] == 'procedural_plane' and m[0]['h'] > m[0]['d'] and m[0]['w'] == 80 and m[0]['elev'] >= 105   # над консолью 80 см, не шире её
+    assert abs(m[0]['x'] - 150) < 1 and m[0]['sku']['msid'] in (None, '') and st['dekor']['зеркало'] == 1
+    m, _ = go({'зеркало': [hall_zerkalo(80, 100)]}, {**cfg, 'zerkalo_komnaty': []})
+    assert not m
+
+
 def test_dekor_v_zhivyh_pravilah_vklyuchen_17_12():
     assert CFG['dekor']['enabled'] == 1 and CFG['dekor']['vidy']['люстра'] == 1 and CFG['dekor']['vidy']['лампа'] == 1
     assert CFG['dekor']['vidy']['картина'] == 1

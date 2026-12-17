@@ -445,6 +445,25 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                         stats['dveri'][k] += v
                 stats['dveri_ne_sdvinuto'] += [{'room': rid, 'type': t} for t in sc['ne_sdvinuto_spisok']]
                 stats['dveri_u_dveri'] += [{'room': rid, 'type': t} for t in sc['u_dveri_spisok']]       # сантехника у двери: на месте, с пометкой
+            dk = cfg.get('dekor') or {}
+            vd = dk.get('vidy') or {}
+            kind = entries[rid]['kind']
+            if dk.get('enabled') and here and kind in (dk.get('komnaty') or []) and (vd.get(ODK.RUG_ROLE) or vd.get(ODK.PLANTER_ROLE)):
+                def mk(tip, c, w, d, rot):
+                    x = K.predmet({'type': tip, 'center': [c[0], c[1]], 'size': [w, d], 'rotation': rot}, 1.0, set(), kcfg)
+                    return {**x, 'rot_est': True, 'dekor': True} if x else None
+                extra, dlog = [], []
+                if vd.get(ODK.RUG_ROLE):                  # ковёр под диван/кровать — плоскость каталожного размера с фото (не 3D)
+                    x, lg = ODK.kovyor_mesto(kind, here, P, lambda w, d: vybrat(ODK.RUG_ROLE, w, d, catalog, cfg, zanyato)[0],
+                                             lambda c, w, d, rot: mk(ODK.RUG_ROLE, c, w, d, rot))
+                    extra, dlog = extra + [x] * bool(x), dlog + lg
+                if vd.get(ODK.PLANTER_ROLE) and kind == TB.LIVING:
+                    dz2 = OD.zony([o for o in geo['poly_openings'] if o.get('kind') == 'door'], (x0, y0), geo['poly'], P, {**dcfg, 'polosa_cm': 80, 'stvorka': 1})
+                    x, lg = ODK.kashpo_mesto(here, P, dz2, lambda c, w, d, rot: mk(ODK.PLANTER_ROLE, c, w, d, rot))
+                    extra, dlog = extra + [x] * bool(x), dlog + lg
+                for line in dlog:
+                    print(f'opus_dekor: {rid}: {line}', flush=True)
+                here = here + extra
             out_items = []
             seen_roles: dict = {}
             room_used: set = set()                        # товары этой комнаты: другим комнатам — после неё (парные предметы внутри комнаты не расходим)
@@ -460,6 +479,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     print(f'opus_mebel: повтор «{tip}» {prod["sid"]} в комнате {rid} ({povtor}) — стоит и в другой комнате', flush=True)
                 mesh = prod is not None and not flat
                 if not mesh and not flat and tip not in kodom:      # не «брусок её размера»: кровать без модели выглядела бы дубовой тумбой
+                    if it.get('dekor'):                       # кашпо кодом без модели — молча не ставим, в учёт ответа нейросети оно не входит
+                        continue
                     stats['net_modeli'][tip] = stats['net_modeli'].get(tip, 0) + 1
                     print(f'opus_mebel: нет модели вида «{tip}» ({why}), комната {rid} — не ставим', flush=True)
                     continue
@@ -490,11 +511,14 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 if plosk and not sku.get('img'):
                     sku['img'] = prod['foto']                  # у ковра плитки витрины может не быть — своё фото из каталога
                 item = {'role': role, 'x': round(it['c'][0] - x0, 1), 'y': round(it['c'][1] - y0, 1), 'rot': rot, 'w': round(w, 1),
-                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else ('правило стульев' if it.get('dobavlen') else 'нейросеть'), 'sku': sku,
+                        'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else ('правило стульев' if it.get('dobavlen') else ('декор кодом' if it.get('dekor') else 'нейросеть')), 'sku': sku,
                         **({} if mesh or plosk else {'strategy': BOX})}
                 if sid:
                     item = TB._keep_sid(item, sid)
                 out_items.append(item)
+                if it.get('dekor'):                       # ковёр/кашпо кодом — считаем только вставшие (без модели кашпо не ставим)
+                    stats['dekor'][tip] = stats['dekor'].get(tip, 0) + 1
+                    stats['dekor_predmetov'] = stats.get('dekor_predmetov', 0) + 1
                 if not plosk:
                     stats['mesh' if mesh else 'box'] += 1
                 stats['items'] += 1
@@ -502,6 +526,20 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 plan2d.setdefault(panel['id'], []).append(
                     {**{k: it[k] for k in ('type', 'c', 'h', 'ru', 'en')}, 'w': round(w, 1), 'd': round(d, 1), 'rot': (-rot) % 360,
                      'goods': bool(mesh or plosk), **({'flat': True} if it.get('flat') else {})})
+            if out_items and dk.get('enabled') and vd.get(ODK.MIRROR_ROLE) and kind in (dk.get('zerkalo_komnaty') or []):
+                if dekor_kand is None:
+                    dekor_kand = getattr(catalog, 'dekor', None) or {}
+                m, lg = ODK.zerkalo(out_items, dekor_kand.get(ODK.MIRROR_ROLE) or [], result.get('ceilingCm'))
+                for line in lg:
+                    print(f'opus_dekor: {rid}: {line}', flush=True)
+                if m:                                          # настенная плоскость: рама без фото, товар — поля магазина (`fromDemo.ts:wallPlanes`)
+                    sku = {'name': 'Зеркало', 'name_en': 'Mirror', 'colour_en': '', 'msid': None, 'w': round(m['w']), 'd': round(m['d']), 'h': round(m['h'])}
+                    sid = m.pop('sid')
+                    m.pop('name')
+                    if goods is not None:
+                        sku = TB.attach_goods(sku, sid, ODK.MIRROR_ROLE, goods, None)
+                    out_items.append(TB._keep_sid({**m, 'sku': sku, 'strategy': 'procedural_plane'}, sid))
+                    stats['dekor'][ODK.MIRROR_ROLE] = stats['dekor'].get(ODK.MIRROR_ROLE, 0) + 1
             entry = entries[rid]
             title = {'w': geo['w'], 'd': geo['d'], **TB._geo_titles(room, geo, entry['kind'])}
             full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings')}, 'approx': TB._approx(room, geo)}
@@ -573,7 +611,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     if kvne:                                              # Z44 К2: комнаты вне зоны — байты прежней версии; итоги версии пересчитаны по итоговым комнатам
         stats['pereneseno'] = DS.perenesti(prezhnyaya, data, kvne)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] - stats.get('dekor_predmetov', 0) + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
     return stats
 
 
