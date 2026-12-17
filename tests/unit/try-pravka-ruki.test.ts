@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Правка планировки руками в мастере /try «как на этажах» (T-20261216-plan-pravka-ruki; владелец TG 5945, 6036–6043, 6097):
-// полоса «Удалить | + Окно | + Дверь | + Проём | ↶ ↷ | Отмена | Сохранить (n)» под планом, метка «Стена · 1,5 м», история «Назад / Вперёд».
+// полоса «Удалить | + Окно | + Дверь | + Проём | + Стена | ↶ ↷ | Отмена | Сохранить (n)» под планом, метка «Стена · 1,5 м», история «Назад / Вперёд».
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const cut = (from: string, to: string): string => {
   const i = html.indexOf(from), j = html.indexOf(to, i + 1);
@@ -69,6 +69,16 @@ describe("полоса и метки «как на этажах»", () => {
     expect(bar).toContain("(op&&!op.removed)||pcs?'':' disabled'");                             // «Удалить» — только когда что-то выбрано
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
+  });
+  it("«+ Стена» (владелец TG 6862): пятая кнопка полосы; щелчок по стене в этом режиме = «Двигать стену» (troKind wall → troWallStart), проёма не создаёт", () => {
+    const bar = cut("function troBarKak(n){", "// полоса над планом");
+    expect(bar).toContain("+add('window')+add('door')+add('opening')+add('wall')+");
+    expect(bar).toContain("wall:T('Стена','Wall')");
+    expect(bar).toContain("troAddHint(TRO.add,EN)");
+    expect(html).toContain("wall:['стену','wall']");
+    expect(cut("function troAddDown(", "function troHover(")).toContain("if(kind==='wall'){TRO.pick=wall; return troKind('wall');}");
+    expect(html).toContain("if(kind==='wall')return troWallStart();");
+    expect(html).toContain("Щёлкните по стене, которую двигать.");
   });
   it("метка «Стена · 1,5 м» — только у выбранного куска без сдвига; «Удалить» у проёма — в полосе, в окошке лишь вопрос", () => {
     expect(html).toContain("const idle=trKakEtazhi()&&W.piece&&!W.delta;");
