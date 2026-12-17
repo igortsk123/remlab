@@ -54,6 +54,8 @@ PRAVILA_MASKI = (
     'tools/floorplan/rules/opus_agent.json',                     # потолок выхода агента по усилию
     'tools/floorplan/rules/api-opus.json',                       # та же Opus по API (рубильник api_opus): модель, усилие, потолок выхода и срок
     'tools/floorplan/rules/tipy_pomeshchenij.json',             # 22 типа промптов v3: перевод типа Gemini в код читателя (T-20261207-32)
+    'tools/floorplan/rules/dorabotka-sliyanie.json',             # «Поправить рамкой» (Z44): числа слияния — прижатие, связанные комнаты, допуски — меняют ответ правки
+    'tools/floorplan/rules/dorabotka-try.json',                 # «Поправить рамкой» (Z44): воркер правки — отказ «вне рамки больше N», вход модели, усилие, сроки, число процессов
     'tools/floorplan/labels_try/kvartira-vybor.json',            # выбор квартиры листа для таблицы комнат
     'tools/floorplan/prompty/AKTIVNYE.json',                     # какой промпт активен и его sha256 (T-20261208-12): текст Gemini берётся из репо
     'tools/scout/salad/ocr/frozen/words_rules.json',             # правила слов OCR (ocr_stroki — читает try_etazhi)
