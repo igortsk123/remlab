@@ -376,6 +376,10 @@ ok('сервер без цены — понятный отказ, а не TypeEr
 
 print('[3р] срок отклика по входу (T-20261216-clore-pull, 16.12): образ 22 ГиБ на Clore 73285 (вход 665) ждали 29 мин; теперь снимаем за срок по входу и берём следующую')
 GIB22 = 21.96
+ok('боевое: срок по входу выключен (17.12, TG 6656) — новая машина ждётся общие 30 мин, вход ≥100 прежний',
+   D.srok_po_vhodu_s(server(7, down=665), GIB22) is None and D.nastrojki()['zagruzka_koef'] == 0 and D.nastrojki()['zagruzka_max_min'] == 30
+   and D.nastrojki()['vhod_min_mbit'] == 100)
+D.NASTROJKI = nastrojki_s(zagruzka_koef=1.0, zagruzka_zapas_min=2.0, zagruzka_min_min=5.0, zagruzka_verh_min=20.0)      # ниже проверяется сам расчёт срока по входу — правило включено числами 16.12
 
 
 def srok(down, gib=GIB22, **kw):
@@ -401,6 +405,7 @@ ok('серия: первая молчит — за срок снята, взят
    f'{r.rc} {r.servery} {minut_vsego:.1f}')
 ok('в серии первая — в чёрном списке, вторая — нет', list(D.chitat_spisok(r.papka, D.CHERNYJ)) == [7], str(D.chitat_spisok(r.papka, D.CHERNYJ)))
 
+D.NASTROJKI = BOEVYE_NASTROJKI
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 
 
