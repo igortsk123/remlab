@@ -1,12 +1,13 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
 
 import { askDbTests } from "./_trial-ask-db";
 import { workerAliveDbTests } from "./_trial-worker-alive-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
 import { bundleDbTests } from "./_trial-bundle-db";
+import { fonSaveDbTests } from "./_trial-fon-save-db";
 import { confirmDbTests } from "./_trial-confirm-db";
 import { komnatyDbTests } from "./_trial-komnaty-db";
 import { marksDbTests } from "./_trial-marks-db";
@@ -28,6 +29,11 @@ import { png, sampleResult, withOneRowStats } from "./_trial-helpers";
 // (reclaim против старых heartbeat/result/fail, ABA с тем же worker_id, граница истечения, исчерпание попыток), повтор
 // result, конкурентный допуск в очередь, ошибка БД при записи, публичный вид без секретов, ручки целиком, сроки хранения.
 // Гоняется только при TEST_DATABASE_URL (CI — сервис postgres; локально — временный контейнер), иначе пропускается.
+// Пересчёт по «Сохранить» (Z30 Ф8): выключатель файла — выкл; тесты `_trial-fon-save-db.ts` включают его через `globalThis.__FON_SAVE` (нет значения — настоящее значение файла)
+vi.mock("@/tools/floorplan/etazhi/rules/fon-try.json", async (orig) => {
+  const m = await orig<{ default: Record<string, unknown> }>();
+  return { default: new Proxy(m.default, { get: (t, k) => (k === "pereschet_po_sohranit" && (globalThis as { __FON_SAVE?: boolean }).__FON_SAVE !== undefined ? (globalThis as { __FON_SAVE?: boolean }).__FON_SAVE : t[k as string]) }) };
+});
 const URL = process.env.TEST_DATABASE_URL;
 const DIR = path.join(process.cwd(), ".vitest", `trial-db-${process.pid}`);
 const TOKEN = "w".repeat(40);
@@ -479,6 +485,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   roomEditDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   openingEditDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   confirmDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  fonSaveDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   autoPhotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   workerAliveDbTests(() => ({ pg, repo: L.repo, pub: L.pub, seed }));
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));

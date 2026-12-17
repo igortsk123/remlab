@@ -14,7 +14,9 @@ import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { pageRooms, roomByKey, roomsAtOpening, type PageRoom } from "@/lib/trial/plan-rooms";
 import { etaOf, stageEstimate } from "@/lib/trial/rebuild-eta";
-import { confirmDrafts } from "@/lib/trial/repo-draft";
+import { sameEditsAsVersion } from "@/lib/trial/fon-save";
+import { furnishedVersion } from "@/lib/trial/furnished";
+import { confirmDrafts, PENDING } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
 import { editGate, roomNow } from "@/lib/trial/repo-room-edit";
 
@@ -41,7 +43,12 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     if (job.bundle_version !== inp.base_version) return no(409, "stale", job.bundle_version);
     const gate = await editGate(tx, id);
     if (!gate.ok) return gate;
-    if (gate.active) return no(409, "busy");                    // ждущая правка старой страницы или другое подтверждение
+    if (gate.active) {
+      // ждущая ФОНОВАЯ пересборка по «Сохранить» (Ф8) не мешает: подтверждение её снимает и считает само (или закрывается сразу, если нужные правки уже в версии)
+      const [fon] = await q<{ n: number }>(tx, sql`update trial_rebuilds set status = 'failed', error_code = 'superseded', finished_at = now(), lease_until = null
+          where id = ${gate.active.id} and status = 'queued' and coalesce((progress->>'fon')::boolean, false) returning 1 as n`);
+      if (!fon) return no(409, "busy");                         // ждущая правка старой страницы или другое подтверждение
+    }
     const text = await readBundle(dir, id, job.bundle_version);
     let bundle: unknown = null;
     try { bundle = text === null ? null : JSON.parse(text); } catch { bundle = null; }
@@ -50,12 +57,19 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     const ok = new Set(inp.rooms_ok);
     if ([...ok].some((r) => !rooms.some((x) => x.id === r))) return no(422, "bad_rooms");
     const rid = randomToken();
+    // до подтверждения: нет ли давно подтверждённых, но не вошедших в версию правок; какие строки сейчас черновики; ровно эти ли правки уже собраны в версии
+    // (подтверждённые — любым путём, черновики — фоновой пересборкой по «Сохранить», Ф8)
+    const priorUnbuilt = await unbuiltEdits(tx, id);
+    const draftKeys = await pendingKeys(tx, id);
+    const sameVersion = furnishedVersion(bundle) && (await sameEditsAsVersion(tx, id, job.bundle_version));
     await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind, progress)
         values (${rid}, ${id}, ${inp.request_id}, '[]'::jsonb, ${job.bundle_version}, 'edit', '{"confirm": true}'::jsonb)`);
     const counts = await confirmDrafts(tx, id, rid);
     await markDims(tx, id, rid, bundle, rooms, ok, inp.request_id);
     const touched = await touchedRooms(tx, id, rid, rooms);
-    if (touched.length === 0 && counts.rooms === 0 && counts.openings === 0 && furnishedVersion(bundle) && !(await unbuiltEdits(tx, id))) {
+    // «пересобирать нечего»: версия содержит ровно текущие правки, а подтверждение само ничего нового не задело (всё «непостроенное» — бывшие черновики)
+    if (sameVersion && !priorUnbuilt && (await onlyFromDrafts(tx, id, rid, draftKeys))) {
+      if (counts.rooms + counts.openings > 0) await markBuilt(tx, id, rid);            // черновики вошли в версию фоновой пересборкой — подтверждены и построены
       // «Всё верно» без правок над версией, где мебель УЖЕ собрана (фоновая сборка 3D, план fon-try-07 Ф2а): пересобирать нечего — тот же сборщик из тех же
       // данных дал бы те же байты. Строка подтверждения есть (ворота покупателя открыты), пересборка закрыта сразу, воркер её не берёт.
       const progress = { confirm: true, counts, rooms: {}, done: 0, total: 0, instant: true };
@@ -70,12 +84,27 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
   });
 }
 
-/** Версия данных режима 2 («мебель по ответу нейросети», `opus_mebel_tur.py`): мебель собрана для всех комнат (`complete`, значки на плане), ни одна комната не
- *  ждёт подтверждения или проверки. Версия «стены» (`awaiting_confirm`) и версии старого конвейера этого признака не имеют — идут прежним путём. */
-export function furnishedVersion(bundle: unknown): boolean {
-  const b = bundle as { trial?: { complete?: unknown; mebel_znachki?: unknown }; apartment_rooms?: { furniture_state?: unknown }[] } | null;
-  if (!b?.trial || b.trial.mebel_znachki !== true || b.trial.complete !== true || !Array.isArray(b.apartment_rooms) || b.apartment_rooms.length === 0) return false;
-  return b.apartment_rooms.every((r) => r.furniture_state !== "awaiting_confirm" && r.furniture_state !== "pending" && r.furniture_state !== "awaiting_check");
+export { furnishedVersion };
+
+/** Ключи строк-черновиков задания (комнаты и проёмы) — до того, как подтверждение переведёт их в подтверждённые. */
+async function pendingKeys(tx: Tx, id: string): Promise<{ rooms: Set<string>; openings: Set<string> }> {
+  const r = await q<{ k: string }>(tx, sql`select room_key as k from trial_room_edits where job_id = ${id} and ${PENDING}`);
+  const o = await q<{ k: string }>(tx, sql`select op_key as k from trial_opening_edits where job_id = ${id} and ${PENDING}`);
+  return { rooms: new Set(r.map((x) => x.k)), openings: new Set(o.map((x) => x.k)) };
+}
+
+/** Всё, что подтверждение сделало «непостроенным» (строки этой пересборки, `built` false), — бывшие черновики: галочки «размеры верны» и прочее новое сборку не просят. */
+async function onlyFromDrafts(tx: Tx, id: string, rid: string, keys: { rooms: Set<string>; openings: Set<string> }): Promise<boolean> {
+  const r = await q<{ k: string }>(tx, sql`select room_key as k from trial_room_edits where job_id = ${id} and rebuild_id = ${rid} and not built`);
+  const o = await q<{ k: string }>(tx, sql`select op_key as k from trial_opening_edits where job_id = ${id} and rebuild_id = ${rid} and not built`);
+  return r.every((x) => keys.rooms.has(x.k)) && o.every((x) => keys.openings.has(x.k));
+}
+
+/** Строки этой пересборки вошли в версию (их собрала фоновая пересборка) — `built`. */
+async function markBuilt(tx: Tx, id: string, rid: string): Promise<void> {
+  for (const t of [sql`trial_room_edits`, sql`trial_opening_edits`]) {
+    await tx.execute(sql`update ${t} set built = true, updated_at = now() where job_id = ${id} and rebuild_id = ${rid} and not built`);
+  }
 }
 
 /** Подтверждённые, но ещё не вошедшие в версию правки комнат и проёмов (прошлая пересборка не удалась): пока они есть, пересборка нужна. */

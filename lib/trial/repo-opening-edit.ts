@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
+import { fonAfterSave } from "@/lib/trial/fon-save";
 import { checkDraftLimit, DraftLimit, dropOpeningDraft, seenRequest, writeOpeningDraft } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
 import { jsonOf } from "@/lib/trial/sql";
@@ -158,6 +159,7 @@ export async function askOpeningEdit(id: string, raw: OpeningAsk & { k?: string 
       for (const r of rows) await writeOpeningDraft(tx, id, inp.panel, r, inp.request_id);
       await checkOpeningsMax(tx, id);
       await checkDraftLimit(tx, id);
+      await fonAfterSave(tx, id, job.bundle_version, text);   // «Сохранить» → фоновый пересчёт мебели (Ф8, выкл по умолчанию)
       return rows.length ? { ok: true, repeated: false, unchanged: false, edit: null, draft: true }
         : { ok: true, repeated: false, unchanged: true, edit: null };
     }

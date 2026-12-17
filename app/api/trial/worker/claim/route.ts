@@ -22,7 +22,7 @@ export async function POST(req: Request): Promise<Response> {
   const first = await rebuildFirst();
   // пересборки по тексту агента (Р2-текст), правки комнат (T-20261110-36) и «перечитать планировку» оператора (T-20261111-02) —
   // только воркеру, который их умеет
-  const can = { listing: body.listing === true, edit: body.edit === true, reparse: body.reparse === true };
+  const can = { listing: body.listing === true, edit: body.edit === true, reparse: body.reparse === true, fon: body.fon === true };
   if (first) {
     const rebuild = await claimRebuild(body.workerId, can);
     if (rebuild) return trialJson({ ok: true, job: null, rebuild });

@@ -573,6 +573,8 @@ export const trialClaimIn = z.object({
   edit: z.boolean().optional(),
   /** true — воркер умеет «перечитать планировку» (`kind: "reparse"`, оператор; T-20261111-02); без этого такие строки ему не отдаются. */
   reparse: z.boolean().optional(),
+  /** true — воркер умеет ФОНОВУЮ пересборку по «Сохранить» (`fon` в ответе, Z30 Ф8): без этого такие строки `edit` ему не отдаются (старый воркер собрал бы версию без мебели). */
+  fon: z.boolean().optional(),
 });
 /** Аренда пересборки: `id` — id строки `trial_rebuilds` (не задания). */
 export const trialRebuildLeaseIn = z.object({ ...lease, spentUsd: spent, progress: trialRebuildProgressIn.optional() });
@@ -603,6 +605,9 @@ export type TrialRebuildClaimed = {
   draftOpeningEdits?: TrialOpeningEdit[];
   /** `edit` от «Подтвердить планировку» (T-20261111-16): пересобрать и без правленых комнат (пересчёт фото-права), не `no_match`. */
   confirm?: boolean;
+  /** `edit` ФОНОВЫЙ по «Сохранить» (Z30 Ф8, `lib/trial/fon-save.ts`): `edits`/`openingEdits` — подтверждённые правки вместе с черновиками; собирается как подтверждение (мебель), но
+   *  подтверждением не считается: ворота клиента не открывает, черновики не подтверждает, автофото не ставит. */
+  fon?: boolean;
 };
 export const trialHeartbeatIn = z.object({ ...lease, stage: trialStage, spentUsd: spent });
 export const trialResultIn = z.object({ ...lease, result: z.unknown(), spentUsd: spent });

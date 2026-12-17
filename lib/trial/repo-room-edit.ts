@@ -13,6 +13,7 @@ import { randomToken } from "@/lib/token";
 import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
+import { fonAfterSave } from "@/lib/trial/fon-save";
 import { checkContour, sameContour, scaleContour, type Pt } from "@/lib/trial/room-contour";
 import { checkDraftLimit, DraftLimit, dropRoomDraft, seenRequest, writeRoomDraft } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
@@ -112,7 +113,10 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     const sameName = inp.name === now.name || inp.name === now.title;
     const roomKey = roomKey0;
     if (sameName && sameDims) {
-      if (inp.draft) await dropRoomDraft(tx, id, roomKey);       // вернули к построенному — черновика больше нет
+      if (inp.draft) {
+        await dropRoomDraft(tx, id, roomKey);                    // вернули к построенному — черновика больше нет
+        await fonAfterSave(tx, id, job.bundle_version, text);    // версия могла быть собрана с этим черновиком — пересобрать без него (Ф8)
+      }
       return { ok: true, repeated: false, unchanged: true, edit: null };
     }
     const kind = sameName ? now.kind : roomKindOf(inp.name);
@@ -121,6 +125,7 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
       await writeRoomDraft(tx, id, { roomKey, panel: now.panel, srcId: now.srcId, anchor: now.anchor, name, kind, w: dims?.w ?? null,
         d: dims?.d ?? null, requestId: inp.request_id, contour });
       await checkDraftLimit(tx, id);
+      await fonAfterSave(tx, id, job.bundle_version, text);      // «Сохранить» → фоновый пересчёт мебели (Ф8, выкл по умолчанию)
       return { ok: true, repeated: false, unchanged: false, edit: null, draft: true, ...(areaM2 !== undefined ? { areaM2 } : {}) };
     }
     const gate = await editGate(tx, id);
@@ -149,7 +154,7 @@ export async function editGate(tx: Tx, id: string): Promise<{ ok: true; active: 
   if (active && !(active.kind === "edit" && active.status === "queued")) return { ok: false, status: 409, error: "busy" };
   if (!active) {
     const [day] = await q<{ n: number }>(tx, sql`select count(*)::int as n from trial_rebuilds
-        where job_id = ${id} and kind = 'edit' and created_at > now() - interval '24 hours'`);
+        where job_id = ${id} and kind = 'edit' and created_at > now() - interval '24 hours' and not coalesce((progress->>'fon')::boolean, false)`);   // фоновые по «Сохранить» (Ф8) — не счёт правок
     if ((day?.n ?? 0) >= TRIAL_ROOM_EDIT_LIMITS.day) return { ok: false, status: 429, error: "edit_limit" };
   }
   return { ok: true, active: active ? { id: active.id } : null };

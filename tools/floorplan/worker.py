@@ -1083,9 +1083,9 @@ class Worker:
     def rebuild_skills(self) -> dict:
         """Что воркер умеет из пересборок (claim): прежний путь с мебелью — всё; путь Этажей — только `edit` (окна и двери владельца, С4)."""
         if self.cfg.furnish:
-            return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True}
+            return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {})}
         if self.cfg.reader == 'etazhi':
-            return {'rebuilds': True, 'edit': True}
+            return {'rebuilds': True, 'edit': True, 'fon': True}      # fon — фоновая пересборка по «Сохранить» (Z30 Ф8): без этого признака сервер её не отдаёт
         return {}
 
     def send_komnaty(self, lease: dict, wd: Path) -> None:
@@ -1197,10 +1197,12 @@ class Worker:
                 end = cv.rebuild()
             elif edit and etazhi:
                 import etazhi_edit
+                # Z30 Ф8: фоновая пересборка по «Сохранить» (`fon` в ответе claim) собирается как подтверждение (мебель), но сервер её подтверждением не считает: ворота клиента, черновики и автофото — не её
+                confirm_like = rb.get('confirm') is True or rb.get('fon') is True
                 cv = etazhi_edit.EtazhiEdit(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
-                                            confirm=rb.get('confirm') is True, furnish=self.cfg.etazhi_furnish,
+                                            confirm=confirm_like, furnish=self.cfg.etazhi_furnish,
                                             nejroset=self.cfg.etazhi_nejroset,
-                                            plan_path=self.agent_plan(jid, wd) if self.cfg.etazhi_nejroset and rb.get('confirm') is True else None)
+                                            plan_path=self.agent_plan(jid, wd) if self.cfg.etazhi_nejroset and confirm_like else None)
                 if cv.opus and cv.opus_plan is not None and (edits or ops):     # без правок («Всё верно») пересборку закрывает сервер сам (Ф2а); с ними — ракурсы прочих комнат из основы
                     cv.opus_old = self.base_bundle(jid, rid, lease, wd)
                 end = cv.rebuild()

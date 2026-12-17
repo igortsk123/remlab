@@ -180,9 +180,15 @@ def rebuild(kind, res, ops):
 
 
 def test_rebuild_skills_etazhi_only_edit(tmp_path):
-    assert wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=FakeApi()).rebuild_skills() == {'rebuilds': True, 'edit': True}
+    assert wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi', furnish=False), api=FakeApi()).rebuild_skills() == {'rebuilds': True, 'edit': True, 'fon': True}
     assert wk.Worker(wk.Cfg(base=tmp_path, furnish=False), api=FakeApi()).rebuild_skills() == {}
     assert wk.Worker(wk.Cfg(base=tmp_path), api=FakeApi()).rebuild_skills()['reparse'] is True
+
+
+def test_rebuild_skills_fon_only_etazhi(tmp_path):
+    """Z30 Ф8: навык fon (фоновая пересборка по «Сохранить») — только у читателя etazhi, при любом furnish; у legacy его нет."""
+    assert wk.Worker(wk.Cfg(base=tmp_path, reader='etazhi'), api=FakeApi()).rebuild_skills().get('fon') is True
+    assert 'fon' not in wk.Worker(wk.Cfg(base=tmp_path), api=FakeApi()).rebuild_skills()
 
 
 def test_etazhi_refuses_non_edit_rebuild(tmp_path):
