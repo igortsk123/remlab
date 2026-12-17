@@ -139,9 +139,38 @@ def _ray(poly, ex, ey, dx, dy):
     return best
 
 
-def view_stats(poly, ex, ey, ang, hfov, aspect, n=48):
-    """Что видно из точки в сторону `ang` (рад) объективом `hfov` (град) с кадром ширина/высота = aspect: ближайшая стена по лучам (см), доля кадра под стеной
-    ближе NEAR_CM и видимая площадь пола (см², до SEE_CM)."""
+# Мебель (директор 17.12, кадр косой прихожей e004: камера у торца шкафа-купе — створка на 40 % кадра): `obs` = [(x0, y0, x1, y1, высота)] — следы предметов на плане, см.
+# Высокий предмет (≥ OBS_TALL_CM) в кадре считается стеной своей высоты; к любому предмету выше OBS_MIN_CM камера — не ближе CLEAR_CM.
+OBS_TALL_CM, OBS_MIN_CM, CLEAR_CM = 100.0, 40.0, 60.0
+
+
+def _ray_obs(obs, ex, ey, dx, dy):
+    """Ближайший высокий предмет по лучу: (расстояние см, высота см) или (1e18, 0)."""
+    best, bh = 1e18, 0.0
+    for x0, y0, x1, y1, h in obs or ():
+        if h < OBS_TALL_CM:
+            continue
+        t0, t1 = 1e-6, best
+        for e, d, lo, hi in ((ex, dx, x0, x1), (ey, dy, y0, y1)):
+            if abs(d) < 1e-12:
+                if e < lo or e > hi:
+                    t1 = -1.0
+                continue
+            ta, tb = (lo - e) / d, (hi - e) / d
+            t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+        if t0 <= t1 and t0 < best:
+            best, bh = t0, h
+    return best, bh
+
+
+def clear_of(obs, x, y, r=CLEAR_CM):
+    """Точка не ближе `r` к следу предмета выше OBS_MIN_CM (в том числе не внутри него)."""
+    return not any(h >= OBS_MIN_CM and x0 - r < x < x1 + r and y0 - r < y < y1 + r for x0, y0, x1, y1, h in obs or ())
+
+
+def view_stats(poly, ex, ey, ang, hfov, aspect, n=48, obs=None):
+    """Что видно из точки в сторону `ang` (рад) объективом `hfov` (град) с кадром ширина/высота = aspect: ближайшая стена или высокий предмет по лучам (см), доля
+    кадра под ними ближе NEAR_CM и видимая площадь пола (см², до SEE_CM)."""
     th = math.tan(math.radians(hfov) / 2)
     tv = th / aspect
     min_d, near, area = 1e18, 0.0, 0.0
@@ -149,24 +178,29 @@ def view_stats(poly, ex, ey, ang, hfov, aspect, n=48):
         u = (i + 0.5) / n * 2 - 1
         a = ang + math.atan(u * th)
         d = _ray(poly, ex, ey, math.cos(a), math.sin(a))
+        top = WALL_H
+        if obs:
+            do, ho = _ray_obs(obs, ex, ey, math.cos(a), math.sin(a))
+            if do < d:
+                d, top = do, ho
         z = d * math.cos(math.atan(u * th))
         min_d = min(min_d, d)
         if d < NEAR_CM:
-            near += (min(tv, (WALL_H - EYE_H) / z) + min(tv, EYE_H / z)) / (2 * tv) / n
+            near += (min(tv, max(0.0, top - EYE_H) / z) + min(tv, EYE_H / z)) / (2 * tv) / n
         da = math.atan((u + 1.0 / n) * th) - math.atan((u - 1.0 / n) * th)
         area += 0.5 * min(d, SEE_CM) ** 2 * da
     return {'min_d': min_d, 'near_share': near, 'area': area}
 
 
-def cam_ok(poly, ex, ey, ang, hfov, aspect):
-    """Камера стоит внутри контура, ни одна стена в кадре не ближе 0,8 м, под ближней стеной меньше 20 % кадра."""
-    if not inside(poly, ex, ey):
+def cam_ok(poly, ex, ey, ang, hfov, aspect, obs=None):
+    """Камера стоит внутри контура и в стороне от мебели, ни одна стена или высокий предмет в кадре не ближе 0,8 м, под ближней — меньше 20 % кадра."""
+    if not inside(poly, ex, ey) or not clear_of(obs, ex, ey):
         return False
-    s = view_stats(poly, ex, ey, ang, hfov, aspect)
+    s = view_stats(poly, ex, ey, ang, hfov, aspect, obs=obs)
     return s['min_d'] >= MIN_WALL_CM and s['near_share'] < NEAR_SHARE_MAX
 
 
-def pick_view(poly, hfov, aspect, avoid=None, step=30.0, margin=30.0):
+def pick_view(poly, hfov, aspect, avoid=None, step=30.0, margin=30.0, obs=None):
     """Точка и направление: внутри контура (не ближе `margin` к стене), максимум видимого пола при условиях cam_ok; направление — шагом 15°, затем уточнение по 2,5°
     (взгляд через середину видимой части). `avoid` = (x, y, ang) первого кадра: второй — не ближе 2 м от него и с поворотом не меньше 60°."""
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
@@ -175,12 +209,12 @@ def pick_view(poly, hfov, aspect, avoid=None, step=30.0, margin=30.0):
     while y < max(ys):
         x = min(xs) + margin
         while x < max(xs):
-            if inside(poly, x, y) and _dist_edges(poly, x, y) >= margin - 1e-6 and not (avoid and math.hypot(x - avoid[0], y - avoid[1]) < 200.0):
+            if inside(poly, x, y) and _dist_edges(poly, x, y) >= margin - 1e-6 and clear_of(obs, x, y) and not (avoid and math.hypot(x - avoid[0], y - avoid[1]) < 200.0):
                 for k in range(24):
                     ang = math.radians(15.0 * k)
                     if avoid and abs((ang - avoid[2] + math.pi) % (2 * math.pi) - math.pi) < math.radians(60):
                         continue
-                    s = view_stats(poly, x, y, ang, hfov, aspect)
+                    s = view_stats(poly, x, y, ang, hfov, aspect, obs=obs)
                     if s['min_d'] >= MIN_WALL_CM and s['near_share'] < NEAR_SHARE_MAX:
                         if best is None or s['area'] > best[0]:
                             best = (s['area'], x, y, ang)
@@ -194,20 +228,20 @@ def pick_view(poly, hfov, aspect, avoid=None, step=30.0, margin=30.0):
     _a, x, y, ang = pick
     for d in (-7.5, -5.0, -2.5, 2.5, 5.0, 7.5):
         a2 = ang + math.radians(d)
-        s = view_stats(poly, x, y, a2, hfov, aspect)
-        if s['min_d'] >= MIN_WALL_CM and s['near_share'] < NEAR_SHARE_MAX and s['area'] > view_stats(poly, x, y, ang, hfov, aspect)['area']:
+        s = view_stats(poly, x, y, a2, hfov, aspect, obs=obs)
+        if s['min_d'] >= MIN_WALL_CM and s['near_share'] < NEAR_SHARE_MAX and s['area'] > view_stats(poly, x, y, ang, hfov, aspect, obs=obs)['area']:
             ang = a2
     return (x, y, ang)
 
 
-def fit_cams(poly, cams):
+def fit_cams(poly, cams, obs=None):
     """cams: [{'name', 'x', 'y', 'ang', 'hfov', 'aspect'}] (план, см / рад) → те же, где камера не проходит cam_ok — заменена выбором внутри контура; у прошедших
     (прямоугольная комната, угол обзора по диагонали) положение не меняется. Поле `moved` — заменена ли."""
     out, first = [], None
     for c in cams:
         c = {**c, 'moved': False}
-        if not cam_ok(poly, c['x'], c['y'], c['ang'], c['hfov'], c['aspect']):
-            p = pick_view(poly, c['hfov'], c['aspect'], avoid=first)
+        if not cam_ok(poly, c['x'], c['y'], c['ang'], c['hfov'], c['aspect'], obs):
+            p = pick_view(poly, c['hfov'], c['aspect'], avoid=first, obs=obs)
             if p:
                 c.update(x=p[0], y=p[1], ang=p[2], moved=True)
         if first is None:
