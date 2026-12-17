@@ -452,7 +452,7 @@ describe("зона правки площади — большая (TG 5105, 5110
     let opened = "";
     const on: Record<string, (e: unknown) => void> = {};
     const title = { getAttribute: (k: string) => (k === "data-area-name" ? "living" : null) };
-    run<void>(`${fn("areaBind")}\nareaBind(svg);`, { areaOn: () => true, areaEdit: (id: string) => (opened = id), svg: { addEventListener: (k: string, f: (e: unknown) => void) => (on[k] = f) } });
+    run<void>(`${fn("areaAt")}\n${fn("areaBind")}\nareaBind(svg);`, { areaOn: () => true, areaEdit: (id: string) => (opened = id), svg: { addEventListener: (k: string, f: (e: unknown) => void) => (on[k] = f), contains: () => true } });
     on.click!({ target: { closest: (q: string) => (q.includes("[data-area-name]") ? title : null) }, stopPropagation: () => {}, preventDefault: () => {} });
     expect(opened).toBe("living");
   });
