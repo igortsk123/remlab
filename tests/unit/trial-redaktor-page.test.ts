@@ -606,7 +606,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
   });
   it("нажатие на стену выделяет кусок (`troPieceSelect`), а не открывает выбор «Окно / Дверь / Проём»; нажатие рядом с проёмом выбирает проём", () => {
     expect(html).toContain("function troPieceSelect(w,p)");
-    expect(html).toContain("TRO.pick=null; TRO.ask=false; const w=troWallAt(p,tol); if(w)troPieceSelect(w,p)");
+    expect(html).toContain("if(pick==='wall')troPieceSelect(w,p); else flatPlan();");
     expect(html).toContain("if(pc.opening!=null){TRO.sel=");
   });
   it("ручки — прежние: середина — `troWallGrab`, конец у проёма — `troGrab` (край проёма), конец у угла — `troWallGrab` перпендикулярной стены; кнопок «Длиннее / Короче / Шире / Уже» нет", () => {
@@ -633,7 +633,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
     for (const k of ["wall_exterior", "wall_piece_long"]) expect(L.TRE_TXT[k] ?? html.includes(`${k}:[`)).toBeTruthy();
   });
   it("после правок окон и дверей кусок стены не двигают (как «Двигать стену»): сначала «Сохранить»", () => {
-    expect(cut("if(h&&d2(p,h)<=tol*1.3){", "TRO.wall=null; TRO.ask=false;}")).toContain("wall_after_ops");
+    expect(cut("if(h&&d2(p,h)<=tol){", "TRO.wall=null; TRO.ask=false;}")).toContain("wall_after_ops");
   });
 });
 
