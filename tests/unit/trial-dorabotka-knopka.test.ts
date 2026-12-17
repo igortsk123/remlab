@@ -126,8 +126,10 @@ describe("К6 · места подключения в полосах", () => {
     expect(k).toContain("Отмена");
   });
   it("вход в правку начинается с «Вручную»", () => { expect(cut("function troBarHtml(", "function tcfBarHtml(")).toContain("Z44T.tab='m';"); });
-  it("рамочный блок К7 не тронут (только крючки)", () => {
-    expect(cut("/* Z44 RAMKI START */", "/* Z44 RAMKI END */").replace(/\s/g, "")).toContain("functionz44RamkiInit(){}");
+  it("рамочный блок К7 на месте: крючки Init и Mount живые (поведение — `trial-dorabotka-ramki.test.ts`)", () => {
+    const r = cut("/* Z44 RAMKI START */", "/* Z44 RAMKI END */").replace(/\s/g, "");
+    expect(r).toContain("functionz44RamkiInit(){");
+    expect(r).toContain("functionz44RamkiMount(host){");
   });
   it("стили табов лежат в своём блоке", () => { expect(cut("/* Z44 TABY CSS START */", "/* Z44 TABY CSS END */")).toContain(".z44-tab"); });
 });

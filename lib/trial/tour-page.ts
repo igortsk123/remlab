@@ -8,6 +8,7 @@ import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 import { DOOR_NO_SWING } from "./plan-edit";
 import { partners } from "@/lib/partners/registry";
+import DORABOTKA_CFG from "@/lib/trial/dorabotka.json";
 import { dorabotkaTryOn } from "@/lib/trial/dorabotka-switch";
 import { fonFotoOn } from "@/lib/trial/fon-switch";
 import { confirmStepText } from "@/lib/trial/steps";
@@ -41,6 +42,8 @@ export const confirmPath = (id: string): string => `/api/trial/${id}/confirm`;
 /** «Поправить рамкой» ЭТОГО задания (Z44, К0): запрос с рамками, «принять / вернуть / отменить» и статус — одна ручка; только через fetch страницы агента,
  *  право — ключом `k` на сервере и выключателем `TRIAL_DORABOTKA` (по умолчанию ВЫКЛ). Чужое задание песочница не пропускает (путь с `id` этого задания). */
 export const dorabotkaPath = (id: string): string => `/api/trial/${id}/dorabotka`;
+/** «Планировка некорректна» ЭТОГО задания (Z44, К13): запрос без query, ключ `k` — в теле; чужое задание песочница не пропускает. */
+export const nekorrektnaPath = (id: string): string => `/api/trial/${id}/nekorrektna`;
 /** Чтение черновиков правок и хода пересборки ЭТОГО задания (T-20261111-16) — GET только с `?k=<ключ правки>` (и ничем больше). */
 export const editsPath = (id: string): string => `/api/trial/${id}/edits`;
 export const rebuildStatusPath = (id: string): string => `/api/trial/${id}/rebuild-status`;
@@ -91,9 +94,15 @@ export const editorLimits = (): Record<string, number> =>
  *  нейросети публикуется сразу после «стен» — страница её ждёт и обновляется), `fon_prefetch` (модели комнат качаются на устройство сразу, не дожидаясь «3D»). По умолчанию оба false. */
 export const fonEkran = (): Record<string, boolean> => ({ fon_mebel: (FON_TRY as Record<string, unknown>).mebel_srazu === true, fon_prefetch: (FON_TRY as Record<string, unknown>).prefetch_srazu === true });
 /** Выключатели экрана тура (`tools/scout/rules/tur-ekran.json`) → `window.__TOUR_EKRAN`: только значения (`_why` остаются в файле). */
-const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dorabotkaEkran(), ...dop }).replace(/</g, "\\u003c");
+const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dorabotkaEkran(), ...dorabotkaLim(), ...dop }).replace(/</g, "\\u003c");
 /** Z44: выключатель «Поправить рамкой» (`TRIAL_DORABOTKA=1`, по умолчанию ВЫКЛ) → `window.__TOUR_EKRAN.dorabotka_try` (кнопка «Редактировать» и табы; страница показывает их только агенту с ключом до «Подтвердить»). */
 export const dorabotkaEkran = (): Record<string, boolean> => ({ dorabotka_try: dorabotkaTryOn() });
+/** Z44 К7: числа рамок и ожидания для страницы (`lib/trial/dorabotka.json` — единственный источник): правок, рамок, «обычно N–M минут».
+ *  Выключено — пусто (страница без чисел рамок не показывает). Отдельно от `dorabotkaEkran`: у того ровно одно булево поле. */
+export const dorabotkaLim = (on: boolean = dorabotkaTryOn()): Record<string, number> => on ? {
+  dorabotka_pravok: DORABOTKA_CFG.pravok_max, dorabotka_ramok: DORABOTKA_CFG.ramok_max,
+  dorabotka_ozh_min: DORABOTKA_CFG.ozhidanie_min_min, dorabotka_ozh_max: DORABOTKA_CFG.ozhidanie_max_min,
+} : {};
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.
@@ -120,7 +129,7 @@ P.key=function(i){var k=own(this)[i];return k==null?null:k.slice(PRE.length);};
 P.clear=function(){own(this).forEach(function(k){R.call(this,k);},this);};
 Object.defineProperty(P,'length',{configurable:true,enumerable:true,get:function(){return own(this).length;}});
 var BLOCK=${BLOCK};
-var OK=${JSON.stringify([rebuildPath(id), listingPath(id), photoPath(id), photosPath(id), roomEditPath(id), openingEditPath(id), confirmPath(id), dorabotkaPath(id), FRAME_PATH])},JOB=${JSON.stringify(JOB_PATH)},DOR=${dorabotkaJs()},DEV=${JSON.stringify(devCardPaths())},KEYED=${JSON.stringify([editsPath(id), rebuildStatusPath(id), photoPath(id), photosPath(id), dorabotkaPath(id)])};
+var OK=${JSON.stringify([rebuildPath(id), listingPath(id), photoPath(id), photosPath(id), roomEditPath(id), openingEditPath(id), confirmPath(id), dorabotkaPath(id), nekorrektnaPath(id), FRAME_PATH])},JOB=${JSON.stringify(JOB_PATH)},DOR=${dorabotkaJs()},DEV=${JSON.stringify(devCardPaths())},KEYED=${JSON.stringify([editsPath(id), rebuildStatusPath(id), photoPath(id), photosPath(id), dorabotkaPath(id)])};
 function fine(x){return x.search?((DOR.indexOf(x.pathname)>=0&&/^\\?o=[A-Za-z0-9_-]{32,128}(?:&(?:stranica|list|plan|tur|id)=[A-Za-z0-9_-]{1,128})*$/.test(x.search))||(x.pathname===JOB&&/^\\?id=[A-Za-z0-9_-]{1,64}$/.test(x.search))||(DEV.indexOf(x.pathname)>=0&&/^\\?lang=(?:ru|en)&demo=1$/.test(x.search))||(KEYED.indexOf(x.pathname)>=0&&/^\\?k=[A-Za-z0-9_-]{22}$/.test(x.search))):OK.indexOf(x.pathname)>=0;}
 function bad(u,ok){try{var x=new URL(String(u),document.baseURI);return x.origin===location.origin&&BLOCK.test(x.pathname)&&!(ok&&fine(x));}catch(e){return false;}}
 var F=window.fetch;
