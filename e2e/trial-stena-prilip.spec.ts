@@ -150,6 +150,9 @@ for (const pr of VIEWS) {
 
     const g = await gl<{ y: number; d: number } | null>(page, "(function(){const o=(TRG.ov||{rooms:{}}).rooms['p0-r5'];return o?{y:o.bbox.y,d:o.bbox.d}:null;})()");
     expect(g, "Ванная: верх контура лёг на линию Спальни (807)").toEqual({ y: 807, d: 311.5 });
+    const hall = await gl<number[][]>(page, "TRG.ov.rooms['p0-r0'].contour");   // у стыка с Спальней нет ступеньки: правый край Прихожей кончается в углу Спальни (681,5; 807), ниши 652–681,5 нет
+    expect(hall).toContainEqual([681.5, 807]);
+    expect(hall.some((p) => p[0]! > 652 && p[0]! < 681.5), "ниши у стыка нет").toBe(false);
     await shot("4-otpustil");
     await ctx.close();
   });

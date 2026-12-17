@@ -245,7 +245,7 @@ describe("Р4 · тяга общей стены", () => {
     expect(html).toContain("if(err==='wall_short'&&ov)err='wall_opening';");
     // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
     for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
-    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline)");
+    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],stk&&stk.ext?Object.assign({},mw,stk.ext):mw,d,lim,TR_WALL_NEAR,outline)");
   });
 });
 
@@ -286,8 +286,36 @@ describe("Z63 · прилипание стены к линии соседней 
     expect(L.trWallStick(rooms, piece, 9, lim, 12)).toMatchObject({ d: 0, pos: 200 });
     expect(L.trWallStick(rooms, piece, 11, lim, 12)).toBeNull();
   });
+  it("после отпускания нет ступеньки у стыка: кусок Ванной (580–652) встаёт на линию Спальни, ниша 652–681,5 у Прихожей не остаётся (живой лист сотни v17)", () => {
+    const poly = (id: string, c: number[][]) => { const xs = c.map((p) => p[0]!), ys = c.map((p) => p[1]!); const x = Math.min(...xs), y = Math.min(...ys); return { id, contour: c, bbox: { x, y, w: Math.max(...xs) - x, d: Math.max(...ys) - y } }; };
+    const live = [
+      poly("r0", [[163, 643.5], [681.5, 643.5], [681.5, 836], [306.4, 836], [218, 924.4], [218, 1118.5], [15, 1118.5], [15, 830], [112, 830], [163, 741]]),
+      poly("r4", [[681.5, 72], [993, 72], [993, 807], [681.5, 807]]),
+      poly("r5", [[480, 836], [652, 836], [652, 1118.5], [480, 1118.5]]),
+      poly("r6", [[218, 924.4], [306.4, 836], [480, 836], [480, 1118.5], [218, 1118.5]]),
+    ];
+    const door = { kind: "door", c: [545, 836], widthCm: 70 };
+    const pc = L.trWallPiece(live, [door], { a: [480, 836], u: [1, 0], L: 172 }, [616, 836], 45, 12);
+    expect(pc).toMatchObject({ axis: "y", lo: 580, hi: 652 });
+    const st = L.trWallStick(live, pc.wall, -20, lim, 12);                      // палец у линии 807, до неё 9 см
+    expect(st).toMatchObject({ d: -29, pos: 807, ext: { lo: 580, hi: 681.5 } }); // кусок продлён до начала линии Спальни (681,5)
+    const r = L.trWallMove(live, [door], { ...pc.wall, ...st.ext }, st.d, { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03, snap_cm: 5 }, 45);
+    expect(r.ok).toBe(true);
+    const c = Object.fromEntries(r.rooms.map((x: { id: string; contour: number[][] }) => [x.id, x.contour]));
+    expect(c.r0).toContainEqual([681.5, 807]);                                   // правый край Прихожей кончается ровно в углу Спальни
+    expect(c.r0.some((p: number[]) => p[1] === 836 && p[0] > 580 && p[0] <= 681.5)).toBe(false);   // ниши на старой линии 836 нет
+    expect(c.r0.some((p: number[]) => p[0] > 652 && p[0] < 681.5)).toBe(false);
+    expect(c.r5.filter((p: number[]) => p[0] >= 580 && p[0] <= 652).every((p: number[]) => p[1] === 807 || p[1] === 1118.5 || p[1] === 836)).toBe(true);
+    // без продления (как было) — ниша 29,5 × 29 осталась бы: контрольный минус
+    const r0 = L.trWallMove(live, [door], pc.wall, st.d, { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03, snap_cm: 5 }, 45);
+    expect(r0.rooms.find((x: { id: string }) => x.id === "r0").contour).toContainEqual([652, 836]);
+  });
+  it("продление не нужно: у соседа линия начинается внутри куска или щель шире 50 см — ext нет", () => {
+    expect(stick(22)?.ext).toBeUndefined();   // фикстура A/D | B/E: линия соседа перекрывает кусок целиком
+  });
   it("страница: берёт пальцем (не округлением), контур главнее, подсказка — тонкая линия #B06A4A и кольцо, подпись только «ровно»", () => {
-    expect(html).toContain("trWallStick(base.rooms||[],W.wall,c[k]-W.wall.pos,");
+    expect(html).toContain("trWallStick(base.rooms||[],troWallOf(W),c[k]-W.wall.pos,");
+    expect(html).toContain("stk&&stk.ext?Object.assign({},mw,stk.ext):mw");
     expect(html).toContain("if(hit)stk=null;");
     expect(html).toContain("data-tr-stick-line");
     expect(html).toContain("'#B06A4A'");

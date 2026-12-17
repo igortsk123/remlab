@@ -3355,7 +3355,15 @@ function trWallStick(rooms,wall,raw,lim,tol){
       if(mine){if(!(wall.piece&&Math.abs(off)<=1&&(e0<wall.lo-1||e1>wall.hi+1)))continue;}   // ребро самой стены — лишь как «остаток линии» за куском
       else if(Math.abs(off)<=(tol||12))continue;                                         // двойник в толщине стены — та же стена
       const dist=Math.abs(off-raw); if(dist>gap||(best&&dist>=best.dist))continue;
-      best={d:Math.round(off*10)/10, pos, dist:Math.round(dist*10)/10, lo:Math.min(e0,wall.lo), hi:Math.max(e1,wall.hi)};}});
+      best={d:Math.round(off*10)/10, pos, dist:Math.round(dist*10)/10, lo:Math.min(e0,wall.lo), hi:Math.max(e1,wall.hi), n0:e0, n1:e1};}});
+  // стык: между концом куска и началом линии соседа осталась щель ≤ `snap_wall_cm`, и по ней шла та же линия (ребро тянущейся комнаты) — кусок продлевается до соседа,
+  // иначе после отпускания у стыка остаётся ниша-уступ (ребро щели так и стоит на старой линии)
+  if(best&&wall.piece&&best.d!==0){const byId={}; (rooms||[]).forEach(r=>{if(r)byId[r.id]=r;});
+    const covers=(a,b)=>(wall.edges||[]).some(m=>{const r=byId[m.room]; if(!r||!r.bbox)return false; const P=tredPoly(r), p=P[m.i], q=P[(m.i+1)%P.length]; return Math.min(p[j],q[j])<=a+1&&Math.max(p[j],q[j])>=b-1;});
+    const ext={lo:wall.lo, hi:wall.hi};
+    if(best.n0>wall.hi+1&&best.n0-wall.hi<=reach&&covers(wall.hi,best.n0))ext.hi=best.n0;
+    if(best.n1<wall.lo-1&&wall.lo-best.n1<=reach&&covers(best.n1,wall.lo))ext.lo=best.n1;
+    if(ext.lo!==wall.lo||ext.hi!==wall.hi)best.ext=ext;}
   return best;
 }
 // РАЗРЕЗ КОМНАТЫ НОВОЙ СТЕНОЙ (Z44 К9; db/init/059): порт `lib/trial/plan-edit.ts:splitContour` и `lib/trial/room-contour.ts:checkContour` — те же шаги и числа
@@ -4089,10 +4097,10 @@ function troWallGrab(svg,e){
     let d=Math.round((c[k]-W.wall.pos)/TRED.snap_cm)*TRED.snap_cm, sn=null;
     if(W.snapAt!=null){sn=trEndSnap(base.rooms||[],W.wall,W.snapAt,d,TRED,12); if(sn.snap)d=sn.d;}       // конец куска: ближе `snap_wall_cm` к стене — дотянут до неё
     // Z63: линия ближе 10 см к параллельной стене — встаёт ровно на неё и держится, пока палец не уйдёт дальше (по пальцу, не по округлённому шагу)
-    let stk=null; if(W.snapAt==null&&!W.wall.slant){stk=trWallStick(base.rooms||[],W.wall,c[k]-W.wall.pos,{wall_gap_cm:TRED.wall_gap_cm, snap_wall_cm:TRED.snap_wall_cm},12); if(stk)d=stk.d;}
+    let stk=null; if(W.snapAt==null&&!W.wall.slant){stk=trWallStick(base.rooms||[],troWallOf(W),c[k]-W.wall.pos,{wall_gap_cm:TRED.wall_gap_cm, snap_wall_cm:TRED.snap_wall_cm},12); if(stk)d=stk.d;}
     const d0=d, hit=(d=Math.max(reach.min,Math.min(reach.max,d)))!==d0, sno=sn&&sn.snap&&!hit?sn:null; if(hit)stk=null;       // внешний контур главнее прилипания
     if(d===W.delta&&(hit?W.err==='wall_outer':!W.err)&&!!sno===!!W.snapTo&&!!stk===!!W.stick)return;
-    const r=trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline);
+    const mw=troWallOf(W), r=trWallMove(base.rooms||[],base.openings||[],stk&&stk.ext?Object.assign({},mw,stk.ext):mw,d,lim,TR_WALL_NEAR,outline);   // стык с линией соседа — кусок продлён до неё (нет ниши)
     if(r.ok){W.delta=Math.round(r.delta*10)/10; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno; W.stick=stk;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
