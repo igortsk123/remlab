@@ -4772,19 +4772,25 @@ async function z44rNekorrSend(){
   if(j.error==='ne_ischerpano'||j.error==='idet_pravka'){ await z44rRefresh(); if(z44rBusy())z44rPoll(); }
   z44rRender();
 }
+async function z44rBaza(){
+  try{ const r=await fetch('version.json?ts='+Date.now(),{cache:'no-store'}); if(r.ok){ const v=await r.json(); if(+v.bundle>0)return +v.bundle; } }catch(x){}
+  return window.__TOUR_VER;
+}
 // «Отправить на исправление»: запрос принят (202/200) — сразу выходим из рисования на обычный экран проверки, рамки сняты, экран не блокируется
 async function z44rSend(){
   const L=z44rLim(); if(Z44R.busy||z44rBusy()||!z44rCanSend(Z44R,L))return;
-  const body=z44rBody({k:trKey(), baza:window.__TOUR_VER, rid:Z44R.rid||z44rRid(), whole:Z44R.whole, frames:Z44R.frames, levels:z44rLevels(), lim:L});
-  if(!body){Z44R.err='bad'; z44rRender(); return;}
-  Z44R.rid=body.request_id; Z44R.busy=true; Z44R.err=''; z44rRender();
+  Z44R.busy=true; Z44R.err=''; z44rRender();
+  const baza=await z44rBaza();   // версия ДАННЫХ (`bundle`), не `__TOUR_VER` (= result_version, после публикации тура на 1 больше): сервер сверяет bundle_version
+  const body=z44rBody({k:trKey(), baza, rid:z44rRid(), whole:Z44R.whole, frames:Z44R.frames, levels:z44rLevels(), lim:L});
+  if(!body){Z44R.busy=false; Z44R.err='bad'; z44rRender(); return;}
+  Z44R.rid=body.request_id;
   let j=await z44rPost(body);
   if(!j.ok&&j.error==='busy'&&Z44R.sost==='gotovo'){   // прежний результат ещё не принят — принимаем его и повторяем один раз
     const old=z44rLoad(); if(old&&old.rid&&(await z44rPost({k:trKey(), delo:'prinyat', request_id:old.rid})).ok)j=await z44rPost(body); }
   Z44R.busy=false;
   if(j.ok){
     z44rStatus(j.dorabotka); if(!z44rBusy())Z44R.sost='ochered';
-    Z44R.nomer=j.nomer|0; Z44R.baza=window.__TOUR_VER|0; Z44R.since=Date.now(); Z44R.off=false;
+    Z44R.nomer=j.nomer|0; Z44R.baza=baza|0; Z44R.since=Date.now(); Z44R.off=false;
     Z44R.frames=[]; Z44R.whole=false; Z44R.armed=false; z44rSave(true);
     if(TRO.on&&!TRO.busy&&!troToSend().length){ try{troExit();}catch(x){} }   // ручные правки не теряем: они остаются, человек переходит на «Вручную»
     else if(TRO.on){ try{z44SetTab('m');}catch(x){} }
