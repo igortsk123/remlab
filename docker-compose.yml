@@ -116,6 +116,9 @@ services:
       - TRIAL_READER=${TRIAL_READER:-etazhi}
       # «Доработать» на этажах (план etazhi-dorabotka-01): ручки открыты только при 1 — то же значение у воркера dorabotka_worker.py. Пусто — ВЫКЛ (404).
       - ETAZHI_DORABOTKA=${ETAZHI_DORABOTKA:-1}
+      # «Поправить рамкой» на /try (Z44, владелец TG 7034 «79 да»): ручки `/api/trial/<id>/dorabotka|edits|nekorrektna`, кнопка «Редактировать» и табы на странице тура.
+      # Значение в файле, не из .env (.env не трогаем). Выключить — поставить 0 здесь и выложить. Воркер /try читает то же имя из своего окружения (drop-in юнита pakardev).
+      - TRIAL_DORABOTKA=1
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
