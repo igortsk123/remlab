@@ -165,6 +165,14 @@ jobs:
             sleep 30
           done
           exit 1
+      # схема БД — до запуска e2e: раньше её накатывали vitest (`pnpm test`) и спеки, шедшие в общем прогоне раньше (trial-ask…); в своей доле с чистой базой таблиц нет
+      # (trial-etazhi: relation "trial_jobs" does not exist). Тот же скрипт, что у деплоя и гарды db-init (идемпотентный).
+      - if: matrix.part != 5
+        name: Схема БД (db/init) — как на проде
+        run: bash tools/apply-db-init.sh
+        env:
+          PGPASSWORD: test
+          PSQL_CMD: psql -h localhost -U remlab -d remlab -q -v ON_ERROR_STOP=1
       # e2e/trial.spec.ts (проба агентов) поднимает второй сервер на этой же тестовой базе — ручки пробы без Postgres не работают
       - if: matrix.part != 5
         run: pnpm e2e --shard=${{ matrix.part }}/4

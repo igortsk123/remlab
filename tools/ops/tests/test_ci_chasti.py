@@ -75,6 +75,10 @@ def test_gate_i_e2e():
     main = [s for s in e2e['steps'] if 'pnpm e2e' in str(s.get('run'))]
     assert len(main) == 1 and main[0]['run'] == 'pnpm e2e --shard=${{ matrix.part }}/%d' % n_shard and main[0].get('if') == 'matrix.part != %d' % last, 'главный e2e — доли 1..%d из %d, часть %d не гоняет его' % (n_shard, n_shard, last)
     assert main[0]['env']['TEST_DATABASE_URL'], 'e2e без тестовой базы: проба агентов не поднимется'
+    steps = e2e['steps']
+    ii = [i for i, s in enumerate(steps) if 'apply-db-init.sh' in str(s.get('run'))]
+    assert len(ii) == 1 and ii[0] < steps.index(main[0]) and steps[ii[0]].get('if') == main[0].get('if'), 'e2e: схема БД (tools/apply-db-init.sh) накатывается ДО e2e в тех же частях — в доле с чистой базой нет trial_jobs'
+    assert 'remlab' in steps[ii[0]]['env']['PSQL_CMD'] and steps[ii[0]]['env']['PGPASSWORD'] == 'test', 'e2e: PSQL_CMD/PGPASSWORD для схемы'
     # все шаги после подготовки — либо общая установка браузера, либо привязаны к части
     free_ok = ('Playwright — системные пакеты', 'Playwright — браузер')
     for i, s in enumerate(e2e['steps']):
