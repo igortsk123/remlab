@@ -106,6 +106,7 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
     → сколько комнат правлено."""
     src = level.get('rooms') or []
     n = 0
+    gone: set = set()
     for r in panel.get('rooms') or []:
         if r.get('split_of') or not (r.get('edited') or r.get('user_name')):      # часть Б разреза — `split_from_result`
             continue
@@ -121,7 +122,15 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
             room['area'] = round(float(r['areaM2']) * 1e4 / (k * k), 4)        # в единицах плана² (обратное переходнику)
         if (r.get('split_line') or r.get('merged')) and r.get('contour'):      # родитель разреза — часть А; слитая комната — контур обеих
             room['polygon'] = [[round(p[0] / k, 4), round(p[1] / k, 4)] for p in r['contour']]
+        for gid in r.get('merged_rooms') or []:                                 # слитая комната: её полигон уже внутри контура выжившей — второго пола нет
+            g = re.fullmatch(rf'p{i}-r(\d+)', str(gid or ''))
+            if g is not None and int(g.group(1)) < len(src):
+                gone.add(int(g.group(1)))
         n += 1
+    if gone:
+        level['rooms'] = [x for j, x in enumerate(src) if j not in gone]
+        if log:
+            log(f'3D: слитые комнаты уровня {i} убраны — {len(gone)}')
     return n
 
 

@@ -383,9 +383,7 @@ for (const pr of VIEWS) {
       const ar=P=>Math.abs(P.reduce((a,q,i)=>a+q[0]*P[(i+1)%P.length][1]-P[(i+1)%P.length][0]*q[1],0)/2);
       const xs=polys.flat().map(q=>q[0]), ys=polys.flat().map(q=>q[1]);
       return {box:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(1)), area:+polys.reduce((a,P)=>a+ar(P),0).toFixed(1)};})()`);
-    const winOf = () => gl<number>(page, `(()=>{const svg=document.querySelector(".tr-op-wrap svg"), P=D.plan.rooms.filter(r=>!r.outdoor&&!r.ghost).map(troRoomPoly);
-      return [...svg.querySelectorAll("polygon[data-win]")].filter(e=>{const p=e.getAttribute("points").trim().split(/\\s+/).map(s=>s.split(",").map(Number)), c=[p.reduce((a,q)=>a+q[0],0)/p.length,p.reduce((a,q)=>a+q[1],0)/p.length];
-        return P.some(O=>trInPoly(c,O)||trPolyDist(c,O)<=0.25);}).length;})()`);
+    const winOf = () => gl<number>(page, `document.querySelectorAll(".tr-op-wrap svg polygon[data-win]").length`);   // все окна плана, в том числе у ограждения балкона: ни одно не появляется и не пропадает
     const live = () => gl<number>(page, "D.plan.rooms.filter(r=>!r.outdoor&&!r.ghost).length");
     const outlineBefore = await outline();
     const winBefore = await winOf();

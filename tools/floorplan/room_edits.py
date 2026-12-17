@@ -206,6 +206,7 @@ def _merged_apply(dropped: list) -> None:
                 continue
             r.pop('moved_from', None)
             r['merged'] = True
+            r.setdefault('merged_rooms', []).append(gone.get('id'))      # какая комната вошла в эту — её пол в 3D уходит (`plan_edits.rooms_from_result`)
             _cut_walls(pan, new)
 
 
