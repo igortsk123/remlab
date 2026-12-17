@@ -55,15 +55,23 @@ def bekap(src, dst):
 
 
 def freezer(tekst, now):
-    """freeze для dispatcher.release (патч 13–14): выпуск = сводка из базы; report_items нет — у legacy-задач нет pass."""
+    """freeze для dispatcher.release (патч 13–14): выпуск = сводка из базы; состав завершений — как store.freeze комплекта:
+    принятые (pass, accepted) и ещё не подтверждённые этому получателю → report_items (E10: каждое ровно в одном подтверждённом выпуске)."""
     def freeze(c, t, rid, target):
         s.auth(c, t)
-        s.check(target == d.TARGET, 'только имитатор')
+        s.check(target == d.TARGET, 'получатель выпуска ≠ заданному dispatcher.TARGET')
+        s.check(not c.execute("""SELECT 1 FROM deliveries x JOIN reports r ON x.report=r.id
+              WHERE r.recipient=? AND x.state IN ('queued','unknown','inflight')""", (target,)).fetchone(), 'previous release unresolved')
         seq = c.execute('SELECT coalesce(max(seq),0) FROM history').fetchone()[0]
+        rows = c.execute("""SELECT v.id FROM verdicts v JOIN tasks t ON t.id=v.task AND t.rev=v.rev
+              WHERE v.result='pass' AND t.state='accepted' AND NOT EXISTS
+              (SELECT 1 FROM report_items i JOIN deliveries x ON x.report=i.report JOIN reports r ON r.id=i.report
+               WHERE i.completion=v.id AND x.state='confirmed' AND r.recipient=?) ORDER BY v.task""", (target,)).fetchall()
         c.execute('INSERT INTO reports(id,snapshot,recipient,text,digest) VALUES(?,?,?,?,?)',
                   (rid, s.encode([t, seq, {'at': now.isoformat(), 'format': 'markdownv2'}]), target, tekst, s.sha(tekst)))
+        c.executemany('INSERT INTO report_items VALUES(?,?)', [(rid, v) for (v,) in rows])
         c.execute("INSERT INTO deliveries(id,report,state) VALUES(?,?,'queued')", (s.uid(), rid))
-        s.audit(c, 'frozen', rid)
+        s.audit(c, 'frozen', rid, zaversheniy=len(rows))
     return freeze
 
 

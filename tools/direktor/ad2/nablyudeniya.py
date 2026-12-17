@@ -15,6 +15,7 @@ mode=shadow. Сеть: только `ssh algor tmux list-windows` (чтение)
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -36,6 +37,34 @@ def papka(gde):
     if not g.startswith('~/remlab-logs/'):
         return ''
     return os.path.dirname(g) if g.endswith(('.md', '.txt')) else g.rstrip('/')
+
+
+def hod_istochnik(gde, *, koren=None, host=None, run=subprocess.run):
+    """Источник хода задачи (E06): «где» → папка (~/remlab-logs/<T-ID>/… или относительный T-ID → ~/remlab-logs/<T-ID>).
+    → {status: najden | net_fayla | uzel_nedostupen | net_puti, put, mtime, stroka}: файл пропал и узел недоступен — раздельно."""
+    p = papka(gde)
+    if not p:
+        m = re.match(r'^\s*(T-\d{8}-[\w.-]+)', gde)
+        if not m:
+            return dict(status='net_puti', put=None)
+        p = '~/remlab-logs/' + m[1].split('/')[0]
+    rel = p + '/hod.txt'
+    if host:
+        try:
+            r = run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, f'f={rel}; [ -f $f ] && stat -c %Y $f && tail -1 $f || echo NETFAYLA'],
+                    capture_output=True, text=True, timeout=30)
+        except Exception:  # noqa: BLE001
+            return dict(status='uzel_nedostupen', put=rel)
+        if r.returncode == 255:
+            return dict(status='uzel_nedostupen', put=rel)
+        out = r.stdout.splitlines()
+        if not out or out[0] == 'NETFAYLA':
+            return dict(status='net_fayla', put=rel)
+        return dict(status='najden', put=rel, mtime=int(out[0]), stroka=(out[1] if len(out) > 1 else ''))
+    f = os.path.join(koren or os.path.expanduser('~'), rel[2:])
+    if not os.path.isfile(f):
+        return dict(status='net_fayla', put=rel)
+    return dict(status='najden', put=rel, mtime=int(os.stat(f).st_mtime), stroka=posl_stroka(f))
 
 
 def iso(ts):
@@ -107,7 +136,7 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
     В тени (shadow) — без полномочий; в active — только с действующим token (store.auth), как dispatcher.observe."""
     koren = koren or os.path.expanduser('~')
     put = lambda p: os.path.join(koren, p[2:]) if p.startswith('~/') else p   # noqa: E731
-    okna = okna_rabochih() if okna is None else okna
+    okna = okna_rabochih() if okna is None else (okna() if callable(okna) else okna)   # до транзакции: медленный узел не держит запись (E12)
     clore = clore_zakazy() if clore is None else clore             # clore=False — не читать (тесты); кортеж — готовый ответ
     t_now = now.isoformat(timespec='seconds')
     with s.tx(db) as c:

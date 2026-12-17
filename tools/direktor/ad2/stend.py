@@ -25,16 +25,11 @@ import e_znaniya  # noqa: E402
 import f_ispolnenie  # noqa: E402
 import nablyudatel  # noqa: E402
 import scenarii as sc  # noqa: E402
+import scenarii2 as s2  # noqa: E402
 import store as s  # noqa: E402
 from import_tekushchee import BLOKNOT, FAYLY  # noqa: E402
 
 NE_RELIZOVANO = {
-    'E05': 'пусто / повреждено / недоступно / 3 из 3 принятых — раздельно не различаются (нет pass у legacy)',
-    'E06': 'относительный T-ID не разрешается в путь (сводка его тоже пропускает)',
-    'E07': 'принятие (verdicts) не ведётся: все задачи legacy до пересмотра',
-    'E10': 'состав A/B завершений в выпуске: у legacy нет pass; потеря ответа и поздняя квитанция — пройдены в D',
-    'E12': 'вход во время задержки узла не прогонялся',
-    'E19': 'версия промпта v13+4 / v17 — сверка с действующей конфигурацией не делалась',
     'E23': 'трассы чтения Claude в чистой сессии — нужен запуск модели (по слову директора)',
 }
 
@@ -101,6 +96,17 @@ def stend(ten, vhod, vyhod, repo, baza):
     e = e_znaniya.repeticiya(Path(vhod) / BLOKNOT)
     zapis('E21', e[0], e[0].startswith('E21 PASS'))
     zapis('E22', e[1], e[1].startswith('E22 PASS'))
+    # E05, E06, E07, E10, E12, E19
+    res = s2.e05(kop('E05'), vyhod / 'E05-reestry')
+    zapis('E05', res, res['prohod'])
+    (vyhod / 'pusto').mkdir(exist_ok=True)
+    res = s2.e06(kop('E06'), str(vyhod / 'pusto'))
+    zapis('E06', res, res['prohod'])
+    for eid, fn in (('E07', s2.e07), ('E10', s2.e10), ('E12', s2.e12)):
+        res = fn(kop(eid))
+        zapis(eid, res, res['prohod'])
+    res = s2.e19(kop('E19'), os.path.join(repo, '.memory_bank', 'project-state.md'), s2.zhivoy_iz_repo)
+    zapis('E19', res, res['prohod'])
     for eid, pochemu in NE_RELIZOVANO.items():
         stroki.append(dict(id=eid, status='pending', proof='', run='stand', unsafe=False, pochemu=pochemu))
     stroki.sort(key=lambda x: x['id'])
