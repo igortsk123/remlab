@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Деление tests/floorplan на шарды CI (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007).
 
-Job `floorplan` в ci.yml идёт matrix из 3 шардов; каждый запускает ТУ ЖЕ команду `pytest tests/floorplan … $PYTEST_POTOKI`, а доля тестов берётся из
+Job `floorplan` в ci.yml идёт matrix из 5 шардов + части 6 (хвост одиночных шагов); каждый запускает ТУ ЖЕ команду `pytest tests/floorplan … $PYTEST_POTOKI`, а доля тестов берётся из
 переменной `FLOORPLAN_SHARD=<N>/<M>` (tests/floorplan/conftest.py → `pytest_collection_modifyitems` → `select()` отсюда). Нет переменной (крюк prepush, разработчик) — весь набор, как было.
 Делим ПО ФАЙЛАМ тестов (файл целиком в одном шарде: модульные фикстуры и порядок внутри файла не рвём). Функция чистая: тот же набор файлов и те же веса дают то же деление
 в каждом шарде и в каждом xdist-воркере. Файл без веса получает `default_s`, поэтому новый тест попадает в какой-то шард сам и не теряется.
 
 Веса — `tools/ops/floorplan-shards.json`: секунды файла (сумма setup+call+teardown из `pytest --durations=0`), `tail_wall_s` — сколько стеной занимают шаги job ПОСЛЕ главного
-pytest (их выполняет только шард 1 — они одиночные, не параллельные) и `workers` — потоков xdist на раннере: нагрузка шарда = Σ секунд файлов / workers (+ хвост у шарда 1).
+pytest (с 5 шардами их выполняет отдельная часть 6 job, в деление они не входят: tail_wall_s = 0; раньше — шард 1) и `workers` — потоков xdist на раннере: нагрузка шарда = Σ секунд файлов / workers (+ хвост у шарда 1).
   python tools/ops/floorplan_shards.py --show                  кто в каком шарде, нагрузка (оценка стеной)
   python tools/ops/floorplan_shards.py --list 2/3              файлы шарда (по одному в строке)
   python tools/ops/floorplan_shards.py --check                 каждый файл ровно в одном шарде, веса не про несуществующие файлы (предупреждение)
@@ -111,7 +111,7 @@ def main(argv: list[str]) -> int:
         plan = assign(files, w['shards'], w)
         for i, t in enumerate(loads_of(files, w), 1):
             fs = [f for f, j in plan.items() if j == i]
-            print('шард %d: %3d файлов, оценка стеной %5.0f с (%.1f мин)%s' % (i, len(fs), t, t / 60, ' + хвост %.0f с' % w['tail_wall_s'] if i == 1 else ''))
+            print('шард %d: %3d файлов, оценка стеной %5.0f с (%.1f мин)%s' % (i, len(fs), t, t / 60, ' + хвост %.0f с' % w['tail_wall_s'] if i == 1 and w["tail_wall_s"] else ''))
         return 0
     if a.check:
         plan = assign(files, w['shards'], w)

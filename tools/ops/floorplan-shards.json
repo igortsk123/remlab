@@ -1,9 +1,9 @@
 {
- "_why": "веса шардов CI floorplan (T-20261217-ci-uskorenie): секунды файла из pytest --durations=0 на pakardev, -n 4 под нагрузкой; пересчёт — floorplan_shards.py --from-durations LOG",
- "shards": 3,
+ "_why": "веса шардов CI floorplan (T-20261217-ci-uskorenie): секунды файла из pytest --durations=0 на pakardev, -n 4 под нагрузкой; пересчёт — floorplan_shards.py --from-durations LOG; с 5 шардов хвост одиночных шагов (≈310 с стеной) идёт отдельной частью 6 job floorplan, в деление не входит (tail_wall_s = 0)",
+ "shards": 5,
  "workers": 4,
  "default_s": 5,
- "tail_wall_s": 310,
+ "tail_wall_s": 0,
  "files": {
   "tests/floorplan/test_podtyazhka.py": 1257.7,
   "tests/floorplan/test_zamer_ustanovka_vhody.py": 571.0,

@@ -227,12 +227,12 @@ jobs:
   floorplan:
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
     runs-on: ubuntu-latest
-    # 3 шарда (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007): главный pytest делится ПО ФАЙЛАМ, доля — из FLOORPLAN_SHARD (tests/floorplan/conftest.py ← tools/ops/floorplan_shards.py,
-    # веса — tools/ops/floorplan-shards.json); шаги после главного pytest (одиночные, ~4 мин) идут только в шарде 1 (`if: matrix.shard == 1`), его доля главного pytest меньше на их время
+    # 5 шардов + хвост (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007/7092/7239): главный pytest делится ПО ФАЙЛАМ на 5 долей, доля — из FLOORPLAN_SHARD (tests/floorplan/conftest.py ←
+    # tools/ops/floorplan_shards.py, веса — tools/ops/floorplan-shards.json); шаги после главного pytest (одиночные, ~5 мин) идут ОТДЕЛЬНОЙ частью 6 (`if: matrix.shard == 6`), параллельно долям
     strategy:
       fail-fast: false   # красный шард не гасит остальные: видно все падения за один прогон
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]   # 1–5 — доли главного pytest, 6 — хвост одиночных шагов (отдельной частью, не в шарде 1)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -303,89 +303,94 @@ jobs:
       - run: python -m pytest tests/floorplan -q -p no:cacheprovider $PYTEST_POTOKI   # по тестам на все ядра (T-20261212-testy15): крюк запускает так же, -n по ядрам heavy-slot
         env:
           PYTEST_POTOKI: -n auto
-          FLOORPLAN_SHARD: ${{ matrix.shard }}/3
+          FLOORPLAN_SHARD: ${{ matrix.shard }}/5
+        if: matrix.shard != 6
       - run: python -m pytest tests/floorplan/test_render_foto.py -q -p no:cacheprovider   # фото обставленных комнат тура этажей заранее (T-20261209-04 п.3): выключатель, пачки, ключ кадра из записей службы; Blender/служба не нужны (папка выше его тоже берёт)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest -p no:randomly tests/floorplan/test_etazhi_nejroset.py tests/floorplan/test_fon_try.py tests/floorplan/test_fon_kamery.py tests/floorplan/test_opus_bez_korobok.py tests/floorplan/test_worker.py -q -p no:cacheprovider   # фон Z30: мебель сразу после стен; мебель /try по ответу нейросети (T-20261209-04, TRIAL_ETAZHI_FURNISH=2): режим 2, откат 1/0, запасной путь без мебели; ПОРЯДОК — этим файлом вперёд: после него `import pipeline` в test_worker брал tools/scout/pipeline.py (читает .env, шлёт в OpenAI) — тест берёт модуль воркера явно
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tests/floorplan/test_sboi_try.py -q -p no:cacheprovider   # ОБЯЗАТЕЛЬНЫЙ набор воспроизведения сбоев /try (T-20261206-17, Astra otvet-1 § 2): настоящие писатель и читатель, нет данных — ошибка; xfail(strict) — дыры Д1–Д3, починят — тест краснеет; prepush гоняет его при правке любого tools/floorplan/**
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tests/floorplan/test_opus_pustye_komnaty.py -q -p no:cacheprovider   # режим 2: комната без предметов не «ready» (422 ready_without_items на живом 16.12); лист — tests/fixtures/opus-pustye-komnaty-*.json
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tests/floorplan/test_opus_bez_povtorov.py -q -p no:cacheprovider   # режим 2, Z27: одна модель не в двух комнатах квартиры (rules/opus-mebel-tur.json:bez_povtorov, по умолчанию выкл)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/tests/test_neutral_names.py   # чистка имён Этажей (neutral_names.py, T-171/хвост 28.11): без слов на листе имя балкона/лоджии (поле ИЛИ слово в имени) не стирается в «Комната N»; −контроли: прихожая/Hall/Кладовая/«5 (room)» → «Комната N» как раньше
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/floorplan/etazhi/tests/test_neutral_names_dogadki.py -q -p no:cacheprovider   # имена-догадки Opus v4 «~Тип» (T-v98-kod-d, TG 2288/2310): тип только с доказательством (сантехника/плита/кровать, вход, коридор в 3+ комнат, балкон за контуром), иначе «Комната N»; «Гостиная»/«Спальня» — при 2+ жилых; напечатанное не меняется; словарь С/У, S/U, 1ж, римские
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/floorplan/etazhi/tests/test_sanuzel.py -q -p no:cacheprovider   # санузел не подписан и не нарисован → самое маленькое помещение «Санузел» (T-20261207-16, владелец TG 4025/4030)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/floorplan/etazhi/tests/test_imena_v3.py -q -p no:cacheprovider   # имя комнаты из списка v3 сайт оставляет как написал Opus: три ответа живых заданий 08.12 (T-20261208-04, владелец TG 4466)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/floorplan/etazhi/tests/test_prompt_strany.py -q -p no:cacheprovider   # прежний PROMPT-do-v3.md = общая часть + раздел страны tools/floorplan/strany/ru.md, заменённых строк нет (T-20261207-16, TG 4042); живые промпты v3 — tests/floorplan/test_prompty_sinhron.py
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/scout/tests/test_okno_lodzhiya.py -q -p no:cacheprovider   # ОКНО ЧЕРЕЗ ЛОДЖИЮ (T-20261130-okno-cherez-lodzhiyu): окно лоджии/балкона через дверь или проём — окно комнаты и для мебели (отказ living_no_window, спальня), и для имени; без окна лоджии/без проёма/выкл — как было
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python -m pytest tools/floorplan/etazhi/tests/test_zamena.py -q -p no:cacheprovider   # правило замены плана второго прохода (zamena.py + zamena.json, T-20261205-28, совет 256 § 3): В3 + проверки без чернил (комнаты, площади по форме, масштаб, контур, вход, окна), reshit для T-27; тесты на настоящих планах пилота без данных p3 пропускаются (skip)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/tests/test_dveri_min.py   # помощники «вид двери» (вход / санузел / межкомнатная; dveri_min.py); правило «узкая дверь → минимум» убрано 17.12.2026
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_ramka.py   # сторож Этажей, подписи листа (T-171/ramka, ВКЛ по умолчанию): сетка 0–1000 → пиксели листа (kazan-14772418 y=706 ↔ 1320 px, spb-10228580 x=353 ↔ 174 px), «общая площадь — не комната» (spb-10228580: 26,24 при комнате 17,08), порог привязки долей листа, отказ с причиной; выключатели storozh_rules.json (labels_frame, labels_total_not_room) выкл = как было; герметично — подписи в tools/floorplan/etazhi/fixtures, модули чужих папок подменены (нужны opencv/numpy выше и shapely из requirements планировщика)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_ext.py && python tools/floorplan/etazhi/test_ext_live.py   # числа кругов 2б/2в сторожа Этажей считаются на листе (T-171/paket-ext, ext.py): перенос арифметики stolb2b_ext/stolb2c_ext, масштаб/ось Y/поворот, окна, отказы по настройкам vetka_fit, статусы; with_ext_live — вызов по выключателям (wide_line/pale_line/windows), «легло» + стены, «Ст» звонит — иначе числа не считаются; герметично (массивы в памяти, vetka_fit — заглушка; нужны numpy и cv2 выше)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_ext_masshtab.py   # ext.py на листе без масштаба (kazan-14066977: fit.json без scale_px_per_unit_cm): «стоп: нет масштаба», не KeyError; общее правило на все листы, −контроль (старый код красный)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_krug3b.py   # круг 3б: П2 при 1–2 подписях (p2_few_labels, выкл — проверяется явным включением), −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_krug2b.py   # круг 2б: «Ст» — широкая доля (wide_line) и бледная линия (pale_line), with_ext, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_krug2v.py   # круг 2в: окна в звонке «Ст» (windows), with_ext2c, mode off/shadow, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_krug2g.py   # круг 2г: «частично → звонок» (overlay_fail.partial_alarm), по умолчанию ВКЛ, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_nalozhenie.py   # Нал: finish на синтетике и счётчик исходов opus_agent знает новые ярлыки, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_steny.py   # звонок «Ст» (walls_fail): пороги на границах, mode on/shadow/off, П7с/П3-лоджии, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/tests/test_kachestvo_lista.py   # качество листа программой (T-хвост-28.11, Fable otvet-72): признаки OpenCV → флаги с причиной словами; чистый лист без флагов, размытый / повёрнутый на 8° / обрезанный по стене / вдвое меньше / рендер / два плана — флаг есть; −контроли (порог ослаблен, флаг выкл); лист из списка заморозки в выборку не попадает, сумма списка не сошлась — отказ; оценщик доворота — готовый tools/floorplan/cleanup.py; нужны numpy и opencv выше
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_shag_v_p7s.py   # отладка 174 шаг В (Fable otvet-75): П7с не считает границу двух комнат без стены (открытая зона), раздутая поверх стены — звонит; −контроль: ключ выкл → открытая зона снова звонит
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_shag_v2_p7s.py   # отладка 174 шаг В′ (Fable otvet-79): П7с прощает ребро без стены только парам по группам (open_pair_ok), широкий/узкий; −контроль: ключ выкл = шаг В побайтно, 4 листа разбора p7s-pary § 4
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_area_flag_storozh.py   # врезка флажка площади в сторож Этажей (T-171, area_flag.enabled выкл): выкл = побайтно прежнее, вкл = только справка «Пл», числа правил = модулю, −контроли
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_p3_spravka.py   # отладка 174 шаг 1 (Fable, владелец TG 4158): П3 «нет входной двери/без входа» — справка, не звонок, у всех моделей (storozh_rules.json hard_by_model); один П3 → «проверено (справка: П3)», П3 + другой жёсткий → звонок по другому; −контроль: П3 жёсткий → снова звонок; шаг 1б (Fable 28.11 19:16, узкое П3): «П3н» (у комнаты ≥ 2 м² ни одного проёма) считается; шаг 1в (Fable 28.11, TG 4158) — справка, не звонок (ни двери/прохода, ни открытой границы; storozh_rules.json p3n), вход/путь — справка; −контроли; герметично
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_p10_tip.py   # отладка 174 шаг Б (Fable otvet-75, OZHIDANIE-shag-B-p10): П10 по типу подписи читателя (ru_eval.Lab.typ — тем же путём, что цифра): balcony/loggia → полоса балкона 0,75…5,0; wardrobe/storage → не звонок, справка «П10п»; прочие — как было; −контроли без ключа p10.by_label_type; герметично
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_d_ready.py   # отладка 174 «без подписей → готово» (владелец TG 1933, OZHIDANIE-bez-podpisej-A): Д + «легло» + без звонков → готово со справкой Д; «частично», выкл, с подписями — как было; −контроль enabled=false побайтно
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_storozh_fon.py   # чернила сторожа для подгонки — порог от листа (ink_fon, одно правило с кружками): светлый побайтно как было, фото листа видит стены, предохранитель, выкл = прежнее
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_glaz_nabor.py   # урок «пустой набор глаза» (T-171/urok-pustoy-nabor): объявление листа ищется во всех папках листов и в SB_PLANS_DIR (прежний порядок при дублях — побайтно), не найдено — причина «объявления листа нет» и счётчик NO_LISTING, не «не свидетель»; glaz_nabor_guard — пустая/неполная группа набора → SystemExit с причиной до записи; −контроли (старое правило: 0 подписей → guard красный); герметично во временной папке (shapely из requirements выше)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_plan_to_result_kinds.py   # переходник Этажей plan.v1 → result.json /try (T-try-etazhi-0, в репо с 28.11; живой aac4c688 + rab10c): кухня-гостиная/кухня-столовая → гостиная, «С/у» → санузел, запасное правило гостиной (кандидаты/«никогда», в т.ч. cloak|dressing|store), флаг no_living_found; фикстуры test_plan_to_result_fixtures/ — только наборы подстройки (сотня 2, резерв 74, подбор 341) + синтетика cloak|dressing|store; −контроль PTR_FILE=<старый> красный; нужны shapely и pillow (выше)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py   # страж заморозки (T-try-etazhi-0, урок «листы набора в репо», 28.11): имена листов экзамена 99 / запаса 68 в тестах и фикстурах tools/ (пути и содержимое) не из файла допущенных исключений → FAIL «файл → лист»; списки и исключения — вне репо (zamorozheno-spiski/): в CI без списков заморозки — ПРОПУЩЕНО (строка итога «СТРАЖ ЗАМОРОЗКИ ПРОПУЩЕНО … НЕ зелёный»), настоящая проверка — prepush на рабочей машине (там страж всегда, ALWAYS в prepush_check.py)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_hold_b_pure.py   # круг Б-3 4в «держать соседей» (T-171, ключ --hold-neighbors ВЫКЛ): hold_b.py на реальном листе kazan-14825916 (новая привязка вершины — зелёная, старая — красная), синтетика с подгонкой стыков и увод поперёк 0, без подгонки — красная; остальные тесты Б (test_4v_b*.py) нужны чужая папка work/ — в CI SKIP, гонять у себя
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_target_center.py   # (в) центрирование цели по плато профиля (ключ --center-target ВЫКЛ): двойная линия — центр пары, цель на краю — сдвиг; реальные профили 5 стен трёх листов «хуже» (4 в центре, w16 на краю), −контроль порог 0,5
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_4v_b.py   # круг Б 4в РЕАЛЬНО (не SKIP): лист kazan-14726759 из фикстуры fixtures/steny/ + модули чтения в steny/work/ (внешних данных нет): перенос без увода соседей, замкнутость комнат, −контроли (стык не подогнан, сосед выкинут, увод/длина, нет поперечной стены, прежний 4в f красный)
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_4v_b2.py   # круг Б-2 (синтетика): правило ступеньки и ниши, допуск +1 см, −контроль на испорченной копии
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_4v_b3.py   # круг Б-3: вершина комнаты у переносимой стены (фикстура kazan-14825916), частичная отмена только виновных, −контроль старого правила
-        if: matrix.shard == 1
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/steny/test_4v_b4.py   # круг Б-3, условие Fable: красное осталось после частичной отмены → отменена вся группа; −контроль без повторного прохода ворот (контур красный); штатный случай без имитации
-        if: matrix.shard == 1
+        if: matrix.shard == 6
 
   scout-render:
     # scout-render: scout, ассеты, покраска, рендер, правила конвейера
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
+      matrix:
+        part: [1, 2, 3]   # шаги job — три непрерывные части, границы по замеренным секундам; сторож — tools/ops/tests/test_ci_chasti.py
     steps:
       - uses: actions/checkout@v4
         with:
@@ -400,169 +405,328 @@ jobs:
       - run: pip install -r requirements-ci-scout-render.txt
       # распаковщик сжатых моделей: мерка наклона и упаковка конвейера зовут его из PATH (без него 3 теста test_krivo — «наклон не измерен»)
       - run: python tools/ops/ustanovit_gltfpack.py "$RUNNER_TEMP/gltfpack" && echo "$RUNNER_TEMP/gltfpack" >> "$GITHUB_PATH"
-      - run: python tools/scout/tests/test_gltfpack_arch.py   # установщик: x86-64 — готовый бинарь, arm64 — из исходников (16.12: «Exec format error» в образе кадров)
-      - run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
-      - run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py -q -p no:cacheprovider $PYTEST_POTOKI   # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_gltfpack_arch.py   # установщик: x86-64 — готовый бинарь, arm64 — из исходников (16.12: «Exec format error» в образе кадров)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
+      - if: matrix.part == 1
+        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py -q -p no:cacheprovider $PYTEST_POTOKI   # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
           PYTEST_POTOKI: -n auto
-      - run: python tools/scout/scene_checks.py --selftest   # ворота артефактов сцены демо (demo-05 п.1)
-      - run: python tools/scout/tests/test_chandelier.py   # люстра гостиной: размер по мешу, подвес укорачивается до нормы, следующая — только если не влез корпус (T-20261112-66)
-      - run: python tools/scout/tests/test_demo_dopusk.py   # на /demo только допущенное глазом (товар + sha модели); нет списка — выкладки нет
-      - run: python tools/scout/tests/test_demo_glaz.py   # страница «ждут глаза» для /demo
-      - run: python tools/scout/tests/test_page_photo.py   # фото со страницы товара для магазина с мёртвыми адресами: 404 → замена, живой и товар с мешем не трогаем, вежливость (≤2 запроса/с, свой User-Agent, повтор с паузой), кэш, общее правило без имени магазина — на синтетике, без сети и базы (T-20261209-01, владелец TG 4981)
-      - run: python tools/scout/tests/test_photo_proof.py   # доказательство фото товара с мешем (пишет только sha), сторож мёртвых фото по магазину, воронка роли в журнале сборки (совет 299); numpy/pillow, без сети и баз
-      - run: python tools/scout/tests/test_photo_alive_shown.py   # «фото живо» — по показываемому адресу (HD, иначе image_url), одним выражением; без сети и баз
-      - run: python tools/scout/tests/test_photo_cut.py   # фильтр фото «вырежется ли чисто» на 8 настоящих фото и выключатель в отборе под меши, по умолчанию ВЫКЛ (T-20261208-28); numpy/pillow/opencv — строкой выше
-      - run: python tools/scout/tests/test_pattern_metric.py   # test_photo_project — в своём job с pygltflib (ниже); здесь его зависимостей нет (CI 22.11) · метрика узора pattern_grad_ncc и проба проекции фото на UV (T-20261119-04/1): самопроверки модулей, нужны numpy и opencv (поставлены строкой выше) — были в репо без строки CI
-      - run: python tools/assets/scene_extras_golden.py --check   # авто-ТВ и декор: сервер = эталон живой сцены (demo-05 п.9)
-      - run: python tools/assets/tests/test_demo_ids.py   # лёгкие копии /rt/: все комнаты витрины, лента по типу комнаты, ковёр по стратегии (T-20261106-77)
-      - run: python tools/assets/tests/test_floor_materials.py   # пол: доска ровно заданной ширины, шов ≤ 0,2 см без жил; CC0-сканы — тип → скан → размер → оттенок, лицензия и sha256, ≤ 1,5 МБ, цвет 512 телефону (T-20261111-24/2)
-      - run: python tools/assets/tests/test_plants.py   # растения кашпо и ваз: 4–6 моделей CC0 с источником и sha256, лёгкие копии ≤ 1 МБ и ≤ 60 тыс. треугольников, список = файлы, растение стоит вертикально (T-20261117-07)
-      - run: python tools/scout/tests/test_recolor_carry_orientation.py   # перенос ориентации после перекраски (T-20261118-52/5): геометрия совпала — копия строки, не совпала — ничего (нужен numpy)
-      - run: python tools/scout/tests/test_recolor_lp.py   # перекраска готового меша по фото (прототип, в конвейере нет): нейтральная цель — полный сдвиг хромы, охрана фурнитуры и металл, тёмная текстура — отказ, самопроверка отказывает при росте насыщенности/ΔE, сомнительно при слабом улучшении; нужны numpy/pillow/scipy/opencv выше (T-20261118-52/4)
-      - run: python tools/scout/tests/test_recolor_variants_gate.py   # гейт записи перекраски по вариантам семьи с подкраской (T-20261119-03/1): шкаф — отказ (упор множителя, ok→mismatch), диван — пропуск, нет фото/таблицы — ok=None, путь записи recolor_put_v2 (нужны numpy/pillow)
-      - run: python tools/scout/tests/test_plate_strip.py   # срез плиты-подложки у черновиков TRELLIS (T-20261121-170/2): плита и крошка срезаны, товар цел; столешница, балдахин, основание-диск и ковёр — не плита; ось сама; куски без scipy = со scipy; нужны numpy/pillow/trimesh/scipy выше
-      - run: python tools/scout/tests/test_paint_delight.py   # этап 05 «снять свет» пути покраски (T-20261121-160/3): на синтетике свет снят, стёжка цела, размер и альфа те же, мало света → N/A без красного; пороги в rules/paint-delight.json, ID нет (numpy, pillow, scipy)
-      - run: python tools/scout/tests/test_paint_web.py   # этап 10 «сайт» пути покраски (T-20261121-171/1): лёгкая копия ≤5 МБ, пороги в данных, ID товаров нет
-      - run: python tools/scout/tests/test_paint_color_check.py   # автопроверка цвета готовых моделей (T-20261211-cvet-check): чужой цвет, пары частей, цвет части против фото; синтетика, пороги в rules/paint-color-check.json, ID нет (numpy, pillow, scipy)
-      - run: python tools/scout/tests/test_paint_check.py && python tools/scout/tests_plan09.py   # сбор входа 09 plan09 (T-20261123-30): источник этапа по происхождению пакета, запасной поиск — с пометкой «по поиску»; этап 9 «проверка» пути покраски (T-20261121-169/4): пропущенный этап → не готов; мягкий провал → готов с пометкой; охват reject → не готов; таблица прогона; ID и дубли порогов в правилах нет (Pillow; охват подменён)
-      - run: python tools/scout/tests/test_paint_palette.py   # сторож палитры итоговой текстуры (T-20261121-174/1): малиновая заглушка по ПЛОЩАДИ, допуск = порог + цвет на фото, нет текстуры → не измерено; без id товаров
-      - run: python tools/scout/tests/test_tone_report.py   # отчёт о тоне по шагам покраски (T-99/7 26.11): L/C/h после 06/Ш4а/owner/зерна/gutter/07/шва/08, extra.tone в check.json, порогов нет, код выхода 0; сверка с таблицей на реальных столах — только если прогон лежит на диске
-      - run: python tools/scout/tests/test_paint_run_all.py   # обвязка сквозного прогона 01→09 (T-20261121-169/4): порядок, гейт (отказ/нет этапа блокирует зависимых, мягкое — нет), пропуск готового, повтор шага, азимут камеры только при passed 4, настоящие правила целы (Pillow; этапы — фейковые команды); T-99/7: шаги Ш4а→owner→зерно→gutter этапа 06 — порядок руки A, выключатели enabled_by (в т.ч. вложенный dilate.uv_gutter_px), выкл = нет шага и нет файлов, --card/card.json, abstain_is_stop
-      - run: python tools/scout/tests/test_circle_origin.py   # проверка происхождения входа перед кругом покраски (T-20261127-175/10): форма без записи/со старой версией цепочки → отказ, карточка 07 ≠ каталогу → отказ, роль без типа → отказ, профиль правил сменился в прогоне → отказ, обход только ключом с причиной (в журнал); тот же job, что test_paint_run_all
-      - run: python tools/scout/tests/test_paint_stops.py   # остановки товара с номером причины (T-20261127-175/11): справочник, журнал прогона, сводка новых причин на 10 товаров, хеш справочника, кругов с обходом; старые прогоны с pakardev в CI нет — пропуск
-      - run: python tools/scout/tests/test_paint_run_all_card.py   # сторож карточки в рецепте покраски (T-20261127-174/2): шаг, чей скрипт принимает --card/--card-json/--product-json, получает её в paint-run-all.json (иначе красный); 07 с карточкой — тип найден вместо no_type; тот же job и окружение, что test_paint_run_all.py
-      - run: python tools/scout/tests/test_rules_label.py   # метка набора правил в check.json/run_all.json и разница пробы с основной копией списком ключей (T-20261127-175/12): формат и комментарии метку не двигают, значение/ключ/файл/env — двигают, объявленные флаги пробы разрешены, прочие — «не объявлено»
-      - run: python tools/scout/tests/test_paint_surface_checks.py   # мерки паспорта нового конвейера (T-20261123-19/1): верх меша ↔ верх на фото, затёк цвета между группами, пустая плоскость ≈128, «светлее фото»; синтетические столы, ID товаров нет, класс каталога — только подсказка (role_mismatch не в гейте)
-      - run: python tools/scout/tests/test_mesh_winding.py   # мерка 09 «обход граней согласован + объём наружу» (T-20261123-42): куб с вывернутой гранью и наизнанку, склейка швов, судья и реестр решений
-      - run: python tools/scout/tests/test_paint_decisions.py   # реестр решений и 4 состояния pass/fail/uncertain/not_applicable (T-20261123-19/1): пустое значение ≠ «прошло», нет check.json → uncertain, новые решения в тени
-      - run: python tools/scout/tests/test_paint_frame_gate.py   # ворота кадра страницы как решение этапа 9 (T-20261123-25/1): ΔE/ΔC «с материалом» против «как сейчас», пороги только в material-recipes.json#frame_gate; pass/fail/uncertain на синтетике и на кадрах реального товара (фикстура), ID товаров нет
-      - run: python tools/scout/tests/test_recolor_window.py   # путь перекраски на живое (T-20261119-03/2): проверки pre, окно без волны (занято/волна посреди/шаг упал), бэкап, выкладка, recolor_rollback.sh в сухом прогоне (нужны numpy, bash)
-      - run: python3 tools/assets/tests/test_material_class.py   # классы материала мебели для рендера: характеристики → название → роль, отрицания, общее «ткань», части; результат собран по этим правилам (T-20261117-14)
-      - run: python3 tools/assets/tests/test_material_parts.py   # маска частей мебели: ножки отдельно от обивки по геометрии, неуверенность — без слоя; результат собран по этим правилам (T-20261117-14/3)
-      - run: python3 tools/assets/tests/test_loop5.py   # круг «на 5»: деление товаров по нодам, команды stage_trial, вход «до», страница до|после; без сети и платного (T-20261123-29/1)
-      - run: python3 tools/assets/tests/test_material_stage.py   # этап 08 «материал»: класс части → PBR-рецепт, запекание в UV общего листа, GLB с sheen/transmission; цвет и форма не тронуты (T-20261121-170/1)
-      - run: python3 tools/assets/tests/test_glass_finish.py   # вид и тон стекла: каталог → класс glass/glass_frosted и тон рецепта, сверка с фото, запекание только под тоном (T-20261121-169/9)
-      - run: python3 tools/assets/tests/test_sheen_tint.py   # цвет sheen ткани = сила × цвет ткани (серость тёмного бархата): серый при on=false, floor, цвет и форма байт в байт (T-20261121-169)
-      - run: python3 tools/assets/tests/test_part_photo.py   # цвет части с фото (этап 6): ворота камеры, отступ от стыка, блики, «мало пикселей — нет данных», холостой прогон байт в байт, применение только в острове своей части (T-20261121-169/9в ❷)
-      - run: python3 tools/assets/tests/test_parts_vote.py   # части меша по кадрам облёта: области кадров с разными номерами сливаются в одну часть, невиденные грани берут соседей, мелкие части уходят в соседей, ножки геометрии дают роль, пустой результат не проходит (T-20261120-169; нужны numpy, scipy)
-      - run: python3 tools/assets/tests/test_parts_sam_run.py   # этап 3 «части меша» целиком на синтетическом столе, SAM и Blender подменены (T-20261127-163/4): сбой блока (доводка/цвет/роли/геометрия/цвет граней) = отказ с причиной, parts.npz/json только у прошедшего, устаревшие стираются, порядок граней Blender ↔ меш — по отпечаткам, дубли не по схеме TRELLIS / несколько объектов / нет отпечатков = отказ (нужны numpy, scipy, pillow, trimesh)
-      - run: python3 tools/assets/tests/test_parts_features.py   # роли частей меша = каналы материала каталога: признаки по площади, опора касается пола и корпуса, ручка/фасад без фронта камеры — unknown, люстра без каналов — unknown, цвет в правила не входит, ID товаров в правилах нет (T-20261120-169/3; нужны numpy, scipy)
-      - run: python3 tools/assets/tests/test_parts_names_roles.py   # мост «название части PartLLM → роль» (T-20261123-17/2): таблица rules/part-llm-roles.json целая (роли из словаря, unknown с причиной, ID нет), имя — кандидат, роль ставит геометрия (ножка без опоры/плита «Leg» → unknown:name_geometry, пустое имя → no_name), канал каталога обязателен, режим dry оставляет parts.json как был, on пишет поля роли
-      - run: python3 tools/assets/tests/test_parts_role_regions.py   # роли по областям слитой части корпусной (T-20261124-64, Ш1): панели и стороны из ref_zone, фасад по геометрии (камера лишь подтверждает), бок/зад отдельными ролями, стол и мелкие части не режем, unknown числом, ID в коде нет
-      - run: python3 tools/assets/tests/test_parts_role_cleanup.py   # чистка меток ролей до покраски + три мерки границ (T-20261124-64, Ш1): острова вливаются, зубцы сглаживаются по пологим рёбрам, острые рёбра и ручки не трогаем, ID в коде нет
-      - run: python3 tools/assets/tests/test_parts_role_planes.py   # граница частей плоскостью (T-20261124-64): склейка копланарных граней, снап ролей к плоскости, keep/unknown не трогаем, ID в коде нет
-      - run: python3 tools/assets/tests/test_three_layers.py  # три слоя граней (T-20261121-181/Ш4): ориентация нормалей по островам, дыры узора, зоны по заплаткам, затравка слоя материала с цветовым барьером, зона не утекает на смежные детали (нужны numpy, scipy, trimesh)
-      - run: python3 tools/assets/tests/test_brick_ids.py   # карта «номер кирпича» для разнотона кладки: шов 0, кирпич через край тайла — один номер (T-20261117-16/2)
-      - run: python tools/assets/tests/test_rt_texture_guard.py  # битая текстура лёгкой копии (gltfpack «ERR/» при квоте /tmp) — перепаковка без KTX2 или копию не пишем (T-20261107-15)
-      - run: python tools/assets/tests/test_rt_material.py   # лёгкая копия сайта сохраняет материал источника: карты metallicRoughness/sheen/transmission и расширения на месте, индексы целы, сторона и вес по rules/rt-weight.json:material, лестница «сперва карты, потом цвет», отпечаток с меткой карт только у моделей с картами (T-20261123-10)
-      - run: python tools/assets/tests/test_rt_weight.py   # П-4: порог веса лёгкой копии ТОЛЬКО в rules/rt-weight.json, лестница 1024 → 512 → упрощение → отказ с причиной, рабочие файлы убраны, publish_rt.sh читает порог из правила (T-20261120-150/1, план painted-to-rt-01)
-      - run: python tools/assets/tests/test_rt_normals.py   # T-64/3: нормали лёгкой копии только у копий реже порога граней (rules/rt-weight.json:normals), решение по граням шага лестницы, порога в коде нет
-      - run: python tools/assets/tests/test_painted_binding.py  # крашеная модель: склад (model.glb + manifest), стратегия данными, победитель у SKU только с guard=pass и без отказа по весу, без mtime (T-20261120-150/1)
-      - run: python tools/scout/tests/test_browser_sheet.py   # лист из кадров браузера: размер, полоса, порядок, ключ ответа (demo-10)
-      - run: python tools/scout/tests/test_available_room_catalog.py   # наличие товара = products ИЛИ room_catalog: кровать банка только в room_catalog остаётся, missing_runs>0 и gone в products снимаются (T-20261209-04)
-      - run: python tools/scout/tests/test_catalog_media_names.py   # банк берёт название из каталога вместе с фото и ссылкой: переименование магазином не расходится по копиям (T-20261119-07/5 п.1)
-      - run: python tools/scout/names_drift.py --selftest   # сторож названий: sid с разными названиями в банках и каталоге, вывод «переименование / не проверить / подозрение» (T-20261119-07/5 п.5)
-      - run: python tools/scout/render_snapshot.py --selftest   # снимок расстановки для рендера «Сделать фото»: версия, хеш после канонизации, отказы до постановки с парой RU/EN (T-20261117-19)
-      - run: python tools/scout/render_jobs.py --selftest   # очередь рендера: один хеш — одно задание, кэш, пределы до постановки, ETA-диапазон, переживает перезапуск (T-20261117-19)
-      - run: python tools/scout/post_stall.py --selftest   # сторож зависших POST: параллельные заказы друг другу не мешают, стеки один раз (T-20261118-10/9)
-      - run: python tools/scout/render_exec.py --selftest   # исполнители рендера: ключ кэша по версиям, таймаут шага, запасной путь (T-20261117-19)
-      - run: python tools/scout/tests/test_improve_render_source.py   # «Улучшить» из рендера: только доводка света и фактуры — мебель, цвет, состав как есть; нет гайда стиля и листа эталонов; живое фото прежним путём (T-20261117-19/2)
-      - run: python tools/scout/tests/test_scene3d_cache_trim.py   # потолок кэша GLB не стирает меши текущего кадра (T-20261117-19/3)
-      - run: python tools/scout/cycles_probe/read_guard.py   # сторож чтений Python-выгрузчика: чтения пишутся, сеть запрещена, нарушение остаётся в reads-py.json (T-20261118-04/17/1)
-      - run: python tools/scout/tests/test_render_input.py   # ключ кадра по комнате (room-frame/v2): правка поля комнаты — её ключи, файла — его потребители, лишние файлы и правила экрана — никого, программа и пресет — всех; сторож чтений дампера; заготовка после выкладки правил экрана не пересчитывает ничего (T-20261118-04/16/1)
-      - run: python tools/scout/tests/test_render_clore_rules.py   # гонка Salad/Clore, аренда, потолки и захват заданий; выключатель выкл
-      - run: python tools/scout/tests/test_render_clore_worker.py   # захват задания по площадкам: воркер берёт только свой файл
-      - run: python tools/scout/tests/test_render_clore_hands.py   # руки Clore и отметка контроллера на подменных API и ssh; выключатель выкл — ни одного обращения
-      - run: python tools/scout/tests/test_tour_room_dress.py   # комнате тура перед снимком — проёмы, отделка и светильник, как у /demo
-      - run: python tools/scout/tests/test_live_cam_exec.py   # камера с экрана доходит до Blender строкой, кадр один, аргумент проходит проверку машины
-      - run: python tools/scout/tests/test_scene_items_guard.py   # модель из галереи берётся; предмета нет в сцене — фото не снимаем и называем его
-      - run: python tools/scout/tests/test_live_cam_snapshot.py   # заказ фото «как на экране»: live_cam — один кадр C1, в отпечатке, плохая камера — отказ (T-20261214)
-      - run: python tools/scout/tests/test_mesh_cache_refresh.py   # кэш мешей службы берёт новую модель из галереи
-      - run: python tools/scout/tests/test_export_hermetic.py   # герметичный выгрузчик только со сторожем чтений; путь к мешу под сторожем чист (авария 14.12)
-      - run: python tools/scout/tests/test_render_tint.py   # цвет рендера как в живой 3D: подкраска товара доходит до сцены, пресет — тон Neutral и небо (T-20261117-23)
-      - run: python tools/scout/tests/test_match_luma.py   # нормировка яркости ответа «Улучшить» по входному рендеру (T-20261118-01/3)
-      - run: python tools/scout/tests/test_tame_new_light.py   # приглушение «солнечных пятен» ответа «Улучшить» (T-20261118-05)
-      - run: python tools/scout/tests/test_light_shoulder.py   # плечо светов рендера: функция и числа пресета = data/flat3d/light-rules.json (T-20261118-08/1)
-      - run: python tools/scout/tests/test_frame_black_ceiling.py   # чёрный потолок в кадре — брак сторожа (по самому кадру), ворота публикации не пропускают
-      - run: python tools/scout/tests/test_ceiling_seen.py   # потолок в кадре не чёрный: камерному лучу цвет паспорта (--ceil-seen), свету комнаты не прибавляет (T-20261209-04 п.3; разбор исходника, Blender не нужен)
-      - run: python tools/scout/tests/test_light_metrics.py   # мерка пересвета кадра (T-20261118-08/1)
-      - run: python tools/scout/tests/test_export_tex_memo.py   # выгрузка сцены: памятка по картинкам мешей даёт те же имена/файлы PNG, что прежний путь (T-20261118-10/1)
-      - run: python tools/scout/tests/test_export_npz_cache.py   # выгрузка сцены: кэш сжатых мешей — те же байты, что прямая запись, повтор без сжатия (T-20261118-10/2)
-      - run: python tools/scout/tests/test_export_server_cache.py   # постоянный процесс выгрузки: кэш мешей держит используемое, убирает неиспользуемое и собирает мусор (T-20261118-10/2)
-      - run: python tools/scout/tests/test_load_parts_nocopy.py   # разбор GLB без глубокой копии: те же вершины/грани/UV/пиксели (T-20261118-10/3)
-      - run: python tools/scout/tests/test_render_texwarm.py   # заготовка текстур мешей: те же файлы кэша, что у заказа, повтор без кодирования (T-20261118-10/3)
-      - run: node tools/scout/cycles_probe/test_file_sig.mjs   # подпись файла меша дампера: utime не меняет, замена файла меняет (T-20261118-10/5)
-      - run: python tools/scout/tests/test_render_hotwarm.py   # прогрев мешей в простое: список горячих, уступка заказу, потолок памяти (T-20261118-10/5)
-      - run: python tools/scout/tests/test_render_cycles_service.py   # HTTP сервиса: заказ → опрос → два кадра, отказы 404/409/422/503+Retry-After, тур только с внутренним ключом, проход прод → DEV, «Улучшить из рендера» (T-20261117-19)
-      - run: python tools/scout/cycles_probe/test_frame_qa.py   # сторож кадров Cycles: классы слотов, оценка кадра, предпроверка (в т.ч. шторы/карниз/радиаторы оболочки), осколки внутри маски ковра (T-20261118-03/1–4)
-      - run: python tools/scout/render_gpu/tests_render_executor.py   # исполнитель salad-gpu, воркер машины и протокол заданий без сети; срок ожидания подогрева в очереди тяжёлых прогонов (T-20261204-29)
-      - run: python tools/scout/render_gpu/tests_bench_run_stop.py   # стоп группы Salad: группы нет (404) = остановлено, ответ без состояния не роняет драйвер; не-200 ждёт и по сроку честно «не подтверждено» (T-20261213-noch-k1)
-      - run: python tools/scout/render_gpu/tests_render_machine.py   # контроллер машины рендера, деньги: потолок, отказ без места на приёмнике (stop_sink), прогрев, простой, откат; резерв места сверен с приёмником (T-20261210-p-demofoto)
-      - run: python tools/scout/render_gpu/tests_render_gate.py   # ворота сторожа кадров: брак предпроверки — заказ не рендерится, кадровый брак — не публикуется и не в кэш, MAIN_NOT_VISIBLE/«вплотную» не блокируют, RENDER_QA_GATE=0 — прежнее, повтор того же ключа без рендера, заготовка не зацикливается (T-20261118-03/7)
-      - run: python tools/scout/render_gpu/tests_render_prewarm.py   # очередь рендера: заготовки мимо пределов покупателя, дополнительные потоки берут только заготовки (R8, T-20261118-22/4), заготовка витрины
-      - run: python tools/scout/tests/test_log_stamp.py   # журнал сервиса кадров: у каждой строки ISO-время и [задание|тур], в т.ч. вывод дочерних процессов; LOG_STAMP=0 — прежний (T-20261118-22/8)
-      - run: python tools/scout/tour_timing.py --selftest   # разбор времени тура по журналам: взятие → v1 → v2 → v3 → первый → последний кадр (T-20261118-22/8)
-      - run: python tools/scout/render_gpu/tests_render_tour.py   # фото тура: крючки воркера, заготовки по версиям, порядок по кругам комнат (первый кадр каждой комнаты раньше; набор и число кадров те же — деньги не растут), отказ одного варианта не валит остальные (T-20261118-22/3)
-      - run: python tools/scout/render_gpu/tests_qa_night.py   # ночной шаг сторожа без рендера: вердикты, брак по классам, потолок времени, память результатов, журнал (T-20261118-03/8)
-      - run: python tools/scout/cycles_probe/test_rug_silhouette.py   # маска ковра: внутренние дыры — ковёр, эрозия только по внешнему контуру (светлый ковёр не крошится на осколки, T-20261118-03/3)
-      - run: python -m pytest tools/scout/tests/test_render_bundle_guard.py -q -p no:cacheprovider   # пакет задания GPU везёт всё, что импортирует render_cycles.py, и данные/файлы дампа, которые читают они и сторож кадров (T-20261118-03/4)
-      - run: python tools/scout/tests/test_registry_protect.py   # реестр кадров не выкидывает кадры главной из списка прогрева (×3 вариантов, 5 ночей), счётчики shots-trim.json, _registry_add целиком; здесь — draft_service тянет planner+numpy+PIL (T-20261107-17)
-      - run: python -m pytest tools/scout/tests/test_draft_trial.py -q -p no:cacheprovider   # фото тура пробы в сервисе кадров: суточный предел задания, только по кадрам 3D, фото товаров из каталога по модели, без реестра и без запасного рендера (T-20261109-34)
-      - run: python tools/scout/tests/test_trial_hero.py  # AI-кадр пробы агента: плашка на картинке, отказ без оплаты при промпте «два вида», бюджет 60 с (T-20261109-13)
-      - run: python tools/scout/tests/test_improve_sheet.py   # без листа товаров платного улучшения нет (422), замена товара — новый SKU в листе (T-20261106-88)
-      - run: python tools/scout/tests/test_contracts_fuse.py   # шаги банка не молчат (WARN при отказе предохранителя), пара кресел — одна модель (conv-12)
-      - run: python tools/scout/tests/test_refresh_db_wait.py   # `STEP_DB_WAIT=<с> step …`: перед шагом ждём `select 1` (price_truth, pool_photos после stock_check): ответила сразу — без WARN, поднялась позже — WARN:db_wait, не дождались — шаг не запускается, rc=75 и понятная причина вместо FATAL, переменная не прилипает (T-20261112-56/5, stock-check-fix-01)
-      - run: python tools/scout/tests/test_refresh_digest.py   # утренняя сводка ночного прогона не уходит пустой: порванная буква WARN, сломанный вход — громко (T-20261104-11)
-      - run: python tools/scout/tests/test_alert_retry.py   # alert.sh повторяет отправку в TG (обрывы связи), 4xx без повтора, длинное — частями, токен не в журналах (урок 551, T-20261105-31)
-      - run: python tools/scout/tests/test_photo_replace.py   # предмет варианта без скачанной картинки → ближайший из ленты с картинкой (тот же стиль/роль/форма, габариты в допуске, ковёр не короче дивана), иначе остаётся плашка (T-20261119-115/3)
-      - run: python tools/scout/tests/test_demo_soft.py   # (нужен planner: draft_render) мягкое (подушки, шторы, плед) — в списке и в «Улучшить фото», не в 3D и без мешей (demo-24)
-      - run: python tools/scout/tests/test_decor_dims.py   # (нужен planner) настольный декор: правило размеров по типу — только высота не идёт в цену и в замены
-      - run: python tools/scout/tests/test_price_segments.py   # (нужен planner) ценовые ступени роли в /demo: правило границ (0<B1<B2, local только при N≥30), штамп price_segment в лентах, выбор каталога комнат по ступеням, диапазоны для страницы (T-20261118-61/3)
-      - run: python tools/scout/tests/test_photo_set_roles.py   # (нужен planner: draft_render → planner.scene; здесь, не в scout-orient — T-20261113-18) задание фото по составу набора: шторы/подушки/плед/люстра — «оставь купленное» или «дорисуй», по комнате; без состава — прежний текст (П1.50)
-      - run: python -m pytest tools/scout/tests/test_wall_art.py -q -p no:cacheprovider   # картины над мебелью: подбор 1–2 по доле ширины опоры и потолку, декор и ленты, обрезка белого поля, вазы на столике не снимаются (T-20261112-26)
-      - run: python tools/scout/tests/test_demo_bedroom.py   # (солвер спальни — shapely из planner) спальни витрины: банк → варианты с комнатой, флаг только у сборки рядом, ленты (onb-07)
-      - run: python -m pytest tools/scout/tests/test_lamp_rules.py -q -p no:cacheprovider   # (солвер спальни — shapely из planner) лампа спальни: полоса от 33 см, своя с моделью раньше чужой, лампа без годной модели → ячейка ждёт и встаёт в спрос мешей один раз на товар (T-20261117-13, T-20261118-04/4)
-      - run: python -m pytest tools/scout/tests/test_compose_bedroom_groups.py -q -p no:cacheprovider   # сторож набора спальни: группы ступеней, лампа на тумбе или причина в gaps (T-20261120-118)
-      - run: python -m pytest tools/scout/tests/test_curtain_rules.py -q -p no:cacheprovider   # (солвер спальни) шторы спальни: deny по стилю (рулонные лофта можно), запас соседа, рулонные по окну, тёмные шторы лофта первыми (T-20261120-163)
-      - run: python tools/scout/bed_headboard.py --selftest && python tools/scout/tests/test_bed_headboard.py   # кровать боком: изголовье по геометрии в каскаде (доворот / блок orientation_mismatch), сторож решений, одна проба на размер и низкие рамы под окном (T-20261110-20/3)
-      - run: python tools/scout/bed_headboard_fringe.py --selftest && python tools/scout/tests/test_bed_headboard_fringe.py   # сторож bed_headboard_fringe (observe, T-20261119-106/П1.98): ровная светлая полоса — нет флага, рваная — флаг, нет эталона — not_applicable, пороги в одном словаре, ID товаров нет (numpy; trimesh нужен только для GLB)
-      - run: python tools/scout/mesh_type_passports.py --selftest && python tools/scout/passport_measure.py --selftest && python tools/scout/cutout_guards.py --selftest && python tools/scout/passport_shadow.py --selftest   # паспорта типов, фаза 1 «тень» (T-20261120-151/6): реестр и схема, замеры К1/К3 (cv2+scipy выше), политика сторожей, состояние прохода
-      - run: python tools/scout/tests/test_mesh_type_passports.py   # паспорта типов: золото К1 (131) и К3 (89) по ИСХОДУ каждого случая; chain_flags реестра = наборы ролей кода; (а) сбой тени ≠ сбой вырезки; (б) битый реестр/нет таблицы — очередь, ключи заданий, экспорт Salad без изменений; (в) crop_box = trim_alpha; (г) object_xy не двигает потребителей; (д)/(д2) проход --shadow-backfill: не пишет оценки и кэш, отравленные строки, карантин, обрыв, таймаут, бюджет; (е) salad/ не тронут. `preprocess` (torch) подменён заглушкой внутри теста (T-20261120-151/6)
-      - run: python tools/scout/tests/test_rule_record.py   # общий помощник записи правила в check.json (extra.rules[]: тип и digest из паспорта, воздержание с причиной; T-20261123-48/3)
-      - run: python tools/scout/tests/test_rule_registry_audit.py   # реестр правил (T-20261123-48): active без кода/теста/CI и битые ссылки — красный; классы вывода
-      - run: python tools/scout/tests/test_rule_switch_guard.py   # сторож выключателей (T-20261127-173/2): новый выключатель без записи в реестре/списке настроек — красный; счётчик вне обоих только убывает
-      - run: python tools/scout/tests/test_heavy_slot_guard.py   # сторож очереди (T-20261127-175/demo-live-slot): крон-шаг с браузером мимо heavy-slot — красный с именем шага; сломанная проверка — код ≠0 с причиной; demo_live при «не дождался» (124) — красный с причиной
-      - run: python tools/scout/tests/test_rules_guard.py   # страж правил (T-20261127-175/3): строка «просрочено / вне реестра / без разбора / на удаление», Telegram не ноль дольше порога, напоминания о сроке за 3 и 1 день; счёт сроков = счёт аудита реестра
-      - run: python tools/scout/tests/test_merka_reglamenta.py   # мерка регламента числами (T-20261127-175 (Б)): шесть строк со знаменателем, «источник сломан» (нет реестра/журнала, битый журнал/счётчик) — строка говорит причину и код 3, «нет источника» (строка 6) — не ноль и код 0, счёт сроков = счёт аудита реестра, команда только читает; без ~/remlab-logs и с пустым HOME
-      - run: python tools/ops/rule_switch_guard.py --check   # выключатели правил покраски/конвейера — в реестре или в списке «обычных настроек» (switch-settings.json); порог switch-guard-threshold.json только вниз
-      - run: python tools/ops/heavy_slot_guard.py   # крон-шаги (refresh_daily, infra/dev/crontab) с playwright/chromium — только через heavy-slot (T-20261127-175/demo-live-slot); исключения «ДОЛГ» с причиной — tools/scout/rules/heavy-slot-guard.json
-      - run: python tools/ops/rule_registry_audit.py --check --strict-types --base HEAD^1   # (T-20261127-173/1: срок вышел — ошибка; перенос — один раз с причиной, база HEAD^1 = прежний реестр) автосверка rule-registry.json с репозиторием (consumer, тест в ci.yml, runtime=enforce у active); «тип без политики» — справочно до А1 р.6
-      - run: python -m pytest tools/scout/tests/test_paid_switches.py -q -p no:cacheprovider   # платные включатели (T-20261128 prewarm): список rules/paid-switches.json — в коде каждой переменной умолчание «выкл», включает ровно «1», юнит службы включает явно; ± контроль (умолчание «1» или форма != «0» — красный); заготовка кадров и гасилка тура по умолчанию не запускаются
-      - run: python -m pytest tools/scout/tests/test_trial_bundle.py -q -p no:cacheprovider  # проба агента: данные страницы /demo под загруженный план — пустые комнаты, сцена, отказы; образец для контракта TS (T-20261109-21)
-      - run: python -m pytest tools/scout/tests/test_trial_room.py -q -p no:cacheprovider  # комната /try: кадр комнаты, ядро, проёмы; косые стены А1 (T-20261130-kosye-steny-3d): прямые комнаты побайтно по-старому, косая — ядро в настоящем контуре вместо отказа contour_distorted, выключатель true_contour; файла раньше не было в CI
-      - run: python -m pytest tools/scout/tests/test_opus_mebel_tur.py -q -p no:cacheprovider  # тур этажей: мебель по ответу нейросети — место и размер как в ответе, модель или коробка, одна модель на вид без модели (T-20261208-41)
-      - run: python -m pytest tools/scout/tests/test_opus_dveri.py -q -p no:cacheprovider  # тур этажей: мебель не загораживает двери — зона (полоса 80 см + дуга створки), уменьшить → сдвинуть → убрать с записью, выключатель dveri_ne_zagorazhivat (ночь 09→10.12, Н5)
-      - run: python -m pytest tools/scout/tests/test_trial_walls.py -q -p no:cacheprovider  # толщина стен «как у нейросети» (А3, T-20261130-kosye-steny-3d, R-TRY-TOLSHCHINA-STEN): порядок источников толщины, грань на t/2, площадь = area_flag.net_detail, острый стык без шипа, концы не сошлись → запасной способ, ВЫКЛ — кадр как был, оси стен в результате переходника
-      - run: python -m pytest tools/scout/tests/test_trial_reissue.py -q -p no:cacheprovider  # перевыпуск тура «как есть» (T-20261110-05) и доклейка осей стен старым турам (T-20261201-telo-dokleit-osi, R-TRY-DOKLEIT-OSI): меняется только кадр косых комнат, прямые побайтно прежние и при ВКЛ inner_floor (сторож osi_guard), косая с мебелью — по осям
-      - run: python tools/scout/product_names.py --selftest   # одно название у товара: единое правило витрина/туры, финальный проход, сторож «витрина = туры» (T-20261119-97, П1.92)
-      - run: python -m pytest tools/scout/tests/test_cams_par.py -q -p no:cacheprovider   # пары ракурсов: подбор кусками, перенос из прежней собранной версии не теряет пары и cams_shared (T-20261118-22/1)
-      - run: python -m pytest tools/scout/tests/test_rules_one.py -q -p no:cacheprovider   # один набор правил для /demo и загруженного плана: подкраска/разворот/подвесная/плоскость/семья цветов, предмет решателя спальни, предпроверка тура не строже движка на flat215 и планах из объявлений (T-20261112-96, TG 940/942)
-      - run: python tools/scout/tests/test_room_distinct.py   # две комнаты одного типа и стиля — разные товары: лучший без повтора, пара тумб — пара, пул исчерпан — dup (WARN demo_room_dup), порядок — реестр (bedroom-distinct-01, T-20261107-32)
-      - run: python tools/scout/tests/test_demo_room_golden.py && python tools/scout/tests/test_demo_room.py   # общее ядро витрины комнаты: спальня побайтно по эталону до переноса (33 сценария); прихожая — контур, зеркало на стене (elev), ведущие ANY/ALL и пары из профиля, зеркало без модели в ленте (hall-demo-01 этап 3, T-20261106-98)
-      - run: python tools/scout/tests/test_demo_room_build.py   # сборка витрины комнат по записи (без базы): данные спальни побайтно с main до этапа 4 (эталон в CI), «спальни выкл» / «только прихожая»; прихожая — 5 вариантов, HARD 0, метка «нет модели», отказ HALL_MESH_GATE=0 у папки витрины (hall-demo-01 этап 4, T-20261107-05)
-      - run: python tools/scout/room_candidate.py --selftest && python tools/scout/compose_hall.py --selftest && python tools/scout/room_coverage.py --selftest && python tools/scout/tests/test_compose_atomic.py   # сборщики спальни и прихожей: кандидат — после проверки и атомарно, отказ — код 1 и прежний цел; прихожая — id от ячейки и матрица; правило ядра спальни — стиль без ядра пропущен (WARN), стиль живого банка — FAIL (room-bank-nightly-04, T-20261106-89)
-      - run: python tools/scout/tests/test_style_color.py   # цвет по стилю и роли: изумрудная кровать минимализма — не кандидат, ярус цвета раньше меша (спальня, прихожая), квота мешей не считает forbidden (style-color-01, T-20261107-12)
-      - run: python tools/scout/tests/test_living_color.py   # цвет в гостиной: стеллаж «Кейн серо-зелёный» минимализма не берётся и в витрине заменяется, «Марти-2 олива» джапанди ниже графитового (пара — одной заменой), 4 остальных варианта по цвету не меняются, лента — forbidden снимает стиль, discouraged в конец (style-color-01 шаг 2а, T-20261107-25/2)
-      - run: python tools/scout/tests/test_demo_en_roles.py   # EN-страница витрины: роли спальни и прихожей переведены (по профилям комнат, T-20261106-77 Д6)
-      - run: python tools/scout/tests/test_names_en.py   # английские названия товаров: 0 кириллицы, обычное слово — словарём, не транслитом; ручной перевод с транслитом знакомого слова не берётся (T-20261112-116, TG 1337/1341)
-      - run: python tools/scout/tests/test_demo_swatch.py   # кружок цвета — тон ткани без фона и теней, светлое не серит (demo-28)
-      - run: python tools/scout/tests/test_style_fallback.py   # комната без выбранного стиля — молча похожий вариант: карта замен (соседи → палитра → вкладки), неоклассика только в гостиной (style-fallback-01, T-20261107-23)
-      - run: python tools/scout/tests/test_wall_plane.py   # (trimesh — scene_mesh → mesh_render; в planner его нет) (нужен planner: draft_render) зеркало прихожей на серверном кадре — плоскость на стене по стене/развороту/высоте солвера, не clay и не меш, закрывается мебелью (T-20261106-73)
-      - run: python tools/scout/tests/test_scene3d_nopreview.py   # выгрузка сцены без рисования превью (T-20261118-09/1): отбор, коллизии, записчики те же (нужен planner: draft_render; trimesh — scene_mesh)
+      - if: matrix.part == 1
+        run: python tools/scout/scene_checks.py --selftest   # ворота артефактов сцены демо (demo-05 п.1)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_chandelier.py   # люстра гостиной: размер по мешу, подвес укорачивается до нормы, следующая — только если не влез корпус (T-20261112-66)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_demo_dopusk.py   # на /demo только допущенное глазом (товар + sha модели); нет списка — выкладки нет
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_demo_glaz.py   # страница «ждут глаза» для /demo
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_page_photo.py   # фото со страницы товара для магазина с мёртвыми адресами: 404 → замена, живой и товар с мешем не трогаем, вежливость (≤2 запроса/с, свой User-Agent, повтор с паузой), кэш, общее правило без имени магазина — на синтетике, без сети и базы (T-20261209-01, владелец TG 4981)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_photo_proof.py   # доказательство фото товара с мешем (пишет только sha), сторож мёртвых фото по магазину, воронка роли в журнале сборки (совет 299); numpy/pillow, без сети и баз
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_photo_alive_shown.py   # «фото живо» — по показываемому адресу (HD, иначе image_url), одним выражением; без сети и баз
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_photo_cut.py   # фильтр фото «вырежется ли чисто» на 8 настоящих фото и выключатель в отборе под меши, по умолчанию ВЫКЛ (T-20261208-28); numpy/pillow/opencv — строкой выше
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_pattern_metric.py   # test_photo_project — в своём job с pygltflib (ниже); здесь его зависимостей нет (CI 22.11) · метрика узора pattern_grad_ncc и проба проекции фото на UV (T-20261119-04/1): самопроверки модулей, нужны numpy и opencv (поставлены строкой выше) — были в репо без строки CI
+      - if: matrix.part == 1
+        run: python tools/assets/scene_extras_golden.py --check   # авто-ТВ и декор: сервер = эталон живой сцены (demo-05 п.9)
+      - if: matrix.part == 1
+        run: python tools/assets/tests/test_demo_ids.py   # лёгкие копии /rt/: все комнаты витрины, лента по типу комнаты, ковёр по стратегии (T-20261106-77)
+      - if: matrix.part == 1
+        run: python tools/assets/tests/test_floor_materials.py   # пол: доска ровно заданной ширины, шов ≤ 0,2 см без жил; CC0-сканы — тип → скан → размер → оттенок, лицензия и sha256, ≤ 1,5 МБ, цвет 512 телефону (T-20261111-24/2)
+      - if: matrix.part == 1
+        run: python tools/assets/tests/test_plants.py   # растения кашпо и ваз: 4–6 моделей CC0 с источником и sha256, лёгкие копии ≤ 1 МБ и ≤ 60 тыс. треугольников, список = файлы, растение стоит вертикально (T-20261117-07)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_recolor_carry_orientation.py   # перенос ориентации после перекраски (T-20261118-52/5): геометрия совпала — копия строки, не совпала — ничего (нужен numpy)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_recolor_lp.py   # перекраска готового меша по фото (прототип, в конвейере нет): нейтральная цель — полный сдвиг хромы, охрана фурнитуры и металл, тёмная текстура — отказ, самопроверка отказывает при росте насыщенности/ΔE, сомнительно при слабом улучшении; нужны numpy/pillow/scipy/opencv выше (T-20261118-52/4)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_recolor_variants_gate.py   # гейт записи перекраски по вариантам семьи с подкраской (T-20261119-03/1): шкаф — отказ (упор множителя, ok→mismatch), диван — пропуск, нет фото/таблицы — ok=None, путь записи recolor_put_v2 (нужны numpy/pillow)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_plate_strip.py   # срез плиты-подложки у черновиков TRELLIS (T-20261121-170/2): плита и крошка срезаны, товар цел; столешница, балдахин, основание-диск и ковёр — не плита; ось сама; куски без scipy = со scipy; нужны numpy/pillow/trimesh/scipy выше
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_delight.py   # этап 05 «снять свет» пути покраски (T-20261121-160/3): на синтетике свет снят, стёжка цела, размер и альфа те же, мало света → N/A без красного; пороги в rules/paint-delight.json, ID нет (numpy, pillow, scipy)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_web.py   # этап 10 «сайт» пути покраски (T-20261121-171/1): лёгкая копия ≤5 МБ, пороги в данных, ID товаров нет
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_color_check.py   # автопроверка цвета готовых моделей (T-20261211-cvet-check): чужой цвет, пары частей, цвет части против фото; синтетика, пороги в rules/paint-color-check.json, ID нет (numpy, pillow, scipy)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_check.py && python tools/scout/tests_plan09.py   # сбор входа 09 plan09 (T-20261123-30): источник этапа по происхождению пакета, запасной поиск — с пометкой «по поиску»; этап 9 «проверка» пути покраски (T-20261121-169/4): пропущенный этап → не готов; мягкий провал → готов с пометкой; охват reject → не готов; таблица прогона; ID и дубли порогов в правилах нет (Pillow; охват подменён)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_palette.py   # сторож палитры итоговой текстуры (T-20261121-174/1): малиновая заглушка по ПЛОЩАДИ, допуск = порог + цвет на фото, нет текстуры → не измерено; без id товаров
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_tone_report.py   # отчёт о тоне по шагам покраски (T-99/7 26.11): L/C/h после 06/Ш4а/owner/зерна/gutter/07/шва/08, extra.tone в check.json, порогов нет, код выхода 0; сверка с таблицей на реальных столах — только если прогон лежит на диске
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_run_all.py   # обвязка сквозного прогона 01→09 (T-20261121-169/4): порядок, гейт (отказ/нет этапа блокирует зависимых, мягкое — нет), пропуск готового, повтор шага, азимут камеры только при passed 4, настоящие правила целы (Pillow; этапы — фейковые команды); T-99/7: шаги Ш4а→owner→зерно→gutter этапа 06 — порядок руки A, выключатели enabled_by (в т.ч. вложенный dilate.uv_gutter_px), выкл = нет шага и нет файлов, --card/card.json, abstain_is_stop
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_circle_origin.py   # проверка происхождения входа перед кругом покраски (T-20261127-175/10): форма без записи/со старой версией цепочки → отказ, карточка 07 ≠ каталогу → отказ, роль без типа → отказ, профиль правил сменился в прогоне → отказ, обход только ключом с причиной (в журнал); тот же job, что test_paint_run_all
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_stops.py   # остановки товара с номером причины (T-20261127-175/11): справочник, журнал прогона, сводка новых причин на 10 товаров, хеш справочника, кругов с обходом; старые прогоны с pakardev в CI нет — пропуск
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_run_all_card.py   # сторож карточки в рецепте покраски (T-20261127-174/2): шаг, чей скрипт принимает --card/--card-json/--product-json, получает её в paint-run-all.json (иначе красный); 07 с карточкой — тип найден вместо no_type; тот же job и окружение, что test_paint_run_all.py
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_rules_label.py   # метка набора правил в check.json/run_all.json и разница пробы с основной копией списком ключей (T-20261127-175/12): формат и комментарии метку не двигают, значение/ключ/файл/env — двигают, объявленные флаги пробы разрешены, прочие — «не объявлено»
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_surface_checks.py   # мерки паспорта нового конвейера (T-20261123-19/1): верх меша ↔ верх на фото, затёк цвета между группами, пустая плоскость ≈128, «светлее фото»; синтетические столы, ID товаров нет, класс каталога — только подсказка (role_mismatch не в гейте)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_winding.py   # мерка 09 «обход граней согласован + объём наружу» (T-20261123-42): куб с вывернутой гранью и наизнанку, склейка швов, судья и реестр решений
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_decisions.py   # реестр решений и 4 состояния pass/fail/uncertain/not_applicable (T-20261123-19/1): пустое значение ≠ «прошло», нет check.json → uncertain, новые решения в тени
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_paint_frame_gate.py   # ворота кадра страницы как решение этапа 9 (T-20261123-25/1): ΔE/ΔC «с материалом» против «как сейчас», пороги только в material-recipes.json#frame_gate; pass/fail/uncertain на синтетике и на кадрах реального товара (фикстура), ID товаров нет
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_recolor_window.py   # путь перекраски на живое (T-20261119-03/2): проверки pre, окно без волны (занято/волна посреди/шаг упал), бэкап, выкладка, recolor_rollback.sh в сухом прогоне (нужны numpy, bash)
+      - if: matrix.part == 1
+        run: python3 tools/assets/tests/test_material_class.py   # классы материала мебели для рендера: характеристики → название → роль, отрицания, общее «ткань», части; результат собран по этим правилам (T-20261117-14)
+      - if: matrix.part == 1
+        run: python3 tools/assets/tests/test_material_parts.py   # маска частей мебели: ножки отдельно от обивки по геометрии, неуверенность — без слоя; результат собран по этим правилам (T-20261117-14/3)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_loop5.py   # круг «на 5»: деление товаров по нодам, команды stage_trial, вход «до», страница до|после; без сети и платного (T-20261123-29/1)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_material_stage.py   # этап 08 «материал»: класс части → PBR-рецепт, запекание в UV общего листа, GLB с sheen/transmission; цвет и форма не тронуты (T-20261121-170/1)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_glass_finish.py   # вид и тон стекла: каталог → класс glass/glass_frosted и тон рецепта, сверка с фото, запекание только под тоном (T-20261121-169/9)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_sheen_tint.py   # цвет sheen ткани = сила × цвет ткани (серость тёмного бархата): серый при on=false, floor, цвет и форма байт в байт (T-20261121-169)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_part_photo.py   # цвет части с фото (этап 6): ворота камеры, отступ от стыка, блики, «мало пикселей — нет данных», холостой прогон байт в байт, применение только в острове своей части (T-20261121-169/9в ❷)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_vote.py   # части меша по кадрам облёта: области кадров с разными номерами сливаются в одну часть, невиденные грани берут соседей, мелкие части уходят в соседей, ножки геометрии дают роль, пустой результат не проходит (T-20261120-169; нужны numpy, scipy)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_sam_run.py   # этап 3 «части меша» целиком на синтетическом столе, SAM и Blender подменены (T-20261127-163/4): сбой блока (доводка/цвет/роли/геометрия/цвет граней) = отказ с причиной, parts.npz/json только у прошедшего, устаревшие стираются, порядок граней Blender ↔ меш — по отпечаткам, дубли не по схеме TRELLIS / несколько объектов / нет отпечатков = отказ (нужны numpy, scipy, pillow, trimesh)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_features.py   # роли частей меша = каналы материала каталога: признаки по площади, опора касается пола и корпуса, ручка/фасад без фронта камеры — unknown, люстра без каналов — unknown, цвет в правила не входит, ID товаров в правилах нет (T-20261120-169/3; нужны numpy, scipy)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_names_roles.py   # мост «название части PartLLM → роль» (T-20261123-17/2): таблица rules/part-llm-roles.json целая (роли из словаря, unknown с причиной, ID нет), имя — кандидат, роль ставит геометрия (ножка без опоры/плита «Leg» → unknown:name_geometry, пустое имя → no_name), канал каталога обязателен, режим dry оставляет parts.json как был, on пишет поля роли
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_role_regions.py   # роли по областям слитой части корпусной (T-20261124-64, Ш1): панели и стороны из ref_zone, фасад по геометрии (камера лишь подтверждает), бок/зад отдельными ролями, стол и мелкие части не режем, unknown числом, ID в коде нет
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_role_cleanup.py   # чистка меток ролей до покраски + три мерки границ (T-20261124-64, Ш1): острова вливаются, зубцы сглаживаются по пологим рёбрам, острые рёбра и ручки не трогаем, ID в коде нет
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_parts_role_planes.py   # граница частей плоскостью (T-20261124-64): склейка копланарных граней, снап ролей к плоскости, keep/unknown не трогаем, ID в коде нет
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_three_layers.py  # три слоя граней (T-20261121-181/Ш4): ориентация нормалей по островам, дыры узора, зоны по заплаткам, затравка слоя материала с цветовым барьером, зона не утекает на смежные детали (нужны numpy, scipy, trimesh)
+      - if: matrix.part == 2
+        run: python3 tools/assets/tests/test_brick_ids.py   # карта «номер кирпича» для разнотона кладки: шов 0, кирпич через край тайла — один номер (T-20261117-16/2)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_texture_guard.py  # битая текстура лёгкой копии (gltfpack «ERR/» при квоте /tmp) — перепаковка без KTX2 или копию не пишем (T-20261107-15)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_material.py   # лёгкая копия сайта сохраняет материал источника: карты metallicRoughness/sheen/transmission и расширения на месте, индексы целы, сторона и вес по rules/rt-weight.json:material, лестница «сперва карты, потом цвет», отпечаток с меткой карт только у моделей с картами (T-20261123-10)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_weight.py   # П-4: порог веса лёгкой копии ТОЛЬКО в rules/rt-weight.json, лестница 1024 → 512 → упрощение → отказ с причиной, рабочие файлы убраны, publish_rt.sh читает порог из правила (T-20261120-150/1, план painted-to-rt-01)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_normals.py   # T-64/3: нормали лёгкой копии только у копий реже порога граней (rules/rt-weight.json:normals), решение по граням шага лестницы, порога в коде нет
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_painted_binding.py  # крашеная модель: склад (model.glb + manifest), стратегия данными, победитель у SKU только с guard=pass и без отказа по весу, без mtime (T-20261120-150/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_browser_sheet.py   # лист из кадров браузера: размер, полоса, порядок, ключ ответа (demo-10)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_available_room_catalog.py   # наличие товара = products ИЛИ room_catalog: кровать банка только в room_catalog остаётся, missing_runs>0 и gone в products снимаются (T-20261209-04)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_catalog_media_names.py   # банк берёт название из каталога вместе с фото и ссылкой: переименование магазином не расходится по копиям (T-20261119-07/5 п.1)
+      - if: matrix.part == 2
+        run: python tools/scout/names_drift.py --selftest   # сторож названий: sid с разными названиями в банках и каталоге, вывод «переименование / не проверить / подозрение» (T-20261119-07/5 п.5)
+      - if: matrix.part == 2
+        run: python tools/scout/render_snapshot.py --selftest   # снимок расстановки для рендера «Сделать фото»: версия, хеш после канонизации, отказы до постановки с парой RU/EN (T-20261117-19)
+      - if: matrix.part == 2
+        run: python tools/scout/render_jobs.py --selftest   # очередь рендера: один хеш — одно задание, кэш, пределы до постановки, ETA-диапазон, переживает перезапуск (T-20261117-19)
+      - if: matrix.part == 2
+        run: python tools/scout/post_stall.py --selftest   # сторож зависших POST: параллельные заказы друг другу не мешают, стеки один раз (T-20261118-10/9)
+      - if: matrix.part == 2
+        run: python tools/scout/render_exec.py --selftest   # исполнители рендера: ключ кэша по версиям, таймаут шага, запасной путь (T-20261117-19)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_improve_render_source.py   # «Улучшить» из рендера: только доводка света и фактуры — мебель, цвет, состав как есть; нет гайда стиля и листа эталонов; живое фото прежним путём (T-20261117-19/2)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_scene3d_cache_trim.py   # потолок кэша GLB не стирает меши текущего кадра (T-20261117-19/3)
+      - if: matrix.part == 2
+        run: python tools/scout/cycles_probe/read_guard.py   # сторож чтений Python-выгрузчика: чтения пишутся, сеть запрещена, нарушение остаётся в reads-py.json (T-20261118-04/17/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_input.py   # ключ кадра по комнате (room-frame/v2): правка поля комнаты — её ключи, файла — его потребители, лишние файлы и правила экрана — никого, программа и пресет — всех; сторож чтений дампера; заготовка после выкладки правил экрана не пересчитывает ничего (T-20261118-04/16/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_clore_rules.py   # гонка Salad/Clore, аренда, потолки и захват заданий; выключатель выкл
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_clore_worker.py   # захват задания по площадкам: воркер берёт только свой файл
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_clore_hands.py   # руки Clore и отметка контроллера на подменных API и ssh; выключатель выкл — ни одного обращения
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_tour_room_dress.py   # комнате тура перед снимком — проёмы, отделка и светильник, как у /demo
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_live_cam_exec.py   # камера с экрана доходит до Blender строкой, кадр один, аргумент проходит проверку машины
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_scene_items_guard.py   # модель из галереи берётся; предмета нет в сцене — фото не снимаем и называем его
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_live_cam_snapshot.py   # заказ фото «как на экране»: live_cam — один кадр C1, в отпечатке, плохая камера — отказ (T-20261214)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_mesh_cache_refresh.py   # кэш мешей службы берёт новую модель из галереи
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_export_hermetic.py   # герметичный выгрузчик только со сторожем чтений; путь к мешу под сторожем чист (авария 14.12)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_tint.py   # цвет рендера как в живой 3D: подкраска товара доходит до сцены, пресет — тон Neutral и небо (T-20261117-23)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_match_luma.py   # нормировка яркости ответа «Улучшить» по входному рендеру (T-20261118-01/3)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_tame_new_light.py   # приглушение «солнечных пятен» ответа «Улучшить» (T-20261118-05)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_light_shoulder.py   # плечо светов рендера: функция и числа пресета = data/flat3d/light-rules.json (T-20261118-08/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_frame_black_ceiling.py   # чёрный потолок в кадре — брак сторожа (по самому кадру), ворота публикации не пропускают
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_ceiling_seen.py   # потолок в кадре не чёрный: камерному лучу цвет паспорта (--ceil-seen), свету комнаты не прибавляет (T-20261209-04 п.3; разбор исходника, Blender не нужен)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_light_metrics.py   # мерка пересвета кадра (T-20261118-08/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_export_tex_memo.py   # выгрузка сцены: памятка по картинкам мешей даёт те же имена/файлы PNG, что прежний путь (T-20261118-10/1)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_export_npz_cache.py   # выгрузка сцены: кэш сжатых мешей — те же байты, что прямая запись, повтор без сжатия (T-20261118-10/2)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_export_server_cache.py   # постоянный процесс выгрузки: кэш мешей держит используемое, убирает неиспользуемое и собирает мусор (T-20261118-10/2)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_load_parts_nocopy.py   # разбор GLB без глубокой копии: те же вершины/грани/UV/пиксели (T-20261118-10/3)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_texwarm.py   # заготовка текстур мешей: те же файлы кэша, что у заказа, повтор без кодирования (T-20261118-10/3)
+      - if: matrix.part == 2
+        run: node tools/scout/cycles_probe/test_file_sig.mjs   # подпись файла меша дампера: utime не меняет, замена файла меняет (T-20261118-10/5)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_hotwarm.py   # прогрев мешей в простое: список горячих, уступка заказу, потолок памяти (T-20261118-10/5)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_render_cycles_service.py   # HTTP сервиса: заказ → опрос → два кадра, отказы 404/409/422/503+Retry-After, тур только с внутренним ключом, проход прод → DEV, «Улучшить из рендера» (T-20261117-19)
+      - if: matrix.part == 2
+        run: python tools/scout/cycles_probe/test_frame_qa.py   # сторож кадров Cycles: классы слотов, оценка кадра, предпроверка (в т.ч. шторы/карниз/радиаторы оболочки), осколки внутри маски ковра (T-20261118-03/1–4)
+      - if: matrix.part == 2
+        run: python tools/scout/render_gpu/tests_render_executor.py   # исполнитель salad-gpu, воркер машины и протокол заданий без сети; срок ожидания подогрева в очереди тяжёлых прогонов (T-20261204-29)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_bench_run_stop.py   # стоп группы Salad: группы нет (404) = остановлено, ответ без состояния не роняет драйвер; не-200 ждёт и по сроку честно «не подтверждено» (T-20261213-noch-k1)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_render_machine.py   # контроллер машины рендера, деньги: потолок, отказ без места на приёмнике (stop_sink), прогрев, простой, откат; резерв места сверен с приёмником (T-20261210-p-demofoto)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_render_gate.py   # ворота сторожа кадров: брак предпроверки — заказ не рендерится, кадровый брак — не публикуется и не в кэш, MAIN_NOT_VISIBLE/«вплотную» не блокируют, RENDER_QA_GATE=0 — прежнее, повтор того же ключа без рендера, заготовка не зацикливается (T-20261118-03/7)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_render_prewarm.py   # очередь рендера: заготовки мимо пределов покупателя, дополнительные потоки берут только заготовки (R8, T-20261118-22/4), заготовка витрины
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_log_stamp.py   # журнал сервиса кадров: у каждой строки ISO-время и [задание|тур], в т.ч. вывод дочерних процессов; LOG_STAMP=0 — прежний (T-20261118-22/8)
+      - if: matrix.part == 3
+        run: python tools/scout/tour_timing.py --selftest   # разбор времени тура по журналам: взятие → v1 → v2 → v3 → первый → последний кадр (T-20261118-22/8)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_render_tour.py   # фото тура: крючки воркера, заготовки по версиям, порядок по кругам комнат (первый кадр каждой комнаты раньше; набор и число кадров те же — деньги не растут), отказ одного варианта не валит остальные (T-20261118-22/3)
+      - if: matrix.part == 3
+        run: python tools/scout/render_gpu/tests_qa_night.py   # ночной шаг сторожа без рендера: вердикты, брак по классам, потолок времени, память результатов, журнал (T-20261118-03/8)
+      - if: matrix.part == 3
+        run: python tools/scout/cycles_probe/test_rug_silhouette.py   # маска ковра: внутренние дыры — ковёр, эрозия только по внешнему контуру (светлый ковёр не крошится на осколки, T-20261118-03/3)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_render_bundle_guard.py -q -p no:cacheprovider   # пакет задания GPU везёт всё, что импортирует render_cycles.py, и данные/файлы дампа, которые читают они и сторож кадров (T-20261118-03/4)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_registry_protect.py   # реестр кадров не выкидывает кадры главной из списка прогрева (×3 вариантов, 5 ночей), счётчики shots-trim.json, _registry_add целиком; здесь — draft_service тянет planner+numpy+PIL (T-20261107-17)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_draft_trial.py -q -p no:cacheprovider   # фото тура пробы в сервисе кадров: суточный предел задания, только по кадрам 3D, фото товаров из каталога по модели, без реестра и без запасного рендера (T-20261109-34)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_trial_hero.py  # AI-кадр пробы агента: плашка на картинке, отказ без оплаты при промпте «два вида», бюджет 60 с (T-20261109-13)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_improve_sheet.py   # без листа товаров платного улучшения нет (422), замена товара — новый SKU в листе (T-20261106-88)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_contracts_fuse.py   # шаги банка не молчат (WARN при отказе предохранителя), пара кресел — одна модель (conv-12)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_refresh_db_wait.py   # `STEP_DB_WAIT=<с> step …`: перед шагом ждём `select 1` (price_truth, pool_photos после stock_check): ответила сразу — без WARN, поднялась позже — WARN:db_wait, не дождались — шаг не запускается, rc=75 и понятная причина вместо FATAL, переменная не прилипает (T-20261112-56/5, stock-check-fix-01)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_refresh_digest.py   # утренняя сводка ночного прогона не уходит пустой: порванная буква WARN, сломанный вход — громко (T-20261104-11)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_alert_retry.py   # alert.sh повторяет отправку в TG (обрывы связи), 4xx без повтора, длинное — частями, токен не в журналах (урок 551, T-20261105-31)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_photo_replace.py   # предмет варианта без скачанной картинки → ближайший из ленты с картинкой (тот же стиль/роль/форма, габариты в допуске, ковёр не короче дивана), иначе остаётся плашка (T-20261119-115/3)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_soft.py   # (нужен planner: draft_render) мягкое (подушки, шторы, плед) — в списке и в «Улучшить фото», не в 3D и без мешей (demo-24)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_decor_dims.py   # (нужен planner) настольный декор: правило размеров по типу — только высота не идёт в цену и в замены
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_price_segments.py   # (нужен planner) ценовые ступени роли в /demo: правило границ (0<B1<B2, local только при N≥30), штамп price_segment в лентах, выбор каталога комнат по ступеням, диапазоны для страницы (T-20261118-61/3)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_photo_set_roles.py   # (нужен planner: draft_render → planner.scene; здесь, не в scout-orient — T-20261113-18) задание фото по составу набора: шторы/подушки/плед/люстра — «оставь купленное» или «дорисуй», по комнате; без состава — прежний текст (П1.50)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_wall_art.py -q -p no:cacheprovider   # картины над мебелью: подбор 1–2 по доле ширины опоры и потолку, декор и ленты, обрезка белого поля, вазы на столике не снимаются (T-20261112-26)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_bedroom.py   # (солвер спальни — shapely из planner) спальни витрины: банк → варианты с комнатой, флаг только у сборки рядом, ленты (onb-07)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_lamp_rules.py -q -p no:cacheprovider   # (солвер спальни — shapely из planner) лампа спальни: полоса от 33 см, своя с моделью раньше чужой, лампа без годной модели → ячейка ждёт и встаёт в спрос мешей один раз на товар (T-20261117-13, T-20261118-04/4)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_compose_bedroom_groups.py -q -p no:cacheprovider   # сторож набора спальни: группы ступеней, лампа на тумбе или причина в gaps (T-20261120-118)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_curtain_rules.py -q -p no:cacheprovider   # (солвер спальни) шторы спальни: deny по стилю (рулонные лофта можно), запас соседа, рулонные по окну, тёмные шторы лофта первыми (T-20261120-163)
+      - if: matrix.part == 3
+        run: python tools/scout/bed_headboard.py --selftest && python tools/scout/tests/test_bed_headboard.py   # кровать боком: изголовье по геометрии в каскаде (доворот / блок orientation_mismatch), сторож решений, одна проба на размер и низкие рамы под окном (T-20261110-20/3)
+      - if: matrix.part == 3
+        run: python tools/scout/bed_headboard_fringe.py --selftest && python tools/scout/tests/test_bed_headboard_fringe.py   # сторож bed_headboard_fringe (observe, T-20261119-106/П1.98): ровная светлая полоса — нет флага, рваная — флаг, нет эталона — not_applicable, пороги в одном словаре, ID товаров нет (numpy; trimesh нужен только для GLB)
+      - if: matrix.part == 3
+        run: python tools/scout/mesh_type_passports.py --selftest && python tools/scout/passport_measure.py --selftest && python tools/scout/cutout_guards.py --selftest && python tools/scout/passport_shadow.py --selftest   # паспорта типов, фаза 1 «тень» (T-20261120-151/6): реестр и схема, замеры К1/К3 (cv2+scipy выше), политика сторожей, состояние прохода
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_mesh_type_passports.py   # паспорта типов: золото К1 (131) и К3 (89) по ИСХОДУ каждого случая; chain_flags реестра = наборы ролей кода; (а) сбой тени ≠ сбой вырезки; (б) битый реестр/нет таблицы — очередь, ключи заданий, экспорт Salad без изменений; (в) crop_box = trim_alpha; (г) object_xy не двигает потребителей; (д)/(д2) проход --shadow-backfill: не пишет оценки и кэш, отравленные строки, карантин, обрыв, таймаут, бюджет; (е) salad/ не тронут. `preprocess` (torch) подменён заглушкой внутри теста (T-20261120-151/6)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_rule_record.py   # общий помощник записи правила в check.json (extra.rules[]: тип и digest из паспорта, воздержание с причиной; T-20261123-48/3)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_rule_registry_audit.py   # реестр правил (T-20261123-48): active без кода/теста/CI и битые ссылки — красный; классы вывода
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_rule_switch_guard.py   # сторож выключателей (T-20261127-173/2): новый выключатель без записи в реестре/списке настроек — красный; счётчик вне обоих только убывает
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_heavy_slot_guard.py   # сторож очереди (T-20261127-175/demo-live-slot): крон-шаг с браузером мимо heavy-slot — красный с именем шага; сломанная проверка — код ≠0 с причиной; demo_live при «не дождался» (124) — красный с причиной
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_rules_guard.py   # страж правил (T-20261127-175/3): строка «просрочено / вне реестра / без разбора / на удаление», Telegram не ноль дольше порога, напоминания о сроке за 3 и 1 день; счёт сроков = счёт аудита реестра
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_merka_reglamenta.py   # мерка регламента числами (T-20261127-175 (Б)): шесть строк со знаменателем, «источник сломан» (нет реестра/журнала, битый журнал/счётчик) — строка говорит причину и код 3, «нет источника» (строка 6) — не ноль и код 0, счёт сроков = счёт аудита реестра, команда только читает; без ~/remlab-logs и с пустым HOME
+      - if: matrix.part == 3
+        run: python tools/ops/rule_switch_guard.py --check   # выключатели правил покраски/конвейера — в реестре или в списке «обычных настроек» (switch-settings.json); порог switch-guard-threshold.json только вниз
+      - if: matrix.part == 3
+        run: python tools/ops/heavy_slot_guard.py   # крон-шаги (refresh_daily, infra/dev/crontab) с playwright/chromium — только через heavy-slot (T-20261127-175/demo-live-slot); исключения «ДОЛГ» с причиной — tools/scout/rules/heavy-slot-guard.json
+      - if: matrix.part == 3
+        run: python tools/ops/rule_registry_audit.py --check --strict-types --base HEAD^1   # (T-20261127-173/1: срок вышел — ошибка; перенос — один раз с причиной, база HEAD^1 = прежний реестр) автосверка rule-registry.json с репозиторием (consumer, тест в ci.yml, runtime=enforce у active); «тип без политики» — справочно до А1 р.6
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_paid_switches.py -q -p no:cacheprovider   # платные включатели (T-20261128 prewarm): список rules/paid-switches.json — в коде каждой переменной умолчание «выкл», включает ровно «1», юнит службы включает явно; ± контроль (умолчание «1» или форма != «0» — красный); заготовка кадров и гасилка тура по умолчанию не запускаются
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_bundle.py -q -p no:cacheprovider  # проба агента: данные страницы /demo под загруженный план — пустые комнаты, сцена, отказы; образец для контракта TS (T-20261109-21)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_room.py -q -p no:cacheprovider  # комната /try: кадр комнаты, ядро, проёмы; косые стены А1 (T-20261130-kosye-steny-3d): прямые комнаты побайтно по-старому, косая — ядро в настоящем контуре вместо отказа contour_distorted, выключатель true_contour; файла раньше не было в CI
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_opus_mebel_tur.py -q -p no:cacheprovider  # тур этажей: мебель по ответу нейросети — место и размер как в ответе, модель или коробка, одна модель на вид без модели (T-20261208-41)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_opus_dveri.py -q -p no:cacheprovider  # тур этажей: мебель не загораживает двери — зона (полоса 80 см + дуга створки), уменьшить → сдвинуть → убрать с записью, выключатель dveri_ne_zagorazhivat (ночь 09→10.12, Н5)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_walls.py -q -p no:cacheprovider  # толщина стен «как у нейросети» (А3, T-20261130-kosye-steny-3d, R-TRY-TOLSHCHINA-STEN): порядок источников толщины, грань на t/2, площадь = area_flag.net_detail, острый стык без шипа, концы не сошлись → запасной способ, ВЫКЛ — кадр как был, оси стен в результате переходника
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_reissue.py -q -p no:cacheprovider  # перевыпуск тура «как есть» (T-20261110-05) и доклейка осей стен старым турам (T-20261201-telo-dokleit-osi, R-TRY-DOKLEIT-OSI): меняется только кадр косых комнат, прямые побайтно прежние и при ВКЛ inner_floor (сторож osi_guard), косая с мебелью — по осям
+      - if: matrix.part == 3
+        run: python tools/scout/product_names.py --selftest   # одно название у товара: единое правило витрина/туры, финальный проход, сторож «витрина = туры» (T-20261119-97, П1.92)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_cams_par.py -q -p no:cacheprovider   # пары ракурсов: подбор кусками, перенос из прежней собранной версии не теряет пары и cams_shared (T-20261118-22/1)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_rules_one.py -q -p no:cacheprovider   # один набор правил для /demo и загруженного плана: подкраска/разворот/подвесная/плоскость/семья цветов, предмет решателя спальни, предпроверка тура не строже движка на flat215 и планах из объявлений (T-20261112-96, TG 940/942)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_room_distinct.py   # две комнаты одного типа и стиля — разные товары: лучший без повтора, пара тумб — пара, пул исчерпан — dup (WARN demo_room_dup), порядок — реестр (bedroom-distinct-01, T-20261107-32)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_room_golden.py && python tools/scout/tests/test_demo_room.py   # общее ядро витрины комнаты: спальня побайтно по эталону до переноса (33 сценария); прихожая — контур, зеркало на стене (elev), ведущие ANY/ALL и пары из профиля, зеркало без модели в ленте (hall-demo-01 этап 3, T-20261106-98)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_room_build.py   # сборка витрины комнат по записи (без базы): данные спальни побайтно с main до этапа 4 (эталон в CI), «спальни выкл» / «только прихожая»; прихожая — 5 вариантов, HARD 0, метка «нет модели», отказ HALL_MESH_GATE=0 у папки витрины (hall-demo-01 этап 4, T-20261107-05)
+      - if: matrix.part == 3
+        run: python tools/scout/room_candidate.py --selftest && python tools/scout/compose_hall.py --selftest && python tools/scout/room_coverage.py --selftest && python tools/scout/tests/test_compose_atomic.py   # сборщики спальни и прихожей: кандидат — после проверки и атомарно, отказ — код 1 и прежний цел; прихожая — id от ячейки и матрица; правило ядра спальни — стиль без ядра пропущен (WARN), стиль живого банка — FAIL (room-bank-nightly-04, T-20261106-89)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_style_color.py   # цвет по стилю и роли: изумрудная кровать минимализма — не кандидат, ярус цвета раньше меша (спальня, прихожая), квота мешей не считает forbidden (style-color-01, T-20261107-12)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_living_color.py   # цвет в гостиной: стеллаж «Кейн серо-зелёный» минимализма не берётся и в витрине заменяется, «Марти-2 олива» джапанди ниже графитового (пара — одной заменой), 4 остальных варианта по цвету не меняются, лента — forbidden снимает стиль, discouraged в конец (style-color-01 шаг 2а, T-20261107-25/2)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_en_roles.py   # EN-страница витрины: роли спальни и прихожей переведены (по профилям комнат, T-20261106-77 Д6)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_names_en.py   # английские названия товаров: 0 кириллицы, обычное слово — словарём, не транслитом; ручной перевод с транслитом знакомого слова не берётся (T-20261112-116, TG 1337/1341)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_swatch.py   # кружок цвета — тон ткани без фона и теней, светлое не серит (demo-28)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_style_fallback.py   # комната без выбранного стиля — молча похожий вариант: карта замен (соседи → палитра → вкладки), неоклассика только в гостиной (style-fallback-01, T-20261107-23)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_wall_plane.py   # (trimesh — scene_mesh → mesh_render; в planner его нет) (нужен planner: draft_render) зеркало прихожей на серверном кадре — плоскость на стене по стене/развороту/высоте солвера, не clay и не меш, закрывается мебелью (T-20261106-73)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_scene3d_nopreview.py   # выгрузка сцены без рисования превью (T-20261118-09/1): отбор, коллизии, записчики те же (нужен planner: draft_render; trimesh — scene_mesh)
 
       # декор по камере (tools/assets/cam_decor): раньше в CI не гонялся (T-20261130-r1-ci-bystree)
-      - run: python tools/assets/tests/test_cam_decor.py
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_cam_decor.py
 
   ops:
     # ops: инструменты обвязки (tools/ops, tokeny, линты плана и брифов)
@@ -710,6 +874,10 @@ jobs:
     # Контракт ориентаций мешей (ADR-0129/0131): процедурная фикстура, знаки замером —
     # регресс конвенции ловится до мерджа, а не на кривой сцене.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
+      matrix:
+        part: [1, 2, 3]   # шаги job — три непрерывные части, границы по замеренным секундам; сторож — tools/ops/tests/test_ci_chasti.py
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -718,125 +886,233 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-ci-scout-orient.txt
       - run: pip install -r requirements-ci-scout-orient.txt   # один набор на job вместо десятков `pip install` по шагам (T-20261212-testy-vse)
-      - run: python tools/scout/orient_selftest.py
-      - run: python tools/scout/orient_policy.py --selftest   # разворот: публикуются только решённые, cabinet_* не «уверенный» в серверном кадре (T-20261105-56)
-      - run: python tools/scout/tests/test_orient_role_policy.py   # перерешение при смене роли в обе стороны, человек не перерешается, роль каталога главнее mesh_demand, тень без записи в БД (T-20261105-56/5)
-      - run: python tools/scout/opening_ir.py --selftest   # проёмы кадра из общего описания (demo-04)
-      - run: python tools/scout/mesh_dark.py --selftest    # модель темнее товара — признак карантина (demo-05)
-      - run: python tools/scout/mesh_color_check.py --selftest   # сторож «меш не того цвета»: видимый цвет (модель × подкраска сцены) против фото, порог p99 из правил, вердикт про этот ассет (T-20261107-14/2)
+      - if: matrix.part == 1
+        run: python tools/scout/orient_selftest.py
+      - if: matrix.part == 1
+        run: python tools/scout/orient_policy.py --selftest   # разворот: публикуются только решённые, cabinet_* не «уверенный» в серверном кадре (T-20261105-56)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_orient_role_policy.py   # перерешение при смене роли в обе стороны, человек не перерешается, роль каталога главнее mesh_demand, тень без записи в БД (T-20261105-56/5)
+      - if: matrix.part == 1
+        run: python tools/scout/opening_ir.py --selftest   # проёмы кадра из общего описания (demo-04)
+      - if: matrix.part == 1
+        run: python tools/scout/mesh_dark.py --selftest    # модель темнее товара — признак карантина (demo-05)
+      - if: matrix.part == 1
+        run: python tools/scout/mesh_color_check.py --selftest   # сторож «меш не того цвета»: видимый цвет (модель × подкраска сцены) против фото, порог p99 из правил, вердикт про этот ассет (T-20261107-14/2)
       # серая крышка (T-20261118-04/12): детектор по верхней поверхности (синтетические коробки, без БД и без ~), карантин-причина grey_top и защита болванок, приёмка кладёт поле в verdict.json
-      - run: python tools/scout/mesh_grey_top.py --selftest
-      - run: python tools/scout/mesh_quarantine.py --selftest
-      - run: python tools/scout/tests/test_grey_soft.py   # серая крышка — МЯГКИЙ карантин по всем мешам детектора (owner+sha), статус ревизии не меняется, auto_release не блокирует, удержание болванок от прополки (T-20261119-101/3)
-      - run: python tools/scout/tests/test_mesh_quarantine_manual.py   # ручная строка карантина --manual (T-20261127-175/brovis): пишется с glb_sha16 и причиной, повтор не дублирует, нет причины/модели/БД → код ≠ 0, hard_sql её вычитает; отрицательный контроль (строку убрали → товар вернулся; запись молча не легла → отказ)
-      - run: python tools/scout/salad/tests_accept_finish.py
-      - run: python tools/scout/form_flat.py --selftest
-      - run: python tools/scout/tests/test_family_colour_feed.py   # (shapely — trial_demo → trial_room; в scout-orient его нет, CI красный с 2cd4032b) вариант семьи на чужой модели другого цвета не идёт в «Заменить» /demo и тура: подкраска от модели, строгий порог, отметка без замера, свой меш в спрос («Латте» зелёная, T-20261112-89)
-      - run: python tools/scout/salad/tests_alien_debris.py   # пометка обломков меша: GLB (Scene) и Trimesh судятся без ошибки, ALIEN_CUT=0 файл не трогает (T-20261106-85/3; scipy — trimesh.split делит меш на тела через него, в образе воркера он есть)
-      - run: python tools/scout/salad/tests_edge_halo.py   # чистка светлого ореола у кромки вырезки и сторож (T-20261119-99, «ушки» над спинкой): общая чистка по цвету края, светлый товар/ножки/кант целы; тест defringe — пропуск, если нет torch
-      - run: python tools/scout/salad/tests_edge_gap.py   # щели 1–2 px у кромки маски (светлое на белом, «пунктир»): закрываются только у внешней кромки; просвет от 3 px, внутренние дырки и точки вне кромки целы; выключатель CUTOUT_EDGE_GAP_PX=0 (T-20261119-104/2)
-      - run: python tools/scout/salad/tests_cutout_one.py   # единый модуль вырезки (T-20261127-175/9): цепочка побайтно равна эталону старого кода на замороженных фото (комод, комод на сером фоне, стол, шкаф), cutout_sync зовёт модуль, два шага старой цепочки — за флагом и выключены по умолчанию, метка происхождения входа формы (inputs.json и текстовый блок PNG)
-      - run: python tools/scout/salad/divan_alpha.py --selftest && python tools/scout/tests/test_divan_alpha.py   # «готовая альфа магазина» divan.ru (plans/divan-mcp-01.md ф.2): правило ВЫКЛ по умолчанию, PNG вместо сети только для вырезки, тень снята порогом, метка divan-mcp-alpha без записи в cutout-mask-sources.json вход формы не пускает, cutout_sync.one подключён
-      - run: python tools/scout/tests/test_cut_checks.py   # автопроверки вырезки (T-20261208-36): плоские сплошные (ковёр, зеркало, картина) достраиваются по силуэту фото, тень не прирастает, метка не расходится; поводы «на глаз» (просветы, куски, край кадра); выключатели rules/cut-checks.json по умолчанию ВЫКЛ
-      - run: python tools/scout/tests/test_rug_mask.py   # маска ковра по фото магазина (T-20261211-kovry, TG 5131): светлый рисунок у края не съедается, дыр внутри контура нет, форма (прямоугольный/круглый/фигурный), сторож, цвета с фото
-      - run: python tools/scout/tests/test_floor_shadow.py   # «состав» (T-20261208-38): тень на полу внутри вырезки уходит, рейка дивана цела, без тени — байт-в-байт
-      - run: python tools/scout/tests/test_edge_keep.py   # кромка (T-20261208-42): белая ножка на белом снова целая, светлая кайма у тёмной вещи остаётся снятой, нечего вернуть — байт-в-байт
-      - run: python tools/scout/salad/tests_mask_cache.py   # хранилище сырых масок (маска видеокарты T-20261208-42; кэш на ЦП убран 17.12.2026, Z26 п.36): ключ, битый файл, атомарность, потолок, мало места, вход формы, метка; у каждого −контроль + хранилище масок с видеокарты (T-20261208-42): свой ключ и папка, выключено по умолчанию, метка источника и допущенные из json, импорт только с совпавшими весами fp32
-      - run: python tools/scout/salad/tests_studio_bg.py   # «известный студийный фон»: белый щит на белом возвращается, крупа у тонкой трубки уходит, тень у низа не добавляется, белый товар/неровный фон — правило не трогает, щели с фоном не склеиваются; выключатель CUTOUT_STUDIO_BG=0 (T-20261119-104/5)
-      - run: python tools/scout/salad/tests_body_holes.py  # дыры внутри тела корпусной мебели (светлые фасады «как фон»): замкнутая дыра комода/тумбы/пуфа возвращается, просвет стула/стеллажа/стола и вырез к внешнему фону — нет; порог и выключатель CUTOUT_BODY_HOLE_MAX_SHARE=0 (T-20261119-104/3)
-      - run: python tools/scout/salad/tests_paint_knobs.py   # опытные ручки покраски: без ручек в задании апстрим не тронут (CAL выключен по умолчанию), _mv_cal — светлота видов по участкам, опора участка и сторож цветности (T-20261112-49)
-      - run: python tools/scout/salad/tests_gasit_tolko_svoyo.py   # --stop-only гасит только свою группу: занятую другим и названную в --reuse после отказа не трогает (урок 1361)
-      - run: python tools/scout/salad/tests_view_guard.py   # сторож пустых видов покраски: вид, который сеть отдала серым внутри силуэта, не идёт в bake (альбедо и MR), остальные целы; _view_guard 0 выключает (T-20261118-04/13)
-      - run: python tools/scout/salad/tests_image_append.py   # тонкий слой в реестре и образ под Clore: только /opt/clore, ключей в репо нет, основа = shag_gen.IMAGE (T-20261213-clore)
-      - run: python tools/scout/salad/tests_kit_loop.py   # цикл заданий run_probe: 429 «занят» — не провал, --job-min 0 = до потолка, ход задания из /health (дефекты p4 21.11)
-      - run: python tools/scout/salad/tests_kit_warm.py   # тёплая нода (T-20261123-34): --keep-warm — нода остаётся между прогонами, подхват без создания/старта, мало жизни/чужой образ/нет экземпляра, при отказах гасится, замок, IDLE_S/MAX_LIFETIME_S в теле группы
-      - run: python tools/scout/runpod/ultratex/tests_salad_trial.py   # драйвер пробы UltraTex на Salad поверх общего ядра: POST без ответа и 503/524 шлюза (паузы, повтор, requeue_max), ходы задания (T-220/1: был вне CI, красный на main незаметно)
-      - run: python tools/scout/salad/tests_kit.py   # общий набор проб Salad (kit_driver/kit_worker): образ по digest ≤30 ГиБ, heavy-slot prio 2, 504 → поиск группы по имени и подхват (не второй create), 503 → один повтор, name_conflict после 504, обрыв сокета, сироты (T-20261123-03/1), ожидание образа, сторожа, учёт денег; СТОРОЖ РЕПО: каждый воркер с HTTP — через kit_worker или на `::`, каждый драйвер платных проб — через kit_driver (T-20261121-178/2)
-      - run: python tools/scout/salad/tests_salad_ceiling.py   # ворота предела живых машин Salad (T-20261124-58): 9+1 можно, 10 — отказ, параллельные создания под замком, API недоступен — отказ, api_retry/create_and_start/stop_and_verify
-      - run: python tools/scout/salad/tests_tier_ladder.py   # тарифная лестница «нет машин → ступень выше» (T-20261205-19): 29/30 мин, low→medium→high, предел ожидания, потолок денег и ворота предела не пускают, свой цикл trellis
-      - run: python tools/scout/salad/tests_ladder_tails.py   # хвосты тарифной лестницы (T-20261205-20): срок ноды от выдачи машины (node_clock, loop5), строка директору на верхней ступени, покраска sg_salad по лестнице; без сети и денег
-      - run: python tools/scout/salad/tests_salad_names.py   # занятое имя группы Salad — чужую НЕ гасить во всех драйверах (T-20261205-26): name_conflict с первой попытки → не гасим, место в пределе не снимаем, другое имя (секунда + случайный хвост, до 3 раз); 504 + своя сирота гасится; гонка двух запусков run_probe и sg_salad; сторож: orphan_check без результата create и суффикс «минута» роняют тест; подставной Salad, без сети и денег
-      - run: python tools/scout/salad/pose/tests_pose.py   # камера по фото на Salad (T-184/1): воркер и драйвер на localhost без Salad — задание/результат, сверка compare_pose по порогам rules/salad-pose.json, код этапа в образе
-      - run: python tools/scout/salad/steny/tests_steny.py   # «маска стен» на Salad (T-20261205-18): общий пул «лист × сеть × вариант» поровну между гипотезами, порция/приём/неполный результат; часть «сети и воркер» здесь без torch не идёт — её гоняет сборка образа (build-steny-maska.yml), там пропуск = отказ
-      - run: python tools/scout/salad/ocr/tests_ocr.py   # кэш слов OCR на Salad (T-176/ocr-salad): код образа = снимок 20261126-2234 побайтно (frozen/SHA256SUMS), слияние words_flags.json не теряет строки при параллельной записи (+ −контроль без замка), воркер на настоящем HTTP с поддельным OCR, драйвер (части, проба, сверка conf ±0,01), только тариф low
-      - run: python tools/scout/salad/ocr/tests_control_words.py   # контроль дня экзамена (T-176/ocr-salad): 5 случайных листов локально = кэш Salad, расхождение — код 1; сломанная проверка — код 2
-      - run: python tools/scout/salad/stage/tests_stage.py   # проба Salad «этапы 06/07» (T-189/1): воркер на настоящем HTTP с поддельным запуском этапа, лимит 07 по 2, «этап не прошёл» ≠ отказ, распаковка без обхода папки, драйвер по профилю cpu_stage, stage_files.txt полон по импортам
-      - run: python tools/scout/salad/stage/tests_chain.py   # общая очередь и конвейер по товару (T-20261123-34): ноды берут из очереди, товар идёт 07→шов→08 без барьера этапов, возврат упавшего, 429
-      - run: python tools/scout/salad/stage/tests_page07.py   # кадры страницы этапа 07 (T-189/3): рамка по габариту, поле от силуэта ≥3 % со всех сторон, не прошёл — отдаляем; тумба со смещённой массой раньше обрезалась (владелец TG 1661)
-      - run: python tools/scout/salad/trellis/tests_stage_mask_gate.py   # ворота «этап красит только заявленную маску» (T-20261124-23/г): фото-тексели prov 1–3 после этапа байт в байт, счётчики synth/лицо, нет prov/оси — не измерено (= отказ), правила rules/stage-mask-gate.json
-      - run: python tools/scout/salad/parts/tests_parts_zones.py && python tools/scout/salad/parts/tests_parts.py   # части PartLLM → 07 (T-198/1: parts.npz, zones_from, вход 07); воркер разметки частей на kit (Ш5/T-183): сервер ::, ход задания в /health, POST /run→/job→/file, 429 на занятой ноде, после CUDA задания не берёт (MODEL=fake, без GPU)
-      - run: python tools/scout/salad/render/tests_render.py   # воркер кадров форм Salad на настоящем HTTP с поддельным Blender, драйвер, сверка кадров (силуэт, пустая сцена), код в образ (T-184/1), ≈45 с
-      - run: python tools/scout/salad/render/tests_form_checks.py && python tools/scout/salad/render/tests_vlm_judge.py && python tools/scout/salad/render/tests_form_gate.py && python tools/scout/salad/render/tests_form_reseed.py   # правило повтора формы за флагом FORM_RESEED (T-99/8, на сохранённых образцах T-99/1) + автопроверки формы Ш0 в режиме observe (T-184/3): синтетические меши и кадры; пороги в rules/form-checks.json, ID нет + оценщик по картинке vlm_judge (T-184/9, шлюз подменён) + шаг form_gate после кадров приёмки (T-184/9; вызов из forms_render — tools/ops/tests/test_forms_accept.py)
-      - run: python tools/scout/tests/test_mesh_lite.py   # эскиз меша: LITE_TEXTURE_SAFE — текстурный меш, который не ужать с границей, полным (T-20261105-51/2)
-      - run: python tools/scout/unfit.py --selftest        # пригодность для гостиной: одно правило у подбора и лечения демо
-      - run: python tools/scout/env_keys.py --selftest     # ключи и журнал расходов из worktree — основной копии, чужой mltest последним с WARN (T-20261105-52)
-      - run: python tools/scout/catalog_items.py --selftest   # адаптер каталога комнат: неизвестный тип/роль — ошибка, товар в двух ролях, схема (T-20261105-39)
-      - run: python tools/scout/catalog_items_shadow.py --selftest   # тень гостиной: запрос берётся из compose2.py, устаревшая тень — отказ (T-20261105-39)
-      - run: python tools/scout/room_profile.py --selftest && python tools/scout/room_profile.py --lint   # профили комнат: схема, версия, ссылки, плагины, роли = адаптер, виды = CAM_ZONES демо (T-20261105-40)
-      - run: python tools/scout/asset_coverage.py --selftest   # аудит покрытия мешей: статус товара (привязан/сирота/брак), вариант семьи, корзины, банк (T-20261105-42)
-      - run: python tools/scout/room_mesh_demand.py --selftest && python tools/scout/room_mesh_jobs.py --selftest   # спрос мешей комнат: общий остаток ≤ 500 ₽ на все комнаты и запуски (два запуска подряд), спрос по вариантам витрины (T-20261106-75)
-      - run: python tools/scout/tests/test_mesh_subcats.py   # 3D только из отобранных подкатегорий фида (T-20261208-26)
-      - run: NO_3D_DB=0 python tools/scout/tests/test_views_gate.py   # ВОРОТА «НЕСКОЛЬКО ФОТО» (TG 5377, T-20261211-vorota-mv): ≥2 пригодных ракурса, а в задании одно фото → запуск формы не стартует (артикул и фото в ошибке); нет данных → отказ «ракурсы не проверены»; обход — только АРТИКУЛ=причина
-      - run: NO_3D_DB=0 python tools/scout/tests/test_no_3d_gate.py   # КОВЁР — НЕ 3D НИКОГДА (слово владельца TG 4964/4611, T-20261210-p-kovry): один список `no_3d_roles` в каноне и отказ строкой «ковёр — не 3D (слово владельца), пропущен» + счётчик в итог на КАЖДОМ входе (trellis_trial, stage_trial, loop5, sg_salad/sg_runpod, UltraTex, mesh_pilot, ssh_run, mesh_queue); диван проходит; без БД и платного
-      - run: python tools/scout/tests/test_front_roles.py   # перед меша — свойство роли в данных (front в asset-strategies.json): гостиная и спальня как были, прихожая направленная, резерв спроса тот же (T-20261106-78)
+      - if: matrix.part == 1
+        run: python tools/scout/mesh_grey_top.py --selftest
+      - if: matrix.part == 1
+        run: python tools/scout/mesh_quarantine.py --selftest
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_grey_soft.py   # серая крышка — МЯГКИЙ карантин по всем мешам детектора (owner+sha), статус ревизии не меняется, auto_release не блокирует, удержание болванок от прополки (T-20261119-101/3)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_quarantine_manual.py   # ручная строка карантина --manual (T-20261127-175/brovis): пишется с glb_sha16 и причиной, повтор не дублирует, нет причины/модели/БД → код ≠ 0, hard_sql её вычитает; отрицательный контроль (строку убрали → товар вернулся; запись молча не легла → отказ)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_accept_finish.py
+      - if: matrix.part == 1
+        run: python tools/scout/form_flat.py --selftest
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_family_colour_feed.py   # (shapely — trial_demo → trial_room; в scout-orient его нет, CI красный с 2cd4032b) вариант семьи на чужой модели другого цвета не идёт в «Заменить» /demo и тура: подкраска от модели, строгий порог, отметка без замера, свой меш в спрос («Латте» зелёная, T-20261112-89)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_alien_debris.py   # пометка обломков меша: GLB (Scene) и Trimesh судятся без ошибки, ALIEN_CUT=0 файл не трогает (T-20261106-85/3; scipy — trimesh.split делит меш на тела через него, в образе воркера он есть)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_edge_halo.py   # чистка светлого ореола у кромки вырезки и сторож (T-20261119-99, «ушки» над спинкой): общая чистка по цвету края, светлый товар/ножки/кант целы; тест defringe — пропуск, если нет torch
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_edge_gap.py   # щели 1–2 px у кромки маски (светлое на белом, «пунктир»): закрываются только у внешней кромки; просвет от 3 px, внутренние дырки и точки вне кромки целы; выключатель CUTOUT_EDGE_GAP_PX=0 (T-20261119-104/2)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_cutout_one.py   # единый модуль вырезки (T-20261127-175/9): цепочка побайтно равна эталону старого кода на замороженных фото (комод, комод на сером фоне, стол, шкаф), cutout_sync зовёт модуль, два шага старой цепочки — за флагом и выключены по умолчанию, метка происхождения входа формы (inputs.json и текстовый блок PNG)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/divan_alpha.py --selftest && python tools/scout/tests/test_divan_alpha.py   # «готовая альфа магазина» divan.ru (plans/divan-mcp-01.md ф.2): правило ВЫКЛ по умолчанию, PNG вместо сети только для вырезки, тень снята порогом, метка divan-mcp-alpha без записи в cutout-mask-sources.json вход формы не пускает, cutout_sync.one подключён
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_cut_checks.py   # автопроверки вырезки (T-20261208-36): плоские сплошные (ковёр, зеркало, картина) достраиваются по силуэту фото, тень не прирастает, метка не расходится; поводы «на глаз» (просветы, куски, край кадра); выключатели rules/cut-checks.json по умолчанию ВЫКЛ
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_rug_mask.py   # маска ковра по фото магазина (T-20261211-kovry, TG 5131): светлый рисунок у края не съедается, дыр внутри контура нет, форма (прямоугольный/круглый/фигурный), сторож, цвета с фото
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_floor_shadow.py   # «состав» (T-20261208-38): тень на полу внутри вырезки уходит, рейка дивана цела, без тени — байт-в-байт
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_edge_keep.py   # кромка (T-20261208-42): белая ножка на белом снова целая, светлая кайма у тёмной вещи остаётся снятой, нечего вернуть — байт-в-байт
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_mask_cache.py   # хранилище сырых масок (маска видеокарты T-20261208-42; кэш на ЦП убран 17.12.2026, Z26 п.36): ключ, битый файл, атомарность, потолок, мало места, вход формы, метка; у каждого −контроль + хранилище масок с видеокарты (T-20261208-42): свой ключ и папка, выключено по умолчанию, метка источника и допущенные из json, импорт только с совпавшими весами fp32
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_studio_bg.py   # «известный студийный фон»: белый щит на белом возвращается, крупа у тонкой трубки уходит, тень у низа не добавляется, белый товар/неровный фон — правило не трогает, щели с фоном не склеиваются; выключатель CUTOUT_STUDIO_BG=0 (T-20261119-104/5)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_body_holes.py  # дыры внутри тела корпусной мебели (светлые фасады «как фон»): замкнутая дыра комода/тумбы/пуфа возвращается, просвет стула/стеллажа/стола и вырез к внешнему фону — нет; порог и выключатель CUTOUT_BODY_HOLE_MAX_SHARE=0 (T-20261119-104/3)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_paint_knobs.py   # опытные ручки покраски: без ручек в задании апстрим не тронут (CAL выключен по умолчанию), _mv_cal — светлота видов по участкам, опора участка и сторож цветности (T-20261112-49)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_gasit_tolko_svoyo.py   # --stop-only гасит только свою группу: занятую другим и названную в --reuse после отказа не трогает (урок 1361)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_view_guard.py   # сторож пустых видов покраски: вид, который сеть отдала серым внутри силуэта, не идёт в bake (альбедо и MR), остальные целы; _view_guard 0 выключает (T-20261118-04/13)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_image_append.py   # тонкий слой в реестре и образ под Clore: только /opt/clore, ключей в репо нет, основа = shag_gen.IMAGE (T-20261213-clore)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_kit_loop.py   # цикл заданий run_probe: 429 «занят» — не провал, --job-min 0 = до потолка, ход задания из /health (дефекты p4 21.11)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_kit_warm.py   # тёплая нода (T-20261123-34): --keep-warm — нода остаётся между прогонами, подхват без создания/старта, мало жизни/чужой образ/нет экземпляра, при отказах гасится, замок, IDLE_S/MAX_LIFETIME_S в теле группы
+      - if: matrix.part == 1
+        run: python tools/scout/runpod/ultratex/tests_salad_trial.py   # драйвер пробы UltraTex на Salad поверх общего ядра: POST без ответа и 503/524 шлюза (паузы, повтор, requeue_max), ходы задания (T-220/1: был вне CI, красный на main незаметно)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_kit.py   # общий набор проб Salad (kit_driver/kit_worker): образ по digest ≤30 ГиБ, heavy-slot prio 2, 504 → поиск группы по имени и подхват (не второй create), 503 → один повтор, name_conflict после 504, обрыв сокета, сироты (T-20261123-03/1), ожидание образа, сторожа, учёт денег; СТОРОЖ РЕПО: каждый воркер с HTTP — через kit_worker или на `::`, каждый драйвер платных проб — через kit_driver (T-20261121-178/2)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_salad_ceiling.py   # ворота предела живых машин Salad (T-20261124-58): 9+1 можно, 10 — отказ, параллельные создания под замком, API недоступен — отказ, api_retry/create_and_start/stop_and_verify
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_tier_ladder.py   # тарифная лестница «нет машин → ступень выше» (T-20261205-19): 29/30 мин, low→medium→high, предел ожидания, потолок денег и ворота предела не пускают, свой цикл trellis
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_ladder_tails.py   # хвосты тарифной лестницы (T-20261205-20): срок ноды от выдачи машины (node_clock, loop5), строка директору на верхней ступени, покраска sg_salad по лестнице; без сети и денег
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_salad_names.py   # занятое имя группы Salad — чужую НЕ гасить во всех драйверах (T-20261205-26): name_conflict с первой попытки → не гасим, место в пределе не снимаем, другое имя (секунда + случайный хвост, до 3 раз); 504 + своя сирота гасится; гонка двух запусков run_probe и sg_salad; сторож: orphan_check без результата create и суффикс «минута» роняют тест; подставной Salad, без сети и денег
+      - if: matrix.part == 1
+        run: python tools/scout/salad/pose/tests_pose.py   # камера по фото на Salad (T-184/1): воркер и драйвер на localhost без Salad — задание/результат, сверка compare_pose по порогам rules/salad-pose.json, код этапа в образе
+      - if: matrix.part == 1
+        run: python tools/scout/salad/steny/tests_steny.py   # «маска стен» на Salad (T-20261205-18): общий пул «лист × сеть × вариант» поровну между гипотезами, порция/приём/неполный результат; часть «сети и воркер» здесь без torch не идёт — её гоняет сборка образа (build-steny-maska.yml), там пропуск = отказ
+      - if: matrix.part == 1
+        run: python tools/scout/salad/ocr/tests_ocr.py   # кэш слов OCR на Salad (T-176/ocr-salad): код образа = снимок 20261126-2234 побайтно (frozen/SHA256SUMS), слияние words_flags.json не теряет строки при параллельной записи (+ −контроль без замка), воркер на настоящем HTTP с поддельным OCR, драйвер (части, проба, сверка conf ±0,01), только тариф low
+      - if: matrix.part == 1
+        run: python tools/scout/salad/ocr/tests_control_words.py   # контроль дня экзамена (T-176/ocr-salad): 5 случайных листов локально = кэш Salad, расхождение — код 1; сломанная проверка — код 2
+      - if: matrix.part == 1
+        run: python tools/scout/salad/stage/tests_stage.py   # проба Salad «этапы 06/07» (T-189/1): воркер на настоящем HTTP с поддельным запуском этапа, лимит 07 по 2, «этап не прошёл» ≠ отказ, распаковка без обхода папки, драйвер по профилю cpu_stage, stage_files.txt полон по импортам
+      - if: matrix.part == 1
+        run: python tools/scout/salad/stage/tests_chain.py   # общая очередь и конвейер по товару (T-20261123-34): ноды берут из очереди, товар идёт 07→шов→08 без барьера этапов, возврат упавшего, 429
+      - if: matrix.part == 1
+        run: python tools/scout/salad/stage/tests_page07.py   # кадры страницы этапа 07 (T-189/3): рамка по габариту, поле от силуэта ≥3 % со всех сторон, не прошёл — отдаляем; тумба со смещённой массой раньше обрезалась (владелец TG 1661)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_stage_mask_gate.py   # ворота «этап красит только заявленную маску» (T-20261124-23/г): фото-тексели prov 1–3 после этапа байт в байт, счётчики synth/лицо, нет prov/оси — не измерено (= отказ), правила rules/stage-mask-gate.json
+      - if: matrix.part == 1
+        run: python tools/scout/salad/parts/tests_parts_zones.py && python tools/scout/salad/parts/tests_parts.py   # части PartLLM → 07 (T-198/1: parts.npz, zones_from, вход 07); воркер разметки частей на kit (Ш5/T-183): сервер ::, ход задания в /health, POST /run→/job→/file, 429 на занятой ноде, после CUDA задания не берёт (MODEL=fake, без GPU)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/render/tests_render.py   # воркер кадров форм Salad на настоящем HTTP с поддельным Blender, драйвер, сверка кадров (силуэт, пустая сцена), код в образ (T-184/1), ≈45 с
+      - if: matrix.part == 2
+        run: python tools/scout/salad/render/tests_form_checks.py && python tools/scout/salad/render/tests_vlm_judge.py && python tools/scout/salad/render/tests_form_gate.py && python tools/scout/salad/render/tests_form_reseed.py   # правило повтора формы за флагом FORM_RESEED (T-99/8, на сохранённых образцах T-99/1) + автопроверки формы Ш0 в режиме observe (T-184/3): синтетические меши и кадры; пороги в rules/form-checks.json, ID нет + оценщик по картинке vlm_judge (T-184/9, шлюз подменён) + шаг form_gate после кадров приёмки (T-184/9; вызов из forms_render — tools/ops/tests/test_forms_accept.py)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_mesh_lite.py   # эскиз меша: LITE_TEXTURE_SAFE — текстурный меш, который не ужать с границей, полным (T-20261105-51/2)
+      - if: matrix.part == 2
+        run: python tools/scout/unfit.py --selftest        # пригодность для гостиной: одно правило у подбора и лечения демо
+      - if: matrix.part == 2
+        run: python tools/scout/env_keys.py --selftest     # ключи и журнал расходов из worktree — основной копии, чужой mltest последним с WARN (T-20261105-52)
+      - if: matrix.part == 2
+        run: python tools/scout/catalog_items.py --selftest   # адаптер каталога комнат: неизвестный тип/роль — ошибка, товар в двух ролях, схема (T-20261105-39)
+      - if: matrix.part == 2
+        run: python tools/scout/catalog_items_shadow.py --selftest   # тень гостиной: запрос берётся из compose2.py, устаревшая тень — отказ (T-20261105-39)
+      - if: matrix.part == 2
+        run: python tools/scout/room_profile.py --selftest && python tools/scout/room_profile.py --lint   # профили комнат: схема, версия, ссылки, плагины, роли = адаптер, виды = CAM_ZONES демо (T-20261105-40)
+      - if: matrix.part == 2
+        run: python tools/scout/asset_coverage.py --selftest   # аудит покрытия мешей: статус товара (привязан/сирота/брак), вариант семьи, корзины, банк (T-20261105-42)
+      - if: matrix.part == 2
+        run: python tools/scout/room_mesh_demand.py --selftest && python tools/scout/room_mesh_jobs.py --selftest   # спрос мешей комнат: общий остаток ≤ 500 ₽ на все комнаты и запуски (два запуска подряд), спрос по вариантам витрины (T-20261106-75)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_mesh_subcats.py   # 3D только из отобранных подкатегорий фида (T-20261208-26)
+      - if: matrix.part == 2
+        run: NO_3D_DB=0 python tools/scout/tests/test_views_gate.py   # ВОРОТА «НЕСКОЛЬКО ФОТО» (TG 5377, T-20261211-vorota-mv): ≥2 пригодных ракурса, а в задании одно фото → запуск формы не стартует (артикул и фото в ошибке); нет данных → отказ «ракурсы не проверены»; обход — только АРТИКУЛ=причина
+      - if: matrix.part == 2
+        run: NO_3D_DB=0 python tools/scout/tests/test_no_3d_gate.py   # КОВЁР — НЕ 3D НИКОГДА (слово владельца TG 4964/4611, T-20261210-p-kovry): один список `no_3d_roles` в каноне и отказ строкой «ковёр — не 3D (слово владельца), пропущен» + счётчик в итог на КАЖДОМ входе (trellis_trial, stage_trial, loop5, sg_salad/sg_runpod, UltraTex, mesh_pilot, ssh_run, mesh_queue); диван проходит; без БД и платного
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_front_roles.py   # перед меша — свойство роли в данных (front в asset-strategies.json): гостиная и спальня как были, прихожая направленная, резерв спроса тот же (T-20261106-78)
       # вход мешей (T-20261119-96, ADR-0452): одно правило фото (HD, иначе превью; пустая строка — не HD), сторож размера вырезки на пороге и рядом, вердикт photo_too_small, пересчёт хранимого вердикта, спрос из сетов с HD, ни одно место не держит свой coalesce без nullif
       # падение — строки FAIL/ошибки в аннотации (их видно без входа в GitHub; на DEV тест зелёный, в CI красный с 188ce21b)
-      - run: |
+      - if: matrix.part == 2
+        run: |
           set +e; python tools/scout/tests/test_mesh_photo.py > mp.log 2>&1; rc=$?; cat mp.log
           [ $rc -eq 0 ] || grep -E 'FAIL|Error|Traceback|line [0-9]+' mp.log | head -8 | sed 's/^/::error::/'
           exit $rc
-      - run: python tools/scout/mesh_photo_survey.py --selftest   # замер входа мешей: таблица порог → сколько отсечём, оценка по ролям без вырезки (бесплатно: только заголовки файлов)
-      - run: python tools/scout/photo_hash.py --selftest   # хеш фото меша: адрес — то же правило mesh_photo (nullif), комнаты, гостиная
-      - run: python tools/scout/photo_same.py --selftest   # «та же картинка» для привязки меша (T-20261209-04): другой хост — та же картинка = годна, другая форма/цвет = photo_changed, нет хеша = закрыто
-      - run: python tools/scout/room_bindings.py --selftest   # привязка товар→меш комнат: готовность (фото, поколение, sha, ориентация, паспорт), семья ссылкой, снимок и таблица (T-20261105-45)
-      - run: python tools/scout/tests_scene_dims.py   # глубина «для сцены» у стульев К2: солвер и предметы демо — по мешу, подпись — каталог, банк не тронут, откат флагом (T-20261107-25/9)
-      - run: python tools/scout/room_publish.py --selftest && python tools/scout/mesh_publish.py --selftest   # публикация мешей комнат: файл привязки с проверкой sha, представитель один раз, без настройки — гостиная как прежде (T-20261105-47)
-      - run: python tools/scout/hall_catalog.py --selftest   # каталог прихожей: роли на 142 названиях (пуф/скамья — банкетка только по форме, без размеров — нет, T-20261107-18), размеры зеркал; комплект из модулей — только фото, не в меши (T-20261106-71)
-      - run: python tools/scout/room_mesh_demand.py --selftest   # спрос на меши комнат по слотам: ячейки стиль×роль×слот, покрытие по семействам, сначала банк, потолок денег (T-20261105-49)
-      - run: python tools/scout/gallery_binding_shadow.py --selftest   # тень «галерея по привязке»: повтор правила mtime, классы расхождений (T-20261105-50)
-      - run: python tools/scout/salad/gallery_build.py --selftest   # галерея: выбор файла «привязка, иначе mtime» за флагом GALLERY_FROM_BINDING (выкл/вкл/нет файла привязки), glb_sha (T-20261105-50/2)
-      - run: python tools/scout/tests/test_parity_prune.py   # уборка стенда паритета: последние keep_runs прогонов + прогоны свежих эталонов; data-*, эталоны и жёсткие ссылки целы (T-20261107-48/2)
-      - run: python tools/scout/tests/test_parity_living.py   # стенд паритета гостиной: шум, подмешанное различие, устаревший эталон, сторож записи и сети (T-20261105-41)
-      - run: python tools/ops/merge_queue.py --selftest   # сборщик веток в тени: виновная делением пополам, конфликт не валит остальных, мигание не вешается, main красный — отдельно, ветка@sha (T-20261112-78)
-      - run: bash tools/ops/heavy-slot-selftest.sh   # общая очередь тяжёлых прогонов DEV: по одному, смерть держателя освобождает, порог памяти, rc, таймаут, вложенный (T-20261105-57)
-      - run: bash tools/ops/tour-reissue-selftest.sh   # автоперевыпуск туров после выкладки демо: счётчики, отказ не молча, «демо = туры» (витрина и правила), день — тревога, ночь — DIGEST:!, три выкладки подряд = два прохода (T-20261112-92)
-      - run: node tools/scout/precompress.mjs --selftest   # заранее сжатые копии витрины: .br/.gz распаковываются в исходник, пересжатие по времени исходника, сироты и мелкое — прочь, img/topsprites не трогаем (T-20261110-43/2)
-      - run: python tools/scout/build_stamp.py --selftest   # метка правил сборки — все правила с подпапками (шаблоны комнат); публикатор сверяет её до выкладки (T-20261112-121, conveyor-guards-01 шаг 5)
-      - run: python tools/scout/cams_gate.py --selftest   # без ракурсов не выкладываем: вариант с мебелью без пары cams — отказ витрины и перевыпуска тура, pending/пустые комнаты — можно (T-20261113-17/2)
-      - run: python tools/scout/atomic_io.py --selftest && python tools/scout/tests/test_publish_demo.py   #выходные json сборки демо — подменой; публикация: копия прежней версии, хранится 3, откат переносом без подмены каталога, проба на /test/, без ракурсов — отказ (T-20261105-59, T-20261113-17/2)
-      - run: python tools/scout/tests/test_no_hard_tmp.py   # ночной путь демо без жёсткого /tmp: временное в REMLAB_TMP, TMPDIR в refresh_daily, demo_rt убирает свой файл (T-20261107-02)
-      - run: python tools/scout/tests/test_zhurnal_vladeltsa.py && python tools/scout/tests/test_tg_patch_zhurnal.py   # журнал сообщений владельца (T-20261127-175/4): строка на каждое входящее, закрытие только с адресом (задача/P/ADR/разобрано), напоминание >2 ч не чаще раза в 2 ч, счёт для стража правил; патч плагина Telegram — якоря, идемпотентность, откат побайтно, отказ при изменившемся плагине, синтаксис на копии настоящего
-      - run: python tools/scout/tests/test_tmp_hygiene.py   # временное тестов и селфтестов — через remlab_tmp (REMLAB_TMP → ~/remlab-scratch/tmp, в CI системная) и с уборкой; shell-помощник, heavy_slot TMPDIR, tmp-sweep rt-* (T-20261107-13)
-      - run: python tools/scout/tests/test_form_meta.py   # метка формы form_meta.py: generator/stage — из журнала генерации; нет журнала/задания/ступени → код ≠ 0 и причина (T-20261127-175/10-zapisi)
-      - run: python tools/scout/tests/test_img_fallback.py   # фото не скачалось → копия опубликованной главной (только 200 + картинка), иначе плашка «нет фото» без запроса …/null (T-20261106-65)
-      - run: python tools/scout/tests/test_improve_prompt.py   # (numpy/pillow/shapely/pydantic — product_list → draft_render → planner, T-20261118-20/9) промпт «реалистично» v2: фото-вид, каталожная форма, тёплые гайды (demo-11)
-      - run: python tools/scout/tests/test_rug_kids.py   # детские ковры: слова только для текстиля, ответ VLM по форме, роль по кэшу (demo-05)
-      - run: python tools/scout/tests/test_kids_textile.py   # словарь детского текстиля — только ковры и текстиль, общий KIDS — все роли (T-20261017-01)
-      - run: python tools/scout/tests/test_home_rooms.py   # главная «стиль → комнаты»: комнаты из реестра, id стиля для ?style= (demo-16)
-      - run: python tools/scout/tests/test_bench_nook.py   # «уголок» с банкеткой — только при ≥ 2 банкеток в ленте стиля, иначе стулья (demo-19 Г2)
-      - run: python tools/scout/tests/test_demo_hidden.py   # скрытый банком сет (bank_status hidden) — не вариант демо и не источник ленты замен (conv-14)
-      - run: python tools/ops/disk-keeper.py --selftest   # сторож места DEV: только белый список rules/dev-disk.json, старше недели, не то, что называет код; хранилище мешей, ссылки, живые журналы — нет; сухой режим по умолчанию (T-20261107-48)
-      - run: python tools/scout/tests/test_demo_cams_timeout.py   # ракурсы окна не валят сборку: таймаут demo-cams — WARN:demo_cams, сборка идёт дальше, exec node (T-20261107-47)
-      - run: python tools/scout/tests/test_demo_own_spare.py   # ушла роль ядра — сперва свой запасной набора; не расставился — тот же набор из пула (T-20261023-10)
-      - run: python tools/scout/tests/test_typical_dims.py   # напольные роли солвера — один список в git, с ковром; без файла — отказ (T-20261023-10)
-      - run: python tools/scout/tests/test_dims_gabarit.py   # глубина диванов/кресел divan.ru из «Глубина габаритная»; у других магазинов разбор тот же (conv-14)
-      - run: python tools/scout/tests/test_drawing_dims.py   # глубина с чертежа: строгий разбор ответа модели, выбор d кодом и гейты, сухо без вызовов (conv-15)
-      - run: python tools/scout/tests/test_mesh_bind_args.py   # mesh_bind: неизвестный ключ (--selftest…) — отказ rc 2 до базы (T-20261023-10)
-      - run: python tools/scout/tests/test_room_scores.py   # оценки стиля комнат не смешиваются: выборка близнецов — только своя комната room_catalog (T-20261105-34/2)
-      - run: python tools/scout/tests/test_style_calib.py   # поправка балла стиля по признакам фида: правила, текстиль не судим по металлу, метка версии, включён вариант А (T-20261112-119)
+      - if: matrix.part == 2
+        run: python tools/scout/mesh_photo_survey.py --selftest   # замер входа мешей: таблица порог → сколько отсечём, оценка по ролям без вырезки (бесплатно: только заголовки файлов)
+      - if: matrix.part == 2
+        run: python tools/scout/photo_hash.py --selftest   # хеш фото меша: адрес — то же правило mesh_photo (nullif), комнаты, гостиная
+      - if: matrix.part == 2
+        run: python tools/scout/photo_same.py --selftest   # «та же картинка» для привязки меша (T-20261209-04): другой хост — та же картинка = годна, другая форма/цвет = photo_changed, нет хеша = закрыто
+      - if: matrix.part == 2
+        run: python tools/scout/room_bindings.py --selftest   # привязка товар→меш комнат: готовность (фото, поколение, sha, ориентация, паспорт), семья ссылкой, снимок и таблица (T-20261105-45)
+      - if: matrix.part == 2
+        run: python tools/scout/tests_scene_dims.py   # глубина «для сцены» у стульев К2: солвер и предметы демо — по мешу, подпись — каталог, банк не тронут, откат флагом (T-20261107-25/9)
+      - if: matrix.part == 2
+        run: python tools/scout/room_publish.py --selftest && python tools/scout/mesh_publish.py --selftest   # публикация мешей комнат: файл привязки с проверкой sha, представитель один раз, без настройки — гостиная как прежде (T-20261105-47)
+      - if: matrix.part == 2
+        run: python tools/scout/hall_catalog.py --selftest   # каталог прихожей: роли на 142 названиях (пуф/скамья — банкетка только по форме, без размеров — нет, T-20261107-18), размеры зеркал; комплект из модулей — только фото, не в меши (T-20261106-71)
+      - if: matrix.part == 2
+        run: python tools/scout/room_mesh_demand.py --selftest   # спрос на меши комнат по слотам: ячейки стиль×роль×слот, покрытие по семействам, сначала банк, потолок денег (T-20261105-49)
+      - if: matrix.part == 2
+        run: python tools/scout/gallery_binding_shadow.py --selftest   # тень «галерея по привязке»: повтор правила mtime, классы расхождений (T-20261105-50)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/gallery_build.py --selftest   # галерея: выбор файла «привязка, иначе mtime» за флагом GALLERY_FROM_BINDING (выкл/вкл/нет файла привязки), glb_sha (T-20261105-50/2)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_parity_prune.py   # уборка стенда паритета: последние keep_runs прогонов + прогоны свежих эталонов; data-*, эталоны и жёсткие ссылки целы (T-20261107-48/2)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_parity_living.py   # стенд паритета гостиной: шум, подмешанное различие, устаревший эталон, сторож записи и сети (T-20261105-41)
+      - if: matrix.part == 2
+        run: python tools/ops/merge_queue.py --selftest   # сборщик веток в тени: виновная делением пополам, конфликт не валит остальных, мигание не вешается, main красный — отдельно, ветка@sha (T-20261112-78)
+      - if: matrix.part == 2
+        run: bash tools/ops/heavy-slot-selftest.sh   # общая очередь тяжёлых прогонов DEV: по одному, смерть держателя освобождает, порог памяти, rc, таймаут, вложенный (T-20261105-57)
+      - if: matrix.part == 3
+        run: bash tools/ops/tour-reissue-selftest.sh   # автоперевыпуск туров после выкладки демо: счётчики, отказ не молча, «демо = туры» (витрина и правила), день — тревога, ночь — DIGEST:!, три выкладки подряд = два прохода (T-20261112-92)
+      - if: matrix.part == 3
+        run: node tools/scout/precompress.mjs --selftest   # заранее сжатые копии витрины: .br/.gz распаковываются в исходник, пересжатие по времени исходника, сироты и мелкое — прочь, img/topsprites не трогаем (T-20261110-43/2)
+      - if: matrix.part == 3
+        run: python tools/scout/build_stamp.py --selftest   # метка правил сборки — все правила с подпапками (шаблоны комнат); публикатор сверяет её до выкладки (T-20261112-121, conveyor-guards-01 шаг 5)
+      - if: matrix.part == 3
+        run: python tools/scout/cams_gate.py --selftest   # без ракурсов не выкладываем: вариант с мебелью без пары cams — отказ витрины и перевыпуска тура, pending/пустые комнаты — можно (T-20261113-17/2)
+      - if: matrix.part == 3
+        run: python tools/scout/atomic_io.py --selftest && python tools/scout/tests/test_publish_demo.py   #выходные json сборки демо — подменой; публикация: копия прежней версии, хранится 3, откат переносом без подмены каталога, проба на /test/, без ракурсов — отказ (T-20261105-59, T-20261113-17/2)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_no_hard_tmp.py   # ночной путь демо без жёсткого /tmp: временное в REMLAB_TMP, TMPDIR в refresh_daily, demo_rt убирает свой файл (T-20261107-02)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_zhurnal_vladeltsa.py && python tools/scout/tests/test_tg_patch_zhurnal.py   # журнал сообщений владельца (T-20261127-175/4): строка на каждое входящее, закрытие только с адресом (задача/P/ADR/разобрано), напоминание >2 ч не чаще раза в 2 ч, счёт для стража правил; патч плагина Telegram — якоря, идемпотентность, откат побайтно, отказ при изменившемся плагине, синтаксис на копии настоящего
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_tmp_hygiene.py   # временное тестов и селфтестов — через remlab_tmp (REMLAB_TMP → ~/remlab-scratch/tmp, в CI системная) и с уборкой; shell-помощник, heavy_slot TMPDIR, tmp-sweep rt-* (T-20261107-13)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_form_meta.py   # метка формы form_meta.py: generator/stage — из журнала генерации; нет журнала/задания/ступени → код ≠ 0 и причина (T-20261127-175/10-zapisi)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_img_fallback.py   # фото не скачалось → копия опубликованной главной (только 200 + картинка), иначе плашка «нет фото» без запроса …/null (T-20261106-65)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_improve_prompt.py   # (numpy/pillow/shapely/pydantic — product_list → draft_render → planner, T-20261118-20/9) промпт «реалистично» v2: фото-вид, каталожная форма, тёплые гайды (demo-11)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_rug_kids.py   # детские ковры: слова только для текстиля, ответ VLM по форме, роль по кэшу (demo-05)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_kids_textile.py   # словарь детского текстиля — только ковры и текстиль, общий KIDS — все роли (T-20261017-01)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_home_rooms.py   # главная «стиль → комнаты»: комнаты из реестра, id стиля для ?style= (demo-16)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_bench_nook.py   # «уголок» с банкеткой — только при ≥ 2 банкеток в ленте стиля, иначе стулья (demo-19 Г2)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_hidden.py   # скрытый банком сет (bank_status hidden) — не вариант демо и не источник ленты замен (conv-14)
+      - if: matrix.part == 3
+        run: python tools/ops/disk-keeper.py --selftest   # сторож места DEV: только белый список rules/dev-disk.json, старше недели, не то, что называет код; хранилище мешей, ссылки, живые журналы — нет; сухой режим по умолчанию (T-20261107-48)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_cams_timeout.py   # ракурсы окна не валят сборку: таймаут demo-cams — WARN:demo_cams, сборка идёт дальше, exec node (T-20261107-47)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_demo_own_spare.py   # ушла роль ядра — сперва свой запасной набора; не расставился — тот же набор из пула (T-20261023-10)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_typical_dims.py   # напольные роли солвера — один список в git, с ковром; без файла — отказ (T-20261023-10)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_dims_gabarit.py   # глубина диванов/кресел divan.ru из «Глубина габаритная»; у других магазинов разбор тот же (conv-14)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_drawing_dims.py   # глубина с чертежа: строгий разбор ответа модели, выбор d кодом и гейты, сухо без вызовов (conv-15)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_mesh_bind_args.py   # mesh_bind: неизвестный ключ (--selftest…) — отказ rc 2 до базы (T-20261023-10)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_room_scores.py   # оценки стиля комнат не смешиваются: выборка близнецов — только своя комната room_catalog (T-20261105-34/2)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_style_calib.py   # поправка балла стиля по признакам фида: правила, текстиль не судим по металлу, метка версии, включён вариант А (T-20261112-119)
       # из job gate (T-20261212-testy-vse): чисто-питоновские проверки без node — здесь их ждёт готовый набор пакетов, а gate короче на ≈4 мин
       # автооценка «со всех сторон» (T-20261123-37, sides_eval.py): 5 признаков владельца по листам, на синтетических листах; пороги — data/flat3d/sides-eval.json
-      - run: python tools/assets/tests/test_sides_eval.py && python tools/scout/front_axis.py --selftest && python tools/scout/salad/trellis/silhouette_edge_angle.py --selftest && python tools/scout/tests/test_front_axis_witness.py
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_sides_eval.py && python tools/scout/front_axis.py --selftest && python tools/scout/salad/trellis/silhouette_edge_angle.py --selftest && python tools/scout/tests/test_front_axis_witness.py
       # конвейер С, этапы 6–7 (T-20261209-02, r2): сила AO по замеру модели (mesh_c_ao.py) и габарит по карточке (mesh_c_dims.py), общий разбор GLB — mesh_c_glb.py; на синтетических GLB
-      - run: python tools/scout/mesh_c_ao.py --selftest && python tools/scout/mesh_c_dims.py --selftest && python tools/scout/mesh_c_metal.py --selftest
-      - run: python tools/scout/mesh_c_pose.py --selftest   # корпус ставится по осям до растяжки под карточку (T-20261210, трапеции); на синтетических коробах
-      - run: python tools/scout/mesh_c_cards.py --selftest   # габариты карточки: products, иначе room_catalog (T-20261210); база подменена
+      - if: matrix.part == 3
+        run: python tools/scout/mesh_c_ao.py --selftest && python tools/scout/mesh_c_dims.py --selftest && python tools/scout/mesh_c_metal.py --selftest
+      - if: matrix.part == 3
+        run: python tools/scout/mesh_c_pose.py --selftest   # корпус ставится по осям до растяжки под карточку (T-20261210, трапеции); на синтетических коробах
+      - if: matrix.part == 3
+        run: python tools/scout/mesh_c_cards.py --selftest   # габариты карточки: products, иначе room_catalog (T-20261210); база подменена
       # «фронт сплошной» (T-20261124-18, front_continuity.py): полосы чужого тона и пятна по фронту корпусных; пороги — data/flat3d/front-continuity.json
-      - run: python tools/assets/tests/test_front_continuity.py
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_front_continuity.py
       # мерка «по поверхностям» без света сайта (tools/assets/surface_eval.py, T-20261124-65): перёд/бок/верх/зад модели против своей полосы на фото, синтетический ящик, без сети; пороги — data/flat3d/surface-eval.json
-      - run: python tools/assets/tests/test_surface_eval.py
-      - run: python tools/assets/tests/test_detail_guard.py   # сторож мелких деталей при сжатии (T-20261211-szhatie): потерянная ручка находится, лестница берёт копию с ней, отказ называет деталь
-      - run: python tools/assets/tests/test_phone_copy.py   # версия модели для телефона (T-20261211-szhatie, rt-phone.json): ≤150 тыс. граней, проверка (габариты/части/материалы/вес/текстура), плохой вход → телефон берёт основную; настоящая упаковка — только где есть gltfpack
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_surface_eval.py
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_detail_guard.py   # сторож мелких деталей при сжатии (T-20261211-szhatie): потерянная ручка находится, лестница берёт копию с ней, отказ называет деталь
+      - if: matrix.part == 3
+        run: python tools/assets/tests/test_phone_copy.py   # версия модели для телефона (T-20261211-szhatie, rt-phone.json): ≤150 тыс. граней, проверка (габариты/части/материалы/вес/текстура), плохой вход → телефон берёт основную; настоящая упаковка — только где есть gltfpack
 
   scout-selftest:
     # Селфтесты загрузки каталога (план catalog-load-hardening П0.4): правила разбора фида, единиц
@@ -844,6 +1120,10 @@ jobs:
     # подменяются мини-фикстурами из tools/scout/tests/fixtures. Плюс сверка двух копий модуля
     # стратегий ассетов — их расхождение уже глушило предикат готовности мешей (03.09).
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон (T-20261217-ci-uskorenie)
+      matrix:
+        part: [1, 2, 3]   # шаги job — три непрерывные части, границы по замеренным секундам; сторож — tools/ops/tests/test_ci_chasti.py
     env:
       SCOUT_PRIORS_PATH: tools/scout/tests/fixtures/unit-priors-mini.json
       SCOUT_ROLES_PATH: tools/scout/tests/fixtures/category-roles-mini.json
@@ -857,89 +1137,165 @@ jobs:
       # pillow — room_identity --selftest берёт состав спальни из compose_bedroom → compose_common (цвет товара по фото, PIL);
       # без него цикл падал «No module named 'PIL'» (T-20261106-95); numpy + scipy — cutout_redo --selftest (маски, рваность контура; CI красный 20.11 после вливания вырезки)
       - run: pip install -r requirements-ci-scout-selftest.txt   # один набор на job вместо десятков `pip install` по шагам (T-20261212-testy-vse)
-      - run: cd tools/scout/stablegen && python -m unittest tests_sg   # покраска StableGen (проба, T-20261119-90): очередь прогонов, виды/подписи по классу роли, драйвер Salad/RunPod, воркер, мост — чистые части без сети и Blender (T-20261120-147)
-      - run: python tools/scout/stablegen/tests_color_transfer.py && python tools/scout/tests/test_ladder_checks.py   # лесенка форм: check.json 01/02 (T-20261123-45; нет файла/без цвета/битый → passed=false, 05 не выдумывается); перенос родного цвета TRELLIS.2 на упрощённую форму + сторож шага 0 «baseColor пришёл / доля альфа<128» (T-20261120-167)
-      - run: python tools/scout/stablegen/tests_shard_measure.py   # мерка осколков: доля граней, резко отклонённых от соседей (щепки, вывернутые грани), на самой форме; гряда плоскости их не видит (T-20261121-175/3д)
-      - run: python tools/scout/stablegen/tests_edge_sharpen.py   # выпрямление плоскостей/кромок корпусных до и после упрощения, откл. по умолчанию (T-20261121-175)
-      - run: python tools/scout/tests/test_rule_examples.py   # положительный и отрицательный пример типа для каждого active-правила реестра (T-20261123-48/2): ящик/форма/фото/названия; имена функций — в rule-registry.json
-      - run: |
+      - if: matrix.part == 1
+        run: cd tools/scout/stablegen && python -m unittest tests_sg   # покраска StableGen (проба, T-20261119-90): очередь прогонов, виды/подписи по классу роли, драйвер Salad/RunPod, воркер, мост — чистые части без сети и Blender (T-20261120-147)
+      - if: matrix.part == 1
+        run: python tools/scout/stablegen/tests_color_transfer.py && python tools/scout/tests/test_ladder_checks.py   # лесенка форм: check.json 01/02 (T-20261123-45; нет файла/без цвета/битый → passed=false, 05 не выдумывается); перенос родного цвета TRELLIS.2 на упрощённую форму + сторож шага 0 «baseColor пришёл / доля альфа<128» (T-20261120-167)
+      - if: matrix.part == 1
+        run: python tools/scout/stablegen/tests_shard_measure.py   # мерка осколков: доля граней, резко отклонённых от соседей (щепки, вывернутые грани), на самой форме; гряда плоскости их не видит (T-20261121-175/3д)
+      - if: matrix.part == 1
+        run: python tools/scout/stablegen/tests_edge_sharpen.py   # выпрямление плоскостей/кромок корпусных до и после упрощения, откл. по умолчанию (T-20261121-175)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_rule_examples.py   # положительный и отрицательный пример типа для каждого active-правила реестра (T-20261123-48/2): ящик/форма/фото/названия; имена функций — в rule-registry.json
+      - if: matrix.part == 1
+        run: |
           for m in dim_resolver reflink stock_truth feed_guard load3 category_map page_alive stock_check footprint dim_audit dim_prior render_strategy salad/ingest_registry salad/prune_shapes salad/pool_ledger mesh_priority mesh_family tests_chain draft_guard draft_jobs demo_fill price_truth style_axes style_bench slot_rules pipeline_map salad/wave_guard mesh_quarantine bed_dims room_catalog orient_review heal_policy price_tiers price_outliers bank_tiers bank_price_shadow price_segments_build demo_swap_pool demo_band sofa_shape pool_gate photo_hash bank_paths compose_gates mesh_publish enrich set_identity bank_invariants bank_pending bank_ready mesh_decisions mesh_audit_sync mesh_audit_posters cutout_redo cutout_check_sync bank_run bank_prepare bank_keep bank_promote tests_compose_dining bank_refresh room_bank_spec room_identity room_ready tests_refresh_order dimless sets_incremental db_migrate; do
             echo "== $m --selftest"; python tools/scout/$m.py --selftest || exit 1
           done
-      - run: python tools/scout/tests/test_sanok_card_dims.py   # размеры Санок с карточки магазина (T-20261210-p-sanok): порядок осей у унитаза и раковины по физике и полям карточки, ванна без «глубины чаши» вместо высоты
-      - run: python tools/scout/tests/test_bath_catalog.py  # сантехника в каталоге (T-20261208-20, Санок): роль по разделу сайта и главному слову, размеры из названия/описания без выдумок; не в платные меши/обогащение и не в комплекты гостиной
-      - run: python -m pytest -q tools/scout/tests/test_sad_roli.py   # садовые столы и кресла: свои роли, стулья и комплекты без роли (T-20261214-mebel-sotnya, TG 3134)
-      - run: python -m pytest -q tools/scout/tests/test_hoff_feed.py   # фид hoff: перевод, роли, ссылки, регион, не снимать как закрытую программу (TG 3157/3160)
-      - run: python tools/scout/tests/test_component_guard.py   # защита от комплектующих (T-20261124-08/2, правило Г): снять — предок при неподтверждённом листе / слова-комплектующие в карантине без размеров; не снимать — лист подтверждает без слов, размеры есть, сбой фида (прежде размеры были), «система» не признак; предохранители, идемпотентность, возврат, липкость load3/category_map, шаг ночи выключен; интеграция на postgres — по CG_TEST_CONTAINER
-      - run: python tools/scout/tests/test_solver_weekly.py   # недельный solver_full отдельным кроном: замки (дневная сборка, exam.flock) в обе стороны, срок, пропуск со статусом и тревогой, STEPTIME, итог в сводку; на заглушках (refresh-split-01 вариант А, T-20261112-56/3)
-      - run: python tools/scout/tests/test_bank_spec_golden.py   # банк гостиной через RoomBankSpec: вывод и файлы всех bank_* побайтно как до этапа Б (room-bank-01, T-20261106-67)
-      - run: python tools/scout/tests/test_room_bank_flags.py   # флаги write_enabled гостиной и спальни раздельно (4 сочетания), BANK_WRITE — только гостиная, каркас (прихожая) не пишет, чужой manifest — отказ (T-20261106-67; этап Ж — спальня настоящая)
-      - run: python tools/scout/tests/test_room_bootstrap.py   # банк спальни: поколение 0 только со словом ведущего и флагом, повтор и откат, сбой в каждом окне, готовность из привязки (room-bank-01 этап В, T-20261106-70)
-      - run: python tools/scout/tests/test_bank_state.py   # состояние живого банка комнаты (живой = журнал, намерения нет) — ворота публикации демо ночью (room-bank-01 этап Д, T-20261107-04)
-      - run: python tools/scout/tests/test_bank_ready_bans.py   # банк: меш «готов», но redo / жёсткий карантин файла / товар rejected|quarantine — в набор не ставим (T-20261118-04/22/2)
-      - run: python tools/scout/tests/test_mesh_ready_photo.py   # готовность меша по product_photo_current (прежний SQL байт-в-байт, выключатель по потребителю, все прежние проверки) и mesh_scheduler._queue гасит постановку при ревизии текущего фото (T-20261118-04/22; смысл на базе — mesh_ready_photo_dbtest.py, pakardev)
-      - run: python tools/scout/tests/test_mesh_ready_phase.py   # фазы гейта «сеты только с мешами»: по умолчанию shadow (только отчёт, ничего не режет), опечатка не включает жёсткую, цифры покрытия
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_sanok_card_dims.py   # размеры Санок с карточки магазина (T-20261210-p-sanok): порядок осей у унитаза и раковины по физике и полям карточки, ванна без «глубины чаши» вместо высоты
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_bath_catalog.py  # сантехника в каталоге (T-20261208-20, Санок): роль по разделу сайта и главному слову, размеры из названия/описания без выдумок; не в платные меши/обогащение и не в комплекты гостиной
+      - if: matrix.part == 1
+        run: python -m pytest -q tools/scout/tests/test_sad_roli.py   # садовые столы и кресла: свои роли, стулья и комплекты без роли (T-20261214-mebel-sotnya, TG 3134)
+      - if: matrix.part == 1
+        run: python -m pytest -q tools/scout/tests/test_hoff_feed.py   # фид hoff: перевод, роли, ссылки, регион, не снимать как закрытую программу (TG 3157/3160)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_component_guard.py   # защита от комплектующих (T-20261124-08/2, правило Г): снять — предок при неподтверждённом листе / слова-комплектующие в карантине без размеров; не снимать — лист подтверждает без слов, размеры есть, сбой фида (прежде размеры были), «система» не признак; предохранители, идемпотентность, возврат, липкость load3/category_map, шаг ночи выключен; интеграция на postgres — по CG_TEST_CONTAINER
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_solver_weekly.py   # недельный solver_full отдельным кроном: замки (дневная сборка, exam.flock) в обе стороны, срок, пропуск со статусом и тревогой, STEPTIME, итог в сводку; на заглушках (refresh-split-01 вариант А, T-20261112-56/3)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_bank_spec_golden.py   # банк гостиной через RoomBankSpec: вывод и файлы всех bank_* побайтно как до этапа Б (room-bank-01, T-20261106-67)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_room_bank_flags.py   # флаги write_enabled гостиной и спальни раздельно (4 сочетания), BANK_WRITE — только гостиная, каркас (прихожая) не пишет, чужой manifest — отказ (T-20261106-67; этап Ж — спальня настоящая)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_room_bootstrap.py   # банк спальни: поколение 0 только со словом ведущего и флагом, повтор и откат, сбой в каждом окне, готовность из привязки (room-bank-01 этап В, T-20261106-70)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_bank_state.py   # состояние живого банка комнаты (живой = журнал, намерения нет) — ворота публикации демо ночью (room-bank-01 этап Д, T-20261107-04)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_bank_ready_bans.py   # банк: меш «готов», но redo / жёсткий карантин файла / товар rejected|quarantine — в набор не ставим (T-20261118-04/22/2)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_ready_photo.py   # готовность меша по product_photo_current (прежний SQL байт-в-байт, выключатель по потребителю, все прежние проверки) и mesh_scheduler._queue гасит постановку при ревизии текущего фото (T-20261118-04/22; смысл на базе — mesh_ready_photo_dbtest.py, pakardev)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_ready_phase.py   # фазы гейта «сеты только с мешами»: по умолчанию shadow (только отчёт, ничего не режет), опечатка не включает жёсткую, цифры покрытия
       # экзамен ячейки в test_room_guards ставит набор солвером (`planner.models` → pydantic, shapely) — пакеты солвера здесь (T-20261106-95)
-      - run: python tools/scout/tests/test_room_guards.py   # сторожа кандидата банка спальни и прихожей: strict по каталогу, готовность моделей, экзамен ячейки, демо old/hybrid, доля ≤ 25 % целыми ячейками, строка DIGEST (room-bank-01 этап Г, T-20261106-93)
-      - run: python tools/scout/tests/test_bank_rehearsal.py   # тень банка комнаты: писатель спальни по ключу ячейки (60 записей → 60 id, повтор — те же), запись в копию → откат по SHA, живой и поколения не тронуты, внешних записей 0 (room-bank-01 этап Е, T-20261107-04)
-      - run: python tools/scout/tests/test_room_bank_chain.py   # настоящие шаги спальни: prepare (паспорт, проверки) → promote (manifest, новые в хвост, retired) → писатель add → откат по SHA, hold; витрина без retired (room-bank-01 этап Ж, T-20261107-04/3)
-      - run: python tools/scout/salad/tests_sink_gate.py   # ворота приёмника и чистка — одна мера с зазором, счётчик = диск (mesh-12)
-      - run: python tools/scout/salad/tests_sink_render_free.py   # резерв места приёмника для рендера: метка машины и кадры фото принимаются при 3,7 ГБ свободных, меши — 507 (T-20261210-p-demofoto)
-      - run: python tools/scout/salad/tests_topview_step.py   # шаг топ-вью: проход под таймаутом, дедлайн в /bin/sh, таймаут = сбой (T-20261020-15)
-      - run: python tools/scout/salad/salad_groups.py --selftest && python tools/scout/salad/tests_batch_window.py   # группы Salad: удалённая (deleted) не отдаётся расписанию и не поднимается, сверка правила ↔ Salad без сети; расписание: 404 на стопе — «гасить нечего», 404 на старте — тревога (T-20261106-86)
-      - run: python tools/scout/salad/trellis/tests_mv_geometry.py && python tools/scout/salad/trellis/tests_tex_coverage.py && python tools/scout/salad/trellis/tests_tex_coverage_rig.py && python tools/scout/stablegen/tests_sg_tex_guard.py && python tools/scout/salad/trellis/tests_tex_fill.py && python tools/scout/salad/trellis/tests_surface_passport.py && python tools/scout/salad/trellis/tests_tex_seam.py && python tools/scout/salad/trellis/tests_top_prior.py && python tools/scout/salad/trellis/tests_tex_fill_blind.py && python tools/scout/salad/trellis/tests_tex_visible.py && python tools/scout/salad/trellis/tests_island_edge.py && python tools/scout/salad/trellis/tests_crease_mask.py && python tools/scout/paint_stage.py --selftest && python tools/scout/salad/trellis/tests_ref_zone.py && python tools/scout/salad/trellis/tests_detail_zones.py && python tools/scout/salad/trellis/tests_shadow_leak.py && python tools/scout/salad/trellis/tests_vertex_normals.py && python tools/scout/salad/trellis/tests_part_grain.py && python tools/scout/salad/trellis/tests_part_grain_measure.py && python tools/scout/salad/trellis/tests_thin_plate.py && python tools/scout/tests_part_grain_stage.py && python tools/scout/tests_part_material.py && python tools/scout/tests_tex_owner.py && python tools/scout/salad/trellis/tests_paint_spots.py   # мерка пятен покраски paint_spots (T-20261125-92, отчётная, независимая от правки: контраст места в альбедо 08 против контраста фото той же точки в единицах разброса фото части; синтетика + стол r0/r1 из фикстуры); геометрия кадра mv_geometry (вынесена из worker_trellis, T-20261120-147) +  покрытие текстуры MV-Adapter (tex_coverage.py): доли unseen/grazing/unpainted по текселям и площади, «наружные» доли, буфер глубины = trimesh.ray на шаре, куб с гранью внутри другого тела, решение keep/repaint/reject по порогам из одного словаря, колонки таблицы пробы рядом (T-20261119-06/6/1); правило верха столешницы top_prior (Ш3в T-20261121-173/3, dry): решение по голосам кромка/плоскость/TRELLIS, провенанс, бин библиотеки; срез верха rim_split (T-184/6); паспорт поверхностей surface_passport (T-209/1, m4 «один материал — один тон»): плоскость двумя частями → один тон, контрастная дверца — своя группа, серый узор не выравнивается, зад — тон корпуса, выключатель UltraTex; зерно дерева на части part_grain (T-69/4, выкл): два предохранителя амплитуды, только L, оси по плоскости, вход Ш4а; шаг part_grain_stage (06+npz Ш4а+камера 04 → σL групп → зерно, синтетика)
-      - run: python tools/scout/salad/trellis/tests_texel_pad.py   # заливка непокрытых текселей перед записью текстуры 07/шва/08 (T-20261125-70): остров + зазор → зазор = цвет острова, покрытое не меняется, правила только из paint-fill.json, мерки check.json
-      - run: python tools/scout/salad/trellis/tests_texture_synth.py   # синтез фактуры невидимого из чистого куска фото (T-20261123-39): энергия, направление, поворот/масштаб, швы, гладко без донора
-      - run: python tools/scout/clore/tests_clore_driver.py   # Clore второй площадкой: настоящий run() на подмене api.clore.ai и ssh — заказ всегда снят, код и токены не в заказе, сторожа загрузки/смерти/хода/денег (T-20261213-clore-driver)
-      - run: python tools/scout/clore/tests_clore.py   # клиент api.clore.ai и платная проба: отбор машин (рейтинг, вход), тело заказа, отмена при отказе, ключ не в журналах — без сети (T-20261213-clore)
-      - run: python tools/scout/salad/trellis/tests_trellis_trial.py   # замер генератора мешей на Salad (проба TRELLIS.2): закрытые веса недоступны — группа не создаётся; потолок денег, провал прогрева, два упавших задания подряд, исключение — стоп с проверкой stopped; тело группы: только 4090, без приёмника на проде; воркер по HTTP (раздел воркера пропускается без trimesh/PIL) (T-20261118-91)
-      - run: python tools/scout/mirror_plane.py --selftest   # настенное зеркало кодом (T-20261209-a1-noch, TG 4348/4447): габариты карточки, контуры рамы и стекла по вырезке, материал стекла как на демо, без запечённых отражений
-      - run: python -m pytest tools/scout/konveyer/tests/test_kodom.py tools/scout/konveyer/tests/test_pozy.py tools/scout/konveyer/tests/test_poza_k3.py tools/scout/konveyer/tests/test_astra_5_6.py tools/scout/konveyer/tests/test_nalezanie.py tools/scout/konveyer/tests/test_dozalivka_k3.py tools/scout/konveyer/tests/test_reshenie_k3.py -q -p no:cacheprovider   # картины и настенные зеркала кодом в конвейере (T-20261212-11) + позы для mv сами (T-20261212-pozy: VGGT подставной, без torch): модель и причина в паспорте, 0 долл.; в job конвейера без numpy эти проверки пропускаются
-      - run: python tools/scout/mirror_step.py --selftest   # шаг конвейера «зеркало кодом»: номера → GLB + журнал на товар (готов / отказ с причиной / ошибка), без БД (T-20261211-zerkala)
-      - run: python tools/scout/flat_orient.py --selftest  # ориентация плоских (зеркало, картина) по вырезке: порог и выключатель — tools/scout/rules/flat-orient.json (T-20261209-a1-noch)
-      - run: python tools/scout/salad/trellis/tests_put_c_guard.py   # сторож пути С (T-20261209-02-g, владелец TG 4338/4340/4341/4349): старый режим (pixal3d-tex, --shape-dir, --tex-align) → отказ, обход только PUT_C_STARY_REZHIM_TG; ковёр и картина вне пакета, зеркало идёт
-      - run: python tools/scout/salad/trellis/tests_pixal_tex.py   # pixal3d-tex (краска Pixal3D по готовой форме TRELLIS.2): геометрия камеры = запись апстрима, подгонка фото по силуэту, «форма не изменилась» (допуск 1e-4), варианты прогона и отказы драйвера до группы; раздел заглушки пайплайна пропускается без trimesh (T-20261119-05)
-      - run: python tools/scout/salad/trellis/tests_d3d.py   # проба Pixal3D + Direct3D-V3 (T-20261212-12): режим comfy и его граф не изменились (sha), граф comfy-d3d, токены k…, сторож пути С, Dockerfile = веса воркера
-      - run: python tools/scout/salad/trellis/tests_forma_check.py   # проверка формы GLB кодом (T-20261210-forma75): подложка снизу, лишние куски, дыры, силуэт против фото, глубина ниш («пустая коробка»), шаги вырезки по роли (стекло зеркала, только нижняя тумба)
-      - run: python tools/scout/tests/test_pattern_metric.py   # метрика узора pattern_grad_ncc (T-20261119-04/1): самопроверка модуля
-      - run: python tools/scout/tests/test_photo_project.py   # проекция фото на UV (photo_project.py, T-20261119-04/1): синтетический ящик, без внешних файлов и сети
-      - run: python tools/scout/salad/trellis/tests_mvadapter.py && python tools/scout/salad/trellis/mv_sheet.py --selftest   # mvadapter-i2tex (краска MV-Adapter по готовой форме): геометрия видов, подгонка по силуэту, «форма и развёртка не изменились», заглушка апстрима, фатальная ошибка CUDA → «сломан», отказы драйвера (T-20261119-06/2)
-      - run: python tools/scout/salad/trellis/tests_ab_tint.py   # шаг «оттенок a*b*» цепочки «вариант 9» (T-20261119-87)
-      - run: python tools/scout/salad/trellis/tests_photo_front.py && python tools/scout/salad/trellis/tests_chain_v9.py && python tools/scout/salad/trellis/tests_mkl_tint.py && python tools/scout/salad/trellis/tests_inpaint_telea.py   # MKL-перенос цвета (T-20261119-88); шаг «фото на видимую сторону» и склейка цепочки «вариант 9» (T-20261119-88)
-      - run: python tools/scout/salad/trellis/tests_a1_tone.py  # шаги «итог 4096» и А1 (a1_tone.py): подмена карты в GLB без изменения формы (guard 1e-6: вершины, UV, индексы, JSON), монотонная кривая по L* с наклоном 0,8–1,3, a*b* не меняются, кластеры материалов по a*b* (T-20261119-83/2)
-      - run: python tools/scout/salad/trellis/tests_camera_check.py && python tools/scout/salad/trellis/tests_legs_check.py && python tools/scout/salad/trellis/tests_pose_vertical.py && python tools/scout/salad/trellis/tests_junction.py   # этап 04-camera пути покраски (camera_check.py): passed = IoU И miss («фото не закрыто формой») И extra («форма вне фото») всего кадра и нижней полосы; plate_found без среза → unreliable (T-20261121-112/3)
-      - run: python tools/scout/salad/trellis/tests_pose_rank.py   # pose_rank.py (T-173/3 Ш2б): Chamfer и Boundary-F 1/2/4/8 px, семейства поз, yaw+180°, камера над опорой, выбор; вхолостую
-      - run: python tools/scout/salad/trellis/tests_supratex.py   # supratex (SUPRA-Tex как есть, с Qwen-Image-2.1): сдвиг наблюдения под форму, кадр выпуска и замеры «грани до/после, Хаусдорф» (форму и развёртку апстрим МЕНЯЕТ), команды апстрима и подпроцесс с журналом, докачка весов на подмене HF, фатальная ошибка CUDA → «сломан», отказы драйвера, память группы 48 ГиБ (T-20261119-06/5)
-      - run: python tools/scout/salad/trellis/tests_mvpainter.py   # mvpainter (краска MVPainter как у авторов): штатное упрощение по умолчанию и флаг «не упрощать», метрики вместо охраны формы (грани, Хаусдорф), возврат кадра итога, стадии подпроцессами, выбор класса GPU (таблица от 40 ГБ, самый дешёвый, запасной тариф), отказы драйвера до группы, результат не в trellis/ (T-20261119-06/4)
-      - run: python tools/scout/salad/trellis/trial_table.py --selftest   # таблица пробы генераторов мешей: ΔE00 по эталонам Sharma, IoU, раскладки папок моделей, сводки драйвера, автоприёмка «все сторожа чисты», $ за одну принятую = траты / принятые (T-20261118-91/4)
-      - run: python tools/scout/salad/tests_money_guard.py   # сторож денег: смена SALAD_GROUP посреди цикла, слепота, причина остановки — по фактам (T-20261020-24); потолок цены меша — гасит одну дорогую группу (mesh-15)
-      - run: python tools/scout/salad/tests_holder_registry.py   # реестр держателей групп Salad + tools/ops/salad_live.py: жив/МЁРТВ/нет записи/тёплая метка, итог «❗ без держателя», сбой записи не роняет драйвер, ключ не печатается (T-20261124-42/1, урок 929)
-      - run: python tools/scout/salad/tests_pool.py   # пул нод без Salad; курсор при 75 и `<снимок>.done` — без повторов (план mesh-13)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_room_guards.py   # сторожа кандидата банка спальни и прихожей: strict по каталогу, готовность моделей, экзамен ячейки, демо old/hybrid, доля ≤ 25 % целыми ячейками, строка DIGEST (room-bank-01 этап Г, T-20261106-93)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_bank_rehearsal.py   # тень банка комнаты: писатель спальни по ключу ячейки (60 записей → 60 id, повтор — те же), запись в копию → откат по SHA, живой и поколения не тронуты, внешних записей 0 (room-bank-01 этап Е, T-20261107-04)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_room_bank_chain.py   # настоящие шаги спальни: prepare (паспорт, проверки) → promote (manifest, новые в хвост, retired) → писатель add → откат по SHA, hold; витрина без retired (room-bank-01 этап Ж, T-20261107-04/3)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_sink_gate.py   # ворота приёмника и чистка — одна мера с зазором, счётчик = диск (mesh-12)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_sink_render_free.py   # резерв места приёмника для рендера: метка машины и кадры фото принимаются при 3,7 ГБ свободных, меши — 507 (T-20261210-p-demofoto)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_topview_step.py   # шаг топ-вью: проход под таймаутом, дедлайн в /bin/sh, таймаут = сбой (T-20261020-15)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/salad_groups.py --selftest && python tools/scout/salad/tests_batch_window.py   # группы Salad: удалённая (deleted) не отдаётся расписанию и не поднимается, сверка правила ↔ Salad без сети; расписание: 404 на стопе — «гасить нечего», 404 на старте — тревога (T-20261106-86)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_mv_geometry.py && python tools/scout/salad/trellis/tests_tex_coverage.py && python tools/scout/salad/trellis/tests_tex_coverage_rig.py && python tools/scout/stablegen/tests_sg_tex_guard.py && python tools/scout/salad/trellis/tests_tex_fill.py && python tools/scout/salad/trellis/tests_surface_passport.py && python tools/scout/salad/trellis/tests_tex_seam.py && python tools/scout/salad/trellis/tests_top_prior.py && python tools/scout/salad/trellis/tests_tex_fill_blind.py && python tools/scout/salad/trellis/tests_tex_visible.py && python tools/scout/salad/trellis/tests_island_edge.py && python tools/scout/salad/trellis/tests_crease_mask.py && python tools/scout/paint_stage.py --selftest && python tools/scout/salad/trellis/tests_ref_zone.py && python tools/scout/salad/trellis/tests_detail_zones.py && python tools/scout/salad/trellis/tests_shadow_leak.py && python tools/scout/salad/trellis/tests_vertex_normals.py && python tools/scout/salad/trellis/tests_part_grain.py && python tools/scout/salad/trellis/tests_part_grain_measure.py && python tools/scout/salad/trellis/tests_thin_plate.py && python tools/scout/tests_part_grain_stage.py && python tools/scout/tests_part_material.py && python tools/scout/tests_tex_owner.py && python tools/scout/salad/trellis/tests_paint_spots.py   # мерка пятен покраски paint_spots (T-20261125-92, отчётная, независимая от правки: контраст места в альбедо 08 против контраста фото той же точки в единицах разброса фото части; синтетика + стол r0/r1 из фикстуры); геометрия кадра mv_geometry (вынесена из worker_trellis, T-20261120-147) +  покрытие текстуры MV-Adapter (tex_coverage.py): доли unseen/grazing/unpainted по текселям и площади, «наружные» доли, буфер глубины = trimesh.ray на шаре, куб с гранью внутри другого тела, решение keep/repaint/reject по порогам из одного словаря, колонки таблицы пробы рядом (T-20261119-06/6/1); правило верха столешницы top_prior (Ш3в T-20261121-173/3, dry): решение по голосам кромка/плоскость/TRELLIS, провенанс, бин библиотеки; срез верха rim_split (T-184/6); паспорт поверхностей surface_passport (T-209/1, m4 «один материал — один тон»): плоскость двумя частями → один тон, контрастная дверца — своя группа, серый узор не выравнивается, зад — тон корпуса, выключатель UltraTex; зерно дерева на части part_grain (T-69/4, выкл): два предохранителя амплитуды, только L, оси по плоскости, вход Ш4а; шаг part_grain_stage (06+npz Ш4а+камера 04 → σL групп → зерно, синтетика)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_texel_pad.py   # заливка непокрытых текселей перед записью текстуры 07/шва/08 (T-20261125-70): остров + зазор → зазор = цвет острова, покрытое не меняется, правила только из paint-fill.json, мерки check.json
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_texture_synth.py   # синтез фактуры невидимого из чистого куска фото (T-20261123-39): энергия, направление, поворот/масштаб, швы, гладко без донора
+      - if: matrix.part == 1
+        run: python tools/scout/clore/tests_clore_driver.py   # Clore второй площадкой: настоящий run() на подмене api.clore.ai и ssh — заказ всегда снят, код и токены не в заказе, сторожа загрузки/смерти/хода/денег (T-20261213-clore-driver)
+      - if: matrix.part == 1
+        run: python tools/scout/clore/tests_clore.py   # клиент api.clore.ai и платная проба: отбор машин (рейтинг, вход), тело заказа, отмена при отказе, ключ не в журналах — без сети (T-20261213-clore)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_trellis_trial.py   # замер генератора мешей на Salad (проба TRELLIS.2): закрытые веса недоступны — группа не создаётся; потолок денег, провал прогрева, два упавших задания подряд, исключение — стоп с проверкой stopped; тело группы: только 4090, без приёмника на проде; воркер по HTTP (раздел воркера пропускается без trimesh/PIL) (T-20261118-91)
+      - if: matrix.part == 1
+        run: python tools/scout/mirror_plane.py --selftest   # настенное зеркало кодом (T-20261209-a1-noch, TG 4348/4447): габариты карточки, контуры рамы и стекла по вырезке, материал стекла как на демо, без запечённых отражений
+      - if: matrix.part == 1
+        run: python -m pytest tools/scout/konveyer/tests/test_kodom.py tools/scout/konveyer/tests/test_pozy.py tools/scout/konveyer/tests/test_poza_k3.py tools/scout/konveyer/tests/test_astra_5_6.py tools/scout/konveyer/tests/test_nalezanie.py tools/scout/konveyer/tests/test_dozalivka_k3.py tools/scout/konveyer/tests/test_reshenie_k3.py -q -p no:cacheprovider   # картины и настенные зеркала кодом в конвейере (T-20261212-11) + позы для mv сами (T-20261212-pozy: VGGT подставной, без torch): модель и причина в паспорте, 0 долл.; в job конвейера без numpy эти проверки пропускаются
+      - if: matrix.part == 1
+        run: python tools/scout/mirror_step.py --selftest   # шаг конвейера «зеркало кодом»: номера → GLB + журнал на товар (готов / отказ с причиной / ошибка), без БД (T-20261211-zerkala)
+      - if: matrix.part == 1
+        run: python tools/scout/flat_orient.py --selftest  # ориентация плоских (зеркало, картина) по вырезке: порог и выключатель — tools/scout/rules/flat-orient.json (T-20261209-a1-noch)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/trellis/tests_put_c_guard.py   # сторож пути С (T-20261209-02-g, владелец TG 4338/4340/4341/4349): старый режим (pixal3d-tex, --shape-dir, --tex-align) → отказ, обход только PUT_C_STARY_REZHIM_TG; ковёр и картина вне пакета, зеркало идёт
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_pixal_tex.py   # pixal3d-tex (краска Pixal3D по готовой форме TRELLIS.2): геометрия камеры = запись апстрима, подгонка фото по силуэту, «форма не изменилась» (допуск 1e-4), варианты прогона и отказы драйвера до группы; раздел заглушки пайплайна пропускается без trimesh (T-20261119-05)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_d3d.py   # проба Pixal3D + Direct3D-V3 (T-20261212-12): режим comfy и его граф не изменились (sha), граф comfy-d3d, токены k…, сторож пути С, Dockerfile = веса воркера
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_forma_check.py   # проверка формы GLB кодом (T-20261210-forma75): подложка снизу, лишние куски, дыры, силуэт против фото, глубина ниш («пустая коробка»), шаги вырезки по роли (стекло зеркала, только нижняя тумба)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_pattern_metric.py   # метрика узора pattern_grad_ncc (T-20261119-04/1): самопроверка модуля
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_photo_project.py   # проекция фото на UV (photo_project.py, T-20261119-04/1): синтетический ящик, без внешних файлов и сети
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_mvadapter.py && python tools/scout/salad/trellis/mv_sheet.py --selftest   # mvadapter-i2tex (краска MV-Adapter по готовой форме): геометрия видов, подгонка по силуэту, «форма и развёртка не изменились», заглушка апстрима, фатальная ошибка CUDA → «сломан», отказы драйвера (T-20261119-06/2)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_ab_tint.py   # шаг «оттенок a*b*» цепочки «вариант 9» (T-20261119-87)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_photo_front.py && python tools/scout/salad/trellis/tests_chain_v9.py && python tools/scout/salad/trellis/tests_mkl_tint.py && python tools/scout/salad/trellis/tests_inpaint_telea.py   # MKL-перенос цвета (T-20261119-88); шаг «фото на видимую сторону» и склейка цепочки «вариант 9» (T-20261119-88)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_a1_tone.py  # шаги «итог 4096» и А1 (a1_tone.py): подмена карты в GLB без изменения формы (guard 1e-6: вершины, UV, индексы, JSON), монотонная кривая по L* с наклоном 0,8–1,3, a*b* не меняются, кластеры материалов по a*b* (T-20261119-83/2)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_camera_check.py && python tools/scout/salad/trellis/tests_legs_check.py && python tools/scout/salad/trellis/tests_pose_vertical.py && python tools/scout/salad/trellis/tests_junction.py   # этап 04-camera пути покраски (camera_check.py): passed = IoU И miss («фото не закрыто формой») И extra («форма вне фото») всего кадра и нижней полосы; plate_found без среза → unreliable (T-20261121-112/3)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_pose_rank.py   # pose_rank.py (T-173/3 Ш2б): Chamfer и Boundary-F 1/2/4/8 px, семейства поз, yaw+180°, камера над опорой, выбор; вхолостую
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_supratex.py   # supratex (SUPRA-Tex как есть, с Qwen-Image-2.1): сдвиг наблюдения под форму, кадр выпуска и замеры «грани до/после, Хаусдорф» (форму и развёртку апстрим МЕНЯЕТ), команды апстрима и подпроцесс с журналом, докачка весов на подмене HF, фатальная ошибка CUDA → «сломан», отказы драйвера, память группы 48 ГиБ (T-20261119-06/5)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/tests_mvpainter.py   # mvpainter (краска MVPainter как у авторов): штатное упрощение по умолчанию и флаг «не упрощать», метрики вместо охраны формы (грани, Хаусдорф), возврат кадра итога, стадии подпроцессами, выбор класса GPU (таблица от 40 ГБ, самый дешёвый, запасной тариф), отказы драйвера до группы, результат не в trellis/ (T-20261119-06/4)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/trellis/trial_table.py --selftest   # таблица пробы генераторов мешей: ΔE00 по эталонам Sharma, IoU, раскладки папок моделей, сводки драйвера, автоприёмка «все сторожа чисты», $ за одну принятую = траты / принятые (T-20261118-91/4)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/tests_money_guard.py   # сторож денег: смена SALAD_GROUP посреди цикла, слепота, причина остановки — по фактам (T-20261020-24); потолок цены меша — гасит одну дорогую группу (mesh-15)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/tests_holder_registry.py   # реестр держателей групп Salad + tools/ops/salad_live.py: жив/МЁРТВ/нет записи/тёплая метка, итог «❗ без держателя», сбой записи не роняет драйвер, ключ не печатается (T-20261124-42/1, урок 929)
+      - if: matrix.part == 2
+        run: python tools/scout/salad/tests_pool.py   # пул нод без Salad; курсор при 75 и `<снимок>.done` — без повторов (план mesh-13)
         env:
           SALAD_GROUP: g
           SALAD_API_KEY: x
-      - run: python tools/scout/salad/tests_queue.py   # транспорт «очередь Salad» без сети: обёртка запуска (sha, два процесса, стоп), посредник (машина в ответе), сборщик (итог по ответу воркера, без двойной постановки), общий прогон SSH+очередь, мёртвый прогрев, disabled — mesh-18
+      - if: matrix.part == 3
+        run: python tools/scout/salad/tests_queue.py   # транспорт «очередь Salad» без сети: обёртка запуска (sha, два процесса, стоп), посредник (машина в ответе), сборщик (итог по ответу воркера, без двойной постановки), общий прогон SSH+очередь, мёртвый прогрев, disabled — mesh-18
         env:
           SALAD_GROUP: g
           SALAD_API_KEY: x
-      - run: python tools/scout/salad/queue_run.py --selftest
-      - run: bash tools/ops/cron-pause.sh selftest   # пауза кронов на обслуживание: на паузе тяжёлые кроны выходят строкой в лог, on ждёт работающих (onb-12)
-      - run: python tools/ops/conveyor_permit.py --selftest   # разовое разрешение на обход конвейера: T-ID, номер TG владельца, цель, срок ≤ 24 ч, один запуск, журнал (T-20261112-121 шаг 4)
-      - run: python tools/hooks/guard_conveyor_test.py   # хук Claude PreToolUse по реестру конвейера: правка собранного файла и обход --force — отказ, ложных нет (T-20261112-121 шаг 3)
-      - run: python tools/hooks/guard_heredoc_test.py   # хук Claude PreToolUse: heredoc/herestring в Bash вне кавычек — предупреждение (warn) или отказ (block), кавычки/арифметика/комментарий — нет, fail-open, журнал срабатываний (T-20261126-98/1, план heredoc-guard-01)
-      - run: python tools/ops/conveyor_check.py && python tools/ops/conveyor_check.py --selftest   # реестр конвейера: собранный файл правят только генератором — печать/пересборка, неизвестный писатель, устаревший реестр → красный; prepush гоняет всегда (T-20261112-121, TG 1366/1381)
-      - run: python tools/ops/stage_outputs.py --selftest   # ORPHAN-OUTPUT (T-20261125-82): выход этапа покраски без потребителя — предупреждение; сам selftest (синтетика + случай 05-delight на реальном описании) — ошибка при падении
-      - run: python tools/ops/conveyor_ids.py && python tools/ops/conveyor_ids.py --selftest   # линт особых случаев: номер товара/меша/тура/набора в коде вне rules/** и тестов — БЛОК с 20.11 (T-20261120-157; находка или истёкшее исключение → красный); реестр исключений tools/ops/conveyor-exceptions.yml — кривой → красный (T-20261112-121 шаг 6)
-      - run: python tools/ops/image_recipe_check.py --wiring   # рецепт образа Salad (T-20261212-14, TG 5157): каждый build-*.yml зовёт линтер до push и ставит метку remlab.recipe; печать рецепта цела (проверки пунктов — tools/ops/tests/test_image_recipe_check.py)
-      - run: python tools/ops/trial_build_paths_check.py && python tools/ops/trial_build_paths_check.py --selftest   # сборки пробных образов: on.push.paths каждого build-*-trial.yml покрывает КАЖДЫЙ файл образа (список *_files.txt, Dockerfile, COPY, скрипт контекста, rules/*.json) — иначе правка кода в trial/* не пересобирает образ и проба идёт на старом коде (T-20261124-56)
-      - run: python tools/ops/salad_guards_check.py && python tools/ops/salad_guards_check.py --selftest && python infra/server/trial-guard.py --selftest   # каждый драйвер, создающий группу Salad, подключает полный набор сторожей kit_driver (PullGuard, лестница|DeployGuard, JobStall, post_job, node_lost_step, net_retry, держатель); сторож брошенных проб на сервере (T-20261212-17, P-072)
-      - run: python tools/scout/salad/tests_salad_guards.py   # сторожа Salad: сбой сети в опросе → net_lost и гашение до подтверждения, повтор только GET и /start|/stop, потеря ноды, зависшее задание, deploying без ноды, сводка stopped_by (T-20261212-17)
-      - run: python tools/ops/prepush_check.py --selftest   # перед пушем — проверки CI по изменённым файлам: карта из ci.yml (цикл, &&, pip срезан), «тест читает файл», потолок времени; правка refresh_daily.sh / rules/demo-realistic.json запускает demo-realistic (T-20261107-41)
-      - run: python tools/ops/tests/test_prompt_swap.py   # экспресс-замена промптов /try (T-20261208-12): входной файл, коммит поверх живого снимка, на одних промптах prepush гоняет только test_prompty.py
-      - run: python tools/scout/tests/test_prepush_switch_guard.py   # новый или изменённый .json правил → prepush запускает rule_switch_guard --check (T-20261208-02)
-      - run: python tools/scout/tests/test_prepush_pravila.py   # правка постоянного слоя правил → prepush гоняет аудит памяти и линтер реестра (TG 2671)
-      - run: python tools/scout/tests/test_prepush_data_readers.py   # правка данных (.json) → самопроверки тех, кто берёт их через модуль-читатель: asset-strategies.json → паспорта типов (T-20261208-35)
-      - run: python tools/scout/tests_acceptance_limits.py   # предел solver_run приёмочного прогона — по процессору, не по часам (T-20261211-snimok-238/3): занятая машина не даёт ложный TIMEOUT, долгий решатель снимается; числа в rules/acceptance-limits.json
-      - run: python tools/scout/tests_bank_isolation.py   # новый банк рядом: копия не пишет sets3.json и общие файлы, ворота сборщика fail-closed (план conv-13)
-      - run: diff -q tools/scout/asset_strategy.py tools/scout/salad/asset_strategy.py
-      - run: diff -q tools/scout/rules/asset-strategies.json tools/scout/salad/asset-strategies.json
+      - if: matrix.part == 3
+        run: python tools/scout/salad/queue_run.py --selftest
+      - if: matrix.part == 3
+        run: bash tools/ops/cron-pause.sh selftest   # пауза кронов на обслуживание: на паузе тяжёлые кроны выходят строкой в лог, on ждёт работающих (onb-12)
+      - if: matrix.part == 3
+        run: python tools/ops/conveyor_permit.py --selftest   # разовое разрешение на обход конвейера: T-ID, номер TG владельца, цель, срок ≤ 24 ч, один запуск, журнал (T-20261112-121 шаг 4)
+      - if: matrix.part == 3
+        run: python tools/hooks/guard_conveyor_test.py   # хук Claude PreToolUse по реестру конвейера: правка собранного файла и обход --force — отказ, ложных нет (T-20261112-121 шаг 3)
+      - if: matrix.part == 3
+        run: python tools/hooks/guard_heredoc_test.py   # хук Claude PreToolUse: heredoc/herestring в Bash вне кавычек — предупреждение (warn) или отказ (block), кавычки/арифметика/комментарий — нет, fail-open, журнал срабатываний (T-20261126-98/1, план heredoc-guard-01)
+      - if: matrix.part == 3
+        run: python tools/ops/conveyor_check.py && python tools/ops/conveyor_check.py --selftest   # реестр конвейера: собранный файл правят только генератором — печать/пересборка, неизвестный писатель, устаревший реестр → красный; prepush гоняет всегда (T-20261112-121, TG 1366/1381)
+      - if: matrix.part == 3
+        run: python tools/ops/stage_outputs.py --selftest   # ORPHAN-OUTPUT (T-20261125-82): выход этапа покраски без потребителя — предупреждение; сам selftest (синтетика + случай 05-delight на реальном описании) — ошибка при падении
+      - if: matrix.part == 3
+        run: python tools/ops/conveyor_ids.py && python tools/ops/conveyor_ids.py --selftest   # линт особых случаев: номер товара/меша/тура/набора в коде вне rules/** и тестов — БЛОК с 20.11 (T-20261120-157; находка или истёкшее исключение → красный); реестр исключений tools/ops/conveyor-exceptions.yml — кривой → красный (T-20261112-121 шаг 6)
+      - if: matrix.part == 3
+        run: python tools/ops/image_recipe_check.py --wiring   # рецепт образа Salad (T-20261212-14, TG 5157): каждый build-*.yml зовёт линтер до push и ставит метку remlab.recipe; печать рецепта цела (проверки пунктов — tools/ops/tests/test_image_recipe_check.py)
+      - if: matrix.part == 3
+        run: python tools/ops/trial_build_paths_check.py && python tools/ops/trial_build_paths_check.py --selftest   # сборки пробных образов: on.push.paths каждого build-*-trial.yml покрывает КАЖДЫЙ файл образа (список *_files.txt, Dockerfile, COPY, скрипт контекста, rules/*.json) — иначе правка кода в trial/* не пересобирает образ и проба идёт на старом коде (T-20261124-56)
+      - if: matrix.part == 3
+        run: python tools/ops/salad_guards_check.py && python tools/ops/salad_guards_check.py --selftest && python infra/server/trial-guard.py --selftest   # каждый драйвер, создающий группу Salad, подключает полный набор сторожей kit_driver (PullGuard, лестница|DeployGuard, JobStall, post_job, node_lost_step, net_retry, держатель); сторож брошенных проб на сервере (T-20261212-17, P-072)
+      - if: matrix.part == 3
+        run: python tools/scout/salad/tests_salad_guards.py   # сторожа Salad: сбой сети в опросе → net_lost и гашение до подтверждения, повтор только GET и /start|/stop, потеря ноды, зависшее задание, deploying без ноды, сводка stopped_by (T-20261212-17)
+      - if: matrix.part == 3
+        run: python tools/ops/prepush_check.py --selftest   # перед пушем — проверки CI по изменённым файлам: карта из ci.yml (цикл, &&, pip срезан), «тест читает файл», потолок времени; правка refresh_daily.sh / rules/demo-realistic.json запускает demo-realistic (T-20261107-41)
+      - if: matrix.part == 3
+        run: python tools/ops/tests/test_prompt_swap.py   # экспресс-замена промптов /try (T-20261208-12): входной файл, коммит поверх живого снимка, на одних промптах prepush гоняет только test_prompty.py
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_prepush_switch_guard.py   # новый или изменённый .json правил → prepush запускает rule_switch_guard --check (T-20261208-02)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_prepush_pravila.py   # правка постоянного слоя правил → prepush гоняет аудит памяти и линтер реестра (TG 2671)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_prepush_data_readers.py   # правка данных (.json) → самопроверки тех, кто берёт их через модуль-читатель: asset-strategies.json → паспорта типов (T-20261208-35)
+      - if: matrix.part == 3
+        run: python tools/scout/tests_acceptance_limits.py   # предел solver_run приёмочного прогона — по процессору, не по часам (T-20261211-snimok-238/3): занятая машина не даёт ложный TIMEOUT, долгий решатель снимается; числа в rules/acceptance-limits.json
+      - if: matrix.part == 3
+        run: python tools/scout/tests_bank_isolation.py   # новый банк рядом: копия не пишет sets3.json и общие файлы, ворота сборщика fail-closed (план conv-13)
+      - if: matrix.part == 3
+        run: diff -q tools/scout/asset_strategy.py tools/scout/salad/asset_strategy.py
+      - if: matrix.part == 3
+        run: diff -q tools/scout/rules/asset-strategies.json tools/scout/salad/asset-strategies.json
