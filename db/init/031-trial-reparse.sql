@@ -12,4 +12,4 @@
 --   и вернуть тот же набор в 025/028.
 
 alter table trial_rebuilds drop constraint if exists trial_rebuilds_kind_chk;
-alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse'));
+alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse', 'oblast'));

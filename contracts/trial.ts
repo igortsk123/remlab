@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
+import type { TrialDorabotkaStatus } from "@/contracts/trial-dorabotka";
 
 export const trialStatus = z.enum(["queued", "running", "done", "failed", "cancelled", "expired"]);
 /** `verify` / `redraw` — второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5492): «Проверяю» (место и стены) и «Не получилось. Рисую 3D повторно»; пока код выключен, воркер их не ставит. */
@@ -291,6 +292,8 @@ export type TrialEditsView = {
   rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
     contour?: [number, number][] | null }[];
   openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
+  /** «Поправить рамкой» (Z44): сколько правок осталось, состояние, показанная версия. Нет поля — функция выключена (`TRIAL_DORABOTKA`). */
+  dorabotka?: TrialDorabotkaStatus;
 };
 
 const num = z.number().finite();

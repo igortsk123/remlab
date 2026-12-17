@@ -33,4 +33,4 @@ create table if not exists trial_room_edits (
 
 -- набор видов — как в `025`/`031` (`reparse` — перечитать планировку, T-20261111-02): файлы применяются по порядку на каждом деплое
 alter table trial_rebuilds drop constraint if exists trial_rebuilds_kind_chk;
-alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse'));
+alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse', 'oblast'));

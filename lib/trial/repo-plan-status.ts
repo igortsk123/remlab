@@ -10,6 +10,7 @@ import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { pageRooms, roomByKey } from "@/lib/trial/plan-rooms";
 import { PENDING } from "@/lib/trial/repo-draft";
+import { dorabotkaStatusFor } from "@/lib/trial/repo-dorabotka";
 import { iso, jsonOf, rows } from "@/lib/trial/sql";
 
 type Denied = { ok: false; status: number; error: string };
@@ -56,8 +57,10 @@ export async function editsView(id: string, k: string, dir = trialDir()): Promis
           and (progress->>'confirm')::boolean), '-infinity'::timestamptz)
       order by finished_at`);
   const pend = rr.filter((r) => r.pending);
+  const dorabotka = await dorabotkaStatusFor(id, job.bundle_version);   // «Поправить рамкой» (Z44): null — выключено, поля нет
   return {
     ok: true, version: job.bundle_version, drafts: pend.length + or.length, confirmedAt: last?.at ?? null,
+    ...(dorabotka ? { dorabotka } : {}),
     dropped: gone.flatMap((g) => jsonOf<TrialDroppedDraft[]>(g.d)),
     roomsOk: rr.filter((r) => r.dims_ok).flatMap((r) => roomByKey(rooms, r.room_key)?.id ?? []),
     rooms: pend.map((r) => {

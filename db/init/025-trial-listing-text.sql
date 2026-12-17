@@ -17,6 +17,6 @@ alter table trial_rebuilds add column if not exists listing_text text;          
 -- планировку, T-20261111-02): файлы применяются по порядку на КАЖДОМ деплое, и проверка без `edit`/`reparse` здесь упала бы на первой
 -- же такой строке (T-20261110-36)
 alter table trial_rebuilds drop constraint if exists trial_rebuilds_kind_chk;
-alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse'));
+alter table trial_rebuilds add constraint trial_rebuilds_kind_chk check (kind in ('furnish', 'listing', 'edit', 'reparse', 'oblast'));
 alter table trial_rebuilds drop constraint if exists trial_rebuilds_text_len;
 alter table trial_rebuilds add constraint trial_rebuilds_text_len check (listing_text is null or char_length(listing_text) <= 2000);
