@@ -110,6 +110,18 @@ def test_vaza_na_zhurnalnyj_stolik_po_razmeru_opory(monkeypatch):
     assert not v['decor']
 
 
+def test_vaza_ne_na_kovre_i_ne_na_polu(monkeypatch):
+    rug = {'id': 'f4', 'type': 'ковёр', 'room': 'r1', 'center': [2.5, 2.3], 'size': [2.0, 1.4]}
+    cat = {**CAT_L, 'ковёр': [{**prod('1_c', 200, 140, 'm6', role='ковёр', h=1.0), 'foto': 'img/0000000000000001.jpg'}]}
+    living = {'units': 'm', 'levels': [{'furniture': [f for f in LIVING['levels'][0]['furniture'] if f['type'] != 'столик'] + [rug]}]}
+    v, st = tur(monkeypatch, 'living', living, cat, {'ваза': [vase('v2', 18, 30)]})                   # ковёр есть, столика нет — вазы нет (ковёр не носитель)
+    assert not [x for x in v['decor'] if x['role'] == 'ваза']
+    living['levels'][0]['furniture'].append(LIVING['levels'][0]['furniture'][1])                         # столик на ковре — ваза на столике, строка без места на полу
+    v, _ = tur(monkeypatch, 'living', living, cat, {'ваза': [vase('v2', 18, 30)]})
+    d = [x for x in v['decor'] if x['role'] == 'ваза']
+    assert len(d) == 1 and d[0]['place'] == {} and any(i['role'] == 'столик' for i in v['items'])
+
+
 def test_dekor_v_zhivyh_pravilah_vklyuchen_17_12():
     assert CFG['dekor']['enabled'] == 1 and CFG['dekor']['vidy']['люстра'] == 1 and CFG['dekor']['vidy']['лампа'] == 1
     assert CFG['dekor']['vidy']['картина'] == 1
