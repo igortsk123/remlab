@@ -104,7 +104,8 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
         for key in keys:
             for (mid, eid, name, w, d, h, img, ln, dia), origin in rows.get(key, []):
                 w, d, h = _f(w) or _f(ln) or _f(dia), _f(d) or _f(dia), _f(h)
-                if not (w and d and h) or any(s in str(name).lower() for s in ne) or h > cfg['vysota_max_cm'].get(tip, 1e9):
+                if not (w and d and h) or any(s in str(name).lower() for s in ne) or h > cfg['vysota_max_cm'].get(tip, 1e9) \
+                        or h < (cfg.get('vysota_min_cm') or {}).get(tip, 0):
                     continue
                 sid = f'{mid}_{eid}'
                 if sid not in seen_mesh:

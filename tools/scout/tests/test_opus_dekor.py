@@ -191,6 +191,54 @@ def test_zerkalo_visit_na_stene_a_ne_pered_predmetom():
     assert m['y'] < 100 and m['rot'] == 0.0                                      # y=100: ближе северная стена (100 до неё, 129,5 до южной) — за спиной предмета
 
 
+def test_na_prode_plitka_ne_na_prode_kartiny_net(monkeypatch):
+    import urllib.error
+    import urllib.request
+    monkeypatch.delenv('OPUS_DEKOR_IMG_CHECK', raising=False)
+    monkeypatch.setattr(ODK, '_PUBLISHED', {})
+    calls = []
+
+    class Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, timeout=0):
+        calls.append(req.full_url)
+        if req.full_url.endswith('/ok.jpg'):
+            return Resp()
+        raise urllib.error.HTTPError(req.full_url, 404, 'no', None, None)
+    monkeypatch.setattr(urllib.request, 'urlopen', fake)
+    assert ODK.na_prode('img/ok.jpg') and not ODK.na_prode('img/new.jpg')
+    assert ODK.na_prode('img/ok.jpg') and len(calls) == 2                     # повтор — из памяти процесса
+    assert all(c.startswith('https://remont-lab.online/demo/img/') for c in calls)
+
+
+def test_kartiny_bez_opublikovannoj_plitki_ne_beryom(monkeypatch):
+    import wall_art as WA
+    monkeypatch.setattr(ODK, '_ART_VERDICT', {})
+    monkeypatch.setattr(TB, 'demo_img', lambda url: 'img/' + url)
+    monkeypatch.setattr(WA, 'art_stats', lambda path, p, r: {})
+    monkeypatch.setattr(WA, 'has_content', lambda m, r=None: True)
+    monkeypatch.setattr(ODK, 'na_prode', lambda img: img == 'img/pub')
+    rows = [['9', 'a', 'Картина А', '60', '80', 'pub'], ['9', 'b', 'Картина Б', '60', '80', 'new']]
+    got = ODK._kartiny(lambda sql: rows)
+    assert [k['eid'] for k in got] == ['a']
+
+
+def test_kashpo_chasha_i_nastennoe_ne_beryom():
+    rows = [['кашпо', '1', n, name, '30', '30', h, 'u', None, None] for n, name, h in
+            (('a', 'Кашпо напольное Glasar 30х30х40 см', '40'), ('b', 'Чаша декоративная латунная 30 см', '40'), ('c', 'Кашпо настенное Glasar 27х14х46 см', '46'),
+             ('g', 'Кашпо с ручками Glasar Мадагаскар 40х40х26 см', '26'), ('d', 'Миска-кашпо керамическая', '40'),
+             ('e', 'Кронштейн Verdemax для кашпо 35 см', '35'), ('f', 'Кашпо подвесное Bama 28 см', '40'))]
+    got = O.load_catalog(CFG, fetch=lambda sql: rows if 'from products' in sql else [], has_mesh=lambda *a: None)
+    assert [p['sid'] for p in got['кашпо']] == ['1_a']
+
+
 def test_dekor_v_zhivyh_pravilah_vklyuchen_17_12():
     assert CFG['dekor']['enabled'] == 1 and CFG['dekor']['vidy']['люстра'] == 1 and CFG['dekor']['vidy']['лампа'] == 1
     assert CFG['dekor']['vidy']['картина'] == 1

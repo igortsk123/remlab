@@ -72,6 +72,27 @@ ART_ROLE = 'картина'
 _ART_VERDICT: dict = {}      # фото плитки → есть ли на полотне рисунок (`wall_art.has_content`); считаем раз на процесс — 200+ картин
 
 
+_PUBLISHED: dict = {}        # плитка → отдаёт ли её прод; HEAD раз на процесс
+
+
+def na_prode(img: str) -> bool:
+    """Плитка `img/…` витрины лежит на проде (`/demo/img/…`)? Тур берёт картинки оттуда: у плитки, которую ночная выкладка ещё не донесла, картина в 3D
+    рисуется сплошным чёрным полотном (кадр z47-040, директор 17.12). Нет ответа сети — считаем, что нет: чёрной картины лучше не ставить совсем.
+    `OPUS_DEKOR_IMG_CHECK=0` — не проверять (тесты, офлайн-сборка)."""
+    if os.environ.get('OPUS_DEKOR_IMG_CHECK', '1') == '0':
+        return True
+    if img not in _PUBLISHED:
+        import urllib.request
+        import flat215_demo as FD
+        try:
+            req = urllib.request.Request(FD.IMG_FALLBACK.rstrip('/') + '/' + img, method='HEAD')
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                _PUBLISHED[img] = resp.status == 200
+        except OSError:
+            _PUBLISHED[img] = False
+    return _PUBLISHED[img]
+
+
 def _kartiny(fetch) -> list:
     """Картины каталога с плиткой витрины и рисунком на полотне (не белый рельеф): `{sid, mid, eid, name, w, h, img}` — как пул `/demo` (`wall_art`)."""
     import catalog_rules as CR
@@ -93,7 +114,7 @@ def _kartiny(fetch) -> list:
                 _ART_VERDICT[img] = WA.has_content(WA.art_stats(os.path.join(FD.OUT, img), {'w': w, 'h': h}, r), r)
             except (OSError, ValueError):
                 _ART_VERDICT[img] = False
-        if _ART_VERDICT[img]:
+        if _ART_VERDICT[img] and na_prode(img):
             out.append({'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': w, 'h': h, 'img': img})
     return out
 
