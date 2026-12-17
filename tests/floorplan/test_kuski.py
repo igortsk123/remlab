@@ -24,7 +24,7 @@ import uvelich as UV  # noqa: E402
 
 RU = UV.rules()
 CAP = RU['gaps']['model_long_max']
-PROMPT = 'PROMPT TEXT\n\nTrace apartment 1 of the 2 complete apartments on this sheet.'
+PROMPT = 'PROMPT TEXT\n\nВеди квартиру 1 из 2 целых квартир на этом листе.'
 IMG = b'\xff\xd8\xff\xe0fake-jpeg-bytes' * 50
 
 

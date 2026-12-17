@@ -268,7 +268,7 @@ def test_addendum_n1_or_no_key_is_empty(tmp_path):
 def test_addendum_n2_is_one_line_without_quotes_or_listing(tmp_path, dlya):
     f = _runner_addendum()
     t = f(_plans(tmp_path, kn={'K': 2, 'N': 3}, dlya=dlya), 'sid')
-    assert t == ('\n\nTrace apartment 2 of the 3 complete apartments on this sheet (counting left to right, then top to bottom); leave the others out.')
+    assert t == ('\n\nВеди квартиру 2 из 3 целых квартир на этом листе (считай слева направо, затем сверху вниз); остальные не включай.')
     for bad in ('"', 'From the listing', 'matches these numbers', 'no listing text', '66', 'Комнат'):
         assert bad not in t                                         # объявления и его площади рисующему нет (урок 1103)
     assert t.strip().count('\n') == 0
@@ -303,7 +303,7 @@ def test_addendum_reads_dlya_llm_key_but_never_quotes_it(tmp_path):
     f = _runner_addendum()
     secret = 'общая 48,7 м² — объявление по ссылке'
     got = f(_plans(tmp_path, kn={'K': 2, 'N': 3}, dlya=secret), 'sid')
-    assert got.startswith('\n\nTrace apartment 2 of the 3 ') and secret not in got and '48' not in got
+    assert got.startswith('\n\nВеди квартиру 2 из 3 ') and secret not in got and '48' not in got
     (tmp_path / 'b').mkdir()
     ob = {'kvartira_kn': {'K': 2, 'N': 3}}                                   # −контроль: ключа dlya_llm нет → вызова не будет, добавка пуста
     (tmp_path / 'b' / 'sid').mkdir()

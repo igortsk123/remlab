@@ -2,7 +2,7 @@
 """Воркер «Доработать» на этажах (план etazhi-dorabotka-01, T-20261208-23). Соседний с воркером /try цикл, только на DEV.
 
 Задание с сайта (`/api/etazhi/dorabotka/worker`) → лист и план базовой версии → Opus по подписке ТЕМ ЖЕ вызовом, что /try (`opus_agent.one`,
-перебор учёток, усилие medium) с промптом `prompty/opus-edit/v1.md` → проверка ответа → «вне рамки» и список изменённого по геометрии
+перебор учёток, усилие medium) с промптом: режим доработки `prompty/opus-edit/rezhim.md` + разделы 1–8 АКТИВНОГО промпта Opus (`prompty/AKTIVNYE.json`) → проверка ответа → «вне рамки» и список изменённого по геометрии
 (`dorabotka_izmeneniya`, только пометка) → новая версия листа
 `<данные>/<страница>/<лист>/v<N>/`: сборка той же `try_etazhi.run_job(phase=build)` на КОПИИ рабочей папки, без новых чтений. Оригиналы не меняются,
 ничего не удаляется.
@@ -34,9 +34,10 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import dorabotka_core as C  # noqa: E402
 import dorabotka_izmeneniya as I  # noqa: E402
+import prompty_aktivnye as PA  # noqa: E402
 
 CFG_PATH = HERE.parent.parent / 'lib' / 'etazhi' / 'dorabotka.json'
-PROMPT_PATH = HERE / 'prompty' / 'opus-edit' / 'v1.md'
+REZHIM_PATH = HERE / 'prompty' / 'opus-edit' / 'rezhim.md'     # «## 0. Режим доработки»; разделы 1–8 — из активного промпта Opus, своей копии нет (владелец TG 6492)
 DANNYE_DEFAULT = '~/remlab-logs/etazhi-dorabotka'
 OSTAVIT = ('tochki.json', 'breaks.json', 'sverka.json')      # писал раннер у базовой версии; плюс новые answer.txt и plan.json
 PAUZA_S = 5.0
@@ -137,6 +138,17 @@ def kartinki(wd, plan, box_px):
     s = got.convert('RGB')
     ImageDraw.Draw(s).rectangle(box_px, outline=(230, 0, 200), width=max(3, max(s.size) // 300))
     return data, UV.jpeg_bytes(s)
+
+
+def sobrat_prompt(katalog=None):
+    """Промпт правки рамкой = заголовок и вводный абзац активного Opus + режим доработки (`rezhim.md`) + его разделы 1–8 как есть.
+    Активный берётся из AKTIVNYE.json (sha256 сверяется): сменили основной промпт — правка рамкой сменилась с ним, копии нет."""
+    osnova = PA.bajty('opus', katalog=katalog).decode('utf-8')
+    i = osnova.find('\n## 1.')
+    if i < 0:
+        raise ValueError('в активном промпте Opus нет раздела «## 1.» — правка рамкой не собирается')
+    shapka = '\n\n'.join(osnova[:i].strip('\n').split('\n\n')[:2])      # «# Реконструкция…» + вводный абзац; «Дано одно изображение» не берём: при правке их два
+    return shapka + '\n\n' + REZHIM_PATH.read_text(encoding='utf-8').strip('\n') + '\n' + osnova[i:]
 
 
 def zadanie_modeli(prompt, plan, oblast, box_px, uroven, tekst):
@@ -262,7 +274,7 @@ def sdelat(z, R, dannye, chitat=None, sborka=None, sdelat_tur=None):
     box = None if oblast == 'ves_plan' else C.ramka_px(staryj, oblast, uroven)
     n, vdir = novaya_versiya(versii_dir(dannye, z['stranica'], wd1))
     img, s_ramkoj = kartinki(wd, staryj, box)
-    prompt = PROMPT_PATH.read_text(encoding='utf-8')
+    prompt = sobrat_prompt()
     zapros = zadanie_modeli(prompt, staryj, oblast, box, uroven, tekst)
     (vdir / 'zadanie.json').write_text(json.dumps({**{k: z.get(k) for k in ('id', 'stranica', 'list', 'baza', 'uroven', 'oblast', 'tekst')},
                                                    'oblast_px': box, 'prompt_sha256': hashlib.sha256(prompt.encode('utf-8')).hexdigest(),

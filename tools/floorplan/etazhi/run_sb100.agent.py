@@ -95,8 +95,8 @@ def addendum(plans, sid):
     k = kn.get('K') if isinstance(kn, dict) else None
     n = kn.get('N') if isinstance(kn, dict) else None
     if isinstance(k, int) and isinstance(n, int) and not isinstance(k, bool) and not isinstance(n, bool) and n >= 2 and 1 <= k <= n:
-        return ('\n\nTrace apartment %d of the %d complete apartments on this sheet (counting left to right, then top to bottom); '
-                'leave the others out.' % (k, n))
+        return ('\n\nВеди квартиру %d из %d целых квартир на этом листе (считай слева направо, затем сверху вниз); '
+                'остальные не включай.' % (k, n))
     return ''
 
 

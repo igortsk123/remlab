@@ -449,6 +449,17 @@ def test_vylozhit_plan1_net_papki_stranicy_nichego_ne_zovet(tmp_path):
 
 
 def test_promt_pravki_polnyj():
-    t = W.PROMPT_PATH.read_text(encoding='utf-8')
+    t = W.sobrat_prompt()
     for kusok in ('## 0. Режим доработки', '## 8.', '{W}', '{H}', 'px_from', 'oblast_px', 'ves_plan'):
         assert kusok in t, kusok
+
+
+def test_promt_pravki_razdely_1_8_iz_aktivnogo_opus():
+    """Владелец TG 6492: основной промпт — один на все прогоны; у правки рамкой своей копии разделов 1–8 нет."""
+    import prompty_aktivnye as PA
+    osnova = PA.bajty('opus').decode('utf-8')
+    t = W.sobrat_prompt()
+    assert t.endswith(osnova[osnova.find('\n## 1.'):])                      # разделы 1–8 — побайтно активного
+    assert t.index('## 0. Режим доработки') < t.index('## 1.') and t.startswith(osnova.split('\n\n')[0])
+    assert 'Дано одно изображение' not in t                                  # при правке изображений два: лист и копия с рамкой
+    assert t.count('## 0.') == 1 and t.count('## 1.') == 1
