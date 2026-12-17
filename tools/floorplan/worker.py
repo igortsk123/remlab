@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import io
 import json
 import os
@@ -86,7 +87,8 @@ INPUT_MAX = 15 * 1024 * 1024
 STAGES = ('raster', 'labels', 'walls', 'repair', 'verify', 'redraw', 'export')   # verify/redraw — второй проход (T-20261205-27; = contracts/trial.ts:trialStage)
 # = contracts/trial.ts:trialRebuildFailCode — коды сбоя пересборки «Обустроить»
 REBUILD_CODES = ('stale', 'timeout', 'pipeline_error', 'internal', 'waiting_capacity', 'nothing_to_furnish', 'source_gone', 'no_match',
-                 'cache_miss', 'edits_conflict', 'regress')   # последние три — «перечитать планировку» (T-20261111-02)
+                 'cache_miss', 'edits_conflict', 'regress',   # последние три — «перечитать планировку» (T-20261111-02)
+                 'pozzhe', 'otkaz_vne', 'zhurnal', 'model', 'sbor')   # «Поправить рамкой» (= contracts/trial-dorabotka-worker.ts:OBLAST_FAIL_CODES)
 CLAIM_READ_MAX = 24 * 1024 * 1024    # claim `reparse` несёт и точные байты версии (≤ 8 МБ, экранированные в JSON) — как `reissue.READ_MAX`
 USER_CODES = {'pdf_unreadable', 'unsupported', 'too_large', 'no_plan', 'not_plan', 'budget'}   # вина файла, не DEV: в серию сбоев не идут (not_plan — «это не план», T-try-ne-plan)
 CODE_FALLBACK = {'read_timeout': 'timeout'}   # новый код отказа → прежний, если сайт отвечает 400 (контракт ещё не выложен; T-20261130-chtenie-10min)
@@ -1094,11 +1096,12 @@ class Worker:
 
     def rebuild_skills(self) -> dict:
         """Что воркер умеет из пересборок (claim): прежний путь с мебелью — всё; путь Этажей — только `edit` (окна и двери владельца, С4)."""
+        oblast = {'rebuilds': True, 'oblast': True} if os.environ.get('TRIAL_DORABOTKA') == '1' else {}   # «Поправить рамкой» (Z44 К5в): только при флаге
         if self.cfg.furnish:
-            return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {})}
+            return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {}), **oblast}
         if self.cfg.reader == 'etazhi':
-            return {'rebuilds': True, 'edit': True, 'fon': True}      # fon — фоновая пересборка по «Сохранить» (Z30 Ф8): без этого признака сервер её не отдаёт
-        return {}
+            return {'rebuilds': True, 'edit': True, 'fon': True, **oblast}      # fon — фоновая пересборка по «Сохранить» (Z30 Ф8): без этого признака сервер её не отдаёт
+        return oblast
 
     def send_komnaty(self, lease: dict, wd: Path) -> None:
         """Таблица комнат готова (фаза `komnaty`) → прод: задание ЖДЁТ «Далее» (аренда снимается, попытка не тратится). Сбой — задание в
@@ -1158,6 +1161,8 @@ class Worker:
     def process_rebuild(self, rb: dict) -> None:
         """Пересборка от claim: аренда своя (id пересборки), результат стен — из Postgres (в ответе claim), итог — одна версия
         (`conveyor.Rebuild`). Потеря аренды — процессы стадий снимаются (`run_child` по `hb.lost`), ничего не публикуется."""
+        if rb.get('kind') == 'oblast':               # «Поправить рамкой» (Z44 К5в): свой путь, claim отдаёт только при `TRIAL_DORABOTKA=1`
+            return self.process_oblast(rb)
         rid, jid = str(rb.get('id', '')), str(rb.get('jobId', ''))
         lease = {'id': rid, 'attempt': int(rb.get('attempt', 0)), 'leaseToken': str(rb.get('leaseToken', ''))}
         if not TOKEN_RE.match(jid) or not TOKEN_RE.match(rid) or not isinstance(rb.get('result'), dict):
@@ -1249,6 +1254,125 @@ class Worker:
         else:
             code = end.split(':', 1)[1] if end.startswith('failed:') else 'pipeline_error'
             self.fail_rebuild(lease, wd, code, code in ('pipeline_error', 'internal'), getattr(cv, 'detail', '') or end)
+
+    def process_oblast(self, rb: dict) -> None:
+        """«Поправить рамкой» (Z44 К5в): запрос из очереди → правка → журнал → версия. Данные — под арендой строки (`GET rebuild/<id>/oblast|base`), модель и сборка —
+        в дочернем процессе (`dorabotka_try_cikl.py`), журнал К3 уходит на сайт ДО публикации (иначе 409 `zhurnal_missing`) — и принятой, и сбойной правки.
+        Исход: `publish` | `fail` с кодом из `OBLAST_FAIL_CODES`; потеря аренды — ничего не публикуется."""
+        import dorabotka_try_cikl as oc
+        rid, jid = str(rb.get('id', '')), str(rb.get('jobId', ''))
+        lease = {'id': rid, 'attempt': int(rb.get('attempt', 0)), 'leaseToken': str(rb.get('leaseToken', ''))}
+        ob = rb.get('oblast')
+        if not TOKEN_RE.match(jid) or not TOKEN_RE.match(rid) or not isinstance(ob, dict) or not isinstance(ob.get('nomer'), int) or not isinstance(ob.get('oblasti'), list):
+            log(f'claim: странная правка рамкой {rid[:40]!r} задания {jid[:40]!r}')
+            self.fail_rebuild(lease, self.cfg.base, 'internal', False, 'bad oblast claim')
+            return
+        nomer = ob['nomer']
+        wd = self.cfg.base / jid / f'o{lease["attempt"]}-{rid[:6]}-{time.strftime("%H%M%S")}'
+        wd.mkdir(parents=True, exist_ok=True)
+        hdr = {'X-Trial-Attempt': str(lease['attempt']), 'X-Trial-Lease': lease['leaseToken']}
+        log(f'{jid}: правка рамкой №{nomer} {rid} (попытка {lease["attempt"]}, рамок {len(ob["oblasti"])}, версия страницы {ob.get("bazaVersion")})')
+        hb = Heartbeat(self, lease, wd, path='/api/trial/worker/rebuild/heartbeat', with_stage=False)
+        hb.start()
+        t0 = time.time()
+        try:
+            end = self._oblast(oc, lease, wd, hdr, jid, nomer, ob, hb)
+        except NetError as e:
+            log(f'{jid}: правка рамкой {rid}: {e}')
+            end = ('fail', 'internal', True, f'net: {e}'[:300])
+        except Exception as e:                       # noqa: BLE001 — сбой кода: правка failed с кодом, воркер живёт
+            log(f'{jid}: правка рамкой {rid}: {type(e).__name__}: {e}')
+            end = ('fail', 'sbor', False, f'{type(e).__name__}: {e}'[:300])
+        finally:
+            hb.stop_ev.set()
+            hb.join(5)
+        log(f'{jid}: правка рамкой {rid} → {end[0] if end[0] != "fail" else "fail:" + end[1]}, {time.time() - t0:.1f} с')
+        if end[0] == 'published':
+            self.streak = 0
+            self.done.append((rid, 'rebuilt'))
+        elif end[0] in ('stale', 'lost'):
+            self.done.append((rid, end[0]))
+        else:
+            self.fail_rebuild(lease, wd, end[1], end[2], end[3])
+
+    def _oblast(self, oc, lease: dict, wd: Path, hdr: dict, jid: str, nomer: int, ob: dict, hb: Heartbeat) -> tuple:
+        """→ ('published',) | ('stale',) | ('lost',) | ('fail', код, повторять?, подробности)."""
+        rid = lease['id']
+        st, inp = self.api.call('GET', f'/api/trial/worker/rebuild/{rid}/oblast', headers=hdr, read_max=CLAIM_READ_MAX)
+        if st == 409:
+            return ('lost',)
+        if st == 410:
+            return ('fail', 'sbor', False, 'плана показанной версии нет на томе сайта')
+        if st != 200 or not isinstance(inp, dict) or not isinstance(inp.get('plan'), dict):
+            return ('fail', 'internal', True, f'oblast http {st}')
+        dest = wd / 'bundle-base.json'
+        st, info = self.api.call('GET', f'/api/trial/worker/rebuild/{rid}/base', headers=hdr, stream_to=dest, max_bytes=BASE_MAX)
+        if st == 409:
+            return ('lost',)
+        if st != 200 or (info or {}).get('too_large') or not dest.is_file():
+            return ('fail', 'sbor', False, f'данных тура показанной версии нет (http {st})')
+        try:
+            bundle_baza = json.loads(dest.read_text(encoding='utf-8'))
+        except ValueError:
+            return ('fail', 'sbor', False, 'данные тура показанной версии — не JSON')
+        wd_baza = oc.najti_osnovu(self.cfg.base, jid)
+        if wd_baza is None:
+            return ('fail', 'sbor', False, 'нет рабочей папки исходного листа на этой машине (чистится по сроку или задание считала другая машина)')
+        oc.podgotovit(wd, jid, nomer, ob['oblasti'], inp, bundle_baza, wd_baza)
+        cmd = (self.cfg.stage_cmds or {}).get('oblast') or oc.CHILD_CMD
+        rc, why = self.run_child([*cmd, str(wd)], wd / 'pipeline.log', oc.srok_dochernego_s(oc.W.pravila()), hb)
+        if why == 'lost':
+            return ('lost',)
+        if why == 'stop':
+            return ('fail', 'waiting_capacity', True, 'worker stopping')
+        if why == 'timeout':
+            return ('fail', 'timeout', False, 'правка не уложилась в срок')
+        try:
+            itog = json.loads((wd / oc.ITOG).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return ('fail', 'sbor', False, f'дочерний процесс правки rc={rc} без итога (см. pipeline.log)')
+        kind = itog.get('itog')
+        code = None
+        if kind == 'otkaz':
+            code = oc.kod_sbya(itog.get('prichina'), itog.get('kod'))
+        if kind != 'pozzhe':                         # журнал есть и у отказа (модель уже звали), и у принятой правки; у «позже» его нет
+            files = oc.zhurnal_fajly(wd, nomer)
+            if files is not None:
+                st, resp = self.post_json(f'/api/trial/worker/rebuild/{rid}/zhurnal', {**lease, 'files': files})
+                err = (resp or {}).get('error')
+                if st == 409 and err == 'lease_lost':
+                    return ('lost',)
+                if st != 200:
+                    log(f'{jid}: журнал правки №{nomer} не принят: http {st} {err}')
+                    if kind == 'ok':
+                        return ('fail', 'zhurnal', False, f'журнал правки не принят сайтом: http {st} {err}')
+            elif kind == 'ok':
+                return ('fail', 'zhurnal', False, 'журнал правки не записан на этой машине')
+        if kind == 'pozzhe':
+            return ('fail', 'pozzhe', False, str(itog.get('prichina'))[:300])
+        if kind == 'otkaz':
+            return ('fail', code, False, str(itog.get('prichina'))[:300])
+        if kind != 'ok' or not isinstance(itog.get('tur'), dict) or not isinstance(itog.get('plan'), dict):
+            return ('fail', 'sbor', False, f'итог правки не разобран: {str(kind)[:40]}')
+        data = json.dumps(itog['tur'], ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        body = {**lease, 'jobId': jid, 'bundle': data.decode('utf-8'), 'sha256': hashlib.sha256(data).hexdigest(), 'plan': itog['plan'],
+                'zametki': str(itog.get('zametki') or '')[:4000], 'spentUsd': self.spent(wd)}
+        if isinstance(itog.get('result'), dict):
+            body['result'] = itog['result']
+        st, resp = self.post_json('/api/trial/worker/rebuild/publish', body)
+        err = (resp or {}).get('error')
+        if st == 200:
+            log(f'{jid}: правка рамкой №{nomer} → версия {(resp or {}).get("version")}{" (повтор)" if (resp or {}).get("repeated") else ""}, {len(data)} Б')
+            return ('published',)
+        if st == 409 and err == 'stale':
+            return ('stale',)
+        if st == 409 and err == 'lease_lost':
+            return ('lost',)
+        if st == 409 and err == 'zhurnal_missing':
+            return ('fail', 'zhurnal', False, 'сайт не нашёл журнал правки при публикации')
+        if st in (413, 422, 409):
+            return ('fail', 'sbor', False, f'сайт не принял версию: http {st} {err}')
+        return ('fail', 'internal', True, f'publish http {st}')
 
     def reparse_approved(self, jid: str) -> list:
         """Одобренные ведущим находки сторожа «перечитать планировку» для тура (файл DEV `<base>/reparse-approve/<id>.json` — ключи

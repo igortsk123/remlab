@@ -42,6 +42,7 @@ OBYAZATELNO_REZHIM = ('## 0. Режим доработки (читать пер�
                       'пропусти данное исправление целиком', 'Ничего не спрашивай и ничего не проси у человека')
 OBYAZATELNO_RAZDEL7 = ('## 7. Уровни и лестницы', 'Мебель в этой доработке не меняется')
 VIDY = C.VIDY
+PRICHINA_VNE = 'система сдвинула линии за пределами выделенного — правка не принята, версия осталась прежней'   # ему соответствует код сбоя сайта `otkaz_vne`
 
 
 class Pozzhe(Exception):
@@ -384,7 +385,7 @@ def slit_s_rezhimom(baza, otvet, oblasti, R, zamorozheno=()):
         raise Otkaz(e.prichina)
     if raznye_tochki(itog, itog_b, ot):
         ot['vne_bolshe_N'] = 'otkaz'
-        raise Otkaz('система сдвинула линии за пределами выделенного — правка не принята, версия осталась прежней')
+        raise Otkaz(PRICHINA_VNE)
     return itog, ot
 
 
