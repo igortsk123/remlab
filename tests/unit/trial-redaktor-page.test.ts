@@ -301,11 +301,11 @@ describe("Z63 · прилипание стены к линии соседней 
     expect(st).toMatchObject({ d: -29, pos: 807, ext: { lo: 580, hi: 681.5 } }); // кусок продлён до начала линии Спальни (681,5)
     const r = L.trWallMove(live, [door], { ...pc.wall, ...st.ext }, st.d, { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03, snap_cm: 5 }, 45);
     expect(r.ok).toBe(true);
-    const c = Object.fromEntries(r.rooms.map((x: { id: string; contour: number[][] }) => [x.id, x.contour]));
+    const c = Object.fromEntries(r.rooms.map((x: { id: string; contour: [number, number][] }) => [x.id, x.contour]));
     expect(c.r0).toContainEqual([681.5, 807]);                                   // правый край Прихожей кончается ровно в углу Спальни
-    expect(c.r0.some((p: number[]) => p[1] === 836 && p[0] > 580 && p[0] <= 681.5)).toBe(false);   // ниши на старой линии 836 нет
-    expect(c.r0.some((p: number[]) => p[0] > 652 && p[0] < 681.5)).toBe(false);
-    expect(c.r5.filter((p: number[]) => p[0] >= 580 && p[0] <= 652).every((p: number[]) => p[1] === 807 || p[1] === 1118.5 || p[1] === 836)).toBe(true);
+    expect(c.r0.some((p: [number, number]) => p[1] === 836 && p[0] > 580 && p[0] <= 681.5)).toBe(false);   // ниши на старой линии 836 нет
+    expect(c.r0.some((p: [number, number]) => p[0] > 652 && p[0] < 681.5)).toBe(false);
+    expect(c.r5.filter((p: [number, number]) => p[0] >= 580 && p[0] <= 652).every((p: [number, number]) => p[1] === 807 || p[1] === 1118.5 || p[1] === 836)).toBe(true);
     // без продления (как было) — ниша 29,5 × 29 осталась бы: контрольный минус
     const r0 = L.trWallMove(live, [door], pc.wall, st.d, { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03, snap_cm: 5 }, 45);
     expect(r0.rooms.find((x: { id: string }) => x.id === "r0").contour).toContainEqual([652, 836]);
