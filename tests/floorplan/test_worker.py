@@ -1732,7 +1732,7 @@ def test_pool_max_one_is_the_old_sequential_path(prod, mk):
 
 def test_pool_cfg_from_env():
     c = wk.Cfg.from_env({'TRIAL_WORKER_TOKEN': TOKEN})
-    assert c.pool_max is None and c.pool_mb == 600.0 and c.pool_pct == 3.0                    # по умолчанию потолка нет
+    assert c.pool_max is None and c.pool_mb == 600.0 and c.pool_pct == 0.5                   # по умолчанию потолка нет
     assert wk.Cfg.from_env({'TRIAL_POOL_MAX': '1'}).pool_max == 1                               # аварийный выключатель
     assert wk.Cfg.from_env({'TRIAL_POOL_MAX': '0'}).pool_max == 1 and wk.Cfg.from_env({'TRIAL_POOL_MAX': 'x'}).pool_max is None
     c = wk.Cfg.from_env({'TRIAL_POOL_MAX': '6', 'TRIAL_POOL_MB_NA_LIST': '800', 'TRIAL_POOL_PCT_NA_CHTENIE': '2'})
@@ -1762,7 +1762,7 @@ def test_pool_limit_by_memory_accounts_and_switch(mk):
 def test_acct_room_counts_reads_per_account(mk, monkeypatch):
     import try_etazhi
     import uchetki
-    w = mk(reader='etazhi', pool_max=None)                                                      # порог окна 70 %, 3 % на чтение
+    w = mk(reader='etazhi', pool_max=None, pool_pct=3.0)                                        # порог окна 70 %, 3 % на чтение (явно: умолчание 0,5)
     st = lambda n, p5: {'name': n, 'ok': True, 'nums': (p5, 0, 0, 0), 'p5': p5, 'p7': 0, 'error': None}   # noqa: E731
     calls = []
     states = [st('a', 10), st('b', 40), st('c', 70), st('d', 5)]
@@ -1781,6 +1781,32 @@ def test_acct_room_counts_reads_per_account(mk, monkeypatch):
     assert w.acct_room(now + 130) == 1                                                          # не посчитали — по одному, «пусто» решают ворота
     leg = mk(pool_max=None)
     assert leg.acct_room() is None                                                              # legacy: агент не зовётся — учётки не при чём
+
+
+def test_acct_room_share_divided_by_capacity(mk, monkeypatch):
+    """Доля окна на чтение = pool_pct / emkost_5ch учётки (владелец 17.12, TG 6618/6626): algor 0,5 %, pakardev 0,125 %; нет поля — 1."""
+    import uchetki
+    w = mk(reader='etazhi', pool_max=None)
+    assert w.cfg.pool_pct == 0.5
+    st = lambda n, p5, e=None: {'name': n, 'ok': True, 'nums': (p5, 0, 0, 0), 'p5': p5, 'p7': 0, 'error': None, **({} if e is None else {'emkost_5ch': e})}   # noqa: E731
+    monkeypatch.setattr(uchetki, 'pick', lambda: {'order': ['pakardev', 'algor', 'common'], 'states': [st('pakardev', 0, 4), st('algor', 40, 1), st('common', 60)]})
+    assert w.acct_room(time.time()) == 70 // 0.125 + 30 // 0.5 + 10 // 0.5                    # 560 + 60 + 20 (common без поля — ёмкость 1)
+
+
+def test_uchetki_rules_capacity_fields(tmp_path):
+    import json as _j
+    import uchetki
+    r = uchetki.load_rules()
+    by = {a['name']: a for a in r['uchetki']}
+    assert (by['pakardev']['emkost_5ch'], by['pakardev']['emkost_nedelya']) == (4, 2)
+    assert all(a['emkost_5ch'] == 1 and a['emkost_nedelya'] == 1 for n, a in by.items() if n != 'pakardev')
+    s = uchetki.survey(r, run=lambda *a, **k: (_ for _ in ()).throw(OSError('нет')), now=1.0)
+    assert {x['name']: x['emkost_5ch'] for x in s}['pakardev'] == 4
+    bad = dict(r, uchetki=[dict(r['uchetki'][0], emkost_5ch=0)])
+    p = tmp_path / 'u.json'
+    p.write_text(_j.dumps(bad))
+    with pytest.raises(uchetki.NoAccount):
+        uchetki.load_rules(str(p))
 
 
 def test_day_counter_pending_blocks_parallel_takes_without_losing_a_run(tmp_path):

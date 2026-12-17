@@ -86,6 +86,9 @@ def load_rules(path: str | None = None) -> dict:
                 raise NoAccount('учётка %s: нет поля «%s» в %s' % (a['name'], k, path))
         if a.get('host') and not (a.get('home') and a.get('cwd')):
             raise NoAccount('учётка %s по ssh: нужны «home» и «cwd» в %s' % (a['name'], path))
+        for k in ('emkost_5ch', 'emkost_nedelya'):
+            if k in a and not (type(a[k]) in (int, float) and a[k] > 0):
+                raise NoAccount('учётка %s: «%s» = %r — ждали число больше 0 в %s' % (a['name'], k, a[k], path))
     zapusk_porog(r)                                  # битые числа повтора — сразу, а не в момент, когда программа пропала
     return r
 
@@ -147,13 +150,14 @@ def read_numbers(acct: dict, run=subprocess.run, timeout: int = 25) -> tuple[int
 
 
 def survey(rules: dict, run=subprocess.run, now: float | None = None) -> list[dict]:
-    """Опрос всех включённых учёток параллельно. → [{'name','ok','nums','p5','p7','error'}] в порядке файла. p5/p7 — с учётом прошедшего сброса (окно сбросилось — 0)."""
+    """Опрос всех включённых учёток параллельно. → [{'name','ok','nums','p5','p7','error','emkost_5ch','emkost_nedelya'}] в порядке файла (ёмкость — из rules/uchetki.json, нет — 1). p5/p7 — с учётом прошедшего сброса (окно сбросилось — 0)."""
     now = time.time() if now is None else now
     accts = enabled(rules)
     tmo = int(rules.get('tajmaut_schetchika_s') or 25)
 
     def one(a):
-        s = {'name': a['name'], 'ok': False, 'nums': None, 'p5': None, 'p7': None, 'error': None}
+        s = {'name': a['name'], 'ok': False, 'nums': None, 'p5': None, 'p7': None, 'error': None,
+             'emkost_5ch': a.get('emkost_5ch', 1), 'emkost_nedelya': a.get('emkost_nedelya', 1)}
         try:
             n = read_numbers(a, run, tmo)
         except ValueError as e:

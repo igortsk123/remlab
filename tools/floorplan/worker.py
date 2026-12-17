@@ -17,7 +17,7 @@ TRIAL_FURNISH=0) → POST …/result; heartbeat сразу после claim, с�
 Пул (T-20261202-9; владелец TG 3257–3266: «сколько угодно страниц одновременно», «потолок не 10, а по памяти и лимитам»): один процесс ведёт СКОЛЬКО ТЯНЕТ машина —
 каждое взятое задание/пересборка идёт в своём потоке (своя папка, аренда, heartbeat, процесс стенда). Взять ещё одно можно, пока k < N, где N = min(по ОЗУ, по запасу
 учёток, TRIAL_POOL_MAX): по ОЗУ — свободно сверх TRIAL_MEM_MIN_GB хватает на (k+1) листов по TRIAL_POOL_MB_NA_LIST (600 МБ; пик стенда C 0,43 ГБ, RSS 0,48; запас — и на
-уже идущие, они ещё растут); по учёткам (путь Этажей) — сколько чтений ещё выдержат учётки до порога окна (`TRIAL_ETAZHI_FIVE_PAUSE`), по TRIAL_POOL_PCT_NA_CHTENIE (3 %) на чтение.
+уже идущие, они ещё растут); по учёткам (путь Этажей) — сколько чтений ещё выдержат учётки до порога окна (`TRIAL_ETAZHI_FIVE_PAUSE`), по TRIAL_POOL_PCT_NA_CHTENIE (0,5 % на чтение у учётки с ёмкостью 1; делится на `emkost_5ch` учётки из rules/uchetki.json — у pakardev 4 → 0,125 %) на чтение.
 Потолка нет по умолчанию; TRIAL_POOL_MAX — аварийный выключатель (1 — как раньше: по одному, прямо в потоке цикла). Не хватает — claim с paused, задание ждёт в очереди сервера.
 Остановка службы — все задания назад в очередь без траты попытки (`why == 'stop'`). Строка журнала на каждое взятие: «пул k/N, ОЗУ свободно X ГБ».
 
@@ -125,7 +125,9 @@ class Cfg:
     # (прежний порядок: умолчание конструктора и аварийный выключатель TRIAL_POOL_MAX=1). N на каждом взятии — по ОЗУ и запасу учёток (`pool_limit`)
     pool_max: int | None = 1
     pool_mb: float = 600.0                          # ОЗУ на один лист, МБ (TRIAL_POOL_MB_NA_LIST)
-    pool_pct: float = 3.0                           # % пятичасового окна учётки на одно чтение агентом (TRIAL_POOL_PCT_NA_CHTENIE)
+    # % пятичасового окна учётки (ёмкость 1 = algor) на одно чтение агентом (TRIAL_POOL_PCT_NA_CHTENIE); на учётку делится на её `emkost_5ch`.
+    # Замер 17.12 по журналу лимитов algor: полное 5-часовое окно ≈ 11,7 % недели (64 окна), планировка ≈ 35 тыс. токенов ×1,3 → 0,05 % недели ≈ 0,4 % окна; владелец TG 6618: «0,5» (было 3).
+    pool_pct: float = 0.5
     fail_streak: int = 3
     fail_pause_s: float = 600.0
     health_every_s: float = 30.0
@@ -188,7 +190,7 @@ class Cfg:
                    worker_id=env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64],
                    base=Path(env.get('TRIAL_WORK_DIR') or '~/remlab-logs/trial').expanduser(),
                    job_timeout_s=f('TRIAL_JOB_TIMEOUT_S', 900.0), mem_min_gb=f('TRIAL_MEM_MIN_GB', 3.0),
-                   pool_max=pool_max, pool_mb=max(1.0, f('TRIAL_POOL_MB_NA_LIST', 600.0)), pool_pct=max(0.5, f('TRIAL_POOL_PCT_NA_CHTENIE', 3.0)),
+                   pool_max=pool_max, pool_mb=max(1.0, f('TRIAL_POOL_MB_NA_LIST', 600.0)), pool_pct=max(0.1, f('TRIAL_POOL_PCT_NA_CHTENIE', 0.5)),
                    keep_hours=f('TRIAL_DEV_KEEP_HOURS', 24.0), an_cache=env.get('TRIAL_FP_CACHE') or None,
                    furnish=env.get('TRIAL_FURNISH', '1') != '0' and reader != 'etazhi',     # etazhi: мебели нет (слово владельца 4214)
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
@@ -532,7 +534,7 @@ class Worker:
         return val
 
     def acct_room(self, now: float | None = None) -> int | None:
-        """Сколько чтений агентом ещё выдержат учётки до порога окна: по каждой подходящей учётке (`uchetki.pick`, она же выбирает вызов) — (порог − % окна) / `pool_pct`
+        """Сколько чтений агентом ещё выдержат учётки до порога окна: по каждой подходящей учётке (`uchetki.pick`, она же выбирает вызов) — (порог − % окна) / (`pool_pct` / `emkost_5ch` учётки)
         с округлением вниз. None — не считается (не путь Этажей: агент не зовётся). Не посчитали (учётки не ответили) — 1: по одному, а «пусто» решают ворота `queue_busy`.
         Опрос — раз в минуту."""
         if self.cfg.reader != 'etazhi':
@@ -550,7 +552,7 @@ class Worker:
             r = uchetki.pick()
             five = try_etazhi.five_pause()
             by = {s['name']: s for s in r['states']}
-            val = sum(max(0, int((five - by[n]['p5']) // self.cfg.pool_pct)) for n in r['order'])
+            val = sum(max(0, int((five - by[n]['p5']) // (self.cfg.pool_pct / by[n].get('emkost_5ch', 1)))) for n in r['order'])
             if r.get('blocked') and api_opus.avto_vkl():     # учёток нет совсем — задания пойдут по API Vercel (api_opus.otmetit_zadanie): подписка не ограничивает
                 val = 10 ** 6                            # «без предела», но закэшировано на минуту (None кэшем не считается); держат память и суточный потолок
         except Exception as e:  # noqa: BLE001 — нет правил учёток / сбой опроса: не гоним пачкой
