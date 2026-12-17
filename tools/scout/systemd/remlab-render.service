@@ -15,8 +15,8 @@ WorkingDirectory=%h/igor/remlab/tools/scout
 # SCENE3D_QUALITY=full НЕ ставим: он выключает отбраковку задних граней (ADR-0165, кадр быстрее на 20 %);
 # платный путь ставит quality=full сам. Модель «реалистично» — demo-11 (ADR-0302), промпт improve-v4 — demo-14 (ADR-0305).
 Environment=REALISTIC_MODEL=openai/gpt-image-2.5-sunburst GPT_IMAGE_QUALITY=medium IMPROVE_PROMPT=v4
-# Исполнитель «Сделать фото» (T-20261117-24, ADR-0429): машина рендера Salad, если включена и прогрета; иначе — CPU DEV (render_exec.Fallback).
-Environment=RENDER_EXECUTOR=salad-gpu,local-cpu
+# Исполнитель «Сделать фото» (T-20261117-24, ADR-0429): только машина рендера Salad; процессор DEV кадров не считает (владелец 18.12, TG 7257: «запаску не надо вообще»).
+Environment=RENDER_EXECUTOR=salad-gpu
 Environment=SCENE3D=1 SCENE3D_PROCS=1 DRAFT_HOST=127.0.0.1 DRAFT_PORT=8600 FRAME_INLINE=1
 # Заготовка кадров (Prewarmer) МОЖЕТ сама включить общую платную машину рендера Salad: в коде по умолчанию ВЫКЛ (T-20261128 prewarm, инцидент 28.11 15:22).
 # С 12.12 выключена и в боевой службе: машина фото включается ТОЛЬКО по нажатию и гаснет сама (владелец TG 5646).

@@ -2071,8 +2071,8 @@ class Fallback:
 
 
 def make_executor(env=os.environ):
-    """По настройке `RENDER_EXECUTOR`: `local-cpu` (по умолчанию), `salad-gpu`, либо цепочка через запятую — первый основной, второй запасной."""
-    names = [n.strip() for n in (env.get('RENDER_EXECUTOR') or 'local-cpu').split(',') if n.strip()]
+    """По настройке `RENDER_EXECUTOR`: `salad-gpu` (по умолчанию — процессор DEV для кадров не берём, владелец 18.12 TG 7257), `local-cpu` (только если назван явно), либо цепочка через запятую — первый основной, второй запасной."""
+    names = [n.strip() for n in (env.get('RENDER_EXECUTOR') or 'salad-gpu').split(',') if n.strip()]
     table = {'local-cpu': LocalCpuExecutor, 'salad-gpu': SaladGpuExecutor}
     ex = []
     for n in names:
@@ -2102,6 +2102,9 @@ def _selftest() -> int:
     ok(pr['samples'] > 0 and pr['flags'] and '--cam-h' not in pr['flags'], 'пресет: поза — умолчание Б (без своих --cam-h/--level)')
     ex = make_executor({'RENDER_EXECUTOR': 'salad-gpu,local-cpu'})
     ok(isinstance(ex, Fallback) and ex.primary.name == 'salad-gpu', 'цепочка исполнителей: основной и запасной')
+    for e0 in ({}, {'RENDER_EXECUTOR': ''}):
+        d0 = make_executor(e0)
+        ok(d0.name == 'salad-gpu' and not isinstance(d0, (Fallback, LocalCpuExecutor)), f'настройки нет ({e0}): по умолчанию машина Salad, процессор не выбирается')
     try:
         make_executor({'RENDER_EXECUTOR': 'nope'})
         ok(False, 'неизвестный исполнитель — ошибка настройки')
