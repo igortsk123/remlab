@@ -27,7 +27,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'))
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'), os.path.dirname(os.path.abspath(__file__))]
+import sqlite_vybor  # noqa: E402,F401  — до store
 from store import audit, check, create, encode, init, receive, sha, tx  # noqa: E402
 
 FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: 'journal.jsonl',

@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sqlite_vybor  # noqa: E402,F401  — до store
 from store import Conflict, check, sha, tx  # noqa: E402
 from import_tekushchee import BLOKNOT, FAYLY, expand, import_folder  # noqa: E402
 

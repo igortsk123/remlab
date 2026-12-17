@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
 from nablyudeniya import K5_PAPKA, papka, zadachi  # noqa: E402
 

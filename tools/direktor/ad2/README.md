@@ -7,7 +7,9 @@
 | Файл | Откуда | Что |
 |---|---|---|
 | `db/001.sql` | `kit/stage03/db/001.sql` без изменений | единственная схема (сверяется по SHA при каждом открытии) |
-| `db/store.py` | `kit/stage03/db/store.py` | границы транзакций; изменён только выбор SQLite: ниже 3.51.3 → `sqlean` |
+| `db/store.py` | `kit/stage03/db/store.py` без изменений | границы транзакций |
+| `sqlite_vybor.py` | — | SQLite ниже 3.51.3 (CI) → `sqlean`; импортировать до store |
+| `d_repeticiya.py` | адаптер D | копия базы штатным backup → активна только копия → выпуск на имитаторе: 6 сценариев, журнал имитатора |
 | `import_tekushchee.py` | перенос `import_snapshot.py` | срез сегодняшних файлов (D02–D08 + блокнот) → теневая база, одна транзакция |
 | `verify_tekushchee.py` | перенос `verify_import.py` | без потерь построчно, повтор, откат битой строки, отказ чужому срезу |
 | `director.py`, `bulletin.py`, `profile.json` | `kit/stage04`, `kit/stage13-14` без изменений | директор этапа 4 (route/plan/validate), сводка 13–14 |
@@ -25,3 +27,5 @@
     ~/venvs/ci-ops/bin/python -B tools/direktor/ad2/verify_tekushchee.py ten/vhod/<срез> --baza ten/ad2.sqlite
 
 SQLite: нужна ≥ 3.51.3 (системный python3 3.46 не годится; venv `ci-ops` — 3.54). Тест — `tools/ops/tests/test_ad2_import.py`.
+
+Хеши файлов комплекта закреплены тестом `tools/ops/tests/test_ad2_kak_komplekt.py`.

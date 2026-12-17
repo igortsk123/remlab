@@ -1,11 +1,5 @@
-"""Reference transaction boundaries for Director. Offline only. No network adapters.
-RemLab (T-20261217-ai-director-2 B): копия kit/stage03/db/store.py; изменён только выбор библиотеки SQLite ниже."""
+"""Reference transaction boundaries for Director. Offline only. No network adapters."""
 import sqlite3, uuid, hashlib, json, argparse
-if not (sqlite3.sqlite_version_info >= (3, 51, 3) or sqlite3.sqlite_version_info in [(3, 44, 6), (3, 50, 7)]):
-    try:  # CI ubuntu-24.04 + setup-python связан с системной SQLite 3.45.1; sqlean.py несёт 3.55 (requirements-ci-ops.txt)
-        import sqlean as sqlite3
-    except ImportError:
-        pass  # connect() откажет с понятной причиной
 from contextlib import contextmanager
 from pathlib import Path
 
