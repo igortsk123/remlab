@@ -124,3 +124,76 @@ for (const pr of VIEWS) {
     await ctx.close();
   });
 }
+
+const ZHIVOJ = { result: path.join(process.cwd(), "tests/fixtures/trial-kosaya-stena-zhivoj-result.json"), plan: KOSAYA.plan };
+
+for (const pr of VIEWS) {
+  test(`косая стена на живом листе сотни v17 (Прихожая/Гардеробная) · ${pr.tag}: удалил → стены нет ни белой, ни серой → «Сохранить» принято → после перезагрузки стены нет`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request, ZHIVOJ);
+    const url = `${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`;
+    await page.goto(url);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator(`[data-z44-tab="m"]`).click();
+    const dir = process.env.TRY_SNIMKI;
+    const shot = async (name: string) => {
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.evaluate(([cx, cy]) => { const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement; const m = (0, eval)(`troToM(troTf("p0"), [${cx}, ${cy}])`) as number[]; const pt = svg.createSVGPoint(); pt.x = m[0]!; pt.y = m[1]!; const q = pt.matrixTransform(svg.getScreenCTM()!); window.scrollBy(0, q.y - window.innerHeight / 2); }, [262.2, 880.2] as [number, number]);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `kosaya-zhivoj-${name}-${pr.tag}.png`) });
+    };
+    await shot("0-plan");
+    const mid = await sheetPx(page, 262.2, 880.2);
+    await page.mouse.click(mid.x, mid.y);
+    const w = await gl<{ slant: boolean; len: number; err: string } | null>(page, "TRO.wall&&{slant:!!(TRO.wall.piece&&TRO.wall.piece.slant),len:Math.round(TRO.wall.piece&&TRO.wall.piece.len),err:TRO.err||\"\"}");
+    expect(w).toEqual({ slant: true, len: 125, err: "" });
+    const piece = await gl<{ A: number[]; B: number[] }>(page, "({A:TRO.wall.piece.A,B:TRO.wall.piece.B})");
+    await shot("1-vydelena");
+    await page.locator(`[data-tr-op="del"]`).first().click();
+    await page.locator(`[data-tr-op="delyes"]`).first().click();
+    await shot("2-udalena");
+    // на месте удалённой стены — ПИКСЕЛИ кадра (не атрибуты элементов): пол комнат #FBFAF7, ни серого (стена), ни белого (проём);
+    // вся полоса, не одна точка: на оси и на краях (±9 см по нормали; стена здесь 20 см), в трети, середине и двух третях длины
+    const [pa, pb] = [piece.A, piece.B] as [number[], number[]];
+    const dx = pb[0]! - pa[0]!, dy = pb[1]! - pa[1]!, dl = Math.hypot(dx, dy), nx = -dy / dl, ny = dx / dl;
+    const band = async (when: string) => {
+      const mid = await sheetPx(page, 262.2, 880.2);
+      await page.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), mid.y);
+      await page.waitForTimeout(300);
+      const pts: { t: number; s: number; x: number; y: number }[] = [];
+      for (const t of [0.33, 0.5, 0.67]) for (const s of [-9, 0, 9]) pts.push({ t, s, ...(await sheetPx(page, pa[0]! + dx * t + nx * s, pa[1]! + dy * t + ny * s)) });
+      const bad = async () => {
+        const png = (await page.screenshot()).toString("base64");
+        const px = await page.evaluate(async ([b64, list]) => {
+          const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+          const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+          const g = c.getContext("2d")!; g.drawImage(img, 0, 0);
+          const k = img.width / window.innerWidth;
+          return (list as { x: number; y: number }[]).map((p) => Array.from(g.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data.slice(0, 3)));
+        }, [png, pts] as [string, typeof pts]);
+        // серая стена (88,94,88) даёт сотни; допуск 24 — лишь на сглаживание кромки у соседних стен (на 375 полоса 2–4 px)
+        return pts.map((p, i) => ({ p, c: px[i]!, dev: px[i]!.reduce((a, v, j) => a + Math.abs(v - [251, 250, 247][j]!), 0) })).filter((r) => r.dev > 24).map((r) => `t=${r.p.t} s=${r.p.s}: ${r.c}`);
+      };
+      let n = 0, left = await bad();
+      for (; left.length && n < 20; n++) { await page.waitForTimeout(500); left = await bad(); }
+      console.log(`${pr.tag} ${when}: проверок до чистого кадра — ${n}`);
+      expect(left, `${when}: на месте стены должен быть пол комнаты #FBFAF7 — не белый и не серый`).toEqual([]);
+    };
+    await band("после удаления");
+    const resP = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/opening-edit"));
+    await page.locator(`[data-tr-op="save"]`).click();
+    const res = await resP;
+    expect(res.status(), await res.text()).toBe(200);
+    const body = res.request().postDataJSON() as { ops: { kind: string; removed: boolean; w_cm: number }[] };
+    expect(body.ops.map((o) => [o.kind, Math.round(o.w_cm), o.removed])).toEqual([["opening", 125, false]]);
+    await page.goto(url);
+    await page.reload();
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator(`[data-z44-tab="m"]`).click();
+    await shot("3-posle-perezagruzki");
+    await band("после перезагрузки");
+    await ctx.close();
+  });
+}

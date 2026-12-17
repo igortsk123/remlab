@@ -2643,7 +2643,7 @@ function trOpeningsOf(panel,rs,noSwing){
     const ext=side[0]&&!side[1]&&clear(-1)?[-n[0],-n[1]]:side[1]&&!side[0]&&clear(1)?[n[0],n[1]]:null;
     if(o.kind==='window'&&(side[0]||side[1])&&side.filter(Boolean).every(x=>(x.r.flags||[]).includes('outdoor'))){   // К2: ограждение балкона — стена, не окно
       out.push({kind:'window', pts:[e1,e2], more, main, t, key, ext, na_ulice:true}); return;}
-    if(o.kind!=='door'||open||wide||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext}); return;}
+    if(o.kind!=='door'||open||wide||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext, inner:!!(side[0]&&side[1])&&!side.some(x=>(x.r.flags||[]).includes('outdoor'))}); return;}
     const pref=x=>!x?-1:(x.r.kind!=='hall'&&x.a>=1.5?2:1);
     const k=pref(side[0])!==pref(side[1])?(pref(side[0])>pref(side[1])?0:1):((side[0]?side[0].a:0)>=(side[1]?side[1].a:0)?0:1);
     // СТОРОНА С ЛИСТА ГЛАВНЕЕ ПРАВИЛА (T-20261202-1, ц5): итог несёт `swing {n, h?}` — единичный вектор створки и петлю (см панели, как у `c`);
@@ -6530,8 +6530,15 @@ function flatPlan(){
     if(TRO_ON&&o.panel+'|'+o.key===TRO.sel)return;   // выбранный агентом — поверх плана (`troOverlay`)
     if(o.na_ulice&&SW)return;                        // К2: «окно» в ограждении балкона — остаётся стеной
     const [a,b]=o.pts;
-    el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':o.main===false?0:o.t,'data-door':o.kind});   // своя обводка закрыта соседом — не стираем
-    (o.more||[]).forEach(([c,d])=>el('line',{x1:c[0],y1:c[1],x2:d[0],y2:d[1],stroke:'#fff','stroke-width':o.t}));   // обводка соседа, наехавшего контуром
+    const GAP=o.kind==='gap'&&o.inner?'#FBFAF7':'#fff';   // снятая стена/проём между двумя комнатами: пол сплошной — цветом заливки комнат, не белой полосой («шрам», TG 7344)
+    let GT=o.t;   // полоса стены может быть толще линии проёма (косая 20 см): закрашиваем по её фактической толщине, иначе остаются тёмные края
+    if(GAP!=='#fff'&&SW&&o.main!==false){const L=Math.hypot(b[0]-a[0],b[1]-a[1]);
+      if(L>0){const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2, nx=-(b[1]-a[1])/L, ny=(b[0]-a[0])/L,
+        inW=p=>SW.some(w=>w.rings.filter(k=>trInPoly(p,k)).length%2===1);
+        let h=0; for(let s=0.01;s<=0.25;s+=0.01){if(inW([mx+nx*s,my+ny*s])||inW([mx-nx*s,my-ny*s]))h=s;}
+        GT=Math.max(o.t,Math.min(0.5,h*2+0.03));}}
+    el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:GAP,'stroke-width':o.main===false?0:GT,'data-door':o.kind});   // своя обводка закрыта соседом — не стираем
+    (o.more||[]).forEach(([c,d])=>el('line',{x1:c[0],y1:c[1],x2:d[0],y2:d[1],stroke:GAP,'stroke-width':GT}));   // обводка соседа, наехавшего контуром
     // проём в наружной стене (`ext`, T-20261110-41): разрыв — на всю её толщину, голубая линия окна — по середине стены, как в /demo
     const E=o.ext&&o.main!==false&&TRIAL()&&!SW&&!(P.contour&&P.contour.length)?o.ext:null, sh=(p,s)=>E?[p[0]+E[0]*s, p[1]+E[1]*s]:p;
     if(E){const s=(TR_EXT+0.01)/2, p=sh(a,s), q=sh(b,s); el('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],stroke:'#fff','stroke-width':TR_EXT+0.01,'data-ext':'1'});}

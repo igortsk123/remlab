@@ -80,6 +80,13 @@ describe("косая стена: подключение на странице", 
     expect(html).toContain("function troPieceEndPt(pc,i){ if(pc.slant)return i?pc.B:pc.A;");
     expect(html).toContain("function troWallMid(W,delta){ const w=W.wall; if(w.slant)");
   });
+  it("после удаления косой «шрама» нет: проём между двумя комнатами красится цветом пола и по толщине полосы стены", () => {
+    expect(html).toContain("inner:!!(side[0]&&side[1])&&!side.some(x=>(x.r.flags||[]).includes('outdoor'))");
+    expect(html).toContain("const GAP=o.kind==='gap'&&o.inner?'#FBFAF7':'#fff';");
+    expect(html).toContain("GT=Math.max(o.t,Math.min(0.5,h*2+0.03));");
+    expect(html).toContain("stroke:GAP,'stroke-width':o.main===false?0:GT");
+    expect(html).toContain("stroke:GAP,'stroke-width':GT}));");
+  });
   it("подсказка косого куска: можно удалить, двигать нельзя; тянуть косую в целом по-прежнему отказ", () => {
     expect(html).toContain("Её можно удалить, двигать нельзя");
     expect(html).toContain("if(pc.skew){TRO.err='wall_skew'; return flatPlan();}");
