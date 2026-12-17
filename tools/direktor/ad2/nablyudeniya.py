@@ -70,14 +70,20 @@ def zadachi(c):
     return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]
 
 
-def sobrat(db, now, *, koren=None, okna=None):
-    """Одна транзакция наблюдений. koren — подмена ~ (проверки); okna — готовый ответ okna_rabochih()."""
+def sobrat(db, now, *, koren=None, okna=None, token=None):
+    """Одна транзакция наблюдений. koren — подмена ~ (проверки); okna — готовый ответ okna_rabochih().
+    В тени (shadow) — без полномочий; в active — только с действующим token (store.auth), как dispatcher.observe."""
     koren = koren or os.path.expanduser('~')
     put = lambda p: os.path.join(koren, p[2:]) if p.startswith('~/') else p   # noqa: E731
     okna = okna_rabochih() if okna is None else okna
     t_now = now.isoformat(timespec='seconds')
     with s.tx(db) as c:
-        s.check(c.execute('SELECT mode FROM project').fetchone() == ('shadow',), 'наблюдения тени — только в shadow')
+        mode = c.execute('SELECT mode FROM project').fetchone()[0]
+        if mode == 'active':
+            s.check(token is not None, 'active: нужен token сессии')
+            s.auth(c, token)
+        else:
+            s.check(mode == 'shadow', f'наблюдения в режиме {mode} не пишутся')
         slot = d.stamp(d.latest(now))
         key = d.PROFILE + '/' + slot
         if c.execute('SELECT 1 FROM cycles WHERE profile=? AND slot_utc=?', (d.PROFILE, slot)).fetchone():
@@ -122,7 +128,7 @@ def sobrat(db, now, *, koren=None, okna=None):
         if any(v is None for v in okna.values()):
             facts['workers'] = 'missing: ' + facts['workers']
         state = 'degraded' if any(v.startswith('missing:') for v in facts.values()) else 'done'
-        payload = s.encode(dict(observed=d.stamp(now), authority=s.token(c), sources=facts, mode='shadow'))
+        payload = s.encode(dict(observed=d.stamp(now), authority=s.token(c), sources=facts, mode=mode))
         n = c.execute('INSERT INTO cycles VALUES(?,?,?,?,?) ON CONFLICT(profile,slot_utc) DO NOTHING',
                       (key, d.PROFILE, slot, state, payload)).rowcount
         s.audit(c, 'cycle.result' if n else 'cycle.duplicate', key, trigger='shadow')
