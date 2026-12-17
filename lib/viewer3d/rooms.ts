@@ -14,7 +14,7 @@ import * as THREE from "three";
 import type { Opening, Room, WallSide } from "@/contracts/apartment";
 import type { Material } from "@/contracts/configurator";
 import { type MaterialCtx, tiled } from "@/lib/viewer3d/materials";
-import { finishPassport } from "@/lib/viewer3d/finish-passport";
+import { CEILING_EMISSIVE, finishPassport } from "@/lib/viewer3d/finish-passport";
 import { floorShadeMaterial, jointStrips, SHADE_LIFT_CM } from "@/lib/viewer3d/joints";
 import { roomCurtains } from "@/lib/configurator/curtains";
 import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
@@ -285,7 +285,7 @@ export function buildRoom(
       new THREE.PlaneGeometry(room.w * CM, room.d * CM),
       // потолок светится отражённым светом: верхний источник до него не достаёт, а нижняя часть общего света серая —
       // без собственного свечения он выходил тёмно-серым (прогон d8 14.10, demo-04 п.4)
-      new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: 0.32 }),
+      new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: CEILING_EMISSIVE }),
     );
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set((room.x + room.w / 2) * CM, room.heightCm * CM, (room.y + room.d / 2) * CM);
@@ -430,7 +430,7 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
   if (opts.ceiling !== false) {
     const ceil = new THREE.Mesh(
       polyPlane(poly, room.heightCm, false),
-      new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: 0.32 }),
+      new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: CEILING_EMISSIVE }),
     );
     ceil.name = `ceiling:${room.id}`;
     group.add(ceil);

@@ -12,7 +12,7 @@ import { materialById, optionById } from "@/contracts/configurator";
 import type { ResolvedItem, ResolvedScene, ResolvedSurface } from "@/lib/configurator/resolve";
 import { meshUrl, runtimeEntry } from "@/lib/configurator/mesh-url";
 import { textileRenders, type TextileShape } from "@/lib/configurator/textile";
-import { finishPassport, tintHex } from "@/lib/viewer3d/finish-passport";
+import { CEILING_EMISSIVE, finishPassport, tintHex } from "@/lib/viewer3d/finish-passport";
 import { RADIATOR_RULES, radiatorSpots, type RadiatorSpot } from "@/lib/viewer3d/radiator-spots";
 import { windowView } from "@/lib/viewer3d/window-views";
 
@@ -65,7 +65,7 @@ export interface ExportRoom {
   /** Акцентная стена: материал и сторона (`accent.ts:resolveAccentSide`). */
   accent?: { side: string; surface: ExportSurface };
   floor: ExportSurface;
-  ceiling: { colorHex: string };
+  ceiling: { colorHex: string; emissive: number };
   skirting: { colorHex: string };
   windowView?: { id: string; url: string };
 }
@@ -185,7 +185,7 @@ function roomOf(r: Room, sc: ResolvedScene): ExportRoom {
     wall: wall ? surfaceOf(wall.material) : plain(fp.wall.id, fp.wall.colorHex),
     ...(wall?.accent ? { accent: { side: wall.accent.side, surface: surfaceOf(wall.accent.material) } } : {}),
     floor: floor ? surfaceOf(floor.material) : plain(fp.floor.id, fp.floor.colorHex),
-    ceiling: { colorHex: fp.ceiling.colorHex },
+    ceiling: { colorHex: fp.ceiling.colorHex, emissive: CEILING_EMISSIVE },
     skirting: { colorHex: fp.skirting.colorHex },
     ...(view ? { windowView: { id: view.id, url: view.view.url } } : {}),
   };
