@@ -262,6 +262,48 @@ def karty_pw(glb: str, rgba: str, P: dict | None = None) -> dict:
     vimg[ys, xs] = vis
     cimg = np.zeros((H, Wd), np.float32)
     cimg[ys, xs] = cosv
+    if P.get('po_granyam', 1):
+        # Просмотрщик берёт цвет грани в тексele её центра (floor(uv·размер)), а этот тексель по карте граней часто принадлежит ДРУГОЙ грани (грани ≈ 2–3 тексела,
+        # границы закрашены вторым) — фото и вес в нём были из чужого места: на ящиках стола крапина. Считаем фото и вес в центре самой грани и пишем в тот тексель.
+        cen = Vn[F].mean(1)
+        nrf = np.cross(Vn[F[:, 1]] - Vn[F[:, 0]], Vn[F[:, 2]] - Vn[F[:, 0]])
+        nrf /= np.maximum(np.linalg.norm(nrf, axis=1, keepdims=True), 1e-12)
+        qf, zf = proekciya(cen, f, D, reg, S)
+        tcf = np.array([0.0, 0.0, D]) - cen
+        tcf /= np.linalg.norm(tcf, axis=1, keepdims=True)
+        cosf = np.abs((nrf * tcf).sum(1))
+        ixf = np.clip(np.round(qf[:, 0] - 0.5).astype(int), 0, S - 1)
+        iyf = np.clip(np.round(qf[:, 1] - 0.5).astype(int), 0, S - 1)
+        insf = (qf[:, 0] >= 0) & (qf[:, 0] < S) & (qf[:, 1] >= 0) & (qf[:, 1] < S)
+        visf = insf & (zf <= zmin3[iyf, ixf] + P['zbuf_tol'])
+        nf = len(qf)
+        LW = 1024
+        pad = (-nf) % LW
+        def _rm(img, borderMode, bv=0):
+            mxx = np.pad((qf[:, 0] - 0.5).astype(np.float32), (0, pad)).reshape(-1, LW)
+            myy = np.pad((qf[:, 1] - 0.5).astype(np.float32), (0, pad)).reshape(-1, LW)
+            r = cv2.remap(img, mxx, myy, cv2.INTER_LINEAR, borderMode=borderMode, borderValue=bv)
+            return r.reshape(-1, *r.shape[2:])[:nf]
+        wal = _rm(w_a, cv2.BORDER_CONSTANT)
+        wcs = np.clip((cosf - P['cos_zero']) / (P['cos_full'] - P['cos_zero']), 0, 1)
+        wcs = wcs * wcs * (3 - 2 * wcs)
+        wdp = np.where(jump[iyf, ixf], 0.0, 1.0).astype(np.float32)
+        w0f = (visf.astype(np.float32) * wcs * wal * wdp).astype(np.float32)
+        pf = _rm(np.ascontiguousarray(prgb), cv2.BORDER_REPLICATE).astype(np.float32)
+        tx = np.clip((uvc[:, 0] * Wd).astype(int), 0, Wd - 1)
+        ty = np.clip((uvc[:, 1] * H).astype(int), 0, H - 1)
+        flat = ty * Wd + tx
+        cn = np.bincount(flat, minlength=H * Wd).astype(np.float32)
+        got = np.nonzero(cn > 0)[0]
+        gy, gx = got // Wd, got % Wd
+        W0img[gy, gx] = (np.bincount(flat, weights=w0f, minlength=H * Wd)[got] / cn[got]).astype(np.float32)
+        for c in range(3):
+            Pimg[gy, gx, c] = np.clip(np.round(np.bincount(flat, weights=pf[:, c], minlength=H * Wd)[got] / cn[got]), 0, 255).astype(Pimg.dtype)
+        vimg[gy, gx] = (np.bincount(flat, weights=visf.astype(np.float32), minlength=H * Wd)[got] / cn[got]) > 0.5
+        cimg[gy, gx] = (np.bincount(flat, weights=cosf, minlength=H * Wd)[got] / cn[got]).astype(np.float32)
+        cover_f = np.zeros((H, Wd), bool)
+        cover_f[gy, gx] = True
+        fid = np.where(cover_f & (fid < 0), 0, fid)            # тексель, который читает грань, — покрытый (у граней-осколков дыры карты граней — не дыры для просмотрщика)
     return {'j': j, 'binc': binc, 'tex': tex, 'V': V, 'F': F, 'uvc': uvc, 'uv': uv, 'fid': fid, 'P': Pimg, 'W0': W0img, 'vis': vimg, 'cos': cimg,
             'foto': foto, 'S': S, 'fill': fill, 'reg': reg, 'reg_info': regi, 'cover': fid >= 0, 'pxy': pxy, 'xs': xs, 'ys': ys, 'zb': zb}
 
@@ -331,6 +373,114 @@ def vykhod_otstup(newtex, base, cover, px):
     return out
 
 
+def zakryt_dyry(Pimg, W0, cover, P):
+    """Мелкие дыры растра (чёрные тексели, где фото не попало, среди валидных): закрыть морфологией и залить цветом P/весом W соседей —
+    иначе в дырах остаётся база, а вокруг подмешано фото: крапина. → (P, W0, доля закрытых от валидных)."""
+    import cv2
+    r = int(P['dyry_px'])
+    if r <= 0:
+        return Pimg, W0, 0.0
+    m = ((W0 > 0.05) & cover).astype(np.uint8)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    dyra = (cv2.morphologyEx(m, cv2.MORPH_CLOSE, k) > 0) & (m == 0) & cover
+    if not dyra.any():
+        return Pimg, W0, 0.0
+    mf = m.astype(np.float32)
+    s = P['dyry_sigma']
+    den = np.maximum(cv2.GaussianBlur(mf, (0, 0), s), 1e-3)
+    P2, W2 = Pimg.copy(), W0.copy()
+    for c in range(3):
+        P2[..., c][dyra] = np.clip(cv2.GaussianBlur(Pimg[..., c].astype(np.float32) * mf, (0, 0), s) / den, 0, 255)[dyra].astype(P2.dtype)
+    W2[dyra] = (cv2.GaussianBlur(W0 * mf, (0, 0), s) / den)[dyra]
+    return P2, W2, float(dyra.sum() / max(1, m.sum()))
+
+
+def filtr_dispersii(W, P_lab, W0, P):
+    """Локальная дисперсия фото-карты (Lab, окно sigma): выше `disp_max` — шум/край чужого предмета, вес гасится до 0 за `disp_spad`.
+    → (W, доля отсечённых от валидных). Волокно дерева (sd ≈ 6–11) под порогом."""
+    import cv2
+    if P['disp_max'] <= 0:
+        return W, 0.0
+    m = (W0 > 0.05).astype(np.float32)
+    s = P['disp_sigma']
+    mm = np.maximum(cv2.GaussianBlur(m, (0, 0), s), 1e-3)
+    var = np.zeros(m.shape, np.float32)
+    for c in range(3):
+        x = P_lab[..., c].astype(np.float32)
+        mu = cv2.GaussianBlur(x * m, (0, 0), s) / mm
+        var += np.maximum(cv2.GaussianBlur(x * x * m, (0, 0), s) / mm - mu * mu, 0)
+    sd = np.sqrt(var)
+    plohoj = np.clip((sd - P['disp_max']) / max(P['disp_spad'], 1e-3), 0, 1)
+    plohoj = np.maximum(plohoj, cv2.dilate(plohoj, np.ones((3, 3), np.uint8)))
+    dolya = float(((plohoj > 0.5) & (m > 0)).sum() / max(1, (m > 0).sum()))
+    return W * (1.0 - plohoj), dolya
+
+
+def rastushevka_kraya(W, cover, P):
+    """Край области подмешивания (граница W > 0.05 внутри покрытой развёртки) — плавно за `kraj_px` текселей (smoothstep): без квадрата-заплаты.
+    Границу острова развёртки краем не считаем."""
+    import cv2
+    px = P['kraj_px']
+    if px <= 0:
+        return W
+    kraj = (cover & (W <= 0.05)).astype(np.uint8)
+    if not kraj.any() or not (W > 0.05).any():
+        return W
+    d = cv2.distanceTransform(1 - kraj, cv2.DIST_L2, 5)
+    t = np.clip(d / px, 0, 1)
+    return W * (t * t * (3 - 2 * t))
+
+
+def sosedi_granej(V, F):
+    """Разреженная матрица смежности граней по общему ребру (вершины сварены по положению — швы развёртки не разрывают сетку)."""
+    from scipy import sparse
+    key = np.round(V.astype(np.float64) * 1e5).astype(np.int64)
+    _, vid = np.unique(key, axis=0, return_inverse=True)
+    vid = np.asarray(vid).reshape(-1)
+    f = vid[F]
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    nf = len(F)
+    fi = np.tile(np.arange(nf), 3)
+    e.sort(axis=1)
+    k = e[:, 0].astype(np.int64) * (int(vid.max()) + 1) + e[:, 1]
+    o = np.argsort(k, kind='stable')
+    k, fi = k[o], fi[o]
+    same = np.nonzero(k[1:] == k[:-1])[0]
+    a, b = fi[same], fi[same + 1]
+    ok = a != b
+    a, b = a[ok], b[ok]
+    return sparse.coo_matrix((np.ones(len(a) * 2, np.float32), (np.concatenate([a, b]), np.concatenate([b, a]))), shape=(nf, nf)).tocsr()
+
+
+def gladko_popravku_po_granyam(texC, tex, K, P):
+    """Поправка цвета (C − исходная) — один цвет на грань (тексель её центра, как берёт просмотрщик) и сглажена по соседним граням СЕТКИ `graf_iter` раз,
+    затем записана в тексели, которые эти грани читают. Развёртка из осколков (ящики стола): соседний тексель — чужая грань, поэтому крапину не убрать
+    ни растушёвкой, ни дисперсией в текселях; сосед по сетке — настоящий. Исходная текстура и тексели без поправки не трогаются (байты). → texC."""
+    n = int(P['graf_iter'])
+    if n <= 0:
+        return texC
+    H, Wd = tex.shape[:2]
+    uvc = K['uvc']
+    ix = np.clip((uvc[:, 0] * Wd).astype(int), 0, Wd - 1)                # так же берёт цвет грани просмотрщик/мерка (color_fidelity.face_colors)
+    iy = np.clip((uvc[:, 1] * H).astype(int), 0, H - 1)
+    D = texC[iy, ix].astype(np.float32) - tex[iy, ix].astype(np.float32)
+    if not np.abs(D).any():
+        return texC
+    A = sosedi_granej(K['V'], K['F'])
+    deg = (np.asarray(A.sum(1)).reshape(-1) + 1.0)[:, None].astype(np.float32)
+    for _ in range(n):
+        D = (D + A @ D) / deg
+    flat = iy * Wd + ix
+    cnt = np.bincount(flat, minlength=H * Wd).astype(np.float32)
+    got = np.nonzero(cnt > 0)[0]
+    out = texC.copy()
+    ys, xs = got // Wd, got % Wd
+    for c in range(3):
+        s = np.bincount(flat, weights=D[:, c], minlength=H * Wd)[got].astype(np.float32) / cnt[got]
+        out[ys, xs, c] = np.clip(np.round(tex[ys, xs, c].astype(np.float32) + s), 0, 255).astype(texC.dtype)
+    return out
+
+
 def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> dict:
     """→ {'B': tex_B, 'C': tex_C, 'gruppy': [...], 'chisla': {...}}; A = исходная текстура."""
     from scipy import ndimage
@@ -346,6 +496,7 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
     # C
     gmap, ginf, bez = gruppy_tekselej(glb, chasti, tex, K['uvc'], K['F'], P)
     ngr = len(ginf)
+    Pimg, W0, dyr_dolya = zakryt_dyry(Pimg, W0, cover, P)
     B_lab, P_lab = _lab(tex), _lab(Pimg)
     dels, sinf = sdvigi_grupp(B_lab, P_lab, W0, gmap, ngr, P)
     Bh_lab = B_lab.copy()
@@ -378,9 +529,10 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
         W0g = W0 * (1.0 - bad)
         gate_dolya = float(((bad > 0) & (W0 > 0.05)).sum() / max(1, (W0 > 0.05).sum()))
     W = W0g * w_res
+    W, shum_dolya = filtr_dispersii(W, P_lab, W0, P)
     W = cv2.GaussianBlur(W * cover, (0, 0), P['w_sigma']) / np.maximum(cv2.GaussianBlur(cover.astype(np.float32), (0, 0), P['w_sigma']), 1e-3)
-    W = np.minimum(W, W0 + 0.0) if False else W
     W = np.clip(W, 0, 1) * cover
+    W = rastushevka_kraya(W, cover, P)
     al = (P['alpha_smes'] * W)[..., None]
     out_lin = (1 - al) * srgb_lin(Bh) + al * srgb_lin(Pimg)
     texC = lin_srgb(out_lin)
@@ -398,8 +550,10 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
     ch = {'доля_W07_от_покрытия': round(float(((W0 > 0.7) & cover).sum() / max(1, cover.sum())), 4),
           'доля_видимых_текселей': round(float((vis & cover).sum() / max(1, cover.sum())), 4),
           'доля_W_текст': round(float((W > 0.5).sum() / max(1, cover.sum())), 4),
-          'ворота_доля_отсечено': round(gate_dolya, 4), 'групп': ngr, 'без_сдвига_частей': len(bez), 'тексели_W0_без_изменений_байт_ошибок': zad_bajt, 'тексели_W0_без_сдвига': teksely_zad,
+          'ворота_доля_отсечено': round(gate_dolya, 4), 'дыры_закрыто_доля': round(dyr_dolya, 4), 'шум_доля_отсечено': round(shum_dolya, 4), 'групп': ngr, 'без_сдвига_частей': len(bez), 'тексели_W0_без_изменений_байт_ошибок': zad_bajt, 'тексели_W0_без_сдвига': teksely_zad,
           'камера': {'reg': [round(float(x), 3) for x in K['reg']], **K['reg_info']}}
+    texC = gladko_popravku_po_granyam(texC, tex, K, P)       # после учёта байт: сглаживание сознательно переносит поправку на соседние грани
+    ch['сглаживание_по_граням_шагов'] = int(P['graf_iter'])
     return {'B': texB, 'C': texC, 'W': W, 'gruppy': ginf, 'sdvigi': sinf, 'chisla': ch, 'gmap': gmap}
 
 

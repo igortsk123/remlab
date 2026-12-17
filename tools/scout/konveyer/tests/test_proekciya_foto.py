@@ -232,6 +232,74 @@ def test_chisla_proekcii_zhivut_v_pravilah_a_ne_v_kode():
     assert PF.FOV == PF.DEFAULTS['fov']
 
 
+def test_kraj_podmeshivaniya_rastushevan_bez_kvadrata_zaplaty():
+    """Подушка 38787992 (директор 17.12): край области подмешивания был резким квадратом. Вес у границы — плавно: соседние тексели отличаются меньше
+    1/kraj_px·2, а внутри острова, не доходя до края, вес прежний; граница острова развёртки краем не считается."""
+    P = dict(PF.DEFAULTS)
+    cover = np.ones((200, 200), bool)
+    W = np.zeros((200, 200), np.float32)
+    W[40:160, 40:160] = 1.0
+    W2 = PF.rastushevka_kraya(W, cover, P)
+    assert np.abs(np.diff(W2, axis=1)).max() <= 2.0 / P['kraj_px'] + 1e-6, np.abs(np.diff(W2, axis=1)).max()
+    assert W2[100, 100] == 1.0 and (W2[:, :40] == 0).all()
+    ostrov = np.zeros((200, 200), bool)
+    ostrov[40:160, 40:160] = True
+    W3 = PF.rastushevka_kraya(np.where(ostrov, 1.0, 0.0).astype(np.float32), ostrov, P)
+    assert (W3[ostrov] == 1.0).all()                        # граница острова — не край подмешивания
+
+
+def test_filtr_dispersii_gasit_krapinu_a_volokno_ne_trogaet():
+    """Стол 01979270 (директор 17.12): крапина на ящиках — шум фото-карты. Шахматный шум (sd ≫ disp_max) получает вес 0, гладкое «волокно» (sd < disp_max) — прежний."""
+    P = dict(PF.DEFAULTS)
+    rng = np.random.RandomState(0)
+    Pl = np.zeros((120, 240, 3), np.float32)
+    Pl[:, :120] = 50 + 4 * rng.randn(120, 120, 1)             # волокно: небольшой разброс
+    Pl[:, 120:, 0] = 50 + 60 * (rng.rand(120, 120) > 0.5)     # шум: ±30
+    W0 = np.ones((120, 240), np.float32)
+    W, dolya = PF.filtr_dispersii(W0.copy(), Pl, W0, P)
+    assert W[:, 10:110].min() > 0.99 and W[10:110, 130:230].max() < 0.05, (W[:, 10:110].min(), W[10:110, 130:230].max())
+    assert 0.3 < dolya < 0.7
+
+
+def test_dyry_zakryvayutsya_a_bolshaya_pustota_net():
+    """Мелкая дыра среди валидных текселей получает цвет и вес соседей; большая пустота (не дыра) остаётся нулевой."""
+    P = dict(PF.DEFAULTS)
+    cover = np.ones((80, 80), bool)
+    W0 = np.ones((80, 80), np.float32)
+    Pimg = np.full((80, 80, 3), 120, np.uint8)
+    W0[30:32, 30:32] = 0
+    Pimg[30:32, 30:32] = 0
+    W0[:, 60:] = 0                                            # большая пустота справа
+    Pimg[:, 60:] = 0
+    P2, W2, d = PF.zakryt_dyry(Pimg, W0, cover, P)
+    assert (W2[30:32, 30:32] > 0.9).all() and (np.abs(P2[30:32, 30:32].astype(int) - 120) <= 2).all() and d > 0
+    assert (W2[:, 66:] == 0).all()
+
+
+def test_po_granyam_foto_i_ves_sidyat_v_tekselyah_svoej_grani():
+    """Ящики стола: просмотрщик берёт цвет грани в тексele её центра. Метка на фасаде (эталон-коробка) должна лежать в тексele, который читает СВОЯ грань
+    (центр грани floor(uv·размер)), с ненулевым весом — для каждой видимой грани фасада; без ключа `po_granyam` — как раньше."""
+    if not _have_geo():
+        return
+    with remlab_tmp.tmpdir('proekciya-') as d:
+        tex = _tekstura()
+        glb = os.path.join(d, 'tumba.glb')
+        _tumba(glb, tex)
+        foto = os.path.join(d, 'foto.rgba.png')
+        _foto(foto, tex, glb)
+        K = PF.karty_pw(glb, foto)
+        uvc, F, V = K['uvc'], K['F'], K['V']
+    H, Wd = K['W0'].shape
+    tx = np.clip((uvc[:, 0] * Wd).astype(int), 0, Wd - 1)
+    ty = np.clip((uvc[:, 1] * H).astype(int), 0, H - 1)
+    nr = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    nr = nr / np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-12)
+    pered = nr[:, 2] > 0.9                                    # грани фасада (нормаль +z)
+    assert pered.sum() > 0 and (K['W0'][ty[pered], tx[pered]] > 0.3).mean() > 0.9, (K['W0'][ty[pered], tx[pered]] > 0.3).mean()
+    zad = nr[:, 2] < -0.9
+    assert (K['W0'][ty[zad], tx[zad]] == 0).all()           # зад — вес 0 и теперь
+
+
 if __name__ == '__main__':
     for n, fn in sorted(globals().items()):
         if n.startswith('test_'):
