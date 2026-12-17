@@ -241,7 +241,7 @@ describe("Р4 · тяга общей стены", () => {
     expect(html).toContain("tcfPost('room-edit',{k:trKey(), request_id:trReqId(), room:id, name:trRoomTitle(id),");
     expect(html).toContain("contour:g.contour, draft:true}");
     expect(html).toContain("const troToSend=()=>");
-    expect(html).toContain("TRG.ov=null; TRO.on=false; TRO.ops={}");   // после «Сохранить» несохранённый сдвиг снят, контуры приходят из `GET edits`
+    expect(html).toContain("TRG.ov=null; TRG.cuts=[]; TRO.nw=null; TRO.nwMode=false; TRO.on=false; TRO.ops={}");   // после «Сохранить» несохранённый сдвиг снят, контуры приходят из `GET edits`
     expect(html).toContain("if(err==='wall_short'&&ov)err='wall_opening';");
     // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
     for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
@@ -377,7 +377,7 @@ describe("Р6 · оранжевые «Добавить окно / дверь / �
 const tcfLabel = (() => {
   const src = cut("function tcfLabel(id,title,a0){", "// Главная:");
   return (TCF: Record<string, unknown>, id: string, a0: number, area: Record<string, number> = {}): { title: string; a: number } =>
-    src ? (new Function("TCF", "TRG", "TCF_AREA", "trAreaWL", `${src};return tcfLabel;`)(TCF, { ov: null }, area, L.trAreaWL) as (i: string, t: string, a: number) => { title: string; a: number })(id, "Кухня", a0) : { title: "", a: -1 };
+    src ? (new Function("TCF", "TRG", "TCF_AREA", "trAreaWL", "tcfKidOf", `${src};return tcfLabel;`)(TCF, { ov: null }, area, L.trAreaWL, () => null) as (i: string, t: string, a: number) => { title: string; a: number })(id, "Кухня", a0) : { title: "", a: -1 };
 })();
 describe("Ц1 · окно правки открывается с показанной площадью", () => {
   const k = PANEL.rooms.find((r) => r.id === "kitchen-1")!;
@@ -544,7 +544,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
   it("«Удалить» — одна кнопка и с подтверждением: del → вопрос → «Да, удалить» убирает; наружную стену не убирают, длиннее 6 м — отказ", () => {
     expect(html).toContain("if(a==='del'){TRO.ask=true; flatPlan();}");
     expect(html).toContain("a==='delyes'");
-    expect(html).toContain("else if(pcs||op)pop.innerHTML=");                              // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
+    expect(html).toContain("else if(pcs||op||nws)pop.innerHTML=");                           // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
     expect(html).toContain("s.y-pop.offsetHeight-18>=barB");                               // окошко не уходит под липкую полосу с подсказкой (320 px)
     const shown = html.split("\n").filter((l) => /^\s*wall_(exterior|piece_long):|Кусок стены, |Нажмите на стену, дверь или окно|Удалить этот кусок стены/.test(l)).join("\n");
     expect(shown.length).toBeGreaterThan(300);

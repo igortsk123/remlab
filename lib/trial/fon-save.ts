@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import FON_TRY from "@/tools/floorplan/etazhi/rules/fon-try.json";
-import type { TrialOpeningEdit, TrialOpeningKind, TrialRoomEdit } from "@/contracts/trial";
+import type { TrialOpeningEdit, TrialOpeningKind, TrialRoomEdit, TrialRoomSplit } from "@/contracts/trial";
 import { randomToken } from "@/lib/token";
 import { trialReader } from "@/lib/trial/config";
 import { furnishedVersion } from "@/lib/trial/furnished";
@@ -24,7 +24,7 @@ export const fonSaveOn = (reader: string = trialReader(), file: Record<string, u
 
 type Ex = <T>(query: SQL) => Promise<T[]>;
 type RoomRow = { panel: string; src_id: string; anchor: unknown; name: string; kind: string; w_cm: number | null; d_cm: number | null; built: boolean;
-  dims_ok: boolean; contour: unknown; has_draft: boolean };
+  dims_ok: boolean; contour: unknown; has_draft: boolean; split: unknown };
 type OpRow = { op_key: string; panel: string; src_idx: number | null; src_c: unknown; kind: TrialOpeningKind; c: unknown; width_cm: number; removed: boolean;
   built: boolean; has_draft: boolean };
 export type Effective = { rooms: TrialRoomEdit[]; openings: TrialOpeningEdit[] };
@@ -36,7 +36,7 @@ export async function loadEdits(ex: Ex, jobId: string, drafts: boolean): Promise
   const rooms = await ex<RoomRow>(sql`select panel, src_id, coalesce(draft->'anchor', anchor) as anchor, coalesce(draft->>'name', name) as name,
       coalesce(draft->>'kind', kind) as kind, case when draft is null then w_cm else (draft->>'w_cm')::int end as w_cm,
       case when draft is null then d_cm else (draft->>'d_cm')::int end as d_cm, built and draft is null as built, dims_ok,
-      case when draft is null then contour else draft->'contour' end as contour, draft is not null as has_draft
+      case when draft is null then contour else draft->'contour' end as contour, draft is not null as has_draft, split
     from trial_room_edits where job_id = ${jobId} and ${where} order by created_at, room_key`);
   const ops = await ex<OpRow>(sql`select op_key, panel, src_idx, src_c, coalesce(draft->>'kind', kind) as kind, coalesce(draft->'c', c) as c,
       coalesce((draft->>'width_cm')::int, width_cm) as width_cm, coalesce((draft->>'removed')::boolean, removed) as removed,
@@ -44,7 +44,8 @@ export async function loadEdits(ex: Ex, jobId: string, drafts: boolean): Promise
     from trial_opening_edits where job_id = ${jobId} and ${where} order by created_at, op_key`);
   return {
     rooms: rooms.map((e) => ({ panel: e.panel, srcId: e.src_id, anchor: jsonOf<{ x: number; y: number }>(e.anchor), name: e.name, kind: e.kind, wCm: e.w_cm,
-      dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok, contour: e.contour === null || e.contour === undefined ? null : jsonOf<[number, number][]>(e.contour) })),
+      dCm: e.d_cm, built: e.built, dimsOk: e.dims_ok, contour: e.contour === null || e.contour === undefined ? null : jsonOf<[number, number][]>(e.contour),
+      ...(e.split === null || e.split === undefined ? {} : { split: jsonOf<TrialRoomSplit>(e.split) }) })),
     openings: ops.map((e) => ({
       panel: e.panel, key: e.op_key.slice(e.panel.length + 1), srcIdx: e.src_idx, srcC: e.src_c === null ? null : jsonOf<[number, number]>(e.src_c), kind: e.kind,
       c: jsonOf<[number, number]>(e.c), widthCm: e.width_cm, removed: e.removed, built: e.built })),
@@ -53,7 +54,7 @@ export async function loadEdits(ex: Ex, jobId: string, drafts: boolean): Promise
 
 /** Подпись набора правок: имя, вид, габариты, контур комнат и вид, положение, ширина, «снят» проёмов; порядок строк и флаги хода (`built`, `dimsOk`) не влияют. */
 export function editsSig(e: Effective): string {
-  const r = e.rooms.map((x) => [x.panel, x.srcId, x.name, x.kind, x.wCm, x.dCm, x.contour ?? null]).sort((a, b) => String(a[0] + "|" + a[1]).localeCompare(String(b[0] + "|" + b[1])));
+  const r = e.rooms.map((x) => [x.panel, x.srcId, x.name, x.kind, x.wCm, x.dCm, x.contour ?? null, x.split?.line ?? null]).sort((a, b) => String(a[0] + "|" + a[1]).localeCompare(String(b[0] + "|" + b[1])));
   const o = e.openings.map((x) => [x.panel, x.key, x.kind, x.c, x.widthCm, x.removed]).sort((a, b) => String(a[0] + "|" + a[1]).localeCompare(String(b[0] + "|" + b[1])));
   return createHash("sha256").update(JSON.stringify([r, o])).digest("hex").slice(0, 32);
 }

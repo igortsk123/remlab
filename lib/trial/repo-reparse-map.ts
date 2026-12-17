@@ -42,9 +42,25 @@ async function dropDrafts(tx: Tx, jobId: string, map: TrialReparseMap): Promise<
   return out;
 }
 
+const SPLIT_GONE = "разрез новой стеной не переносится на перечитанный план — проведите стену заново";
+
+/** Разрезы новой стеной (Z44 К9, `db/init/059`): линия — в координатах прежнего плана, воркер (`room_edits.translate`) её не переносит. Части Б снимаются
+ *  (и подтверждённые: сборка идёт заново по новому плану), у родителя уходят контур части А и габариты — комната остаётся целой, имя и вид правки целы. */
+async function dropSplits(tx: Tx, jobId: string): Promise<TrialDroppedDraft[]> {
+  const kids = await q<{ room_key: string; panel: string; src_id: string; name: string }>(tx, sql`select room_key, panel, src_id, name
+      from trial_room_edits where job_id = ${jobId} and split is not null order by created_at, room_key for update`);
+  if (kids.length === 0) return [];
+  await tx.execute(sql`update trial_room_edits set contour = null, w_cm = null, d_cm = null,
+      draft = case when draft is null then null else (draft - 'contour') || '{"w_cm": null, "d_cm": null}'::jsonb end, updated_at = now()
+    where job_id = ${jobId} and split is null and room_key in (select split->>'of' from trial_room_edits where job_id = ${jobId} and split is not null)`);
+  await tx.execute(sql`delete from trial_room_edits where job_id = ${jobId} and split is not null`);
+  return kids.map((r) => ({ kind: "room", panel: r.panel, key: r.src_id, name: r.name, code: "gone", why: SPLIT_GONE }));
+}
+
 /** → снятые черновики с причиной (пусто — все легли). */
 export async function applyReparseMap(tx: Tx, jobId: string, map: TrialReparseMap): Promise<TrialDroppedDraft[]> {
-  const dropped = await dropDrafts(tx, jobId, map);
+  const cut = await dropSplits(tx, jobId);
+  const dropped = [...cut, ...(await dropDrafts(tx, jobId, map))];
   const allRooms = [...map.rooms, ...(map.drafts?.rooms ?? [])];   // ключи подтверждённых и черновиков не пересекаются (первичный ключ)
   for (const m of allRooms.filter((x) => x.from !== x.to)) {
     await tx.execute(sql`update trial_room_edits set room_key = ${`~${m.panel}|${m.from}`}

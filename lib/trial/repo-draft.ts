@@ -49,6 +49,8 @@ export async function writeRoomDraft(tx: Tx, id: string, d: RoomDraft): Promise<
 /** Агент вернул комнату к построенному: черновик снимается (новая правка — строка целиком, у подтверждённой — только `draft`). */
 export async function dropRoomDraft(tx: Tx, id: string, roomKey: string): Promise<void> {
   await tx.execute(sql`delete from trial_room_edits where job_id = ${id} and room_key = ${roomKey} and confirmed_at is null`);
+  // неподтверждённые части Б разрезов этой комнаты (Z44 К9, `db/init/059`) уходят с ней: без родителя новая стена не стоит
+  await tx.execute(sql`delete from trial_room_edits where job_id = ${id} and confirmed_at is null and split->>'of' = ${roomKey}`);
   await tx.execute(sql`update trial_room_edits set draft = null, updated_at = now() where job_id = ${id} and room_key = ${roomKey}
       and draft is not null`);
 }
