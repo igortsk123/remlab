@@ -5480,6 +5480,7 @@ function flatPlan(){
       el('animateTransform',{attributeName:'transform',type:'rotate',from:`0 ${sx} ${sy}`,to:`360 ${sx} ${sy}`,dur:'1.1s',repeatCount:'indefinite'},c);}
     if(TRO_ON||!(go||in3))return;
     const open=()=>{
+      if(trpBack())return;   // экран «Проверка планировки» (staryj=1#plan): до «Подтвердить» комната 3D/окно не открывает
       if(f){const i=allVariants().findIndex(v=>v.cid===f.id); if(i>=0)vwOpenVariant(i); else location.hash='#c='+f.id; return;}
       const vk=window.__vidyKvartiry;   // Н2: из 2D — в 3D этой комнаты (вся квартира одной сценой, встаём в комнату); сцены нет — прежнее окно комнаты
       if(vidOdin()&&rv){vwOpenVariant(rv.index); vwMode('walk'); return;}   // один экран: «3D →» — окно этой комнаты сразу в 3D

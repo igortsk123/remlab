@@ -182,3 +182,11 @@ describe("Z43: «Смотреть в 3D» → новый дизайн", () => {
     expect(html).not.toContain("else if(a==='v3d')plan3dOpen();");
   });
 });
+
+describe("клик по комнате на экране «Проверка планировки» (сотня, staryj=1#plan)", () => {
+  it("open() комнаты возвращается первой строкой, пока trpBack() — до «Подтвердить» ни 3D, ни окно комнаты", () => {
+    const i = html.indexOf("const open=()=>{");
+    expect(i).toBeGreaterThan(0);
+    expect(html.slice(i, i + 200).replace(/\s+/g, "")).toContain("constopen=()=>{if(trpBack())return;");
+  });
+});
