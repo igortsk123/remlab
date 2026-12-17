@@ -8,6 +8,7 @@ import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 import { DOOR_NO_SWING } from "./plan-edit";
 import { partners } from "@/lib/partners/registry";
+import { dorabotkaTryOn } from "@/lib/trial/dorabotka-switch";
 import { fonFotoOn } from "@/lib/trial/fon-switch";
 import { confirmStepText } from "@/lib/trial/steps";
 import { TOKEN_RE } from "@/lib/token";
@@ -90,7 +91,9 @@ export const editorLimits = (): Record<string, number> =>
  *  нейросети публикуется сразу после «стен» — страница её ждёт и обновляется), `fon_prefetch` (модели комнат качаются на устройство сразу, не дожидаясь «3D»). По умолчанию оба false. */
 export const fonEkran = (): Record<string, boolean> => ({ fon_mebel: (FON_TRY as Record<string, unknown>).mebel_srazu === true, fon_prefetch: (FON_TRY as Record<string, unknown>).prefetch_srazu === true });
 /** Выключатели экрана тура (`tools/scout/rules/tur-ekran.json`) → `window.__TOUR_EKRAN`: только значения (`_why` остаются в файле). */
-const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dop }).replace(/</g, "\\u003c");
+const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dorabotkaEkran(), ...dop }).replace(/</g, "\\u003c");
+/** Z44: выключатель «Поправить рамкой» (`TRIAL_DORABOTKA=1`, по умолчанию ВЫКЛ) → `window.__TOUR_EKRAN.dorabotka_try` (кнопка «Редактировать» и табы; страница показывает их только агенту с ключом до «Подтвердить»). */
+export const dorabotkaEkran = (): Record<string, boolean> => ({ dorabotka_try: dorabotkaTryOn() });
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.

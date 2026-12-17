@@ -187,11 +187,10 @@ describe("страница: шов К0 без поведения", () => {
     }
   });
 
-  it("в блоках только пустые функции-крючки и пустой стиль — поведения 0", () => {
-    expect(bare(block("TABY"))).toBe("functionz44TabyInit(){}");
+  it("блок К7 (RAMKI) пока пустой: только функции-крючки и пустой стиль — поведения 0; блок К6 (TABY) уже живой (`trial-dorabotka-knopka.test.ts`)", () => {
     expect(bare(block("RAMKI"))).toBe("functionz44RamkiInit(){}functionz44RamkiMount(host){}");
-    expect(bare(block("TABY CSS"))).toBe("");
     expect(bare(block("RAMKI CSS"))).toBe("");
+    expect(bare(block("TABY"))).toContain("functionz44TabyInit(){");
   });
 
   it("по одному вызову каждого крючка — в инициализации сразу за `tcfInit()` и `fonStart()` (их порядок не тронут)", () => {
