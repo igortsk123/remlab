@@ -3415,6 +3415,16 @@ function trpMark(){
 const trpLink=()=>{ const u=new URL(location.pathname.replace(/\/+$/,''),location.origin); u.searchParams.set('quiz','1'); return u.href; };
 const trpShort=()=>location.host+'/try/'+trJobId().slice(0,4)+'…/tour';
 function trpRooms(){ try{ const r=homeRooms(); return {all:r.length, ready:r.filter(x=>x.contentState==='ready').length}; }catch(e){ return {all:0,ready:0}; } }
+// Z43 (владелец TG 6404): «Смотреть в 3D» ведёт в НОВЫЙ дизайн тура. Эта страница — прежний тур, куда оболочку уводят служебным `?staryj=1` (агент до «Подтвердить» — мастер:
+// `pokaz-vid.js` → `staryj()` оболочки); после подтверждения с этого адреса уходим на тот же тур без `staryj`/`pd`/`vkladka` и без `#plan` — ключ агента `k` и язык остаются.
+// Не «прежний тур по ссылке оболочки» (нет `staryj=1`: выключатель дизайна или откат) — прежнее окно 3D на этой странице
+function trpV3d(){
+  const u=new URL(location.href);
+  if(u.searchParams.get('staryj')!=='1')return plan3dOpen();
+  for(const k of ['staryj','otkat','pd','vkladka'])u.searchParams.delete(k);
+  u.hash='';
+  location.assign(u.href);
+}
 function trpBar(){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, n=tcfCount(), rm=trpRooms(), left=rm.all>0&&rm.ready<rm.all;
   const wrap=(k,h)=>`<div class="tr-ob tr-pd" data-tr-pd="${k}">${h}</div>`;
@@ -3456,7 +3466,7 @@ document.addEventListener('click',e=>{
   const b=e.target&&e.target.closest&&e.target.closest('[data-trp]'); if(!b||!TRIAL())return;
   e.preventDefault(); e.stopPropagation();
   const a=b.getAttribute('data-trp');
-  if(a==='ok')trpConfirm(b); else if(a==='copy')trpCopy(b); else if(a==='v3d')plan3dOpen();
+  if(a==='ok')trpConfirm(b); else if(a==='copy')trpCopy(b); else if(a==='v3d')trpV3d();
 },true);
 // полоса над планом: вне режима — кнопка «Окна и двери», в режиме — подсказка / подпись выбранного, ошибка, «Отмена» и «Сохранить»
 function troBarHtml(snizu){

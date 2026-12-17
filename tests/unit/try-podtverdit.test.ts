@@ -18,16 +18,17 @@ function env(o: Opts = {}) {
   const TCF = { st: o.st ?? "idle", ed: { drafts: o.drafts ?? 0, confirmedAt: o.confirmedAt ?? null } };
   const [ready, all] = o.rooms ?? [3, 8];
   const rooms = Array.from({ length: all }, (_, i) => ({ id: "r" + i, contentState: i < ready ? "ready" : "wait" }));
-  const g = { search: o.search ?? "?k=x&staryj=1", hash: o.hash ?? "#plan", host: "remont-lab.online", pathname: "/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/", origin: "https://remont-lab.online", get href() { return "https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/" + this.search + this.hash; } };
+  const g = { search: o.search ?? "?k=x&staryj=1", hash: o.hash ?? "#plan", host: "remont-lab.online", pathname: "/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/", origin: "https://remont-lab.online", went: [] as string[], assign(u: string) { this.went.push(u); }, get href() { return "https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/" + this.search + this.hash; } };
+  const opened = { n: 0 };
   const two = { classList: { contains: () => o.sheet === false } };
-  const api = new Function("TR_EN", "escHtml", "tcfCount", "TCF", "trJobId", "trCanEdit", "troPanels", "homeRooms", "tcfBarHtml", "tcfPlural", "TRE_TXT", "localStorage", "location", "history", "document",
-    `${src}\nreturn {TRP, trpOk, trpBack, trpMark, trpLink, trpShort, trpBar};`)(
+  const api = new Function("TR_EN", "escHtml", "tcfCount", "TCF", "trJobId", "trCanEdit", "troPanels", "homeRooms", "tcfBarHtml", "tcfPlural", "TRE_TXT", "localStorage", "location", "history", "document", "plan3dOpen",
+    `${src}\nreturn {TRP, trpOk, trpBack, trpMark, trpLink, trpShort, trpBar, trpV3d};`)(
     () => !!o.en, (s: string) => String(s), () => TCF.ed.drafts, TCF, () => "JOBJOBJOBJOBJOBJOBJOBJ", () => true, () => [1],
     () => rooms, () => '<div data-tcf="run">ход пересчёта</div>', (n: number, en: boolean) => (en ? (n === 1 ? "edit" : "edits") : n % 10 === 1 && n % 100 !== 11 ? "правка" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "правки" : "правок"),
     { _: ["ошибка", "error"], busy: ["занято", "busy"] },
     { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } }, g, { state: null, replaceState: (_s: unknown, _t: string, u: string) => { g.search = "?" + (u.split("?")[1] ?? "").split("#")[0]; } },
-    { getElementById: () => two });
-  return { ...api, store, g } as { TRP: { err: string; auto?: boolean }; trpOk: () => boolean; trpBack: () => boolean; trpMark: () => void; trpLink: () => string; trpShort: () => string; trpBar: () => string; store: Record<string, string>; g: typeof g };
+    { getElementById: () => two }, () => { opened.n++; });
+  return { ...api, store, g, opened } as { trpV3d: () => void; opened: { n: number }; TRP: { err: string; auto?: boolean }; trpOk: () => boolean; trpBack: () => boolean; trpMark: () => void; trpLink: () => string; trpShort: () => string; trpBar: () => string; store: Record<string, string>; g: typeof g };
 }
 
 describe("экраны подтверждения: источник найден", () => {
@@ -130,5 +131,24 @@ describe("ссылка клиента", () => {
     const e = env({ search: "?k=SECRETSECRETSECRETSECRE&staryj=1" });
     expect(e.trpLink()).toBe("https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour?quiz=1");
     expect(e.trpLink()).not.toMatch(/k=|staryj/);
+  });
+});
+
+// Z43 (владелец TG 6404): «Смотреть в 3D» после хода открывает НОВЫЙ дизайн тура, а не прежний (`staryj=1`)
+describe("Z43: «Смотреть в 3D» → новый дизайн", () => {
+  it("с адреса оболочки `?staryj=1&pd=1&vkladka=plan#plan` уходит на тот же тур без staryj/otkat/pd/vkladka и без #plan; k и lang остаются", () => {
+    const e = env({ search: "?lang=ru&k=SECRETSECRETSECRETSECRE&vkladka=plan&staryj=1&otkat=1&pd=1", hash: "#plan" });
+    e.trpV3d();
+    expect(e.g.went).toEqual(["https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/?lang=ru&k=SECRETSECRETSECRETSECRE"]);
+    expect(e.opened.n).toBe(0);
+  });
+  it("адрес без `staryj=1` (выключатель дизайна/откат) — прежнее окно 3D этой страницы, перехода нет", () => {
+    const e = env({ search: "?lang=ru&k=x&pd=1", hash: "" });
+    e.trpV3d();
+    expect(e.g.went).toEqual([]); expect(e.opened.n).toBe(1);
+  });
+  it("обработчик кнопки зовёт trpV3d, а не plan3dOpen напрямую", () => {
+    expect(html).toContain("else if(a==='v3d')trpV3d();");
+    expect(html).not.toContain("else if(a==='v3d')plan3dOpen();");
   });
 });
