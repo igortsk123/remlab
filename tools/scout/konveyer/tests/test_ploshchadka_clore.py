@@ -50,7 +50,7 @@ def ploshchadka(monkeypatch, tmp_path):
     monkeypatch.delenv('SALAD_ALERT_FILE', raising=False)
     k = PD.Chasy()
     c = PD.FakeClore(k)
-    ssh = PD.FakeSSH(c)
+    ssh = PD.FakeSSHMulti(c)
     PD.FakeGW.stoit, PD.FakeGW.bases = False, []
     papka = str(tmp_path / 'clore')
     komandy, kody = [], []
@@ -99,6 +99,19 @@ def tovary(kt, vyr, nomera):
     return out
 
 
+def zakazano(c):
+    """Сколько заказов на пачку: `parallel_zakaz` из rules/clore.json (владелец TG 6782), но не больше свободных серверов подмены."""
+    return min(D.nastrojki()['parallel_zakaz'], len(c.servers))
+
+
+def odna_rabotaet_ostalnye_snyaty(p):
+    """Суть «по N»: заказано N, воркер запущен на одной машине, все заказы сняты, чужой заказ на месте."""
+    n = zakazano(p.c)
+    zapuski = [x for x in p.ssh.cmds if 'nohup' in x]
+    return (len(p.c.bodies) == n and sorted(p.c.cancels) == [501 + i for i in range(n)] and [o['id'] for o in p.c.orders] == [1]
+            and len(zapuski) == len(p.kody) // 2)
+
+
 def bez_sekretov(c):
     telo = json.dumps(c.bodies)
     return all(x not in telo for x in ('hf_test', 'SEKRET-SALAD', 'PAROL-GHCR', 'TRIAL_WORKER'))
@@ -112,8 +125,8 @@ def test_k4_shag_cherez_clore(ploshchadka, tmp_path):
     assert ploshchadka.kody == [0, 0]                                       # замер и гашение
     start, stop = ploshchadka.komandy
     assert '--reuse' not in start and '--reuse' not in stop and '--stop-only' in stop
-    assert len(ploshchadka.c.bodies) == 1 and ploshchadka.c.cancels == [501] and [o['id'] for o in ploshchadka.c.orders] == [1]
-    assert ploshchadka.c.bodies[0]['image'] == IMG and bez_sekretov(ploshchadka.c)
+    assert odna_rabotaet_ostalnye_snyaty(ploshchadka), (ploshchadka.c.cancels, len(ploshchadka.c.bodies))
+    assert {b['image'] for b in ploshchadka.c.bodies} == {IMG} and bez_sekretov(ploshchadka.c)
     gen = res[NOMERA[0]].pasport['gen']
     assert gen['pogashena'] and gen['paket'] == 2 and res[NOMERA[0]].dollary > 0
     assert res[NOMERA[0]].dollary_clore == res[NOMERA[0]].dollary, 'деньги Clore помечены: в потолок Salad не идут'
@@ -135,9 +148,9 @@ def test_k3_kraska_cherez_clore_odnoj_mashinoj(ploshchadka, tmp_path):
         spisok.append({'tovar': t, 'nomer': t.nomer, 'k': k, 'rgba': t.fayl('rgba'), 'row': rows[t.nomer], 'forma': forma, 'dollary': 0.0})
     G3._krasit(kt, spisok, 15.0)
     assert all(x['pokr'] for x in spisok), ploshchadka.kody
-    assert len(ploshchadka.c.bodies) == 1 and ploshchadka.kody == [0, 0]     # 8 товаров: на Salad — две машины, на Clore — одна
+    assert ploshchadka.kody == [0, 0]     # 8 товаров: на Salad — две машины, на Clore — одна рабочая (заказов по parallel_zakaz, остальные снимаются)
     assert all(G.CLORE_DRAJVER in c for c in ploshchadka.komandy), ploshchadka.komandy      # покраска к3 не уходит с Clore на Salad
-    assert [o['id'] for o in ploshchadka.c.orders] == [1] and bez_sekretov(ploshchadka.c)
+    assert odna_rabotaet_ostalnye_snyaty(ploshchadka) and bez_sekretov(ploshchadka.c)
     assert 'export PIXTEX_SHAPE_FROM=comfy-vbmv' in ploshchadka.ssh.files['/opt/w/env.sh'].decode()
     assert sum(x['dollary'] for x in spisok) > 0
 
@@ -206,7 +219,7 @@ def test_k3_potolok_ischerpan_kraska_na_clore_idet_a_forma_na_salad_net(ploshcha
     otkaz = G3._odna_poza(kt, bez_formy[0])
     assert otkaz.status == 'ne_provereno' and 'потолок денег' in otkaz.prichina
     G3._krasit(kt, spisok, kt.ostatok())
-    assert all(x['pokr'] for x in spisok) and len(ploshchadka.c.bodies) == 1, ploshchadka.kody
+    assert all(x['pokr'] for x in spisok) and odna_rabotaet_ostalnye_snyaty(ploshchadka), ploshchadka.kody
 
 
 def test_stop_only_snimaet_tolko_svoj_progon(tmp_path):
@@ -266,7 +279,7 @@ def test_konvejer_dohodit_do_vorot_mashiny(ploshchadka, tmp_path):
     res = G4.run_paket(tovary(kt, vyr, NOMERA[:2]), kt)
     assert [res[n].status for n in NOMERA[:2]] == ['proshla', 'proshla'], [res[n].prichina for n in NOMERA[:2]]
     sostoyaniya = [D.chitat_json(os.path.join(ploshchadka.papka, x), {}) for x in os.listdir(ploshchadka.papka) if x.startswith('zakaz-') and x.endswith('.json')]
-    assert [x.get('osnova') for x in sostoyaniya] == ['k4']
+    assert [x.get('osnova') for x in sostoyaniya if not x.get('sosed')] == ['k4']          # рабочий заказ один; соседние заказы «по N» — с меткой sosed
 
 
 def test_k3_delit_krasku_ne_bolshe_chem_na_tri_mashiny(tmp_path):
