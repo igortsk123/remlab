@@ -89,13 +89,14 @@ def zamer(sid, *down, **kw):
 
 ok('вход — меньшее из медианы замеров и свежего', D.vhod_mbit(zamer(1, 916, 930, 902, 74.5, 566.8))['vhod'] == 566.8 and D.vhod_mbit(zamer(1, 100, 110, 120, 900, 950))['vhod'] == 120
    and D.vhod_mbit(server(1, down=700))['vhod'] == 700)
-ok('вход ниже 300 Мбит не берём, 300 — берём; малая скорость образа по расчёту сама по себе не отсев', D.vybrat_server([zamer(1, 900, 900, 299)], papka=PUSTO) is None
-   and D.vybrat_server([zamer(1, 300, 300, 300)], papka=PUSTO)['id'] == 1)
+ok('вход ниже 100 Мбит не берём, 100 — берём; малая скорость образа по расчёту сама по себе не отсев', D.vybrat_server([zamer(1, 900, 900, 99)], papka=PUSTO) is None
+   and D.vybrat_server([zamer(1, 100, 100, 100)], papka=PUSTO)['id'] == 1)
 def reyt(sid, avg, cnt, **kw):
     return {**server(sid, **kw), 'rating': {'avg': avg, 'cnt': cnt}}
 
 
-ok('рейтинг ≥4,5 от 5 отзывов', D.vybrat_server([reyt(1, 4.4, 90, cena=5), reyt(2, 5.0, 4, cena=6), reyt(3, 4.5, 5, cena=12)], papka=PUSTO)['id'] == 3)
+ok('рейтинг ≥4,0 при любом числе отзывов (отзывов ≥0)', D.vybrat_server([reyt(1, 3.9, 90, cena=5), reyt(2, 4.0, 1, cena=6), reyt(3, 4.5, 5, cena=12)], papka=PUSTO)['id'] == 2
+   and D.vybrat_server([reyt(1, 3.9, 90, cena=5)], papka=PUSTO) is None)
 spiski = tempfile.mkdtemp(prefix='cd-')
 D.v_chernyj(spiski, 1, 'не развернулась')
 D.v_chernyj(spiski, 1, 'повтор')
@@ -384,7 +385,7 @@ def srok(down, gib=GIB22, **kw):
 
 
 ok('срок: вход 665 → 6,7 мин (расчёт 4,7 + 2 запас); 468 → 8,7', abs(srok(665) - 6.73) < 0.05 and abs(srok(468) - 8.72) < 0.05, f'{srok(665)} {srok(468)}')
-ok('срок не длиннее 10 мин (дольше — комиссия Clore) и не короче нижнего порога', srok(301) == 10.0 and srok(916, zagruzka_min_min=8) == 8.0, f'{srok(301)} {srok(916, zagruzka_min_min=8)}')
+ok('срок не длиннее 20 мин (верхний порог настроек) и не короче нижнего порога', srok(150) == 20.0 and srok(916, zagruzka_min_min=8) == 8.0, f'{srok(150)} {srok(916, zagruzka_min_min=8)}')
 ok('нет размера образа или правило выключено (zagruzka_koef 0) — срока по входу нет, остаётся общий предел', srok(665, None) is None and srok(665, zagruzka_koef=0) is None)
 r = go(zagruzka_s=10 ** 9, srv=server(7, down=665), obraz_gib=GIB22)
 ok('не откликнулась — снята на 7-й минуте, а не на 30-й; трата ≈ 0,16 вместо ≈ 0,40', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 6.5 < r.min < 8 and r.m.trata() < 0.2,
