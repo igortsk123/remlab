@@ -80,7 +80,8 @@
   "env_stop": {
     "tools/scout/salad/trellis/worker_trellis.py": "GPU-воркер Salad (сервер): веса, пути, память видеокарты; в конвейер покраски из него приходит только to_cube (геометрия), env воркера в рецепте не читается",
     "tools/scout/salad/pipeline.py": "генерация формы на Salad (до покраски): её env — вход происхождения (T-175/10), не правила покраски",
-    "tools/scout/salad/fetch_weights.py": "скачивание весов на GPU-воркере: пути/токены, результат не меняет"
+    "tools/scout/salad/fetch_weights.py": "скачивание весов на GPU-воркере: пути/токены, результат не меняет",
+    "tools/floorplan/podpiska_chat.py": "запасной канал /try (Claude по подписке: opus_agent, учётки), включается только env LLM_GATEWAY_PODPISKA из try_etazhi; llm_gateway тянет его локальным импортом, в рецепте покраски переменная не ставится, правила покраски он не читает"
   },
   "env_leaf": {
     "tools/scout/mesh_color_check.py": "проверка цвета меша: читаем сам; его импорты (catalog_items → очередь мешей → комнаты/демо) — каталог, не покраска"
@@ -95,6 +96,7 @@
     "SCENE3D_LIGHT_B": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
     "SCENE3D_LIGHT_LINEAR": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
     "SCENE3D_QUALITY": "настройка численной 3D-сцены scene_mesh (затенение/свет/качество демо-сцен, draft_render); в конвейер покраски и шаг 08-frames попадает только по цепочке импортов runtime_mesh.copy_problems → scene_artifacts.glb_textures (читает подписи картинок, сцену не рисует); кадры 08-frames снимает браузер (model-viewer); покраску не меняет",
+    "LLM_GATEWAY_PODPISKA": "llm_gateway.py:91 — запасной канал /try (Claude Sonnet по подписке, когда шлюз Gemini упал); его ставит только try_etazhi, в рецепте покраски не задаётся, правилом покраски не является",
     "<динамическое>:env_keys.py": "чтение ключей API по имени из таблицы ключей — секреты, правилами не являются",
     "<динамическое>:rules_label.py": "сама метка читает переменные из списка env этого файла — их и учитывает",
     "<динамическое>:tex_fill.py": "печать числа потоков (OMP/OPENBLAS/MKL_NUM_THREADS) в отчёт, скорость, не правило",
