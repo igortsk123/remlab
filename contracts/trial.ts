@@ -206,7 +206,11 @@ export const trialRoomEditIn = z.object({
     line: z.tuple([z.tuple([z.number().finite(), z.number().finite()]), z.tuple([z.number().finite(), z.number().finite()])]),
     names: z.tuple([z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX), z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX)]).optional(),
   }).optional(),
-}).refine((b) => !b.split || (b.draft === true && !b.contour), { message: "split only as draft without contour" });
+  /** Удалить лоджию/балкон целиком (владелец TG 7357, `db/init/062`): комната `room` уходит из плана вместе со своими проёмами и ограждением.
+   *  Только черновиком (`draft: true`), без `contour`/`split`; не лоджия/балкон — 422 `not_outdoor`. */
+  remove: z.literal(true).optional(),
+}).refine((b) => !b.split || (b.draft === true && !b.contour), { message: "split only as draft without contour" })
+  .refine((b) => !b.remove || (b.draft === true && !b.contour && !b.split), { message: "remove only as draft without contour and split" });
 export type TrialRoomEditIn = z.infer<typeof trialRoomEditIn>;
 /** Разрез у строки новой комнаты (часть Б): родитель (`room_key` = `панель|src_id`) и линия новой стены, см. */
 export type TrialRoomSplit = { of: string; line: [[number, number], [number, number]] };
@@ -220,6 +224,8 @@ export type TrialRoomEdit = {
   contour?: [number, number][] | null;
   /** НОВАЯ комната — часть Б разреза (`db/init/059`): родитель и линия стены; в плане её нет, воркер создаёт её и полосу стены */
   split?: TrialRoomSplit | null;
+  /** комнату (лоджию/балкон) удалили целиком (`db/init/062`): воркер убирает её и её проёмы из копии плана */
+  removed?: boolean;
 };
 
 // ── Окна и двери агента на плане тура (план trial-room-edit-01, Е4; `db/init/029-trial-opening-edits.sql`) ─────────────────
@@ -303,7 +309,9 @@ export type TrialEditsView = {
   /** `contour` — контур комнаты после тяги стены (S4; null — комнату тянули только габаритами или не тянули): страница после перезагрузки
    *  рисует тягу из него, а не масштабирует прежний контур. */
   rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
-    contour?: [number, number][] | null; split?: TrialRoomSplit | null }[];
+    contour?: [number, number][] | null; split?: TrialRoomSplit | null;
+    /** лоджию/балкон удалили (черновик, `db/init/062`): страница не рисует комнату */
+    removed?: boolean }[];
   openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
   /** «Поправить рамкой» (Z44): сколько правок осталось, состояние, показанная версия. Нет поля — функция выключена (`TRIAL_DORABOTKA`). */
   dorabotka?: TrialDorabotkaStatus;

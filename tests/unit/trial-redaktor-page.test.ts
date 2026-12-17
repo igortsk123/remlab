@@ -158,8 +158,8 @@ describe("Р3 · комната перестраивается на плане �
     const D: Record<string, any> = { trial: { panels: [PANEL] }, plan: { trTf: [], rooms: [] } };
     const TCF = { rooms, ed: { openings: [] } };
     const body = `${head}\n${pageSrc}\nif(preview)Object.assign(TRE_PREV,preview);return {tcfSizes,tcfPanels,tcfReplan,tcfUnmap,TRE_PREV,get TCF_OV(){return TCF_OV;}};`;
-    const f = new Function("window", "D", "TCF", "TR_WALL_NEAR", "trPlanLayout", "tcfPanelsOpen", "preview", body)(
-      {}, D, TCF, 45, (pn: unknown, base: unknown) => { calls.push([pn, base]); return { rooms: ["R"], labels: [], ops: [], tf: ["T"] }; }, () => D.trial.panels, prev) as Record<string, any>;
+    const f = new Function("window", "D", "TCF", "TR_WALL_NEAR", "trPlanLayout", "tcfPanelsOpen", "troGoneIds", "preview", body)(
+      {}, D, TCF, 45, (pn: unknown, base: unknown) => { calls.push([pn, base]); return { rooms: ["R"], labels: [], ops: [], tf: ["T"] }; }, () => D.trial.panels, () => ({}), prev) as Record<string, any>;   // troGoneIds: удалённых комнат нет
     return { f, D, calls };
   }
   it("tcfPanels/tcfReplan: черновик размеров → панель перестроена, схема плана собрана заново от рамки «как прочитано», неизменная — та же", () => {
@@ -620,7 +620,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
   it("«Удалить» — одна кнопка и с подтверждением: del → вопрос → «Да, удалить» убирает; наружную стену не убирают, длиннее 6 м — отказ", () => {
     expect(html).toContain("if(a==='del'){TRO.ask=true; flatPlan();}");
     expect(html).toContain("a==='delyes'");
-    expect(html).toContain("else if(pcs||op||nws)pop.innerHTML=");                           // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
+    expect(html).toContain("else if(pcs||op||nws||rms)pop.innerHTML=");                           // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
     expect(html).toContain("s.y-pop.offsetHeight-18>=barB");                               // окошко не уходит под липкую полосу с подсказкой (320 px)
     const shown = html.split("\n").filter((l) => /^\s*wall_(exterior|piece_long):|Кусок стены, |Нажмите на стену, дверь или окно|Удалить этот кусок стены/.test(l)).join("\n");
     expect(shown.length).toBeGreaterThan(300);
