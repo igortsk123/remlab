@@ -6120,9 +6120,18 @@ function areaLine(id,a){
   const on=areaOn(), ap=on&&areaApprox(id), pen=on&&vidOdin();   // тур одним экраном: ✎ вместо вечной черты под «~» (TG 5050/5052)
   return {t:(ap?'~':'')+homeM2(a)+(pen?' ✎':''),k:0.95,a:Object.assign({fill:ap?'#B4531C':'#5C655E'},on?{'data-area':id,role:'button',tabindex:'0',style:'cursor:pointer','text-decoration':ap&&!pen?'underline':'none'}:{})};
 }
+// Подпись площади (число, ✎, её зона нажатия) приоритетнее окна, двери и стены под ней: что бы ни лежало сверху (ручки проёма, наложение правки),
+// в точке нажатия ищем подпись по всему стеку элементов (владелец TG 7046/7060, Z56)
+function areaAt(svg,e){
+  const hit=n=>n&&n.closest&&n.closest('[data-area],[data-area-name],[data-area-hit]');
+  const t=hit(e.target); if(t&&svg.contains(t))return t;
+  if(typeof e.clientX!=='number'||!document.elementsFromPoint)return null;
+  for(const n of document.elementsFromPoint(e.clientX,e.clientY)){const a=hit(n); if(a&&svg.contains(a))return a;}
+  return null;
+}
 function areaBind(svg){
   if(!areaOn())return;
-  const go=e=>{const t=e.target.closest&&e.target.closest('[data-area],[data-area-name]'); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
+  const go=e=>{const t=areaAt(svg,e); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
 }
@@ -6448,7 +6457,7 @@ function flatPlan(){
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; e.preventDefault(); troDown(svg,e);});
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);});   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
     troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
