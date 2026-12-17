@@ -1,0 +1,115 @@
+"""Декор тура /try кодом на типовых местах (владелец TG 7492/7493, 17.12): люстра по центру, лампа на комоде/тумбе. Без сети и банка.
+    ~/venvs/scout/bin/python -m pytest tools/scout/tests/test_opus_dekor.py -q"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.insert(0, HERE)
+import opus_mebel_tur as O  # noqa: E402
+import trial_bundle as TB  # noqa: E402
+from test_opus_mebel_tur import CFG, prod  # noqa: E402
+from test_trial_bundle import CTX, DOOR, JOB, WINDOW, panel, result, room  # noqa: E402
+
+CHANDELIER = {'mid': '9', 'eid': 'c1', 'name': 'Люстра тест', 'w': 40.0, 'd': 40.0, 'h': 30.0, 'dia': 40.0, '_ext': (40.0, 60.0, 40.0),
+              'msid': 'mc', '_base': None}
+LAMP = {'mid': '9', 'eid': 'l1', 'name': 'Лампа тест', 'w': 9.0, 'd': 9.0, 'h': 30.0, 'dia': None, '_ext': (9.0, 30.0, 9.0),
+        'msid': 'ml', '_base': None}
+
+LIVING = {'units': 'm', 'levels': [{'furniture': [
+    {'id': 'f1', 'type': 'диван', 'room': 'r1', 'center': [2.5, 3.5], 'size': [2.2, 0.9], 'rotation': 180},
+    {'id': 'f2', 'type': 'столик', 'room': 'r1', 'center': [2.5, 2.3], 'size': [0.8, 0.5]},
+    {'id': 'f3', 'type': 'комод', 'room': 'r1', 'center': [0.4, 2.0], 'size': [0.4, 1.0], 'rotation': 90}]}]}
+BEDROOM = {'units': 'm', 'levels': [{'furniture': [
+    {'id': 'f1', 'type': 'кровать', 'room': 'r1', 'center': [2.5, 1.5], 'size': [1.6, 2.0], 'rotation': 0},
+    {'id': 'f2', 'type': 'тумба прикроватная', 'room': 'r1', 'center': [1.4, 0.5], 'size': [0.45, 0.4]},
+    {'id': 'f3', 'type': 'тумба прикроватная', 'room': 'r1', 'center': [3.6, 0.5], 'size': [0.45, 0.4]}]}]}
+CAT_L = {'диван': [prod('1_a', 220, 95, 'm1', h=85.0)], 'столик': [prod('1_t', 80, 50, 'm2', role='столик', h=45.0)],
+         'комод': [prod('1_k', 100, 40, 'm3', role='комод', h=80.0)]}
+CAT_B = {'кровать': [prod('1_b', 160, 200, 'm4', role='кровать', h=60.0)],
+         'тумба прикроватная': [prod('1_n', 45, 40, 'm5', role='тумба прикроватная', h=50.0)]}
+
+
+def tur(monkeypatch, kind, plan, cat, dekor, cfg_dekor=None):
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    cat = O.Catalog(cat)
+    cat.dekor = dekor
+    if cfg_dekor is not None:
+        monkeypatch.setattr(O, 'rules', lambda: {**CFG, 'dekor': cfg_dekor})
+    res = result(panel('p0', [room('r1', kind, name='Комната')], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, plan, catalog=cat, ctx=CTX)
+    return data['variants'][0], st
+
+
+def test_gostinaya_lyustra_nad_zonoj_i_lampa_na_komode(monkeypatch):
+    v, st = tur(monkeypatch, 'living', LIVING, CAT_L, {'люстра': [CHANDELIER], 'лампа': [LAMP]})
+    d = {x['role']: x for x in v['decor']}
+    assert set(d) == {'люстра', 'лампа'} and st['dekor'] == {'komnat': 1, 'люстра': 1, 'лампа': 1}
+    lu = d['люстра']
+    assert lu['strategy'] == 'ceiling_over' and lu['sku']['msid'] == 'mc' and lu['sku']['hang']['w'] == 40.0 and lu['sku']['dia'] == 40.0
+    assert 0 < lu['place']['x'] < 500 and 0 < lu['place']['y'] < 400 and 150 < lu['place']['bottom_cm'] < 270
+    lp = d['лампа']
+    assert lp['strategy'] == 'carrier_surface' and lp['sku']['msid'] == 'ml' and lp['place']['carrier']['role'] == 'комод'
+    assert all('_sid' not in x['sku'] for x in v['decor'])
+    assert [i['role'] for i in v['items']] == ['диван', 'столик', 'комод']       # мебель — ровно ответ нейросети, декор её не меняет
+
+
+def test_spalnya_lyustra_v_centre_i_lampa_na_kazhdoj_tumbe(monkeypatch):
+    v, st = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'люстра': [CHANDELIER], 'лампа': [LAMP]})
+    d = {x['role']: x for x in v['decor']}
+    assert {'люстра', 'лампа', 'лампа 2'} <= set(d)
+    lu = d['люстра']['place']
+    assert abs(lu['x'] - 250) < 60 and abs(lu['y'] - 200) < 60                      # центр комнаты 500×400
+    assert d['лампа']['place']['carrier']['ordinal'] != d['лампа 2']['place']['carrier']['ordinal']
+
+
+def test_dekor_vyklyuchatel_i_vidy(monkeypatch):
+    kand = {'люстра': [CHANDELIER], 'лампа': [LAMP]}
+    v, st = tur(monkeypatch, 'living', LIVING, CAT_L, kand, {**CFG['dekor'], 'enabled': 0})
+    assert not v['decor'] and st['dekor'] == {'komnat': 0}
+    v, _ = tur(monkeypatch, 'living', LIVING, CAT_L, kand, {**CFG['dekor'], 'vidy': {'люстра': 1, 'лампа': 0}})
+    assert [x['role'] for x in v['decor']] == ['люстра']
+    v, _ = tur(monkeypatch, 'living', LIVING, CAT_L, kand, {**CFG['dekor'], 'komnaty': ['bedroom']})
+    assert not v['decor']
+
+
+def test_net_modeli_net_dekora_i_podstavnoj_katalog_bez_dekora(monkeypatch):
+    v, st = tur(monkeypatch, 'living', LIVING, CAT_L, {'люстра': [], 'лампа': []})
+    assert not v['decor'] and st['dekor'] == {'komnat': 0}
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, LIVING, catalog=dict(CAT_L), ctx=CTX)          # обычный dict (подставной каталог) — декора нет и БД не трогаем
+    assert not data['variants'][0]['decor'] and st['dekor'] == {'komnat': 0}
+
+
+def art(eid, w, h):
+    return {'sid': f'9_{eid}', 'mid': '9', 'eid': eid, 'name': f'Картина {eid}', 'w': w, 'h': h, 'img': f'img/{eid}.jpg'}
+
+
+def test_kartina_nad_divanom_i_nad_krovatyu_raznye_v_komnatah(monkeypatch):
+    v, st = tur(monkeypatch, 'living', LIVING, CAT_L, {'картина': [art('a1', 140, 90)]})
+    k = [x for x in v['decor'] if x['role'] == 'картина']
+    assert len(k) == 1 and k[0]['strategy'] == 'procedural_plane' and k[0]['sku']['w'] == 140 and k[0]['sku']['h'] == 90
+    assert k[0]['place'] == {} and k[0]['sku'].get('msid') in (None, '') and st['dekor']['картина'] == 1
+    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})
+    assert [x['role'] for x in v['decor']] == ['картина']
+    v, _ = tur(monkeypatch, 'living', LIVING, CAT_L, {'картина': [art('c1', 30, 20)]})       # не в доле ширины опоры (45–85 %) — не вешаем
+    assert not v['decor']
+
+
+def vase(eid, w, h):
+    return {'mid': '9', 'eid': eid, 'name': f'Ваза {eid}', 'w': w, 'd': w, 'h': h, 'dia': None, '_ext': (w, h, w), 'msid': f'mv{eid}'}
+
+
+def test_vaza_na_zhurnalnyj_stolik_po_razmeru_opory(monkeypatch):
+    v, st = tur(monkeypatch, 'living', LIVING, CAT_L, {'ваза': [vase('v1', 60, 30), vase('v2', 18, 30), vase('v3', 15, 70), vase('v4', 12, 8)]})
+    d = [x for x in v['decor'] if x['role'] == 'ваза']
+    assert len(d) == 1 and d[0]['sku']['msid'] == 'mvv2' and d[0]['place'] == {} and st['dekor']['ваза'] == 1    # v1 не влезает на столик 80×50, v3 высока, v4 низкая
+    assert 'strategy' not in d[0] and (d[0]['sku']['w'], d[0]['sku']['d'], d[0]['sku']['h']) == (18, 18, 30)
+    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'ваза': [vase('v2', 18, 30)]})                        # в спальне нет столика — вазы нет
+    assert not v['decor']
+
+
+def test_dekor_v_zhivyh_pravilah_vklyuchen_17_12():
+    assert CFG['dekor']['enabled'] == 1 and CFG['dekor']['vidy']['люстра'] == 1 and CFG['dekor']['vidy']['лампа'] == 1
+    assert CFG['dekor']['vidy']['картина'] == 1

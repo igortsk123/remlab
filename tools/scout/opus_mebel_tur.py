@@ -36,6 +36,7 @@ from shapely.ops import nearest_points  # noqa: E402
 
 import catalog_rules as CR  # noqa: E402
 import korobki as K  # noqa: E402
+import opus_dekor as ODK  # noqa: E402
 import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
 import mesh_photo as MP  # noqa: E402
@@ -78,6 +79,7 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
     лежит на сервере и своего цвета), `msid` — её ключ. `foto(sid, адрес)` → 'img/…' | None — фото плоского товара (ковра): нет функции —
     только готовая плитка витрины `/demo/img`; нет фото — товара как будто нет."""
     import catalog_items as CI
+    real = fetch is None and has_mesh is None
     fetch = fetch or CI.fetch
     rows: dict = {}
     for r in fetch(f"select cat_role, shop_mid, external_id, name, w_cm, d_cm, h_cm, {MP.photo_sql(None)}, len_cm, dia_cm "
@@ -94,7 +96,7 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
 
         def has_mesh(mid, eid, name):  # noqa: E306
             return FD._msid(f'{mid}_{eid}') if TD.item_has_mesh({'mid': mid, 'eid': eid, 'name': name}) else None
-    out: dict = {}
+    out = Catalog()
     seen_mesh: dict = {}
     for tip, keys in cfg['roli'].items():
         got = []
@@ -112,7 +114,17 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
         out[tip] = got
     for tip, keys in cfg.get('ploskie', {}).items():
         out[tip] = _ploskie(tip, [r for key in keys for r in rows.get(key, [])], cfg, foto)
+    if real and (cfg.get('dekor') or {}).get('enabled'):
+        try:
+            out.dekor = ODK.load_kandidaty()
+        except Exception as e:  # noqa: BLE001 — декор не должен ронять тур: без кандидатов декора нет
+            print(f'WARN:opus_dekor: кандидаты не загружены: {repr(e)[:200]}', flush=True)
     return out
+
+
+class Catalog(dict):
+    """{тип: [товар]} + `dekor` — кандидаты декора (`opus_dekor.load_kandidaty`); у подставных каталогов тестов поля нет — декора нет."""
+    dekor = None
 
 
 def _ploskie(tip: str, rows: list, cfg: dict, foto=None) -> list:
@@ -365,7 +377,7 @@ def zanyato_iz_staroj(old: dict, komnaty: list, catalog: dict) -> set:
 
 
 def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None,
-           prezhnyaya: dict | None = None, vne=None) -> dict:
+           prezhnyaya: dict | None = None, vne=None, dekor_kand: dict | None = None) -> dict:
     """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
     → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}.
     Z44 К2 (доработка рамкой, план v3 § 4в): `prezhnyaya` — прежняя версия, `vne` — комнаты вне зоны (список id или {id в новой: id в прежней}). Они НЕ подбираются
@@ -385,9 +397,10 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}}
+             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}}
     kodom = vidy_kodom()
-    zanyato: set = set()                              # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
+    art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
+    zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
     if kvne:                                          # Z44 К2: товары комнат вне зоны заняты заранее — комнаты в зоне их не повторят
         zanyato |= zanyato_iz_staroj(prezhnyaya, list(kvne.values()), catalog)
         stats['vne_zony'] = {'komnat': 0, 'predmetov_v_plane': 0}
@@ -502,6 +515,18 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             elif entry.get('storey') is not None:
                 full['storey'] = entry['storey']
             zanyato |= room_used
+            decor_rows = []
+            if out_items and (cfg.get('dekor') or {}).get('enabled') and entry['kind'] in cfg['dekor']['komnaty']:
+                if dekor_kand is None:
+                    dekor_kand = getattr(catalog, 'dekor', None) or {}
+                c = P.centroid if P.contains(P.centroid) else P.representative_point()
+                decor_rows, dlog = ODK.dekor_komnaty(entry['kind'], out_items, (geo['w'], geo['d']), result.get('ceilingCm'),
+                                                     (c.x - x0, c.y - y0), dekor_kand, cfg['dekor'], art_used)
+                for line in dlog:
+                    print(f'opus_dekor: {rid}: {line}', flush=True)
+                stats['dekor']['komnat'] += bool(decor_rows)
+                for r in decor_rows:
+                    stats['dekor'][r['role'].split(' ')[0]] = stats['dekor'].get(r['role'].split(' ')[0], 0) + 1
             if not out_items:
                 # ничего не встало (нейросеть не дала предметов комнаты, или ни одному не нашлось модели/места): `ready` без предметов сервер не принимает
                 # (`ready_without_items`, 422 на живом листе 16.12 — версия с мебелью не публиковалась вовсе). Как у версии «стены»: цель мебели (гостиная,
@@ -520,6 +545,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             rooms_geo[rid] = full
             v = TB._empty_variant(rid, full, 'ready')
             v.update(id=f'opus-{rid}', items=out_items)
+            if decor_rows:
+                v['decor'] = [TB._decor_item({**r, 'colour_en': TB.colour_en(r.get('name'), r['role'])}, goods) for r in decor_rows]
             variants.append(v)
             entry.update(TB._outcome('ready'), contentState='ready', photo_ok=False)
             entry.pop('approx_consent', None)
