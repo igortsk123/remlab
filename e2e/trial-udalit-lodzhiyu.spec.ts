@@ -240,6 +240,24 @@ for (const pr of VIEWS) {
     expect(await count(page, "[data-tr-go-op]")).toBe(ops.goWin + ops.goDoor + (await gl<number>(page, "troRoomOpsIn(troRoomSel()).go.filter(x=>x.kind==='opening').length")));
     expect(await page.locator(".tr-op-wrap svg text", { hasText: "Остаётся" }).count(), "у каждого остающегося проёма своя подпись «Остаётся»").toBeGreaterThanOrEqual(ops.keep);
     const ask = await gl<string>(page, "troRoomInfo(troRoomSel())");
+    // текст называет то, что реально уходит: двери по счёту, окно — только если уходит; нет уходящих — без скобок
+    if (ops.goDoor) expect(ask).toMatch(ops.goDoor === 1 ? /вместе с дверью/ : new RegExp(`вместе с ${ops.goDoor} дверями`));
+    if (ops.goWin) expect(ask).toContain("окн");
+    else expect(ask).toContain("Стены и окна квартиры остаются");
+    if (!ops.goDoor && !ops.goWin) expect(ask).not.toMatch(/вместе с|\(\d+\)/);
+    expect(ask).not.toContain("окнами и дверями");
+    // «Уйдёт» стоит у красной точки уходящего проёма: ближе к нему, чем к любому остающемуся
+    if (ops.goDoor + ops.goWin) {
+      const d = await page.evaluate(() => {
+        const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+        const T = [...svg.querySelectorAll("text")].find((e) => (e.textContent || "").trim() === "Уйдёт")!;
+        const at = [+T.getAttribute("x")!, +T.getAttribute("y")!];
+        const dist = (e: Element) => Math.hypot(+e.getAttribute("cx")! - at[0]!, +e.getAttribute("cy")! - at[1]!);
+        const go = [...svg.querySelectorAll("[data-tr-go-op]")].map(dist), keep = [...svg.querySelectorAll("[data-tr-keep-op]")].map(dist);
+        return { go: Math.min(...go), keep: keep.length ? Math.min(...keep) : 1e9 };
+      });
+      expect(d.go, "«Уйдёт» ближе к уходящему проёму, чем к любому остающемуся").toBeLessThan(d.keep);
+    }
     // имя в вопросе — то же слово, что подпись этой комнаты на плане (ближайшая к центру комнаты строка имени)
     const nm = await page.evaluate(() => {
       const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
@@ -258,8 +276,15 @@ for (const pr of VIEWS) {
     const boxes = await page.evaluate(() => {
       const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
       const bb = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, txt: el.textContent || "" }; };
-      return [...svg.querySelectorAll("text")].map(bb).filter((x) => /Уйдёт|Остаётся/.test(x.txt) || /Гостиная/.test(x.txt));
+      const room = (svg.querySelector("[data-tr-room-sel]") as Element).getBoundingClientRect();
+      // подписи вопроса и всё, что написано на плане внутри этой комнаты (имя, площадь, «скоро»)
+      return [...svg.querySelectorAll("text")].map((el) => ({ el, b: bb(el) })).filter(({ el, b }) => {
+        if (el.closest("[data-tr-op-ovl]")) return /Уйдёт|Остаётся/.test(b.txt);
+        const cx = (b.l + b.r) / 2, cy = (b.t + b.b) / 2;
+        return !!b.txt.trim() && cx >= room.left && cx <= room.right && cy >= room.top && cy <= room.bottom;
+      }).map(({ b }) => b);
     });
+    expect(boxes.filter((x) => /Уйдёт/.test(x.txt)).length).toBe(1);
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i]!, b = boxes[j]!;
       expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b, `«${a.txt}» налезает на «${b.txt}»`).toBe(true);

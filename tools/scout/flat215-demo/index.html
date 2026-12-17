@@ -3799,15 +3799,23 @@ function troOverlay(svg){
       else if(E.keep.length){const s=E.keep.slice().sort((a,b)=>Math.hypot(b[1][0]-b[0][0],b[1][1]-b[0][1])-Math.hypot(a[1][0]-a[0][0],a[1][1]-a[0][1]))[0];
         const mx=(s[0][0]+s[1][0])/2, my=(s[0][1]+s[1][1])/2, vx=mx-cx, vy=my-cy, L=Math.hypot(vx,vy)||1;
         kp=fit(mx+vx/L*(W/2+px*6)*Math.abs(vx/L), my+vy/L*px*12+px*4);}
-      if(kp&&Math.abs(kp[0]-go[0])<W&&Math.abs(kp[1]-go[1])<H)go=fit(go[0],go[1]+(kp[1]<=go[1]?H:-H));
-      // остающийся наружный проём (окно в наружной стене) подписан «Остаётся» зелёным, с внутренней стороны; «Уйдёт» с ним и с подписью комнаты не сходится
-      const kl=kops.map(c=>{const vx=cx-c[0], vy=cy-c[1], L=Math.hypot(vx,vy)||1; return fit(c[0]+vx/L*px*26, c[1]+vy/L*px*26);});
-      const hit=p=>kl.some(k=>Math.abs(k[0]-p[0])<W&&Math.abs(k[1]-p[1])<H);
-      for(let i=0;i<6&&hit(go);i++)go=fit(go[0],go[1]+H);
-      if(kp&&hit(kp))kp=fit(kp[0],kp[1]-H);
-      kl.forEach(k=>lab(k[0],k[1],EN?'Stays':'Остаётся','#1F6B40'));
+      // подписи ставятся по очереди на первое свободное место: не на имя/площадь комнаты и не друг на друга
+      const taken=[]; [...svg.querySelectorAll('text')].filter(t=>!t.closest('[data-tr-op-ovl]')).forEach(t=>{let r; try{r=t.getBBox();}catch(e){return;}
+        if(r&&r.width&&r.x+r.width/2>=x0&&r.x+r.width/2<=x1&&r.y+r.height/2>=y0&&r.y+r.height/2<=y1)taken.push([r.x,r.y,r.x+r.width,r.y+r.height]);});
+      const box=p=>[p[0]-W/2,p[1]-H*0.85,p[0]+W/2,p[1]+H*0.3], cross=(u,v)=>u[0]<v[2]&&v[0]<u[2]&&u[1]<v[3]&&v[1]<u[3], free=p=>!taken.some(r=>cross(box(p),r));
+      const put=(cands,pref)=>{const c=(pref?cands.filter(pref):[]).find(free)||cands.find(free)||(pref?cands.find(pref):null)||cands[0]; taken.push(box(c)); return c;};
+      // остающийся наружный проём (окно в наружной стене) — «Остаётся» зелёным у него: с внутренней стороны, иначе снаружи или сбоку
+      kops.forEach(c=>{const vx=cx-c[0], vy=cy-c[1], L=Math.hypot(vx,vy)||1, ux=vx/L, uy=vy/L, dx=W/2+px*14;
+        const p=put([fit(c[0]+ux*px*26,c[1]+uy*px*26), fit(c[0]+dx,c[1]+px*4), fit(c[0]-dx,c[1]+px*4), fit(c[0]-ux*px*26,c[1]-uy*px*26)]); lab(p[0],p[1],EN?'Stays':'Остаётся','#1F6B40');});
+      // «Уйдёт» — сбоку от красной точки уходящего проёма (дверь к соседу), ближе к нему, чем к любому остающемуся; нет проёмов — вверху пола
+      const gc=tf?OI.go.map(o=>troToM(tf,troC(o))):[];
+      const dk=p=>kops.length?Math.min(...kops.map(c=>Math.hypot(c[0]-p[0],c[1]-p[1]))):1e9, dg=p=>Math.min(...gc.map(c=>Math.hypot(c[0]-p[0],c[1]-p[1])));
+      let gcand=[go];
+      if(gc.length){gcand=[]; gc.forEach(c=>{const sx=c[0]<=cx?1:-1, sy=c[1]<=cy?1:-1, dx=W/2+px*14;
+        [[sx*dx,px*4],[-sx*dx,px*4],[0,sy*px*20],[0,-sy*px*20],[0,sy*px*38],[0,-sy*px*38]].forEach(d=>gcand.push(fit(c[0]+d[0],c[1]+d[1])));});}
+      go=put(gcand,gc.length?(p=>dg(p)<dk(p)):null);
       lab(go[0],go[1],EN?'Will go':'Уйдёт','#C23B30');
-      if(kp)lab(kp[0],kp[1],EN?'Stays':'Остаётся','#1F6B40');}
+      if(kp){kp=put([kp,fit(kp[0],kp[1]-H),fit(kp[0],kp[1]+H),fit(kp[0],kp[1]-2*H)]); lab(kp[0],kp[1],EN?'Stays':'Остаётся','#1F6B40');}}
   }
   if(op&&!op.removed){const E=troEnds(op); if(!E)return; const [a,b,m]=E, col=op.kind==='window'?'#5A9BD4':'#C8783C';
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
@@ -4302,10 +4310,19 @@ function troUnreach(skip){
 }
 // комнаты, до которых после удаления не дойти от входной двери, а раньше доходили
 function troReachLost(rm){const before=new Set(troUnreach(null)); return troUnreach(rm.id).filter(id=>!before.has(id));}
+// что уходит вместе с комнатой, по видам: «дверью», «2 дверями и окном»
+function troGoWhat(go,EN){
+  const k={door:0,window:0,opening:0}; go.forEach(o=>{if(k[o.kind]!==undefined)k[o.kind]++;});
+  const one=n=>n%10===1&&n%100!==11, nm=(n,s1,sN,e1,eN)=>EN?(n===1?`a ${e1}`:`${n} ${eN}`):(one(n)?(n===1?s1:`${n} ${s1}`):`${n} ${sN}`);
+  const p=[]; if(k.door)p.push(nm(k.door,'дверью','дверями','door','doors')); if(k.window)p.push(nm(k.window,'окном','окнами','window','windows')); if(k.opening)p.push(nm(k.opening,'проёмом','проёмами','opening','openings'));
+  return p.length>1?p.slice(0,-1).join(', ')+(EN?' and ':' и ')+p[p.length-1]:(p[0]||'');
+}
 function troRoomInfo(rm){
-  const EN=TR_EN(), nm=troRoomName(rm), n=troRoomOps(rm).length, bl=troRoomBlock(rm); if(bl)return bl;
+  const EN=TR_EN(), nm=troRoomName(rm), go=troRoomOps(rm), bl=troRoomBlock(rm); if(bl)return bl;
   const lost=troReachLost(rm).map(id=>troRoomName({id})), warn=lost.length?(EN?`. ❗ No way in from the front door to: ${lost.map(x=>`“${x}”`).join(', ')}`:`. ❗ Без неё не пройти от входной двери в: ${lost.map(x=>`«${x}»`).join(', ')}`):'';
-  return warn?(EN?`“${nm}” will be removed${n?` with ${n} window/door${n>1?'s':''}`:''}. The apartment’s walls stay${warn}`:`«${nm}» будет удалена${n?` вместе с окнами и дверями (${n})`:''}. Стены квартиры остаются${warn}`):EN?`“${nm}” will be removed${n?` with ${n} window/door${n>1?'s':''}`:''}. The apartment’s walls stay`:`«${nm}» будет удалена${n?` вместе с окнами и дверями (${n})`:''}. Стены квартиры остаются`;
+  const w=troGoWhat(go,EN), win=go.some(o=>o.kind==='window');
+  return EN?`“${nm}” will be removed${w?` with ${w}`:''}. The apartment’s walls${win?'':' and windows'} stay${warn}`
+    :`«${nm}» будет удалена${w?` вместе с ${w}`:''}. Стены${win?'':' и окна'} квартиры остаются${warn}`;
 }
 function troRoomDel(){
   const rm=troRoomSel(); TRO.ask=false; if(!rm||troRoomBlock(rm))return; const pn=troRoomPanel(rm.id); if(!pn)return;
