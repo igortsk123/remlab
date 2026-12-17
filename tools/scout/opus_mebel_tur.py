@@ -241,6 +241,44 @@ def choose_flat(tip: str, w: float, d: float, catalog: dict) -> dict | None:
                default=None)
 
 
+def _klyuch(p: dict) -> str:
+    """Ключ «этот товар уже стоит в другой комнате»: модель (`msid`), у плоского товара без модели — `sid`."""
+    return str(p.get('msid') or p['sid'])
+
+
+def _ball_ploskogo(p: dict, w: float, d: float) -> float:
+    a, b = max(w, d), min(w, d)
+    return abs(math.log(a / max(p['w'], p['d']))) + abs(math.log(b / min(p['w'], p['d'])))
+
+
+def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set) -> tuple[dict | None, str, str]:
+    """Выбор товара на место с «памятью комнат» (Z27: одна и та же кровать/комод во всех комнатах квартиры).
+    → (товар | None, почему коробка — как у `choose`, причина повтора: '' | 'нет другой' | 'хуже посадка').
+    Правило `bez_povtorov` выключено или `zanyato` пуст — ровно прежний выбор. Ближайший по размеру товар уже стоит в другой комнате → берём ближайший из
+    НЕзанятых, если посадка не хуже ближайшего больше чем на `dobavka_max` (сумма |ln| сторон; у «уменьшенной» модели порога нет, она и так вписана);
+    иначе остаётся прежний (повтор допускается и записывается причиной)."""
+    flat = tip in cfg.get('ploskie', {})
+    prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
+    rule = cfg.get('bez_povtorov') or {}
+    if not rule.get('enabled') or prod is None or _klyuch(prod) not in zanyato:
+        return prod, why, ''
+    free = [p for p in catalog.get(tip) or [] if _klyuch(p) not in zanyato]
+    if not free:
+        return prod, why, 'нет другой'
+    alt_cat = {**catalog, tip: free}
+    if flat:
+        alt = choose_flat(tip, w, d, alt_cat)
+        return (alt, '', '') if alt is not None and _ball_ploskogo(alt, w, d) <= _ball_ploskogo(prod, w, d) + rule['dobavka_max'] else (prod, '', 'хуже посадка')
+    alt, why2 = choose(tip, w, d, alt_cat, cfg)
+    if alt is None:                                # у незанятых нет модели или она не подходит по форме
+        return prod, why, 'нет другой' if why2 in ('нет товара', 'нет модели') else 'хуже посадка'
+    if why == UMENSHENA:
+        return alt, why2, ''
+    if why2 == '' and misfit(w, d, alt, cfg) <= misfit(w, d, prod, cfg) + rule['dobavka_max']:
+        return alt, '', ''
+    return prod, why, 'хуже посадка'
+
+
 def zakaz(catalog: dict, tipichnyj: dict, cfg: dict) -> list:
     """ОДНА МОДЕЛЬ НА ВИД (совет 289): виды мебели, у которых в каталоге есть товары, но ни у одного нет модели, — по ОДНОМУ товару на вид
     под генерацию: с фото, ближайший к типичному размеру вида (`tipichnyj` — {вид: (ширина, глубина) см}). Плоскому (`bez_zakaza`)
@@ -357,10 +395,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
-             'pustye': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
+             'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0},
              'dveri_ubrano': [], 'dveri_u_dveri': [], 'net_modeli': {}}
     kodom = vidy_kodom()
+    zanyato: set = set()                              # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -400,11 +439,17 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 stats['dveri_u_dveri'] += [{'room': rid, 'type': t} for t in sc['u_dveri_spisok']]       # сантехника у двери: на месте, с пометкой
             out_items = []
             seen_roles: dict = {}
+            room_used: set = set()                        # товары этой комнаты: другим комнатам — после неё (парные предметы внутри комнаты не расходим)
             for it in here:
                 rot, w, d = facing(it, [o for o in here if o is not it], P, cfg)
                 tip = it['type']
                 flat = tip in cfg.get('ploskie', {})
-                prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
+                prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato)
+                if prod is not None:
+                    room_used.add(_klyuch(prod))
+                if povtor:
+                    stats['povtory'].append({'room': rid, 'type': tip, 'sid': prod['sid'], 'pochemu': povtor})
+                    print(f'opus_mebel: повтор «{tip}» {prod["sid"]} в комнате {rid} ({povtor}) — стоит и в другой комнате', flush=True)
                 mesh = prod is not None and not flat
                 if not mesh and not flat and tip not in kodom:      # не «брусок её размера»: кровать без модели выглядела бы дубовой тумбой
                     stats['net_modeli'][tip] = stats['net_modeli'].get(tip, 0) + 1
@@ -462,6 +507,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 full['storey'] = old['storey']
             elif entry.get('storey') is not None:
                 full['storey'] = entry['storey']
+            zanyato |= room_used
             if not out_items:
                 # ничего не встало (нейросеть не дала предметов комнаты, или ни одному не нашлось модели/места): `ready` без предметов сервер не принимает
                 # (`ready_without_items`, 422 на живом листе 16.12 — версия с мебелью не публиковалась вовсе). Как у версии «стены»: цель мебели (гостиная,
