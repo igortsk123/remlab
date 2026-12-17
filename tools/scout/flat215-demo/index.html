@@ -1,4 +1,13 @@
 <!doctype html><html lang="ru"><head><meta name="mitgo-verification" content="8572a725-f6ad-4904-aeb2-42d84c5124d8" />
+<style>html.zhdi::before{content:"Загружаем планировку…";position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding-top:64px;box-sizing:border-box;background:#faf6f0;color:#7a6f66;font:600 15px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}html.zhdi[data-zl="en"]::before{content:"Loading the layout…"}html.zhdi::after{content:"";position:fixed;left:50%;top:50%;width:28px;height:28px;margin:-30px 0 0 -14px;z-index:2147483647;box-sizing:border-box;border:3px solid #e4dbd1;border-top-color:#b06a47;border-radius:50%;animation:zhdiK .9s linear infinite}@keyframes zhdiK{to{transform:rotate(360deg)}}</style>
+<script>/* МАСТЕР «ВАША ПЛАНИРОВКА» БЕЗ МЕЛЬКАНИЯ (Z45, владелец TG 6410): агент, которого оболочка (или «Правка плана») уводит сюда — `?staryj=1&k=…#plan` — до готовой полосы
+   проверки видит не прежний скелет страницы («Интерьер / План квартиры»), а заглушку в тон (те же правила — `ZHDI_CSS` в `lib/trial/pokaz-sloy.ts`: оболочка и мастер сменяют друг друга под ней).
+   Снимаем: полоса проверки есть · данные пришли и прошло 1,5 с (полосы нет — другой путь страницы) · 12 с. Остальные адреса (без ключа, без #plan) — как было. */
+(function(){var q=location.search; if(!/[?&]staryj=1(&|$)/.test(q)||!/[?&]k=[A-Za-z0-9_-]{22}(&|$)/.test(q)||location.hash!=='#plan')return;
+  var h=document.documentElement, t0=Date.now(), seen=0; h.classList.add('zhdi'); if(/[?&]lang=en(&|$)/.test(q))h.setAttribute('data-zl','en');
+  (function w(){ var ok=!!document.querySelector('.tr-ob.tr-pd'), d=0; try{ d=(typeof D!=='undefined'&&D)?1:0; }catch(e){} if(d&&!seen)seen=Date.now();
+    if(ok||(seen&&Date.now()-seen>1500)||Date.now()-t0>12000){ h.classList.remove('zhdi'); return; } setTimeout(w,40); })();
+})();</script>
 <script>/* ЛИСТ СОТНИ НЕ ОТКРЫВАЕТСЯ ПУСТОЙ ЗАГОТОВКОЙ (TG 5043): пока лист `?p=` грузится — надпись; не открылся за 20 с — сказать и дать «Обновить» */
 (function(){var q=location.search; if(!/[?&]p=[a-z0-9-]{1,40}(&|$)/.test(q))return;
   var h=document.documentElement, en=/[?&]lang=en(&|$)/.test(q), timer=0; h.classList.add('pg-wait'); if(en)h.classList.add('pg-en');

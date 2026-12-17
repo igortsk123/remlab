@@ -45,12 +45,12 @@ describe("слой показа /try", () => {
     const telo = c.skript.match(/addEventListener\('message', (e => \{[\s\S]*?\n\})\);/)![1];
     const d3 = {};
     const bylo: string[] = [];
-    const slushat = new Function("D", "location", "PROD", "$", "S", "prishli", "clearTimeout", "gotovo", `return ${telo}`)(
-      undefined, { origin: "x" }, {}, () => ({ contentWindow: d3 }), { zhdat: 7 }, () => bylo.push("dannye"), (n: number) => bylo.push(`stop ${n}`), false,
+    const slushat = new Function("D", "location", "PROD", "$", "S", "prishli", "clearTimeout", "gotovo", "zhdiOff", `return ${telo}`)(
+      undefined, { origin: "x" }, {}, () => ({ contentWindow: d3 }), { zhdat: 7 }, () => bylo.push("dannye"), (n: number) => bylo.push(`stop ${n}`), false, () => bylo.push("zhdi"),
     ) as (e: object) => void;
     for (const type of ["gotovo", "dannye"]) slushat({ origin: "x", source: d3, data: { type } });
     slushat({ origin: "x", source: {}, data: { type: "dannye" } });
-    expect(bylo).toEqual(["stop 7", "dannye"]);
+    expect(bylo).toEqual(["stop 7", "dannye", "zhdi"]);   // первые данные снимают заглушку (Z45)
   });
 
   it("«Планировка»: нажатия человека гасятся, а свои (закрыть окно комнаты) проходят — иначе вместо чертежа квартиры оставалась схема комнаты", () => {

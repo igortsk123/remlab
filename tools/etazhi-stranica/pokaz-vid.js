@@ -1072,15 +1072,16 @@
       area_m2: komnaty.reduce(function (a, k) { return a + k.area_m2; }, 0)}};
   }
   function poslat() {
-    if (!sdannymi) return;
+    if (!sdannymi || ushli) return;   // ушли в мастер — оболочке данных больше не шлём (её заглушка «Загружаем планировку…» остаётся до перехода)
+    // Агент с ключом ДО «Подтвердить планировку» («Посмотреть планировку» у задания с мебелью «после подтверждения») — на страницу мастера: там шаг проверки
+    // («Ваша планировка», лист слева, «Подтвердить»), правка руками «✎ Отредактировать планировку». Слово владельца TG 6039/6041 (16.12, поздней TG 5949/5951):
+    // «в мастере у агента до „Подтвердить планировку“, НЕ в дизайне покупателя». После подтверждения и покупателю — оболочка. Раз за открытие, сразу к плану (`plan: true`).
+    if (!ushli && q.get('k') && typeof trAwaitConfirm === 'function' && trAwaitConfirm()) { ushli = true; window.parent.postMessage({type: 'staryj', plan: true}, location.origin); return; }
+    // Z45 (владелец TG 6410): сначала «уходим в мастер», потом данные — иначе оболочка успевала нарисовать себя между двумя сообщениями (мелькание перед проверкой планировки)
     var d = dannye(), s = JSON.stringify(d);
     if (s !== poslano) { poslano = s; window.parent.postMessage({type: 'dannye', d: d}, location.origin); }
     var qz = document.querySelector('#qzBox.on, #mixBox.on');
     if (!!qz !== opros) { opros = !!qz; window.parent.postMessage({type: 'opros', open: opros}, location.origin); }
-    // Агент с ключом ДО «Подтвердить планировку» («Посмотреть планировку» у задания с мебелью «после подтверждения») — на страницу мастера: там шаг проверки
-    // («Ваша планировка», лист слева, «Подтвердить»), правка руками «✎ Отредактировать планировку». Слово владельца TG 6039/6041 (16.12, поздней TG 5949/5951):
-    // «в мастере у агента до „Подтвердить планировку“, НЕ в дизайне покупателя». После подтверждения и покупателю — оболочка. Раз за открытие, сразу к плану (`plan: true`).
-    if (!ushli && q.get('k') && typeof trAwaitConfirm === 'function' && trAwaitConfirm()) { ushli = true; window.parent.postMessage({type: 'staryj', plan: true}, location.origin); }
   }
   var podborOtkryt = false;
   function podborSledim() {                               // окно подбора открылось/закрылось — оболочка ставит его поверх своей правой панели (TG 5703)

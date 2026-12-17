@@ -640,7 +640,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'plan-kadr' && ['d3', 'resplan'].some(id => $(id) && e.source === $(id).contentWindow)) return Foto.zoom(e.data.url, [{url: e.data.url}], {en: S.lang === 'en'});   // чертёж на весь экран
   if (e.source !== $('d3').contentWindow) return;
   if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();
-  if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
+  if (PROD && e.data.type === 'dannye') { prishli(e.data.d); return zhdiOff(); }   // первые данные — оболочка уже нарисована под заглушкой; снимаем в том же ходе (Z45)
   if (PROD && e.data.type === 'foto-gotovo') return fotoGotovo(e.data.komnata);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
@@ -674,6 +674,9 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.data.type === 'komnata') komnataIzTriDe(e.data);
 });
 
+// Заглушка «Загружаем планировку…» (Z45, владелец TG 6410): у человека с ключом правки (`?k=`) оболочку не показываем, пока страница внутри не решила, кто он — покупатель дизайна
+// или агент до «Подтвердить» (тогда она уводит в мастер, и оболочка вообще не мелькает). Класс ставит скрипт в <head> (`pokaz-sloy.ts`), снимаем: первые данные, переход, 15 с.
+function zhdiOff() { document.documentElement.classList.remove('zhdi'); }
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку
   const bylo = D ? room().id : q.get('komnata');
   D = K = d;
@@ -699,6 +702,7 @@ function zapusk() {                   // боевой: сперва страни
   otmetitYazyk(); agentu();
   const fr = $('d3'); fr.dataset.lang = S.lang; fr.hidden = false; $('empty').hidden = false; $('empty').textContent = t('zhdem');
   fr.onload = () => { if (!gotovo) zhdatRamku(); };
+  setTimeout(zhdiOff, 15000);          // страница молчит — не прячем оболочку дольше (её надпись загрузки и 25-секундный откат работают как прежде)
   fr.src = src3d(); document.title = t('title'); document.documentElement.lang = S.lang;
   $('card').hidden = $('face').hidden = true; $('prev').hidden = $('next').hidden = $('snap').hidden = true;
   document.querySelector('.total').hidden = true; $('room').hidden = $('style').hidden = true;
