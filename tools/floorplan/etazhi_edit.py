@@ -103,8 +103,14 @@ class EtazhiEdit(conveyor.EditRebuild):
             self.log('etazhi: ' + why)
 
     def _tour(self, tag: str, data: bytes) -> None:
-        """Фото тура (Salad) на пути Этажей не ставим — ни после правки, ни после мебели (бриф T-try-mebel-etazhi)."""
-        return None
+        """Путь Этажей: после правки стен фото нет (комнат с предметами нет — заказывать нечего); после версии с мебелью — заказ фото комнат на Salad
+        одной общей функцией (`Worker.tour_foto` → `render_foto.zakaz_kadrov`, владелец 18.12, TG 7276/7281). Без предметов в версии заказ не уходит сам."""
+        f = getattr(self.w, 'tour_foto', None)
+        if callable(f):
+            try:
+                f(self.jid, data, tag)
+            except Exception as e:  # noqa: BLE001 — фото не должны ронять сборку
+                self.log(f'{tag}: фото комнат — крючок не сработал ({e!r})')
 
     def _progress_write(self) -> None:
         if getattr(self, '_progress_tikho', False):  # промежуточная запись внутри _progress_init — не на диск (CI 05.12, гонка с пульсом)

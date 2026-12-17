@@ -165,3 +165,40 @@ def test_foto_po_umolchaniyu_tolko_salad_processor_ne_zapasnoj():
     assert RF.EXECUTOR == 'salad-gpu' and 'local-cpu' not in RF.EXECUTOR
     assert "setdefault('RENDER_EXECUTOR', EXECUTOR)" in src               # по умолчанию — константа, своего значения с процессором в коде шага нет
     assert 'local-cpu' not in src.split('def main(')[1].split('def ', 1)[0]
+
+
+class _RT:
+    """Подделка `render_tour`: что позвали; `ok` — принят ли заказ."""
+    def __init__(self, ok=True):
+        self.calls, self.ok = [], ok
+
+    def begin(self, jid, py, log=None):
+        self.calls.append(('begin', jid))
+
+    def publish(self, jid, data, tag, log=None):
+        self.calls.append(('publish', jid, tag, json.loads(data)))
+        return self.ok
+
+
+def test_zakaz_kadrov_rasstavil_zakaz_est_odna_obshchaya_funktsiya():
+    rt = _RT()
+    n = RF.zakaz_kadrov('J' * 22, DATA, rt, 'py', RULES, log=lambda *a: None)
+    assert n == 2 and [c[0] for c in rt.calls] == ['begin', 'publish']       # машина включена, заказ ушёл: комнат с предметами 2 (гостиная, прихожая)
+    sent = rt.calls[1][3]
+    assert {r['id']: r['photo_ok'] for r in sent['apartment_rooms']} == {'living': True, 'hall-1': True, 'other-1': False}
+
+
+def test_zakaz_kadrov_kontroli_net_predmetov_vyklyuchen_ili_net_modulya():
+    pustaya = {'apartment_rooms': [{'id': 'living'}], 'variants': [{'id': 'v', 'room_id': 'living', 'items': []}]}
+    rt = _RT()
+    assert RF.zakaz_kadrov('J' * 22, pustaya, rt, 'py', RULES, log=lambda *a: None) == 0 and rt.calls == []   # без предметов машину не будим
+    rt = _RT()
+    assert RF.zakaz_kadrov('J' * 22, DATA, rt, 'py', {**RULES, 'enabled': 0}, log=lambda *a: None) == 0 and rt.calls == []
+    assert RF.zakaz_kadrov('J' * 22, DATA, None, 'py', RULES, log=lambda *a: None) == 0
+    assert RF.zakaz_kadrov('J' * 22, DATA, _RT(ok=False), 'py', RULES, log=lambda *a: None) == 0   # службе не положили — «заказано» не говорим
+
+
+def test_posle_rasstanovki_vkl_v_pravilah_i_net_vtorogo_puti():
+    assert int(RULES['posle_rasstanovki']) == 1 and int(RF.DEFAULTS['enabled']) == 1
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    assert src.count('RT.publish(') == 0 and src.count('rt.publish(') == 1      # заказ кадров ставит только zakaz_kadrov

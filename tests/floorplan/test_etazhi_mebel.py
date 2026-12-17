@@ -44,6 +44,7 @@ def tur(monkeypatch):
         @staticmethod
         def publish(jid, data, tag, log=None):
             calls.append(('publish', tag))
+            return True                                                  # как у render_tour.publish: True — положено в очередь
 
         @staticmethod
         def finish(jid):
@@ -69,7 +70,7 @@ def test_confirm_etazhi_furnishes_living_and_bedrooms_one_version(prod, mk, tmp_
     assert beats and all(b['total'] == 3 for b in beats)                 # «Расставляем мебель · N из 3» — серверу пульсом
     t = prod.by('/api/trial/worker/rebuild/publish')[0]['timings']
     assert {'living_s', 'bedrooms_s', 'publish_s'} <= set(t)            # минуты на задание — в замерах публикации
-    assert tur == []                                                     # фото тура на пути Этажей не греется и не ставится
+    assert tur == []                                                     # −контроль: стадии пустые (предметов в версии нет) — заказывать нечего, машину не будим
 
 
 def test_confirm_etazhi_furnishes_rooms_awaiting_size_check(prod, mk, tmp_path):
@@ -113,6 +114,39 @@ def test_furnish_off_empty_confirm_no_match(prod, mk, tmp_path):
     w.loop(max_iter=1)
     assert [f['code'] for f in prod.by('/api/trial/worker/rebuild/fail')] == ['no_match'] and prod.bundles == []
     assert not (tmp_path / 'scenes' / JID / 'living-runs').exists()
+
+
+_S_PREDMETAMI = {'apartment_rooms': [{'id': 'living'}, {'id': 'bedroom-1'}],
+                 'variants': [{'id': 'opus-living', 'room_id': 'living', 'items': [{'role': 'диван', 'sku': {'sid': 's1'}}]},
+                              {'id': 'opus-bedroom-1', 'room_id': 'bedroom-1', 'items': []}]}
+
+
+def test_rasstavil_zakaz_kadrov_est_vo_vseh_vetkah(prod, mk, tur, monkeypatch):
+    """Владелец 18.12 (TG 7276/7281): расстановка принята → заказ фото комнат ушёл САМ, одной общей функцией; −контроли: без предметов, правило 0, крючки выкл."""
+    w = mk(reader='etazhi', furnish=False)
+    data = json.dumps(_S_PREDMETAMI).encode()
+    assert w.tour_foto(JID, data, 'v2') == 1 and tur == [('begin', JID), ('publish', 'etazhi')]      # комнат с предметами 1 (спальня пуста)
+    tur.clear()
+    assert w.tour_foto(JID, json.dumps({'apartment_rooms': [{'id': 'living'}], 'variants': []}).encode(), 'v1') == 0 and tur == []
+    import render_foto
+    with monkeypatch.context() as m:
+        m.setattr(render_foto, 'rules', lambda *a, **k: {**render_foto.DEFAULTS, 'posle_rasstanovki': 0})
+        assert w.tour_foto(JID, data, 'v2') == 0 and tur == []           # выключатель rules/render-foto.json → posle_rasstanovki=0
+
+
+def test_zakaz_kadrov_krjuchki_vykl_po_umolchaniyu(prod, mk, monkeypatch):
+    monkeypatch.delenv('TRIAL_TOUR_WARM', raising=False)
+    w = mk(reader='etazhi', furnish=False)
+    assert w.tour_foto(JID, json.dumps(_S_PREDMETAMI).encode(), 'v2') == 0      # TRIAL_TOUR_WARM не 1 — модуль не загружается, машину не включаем
+
+
+def test_etazhi_edit_posle_versii_s_mebelyu_zovet_tour_foto(prod, mk, monkeypatch):
+    """Проводка: принятая версия на пути Этажей доходит до `Worker.tour_foto` (раньше `_tour` возвращал None — фото не заказывались никогда)."""
+    seen = []
+    monkeypatch.setattr(wk.Worker, 'tour_foto', lambda self, jid, data, tag: seen.append((jid, tag, json.loads(data).get('cams'))) or 0)
+    _edit_rebuild(prod, [], confirm=True)
+    mk(reader='etazhi', furnish=False).loop(max_iter=1)
+    assert seen and all(j == JID for j, _t, _c in seen) and seen[-1][2] is True      # версия с мебелью (cams) принята → заказ кадров запрошен
 
 
 def test_legacy_edit_still_warms_tour(prod, mk, tur):
