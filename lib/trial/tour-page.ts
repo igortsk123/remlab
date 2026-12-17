@@ -3,6 +3,7 @@
 // Режим показа включается полем данных `D.trial`; здесь — только то, что должно действовать всегда и с первого байта.
 
 import { CARD_KEY_RE } from "@/contracts/trial-cards";
+import FON_TRY from "@/tools/floorplan/etazhi/rules/fon-try.json";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 import { DOOR_NO_SWING } from "./plan-edit";
@@ -73,8 +74,11 @@ const stepsJs = (): string => JSON.stringify({ ru: confirmStepText("ru"), en: co
  *  (`_why` с источниками остаются в файле). Страница читает их поверх запасных значений `TRED_DEF` — своего второго набора нет. */
 export const editorLimits = (): Record<string, number> =>
   Object.fromEntries(Object.entries(PLAN_EDITOR).flatMap(([k, v]): [string, number][] => (!k.startsWith("_") && typeof v === "number" && Number.isFinite(v) ? [[k, v]] : [])));
+/** Z30 Ф5: выключатели «фоновой сборки 3D» (`tools/floorplan/etazhi/rules/fon-try.json` — один файл с воркером) → страница агента: `fon_mebel` (мебель по ответу
+ *  нейросети публикуется сразу после «стен» — страница её ждёт и обновляется), `fon_prefetch` (модели комнат качаются на устройство сразу, не дожидаясь «3D»). По умолчанию оба false. */
+export const fonEkran = (): Record<string, boolean> => ({ fon_mebel: (FON_TRY as Record<string, unknown>).mebel_srazu === true, fon_prefetch: (FON_TRY as Record<string, unknown>).prefetch_srazu === true });
 /** Выключатели экрана тура (`tools/scout/rules/tur-ekran.json`) → `window.__TOUR_EKRAN`: только значения (`_why` остаются в файле). */
-const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...dop }).replace(/</g, "\\u003c");
+const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dop }).replace(/</g, "\\u003c");
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.

@@ -2177,7 +2177,8 @@ function trialSetup(){
   trialHead();
   trialPoll();
   trRebuildInit();
-  tcfInit();   // агент с ключом: черновики правок и ход пересчёта «Подтвердить планировку»
+  tcfInit();
+  fonStart();   // агент с ключом: черновики правок и ход пересчёта «Подтвердить планировку»
 }
 // ПЛАН КВАРТИРЫ ПРОБЫ (T-20261109-20/3): своей схемы плана (`D.plan.rooms`) сборка задания не даёт — рисуем из этажей распознавания
 // (`trial.panels[].rooms[]`: контур и рамка комнаты в см, id — те же, что в `apartment_rooms`). Схема плана — в метрах; этажи — рядом
@@ -2664,13 +2665,13 @@ async function trPollGo(){
   const base=window.__TOUR_VER, rb=TRB.state==='run', ed=TRE.state==='run';
   const lb=trListingBusy();
   if(allVariants().some(varPending)&&!trPendFlag(false)&&trPendOver()){ trPendFlag(true); trSave(null); location.reload(); return; }   // предел ожидания (см. `trPendOver`)
-  if(!allVariants().some(varPending)&&!rb&&!lb&&!ed)return;
+  if(!allVariants().some(varPending)&&!rb&&!lb&&!ed&&!fonWait()){fonLineUi(); return;}
   if(document.visibilityState!=='visible')return trialPoll();
   try{
     const r=await fetch('version.json?ts='+Date.now(),{cache:'no-store'});
     if(r.status===404||r.status===410)return;
     const j=await r.json();
-    if(+j.version>base){if(tcfBusy())return; trSave(null); location.reload(); return;}   // пересчёт правок: обновит `tcfTick` (в 3D — по кнопке)
+    if(+j.version>base){if(tcfBusy())return; if(fonWait()&&fonBusy())return trialPoll(); trSave(null); location.reload(); return;}   // пересчёт правок: обновит `tcfTick` (в 3D — по кнопке)
     if(lb)trListingSeen(j);
     if(rb&&trRebuildSeen(j))return;
     if(ed&&trEditSeen(j))return;
@@ -5509,7 +5510,7 @@ function flatPlan(){
   }
   // зоны правки — после подписей: наблюдатель заведён вторым и при смене размера идёт за `planTypo`
   if(vidOdin()){const zones=()=>areaZones(svg); zones(); if(window.ResizeObserver)new ResizeObserver(zones).observe(svg);}
-  planFoot();
+  planFoot(); fonLineUi();
   trEtazhiPanel();
 
 }
@@ -11684,6 +11685,7 @@ body.vid-odin #flatRooms svg:not([data-tr-op-svg])>:is(line,path,polygon[data-wi
 #planFoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px}
 #planFoot .ar-note,#planFoot .ar-hint{flex:1 1 220px;min-width:0;margin:0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
 #planFoot #plan3d{margin-left:auto;min-height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:700;white-space:nowrap;cursor:pointer}
+#fonLine{grid-column:1/-1;margin:8px 0 0;padding:0;background:none;color:#7a6f66;font-size:13px;line-height:1.4}
 @media(max-width:700px){body.vid-odin #screen-plan .panel{padding:12px}#planFoot .ar-note,#planFoot .ar-hint{flex-basis:100%}#planFoot #plan3d{width:100%;min-height:48px;margin-left:0}}
 @media(min-width:1024px){body.vid-odin #flatKind{font-size:24px;font-weight:700}}
 .vmodes[hidden]{display:none}   /* переключатель виден всегда (T-20261113-16, `vwModeUi`); правило — на случай скрытия кодом */
@@ -14690,9 +14692,9 @@ function mcFore(){
   try{ const k=window.__vidyKvartiry, s=k&&k.state&&k.state(); if(!s||!s.open)return false; if(!s.ready)return true;
     const l=document.getElementById('vkLoad'); return !!l&&getComputedStyle(l).display!=='none'; }catch(e){ return false; }
 }
-async function mcQueue(){
+async function mcQueue(force){
   if(!MC.ok||MC.running||!D||LIVE.ok===false)return;
-  const pre=!!window.__preOnly;   // подгрузка без сцены (A4): сцены нет и не будет, пока человек на «Фото»
+  const pre=!!window.__preOnly||force===true;   // подгрузка без сцены (A4): сцены нет и не будет, пока человек на «Фото»
   if(!pre&&(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming')){mcSoon(); return;}
   if(MC_IOS&&!pre){MC.state='ios-off'; return;}   // iPhone/iPad: очередь — только пока сцены нет; открыли «Интерьер» — докачка стоит, сцене не мешаем   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
   const c=navigator.connection; if(c&&(c.saveData||/(^|slow-)2g$/.test(c.effectiveType||'')))return;   // экономия трафика / 2g — ничего заранее
@@ -14729,6 +14731,34 @@ async function mcQueue(){
 }
 function mcSoon(){ clearTimeout(MC.t); if(MC.ok&&!MC.running&&MC.state!=='done'&&MC.state!=='cap')MC.t=setTimeout(()=>{ if(window.requestIdleCallback)requestIdleCallback(mcQueue,{timeout:4000}); else mcQueue(); },2500); }
 window.__MC=MC;
+// Z30 Ф5 «МОДЕЛИ ЗАРАНЕЕ» (план советника fon-try-07; выключатель `prefetch_srazu` в `etazhi/rules/fon-try.json` → `window.__TOUR_EKRAN.fon_prefetch`, по умолчанию ВЫКЛ):
+// страница агента (с ключом, не iPhone/iPad) не ждёт, пока он откроет «3D»: как только в тексте тура есть мебель — очередь моделей (`mcQueue`, Cache API) идёт сразу, без сцены.
+// Мебель по ответу нейросети воркер публикует отдельной версией сразу после «стен» (`mebel_srazu`, `fon_mebel`): пока комнаты «ждут подтверждения», страница спрашивает
+// `version.json`; выросла — обновляется (если агент не правит план и не в 3D). Тихая строка под планом «3D готовим в фоне» — пока ждём мебель и пока качаются модели;
+// ждём не дольше `FON_WAIT_MS` (мебель не пришла — воркер без выключателя или отказ: строка гаснет, прежний путь «Всё верно → мебель» остаётся)
+const FON={t0:Date.now(), pre:false};
+const FON_WAIT_MS=8*60*1000;
+const fonE=()=>window.__TOUR_EKRAN||{};
+const fonOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&fonE().fon_prefetch===true&&!MC_IOS;
+const fonHas=()=>allVariants().some(v=>(v.items||[]).length);
+const fonWait=()=>fonOn()&&fonE().fon_mebel===true&&trAwaitConfirm()&&Date.now()-FON.t0<FON_WAIT_MS;
+// агент правит план, печатает или открыл 3D — страницу не обновляем (потеряет место), спросим позже
+const fonBusy=()=>!!(TRO.on||tcfIn3D()||document.querySelector('.tr-ed-back')||(document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)));
+function fonLineUi(){
+  const host=document.getElementById('pgTwo')||document.querySelector('#screen-plan .panel'); let e=document.getElementById('fonLine');
+  if(!host||!(fonOn()&&(fonWait()||(FON.pre&&MC.running)))){ if(e)e.remove(); return; }
+  if(!e){e=document.createElement('p'); e.id='fonLine'; e.setAttribute('role','status');}
+  const EN=LANG==='en';
+  e.textContent=EN?'Preparing 3D in the background — you can keep checking the plan':'3D готовим в фоне — план можно проверять';
+  if(e.parentNode!==host)host.appendChild(e);
+}
+function mcFon(){
+  if(!fonOn()||!MC.ok||MC.running||!fonHas())return;
+  FON.pre=true; clearTimeout(MC.t);
+  const go=()=>{ const p=mcQueue(true); fonLineUi(); p.then(fonLineUi,fonLineUi); };
+  MC.t=setTimeout(()=>{ if(window.requestIdleCallback)requestIdleCallback(go,{timeout:4000}); else go(); },1500);
+}
+function fonStart(){ FON.t0=Date.now(); if(!fonOn())return; if(fonHas())mcFon(); else fonLineUi(); }
 // СЦЕНА — ОДНОЙ КОМНАТЫ (T-20261106-77/3): движок строит стены по комнате, переданной при создании (`createDemoScene({room})`), и
 // заменой расстановки их не меняет. Окно другой комнаты в той же сцене ставило мебель спальни 2 в стены спальни 1 (подоконник чужого
 // окна поперёк изголовья, глаз в 3 см от стены). Комната сменилась — сцену освобождаем и строим заново, как при первом открытии;

@@ -42,7 +42,7 @@ function stand(o: Opt = {}) {
   const f = new Function(...names, "fetch", `${BLOCK}; return {MC, mcQueue, mcMine, mcSoon, mcRoomJobs, mcFore, mcPrio};`);
   const api = f(...names.map((n) => (env as Record<string, unknown>)[n]), (...x: unknown[]) => (win.fetch as (...y: unknown[]) => unknown)(...x)) as {
     MC: { dup: number; seen: Set<string>; read: boolean; hit: number; miss: number; put: number; fail: number; bytes: number; state: string; rooms: string[]; ok: boolean; running: boolean };
-    mcFore: () => boolean; mcPrio: (id: string) => void; mcQueue: () => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
+    mcFore: () => boolean; mcPrio: (id: string) => void; mcQueue: (force?: unknown) => Promise<void>; mcMine: (u: string) => boolean; mcRoomJobs: () => { id: string }[];
   };
   return { ...api, store, net, asked, win, LIVE, fetchW: (u: string, init?: unknown) => (win.fetch as (...y: unknown[]) => Promise<Response>)(u, init) };
 }
@@ -226,6 +226,15 @@ describe("модели на устройстве: подгрузка без сц
       const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(20000); await p;
       expect(s.asked).toEqual(["living", "bedroom", "kids", "kitchen"]); expect(s.MC.state).toBe("done");
     }
+  });
+  it("Z30 Ф5: страница агента просит очередь без сцены сама (`mcQueue(true)`) — модели идут до «3D»; без просьбы и без сцены — ждёт сцену, как было", async () => {
+    vi.useFakeTimers();
+    const s = stand({ ready: false });
+    const p = s.mcQueue(true); await vi.advanceTimersByTimeAsync(20000); await p;
+    expect(s.asked).toEqual(["living", "bedroom", "kids", "kitchen"]); expect(s.MC.state).toBe("done");
+    const s2 = stand({ ready: false });
+    const p2 = s2.mcQueue({ didTimeout: false }); await vi.advanceTimersByTimeAsync(20000); await p2;   // `requestIdleCallback(mcQueue)` передаёт объект
+    expect(s2.asked).toEqual([]); expect(s2.net).toHaveLength(0);
   });
   it("iPhone открыл «Интерьер» (сцена есть, pre снят) — докачка стоит, сцене не мешаем", async () => {
     vi.useFakeTimers();
