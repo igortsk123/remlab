@@ -102,6 +102,7 @@ SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
 KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
 KOMNATY_KEEP_DAYS = 30               # папку ждущего «Далее» держим, пока жив файл задания на проде (`trialFileHours`): правки — к её номерам строк
 PLAN_MAX = 2_000_000                 # план агента для «Посмотреть в 3D» (planwalk, Э4): = TRIAL_PLAN_MAX сервера (contracts/trial.ts), больше — не шлём
+BASE_MAX = 9 * 1024 * 1024               # версия страницы-основа пересборки (Z30 Ф2б): потолок данных тура 8 МБ с запасом
 
 
 def log(msg: str) -> None:
@@ -170,6 +171,9 @@ class Cfg:
     # Z30 «фоновая сборка 3D» (`etazhi/rules/fon-try.json → mebel_srazu`, план советника plan-fon-try-07, Ф1): после версии «стены» сразу вторая — с мебелью
     # по ответу нейросети (нужен режим 2 и план агента); ворота клиента не трогает (их открывает только «Подтвердить»). По умолчанию выкл.
     fon_mebel: bool = False
+    # Z30 Ф2б (`fon-try.json → kamery_iz_proshloj`): «Подтвердить» с правками считает ракурсы только правленых комнат — у прочих берёт из версии, от которой идёт
+    # пересборка (с сервера: `rebuild/<id>/base`). По умолчанию выкл. Сбой скачивания — считаем всё, как раньше.
+    fon_kamery: bool = False
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -197,7 +201,7 @@ class Cfg:
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0',
                    etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2',
-                   fon_mebel=fon_rule('mebel_srazu'),
+                   fon_mebel=fon_rule('mebel_srazu'), fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -987,6 +991,23 @@ class Worker:
         p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
         return p
 
+    def base_bundle(self, jid: str, rid: str, lease: dict, wd: Path) -> Path | None:
+        """Z30 Ф2б: версия данных страницы, от которой считает пересборка (`GET rebuild/<id>/base` под арендой), — для переноса ракурсов неправленых комнат.
+        Только при `fon_kamery` и режиме 2. Любой сбой (сеть, 409/410, не данные тура) → None: считаем всё, как раньше — перенос ускорение, не условие."""
+        if not (self.cfg.fon_kamery and self.cfg.etazhi_furnish and self.cfg.etazhi_nejroset):
+            return None
+        dest = wd / 'bundle-base.json'
+        try:
+            st, info = self.api.call('GET', f'/api/trial/worker/rebuild/{rid}/base', stream_to=dest, max_bytes=BASE_MAX,
+                                     headers={'X-Trial-Attempt': str(lease['attempt']), 'X-Trial-Lease': lease['leaseToken']})
+        except NetError as e:
+            log(f'{jid}: версия-основа для ракурсов: {e} — считаем все ракурсы')
+            return None
+        if st != 200 or (info or {}).get('too_large') or not dest.is_file():
+            log(f'{jid}: версии-основы нет (http {st}) — считаем все ракурсы')
+            return None
+        return dest
+
     def fon_plan(self, jid: str, wd: Path) -> Path | None:
         """Z30 Ф1: план агента для мебели сразу после стен — только при `fon_mebel` и режиме 2 (`TRIAL_ETAZHI_FURNISH=2`), иначе None (первый проход — как был:
         одна версия «стены»). План берём с сервера, как у подтверждения (`agent_plan`): воркер только что его отправил (`send_plan`)."""
@@ -1180,6 +1201,8 @@ class Worker:
                                             confirm=rb.get('confirm') is True, furnish=self.cfg.etazhi_furnish,
                                             nejroset=self.cfg.etazhi_nejroset,
                                             plan_path=self.agent_plan(jid, wd) if self.cfg.etazhi_nejroset and rb.get('confirm') is True else None)
+                if cv.opus and cv.opus_plan is not None and (edits or ops):     # без правок («Всё верно») пересборку закрывает сервер сам (Ф2а); с ними — ракурсы прочих комнат из основы
+                    cv.opus_old = self.base_bundle(jid, rid, lease, wd)
                 end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,

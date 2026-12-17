@@ -118,6 +118,7 @@ class Conveyor:
         self.cur_bytes: bytes | None = None          # её точные байты (итоговая публикация «только последней» — `final_only`)
         self.final_only = False                      # пересборка: промежуточные версии не публикуются, только итог
         self.opus_plan: Path | None = None           # план агента: есть — версию собирает `opus_mebel_tur` (мебель по ответу нейросети, etazhi_edit режим 2)
+        self.opus_old: Path | None = None            # Z30 Ф2б: версия страницы, от которой считает пересборка (с сервера) — `opus_mebel_tur --old`: ракурсы неправленых комнат переносятся
         self.walls = False                           # итоговая версия БЕЗ стадий мебели (путь Этажей): сборщику `--walls-only` — «ждёт подтверждения», не «подбирается»
         self.release: list = []
         self.timings: dict = {}
@@ -159,6 +160,8 @@ class Conveyor:
             cmd = self.cmds['opus'] + [self.jid, str(self.result_path), str(opus)]
             if not cams:
                 cmd += ['--no-cams']
+            elif self.opus_old is not None:
+                cmd += ['--old', str(self.opus_old)]
             cmd += ['--out', str(out)]
         else:
             cmd = self.cmds['bundle'] + [self.jid, str(self.result_path)]

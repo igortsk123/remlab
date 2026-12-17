@@ -12,7 +12,7 @@
 Решает кодом только одно, чего в ответе нет: КУДА СМОТРИТ предмет (`facing`: спинкой к ближней стене, стул — к столу) — правила
 `rules/opus-mebel-tur.json`. Сборка отдельная: сайт /try её не вызывает.
 
-  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams]
+  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
 Список видов без единой модели (под генерацию, по одному товару на вид) — `zakaz()`. Код выхода: 0 — собрано, 2 — честный отказ.
 """
 from __future__ import annotations
@@ -590,7 +590,7 @@ def kamery_v_komnatu(data: dict, otstup: float) -> int:
     return n
 
 
-def save(data: dict, out: str, cams: bool = True) -> str | None:
+def save(data: dict, out: str, cams: bool = True, old: dict | None = None) -> str | None:
     import build_stamp as BS
 
     import trial_bundle as TB
@@ -598,7 +598,7 @@ def save(data: dict, out: str, cams: bool = True) -> str | None:
     TB.write_atomic(out, data)
     if not cams:
         return None
-    note = TB.add_cams(out, [])
+    note = TB.add_cams(out, [], old=old)          # `old` — версия, от которой считается пересборка: пары ракурсов комнат с тем же ключом входов переносятся (Z30 Ф2б)
     with open(out, encoding='utf-8') as f:
         gotovo = json.load(f)
     n = kamery_v_komnatu(gotovo, rules()['kamera_otstup_cm'])
@@ -612,6 +612,7 @@ def main(argv: list) -> int:
     import trial_bundle as TB
     args = list(argv)
     out = TB._arg(args, '--out')
+    old_path = TB._arg(args, '--old')            # прежняя версия задания: ракурсы неправленых комнат берём из неё (Z30 Ф2б); нет файла — считаем всё
     cams = '--no-cams' not in args
     args = [a for a in args if a != '--no-cams']
     if len(args) != 3 or not out:
@@ -627,7 +628,7 @@ def main(argv: list) -> int:
     except TB.BundleRefused as e:
         print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
         return 2
-    note = save(data, out, cams)
+    note = save(data, out, cams, TB.load_old(old_path))
     if note:
         print(note, flush=True)
     print(json.dumps({'ok': True, **stats}, ensure_ascii=False))

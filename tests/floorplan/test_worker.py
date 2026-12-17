@@ -229,6 +229,7 @@ class Prod:
         self.bundle_codes = []
         self.bundles = []                       # принятые версии: {'sha', 'data'} — как манифест `trial_jobs.bundle_version/hash`
         self.plan = None                        # план агента для `GET …/<id>/plan` (режим 2 мебели по нейросети; нет — 404)
+        self.base = None                        # байты версии-основы для `GET …/rebuild/<id>/base` (Z30 Ф2б); нет — 410
         self.rebuilds = []                      # очередь пересборок «Обустроить» (claim отдаёт после заданий)
         self.rebuild_codes = []                 # ответы …/rebuild/publish по очереди: (код, error)
         self.ask_codes = []                     # ответы …/worker/ask по очереди (пусто — 200)
@@ -286,6 +287,12 @@ def make_handler(prod: Prod):
                 if prod.input_status != 200:
                     return self.send(prod.input_status, {'error': 'source_gone'})
                 return self.send(200, raw=prod.input)
+            if self.path.startswith('/api/trial/worker/rebuild/') and self.path.endswith('/base'):   # = rebuild/[id]/base (Z30 Ф2б)
+                L = prod.lease
+                if not L or self.path != f'/api/trial/worker/rebuild/{L["id"]}/base' or \
+                        self.headers.get('X-Trial-Lease') != L['leaseToken'] or self.headers.get('X-Trial-Attempt') != str(L['attempt']):
+                    return self.send(409, {'error': 'lease_lost'})
+                return self.send(200, raw=prod.base) if prod.base is not None else self.send(410, {'error': 'base_missing'})
             self.send(404, {})
 
         def do_POST(self):

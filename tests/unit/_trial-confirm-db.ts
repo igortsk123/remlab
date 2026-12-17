@@ -150,6 +150,29 @@ export function confirmDbTests(c: () => Ctx): void {
       expect(await c().pg`select bundle_version from trial_jobs where id = ${id}`).toEqual([{ bundle_version: 1 }]);
     });
 
+    it("Ф2б: версия, от которой считает пересборка, — воркеру только под её арендой (ракурсы неправленых комнат переносятся из неё)", async () => {
+      const id = await doneJob(furnishedBundle);
+      await post("room-edit", id, draft());
+      await post("confirm", id, confirm());
+      const { GET } = await import("@/app/api/trial/worker/rebuild/[id]/base/route");
+      const base = (l: { id: string; attempt: number; leaseToken: string }, auth = true) => GET(new Request("http://app/x", { headers: {
+        ...(auth ? { authorization: `Bearer ${c().token}` } : {}), "x-trial-attempt": String(l.attempt), "x-trial-lease": l.leaseToken } }),
+      { params: Promise.resolve({ id: l.id }) });
+      const [row] = await rebuilds(id);
+      expect((await base({ id: row!.id as string, attempt: 1, leaseToken: "Z".repeat(32) })).status).toBe(409);      // ещё в очереди — аренды нет
+      const got = (await (await W()).claimRebuild("w1", { edit: true }))!;
+      const lease = { id: got.id, attempt: got.attempt, leaseToken: got.leaseToken };
+      expect((await base(lease, false)).status).toBe(401);
+      expect((await base({ ...lease, leaseToken: "Z".repeat(32) })).status).toBe(409);
+      expect((await base({ ...lease, id: "bad id" })).status).toBe(400);
+      const ok = await base(lease);
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("x-trial-base-version")).toBe("1");
+      expect(await ok.text()).toBe(furnishedBundle(id));
+      await fs.rename(path.join(c().dir, id, "bundle-1.json"), path.join(c().dir, id, "bundle-1.json.gone"));
+      expect((await base(lease)).status).toBe(410);                                                                   // файла версии нет — воркер считает всё заново
+    });
+
     it("«Всё верно» над версией с мебелью, но с правкой комнаты — прежний путь: очередь и пересборка", async () => {
       const id = await doneJob(furnishedBundle);
       await post("room-edit", id, draft());

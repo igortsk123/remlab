@@ -129,6 +129,15 @@ export async function leasedRebuildInput(f: TrialRebuildLease): Promise<{ name: 
   return r ? { name: r.input_path, mime: r.input_mime } : undefined;
 }
 
+/** Версия данных страницы, от которой считает пересборка `edit` (`base_version` после claim), — воркеру под ТЕКУЩЕЙ арендой (Z30 Ф2б: ракурсы комнат, которых
+ *  правка не коснулась, переносятся из неё). undefined — аренды нет; `text: null` — файла версии нет (воркер считает всё заново). */
+export async function leasedRebuildBase(f: TrialRebuildLease, dir = trialDir()): Promise<{ version: number; text: string | null } | undefined> {
+  const [r] = await rows<{ job_id: string; base_version: number }>(sql`select r.job_id, r.base_version from trial_rebuilds r
+    where r.id = ${f.id} and r.kind = 'edit' and r.status = 'running' and r.attempt = ${f.attempt}
+      and r.lease_token = ${f.leaseToken} and r.lease_until > now()`);
+  return r ? { version: r.base_version, text: await readBundle(dir, r.job_id, r.base_version) } : undefined;
+}
+
 /** Продление аренды; `progress` (T-20261111-16) — ход по комнатам от воркера: поверх хода строки (оценку времени сервера не трогает). */
 export async function heartbeatRebuild(f: TrialRebuildLease & { progress?: TrialRebuildProgressIn }): Promise<{ leaseUntil: string } | null> {
   const p = f.progress ? sql`, progress = coalesce(progress, '{}'::jsonb) || ${JSON.stringify(f.progress)}::jsonb` : sql``;
