@@ -379,7 +379,36 @@ class Conveyor:
             return self.stopped
         return self._finish(t0)
 
-    def walls_only(self) -> str:
+    def fon_mebel(self, plan: Path) -> None:
+        """Z30 Ф1 (`etazhi/rules/fon-try.json → mebel_srazu`): после версии «стены» — ВТОРАЯ версия с мебелью по ответу нейросети (`opus_mebel_tur`, тот же сборщик,
+        что у «Подтвердить» в режиме 2), чтобы риелтор видел мебель, пока проверяет план. Это НЕ подтверждение: ворота клиента смотрят только строку
+        подтверждения пересборки (`lib/trial/buyer-gate.ts`), а здесь пересборки нет. Не собралась или сервер не принял (`bundle_rejected`) — остаётся
+        версия «стены», задание не падает; фон не должен ухудшить прежний путь. Спальни — как у подтверждения (`etazhi_edit.spalni`, на копии результата)."""
+        t0 = time.time()
+        before = (self.cur, self.cur_bytes, self.last, self.result_path, self.result)
+        try:
+            import etazhi_edit
+            res = json.loads(json.dumps(self.result))               # копия: канон не трогаем
+            got = etazhi_edit.spalni(res)
+            if got:
+                self.result_path = self._write('result-spalni.json', res)
+                self.result = res
+            self.log('etazhi: фон — мебель по ответу нейросети сразу после стен (план ' + plan.name + '), спален для мебели: ' + str(len(got)))
+            self.opus_plan, self.walls = plan, True
+            self.step('v2-fon', None, None, None)
+        except Exception as e:                                       # noqa: BLE001 — фон не должен ронять задание
+            self.log(f'etazhi: фон — мебель не собралась ({type(e).__name__}: {e}) — остаётся версия «стены»')
+        finally:
+            self.opus_plan = None
+            self.timings['fon_s'] = round(time.time() - t0, 1)
+        if self.last is before[2]:                                   # новая версия не принята сервером — «текущей» остаётся стены
+            self.cur, self.cur_bytes = before[0], before[1]
+            self.log(f'etazhi: фон — версия с мебелью не принята, на странице стены ({self.timings["fon_s"]} с)')
+        else:
+            self.log(f'etazhi: фон — версия с мебелью принята за {self.timings["fon_s"]} с')
+        self.result_path, self.result = before[3], before[4]
+
+    def walls_only(self, fon_plan: Path | None = None) -> str:
         """Путь Этажей (T-try-etazhi-1, `TRIAL_READER=etazhi`): ОДНА версия «стены» — без мебели (слово владельца 4214: мебель потом, по кнопке) и без пересборок.
         Версия нужна странице: тур, вкладка «План квартиры», «лист | ответ». Не собралась (комнат с коробкой нет) — `bundleVersion 0`, страница говорит
         «не получилось собрать 3D», задание закрывается (результат с строкой итога всё равно отдаётся). → 'result' | 'lost' | 'stop'."""
@@ -393,7 +422,9 @@ class Conveyor:
             self.log('версия 1 не собрана — 3D нет, задание закрываю без версии данных')
         else:
             self.log(f'etazhi: только стены, мебели нет (версия за {self.timings["v1_s"]} с)')
-        return 'result'
+            if fon_plan is not None and self.last is not None and not self.stopped:   # стены приняты — мебель сразу, до «Подтвердить» (Z30 Ф1)
+                self.fon_mebel(fon_plan)
+        return self.stopped or 'result'
 
     def _finish(self, t0: float) -> str:
         self.timings['total_s'] = round(time.time() - t0, 1)

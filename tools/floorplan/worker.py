@@ -72,6 +72,17 @@ EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/
 OBLAST_FAJL = 'komnaty-oblast.json'      # рамка покупателя `[x0, y0, x1, y1]` в пикселях листа (claim `komnaty.oblast`); нет рамки — файла нет
 
 
+FON_RULES = HERE / 'etazhi' / 'rules' / 'fon-try.json'
+
+
+def fon_rule(name: str, path: Path | None = None) -> bool:
+    """Выключатель `etazhi/rules/fon-try.json → <name>` (Z30): файла нет, он битый или значение не `true` — ВЫКЛ (откат — прежний путь «Подтвердить → мебель»)."""
+    try:
+        return json.loads((path or FON_RULES).read_text(encoding='utf-8')).get(name) is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def oblast_iz_claim(km) -> list | None:
     """`komnaty.oblast` из claim → список из 4 целых (x0<x1, y0<y1, ≥ 0) или None. Не по форме — None (сервер уже проверил; здесь страховка от чужого JSON)."""
     ob = (km or {}).get('oblast') if isinstance(km, dict) else None
@@ -156,6 +167,9 @@ class Cfg:
     # TRIAL_ETAZHI_FURNISH=2 — мебель по ответу нейросети (`opus_mebel_tur.py`, T-20261209-04, TG 4267) вместо старых стадий: 0 — без мебели, 1 — старый конвейер,
     # 2 — по нейросети (умолчание остаётся 1, пока директор не посмотрит кадры)
     etazhi_nejroset: bool = False
+    # Z30 «фоновая сборка 3D» (`etazhi/rules/fon-try.json → mebel_srazu`, план советника plan-fon-try-07, Ф1): после версии «стены» сразу вторая — с мебелью
+    # по ответу нейросети (нужен режим 2 и план агента); ворота клиента не трогает (их открывает только «Подтвердить»). По умолчанию выкл.
+    fon_mebel: bool = False
 
     @classmethod
     def from_env(cls, env=os.environ) -> 'Cfg':
@@ -183,6 +197,7 @@ class Cfg:
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0',
                    etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2',
+                   fon_mebel=fon_rule('mebel_srazu'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -915,7 +930,7 @@ class Worker:
                 self.send_plan(jid, wd)
             if self.cfg.furnish or etazhi:           # стены готовы → версии страницы по очереди (`conveyor.py`), `done` — последним; etazhi — только стены
                 cv = conveyor.Conveyor(self, lease, wd, hb, res_p)
-                end = cv.run() if self.cfg.furnish else cv.walls_only()
+                end = cv.run() if self.cfg.furnish else cv.walls_only(self.fon_plan(jid, wd) if etazhi else None)
                 last = cv.last
                 if end == 'lost':
                     self.done.append((jid, 'lost'))
@@ -971,6 +986,13 @@ class Worker:
         p = wd / 'plan-agent.json'
         p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
         return p
+
+    def fon_plan(self, jid: str, wd: Path) -> Path | None:
+        """Z30 Ф1: план агента для мебели сразу после стен — только при `fon_mebel` и режиме 2 (`TRIAL_ETAZHI_FURNISH=2`), иначе None (первый проход — как был:
+        одна версия «стены»). План берём с сервера, как у подтверждения (`agent_plan`): воркер только что его отправил (`send_plan`)."""
+        if not (self.cfg.fon_mebel and self.cfg.etazhi_furnish and self.cfg.etazhi_nejroset):
+            return None
+        return self.agent_plan(jid, wd)
 
     def send_plan(self, jid: str, wd: Path) -> bool:
         """План агента → прод `POST …/<id>/plan` (Bearer) — кнопка «Посмотреть в 3D» (planwalk) на Э4. Тело `{id, plan}`; файла нет или он
