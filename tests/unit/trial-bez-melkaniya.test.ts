@@ -24,6 +24,8 @@ describe("оболочка боевого тура: заглушка для че
   it("язык: EN — `data-zl=\"en\"` и английская надпись; RU — без атрибута", () => {
     expect(en).toContain('<html lang="ru" data-zl="en">'); expect(ru).toContain('<html lang="ru">');
     expect(ZHDI_CSS).toContain("Загружаем планировку…"); expect(ZHDI_CSS).toContain('data-zl="en"]::before{content:"Loading the layout…"');
+    // e2e/trial.spec.ts:488 (CI 17.12): заглушка не должна перехватывать нажатия — иначе кнопки оболочки (язык «EN») недоступны, пока страница не прислала данные
+    expect((ZHDI_CSS.match(/pointer-events:none/g) ?? []).length).toBe(2);
   });
   it("показ (не боевой) заглушки не получает", () => {
     const pokaz = obolochka(SLOY);
