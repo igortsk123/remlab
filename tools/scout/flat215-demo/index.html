@@ -18171,7 +18171,7 @@ html.pg-fs-lock,html.pg-fs-lock body{overflow:hidden}
       b.addEventListener('click',function(){ two.setAttribute('data-v',d[0]); Array.prototype.forEach.call(seg.children,function(x){ x.classList.toggle('on',x===b); }); }); seg.appendChild(b);
     });
     var left=document.createElement('div'); left.className='pg-col pg-src'; left.appendChild(cap(T('Исходный лист','Source sheet')));
-    var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='async';
+    var im=document.createElement('img'); im.id='pgImg'; im.className='pg-img'; im.alt=T('Исходный лист','Source sheet'); im.decoding='sync'; /* sync: картинка уже загружена, но на телефоне скрыта вкладкой; при async первый кадр после клика пуст (лист ещё не декодирован, плашка уже снята) — правило TG 6755–6757 «везде» */
     im.addEventListener('error',function(){ two.classList.add('nosrc'); });
     im.addEventListener('load',function(){ im.classList.add('pg-ok'); });
     im.addEventListener('click',function(){ zoomOpen('sheet'); });
