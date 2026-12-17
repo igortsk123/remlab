@@ -245,7 +245,7 @@ ok('другая основа — можно', otkaz(m3) == '' and len(c.bodies)
 m1.snyat()
 ok('после снятия на основе снова можно', otkaz(mashina(c, k, papka, srv=server(8))) == '' and len(c.bodies) == 3)
 c.orders = [o for o in c.orders if o['si'] != 8]
-ok('брошенное состояние (заказа в my_orders нет) основу не держит', otkaz(mashina(c, k, papka, srv=server(10))) == '', str(D.podryad(papka, IMG)))
+ok('брошенное состояние (заказа в my_orders нет) основу не держит', otkaz(mashina(c, k, papka, srv=server(10))) == '')
 
 _bylo = T.KD.ceiling_admit
 T.KD.ceiling_admit = lambda *x, **kw: (False, 'Salad: живо 50, предел 50')
@@ -283,8 +283,8 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
 
 
 r = seriya(po_serveru={7: 10 ** 9})
-ok('первая не развернулась — снята, взята другая, работа сделана', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and [o['id'] for o in r.c.orders] == [1] and D.podryad(r.papka, IMG) == 0 and r.a.cap == 2.0,
-   f'{r.rc} {r.servery} {r.c.cancels} {D.podryad(r.papka, IMG)}')
+ok('первая не развернулась — снята, взята другая, работа сделана', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and [o['id'] for o in r.c.orders] == [1] and r.a.cap == 2.0,
+   f'{r.rc} {r.servery} {r.c.cancels}')
 r = seriya(zanyatye={7})
 ok('площадка отказала в сервере — берём следующий', r.rc == 0 and r.servery == [8], f'{r.rc} {r.servery}')
 def nastrojki_s(**kw):
@@ -300,13 +300,12 @@ def nastrojki_s(**kw):
 BOEVYE_NASTROJKI = D.NASTROJKI
 D.NASTROJKI = nastrojki_s(zagruzka_koef=0)         # ниже, до «[3р]», проверяется прежнее поведение (общий предел, мерка потолков): срок по входу выключен
 r = seriya(zagruzka_s=10 ** 9)
-ok('не развернулась ни одна: ровно 3 заказа, все сняты', r.rc == 1 and r.servery == [7, 8, 9] and r.c.cancels == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.servery} {r.c.cancels}')
+ok('не развернулась ни одна: перебор идёт до конца списка (предохранителя «3 подряд» нет), все сняты', r.rc == 1 and len(r.servery) > 3 and r.servery[:3] == [7, 8, 9] and len(r.c.cancels) == len(r.servery), f'{r.servery} {r.c.cancels}')
+ok('все не развернувшиеся — в чёрном списке', sorted(D.chitat_spisok(r.papka, D.CHERNYJ)) == sorted(r.servery), f'{r.servery} {D.chitat_spisok(r.papka, D.CHERNYJ)}')
 r2 = seriya(papka=r.papka, k=r.k)
-ok('после 3 подряд новых заказов нет, пока не сброшено', r2.rc == 1 and r2.servery == [], f'{r2.servery}')
-D.podryad_zapisat(r.papka, IMG, 0)
-ok('после сброса — снова можно; не развернувшиеся 7–9 уже в чёрном списке, берётся следующая', seriya(papka=r.papka, k=r.k).servery == [10])
+ok('новая серия на той же папке: чёрные не берутся — заказов нет, ручного сброса не нужно', r2.servery == [], f'{r2.servery}')
 r = seriya(zagruzka_s=10 ** 9, cap=0.35)
-ok('деньги серию не обрывают: берутся все 3 замены, траты в сводке все', r.servery == [7, 8, 9] and len(r.a.popytki) == 3 and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
+ok('деньги серию не обрывают: берутся все замены, траты в сводке все', len(r.servery) > 3 and len(r.a.popytki) == len(r.servery) and sum(p['usd'] for p in r.a.popytki) > 0.35, f'{r.servery} {r.a.popytki}')
 r = seriya(po_serveru={7: 10 ** 9}, cancel_ne_prohodit=True)
 ok('снятие не подтверждено — вторую машину не берём', r.servery == [7], f'{r.servery}')
 
@@ -362,9 +361,9 @@ r = seriya(zagruzka_s=10 ** 9, predel_min=9)
 ceny = {s['id']: D.CA.cena_v_sutki(s) / 24.0 for s in r.c.marketplace()}
 minut = (r.a.popytki[0]['usd'] - D.KOMISSIYA_USD) / ceny[r.a.popytki[0]['server']] * 60
 ok('предел частей в настройках — 9 мин: заказ короче 10 мин без комиссии Clore', D.nastrojki()['chasti_zagruzka_max_min'] == 9 == D.CHASTI_ZAGRUZKA_MIN)
-ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) == 3 and r.c.cancels == [501, 502, 503] and 8 <= minut < 10,
+ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) >= 3 and r.c.cancels[:3] == [501, 502, 503] and len(r.c.cancels) == len(r.servery) and 8 <= minut < 10,
    f'{r.servery} {minut:.1f}')
-ok('за короткий предел в общий чёрный список не пишем', not set(r.servery) & set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
+ok('не поднялась за короткий предел — в чёрный список, перебор продолжается', set(r.servery) == set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
 D.NASTROJKI = BOEVYE_NASTROJKI
 bez_ceny = dict(server(33), price={})
 try:
@@ -390,10 +389,9 @@ ok('нет размера образа или правило выключено 
 r = go(zagruzka_s=10 ** 9, srv=server(7, down=665), obraz_gib=GIB22)
 ok('не откликнулась — снята на 7-й минуте, а не на 30-й; трата ≈ 0,16 вместо ≈ 0,40', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 6.5 < r.min < 8 and r.m.trata() < 0.2,
    f'{r.s.get("stopped_by")} {r.min:.1f} мин {r.m.trata():.3f}')
-ok('за расчётный срок — карантин на сутки, в общий чёрный список не пишем', not D.chitat_spisok(r.m.papka, D.CHERNYJ) and list(CA.karantin(r.m.papka, seychas=r.m.clock())) == [7],
-   f'{D.chitat_spisok(r.m.papka, D.CHERNYJ)} {CA.karantin(r.m.papka, seychas=r.m.clock())}')
+ok('не поднялась за расчётный срок — в чёрный список (владелец TG 6656)', list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], str(D.chitat_spisok(r.m.papka, D.CHERNYJ)))
 r = go(zagruzka_s=int(6.5 * 60), srv=server(7, down=665), obraz_gib=GIB22)
-ok('встала за 6,5 мин (в срок) — работает, карантина нет, машина — в белый список', r.rc == 0 and r.s.get('stopped_by') == 'done' and not CA.karantin(r.m.papka, seychas=r.m.clock())
+ok('встала за 6,5 мин (в срок) — работает, в чёрный не пишем, машина — в белый список', r.rc == 0 and r.s.get('stopped_by') == 'done' and not D.chitat_spisok(r.m.papka, D.CHERNYJ)
    and list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7], f'{r.rc} {r.s.get("stopped_by")}')
 r = go(zagruzka_s=10 ** 9, srv=server(7, down=665))
 ok('размер образа неизвестен — прежнее поведение: общий предел 30 мин и чёрный список', 29.5 < r.min < 32 and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], f'{r.min:.1f}')
@@ -401,18 +399,7 @@ r = seriya(po_serveru={7: 10 ** 9})
 minut_vsego = (r.k() - 1_000_000.0) / 60.0
 ok('серия: первая молчит — за срок снята, взята вторая, всё вместе быстрее 15 мин (раньше 30 + 5)', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and minut_vsego < 15,
    f'{r.rc} {r.servery} {minut_vsego:.1f}')
-ok('в серии первая — в карантине (не в чёрном), вторая — нет', list(CA.karantin(r.papka, seychas=r.k())) == [7] and not D.chitat_spisok(r.papka, D.CHERNYJ), str(CA.karantin(r.papka, seychas=r.k())))
-pk = tempfile.mkdtemp(prefix='cd-')
-D.v_karantin(pk, 7, 'не откликнулась', time.time(), 24)
-D.v_karantin(pk, 7, 'повтор', time.time(), 24)
-dva = [server(7, cena=10), server(9, cena=12)]
-ok('сервер в карантине не берут, одна строка на сервер', D.vybrat_server(dva, papka=pk)['id'] == 9 and [s['id'] for s in CA.podhodyat(dva, papka=pk)] == [9]
-   and open(os.path.join(pk, CA.KARANTIN_FAYL), encoding='utf-8').read().count('\n7\t') == 1)
-pk2 = tempfile.mkdtemp(prefix='cd-')
-D.v_karantin(pk2, 7, 'давно', time.time() - 48 * 3600, 24)
-D.v_karantin(pk2, 8, 'без срока', time.time(), 0)
-ok('карантин кончился — снова берём; 0 часов — запись не пишется', D.vybrat_server(dva, papka=pk2)['id'] == 7 and not CA.karantin(pk2)
-   and '\n8\t' not in open(os.path.join(pk2, CA.KARANTIN_FAYL), encoding='utf-8').read())
+ok('в серии первая — в чёрном списке, вторая — нет', list(D.chitat_spisok(r.papka, D.CHERNYJ)) == [7], str(D.chitat_spisok(r.papka, D.CHERNYJ)))
 
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
 

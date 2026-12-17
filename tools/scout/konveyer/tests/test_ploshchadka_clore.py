@@ -246,7 +246,6 @@ def test_k3_i_k4_idut_odnovremenno_u_kazhdogo_svoj_schet_mashin(tmp_path):
             with D.zamok(str(tmp_path)):
                 D.proverit_vorota(str(tmp_path), osnova, c.my_orders(), k(), G.clore_mashin(dop))
                 D.zapisat_json(str(tmp_path / f'zakaz-{imya}.json'), {'osnova': osnova, 'order_id': None, 'server': sid, 't0': k()})
-                D.podryad_zapisat(str(tmp_path), osnova, D.podryad(str(tmp_path), osnova) + 1)
         except D.CloreOtkaz as e:
             return str(e)
         c.create_order({'renting_server': sid})
@@ -267,7 +266,7 @@ def test_konvejer_dohodit_do_vorot_mashiny(ploshchadka, tmp_path):
     res = G4.run_paket(tovary(kt, vyr, NOMERA[:2]), kt)
     assert [res[n].status for n in NOMERA[:2]] == ['proshla', 'proshla'], [res[n].prichina for n in NOMERA[:2]]
     sostoyaniya = [D.chitat_json(os.path.join(ploshchadka.papka, x), {}) for x in os.listdir(ploshchadka.papka) if x.startswith('zakaz-') and x.endswith('.json')]
-    assert [x.get('osnova') for x in sostoyaniya] == ['k4'] and D.podryad(ploshchadka.papka, 'k4') == 0
+    assert [x.get('osnova') for x in sostoyaniya] == ['k4']
 
 
 def test_k3_delit_krasku_ne_bolshe_chem_na_tri_mashiny(tmp_path):

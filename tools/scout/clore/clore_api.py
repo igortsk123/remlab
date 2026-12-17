@@ -18,7 +18,6 @@ SUTKI = 24.0
 PAPKA_SPISKOV = '~/remlab-logs/clore'
 CHERNYE_FAYLY = ('chernyj-spisok.txt', 'chernyj-spisok.tsv')    # .txt — общий (директор 13.12), .tsv — записи до него
 BELYE_FAYLY = ('belyj-spisok.txt', 'belyj-spisok.tsv')
-KARANTIN_FAYL = 'karantin-spisok.tsv'      # «сервер <TAB> до какого момента (unix, с) <TAB> когда <TAB> почему» — не успела к расчётному сроку: временно не берём (в чёрный — только за общий предел)
 
 
 class CloreError(RuntimeError):
@@ -147,19 +146,6 @@ def chernyj_spisok(papka: str = PAPKA_SPISKOV) -> dict:
     return _spisok_serverov(papka, CHERNYE_FAYLY)
 
 
-def karantin(papka: str = PAPKA_SPISKOV, seychas=None) -> dict:
-    """{номер сервера: остаток строки} тех, у кого карантин ещё не кончился. Второе поле строки — unix-время конца карантина; нечитаемое — запись не действует."""
-    seychas = time.time() if seychas is None else seychas
-    out: dict = {}
-    for sid, ostatok in _spisok_serverov(papka, (KARANTIN_FAYL,)).items():
-        try:
-            if float(ostatok.split('\t')[0]) > seychas:
-                out[sid] = ostatok
-        except ValueError:
-            continue
-    return out
-
-
 def belyj_spisok(papka: str = PAPKA_SPISKOV) -> dict:
     """Проверенные нашей работой: берём первыми и не отсеиваем по рейтингу и входу. `.txt` пишут руками, `.tsv` — драйвер; номеров в коде нет."""
     return _spisok_serverov(papka, BELYE_FAYLY)
@@ -175,10 +161,10 @@ def _versiya(v) -> tuple:
 def podhodyat(servers: list, gpu: str = '1x NVIDIA GeForce RTX 5090', disk_min: float = 60, ram_min: float = 32, down_min: float = 300,
               ocenok: int = 5, mrl_min: int = 3, reyting_min: float = 4.5, cuda_min: float = 12.8, papka: str = PAPKA_SPISKOV) -> list:
     """Свободные 1-карточные серверы нужной карты: диск, ОЗУ, вход (меньшее из медианы замеров и свежего), рейтинг ≥4,5 от ≥5 оценок (TG 6158; по «надёжности» Clore не отсеиваем),
-    хватает аренды, не в чёрном списке (`chernyj_spisok`) и не в карантине (`karantin`). Сервер из белого (`belyj_spisok`) проходит без отсева по рейтингу и входу — остальное как у всех. Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
-    out, chernye, belye, v_karantine = [], chernyj_spisok(papka), belyj_spisok(papka), karantin(papka)
+    хватает аренды, не в чёрном списке (`chernyj_spisok`). Сервер из белого (`belyj_spisok`) проходит без отсева по рейтингу и входу — остальное как у всех. Дешёвые первыми. Боевые числа драйвер берёт из rules/clore.json и передаёт сюда."""
+    out, chernye, belye = [], chernyj_spisok(papka), belyj_spisok(papka)
     for s in servers:
-        if s.get('id') in chernye or s.get('id') in v_karantine:
+        if s.get('id') in chernye:
             continue
         sp = s.get('specs') or {}
         if s.get('rented') or str(sp.get('gpu') or '').strip() != gpu:
