@@ -521,7 +521,11 @@ describe("П2 · страница: единая кнопка, кусок сте�
     expect(html).toContain("Отредактировать планировку','Edit the layout'");
     expect(html).not.toContain("'Окна и двери','Windows & doors'");
     expect(html).not.toMatch(/body\.tr-kak-etazhi :is\(\[data-tr-op="open"\]/);          // кнопку правки не скрывает стиль «как на этажах»
-    expect(html).toContain("(trKakEtazhi()&&trCanEdit())");                                // и полоса над планом строится
+    // и полоса над планом строится даже когда подтверждать нечего или идёт пересчёт (trEditable шире trCanEdit). Вход в правку — «✎ Исправить» кадра 1/6
+    // (Z35, совет 6, экраны согласованы владельцем TG 6281); у подтверждённого (кадр 7б) — «Правка плана» оболочки → ?staryj=1#plan → снова кадр 1 с «Исправить»
+    expect(html).toContain("(trKakEtazhi()&&trEditable())");
+    expect(cut("function trpBar(){", "async function trpCopy(b)")).toContain('data-tr-op="open"');
+    expect(cut("const trpBack=", "function trpMark")).toContain("staryj");
   });
   it("нажатие на стену выделяет кусок (`troPieceSelect`), а не открывает выбор «Окно / Дверь / Проём»; нажатие рядом с проёмом выбирает проём", () => {
     expect(html).toContain("function troPieceSelect(w,p)");
