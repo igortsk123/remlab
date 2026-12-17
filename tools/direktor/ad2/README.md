@@ -11,6 +11,10 @@
 | `import_tekushchee.py` | перенос `import_snapshot.py` | срез сегодняшних файлов (D02–D08 + блокнот) → теневая база, одна транзакция |
 | `verify_tekushchee.py` | перенос `verify_import.py` | без потерь построчно, повтор, откат битой строки, отказ чужому срезу |
 | `director.py`, `bulletin.py`, `profile.json` | `kit/stage04`, `kit/stage13-14` без изменений | директор этапа 4 (route/plan/validate), сводка 13–14 |
+| `dispatcher.py` | `kit/stage10` + `stage13-14/dispatcher.patch` один раз | слоты обходов, выпуск, квитанции, передача роли |
+| `nablyudeniya.py` | адаптер D | ход (hod.txt), к5, окна рабочих, цикл этапа 10 в тени (без auth: только mode=shadow) |
+| `svodka_iz_bazy.py` | адаптер D | сводка владельцу в формате svodka-zadachi только из базы + построчное сравнение |
+| `srez.sh` | — | снять срез живых файлов директора (машина — по kto.py) |
 | `c_obhod.py` | адаптер C | база (только чтение) → сигналы → `director.plan` → `bulletin.render` → сверка с `svodka-obhoda.md` и реестром |
 
 Вход — папка копий с именами: `glavnye-zadachi.txt`, `zadachi.tsv`, `svodka-obhoda.md`, `journal.jsonl` (algor),

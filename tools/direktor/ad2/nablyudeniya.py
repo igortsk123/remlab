@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""AD2 · D: НАБЛЮДЕНИЯ ОБХОДА В ТЕНЕВУЮ БАЗУ (T-20261217-ai-director-2 D; директор 17.12 22:35: «шапку к5/рабочих и «стоит N ч» —
+дать источник в базе»).
+
+Собирает то же, что `svodka-zadachi` берёт мимо реестра, и пишет фактами в базу одной транзакцией:
+  • ход задачи — последняя строка и время `hod.txt` папки из столбца «где» (как `papka()` сводки) → observations `hod_last`;
+  • к5 — `status.txt` (или последняя строка `hod.txt`) папки к5 → observations `k5_status` у задачи этой папки;
+  • рабочие — окна «рабочий …» tmux-сессии «рабочие» на algor и pakardev → таблица `workers` (пропавшее окно — offline);
+  • цикл — строка `cycles` профиля этапа 10 с четырьмя источниками (inbox, plan, workers, operations); источник, который не прочитан,
+    пишется «missing: причина», цикл тогда degraded (как `dispatcher.observe`).
+В тени `dispatcher.observe` не годится: он требует полномочий активного режима (`store.auth`). Здесь та же запись, но только при
+mode=shadow. Сеть: только `ssh algor tmux list-windows` (чтение). Salad и Clore не читаются (заказы — по слову директора) → «missing».
+
+    python nablyudeniya.py БАЗА [--seychas 2026-12-17T21:44:00+00:00]
+"""
+import argparse
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+import dispatcher as d  # noqa: E402
+import store as s  # noqa: E402
+
+K5_PAPKA = '~/remlab-logs/T-20261216-k5-100'          # как K5_STATUS в tools/direktor/bin/svodka-zadachi
+MASHINY = (('algor', ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 'algor@192.168.0.33']), ('pakardev', []))
+OKNA = "tmux list-windows -t рабочие -F '#W' 2>/dev/null"
+
+
+def papka(gde):
+    """Как в svodka-zadachi: ~/remlab-logs/<T-ID>/brif.md → ~/remlab-logs/<T-ID>; иначе ''."""
+    g = gde.strip().split()[0] if gde.strip() else ''
+    if not g.startswith('~/remlab-logs/'):
+        return ''
+    return os.path.dirname(g) if g.endswith(('.md', '.txt')) else g.rstrip('/')
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec='seconds')
+
+
+def posl_stroka(path):
+    with open(path, encoding='utf-8', errors='replace') as f:
+        lines = [x.rstrip('\n') for x in f if x.strip()]
+    return lines[-1] if lines else ''
+
+
+def okna_rabochih(run=subprocess.run):
+    """{машина: [окна «рабочий …»] или None — машина не ответила}."""
+    out = {}
+    for imya, pre in MASHINY:
+        argv = pre + [OKNA] if pre else ['sh', '-c', OKNA]
+        try:
+            r = run(argv, capture_output=True, text=True, timeout=40)
+            if r.returncode not in (0, 1):
+                raise RuntimeError(r.stderr)
+            out[imya] = [w for w in r.stdout.split('\n') if w.startswith('рабочий')]
+        except Exception:  # noqa: BLE001 — недоступная машина = «?», как в сводке
+            out[imya] = None
+    return out
+
+
+def zadachi(c):
+    batch = c.execute('SELECT digest FROM imports ORDER BY at DESC, rowid DESC LIMIT 1').fetchone()[0]
+    rows = c.execute("SELECT l.ref,l.raw,t.rev FROM legacy l JOIN tasks t ON t.id=l.ref WHERE l.batch=? AND l.source='D03' ORDER BY l.line",
+                     (batch,)).fetchall()
+    return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]
+
+
+def sobrat(db, now, *, koren=None, okna=None):
+    """Одна транзакция наблюдений. koren — подмена ~ (проверки); okna — готовый ответ okna_rabochih()."""
+    koren = koren or os.path.expanduser('~')
+    put = lambda p: os.path.join(koren, p[2:]) if p.startswith('~/') else p   # noqa: E731
+    okna = okna_rabochih() if okna is None else okna
+    t_now = now.isoformat(timespec='seconds')
+    with s.tx(db) as c:
+        s.check(c.execute('SELECT mode FROM project').fetchone() == ('shadow',), 'наблюдения тени — только в shadow')
+        slot = d.stamp(d.latest(now))
+        key = d.PROFILE + '/' + slot
+        if c.execute('SELECT 1 FROM cycles WHERE profile=? AND slot_utc=?', (d.PROFILE, slot)).fetchone():
+            s.audit(c, 'cycle.duplicate', key, trigger='shadow')      # факты слота уже зафиксированы — ничего не перезаписываем
+            return dict(cycle=key, state=None, novyj=False, facts={})
+        batch, rows = zadachi(c)
+        nashel = net = 0
+        for z, f, rev in rows:
+            p = papka(f[6])
+            if not p:
+                continue
+            hod = os.path.join(put(p), 'hod.txt')
+            if os.path.isfile(hod):
+                c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'hod_last',?,'measured',?,?)",
+                          (f'hod/{z}/{t_now}', z, rev, posl_stroka(hod)[:200], p + '/hod.txt', iso(os.stat(hod).st_mtime)))
+                nashel += 1
+            else:
+                c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'hod_last',NULL,'unknown',?,?)",
+                          (f'hod/{z}/{t_now}', z, rev, p + '/hod.txt', t_now))
+                net += 1
+            if p == K5_PAPKA:
+                st = os.path.join(put(p), 'status.txt')
+                src = st if os.path.isfile(st) else hod
+                if os.path.isfile(src):
+                    c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'k5_status',?,'measured',?,?)",
+                              (f'k5/{z}/{t_now}', z, rev, posl_stroka(src), p + '/' + os.path.basename(src), iso(os.stat(src).st_mtime)))
+        for imya, spisok in okna.items():
+            if spisok is None:
+                continue
+            for w in spisok:
+                c.execute("""INSERT INTO workers VALUES(?,?,?,?,'unknown') ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,
+                             status='unknown'""", (f'{imya}/{w}', imya, w, t_now))
+            c.execute("UPDATE workers SET status='offline' WHERE node=? AND last_seen<>?", (imya, t_now))
+        msg, otkr = c.execute("""SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM legacy l WHERE l.batch=? AND l.source='D05' AND
+                                 l.raw LIKE '%\"zakryt\"%' AND l.ref=i.mid)) FROM inbox i""", (batch,)).fetchone()
+        facts = dict(
+            inbox=f'журнал: сообщений {msg}, без закрытия {otkr}',
+            plan=f'реестр: задач {len(rows)}, ход найден {nashel}, нет hod.txt {net}',
+            workers=' · '.join(f'{k} ' + (str(len(v)) if v is not None else '?') for k, v in okna.items()) +
+                    ('' if all(v is not None for v in okna.values()) else ' — missing: машина не ответила'),
+            operations='missing: Salad и Clore не прочитаны (заказы — по слову директора)')
+        if any(v is None for v in okna.values()):
+            facts['workers'] = 'missing: ' + facts['workers']
+        state = 'degraded' if any(v.startswith('missing:') for v in facts.values()) else 'done'
+        payload = s.encode(dict(observed=d.stamp(now), authority=s.token(c), sources=facts, mode='shadow'))
+        n = c.execute('INSERT INTO cycles VALUES(?,?,?,?,?) ON CONFLICT(profile,slot_utc) DO NOTHING',
+                      (key, d.PROFILE, slot, state, payload)).rowcount
+        s.audit(c, 'cycle.result' if n else 'cycle.duplicate', key, trigger='shadow')
+        return dict(cycle=key, state=state, novyj=bool(n), facts=facts)
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    a.add_argument('db'); a.add_argument('--seychas')
+    x = a.parse_args()
+    now = datetime.fromisoformat(x.seychas) if x.seychas else datetime.now(timezone.utc)
+    print(sobrat(x.db, now))

@@ -33,6 +33,7 @@ from store import audit, check, create, encode, init, receive, sha, tx  # noqa: 
 FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: 'journal.jsonl',
          6: 'plan-zadach.md', 8: 'obhod-direktora-posl-300.log'}
 BLOKNOT = 'session-scratch.md'
+POKAZANO = 'zadachi-pokazano.txt'   # необязательный: какие ✅ уже показаны владельцу (svodka-zadachi --otmetit) → legacy D04p
 ZAMETKI = r'^- 2026-12-(10 21:13|11 17:12|15 01:51) '    # три открытых дела блокнота — те же, что в срезе комплекта
 
 
@@ -51,7 +52,10 @@ def import_folder(path, vhod):
     vhod = Path(vhod)
     raw = {n: (vhod / FAYLY[n]).read_bytes() for n in FAYLY}
     mem = (vhod / BLOKNOT).read_bytes()
-    src_sha = sha(encode({FAYLY[n]: sha(raw[n]) for n in sorted(raw)}))
+    pok = (vhod / POKAZANO).read_bytes() if (vhod / POKAZANO).exists() else None
+    src = {FAYLY[n]: sha(raw[n]) for n in sorted(raw)}
+    if pok is not None: src[POKAZANO] = sha(pok)
+    src_sha = sha(encode(src))
     batch = sha(src_sha + ':' + sha(mem))
     init(path)
     with tx(path) as c:
@@ -68,7 +72,7 @@ def import_folder(path, vhod):
 
         def alias(job, ns, value, ref):
             c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate')", (job, ns, value, ref))
-        stats = {'sources_sha256': {FAYLY[n]: sha(raw[n]) for n in sorted(raw)}, 'memory_sha256': sha(mem)}
+        stats = {'sources_sha256': src, 'memory_sha256': sha(mem)}
         ids = set(); msgs = {}; counts = collections.Counter(); closed = set()
         for i, line in lines(5):
             ev = json.loads(line); kind = ev['t']; counts[kind] += 1
@@ -116,6 +120,8 @@ def import_folder(path, vhod):
                 if z in tasks:
                     ref = 'D04/' + str(i)
                     c.execute('INSERT INTO observations VALUES(?,?,1,NULL,?,?,?,?,?)', (ref, z, 'progress_pct', m[2], 'reported', ref, when))
+        if pok is not None:
+            for i, line in enumerate(pok.decode().splitlines(), 1): keep('D04p', i, line.strip() or 'context', line)
         for n in [2, 6, 8]:
             for i, line in lines(n):
                 m = re.match(r'^\**(П\d+\.\d+) ·', line)
