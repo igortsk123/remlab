@@ -180,7 +180,7 @@
   "tools/scout/rules/k5-2.json#poza_v2": "К5.2 P1 (план k5-2-dorabotka-01, владелец TG 6254–6258): поза камеры по камере графа (konveyer/poza_v2.py) вместо poza.pod_kameru; выкл по умолчанию — боевой к5 не меняем до слепого A/B (P5); включается dop.k5_poza_v2 или этим выключателем",
   "tools/scout/rules/k5-2.json#kamera_v_graf": "К5.2 P2 вариант Б: камера и сдвиг вырезки передаются графу явно; выкл по умолчанию до пробы и слепого A/B (директор 16.12)",
   "tools/scout/rules/k5-2.json#orientaciya_yavno": "К5.2 P2: mesh_orientation узла 27 задаётся явно по товару (поле orient.yavno паспорта позы), не «90 degrees» всем; выкл по умолчанию до пробы",
-  "tools/scout/rules/k5-2.json#proekciya_foto": "К5.2 P3: цвет по развёртке из проекции фото; выкл по умолчанию, не начато",
+  "tools/scout/rules/k5-2.json#proekciya_foto": "К5.2 P3: цвет по развёртке из проекции фото; ВКЛ с 17.12 (директор; замер: Лион 15,1→6,0, подушка 14,8→2,6)",
   "tools/scout/rules/k5-2.json#tekstura_4096": "К5.2 P2: texture_size узла 27 = 4096 вместо 2048; выкл по умолчанию до пробы A/B",
   "tools/scout/rules/salad-shag.json#vklyucheno": "бесплатный шаг конвейера на Salad, когда heavy-slot не дал слот (konveyer/shag_salad.py, T-20261213-salad-prov, владелец TG 2510/2512): где считать, а не что считать; false — только по dop.na_salad, включить для всех — решение директора (расход Salad)",
     "tools/scout/rules/konveyer-zerkalo.json#on": "заливка зеркала на фасаде ровным тоном до генерации (konveyer/zerkalo_zalivka.py, T-20261212-12): обычная настройка модуля; сверх неё зовётся только при dop.zerkalo=true (проба)",

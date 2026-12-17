@@ -204,11 +204,13 @@ def _tovar(d, fayly):
     return K.Tovar(nomer='112923:99', papka=d, fayly=fayly), K
 
 
-def test_shag_vyklyuchen_po_umolchaniyu_ne_pishet_faylov():
-    """`rules/k5-2.json: proekciya_foto` = false: шаг отвечает ne_primenyaetsya и ничего не кладёт в папку товара."""
+def test_shag_vklyuchen_v_pravilah_a_pri_false_ne_pishet_faylov(monkeypatch):
+    """`rules/k5-2.json: proekciya_foto` включён (директор 17.12); при false шаг отвечает ne_primenyaetsya и ничего не кладёт в папку товара."""
     with remlab_tmp.tmpdir('proekciya-run-') as d:
         t, K = _tovar(d, {})
-        assert PF._pravila()['proekciya_foto'] is False, 'новинка должна быть выключена по умолчанию'
+        pr = PF._pravila()
+        assert pr['proekciya_foto'] is True and PF.vklyuchena(K.Kontekst(papka_progona=d)) is True
+        monkeypatch.setattr(PF, '_pravila', lambda: {**pr, 'proekciya_foto': False})
         r = PF.run(t, K.Kontekst(papka_progona=d))
         assert r.status == 'ne_primenyaetsya' and not r.vyhod, (r.status, r.vyhod)
         assert os.listdir(d) == [], os.listdir(d)
