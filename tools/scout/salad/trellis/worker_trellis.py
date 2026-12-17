@@ -1842,7 +1842,10 @@ class ComfyBackend:
             self.src = COMFY_SRC
             return
         os.makedirs(self.src, exist_ok=True)
-        self._sh(['bash', '-c', f'curl -fsSL https://github.com/Comfy-Org/ComfyUI/archive/{self.ref}.tar.gz | tar xz --strip-components=1 -C {self.src}'], 'исходники ComfyUI')
+        tgz = self.src + '.tar.gz'                                                           # в файл и с повтором: сбой GitHub (504, 56) не должен ронять платный прогрев (Clore 16.12 23:49)
+        self._sh(['curl', '-fsSL', '--retry', '3', '--retry-delay', '10', '--retry-all-errors', '--connect-timeout', '30', '-o', tgz,
+                  f'https://github.com/Comfy-Org/ComfyUI/archive/{self.ref}.tar.gz'], 'исходники ComfyUI')
+        self._sh(['tar', 'xzf', tgz, '--strip-components=1', '-C', self.src], 'распаковка ComfyUI')
         self._sh([sys.executable, '-m', 'pip', 'install', '-q', '-r', os.path.join(self.src, 'requirements.txt')], 'pip install requirements ComfyUI')
 
     def _models(self, quant: str) -> list:
