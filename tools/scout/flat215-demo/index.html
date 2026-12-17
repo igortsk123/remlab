@@ -14660,7 +14660,8 @@ const MC_PRE=/[?&]pre=1(?:&|$)/.test(location.search)&&LIVE_SHELL;
 const MC_OFF=/[?&]mc=0(?:&|$)/.test(location.search);   // выключатель: `?mc=0` — без Cache API, очереди и общих загрузок (сравнить с прежним поведением)
 // A4 на iPhone/iPad ЗА ВЫКЛЮЧАТЕЛЕМ (`mc_ios` в tur-ekran.json → `__TOUR_EKRAN.mc_ios`, по умолчанию ВЫКЛ; директор 17.12): Cache API и очередь — как на остальных устройствах, но очередь по одному файлу,
 // с паузой после каждого, потолок `mc_ios_mb`, и только после готовой сцены и пройденной пробы кадра (общее правило очереди). Включает директор после глаза владельца на iPhone.
-const MC_IOS_ON=MC_IOS&&(window.__TOUR_EKRAN||{}).mc_ios===true;
+// Для проверки владельцем — ссылка с `?mc_ios=1` включает то же только на ней (оболочка боевого тура передаёт параметры ссылки в страницу); у прочих посетителей — по выключателю (выкл.)
+const MC_IOS_ON=MC_IOS&&((window.__TOUR_EKRAN||{}).mc_ios===true||/[?&]mc_ios=1(?:&|$)/.test(location.search));
 const MC_CAN=!MC_OFF&&typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&(!MC_IOS||MC_PRE||MC_IOS_ON);
 const MC={name:'remlab-rt-v1', ok:MC_CAN, read:MC_CAN, hit:0, miss:0, put:0, fail:0, dup:0, bytes:0, seen:new Set(), flight:new Map(),
   done:new Set(), running:false, t:0, state:'', rooms:[], prio:''};

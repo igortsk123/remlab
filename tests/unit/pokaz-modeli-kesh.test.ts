@@ -255,6 +255,21 @@ describe("модели на устройстве: подгрузка без сц
     expect(s.MC.state).toBe("done"); expect(s.net.length).toBeGreaterThan(0);              // очередь прошла все комнаты
     expect(s.asked[0]).toBe("living");                                                    // порядок прежний: гостиная первой
   });
+  it("ссылка ?mc_ios=1 включает А4 на iPhone только на ней; без параметра и не на iPhone — выкл. (проверка владельцем)", async () => {
+    vi.useFakeTimers();
+    const on = stand({ ios: true, touch: true, search: "?embed=1&mc_ios=1" });                  // iPhone + ссылка владельца, выключатель в файле выкл.
+    expect(on.MC.ok).toBe(true); expect(on.win.__mcWrapped).toBe(true);
+    const p = on.mcQueue(); await vi.advanceTimersByTimeAsync(60000); await p;
+    expect(on.MC.state).toBe("done"); expect(on.net.length).toBeGreaterThan(0);
+    const plain = stand({ ios: true, touch: true, search: "?embed=1" });                         // обычный посетитель iPhone — как было
+    expect(plain.MC.ok).toBe(false); expect(plain.win.__mcWrapped).toBeUndefined();
+    const other = stand({ ios: true, touch: true, search: "?embed=1&mc_ios=0" });               // не «1» — не включает
+    expect(other.MC.ok).toBe(false);
+    const notIos = stand({ ios: false, touch: true, search: "?embed=1&mc_ios=1" });             // не iPhone — параметр ничего не меняет (кэш и так включён)
+    expect(notIos.MC.ok).toBe(true);
+    expect(html).toContain("/[?&]mc_ios=1(?:&|$)/.test(location.search)");
+    expect(readFileSync("tools/etazhi-stranica/pokaz-obolochka.js", "utf8")).toContain("if (q.get('mc_ios') === '1') p.set('mc_ios', '1');");   // оболочка передаёт параметр в тур
+  });
   it("iPhone за выключателем: потолок mc_ios_mb останавливает докачку", async () => {
     vi.useFakeTimers();
     const s = stand({ ios: true, iosOn: true, touch: true, iosMb: 0.0025 });              // ≈ 2,6 КБ: файлы по 1000 байт — 3-го уже не берём

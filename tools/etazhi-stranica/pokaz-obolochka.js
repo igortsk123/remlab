@@ -68,6 +68,7 @@ function src3d(pre) {
   p.set('lang', S.lang); p.set('embed', '1'); p.set('vid', !S.tab || S.tab === 'foto' ? 'interyer' : S.tab); if (D) p.set('komnata', room().id);   // «Фото» — не вид тура: тур в этом случае открываем на «Интерьере»
   if (q.get('live')) p.set('live', q.get('live'));
   if (q.get('mc')) p.set('mc', q.get('mc'));           // `?mc=0` — выключатель модели-на-устройстве, едет в страницу тура
+  if (q.get('mc_ios') === '1') p.set('mc_ios', '1');   // `?mc_ios=1` — проверка кэша моделей на iPhone по ссылке (А4), едет в страницу тура
   if (pre && !PROD) p.set('pre', '1');                 // подгрузка без сцены (A4)
   return u.href;
 }
