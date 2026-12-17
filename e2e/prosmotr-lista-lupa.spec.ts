@@ -40,9 +40,10 @@ const masshtab = (page: Page, kak: string) => page.evaluate((k) => k === "sotnya
 // палец: касание/сдвиг через протокол (у `touchscreen` в Playwright только tap)
 async function palec(page: Page, tochki: Array<[number, number]>) {
   const cdp = await page.context().newCDPSession(page);
-  const [p0, ...rest] = tochki;
+  const p0 = tochki[0];
+  if (!p0) throw new Error("палец: нужна хотя бы одна точка");
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p0[0], y: p0[1] }] });
-  for (const p of rest) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p[0], y: p[1] }] });
+  for (const p of tochki.slice(1)) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p[0], y: p[1] }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
 
