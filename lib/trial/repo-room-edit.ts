@@ -14,6 +14,7 @@ import { readBundle } from "@/lib/trial/bundle";
 import { trialDir } from "@/lib/trial/config";
 import { editKeyMatches } from "@/lib/trial/edit-key";
 import { fonAfterSave } from "@/lib/trial/fon-save";
+import { splitContour } from "@/lib/trial/plan-edit";
 import { checkContour, sameContour, scaleContour, type Pt } from "@/lib/trial/room-contour";
 import { checkDraftLimit, DraftLimit, dropRoomDraft, seenRequest, writeRoomDraft } from "@/lib/trial/repo-draft";
 import { q, type Tx } from "@/lib/trial/repo-rebuild";
@@ -89,8 +90,10 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     if (job.bundle_version !== inp.base_version) return no(409, "stale", job.bundle_version);
     const text = await readBundle(dir, id, job.bundle_version);
     let now: RoomNow | null = null;
-    try { now = text === null ? null : roomNow(JSON.parse(text), inp.room); } catch { now = null; }
+    let parsed: unknown = null;
+    try { parsed = text === null ? null : JSON.parse(text); now = parsed === null ? null : roomNow(parsed, inp.room); } catch { now = null; }
     if (!now) return no(422, "bad_room");
+    if (inp.split) return splitDraft(tx, id, inp, now, parsed, job.bundle_version, text);
     // контур (S4): охват и площадь считает сервер по контуру, `w_cm`/`d_cm` клиента не берём; «как построено» — тот же контур страницы
     // Контур уже хранится у комнаты (тянули стену), а пришли только габариты/имя (окно правки): правка — полное состояние комнаты, поэтому
     // контур не теряем: габариты масштабируют ХРАНИМЫЙ контур (от центра охвата, как `room_edits._scaled`), без габаритов — он остаётся
@@ -144,6 +147,66 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     if (e instanceof DraftLimit) return no(429, "draft_limit");
     throw e;
   });
+}
+
+/** Имя части Б по умолчанию, если страница не прислала `split.names` (страница шлёт RU/EN по языку тура). */
+export const SPLIT_NAME_B = "Комната";
+
+/** Прямоугольник комнаты из прочитанного охвата, масштабированный до построенных габаритов: контур комнаты, у которой его в плане нет. */
+function rectOf(now: RoomNow): Pt[] {
+  const { x, y, w, d } = now.orig;
+  const rect: Pt[] = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
+  return Math.abs(now.w - w) < 1 && Math.abs(now.d - d) < 1 ? rect : scaleContour(rect, now.w, now.d);
+}
+
+/** Проёмы и охваты комнат панели из версии данных: проёмы — проверка «стена не поперёк двери», охваты — опорная рамка якоря новой комнаты. */
+function panelGeom(bundle: unknown, panel: string): { openings: { c: Pt; widthCm: number }[]; boxes: Box[] } {
+  const p = (bundle as Bundle)?.trial?.panels?.find((x) => x.id === panel) as
+    { rooms?: PlanRoom[]; openings?: { c?: unknown; widthCm?: unknown }[] } | undefined;
+  const openings = (p?.openings ?? []).flatMap((o) => Array.isArray(o.c) && o.c.length === 2 && Number.isFinite(o.c[0]) && Number.isFinite(o.c[1]) && typeof o.widthCm === "number"
+    ? [{ c: [o.c[0], o.c[1]] as Pt, widthCm: o.widthCm }] : []);
+  return { openings, boxes: (p?.rooms ?? []).filter((r) => r.bbox).map((r) => r.bbox) };
+}
+
+/** Разрез комнаты новой стеной (Z44 К9, `db/init/059`) — только черновик, одна транзакция под замком задания, обе строки или ни одной.
+ *  Контур для разреза — тот, что видит страница: черновик комнаты, иначе подтверждённая правка, иначе прочитанный контур/охват. Часть А
+ *  (бо́льшая) остаётся комнатой `room`: её правка пишется штатно (`writeRoomDraft` — имя, габариты, контур; всё, что стоит в комнате и
+ *  привязано к её id, остаётся). Часть Б — новая строка `panel|s<request_id>` со своим `src_id`, контуром и `split` = {родитель, линия}; воркер
+ *  создаёт из неё комнату в конце списка комнат панели (id прежних не сдвигаются) и полосу стены по линии. Коды 422: `split_bad` (линия
+ *  не от стены до стены / вне комнаты), `split_small` (часть уже 50 см), `split_on_opening` (на конце линии дверь или окно). */
+async function splitDraft(tx: Tx, id: string, inp: TrialRoomEditIn, now: RoomNow, bundle: unknown, version: number, text: string | null): Promise<RoomEditAsk> {
+  const split = inp.split!;
+  const roomKey = `${now.panel}|${now.srcId}`;
+  const [prev] = await q<{ c: unknown }>(tx, sql`select coalesce(draft->'contour', contour) as c from trial_room_edits
+      where job_id = ${id} and room_key = ${roomKey}`);
+  const stored = Array.isArray(prev?.c) && prev!.c.length >= 3 ? (prev!.c as Pt[]) : null;
+  const geom = panelGeom(bundle, now.panel);
+  const read = now.contour && now.contour.length >= 3 ? now.contour : null;       // у прочитанной комнаты без контура в версии `[]`
+  const res = splitContour(stored ?? read ?? rectOf(now), split.line, { openings: geom.openings });
+  if (!res.ok) return no(422, res.error);
+  const sameName = (split.names?.[0] ?? inp.name) === now.name || (split.names?.[0] ?? inp.name) === now.title;
+  const nameA = (sameName ? now.name || now.title : split.names?.[0] ?? inp.name).slice(0, 60) || inp.name;
+  const nameB = (split.names?.[1] ?? SPLIT_NAME_B).slice(0, 60);
+  const kindA = sameName ? now.kind : roomKindOf(nameA);
+  const kindB = roomKindOf(nameB) === "other" ? kindA : roomKindOf(nameB);      // часть спальни — спальня, пока человек не назвал её иначе
+  const cA = res.a.map((p): [number, number] => [p[0], p[1]]), cB = res.b.map((p): [number, number] => [p[0], p[1]]);
+  const chkA = checkContour(cA), chkB = checkContour(cB);
+  if (!chkA.ok || !chkB.ok) return no(422, "split_bad");
+  const srcB = `s${inp.request_id.slice(0, 8)}`;
+  const keyB = `${now.panel}|${srcB}`;
+  const bs = geom.boxes;
+  const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y));
+  const sx = Math.max(...bs.map((b) => b.x + b.w)) - x0 || 1, sy = Math.max(...bs.map((b) => b.y + b.d)) - y0 || 1;
+  const anchorB = { x: +((chkB.bbox.x + chkB.bbox.w / 2 - x0) / sx).toFixed(4), y: +((chkB.bbox.y + chkB.bbox.d / 2 - y0) / sy).toFixed(4) };
+  await writeRoomDraft(tx, id, { roomKey, panel: now.panel, srcId: now.srcId, anchor: now.anchor, name: nameA, kind: kindA,
+    w: r1(chkA.bbox.w), d: r1(chkA.bbox.d), requestId: inp.request_id, contour: cA });
+  await writeRoomDraft(tx, id, { roomKey: keyB, panel: now.panel, srcId: srcB, anchor: anchorB, name: nameB, kind: kindB,
+    w: r1(chkB.bbox.w), d: r1(chkB.bbox.d), requestId: inp.request_id, contour: cB });
+  await tx.execute(sql`update trial_room_edits set split = ${JSON.stringify({ of: roomKey, line: res.line })}::jsonb
+      where job_id = ${id} and room_key = ${keyB}`);
+  await checkDraftLimit(tx, id);
+  await fonAfterSave(tx, id, version, text);
+  return { ok: true, repeated: false, unchanged: false, edit: null, draft: true, areaM2: chkA.areaM2 };
 }
 
 /** Можно ли поставить правку (комнаты или проёма, T-20261110-39 — та же пересборка `edit`): ждущая правка уже стоит — новая едет с ней

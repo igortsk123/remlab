@@ -196,8 +196,17 @@ export const trialRoomEditIn = z.object({
   /** Новый контур комнаты (S4 плана try-redaktor-plana-01: тяга стены; вершины в см, координаты панели). Есть — сервер сам считает охват и
    *  площадь по контуру, `w_cm`/`d_cm` клиента игнорирует; нет — как раньше (габариты, контур масштабирует воркер). */
   contour: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3).max(PLAN_EDITOR.contour_max_vertices).optional(),
-});
+  /** Разрез комнаты новой стеной (Z44 К9, `db/init/059`): `line` — концы стены в см (координаты панели), оба на контуре комнаты `room`; `names` —
+   *  имена частей [А, Б] (А — та, что остаётся комнатой `room`; нет — имя комнаты и «Комната»). Только черновиком (`draft: true`);
+   *  с `contour` вместе не шлют — контуры частей считает сервер (`lib/trial/plan-edit.ts:splitContour`). Часть Б — новая комната (`split` в `TrialRoomEdit`). */
+  split: z.object({
+    line: z.tuple([z.tuple([z.number().finite(), z.number().finite()]), z.tuple([z.number().finite(), z.number().finite()])]),
+    names: z.tuple([z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX), z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX)]).optional(),
+  }).optional(),
+}).refine((b) => !b.split || (b.draft === true && !b.contour), { message: "split only as draft without contour" });
 export type TrialRoomEditIn = z.infer<typeof trialRoomEditIn>;
+/** Разрез у строки новой комнаты (часть Б): родитель (`room_key` = `панель|src_id`) и линия новой стены, см. */
+export type TrialRoomSplit = { of: string; line: [[number, number], [number, number]] };
 /** Правка, как её получает воркер при claim любой пересборки (накладывает на копию `result` перед сборкой). */
 export type TrialRoomEdit = {
   panel: string; srcId: string; anchor: { x: number; y: number }; name: string; kind: string; wCm: number | null; dCm: number | null;
@@ -206,6 +215,8 @@ export type TrialRoomEdit = {
   dimsOk: boolean;
   /** контур правки (S4, `trial_room_edits.contour`): вершины в см; null — правка без контура */
   contour?: [number, number][] | null;
+  /** НОВАЯ комната — часть Б разреза (`db/init/059`): родитель и линия стены; в плане её нет, воркер создаёт её и полосу стены */
+  split?: TrialRoomSplit | null;
 };
 
 // ── Окна и двери агента на плане тура (план trial-room-edit-01, Е4; `db/init/029-trial-opening-edits.sql`) ─────────────────
@@ -289,7 +300,7 @@ export type TrialEditsView = {
   /** `contour` — контур комнаты после тяги стены (S4; null — комнату тянули только габаритами или не тянули): страница после перезагрузки
    *  рисует тягу из него, а не масштабирует прежний контур. */
   rooms: { room: string | null; panel: string; srcId: string; name: string; kind: string; w_cm: number | null; d_cm: number | null;
-    contour?: [number, number][] | null }[];
+    contour?: [number, number][] | null; split?: TrialRoomSplit | null }[];
   openings: { panel: string; key: string; kind: TrialOpeningKind; c: [number, number]; w_cm: number; removed: boolean }[];
 };
 

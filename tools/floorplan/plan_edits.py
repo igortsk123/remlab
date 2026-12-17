@@ -107,7 +107,7 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
     src = level.get('rooms') or []
     n = 0
     for r in panel.get('rooms') or []:
-        if not (r.get('edited') or r.get('user_name')):
+        if r.get('split_of') or not (r.get('edited') or r.get('user_name')):      # часть Б разреза — `split_from_result`
             continue
         m = re.fullmatch(rf'p{i}-r(\d+)', str(r.get('id') or ''))
         if m is None or int(m.group(1)) >= len(src):
@@ -119,7 +119,33 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
             room['name'] = str(r['name'])[:80]
         if r.get('edited') and r.get('areaM2'):
             room['area'] = round(float(r['areaM2']) * 1e4 / (k * k), 4)        # в единицах плана² (обратное переходнику)
+        if r.get('split_line') and r.get('contour'):                           # родитель разреза: полигон — часть А
+            room['polygon'] = [[round(p[0] / k, 4), round(p[1] / k, 4)] for p in r['contour']]
         n += 1
+    return n
+
+
+def split_from_result(level: dict, panel: dict, k: float, log=None) -> int:
+    """Разрез комнаты новой стеной (Z44 К9) → 3D: часть Б (`room_edits._split_apply`: `split_of`, `split_line`) — новая комната уровня, линия —
+    новая стена `partition` (как THICK_CM; рисует человек). Проёмы стоят на прежних стенах и едут как были. → сколько частей добавлено."""
+    n = 0
+    for r in panel.get('rooms') or []:
+        if not (r.get('split_of') and r.get('contour') and r.get('split_line')):
+            continue
+        used = {str(w.get('id')) for w in level.get('walls') or []}
+        wid, j = f'u_cut_{n}', n
+        while wid in used:
+            j += 1
+            wid = f'u_cut_{j}'
+        (x1, y1), (x2, y2) = r['split_line']
+        level.setdefault('walls', []).append({'id': wid, 'from': [round(x1 / k, 4), round(y1 / k, 4)], 'to': [round(x2 / k, 4), round(y2 / k, 4)],
+                                              'kind': 'partition'})
+        level.setdefault('rooms', []).append({'id': f'u_{r["id"]}'[:40], 'name': str(r.get('name') or '')[:80],
+                                              'polygon': [[round(p[0] / k, 4), round(p[1] / k, 4)] for p in r['contour']],
+                                              'area': round(float(r.get('areaM2') or 0) * 1e4 / (k * k), 4)})
+        n += 1
+    if n and log:
+        log(f'3D: разрез комнаты новой стеной — добавлено комнат {n}')
     return n
 
 
@@ -165,6 +191,7 @@ def from_result(plan: dict, edited: dict, log=None) -> dict:
         if pan is not None:
             rooms_from_result(lv, pan, i, k, log)
             walls_from_result(lv, pan, k, log)
+            split_from_result(lv, pan, k, log)
         if pan is None or not any('key' in o for o in pan.get('openings') or []):
             continue
         src = lv.get('openings') or []

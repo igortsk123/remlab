@@ -25,7 +25,9 @@ import copy
 import json
 from pathlib import Path
 
-RECT_TOL = float(json.loads((Path(__file__).resolve().parent.parent / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))['rect_tol'])
+_RULES = json.loads((Path(__file__).resolve().parent.parent / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))
+RECT_TOL = float(_RULES['rect_tol'])
+SPLIT_WALL_CM = float(_RULES['split_wall_cm'])      # толщина новой перегородки (Z44 К9)
 USER_DIMS = 'user_dims'                      # = tools/scout/trial_bundle.USER_DIMS
 ANCHOR_MAX = 0.12                            # доля охвата панели: дальше — правку не к чему приложить (комнаты нет)
 KINDS = ('living', 'bedroom', 'kitchen', 'bathroom', 'hall', 'other')
@@ -135,6 +137,8 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
     (комнаты нет) — пропуск: страница её не покажет как правленую, остальные идут. `strict` — см. `find`."""
     res = copy.deepcopy(result)
     hits, taken = [], set()
+    kids = [e for e in edits or [] if e.get('split')]       # части Б разрезов (Z44 К9): комнаты, которых в прочитанном плане нет
+    edits = [e for e in edits or [] if not e.get('split')]
     for e in edits or []:                        # сперва все комнаты по НЕТРОНУТЫМ охватам (центр в долях панели — как у сервера)
         got = find(res, e, taken, strict)
         if got is not None:
@@ -160,12 +164,79 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             # то же доверие, что у правки размера (проверка снята, фото можно); геометрия, площадь и подпись не меняются
             room['flags'] = list(room.get('flags') or []) + [USER_DIMS]
         done.append((e, pan['id'], str(room['id'])))
+    cuts = _split_apply(res, edits, kids, done)
     for pan in res.get('panels') or []:
         pairs = [(r['moved_from']['contour'], r['contour']) for r in pan.get('rooms') or []
                  if r.get('moved_from') and len(r['moved_from']['contour']) == len(r.get('contour') or [])]
         if pairs and pan.get('walls'):
             pan['walls'] = follow_walls(pan['walls'], pairs)
+    for pan, line in cuts:                       # новая стена — после «тяги»: она уже стоит там, где нарисована
+        _add_wall_band(pan, line)
     return res, done
+
+
+def _contour_ok(ct) -> bool:
+    return (isinstance(ct, list) and len(ct) >= 3
+            and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in ct))
+
+
+def _split_apply(res: dict, edits: list, kids: list, done: list) -> list:
+    """Разрез комнаты новой стеной (Z44 К9, `db/init/059`): часть Б — своя строка правки со `split` {of: ключ родителя, line}. Родитель уже получил
+    контур части А обычной правкой; Б строится из него копией (вид, охват панели те же), в КОНЕЦ комнат панели. Ребёнок без родителя с контуром
+    (родитель снят, перечитан, комнаты нет) не строится — строка спит. Прежний контур родителя (`moved_from`) снимается: «тяга» полос стен по паре
+    «целая комната → её часть» утащила бы дальние стены к линии разреза. → [(панель, линия новой стены)] для полосы стен."""
+    cuts = []
+    for k in kids:
+        sp = k.get('split') or {}
+        parent = next((e for e in edits if f"{e.get('panel')}|{e.get('srcId')}" == sp.get('of') and _contour_ok(e.get('contour'))), None)
+        line = sp.get('line')
+        if (parent is None or not _contour_ok(k.get('contour')) or not (isinstance(line, list) and len(line) == 2)):
+            continue
+        hit = next(((p, r) for e, pid, rid in done if e is parent for p in res.get('panels') or [] if p.get('id') == pid
+                    for r in p.get('rooms') or [] if str(r.get('id')) == rid), None)
+        if hit is None or any(str(r.get('id')) == str(k.get('srcId')) for r in hit[0].get('rooms') or []):
+            continue
+        pan, src = hit
+        src.pop('moved_from', None)
+        room = copy.deepcopy(src)
+        for key in ('plan', 'moved_from', 'user_name', 'photos'):
+            room.pop(key, None)
+        room['id'] = str(k['srcId'])
+        name = str(k.get('name') or '').strip()
+        room['name'] = name[:60] or src.get('name')
+        if name:
+            room['user_name'] = True
+        if k.get('kind') in KINDS:
+            room['kind'] = k['kind']
+        room['bbox'] = dict(src['bbox'])
+        _contoured(room, k['contour'])
+        room.pop('moved_from', None)
+        room['split_of'] = str(src['id'])
+        room['split_line'] = [[float(p[0]), float(p[1])] for p in line]
+        src['split_line'] = room['split_line']
+        pan.setdefault('rooms', []).append(room)
+        done.append((k, pan['id'], room['id']))
+        cuts.append((pan, room['split_line']))
+    return cuts
+
+
+def _add_wall_band(pan: dict, line: list) -> None:
+    """Полоса новой перегородки в основную полосу стен панели (самая высокая): прямоугольник толщиной `split_wall_cm` вдоль линии, концы заходят
+    в соседние стены на толщину — шва между стенами нет."""
+    bands = [b for b in pan.get('walls') or [] if isinstance(b, dict) and isinstance(b.get('polys'), list)]
+    if not bands:
+        return
+    (x1, y1), (x2, y2) = line
+    L = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+    if L <= 0:
+        return
+    ux, uy = (x2 - x1) / L, (y2 - y1) / L
+    h, e = SPLIT_WALL_CM / 2, SPLIT_WALL_CM
+    ax, ay, bx, by = x1 - ux * e, y1 - uy * e, x2 + ux * e, y2 + uy * e
+    nx, ny = -uy * h, ux * h
+    band = max(bands, key=lambda b: float(b.get('z1') or 0) - float(b.get('z0') or 0))
+    band['polys'].append({'outer': [[round(ax + nx, 1), round(ay + ny, 1)], [round(bx + nx, 1), round(by + ny, 1)],
+                                    [round(bx - nx, 1), round(by - ny, 1)], [round(ax - nx, 1), round(ay - ny, 1)]], 'holes': []})
 
 
 # Стены панели (`walls` — полосы-многоугольники, см) и всё, что лежит у сдвинутой стены, едут за контуром комнаты (S4, тяга стены).
@@ -220,8 +291,12 @@ def translate(edits: list | None, old: dict, new: dict, pairs: dict) -> tuple[li
     oldp = {p.get('id'): p for p in old.get('panels') or []}
     newp = {p.get('id'): p for p in new.get('panels') or []}
     out, cmap, bad = [], [], []
+    parents = {e['split']['of'] for e in edits or [] if e.get('split')}
     for e in edits or []:
         pid, sid = e.get('panel'), str(e.get('srcId'))
+        if e.get('split'):                       # линия разреза в координатах прежнего плана: на перечитанный не переносим (Z44 К9)
+            bad.append((e, 'разрез новой стеной не переносится на перечитанный план — проведите стену заново'))
+            continue
         if not any(str(r.get('id')) == sid for r in (oldp.get(pid) or {}).get('rooms') or []):
             bad.append((e, 'комнаты правки нет в прежнем плане'))
             continue
@@ -235,7 +310,8 @@ def translate(edits: list | None, old: dict, new: dict, pairs: dict) -> tuple[li
             continue
         ax, ay = anchor_of(newp[pid], room)
         anchor = {'x': round(ax, 4), 'y': round(ay, 4)}
-        out.append({**{k: v for k, v in e.items() if k != 'contour'}, 'srcId': nid, 'anchor': anchor})   # контур — в координатах прежнего плана: на перечитанный не переносим (остаются габариты)
+        cut = {'wCm': None, 'dCm': None} if f'{pid}|{sid}' in parents else {}    # родитель разреза: габариты части А целой комнате не нужны
+        out.append({**{k: v for k, v in e.items() if k != 'contour'}, **cut, 'srcId': nid, 'anchor': anchor})   # контур — в координатах прежнего плана: на перечитанный не переносим (остаются габариты)
         cmap.append({'panel': pid, 'from': sid, 'to': nid, 'anchor': anchor})
     return out, cmap, bad
 

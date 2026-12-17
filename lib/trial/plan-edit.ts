@@ -6,6 +6,7 @@
 
 import { TRIAL_OPENING_CM_MAX, TRIAL_OPENING_CM_MIN, TRIAL_OPENING_OPS_MAX, type TrialOwnerPanel } from "@/contracts/trial";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
+import { checkContour, contourLimits, EDGE_MIN_CM, polyAreaCm2, type ContourLimits } from "@/lib/trial/room-contour";
 import { vnutrSide, type SideRoom } from "@/lib/trial/door-side";
 
 export type Pt = [number, number];
@@ -366,3 +367,107 @@ export function sheetRect(sheet: NonNullable<TrialOwnerPanel["sheet"]>, size: { 
 /** Отданная картинка — тот же лист (пропорции те же с точностью 2 %; превью PDF и повёрнутый лист — нет: масштаб тогда примерный). */
 export const sameSheet = (nat: { w: number; h: number }, size: { w: number; h: number }): boolean =>
   nat.w > 0 && nat.h > 0 && Math.abs(nat.w / nat.h - size.w / size.h) / (size.w / size.h) < 0.02;
+
+// ── разрез комнаты новой стеной (Z44 К9; db/init/059) ──
+// Человек ведёт линию новой стены от стены до стены: комната делится на две. Чистая геометрия, без БД; числа — `plan-editor.json`
+// (`split_end_tol_cm`, `split_wall_cm`, `side_min_cm`). Та же логика — на странице (`index.html`, блок TRED PURE, `trSplit`), её сверяет
+// тест паритета; воркер (`tools/floorplan/room_edits.py`) линию не пересчитывает: берёт готовые контуры частей из строк правок.
+
+export type SplitError = "split_bad" | "split_small" | "split_on_opening";
+export type SplitResult =
+  | { ok: true; a: Pt[]; b: Pt[]; line: [Pt, Pt]; areaA: number; areaB: number }
+  | { ok: false; error: SplitError };
+export type SplitOpts = { openings?: { c: Pt; widthCm: number }[]; lim?: ContourLimits; tol?: number; wall?: number };
+
+const rd1 = (v: number): number => Math.round(v * 10) / 10;
+const cr = (o: Pt, a: Pt, b: Pt): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+/** Расстояние от точки до отрезка и доля вдоль него (0…1). */
+function toSeg(p: Pt, a: Pt, b: Pt): { d: number; t: number } {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+  const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
+  return { d: Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t), t };
+}
+/** Отрезки пересекаются или касаются (концом — тоже). */
+function segsMeet(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  return toSeg(a, c, d).d < 1e-6 || toSeg(b, c, d).d < 1e-6 || toSeg(c, a, b).d < 1e-6 || toSeg(d, a, b).d < 1e-6;
+}
+/** Точка строго внутри многоугольника (луч вправо). */
+function inRing(p: Pt, ring: readonly Pt[]): boolean {
+  let in_ = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!, b = ring[j]!;
+    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) in_ = !in_;
+  }
+  return in_;
+}
+
+type Loc = { v: number } | { e: number; pt: Pt };
+/** Где точка на контуре: у вершины (≤ `tol`) — вершина, иначе на ребре (≤ `tol`) — её проекция на ребро; нигде — null. */
+function locate(p: Pt, ring: readonly Pt[], tol: number): Loc | null {
+  let bv = -1, bvd = Infinity;
+  ring.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bvd) { bvd = d; bv = i; } });
+  if (bvd <= tol) return { v: bv };
+  let be = -1, bed = Infinity, bt = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const { d, t } = toSeg(p, ring[i]!, ring[(i + 1) % ring.length]!);
+    if (d < bed) { bed = d; be = i; bt = t; }
+  }
+  if (be < 0 || bed > tol) return null;
+  const a = ring[be]!, b = ring[(be + 1) % ring.length]!;
+  return { e: be, pt: [rd1(a[0] + (b[0] - a[0]) * bt), rd1(a[1] + (b[1] - a[1]) * bt)] };
+}
+
+/** Разрез контура комнаты линией `line` (концы на стенах контура, ≤ `tol`). Части — по убыванию площади: `a` больше (сохраняет комнату
+ *  страницы со всем, что в ней стоит), `b` меньше (станет новой комнатой). Отказы: `split_bad` (конец не на стене, оба на одной стороне,
+ *  линия по стене / вне комнаты / задевает другой угол, часть не годится как контур), `split_small` (часть уже `side_min_cm`),
+ *  `split_on_opening` (дверь или окно на стене у конца линии: новая стена встала бы поперёк проёма). */
+export function splitContour(contour: readonly Pt[], line: readonly [Pt, Pt], o: SplitOpts = {}): SplitResult {
+  const tol = o.tol ?? PLAN_EDITOR.split_end_tol_cm, wall = o.wall ?? PLAN_EDITOR.split_wall_cm, lim = o.lim ?? contourLimits();
+  const bad = (error: SplitError): SplitResult => ({ ok: false, error });
+  const base = contour.map((p): Pt => [p[0], p[1]]);
+  if (base.length < 3 || line.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) return bad("split_bad");
+  const l0 = locate(line[0], base, tol), l1 = locate(line[1], base, tol);
+  if (!l0 || !l1) return bad("split_bad");
+  if ("e" in l0 && "e" in l1 && l0.e === l1.e) return bad("split_bad");           // оба конца на одной стороне — хорда лежит вдоль стены
+  // кольцо с вставленными концами; индексы концов — уже в новом кольце
+  const ring: Pt[] = [];
+  const idx: number[] = [-1, -1];
+  base.forEach((p, i) => {
+    ring.push(p);
+    [l0, l1].forEach((l, k) => { if ("v" in l && l.v === i) idx[k] = ring.length - 1; });
+    [l0, l1].forEach((l, k) => { if ("e" in l && l.e === i) { ring.push(l.pt); idx[k] = ring.length - 1; } });
+  });
+  const [i1, i2] = idx as [number, number];
+  const n = ring.length;
+  if (i1 < 0 || i2 < 0 || i1 === i2 || (i1 + 1) % n === i2 || (i2 + 1) % n === i1) return bad("split_bad");
+  const p1 = ring[i1]!, p2 = ring[i2]!;
+  if (Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < EDGE_MIN_CM) return bad("split_bad");
+  for (let k = 0; k < n; k++) {
+    if (k === i1 || k === i2) continue;
+    if (toSeg(ring[k]!, p1, p2).d < 0.5) return bad("split_bad");                  // линия идёт через чужой угол
+    const next = (k + 1) % n;
+    if (next === i1 || next === i2) continue;
+    if (segsMeet(p1, p2, ring[k]!, ring[next]!)) return bad("split_bad");          // пересекает другую стену
+  }
+  for (const i of [i1, i2]) {                                                       // по соседним сторонам конца не идти
+    for (const nb of [ring[(i + 1) % n]!, ring[(i + n - 1) % n]!]) {
+      const other = i === i1 ? p2 : p1;
+      if (Math.abs(cr(ring[i]!, other, nb)) < 1e-6 && (other[0] - ring[i]![0]) * (nb[0] - ring[i]![0]) + (other[1] - ring[i]![1]) * (nb[1] - ring[i]![1]) > 0) return bad("split_bad");
+    }
+  }
+  if (!inRing([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], ring)) return bad("split_bad");
+  const lo = Math.min(i1, i2), hi = Math.max(i1, i2);
+  const parts: Pt[][] = [ring.slice(lo, hi + 1), [...ring.slice(hi), ...ring.slice(0, lo + 1)]];
+  const checked = parts.map((c) => ({ c, chk: checkContour(c, lim) }));
+  for (const { chk } of checked) if (!chk.ok) return bad(chk.error === "side_min" ? "split_small" : "split_bad");
+  for (const op of o.openings ?? []) {
+    const half = op.widthCm / 2 + wall / 2;
+    if (Math.hypot(op.c[0] - p1[0], op.c[1] - p1[1]) < half || Math.hypot(op.c[0] - p2[0], op.c[1] - p2[1]) < half) return bad("split_on_opening");
+  }
+  const areas = checked.map(({ c }) => polyAreaCm2(c));
+  const [big, small] = areas[0]! >= areas[1]! ? [0, 1] : [1, 0];
+  return { ok: true, a: parts[big]!, b: parts[small]!, line: [p1, p2], areaA: areas[big]!, areaB: areas[small]! };
+}
