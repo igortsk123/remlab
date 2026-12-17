@@ -211,12 +211,12 @@ describe("лист 2D-планировки: без ссылки «Открыть
     expect(planSrc).toContain("src.onclick=trSrcZoom");
     expect(planSrc).toContain("zoom-in");
   });
-  it("окно на весь экран: fixed inset 0, диалог; закрытие — крестик, фон, Esc", () => {
+  it("окно на весь экран: fixed inset 0, диалог; закрытие — крестик, простой щелчок по листу или фону без сдвига (Z55, TG 7096), Esc", () => {
     expect(zoomSrc).toMatch(/position:fixed;inset:0/);
     expect(zoomSrc).toContain("setAttribute('role','dialog')");
     expect(zoomSrc).toContain("data-z=\"x\"");
     expect(zoomSrc).toMatch(/e\.key==='Escape'/);
-    expect(zoomSrc).toMatch(/e\.target===bk\|\|e\.target===sc/);
+    expect(zoomSrc).toMatch(/bk\.addEventListener\('click',e=>\{ if\(e\.target\.closest\('\[data-z="x"\]'\)\|\|!down\|\|multi\|\|e\.detail>1\|\|Math\.hypot\(e\.clientX-down\.x,e\.clientY-down\.y\)>8\)return;/);
     expect(zoomSrc).toContain("wheel");   // колесо с Ctrl
     expect(zoomSrc).toContain("pointermove");   // щипок на телефоне
   });

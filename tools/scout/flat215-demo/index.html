@@ -6543,9 +6543,12 @@ function trSrcZoom(){
   const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
   document.addEventListener('keydown',esc,true);
   bk.querySelector('[data-z="x"]').onclick=close;
-  let down=null; bk.addEventListener('pointerdown',e=>{ down=e.target; });
-  bk.addEventListener('click',e=>{ if((e.target===bk||e.target===sc)&&(down===bk||down===sc))close(); });   // фон вокруг картинки; нажатие началось на фото (тянули, листали) и кончилось мимо — не закрывает (TG 6725)
-  im.ondblclick=e=>apply(k>1?1:2.5,e.clientX,e.clientY);
+  // Z55 (владелец TG 7096): простой щелчок/касание без сдвига — в любом месте листа — закрывает; тянули, листали, щипок — нет (TG 6725 остаётся: нажали на фото, отпустили мимо — не закрывает)
+  let down=null, multi=false, tmr=0; const zc=()=>{clearTimeout(tmr); tmr=0;};
+  bk.addEventListener('pointerdown',e=>{ if(e.target.closest('[data-z="x"]'))return; zc(); multi=P.size>1?true:P.size===1?false:multi; down={x:e.clientX,y:e.clientY}; });
+  bk.addEventListener('click',e=>{ if(e.target.closest('[data-z="x"]')||!down||multi||e.detail>1||Math.hypot(e.clientX-down.x,e.clientY-down.y)>8)return;
+    if(e.pointerType==='touch'){zc(); tmr=setTimeout(close,320);} else close(); });   // пальцем ждём второго касания (двойное — приближает)
+  im.ondblclick=e=>{zc(); apply(k>1?1:2.5,e.clientX,e.clientY);};
   sc.addEventListener('wheel',e=>{ if(!e.ctrlKey)return; e.preventDefault(); apply(k*(e.deltaY<0?1.15:1/1.15),e.clientX,e.clientY); },{passive:false});
   const P=new Map(); let d0=0, k0=1;
   sc.addEventListener('pointerdown',e=>{P.set(e.pointerId,e); if(P.size===2){const [a,b]=[...P.values()]; d0=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY); k0=k;}});
@@ -18098,7 +18101,13 @@ html.pg-fs-lock,html.pg-fs-lock body{overflow:hidden}
     };
     bk.appendChild(lens); bk.appendChild(bb);
     if(kind==='plan'&&RU.mebel_knopka)bk.appendChild(furBar('pgZF'));   // те же две кнопки и на весь экран (выбор общий)
-    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    // Z55 (владелец TG 7096): ПРОСТОЙ щелчок/касание без сдвига закрывает лист на весь экран (у листа; план — как был); ведение мышью — лупа, ведение пальцем — сдвиг, два пальца — щипок
+    var multi=0, tmr=0, SLOP=8, zc=function(){ clearTimeout(tmr); tmr=0; };
+    bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; zc(); if(!P.size){ moved=0; multi=0; } bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ multi=1; var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
+    bk.addEventListener('click',function(e){
+      if(kind!=='sheet'||e.target.closest('.pgZB,.pgZF')||multi||moved>SLOP||e.detail>1)return;
+      if(e.pointerType==='touch'||e.sourceCapabilities&&e.sourceCapabilities.firesTouchEvents){ zc(); tmr=setTimeout(close,320); }   // пальцем: «двойное касание» приближает — ждём второго
+      else close(); });
     bk.addEventListener('pointerleave',function(){ lp=null; lensAt(); });
     bk.addEventListener('pointermove',function(e){
       lp=kind==='sheet'&&e.pointerType==='mouse'&&!e.target.closest('.pgZB,.pgZF')?{x:e.clientX,y:e.clientY}:null;   // Z41 (владелец TG 6398): лупа — ТОЛЬКО на фото листа, на плане её нет нигде
@@ -18109,7 +18118,7 @@ html.pg-fs-lock,html.pg-fs-lock body{overflow:hidden}
     var up=function(e){ P.delete(e.pointerId); if(P.size<2)d0=0; lensAt(); };
     bk.addEventListener('pointerup',up); bk.addEventListener('pointercancel',up);
     bk.addEventListener('wheel',function(e){ e.preventDefault(); zoomBy(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
-    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
+    bk.addEventListener('dblclick',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; zc(); var k=base[2]/vb[2]; if(k>1.05)apply(base.slice()); else zoomBy(2.5,e.clientX,e.clientY); });
     var esc=function(e){ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); } };
     function close(){ bk.remove(); document.removeEventListener('keydown',esc,true); }
     document.addEventListener('keydown',esc,true);
