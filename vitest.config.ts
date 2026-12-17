@@ -12,6 +12,10 @@ export default defineConfig({
     include: ["tests/unit/**/*.test.ts"],
     environment: "node",
     ...SLOT_WORKERS,
+    // 5 с по умолчанию мало для тестов на настоящей Postgres, когда машина занята (пачка CI, соседние прогоны): под нагрузкой 24 циклов на 15 ядер
+    // обычный тест trial-claim упирался в «Test timed out in 5000ms» (17.12, пачка n33). Верхняя граница, быстрых тестов не касается.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     // Ассеты трейса в тестах пишем в игнорируемый .vitest/ (не в репо/.data).
     env: { TRACE_DIR: ".vitest/traces" },
   },
