@@ -5,6 +5,7 @@ import { workerGuard } from "@/lib/trial/auth";
 import { BUNDLE_BODY_MAX, checkBundle } from "@/lib/trial/bundle-check";
 import { TRIAL_RESULT_MAX_BYTES } from "@/lib/trial/config";
 import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
+import { publishOblast } from "@/lib/trial/repo-dorabotka-worker";
 import { publishRebuild, type NewResult } from "@/lib/trial/repo-rebuild-worker";
 
 export const runtime = "nodejs";
@@ -30,6 +31,13 @@ export async function POST(req: Request): Promise<Response> {
     const parsed = floorplanResult.safeParse(body.result);
     if (!parsed.success) return trialJson({ ok: false, error: "invalid_result", issues: parsed.error.issues.slice(0, 5) }, 422);
     result = { json, hash: createHash("sha256").update(json).digest("hex") };
+  }
+  if (body.plan !== undefined) {              // «Поправить рамкой» (Z44 К10): версия плана кладётся сервером, журнал правки должен быть на томе
+    if (body.reparse !== undefined) return fail(422, "result_unexpected");
+    const o = await publishOblast(body, body.bundle, checked.hash, body.plan, body.zametki, result);
+    if (o === "lease_lost" || o === "stale" || o === "zhurnal_missing") return fail(409, o);
+    if (o === "result_unexpected") return fail(422, o);
+    return trialJson({ ok: true, version: o.version, repeated: o.repeated, ...(o.release === "failed" ? { warning: "release_pin_failed" } : {}) });
   }
   const r = await publishRebuild(body, body.bundle, checked.hash, undefined, undefined, result, body.reparse);
   if (r === "lease_lost" || r === "stale") return fail(409, r);
