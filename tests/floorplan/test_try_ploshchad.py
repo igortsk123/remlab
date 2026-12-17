@@ -275,9 +275,12 @@ def test_pripiska_flag_off_listing_json_and_opus_text_byte_for_byte(tmp_path, mo
     assert hashlib.sha256(opus_text(ctx).encode()).hexdigest() == hashlib.sha256(was_text.encode()).hexdigest()
 
 
-def test_pripiska_flag_default_in_repo_is_off():
+def test_pripiska_flag_in_repo_is_on():
+    """С 17.12.2026 приписка «K of N» ВКЛЮЧЕНА в репозитории (владелец TG 6354; мерка 30.11 kofn: 6/6 и 3/3 против 3/6 и 0/3). Проверка «другая квартира» — свой выключатель, не тронут (выкл)."""
     d = json.loads(Path(tpr.__file__).resolve().parent.parent.joinpath('scout', 'rules', 'try-pripiska.json').read_text(encoding='utf-8'))
-    assert d['enabled'] is False and d['_why']                           # в репозитории выключено и с причиной
+    assert d['enabled'] is True and 'ВКЛЮЧЕНО 17.12.2026' in d['_why']
+    assert d['drugaya_kvartira']['enabled'] is False
+    assert tpr.vklyucheno() is True                                      # то, что читает код из репозитория
 
 
 def test_pripiska_flag_on_two_apartments_puts_kn_key_not_a_line_in_dlya_llm(tmp_path, monkeypatch):
