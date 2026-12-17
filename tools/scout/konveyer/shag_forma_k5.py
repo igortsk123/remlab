@@ -17,6 +17,7 @@ from tools.scout.konveyer import shag_gen_k3 as K3
 from tools.scout.konveyer import shag_put as PUT
 
 ENV_FORMA = ('PIXTEX_SHAPE_FROM=comfy', 'PIXTEX_COMFY_QUANT=int8')
+ENV_FORMA += tuple(x for x in os.environ.get('K5_FORMA_ENV', '').split() if x)   # ПРОБА Венды (17.12): K5_FORMA_ENV='PIXTEX_COMFY_UP=1024' — подъём формы ниже 1536; без переменной — как было
 ENV_PEREDACHA = ('PIXTEX_FORMA_TOLKO_ITOG=1',)   # что качать с машины, а не что считать: в хеш входа не входит, готовые формы не пересчитываются
 VARIANT = 'official'
 
