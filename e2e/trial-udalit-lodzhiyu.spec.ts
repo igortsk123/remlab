@@ -342,3 +342,132 @@ for (const pr of VIEWS) {
     await ctx.close();
   });
 }
+
+// «Слить с соседней» (владелец TG 7408, ❓103): выбрал комнату → «Слить с соседней» → красным общая стена и дверь на ней, зелёным обе комнаты → «Да, слить» → одна комната,
+// наружный контур и окна на месте → Ctrl+Z → снова → «Сохранить» (контур выжившей + удаление второй) → после перезагрузки одна комната.
+for (const pr of VIEWS) {
+  test(`слить с соседней · ${pr.tag}: подсветка общей стены → «Нет» ничего не меняет → «Да» → одна комната → Ctrl+Z → «Сохранить» → после перезагрузки одна`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request);
+    const url = `${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`;
+    await page.goto(url);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    const dir = process.env.TRY_SNIMKI;
+    const shot = async (name: string) => {
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 70); });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `slit-${name}-${pr.tag}.png`) });
+    };
+    const floor = async (x0: number, x1: number) => {
+      const a = await sheetPx(page, x0, 0), b = await sheetPx(page, x1, 300);
+      const pts: [number, number][] = [];
+      for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) pts.push([i / 10, j / 10]);
+      pts.sort((p, q) => Math.hypot(p[0] - 0.5, p[1] - 0.5) - Math.hypot(q[0] - 0.5, q[1] - 0.5));
+      for (const [x, y] of pts) {
+        const q = await sheetPx(page, x0 + (x1 - x0) * x, 300 * y);
+        if (Math.min(q.x - a.x, b.x - q.x, q.y - a.y, b.y - q.y) < 15) continue;
+        const free = await page.evaluate(([cx, cy]) => {
+          const e = document.elementFromPoint(cx!, cy!);
+          return !!e && !e.closest("[data-area],[data-area-name],[data-area-hit],text,form") && !!e.closest(".tr-op-wrap svg");
+        }, [q.x, q.y]);
+        if (free) return q;
+      }
+      throw new Error("в комнате нет свободного места для нажатия");
+    };
+    const outline = () => gl<{ box: number[]; area: number }>(page, `(()=>{
+      const polys=D.plan.rooms.filter(r=>!r.outdoor&&!r.ghost).map(troRoomPoly);
+      const ar=P=>Math.abs(P.reduce((a,q,i)=>a+q[0]*P[(i+1)%P.length][1]-P[(i+1)%P.length][0]*q[1],0)/2);
+      const xs=polys.flat().map(q=>q[0]), ys=polys.flat().map(q=>q[1]);
+      return {box:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(1)), area:+polys.reduce((a,P)=>a+ar(P),0).toFixed(1)};})()`);
+    const winOf = () => gl<number>(page, `(()=>{const svg=document.querySelector(".tr-op-wrap svg"), P=D.plan.rooms.filter(r=>!r.outdoor&&!r.ghost).map(troRoomPoly);
+      return [...svg.querySelectorAll("polygon[data-win]")].filter(e=>{const p=e.getAttribute("points").trim().split(/\\s+/).map(s=>s.split(",").map(Number)), c=[p.reduce((a,q)=>a+q[0],0)/p.length,p.reduce((a,q)=>a+q[1],0)/p.length];
+        return P.some(O=>trInPoly(c,O)||trPolyDist(c,O)<=0.25);}).length;})()`);
+    const live = () => gl<number>(page, "D.plan.rooms.filter(r=>!r.outdoor&&!r.ghost).length");
+    const outlineBefore = await outline();
+    const winBefore = await winOf();
+    const liveBefore = await live();
+    expect(liveBefore).toBe(2);
+
+    { const q = await floor(0, 400); await page.mouse.click(q.x, q.y); }
+    expect(await gl<string | null>(page, "TRO.room")).not.toBeNull();
+    const nm = await gl<string>(page, "troRoomName(troRoomSel())");
+    await expect(page.locator('[data-tr-op="merge"]').first()).toBeEnabled();
+    await shot("1-vybrana");
+    await page.locator('[data-tr-op="merge"]').first().click();
+    expect(await gl<string | boolean>(page, "TRO.ask")).toBe("merge");
+    const nb = await gl<string>(page, "troRoomName({id:troMrg().pick.id})");
+    expect(nb).not.toBe(nm);
+    const info = await gl<string>(page, "troMergeInfo(troMrg())");
+    expect(info).toContain(`«${nm}»`);
+    expect(info).toContain(`«${nb}»`);
+    expect(info).toMatch(/Общая стена вместе с дверью уйдёт/);
+    await expect(page.locator(".tr-op-pop")).toContainText(`Слить «${nm}» с «${nb}»?`);
+    expect(await count(page, "[data-tr-mrg-wall]")).toBe(1);
+    expect(await count(page, "[data-tr-mrg-op]")).toBe(1);
+    expect(await count(page, "[data-tr-mrg-room]")).toBe(2);
+    expect(await count(page, "[data-tr-mrg-new]")).toBe(1);
+    expect(await page.locator(".tr-op-wrap svg text", { hasText: "Стена уйдёт" }).count()).toBe(1);
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);   // до «Да» ничего не слито
+    await shot("2-vopros");
+
+    // Delete во время вопроса не удаляет комнату
+    await page.keyboard.press("Delete");
+    expect(await gl<string | boolean>(page, "TRO.ask")).toBe("merge");
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
+    // «Нет» — всё как было
+    await page.locator('[data-tr-op="mrgno"]').first().click();
+    expect(await gl<boolean>(page, "!!TRO.ask")).toBe(false);
+    expect(await count(page, "[data-tr-mrg-wall]")).toBe(0);
+    expect(await live()).toBe(2);
+
+    await page.locator('[data-tr-op="merge"]').first().click();
+    await page.locator('[data-tr-op="mrgyes"]').first().click();
+    const gone = await gl<{ into: string }[]>(page, "Object.values(TRO.gone)");
+    expect(gone.length).toBe(1);
+    expect(await live(), "одна комната вместо двух").toBe(1);
+    expect(await count(page, "[data-tr-mrg-wall]")).toBe(0);
+    expect(await outline(), "наружный контур и площадь не изменились").toEqual({ box: outlineBefore.box, area: outlineBefore.area });
+    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length"), "на месте второй комнаты нет пустого пола").toBe(0);
+    expect(await gl<number>(page, "Object.values(TRO.ops).filter(o=>o&&!o.removed&&o.c0&&Math.abs(o.c0[0]-400)<=12&&o.kind==='door').length"), "дверь общей стены ушла").toBe(0);
+    await shot("3-slita");
+    expect(await winOf(), "окна наружных стен на месте").toBe(winBefore);
+    const name = await gl<string>(page, "troRoomName({id:D.plan.rooms.find(r=>!r.outdoor&&!r.ghost).id})");
+    expect(name).toBe(nm);
+
+    await page.keyboard.press("Control+KeyZ");
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
+    expect(await live()).toBe(2);
+    expect(await gl<number>(page, "Object.values(TRO.ops).filter(o=>o&&!o.removed&&o.c0&&Math.abs(o.c0[0]-400)<=12&&o.kind==='door').length")).toBe(1);
+    expect(await winOf()).toBe(winBefore);
+    await shot("4-vernuli");
+
+    { const q = await floor(0, 400); await page.mouse.click(q.x, q.y); }
+    await page.locator('[data-tr-op="merge"]').first().click();
+    await page.locator('[data-tr-op="mrgyes"]').first().click();
+    const posts: { room: string; remove?: boolean; contour?: number[][] }[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/room-edit")) posts.push(r.postDataJSON()); });
+    const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/room-edit") && !!(r.request().postDataJSON() as { remove?: boolean }).remove);
+    await page.locator('[data-tr-op="save"]').click();
+    expect((await done).status()).toBe(200);
+    expect(posts.length).toBe(2);
+    expect(posts[0]!.remove, "сперва контур выжившей").toBeUndefined();
+    expect(posts[0]!.contour!.length).toBeGreaterThanOrEqual(4);
+    expect(posts[1]!.remove).toBe(true);
+    await expect.poll(() => pg`select removed from trial_room_edits where job_id = ${id} order by removed nulls first`.then((x) => x.map((r) => !!r.removed)), { timeout: 15_000 }).toEqual([false, true]);
+
+    await page.goto(url);
+    await page.reload();
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    await expect.poll(live, { timeout: 20_000 }).toBe(1);
+    expect(await outline()).toEqual({ box: outlineBefore.box, area: outlineBefore.area });
+    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length")).toBe(0);
+    expect(await winOf()).toBe(winBefore);
+    await shot("5-posle-perezagruzki");
+    await ctx.close();
+  });
+}

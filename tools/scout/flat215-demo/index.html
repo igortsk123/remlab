@@ -3643,7 +3643,7 @@ function troRedo(){ if(TRO.busy||!TRO.redo.length)return; TRO.hist.push(troState
 // полоса правки «как на этажах» (владелец TG 6097; «+ Стена» — TG 6862): Удалить | + Окно | + Дверь | + Проём | + Стена | ↶ ↷ | Отмена | Сохранить (n) — одной липкой полосой снизу плана
 function troBarKak(n){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'', op=TRO.ops[TRO.sel], pcs=TRO.wall&&TRO.wall.piece&&!TRO.wall.delta;
-  const rms=troRoomSel(), st=rms?`<b data-tr-op-info>${escHtml(troRoomInfo(rms))}</b>`:op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(troAddHint(TRO.add,EN))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
+  const rms=troRoomSel(), mg=rms&&troMrg(), st=rms?`<b data-tr-op-info>${escHtml(mg?troMergeInfo(mg):troRoomInfo(rms))}</b>`:op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(troAddHint(TRO.add,EN))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
     :TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`
     :troNwOn()&&(TRO.nw||TRO.nwMode)?`<b data-tr-op-info>${escHtml(troNwInfo())}</b>`
     :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
@@ -3652,7 +3652,8 @@ function troBarKak(n){
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${k==='wall'?T('Двигать стену','Move wall'):'+ '+{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
   const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
-    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()||(troRoomSel()&&!troRoomBlock(troRoomSel()))?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+
+    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()||(troRoomSel()&&!troRoomBlock(troRoomSel()))?'':' disabled'}>${T('Удалить','Delete')}</button>`+
+    `<button class="p" type="button" data-tr-op="merge"${off}${troRoomSel()&&troMergeNbs(troRoomSel()).length?'':' disabled'}>${T('Слить с соседней','Merge with neighbour')}</button><i class="sep"></i>`+
     (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
@@ -3779,7 +3780,9 @@ function troOverlay(svg){
   const mk=(t,a)=>{const n=document.createElementNS(NS,t); for(const k in a)n.setAttribute(k,a[k]); g.appendChild(n); return n;};
   const px=1/((svg.getScreenCTM()||{a:60}).a||60);                          // метров в пикселе экрана — ручки и подпись в пикселях
   const op=TRO.ops[TRO.sel], rmo=troRoomSel();
-  if(rmo){   // выбрана лоджия/балкон: оранжевая рамка; на вопросе «Удалить?» — красным то, что уйдёт, зелёным — что останется (владелец TG 7404)
+  const mrg=rmo&&troMrg();
+  if(mrg){troMergeOverlay(svg,mk,px,mrg);}
+  else if(rmo){   // выбрана лоджия/балкон: оранжевая рамка; на вопросе «Удалить?» — красным то, что уйдёт, зелёным — что останется (владелец TG 7404)
     const q=troRoomPoly(rmo), pts=q.map(v=>v.join(',')).join(' '), EN=TR_EN(), ask=!!TRO.ask, E=troRoomEdges(rmo), pn=troRoomPanel(rmo.id), tf=pn&&troTf(pn.id);
     mk('polygon',{points:pts,fill:ask?'rgba(200,60,50,.30)':'rgba(199,101,43,.12)',stroke:ask?'#C23B30':'#C7652B','stroke-width':Math.max(0.06,px*3),'stroke-dasharray':`${px*8} ${px*5}`,'data-tr-room-sel':ask?'ask':'1','pointer-events':'none'});
     if(ask){
@@ -3924,7 +3927,11 @@ function troPopup(wrap,svg){
     `<button type="button" class="chip${kind==='opening'?' on':''}" data-tr-op-kind="opening">${EN?'Opening':'Проём'}</button>`+
     (op?`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`:`<button type="button" class="chip" data-tr-op-kind="wall">${EN?'Move wall':'Двигать стену'}</button>`);
   // кусок стены — только «Удалить»; «Удалить» у куска и у проёма сперва спрашивает (владелец TG 5812), «Да, удалить» убирает
-  if(on&&TRO.ask)pop.innerHTML=`<span class="ask">${rms?(EN?`Remove “${escHtml(troRoomName(rms))}” entirely?`:`Удалить «${escHtml(troRoomName(rms))}» целиком?`):nws?(EN?'Delete the new wall?':'Удалить новую стену?'):pcs?(EN?'Delete this piece of wall?':'Удалить этот кусок стены?'):(EN?'Delete?':'Удалить?')}</span>`+
+  const mg=rms&&troMrg();
+  if(mg)pop.innerHTML=`<span class="ask">${EN?`Merge “${escHtml(troRoomName(rms))}” with “${escHtml(troRoomName({id:mg.pick.id}))}”?`:`Слить «${escHtml(troRoomName(rms))}» с «${escHtml(troRoomName({id:mg.pick.id}))}»?`}</span>`+
+    (mg.nbs.length>1?mg.nbs.map(n=>`<button type="button" class="chip${n.id===mg.pick.id?' on':''}" data-tr-op="mrgnb" data-tr-mrg-id="${escHtml(n.id)}">${escHtml(troRoomName({id:n.id}))}</button>`).join(''):'')+
+    `<button type="button" class="chip on" data-tr-op="mrgyes">${EN?'Yes, merge':'Да, слить'}</button><button type="button" class="chip" data-tr-op="mrgno">${EN?'No':'Нет'}</button>`;
+  else if(on&&TRO.ask)pop.innerHTML=`<span class="ask">${rms?(EN?`Remove “${escHtml(troRoomName(rms))}” entirely?`:`Удалить «${escHtml(troRoomName(rms))}» целиком?`):nws?(EN?'Delete the new wall?':'Удалить новую стену?'):pcs?(EN?'Delete this piece of wall?':'Удалить этот кусок стены?'):(EN?'Delete?':'Удалить?')}</span>`+
     `<button type="button" class="del" data-tr-op="delyes">${EN?'Yes, delete':'Да, удалить'}</button><button type="button" class="chip" data-tr-op="delno">${EN?'No':'Нет'}</button>`;
   else if(pcs||op||nws||rms)pop.innerHTML=`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`;
   wrap.appendChild(pop);
@@ -4349,6 +4356,89 @@ function troRoomInfo(rm){
   return EN?`“${nm}” will be removed${w?` with ${w}`:''}. The apartment’s walls${win?'':' and windows'} stay${warn}`
     :`«${nm}» будет удалена${w?` вместе с ${w}`:''}. Стены${win?'':' и окна'} квартиры остаются${warn}`;
 }
+// СЛИТЬ С СОСЕДНЕЙ (владелец TG 7408, ❓103): отдельная кнопка рядом с «Удалить». Выбрали комнату → «Слить с соседней» → план подсвечивает общую стену (красным) и обе комнаты (зелёным),
+// вопрос «Слить … в одну комнату?» → «Да». Это та же правка комнат: у выжившей комнаты новый контур (обе комнаты и стена между ними), вторая — `remove` (черновик, как «Удалить комнату»).
+// Выживает жилая (если жилая одна), иначе большая по площади. Общая стена и её двери уходят, наружный контур, окна и двери к третьим комнатам остаются. Контур считается здесь
+// (прямые стены: рёбра по осям; косая стена — слияние недоступно); признак «слита» — `TRO.gone[id].into`, после сохранения — удалённая комната, чей центр внутри контура живой
+const TR_MRG_GAP=30, TR_MRG_OVL=40, TR_MRG_SNAP=1.5;
+function trMergeUnion(polys,quads){
+  const all=polys.concat(quads.map(q=>[[q[0],q[1]],[q[2],q[1]],[q[2],q[3]],[q[0],q[3]]]));
+  const snap=vals=>{const m=new Map(); let r=null; [...new Set(vals)].sort((a,b)=>a-b).forEach(v=>{if(r===null||v-r>TR_MRG_SNAP)r=v; m.set(v,r);}); return m;};
+  const mx=snap(all.flat().map(p=>p[0])), my=snap(all.flat().map(p=>p[1])), S=all.map(P=>P.map(p=>[mx.get(p[0]),my.get(p[1])]));
+  const xs=[...new Set(S.flat().map(p=>p[0]))].sort((a,b)=>a-b), ys=[...new Set(S.flat().map(p=>p[1]))].sort((a,b)=>a-b), nx=xs.length-1, ny=ys.length-1, fill=[];
+  for(let j=0;j<ny;j++){fill.push([]); for(let i=0;i<nx;i++){const c=[(xs[i]+xs[i+1])/2,(ys[j]+ys[j+1])/2]; fill[j].push(S.some(P=>trInPoly(c,P)));}}
+  const at=(i,j)=>i>=0&&j>=0&&i<nx&&j<ny&&fill[j][i], nxt=new Map(), add=(a,b)=>{const k=a.join(','); if(!nxt.has(k))nxt.set(k,[]); nxt.get(k).push([a,b]);};
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){if(!fill[j][i])continue; const X0=xs[i], X1=xs[i+1], Y0=ys[j], Y1=ys[j+1];
+    if(!at(i,j-1))add([X0,Y0],[X1,Y0]); if(!at(i+1,j))add([X1,Y0],[X1,Y1]); if(!at(i,j+1))add([X1,Y1],[X0,Y1]); if(!at(i-1,j))add([X0,Y1],[X0,Y0]);}
+  for(const l of nxt.values())if(l.length>1)return null;                  // два цикла сходятся в одной точке — не одна комната
+  const used=new Set(), loops=[];
+  for(const e0 of [...nxt.values()].map(l=>l[0])){
+    if(used.has(e0))continue; const loop=[]; let e=e0;
+    for(let g=0;g<4000&&!used.has(e);g++){used.add(e); loop.push(e[0]); const n=nxt.get(e[1].join(',')); if(!n)return null; e=n[0];}
+    if(e!==e0)return null; loops.push(loop);}
+  const sa=L=>L.reduce((t,p,i)=>{const q=L[(i+1)%L.length]; return t+p[0]*q[1]-q[0]*p[1];},0), outer=loops.filter(L=>sa(L)>0);
+  if(outer.length!==1)return null;                                         // нет одного цикла (комнаты соприкасаются не по стене) — не слить
+  let L=outer[0], ch=true; while(ch&&L.length>3){ch=false; for(let i=0;i<L.length;i++){const a=L[(i+L.length-1)%L.length], b=L[i], c=L[(i+1)%L.length];
+    if((a[0]===b[0]&&b[0]===c[0])||(a[1]===b[1]&&b[1]===c[1])){L=L.filter((_,k)=>k!==i); ch=true; break;}}}
+  return L.map(p=>[Math.round(p[0]*10)/10,Math.round(p[1]*10)/10]);
+}
+// общая стена двух комнат: пары почти совпадающих рёбер (зазор ≤ `TR_MRG_GAP` — толщина стены, общая длина ≥ `TR_MRG_OVL`, комнаты по разные стороны) → {contour, walls:[{k,o,pa,pc,lo,hi}]}
+function trMergeGeom(PA,PB){
+  const axis=P=>P.every((p,i)=>{const q=P[(i+1)%P.length]; return Math.abs(p[0]-q[0])<0.6||Math.abs(p[1]-q[1])<0.6;});
+  if(!axis(PA)||!axis(PB))return {err:'slant'};
+  const E=P=>P.map((p,i)=>[p,P[(i+1)%P.length]]), EB=E(PB), quads=[], walls=[];
+  E(PA).forEach(([a,b])=>EB.forEach(([c,d])=>{
+    const v=Math.abs(a[0]-b[0])<0.6, hz=Math.abs(a[1]-b[1])<0.6; if(v===hz||(v&&Math.abs(c[0]-d[0])>=0.6)||(hz&&Math.abs(c[1]-d[1])>=0.6))return;
+    const k=v?0:1, o=v?1:0, pa=(a[k]+b[k])/2, pc=(c[k]+d[k])/2, gap=Math.abs(pc-pa); if(gap>TR_MRG_GAP)return;
+    const lo=Math.max(Math.min(a[o],b[o]),Math.min(c[o],d[o])), hi=Math.min(Math.max(a[o],b[o]),Math.max(c[o],d[o])); if(hi-lo<TR_MRG_OVL)return;
+    const mid=(lo+hi)/2, pt=(u,w)=>v?[u,w]:[w,u], ok=sg=>trInPoly(pt(pa-sg*3,mid),PA)&&trInPoly(pt(pc+sg*3,mid),PB);
+    const faces=gap>0.5?ok(Math.sign(pc-pa))&&!trInPoly(pt((pa+pc)/2,mid),PA)&&!trInPoly(pt((pa+pc)/2,mid),PB):(ok(1)||ok(-1)); if(!faces)return;
+    walls.push({k,o,pa,pc,lo,hi}); if(gap>0.5)quads.push(v?[Math.min(pa,pc),lo,Math.max(pa,pc),hi]:[lo,Math.min(pa,pc),hi,Math.max(pa,pc)]);}));
+  if(!walls.length)return {err:'nb'};
+  const contour=trMergeUnion([PA,PB],quads); return contour?{contour, walls}:{err:'union'};
+}
+// что будет, если слить комнаты `id` и `nb`: кто остаётся, кто уходит, контур, какие проёмы стояли на общей стене → {keep, gone, pn, geom, ops} или {err}
+function troMergePlan(id,nb){
+  const L=troRoomLive(), a=L.find(x=>x.id===id), b=L.find(x=>x.id===nb); if(!a||!b||a.pn.id!==b.pn.id)return {err:'nb'};
+  const g=trMergeGeom(trPolyOf(a.pr),trPolyOf(b.pr)); if(!g.contour)return {err:g.err||'nb'};
+  if(trSpCheck(g.contour,TRED))return {err:'bad'};
+  const ar=x=>+x.pr.areaM2||trContourArea(trPolyOf(x.pr),TRED.rect_tol), la=TR_LIVING(a.pr.kind), lb=TR_LIVING(b.pr.kind);
+  const keep=la!==lb?(la?a:b):(ar(a)>=ar(b)?a:b), gone=keep===a?b:a;
+  const near=c=>g.walls.some(w=>c[w.o]>=w.lo-5&&c[w.o]<=w.hi+5&&Math.abs(c[w.k]-(w.pa+w.pc)/2)<=Math.abs(w.pc-w.pa)/2+12);
+  return {keep:keep.id, gone:gone.id, pn:a.pn, geom:g, ops:Object.values(TRO.ops).filter(op=>op.panel===a.pn.id&&!op.removed&&near(troC(op)))};
+}
+function troMergeNbs(rm){
+  const me=troRoomLive().find(x=>x.id===rm.id); if(!me)return [];
+  return troRoomLive().filter(x=>x.id!==rm.id&&x.pn.id===me.pn.id).map(x=>({id:x.id, M:troMergePlan(rm.id,x.id)})).filter(x=>!x.M.err);
+}
+// выбранная комната и сосед для вопроса «Слить?»: {rm, nbs, pick, M}; нет вопроса — null
+function troMrg(){
+  if(TRO.ask!=='merge'||!TRO.mrg)return null; const rm=troRoomSel(); if(!rm||rm.id!==TRO.mrg.from)return null;
+  const nbs=troMergeNbs(rm), pick=nbs.find(n=>n.id===TRO.mrg.nb)||nbs[0]; return pick?{rm, nbs, pick, M:pick.M}:null;
+}
+function troMergeInfo(m){
+  const EN=TR_EN(), A=troRoomName(m.rm), B=troRoomName({id:m.pick.id}), K=troRoomName({id:m.M.keep}), w=troGoWhat(m.M.ops,EN);
+  return EN?`“${A}” and “${B}” become one room “${K}”. The shared wall${w?` with ${w}`:''} goes, outer walls and windows stay`
+    :`«${A}» и «${B}» станут одной комнатой «${K}». Общая стена${w?` вместе с ${w}`:''} уйдёт, наружные стены и окна остаются`;
+}
+function troMerge(){
+  const m=troMrg(); TRO.ask=false; if(!m)return; TRO.mrg=null; const M=m.M;
+  troSnap(); M.ops.forEach(op=>{op.removed=true; op.touched=true;});
+  TRO.mseq=(TRO.mseq||0)+1; TRO.gone[M.gone]={panel:M.pn.id, into:M.keep, contour:M.geom.contour, n:TRO.mseq};
+  TRO.room=null; TRO.sel=null; TRO.err=''; tcfReplan(); flatPlan();
+}
+function troMergeOverlay(svg,mk,px,m){
+  const pn=m.M.pn, tf=troTf(pn.id), mp=P=>P.map(p=>troToM(tf,p)), pl=id=>(((D.plan||{}).rooms)||[]).find(r=>r.id===id);
+  [m.rm.id,m.pick.id].forEach(id=>{const r=pl(id); if(r)mk('polygon',{points:troRoomPoly(r).map(v=>v.join(',')).join(' '),fill:'rgba(46,139,87,.20)',stroke:'#2E8B57','stroke-width':Math.max(0.05,px*2),'data-tr-mrg-room':id,'pointer-events':'none'});});
+  mk('polygon',{points:mp(m.M.geom.contour).map(v=>v.join(',')).join(' '),fill:'none',stroke:'#2E8B57','stroke-width':Math.max(0.08,px*4),'stroke-dasharray':`${px*8} ${px*5}`,'data-tr-mrg-new':'1','pointer-events':'none'});
+  let best=null;
+  m.M.geom.walls.forEach(w=>{const u=(w.pa+w.pc)/2, a=mp([w.k===0?[u,w.lo]:[w.lo,u]])[0], b=mp([w.k===0?[u,w.hi]:[w.hi,u]])[0];
+    mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C23B30','stroke-width':Math.max(0.1,px*7),'stroke-linecap':'round','data-tr-mrg-wall':'1','pointer-events':'none'});
+    const L=Math.hypot(b[0]-a[0],b[1]-a[1]); if(!best||L>best.L)best={L,p:[(a[0]+b[0])/2,(a[1]+b[1])/2],vert:w.k===0};});
+  m.M.ops.forEach(o=>{const c=troToM(tf,troC(o)); mk('circle',{cx:c[0],cy:c[1],r:px*9,fill:'#C23B30',stroke:'#fff','stroke-width':px*2.5,'data-tr-mrg-op':'1','pointer-events':'none'});});
+  if(best){const EN=TR_EN(), t=mk('text',{x:best.p[0]+(best.vert?px*8:0),y:best.p[1]+(best.vert?px*4:-px*8),'text-anchor':best.vert?'start':'middle','font-size':px*12,'font-weight':'700',fill:'#C23B30',stroke:'#fff','stroke-width':px*4,'paint-order':'stroke','data-tr-mrg-lbl':'1','pointer-events':'none'});
+    t.textContent=EN?'Wall goes':'Стена уйдёт';}
+}
 function troRoomDel(){
   const rm=troRoomSel(); TRO.ask=false; if(!rm||troRoomBlock(rm))return; const pn=troRoomPanel(rm.id); if(!pn)return;
   troSnap(); troRoomOps(rm).forEach(op=>{op.removed=true; op.touched=true;});
@@ -4387,6 +4477,15 @@ async function troSave(){
       if(!r){err='offline'; break;}
       if(r.status===200&&j.ok){TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
       if(r.status===202){queued=true; TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
+      err=trErrKey(r,j); break;
+    }
+    const mrgC={}; Object.values(TRO.gone).filter(g=>g&&g.into&&Array.isArray(g.contour)&&!TRO.gone[g.into]).sort((a,b)=>(a.n||0)-(b.n||0)).forEach(g=>{mrgC[g.into]=g.contour;});
+    for(const id of Object.keys(mrgC)){                                    // слияние: у выжившей комнаты контур «обе комнаты и стена между ними» (дальше — вторая комната как удалённая)
+      if(err)break;
+      const bx=trBoxOf(mrgC[id]), {r,j}=await tcfPost('room-edit',{k:trKey(), request_id:trReqId(), room:id, name:trRoomTitle(id)||(((troRoomPanel(id)||{rooms:[]}).rooms.find(r=>r&&r.id===id))||{}).name||troRoomName({id}), w_cm:Math.round(bx.w), d_cm:Math.round(bx.d), contour:mrgC[id], draft:true});
+      if(!r){err='offline'; break;}
+      if(r.status===200&&j.ok)continue;
+      if(r.status===202){queued=true; continue;}
       err=trErrKey(r,j); break;
     }
     for(const id of gone){                                                // удалённые целиком комнаты (лоджия/балкон): черновик «удалена»; их окна и двери — проёмами ниже
@@ -4431,13 +4530,17 @@ document.addEventListener('click',e=>{
   else if(a==='delyes'){if(troRoomSel())troRoomDel(); else if(TRO.nw)troNwDel(); else if(TRO.wall&&TRO.wall.piece)troPieceDelete(); else troDel();}
   else if(a==='undo')troUndo(); else if(a==='redo')troRedo();
   else if(a==='delno'){TRO.ask=false; flatPlan();}
+  else if(a==='merge'){const r=troRoomSel(), n=r?troMergeNbs(r):[]; if(n.length){TRO.mrg={from:r.id, nb:n[0].id}; TRO.ask='merge'; flatPlan();}}
+  else if(a==='mrgnb'){if(TRO.mrg){TRO.mrg.nb=b.getAttribute('data-tr-mrg-id'); flatPlan();}}
+  else if(a==='mrgyes')troMerge();
+  else if(a==='mrgno'){TRO.ask=false; TRO.mrg=null; flatPlan();}
   else if(a==='wallreset')troWallReset();
 },true);
 // Z40 (владелец TG 6393): выделенная стена (кусок) или проём удаляются клавишей Delete (на маке — Backspace) — как кнопкой «Удалить»: первое нажатие
 // спрашивает «Удалить?», второе (Delete) подтверждает. Не срабатывает в поле ввода, с Ctrl/Cmd/Alt, при открытом окне, пока тянут или идёт «Сохраняю…»
 function troKeyDel(e){
   if(e.key!=='Delete'&&e.key!=='Backspace')return false;
-  if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||!TRIAL()||!TRO.on||TRO.busy||TRO.drag)return false;
+  if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||!TRIAL()||!TRO.on||TRO.busy||TRO.drag||TRO.ask==='merge')return false;
   const t=e.target; if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||'')||t.isContentEditable))return false;
   if(document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed'))return false;
   const op=TRO.ops[TRO.sel], pcs=!!(TRO.wall&&TRO.wall.piece&&!TRO.wall.delta);
@@ -4570,10 +4673,17 @@ function tcfPanels(){
   // удалённые комнаты (лоджия/балкон; сохранённые и ещё нет) — из панелей прочь: на плане их площади, подписи и стен нет (владелец TG 7357)
   // обычная комната внутри контура квартиры остаётся пустым местом (`ghost`: пол без имени и площади, не выбирается) — наружный контур и общие стены на месте (владелец TG 7404)
   const PN0=tcfPanelsOpen(), out0=r=>(r.flags||[]).includes('outdoor')||trOutdoor(r.id);
-  const PN=hg?PN0.map(p=>p&&p.rooms&&p.rooms.some(r=>r&&gone[r.id])?Object.assign({},p,{rooms:p.rooms.filter(r=>!(r&&gone[r.id]&&out0(r))).map(r=>r&&gone[r.id]?Object.assign({},r,{ghost:true}):r)}):p):PN0;
+  // слитая комната («Слить с соседней») — не пустое место: её площадь уже внутри контура выжившей; черновик — `TRO.gone[id].into`, сохранённая — удалённая комната, чей центр внутри контура живой
+  const mc={}; Object.values(TRO.gone||{}).filter(g=>g&&g.into&&Array.isArray(g.contour)).sort((a,b)=>(a.n||0)-(b.n||0)).forEach(g=>{mc[g.into]=g.contour;});
+  const eff=r=>mc[r.id]||(TRG.ov&&TRG.ov.rooms[r.id]&&!sizes[r.id]&&TRG.ov.rooms[r.id].contour)||cs[r.id]||trPolyOf(r);
+  const covered=(p,r)=>{const g=(TRO.gone||{})[r.id]; if(g&&g.into)return true; if(g||!(TCF.rooms[r.id]&&TCF.rooms[r.id].removed)||!r.bbox)return false;
+    const P=trPolyOf(r), b=r.bbox, vs=P.reduce((t,v)=>[t[0]+v[0]/P.length,t[1]+v[1]/P.length],[0,0]), pts=[[b.x+b.w/2,b.y+b.d/2],vs].filter(q=>trInPoly(q,P));
+    return pts.length>0&&p.rooms.some(o=>o&&o.id&&o!==r&&!gone[o.id]&&!out0(o)&&o.bbox&&pts.every(q=>trInPoly(q,eff(o))));};
+  const PN=hg?PN0.map(p=>p&&p.rooms&&p.rooms.some(r=>r&&gone[r.id])?Object.assign({},p,{rooms:p.rooms.filter(r=>!(r&&gone[r.id]&&(out0(r)||covered(p,r)))).map(r=>r&&gone[r.id]?Object.assign({},r,{ghost:true}):r)}):p):PN0;
   if(!has&&!hc&&!hg&&!TRG.ov&&!TRG.cuts.length&&!(TCF.splits||[]).length)return PN;
   // комната с черновыми размерами берёт их, а не сдвиг стены (две правки одной комнаты не складываем)
-  const ov=TRG.ov&&{rooms:Object.fromEntries(Object.entries(TRG.ov.rooms).filter(([k])=>!sizes[k])), c:TRG.ov.c};
+  let ov=TRG.ov&&{rooms:Object.fromEntries(Object.entries(TRG.ov.rooms).filter(([k])=>!sizes[k])), c:TRG.ov.c};
+  if(Object.keys(mc).length){ov=ov||{rooms:{}, c:{}}; Object.keys(mc).forEach(id=>{ov.rooms[id]={contour:mc[id], bbox:trBoxOf(mc[id]), areaM2:trContourArea(mc[id],TRED.rect_tol)};});}
   return PN.map(p=>{if(!p||!p.id)return p; const b=trApplyContours(p,cs,TRED.rect_tol), t=has?trDraftPanel(b,sizes,TR_WALL_NEAR,TRED.rect_tol):{panel:b, inv:c=>c};
     TCF_INV[p.id]=t.inv; return tcfSplitPanel(trApplyGeo(t.panel,ov));});
 }

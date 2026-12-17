@@ -145,10 +145,12 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             taken.add(id(got[1]))
             hits.append((e, *got))
     done = []
+    dropped = []                                 # (панель, прежняя комната) — удалённые целиком; среди них слитые («Слить с соседней»)
     for e, pan, room in hits:
         if e.get('removed') is True:
             # комнату удалили целиком (`db/init/062`): её в плане нет; её проёмы снимают правки проёмов (одним снимком со страницы)
             pan['rooms'] = [r for r in pan.get('rooms') or [] if r is not room]
+            dropped.append((pan, room))
             done.append((e, pan['id'], str(room['id'])))
             continue
         name = str(e.get('name') or '').strip()
@@ -170,6 +172,7 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             room['flags'] = list(room.get('flags') or []) + [USER_DIMS]
         done.append((e, pan['id'], str(room['id'])))
     cuts = _split_apply(res, edits, kids, done)
+    _merged_apply(dropped)
     for pan in res.get('panels') or []:
         pairs = [(r['moved_from']['contour'], r['contour']) for r in pan.get('rooms') or []
                  if r.get('moved_from') and len(r['moved_from']['contour']) == len(r.get('contour') or [])]
@@ -178,6 +181,70 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
     for pan, line in cuts:                       # новая стена — после «тяги»: она уже стоит там, где нарисована
         _add_wall_band(pan, line)
     return res, done
+
+
+def _centre_of(room: dict) -> list | None:
+    ct = room.get('contour') or []
+    if len(ct) >= 3:
+        return [sum(p[0] for p in ct) / len(ct), sum(p[1] for p in ct) / len(ct)]
+    b = room.get('bbox') or {}
+    return [b['x'] + b['w'] / 2, b['y'] + b['d'] / 2] if b.get('w') and b.get('d') else None
+
+
+def _merged_apply(dropped: list) -> None:
+    """«Слить с соседней» (владелец TG 7408, ❓103): у выжившей комнаты новый контур накрыл центр удалённой, а прежний — нет. Общая стена между ними
+    уходит: из полос стен панели вырезается её контур (наружные стены лежат за контуром — остаются), прежний контур (`moved_from`) снимается —
+    «тяга» стен по паре контуров ничего не двигает, а 3D (`plan_edits.walls_from_result`) по метке `merged` убирает стены уровня внутри контура.
+    Правило геометрическое: без id; нет `shapely` — полосы как были."""
+    for pan, gone in dropped:
+        c = _centre_of(gone)
+        if c is None:
+            continue
+        for r in pan.get('rooms') or []:
+            old, new = (r.get('moved_from') or {}).get('contour') or [], r.get('contour') or []
+            if len(new) < 3 or len(old) < 3 or not (_inside(c, new) and not _inside(c, old)):
+                continue
+            r.pop('moved_from', None)
+            r['merged'] = True
+            _cut_walls(pan, new)
+
+
+def _inside(p, poly) -> bool:
+    c = False
+    for i in range(len(poly)):
+        a, b = poly[i], poly[i - 1]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / ((b[1] - a[1]) or 1e-9) + a[0]:
+            c = not c
+    return c
+
+
+def _cut_walls(pan: dict, contour: list) -> None:
+    try:
+        from shapely.geometry import Polygon
+    except ImportError:
+        return
+    hole = Polygon(contour)
+    if not hole.is_valid or hole.area <= 0:
+        return
+    for band in pan.get('walls') or []:
+        if not isinstance(band, dict) or not isinstance(band.get('polys'), list):
+            continue
+        out = []
+        for p in band['polys']:
+            try:
+                shp = Polygon(p['outer'], p.get('holes') or [])
+            except (KeyError, ValueError, TypeError):
+                out.append(p)
+                continue
+            if not shp.is_valid or not shp.intersects(hole):
+                out.append(p)
+                continue
+            left = shp.difference(hole)
+            for g in getattr(left, 'geoms', [left]):
+                if g.geom_type == 'Polygon' and g.area > 1.0:
+                    out.append({'outer': [[round(x, 1), round(y, 1)] for x, y in list(g.exterior.coords)[:-1]],
+                                'holes': [[[round(x, 1), round(y, 1)] for x, y in list(h.coords)[:-1]] for h in g.interiors]})
+        band['polys'] = out
 
 
 def _contour_ok(ct) -> bool:

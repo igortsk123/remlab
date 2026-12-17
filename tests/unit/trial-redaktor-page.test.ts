@@ -158,8 +158,8 @@ describe("Р3 · комната перестраивается на плане �
     const D: Record<string, any> = { trial: { panels: [PANEL] }, plan: { trTf: [], rooms: [] } };
     const TCF = { rooms, ed: { openings: [] } };
     const body = `${head}\n${pageSrc}\nif(preview)Object.assign(TRE_PREV,preview);return {tcfSizes,tcfPanels,tcfReplan,tcfUnmap,TRE_PREV,get TCF_OV(){return TCF_OV;}};`;
-    const f = new Function("window", "D", "TCF", "TR_WALL_NEAR", "trPlanLayout", "tcfPanelsOpen", "troGoneIds", "preview", body)(
-      {}, D, TCF, 45, (pn: unknown, base: unknown) => { calls.push([pn, base]); return { rooms: ["R"], labels: [], ops: [], tf: ["T"] }; }, () => D.trial.panels, () => ({}), prev) as Record<string, any>;   // troGoneIds: удалённых комнат нет
+    const f = new Function("window", "D", "TCF", "TR_WALL_NEAR", "trPlanLayout", "tcfPanelsOpen", "troGoneIds", "TRO", "preview", body)(
+      {}, D, TCF, 45, (pn: unknown, base: unknown) => { calls.push([pn, base]); return { rooms: ["R"], labels: [], ops: [], tf: ["T"] }; }, () => D.trial.panels, () => ({}), { gone: {} }, prev) as Record<string, any>;   // troGoneIds: удалённых комнат нет
     return { f, D, calls };
   }
   it("tcfPanels/tcfReplan: черновик размеров → панель перестроена, схема плана собрана заново от рамки «как прочитано», неизменная — та же", () => {
