@@ -187,9 +187,10 @@ describe("страница: шов К0 без поведения", () => {
     }
   });
 
-  it("блок К7 (RAMKI) пока пустой: только функции-крючки и пустой стиль — поведения 0; блок К6 (TABY) уже живой (`trial-dorabotka-knopka.test.ts`)", () => {
-    expect(bare(block("RAMKI"))).toBe("functionz44RamkiInit(){}functionz44RamkiMount(host){}");
-    expect(bare(block("RAMKI CSS"))).toBe("");
+  it("блоки К7 (RAMKI) и К6 (TABY) живые: крючки с поведением; рамки — `trial-dorabotka-ramki.test.ts`, табы — `trial-dorabotka-knopka.test.ts`", () => {
+    expect(bare(block("RAMKI"))).toContain("functionz44RamkiInit(){");
+    expect(bare(block("RAMKI"))).toContain("functionz44RamkiMount(host){");
+    expect(bare(block("RAMKI CSS"))).toContain(".z44r");
     expect(bare(block("TABY"))).toContain("functionz44TabyInit(){");
   });
 

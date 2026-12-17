@@ -1760,6 +1760,50 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 @media(max-width:700px){.z44-tab{min-height:40px;font-size:14px}}
 /* Z44 TABY CSS END */
 /* Z44 RAMKI CSS START */
+/* К7: рамки, комментарий, ожидание, «Было | Стало» (макет «❓58 да», экран 2 «Автоматом»). Кнопки — прежние `.btn`; красный — рамки, зелёный — «стало» */
+.z44r{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;max-width:435px;margin:0 auto}
+.z44r-grp,.z44r-bar,.z44r-chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%}
+.z44r-bar{margin-top:6px;align-items:center}
+.z44r-hint{margin:0;font-size:14px;line-height:1.35;color:var(--muted);text-align:center}
+.z44r-hint.on{color:var(--ink)}
+.z44r .btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.z44r .btn svg,.z44r-chip svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.z44r .btn[disabled]{opacity:.45;cursor:default}
+.z44r-chip{display:inline-flex;align-items:center;gap:8px;border:1.5px solid rgb(229 170 166);border-radius:999px;padding:4px 6px 4px 8px;font-size:13.5px;background:#fff}
+.z44r-chip em{font-style:normal;background:#e5322d;color:#fff;border-radius:11px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;padding:0 4px}
+.z44r-chip button{all:unset;box-sizing:border-box;cursor:pointer;color:#e5322d;width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgb(229 170 166)}
+.z44r-chip button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.z44r-chip button svg{width:12px;height:12px;stroke-width:2.6}
+.z44r-meter{display:inline-flex;align-items:center;gap:8px;background:var(--accent-soft);border:1px solid rgb(240 222 212);color:var(--accent-dark);border-radius:999px;padding:6px 14px;font-weight:700;font-size:14px}
+.z44r-meter i{display:inline-flex;gap:4px}
+.z44r-meter s{width:10px;height:10px;border-radius:50%;background:var(--accent);display:block}
+.z44r-meter s.u{background:transparent;border:1.5px solid var(--accent)}
+.z44r-wait{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;padding:14px 16px;background:#fff}
+.z44r-wait b{display:flex;align-items:center;gap:8px;font-size:16px}
+.z44r-wait b svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.z44r-wait small{display:block;color:var(--muted);margin-top:6px;font-size:14px}
+.z44r-slide{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:10px 0 2px}
+.z44r-slide s{display:block;height:100%;width:34%;background:var(--accent);border-radius:3px;animation:z44r-slide 1.8s ease-in-out infinite}
+@keyframes z44r-slide{0%{margin-left:-34%}100%{margin-left:100%}}
+.z44r-err{width:100%;box-sizing:border-box;border:1px solid rgb(229 170 166);border-radius:14px;padding:10px 14px;background:#fff;color:rgb(176 52 40);font-size:14px;line-height:1.35;text-align:center}
+[data-z44r-layer] rect.f{fill:rgba(229,50,45,.10);stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2.5px}
+[data-z44r-layer] rect.f.w{stroke-dasharray:7 5;animation:z44r-pulse 1.6s ease-in-out infinite}
+[data-z44r-layer] rect.all{fill:rgba(229,50,45,.06);stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2.5px;stroke-dasharray:9 6}
+@keyframes z44r-pulse{0%,100%{fill:rgba(229,50,45,.08)}50%{fill:rgba(229,50,45,.24)}}
+[data-z44r-layer] .nb{fill:#e5322d}
+[data-z44r-layer] .nt{fill:#fff;font-weight:800;font-family:system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+[data-z44r-layer] .xb{fill:#fff;stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:1.5px}
+[data-z44r-layer] .xp{fill:none;stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2.4px;stroke-linecap:round}
+[data-z44r-layer] .hd{fill:#fff;stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2px}
+[data-z44r-layer]{pointer-events:none}
+.z44r-viewing .tr-op-wrap{display:none}
+.z44r-view{display:grid;grid-template-columns:1fr 1fr;gap:20px;width:100%;margin:0 0 10px}
+.z44r-col{min-width:0}
+.z44r-col svg{display:block;width:100%;height:auto;max-height:60vh;background:#fff;border:1px solid var(--line);border-radius:14px}
+.z44r-lbl{display:inline-block;border-radius:999px;padding:2px 12px;margin-bottom:6px;font-weight:800;font-size:13px;background:var(--line);color:var(--ink)}
+.z44r-lbl.g{background:rgb(45 122 82);color:#fff}
+@media(max-width:760px){.z44r-view{grid-template-columns:1fr;gap:12px}.z44r .btn{min-height:46px}.z44r-bar .btn{flex:1 1 100%}}
+@media(prefers-reduced-motion:reduce){[data-z44r-layer] rect.f.w,.z44r-slide s{animation:none}}
 /* Z44 RAMKI CSS END */
 </style></head><body><div class="wrap">
 <!-- ЗАГОЛОВОК И ЛИД УБРАНЫ (владелец 01.09): они повторяли то, что теперь говорит блок
@@ -4057,7 +4101,7 @@ async function tcfInit(){
 const Z44T={tab:'m'};
 const z44TabyOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true&&!(TCF.ed&&TCF.ed.confirmedAt);
 const z44Tab=()=>z44TabyOn()&&TRO.on?Z44T.tab:'m';
-// надписи: RU/EN парами; слова «нейросеть» нет — «система»
+// надписи: RU/EN парами; в тексте для человека — «система»
 function z44Txt(k,EN){
   const t={m:['Вручную','Manually'], a:['Автоматом','Automatically'], tabs:['Способ правки','Editing mode'],
     em:['Нажмите на стену, окно или дверь, чтобы поправить.','Tap a wall, window or door to change it.'],
@@ -4091,9 +4135,357 @@ function z44TabyInit(){
 }
 /* Z44 TABY END */
 /* Z44 RAMKI START */
-function z44RamkiInit(){}
-// место для рамок внутри таба «Автоматом»: К6 зовёт, К7 наполняет (`host` — элемент таба)
-function z44RamkiMount(host){}
+// К7: «Поправить рамкой» — таб «Автоматом». Рамки (до `dorabotka_ramok`) рисуются мышью и пальцем по плану, номер и ×; «Весь план» — вместо рамок.
+// Рамка в метрах плана страницы уходит в К0 (`contracts/trial-dorabotka.ts`) метрами уровня (`oblast_m`) или строкой `"ves_plan"`. Комментария нет (владелец, TG 6550): рамки → «Отправить на исправление»,
+// ожидание (системе ничего не отвечать — правило 55), «Было | Стало», «Принять» / «Вернуть». Всё только при `dorabotka_try` и `z44TabyOn()`:
+// иначе ни слушателей, ни запросов. Числа (рамок, правок, минуты ожидания) — из `window.__TOUR_EKRAN` (`dorabotkaLim`, `lib/trial/dorabotka.json`).
+// Чистая геометрия (`z44r*` без DOM) — отдельными функциями: тесты достают блок по маркерам.
+const Z44R_MIN_PX=30, Z44R_POLL_MS=5000;
+const z44rClamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const z44rRound=(v,n)=>{const q=Math.pow(10,n==null?3:n); return Math.round(v*q)/q;};
+// две точки (метры плана) → рамка внутри `box`; меньше `min` по любой стороне — null (случайный тап)
+function z44rNorm(a,b,box,min){
+  if(!a||!b||!box)return null;
+  const x1=z44rClamp(Math.min(a[0],b[0]),box.x1,box.x2), x2=z44rClamp(Math.max(a[0],b[0]),box.x1,box.x2);
+  const y1=z44rClamp(Math.min(a[1],b[1]),box.y1,box.y2), y2=z44rClamp(Math.max(a[1],b[1]),box.y1,box.y2);
+  if(!(x2-x1>=min)||!(y2-y1>=min)||x2-x1<=0||y2-y1<=0)return null;
+  return {x1:z44rRound(x1),y1:z44rRound(y1),x2:z44rRound(x2),y2:z44rRound(y2)};
+}
+// границы плана: комнаты (контур или рамка) плюс поле `pad`
+function z44rBox(rooms,pad){
+  let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity;
+  (rooms||[]).forEach(r=>{ if(!r)return;
+    const pts=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y+r.d]];
+    pts.forEach(p=>{ if(!(isFinite(p[0])&&isFinite(p[1])))return; x1=Math.min(x1,p[0]); x2=Math.max(x2,p[0]); y1=Math.min(y1,p[1]); y2=Math.max(y2,p[1]); }); });
+  return isFinite(x1)&&x2>x1&&y2>y1?{x1:x1-pad,y1:y1-pad,x2:x2+pad,y2:y2+pad}:null;
+}
+const z44rFree=(list,max)=>{ for(let n=1;n<=max;n++)if(!list.some(f=>f.n===n))return n; return 0; };
+// добавить рамку: не больше `max`; номер — наименьший свободный (номера в комментарии не «едут» после ×)
+function z44rAdd(list,rect,max){
+  if(!rect||list.length>=max)return list;
+  const n=z44rFree(list,max); if(!n)return list;
+  return list.concat([Object.assign({n},rect)]).sort((a,b)=>a.n-b.n);
+}
+const z44rDel=(list,n)=>list.filter(f=>f.n!==n);
+// перенос (`move`) или угол (`nw` `ne` `sw` `se`); рамка не выходит за `box` и не меньше `min`
+function z44rDrag(r,how,dx,dy,box,min){
+  let x1=r.x1,y1=r.y1,x2=r.x2,y2=r.y2;
+  if(how==='move'){const w=x2-x1, h=y2-y1; x1=z44rClamp(x1+dx,box.x1,box.x2-w); y1=z44rClamp(y1+dy,box.y1,box.y2-h); x2=x1+w; y2=y1+h;}
+  else{
+    if(how.indexOf('w')>=0)x1=z44rClamp(x1+dx,box.x1,x2-min);
+    if(how.indexOf('e')>=0)x2=z44rClamp(x2+dx,x1+min,box.x2);
+    if(how.indexOf('n')>=0)y1=z44rClamp(y1+dy,box.y1,y2-min);
+    if(how.indexOf('s')>=0)y2=z44rClamp(y2+dy,y1+min,box.y2);
+  }
+  return {x1:z44rRound(x1),y1:z44rRound(y1),x2:z44rRound(x2),y2:z44rRound(y2)};
+}
+// что под точкой `p` (метры); `px` — метров в пикселе экрана, `k` — запас для пальца. Порядок: × → угол → внутри рамки
+function z44rHit(frames,p,px,k){
+  const r=(k||1)*px, hit=(c,rad)=>Math.hypot(p[0]-c[0],p[1]-c[1])<=rad;
+  for(let i=frames.length-1;i>=0;i--){const f=frames[i];
+    if(hit([f.x2-15*px,f.y1+15*px],13*r))return {kind:'x',n:f.n};}
+  for(let i=frames.length-1;i>=0;i--){const f=frames[i];
+    for(const [how,c] of [['nw',[f.x1,f.y1]],['ne',[f.x2,f.y1]],['sw',[f.x1,f.y2]],['se',[f.x2,f.y2]]])if(hit(c,12*r))return {kind:'h',n:f.n,how};}
+  for(let i=frames.length-1;i>=0;i--){const f=frames[i];
+    if(p[0]>=f.x1&&p[0]<=f.x2&&p[1]>=f.y1&&p[1]<=f.y2)return {kind:'in',n:f.n};}
+  return null;
+}
+// уровни плана (этажи): `id`, смещение схемы страницы (`ox`, `top`), начало листа в см (`x0`, `y0`) и границы в метрах страницы
+function z44rLevelOf(rect,levels){
+  if(!levels||!levels.length)return null;
+  let best=null, bs=-1;
+  levels.forEach(l=>{const w=Math.min(rect.x2,l.x2)-Math.max(rect.x1,l.x1), h=Math.min(rect.y2,l.y2)-Math.max(rect.y1,l.y1);
+    const s=w>0&&h>0?w*h:-Math.hypot(Math.max(0,Math.max(l.x1-rect.x2,rect.x1-l.x2)),Math.max(0,Math.max(l.y1-rect.y2,rect.y1-l.y2)));
+    if(s>bs){bs=s; best=l;}});
+  return best;
+}
+// рамка в метрах уровня: срезана по уровню, X = (страница − ox) + x0/100; в пределах 0…1000, как просит К0
+function z44rToLevel(rect,lv){
+  if(!lv)return rect;
+  const c=(v,o,z0,lo,hi)=>z44rRound(z44rClamp((z44rClamp(v,lo,hi)-o)+z0/100,0,1000),2);
+  const x1=c(rect.x1,lv.ox,lv.x0,lv.x1,lv.x2), x2=c(rect.x2,lv.ox,lv.x0,lv.x1,lv.x2), y1=c(rect.y1,lv.top,lv.y0,lv.y1,lv.y2), y2=c(rect.y2,lv.top,lv.y0,lv.y1,lv.y2);
+  return x2>x1&&y2>y1?{x1,y1,x2,y2}:null;
+}
+// тело запроса по К0; `o`: {k, baza, rid, whole, frames, levels, lim}; текста человека в нём нет (TG 6550); не получилось собрать — null
+function z44rBody(o){
+  const ok=/^[A-Za-z0-9_.-]{1,40}$/, lim=o.lim||{};
+  let oblasti;
+  if(o.whole)oblasti=[{n:1,uroven:null,oblast_m:'ves_plan'}];
+  else oblasti=(o.frames||[]).slice(0,lim.ramok).map(f=>{const lv=z44rLevelOf(f,o.levels), r=z44rToLevel(f,lv);
+    return {n:f.n, uroven:lv&&ok.test(String(lv.id))?String(lv.id):null, oblast_m:r?{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2}:null};});
+  if(!oblasti.length||oblasti.some(x=>!x.oblast_m))return null;
+  return {k:o.k, baza:o.baza, oblasti, request_id:o.rid};
+}
+const z44rCanSend=(R,lim)=>!!(R.whole||(R.frames||[]).length)&&(R.ost==null||R.ost>0)&&(R.frames||[]).length<=lim.ramok;
+function z44rRid(){
+  const A='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'; let s='';
+  try{const b=new Uint8Array(20); crypto.getRandomValues(b); b.forEach(v=>{s+=A[v%64];});}catch(e){for(let i=0;i<20;i++)s+=A[Math.floor(Math.random()*64)];}
+  return s;
+}
+// схема плана строкой SVG для «Было | Стало»: пол комнат, стены настоящей толщины (если есть), подписи; рамки — тонко (было — бледно, стало — зелёным)
+function z44rPlanSvg(plan,frames,kind,names){
+  const P=plan||{}, R=P.rooms||[], box=z44rBox(R,0.5); if(!box)return '';
+  const n=v=>z44rRound(v,3), pts=q=>q.map(p=>n(p[0])+','+n(p[1])).join(' ');
+  let s=`<svg viewBox="${n(box.x1)} ${n(box.y1)} ${n(box.x2-box.x1)} ${n(box.y2-box.y1)}" preserveAspectRatio="xMidYMid meet" role="img" data-z44r-plan="${kind}">`;
+  const W=P.walls||P.trWalls||[];
+  R.slice().sort((a,b)=>(b.outdoor?1:0)-(a.outdoor?1:0)).forEach(r=>{
+    const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
+    s+=`<polygon points="${pts(q)}" fill="${r.outdoor?'#F1EFE9':'#FBFAF7'}" stroke="${r.outdoor||!W.length?'#585E58':'none'}" stroke-width="${r.outdoor?0.04:0.09}"/>`;});
+  W.forEach(w=>{ s+=`<path d="${w.rings.map(k=>'M'+k.map(v=>v[0]+' '+v[1]).join('L')+'Z').join('')}" fill-rule="evenodd" fill="${w.win?'#DCEAF6':'#585E58'}"/>`; });
+  R.forEach(r=>{ const nm=names&&names[r.id]; if(!nm||r.outdoor)return;
+    const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y+r.d]], xs=q.map(p=>p[0]), ys=q.map(p=>p[1]);
+    s+=`<text x="${n((Math.min(...xs)+Math.max(...xs))/2)}" y="${n((Math.min(...ys)+Math.max(...ys))/2)}" font-size="0.36" fill="#5C655E" font-weight="600" text-anchor="middle" font-family="system-ui,sans-serif">${escHtml(String(nm))}</text>`;});
+  (P.labels||[]).forEach(l=>{ s+=`<text x="${n(l.x)}" y="${n(l.y)}" font-size="0.36" fill="#5C655E" font-weight="600" font-family="system-ui,sans-serif">${escHtml(String(l.t))}</text>`; });
+  (frames||[]).forEach(f=>{ const g=kind==='now';
+    s+=`<rect x="${n(f.x1)}" y="${n(f.y1)}" width="${n(f.x2-f.x1)}" height="${n(f.y2-f.y1)}" fill="${g?'rgba(45,122,82,.10)':'none'}" stroke="${g?'#2d7a52':'#e5322d'}" stroke-width="${g?2.5:1.5}" vector-effect="non-scaling-stroke"${g?'':' opacity=".5"'}/>`;});
+  return s+'</svg>';
+}
+// тексты: RU/EN парами, коды отказов К4 (`busy` `stale` `limit` `pozzhe` `zakryto`) и сети
+function z44rTxt(k,EN,a){
+  const t={
+    draw:['Выделить рамкой','Draw a frame'], add:['Рамка','Frame'], whole:['Весь план','Whole plan'], cancel:['Отмена','Cancel'],
+    frame:['Рамка','Frame'], del:['Убрать рамку','Remove frame'],
+    hint0:['Протяните по плану пальцем или мышью — получится рамка. Рамок можно до {n}.','Drag across the plan with a finger or mouse to make a frame. Up to {n} frames.'],
+    hint1:['Рамку можно сдвинуть и потянуть за угол. Ещё рамок: до {n}.','Move a frame or drag its corner. Up to {n} frames in total.'],
+    hintW:['Система поправит весь план.','The system will fix the whole plan.'],
+    send:['Отправить на исправление','Send for fixing'], left:['Осталось','Left'], of:['из','of'],
+    wait:['Исправляем · {a}–{b} мин','Fixing · {a}–{b} min'], close:['Страницу можно закрыть','You can close the page'],
+    slow:['Дольше обычного. Страницу можно закрыть — результат сохранится.','Taking longer than usual. You can close the page — the result will be kept.'],
+    was:['Было','Before'], now:['Стало','After'], ok:['Принять','Accept'], rev:['Вернуть','Revert'],
+    nowas:['Прежний план не сохранился на этом устройстве — показано только «Стало».','The previous plan is not saved on this device — only “After” is shown.'],
+    norid:['Решить можно с того устройства, где отправляли правку.','You can decide from the device that sent the change.'],
+    failed:['Не получилось исправить: план остался прежним.','Could not fix it: the plan is unchanged.'], again:['Выделить заново','Draw again'],
+    busy:['Предыдущая правка ещё идёт. Подождите, пока она закончится.','The previous change is still running. Please wait until it finishes.'],
+    stale:['План изменился, пока вы рисовали. Обновите страницу и выделите заново.','The plan changed while you were drawing. Refresh the page and draw again.'],
+    limit:['Правок рамкой больше нет: использованы все {n}.','No more frame edits: all {n} are used.'],
+    pozzhe:['Система сейчас занята. Правка не потрачена — попробуйте через несколько минут.','The system is busy right now. The edit was not used — try again in a few minutes.'],
+    zakryto:['Планировка уже подтверждена — рамкой её не поправить.','The layout is already confirmed — it can no longer be fixed with a frame.'],
+    net:['Нет связи. Проверьте интернет и нажмите ещё раз.','No connection. Check your internet and try again.'],
+    bad:['Не удалось отправить рамки. Выделите заново.','Could not send the frames. Draw them again.'],
+    refresh:['Обновить страницу','Refresh the page'], retry:['Повторить','Try again'], _:['Что-то пошло не так. Попробуйте ещё раз.','Something went wrong. Please try again.']
+  }[k];
+  if(!t)return '';
+  return String(t[EN?1:0]).replace(/\{(\w+)\}/g,(m,x)=>a&&a[x]!=null?a[x]:m);
+}
+const z44rLim=()=>{const E=window.__TOUR_EKRAN||{}; return {pravok:E.dorabotka_pravok|0, ramok:E.dorabotka_ramok|0, ozhMin:E.dorabotka_ozh_min|0, ozhMax:E.dorabotka_ozh_max|0};};
+// состояние: st — draw (рамки и «Отправить на исправление») | wait | view (Было | Стало) | fail
+const Z44R={st:'draw', frames:[], whole:false, rid:'', nomer:0, ost:null, err:'', busy:false, drag:null, draft:null, was:null, now:null, since:0, timer:0, armed:false};
+const z44rActive=()=>z44TabyOn()&&TRO.on&&z44Tab()==='a';
+function z44rKey(){ return 'z44r:'+trJobId(); }
+function z44rSave(on){
+  try{ if(!on){localStorage.removeItem(z44rKey()); return;}
+    localStorage.setItem(z44rKey(),JSON.stringify({rid:Z44R.rid, nomer:Z44R.nomer, since:Z44R.since, frames:Z44R.frames, whole:Z44R.whole, was:Z44R.was})); }catch(e){}
+}
+function z44rLoad(){ try{ const j=JSON.parse(localStorage.getItem(z44rKey())||'null'); return j&&typeof j==='object'?j:null; }catch(e){ return null; } }
+// снимок плана страницы (как был при отправке) для «Было»
+function z44rSnap(){
+  const P=D.plan||{}, rooms=(P.rooms||[]).map(r=>({id:r.id,x:r.x,y:r.y,w:r.w,d:r.d,poly:r.poly||null,outdoor:!!r.outdoor})), names={};
+  rooms.forEach(r=>{const nm=trPlanName(r.id); if(nm)names[r.id]=nm;});
+  return {rooms, walls:P.trWalls||[], labels:P.labels||[], names};
+}
+function z44rLevels(){
+  const TF=(D.plan||{}).trTf||[], PN=typeof tcfPanels==='function'?tcfPanels():((D.trial||{}).panels||[]);
+  return TF.map(t=>{const p=(PN||[]).find(q=>q&&q.id===t.id), rs=((p&&p.rooms)||[]).filter(r=>r&&r.bbox&&r.bbox.w>0&&r.bbox.d>0); if(!rs.length)return null;
+    const X=v=>t.ox+(v-t.x0)/100, Y=v=>t.top+(v-t.y0)/100;
+    return {id:t.id, ox:t.ox, top:t.top, x0:t.x0, y0:t.y0,
+      x1:Math.min(...rs.map(r=>X(r.bbox.x))), x2:Math.max(...rs.map(r=>X(r.bbox.x+r.bbox.w))), y1:Math.min(...rs.map(r=>Y(r.bbox.y))), y2:Math.max(...rs.map(r=>Y(r.bbox.y+r.bbox.d)))};}).filter(Boolean);
+}
+const z44rBoxNow=()=>z44rBox((D.plan||{}).rooms||[],0.5);
+const z44rMeter=(EN,L)=>{const total=L.pravok, left=Z44R.ost==null?total:Z44R.ost;
+  return `<span class="z44r-meter" data-z44r-meter>${z44rTxt('left',EN)} <i>${Array.from({length:total},(_,i)=>`<s${i>=left?' class="u"':''}></s>`).join('')}</i> ${left} ${z44rTxt('of',EN)} ${total}</span>`;};
+const Z44R_X='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const Z44R_IC={frame:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>', send:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
+  check:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>', undo:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 8"/></svg>',
+  back:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>', clock:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'};
+// полоса «Автоматом» — содержимое по состоянию; К6 вставляет её в `data-z44-host="ramki"`
+function z44RamkiHtml(EN){
+  EN=EN==null?TR_EN():EN;
+  const R=Z44R, L=z44rLim(), T=(k,a)=>z44rTxt(k,EN,a), B=(act,cls,txt,ic,dis)=>`<button class="btn ${cls}" type="button" data-z44r="${act}"${dis?' disabled':''}>${ic?Z44R_IC[ic]:''}${txt}</button>`;
+  const code=R.err||(R.ost===0&&R.st==='draw'?'limit':'');
+  const err=code?`<div class="z44r-err" role="alert" data-z44r-err="${escHtml(code)}">${T(['busy','stale','limit','pozzhe','zakryto','net','bad','failed'].indexOf(code)>=0?code:'_',{n:L.pravok})}${code==='stale'?` <button class="btn ghost" type="button" data-z44r="reload">${T('refresh')}</button>`:''}</div>`:'';
+  let h='';
+  if(R.st==='draw'){
+    const n=R.frames.length, full=n>=L.ramok;
+    const chips=R.whole?`<span class="z44r-chip" data-z44r-chip="all"><em>★</em>${T('whole')}<button type="button" data-z44r="unwhole" aria-label="${escHtml(T('del'))}">${Z44R_X}</button></span>`
+      :R.frames.map(f=>`<span class="z44r-chip" data-z44r-chip="${f.n}"><em>${f.n}</em>${T('frame')} ${f.n}<button type="button" data-z44r="del" data-n="${f.n}" aria-label="${escHtml(T('del')+' '+f.n)}">${Z44R_X}</button></span>`).join('');
+    const hint=R.whole?T('hintW'):n?T('hint1',{n:L.ramok}):T('hint0',{n:L.ramok});
+    const first=!n&&!R.whole;
+    h=err+(chips?`<div class="z44r-chips">${chips}</div>`:'')+
+      `<div class="z44r-grp">${first?B('draw','cta',T('draw'),'frame'):B('draw','',T('add'),'plus',full||R.whole)}${B('whole',R.whole?'cta':'ghost',T('whole'))}</div>`+
+      `<p class="z44r-hint${R.armed?' on':''}" data-z44r-hint>${escHtml(hint)}</p>`+
+      `<div class="z44r-bar">${z44rMeter(EN,L)}${B('cancel','ghost',T('cancel'),'back',R.busy)}${B('send','cta',T('send'),'send',R.busy||!z44rCanSend(R,L))}</div>`;
+  }else if(R.st==='wait'){
+    const slow=L.ozhMax&&R.since&&Date.now()-R.since>L.ozhMax*2*60000;
+    h=`<div class="z44r-wait" data-z44r-wait><b>${Z44R_IC.clock}${T('wait',{a:L.ozhMin,b:L.ozhMax})}</b><div class="z44r-slide"><s></s></div><small>${T(slow?'slow':'close')}</small></div>`+
+      `<div class="z44r-bar">${z44rMeter(EN,L)}</div>`;
+  }else if(R.st==='view'){
+    h=err+(R.was?'':`<p class="z44r-hint" data-z44r-nowas>${T('nowas')}</p>`)+(R.rid?'':`<p class="z44r-hint">${T('norid')}</p>`)+
+      `<div class="z44r-bar">${z44rMeter(EN,L)}${B('rev','',T('rev'),'undo',R.busy||!R.rid)}${B('ok','cta',T('ok'),'check',R.busy||!R.rid)}</div>`;
+  }else{
+    h=`<div class="z44r-err" role="alert" data-z44r-err="failed">${T('failed')}</div><div class="z44r-bar">${z44rMeter(EN,L)}${B('again','cta',T('again'),'frame',(R.ost!=null&&R.ost<=0))}</div>`;
+  }
+  return `<div class="z44r" data-z44r-root="${R.st}">${h}</div>`;
+}
+// фрейм поверх плана (слой в SVG плана): рамки, номер, ×, углы; при ожидании — пульс
+function z44rLayer(){
+  const svg=document.querySelector('.tr-op-wrap svg[data-tr-op-svg]'); if(!svg)return;
+  const old=svg.querySelector('[data-z44r-layer]'); if(old)old.remove();
+  if(!z44rActive())return;
+  const m=svg.getScreenCTM(); if(!m||!m.a)return;
+  const px=1/m.a, ns='http://www.w3.org/2000/svg', g=document.createElementNS(ns,'g'); g.setAttribute('data-z44r-layer','1');
+  const el=(t,a,c)=>{const e=document.createElementNS(ns,t); for(const k in a)e.setAttribute(k,a[k]); if(c)e.setAttribute('class',c); g.appendChild(e); return e;};
+  const live=Z44R.st==='draw', list=Z44R.frames.slice();
+  if(Z44R.whole){const b=z44rBoxNow(); if(b)el('rect',{x:b.x1,y:b.y1,width:b.x2-b.x1,height:b.y2-b.y1},'all');}
+  if(Z44R.draft)el('rect',{x:Z44R.draft.x1,y:Z44R.draft.y1,width:Z44R.draft.x2-Z44R.draft.x1,height:Z44R.draft.y2-Z44R.draft.y1},'f');
+  if(!Z44R.whole)list.forEach(f=>{
+    el('rect',{x:f.x1,y:f.y1,width:f.x2-f.x1,height:f.y2-f.y1,'data-z44r-frame':f.n},live?'f':'f w');
+    el('circle',{cx:f.x1+15*px,cy:f.y1+15*px,r:11*px},'nb');
+    const t=el('text',{x:f.x1+15*px,y:f.y1+15*px,'font-size':13*px},'nt'); t.textContent=String(f.n);
+    if(!live)return;
+    el('circle',{cx:f.x2-15*px,cy:f.y1+15*px,r:12*px,'data-z44r-x':f.n},'xb');
+    const c=[f.x2-15*px,f.y1+15*px], d=5*px;
+    el('path',{d:`M${c[0]-d} ${c[1]-d}L${c[0]+d} ${c[1]+d}M${c[0]+d} ${c[1]-d}L${c[0]-d} ${c[1]+d}`},'xp');
+    [[f.x1,f.y1],[f.x2,f.y1],[f.x1,f.y2],[f.x2,f.y2]].forEach(c2=>el('circle',{cx:c2[0],cy:c2[1],r:7*px},'hd'));});
+  svg.appendChild(g);
+}
+// «Было | Стало»: пока состояние view — над планом две схемы, сам план скрыт; иначе блок убирается
+function z44rView(){
+  const box=document.getElementById('flatRooms'); if(!box)return;
+  const on=z44rActive()&&Z44R.st==='view'&&!!Z44R.now, cur=box.querySelector('[data-z44r-view]'), EN=TR_EN();
+  box.classList.toggle('z44r-viewing',on);
+  if(!on){if(cur)cur.remove(); return;}
+  if(cur)return;
+  const fr=Z44R.whole?[]:Z44R.frames, was=Z44R.was?z44rPlanSvg(Z44R.was,fr,'was',Z44R.was.names):'', now=z44rPlanSvg(Z44R.now,fr,'now',Z44R.now.names);
+  const wrap=document.createElement('div'); wrap.className='z44r-view'; wrap.setAttribute('data-z44r-view','1');
+  wrap.innerHTML=(was?`<div class="z44r-col"><span class="z44r-lbl">${z44rTxt('was',EN)}</span>${was}</div>`:'')+`<div class="z44r-col"><span class="z44r-lbl g">${z44rTxt('now',EN)}</span>${now}</div>`;
+  const first=box.querySelector('.tr-op-wrap'); if(first)box.insertBefore(wrap,first); else box.appendChild(wrap);
+}
+function z44rHost(){ return document.querySelector('[data-z44-host="ramki"]'); }
+// перерисовать полосу, слой и «Было | Стало»
+function z44rRender(){
+  const h=z44rHost(); if(h&&z44rActive())h.innerHTML=z44RamkiHtml(TR_EN());
+  z44rLayer(); z44rView();
+}
+function z44rSync(){ if(z44rSync.q)return; z44rSync.q=true; Promise.resolve().then(()=>{z44rSync.q=false; if(!z44rActive()){z44rView(); return;} z44rLayer(); z44rView();}); }
+function z44RamkiMount(host){ if(host){host.innerHTML=z44RamkiHtml(TR_EN());} z44rLayer(); }
+function z44rPt(svg,e){ const m=svg.getScreenCTM(); if(!m)return null; const q=svg.createSVGPoint(); q.x=e.clientX; q.y=e.clientY; const r=q.matrixTransform(m.inverse()); return [r.x,r.y]; }
+function z44rDown(e){
+  if(!z44rActive()||Z44R.st!=='draw'||(e.button>0))return;
+  const svg=e.target&&e.target.closest&&e.target.closest('svg[data-tr-op-svg]'); if(!svg)return;
+  const m=svg.getScreenCTM(), p=z44rPt(svg,e), box=z44rBoxNow(); if(!m||!m.a||!p||!box)return;
+  e.preventDefault(); e.stopPropagation();
+  const px=1/m.a, hit=z44rHit(Z44R.frames,p,px,e.pointerType==='touch'?1.7:1);
+  if(hit&&hit.kind==='x'){Z44R.frames=z44rDel(Z44R.frames,hit.n); Z44R.err=''; z44rRender(); return;}
+  const lim=z44rLim();
+  if(hit)Z44R.drag={id:e.pointerId, how:hit.kind==='h'?hit.how:'move', n:hit.n, p0:p, r0:Object.assign({},Z44R.frames.find(f=>f.n===hit.n)), px};
+  else if(!Z44R.whole&&Z44R.frames.length<lim.ramok)Z44R.drag={id:e.pointerId, how:'new', p0:p, px};
+  else return;
+  Z44R.err=''; Z44R.armed=false;
+  try{svg.setPointerCapture(e.pointerId);}catch(x){}
+}
+function z44rMove(e){
+  const d=Z44R.drag; if(!d||e.pointerId!==d.id)return;
+  const svg=document.querySelector('svg[data-tr-op-svg]'), p=svg&&z44rPt(svg,e), box=z44rBoxNow(); if(!p||!box)return;
+  e.preventDefault(); e.stopPropagation();
+  if(d.how==='new')Z44R.draft=z44rNorm(d.p0,p,box,0);
+  else{const f=Z44R.frames.find(q=>q.n===d.n); if(f)Object.assign(f,z44rDrag(d.r0,d.how,p[0]-d.p0[0],p[1]-d.p0[1],box,Z44R_MIN_PX*d.px));}
+  z44rLayer();
+}
+function z44rUp(e){
+  const d=Z44R.drag; if(!d||e.pointerId!==d.id)return;
+  const svg=document.querySelector('svg[data-tr-op-svg]'), p=svg&&z44rPt(svg,e), box=z44rBoxNow(); Z44R.drag=null; const dr=Z44R.draft; Z44R.draft=null;
+  e.preventDefault(); e.stopPropagation();
+  if(d.how==='new'&&p&&box&&e.type!=='pointercancel'){
+    const r=z44rNorm(d.p0,p,box,Z44R_MIN_PX*d.px); if(r)Z44R.frames=z44rAdd(Z44R.frames,r,z44rLim().ramok);}
+  z44rRender();
+}
+// отправка и решения: простой fetch (К0 строгий — лишних полей, как у `tcfPost`, быть не должно)
+async function z44rPost(body){
+  let r=null, j=null;
+  try{ r=await fetch('/api/trial/'+trJobId()+'/dorabotka',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}); try{j=await r.json();}catch(x){j=null;} }catch(x){r=null;}
+  if(!r)return {ok:false,error:'net'};
+  if(r.ok&&j&&j.ok)return j;
+  const c=j&&j.error;
+  return {ok:false, error:['busy','stale','limit','pozzhe','zakryto'].indexOf(c)>=0?c:r.status===422?'bad':r.status===403?'zakryto':'_'};
+}
+function z44rStatus(d){ if(!d)return; if(typeof d.ostalos==='number')Z44R.ost=d.ostalos; }
+async function z44rSend(){
+  const L=z44rLim(); if(Z44R.busy||!z44rCanSend(Z44R,L))return;
+  const body=z44rBody({k:trKey(), baza:window.__TOUR_VER, rid:Z44R.rid||z44rRid(), whole:Z44R.whole, frames:Z44R.frames, levels:z44rLevels(), lim:L});
+  if(!body){Z44R.err='bad'; z44rRender(); return;}
+  Z44R.rid=body.request_id; Z44R.busy=true; Z44R.err=''; z44rRender();
+  const j=await z44rPost(body); Z44R.busy=false;
+  if(j.ok){
+    z44rStatus(j.dorabotka); Z44R.nomer=j.nomer|0; Z44R.was=z44rSnap(); Z44R.since=Date.now(); Z44R.st='wait'; z44rSave(true); z44rRender(); z44rPoll(); return;
+  }
+  Z44R.rid=''; Z44R.err=j.error;
+  if(j.error==='limit')Z44R.ost=0;
+  if(j.error==='busy')z44rResume(true);
+  z44rRender();
+}
+async function z44rDecide(delo){
+  if(Z44R.busy||!Z44R.rid)return;
+  Z44R.busy=true; Z44R.err=''; z44rRender();
+  const j=await z44rPost({k:trKey(), delo, request_id:Z44R.rid}); Z44R.busy=false;
+  if(j.ok){z44rSave(false); location.reload(); return;}
+  Z44R.err=j.error; z44rRender();
+}
+// свежий план «Стало» из текущей сборки задания
+async function z44rLoadNow(){
+  try{ const r=await fetch('demo-data.json',{cache:'no-store'}); if(!r.ok)return null; const d=await r.json(), PN=(d.trial||{}).panels; if(!Array.isArray(PN)||!PN.length)return null;
+    const Lt=trPlanLayout(PN), names={}; PN.forEach(p=>((p&&p.rooms)||[]).forEach(q=>{if(q&&q.id&&q.name)names[q.id]=String(q.name);}));
+    return {rooms:Lt.rooms, walls:Lt.walls||[], labels:Lt.labels||[], names}; }catch(e){ return null; }
+}
+async function z44rPoll(){
+  clearTimeout(Z44R.timer); if(Z44R.st!=='wait')return;
+  const j=await tcfGet('edits',true), d=j&&j.dorabotka;
+  if(Z44R.st!=='wait')return;
+  if(d){ z44rStatus(d);
+    if(d.sostoyanie==='gotovo'){ Z44R.now=await z44rLoadNow(); Z44R.st='view'; z44rRender(); return; }
+    if(d.sostoyanie==='sboj'){ Z44R.st='fail'; z44rSave(false); z44rRender(); return; }
+    if(d.sostoyanie==='net'){ Z44R.st='draw'; z44rSave(false); z44rRender(); return; } }
+  z44rRender(); Z44R.timer=setTimeout(z44rPoll,Z44R_POLL_MS);
+}
+// после перезагрузки: запрос ещё идёт или готов — вернуться на таб «Автоматом» и показать это
+async function z44rResume(again){
+  if(!TRIAL()||window.__EMBED||!trEditable())return;
+  const j=await tcfGet('edits',true), d=j&&j.dorabotka; if(!d||j.confirmedAt)return;
+  z44rStatus(d); const s=z44rLoad();
+  if(d.sostoyanie==='ochered'||d.sostoyanie==='idet'||d.sostoyanie==='gotovo'||d.sostoyanie==='sboj'){
+    if(s){Z44R.rid=s.rid||''; Z44R.nomer=s.nomer|0; Z44R.since=s.since|0; Z44R.frames=s.frames||[]; Z44R.whole=!!s.whole; Z44R.was=s.was||null;}
+    Z44R.st=d.sostoyanie==='gotovo'?'view':d.sostoyanie==='sboj'?'fail':'wait'; Z44R.since=Z44R.since||Date.now();
+    if(Z44R.st==='view')Z44R.now=await z44rLoadNow();
+    if(!z44rActive()&&trCanEdit()){try{troEnter(); z44SetTab('a');}catch(x){}}
+    z44rRender(); if(Z44R.st==='wait')z44rPoll();
+  }else if(again!==true)z44rSave(false);
+}
+function z44rClick(e){
+  const b=e.target&&e.target.closest&&e.target.closest('[data-z44r]'); if(!b||!z44rActive())return;
+  e.preventDefault(); e.stopPropagation(); if(b.disabled)return;
+  const a=b.getAttribute('data-z44r'), R=Z44R;
+  if(a==='draw'){R.armed=true; R.err='';}
+  else if(a==='whole'){R.whole=!R.whole; if(R.whole)R.frames=[]; R.err='';}
+  else if(a==='unwhole'){R.whole=false;}
+  else if(a==='del'){R.frames=z44rDel(R.frames,+b.getAttribute('data-n')); R.err='';}
+  else if(a==='cancel'){ if(TRO.busy)return; R.frames=[]; R.whole=false; R.err=''; R.armed=false; troExit(); return; }
+  else if(a==='send'){z44rSend(); return;}
+  else if(a==='ok'){z44rDecide('prinyat'); return;}
+  else if(a==='rev'){z44rDecide('vernut'); return;}
+  else if(a==='again'){R.st='draw'; R.err=''; R.rid=''; R.now=null;}
+  else if(a==='reload'){location.reload(); return;}
+  z44rRender();
+}
+function z44RamkiInit(){
+  if(z44RamkiInit.on)return; z44RamkiInit.on=true;
+  if((window.__TOUR_EKRAN||{}).dorabotka_try!==true)return;
+  ['pointerdown'].forEach(t=>document.addEventListener(t,z44rDown,true));
+  document.addEventListener('pointermove',z44rMove,true); document.addEventListener('pointerup',z44rUp,true); document.addEventListener('pointercancel',z44rUp,true);
+  document.addEventListener('click',z44rClick,true);
+  const box=document.getElementById('flatRooms'); if(box&&window.MutationObserver)new MutationObserver(z44rSync).observe(box,{childList:true});
+  window.addEventListener('resize',z44rSync);
+  z44rResume();
+}
 /* Z44 RAMKI END */
 // ход пересборки: изменилось видимое (состояние, «N из M», комнаты) — перерисовка; таймеры между опросами идут сами (`tcfTick`)
 function tcfSeen(j,boot){

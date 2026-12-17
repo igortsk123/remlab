@@ -8,6 +8,7 @@ import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 import { DOOR_NO_SWING } from "./plan-edit";
 import { partners } from "@/lib/partners/registry";
+import DORABOTKA_CFG from "@/lib/trial/dorabotka.json";
 import { dorabotkaTryOn } from "@/lib/trial/dorabotka-switch";
 import { fonFotoOn } from "@/lib/trial/fon-switch";
 import { confirmStepText } from "@/lib/trial/steps";
@@ -91,9 +92,15 @@ export const editorLimits = (): Record<string, number> =>
  *  нейросети публикуется сразу после «стен» — страница её ждёт и обновляется), `fon_prefetch` (модели комнат качаются на устройство сразу, не дожидаясь «3D»). По умолчанию оба false. */
 export const fonEkran = (): Record<string, boolean> => ({ fon_mebel: (FON_TRY as Record<string, unknown>).mebel_srazu === true, fon_prefetch: (FON_TRY as Record<string, unknown>).prefetch_srazu === true });
 /** Выключатели экрана тура (`tools/scout/rules/tur-ekran.json`) → `window.__TOUR_EKRAN`: только значения (`_why` остаются в файле). */
-const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dorabotkaEkran(), ...dop }).replace(/</g, "\\u003c");
+const ekranJs = (dop: Record<string, boolean>): string => JSON.stringify({ ...Object.fromEntries(Object.entries(TUR_EKRAN).filter(([k, v]) => !k.startsWith("_") && (typeof v === "boolean" || typeof v === "number"))), ...fonEkran(), ...dorabotkaEkran(), ...dorabotkaLim(), ...dop }).replace(/</g, "\\u003c");
 /** Z44: выключатель «Поправить рамкой» (`TRIAL_DORABOTKA=1`, по умолчанию ВЫКЛ) → `window.__TOUR_EKRAN.dorabotka_try` (кнопка «Редактировать» и табы; страница показывает их только агенту с ключом до «Подтвердить»). */
 export const dorabotkaEkran = (): Record<string, boolean> => ({ dorabotka_try: dorabotkaTryOn() });
+/** Z44 К7: числа рамок и ожидания для страницы (`lib/trial/dorabotka.json` — единственный источник): правок, рамок, «обычно N–M минут».
+ *  Выключено — пусто (страница без чисел рамок не показывает). Отдельно от `dorabotkaEkran`: у того ровно одно булево поле. */
+export const dorabotkaLim = (on: boolean = dorabotkaTryOn()): Record<string, number> => on ? {
+  dorabotka_pravok: DORABOTKA_CFG.pravok_max, dorabotka_ramok: DORABOTKA_CFG.ramok_max,
+  dorabotka_ozh_min: DORABOTKA_CFG.ozhidanie_min_min, dorabotka_ozh_max: DORABOTKA_CFG.ozhidanie_max_min,
+} : {};
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.

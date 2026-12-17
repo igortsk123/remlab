@@ -17,10 +17,19 @@ export const trialServerEnv = (db: string): Record<string, string> => ({
 });
 
 // Путь Этажей (T-try-etazhi-1): второй сервер на той же базе — читатель etazhi и ключ владельца; прежние проверки идут на первом (читатель legacy).
+// Z44 К7 («Поправить рамкой»): третий сервер на той же базе — выключатель `TRIAL_DORABOTKA=1` и НАСТОЯЩАЯ страница тура вместо заглушки
+// (DEMO_DIR собирает `e2e/trial-dorabotka.spec.ts`: фикстура витрины + `tools/scout/flat215-demo/index.html`); остальные проверки идут как прежде.
+export const TRIAL_DORABOTKA_PORT = Number(process.env.TRIAL_DORABOTKA_E2E_PORT) || 3003;
+export const TRIAL_DORABOTKA_BASE = `http://127.0.0.1:${TRIAL_DORABOTKA_PORT}`;
+export const TRIAL_DORABOTKA_DEMO = ".data/trial-demo-z44";
+
 export const TRIAL_ETAZHI_PORT = Number(process.env.TRIAL_ETAZHI_E2E_PORT) || 3002;
 export const TRIAL_ETAZHI_BASE = `http://127.0.0.1:${TRIAL_ETAZHI_PORT}`;
 export const TRIAL_ETAZHI_OWN_KEY = "E2eOwnerKey0123456789abcdefABCDEFghij";
 export const trialEtazhiEnv = (db: string): Record<string, string> => ({
   ...trialServerEnv(db), TRIAL_DIR: ".data/trial-e2e-etazhi", TRIAL_READER: "etazhi", TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY,
   TRIAL_KOMNATY_SHOW: "1",   // проверки с таблицей комнат (trial-komnaty / imya-fajla) ждут её на экране; по умолчанию таблицы нет (`komnaty-auto.ts`)
+});
+export const trialDorabotkaEnv = (db: string): Record<string, string> => ({
+  ...trialEtazhiEnv(db), TRIAL_DIR: ".data/trial-e2e-dorabotka", DEMO_DIR: TRIAL_DORABOTKA_DEMO, TRIAL_DORABOTKA: "1",
 });
