@@ -936,7 +936,7 @@ Rsm, _ = FY.orientation(Vsm, Fsm)
 asm = FY.angles(Vsm @ Rsm.T, Fsm, RY)
 ksm = FY.role_kind('столик журнальный', 'Журнальный стол Саймон', RY)
 R_OFF, R_ON = dict(RY, taper_ok=False), dict(RY, taper_ok=True)
-ok('выключатель по умолчанию ВЫКЛ (forma-check.json: pryamo.taper_ok=false)', RY.get('taper_ok') is False, str(RY.get('taper_ok')))
+ok('выключатель по умолчанию ВКЛ (forma-check.json: pryamo.taper_ok=true, директор 17.12 по листу столов)', RY.get('taper_ok') is True, str(RY.get('taper_ok')))
 ok('Саймон: клин разложен — азимут ≈ 0, наклоны зеркальны (сужение стенок, не трапеция в плане)',
    (asm.get('клин_перед') or {}).get('az', 99) <= 3.0 and abs(sum((asm['клин_перед'][k] for k in ('el_s', 'el_d')))) <= 2.5 and asm['клин_перед']['клин'] > 10.0, str(asm.get('клин_перед')))
 w_off, u_off = FY.guard(asm, R_OFF, straightened=True, kind=ksm)
@@ -994,6 +994,18 @@ ok('опора-конус под трапецией в плане (азимут 
 _as = dict(aor, сужение_опоры={'перед': {'lo': 2.0, 'hi': 14.0, 'доля': 0.85}})
 ok('несимметричное сужение по слоям (2° и 14°): не засчитывается', 'перед' not in FY.taper_osi(_as, R_ON), str(FY.taper_osi(_as, R_ON)))
 ok('выключатель выкл.: taper_osi пуст и на Орехе', not FY.taper_osi(aor, R_OFF), str(FY.taper_osi(aor, R_OFF)))
+
+# Z32: включённое состояние — боевые правила КАК ЕСТЬ (без подмены R): конусы молчат отказом, настоящий клин ловится
+wd_s, ud_s = FY.guard(asm, RY, straightened=True, kind=ksm)
+ok('боевые правила (taper_ok из json): Саймон Ясень — отказа нет, «глазом: стенки опоры сужаются симметрично»', not wd_s and any('сужаются симметрично' in x for x in ud_s), str((wd_s, ud_s)))
+wd_o, ud_o = FY.guard(aor, RY, straightened=True, kind=ksm)
+ok('боевые правила: Саймон Орех (конус без пары граней) — отказа нет, «глазом»', not wd_o and any('сужаются симметрично' in x for x in ud_o), str((wd_o, ud_o)))
+wd_t, _ = FY.guard(at_, RY, straightened=True)
+ok('боевые правила: честный клин в плане (трапеция ≈17°) — по-прежнему отказ «клином»', any('клином' in x for x in wd_t), str(wd_t))
+wd_p, _ = FY.guard(apk, RY, straightened=True)
+ok('боевые правила: клин в профиле (склоны 2,3° и 13,5°) — по-прежнему отказ', bool(wd_p), str(wd_p))
+wd_b, ud_b = FY.guard(FY.angles(*prizma([(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.0, 0.5)]), RY), RY, straightened=True)
+ok('боевые правила: прямой ящик молчит', not wd_b and not any('сужаются' in x for x in ud_b), str((wd_b, ud_b)))
 
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)
