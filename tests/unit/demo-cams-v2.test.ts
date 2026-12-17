@@ -285,8 +285,15 @@ describe("правило видов v2: demo-cams.mjs", () => {
   it("гостиная 07.11: у каждого стиля пара с видом 1 у двери; WARN — машинной строкой; за бюджет 300 с", () => {
     const dir = mkdtempSync(join(process.env.REMLAB_TMP || tmpdir(), "cams-v2-")), f = join(dir, "demo-data.json");
     writeFileSync(f, readFileSync(FX.living));
-    const t = Date.now(), log = execFileSync("node", ["tools/flat3d/demo-cams.mjs", f], { encoding: "utf8" });
-    expect(Date.now() - t).toBeLessThan(300_000);
+    // Бюджет 300 с — по ПРОЦЕССОРНОМУ времени дочернего процесса (`times` в bash: user+sys потомков), а не по часам: на загруженной машине (pakardev, нагрузка 30–57 на 15 ядер)
+    // стенное время вдвое-втрое больше при том же объёме работы и роняло prepush (342 с, >300 с); настоящая регрессия (больше перебора) растит и процессорное время.
+    // От зависания страхует предел по часам 25 мин.
+    const raw = execFileSync("bash", ["-c", `node tools/flat3d/demo-cams.mjs ${JSON.stringify(f)}; times`], { encoding: "utf8", timeout: 1_500_000, maxBuffer: 64 * 1024 * 1024 });
+    const tm = raw.trimEnd().split("\n"), kids = tm.pop()!, log = tm.join("\n");   // последняя строка `times` — потомки: «XmY.ZZZs XmY.ZZZs» (user sys)
+    const cpu = [...kids.matchAll(/(\d+)m([\d.]+)s/g)].reduce((s, m) => s + Number(m[1]) * 60 + Number(m[2]), 0);
+    expect(kids).toMatch(/^\d+m[\d.]+s \d+m[\d.]+s$/);
+    expect(cpu).toBeGreaterThan(1);                  // замер сработал, не нулевой
+    expect(cpu, `процессорное время demo-cams.mjs, с (бюджет 300)`).toBeLessThan(300);
     for (const s of log.split("\n").filter((x) => x.startsWith("WARN:demo_cams room=")))
       expect(s).toMatch(/^WARN:demo_cams room=\S+ style=\S+ view=(C1|C2|pair)( intent=\w+)? relax=\d reason=/);
     const out = JSON.parse(readFileSync(f, "utf8")) as Fx, api = apiOf(out.room), lines = log.split("\n");
@@ -296,5 +303,5 @@ describe("правило видов v2: demo-cams.mjs", () => {
       const band = lines.some((s) => s.startsWith("WARN:demo_cams room=") && s.includes(`style=${v.style || v.id} `) && s.includes("door_wall_band"));
       doorCheck(api, out.room, v.cams![0]!, v.id, band);
     }
-  }, 600_000);
+  }, 1_800_000);   // по часам: на нагруженной машине прогон 170–350 с; бюджет — по процессорному времени (выше)
 });
