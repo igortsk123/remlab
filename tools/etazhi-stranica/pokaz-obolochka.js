@@ -59,7 +59,7 @@ function zamenit3d(x) {                                    // то же в 3D; �
   S.zam[m.komnata + '|' + m.tip] = m; vStsenu(m); menyal(m.komnata);
 }
 const fotos = () => ((D.vidy && D.vidy.foto) || []).filter(f => f.komnata === room().id);
-const tabs = () => PROD && !vseFoto().length ? ['interyer', 'plan', 'tur'] : ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
+const tabs = () => ['foto', 'interyer', 'plan', 'tur'];                                              // четыре вкладки — как в кадре владельца
 
 function src3d(pre) {
   // боевой: тот же адрес тура с ?embed=1 (без косой перед «?», иначе переход 308); показ: соседняя папка t/
@@ -402,7 +402,7 @@ function itemRow(x) {
   const url = /^(\/go\/|https:\/\/)/.test(x.url || '') ? x.url : null;
   const link = url ? el('a', {class: 'go', href: url, target: '_blank', rel: 'noopener', text: t('shop') + ' ↗'}) : null;                  // «В магазин» — всегда явной кнопкой (TG 3435)
   const vMagazin = (...kids) => url ? el('a', {class: 'tovar', href: url, target: '_blank', rel: 'noopener'}, ...kids) : kids[0];   // название и картинка — сразу в магазин
-  const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy'}) : el('span', {class: 'bez'});
+  const pic = x.img ? el('img', {src: x.img, alt: '', loading: 'lazy', onerror: ev => ev.target.replaceWith(el('span', {class: 'bez'}))}) : el('span', {class: 'bez'});   // фото не открылось (плитки нет) — как «нет фото», не битая картинка
   return el('article', {class: 'item'}, vMagazin(pic),
     el('div', {}, el('h3', {}, vMagazin(el('span', {text: L(x, 'name')}))), el('div', {class: 'line'}, el('span', {text: [L(x, 'tip'), hideShops() ? '' : x.shop, x.sht > 1 ? '× ' + x.sht : ''].filter(Boolean).join(' · ')}), el('b', {text: x.price ? money(cost(x)) : ''})),
       dots, el('div', {class: 'acts'}, swap || el('span'), link)));

@@ -1043,6 +1043,23 @@
 
   // Боевой тур /try (?dannye=1): состав квартиры оболочке — из самой страницы тура, тем же кодом цен и названий, что в её списке.
   var sdannymi = !!boi, poslano = '', pomnim = {}, podbor = null, opros = false, ushli = false;
+  // Цвета товара для кружков колонки — то же правило, что у кружков самой страницы тура (`colourFam`: товары ленты роли той же семьи, только с фото,
+  // цвет с тем же видом в 3D не нужен), но по ленте ЭТОЙ комнаты. Нет семьи — нет кружков (как в показе: `cveta` в pokaz.json).
+  function cvetaIz(s, feed) {
+    if (!s || !s.name || !feed || typeof famKey !== 'function' || typeof look3d !== 'function') return null;
+    var me = feed.find(function (p) { return p.name === s.name; }), m = famKey(me && me.fam ? me : s), lk = look3d(s), seen = {}, fam = [];
+    seen[s.name] = true;
+    feed.forEach(function (p) {
+      if (!p.img || famKey(p) !== m || (p.name !== s.name && look3d(p) === lk) || (p.name !== s.name && seen[p.name])) return;
+      seen[p.name] = true; fam.push(p);
+    });
+    if (!me) fam.unshift(s);
+    if (fam.length < 2) return null;
+    return fam.map(function (p, k) {
+      return {hex: p.swatch || null, name: typeof colourName === 'function' ? colourName(fam, k) : String(p.name || ''), msid: String(p.msid || p.name),
+        img: p.img ? new URL(p.img, document.baseURI).href : '', price: p.price ? toCard(p.price) : 0, url: p.url || ''};
+    });
+  }
   function predmetyIz(v, zhivye) {
     var spisokTov = zhivye ? items.concat(typeof variantDecor === 'function' ? variantDecor(v) : []) : (v.items || []).concat(v.decor || []);
     var po = {}, res = [], mask = typeof MASK === 'function' && MASK();
@@ -1053,7 +1070,7 @@
       if (po[klyuch]) { po[klyuch].sht++; return; }
       var rol = baseRole(it.role), feed = typeof byRoomOf === 'function' ? byRoomOf(v, D.feeds, rol) : (D.feeds || {})[rol];
       res.push(po[klyuch] = {msid: klyuch, tip: rol, tip_en: (window.__trText && window.__trText(rol)) || 'item', name: String(itemName(s, it.role) || rol), shop: mask ? '' : s.shop || '', price: s.price ? toCard(s.price) : 0,
-        img: s.img ? new URL(s.img, document.baseURI).href : '', url: s.url || '', sht: 1, podbor: !!(feed && feed.length > 1)});
+        img: s.img ? new URL(s.img, document.baseURI).href : '', url: s.url || '', sht: 1, podbor: !!(feed && feed.length > 1), cveta: cvetaIz(s, feed)});
     });
     return res;
   }
