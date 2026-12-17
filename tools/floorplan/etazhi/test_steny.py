@@ -1,4 +1,4 @@
-"""T-171 задачи 2–3 (Fable otvet-33): звонок «стены ответа не лежат на листе» (walls_fail, в тени до субботы) + П7с и П3-«только лоджии» в справку (demote_to_info, p3_loggia_soft).
+"""T-171 задачи 2–3 (Fable otvet-33): звонок «стены ответа не лежат на листе» (walls_fail, в тени до субботы) + П7с и П3-«только лоджии» в справку (p3_loggia_soft; П7с в справку — demote_to_info — снят 17.12).
 Стены: звонок «Ст» (walls_fail) на синтетике и П7с/П3 «только лоджии» (p3_loggia_soft проверяется явным включением — в пакете он ВЫКЛ). Регресс на сохранённых ответах t176 (R1, W0–W5) остался в work/ и идёт в сверке пакета.
 Перенесён в репо из ~/remlab-logs/t171-nalozhenie (T-171/paket, rab-2): без сети, платного и чужих папок; правила — свой storozh_rules.json.
 Запуск: python tools/floorplan/etazhi/test_steny.py (нужны numpy, pillow, shapely)."""
@@ -36,10 +36,10 @@ def rules(**over):
     return r
 
 
-R_ON = rules(walls_fail={'mode': 'on'}, demote_to_info={'enabled': True}, p3_loggia_soft={'enabled': True})      # П3-лоджия — круг 1, в пакете ВЫКЛ: здесь включаем явно
+R_ON = rules(walls_fail={'mode': 'on'}, p3_loggia_soft={'enabled': True})      # П3-лоджия — круг 1, в пакете ВЫКЛ: здесь включаем явно
 R_SHADOW = rules(walls_fail={'mode': 'shadow'})
 R_OFF = rules(walls_fail={'mode': 'off'})
-R_ALLOFF = rules(walls_fail={'mode': 'off'}, demote_to_info={'enabled': False}, p3_loggia_soft={'enabled': False})
+R_ALLOFF = rules(walls_fail={'mode': 'off'}, p3_loggia_soft={'enabled': False})
 
 
 # ---------- задача 3: П7с и П3 «только лоджии» ----------
@@ -59,9 +59,7 @@ def sp(feats, rl, model='opus', ov='легло', ovd=None):
     return [n for n, _ in b], [n for n, _ in i]
 
 
-check('T1 П7с единственный при ЧИСТОМ наложении → справка, не звонок (opus и gpt)', sp(P7S, R_ON, ovd=CLEAN) == ([], ['П7с']) and sp(P7S, R_ON, 'gpt', ovd=CLEAN) == ([], ['П7с']))
-check('T1в −КОНТРОЛЬ круга 3: без чисел наложения (не чистое) П7с остаётся звонком', sp(P7S, R_ON) == (['П7с'], []))
-check('T1б −КОНТРОЛЬ: demote_to_info выключен → П7с снова звонок (тест T1 краснеет)', sp(P7S, R_ALLOFF) == (['П7с'], []))
+check('T1 П7с — всегда звонок, в справку не уходит и при ЧИСТОМ наложении (демоция снята 17.12, Z26): opus и gpt', sp(P7S, R_ON, ovd=CLEAN) == (['П7с'], []) and sp(P7S, R_ON, 'gpt', ovd=CLEAN) == (['П7с'], []))
 check('T2 П3 «без входа: только Лоджия/Балкон» → справка', sp([P3L], R_ON) == ([], ['П3']))
 check('T3 П3 «без входа: Санузел» → звонок остался', sp([P3Z], R_ON) == (['П3'], []))
 check('T3б П3 «Лоджия + Санузел» → звонок (смешанный список не смягчаем); «нет входной двери квартиры» → звонок; обрезанный список («…») → звонок',
@@ -89,7 +87,7 @@ for nm, ovx in (('14 %', {'на_линии': 0.9, 'лишнее_м': 1, 'сте�
     rr = S.finish({'класс': 'с подписями'}, [], [], 'легло', R_ON, ov=ovx)
     check('W9 ниже порога «%s» — звонка нет' % nm, rr['звонки'] == [], rr['исход'][:80])
 
-check('S1 по умолчанию (принятый набор): walls_fail.mode=on, demote_to_info ВЫКЛ, p3_loggia_soft ВЫКЛ', S.RULES['walls_fail'].get('mode') == 'on' and S.RULES["demote_to_info"].get("enabled") is False and S.RULES["p3_loggia_soft"].get('enabled') is False)
+check('S1 по умолчанию (принятый набор): walls_fail.mode=on, demote_to_info нет в правилах, p3_loggia_soft и p2_few_labels ВЫКЛ', S.RULES['walls_fail'].get('mode') == 'on' and 'demote_to_info' not in S.RULES and S.RULES["p3_loggia_soft"].get('enabled') is False and (S.RULES.get('p2_few_labels') or {}).get('enabled') is False)
 
 bad_n = sum(1 for _, ok in RES if not ok)
 print('\nИТОГ: %d проверок, красных %d' % (len(RES), bad_n))

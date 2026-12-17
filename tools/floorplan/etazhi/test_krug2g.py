@@ -32,7 +32,6 @@ def check(name, ok, info=''):
 
 def rules(on=False, feature=None, of_on=True):
     r = copy.deepcopy(S.RULES)
-    r['demote_to_info']['enabled'] = False
     r['p3_loggia_soft']['enabled'] = False
     r['walls_fail']['mode'] = 'off'
     r['overlay_fail']['enabled'] = of_on

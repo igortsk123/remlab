@@ -898,38 +898,21 @@ def p3_only_loggia(reason, cfg):
     return bool(items) and bool(kw) and all(any(k in it.lower() for k in kw) for it in items)
 
 
-def clean_overlay(overlay, ov, cfg):
-    """T-ЦП круг 3 (Fable otvet-35 § 5): наложение ЧИСТОЕ — статус из clean_statuses («легло»), «на линии» ≥ clean_line_min (0,75), доля выдуманных стен (по длине, walls.csv) < clean_fab_max (5 %).
-    Нет числа «на линии» или списка стен (ov без «стены») — НЕ чистое: звонок остаётся (осторожно, как у «Ст»)."""
-    if overlay not in (cfg.get('clean_statuses') or ['легло']):
-        return False
-    line = (ov or {}).get('на_линии')
-    walls = (ov or {}).get('стены')
-    if not isinstance(line, (int, float)) or line < cfg.get('clean_line_min', 0.75) or walls is None:
-        return False
-    tot = sum(w['длина_px'] for w in walls)
-    fab = sum(w['длина_px'] for w in walls if w['класс'] == 'выдуманная')
-    return (fab / tot if tot else 0.0) < cfg.get('clean_fab_max', 0.05)
-
 
 def split_features(all_f, model, overlay, rules=None, ov=None):
     """ОДНО место разбора «жёсткий звонок / справка» (guard и тест регресса по сохранённым ответам). all_f — [(имя, причина, p)] провалившихся признаков листа.
-    Жёсткие — по модели ответа (storozh_rules.json: hard_by_model, П4 по p4.mode); ворота наложения (overlay_gate) гасят П1–П3 в справку; T-171 задача 3: demote_to_info — признаки в справку
-    (П7с: по делу 2 из 7), p3_loggia_soft — П3 в справку, если без входа только лоджии/балконы. Правила выключены — разбор прежний (порядок справки тот же)."""
+    Жёсткие — по модели ответа (storozh_rules.json: hard_by_model, П4 по p4.mode); ворота наложения (overlay_gate) гасят П1–П3 в справку; p3_loggia_soft — П3 в справку, если без входа только лоджии/балконы.
+    Правила выключены — разбор прежний (порядок справки тот же). Перевод жёстких признаков в справку на чистом наложении (demote_to_info, П7с) снят 17.12 (Z26): экзамен rab-3 28.11 «не прошёл»."""
     R = rules or RULES
     hard = set(R['hard_by_model'].get(model) or R['hard_by_model']['other'])
     if R['p4']['mode'] == 'hard':
         hard.add('П4')
     gate = R.get('overlay_gate') or {}
     gated = overlay is not None and overlay not in (gate.get('pass_status') or ['легло'])
-    dem = R.get('demote_to_info') or {}
-    soft = set(dem.get('features', [])) if dem.get('enabled') else set()
-    if soft and dem.get('clean_only') and not clean_overlay(overlay, ov, dem):         # T-ЦП круг 3: в справку только при чистом наложении, иначе звонок остаётся
-        soft = set()
     p3s = R.get('p3_loggia_soft') or {}
     bad, info, info_g = [], [], []
     for n, r, _ in all_f:
-        h = n in hard and n not in soft and not (n == 'П3' and p3s.get('enabled') and p3_only_loggia(r, p3s))
+        h = n in hard and not (n == 'П3' and p3s.get('enabled') and p3_only_loggia(r, p3s))
         if not h:
             info.append((n, r))
         elif gated and n in gate.get('features', []):
