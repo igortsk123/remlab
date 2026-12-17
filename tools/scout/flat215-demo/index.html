@@ -3502,7 +3502,8 @@ function troBarKak(n){
     :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
   if(z44Tab()==='a')return z44AutoBar(EN);   // Z44 К6: таб «Автоматом» — рамки (К7), кнопок ручной правки здесь нет
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>+ ${{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
-  return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${z44TabyOn()?z44TopHtml('m',EN):''}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+  const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
+  return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+
     (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>═ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
@@ -4055,9 +4056,9 @@ async function troSave(){
     }
     for(const cut of cuts){                                               // К9: новые стены — разрез комнаты (черновик: родитель — большая часть, вторая — новая комната); линия — в исходных координатах листа
       if(err)break;
-      const pnl=cut.panel;
-      const {r,j}=await tcfPost('room-edit',{k:trKey(), request_id:cut.req, room:cut.of, name:trRoomTitle(cut.of), w_cm:Math.max(50,Math.min(5000,Math.round(cut.w))), d_cm:Math.max(50,Math.min(5000,Math.round(cut.dd))), draft:true,
-        split:{line:[tcfUnmap(pnl,troNwPt(cut,0)),tcfUnmap(pnl,troNwPt(cut,1))], names:[trRoomTitle(cut.of), cut.name]}});
+      const pnl=cut.panel, pr=((troNwBase(pnl)||{}).rooms||[]).find(r=>r&&r.id===cut.of), nmA=trRoomTitle(cut.of)||(pr&&pr.name)||(TR_EN()?'Room':'Комната');   // имя родителя — как на плане; нет названия — общее
+      const {r,j}=await tcfPost('room-edit',{k:trKey(), request_id:cut.req, room:cut.of, name:nmA, w_cm:Math.max(50,Math.min(5000,Math.round(cut.w))), d_cm:Math.max(50,Math.min(5000,Math.round(cut.dd))), draft:true,
+        split:{line:[tcfUnmap(pnl,troNwPt(cut,0)),tcfUnmap(pnl,troNwPt(cut,1))], names:[nmA, cut.name]}});
       if(!r){err='offline'; break;}
       if(r.status===200&&j.ok){TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
       if(r.status===202){queued=true; TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
