@@ -47,11 +47,12 @@ const effOf = (r: Row): DorabotkaEff => dorabotkaEff(r.reshenie, r.rebuild_statu
 const statusOf = (all: Row[], version: number): TrialDorabotkaStatus => dorabotkaStatus(all.map(effOf), version);
 
 /** Статус для страницы (`GET edits`): null — «Поправить рамкой» выключено. Только чтение. */
-export async function dorabotkaStatusFor(id: string, version: number, env: Record<string, string | undefined> = process.env): Promise<TrialDorabotkaStatus | null> {
+export async function dorabotkaStatusFor(id: string, version: number, env: Record<string, string | undefined> = process.env): Promise<(TrialDorabotkaStatus & { nekorrektna: boolean }) | null> {
   if (!dorabotkaOn(env)) return null;
   const got = await rows<Row>(sql`select d.id, d.nomer, d.request_id, d.baza_version, d.rebuild_id, d.reshenie, r.status as rebuild_status,
       r.result_version as rebuild_version from trial_dorabotki d left join trial_rebuilds r on r.id = d.rebuild_id where d.job_id = ${id} order by d.nomer`);
-  return statusOf(got, version);
+  const [nek] = await rows<{ x: number }>(sql`select 1 as x from trial_nekorrektnye where job_id = ${id}`);   // К13: после «Да» страница кнопку не показывает
+  return { ...statusOf(got, version), nekorrektna: nek !== undefined };
 }
 
 /** Для воркера (К5): что просили по строке очереди `oblast` — рамки, номер правки (папка журнала) и версия, поверх которой правим. */
