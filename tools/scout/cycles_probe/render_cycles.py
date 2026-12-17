@@ -1130,6 +1130,24 @@ def live_cam_str(spec):
     return {'pos': v[0:3], 'dir': v[3:6], 'up': v[6:9], 'vfov': v[9], 'w': v[10], 'h': v[11], 'off_y': v[12]}
 
 
+def shell_cam(cam_name):
+    """Комната с контуром: камера C1/C2 планировщика (по прямоугольнику W×D) не проходит проверку — внутри контура, стена не ближе 0,8 м, под ближней стеной
+    меньше 20 % кадра — заменяется выбором `SG.pick_view` (точка и взгляд внутри контура, максимум пола). Прошла (прямоугольник) — не трогаем. Возвращает
+    (eye, fwd) в метрах мира Blender или None. Оси: план (x, y) = Blender (x, −y)."""
+    _cs = [c for c in M['cams'] if c['name'] in ('C1', 'C2')]
+    _req = [{'name': c['name'], 'x': c['eye'][0] * 100.0, 'y': -c['eye'][1] * 100.0, 'ang': math.atan2(-c['fwd'][1], c['fwd'][0]), 'hfov': c['fov'],
+             'aspect': c['w'] / c['h']} for c in _cs]
+    _got = next((g for g in SG.fit_cams(SHELL['poly'], _req) if g['name'] == cam_name), None)
+    if not _got or not _got['moved']:
+        return None
+    _c = next(c for c in _cs if c['name'] == cam_name)
+    _pitch = Vector(_c['fwd']).normalized().z
+    _hz = math.sqrt(max(0.0, 1 - _pitch * _pitch))
+    _f = Vector((math.cos(_got['ang']) * _hz, -math.sin(_got['ang']) * _hz, _pitch))
+    print('камера по контуру:', cam_name, 'была (%.0f, %.0f) см → стала (%.0f, %.0f) см, взгляд %.0f°' % (_req[_cs.index(_c)]['x'], _req[_cs.index(_c)]['y'], _got['x'], _got['y'], math.degrees(_got['ang'])))
+    return [_got['x'] / 100.0, -_got['y'] / 100.0, _c['eye'][2]], _f
+
+
 def setup_camera(cam_name):
     """Ракурс `cam_name` целиком (поза, правила позы «Б», объектив) — глобальные cd/cam/co/right/up/fwd/pose_b обновляются."""
     global cd, pose_b, cam, co, right, up, fwd, rot, mat4, _wins
@@ -1148,6 +1166,14 @@ def setup_camera(cam_name):
         cd.update({'eye': list(_cv(_lc['pos'])), 'fwd': list(_lf), 'up': list(_lu), 'right': list(_lr),
                    'fov': math.degrees(2 * math.atan(math.tan(math.radians(_lc['vfov']) / 2) * _asp)), 'shift_y': -float(_lc.get('off_y') or 0),
                    'w': int(round(_lc['w'] * a.live_scale)), 'h': int(round(_lc['h'] * a.live_scale))})
+        if SHELL and not SG.inside(SHELL['poly'], cd['eye'][0] * 100.0, -cd['eye'][1] * 100.0):
+            # глаз «как на экране» вне контура (в вырезе у вогнутого угла) — стена вплотную к объективу; кадр из точки внутри комнаты. Внутри контура — как на экране.
+            _p = SG.pick_view(SHELL['poly'], cd['fov'], cd['w'] / cd['h'])
+            if _p:
+                _f = Vector((math.cos(_p[2]), -math.sin(_p[2]), 0.0))
+                _r = _f.cross(Vector((0.0, 0.0, 1.0))).normalized()
+                cd.update({'eye': [_p[0] / 100.0, -_p[1] / 100.0, cd['eye'][2]], 'fwd': list(_f), 'right': list(_r), 'up': list(_r.cross(_f))})
+                print('глаз живой камеры вне контура — камера по контуру: (%.0f, %.0f) см, взгляд %.0f°' % (_p[0], _p[1], math.degrees(_p[2])))
         print('камера живой 3D:', [round(x, 3) for x in cd['eye']], 'взгляд', [round(x, 3) for x in cd['fwd']], 'угол по горизонтали', round(cd['fov'], 1), 'кадр', cd['w'], 'x', cd['h'])
     elif a.eye and a.aim:
         # явный ракурс (метры, оси Blender: x вправо, y = −план_y): глаз и точка, куда смотрим; взгляд горизонтальный
@@ -1172,6 +1198,11 @@ def setup_camera(cam_name):
         # пол добирает сдвиг объектива вниз 0,15 доли высоты; правила долей — ниже (низкий глаз при малом поле пола, чистый передний план).
         # `--pose-mode demo` — старое поведение (поза витрины как есть).
         pose_b = a.pose_mode == 'b' and not a.eye
+        _sc = shell_cam(cam_name) if SHELL and cam_name in ('C1', 'C2') else None
+        if _sc:
+            _f = _sc[1].normalized()
+            _r = _f.cross(Vector((0.0, 0.0, 1.0))).normalized()
+            cd.update({'eye': list(_sc[0]), 'fwd': list(_f), 'right': list(_r), 'up': list(_r.cross(_f))})
         _h = a.cam_h if a.cam_h > 0 else (1.35 if pose_b else 0.0)
         if _h > 0:
             cd['eye'] = [cd['eye'][0], cd['eye'][1], _h]

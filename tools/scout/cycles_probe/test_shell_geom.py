@@ -3,6 +3,7 @@
 `rooms[0].shell` (его считает `lib/viewer3d/scene-export-shell.ts`; образец — `tests/fixtures/shell-l-room.json`, Г-образная комната 500×400 с вырезом
 200×200 и дверью на внутреннем ребре). Без bpy. Запуск: `python tools/scout/cycles_probe/test_shell_geom.py`."""
 import json
+import math
 import os
 import sys
 
@@ -47,6 +48,38 @@ ok('у двери у вогнутого угла «коридор» не рис�
 south = {**SHELL['walls'][0], 'cuts': []}
 card = SG.hall_card(SHELL, south, {'kind': 'door', 'u0': 200.0, 'u1': 290.0, 'bottom': 0.0, 'top': 205.0})
 ok('у двери на наружной стене «коридор» — за стеной, на 90 см', card is not None and all(abs(p[2] + 89) < 1e-6 for p in card))
+
+# ---- камера по контуру (директор 17.12: кадры bylo-stalo-cpu2/3 — стена выреза вплотную на 50–60 % кадра) ----
+# прихожая e089 (hall-1, Г-образная 500×454): контур от угла комнаты; камеры планировщика — по прямоугольнику, как demo_cams: углы с отступом 25 см
+HALL = [(0, 0), (500, 0), (500, 454), (408, 454), (408, 375), (362, 375), (362, 207), (0, 207)]
+RECT = [(0, 0), (500, 0), (500, 454), (0, 454)]
+
+
+def planner_cams(W, D, aspect, hfov=72.0):
+    return [{'name': 'C1', 'x': W - 25.0, 'y': D - 25.0, 'ang': math.atan2(25 - (D - 25), 25 - (W - 25)), 'hfov': hfov, 'aspect': aspect},
+            {'name': 'C2', 'x': 25.0, 'y': 25.0, 'ang': math.atan2((D - 25) - 25, (W - 25) - 25), 'hfov': hfov, 'aspect': aspect}]
+
+
+for asp in (1.5, 3.0):
+    for poly, W, D, nm in ((HALL, 500, 454, 'e089 Г-образная'), (RECT, 500, 454, 'прямоугольная')):
+        got = SG.fit_cams(poly, planner_cams(W, D, asp))
+        for g in got:
+            s = SG.view_stats(poly, g['x'], g['y'], g['ang'], g['hfov'], g['aspect'])
+            ok(f'{nm}, кадр {asp}, {g["name"]}: камера внутри контура', SG.inside(poly, g['x'], g['y']))
+            ok(f'{nm}, кадр {asp}, {g["name"]}: ни одна стена в кадре ближе 0,8 м ({s["min_d"]:.0f} см)', s['min_d'] >= SG.MIN_WALL_CM)
+            ok(f'{nm}, кадр {asp}, {g["name"]}: под ближней стеной меньше 20 % кадра ({s["near_share"] * 100:.0f} %)', s['near_share'] < SG.NEAR_SHARE_MAX)
+        if poly is RECT:
+            ok(f'прямоугольная, кадр {asp}: камеры не тронуты (кадр как было)', all(not g['moved'] for g in got))
+        else:
+            ok(f'e089, кадр {asp}: камера планировщика (угол (475, 429), стена 67 см, 67 % кадра) заменена', all(g['moved'] for g in got))
+            was = SG.view_stats(poly, 475, 429, planner_cams(500, 454, asp)[0]['ang'], 72.0, asp)
+            ok(f'e089, кадр {asp}: сторож ловит прежнюю камеру (было {was["near_share"] * 100:.0f} % под стеной, {was["min_d"]:.0f} см)', not SG.cam_ok(poly, 475, 429, planner_cams(500, 454, asp)[0]['ang'], 72.0, asp))
+        a1, a2 = got[0], got[1]
+        ok(f'{nm}, кадр {asp}: два кадра — разные (точки не ближе 2 м или взгляд ≥ 60°)', math.hypot(a1['x'] - a2['x'], a1['y'] - a2['y']) >= 200 or abs((a1['ang'] - a2['ang'] + math.pi) % (2 * math.pi) - math.pi) >= math.radians(60))
+
+# сторож не пропускает камеру в вырезе и камеру вплотную к стене
+ok('камера снаружи контура (в вырезе) не проходит', not SG.cam_ok(HALL, 200, 400, 0.0, 72.0, 1.5))
+ok('камера в 40 см от стены, глядящая в неё, не проходит', not SG.cam_ok(RECT, 250, 40, math.radians(270), 72.0, 1.5))
 
 print('FAIL: %d' % len(BAD) if BAD else 'PASS')
 sys.exit(1 if BAD else 0)
