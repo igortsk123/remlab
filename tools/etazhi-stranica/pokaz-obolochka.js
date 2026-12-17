@@ -102,8 +102,16 @@ function podskazkaUbrat() { S.podsk = false; $('podsk').hidden = true; }
 function podskazkaMesto() {                               // над кнопкой, где бы она ни стояла (шторка ездит)
   const p = $('podsk'); if (p.hidden) return;
   const r = $('snap').getBoundingClientRect();
-  p.style.bottom = Math.max(8, innerHeight - r.top + 14) + 'px';
+  let niz = Math.max(8, innerHeight - r.top + 14);
   const sered = r.left + r.width / 2, sleva = Math.max(10, Math.min(sered - p.offsetWidth / 2, innerWidth - p.offsetWidth - 10));
+  // на телефоне 📷 стоит ниже ряда «комната · стиль» и подсказка над ним ложилась на этот ряд (Z28, директор 17.12): если закрывает — поднимаем над рядом,
+  // а стрелку тянем линией до кнопки. На ПК 📷 в самом ряду, подсказка и так над ним — условие не срабатывает.
+  const ryad = document.querySelector('.bottom'), rb = ryad && !ryad.hidden ? ryad.getBoundingClientRect() : null;
+  const bokom = rb && rb.height > 0 && sleva < rb.right && sleva + p.offsetWidth > rb.left && innerHeight - niz > rb.top - 4 && innerHeight - niz - p.offsetHeight < rb.bottom + 4;
+  if (bokom) niz = Math.max(8, innerHeight - rb.top + 10);
+  p.classList.toggle('vyshe', !!bokom);
+  p.style.setProperty('--tyaga', bokom ? Math.max(0, Math.round(r.top - (innerHeight - niz) - 16)) + 'px' : '0px');
+  p.style.bottom = niz + 'px';
   p.style.left = Math.round(sleva) + 'px';
   p.style.setProperty('--strela', Math.round(Math.min(Math.max(sered - sleva, 16), p.offsetWidth - 16)) + 'px');
   requestAnimationFrame(podskazkaMesto);
