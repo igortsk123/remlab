@@ -54,3 +54,5 @@ tools/scout/rules/try-proverka-gpt.json
 # Убраны кодом в Z26 п.20/п.23 (р3, 9cd0b39cc, 17.12) — ссылки исторические:
 tools/ops/quiz-colour-audit.mjs
 tools/scout/rules/try-ramka.json
+# Убран в Z26 п.39 (р3, b39e613c3, 17.12) — ссылка историческая:
+tools/floorplan/try_uluchshatel.py
