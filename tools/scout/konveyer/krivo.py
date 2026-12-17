@@ -97,12 +97,21 @@ def zamer(V, F, R: dict | None = None, fasad: bool = True) -> dict:
     u, dolya = VK.vverh(V, F)
     gor, gor_dolya = _grani(V, F)
     plan = _koroben_yaw(V)[0]
+    verh, verh_dolya = VK.verh_naklon(V, F)
     d = {'opora_grad': None if opora is None else round(opora, 2), 'korpus_grad': round(math.degrees(math.acos(min(1.0, float(u[1])))), 2),
          'korpus_dolya': round(float(dolya), 2), 'grani_grad': None if gor is None else round(gor, 2), 'grani_dolya': round(gor_dolya, 2),
-         'plan_grad': None if plan is None else round(float(plan), 1)}
+         'plan_grad': None if plan is None else round(float(plan), 1),
+         'verh_grad': None if verh is None else round(verh, 2), 'verh_dolya': round(verh_dolya, 2)}
     if fasad and plan is not None and abs(plan) > R['fasad_max_grad']:        # подгонка зеркала дорогая — только когда план уже показывает поворот
         d['zerkalo_grad'] = round(_povorot_zerkala(V, F), 1)
     return d
+
+
+def stenki_naklonenny(d: dict, R: dict) -> bool:
+    """Вертикаль «корпуса» отклонена, но ровные крышка/сиденье этому не вторят — наклонены сами стенки (спинка стула по конструкции), а не корпус целиком
+    (стул 112923:10702580113764019108: сиденье 0,04°, спинка 9°, замер «корпус 4,2°» был ложным). Нет замера верхних плоскостей — не снимаем (прежнее поведение)."""
+    vd, vg = d.get('verh_dolya'), d.get('verh_grad')
+    return vd is not None and vg is not None and vd >= R['korpus_verh_dolya_ot'] and vg <= R['korpus_verh_max_grad']
 
 
 def prichiny(d: dict, R: dict | None = None) -> list[str]:
@@ -113,7 +122,7 @@ def prichiny(d: dict, R: dict | None = None) -> list[str]:
     out = []
     if (d.get('opora_grad') or 0) > R['opora_max_grad']:
         out.append(f'низ не на полу ({d["opora_grad"]:.1f}°)')
-    if (d.get('korpus_grad') or 0) > R['korpus_max_grad'] and (d.get('korpus_dolya') or 0) >= R['korpus_dolya_ot']:
+    if (d.get('korpus_grad') or 0) > R['korpus_max_grad'] and (d.get('korpus_dolya') or 0) >= R['korpus_dolya_ot'] and not stenki_naklonenny(d, R):
         out.append(f'корпус наклонён ({d["korpus_grad"]:.1f}°)')
     if (d.get('grani_grad') or 0) > R['grani_max_grad'] and (d.get('grani_dolya') or 0) >= R['grani_dolya_ot']:
         out.append(f'горизонтальные грани под углом ({d["grani_grad"]:.1f}°)')
@@ -136,7 +145,7 @@ def dovorot(V, F, R: dict | None = None) -> np.ndarray:
     def ugly(M):
         d = zamer(V @ M.T, F, R, fasad=False)
         return (d['opora_grad'] or 0.0,
-                d['korpus_grad'] if d['korpus_dolya'] >= R['korpus_dolya_ot'] else 0.0,
+                d['korpus_grad'] if d['korpus_dolya'] >= R['korpus_dolya_ot'] and not stenki_naklonenny(d, R) else 0.0,
                 (d['grani_grad'] or 0.0) if d['grani_dolya'] >= R['grani_dolya_ot'] else 0.0)
 
     def ochki(u):

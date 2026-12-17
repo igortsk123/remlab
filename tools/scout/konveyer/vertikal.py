@@ -49,6 +49,21 @@ def vverh(V, F):
     return u, dolya
 
 
+def verh_naklon(V, F, porog: float = 12.0):
+    """Наклон только «верхних» плоскостей (крышка, полка, сиденье — нормаль в пределах `porog`° от вертикали), без стенок. → (наклон °, доля площади); (None, 0) — таких плоскостей нет.
+    Стенки сами бывают наклонены по конструкции (спинка стула), а ровная крышка или сиденье говорят, что корпус стоит ровно."""
+    t = V[F]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    a = np.linalg.norm(n, axis=1)
+    ok = a > 0
+    n, a = n[ok] / a[ok, None], a[ok]
+    verh = np.abs(n[:, 1]) > math.cos(math.radians(porog))
+    if not verh.any():
+        return None, 0.0
+    u = np.linalg.eigh((n[verh] * a[verh, None]).T @ n[verh])[1][:, -1]
+    return math.degrees(math.acos(min(1.0, abs(float(u[1]))))), float(a[verh].sum() / a.sum())
+
+
 def naklon_grad(V, F) -> float:
     return math.degrees(math.acos(min(1.0, float(vverh(V, F)[0][1]))))
 

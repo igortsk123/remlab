@@ -26,6 +26,8 @@
   "opora_max_grad": 3.0,
   "korpus_max_grad": 3.5,
   "korpus_dolya_ot": 0.5,
+  "korpus_verh_dolya_ot": 0.15,
+  "korpus_verh_max_grad": 1.5,
   "grani_max_grad": 4.5,
   "grani_dolya_ot": 0.1,
   "fasad_max_grad": 7.0,

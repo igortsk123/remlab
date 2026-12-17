@@ -350,3 +350,37 @@ def test_upak_uzhe_dovernutuyu_dovorachivaet_snova(tmp_path, monkeypatch):
     rez = K.Rezultat('proshla', vyhod={'glb': glb})
     U._rovno(rez, tovar, None)
     assert K.sha_fayla(glb) != sha and rez.chisla['dovorot_grad'] == 9.0 and 'bez_dovorota' not in rez.chisla
+
+
+def stul_s_nakloshnoj_spinkoj(grad=9.0):
+    """Сиденье лежит ровно, спинка отклонена назад по конструкции (как у стула 112923:10702580113764019108: сиденье 0,04°, спинка 9°, замер «корпус 4,2°»)."""
+    Vs, Fs = yashchik(0.45, 0.05, 0.45, n=8)
+    Vs[:, 1] += 0.40
+    Vb, Fb = yashchik(0.45, 0.45, 0.03, n=8)
+    Vb = povernut(Vb, 0, grad)                       # наклон вокруг оси X: верх спинки уходит назад
+    Vb[:, 2] -= 0.24
+    Vb[:, 1] += 0.45
+    return np.vstack([Vs, Vb]), np.vstack([Fs, Fb + len(Vs)])
+
+
+def test_stul_s_naklonennoj_spinkoj_ne_krivoj():
+    """Ложное «корпус наклонён»: вертикаль корпуса брала спинку, а ровное сиденье её не поддерживало → не «криво»."""
+    V, Fc = stul_s_nakloshnoj_spinkoj()
+    d = KR.zamer(V, Fc)
+    assert d['korpus_grad'] > 3.5 and d['korpus_dolya'] >= 0.5          # старый замер видит «наклон корпуса»
+    assert d['verh_grad'] <= 1.5 and d['verh_dolya'] >= 0.15            # а сиденье стоит ровно
+    assert KR.stenki_naklonenny(d, KR.pravila()) and KR.prichiny(d) == []
+    assert np.allclose(KR.dovorot(V, Fc), np.eye(3))                    # и не доворачивается: сиденье не кренить
+
+
+def test_nakloshnnyj_korpus_s_naklonnoj_kryshkoj_po_prezhnemu_krivoj():
+    """Охрана от обратной ошибки: у кривого шкафа наклонена и крышка — стенки не оправдание."""
+    V, Fc = yashchik()
+    d = KR.zamer(povernut(V, 2, 6.0), Fc)
+    assert d['verh_grad'] > 1.5 and not KR.stenki_naklonenny(d, KR.pravila())
+    assert 'корпус наклонён' in ' '.join(KR.prichiny(d))
+
+
+def test_net_zamera_verha_prezhnee_povedenie():
+    d = {'korpus_grad': 6.0, 'korpus_dolya': 0.9}
+    assert not KR.stenki_naklonenny(d, KR.pravila()) and KR.prichiny(d) == ['корпус наклонён (6.0°)']
