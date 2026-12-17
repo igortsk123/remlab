@@ -103,7 +103,9 @@ with tempfile.TemporaryDirectory() as d:
     be.src = os.path.join(d, 'src')
     be._sh = lambda cmd, what, **kw: calls.append(' '.join(cmd))
     be._install()
-ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend().ref == W.COMFY_REF and len(calls) == 2 and W.COMFY_REF in calls[0], calls)
+ok('режим comfy ставит прежний ComfyUI (COMFY_REF v0.46.0) при старте', W.COMFY_REF == 'a277b5bf213e8a44fa34817b7770b54f86ef4cea' and W.ComfyBackend().ref == W.COMFY_REF and len(calls) == 3 and W.COMFY_REF in calls[0], calls)   # curl (с повтором, в файл, e148bce03) → распаковка → pip: ставится ComfyUI этого коммита
+ok('исходники ComfyUI: curl в файл с 3 повторами, после целого файла — tar, потом pip', calls[0].startswith('curl ') and '--retry 3' in calls[0] and ' -o ' in calls[0] and '|' not in calls[0]
+   and calls[1].startswith('tar xzf ') and calls[0].split(' -o ')[1].split()[0] in calls[1] and ' -m pip install ' in calls[2], calls)
 os.environ['PIXTEX_COMFY_REF'] = W.COMFY_D3D_REF
 ok('PIXTEX_COMFY_REF переносит режим comfy на другой коммит', W.ComfyBackend().ref == W.COMFY_D3D_REF)
 baked, W.comfy_baked = W.comfy_baked, lambda src=None: True          # образ по рецепту: ComfyUI коммита COMFY_REF уже внутри
@@ -114,7 +116,7 @@ try:
         be.src = os.path.join(d, 'src')
         be._sh = lambda cmd, what, **kw: calls.append(' '.join(cmd))
         be._install()
-    ok('образ по рецепту + другой PIXTEX_COMFY_REF → код образа не берём, ставим заданный коммит', be.src != W.COMFY_SRC and len(calls) == 2 and W.COMFY_D3D_REF in calls[0], (be.src, calls))
+    ok('образ по рецепту + другой PIXTEX_COMFY_REF → код образа не берём, ставим заданный коммит', be.src != W.COMFY_SRC and len(calls) == 3 and W.COMFY_D3D_REF in calls[0] and W.COMFY_REF not in calls[0], (be.src, calls))
     del os.environ['PIXTEX_COMFY_REF']
     calls.clear()
     be._install()
