@@ -285,9 +285,19 @@ for (const pr of VIEWS) {
       }).map(({ b }) => b);
     });
     expect(boxes.filter((x) => /Уйдёт/.test(x.txt)).length).toBe(1);
+    // подписи вопроса — только внутри удаляемой комнаты (не в соседней и не на стене)
+    const out = await page.evaluate(() => {
+      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+      const room = (svg.querySelector("[data-tr-room-sel]") as Element).getBoundingClientRect();
+      return [...svg.querySelectorAll("[data-tr-op-ovl] text")].map((el) => ({ el, r: el.getBoundingClientRect() }))
+        .filter(({ el }) => /Уйдёт|Остаётся/.test(el.textContent || ""))
+        .filter(({ r }) => r.left < room.left - 1 || r.right > room.right + 1 || r.top < room.top - 1 || r.bottom > room.bottom + 1)
+        .map(({ el }) => el.textContent);
+    });
+    expect(out, "подписи вопроса вышли за пределы удаляемой комнаты").toEqual([]);
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i]!, b = boxes[j]!;
-      expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b, `«${a.txt}» налезает на «${b.txt}»`).toBe(true);
+      expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b, `«${a.txt}» налезает на «${b.txt}» ${JSON.stringify([a,b])}`).toBe(true);
     }
     await shot("2-vopros");
     await page.locator('[data-tr-op="delyes"]').first().click();
