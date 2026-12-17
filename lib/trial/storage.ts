@@ -77,13 +77,15 @@ export async function openPreview(dir: string, name: string | null): Promise<{ h
 /** Плоский план Этажей (plan.v1, кнопка «Посмотреть в 3D» на странице итога Э4): `<id>.plan.json` рядом с превью. Колонки в базе нет —
  *  есть файл, есть кнопка; уходит вместе с результатом (`retention.ts`). С4: `<id>.plan-orig.json` — план агента как прочитан (правки окон
  *  и дверей владельца воркер каждый раз кладёт на него), `<id>.plan.json` — текущий для 3D. */
-export const PLAN_NAME_RE = /^[A-Za-z0-9_-]{22}\.plan(?:-orig)?\.json$/;
+export const PLAN_NAME_RE = /^[A-Za-z0-9_-]{22}\.plan(?:-orig|\.v[1-9][0-9]{0,5})?\.json$/;
 export const planName = (id: string, orig = false) => `${id}.plan${orig ? "-orig" : ""}.json`;
-/** id задания по имени файла плана (`<id>.plan.json` / `<id>.plan-orig.json`). */
+/** Z44: `<id>.plan.v<N>.json` — план версии N после доработки рамкой (до решения человека; «Принять» переносит его в текущий и исходный). */
+export const planVersionName = (id: string, version: number) => `${id}.plan.v${version}.json`;
+/** id задания по имени файла плана (`<id>.plan.json` / `<id>.plan-orig.json` / `<id>.plan.v<N>.json`). */
 export const planIdOf = (name: string): string => name.slice(0, 22);
 
-export function planPath(dir: string, id: string, orig = false): string | null {
-  const name = planName(id, orig);
+export function planPath(dir: string, id: string, orig: boolean | number = false): string | null {
+  const name = typeof orig === "number" ? planVersionName(id, orig) : planName(id, orig);
   if (!PLAN_NAME_RE.test(name)) return null;
   const base = path.resolve(dir);
   const full = path.resolve(base, name);
@@ -91,7 +93,7 @@ export function planPath(dir: string, id: string, orig = false): string | null {
 }
 
 /** Записать план подменой (читатель не видит половину файла). */
-export async function writePlan(dir: string, id: string, text: string, orig = false): Promise<void> {
+export async function writePlan(dir: string, id: string, text: string, orig: boolean | number = false): Promise<void> {
   const full = planPath(dir, id, orig);
   if (!full) throw new Error("bad plan name");
   await fs.mkdir(path.dirname(full), { recursive: true });
@@ -101,7 +103,7 @@ export async function writePlan(dir: string, id: string, text: string, orig = fa
 }
 
 /** Открыть план на чтение — как `openInput` (без симлинков, только обычный файл). */
-export async function openPlan(dir: string, id: string, orig = false): Promise<{ handle: fs.FileHandle; size: number } | null> {
+export async function openPlan(dir: string, id: string, orig: boolean | number = false): Promise<{ handle: fs.FileHandle; size: number } | null> {
   return openRegular(planPath(dir, id, orig));
 }
 

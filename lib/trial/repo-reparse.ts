@@ -10,7 +10,7 @@ import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
 import { validId } from "@/lib/trial/http";
-import { q } from "@/lib/trial/repo-rebuild";
+import { q, type Tx } from "@/lib/trial/repo-rebuild";
 import { reissueSource, type ReissueSource } from "@/lib/trial/repo-reissue";
 import { jsonOf, rows } from "@/lib/trial/sql";
 
@@ -20,6 +20,15 @@ export type ReparseAsk =
 
 type JobRow = { status: string; bundle_version: number; past_term: boolean; has_source: boolean };
 const no = (status: number, error: string): ReparseAsk => ({ ok: false, status, error });
+
+/** Z44: у задания принята доработка рамкой (`trial_dorabotki.reshenie = 'prinyato'`). «Перечитать» ставит план заново с исходного листа — принятая доработка
+ *  пропала бы молча, поэтому после неё перечитывание закрыто. Таблица приходит куском К4 (`058`): пока её нет — доработок нет. */
+export async function dorabotkaPrinyata(tx: Tx, jobId: string): Promise<boolean> {
+  const [t] = await q<{ ok: boolean }>(tx, sql`select to_regclass('trial_dorabotki') is not null as ok`);
+  if (!t?.ok) return false;
+  const [r] = await q<{ n: number }>(tx, sql`select count(*)::int as n from trial_dorabotki where job_id = ${jobId} and reshenie = 'prinyato'`);
+  return (r?.n ?? 0) > 0;
+}
 
 export async function askReparse(jobId: string, requestId: string): Promise<ReparseAsk> {
   if (!validId(jobId)) return no(404, "not_found");
@@ -33,6 +42,7 @@ export async function askReparse(jobId: string, requestId: string): Promise<Repa
     if (same) return { ok: true, repeated: true, rebuild: same };
     if (job.status !== "done" || job.bundle_version < 1) return no(409, "not_ready");
     if (!job.has_source) return no(410, "source_gone");
+    if (await dorabotkaPrinyata(tx, jobId)) return no(409, "dorabotka_prinyata");
     const [active] = await q<{ id: string }>(tx, sql`select id from trial_rebuilds where job_id = ${jobId} and status in ('queued', 'running')`);
     if (active) return no(409, "busy");
     const rid = randomToken();

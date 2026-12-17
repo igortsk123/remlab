@@ -810,8 +810,9 @@ export const trialPlanIn = z.object({ id: z.string().min(1).max(64), plan: trial
 /** «Сохранить» владельца: все правки одной панели плана разом. */
 export const trialOwnerOpeningEditIn = trialOpeningEditIn.omit({ k: true, draft: true });
 export type TrialOwnerOpeningEditIn = z.infer<typeof trialOwnerOpeningEditIn>;
-/** План от воркера с меткой «с правками С4»: сервер меняет только текущий план для 3D, исходный (правки ложатся на него) остаётся. */
-export const trialPlanUploadIn = trialPlanIn.extend({ edited: z.literal(true).optional() });
+/** План от воркера с меткой «с правками С4»: сервер меняет только текущий план для 3D, исходный (правки ложатся на него) остаётся.
+ *  Z44: `version` — план версии после доработки рамкой: отдельный файл, текущий и исходный не трогает до «Принять». */
+export const trialPlanUploadIn = trialPlanIn.extend({ edited: z.literal(true).optional(), version: z.number().int().min(1).max(999_999).optional() });
 const ptCm = z.tuple([z.number().finite(), z.number().finite()]);
 /** Панель плана для страницы: комнаты (id страницы, id плана, контур по осям стен, площадь из плана), стены плана (ось a→b, толщина, наружная) —
  *  на них же воркер кладёт проём в план для 3D (`plan_edits.py`), проёмы с ключами правки. Всё в см листа результата. */

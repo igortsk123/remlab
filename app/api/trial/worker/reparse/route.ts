@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 // «Перечитать планировку» готового тура (оператор, план trial-reparse-01; T-20261111-02; `lib/trial/repo-reparse.ts`). Только ключ воркера.
 // POST {jobId, requestId} → 202 строка очереди `reparse` (повтор `requestId` — та же). 404 нет тура · 410 `expired` / `source_gone`
-// (исходного листа уже нет) · 409 `not_ready` / `busy` (идёт другая пересборка). GET ?id=<id пересборки> — её исход для скрипта оператора.
+// (исходного листа уже нет) · 409 `not_ready` / `busy` (идёт другая пересборка) / `dorabotka_prinyata` (Z44: принята доработка рамкой — перечитывание закрыто). GET ?id=<id пересборки> — её исход для скрипта оператора.
 export async function POST(req: Request): Promise<Response> {
   const denied = workerGuard(req);
   if (denied) return denied;

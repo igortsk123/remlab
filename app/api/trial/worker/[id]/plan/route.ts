@@ -1,7 +1,7 @@
 import { TRIAL_PLAN_MAX, trialPlanUploadIn } from "@/contracts/trial";
 import { workerGuard } from "@/lib/trial/auth";
 import { fail, parseBody, trialJson, validId } from "@/lib/trial/http";
-import { readOrigPlanText, savePlan } from "@/lib/trial/repo-plan";
+import { readOrigPlanText, savePlan, savePlanVersion } from "@/lib/trial/repo-plan";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!validId(id) || body.id !== id) return fail(404, "not_found");
   const text = JSON.stringify(body.plan);
   if (text.length > TRIAL_PLAN_MAX) return fail(413, "too_large");
-  const r = await savePlan(id, text, undefined, body.edited === true);
+  const r = body.version !== undefined ? await savePlanVersion(id, body.version, text) : await savePlan(id, text, undefined, body.edited === true);
   if (!r.ok) return fail(r.error === "not_found" ? 404 : 410, r.error);
   return trialJson({ ok: true });
 }

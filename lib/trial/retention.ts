@@ -10,7 +10,7 @@ import type { db } from "@/lib/db";
 import { TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir, trialFileHours, trialKeepSourceForTour, trialResultDays } from "@/lib/trial/config";
 import { removeBundles } from "@/lib/trial/bundle";
 import { notWaiting, terminalSet } from "@/lib/trial/sql";
-import { INPUT_NAME_RE, PLAN_NAME_RE, PREVIEW_NAME_RE, planIdOf, planName, planPath, previewName, previewPath, removeInput } from "@/lib/trial/storage";
+import { INPUT_NAME_RE, PLAN_NAME_RE, PREVIEW_NAME_RE, planIdOf, planPath, previewName, previewPath, removeInput } from "@/lib/trial/storage";
 import { TOKEN_RE } from "@/lib/token";
 
 // Улучшатель плохих фото убран (17.12.2026), но на томе и в `trial_jobs.uluchsh_path` (051) могли остаться старые `<id>.uluchsh.webp`: уборка их ведёт по-прежнему.
@@ -58,7 +58,8 @@ async function orphans(tx: Tx, now: Date, dir: string): Promise<number> {
   const planIds = [...new Set(old.filter((n) => PLAN_NAME_RE.test(n)).map(planIdOf))];
   if (planIds.length) {
     const alive = await q<{ id: string }>(tx, sql`select id from trial_jobs where status <> 'expired' and id in (${sql.join(planIds.map((i) => sql`${i}`), sql`, `)})`);
-    for (const r of alive) for (const o of [false, true]) known.add(planName(r.id, o));
+    const live = new Set(alive.map((r) => r.id));
+    for (const n of old) if (PLAN_NAME_RE.test(n) && live.has(planIdOf(n))) known.add(n);   // и файлы версий доработки (`<id>.plan.v<N>.json`, Z44)
   }
   let n = 0;
   for (const name of old) {
@@ -111,6 +112,9 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
     for (const o of [false, true]) {
       const pl = planPath(dir, r.id, o);
       if (pl) await rm(pl, { force: true }).catch(() => undefined);
+    }
+    for (const n of await fs.readdir(dir).catch(() => [] as string[])) {   // планы версий доработки (Z44)
+      if (n.startsWith(`${r.id}.plan.v`) && PLAN_NAME_RE.test(n)) await rm(path.join(dir, n), { force: true }).catch(() => undefined);
     }
   }
   const tomb = await q<{ id: string }>(tx, sql`delete from trial_jobs where status = 'expired'
