@@ -1680,7 +1680,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 @media(max-width:700px){.tr-pd .trp-l{display:none}.tr-pd .trp-lb{flex:1 1 100%;text-align:center;margin:0 0 2px}.tr-pd .p{flex:1}.tr-pd .p.cta{flex:1.6}
   .pg-two>.tr-pd{position:sticky;bottom:0;z-index:var(--z-sticky);margin-top:10px;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07);background:var(--surface,#fff)}}
 .tr-ob .br{display:none}
-@media(max-width:700px){.tr-ob .br{display:block;flex-basis:100%;height:0}.tr-ob .sep{display:none}}
+@media(max-width:700px){.tr-ob .sep{display:none}}   /* телефон: принудительного разрыва строки нет — пять кнопок «+ …» и «↶ ↷ Отмена Сохранить» сами ложатся в две строки (владелец TG 6862: «+ Стена») */
 .tr-ob .tr-wall-note{margin:0 0 8px}
 @media(max-width:700px){.tr-ob .p{min-height:36px;padding:0 8px;font-size:12.5px}.tr-ob{padding-top:8px}}
 .tr-op-wrap{position:relative;width:100%}
@@ -3583,19 +3583,19 @@ function troRestore(sn){
 }
 function troUndo(){ if(TRO.busy||!TRO.hist.length)return; TRO.redo.push(troState()); troRestore(TRO.hist.pop()); }
 function troRedo(){ if(TRO.busy||!TRO.redo.length)return; TRO.hist.push(troState()); troRestore(TRO.redo.pop()); }
-// полоса правки «как на этажах» (владелец TG 6097): Удалить | + Окно | + Дверь | + Проём | ↶ ↷ | Отмена | Сохранить (n) — одной липкой полосой снизу плана
+// полоса правки «как на этажах» (владелец TG 6097; «+ Стена» — TG 6862): Удалить | + Окно | + Дверь | + Проём | + Стена | ↶ ↷ | Отмена | Сохранить (n) — одной липкой полосой снизу плана
 function troBarKak(n){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'', op=TRO.ops[TRO.sel], pcs=TRO.wall&&TRO.wall.piece&&!TRO.wall.delta;
-  const st=op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
+  const st=op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(troAddHint(TRO.add,EN))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
     :TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`
     :troNwOn()&&(TRO.nw||TRO.nwMode)?`<b data-tr-op-info>${escHtml(troNwInfo())}</b>`
     :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
   if(z44Tab()==='a')return z44AutoBar(EN);   // Z44 К6: таб «Автоматом» — рамки (К7), кнопок ручной правки здесь нет
-  const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>+ ${{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
+  const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${k==='wall'?T('Двигать стену','Move wall'):'+ '+{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
   const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+
-    (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>═ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+`<i class="sep"></i><i class="br"></i>`+
+    (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
@@ -3701,7 +3701,7 @@ function troBarHtml(snizu){
     return tcfBarHtml(open)+troWallNote();}
   const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0)+TRG.cuts.length;
   if(trKakEtazhi())return troBarKak(n);
-  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
+  const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(troAddHint(TRO.add,EN))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, дверь или окно. Тяните за середину, чтобы сдвинуть, за концы, чтобы удлинить или укоротить.',
       'Tap a wall, door or window. Drag the middle to move it, the ends to make it longer or shorter.');
   return troWallNote(true)+`<div class="tr-op-bar" data-tr-op-bar><div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
@@ -3892,7 +3892,10 @@ function troWallAt(p,tol){
 }
 // Р6. «ДОБАВИТЬ ОКНО / ДВЕРЬ / ПРОЁМ»: три оранжевые кнопки под планом. Нажали → режим «щёлкните по стене» (стены НЕ подсвечиваем — владелец TG 6461–6464); щелчок
 // ставит проём вида кнопки стандартной ширины (дверь санузла 70, входная 90, остальные 80, окно 120, проём 80 — `trOpeningStd`) (из plan-editor.json, не шире стены), он сразу выбран и тянется; режим снят. Esc или щелчок мимо — выход
-const TRO_ADD_TXT={window:['окно','window'], door:['дверь','door'], opening:['проём','opening']};
+const TRO_ADD_TXT={window:['окно','window'], door:['дверь','door'], opening:['проём','opening'], wall:['стену','wall']};
+// подсказка режима «щёлкните по стене»: «+ Стена» — это «Двигать стену» из всплывашки (troWallStart), поэтому не «куда поставить», а «какую двигать»
+function troAddHint(k,EN){ return k==='wall'?(EN?'Click the wall to move. Esc or click away to cancel':'Щёлкните по стене, которую двигать. Esc или щелчок мимо — отмена')
+  :(EN?'Click a wall to place the ':'Щёлкните по стене, куда поставить ')+TRO_ADD_TXT[k][EN?1:0]+(EN?'. Esc or click away to cancel':'. Esc или щелчок мимо — отмена'); }
 function troAddHtml(){
   if(!(TRIAL()&&trCanEdit()&&troPanels().length))return ''; const EN=TR_EN(), off=TRO.busy?' disabled':'';
   const b=k=>`<button class="btn cta" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${EN?'Add ':'Добавить '}${TRO_ADD_TXT[k][EN?1:0]}</button>`;
@@ -3908,6 +3911,7 @@ function troAddOff(){ if(!TRO.add&&!TRO.hover)return; TRO.add=''; TRO.hover=null
 function troAddDown(svg,e,p,tol){
   const kind=TRO.add, wall=troWallAt(p,tol); TRO.add=''; TRO.hover=null;
   if(!wall){flatPlan(); return;}
+  if(kind==='wall'){TRO.pick=wall; return troKind('wall');}   // «+ Стена» = «Двигать стену» из всплывашки: стена выбрана, ручка поперёк; проёма нет
   const before=Object.keys(TRO.ops).length; TRO.pick=wall; troKind(kind);
   const ids=Object.keys(TRO.ops), id=ids.length>before?ids[ids.length-1]:null;   // отказ (стена короче двери) — проёма нет, причина в полосе
   if(!id)return;

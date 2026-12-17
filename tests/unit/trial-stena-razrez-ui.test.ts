@@ -72,7 +72,7 @@ describe("К9 · режим «Стена» на странице", () => {
     expect(load({ on: false, tro: { nw: { d: 300, ok: true } } }).troNwSel()).toBe(false);
   });
   it("страница: кнопка «Стена» первой в ряду и только за таб-флагом; отправка split в исходных координатах; сохранение закрыто у «висящей»", () => {
-    expect(html).toContain("(z44TabyOn()?`<button class=\"p\" type=\"button\" data-tr-nw aria-pressed=\"${!!TRO.nwMode}\"${off}>═ ${T('Стена','Wall')}</button>`:'')+add('window')");
+    expect(html).toContain("(z44TabyOn()?`<button class=\"p\" type=\"button\" data-tr-nw aria-pressed=\"${!!TRO.nwMode}\"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')");
     expect(html).toContain("split:{line:[tcfUnmap(pnl,troNwPt(cut,0)),tcfUnmap(pnl,troNwPt(cut,1))], names:[nmA, cut.name]}");
     expect(html).toContain("request_id:cut.req, room:cut.of");
     expect(html).toContain("data-tr-op=\"save\"${TRO.busy||!n||troNwBad()?' disabled':''}");

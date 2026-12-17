@@ -466,12 +466,16 @@ def main():
         if UV is not None:                           # v5: байты, уходящие МОДЕЛИ; __b/__d.jpg (сторож, наложение, привязка) НЕ трогаем
             imgs[sid], _m = UV.for_model(im)
             pasporta[sid] = {'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle']}
-            if _m['razmer_posle'] != _m['razmer_do'] or _m['kontrast']:
+            _ps = _m.get('plosk_svet') or {}                 # шаг «свет + штрихи» ДО увеличения (TG 6958): ostavit есть — сторож оставил исходный
+            if _m['razmer_posle'] != _m['razmer_do'] or _m['kontrast'] or 'ostavit' not in _ps:
                 open('%s/input/%s__m.jpg' % (A, sid), 'wb').write(imgs[sid])
             AG.IMG_META[_m['sha256']] = {'k': _m['k'], 'razmer_do': _m['razmer_do'], 'razmer_posle': _m['razmer_posle'], 'kontrast': 'да' if _m['kontrast'] else 'нет',
                                          'kontrast_clip': _m['clip'], 'kontrast_myagko': _m['myagko'], 'razmah': _m['razmah'], 'rms': _m['rms'],
                                          'uvelich_on': _m['uvelich_on'], 'kontrast_on': _m['kontrast_on'], 'prokhody_on': _m['prokhody_on'],
-                                         'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten')}
+                                         'p10_do': _m['p10_do'], 'p10_posle': _m['p10_posle'], 'k_pochemu': _m['k_pochemu'], 'prokhody_n': _m.get('prokhody_n'), 'shtrikh_sten': _m.get('shtrikh_sten'),
+                                         'plosk_svet': 'нет' if 'ostavit' in _ps else 'да', 'plosk_prichina': _ps.get('ostavit'), 'plosk_kuski': _ps.get('kuski'),
+                                         'plosk_dark_do': _ps.get('dark_do'), 'plosk_dark_posle': _ps.get('dark_posle'),
+                                         'plosk_skelet': _ps.get('skelet_dolya'), 'plosk_nepreryvnost': _ps.get('nepreryvnost')}
             try:                                             # нет модуля, старый kuski.py в снимке, любой сбой — лист читается без кусков (ответ 16 § 3)
                 import kuski as KU                           # § 13: лист + до 4 увеличенных кусков в одном вызове; выключено (kuski_rules.json#on) — сообщение прежнее байт в байт
                 _km = KU.polozhit(AG, im.convert('RGB'), _m)
