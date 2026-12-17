@@ -652,3 +652,24 @@ describe("пределы из plan-editor.json — один источник", (
     expect(L.tredLim?.({}).door_max_cm).toBe(PLAN_EDITOR.door_max_cm);
   });
 });
+
+// Z65 · причина рядом с серой «Сохранить» (владелец TG 7153) и ни слова «не подтверждено» под комнатой (TG 7175)
+describe("Z65 · почему «Сохранить» серая", () => {
+  const code = cut("const troNwBad=", "const troNwSel=");
+  const why = (TRO: unknown, n: number, en: boolean) => new Function("TRO", `${code}\nreturn troWhyDisabled(${n},${en});`)(TRO) as string;
+  it("три причины по порядку: идёт сохранение, достройте стену, нечего сохранять; есть что сохранять — пусто", () => {
+    expect(why({ busy: true, nw: null }, 0, false)).toBe("Идёт сохранение…");
+    expect(why({ busy: false, nw: { ok: false, d: 1 } }, 3, false)).toBe("Достройте новую стену");
+    expect(why({ busy: false, nw: null }, 0, false)).toBe("Нечего сохранять — подвиньте стену или дверь");
+    expect(why({ busy: false, nw: null }, 2, false)).toBe("");
+    expect(why({ busy: false, nw: null }, 0, true)).toBe("Nothing to save — move a wall or a door");
+    expect(why({ busy: true, nw: null }, 0, true)).toBe("Saving…");
+  });
+  it("полоса «как на этажах» выводит причину, под комнатой «не подтверждено» нет", () => {
+    expect(html).toContain("const why=troWhyDisabled(n,EN);");
+    expect(html).toContain("data-tr-op-why");
+    expect(html).not.toContain("T('не подтверждено'");
+    expect(html).toContain("const tcfDraftOf=id=>");
+    expect(html).toContain("trEditable()&&!tcfDraftOf(br.id)&&trEdited(br.id)");
+  });
+});
