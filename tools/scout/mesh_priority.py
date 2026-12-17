@@ -181,112 +181,14 @@ def demo_rank() -> list[dict]:
         band, bank = bank_pending.combine(band, bank, demo_band.QUEUE_MAX, int(bank_pending.rules().get('reserve') or 0))
     ver = f"demo-v{prof.get('policy_version', 2)}"
     base = demo_pick(pinned, band, prod, ver, bank, own=own)
-    # ПРЕДМЕТ ОПУБЛИКОВАННОГО НАБОРА БЕЗ МЕША (T-20261113-07): ярус 3 — после ленты и банка, до комнат; флаг и смысл —
-    # `rules/mesh-queue-demo.json → set_items`. Потолок — остаток общего `mesh_queue_max` после того, что РЕАЛЬНО встаёт выше
-    sets = []
-    if (prof.get('set_items') or {}).get('enabled'):
-        left = demo_band.QUEUE_MAX - sum(1 for r in base if r['status'] != 'ready')
-        cap = int(prof['set_items'].get('max_jobs') or 0) or left     # свой потолок — чтобы комнатам осталось место
-        sets = set_item_jobs({r['sku'] for r in base})[:max(0, min(left, cap))]
     if not demo_band.ROOMS:
-        return demo_pick(pinned, band, prod, ver, bank, own=own, sets=sets) if sets else base
+        return base
     # КОМНАТЫ КРОМЕ ГОСТИНОЙ (T-20261106-82/2): квота 30 на (комната × стиль) — `demo_band.room_jobs`; потолок очереди — остаток
-    # после того, что гостиная, кандидат банка и предметы наборов РЕАЛЬНО ставят в очередь (строки без готового меша; в списках
+    # после того, что гостиная, кандидат банка РЕАЛЬНО ставят в очередь (строки без готового меша; в списках
     # `band`/`bank` есть готовые и товары вне `products` — по длине списков комнатам доставалось 10 мест из 150 вместо ~109, сухой
     # прогон 06.11), деньги — остаток трека комнат. Задание — готовое (`room_mesh_jobs.job_of`): товаров `room_catalog` в `products()` нет
-    rooms = demo_band.room_jobs(sum(1 for r in base if r['status'] != 'ready') + len(sets))
-    return demo_pick(pinned, band, prod, ver, bank, rooms, own=own, sets=sets) if rooms or sets else base
-
-
-def set_item_sources() -> dict:
-    """sku → число РАЗНЫХ опубликованных наборов, где он стоит: банк туров `sets3.json` (items, по set_id) и варианты /demo
-    (`demo_band.DEMO_DATA → variants[].items[].sku.sid`, по id варианта). Два места в одном наборе — один набор."""
-    out: dict = {}
-    if os.path.exists(SETS):
-        for s in json.load(open(SETS, encoding='utf-8')):
-            for it in (s.get('items') or {}).values():
-                out.setdefault(f"{it['mid']}:{it['eid']}", set()).add(f"tour:{s.get('set_id')}")
-    import demo_band
-    if os.path.exists(demo_band.DEMO_DATA):
-        for v in json.load(open(demo_band.DEMO_DATA, encoding='utf-8')).get('variants') or []:
-            for it in v.get('items') or []:
-                sid = (it.get('sku') or {}).get('sid')
-                if sid:
-                    out.setdefault(sid.replace('_', ':', 1), set()).add(f"demo:{v.get('id')}")
-    return {k: len(v) for k, v in out.items()}
-
-
-def set_item_pick(src: dict, cards: dict, tried: set, mesh_role, skip: set | frozenset = frozenset()) -> list[dict]:
-    """Чистый отбор яруса 3 (T-20261113-07; разбор Codex 13.11 — оплачиваем только то, что дойдёт до сцены, и не дважды).
-    `src` — `set_item_sources`; `cards[sku]` — (роль каталога, фото, название, w, d, h, dia, представитель, в наличии,
-    categoryId); товар вне отобранных подкатегорий (`category_map.MESH_SUBCATS`) не берём.
-    Берём: роль каталога НЕ пустая и с мешем по канону (`mesh_role`; без роли нет asset_strategy и строки привязки — меш в сцену
-    не попадёт), в наличии (иначе нет строки `offer_asset_binding`), фото и ширина или диаметр (высота может быть пустой — у
-    подушек каталога её часто нет; узел без неё молчит, `salad/pipeline.py: flat_shape`). Семья (`представитель`) — не в `tried`
-    (у кого-то из семьи уже есть поколение, попытка в реестре или ready: отказ без model.glb пишется только в `asset_revisions`,
-    и без этой проверки он оплачивался бы каждую ночь), не в `skip` (семья уже стоит выше в очереди), одна модель на семью.
-    Порядок — больше наборов, затем sku. → готовые задания (форма `own_job`) с `strata.family`."""
-    jobs, fam, refused = [], set(), []
-    for sku in sorted(src, key=lambda s: (-src[s], s)):
-        c = cards.get(sku)
-        if not c:
-            continue
-        role, img, name, w, d, h, dia, rep, stock, cid, *dup = c      # dup — 'true' из `category_map.sale_dup_sql` (нет — не дубль)
-        if not role or not mesh_role(role) or stock != 't' or rep in tried or rep in skip or rep in fam:
-            continue
-        why = CM.mesh_subcat(sku.split(':')[0], cid, role, bool(dup) and dup[0] == 'true')
-        if why:
-            refused.append((sku, cid, role, why))
-            continue
-        dims = {k: float(v or 0) or None for k, v in zip(('w', 'd', 'h', 'dia'), (w, d, h, dia))}
-        if not img or not (dims['w'] or dims['dia']):
-            continue
-        fam.add(rep)
-        mid, eid = sku.split(':', 1)
-        jobs.append({'sku': sku, 'mid': int(mid), 'eid': eid, 'role': role, 'name': name or '', 'image_url': img,
-                     'dims_cm': dims, 'strata': {'set_item': src[sku], 'family': rep}})
-    for line in CM.mesh_subcat_journal(refused):
-        print(f'предметы наборов: {line}', flush=True)
-    return jobs
-
-
-def _family_of(skus) -> dict:
-    """sku → представитель семьи (сам sku, если семьи нет)."""
-    if not skus:
-        return {}
-    lit = ','.join("'" + s.replace("'", "''") + "'" for s in skus)
-    return {r[0]: r[1] for r in db("select shop_mid||':'||external_id, coalesce(mesh_family_rep, shop_mid||':'||external_id) "
-                                   f"from products where shop_mid||':'||external_id in ({lit});")}
-
-
-def set_item_jobs(taken=()) -> list[dict]:
-    """Задания яруса 3 по базе. `taken` — sku, уже стоящие выше в очереди: их семьи второй раз не платим."""
-    import asset_strategy as AS
-    src = set_item_sources()
-    if not src:
-        print('WARN:mesh_priority: предметов опубликованных наборов не найдено (sets3.json, demo-data.json) — ярус 3 пуст',
-              flush=True)
-        return []
-    lit = ','.join("'" + s.replace("'", "''") + "'" for s in src)
-    cards = {r[0]: r[1:] for r in db(
-        "select shop_mid||':'||external_id, coalesce(cat_role,''), " + MP.photo_sql(None) + ", coalesce(name,''), "
-        "coalesce(w_cm,0), coalesce(d_cm,0), coalesce(h_cm,0), coalesce(dia_cm,0), "
-        "coalesce(mesh_family_rep, shop_mid||':'||external_id), case when in_stock then 't' else 'f' end, "
-        "coalesce(category_id::text,''), " + CM.sale_dup_sql('p') + "::text "
-        f"from products p where shop_mid||':'||external_id in ({lit});")}
-    reps ={c[7] for c in cards.values()}
-    if not reps:
-        return []
-    rlit = ','.join("'" + s.replace("'", "''") + "'" for s in reps)
-    # семья «пробована»: у любого её товара есть поколение, попытка в реестре (в т.ч. отказ без модели) или ready
-    tried = {r[0] for r in db(
-        "select distinct coalesce(p.mesh_family_rep, p.shop_mid||':'||p.external_id) from products p "
-        f"where coalesce(p.mesh_family_rep, p.shop_mid||':'||p.external_id) in ({rlit}) and ("
-        "coalesce(p.mesh_status,'') = 'ready' "
-        "or exists (select 1 from mesh_generations g where g.sku = p.shop_mid||':'||p.external_id) "
-        "or exists (select 1 from asset_revisions a where a.sku = p.shop_mid||':'||p.external_id));")}
-    skip = set(_family_of(list(taken)).values()) | set(taken)
-    return set_item_pick(src, cards, tried, lambda role: AS.strategy(role) == 'hunyuan3d', skip)
+    rooms = demo_band.room_jobs(sum(1 for r in base if r['status'] != 'ready'))
+    return demo_pick(pinned, band, prod, ver, bank, rooms, own=own) if rooms else base
 
 
 def own_job(row: list) -> dict | None:
@@ -329,10 +231,10 @@ def own_jobs(skus: list) -> dict:
 
 
 def demo_pick(pinned: tuple, band: list, prod: dict, ver: str, bank: list | tuple = (), rooms: list | tuple = (),
-              own: dict | None = None, sets: list | tuple = ()) -> list[dict]:
+              own: dict | None = None) -> list[dict]:
     """Чистый отбор: закреплённые (ярус 0), затем недобор ленты (ярус 1) по порядку `demo_band`, затем кандидат банка (ярус 2,
-    `bank_pending`; общий потолок уже посчитан `bank_pending.combine`), затем предметы опубликованных наборов без меша (ярус 3,
-    `set_item_jobs`, T-20261113-07: готовые задания, потолок посчитан в `demo_rank`), затем квота комнат (ярус 4, `demo_band.room_jobs`:
+    `bank_pending`; общий потолок уже посчитан `bank_pending.combine`), затем квота комнат (ярус 4, `demo_band.room_jobs`; номер 3 свободен —
+    ярус «предметы опубликованных наборов» снят 17.12.2026, Z26, владелец TG 6354; номера и ключи снимка прежние:
     готовые задания `room_mesh_jobs.job_of` — их товары живут в `room_catalog`, не в `products`; SKU, уже взятый выше, второй
     раз не ставится), без повторов; товар вне
     `products()` (нет пометки «требуется меш» или не представитель семейства) пропускается. Готовые отбрасывает `main()` тем же
@@ -363,14 +265,6 @@ def demo_pick(pinned: tuple, band: list, prod: dict, ver: str, bank: list | tupl
             # Форма ряда — ТА ЖЕ, что у боевого ранжира: `build_queue` читает `key` и `policy_version`
             rows.append({'tier': tier, 'sku': sku, 'role': p['role'], 'status': p['status'],
                          'key': f'{tier:02d}|{len(rows):06d}|{sku}', 'reason': why, 'policy_version': ver})
-    for j in sets:
-        if j['sku'] in seen:
-            continue
-        seen.add(j['sku'])
-        rows.append({'tier': 3, 'sku': j['sku'], 'role': j['role'], 'status': 'none',
-                     'key': f"03|{len(rows):06d}|{j['sku']}", 'policy_version': ver, 'job': j,
-                     'reason': f"демо: предмет опубликованного набора без меша, наборов {(j.get('strata') or {}).get('set_item')} "
-                               '(T-20261113-07)'})
     for j in rooms:
         if j['sku'] in seen:
             continue
@@ -530,7 +424,7 @@ def build_queue(path: str, todo: list, prod: dict) -> None:
     suppressed = 0
     jobs, queued, seen = [], [], set()
     for x in todo:
-        if x.get('job'):                 # готовое задание (свой меш варианту, предмет набора, комната) — товара в `products` нет
+        if x.get('job'):                 # готовое задание (свой меш варианту, комната) — товара в `products` нет
             if (x['sku'], 0) in seen:
                 sys.exit(f'дубль (sku, seed) в снимке: {x["sku"]} seed 0 — сборка отменена')
             seen.add((x['sku'], 0))
@@ -647,41 +541,6 @@ def _selftest() -> int:
     got = [(r['sku'], r['tier']) for r in rows]
     if got != [('m:8', 0), ('m:1', 1), ('m:3', 2), ('r:7', 4), ('r:8', 4)]:
         bad_demo += 1; print(f'  FAIL квота комнат — ярус 4 после банка, без повторов и без уже взятого из ленты: {got}')
-    # предмет опубликованного набора без меша (T-20261113-07): ярус 3 после банка и до комнат, без повторов
-    SJ = [{'sku': 's:1', 'role': 'подушка', 'strata': {'set_item': 5}}, {'sku': 'm:3', 'role': 'столик'},
-          {'sku': 'r:7', 'role': 'кровать'}]
-    srows = demo_pick(('m:8',), ['m:1'], prod, 'test', ['m:3'], RJ, sets=SJ)
-    got = [(r['sku'], r['tier']) for r in srows]
-    if got != [('m:8', 0), ('m:1', 1), ('m:3', 2), ('s:1', 3), ('r:7', 3), ('r:8', 4)] or srows != sorted(srows, key=lambda r: r['key']):
-        bad_demo += 1; print(f'  FAIL предмет набора — ярус 3 после банка, до комнат, без повторов, ключи по порядку: {got}')
-    r_s = srows[3]
-    if r_s.get('job') is not SJ[0] or r_s['status'] != 'none' or 'наборов 5' not in r_s['reason']:
-        bad_demo += 1; print(f'  FAIL ряд предмета набора — готовое задание, «нет меша», причина с числом наборов: {r_s}')
-    # отбор set_item_pick (Codex 13.11): роль каталога с мешем по канону, в наличии, фото и ширина; семья без попыток и не выше
-    # в очереди; одна модель на семью; порядок — больше наборов
-    SRC = {'9:1': 3, '9:2': 9, '9:3': 5, '9:4': 4, '9:5': 2, '9:6': 2, '9:7': 1, '9:8': 1, '9:9': 7, '9:10': 8, '9:11': 6,
-           '9:12': 6}
-    CARDS = {'9:1': ('подушка', 'u1', 'Подушка', '45', '45', '0', '0', '9:1', 't'),   # без высоты — можно
-             '9:2': ('подушка', 'u2', '', '45', '45', '12', '0', '9:2', 't'),
-             '9:3': ('люстра', 'u3', '', '0', '0', '30', '60', 'f:3', 't'),         # семья пробована — нет
-             '9:4': ('ковёр', 'u4', '', '200', '300', '1', '0', '9:4', 't'),        # роль без меша по канону — нет
-             '9:5': ('лампа', 'u5', '', '30', '30', '50', '0', 'f:5', 't'),
-             '9:6': ('лампа', 'u6', '', '30', '30', '50', '0', 'f:5', 't'),         # та же семья, что 9:5 — одна модель
-             '9:7': ('подушка', '', '', '45', '45', '0', '0', '9:7', 't'),          # без фото — нет
-             '9:8': ('лампа', 'u8', '', '0', '0', '40', '0', '9:8', 't'),           # без ширины и диаметра — нет
-             '9:9': ('торшер', 'u9', '', '40', '40', '160', '0', '9:9', 't'),       # своя попытка в реестре — нет
-             '9:10': ('', 'u10', 'Подушка', '45', '45', '10', '0', '9:10', 't'),     # пустая роль каталога — нет (не привяжется)
-             '9:11': ('подушка', 'u11', '', '45', '45', '10', '0', '9:11', 'f'),    # не в наличии — нет
-             '9:12': ('диван', 'u12', '', '200', '90', '80', '0', 'f:12', 't')}     # семья уже выше в очереди — нет
-    # подкатегория выдуманного магазина «9» — отобранная: здесь проверяются прочие условия (список — test_mesh_subcats.py)
-    CM.MESH_SUBCATS['9:1'] = ('подушка', 'люстра', 'ковёр', 'лампа', 'торшер', 'диван')
-    got = set_item_pick(SRC, {k: v + ('1',) for k, v in CARDS.items()}, {'f:3', '9:9'}, lambda r: r != 'ковёр', {'f:12'})
-    del CM.MESH_SUBCATS['9:1']
-    if [j['sku'] for j in got] != ['9:2', '9:1', '9:5'] \
-            or got[1]['dims_cm'] != {'w': 45.0, 'd': 45.0, 'h': None, 'dia': None} \
-            or got[0]['strata'] != {'set_item': 9, 'family': '9:2'} or got[2]['strata']['family'] != 'f:5' \
-            or (got[2]['mid'], got[2]['eid'], got[2]['image_url']) != (9, '5', 'u5'):
-        bad_demo += 1; print(f'  FAIL set_item_pick: {[(j["sku"], j["role"], j["dims_cm"]) for j in got]}')
     if not all(r.get('job') is RJ[1] for r in rows if r['sku'] == 'r:7') or rows[-1]['status'] != 'none':
         bad_demo += 1; print('  FAIL ряд комнаты несёт готовое задание и статус «нет меша»')
     # свой меш варианту по сторожу цвета (T-20261107-19): ярус 1 на месте порядка ленты, готовое задание, без повтора
@@ -773,7 +632,7 @@ def _selftest() -> int:
         bad += 1
         print('  FAIL build_queue: переделка без хеша ставится, без переделки подавлена, другой хеш — seed 0',
               got, buf.getvalue()[-120:])
-    print(f'mesh_priority selftest: случаев 6 + профиль демо 13, ошибок {bad + bad_demo}')
+    print(f'mesh_priority selftest: случаев 6 + профиль демо 10, ошибок {bad + bad_demo}')
     return 1 if bad or bad_demo else 0
 
 

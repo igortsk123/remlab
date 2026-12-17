@@ -83,7 +83,7 @@ tools/scout/mesh_priority.py --build-queue <снимок>                  # б�
 правилам ленты (стиль, фото, наличие, габариты); недостающие годные без меша идут в очередь (`tools/scout/demo_band.py`).
 Одна модель, годная в несколько мест, считается один раз и берётся жадно — та, что закрывает больше недобора (`cover[msid]`).
 Числа — `tools/scout/rules/demo-swap.json`: `mesh_target` 10, `mesh_queue_max` 150 незавершённых за раз. Профиль
-`tools/scout/rules/mesh-queue-demo.json` хранит `policy_version: 3`, `rule: demo_band` и блок `set_items` (ярус 3; сейчас `enabled: false`). Прежний v1 (11.10) —
+`tools/scout/rules/mesh-queue-demo.json` хранит `policy_version: 3`, `rule: demo_band` (блок `set_items` — ярус «предметы опубликованных наборов» — убран 17.12.2026, Z26, владелец TG 6354). Прежний v1 (11.10) —
 «топ-30 по баллу стиля на тип в каждом стиле» — снят владельцем 22.10: не смотрел на размер и на то, что уже есть в ленте.
 
 **Порядок снимка** (`tools/scout/mesh_priority.py:demo_rank` → `demo_pick`), без повторов:
@@ -91,10 +91,10 @@ tools/scout/mesh_priority.py --build-queue <снимок>                  # б�
 - ярус 1 — недобор ленты (`demo_band.queue_skus`);
 - ярус 2 — кандидат банка (`bank_pending.queue_skus`, за флагом `tools/scout/rules/bank-candidate.json` `enabled`;
   потолок общий с лентой — `bank_pending.combine`);
-- ярус 3 — предметы опубликованных наборов без меша (`mesh_priority.py:175-189`, за флагом `mesh-queue-demo.json:set_items.enabled`, выключен);
+- ярус 3 — свободен: «предметы опубликованных наборов без меша» убраны 17.12.2026 (Z26, владелец TG 6354; был за выключенным флагом `set_items.enabled`);
 - ярус 4 — квота комнат кроме гостиной (`demo_band.room_jobs`, готовые задания `room_mesh_jobs`; `mesh_priority.py:355`).
 Товар вне `products()` (нет пометки «требуется меш» или не представитель семейства) пропускается — кроме готовых заданий:
-комнаты (ярус 4) и вариант семьи со своим мешем по сторожу цвета (ярус 1, `mesh_priority.py:own_jobs`) и предметы наборов (ярус 3, `mesh_priority.py:342-349`, выключен `set_items.enabled: false`). Готовые меши
+комнаты (ярус 4) и вариант семьи со своим мешем по сторожу цвета (ярус 1, `mesh_priority.py:own_jobs`). Готовые меши
 отбрасывает тот же фильтр, что у боевой очереди (`status != 'ready'`, `mesh_priority.py:main`).
 
 **Что закреплено селфтестом** (`mesh_priority.py --selftest`, «профиль демо»): закреплённые — первыми с ярусом 0; недобор —

@@ -7,8 +7,7 @@
   2) Обычные стеллажи и мебель берутся.
   3) Подкатегории с мусором (антресоли вместо стеллажей, ширмы, фурнитура, распродажа, текстиль) не берутся.
   4) Незнакомая подкатегория не берётся и попадает в журнал строкой.
-  5) Все три заказа новых моделей спрашивают список: очередь (`products`), предметы наборов (`set_item_pick`), свои меши
-     вариантов (`own_jobs`).
+  5) Оба заказа новых моделей спрашивают список: очередь (`products`) и свои меши вариантов (`own_jobs`).
   6) Список не противоречит канону ролей: в нём только роли с мешем.
     python tools/scout/tests/test_mesh_subcats.py"""
 import contextlib
@@ -105,11 +104,6 @@ try:
     check('свои меши: отказ по списку не выдаётся за «нет фото»', 'нет фото или габарита' not in out, out)
 finally:
     MPR.db = real_db
-
-cards = {sku: (role, 'u', 'x', '80', '30', '180', '0', sku, 't', cid, 'true' if sku in DUP else 'false') for sku, cid, role in ITEMS}
-got, out = run(lambda: MPR.set_item_pick({i[0]: 1 for i in ITEMS}, cards, set(), lambda r: True))
-check('предметы наборов (set_item_pick): только из отобранной, без дубля распродажи',
-      sorted(j['sku'] for j in got) == ['112923:ok', '112923:uniq'], got)
 
 # 6) список ↔ канон ролей
 bad = sorted({r for roles in CM.MESH_SUBCATS.values() for r in roles if AS.strategy(r) != 'hunyuan3d'})
