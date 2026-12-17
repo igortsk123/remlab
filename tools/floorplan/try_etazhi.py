@@ -338,7 +338,6 @@ def _komnaty_ocr(ctx, run: bool = True) -> list | None:
 # «Далее» уже нажато (есть `komnaty-pravki.json`) — сверка ничего не трогает. Фаза `build` OCR не запускает: берёт кэш, если сверка успела, иначе без подсветки.
 VHOD_FILE = 'komnaty-vhod.json'
 SVERKA_LOG = 'sverka.log'
-ULUCHSH_START = 'start.json'                                   # метка запуска улучшателя в `etazhi/uluchsh/` (T-try-S3 ч.2): время для ожидания и признак «процесс есть»
 SVERKA_WAIT_S = 600                                            # сколько фоновая сверка ждёт таблицу (вход) после своего OCR
 SVERKA_POST_S = 180                                            # сколько повторять отправку, пока воркер ещё не отдал таблицу (ответ 425 not_yet)
 
@@ -365,89 +364,6 @@ def spawn_sverka(ctx, a) -> bool:
     except OSError as e:
         log(f'сверка: не запустилась — {e}')
         return False
-
-
-def _ul():
-    """Модуль улучшателя (лениво: cv2/PIL нужны только тем, кто его зовёт)."""
-    import try_uluchshatel
-    return try_uluchshatel
-
-
-def spawn_uluchsh(ctx, a) -> bool:
-    """Улучшатель плохого листа (T-try-S3, часть 2) — фоновый процесс `try_uluchshatel.py job` в начале фазы «таблица», параллельно подписям; воркер его не ждёт
-    и не гасит с заданием (своя сессия). Метка запуска — `etazhi/uluchsh/start.json` (время для ожидания ≤ 3 мин и признак «процесс есть»): нет метки (выключатель
-    TRIAL_ULUCHSH, не запустился) — чтение не ждёт. Повтор (фаза «строим» в той же папке) второй процесс не заводит. Решение «плохой или нет» — внутри процесса."""
-    UL = _ul()
-    if not UL.vklyuchen():
-        return False
-    d = UL.papka(ctx.wd)
-    d.mkdir(parents=True, exist_ok=True)
-    if (d / ULUCHSH_START).exists():
-        return True
-    cmd = [sys.executable, str(HERE / 'try_uluchshatel.py'), 'job', '--workdir', str(ctx.wd), f'--job-id={ctx.job_id}', '--sheet', str(ctx.sheet),
-           '--snap-dir', str(ctx.vdir)] + (['--runs-dir', str(ctx.runs_base)] if ctx.runs_base else [])
-    if ctx.sajt_text.strip():                                   # «Общая площадь квартиры» — из объявления с сайта (тем же разбором, что P4), слова человека не берём
-        _atomic(d / 'obyavlenie.txt', ctx.sajt_text)
-        cmd += ['--obyavlenie-file', str(d / 'obyavlenie.txt')]
-    try:
-        with open(d / 'job.log', 'a', encoding='utf-8') as out:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, cwd=str(ctx.wd))
-        _atomic(d / ULUCHSH_START, json.dumps({'t0': time.time(), 'pid': p.pid, 'versiya': UL.VERSIYA}))
-        return True
-    except OSError as e:
-        log(f'улучшатель: не запустился — {e}')
-        return False
-
-
-def uluchsh_vybor(ctx, env=os.environ, sleep=time.sleep, now=time.time) -> dict:
-    """Фаза «строим»: ждёт улучшение не дольше 3 мин от запуска (`dlya_chteniya`) и выбирает, что читать. Готово — снимок читателя П (`TRIAL_ULUCHSH_SNAP`, сверка
-    SHA256SUMS), схема — `TRY_ULUCHSH_SHEMA` для агента; иначе (нет, не плохой, сбой, не успело, нет снимка П) — только исходник с причиной. Подписи, таблица,
-    сверка площадей, наложение и сторож — по исходнику в любом случае. Сбой выбора лист не роняет. → запись `etazhi.uluchshenie` (в результат и в Э4)."""
-    UL = _ul()
-    d = UL.papka(ctx.wd)
-    rec: dict = {}
-    try:
-        rec = json.loads((d / 'uluchsh.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        pass
-    out = {'chitali': 'ishodnik', 'why': None, 'versiya': rec.get('zadanie_versiya') or UL.VERSIYA, 'md5': str(rec.get('zadanie_md5') or '')[:8] or None,
-           'W': rec.get('W'), 'H': rec.get('H'), 'snapshotP': None, 'stroka': None, 'ploshchad': None}
-    try:
-        st = json.loads((d / ULUCHSH_START).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        out['why'] = 'vyklyuchen' if not UL.vklyuchen(env) else 'net_zapuska'
-        return out
-    while True:
-        r = UL.dlya_chteniya(ctx.wd, float(st.get('t0') or 0.0), now())
-        if not r['zhdat']:
-            break
-        sleep(2.0)
-    try:
-        rec = json.loads((d / 'uluchsh.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        rec = rec or {}
-    out.update(versiya=rec.get('zadanie_versiya') or out['versiya'], md5=str(rec.get('zadanie_md5') or '')[:8] or out['md5'], W=rec.get('W'), H=rec.get('H'))
-    pl = (rec.get('ploshchad') or {}).get('m2')
-    if pl:
-        out['ploshchad'] = UL.stroka_ploshchadi(float(pl))
-    if not r['shema']:
-        out['why'] = r.get('why') or ('ne_plohoj' if rec and not (rec.get('reshenie') or {}).get('nuzhno', True) else None)
-        out['text'] = str(rec.get('text') or '')[:200] or None
-        return out
-    spec = env.get('TRIAL_ULUCHSH_SNAP')
-    if not spec:
-        out['why'] = 'net_snimka'
-        return out
-    try:
-        snap = resolve_snapshot(spec)
-    except EtazhiError as e:
-        out.update(why='net_snimka', text=str(e.detail)[:200])
-        return out
-    ctx.snap = snap
-    ctx.agent_env = {'TRY_ULUCHSH_SHEMA': r['shema']}
-    out.update(chitali='ishodnik+uluchshennoe', snapshotP=snap['name'], stroka=Path(r['stroka']).read_text(encoding='utf-8').strip()[:1500],
-               shemaSha=sha_file(r['shema'])[:16])
-    return out
 
 
 def sverka_doc(tab: dict, R: dict | None = None) -> dict:
@@ -874,33 +790,8 @@ def zadanie_labels(ctx) -> dict | None:
         rows = [json.loads(x) for x in (labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl').read_text(encoding='utf-8').splitlines() if x.strip()]
     except (OSError, ValueError):
         return None
-    # в тот же файл шагов пишет и улучшатель (`try_uluchshatel.trace_file`) — его шаг не задание Gemini
-    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText') and r.get('stepName') != ULUCHSH_SHAG), None)
+    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('promptText')), None)
     return _zadanie('labels', 'Таблица комнат (Gemini)', s.get('model'), s.get('promptVersion'), s['promptText']) if s else None
-
-
-ULUCHSH_SHAG = 'try_uluchshatel'                                # имя шага вызова улучшателя в трассе (`try_uluchshatel.run_one`)
-
-
-def zadanie_uluchsh(ctx) -> dict | None:
-    """Задание улучшателя плохого листа (A9d…), как ушло (совет 110 § 1): шаг `try_uluchshatel` с текстом в трассе задания — его пишет сам улучшатель
-    в момент вызова агента. Улучшатель выключен, не звался, взял ответ из кэша, упёрся в лимит до вызова — текста в трассе нет → None (кнопки нет).
-    Версия — `<версия задания>-<начало md5 файла задания>` (как снимок отметок улучшателя `repo-uluchsh.ULUCHSH_SNAPSHOT`), md5 — начало md5 всего текста."""
-    return zadanie_uluchsh_iz(labels6_dir(ctx) / ctx.sid / 'trace-try.jsonl')
-
-
-def zadanie_uluchsh_iz(trace: Path) -> dict | None:
-    """То же по пути трассы — ОДИН источник для итога (`build_result`) и для окна Э2: процесс улучшателя шлёт это задание вместе с состоянием
-    (`try_uluchshatel.otpravit`), пока таблица ждёт «Далее» и итога ещё нет."""
-    try:
-        rows = [json.loads(x) for x in Path(trace).read_text(encoding='utf-8').splitlines() if x.strip()]
-    except (OSError, ValueError):
-        return None
-    s = next((r for r in reversed(rows) if isinstance(r, dict) and r.get('stepName') == ULUCHSH_SHAG and r.get('promptText')), None)
-    if s is None:
-        return None
-    versiya = '-'.join(str(s.get('promptVersion') or '').split(' md5 '))
-    return _zadanie('uluchsh', 'Улучшатель плохих фото (Opus)', s.get('model'), versiya, s['promptText'])
 
 
 def _iz_runnera(src: str):
@@ -975,8 +866,8 @@ def lista_dlya_modeli(ctx) -> dict | None:
 
 def zadanie_reader(ctx) -> dict | None:
     """Задание Opus (чтение плана), как ушло: текст = задание PROMPT.md + приписка из объявления — тем же кодом раннера снимка (`prompt0 + addendum`).
-    Отдаём, ТОЛЬКО если sha256 собранного текста = `text_sha256` вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`): иначе (другой раннер, читатель П
-    со схемой улучшателя, вызова не было) — None и строка в журнал. Версия — `P-` + начало md5 PROMPT.md, md5 — начало md5 всего текста."""
+    Отдаём, ТОЛЬКО если sha256 собранного текста = `text_sha256` вызова агента (`vetka-a/calls.jsonl`, id `<лист>__b`): иначе (другой раннер,
+    вызова не было) — None и строка в журнал. Версия — `P-` + начало md5 PROMPT.md, md5 — начало md5 всего текста."""
     try:
         rows = [json.loads(x) for x in open(ctx.run / 'vetka-a' / 'calls.jsonl', encoding='utf-8') if x.strip()]
     except (OSError, ValueError):
@@ -1367,8 +1258,6 @@ class Ctx:
         self.t = {}
         self.vhod = None                                        # вход фоновой сверки OCR (фаза komnaty), см. `run_sverka`
         self.varianty = None                                    # таблица на каждую квартиру листа (фаза komnaty, `varianty_kvartir`) → `s_variantami`
-        self.uluchsh = None                                     # итог выбора «что читать» (`uluchsh_vybor`) → `etazhi.uluchshenie` результата
-        self.agent_env: dict = {}                               # добавка окружения агента (TRY_ULUCHSH_SHEMA — схема улучшателя для читателя П)
         self.effort = None                                      # решение об уровне размышления агента (`try_effort.resolve`) → `etazhi.effort` результата
         self.shagi: dict = {}                                   # секунды шагов для строки «время шагов» (T-20261202-8 ч. Б); в результат и на сервер НЕ идут (там `ctx.t` → `timings`, ≤ 30 ключей)
 
@@ -1569,7 +1458,7 @@ def agent_step(ctx: Ctx) -> int:
             flag_ocr_zaranee(ctx)                              # под той же очередью тяжёлых, до прогонщика
             ctx.t['agent_t0'] = t_a = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его
-                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env(), **ctx.agent_env), stdout=out, stderr=subprocess.STDOUT,
+                p = subprocess.Popen(cmd, env=_env(ctx, VORONKA_DIR=str(ctx.vdir), **agent_five_env()), stdout=out, stderr=subprocess.STDOUT,
                                      start_new_session=True)
                 _AGENTS_LIVE.append(p)                          # агент фоном: его SIGTERM-обработчик гасит и эту (отдельную) группу — иначе `claude` остался бы
                 try:
@@ -1652,9 +1541,9 @@ def zapis_sroka(ctx: Ctx, msg: str, sec: float, srok_s: float) -> None:
 # ── агент фоном (T-20261202-8; владелец TG 3223/3225 «да», 3229/3231 «ок»; план — ответ советника `otvet-parallel`) ─────────────────────────────────────
 # Во вход агента не входят ни таблица комнат, ни «Далее» (С1, урок 1103: слова и числа человека до рисования агенту не идут), кроме квартиры K из N (ключ `kvartira_kn`
 # приписки — её выключатель сейчас false). Значит, читать лист можно сразу после таблицы, пока человек её смотрит: фаза komnaty запускает процесс `agent-fon`
-# (`spawn_agent_fon`, своя сессия, как сверка и улучшатель) — `uluchsh_vybor` → `pripisat` → `agent_step` в ТОЙ ЖЕ папке `etazhi/run/`, где потом работает «строим».
+# (`spawn_agent_fon`, своя сессия, как сверка) — `pripisat` → `agent_step` в ТОЙ ЖЕ папке `etazhi/run/`, где потом работает «строим».
 # «Строим» (`fon_vzyat`) берёт готовый ответ, только если «отпечаток входа» фона сошёлся с тем, что собрался бы читать агент сейчас (лист, объявление, K из N, уровень
-# размышления, снимок кода, схема улучшателя); не сошёлся / фон упал / ответ не лёг в срок → процесс гасится (`stop_group_pid`), всё, что он написал в `run/`, уходит в
+# размышления, снимок кода); не сошёлся / фон упал / ответ не лёг в срок → процесс гасится (`stop_group_pid`), всё, что он написал в `run/`, уходит в
 # `run-fon-otbros/` (кэш читателей подписей `vlm2`/`vlm6` остаётся: платный вызов не повторяем), вход возвращается к базовому виду — и агент идёт как прежде.
 # Кэша между заданиями НЕТ (повторная загрузка = новое чтение, TG 2561). Выключатель `TRIAL_AGENT_FON` (по умолчанию ВЫКЛ; включает директор после приёмки):
 # выкл — `spawn_agent_fon` ничего не запускает и не пишет, `fon_vzyat` без метки `start.json` ничего не трогает: путь побайтно прежний.
@@ -1772,7 +1661,7 @@ def spawn_agent_fon(ctx, a=None, env=os.environ, busy=None) -> bool:
 
 def fon_otpechatok(ctx) -> dict:
     """Отпечаток входа агента — всё, что определяет, что он прочитает: лист (`plans/<id>/plan.png`), объявление (`listing.json` без ключа приписки), квартира K из N (приписка;
-    выкл — None), уровень размышления (`try_effort.resolve` — считается один раз на задание, повтор берёт `effort.json`), снимок кода (SHA256SUMS), схема улучшателя (её sha).
+    выкл — None), уровень размышления (`try_effort.resolve` — считается один раз на задание, повтор берёт `effort.json`), снимок кода (SHA256SUMS).
     Один счёт для фона (перед запуском агента) и для «строим» (перед выбором) — сходятся ровно тогда, когда вход одинаков. Словарь, не хеш: по расхождению видно, что именно."""
     import try_effort
     import try_pripiska
@@ -1781,9 +1670,8 @@ def fon_otpechatok(ctx) -> dict:
     lt = (d / 'listing.json').read_text(encoding='utf-8')
     kn = try_pripiska.kn_klyuch(try_pripiska.dobavka(ctx.wd)) if try_pripiska.vklyucheno() else None
     sums = Path(ctx.vdir) / 'SHA256SUMS'
-    shema = (ctx.agent_env or {}).get('TRY_ULUCHSH_SHEMA')
     return {'plan_png': sha_file(d / 'plan.png'), 'listing': hashlib.sha256((_listing_bez_kn(lt) or lt).encode('utf-8')).hexdigest(), 'kvartira_kn': kn,
-            'effort': ctx.effort['effort'], 'snimok': sha_file(sums) if sums.is_file() else None, 'shema': sha_file(shema) if shema and Path(shema).is_file() else None}
+            'effort': ctx.effort['effort'], 'snimok': sha_file(sums) if sums.is_file() else None}
 
 
 def stop_group_pid(pid: int, grace_s: float = 15.0, sleep=time.sleep) -> None:
@@ -1902,7 +1790,7 @@ def _fon_sigterm(signum, frame):
 
 
 def run_agent_fon(a) -> int:
-    """Тело процесса `agent-fon`: то же, что «строим» делает до `try_polnyj` — выбор «что читать» (улучшатель), приписка, агент — на файлах той же папки; метка входа `otpechatok.json` —
+    """Тело процесса `agent-fon`: то же, что «строим» делает до `try_polnyj` — приписка, агент — на файлах той же папки; метка входа `otpechatok.json` —
     ПЕРЕД агентом, исход `itog.json` {rc, kod, t} — всегда (в том числе при SIGTERM). polnyj, правки, подтяжка, результат — не здесь, в «строим». Экрана и стадии задания не трогает."""
     wd = Path(a.workdir)
     d = wd / 'etazhi' / FON_DIR
@@ -1916,11 +1804,6 @@ def run_agent_fon(a) -> int:
     with contextlib.suppress(ValueError):                      # не из главной нити (тест) — обработчик не ставим
         signal.signal(signal.SIGTERM, _fon_sigterm)
     try:
-        try:
-            ctx.uluchsh = uluchsh_vybor(ctx)
-        except Exception as e:  # noqa: BLE001 — как в «строим»: сбой выбора — читаем только исходник
-            log(f'улучшатель: выбор — {type(e).__name__}: {e}')
-            ctx.uluchsh = {'chitali': 'ishodnik', 'why': 'oshibka', 'text': f'{type(e).__name__}: {str(e)[:150]}'}
         import try_pripiska
         try_pripiska.pripisat(ctx)
         _atomic(d / FON_OTPECHATOK, json.dumps(fon_otpechatok(ctx), ensure_ascii=False))
@@ -3666,8 +3549,6 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         'sheetSha': sha_file(ctx.sheet)[:16],
         'readAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() if now is None else now)),
     }
-    if ctx.uluchsh:                                             # что читали: исходник или исходник + улучшенное (Э4); без улучшателя поля нет
-        res['etazhi']['uluchshenie'] = {k: v for k, v in ctx.uluchsh.items() if v is not None}
     import try_effort
     ef = try_effort.stroka(ctx.effort or try_effort.read(ctx))                        # уровень размышления агента и почему (служебная строка страницы проверки); агента не было — поля нет
     if ef:
@@ -3683,8 +3564,8 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     iz = izgib_lista_pole(pt)                                   # признак листа «изгиб» (TG 3149) — служебное поле, текста человеку нет; подтяжка выкл / izgib_lista false — поля нет
     if iz:
         res['etazhi']['izgib'] = iz
-    # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult); улучшатель — только если звался (совет 110 § 1)
-    zad = [z for z in (zadanie_labels(ctx), zadanie_uluchsh(ctx), zadanie_reader(ctx)) if z]
+    # кнопки «Задание» владельцу: сервер вынимает при приёме (repo-zadaniya.splitResult)
+    zad = [z for z in (zadanie_labels(ctx), zadanie_reader(ctx)) if z]
     if zad:
         res['etazhi']['zadaniya'] = zad
     pipeline.add_preview(res, ctx.sheet, ctx.wd)
@@ -3742,13 +3623,6 @@ def run_job(a, chain=None) -> int:
         if ctx.sajt_text:
             log(f'объявление с сайта по ссылке ({len(ctx.sajt_text)} зн.): в таблицу столбцом «объявление», без модели разбора')
         prepare_plans(ctx)
-        if phase in ('all', 'komnaty'):                     # T-try-S3 ч.2: улучшатель плохого листа — фоном, параллельно подписям (подмена читателя/агента в тесте — не зовём)
-            ul_spawn = chain.get('uluchsh_spawn') or (spawn_uluchsh if 'labels5' not in chain and 'agent' not in chain else None)
-            if ul_spawn:
-                try:
-                    ul_spawn(ctx, a)
-                except Exception as e:  # noqa: BLE001 — улучшатель служебный: сбой запуска чтение не роняет
-                    log(f'улучшатель: запуск — {type(e).__name__}: {e}')
         stage('labels')                                     # читается: подписи листа (один вызов) и агент
         import komnaty_tablica as KT
         mode = ocr_mode(phase)
@@ -3817,16 +3691,6 @@ def run_job(a, chain=None) -> int:
                         log(f'агент фоном: запуск — {type(e).__name__}: {e}')
             log(f'{"экран отказа готов — ждём человека" if np_.get("otkaz") else "таблица комнат готова — ждём «Далее»"}; ctx.t {json.dumps(ctx.t, ensure_ascii=False)}')
             return 0
-        ul_vybor = chain.get('uluchsh_vybor') or (uluchsh_vybor if 'agent' not in chain else None)
-        if ul_vybor:                                        # ждём улучшение ≤ 3 мин от запуска и выбираем читателя: П (схема + исходник) или прежний (только исходник)
-            try:
-                with zamer(ctx, 'uluchsh_vybor'):
-                    ctx.uluchsh = ul_vybor(ctx)
-            except Exception as e:  # noqa: BLE001 — выбор служебный: сбой — читаем только исходник, причина в записи
-                log(f'улучшатель: выбор — {type(e).__name__}: {e}')
-                ctx.uluchsh = {'chitali': 'ishodnik', 'why': 'oshibka', 'text': f'{type(e).__name__}: {str(e)[:150]}'}
-            else:
-                log(f'улучшатель: читаем {ctx.uluchsh.get("chitali")} ({ctx.uluchsh.get("why") or "готово"})')
         import try_pripiska                                 # T-pravila-98-c2: «Trace apartment K of N» к заданию Opus — за выключателем try-pripiska.json (умолчание выкл)
         try_pripiska.pripisat(ctx)
         fon_take = chain.get('agent_fon_vzyat') or (fon_vzyat if 'agent' not in chain else None)   # T-20261202-8: готовый ответ агента фоном (метка start.json), иначе None — путь прежний

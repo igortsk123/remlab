@@ -18,7 +18,7 @@ import try_effort as ef  # noqa: E402
 
 
 def rez(verdict, main=''):
-    """Подмена `try_uluchshatel.reshenie`: вердикт листа без OpenCV."""
+    """Подмена `try_effort._reshenie`: вердикт листа без OpenCV."""
     return lambda sheet: {'nuzhno': verdict == 'плохой', 'verdict': verdict, 'main': main, 'reasons': main, 'flags': [], 'mnogo_planov': False}
 
 

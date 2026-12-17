@@ -26,7 +26,7 @@ review_after: 2027-01-09
 - **rate_limits / share_requests** (`013`, ADR-0256); **managers / sends / send_events / signal_outbox /
   dedup_marks / tg_updates** (`014`, ADR-0257); **flat_configs** (`011` создаёт; `012` placements; `015` base_variant,
   base_snapshot; `020` hidden, collection_id); **collections** (`016`); **page_counters / partner_keys** (`017`); **retention_runs** (`018`); **owner_reviews** (`019`).
-- **Проба агента** ([[agent-trial]], `022`–`041`, `050`–`056`): **trial_jobs** (+komnaty/uluchsh/zadaniya) **/ workers / rebuilds / photos / room_edits / opening_edits / photo_* / trial_owner_marks**;
+- **Проба агента** ([[agent-trial]], `022`–`041`, `050`–`056`): **trial_jobs** (+komnaty/uluchsh/zadaniya; колонки `uluchsh_*` остались после удаления улучшателя 17.12.2026 — данные не трогаем) **/ workers / rebuilds / photos / room_edits / opening_edits / photo_* / trial_owner_marks**;
   в `db/schema.ts` — jobs/workers/rebuilds, остальные — raw SQL `lib/trial/repo-*.ts` и `auto-photos-*.ts` (фото).
 
 ## Изоляция и доступ

@@ -1,10 +1,10 @@
 """Уровень размышления агента-чертёжника /try — по качеству листа, КОДОМ (T-20261130-effort-po-kachestvu; владелец TG 2647/2648:
 «плохая — Extra High, пограничная — High, хорошая — Medium; это должно кодом выполняться, чтобы не забывалось»; 30.11 TG 2793: плохая — High, xhigh слишком долго).
 
-Порядок: вердикт OpenCV (`etazhi/kachestvo_lista.py`, тот же счёт, что у улучшателя `try_uluchshatel.reshenie`) по ИСХОДНОМУ листу задания (не по увеличенным
+Порядок: вердикт OpenCV (`etazhi/kachestvo_lista.py`, функция `reshenie` здесь же; бывший счёт улучшателя плохих фото, убран 17.12.2026) по ИСХОДНОМУ листу задания (не по увеличенным
 байтам, что уходят модели) → уровень по правилу `tools/scout/rules/try-effort-po-kachestvu.json` → `--agent-effort` агента. Оценка упала / листа не прочитать →
 `net_ocenki` (перестраховка). Правило выключено — как раньше: `TRIAL_AGENT_EFFORT` из окружения, иначе medium. Правило включено — оно главнее окружения,
-окружение пишется в запись как «перекрыто». Оценка бесплатна (OpenCV, без сети), считается всегда, не только при включённом улучшателе.
+окружение пишется в запись как «перекрыто». Оценка бесплатна (OpenCV, без сети), считается всегда.
 
 `resolve(ctx)` ничего не бросает наружу: сбой оценки = `net_ocenki`, сбой записи — только журнал. Запись: `etazhi/effort.json`, шаг `try_effort_reshenie` в трассе
 (`trace-try.jsonl`), поле `effort` в `etazhi` результата (служебная строка страницы проверки), поля `kachestvo/effort/istochnik` — в строке срока `calls.jsonl`."""
@@ -48,16 +48,32 @@ def rules(path=None) -> dict:
     return r
 
 
+def _kachestvo():
+    sys.path.insert(0, str(HERE / 'etazhi'))
+    try:
+        import kachestvo_lista
+    finally:
+        sys.path.remove(str(HERE / 'etazhi'))
+    return kachestvo_lista
+
+
+def _reshenie(sheet) -> dict:
+    """Вердикт листа OpenCV БЕЗ n_labels → {'nuzhno', 'verdict', 'main', 'reasons', 'flags', 'mnogo_planov'}. Картинка не читается — verdict «нет»."""
+    import cv2
+    img = cv2.imread(str(sheet), cv2.IMREAD_COLOR)
+    if img is None:
+        return {'nuzhno': False, 'verdict': 'нет', 'main': '', 'reasons': 'картинка не читается', 'flags': [], 'mnogo_planov': False}
+    d = _kachestvo().classify_image(img, None, None)
+    return {'nuzhno': d['verdict'] == 'плохой', 'verdict': d['verdict'], 'main': d['main'], 'reasons': d['reasons'],
+            'flags': [x['key'] for x in d['flags'] if x['kind'] in ('hard', 'soft')],
+            'mnogo_planov': any(x['key'] == 'multi_plan' for x in d['flags'])}
+
+
 def otsenka(sheet, reshenie=None) -> dict:
     """Вердикт OpenCV по листу → {'verdict': 'плохой'|'граница'|'хороший'|'нет', 'prichina': слова, 'why': полный разбор}. Упало — verdict «нет» с причиной."""
     try:
         if reshenie is None:
-            sys.path.insert(0, str(HERE))
-            try:
-                import try_uluchshatel
-            finally:
-                sys.path.remove(str(HERE))
-            reshenie = try_uluchshatel.reshenie
+            reshenie = _reshenie
         d = reshenie(sheet)
         v = d.get('verdict')
         if v in BY_VERDICT:
@@ -89,13 +105,18 @@ def _write(d: Path, rec: dict) -> None:
 
 
 def _trace(ctx, rec: dict, ms: float) -> None:
+    """Шаг решения — в тот же файл шагов, что у таблицы комнат (`try_trace.collect` его читает)."""
     sys.path.insert(0, str(HERE))
     try:
-        import try_uluchshatel as UL
-        UL._trace(ctx.wd, ctx.job_id, UL._step(STEP, 'text', 'opencv', 'kachestvo_lista', params={'rule': rec['pravilo_vklyucheno'], 'env': rec.get('perekryto')},
-                                                out=json.dumps({k: rec[k] for k in ('kachestvo', 'effort', 'istochnik', 'perekryto')}, ensure_ascii=False), ms=ms))
+        import try_trace
     finally:
         sys.path.remove(str(HERE))
+    step = try_trace._step(STEP, 'text', 'opencv', 'kachestvo_lista', params={'rule': rec['pravilo_vklyucheno'], 'env': rec.get('perekryto')},
+                           out=json.dumps({k: rec[k] for k in ('kachestvo', 'effort', 'istochnik', 'perekryto')}, ensure_ascii=False), ms=ms, usd=0.0)
+    p = Path(ctx.wd) / 'etazhi' / 'run' / 'vlm6' / try_trace.sid_of(ctx.job_id) / 'trace-try.jsonl'
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(step, ensure_ascii=False) + '\n')
 
 
 def resolve(ctx, env=os.environ, reshenie=None, rules_path=None) -> dict:

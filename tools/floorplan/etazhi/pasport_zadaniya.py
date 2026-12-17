@@ -53,7 +53,6 @@ PRAVILA_MASKI = (
     'tools/floorplan/etazhi/steny/work/ink_kraj.json',           # край чернил — мера сайта
     'tools/floorplan/rules/opus_agent.json',                     # потолок выхода агента по усилию
     'tools/floorplan/rules/api-opus.json',                       # та же Opus по API (рубильник api_opus): модель, усилие, потолок выхода и срок
-    'tools/floorplan/uluchsh/rules.json',                        # улучшатель плохого листа
     'tools/floorplan/rules/tipy_pomeshchenij.json',             # 22 типа промптов v3: перевод типа Gemini в код читателя (T-20261207-32)
     'tools/floorplan/labels_try/kvartira-vybor.json',            # выбор квартиры листа для таблицы комнат
     'tools/floorplan/prompty/AKTIVNYE.json',                     # какой промпт активен и его sha256 (T-20261208-12): текст Gemini берётся из репо

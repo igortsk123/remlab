@@ -295,7 +295,7 @@ TG 331: ссылка агента — «посмотреть какой-то в�
 
 | Выключатель (02.12) | Состояние | Где задаётся | Файл:строка |
 |---|---|---|---|
-| Улучшатель `TRIAL_ULUCHSH` | off с 30.11 13:25 (TG 2530) | drop-in `uluchsh.conf` юнита | `try_etazhi.py:2878-2884` |
+| Улучшатель `TRIAL_ULUCHSH` | УБРАН 17.12.2026 (Z26 п.39; был off с 30.11 13:25, TG 2530) | drop-in `uluchsh.conf` юнита | `try_etazhi.py:2878-2884` |
 | OCR-сверка | выкл (TG 2516) | `proverka_ocr: false` | `tools/floorplan/komnaty_rules.json:6`, `try_etazhi.py:2887-2892` |
 | Агент фоном `TRIAL_AGENT_FON` | выкл (юнит и drop-in не задают) | env воркера | `try_etazhi.py:1603-1605, 1665-1666` |
 | Таблица комнат `TRIAL_KOMNATY_SHOW` | не задан = авто-«Далее» | env | `lib/trial/config.ts:64`, `lib/trial/komnaty-auto.ts` |

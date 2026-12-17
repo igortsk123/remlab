@@ -23,7 +23,7 @@ def test_kopiya_srokov_ravna_kodu():
 def test_poryadok_agent_menshe_etazhej_na_fajle():
     assert SR.poryadok(CFG) == []
     d = SR.deistvuyushchie(CFG, {})
-    assert d['agent'] < d['etazhi'] and d['uluchshatel'] + d['agent'] < d['etazhi'] and d['sverka'] <= d['etazhi']
+    assert d['agent'] < d['etazhi'] and d['sverka'] <= d['etazhi']
 
 
 def test_kazhdaya_trial_peremennaya_koda_opisana():
@@ -53,8 +53,8 @@ def test_minus_env_podnyala_srok_agenta_krasnyj():
 
 def test_minus_kopiya_razoshlas_s_kodom_krasnyj():
     c = copy.deepcopy(CFG)
-    c['sroki']['uluchshatel']['s'] = 999
-    assert any('uluchshatel' in e for e in SR.kod_sverka(c))
+    c['sroki']['agent']['s'] = 999
+    assert any('agent' in e for e in SR.kod_sverka(c))
 
 
 def test_minus_novaya_peremennaya_v_kode_krasnyj(tmp_path):
@@ -68,11 +68,11 @@ def test_minus_novaya_peremennaya_v_kode_krasnyj(tmp_path):
 
 
 def test_znacheniya_env_plyus_i_minus():
-    ok = {'TRIAL_AGENT_EFFORT': 'xhigh', 'TRIAL_ETAZHI_FIVE_PAUSE': '100', 'TRIAL_TOUR_WARM': '1', 'TRIAL_ULUCHSH': 'off', 'TRIAL_READER': 'etazhi',
+    ok = {'TRIAL_AGENT_EFFORT': 'xhigh', 'TRIAL_ETAZHI_FIVE_PAUSE': '100', 'TRIAL_TOUR_WARM': '1', 'TRIAL_READER': 'etazhi',
           'TRIAL_AGENT_SROK_S': '600', 'TRIAL_API_URL': 'https://remont-lab.online', 'TRIAL_WORKER_TOKEN': 'x'}
     assert SR.env_proverka(CFG, ok)[0] == []
     for k, v in (('TRIAL_AGENT_EFFORT', 'maks'), ('TRIAL_ETAZHI_FIVE_PAUSE', '0'), ('TRIAL_ETAZHI_FIVE_PAUSE', '70.5'), ('TRIAL_TOUR_WARM', 'yes'),
-                 ('TRIAL_ULUCHSH', 'onn'), ('TRIAL_READER', 'agent'), ('TRIAL_AGENT_SROK_S', 'abc'), ('TRIAL_API_URL', 'http://x')):
+                 ('TRIAL_READER', 'agent'), ('TRIAL_AGENT_SROK_S', 'abc'), ('TRIAL_API_URL', 'http://x')):
         errs, _ = SR.env_proverka(CFG, dict(ok, **{k: v}))
         assert any(e.startswith(k + '=') for e in errs), (k, v, errs)
 

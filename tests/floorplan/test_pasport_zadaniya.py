@@ -569,7 +569,7 @@ def test_start_zadaniya_snapshot_is_used_by_step_and_not_retaken(tmp_path, monke
 def test_rules_hash_has_every_json_the_try_code_reads():
     f = pz.pravila(ROOT, [])['fajly']
     for rel in ('tools/floorplan/etazhi/steny/work/overlay_status_config.json', 'tools/floorplan/etazhi/steny/work/ink_kraj.json', 'tools/floorplan/etazhi/steny/steny_ten_config.json',
-                'tools/floorplan/rules/opus_agent.json', 'tools/floorplan/uluchsh/rules.json', 'tools/floorplan/etazhi/zamena.json', 'tools/floorplan/etazhi/storozh_rules.json'):
+                'tools/floorplan/rules/opus_agent.json', 'tools/floorplan/etazhi/zamena.json', 'tools/floorplan/etazhi/storozh_rules.json'):
         assert rel in f and f[rel], rel
 
 
