@@ -12,6 +12,9 @@ export interface Finish {
 
 export type FinishPassport = Record<FinishSurface, Finish>;
 
+/** Собственное свечение потолка (доля его цвета): один вид потолка для живой 3D (`rooms.ts`) и кадра Blender (`scene-export.ts` → `render_cycles.py`). */
+export const CEILING_EMISSIVE = 0.32;
+
 export const DEFAULT_FINISH: FinishPassport = {
   wall: { id: "paint-white", colorHex: "#f2f0ed" },
   floor: { id: "demo-floor", colorHex: "#dcc7a6" },

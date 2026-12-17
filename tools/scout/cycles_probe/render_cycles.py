@@ -364,20 +364,32 @@ ROUGH = {'диван': 0.9, 'кресло': 0.9, 'стул': 0.75, 'кроват
 # ---------------- комната (плиты — свет не протекает) ----------------
 wall_mat = principled('wall', hexrgb(M['finish']['wall']['colorHex']), rough=0.92, spec=0.2)
 ceil_mat = principled('ceiling', hexrgb(M['finish']['ceiling']['colorHex']), rough=0.95, spec=0.1)
-if a.ceil_seen > 0:
+_ceil_emissive = None
+if a.export:
+    _ceil_emissive = (json.load(open(a.export, encoding='utf-8'))['rooms'][0].get('ceiling') or {}).get('emissive')
+if a.ceil_seen > 0 or _ceil_emissive:
     # ПОТОЛОК В КАДРЕ: свет комнаты идёт от стен и с торшеров (люстра 0 Вт, заполняющий свет смотрит вниз), снизу потолок не освещён — в кадре, где его видно,
-    # он чёрный. Камерному лучу отдаём цвет потолка паспорта × `--ceil-seen`; остальным лучам (свет, отражения, тени) потолок остаётся прежним — освещение мебели и стен не меняется.
+    # он чёрный. С выгрузкой сцены (`ceiling.emissive` из `finish-passport.ts:CEILING_EMISSIVE`) камерному лучу — тот же вид, что у живой 3D: свет комнаты + свечение
+    # цвета потолка × emissive (сложение, потолок остаётся освещённым, не плоским). Без неё — прежнее `--ceil-seen` (цвет × яркость вместо света).
+    # Остальным лучам (свет, отражения, тени) потолок остаётся прежним — освещение мебели и стен не меняется.
     _cn = ceil_mat.node_tree
     _cb = _cn.nodes['Principled BSDF']
     _co = _cn.nodes['Material Output']
     _ce = _cn.nodes.new('ShaderNodeEmission')
     _ce.inputs['Color'].default_value = (*srgb2lin(hexrgb(M['finish']['ceiling']['colorHex'])), 1.0)
-    _ce.inputs['Strength'].default_value = a.ceil_seen
     _cl = _cn.nodes.new('ShaderNodeLightPath')
     _cm = _cn.nodes.new('ShaderNodeMixShader')
     _cn.links.new(_cl.outputs['Is Camera Ray'], _cm.inputs['Fac'])
     _cn.links.new(_cb.outputs['BSDF'], _cm.inputs[1])
-    _cn.links.new(_ce.outputs['Emission'], _cm.inputs[2])
+    if _ceil_emissive:
+        _ce.inputs['Strength'].default_value = float(_ceil_emissive)
+        _ca = _cn.nodes.new('ShaderNodeAddShader')
+        _cn.links.new(_cb.outputs['BSDF'], _ca.inputs[0])
+        _cn.links.new(_ce.outputs['Emission'], _ca.inputs[1])
+        _cn.links.new(_ca.outputs['Shader'], _cm.inputs[2])
+    else:
+        _ce.inputs['Strength'].default_value = a.ceil_seen
+        _cn.links.new(_ce.outputs['Emission'], _cm.inputs[2])
     _cn.links.new(_cm.outputs['Shader'], _co.inputs['Surface'])
 
 # СТЕНЫ И ПОЛ — только из описания сцены (`scene-export.json`, render-3d-01 шаг 0): карты, физический размер повтора (`tileCm`) и тонировка
