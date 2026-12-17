@@ -22,7 +22,6 @@ create table if not exists trial_dorabotki (
   nomer integer not null,                              -- № правки на задание (1, 2, …): папка журнала `dorabotka/<NN>`; сбойные тоже нумеруются
   request_id text not null,                            -- от клиента: повтор нажатия → та же строка, без второй работы
   oblasti jsonb not null,                              -- рамки запроса как пришли (`trialDorabotkaIn.oblasti`)
-  tekst text not null,                                 -- комментарий агента дословно (может быть пустым)
   baza_version integer not null,                       -- показанная версия задания, поверх которой правим
   rebuild_id text references trial_rebuilds (id) on delete set null,   -- строка очереди (вид `oblast`): ход и версия результата
   reshenie text,                                       -- null — в работе / ждёт решения; иначе решение человека
@@ -31,9 +30,9 @@ create table if not exists trial_dorabotki (
   decided_at timestamptz,
   constraint trial_dorabotki_nomer_pos check (nomer >= 1),
   constraint trial_dorabotki_request_len check (char_length(request_id) between 8 and 64),
-  constraint trial_dorabotki_tekst_len check (char_length(tekst) <= 1000),
   constraint trial_dorabotki_reshenie_chk check (reshenie is null or reshenie in ('otmeneno', 'prinyato', 'vernuto')),
   constraint trial_dorabotki_request_uq unique (job_id, request_id),
   constraint trial_dorabotki_nomer_uq unique (job_id, nomer)
 );
+alter table trial_dorabotki drop column if exists tekst;   -- TG 6550: комментария человека нет (на DEV, где 058 применялась с ним)
 create index if not exists trial_dorabotki_job_idx on trial_dorabotki (job_id, nomer);

@@ -1,6 +1,6 @@
 // Контракт «Поправить рамкой» на /try (Z44, план `T-20261217-z44-plan/plan.md` v3, кусок К0): запрос с рамками, статус для страницы, действия
 // «принять / вернуть / отменить». Имена полей — по `razbivka.md` § 4; остальные куски (К4 ручка и таблица, К6 кнопка и табы, К7 рамки на странице)
-// пишут по ним, не переименовывая. Числа (2 правки, ≤5 рамок, текст ≤1000) — только `lib/trial/dorabotka.json`. Рамки — в метрах ПЛАНА,
+// пишут по ним, не переименовывая. Числа (2 правки, ≤5 рамок) — только `lib/trial/dorabotka.json`. Рамки — в метрах ПЛАНА,
 // x вправо, y вниз; на фото рамка лишь ориентир. «Этажи» (`contracts/etazhi-dorabotka.ts`) не трогаем: там своя связка, в проде.
 
 import { z } from "zod";
@@ -9,7 +9,6 @@ import CFG from "@/lib/trial/dorabotka.json";
 /** Числа из `lib/trial/dorabotka.json` — единственный источник; здесь только имена для потребителей. */
 export const DORABOTKA_PRAVOK_MAX = CFG.pravok_max;
 export const DORABOTKA_RAMOK_MAX = CFG.ramok_max;
-export const DORABOTKA_TEKST_MAX = CFG.tekst_max;
 
 /** Метры плана: не отрицательные (план начинается в нуле), с запасом до 1000 м — как у «этажей». */
 const metry = z.number().finite().min(0).max(1000);
@@ -34,14 +33,13 @@ export const dorabotkaOblast = z.object({
 }).strict();
 export type DorabotkaOblast = z.infer<typeof dorabotkaOblast>;
 
-/** «На доработку»: 1–5 рамок, комментарий 0–1000 знаков (может быть пустым, хранится и передаётся дословно). `baza` — версия задания,
+/** «На доработку»: 1–5 рамок, текста человека нет (владелец TG 6550; тело со `tekst` — отказ схемы). `baza` — версия задания,
  *  поверх которой правим: должна быть показанной сейчас (иначе 409 `stale`). `request_id` — повтор нажатия не даёт второй правки. */
 export const trialDorabotkaIn = z.object({
   k: klyuch,
   baza: versiya,
   oblasti: z.array(dorabotkaOblast).min(1).max(DORABOTKA_RAMOK_MAX)
     .refine((a) => new Set(a.map((o) => o.n)).size === a.length, { message: "duplicate n" }),
-  tekst: z.string().max(DORABOTKA_TEKST_MAX),
   request_id: requestId,
 }).strict();
 export type TrialDorabotkaIn = z.infer<typeof trialDorabotkaIn>;

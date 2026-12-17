@@ -38,7 +38,7 @@ async function send(id: string, b: Record<string, unknown>) {
   const r = await route.POST(new Request(`http://app/api/trial/${id}/dorabotka`, { method: "POST", body: JSON.stringify(b) }), { params: Promise.resolve({ id }) });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 }
-const ask = (id: string, n = 1, over: Record<string, unknown> = {}) => send(id, { k: KEY, baza: 1, oblasti: [FRAME], tekst: "сдвинь стену", request_id: rid(n), ...over });
+const ask = (id: string, n = 1, over: Record<string, unknown> = {}) => send(id, { k: KEY, baza: 1, oblasti: [FRAME], request_id: rid(n), ...over });
 const delo = (id: string, d: string, n = 1, over: Record<string, unknown> = {}) => send(id, { k: KEY, delo: d, request_id: rid(n), ...over });
 const rebuildOf = async (id: string, n: number) => (await pg`select r.id, r.status, r.kind, r.base_version, r.error_code, r.rooms from trial_dorabotki d
   join trial_rebuilds r on r.id = d.rebuild_id where d.job_id = ${id} and d.request_id = ${rid(n)}`)[0]!;
@@ -102,8 +102,8 @@ describe.skipIf(!URL)("поправить рамкой: таблица, ручк
     const id = await job();
     expect(await ask(id)).toMatchObject({ status: 202, body: { ok: true, repeated: false, nomer: 1, dorabotka: { ostalos: 1, sostoyanie: "ochered", versiya: 1 } } });
     expect(await rebuildOf(id, 1)).toMatchObject({ status: "queued", kind: "oblast", base_version: 1, rooms: [] });
-    const [d] = await pg`select nomer, tekst, oblasti, baza_version, reshenie from trial_dorabotki where job_id = ${id}`;
-    expect(d).toMatchObject({ nomer: 1, tekst: "сдвинь стену", oblasti: [FRAME], baza_version: 1, reshenie: null });
+    const [d] = await pg`select nomer, oblasti, baza_version, reshenie from trial_dorabotki where job_id = ${id}`;
+    expect(d).toMatchObject({ nomer: 1, oblasti: [FRAME], baza_version: 1, reshenie: null });
     expect(await ask(id)).toMatchObject({ status: 200, body: { repeated: true, nomer: 1, dorabotka: { ostalos: 1, sostoyanie: "ochered" } } });
     expect(await pg`select 1 from trial_dorabotki where job_id = ${id}`).toHaveLength(1);
     expect(await pg`select 1 from trial_rebuilds where job_id = ${id}`).toHaveLength(1);
@@ -146,16 +146,16 @@ describe.skipIf(!URL)("поправить рамкой: таблица, ручк
     expect(await pg`select 1 from trial_dorabotki where job_id = ${id}`).toHaveLength(0);
   });
 
-  it("тело не по контракту — 422: текст > 1000, рамок > 5, пусто, дубль номера, лишнее поле; ровно 1000 знаков и 5 рамок проходят", async () => {
+  it("тело не по контракту — 422: любой tekst, рамок > 5, пусто, дубль номера, лишнее поле; 5 рамок проходят", async () => {
     const id = await job();
     const f = (n: number) => ({ ...FRAME, n });
-    for (const bad of [{ tekst: "я".repeat(1001) }, { oblasti: [1, 2, 3, 4, 5, 5].map((n) => f(n)) }, { oblasti: [] }, { oblasti: [f(1), f(1)] },
+    for (const bad of [{ tekst: "" }, { tekst: "сдвинь стену" }, { oblasti: [1, 2, 3, 4, 5, 5].map((n) => f(n)) }, { oblasti: [] }, { oblasti: [f(1), f(1)] },
       { extra: 1 }, { baza: 0 }, { request_id: "short" }]) {
       expect(await ask(id, 1, bad)).toMatchObject({ status: 422, body: { error: "bad_request" } });
     }
     expect((await send(id, { k: KEY, delo: "otmenit" })).status).toBe(422);
-    expect((await ask(id, 1, { tekst: "я".repeat(1000), oblasti: [1, 2, 3, 4, 5].map((n) => f(n)) })).status).toBe(202);
-    expect((await pg`select char_length(tekst) as n from trial_dorabotki where job_id = ${id}`)[0]!.n).toBe(1000);
+    expect((await ask(id, 1, { oblasti: [1, 2, 3, 4, 5].map((n) => f(n)) })).status).toBe(202);
+    expect((await pg`select count(*)::int as n from information_schema.columns where table_name = 'trial_dorabotki' and column_name = 'tekst'`)[0]!.n).toBe(0);
   });
 
   it("лимит 2: третья — 429 limit без суточного (две подряд в один день проходят); сбой, `pozzhe` и «Отменить» правку не тратят", async () => {

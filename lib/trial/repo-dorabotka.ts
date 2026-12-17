@@ -54,11 +54,11 @@ export async function dorabotkaStatusFor(id: string, version: number, env: Recor
   return statusOf(got, version);
 }
 
-/** Для воркера (К5): что просили по строке очереди `oblast` — рамки, комментарий, номер правки (папка журнала) и версия, поверх которой правим. */
-export async function dorabotkaOfRebuild(rebuildId: string): Promise<{ jobId: string; nomer: number; oblasti: unknown; tekst: string; baza: number } | null> {
-  const [r] = await rows<{ job_id: string; nomer: number; oblasti: unknown; tekst: string; baza_version: number }>(sql`select job_id, nomer, oblasti, tekst,
+/** Для воркера (К5): что просили по строке очереди `oblast` — рамки, номер правки (папка журнала) и версия, поверх которой правим. */
+export async function dorabotkaOfRebuild(rebuildId: string): Promise<{ jobId: string; nomer: number; oblasti: unknown; baza: number } | null> {
+  const [r] = await rows<{ job_id: string; nomer: number; oblasti: unknown; baza_version: number }>(sql`select job_id, nomer, oblasti,
       baza_version from trial_dorabotki where rebuild_id = ${rebuildId}`);
-  return r ? { jobId: r.job_id, nomer: r.nomer, oblasti: r.oblasti, tekst: r.tekst, baza: r.baza_version } : null;
+  return r ? { jobId: r.job_id, nomer: r.nomer, oblasti: r.oblasti, baza: r.baza_version } : null;
 }
 
 /** «На доработку». 202 — поставлено; повтор того же `request_id` — то же состояние, второй работы нет. */
@@ -83,8 +83,8 @@ export async function askDorabotka(id: string, inp: TrialDorabotkaIn, env: Recor
     const rebuildId = randomToken();
     await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind)
         values (${rebuildId}, ${id}, ${`z44-${inp.request_id}`.slice(0, 64)}, '[]'::jsonb, ${inp.baza}, 'oblast')`);
-    await tx.execute(sql`insert into trial_dorabotki (id, job_id, nomer, request_id, oblasti, tekst, baza_version, rebuild_id)
-        values (${randomToken()}, ${id}, ${nomer}, ${inp.request_id}, ${JSON.stringify(inp.oblasti)}::jsonb, ${inp.tekst}, ${inp.baza}, ${rebuildId})`);
+    await tx.execute(sql`insert into trial_dorabotki (id, job_id, nomer, request_id, oblasti, baza_version, rebuild_id)
+        values (${randomToken()}, ${id}, ${nomer}, ${inp.request_id}, ${JSON.stringify(inp.oblasti)}::jsonb, ${inp.baza}, ${rebuildId})`);
     return { ok: true, repeated: false, nomer, dorabotka: statusOf([...all, { id: "", nomer, request_id: inp.request_id, baza_version: inp.baza,
       rebuild_id: rebuildId, reshenie: null, rebuild_status: "queued", rebuild_version: null }], job.bundle_version) };
   });

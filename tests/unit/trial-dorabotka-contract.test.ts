@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import CFG from "@/lib/trial/dorabotka.json";
 import {
-  DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX, DORABOTKA_TEKST_MAX,
+  DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX,
   trialDorabotkaBody, trialDorabotkaDeloIn, trialDorabotkaIn, trialDorabotkaStatus, trialDorabotkaView,
 } from "@/contracts/trial-dorabotka";
 import { dorabotkaPath, injectTour } from "@/lib/trial/tour-page";
@@ -14,18 +14,19 @@ const ID = "a".repeat(22);
 const OTHER = "b".repeat(22);
 const K = "K".repeat(22);
 const box = (n: number, x1 = 1, y1 = 1, x2 = 3, y2 = 3) => ({ n, uroven: null, oblast_m: { x1, y1, x2, y2 } });
-const req = (over: Record<string, unknown> = {}) => ({ k: K, baza: 1, oblasti: [box(1)], tekst: "", request_id: "req-00000001", ...over });
+const req = (over: Record<string, unknown> = {}) => ({ k: K, baza: 1, oblasti: [box(1)], request_id: "req-00000001", ...over });
 const ok = (v: unknown) => trialDorabotkaIn.safeParse(v).success;
 
 describe("числа — один json", () => {
-  it("2 правки на задание, ≤5 рамок, текст ≤1000; заглушка прижатия записана с пометкой «замер Ф0»", () => {
-    expect([CFG.pravok_max, CFG.ramok_max, CFG.tekst_max]).toEqual([2, 5, 1000]);
-    expect([DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX, DORABOTKA_TEKST_MAX]).toEqual([2, 5, 1000]);
+  it("2 правки на задание, ≤5 рамок, текста человека нет (TG 6550); заглушка прижатия записана с пометкой «замер Ф0»", () => {
+    expect([CFG.pravok_max, CFG.ramok_max]).toEqual([2, 5]);
+    expect([DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX]).toEqual([2, 5]);
+    expect(Object.keys(CFG).filter((k) => k.includes("tekst"))).toEqual([]);
     expect(CFG.prizhatie_cm).toBeGreaterThan(0);
     expect(CFG._why_prizhatie).toContain("замер Ф0");
     expect(CFG.ozhidanie_min_min).toBeLessThan(CFG.ozhidanie_max_min);
     // причина записана рядом с числами, как у остальных файлов правил
-    for (const k of ["_why", "_why_pravok", "_why_ramok", "_why_tekst", "_why_prizhatie", "_why_ozhidanie", "_why_potolok"]) expect(typeof (CFG as Record<string, unknown>)[k]).toBe("string");
+    for (const k of ["_why", "_why_pravok", "_why_ramok", "_why_prizhatie", "_why_ozhidanie", "_why_potolok"]) expect(typeof (CFG as Record<string, unknown>)[k]).toBe("string");
   });
 });
 
@@ -37,12 +38,11 @@ describe("запрос: границы", () => {
     expect(ok(req({ oblasti: [1, 2, 3, 4, 5, 6].map((n) => box(n)) }))).toBe(false);
   });
 
-  it("текст: пустой — можно (без обрезки), 1000 — можно, 1001 — отказ", () => {
-    expect(ok(req({ tekst: "" }))).toBe(true);
-    expect(ok(req({ tekst: "я".repeat(1000) }))).toBe(true);
-    expect(ok(req({ tekst: "я".repeat(1001) }))).toBe(false);
-    const r = trialDorabotkaIn.parse(req({ tekst: "  стена  \n" }));
-    expect(r.tekst).toBe("  стена  \n");   // дословно: система получает слова человека как есть
+  it("текста человека нет: любое поле tekst (даже пустое) — отказ схемы", () => {
+    expect(ok(req())).toBe(true);
+    expect(ok(req({ tekst: "" }))).toBe(false);
+    expect(ok(req({ tekst: "сдвинь стену" }))).toBe(false);
+    expect("tekst" in trialDorabotkaIn.parse(req())).toBe(false);
   });
 
   it("«весь план» — область-строка; другая строка — отказ", () => {
