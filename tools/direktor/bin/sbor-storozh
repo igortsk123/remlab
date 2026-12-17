@@ -2,7 +2,9 @@
 """Сторож сбора объявлений (владелец TG 2234: «агент должен отчитываться, если нет работы — тебе»).
 Раз в 5 мин (таймер sbor-storozh.timer на pakardev): новые строки журналов svezhie2-test/sbor-<a..e>.log —
 «пуст / пауза / блок / сбой / STOP / остановлен», и сервер без живого процесса сбора → одна строка в окно директора
-(директор router, common@192.168.0.195, tmux common:tg-remlab; снова с 30.11 12:17, владелец TG 2425). Только чтение журналов; состояние — смещения в ~/.local/state/sbor-storozh.json.
+(владелец TG 2425). Только чтение журналов; состояние — смещения в ~/.local/state/sbor-storozh.json.
+Адресат — по `tools/direktor/kto.py` (строка «Директор:» плана), вставка — `puls.stroka_direktoru` (17.12, T-20261217-ai-director-2 B п.7:
+до того жёстко router common@192.168.0.195, и после переезда директора на algor 15.12 строки уходили не туда).
 Запуск без отправки: sbor-storozh.py --proba"""
 import json
 import os
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import time
 
+REPO = os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab')
 LOGDIR = '/home/pakar/remlab-logs/etazhi-walls/svezhie2-test'
 STATE = os.path.expanduser('~/.local/state/sbor-storozh.json')
 SERVERS = 'abcde'
@@ -64,10 +67,16 @@ def main():
     print(msg)
     if PROBA:
         return
-    tmp = '/tmp/sbor-storozh-msg.txt'
-    open(tmp, 'w').write(msg)
-    subprocess.run(['scp', '-q', tmp, 'common@192.168.0.195:/tmp/sbor-storozh-msg.txt'], timeout=30)
-    subprocess.run(['ssh', 'common@192.168.0.195', 'tmux load-buffer -b ss /tmp/sbor-storozh-msg.txt && tmux paste-buffer -b ss -t common:tg-remlab && sleep 1 && tmux send-keys -t common:tg-remlab Enter'], timeout=30)
+    prichina = otpravit(msg)
+    if prichina:
+        print(f'❗ директору не вставлено: {prichina}', file=sys.stderr)
+
+
+def otpravit(msg, plan=None, run=subprocess.run):
+    """Строка в окно директора по kto.py. → '' — вставлена, иначе причина."""
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'direktor'))
+    import puls
+    return puls.stroka_direktoru(msg, plan or puls.KTO.PLAN, run=run, shapka='')
 
 
 if __name__ == '__main__':

@@ -1,8 +1,13 @@
 #!/bin/bash
-# Часовой счёт лимитов машин (ЧЧ:02, таймер limity-plan.timer): тревоги — строкой в окно директора remlab на router.
+# Часовой счёт лимитов машин (ЧЧ:02, таймер limity-plan.timer): тревоги — строкой в окно директора remlab.
 # Владелец 29.11 TG 2151-2153, совет 94; скрипт — T-limity-plan (common-manager/limity-plan, md5 1abace4c). Ставил директор router.
+# 17.12 (T-20261217-ai-director-2 B п.7): адресат — по kto.py (строка «Директор:» плана), не жёстко router: после переезда
+# директора на algor (15.12) тревоги уходили в common@192.168.0.195. Не вставилось (окна нет, открыт выбор) — причина в журнал службы.
+# REMLAB_REPO, LIMITY_PLAN_PY, STROKA_PROBA=1 — для проверки (tools/ops/tests/test_trevogi_kto.py).
 export LIMITY_DIR="$HOME/.local/state/limity"
-T=$(python3 "$HOME/.local/bin/limity_plan.py" --trevoga 2>/dev/null | tr '\n' ' ')
+REPO="${REMLAB_REPO:-$HOME/igor/remlab}"
+T=$(python3 "${LIMITY_PLAN_PY:-$HOME/.local/bin/limity_plan.py}" --trevoga 2>/dev/null | tr '\n' ' ')
 [ -z "$T" ] && exit 0
-printf '%s' "[limity-plan] $T" | ssh -o BatchMode=yes -o ConnectTimeout=6 common@192.168.0.195 \
-  'tmux load-buffer -b limity - && tmux paste-buffer -b limity -t common:tg-remlab && sleep 1 && tmux send-keys -t common:tg-remlab Enter'
+proba=()
+[ "${STROKA_PROBA:-0}" = 1 ] && proba=(--proba)
+printf '%s' "$T" | python3 "$REPO/tools/direktor/stroka.py" --shapka '[limity-plan] ' "${proba[@]}"

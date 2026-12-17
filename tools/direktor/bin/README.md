@@ -16,6 +16,10 @@
 | `limity-plan-chas` | pakardev `~/.local/bin/`, таймер `limity-plan.timer` (ЧЧ:02) | 29.11 15:23 | тревоги счёта лимитов (`limity_plan.py --trevoga`) — в окно директора |
 | `sbor-storozh` | pakardev `~/.local/bin/`, таймер `sbor-storozh.timer` (5 мин) | 30.11 12:31 | сторож сбора объявлений — в окно директора |
 
+Отличаются от живых (ставит директор после приёмки): `limity-plan-chas` и `sbor-storozh` — адресат тревог по `kto.py` через
+`tools/direktor/stroka.py` / `puls.stroka_direktoru`, а не жёстко router (п. 7; тест `tools/ops/tests/test_trevogi_kto.py`).
+Им нужна рабочая копия `~/igor/remlab` (или `REMLAB_REPO`), где строка «Директор:» плана — верная.
+
 Ключи скрипты читают при запуске из своих файлов окружения, в копиях секретов нет (gitleaks: no leaks).
 Правка: сперва здесь (ветка → приёмка → main), потом директор ставит на машину; правка только на машине — расхождение.
 Проверка синтаксиса — `tools/ops/tests/test_direktor_bin.py`.

@@ -48,8 +48,10 @@ def skript(okno: str, vid: str, proba: bool = False, shapka: str | None = None) 
         s += f'case "$ekran" in *"to edit queued messages"*) exit {OCHERED};; esac; '
     if proba:
         return s + 'exit 0'
-    shapka = shapka or f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
-    return s + (f'tmux load-buffer -b {BUFER} - && tmux send-keys -t "$p" -l {shlex.quote(shapka)} && '
+    if shapka is None:
+        shapka = f'[пульс с pakardev · {VIDY[vid]}] Выполни текст ниже. '
+    klavishi = f'tmux send-keys -t "$p" -l {shlex.quote(shapka)} && ' if shapka else ''   # '' — строка сама несёт свою метку
+    return s + (f'tmux load-buffer -b {BUFER} - && {klavishi}'
                 f'tmux paste-buffer -p -d -b {BUFER} -t "$p" && sleep 2 && tmux send-keys -t "$p" Enter')
 
 
@@ -58,11 +60,11 @@ def komanda(mashina: str, sh: str) -> list[str]:
     return ['bash', '-c', sh] if host is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, sh]
 
 
-def stroka_direktoru(stroka: str, plan: str = KTO.PLAN, run=subprocess.run) -> str:
-    """Строка от конвейера в окно директора — той же вставкой, что пульс. → '' — вставлена, иначе причина."""
+def stroka_direktoru(stroka: str, plan: str = KTO.PLAN, run=subprocess.run, shapka: str = '[конвейер] ') -> str:
+    """Строка от конвейера или сторожа в окно директора — той же вставкой, что пульс. → '' — вставлена, иначе причина."""
     try:
         mashina = KTO.iz_plana(plan)
-        sh = skript(KTO.MASHINY[mashina].okno, 'stroka', shapka='[конвейер] ')
+        sh = skript(KTO.MASHINY[mashina].okno, 'stroka', shapka=shapka)
         r = run(komanda(mashina, sh), input=stroka, capture_output=True, encoding='utf-8', errors='replace', timeout=90)
     except (KTO.NeOpredelen, OSError, subprocess.SubprocessError) as e:
         return f'{type(e).__name__}: {e}'[:200]
