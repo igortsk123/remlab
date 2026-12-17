@@ -192,9 +192,8 @@ new, rep = neutral(p, False)
 notes = []
 pan = PTR.convert_level(new['levels'][0], 100.0, 0, notes)      # метры → сантиметры (UNIT['m'] = 100)
 kinds = {r['name']: r['kind'] for r in pan['rooms']}
-check('(E8) после правила имён: Прихожая → hall, «Помещение N» → other, «Комната 1» → living (самая большая из кандидатов с окном)',
-      names(new) == ['Комната 1', 'Прихожая', 'Помещение 1'] and kinds == {'Комната 1': 'living', 'Прихожая': 'hall', 'Помещение 1': 'other'})
-check('(E8) запасное правило: Прихожая и Коридор — «никогда гостиная», даже будучи самыми большими', not PTR.living_candidate('Прихожая') and not PTR.living_candidate('Коридор 2')
-      and PTR.living_candidate('Комната 3') and PTR.living_candidate('Помещение 2'))
+check('(E8) после правила имён: Прихожая → hall, «Помещение N» и «Комната 1» → other (код гостиную не назначает, 17.12 TG 7391)',
+      names(new) == ['Комната 1', 'Прихожая', 'Помещение 1'] and kinds == {'Комната 1': 'other', 'Прихожая': 'hall', 'Помещение 1': 'other'})
+check('(E8) в коде нет запасного правила гостиной (living_candidate)', not hasattr(PTR, 'living_candidate'))
 print('ИТОГ:', 'всё ок' if ok else 'ЕСТЬ ОШИБКИ')
 sys.exit(0 if ok else 1)

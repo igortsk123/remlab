@@ -44,7 +44,6 @@ PRAVILA_MASKI = (
     'tools/scout/rules/try-*.json',                 # try-vtoroj-prohod, try-effort-…, try-pripiska, try-po-mestu
     'tools/scout/rules/okno-lodzhiya.json',
     'tools/scout/rules/rule-registry.json',
-    'tools/scout/rules/etazhi-spalni.json',
     'tools/scout/rules/ploshchadi-primernye.json',               # метка «~» примерных площадей в итоге /try (ploshchadi_primernye.pometit_v_result; и пересчёт на сайте — тот же json)
     'tools/scout/rules/try-korobki.json',                        # мебель из ответа коробками на плане (korobki.py)
     'tools/scout/rules/opus-mebel-tur.json',                     # `roli` — тип мебели → роли каталога, их читает korobki.py

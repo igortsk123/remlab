@@ -1,12 +1,11 @@
 """Переходник Этажей plan.v1 → result.json (plan_to_result.py): имя комнаты → вид. Общее правило (rab-10, 28.11; слово директора):
 «Кухня-гостиная / кухня-столовая / кухня-гостиная-столовая» (и en kitchen-living, kitchen/diner) → ГОСТИНАЯ с кухонной зоной (флаг kitchen_zone), «С/у» и «с/у» → санузел;
 простое «Кухня» остаётся kitchen. Раньше «кухн» проверялось первым: кухня-гостиная становилась kitchen, а гостиной назначалась САМАЯ БОЛЬШАЯ ЧУЖАЯ комната (→ no_space).
-Поправки Fable 28.11: «кухня-столовая» — гостиная только без явной гостиной/зала/living на уровне; запасное правило берёт только комнаты без узнаваемого имени
-(спальню/холл/санузел/кухню/столовую — никогда), нет кандидатов — гостиной нет (заметка «гостиной нет…», флаг результата no_living_found).
+С 17.12 (владелец TG 7381/7391) код тип комнаты НЕ назначает: ни «самую большую» гостиной (запасное правило убрано), ни «кухня-столовая → кухня» при явной гостиной;
+только имя нейросети → вид каталога. Нет гостиной в ответе — её нет (заметка «гостиной в ответе нейросети нет», флаг результата no_living_found).
 Фикстуры test_plan_to_result_fixtures/ — ТОЛЬКО наборы подстройки (экзамена 99 и запаса 68 в репо нет и быть не должно): ответ чтения plan-clean.json как есть —
 krasnodar-14607645 (сотня 2), omsk-7435165 (резерв 74), samara-10758859 и samara-10758856 (подбор 341); англ. имена и явная Гостиная/Зал — переименованием в тесте
 (в наборах таких листов нет); synthetic-cloak-dressing-store — СИНТЕТИКА (meta.synthetic), т.к. cloak|dressing|store в наборах нет. Без внешних данных; нужны shapely и pillow.
-  Раздел 7 — rab10c: англ. гардероб/кладовая cloak/dressing/store — «никогда гостиная». В репо с 28.11 (T-try-etazhi-0 v2).
   python tools/floorplan/etazhi/test_plan_to_result_kinds.py   (CI, job planner; PTR_FILE=<другой файл> — −контроль на старом: красный)"""
 import copy
 import json
@@ -37,15 +36,6 @@ def check(cond, msg):
     ok += 1
 
 
-# 0. запасное правило: кандидаты — одна константа словами + рядом константа «никогда» (вердикт Fable 28.11, ❓1)
-check(hasattr(P, 'LIVING_CANDIDATE_NAME') and hasattr(P, 'LIVING_NEVER_NAME') and hasattr(P, 'living_candidate'), 'в коде есть константы LIVING_CANDIDATE_NAME и LIVING_NEVER_NAME и функция living_candidate')
-for n in ('', '3', '9.8', '2М-2', 'Комната', 'комната', 'Room', 'Room 2', '7 Room', '1 (room)', 'Large room', 'Жилая комната', 'Studio', 'Студия', 'Комната-студия', 'Open area', 'Unlabelled room 3 (large, left)', 'Room (left)'):
-    check(P.living_candidate(n), 'кандидат в гостиную: %r' % n)
-for n in ('Спальня', 'Bedroom', 'Холл', 'Коридор', 'Прихожая', 'С/у', 'Санузел', 'Bathroom', 'Кухня', 'Kitchen', 'Столовая', 'Dining room', 'Кабинет', 'Utility room', 'Детская',
-          'Зона отдыха', 'Atrium'):
-    check(not P.living_candidate(n), 'НЕ кандидат в гостиную: %r' % n)
-
-
 def panel_of(plan):
     k = P.UNIT.get(plan.get('units', 'cm'), 1.0)
     notes = []
@@ -57,73 +47,6 @@ def by_kind(pan, kind):
     return [r for r in pan['rooms'] if r['kind'] == kind]
 
 
-# 1. таблица имён: плюс и минус
-for n in ('Кухня-гостиная', 'кухня-столовая', 'Кухня-гостиная-столовая', 'Кухня / гостиная', 'Гостиная-кухня', 'Кухня и гостиная',
-          'Kitchen-living', 'Kitchen-living room', 'Kitchen/Diner', 'Столовая-кухня'):
-    check(P.guess_use({'name': n}) == 'living', 'имя %r → living' % n)
-for n in ('Кухня', 'Kitchen', 'Кухня 8,2', 'кухня'):
-    check(P.guess_use({'name': n}) == 'kitchen', '−контроль: имя %r остаётся kitchen' % n)
-for n in ('С/у', 'с/у', 'С/У 2', 'Санузел', 'Ванная'):
-    check(P.guess_use({'name': n}) == 'bathroom', 'имя %r → bathroom' % n)
-for n, u in (('Гостиная', 'living'), ('Зал', 'living'), ('Столовая', 'other'), ('Спальня', 'bedroom'), ('Коридор', 'hall'), ('Балкон', 'outdoor')):
-    check(P.guess_use({'name': n}) == u, 'без изменений: %r → %s' % (n, u))
-check(P.guess_use({'name': 'Кухня-гостиная', 'use': 'kitchen'}) == 'kitchen', 'явное use из плана главнее имени')
-
-def load_fx(sid, rename=None):
-    """Фикстура <sid>-plan-clean.json; rename {старое имя: новое} — переименование комнат в памяти (англ. имена, явная Гостиная/Зал: в наборах подстройки таких листов нет)."""
-    plan = json.load(open(os.path.join(FX, sid + '-plan-clean.json'), encoding='utf-8'))
-    for lv in plan['levels']:
-        for r in lv['rooms']:
-            if rename and r.get('name') in rename:
-                r['name'] = rename[r['name']]
-    return plan
-
-
-# 2. листы подстройки с кухней-гостиной: гостиная = кухня-гостиная, заметки «назначена самой большой» нет
-#    (лист, переименование, имя гостиной, мин. площадь, комната, что раньше становилась гостиной, что делает запасное правило без кухни-гостиной)
-EN = {'Кухня-гостиная': 'Kitchen-living', 'Комната 1': 'Room 1', 'Комната 2': 'Room 2'}
-EXP = [('samara-10758859', None, 'Кухня-гостиная', 20.0, 'Комната', 'самой большой'),          # подбор 341
-       ('krasnodar-14607645', None, 'Кухня-гостиная', 20.0, 'Комната 2', 'самой большой'),     # сотня 2 (по многоугольнику «Комната 2» больше «Комнаты 1»)
-       ('krasnodar-14607645', EN, 'Kitchen-living', 20.0, 'Room 2', 'самой большой'),          # сотня 2, англ. имена
-       ('omsk-7435165', None, 'Кухня-гостиная', 14.0, 'С/у', 'гостиной нет')]                  # резерв 74: кроме кухни-гостиной жилых нет (Холл, Спальня, С/у, Гардеробная)
-for sid, rename, name, min_area, other_name, fallback in EXP:
-    plan = load_fx(sid, rename)
-    sid = sid + (' (англ.)' if rename else '')
-    pan, notes = panel_of(plan)
-    liv = by_kind(pan, 'living')
-    check(len(liv) == 1 and liv[0]['name'] == name and liv[0]['areaM2'] >= min_area, '%s: living = %r (%s)' % (sid, name, [(r['name'], r['areaM2']) for r in liv]))
-    check('kitchen_zone' in liv[0]['flags'] and 'living_assigned_largest' not in liv[0]['flags'], '%s: флаг kitchen_zone, не «назначена самой большой»' % sid)
-    check(notes == [], '%s: заметок о назначении нет: %s' % (sid, notes))
-    check(not [r for r in pan['rooms'] if r['name'] == other_name and r['kind'] == 'living'], '%s: «%s» больше не гостиная' % (sid, other_name))
-    check(P.check_result({'version': 1, 'units': 'cm', 'panels': [pan]}) == [], '%s: контракт result.json цел' % sid)
-    if other_name == 'С/у':
-        check([r['kind'] for r in pan['rooms'] if r['name'] == 'С/у'] == ['bathroom'], '%s: «С/у» → bathroom' % sid)
-
-    # 3. −контроль А: тот же лист, но «Кухня-гостиная» названа просто «Кухня» → kitchen, гостиной снова назначается самая большая чужая (поведение до правила)
-    p2 = copy.deepcopy(plan)
-    for lv in p2['levels']:
-        for r in lv['rooms']:
-            if r.get('name') == name:
-                r['name'] = 'Кухня'
-    pan2, notes2 = panel_of(p2)
-    check([r['kind'] for r in pan2['rooms'] if r['name'] == 'Кухня'] == ['kitchen'], '−контроль %s: простое «Кухня» → kitchen' % sid)
-    check(not [r for r in pan2['rooms'] if r['name'] == 'Кухня' and r['kind'] == 'living'], '−контроль %s: простая «Кухня» не гостиная' % sid)
-    if fallback == 'самой большой':       # есть жилая «чужая» комната — запасное правило директора 26.11 назначает самую большую; где других жилых нет (С/у — санузел) → гостиной на листе нет (честно, не выдумываем)
-        check(len(notes2) == 1 and 'самой большой' in notes2[0] and other_name in [r['name'] for r in by_kind(pan2, 'living')],
-              '−контроль %s: без кухни-гостиной гостиную назначает запасное правило («%s»): %s' % (sid, other_name, notes2))
-    else:
-        check(len(notes2) == 1 and 'гостиной нет' in notes2[0] and not by_kind(pan2, 'living'), '−контроль %s: безымянных комнат нет — гостиной нет, заметка есть: %s' % (sid, notes2))
-
-    # 4. −контроль Б: старый список имён (без правила) даёт прежний дефект — тест его видит
-    new_names = P.NAME_USE
-    P.NAME_USE = [(u, rx) for u, rx in new_names if rx != P.KITCHEN_LIVING]
-    P.NAME_USE = [(u, rx.replace('|с/у|с\\.у', '')) for u, rx in P.NAME_USE]
-    pan3, notes3 = panel_of(plan)
-    P.NAME_USE = new_names
-    check(name not in [r['name'] for r in by_kind(pan3, 'living')], '−контроль %s: по-старому «%s» не гостиная (%s)' % (sid, name, [r['name'] for r in by_kind(pan3, 'living')]))
-
-
-# 5. «кухня-столовая»: гостиная только без явной гостиной/зала/living (поправка Fable 28.11); запасное правило — только безымянные комнаты
 def mk(*rooms):
     out = []
     for i, (n, w, d) in enumerate(rooms):
@@ -137,40 +60,43 @@ def kinds_of(*rooms):
     return {r['name']: r['kind'] for r in pan['rooms']}, notes
 
 
+# 0. код не придумывает тип: запасного правила гостиной, кандидатов и «кухня-столовая → кухня» в коде больше нет
+for nm in ('living_candidate', 'LIVING_CANDIDATE_NAME', 'LIVING_NEVER_NAME', 'is_diner_combo', 'LIVING_EXPLICIT'):
+    check(not hasattr(P, nm), 'в коде нет %s' % nm)
+
+# 1. имя нейросети → вид каталога (перевод слова, не решение кода): плюс и минус
+for n in ('Кухня-гостиная', 'кухня-столовая', 'Кухня-гостиная-столовая', 'Кухня / гостиная', 'Гостиная-кухня', 'Кухня и гостиная',
+          'Kitchen-living', 'Kitchen-living room', 'Kitchen/Diner', 'Столовая-кухня'):
+    check(P.guess_use({'name': n}) == 'living', 'имя %r → living' % n)
+for n in ('Кухня', 'Kitchen', 'Кухня 8,2', 'кухня'):
+    check(P.guess_use({'name': n}) == 'kitchen', '−контроль: имя %r остаётся kitchen' % n)
+for n in ('С/у', 'с/у', 'С/У 2', 'Санузел', 'Ванная'):
+    check(P.guess_use({'name': n}) == 'bathroom', 'имя %r → bathroom' % n)
+for n, u in (('Гостиная', 'living'), ('Зал', 'living'), ('Столовая', 'other'), ('Спальня', 'bedroom'), ('Коридор', 'hall'), ('Балкон', 'outdoor')):
+    check(P.guess_use({'name': n}) == u, 'без изменений: %r → %s' % (n, u))
+check(P.guess_use({'name': 'Кухня-гостиная', 'use': 'kitchen'}) == 'kitchen', 'явное use из плана главнее имени')
+for n in ('Комната', 'Комната 2', 'Room', 'Studio', 'Помещение 1', '3', 'Зона отдыха'):
+    check(P.guess_use({'name': n}) == 'other', 'нейтральное имя %r → other (код не угадывает)' % n)
+
+# 2. «кухня-столовая» — по имени всегда гостиная с кухонной зоной, наличие явной гостиной ничего не меняет
 kd, nt = kinds_of(('Гостиная', 500, 400), ('Кухня-столовая', 400, 300), ('Спальня', 400, 300))
-check(kd == {'Гостиная': 'living', 'Кухня-столовая': 'kitchen', 'Спальня': 'bedroom'} and nt == [], 'есть Гостиная → «Кухня-столовая» = кухня: %s' % kd)
-kd, nt = kinds_of(('Зал', 500, 400), ('Кухня-столовая', 400, 300))
-check(kd == {'Зал': 'living', 'Кухня-столовая': 'kitchen'}, 'есть Зал → «Кухня-столовая» = кухня: %s' % kd)
-kd, nt = kinds_of(('Living room', 500, 400), ('Kitchen/Diner', 400, 300))
-check(kd == {'Living room': 'living', 'Kitchen/Diner': 'kitchen'}, 'есть Living room → Kitchen/Diner = кухня: %s' % kd)
-kd, nt = kinds_of(('Кухня-столовая', 500, 400), ('Спальня', 400, 300), ('Санузел', 200, 200))
-check(kd == {'Кухня-столовая': 'living', 'Спальня': 'bedroom', 'Санузел': 'bathroom'} and nt == [], 'нет явной гостиной → «Кухня-столовая» = гостиная, заметок нет: %s %s' % (kd, nt))
-kd, nt = kinds_of(('Кухня-гостиная', 500, 400), ('Кухня-столовая', 400, 300))
-check(kd == {'Кухня-гостиная': 'living', 'Кухня-столовая': 'kitchen'}, 'кухня-гостиная всегда гостиная, столовая рядом — кухня: %s' % kd)
-kd, nt = kinds_of(('Кухня-гостиная-столовая', 500, 400), ('Спальня', 400, 300))
-check(kd['Кухня-гостиная-столовая'] == 'living', 'кухня-гостиная-столовая → гостиная')
+check(kd == {'Гостиная': 'living', 'Кухня-столовая': 'living', 'Спальня': 'bedroom'} and nt == [], 'тип «Кухня-столовая» не зависит от соседней Гостиной: %s' % kd)
 kd, nt = kinds_of(('Кухня', 400, 300), ('Гостиная-столовая', 500, 400))
-check(kd == {'Кухня': 'kitchen', 'Гостиная-столовая': 'living'}, 'имя с «гостин» — всегда гостиная; простая Кухня — кухня: %s' % kd)
-for n in ('Спальня', 'спальня', 'Bedroom', 'Холл', 'Коридор', 'С/у'):                # запасное правило никогда не берёт спальню/холл/коридор/санузел
-    kd, nt = kinds_of((n, 600, 500), ('Кухня', 300, 300))
-    check('living' not in kd.values() and len(nt) == 1 and 'гостиной нет' in nt[0], 'запасное правило не берёт %r: %s %s' % (n, kd, nt))
-kd, nt = kinds_of(('Столовая', 600, 500), ('Спальня', 400, 300), ('Кухня', 300, 300))
-check('living' not in kd.values() and len(nt) == 1, 'запасное правило не берёт Столовую и Спальню: %s' % kd)
-kd, nt = kinds_of(('Спальня', 700, 500), ('Комната', 300, 300), ('Кухня', 300, 300))
-check(kd == {'Спальня': 'bedroom', 'Комната': 'living', 'Кухня': 'kitchen'} and len(nt) == 1 and 'самой большой' in nt[0], 'безымянная «Комната» — гостиная, хотя Спальня больше: %s' % kd)
-kd, nt = kinds_of(('Спальня', 700, 500), ('Studio', 300, 300))
-check(kd['Studio'] == 'living' and kd['Спальня'] == 'bedroom', 'безымянная/студия — гостиная, спальня — нет: %s' % kd)
-pan, nt = panel_of(mk(('Комната', 500, 400), ('Комната', 300, 300), ('Балкон', 200, 200)))
-check([r['areaM2'] for r in by_kind(pan, 'living')] == [20.0] and 'outdoor' in [f for r in pan['rooms'] if r['name'] == 'Балкон' for f in r['flags']], 'ровно одна гостиная — самая большая «Комната», балкон не берётся')
-pan, nt = panel_of(mk(('Спальня', 600, 500), ('Холл', 300, 300)))
-check(by_kind(pan, 'living') == [] and nt and 'гостиной нет' in nt[0], 'нет кандидатов — гостиной нет, пометка в заметках')
+check(kd == {'Кухня': 'kitchen', 'Гостиная-столовая': 'living'}, 'простая Кухня — кухня, имя с «гостин» — гостиная: %s' % kd)
+pan, nt = panel_of(mk(('Кухня-гостиная', 500, 400)))
+check('kitchen_zone' in by_kind(pan, 'living')[0]['flags'], 'флаг kitchen_zone у кухни-гостиной (по имени нейросети)')
 
-kd, nt = kinds_of(('Спальня', 600, 500), ('Холл', 300, 300), ('Санузел', 200, 200), ('Кухня', 300, 300), ('Столовая', 300, 300))
-check('living' not in kd.values() and len(nt) == 1 and 'гостиной нет' in nt[0], 'все комнаты с явными не-жилыми именами → гостиной нет, заметка: %s %s' % (kd, nt))
-kd, nt = kinds_of(('Спальня', 600, 500), ('Зона отдыха', 700, 500), ('Atrium', 700, 500))
-check('living' not in kd.values() and len(nt) == 1, 'имя вне обоих списков («Зона отдыха», «Atrium») кандидатом не бывает: %s' % kd)
+# 3. гостиной нет в ответе — её нет: ни «самая большая», ни «безымянная», ни флагов назначения; заметка и флаг результата
+for rooms in ((('Спальня', 600, 500), ('Холл', 300, 300)),
+              (('Спальня', 700, 500), ('Комната', 300, 300), ('Кухня', 300, 300)),
+              (('Комната', 500, 400), ('Комната', 300, 300), ('Балкон', 200, 200)),
+              (('Спальня', 700, 500), ('Studio', 300, 300)),
+              (('Спальня', 600, 500), ('Зона отдыха', 700, 500), ('Atrium', 700, 500))):
+    pan, nt = panel_of(mk(*rooms))
+    check(not by_kind(pan, 'living') and len(nt) == 1 and 'гостиной в ответе нейросети нет' in nt[0], 'гостиную код не назначает: %s %s' % ([(r['name'], r['kind']) for r in pan['rooms']], nt))
+    check(all('living_assigned_largest' not in r['flags'] and 'stairs' not in r['flags'] for r in pan['rooms']), 'флагов назначения нет')
 
-# 5б. флаг результата no_living_found: запуск скрипта целиком (--plan/--sheet/--out) на выдуманном плане + −контроль (с «Комната» вместо «Холл» флага нет)
+# 4. флаг результата no_living_found: запуск скрипта целиком (--plan/--sheet/--out)
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -186,63 +112,21 @@ def run_script(plan):
         return json.load(open(os.path.join(od, 'result.json'), encoding='utf-8'))
 
 
-res = run_script(mk(('Спальня', 600, 500), ('Холл', 300, 300), ('Кухня', 300, 300)))
-check('no_living_found' in res['flags'] and 'neural_plan_v1' in res['flags'] and not [r for r in res['panels'][0]['rooms'] if r['kind'] == 'living'], 'гостиной нет → флаг результата no_living_found: %s' % res['flags'])
 res = run_script(mk(('Спальня', 600, 500), ('Комната', 300, 300), ('Кухня', 300, 300)))
-check('no_living_found' not in res['flags'] and [r['name'] for r in res['panels'][0]['rooms'] if r['kind'] == 'living'] == ['Комната'], '−контроль: с «Комната» флага нет, гостиная = «Комната»: %s' % res['flags'])
+check('no_living_found' in res['flags'] and 'neural_plan_v1' in res['flags'] and not [r for r in res['panels'][0]['rooms'] if r['kind'] == 'living'], 'гостиной нет → флаг no_living_found: %s' % res['flags'])
 res = run_script(mk(('Гостиная', 600, 500), ('Спальня', 300, 300)))
 check('no_living_found' not in res['flags'], '−контроль: явная «Гостиная» → флага нет')
 
-# 6. реальный лист подбора 341 с «Кухня-столовая» (samara-10758856: Комната 1, Комната 2, Гардероб, С/у 1–2, Прихожая):
-#    как есть — явной гостиной нет → «Кухня-столовая» = гостиная, заметок нет, «Гардероб» не гостиная;
-#    «Комната 1» названа «Гостиная»/«Зал» (переименованием, таких листов в наборах нет) → столовая остаётся кухней, гостиная одна
-SID6 = 'samara-10758856'
-pan, notes = panel_of(load_fx(SID6))
-check([r['name'] for r in by_kind(pan, 'living')] == ['Кухня-столовая'] and notes == [], '%s как есть: гостиная — «Кухня-столовая», заметок нет: %s %s' % (SID6, [(r['name'], r['kind']) for r in pan['rooms']], notes))
-check([r['kind'] for r in pan['rooms'] if r['name'] == 'Гардероб'] == ['other'], '%s: «Гардероб» не гостиная' % SID6)
-check(P.check_result({'version': 1, 'units': 'cm', 'panels': [pan]}) == [], '%s: контракт result.json цел' % SID6)
-for living_name in ('Гостиная', 'Зал'):
-    pan, notes = panel_of(load_fx(SID6, {'Комната 1': living_name}))
-    liv = by_kind(pan, 'living')
-    check(len(liv) == 1 and liv[0]['name'] == living_name, '%s+«%s»: одна гостиная «%s» (%s)' % (SID6, living_name, living_name, [(r['name'], r['areaM2']) for r in liv]))
-    check([r['kind'] for r in pan['rooms'] if r['name'] == 'Кухня-столовая'] == ['kitchen'], '%s+«%s»: «Кухня-столовая» = кухня' % (SID6, living_name))
-    check(P.check_result({'version': 1, 'units': 'cm', 'panels': [pan]}) == [], '%s+«%s»: контракт result.json цел' % (SID6, living_name))
-
-# 7. rab10c (router-2, 28.11, очередь Fable): англ. гардероб/кладовая — «никогда гостиная» (слова cloak, dressing, store в LIVING_NEVER_NAME; общее правило по слову в имени, без id листов)
-import re  # noqa: E402
-for n in ('Cloak', 'Cloakroom', 'Cloak room', 'Dressing', 'Dressing room', 'Store', 'Storeroom', 'Store room', 'STORE ROOM 2'):
-    check(re.search(P.LIVING_NEVER_NAME, n.lower()), 'в «никогда гостиная»: %r' % n)
-    check(not P.living_candidate(n), 'англ. гардероб/кладовая НЕ кандидат в гостиную: %r' % n)
-    kd, nt = kinds_of(('Спальня', 300, 300), (n, 700, 500))
-    check(kd[n] != 'living' and 'living' not in kd.values() and len(nt) == 1 and 'гостиной нет' in nt[0], '%r больше спальни — не гостиная, гостиной нет: %s %s' % (n, kd, nt))
-    kd, nt = kinds_of((n, 700, 500), ('Комната 3', 300, 300))
-    check(kd[n] != 'living' and kd['Комната 3'] == 'living', '%r больше «Комната 3» — гостиная всё равно «Комната 3»: %s' % (n, kd))
-# как раньше: «Living room», «Комната 3», «Studio»
-kd, nt = kinds_of(('Living room', 300, 300), ('Dressing room', 700, 500))
-check(kd == {'Living room': 'living', 'Dressing room': 'other'} and nt == [], 'как раньше: явная «Living room» — гостиная, «Dressing room» рядом — нет: %s %s' % (kd, nt))
-for n in ('Комната 3', 'Studio'):
-    check(P.living_candidate(n), 'как раньше: %r — кандидат в гостиную' % n)
-    kd, nt = kinds_of(('Спальня', 700, 500), ('Cloakroom', 600, 500), (n, 300, 300))
-    check(kd[n] == 'living' and kd['Cloakroom'] != 'living' and kd['Спальня'] == 'bedroom', 'как раньше: %r — гостиная, хотя Спальня и Cloakroom больше: %s' % (n, kd))
-# через запуск скрипта целиком: «Спальня + Storeroom» → флаг no_living_found
-res = run_script(mk(('Спальня', 300, 300), ('Storeroom', 700, 500)))
-check('no_living_found' in res['flags'] and not [r for r in res['panels'][0]['rooms'] if r['kind'] == 'living'], '«Спальня + Storeroom» → гостиной нет, флаг no_living_found: %s' % res['flags'])
-
-# 7б. СИНТЕТИЧЕСКИЙ plan-clean (в наборах подстройки cloak|dressing|store нет): Cloakroom 30 м², Store room 25, Dressing room 25 больше «Room» 9 —
-#     гостиная = «Room» (запасное правило), гардероб/кладовая/гардеробная — никогда; −контроль: «Room» → «Спальня» — гостиной нет
-SYN = 'synthetic-cloak-dressing-store'
-plan = load_fx(SYN)
-check(plan['meta'].get('synthetic') is True and plan['meta'].get('source') == 'synthetic', '%s: помечен как синтетика в meta' % SYN)
-pan, notes = panel_of(plan)
-kd = {r['name']: r['kind'] for r in pan['rooms']}
-check([r['name'] for r in by_kind(pan, 'living')] == ['Room'] and len(notes) == 1 and 'самой большой' in notes[0], '%s: гостиная — «Room», не гардероб/кладовая: %s %s' % (SYN, kd, notes))
-for n in ('Cloakroom', 'Store room', 'Dressing room'):
-    check(kd[n] != 'living', '%s: %r не гостиная, хотя больше «Room»' % (SYN, n))
-pan, notes = panel_of(load_fx(SYN, {'Room': 'Спальня'}))
-check(not by_kind(pan, 'living') and len(notes) == 1 and 'гостиной нет' in notes[0], '−контроль %s: без «Room» гостиной нет (гардероб не берётся): %s' % (SYN, notes))
-res = run_script(load_fx(SYN))
-check('no_living_found' not in res['flags'] and [r['name'] for r in res['panels'][0]['rooms'] if r['kind'] == 'living'] == ['Room'], '%s скриптом целиком: гостиная «Room», флага нет: %s' % (SYN, res['flags']))
-res = run_script(load_fx(SYN, {'Room': 'Спальня'}))
-check('no_living_found' in res['flags'], '−контроль %s скриптом: без «Room» → флаг no_living_found: %s' % (SYN, res['flags']))
+# 5. листы подстройки (plan-clean как есть): кухня-гостиная — гостиная по имени, остальные комнаты тип не меняют; контракт result.json цел
+for sid in ('samara-10758859', 'krasnodar-14607645', 'omsk-7435165', 'samara-10758856'):
+    plan = json.load(open(os.path.join(FX, sid + '-plan-clean.json'), encoding='utf-8'))
+    pan, notes = panel_of(plan)
+    check(not [r for r in pan['rooms'] if 'living_assigned_largest' in r['flags'] or 'stairs' in r['flags']], '%s: флагов назначения нет' % sid)
+    check(P.check_result({'version': 1, 'units': 'cm', 'panels': [pan]}) == [], '%s: контракт result.json цел' % sid)
+    for lv in plan['levels']:
+        for r in lv['rooms']:
+            want = P.KIND.get(P.guess_use(r), 'other')
+            got = [x['kind'] for x in pan['rooms'] if x['name'] == (r.get('name') or '')[:80]]
+            check(want in got, '%s: «%s» → %s (только по имени нейросети), получили %s' % (sid, r.get('name'), want, got))
 
 print('ВСЕ ПРОВЕРКИ ПЕРЕХОДНИКА (имя комнаты → вид) ПРОШЛИ: %d' % ok)

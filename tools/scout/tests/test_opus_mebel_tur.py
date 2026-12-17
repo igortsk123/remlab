@@ -184,12 +184,15 @@ def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
 import opus_stulya as OS  # noqa: E402
 
 
+STULYA_VKL = {**CFG['stulya_k_stolu'], 'enabled': 1}      # модуль рабочий, но в живых правилах выключен (17.12): тесты — с включённым
+
+
 def _mk(tip, c, w, d):
     return {'type': tip, 'c': [c[0], c[1]], 'w': w, 'd': d, 'rot': 0.0, 'rot_est': False, 'h': 90.0, 'ru': tip, 'en': 'chair'}
 
 
 def _go(here, cfg=None, zones=(), poly=ROOM):
-    return OS.dostavit(here, cfg or CFG['stulya_k_stolu'], poly, list(zones), _mk, O._unit)
+    return OS.dostavit(here, cfg or STULYA_VKL, poly, list(zones), _mk, O._unit)
 
 
 def test_stulya_pryamougolnyj_stol_po_dva_s_dlinnoj_storony():
@@ -263,7 +266,18 @@ def test_bez_modeli_stavim_tolko_vidy_kotorye_risuem_kodom(monkeypatch):
     assert not {x['type'] for x in data['trial']['panels'][0].get('furniture', [])} & {'диван', 'кровать', 'шкаф'}
 
 
+def test_stulya_v_zhivyh_pravilah_vyklyucheny_17_12(monkeypatch):
+    """Владелец 17.12 (TG 7395): стулья к столу кодом на /try не ставятся — только то, что дала нейросеть."""
+    assert CFG["stulya_k_stolu"]["enabled"] == 0
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, plan, catalog={"стул": [prod("s_1", 45, 50, "ms", role="стул", h=85.0)]}, ctx=CTX)
+    assert st["stulya"]["dobavleno"] == 0 and st["items"] == 1
+
+
 def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
+    monkeypatch.setattr(O, "rules", lambda: {**CFG, "stulya_k_stolu": STULYA_VKL})
     monkeypatch.setattr(TB, "scene_live", lambda skus: {})
     plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
     res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
@@ -294,8 +308,8 @@ def test_stulya_ne_stavyatsya_v_telo_steny_list4_17_12():
     stol = item("стол обеденный", (250, 310), 80, 70)
     steny = OS.wall_solid([{"z0": 0.0, "z1": 260.0, "polys": [{"outer": [[0, 380], [500, 380], [500, 420], [0, 420]], "holes": []}]},
                            {"z0": 210.0, "z1": 260.0, "polys": [{"outer": [[0, 300], [10, 300], [10, 310], [0, 310]], "holes": []}]}])
-    novye, _ = OS.dostavit([stol], CFG["stulya_k_stolu"], ROOM, [], _mk, O._unit)
+    novye, _ = OS.dostavit([stol], STULYA_VKL, ROOM, [], _mk, O._unit)
     assert any(abs(x["c"][1] - 372.5) < 1 for x in novye)                          # без тела стен — прежнее поведение: стул «влез» по оси
-    novye, st = OS.dostavit([stol], CFG["stulya_k_stolu"], ROOM, [], _mk, O._unit, steny)
+    novye, st = OS.dostavit([stol], STULYA_VKL, ROOM, [], _mk, O._unit, steny)
     assert all(not steny.intersects(OS._rect(tuple(x["c"]), 45, 45, 0).buffer(-1.0)) for x in novye) and st["dobavleno"] >= 1
     assert not any(x["c"][1] > 330 for x in novye)                                  # у стены — ни одного

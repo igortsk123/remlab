@@ -3576,13 +3576,6 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     with zamer(ctx, 'imena'):
         nomera_v_result(ctx, res, plan_do_pravok, col['fit'])   # план до правок человека, если они есть
         dk_v_result(ctx, res, plan_do_pravok, col['fit'])      # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
-    # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
-    # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
-    # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»
-    import etazhi_edit
-    got = etazhi_edit.spalni(res)
-    if got:
-        log('спальни для мебели в первом результате: ' + ', '.join(f'{i} «{nm}» {a} м²' for _p, i, nm, a in got))
     return res
 
 
