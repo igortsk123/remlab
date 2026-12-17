@@ -27,9 +27,34 @@ export async function savePlan(id: string, text: string, dir = trialDir(), edite
   return { ok: true };
 }
 
+/** Z44: план версии после доработки рамкой (кладёт воркер до решения человека). Текущий и исходный не трогает: на странице и в 3D до «Принять» — прежний.
+ *  Повтор безвреден (тот же файл версии). */
+export async function savePlanVersion(id: string, version: number, text: string, dir = trialDir()): Promise<PlanSaved> {
+  const [j] = await rows<{ status: string; alive: boolean }>(sql`select status,
+      (result_expires_at is null or result_expires_at > now()) as alive from trial_jobs where id = ${id}`);
+  if (!j) return { ok: false, error: "not_found" };
+  if (j.status === "expired" || !j.alive) return { ok: false, error: "expired" };
+  await writePlan(dir, id, text, version);
+  return { ok: true };
+}
+
+/** План версии N (для показа доработки до решения человека); нет файла — null. */
+export const readPlanVersionText = (id: string, version: number, dir = trialDir()): Promise<string | null> => readText(dir, id, version);
+
+/** «Принять»: план версии N становится и текущим (3D, «Подтвердить», пересборки), и исходным (на него воркер кладёт правки окон и дверей) — все
+ *  читатели плана видят доработанный, их самих менять не надо. Нет файла версии — `no_version`, ничего не меняется. «Вернуть» и «Отменить» файлы
+ *  плана не трогают: текущий остаётся прежним. Повтор безвреден. */
+export async function acceptPlanVersion(id: string, version: number, dir = trialDir()): Promise<{ ok: true } | { ok: false; error: "no_version" }> {
+  const text = await readText(dir, id, version);
+  if (text === null) return { ok: false, error: "no_version" };
+  await writePlan(dir, id, text, true);
+  await writePlan(dir, id, text);
+  return { ok: true };
+}
+
 const isFile = async (full: string | null): Promise<boolean> => !!full && !!(await fs.lstat(full).catch(() => null))?.isFile();
 
-async function readText(dir: string, id: string, orig: boolean): Promise<string | null> {
+async function readText(dir: string, id: string, orig: boolean | number): Promise<string | null> {
   const f = await openPlan(dir, id, orig);
   if (!f) return null;
   try {

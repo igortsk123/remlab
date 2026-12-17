@@ -18,14 +18,13 @@ const req = (over: Record<string, unknown> = {}) => ({ k: K, baza: 1, oblasti: [
 const ok = (v: unknown) => trialDorabotkaIn.safeParse(v).success;
 
 describe("числа — один json", () => {
-  it("2 правки на задание, ≤5 рамок, текст ≤1000; заглушка прижатия записана с пометкой «замер Ф0»", () => {
+  it("2 правки на задание, ≤5 рамок, текст ≤1000; числа прижатия здесь нет", () => {
     expect([CFG.pravok_max, CFG.ramok_max, CFG.tekst_max]).toEqual([2, 5, 1000]);
     expect([DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX, DORABOTKA_TEKST_MAX]).toEqual([2, 5, 1000]);
-    expect(CFG.prizhatie_cm).toBeGreaterThan(0);
-    expect(CFG._why_prizhatie).toContain("замер Ф0");
+    expect(CFG).not.toHaveProperty("prizhatie_cm");   // число прижатия — один источник: `prizhat_sm` в tools/floorplan/rules/dorabotka-sliyanie.json
     expect(CFG.ozhidanie_min_min).toBeLessThan(CFG.ozhidanie_max_min);
     // причина записана рядом с числами, как у остальных файлов правил
-    for (const k of ["_why", "_why_pravok", "_why_ramok", "_why_tekst", "_why_prizhatie", "_why_ozhidanie", "_why_potolok"]) expect(typeof (CFG as Record<string, unknown>)[k]).toBe("string");
+    for (const k of ["_why", "_why_pravok", "_why_ramok", "_why_tekst","_why_ozhidanie", "_why_potolok"]) expect(typeof (CFG as Record<string, unknown>)[k]).toBe("string");
   });
 });
 
