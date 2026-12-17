@@ -6,7 +6,7 @@
 
 HTTP (порт $PORT, 8000; сервер на `::` — kit_worker.make_server):
   GET  /health                 → {"phase": weights|loading|ready|broken, ...}; прогрев — секунды (веса не нужны), в `health` версии библиотек, модель CPU, число ядер
-  POST /jobs                   {"job_id","glb_z"(zlib→base64 GLB),"photo_b64"(RGBA PNG),"yaw","px","n_fit","topk","role"(необязательно: роль каталога для метки типа 04)} → 202 (повтор того же job_id не дублирует работу)
+  POST /jobs                   {"job_id","glb_z"(zlib→base64 GLB),"photo_b64"(RGBA PNG),"yaw","px","n_fit","topk","role"(необязательно: роль каталога — тип с перёдом, pose-rank flip_always)} → 202 (повтор того же job_id не дублирует работу)
   GET  /jobs/<id>              → {"status": queued|running|done|failed, "step", "metrics", "error", "sha256", "bytes"}
   GET  /jobs/<id>/result       → zip папки прогона (pose.json, stage_loss.json, pose_overlay.png, stages/…, 04-camera/…, логи); только при done
   POST /shutdown               → процесс завершается
@@ -45,11 +45,11 @@ JOB_RE = re.compile(r'^[A-Za-z0-9._\-]{1,150}$')
 CLK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
 
 
-FIT_FLAG_NAMES = ('POSE_VERT_AXIS', 'POSE_JUNCTION', 'POSE_ANGLE_FIT', 'POSE_FLIP_ALWAYS')      # флаги подгонки (все выкл. по умолчанию), которые можно передать в подпроцесс (T-20261124-18); других имён не пускаем
+FIT_FLAG_NAMES = ('POSE_JUNCTION', 'POSE_ANGLE_FIT', 'POSE_FLIP_ALWAYS')      # флаги подгонки (все выкл. по умолчанию), которые можно передать в подпроцесс (T-20261124-18); других имён не пускаем
 
 
 def fit_flags(raw: str) -> dict:
-    """`POSE_FIT_FLAGS="POSE_JUNCTION=1,POSE_VERT_AXIS=1"` → {имя: значение} только из FIT_FLAG_NAMES и значений 0/1/probe; пусто/мусор — {} (камера как без флагов)."""
+    """`POSE_FIT_FLAGS="POSE_JUNCTION=1,POSE_ANGLE_FIT=probe"` → {имя: значение} только из FIT_FLAG_NAMES и значений 0/1/probe; пусто/мусор — {} (камера как без флагов)."""
     out = {}
     for part in (raw or '').split(','):
         k, _, v = part.strip().partition('=')
@@ -346,12 +346,8 @@ class PoseHandler(KW.KitHandler):
 
 
 def check_args(out: str, photo: str, p: dict) -> list[str]:
-    """Аргументы camera_check.py. `--role` (T-20261124-57: метка типа white_plate, только запись; без неё и при enabled=false метка не пишется) — если роль пришла в задании: короткая строка без управляющих символов."""
-    args = ['--run', out, '--photo', photo]
-    role = p.get('role')
-    if isinstance(role, str) and role.strip() and len(role) <= 60 and role.isprintable():
-        args += ['--role', role.strip()]
-    return args
+    """Аргументы camera_check.py: только прогон и фото. Роль каталога сюда НЕ идёт (метка white_plate убрана 17.12.2026; роль нужна лишь подгонке позы)."""
+    return ['--run', out, '--photo', photo]
 
 
 def selfcheck(c: dict) -> dict:

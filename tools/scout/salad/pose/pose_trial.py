@@ -82,7 +82,7 @@ def roles_from_catalog(path: str) -> dict[str, str]:
 
 
 def job_body(a, sku: str, jid: str, glb: bytes, photo: bytes) -> dict:
-    """Тело POST /jobs. `role` (T-20261124-57: метка типа 04 white_plate, только запись) — лишь если известна из `--catalog`; нет роли — тело как раньше."""
+    """Тело POST /jobs. `role` (для подгонки позы: тип с перёдом) — лишь если известна из `--catalog`; нет роли — тело как раньше."""
     body = {'job_id': jid, 'glb_z': base64.b64encode(zlib.compress(glb, 6)).decode(), 'photo_b64': base64.b64encode(photo).decode(), 'px': a.px, 'n_fit': a.n_fit, 'topk': a.topk}
     role = (getattr(a, 'roles', None) or {}).get(sku)
     if role:
@@ -281,8 +281,8 @@ def main() -> int:
     ap.add_argument('--idle-s', type=int, default=900)
     ap.add_argument('--worker-from-image', action='store_true')
     ap.add_argument('--suffix', default=KD.new_suffix())
-    ap.add_argument('--flags', default='', help='флаги подгонки в подпроцесс воркера: POSE_JUNCTION=1,POSE_VERT_AXIS=1 (по умолчанию нет; T-20261124-18)')
-    ap.add_argument('--catalog', default='', help='выгрузка каталога [{sid,name,role,params}] (catalog_all.json): роль товара уходит в задание для метки типа 04 (white_plate, только запись)')
+    ap.add_argument('--flags', default='', help='флаги подгонки в подпроцесс воркера: POSE_JUNCTION=1,POSE_ANGLE_FIT=probe (по умолчанию нет; T-20261124-18)')
+    ap.add_argument('--catalog', default='', help='выгрузка каталога [{sid,name,role,params}] (catalog_all.json): роль товара уходит в задание (тип с перёдом для подгонки позы)')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--stop-only', action='store_true')
     ap.add_argument('--local', action='store_true', help='бесплатная сверка: воркер на этой машине')

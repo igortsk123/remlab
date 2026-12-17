@@ -1,4 +1,4 @@
-"""T-20261124-18 шаг 3: развязка наклона оси камеры и el (pose_fit.cam_tilt / project / vertical_axis). Без тяжёлого: python tools/scout/salad/trellis/tests_pose_vertical.py"""
+"""T-20261124-18: мерка наклона вертикалей фото (pose_fit.vertical_axis) и неизменность проекции (режим подгонки оси убран 17.12.2026). Без тяжёлого: python tools/scout/salad/trellis/tests_pose_vertical.py"""
 import os
 import sys
 
@@ -25,40 +25,11 @@ def _old_project(P, cam):
     return cam['cx'] + cam['f'] * (rel @ right) / Z, cam['cy'] - cam['f'] * (rel @ up) / Z, Z
 
 
-def test_project_without_vk_is_old():
+def test_project_is_look_at_center():
     x, y, Z = PF.project(PTS, CAM)
     xo, yo, Zo = _old_project(PTS, CAM)
-    assert np.array_equal(x, xo) and np.array_equal(y, yo) and np.array_equal(Z, Zo), 'без vk проекция должна быть прежней побитово'
-
-
-def test_vk_equal_look_at_is_old():
-    cam = {**CAM, 'vk': float(np.tan(np.radians(CAM['el'])) / CAM['f'])}          # наклон оси = el → «взгляд в центр»
-    assert abs(PF.cam_tilt(cam)) < 1e-9
-    x, y, _ = PF.project(PTS, cam)
-    xo, yo, _ = _old_project(PTS, CAM)
-    assert np.allclose(x, xo, atol=1e-12) and np.allclose(y, yo, atol=1e-12)
-
-
-def test_vk_zero_straightens_verticals_and_keeps_center():
-    cam = {**CAM, 'vk': 0.0}
-    assert abs(PF.cam_tilt(cam) - CAM['el']) < 1e-9
-    for xw in (-0.3, 0.0, 0.3):                                                     # вертикали параллельны при любом x и любой глубине
-        P = np.array([[xw, -0.2, 0.1], [xw, 0.25, 0.1]])
-        x, y, _ = PF.project(P, cam)
-        assert abs(x[1] - x[0]) < 1e-9, (xw, x)
-    x, y, _ = PF.project(np.zeros((1, 3)), cam)                                     # центр предмета остаётся в (cx, cy)
-    assert abs(x[0] - CAM['cx']) < 1e-9 and abs(y[0] - CAM['cy']) < 1e-9, (x, y)
-    xo, yo, _ = PF.project(PTS, CAM)                                                # прежняя камера: вертикали сходятся
-    P = np.array([[0.3, -0.2, 0.1], [0.3, 0.25, 0.1]])
-    xs, _, _ = PF.project(P, CAM)
-    assert abs(xs[1] - xs[0]) > 1e-4
-
-
-def test_pixel_attrs_use_tilt():
-    cam = {**CAM, 'vk': 0.0}
-    C, right, up, fwd = PF.cam_basis(cam['az'], cam['el'], cam['d'], PF.cam_tilt(cam))
-    assert abs(fwd[1]) < 1e-9, 'ось горизонтальна'
-    assert abs(np.dot(right, up)) < 1e-9 and abs(np.dot(fwd, up)) < 1e-9
+    assert np.array_equal(x, xo) and np.array_equal(y, yo) and np.array_equal(Z, Zo), 'проекция — взгляд в центр предмета, побитово'
+    assert not hasattr(PF, 'cam_tilt') and 'vk' not in PF._cam(PF._vec(CAM)), 'режим наклона оси убран'
 
 
 def _photo(kappa, nlines=9, lines=True):

@@ -92,7 +92,7 @@ def photo_targets(photo: np.ndarray, R: dict | None = None) -> dict:
 
 def front_corners(PF, box: dict, cam: dict, cv: dict) -> tuple:
     """Фото-px x двух вертикальных углов фронтальной плоскости (по возрастанию) и y центра."""
-    C = PF.cam_basis(cam['az'], cam['el'], cam['d'], PF.cam_tilt(cam))[0]
+    C = PF.cam_basis(cam['az'], cam['el'], cam['d'])[0]
     da, wa = box['depth_axis'], box['width_axis']
     pfront = box['hi'][da] if C[da] > 0 else box['lo'][da]
     yc = 0.5 * (box['lo'][1] + box['hi'][1])

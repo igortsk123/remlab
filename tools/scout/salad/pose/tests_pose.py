@@ -264,7 +264,8 @@ class HttpTests(unittest.TestCase):
 class PureTests(unittest.TestCase):
     def test_fit_flags_whitelist(self):
         """T-20261124-18: флаги подгонки в подпроцесс — только из белого списка и значений 0/1/probe; мусор → {} (камера как без флагов)."""
-        self.assertEqual(WP.fit_flags('POSE_JUNCTION=1, POSE_VERT_AXIS=1,POSE_ANGLE_FIT=probe'), {'POSE_JUNCTION': '1', 'POSE_VERT_AXIS': '1', 'POSE_ANGLE_FIT': 'probe'})
+        self.assertEqual(WP.fit_flags('POSE_JUNCTION=1, POSE_FLIP_ALWAYS=1,POSE_ANGLE_FIT=probe'), {'POSE_JUNCTION': '1', 'POSE_FLIP_ALWAYS': '1', 'POSE_ANGLE_FIT': 'probe'})
+        self.assertEqual(WP.fit_flags('POSE_VERT_AXIS=1,POSE_AZ_SIGMA=1'), {})                                   # убранные флаги (17.12.2026) не пропускаются
         self.assertEqual(WP.fit_flags('PATH=/x,POSE_JUNCTION=2,POSE_CODE=/etc,LD_PRELOAD=1'), {})
         self.assertEqual(WP.fit_flags(''), {})
         body = PT.build_body('trial-pose-t', 'x/y@sha256:' + 'a' * 64, 'low', 'cls', {}, 3600, 900, 6, 1, worker_z='Z', flags='POSE_JUNCTION=1')
@@ -281,7 +282,7 @@ class PureTests(unittest.TestCase):
             PT.safe_extract(buf.getvalue(), tempfile.mkdtemp(prefix='tests_pose_zip_'))
 
     def test_role_goes_to_job_and_to_camera_check_only_when_known(self):
-        """T-20261124-57: роль каталога → тело задания → `--role` у camera_check; нет роли — тело и аргументы как раньше (метка white_plate не применима)."""
+        """Роль каталога → тело задания (для подгонки позы); в camera_check роль НЕ идёт (метка white_plate убрана 17.12.2026); нет роли — тело как раньше."""
         class A:
             px = n_fit = topk = None
         a = A()
@@ -292,9 +293,7 @@ class PureTests(unittest.TestCase):
         self.assertNotIn('role', PT.job_body(a, 's2', 'j', GLB, PNG))                                   # товара нет в каталоге — роли нет
         self.assertEqual(WP.check_args('o', 'p.png', {}), ['--run', 'o', '--photo', 'p.png'])
         self.assertEqual(WP.check_args('o', 'p.png', {'role': None}), ['--run', 'o', '--photo', 'p.png'])
-        self.assertEqual(WP.check_args('o', 'p.png', {'role': 'стол обеденный'}), ['--run', 'o', '--photo', 'p.png', '--role', 'стол обеденный'])
-        self.assertEqual(WP.check_args('o', 'p.png', {'role': 'x\ny'}), ['--run', 'o', '--photo', 'p.png'])   # управляющие символы — не пропускаем
-        self.assertEqual(WP.check_args('o', 'p.png', {'role': 'я' * 61}), ['--run', 'o', '--photo', 'p.png'])
+        self.assertEqual(WP.check_args('o', 'p.png', {'role': 'стол обеденный'}), ['--run', 'o', '--photo', 'p.png'])
         import tempfile
         with tempfile.TemporaryDirectory() as t:
             f = os.path.join(t, 'c.json')

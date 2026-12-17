@@ -47,44 +47,27 @@ MS_EL = (5.0, 20.0, 35.0)          # старты по наклону (подъ�
 MS_D = 3.0
 MS_W_BOTTOM = 0.25                 # вес долей несовпадения нижней полосы в оценке старта
 BLUR_FRAC = 0.10                   # размытие масок на этапе 1 мультистарта, доля стороны кадра
-AZS_DEFAULTS = {'enabled': False, 'window_deg': 15.0, 'k': 1.5, 'floor_deg': 2.0, 'calibration': 'слабая: синтетика A–E (5 точек одной формы, az 154° — не диагональ; err/σ_raw 0,96…3,34), не доверительный интервал'}
-_VK = None                         # наклон вертикалей фото κ = tan φ / f на время подгонки (fit_pose, флаг vertical_axis); None — прежняя модель
 _STRIP = None                      # strip_frac из rules/camera-check.json (читается один раз)
 
 
 # ——— камера ———
-def cam_basis(az: float, el: float, d: float, tilt: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Камера на орбите (az, el, d), по умолчанию смотрит в центр. `tilt` (град, T-20261124-18) — поворот оси вверх вокруг `right` относительно «в центр»:
-    tilt = el → ось горизонтальна (вертикали фото параллельны, «сдвиг объектива»); 0 → прежняя модель."""
+def cam_basis(az: float, el: float, d: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Камера на орбите (az, el, d), смотрит в центр предмета (наклона оси относительно «в центр» нет — режим vertical_axis убран 17.12.2026)."""
     a, e = np.radians(az), np.radians(el)
     C = d * np.array([np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)])
     fwd = -C / d
     right = np.array([np.cos(a), 0.0, -np.sin(a)])
     up = np.cross(right, fwd)
-    if tilt:
-        t = np.radians(tilt)
-        fwd, up = fwd * np.cos(t) + up * np.sin(t), up * np.cos(t) - fwd * np.sin(t)
     return C, right, up, fwd
-
-
-def cam_tilt(cam: dict) -> float:
-    """Поворот оси камеры (град) из `vk` — «наклон вертикалей» фото: κ = tan φ / f, φ — наклон оси к горизонту (вниз), измеряется по фото (`vertical_axis`).
-    Нет `vk` → 0 (прежняя модель, ось в центр предмета); vk = tan(el)/f → тоже 0; vk = 0 → ось горизонтальна (выпрямленные вертикали)."""
-    vk = cam.get('vk')
-    if vk is None:
-        return 0.0
-    return float(cam['el']) - float(np.degrees(np.arctan(cam['f'] * float(vk))))
 
 
 def project(P: np.ndarray, cam: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Точки куба → (x, y, Z): x, y в долях стороны кадра (0…1, y вниз), Z — глубина вдоль оси камеры."""
-    tilt = cam_tilt(cam)
-    C, right, up, fwd = cam_basis(cam['az'], cam['el'], cam['d'], tilt)
+    C, right, up, fwd = cam_basis(cam['az'], cam['el'], cam['d'])
     rel = P - C
     Z = rel @ fwd
     Zs = np.maximum(Z, 1e-6)
-    yc = cam['cy'] - (cam['f'] * np.tan(np.radians(tilt)) if tilt else 0.0)      # центр предмета остаётся в (cx, cy), как при взгляде в центр
-    return cam['cx'] + cam['f'] * (rel @ right) / Zs, yc - cam['f'] * (rel @ up) / Zs, Z
+    return cam['cx'] + cam['f'] * (rel @ right) / Zs, cam['cy'] - cam['f'] * (rel @ up) / Zs, Z
 
 
 # ——— фото ———
@@ -128,8 +111,6 @@ def iou(a: np.ndarray, b: np.ndarray) -> float:
 def _bbox_fit(P: np.ndarray, az: float, el: float, d: float, tb: tuple) -> dict:
     """Масштаб и сдвиг по габариту (сходство): проекция с f=1, потом bbox силуэта формы → bbox силуэта фото (в долях кадра)."""
     cam = {'az': az, 'el': el, 'd': d, 'f': 1.0, 'cx': 0.0, 'cy': 0.0}
-    if _VK is not None:
-        cam['vk'] = _VK
     x, y, Z = project(P, cam)
     ok = Z > 1e-3
     x0, x1 = np.percentile(x[ok], [0.3, 99.7])
@@ -148,8 +129,6 @@ def _vec(cam: dict) -> np.ndarray:
 
 def _cam(v: np.ndarray) -> dict:
     c = {'az': float(v[0]), 'el': float(v[1]), 'd': float(np.exp(v[2])), 'f': float(np.exp(v[3])), 'cx': float(v[4]), 'cy': float(v[5])}
-    if _VK is not None:
-        c['vk'] = _VK                                                  # наклон вертикалей фото (T-20261124-18, флаг): ось камеры отделена от el
     return c
 
 
@@ -375,7 +354,7 @@ def pixel_attrs(V: np.ndarray, F: np.ndarray, UV: np.ndarray, N, cam: dict, n: i
     nw = la[:, None] * N[a] + lb[:, None] * N[b] + lc[:, None] * N[c]
     nw /= np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
     Pw = la[:, None] * V[a] + lb[:, None] * V[b] + lc[:, None] * V[c]
-    C0, right, up, fwd = cam_basis(cam['az'], cam['el'], cam['d'], cam_tilt(cam))
+    C0, right, up, fwd = cam_basis(cam['az'], cam['el'], cam['d'])
     vv = C0 - Pw
     vv /= np.maximum(np.linalg.norm(vv, axis=1, keepdims=True), 1e-12)
     cosv = np.abs((nw * vv).sum(1))                                    # |cos| — порядок обхода граней у сеток TRELLIS не всегда «наружу»
@@ -528,38 +507,7 @@ def angle_refine(PTS: np.ndarray, cam: dict, alpha: np.ndarray, cv: dict, R: dic
     return c1, info
 
 
-VERT_DEFAULTS = {'mode': 'parallel', 'parallel_deg': 0.3, 'enabled': False, 'min_lines': 6, 'min_len_frac': 0.15, 'max_tilt_deg': 10.0, 'interior_erode_px': 3, 'max_rms_deg': 0.3, 'min_span_frac': 0.25, 'kappa_max': 0.2}
-
-
-AZS_PERT = (('сдвиг x +1,5 %', 1.0, 1.0, 0.015, 0.0), ('сдвиг y −1,5 %', 1.0, 1.0, 0.0, -0.015), ('ширина ×1,03', 1.03, 1.0, 0.0, 0.0), ('ширина ×0,97', 0.97, 1.0, 0.0, 0.0),
-            ('высота ×1,03', 1.0, 1.03, 0.0, 0.0), ('высота ×0,97', 1.0, 0.97, 0.0, 0.0))     # (имя, масштаб x, масштаб y, сдвиг x, сдвиг y; масштаб — вокруг центра маски, сдвиг — доля её размера)
-
-
-def az_sigma(PTS: np.ndarray, cam: dict, alpha: np.ndarray, cv: dict, R: dict, n: int = 256, log=print) -> dict:
-    """Неопределённость азимута (T-20261124-18, запрос р.1: запас полосы воздержания facade_axis). Только у «диагональных» видов |az mod 90 − 45| < window_deg (около 45° фасад и бок почти одинаковы по площади),
-    остальным value=None. Локальное уточнение `nm_two_stage` (без мультистарта и перебора az0) от найденной позы на 6 возмущённых масках фото (AZS_PERT: сдвиг, ширина, высота);
-    sigma_raw — СКО отклонений az по модулю 180° ОТ ИСХОДНОГО (не от среднего: смещение — тоже неопределённость); value = max(floor_deg, k · sigma_raw): k = средняя истинная ошибка ÷ среднее sigma_raw на синтетике A–E (1,45 → 1,5), floor_deg 2,0° — минимум истинной ошибки на A–D (1,6–2,0°) при sigma_raw 0,4–1,1° — калибровка СЛАБАЯ
-    (5 точек одной формы, az 154° — не диагональ), не доверительный интервал. Пишется в pose.json/extra, passed 04 не меняет."""
-    import cv2
-    diag = abs((float(cam['az']) % 90.0) - 45.0)
-    out = {'applicable': bool(diag < R['window_deg']), 'diag_off_deg': round(diag, 1), 'window_deg': R['window_deg'], 'k': R['k'], 'calibration': R['calibration']}
-    if not out['applicable']:
-        out.update({'value': None, 'reason': 'не диагональный вид (|az mod 90 − 45| = %.1f° ≥ %s°)' % (diag, R['window_deg'])})
-        return out
-    ys, xs = np.nonzero(alpha)
-    cx, cy, w, h = float(xs.mean()), float(ys.mean()), float(xs.max() - xs.min() + 1), float(ys.max() - ys.min() + 1)
-    Pc = PTS[:: max(1, len(PTS) // 150000)]
-    deltas = []
-    for _, sx, sy, tx, ty in AZS_PERT:
-        M = np.array([[sx, 0, cx - sx * cx + tx * w], [0, sy, cy - sy * cy + ty * h]], np.float32)
-        Ap = cv2.warpAffine(alpha.astype(np.float32), M, (alpha.shape[1], alpha.shape[0]), flags=cv2.INTER_LINEAR, borderValue=0) > 0.5
-        Mp = canvas_mask(Ap, cv, n)
-        c, _ = nm_two_stage(Pc, Mp, _blur(Mp, n), n, cam)
-        deltas.append(((c['az'] - cam['az'] + 90.0) % 180.0) - 90.0)
-    raw = float(np.sqrt(np.mean(np.square(deltas))))
-    out.update({'sigma_raw_deg': round(raw, 3), 'deltas_deg': [round(float(x), 2) for x in deltas], 'value': round(max(float(R['floor_deg']), float(R['k']) * raw), 2), 'floor_deg': R['floor_deg'], 'n': len(deltas), 'unit': 'deg'})
-    log(f"az_sigma: диагональный вид (откл. {diag:.1f}°), σ_raw {raw:.2f}°, k {R['k']}, пол {R['floor_deg']}° → {out['value']}°")
-    return out
+VERT_DEFAULTS = {'parallel_deg': 0.3, 'min_lines': 6, 'min_len_frac': 0.15, 'max_tilt_deg': 10.0, 'interior_erode_px': 3, 'max_rms_deg': 0.3, 'min_span_frac': 0.25, 'kappa_max': 0.2}
 
 
 def vertical_axis(photo: np.ndarray, alpha: np.ndarray, cv: dict, R: dict | None = None) -> dict:
@@ -770,42 +718,7 @@ def fit_pose(glb: str, photo_path: str, out_run: str, yaw: float = 0.0, px: int 
                     best = std0
             return best, cands, ms_info
 
-        import camera_check as CCv
-        _R_va = {**VERT_DEFAULTS, **((CCv.load_rules().get('vertical_axis')) or {})}
-        _env_va = os.environ.get('POSE_VERT_AXIS')
-        if os.environ.get('POSE_VERT_MAX_RMS'):                                                # диагностика (синтетика с шумными линиями): потолок rms линий
-            _R_va['max_rms_deg'] = float(os.environ['POSE_VERT_MAX_RMS'])
-        va_info = None
-        if (_env_va == '1') if _env_va in ('0', '1') else bool(_R_va['enabled']):       # развязка оси камеры и el (T-20261124-18), по умолчанию выкл.
-            va_info = vertical_axis(photo, alpha, cv, _R_va)
-            log(f"вертикали фото: {'κ=%.5f (линий %d, rms %.2f°, по ширине %.2f°)' % (va_info['kappa'], va_info['n_kept'], va_info['rms_deg'], va_info['conv_deg']) if va_info['measured'] else 'не измерено — ' + va_info['reason'] + ' → прежняя модель'}")
-            if va_info['measured']:
-                if _R_va['mode'] == 'kappa':                                              # наклон оси по измеренному κ (смещение κ на 10–40 % уводит el/f — диагностика)
-                    globals()['_VK'] = va_info['kappa']
-                    va_info['applied'] = 'kappa'
-                elif va_info['parallel']:                                                 # вертикали фото параллельны → ось горизонтальна (vk=0); иначе модель прежняя, камера побитово та же
-                    globals()['_VK'] = 0.0
-                    va_info['applied'] = 'parallel→vk=0'
-                else:
-                    va_info['applied'] = 'не параллельны (%.2f° по ширине) → прежняя модель' % va_info['conv_deg']
         pick, cands, ms_info = search(geo['V'])
-        if va_info is not None and globals()['_VK'] is not None:       # ворота шага 3 (T-20261124-18, регресс пакета 24.11): модель с наклоном оси даёт позу только если она не другой стороны, не подняла камеру и не ухудшила низ
-            import junction as JNg
-            _Rg = {**JNg.DEFAULTS, **((CCv.load_rules().get('junction')) or {}), 'miss_bottom_max': CCv.load_rules()['miss_bottom_max'], 'extra_bottom_max': CCv.load_rules()['extra_bottom_max']}
-            _Pg = geo['V'][:: max(1, len(geo['V']) // 150000)]
-            sc_vk = pose_score(splat_mask(_Pg, pick['cam'], n), Mp)
-            globals()['_VK'] = None                                    # прежняя модель: базовая поза для сравнения
-            pick0, cands0, ms0 = search(geo['V'])
-            sc_base = pose_score(splat_mask(_Pg, pick0['cam'], n), Mp)
-            gok, gwhy = JNg.pose_gate(pick0['cam'], pick['cam'], sc_base, sc_vk, _Rg)
-            va_info['gate'] = {'ok': gok, 'why': gwhy, 'base_az': round(float(pick0['cam']['az']), 2), 'base_el': round(float(pick0['cam']['el']), 2), 'vk_az': round(float(pick['cam']['az']), 2), 'vk_el': round(float(pick['cam']['el']), 2)}
-            if gok:
-                globals()['_VK'] = 0.0 if va_info['applied'].startswith('parallel') else va_info['kappa']
-                log('ворота шага 3: поза с наклоном оси принята')
-            else:
-                pick, cands, ms_info = pick0, cands0, ms0
-                va_info['applied'] = 'отказ ворот → прежняя модель: ' + '; '.join(gwhy)
-                log('ворота шага 3: ' + va_info['applied'])
         surf_info = None
         if surf_pick:                                                  # вторая поза по выборке с поверхности граней; берём ту, у которой IoU по треугольникам выше
             pick2, cands2, ms2 = search(_surf_points(geo))
@@ -836,8 +749,6 @@ def fit_pose(glb: str, photo_path: str, out_run: str, yaw: float = 0.0, px: int 
                 rank_info['choose']['applied'] = {'from': pick['cam'], 'to': alt['cam']}
                 log(f"rank-pick: смена позы az {pick['cam']['az']:.1f}→{alt['cam']['az']:.1f}, el {pick['cam']['el']:.1f}→{alt['cam']['el']:.1f} ({rank_info['choose']['why']})")
                 pick = {**pick, 'cam': alt['cam'], 'score': alt['score'], 'iou': alt['iou'], 'rank_pick': True}
-        if va_info is not None:
-            pick = {**pick, 'vertical_axis': va_info}
         ang_info = None
         _R_ang = CC0.load_rules()
         _env = os.environ.get('POSE_ANGLE_FIT')
@@ -860,11 +771,6 @@ def fit_pose(glb: str, photo_path: str, out_run: str, yaw: float = 0.0, px: int 
                 pick = {**pick, 'edge': edge_score(geo, pick['cam'], photo, alpha, cv, tex), 'junction': jn_info}
             else:
                 pick = {**pick, 'junction': jn_info}
-        az_info = None
-        _R_azs = {**AZS_DEFAULTS, **((CC0.load_rules().get('az_sigma')) or {})}
-        _env_azs = os.environ.get('POSE_AZ_SIGMA')                     # '1' — считать, '0' — нет; нет — по правилу az_sigma.enabled (по умолчанию выкл.: ≈ +40 с на диагональный товар)
-        if (_env_azs == '1') if _env_azs in ('0', '1') else bool(_R_azs['enabled']):
-            az_info = az_sigma(geo['V'], pick['cam'], alpha, cv, _R_azs, log=log)
         cam = pick['cam']
         front = _bbox_fit(geo['V'][:: max(1, len(geo['V']) // 150000)], 0.0, 0.0, 1000.0, (lambda ys, xs: (xs.min() / n, ys.min() / n, (xs.max() + 1) / n, (ys.max() + 1) / n))(*np.nonzero(Mp)))
         iou_front = iou(splat_mask(geo['V'][:: max(1, len(geo['V']) // 150000)], front, n), Mp)
@@ -884,7 +790,6 @@ def fit_pose(glb: str, photo_path: str, out_run: str, yaw: float = 0.0, px: int 
                 'stages_dir': os.path.join(out_run, 'stages'), 'pose_json': pj, 'candidates': cands, 'iou_frontal_ortho_bbox': round(iou_front, 4), 'surf_pick': surf_info, 'rank': rank_info, 'flip_pick': flip_info}
     finally:
         globals()['GRID_D'], globals()['D_MIN'] = saved
-        globals()['_VK'] = None
 
 
 def main() -> int:
