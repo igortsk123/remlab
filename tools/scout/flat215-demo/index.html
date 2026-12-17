@@ -5603,7 +5603,8 @@ function trSrcZoom(){
   const close=()=>{bk.remove(); document.removeEventListener('keydown',esc,true);}, esc=e=>{if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); close();}};
   document.addEventListener('keydown',esc,true);
   bk.querySelector('[data-z="x"]').onclick=close;
-  bk.addEventListener('click',e=>{ if(e.target===bk||e.target===sc)close(); });                      // фон вокруг картинки
+  let down=null; bk.addEventListener('pointerdown',e=>{ down=e.target; });
+  bk.addEventListener('click',e=>{ if((e.target===bk||e.target===sc)&&(down===bk||down===sc))close(); });   // фон вокруг картинки; нажатие началось на фото (тянули, листали) и кончилось мимо — не закрывает (TG 6725)
   im.ondblclick=e=>apply(k>1?1:2.5,e.clientX,e.clientY);
   sc.addEventListener('wheel',e=>{ if(!e.ctrlKey)return; e.preventDefault(); apply(k*(e.deltaY<0?1.15:1/1.15),e.clientX,e.clientY); },{passive:false});
   const P=new Map(); let d0=0, k0=1;
