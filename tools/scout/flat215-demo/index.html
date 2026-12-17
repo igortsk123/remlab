@@ -16937,6 +16937,17 @@ function quizPick(rule, answers, available, styleColours){
 .pg-win{position:relative;min-width:0}
 .pg-zb{position:absolute;top:8px;right:8px;z-index:1;width:32px;height:32px;padding:0;border:1px solid #e4dbd1;border-radius:8px;background:rgba(255,255,255,.82);color:#292524;font-size:17px;line-height:1;cursor:pointer}
 .pg-our #flatRooms{margin-top:0}
+/* Z41: правка плана на весь экран — окно плана `.pg-win.pg-fs` на весь экран, полоса правки `.tr-ob` — внизу экрана, кнопки ✕ + − — справа сверху */
+html.pg-fs-lock,html.pg-fs-lock body{overflow:hidden}
+.pg-win.pg-fs{position:fixed;inset:0;z-index:9450;margin:0;background:#f4efe9;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;height:auto;touch-action:none;overscroll-behavior:contain}
+.pg-win.pg-fs .pg-zb{display:none}
+.pg-win.pg-fs #flatRooms{flex:1 1 auto;min-height:0;margin:0;padding:0 0 calc(124px + env(safe-area-inset-bottom,0px));overflow:hidden}
+.pg-win.pg-fs #flatRooms>:first-child:not(svg){margin-right:60px}
+.pg-win.pg-fs #flatRooms svg{width:100%!important;height:100%!important;max-height:none!important;touch-action:none}
+.pg-win.pg-fs .tr-op-wrap{height:100%}
+.pg-two.pg-fs-on .tr-ob{position:fixed;left:0;right:0;bottom:0;z-index:9460;margin:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#faf7f3;border-top:1px solid #e4dbd1}
+.pg-fsb{position:absolute;right:12px;top:max(10px,env(safe-area-inset-top));z-index:9470;display:flex;flex-direction:column;gap:8px}
+.pg-fsb button{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#292524;font-size:24px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.2);cursor:pointer}
 /* на /try над планом бывает полоса кнопок («Подтвердить», «Окна и двери») или ход пересчёта: ⤢ в углу окна их не накрывает (на этажах первым стоит сам план) */
 .pg-our #flatRooms>:first-child:not(svg){margin-right:40px}
 @media(min-width:701px){.pg-src .pg-win{display:flex;align-items:center;justify-content:center;height:640px}.pg-our #flatRooms>svg{height:640px;max-height:none!important}}
@@ -17100,6 +17111,7 @@ function quizPick(rule, answers, available, styleColours){
   // ПЛАН НА ВЕСЬ ЭКРАН: тот же вектор (клон SVG плана) или лист как <image> в той же рамке; масштаб и перетаскивание — по `viewBox`, поэтому линии остаются чёткими
   function zoomOpen(kind){
     if(!RU.plan_zoom||$('pgZoom'))return;
+    if(kind==='plan'&&TRIAL()&&TRO.on)return fsOpen();   // Z41: в правке плана «на весь экран» — тот же живой план с ручками, а не копия для разглядывания
     var NS='http://www.w3.org/2000/svg', svg, base;
     if(kind==='plan'){
       var src=document.querySelector('#flatRooms svg'); if(!src)return;
@@ -17138,7 +17150,7 @@ function quizPick(rule, answers, available, styleColours){
     bk.addEventListener('pointerdown',function(e){ if(e.target.closest('.pgZB,.pgZF'))return; bk.setPointerCapture(e.pointerId); P.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(P.size===2){ var a=Array.from(P.values()); d0=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); } });
     bk.addEventListener('pointerleave',function(){ lp=null; lensAt(); });
     bk.addEventListener('pointermove',function(e){
-      lp=e.pointerType==='mouse'&&!e.target.closest('.pgZB,.pgZF')?{x:e.clientX,y:e.clientY}:null;
+      lp=kind==='sheet'&&e.pointerType==='mouse'&&!e.target.closest('.pgZB,.pgZF')?{x:e.clientX,y:e.clientY}:null;   // Z41 (владелец TG 6398): лупа — ТОЛЬКО на фото листа, на плане её нет нигде
       var p=P.get(e.pointerId); if(!p){ lensAt(); return; } var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; var s=size();
       if(P.size>=2){ var a=Array.from(P.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); if(d0>0)zoomBy(d/d0,(a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2); d0=d; return; }
       moved+=Math.abs(dx)+Math.abs(dy); apply(pgPan(vb,dx,dy,s[0],s[1]));
@@ -17152,6 +17164,57 @@ function quizPick(rule, answers, available, styleColours){
     document.addEventListener('keydown',esc,true);
     document.body.appendChild(bk); furApply();
   }
+  // Z41 (владелец TG 6395): ПРАВКА НА ВЕСЬ ЭКРАН. Не копия, а сам живой план правки (`#flatRooms`): окно плана `.pg-win` становится на весь экран (`.pg-fs`), полоса правки
+  // (`.tr-ob`) — внизу экрана; ручки стен и проёмов, Delete, подпись ширины — те же. Масштаб — по `viewBox` (колесо, щипок двумя пальцами, «+/−»; сдвиг — двумя пальцами или
+  // средней/правой кнопкой мыши; одним пальцем/левой — правка, как в карточке). Каждая отрисовка плана создаёт новый SVG — `window.__pgPanel` возвращает ему масштаб (`fsApply`)
+  var FS={on:false, base:null, vb:null}, FSP=new Map(), FSd=0, FSpan=null, FSr=0, FSpend=null;
+  function fsWin(){ return document.querySelector('.pg-two .pg-our .pg-win'); }
+  function fsSvg(){ var w=fsWin(), best=null, bw=0; if(!w)return null; Array.prototype.forEach.call(w.querySelectorAll('#flatRooms svg'),function(s){ var a=s.getBoundingClientRect().width; if(a>bw){bw=a; best=s;} }); return best; }
+  function fsRect(){ var s=fsSvg(); if(!s)return null; var r=s.getBoundingClientRect(); return {s:s, w:r.width||1, h:r.height||1, l:r.left, t:r.top}; }
+  function fsSet(n){ FS.vb=n; if(FSr)return; FSr=requestAnimationFrame(function(){ FSr=0; if(FS.on&&typeof flatPlan==='function')flatPlan(); }); }   // перерисовка: ручки и подписи считаются в пикселях экрана
+  function fsZoom(f,px,py){ var r=fsRect(); if(!r||!FS.base)return; var vb=FS.vb||FS.base;
+    fsSet(pgZoom(vb,FS.base,f,px==null?r.w/2:px-r.l,py==null?r.h/2:py-r.t,r.w,r.h)); }
+  function fsOpen(){
+    var w=fsWin(), two=$('pgTwo'); if(!w||!two||FS.on)return; FS.on=true; FS.vb=null; FS.base=null;
+    w.classList.add('pg-fs'); two.classList.add('pg-fs-on'); document.documentElement.classList.add('pg-fs-lock');
+    var bar=document.createElement('div'); bar.className='pg-fsb'; bar.setAttribute('data-pg-fs','1');
+    var mk=function(txt,lab,fn){ var b=document.createElement('button'); b.type='button'; b.textContent=txt; b.setAttribute('aria-label',lab); b.addEventListener('click',function(e){ e.stopPropagation(); fn(); }); b.addEventListener('pointerdown',function(e){ e.stopPropagation(); }); bar.appendChild(b); return b; };
+    mk('✕',T('Закрыть','Close'),fsClose).className='x'; mk('+',T('Приблизить','Zoom in'),function(){ fsZoom(1.5); }); mk('−',T('Отдалить','Zoom out'),function(){ fsZoom(1/1.5); });
+    w.appendChild(bar); fsApply();
+  }
+  function fsClose(){
+    if(!FS.on)return; FS.on=false; FS.vb=null; FS.base=null; FSP.clear(); FSpan=null;
+    var w=fsWin(), two=$('pgTwo'); if(w){ w.classList.remove('pg-fs'); var b=w.querySelector('[data-pg-fs]'); if(b)b.remove(); } if(two)two.classList.remove('pg-fs-on');
+    document.documentElement.classList.remove('pg-fs-lock'); if(typeof flatPlan==='function')flatPlan();
+  }
+  function fsApply(){   // после каждой отрисовки плана: новый SVG — вернуть ему масштаб; правка закончилась — выйти
+    if(!FS.on)return; if(typeof TRO!=='undefined'&&!TRO.on){ fsClose(); return; }
+    var s=fsSvg(); if(!s)return; var cur=(s.getAttribute('viewBox')||'').split(/[\s,]+/).map(Number);
+    if(!s.getAttribute('data-fs')&&cur.length===4&&cur.every(isFinite))FS.base=cur;
+    if(FS.vb&&FS.base){ s.setAttribute('viewBox',FS.vb.join(' ')); s.setAttribute('data-fs','1'); }
+  }
+  (function(){
+    var w0=function(){ return fsWin(); };
+    document.addEventListener('wheel',function(e){ if(!FS.on||!e.target.closest||!e.target.closest('.pg-fs'))return; e.preventDefault(); fsZoom(Math.exp(-e.deltaY*0.0016),e.clientX,e.clientY); },{passive:false});
+    document.addEventListener('contextmenu',function(e){ if(FS.on&&e.target.closest&&e.target.closest('.pg-fs'))e.preventDefault(); },true);
+    document.addEventListener('pointerdown',function(e){
+      if(!FS.on||!e.target.closest||!e.target.closest('.pg-fs')||e.target.closest('.pg-fsb,.tr-ob,.tr-op-pop'))return;
+      if(e.pointerType==='mouse'){ if(e.button===1||e.button===2){ FSpan={x:e.clientX,y:e.clientY}; e.preventDefault(); } return; }
+      FSP.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(FSP.size===2&&!TRO.drag){ var a=Array.from(FSP.values()); FSd=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y); }
+    },true);
+    document.addEventListener('pointermove',function(e){
+      if(!FS.on)return; var r=fsRect(); if(!r)return;
+      if(FSpan&&e.pointerType==='mouse'){ var dx=e.clientX-FSpan.x, dy=e.clientY-FSpan.y; FSpan={x:e.clientX,y:e.clientY}; fsSet(pgPan(FS.vb||FS.base,dx,dy,r.w,r.h)); return; }
+      var p=FSP.get(e.pointerId); if(!p)return; var ox=p.x, oy=p.y; p.x=e.clientX; p.y=e.clientY;
+      if(FSP.size===2&&FSd>0&&!TRO.drag){ var a=Array.from(FSP.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y), mx=(a[0].x+a[1].x)/2, my=(a[0].y+a[1].y)/2;
+        var vb=FS.vb||FS.base; vb=pgPan(vb,(e.clientX-ox)/2,(e.clientY-oy)/2,r.w,r.h); FS.vb=vb; fsZoom(d/FSd,mx,my); FSd=d; }
+    },true);
+    var up=function(e){ FSP.delete(e.pointerId); if(FSP.size<2)FSd=0; if(e.pointerType==='mouse')FSpan=null; };
+    document.addEventListener('pointerup',up,true); document.addEventListener('pointercancel',up,true);
+    document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&FS.on&&!TRO.add&&!TRO.ask&&!TRO.sel&&!TRO.wall&&!document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed')){ e.preventDefault(); fsClose(); } },true);
+    void w0;
+  })();
   // ПАНЕЛЬ ПЛАНА: слева «Исходный лист», справа «Планировка» (на телефоне — переключатель из этих двух кнопок, TG 4575/4576)
   function mount(){
     var panel=document.querySelector('#screen-plan .panel'), fr=$('flatRooms'); if(!panel||!fr||$('pgTwo'))return;
@@ -17195,6 +17258,7 @@ function quizPick(rule, answers, available, styleColours){
     two.classList.toggle('nosrc',!RU.sheet_beside||!has);
     var p=$('pgNote'); if(note&&!p){ p=document.createElement('p'); p.id='pgNote'; p.className='tr-src-note'; im.parentNode.parentNode.appendChild(p); } if(p)p.textContent=note||'';
     var ob=document.querySelector&&document.querySelector('#flatRooms .tr-ob'); if(ob&&two.appendChild)two.appendChild(ob);   // полоса правки (`troBarHtml(true)`) — внизу карточки по центру, под обеими колонками (макет владельца TG 6148)
+    fsApply();   // Z41: правка на весь экран — вернуть масштаб новому SVG
     furInit(); furApply();
   };
   if(typeof trEtazhiPanel==='function')trEtazhiPanel();   // план мог отрисоваться раньше этого блока

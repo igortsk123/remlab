@@ -147,8 +147,8 @@ describe("панель «Исходный лист | Планировка»", ()
     const two = { classList: { toggle: (c: string, on: boolean) => { if (on) cls.add(c); else cls.delete(c); } } };
     const win: { __pgPanel?: (u: string, has: boolean, note: string) => void } = {};
     const cur: { list?: string }[] = [];
-    new Function("window", "$", "mount", "furInit", "furApply", "RU", "document", "seen", `let cur=null;\n${src.replace("mount(); }", "seen.push(cur); mount(); }")}`)(
-      win, (id: string) => nodes[id] ?? null, () => { mounts++; nodes.pgTwo = two; nodes.pgImg = img; }, () => { furs++; }, () => {}, { sheet_beside: true },
+    new Function("window", "$", "mount", "furInit", "furApply", "fsApply", "RU", "document", "seen", `let cur=null;\n${src.replace("mount(); }", "seen.push(cur); mount(); }")}`)(
+      win, (id: string) => nodes[id] ?? null, () => { mounts++; nodes.pgTwo = two; nodes.pgImg = img; }, () => { furs++; }, () => {}, () => {}, { sheet_beside: true },
       { createElement: () => ({}) }, cur);
     win.__pgPanel!("", true, "");
     expect([mounts, img.src, cls.has("nosrc"), cur[0]!.list]).toEqual([1, "", false, ""]);
