@@ -443,3 +443,47 @@ test("английский: плашка и метка — без кирилли
   await expect(label.locator('[data-z44r="rev"]')).toHaveText("Undo correction");
   await snap(page, "k7b-gotovo-en");
 });
+
+test("в оболочке сотни (страница в <object>, ссылка со staryj=1 и k): рамка, плашка «Исправляем», метка и «Вернуть назад» работают, k не теряется", async ({ page }) => {
+  const s = newStub();
+  await stubApi(page, s);
+  await page.goto(`${BASE}/try`);
+  await page.evaluate((src) => {
+    const o = document.createElement("object");
+    o.type = "text/html"; o.data = src; o.id = "z44-obj"; o.style.cssText = "width:1100px;height:900px;border:0";
+    document.body.replaceChildren(o);
+  }, `/try/${job.id}/tour?lang=ru&k=${job.k}&vkladka=plan&staryj=1#plan`);
+  const inner = async () => {
+    for (let i = 0; i < 100; i++) {
+      const f = page.frames().find((x) => /\/tour/.test(x.url()) && x !== page.mainFrame());
+      if (f) return f;
+      await page.waitForTimeout(200);
+    }
+    throw new Error("страница в <object> не открылась: " + page.frames().map((x) => x.url()).join(" | "));
+  };
+  const f = await inner();
+  await expect(f.locator(EDIT_OPEN)).toBeVisible({ timeout: 30_000 });
+  await f.locator(EDIT_OPEN).click();
+  await f.locator('[data-z44-tab="a"]').click();
+  await expect(f.locator('[data-z44r-root="draw"]')).toBeVisible();
+  const box = await f.evaluate(() => {
+    const svg = document.querySelector("svg[data-tr-op-svg]") as SVGSVGElement;
+    window.scrollBy(0, svg.getBoundingClientRect().top - 90);
+    const m = svg.getScreenCTM()!;
+    const w = (0, eval)("z44rBoxNow()") as { x1: number; y1: number; x2: number; y2: number };
+    return { x: w.x1 * m.a + m.e, y: w.y1 * m.d + m.f, width: (w.x2 - w.x1) * m.a, height: (w.y2 - w.y1) * m.d };
+  });
+  const off = await page.locator("#z44-obj").boundingBox();
+  const at = (p: [number, number]) => ({ x: off!.x + box.x + box.width * p[0], y: off!.y + box.y + box.height * p[1] });
+  await page.mouse.move(at([0.25, 0.25]).x, at([0.25, 0.25]).y);
+  await page.mouse.down();
+  await page.mouse.move(at([0.4, 0.4]).x, at([0.4, 0.4]).y, { steps: 4 });
+  await page.mouse.move(at([0.55, 0.55]).x, at([0.55, 0.55]).y, { steps: 4 });
+  await page.mouse.up();
+  await f.locator('[data-z44r="send"]').click();
+  await expect(f.locator(`${NOTE}[data-z44r-note="wait"]`)).toContainText("Исправляем · 3–8 мин");
+  expect((s.asks[0] as { k: string }).k).toBe(job.k);          // ключ из адреса страницы дошёл до запроса К0
+  finish(s);
+  await expect.poll(async () => (await inner()).locator(`${NOTE}[data-z44r-note="label"]`).count(), { timeout: 40_000 }).toBe(1);
+  await expect((await inner()).locator('[data-z44r="rev"]')).toHaveText("Вернуть назад");
+});
