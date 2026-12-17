@@ -111,7 +111,15 @@ def snapshot_date(name: str) -> str:
     return f'{m.group(3)}.{m.group(2)}.{m.group(1)} {m.group(4)}:{m.group(5)} (Лондон)' if m else name
 
 
-SNAP_NUZHNYE = (RUNNER, 'reader_v2.py', 'plan_to_result.py')   # без этих файлов снимок читать нечем (проверяет и resolve_snapshot, и сторож snimok_sverka)
+SNAP_NAME_MAX, SNAP_DATE_MAX = 40, 60       # `contracts/trial.ts` → etazhi.snapshot: длиннее — сайт отвечает 422 и лист падает на export (z47-002, 17.12)
+
+
+def snap_dlya_result(snap: dict) -> dict:
+    """Снимок для result.json: имя и дата — по пределам контракта сайта (имя снимка может быть длиннее: «…-pripiska-plosk»), полное имя — в журнале."""
+    return {'name': snap['name'][:SNAP_NAME_MAX], 'sha256': snap['sums_sha'], 'date': snap['date'][:SNAP_DATE_MAX]}
+
+
+SNAP_NUZHNYE = (RUNNER,'reader_v2.py', 'plan_to_result.py')   # без этих файлов снимок читать нечем (проверяет и resolve_snapshot, и сторож snimok_sverka)
 
 
 def snapshot_dir(spec: str | None = None, zhivoy: str | None = None) -> tuple:
@@ -899,19 +907,51 @@ def zadanie_reader(ctx) -> dict | None:
     return None
 
 
+GEMINI_NET = 'подсказка Gemini не получена'
+
+
+def gemini_net(kto: str, prichina) -> None:
+    """Gemini — только подсказка (владелец TG 7079): нет денег, тайм-аут, ошибка — лист НЕ падает, идёт дальше без неё; в журнал — эта строка."""
+    p = ' '.join(str(prichina).split())
+    if 'NoCredits' in p:
+        p = 'нет денег на всех каналах LLM (NoCredits)'
+    log(f'{GEMINI_NET}: {kto}: {p[-200:]}')
+
+
+def _gemini_otvet(p: Path, kto: str) -> dict | None:
+    """Готовый ответ читателя из файла; не читается — None (строка в журнал), лист идёт дальше."""
+    try:
+        return json.loads(p.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        gemini_net(kto, f'{type(e).__name__}: {e}')
+        return None
+
+
+def gemini_podskazka(chitat, ctx, kto: str):
+    """Вызов читателя Gemini (labels5 / labels6-try) так, чтобы любой сбой не ронял лист: исключение → None + строка «подсказка Gemini не получена»."""
+    try:
+        return chitat(ctx)
+    except Exception as e:  # noqa: BLE001 — Gemini только подсказка, лист идёт дальше без неё
+        gemini_net(kto, f'{type(e).__name__}: {e}')
+        return None
+
+
 def _komnaty_labels6(ctx) -> dict | None:
-    """ОДИН вызов читателя `labels6-try` по листу (≈ $0,003, потолок LABELS5_CAP_USD) → ответ того же вида, что labels5, или None."""
+    """ОДИН вызов читателя `labels6-try` по листу (≈ $0,003, потолок LABELS5_CAP_USD) → ответ того же вида, что labels5, или None (сбой — строка в журнал, лист не падает)."""
     d = labels6_dir(ctx)
     have = d / ctx.sid / 'labels6-try.json'
     if have.exists():                                    # фаза `build` после «Далее» — та же папка: ответ уже есть, второй платный вызов не нужен
-        return json.loads(have.read_text(encoding='utf-8'))
-    r = subprocess.run([ctx.py, '-I', str(HERE / LABELS6), '--cap', f'{LABELS5_CAP_USD:.3f}', '--plans', str(ctx.plans), '--out', str(d), ctx.sid],
-                       env=_env(ctx), capture_output=True, text=True, timeout=400)
-    p = d / ctx.sid / 'labels6-try.json'
-    if not p.exists():
-        log(f'labels6-try: СБОЙ {(r.stdout + r.stderr)[-200:]!r}')
+        return _gemini_otvet(have, 'labels6-try')
+    try:
+        r = subprocess.run([ctx.py, '-I', str(HERE / LABELS6), '--cap', f'{LABELS5_CAP_USD:.3f}', '--plans', str(ctx.plans), '--out', str(d), ctx.sid],
+                           env=_env(ctx), capture_output=True, text=True, timeout=400)
+    except (subprocess.SubprocessError, OSError) as e:
+        gemini_net('labels6-try', f'{type(e).__name__}: {e}')
         return None
-    return json.loads(p.read_text(encoding='utf-8'))
+    if not have.exists():
+        gemini_net('labels6-try', r.stdout + r.stderr)
+        return None
+    return _gemini_otvet(have, 'labels6-try')
 
 
 def labels6_usd(ctx) -> float:
@@ -1356,16 +1396,20 @@ def labels5_step(ctx: Ctx) -> dict | None:
     l5dir.mkdir(parents=True, exist_ok=True)
     have = l5dir / ctx.sid / 'labels5.json'
     if have.exists():                                           # фаза «строим» в папке фазы «таблица»: ответ уже есть, второго вызова нет
-        return json.loads(have.read_text(encoding='utf-8'))
+        return _gemini_otvet(have, 'labels5')
     t0 = time.time()
-    r = subprocess.run([ctx.py, '-I', str(ctx.vdir / 'reader_v2.py'), '--cap', f'{LABELS5_CAP_USD:.3f}', '--total-cap', f'{LABELS5_CAP_USD:.3f}', ctx.sid],
-                       env=_env(ctx, READER2_OUT=l5dir, READER2_PLANS=ctx.plans), capture_output=True, text=True, timeout=400)
-    ctx.t['labels5'] = round(time.time() - t0, 1)
-    p = l5dir / ctx.sid / 'labels5.json'
-    if not p.exists():
-        log(f'labels5: СБОЙ {(r.stdout + r.stderr)[-200:]!r}')
+    try:
+        r = subprocess.run([ctx.py, '-I', str(ctx.vdir / 'reader_v2.py'), '--cap', f'{LABELS5_CAP_USD:.3f}', '--total-cap', f'{LABELS5_CAP_USD:.3f}', ctx.sid],
+                           env=_env(ctx, READER2_OUT=l5dir, READER2_PLANS=ctx.plans), capture_output=True, text=True, timeout=400)
+    except (subprocess.SubprocessError, OSError) as e:
+        ctx.t['labels5'] = round(time.time() - t0, 1)
+        gemini_net('labels5', f'{type(e).__name__}: {e}')
         return None
-    return json.loads(p.read_text(encoding='utf-8'))
+    ctx.t['labels5'] = round(time.time() - t0, 1)
+    if not have.exists():
+        gemini_net('labels5', r.stdout + r.stderr)
+        return None
+    return _gemini_otvet(have, 'labels5')
 
 
 def labels5_usd(ctx: Ctx) -> float:
@@ -1405,7 +1449,8 @@ def gemini_dlya_opus(ctx: Ctx, chitat=None) -> str | None:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text('\n\n' + shapka + '\n' + json.dumps(j, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     except Exception as e:  # noqa: BLE001 — без Gemini читаем как раньше, чтение не роняем
-        log(f'Gemini для Opus: ответа нет ({type(e).__name__}: {str(e)[:150]}) — задание без приписки')
+        gemini_net('приписка для Opus', f'{type(e).__name__}: {str(e)[:150]}')
+        log('задание Opus — без приписки Gemini')
         return None
     md5 = hashlib.md5(shapka.encode('utf-8')).hexdigest()
     log(f'Gemini для Opus: приписка md5 {md5} + ответ {len(raw)} знаков')
@@ -3543,7 +3588,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     res['timings'] = {k: float(v) for k, v in ctx.t.items() if isinstance(v, (int, float)) and k != 'agent_t0'}
     res['etazhi'] = {
         'reader': 'etazhi',
-        'snapshot': {'name': ctx.snap['name'], 'sha256': ctx.snap['sums_sha'], 'date': ctx.snap['date']},
+        'snapshot': snap_dlya_result(ctx.snap),
         'verdict': guard['state'], 'verdictText': guard['text'], 'rules': guard['rules'],
         'scale': {'status': sc['status'], 'lin': sc['lin']},
         'sheetSha': sha_file(ctx.sheet)[:16],
@@ -3638,13 +3683,13 @@ def run_job(a, chain=None) -> int:
         def _l6():
             t6 = time.time()
             try:
-                box['l6'] = l6fn(ctx)
+                box['l6'] = gemini_podskazka(l6fn, ctx, 'labels6-try')
             except Exception as e:  # noqa: BLE001 — сбой читателя таблицы разбирает komnaty_step (строка в журнал, чтение идёт дальше)
                 box['err'] = e
             box['t'] = round(time.time() - t6, 1)
         th = threading.Thread(target=_l6, daemon=True)      # читатели labels5 и labels6-try независимы (оба — по листу) — идут параллельно
         th.start()
-        l5 = chain.get('labels5', labels5_step)(ctx)
+        l5 = gemini_podskazka(chain.get('labels5', labels5_step), ctx, 'labels5')
         th.join()
         ctx.t['labels6'] = box.get('t')                     # журнал: оба читателя шли рядом — до таблицы ≈ max(labels5, labels6), не сумма
         spent(labels5_usd(ctx))

@@ -1024,3 +1024,69 @@ def test_retry_keeps_finished_answer_and_does_not_read_again(tmp_path, sheet, mo
     (Path(a.workdir) / 'result.json').rename(Path(a.workdir) / 'result-1.json')
     rc, err = run('later-9')                                      # позвали бы агента заново — получили бы «позже»
     assert rc == 0 and err is None and plan.stat().st_ino == before and not (root / 'run-brosheno').exists()
+
+
+# ── Gemini — только подсказка (владелец TG 7079, z47 Z59): сбой подсказки лист не роняет ─────────────────────────
+
+NO_MONEY = 'NoCredits: нет денег на всех каналах LLM: шлюз Vercel — нужно пополнение'
+
+
+def test_job_gemini_no_money_sheet_reaches_end(tmp_path, sheet, monkeypatch, capsys):
+    """Нет денег у Gemini (и подписи листа, и labels6-try) → лист доходит до result.json, в журнале — «подсказка Gemini не получена: причина»."""
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    calls = []
+    ch = fake_chain(tmp_path, calls=calls)
+
+    def no_money(_ctx):
+        raise RuntimeError(NO_MONEY)
+    ch['labels5'], ch['labels6'] = no_money, no_money
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 0
+    out = capsys.readouterr().out
+    nm = 'нет денег на всех каналах LLM (NoCredits)'
+    assert f'{te.GEMINI_NET}: labels5: {nm}' in out and f'{te.GEMINI_NET}: labels6-try: {nm}' in out, out
+    assert 'agent' in calls, out                                                     # агент (Opus) читает лист и без подсказки
+    assert (Path(a.workdir) / 'result.json').exists() and not (Path(a.workdir) / 'error.json').exists()
+
+
+def test_labels5_step_timeout_and_no_answer_return_none(tmp_path, sheet, monkeypatch, capsys):
+    """Читатель подписей: «NoCredits без файла ответа» и тайм-аут — None и строка в журнал, исключения наружу нет."""
+    snap = te.resolve_snapshot(str(make_snapshot(tmp_path / 's')))
+    ctx = te.Ctx(tmp_path / 'wd', snap, 'AbCdEfGhIjKlMnOpQrStUv', sheet, '', lambda s: None, 5.0, sys.executable, slot=False, runs_base=tmp_path / 'runs')
+    te.prepare_plans(ctx)
+    (Path(ctx.vdir) / 'reader_v2.py').write_text(f'raise RuntimeError({NO_MONEY!r})\n', encoding='utf-8')
+    assert te.labels5_step(ctx) is None
+    assert f'{te.GEMINI_NET}: labels5: нет денег на всех каналах LLM (NoCredits)' in capsys.readouterr().out
+
+    def boom(*_a, **_k):
+        raise te.subprocess.TimeoutExpired('reader', 400)
+    monkeypatch.setattr(te.subprocess, 'run', boom)
+    assert te.labels5_step(ctx) is None and te._komnaty_labels6(ctx) is None
+    out = capsys.readouterr().out
+    assert f'{te.GEMINI_NET}: labels5: TimeoutExpired' in out and f'{te.GEMINI_NET}: labels6-try: TimeoutExpired' in out
+
+
+def test_gemini_podskazka_swallows_any_error(capsys):
+    assert te.gemini_podskazka(lambda _c: (_ for _ in ()).throw(ValueError('мусор')), None, 'labels5') is None
+    assert te.gemini_podskazka(lambda _c: {'ok': 1}, None, 'labels5') == {'ok': 1}
+    assert f'{te.GEMINI_NET}: labels5: ValueError: мусор' in capsys.readouterr().out
+
+
+def test_snapshot_in_result_fits_site_contract(tmp_path, sheet, monkeypatch):
+    """z47-002 упал на export: имя снимка «…-pripiska-plosk» (46 знаков) длиннее предела сайта (`contracts/trial.ts` → etazhi.snapshot.name ≤ 40) → 422.
+    Пределы кода берутся из контракта; длинное имя в result.json обрезано, sha256 цел."""
+    import re
+    src = (ROOT / 'contracts' / 'trial.ts').read_text(encoding='utf-8')
+    m = re.search(r'snapshot: z\.object\(\{ name: z\.string\(\)\.min\(1\)\.max\((\d+)\).*?date: z\.string\(\)\.max\((\d+)\)', src)
+    assert m and (te.SNAP_NAME_MAX, te.SNAP_DATE_MAX) == (int(m.group(1)), int(m.group(2)))
+    long_name = '20261217-170711-prompt-opus-v17-pripiska-plosk'
+    s = te.snap_dlya_result({'name': long_name, 'sums_sha': 'a' * 64, 'date': long_name})
+    assert len(s['name']) <= te.SNAP_NAME_MAX and len(s['date']) <= te.SNAP_DATE_MAX and s['sha256'] == 'a' * 64
+    monkeypatch.setenv('TRIAL_ETAZHI_PY', sys.executable)
+    ch = fake_chain(tmp_path)
+    inner = ch['snapshot']
+    ch['snapshot'] = lambda spec: {**inner(spec), 'name': long_name}
+    a = job_args(tmp_path, sheet)
+    assert te.run_job(a, ch) == 0
+    e = json.loads((Path(a.workdir) / 'result.json').read_text(encoding='utf-8'))['etazhi']
+    assert len(e['snapshot']['name']) <= te.SNAP_NAME_MAX
