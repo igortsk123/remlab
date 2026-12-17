@@ -151,33 +151,21 @@ def test_koren_zapuska(monkeypatch, cepochka, ozhid):
     assert SP.koren(50, stat=st.get) == f'{ozhid}-t{ozhid}'
 
 
-def test_stoit_v_podtyazhke_i_v_oknah(monkeypatch):
-    import okna_tipovye as OT
+def test_stoit_v_podtyazhke(monkeypatch):
     import podtyazhka as PT
     monkeypatch.setattr(SP, 'PREDEL', 3)
     for i in range(2):
         PT.ink_dt(np.full((16, 16), 200 + i, np.uint8))
     with pytest.raises(SP.TolkoSaladStop):
         PT.ink_dt(np.full((16, 16), 202, np.uint8))
-    monkeypatch.setattr(SP, 'PREDEL', 1)
-    with pytest.raises(SP.TolkoSaladStop):
-        OT.primenit({}, list_(1), {})
 
 
-def test_shag_ne_glotaet_otkaz_v_pule(monkeypatch, tmp_path):
-    import cv2
-    import okna_tipovye as OT
+def test_shaga_okna_po_ryadu_net():
+    """Шаг «окна по ряду» убран 17.12.2026 (владелец TG 6354): ни функции, ни модуля ширин-к-типовым."""
     import try_etazhi as TE
-
-    def otkaz(*a, **k):
-        raise SP.TolkoSalad('только Salad')
-    monkeypatch.setattr(OT, 'primenit', otkaz)
-    cv2.imwrite(str(tmp_path / 'sheet.png'), np.zeros((20, 20), np.uint8))
-    (tmp_path / 'plan-clean.json').write_text(json.dumps({'levels': []}), encoding='utf-8')
-    (tmp_path / 'fit.json').write_text(json.dumps({'scale_px_per_unit_cm': 1.0}), encoding='utf-8')
-    ctx = types.SimpleNamespace(wd=tmp_path, sheet=tmp_path / 'sheet.png')
-    with pytest.raises(SP.TolkoSalad):
-        TE.okna_po_ryadu(ctx, {'plan': str(tmp_path / 'plan-clean.json'), 'fit': str(tmp_path / 'fit.json')}, None, {'enabled': True})
+    assert not hasattr(TE, 'okna_po_ryadu')
+    with pytest.raises(ImportError):
+        __import__('okna_tipovye')
 
 
 def test_imya_zhivoj_sluzhby_kak_fajl_yunita():

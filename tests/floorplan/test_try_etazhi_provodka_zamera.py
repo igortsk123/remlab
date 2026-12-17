@@ -50,13 +50,13 @@ def _papka(tmp_path: Path):
 
 
 def _sobrat(ctx, monkeypatch, perezamer: bool):
-    monkeypatch.setattr(TE, 'podtyazhka_vkl', lambda *a, **k: (False, False))        # подтяжка выкл: план меняют только окна
+    monkeypatch.setattr(TE, 'podtyazhka_vkl', lambda *a, **k: (False, False))        # подтяжка выкл: план меняет только подставной шаг
     def okna(ctx_, col, ruki, **kw):                                                 # noqa: E306 — как боевой шаг: переписывает plan-clean.json после замера
         pc = Path(col['plan'])
         plan = json.loads(pc.read_text(encoding='utf-8'))
-        plan['okna_po_ryadu_proba'] = 1
+        plan['perepis_proba'] = 1
         pc.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
-    monkeypatch.setattr(TE, 'okna_po_ryadu', okna)
+    monkeypatch.setattr(TE, 'tolshchina_po_pikselyam', okna)                           # любой шаг сборки, правящий план после замера (окна по ряду убраны 17.12.2026)
     if not perezamer:
         monkeypatch.setattr(TE, 'zamer_posle_okon', lambda *a, **k: None)
     col = TE.collect(ctx)
@@ -72,7 +72,7 @@ def test_provodka_build_result_zamer_perezamerian_vhod_pervogo_beryot_po_heshu_k
     S = SO.zagruzit(opus, list_ishodnyj=list_)
     assert S.zamer.izmereno and S.zamer.osnovanie == 'hesh' and not S.poisk_prinyat, S.zamer.prichina
     z = json.loads((opus / 'overlay' / 'zamer.json').read_text(encoding='utf-8'))
-    assert z['ustarel'] is False and z['plan_sha256'] == TE._sha_plana(opus / 'plan-clean.json') and 'okna_po_ryadu_proba' in S.plan
+    assert z['ustarel'] is False and z['plan_sha256'] == TE._sha_plana(opus / 'plan-clean.json') and 'perepis_proba' in S.plan
     assert ctx.shagi.get('perezamer_itoga') is not None, 'секунды перемера — в строке «время шагов»'
     plan_p, sheet, fit, ov, walls = VT.vhod_pervogo(ctx, {'plan': opus / 'plan-clean.json', 'fit': opus / 'overlay' / 'fit.json'}, opus)
     assert Path(walls) == opus / 'overlay' / 'walls.csv' and isinstance(ov, dict) and ov.get(SO.PECHAT)

@@ -157,7 +157,6 @@ def test_ostatok_schitaetsya_po_vypryamlennomu_listu():
 @pytest.mark.parametrize('status', ['легло', 'частично'])
 def test_proemy_okna_berut_najdennoe_mesto_tolko_za_vorotami(tmp_path, monkeypatch, status):
     ctx, col, om, schet = vorota(tmp_path, monkeypatch, status)
-    import okna_tipovye as OT
     import proemy_lista as PL
     videli = {}
 
@@ -169,19 +168,14 @@ def test_proemy_okna_berut_najdennoe_mesto_tolko_za_vorotami(tmp_path, monkeypat
         videli['balkon'] = (podpisi, wh)
         return [{'name': 'Балкон', 'pt': [100.0, 100.0]}]
 
-    def okna(plan, g, fit, notes, pr):
-        videli['okna'] = g.shape
-        return plan, {'okna': []}
     monkeypatch.setattr(PL, 'primenit', primenit)
     monkeypatch.setattr(PL, 'balkon_propal', balkon)
-    monkeypatch.setattr(OT, 'primenit', okna)
     l5 = {'rooms': [{'name': 'Балкон', 'type': 'balcony', 'pt': [500, 500]}]}
     assert 'om' not in te.tolshchina_po_pikselyam.__code__.co_varnames[:te.tolshchina_po_pikselyam.__code__.co_argcount]       # толщина «одно место» не читает
     rep = te.proemy_po_listu(ctx, col, None, l5, pr={'arka_ne_dver': True}, om=om)
-    te.okna_po_ryadu(ctx, col, None, pr={'enabled': True}, om=om)
     legla = status == 'легло'
     razmer = (H, W) if legla else (300, 300)
-    assert videli['proemy'] == razmer and videli['okna'] == razmer
+    assert videli['proemy'] == razmer
     podpisi, wh = videli['balkon']
     assert wh == (razmer[1], razmer[0])
     ozhid = [(150 - 15) * 1000 / W, (150 + 10) * 1000 / H] if legla else [500, 500]        # точка (150, 150) исходного листа → выправленный

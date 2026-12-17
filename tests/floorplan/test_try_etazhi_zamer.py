@@ -260,7 +260,7 @@ def test_itog_bez_poiska_zamer_perezapisan_po_plane_posle_podtyazhki_i_zagruzchi
 
 @pytest.mark.parametrize('name', LISTY)
 def test_itog_okna_pereopisali_plan_posle_zamera_zamer_perezapisan_po_itogovomu_planu(tmp_path, name):
-    """T-18-fix п. 2: `okna_po_ryadu` переписывает plan-clean.json ПОСЛЕ замера итога — `zamer_posle_okon` меряет заново тем же листом и привязкой (на переигровке orenburg/krasnodar: «замер от другого плана»);
+    """T-18-fix п. 2: plan-clean.json переписан ПОСЛЕ замера итога (раньше — шагом «окна по ряду», убран 17.12.2026) — `zamer_posle_okon` меряет заново тем же листом и привязкой (на переигровке orenburg/krasnodar: «замер от другого плана»);
     план окнами не менялся — замер не трогается (байт в байт)."""
     import sostoyanie as SO
     opus, poisk, _, _ = papka(tmp_path, name)
@@ -281,7 +281,7 @@ def test_itog_okna_pereopisali_plan_posle_zamera_zamer_perezapisan_po_itogovomu_
     TE.zamer_posle_okon(ctx, col, pt, None)                                  # окна план не меняли
     assert {f: (opus / f).read_bytes() for f in do} == do and "ustarel" not in col["overlay"]
     plan = json.loads(pc.read_text(encoding="utf-8"))
-    plan["okna_po_ryadu_proba"] = 1
+    plan["perepis_proba"] = 1
     pc.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")                         # окна переписали план
     assert not SO.zagruzit(opus, list_ishodnyj=list_).zamer.izmereno
     TE.zamer_posle_okon(ctx, col, pt, None)

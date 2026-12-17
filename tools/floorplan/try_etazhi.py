@@ -2803,60 +2803,6 @@ def proemy_flagi(rep: dict | None) -> list:
     return (['arka_vmesto_dveri_kodom'] if rep.get('arki') else []) + (['balkon_propal'] if rep.get('balkon_propal') else [])
 
 
-def okna_po_ryadu(ctx, col: dict, ruki: dict | None, pr: dict | None = None, om: dict | None = None) -> dict | None:
-    """Ширины окон → к типовым, только если новые края не дальше 15 см от краёв окна на листе (T-20261203-14m, владелец TG 4514; `etazhi/okna_tipovye.py`,
-    ряд и пороги — `etazhi/rules/okna_tipovye.json`). После подтяжки стен (стены уже на линиях листа), до переходника: план — `opus/plan-clean.json`, привязка —
-    `fit-ruki.json`/`fit.json`. Центр окна не двигается. Вход — в `plan-clean.do-okon.json`, журнал — `opus/okna-tipovye.json` (повторный проход по своему выходу считает заново от входа); отметку выхода подтяжки
-    (`podtyazhka.json → vyhod_sha`) переносим на новый файл, чтобы повторный проход не тянул стены второй раз. Выкл — ничего не читает и не пишет; сбой — None."""
-    try:
-        if str(HERE / 'etazhi') not in sys.path:
-            sys.path.append(str(HERE / 'etazhi'))
-        import okna_tipovye as OT
-        pr = OT.pravila() if pr is None else pr
-        if not pr.get('enabled'):
-            return None
-        import cv2
-        pc = Path(col['plan'])
-        fp = _fit_posle_pravok(col, ruki)
-        if not fp.is_file() or not pc.is_file():
-            return None
-        bak, jp = pc.with_name('plan-clean.do-okon.json'), pc.with_name('okna-tipovye.json')
-        est = raw = pc.read_text(encoding='utf-8')
-        with contextlib.suppress(OSError, ValueError, AttributeError):          # повторный проход по своему же выходу — считаем заново от входа
-            if json.loads(jp.read_text(encoding='utf-8')).get('vyhod_sha') == hashlib.sha256(est.encode('utf-8')).hexdigest():
-                raw = bak.read_text(encoding='utf-8')
-        fit = json.loads(fp.read_text(encoding='utf-8'))
-        g = cv2.imread(str(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), cv2.IMREAD_GRAYSCALE)
-        if g is None or 'scale_px_per_unit_cm' not in fit or (fit.get('sheet_px') and [int(g.shape[1]), int(g.shape[0])] != [int(v) for v in fit['sheet_px']]):
-            log('окна по ряду: нет листа или масштаба привязки — пропуск')
-            return None
-        if om and om['prinyato']:                                  # «одно место»: стены уже стоят по найденному положению — окна меряются там же
-            g, fit = om['g'], om['fit']
-        notes: list = []
-        plan = json.loads(raw)
-        plan2, rep = OT.primenit(plan, g, fit, notes, pr)
-        if rep['okna']:
-            log('окна по ряду: приведено %d, уже типовые %d, оставлено %d%s' % (rep['privedeno'], rep['uzhe'], rep['ostavleno'], (' — ' + '; '.join(notes)) if notes else ''))
-        txt = raw if plan2 is plan else json.dumps(plan2, ensure_ascii=False)
-        if txt != est:
-            _atomic(bak, raw)
-            _atomic(pc, txt)
-            zp = pc.with_name('podtyazhka.json')
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                zh = json.loads(zp.read_text(encoding='utf-8'))
-                if zh.get('vyhod_sha') == hashlib.sha256(est.encode('utf-8')).hexdigest():
-                    zh['vyhod_sha'] = hashlib.sha256(txt.encode('utf-8')).hexdigest()
-                    _atomic(zp, json.dumps(zh, ensure_ascii=False, indent=1) + '\n')
-        zapis = dict(rep, vyhod_sha=hashlib.sha256(txt.encode('utf-8')).hexdigest()) if plan2 is not plan else rep
-        _atomic(jp, json.dumps(zapis, ensure_ascii=False, indent=1) + '\n')
-        return rep
-    except Exception as e:  # noqa: BLE001 — шаг необязательный: план остаётся как есть
-        if type(e).__name__ == 'TolkoSalad':           # отказ сторожа пачки в дочернем процессе — не «шаг не вышел»
-            raise
-        log('окна по ряду: сбой %s: %s — план как есть' % (type(e).__name__, e))
-        return None
-
-
 PODTYAZHKA_RULES = HERE / 'etazhi' / 'rules' / 'podtyazhka.json'
 
 
@@ -3220,7 +3166,7 @@ def _zashchita_pervogo(ctx, pc: Path, fp: Path, plan: dict, plan2: dict, g, fit:
 def _podtyazhka_gotovaya(v: dict, gotov: dict) -> dict:
     """План, выбранный защитой подтяжки нового плана (`ctx.podtyazhka_gotovaya`: {'plan', 'zh' — журнал подтяжки этой сборки, 'zashchita' — итог защиты}), — выход шага вместо счёта:
     вход шага (план после правил, правок человека и толщины, как его только что собрала сборка) — в `plan-clean.do-podtyazhki.json`, выход — в `plan-clean.json`, в журнале
-    `podtyazhka.json` — sha выхода и `zashchita.sha` (по нему защита проверяет, что сборка взяла именно её план: `okna_po_ryadu` потом может перенести `vyhod_sha`)."""
+    `podtyazhka.json` — sha выхода и `zashchita.sha` (по нему защита проверяет, что сборка взяла именно её план: план мог быть переписан после подтяжки — защита сверяет хеш)."""
     pc, fp, bak, zp, raw = (v[k] for k in ('pc', 'fp', 'bak', 'zp', 'raw'))
     vyhod = json.dumps(gotov['plan'], ensure_ascii=False)
     sha = hashlib.sha256(vyhod.encode('utf-8')).hexdigest()
@@ -3538,10 +3484,10 @@ def _zamer_ot_plana(pc: Path, sha_now: str) -> bool:
 
 
 def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None:
-    """T-20261206-18-fix п. 2: `okna_po_ryadu` приводит ширины окон к типовым и переписывает `plan-clean.json` ПОСЛЕ замера итога — на переигровке замер оказывался «от другого плана» (хеш плана ≠ записанный)
-    даже при исправном перемере после подтяжки. Окна изменили план (хеш до ≠ после) — замер итога делается заново по итоговому плану ТЕМ ЖЕ листом и привязкой, что и после подтяжки (`pt['zamer']`: найденное
+    """T-20261206-18-fix п. 2: `plan-clean.json` переписан ПОСЛЕ замера итога (правила плана, правки человека; шаг «окна по ряду», из-за которого это завели, убран 17.12.2026, механизм общий) — на переигровке замер оказывался «от другого плана» (хеш плана ≠ записанный)
+    даже при исправном перемере после подтяжки. План изменился (хеш до ≠ после) — замер итога делается заново по итоговому плану ТЕМ ЖЕ листом и привязкой, что и после подтяжки (`pt['zamer']`: найденное
     положение или привязка итога); нет такого замера (подтяжка выкл или план не менялся) — по привязке итога `_fit_posle_pravok` и листу сборки. Не вышло — замер помечен устаревшим с причиной
-    (не годный замер не подсовывается). Окна план не изменили — ничего не делает."""
+    (не годный замер не подсовывается). План не менялся — ничего не делает."""
     pc = Path(col['plan'])
     sha_now = _sha_plana(pc)
     if sha_now is None or _zamer_ot_plana(pc, sha_now):
@@ -3550,12 +3496,12 @@ def zamer_posle_okon(ctx, col: dict, pt: dict | None, ruki: dict | None) -> None
     try:
         if z and z.get('list') and z.get('fit'):
             sheet, fit, bez = Path(z['list']), z['fit'], bool(z.get('bez_poiska'))
-        elif z:                                              # перемер после подтяжки не вышел — окна его не чинят: остаётся «устарел» с прежней причиной
+        elif z:                                              # перемер после подтяжки не вышел — этот шаг его не чинит: остаётся «устарел» с прежней причиной
             return
         else:
             fp = _fit_posle_pravok(col, ruki)
             sheet, fit, bez = Path(getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'), json.loads(fp.read_text(encoding='utf-8')), True
-        why = _perezamer(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez, 'после окон по ряду')
+        why = _perezamer(ctx, pc, {'sheet2': str(sheet), 'fit_g2': fit}, bez, 'после правки плана')
     except Exception as e:  # noqa: BLE001 — перемер только для проверок: сбой = «устарел»
         why = 'замер после окон не вышел: %s: %s' % (type(e).__name__, str(e)[:120])
         _zamer_ustarel(pc, why)
@@ -3756,9 +3702,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         pt = podtyazhka_sten(ctx, col, ruki, **kw)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
     proverki_po_mestu(ctx, col, pt, **kw)               # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
     zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
-    with zamer(ctx, 'okna_po_ryadu'):
-        okna_po_ryadu(ctx, col, ruki, **kw)             # ширины окон к типовым, края ≤ 15 см от листа (T-20261203-14m; выключатель rules/okna_tipovye.json)
-    zamer_posle_okon(ctx, col, pt, ruki)                # план после замера переписан (окна, правила, правки человека) — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
+    zamer_posle_okon(ctx, col, pt, ruki)                # план после замера переписан (правила, правки человека) — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
     with zamer(ctx, 'perehodnik'):
         res = to_result(ctx, dict(col, plan=ruki['do']) if ruki and ruki['do'] else col, 'not_verified')   # масштаб — по плану до правок человека
     kv_obsh = obshchaya_dlya_masshtaba(ctx.wd)         # несколько квартир: общая объявления чужая — масштаб от общей взятой квартиры (директор router 30.11)

@@ -45,7 +45,6 @@
   "tools/floorplan/komnaty_rules.json",
   "tools/floorplan/labels_try/kvartira-vybor.json",
   "tools/floorplan/uluchsh/rules.json",
-  "tools/floorplan/etazhi/dveri_min.json",
   "tools/floorplan/etazhi/lestnica_podezda.json",
   "tools/floorplan/etazhi/proemy_lista.json",
   "tools/floorplan/etazhi/chistka_otveta.json",
@@ -72,6 +71,7 @@
   "tools/scout/rules/k5-2.json"
  ],
  "skip_files": {
+  "tools/floorplan/etazhi/dveri_min.json": "общие настройки «вида двери» (вход / санузел / межкомнатная; dveri_min.py): ширины стандартной двери и определение вида — только числа и шаблон, выключателей нет (правило «узкая дверь → минимум» убрано 17.12.2026)",
   "tools/scout/rules/razvernutsya-u-steny.json": "пороги кнопки «Развернуться» у стены на странице тура (pokaz-vid.js uSteny, владелец TG 6275) — только числа (углы лучей, расстояния, площадь), выключателей поведения нет",
   "tools/scout/rules/model-ves.json": "предел веса отдаваемой модели, байт (P-040; konveyer/shag_upak.py и stranica.py, совет 318 P2) — одно число, выключателей нет",
     "tools/scout/rules/konveyer-pyatna.json": "пороги ворот «пятна и крап» шага cvet (konveyer/pyatna.py, T-20261212-12 З16) — только числа, выключателей покраски/конвейера нет",
