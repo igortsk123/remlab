@@ -28,7 +28,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.dirname(HERE)
-for _p in (os.path.join(SCOUT, 'salad', 'trellis'), SCOUT, os.path.dirname(os.path.dirname(SCOUT))):
+for _p in (HERE, os.path.join(SCOUT, 'salad', 'trellis'), SCOUT, os.path.dirname(os.path.dirname(SCOUT))):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
