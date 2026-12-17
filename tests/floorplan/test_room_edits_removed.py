@@ -32,8 +32,16 @@ def test_removed_outdoor_room_leaves_the_plan():
     assert RE.dirty_keys(done) == {('p0', 'lodzhiya')}
 
 
-def test_removed_flag_without_outdoor_does_not_touch_ordinary_room():
-    res, _ = RE.apply(_res(), [_e('a', 0.3, removed=True)])
+def test_removed_ordinary_room_leaves_the_plan_walls_stay():
+    src = _res()
+    res, done = RE.apply(src, [_e('a', 0.3, removed=True)])
+    assert [r['id'] for r in res['panels'][0]['rooms']] == ['lodzhiya']
+    assert res['panels'][0]['walls'] == src['panels'][0]['walls']
+    assert [(p, r) for _, p, r in done] == [('p0', 'a')]
+
+
+def test_removed_flag_false_or_missing_does_not_touch_room():
+    res, _ = RE.apply(_res(), [_e('a', 0.3, removed=False), _e('lodzhiya', 0.88)])
     assert [r['id'] for r in res['panels'][0]['rooms']] == ['a', 'lodzhiya']
 
 

@@ -206,8 +206,8 @@ export const trialRoomEditIn = z.object({
     line: z.tuple([z.tuple([z.number().finite(), z.number().finite()]), z.tuple([z.number().finite(), z.number().finite()])]),
     names: z.tuple([z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX), z.string().trim().min(1).max(TRIAL_ROOM_NAME_MAX)]).optional(),
   }).optional(),
-  /** Удалить лоджию/балкон целиком (владелец TG 7357, `db/init/062`): комната `room` уходит из плана вместе со своими проёмами и ограждением.
-   *  Только черновиком (`draft: true`), без `contour`/`split`; не лоджия/балкон — 422 `not_outdoor`. */
+  /** Удалить комнату целиком — лоджию/балкон или обычную (владелец TG 7357/7402, `db/init/062`): комната `room` уходит из плана вместе со своими проёмами и ограждением.
+   *  Только черновиком (`draft: true`), без `contour`/`split`; любая комната; последняя жилая — 422 `last_room`. */
   remove: z.literal(true).optional(),
 }).refine((b) => !b.split || (b.draft === true && !b.contour), { message: "split only as draft without contour" })
   .refine((b) => !b.remove || (b.draft === true && !b.contour && !b.split), { message: "remove only as draft without contour and split" });

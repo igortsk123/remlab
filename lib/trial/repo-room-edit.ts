@@ -31,7 +31,7 @@ type Box = { x: number; y: number; w: number; d: number };
 type PlanRoom = { id: string; src_id: unknown; contour?: unknown; name?: string | null; kind: string; bbox: Box; edited?: { w: number; d: number } | null; flags?: unknown };
 export type RoomNow = {
   panel: string; srcId: string; name: string; title: string; kind: string; orig: Box; w: number; d: number; anchor: { x: number; y: number };
-  /** лоджия или балкон (флаг `outdoor` плана): только такую комнату можно удалить целиком */
+  /** лоджия или балкон (флаг `outdoor` плана): жилой не считается */
   outdoor: boolean;
   /** контур комнаты, как его видит страница (после построенных правок); null — в плане его нет */
   contour: Pt[] | null;
@@ -96,7 +96,7 @@ export async function askRoomEdit(id: string, inp: TrialRoomEditIn, dir = trialD
     let parsed: unknown = null;
     try { parsed = text === null ? null : JSON.parse(text); now = parsed === null ? null : roomNow(parsed, inp.room); } catch { now = null; }
     if (!now) return no(422, "bad_room");
-    if (inp.remove) return removeDraft(tx, id, inp, now, job.bundle_version, text);
+    if (inp.remove) return removeDraft(tx, id, inp, now, parsed, job.bundle_version, text);
     if (inp.split) return splitDraft(tx, id, inp, now, parsed, job.bundle_version, text);
     // контур (S4): охват и площадь считает сервер по контуру, `w_cm`/`d_cm` клиента не берём; «как построено» — тот же контур страницы
     // Контур уже хранится у комнаты (тянули стену), а пришли только габариты/имя (окно правки): правка — полное состояние комнаты, поэтому
@@ -213,11 +213,34 @@ async function splitDraft(tx: Tx, id: string, inp: TrialRoomEditIn, now: RoomNow
   return { ok: true, repeated: false, unchanged: false, edit: null, draft: true, areaM2: chkA.areaM2 };
 }
 
-/** Удаление лоджии/балкона целиком (владелец TG 7357, `db/init/062`) — только черновик: строка комнаты с `removed`; проёмы лоджии снимает страница
- *  обычными правками проёмов (одним снимком с этой — Ctrl+Z возвращает всё разом). Не лоджия и не балкон — 422 `not_outdoor`. Имя, вид и габариты
- *  строки — как построено (по ним ничего не меняется: комнаты после удаления нет). */
-async function removeDraft(tx: Tx, id: string, inp: TrialRoomEditIn, now: RoomNow, version: number, text: string | null): Promise<RoomEditAsk> {
-  if (!now.outdoor) return no(422, "not_outdoor");
+const LIVING = new Set(["living", "bedroom"]);
+
+/** Последняя жилая (гостиная/спальня, не лоджия) комната плана? Другие жилые считаются живыми, если на них нет черновика/правки `removed`;
+ *  вид — как правил человек (строка правки), иначе как построено. */
+async function isLastLiving(tx: Tx, id: string, now: RoomNow, parsed: unknown): Promise<boolean> {
+  const me = `${now.panel}|${now.srcId}`;
+  const rows = await q<{ room_key: string; kind: string | null; removed: boolean }>(tx, sql`select room_key, coalesce(draft->>'kind', kind) as kind,
+      (removed or coalesce((draft->>'removed')::boolean, false)) as removed from trial_room_edits where job_id = ${id}`);
+  const edit = new Map(rows.map((r) => [r.room_key, r]));
+  const mine = edit.get(me)?.kind ?? now.kind;
+  if (now.outdoor || !LIVING.has(mine)) return false;
+  for (const p of (parsed as Bundle)?.trial?.panels ?? []) {
+    for (const r of p.rooms ?? []) {
+      if (!r || r.src_id === undefined || r.src_id === null) continue;
+      const key = `${p.id}|${r.src_id}`, e = edit.get(key);
+      if (key === me || e?.removed || (Array.isArray(r.flags) && r.flags.includes("outdoor"))) continue;
+      if (LIVING.has(e?.kind ?? r.kind)) return false;
+    }
+  }
+  return true;
+}
+
+/** Удаление комнаты целиком (лоджия/балкон — владелец TG 7357, любая — TG 7402/7408; `db/init/062`) — только черновик: строка комнаты с `removed`;
+ *  проёмы комнаты снимает страница обычными правками проёмов (одним снимком с этой — Ctrl+Z возвращает всё разом); стены квартиры остаются.
+ *  Последнюю жилую комнату (гостиную/спальню) удалить нельзя — 422 `last_room`. Имя, вид и габариты строки — как построено (по ним ничего
+ *  не меняется: комнаты после удаления нет). */
+async function removeDraft(tx: Tx, id: string, inp: TrialRoomEditIn, now: RoomNow, parsed: unknown, version: number, text: string | null): Promise<RoomEditAsk> {
+  if (await isLastLiving(tx, id, now, parsed)) return no(422, "last_room");
   await writeRoomDraft(tx, id, { roomKey: `${now.panel}|${now.srcId}`, panel: now.panel, srcId: now.srcId, anchor: now.anchor,
     name: (now.name || now.title || inp.name).slice(0, 60) || inp.name, kind: now.kind, w: r1(now.w), d: r1(now.d), requestId: inp.request_id, removed: true });
   await checkDraftLimit(tx, id);

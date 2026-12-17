@@ -28,7 +28,6 @@ from pathlib import Path
 _RULES = json.loads((Path(__file__).resolve().parent.parent / 'scout' / 'rules' / 'plan-editor.json').read_text(encoding='utf-8'))
 RECT_TOL = float(_RULES['rect_tol'])
 SPLIT_WALL_CM = float(_RULES['split_wall_cm'])      # толщина новой перегородки (Z44 К9)
-OUTDOOR = 'outdoor'                          # флаг лоджии/балкона комнаты плана (`tools/floorplan/outdoor.py`)
 USER_DIMS = 'user_dims'                      # = tools/scout/trial_bundle.USER_DIMS
 ANCHOR_MAX = 0.12                            # доля охвата панели: дальше — правку не к чему приложить (комнаты нет)
 KINDS = ('living', 'bedroom', 'kitchen', 'bathroom', 'hall', 'other')
@@ -147,8 +146,8 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             hits.append((e, *got))
     done = []
     for e, pan, room in hits:
-        if e.get('removed') is True and OUTDOOR in (room.get('flags') or []):
-            # лоджию/балкон удалили целиком (`db/init/062`): комнаты в плане нет; её проёмы снимают правки проёмов (одним снимком со страницы)
+        if e.get('removed') is True:
+            # комнату удалили целиком (`db/init/062`): её в плане нет; её проёмы снимают правки проёмов (одним снимком со страницы)
             pan['rooms'] = [r for r in pan.get('rooms') or [] if r is not room]
             done.append((e, pan['id'], str(room['id'])))
             continue

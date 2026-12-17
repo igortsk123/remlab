@@ -121,7 +121,7 @@ for (const pr of VIEWS) {
     await shot("1-vybrana");
     const inLiving = await sheetPx(page, 200, 272);
     await page.mouse.click(inLiving.x, inLiving.y);
-    expect(await gl<string | null>(page, "TRO.room")).toBeNull();
+    expect(await gl<string | null>(page, "TRO.room")).not.toBe(sel.room);   // обычная комната тоже выбирается (TG 7402) — но это другая
     { const q = await loggiaPt(); await page.mouse.click(q.x, q.y); }
 
     // вопрос: красное «уйдёт» (ограждение лоджии и её проёмы), зелёное «останется» (стена со спальней)
@@ -167,6 +167,102 @@ for (const pr of VIEWS) {
     await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
     await page.locator('[data-z44-tab="m"]').click();
     await expect.poll(() => count(page, "[data-outdoor]"), { timeout: 20_000 }).toBe(0);
+    await shot("5-posle-perezagruzki");
+    await ctx.close();
+  });
+}
+
+// Обычная комната (TG 7402/7408): имя в вопросе, метки «Уйдёт»/«Остаётся» не налезают на имя и друг на друга, стены квартиры остаются, последнюю жилую не удалить.
+for (const pr of VIEWS) {
+  test(`удалить обычную комнату · ${pr.tag}: имя в вопросе → метки врозь → «Да» → стены на месте → последняя жилая не удаляется → Ctrl+Z → «Сохранить» → после перезагрузки нет`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request);
+    const url = `${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`;
+    await page.goto(url);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    const dir = process.env.TRY_SNIMKI;
+    const shot = async (name: string) => {
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 70); });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `komnata-${name}-${pr.tag}.png`) });
+    };
+    // пустое место пола комнаты: не у стены/проёма (≥15 px от контура) и не под подписью (зона названия/площади на телефоне — правка подписи, а не выбор комнаты)
+    const floor = async (x0: number, x1: number) => {
+      const a = await sheetPx(page, x0, 0), b = await sheetPx(page, x1, 300);
+      const pts: [number, number][] = [];
+      for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) pts.push([i / 10, j / 10]);
+      pts.sort((p, q) => Math.hypot(p[0] - 0.5, p[1] - 0.5) - Math.hypot(q[0] - 0.5, q[1] - 0.5));
+      for (const [x, y] of pts) {
+        const q = await sheetPx(page, x0 + (x1 - x0) * x, 300 * y);
+        if (Math.min(q.x - a.x, b.x - q.x, q.y - a.y, b.y - q.y) < 15) continue;
+        const free = await page.evaluate(([cx, cy]) => {
+          const e = document.elementFromPoint(cx!, cy!);
+          return !!e && !e.closest("[data-area],[data-area-name],[data-area-hit],text,form") && !!e.closest(".tr-op-wrap svg");
+        }, [q.x, q.y]);
+        if (free) return q;
+      }
+      throw new Error("в комнате нет свободного места для нажатия");
+    };
+    const living = () => floor(0, 400);
+    const bedroom = () => floor(400, 700);
+    const walls = () => gl<number>(page, "troPanels()[0].walls.length");
+    const wallsBefore = await walls();
+
+    { const q = await living(); await page.mouse.click(q.x, q.y); }
+    expect(await gl<string | null>(page, "TRO.room")).not.toBeNull();
+    expect(await count(page, "[data-tr-room-sel]")).toBe(1);
+    await shot("1-vybrana");
+    await page.locator('[data-tr-op="del"]').first().click();
+    expect(await gl<boolean>(page, "!!TRO.ask")).toBe(true);
+    const ask = await gl<string>(page, "troRoomInfo(troRoomSel())");
+    expect(ask).toContain("«Гостиная»");
+    await expect(page.locator(".tr-op-pop")).toContainText("«Гостиная»");
+    expect(await count(page, "[data-tr-go]")).toBeGreaterThanOrEqual(0);
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
+    // метки не налезают друг на друга и на имя комнаты
+    const boxes = await page.evaluate(() => {
+      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+      const bb = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, txt: el.textContent || "" }; };
+      return [...svg.querySelectorAll("text")].map(bb).filter((x) => /Уйдёт|Остаётся/.test(x.txt) || /Гостиная/.test(x.txt));
+    });
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]!, b = boxes[j]!;
+      expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b, `«${a.txt}» налезает на «${b.txt}»`).toBe(true);
+    }
+    await shot("2-vopros");
+    await page.locator('[data-tr-op="delyes"]').first().click();
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(1);
+    expect(await walls()).toBe(wallsBefore);   // стены квартиры остались
+    await shot("3-udalena");
+
+    // спальня — последняя жилая: «Удалить» неактивна, подсказка
+    { const q = await bedroom(); await page.mouse.click(q.x, q.y); }
+    expect(await gl<string>(page, "troRoomBlock(troRoomSel())")).toContain("последняя жилая");
+    await expect(page.locator('[data-tr-op="del"]').first()).toBeDisabled();
+    await shot("4-posledniaya");
+
+    await page.keyboard.press("Control+KeyZ");
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
+
+    { const q = await living(); await page.mouse.click(q.x, q.y); }
+    await page.locator('[data-tr-op="del"]').first().click();
+    await page.locator('[data-tr-op="delyes"]').first().click();
+    const roomP = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/room-edit"));
+    await page.locator('[data-tr-op="save"]').click();
+    const rr = await roomP;
+    expect(rr.status(), await rr.text()).toBe(200);
+    expect((rr.request().postDataJSON() as { remove?: boolean }).remove).toBe(true);
+    await expect.poll(() => pg`select removed from trial_room_edits where job_id = ${id}`.then((x) => x.map((r) => r.removed)), { timeout: 15_000 }).toEqual([true]);
+
+    await page.goto(url);
+    await page.reload();
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    await expect.poll(() => gl<number>(page, "Object.keys(troGoneIds()).length"), { timeout: 20_000 }).toBe(1);
     await shot("5-posle-perezagruzki");
     await ctx.close();
   });

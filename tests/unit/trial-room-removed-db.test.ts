@@ -8,7 +8,7 @@ import { bundleOf } from "./_trial-bundle-db";
 import { png, sampleResult } from "./_trial-helpers";
 
 // Удаление лоджии/балкона целиком на НАСТОЯЩЕЙ Postgres (владелец TG 7357, `db/init/062`): строка комнаты с `removed`, только черновиком,
-// 422 `not_outdoor` для обычной комнаты, повтор `request_id`, GET edits отдаёт `removed`, «Подтвердить» переносит признак, откат снимает строку.
+// обычная комната тоже (TG 7402), но не последняя жилая — 422 `last_room`; повтор `request_id`, GET edits отдаёт `removed`, «Подтвердить» переносит признак, откат снимает строку.
 // Свой файл со своей схемой — как `trial-stena-razrez-db.test.ts`. Гоняется только при TEST_DATABASE_URL.
 
 const URL = process.env.TEST_DATABASE_URL;
@@ -21,9 +21,10 @@ const room = (id: string, src: string, x: number, w: number, name: string, kind:
   ({ id, src_id: src, name, kind, areaM2: 6, bbox: { x, y: 0, w, d: 300 }, contour: [[x, 0], [x + w, 0], [x + w, 300], [x, 300]], flags });
 const planBundle = (id: string) => JSON.stringify(bundleOf(id, {
   rev: 1,
-  apartment_rooms: [{ id: "living", titleRu: "Гостиная", furniture_state: "ready" }, { id: "balcony", titleRu: "Лоджия", furniture_state: "ready" }],
+  apartment_rooms: [{ id: "living", titleRu: "Гостиная", furniture_state: "ready" }, { id: "balcony", titleRu: "Лоджия", furniture_state: "ready" },
+    { id: "bed", titleRu: "Спальня", furniture_state: "ready" }],
   trial: { job_id: id, panels: [{ id: "p0", title: "", rooms: [room("living", "r1", 0, 400, "LIVING ROOM", "living"),
-    room("balcony", "r2", 400, 150, "LOGGIA", "other", ["outdoor"])] }] },
+    room("balcony", "r2", 400, 150, "LOGGIA", "other", ["outdoor"]), room("bed", "r3", 550, 300, "BEDROOM", "bedroom")] }] },
 }));
 
 let pg: ReturnType<typeof postgresT>;
@@ -110,13 +111,17 @@ describe.skipIf(!URL)("удаление лоджии/балкона целико
     expect(await rowsOf(id)).toHaveLength(1);
   });
 
-  it("обычную комнату этим путём не удалить: 422 not_outdoor, строки нет; не черновиком / с контуром — 400", async () => {
+  it("обычная комната удаляется черновиком; последнюю жилую (после неё) — 422 last_room, строки нет; не черновиком / с контуром — 400", async () => {
     const id = await doneJob();
-    expect(await send(id, gone({ room: "living", name: "Гостиная" }))).toMatchObject({ status: 422, body: { error: "not_outdoor" } });
+    expect(await send(id, gone({ room: "living", name: "Гостиная" }))).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await rowsOf(id)).toMatchObject([{ room_key: "p0|r1", removed: true }]);
+    expect(await send(id, gone({ room: "bed", name: "Спальня" }))).toMatchObject({ status: 422, body: { error: "last_room" } });
+    expect(await rowsOf(id)).toHaveLength(1);
+    expect(await send(id, gone({ room: "balcony" }))).toMatchObject({ status: 200 });
     expect(await send(id, gone({ draft: false }))).toMatchObject({ status: 400 });
     expect(await send(id, gone({ contour: [[0, 0], [100, 0], [100, 100], [0, 100]] }))).toMatchObject({ status: 400 });
     expect(await send(id, gone({ room: "kitchen-9" }))).toMatchObject({ status: 422, body: { error: "bad_room" } });
-    expect(await rowsOf(id)).toHaveLength(0);
+    expect(await rowsOf(id)).toHaveLength(2);
   });
 
   it("«Подтвердить» переносит removed в строку (draft снят), воркер получает правку с removed", async () => {
