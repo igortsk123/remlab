@@ -6,6 +6,7 @@ import type postgresT from "postgres";
 import { askDbTests } from "./_trial-ask-db";
 import { workerAliveDbTests } from "./_trial-worker-alive-db";
 import { autoPhotoDbTests } from "./_trial-auto-photos-db";
+import { fonFotoDbTests } from "./_trial-fon-foto-db";
 import { bundleDbTests } from "./_trial-bundle-db";
 import { fonSaveDbTests } from "./_trial-fon-save-db";
 import { confirmDbTests } from "./_trial-confirm-db";
@@ -32,6 +33,11 @@ import { png, sampleResult, withOneRowStats } from "./_trial-helpers";
 vi.mock("@/tools/floorplan/etazhi/rules/fon-try.json", async (orig) => {
   const m = await orig<{ default: Record<string, unknown> }>();
   return { default: new Proxy(m.default, { get: (t, k) => (k === "pereschet_po_sohranit" && (globalThis as { __FON_SAVE?: boolean }).__FON_SAVE !== undefined ? (globalThis as { __FON_SAVE?: boolean }).__FON_SAVE : t[k as string]) }) };
+});
+// «Фото сразу» (Z30 Ф6): выключатель файла (теперь ВКЛ, владелец TG 6356); тесты `_trial-fon-foto-db.ts` включают его через `globalThis.__FON_FOTO` (нет значения — настоящий выключатель)
+vi.mock("@/lib/trial/fon-switch", async (orig) => {
+  const m = await orig<typeof import("@/lib/trial/fon-switch")>();
+  return { ...m, fonFotoOn: (...a: Parameters<typeof m.fonFotoOn>) => (globalThis as { __FON_FOTO?: boolean }).__FON_FOTO ?? m.fonFotoOn(...a) };
 });
 const URL = process.env.TEST_DATABASE_URL;
 const DIR = path.join(process.cwd(), ".vitest", `trial-db-${process.pid}`);
@@ -486,6 +492,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   confirmDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   fonSaveDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   autoPhotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  fonFotoDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   workerAliveDbTests(() => ({ pg, repo: L.repo, pub: L.pub, seed }));
   sourceDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   askDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));

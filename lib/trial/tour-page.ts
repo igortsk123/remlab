@@ -8,6 +8,7 @@ import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 import { DOOR_NO_SWING } from "./plan-edit";
 import { partners } from "@/lib/partners/registry";
+import { fonFotoOn } from "@/lib/trial/fon-switch";
 import { confirmStepText } from "@/lib/trial/steps";
 import { TOKEN_RE } from "@/lib/token";
 
@@ -42,6 +43,14 @@ export const rebuildStatusPath = (id: string): string => `/api/trial/${id}/rebui
 /** Готовые фото ЭТОГО задания (T-20261112-115): покупатель — без поиска, агент — с `?k=` (ворота как у данных тура). Заказ фото
  *  (`photoPath`) агент тоже шлёт с `?k=` — так сервер пишет, кто снимал. */
 export const photosPath = (id: string): string => `/api/trial/${id}/photos`;
+/** Пульс страницы агента (Z30 Ф6, фото сразу): «страница открыта». Шлёт его сам загрузчик ниже настоящим `fetch` (до обёртки песочницы), не страница — поэтому в списке пропуска его нет. */
+export const pulsePath = (id: string): string => `/api/trial/${id}/pulse`;
+/** Пульс раз в `PULSE_EVERY_MS`, пока вкладка на виду и не дольше `PULSE_MAX_MS` с открытия (фото сразу нужно около публикации мебели, не весь день); только в ссылке агента (`?k=`). Выключен — пусто. */
+const PULSE_EVERY_MS = 30_000, PULSE_MAX_MS = 40 * 60_000;
+export const pulseJs = (id: string, on: boolean): string => (!on ? "" : `
+(function(){var m=/[?&]k=([A-Za-z0-9_-]{22})(?:&|$)/.exec(location.search);if(!m||!F)return;var U=${JSON.stringify(pulsePath(id))}+'?k='+m[1],t0=Date.now(),T;
+function go(){if(document.visibilityState!=='visible')return;try{F.call(window,U,{method:'POST',keepalive:true,cache:'no-store'}).catch(function(){});}catch(e){}}
+go();T=setInterval(function(){if(Date.now()-t0>${PULSE_MAX_MS})clearInterval(T);else go();},${PULSE_EVERY_MS});})();`);
 /** «Доработать» на странице сотни (T-20261211-dorabotka): три ручки ВЛАДЕЛЬЦА (с ручной правкой названия/площади), только с `?o=<ключ>` и известными параметрами. Право — ключом и выключателем
  *  ETAZHI_DORABOTKA на сервере; здесь пропуск лишь для того, чтобы запрос страницы дошёл. Выключатель `dorabotka` в `tur-ekran.json` (false — пропуска нет). */
 export const DORABOTKA_PATHS = ["/api/etazhi/dorabotka", "/api/etazhi/dorabotka/reshenie", "/api/etazhi/dorabotka/ruchnaya"];
@@ -111,6 +120,7 @@ function bad(u,ok){try{var x=new URL(String(u),document.baseURI);return x.origin
 var F=window.fetch;
 window.fetch=function(i,o){if(bad(i&&i.url||i,1))return Promise.resolve(new Response('{"ok":false,"error":"trial"}',{status:403,headers:{'content-type':'application/json'}}));return F.call(window,i,o);};
 if(navigator.sendBeacon){var B=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){return bad(u)?true:B(u,d);};}
+${pulseJs(id, fonFotoOn())}
 })();</script>`;
   const at = m.index + m[0].length;
   return html.slice(0, at) + boot + html.slice(at);

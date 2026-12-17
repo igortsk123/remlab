@@ -13,7 +13,9 @@ export type AutoRules = { max_rooms: number; shots_per_room: number; kind_order:
   reserve_rub: number; tour_cap_rub: number; daily_cap_rub: number; daily_warn_rub: number; lease_s: number;
   retry_s: number; max_releases: number; urgent_window_s: number; max_tries: number;
   /** тариф фото (`tools/scout/rules/photo-tariffs.json`), фиксируется в задаче при постановке (T-20261117-03); нет поля — standard */
-  photo_tariff?: string };
+  photo_tariff?: string;
+  /** Z30 Ф6 «фото сразу» (`auto-photos-fon.ts`): свои потолки (число — рубли; `null` — без потолка, владелец TG 6356; нет поля — 0, ничего не тратит), число комнат и окно пульса страницы, секунды */
+  fon_tour_cap_rub?: number | null; fon_daily_cap_rub?: number | null; fon_max_rooms?: number; fon_pulse_s?: number };
 export const AUTO_RULES = RULES as AutoRules;
 
 const TARIFF_RE = /^[a-z][a-z0-9_]{0,20}$/;

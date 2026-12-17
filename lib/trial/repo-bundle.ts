@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm";
 import type { TrialBundleIn } from "@/contracts/trial-bundle";
 import { db } from "@/lib/db";
 import { pruneBundles, readBundle, writeBundle } from "@/lib/trial/bundle";
+import { enqueueFonPhotos, fonFotoOn } from "@/lib/trial/auto-photos-fon";
 import { validId } from "@/lib/trial/http";
 import { fence, spentSet } from "@/lib/trial/repo-worker";
 import { rows } from "@/lib/trial/sql";
@@ -44,7 +45,10 @@ export async function publishBundle(
     // строка под замком: claim (skip locked) и heartbeat ждут запись файла; неудача UPDATE/коммита — файл без записи никому не виден
     const done = (await tx.execute(sql`update trial_jobs set result_version = ${next}, bundle_version = ${next}, bundle_hash = ${hash},
         ${spentSet(f.spentUsd)} where ${fence(f)} returning id`)) as unknown as { id: string }[];
-    return done.length ? { version: next, repeated: false } : "lease_lost";
+    if (!done.length) return "lease_lost";
+    // Z30 Ф6 «фото сразу»: мебель опубликована, пока риелтор проверяет планировку — автофото в очередь той же транзакцией (выключатель `foto_srazu`, выкл — ничего; сбой не ломает публикацию)
+    if (fonFotoOn()) await enqueueFonPhotos(tx, { jobId: f.id, version: next, json }).catch((e: unknown) => console.error(`[trial-fon-foto] ${f.id}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400)));
+    return { version: next, repeated: false };
   });
   if (out === "lease_lost") return out;
   if (!out.repeated) await pruneBundles(dir, f.id, out.version - KEEP_VERSIONS + 1).catch(() => undefined);

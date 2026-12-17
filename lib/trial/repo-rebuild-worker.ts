@@ -11,6 +11,7 @@ import type {
 import type { TrialReparseMap } from "@/contracts/trial-bundle";
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
+import { fonFotoOn, fonRules } from "@/lib/trial/auto-photos-fon";
 import { enqueueAutoPhotosSafe } from "@/lib/trial/auto-photos-queue";
 import { pruneBundles, readBundle, writeBundle } from "@/lib/trial/bundle";
 import { TRIAL_LEASE_SEC, trialDir, trialReader, trialRebuildQuota } from "@/lib/trial/config";
@@ -212,10 +213,14 @@ export async function publishRebuild(
     }
     // агент подтвердил планировку — автофото тура в очередь той же транзакцией (outbox, T-20261112-115 Ф2); сети здесь нет.
     // Своей точкой сохранения: сбой постановки не откатывает подтверждение (T-115/3)
-    // Путь Этажей (TRIAL_READER=etazhi): после «Подтвердить» — только мебель, фото тура (Salad) не ставим (T-try-mebel-etazhi)
+    // Путь Этажей (TRIAL_READER=etazhi): после «Подтвердить» — только мебель, фото тура (Salad) не ставим (T-try-mebel-etazhi) —
+    // КРОМЕ «фото сразу» (Z30 Ф6, выключатель `foto_srazu`): пересобранные комнаты снимаются тут же, потолки `fon_*` (null — без потолка, владелец TG 6356); неправленые остаются со своими фото (подпись расстановки та же)
     // «Сохранить» (Ф8): черновики, изменившиеся пока шла сборка, — следующая фоновая пересборка (промежуточные состояния не строятся: последний побеждает)
     if (cur.kind === "edit") await tx.transaction((sp) => chainFon(sp, cur.job_id, next, json, cur.fon ? cur.sig : null)).catch(console.error);   // своей точкой сохранения: сбой не откатывает публикацию
-    if (cur.kind === "edit" && cur.confirm && trialReader() !== "etazhi") await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
+    if (cur.kind === "edit" && cur.confirm) {
+      if (trialReader() !== "etazhi") await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json });
+      else if (fonFotoOn()) await enqueueAutoPhotosSafe(tx, { jobId: cur.job_id, version: next, rebuildId: f.id, json }, fonRules());
+    }
     return { version: next, repeated: same };
   });
   if (out === "lease_lost" || out === "stale" || out === "result_unexpected") return out;
