@@ -3357,6 +3357,8 @@ function troInfo(op){
   const k=op.kind==='window'?(EN?'Window':'Окно'):op.kind==='door'?(EN?'Door':'Дверь'):(EN?'Opening':'Проём');
   return `${k} · ${Math.round(op.w)} ${EN?'cm':'см'} · ${EN?'to the corner':'до угла'} ${Math.round(gap)} ${EN?'cm':'см'}`;
 }
+// ширина проёма для подписи у самого проёма пока тянут: «99 см» (Z39)
+function troWidthTxt(op){ return `${Math.round(op.w)} ${TR_EN()?'cm':'см'}`; }
 function troEnter(){ if(!trCanEdit())return; troInit(); TRO.hist=[]; TRO.redo=[]; TRO.on=true; trRedraw(); }
 function troExit(){ TRO.ask=false; TRO.on=false; TRO.hist=[]; TRO.redo=[]; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
 // Р4: пометка «стены сдвинуты, не сохранено», «Сохранить» и «Сбросить стены» — в полосе над планом, пока несохранённый сдвиг есть (S4: сохраняется на сервере)
@@ -3493,7 +3495,10 @@ function troOverlay(svg){
     mk('rect',{x:m[0]-px*6,y:m[1]-px*6,width:px*12,height:px*12,rx:px*3,fill:col,'data-tr-op-h':'m'});
     // подпись — ниже нижнего конца: у проёма на вертикальной стене не ложится на ручку
     const tx=mk('text',{x:m[0],y:Math.max(a[1],b[1])+px*30,'text-anchor':'middle','font-size':px*14,'font-weight':'600',fill:'#2A2F2C',stroke:'#fff',
-      'stroke-width':px*4,'paint-order':'stroke','data-tr-op-lbl':'1'}); tx.textContent=trKakEtazhi()?'':troInfo(op);   // «как на этажах»: на плане подписей нет — текст в полосе внизу, пока тянут
+      'stroke-width':px*4,'paint-order':'stroke','data-tr-op-lbl':'1'});
+    // «как на этажах»: пока тянут проём — у самого проёма только ширина («99 см», живьём, Z39 владелец TG 6387/6389); в полосе внизу — ничего; в покое подписи нет
+    tx.textContent=trKakEtazhi()?(TRO.drag?troWidthTxt(op):''):troInfo(op);
+    if(trKakEtazhi())tx.setAttribute('font-size',px*15);
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();                     // у крайней стены — подпись целиком в пределах схемы
       if(vb&&vb.width){let dx=0; if(bb.x<vb.x)dx=vb.x-bb.x; else if(bb.x+bb.width>vb.x+vb.width)dx=vb.x+vb.width-bb.x-bb.width;
         if(dx)tx.setAttribute('x',m[0]+dx);
@@ -3572,7 +3577,7 @@ function troPopup(wrap,svg){
 function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w,svg);
   const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel];
   if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
-  else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()&&!TRO.drag?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
+  else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
 function troDown(svg,e){
   if(TRO.busy)return;
