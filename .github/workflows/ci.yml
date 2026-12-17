@@ -227,6 +227,12 @@ jobs:
   floorplan:
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
     runs-on: ubuntu-latest
+    # 3 шарда (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007): главный pytest делится ПО ФАЙЛАМ, доля — из FLOORPLAN_SHARD (tests/floorplan/conftest.py ← tools/ops/floorplan_shards.py,
+    # веса — tools/ops/floorplan-shards.json); шаги после главного pytest (одиночные, ~4 мин) идут только в шарде 1 (`if: matrix.shard == 1`), его доля главного pytest меньше на их время
+    strategy:
+      fail-fast: false   # красный шард не гасит остальные: видно все падения за один прогон
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -297,45 +303,85 @@ jobs:
       - run: python -m pytest tests/floorplan -q -p no:cacheprovider $PYTEST_POTOKI   # по тестам на все ядра (T-20261212-testy15): крюк запускает так же, -n по ядрам heavy-slot
         env:
           PYTEST_POTOKI: -n auto
+          FLOORPLAN_SHARD: ${{ matrix.shard }}/3
       - run: python -m pytest tests/floorplan/test_render_foto.py -q -p no:cacheprovider   # фото обставленных комнат тура этажей заранее (T-20261209-04 п.3): выключатель, пачки, ключ кадра из записей службы; Blender/служба не нужны (папка выше его тоже берёт)
+        if: matrix.shard == 1
       - run: python -m pytest -p no:randomly tests/floorplan/test_etazhi_nejroset.py tests/floorplan/test_fon_try.py tests/floorplan/test_fon_kamery.py tests/floorplan/test_opus_bez_korobok.py tests/floorplan/test_worker.py -q -p no:cacheprovider   # фон Z30: мебель сразу после стен; мебель /try по ответу нейросети (T-20261209-04, TRIAL_ETAZHI_FURNISH=2): режим 2, откат 1/0, запасной путь без мебели; ПОРЯДОК — этим файлом вперёд: после него `import pipeline` в test_worker брал tools/scout/pipeline.py (читает .env, шлёт в OpenAI) — тест берёт модуль воркера явно
+        if: matrix.shard == 1
       - run: python -m pytest tests/floorplan/test_sboi_try.py -q -p no:cacheprovider   # ОБЯЗАТЕЛЬНЫЙ набор воспроизведения сбоев /try (T-20261206-17, Astra otvet-1 § 2): настоящие писатель и читатель, нет данных — ошибка; xfail(strict) — дыры Д1–Д3, починят — тест краснеет; prepush гоняет его при правке любого tools/floorplan/**
+        if: matrix.shard == 1
       - run: python -m pytest tests/floorplan/test_opus_pustye_komnaty.py -q -p no:cacheprovider   # режим 2: комната без предметов не «ready» (422 ready_without_items на живом 16.12); лист — tests/fixtures/opus-pustye-komnaty-*.json
+        if: matrix.shard == 1
       - run: python -m pytest tests/floorplan/test_opus_bez_povtorov.py -q -p no:cacheprovider   # режим 2, Z27: одна модель не в двух комнатах квартиры (rules/opus-mebel-tur.json:bez_povtorov, по умолчанию выкл)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/tests/test_neutral_names.py   # чистка имён Этажей (neutral_names.py, T-171/хвост 28.11): без слов на листе имя балкона/лоджии (поле ИЛИ слово в имени) не стирается в «Комната N»; −контроли: прихожая/Hall/Кладовая/«5 (room)» → «Комната N» как раньше
+        if: matrix.shard == 1
       - run: python -m pytest tools/floorplan/etazhi/tests/test_neutral_names_dogadki.py -q -p no:cacheprovider   # имена-догадки Opus v4 «~Тип» (T-v98-kod-d, TG 2288/2310): тип только с доказательством (сантехника/плита/кровать, вход, коридор в 3+ комнат, балкон за контуром), иначе «Комната N»; «Гостиная»/«Спальня» — при 2+ жилых; напечатанное не меняется; словарь С/У, S/U, 1ж, римские
+        if: matrix.shard == 1
       - run: python -m pytest tools/floorplan/etazhi/tests/test_sanuzel.py -q -p no:cacheprovider   # санузел не подписан и не нарисован → самое маленькое помещение «Санузел» (T-20261207-16, владелец TG 4025/4030)
+        if: matrix.shard == 1
       - run: python -m pytest tools/floorplan/etazhi/tests/test_imena_v3.py -q -p no:cacheprovider   # имя комнаты из списка v3 сайт оставляет как написал Opus: три ответа живых заданий 08.12 (T-20261208-04, владелец TG 4466)
+        if: matrix.shard == 1
       - run: python -m pytest tools/floorplan/etazhi/tests/test_prompt_strany.py -q -p no:cacheprovider   # прежний PROMPT-do-v3.md = общая часть + раздел страны tools/floorplan/strany/ru.md, заменённых строк нет (T-20261207-16, TG 4042); живые промпты v3 — tests/floorplan/test_prompty_sinhron.py
+        if: matrix.shard == 1
       - run: python -m pytest tools/scout/tests/test_okno_lodzhiya.py -q -p no:cacheprovider   # ОКНО ЧЕРЕЗ ЛОДЖИЮ (T-20261130-okno-cherez-lodzhiyu): окно лоджии/балкона через дверь или проём — окно комнаты и для мебели (отказ living_no_window, спальня), и для имени; без окна лоджии/без проёма/выкл — как было
+        if: matrix.shard == 1
       - run: python -m pytest tools/floorplan/etazhi/tests/test_zamena.py -q -p no:cacheprovider   # правило замены плана второго прохода (zamena.py + zamena.json, T-20261205-28, совет 256 § 3): В3 + проверки без чернил (комнаты, площади по форме, масштаб, контур, вход, окна), reshit для T-27; тесты на настоящих планах пилота без данных p3 пропускаются (skip)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/tests/test_dveri_min.py   # помощники «вид двери» (вход / санузел / межкомнатная; dveri_min.py); правило «узкая дверь → минимум» убрано 17.12.2026
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_ramka.py   # сторож Этажей, подписи листа (T-171/ramka, ВКЛ по умолчанию): сетка 0–1000 → пиксели листа (kazan-14772418 y=706 ↔ 1320 px, spb-10228580 x=353 ↔ 174 px), «общая площадь — не комната» (spb-10228580: 26,24 при комнате 17,08), порог привязки долей листа, отказ с причиной; выключатели storozh_rules.json (labels_frame, labels_total_not_room) выкл = как было; герметично — подписи в tools/floorplan/etazhi/fixtures, модули чужих папок подменены (нужны opencv/numpy выше и shapely из requirements планировщика)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_ext.py && python tools/floorplan/etazhi/test_ext_live.py   # числа кругов 2б/2в сторожа Этажей считаются на листе (T-171/paket-ext, ext.py): перенос арифметики stolb2b_ext/stolb2c_ext, масштаб/ось Y/поворот, окна, отказы по настройкам vetka_fit, статусы; with_ext_live — вызов по выключателям (wide_line/pale_line/windows), «легло» + стены, «Ст» звонит — иначе числа не считаются; герметично (массивы в памяти, vetka_fit — заглушка; нужны numpy и cv2 выше)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_ext_masshtab.py   # ext.py на листе без масштаба (kazan-14066977: fit.json без scale_px_per_unit_cm): «стоп: нет масштаба», не KeyError; общее правило на все листы, −контроль (старый код красный)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_krug3b.py   # круг 3б: П2 при 1–2 подписях (p2_few_labels, выкл — проверяется явным включением), −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_krug2b.py   # круг 2б: «Ст» — широкая доля (wide_line) и бледная линия (pale_line), with_ext, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_krug2v.py   # круг 2в: окна в звонке «Ст» (windows), with_ext2c, mode off/shadow, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_krug2g.py   # круг 2г: «частично → звонок» (overlay_fail.partial_alarm), по умолчанию ВКЛ, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_nalozhenie.py   # Нал: finish на синтетике и счётчик исходов opus_agent знает новые ярлыки, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_steny.py   # звонок «Ст» (walls_fail): пороги на границах, mode on/shadow/off, П7с/П3-лоджии, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/tests/test_kachestvo_lista.py   # качество листа программой (T-хвост-28.11, Fable otvet-72): признаки OpenCV → флаги с причиной словами; чистый лист без флагов, размытый / повёрнутый на 8° / обрезанный по стене / вдвое меньше / рендер / два плана — флаг есть; −контроли (порог ослаблен, флаг выкл); лист из списка заморозки в выборку не попадает, сумма списка не сошлась — отказ; оценщик доворота — готовый tools/floorplan/cleanup.py; нужны numpy и opencv выше
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_shag_v_p7s.py   # отладка 174 шаг В (Fable otvet-75): П7с не считает границу двух комнат без стены (открытая зона), раздутая поверх стены — звонит; −контроль: ключ выкл → открытая зона снова звонит
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_shag_v2_p7s.py   # отладка 174 шаг В′ (Fable otvet-79): П7с прощает ребро без стены только парам по группам (open_pair_ok), широкий/узкий; −контроль: ключ выкл = шаг В побайтно, 4 листа разбора p7s-pary § 4
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_area_flag_storozh.py   # врезка флажка площади в сторож Этажей (T-171, area_flag.enabled выкл): выкл = побайтно прежнее, вкл = только справка «Пл», числа правил = модулю, −контроли
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_p3_spravka.py   # отладка 174 шаг 1 (Fable, владелец TG 4158): П3 «нет входной двери/без входа» — справка, не звонок, у всех моделей (storozh_rules.json hard_by_model); один П3 → «проверено (справка: П3)», П3 + другой жёсткий → звонок по другому; −контроль: П3 жёсткий → снова звонок; шаг 1б (Fable 28.11 19:16, узкое П3): «П3н» (у комнаты ≥ 2 м² ни одного проёма) считается; шаг 1в (Fable 28.11, TG 4158) — справка, не звонок (ни двери/прохода, ни открытой границы; storozh_rules.json p3n), вход/путь — справка; −контроли; герметично
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_p10_tip.py   # отладка 174 шаг Б (Fable otvet-75, OZHIDANIE-shag-B-p10): П10 по типу подписи читателя (ru_eval.Lab.typ — тем же путём, что цифра): balcony/loggia → полоса балкона 0,75…5,0; wardrobe/storage → не звонок, справка «П10п»; прочие — как было; −контроли без ключа p10.by_label_type; герметично
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_d_ready.py   # отладка 174 «без подписей → готово» (владелец TG 1933, OZHIDANIE-bez-podpisej-A): Д + «легло» + без звонков → готово со справкой Д; «частично», выкл, с подписями — как было; −контроль enabled=false побайтно
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_storozh_fon.py   # чернила сторожа для подгонки — порог от листа (ink_fon, одно правило с кружками): светлый побайтно как было, фото листа видит стены, предохранитель, выкл = прежнее
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_glaz_nabor.py   # урок «пустой набор глаза» (T-171/urok-pustoy-nabor): объявление листа ищется во всех папках листов и в SB_PLANS_DIR (прежний порядок при дублях — побайтно), не найдено — причина «объявления листа нет» и счётчик NO_LISTING, не «не свидетель»; glaz_nabor_guard — пустая/неполная группа набора → SystemExit с причиной до записи; −контроли (старое правило: 0 подписей → guard красный); герметично во временной папке (shapely из requirements выше)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_plan_to_result_kinds.py   # переходник Этажей plan.v1 → result.json /try (T-try-etazhi-0, в репо с 28.11; живой aac4c688 + rab10c): кухня-гостиная/кухня-столовая → гостиная, «С/у» → санузел, запасное правило гостиной (кандидаты/«никогда», в т.ч. cloak|dressing|store), флаг no_living_found; фикстуры test_plan_to_result_fixtures/ — только наборы подстройки (сотня 2, резерв 74, подбор 341) + синтетика cloak|dressing|store; −контроль PTR_FILE=<старый> красный; нужны shapely и pillow (выше)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py   # страж заморозки (T-try-etazhi-0, урок «листы набора в репо», 28.11): имена листов экзамена 99 / запаса 68 в тестах и фикстурах tools/ (пути и содержимое) не из файла допущенных исключений → FAIL «файл → лист»; списки и исключения — вне репо (zamorozheno-spiski/): в CI без списков заморозки — ПРОПУЩЕНО (строка итога «СТРАЖ ЗАМОРОЗКИ ПРОПУЩЕНО … НЕ зелёный»), настоящая проверка — prepush на рабочей машине (там страж всегда, ALWAYS в prepush_check.py)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_hold_b_pure.py   # круг Б-3 4в «держать соседей» (T-171, ключ --hold-neighbors ВЫКЛ): hold_b.py на реальном листе kazan-14825916 (новая привязка вершины — зелёная, старая — красная), синтетика с подгонкой стыков и увод поперёк 0, без подгонки — красная; остальные тесты Б (test_4v_b*.py) нужны чужая папка work/ — в CI SKIP, гонять у себя
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_target_center.py   # (в) центрирование цели по плато профиля (ключ --center-target ВЫКЛ): двойная линия — центр пары, цель на краю — сдвиг; реальные профили 5 стен трёх листов «хуже» (4 в центре, w16 на краю), −контроль порог 0,5
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_4v_b.py   # круг Б 4в РЕАЛЬНО (не SKIP): лист kazan-14726759 из фикстуры fixtures/steny/ + модули чтения в steny/work/ (внешних данных нет): перенос без увода соседей, замкнутость комнат, −контроли (стык не подогнан, сосед выкинут, увод/длина, нет поперечной стены, прежний 4в f красный)
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_4v_b2.py   # круг Б-2 (синтетика): правило ступеньки и ниши, допуск +1 см, −контроль на испорченной копии
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_4v_b3.py   # круг Б-3: вершина комнаты у переносимой стены (фикстура kazan-14825916), частичная отмена только виновных, −контроль старого правила
+        if: matrix.shard == 1
       - run: python tools/floorplan/etazhi/steny/test_4v_b4.py   # круг Б-3, условие Fable: красное осталось после частичной отмены → отменена вся группа; −контроль без повторного прохода ворот (контур красный); штатный случай без имитации
+        if: matrix.shard == 1
 
   scout-render:
     # scout-render: scout, ассеты, покраска, рендер, правила конвейера

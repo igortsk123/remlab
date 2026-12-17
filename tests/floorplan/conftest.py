@@ -93,3 +93,19 @@ def _bez_zhivoj_bazy_korobok(request):
         korobki.PSQL, korobki._ROLI = was
         if added and d in sys.path:
             sys.path.remove(d)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Шард CI (T-20261217-ci-uskorenie): FLOORPLAN_SHARD=N/M — оставить файлы своего шарда (деление по файлам: tools/ops/floorplan_shards.py); без переменной — весь набор."""
+    spec = os.environ.get("FLOORPLAN_SHARD")
+    if not spec:
+        return
+    sys.path.insert(0, str(ROOT / "tools" / "ops"))
+    try:
+        import floorplan_shards
+    finally:
+        sys.path.remove(str(ROOT / "tools" / "ops"))
+    keep, drop = floorplan_shards.select(items, spec)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+    items[:] = keep
