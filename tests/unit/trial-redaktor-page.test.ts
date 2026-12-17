@@ -311,6 +311,13 @@ describe("П2 · стена не выходит за внешний контур
     expect(r.rooms[0].contour.length).toBe(4);     // уступ пропал (и лишняя вершина на прямой) — прямоугольник
     expect(L.trWallMove(Bs, [], w, -100, lim, near, Bs).ok).toBe(true);   // внутрь на метр — можно
   });
+  it("Z64 · К12: стена x=150, к которой «Балкон» примыкает лишь частью длины, наружу по-прежнему упирается в контур", () => {
+    const fx = JSON.parse(readFileSync("tests/fixtures/trial-k12-stena-result.json", "utf8")) as { panels: { rooms: { id: string; bbox: { x: number; y: number; w: number; d: number } }[] }[] };
+    const Rs = fx.panels[0]!.rooms;
+    const w = L.trWallFrom(Rs, { a: [150, 100], u: [0, 1], L: 50 }, tol);
+    expect(reach(w, Rs).min).toBe(0);
+    for (const d of [-20, -40, -100]) expect(L.trWallMove(Rs, [], w, d, lim, near, Rs)).toMatchObject({ ok: false, reason: "outer" });
+  });
   it("страница: тяга упирается в контур — подсказка RU/EN, прочитанный план как контур", () => {
     expect(html).toContain("trWallReach(outline,W.wall,TRED.wall_gap_cm,TRED.snap_cm,TRED.side_max_cm)");
     expect(html).toContain("(D.trial||{}).panels||[]).find(p=>p&&p.id===W.panel)");
