@@ -200,7 +200,11 @@ describe("лист 2D-планировки: без ссылки «Открыть
   const zoomSrc = zoomSrcAll;
   it("в странице нет надписи «Открыть файл / Open file» и ссылки на исходник", () => {
     expect(html).not.toMatch(/Открыть файл|Open file/);
-    expect(html).not.toMatch(/trSrcUrl\(true\)/);
+    // адрес целого файла нужен странице, чтобы показать «Исходный лист» как есть (TG 6837), но ссылкой он не становится: ни в листе, ни в окне
+    // на весь экран нет <a>/download/window.open и trSrcUrl, а trSrcUrl(true) идёт только в fetch и запасной src картинки
+    const sheet = at("function trSrcPlan(box,svg,edit){", "\n}\n") + zoomSrcAll;
+    expect(sheet).not.toMatch(/<a[\s>]|download|window\.open|trSrcUrl/);
+    expect(html).not.toMatch(/(href|window\.open\()[^;\n]{0,60}trSrcUrl/);
   });
   it("лист кликабелен (курсор, фокус, Enter) и зовёт trSrcZoom", () => {
     const planSrc = at("function trSrcPlan(box,svg,edit){", "\n}\n");
