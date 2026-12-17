@@ -24,12 +24,13 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use('tests_clore_driver')
 import clore_api as CA  # noqa: E402
 import clore_driver as D  # noqa: E402
-from podmena import BaseMG, Chasy, FakeClore, FakeGW, FakeSSH, server  # noqa: E402
+from podmena import BaseMG, Chasy, FakeClore, FakeGW, FakeSSH, FakeSSHMulti, server  # noqa: E402
 import trellis_trial as T  # noqa: E402
 
 bad = 0
 IMG = 'ghcr.io/x/y@sha256:' + 'a' * 64
 GIB = 31.0
+PREDEL = D.nastrojki()['zagruzka_max_min']              # боевой предел развёртывания из настроек (минут)
 
 
 def ok(name, cond, extra=''):
@@ -74,7 +75,7 @@ def go(cap=3.0, smert_s=None, port_zanyat=False, obryv_tunnelya=False, stoit=Fal
 
 print('[1] отбор машины и тело заказа')
 PUSTO = tempfile.mkdtemp(prefix='cd-')     # пустые списки: настоящие из ~/remlab-logs/clore тесты не читают
-ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; ожидание новой машины — 30 мин из настроек', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.nastrojki()['zagruzka_max_min'] == 30)
+ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; ожидание новой машины — 45 мин из настроек (владелец TG 6789)', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.nastrojki()['zagruzka_max_min'] == PREDEL == 45)
 pula = [server(1, cena=20), server(2, cena=12, down=600), server(3, cena=12, down=900), server(4, cena=5, disk=60), server(5, cena=40)]
 ok('выбор: дешевле, при равной цене быстрее вход; малый диск не берём', D.vybrat_server(pula, 1.0, papka=PUSTO)['id'] == 3)
 ok('цена выше потолка — никого; без ключа цена берётся из настроек (0,6 долл/ч)', D.vybrat_server(pula, 0.1, papka=PUSTO) is None and D.vybrat_server([server(5, cena=40)], papka=PUSTO) is None
@@ -171,13 +172,13 @@ ok('обрыв связи на create_order: заказ найден, второ
 r = go(zagruzka_s=19 * 60)
 ok('загрузка 19 мин на быстрой сети — ждём (без формулы)', r.rc == 0 and r.s.get('stopped_by') == 'done', f'{r.rc} {r.s.get("stopped_by")} {r.min:.0f}')
 r = go(zagruzka_s=10 ** 9)
-ok('не развернулось за 30 мин от заказа — снят и в чёрный список', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 29.5 < r.min < 32
+ok('не развернулось за предел от заказа (45 мин, TG 6789) — снят и в чёрный список', r.rc == 1 and r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and PREDEL - 0.5 < r.min < PREDEL + 2
    and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7] and not D.chitat_spisok(r.m.papka, D.BELYJ), f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go()
 ok('развернулась быстро — в белый список с минутами', list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7] and float(D.chitat_spisok(r.m.papka, D.BELYJ)[7][0]) <= 10
    and not D.chitat_spisok(r.m.papka, D.CHERNYJ), str(D.chitat_spisok(r.m.papka, D.BELYJ)))
 r = go(zagruzka_s=10 ** 9, status_s=300)
-ok('Clore уже пишет «запущен», а контейнер молчит — всё равно ждём весь предел (живость по отклику)', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and 29.5 < r.min < 32,
+ok('Clore уже пишет «запущен», а контейнер молчит — всё равно ждём весь предел (живость по отклику)', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and PREDEL - 0.5 < r.min < PREDEL + 2,
    f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(smert_s=700, stoit=True)
 ok('машина замолчала — снята через 5 мин', r.s.get('stopped_by') == 'mashina_mertva' and r.m.snyat_ok and 15 < r.min < 20, f'{r.s.get("stopped_by")} {r.min:.1f}')
@@ -185,7 +186,7 @@ r = go(stoit=True)
 ok('30 мин без хода — снята', r.s.get('stopped_by') == 'net_hoda_30_min' and r.m.snyat_ok and 34 < r.min < 40, f'{r.s.get("stopped_by")} {r.min:.1f}')
 r = go(cap=0.22, zagruzka_s=10 ** 9)
 ok('потолка денег нет: малый --cap машину не снимает — только предел развёртывания', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.trata() > 0.22 and r.m.snyat_ok
-   and 29.5 < r.min < 32 and r.a.cap == 0.22, f'{r.s.get("stopped_by")} {r.m.trata():.3f} {r.min:.1f} {r.a.cap}')
+   and PREDEL - 0.5 < r.min < PREDEL + 2 and r.a.cap == 0.22, f'{r.s.get("stopped_by")} {r.m.trata():.3f} {r.min:.1f} {r.a.cap}')
 r = go(ne_sozdaet=True, obryv=True)
 ok('обрыв и заказа так и нет — выходим, ничего чужого не снимаем', r.rc == 1 and r.c.cancels == [] and r.min < 10, f'{r.rc} {r.c.cancels} {r.min:.1f}')
 r = go(otkaz='not_enough_money')
@@ -262,7 +263,7 @@ os.environ.pop('SALAD_ALERT_FILE', None)
 
 
 def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
-           potolok=None, c=None, mashin=1, predel_min=None):
+           potolok=None, c=None, mashin=1, predel_min=None, par=1, ssh=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
@@ -277,8 +278,8 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     FakeGW.stoit, FakeGW.bases = False, []
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min,
-                         mashina_kw=dict(mashin=mashin, ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min, parallel_zakaz=par,
+                         mashina_kw=dict(mashin=mashin, ssh_factory=ssh or FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
 
@@ -376,8 +377,8 @@ ok('сервер без цены — понятный отказ, а не TypeEr
 
 print('[3р] срок отклика по входу (T-20261216-clore-pull, 16.12): образ 22 ГиБ на Clore 73285 (вход 665) ждали 29 мин; теперь снимаем за срок по входу и берём следующую')
 GIB22 = 21.96
-ok('боевое: срок по входу выключен (17.12, TG 6656) — новая машина ждётся общие 30 мин, вход ≥100 прежний',
-   D.srok_po_vhodu_s(server(7, down=665), GIB22) is None and D.nastrojki()['zagruzka_koef'] == 0 and D.nastrojki()['zagruzka_max_min'] == 30
+ok('боевое: срок по входу выключен (17.12, TG 6656) — новая машина ждётся общие 45 мин (владелец TG 6789), вход ≥100 прежний',
+   D.srok_po_vhodu_s(server(7, down=665), GIB22) is None and D.nastrojki()['zagruzka_koef'] == 0 and D.nastrojki()['zagruzka_max_min'] == 45
    and D.nastrojki()['vhod_min_mbit'] == 100)
 D.NASTROJKI = nastrojki_s(zagruzka_koef=1.0, zagruzka_zapas_min=2.0, zagruzka_min_min=5.0, zagruzka_verh_min=20.0)      # ниже проверяется сам расчёт срока по входу — правило включено числами 16.12
 
@@ -398,7 +399,7 @@ r = go(zagruzka_s=int(6.5 * 60), srv=server(7, down=665), obraz_gib=GIB22)
 ok('встала за 6,5 мин (в срок) — работает, в чёрный не пишем, машина — в белый список', r.rc == 0 and r.s.get('stopped_by') == 'done' and not D.chitat_spisok(r.m.papka, D.CHERNYJ)
    and list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7], f'{r.rc} {r.s.get("stopped_by")}')
 r = go(zagruzka_s=10 ** 9, srv=server(7, down=665))
-ok('размер образа неизвестен — прежнее поведение: общий предел 30 мин и чёрный список', 29.5 < r.min < 32 and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], f'{r.min:.1f}')
+ok('размер образа неизвестен — прежнее поведение: общий предел 45 мин и чёрный список', PREDEL - 0.5 < r.min < PREDEL + 2 and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], f'{r.min:.1f}')
 r = seriya(po_serveru={7: 10 ** 9})
 minut_vsego = (r.k() - 1_000_000.0) / 60.0
 ok('серия: первая молчит — за срок снята, взята вторая, всё вместе быстрее 15 мин (раньше 30 + 5)', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and minut_vsego < 15,
@@ -585,7 +586,7 @@ st = {'cena_h': 0.5, 't0': 0.0, 'zagruzka_max_s': 600.0, 'zagruzhen': True}
 ok('держим, пока пульс свежий', D.reshenie_storozha(st, 3600, 10) == '')
 ok('пульс протух — снять', D.reshenie_storozha(st, 3600, 601) == 'drayver_molchit')
 ok('часы и деньги сами по себе — не повод: через 4 ч с живым драйвером не снимаем', D.reshenie_storozha(st, 4 * 3600, 10) == '')
-ok('образ так и не загрузился — снять (с запасом после драйвера)', D.reshenie_storozha({**st, 'zagruzhen': False}, 2101, 10) == 'obraz_ne_zagruzilsya' and D.reshenie_storozha({**st, 'zagruzhen': False}, 2000, 10) == '')
+ok('образ так и не загрузился — снять (с запасом после драйвера)', D.reshenie_storozha({**st, 'zagruzhen': False}, PREDEL * 60 + 301, 10) == 'obraz_ne_zagruzilsya' and D.reshenie_storozha({**st, 'zagruzhen': False}, PREDEL * 60 + 200, 10) == '')
 k = Chasy()
 c = FakeClore(k, cancel_error='')
 c.create_order({'renting_server': 7})
@@ -718,6 +719,44 @@ ok('установка упала: машина снята, воркер не з
 r4, log = ustanovka(minut=10 ** 6)
 ok('установка зависла: по пределу ustanovka_max_min машину снимаем', len(r4.c.bodies) == 1 and r4.c.cancels == [501] and 'установка не вышла' in log
    and r4.c.k() - r4.ssh.nachalo < (baza['ustanovka_max_min'] + 4) * 60, f'{r4.c.cancels} {(r4.c.k() - r4.ssh.nachalo) / 60:.1f} мин')
+
+# — «по 3 одновременно» (владелец TG 6782) —
+def po3(po_serveru=None, otvet=None, zanyatye=(), **kw):
+    k = Chasy()
+    c = FakeClore(k, zagruzka_s=300)
+    c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
+    return seriya(c=c, k=k, par=3, ssh=FakeSSHMulti(c, otvet=otvet), **kw)
+
+
+ok('в боевом файле настроек «по 3»', D.nastrojki()['parallel_zakaz'] == 3, str(D.nastrojki().get('parallel_zakaz')))
+r = po3(po_serveru={7: 10 ** 9, 8: 120, 9: 10 ** 9})
+ok('заказаны сразу 3 лучших сервера', r.servery[:3] == [7, 8, 9], str(r.servery))
+ok('поднялась вторая из группы: работа сделана на ней, остальные сняты, заказов не осталось',
+   r.rc == 0 and len(r.servery) == 3 and sorted(r.c.cancels) == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.rc} {r.servery} {r.c.cancels}')
+ok('соседи сняты сразу, раньше самой поднявшейся (не по сроку)', r.c.cancels.index(501) < r.c.cancels.index(502) and r.c.cancels.index(503) < r.c.cancels.index(502), str(r.c.cancels))
+ok('поднявшаяся — не в чёрном списке', 8 not in D.chitat_spisok(r.papka, D.CHERNYJ), str(D.chitat_spisok(r.papka, D.CHERNYJ)))
+
+r = po3(po_serveru={7: 100, 8: 10 ** 9, 9: 10 ** 9})
+ok('поднялась основная (первая в списке): соседи сняты, работа сделана', r.rc == 0 and sorted(r.c.cancels) == [501, 502, 503] and r.c.cancels[-1] == 501 and not r.c.orders[1:], f'{r.rc} {r.c.cancels}')
+
+r = po3(po_serveru={7: 10 ** 9, 8: 10 ** 9, 9: 10 ** 9}, otvet={7: 'Connection reset by peer'})
+ok('ни одна из трёх за срок: все три — в чёрный список, взят следующий',
+   {7, 8, 9} <= set(D.chitat_spisok(r.papka, D.CHERNYJ)) and 10 in r.servery and r.rc == 0, f'{r.servery} {D.chitat_spisok(r.papka, D.CHERNYJ)} rc={r.rc}')
+ok('в чёрном списке — причина с диагностикой машины', 'Connection reset' in open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read() or 'не отвечает на обмен ключами' in open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read(),
+   open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read()[-500:])
+p0 = r.a.popytki[0]
+ok('трата основной и каждого соседа учтена в сводке попыток, у каждой — диагноз',
+   p0['usd'] > 0 and len(p0['sosedi']) == 2 and all(s['usd'] > 0 and s['diagnoz'] for s in p0['sosedi']) and p0['diagnoz'], str(r.a.popytki))
+rashod = open(os.path.join(r.papka, D.RASHOD), encoding='utf-8').read() if os.path.exists(os.path.join(r.papka, D.RASHOD)) else ''
+ok('в журнале расхода — строка по каждой снятой машине', all(f'\t{s}\t' in rashod for s in (7, 8, 9)), rashod[-600:])
+
+r = po3(zanyatye={8})
+ok('площадка отказала в одном сервере группы — остальные работают', r.rc == 0 and 8 not in r.servery, f'{r.rc} {r.servery}')
+
+r = seriya(par=3, potolok=5.0)
+ok('под явным потолком денег — по одной, не по три', len(r.servery) == 1 and r.servery == [7], str(r.servery))
+r = seriya(par=1, po_serveru={7: 10 ** 9})
+ok('parallel_zakaz=1 — прежнее поведение, по одной', r.servery == [7, 8], str(r.servery))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

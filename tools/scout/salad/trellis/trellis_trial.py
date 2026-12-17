@@ -1385,7 +1385,9 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             if run_since is None and t - last_wait_say >= 120:          # до первого running лог молчал 15–25 мин (образ тянется): строка хода раз в 2 мин, P-039
                 last_wait_say = t
                 i0 = ins[0] if ins else {}
-                say(f'ждём running: группа {st}, счётчики {cnt}, экземпляр {i0.get("state")}, образ {round((i0.get("pulling_progress") or 0) * 100)} %, прошло {t - t_start:.0f} с от /start (деньги $0 до running)')
+                pp = i0.get('pulling_progress')
+                obraz_txt = 'прогресс не отдаётся (' + str(i0.get('diag') or 'нет данных') + ')' if pp is None and 'diag' in i0 else f'{round((pp or 0) * 100)} %'      # у Clore прогресса pull нет — не «0 %»
+                say(f'ждём running: группа {st}, счётчики {cnt}, экземпляр {i0.get("state")}, образ {obraz_txt}, прошло {t - t_start:.0f} с от /start (деньги $0 до running)')
             cost = cost_usd(running_s, price)
             summary['cost_usd_est'] = round(cost, 3)
             if cost >= a.cap:

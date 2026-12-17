@@ -13,10 +13,10 @@ const vTeg = (s: string): string => s.replace(/<\/(script|style)/gi, "<\\/$1").r
 
 /** Заглушка в тон (Z45, владелец TG 6410): пока человек с ключом правки (`?k=`) не увидел решённый экран — ни оболочка, ни прежний скелет страницы не рисуются.
  *  Те же правила — в начале `tools/scout/flat215-demo/index.html` (мастер `?staryj=1#plan`): оболочка и мастер сменяют друг друга под одной и той же заглушкой. */
-export const ZHDI_CSS = 'html.zhdi::before{content:"Загружаем планировку…";position:fixed;pointer-events:none;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding-top:64px;box-sizing:border-box;background:#faf6f0;color:#7a6f66;font:600 15px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}'
-  + 'html.zhdi[data-zl="en"]::before{content:"Loading the layout…"}'
-  + 'html.zhdi::after{content:"";position:fixed;pointer-events:none;left:50%;top:50%;width:28px;height:28px;margin:-30px 0 0 -14px;z-index:2147483647;box-sizing:border-box;border:3px solid #e4dbd1;border-top-color:#b06a47;border-radius:50%;animation:zhdiK .9s linear infinite}'
-  + '@keyframes zhdiK{to{transform:rotate(360deg)}}';
+export const ZHDI_CSS = 'html.zhdi::before,html.pg-wait::before{content:"Пожалуйста, подождите…";position:fixed;pointer-events:none;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding-bottom:46px;box-sizing:border-box;background:#faf6f0;color:#7a6f66;font:600 15px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}'
+  + 'html.zhdi[data-zl="en"]::before,html.pg-wait.pg-en::before{content:"Please wait…"}'
+  + 'html.zhdi::after,html.pg-wait::after{content:"";position:fixed;pointer-events:none;left:50%;top:50%;width:min(240px,62vw);height:8px;margin-top:6px;transform:translateX(-50%);z-index:2147483647;border-radius:999px;background:linear-gradient(90deg,transparent,#b06a47 28%,#b06a47 72%,transparent) 0 0/42% 100% no-repeat #e6d6cc;animation:zhdiK 1.1s ease-in-out infinite alternate}'
+  + '@keyframes zhdiK{to{background-position:100% 0}}';
 
 /** Страница-оболочка. `boevoj` — боевой тур: данные присылает сама страница тура внутри (`window.POKAZ_PROD`). */
 export function obolochka(c: Chasti, boevoj?: { lang: "ru" | "en" }, vetka?: string): string {

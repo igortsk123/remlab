@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 
@@ -19,14 +19,14 @@ function page(e: Env) {
   let loads = 0;
   const win = { ...(e.embed ? { __EMBED: {} } : {}), __TOUR_EKRAN: { try_kak_etazhi: e.vkl ?? true }, ...(e.panel === false ? {} : { __pgPanel: (...a: unknown[]) => calls.push(a) }) };
   const api = new Function("window", "document", "TRIAL", "trJobId", "trEditable", "trSrcNow", "trSrcLoad", "trSrcNote", "TR_SRC", "TCF", "tcfCount", "D",
-    "trAwaiting", "trCanFurnish", "trRebuilding", "TR_EN", "trRoom", "escHtml",
+    "trAwaiting", "trCanFurnish", "trRebuilding", "TR_EN", "trRoom", "escHtml", "trFullLoad", "trSheetUrl",
     `${gates}\nreturn {trKakEtazhi, trPodtverdit, trObustroit, trEtazhiPanel};`)(
     win, { querySelector: () => (e.svg === false ? null : {}), body: { classList: { add: (c: string) => body.push(c) } } },
     () => e.trial !== false, () => e.job ?? "j".repeat(22), () => e.key !== false,
     () => e.mode ?? "sheet", () => { loads++; }, () => "Показана первая страница из 3", { url: e.url ?? "", mode: e.url ? (e.mode ?? "sheet") : null },
     { st: e.st ?? "idle" }, () => e.drafts ?? 0, { trial: { furniture: e.furniture ?? "ready" } },
     () => e.wait ?? [], () => e.canFurnish !== false, (id: string) => id === e.rebuilding, () => e.en === true,
-    (id: string) => ({ titleRu: id === "r1" ? "Спальня <1>" : "Гостиная", titleEn: "Bedroom" }), (x: string) => x.replace(/</g, "&lt;").replace(/>/g, "&gt;")) as {
+    (id: string) => ({ titleRu: id === "r1" ? "Спальня <1>" : "Гостиная", titleEn: "Bedroom" }), (x: string) => x.replace(/</g, "&lt;").replace(/>/g, "&gt;"), () => {}, () => e.url ?? "") as {
       trKakEtazhi(): boolean; trPodtverdit(): boolean; trObustroit(box: unknown): void; trEtazhiPanel(): void };
   const box = { insertAdjacentHTML: (_: string, h: string) => added.push(h) };
   return { api, calls, body, added, box, loads: () => loads };
@@ -130,6 +130,34 @@ describe("панель «Исходный лист | Планировка»", ()
     expect(bez.calls).toEqual([["", false, ""]]);
     expect(bez.loads()).toBe(0);
   });
+  it("«Исходный лист» — ЦЕЛЫЙ файл (`source/file`), не вырез по этажу; вырез — только когда файл не открыть (PDF, ошибка) (владелец TG 6822–6827)", () => {
+    const src = cut("const TR_FULL=", "function trSrcLoad(){");
+    expect(src).toContain("trSrcUrl(true)");
+    expect(src).toContain("if(!S||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return;");
+    expect(src).toContain("trPdfPage1(b)");
+    expect(html).not.toContain("cdn.jsdelivr.net");
+    expect(src).toContain("const TR_PDFJS='/vendor/pdfjs-4.10.38/';");
+    for (const f of ["pdf.min.mjs", "pdf.worker.min.mjs", "LICENSE"]) expect(existsSync(`public/vendor/pdfjs-4.10.38/${f}`)).toBe(true);
+    const run =(S: { pdf?: boolean }, full: { url: string | null; fail: boolean }, crop: { url: string | null; mode: string | null }) => {
+      const o = new Function("D", "TR_SRC", "trSrcUrl", "trKey", "flatPlan", "fetch", "Image", "URL", `${src}\nreturn {f: trSheetUrl, F: TR_FULL};`)(
+        { trial: { source: S } }, crop, () => "file-url", () => "k", () => {}, () => new Promise(() => {}), class {}, {}) as { f: (m: string) => string; F: { url: string | null; fail: boolean } };
+      Object.assign(o.F, full); return o.f;
+    };
+    // картинка: целый файл есть → он; ещё грузится → пусто (заглушка), а НЕ вырез
+    expect(run({}, { url: "blob:full", fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:full");
+    expect(run({}, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("");
+    // целый файл не открылся через fetch — картинке всё равно отдаём файл, а не вырез
+    expect(run({}, { url: null, fail: true }, { url: "blob:crop", mode: "crop" })("crop")).toBe("file-url");
+    // PDF: первая страница целиком (pdf.js в браузере) → она; ещё рисуется → пусто; не нарисовалась → запасное превью
+    expect(run({ pdf: true }, { url: "blob:page1", fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:page1");
+    expect(run({ pdf: true }, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("");
+    expect(run({ pdf: true }, { url: null, fail: true }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:crop");
+    expect(run({ pdf: true }, { url: null, fail: true }, { url: null, mode: null })("crop")).toBe("");
+    expect(html).toContain("if(m!=='none')trSrcLoad(); if(show)trFullLoad();");
+    expect(html).toContain("window.__pgPanel(show?trSheetUrl():'', show, show?trSrcNote():'');");
+    // PDF без вырезов — колонка всё равно есть (слева всегда исходник)
+    expect(html).toContain("show=m!=='none'||(ed&&!!((D.trial||{}).source||{}).pdf)");
+  });
   it("выключатель снят, блока листалки нет или плана нет — ничего не делает", () => {
     for (const e of [{ vkl: false }, { panel: false }, { svg: false }] as Env[]) {
       const p = page(e);
@@ -143,7 +171,8 @@ describe("панель «Исходный лист | Планировка»", ()
     let mounts = 0, furs = 0;
     const nodes: Record<string, unknown> = {};
     const cls = new Set<string>();
-    const img = { src: "", getAttribute: () => img.src || null, parentNode: { parentNode: { appendChild: (p: { id: string }) => { nodes[p.id] = p; } } } };
+    cls.add("pg-ok");
+    const img = { src: "", classList: { remove: (c: string) => { cls.delete(c); } }, getAttribute: () => img.src || null, parentNode: { parentNode: { appendChild: (p: { id: string }) => { nodes[p.id] = p; } } } };
     const two = { classList: { toggle: (c: string, on: boolean) => { if (on) cls.add(c); else cls.delete(c); } } };
     const win: { __pgPanel?: (u: string, has: boolean, note: string) => void } = {};
     const cur: { list?: string }[] = [];
@@ -154,6 +183,7 @@ describe("панель «Исходный лист | Планировка»", ()
     expect([mounts, img.src, cls.has("nosrc"), cur[0]!.list]).toEqual([1, "", false, ""]);
     win.__pgPanel!("blob:x", true, "одна из трёх");
     expect([mounts, img.src, (nodes.pgNote as { textContent: string }).textContent, furs]).toEqual([1, "blob:x", "одна из трёх", 2]);
+    expect(cls.has("pg-ok")).toBe(false);   // новая картинка: прежняя отметка «загружена» снята — до `load` стоит заглушка
     win.__pgPanel!("", false, "");
     expect(cls.has("nosrc")).toBe(true);
   });

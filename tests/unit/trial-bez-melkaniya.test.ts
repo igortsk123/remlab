@@ -23,7 +23,8 @@ describe("оболочка боевого тура: заглушка для че
   });
   it("язык: EN — `data-zl=\"en\"` и английская надпись; RU — без атрибута", () => {
     expect(en).toContain('<html lang="ru" data-zl="en">'); expect(ru).toContain('<html lang="ru">');
-    expect(ZHDI_CSS).toContain("Загружаем планировку…"); expect(ZHDI_CSS).toContain('data-zl="en"]::before{content:"Loading the layout…"');
+    expect(ZHDI_CSS).toContain("Пожалуйста, подождите…"); expect(ZHDI_CSS).toContain('html.zhdi[data-zl="en"]::before,html.pg-wait.pg-en::before{content:"Please wait…"');
+    expect(ZHDI_CSS).not.toContain("Загружаем");
     // e2e/trial.spec.ts:488 (CI 17.12): заглушка не должна перехватывать нажатия — иначе кнопки оболочки (язык «EN») недоступны, пока страница не прислала данные
     expect((ZHDI_CSS.match(/pointer-events:none/g) ?? []).length).toBe(2);
   });
@@ -86,5 +87,57 @@ describe("мастер ?staryj=1&k=…#plan: заглушка вместо пр�
     expect(run(`?lang=ru&staryj=1`, "#plan", false).cls.has("zhdi")).toBe(false);       // без ключа — покупательский прежний тур, как был
     expect(run(`?lang=ru&k=${K}`, "#plan", false).cls.has("zhdi")).toBe(false);         // не мастер
     expect(run(`?lang=ru&k=${K}&staryj=1&otkat=1`, "", false).cls.has("zhdi")).toBe(false);   // самооткат без #plan — как был
+  });
+});
+
+// Одна заглушка загрузки везде (владелец TG 6755–6757): «Пожалуйста, подождите…» с ползунком — вместо серого скелета тура, пустой оболочки и надписей «Загружаем …».
+describe("единая заглушка «Пожалуйста, подождите…» с ползунком", () => {
+  const host = readFileSync("tools/etazhi-stranica/sotnya-try/index.html", "utf8");
+  const i0 = index.indexOf("ЗАГРУЗКА ТУРА — ОДНА ЗАГЛУШКА"), snip = index.slice(i0, index.indexOf("})();</script>", i0));
+  it("ползунок, а не кружок; тот же текст у оболочки, страницы тура, листов `?p=` и внешней страницы сотни", () => {
+    expect(ZHDI_CSS).toContain("animation:zhdiK 1.1s ease-in-out infinite alternate");
+    expect(ZHDI_CSS).toContain("@keyframes zhdiK{to{background-position:100% 0}}");
+    expect(ZHDI_CSS).not.toContain("border-radius:50%");
+    expect(index).toContain("html.pg-wait::before");
+    expect(index).not.toContain("Загружаем лист…");
+    expect(host).toContain("Пожалуйста, подождите…"); expect(host).toContain("animation: zhdiK 1.1s ease-in-out infinite alternate");
+    expect(JSON.parse(readFileSync("tools/etazhi-stranica/pokaz-i18n.json", "utf8")).ru.zhdem).toBe("Пожалуйста, подождите…");
+    expect(JSON.parse(readFileSync("tools/etazhi-stranica/pokaz-i18n.json", "utf8")).en.zhdem).toBe("Please wait…");
+    expect(JSON.stringify(SLOY.i18n)).toContain("Пожалуйста, подождите…");
+  });
+  it("страница тура верхнего уровня: заглушка ставится на любом адресе, снимается когда скелет заменён / через 1,5 с после данных / 12 с; рамка и мастер — не трогает", () => {
+    const run = (search: string, hash: string, top: boolean, skel: boolean, D: unknown) => {
+      const cls = new Set<string>(); const attrs: Record<string, string> = {}; const timers: Array<() => void> = []; let now = 1000;
+      const h = { classList: { add: (c: string) => cls.add(c), remove: (c: string) => cls.delete(c) }, setAttribute: (k: string, v: string) => { attrs[k] = v; } };
+      const win: Record<string, unknown> = {}; win.top = top ? win : {};
+      const doc = { documentElement: h, querySelector: () => (skel ? {} : null) };
+      const f = new Function("location", "document", "setTimeout", "Date", "window", "D", snip.slice(snip.indexOf("(function(){")) + "})();");
+      f({ search, hash }, doc, (fn: () => void) => { timers.push(fn); return 0; }, { now: () => now }, win, D);
+      return { cls, attrs, step: (ms: number) => { now += ms; timers.shift()?.(); } };
+    };
+    const K = "A".repeat(22);
+    const a = run("?lang=en", "", true, true, null);
+    expect(a.cls.has("zhdi")).toBe(true); expect(a.attrs["data-zl"]).toBe("en");
+    a.step(100); expect(a.cls.has("zhdi")).toBe(true);                 // данных нет — держится
+    a.step(20000); expect(a.cls.has("zhdi")).toBe(false);              // молчит >12 с — снята
+    const b = run("?lang=ru", "", true, false, {}); b.step(0);           // данные есть, скелета нет — снята сразу
+    expect(b.cls.has("zhdi")).toBe(false);
+    const c = run("?lang=ru", "", true, true, {}); c.step(100); expect(c.cls.has("zhdi")).toBe(true);   // данные есть, скелет ещё стоит — держится
+    c.step(2000); expect(c.cls.has("zhdi")).toBe(false);               // скелет не ушёл, но прошло 1,5 с — снята
+    expect(run("?lang=ru", "", false, true, null).cls.has("zhdi")).toBe(false);          // рамка (3D-окно, встройка, оболочка) — не трогаем
+    expect(run(`?lang=ru&k=${K}&staryj=1`, "#plan", true, true, null).cls.has("zhdi")).toBe(false);   // мастер — своя заглушка выше
+  });
+  it("«Исходный лист»: пока картинка не загрузилась — заглушка в окне листа, а не пустая картинка с подписью", () => {
+    expect(index).toContain(".pg-img:not(.pg-ok){display:none}");
+    expect(index).toContain(".pg-img.pg-ok+.pg-ld{display:none}");
+    expect(index).toContain("im.addEventListener('load',function(){ im.classList.add('pg-ok'); });");
+    expect(index).toContain("T('Пожалуйста, подождите…','Please wait…')");
+    expect(index).toContain("ws.appendChild(im); ws.appendChild(ld);");
+    expect(index).toContain("im.classList.remove('pg-ok'); im.src=url;");
+  });
+  it("внешняя страница сотни: заглушка поверх рамки при каждой смене листа, до полосы проверки; не дольше 12 с и не перехватывает нажатия", () => {
+    expect(host).toContain("zhdiPokazat(o);");
+    expect(host).toContain('d.querySelector(".tr-ob.tr-pd")'); expect(host).toContain("Date.now() - t0 > 12000");
+    expect(host).toMatch(/#zhdi \{[^}]*pointer-events: none/);
   });
 });

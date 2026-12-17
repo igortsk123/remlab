@@ -1,6 +1,7 @@
 """Подмены для тестов драйвера Clore: api.clore.ai, ssh, воркер за туннелем, часы. Ни сети, ни заказов, ни денег."""
 from __future__ import annotations
 
+import copy
 import os
 
 import clore_api as CA
@@ -52,7 +53,7 @@ class FakeClore:
         self.bodies.append(body)
         if not self.ne_sozdaet:
             self.orders.append({'id': 500 + len(self.bodies), 'si': body['renting_server'], 'ct': self.k(), 'online': True,
-                                'pub_cluster': ['n1.example'], 'tcp_ports': ['22:2804']})
+                                'pub_cluster': ['n1.example'], 'tcp_ports': [f'22:{2800 + body["renting_server"]}']})
         if self.obryv:
             raise OSError('обрыв связи после отправки')
         return {'code': 0}
@@ -100,19 +101,24 @@ class FakeSSH:
         self.host, self.port = host, port
         return self
 
+    def zakaz(self):
+        """Заказ, к которому идёт этот ssh: по порту (у каждого заказа свой); без совпадения — первый."""
+        zs = [o for o in self.clore.orders if o['id'] != 1]
+        return next((o for o in zs if f'22:{getattr(self, "port", "")}' in o.get('tcp_ports', [])), zs[0] if zs else None)
+
     def zhiva(self):
-        o = [o for o in self.clore.orders if o['id'] != 1]
-        if not o:
+        o = self.zakaz()
+        if o is None:
             return False
-        age = self.clore.k() - o[0]['ct']
-        return age >= self.clore.zagruzka(o[0]['si']) and (self.smert_s is None or age < self.smert_s)
+        age = self.clore.k() - o['ct']
+        return age >= self.clore.zagruzka(o['si']) and (self.smert_s is None or age < self.smert_s)
 
     def run(self, cmd, stdin=None, timeout=120):
         if not self.zhiva():
             return 255, 'Connection refused'
         self.cmds.append(cmd)
         if cmd.startswith('nvidia-smi'):
-            si = [o for o in self.clore.orders if o['id'] != 1][0]['si']
+            si = self.zakaz()['si']
             smi = self.smi.get(si, 'NVIDIA GeForce RTX 5090, 580.95.05') if isinstance(self.smi, dict) else self.smi
             return (9, 'NVIDIA-SMI has failed') if smi is None else (0, smi + '\n')
         if stdin is not None:
@@ -132,6 +138,25 @@ class FakeSSH:
                 return 1 if ostalos[0] < 0 else zhiv()
             p.poll = poll
         return self.tunnels[-1]
+
+
+class FakeSSHMulti(FakeSSH):
+    """Несколько заказов одной группы («по 3»): на каждое подключение — свой вид со своим портом; списки команд, файлов и туннелей общие."""
+
+    def __init__(self, *a, otvet=None, **kw):
+        super().__init__(*a, **kw)
+        self.otvet = otvet or {}                       # {сервер: текст отказа ssh, пока машина не поднялась} — для проверки диагностики
+
+    def __call__(self, host, port, known_hosts):
+        v = copy.copy(self)
+        v.host, v.port = host, port
+        return v
+
+    def run(self, cmd, stdin=None, timeout=120):
+        if not self.zhiva():
+            o = self.zakaz()
+            return 255, self.otvet.get(o['si'] if o else None, 'Connection refused')
+        return super().run(cmd, stdin, timeout)
 
 
 class FakeGW:

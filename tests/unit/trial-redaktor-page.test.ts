@@ -15,7 +15,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
   "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
-  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap"];
+  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap", "trOutlineHas", "trWallReach"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -245,7 +245,61 @@ describe("Р4 · тяга общей стены", () => {
     expect(html).toContain("if(err==='wall_short'&&ov)err='wall_opening';");
     // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
     for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
-    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR)");
+    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR,outline)");
+  });
+});
+
+describe("П2 · стена не выходит за внешний контур квартиры (владелец TG 6763/6764)", () => {
+  const rooms = PANEL.rooms, lim = { side_min_cm: 50, wall_gap_cm: 10, snap_cm: 5 }, tol = 12, near = 45;
+  const wallOf = (a: Pt, u: Pt, Ln: number, rs: unknown[] = rooms) => L.trWallFrom(rs, { a, u, L: Ln }, tol);
+  const reach = (w: unknown, rs: unknown[] = rooms) => L.trWallReach(rs, w, 10, 5, 5000);
+  it("наружная стена: наружу — ни шагу (упор), внутрь — свободно", () => {
+    const top = wallOf([11, 11], [1, 0], 626), left = wallOf([11, 11], [0, 1], 233);   // верхняя и левая стены «Комнаты 1»
+    expect(reach(top).min).toBe(0);                // y < 11 — за пределами квартиры
+    expect(reach(top).max).toBeGreaterThan(300);
+    expect(reach(left).min).toBe(0);               // x < 11
+    const right = wallOf([637, 11], [0, 1], 233), bottom = wallOf([11, 860], [1, 0], 626, rooms.slice(2));
+    expect(reach(right).max).toBe(0);              // x > 637
+    expect(reach(bottom).max).toBe(0);             // y > 860
+  });
+  it("внутренняя стена идёт до внешнего контура и упирается в него с обеих сторон", () => {
+    const mid = wallOf([11, 244], [1, 0], 626), r = reach(mid);
+    expect(r.min).toBe(-230);                      // 244 − 230 = 14 ≥ 11; следующий шаг (9) уже снаружи
+    expect(r.max).toBe(615);                       // 244 + 615 = 859 ≤ 860
+  });
+  it("трогать «выступ» нельзя: Г-образная квартира — стена не уходит в пустой угол", () => {
+    const Lr = [
+      { id: "a", bbox: { x: 0, y: 0, w: 400, d: 200 }, contour: [[0, 0], [400, 0], [400, 200], [0, 200]] },
+      { id: "b", bbox: { x: 0, y: 200, w: 200, d: 200 }, contour: [[0, 200], [200, 200], [200, 400], [0, 400]] }];
+    const w = wallOf([200, 200], [0, 1], 200, Lr);
+    expect(reach(w, Lr).max).toBe(0);              // справа от «b» пусто
+    expect(reach(w, Lr).min).toBe(-200);           // влево — до левой стены квартиры
+    expect(L.trWallMove(Lr, [], w, 5, lim, near, Lr)).toMatchObject({ ok: false, reason: "outer" });
+  });
+  it("щель между комнатами (толщина общей стены) — не граница", () => {
+    const Gp = [
+      { id: "a", bbox: { x: 0, y: 0, w: 100, d: 200 }, contour: [[0, 0], [100, 0], [100, 200], [0, 200]] },
+      { id: "b", bbox: { x: 110, y: 0, w: 100, d: 200 }, contour: [[110, 0], [210, 0], [210, 200], [110, 200]] }];
+    expect(reach(wallOf([100, 0], [0, 1], 200, Gp), Gp).max).toBe(110);   // сквозь щель до правой стены квартиры (210)
+  });
+  it("trWallMove: за контур — отказ outer, у контура и внутрь — как раньше; без контура (старые вызовы) — без проверки", () => {
+    const top = wallOf([11, 11], [1, 0], 626);
+    expect(L.trWallMove(rooms, [], top, -5, lim, near, rooms)).toMatchObject({ ok: false, reason: "outer" });
+    expect(L.trWallMove(rooms, [], top, 0, lim, near, rooms).ok).toBe(true);
+    expect(L.trWallMove(rooms, [], top, 50, lim, near, rooms).ok).toBe(true);
+    expect(L.trWallMove(rooms, [], top, -50, lim, near).ok).toBe(true);          // контур не передан — прежнее поведение
+  });
+  it("кусок стены и концевая стена: те же пределы", () => {
+    const edge = { a: [11, 11] as Pt, u: [1, 0] as Pt, L: 626 };
+    const pc = L.trWallPiece(rooms, [], edge, [300, 11], near, tol);
+    expect(reach(pc.wall).min).toBe(0);            // кусок наружной стены наружу не идёт
+    const ew = L.trWallEndWall(rooms, pc, 0, tol);  // стена в углу на левом конце куска — левая наружная
+    expect(reach(ew).min).toBe(0);
+  });
+  it("страница: тяга упирается в контур — подсказка RU/EN, прочитанный план как контур", () => {
+    expect(html).toContain("trWallReach(outline,W.wall,TRED.wall_gap_cm,TRED.snap_cm,TRED.side_max_cm)");
+    expect(html).toContain("(D.trial||{}).panels||[]).find(p=>p&&p.id===W.panel)");
+    expect(html).toMatch(/\n  wall_outer:\[[`'][^\n]+,[`'][^\n]+\],\n/);
   });
 });
 
