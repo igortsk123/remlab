@@ -74,7 +74,8 @@ def sid_of(job_id: str) -> str:
 
 
 # поля calls.jsonl от `uvelich.for_model` (кандидат v5): размер листа до/после, k и ПОЧЕМУ (правило 800 / проходы / не трогали), p10 зазора между стенами до/после, контраст
-LIST_FOR_MODEL = ('razmer_do', 'razmer_posle', 'k', 'k_pochemu', 'p10_do', 'p10_posle', 'prokhody_n', 'shtrikh_sten', 'kontrast', 'kontrast_clip', 'kontrast_myagko')
+LIST_FOR_MODEL = ('razmer_do', 'razmer_posle', 'k', 'k_pochemu', 'p10_do', 'p10_posle', 'prokhody_n', 'shtrikh_sten', 'kontrast', 'kontrast_clip', 'kontrast_myagko',
+                  'plosk_svet', 'plosk_prichina', 'plosk_kuski', 'plosk_dark_do', 'plosk_dark_posle', 'plosk_skelet', 'plosk_nepreryvnost')
 
 
 def _step(name, kind, provider, model, *, pid=None, pver=None, ptext=None, params=None, inp=None, out=None, ok=True, ekind=None, emsg=None,
