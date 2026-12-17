@@ -26,6 +26,7 @@
 | `razbor.py`, `prognoz.py`, `nablyudatel.py`, `sovetnik.py` | §2 п. 1 | routing (E01–E03), прогнозы decisions + compare (E08/E18), dispatcher.watch (E11), ответ советника без прав (E14) |
 | `scenarii.py`, `check_z44.py` | §2 п. 1; check_z44 — kit/stage05-06 без изменений | E01–E03, E08, E11, E14–E18 на копии базы |
 | `stend.py` | §2 п. 1 | стенд на одном SHA: каждый сценарий на свежей копии настоящего среза, трассы, verdict.js |
+| `peresmotr.py` | §2 п. 2 | предложение статусов legacy-задач по реестру; применение утверждённой директором таблицы (store.move) |
 | `c_obhod.py` | адаптер C | база (только чтение) → сигналы → `director.plan` → `bulletin.render` → сверка с `svodka-obhoda.md` и реестром |
 
 Вход — папка копий с именами: `glavnye-zadachi.txt`, `zadachi.tsv`, `svodka-obhoda.md`, `journal.jsonl` (algor),
