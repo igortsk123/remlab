@@ -633,7 +633,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
     for (const k of ["wall_exterior", "wall_piece_long"]) expect(L.TRE_TXT[k] ?? html.includes(`${k}:[`)).toBeTruthy();
   });
   it("после правок окон и дверей кусок стены не двигают (как «Двигать стену»): сначала «Сохранить»", () => {
-    expect(cut("if(h&&d2(p,h)<=tol){", "TRO.wall=null; TRO.ask=false;}")).toContain("wall_after_ops");
+    expect(cut("if(h&&!slant&&d2(p,h)<=tol){", "TRO.wall=null; TRO.ask=false;}")).toContain("wall_after_ops");
   });
 });
 
