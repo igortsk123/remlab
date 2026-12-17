@@ -62,21 +62,21 @@ async function claimJob(api: APIRequestContext, id: string): Promise<Lease> {
 }
 
 /** Готовое задание с планом: claim → bundle → план Этажей → результат. */
-async function ready(page: Page, request: APIRequestContext): Promise<{ id: string; k: string }> {
+async function ready(page: Page, request: APIRequestContext, fx = { result: FIXTURE, plan: PLAN }): Promise<{ id: string; k: string }> {
   const { id, k } = await upload(page);
   const lease = await claimJob(request, id);
   const geo = { w: 400, d: 300, title: "Гостиная", openings: [], radiators: [] };
-  const panels = (JSON.parse(await fs.readFile(FIXTURE, "utf8")) as { panels: unknown[] }).panels;
+  const panels = (JSON.parse(await fs.readFile(fx.result, "utf8")) as { panels: unknown[] }).panels;
   const bundle = JSON.stringify({ trial: { job_id: id, scale: "not_verified", panels }, room: geo, rooms_geo: { living: geo },
     apartment_rooms: [{ id: "living", furniture_state: "awaiting_check", furniture_text: "Size may be approximate." }],
     variants: [{ id: "trial-living", room_id: "living", style: "scandi", items: [], pending: false, furniture_state: "awaiting_check" }],
     feeds: {}, rules: {}, quiz: { questions: [{ id: "style" }] } });
   const pub = await request.post(`${BASE}/api/trial/worker/bundle`, { headers: AUTH, data: { ...lease, bundle, sha256: sha(bundle) } });
   expect(pub.status(), await pub.text()).toBe(200);
-  const plan = JSON.parse(await fs.readFile(PLAN, "utf8")) as unknown;
+  const plan = JSON.parse(await fs.readFile(fx.plan, "utf8")) as unknown;
   const p = await request.post(`${BASE}/api/trial/worker/${id}/plan`, { headers: AUTH, data: { id, plan } });
   expect(p.status(), await p.text()).toBe(200);
-  const base = JSON.parse(await fs.readFile(FIXTURE, "utf8")) as Record<string, unknown>;
+  const base = JSON.parse(await fs.readFile(fx.result, "utf8")) as Record<string, unknown>;
   const etazhi = { reader: "etazhi", snapshot: { name: "20261217-0400", sha256: "cc572784ba580ec4c9a20e99148cf495d86f1b186b18126544f0f38843580ddc", date: "17.12.2026 04:00" }, verdict: "ready", verdictText: "Все комнаты сошлись с листом", rules: [], scale: { status: "area", lin: 0.02 }, sheetSha: "0123456789abcdef", readAt: "2026-12-17T04:00:00Z" };
   const result = { ...base, scale: { ...(base.scale as object), status: "area", lin: 0.02 }, etazhi };
   const r = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease, result, spentUsd: 0.1 } });
@@ -356,14 +356,83 @@ test("в оболочке сотни (<object>, staryj=1 и k): рамка → �
   expect(d.versii.filter((v) => v.tekushchaya).map((v) => v.nomer)).toEqual([0]);
 });
 
-test("К12 · стена у контура (исследование)", async ({ page, request }) => {
-  const { id, k } = await ready(page, request);
-  await openTour(page, id, k);
-  await page.locator(EDIT_OPEN).click();
-  await page.locator('[data-z44-tab="m"]').click();
-  const dump = await page.evaluate(() => {
-    const g = globalThis as unknown as { troPanels(): { id: string; rooms: { id: string; name: string; contour: number[][] }[] }[] };
-    return g.troPanels().map((p) => ({ id: p.id, rooms: p.rooms.map((r) => ({ id: r.id, n: r.name, c: r.contour })) }));
+const S4 = { result: path.join(process.cwd(), "tests/fixtures/trial-k12-stena-result.json"), plan: path.join(process.cwd(), "tests/fixtures/trial-s4-plan.json") };
+const gl = <T>(page: Page, code: string) => page.evaluate((c) => (0, eval)(c) as T, code);
+/** Точка листа (см панели p0) → пиксели окна, как её рисует страница. */
+const sheetPx = (page: Page, x: number, y: number) => page.evaluate(([cx, cy]) => {
+  const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+  const m = (0, eval)(`troToM(troTf("p0"), [${cx}, ${cy}])`) as number[];
+  const pt = svg.createSVGPoint(); pt.x = m[0]!; pt.y = m[1]!;
+  const q = pt.matrixTransform(svg.getScreenCTM()!);
+  return { x: q.x, y: q.y };
+}, [x, y] as [number, number]);
+const wallState = (page: Page) => gl<{ piece: unknown; delta: number; err: string; snap: number | null; pos: number; axis: string } | null>(page,
+  `TRO.wall&&{piece:TRO.wall.piece&&{axis:TRO.wall.piece.axis,pos:TRO.wall.piece.pos,lo:TRO.wall.piece.lo,hi:TRO.wall.piece.hi,ends:TRO.wall.piece.ends.map(e=>e.type)},delta:TRO.wall.delta,err:TRO.wall.err,snap:TRO.wall.snapTo?Math.round(TRO.wall.snapTo.dist):null,pos:TRO.wall.wall.pos,axis:TRO.wall.wall.axis}`);
+
+// «Двигать стену» (К9б + n27): у куска с концом у стены тяга идёт к внешнему контуру. Тянем за конец куска y=100 (стена x=150, у неё снаружи «Балкон» только на части длины):
+//   вправо — до стены x=500 ≤ 50 см → «Конец притянут к стене»; влево — «Балкон» (x=110) ближе 50 см, но внешний контур главнее: стена стоит на контуре, подсказка «Дальше — край квартиры»
+const STENA_PROFILES = [
+  { tag: "pk", viewport: { width: 1280, height: 800 }, touch: false },
+  { tag: "tel", viewport: { width: 375, height: 667 }, touch: true },
+];
+for (const pr of STENA_PROFILES) {
+  test(`К12 · стена у контура · ${pr.tag}: тяга конца куска — прилипание к стене, у внешнего контура контур главнее (RU)`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request, S4);
+    await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
+    const info = page.locator("[data-tr-op-info]").first();
+    const shot = async (name: string) => {
+      const dir = process.env.TRY_SNIMKI;
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `k12-stena-${name}-${pr.tag}.png`) });
+    };
+
+    // кусок стены y=100 между x=150 и x=500: оба конца — углы
+    const sel = await sheetPx(page, 300, 100);
+    await page.mouse.click(sel.x, sel.y);
+    const w0 = (await wallState(page))!;
+    expect([w0.piece, w0.delta, w0.err]).toEqual([{ axis: "y", pos: 100, lo: 150, hi: 500, ends: ["corner", "corner"] }, 0, ""]);
+    await shot("1-kusok");
+
+    // тянем левый конец (x=150): стена x=150 идёт вправо; на x=450 до стены x=500 остаётся ровно 50 см → притянулась
+    const start = await sheetPx(page, 150, 100);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    const right = await sheetPx(page, 450, 100);
+    await page.mouse.move(right.x, right.y, { steps: 10 });
+    const s1 = (await wallState(page))!;
+    expect([s1.axis, s1.pos, s1.delta, s1.err, s1.snap]).toEqual(["x", 150, 350, "", 50]);
+    await expect(info).toContainText("Конец притянут к стене (оставалось 50 см)");
+    await shot("2-prilipla");
+
+    // назад и влево: за линию 150 — наружу; «Балкон» (x=110) ближе 50 см, но стена упирается в контур и не уходит, прилипания нет
+    const left = await sheetPx(page, 130, 100);
+    await page.mouse.move(left.x, left.y, { steps: 14 });
+    const s2 = (await wallState(page))!;
+    expect([s2.delta, s2.err, s2.snap]).toEqual([0, "wall_outer", null]);
+    await expect(info).toContainText("Дальше — край квартиры: стена упёрлась во внешний контур");
+    await shot("3-kontur");
+
+    // ещё дальше влево, к самому Балкону — то же самое, ни шагу за контур
+    const far = await sheetPx(page, 100, 100);
+    await page.mouse.move(far.x, far.y, { steps: 6 });
+    const s3 = (await wallState(page))!;
+    expect([s3.delta, s3.err, s3.snap]).toEqual([0, "wall_outer", null]);
+
+    // и опять вправо, отпускаем у стены: сдвиг ложится на план (комнаты изменили охват), подсказка контура ушла
+    await page.mouse.move(right.x, right.y, { steps: 14 });
+    expect(((await wallState(page))!).snap).toBe(50);
+    await page.mouse.up();
+    expect(await page.evaluate(() => (0, eval)("!!(TRG.ov&&TRG.ov.rooms['p0-r0'])"))).toBe(true);
+    const gostinaya = await page.evaluate(() => (0, eval)("TRG.ov.rooms['p0-r0'].bbox") as { x: number; w: number });
+    expect([gostinaya.x, gostinaya.w]).toEqual([500, 50]);
+    await shot("4-otpustili");
+    await ctx.close();
   });
-  console.log("DUMP " + JSON.stringify(dump));
-});
+}
