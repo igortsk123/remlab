@@ -63,8 +63,24 @@ def okna_rabochih(run=subprocess.run):
     return out
 
 
+def posl_batch(c, source):
+    """Последний срез (импорт или дозапись), в котором есть строки этого файла (D03, D04, D04p…); нет — None."""
+    r = c.execute("""SELECT i.digest FROM imports i WHERE EXISTS(SELECT 1 FROM legacy l WHERE l.batch=i.digest AND l.source=?)
+                     ORDER BY i.rowid DESC LIMIT 1""", (source,)).fetchone()
+    return r[0] if r else None
+
+
+def svoj(obs_id, batch, pervyj):
+    """Наблюдение из этого среза: у импорта id «D03/12», у дозаписи «D03/12@<batch[:12]>»."""
+    return obs_id.endswith('@' + batch[:12]) if batch != pervyj else '@' not in obs_id
+
+
+def pervyj_batch(c):
+    return c.execute('SELECT digest FROM imports ORDER BY rowid LIMIT 1').fetchone()[0]
+
+
 def zadachi(c):
-    batch = c.execute('SELECT digest FROM imports ORDER BY at DESC, rowid DESC LIMIT 1').fetchone()[0]
+    batch = posl_batch(c, 'D03')
     rows = c.execute("SELECT l.ref,l.raw,t.rev FROM legacy l JOIN tasks t ON t.id=l.ref WHERE l.batch=? AND l.source='D03' ORDER BY l.line",
                      (batch,)).fetchall()
     return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]

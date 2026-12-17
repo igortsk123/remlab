@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""AD2 · ДОЗАПИСЬ СРЕЗА ПО СМЕЩЕНИЮ в ту же теневую базу (T-20261217-ai-director-2, §2 п. 4; kit/MIGRATION.md п. 4:
+«первичная загрузка в пустую базу, затем воспроизведение новых событий от сохранённых позиций; повтор того же входа не меняет результат»).
+
+Вход — папка среза тех же имён, что у import_tekushchee (srez.sh). Одна транзакция:
+  • журнал (D05) — только дописанное после сохранённой позиции; позиция = байты и SHA уже принятого начала файла. Начало файла
+    не совпало (журнал переписан, а не дописан) — отказ, ничего не записано. msg → inbox (номер уже есть — повтор, пропуск и счёт),
+    tekst → attachments, zakryt → legacy;
+  • реестр (D03) — изменился → полная новая версия строк в legacy; новая задача → tasks (legacy) + наблюдение + алиасы; у старой —
+    новое наблюдение %, новые TG; суть поменялась — наблюдение title (новая редакция — решение директора, не дозаписи);
+    задача пропала из реестра — список, ничего не удаляется;
+  • остальные файлы (D02, D04, D04p, D06, D08, блокнот) — изменились → новая версия строк; D04 → наблюдения % для задач (только ⏳).
+Тот же срез повторно — already_imported. Позиция пишется событием history `ad2.poziciya`.
+
+    python dozapis.py БАЗА ПАПКА_СРЕЗА
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+import sqlite_vybor  # noqa: E402,F401  — до store
+import store as s  # noqa: E402
+from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, expand  # noqa: E402
+from nablyudeniya import posl_batch  # noqa: E402
+
+ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
+
+
+def poziciya(c):
+    """(байты, sha) принятого начала журнала: последнее событие ad2.poziciya, иначе — строки D05 первичного импорта."""
+    r = c.execute("SELECT details FROM history WHERE kind='ad2.poziciya' ORDER BY seq DESC LIMIT 1").fetchone()
+    if r:
+        p = json.loads(r[0])
+        return p['bajty'], p['sha'], p['strok']
+    b0 = c.execute('SELECT digest FROM imports ORDER BY rowid LIMIT 1').fetchone()[0]
+    lines = [x for (x,) in c.execute("SELECT raw FROM legacy WHERE batch=? AND source='D05' ORDER BY line", (b0,))]
+    t = ''.join(x + '\n' for x in lines).encode()
+    return len(t), s.sha(t), len(lines)
+
+
+def versiya(c, source):
+    """Текст последней версии файла в базе (строки legacy последнего среза с этим источником) или None."""
+    b = posl_batch(c, source)
+    if not b:
+        return None
+    return '\n'.join(x for (x,) in c.execute('SELECT raw FROM legacy WHERE batch=? AND source=? ORDER BY line', (b, source)))
+
+
+def dozapis(db, vhod):
+    vhod = Path(vhod)
+    raw = {n: (vhod / FAYLY[n]).read_bytes() for n in FAYLY}
+    pok = (vhod / POKAZANO).read_bytes() if (vhod / POKAZANO).exists() else None
+    mem = (vhod / BLOKNOT).read_bytes()
+    src = {FAYLY[n]: s.sha(raw[n]) for n in sorted(raw)}
+    if pok is not None:
+        src[POKAZANO] = s.sha(pok)
+    batch = s.sha(s.sha(s.encode(src)) + ':' + s.sha(mem))
+    b12 = batch[:12]
+    stats = collections.Counter()
+    with s.tx(db) as c:
+        s.check(c.execute('SELECT mode FROM project').fetchone()[0] in ('shadow', 'active', 'draining'), 'приём событий в recovery — нет')
+        prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
+        if prev:
+            return json.loads(prev[0]), 'already_imported'
+        s.check(c.execute('SELECT count(*) FROM imports').fetchone()[0] > 0, 'сначала первичный импорт (import_tekushchee)')
+
+        def keep(name, i, ref, line):
+            c.execute('INSERT INTO legacy VALUES(?,?,?,?,?)', (batch, name, i, ref, line))
+
+        def alias(job, ns, value, ref):
+            c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate') ON CONFLICT DO NOTHING", (job, ns, value, ref))
+
+        # журнал по смещению
+        bajty, sha0, strok0 = poziciya(c)
+        zh = raw[5]
+        s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0, 'журнал переписан, а не дописан — сверить вручную')
+        novye = zh[bajty:].decode().splitlines()
+        if zh[bajty:] and not zh.endswith(b'\n'):
+            novye = novye[:-1]                                     # недописанная последняя строка — в следующий раз
+        prinyato = ''.join(x + '\n' for x in novye).encode()
+        est = {(b, int(m)) for b, m in c.execute('SELECT bot,mid FROM inbox')}
+        klyuch = {}
+        for k, line in enumerate(novye, strok0 + 1):
+            ev = json.loads(line)
+            key = (ev['bot'], ev['id'])
+            ref = f'D05/{k}@{b12}'
+            keep('D05', k, str(ev['id']), line)
+            stats['events_' + ev['t']] += 1
+            if ev['t'] == 'msg':
+                if key in est:
+                    stats['msg_povtor'] += 1
+                    continue
+                klyuch[key] = s.receive(c, 'legacy', batch + ':' + ref, ev['bot'], str(ev['chat']), str(ev['id']), 1, ev['tip'], ref, ev['ts'])
+                est.add(key)
+            elif ev['t'] == 'tekst':
+                msg = klyuch.get(key) or (c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (key[0], str(key[1]))).fetchone() or [None])[0]
+                if msg:
+                    c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, msg, 'transcript_fragment', ref, s.sha(line)))
+                else:
+                    stats['tekst_bez_soobshcheniya'] += 1
+        s.audit(c, 'ad2.poziciya', batch, bajty=bajty + len(prinyato), sha=s.sha(zh[:bajty + len(prinyato)]), strok=strok0 + len(novye))
+
+        # реестр
+        t03 = raw[3].decode()
+        if t03.rstrip('\n') != (versiya(c, 'D03') or '').rstrip('\n'):
+            stats['reestr_izmenen'] = 1
+            b_old = posl_batch(c, 'D03')
+            staroe = {ref: line.split('\t') for ref, line in c.execute(
+                "SELECT ref,raw FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b_old,))}
+            novoe = set()
+            for i, line in enumerate(t03.splitlines(), 1):
+                if not line.strip() or line.startswith('#'):
+                    keep('D03', i, 'comment', line)
+                    continue
+                z, section, title, pr, worker, tg, where = line.split('\t')
+                s.check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+                ref = f'D03/{i}@{b12}'
+                keep('D03', i, z, line)
+                novoe.add(z)
+                if z not in staroe and not c.execute('SELECT 1 FROM tasks WHERE id=?', (z,)).fetchone():
+                    s.create(c, z, title, 'legacy-unverified', ref, 'legacy')
+                    stats['zadach_novyh'] += 1
+                rev = c.execute('SELECT rev FROM tasks WHERE id=?', (z,)).fetchone()[0]
+                c.execute('INSERT INTO observations VALUES(?,?,?,NULL,?,?,?,?,?)', (ref, z, rev, 'progress_pct', pr, 'reported', ref, 'unknown'))
+                st = staroe.get(z)
+                if st and st[3] != pr:
+                    stats['pct_izmenen'] += 1
+                if st and st[2] != title:
+                    c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'title',?,'reported',?,'unknown')", (ref + '/title', z, rev, title, ref))
+                    stats['sut_izmenena'] += 1
+                for val in sorted(expand(tg)):
+                    alias(z, 'TG', str(val), ref)
+                for val in sorted(set(re.findall(r'T-\d{8}-[\w-]+', where))):
+                    alias(z, 'T', val, ref)
+            stats['ischezli'] = len(set(staroe) - novoe)
+
+        # остальные файлы
+        teksty = {'D02': raw[2], 'D04': raw[4], 'D06': raw[6], 'D08': raw[8], 'D04p': pok, 'B-scratch': mem}
+        for name, b in teksty.items():
+            if b is None:
+                continue
+            t = b.decode()
+            if t.rstrip('\n') == (versiya(c, name) or '').rstrip('\n'):
+                continue
+            stats['izmenen_' + name] = 1
+            for i, line in enumerate(t.splitlines(), 1):
+                ref = 'context'
+                if name == 'D04':
+                    m = re.search(r'⏳ (\d+[а-я]?)\. .*?— (\d+) %', line.replace(chr(92), ''))
+                    ref = 'Z' + m[1] if m else 'header'
+                    if m and c.execute('SELECT 1 FROM tasks WHERE id=?', (ref,)).fetchone():
+                        rev = c.execute('SELECT rev FROM tasks WHERE id=?', (ref,)).fetchone()[0]
+                        o = f'D04/{i}@{b12}'
+                        c.execute('INSERT INTO observations VALUES(?,?,?,NULL,?,?,?,?,?)', (o, ref, rev, 'progress_pct', m[2], 'reported', o, 'snapshot'))
+                elif name == 'D04p':
+                    ref = line.strip() or 'context'
+                elif name in ('D02', 'D06', 'D08'):
+                    m = re.match(r'^\**(П\d+\.\d+) ·', line)
+                    ref = m[1] if m else 'context'
+                keep(name, i, ref, line)
+        stats = dict(stats, srez=vhod.name, sources_sha256=src)
+        c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'AD2 dozapis ' + vhod.name, s.encode(stats)))   # legacy→imports отложенная ссылка
+        s.audit(c, 'ad2.dozapis', batch, stats=stats)
+        s.check(not c.execute('PRAGMA foreign_key_check').fetchall())
+    return stats, 'imported'
+
+
+def proverit(db, vhod):
+    """После дозаписи: база = срез. Реестр — по строкам (те же задачи, последний % каждой, TG), журнал — все сообщения файла."""
+    vhod = Path(vhod)
+    bad = []
+    reestr = {}
+    for line in (vhod / FAYLY[3]).read_text(encoding='utf-8').splitlines():
+        if line.strip() and not line.startswith('#'):
+            f = line.split('\t')
+            reestr[f[0]] = (f[3], expand(f[5]))
+    zh = (vhod / FAYLY[5]).read_text(encoding='utf-8')
+    stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]   # недописанная строка — как у дозаписи
+    ev = [json.loads(x) for x in stroki]
+    msg = {(e['bot'], str(e['id'])) for e in ev if e['t'] == 'msg'}
+    with s.tx(db, True) as c:
+        b3 = posl_batch(c, 'D03')
+        z = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b3,))}
+        if z != set(reestr):
+            bad.append(f'реестр {len(reestr)} ≠ последняя версия в базе {len(z)}: {sorted(z ^ set(reestr))[:8]}')
+        for k, (pct, tg) in sorted(reestr.items()):
+            v = c.execute("SELECT value FROM observations WHERE task=? AND metric='progress_pct' AND id LIKE 'D03/%' ORDER BY rowid DESC LIMIT 1",
+                          (k,)).fetchone()
+            if not v or v[0] != pct:
+                bad.append(f'{k}: % в базе {v and v[0]}, в реестре {pct}')
+            a = {int(x) for (x,) in c.execute("SELECT value FROM aliases WHERE task=? AND namespace='TG'", (k,))}
+            if not tg <= a:
+                bad.append(f'{k}: TG нет в базе {sorted(tg - a)[:5]}')
+        inbox = {(b, m) for b, m in c.execute('SELECT bot,mid FROM inbox')}
+        if inbox != msg:
+            bad.append(f'сообщений в журнале {len(msg)}, в базе {len(inbox)}')
+    return bad
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    a.add_argument('db'); a.add_argument('vhod')
+    x = a.parse_args()
+    st, status = dozapis(x.db, x.vhod)
+    print(json.dumps({'result': status, 'stats': st}, ensure_ascii=False, indent=1, sort_keys=True))
+    bad = proverit(x.db, x.vhod)
+    print('сверка: ' + ('без потерь' if not bad else f'РАСХОЖДЕНИЙ {len(bad)}'))
+    for b in bad:
+        print('  ❗ ' + b)
+    sys.exit(1 if bad else 0)

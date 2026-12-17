@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from nablyudeniya import K5_PAPKA, papka, zadachi  # noqa: E402
+from nablyudeniya import K5_PAPKA, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
@@ -40,7 +40,8 @@ def posl_nabl(c, task, metric):
 
 def sobrat(c, now, md=True):
     batch, rows = zadachi(c)
-    pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (batch,))}
+    bp = posl_batch(c, 'D04p')
+    pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
     nezakr = [z['pr'] for z in zz if z['pr'] < 100]
     gotov = round(sum(nezakr) / len(nezakr)) if nezakr else 100

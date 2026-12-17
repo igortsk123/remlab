@@ -27,14 +27,17 @@ import bulletin  # noqa: E402
 import director as D  # noqa: E402
 import store as s  # noqa: E402
 from import_tekushchee import FAYLY  # noqa: E402
+from nablyudeniya import pervyj_batch, posl_batch, svoj  # noqa: E402
 
 
 def fakty(c):
     """Задачи из базы: D03-строка (раздел, кто, «где» — дословно из legacy), все % с источником, TG."""
     out = {}
+    b3, b4, b0 = posl_batch(c, 'D03'), posl_batch(c, 'D04'), pervyj_batch(c)
     for tid, rev, ver, state, title in c.execute("SELECT id,rev,version,state,title FROM tasks ORDER BY id"):
         obs = c.execute("SELECT id,value,observed FROM observations WHERE task=? AND metric='progress_pct' ORDER BY id", (tid,)).fetchall()
-        raw = c.execute("SELECT raw FROM legacy WHERE source='D03' AND ref=?", (tid,)).fetchone()
+        obs = [o for o in obs if svoj(o[0], b3 if o[0].startswith('D03/') else b4, b0)]
+        raw = c.execute("SELECT raw FROM legacy WHERE source='D03' AND ref=? AND batch=?", (tid, b3)).fetchone()
         f = raw[0].split('\t') if raw else [''] * 7
         out[tid] = dict(rev=rev, version=ver, state=state, title=title, razdel=f[1], kto=f[4], gde=f[6],
                         d03=[int(v) for (i, v, _) in obs if i.startswith('D03/')], d04=[(i, int(v)) for (i, v, _) in obs if i.startswith('D04/')],
