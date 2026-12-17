@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -29,8 +30,26 @@ def kak(machine: str) -> str:
     return 'zip' if machine.lower() in ('x86_64', 'amd64') else 'src'
 
 
+POPYTOK = 3          # GitHub на раннере отвечает не всегда (scout-render 16.12: TimeoutError при скачивании) — повтор с паузой
+PAUZA_S = 10
+TAJMAUT_S = 300
+
+
+def _s_povtorami(skachat, popytok: int = POPYTOK, pauza_s: float = PAUZA_S, spat=time.sleep) -> bytes:
+    """Вызывает `skachat()`; сетевой сбой (OSError: таймаут, обрыв, 5xx) — пауза и ещё раз, всего `popytok`; последний сбой — наружу."""
+    for n in range(1, popytok + 1):
+        try:
+            return skachat()
+        except OSError as e:
+            if n == popytok:
+                raise
+            print(f'gltfpack: скачивание не удалось ({type(e).__name__}: {e}), попытка {n} из {popytok}, жду {pauza_s} с', file=sys.stderr, flush=True)
+            spat(pauza_s)
+    raise AssertionError('недостижимо')
+
+
 def _skachat(url: str, summa: str) -> bytes:
-    data = urllib.request.urlopen(url, timeout=120).read()
+    data = _s_povtorami(lambda: urllib.request.urlopen(url, timeout=TAJMAUT_S).read())
     if hashlib.sha256(data).hexdigest() != summa:
         raise SystemExit('gltfpack: сумма архива не та — не ставлю')
     return data
