@@ -98,10 +98,10 @@ def test_worker_fon_plan_needs_switch_mode2_and_plan(prod, mk, tmp_path):
 
 def test_switch_file_ships_all_off_and_reader_is_strict(tmp_path):
     shipped = json.loads(wk.FON_RULES.read_text(encoding='utf-8'))
-    vkl = {"pereschet_po_sohranit", "foto_srazu"}                                                                                # включены владельцем 17.12: пересчёт TG 6357 №50, фото сразу TG 6356 №47
+    vkl = {"pereschet_po_sohranit", "foto_srazu", "mebel_srazu"}                                                                                # включены владельцем 17.12: пересчёт TG 6357 №50, фото сразу TG 6356 №47, мебель сразу TG 6475 №49
     assert [k for k, v in shipped.items() if not k.startswith('_') and k not in vkl and v is not False] == []       # прочие — умолчание выкл
     assert all(shipped.get(k) is True for k in vkl)                                                                  # включённые — ровно true, не «true»/1
-    assert wk.Cfg.from_env({'TRIAL_READER': 'etazhi'}).fon_mebel is False
+    assert wk.Cfg.from_env({'TRIAL_READER': 'etazhi'}).fon_mebel is True      # мебель сразу включена владельцем (TG 6475 №49): из файла выключателей
     f = tmp_path / 'r.json'
     for text, want in (('{"mebel_srazu": true}', True), ('{"mebel_srazu": "true"}', False), ('{"mebel_srazu": 1}', False),
                        ('{}', False), ('не json', False), ('[]', False)):

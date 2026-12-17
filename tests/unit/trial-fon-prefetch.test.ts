@@ -42,13 +42,13 @@ function stand(o: Opt = {}) {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("выключатель «модели заранее»", () => {
-  it("в поставляемом файле выкл, страница получает оба значения (`__TOUR_EKRAN`)", () => {
+  it("в поставляемом файле «модели заранее» выкл, мебель сразу вкл, страница получает оба значения (`__TOUR_EKRAN`)", () => {
     expect(FON_TRY.prefetch_srazu).toBe(false);
-    expect(fonEkran()).toEqual({ fon_mebel: false, fon_prefetch: false });
+    expect(fonEkran()).toEqual({ fon_mebel: true, fon_prefetch: false });   // мебель сразу включена владельцем (TG 6475 №49)
     const page = injectTour("<html><head></head><body></body></html>", "t1t1t1t1t1t1t1t1t1t1t1", 0);
     const got = JSON.parse(page.match(/window\.__TOUR_EKRAN=(\{[^;]*\});/)![1]!);
     expect(got.fon_prefetch).toBe(false);
-    expect(got.fon_mebel).toBe(false);
+    expect(got.fon_mebel).toBe(true);
   });
   it("выкл / iPhone / без ключа агента / во встроенной рамке — страница ничего не делает", () => {
     for (const o of [{ prefetch: false }, { ios: true }, { key: false }, { embed: true }]) {
