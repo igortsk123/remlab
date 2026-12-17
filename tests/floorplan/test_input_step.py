@@ -1,8 +1,8 @@
-"""Одношаговый вход (T-20261126-98/4): input_step.run — выпрямление, фон, сетка, усиление линий, вырезка одним вызовом; каждый шаг за флагом, FP_INPUT_ALL=1 — все сразу.
+"""Одношаговый вход (T-20261126-98/4): input_step.run — выпрямление, фон, сетка, усиление линий, вырезка одним вызовом; каждый шаг включает только явный набор flags.
 
-  • всё выкл — тот же объект листа, ops == [], steps == [];
-  • FP_INPUT_ALL=1 на листе «серая заливка нашей квартиры + клетка по всему листу»: клетка снята, квартира вырезана, ops ⊇ [grid, cut], steps кончаются шагом crop;
-  • FP_INPUT_ALL откатывает окружение (после вызова флаги как были); prepare() кладёт source.inputOps и inputTransform только когда что-то применилось.
+  • всё выкл (flags=None / {}) — тот же объект листа, ops == [], steps == [];
+  • набор {'grid','cut'} на листе «серая заливка нашей квартиры + клетка по всему листу»: клетка снята, квартира вырезана, ops ⊇ [grid, cut], steps кончаются шагом crop;
+  • окружение (FP_*) не читается нигде (Z26 п.25, 17.12.2026); prepare() кладёт source.inputOps и inputTransform только когда что-то применилось.
 """
 import os
 import sys
@@ -17,12 +17,7 @@ sys.path.insert(0, str(ROOT / 'tests' / 'floorplan'))
 import input_step as ins  # noqa: E402
 import test_apartment_cut as T  # noqa: E402
 
-FLAGS = ('FP_INPUT_ALL', 'FP_CLEAN_BG', 'FP_CLEAN_RECT', 'FP_CLEAN_GRID', 'FP_CLEAN_LINES', 'FP_CUT_APT')
-
-
-def _clear(monkeypatch):
-    for k in FLAGS:
-        monkeypatch.delenv(k, raising=False)
+ALL = {'grid': True, 'cut': True}
 
 
 def _sheet(grid=True):
@@ -42,40 +37,34 @@ def _pil(img):
     return Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
 
 
-def test_all_off_same_object(monkeypatch):
-    _clear(monkeypatch)
+def test_all_off_same_object():
     sheet = _pil(_sheet())
     r = ins.run(sheet)
     assert r['sheet'] is sheet and r['ops'] == [] and r['steps'] == [] and r['cut']['status'] == 'off'
 
 
-def test_input_all_one_call(monkeypatch):
-    _clear(monkeypatch)
+def test_steps_one_call():
     sheet = _pil(_sheet())
-    monkeypatch.setenv('FP_INPUT_ALL', '1')
-    r = ins.run(sheet)
+    r = ins.run(sheet, ALL)
     assert 'grid' in r['ops'] and 'cut' in r['ops'], r['ops']
     assert r['steps'][-1]['op'] == 'crop' and r['cut']['status'] == 'cut'
     assert r['sheet'].width < sheet.width * 0.8                                   # вырезано
-    for k in ('FP_CLEAN_BG', 'FP_CLEAN_RECT', 'FP_CLEAN_GRID', 'FP_CLEAN_LINES', 'FP_CUT_APT'):
-        assert k not in os.environ                                                # окружение возвращено
 
 
 def test_prepare_writes_input_ops(tmp_path, monkeypatch):
     import pipeline as pl
-    _clear(monkeypatch)
     src = tmp_path / 'in.png'
     cv2.imwrite(str(src), _sheet())
     _, off, _ = pl.prepare(src, 'image/png', tmp_path / 'off')
-    assert 'inputOps' not in off and 'inputTransform' not in off
-    monkeypatch.setenv('FP_INPUT_ALL', '1')
+    assert 'inputOps' not in off and 'inputTransform' not in off                  # prepare() флагов не задаёт: вход выкл
+    real = ins.run
+    monkeypatch.setattr(ins, 'run', lambda sheet, flags=None, scorer=None: real(sheet, ALL, scorer))
     _, on, _ = pl.prepare(src, 'image/png', tmp_path / 'on')
     assert 'cut' in on['inputOps'] and on['inputTransform'][-1]['op'] == 'crop'
 
 
 def test_explicit_flags_no_env_and_no_crosstalk(monkeypatch):
     """два run подряд с разными flags не влияют друг на друга, os.environ не меняется и не читается (службе с потоками — без гонки)"""
-    _clear(monkeypatch)
     before = dict(os.environ)
     sheet = _pil(_sheet())
     r_cut = ins.run(sheet, {"cut": True})
@@ -86,6 +75,7 @@ def test_explicit_flags_no_env_and_no_crosstalk(monkeypatch):
     assert r_grid["ops"] == ["grid"] and r_grid["sheet"].size == sheet.size
     assert r_off["ops"] == [] and r_off["sheet"] is sheet
     assert dict(os.environ) == before
-    monkeypatch.setenv("FP_INPUT_ALL", "1")
-    assert ins.run(sheet, {})["ops"] == []                        # явный набор сильнее окружения
-    assert ins.flags_from_env() == {**{k: True for k in ins.ENV}, "quarter": False, "quarter_after": False, "deskew_guard": False, "deskew_min5": False, "deskew_k6": False}      # свои флаги (quarter — OCR; quarter_after, deskew_guard — T-171/k6-zashchita) «все шаги» не включают
+    for k in ('FP_INPUT_ALL', 'FP_CLEAN_GRID', 'FP_CUT_APT'):                    # прежние переменные ничего не включают
+        monkeypatch.setenv(k, '1')
+    assert ins.run(sheet)["ops"] == [] and ins.run(sheet, {})["ops"] == []
+    assert not hasattr(ins, 'flags_from_env')

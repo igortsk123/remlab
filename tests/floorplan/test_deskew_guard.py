@@ -95,17 +95,11 @@ def ink(img, t=128):
 
 # ---------------- защита доворота ----------------
 def test_guard_flags_are_own_and_off(monkeypatch):
-    _clear(monkeypatch)
-    monkeypatch.setenv('FP_INPUT_ALL', '1')
-    f = ins.flags_from_env()
-    assert f['deskew'] and not f['deskew_guard'] and not f['quarter_after'] and not f['quarter']     # FP_INPUT_ALL=1 свои флаги НЕ включает
-    _clear(monkeypatch)
-    f = ins.flags_from_env()
-    assert not f['deskew_guard'] and not f['quarter_after']
-    monkeypatch.setenv('FP_CLEAN_DESKEW_GUARD', '1')
-    monkeypatch.setenv('FP_CLEAN_QUARTER_AFTER', '1')
-    f = ins.flags_from_env()
-    assert f['deskew_guard'] and f['quarter_after']
+    for k in ('FP_INPUT_ALL', 'FP_CLEAN_DESKEW_GUARD', 'FP_CLEAN_QUARTER_AFTER'):
+        monkeypatch.setenv(k, '1')
+    assert not hasattr(ins, 'flags_from_env')                                              # окружение флаги не включает (Z26 п.25)
+    img, _ = TD.rotated(10.0)
+    assert ins.run(_pil(img))['ops'] == []
 
 
 def test_healthy_sheet_same_with_guard_on(monkeypatch):

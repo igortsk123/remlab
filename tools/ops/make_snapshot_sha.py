@@ -512,8 +512,8 @@ def main():
     mf += ['  - `%s` = %s' % (k, str(v).lower() if isinstance(v, bool) else v) for k, v in sw]
     mf += ['- правки КОПИИ правил корня снимка (по решению задания; в репо файл прежний): `area_flag.enabled` false → **true**, `area_flag.module_dir` ".." → "tools/floorplan" (модуль внутри снимка). '
            'Флажок площади — отдельная строка справки «Пл» (k6, влит 0f1548d17); на исход листа и на звонки НЕ влияет; граница 0,2216532258064516, числа сверяет сам сторож (json ↔ модуль).',
-           '- вход листа: `floorplan/{input_step,cleanup,apartment_cut,quarter_turn}.py` + `deskew_min.json` (порог доворота 5,0°), `apartment_cut_rules.json` (действует лишь при FP_CUT_APT=1) — код ЕСТЬ, флаги в самом снимке НЕ заданы (все FP_* по умолчанию выкл). '
-           'Доворот ≥ 5° и четверть включает отдельный подготовительный шаг резерва (`~/remlab-logs/t171-rezerv74/dovorot_podgotovka.py`) переменными FP_CLEAN_DESKEW/_GUARD/_MIN5/_K6, FP_CLEAN_QUARTER/_AFTER; раннер экзамена input_step сам не зовёт.',
+           '- вход листа: `floorplan/{input_step,cleanup,apartment_cut,quarter_turn}.py` + `deskew_min.json` (порог доворота 5,0°), `apartment_cut_rules.json` (действует лишь при флаге шага cut в явном наборе flags) — код ЕСТЬ, флаги в самом снимке НЕ заданы (шаги входа включает только явный набор flags; окружение FP_* не читается). '
+           'Доворот ≥ 5° и четверть включал отдельный подготовительный шаг резерва (`~/remlab-logs/t171-rezerv74/dovorot_podgotovka.py`) переменными окружения; с 17.12.2026 (Z26 п.25) вход их не читает — только явный набор flags; раннер экзамена input_step сам не зовёт.',
            '- Б-3: **ждёт оценки** на ~50 стенах — НЕ включён (строй без Б-3; включение — только после решения, отдельным снимком).',
            '- дверь правилом (T-171, ветка feat/t171-dver-pravilo, 91e895783): **не входит** (закрыта директором, в этом коде её нет).',
            '- не входит и не менялось: `ustroystvo/` (живое), `ZHIVOY`, прежние снимки (20261128-0400 и ранее).']
@@ -600,7 +600,7 @@ def main():
         ov = plan.get('overlay_status.py')
         runcall = next((ln.strip() for ln in ov[0].decode('utf-8').splitlines() if 'input_step.run(' in ln and not ln.lstrip().startswith('#')), 'не найден') if ov else 'нет'
         f.write('- ❓15 floorplan/ (вход 4c) — из репо. Флаги шагов (чтение `os.environ.get(<флаг>, <умолчание>)`): %s; найденные умолчания: %s — %s. '
-                'ВАЖНО: `FP_INPUT_ALL=1` включает все шаги кроме quarter, в том числе новый deskew. Цепочка раннера задаёт FP_* в: %s. '
+                'ВАЖНО: с 17.12.2026 (Z26 п.25) окружение FP_* вход не читает — шаги включает только явный набор flags. Цепочка раннера задаёт FP_* в: %s. '
                 'Вызов входа в overlay_status: `%s` — deskew/quarter в нём не заданы → ВЫКЛ. Новое в репо против 2234 (deskew, quarter, шаги в steps) под этими выключателями; без флага вход побайтно как у 2234 (сверка на листах — OTCHET.md).\n' % (
                     ', '.join(sorted(fpn)) or 'не найдены', ', '.join('«%s»×%d' % kv for kv in sorted(dflt.items())) or 'нет',
                     'все выкл' if set(dflt) <= {'0'} else 'ЕСТЬ умолчание ≠ 0 — проверить!', '; '.join(sets) or 'нигде (кроме floorplan/)', runcall[:200]))
@@ -615,7 +615,7 @@ def main():
         st_root = plan.get('storozh.py', (None,))[0]
         f.write('\n## ПЕРЕМЕНЫ FLOORPLAN БЕЗ ФЛАГА (поимённо; решение Fable 28.11 ~03:45) и сверки сборки\n')
         f.write('- 1) `tools/floorplan/input_step.py` (и копия `floorplan/input_step.py`): `run()` возвращает 2 лишних ключа в ответе — `deskew_deg`, `quarter_k` — на КАЖДОМ листе, флаг не нужен (пиксели, ops, steps, cut — как у 2234: сверка 8 листов, OTCHET.md).\n')
-        f.write('- 2) `FP_INPUT_ALL=1` теперь включает и новый шаг deskew (раньше — rect/bg/grid/lines/layers/cut) — только при этом флаге; раннер его не ставит, вход 4c в overlay_status задаёт флаги явно (только lines). В окружении живого `FP_INPUT_ALL` НЕ ставить.\n')
+        f.write('- 2) окружение FP_* вход не читает (убрано 17.12.2026, Z26 п.25): шаги включает только явный набор flags; вход 4c в overlay_status задаёт его явно (только lines).\n')
         f.write('- сверка storozh.py: `tools/floorplan/etazhi/storozh.py` sha256 %s (ожидалось 91f4a2f2… — %s); `storozh.py` в корне снимка (тот же файл с правкой пути на эту папку) %s\n' % (
             sha_b(st_fp) if st_fp else 'НЕТ', 'СОВПАДАЕТ' if st_fp and sha_b(st_fp).startswith('91f4a2f2') else 'НЕ СОВПАДАЕТ — СТОП', sha_b(st_root)[:12] if st_root else 'НЕТ'))
         f.write('- ❓16 «occupancy.json не читается цепочкой» верно только пока в снимке нет путей наружу: сборка не пишет sys.path/запасных путей на живые папки (правки путей — таблица ПРАВКИ ПУТЕЙ), '

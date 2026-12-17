@@ -4,7 +4,7 @@
   • скан-фон 7/7: жёлтый тон + градиент света + шум → фон ≥ 235, чернил после/до 0,8…1,3, схожесть с оригиналом ≥ 0,95;
   • цветной лист застройщика и белый лист не меняются (ни пикселя), заливка на белом поле — тоже;
   • перекос без краёв бумаги: выпрямление применяется и поднимает долю линий на осях; ровный лист не трогается;
-  • флаги выкл — `prepare()` отдаёт тот же лист, что и без модуля; FP_CLEAN_BG=1 — чистый фон.
+  • флаги выкл — `prepare()` отдаёт тот же лист, что и без модуля; явный flags[bg] — чистый фон.
   • стенд A–G: 0 изменений (только DEV, где лежат листы стенда; в CI пропуск).
 """
 import glob
@@ -150,8 +150,6 @@ def _write(tmp_path, img, name='in.png'):
 
 def test_flags_off_by_default(monkeypatch):
     from PIL import Image
-    monkeypatch.delenv('FP_CLEAN_BG', raising=False)
-    monkeypatch.delenv('FP_CLEAN_RECT', raising=False)
     sheet = Image.fromarray(cv2.cvtColor(scan_of(plan(1), 1), cv2.COLOR_BGR2RGB))
     out, ops = cl.clean_sheet(sheet)
     assert out is sheet and ops == []
@@ -162,11 +160,11 @@ def test_prepare_flag_gated(tmp_path, monkeypatch):
     from PIL import Image
     sc = scan_of(plan(4), 7)
     src = _write(tmp_path, sc)
-    monkeypatch.delenv('FP_CLEAN_BG', raising=False)
-    monkeypatch.delenv('FP_CLEAN_RECT', raising=False)
     off, _, _ = pl.prepare(src, 'image/png', tmp_path / 'off')
     assert np.array_equal(np.asarray(Image.open(off).convert('RGB')), np.asarray(Image.open(src).convert('RGB')))
-    monkeypatch.setenv('FP_CLEAN_BG', '1')
+    import input_step as _ins
+    _real = _ins.run
+    monkeypatch.setattr(_ins, 'run', lambda sheet, flags=None, scorer=None: _real(sheet, {'bg': True}, scorer))      # вход включается только явным набором
     on, source, _ = pl.prepare(src, 'image/png', tmp_path / 'on')
     a = np.asarray(Image.open(on).convert('RGB'))
     assert np.median(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)) >= 235
@@ -175,14 +173,13 @@ def test_prepare_flag_gated(tmp_path, monkeypatch):
 
 def test_clean_sheet_failure_returns_sheet(monkeypatch):
     from PIL import Image
-    monkeypatch.setenv('FP_CLEAN_BG', '1')
     monkeypatch.setattr(cl, 'clean_background', lambda b: (_ for _ in ()).throw(RuntimeError('boom')))
     sheet = Image.fromarray(np.full((200, 300, 3), 200, np.uint8))
-    out, ops = cl.clean_sheet(sheet)
+    out, ops, _ = cl.clean_sheet_steps(sheet, {'bg': True})
     assert out is sheet and ops == []
 
 
-# ───────────────── усиление бледных линий (FP_CLEAN_LINES) ─────────────────
+# ───────────────── усиление бледных линий (flags[lines]) ─────────────────
 
 def faint_plan(seed, line=(185, 185, 185), W=1000, H=800, paper=246):
     """бледный серый скан БТИ: тонкие светло-серые линии и «подписи» на светлой бумаге с лёгким шумом"""
@@ -241,13 +238,9 @@ def test_lines_grain_not_amplified():
 def test_lines_flag_gated(monkeypatch):
     from PIL import Image
     sheet = Image.fromarray(cv2.cvtColor(faint_plan(6), cv2.COLOR_BGR2RGB))
-    monkeypatch.delenv('FP_CLEAN_BG', raising=False)
-    monkeypatch.delenv('FP_CLEAN_RECT', raising=False)
-    monkeypatch.delenv('FP_CLEAN_LINES', raising=False)
     out, ops, steps = cl.clean_sheet_steps(sheet)
     assert out is sheet and ops == [] and steps == []
-    monkeypatch.setenv('FP_CLEAN_LINES', '1')
-    out, ops, steps = cl.clean_sheet_steps(sheet)
+    out, ops, steps = cl.clean_sheet_steps(sheet, {'lines': True})
     assert ops == ['lines'] and steps == [] and out.size == sheet.size          # геометрия не меняется → обратное преобразование пустое
 
 
@@ -313,8 +306,7 @@ def test_grid_flag_gated(monkeypatch):
         monkeypatch.delenv(v, raising=False)
     out, ops, steps = cl.clean_sheet_steps(sheet)
     assert out is sheet and ops == []
-    monkeypatch.setenv('FP_CLEAN_GRID', '1')
-    out, ops, steps = cl.clean_sheet_steps(sheet)
+    out, ops, steps = cl.clean_sheet_steps(sheet, {'grid': True})
     assert ops == ['grid'] and steps == [] and out.size == sheet.size
 
 

@@ -69,11 +69,10 @@ def floorplan_dir():
 
 
 def _make_4c(sheet_path, out_png):
-    """вход 4c: input_step.run только «lines» (FP_CLEAN_LINES). Нет папки/файла/модуля — ИСКЛЮЧЕНИЕ (молчаливого отката нет: measure пишет «вход: 4c недоступен»)"""
+    """вход 4c: input_step.run только «lines». Нет папки/файла/модуля — ИСКЛЮЧЕНИЕ (молчаливого отката нет: measure пишет «вход: 4c недоступен»)"""
     d = floorplan_dir()
     if not os.path.exists(os.path.join(d, 'input_step.py')):
         raise FileNotFoundError(f'нет {d}/input_step.py')
-    os.environ['FP_CLEAN_LINES'] = '0'
     if d not in sys.path:
         sys.path.insert(0, d)
     import input_step

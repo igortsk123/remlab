@@ -86,12 +86,10 @@ def test_step_turns_sheet_and_writes_step(monkeypatch, k):
 
 def test_step_off_by_default_and_not_in_all(monkeypatch):
     _clear(monkeypatch)
-    assert ins.flags_from_env()['quarter'] is False
     monkeypatch.setenv('FP_INPUT_ALL', '1')
-    assert ins.flags_from_env()['quarter'] is False and ins.flags_from_env()['deskew'] is True      # «все шаги» OCR не запускают
-    monkeypatch.delenv('FP_INPUT_ALL')
     monkeypatch.setenv('FP_CLEAN_QUARTER', '1')
-    assert ins.flags_from_env()['quarter'] is True
+    assert not hasattr(ins, 'flags_from_env')                             # окружение шаг не включает (Z26 п.25)
+    assert ins.run(_pil(marked()))['ops'] == []
     sheet = _pil(marked())
     r = ins.run(sheet, {'quarter': True}, scorer=None)                    # флаг без оценщика — лист не меняется, но пропуск ВИДЕН (T-171/quarter-otkaz)
     assert r['sheet'] is sheet and r['ops'] == [] and r['quarter_k'] is None

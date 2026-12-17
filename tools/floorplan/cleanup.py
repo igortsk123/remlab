@@ -1,9 +1,9 @@
-"""Чистка входа листа плана перед разбором (T-20261126-98/4; решение директора 26.11): два независимых шага, оба ВЫКЛ по умолчанию.
+"""Чистка входа листа плана перед разбором (T-20261126-98/4; решение директора 26.11): два независимых шага, оба ВЫКЛ по умолчанию (включает только явный набор флагов, см. input_step).
 
-  (б) фон скана/фото листа (серый, жёлтый, градиент света) → белый. Флаг `FP_CLEAN_BG=1`.
+  (б) фон скана/фото листа (серый, жёлтый, градиент света) → белый. Флаг flags['bg'].
       Делим на поле освещённости (полином по верхней огибающей блоков), заливки комнат и линии остаются;
       цветной лист застройщика, белый лист, лист с большой заливкой, ink-ratio вне 0,8…1,3 — не трогаем.
-  (а) выпрямление по линиям чертежа (две точки схода → гомография). Флаг `FP_CLEAN_RECT=1`. Применяется, только если
+  (а) выпрямление по линиям чертежа (две точки схода → гомография). Флаг flags['rect']. Применяется, только если
       доля длины линий на осях на отложенных отрезках выросла ≥ 0,08 и стала ≥ 0,55; лист «уже ровный» (≥ 0,80) не трогаем.
 Увеличение мелких здесь не делаем (замер 26.11 — польза для чтения комнат 0); увеличение листа ПЕРЕД МОДЕЛЬЮ /try — отдельный шаг
 `tools/floorplan/uvelich.py` (с 30.11, TG 2640/2667). Прозрачный PNG → белый — уже в `pipeline._flat_rgb`.
@@ -31,30 +31,6 @@ BG_V_WHITE = 247        # …и фон не белый: V ≤ 247, либо то
 BG_INK_MAX = 0.15
 BG_RING_V_MIN = 100     # яркость кольца по краю листа (медиана) ниже — тёмный фон/рама (чёрный лист, цветной лист застройщика в тёмной рамке): фон не светлим; у фото БТИ на столе кольцо ≥ 109
 INK_RATIO = (0.8, 1.3)
-
-
-def flag_bg() -> bool:
-    return os.environ.get('FP_CLEAN_BG', '0') == '1'
-
-
-def flag_rect() -> bool:
-    return os.environ.get('FP_CLEAN_RECT', '0') == '1'
-
-
-def flag_deskew() -> bool:
-    return os.environ.get('FP_CLEAN_DESKEW', '0') == '1'
-
-
-def flag_deskew_guard() -> bool:
-    return os.environ.get('FP_CLEAN_DESKEW_GUARD', '0') == '1'
-
-
-def flag_deskew_k6() -> bool:
-    return os.environ.get('FP_CLEAN_DESKEW_K6', '0') == '1'
-
-
-def flag_deskew_min5() -> bool:
-    return os.environ.get('FP_CLEAN_DESKEW_MIN5', '0') == '1'
 
 
 # ---------------- (0) доворот повёрнутого листа (T-171/vhod, план Fable otvet-33 задача 6) ----------------
@@ -589,10 +565,6 @@ LINES_SEED = 0.20           # и связан с пикселем не мель�
 LINES_AREA = (1.0, 2.6)     # площадь «чёрного» после/до: больше — усилился шум/толщина, откат
 
 
-def flag_lines() -> bool:
-    return os.environ.get('FP_CLEAN_LINES', '0') == '1'
-
-
 def strengthen_lines(bgr):
     """→ (out | None, info). Бледные тонкие линии (серый скан БТИ) делаются темнее; бумага и заливки комнат не меняются, геометрия не меняется.
     Глубина линии s = (местный фон − пиксель) / местный фон; фон — замыкание по большому окну. Усиливаются только пиксели с s > ~0.06 (плавный порог), коэффициент
@@ -669,10 +641,6 @@ GRID_THIN = 4               # толщина штриха сетки не бол
 GRID_REGULAR = 0.6          # доля зазоров между линиями, совпадающих с типичным (±20 %): сетка регулярна
 GRID_DARK_KEEP = 0.98       # тёмных (план) пикселей после/до не меньше
 GRID_LEFT = 0.25            # сетки осталось после/до не больше (по числу строк/столбцов-линий)
-
-
-def flag_grid() -> bool:
-    return os.environ.get('FP_CLEAN_GRID', '0') == '1'
 
 
 def _grid_axis(cand, dep, horizontal, W, H):
@@ -782,10 +750,6 @@ DIM_MIN = 0.035             # размерная линия: длина не м�
 DIM_TEXT_R = 0.016          # цифра размера должна лежать рядом с серединой линии (доля длинной стороны)
 DIM_TWIN = 0.010            # рядом вдоль линии есть «двойник» (параллельная линия ближе этого) — это стена/контур, не размерная
 LAYER_CHANGED = (0.0, 0.85) # доля стёртых от всех «чернил» — вне этого откат (мебель бывает 75 % чернил, kazan-7666695; стены защищены отдельно: толстое и «двойники»)
-
-
-def flag_layers() -> bool:
-    return os.environ.get('FP_CLEAN_LAYERS', '0') == '1'
 
 
 def separate_layers(bgr):
@@ -975,16 +939,11 @@ def clean_bgr(bgr, rectify=True, background=True, lines=False, grid=False, layer
 def clean_sheet_steps(sheet, flags=None):
     """PIL RGB → (PIL RGB, ops, steps). steps — геометрия для обратного преобразования (исходный лист ← выход):
     [{'op': 'rectify', 'H': 3×3 исходный→выход, 'in': [W, H], 'out': [w, h]}]; фон и усиление линий геометрию не меняют. Выключено/не применилось — тот же объект, [], []."""
-    if flags is None:
-        rect, bg, ln, gr, ly, dk = flag_rect(), flag_bg(), flag_lines(), flag_grid(), flag_layers(), flag_deskew()
-        dg = flag_deskew_guard()
-        dm = DESKEW_MIN_HIGH if flag_deskew_min5() else None
-        dk6 = flag_deskew_k6()
-    else:                                                     # явный набор (служба с потоками): окружение не читаем
-        rect, bg, ln, gr, ly, dk = (bool(flags.get(k)) for k in ('rect', 'bg', 'lines', 'grid', 'layers', 'deskew'))
-        dg = bool(flags.get('deskew_guard'))
-        dm = DESKEW_MIN_HIGH if flags.get('deskew_min5') else None
-        dk6 = bool(flags.get('deskew_k6'))
+    flags = flags or {}                                       # набор флагов только явный (окружение не читаем, с 17.12.2026 — Z26 п.25); нет набора — всё выкл
+    rect, bg, ln, gr, ly, dk = (bool(flags.get(k)) for k in ('rect', 'bg', 'lines', 'grid', 'layers', 'deskew'))
+    dg = bool(flags.get('deskew_guard'))
+    dm = DESKEW_MIN_HIGH if flags.get('deskew_min5') else None
+    dk6 = bool(flags.get('deskew_k6'))
     if not (rect or bg or ln or gr or ly or dk):
         return sheet, [], []
     from PIL import Image
@@ -1009,6 +968,6 @@ def clean_sheet_steps(sheet, flags=None):
 
 
 def clean_sheet(sheet):
-    """PIL RGB → (PIL RGB, ops) по флагам окружения; выключено/не применилось — тот же объект. Любой сбой шага — лист как есть."""
+    """PIL RGB → (PIL RGB, ops) без флагов (всё выкл) — тот же объект; шаги включает только явный набор в clean_sheet_steps(sheet, flags)."""
     out, ops, _ = clean_sheet_steps(sheet)
     return out, ops

@@ -141,14 +141,12 @@ def test_control_wrong_sign_rolls_back_and_off_stays_rotated(monkeypatch):
     assert off['ops'] == [] and abs(th - 10.0) < 1.0                              # шаг выкл — лист повёрнут как был
 
 
-def test_flag_off_by_default_and_env_switches_it_on(monkeypatch):
-    _clear(monkeypatch)
-    assert cl.flag_deskew() is False and ins.flags_from_env()['deskew'] is False
+def test_flag_off_by_default_and_env_does_not_switch_it_on(monkeypatch):
     monkeypatch.setenv('FP_CLEAN_DESKEW', '1')
-    assert cl.flag_deskew() is True and ins.flags_from_env()['deskew'] is True and ins.flags_from_env()['rect'] is False
-    monkeypatch.delenv('FP_CLEAN_DESKEW')
     monkeypatch.setenv('FP_INPUT_ALL', '1')
-    assert ins.flags_from_env()['deskew'] is True
+    assert not hasattr(cl, 'flag_deskew') and not hasattr(ins, 'flags_from_env')                  # окружение шаг не включает (Z26 п.25)
+    img, _ = rotated(10.0)
+    assert ins.run(_pil(img))['ops'] == []
 
 
 def test_prepare_writes_angle_to_source_passport(tmp_path, monkeypatch):
@@ -159,7 +157,9 @@ def test_prepare_writes_angle_to_source_passport(tmp_path, monkeypatch):
     cv2.imwrite(str(src), img)
     _, off, _ = pl.prepare(src, 'image/png', tmp_path / 'off')
     assert 'inputDeskewDeg' not in off and 'inputTransform' not in off and 'inputOps' not in off      # выкл — паспорт прежний
-    monkeypatch.setenv('FP_CLEAN_DESKEW', '1')
+    import input_step as _ins
+    _real = _ins.run
+    monkeypatch.setattr(_ins, 'run', lambda sheet, flags=None, scorer=None: _real(sheet, {'deskew': True}, scorer))      # вход включается только явным набором
     sheet_png, on, _ = pl.prepare(src, 'image/png', tmp_path / 'on')
     assert on['inputOps'] == ['deskew'] and abs(on['inputDeskewDeg'] - 10.0) < 1.0
     assert on['inputTransform'][0]['op'] == 'deskew' and on['imageW'] == cv2.imread(str(sheet_png)).shape[1]

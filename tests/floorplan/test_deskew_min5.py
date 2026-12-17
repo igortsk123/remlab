@@ -37,13 +37,8 @@ def test_threshold_lives_in_json_with_why():
 
 
 def test_flag_is_own_and_off(monkeypatch):
-    _clear(monkeypatch)
-    monkeypatch.setenv('FP_INPUT_ALL', '1')
-    assert ins.flags_from_env()['deskew'] and not ins.flags_from_env()['deskew_min5']     # FP_INPUT_ALL=1 свой флаг НЕ включает
-    _clear(monkeypatch)
-    assert not ins.flags_from_env()['deskew_min5'] and not cl.flag_deskew_min5()
     monkeypatch.setenv('FP_CLEAN_DESKEW_MIN5', '1')
-    assert ins.flags_from_env()['deskew_min5'] and cl.flag_deskew_min5()
+    assert not hasattr(cl, 'flag_deskew_min5') and not hasattr(ins, 'flags_from_env')     # окружение флаг не включает (Z26 п.25)
 
 
 def test_4_degrees_not_touched_with_flag(monkeypatch):

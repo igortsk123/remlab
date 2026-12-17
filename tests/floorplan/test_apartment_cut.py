@@ -279,7 +279,6 @@ def test_single_selection_without_big_drawing_is_same_as_before(maker):
 
 def test_flag_off_big_drawing_does_not_change_sheet(monkeypatch):
     from PIL import Image
-    monkeypatch.delenv('FP_CUT_APT', raising=False)
     sheet = Image.fromarray(cv2.cvtColor(sheet_big_and_small_selected(), cv2.COLOR_BGR2RGB))
     out, info = ac.cut_sheet(sheet)
     assert out is sheet and info['status'] == 'off'
@@ -303,7 +302,6 @@ def test_no_highlight_is_mark_and_sheet_untouched(maker):
 
 def test_flag_off_by_default(monkeypatch):
     from PIL import Image
-    monkeypatch.delenv('FP_CUT_APT', raising=False)
     sheet = Image.fromarray(cv2.cvtColor(sheet_red(), cv2.COLOR_BGR2RGB))
     out, info = ac.cut_sheet(sheet)
     assert out is sheet and info['status'] == 'off'
@@ -311,10 +309,9 @@ def test_flag_off_by_default(monkeypatch):
 
 def test_cut_sheet_failure_returns_sheet(monkeypatch):
     from PIL import Image
-    monkeypatch.setenv('FP_CUT_APT', '1')
     monkeypatch.setattr(ac, 'cut_bgr', lambda b: (_ for _ in ()).throw(RuntimeError('boom')))
     sheet = Image.fromarray(np.full((200, 300, 3), 200, np.uint8))
-    out, info = ac.cut_sheet(sheet)
+    out, info = ac.cut_sheet(sheet, {'cut': True})
     assert out is sheet and info['status'] == 'error'
 
 
@@ -323,13 +320,12 @@ def test_prepare_flag_gated_and_writes_input_transform(tmp_path, monkeypatch):
     from PIL import Image
     src = tmp_path / 'in.png'
     cv2.imwrite(str(src), sheet_red())
-    monkeypatch.delenv('FP_CUT_APT', raising=False)
-    monkeypatch.delenv('FP_CLEAN_BG', raising=False)
-    monkeypatch.delenv('FP_CLEAN_RECT', raising=False)
     off, source_off, _ = pl.prepare(src, 'image/png', tmp_path / 'off')
     assert np.array_equal(np.asarray(Image.open(off).convert('RGB')), np.asarray(Image.open(src).convert('RGB')))
     assert 'inputTransform' not in source_off
-    monkeypatch.setenv('FP_CUT_APT', '1')
+    import input_step as _ins
+    _real = _ins.run
+    monkeypatch.setattr(_ins, 'run', lambda sheet, flags=None, scorer=None: _real(sheet, {'cut': True}, scorer))      # вход включается только явным набором
     on, source_on, _ = pl.prepare(src, 'image/png', tmp_path / 'on')
     a = np.asarray(Image.open(on).convert('RGB'))
     assert a.shape[1] < W * 0.8

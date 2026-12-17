@@ -74,9 +74,7 @@ def test_photo_and_colour_data_are_not_touched():
 
 
 def test_flag_off_same_object_and_explicit_flag_on(monkeypatch):
-    monkeypatch.delenv('FP_CLEAN_LAYERS', raising=False)
     sheet = Image.fromarray(cv2.cvtColor(cad_sheet(), cv2.COLOR_BGR2RGB))
-    assert cl.flag_layers() is False
     s0, ops0, st0 = cl.clean_sheet_steps(sheet)
     assert s0 is sheet and ops0 == [] and st0 == []
     s1, ops1, st1 = cl.clean_sheet_steps(sheet, {'layers': True})

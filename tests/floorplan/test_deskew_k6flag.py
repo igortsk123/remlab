@@ -88,9 +88,10 @@ def run_both(name, monkeypatch, k6=False):
     """Старая (390acfbc8) и новая функции, один процесс, одни и те же вход и окружение, все свои флаги выкл (k6=True — только −контроль)."""
     _clear(monkeypatch)
     monkeypatch.setenv('FP_INPUT_ALL', '1')
-    old = ins_old.run(_pil(CASES[name]()), ins_old.flags_from_env(), scorer=None)
-    flags = ins.flags_from_env()
-    assert not flags['deskew_k6'] and not flags['deskew_min5'] and not flags['deskew_guard'] and not flags['quarter_after']
+    old_flags = ins_old.flags_from_env()                                                   # старый код читает окружение (замороженная копия)
+    old = ins_old.run(_pil(CASES[name]()), old_flags, scorer=None)
+    flags = dict(old_flags)                                                                # новому — те же «все шаги», но явным набором
+    assert not flags.get('deskew_k6') and not flags.get('deskew_min5') and not flags.get('deskew_guard') and not flags.get('quarter_after')
     if k6:
         flags = {**flags, 'deskew_k6': True}                                               # −контроль: флаг принудительно ВКЛ
     new = ins.run(_pil(CASES[name]()), flags, scorer=None)
@@ -98,22 +99,16 @@ def run_both(name, monkeypatch, k6=False):
 
 
 def test_flag_is_own_and_off(monkeypatch):
-    _clear(monkeypatch)
-    assert not cl.flag_deskew_k6() and not ins.flags_from_env()['deskew_k6']
-    monkeypatch.setenv('FP_INPUT_ALL', '1')
-    f = ins.flags_from_env()
-    assert f['deskew'] and not f['deskew_k6']                                              # FP_INPUT_ALL=1 свой флаг НЕ включает
-    assert cl.DESKEW_PAGE is False and cl.DESKEW_FALLBACK is False                         # умолчания main_angle — как до 97e303407
     monkeypatch.setenv('FP_CLEAN_DESKEW_K6', '1')
-    assert ins.flags_from_env()['deskew_k6'] and cl.flag_deskew_k6()
+    assert not hasattr(cl, 'flag_deskew_k6') and not hasattr(ins, 'flags_from_env')        # окружение флаг не включает (Z26 п.25)
+    assert cl.DESKEW_PAGE is False and cl.DESKEW_FALLBACK is False                         # умолчания main_angle — как до 97e303407
 
 
 def test_fixture_is_the_base_code():
     """Фикстура — настоящий старый код: модули разные, у новой функции есть то, чего нет у старой."""
     import cleanup_base390 as clo
     assert clo is not cl and ins_old is not ins
-    assert not hasattr(clo, 'flag_deskew_k6') and hasattr(cl, 'flag_deskew_k6')
-    assert 'deskew_k6' not in ins_old.ENV_OWN and 'deskew_k6' in ins.ENV_OWN
+    assert not hasattr(clo, 'flag_deskew_k6') and 'deskew_k6' not in ins_old.ENV_OWN
 
 
 @pytest.mark.parametrize('name', sorted(CASES))

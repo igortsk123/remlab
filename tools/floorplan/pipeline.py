@@ -160,7 +160,7 @@ def prepare(input_path: Path, mime: str, workdir: Path) -> tuple[Path, dict, lis
     if max(sheet.size) > MAX_SIDE:
         k = MAX_SIDE / max(sheet.size)
         sheet = sheet.resize((max(1, round(sheet.width * k)), max(1, round(sheet.height * k))), Image.LANCZOS)
-    import input_step   # одношаговый вход (T-20261126-98/4): выпрямление, фон, сетка, линии, вырезка — каждый за своим флагом (или FP_INPUT_ALL=1), по умолчанию выкл — тот же лист
+    import input_step   # одношаговый вход (T-20261126-98/4): выпрямление, фон, сетка, линии, вырезка — флаги шагов — явным набором (сейчас нигде не заданы): тот же лист
     res = input_step.run(sheet)
     sheet, steps = res['sheet'], res['steps']
     out = workdir / 'sheet.png'
