@@ -38,7 +38,7 @@
   var listy = [], total = 100, jobPokazan = null;
 
   // экран «Проверка планировки» — тур задания, вкладка «Планировка»; тот же адрес открывает кнопка «Посмотреть планировку» на /try
-  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?lang=ru&k=" + encodeURIComponent(l.k) + "&vkladka=plan"; }
+  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?lang=ru&k=" + encodeURIComponent(l.k) + "&vkladka=plan&staryj=1#plan"; }
   function tekIdx() {
     var h = decodeURIComponent(location.hash.replace(/^#/, ""));
     var i = listy.findIndex(function (l) { return l.id === h; });
