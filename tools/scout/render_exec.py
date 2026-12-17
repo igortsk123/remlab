@@ -192,7 +192,7 @@ def render_version(blender: str = '') -> dict:
         exp_ver = m.group(1) if m else ''
     except OSError:
         pass
-    out = {'preset': _sha(PRESET_FILE), 'render_cycles': _sha(os.path.join(PROBE, 'render_cycles.py')),
+    out = {'preset': _sha(PRESET_FILE), 'render_cycles': _sha(os.path.join(PROBE, 'render_cycles.py'), os.path.join(PROBE, 'shell_geom.py')),
            'export_scene': _sha(os.path.join(PROBE, 'export_scene.py')), 'dump': _sha(os.path.join(PROBE, 'demo_scene_dump.mjs'),
                                                                                    os.path.join(PROBE, 'demo_scene_entry.ts')),
            'scene_export': exp_ver, 'blender': os.path.basename(os.path.dirname(blender)) if blender else ''}
@@ -1623,6 +1623,7 @@ class SaladGpuExecutor(SceneExecutor):
                  'tools/scout/remlab_tmp.py': os.path.join(REPO, 'tools', 'scout', 'remlab_tmp.py'),      # импорт селфтеста flat_orient (только stdlib): test_render_bundle_guard требует везти всё, что импортируется
                  # сторож кадров (render-qa-gate-01, 18.11): render_cycles.py импортирует frame_qa всегда; правила и классы штор — данными
                  'tools/scout/cycles_probe/frame_qa.py': os.path.join(PROBE, 'frame_qa.py'),
+                 'tools/scout/cycles_probe/shell_geom.py': os.path.join(PROBE, 'shell_geom.py'),      # оболочка комнаты по контуру (T-20261217-z68-foto-kontur): render_cycles.py импортирует при комнате с shell
                  'data/flat3d/frame-qa-rules.json': os.path.join(REPO, 'data', 'flat3d', 'frame-qa-rules.json'),
                  'data/flat3d/textile.json': os.path.join(REPO, 'data', 'flat3d', 'textile.json')}
         for n in ('demo_nodes.glb', 'demo_nodes_uuids.json', 'scene-export.json', 'scene_info.json', 'dump_keys.json'):   # последние два — для сторожа кадров: снимок оплачиваемых позиций и ключи выгрузки (без них предпроверка на машине слепа)

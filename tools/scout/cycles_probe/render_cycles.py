@@ -576,8 +576,17 @@ def slab(name, x0, x1, y0, y1, z0, z1, mat):
 
 # пол — плита вниз; материал — из описания сцены (карты, тайл, тонировка), иначе ровный цвет паспорта
 fm = finish_material('floor', _room0['floor']) if EXP else principled('floor', hexrgb(M['finish']['floor']['colorHex']), rough=0.6, spec=0.3)
-slab('floor', -CORNER / 100, (W + CORNER) / 100, -(D + CORNER) / 100, CORNER / 100, -THICK / 100, 0.0, fm)
-slab('ceiling', -CORNER / 100, (W + CORNER) / 100, -(D + CORNER) / 100, CORNER / 100, H / 100, (H + THICK) / 100, ceil_mat)
+SHELL = (_room0 or {}).get('shell')      # комната с контуром (`room.poly`): пол, стены и потолок — по нему, не по W×D (T-20261217-z68-foto-kontur)
+if SHELL:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shell_geom as SG
+    for _nm, _y0, _y1, _mt in (('floor', 0.0, -SHELL['thicknessCm'], fm), ('ceiling', H, H + SHELL['thicknessCm'], ceil_mat)):
+        _v, _f = SG.floor_slab(SHELL, _y0, _y1)
+        make_obj(_nm, [b(*p) for p in _v], _f, mat=_mt, smooth=False)
+    print('оболочка по контуру:', len(SHELL['poly']), 'вершин,', len(SHELL['walls']), 'стен')
+else:
+    slab('floor', -CORNER / 100, (W + CORNER) / 100, -(D + CORNER) / 100, CORNER / 100, -THICK / 100, 0.0, fm)
+    slab('ceiling', -CORNER / 100, (W + CORNER) / 100, -(D + CORNER) / 100, CORNER / 100, H / 100, (H + THICK) / 100, ceil_mat)
 
 # стены по правилам сервера (`planner/scene.py`: wall_rects, _wall_quad) + плита наружу
 FR = {'south': ((0, 0), (1, 0), (0, 1)), 'north': ((W, D), (-1, 0), (0, -1)),
@@ -602,7 +611,26 @@ def wall_rects(length, height, cuts):
     return [r for r in out if r[1] - r[0] > 0.5 and r[3] - r[2] > 0.5]
 
 
-for wall, ((ox, oz), (dx, dz), (nx, nz)) in FR.items():
+if SHELL:
+    # стены по рёбрам контура: куски вокруг проёмов и сшитые углы считает экспорт сцены (`scene-export-shell.ts`), здесь — только плиты
+    for _nm, _pts, _f in SG.wall_slabs(SHELL, H):
+        make_obj(_nm, [b(*p) for p in _pts], _f, mat=wall_mat, smooth=False)
+    for _w in SHELL['walls']:
+        for _c in _w['cuts']:
+            if _c['kind'] in ('window', 'balcony'):
+                continue
+            _card = SG.hall_card(SHELL, _w, _c)
+            if _card is None:
+                continue
+            hall = bpy.data.materials.new('hall')
+            hall.use_nodes = True
+            hb = hall.node_tree.nodes['Principled BSDF']
+            hb.inputs['Base Color'].default_value = (*srgb2lin((0.62, 0.6, 0.57)), 1)
+            hb.inputs['Emission Color'].default_value = (*srgb2lin((0.62, 0.6, 0.57)), 1)
+            hb.inputs['Emission Strength'].default_value = 0.5
+            camera_only(make_obj('hall', [b(*p) for p in _card], [(0, 1, 2, 3)], mat=hall, smooth=False))
+
+for wall, ((ox, oz), (dx, dz), (nx, nz)) in ({} if SHELL else FR).items():
     length = W if wall in ('north', 'south') else D
     cl = [(c['u0'], c['u1'], c['bottom'], c['top']) for c in M['cuts'].get(wall, [])]
     for k, (u0, u1, v0, v1) in enumerate(wall_rects(length, H, cl)):
@@ -1229,7 +1257,7 @@ def setup_camera(cam_name):
                 if d.z < -1e-6:      # зона пола: куда луч упал бы на пол комнаты, если бы мебели не было (стена — выше, потолок — не в счёт)
                     t_ = -eye[2] / d.z
                     px_, py_ = eye[0] + d.x * t_, eye[1] + d.y * t_
-                    if 0.0 <= px_ <= W / 100.0 and -D / 100.0 <= py_ <= 0.0:
+                    if (SG.inside(SHELL['poly'], px_ * 100.0, -py_ * 100.0) if SHELL else (0.0 <= px_ <= W / 100.0 and -D / 100.0 <= py_ <= 0.0)):
                         floor_n += 1
                 hit, loc, nrm, _idx, ob, _m = sc.ray_cast(dg, Vector(eye), d, distance=100.0)
                 if not hit:
@@ -1404,7 +1432,8 @@ fill.energy = a.fill
 fill.color = kelvin_rgb(a.fill_k) if a.lamp_k > 0 else (1.0, 0.97, 0.92)    # заполнение — отражённый дневной свет, не тёплая лампа (в сетке 17.11 при 4200 К весь кадр был оранжевым)
 fo = bpy.data.objects.new('fill', fill)
 sc.collection.objects.link(fo)
-fo.location = (W / 200.0, -D / 200.0, (H - 6) / 100.0)
+_fc = SG.light_centre(SHELL['poly']) if SHELL else (W / 2.0, D / 2.0)      # у контура центр охвата может стоять в вырезе, за стенами
+fo.location = (_fc[0] / 100.0, -_fc[1] / 100.0, (H - 6) / 100.0)
 fo.rotation_euler = (0, 0, 0)
 fo.visible_camera = False
 

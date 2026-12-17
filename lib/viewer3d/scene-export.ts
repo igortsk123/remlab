@@ -15,6 +15,7 @@ import { textileRenders, type TextileShape } from "@/lib/configurator/textile";
 import { CEILING_EMISSIVE, finishPassport, tintHex } from "@/lib/viewer3d/finish-passport";
 import { RADIATOR_RULES, radiatorSpots, type RadiatorSpot } from "@/lib/viewer3d/radiator-spots";
 import { windowView } from "@/lib/viewer3d/window-views";
+import { shellOf, type ShellExport } from "@/lib/viewer3d/scene-export-shell";
 
 export const SCENE_EXPORT_VERSION = 1;
 
@@ -68,6 +69,8 @@ export interface ExportRoom {
   ceiling: { colorHex: string; emissive: number };
   skirting: { colorHex: string };
   windowView?: { id: string; url: string };
+  /** Комната с контуром (`room.poly`, не прямоугольник): стены, пол и потолок рендер строит по нему, а не по `rectCm` (T-20261217-z68-foto-kontur). Прямоугольной — поля нет. */
+  shell?: ShellExport;
 }
 
 export interface ExportMesh {
@@ -173,6 +176,7 @@ function roomOf(r: Room, sc: ResolvedScene): ExportRoom {
   const wall = surf("wall"), floor = surf("floor");
   // нет слота покрытия (комната без отделки в каталоге) — паспортный цвет без карт
   const plain = (id: string, hex: string): ExportSurface => ({ materialId: id, colorHex: hex, tintHex: hex, maps: {}, tileCm: [100, 100], roughness: 0.9, metalness: 0 });
+  const shell = shellOf(r);
   const view = r.openings.some((o) => o.kind === "window") ? windowView(r.windowView) : null;
   return {
     id: r.id,
@@ -188,6 +192,7 @@ function roomOf(r: Room, sc: ResolvedScene): ExportRoom {
     ceiling: { colorHex: fp.ceiling.colorHex, emissive: CEILING_EMISSIVE },
     skirting: { colorHex: fp.skirting.colorHex },
     ...(view ? { windowView: { id: view.id, url: view.view.url } } : {}),
+    ...(shell ? { shell } : {}),
   };
 }
 

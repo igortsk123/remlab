@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Оболочка комнаты по контуру (T-20261217-z68-foto-kontur, владелец TG 7427): грани пола, потолка и стен для Blender берутся из описания
+`rooms[0].shell` (его считает `lib/viewer3d/scene-export-shell.ts`; образец — `tests/fixtures/shell-l-room.json`, Г-образная комната 500×400 с вырезом
+200×200 и дверью на внутреннем ребре). Без bpy. Запуск: `python tools/scout/cycles_probe/test_shell_geom.py`."""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import shell_geom as SG  # noqa: E402
+
+FX = json.load(open(os.path.join(HERE, '..', '..', '..', 'tests', 'fixtures', 'shell-l-room.json'), encoding='utf-8'))
+SHELL, H = FX['shell'], FX['heightCm']
+POLY = SHELL['poly']
+BAD = []
+
+
+def ok(name, cond):
+    print(('ok   ' if cond else 'FAIL ') + name)
+    if not cond:
+        BAD.append(name)
+
+
+slabs = SG.wall_slabs(SHELL, H)
+ok('плит стен столько же, сколько кусков стен (дверь режет стену на три куска)', len(slabs) == sum(len(w['rects']) for w in SHELL['walls']) and len(slabs) == len(SHELL['walls']) + 2)
+front_in = all(SG.inside(POLY, p[0], p[2]) for _n, pts, _f in slabs for p in pts[:4])
+ok('лицо каждой плиты — внутри контура комнаты (не на углу охвата: у Г-образной нет «лишнего угла»)', front_in)
+back_out = all(not SG.inside(POLY, p[0], p[2]) for _n, pts, _f in slabs for p in pts[4:])
+ok('тыл каждой плиты — снаружи контура (плита уходит в стену, не в комнату)', back_out)
+ok('плиты не выше потолка и не ниже пола', all(0 <= p[1] <= H for _n, pts, _f in slabs for p in pts))
+ok('лицо стен ни разу не заходит в вырез (x>300, y>200): сторона выреза закрыта своими стенами',
+   all(not (p[0] > 301 and p[2] > 201) for _n, pts, _f in slabs for p in pts[:4]))
+
+for nm, y in (('floor', 0.0), ('ceiling', H)):
+    v, f = SG.floor_slab(SHELL, y, y - SHELL['thicknessCm'] if nm == 'floor' else y + SHELL['thicknessCm'])
+    n = len(SHELL['outer'])
+    ok(f'{nm}: плита по {n} вершинам контура (не 4 угла охвата), верх, низ и {n} боков', len(v) == 2 * n and len(f) == n + 2 and len(f[0]) == n)
+    ok(f'{nm}: вершина выреза (312, 212) в плите — охват не «закрашен» целиком', any(abs(p[0] - 312) < 1e-6 and abs(p[2] - 212) < 1e-6 for p in v))
+
+c = SG.light_centre(POLY)
+ok('свет — внутри комнаты и в стороне от стен, не в вырезе', SG.inside(POLY, *c) and SG._dist_edges(POLY, *c) > 90)
+
+door = next(w for w in SHELL['walls'] if w['cuts'])
+ok('вырез двери есть у ребра 3', door['edge'] == 3 and door['cuts'][0]['kind'] == 'door')
+ok('у двери у вогнутого угла «коридор» не рисуется — карточка встала бы в другой рукав комнаты', SG.hall_card(SHELL, door, door['cuts'][0]) is None)
+south = {**SHELL['walls'][0], 'cuts': []}
+card = SG.hall_card(SHELL, south, {'kind': 'door', 'u0': 200.0, 'u1': 290.0, 'bottom': 0.0, 'top': 205.0})
+ok('у двери на наружной стене «коридор» — за стеной, на 90 см', card is not None and all(abs(p[2] + 89) < 1e-6 for p in card))
+
+print('FAIL: %d' % len(BAD) if BAD else 'PASS')
+sys.exit(1 if BAD else 0)
