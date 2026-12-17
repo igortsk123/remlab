@@ -15,7 +15,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
   "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
-  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap", "trOutlineHas", "trWallReach"];
+  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap", "trOutlineHas", "trWallReach", "trWallStick"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -246,6 +246,54 @@ describe("Р4 · тяга общей стены", () => {
     // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
     for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
     expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline)");
+  });
+});
+
+describe("Z63 · прилипание стены к линии соседней (владелец TG 7124)", () => {
+  // слева A (y 0–200) и D (200–400) делит стена y=200; справа B (0–230) и E (230–400) делит стена y=230 — на 30 см ниже, уступ
+  const mk = (id: string, x: number, y: number, w: number, d: number) => ({ id, bbox: { x, y, w, d }, contour: [[x, y], [x + w, y], [x + w, y + d], [x, y + d]] });
+  const rooms = [mk("A", 0, 0, 300, 200), mk("D", 0, 200, 300, 200), mk("B", 300, 0, 300, 230), mk("E", 300, 230, 300, 170)];
+  const lim = { wall_gap_cm: 10, snap_wall_cm: 50 };
+  const wall = L.trWallFrom(rooms, { a: [0, 200], u: [1, 0], L: 300 }, 12);
+  const stick = (raw: number) => L.trWallStick(rooms, wall, raw, lim, 12);
+  it("9 см до линии соседней — встаёт ровно на неё (+30), 11 см — нет", () => {
+    expect(wall.pos).toBe(200);
+    expect(stick(21)).toMatchObject({ d: 30, pos: 230, dist: 9 });   // линия 221 → до 230 девять см
+    expect(stick(19)).toBeNull();                                    // 219 → до 230 одиннадцать см
+    expect(stick(39)).toMatchObject({ d: 30, dist: 9 });             // и с другой стороны линии
+    expect(stick(41)).toBeNull();
+  });
+  it("держится: от 21 до 39 см по пальцу стена на линии, дальше 10 см — отпускает (отрыв)", () => {
+    for (const raw of [21, 25, 30, 35, 39]) expect(stick(raw)?.d, String(raw)).toBe(30);
+    for (const raw of [0, 5, 15, 19, 41, 60]) expect(stick(raw), String(raw)).toBeNull();
+  });
+  it("после прилипания уступа нет: комнаты слева кончаются на линии 230, как справа", () => {
+    const r = L.trWallMove(rooms, [], wall, stick(22).d, { side_min_cm: 50, wall_gap_cm: 10, rect_tol: 0.03, snap_cm: 5 }, 45);
+    expect(r.ok).toBe(true);
+    const bb = Object.fromEntries(r.rooms.map((x: { id: string; bbox: { y: number; d: number } }) => [x.id, x.bbox]));
+    expect(bb.A.y + bb.A.d).toBe(230);
+    expect(bb.D.y).toBe(230);
+  });
+  it("своя прежняя линия и двойник в толщине стены не липнут: у целой стены 5 см — это 5 см", () => {
+    expect(stick(5)).toBeNull();
+    const thick = [mk("A", 0, 0, 300, 200), mk("D", 0, 206, 300, 194)];   // зазор 6 см — толщина той же стены
+    const w2 = L.trWallFrom(thick, { a: [0, 200], u: [1, 0], L: 300 }, 12);
+    expect(L.trWallStick(thick, w2, 7, lim, 12)).toBeNull();
+  });
+  it("кусок: за куском стена идёт дальше по той же линии — возврат к ней (≤ 10 см) липнет, 11 см — нет", () => {
+    const a = rooms[0]!, piece = { ...wall, lo: 100, hi: 200, piece: true, edges: wall.edges.filter((m: { room: string }) => m.room === "A") };
+    expect(a.contour.length).toBe(4);
+    expect(L.trWallStick(rooms, piece, 9, lim, 12)).toMatchObject({ d: 0, pos: 200 });
+    expect(L.trWallStick(rooms, piece, 11, lim, 12)).toBeNull();
+  });
+  it("страница: берёт пальцем (не округлением), контур главнее, подсказка — тонкая линия #B06A4A и кольцо, подпись только «ровно»", () => {
+    expect(html).toContain("trWallStick(base.rooms||[],W.wall,c[k]-W.wall.pos,");
+    expect(html).toContain("if(hit)stk=null;");
+    expect(html).toContain("data-tr-stick-line");
+    expect(html).toContain("'#B06A4A'");
+    expect(html).toContain("'data-tr-stick':'1'");
+    expect(html).toContain("W.stick?(TR_EN()?'flush':'ровно')");
+    expect(html).not.toContain("на линии стены ниже");
   });
 });
 
