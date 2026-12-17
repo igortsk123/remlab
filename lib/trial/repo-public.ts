@@ -43,6 +43,7 @@ const errOf = (r: Last, known: Set<string>) => (r.status === "failed" ? (known.h
 function rebuildOf(raw: ViewRow["rebuild"], jobStatus: string): RebuildPart {
   const r = raw ? jsonOf<Last>(raw) : null;
   if (!r) return NONE;
+  if (r.kind === "oblast") return NONE;       // «Поправить рамкой» (Z44): состояние правки показывает К4 (`trial_dorabotki`), а не общая пересборка
   if (r.kind === "listing") {
     const listing = r.status === "queued" && jobStatus !== "done" ? "accepted"
       : r.status === "queued" || r.status === "running" ? "applying" : r.status === "done" ? "done" : r.status === "failed" ? "failed" : null;

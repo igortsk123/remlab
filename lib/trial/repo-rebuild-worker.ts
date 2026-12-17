@@ -40,6 +40,9 @@ export async function exhaustRebuilds(): Promise<void> {
   await db().execute(sql`update trial_rebuilds r set status = 'failed', error_code = 'stale', ${doneSet}
     from trial_jobs j where j.id = r.job_id and r.status in ('queued', 'running') and j.status <> 'done'
       and (r.kind <> 'listing' or j.status in ('failed', 'cancelled', 'expired'))`);
+  // «Поправить рамкой» (Z44 К10): страница ушла от показанной версии (ручная правка, возврат) — результат поверх неё не нужен; воркер узнает по heartbeat
+  await db().execute(sql`update trial_rebuilds r set status = 'failed', error_code = 'stale', ${doneSet}
+    from trial_jobs j where j.id = r.job_id and r.kind = 'oblast' and r.status in ('queued', 'running') and j.bundle_version <> r.base_version`);
 }
 
 /** Пересборку раньше загрузки? Да, пока новая загрузка не ждёт или с её появления взято меньше `TRIAL_REBUILD_QUOTA` пересборок. */
@@ -52,13 +55,14 @@ export async function rebuildFirst(env = process.env): Promise<boolean> {
 
 type ClaimRow = {
   id: string; job_id: string; attempt: number; lease_token: string; lease_until: string; rooms: unknown; base_version: number;
-  kind: "furnish" | "listing" | "edit" | "reparse"; listing_text: string | null; confirm: boolean; fon: boolean; source: string | null;
+  kind: "furnish" | "listing" | "edit" | "reparse" | "oblast"; listing_text: string | null; confirm: boolean; fon: boolean; source: string | null;
+  nomer: number | null; oblasti: unknown;
 };
 type EditRow = { panel: string; src_id: string; anchor: unknown; name: string; kind: string; w_cm: number | null; d_cm: number | null; built: boolean;
   dims_ok: boolean; contour: unknown; split: unknown };
 /** Что умеет воркер: `listing` — пересборки по тексту агента (Р2-текст), `edit` — правки комнат (T-20261110-36), `reparse` — перечитать
  *  планировку по оператору (T-20261111-02; только вместе с `edit`: правки агента к ней обязательны). `true` — старая форма: listing. */
-export type RebuildSkills = boolean | { listing?: boolean; edit?: boolean; reparse?: boolean; fon?: boolean };
+export type RebuildSkills = boolean | { listing?: boolean; edit?: boolean; reparse?: boolean; fon?: boolean; oblast?: boolean };
 
 /** Правки комнат задания — воркеру, который их умеет: он накладывает их на копию `result` перед любой сборкой. ТОЛЬКО подтверждённые
  *  (T-20261111-16): строка-черновик (`confirmed_at` null) не едет ни в одну сборку, у подтверждённой с черновиком — её подтверждённые
@@ -94,6 +98,7 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
   const edit = typeof skills === "object" && skills.edit === true;
   const reparse = edit && typeof skills === "object" && skills.reparse === true;
   const fon = edit && typeof skills === "object" && skills.fon === true;        // фоновая по «Сохранить» (Ф8) — только воркеру, который её умеет
+  const oblast = typeof skills === "object" && skills.oblast === true;           // «Поправить рамкой» (Z44 К10) — независимо от `edit`
   await exhaustRebuilds();
   const token = randomToken(24);
   const [r] = await rows<ClaimRow>(sql`update trial_rebuilds r set status = 'running', attempt = r.attempt + 1, lease_token = ${token},
@@ -103,11 +108,13 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
         else r.base_version end
     where r.id = (select x.id from trial_rebuilds x join trial_jobs j on j.id = x.job_id
       where (x.status = 'queued' or (x.status = 'running' and x.lease_until < now())) and x.attempt < x.max_attempts and j.status = 'done'
-        and (x.kind = 'furnish' or (x.kind = 'listing' and ${listing}) or (x.kind = 'edit' and ${edit} and (${fon} or not coalesce((x.progress->>'fon')::boolean, false))) or (x.kind = 'reparse' and ${reparse}))
+        and (x.kind = 'furnish' or (x.kind = 'listing' and ${listing}) or (x.kind = 'edit' and ${edit} and (${fon} or not coalesce((x.progress->>'fon')::boolean, false))) or (x.kind = 'reparse' and ${reparse})
+          or (x.kind = 'oblast' and ${oblast} and j.bundle_version = x.base_version))
       order by x.created_at, x.id for update of x skip locked limit 1)
     returning r.id, r.job_id, r.attempt, r.lease_token, ${iso(sql`r.lease_until`)} as lease_until, r.rooms, r.base_version, r.kind,
       r.listing_text, coalesce((r.progress->>'confirm')::boolean, false) as confirm, coalesce((r.progress->>'fon')::boolean, false) as fon,
-      r.progress->>'source' as source`);
+      r.progress->>'source' as source,
+      (select d.nomer from trial_dorabotki d where d.rebuild_id = r.id) as nomer, (select d.oblasti from trial_dorabotki d where d.rebuild_id = r.id) as oblasti`);
   if (!r) return null;
   // фоновый «Сохранить» (Ф8): воркер получает правки вместе с черновиками самые свежие на момент взятия («последний побеждает»); их подпись — в ход строки (по ней «Подтвердить» узнаёт, что версия уже собрана)
   const fonEdits = edit && r.kind === "edit" && r.fon ? await loadEdits(async <T>(s: SQL) => rows<T>(s), r.job_id, true) : null;
@@ -127,6 +134,7 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
     ...(r.kind === "reparse" ? { draftEdits: await editsOf(r.job_id, true), draftOpeningEdits: await openingEditsOf(r.job_id, true) } : {}),
     ...(r.kind === "edit" && r.confirm ? { confirm: true } : {}),
     ...(fonEdits ? { fon: true } : {}),
+    ...(r.kind === "oblast" && r.nomer !== null ? { oblast: { nomer: r.nomer, oblasti: jsonOf(r.oblasti), bazaVersion: r.base_version } } : {}),
   };
 }
 
@@ -135,7 +143,7 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
 export async function leasedRebuildInput(f: TrialRebuildLease): Promise<{ name: string | null; mime: string } | undefined> {
   const [r] = await rows<{ input_path: string | null; input_mime: string }>(sql`select j.input_path, j.input_mime
     from trial_rebuilds r join trial_jobs j on j.id = r.job_id
-    where r.id = ${f.id} and r.kind in ('listing', 'reparse') and r.status = 'running' and r.attempt = ${f.attempt}
+    where r.id = ${f.id} and r.kind in ('listing', 'reparse', 'oblast') and r.status = 'running' and r.attempt = ${f.attempt}
       and r.lease_token = ${f.leaseToken} and r.lease_until > now()`);
   return r ? { name: r.input_path, mime: r.input_mime } : undefined;
 }
@@ -144,7 +152,7 @@ export async function leasedRebuildInput(f: TrialRebuildLease): Promise<{ name: 
  *  правка не коснулась, переносятся из неё). undefined — аренды нет; `text: null` — файла версии нет (воркер считает всё заново). */
 export async function leasedRebuildBase(f: TrialRebuildLease, dir = trialDir()): Promise<{ version: number; text: string | null } | undefined> {
   const [r] = await rows<{ job_id: string; base_version: number }>(sql`select r.job_id, r.base_version from trial_rebuilds r
-    where r.id = ${f.id} and r.kind = 'edit' and r.status = 'running' and r.attempt = ${f.attempt}
+    where r.id = ${f.id} and r.kind in ('edit', 'oblast') and r.status = 'running' and r.attempt = ${f.attempt}
       and r.lease_token = ${f.leaseToken} and r.lease_until > now()`);
   return r ? { version: r.base_version, text: await readBundle(dir, r.job_id, r.base_version) } : undefined;
 }
@@ -178,7 +186,7 @@ export async function publishRebuild(
     const [cur] = await ex<{ job_id: string; base_version: number; rooms: unknown; kind: string; confirm: boolean; fon: boolean; sig: string | null }>(sql`select job_id,
         base_version, rooms, kind, coalesce((progress->>'confirm')::boolean, false) as confirm, coalesce((progress->>'fon')::boolean, false) as fon,
         progress->>'edits_sig' as sig from trial_rebuilds where ${fenceR(f)} for update`);
-    if (cur && ((result && cur.kind !== "listing" && cur.kind !== "reparse") || (map && cur.kind !== "reparse"))) return "result_unexpected";
+    if (cur && ((result && cur.kind !== "listing" && cur.kind !== "reparse") || (map && cur.kind !== "reparse") || cur.kind === "oblast")) return "result_unexpected";   // `oblast` — только `publishOblast`
     if (!cur || cur.job_id !== f.jobId) {
       const [again] = await ex<{ result_version: number }>(sql`select result_version from trial_rebuilds where id = ${f.id}
           and job_id = ${f.jobId} and status = 'done' and attempt = ${f.attempt} and lease_token = ${f.leaseToken} and bundle_hash = ${hash}`);
@@ -237,14 +245,16 @@ export async function failRebuild(f: TrialRebuildFailIn): Promise<"queued" | "fa
       { attempt: number; max_attempts: number }[];
     const cur = got[0];
     if (!cur) return "lease_lost";
-    const refund = f.code === "waiting_capacity";
+    // `pozzhe` («Поправить рамкой», окно подписки занято): до модели не дошло — попытка возвращается; снова в очередь только если воркер так сказал (`retryable`),
+    // иначе правка заканчивается сбоем `pozzhe` (страница «можно повторить», правка не потрачена, К4)
+    const refund = f.code === "waiting_capacity" || f.code === "pozzhe";
     const attempt = refund ? cur.attempt - 1 : cur.attempt;
-    const requeue = (refund || f.retryable) && attempt < cur.max_attempts;
+    const requeue = (f.code === "pozzhe" ? f.retryable : refund || f.retryable) && attempt < cur.max_attempts;
     const detail = f.detail?.slice(0, 2000) ?? null;
     await tx.execute(requeue
       ? sql`update trial_rebuilds set status = 'queued', attempt = ${attempt}, lease_token = null, lease_until = null,
           error_detail = ${detail} where id = ${f.id}`
-      : sql`update trial_rebuilds set status = 'failed', error_code = ${refund ? "timeout" : f.code}, error_detail = ${detail}, ${doneSet}
+      : sql`update trial_rebuilds set status = 'failed', error_code = ${f.code === "waiting_capacity" ? "timeout" : f.code}, error_detail = ${detail}, ${doneSet}
           where id = ${f.id}`);
     return requeue ? "queued" : "failed";
   });

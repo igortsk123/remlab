@@ -6,6 +6,7 @@
 import { z } from "zod";
 import PLAN_EDITOR from "@/tools/scout/rules/plan-editor.json";
 import type { TrialDorabotkaStatus } from "@/contracts/trial-dorabotka";
+import { OBLAST_FAIL_CODES, type TrialOblastClaim } from "@/contracts/trial-dorabotka-worker";
 
 export const trialStatus = z.enum(["queued", "running", "done", "failed", "cancelled", "expired"]);
 /** `verify` / `redraw` — второй проход «Claude рисует план заново» (T-20261205-27, владелец TG 5492): «Проверяю» (место и стены) и «Не получилось. Рисую 3D повторно»; пока код выключен, воркер их не ставит. */
@@ -163,6 +164,7 @@ export type TrialRenderIn = z.infer<typeof trialRenderIn>;
 export const trialRebuildFailCode = z.enum([
   "stale", "timeout", "pipeline_error", "internal", "waiting_capacity", "nothing_to_furnish", "source_gone", "no_match",
   "cache_miss", "edits_conflict", "regress",
+  ...OBLAST_FAIL_CODES,   // только `oblast` («Поправить рамкой», Z44 К10)
 ]);
 
 // ── «Размеры своими словами» (план agent-trial-08, Р2-текст; `db/init/025-trial-listing-text.sql`) ─────────────────
@@ -589,6 +591,8 @@ export const trialClaimIn = z.object({
   reparse: z.boolean().optional(),
   /** true — воркер умеет ФОНОВУЮ пересборку по «Сохранить» (`fon` в ответе, Z30 Ф8): без этого такие строки `edit` ему не отдаются (старый воркер собрал бы версию без мебели). */
   fon: z.boolean().optional(),
+  /** true — воркер умеет «Поправить рамкой» (`kind: "oblast"`, Z44 К10); без этого такие строки ему не отдаются. Независимо от `edit`. */
+  oblast: z.boolean().optional(),
 });
 /** Аренда пересборки: `id` — id строки `trial_rebuilds` (не задания). */
 export const trialRebuildLeaseIn = z.object({ ...lease, spentUsd: spent, progress: trialRebuildProgressIn.optional() });
@@ -604,7 +608,9 @@ export type TrialRebuildClaimed = {
   id: string; jobId: string; attempt: number; leaseToken: string; leaseUntil: string; rooms: string[]; baseVersion: number;
   result: unknown;
   /** `listing` — пересборка по тексту агента: `listingText` — его текст (только воркеру), `baseVersion` — версия данных на момент claim. */
-  kind: "furnish" | "listing" | "edit" | "reparse"; listingText?: string; inputMime?: string;
+  kind: "furnish" | "listing" | "edit" | "reparse" | "oblast"; listingText?: string; inputMime?: string;
+  /** `oblast` (Z44 К10): номер правки, рамки и версия, поверх которой правим; `baseVersion` не подменяется текущей — она та, что показана человеку. */
+  oblast?: TrialOblastClaim;
   /** `listing` от человека («Спросить площади», try-ploshchadi-01): `listingText` — JSON чисел человека, не текст агента. */
   listingSource?: "person";
   /** `reparse` (оператор, T-20261111-02): `listingText` — ИСХОДНЫЙ текст объявления задания (может быть пустым), `bundle` — точные байты

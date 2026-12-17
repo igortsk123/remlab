@@ -2,6 +2,7 @@
 // падает при загрузке. Форма — схема; связи между полями — `bundleProblem` (бизнес-правила не в Zod). Остальные поля проходят как есть.
 
 import { z } from "zod";
+import { oblastPublishFields } from "@/contracts/trial-dorabotka-worker";
 
 const num = z.number().finite();
 const wall = z.enum(["north", "south", "east", "west"]);
@@ -152,6 +153,7 @@ const reparseOpenings = z.array(z.object({
 })).max(200);
 export const trialRebuildPublishIn = z.object({
   ...lease, jobId: z.string().regex(/^[A-Za-z0-9_-]{22}$/), bundle: z.string().min(2), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  ...oblastPublishFields,   // `oblast` (Z44 К10): plan версии и заметки слияния
   spentUsd: z.number().nonnegative().max(100).optional(), result: z.unknown().optional(),
   /** Замеры стадий конвейера, с (`conveyor.py:timings`): хранятся в `trial_rebuilds.progress.timings` — по ним оценка следующих (T-20261111-16). */
   timings: z.record(z.string().max(40), z.number().nonnegative().max(86_400)).refine((t) => Object.keys(t).length <= 30).optional(),
