@@ -1,8 +1,8 @@
 "use client";
 
 // Геометрия задания опубликована (план agent-trial-08: серый тур снят, итог пробы — `/try/<id>/tour/`, страница `/demo` под
-// загруженный план): карточка ожидания со всеми галочками, «Открываем тур…», и через пару секунд — переход в тур на том же
-// языке. Кнопка — для тех, кто не хочет ждать, и на случай, если переход не случился. Сводку (сколько комнат, подтверждён ли
+// загруженный план): как только задание готово, страница сразу переходит в тур на том же языке (экрана «3D готово» нет,
+// TG 6643), пока идёт переход — карточка хода. Кнопка появляется лишь как запасная, если переход не случился за 2,5 с. Сводку (сколько комнат, подтверждён ли
 // масштаб) берём из результата (`app/api/trial/[id]/result/route.ts`, та же Zod-схема, что у прода); не загрузился —
 // переходу это не мешает, тур покажет своё.
 
@@ -69,22 +69,28 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const ask = asked || canAsk || plated;
   // «Служебный режим» включён и кнопка на экране (директор router 30.11, ответ на ❓ про окно 2,5 с) — сам в тур не уводим: кнопка видна и нажимается, переход руками
   const hold = sluzhebnyVisible(job.reader, o);
+  // Готово → переходим сразу, экрана «3D готово» нет (владелец 17.12, TG 6641/6643): пока идёт переход, остаётся карточка хода.
+  // Исключение — задание с вопросом о площадях: пока сводка не пришла, неизвестно, нужна ли плашка, — ждём её (но не дольше OPEN_TOUR_DELAY_MS).
+  const waitSum = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !sum;
+  const [late, setLate] = useState(false);
   useEffect(() => {
     if (ask || hold) return;
-    const go = setTimeout(() => window.location.replace(href), OPEN_TOUR_DELAY_MS);
-    return () => clearTimeout(go);
-  }, [href, ask, hold]);
+    const go = setTimeout(() => window.location.replace(href), waitSum ? OPEN_TOUR_DELAY_MS : 0);
+    const spare = setTimeout(() => setLate(true), OPEN_TOUR_DELAY_MS);
+    return () => { clearTimeout(go); clearTimeout(spare); };
+  }, [href, ask, hold, waitSum]);
+  const opening = !ask && !hold && !late; // переход идёт: ни «3D готово», ни кнопки, ни «Открываем…»
 
   const worked = workSec ?? job.elapsedSec;
   const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
   return (
-    <WaitCard text={t.wait} title={t.done.title} heading testId="trial-done" timer={timer(worked)} progress={1} note={note} steps={steps}>
+    <WaitCard text={t.wait} title={opening ? undefined : t.done.title} heading testId="trial-done" timer={timer(worked)} progress={1} note={note} steps={steps}>
       {!ask && sum && !sum.scaleOk ? <p className={s.warn}><b>{t.done.scaleTitle}</b> {t.done.scaleText}</p> : null}
       {!ask && sum?.scaleArea ? <p className={s.note} data-testid="trial-scale-area">{t.done.scaleArea}</p> : null}
       {!ask && sum?.dev ? <p className={s.note} data-testid="trial-deviation">{sum.dev}</p> : null}
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
-        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : hold ? null : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
-      <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>
+        : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : hold || opening ? null : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
+      {opening ? null : <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>}
       {hold ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
     </WaitCard>
   );

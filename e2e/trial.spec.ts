@@ -116,12 +116,9 @@ test("загрузка → задание в базе → шаги → гото�
 
   await publish(request, lease, "pending", "listing"); // масштаб подтверждён — окошка размеров нет, переход сам
   await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
-  const done = page.getByTestId("trial-done");
-  await expect(done.getByRole("heading", { name: "Your 3D is ready" })).toBeVisible({ timeout: 10_000 });
-  await expect(stepState(page, "3D ready")).toHaveAttribute("data-state", "done");
-  await expect(done.getByRole("link", { name: "View floor plan" })).toHaveAttribute("href", tourHrefRe(id, "en"));
-  await expect(done.getByText(/rooms$/)).toBeVisible(); // сводка из результата: «Ready in м:сс · N rooms»
   await expect(page.getByText("Scale not verified.")).toHaveCount(0);
+  await expect(page.getByText("Your 3D is ready")).toHaveCount(0); // экрана «3D готово» нет (TG 6643): сразу переход
+  await expect(page.getByRole("link", { name: "View floor plan" })).toHaveCount(0); // кнопка — только запасная, через 2,5 с
   await expect(page.getByTestId("grey-tour")).toHaveCount(0); // серого тура больше нет
   await page.waitForURL(tourUrl(id, "en"), { timeout: 10_000 }); // сам, без нажатия
   await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached(); // тур открылся (внутри оболочки нового дизайна): закреплённая копия витрины (заглушка DEMO_DIR)
