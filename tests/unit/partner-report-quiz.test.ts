@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { livePart, pageCounterKind } from "@/contracts/analytics";
-import { QUIZ_CHILD_RU, QUIZ_COLOUR_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU } from "@/contracts/quiz";
+import { QUIZ_CHILD_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU } from "@/contracts/quiz";
 import { buildQuiz, quizPart } from "@/modules/partner-report/quiz";
 import { buildReport, type ReportInput } from "@/modules/partner-report/report";
 
@@ -42,9 +42,9 @@ const c = (kind: string, n: number, apartmentId = "flat215", day = "2026-10-20")
 const withQuiz = (counters: ReportInput["counters"], over: Partial<ReportInput> = {}): ReportInput => ({ ...noQuiz, counters: [...noQuiz.counters, ...counters], ...over });
 
 describe("блок «Знакомство»", () => {
-  it("все 44 счётчика опроса из словаря `pageCounterKind` узнаются блоком, прочие — нет", () => {
+  it("все 40 счётчиков опроса из словаря `pageCounterKind` узнаются блоком, прочие — нет", () => {
     const quiz = pageCounterKind.options.filter((k) => quizPart(k));
-    expect(quiz).toHaveLength(44);   // 38 + шаг спальни `quiz_bedroom:<стиль>` (опрос по комнатам, home-mix-01)
+    expect(quiz).toHaveLength(40);   // 34 + шаг спальни `quiz_bedroom:<стиль>` (опрос по комнатам, home-mix-01)
     // служебные счётчики живой 3D (`live_*`, T-20261112-112/2) — не опрос и не «заходы»: отчёт их пропускает (`livePart`)
     expect(pageCounterKind.options.filter((k) => !quizPart(k) && !livePart(k))).toEqual(OLD_KINDS);
     for (const k of ["quiz_photo:pink", "quiz_child:5", "quiz_kids:4", "quiz_household:", "quiz_x:loft", "quiz"]) expect(quizPart(k)).toBeNull();
@@ -52,7 +52,7 @@ describe("блок «Знакомство»", () => {
 
   it("у каждого значения ответа есть русская подпись словаря", () => {
     const dict: Record<string, Record<string, string>> = { photo: QUIZ_STYLE_RU, bedroom: QUIZ_STYLE_RU, result: QUIZ_STYLE_RU, chosen: QUIZ_STYLE_RU,
-      household: QUIZ_HOUSEHOLD_RU, child: QUIZ_CHILD_RU, kids: QUIZ_KIDS_RU, colour: QUIZ_COLOUR_RU };
+      household: QUIZ_HOUSEHOLD_RU, child: QUIZ_CHILD_RU, kids: QUIZ_KIDS_RU };
     for (const k of pageCounterKind.options) {
       const p = quizPart(k);
       if (p && "group" in p) expect(dict[p.group]![p.id], k).toBeTruthy();

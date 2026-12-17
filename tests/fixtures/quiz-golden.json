@@ -75,57 +75,6 @@
    ]
   },
   {
-   "id": "photo-and-colour-agree",
-   "why": "фото и цвет согласны (минимализм + графит): к нему лофт и современный — самые «графитовые» после него",
-   "answers": {
-    "photos": [
-     "minimal"
-    ],
-    "colours": [
-     "cool"
-    ]
-   },
-   "expect": [
-    "minimal",
-    "loft",
-    "modern"
-   ]
-  },
-  {
-   "id": "photo-light",
-   "why": "джапанди + светлые: к нему современный (35 % светлых) и сканди",
-   "answers": {
-    "photos": [
-     "japandi"
-    ],
-    "colours": [
-     "light"
-    ]
-   },
-   "expect": [
-    "japandi",
-    "modern",
-    "scandi"
-   ]
-  },
-  {
-   "id": "photo-vs-colour",
-   "why": "фото джапанди, но цвет «графит»: цвет перевешивает похожесть — лофт и минимализм, а не сканди",
-   "answers": {
-    "photos": [
-     "japandi"
-    ],
-    "colours": [
-     "cool"
-    ]
-   },
-   "expect": [
-    "japandi",
-    "loft",
-    "minimal"
-   ]
-  },
-  {
    "id": "two-photos",
    "why": "2 фото (сканди + лофт): оба в тройке, третий — ближайший к любому из них (минимализм к лофту 0,89)",
    "answers": {
@@ -138,86 +87,6 @@
     "scandi",
     "loft",
     "minimal"
-   ]
-  },
-  {
-   "id": "two-photos-colour",
-   "why": "2 фото + тёплые: оба выбранных (порядок — по доле тёплых), третий — сканди (34 % тёплых, близок к джапанди)",
-   "answers": {
-    "photos": [
-     "minimal",
-     "japandi"
-    ],
-    "colours": [
-     "warm"
-    ]
-   },
-   "expect": [
-    "japandi",
-    "minimal",
-    "scandi"
-   ]
-  },
-  {
-   "id": "two-photos-two-colours",
-   "why": "2 фото + 2 цвета: выбранные всегда в тройке (вес фото 10 > цвет 3 + похожесть 2)",
-   "answers": {
-    "photos": [
-     "loft",
-     "minimal"
-    ],
-    "colours": [
-     "cool",
-     "accent"
-    ]
-   },
-   "expect": [
-    "loft",
-    "minimal",
-    "modern"
-   ]
-  },
-  {
-   "id": "only-colour-cool",
-   "why": "фото не выбрано, только «графит»: стили по доле графитовых предметов",
-   "answers": {
-    "colours": [
-     "cool"
-    ]
-   },
-   "expect": [
-    "loft",
-    "minimal",
-    "modern"
-   ]
-  },
-  {
-   "id": "only-colours-light-warm",
-   "why": "только два цвета: среднее долей светлых и тёплых",
-   "answers": {
-    "colours": [
-     "light",
-     "warm"
-    ]
-   },
-   "expect": [
-    "japandi",
-    "modern",
-    "scandi"
-   ]
-  },
-  {
-   "id": "only-colour-accent",
-   "why": "только «яркие»: бирюзовые шторы и цветные подушки — сканди и джапанди; третий лофт (оранжевая подушка, 4,3 % против 4,1 % у современного — почти ничья)",
-   "answers": {
-    "colours": [
-     "accent"
-    ]
-   },
-   "expect": [
-    "scandi",
-    "japandi",
-    "loft"
    ]
   },
   {
@@ -326,45 +195,6 @@
    "expect": [
     "loft",
     "scandi"
-   ]
-  },
-  {
-   "id": "tie",
-   "why": "ничья (палитры одинаковы): порядок вкладок главной",
-   "answers": {
-    "colours": [
-     "light"
-    ]
-   },
-   "available": [
-    "modern",
-    "scandi",
-    "japandi"
-   ],
-   "styleColours": {
-    "modern": {
-     "light": 0.25,
-     "warm": 0.25,
-     "cool": 0.25,
-     "accent": 0.25
-    },
-    "scandi": {
-     "light": 0.25,
-     "warm": 0.25,
-     "cool": 0.25,
-     "accent": 0.25
-    },
-    "japandi": {
-     "light": 0.25,
-     "warm": 0.25,
-     "cool": 0.25,
-     "accent": 0.25
-    }
-   },
-   "expect": [
-    "modern",
-    "scandi",
-    "japandi"
    ]
   },
   {

@@ -21,9 +21,9 @@ const rule = JSON.parse(readFileSync("tools/scout/rules/quiz.json", "utf8")) as 
 const golden = JSON.parse(readFileSync("tests/fixtures/quiz-golden.json", "utf8")) as Golden;
 
 describe("quizPick — эталоны «ответы → 3 стиля»", () => {
-  it("эталоны сняты с этой версии правила; их 15–20, у каждого причина", () => {
+  it("эталоны сняты с этой версии правила; их 10–20, у каждого причина", () => {
     expect(golden.rule).toBe(rule.version);
-    expect(golden.cases.length).toBeGreaterThanOrEqual(15);
+    expect(golden.cases.length).toBeGreaterThanOrEqual(10);
     expect(golden.cases.length).toBeLessThanOrEqual(20);
     golden.cases.forEach((c) => expect(c.why.length, c.id).toBeGreaterThan(10));
   });
@@ -35,34 +35,26 @@ describe("quizPick — эталоны «ответы → 3 стиля»", () => 
   }
 
   it("всегда разные стили, только из доступных, ровно min(3, доступно)", () => {
-    const av = golden.available, [a0, a1] = av as [string, string], [f0, f1, , f3] = rule.palettes.families as [string, string, string, string];
-    for (const p of [[], ...av.map((a) => [a]), [a0, a1]]) for (const col of [[], [f0], [f1, f3]]) {
-      const r = page.quizPick(rule, { photos: p, colours: col }, av, golden.styleColours);
+    const av = golden.available, [a0, a1] = av as [string, string];
+    for (const p of [[], ...av.map((a) => [a]), [a0, a1]]) {
+      const r = page.quizPick(rule, { photos: p }, av, golden.styleColours);
       expect(new Set(r).size).toBe(3);
       r.forEach((id) => expect(av).toContain(id));
       p.forEach((id) => expect(r).toContain(id));      // выбранное на фото всегда в тройке
     }
   });
 
-  it("больше двух фото и незнакомый цвет — не ломают подбор", () => {
+  it("больше двух фото не ломают подбор; ответ про цвета (его больше нет) на подбор не влияет", () => {
     const av = golden.available, sc = golden.styleColours, [a0, a1, a2] = av as [string, string, string];
     expect(page.quizPick(rule, { photos: [a0, a1, a2] }, av, sc).slice(0, 2).sort()).toEqual([a0, a1].sort());
-    expect(page.quizPick(rule, { colours: ["pink"] }, av, sc)).toEqual(av.slice(0, 3));
+    expect(page.quizPick({ ...rule }, { colours: ["cool"] } as never, av, sc)).toEqual(av.slice(0, 3));
   });
 
-  // экран цветов выключен флагом правила (владелец TG 492, T-20261107-49/1): страница шлёт в подбор `colours: []` —
-  // итог не пустой, 3 разных стиля, ответы фото в тройке; без ответов вовсе — первые три по порядку вкладок
-  it("без вопроса цветов (`colours.enabled:false`) подбор работает: вклад цвета 0, итог не пустой", () => {
-    const q = (rule as unknown as { questions: { id: string; enabled?: boolean }[] }).questions.find((x) => x.id === "colours");
-    expect(q?.enabled).toBe(false);
-    const av = golden.available, sc = golden.styleColours, [a0, a1] = av as [string, string];
-    for (const p of [[], [a0], [a1, a0]]) {
-      const r = page.quizPick(rule, { photos: p, colours: [] }, av, sc);
-      expect(r).toEqual(page.quizPick(rule, { photos: p }, av, sc));
-      expect(new Set(r).size).toBe(3);
-      p.forEach((id) => expect(r).toContain(id));
-    }
-    expect(page.quizPick(rule, { colours: [] }, av, sc)).toEqual(av.slice(0, 3));
+  // вопроса цветов в правиле нет (владелец TG 492; код убран 17.12, ❓14)
+  it("в правиле нет вопроса цветов и веса цвета", () => {
+    const r = rule as unknown as { questions: { id: string }[]; weights: Record<string, unknown> };
+    expect(r.questions.some((x) => x.id === "colours")).toBe(false);
+    expect("colour" in r.weights).toBe(false);
   });
 });
 

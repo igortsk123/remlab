@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 
-import { quizChildAge, quizColour, quizHousehold, quizKids, quizStyle } from "@/contracts/quiz";
+import { quizChildAge, quizHousehold, quizKids, quizStyle } from "@/contracts/quiz";
 
 // Живая 3D: причина выключения (`flat215-demo/index.html:liveWhyKey`), потерь за 2 мин (0…3), режим окна и заказ фото (`liveEvTail`)
 export const liveWhy = z.enum(["lost", "slow", "soft", "webgl", "error"]);
@@ -36,7 +36,6 @@ export const pageCounterKind = z.enum([
   ...quizHousehold.options.map((h) => `quiz_household:${h}` as const),
   ...quizChildAge.options.map((a) => `quiz_child:${a}` as const),
   ...quizKids.options.map((k) => `quiz_kids:${k}` as const), // сколько детей (T-20261106-94)
-  ...quizColour.options.map((c) => `quiz_colour:${c}` as const),
   // Живая 3D (T-20261112-112/2, iPhone владельца TG 1280): потеря видеоконтекста, причина выключения (сколько потерь за 2 мин),
   // режим «Фото»/«3D», шёл ли заказ фото; восстановление после потери. Служебное — в отчёт застройщика не идёт (`livePart`)
   ...liveTail.map((t) => `live_lost:${t}` as const),

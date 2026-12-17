@@ -2,7 +2,7 @@
 // поэтому имя клиента в тексте не нужно и у нас не хранится. Для ссылок со страницы менеджера
 // (без исходного сообщения) — короткий номер ссылки: заметку менеджер держит у себя в браузере.
 
-import { QUIZ_CHILD_RU, QUIZ_COLOUR_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU, quizRoomRu, type QuizStyle } from "@/contracts/quiz";
+import { QUIZ_CHILD_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU, quizRoomRu, type QuizStyle } from "@/contracts/quiz";
 import type { AlternativeReason, BuyerEvent } from "@/contracts/send";
 import type { Send, SendEventRow } from "@/modules/sends/types";
 
@@ -76,7 +76,6 @@ export function quizText(send: Send, ev: BuyerEvent): string {
     ev.picked?.length ? `понравились ${ev.picked.map(q).join(", ")}` : null,
     ev.pickedBedroom?.length ? `спальни — ${ev.pickedBedroom.map(q).join(", ")}` : null,
     ev.household?.length ? `живут: ${ev.household.map((h) => QUIZ_HOUSEHOLD_RU[h] + (h === "child" ? ages : "")).join(", ")}` : null,
-    ev.colours?.length ? `цвета: ${ev.colours.map((c) => QUIZ_COLOUR_RU[c]).join(", ")}` : null,
   ].filter(Boolean);
   const shown = ev.result?.length ? ` Показали: ${ev.result.map((id) => QUIZ_STYLE_RU[id]).join(", ")}` : "";
   const chosen = ev.chosen ? `${shown ? " — в" : " В"}ыбрал ${q(ev.chosen)}` : "";

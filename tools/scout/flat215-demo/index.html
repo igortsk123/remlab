@@ -1124,10 +1124,6 @@ html.pg-wait.pg-en body::after{content:'Loading the sheet…'}
 .qz-kid-p .qz-lbl{margin:0 0 -4px}
 @media (prefers-reduced-motion:no-preference){.qz-kid-in{animation:qzKidIn .26s ease-out both}}
 @keyframes qzKidIn{from{max-height:0;opacity:0}to{max-height:420px;opacity:1}}
-.qz-cols{display:flex;flex-direction:column;gap:8px}.qz-cols .qz-opt{width:100%;min-height:52px}
-.qz-dots{display:inline-flex;gap:5px;flex:0 0 auto}.qz-dots i{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
-.qz-cols .qz-opt .qz-ol{flex:1 1 auto;text-align:left}
-.qz-cols .qz-opt{position:relative}.qz-cols .qz-opt .qz-tick{position:absolute;top:-6px;right:-6px}   /* галочка цвета — на углу, как у фото: выбранная жирная строка не переносится на 375 (T-94/2) */
 .qz-nav{display:flex;gap:8px;margin-top:2px}.qz-nav .btn{min-height:48px;font-weight:600;font-size:16px}
 .qz-nav .qz-back{flex:0 0 auto;min-width:96px;background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
 .qz-nav .qz-next{flex:1 1 auto}.qz-nav .qz-next:disabled{opacity:.45;cursor:default}
@@ -15206,17 +15202,15 @@ function quizStyleColours(v, pal){
 }
 // похожесть палитр двух стилей: 1 − половина расстояния L1 (0 — ничего общего, 1 — одинаковые)
 function quizSim(a, b, fams){ let s=0; fams.forEach(f=>{s+=Math.abs((a[f]||0)-(b[f]||0));}); return 1-s/2; }
-// ПОДБОР ТРЁХ СТИЛЕЙ. answers = {photos:[styleId], colours:[fam], household:[…] (на стиль не влияет)}; available — опубликованные стили
+// ПОДБОР ТРЁХ СТИЛЕЙ. answers = {photos:[styleId], household:[…] (на стиль не влияет)}; available — опубликованные стили
 // в порядке вкладок главной; styleColours — {styleId: доли семейств} (quizStyleColours по варианту гостиной стиля). Возврат — styleId[].
 function quizPick(rule, answers, available, styleColours){
   const W=rule.weights, fams=rule.palettes.families, n=rule.pick.count;
   const av=(available||[]).filter((id,i,a)=>a.indexOf(id)===i);
   const photos=((answers&&answers.photos)||[]).filter(id=>av.includes(id)).slice(0,2);
-  const cols=((answers&&answers.colours)||[]).filter(f=>fams.includes(f)).slice(0,2);
   const pc=id=>styleColours[id]||{};
   const score=id=>{
     let s=photos.includes(id)?W.photo:0;
-    if(cols.length)s+=W.colour*cols.reduce((a,f)=>a+(pc(id)[f]||0),0)/cols.length;
     if(photos.length&&!photos.includes(id))s+=W.near*Math.max(...photos.map(p=>quizSim(pc(id),pc(p),fams)));
     return s;
   };
@@ -15233,7 +15227,7 @@ function quizPick(rule, answers, available, styleColours){
   var KINDS={living:['living'], bedroom:['bedroom']};
   // пары до пересборки витрины: в данных прежнее правило без `style_pairs` — те же пары, что в `rules/quiz.json` (TG 411)
   var PAIRS0=[['loft','scandi'],['minimal','neoclassic'],['japandi','modern']];
-  var fresh=function(){return {sp:[], bp:[], household:[], ages:[], kids:'', colours:[]};};
+  var fresh=function(){return {sp:[], bp:[], household:[], ages:[], kids:''};};
   var Q={open:false, step:'hello', a:fresh(), decided:false, at:0, pick:[]};
   window.__quiz=Q;
   if(typeof PAGE_LAYERS!=='undefined')PAGE_LAYERS.push(['qzBox','on']);
@@ -15291,10 +15285,6 @@ function quizPick(rule, answers, available, styleColours){
     }).filter(Boolean);
   }
   function roomPhotos(st){return roomStyles(st).filter(function(s){return s.real&&s.img;});}
-  // ВОПРОС ЦВЕТОВ (владелец TG 492, T-49): `enabled:false` в правиле — вопроса нет, в подбор (вклад цвета 0) и события цвета не идут;
-  // код подбора по цвету цел — экран возвращается правкой `rules/quiz.json`
-  function colOn(){var q=question('colours'); return !!q&&q.enabled!==false;}
-  function cols(){return colOn()?Q.a.colours:[];}
   function hasKid(){var q=question('household'), kid=((q&&q.options)||[]).filter(function(o){return o.ages;})[0]; return !!kid&&Q.a.household.indexOf(kid.id)>=0;}
   // ПАРЫ ЭКРАНОВ: `style_pairs` правила (нет — `PAIRS0`), первые 2 с фото нейросети у обоих стилей (`quizPairs`, блок HOMEMIX). До реестра
   // кадров — по наличию варианта комнаты (плитки-заглушки без нажатия), после — по фото. Комната: стиль — гостиная, спальня — спальня
@@ -15320,7 +15310,7 @@ function quizPick(rule, answers, available, styleColours){
     var r=rule(), st=styles(), sc={}, ph=roomPhotos('living');
     Q._pickReady=shotsReady();
     st.forEach(function(s){sc[s.id]=s.v?quizStyleColours(s.v,r.palettes):{};});
-    var lv=liked('sp'), out=quizPick(r,{photos:lv, colours:cols(), household:Q.a.household}, (ph.length?ph:st).map(function(s){return s.id;}), sc);
+    var lv=liked('sp'), out=quizPick(r,{photos:lv, household:Q.a.household}, (ph.length?ph:st).map(function(s){return s.id;}), sc);
     // ответы экранов стиля — первыми и В ПОРЯДКЕ ЭКРАНОВ (TG 413: экран 1 — гостиная): первая карточка итога и «Выбрать» по умолчанию —
     // ответ экрана 1, а не тот, кого подбор по цветам поставил выше
     var mine=lv.filter(function(id){return out.indexOf(id)>=0;});
@@ -15405,14 +15395,9 @@ function quizPick(rule, answers, available, styleColours){
     // блок «сколько и возраст» — СРАЗУ за плашкой «С детьми», в том же ряду плашек на всю ширину (владелец, голос TG 520, T-20261107-64):
     // следующие плашки переносятся под него, порядок в правиле любой. Раскрытие — только в момент выбора (`Q._kidIn`), не при каждой отметке
     var kidBox=withKid?'<div class="qz-kid'+(Q._kidIn?' qz-kid-in':'')+'"><div class="qz-kid-p">'+kids+ages+'</div></div>':''; Q._kidIn=false;
-    var qc=question('colours'), co=(qc&&qc.options)||[];
-    var colsH=!colOn()?'':'<h3 class="qz-h3">'+esc(tr(qc,''))+'</h3><p class="qz-sub">'+esc(tr(qc,'hint'))+'</p><div class="qz-cols">'+
-      co.map(function(o){var on=Q.a.colours.indexOf(o.id)>=0;
-        return '<button class="qz-opt" type="button" data-col="'+esc(o.id)+'" aria-pressed="'+on+'"><span class="qz-dots" aria-hidden="true">'+
-          (o.dots||[]).map(function(d){return '<i style="background:'+esc(d)+'"></i>';}).join('')+'</span><span class="qz-ol">'+esc(tr(o,''))+'</span>'+(on?TICK:'')+'</button>';}).join('')+'</div>';
     var last=!stepOn('b1')&&!stepOn('b2');   // экранов спальни нет (пар с фото спален не хватает) — дальше сразу итог
     return page(bar('about')+'<h2 class="qz-h" id="qzH">'+esc(tr(q,''))+'</h2><p class="qz-sub">'+esc(tr(q,'hint'))+'</p>'+
-      '<div class="qz-col"><div class="qz-chips">'+opts.map(function(o){return chip(o,Q.a.household,'data-hh')+(o===kid?kidBox:'');}).join('')+'</div>'+colsH+'</div>',
+      '<div class="qz-col"><div class="qz-chips">'+opts.map(function(o){return chip(o,Q.a.household,'data-hh')+(o===kid?kidBox:'');}).join('')+'</div></div>',
       nav(true, last?(EN()?'Show the designs':'Показать варианты'):''));
   }
   // ПОДПИСЬ ВАРИАНТА НА ИТОГЕ — «Вариант N», тот же номер, что на шаге гостиной (владелец, голос TG 368, T-20261107-28/2): название
@@ -15534,12 +15519,11 @@ function quizPick(rule, answers, available, styleColours){
     if(sel)homeSetSel(sel);
     var mx=sel?homeMixReport():{styles:[], rooms:[]}, kid=hasKid();
     var ev={kind:'quiz_done', picked:ans.living, pickedBedroom:ans.bedroom.length?ans.bedroom:undefined, household:Q.a.household.slice(),
-      childAge:kid&&Q.a.ages.length?Q.a.ages.slice():undefined, kids:kid&&Q.a.kids||undefined, colours:cols().length?cols().slice():undefined, result:Q.pick.slice(0,3),
+      childAge:kid&&Q.a.ages.length?Q.a.ages.slice():undefined, kids:kid&&Q.a.kids||undefined, result:Q.pick.slice(0,3),
       chosen:chosen?main:undefined, styles:mx.styles.length?mx.styles:undefined, rooms:mx.rooms.length?mx.rooms:undefined};
     var pre=function(p,L){return (L||[]).map(function(x){return p+x;});};
     tell({ev:ev, counters:['quiz_done'].concat(pre('quiz_photo:',ans.living), pre('quiz_bedroom:',ans.bedroom), pre('quiz_result:',ev.result),
-      chosen?['quiz_chosen:'+main]:[], pre('quiz_household:',ev.household), pre('quiz_kids:',ev.kids?[ev.kids]:[]), pre('quiz_child:',ev.childAge),
-      pre('quiz_colour:',ev.colours))});
+      chosen?['quiz_chosen:'+main]:[], pre('quiz_household:',ev.household), pre('quiz_kids:',ev.kids?[ev.kids]:[]), pre('quiz_child:',ev.childAge))});
   }
   document.addEventListener('click',function(e){
     var b=document.getElementById('qzBox'); if(!b||!Q.open||!b.contains(e.target))return;
@@ -15559,7 +15543,6 @@ function quizPick(rule, answers, available, styleColours){
       save(); render(); return;}
     if(t.dataset.kids){Q.a.kids=Q.a.kids===t.dataset.kids?'':t.dataset.kids; save(); render(); return;}   // один ответ; повторное нажатие снимает
     if(t.dataset.age){var j=Q.a.ages.indexOf(t.dataset.age); if(j>=0)Q.a.ages.splice(j,1); else Q.a.ages.push(t.dataset.age); save(); render(); return;}
-    if(t.dataset.col){toggle(Q.a.colours,t.dataset.col,(question('colours')||{}).max||2); Q.pick=[]; save(); render(); return;}
     if(a==='next'){if(t.disabled)return; Q._dir=1; Q.step=move(Q.step,1); if(Q.step==='result'){Q.pick=pick(); Q.at=0;} save(); render(true); return;}
     if(a==='back'){Q._dir=-1; Q.step=move(Q.step,-1); save(); render(true); return;}
     if(a==='skip'){close('skip'); tell({counters:['quiz_skip']}); return;}

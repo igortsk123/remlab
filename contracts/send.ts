@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 
-import { quizChildAge, quizColour, quizHousehold, quizKids, quizRoom, quizStyle } from "@/contracts/quiz";
+import { quizChildAge, quizHousehold, quizKids, quizRoom, quizStyle } from "@/contracts/quiz";
 
 /** События покупателя — единственное, что принимает публичная ручка. */
 export const buyerEventKind = z.enum([
@@ -46,7 +46,6 @@ export const buyerEvent = z.object({
   household: z.array(quizHousehold).max(5).optional(),
   childAge: z.array(quizChildAge).max(4).optional(),
   kids: quizKids.optional(),
-  colours: z.array(quizColour).max(2).optional(),
   result: z.array(quizStyle).max(3).optional(),
   chosen: quizStyle.optional(),
   // Комната без выбранного стиля показала похожий (план style-fallback-01): `chosen` — стиль вкладки, здесь — стиль показанного варианта.

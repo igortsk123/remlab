@@ -35,7 +35,6 @@
   "tools/scout/rules/stablegen-*.json",
   "tools/scout/rules/try-pripiska.json",
   "tools/scout/rules/try-po-mestu.json",
-  "tools/scout/rules/try-ramka.json",
   "tools/scout/rules/try-korobki.json",
   "tools/scout/rules/try-effort-po-kachestvu.json",
   "tools/scout/rules/okno-lodzhiya.json",

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { pageCounterKind, pageEventIn } from "@/contracts/analytics";
-import { QUIZ_CHILD_RU, QUIZ_COLOUR_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU, quizChildAge, quizColour, quizHousehold, quizKids, quizRoomRu, quizStyle } from "@/contracts/quiz";
+import { QUIZ_CHILD_RU, QUIZ_HOUSEHOLD_RU, QUIZ_KIDS_RU, QUIZ_STYLE_RU, quizChildAge, quizHousehold, quizKids, quizRoomRu, quizStyle } from "@/contracts/quiz";
 import { buyerEvent } from "@/contracts/send";
 import { contactText } from "@/modules/sends/signals";
 import type { Send } from "@/modules/sends/types";
@@ -17,11 +17,10 @@ const opts = (id: string) => rule.questions.find((q) => q.id === id)?.options ??
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 
 describe("словари опроса совпадают с правилом и страницей", () => {
-  it("кто живёт, возраст детей, цвета — те же id, что в quiz.json", () => {
+  it("кто живёт, возраст детей — те же id, что в quiz.json", () => {
     expect(opts("household").map((o) => o.id)).toEqual(quizHousehold.options);
     expect(opts("household").find((o) => o.id === "child")?.ages?.map((a) => a.id)).toEqual(quizChildAge.options);
     expect(opts("household").find((o) => o.id === "child")?.kids?.map((a) => a.id)).toEqual(quizKids.options);   // сколько детей (T-94)
-    expect(opts("colours").map((o) => o.id)).toEqual(quizColour.options);
   });
 
   it("стили — те же id, что `STYLE_IDS` страницы; русские названия — как на её вкладках", () => {
@@ -31,21 +30,19 @@ describe("словари опроса совпадают с правилом и 
     for (const [ru, id] of Object.entries(ids)) expect(QUIZ_STYLE_RU[id as keyof typeof QUIZ_STYLE_RU].toLowerCase()).toBe(ru);
   });
 
-  it("слова сигнала есть для каждого значения; цвета — словами вопроса", () => {
+  it("слова сигнала есть для каждого значения", () => {
     expect(Object.keys(QUIZ_HOUSEHOLD_RU)).toEqual(quizHousehold.options);
     expect(Object.keys(QUIZ_CHILD_RU)).toEqual(quizChildAge.options);
     expect(Object.keys(QUIZ_KIDS_RU)).toEqual(quizKids.options);
-    for (const o of opts("colours")) expect(QUIZ_COLOUR_RU[o.id as keyof typeof QUIZ_COLOUR_RU]).toBe(o.ru.toLowerCase());
   });
 });
 
 describe("сервер принимает только перечисления", () => {
   it("событие менеджеру: значения вне словаря и лишние ответы — отказ", () => {
-    expect(buyerEvent.safeParse({ kind: "quiz_done", picked: ["scandi"], household: ["couple", "child"], kids: "3plus", colours: ["warm"], result: ["scandi", "loft", "modern"], chosen: "scandi" }).success).toBe(true);
+    expect(buyerEvent.safeParse({ kind: "quiz_done", picked: ["scandi"], household: ["couple", "child"], kids: "3plus", result: ["scandi", "loft", "modern"], chosen: "scandi" }).success).toBe(true);
     expect(buyerEvent.safeParse({ kind: "quiz_done", chosen: "Анна" }).success).toBe(false);
     expect(buyerEvent.safeParse({ kind: "quiz_done", household: ["Анна, +7 913"] }).success).toBe(false);
     expect(buyerEvent.safeParse({ kind: "quiz_done", picked: ["scandi", "loft", "modern"] }).success).toBe(false);   // на фото — не больше двух
-    expect(buyerEvent.safeParse({ kind: "quiz_done", colours: ["light", "warm", "cool"] }).success).toBe(false);
     expect(buyerEvent.safeParse({ kind: "quiz_done", kids: "5" }).success).toBe(false);   // сколько детей — только 1 / 2 / 3plus
   });
 
@@ -77,9 +74,9 @@ describe("сервер принимает только перечисления"
     expect(r.success && JSON.stringify(r.data)).not.toContain("Анна");
   });
 
-  it("счётчики застройщику: 4 действия + по одному на значение словаря — 44 вида (с шагом спальни)", () => {
+  it("счётчики застройщику: 4 действия + по одному на значение словаря — 40 видов (с шагом спальни; цветов нет)", () => {
     const quiz = pageCounterKind.options.filter((k) => k.startsWith("quiz_") || k === "style_change");
-    expect(quiz).toHaveLength(44);
+    expect(quiz).toHaveLength(40);
     expect(pageEventIn.safeParse({ apartmentId: "flat215", kind: "quiz_bedroom:loft" }).success).toBe(true);
     expect(new Set(pageCounterKind.options).size).toBe(pageCounterKind.options.length);
     expect(pageEventIn.safeParse({ apartmentId: "flat215", kind: "quiz_photo:loft" }).success).toBe(true);

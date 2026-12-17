@@ -41,7 +41,7 @@ PRAVILA_MASKI = (
     'tools/floorplan/etazhi/rules/*.json',          # пороги и выключатели шагов (podtyazhka, steny, nomera, …)
     'tools/floorplan/etazhi/*.json',                # настройки модулей рядом с кодом: zamena.json (ворота замены), storozh_rules.json, proemy_lista.json, dveri_min.json, okna_balkona.json, …
     'tools/floorplan/*.json',                       # правила уровнем выше: try_scale_rules, try_sverka_rules, uvelich_rules, komnaty_rules, …
-    'tools/scout/rules/try-*.json',                 # try-vtoroj-prohod, try-effort-…, try-pripiska, try-po-mestu, try-ramka
+    'tools/scout/rules/try-*.json',                 # try-vtoroj-prohod, try-effort-…, try-pripiska, try-po-mestu
     'tools/scout/rules/okno-lodzhiya.json',
     'tools/scout/rules/rule-registry.json',
     'tools/scout/rules/etazhi-spalni.json',
