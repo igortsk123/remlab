@@ -133,3 +133,35 @@ def test_key_of_digest_klyuch_kotoryj_sluzhba_poschitaet_seychas(tmp_path, monke
     for c in ('C1', 'C2'):
         (res / 'd1|R:b5|P:now' / f'{c}.jpg').write_bytes(b'x')
     assert RF.ready_keys({'v': 'd1'}, str(res), str(jobs)) == {'v': 'd1|R:b5|P:now'}
+
+
+def test_foto_net_komnata_s_predmetami_bez_kadra_nazvana_s_prichinoj():
+    data = {'variants': [
+        {'id': 'opus-living', 'room_id': 'living', 'items': [{'role': 'диван'}]},
+        {'id': 'opus-kitchen-1', 'room_id': 'kitchen-1', 'items': [{'role': 'кухня-ряд'}]},
+        {'id': 'opus-bath-1', 'room_id': 'bath-1', 'items': [{'role': 'ванна'}]},
+        {'id': 'opus-hall-1', 'room_id': 'hall-1', 'items': [{'role': 'шкаф'}]},
+        {'id': 'opus-empty', 'room_id': 'empty', 'items': []},
+        {'id': 'opus-bed-1', 'room_id': 'bed-1', 'items': [{'role': 'кровать'}]}]}
+    rec = {'frames': {'opus-living': {}}, 'skip': {'opus-kitchen-1': 'снимок не принят: предмет без ключа каталога (серая коробка)'}, 'missing': ['opus-hall-1']}
+    net = RF.foto_net(data, rec)
+    assert net == {'kitchen-1': 'снимок не принят: предмет без ключа каталога (серая коробка)', 'bath-1': 'кадров нет', 'hall-1': 'не дождались кадров', 'bed-1': 'кадров нет'}
+    assert 'living' not in net and 'empty' not in net                    # с кадром и пустая — не в списке
+    rec['foto_net'] = net
+    s = RF.itog_foto('e089', data, rec)
+    assert s.startswith('e089: комнат с фото 1 из 5') and '❗ без фото:' in s and 'kitchen-1 — снимок не принят' in s
+
+
+def test_foto_net_vse_komnaty_s_kadrom_stroka_bez_trevogi():
+    data = {'variants': [{'id': 'v1', 'room_id': 'living', 'items': [{}]}, {'id': 'v2', 'room_id': 'living', 'items': [{}]}]}
+    rec = {'frames': {'v2': {}}, 'skip': {'v1': 'x'}, 'missing': []}     # в комнате два варианта — достаточно кадра одного
+    rec['foto_net'] = RF.foto_net(data, rec)
+    assert rec['foto_net'] == {} and RF.itog_foto('e1', data, rec) == 'e1: комнат с фото 1 из 1'
+    assert RF.itog_foto('e2', {'variants': []}, {'frames': {}, 'skip': {}, 'missing': [], 'foto_net': {}}) == 'e2: комнат с фото 0 из 0'
+
+
+def test_foto_po_umolchaniyu_tolko_salad_processor_ne_zapasnoj():
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    assert RF.EXECUTOR == 'salad-gpu' and 'local-cpu' not in RF.EXECUTOR
+    assert "setdefault('RENDER_EXECUTOR', EXECUTOR)" in src               # по умолчанию — константа, своего значения с процессором в коде шага нет
+    assert 'local-cpu' not in src.split('def main(')[1].split('def ', 1)[0]
