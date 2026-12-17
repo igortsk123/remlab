@@ -3783,7 +3783,9 @@ function troOverlay(svg){
     if(ask){
       E.keep.forEach(s=>mk('line',{x1:s[0][0],y1:s[0][1],x2:s[1][0],y2:s[1][1],stroke:'#2E8B57','stroke-width':Math.max(0.1,px*6),'stroke-linecap':'round','data-tr-keep':'1','pointer-events':'none'}));
       E.go.forEach(s=>mk('line',{x1:s[0][0],y1:s[0][1],x2:s[1][0],y2:s[1][1],stroke:'#C23B30','stroke-width':Math.max(0.1,px*6),'stroke-dasharray':`${px*8} ${px*4}`,'data-tr-go':'1','pointer-events':'none'}));
-      if(tf)troRoomOps(rmo).forEach(o=>{const c=troToM(tf,troC(o)); mk('circle',{cx:c[0],cy:c[1],r:px*9,fill:'#C23B30',stroke:'#fff','stroke-width':px*2.5,'data-tr-go-op':'1','pointer-events':'none'});});
+      const OI=troRoomOpsIn(rmo), kops=[];
+      if(tf)OI.go.forEach(o=>{const c=troToM(tf,troC(o)); mk('circle',{cx:c[0],cy:c[1],r:px*9,fill:'#C23B30',stroke:'#fff','stroke-width':px*2.5,'data-tr-go-op':'1','pointer-events':'none'});});
+      if(tf)OI.keep.forEach(o=>{const c=troToM(tf,troC(o)); kops.push(c); mk('circle',{cx:c[0],cy:c[1],r:px*9,fill:'#2E8B57',stroke:'#fff','stroke-width':px*2.5,'data-tr-keep-op':'1','pointer-events':'none'});});
       const lab=(x,y,t,col)=>mk('text',{x,y,'text-anchor':'middle','font-size':px*13,'font-weight':'700',fill:col,stroke:'#fff','stroke-width':px*4,'paint-order':'stroke','pointer-events':'none'}).textContent=t;
       // метки не налезают на имя комнаты (оно в центре) и друг на друга: «Уйдёт» — вверху внутри комнаты (низкая комната — над ней), «Остаётся» — снаружи у самой длинной
       // уцелевшей стены (от центра комнаты прочь), обе — в рамке плана; сошлись — «Уйдёт» сдвигается вниз/вверх
@@ -3798,6 +3800,12 @@ function troOverlay(svg){
         const mx=(s[0][0]+s[1][0])/2, my=(s[0][1]+s[1][1])/2, vx=mx-cx, vy=my-cy, L=Math.hypot(vx,vy)||1;
         kp=fit(mx+vx/L*(W/2+px*6)*Math.abs(vx/L), my+vy/L*px*12+px*4);}
       if(kp&&Math.abs(kp[0]-go[0])<W&&Math.abs(kp[1]-go[1])<H)go=fit(go[0],go[1]+(kp[1]<=go[1]?H:-H));
+      // остающийся наружный проём (окно в наружной стене) подписан «Остаётся» зелёным, с внутренней стороны; «Уйдёт» с ним и с подписью комнаты не сходится
+      const kl=kops.map(c=>{const vx=cx-c[0], vy=cy-c[1], L=Math.hypot(vx,vy)||1; return fit(c[0]+vx/L*px*26, c[1]+vy/L*px*26);});
+      const hit=p=>kl.some(k=>Math.abs(k[0]-p[0])<W&&Math.abs(k[1]-p[1])<H);
+      for(let i=0;i<6&&hit(go);i++)go=fit(go[0],go[1]+H);
+      if(kp&&hit(kp))kp=fit(kp[0],kp[1]-H);
+      kl.forEach(k=>lab(k[0],k[1],EN?'Stays':'Остаётся','#1F6B40'));
       lab(go[0],go[1],EN?'Will go':'Уйдёт','#C23B30');
       if(kp)lab(kp[0],kp[1],EN?'Stays':'Остаётся','#1F6B40');}
   }
@@ -4251,13 +4259,15 @@ const troRoomPanel=id=>troPanels().find(p=>(p.rooms||[]).some(r=>r&&r.id===id))|
 const troRoomName=rm=>{const hr=planRoomMap()[rm.id]; return String(tcfLabel(rm.id,(hr&&hr.title)||rm.id).title||rm.id);};
 const troGoneIds=()=>{const o={}; Object.keys(TRO.gone||{}).forEach(k=>o[k]=1); Object.keys(TCF.rooms||{}).forEach(k=>{if(TCF.rooms[k]&&TCF.rooms[k].removed)o[k]=1;}); return o;};
 // окна и двери комнаты: центр внутри её контура или на нём (рабочая копия проёмов, координаты панели, см)
-function troRoomOps(rm){
-  const pn=troRoomPanel(rm.id), pr=pn&&pn.rooms.find(r=>r&&r.id===rm.id); if(!pr)return [];
+function troRoomOpsIn(rm){
+  const pn=troRoomPanel(rm.id), pr=pn&&pn.rooms.find(r=>r&&r.id===rm.id); if(!pr)return {go:[], keep:[]};
   const P=trPolyOf(pr), outdoor=(pr.flags||[]).includes('outdoor')||trOutdoor(rm.id), all=pn.rooms.filter(r=>r&&r.id).map(trPolyOf);
   // обычная комната: проём в наружной стене (по одну сторону нет никакой комнаты) остаётся — наружный контур не удаляется; лоджия уходит вся
   const outer=op=>{const c=troC(op), u=op.edge.u, n=[-u[1],u[0]], at=sg=>{const q=[c[0]+n[0]*30*sg, c[1]+n[1]*30*sg]; return all.some(O=>trInPoly(q,O));}; return !(at(1)&&at(-1));};
-  return Object.values(TRO.ops).filter(op=>op.panel===pn.id&&!op.removed&&(trInPoly(troC(op),P)||trPolyDist(troC(op),P)<=TR_WALL_NEAR/2)&&(outdoor||!outer(op)));
+  const mine=Object.values(TRO.ops).filter(op=>op.panel===pn.id&&!op.removed&&(trInPoly(troC(op),P)||trPolyDist(troC(op),P)<=TR_WALL_NEAR/2));
+  return {go:mine.filter(op=>outdoor||!outer(op)), keep:mine.filter(op=>!outdoor&&outer(op))};
 }
+const troRoomOps=rm=>troRoomOpsIn(rm).go;
 // стороны контура комнаты: `keep` — общие с соседней комнатой квартиры (у лоджии — стена квартиры) и наружный контур обычной комнаты; `go` — без соседа у лоджии (её ограждение)
 function troRoomEdges(rm){
   const P=troRoomPoly(rm), others=(((D.plan||{}).rooms)||[]).filter(r=>r.id!==rm.id&&!r.outdoor).map(troRoomPoly), out={keep:[], go:[]};
@@ -6636,7 +6646,7 @@ function flatPlan(){
   });
   OPS.forEach(o=>{                                   // проба: проёмы распознавания по направлению стены (`trOpeningsOf`)
     if(TRO_ON&&o.panel+'|'+o.key===TRO.sel)return;   // выбранный агентом — поверх плана (`troOverlay`)
-    if(o.na_ulice&&SW)return;                        // К2: «окно» в ограждении балкона — остаётся стеной
+    if(o.na_ulice&&(SW||R.some(r=>r.ghost)))return;                        // К2: «окно» в ограждении балкона — остаётся стеной
     const [a,b]=o.pts;
     const GAP=o.kind==='gap'&&o.inner?'#FBFAF7':'#fff';   // снятая стена/проём между двумя комнатами: пол сплошной — цветом заливки комнат, не белой полосой («шрам», TG 7344)
     let GT=o.t;   // полоса стены может быть толще линии проёма (косая 20 см): закрашиваем по её фактической толщине, иначе остаются тёмные края

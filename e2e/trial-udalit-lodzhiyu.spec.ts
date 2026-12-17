@@ -218,13 +218,27 @@ for (const pr of VIEWS) {
       const xs=polys.flat().map(q=>q[0]), ys=polys.flat().map(q=>q[1]);
       return {box:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(2)), area:+polys.reduce((a,P)=>a+ar(P),0).toFixed(2)};})()`);
     const outlineBefore = await outline();
+    // нарисованные окна по комнатам (центр знака окна — у контура комнаты) и число створок дверей на плане
+    const sig = () => gl<{ win: Record<string, number>; leaves: number }>(page, `(()=>{
+      const svg=document.querySelector(".tr-op-wrap svg"), C=[];
+      svg.querySelectorAll("polygon[data-win]").forEach(e=>{const p=e.getAttribute("points").trim().split(/\\s+/).map(s=>s.split(",").map(Number)); C.push([p.reduce((a,q)=>a+q[0],0)/p.length,p.reduce((a,q)=>a+q[1],0)/p.length]);});
+      const win={}; D.plan.rooms.filter(r=>!r.ghost).forEach(r=>{const P=troRoomPoly(r); win[r.id]=C.filter(c=>trInPoly(c,P)||trPolyDist(c,P)<=0.25).length;});
+      return {win, leaves:svg.querySelectorAll("line[data-leaf]").length};})()`);
 
     { const q = await living(); await page.mouse.click(q.x, q.y); }
     expect(await gl<string | null>(page, "TRO.room")).not.toBeNull();
     expect(await count(page, "[data-tr-room-sel]")).toBe(1);
     await shot("1-vybrana");
+    const sigBefore = await sig();
     await page.locator('[data-tr-op="del"]').first().click();
     expect(await gl<boolean>(page, "!!TRO.ask")).toBe(true);
+    // подсветка вопроса = то, что будет после: красным — проёмы, что уйдут; зелёным «Остаётся» — проёмы наружной стены, что останутся
+    const ops = await gl<{ goWin: number; goDoor: number; keep: number; keepWin: number }>(page, `(()=>{const o=troRoomOpsIn(troRoomSel());
+      return {goWin:o.go.filter(x=>x.kind==="window").length, goDoor:o.go.filter(x=>x.kind==="door").length, keep:o.keep.length, keepWin:o.keep.filter(x=>x.kind==="window").length};})()`);
+    expect(ops.keepWin, "в наружной стене комнаты есть окно").toBeGreaterThan(0);
+    expect(await count(page, "[data-tr-keep-op]")).toBe(ops.keep);
+    expect(await count(page, "[data-tr-go-op]")).toBe(ops.goWin + ops.goDoor + (await gl<number>(page, "troRoomOpsIn(troRoomSel()).go.filter(x=>x.kind==='opening').length")));
+    expect(await page.locator(".tr-op-wrap svg text", { hasText: "Остаётся" }).count(), "у каждого остающегося проёма своя подпись «Остаётся»").toBeGreaterThanOrEqual(ops.keep);
     const ask = await gl<string>(page, "troRoomInfo(troRoomSel())");
     // имя в вопросе — то же слово, что подпись этой комнаты на плане (ближайшая к центру комнаты строка имени)
     const nm = await page.evaluate(() => {
@@ -258,6 +272,11 @@ for (const pr of VIEWS) {
     expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length")).toBe(1);   // место комнаты — пустой пол внутри контура
     expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost&&troRoomDelOk(r)).length")).toBe(0);   // его не выбрать
     expect(await count(page, "[data-tr-room-sel]")).toBe(0);
+    // удаление одной комнаты не меняет другие: окна у всех оставшихся комнат те же, что до; створки — минус двери самой удалённой комнаты
+    const sigAfter = await sig();
+    expect(Object.keys(sigAfter.win).length, "оставшиеся комнаты на месте").toBeGreaterThan(1);
+    expect(sigAfter.win, "окна оставшихся комнат до = после").toEqual(Object.fromEntries(Object.keys(sigAfter.win).map((id) => [id, sigBefore.win[id]])));
+    expect(sigAfter.leaves, "двери оставшихся комнат до = после").toBe(sigBefore.leaves - ops.goDoor);
     await shot("3-udalena");
 
     // спальня — последняя жилая: «Удалить» неактивна, подсказка
