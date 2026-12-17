@@ -139,9 +139,9 @@ describe("единая заглушка «Пожалуйста, подождит
     expect(index).toMatch(/im\.id='pgImg';[^\n]*im\.decoding='sync';/);
     expect(index).not.toMatch(/im\.id='pgImg'[^\n]*im\.decoding='async'/);
   });
-  it("внешняя страница сотни: заглушка поверх рамки при каждой смене листа, до полосы проверки; не дольше 12 с и не перехватывает нажатия", () => {
-    expect(host).toContain("zhdiPokazat(o);");
-    expect(host).toContain('d.querySelector(".tr-ob.tr-pd")'); expect(host).toContain("Date.now() - t0 > 12000");
-    expect(host).toMatch(/#zhdi \{[^}]*pointer-events: none/);
+  it("внешняя страница сотни: заглушка — только пока список не пришёл и страница уходит на тур; рамки и полосы проверки нет (тур целиком, как у клиента)", () => {
+    expect(host).toContain("location.replace(adres(l))");
+    expect(host).toContain("zhdi.hidden = true");
+    expect(host).not.toContain("zhdiPokazat");
   });
 });
