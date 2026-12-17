@@ -67,19 +67,20 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const plateNow = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !!sum && !sum.scaleOk;
   if (plateNow && !plated) setPlated(true);
   const ask = asked || canAsk || plated;
-  // «Служебный режим» включён и кнопка на экране (директор router 30.11, ответ на ❓ про окно 2,5 с) — сам в тур не уводим: кнопка видна и нажимается, переход руками
+  // «Служебный режим» (кнопка у каждого риелтора /try): после готовности экран не держим (владелец 17.12, TG 6643, директор) — кнопка живёт на карточке хода
+  // (`TrialStatus`), а здесь появляется лишь вместе с запасной кнопкой, если переход не случился.
   const hold = sluzhebnyVisible(job.reader, o);
   // Готово → переходим сразу, экрана «3D готово» нет (владелец 17.12, TG 6641/6643): пока идёт переход, остаётся карточка хода.
   // Исключение — задание с вопросом о площадях: пока сводка не пришла, неизвестно, нужна ли плашка, — ждём её (но не дольше OPEN_TOUR_DELAY_MS).
   const waitSum = !!k && /^[A-Za-z0-9_-]{22}$/.test(k) && job.ask !== null && job.ask.answered !== "sent" && !sum;
   const [late, setLate] = useState(false);
   useEffect(() => {
-    if (ask || hold) return;
+    if (ask) return;
     const go = setTimeout(() => window.location.replace(href), waitSum ? OPEN_TOUR_DELAY_MS : 0);
     const spare = setTimeout(() => setLate(true), OPEN_TOUR_DELAY_MS);
     return () => { clearTimeout(go); clearTimeout(spare); };
-  }, [href, ask, hold, waitSum]);
-  const opening = !ask && !hold && !late; // переход идёт: ни «3D готово», ни кнопки, ни «Открываем…»
+  }, [href, ask, waitSum]);
+  const opening = !ask && !late; // переход идёт: ни «3D готово», ни кнопок, ни «Открываем…»
 
   const worked = workSec ?? job.elapsedSec;
   const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");
@@ -91,7 +92,7 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
       {plated && k ? <AreasPlate id={id} k={k} lang={lang} job={job} onSent={refresh} />
         : ask && k ? <SizesBox id={id} k={k} lang={lang} job={job} onSent={refresh} /> : hold || opening ? null : <div className={l.ready} role="status"><b>{ownerCheck ? "Открываю страницу проверки…" : t.done.opening}</b></div>}
       {opening ? null : <a className={`${l.btn} ${l.btnPrimary}`} href={href} data-testid="trial-open-tour">{ownerCheck ? "Страница проверки" : t.done.open}</a>}
-      {hold ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
+      {hold && !opening ? <a className={s.staffLink} href={sluzhebnyHref(id, k)} data-testid="trial-staff">{t.done.staff}</a> : null}
     </WaitCard>
   );
 }

@@ -226,6 +226,22 @@ test("служебный режим: на итоге без ключа — кн�
   expect((await request.get(`${BASE}/api/trial/${"B".repeat(22)}/sluzhebny`, { maxRedirects: 0 })).status()).toBe(404);
 });
 
+// TG 6641/6643 (директор 17.12): у каждого риелтора /try (путь Этажей, ссылки владельца нет) «Служебный режим» виден, но «готово» не держит: переход в тур сразу
+test("служебный режим не держит: кнопка на карточке хода; готово → сам в тур, экрана «3D готово» нет", async ({ page, request }) => {
+  const { id, k } = await upload(page, false);
+  await expect(page.getByTestId("trial-staff")).toBeVisible({ timeout: 15_000 });     // пока работа идёт — кнопка на карточке хода
+  const lease = await claim(request, id);
+  const res = JSON.parse(await fs.readFile(S4_RESULT, "utf8")) as { panels: S4Panel[] } & Record<string, unknown>;
+  await s4Bundle(request, lease, res.panels);
+  await page.route(/\/try\/[^/]+\/tour/, (r) => r.abort());                            // переход перехватываем: адрес — то, что проверяем
+  const nav = page.waitForRequest((r) => r.isNavigationRequest() && /\/tour/.test(r.url()), { timeout: 15_000 });
+  const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH,
+    data: { ...lease, result: { ...res, scale: { ...(res.scale as object), status: "area", areaM2: 54.3, areaSrc: "both" }, etazhi: block("ready") }, spentUsd: 0.1 } });
+  expect(fin.status(), await fin.text()).toBe(200);
+  expect(new URL((await nav).url()).pathname + new URL((await nav).url()).search).toBe(`/try/${id}/tour?lang=ru&k=${k}&vkladka=plan`);
+  await expect(page.getByText("3D готово")).toHaveCount(0);                           // переход начался: экрана «готово» не было
+});
+
 test("на правку: правила сторожа бытовыми словами, пометка «размер не сходится»; пустой комментарий не уходит", async ({ page, request }) => {
   const { id, k } = await upload(page);
   const lease = await claim(request, id);

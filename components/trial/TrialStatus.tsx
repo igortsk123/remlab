@@ -107,6 +107,7 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
           <p className={s.offline}>{t.wait.offline} <button className={s.linkBtn} type="button" onClick={retry}>{t.wait.retryNow}</button></p>
         ) : null}
         <KeepLink t={t.wait} />
+        {staff ? <a className={s.staffLink} href={staff.href} data-testid="trial-staff">{staff.label}</a> : null}
       </WaitCard>
     </>
   );
