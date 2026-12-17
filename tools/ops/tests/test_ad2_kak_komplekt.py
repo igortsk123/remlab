@@ -29,3 +29,23 @@ def test_patch_13_14_rovno_odin_raz():
         t = f.read()
     assert t.count('def release(c,t,now,*,freeze=s.freeze):') == 1 and t.count('    freeze(c,t,rid,TARGET)') == 1
     assert 's.freeze(c,t,rid,TARGET)' not in t
+
+
+def test_sqlite_dlya_komplekta():
+    """CI ops: setup-python на ubuntu-24.04 даёт системную SQLite 3.45.1 — после sqlite_vybor должна быть ≥ 3.51.3 (sqlean.py)."""
+    import subprocess
+    import sys
+    kod = ("import sys; sys.path.insert(0, %r); import sqlite_vybor; v = sys.modules[\"sqlite3\"].sqlite_version_info; "
+           "print(v); assert v >= (3, 51, 3) or v in [(3, 44, 6), (3, 50, 7)], v") % AD2
+    r = subprocess.run([sys.executable, "-c", kod], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr + r.stdout
+
+
+def test_sqlite_vybor_podmenyaet_staruyu():
+    import subprocess
+    import sys
+    kod = ("import sys, types, sqlite3; sqlite3.sqlite_version_info = (3, 45, 1); f = types.ModuleType(\"sqlean\"); "
+           "f.sqlite_version_info = (3, 55, 0); sys.modules[\"sqlean\"] = f; sys.path.insert(0, %r); import sqlite_vybor; "
+           "assert sys.modules[\"sqlite3\"] is f") % AD2
+    r = subprocess.run([sys.executable, "-c", kod], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
