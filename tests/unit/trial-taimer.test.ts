@@ -206,12 +206,10 @@ describe("шаги: по делу системы, только реально б
     expect(titles(noTable, "en")).toEqual(["Plan photo received", "Reading the plan", "Building the 3D plan", "Checking the 3D plan against the photo", "Ready"]);
   });
 
-  it("проверка формы плана нейросетью (стадия repair, T-20261130-proverka-gpt): у шага «сверяется» пометка «Проверяем план…» / «Checking the plan…»; на walls и export её нет", () => {
+  it("стадия repair — шаг «сверяется» крутится без пометки (проверка формы плана нейросетью убрана, Z26 п.6); ни на walls, ни на export пометок нет", () => {
     const repair = base({ stage: "repair", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!, { stage: "repair", at: at(300) }] });
     expect(st(repair)).toEqual(["received:done", "read:done", "build:done", "check:run", "ready:next"]);
-    expect(stepsOf(repair, "ru").find((s) => s.key === "check")?.sub).toBe("Проверяем план…");
-    expect(stepsOf(repair, "en").find((s) => s.key === "check")?.sub).toBe("Checking the plan…");
-    expect(stepsOf(repair, "en").filter((s) => s.sub).length).toBe(1);
+    for (const lang of ["ru", "en"] as const) expect(stepsOf(repair, lang).every((s) => s.sub === undefined)).toBe(true);
     const walls = base({ stage: "walls", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!] });
     expect(stepsOf(walls, "ru").every((s) => s.sub === undefined)).toBe(true);
     const exporting = base({ stage: "export", komnaty: { state: "go" }, stages: [...PHASE1, ...PHASE2, WALLS[0]!, { stage: "repair", at: at(300) }, { stage: "export", at: at(307.9) }] });

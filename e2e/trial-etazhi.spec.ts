@@ -110,17 +110,10 @@ test("ход: в очереди → читается → проверяется 
   await stage(request, lease, "walls");
   await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
   await snap(page, "hod-proveryaetsya");
-  // T-20261130-proverka-gpt: проверяльщик формы плана (GPT) — стадия repair: тот же шаг «сверяется», у него пометка «Проверяем план…» (RU/EN)
+  // стадия repair — тот же шаг «сверяется», без отдельной пометки (проверка формы плана нейросетью убрана, Z26 п.6): шаг крутится, надписи «Проверяем план…» нет
   await stage(request, lease, "repair");
-  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
-  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toHaveAttribute("data-state", "run");
-  await snap(page, "hod-proveryaem-plan");
-  const urlRu = page.url();
-  await page.goto(urlRu.replace("lang=ru", "lang=en"));
-  await expect(steps.locator("li[data-state]", { hasText: "Checking the 3D plan against the photo" })).toContainText("Checking the plan…", { timeout: 15_000 });
-  await snap(page, "hod-proveryaem-plan-en");
-  await page.goto(urlRu);
-  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toContainText("Проверяем план…", { timeout: 15_000 });
+  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
+  await expect(steps.locator("li[data-state]", { hasText: "3D-план сверяется с фото" })).not.toContainText("Проверяем план…");
   await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true }, ispravleno: [{ chto: "dver_balkona", storona: "right", komnata: "Лоджия" }], celostnost: [{ kod: "dver_v_pustotu", n: 2, komnaty: ["Коридор", "Кухня"] }, { kod: "kontur_ne_zamknut", n: 1, steny: ["w_top"] }] }), { status: "area", areaM2: 54.3, areaSrc: "both" });
   await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
