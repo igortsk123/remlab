@@ -78,3 +78,9 @@ def test_e15_e17_posle_peresmotra(tmp_path):
     db = baza(tmp_path)
     assert sc.e15(kopiya(tmp_path, db, "e15"), task="Z1")["prohod"]
     assert sc.e17(kopiya(tmp_path, db, "e17"), task="Z2")["prohod"]
+
+
+def test_f_posle_peresmotra(tmp_path):
+    import f_ispolnenie as fi
+    it = fi.repeticiya(baza(tmp_path), tmp_path / "f")
+    assert it["povtor_zakaza"] == "та же операция" and it["staraya_sessiya"] == "отказ: authority rejected"

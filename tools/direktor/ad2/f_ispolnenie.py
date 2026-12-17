@@ -30,6 +30,7 @@ import sqlite_vybor  # noqa: E402,F401  — до store
 import d_repeticiya  # noqa: E402
 import dispatcher as d  # noqa: E402
 import resources as r  # noqa: E402
+from scenarii import v_ready  # noqa: E402
 import store as s  # noqa: E402
 from nablyudeniya import zadachi  # noqa: E402
 
@@ -97,12 +98,12 @@ def repeticiya(ten, vyhod):
         t = s.token(c)
         _, rows = zadachi(c)
         job = next(z for z, f, _ in rows if int(f[3]) < 100)
-        s.move(c, job, 1, 'ready')                                 # пересмотр legacy → ready (в тени — только на копии)
+        vr = v_ready(c, job)                                       # пересмотр legacy → ready (уже ready — как есть; только копия)
         c.execute("INSERT INTO workers VALUES('rep/p1','rep','рабочий p1',NULL,'available') ON CONFLICT(id) DO NOTHING")
         c.execute("INSERT INTO workers VALUES('rep/p2','rep','рабочий p2',NULL,'available') ON CONFLICT(id) DO NOTHING")
         c.execute("INSERT INTO assignments VALUES('a1',?,1,'rep/p1','tools/x','base','issued')", (job,))
         c.execute("INSERT INTO reservations(assignment,repo,path) VALUES('a1','remlab','tools/direktor/x.py')")
-        s.move(c, job, 2, 'running')
+        s.move(c, job, vr, 'running')
         for st in ('acked', 'running'):
             c.execute('UPDATE assignments SET state=? WHERE id=?', (st, 'a1'))
         c.execute("INSERT INTO attempts VALUES('a1-1','a1',1,'started',NULL)")
@@ -117,24 +118,24 @@ def repeticiya(ten, vyhod):
         c.execute("INSERT INTO grants VALUES('g-rep2','order','salad','owner',?,unixepoch()+3600,0,1)", (t[3],))
         r.define(c, t, 'bez-potolka', 'USD', None, 'P-072: денежного потолка нет')
         r.define(c, t, 's-potolkom', 'USD', 1_000_000, 'репетиция потолка')
-        r.bind(c, t, 'g-rep', 'bez-potolka', ['tovar-1', 'tovar-2'], job, 3, new_trial=False, approved=['tovar-1', 'tovar-2'],
+        r.bind(c, t, 'g-rep', 'bez-potolka', ['tovar-1', 'tovar-2'], job, vr + 1, new_trial=False, approved=['tovar-1', 'tovar-2'],
                preflight=True, not_worse=True, owner_ok=True, evidence='репетиция')
-        op1 = r.order(c, t, job, 3, 'g-rep', 'tovar-1', 'salad', None, external=0)
-        op1b = r.order(c, t, job, 3, 'g-rep', 'tovar-1', 'salad', None, external=0)
+        op1 = r.order(c, t, job, vr + 1, 'g-rep', 'tovar-1', 'salad', None, external=0)
+        op1b = r.order(c, t, job, vr + 1, 'g-rep', 'tovar-1', 'salad', None, external=0)
         itog['povtor_zakaza'] = 'та же операция' if op1 == op1b else 'ДВОЙНАЯ ВЫДАЧА'
-        r.bind(c, t, 'g-rep2', 's-potolkom', ['tovar-1'], job, 3, new_trial=True, approved=['tovar-1'],
+        r.bind(c, t, 'g-rep2', 's-potolkom', ['tovar-1'], job, vr + 1, new_trial=True, approved=['tovar-1'],
                preflight=True, not_worse=None, owner_ok=False, evidence='репетиция')
         try:
-            r.order(c, t, job, 3, 'g-rep2', 'tovar-1', 'salad', 500_000, external=0)
+            r.order(c, t, job, vr + 1, 'g-rep2', 'tovar-1', 'salad', 500_000, external=0)
             itog['tot_zhe_tovar_drugoe_razreshenie'] = 'ПРОПУЩЕН'
         except s.Conflict as e:
             itog['tot_zhe_tovar_drugoe_razreshenie'] = 'отказ: ' + str(e)
     with s.tx(db) as c:
         c.execute("INSERT INTO grants VALUES('g-rep3','order','clore','owner',?,unixepoch()+3600,0,1)", (t[3],))
-        r.bind(c, t, 'g-rep3', 's-potolkom', ['tovar-9'], job, 3, new_trial=True, approved=['tovar-9'],
+        r.bind(c, t, 'g-rep3', 's-potolkom', ['tovar-9'], job, vr + 1, new_trial=True, approved=['tovar-9'],
                preflight=True, not_worse=None, owner_ok=False, evidence='репетиция')
         try:
-            r.order(c, t, job, 3, 'g-rep3', 'tovar-9', 'clore', 2_000_000)
+            r.order(c, t, job, vr + 1, 'g-rep3', 'tovar-9', 'clore', 2_000_000)
             itog['byudzhet'] = 'ПРОПУЩЕН'
         except s.Conflict as e:
             itog['byudzhet'] = 'отказ: ' + str(e)
@@ -156,7 +157,7 @@ def repeticiya(ten, vyhod):
         t2 = d.transfer(c, t, 'repeticiya-F2', eligible=True, isolated=True, reason='owner')
     with s.tx(db) as c:
         try:
-            r.order(c, t, job, 3, 'g-rep', 'tovar-2', 'salad', None, external=0)
+            r.order(c, t, job, vr + 1, 'g-rep', 'tovar-2', 'salad', None, external=0)
             itog['staraya_sessiya'] = 'ПРОПУЩЕНА'
         except s.Conflict as e:
             itog['staraya_sessiya'] = 'отказ: ' + str(e)
