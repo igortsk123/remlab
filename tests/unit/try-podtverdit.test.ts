@@ -190,3 +190,17 @@ describe("клик по комнате на экране «Проверка пл
     expect(html.slice(i, i + 200).replace(/\s+/g, "")).toContain("constopen=()=>{if(trpBack())return;");
   });
 });
+
+describe("концевые ручки куска стены: стрелки вдоль стены (владелец TG 6742–6744)", () => {
+  it("у каждой концевой ручки свой треугольник data-tr-piece-arr, наружу вдоль оси, в разные стороны", () => {
+    const i = html.indexOf("data-tr-piece-arr");
+    expect(i).toBeGreaterThan(0);
+    const s = html.slice(i - 900, i + 100).replace(/\s+/g, "");
+    expect(s).toContain("pe.forEach((q,i)=>{constsg=i?1:-1,u=[du[0]*sg,du[1]*sg]");
+    expect(s).toContain("troPieceEndPt(W.piece,i)");
+    expect(html.match(/data-tr-piece-arr/g)!.length).toBe(1);
+  });
+  it("рисунок плана не обрезает стрелки у края (overflow:visible у svg редактора)", () => {
+    expect(html).toContain(".tr-op-wrap svg{touch-action:none;-webkit-user-select:none;user-select:none;overflow:visible}");
+  });
+});

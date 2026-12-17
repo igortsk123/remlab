@@ -1677,7 +1677,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .tr-ob .tr-wall-note{margin:0 0 8px}
 @media(max-width:700px){.tr-ob .p{min-height:36px;padding:0 8px;font-size:12.5px}.tr-ob{padding-top:8px}}
 .tr-op-wrap{position:relative;width:100%}
-.tr-op-wrap svg{touch-action:none;-webkit-user-select:none;user-select:none}
+.tr-op-wrap svg{touch-action:none;-webkit-user-select:none;user-select:none;overflow:visible}
 .tr-op-pop{position:absolute;z-index:calc(var(--z-sticky) + 1);display:flex;gap:6px;align-items:center;padding:6px;border-radius:999px;background:var(--surface,#fff);
   box-shadow:0 4px 18px rgba(0,0,0,.16);transform:translate(-50%,calc(-100% - 14px));white-space:nowrap}
 .tr-op-pop .chip{padding:7px 14px;font:inherit;font-size:14px;font-weight:600;min-height:36px}
@@ -3550,6 +3550,10 @@ function troOverlay(svg){
       const ax=hz?[0,1]:[1,0], sz=px*5, o=px*19;   // вдоль какой оси стрелки: у горизонтальной стены — вверх/вниз, у вертикальной — влево/вправо
       [-1,1].forEach(sg=>{const c=[h[0]+ax[0]*o*sg,h[1]+ax[1]*o*sg], t=[c[0]+ax[0]*sz*sg,c[1]+ax[1]*sz*sg], q=[c[0]-ax[0]*sz*sg,c[1]-ax[1]*sz*sg], r=[ax[1]*sz,ax[0]*sz];
         mk('path',{d:`M${t[0]} ${t[1]}L${q[0]+r[0]} ${q[1]+r[1]}L${q[0]-r[0]} ${q[1]-r[1]}Z`,fill:'#C7652B'});});
+      // концевые ручки куска тянутся вдоль стены — стрелки наружу, в разные стороны (владелец TG 6742–6744)
+      const pe=[0,1].map(i=>troToM(tf,troPieceEndPt(W.piece,i))), dl=Math.hypot(pe[1][0]-pe[0][0],pe[1][1]-pe[0][1])||1, du=[(pe[1][0]-pe[0][0])/dl,(pe[1][1]-pe[0][1])/dl];
+      pe.forEach((q,i)=>{const sg=i?1:-1, u=[du[0]*sg,du[1]*sg], n=[-u[1],u[0]], s2=px*7.5, c=[q[0]+u[0]*px*21,q[1]+u[1]*px*21];
+        mk('path',{d:`M${c[0]+u[0]*s2} ${c[1]+u[1]*s2}L${c[0]-u[0]*s2+n[0]*s2} ${c[1]-u[1]*s2+n[1]*s2}L${c[0]-u[0]*s2-n[0]*s2} ${c[1]-u[1]*s2-n[1]*s2}Z`,fill:'#C7652B','data-tr-piece-arr':String(i)});});
       const top=a[1]<=b[1]?a:b, EN=TR_EN(), len=trFmt(W.piece.len/100,1)+(EN?' m':' м');
       const bg=mk('rect',{rx:px*9,ry:px*9,fill:'#2A2F2C','data-tr-wall-tag':'1'}), tx=mk('text',{x:top[0]+px*14,y:top[1]-px*16,'text-anchor':'start','font-size':px*13,'font-weight':'600',fill:'#fff','data-tr-wall-lbl':'1'});
       tx.textContent=(EN?'Wall · ':'Стена · ')+len;
