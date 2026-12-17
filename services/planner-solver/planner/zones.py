@@ -907,23 +907,9 @@ def _solve_zoned_core(room: Room, items, _ladder_skip: int = 0, **kw):
         # (обе зоны помещаются лишь в согласованной паре), поэтому порядок реализован
         # ЖЁСТКИМ ТРЕБОВАНИЕМ в схеме посадки: позиция дивана принимается, только если
         # носителю ТВ остаётся чистое место (`place_template` → require_bearer,
-        # LAYOUT_FOCUS_MANDATORY). Эксперимент «медиа первой» остаётся под флагом.
+        # LAYOUT_FOCUS_MANDATORY). Эксперимент «медиа первой» (LAYOUT_FOCUS_FIRST) убран — Z26, 17.12.
         if block is None and os.environ.get('LAYOUT_LADDER', '1') != '0':
             pass                          # лестница исчерпана — ниже минимальная схема
-        media_opts = []
-        if os.environ.get('LAYOUT_FOCUS_FIRST', '0') != '0':
-            _m = place_media(room, keep, usable_polygon(room), fixed=None, top=8)
-            # top>1 отдаёт СПИСОК вариантов позиции медиа-блока
-            media_opts = _m if (_m and isinstance(_m[0], list)) else ([_m] if _m else [])
-        for media_first in (media_opts if block is None else []):
-            _occ = _uu0([_fp0(p) for p in media_first if p.role.split(' ')[0] != 'ковёр'])
-            _blk = place_template(room, group['id'], keep,
-                                  usable_polygon(room).difference(_occ),
-                                  fixed=media_first)
-            if _blk:
-                block = list(media_first) + list(_blk)
-                keep = [it for it in keep if it.role not in {p.role for p in media_first}]
-                break
         if not block and os.environ.get('LAYOUT_LADDER', '1') == '0':
             block = place_template(room, group['id'], keep, usable_polygon(room))
     if os.environ.get('LAYOUT_ONLY_TEMPLATES', '1') != '0' and not block:

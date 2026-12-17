@@ -41,7 +41,6 @@ import edge_keep
 import floor_shadow
 import hybrid_mask
 import preprocess as PRE
-import soft_edge
 import studio_bg
 import cutout_origin as CO
 import mask_cache as MC
@@ -228,8 +227,6 @@ def cut_shape(src: Image.Image, net: Image.Image, role: str | None = None, steps
         shape = Image.fromarray(np.dstack([rg, (np.clip(al, 0, 1) * 255).astype(np.uint8)]), 'RGBA')
         info['studio'].update(soft)
         ms['soft'] = round(time.time() - t0, 3)
-        if soft_edge.enabled():                       # опциональный A/B pymatting (по умолчанию выключен)
-            shape = soft_edge.apply(shape, src_rgb, bg, info)
     if rcore is not None:
         info['studio']['pollution']['final'] = studio_bg.pollution(np.asarray(shape)[..., 3].astype(np.float32) / 255.0, rcore)
     info['studio']['applied'] = bool(act)

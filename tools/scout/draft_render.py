@@ -2658,13 +2658,9 @@ def _sheet_gpt(room, placements, photos, cams, prefix: str, side: int, skus: dic
     # ЗНАЧКОВ НА ФОТО БОЛЬШЕ НЕТ (владелец 27.08: «убери значки все с фото, просто ленту с
     # товарами внизу»), поэтому и зрячая проверка координат не нужна — это снимает с черновика
     # самый дорогой шаг после самой генерации (6–17 с). Список товаров кадра остаётся: он берётся
-    # из состава сцены, а не из координат. Вернуть значки — `ANCHORS=1`.
+    # из состава сцены, а не из координат. (Режим ANCHORS=1 со значками убран — Z26, 17.12.)
     _t = time.time()
-    if os.environ.get('ANCHORS', '0') == '1':
-        refined = refine_pair([t[1] for t in prepared], [t[3] for t in prepared], skus,
-                              [sheet_marks], verify=True, photos_by_role=photos)
-    else:
-        refined = [[dict(a, unverified=True) for a in t[3]] for t in prepared]
+    refined = [[dict(a, unverified=True) for a in t[3]] for t in prepared]
     t_vis = round(time.time() - _t, 1)
     shots = []
     timing = {'сцена и коллажи': t_coll, 'генерация кадра': t_model, 'проверка значков': t_vis,
