@@ -6,11 +6,11 @@
 значки (`trial.mebel_znachki`, `trial.panels[].furniture`). Комната тура — весь контур комнаты (`rooms_geo[].poly`), не вырезанное «ядро»:
 мебель стоит там, где её поставила нейросеть, в любой части комнаты.
 
-Исключения из «кодом не двигаем» — общие правила владельца: стулья к обеденному столу (`opus_stulya.py`) и мебель не загораживает двери — уменьшить, иначе
-сдвинуть, иначе убрать (`opus_dveri.py`, правила `dveri_ne_zagorazhivat`, выключатель `enabled`).
+Исключения из «кодом не двигаем» — общие правила владельца: стулья к обеденному столу (`opus_stulya.py`, с 17.12 выключено) и мебель не загораживает двери —
+только сдвинуть вдоль своей стены, ровно настолько, чтобы не закрывать дверь (`opus_dveri.py`, правила `dveri_ne_zagorazhivat`, выключатель `enabled`; владелец 17.12, TG 7423).
 
-Решает кодом только одно, чего в ответе нет: КУДА СМОТРИТ предмет (`facing`: спинкой к ближней стене, стул — к столу) — правила
-`rules/opus-mebel-tur.json`. Сборка отдельная: сайт /try её не вызывает.
+Поворот — ровно из ответа нейросети (`rotation`; нет в ответе — 0): код его не выбирает (владелец 17.12, TG 7423, ❓110). Правила — `rules/opus-mebel-tur.json`.
+Сборка отдельная: сайт /try её не вызывает.
 
   ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>] [--vne <комнаты вне зоны>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
   # --vne (Z44 К2, нужен --old): комнаты вне зоны доработки «id,id» или «новый=прежний» — мебель, товары, ракурсы и значки берутся из --old как есть (байт в байт,
@@ -58,56 +58,9 @@ def _unit(deg: float) -> tuple[float, float]:
     return (math.cos(r), math.sin(r))
 
 
-def wall_gap(c: tuple, n: tuple, half: float, poly: Polygon) -> float:
-    """Расстояние от задней грани предмета (`n` — куда смотрит лицо) до стены комнаты за спиной, см. Центр вне комнаты — далеко."""
-    far = LineString([c, (c[0] - n[0] * 5000, c[1] - n[1] * 5000)])
-    hit = far.intersection(poly.exterior)
-    if hit.is_empty:
-        return 1e9
-    return max(0.0, Point(c).distance(hit) - half)
-
-
-def facing(item: dict, others: list, poly: Polygon, cfg: dict) -> tuple[float, float, float]:
-    """Предмет `korobki.predmet` (c, w, d, rot) → (угол лица `rot` тура: лицо = (sin, cos), ширина, глубина). Прямоугольник на полу
-    остаётся тем же: поворачиваем только «где у него перед», при этом ширина и глубина могут поменяться местами."""
-    tip, c, w, d = item['type'], (item['c'][0], item['c'][1]), item['w'], item['d']
-    if item.get('rot_est') and item['rot'] in cfg['rotation_storona'] and tip not in cfg['k_stolu']:
-        return item['rot'], w, d                                 # нейросеть назвала сторону — ставим по ней
-    ax, ay = _unit(item['rot']), _unit(item['rot'] + 90)          # оси ширины и глубины ответа
-    along_w = False                                                # лицо вдоль оси ширины ответа?
-    if tip in cfg['spinka_dlinnaya'] and d > w * 1.15:
-        along_w = True
-    if tip in cfg['spinka_korotkaya'] and w > d * 1.15:
-        along_w = True
-    base, other, wf, df = (ax, ay, d, w) if along_w else (ay, ax, w, d)
-    dirs = [(base[0], base[1], wf, df), (-base[0], -base[1], wf, df)]
-    side = [(other[0], other[1], df, wf), (-other[0], -other[1], df, wf)]
-    if tip not in cfg['spinka_dlinnaya'] and tip not in cfg['spinka_korotkaya']:
-        dirs += side                                               # кресло, стул, пуф — любая из четырёх сторон
-
-    def toward(targets: list, cand: list):
-        near = min(targets, key=lambda o: math.dist(c, o['c']))
-        vx, vy = near['c'][0] - c[0], near['c'][1] - c[1]
-        return max(cand, key=lambda k: k[0] * vx + k[1] * vy)
-
-    pick = None
-    if tip in cfg['k_stolu']:
-        tables = [o for o in others if o['type'] in cfg['stoly']]
-        if tables:
-            pick = toward(tables, dirs)
-    if pick is None:
-        gaps = [wall_gap(c, (k[0], k[1]), k[3] / 2, poly) for k in dirs]
-        i = min(range(len(dirs)), key=lambda j: (round(gaps[j]), j))
-        if tip in cfg['k_centru'] and gaps[i] > cfg['u_steny_cm']:
-            targets = [o for o in others if o['type'] in cfg['centry']]
-            if targets:
-                pick = toward(targets, dirs)
-        elif len(dirs) > 1 and abs(gaps[0] - gaps[1]) < 1:         # обе стороны одинаково — лицом к середине комнаты
-            m = poly.representative_point()
-            pick = max(dirs[:2], key=lambda k: k[0] * (m.x - c[0]) + k[1] * (m.y - c[1]))
-        pick = pick or dirs[i]
-    nx, ny, wf, df = pick
-    return (round(math.degrees(math.atan2(nx, ny)) % 360, 1), wf, df)
+def lico(item: dict) -> tuple[float, float, float]:
+    """Предмет `korobki.predmet` (c, w, d, rot) → (угол лица тура, ширина, глубина) — как в ответе нейросети: `rot` без изменений, ширина и глубина не меняются местами."""
+    return (item['rot'], item['w'], item['d'])
 
 
 # ───────────────────────── товары ─────────────────────────
@@ -428,11 +381,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         kvne = DS.karta(vne)
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     levels = furniture_of(plan, kcfg)
-    stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
+    stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
-             'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0},
-             'dveri_ubrano': [], 'dveri_u_dveri': [], 'net_modeli': {}}
+             'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
+             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}}
     kodom = vidy_kodom()
     zanyato: set = set()                              # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
     if kvne:                                          # Z44 К2: товары комнат вне зоны заняты заранее — комнаты в зоне их не повторят
@@ -471,19 +424,19 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 for k, v in sc.items():
                     stats['stulya'][k] += v
             dcfg = cfg.get('dveri_ne_zagorazhivat') or {}
-            if dcfg.get('enabled'):                       # Н5: мебель не загораживает двери — уменьшить, иначе сдвинуть, иначе убрать (`opus_dveri.py`)
+            if dcfg.get('enabled'):                       # Н5: мебель не загораживает двери — только сдвинуть вдоль своей стены (`opus_dveri.py`)
                 dz = OD.zony([o for o in geo['poly_openings'] if o.get('kind') in dcfg['vidy']], (x0, y0), geo['poly'], P, dcfg)
                 here, sc = OD.prover(here, dz, P, dcfg, _unit, cfg.get('ploskie', {}))
                 for k, v in sc.items():
                     if not k.endswith('_spisok'):
                         stats['dveri'][k] += v
-                stats['dveri_ubrano'] += [{'room': rid, 'type': t} for t in sc['ubrano_spisok']]
+                stats['dveri_ne_sdvinuto'] += [{'room': rid, 'type': t} for t in sc['ne_sdvinuto_spisok']]
                 stats['dveri_u_dveri'] += [{'room': rid, 'type': t} for t in sc['u_dveri_spisok']]       # сантехника у двери: на месте, с пометкой
             out_items = []
             seen_roles: dict = {}
             room_used: set = set()                        # товары этой комнаты: другим комнатам — после неё (парные предметы внутри комнаты не расходим)
             for it in here:
-                rot, w, d = facing(it, [o for o in here if o is not it], P, cfg)
+                rot, w, d = lico(it)
                 tip = it['type']
                 flat = tip in cfg.get('ploskie', {})
                 prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato)
@@ -533,7 +486,6 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     stats['mesh' if mesh else 'box'] += 1
                 stats['items'] += 1
                 stats['bez_rotation'] += not it['rot_est']
-                stats['storona_nasha'] += not (it['rot_est'] and it['rot'] in cfg['rotation_storona'] and tip not in cfg['k_stolu'])
                 plan2d.setdefault(panel['id'], []).append(
                     {**{k: it[k] for k in ('type', 'c', 'h', 'ru', 'en')}, 'w': round(w, 1), 'd': round(d, 1), 'rot': (-rot) % 360,
                      'goods': bool(mesh or plosk), **({'flat': True} if it.get('flat') else {})})
@@ -594,7 +546,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     if kvne:                                              # Z44 К2: комнаты вне зоны — байты прежней версии; итоги версии пересчитаны по итоговым комнатам
         stats['pereneseno'] = DS.perenesti(prezhnyaya, data, kvne)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
     return stats
 
 

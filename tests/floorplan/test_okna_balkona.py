@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan' / 'etazhi'))
 sys.path.insert(0, str(ROOT / 'tools' / 'floorplan'))
 import okna_balkona as OB  # noqa: E402
+import podgonka_proemov as PG  # noqa: E402
 import plan_pravila as PP  # noqa: E402
 import plan_to_result as PTR  # noqa: E402
 import try_etazhi as TE  # noqa: E402
@@ -167,6 +168,7 @@ def test_plan_pravila_zovyot_pravilo_i_flag_itoga(tmp_path, monkeypatch):
     pv, *_ = PP.primenit(src)
     assert drawn(pv) == []                                                               # по json репо ВЫКЛ (TG 4397) — окон кодом нет
     monkeypatch.setitem(OB.PRAVILA, 'enabled', True)                                     # дальше — путь включённого правила (выключатель жив)
+    monkeypatch.setitem(PG.PRAVILA, 'enabled', False)                                    # здесь проверяем только правило балкона; подгонка проёмов — свой тест
     p, h, _s, notes = PP.primenit(src)
     assert len(drawn(p)) == 3 and any('дорисованы' in n for n in notes)
     ne = plan(name='Кладовая')

@@ -7,8 +7,8 @@
 Толщина каждой стены — ОДНОЙ функцией, по порядку (ответы 128 п. 5, 133):
   1. `pixel`   — своя `tp`, если `ok` (по пикселям листа, `tolshchina.py`; ПРЕДЕЛАМИ не режем: проверка там);
   2. `lista`  — толщина листа по виду стены (`tolshchina.tolshchina_lista`: медиана `ok`-стен вида, если их хватает и разброс мал);
-  3. `agent`  — `t` нейросети, если в пределах (наружная 0,20–0,70 м, внутренняя 0,06–0,45 м);
-  4. `typical` — типовая `area_flag.values_for` (0,40/0,15; лист без своих наружных — 0,35/0,06) и пометка «толщина условная».
+  3. `agent`  — `t` нейросети КАК ЕСТЬ, без пределов (владелец 17.12, TG 7423, ❓107);
+  4. `typical` — типовая `area_flag.values_for` (0,40/0,15; лист без своих наружных — 0,35/0,06) и пометка «толщина условная» — только когда нейросеть толщины не дала.
 
 Тело стен = объединение отрезков, каждый расширен на свою толщину плоскими концами (`LineString.buffer(t/2, cap_style=flat)`), плюс заливка внешнего угла
 в каждом стыке (острая — по биссектрисе, но не дальше `mitre_limit`·t/2 от стыка: острее ~30° угол срезается фаской, шипа нет). Внутренняя грань комнаты =
@@ -56,14 +56,13 @@ def thickness_each(axes: list, wcfg: dict) -> tuple[list, bool]:
     out = []
     for w in axes:
         ext = bool(w.get('ext'))
-        lo, hi = (wcfg['ext_min_cm'], wcfg['ext_max_cm']) if ext else (wcfg['int_min_cm'], wcfg['int_max_cm'])
         agent = float(w.get('t') or 0)
         lst = lista.get('exterior' if ext else 'interior')
         if w.get('ok') and w.get('tp') is not None:
             out.append((float(w['tp']), PIXEL))
         elif lst:
             out.append((float(lst) * 100.0, LISTA))
-        elif lo <= agent <= hi:
+        elif agent > 0:
             out.append((agent, AGENT))
         else:
             out.append(((t_ext if ext else t_int) * 100.0, TYPICAL))

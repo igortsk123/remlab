@@ -57,7 +57,9 @@ def test_thickness_source_order_pixel_lista_agent_typical():
           {'a': [100, 0], 'b': [100, 300], 'ext': False}]                                       # внутренняя без толщины → типовая
     got, _cond = TW.thickness_each(ax, WC)
     assert got[0] == (22.0, 'pixel') and got[1] == (35.0, 'agent')
-    assert got[2][1] == 'typical' and got[2][0] in (40.0, 35.0)                                   # 0,40; лист без своих наружных — 0,35
+    assert got[2] == (90.0, 'agent')                                                              # ❓107 (TG 7423): «странную» толщину не подменяем, берём как дала нейросеть
+    none = TW.thickness_each([{'a': [0, 0], 'b': [300, 0], 'ext': True}], WC)[0][0]
+    assert none[1] == 'typical' and none[0] in (40.0, 35.0)                                       # типовая — только когда толщины нет вовсе
     assert got[3][1] == 'typical' and got[3][0] in (15.0, 6.0)
 
 
