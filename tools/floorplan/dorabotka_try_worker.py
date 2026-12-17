@@ -7,7 +7,7 @@
 
 Что делает `sdelat(z, R, sreda, …)` (всё, кроме сети и модели, — подменяемо для тестов):
   1. вход модели — 8 пунктов (§ 3): лист без пометок; лист с пурпурными рамками; рисунок плана в метрах с id и рамками; план ПОКАЗАННОЙ версии (с правками людей);
-     список рамок; `v_oblasti` (считает код ДО модели); комментария нет (владелец, TG 6550: человек только обводит); история (до `istoriya_max` принятых доработок + элементы, исправленные людьми и прошлыми
+     список рамок; `v_oblasti` и `svyazannye` (считает код ДО модели, К11); комментария нет (владелец, TG 6550: человек только обводит); история (до `istoriya_max` принятых доработок + элементы, исправленные людьми и прошлыми
      доработками). Промпт — активный Opus с разделом «0. Режим доработки» из `prompty/opus-edit/rezhim-oblast.md` (`sobrat_prompt_oblast`);
   2. ответ → `dorabotka_sliyanie.slit` (К1): вне зоны — база байт в байт; точка вне рамки, ушедшая от базы больше N, — ОТКАЗ (`otkaz`, см. rules/dorabotka-try.json);
   3. `sborka_result` → `sborka_tur` → `dorabotka_storozh.perenesti/proverit` (К2): комнаты вне зоны — байты прежней версии;
@@ -36,8 +36,11 @@ import dorabotka_zhurnal as Z  # noqa: E402
 RULES_PATH = HERE / 'rules' / 'dorabotka-try.json'
 SITE_CFG_PATH = HERE.parent.parent / 'lib' / 'trial' / 'dorabotka.json'
 REZHIM_PATH = HERE / 'prompty' / 'opus-edit' / 'rezhim-oblast.md'
-OBYAZATELNO_REZHIM = ('## 0. Режим доработки (читать первым)', 'пурпурными рамками', '`v_oblasti`', 'замечено вне области',
-                      'Ничего не спрашивай и ничего не проси у человека')
+RAZDEL7_PATH = HERE / 'prompty' / 'opus-edit' / 'razdel7-oblast.md'
+OBYAZATELNO_REZHIM = ('## 0. Режим доработки (читать первым)', 'пурпурными рамками', '`v_oblasti`', '`svyazannye`', '`ispravleno_lyudmi`',
+                      '`ispravleno_dorabotkami`', 'рамка N:', 'добавлено:', 'замечено вне области', 'при любом противоречии с разделами 1–8',
+                      'пропусти данное исправление целиком', 'Ничего не спрашивай и ничего не проси у человека')
+OBYAZATELNO_RAZDEL7 = ('## 7. Уровни и лестницы', 'Мебель в этой доработке не меняется')
 VIDY = C.VIDY
 
 
@@ -66,6 +69,8 @@ def pravila(put=RULES_PATH):
     d = json.loads(Path(put).read_text(encoding='utf-8'))
     if d.get('vne_bolshe_N') not in ('otkaz', 'otvet', 'baza'):
         raise Otkaz('vne_bolshe_N в rules/dorabotka-try.json: otkaz, otvet или baza', 'sbor')
+    if not isinstance(d.get('processov'), int) or isinstance(d.get('processov'), bool) or not 1 <= d['processov'] <= 5:
+        raise Otkaz('processov в rules/dorabotka-try.json: целое от 1 до 5 (потолок heavy-slot)', 'sbor')
     return d
 
 
@@ -75,23 +80,44 @@ def sajt(put=SITE_CFG_PATH):
 
 # ── промпт ───────────────────────────────────────────────────────────────────────────────────────────────
 
-def sobrat_prompt_oblast(katalog=None, rezhim=REZHIM_PATH):
-    """→ (текст, мета). Активный промпт Opus (версия и sha256 — из `AKTIVNYE.json`, файл сверяется с sha256) без своего раздела «0.» + раздел «0. Режим доработки»
-    из `rezhim-oblast.md` + разделы 1–8 активного промпта без единого изменения. Мета идёт в журнал: версия и sha основного промпта, md5 режима."""
+def _odin_zagolovok(osnova, nach, kak):
+    """Позиция заголовка раздела `nach` (например '\\n## 7.') — РОВНО одна, иначе ValueError (якорь не найден или неоднозначен)."""
+    if osnova.count(nach) != 1:
+        raise ValueError('в активном промпте Opus заголовок «%s» встречается %d раз (нужен один) — %s не собирается' % (nach.strip(), osnova.count(nach), kak))
+    return osnova.find(nach)
+
+
+def sobrat_prompt_oblast(katalog=None, rezhim=REZHIM_PATH, razdel7=RAZDEL7_PATH, sha_proverennyj=None):
+    """→ (текст, мета). Активный промпт Opus без своего раздела «0.» + раздел «0. Режим доработки» из `rezhim-oblast.md` + разделы 1–6 и 8 основного без единого изменения
+    + раздел «7. Уровни и лестницы» из `razdel7-oblast.md` вместо основного «7.» (мебель в доработке не меняется). Fail-closed (`ValueError`, версия не собирается, модель не зовём):
+    sha256 основного не равен проверенному (`osnova_sha256_proverennyj` в rules/dorabotka-try.json; `sha_proverennyj` — подмена тестам), нет якоря «## 1.»/«## 7.»/«## 8.»
+    или он не один, нет обязательных слов в режиме и разделе 7. Мета идёт в журнал: версия и sha основного, md5 режима и раздела 7."""
     import prompty_aktivnye as PA
+    a = PA.aktivnye(katalog)['opus']
+    zhdem = sha_proverennyj if sha_proverennyj is not None else pravila().get('osnova_sha256_proverennyj')
+    if a['sha256'] != zhdem:
+        raise ValueError('основной промпт Opus (%s, sha256 %s…) не тот, на котором проверена правка рамкой (%s…) — сверить с prompt-pravka-ramkoj-v3.md и обновить '
+                         'osnova_sha256_proverennyj в rules/dorabotka-try.json' % (a['versiya'], a['sha256'][:12], str(zhdem)[:12]))
     osnova = PA.bajty('opus', katalog=katalog).decode('utf-8')
-    i = osnova.find('\n## 1.')
-    if i < 0:
-        raise ValueError('в активном промпте Opus нет раздела «## 1.» — правка рамкой не собирается')
-    shapka = '\n\n'.join(osnova[:i].strip('\n').split('\n\n')[:2])
+    i1 = _odin_zagolovok(osnova, '\n## 1.', 'правка рамкой')
+    i7 = _odin_zagolovok(osnova, '\n## 7.', 'раздел 7 для доработки')
+    i8 = _odin_zagolovok(osnova, '\n## 8.', 'раздел 7 для доработки')
+    if not i1 < i7 < i8:
+        raise ValueError('в активном промпте Opus разделы «1.», «7.», «8.» не по порядку — правка рамкой не собирается')
+    shapka = '\n\n'.join(osnova[:i1].strip('\n').split('\n\n')[:2])
     rb = Path(rezhim).read_bytes()
     rt = rb.decode('utf-8')
     net = [s for s in OBYAZATELNO_REZHIM if s not in rt]
     if net:
         raise ValueError('в rezhim-oblast.md нет обязательного: %s' % '; '.join(net))
-    a = PA.aktivnye(katalog)['opus']
-    meta = {'prompt_osnova_versiya': a['versiya'], 'prompt_osnova_sha256': a['sha256'], 'prompt_rezhim_md5': hashlib.md5(rb).hexdigest()}
-    return shapka + '\n\n' + rt.strip('\n') + '\n' + osnova[i:], meta
+    r7b = Path(razdel7).read_bytes()
+    r7 = r7b.decode('utf-8')
+    net = [s for s in OBYAZATELNO_RAZDEL7 if s not in r7]
+    if net or not r7.lstrip('\n').startswith('## 7.'):
+        raise ValueError('в razdel7-oblast.md нет обязательного: %s' % '; '.join(net or ['начало «## 7.»']))
+    meta = {'prompt_osnova_versiya': a['versiya'], 'prompt_osnova_sha256': a['sha256'], 'prompt_rezhim_md5': hashlib.md5(rb).hexdigest(),
+            'prompt_razdel7_md5': hashlib.md5(r7b).hexdigest()}
+    return shapka + '\n\n' + rt.strip('\n') + '\n' + osnova[i1:i7] + '\n' + r7.strip('\n') + '\n' + osnova[i8:], meta
 
 
 # ── рамки и картинки ─────────────────────────────────────────────────────────────────────────────────────
@@ -268,15 +294,44 @@ def istoriya_dlya_modeli(zapisi, lyudi, R):
 
 def zadanie_modeli(prompt, plan, ramki, v_oblasti, istoriya, kartinki_n):
     """Текст входа модели: промпт ({W}/{H} — размер листа) + данные доработки. Картинки идут отдельно, порядок — как перечислен ниже.
-    Текста человека нет (владелец, TG 6550): комментарий не принимается и не подставляется; раздел 0 v2 о комментарии не говорит."""
+    Текста человека нет (владелец, TG 6550): комментарий не принимается и не подставляется; раздел 0 v3 о комментарии не говорит.
+    `v_oblasti` — результат `dorabotka_sliyanie.v_oblasti`: {'razreshennye': [id…], 'svyazannye': [id…]}; модель получает два списка под именами из раздела 0."""
     W, H = plan.get('image_px') or (0, 0)
     j = lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))  # noqa: E731
     return (prompt.replace('{W}', str(W)).replace('{H}', str(H)) + '\n\n## Данные доработки\n\n'
             'Изображения по порядку: %s.\n\n'
             'Рамки (JSON): %s\n\n'
             'v_oblasti — id элементов, которые можно менять (JSON): %s\n\n'
+            'svyazannye — id связанных элементов, которые следуют за изменяемыми только в узлах (JSON): %s\n\n'
             'История (JSON): %s\n\n'
-            'Текущий план:\n```json\n%s\n```\n' % (kartinki_n, j(ramki), j(v_oblasti), j(istoriya), j(plan)))
+            'Текущий план:\n```json\n%s\n```\n' % (kartinki_n, j(ramki), j(v_oblasti['razreshennye']), j(v_oblasti['svyazannye']), j(istoriya), j(plan)))
+
+
+def zamorozheno_iz_lyudej(lyudi):
+    """{id этажа: {вид: [id]}} (или уже плоский список) → плоский список id элементов, исправленных людьми руками, — для `slit(zamorozheno=…)`; без повторов, порядок первого появления."""
+    if not lyudi:
+        return []
+    if isinstance(lyudi, (list, tuple, set)):
+        vse = list(lyudi)
+    else:
+        vse = [i for d in lyudi.values() for ids in d.values() for i in ids]
+    return list(dict.fromkeys(vse))
+
+
+def proverit_zametki(notes, ramki, otchet):
+    """Мягкие проверки `meta.notes` по разделу 0 v3 → [предупреждение…] (отказа нет; идёт в журнал и в `zametki` результата): на каждую рамку строка «рамка N:»;
+    число строк «добавлено:» равно `otchet['dobavleno']` (слияние приняло ровно столько добавленных элементов, сколько модель заявила)."""
+    tekst = notes if isinstance(notes, str) else ''
+    strok = [s.strip().lower() for s in tekst.splitlines()]
+    out = []
+    for r in ramki:
+        if not any(re.match(r'рамка\s*%d\s*:' % r['n'], s) for s in strok):
+            out.append('в meta.notes нет строки «рамка %d:»' % r['n'])
+    zayavleno = sum(1 for s in strok if re.match(r'добавлено\s*:', s))
+    prinyato = int(otchet.get('dobavleno') or 0)
+    if zayavleno != prinyato:
+        out.append('строк «добавлено:» в meta.notes %d, принято слиянием %d' % (zayavleno, prinyato))
+    return out
 
 
 # ── вызов модели ─────────────────────────────────────────────────────────────────────────────────────────
@@ -312,8 +367,8 @@ def sprosit_opus(vdir, tekst, img, dop, R):
 
 # ── слияние с режимом otkaz ──────────────────────────────────────────────────────────────────────────────
 
-def slit_s_rezhimom(baza, otvet, oblasti, R, nazvano=()):
-    """→ (itog, otchet) К1. Режим `vne_bolshe_N` из rules/dorabotka-try.json: otvet|baza — как в К1; otkaz — слияние дважды (otvet и baza), и если итоги различны,
+def slit_s_rezhimom(baza, otvet, oblasti, R, zamorozheno=()):
+    """→ (itog, otchet) К1/К11 (мебель итога = база; связанные элементы следуют за зоной по К11). `zamorozheno` — плоский список id, исправленных людьми. Режим `vne_bolshe_N` из rules/dorabotka-try.json: otvet|baza — как в К1; otkaz — слияние дважды (otvet и baza), и если итоги различны,
     значит точка элемента зоны вне рамки ушла от базы больше N (и в otvet её оставили): `Otkaz`. Ответ разбирается один раз."""
     if isinstance(otvet, str):
         try:
@@ -322,18 +377,60 @@ def slit_s_rezhimom(baza, otvet, oblasti, R, nazvano=()):
             raise Otkaz('ответ не разобрать: %s' % e)
     try:
         if R['vne_bolshe_N'] != 'otkaz':
-            return S.slit(baza, otvet, oblasti, {'vne_bolshe_N': R['vne_bolshe_N']}, nazvano)
-        itog, ot = S.slit(baza, copy.deepcopy(otvet), oblasti, {'vne_bolshe_N': 'otvet'}, nazvano)
-        itog_b, _ = S.slit(baza, copy.deepcopy(otvet), oblasti, {'vne_bolshe_N': 'baza'}, nazvano)
+            return S.slit(baza, otvet, oblasti, {'vne_bolshe_N': R['vne_bolshe_N']}, zamorozheno, mebel_iz_bazy=True)
+        itog, ot = S.slit(baza, copy.deepcopy(otvet), oblasti, {'vne_bolshe_N': 'otvet'}, zamorozheno, mebel_iz_bazy=True)
+        itog_b, _ = S.slit(baza, copy.deepcopy(otvet), oblasti, {'vne_bolshe_N': 'baza'}, zamorozheno, mebel_iz_bazy=True)
     except S.Otkaz as e:
         raise Otkaz(e.prichina)
-    if json.dumps(itog, sort_keys=True) != json.dumps(itog_b, sort_keys=True):
+    if raznye_tochki(itog, itog_b, ot):
         ot['vne_bolshe_N'] = 'otkaz'
         raise Otkaz('система сдвинула линии за пределами выделенного — правка не принята, версия осталась прежней')
     return itog, ot
 
 
+def _tochki(vid, e):
+    if vid in ('walls', 'stairs'):
+        return {k: e.get(k) for k in ('from', 'to')}
+    return {'polygon[%d]' % i: p for i, p in enumerate(e.get('polygon') or [])}
+
+
+def raznye_tochki(itog_otvet, itog_baza, otchet):
+    """Точки линий (стены, лестницы, углы комнат), которые слияние в режиме `otvet` оставило там, где ушла модель, а в режиме `baza` вернуло к базе, — КРОМЕ точек в узле со
+    связанными, ушедших в допуск `svyaz_D_sm` вместе с узлом зоны (`otchet['uzly_svyaz']`, К11): законный сдвиг стены тянет за собой стыки, это не «сдвинула вне».
+    Связанные элементы и проёмы не сравниваются: их точки — следствие узла зоны. Элемент есть только в одном из итогов — различие. → список [(этаж, вид, id, точка)]."""
+    svyaz = {lid: {i for ids in d.values() for i in ids} for lid, d in (otchet.get('svyazannye') or {}).items()}
+    proshchat = {(u['uroven'], u['vid'], u['id'], u['tochka']) for u in otchet.get('uzly_svyaz') or [] if u.get('v_dopuske')}
+    lb = {lv['id']: lv for lv in itog_baza.get('levels') or []}
+    out = []
+    for lo in itog_otvet.get('levels') or []:
+        lid = lo['id']
+        for vid in ('walls', 'rooms', 'stairs'):
+            eb = {e['id']: e for e in (lb.get(lid) or {}).get(vid) or []}
+            eo = {e['id']: e for e in lo.get(vid) or []}
+            for ident in set(eo) | set(eb):
+                if ident in svyaz.get(lid, ()):
+                    continue
+                if ident not in eo or ident not in eb:
+                    out.append((lid, vid, ident, None))
+                    continue
+                to, tb = _tochki(vid, eo[ident]), _tochki(vid, eb[ident])
+                for k in set(to) | set(tb):
+                    a, b = to.get(k), tb.get(k)
+                    if a != b and (lid, vid, ident, k) not in proshchat:
+                        out.append((lid, vid, ident, k))
+    return out
+
+
 # ── мебель и 3D вне зоны ─────────────────────────────────────────────────────────────────────────────────
+
+def zona_3d(otchet):
+    """Зона 3D для `komnaty_vne` = зона ∪ связанные (помещение со сдвинутой вершиной в узле — тоже «внутри»; К2 не меняется): {id этажа: {'rooms': [id…]}}."""
+    out = {}
+    for ist in (otchet.get('zona') or {}, otchet.get('svyazannye') or {}):
+        for lid, d in ist.items():
+            out.setdefault(lid, {'rooms': []})['rooms'] += [r for r in d.get('rooms', ()) if r not in out[lid]['rooms']]
+    return out
+
 
 def komnaty_vne(bundle_staryj, komnaty_novye, plan, zona):
     """{id комнаты тура в новой версии: id в прежней} для комнат ВНЕ зоны. Комната тура — пара (панель `p<i>`, `src_id` = id комнаты плана этажа i); `komnaty_novye` —
@@ -382,6 +479,60 @@ def _zhurnal(sreda, nomer, chasti):
 
 # ── одно задание ─────────────────────────────────────────────────────────────────────────────────────────
 
+def _dochernij(conn, delat, arg):
+    """Дочерний процесс: итог одного задания → родителю кортежем (исключения наружу не пиклим: у `Otkaz` свой конструктор)."""
+    try:
+        conn.send(('ok', delat(arg)))
+    except Pozzhe as e:
+        conn.send(('pozzhe', str(e)))
+    except Otkaz as e:
+        conn.send(('otkaz', e.prichina, e.kod))
+    except BaseException as e:                                          # noqa: BLE001 — любой сбой дочернего процесса — строка родителю
+        conn.send(('oshibka', '%s: %s' % (type(e).__name__, e)))
+    finally:
+        conn.close()
+
+
+def vypolnit_parallelno(zadaniya, R, delat):
+    """Правки РАЗНЫХ листов одновременно: до `R['processov']` дочерних процессов (fork; не потоки — `opus_agent` держит состояние в модулях). `delat(zadanie)` — обычно
+    `lambda z: sdelat(z, R, sreda_dlya(z), …)`. → список по порядку заданий: ('ok', итог sdelat) | ('pozzhe', причина) — запрос вернуть в очередь, попытку не списывать, это не ошибка |
+    ('otkaz', причина, kod) | ('oshibka', текст). Общих файлов у заданий нет: рабочая папка вызова модели — `mkdtemp(dorabotka-try-<номер>-…)`, журнал — `<папка задания>/dorabotka/<NN>`
+    (уникальны по заданию и номеру правки). Два запроса ОДНОГО задания параллельно не идут (один номер правки — одна папка журнала): второй ждёт первого.
+    fork берёт состояние родителя как есть: вызывающий запускает пачку из главного цикла, когда в нём нет работающих потоков с занятыми замками (иначе —
+    предупреждение Python о возможной блокировке); `delat` и итоги должны сериализоваться (итоги — обычные dict/bytes)."""
+    import multiprocessing
+    from multiprocessing.connection import wait
+    ctx = multiprocessing.get_context('fork')
+    n = max(1, int(R['processov']))
+    itogi = [None] * len(zadaniya)
+    ochered = list(range(len(zadaniya)))
+    zhivye = {}                                                         # conn → (индекс, процесс, ключ задания)
+    while ochered or zhivye:
+        zanyato = {k for _i, _p, k in zhivye.values()}
+        for i in list(ochered):
+            if len(zhivye) >= n:
+                break
+            kluch = zadaniya[i].get('job_id') if isinstance(zadaniya[i], dict) else None   # job_id задания; нет — считаем разными
+            if kluch is not None and kluch in zanyato:
+                continue
+            ochered.remove(i)
+            rod, dochka = ctx.Pipe(duplex=False)
+            p = ctx.Process(target=_dochernij, args=(dochka, delat, zadaniya[i]), daemon=True)
+            p.start()
+            dochka.close()
+            zhivye[rod] = (i, p, kluch)
+            zanyato.add(kluch)
+        for rod in wait(list(zhivye)):
+            i, p, _k = zhivye.pop(rod)
+            try:
+                itogi[i] = rod.recv()
+            except EOFError:
+                itogi[i] = ('oshibka', 'процесс правки завершился без ответа')
+            rod.close()
+            p.join()
+    return itogi
+
+
 def proverit_zapros(z, S_cfg):
     oblasti = z.get('oblasti')
     if not isinstance(oblasti, list) or not 1 <= len(oblasti) <= S_cfg['ramok_max']:
@@ -409,7 +560,11 @@ def sdelat(z, R, sreda, chitat=None, sborka_result=None, komnaty_novye=None, sbo
         raise Otkaz(e.prichina)
     ramki = ramki_dlya_modeli(baza, oblasti)
     hist = istoriya_dlya_modeli(sreda.get('istoriya') or [], sreda.get('lyudi'), R)
-    prompt, pmeta = sobrat_prompt_oblast(katalog)
+    zam = zamorozheno_iz_lyudej(sreda.get('lyudi'))
+    try:
+        prompt, pmeta = sobrat_prompt_oblast(katalog, sha_proverennyj=R.get('osnova_sha256_proverennyj'))
+    except ValueError as e:                                             # fail-closed: промпт не собирается — модель не зовём, попытка не тратится на неё
+        raise Otkaz('промпт правки рамкой не собирается: %s' % e, 'sbor')
     img, s_ramkami = kartinki_lista(sreda['foto'], baza, ramki, R)
     dop, nazv = [], ['лист без пометок']
     if s_ramkami:
@@ -425,11 +580,15 @@ def sdelat(z, R, sreda, chitat=None, sborka_result=None, komnaty_novye=None, sbo
     vdir = sreda.get('vdir') or Path(tempfile.mkdtemp(prefix='dorabotka-try-%02d-' % nomer))
     raw = chitat(vdir, zapros, img, dop)                                # Pozzhe — наружу: журнала нет, попытка цела
     meta = {'vremya': time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime()) + ' UTC', 'request_id': z.get('request_id'), 'nomer': nomer, 'pravok_iz': SC['pravok_max'],
-            'ramok': len(oblasti), 'v_oblasti': len(v_obl), 'vne_bolshe_N': R['vne_bolshe_N'], **pmeta}
+            'ramok': len(oblasti), 'v_oblasti': len(v_obl['razreshennye']), 'svyazannye': len(v_obl['svyazannye']), 'zamorozheno': len(zam), 'vne_bolshe_N': R['vne_bolshe_N'], **pmeta}
     itog = otchet = result = tur = None
+    meta['zametki_predupr'] = []
     prichina, kod = None, 'otkaz'
     try:
-        itog, otchet = slit_s_rezhimom(baza, raw, oblasti, R)
+        itog, otchet = slit_s_rezhimom(baza, raw, oblasti, R, zam)
+        itog_notes = (itog.get('meta') or {}).get('notes') if isinstance(itog.get('meta'), dict) else None
+        predupr = proverit_zametki(itog_notes, ramki, otchet)           # мягко: в журнал, не отказ
+        meta['zametki_predupr'] = predupr
         if not otchet.get('hash_vne_ok'):
             raise Otkaz('хеш вне рамок не сошёлся — слияние сломано, версия не публикуется', 'sbor')
         result, tur = _sobrat_versiyu(itog, otchet, baza, sreda, R, sborka_result or boevye['result'], komnaty_novye or boevye['komnaty'],
@@ -448,7 +607,7 @@ def sdelat(z, R, sreda, chitat=None, sborka_result=None, komnaty_novye=None, sbo
         raise Otkaz(prichina, kod)
     notes = (itog.get('meta') or {}).get('notes') if isinstance(itog.get('meta'), dict) else None
     return {'nomer': nomer, 'plan': itog, 'result': result, 'tur': tur, 'otchet': otchet, 'zhurnal': str(papka), 'zametki': str(notes or '')[:4000],
-            'sek': meta['sek']}
+            'predupr': meta['zametki_predupr'], 'sek': meta['sek']}
 
 
 def _sobrat_versiyu(itog, otchet, baza, sreda, R, sborka_result, komnaty_novye, sborka_tur):
@@ -456,7 +615,7 @@ def _sobrat_versiyu(itog, otchet, baza, sreda, R, sborka_result, komnaty_novye, 
     bundle = sreda.get('bundle_baza')
     if not bundle:
         return result, None
-    zona = otchet['zona']
+    zona = zona_3d(otchet)
     vne = komnaty_vne(bundle, komnaty_novye(result, itog), itog, zona)
     import dorabotka_storozh as DS
     try:
