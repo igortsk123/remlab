@@ -3819,6 +3819,21 @@ document.addEventListener('click',e=>{
   else if(a==='delno'){TRO.ask=false; flatPlan();}
   else if(a==='wallreset')troWallReset();
 },true);
+// Z40 (владелец TG 6393): выделенная стена (кусок) или проём удаляются клавишей Delete (на маке — Backspace) — как кнопкой «Удалить»: первое нажатие
+// спрашивает «Удалить?», второе (Delete) подтверждает. Не срабатывает в поле ввода, с Ctrl/Cmd/Alt, при открытом окне, пока тянут или идёт «Сохраняю…»
+function troKeyDel(e){
+  if(e.key!=='Delete'&&e.key!=='Backspace')return false;
+  if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||!TRIAL()||!TRO.on||TRO.busy||TRO.drag)return false;
+  const t=e.target; if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||'')||t.isContentEditable))return false;
+  if(document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed'))return false;
+  const op=TRO.ops[TRO.sel], pcs=!!(TRO.wall&&TRO.wall.piece&&!TRO.wall.delta);
+  if(!((op&&!op.removed)||pcs))return false;
+  e.preventDefault(); e.stopPropagation();
+  if(!TRO.ask){TRO.ask=true; flatPlan();}
+  else if(pcs)troPieceDelete(); else troDel();
+  return true;
+}
+document.addEventListener('keydown',troKeyDel,true);
 // «ПОДТВЕРДИТЬ ПЛАНИРОВКУ» (план trial-confirm-plan-01, часть 2; T-20261111-19/4; макет T-19 — владелец TG 1534 «ок»). Правки агента —
 // черновиком (`room-edit` / `opening-edit` с `draft: true`): пересчёта нет, на плане — пометка «не подтверждено», после перезагрузки
 // черновики приходят из `GET edits`. Кнопка над планом «Подтвердить планировку (N правок)» → окно со списком комнат и галочкой «размеры
