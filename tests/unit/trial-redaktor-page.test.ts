@@ -15,7 +15,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
   "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
-  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall"];
+  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -327,9 +327,9 @@ describe("Р5 · вид проёма и пределы ширины", () => {
     expect(P.trOpeningCheck("window", 200, 150, P.TRED)).toEqual({ ok: false, why: "wall_short" });
     expect(P.trOpeningCheck("door", 80, 70, P.TRED)).toEqual({ ok: false, why: "wall_short" });
   });
-  it("стандартная ширина нового: дверь 80, окно 120, проём 90, не шире стены", () => {
+  it("стандартная ширина нового: дверь 80, окно 120, проём 80 (было 90, Z44 К8), не шире стены", () => {
     const P = lim();
-    expect([P.trOpeningStd("door", 400, P.TRED), P.trOpeningStd("window", 400, P.TRED), P.trOpeningStd("opening", 400, P.TRED)]).toEqual([80, 120, 90]);
+    expect([P.trOpeningStd("door", 400, P.TRED), P.trOpeningStd("window", 400, P.TRED), P.trOpeningStd("opening", 400, P.TRED)]).toEqual([80, 120, 80]);
     expect(P.trOpeningStd("window", 100, P.TRED)).toBe(100);
   });
   it("страница: чип «Проём», вид уходит на сервер как есть, пределы до отправки, TRO_W из TRED", () => {
@@ -368,7 +368,8 @@ describe("Р6 · оранжевые «Добавить окно / дверь / �
     expect(html).toContain("troGrab(s,e,TRO.ops[id],'m',true)");
     expect(html).toContain("e.key==='Escape'&&TRO.add");
     expect(html).toMatch(/\.tr-add \.btn\{[^}]*min-height:44px/);
-    expect(html).toContain("data-tr-add-hover");
+    expect(html).not.toContain("data-tr-add-hover");                  // Z44 К8 (владелец TG 6461–6464): стены в режиме вставки не подсвечиваем
+    expect(html).not.toContain("function troHover(");
   });
 });
 
@@ -562,7 +563,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
 
 describe("пределы из plan-editor.json — один источник", () => {
   it("запасные значения страницы = файл правил", () => {
-    for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm"] as const) expect(L.TRED_DEF?.[k], k).toBe(PLAN_EDITOR[k]);
+    for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm", "door_bath_cm", "door_entry_cm", "snap_wall_cm"] as const) expect(L.TRED_DEF?.[k], k).toBe(PLAN_EDITOR[k]);
   });
   it("injectTour кладёт window.__TOUR_EDITOR из файла (только числа), tredLim берёт их поверх запасных", () => {
     const out = injectTour("<html><head></head><body></body></html>", "a".repeat(22), 1);

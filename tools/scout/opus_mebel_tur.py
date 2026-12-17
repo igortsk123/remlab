@@ -12,7 +12,9 @@
 Решает кодом только одно, чего в ответе нет: КУДА СМОТРИТ предмет (`facing`: спинкой к ближней стене, стул — к столу) — правила
 `rules/opus-mebel-tur.json`. Сборка отдельная: сайт /try её не вызывает.
 
-  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
+  ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>] [--vne <комнаты вне зоны>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
+  # --vne (Z44 К2, нужен --old): комнаты вне зоны доработки «id,id» или «новый=прежний» — мебель, товары, ракурсы и значки берутся из --old как есть (байт в байт,
+  # `dorabotka_storozh.py`), пересобираются только комнаты в зоне; сторож не сошёлся — код выхода 2, версию не публиковать. Без --vne — как всегда
 Список видов без единой модели (под генерацию, по одному товару на вид) — `zakaz()`. Код выхода: 0 — собрано, 2 — честный отказ.
 """
 from __future__ import annotations
@@ -385,12 +387,45 @@ def sverka(plan: dict, levels: list, kcfg: dict) -> dict:
     return {'v_otvete': vsego, 'razobrano': sum(len(x) for x in levels), 'ne_risuem': ne_risuem, 'bez_mesta_ili_razmera': bitye}
 
 
-def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None) -> dict:
+def zanyato_iz_staroj(old: dict, komnaty: list, catalog: dict) -> set:
+    """Z44 К2: «память комнат» (`zanyato`) от комнат вне зоны, которые переносятся из прежней версии как есть: ключи их товаров (`_klyuch`) — модель `msid`
+    предмета, у плоского товара без модели — `sid`, его находим по публичному ключу `sku.pid` среди товаров каталога (`trial_bundle.pid_of`). Товар, которого
+    в каталоге уже нет, в память не попадает: пересобираемые комнаты его и так не выберут."""
+    import trial_bundle as TB
+    kl: set = set()
+    bez_modeli: set = set()
+    for v in old.get('variants') or []:
+        if v.get('room_id') not in komnaty:
+            continue
+        for it in v.get('items') or []:
+            sku = it.get('sku') or {}
+            if sku.get('msid'):
+                kl.add(str(sku['msid']))
+            elif sku.get('pid'):
+                bez_modeli.add(sku['pid'])
+    if bez_modeli:
+        for rows in catalog.values():
+            for p in rows or []:
+                if TB.pid_of(p['sid']) in bez_modeli:
+                    kl.add(_klyuch(p))
+    return kl
+
+
+def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None,
+           prezhnyaya: dict | None = None, vne=None) -> dict:
     """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
-    → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}."""
+    → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}.
+    Z44 К2 (доработка рамкой, план v3 § 4в): `prezhnyaya` — прежняя версия, `vne` — комнаты вне зоны (список id или {id в новой: id в прежней}). Они НЕ подбираются
+    заново: берутся из `prezhnyaya` как есть (`dorabotka_storozh.perenesti`), их товары заранее кладутся в «память комнат», пересобираются только комнаты в зоне.
+    Без `vne` (или без `prezhnyaya`) — ровно прежний путь, ни одной строки поведения не меняется."""
     import trial_bundle as TB
     import trial_room as TR
     tr_cfg = tr_cfg or TR.rules()
+    DS = None
+    kvne: dict = {}
+    if vne and prezhnyaya:
+        import dorabotka_storozh as DS
+        kvne = DS.karta(vne)
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
@@ -400,6 +435,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'dveri_ubrano': [], 'dveri_u_dveri': [], 'net_modeli': {}}
     kodom = vidy_kodom()
     zanyato: set = set()                              # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
+    if kvne:                                          # Z44 К2: товары комнат вне зоны заняты заранее — комнаты в зоне их не повторят
+        zanyato |= zanyato_iz_staroj(prezhnyaya, list(kvne.values()), catalog)
+        stats['vne_zony'] = {'komnat': 0, 'predmetov_v_plane': 0}
     rooms_geo, variants, plan2d = {}, [], {}
     entries = {r['id']: r for r in data['apartment_rooms']}
     for panel in result['panels']:
@@ -410,6 +448,10 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
         for room in panel['rooms']:
             rid = by_src.get((panel['id'], room['id']))
             if rid is None or rid not in entries:
+                continue
+            if rid in kvne:                           # Z44 К2: вне зоны — не пересобираем, комната придёт из прежней версии (`perenesti` ниже)
+                stats['vne_zony']['komnat'] += 1
+                stats['vne_zony']['predmetov_v_plane'] += len(got.get(room['id'], []))
                 continue
             geo = room_geo(panel, room, tr_cfg)
             x0, y0 = geo.pop('_shift')
@@ -530,13 +572,13 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             entry.update(TB._outcome('ready'), contentState='ready', photo_ok=False)
             entry.pop('approx_consent', None)
             stats['rooms'] += 1
-    if not variants:
+    if not variants and not kvne:
         raise TB.BundleRefused('no_rooms', 'ни одной комнаты')
     variants.sort(key=lambda v: entries[v['room_id']]['ordinal'])
     TB.name_items(variants)
     TB.put_swatches(variants)
     TB.scene_fields(variants, TB.scene_live if goods is not None else None)
-    data.update(variants=variants, rooms_geo=rooms_geo, room=rooms_geo.get(TB.LIVING) or rooms_geo[variants[0]['room_id']],
+    data.update(variants=variants, rooms_geo=rooms_geo, room=rooms_geo.get(TB.LIVING) or (rooms_geo[variants[0]['room_id']] if variants else data.get('room')),
                 rooms_enabled=sorted(rooms_geo), feeds={}, sofa_feed=[])
     trial = data['trial']
     trial.update(furniture='ready', complete=True, furniture_outcome=TB.furniture_summary(data['apartment_rooms']), mebel_znachki=True,
@@ -549,13 +591,16 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             p['furniture'] = plan2d[p['id']]
         else:
             p.pop('furniture', None)
+    if kvne:                                              # Z44 К2: комнаты вне зоны — байты прежней версии; итоги версии пересчитаны по итоговым комнатам
+        stats['pereneseno'] = DS.perenesti(prezhnyaya, data, kvne)
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
     return stats
 
 
-def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ctx: dict | None = None) -> tuple[dict, dict]:
-    """`catalog` и `ctx` — общие на пачку листов (каталог и банк читаются один раз)."""
+def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ctx: dict | None = None,
+          old: dict | None = None, vne=None) -> tuple[dict, dict]:
+    """`catalog` и `ctx` — общие на пачку листов (каталог и банк читаются один раз). `old` + `vne` — Z44 К2, см. `sdelat`."""
     import trial_bundle as TB
     cfg = rules()
     kcfg = K.rules()
@@ -564,7 +609,7 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     if catalog is None:
         catalog = load_catalog(cfg)
     goods = TB._Goods(ctx.get('goods'), ctx.get('room_goods'))
-    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods)
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne)
     if goods.want_img and ctx.get('img_queue'):      # товар без плитки фото — адреса в очередь ночного кэша, как у тура старой сборки (trial_bundle.build)
         try:
             stats['img_queued'] = {'new': ctx['img_queue'](goods.want_img), 'want': len(goods.want_img)}
@@ -613,6 +658,7 @@ def main(argv: list) -> int:
     args = list(argv)
     out = TB._arg(args, '--out')
     old_path = TB._arg(args, '--old')            # прежняя версия задания: ракурсы неправленых комнат берём из неё (Z30 Ф2б); нет файла — считаем всё
+    vne_arg = TB._arg(args, '--vne')              # Z44 К2: комнаты вне зоны доработки «id,id» или «новый=прежний,…» — берутся из `--old` как есть, не пересобираются
     cams = '--no-cams' not in args
     args = [a for a in args if a != '--no-cams']
     if len(args) != 3 or not out:
@@ -623,14 +669,36 @@ def main(argv: list) -> int:
         result = json.load(f)
     with open(plan_path, encoding='utf-8') as f:
         plan = json.load(f)
+    old = TB.load_old(old_path)
+    vne = None
+    if vne_arg:
+        if old is None:                            # «не пересобирать вне зоны» без прежней версии — не молча считать всё заново: вне зоны могло бы измениться
+            print(json.dumps({'refusal': 'vne_bez_staroj', 'detail': f'--vne задан, а прежней версии нет или она не читается: {old_path}'}, ensure_ascii=False))
+            return 2
+        vne = {(p.split('=', 1)[0]): (p.split('=', 1)[-1]) for p in vne_arg.split(',') if p}
     try:
-        data, stats = build(job_id, result, plan)
+        data, stats = build(job_id, result, plan, old=old, vne=vne)
     except TB.BundleRefused as e:
         print(json.dumps({'refusal': e.code, 'detail': e.detail}, ensure_ascii=False))
         return 2
-    note = save(data, out, cams, TB.load_old(old_path))
+    except Exception as e:                         # noqa: BLE001 — перенос не вышел (`OtkazPerenosa`): версия не собрана, причина — наружу
+        if vne and type(e).__name__ == 'OtkazPerenosa':
+            print(json.dumps({'refusal': 'dorabotka_perenos', 'detail': e.prichina}, ensure_ascii=False))
+            return 2
+        raise
+    note = save(data, out, cams, old)
     if note:
         print(note, flush=True)
+    if vne:                                        # после ракурсов и `save` — ещё раз байты вне зоны из прежней версии и сторож (файл — вне зоны версия не публикуется при rc 2)
+        import dorabotka_storozh as DS
+        with open(out, encoding='utf-8') as f:
+            gotovo = json.load(f)
+        DS.perenesti(old, gotovo, vne)
+        TB.write_atomic(out, gotovo)
+        bad = DS.proverit(old, gotovo, vne)
+        if bad:
+            print(json.dumps({'refusal': 'dorabotka_vne_zony', 'narusheniya': bad}, ensure_ascii=False))
+            return 2
     print(json.dumps({'ok': True, **stats}, ensure_ascii=False))
     return 0
 
