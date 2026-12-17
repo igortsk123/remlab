@@ -143,7 +143,7 @@ def test_zad_bajty_ne_menyayutsya_esli_gruppa_ne_sdvigalas():
         foto = os.path.join(d, 'foto.rgba.png')
         _foto(foto, tex, glb)                                                           # фото того же цвета, что краска: сдвиг группы ≈ 0
         K = PF.karty_pw(glb, foto)
-        V = PF.varianty(K, None, glb, {'yark_k': 0})                                      # выравнивание яркости сознательно меняет и W = 0 (тень в краске) — здесь выкл
+        V = PF.varianty(K, None, glb)                                      # выравнивание яркости сознательно меняет и W = 0 (тень в краске) — здесь выкл
         assert np.abs(np.array(V['sdvigi'][0]['сдвиг'], float)).max() < 1.5, V['sdvigi']
         # у нулевого сдвига: задние тексели (W = 0) совпадают побайтно
         rb, cb = _texel('back', 0.5, 0.7)
@@ -349,37 +349,76 @@ def test_vorota_po_granyam_panel_ne_krapit():
     assert Wf[pravo].min() > 0.9, Wf[pravo].min()            # одиночные плохие справа — не крапина
 
 
-def _tekstura_s_pyatnom(pyatno):
-    L = np.full((300, 900), 55.0, np.float32)
-    yy, xx = np.mgrid[:300, :900]
-    L -= pyatno * np.exp(-(((yy - 150) ** 2 + (xx - 250) ** 2) / (2 * 80.0 ** 2)))
-    lab = np.zeros((300, 900, 3), np.float32)
-    lab[..., 0] = L
-    lab[..., 1], lab[..., 2] = -8.0, 16.0                      # олива
-    lab[:, 750:, 0], lab[:, 750:, 1], lab[:, 750:, 2] = 28.0, 6.0, 10.0   # «ножки» — другой материал
-    return PF._rgb(lab.reshape(-1, 3)).reshape(300, 900, 3)
+def _panel_3d(n=24, T=64):
+    """Плоская сетка n×n квадратов (по 2 грани), каждая грань — свой тексель в T×T; → K, число граней, индекс квадрата по x"""
+    xs, ys = np.meshgrid(np.arange(n + 1, dtype=np.float32), np.arange(n + 1, dtype=np.float32))
+    V = np.stack([xs.ravel(), ys.ravel(), np.zeros(xs.size, np.float32)], 1)
+    F = []
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i
+            F += [[a, a + 1, a + n + 1], [a + 1, a + n + 2, a + n + 1]]
+    F = np.array(F)
+    f = np.arange(len(F))
+    uvc = np.stack([((f % T) + 0.5) / T, ((f // T) + 0.5) / T], 1)
+    return {'uvc': uvc, 'F': F, 'V': V}, f, (f // 2) % n
 
 
-def test_yarkost_gruppy_snimaet_zapechyonnuyu_ten_a_ne_trogaet_drugoj_material():
-    """Стул Лион (директор 17.12): тёмное пятно-тень в краске у однотонного велюра. Выравнивание яркости по группе снимает большую часть глубины пятна, ножки (другой
-    оттенок) и ровная ткань — побайтно прежние."""
-    P = dict(PF.DEFAULTS)
-    cover = np.ones((300, 900), bool)
-    gmap = np.zeros((300, 900), np.int32)
-    tex = _tekstura_s_pyatnom(20.0)
-    out, sn, dolya = PF.vyravnyat_yarkost(tex, cover, gmap, 1, P)
-    L0, L1 = PF._lab(tex)[..., 0], PF._lab(out)[..., 0]
-    glub_do = 55.0 - L0[150, 250]
-    glub_posle = 55.0 - L1[150, 250]
-    assert glub_do > 15 and glub_posle < 0.6 * glub_do, (glub_do, glub_posle)
-    assert (out[:, 770:] == tex[:, 770:]).all()                 # ножки не тронуты
-    rovno = _tekstura_s_pyatnom(0.0)
-    o2, s2, d2 = PF.vyravnyat_yarkost(rovno, cover, gmap, 1, P)
-    assert (o2 == rovno).all() and d2 == 0.0                    # ровная ткань — байты те же
+def test_tolko_cvet_snimaet_skladki_ostavlyaet_cvet_i_drugoj_material():
+    """Мягкое (стул Лион, директор 17.12): проекция только цвет. Поправка к краске: полосы складок (волна поперёк панели) сглажены, общий сдвиг цвета остался, другой материал (ножки) и выключенный режим — байты прежние."""
+    n, T = 24, 64
+    K, f, qx = _panel_3d(n, T)
+    ty, tx = f // T, f % T
+    nogi = qx >= n - 3                                              # другой материал: оттенок далеко от основного
+    lab0 = np.zeros((T, T, 3), np.float32)
+    lab0[..., 0], lab0[..., 1], lab0[..., 2] = 60.0, -10.0, 20.0
+    lab0[ty[nogi], tx[nogi]] = [30.0, 30.0, 10.0]
+    labC = lab0.copy()
+    volna = 8.0 * np.sin(2 * np.pi * qx / 4.0)                      # складки: период 4 клетки ≈ 0,12 диагонали, мельче tolko_cvet_sigma
+    labC[ty, tx, 0] += volna
+    labC[ty[~nogi], tx[~nogi], 1] += 6.0                            # честный сдвиг цвета фото
+    labC[ty[nogi], tx[nogi], 0] += 5.0                              # у ножек тоже «поправка» — её трогать нельзя
+    tex, texC = PF._rgb(lab0.reshape(-1, 3)).reshape(T, T, 3), PF._rgb(labC.reshape(-1, 3)).reshape(T, T, 3)
+    gmap = np.zeros((T, T), np.int64)
+    P = {**PF.DEFAULTS, 'tolko_cvet': 1, 'yark_k': 0}
+    out, dolya, _sn, _yd, hf_do, hf_posle = PF.tolko_cvet(texC, tex, K, gmap, 1, P)
+    assert hf_do > 3 * max(hf_posle, 0.05) and hf_posle <= P['tolko_cvet_dopusk'], (hf_do, hf_posle)   # автопроверка
+    Lo = PF._lab(out)[ty, tx]
+    Lc = PF._lab(texC)[ty, tx]
+    La = PF._lab(tex)[ty, tx]
+    osn = ~nogi
+    assert (Lc[osn, 0] - La[osn, 0]).std() > 4.0                    # до: складки были
+    assert (Lo[osn, 0] - La[osn, 0]).std() < 0.25 * (Lc[osn, 0] - La[osn, 0]).std()      # после: сглажены
+    assert abs(float((Lo[osn, 1] - La[osn, 1]).mean()) - 6.0) < 1.0       # цвет (a) сохранён
+    assert (out[ty[nogi], tx[nogi]] == texC[ty[nogi], tx[nogi]]).all()    # ножки — байты прежние
+    off, d0, *_ = PF.tolko_cvet(texC, tex, K, gmap, 1, {**P, 'tolko_cvet': 0})
+    assert d0 == 0.0 and (off == texC).all()                         # выключено — ничего не меняет (корпусные: швы и ручки на месте)
 
 
-if __name__ == '__main__':
-    for n, fn in sorted(globals().items()):
-        if n.startswith('test_'):
-            fn()
-            print('ok', n)
+def test_myagkie_roli_ne_vklyuchayut_stol_i_korpusnye():
+    """«Только цвет» включается для мягких ролей; у стола и корпусных проекция остаётся с деталями (швы, ручки фасада)."""
+    R = set(PF.DEFAULTS['myagkie_roli'])
+    assert {'стул', 'диван', 'кресло', 'подушка'} <= R
+    assert not ({'стол', 'шкаф', 'комод', 'тумба'} & R)
+    assert PF.DEFAULTS['tolko_cvet'] == 0                         # по умолчанию выключено: включает шаг по роли товара
+
+
+def test_zapechyonnaya_ten_snimaetsya_tolko_u_myagkogo():
+    """Тень краски (тёмное пятно внутри спинки, Лион): у мягкого (tolko_cvet) снимается; режим выключен (корпусные: тень внутри шкафа настоящая) — байты прежние."""
+    n, T = 24, 64
+    K, f, qx = _panel_3d(n, T)
+    ty, tx = f // T, f % T
+    Pc = K['V'][K['F']].mean(1)
+    r2 = (Pc[:, 0] - 12.0) ** 2 + (Pc[:, 1] - 12.0) ** 2
+    lab0 = np.zeros((T, T, 3), np.float32)
+    lab0[..., 0], lab0[..., 1], lab0[..., 2] = 60.0, -10.0, 20.0
+    labC = lab0.copy()
+    labC[ty, tx, 0] -= 15.0 * np.exp(-r2 / (2 * 3.0 ** 2))              # запечённое пятно σ ≈ 0,09 диагонали
+    tex, texC = PF._rgb(lab0.reshape(-1, 3)).reshape(T, T, 3), PF._rgb(labC.reshape(-1, 3)).reshape(T, T, 3)
+    gmap = np.zeros((T, T), np.int64)
+    P = {**PF.DEFAULTS, 'tolko_cvet': 1}
+    glub = lambda o: float((PF._lab(o)[ty, tx, 0] - 60.0).min())            # глубина пятна в центре, L
+    posle, *_ = PF.tolko_cvet(texC, tex, K, gmap, 1, P, np.ones((T, T), np.float32))
+    assert glub(texC) < -13.0 and glub(posle) > -4.5, (glub(texC), glub(posle))
+    vykl, d0, *_ = PF.tolko_cvet(texC, tex, K, gmap, 1, {**P, 'tolko_cvet': 0}, np.ones((T, T), np.float32))
+    assert d0 == 0.0 and (vykl == texC).all()

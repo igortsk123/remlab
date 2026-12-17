@@ -486,40 +486,87 @@ def gladko_popravku_po_granyam(texC, tex, K, P):
     return out
 
 
-def vyravnyat_yarkost(texC, cover, gmap, ngr, P):
-    """Выравнивание яркости по группе материала: затенение фото, запечённое в краску (стул Лион: тёмное пятно на внутренней стороне спинки у однотонного велюра, директор 17.12),
-    вычитается; цвет (a, b) и мелкая фактура остаются. Низкая частота яркости (`yark_sigma`, по текселям группы того же материала — оттенок в пределах `yark_ab` от медианного)
-    минус медиана группы, не больше `yark_max`, снимается с `yark_k` долей; другой материал в группе (ножки) не трогается. Меньше 0,5 L — байты не меняются.
-    → (texC, средний |снятое| по тронутым текселям, доля текселей группы, где что-то снято)."""
-    import cv2
-    if P['yark_k'] <= 0:
-        return texC, 0.0, 0.0
-    L3 = _lab(texC)
-    Ln = L3.copy()
-    tr = np.zeros(cover.shape, bool)
-    sg = P['yark_sigma']
-    for g in range(ngr):
-        m = (gmap == g) & cover
-        if int(m.sum()) < P['min_tekseley']:
-            continue
-        med = np.median(L3[m], axis=0)
-        dab = np.linalg.norm(L3[..., 1:] - med[1:], axis=-1)
-        wc = np.clip(1 - (dab - P['yark_ab']) / max(P['yark_ab_shirina'], 1e-3), 0, 1) * m
-        den = cv2.GaussianBlur(wc.astype(np.float32), (0, 0), sg)
-        low = cv2.GaussianBlur((L3[..., 0] * wc).astype(np.float32), (0, 0), sg) / np.maximum(den, 1e-3)
-        sel = wc > 0.5
-        medL = float(np.median(L3[..., 0][sel])) if sel.any() else float(med[0])      # медиана яркости — по текселям ТОГО ЖЕ материала, а не всей группы
-        d = np.clip(low - medL, -P['yark_max'], P['yark_max']) * P['yark_k']
-        d = np.where(den > 0.05, d, 0)
-        sn = d * wc
-        mk = m & (np.abs(sn) >= 0.5)
-        Ln[..., 0][mk] = np.clip(L3[..., 0][mk] - sn[mk], 0, 100)
-        tr |= mk
-    if not tr.any():
-        return texC, 0.0, 0.0
+def _kontekst_3d(tex, texC, K, gmap, ngr, P):
+    """Общее для «только цвет»: поправка к краске (Lab, C − исходная) в центрах граней, основной материал каждой группы (оттенок в пределах `yark_ab` от медианного; другой материал — ножки —
+    не трогается) и гауссово сглаживание по ТРЁХМЕРНОЙ сетке (σ в долях диагонали габарита предмета, по центрам граней: осколочная развёртка не мешает)."""
+    from scipy.ndimage import gaussian_filter
+    H, Wd = tex.shape[:2]
+    ix = np.clip((K['uvc'][:, 0] * Wd).astype(int), 0, Wd - 1)
+    iy = np.clip((K['uvc'][:, 1] * H).astype(int), 0, H - 1)
+    lab0 = _lab(tex)[iy, ix].astype(np.float64)
+    D = _lab(texC)[iy, ix].astype(np.float64) - lab0
+    g = gmap[iy, ix]
+    Pc = K['V'][K['F']].mean(1).astype(np.float64)
+    diag = float(np.linalg.norm(Pc.max(0) - Pc.min(0)))
+    mains = []
+    if diag > 0:
+        for gi in range(ngr):
+            fg = g == gi
+            if int(fg.sum()) < 50:
+                continue
+            med = np.median(lab0[fg][:, 1:], axis=0)
+            main = fg & (np.linalg.norm(lab0[:, 1:] - med, axis=1) <= P['yark_ab'])
+            if int(main.sum()) >= 50:
+                mains.append(main)
+        cell = P['tolko_cvet_cell'] * diag
+        idx = np.floor((Pc - Pc.min(0)) / cell).astype(int) + 1
+        shp = idx.max(0) + 3
+        flat = np.ravel_multi_index(idx.T, shp)
+        nc = int(np.prod(shp))
+
+    def sglad(X, w, sg):
+        """взвешенное среднее X (n,k) гауссом σ = sg·диагональ; значение — в ячейке каждой грани"""
+        cs = gaussian_filter(np.bincount(flat, weights=w, minlength=nc).reshape(shp), sg * diag / cell, mode='constant').reshape(-1)[flat]
+        out = np.zeros_like(X)
+        for c in range(X.shape[1]):
+            sc = gaussian_filter(np.bincount(flat, weights=X[:, c] * w, minlength=nc).reshape(shp), sg * diag / cell, mode='constant').reshape(-1)[flat]
+            out[:, c] = np.where(cs > 1e-6, sc / np.maximum(cs, 1e-6), 0.0)
+        return out
+    return ix, iy, lab0, D, mains, sglad
+
+
+def tolko_cvet(texC, tex, K, gmap, ngr, P, W0=None):
+    """Мягкое: фото несёт цвет, а не свет (стул Лион, директор 17.12: складки и блики фото «переехали» в текстуру — спинка и сиденье в полосах, хуже краски; вырез узкой полосы частот
+    не помог — у складок спектр широкий). Поправка к краске по основному материалу каждой группы сглаживается целиком (`tolko_cvet_sigma`): остаётся оттенок и крупная яркость, деталей и
+    высоких частот фото нет — мелкую фактуру ворса даёт сама краска. Включает `run` для мягких ролей (`myagkie_roli`); у корпусных и столов швы и ручки фасада нужны, там не вызывается.
+    Заодно снимает запечённую тень краски (`yark_*`, по граням). Пишет в тексели центров граней (их читает просмотрщик и мерка). → (texC, доля граней основного материала, среднее |снятое| L, доля граней, где снято, σ_L мелких деталей поправки до и после)."""
+    if not P['tolko_cvet']:
+        return texC, 0.0, 0.0, 0.0, 0.0, 0.0
+    ix, iy, lab0, D, mains, sglad = _kontekst_3d(tex, texC, K, gmap, ngr, P)
+    if not mains:
+        return texC, 0.0, 0.0, 0.0, 0.0, 0.0
+    H, Wd = tex.shape[:2]
+    new = D.copy()
+    sel = np.zeros(len(D), bool)
+    snyato, hf_do, hf_posle = [], [], []
+    for main in mains:
+        w = main.astype(np.float64)
+        new[main] = sglad(D, w, P['tolko_cvet_sigma'])[main]
+        sel |= main
+        sp = P['tolko_cvet_sigma_proverka']                  # автопроверка: σ яркости мелких деталей поправки (мельче sp) — до и после сглаживания
+        hf_do.append(float((D[:, 0] - sglad(D[:, :1], w, sp)[:, 0])[main].std()))
+        hf_posle.append(float((new[:, 0] - sglad(new[:, :1], w, sp)[:, 0])[main].std()))
+        if P['yark_k'] > 0:                                   # запечённая тень краски (выравнивание яркости) — только у мягкого и по граням (у корпусного внутренняя тень настоящая: проверка 17.12, шкаф)
+            Lc = (lab0[:, 0] + new[:, 0])[:, None]
+            low = sglad(Lc, w, P['yark_sigma3d'])[:, 0]
+            ref = main & (W0[iy, ix] > P['w_vysokij']) if W0 is not None else main       # эталон — по граням с надёжным фото
+            if int(ref.sum()) < 50:
+                ref = main
+            d = np.clip(low - float(np.median(Lc[ref, 0])), -P['yark_max'], P['yark_max']) * P['yark_k']
+            d = np.where(np.abs(d) >= 0.5, d, 0.0)
+            new[main, 0] -= d[main]
+            snyato.append(np.abs(d[main]))
+    rgb = _rgb((lab0 + new)[sel].astype(np.float32))
+    fl = iy[sel] * Wd + ix[sel]
+    cnt = np.bincount(fl, minlength=H * Wd).astype(np.float32)
+    got = np.nonzero(cnt > 0)[0]
+    ys, xs = got // Wd, got % Wd
     out = texC.copy()
-    out[tr] = _rgb(Ln[tr])
-    return out, float(np.abs(Ln[..., 0][tr] - L3[..., 0][tr]).mean()), float(tr.sum() / max(1, cover.sum()))
+    for c in range(3):
+        sm = np.bincount(fl, weights=rgb[:, c].astype(np.float64), minlength=H * Wd)[got].astype(np.float32) / cnt[got]
+        out[ys, xs, c] = np.clip(np.round(sm), 0, 255).astype(texC.dtype)
+    sn = np.concatenate(snyato) if snyato else np.zeros(1)
+    return (out, float(sel.mean()), float(sn[sn > 0].mean()) if (sn > 0).any() else 0.0, float((sn > 0).sum() / max(1, len(D))), max(hf_do), max(hf_posle))
 
 
 def vorota_po_granyam(P_lab, Bh_lab, W0, cover, K, P):
@@ -629,7 +676,12 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
           'доля_W_текст': round(float((W > 0.5).sum() / max(1, cover.sum())), 4),
           'ворота_доля_отсечено': round(gate_dolya, 4), 'дыры_закрыто_доля': round(dyr_dolya, 4), 'шум_доля_отсечено': round(shum_dolya, 4), 'групп': ngr, 'без_сдвига_частей': len(bez), 'тексели_W0_без_изменений_байт_ошибок': zad_bajt, 'тексели_W0_без_сдвига': teksely_zad,
           'камера': {'reg': [round(float(x), 3) for x in K['reg']], **K['reg_info']}}
-    texC, yark_sn, yark_dolya = vyravnyat_yarkost(texC, cover, gmap, ngr, P)
+    texC, tc_dolya, yark_sn, yark_dolya, hf_do, hf_posle = tolko_cvet(texC, tex, K, gmap, ngr, P, W0)
+    ch['только_цвет'] = bool(P['tolko_cvet'])
+    ch['только_цвет_граней_доля'] = round(tc_dolya, 4)
+    ch['детали_проекции_до_L'] = round(hf_do, 2)                                  # σ яркости мелких деталей поправки к краске (фото: складки, блики) до сглаживания
+    ch['детали_проекции_после_L'] = round(hf_posle, 2)
+    ch['детали_проекции_не_больше_допуска'] = bool(hf_posle <= P['tolko_cvet_dopusk'])   # автопроверка (P-034): у мягкого (только_цвет) после сглаживания деталей нет; у корпусного не считается
     ch['яркость_снято_L'] = round(yark_sn, 2)
     ch['яркость_тронуто_доля'] = round(yark_dolya, 4)
     texC = gladko_popravku_po_granyam(texC, tex, K, P)       # после учёта байт: сглаживание сознательно переносит поправку на соседние грани
@@ -701,8 +753,11 @@ def run(tovar, kontekst):
     d = os.path.join(tovar.papka, 'chasti')
     chasti = {'mesh': d + '/mesh.glb', 'faces': d + '/faces.npy', 'names': d + '/names.json'} if os.path.isfile(d + '/faces.npy') else None
     try:
+        from tools.scout.konveyer.shag_cvet import _rol_tovara
+        rol = str(_rol_tovara(tovar, kontekst) or '').strip().lower()
+        tc = int(rol in DEFAULTS['myagkie_roli'])              # мягкое (стул, диван, подушка…) — проекция только цвет; роль не найдена или иная — как раньше
         Kk = karty_pw(pokr[0], foto)
-        Vr = varianty(Kk, chasti, pokr[0])
+        Vr = varianty(Kk, chasti, pokr[0], {'tolko_cvet': tc})
         dst = tovar.novyj_put('glb_proekciya')
         if na_glb_formy(Kk, Vr['C'], forma, dst) is None:
             return K.ne_provereno('развёртка формы не совпала с развёрткой краски — проекцию в форму переносить нельзя', vremya_s=round(time.time() - t0, 1))
@@ -711,7 +766,7 @@ def run(tovar, kontekst):
         cv2.imwrite(os.path.join(tovar.papka, 'proekciya-W.png'), (Vr['W'] * 255).astype(np.uint8))
     except Exception as e:  # noqa: BLE001 — сбой шага ≠ брак товара: «не проверено» с причиной
         return K.ne_provereno(f'сбой проекции: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 1))
-    chisla = {**Vr['chisla'], 'сдвиги_групп': Vr['sdvigi'], 'группы': Vr['gruppy']}
+    chisla = {**Vr['chisla'], 'сдвиги_групп': Vr['sdvigi'], 'группы': Vr['gruppy'], 'роль': rol}
     return K.Rezultat(status='proshla', prichina='', chisla=chisla, vyhod={'glb_proekciya': dst}, vremya_s=round(time.time() - t0, 1))
 
 
