@@ -15,7 +15,7 @@ describe("история «Назад / Вперёд» (настоящие фу�
     const calls: string[] = [];
     const TRO: Record<string, unknown> = { ops: { "p|a": { kind: "window", w: 90, t: 100, touched: false, removed: false } }, hist: [], redo: [], busy: false,
       sel: "p|a", pick: null, wall: null, ask: false, add: "", hover: null, err: "" };
-    const TRG: { ov: unknown } = { ov: null };
+    const TRG: { ov: unknown; cuts: unknown[] } = { ov: null, cuts: [] };
     const api = new Function("TRO", "TRG", "tcfReplan", "troInit", "flatPlan",
       `${src}\nreturn {troSnap, troUndo, troRedo, troState};`)(TRO, TRG, () => calls.push("replan"), () => { calls.push("init"); TRO.ops = { "p|a": { kind: "window", w: 90, t: 100, touched: false, removed: false } }; }, () => calls.push("plan"));
     return { TRO, TRG, calls, ...api } as { TRO: any; TRG: any; calls: string[]; troSnap: () => void; troUndo: () => void; troRedo: () => void };
@@ -66,7 +66,7 @@ describe("полоса и метки «как на этажах»", () => {
     for (const m of ['data-tr-op="del"', "data-tr-add=\"${k}\"", 'data-tr-op="undo"', 'data-tr-op="redo"', 'data-tr-op="cancel"', 'data-tr-op="save"', "↶", "↷"]) expect(bar, m).toContain(m);
     expect(bar).toContain("TRO.hist.length?'':' disabled'");
     expect(bar).toContain("TRO.redo.length?'':' disabled'");
-    expect(bar).toContain("(op&&!op.removed)||pcs?'':' disabled'");                             // «Удалить» — только когда что-то выбрано
+    expect(bar).toContain("(op&&!op.removed)||pcs||troNwSel()?'':' disabled'");                             // «Удалить» — только когда что-то выбрано
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
   });

@@ -2710,7 +2710,7 @@ const TRB={state:'idle', want:null, err:'', base:0};
 // правка комнаты карандашом на плане (T-20261110-36; ниже `trEditOpen`): run — пересборка комнаты идёт, fail — не легла (текст по коду)
 const TRE={state:'idle', err:''};
 // окна и двери агента на плане (T-20261110-39; ниже `troEnter`): on — режим открыт, ops — рабочая копия проёмов, sel — выбранный, pick — точка на стене
-const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null, add:'', hover:null, ask:false, hist:[], redo:[]};
+const TRO={on:false, ops:{}, sel:null, drag:null, pick:null, busy:false, err:'', wall:null, add:'', hover:null, ask:false, hist:[], redo:[], nw:null, nwMode:false};
 // «КАК У ПОКУПАТЕЛЯ» (T-20261110-40, владелец 10.11 TG 935): `&buyer=1` в ссылке агента — ключ не читаем, страница ровно покупательская
 // (нет «Обустроить», карандаша, «Окна и двери», подсказка «Размеры уточнит агент»); правка планировки — только с ключом
 const trBuyer=()=>/[?&]buyer=1(?:&|$)/.test(location.search);
@@ -3273,6 +3273,14 @@ Object.assign(TRE_TXT,{
   bad_request:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
   bad_json:['Сервер не принял правку. Обновите страницу и поправьте ещё раз','The server didn’t accept the edit. Reload the page and edit again'],
   too_large:['Слишком много правок за раз. Сохраните часть и продолжайте','Too many edits at once. Save some and go on']});
+// Z44 К9 «Стена»: отказы разреза (те же коды отдаёт сервер, 422) и подсказки режима — тексты макета `maket/kadr-m-*-st1…st5`
+Object.assign(TRE_TXT,{
+  split_bad:['Стена должна идти от стены до стены. Потяните конец к другой стене','A wall must run from wall to wall. Drag the end to another wall'],
+  split_small:['С одной стороны получится меньше 0,5 м. Сдвиньте стену','One side would be under 0.5 m. Move the wall'],
+  split_on_opening:['Здесь окно или дверь. Сдвиньте стену в сторону','There is a window or a door here. Move the wall aside'],
+  split_kid:['Эту комнату пока нельзя делить: она новая. Подтвердите планировку и разделите ещё раз','This room can’t be split yet: it is new. Confirm the layout and split again'],
+  wall_cut:['Комнату уже разрезали новой стеной. Подтвердите планировку, потом двигайте эту стену','This room was already cut by a new wall. Confirm the layout, then move this wall'],
+  nw_dangle:['Новая стена не доходит до другой стены. Потяните её конец ближе — он притянется','The new wall doesn’t reach another wall. Drag its end closer — it will snap']});
 const TRE_KEY='tr-room-edit';
 // «правку сохраняли в этой вкладке» — «не получилось» показываем только тому, кто правил (как у «Обустроить»)
 function trEditMine(v){ try{ if(v===undefined)return !!sessionStorage.getItem(TRE_KEY); if(v)sessionStorage.setItem(TRE_KEY,'1'); else sessionStorage.removeItem(TRE_KEY); }catch(e){} return false; }
@@ -3464,7 +3472,7 @@ function troInfo(op){
 // ширина проёма для подписи у самого проёма пока тянут: «99 см» (Z39)
 function troWidthTxt(op){ return `${Math.round(op.w)} ${TR_EN()?'cm':'см'}`; }
 function troEnter(){ if(!trCanEdit())return; troInit(); TRO.hist=[]; TRO.redo=[]; TRO.on=true; trRedraw(); }
-function troExit(){ TRO.ask=false; TRO.on=false; TRO.hist=[]; TRO.redo=[]; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
+function troExit(){ const had=TRG.cuts.length>0; TRG.cuts=[]; TRO.nw=null; TRO.nwMode=false; if(had)tcfReplan(); TRO.ask=false; TRO.on=false; TRO.hist=[]; TRO.redo=[]; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
 // Р4: пометка «стены сдвинуты, не сохранено», «Сохранить» и «Сбросить стены» — в полосе над планом, пока несохранённый сдвиг есть (S4: сохраняется на сервере)
 function troWallNote(inMode){
   if(!TRG.ov)return ''; const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'';
@@ -3476,12 +3484,12 @@ function troWallNote(inMode){
 // ИСТОРИЯ «Назад / Вперёд» (↶ ↷): снимок рабочей копии проёмов и сдвига стен ПЕРЕД каждой правкой (потянули, удалили, добавили, сменили вид, сдвинули стену);
 // «Назад» кладёт текущее в «Вперёд», новая правка «Вперёд» очищает. Сдвиг стены меняет контуры комнат (`TRG.ov`) — тогда план пересчитывается и проёмы берутся заново
 // (стену двигают только пока проёмы не тронуты — `wall_after_ops`, поэтому снимки по обе стороны такого шага чистые)
-const troState=()=>({ops:JSON.stringify(TRO.ops), ov:JSON.stringify(TRG.ov||null)});
+const troState=()=>({ops:JSON.stringify(TRO.ops), ov:JSON.stringify(TRG.ov||null), cuts:JSON.stringify(TRG.cuts.map(c=>Object.assign({},c,{snapped:false})))});
 function troSnap(){ TRO.hist.push(troState()); if(TRO.hist.length>60)TRO.hist.shift(); TRO.redo=[]; }
 function troRestore(sn){
-  const was=JSON.stringify(TRG.ov||null); TRG.ov=JSON.parse(sn.ov);
-  if(sn.ov!==was){tcfReplan(); troInit();} else TRO.ops=JSON.parse(sn.ops);
-  TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.ask=false; TRO.add=''; TRO.hover=null; TRO.err=''; flatPlan();
+  const was=JSON.stringify(TRG.ov||null), cutsWas=JSON.stringify(TRG.cuts.map(c=>Object.assign({},c,{snapped:false}))); TRG.ov=JSON.parse(sn.ov); TRG.cuts=JSON.parse(sn.cuts||'[]');
+  if(sn.ov!==was){tcfReplan(); troInit();} else {TRO.ops=JSON.parse(sn.ops); if((sn.cuts||'[]')!==cutsWas)tcfReplan();}   // новая стена окна и двери не трогает — их правки остаются
+  TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.nw=null; TRO.ask=false; TRO.add=''; TRO.hover=null; TRO.err=''; flatPlan();
 }
 function troUndo(){ if(TRO.busy||!TRO.hist.length)return; TRO.redo.push(troState()); troRestore(TRO.hist.pop()); }
 function troRedo(){ if(TRO.busy||!TRO.redo.length)return; TRO.hist.push(troState()); troRestore(TRO.redo.pop()); }
@@ -3490,15 +3498,17 @@ function troBarKak(n){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, off=TRO.busy?' disabled':'', op=TRO.ops[TRO.sel], pcs=TRO.wall&&TRO.wall.piece&&!TRO.wall.delta;
   const st=op?`<b data-tr-op-info></b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`   // у выбранного проёма подпись — на плане, в полосе она лишь при перетягивании
     :TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`
+    :troNwOn()&&(TRO.nw||TRO.nwMode)?`<b data-tr-op-info>${escHtml(troNwInfo())}</b>`
     :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
   if(z44Tab()==='a')return z44AutoBar(EN);   // Z44 К6: таб «Автоматом» — рамки (К7), кнопок ручной правки здесь нет
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>+ ${{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${z44TabyOn()?z44TopHtml('m',EN):''}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
-    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+add('window')+add('door')+add('opening')+`<i class="sep"></i><i class="br"></i>`+
+    `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+
+    (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>═ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
-    `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
+    `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n||troNwBad()?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
 }
 // ЭКРАНЫ ПОДТВЕРЖДЕНИЯ (совет 6 `sovetnik/otvet-posle-try-06.md`, вариант 1, кадры 1, 6, 7, 7б; владелец TG 6281): вся дорога на одной странице «Ваша планировка».
 // Одна полоса снизу плана. До подтверждения — «Совпадает с листом?» · «✎ Исправить» · «✓ Всё верно, подтвердить» (у сохранённых правок сверху «✓ Сохранено · N правки»);
@@ -3596,7 +3606,7 @@ function troBarHtml(snizu){
     // «как на этажах» (владелец TG 5350: всё лишнее убрано) и подтверждать нечего — одна кнопка «Отредактировать планировку» (владелец TG 5787); идёт пересчёт — его ход, как везде
     if(trKakEtazhi()&&!trPodtverdit()&&TCF.st==='idle'&&open)return `<div class="tr-op-open">${open}</div>`+troWallNote();
     return tcfBarHtml(open)+troWallNote();}
-  const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0);
+  const op=TRO.ops[TRO.sel], n=troToSend().length+(TRG.ov?Object.keys(TRG.ov.rooms).length:0)+TRG.cuts.length;
   if(trKakEtazhi())return troBarKak(n);
   const st=op?`<b data-tr-op-info>${escHtml(troInfo(op))}</b>`:TRO.add?`<b data-tr-op-info>${escHtml(T('Щёлкните по стене, куда поставить ','Click a wall to place the ')+TRO_ADD_TXT[TRO.add][EN?1:0]+T('. Esc или щелчок мимо — отмена','. Esc or click away to cancel'))}</b>`:TRO.wall?`<b data-tr-op-info>${escHtml(troWallInfo())}</b>`:TRO.pick?`<b data-tr-op-info>${escHtml(T('Что поставить сюда?','What goes here?'))}</b>`
     :T('Нажмите на стену, дверь или окно. Тяните за середину, чтобы сдвинуть, за концы, чтобы удлинить или укоротить.',
@@ -3663,14 +3673,16 @@ function troOverlay(svg){
         if(vb&&vb.width&&bb.y-px*5<vb.y){tx.setAttribute('y',top[1]+px*26);}
         bb=tx.getBBox(); bg.setAttribute('x',bb.x-px*9); bg.setAttribute('y',bb.y-px*4); bg.setAttribute('width',bb.width+px*18); bg.setAttribute('height',bb.height+px*8);}catch(x){}
     }
+  }else if(TRO.nw&&troNwOn()){troNwOverlay(svg,mk,px);
   }else if(TRO.pick){const tf=troTf(TRO.pick.panel); if(!tf)return; const p=troToM(tf,troAt(TRO.pick.edge,TRO.pick.edge.s));
     mk('circle',{cx:p[0],cy:p[1],r:px*8,fill:'var(--accent,#C7652B)',stroke:'#fff','stroke-width':px*3,'data-tr-op-pick':'1'});}
 }
 // всплывашка у проёма / точки: выбор «Окно» / «Дверь», у выбранного — ещё «Удалить»
 function troPopup(wrap,svg){
   const old=wrap.querySelector('.tr-op-pop'); if(old)old.remove();
-  const op=TRO.ops[TRO.sel], EN=TR_EN(), pcs=TRO.wall&&TRO.wall.piece&&!TRO.drag&&!TRO.wall.delta?TRO.wall:null, on=!!(op&&!op.removed)||!!pcs; let at=null;
-  if(op&&!op.removed){const E=troEnds(op); at=E&&[E[2],E[0],E[1]];}
+  const op=TRO.ops[TRO.sel], EN=TR_EN(), pcs=TRO.wall&&TRO.wall.piece&&!TRO.drag&&!TRO.wall.delta?TRO.wall:null, nws=troNwSel(), on=!!(op&&!op.removed)||!!pcs||nws; let at=null;
+  if(nws){const tf=troTf(TRO.nw.panel), A=tf&&troToM(tf,troNwPt(TRO.nw,0)), B=tf&&troToM(tf,troNwPt(TRO.nw,1)); at=tf&&[[(A[0]+B[0])/2,(A[1]+B[1])/2],A,B];}
+  else if(op&&!op.removed){const E=troEnds(op); at=E&&[E[2],E[0],E[1]];}
   else if(pcs){const tf=troTf(pcs.panel); at=tf&&[troToM(tf,troWallMid(pcs,0)),troToM(tf,troPieceEndPt(pcs.piece,0)),troToM(tf,troPieceEndPt(pcs.piece,1))];}
   else if(TRO.pick){const tf=troTf(TRO.pick.panel), q=tf&&troToM(tf,troAt(TRO.pick.edge,TRO.pick.edge.s)); at=q&&[q];}
   if(!at)return;
@@ -3688,9 +3700,9 @@ function troPopup(wrap,svg){
     `<button type="button" class="chip${kind==='opening'?' on':''}" data-tr-op-kind="opening">${EN?'Opening':'Проём'}</button>`+
     (op?`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`:`<button type="button" class="chip" data-tr-op-kind="wall">${EN?'Move wall':'Двигать стену'}</button>`);
   // кусок стены — только «Удалить»; «Удалить» у куска и у проёма сперва спрашивает (владелец TG 5812), «Да, удалить» убирает
-  if(on&&TRO.ask)pop.innerHTML=`<span class="ask">${pcs?(EN?'Delete this piece of wall?':'Удалить этот кусок стены?'):(EN?'Delete?':'Удалить?')}</span>`+
+  if(on&&TRO.ask)pop.innerHTML=`<span class="ask">${nws?(EN?'Delete the new wall?':'Удалить новую стену?'):pcs?(EN?'Delete this piece of wall?':'Удалить этот кусок стены?'):(EN?'Delete?':'Удалить?')}</span>`+
     `<button type="button" class="del" data-tr-op="delyes">${EN?'Yes, delete':'Да, удалить'}</button><button type="button" class="chip" data-tr-op="delno">${EN?'No':'Нет'}</button>`;
-  else if(pcs||op)pop.innerHTML=`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`;
+  else if(pcs||op||nws)pop.innerHTML=`<button type="button" class="del" data-tr-op="del">${EN?'Delete':'Удалить'}</button>`;
   wrap.appendChild(pop);
   const half=pop.offsetWidth/2, x=Math.max(half+4,Math.min(r.width-half-4,s.x-r.left)), y=s.y-r.top;
   pop.style.left=x+'px';
@@ -3705,7 +3717,8 @@ function troPopup(wrap,svg){
 }
 function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w,svg);
   const i=document.querySelector('[data-tr-op-info]'), op=TRO.ops[TRO.sel];
-  if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
+  if(i&&(TRO.nw||TRO.nwMode)&&troNwOn())i.textContent=troNwInfo();
+  else if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
   else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
 function troDown(svg,e){
@@ -3714,6 +3727,7 @@ function troDown(svg,e){
   const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const q=pt.matrixTransform(m.inverse()), p=[q.x,q.y], tol=TRO_TOL_PX/m.a;
   const d2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   if(TRO.add)return troAddDown(svg,e,p,tol);
+  if(troNwOn()&&(TRO.nwMode||TRO.nw||TRG.cuts.length)&&troNwDown(svg,e,p,tol))return;
   if(TRO.wall){const W=TRO.wall, tf=troTf(W.panel), h=tf&&troToM(tf,troWallMid(W,W.delta));   // тянут точку стены; мимо — режим стены снят
     // кусок стены: середина — сдвиг поперёк, концы — «длиннее / короче» (у проёма — тянется его край, у угла — стена, что в нём стоит)
     if(W.piece&&tf&&!W.delta){const ends=[0,1].map(i=>troToM(tf,troPieceEndPt(W.piece,i))), hit=ends.map((q,i)=>[i,d2(p,q)]).sort((x,y)=>x[1]-y[1])[0];
@@ -3742,6 +3756,7 @@ function troPieceSelect(w,p){
   TRO.ask=false;
   if(pc.skew){TRO.err='wall_skew'; return flatPlan();}
   if(pc.opening!=null){TRO.sel=w.panel+'|'+arr[pc.opening].key; TRO.err=''; return flatPlan();}
+  if(z44TabyOn()&&pc.wall.edges.some(m=>tcfCutRooms()[m.room])){TRO.err='wall_cut'; return flatPlan();}   // К9: у разрезанной комнаты стены не двигаем — сперва «Подтвердить планировку»
   TRO.wall={panel:w.panel, wall:pc.wall, piece:Object.assign(pc,{arr}), delta:0, res:null, err:''}; TRO.err=''; flatPlan();
 }
 // конец куска, см листа (с учётом сдвига куска)
@@ -3789,7 +3804,7 @@ function troAddHtml(){
 function troAdd(kind){
   if(!trCanEdit()||TRO.busy||!TRO_ADD_TXT[kind])return;
   if(!TRO.on)troEnter();
-  TRO.add=TRO.add===kind?'':kind; TRO.hover=null; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; flatPlan();
+  TRO.add=TRO.add===kind?'':kind; TRO.nwMode=false; TRO.nw=null; TRO.hover=null; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; flatPlan();
 }
 function troAddOff(){ if(!TRO.add&&!TRO.hover)return; TRO.add=''; TRO.hover=null; flatPlan(); }
 // щелчок в режиме вставки: стена → проём стандартной ширины, выбран и тянется; мимо стены — выход из режима
@@ -3853,6 +3868,7 @@ function troWallStart(){
   if(!w||w.skew||!w.edges.length){TRO.err='wall_skew'; TRO.pick=null; return flatPlan();}
   // у комнаты уже есть несохранённые размеры (окно правки, без контура) — две правки одной комнаты не складываем: сперва «Подтвердить планировку»
   if(w.edges.some(m=>{const d=TCF.rooms[m.room]; return d&&d.w>0&&d.d>0&&!d.contour;})){TRO.err='wall_sized'; TRO.pick=null; return flatPlan();}
+  if(z44TabyOn()&&w.edges.some(m=>tcfCutRooms()[m.room])){TRO.err='wall_cut'; TRO.pick=null; return flatPlan();}
   TRO.wall={panel:pk.panel, wall:w, delta:0, res:null, err:''}; TRO.pick=null; TRO.sel=null; TRO.err=''; flatPlan();
 }
 // середина стены в см листа (с учётом текущего сдвига)
@@ -3891,6 +3907,126 @@ function troWallCommit(base){
   TRG.ov=ov; TRO.wall=null; tcfReplan(); troInit(); flatPlan();
 }
 function troWallReset(){ TRG.ov=null; TRO.wall=null; TRO.err=''; tcfReplan(); if(TRO.on)troInit(); trRedraw(); }
+// Z44 К9. «СТЕНА»: новая стена от стены до стены делит комнату на две (макет `maket/kadr-m-*-st1…st5`; сервер — `room-edit` с `split`, db/init/059). Режим: «Стена» →
+// нажали там, где стена начинается → ведут линию внутрь комнаты (шаг 5 см, живая метка длины) → конец дотянется до перпендикулярной стены ≤ `snap_wall_cm`
+// (`trEndSnap`; живьём — зелёное кольцо и «до стены N см»), дальше — где отпустили. Годная (`trSplit` = тот же код, что у сервера) ложится в `TRG.cuts` и режет комнату на плане;
+// негодная («висит») остаётся выбранной, «Сохранить» закрыт. У выбранной — «Удалить», ручки на обоих концах, ↶/↷. Отдельные имена `troNw*`: блоки К6/К7 не тронуты
+const troNwOn=()=>z44TabyOn()&&z44Tab()==='m';
+// конец `i` (0 — начало, 1 — конец) новой стены, см листа: `axis`/`pos` — линия стартовой стены ('y' — горизонтальная), `at` — где вдоль неё, `d` — длина со знаком поперёк
+function troNwPt(nw,i){ const v=i?nw.d:0; return nw.axis==='y'?[nw.at,nw.pos+v]:[nw.pos+v,nw.at]; }
+// куда смотрит линия и что рядом: комната под началом (`of`, не часть Б), ближайшая перпендикулярная стена (`near`: dist, pos, d) и липнет ли она (`snapTo`)
+function troNwSense(nw,rooms){
+  nw.of=null; nw.kid=false; nw.near=null; nw.snapTo=null; if(!nw.d)return;
+  const sg=nw.d>0?1:-1, probe=nw.axis==='y'?[nw.at,nw.pos+sg*5]:[nw.pos+sg*5,nw.at];
+  const r=(rooms||[]).find(x=>x&&x.bbox&&tredIn(probe,trPolyOf(x))); if(r){nw.of=r.id; nw.kid=!!tcfKidOf(r.id);}
+  const sn=trEndSnap(rooms||[],{axis:nw.axis,pos:nw.pos},nw.at,nw.d,Object.assign({},TRED,{snap_wall_cm:5000}),12);
+  if(sn.snap){nw.near=sn; if(sn.dist<=TRED.snap_wall_cm)nw.snapTo=sn;}
+}
+function troNwInfo(){
+  const EN=TR_EN(), T=(ru,en)=>EN?en:ru, nw=TRO.nw, lim=TRED.snap_wall_cm;
+  if(!nw)return TRO.nwMode?T('Нажмите там, где начинается стена.','Tap where the wall starts.'):'';
+  if(TRO.drag){
+    if(!nw.d)return T('Ведите линию внутрь комнаты — до другой стены.','Drag the line into the room, to another wall.');
+    return nw.snapTo?T(`До стены ${Math.round(nw.snapTo.dist)} см — конец притянется.`,`${Math.round(nw.snapTo.dist)} cm to the wall — the end will snap.`)
+      :T(`До стены больше ${lim} см — конец останется, где отпустите.`,`More than ${lim} cm to the wall — the end stays where you let go.`);
+  }
+  return nw.ok?T('Дотянулась до стены. Потяните за конец — длина изменится.','The wall reached the other wall. Drag an end to change the length.')
+    :T('Стена встала, где отпустили. Потяните за конец — длина изменится.','The wall stays where you let go. Drag an end to change the length.');
+}
+const troNwBad=()=>!!(TRO.nw&&!TRO.nw.ok&&TRO.nw.d);
+const troNwSel=()=>!!(TRO.nw&&TRO.nw.d&&!TRO.drag&&troNwOn());
+function troNwBase(panel){ return troPanels().find(p=>p.id===panel); }
+// нажатие в режиме. true — обработано; false — не наше (нажатие идёт дальше по обычным веткам `troDown`)
+function troNwDown(svg,e,p,tol){
+  if(!troNwOn())return false;
+  const d2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const grab=(nw,flip)=>{const base=troNwBase(nw.panel); if(!base)return false;
+    if(flip){nw.pos+=nw.d; nw.d=-nw.d;}   // тянут начало: оно становится «концом», вторая точка — опорой
+    if(TRG.cuts.includes(nw)){troSnap(); nw.snapped=true; TRG.cuts.splice(TRG.cuts.indexOf(nw),1); tcfReplan();}
+    TRO.nw=nw; TRO.err=''; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.ask=false; flatPlan();
+    const s=document.querySelector('.tr-op-wrap svg'); if(s)troNwDrag(s,e,nw,troNwBase(nw.panel)||base); return true;};
+  const sel=TRO.nw&&TRO.nw.d?TRO.nw:null, tf=sel&&troTf(sel.panel);
+  if(sel&&tf){const E=[0,1].map(i=>troToM(tf,troNwPt(sel,i))), hit=E.map((q,i)=>[i,d2(p,q)]).sort((x,y)=>x[1]-y[1])[0];
+    if(hit[1]<=tol*1.3)return grab(sel,hit[0]===0);}
+  const last=TRG.cuts[TRG.cuts.length-1], tl=last&&troTf(last.panel);   // выбрать готовую: только последнюю (раньше неё стоят остальные — их снимает ↶)
+  if(last&&tl){const E=[0,1].map(i=>troToM(tl,troNwPt(last,i)));
+    if(trSegDist(p,E[0],E[1])<=tol){TRO.nw=last; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.ask=false; TRO.err=''; flatPlan(); return true;}}
+  if(!TRO.nwMode){TRO.nw=null; return false;}
+  TRO.nw=null; TRO.ask=false; TRO.err='';
+  const w=troWallAt(p,tol); if(!w){flatPlan(); return true;}
+  const pn=troNwBase(w.panel), tf2=troTf(w.panel), e2=w.edge, b=troAt(e2,e2.L), axis=tredAxis(e2.a,b);
+  if(!pn||!tf2)return true;
+  if(!axis){TRO.err='wall_skew'; flatPlan(); return true;}
+  const c=troToCm(tf2,p), k=axis==='y'?1:0, j=1-k, lo=Math.min(e2.a[j],b[j]), hi=Math.max(e2.a[j],b[j]);
+  const nw={panel:w.panel, axis, pos:Math.round(e2.a[k]*10)/10, at:Math.round(Math.max(lo,Math.min(hi,Math.round(c[j]/TRED.snap_cm)*TRED.snap_cm))*10)/10, d:0, of:null, kid:false, ok:false, err:'', name:TR_EN()?'Room':'Комната', near:null, snapTo:null};
+  TRO.nw=nw; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troNwDrag(s,e,nw,pn);
+  return true;
+}
+// тянут конец: длина — шаг 5 см вдоль линии, указатель за стеной не «залипает» (притяжение — только на отпускании); отпустили — `troNwCommit`
+function troNwDrag(svg,e,nw,base){
+  const m=svg.getScreenCTM(), tf=troTf(nw.panel); if(!m||!tf||!base)return;
+  const k=nw.axis==='y'?1:0, rooms=base.rooms||[];
+  try{svg.setPointerCapture(e.pointerId);}catch(x){}
+  const mv=ev=>{const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]);
+    const d=Math.round((c[k]-nw.pos)/TRED.snap_cm)*TRED.snap_cm; if(d===nw.d)return;
+    nw.d=d; TRO.err=''; troNwSense(nw,rooms); troPaint(svg);};
+  const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
+    TRO.drag=null; troNwCommit(nw,base);};
+  TRO.drag={h:'nw'}; svg.addEventListener('pointermove',mv); svg.addEventListener('pointerup',up); svg.addEventListener('pointercancel',up); troPaint(svg);
+}
+// отпустили: конец притянут (если ≤ предела), `trSplit` решает — годная ложится в `TRG.cuts` и режет комнату, негодная «висит» с причиной
+function troNwCommit(nw,base){
+  if(!nw.d){TRO.nw=null; nw.snapped=false; return flatPlan();}
+  troNwSense(nw,base.rooms||[]); if(nw.snapTo)nw.d=nw.snapTo.d; troNwSense(nw,base.rooms||[]);
+  const par=(base.rooms||[]).find(r=>r&&r.id===nw.of); let err='', res=null;
+  if(!par)err='nw_dangle'; else if(nw.kid)err='split_kid';
+  else{const dd=TCF.rooms[nw.of];
+    if(dd&&dd.w>0&&dd.d>0&&!dd.contour)err='wall_sized';
+    else{res=trSplit(trPolyOf(par),[troNwPt(nw,0),troNwPt(nw,1)],TRED,troPieceOps(nw.panel).map(o=>({c:o.c, widthCm:o.widthCm})));
+      if(!res.ok)err=res.error==='split_bad'&&!nw.snapTo?'nw_dangle':res.error;}}
+  nw.ok=!err; nw.err=err; TRO.err=err;
+  if(nw.ok){
+    if(!nw.snapped)troSnap(); nw.snapped=false;
+    const bb=trBoxOf(trPolyOf(par)); nw.w=Math.round(bb.w); nw.dd=Math.round(bb.d);
+    nw.req=trReqId(); nw.id='s'+nw.req.slice(0,8); nw.name=nw.name||(TR_EN()?'Room':'Комната'); if(!TRG.cuts.includes(nw))TRG.cuts.push(nw); tcfReplan();}
+  flatPlan();
+}
+// «Удалить» (и Delete): снять выбранную — готовую или «висящую»
+function troNwDel(){
+  const nw=TRO.nw; TRO.ask=false; if(!nw)return;
+  const i=TRG.cuts.indexOf(nw); if(i>=0){troSnap(); TRG.cuts.splice(i,1);}
+  TRO.nw=null; TRO.err=''; tcfReplan(); flatPlan();
+}
+function troNwToggle(){
+  if(!trCanEdit()||TRO.busy||!troNwOn())return;
+  TRO.nwMode=!TRO.nwMode; TRO.add=''; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.nw=null; TRO.ask=false; TRO.err=''; TRO.hover=null; flatPlan();
+}
+// поверх плана: линия, живая метка длины «133 см», кольцо в начале и в точке прилипания, подсветка стены, к которой притянет, пилюля «до стены N см», ручки на концах
+function troNwOverlay(svg,mk,px){
+  const nw=TRO.nw, tf=nw&&troTf(nw.panel); if(!tf)return;
+  const EN=TR_EN(), A=troToM(tf,troNwPt(nw,0)), B=troToM(tf,troNwPt(nw,1)), drag=!!TRO.drag, bad=!nw.ok&&!drag&&nw.d!==0, vert=nw.axis==='y', col=bad?'#A1452B':'#C7652B';
+  const ring=(q,a)=>mk('circle',Object.assign({cx:q[0],cy:q[1],r:px*11,fill:'rgba(46,139,87,.18)',stroke:'#2E8B57','stroke-width':px*3},a));
+  if(drag&&nw.snapTo){const s=nw.snapTo.pos, h=troToM(tf,vert?[nw.at-50,s]:[s,nw.at-50]), t=troToM(tf,vert?[nw.at+50,s]:[s,nw.at+50]);   // стена, к которой притянет
+    mk('line',{x1:h[0],y1:h[1],x2:t[0],y2:t[1],stroke:'#2E8B57','stroke-opacity':.45,'stroke-width':px*9,'stroke-linecap':'round','data-tr-nw-wall':'1'});}
+  if(nw.d){
+    mk('line',{x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:'#fff','stroke-width':0.2});
+    mk('line',Object.assign({x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:col,'stroke-width':Math.max(0.08,px*(drag||bad?5:7)),'data-tr-nw-line':'1'},drag||bad?{'stroke-dasharray':`${px*10} ${px*6}`}:{'stroke-linecap':'round'}));}
+  ring(A,Object.assign({'data-tr-nw-start':'1'},drag&&!nw.d?{'data-tr-snap':'1'}:{}));
+  if(drag&&nw.snapTo)ring(troToM(tf,troNwPt(Object.assign({},nw,{d:nw.snapTo.d}),1)),{'data-tr-snap':'1'});
+  if(!nw.d)return;
+  if(!drag){const L=Math.hypot(B[0]-A[0],B[1]-A[1])||1, ux=(B[0]-A[0])/L, uy=(B[1]-A[1])/L, z=px*5, q=px*3, t=px*2.2;   // ↕ вдоль линии на обоих концах
+    [A,B].forEach((c,i)=>{mk('circle',{cx:c[0],cy:c[1],r:px*11,fill:col,stroke:'#fff','stroke-width':px*3,'data-tr-nw-h':String(i)});
+      mk('path',{d:`M${c[0]-ux*z} ${c[1]-uy*z}L${c[0]+ux*z} ${c[1]+uy*z}M${c[0]-ux*z} ${c[1]-uy*z}l${ux*q-uy*t} ${uy*q+ux*t}M${c[0]-ux*z} ${c[1]-uy*z}l${ux*q+uy*t} ${uy*q-ux*t}`+
+        `M${c[0]+ux*z} ${c[1]+uy*z}l${-ux*q-uy*t} ${-uy*q+ux*t}M${c[0]+ux*z} ${c[1]+uy*z}l${-ux*q+uy*t} ${-uy*q-ux*t}`,fill:'none',stroke:'#fff','stroke-width':px*1.8,'stroke-linecap':'round','stroke-linejoin':'round','pointer-events':'none'});});}
+  const pill=(txt,x,y,fill,stroke,tc,at)=>{const bg=mk('rect',{rx:px*10,ry:px*10,fill,stroke,'stroke-width':px*1.5,'data-tr-nw-pill':at}), tx=mk('text',{x,y,'text-anchor':'start','font-size':px*13,'font-weight':'600',fill:tc,'pointer-events':'none'});
+    tx.textContent=txt;
+    try{const vb=svg.viewBox.baseVal; let bb=tx.getBBox(); if(vb&&vb.width&&bb.x+bb.width+px*10>vb.x+vb.width){tx.setAttribute('x',vb.x+vb.width-bb.width-px*10); bb=tx.getBBox();}
+      bg.setAttribute('x',bb.x-px*9); bg.setAttribute('y',bb.y-px*4); bg.setAttribute('width',bb.width+px*18); bg.setAttribute('height',bb.height+px*8);}catch(x){}};
+  const len=Math.abs(nw.d), mid=[(A[0]+B[0])/2,(A[1]+B[1])/2], cm=`${Math.round(len)} ${EN?'cm':'см'}`;
+  pill(cm,vert?mid[0]+px*22:mid[0]-px*18,vert?mid[1]+px*5:mid[1]-px*22,'#fff',col,'#2A2F2C','len');   // метка длины рядом с серединой (макет: «133 см»)
+  if(drag&&nw.near){const n=Math.round(nw.near.dist), near=!!nw.snapTo;
+    pill(EN?`to the wall ${n} cm`:`до стены ${n} см`,B[0]+px*18,B[1]+px*(vert?(nw.d>0?18:-10):-12),near?'#E7F3EC':'#fff',near?'#2E8B57':'#B9B2A8',near?'#1F6B40':'#5C655E','near');}
+}
 function troDel(){ const op=TRO.ops[TRO.sel]; TRO.ask=false; if(!op)return; troSnap(); op.removed=true; op.touched=true; TRO.sel=null; TRO.err=''; flatPlan(); }
 // «Сохранить»: черновиком (`draft: true`, пересчёт — по «Подтвердить планировку»), по панели, кусками ≤ 30 проёмов, у каждого куска свой
 // request_id; 502 / обрыв связи — повтор того же куска (`tcfPost`), на кнопке «Сохраняю…». Проём вернули как было — сервер снимает черновик
@@ -3901,7 +4037,8 @@ function troDel(){ const op=TRO.ops[TRO.sel]; TRO.ask=false; if(!op)return; troS
 function trRoomTitle(id){ const EN=TR_EN(), dr=TCF.rooms[id], ar=trRoom(id)||{}, hr=homeRooms().find(x=>x.id===id)||{};
   return dr&&dr.name?dr.name:String(hr.title||(EN?ar.titleEn:ar.titleRu)||ar.titleRu||''); }
 async function troSave(){
-  const ov=TRG.ov, ids=ov?Object.keys(ov.rooms):[], ops=troToSend(); if((!ops.length&&!ids.length)||TRO.busy)return;
+  const ov=TRG.ov, ids=ov?Object.keys(ov.rooms):[], ops=troToSend(), cuts=TRG.cuts.slice(); if((!ops.length&&!ids.length&&!cuts.length)||TRO.busy)return;
+  if(troNwBad()){TRO.err=TRO.nw.err||'nw_dangle'; return flatPlan();}
   const bad=ops.filter(op=>!op.removed).map(op=>trOpeningCheck(op.kind,Math.round(op.w),0,TRED)).find(c=>!c.ok);   // Р5: пределы вида до отправки, как на сервере
   if(bad){TRO.err=bad.why; return flatPlan();}
   tcfPanels();   // обновить `tcfUnmap`: черновые размеры комнат → исходные координаты
@@ -3914,6 +4051,16 @@ async function troSave(){
       if(!r){err='offline'; break;}
       if(r.status===200&&j.ok)continue;
       if(r.status===202){queued=true; continue;}
+      err=trErrKey(r,j); break;
+    }
+    for(const cut of cuts){                                               // К9: новые стены — разрез комнаты (черновик: родитель — большая часть, вторая — новая комната); линия — в исходных координатах листа
+      if(err)break;
+      const pnl=cut.panel;
+      const {r,j}=await tcfPost('room-edit',{k:trKey(), request_id:cut.req, room:cut.of, name:trRoomTitle(cut.of), w_cm:Math.max(50,Math.min(5000,Math.round(cut.w))), d_cm:Math.max(50,Math.min(5000,Math.round(cut.dd))), draft:true,
+        split:{line:[tcfUnmap(pnl,troNwPt(cut,0)),tcfUnmap(pnl,troNwPt(cut,1))], names:[trRoomTitle(cut.of), cut.name]}});
+      if(!r){err='offline'; break;}
+      if(r.status===200&&j.ok){TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
+      if(r.status===202){queued=true; TRG.cuts=TRG.cuts.filter(c=>c!==cut); continue;}
       err=trErrKey(r,j); break;
     }
     const by={}; if(!err)ops.forEach(op=>(by[op.panel]=by[op.panel]||[]).push(op));
@@ -3929,13 +4076,15 @@ async function troSave(){
   }catch(e){ err='offline'; }
   TRO.busy=false;
   if(err==='wall_short'&&ov)err='wall_opening';                           // проём не влезает на сдвинутую стену — причина про стену, не «выберите подлиннее»
-  if(queued){TRG.ov=null; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null; TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}
-  if(err){TRO.err=err; flatPlan(); return;}
-  TRG.ov=null; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null;
+  if(queued){TRG.ov=null; TRG.cuts=[]; TRO.nw=null; TRO.nwMode=false; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null; TRE.state='run'; TRE.err=''; trEditMine(true); trRedraw(); trialPoll(1500); return;}
+  if(err){TRO.err=err; TRO.nw=null; if(cuts.length&&TRG.cuts.length<cuts.length){const ed=await tcfGet('edits'); if(ed)tcfApply(ed); tcfReplan();} flatPlan(); return;}   // часть разрезов уже на сервере — взять их оттуда, остальные остаются на плане
+  TRG.ov=null; TRG.cuts=[]; TRO.nw=null; TRO.nwMode=false; TRO.on=false; TRO.ops={}; TRO.sel=null; TRO.pick=null;
   const ed=await tcfGet('edits'); if(ed)tcfApply(ed);                   // черновики с сервера → проёмы плана и «N правок»
   tcfRedraw();
 }
 document.addEventListener('click',e=>{
+  const nwb=e.target&&e.target.closest&&e.target.closest('[data-tr-nw]');
+  if(nwb&&TRIAL()){e.preventDefault(); e.stopPropagation(); return troNwToggle();}
   const ad=e.target&&e.target.closest&&e.target.closest('[data-tr-add]');
   if(ad&&TRIAL()){e.preventDefault(); e.stopPropagation(); return troAdd(ad.getAttribute('data-tr-add'));}
   const b=e.target&&e.target.closest&&e.target.closest('[data-tr-op],[data-tr-op-kind]'); if(!b||!TRIAL())return;
@@ -3943,7 +4092,7 @@ document.addEventListener('click',e=>{
   const k=b.getAttribute('data-tr-op-kind'); if(k)return troKind(k);
   const a=b.getAttribute('data-tr-op');
   if(a==='open')troEnter(); else if(a==='cancel'){if(!TRO.busy)troExit();} else if(a==='save')troSave(); else if(a==='del'){TRO.ask=true; flatPlan();}                       // «Удалить» — сперва вопрос (владелец TG 5812)
-  else if(a==='delyes'){if(TRO.wall&&TRO.wall.piece)troPieceDelete(); else troDel();}
+  else if(a==='delyes'){if(TRO.nw)troNwDel(); else if(TRO.wall&&TRO.wall.piece)troPieceDelete(); else troDel();}
   else if(a==='undo')troUndo(); else if(a==='redo')troRedo();
   else if(a==='delno'){TRO.ask=false; flatPlan();}
   else if(a==='wallreset')troWallReset();
@@ -3956,10 +4105,11 @@ function troKeyDel(e){
   const t=e.target; if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||'')||t.isContentEditable))return false;
   if(document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed'))return false;
   const op=TRO.ops[TRO.sel], pcs=!!(TRO.wall&&TRO.wall.piece&&!TRO.wall.delta);
-  if(!((op&&!op.removed)||pcs))return false;
+  const nws=troNwSel();
+  if(!((op&&!op.removed)||pcs||nws))return false;
   e.preventDefault(); e.stopPropagation();
   if(!TRO.ask){TRO.ask=true; flatPlan();}
-  else if(pcs)troPieceDelete(); else troDel();
+  else if(nws)troNwDel(); else if(pcs)troPieceDelete(); else troDel();
   return true;
 }
 document.addEventListener('keydown',troKeyDel,true);
@@ -4054,7 +4204,9 @@ function tcfPanelsOpen(){
 const TRE_PREV={id:'', w:0, d:0};
 // Р4: сдвинутые стены, ЕЩЁ НЕ СОХРАНЁННЫЕ (S4: «Сохранить» шлёт контуры комнат на сервер, дальше они приходят из `GET edits` — `TCF.rooms[id].contour`):
 // {rooms:{id:{contour,bbox,areaM2}}, c:{'панель|ключ': центр проёма}}
-const TRG={ov:null};
+// Z44 К9: `cuts` — новые стены, ЕЩЁ НЕ СОХРАНЁННЫЕ (только годные: от стены до стены): {panel, of — id комнаты страницы, что режут, axis/pos — стартовая стена,
+// at — где вдоль неё стоит новая, d — длина со знаком, req — request_id запроса, id — имя части Б в плане, name}. Сохранённые части Б приходят из `GET edits` (`TCF.splits`)
+const TRG={ov:null, cuts:[]};
 let TCF_INV={}, TCF_OV={}, TCF_AREA={};
 // размеры черновика, которые перестраивают комнату: у комнаты с контуром с сервера стороны — охват её контура, масштабировать нечего (кроме живого
 // ввода в окне правки, `TRE_PREV`: масштабируется контур)
@@ -4063,12 +4215,34 @@ function tcfSizes(){ const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF
 const tcfContours=()=>{const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=TCF.rooms[id]; if(d&&Array.isArray(d.contour)&&d.contour.length>=3)o[id]=d.contour;}); return o;};
 function tcfPanels(){
   const sizes=tcfSizes(), has=Object.keys(sizes).length, cs=tcfContours(), hc=Object.keys(cs).length, PN=tcfPanelsOpen(); TCF_INV={};
-  if(!has&&!hc&&!TRG.ov)return PN;
+  if(!has&&!hc&&!TRG.ov&&!TRG.cuts.length&&!(TCF.splits||[]).length)return PN;
   // комната с черновыми размерами берёт их, а не сдвиг стены (две правки одной комнаты не складываем)
   const ov=TRG.ov&&{rooms:Object.fromEntries(Object.entries(TRG.ov.rooms).filter(([k])=>!sizes[k])), c:TRG.ov.c};
   return PN.map(p=>{if(!p||!p.id)return p; const b=trApplyContours(p,cs,TRED.rect_tol), t=has?trDraftPanel(b,sizes,TR_WALL_NEAR,TRED.rect_tol):{panel:b, inv:c=>c};
-    TCF_INV[p.id]=t.inv; return trApplyGeo(t.panel,ov);});
+    TCF_INV[p.id]=t.inv; return tcfSplitPanel(trApplyGeo(t.panel,ov));});
 }
+// Z44 К9: новая стена режет комнату — родитель получает большую часть, часть Б встаёт в панель отдельной комнатой (без записи в реестре квартиры: на плане ей нужны
+// только контур, имя и площадь). Сохранённые части — из `TCF.splits` (контур Б уже готов), несохранённые — считает `trSplit` (тот же код, что у сервера)
+const tcfOpeningsOf=p=>((p&&p.openings)||[]).filter(o=>o&&Array.isArray(o.c)&&o.widthCm>0).map(o=>({c:o.c, widthCm:o.widthCm}));
+function tcfSplitPanel(p){
+  if(!p||!p.id||!(TRG.cuts.length||(TCF.splits||[]).length))return p;
+  const rooms=(p.rooms||[]).slice(), put=(id,name,kind,of,contour)=>rooms.push({id, src_id:id, name, kind:kind||'other', areaM2:trContourArea(contour,TRED.rect_tol),
+    bbox:trBoxOf(contour), contour, flags:[], contoured:true, splitOf:of});
+  (TCF.splits||[]).filter(s=>s.panel===p.id).forEach(s=>put(s.id,s.name,s.kind,s.of,s.contour));
+  TRG.cuts.filter(c=>c.panel===p.id).forEach(c=>{
+    const i=rooms.findIndex(r=>r&&r.id===c.of); if(i<0)return;
+    const par=rooms[i], res=trSplit(trPolyOf(par),[troNwPt(c,0),troNwPt(c,1)],TRED,tcfOpeningsOf(p)); if(!res.ok)return;
+    rooms[i]=Object.assign({},par,{contour:res.a, bbox:trBoxOf(res.a), areaM2:trContourArea(res.a,TRED.rect_tol), contoured:true});
+    put(c.id,c.name,'other',c.of,res.b);});
+  return Object.assign({},p,{rooms});
+}
+// часть Б (новая комната от разреза): сохранённая или ещё нет → {name, saved, of}; не часть — null
+function tcfKidOf(id){
+  const s=(TCF.splits||[]).find(x=>x.id===id); if(s)return {name:s.name, saved:true, of:s.of};
+  const c=TRG.cuts.find(x=>x.id===id); return c?{name:c.name, saved:false, of:c.of}:null;
+}
+// комнаты, которых коснулся разрез: части Б и те, что режут (сохранённо или нет) — их стены двигать нельзя (сервер держит разрез на контуре родителя)
+const tcfCutRooms=()=>{const o={}; (TCF.splits||[]).forEach(s=>{o[s.id]=1; o[s.of]=1;}); TRG.cuts.forEach(c=>{o[c.id]=1; o[c.of]=1;}); return o;};
 const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
 // схема плана заново из панелей с черновиками; рамка листа (x0, y0) — как у прочитанного плана, чтобы чертёж агента рядом не уехал
 function tcfReplan(){
@@ -4090,6 +4264,11 @@ function tcfApply(ed){
   TCF.ed=ed; TCF.rooms={};
   (ed.rooms||[]).forEach(r=>{if(r&&r.room)TCF.rooms[r.room]={name:tcfDraftName(r.name,trPlanName(r.room)), w:+r.w_cm||0, d:+r.d_cm||0,
     contour:Array.isArray(r.contour)&&r.contour.length>=3?r.contour:null};});   // contour — тяга стены (S4): после перезагрузки комната рисуется по нему
+  // Z44 К9: часть Б разреза — запись без комнаты страницы (`room:null`) со своим `srcId` и `split.of` = ключ родителя «панель|srcId»; родитель — запись с `room`
+  TCF.splits=[]; const eds=ed.rooms||[];
+  eds.forEach(r=>{if(!r||r.room||!r.split||!Array.isArray(r.contour)||r.contour.length<3||typeof r.srcId!=='string')return;
+    const par=eds.find(x=>x&&x.room&&x.panel+'|'+x.srcId===r.split.of); if(!par)return;
+    TCF.splits.push({panel:r.panel, id:r.srcId, name:String(r.name||''), kind:r.kind||'other', contour:r.contour, of:par.room, line:r.split.line});});
   tcfReplan();   // и проёмы, и контуры правленых комнат (Р3)
 }
 const tcfPlanRedraw=()=>{try{if(curScreen()==='plan')flatPlan();}catch(e){}};
@@ -4339,11 +4518,12 @@ function tcfPlanLine(id){
     const pre=(r.st==='queued'?T('в очереди','queued'):T('считаем','updating'))+' · ';
     return {t:pre+tcfEtaTxt(tcfLeftOf(id),TR_EN()),k:0.75,a:{fill:'#9A5A3D','font-weight':'600','data-tcf-room':id,'data-tcf-eta':id,'data-tcf-pre':pre}};}
   if(TCF.st==='done'&&TCF.hit[id])return {t:'✓ '+T('готово','ready'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tcf-room':id}};
-  if(TCF.rooms[id]&&!tcfBusy())return {t:T('не подтверждено','not confirmed'),k:0.75,a:{fill:'#96601F','font-weight':'600','data-tcf-room':id,'data-tcf-draft':'1'}};
+  if((TCF.rooms[id]||tcfKidOf(id)||TRG.cuts.some(c=>c.of===id))&&!tcfBusy())return {t:T('не подтверждено','not confirmed'),k:0.75,a:{fill:'#96601F','font-weight':'600','data-tcf-room':id,'data-tcf-draft':'1'}};
   return null;
 }
 // имя и площадь комнаты на плане с учётом черновика
 function tcfLabel(id,title,a0){
+  const kid=tcfKidOf(id); if(kid)return {title:(!kid.name||kid.name==='Комната')?(TR_EN()?'Room':'Комната'):kid.name, a:TCF_AREA[id]>0?TCF_AREA[id]:a0};   // Z44 К9: часть Б разреза — её имя и площадь по контуру
   const d=TCF.rooms[id], g=TRG.ov&&TRG.ov.rooms[id], A=TCF_AREA[id];
   // правленая комната: площадь — из перестроенной геометрии (`tcfReplan`): прямоугольник Ш × Д до сотых (S3), иная форма — по контуру (S4); одна
   // формула с сервером (`trAreaOf`). Нет перестройки (редко: до первой `tcfReplan`) — как раньше
@@ -5610,7 +5790,9 @@ function flatPlan(){
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
     if(TRIAL()&&br&&trCanEdit()&&!trKakEtazhi()&&!TRO_ON&&trPanelRoom(br.id)){L[0].t+=TRE_PAD; L[0].a=Object.assign({},L[0].a,{'data-tr-ic':'pen','data-tr-room':br.id});}
     // «Подтвердить планировку»: черновик — «не подтверждено», пересчёт — «считаем · ≈ 0:45», готово — «✓ готово» (вместо «скорректировано»)
-    const TCL=TRIAL()&&br&&trEditable()?tcfPlanLine(br.id):null;
+    const KID=TRIAL()&&!br&&!!tcfKidOf(r.id);   // Z44 К9: часть Б разреза — имя, площадь и «не подтверждено» (без «скоро», без правки площади и карандаша)
+    if(KID){L.length=1; L.push({t:homeM2(TL.a),k:0.95,a:{fill:'#5C655E'}});}
+    const TCL=TRIAL()&&(br||KID)&&trEditable()?tcfPlanLine(r.id):null;
     if(TCL)L.splice(f?1:2,0,TCL);
     else if(TRIAL()&&br&&trEditable()&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
     if(OVK&&br)L.splice(f?1:2,0,{t:(TR_EN()?'overlaps ':'наезжает на ')+OVK.map(k=>String((map[k]||{}).title||k)).join(', '),k:0.7,a:{fill:'#A1452B','font-weight':'600','data-tr-ovl':br.id}});

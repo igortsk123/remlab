@@ -118,7 +118,7 @@ describe("результат /try и страница «этажи»", () => {
     expect(PLAN_EDITOR.door_leaf_deg).toBe(30);
     expect(DOUBLE_DOOR_CM).toBe(TRIAL_ROOM.double_door_min_cm);
     expect(html).toContain(`const TR_DOOR_MAX=${DOUBLE_DOOR_CM},`);
-    expect(html).toContain(`door_leaf_deg:${PLAN_EDITOR.door_leaf_deg}};`);
+    expect(html).toContain(`door_leaf_deg:${PLAN_EDITOR.door_leaf_deg},`);
     const G = geo(walls[0]!), o = { t: 200, w: 80, swing: { side: 1 as const, hinge: "a" as const } };
     const [[h, e]] = doorLeaves(G, o, [300, 200], 45) as [[Pt, Pt]];
     expect(measure(h, e, [240, 0], [0, 1]).deg).toBeCloseTo(45, 5);
