@@ -55,8 +55,9 @@ describe("окна и двери: контракт и правила", () => {
   it("S2 (план try-redaktor-plana-01, TG 2372): дверь 45–160 из plan-editor.json, окну и проёму границ нет; не шире стены", () => {
     expect(TRIAL_DOOR_CM).toEqual({ min: PLAN_EDITOR.door_min_cm, max: PLAN_EDITOR.door_max_cm });
     expect([PLAN_EDITOR.door_min_cm, PLAN_EDITOR.door_max_cm, PLAN_EDITOR.door_default_cm, PLAN_EDITOR.window_default_cm,
-      PLAN_EDITOR.opening_default_cm]).toEqual([45, 160, 80, 120, 90]);
-    for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm"]) {
+      PLAN_EDITOR.opening_default_cm]).toEqual([45, 160, 80, 120, 80]);                       // проём 80 — Z44 К8 (было 90)
+    expect([PLAN_EDITOR.door_bath_cm, PLAN_EDITOR.door_entry_cm, PLAN_EDITOR.snap_wall_cm]).toEqual([70, 90, 50]);
+    for (const k of ["door_min_cm", "door_max_cm", "door_default_cm", "window_default_cm", "opening_default_cm", "door_bath_cm", "door_entry_cm", "snap_wall_cm"]) {
       expect(String((PLAN_EDITOR as Record<string, unknown>)[`_${k}`] ?? "").length, k).toBeGreaterThan(30);
     }
     expect(PLAN_EDITOR._door_min_cm).toContain("checkatrade.com");
