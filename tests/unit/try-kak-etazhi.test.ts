@@ -133,7 +133,8 @@ describe("панель «Исходный лист | Планировка»", ()
   it("«Исходный лист» — ЦЕЛЫЙ файл (`source/file`), не вырез по этажу; вырез — только когда файл не открыть (PDF, ошибка) (владелец TG 6822–6827)", () => {
     const src = cut("const TR_FULL=", "function trSrcLoad(){");
     expect(src).toContain("trSrcUrl(true)");
-    expect(src).toContain("if(!S||S.pdf||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return;");
+    expect(src).toContain("if(!S||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return;");
+    expect(src).toContain("trPdfPage1(b)");
     const run = (S: { pdf?: boolean }, full: { url: string | null; fail: boolean }, crop: { url: string | null; mode: string | null }) => {
       const o = new Function("D", "TR_SRC", "trSrcUrl", "trKey", "flatPlan", "fetch", "Image", "URL", `${src}\nreturn {f: trSheetUrl, F: TR_FULL};`)(
         { trial: { source: S } }, crop, () => "file-url", () => "k", () => {}, () => new Promise(() => {}), class {}, {}) as { f: (m: string) => string; F: { url: string | null; fail: boolean } };
@@ -144,10 +145,15 @@ describe("панель «Исходный лист | Планировка»", ()
     expect(run({}, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("");
     // целый файл не открылся через fetch — картинке всё равно отдаём файл, а не вырез
     expect(run({}, { url: null, fail: true }, { url: "blob:crop", mode: "crop" })("crop")).toBe("file-url");
-    // PDF: целого растра нет — превью
-    expect(run({ pdf: true }, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:crop");
-    expect(html).toContain("if(m!=='none'){ trSrcLoad(); trFullLoad(); }");
-    expect(html).toContain("window.__pgPanel(m!=='none'?trSheetUrl(m):'', m!=='none', m!=='none'?trSrcNote():'');");
+    // PDF: первая страница целиком (pdf.js в браузере) → она; ещё рисуется → пусто; не нарисовалась → запасное превью
+    expect(run({ pdf: true }, { url: "blob:page1", fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:page1");
+    expect(run({ pdf: true }, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("");
+    expect(run({ pdf: true }, { url: null, fail: true }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:crop");
+    expect(run({ pdf: true }, { url: null, fail: true }, { url: null, mode: null })("crop")).toBe("");
+    expect(html).toContain("if(m!=='none')trSrcLoad(); if(show)trFullLoad();");
+    expect(html).toContain("window.__pgPanel(show?trSheetUrl():'', show, show?trSrcNote():'');");
+    // PDF без вырезов — колонка всё равно есть (слева всегда исходник)
+    expect(html).toContain("show=m!=='none'||(ed&&!!((D.trial||{}).source||{}).pdf)");
   });
   it("выключатель снят, блока листалки нет или плана нет — ничего не делает", () => {
     for (const e of [{ vkl: false }, { panel: false }, { svg: false }] as Env[]) {
