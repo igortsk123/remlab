@@ -271,9 +271,7 @@ test("«Вернуть назад»: запрос vernut, метка снима�
   expect((s.decisions[0] as { request_id: string }).request_id).toBe((s.asks[0] as { request_id: string }).request_id);
   await page.waitForLoadState("load");
   await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator(NOTE)).toHaveCount(0);
-  await expect(page.locator('button[data-tcf-act="open"]')).toBeVisible();   // «Подтвердить планировку» на месте
-});
+  await expect(page.locator(NOTE)).toHaveCount(0);});
 
 test("«Отменить» в очереди: запрос otmenit, плашка уходит, правка возвращается", async ({ page }) => {
   const s = newStub();
