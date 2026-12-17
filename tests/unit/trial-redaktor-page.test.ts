@@ -245,7 +245,7 @@ describe("Р4 · тяга общей стены", () => {
     expect(html).toContain("if(err==='wall_short'&&ov)err='wall_opening';");
     // тексты отказов Р4 и сервера (S4) — в `Object.assign(TRE_TXT, …)` ниже, RU и EN у каждого
     for (const c of ["wall_opening", "wall_sized", "bad_contour", "side_min", "side_max"]) expect(html, c).toMatch(new RegExp(`\\n  ${c}:\\[[\`'][^\\n]+,[\`'][^\\n]+\\](,|\\}\\);)\\n`));
-    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR,outline)");
+    expect(html).toContain("trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline)");
   });
 });
 

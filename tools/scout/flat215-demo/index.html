@@ -1657,6 +1657,8 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
   background:var(--surface,#fff);border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07)}
 .tr-ob .st{font-size:13px;line-height:1.35;color:var(--muted);margin:0 6px 8px;padding:0;border:0;background:none}.tr-ob .st b{color:var(--ink);font-weight:600}.tr-ob .st:has(>b:empty){display:none}
 .tr-ob .err{font-size:13px;line-height:1.35;color:#96601F;margin:0 6px 8px}
+.tr-ob .sw{display:flex;justify-content:center;gap:4px;margin:0 6px 6px}
+.tr-ob .st[data-tr-wmode-hint]{text-align:center;margin-bottom:8px}
 .tr-ob .why{font-size:12.5px;line-height:1.3;color:var(--muted);margin:6px 6px 0;text-align:right}
 .tr-ob .rw{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center}
 .tr-ob .p{min-height:40px;padding:0 7px;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
@@ -3155,6 +3157,9 @@ function trWallFrom(rooms,e,tol){
       if(Math.min(hi,Math.max(a[j],c[j]))-Math.max(lo,Math.min(a[j],c[j]))<=1)continue; edges.push({room:r.id, i});}});
   return {axis:ax, pos, lo, hi, edges, len:hi-lo};
 }
+// Z57 «Только эту»: та же стена, но тянется ребро одной комнаты (`room`) — соседи стоят где стояли, между ними остаётся пустое место (без подсказок и пометок).
+// Нет такой комнаты на стене или комната на ней одна — стена как была. `only` — `trWallMove` не даёт ей наехать на соседа
+const trWallOnly=(wall,room)=>{const mine=wall.edges.filter(m=>m.room===room); return mine.length&&mine.length<wall.edges.length?Object.assign({},wall,{edges:mine, only:true}):wall;};
 // стена сдвинута на `delta` см (по нормали): вершины рёбер стены у всех комнат-участниц переезжают, соседние рёбра растягиваются сами; проёмы на самой стене
 // (≤ 30 см от линии, в её пределах) едут с ней, остальные стоят. Отказ — {ok:false, reason, room}: `side_min` — сторона комнаты (охват) стала бы
 // меньше `lim.side_min_cm` (0,5 м) — и меньше, чем была; `wall_gap` — соседнее ребро сократилось бы короче `lim.wall_gap_cm` или перевернулось;
@@ -3202,6 +3207,11 @@ function trWallMove(rooms,openings,wall,delta,lim,near,outline,snapped){
     out.push({id:r.id, contour:Q, bbox:b1, areaM2:A1}); areas.push({id:r.id, before:trContourArea(P,lim.rect_tol), after:A1});
   }
   const moves=[], off=[], after=rooms.map(r=>{const o=out.find(x=>x.id===(r&&r.id)); return o?Object.assign({},r,{contour:o.contour,bbox:o.bbox}):r;});
+  if(wall.only){   // «Только эту» в сторону соседа — на него не наезжаем: точки у нового положения стены (вне своей комнаты) не должны попасть в чужую
+    const hit=rooms.some(r=>{if(!r||!r.bbox||!by[r.id])return false; const P=tredPoly(r), n=P.length;
+      return by[r.id].some(i=>{const a=P[i], b=P[(i+1)%n]; return [.2,.5,.8].some(t=>{const p=[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t]; if(part&&!inR(p[j]))return false; p[k]=rd(p[k]+delta*.9);
+        return !tredIn(p,P)&&rooms.some(o=>o&&o.bbox&&o.id!==r.id&&tredIn(p,tredPoly(o)));});});});
+    if(hit)return {ok:false, reason:'wall_gap', room:null};}
   (openings||[]).forEach((o,i)=>{const c=o&&o.c; if(!Array.isArray(c))return;
     let c2=c;
     if(Math.abs(c[k]-wall.pos)<=30&&c[j]>=wall.lo-1&&c[j]<=wall.hi+1){const n=[c[0],c[1]]; n[k]=rd(c[k]+delta); moves.push({i, c:n}); c2=n;}
@@ -3545,7 +3555,7 @@ function troEdge(panel,p,minL){
   (panel.rooms||[]).filter(r=>r&&r.bbox).forEach(r=>{const P=trPolyOf(r);
     for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length], L=Math.hypot(b[0]-a[0],b[1]-a[1]); if(L<minL)continue;
       const d=trSegDist(p,a,b); if(best&&d>=best.d)continue;
-      const u=[(b[0]-a[0])/L,(b[1]-a[1])/L]; best={a:[+a[0],+a[1]], u, L, d, s:Math.max(0,Math.min(L,(p[0]-a[0])*u[0]+(p[1]-a[1])*u[1]))};}});
+      const u=[(b[0]-a[0])/L,(b[1]-a[1])/L]; best={a:[+a[0],+a[1]], u, L, d, room:r.id, s:Math.max(0,Math.min(L,(p[0]-a[0])*u[0]+(p[1]-a[1])*u[1]))};}});
   return best;
 }
 // рабочая копия проёмов из данных: ключ — как у сборки (`key`, иначе `s<номер>`), ребро — ближайшее (как у рисунка `trOpeningsOf`)
@@ -3609,7 +3619,7 @@ function troBarKak(n){
   const why=troWhyDisabled(n,EN);
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${k==='wall'?T('Двигать стену','Move wall'):'+ '+{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
   const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
-  return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
+  return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()?'':' disabled'}>${T('Удалить','Delete')}</button><i class="sep"></i>`+
     (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
@@ -3871,7 +3881,7 @@ function troPieceSelect(w,p){
   if(pc.skew){TRO.err='wall_skew'; return flatPlan();}
   if(pc.opening!=null){TRO.sel=w.panel+'|'+arr[pc.opening].key; TRO.err=''; return flatPlan();}
   if(z44TabyOn()&&pc.wall.edges.some(m=>tcfCutRooms()[m.room])){TRO.err='wall_cut'; return flatPlan();}   // К9: у разрезанной комнаты стены не двигаем — сперва «Подтвердить планировку»
-  TRO.wall={panel:w.panel, wall:pc.wall, piece:Object.assign(pc,{arr}), delta:0, res:null, err:''}; TRO.err=''; flatPlan();
+  TRO.wall={panel:w.panel, wall:pc.wall, piece:Object.assign(pc,{arr}), delta:0, res:null, err:'', room:w.edge.room, one:false}; TRO.err=''; flatPlan();
 }
 // конец куска, см листа (с учётом сдвига куска)
 function troPieceEndPt(pc,i){ const v=i?pc.hi:pc.lo; return pc.axis==='y'?[v,pc.pos]:[pc.pos,v]; }
@@ -3887,7 +3897,7 @@ function troPieceEnd(svg,e,i){
   const ew=trWallEndWall(pn.rooms||[],pc,i,12);
   if(!ew){TRO.err='wall_skew'; TRO.wall=null; return flatPlan();}
   if(ew.edges.some(m=>{const d=TCF.rooms[m.room]; return d&&d.w>0&&d.d>0&&!d.contour;})){TRO.err='wall_sized'; TRO.wall=null; return flatPlan();}
-  TRO.wall={panel:W.panel, wall:ew, delta:0, res:null, err:'', snapAt:pc.pos}; TRO.err=''; flatPlan(); again(s=>troWallGrab(s,e));   // snapAt — линия куска: конец липнет к стене, что её перекрывает (`trEndSnap`)
+  TRO.wall={panel:W.panel, wall:ew, delta:0, res:null, err:'', snapAt:pc.pos, room:W.room, one:W.one}; TRO.err=''; flatPlan(); again(s=>troWallGrab(s,e));   // snapAt — линия куска: конец липнет к стене, что её перекрывает (`trEndSnap`)
 }
 // «Удалить» кусок стены: он становится проёмом на всю длину куска (как «Проём»), по тому же пути сохранения; наружную стену не убирают
 function troPieceDelete(){
@@ -3987,7 +3997,7 @@ function troWallStart(){
   // у комнаты уже есть несохранённые размеры (окно правки, без контура) — две правки одной комнаты не складываем: сперва «Подтвердить планировку»
   if(w.edges.some(m=>{const d=TCF.rooms[m.room]; return d&&d.w>0&&d.d>0&&!d.contour;})){TRO.err='wall_sized'; TRO.pick=null; return flatPlan();}
   if(z44TabyOn()&&w.edges.some(m=>tcfCutRooms()[m.room])){TRO.err='wall_cut'; TRO.pick=null; return flatPlan();}
-  TRO.wall={panel:pk.panel, wall:w, delta:0, res:null, err:''}; TRO.pick=null; TRO.sel=null; TRO.err=''; flatPlan();
+  TRO.wall={panel:pk.panel, wall:w, delta:0, res:null, err:'', room:pk.edge.room, one:false}; TRO.pick=null; TRO.sel=null; TRO.err=''; flatPlan();
 }
 // середина стены в см листа (с учётом текущего сдвига)
 function troWallMid(W,delta){ const w=W.wall, mid=(w.lo+w.hi)/2; return w.axis==='y'?[mid,w.pos+delta]:[w.pos+delta,mid]; }
@@ -4001,6 +4011,19 @@ function troWallInfo(){
   const mp=planRoomMap(), nm=id=>String((mp[id]||{}).title||id);
   return (W.delta>0?'+':'−')+Math.abs(W.delta)+(EN?' cm · ':' см · ')+W.res.areas.map(a=>`${nm(a.id)} ${trFmt(a.before,2)} → ${trFmt(a.after,2)} ${EN?'m²':'м²'}`).join(' · ');
 }
+// Z57: «Только эту» — тянется ребро одной комнаты (`trWallOnly`); «С соседними» (по умолчанию) — вся стена, как была
+const troWallOf=W=>W.one&&W.room?trWallOnly(W.wall,W.room):W.wall;
+const TRO_WMODE_TXT={joint:['С соседними','With neighbours'], one:['Только эту','This wall only']};
+const TRO_WMODE_HINT={joint:['Стена будет сдвигаться вместе с другими смежными стенами','The wall will move together with the other adjoining walls'],
+  one:['Стена будет сдвигаться независимо от других смежных стен','The wall will move independently of the other adjoining walls']};
+// переключатель виден, пока стену выбрали и ещё не тянули: у стены с одной комнатой (наружной) выбирать не из чего
+const troWallModeOn=()=>{const W=TRO.wall; return !!(W&&W.room&&!W.delta&&!TRO.drag&&(W.piece||new Set(W.wall.edges.map(m=>m.room)).size>1));};
+function troWallModeHtml(EN){
+  if(!troWallModeOn())return '';
+  const one=!!TRO.wall.one, off=TRO.busy?' disabled':'';
+  return `<div class="sw" data-tr-wmodes role="group">`+['joint','one'].map(m=>`<button type="button" class="p" data-tr-wmode="${m}" aria-pressed="${(m==='one')===one}"${off}>${TRO_WMODE_TXT[m][EN?1:0]}</button>`).join('')+`</div>`+
+    `<div class="st" data-tr-wmode-hint>${escHtml(TRO_WMODE_HINT[one?'one':'joint'][EN?1:0])}</div>`;
+}
 function troWallGrab(svg,e){
   const W=TRO.wall, m=svg.getScreenCTM(), tf=W&&troTf(W.panel), base=W&&troPanels().find(p=>p.id===W.panel); if(!m||!tf||!base)return;
   const k=W.wall.axis==='y'?1:0, lim={side_min_cm:TRED.side_min_cm, wall_gap_cm:TRED.wall_gap_cm, rect_tol:TRED.rect_tol, snap_cm:TRED.snap_cm};
@@ -4012,7 +4035,7 @@ function troWallGrab(svg,e){
     if(W.snapAt!=null){sn=trEndSnap(base.rooms||[],W.wall,W.snapAt,d,TRED,12); if(sn.snap)d=sn.d;}       // конец куска: ближе `snap_wall_cm` к стене — дотянут до неё
     const d0=d, hit=(d=Math.max(reach.min,Math.min(reach.max,d)))!==d0, sno=sn&&sn.snap&&!hit?sn:null;       // внешний контур главнее прилипания
     if(d===W.delta&&(hit?W.err==='wall_outer':!W.err)&&!!sno===!!W.snapTo)return;
-    const r=trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR,outline);
+    const r=trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline);
     if(r.ok){W.delta=Math.round(r.delta*10)/10; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
@@ -4207,6 +4230,8 @@ async function troSave(){
 document.addEventListener('click',e=>{
   const nwb=e.target&&e.target.closest&&e.target.closest('[data-tr-nw]');
   if(nwb&&TRIAL()){e.preventDefault(); e.stopPropagation(); return troNwToggle();}
+  const wm=e.target&&e.target.closest&&e.target.closest('[data-tr-wmode]');
+  if(wm&&TRIAL()){e.preventDefault(); e.stopPropagation(); if(TRO.wall&&!TRO.busy){TRO.wall.one=wm.getAttribute('data-tr-wmode')==='one'; flatPlan();} return;}
   const ad=e.target&&e.target.closest&&e.target.closest('[data-tr-add]');
   if(ad&&TRIAL()){e.preventDefault(); e.stopPropagation(); return troAdd(ad.getAttribute('data-tr-add'));}
   const b=e.target&&e.target.closest&&e.target.closest('[data-tr-op],[data-tr-op-kind]'); if(!b||!TRIAL())return;
