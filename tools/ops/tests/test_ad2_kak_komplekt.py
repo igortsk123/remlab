@@ -13,6 +13,7 @@ HESHI = {
     'bulletin.py': '362e3b58bcc9990d12a3fa265cb99e55e398ea473fe8c8268bd0a1064413355b',
     'profile.json': '9db872f0a0997713841d176981b30a7240c06ce9f62d6454b9562f2117a8bf66',
     'resources.py': 'a29c8a7171ccf3a29bcc82eaf5d373f8a9164ca9a2742e1724f77df001762033',  # stage11
+    'check_z44.py': '54775a3b0199f670b176fbc7e0419338485776b842f2fb81cc9d0a622a281760',  # stage05-06
     'dispatcher.py': '2f04e89505079ef1935b556210eee45873e8017742e1fca847fdb9b536ab44d0',  # stage10 e3669b7f… + dispatcher.patch
 }
 

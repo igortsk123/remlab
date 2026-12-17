@@ -23,6 +23,9 @@
 | `g_otkat.py` | G (MIGRATION «Возврат») | резерв → переключённая копия → заморозка → дельта → сверка эффекта по получателю → восстановление с новым instance → recovery |
 | `dostavka.py` | §2 п. 3 | выпуск → файл → отправляет действующий директор своим ботом → квитанция номером сообщения (dispatcher.receipt); второго приёмника нет |
 | `dozapis.py` | §2 п. 4 (MIGRATION п. 4) | новый срез в ту же базу: журнал по смещению (начало переписано — отказ), реестр — новые задачи и %, файлы — новой версией; сверка без потерь |
+| `razbor.py`, `prognoz.py`, `nablyudatel.py`, `sovetnik.py` | §2 п. 1 | routing (E01–E03), прогнозы decisions + compare (E08/E18), dispatcher.watch (E11), ответ советника без прав (E14) |
+| `scenarii.py`, `check_z44.py` | §2 п. 1; check_z44 — kit/stage05-06 без изменений | E01–E03, E08, E11, E14–E18 на копии базы |
+| `stend.py` | §2 п. 1 | стенд на одном SHA: каждый сценарий на свежей копии настоящего среза, трассы, verdict.js |
 | `c_obhod.py` | адаптер C | база (только чтение) → сигналы → `director.plan` → `bulletin.render` → сверка с `svodka-obhoda.md` и реестром |
 
 Вход — папка копий с именами: `glavnye-zadachi.txt`, `zadachi.tsv`, `svodka-obhoda.md`, `journal.jsonl` (algor),
