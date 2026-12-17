@@ -51,3 +51,6 @@ tools/scout/imgcache/
 # Убраны кодом в Z26 (р3, bf8ee0a4c, 17.12) — ADR-тексты дословные, ссылки исторические:
 tools/floorplan/try_proverka_gpt.py
 tools/scout/rules/try-proverka-gpt.json
+# Убраны кодом в Z26 п.20/п.23 (р3, 9cd0b39cc, 17.12) — ссылки исторические:
+tools/ops/quiz-colour-audit.mjs
+tools/scout/rules/try-ramka.json
