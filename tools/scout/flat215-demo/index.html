@@ -1657,6 +1657,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
   background:var(--surface,#fff);border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07)}
 .tr-ob .st{font-size:13px;line-height:1.35;color:var(--muted);margin:0 6px 8px;padding:0;border:0;background:none}.tr-ob .st b{color:var(--ink);font-weight:600}.tr-ob .st:has(>b:empty){display:none}
 .tr-ob .err{font-size:13px;line-height:1.35;color:#96601F;margin:0 6px 8px}
+.tr-ob .why{font-size:12.5px;line-height:1.3;color:var(--muted);margin:6px 6px 0;text-align:right}
 .tr-ob .rw{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center}
 .tr-ob .p{min-height:40px;padding:0 7px;border:1px solid #e4dbd1;border-radius:999px;background:#fff;color:#292524;font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
 .tr-ob .p:hover:not(:disabled){border-color:#b06a4a}
@@ -3605,6 +3606,7 @@ function troBarKak(n){
     :troNwOn()&&(TRO.nw||TRO.nwMode)?`<b data-tr-op-info>${escHtml(troNwInfo())}</b>`
     :z44TabyOn()?`<b data-tr-op-info></b>`:T('Нажмите на стену, дверь или окно','Tap a wall, door or window');   // «как на этажах»: подписей минимум, остальное на самом плане; Z44: пояснение под табом (`z44TopHtml`)
   if(z44Tab()==='a')return z44AutoBar(EN);   // Z44 К6: таб «Автоматом» — рамки (К7), кнопок ручной правки здесь нет
+  const why=troWhyDisabled(n,EN);
   const add=k=>`<button class="p" type="button" data-tr-add="${k}" aria-pressed="${TRO.add===k}"${off}>${k==='wall'?T('Двигать стену','Move wall'):'+ '+{window:T('Окно','Window'),door:T('Дверь','Door'),opening:T('Проём','Opening')}[k]}</button>`;
   const top=z44TabyOn()?z44TopHtml('m',EN):'', nwTxt=troNwOn()&&(TRO.nw||TRO.nwMode);   // К9: у режима «Стена» одна строка — её подсказка (макет st1…st5), общее пояснение под табом снимается
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
@@ -3613,7 +3615,8 @@ function troBarKak(n){
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
-    `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n||troNwBad()?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div></div>`;
+    `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n||troNwBad()?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div>`+
+    (why?`<div class="why" data-tr-op-why>${escHtml(why)}</div>`:'')+`</div>`;
 }
 // ЭКРАНЫ ПОДТВЕРЖДЕНИЯ (совет 6 `sovetnik/otvet-posle-try-06.md`, вариант 1, кадры 1, 6, 7, 7б; владелец TG 6281): вся дорога на одной странице «Ваша планировка».
 // Одна полоса снизу плана. До подтверждения — «Совпадает с листом?» · «✎ Исправить» · «✓ Всё верно, подтвердить» (у сохранённых правок сверху «✓ Сохранено · N правки»);
@@ -4052,6 +4055,7 @@ function troNwInfo(){
     :T('Стена встала, где отпустили. Потяните за конец — длина изменится.','The wall stays where you let go. Drag an end to change the length.');
 }
 const troNwBad=()=>!!(TRO.nw&&!TRO.nw.ok&&TRO.nw.d);
+const troWhyDisabled=(n,EN)=>TRO.busy?(EN?'Saving…':'Идёт сохранение…'):troNwBad()?(EN?'Finish the new wall':'Достройте новую стену'):!n?(EN?'Nothing to save — move a wall or a door':'Нечего сохранять — подвиньте стену или дверь'):'';
 const troNwSel=()=>!!(TRO.nw&&TRO.nw.d&&!TRO.drag&&troNwOn());
 function troNwBase(panel){ return troPanels().find(p=>p.id===panel); }
 // нажатие в режиме. true — обработано; false — не наше (нажатие идёт дальше по обычным веткам `troDown`)
@@ -5113,9 +5117,10 @@ function tcfPlanLine(id){
     const pre=(r.st==='queued'?T('в очереди','queued'):T('считаем','updating'))+' · ';
     return {t:pre+tcfEtaTxt(tcfLeftOf(id),TR_EN()),k:0.75,a:{fill:'#9A5A3D','font-weight':'600','data-tcf-room':id,'data-tcf-eta':id,'data-tcf-pre':pre}};}
   if(TCF.st==='done'&&TCF.hit[id])return {t:'✓ '+T('готово','ready'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tcf-room':id}};
-  if((TCF.rooms[id]||tcfKidOf(id)||TRG.cuts.some(c=>c.of===id))&&!tcfBusy())return {t:T('не подтверждено','not confirmed'),k:0.75,a:{fill:'#96601F','font-weight':'600','data-tcf-room':id,'data-tcf-draft':'1'}};
   return null;
 }
+// черновик комнаты: подписи под ней нет — «~» у площади уже значит «не проверена» (владелец TG 7175)
+const tcfDraftOf=id=>!!(TCF.rooms[id]||tcfKidOf(id)||TRG.cuts.some(c=>c.of===id))&&!tcfBusy();
 // имя и площадь комнаты на плане с учётом черновика
 function tcfLabel(id,title,a0){
   const kid=tcfKidOf(id); if(kid)return {title:(!kid.name||kid.name==='Комната')?(TR_EN()?'Room':'Комната'):kid.name, a:TCF_AREA[id]>0?TCF_AREA[id]:a0};   // Z44 К9: часть Б разреза — её имя и площадь по контуру
@@ -6401,7 +6406,7 @@ function flatPlan(){
     if(KID){L.length=1; L.push({t:homeM2(TL.a),k:0.95,a:{fill:'#5C655E'}});}
     const TCL=TRIAL()&&(br||KID)&&trEditable()?tcfPlanLine(r.id):null;
     if(TCL)L.splice(f?1:2,0,TCL);
-    else if(TRIAL()&&br&&trEditable()&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
+    else if(TRIAL()&&br&&trEditable()&&!tcfDraftOf(br.id)&&trEdited(br.id))L.splice(f?1:2,0,{t:TRE_PAD+(TR_EN()?'adjusted':'скорректировано'),k:0.75,a:{fill:'#2F7D4F','font-weight':'600','data-tr-ic':'ok'}});
     if(OVK&&br)L.splice(f?1:2,0,{t:(TR_EN()?'overlaps ':'наезжает на ')+OVK.map(k=>String((map[k]||{}).title||k)).join(', '),k:0.7,a:{fill:'#A1452B','font-weight':'600','data-tr-ovl':br.id}});
     if(TRLB){let B=TRLB[r.id]; if(B&&B.kovry&&vidOdin()&&!L.some(l=>l.a&&l.a['data-tr-ic']))B=B.alt;   // такие подписи с ковра уводит `planTypo`
       const z=trFitLabel(B,L,r); if(z){fs=z.fs; cx=z.cx; cy=z.cy; if(!vidOdin())L.length=z.n;}}   // проба: подпись целиком в стенах
