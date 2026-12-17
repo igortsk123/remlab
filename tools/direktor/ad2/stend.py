@@ -78,7 +78,13 @@ def stend(ten, vhod, vyhod, repo, baza):
     bad, v = c_obhod.sverka(zad, (Path(vhod) / FAYLY[4]).read_text(encoding='utf-8'), (Path(vhod) / FAYLY[3]).read_text(encoding='utf-8'),
                             set((Path(vhod) / 'zadachi-pokazano.txt').read_text(encoding='utf-8').split())
                             if (Path(vhod) / 'zadachi-pokazano.txt').exists() else set())
-    zapis('E04', dict(rashozhdeniya=bad, strok_zadach=len(v)), not [b for b in bad if 'источника' not in b and '🕓' not in b])
+    with s.tx(ten, True) as c:
+        konflikt = json.loads(c.execute('SELECT stats FROM imports ORDER BY rowid LIMIT 1').fetchone()[0]).get('conflicting_pct', {})
+    otkr = {k for k, t in zad.items() if t['d03'] and t['d03'][0] < 100}
+    uchteny = {k for k in otkr if k in v or any(f' {k} ' in f' {b} ' or f'{k} (' in b for b in bad)}
+    # E04: расхождения ВЫЯВЛЕНЫ (не «их нет»), каждая открытая задача — в сводке или с причиной пропуска
+    zapis('E04', dict(rashozhdeniya=bad, konflikty_pct=konflikt, otkrytyh=len(otkr), uchteno=len(uchteny),
+                      bez_prichiny=sorted(otkr - uchteny)), uchteny == otkr)
     # D: выпуск на имитаторе (E09, E20, E24)
     d = {z['scenariy']: z for z in d_repeticiya.repeticiya(ten, vyhod / 'D')}
     zapis('E09', d['plan_chtenie'], d['plan_chtenie']['dump_ne_izmenen'] and d['plan_chtenie']['plan_odinakov'])
