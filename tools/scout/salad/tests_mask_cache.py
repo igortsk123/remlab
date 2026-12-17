@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Дисковый кэш сырой маски на ЦП (T-20261127-175/mask-cache; `salad/mask_cache.py`, `cutout_one.mask_cpu`).
+"""Хранилище сырых масок вырезки (`salad/mask_cache.py`): общий механизм (ключ, чтение, атомарная запись, потолок, мало места) и маска С ВИДЕОКАРТЫ Salad
+(T-20261208-42, `cutout_one.mask_net`, `trellis/mask_import.py`). Кэш маски на ЦП убран 17.12.2026 (Z26 п.36): `cutout_one.mask_cpu` всегда считает сеть.
 
   pip install numpy pillow && python tools/scout/salad/tests_mask_cache.py      (torch и настоящая модель не нужны: подставлена заглушка сети, она считает счётчик вызовов)
 
-Что держим: попадание = побайтно то же, что пересчёт, и НЕ грузит модель; смена ревизии весов / фото на 1 байт / версии torch или кода кэша → промах; битый файл → пересчёт со строкой;
-выключено → не читается и не пишется; запись атомарна; два писателя одного ключа — файл цел; потолок → старые уходят (по давности использования); мало места → не пишет и говорит;
-маска с видеокарты в кэш не заходит; метка происхождения несёт правило кэша только когда оно включено. У каждой проверки — отрицательный контроль («сломал → покраснело»)."""
+Что держим: битый файл → «нет» со строкой; запись атомарна; два писателя одного ключа — файл цел; потолок → старые уходят (по давности использования); мало места → не пишет
+и говорит; маска видеокарты берётся только из своего хранилища по своему ключу и весам, промах — честно ядра; метка несёт источник и отпечаток весов; `mask_cpu` хранилища не касается.
+У каждой проверки — отрицательный контроль («сломал → покраснело»)."""
 import contextlib
 import io
 import os
@@ -13,7 +14,6 @@ import sys
 import tempfile
 import threading
 import types
-import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.dirname(HERE)
@@ -124,151 +124,32 @@ def patched(obj, name, val):
         setattr(obj, name, old)
 
 
-def run(img, **kw):
-    """Вызов mask_cpu: → (RGBA, сколько раз звали модель в этом вызове, stderr)."""
-    n0 = Net.calls
-    err = io.StringIO()
-    with contextlib.redirect_stderr(err):
-        out = CO1.mask_cpu(img)
-    return out, Net.calls - n0, err.getvalue()
-
-
 def files(root):
     return sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs)
 
 
-def base_env(td):
-    return dict(MASK_CACHE=1, MASK_CACHE_DIR=td, MASK_CACHE_RULES=os.path.join(td, 'нет-такого.json'), MASK_CACHE_MAX_GB=3)
-
-
-def test_hit():
-    print('1. попадание = побайтно то же, что пересчёт; модель на попадании не грузится и не зовётся')
-    stub_model()
+def test_get_corrupt():
+    print('5. битый файл хранилища → get отвечает «нет» со строкой и не подставляет его; −контроль: целый файл читается')
     p = photo()
+    tag = 'tag'
+    alpha = Image.fromarray(np.random.RandomState(3).randint(0, 256, (p.height, p.width), dtype=np.uint8), 'L')
     with tempfile.TemporaryDirectory() as td:
-        with env(**base_env(td)):
-            with env(MASK_CACHE=0):
-                a, n_a, _ = run(p)
-            b, n_b, _ = run(p)
-            c, n_c, _ = run(p)
-            ok(n_a == 1 and n_b == 1 and n_c == 0, f'модель звали: без кэша {n_a}, промах {n_b}, попадание {n_c} (на попадании — 0)')
-            ok(same(a, b) and same(b, c) and a.getchannel('A').getextrema() != (255, 255), 'RGBA без кэша = на промахе = на попадании — байт в байт (альфа не пустая)')
-            ok(len(files(td)) == 1 and files(td)[0].endswith('.png'), 'в кэше один файл на фото')
-            # попадание не грузит МОДЕЛЬ: сбрасываем загруженную и подставляем загрузчик, который сразу падает
-            CO1._LOCAL = None
-            sys.modules['transformers'] = types.SimpleNamespace(AutoModelForImageSegmentation=types.SimpleNamespace(
-                from_pretrained=lambda *a, **k: (_ for _ in ()).throw(AssertionError('модель загружена на попадании'))))
-            try:
-                d, _, _ = run(p)
-                ok(same(d, a), 'попадание при НЕ загруженной модели: результат тот же, загрузчик не вызван')
-            except AssertionError as e:
-                ok(False, str(e))
-            finally:
-                sys.modules.pop('transformers', None)
-                stub_model()
-            # −контроль: ключ ломается (каждый раз новый) → второй вызов считает снова
-            with patched(MC, 'key_for', lambda s, t: uuid.uuid4().hex):
-                run(p)
-                _, n2, _ = run(p)
-            ok(n2 == 1, '−контроль: при «плавающем» ключе попадания нет — модель зовётся (тест это ловит)')
-
-
-def test_key_parts():
-    print('2–4. ключ: смена ревизии весов, фото на 1 байт, версии torch/кода кэша → промах')
-    stub_model()
-    p = photo()
-    with tempfile.TemporaryDirectory() as td:
-        with env(**base_env(td)):
-            run(p)
-            _, n, _ = run(p)
-            ok(n == 0, 'исходное состояние: попадание')
-            with patched(CO1, 'BIREFNET_REVISION', 'f' * 40):
-                _, n, _ = run(p)
-            ok(n == 1 and len(files(td)) == 2, 'другая ревизия весов → промах, новый файл')
-            q = p.copy()
-            q.putpixel((3, 4), tuple((v + 1) % 256 for v in q.getpixel((3, 4))))
-            _, n, _ = run(q)
-            ok(n == 1 and len(files(td)) == 3, 'фото на 1 байт другое → промах')
-            with patched(MC, 'torch_version', lambda: '99.0'):
-                _, n, _ = run(p)
-            ok(n == 1, 'другая версия torch → промах')
-            with patched(MC, 'MASK_CACHE_VERSION', MC.MASK_CACHE_VERSION + 1):
-                _, n, _ = run(p)
-            ok(n == 1, 'другая версия кода кэша → промах')
-            # −контроли: часть ключа выкинута → тот же вызов даёт ЛОЖНОЕ попадание
-            with patched(MC, 'env_tag', lambda repo, rev: 'константа'):
-                run(p)                      # пишет под «константой»
-                with patched(CO1, 'BIREFNET_REVISION', 'e' * 40):
-                    _, n, _ = run(p)
-            ok(n == 0, '−контроль: без ревизии в ключе смена ревизии давала бы попадание (поэтому ревизия в ключе обязана быть)')
-            with patched(MC, 'key_for', lambda s, t: f'{s.width}x{s.height}'.ljust(64, '0')):
-                run(p)
-                _, n, _ = run(q)
-            ok(n == 0, '−контроль: ключ только по размеру → другое фото давало бы чужую маску (тест это поймал бы)')
-
-
-def test_corrupt():
-    print('5. битый файл кэша → пересчёт со строкой, файл переписан, молча не падает')
-    stub_model()
-    p = photo()
-    with tempfile.TemporaryDirectory() as td:
-        with env(**base_env(td)):
-            ref, _, _ = run(p)
-            f = files(td)[0]
-            for name, payload in (('мусор', lambda: open(f, 'wb').write(b'not a png at all')),
-                                  ('обрезан', lambda: open(f, 'wb').write(open(f, 'rb').read()[:40])),
-                                  ('чужой размер', lambda: Image.new('L', (7, 7)).save(f, 'PNG')),
-                                  ('режим RGBA', lambda: Image.new('RGBA', p.size).save(f, 'PNG'))):
-                if name == 'обрезан':
-                    run(p)                       # вернуть корректный файл, потом обрезать
-                    data = open(f, 'rb').read()
-                    open(f, 'wb').write(data[:40])
-                else:
-                    payload()
-                out, n, err = run(p)
-                ok(n == 1 and same(out, ref) and 'битый файл' in err and Image.open(f).mode == 'L',
-                   f'«{name}»: модель зовётся, результат тот же, строка «битый файл», файл исправлен')
-            # −контроль: «снисходительный» читатель без проверки режима/размера ломается на чужом размере
-            Image.new('L', (7, 7)).save(f, 'PNG')
-            lenient = lambda src, tag, cfg=None: Image.open(f).convert('L')   # noqa: E731
-            try:
-                with patched(MC, 'get', lenient):
-                    CO1.mask_cpu(p)
-                broke = False
-            except Exception:  # noqa: BLE001
-                broke = True
-            ok(broke, '−контроль: читатель без проверки размера на чужом файле ломается (значит проверка в get нужна)')
-
-
-def test_off():
-    print('6. выключено: кэш не читается и не пишется')
-    stub_model()
-    p = photo()
-    with tempfile.TemporaryDirectory() as td:
-        with env(**base_env(td)):
-            ref, _, _ = run(p)
-            f = files(td)[0]
-            poison = Image.new('L', p.size, 255)
-            poison.save(f, 'PNG')                                          # ядовитый файл с верным ключом
-            with env(MASK_CACHE=0):
-                out, n, _ = run(p)
-                ok(n == 1 and same(out, ref), 'выключен: модель считает, ядовитый файл с верным ключом НЕ подхвачен')
-                q = photo(2)
-                run(q)
-                ok(len(files(td)) == 1, 'выключен: ничего не записано')
-            out2, n2, _ = run(p)
-            ok(n2 == 0 and out2.getchannel('A').getextrema() == (255, 255), '−контроль: включён — тот же ядовитый файл подхватывается (ключ и файл были настоящие)')
-    with tempfile.TemporaryDirectory() as td:
-        with env(MASK_CACHE=None, MASK_CACHE_DIR=td, MASK_CACHE_RULES=os.path.join(td, 'нет.json')):
-            ok(MC.enabled() is False and MC.label() is None, 'нет файла правил — кэш выключен, метка пустая')
-            run(p)
-            ok(files(td) == [], 'по умолчанию (без флага) ничего не пишется')
-        rf = os.path.join(td, 'r.json')
-        open(rf, 'w').write('{"enabled": true, "dir": "%s", "max_gb": 3}' % td)
-        with env(MASK_CACHE=None, MASK_CACHE_DIR=None, MASK_CACHE_RULES=rf):
-            ok(MC.enabled() is True and MC.rules()['dir'] == td, 'enabled=true в файле правил включает кэш, dir берётся из файла')
-    real = MC.rules.__globals__['json'].load(open(MC.RULES, encoding='utf-8'))
-    ok(isinstance(real.get('enabled'), bool) and real.get('max_gb') == 3 and real.get('dir'), f'боевой файл правил: enabled — булево, max_gb=3, dir задан ({os.path.relpath(MC.RULES, SCOUT)})')
+        cfg = {'enabled': True, 'dir': td, 'max_gb': 3}
+        ok(MC.put(alpha, p, tag, cfg) and len(files(td)) == 1, 'записали один файл')
+        f = files(td)[0]
+        good = open(f, 'rb').read()
+        for name, make in (('мусор', lambda: open(f, 'wb').write(b'not a png at all')),
+                           ('обрезан', lambda: open(f, 'wb').write(good[:40])),
+                           ('чужой размер', lambda: Image.new('L', (7, 7)).save(f, 'PNG')),
+                           ('режим RGBA', lambda: Image.new('RGBA', p.size).save(f, 'PNG'))):
+            make()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                r = MC.get(p, tag, cfg)
+            ok(r is None and 'битый файл' in err.getvalue(), f'«{name}»: ответ «нет», строка «битый файл», битое не отдано')
+        open(f, 'wb').write(good)
+        r = MC.get(p, tag, cfg)
+        ok(r is not None and same(r, alpha), '−контроль: целый файл читается и равен записанному (значит отказы выше — из-за порчи)')
 
 
 def test_atomic_and_writers():
@@ -276,7 +157,7 @@ def test_atomic_and_writers():
     stub_model()
     p = photo()
     alpha = Image.fromarray(np.random.RandomState(5).randint(0, 256, (p.height, p.width), dtype=np.uint8), 'L')
-    tag = MC.env_tag(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION)
+    tag = 'tag'
     with tempfile.TemporaryDirectory() as td:
         cfg = {'enabled': True, 'dir': td, 'max_gb': 3}
         final = MC.path_for(td, MC.key_for(p, tag))
@@ -339,10 +220,10 @@ def test_atomic_and_writers():
     with tempfile.TemporaryDirectory() as td:
         blocker = os.path.join(td, 'файл-вместо-папки')
         open(blocker, 'w').write('x')
-        with env(**dict(base_env(td), MASK_CACHE_DIR=os.path.join(blocker, 'sub'))):
-            out, n, err2 = run(p)
-            ok(n == 1 and out.getchannel('A').getextrema() != (255, 255) and 'запись не удалась' in err2, 'папка кэша не создаётся: результат вычисления есть, строка в логе, без падения')
-
+        err2 = io.StringIO()
+        with contextlib.redirect_stderr(err2):
+            r_b = MC.put(alpha, p, tag, {'enabled': True, 'dir': os.path.join(blocker, 'sub'), 'max_gb': 3})
+        ok(r_b is False and 'запись не удалась' in err2.getvalue(), 'папка хранилища не создаётся: put не падает, отвечает «не записано», строка в логе')
 
 def test_overflow():
     print('9. потолок: переполнил — самые давние по использованию уходят; недавно использованные остаются')
@@ -413,30 +294,19 @@ def test_low_disk():
     ok(need == 15.0 or need > 0, f'порог — из dev-disk.json (start_min_free_gb={need:g}), своей цифры нет')
 
 
-def test_label_and_gpu():
-    print('11–12. метка: правило кэша пишется только когда включено; видеокарта в кэш не ходит')
-    stub_model()
-    p = photo()
-    buf = io.BytesIO()
-    Image.new('RGB', (60, 40), (250, 250, 250)).save(buf, 'PNG')
-    shape = Image.new('RGBA', (60, 40), (10, 10, 10, 255))
-    off = CO.build(buf.getvalue(), shape=shape, code='abcdef1')
-    on = CO.build(buf.getvalue(), shape=shape, code='abcdef1', mask_cache='v1')
-    ok('cache' not in off['mask'] and CO.check(off) == [], 'выключен: в метке поля cache нет, метка прежняя, проверка проходит')
-    ok(on['mask'].get('cache') == 'v1' and CO.check(on) == [] and {k: v for k, v in on['mask'].items() if k != 'cache'} == off['mask'], 'включён: mask.cache=v1, остальное то же, проверка проходит')
-    with tempfile.TemporaryDirectory() as td:
-        with env(**base_env(td)):
-            ok(MC.label() == f'v{MC.MASK_CACHE_VERSION}', 'label() при включённом кэше = версия кода кэша')
-        with env(**dict(base_env(td), MASK_CACHE=0)):
-            ok(MC.label() is None, '−контроль: при выключенном label() пусто')
+def test_readers():
+    print('11–12. хранилище читает только вход формы; mask_cpu его не касается; видеокарточные пути (fal/salad в cutout_sync) его не вызывают')
+    import inspect
+    ok('MC.' not in inspect.getsource(CO1.mask_cpu) and 'mask_cache' not in inspect.getsource(CO1.mask_cpu), 'mask_cpu: хранилища масок не касается (кэша на ЦП больше нет)')
+    ok('MC.get(' in inspect.getsource(CO1.mask_net), '−контроль: mask_net хранилище читает (проверка по тексту видит вызов, если он есть)')
     src = open(os.path.join(SCOUT, 'cutout_sync.py'), encoding='utf-8').read()
     body_fal = src.split('def mask_fal', 1)[1].split('\ndef ', 1)[0]
     body_salad = src.split('def mask_salad', 1)[1].split('\ndef ', 1)[0]
-    ok('mask_cache' not in body_fal and 'MC.' not in body_fal and 'mask_cache' not in body_salad and 'MC.' not in body_salad, 'mask_fal / mask_salad (видеокарта) кэш не вызывают')
+    ok('mask_cache' not in body_fal and 'MC.' not in body_fal and 'mask_cache' not in body_salad and 'MC.' not in body_salad, 'mask_fal / mask_salad (видеокарта) хранилище не вызывают')
     users = [f for f in os.listdir(HERE) if f.endswith('.py') and not f.startswith('tests_') and f != 'mask_cache.py'
              and 'MC.get(' in open(os.path.join(HERE, f), encoding='utf-8').read()]
-    ok(users == ['cutout_one.py'], f'читает кэш только cutout_one.mask_cpu: {users}')
-    ok('MC.get(' in 'x = MC.get(src)' and 'mask_cache' in 'def mask_salad(): mask_cache', '−контроль: проверка по тексту видит вызов кэша, если бы он появился в видеокарточном пути')
+    ok(users == ['cutout_one.py'], f'читает хранилище только cutout_one.mask_net: {users}')
+    ok('MC.get(' in 'x = MC.get(src)' and 'mask_cache' in 'def mask_salad(): mask_cache', '−контроль: проверка по тексту видит вызов хранилища, если бы он появился в видеокарточном пути')
 
 
 GPU_W = 'ab' * 32            # отпечаток весов в правилах пробы (настоящий считает mask_import --expected)
@@ -456,7 +326,7 @@ def test_gpu_hit():
     p = photo(31)
     gpu_alpha = Image.new('L', p.size, 77)
     with tempfile.TemporaryDirectory() as td:
-        with env(**gpu_env(td), MASK_CACHE=0):
+        with env(**gpu_env(td)):
             g = MC.gpu_rules()
             tag = MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W)
             ok(g['enabled'] and g['dir'] == os.path.join(td, 'gpu') and g['weights'] == GPU_W, 'правила: включено, своя папка, отпечаток весов')
@@ -468,13 +338,9 @@ def test_gpu_hit():
             out2, src2, w2 = CO1.mask_net(p)
             ok(src2 == CO.MASK_SOURCE_GPU and w2 == GPU_W and Net.calls == n1 and same(out2.getchannel('A'), gpu_alpha), 'есть в хранилище: источник — видеокарта, отпечаток весов, модель НЕ позвана, альфа та самая')
             ok(same(out2.convert('RGB'), p.convert('RGB')), 'цвета — из самого фото')
-        ok(MC.env_tag_gpu('r', 'v', GPU_W) != MC.env_tag('r', 'v') and MC.key_for(p, MC.env_tag_gpu('r', 'v', GPU_W)) != MC.key_for(p, MC.env_tag('r', 'v')),
-           'ключи видеокарты и ядер разные на одном фото')
-        with env(**base_env(td), MASK_GPU_RULES=os.path.join(td, 'gpu-rules.json'), MASK_GPU_DIR=td):
-            MC.put(gpu_alpha, p, MC.env_tag_gpu(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION, GPU_W), MC.gpu_rules())
-            ok(MC.get(p, MC.env_tag(CO1.BIREFNET_REPO, CO1.BIREFNET_REVISION), MC.rules()) is None,
-               'даже в ОДНОЙ папке ядерный ключ не видит маску видеокарты (не смешиваются)')
-        with env(**gpu_env(td, {'weights': 'cd' * 32}), MASK_CACHE=0):
+        ok(MC.key_for(p, MC.env_tag_gpu('r', 'v', GPU_W)) != MC.key_for(p, 'r@v|in1024|cpu-full-fp32|v1|torch2'),
+           'ключ видеокарты не совпадает с ключом прежнего «ядерного» вида на том же фото (старые ядерные файлы, если остались в папке, не подхватываются)')
+        with env(**gpu_env(td, {'weights': 'cd' * 32})):
             n2 = Net.calls
             _, src3, _ = CO1.mask_net(p)
             ok(src3 == CO.MASK_SOURCE and Net.calls == n2 + 1, '−контроль: отпечаток весов другой → промах → ядра')
@@ -485,16 +351,16 @@ def test_gpu_off():
     stub_model()
     p = photo(32)
     with tempfile.TemporaryDirectory() as td:
-        with env(MASK_GPU=None, MASK_GPU_DIR=td, MASK_CACHE=0):
+        with env(MASK_GPU=None, MASK_GPU_DIR=td):
             real = MC.gpu_rules()
             ok(real['enabled'] is True and len(real['weights']) == 64, 'файл правил из репозитория: включено с 09.12 (приёмка пробы директором), отпечаток весов 64 знака')
             _, src, w = CO1.mask_net(p)
             ok(src == CO.MASK_SOURCE and w is None, 'включено, но фото нет в хранилище → ядра')
             with env(MASK_GPU=0):
                 ok(MC.gpu_rules()['enabled'] is False, 'MASK_GPU=0 выключает без правки файла (откат)')
-        with env(**gpu_env(td, {'weights': ''}), MASK_CACHE=0):
+        with env(**gpu_env(td, {'weights': ''})):
             ok(MC.gpu_rules()['enabled'] is False, 'enabled=true, но отпечатка весов нет → всё равно выключено')
-        with env(**gpu_env(td, enabled=False), MASK_CACHE=0):
+        with env(**gpu_env(td, enabled=False)):
             ok(MC.gpu_rules()['enabled'] is False, '−контроль: enabled=false → выключено при любых весах')
             with env(MASK_GPU=1):
                 ok(MC.gpu_rules()['enabled'] is True, 'MASK_GPU=1 включает для пробы')
@@ -555,7 +421,7 @@ def test_gpu_make_input():
         seen['alpha'] = net.getchannel('A').tobytes()
         return fake_shape, fake_shape, {}
     with tempfile.TemporaryDirectory() as td, patched(CO1, 'chain_cut', fake_chain):
-        with env(**gpu_env(td), MASK_CACHE=0):
+        with env(**gpu_env(td)):
             g = MC.gpu_rules()
             _, _, _, origin = CO1.make_input(raw, None)
             ok(origin['mask']['source'] == CO.MASK_SOURCE and 'weights' not in origin['mask'], 'нет в хранилище → метка ядерная')
@@ -612,14 +478,11 @@ def test_gpu_import():
 
 
 if __name__ == '__main__':
-    test_hit()
-    test_key_parts()
-    test_corrupt()
-    test_off()
+    test_get_corrupt()
     test_atomic_and_writers()
     test_overflow()
     test_low_disk()
-    test_label_and_gpu()
+    test_readers()
     test_gpu_hit()
     test_gpu_off()
     test_gpu_origin()

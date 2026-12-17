@@ -60,14 +60,6 @@ def mask_cpu(img: Image.Image) -> Image.Image:
     Единственная копия этого кода (вход формы и режим `local` ночного шага). Потоки — переменная THREADS (по умолчанию 12)."""
     global _LOCAL
     src = img.convert('RGB')
-    cfg = MC.rules()
-    tag = MC.env_tag(BIREFNET_REPO, BIREFNET_REVISION) if cfg['enabled'] else ''
-    if cfg['enabled']:       # дисковый кэш сырой маски (T-175/mask-cache): по умолчанию ВЫКЛЮЧЕН; попадание модель не грузит. Только ЦП-маска — видеокарта сюда не заходит
-        hit = MC.get(src, tag, cfg)
-        if hit is not None:
-            out = src.convert('RGBA')
-            out.putalpha(hit)
-            return out
     if _LOCAL is None:
         import torch
         from torchvision import transforms
@@ -84,8 +76,6 @@ def mask_cpu(img: Image.Image) -> Image.Image:
     out = src.convert('RGBA')
     alpha = Image.fromarray((pred.numpy() * 255).astype(np.uint8)).resize(src.size)
     out.putalpha(alpha)
-    if cfg['enabled']:
-        MC.put(alpha, src, tag, cfg)         # не бросает: нет места/не пишется — строка, результат остаётся
     return out
 
 
@@ -395,16 +385,13 @@ def make_input(raw: bytes, role: str | None, steps=None, net: Image.Image | None
         origin = CO.build(raw_png, (), shape=shape, pick='none', mask_source=meta['source'], mask_repo=meta['repo'], mask_revision=meta['revision'])
         return shape, cut, info, origin
     src = Image.open(io.BytesIO(raw)).convert('RGB')
-    cache = None
     mask_src, mask_w = CO.MASK_SOURCE, None
     if net is None:
         net, mask_src, mask_w = mask_net(src)
-        if mask_src == CO.MASK_SOURCE:
-            cache = MC.label()         # правила кэша масок — в метке (только когда кэш включён и маска реально шла через `mask_cpu`; выключен — метка прежняя)
     if steps is None:
         steps = tuple(CO.STEPS_ALL) + role_step_names(role)         # набор по умолчанию + шаги, включённые правилом для роли (зеркало, стенка/тв-тумба)
     shape, cut, info = chain_cut(src, net, role=role, steps=steps)
-    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'), mask_cache=cache,
+    origin = CO.build(raw, steps, shape=shape, pick=info.get('picked', 'none'),
                       **({'mask_source': mask_src, 'mask_weights': mask_w} if mask_src != CO.MASK_SOURCE else {}))
     if (info.get('floor_shadow') or {}).get('applied'):
         origin['floor_shadow'] = info['floor_shadow']['matting']       # метка: низ этой вырезки — из matting

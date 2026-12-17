@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""ДИСКОВЫЙ КЭШ СЫРОЙ МАСКИ НА ЦП (T-20261127-175/mask-cache; владелец TG 3689/3692, P-072; решение Fable `~/remlab-logs/fable-1126/otvet-30.md` § 3, § 5 п.5 и 27.11 19:11).
+"""ХРАНИЛИЩЕ СЫРЫХ МАСОК ВЫРЕЗКИ НА ДИСКЕ — общий механизм (ключ, чтение, атомарная запись, потолок, мало места) для маски С ВИДЕОКАРТЫ Salad
+(T-20261208-42, совет 290): правила `gpu_rules` (`rules/cutout-mask-gpu.json`), строка среды `env_tag_gpu`; пишет `trellis/mask_import.py`, читает `cutout_one.mask_net`.
 
-ЗАЧЕМ. Сеть вырезки на ЦП гоняли по ~минуте на фото несколько раз подряд разные рабочие на ОДНИХ И ТЕХ ЖЕ фото. Считаем один раз — храним.
+ДИСКОВЫЙ КЭШ МАСКИ НА ЦП (T-20261127-175/mask-cache, `rules/cutout-mask-cache.json`, выключен с 27.11) УБРАН 17.12.2026 (Z26 п.36, владелец TG 6354 «убрать»): три недели без
+приёмки, выигрыш — только повторный счёт на процессоре. `cutout_one.mask_cpu` теперь всегда считает сеть, поле `origin.mask.cache` в метке вырезки не пишется (при выключенном
+кэше его и не было — метки прежние), переменные MASK_CACHE* и `rules/cutout-mask-cache.json` больше не читаются.
 
-ЧТО ЛЕЖИТ. Только альфа сырой маски (`cutout_one.mask_cpu`): 8 бит, размер = размер фото, PNG без потерь. Цвета RGBA при попадании берутся из самого фото — результат
-побайтно тот же, что при пересчёте (проверка — `tests_mask_cache.py`). Маски с видеокарты (Salad/fal) сюда НЕ попадают и отсюда не подставляются: кэш внутри `mask_cpu`, больше нигде.
+ЧТО ЛЕЖИТ. Только альфа сырой маски: 8 бит, размер = размер фото, PNG без потерь. Цвета RGBA при попадании берутся из самого фото.
 
-КЛЮЧ (имя файла `<ab>/<sha256>.png`): sha256 от «ШxВ:RGB:» + байты ДЕКОДИРОВАННОГО фото + строка среды `tag` (репозиторий и РЕВИЗИЯ весов, вход сети 1024, «cpu-full-fp32», версия
-кода кэша `MASK_CACHE_VERSION`, версия torch). Смена фото на 1 байт, ревизии весов, версии torch или версии кода — другой ключ (промах). Число потоков в ключ НЕ входит: первая
-посчитанная маска и есть общая — на ЦП разные потоки дают отличия в последних битах, а смысл кэша в том, чтобы маска была одна для всех.
-
-ПРАВИЛА — `tools/scout/rules/cutout-mask-cache.json`: `enabled` (ПО УМОЛЧАНИЮ false до приёмки Fable; включает директор, только на границе ступени — файл меняет, откуда берётся сырая
-маска, поэтому включённый кэш пишется в метку происхождения: `origin.mask.cache`), `dir` (по умолчанию `~/remlab-logs/mask-cache`), `max_gb` (потолок 3 ГБ числом; не поднимать до замера байт/фото).
-Для тестов и проб — переменные `MASK_CACHE` (0/1), `MASK_CACHE_DIR`, `MASK_CACHE_MAX_GB`, `MASK_CACHE_RULES` (путь к файлу правил). Выключенный кэш: не читается, не пишется, метка прежняя.
+КЛЮЧ (имя файла `<ab>/<sha256>.png`): sha256 от «ШxВ:RGB:» + байты ДЕКОДИРОВАННОГО фото + строка среды `tag` (для видеокарты — `env_tag_gpu`: репозиторий, РЕВИЗИЯ весов, вход сети
+1024, «gpu-full-fp32», версия кода `MASK_CACHE_VERSION`, отпечаток весов). Смена фото на 1 байт, ревизии, отпечатка весов или версии кода — другой ключ (промах).
 
 ПОВЕДЕНИЕ.
   • попадание — `os.utime` (давность использования), модель НЕ грузится;
-  • битый файл (не PNG, не 8-битный, чужой размер) — строка `MASK-CACHE: битый файл …`, пересчёт, перезапись; молча не падает и битое не отдаёт;
+  • битый файл (не PNG, не 8-битный, чужой размер) — строка `MASK-CACHE: битый файл …`, ответ «нет»; молча не падает и битое не отдаёт;
   • запись — атомарно (временный файл рядом + `os.replace`): два писателя одного ключа не портят файл; ошибка записи — строка, результат вычисления не теряется;
-  • потолок — перед записью самые давние по использованию файлы УХОДЯТ (единственное удаление, строго внутри папки кэша и только по потолку);
+  • потолок — перед записью самые давние по использованию файлы УХОДЯТ (единственное удаление, строго внутри папки хранилища и только по потолку);
   • мало места — свободно на диске меньше порога стопа (`rules/dev-disk.json`: `start_min_free_gb` на `start_guard_path`, один источник) — не пишем, строка
     `кэш: диск, запись пропущена`; чтение продолжается.
 """
@@ -34,11 +31,9 @@ import threading
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RULES = os.path.join(os.path.dirname(HERE), 'rules', 'cutout-mask-cache.json')
 DISK_RULES = os.path.join(os.path.dirname(HERE), 'rules', 'dev-disk.json')
 GPU_RULES = os.path.join(os.path.dirname(HERE), 'rules', 'cutout-mask-gpu.json')
-MASK_CACHE_VERSION = 1        # поднимать при ЛЮБОЙ правке того, что меняет сырую маску (Resize, нормировка, сигмоида, dtype) — старые файлы станут промахами
-DEFAULT_DIR = '~/remlab-logs/mask-cache'
+MASK_CACHE_VERSION = 1        # поднимать при ЛЮБОЙ правке того, что меняет сырую маску видеокарты (Resize, нормировка, сигмоида, dtype) — старые файлы станут промахами
 DEFAULT_MAX_GB = 3.0
 DEFAULT_MIN_FREE_GB = 15.0
 PREFIX = 'MASK-CACHE: '
@@ -48,46 +43,6 @@ _SEQ_LOCK = threading.Lock()
 
 def say(msg: str) -> None:
     print(PREFIX + msg, file=sys.stderr, flush=True)
-
-
-def rules(path: str | None = None) -> dict:
-    """Правила кэша с учётом переменных окружения. Нет файла/битый — кэш ВЫКЛЮЧЕН (не гадаем)."""
-    try:
-        r = json.load(open(path or os.environ.get('MASK_CACHE_RULES') or RULES, encoding='utf-8'))
-        if not isinstance(r, dict):
-            r = {}
-    except Exception:  # noqa: BLE001
-        r = {}
-    en = r.get('enabled') is True
-    if os.environ.get('MASK_CACHE') in ('0', '1'):
-        en = os.environ['MASK_CACHE'] == '1'
-    d = os.environ.get('MASK_CACHE_DIR') or r.get('dir') or DEFAULT_DIR
-    try:
-        mg = float(os.environ.get('MASK_CACHE_MAX_GB') or r.get('max_gb') or DEFAULT_MAX_GB)
-    except (TypeError, ValueError):
-        mg = DEFAULT_MAX_GB
-    return {'enabled': en, 'dir': os.path.expanduser(d), 'max_gb': mg if mg > 0 else DEFAULT_MAX_GB}
-
-
-def enabled() -> bool:
-    return rules()['enabled']
-
-
-def label() -> str | None:
-    """Строка для метки происхождения (`origin.mask.cache`): правило включено → версия кода кэша; выключено → None (метка прежняя, байт в байт)."""
-    return f'v{MASK_CACHE_VERSION}' if enabled() else None
-
-
-def torch_version() -> str:
-    try:
-        from importlib import metadata
-        return metadata.version('torch')
-    except Exception:  # noqa: BLE001
-        return 'none'
-
-
-def env_tag(repo: str, revision: str) -> str:
-    return f'{repo}@{revision}|in1024|cpu-full-fp32|v{MASK_CACHE_VERSION}|torch{torch_version()}'
 
 
 GPU_KIND = 'gpu-full-fp32'

@@ -1447,31 +1447,6 @@
       "group": "GP"
     },
     {
-      "rule_id": "R-MASK-CACHE",
-      "title": "Сырая маска вырезки на ЦП считается один раз: дисковый кэш по ключу «пиксели фото + ревизия весов + вход сети + версия torch + версия кода кэша» (потолок 3 ГБ, вытеснение по давности, при нехватке места не пишет). Выключен до приёмки Fable",
-      "state": "proposed",
-      "source": [
-        "T-20261127-175/mask-cache (владелец TG 3689/3692, P-072)",
-        "решение Fable 27.11 19:11: флаг false до приёмки, правила кэша — в метке, потолок 3 ГБ, вытеснение по давности"
-      ],
-      "applies": {
-        "types": [
-          "all"
-        ]
-      },
-      "executor": "р.2 (T-175/mask-cache)",
-      "consumer": "tools/scout/salad/cutout_one.py:mask_cpu",
-      "runtime": "off",
-      "test": "tools/scout/salad/tests_mask_cache.py",
-      "test_positive": "tools/scout/salad/tests_mask_cache.py::test_hit",
-      "test_negative": "tools/scout/salad/tests_mask_cache.py::test_off",
-      "run_id": null,
-      "flag": "tools/scout/rules/cutout-mask-cache.json#enabled",
-      "check_field": null,
-      "enabled": false,
-      "note": "Кэш меняет, откуда берётся сырая маска, поэтому файл правил входит в метку набора правил (rules_label: вся папка rules), а включённый кэш пишется в метку вырезки (origin.mask.cache). Включает директор после приёмки Fable, только на границе ступени. Маски с видеокарты в кэш не попадают."
-    },
-    {
       "rule_id": "R-MASK-GPU",
       "title": "Сырая маска входа формы с видеокарты Salad (float32, TF32 выключен): свой источник birefnet-full-gpu-fp32, своё хранилище и ключ, веса сверены с закреплённой ревизией. Выключено до приёмки пробы 20 трудных фото директором",
       "state": "proposed",

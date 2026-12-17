@@ -94,7 +94,7 @@ def allowed_sources(path: str | None = None) -> list[dict]:
     return got or base
 
 
-def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str | None = None, *, shape=None, pixels: str | None = None, pick: str = 'none', mask_cache: str | None = None,
+def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str | None = None, *, shape=None, pixels: str | None = None, pick: str = 'none',
           mask_source: str | None = None, mask_weights: str | None = None, mask_repo: str | None = None, mask_revision: str | None = None) -> dict:
     """Запись происхождения входа, сделанного из фото `raw` (исходные байты) единой цепочкой с набором шагов `steps`; `shape` — готовая вырезка полного холста (RGBA) или (для тестов) готовый `pixels` — хеш содержимого."""
     if shape is None and pixels is None:
@@ -117,8 +117,6 @@ def build(raw: bytes, steps=(), now: datetime.datetime | None = None, code: str 
         if not mask_weights:
             raise ValueError('маска с видеокарты без отпечатка весов (mask_weights) — метку не пишем')
         mask['weights'] = mask_weights
-    if mask_cache:
-        mask['cache'] = mask_cache          # дисковый кэш сырой маски включён (T-175/mask-cache): правило в метке; выключен — поля нет, метка прежняя
     return {'format': ORIGIN_FORMAT, 'method': METHOD, 'chain_version': CHAIN_VERSION, 'steps': st, 'pick': pick,
             'mask': mask,
             'code': code if code is not None else code_version(),
