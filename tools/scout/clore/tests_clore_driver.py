@@ -24,7 +24,7 @@ import remlab_tmp  # noqa: E402
 remlab_tmp.use('tests_clore_driver')
 import clore_api as CA  # noqa: E402
 import clore_driver as D  # noqa: E402
-from podmena import BaseMG, Chasy, FakeClore, FakeGW, FakeSSH, server  # noqa: E402
+from podmena import BaseMG, Chasy, FakeClore, FakeGW, FakeSSH, FakeSSHMulti, server  # noqa: E402
 import trellis_trial as T  # noqa: E402
 
 bad = 0
@@ -263,7 +263,7 @@ os.environ.pop('SALAD_ALERT_FILE', None)
 
 
 def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_prohodit=False, zagruzka_s=300, smi='NVIDIA GeForce RTX 5090, 580.95.05',
-           potolok=None, c=None, mashin=1, predel_min=None):
+           potolok=None, c=None, mashin=1, predel_min=None, par=1, ssh=None):
     tmp = tempfile.mkdtemp(prefix='cd-')
     make_inputs(tmp)
     k = k or Chasy()
@@ -278,8 +278,8 @@ def seriya(po_serveru=None, zanyatye=(), cap=2.0, papka=None, k=None, cancel_ne_
     FakeGW.stoit, FakeGW.bases = False, []
     a = args(tmp, cap=cap)
     papka = papka or os.path.join(tmp, 'clore')
-    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min,
-                         mashina_kw=dict(mashin=mashin, ssh_factory=FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
+    rc = D.zapusk_seriya(a, c, BaseMG(), GIB, 1.0, hf_head=lambda p, t: 200, potolok_serii=potolok, zagruzka_max_min=predel_min, parallel_zakaz=par,
+                         mashina_kw=dict(mashin=mashin, ssh_factory=ssh or FakeSSH(c, smi=smi), papka=papka, storozh_start=lambda p: None, gateway_cls=FakeGW, clock=k, sleep=k.sleep, say_fn=lambda *x: None, puls=False))
     return types.SimpleNamespace(rc=rc, c=c, a=a, papka=papka, k=k, servery=[b['renting_server'] for b in c.bodies])
 
 
@@ -719,6 +719,44 @@ ok('установка упала: машина снята, воркер не з
 r4, log = ustanovka(minut=10 ** 6)
 ok('установка зависла: по пределу ustanovka_max_min машину снимаем', len(r4.c.bodies) == 1 and r4.c.cancels == [501] and 'установка не вышла' in log
    and r4.c.k() - r4.ssh.nachalo < (baza['ustanovka_max_min'] + 4) * 60, f'{r4.c.cancels} {(r4.c.k() - r4.ssh.nachalo) / 60:.1f} мин')
+
+# — «по 3 одновременно» (владелец TG 6782) —
+def po3(po_serveru=None, otvet=None, zanyatye=(), **kw):
+    k = Chasy()
+    c = FakeClore(k, zagruzka_s=300)
+    c.po_serveru, c.zanyatye = po_serveru or {}, set(zanyatye)
+    return seriya(c=c, k=k, par=3, ssh=FakeSSHMulti(c, otvet=otvet), **kw)
+
+
+ok('в боевом файле настроек «по 3»', D.nastrojki()['parallel_zakaz'] == 3, str(D.nastrojki().get('parallel_zakaz')))
+r = po3(po_serveru={7: 10 ** 9, 8: 120, 9: 10 ** 9})
+ok('заказаны сразу 3 лучших сервера', r.servery[:3] == [7, 8, 9], str(r.servery))
+ok('поднялась вторая из группы: работа сделана на ней, остальные сняты, заказов не осталось',
+   r.rc == 0 and len(r.servery) == 3 and sorted(r.c.cancels) == [501, 502, 503] and [o['id'] for o in r.c.orders] == [1], f'{r.rc} {r.servery} {r.c.cancels}')
+ok('соседи сняты сразу, раньше самой поднявшейся (не по сроку)', r.c.cancels.index(501) < r.c.cancels.index(502) and r.c.cancels.index(503) < r.c.cancels.index(502), str(r.c.cancels))
+ok('поднявшаяся — не в чёрном списке', 8 not in D.chitat_spisok(r.papka, D.CHERNYJ), str(D.chitat_spisok(r.papka, D.CHERNYJ)))
+
+r = po3(po_serveru={7: 100, 8: 10 ** 9, 9: 10 ** 9})
+ok('поднялась основная (первая в списке): соседи сняты, работа сделана', r.rc == 0 and sorted(r.c.cancels) == [501, 502, 503] and r.c.cancels[-1] == 501 and not r.c.orders[1:], f'{r.rc} {r.c.cancels}')
+
+r = po3(po_serveru={7: 10 ** 9, 8: 10 ** 9, 9: 10 ** 9}, otvet={7: 'Connection reset by peer'})
+ok('ни одна из трёх за срок: все три — в чёрный список, взят следующий',
+   {7, 8, 9} <= set(D.chitat_spisok(r.papka, D.CHERNYJ)) and 10 in r.servery and r.rc == 0, f'{r.servery} {D.chitat_spisok(r.papka, D.CHERNYJ)} rc={r.rc}')
+ok('в чёрном списке — причина с диагностикой машины', 'Connection reset' in open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read() or 'не отвечает на обмен ключами' in open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read(),
+   open(os.path.join(r.papka, D.CHERNYJ), encoding='utf-8').read()[-500:])
+p0 = r.a.popytki[0]
+ok('трата основной и каждого соседа учтена в сводке попыток, у каждой — диагноз',
+   p0['usd'] > 0 and len(p0['sosedi']) == 2 and all(s['usd'] > 0 and s['diagnoz'] for s in p0['sosedi']) and p0['diagnoz'], str(r.a.popytki))
+rashod = open(os.path.join(r.papka, D.RASHOD), encoding='utf-8').read() if os.path.exists(os.path.join(r.papka, D.RASHOD)) else ''
+ok('в журнале расхода — строка по каждой снятой машине', all(f'\t{s}\t' in rashod for s in (7, 8, 9)), rashod[-600:])
+
+r = po3(zanyatye={8})
+ok('площадка отказала в одном сервере группы — остальные работают', r.rc == 0 and 8 not in r.servery, f'{r.rc} {r.servery}')
+
+r = seriya(par=3, potolok=5.0)
+ok('под явным потолком денег — по одной, не по три', len(r.servery) == 1 and r.servery == [7], str(r.servery))
+r = seriya(par=1, po_serveru={7: 10 ** 9})
+ok('parallel_zakaz=1 — прежнее поведение, по одной', r.servery == [7, 8], str(r.servery))
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)
