@@ -3082,7 +3082,8 @@ function trWallFrom(rooms,e,tol){
 // КУСОК СТЕНЫ (`wall.piece`, T-20261216-plan-pravka; владелец TG 5787/5812): тянется только отрезок [lo, hi] линии, а не вся стена. Вершины контура
 // внутри отрезка переезжают на `delta`; если ребро выходит за отрезок (комната дальше идёт по той же линии), на границе куска встаёт «уступ» —
 // короткое ребро поперёк, и стена за куском остаётся на месте. Остальное — как у целой стены (площадь, стороны, соседние рёбра, проёмы на куске едут с ним)
-function trWallMove(rooms,openings,wall,delta,lim,near){
+function trWallMove(rooms,openings,wall,delta,lim,near,outline){
+  if(outline&&outline.length){const R=trWallReach(outline,wall,lim.wall_gap_cm||10,lim.snap_cm||5,Math.abs(delta)); if(delta<R.min||delta>R.max)return {ok:false, reason:'outer', room:null};}   // за внешний контур — отказ
   const k=wall.axis==='y'?1:0, j=1-k, by={}, rd=v=>Math.round(v*10)/10, part=!!wall.piece, inR=v=>v>=wall.lo-1&&v<=wall.hi+1;
   wall.edges.forEach(m=>{(by[m.room]=by[m.room]||[]).push(m.i);});
   const out=[], areas=[], box=Q=>{const xs=Q.map(p=>p[0]), ys=Q.map(p=>p[1]), x=Math.min(...xs), y=Math.min(...ys);
@@ -3115,6 +3116,21 @@ function trWallMove(rooms,openings,wall,delta,lim,near){
     const w=+o.widthCm; if(w>0&&tredFit(rooms,c,w,near)&&!tredFit(after,c2,w,near))off.push(i);});
   if(off.length)return {ok:false, reason:'opening', room:null, off};
   return {ok:true, rooms:out, areas, moves, off};
+}
+// ВНЕШНИЙ КОНТУР КВАРТИРЫ (владелец TG 6763/6764: «стена не уходит за внешние границы — за пределы квартиры»). Контур — комнаты `outline` как ПРОЧИТАНЫ (панель
+// до сдвигов стен): точка внутри, если она в какой-то комнате или в ≤ 1 см от её стены; щель между комнатами (общая стена с толщиной, до 2·`gap` см) не граница —
+// точка в ней, если с обеих сторон (по x или по y) через `gap` см комнаты есть. Стена, вышедшая наружу, такой щели не имеет
+function trOutlineHas(outline,p,gap){
+  const at=q=>outline.some(r=>{if(!r||!r.bbox)return false; const P=tredPoly(r); return tredIn(q,P)||tredPolyD(q,P)<=1;});
+  return at(p)||(at([p[0]-gap,p[1]])&&at([p[0]+gap,p[1]]))||(at([p[0],p[1]-gap])&&at([p[0],p[1]+gap]));
+}
+// докуда стена `wall` (её отрезок [lo, hi] на линии pos) идёт в каждую сторону, не выходя из контура: слой за слоем через `snap` см, пока ВЕСЬ отрезок на слое внутри.
+// → {min ≤ 0, max ≥ 0} кратные `snap` (упёрлась в контур — дальше слоя нет); `cap` — дальше не считаем
+function trWallReach(outline,wall,gap,snap,cap){
+  const k=wall.axis==='y'?1:0, j=1-k, n=Math.max(1,Math.ceil((wall.hi-wall.lo)/20)), out={min:0, max:0};
+  const layer=d=>{for(let i=0;i<=n;i++){const p=[0,0]; p[j]=wall.lo+(wall.hi-wall.lo)*i/n; p[k]=wall.pos+d; if(!trOutlineHas(outline,p,gap))return false;} return true;};
+  [[1,'max'],[-1,'min']].forEach(([s,key])=>{for(let d=snap;d<=cap+snap;d+=snap){if(!layer(s*d))break; out[key]=s*d;}});
+  return out;
 }
 // КУСОК СТЕНЫ ДО БЛИЖАЙШЕГО ПЕРЕХОДА (T-20261216-plan-pravka; владелец TG 5787: «только кусок до ближайшего перехода — угла или края двери, окна, проёма»).
 // Берётся стена по ребру `e` (как `trWallFrom`) и точка нажатия `p` (см); переходы вдоль линии — концы стены, любая вершина контура комнаты на этой линии
@@ -3325,6 +3341,7 @@ Object.assign(TRE_TXT,{
   bad_opening:['План обновился. Обновите страницу и поправьте ещё раз','The plan was updated. Reload the page and edit again'],
   too_many:['Слишком много правок окон и дверей в этом туре','Too many window and door edits in this tour'],
   wall_side_min:['Так сторона комнаты стала бы меньше 0,5 м. Стену дальше не сдвинуть','The room side would become shorter than 0.5 m. The wall can’t go further'],
+  wall_outer:['Дальше — край квартиры: стена упёрлась во внешний контур','The apartment’s outer edge: the wall stops at the outline'],
   wall_gap:['Стена подошла слишком близко к соседней. Стену дальше не сдвинуть','The wall is too close to the next one. It can’t go further'],
   wall_skew:['Косую стену тянуть нельзя: двигаются только прямые стены','Slanted walls can’t be moved, only straight ones'],
   wall_opening:['На этой стене окно или дверь, они не поместятся. Стену дальше не сдвинуть','A window or door on this wall wouldn’t fit. The wall can’t go further'],
@@ -3782,12 +3799,15 @@ function troWallInfo(){
 }
 function troWallGrab(svg,e){
   const W=TRO.wall, m=svg.getScreenCTM(), tf=W&&troTf(W.panel), base=W&&troPanels().find(p=>p.id===W.panel); if(!m||!tf||!base)return;
-  const k=W.wall.axis==='y'?1:0, lim={side_min_cm:TRED.side_min_cm, wall_gap_cm:TRED.wall_gap_cm, rect_tol:TRED.rect_tol};
+  const k=W.wall.axis==='y'?1:0, lim={side_min_cm:TRED.side_min_cm, wall_gap_cm:TRED.wall_gap_cm, rect_tol:TRED.rect_tol, snap_cm:TRED.snap_cm};
+  // внешний контур квартиры — комнаты панели как прочитаны, до сдвигов стен; стена упирается в него (`trWallReach`), дальше не идёт
+  const outline=(((D.trial||{}).panels||[]).find(p=>p&&p.id===W.panel)||{}).rooms||base.rooms||[], reach=trWallReach(outline,W.wall,TRED.wall_gap_cm,TRED.snap_cm,TRED.side_max_cm);
   try{svg.setPointerCapture(e.pointerId);}catch(x){}
   const mv=ev=>{const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]);
-    const d=Math.round((c[k]-W.wall.pos)/TRED.snap_cm)*TRED.snap_cm; if(d===W.delta&&!W.err)return;
-    const r=trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR);
-    if(r.ok){W.delta=d; W.res=r; W.err='';} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте
+    const raw=Math.round((c[k]-W.wall.pos)/TRED.snap_cm)*TRED.snap_cm, d=Math.max(reach.min,Math.min(reach.max,raw)), hit=d!==raw;
+    if(d===W.delta&&(hit?W.err==='wall_outer':!W.err))return;
+    const r=trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR,outline);
+    if(r.ok){W.delta=d; W.res=r; W.err=hit?'wall_outer':'';} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; troWallCommit(base);};
