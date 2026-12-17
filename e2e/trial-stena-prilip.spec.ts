@@ -119,6 +119,17 @@ for (const pr of VIEWS) {
     await page.mouse.click(at.x, at.y);
     const sel = await gl<{ axis: string; len: number } | null>(page, "TRO.wall&&{axis:TRO.wall.wall.axis,len:Math.round(TRO.wall.piece&&TRO.wall.piece.len)}");
     expect(sel, "кусок стены Ванной выделился").toEqual({ axis: "y", len: 72 });
+    // Z57: переключатель «С соседними | Только эту» целиком на экране (не обрезан слева), по умолчанию «С соседними», нажатие переключает и меняет подсказку
+    const vw = pr.viewport.width, wm = page.locator("[data-tr-wmode]");
+    await expect(wm).toHaveCount(2);
+    for (const i of [0, 1]) { const b = await wm.nth(i).boundingBox(); expect(b, `кнопка ${i}`).not.toBeNull(); expect(b!.x, `кнопка ${i} не за левым краем`).toBeGreaterThanOrEqual(0); expect(b!.x + b!.width, `кнопка ${i} не за правым краем`).toBeLessThanOrEqual(vw); }
+    await expect(page.locator('[data-tr-wmode="joint"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("[data-tr-wmode-hint]")).toHaveText("Стена будет сдвигаться вместе с другими смежными стенами");
+    await page.locator('[data-tr-wmode="one"]').click();
+    await expect(page.locator('[data-tr-wmode="one"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("[data-tr-wmode-hint]")).toHaveText("Стена будет сдвигаться независимо от других смежных стен");
+    await page.locator('[data-tr-wmode="joint"]').click();
+    await expect(page.locator('[data-tr-wmode="joint"]')).toHaveAttribute("aria-pressed", "true");
     await shot("1-do");
 
     const h = await page.locator("[data-tr-wall-h]").boundingBox();
