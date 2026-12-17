@@ -927,5 +927,49 @@ ok('нормальный верх: записи «не измерены» нет
 wsd, usd = FY.guard({**_top, 'перед_верх': None, 'бок_верх': None}, RY, straightened=True)
 ok('верх мал и углов по верху нет вовсе: прежняя запись «перед–верх не измерен», дубля нет', sum('верх' in x and 'не измер' in x for x in usd) == 1, str(usd))
 
+# Z32 (T-20261217-z32): опора стола — усечённая пирамида/конус. Саймон: стенки опоры наклонены симметрично (±8,4°), модель совпадает с фото; прежняя мерка читала это как «клин» 16,8°
+# и «перед–верх 81,6°» и браковала. Выключатель pryamo.taper_ok (выкл): «хороший молчит» — Саймон и симметричная опора; «плохой ловит» — трапеция в плане и клин в профиле.
+# Саймон — уменьшенная копия настоящей формы (tests/fixtures/forma-simon-opora.npz, кластеризация вершин: 350 тыс → 12 тыс; углы те же: перед–верх 81,67°, клин 16,6°).
+_fx = np.load(os.path.join(HERE, '..', '..', '..', '..', 'tests', 'fixtures', 'forma-simon-opora.npz'))
+Vsm, Fsm = _fx['V'].astype(float), _fx['F'].astype(np.int64)
+Rsm, _ = FY.orientation(Vsm, Fsm)
+asm = FY.angles(Vsm @ Rsm.T, Fsm, RY)
+ksm = FY.role_kind('столик журнальный', 'Журнальный стол Саймон', RY)
+R_OFF, R_ON = dict(RY, taper_ok=False), dict(RY, taper_ok=True)
+ok('выключатель по умолчанию ВЫКЛ (forma-check.json: pryamo.taper_ok=false)', RY.get('taper_ok') is False, str(RY.get('taper_ok')))
+ok('Саймон: клин разложен — азимут ≈ 0, наклоны зеркальны (сужение стенок, не трапеция в плане)',
+   (asm.get('клин_перед') or {}).get('az', 99) <= 3.0 and abs(sum((asm['клин_перед'][k] for k in ('el_s', 'el_d')))) <= 2.5 and asm['клин_перед']['клин'] > 10.0, str(asm.get('клин_перед')))
+w_off, u_off = FY.guard(asm, R_OFF, straightened=True, kind=ksm)
+ok('Саймон, выкл.: как раньше — отказ «клином» и «перед–верх» (поведение не менялось)', any('клином' in x for x in w_off) and any('перед–верх' in x for x in w_off), str((w_off, u_off)))
+w_on, u_on = FY.guard(asm, R_ON, straightened=True, kind=ksm)
+ok('Саймон, вкл.: отказа нет (ни «клином», ни «перед–верх»)', not w_on, str(w_on))
+ok('Саймон, вкл.: в «не измерено» записано «стенки опоры сужаются симметрично» — не «годна», решает глаз', any('сужаются симметрично' in x for x in u_on), str(u_on))
+
+
+def prizma(pr):
+    """Призма вдоль X с профилем pr = [(z, y), …] (выпуклый), длина 2: сетка граней через выпуклую оболочку."""
+    pts = np.array([(x, y, z) for x in (-1.0, 1.0) for z, y in pr], float)
+    m = trimesh.convex.convex_hull(pts)
+    return np.asarray(m.vertices, float), np.asarray(m.faces, np.int64)
+
+
+# симметричная опора: оба склона наклонены на ≈ 8,5° (сужение 17°) — как у Саймона: молчит
+Vfr, Ffr = prizma([(0.0, 0.0), (1.0, 0.0), (0.925, 0.5), (0.075, 0.5)])
+afr = FY.angles(Vfr, Ffr, RY)
+wfr0, _ = FY.guard(afr, R_OFF, straightened=True)
+wfr1, ufr1 = FY.guard(afr, R_ON, straightened=True)
+ok('симметричная усечённая пирамида, выкл.: отказ как раньше (клин по наклону)', any('клином' in x or 'перед–верх' in x for x in wfr0), str((afr.get('клин_перед'), wfr0)))
+ok('симметричная усечённая пирамида, вкл.: отказа нет', not wfr1, str((afr.get('клин_перед'), wfr1, ufr1)))
+# клин в профиле: склоны наклонены несимметрично (2,3° и 13,5°, всего ≈ 16°) — НЕ симметричное сужение: отказ остаётся при любом выключателе
+Vpk, Fpk = prizma([(0.0, 0.0), (1.0, 0.0), (0.88, 0.5), (0.02, 0.5)])
+apk = FY.angles(Vpk, Fpk, RY)
+wpk, upk = FY.guard(apk, R_ON, straightened=True)
+ok('клин в профиле (склоны 2,3° и 13,5°, несимметрично), вкл.: отказ остаётся', any('клином' in x or 'перед–верх' in x for x in wpk), str((apk.get('клин_перед'), wpk, upk)))
+# честный клин в плане (трапеция ≈17°, из теста выше): отказ остаётся при вкл.
+wtr, _ = FY.guard(at_, R_ON, straightened=True)
+ok('честный клин в плане (трапеция ≈17°), вкл.: по-прежнему отказ «клином»', any('клином' in x for x in wtr), str(wtr))
+wbx, ubx = FY.guard(FY.angles(*prizma([(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.0, 0.5)]), RY), R_ON, straightened=True)
+ok('прямой ящик, вкл.: молчит (ни отказа, ни записи о сужении)', not wbx and not any('сужаются' in x for x in ubx), str((wbx, ubx)))
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

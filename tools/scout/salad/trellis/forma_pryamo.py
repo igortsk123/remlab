@@ -240,6 +240,49 @@ def _nonparallel(side, s, min_share=0.04):
     return round(best, 2)
 
 
+def klin_az_el(side, s, min_share=0.04):
+    """Тот же наибольший «клин» оси s, что даёт `_nonparallel`, но разложенный: на сколько разошлись противоположные грани по АЗИМУТУ (в плане — трапеция, настоящий клин)
+    и по НАКЛОНУ к горизонту (в профиле — усечённая пирамида/конус опоры). → {'клин', 'az', 'el_s', 'el_d'} (el_s/el_d — наклон оси s и второй грани после совмещения знаков) или None."""
+    s = np.asarray(s, float)
+    el_s = float(np.degrees(np.arcsin(np.clip(s[1], -1.0, 1.0))))
+    best = None
+    for sh, d in side:
+        d = np.asarray(d, float)
+        c = float(d @ s)
+        if sh < min_share or not (0.906 < abs(c) < 0.9976):
+            continue
+        if c < 0:
+            d = -d
+        p, q = d[[0, 2]], s[[0, 2]]
+        pn, qn = float(np.linalg.norm(p)), float(np.linalg.norm(q))
+        if pn < 1e-6 or qn < 1e-6:
+            continue
+        w = float(np.degrees(np.arccos(min(1.0, abs(c)))))
+        if best is None or w > best['клин']:
+            best = {'клин': round(w, 2), 'az': round(float(np.degrees(np.arccos(np.clip(float(p @ q) / (pn * qn), -1.0, 1.0)))), 2),
+                    'el_s': round(el_s, 2), 'el_d': round(float(np.degrees(np.arcsin(np.clip(d[1], -1.0, 1.0)))), 2)}
+    return best
+
+
+def taper_osi(ang, R):
+    """Оси, где «клин» граней — на деле СИММЕТРИЧНОЕ сужение стенок (опора стола — усечённая пирамида или конус: фото и модель совпадают, сужение — дизайн, не брак).
+    Признак: противоположные грани разошлись только по наклону (азимут ≤ taper_az_max), на taper_min…taper_max °, и симметрично (наклоны равны по величине, обе стенки
+    «смотрят» вверх либо обе вниз: |el_s + el_d| ≤ taper_sym_tol). Трапеция в плане (азимут разошёлся) и клин в профиле (одна стенка вертикальна) сюда не попадают. Выключатель — `taper_ok`
+    (выкл. по умолчанию: правило проверяется на первом столе с опорой-конусом). → {'перед': сужение°, 'бок': сужение°} (пусто — выключено или не наш случай)."""
+    out = {}
+    if not R.get('taper_ok'):
+        return out
+    for ax in ('перед', 'бок'):
+        k = ang.get('клин_' + ax)
+        if not k:
+            continue
+        el = abs(k['el_d'] - k['el_s'])
+        if k['az'] <= float(R.get('taper_az_max', 3.0)) and float(R.get('taper_min', 4.0)) <= el <= float(R.get('taper_max', 24.0)) \
+                and abs(k['el_s'] + k['el_d']) <= float(R.get('taper_sym_tol', 2.5)):
+            out[ax] = round(el, 2)
+    return out
+
+
 STOL_VERH_DOLYA = 0.08         # столешница — грани вверх не ниже этой доли высоты от самой верхней (пороги — rules/forma-check.json: pryamo)
 STOL_PERIMETR_MIN = 0.12       # боковая кромка столешницы — прямой участок не меньше этой доли периметра контура
 
@@ -296,10 +339,12 @@ def angles(V, F, R=None):
         return out
     out['перед_верх'] = _ang(s1, top)
     out['непараллельно_перед'] = _nonparallel(side, s1)
+    out['клин_перед'] = klin_az_el(side, s1)
     if s2 is not None:
         out['перед_бок'] = _ang(s1, s2)
         out['бок_верх'] = _ang(s2, top)
         out['непараллельно_бок'] = _nonparallel(side, s2)
+        out['клин_бок'] = klin_az_el(side, s2)
     elif not out['круглое']:
         sk = bok_po_stoleshnice(V, F, top, s1, R)
         if sk is not None:
@@ -349,6 +394,15 @@ def guard(ang, R, straightened=False, kind=None, naklon_k_polu=None):
         tol = float(R.get('angle_tol_soft', 3.0))
     rnd = ang['круглое'] if 'круглое' in ang else ang.get('анизотропия', 1.0) < ANISO_MIN
     nenuzhen = kind in ('soft', 'eye')                  # мягкая мебель, стул, лампа: боковых граней по природе нет — отсутствие угла не «не измерено»
+    tap = taper_osi(ang, R)                              # симметричное сужение стенок опоры (taper_ok): отклонение угла и «клин» — не брак, решает глаз
+    tap_used = []
+
+    def po_suzheniyu(ax, key):
+        """Отклонение угла `key` целиком объясняется сужением стенок по оси ax (стенка наклонена на половину сужения)."""
+        if ax in tap and ang.get(key) is not None and abs(abs(ang[key] - 90.0) - tap[ax] / 2) <= tol:
+            tap_used.append(ax)
+            return True
+        return False
 
     if nenuzhen and ang.get('перед_бок_по'):            # мягкое и стул: «кромка столешницы» — не их мерка (неприменимо)
         ang = dict(ang, перед_бок=None)
@@ -371,9 +425,9 @@ def guard(ang, R, straightened=False, kind=None, naklon_k_polu=None):
                 po_polu()
             elif not nenuzhen:
                 unm.append('перед–верх не измерен: боковых граней не нашли')
-        elif ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol:
+        elif ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['перед_верх'] - 90.0) > tol and not po_suzheniyu('перед', 'перед_верх'):
             why.append(f'углы формы косые: перед–верх {ang["перед_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
-        if ang.get('бок_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['бок_верх'] - 90.0) > tol:      # сдвиг в плоскости фасада: кромки фасада наклонены вбок (комод Изи, приёмка 11.12)
+        if ang.get('бок_верх') is not None and ang.get('доля_верха', 0) >= TOP_SHARE_MIN and abs(ang['бок_верх'] - 90.0) > tol and not po_suzheniyu('бок', 'бок_верх'):      # сдвиг в плоскости фасада: кромки фасада наклонены вбок (комод Изи, приёмка 11.12)
             why.append(f'углы формы косые: бок–верх {ang["бок_верх"]}° (нужно 90 ± {tol:g}) (forma_pryamo.py)')
         if not nenuzhen and ang.get('доля_верха', 0) < TOP_SHARE_MIN and (ang.get('перед_верх') is not None or ang.get('бок_верх') is not None):     # верх мал: проверки по верху молча не пропускаем (приёмка 70, P2)
             unm.append(f'перед–верх и бок–верх не измерены: верхняя грань мала (доля {ang.get("доля_верха", 0):.2f} < {TOP_SHARE_MIN:g}); наклон верха от горизонта тоже не проверен')
@@ -391,7 +445,11 @@ def guard(ang, R, straightened=False, kind=None, naklon_k_polu=None):
     if kind == 'eye' or free_eye:           # углы неприменимы (лампа, спинка стула, свободная столешница): «глазом», не отказ (директор 11.12, п.3)
         unm.extend('глазом: ' + w.replace('углы формы косые: ', 'углы ') for w in why if w.startswith('углы формы косые'))
         why = [w for w in why if not w.startswith('углы формы косые')]
-    wedge = max(ang.get('непараллельно_перед', 0.0), ang.get('непараллельно_бок', 0.0))
+    wedge0 = max(ang.get('непараллельно_перед', 0.0), ang.get('непараллельно_бок', 0.0))
+    wedge = max(0.0 if 'перед' in tap else ang.get('непараллельно_перед', 0.0), 0.0 if 'бок' in tap else ang.get('непараллельно_бок', 0.0))
+    if tap and (tap_used or wedge < wedge0) and (not rnd) and kind != 'eye':
+        unm.append('глазом: стенки опоры сужаются симметрично (' + ', '.join(f'{v:g}° между противоположными гранями' for v in tap.values())
+                   + ') — усечённая пирамида или конус, не клин; перед–верх и параллельность граней по этой оси не мерим, решает глаз')
     if (not rnd) and not free and kind != 'eye' and float(R.get('parallel_eye', PARALLEL_EYE)) < wedge <= float(R.get('parallel_tol', PARALLEL_TOL)):
         unm.append(f'глазом: противоположные грани не параллельны на {wedge}° (от {R.get("parallel_eye", PARALLEL_EYE):g}° до отказа {R.get("parallel_tol", PARALLEL_TOL):g}°) — слабый клин, решает глаз')
     if (not rnd) and not free and kind != 'eye' and wedge > float(R.get('parallel_tol', PARALLEL_TOL)):       # трапеция/клин: противоположные грани не параллельны — отказ (Сайрис обувница 14°; директор 11.12)
