@@ -5584,7 +5584,7 @@ const trSrcUrl=f=>'source'+(f?'/file':'')+'?k='+encodeURIComponent(trKey());
 // вырез (`TR_SRC`) нужен только для наложения на план при правке. PDF: первая страница целиком, рисуется в браузере (pdf.js, свой компьютер агента);
 // не нарисовалась — запасное превью.
 const TR_FULL={url:null, busy:false, fail:false};
-const TR_PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+const TR_PDFJS='/vendor/pdfjs-4.10.38/';
 function trPdfPage1(b){
   return import(TR_PDFJS+'pdf.min.mjs').then(m=>{ m.GlobalWorkerOptions.workerSrc=TR_PDFJS+'pdf.worker.min.mjs'; return b.arrayBuffer().then(buf=>m.getDocument({data:buf}).promise); })
     .then(doc=>doc.getPage(1)).then(pg=>{

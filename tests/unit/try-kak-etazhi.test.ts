@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import TUR_EKRAN from "@/tools/scout/rules/tur-ekran.json";
 
@@ -135,7 +135,10 @@ describe("панель «Исходный лист | Планировка»", ()
     expect(src).toContain("trSrcUrl(true)");
     expect(src).toContain("if(!S||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return;");
     expect(src).toContain("trPdfPage1(b)");
-    const run = (S: { pdf?: boolean }, full: { url: string | null; fail: boolean }, crop: { url: string | null; mode: string | null }) => {
+    expect(html).not.toContain("cdn.jsdelivr.net");
+    expect(src).toContain("const TR_PDFJS='/vendor/pdfjs-4.10.38/';");
+    for (const f of ["pdf.min.mjs", "pdf.worker.min.mjs", "LICENSE"]) expect(existsSync(`public/vendor/pdfjs-4.10.38/${f}`)).toBe(true);
+    const run =(S: { pdf?: boolean }, full: { url: string | null; fail: boolean }, crop: { url: string | null; mode: string | null }) => {
       const o = new Function("D", "TR_SRC", "trSrcUrl", "trKey", "flatPlan", "fetch", "Image", "URL", `${src}\nreturn {f: trSheetUrl, F: TR_FULL};`)(
         { trial: { source: S } }, crop, () => "file-url", () => "k", () => {}, () => new Promise(() => {}), class {}, {}) as { f: (m: string) => string; F: { url: string | null; fail: boolean } };
       Object.assign(o.F, full); return o.f;
