@@ -1747,6 +1747,11 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
   body .vw{grid-template-columns:minmax(0,1fr) 420px}
 }
 @media(min-width:2200px){:root{--hm-side:416px;--hm-wrap:1600px}.wrap{max-width:var(--hm-wrap)}}
+/* Z44 «Поправить рамкой» (К0): блоки стилей по владельцам, пустые. К6 — TABY, К7 — RAMKI; чужой блок не править, маркеры не менять. */
+/* Z44 TABY CSS START */
+/* Z44 TABY CSS END */
+/* Z44 RAMKI CSS START */
+/* Z44 RAMKI CSS END */
 </style></head><body><div class="wrap">
 <!-- ЗАГОЛОВОК И ЛИД УБРАНЫ (владелец 01.09): они повторяли то, что теперь говорит блок
      сертификата, и отодвигали паспорт квартиры вниз. Первым идёт сама квартира. -->
@@ -2185,6 +2190,8 @@ function trialSetup(){
   trRebuildInit();
   tcfInit();
   fonStart();   // агент с ключом: черновики правок и ход пересчёта «Подтвердить планировку»
+  z44TabyInit();   // Z44 К6: кнопка «Редактировать» и табы «Вручную / Автоматом» (пока без поведения, блок `Z44 TABY`)
+  z44RamkiInit();  // Z44 К7: рамки «Поправить рамкой» (пока без поведения, блок `Z44 RAMKI`)
 }
 // ПЛАН КВАРТИРЫ ПРОБЫ (T-20261109-20/3): своей схемы плана (`D.plan.rooms`) сборка задания не даёт — рисуем из этажей распознавания
 // (`trial.panels[].rooms[]`: контур и рамка комнаты в см, id — те же, что в `apartment_rooms`). Схема плана — в метрах; этажи — рядом
@@ -4002,6 +4009,17 @@ async function tcfInit(){
   if(TCF.st==='run')tcfWatch(3000);
   else if(ed)tcfPlanRedraw();
 }
+// Z44 «ПОПРАВИТЬ РАМКОЙ» (план `T-20261217-z44-plan`): два блока-шва для параллельной работы. К0 поставил только пустые функции-крючки, поведения 0.
+// Владение: `Z44 TABY` — К6 (полоса кнопок, табы), `Z44 RAMKI` — К7 (рамки, комментарий, ожидание, «Было | Стало»). Чужой блок не править; маркеры не менять
+// (тесты страницы достают блоки по ним, как `TRED PURE` и `TCF PURE`).
+/* Z44 TABY START */
+function z44TabyInit(){}
+/* Z44 TABY END */
+/* Z44 RAMKI START */
+function z44RamkiInit(){}
+// место для рамок внутри таба «Автоматом»: К6 зовёт, К7 наполняет (`host` — элемент таба)
+function z44RamkiMount(host){}
+/* Z44 RAMKI END */
 // ход пересборки: изменилось видимое (состояние, «N из M», комнаты) — перерисовка; таймеры между опросами идут сами (`tcfTick`)
 function tcfSeen(j,boot){
   const was=TCF.st==='run'||tcfMine(), m=tcfModel(j,window.__TOUR_VER||0,was);
