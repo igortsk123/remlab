@@ -225,6 +225,17 @@ def bez_modeli(vidimye: list[dict]) -> bool:
     return korobka(vidimye) or bool(vidimye) and bool(vidimye[-1].get('bez_kraski'))
 
 
+def proekciya_proshla(d: dict) -> bool:
+    """К5.1 (владелец TG 6371): новая покраска — паспорт, где шаг `proekciya` (проекция фото в развёртку) прошёл. Выключен/не применим/не проверен — это прежняя покраска к5."""
+    z = [s for s in d.get('shagi') or [] if isinstance(s, dict) and s.get('imya') == 'proekciya']
+    return bool(z) and z[-1].get('status') == 'proshla'
+
+
+def konvejer_vkladki(k: dict) -> str:
+    """Какой конвейер (цепочка шагов `shagi-<k>.json`) у вкладки: свой ключ или `konvejer` — у «К5.1» это к5, цепочка та же."""
+    return k.get('konvejer') or k.get('klyuch') or ''
+
+
 def beret_postavlennuyu(klyuch: str) -> bool:
     """Берёт ли конвейер вкладки файл, поставленный при браке (`glb_postavlen` в `zamena_vhoda` его shagi). К2 не берёт: дальше у него идёт сырая сетка."""
     put = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shagi.json' if klyuch == 'k1' else f'shagi-{klyuch}.json')
@@ -297,8 +308,10 @@ def stoit_posle_formy(pasport: dict) -> str:
     return 'следующий'
 
 
-def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True) -> None:
+def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True, proekciya: bool | None = None) -> None:
     vse, bitye = S.chitat_progony(progony)
+    if proekciya is not None:                                                  # вкладка «К5.1» (True) берёт паспорта с прошедшей проекцией, «К5» (False) — остальные; по паспорту, не по имени папки
+        vse = {n: sp for n, sp in ((n, [(p, d) for p, d in sp if proekciya_proshla(d) == proekciya]) for n, sp in vse.items()) if sp}
     for p in bitye:
         print('паспорт не читается:', p, flush=True)
     for nomer, spisok in vse.items():
@@ -673,7 +686,7 @@ def chuzhie_resheniya(konvejery: list[dict]) -> dict[str, list[dict]]:
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str, chuzhie: list = ()) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
-    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(k.get('klyuch') or ''))
+    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(konvejer_vkladki(k)), k.get('proekciya'))
     komnatnye = set(povernut_v_komnatu(k['komnata'])) if k.get('komnata') else set()
     fajly = []
     for put in razvernut(k.get('modeli')) + sorted(komnatnye):
@@ -740,7 +753,7 @@ def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki
         bez_postanovki(t)
     ne_v_razmer(tovary)
     pometit_bez_kraski(tovary, out)
-    if S.est_shag_dozalivka(k.get('klyuch') or ''):
+    if S.est_shag_dozalivka(konvejer_vkladki(k)):
         pometit_bez_dozalivki(tovary)                                              # последним: ни паспорт, ни решение не делают такую модель годной
     return tovary
 
@@ -1343,7 +1356,8 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
     itog, knopki, sekcii, pomnim = {}, [], [], {}
     for k, tovary in vkladki:
         key = k['klyuch']
-        for n in spisok:                                                             # каждый товар цели виден в каждом конвейере: не дошёл — так и написано
+        spisok_k = [] if k.get('bez_spiska') else spisok                              # «К5.1»: только то, что реально прошло новой покраской, без «не дошёл» по списку 75
+        for n in spisok_k:                                                             # каждый товар цели виден в каждом конвейере: не дошёл — так и написано
             if n not in tovary:
                 tovary[n] = dict(pustoj_tovar(), pochemu='Не дошёл: в этом конвейере ещё не запускали.', original=FM.original(n, foto_kesh) if foto_kesh else None)
         for n, t in tovary.items():
@@ -1380,10 +1394,10 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         from . import reshenie_cheloveka as RC                       # лениво: тот сам берёт правила привязки у страницы
         reshenie = RC.dlya_dorog(key, nastrojka)
         stroka75 = ''
-        if spisok:
-            scheta[key] = schet_spiska(spisok, tovary, vidy, reshenie, {n: z for (kl, n), z in statusy.items() if kl == key}, peredelki)
+        if spisok_k:
+            scheta[key] = schet_spiska(spisok_k, tovary, vidy, reshenie, {n: z for (kl, n), z in statusy.items() if kl == key}, peredelki)
             itog[key]['iz_spiska'] = {a: b for a, b in scheta[key].items() if a not in ('nedostayet', 'prichiny', 'zabytye')}
-            stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok)))}</div>'
+            stroka75 = f'<div class=sum>Из списка: {S.esc(stroka_scheta(key, scheta[key], len(spisok_k)))}</div>'
         knopki.append(f'<button type=button data-k={key}>{S.esc(k["nazvanie"])} ({est})</button>')
         telo = (stroka75 + f'<div class=sum>Товаров с моделью: {est} · годен {schet["ok"]} · ждёт глаза директора {schet["zhdet_dir"]} · на проверке {schet["proverka"]} · брак {schet["brak"]}'
                 + (f' · без модели {schet["net"]}' + (f' (из них форма без покраски {golye})' if golye else '') if schet['net'] else '')

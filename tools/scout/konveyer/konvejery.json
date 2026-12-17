@@ -74,12 +74,25 @@
     },
     {
       "klyuch": "k5",
+      "proekciya": false,
       "dorogi": ["odno", "kod"],
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
-      "pro": "Форма Trellis2, покраска Pixal3D. Собирается: появятся здесь сами.",
+      "pro": "Форма Trellis2, покраска Pixal3D (прежняя покраска, без проекции фото). Собирается: появятся здесь сами.",
       "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k5/itogi.jsonl"]
+    },
+    {
+      "klyuch": "k51",
+      "konvejer": "k5",
+      "proekciya": true,
+      "bez_spiska": true,
+      "dorogi": ["odno", "kod"],
+      "nazvanie": "К5.1: новая покраска (проекция фото)",
+      "pro": "Те же модели конвейера 5, но покрашенные по-новому: фото проецируется в развёртку (rules/k5-2.json: proekciya_foto). Товар попадает сюда сам, как только в его паспорте шаг проекции прошёл — по паспорту, не по имени папки; пачка закончилась — страница пересобирается сама.",
+      "progony": ["~/remlab-logs/konveyer-75/k5*", "~/remlab-logs/konveyer-75/kodom"],
+      "modeli": [],
+      "itogi": []
     }
   ],
   "spisok": "~/remlab-logs/T-20261211-konveyer/os/spisok-75.txt",

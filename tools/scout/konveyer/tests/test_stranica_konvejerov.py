@@ -439,7 +439,7 @@ def test_fajl_statusov_chitaetsya_stranicej_i_budit_storozha(tmp_path):
 def test_nastrojka_v_repozitorii_chitaetsya():
     with open(SK.NASTROJKA, encoding='utf-8') as f:
         n = json.load(f)
-    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
+    assert [k['klyuch'] for k in n['konvejery']] == ['k1', 'k2', 'k3', 'k4', 'k5', 'k51'] and n['sayt']['papka'].startswith('/opt/remlab/test/')
 
 
 def test_k3_chitaet_papku_peredelki_formy():
@@ -804,3 +804,44 @@ def test_prosmotr_3d_zapasnoj_pokaz_cherez_15_s():
     assert 'function rezerv(' in js and 'за 15 с не загрузилось' in js and ',15000)' in js
     assert '.foto img' in js and 'скачать .glb' in js                               # фото и ссылка вместо серого поля
     assert 'meshopt_decoder.js' in js and 'AbortSignal.timeout(4000)' in js
+
+
+NOVYJ, STARYJ = '112923:6666666666666666', '112923:7777777777777777'
+S_PROEKCIEJ = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('proekciya', 'proshla', ''), ('cvet', 'proshla', '')]
+BEZ_PROEKCII = [('gen', 'proshla', ''), ('forma', 'proshla', ''), ('proekciya', 'ne_primenyaetsya', 'проекция фото выключена'), ('cvet', 'proshla', '')]
+
+
+def nastrojka_k51(tmp_path):
+    pachka = tmp_path / 'k5-novaya'
+    pasport(pachka, NOVYJ, S_PROEKCIEJ, 'gotovo')
+    pasport(pachka, STARYJ, BEZ_PROEKCII, 'gotovo')
+    obshchee = {'dorogi': ['odno', 'kod'], 'progony': [str(tmp_path / 'k5-*')], 'modeli': [], 'itogi': []}
+    return {'sayt': {'host': 'h', 'papka': '/p', 'url': 'u'}, 'konvejery': [
+        {'klyuch': 'k5', 'nazvanie': 'Конвейер 5', 'proekciya': False, **obshchee},
+        {'klyuch': 'k51', 'konvejer': 'k5', 'nazvanie': 'К5.1: новая покраска', 'proekciya': True, 'bez_spiska': True, **obshchee}]}
+
+
+def test_k51_beret_tovary_po_pasportu_proekciya_proshla_a_k5_ostalnye(tmp_path):
+    """«К5.1» (владелец TG 6371): товар попадает во вкладку сам, когда в паспорте шаг proekciya прошёл; прежняя покраска остаётся в «К5». По паспорту, не по имени папки."""
+    itog, html = sobrat(nastrojka_k51(tmp_path), tmp_path)
+    assert itog['k51']['всего'] == 1 and itog['k5']['всего'] == 1, itog
+    assert 'data-k=k51>К5.1: новая покраска (' in html and 'data-k=k5>Конвейер 5 (' in html
+    assert html.count(f'data-n="{NOVYJ}"') == 1 and html.count(f'data-n="{STARYJ}"') == 1       # каждый товар — ровно в одной вкладке
+
+
+def test_k51_novyj_pasport_perevodit_tovar_iz_k5_v_k51_a_starye_ostayutsya_v_k5(tmp_path):
+    """Пачка пересчитала товар с проекцией: свежий паспорт — в «К5.1», прежний (без проекции) остаётся в «К5» для сравнения; страница пересобирается сама после пачки."""
+    n = nastrojka_k51(tmp_path)
+    sobrat(n, tmp_path)
+    pasport(tmp_path / 'k5-novaya2', STARYJ, S_PROEKCIEJ, 'gotovo', t=1_700_001_000)
+    itog, html = sobrat(n, tmp_path)
+    assert itog['k51']['всего'] == 2 and itog['k5']['всего'] == 1, itog
+    assert html.count(f'data-n="{STARYJ}"') == 2
+
+
+def test_k51_bez_spiska_75_ne_pishet_ne_doshyol(tmp_path):
+    n = nastrojka_k51(tmp_path)
+    (tmp_path / 'spisok.txt').write_text(BRAK + '\n', encoding='utf-8')
+    n['spisok'] = str(tmp_path / 'spisok.txt')
+    itog, html = sobrat(n, tmp_path)
+    assert itog['k51']['всего'] == 1 and 'iz_spiska' not in itog['k51'] and 'iz_spiska' in itog['k5']
