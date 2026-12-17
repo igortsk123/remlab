@@ -117,8 +117,8 @@ services:
       # «Доработать» на этажах (план etazhi-dorabotka-01): ручки открыты только при 1 — то же значение у воркера dorabotka_worker.py. Пусто — ВЫКЛ (404).
       - ETAZHI_DORABOTKA=${ETAZHI_DORABOTKA:-1}
       # «Поправить рамкой» на /try (Z44, владелец TG 7034 «79 да»): ручки `/api/trial/<id>/dorabotka|edits|nekorrektna`, кнопка «Редактировать» и табы на странице тура.
-      # Значение в файле, не из .env (.env не трогаем). ВЫКЛЮЧЕНО (0) до К5б: цикл воркера /try ещё не вызывает dorabotka_try_worker, правки висели бы в очереди. Включить — поставить 1 здесь и выложить ПОСЛЕ влития К5б и drop-in воркера (тот же флаг в окружении юнита pakardev).
-      - TRIAL_DORABOTKA=0
+      # Значение в файле, не из .env (.env не трогаем). ВКЛЮЧЕНО (1) с К5в: цикл воркера /try берёт правки (worker.py process_oblast). Выкладывать ПОСЛЕ drop-in воркера pakardev (тот же флаг в окружении юнита) — иначе правки висят в очереди. Выключить — поставить 0 здесь и выложить.
+      - TRIAL_DORABOTKA=1
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial

@@ -24,9 +24,9 @@ const envLines = (name: string): string[] => {
 };
 
 describe("docker-compose: выключатель «Поправить рамкой»", () => {
-  it("у app TRIAL_DORABOTKA=0 значением в файле (включить после К5б), ровно один раз", () => {
+  it("у app TRIAL_DORABOTKA=1 значением в файле (воркер берёт правки с К5в), ровно один раз", () => {
     const hit = envLines("app").filter((l) => l.startsWith("TRIAL_DORABOTKA="));
-    expect(hit).toEqual(["TRIAL_DORABOTKA=0"]);
+    expect(hit).toEqual(["TRIAL_DORABOTKA=1"]);
   });
 
   it("читателей флага в compose больше нет: другим сервисам он не нужен (воркер /try — юнит pakardev, не compose)", () => {
