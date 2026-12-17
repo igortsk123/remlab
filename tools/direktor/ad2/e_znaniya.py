@@ -39,12 +39,35 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
+ZAPRET = '/.claude/'    # копии агентов внутри .claude/ — вне границы рабочих (не читать); 17.12 обход их задел — защита
+
+
+def nedostavlennoe(repo):
+    """Записи, дописанные в копиях git поверх их последнего коммита и отсутствующие в основном блокноте. Копии в .claude/ — мимо.
+    → [(копия, запись)]"""
+    put = '.memory_bank/_intake/session-scratch.md'
+    git = lambda *a, cwd=repo: subprocess.run(['git', *a], cwd=cwd, capture_output=True, text=True).stdout  # noqa: E731
+    osn = set(Path(repo, put).read_text(encoding='utf-8').splitlines())
+    out = []
+    for line in git('worktree', 'list', '--porcelain').splitlines():
+        if not line.startswith('worktree '):
+            continue
+        w = line[9:]
+        if ZAPRET in w + '/' or os.path.realpath(w) == os.path.realpath(repo) or not os.path.isfile(os.path.join(w, put)):
+            continue
+        for z in git('diff', '-U0', '--', put, cwd=w).splitlines():
+            if z.startswith('+- ') and z[1:] not in osn and ZAPIS.match(z[1:]):
+                out.append((w, z[1:]))
+    return out
+
+
 def predlozhit(db, bloknot, kopii=None):
     """→ {'novyh': N, 'uzhe': M, 'iz_kopiy': K}. Одна транзакция."""
     zapisi = [(str(bloknot), z) for z in Path(bloknot).read_text(encoding='utf-8').splitlines() if ZAPIS.match(z)]
     if kopii:
         for line in Path(kopii).read_text(encoding='utf-8').splitlines():
             w, _, z = line.partition('\t')
+            require(ZAPRET not in w + '/', f'копия внутри .claude/ — вне границы: {w}')
             if ZAPIS.match(z):
                 zapisi.append((w + '/.memory_bank/_intake/session-scratch.md (не доставлено)', z))
     novyh = uzhe = iz_kopiy = 0

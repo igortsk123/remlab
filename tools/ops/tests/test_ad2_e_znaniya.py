@@ -35,6 +35,26 @@ def test_predlozhit_bez_povtorov(tmp_path):
         assert c.execute("SELECT count(*) FROM knowledge WHERE resolution='proposed'").fetchone() == (5,)
 
 
+def test_nedostavlennoe_mimo_claude(tmp_path):
+    repo = tmp_path / 'repo'
+    put = '.memory_bank/_intake/session-scratch.md'
+    g = lambda *a, cwd=repo: subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *a],  # noqa: E731
+                                                     cwd=cwd, text=True)
+    (repo / '.memory_bank/_intake').mkdir(parents=True)
+    (repo / put).write_text(BLOKNOT, encoding='utf-8')
+    g('init', '-q'); g('add', '.'); g('commit', '-qm', 'x')
+    for w in (tmp_path / 'wt-a', repo / '.claude' / 'worktrees' / 'agent'):
+        g('worktree', 'add', '-q', '--detach', str(w))
+        with open(w / put, 'a', encoding='utf-8') as f:
+            f.write(f'- 2026-12-17 22:00 — запись из {w.name}\n')
+    nd = e.nedostavlennoe(repo)
+    assert [z for _, z in nd] == ['- 2026-12-17 22:00 — запись из wt-a']
+    k = tmp_path / 'kopii.tsv'
+    k.write_text(f'{repo}/.claude/worktrees/agent\t- 2026-12-17 22:00 — x\n', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='.claude'):
+        e.predlozhit(baza(tmp_path), repo / put, k)
+
+
 def test_reshit_tolko_s_kommitom(tmp_path):
     db = baza(tmp_path)
     b = tmp_path / 'bloknot.md'
