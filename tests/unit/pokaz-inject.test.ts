@@ -198,14 +198,14 @@ describe("слой показа /try", () => {
     let risovat = () => {};                       // перерисовка оболочки: в ней и строка хода
     const zakazy: string[] = [], pokazano: string[] = [], zhdut: (() => void)[] = [], otvety = [...(o.otvety ?? [])];
     const api = new Function("$", "q", "K", "D", "S", "Sh", "room", "t", "Foto", "localStorage", "requestAnimationFrame", "innerHeight", "drawView", "setTimeout", "fetch", "PROD", "fotos", "items", "addEventListener",
-      `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat, menyal, menyali};`)(
+      `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat, menyal, menyali, fotoGotovo};`)(
       $, new URLSearchParams(o.vkl === false ? "" : "snimok=1"), {}, D, S, { layout: () => {} }, () => ({ id: "living" }), (k: string) => k,
       { zoom: (url: string) => pokazano.push(url) }, { getItem: (k: string) => pamyat[k] ?? null, setItem: (k: string, v: string) => (pamyat[k] = v) },
       () => {}, 667, () => risovat(), (f: () => void) => zhdut.push(f),
       (url: string) => { zakazy.push(url); return Promise.resolve({ json: () => Promise.resolve(otvety.shift()) }); },
       o.boevoy ? {} : null, () => Array(o.boevoy?.snimki ?? 0).fill({}), () => Array(o.boevoy?.predmety ?? 3).fill({}),
       () => {},
-    ) as { snimokUi: () => void; zakazat: (k: string, body: unknown) => void; izm: Record<string, { izm: boolean; mozhno: boolean }>; podskazkaUbrat: () => void; menyal: (id: string) => void };
+    ) as { snimokUi: () => void; zakazat: (k: string, body: unknown) => void; izm: Record<string, { izm: boolean; mozhno: boolean }>; podskazkaUbrat: () => void; menyal: (id: string) => void; fotoGotovo: (id: string) => void };
     risovat = () => api.snimokUi();
     const dalshe = async () => { for (let i = 0; i < 4; i++) { await new Promise((ok) => globalThis.setTimeout(ok, 0)); zhdut.splice(0).forEach((f) => f()); } };
     return { api, $, D, S, pamyat, zakazy, pokazano, dalshe };
@@ -268,6 +268,39 @@ describe("слой показа /try", () => {
     expect(c.vid).toContain("if (!sdannymi) snimatMozhno();");
     expect(c.vid).toContain("d.type === 'foto') foto =");
     expect(c.vid).toContain("vwRealistic();");
+  });
+
+  it("боевой тур: замена → 📷 → фото готово → 📷 нет → новая замена → 📷 снова (Z6, владелец: после фото кнопка скрыта до новой правки)", () => {
+    const x = obolochkaFoto({ vkl: false, boevoy: { snimki: 0, predmety: 3 } });   // вкладка «Интерьер», у комнаты есть предметы
+    const vid = () => [x.$("snap").hidden, x.$("podsk").hidden];
+    x.api.snimokUi();
+    expect(vid()[0]).toBe(true);                    // тур открыт — кнопки нет
+    x.api.menyal("living");
+    expect(vid()).toEqual([false, false]);          // заменили — 📷 и подсказка
+    x.api.fotoGotovo("living");
+    expect(vid()).toEqual([true, true]);            // фото готово, вкладка «Интерьер» — кнопки и подсказки нет
+    x.api.snimokUi();
+    expect(x.$("snap").hidden).toBe(true);          // перерисовка без правки её не возвращает
+    x.api.menyal("living");
+    expect(x.$("snap").hidden).toBe(false);         // новая правка — 📷 снова
+    x.api.fotoGotovo("kuhnya");                     // фото другой комнаты эту не трогает
+    expect(x.$("snap").hidden).toBe(false);
+    // страница 3D говорит «фото готово» по своему событию; комната — по кадрам события; правили после заказа — молчит
+    const a = c.vid.indexOf("document.addEventListener('remlab:photo'"), b = c.vid.indexOf("function zakazFoto");
+    expect(a).toBeGreaterThan(0);
+    const slushatel = (shots: { vid: string }[], stateId: string, tekushchee: string) => {
+      const poslano: unknown[] = []; let sob: (e: unknown) => void = () => {};
+      new Function("document", "allVariants", "cur", "curStateId", "roomIdOf", "window", "location",
+        `${c.vid.slice(a, b)}`)({ addEventListener: (_n: string, f: (e: unknown) => void) => (sob = f) },
+        () => [{ id: "v1", room: "living" }, { id: "v2", room: "bedroom-1" }], 0, () => tekushchee, (v: { room: string }) => v.room,
+        { parent: { postMessage: (m: unknown) => poslano.push(m) } }, { origin: "https://x" });
+      sob({ detail: { shots, stateId } });
+      return poslano;
+    };
+    expect(slushatel([{ vid: "v2" }], "s1", "s9")).toEqual([{ type: "foto-gotovo", komnata: "bedroom-1" }]);   // снимали другую комнату — не текущую
+    expect(slushatel([{ vid: "v1" }], "s1", "s1")).toEqual([{ type: "foto-gotovo", komnata: "living" }]);
+    expect(slushatel([{ vid: "v1" }], "s1", "s2")).toEqual([]);                                              // комнату правили, пока шёл рендер
+    expect(c.skript).toContain("if (PROD && e.data.type === 'foto-gotovo') return fotoGotovo(e.data.komnata);");
   });
 
   it("один снимок: заказ один, готовое фото открывается и ложится во «Фото»; отказ службы показан её словами", async () => {

@@ -169,7 +169,16 @@
     var m = {type: 'snimat', komnata: roomIdOf(v), izm: podpis() !== byloRasst[roomIdOf(v)], mozhno: mozhnoSnyat()}, s = JSON.stringify(m);
     if (s !== soobshcheno) { soobshcheno = s; window.parent.postMessage(m, location.origin); }
   }
-  function zakazFoto(komnata) {                             // что и откуда видно — оболочке; заказ и ожидание ведёт она
+  // Z6: фото комнаты готово (событие страницы 3D `remlab:photo`, и у кнопки, и у подхваченного заказа) — оболочка прячет 📷 до новой правки.
+  // Комнату берём по кадрам события; если с заказа её уже правили (состояние другое) — не сообщаем: 📷 остаётся
+  document.addEventListener('remlab:photo', function (e) {
+    var d = e.detail || {}, l = d.shots || [], vs = allVariants(), v = null;
+    for (var i = 0; i < vs.length; i++) if (l[0] && vs[i].id === l[0].vid) v = vs[i];
+    if (!v) v = vs[cur];
+    if (!v || (v === vs[cur] && d.stateId && typeof curStateId === 'function' && d.stateId !== curStateId())) return;
+    window.parent.postMessage({type: 'foto-gotovo', komnata: roomIdOf(v)}, location.origin);
+  });
+  function zakazFoto(komnata) {                           // что и откуда видно — оболочке; заказ и ожидание ведёт она
     var body = null;
     try {
       var v = allVariants()[cur], cam = kameraEkrana();

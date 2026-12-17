@@ -119,6 +119,15 @@ function podskazkaMesto() {                               // над кнопко
 // ЧТО КОМНАТУ МЕНЯЛИ (Z6, владелец): замена товара, отделка, правка планировки — после этого 📷 «Сделать фото» появляется; до этого кнопки нет
 const menyali = {}, bazaSostava = {};
 const menyal = id => { if (!id || menyali[id]) return; menyali[id] = true; if (D) snimokUi(); };
+// Фото комнаты сделано (страница 3D шлёт `foto-gotovo`): «меняли» сброшено — 📷 и подсказка уходят до новой правки; нынешний состав запоминаем заново,
+// чтобы следующая присылка данных не сочла его правкой (Z6, владелец: «сделал фото → 📷 снова скрыта до новой правки»)
+function fotoGotovo(id) {
+  if (!id) return;
+  delete menyali[id];
+  const k = D && D.komnaty && D.komnaty.find(r => r.id === id), p = k ? items(k).map(x => String(x.msid)).join('|') : '';
+  if (p) bazaSostava[id] = p;
+  if (D) snimokUi();
+}
 function podskazkaSnimka() {                               // подсказка над кнопкой — один раз за всё время (localStorage), дальше только по ✕/нажатию
   if (!$('snap').hidden && S.podsk == null && !byloPodskazano()) { S.podsk = true; try { localStorage.setItem(SNIMOK_KLYUCH, '1'); } catch (e) {} }
   const p = $('podsk'), byla = !p.hidden;
@@ -631,6 +640,7 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (e.source !== $('d3').contentWindow) return;
   if (e.data.type === 'gruz' || e.data.type === 'dannye') slyshno = Date.now();
   if (PROD && e.data.type === 'dannye') return prishli(e.data.d);
+  if (PROD && e.data.type === 'foto-gotovo') return fotoGotovo(e.data.komnata);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
   if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
   if (e.data.type === 'podbor-okno') { podborMesto(!!e.data.open); return; }
