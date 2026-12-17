@@ -98,7 +98,9 @@ def test_worker_fon_plan_needs_switch_mode2_and_plan(prod, mk, tmp_path):
 
 def test_switch_file_ships_all_off_and_reader_is_strict(tmp_path):
     shipped = json.loads(wk.FON_RULES.read_text(encoding='utf-8'))
-    assert [k for k, v in shipped.items() if not k.startswith('_') and v is not False] == []                        # умолчание — выкл
+    vkl = {'pereschet_po_sohranit'}                                                                                  # включено владельцем 17.12 (TG 6356 №50 / 6357)
+    assert [k for k, v in shipped.items() if not k.startswith('_') and k not in vkl and v is not False] == []       # прочие — умолчание выкл
+    assert all(shipped.get(k) is True for k in vkl)                                                                  # включённые — ровно true, не «true»/1
     assert wk.Cfg.from_env({'TRIAL_READER': 'etazhi'}).fon_mebel is False
     f = tmp_path / 'r.json'
     for text, want in (('{"mebel_srazu": true}', True), ('{"mebel_srazu": "true"}', False), ('{"mebel_srazu": 1}', False),
