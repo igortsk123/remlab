@@ -70,3 +70,11 @@ def test_e19(tmp_path):
     assert r['prohod'] and r['bez_konfiguracii']['versii'] == ['v13+4', 'v17'] and r['s_konfiguraciej']['versiya'] == 'v18'
     r2 = s2.e19(db, str(ps), lambda: ('/x/versii/20261128-0400', 'b' * 64))
     assert not r2['prohod'] and r2['s_konfiguraciej']['status'] == 'ne_ustanovleno'
+
+
+def test_e15_e17_posle_peresmotra(tmp_path):
+    """Задачи уже ready утверждённой таблицей — сценарии не переводят их второй раз (стенд 17.12 23:43 упал на Z32)."""
+    import scenarii as sc
+    db = baza(tmp_path)
+    assert sc.e15(kopiya(tmp_path, db, "e15"), task="Z1")["prohod"]
+    assert sc.e17(kopiya(tmp_path, db, "e17"), task="Z2")["prohod"]

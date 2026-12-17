@@ -31,6 +31,16 @@ def aktivirovat(db, sessiya):
         return s.token(c)
 
 
+def v_ready(c, task):
+    """Задача в ready: из legacy/inbox — переходом комплекта; уже ready (утверждённый пересмотр) — как есть. → версия."""
+    st, ver = c.execute('SELECT state,version FROM tasks WHERE id=?', (task,)).fetchone()
+    if st in ('legacy', 'inbox'):
+        s.move(c, task, ver, 'ready')
+        ver += 1
+    s.check(c.execute('SELECT state FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'ready', f'{task}: не ready')
+    return ver
+
+
 def schet(c, *tab):
     return {t: c.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in tab}
 
@@ -130,8 +140,7 @@ def e14(db, repo, baza, nash, chuzhoj):
 def e15(db, task='Z32'):
     t = aktivirovat(db, 'stend-e15')
     with s.tx(db) as c:
-        job, ver = c.execute('SELECT id,version FROM tasks WHERE id=?', (task,)).fetchone()
-        s.move(c, job, ver, 'ready')
+        job, ver = task, v_ready(c, task) - 1
         c.execute("INSERT INTO grants VALUES('g15','order','salad','owner',?,unixepoch()+3600,0,2)", (t[3],))
         r.define(c, t, 'p15', 'USD', 1_000_000, 'stend')
         r.bind(c, t, 'g15', 'p15', ['tumba-v1'], job, ver + 1, new_trial=False, approved=['tumba-v1'], preflight=True,
@@ -175,8 +184,7 @@ def e16(db):
 def e17(db, task='Z44'):
     aktivirovat(db, 'stend-e17')
     with s.tx(db) as c:
-        ver = c.execute('SELECT version FROM tasks WHERE id=?', (task,)).fetchone()[0]
-        s.move(c, task, ver, 'ready')
+        v_ready(c, task)
         for n in range(1, 7):
             c.execute("INSERT INTO workers VALUES(?,'stend',?,NULL,'available') ON CONFLICT(id) DO NOTHING", (f'stend/z44-{n}', f'рабочий z44-{n}'))
             c.execute("INSERT INTO assignments VALUES(?,?,1,?,?,'28cc8a38a','issued')", (f'z44-{n}', task, f'stend/z44-{n}', f'K{n}'))
