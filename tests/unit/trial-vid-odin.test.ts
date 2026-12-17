@@ -491,7 +491,7 @@ describe("у каждой комнаты — свой вариант (Codex хо
         dataFetch: () => Promise.resolve({}), trDataEtag: () => ({ json: () => data }), pageReady: () => Promise.resolve(), roomsAlias: (d: unknown) => d,
         TRIAL: () => true, trImgAbs: nothing, init: nothing, camsFill: nothing, window: win, Event: class {},
         document: { body: { classList: { add: nothing } }, getElementById: () => null, dispatchEvent: nothing, title: "" },
-        TR_EN: () => false, varRefused: () => false, trialPlanFromPanels: nothing, trialHead: nothing, trialPoll: nothing, trRebuildInit: nothing, tcfInit: nothing,
+        TR_EN: () => false, varRefused: () => false, trialPlanFromPanels: nothing, trialHead: nothing, trialPoll: nothing, trRebuildInit: nothing, tcfInit: nothing, fonStart: nothing,
       },
     );
   };
