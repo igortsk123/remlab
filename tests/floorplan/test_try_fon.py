@@ -257,7 +257,7 @@ def test_fon_vzyat_zhdyot_otpechatok_i_otvet_potom_beryot(tmp_path, sheet, monke
 def test_fon_otpechatok_menyaetsya_ot_kazhdoj_chasti_vhoda(tmp_path, sheet):
     ctx = mk_ctx(tmp_path, sheet)
     base = te.fon_otpechatok(ctx)
-    assert base == te.fon_otpechatok(ctx) and set(base) == {'plan_png', 'listing', 'kvartira_kn', 'effort', 'snimok', 'shema'}
+    assert base == te.fon_otpechatok(ctx) and set(base) == {'plan_png', 'listing', 'kvartira_kn', 'effort', 'snimok'}
     (te.Path(ctx.plans) / ctx.sid / 'listing.json').write_text(json.dumps({'obyavlenie': {'dlya_llm': 'другое объявление'}}), encoding='utf-8')
     assert te.fon_otpechatok(ctx)['listing'] != base['listing']
     (Path(ctx.plans) / ctx.sid / 'plan.png').write_bytes('\x89PNG другой лист'.encode('utf-8'))
