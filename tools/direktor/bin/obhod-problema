@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Глубокий разбор в обходе директора remlab — для ЛЮБОЙ задачи плана (владелец 11.12 TG 5242/5244/5246/5248/5256, «да» — TG 5259).
+
+Без ключей: все незакрытые задачи строкой (%, сколько часов стоит, прогноз), какую ОДНУ разобрать глубоко в этом обходе и почему, правило.
+Разбор:  obhod-problema --zapis П1.N "что держит" "причина и чем доказана" "что меняю и кому" "ЧЧ:ММ" "чего жду числом"
+Итог:    obhod-problema --itog П1.N да|нет|снят "что вышло по факту"   (новый разбор задачи — только после итога прошлого)
+Проценты и «с какого часа» — obhod-shablon.json; журнал — problemy.jsonl (только дописывается). --selftest — самопроверка.
+"""
+import json, os, subprocess, sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo('Europe/London')
+ST = os.path.expanduser('~/.local/state/remlab/')
+LOG, SHABLON = ST + 'problemy.jsonl', ST + 'obhod-shablon.json'
+PACHKA_GOTOVO = os.environ.get('PACHKA_GOTOVO') or '/home/pakar/igor/remlab/tools/scout/konveyer/pachka_gotovo.py'
+STARYE = 'П1.261'   # записи до 13:50 11.12 — без номера задачи, все про пачку 75
+SUTKI = 24.0        # ч: каждая задача получает разбор не реже
+PRAVILO = '''ПРАВИЛО (согласовано владельцем, TG 5258/5259). На каждый вопрос — число, имя, файл или «не знаю → поручаю узнать». «Работаем», «ждём» — не ответ.
+ ПОНЯТЬ: 1) зачем: что изменится для владельца или покупателя? 2) как проверим, что готово, и где мы по факту (замер, кадр), а не по отчёту?
+  3) куда ушло время: работа, ожидание или переделка? 4) какое ОДНО место держит сильнее всего? 5) почему — до причины, которую можно проверить;
+  спросить исполнителя, что мешает; 6) та же причина есть в других задачах? → чинить общее.
+ РЕШИТЬ: 7) нужна ли работа вообще; можно ли проще, меньше, в другом порядке? 8) не меньше двух путей, один — перестроить работу, а не добавить
+  людей и машин; у каждого срок, цена, риск; 9) представить провал через неделю: из-за чего? 10) выбрать; первой — самая дешёвая проверка, которая покажет ошибку.
+ ПОРУЧИТЬ: 11) кто, что, к какому часу, какое число, чего не трогать; 12) что остановить или закрыть; 13) прогноз записать и сверить в срок;
+  не сбылся — искать причину заново, не повторять то же. Решение человека — один ❓ владельцу с советом. Задача меньше часа — только 1, 2, 11.'''
+
+
+def chitat(p, pusto):
+    try:
+        return json.load(open(p, encoding='utf-8'))
+    except (OSError, ValueError):
+        return pusto
+
+
+def zapisi():
+    try:
+        return [json.loads(s) for s in open(LOG, encoding='utf-8') if s.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def dopisat(z):
+    with open(LOG, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(z, ensure_ascii=False) + '\n')
+
+
+def poslednie(zs):
+    """→ {задача: [последний разбор, его итог или None, сколько «нет» подряд]}"""
+    r = {}
+    for z in zs:
+        k = z.get('zad', STARYE)
+        if z.get('problema'):
+            r[k] = [z, None, r.get(k, [0, 0, 0])[2]]
+        elif z.get('itog') and k in r:
+            r[k][1] = z
+            r[k][2] = r[k][2] + 1 if z['itog'] == 'нет' else 0
+    return r
+
+
+def vybor(zadachi, posl, now):
+    """zadachi: {№: (%, с какого часа)} → (№, повод) или None. Сперва вышедший или не сбывшийся прогноз, потом сутки без разбора: дольше стоит — раньше."""
+    ch = lambda s: (now - datetime.fromisoformat(s)).total_seconds() / 3600
+    srok, krug = [], []
+    for k, (_, s) in zadachi.items():
+        z, itog, _n = posl.get(k, (None, None, 0))
+        if z and not itog:
+            if ch(z['srok']) >= 0:
+                srok.append((ch(z['srok']), k, 'срок прогноза вышел'))
+        elif itog and itog['itog'] == 'нет':
+            srok.append((1e6, k, 'прогноз не сбылся, нового разбора нет'))
+        elif not z or ch(z['t']) >= SUTKI:
+            krug.append((ch(s), k, f'сутки без разбора, стоит {ch(s):.0f} ч'))
+    for sp in (srok, krug):
+        if sp:
+            _, k, pochemu = max(sp)
+            return k, pochemu
+    return None
+
+
+def main():
+    now = datetime.now(TZ)
+    zadachi = {k: tuple(v) for k, v in chitat(SHABLON, {}).get('s', {}).items() if v[0] < 100}
+    zs = zapisi()
+    posl = poslednie(zs)
+    if '--zapis' in sys.argv:
+        a = sys.argv[sys.argv.index('--zapis') + 1:]
+        if len(a) != 6 or not all(x.strip() for x in a):
+            sys.exit('нужно 6 полей: П1.N · что держит · причина и чем доказана · что меняю и кому · ЧЧ:ММ · чего жду числом')
+        if a[0] not in zadachi:
+            sys.exit(f'нет такой незакрытой задачи: {a[0]}')
+        if a[0] in posl and not posl[a[0]][1]:
+            sys.exit(f'сперва итог прошлого прогноза: --itog {a[0]} да|нет|снят "что вышло"')
+        if not any(c.isdigit() for c in a[5]):
+            sys.exit('«чего жду» — без числа: назвать число')
+        h, m = map(int, a[4].split(':'))
+        srok = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        srok += timedelta(days=srok <= now)
+        dopisat({'t': now.isoformat(), 'zad': a[0], 'problema': a[1], 'prichina': a[2], 'menyayu': a[3], 'srok': srok.isoformat(), 'zhdu': a[5]})
+        print('записано'); return
+    if '--itog' in sys.argv:
+        a = sys.argv[sys.argv.index('--itog') + 1:]
+        if len(a) != 3 or a[1] not in ('да', 'нет', 'снят') or not a[2].strip():
+            sys.exit('нужно: П1.N да|нет|снят "что вышло по факту"')
+        if a[0] not in posl or posl[a[0]][1]:
+            sys.exit(f'у {a[0]} нет открытого прогноза')
+        dopisat({'t': now.isoformat(), 'zad': a[0], 'itog': a[1], 'fakt': a[2]})
+        print('итог записан'); return
+    if not zadachi:
+        print('❗ проценты задач не прочитаны: ' + SHABLON); return
+    s = subprocess.run([sys.executable, '-I', PACHKA_GOTOVO], capture_output=True, text=True, timeout=60).stdout.strip()
+    print(s or 'Пачка 75: не посчитана (нет pachka_gotovo.py — подтянуть main в основной копии)')
+    vse = [z['itog'] for z in zs if z.get('itog') in ('да', 'нет') and now - datetime.fromisoformat(z['t']) < timedelta(days=7)]
+    print(f"Прогнозы за неделю: сбылось {vse.count('да')} из {len(vse)}")
+    print('ВСЕ ЗАДАЧИ (проверить по числам каждый обход):')
+    for k, (pr, s) in sorted(zadachi.items(), key=lambda x: x[1][1]):
+        z, itog, net = posl.get(k, (None, None, 0))
+        st = f"  {k} {pr} % · стоит {(now - datetime.fromisoformat(s)).total_seconds() / 3600:.0f} ч"
+        if not z:
+            st += ' · разбора не было'
+        elif itog:
+            st += f" · прогноз: {itog['itog']} ({itog['fakt'][:70]})"
+        else:
+            sr = datetime.fromisoformat(z['srok'])
+            st += f" · жду к {sr.astimezone(TZ):%d.%m %H:%M}: {z['zhdu'][:110]}" + (' — ❗ СРОК ВЫШЕЛ: --itog' if sr <= now else '')
+        if net >= 3:
+            st += f' · ❗ {net} раза подряд не сбылось: сменить способ или советник'
+        print(st)
+    v = vybor(zadachi, posl, now)
+    if not v:
+        print('Глубокий разбор: повода нет, идём по прогнозам; новых причин не выдумывать.'); return
+    z = posl.get(v[0], (None,))[0]
+    print(f'❗ РАЗОБРАТЬ ГЛУБОКО СЕЙЧАС, до сводки: {v[0]} — {v[1]}')
+    if z:
+        print(f"  прошлый разбор: {z['problema']} | причина: {z['prichina']} | менял: {z['menyayu']} | ждал: {z['zhdu']}")
+    print(PRAVILO)
+    print(f'Запись: obhod-problema --zapis {v[0]} "что держит" "причина и чем доказана" "что меняю и кому" "ЧЧ:ММ" "чего жду числом"')
+
+
+def selftest():
+    t = datetime(2026, 12, 11, 13, 0, tzinfo=TZ)
+    i = lambda h: (t - timedelta(hours=h)).isoformat()
+    r = lambda k, h, sr: {'t': i(h), 'zad': k, 'problema': 'x', 'srok': i(sr)}
+    it = lambda k, v: {'t': i(0), 'zad': k, 'itog': v, 'fakt': 'x'}
+    z = {'А': (90, i(40)), 'Б': (50, i(2)), 'В': (10, i(30))}
+    assert vybor(z, {}, t)[0] == 'А'                                              # дольше всех стоит
+    assert vybor(z, poslednie([r('Б', 1, 0.5)]), t) == ('Б', 'срок прогноза вышел')
+    assert vybor(z, poslednie([r('А', 1, -1)]), t)[0] == 'В'                      # прогноз открыт — не дёргать
+    assert vybor(z, poslednie([r('Б', 1, 0.5), it('Б', 'нет')]), t)[0] == 'Б'     # не сбылся — разбор заново
+    assert vybor(z, poslednie([r(k, 1, -1) for k in z]), t) is None
+    assert poslednie([r('А', 3, 2), it('А', 'нет'), r('А', 2, 1), it('А', 'нет')])['А'][2] == 2
+    assert poslednie([{'t': i(1), 'problema': 'x', 'srok': i(0)}])[STARYE][1] is None
+    print('selftest ok')
+
+
+if __name__ == '__main__':
+    selftest() if '--selftest' in sys.argv else main()

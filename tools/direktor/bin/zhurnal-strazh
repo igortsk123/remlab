@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Страж журнала сообщений владельца (T-20261217-zhurnal-vladeltsa; директор → p10, 17.12).
+
+ПОВОД. Патч плагина `tg-patch-zhurnal` лёг в файл 16.12 10:38, а бот tg-remlab (bun server.ts) жил с 15.12 21:13 на СТАРОМ коде: патч читается
+только при запуске плагина. Живые сообщения в журнал не попадали (последняя «живая» строка — ручная запись 16.12 21:19). Страж ловит такое
+молчание и закрывает дыру записями из разговоров директора.
+
+ЧТО ДЕЛАЕТ (раз в 10 мин, таймер zhurnal-strazh.timer; без модели, без сети, без токенов):
+  1. Берёт входящие владельца бота из записей разговоров директора (`~/.claude/projects/<папка проекта>/*.jsonl`, тег <channel source="telegram" …>).
+  2. Если самое новое из них новее самой новой строки `msg` журнала (бот tg-remlab) больше чем на 60 мин — ТРЕВОГА: строка в
+     `~/.local/state/remlab/owner-journal/trevoga.log` (дописывается, не чаще раза в 60 мин) и в stdout; раз в 60 мин — в панель tmux бота.
+  3. Дописывает в журнал недостающие `msg` (номер = message_id; user «из записи разговора») — идемпотентно, чужие и уже записанные пропускает.
+Команды: `zhurnal-strazh` (проверка + дозапись), `--proba` (ничего не пишет, печатает что сделал бы), `--dozapis-vse` (без порога — только дозапись).
+Только владелец (`~/.config/zhurnal-vladeltsa/<бот>.json` → owner); формат строки — как у плагина."""
+from __future__ import annotations
+
+import datetime as dt
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+BOT = 'tg-remlab'
+PROJECT_DIRS = ['-home-pakar-igor-remlab']
+JOURNAL = os.path.expanduser(os.environ.get('OWNER_JOURNAL') or '~/.local/state/remlab/owner-journal/journal.jsonl')
+TREVOGA = os.path.join(os.path.dirname(JOURNAL), 'trevoga.log')
+POROG_MIN = 60
+POVTOR_MIN = 60
+CHANNEL = re.compile(r'<channel source="[^"]*telegram[^"]*"([^>]*)>(.*?)</channel>', re.S)
+ATTR = re.compile(r'(\w+)="([^"]*)"')
+
+
+def parse_ts(s: str) -> dt.datetime:
+    d = dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from strings(v)
+
+
+def owner_id() -> str:
+    return str(json.load(open(os.path.expanduser('~/.config/zhurnal-vladeltsa/%s.json' % BOT)))['owner'])
+
+
+def vhodyashchie(owner: str) -> dict[int, dict]:
+    """message_id → поля из тегов <channel> владельца в записях разговоров директора."""
+    found: dict[int, dict] = {}
+    for d in PROJECT_DIRS:
+        for f in glob.glob(os.path.expanduser('~/.claude/projects/%s/*.jsonl' % d)):
+            try:
+                for line in open(f, errors='replace'):
+                    if '<channel source=' not in line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    for t in strings(obj):
+                        for m in CHANNEL.finditer(t):
+                            a = dict(ATTR.findall(m.group(1)))
+                            mid = a.get('message_id', '')
+                            if not mid.isdigit() or a.get('chat_id') != owner or not a.get('ts'):
+                                continue
+                            tip = 'photo' if a.get('image_path') else (a.get('attachment_kind') or 'text')
+                            found.setdefault(int(mid), {
+                                'ts': a['ts'], 'chat': a['chat_id'], 'user': a.get('user', ''), 'tip': tip,
+                                'nachalo': re.sub(r'\s+', ' ', m.group(2)).strip()[:80]})
+            except OSError:
+                continue
+    return found
+
+
+def journal_msgs() -> dict[int, str]:
+    got: dict[int, str] = {}
+    try:
+        for line in open(JOURNAL, errors='replace'):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get('t') == 'msg' and e.get('bot') == BOT:
+                got[int(e['id'])] = e.get('user', '')
+    except OSError:
+        pass
+    return got
+
+
+def main(argv: list[str]) -> int:
+    proba = '--proba' in argv
+    owner = owner_id()
+    live = vhodyashchie(owner)
+    have = journal_msgs()
+    now = dt.datetime.now(dt.timezone.utc)
+    # «живые» записи плагина (не ручные и не дозаписанные стражем) — по ним видно, что плагин пишет
+    nowy_live = max((parse_ts(v['ts']) for i, v in live.items()), default=None)
+    zh_last = None
+    try:
+        for line in open(JOURNAL, errors='replace'):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get('t') == 'msg' and e.get('bot') == BOT and e.get('user') not in ('ручная запись', 'из записи разговора'):
+                zh_last = parse_ts(e['ts'])
+    except OSError:
+        pass
+    # тревога: самое новое входящее новее последней записи ПЛАГИНА больше чем на порог и этого входящего журнал сам не имеет
+    posl_id = max(have, default=0)   # старее последней записи журнала не трогаем: они стали бы «ждёт разбора» и подняли бы напоминания
+    missing = sorted(i for i in live if i > posl_id and i not in have)
+    out = []
+    # плагин молчит: последняя ЕГО запись старше самого нового входящего больше чем на час (ручные и дозаписанные не считаются)
+    if nowy_live is not None and (zh_last is None or nowy_live - zh_last > dt.timedelta(minutes=POROG_MIN)):
+        line = '%s ТРЕВОГА журнал владельца: плагин не пишет с %s, а входящие идут (последнее от %s); перезапустить бота tg-remlab — патч читается только при запуске. Пока дописываю из записей разговора' % (
+            now.strftime('%FT%H:%MZ'), zh_last.strftime('%FT%H:%MZ') if zh_last else 'начала', nowy_live.strftime('%FT%H:%MZ'))
+        out.append(line)
+        if not proba:
+            ok = True
+            try:
+                for l in open(TREVOGA, errors='replace').read().splitlines()[-1:]:
+                    posl = dt.datetime.strptime(l.split(' ')[0], '%Y-%m-%dT%H:%MZ').replace(tzinfo=dt.timezone.utc)
+                    if now - posl < dt.timedelta(minutes=POVTOR_MIN):
+                        ok = False
+            except (OSError, ValueError):
+                pass
+            if ok:
+                with open(TREVOGA, 'a') as f:
+                    f.write(line + '\n')
+                if subprocess.run(['tmux', 'has-session', '-t', BOT], capture_output=True).returncode == 0:
+                    subprocess.run(['tmux', 'send-keys', '-t', BOT, '-l', '[страж журнала: ' + line + ']'], capture_output=True)
+                    subprocess.run(['tmux', 'send-keys', '-t', BOT, 'Enter'], capture_output=True)
+    if '--dozapis-vse' in argv or missing:
+        n = 0
+        if not proba and missing:
+            with open(JOURNAL, 'a') as f:
+                for i in missing:
+                    v = live[i]
+                    f.write(json.dumps({'t': 'msg', 'bot': BOT, 'id': i, 'ts': v['ts'], 'chat': v['chat'], 'user': 'из записи разговора',
+                                        'tip': v['tip'], 'nachalo': v['nachalo']}, ensure_ascii=False) + '\n')
+                    n += 1
+        out.append('дописано %d%s из %d входящих в записях' % (n if not proba else len(missing), ' (проба)' if proba else '', len(live)))
+    print('\n'.join(out) or 'журнал в порядке: %d входящих, все записаны' % len(live))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

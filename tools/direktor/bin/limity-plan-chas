@@ -1,0 +1,8 @@
+#!/bin/bash
+# Часовой счёт лимитов машин (ЧЧ:02, таймер limity-plan.timer): тревоги — строкой в окно директора remlab на router.
+# Владелец 29.11 TG 2151-2153, совет 94; скрипт — T-limity-plan (common-manager/limity-plan, md5 1abace4c). Ставил директор router.
+export LIMITY_DIR="$HOME/.local/state/limity"
+T=$(python3 "$HOME/.local/bin/limity_plan.py" --trevoga 2>/dev/null | tr '\n' ' ')
+[ -z "$T" ] && exit 0
+printf '%s' "[limity-plan] $T" | ssh -o BatchMode=yes -o ConnectTimeout=6 common@192.168.0.195 \
+  'tmux load-buffer -b limity - && tmux paste-buffer -b limity -t common:tg-remlab && sleep 1 && tmux send-keys -t common:tg-remlab Enter'

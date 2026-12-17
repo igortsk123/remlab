@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Состояние ВСЕХ рабочих remlab одной таблицей (владелец 10.12 TG 4822–4824: «ты же должен опрашивать всех»).
+
+algor: tmux-сессии remlab-* ; pakardev: окна сессии «рабочие» (через r). По каждому: занят / простаивает N мин / закрыт,
+последняя строка «● …». Простой ≥ 10 мин — строка с ❗. Вызывается хуком obhod-napominanie каждый обход.
+"""
+import re, subprocess, datetime
+
+BUSY = re.compile(r'(…|\.\.\.) \(\d+[ms]|esc to interrupt|Running|Waiting|Queued')
+DONE = re.compile(r'done (\d{1,2}):(\d{2}) ([AP]M)')
+
+
+def sh(cmd, timeout=40):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL).stdout
+    except Exception:
+        return ''
+
+
+def state(pane):
+    lines = [l for l in pane.splitlines() if l.strip()]
+    tail = '\n'.join(lines[-14:])
+    last = next((l.strip() for l in reversed(lines) if l.startswith('● ')), '')[:110]
+    if re.search(r'❯ \[Pasted text #\d+', tail):
+        return 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', last
+    if BUSY.search(tail):
+        return 'занят', last
+    m = None
+    for m in DONE.finditer(tail):
+        pass
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2)), m.group(3)
+        h = h % 12 + (12 if ap == 'PM' else 0)
+        now = datetime.datetime.now()
+        t = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+        mins = int((now - t).total_seconds() // 60)
+        if mins < 0:
+            mins += 1440
+        return f'простаивает {mins} мин', last
+    if lines and re.search(r'@\S+:\S*\$\s*$', lines[-1]):
+        return 'закрыт (оболочка)', last
+    return 'ждёт ввода', last
+
+
+rows = []
+for s in sh(['tmux', 'ls', '-F', '#{session_name}']).split():
+    if s.startswith('remlab-'):
+        rows.append(('algor ' + s, *state(sh(['tmux', 'capture-pane', '-p', '-t', s]))))
+SEP = '@@@'
+remote = sh(['/home/algor/.local/bin/r',
+             'for w in $(tmux list-windows -t рабочие -F "#{window_index}"); do n=$(tmux display -p -t "рабочие:$w" "#{window_name}"); '
+             f'echo "{SEP}$n"; tmux capture-pane -p -t "рабочие:$w"; done'], timeout=60)
+for chunk in remote.split(SEP)[1:]:
+    name, _, pane = chunk.partition('\n')
+    if name.strip() == 'служебное':
+        continue
+    rows.append(('pakardev ' + name.strip(), *state(pane)))
+
+common = sh(['/home/algor/.local/bin/r', 'ssh -o BatchMode=yes common@192.168.0.45 "tmux ls -F \\"#{session_name}\\" 2>/dev/null"'])
+for s in common.split():
+    if s.startswith('remlab-'):
+        rows.append(('common ' + s, 'есть окно', ''))
+
+import json, os
+# «Жду проверок» — тоже простой (владелец 10.12 TG 5012/5014/5016: ссылка этажей ждала часы, обходы не ловили).
+# Считаем, сколько обходов подряд у рабочего та же последняя строка про ожидание проверок; ≥30 мин → ❗.
+WAIT = re.compile(r'(жду|ждёт|ждем|ждём|жду результат|не дождал|очеред|heavy-slot|prepush|досчит|прогон .* идёт|проверк)', re.I)
+WFILE = os.path.expanduser('~/.local/state/remlab/zhdet-proverok.json')
+try:
+    wseen = json.load(open(WFILE))
+except Exception:
+    wseen = {}
+now_ts = datetime.datetime.now().timestamp()
+wnew = {}
+for i, (who, st, last) in enumerate(rows):
+    if last and WAIT.search(last):
+        first = wseen.get(who, {}).get('t', now_ts) if wseen.get(who, {}).get('last') == last else now_ts
+        wnew[who] = {'last': last, 't': first}
+        mins = int((now_ts - first) // 60)
+        rows[i] = (who, f'ждёт проверок {mins} мин', last)
+try:
+    json.dump(wnew, open(WFILE, 'w'), ensure_ascii=False)
+except Exception:
+    pass
+
+
+def cnt(m):
+    return sum(1 for w, *_ in rows if w.startswith(m))
+print(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Рабочих {len(rows)}: pakardev {cnt("pakardev")} · algor {cnt("algor")} · common {cnt("common")}')
+print('=== РАБОЧИЕ remlab — все окна (каждый обход; простой ≥10 мин → задача из плана или погасить) ===')
+for who, st, last in rows:
+    m = re.match(r'простаивает (\d+)', st)
+    w = re.match(r'ждёт проверок (\d+)', st)
+    flag = '❗' if (m and int(m.group(1)) >= 10) or st.startswith('ждёт ввода') or (w and int(w.group(1)) >= 30) else ' '
+    hint = ' → готовое к показу — стендом владельцу сейчас; лёгкие проверки — мимо heavy-slot (TG 5016)' if (w and int(w.group(1)) >= 30) else ''
+    print(f'{flag} {who} — {st} — {last}{hint}')
+if not rows:
+    print('❗ ни одного окна рабочих не найдено')
+
+# Задачи плана, чей исполнитель без окна (закрыт) — работа стоит
+have = set()
+for who, _, _ in rows:
+    n = who.split(' ', 1)[1]
+    have.add(n.replace('remlab-', '').replace('рабочий ', '').strip())
+try:
+    plan = open('/home/pakar/igor/remlab/.memory_bank/plan-zadach.md', encoding='utf-8').read()
+    sec = plan.split('Сводка владельцу', 1)[1] if 'Сводка владельцу' in plan else ''
+    for line in sec.splitlines():
+        if not line.startswith('- П1.'):
+            continue
+        tail = line.split('сейчас:', 1)[-1]
+        names = set(re.findall(r'\b(a\d|p\d)\b', tail)) | {x for x in re.findall(r'(?:р\.|рабочий )(\d|p\d)', tail)}
+        miss = sorted(x for x in names if x not in have)
+        if miss:
+            print(f'❗ {line[2:9]} — в «сейчас» названы {", ".join(miss)}, а их окна нет: кто ведёт? (взять задачу / переназначить)')
+        elif not names and not re.search(r'директор|\bc\d+\b|сдан|готово', tail):
+            print(f'❗ {line[2:9]} — в «сейчас» не назван исполнитель (рабочий или «директор»): задача ничья — назначить (TG 4848)')
+except Exception as e:  # noqa: BLE001
+    print(f'(план не прочитан: {e})')

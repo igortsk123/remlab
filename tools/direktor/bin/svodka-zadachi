@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Сводка обхода владельцу кодом (TG 5822/5824/5826/5829/5832/5833, 16.12).
+
+Шапка — числа из файлов-источников (obhod-shablon на pakardev: годные, конвейеры, Salad; Clore — my_orders; рабочие — tmux «рабочие»),
+дальше ВСЕ задачи реестра ~/.local/share/remlab/zadachi.tsv строкой «суть · %», готовая (100) — ✅ один раз, потом не печатается.
+Строки ⚡/✔ (что сделал для ускорения) директор дописывает сам после анализа — их код не придумывает.
+  svodka-zadachi                 # шапка + задачи, markdownv2
+  svodka-zadachi --bez-shapki    # только задачи
+  svodka-zadachi --text          # без экранирования
+  svodka-zadachi --otmetit       # после ОТПРАВКИ: готовые этого вывода помечаются показанными
+  svodka-zadachi --proverit      # реестр: формат, повторы id, задачи без TG
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+PUT = os.path.expanduser('~/.local/share/remlab/zadachi.tsv')
+POKAZANO = os.path.expanduser('~/.local/share/remlab/zadachi-pokazano.txt')
+SPEC = '_*[]()~`>#+-=|{}.!\\'
+SSH = ['timeout', '150', 'ssh', '-o', 'BatchMode=yes', 'pakar@192.168.0.44']
+CLORE_PY = ('cd ~/igor/remlab/tools/scout/clore && timeout 40 ~/venvs/scout/bin/python -c '
+            '"import clore_api as c; print(len(c.Clore(c.chitat_klyuch()).my_orders()))"')
+
+
+def esc(s, md):
+    return ''.join('\\' + ch if md and ch in SPEC else ch for ch in s)
+
+
+def chitat():
+    zz, oshibki, ids = [], [], set()
+    with open(PUT, encoding='utf-8') as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip('\n')
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            p = line.split('\t')
+            if len(p) < 7:
+                oshibki.append(f'{n}: нужно 7 столбцов через TAB, есть {len(p)}')
+                continue
+            zid, razdel, sut, pr, kto, tg, gde = p[:7]
+            if not pr.isdigit() or int(pr) > 100:
+                oshibki.append(f'{n}: процент не 0…100 — {pr!r}')
+                continue
+            if zid in ids:
+                oshibki.append(f'{n}: повтор id {zid}')
+            ids.add(zid)
+            if not tg.strip():
+                oshibki.append(f'{n}: {zid} без номера TG владельца')
+            zz.append(dict(id=zid, razdel=razdel, sut=sut, pr=int(pr), kto=kto, tg=tg, gde=gde))
+    return zz, oshibki
+
+
+def pokazannye():
+    try:
+        return set(open(POKAZANO, encoding='utf-8').read().split())
+    except OSError:
+        return set()
+
+
+K5_STATUS = '~/remlab-logs/T-20261216-k5-100'  # р6 пишет status.txt одной строкой: ступень, сделано/годно/брак, долл.
+SVEZHO_CH = 3  # ход старше — «хода нет N ч»: задача стоит, это видно в сводке
+
+
+def papka(gde):
+    """Папка задачи из столбца «где»: ~/remlab-logs/<T-ID>/brif.md → ~/remlab-logs/<T-ID>."""
+    g = gde.strip().split()[0] if gde.strip() else ''
+    if not g.startswith('~/remlab-logs/'):
+        return ''
+    return os.path.dirname(g) if g.endswith(('.md', '.txt')) else g.rstrip('/')
+
+
+def hody(zz):
+    """Последняя строка hod.txt каждой открытой задачи — одним ssh. {папка: (возраст_ч, текст)}"""
+    papki = sorted({papka(z['gde']) for z in zz if z['pr'] < 100} - {''})
+    if not papki:
+        return {}
+    kom = 'now=$(date +%s); for d in ' + ' '.join(papki) + '; do f=$d/hod.txt; [ -f $f ] || continue; ' \
+          'echo "@@$d $(( (now - $(stat -c %Y $f)) / 60 ))"; tail -1 $f | cut -c1-140; done'
+    try:
+        t = subprocess.run(SSH + [kom], capture_output=True, text=True, timeout=160).stdout
+    except Exception:  # noqa: BLE001
+        return {}
+    res, d = {}, None
+    for line in t.splitlines():
+        if line.startswith('@@'):
+            d, mins = line[2:].rsplit(' ', 1)
+            d = d.replace('/home/pakar/', '~/')
+            res[d] = [int(mins) / 60, '']
+        elif d:
+            res[d][1] = re.sub(r'^\[?р?\d?\]?\s*\d\d\.\d\d\s+', '', line.strip())
+    return res
+
+
+def rabochie_zhivye():
+    """Живые окна «рабочий …» в tmux-сессии «рабочие» на ВСЕХ машинах (директор 17.12): algor — здесь, остальные по ssh;
+    недоступная машина не роняет шапку — пишется «?». Возвращает (число или '?', «машина N · машина M»)."""
+    cmd = "tmux list-windows -t рабочие -F '#W' 2>/dev/null"
+    mashiny = [('algor', ['sh', '-c', cmd]), ('pakardev', SSH + [cmd])]
+    chasti, vsego, nedostupno = [], 0, False
+    for imya, argv in mashiny:
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+            if r.returncode not in (0, 1):   # 1 — у машины нет сессии «рабочие» (0 окон)
+                raise RuntimeError(r.stderr)
+            n = len([w for w in r.stdout.split('\n') if w.startswith('рабочий')])
+        except Exception:  # noqa: BLE001
+            nedostupno = True
+            chasti.append(f'{imya} ?')
+            continue
+        vsego += n
+        if n:
+            chasti.append(f'{imya} {n}')
+    return (f'{vsego}+?' if nedostupno else vsego), (' · '.join(chasti) or 'нет')
+
+
+def shapka(md):
+    """Шапка по плану ночи 16.12 (владелец TG 6285): конвейеры к1–к4 закрыты — только к5, машины, рабочие."""
+    out = []
+    try:
+        t = subprocess.run(SSH + [f'cat {K5_STATUS}/status.txt 2>/dev/null || tail -1 {K5_STATUS}/hod.txt'],
+                           capture_output=True, text=True, timeout=60).stdout.strip().splitlines()
+        k5 = t[-1] if t else 'хода ещё нет'
+        k5 = k5 if len(k5) <= 90 else k5[:k5.rfind(' ', 0, 88)] + ' …'  # коротко (TG 6286)
+    except Exception:  # noqa: BLE001 — шапка не должна ронять задачи
+        k5 = 'pakardev не ответил'
+    out.append(f'🎨 к5 · 100 товаров под этажи: {k5}')
+    try:
+        t = subprocess.run(SSH + ['~/.local/bin/obhod-shablon'], capture_output=True, text=True, timeout=160).stdout.replace('\\', '')
+    except Exception:  # noqa: BLE001
+        t = ''
+    s = re.search(r'Salad (\d+) машин', t)
+    try:
+        cl = subprocess.run(SSH + [CLORE_PY], capture_output=True, text=True, timeout=60).stdout.strip().splitlines()[-1]
+        cl = str(int(cl))
+    except Exception:  # noqa: BLE001
+        cl = '?'
+    rab, kto = rabochie_zhivye()
+    out.append(f'👷 Рабочих {rab}: {kto} · 🖥 Salad {s.group(1) if s else "?"} машин · Clore {cl}')
+    return [esc(line, md) for line in out]
+
+
+def main(argv):
+    md = '--text' not in argv
+    zz, oshibki = chitat()
+    if '--proverit' in argv:
+        print('\n'.join(oshibki) or f'реестр чист: задач {len(zz)}')
+        return 1 if oshibki else 0
+    pok = pokazannye()
+    nezakr = [z['pr'] for z in zz if z['pr'] < 100]
+    gotov = round(sum(nezakr) / len(nezakr)) if nezakr else 100
+    out = []
+    if '--bez-shapki' not in argv:
+        os.environ['TZ'] = 'Europe/London'
+        time.tzset()
+        dni = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+        z0 = f'Обход {time.strftime("%H:%M")} {dni[time.localtime().tm_wday]} · открыто задач {len(nezakr)}, готовность {gotov} %'
+        out = [('*' + esc(z0, md) + '*') if md else z0] + shapka(md)
+    hod = {} if '--bez-hoda' in argv else hody(zz)
+    razdely, novye_gotovye, zhivye = {}, [], []
+    for z in zz:
+        if z['pr'] >= 100 and z['id'] in pok:
+            continue
+        razdely.setdefault(z['razdel'], []).append(z)
+        if z['pr'] >= 100:
+            novye_gotovye.append(z['id'])
+        zhivye.append(z['pr'])
+    for r, spis in razdely.items():
+        out.append(('*' + esc(r, md) + '*') if md else r)
+        for z in spis:
+            # TG 6291: задача ждёт свободного рабочего — «кто» начинается с «очередь» → 🕓
+            znak = '✅' if z['pr'] >= 100 else ('🕓' if z['kto'].startswith('очередь') else '⏳')
+            # владелец TG 6286: строка = одно краткое предложение + %; кто и подробности — не в сводку
+            # номер задачи = номер в реестре (Z32 → 32), постоянный — владелец TG 6290 «все задачи пронумерованы»
+            s = f"{znak} {z['id'].lstrip('Zz')}. {z['sut']} — {z['pr']} %"
+            h = hod.get(papka(z['gde'])) if z['pr'] < 100 else None
+            if h and h[0] > SVEZHO_CH:  # задача стоит — видно сразу (TG 6285: сводка не должна застывать)
+                s += f' · ❗ стоит {round(h[0])} ч'
+            out.append(esc(s, md))
+    for o in oshibki:
+        out.append(esc('❗ реестр: ' + o, md))
+    print('\n'.join(out))
+    if '--otmetit' in argv and novye_gotovye:
+        with open(POKAZANO, 'a', encoding='utf-8') as f:
+            f.write('\n'.join(novye_gotovye) + '\n')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,743 @@
+#!/usr/bin/env python3
+"""Жёсткий шаблон отчёта обхода директора remlab (владелец 04.12 TG 4894, голос; 08.12 TG 4775).
+
+Печатает готовую шапку сообщения в Telegram (markdownv2, уже экранировано):
+  *Обход ЧЧ:ММ · план N % (было M %)*
+  🧭 решил, 🛠 сделал, ⚡ скорость (директор заменяет «…»; ⚡ — два рычага: Salad и рабочие, TG 4774)
+  ⚙ Нагрузка pakardev N на 16 ядер; долгие (> 15 мин) процессы рабочих > 1 ядра: кто, что; ❗ при нагрузке > 24 — перевести на
+     Salad CPU (salad_recount.py) (владелец TG 5237; `nagruzka()` — два замера /proc/PID/stat)
+  🖥 Salad N машин — по каждой не остановленной группе: чья (реестр держателей), что делает, статус, когда драйвер отметился;
+     ❗ «простаивает — погасить» без записи/мёртвый держатель/молчит > 10 мин (владелец TG 5276; `stroki_salad()`, источник `salad_live.py`)
+  📦 Пачка 75 — значки «ГОДЕН» страницы конвейеров (pachka_gotovo.py, тот же счёт у obhod-problema); ⏱ устарело — источники чисел шапки старше
+     15 мин и задачи, у которых «сейчас» (последняя дата ДД.ММ ЧЧ:ММ в строке) старше 2 ч (владелец TG 5252); в конце служебная строка
+     «источники чисел шапки ← файл — возраст»
+  🏭 Конвейеры — по реестру tools/scout/rules/konvejery-75.json: моделей N из 75 (было M) по файлам .glb, стадия, кто, срок; ❗ срок вышел или
+     N не растёт 2 обхода (владелец TG 5652/5653; `stroki_konvejerov()`)
+  🧱 Стоит — задачи без сдвига % дольше STOIT_CH часов и задачи со словами «ждёт/стоит/не влит» в «сейчас»
+     (владелец 09.12 TG 4220: каждую сводку проверять все задачи и подталкивать застрявшие). Директор у каждой
+     пишет причину и толчок; строку не убирать, пока % не сдвинулся.
+  *В работе* — ТОЛЬКО задачи из раздела plan-zadach «Сводка владельцу — простыми словами» (TG 4775:
+  отложенное и ждущее владельцу не писать — «это мусор»), у каждой — одно простое предложение «что это» + «сейчас».
+Задачи <100 %, которых нет в разделе, — служебной строкой «‹директору›» в самом конце (владельцу НЕ отправлять):
+проверить, точно ли они на паузе; стоящие там > STOIT_CH — тоже в служебную строку «застряли».
+
+Прошлые проценты и с какого времени % не менялся — ~/.local/state/remlab/obhod-shablon.json (обновляет при
+каждом запуске; --proba — показать, не сохраняя).
+"""
+import glob, json, os, re, shlex, subprocess, sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+PLAN = '/home/pakar/igor/remlab/.memory_bank/plan-zadach.md'
+STATE = os.path.expanduser('~/.local/state/remlab/obhod-shablon.json')
+ESC = re.compile(r'([_*\[\]()~`>#+\-=|{}.!\\])')
+STOIT_CH = 2  # часов без сдвига % → «стоит» (TG 4220)
+ZHDET = re.compile(r'жд[её]т|ждём|стоит|стоял|не влит|застрял', re.I)
+
+
+def esc(s):
+    return ESC.sub(r'\\\1', s)
+
+
+def prosto(txt):
+    """Раздел «Сводка владельцу — простыми словами»: {П1.N: (что, сейчас)} в порядке файла."""
+    m = re.search(r'^## Сводка владельцу — простыми словами.*?$(.*?)(?=^## |\Z)', txt, re.M | re.S)
+    out = {}
+    if not m:
+        return out
+    for s in re.finditer(r'^- (П\d+\.\d+) — (.+)$', m.group(1), re.M):
+        chto, _, seychas = s.group(2).partition(' | ')
+        seychas = re.sub(r'^сейчас:\s*', '', seychas.strip())
+        out[s.group(1)] = (chto.strip(), seychas)
+    return out
+
+
+def kratko(chto):
+    return chto.split(':')[0].split('.')[0].split(',')[0].strip()[:60]
+
+
+NAGR_KRIT = 24      # нагрузка (load average за 1 мин) выше — ❗ «перевести на Salad CPU» (владелец TG 5237)
+DOLGO_S = 15 * 60   # процесс живёт дольше 15 мин
+YADRA_MIN = 1.0     # и сейчас занимает больше 1 ядра
+
+
+def _cpu_tik(pid):
+    """utime+stime процесса в тиках (поле 14, 15 /proc/PID/stat); процесс умер — None."""
+    try:
+        s = open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace').read()
+        f = s[s.rindex(')') + 2:].split()
+        return int(f[11]) + int(f[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def kto(pid):
+    """Кто: рабочая копия (wt-…/папка проекта) из cwd процесса, иначе пользователь."""
+    try:
+        cwd = os.readlink(f'/proc/{pid}/cwd')
+    except OSError:
+        return '?'
+    m = re.search(r'/(wt-[^/]+|remlab|tamara|sup2-repo|VPN|mycoruja|recipe)(?:/|$)', cwd)
+    return m.group(1) if m else cwd.rstrip('/').split('/')[-1] or '/'
+
+
+def nagruzka():
+    """Нагрузка pakardev и долгие процессы > 1 ядра: (load1, ядер, [(ядер_сейчас, pid, кто, команда, минут)]).
+    «Сейчас» — два замера /proc/PID/stat с паузой 2 с (средний за жизнь %CPU у ps скрывает недавний всплеск)."""
+    import time
+    yadra = os.cpu_count() or 1
+    load1 = float(open('/proc/loadavg').read().split()[0])
+    hz = os.sysconf('SC_CLK_TCK')
+    me = {os.getpid(), os.getppid()}
+    kand = {}
+    ps = subprocess.run(['ps', '-eo', 'pid=,etimes=,args='], capture_output=True, text=True, timeout=20).stdout
+    for ln in ps.splitlines():
+        p = ln.split(None, 2)
+        if len(p) < 3 or not p[0].isdigit() or not p[1].isdigit():
+            continue
+        pid, et = int(p[0]), int(p[1])
+        if pid not in me and not p[2].startswith('['):
+            t = _cpu_tik(pid)
+            if t is not None:
+                kand[pid] = (t, et, p[2])
+    t0 = time.monotonic()
+    time.sleep(2)
+    dt = time.monotonic() - t0
+    res = []
+    for pid, (t, et, args) in kand.items():
+        t2 = _cpu_tik(pid)
+        if t2 is None:
+            continue
+        ya = (t2 - t) / hz / dt
+        if ya > YADRA_MIN:
+            res.append((ya, pid, kto(pid), re.sub(r'\s+', ' ', args)[:70], (et + 2) // 60, et + 2 >= DOLGO_S))
+    res.sort(reverse=True)
+    return load1, yadra, res
+
+
+def stroki_nagruzki():
+    """Строки сторожа нагрузки для отчёта обхода (markdownv2, уже экранировано)."""
+    try:
+        load1, yadra, vse = nagruzka()
+    except Exception as e:  # сторож не должен ронять шаблон обхода
+        return [esc(f'⚙ Нагрузка pakardev: не измерена ({type(e).__name__}: {str(e)[:80]})')]
+    procs = [x for x in vse if x[5]]
+    out = [esc(f'⚙ Нагрузка pakardev {load1:.0f} на {yadra} ядер; процессы рабочих > 1 ядра > 15 мин: ' + ('нет' if not procs else f'{len(procs)}'))]
+    for ya, pid, who, cmd, mi, _ in procs[:8]:
+        out.append(esc(f'• {who} · {cmd} · {ya:.1f} яд. · {mi} мин (pid {pid})'))
+    if len(procs) > 8:
+        out.append(esc(f'• …и ещё {len(procs) - 8}'))
+    if load1 > NAGR_KRIT and not procs and vse:      # нагрузка есть, а долгих нет — всплеск коротких: показать, кто грузит сейчас
+        out.append(esc('  Сейчас тяжелее всего (короткие, любой возраст): ' + '; '.join(f'{w} {c[:40]} {y:.1f} яд. {m} мин' for y, _, w, c, m, _ in vse[:3])))
+    if load1 > NAGR_KRIT:
+        out.append(esc(f'❗ Нагрузка {load1:.0f} > {NAGR_KRIT}: перевести на Salad CPU (salad_recount.py)'))
+    return out
+
+
+SALAD_OPS = '/home/pakar/igor/remlab/tools/ops'          # salad_live.py (список групп + реестр держателей) — один источник с обходом
+SALAD_ENV = os.path.expanduser('~/scout-scenes/salad.env')
+SALAD_IDLE_MIN = 10        # драйвер молчит дольше — «простаивает» (владелец TG 5276)
+SALAD_NEW_MIN = 10         # группе моложе — записи держателя ещё может не быть (драйвер пишет её после /start)
+SALAD_MAX_ROWS = 12
+SALAD_PULL_MAX_MIN = 30    # образ на ВЫДАННОЙ машине качается дольше — ТОЛЬКО строка «ждём без срока» без ❗ (P-072: денег не берёт; директор 14.12)
+SALAD_NODE_MAX_MIN = 30    # машины НЕТ дольше — ❗ «нет машины»: по P-072 пачка уходит на Clore (12.12 тумба d3dt4 — было про образ, 14.12 разведено)
+
+
+def _salad_key():
+    for ln in open(SALAD_ENV, encoding='utf-8'):
+        ln = ln.strip().removeprefix('export ')
+        if ln.startswith('SALAD_API_KEY='):
+            return ln.split('=', 1)[1].strip().strip('\'"')
+    raise RuntimeError('нет SALAD_API_KEY в salad.env')
+
+
+def _iso_ts(s):
+    try:
+        return datetime.fromisoformat(str(s).replace('Z', '+00:00')).timestamp()
+    except Exception:
+        return None
+
+
+SALAD_HOSTS = (('pakardev', None), ('algor', 'algor@192.168.0.33'), ('common', 'common@192.168.0.45'))   # где ищем процесс с именем группы
+SALAD_RENDER_MAX_MIN = 240   # render-*: кнопка фото (exit-fi), сторож render-guard гасит по сроку max_run_min (tools/scout/render_gpu/README.md)
+HOD_GLOB = os.path.expanduser('~/remlab-logs/*/hod.txt')
+HOD_RE = re.compile(r'^\[([^\]]+)\]\s+(\d{1,2}):(\d{2})\s*(.*)$')
+
+
+def salad_protsessy(timeout=7):
+    """([(машина, pid, мин, args)], [не опрошенные машины]) — `ps` на pakardev, algor, common (ssh BatchMode)."""
+    res, bad = [], []
+    for name, ssh in SALAD_HOSTS:
+        cmd = ['ps', '-eo', 'pid,etimes,args'] if ssh is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', ssh, 'ps -eo pid,etimes,args']
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            if p.returncode != 0 or not p.stdout:
+                raise RuntimeError(p.stderr[:60])
+        except Exception:
+            bad.append(name)
+            continue
+        for ln in p.stdout.splitlines()[1:]:
+            m = re.match(r'\s*(\d+)\s+(\d+)\s+(.*)', ln)
+            if m and 'obhod-shablon' not in m.group(3) and 'ps -eo' not in m.group(3):
+                res.append((name, int(m.group(1)), int(m.group(2)) // 60, m.group(3)))
+    return res, bad
+
+
+def salad_hod(now_ts, files=None):
+    """[(автор, минут назад, текст)] — строки ходов `~/remlab-logs/*/hod.txt` (файлы, тронутые за сутки). Время строки — «ЧЧ:ММ» по Лондону; нет разбора — возраст файла."""
+    import glob
+    lon = datetime.fromtimestamp(now_ts, ZoneInfo('Europe/London'))
+    out = []
+    for p in (files if files is not None else glob.glob(HOD_GLOB)):
+        mt = _mtime(p)
+        if mt is None or now_ts - mt > 86400:
+            continue
+        try:
+            lines = open(p, encoding='utf-8', errors='replace').read().splitlines()[-300:]
+        except OSError:
+            continue
+        for ln in lines:
+            m = HOD_RE.match(ln)
+            if not m:
+                continue
+            h, mi = int(m.group(2)), int(m.group(3))
+            age = (lon.hour * 60 + lon.minute - (h * 60 + mi)) % 1440 if h < 24 and mi < 60 else (now_ts - mt) / 60
+            out.append((m.group(1), age, m.group(4)))
+    return out
+
+
+SALAD_PREFIXY = ('trial-pixal3d-tex-', 'trial-pixal3d-', 'trial-trellis2-', 'trial-')
+
+
+def salad_imena(n):
+    """(для строк хода, для процессов): имя группы целиком; в ходах пишут и короткое («tex-c2g1», «c2g1» — суффикс после `trial-pixal3d-tex-`), у драйвера
+    `trellis_trial.py` группа задана ТОЛЬКО флагом `--suffix c2g1` — суффикс в процессах ищем лишь в этой форме (иначе случайные совпадения)."""
+    hod_v = [n]
+    proc_v = [r'(?<![\w-])' + re.escape(n) + r'(?![\w-])']
+    for pre in SALAD_PREFIXY:
+        if n.startswith(pre) and len(n) - len(pre) >= 2:
+            rest = n[len(pre):]
+            hod_v.append(rest)
+            proc_v.append(r'--suffix[ =]' + re.escape(rest) + r'(?![\w-])')
+            if pre != 'trial-' and len(n) - len('trial-') >= 6:
+                hod_v.append(n[len('trial-'):])
+            break
+    return [re.compile(r'(?<![\w-])' + re.escape(v) + r'(?![\w-])') for v in hod_v], [re.compile(p) for p in proc_v]
+
+
+def salad_chto(args):
+    """Что за процесс: для драйвера `trellis_trial.py` — «trellis_trial <модель>, N тов.», иначе первые 60 знаков."""
+    if 'trellis_trial.py' in args:
+        mo = re.search(r'--model (\S+)', args)
+        sk = re.search(r'--skus((?: [^\s-]\S*)+)', args)
+        return f'trellis_trial {mo.group(1) if mo else "?"}' + (f', {len(sk.group(1).split())} тов.' if sk else '')
+    return re.sub(r'\s+', ' ', args)[:60]
+
+
+def _trial_model_derzhit(n, args):
+    """Драйвер `trellis_trial.py --model X` (любая модель: hunyuan21, pixal3d, trellis2…) держит группу `trial-X-<метка>` — имя группы в его args может не стоять
+    (директор 12.12: ложное «не найдена» у trial-hunyuan21-1212140102-e222, держатель pid 2709113 --model hunyuan21)."""
+    if 'trellis_trial.py' not in args or re.search(r'--suffix[ =]', args):      # с --suffix группа названа явно — только по нему (salad_imena)
+        return False
+    mo = re.search(r'--model[ =](\S+)', args)
+    return bool(mo) and n.startswith(f'trial-{mo.group(1)}-') and len(n) > len(f'trial-{mo.group(1)}-')
+
+
+def salad_zhizn(n, procs, hod):
+    """(процессы с признаком группы в args на pakardev/algor/common, самая свежая строка хода с именем | None). Строки хода о самом шаблоне обхода не считаются."""
+    rh, rp = salad_imena(n)
+    pr = [p for p in procs if any(r.search(p[3]) for r in rp) or _trial_model_derzhit(n, p[3])]
+    hh =[h for h in hod if 'obhod-shablon' not in h[2] and any(r.search(h[2]) for r in rh)]
+    return pr, (min(hh, key=lambda h: h[1]) if hh else None)
+
+
+def stroki_salad(listing=None, registry=None, now=None, host=None, alive_fn=None, procs=None, hod=None, bad_hosts=None):
+    """«🖥 Salad N машин» (владелец TG 5276, правка по замечанию директора 13:40): по каждой не остановленной группе — имя, статус, машин,
+    «работает N мин» (с current_state.start_time — старт машины/группы, не update), чья, что делает.
+    «Жива» = любое из: запись реестра с пульсом ≤ SALAD_IDLE_MIN · процесс с именем группы в args на pakardev/algor/common · строка хода (hod.txt) с именем ≤ SALAD_IDLE_MIN мин.
+    render-* — кнопка фото (exit-fi), сторож render-guard: ❗ только если работает дольше срока (240 мин).
+    ❗ «простаивает — погасить» — нет ни одного признака жизни (группе ≥ SALAD_NEW_MIN мин). Сам ничего не гасит."""
+    import time
+    try:
+        if SALAD_OPS not in sys.path:
+            sys.path.insert(0, SALAD_OPS)
+        import salad_live as SL
+        now = now if now is not None else time.time()
+        if listing is None:
+            listing = SL.fetch_groups(_salad_key(), timeout=25)
+        if registry is None:
+            registry = SL.HR.read_all()
+        if procs is None:
+            procs, bad_hosts = salad_protsessy()
+        if hod is None:
+            hod = salad_hod(now)
+        bad_hosts = bad_hosts or []
+        items = listing.get('items') or []
+        live = SL.SC.live_by_group(items)
+        rows = []
+        for x in items:
+            cs = x.get('current_state') or {}
+            if cs.get('status') == 'stopped':
+                continue
+            n = str(x.get('name'))
+            t0 = _iso_ts(cs.get('start_time')) or _iso_ts(x.get('create_time'))
+            ic = cs.get('instance_status_counts') or {}
+            pull = bool(int(ic.get('creating_count') or 0) + int(ic.get('allocating_count') or 0)) or cs.get('status') == 'deploying'
+            # «машины нет» = Salad ещё ищет узел (allocating), экземпляра нет; creating/running — машина ВЫДАНА (live_by_group считает подъём занятым и тут не различает)
+            net = int(ic.get('allocating_count') or 0) > 0 and not (int(ic.get('creating_count') or 0) + int(ic.get('running_count') or 0))
+            rows.append((n, cs.get('status') or '?', live.get(n, 0), None if t0 is None else int((now - t0) // 60), pull, net))
+    except Exception as e:  # сторож не должен ронять шаблон обхода
+        return [esc(f'🖥 Salad: не измерено ({type(e).__name__}: {str(e)[:80]})')]
+    total = sum(r[2] for r in rows)
+    head = f'🖥 Salad {total} машин (групп не остановлено {len(rows)})'
+    if bad_hosts:
+        head += f' · процессы не опрошены: {", ".join(bad_hosts)}'
+    body, bad_n = [], 0
+    for n, st, k, work, pull, net in sorted(rows, key=lambda r: (-r[2], r[0])):
+        rec = registry.get(n)
+        kind, _ = SL.verdict(rec, now, host, alive_fn)
+        quiet = None if not rec else max(0, int((now - float(rec.get('heartbeat_at') or rec.get('started_at') or now)) // 60))
+        pr, hl = salad_zhizn(n, procs, hod)
+        signs, who, what = [], '', ''
+        # держатель из реестра ЖИВ, если его процесс есть (локально — проверка pid/старта; с другой машины — pid найден в `ps` опрошенной машины): пульс при этом
+        # может быть сколь угодно старым — драйвер молчит на долгих шагах (директор 12.12: ложное «погасить» у trial-recount-…-94bc-1). «Погасить» — только если процесса нет.
+        proc_alive = bool(rec) and kind != 'dead' and any(p[0] == rec.get('host') and p[1] == rec.get('pid') for p in procs)
+        if rec and (kind in ('ok', 'warm') or proc_alive or (kind == 'foreign' and quiet is not None and quiet <= SALAD_IDLE_MIN)):
+            signs.append(f'держатель {"жив" if kind == "ok" or proc_alive else "?"} (реестр), пульс {quiet} мин')
+            who, what = f'{rec.get("host", "?")} pid {rec.get("pid")}', (rec.get('task') or '')[:60]
+        if not signs and n.startswith('trial-recount-'):      # записи нет/мертва, но пересчёт идёт: процесс salad_recount.py run на любой опрошенной машине
+            rp = [p for p in procs if 'salad_recount.py' in p[3] and re.search(r'\srun\s', p[3]) and 'heavy_slot' not in p[3]]
+            if rp:
+                signs.append(f'процесс salad_recount.py run {rp[0][0]} pid {rp[0][1]}' + (f' (+{len(rp) - 1})' if len(rp) > 1 else ''))
+                who, what = f'{rp[0][0]} pid {rp[0][1]}', 'salad_recount.py run'
+        if pr:
+            m_, pid_, mi_, ar_ = pr[0]
+            signs.append(f'процесс {m_} pid {pid_}' + (f' (+{len(pr) - 1})' if len(pr) > 1 else ''))
+            who = who or f'{m_} pid {pid_}'
+            what = what or salad_chto(ar_)
+        if hl and hl[1] <= SALAD_IDLE_MIN:
+            signs.append(f'ход [{hl[0]}] {hl[1]:.0f} мин')
+            who = who or f'ход [{hl[0]}]'
+            what = what or hl[2][:60]
+        render = n.startswith('render-')
+        if render:
+            who = who or 'кнопка фото (exit-fi), сторож render-guard'
+            what = what or 'рендер по кнопке «фото»'
+        why = None
+        if k == 0 and st in ('failed', 'stopping', 'pending'):
+            pass                                              # машин нет — денег не стоит
+        elif render:
+            if work is not None and work > SALAD_RENDER_MAX_MIN:
+                why = f'render-* работает {work} мин > срока {SALAD_RENDER_MAX_MIN}'
+        elif not signs and (work is None or work >= SALAD_NEW_MIN):
+            why = 'ни реестра, ни процесса, ни строки хода ≤ 10 мин' + (f' (не опрошены: {", ".join(bad_hosts)})' if bad_hosts else '')
+        pulling = bool(pull and k and not net and work is not None)           # образ качается на выданной машине
+        slow = pulling and work > SALAD_PULL_MAX_MIN
+        no_machine = bool(net) and work is not None and work > SALAD_NODE_MAX_MIN   # Salad не дал машину
+        line = f'{n} · {st} · машин {k} · {"качает образ" if pulling else ("ждёт машину" if net else "работает")} {"—" if (work is None or not k) and not net else str(work) + " мин"} · чья: {who or "не найдена"}' + (f' · делает: {what}' if what else '') + (f' · признаки: {"; ".join(signs)}' if signs else '')
+        if why:
+            bad_n += 1
+            body.append(esc(f'❗ {line} — простаивает — погасить ({why})' + (f'; образ качается {work} мин на выданной машине — это ждём, но драйвера нет' if slow else '')))
+        elif no_machine:
+            bad_n += 1
+            body.append(esc(f'❗ {line} — машины нет {work} мин > {SALAD_NODE_MAX_MIN}: по P-072 пачка уходит на Clore (кошелёк у порога — ❓ владельцу)'))
+        elif slow:
+            body.append(esc(f'• {line} — образ качается {work} мин на выданной машине: ждём без срока, денег не берёт (P-072)'))
+        else:
+            body.append(esc('• ' + line))
+    body.sort(key=lambda s: 0 if s.startswith('❗') else 1)
+    if len(body) > SALAD_MAX_ROWS:
+        extra = body[SALAD_MAX_ROWS:]
+        body = body[:SALAD_MAX_ROWS] + [esc(f'• …и ещё {len(extra)} (из них ❗ {sum(1 for s in extra if s.startswith("❗"))})')]
+    if not rows:
+        body = [esc('• не остановленных групп нет')]
+    return [esc(head + (f' · ❗ {bad_n}' if bad_n else ''))] + body
+
+
+TAIMERY_ARHIVA = (('ночной', 'remlab-logs-archive.timer'), ('часовой', 'remlab-logs-archive-hourly.timer'), ('чистка', 'chistka-pakardev.timer'))   # пользовательские таймеры pakardev
+
+
+def _taimer_pokazat(unit):
+    """{LoadState, ActiveState, next} таймера `systemctl --user show`; next = '' если следующего срабатывания нет (в list-timers — «-»)."""
+    r = subprocess.run(['systemctl', '--user', 'show', unit, '-p', 'LoadState', '-p', 'ActiveState', '-p', 'NextElapseUSecRealtime', '-p', 'NextElapseUSecMonotonic'],
+                       capture_output=True, text=True, timeout=15)
+    d = dict(l.split('=', 1) for l in r.stdout.splitlines() if '=' in l)
+    nxt = (d.get('NextElapseUSecRealtime') or '').strip()
+    if not nxt or nxt == 'n/a':
+        mono = (d.get('NextElapseUSecMonotonic') or '').strip()
+        nxt = '' if mono in ('', '0', 'infinity', 'n/a') else mono
+    return {'load': d.get('LoadState', '?'), 'active': d.get('ActiveState', '?'), 'next': nxt}
+
+
+def stroki_taimery_arhiva(pokazat=None):
+    """Три таймера архива логов — ночной, часовой, чистка: все включены (next ≠ «-»), иначе ❗ с названием пропавшего (директор 14.12, защита от 13.12:
+    ночной remlab-logs-archive.timer пропал — перенос логов встал, диск 94 %). Источник — `systemctl --user show`; не измерили — тоже ❗."""
+    pokazat = pokazat or _taimer_pokazat
+    ok, bad = [], []
+    try:
+        for nazv, unit in TAIMERY_ARHIVA:
+            t = pokazat(unit)
+            if t['load'] != 'loaded':
+                bad.append(f'{nazv} ({unit}) — пропал: юнит не найден')
+            elif not t['next']:
+                bad.append(f'{nazv} ({unit}) — выключен: next «-»')
+            else:
+                ok.append(nazv)
+    except Exception as e:  # сторож не должен ронять шаблон обхода
+        return [esc(f'❗ таймеры архива: не измерено ({type(e).__name__}: {str(e)[:80]})')]
+    if not bad:
+        return [esc('• таймеры архива: ночной, часовой, чистка — включены (next ≠ -)')]
+    return [esc(f'❗ таймеры архива: {"; ".join(bad)}' + (f' · включены: {", ".join(ok)}' if ok else ' · включённых нет') + ' — включить может только владелец (P-072)')]
+
+
+STALE_MIN = 15             # источник старше — «устарело» (владелец TG 5252: каждые 15 мин всё актуально)
+STALE_SEY_H = 2            # «сейчас» у задачи старше — устарело
+SEY_VPERED_MIN = 10        # дату «сейчас» пишут на минуту-две вперёд часов — это свежая запись, не «без даты»
+KONV = os.path.expanduser('~/remlab-logs/T-20261211-konveyer')
+KONV75 = os.path.expanduser('~/remlab-logs/konveyer-75')   # паспорта конвейеров к1–к5 с 12.12 лежат тут (k*/<товар>/pasport.json), не в progon-*
+HOD = os.path.join(KONV, 'hod.txt')
+DT_RE = re.compile(r'(?<!\d)(\d{2})\.(\d{2}) (\d{1,2}):(\d{2})(?!\d)')
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
+PACHKA_GOTOVO = os.environ.get('PACHKA_GOTOVO') or '/home/pakar/igor/remlab/tools/scout/konveyer/pachka_gotovo.py'
+
+
+PEREDELKA_CHASOV = 24        # пачки без свежих паспортов — старые, про них не шумим
+
+
+def stroki_peredelki(koren=None, now=None):
+    """❗ «переделка выключена в dop.json»: пачка конвейера с отклонёнными товарами, где стоит peredelka=false, — отклонённые молча НЕ переделываются
+    (14.12: все пачки к5 так и стояли, проба новой формы прошла вхолостую). Смотрим пачки с паспортами не старше PEREDELKA_CHASOV."""
+    koren = koren or KONV75
+    now = now or datetime.now().timestamp()
+    bad = []
+    for dop in sorted(glob.glob(os.path.join(koren, '*', 'dop.json'))):
+        papka = os.path.dirname(dop)
+        try:
+            with open(dop, encoding='utf-8') as f:
+                if json.load(f).get('peredelka') is not False:
+                    continue
+            n = svezhest = 0
+            for p in glob.glob(os.path.join(papka, '*', 'pasport.json')):
+                svezhest = max(svezhest, os.path.getmtime(p))
+                with open(p, encoding='utf-8') as f:
+                    n += any(z.get('status') == 'ne_proshla' for z in json.load(f).get('shagi') or [])
+        except (OSError, ValueError, AttributeError) as e:
+            bad.append(f'{os.path.basename(papka)} не прочитана ({type(e).__name__})')
+            continue
+        if n and now - svezhest < PEREDELKA_CHASOV * 3600:
+            bad.append(f'{os.path.basename(papka)} {n}')
+    if not bad:
+        return []
+    return [esc(f'❗ переделка выключена в dop.json — отклонённые НЕ переделываются (пачка и сколько): {", ".join(bad)}')]
+
+
+def stroki_pachka():
+    """Один счётчик на оба обхода (14.12): значки «ГОДЕН» страницы конвейеров, а не статус паспорта."""
+    try:
+        s = subprocess.run([sys.executable, '-I', PACHKA_GOTOVO], capture_output=True, text=True, timeout=60).stdout.strip()
+    except Exception as e:
+        return [esc(f'📦 Пачка 75: не посчитана ({type(e).__name__})')]
+    return [esc('📦 ' + (s or 'Пачка 75: не посчитана (нет pachka_gotovo.py — подтянуть main в основной копии)'))]
+
+
+REESTR_MESTA = ('/home/pakar/igor/remlab/tools/scout/rules/konvejery-75.json',            # после вливания в main
+                '/mnt/hdd/remlab-logs/T-20261212-25/wt/tools/scout/rules/konvejery-75.json')   # запасной: копия ветки, пока реестр не в main
+REESTR_KONV = os.environ.get('KONVEJERY_REESTR') or next((p for p in REESTR_MESTA if os.path.isfile(p)), REESTR_MESTA[0])
+NOMER_KONV = re.compile(r'(?<!\d)(\d{4,6})[_:](\d{10,25})(?!\d)')
+STADII_KONV = {'peredelka': 'переделка', 'vorota': 'ворота', 'salad': 'идёт на Salad', 'gotovo': 'готово'}
+
+
+def _nomer_konv(s):
+    m = NOMER_KONV.findall(s)
+    return f'{m[-1][0]}:{m[-1][1]}' if m else None
+
+
+MODUL_SCHETA = ('/home/pakar/igor/remlab',                       # после вливания в main
+                '/mnt/hdd/remlab-logs/T-20261212-25/wt',           # пока не в main: ветка r6 (запись восстановленного, «не гнали: нет размера»)
+                '/mnt/hdd/remlab-logs/T-20261212-z78/wt')          # запасной: ветка c2
+
+
+KESH_SCHETA = os.environ.get('KONVEJERY_KESH') or os.path.expanduser('~/.local/state/remlab/konvejery-schet.json')
+
+
+def schet_po_heshu(reestr):
+    """→ ({ключ конвейера: {modelej, gotovo, bez_zapisi, podmeneny}}, когда посчитано). Считает ТОЛЬКО proishozhdenie (sha файла в паспорте).
+    Счёт идёт ~40 с, а хук обхода ждёт шаблон 50 с — поэтому берём прошлый результат и запускаем новый пересчёт в фоне."""
+    moduli = [k for k in MODUL_SCHETA if os.path.isfile(k + '/tools/scout/konveyer/proishozhdenie.py')]
+    polnye = [k for k in moduli if 'def vosstanovit' in open(k + '/tools/scout/konveyer/proishozhdenie.py', encoding='utf-8').read()]
+    koren = next(iter(polnye or moduli), None)
+    if koren is None:
+        raise FileNotFoundError('нет модуля proishozhdenie')
+    os.makedirs(os.path.dirname(KESH_SCHETA), exist_ok=True)
+    komanda = ' '.join(shlex.quote(x) for x in (sys.executable, '-m', 'tools.scout.konveyer.proishozhdenie', '--reestr', os.path.abspath(reestr), '--json'))
+    vyhod = shlex.quote(KESH_SCHETA)
+    subprocess.Popen(['sh', '-c', f'exec 9>{vyhod}.zamok; flock -n 9 || exit 0; timeout 600 {komanda} > {vyhod}.novyj 2> {vyhod}.oshibka && mv {vyhod}.novyj {vyhod}'],
+                     cwd=koren, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if not os.path.isfile(KESH_SCHETA):
+        raise RuntimeError('первый счёт ещё идёт, будет в следующем обходе')
+    with open(KESH_SCHETA, encoding='utf-8') as f:
+        d = json.load(f)['konvejery']
+    return {k: {n: set(v) for n, v in z.items()} for k, z in d.items()}, os.path.getmtime(KESH_SCHETA)
+
+
+def doroga_mv(maski):
+    """(товаров с путём mv в паспорте, из них с файлом модели)."""
+    vybran, s_modelyu = set(), set()
+    for maska in maski or []:
+        for put in glob.glob(os.path.expanduser(maska), recursive=True):
+            try:
+                with open(put, encoding='utf-8') as f:
+                    d = json.load(f)
+                if (d.get('put') or {}).get('put') != 'mv':
+                    continue
+            except Exception:
+                continue
+            papka = os.path.dirname(put)
+            n = os.path.basename(papka)
+            vybran.add(n)
+            g = papka + '/glb.glb'                       # только готовая модель: сырая из разовой пробы дорогу не открывает
+            if os.path.isfile(g) and os.path.getsize(g) > 5000:
+                s_modelyu.add(n)
+    return len(vybran), len(s_modelyu)
+
+
+# только штатная папка выложенной страницы: schet.txt переписывает любая сборка, в т. ч. проверочная в пустую папку (директор 13.12)
+SCHET_STRANICY = os.environ.get('SCHET_STRANICY') or '/mnt/hdd/remlab-logs/T-20261212-konvejery/stranica/index.html'
+
+
+def schet_stranicy(put=None):
+    """Числа страницы конвейеров (stranica_konvejerov.pisat_schet пишет их при каждой сборке) → ({ключ: (моделей, всего, «годен … кодом N»)}, mtime)
+    или None, если файла нет или строка не разобрана. Один источник с тем, что видит владелец на странице."""
+    put = put or SCHET_STRANICY
+    try:
+        with open(put, encoding='utf-8') as f:
+            tekst = f.read()
+        stroki = re.findall(r'Из списка: (к\d+ [^<\n]+)</div>', tekst) or [x.strip() for x in tekst.splitlines() if x.strip()]
+        kogda = os.path.getmtime(put)
+    except OSError:
+        return None
+    out = {}
+    for x in stroki:
+        m = re.match(r'^к(\d+) (\d+)/(\d+) · (.+)$', x)
+        if not m:
+            return None
+        out['k' + m.group(1)] = (int(m.group(2)), int(m.group(3)), m.group(4))
+    return (out, kogda) if out else None
+
+
+def stroki_konvejerov(prev, now, reestr=None):
+    """«🏭 Конвейеры» (владелец TG 5652/5653): строка на конвейер — моделей N из списка (было M), стадия, кто, срок, потолок; ❗ срок вышел или N не растёт
+    два обхода подряд. prev — {ключ: [N прошлого обхода, N позапрошлого]} → (строки, то же с нынешними числами)."""
+    reestr = reestr or REESTR_KONV
+    try:
+        r = json.load(open(reestr, encoding='utf-8'))
+        with open(os.path.expanduser(r['spisok']), encoding='utf-8') as f:
+            spisok = {n for n in (_nomer_konv(x) for x in f) if n}
+        konv = r['konvejery']
+        zhdut = set()                               # напольное без размеров не делаем (владелец TG 5663): считаем отдельно
+        for put in r.get('zhdut_razmera') or []:
+            if os.path.exists(os.path.expanduser(put)):
+                with open(os.path.expanduser(put), encoding='utf-8') as f:
+                    zhdut |= {n for n in (_nomer_konv(x) for x in f) if n in spisok}
+    except Exception as e:
+        return [esc(f'❗ 🏭 Конвейеры: реестр не читается ({type(e).__name__}: {reestr})')], prev
+    try:
+        hesh, poschitano = schet_po_heshu(reestr)
+    except Exception as e:                           # не посчитали — чисел не выдумываем
+        return [esc(f'❗ 🏭 Конвейеры: счёт по хешу не прошёл ({type(e).__name__}: {str(e)[:100]}) — сколько моделей, неизвестно')], prev
+    kogda_schet = datetime.fromtimestamp(poschitano, now.tzinfo).strftime('%H:%M')
+    stranica = schet_stranicy()
+    if stranica:
+        kogda_str = datetime.fromtimestamp(stranica[1], now.tzinfo).strftime('%H:%M')
+        out, novoe = [esc(f'🏭 Конвейеры (числа страницы конвейеров, сборка {kogda_str}):')], {}
+        if now.timestamp() - stranica[1] > 3600:
+            out.append(esc(f'❗ 🏭 страница конвейеров не пересобиралась с {kogda_str} — числа могли устареть (проверить сторож stranica_konvejerov)'))
+    else:
+        out, novoe = [esc(f'🏭 Конвейеры (модель = файл, записанный в паспорте товара; счёт {kogda_schet}):')], {}
+        out.append(esc(f'❗ 🏭 нет чисел страницы ({SCHET_STRANICY}) — ниже свой счёт по файлам, со страницей может расходиться'))
+        if now.timestamp() - poschitano > 1800:
+            out.append(esc(f'❗ 🏭 свой счёт от {kogda_schet} — прошлый результат, свежий будет в следующем обходе'))
+    for k in konv:
+        try:
+            key = k['klyuch']
+            z = hesh[key]
+            iz_stranicy = stranica[0].get(key) if stranica else None
+            n = iz_stranicy[0] if iz_stranicy else len(z['modelej'] - zhdut)
+            vsego = iz_stranicy[1] if iz_stranicy else len(spisok)
+            metka = '#s' if iz_stranicy else '#h'
+            hvost = f' · готово {len(z["gotovo"] - zhdut)}'
+            if z.get('vosstanovleno'):
+                hvost += f' · из них запись восстановлена по журналу {len(z["vosstanovleno"] - zhdut)}'
+            if z.get('bez_razmera'):
+                hvost += f' · не гнали: нет размера {len(z["bez_razmera"])}'
+            if z['bez_zapisi'] - zhdut:
+                hvost += f' · файлы без записи (не в счёте) {len(z["bez_zapisi"] - zhdut)}'
+            if z['podmeneny'] - zhdut:
+                hvost += f' · ❗ файл изменён после записи {len(z["podmeneny"] - zhdut)}'
+            if iz_stranicy:                              # хвост — как на странице; от своего счёта оставляем только тревогу о подмене файла
+                podm = len(z['podmeneny'] - zhdut)
+                hvost = f' · {iz_stranicy[2]}' + (f' · ❗ файл изменён после записи {podm}' if podm else '')
+            bylo = list(prev.get(key + metka) or [])          # «было» — только из такого же счёта: числа страницы и свой счёт не сравниваются
+            novoe[key + metka] = [n] + bylo[:1]
+            stad = k.get('stadiya') or '?'
+            bedy = []
+            srok = 'срок не задан'
+            if k.get('srok'):
+                srok = f'срок {k["srok"]}'
+                kogda = datetime.fromisoformat(f'{k.get("den") or now.date().isoformat()}T{k["srok"]}').replace(tzinfo=now.tzinfo)
+                if now > kogda and stad != 'gotovo':
+                    bedy.append('срок вышел')
+            if stad != 'gotovo' and n < len(spisok - zhdut) and len(bylo) >= 2 and bylo[0] == n and bylo[1] == n:
+                bedy.append('число не растёт 2 обхода')
+            deneg = f' · потолок {k["potolok_dollary"]:g} долл.' if k.get('potolok_dollary') is not None else ' · потолок не задан'
+            bylo_s = f' (было {bylo[0]})' if bylo else ''
+            line = f'{k.get("nazvanie") or key}: моделей {n} из {vsego}{bylo_s}{hvost}{f" · ждут размера {len(zhdut)}" if zhdut else ""} · {STADII_KONV.get(stad, stad)} · {k.get("kto") or "никто не ведёт"} · {srok}{deneg}'
+            out.append(esc(('❗ ' if bedy else '• ') + line + (f' — {", ".join(bedy)}' if bedy else '')))
+        except Exception as e:                       # строка одного конвейера не должна ронять шаблон
+            out.append(esc(f'❗ {k.get("klyuch", "?")}: не посчитан ({type(e).__name__}: {str(e)[:60]})'))
+    s_mv, s_modelyu = doroga_mv(r.get('pasporta_mv'))
+    if s_mv and not s_modelyu:                       # «готов» — только когда по КАЖДОЙ дороге один настоящий товар дошёл до модели (TG 5465/5467)
+        out.append(esc(f'❗ дорога «несколько фото» (mv) оборвана: выбрана у {s_mv}, до готовой модели дошло 0'))
+    return out, novoe
+
+
+def istochniki(txt, zad_lines, now_ts):
+    """[(что, откуда, возраст мин | None)] — откуда взято каждое число шапки и сколько минут источнику."""
+    rows = []
+
+    def add(chto, path):
+        m = _mtime(path)
+        rows.append((chto, path.replace(os.path.expanduser('~'), '~'), None if m is None else (now_ts - m) / 60))
+    add('план %, задачи, «Сейчас», слова (plan-zadach)', PLAN)
+    add('общий % плана (plan-evidence)', os.path.expanduser('~/.cache/plan-evidence.json'))
+    add('прошлые %, «стоит» (obhod-shablon.json)', STATE)
+    add('рабочие и слова: ход конвейера (hod.txt)', HOD)
+    add('Пачка 75: страница конвейеров', os.environ.get('SCHET_STRANICY') or '/mnt/hdd/remlab-logs/T-20261212-konvejery/stranica/index.html')
+    rows.append(('нагрузка pakardev · Salad', '/proc · API Salad', 0.0))
+    return rows
+
+
+def sey_age_h(line, now):
+    """Часов с самой свежей даты «ДД.ММ ЧЧ:ММ» в строке задачи (по Лондону); дат нет — None."""
+    best = None
+    for d, mo, h, mi in DT_RE.findall(line or ''):
+        try:
+            t = datetime(now.year, int(mo), int(d), int(h), int(mi), tzinfo=now.tzinfo)
+        except ValueError:
+            continue
+        if (t - now).total_seconds() > SEY_VPERED_MIN * 60:
+            continue
+        best = t if best is None or t > best else best
+    return None if best is None else max(0.0, (now - best).total_seconds() / 3600)
+
+
+def stroki_ustarelo(txt, zad, lines, now):
+    """«⏱ устарело: что, сколько мин» — источники старше STALE_MIN и задачи, где «сейчас» старше STALE_SEY_H (владелец TG 5252)."""
+    out = []
+    for chto, _, age in istochniki(txt, lines, now.timestamp()):
+        if age is None:
+            out.append(f'{chto}: источника нет')
+        elif age > STALE_MIN:
+            out.append(f'{chto}: {age:.0f} мин')
+    for nom, pr, chto, sey in zad:
+        h = sey_age_h(lines.get(nom, '') + ' ' + (sey or ''), now)
+        if h is None:
+            out.append(f'{nom} «сейчас» без даты')
+        elif h > STALE_SEY_H:
+            out.append(f'{nom} «сейчас» от {h:.0f} ч назад')
+    return [esc('⏱ устарело: ' + ('; '.join(out) if out else 'нет — все источники свежее 15 мин, «сейчас» у задач свежее 2 ч'))]
+
+
+def main():
+    proba = '--proba' in sys.argv
+    txt = open(PLAN, encoding='utf-8').read()
+    pr_po = {}
+    lines_zad = {}
+    for m in re.finditer(r'^\**(П\d+\.\d+) · ([^·]+?) · (\d+) % — (.+)$', txt, re.M):
+        pr_po[m.group(1)] = int(m.group(3))
+        lines_zad[m.group(1)] = m.group(0)
+    ps = prosto(txt)
+    zad = [(nom, pr_po.get(nom), chto, sey) for nom, (chto, sey) in ps.items() if pr_po.get(nom, 0) < 100]
+    vne = [n for n, p in pr_po.items() if p < 100 and n not in ps]
+    try:
+        obshch = subprocess.run([os.path.expanduser('~/.local/bin/plan-procent')], capture_output=True,
+                                text=True, timeout=60).stdout.strip().splitlines()[-1]
+        obshch = int(re.match(r'\s*(\d+)', obshch).group(1))
+    except Exception:
+        obshch = None
+    try:
+        prev = json.load(open(STATE, encoding='utf-8'))
+    except Exception:
+        prev = {}
+    now = datetime.now(ZoneInfo('Europe/London'))
+    vremya = now.strftime('%H:%M')
+    # с какого момента % задачи не менялся: {П1.N: [pr, iso]}
+    s_old = prev.get('s', {})
+    s_new = {}
+    for nom, p in pr_po.items():
+        o = s_old.get(nom)
+        s_new[nom] = o if o and o[0] == p else [p, now.isoformat()]
+
+    def stoit_ch(nom):
+        return (now - datetime.fromisoformat(s_new[nom][1])).total_seconds() / 3600
+
+    pp = prev.get('obshch')
+    shapka = f'Обход {vremya} · план {obshch if obshch is not None else "?"} %'
+    if pp is not None and obshch is not None and pp != obshch:
+        shapka += f' (было {pp} % в {prev.get("vremya", "?")})'
+    sdv = sum(1 for z in zad if prev.get('zad', {}).get(z[0]) not in (None, z[1]))
+    out = ['*' + esc(shapka) + '*', esc(f'В работе {len(zad)} задач, сдвинулось с прошлого обхода {sdv}'), '',
+           '🧭 Решил: …', '🛠 Сделал: …',
+           esc('⚡ Скорость: Salad — … · рабочие — … · узкое место … · делаю …')]
+    out += stroki_nagruzki()      # сторож нагрузки (владелец TG 5237)
+    out += stroki_salad()         # машины Salad: чья, что делает, простаивает (владелец TG 5276)
+    out += stroki_taimery_arhiva()   # ночной/часовой/чистка архива логов включены, иначе ❗ (директор 14.12, защита от 13.12)
+    out += stroki_pachka()        # Пачка 75 — годные глазом со страницы конвейеров (14.12; не из старого файла, TG 5252)
+    out += stroki_peredelki()     # отклонённые есть, а переделка в пачке выключена — ❗ (директор 14.12)
+    konv_stroki, konv_new = stroki_konvejerov(prev.get('konv') or {}, now)   # 🏭 четыре конвейера из реестра (владелец TG 5652/5653)
+    out += konv_stroki
+    out += stroki_ustarelo(txt, zad, lines_zad, now)   # ⏱ источники старше 15 мин, «сейчас» старше 2 ч
+    stoyat = []
+    for nom, pr, chto, sey in zad:
+        h = stoit_ch(nom)
+        prich = []
+        if h >= STOIT_CH:
+            prich.append(f'{pr} % уже {h:.0f} ч')
+        if ZHDET.search(sey or ''):
+            prich.append('в «сейчас» — ждёт/стоит')
+        if prich:
+            stoyat.append(f'• {kratko(chto)} — {", ".join(prich)}: причина … → толкаю …')
+    if stoyat:
+        out.append(esc('🧱 Стоит (проверяю каждый обход):'))
+        out += [esc(s) for s in stoyat]
+    out += ['', '*В работе*']
+    for nom, pr, chto, sey in zad:
+        was = prev.get('zad', {}).get(nom)
+        dop = f' (было {was})' if was is not None and pr is not None and was != pr else ''
+        pr_s = f'{pr} %' if pr is not None else '? %'
+        out.append(esc(f'• {pr_s}{dop} — {chto}' + (f' Сейчас: {sey}' if sey else '')))
+    if not zad:
+        out.append(esc('• (раздел «Сводка владельцу — простыми словами» в plan-zadach пуст — заполнить)'))
+    print('\n'.join(out))
+    print('‹директору› источники чисел шапки: ' + ' | '.join(f'{c} ← {p} — {"нет" if a is None else f"{a:.0f} мин"}' for c, p, a in istochniki(txt, lines_zad, now.timestamp())))
+    if vne:
+        print('‹директору, владельцу не слать› не в сводке (пауза/ждёт?): ' + ', '.join(vne))
+        zastr = [f'{n} {stoit_ch(n):.0f} ч' for n in vne if stoit_ch(n) >= STOIT_CH]
+        if zastr:
+            print('‹директору› вне сводки без сдвига ≥ %d ч — точно пауза? кто толкает?: %s' % (STOIT_CH, ', '.join(zastr)))
+    if not proba:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        json.dump({'obshch': obshch, 'vremya': vremya, 'zad': {z[0]: z[1] for z in zad}, 's': s_new, 'konv': konv_new},
+                  open(STATE, 'w', encoding='utf-8'), ensure_ascii=False)
+
+
+if __name__ == '__main__':
+    main()
