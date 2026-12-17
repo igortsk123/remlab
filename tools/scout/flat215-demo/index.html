@@ -2725,8 +2725,8 @@ function trObustroit(box){
 function trEtazhiPanel(){
   if(trKakEtazhi())document.body.classList.add('tr-kak-etazhi');
   if(!trKakEtazhi()||!window.__pgPanel||!document.querySelector('#flatRooms svg'))return;
-  const m=trEditable()?trSrcNow():'none'; if(m!=='none')trSrcLoad();
-  window.__pgPanel(m!=='none'&&TR_SRC.mode===m?TR_SRC.url:'', m!=='none', m!=='none'?trSrcNote():'');
+  const m=trEditable()?trSrcNow():'none'; if(m!=='none'){ trSrcLoad(); trFullLoad(); }
+  window.__pgPanel(m!=='none'?trSheetUrl(m):'', m!=='none', m!=='none'?trSrcNote():'');
 }
 const TRB_KEY='tr-rebuild';
 function trSave(v){ try{ if(v)sessionStorage.setItem(TRB_KEY,JSON.stringify(v)); else sessionStorage.removeItem(TRB_KEY); }catch(e){} }
@@ -5579,6 +5579,16 @@ function flatPlan(){
 const TR_SRC={url:null, mode:null, fail:{}, busy:false, view:'3d'};      // mode — что лежит в url ('crop'|'sheet'); fail — что не открылось
 const trSrcNow=()=>trSrcMode((D.trial||{}).source, tredLim(window), TR_SRC.fail);
 const trSrcUrl=f=>'source'+(f?'/file':'')+'?k='+encodeURIComponent(trKey());
+// «Исходный лист» (колонка и на весь экран) — ЦЕЛЫЙ загруженный файл, не вырез по этажу (владелец TG 6822–6827): для не-PDF грузим `source/file`;
+// вырез (`TR_SRC`) нужен только для наложения на план при правке. PDF целой картинкой не открыть — там остаётся превью; файл не открылся — тоже превью.
+const TR_FULL={url:null, busy:false, fail:false};
+function trFullLoad(){
+  const S=(D.trial||{}).source; if(!S||S.pdf||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return; TR_FULL.busy=true;
+  fetch(trSrcUrl(true)).then(r=>r.ok?r.blob():Promise.reject(r.status))
+    .then(b=>new Promise((ok,no)=>{const u=URL.createObjectURL(b), i=new Image(); i.onload=()=>ok(u); i.onerror=()=>{URL.revokeObjectURL(u); no('img');}; i.src=u;}))
+    .then(u=>{TR_FULL.url=u;}).catch(()=>{TR_FULL.fail=true;}).finally(()=>{TR_FULL.busy=false; flatPlan();});
+}
+function trSheetUrl(m){ const S=(D.trial||{}).source||{}; if(!S.pdf)return TR_FULL.url||(TR_FULL.fail?trSrcUrl(true):''); return TR_SRC.mode===m?TR_SRC.url:''; }
 function trSrcLoad(){
   const m=trSrcNow(), min=tredLim(window).source_min_px;
   if(m==='none'||TR_SRC.busy||(TR_SRC.url&&TR_SRC.mode===m))return; TR_SRC.busy=true;

@@ -19,14 +19,14 @@ function page(e: Env) {
   let loads = 0;
   const win = { ...(e.embed ? { __EMBED: {} } : {}), __TOUR_EKRAN: { try_kak_etazhi: e.vkl ?? true }, ...(e.panel === false ? {} : { __pgPanel: (...a: unknown[]) => calls.push(a) }) };
   const api = new Function("window", "document", "TRIAL", "trJobId", "trEditable", "trSrcNow", "trSrcLoad", "trSrcNote", "TR_SRC", "TCF", "tcfCount", "D",
-    "trAwaiting", "trCanFurnish", "trRebuilding", "TR_EN", "trRoom", "escHtml",
+    "trAwaiting", "trCanFurnish", "trRebuilding", "TR_EN", "trRoom", "escHtml", "trFullLoad", "trSheetUrl",
     `${gates}\nreturn {trKakEtazhi, trPodtverdit, trObustroit, trEtazhiPanel};`)(
     win, { querySelector: () => (e.svg === false ? null : {}), body: { classList: { add: (c: string) => body.push(c) } } },
     () => e.trial !== false, () => e.job ?? "j".repeat(22), () => e.key !== false,
     () => e.mode ?? "sheet", () => { loads++; }, () => "Показана первая страница из 3", { url: e.url ?? "", mode: e.url ? (e.mode ?? "sheet") : null },
     { st: e.st ?? "idle" }, () => e.drafts ?? 0, { trial: { furniture: e.furniture ?? "ready" } },
     () => e.wait ?? [], () => e.canFurnish !== false, (id: string) => id === e.rebuilding, () => e.en === true,
-    (id: string) => ({ titleRu: id === "r1" ? "Спальня <1>" : "Гостиная", titleEn: "Bedroom" }), (x: string) => x.replace(/</g, "&lt;").replace(/>/g, "&gt;")) as {
+    (id: string) => ({ titleRu: id === "r1" ? "Спальня <1>" : "Гостиная", titleEn: "Bedroom" }), (x: string) => x.replace(/</g, "&lt;").replace(/>/g, "&gt;"), () => {}, () => e.url ?? "") as {
       trKakEtazhi(): boolean; trPodtverdit(): boolean; trObustroit(box: unknown): void; trEtazhiPanel(): void };
   const box = { insertAdjacentHTML: (_: string, h: string) => added.push(h) };
   return { api, calls, body, added, box, loads: () => loads };
@@ -129,6 +129,25 @@ describe("панель «Исходный лист | Планировка»", ()
     bez.api.trEtazhiPanel();
     expect(bez.calls).toEqual([["", false, ""]]);
     expect(bez.loads()).toBe(0);
+  });
+  it("«Исходный лист» — ЦЕЛЫЙ файл (`source/file`), не вырез по этажу; вырез — только когда файл не открыть (PDF, ошибка) (владелец TG 6822–6827)", () => {
+    const src = cut("const TR_FULL=", "function trSrcLoad(){");
+    expect(src).toContain("trSrcUrl(true)");
+    expect(src).toContain("if(!S||S.pdf||TR_FULL.url||TR_FULL.busy||TR_FULL.fail)return;");
+    const run = (S: { pdf?: boolean }, full: { url: string | null; fail: boolean }, crop: { url: string | null; mode: string | null }) => {
+      const o = new Function("D", "TR_SRC", "trSrcUrl", "trKey", "flatPlan", "fetch", "Image", "URL", `${src}\nreturn {f: trSheetUrl, F: TR_FULL};`)(
+        { trial: { source: S } }, crop, () => "file-url", () => "k", () => {}, () => new Promise(() => {}), class {}, {}) as { f: (m: string) => string; F: { url: string | null; fail: boolean } };
+      Object.assign(o.F, full); return o.f;
+    };
+    // картинка: целый файл есть → он; ещё грузится → пусто (заглушка), а НЕ вырез
+    expect(run({}, { url: "blob:full", fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:full");
+    expect(run({}, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("");
+    // целый файл не открылся через fetch — картинке всё равно отдаём файл, а не вырез
+    expect(run({}, { url: null, fail: true }, { url: "blob:crop", mode: "crop" })("crop")).toBe("file-url");
+    // PDF: целого растра нет — превью
+    expect(run({ pdf: true }, { url: null, fail: false }, { url: "blob:crop", mode: "crop" })("crop")).toBe("blob:crop");
+    expect(html).toContain("if(m!=='none'){ trSrcLoad(); trFullLoad(); }");
+    expect(html).toContain("window.__pgPanel(m!=='none'?trSheetUrl(m):'', m!=='none', m!=='none'?trSrcNote():'');");
   });
   it("выключатель снят, блока листалки нет или плана нет — ничего не делает", () => {
     for (const e of [{ vkl: false }, { panel: false }, { svg: false }] as Env[]) {
