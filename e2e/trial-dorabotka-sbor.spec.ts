@@ -436,3 +436,76 @@ for (const pr of STENA_PROFILES) {
     await ctx.close();
   });
 }
+
+// Полоса правки (n28): «+ Стена» (рисование, data-tr-nw) и «Двигать стену» (data-tr-add="wall", troWallStart) рядом, обе видны, не наезжают; каждая делает своё
+for (const pr of STENA_PROFILES) {
+  test(`К12 · полоса правки · ${pr.tag}: «+ Стена» рисует, «Двигать стену» двигает, кнопки не наезжают (RU)`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request, S4);
+    await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    await page.locator('[data-z44-tab="m"]').click();
+    const nw = page.locator("[data-tr-nw]"), mv = page.locator('[data-tr-add="wall"]');
+    await nw.scrollIntoViewIfNeeded();
+    await expect(nw).toBeVisible();
+    await expect(mv).toBeVisible();
+    await expect(nw).toContainText("+ Стена");
+    await expect(mv).toContainText("Двигать стену");
+    const boxes = await page.locator(".tr-ob .rw button").evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: (b.textContent || "").trim(), l: r.left, r: r.right, tp: r.top, bt: r.bottom }; }));
+    expect(boxes.length).toBeGreaterThan(3);
+    for (let i = 0; i < boxes.length; i++) {
+      expect(boxes[i]!.l, boxes[i]!.t).toBeGreaterThanOrEqual(0);
+      expect(boxes[i]!.r, boxes[i]!.t).toBeLessThanOrEqual(pr.viewport.width);
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!, b = boxes[j]!;
+        const overlap = a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.tp < b.bt - 0.5 && b.tp < a.bt - 0.5;
+        expect(overlap, `${a.t} ∩ ${b.t}`).toBe(false);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const shot = async (name: string) => {
+      const dir = process.env.TRY_SNIMKI;
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `k12-polosa-${name}-${pr.tag}.png`) });
+    };
+    await shot("1-obe");
+
+    // «Двигать стену»: нажали кнопку, щёлкнули по куску стены y=100, тянем точку посередине поперёк
+    await mv.click();
+    await expect(mv).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
+    const sel = await sheetPx(page, 300, 100);
+    await page.mouse.click(sel.x, sel.y);
+    const w0 = (await wallState(page))!;
+    expect([w0.axis, w0.pos, w0.delta]).toEqual(["y", 100, 0]);
+    const wm = await gl<number[]>(page, "troWallMid(TRO.wall,0)");
+    const mid = await sheetPx(page, wm[0]!, wm[1]!);
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.down();
+    const to = await sheetPx(page, wm[0]!, wm[1]! - 50);
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    expect(((await wallState(page))!).delta).toBe(-50);
+    await expect(page.locator("[data-tr-op-info]").first()).toContainText("−50 см");
+    await shot("2-dvigat");
+    await page.mouse.up();
+
+    // «+ Стена»: режим рисования, подсказка «Нажмите там, где начинается стена.»; «Двигать» выключен
+    await nw.scrollIntoViewIfNeeded();
+    await nw.click();
+    await expect(nw).toHaveAttribute("aria-pressed", "true");
+    await expect(mv).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
+    await expect(page.locator("[data-tr-op-info]").first()).toContainText("Нажмите там, где начинается стена.");
+    const da = await sheetPx(page, 330, 160), db = await sheetPx(page, 330, 60);
+    await page.mouse.move(da.x, da.y);
+    await page.mouse.down();
+    await page.mouse.move(db.x, db.y, { steps: 8 });
+    expect(await gl<string>(page, "TRO.nw&&TRO.nw.axis")).toBe("y");
+    await shot("3-risovat");
+    await page.mouse.up();
+    await ctx.close();
+  });
+}
