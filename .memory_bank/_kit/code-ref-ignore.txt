@@ -48,3 +48,6 @@ tools/scout/style-scores.json
 .claude/worktrees/
 .claude/tmp-chk/
 tools/scout/imgcache/
+# Убраны кодом в Z26 (р3, bf8ee0a4c, 17.12) — ADR-тексты дословные, ссылки исторические:
+tools/floorplan/try_proverka_gpt.py
+tools/scout/rules/try-proverka-gpt.json

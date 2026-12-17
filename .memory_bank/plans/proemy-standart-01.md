@@ -3,8 +3,10 @@ title: "Проёмы под российский стандарт кодом —
 tier: 2
 topic: proemy-standart
 scope: /try — ширина и высота окон и дверей под РФ-ряд кодом после подтяжки
-status: in_progress
-updated: 2026-12-02
+status: partial
+pause_reason: "шаг 1 сделан выключенным; мерка и шаг 2 отложены — фокус ночи 16→17.12 на к5 и экранах /try (директор algor)"
+resume_trigger: "слово владельца по проёмам или свободный рабочий после к5-100"
+updated: 2026-12-17
 importance: high
 source: manual
 ---

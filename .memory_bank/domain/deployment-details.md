@@ -3,7 +3,7 @@ tier: 2
 topic: deployment-details
 scope: Деплой exit-fi — подробности конвейера, сторожа, история правок сервера
 tier1: "../deployment.md"
-updated: 2026-11-21
+updated: 2026-12-17
 importance: med
 source: manual
 last_verified: 2026-12-01
@@ -379,3 +379,10 @@ DEV `GET /credits` через туннель (снаружи `/api/draft/credits
 - Включить: один раз `git -C ~/igor/remlab worktree add --detach ~/remlab-wt/stranica origin/main`, юнит скопировать в `~/.config/systemd/user/`, `systemctl --user daemon-reload && systemctl --user enable --now remlab-stranica-konvejerov`. Выключить: `systemctl --user disable --now remlab-stranica-konvejerov`. Журнал — `journalctl --user -u remlab-stranica-konvejerov`.
 - Код и `konvejery.json` служба берёт из `origin/main` только при своём запуске (раз в сутки, `--chasov 24`): правка `stranica_konvejerov.py` или `konvejery.json` → push → `systemctl --user restart remlab-stranica-konvejerov`, иначе новый конвейер/строка `itogi` появится до суток спустя.
 - **Перезапуск прерывает идущую сборку страницы** (под нагрузкой она идёт 10+ мин, 15.12): перезапускать, только когда сборки нет — `journalctl --user -u remlab-stranica-konvejerov`, последняя строка «оригинал фото…» = сборка идёт. Служба заменила ручной сторож (`storozh.py`, умирал в 23:00).
+
+## Страницы `/test/` — защита от пропажи (16.12, ADR-0568, урок 1373)
+- `/opt/remlab/test/DERZHAT.txt` (публично `https://remont-lab.online/test/DERZHAT.txt`) — имена папок страниц, ссылки на которые ушли владельцу (19 на 16.12: `etazhi-sotnya-a5`, `a6`, `etazhi-kuski-100`, `etazhi-desyatka-v13`, `e069-kuski`, `try-pokaz`, `try-klassifajdy`, `c75`, `c75n`, `mesh-pilot10`, `mesh-quarantine`, `mesh-audit`, `layout10`, `book`, `status`, `share`, `set-changes`, `rt`, `pipeline`; позже добавлена `etazhi-v16-desyatka`). Новая страница, ссылка которой ушла владельцу, — сразу в список.
+- `/opt/remlab/scripts/disk-watchdog.sh`: раз в час сверяет список и шлёт тревогу в Telegram, если страница пропала (не чаще раза в 6 ч); копия до правки — `disk-watchdog.sh.do-derzhat`.
+- Убрать страницу из `test/` можно только `/opt/remlab/scripts/test-udalit.sh <имя>`: откажет, если имя в `DERZHAT.txt` (rc=3), на несуществующую папку и путь `../` (rc=2); остальное переносит в `/opt/remlab/test-korzina/`, не стирает.
+- Выложить страницу: `tools/publish-test-dir.sh <имя> listalka` (не перезаписывает существующее имя); вернуть сотню — `~/remlab-logs/T-20261210-a5-try/vylozhit-a5.sh` (только добавляет, без `--delete`). Не вернули: `sotnya-a4`, `v8`, `a5-12-v12`.
+- CI: образы pgvector и python — с `mirror.gcr.io` (Docker Hub `toomanyrequests`, 16.12; `ci.yml`, `infra/draft/Dockerfile`).
