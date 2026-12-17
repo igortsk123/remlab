@@ -6,7 +6,8 @@ import postgres from "postgres";
 import { trialDorabotkaIn, trialDorabotkaDeloIn } from "../contracts/trial-dorabotka";
 import { TRIAL_DB, TRIAL_DORABOTKA_BASE, TRIAL_DORABOTKA_DEMO, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "./trial-env";
 
-// Z44 К7 «Поправить рамкой»: таб «Автоматом» на НАСТОЯЩЕЙ странице тура (`tools/scout/flat215-demo/index.html`, свой сервер с `TRIAL_DORABOTKA=1`, ключ агента `k`).
+// Z44 К7 + К7б «Поправить рамкой» («не жду»: после отправки сразу обычный экран с плашкой, готовый план подменяется сам, метка «Скорректированная планировка»):
+// таб «Автоматом» на НАСТОЯЩЕЙ странице тура (`tools/scout/flat215-demo/index.html`, свой сервер с `TRIAL_DORABOTKA=1`, ключ агента `k`).
 // Ручка `/api/trial/<id>/dorabotka` и поле `dorabotka` в статусе правок подменены (REMLAB_FAKE_AI=1; воркер правок — отдельный кусок): тело запроса проверяется
 // схемой К0, ответы — по сценарию теста. Комментария у правки нет (владелец, TG 6550). Случаи: одна рамка, две, весь план, сбой, «Вернуть», предел (третья попытка отказана), «Принять».
 // Снимки 1280×800 и 375×667 — при заданной TRY_SNIMKI (папка). Ключ в кадры не попадает (адресной строки в кадре нет). Без TEST_DATABASE_URL — пропуск.
@@ -86,12 +87,24 @@ async function ready(page: Page, request: APIRequestContext): Promise<{ id: stri
 }
 
 type Sost = "net" | "ochered" | "idet" | "gotovo" | "sboj";
-/** Подменённая ручка правки: что пришло, в каком состоянии «правка» и сколько осталось. */
-type Stub = { sost: Sost; ostalos: number; asks: Record<string, unknown>[]; decisions: Record<string, unknown>[]; refuse: string | null; slow: number };
-const newStub = (): Stub => ({ sost: "net", ostalos: 2, asks: [], decisions: [], refuse: null, slow: 0 });
-const status = (s: Stub) => ({ ostalos: s.ostalos, sostoyanie: s.sost, versiya: 1 });
+/** Подменённая ручка правки: что пришло, в каком состоянии «правка», сколько осталось и какая версия тура «на сервере» (страница получает её при загрузке). */
+type Stub = { sost: Sost; ostalos: number; asks: Record<string, unknown>[]; decisions: Record<string, unknown>[]; refuse: string | null; ver: number | null; base: number | null };
+const newStub = (): Stub => ({ sost: "net", ostalos: 2, asks: [], decisions: [], refuse: null, ver: null, base: null });
+const status = (s: Stub) => ({ ostalos: s.ostalos, sostoyanie: s.sost, versiya: s.ver ?? 1 });
+/** Правка готова: на сервере новая версия тура, страница увидит её после перезагрузки. */
+const finish = (s: Stub) => { s.ver = (s.base ?? 1) + 1; s.sost = "gotovo"; };
 
 async function stubApi(page: Page, s: Stub) {
+  // версию тура страница получает в HTML: после «готово» отдаём ту, что «на сервере» (настоящий воркер правок — отдельный кусок)
+  await page.route(/\/try\/[^/]+\/tour\/?(\?|$)/, async (route: Route) => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const r = await route.fetch();
+    let html = await r.text();
+    const m = /window\.__TOUR_VER=(\d+)/.exec(html);
+    if (m) { s.base ??= Number(m[1]); s.ver ??= s.base; html = html.replace(m[0], `window.__TOUR_VER=${s.ver}`); }
+    const headers = { ...r.headers() }; delete headers["content-length"]; delete headers["content-encoding"];
+    await route.fulfill({ status: r.status(), headers, body: html });
+  });
   await page.route("**/api/trial/*/dorabotka", async (route: Route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -99,6 +112,8 @@ async function stubApi(page: Page, s: Stub) {
     if ("delo" in body) {
       expect(trialDorabotkaDeloIn.safeParse(body).success, JSON.stringify(body)).toBe(true);
       s.decisions.push(body);
+      if (body.delo === "vernut") s.ver = s.base;
+      if (body.delo === "otmenit") s.ostalos = Math.min(2, s.ostalos + 1);
       s.sost = "net";
       return json(200, { ok: true, repeated: false, nomer: 1, dorabotka: status(s) });
     }
@@ -131,6 +146,7 @@ async function openTour(page: Page, id: string, k: string, lang = "ru") {
   }
 }
 const EDIT_OPEN = 'button[data-tr-op="open"]';
+const NOTE = "[data-z44r-note]";
 async function toAuto(page: Page) {
   await page.locator(EDIT_OPEN).click();
   await page.locator('[data-z44-tab="a"]').click();
@@ -153,6 +169,13 @@ async function drawFrame(page: Page, a: [number, number], b: [number, number]) {
   await page.mouse.up();
 }
 const frames = (page: Page) => page.locator("[data-z44r-layer] rect[data-z44r-frame]");
+/** Нарисовать рамку и отправить: страница сразу уходит из рисования на обычный экран проверки. */
+async function sendOne(page: Page) {
+  await toAuto(page);
+  await drawFrame(page, [0.25, 0.25], [0.55, 0.55]);
+  await page.locator('[data-z44r="send"]').click();
+  await expect(page.locator(`${NOTE}[data-z44r-note="wait"]`)).toBeVisible();
+}
 
 async function snap(page: Page, name: string) {
   const dir = process.env.TRY_SNIMKI;
@@ -161,9 +184,10 @@ async function snap(page: Page, name: string) {
   const keep = page.viewportSize()!;
   for (const v of VIEWS) {
     await page.setViewportSize({ width: v.width, height: v.height });
-    await page.evaluate(() => {   // низ блока рамок — у нижнего края кадра: схема и панель под ней (ожидание, «Принять», счётчик) видны вместе
-      const h = document.querySelector("[data-z44-host]") as HTMLElement | null;
-      if (h) window.scrollBy(0, h.getBoundingClientRect().bottom - window.innerHeight + 16); else window.scrollTo(0, 0);
+    await page.evaluate(() => {   // плашка стоит над схемой, ниже — сама схема: показываем верх блока плана
+      const n = document.querySelector("[data-z44r-note]") as HTMLElement | null;
+      const h = (n || document.querySelector("[data-z44-host]")) as HTMLElement | null;
+      if (h) window.scrollBy(0, h.getBoundingClientRect().top - 90); else window.scrollTo(0, 0);
     });
     await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(dir, `${name}-${v.tag}.png`) });
@@ -172,52 +196,105 @@ async function snap(page: Page, name: string) {
 }
 
 let job: { id: string; k: string };
-test("готовое задание с планом открывается; до правки есть «Редактировать», рамок нет", async ({ page, request }) => {
+test("готовое задание с планом открывается; до правки есть «Редактировать», рамок и плашки нет", async ({ page, request }) => {
   job = await ready(page, request);
   await stubApi(page, newStub());
   await openTour(page, job.id, job.k);
   await expect(page.locator(EDIT_OPEN)).toBeVisible();
   await expect(page.locator("[data-z44r-root]")).toHaveCount(0);
-  await snap(page, "k6-do-pravki");
+  await expect(page.locator(NOTE)).toHaveCount(0);
+  await snap(page, "k7b-do-pravki");
 });
 
-test("рамка рисуется мышью, у неё номер и ×; тело запроса — по К0; ожидание «Исправляем · 3–8 мин»; «Принять»", async ({ page }) => {
+test("не жду: отправил → сразу обычный экран с плашкой «Исправляем · 3–8 мин»; листаю (уход и возврат) → готово → план сам обновился, метка «Скорректированная планировка»", async ({ page }) => {
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
-  await page.locator(EDIT_OPEN).click();
-  await snap(page, "k6-vruchnuyu");
-  await page.locator('[data-z44-tab="a"]').click();
-  await expect(page.locator('[data-z44r-root="draw"]')).toBeVisible();
-  await expect(page.locator('[data-z44r="send"]')).toBeDisabled();
-  await snap(page, "k6-avtomatom");
+  await toAuto(page);
   await drawFrame(page, [0.25, 0.25], [0.55, 0.55]);
   await expect(frames(page)).toHaveCount(1);
-  await expect(page.locator('[data-z44r-chip="1"]')).toBeVisible();
-  await expect(page.locator('[data-z44r="send"]')).toBeEnabled();
-  await snap(page, "ramka-odna");
-  await expect(page.locator("[data-z44r-meter]")).toContainText("2 из 2");
   await page.locator('[data-z44r="send"]').click();
-  await expect(page.locator("[data-z44r-wait]")).toContainText("Исправляем · 3–8 мин");
-  await expect(page.locator("[data-z44r-wait]")).toContainText("Страницу можно закрыть");
-  await expect(page.locator("[data-z44r-root=wait] button")).toHaveCount(0);   // системе ничего отвечать не нужно
-  await expect(page.locator("[data-z44r-meter]")).toContainText("1 из 2");
+  // сразу: рисования нет, рамок нет, экран не заблокирован, малая плашка со ссылкой «Отменить»
+  const note = page.locator(`${NOTE}[data-z44r-note="wait"]`);
+  await expect(note).toContainText("Исправляем · 3–8 мин");
+  await expect(note.locator('button[data-z44r="stop"]')).toHaveText("Отменить");
+  await expect(page.locator("[data-z44r-root]")).toHaveCount(0);
+  await expect(frames(page)).toHaveCount(0);
+  await expect(page.locator(EDIT_OPEN)).toBeVisible();                       // обычный экран проверки: «Редактировать» снова на месте
   expect(s.asks).toHaveLength(1);
-  const ask = s.asks[0] as { oblasti: { n: number; oblast_m: { x1: number; x2: number } }[]; k: string };
+  const ask = s.asks[0] as { oblasti: { n: number; oblast_m: { x1: number; x2: number } }[]; k: string; baza: number };
   expect(ask.oblasti).toHaveLength(1);
   expect(ask.oblasti[0]!.oblast_m.x2).toBeGreaterThan(ask.oblasti[0]!.oblast_m.x1);
   expect(ask.k).toBe(job.k);
-  await snap(page, "ozhidanie");
-  s.sost = "gotovo";                                                     // правка готова: статус — из опроса правок
-  await expect(page.locator("[data-z44r-view]")).toBeVisible({ timeout: 15_000 });
+  expect(ask.baza).toBe(s.base);
+  await snap(page, "k7b-ispravlyaem");
+  // пока правка идёт, «Выделить рамкой» неактивна, счётчик — «Осталось 1 из 2»
+  await page.locator(EDIT_OPEN).click();
+  await page.locator('[data-z44-tab="a"]').click();
+  await expect(page.locator('[data-z44r="draw"]')).toBeDisabled();
+  await expect(page.locator('[data-z44r-err="busytab"]')).toContainText("ещё идёт");
+  await expect(page.locator("[data-z44r-meter]")).toContainText("1 из 2");
+  await snap(page, "k7b-ramka-zanyata");
+  // листаю на другой лист и возвращаюсь: плашка на месте, ожидания нет
+  await page.goto("about:blank");
+  await page.goBack();
+  await expect(page.locator(NOTE)).toContainText("Исправляем · 3–8 мин", { timeout: 20_000 });
+  // правка готова: страница сама подменяет план (перезагрузка за новой версией) и ставит метку; «Было | Стало» по умолчанию нет
+  await page.evaluate(() => { (window as unknown as { __k7b: number }).__k7b = 1; });
+  finish(s);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __k7b?: number }).__k7b ?? 0).catch(() => 0), { timeout: 25_000 }).toBe(0);   // страница перезагрузилась
+  const label = page.locator(`${NOTE}[data-z44r-note="label"]`);
+  await expect(label).toContainText("Скорректированная планировка", { timeout: 20_000 });
+  await expect(page.locator("[data-z44r-view]")).toHaveCount(0);
+  await expect(page.locator('[data-z44r="ok"]')).toHaveCount(0);              // отдельной «Принять» нет
+  await expect(label.locator('button[data-z44r="cmp"]')).toHaveText("Сравнить");
+  await snap(page, "k7b-gotovo-metka");
+  // метка не пропадает от перезагрузки
+  await page.reload();
+  await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toContainText("Скорректированная планировка", { timeout: 20_000 });
+  await expect(page.locator("[data-z44r-meter]")).toHaveCount(0);             // счётчик — в режиме «Поправить рамкой»
+  // «Сравнить» → «Было | Стало»
+  await page.locator('[data-z44r="cmp"]').click();
   await expect(page.locator("[data-z44r-view]")).toContainText("Было");
   await expect(page.locator("[data-z44r-view]")).toContainText("Стало");
   await expect(page.locator("[data-z44r-view] svg")).toHaveCount(2);
-  await snap(page, "bylo-stalo");
-  await page.locator('[data-z44r="ok"]').click();
+  await snap(page, "k7b-bylo-stalo");
+  await page.locator('[data-z44r="closecmp"]').click();
+  await expect(page.locator("[data-z44r-view]")).toHaveCount(0);
+  expect(s.decisions).toHaveLength(0);                                        // сами «принять» не шлём — К4 принимает при следующей правке
+});
+
+test("«Вернуть» из «Сравнить»: запрос vernut, метка снимается, страница снова на прежней версии", async ({ page }) => {
+  const s = newStub();
+  await stubApi(page, s);
+  await openTour(page, job.id, job.k);
+  await sendOne(page);
+  finish(s);
+  await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toBeVisible({ timeout: 30_000 });
+  await page.locator('[data-z44r="cmp"]').click();
+  await page.locator('[data-z44r="rev"]').click();
   await expect.poll(() => s.decisions.length).toBe(1);
-  expect(s.decisions[0]).toMatchObject({ delo: "prinyat", k: job.k });
+  expect(s.decisions[0]).toMatchObject({ delo: "vernut", k: job.k });
   expect((s.decisions[0] as { request_id: string }).request_id).toBe((s.asks[0] as { request_id: string }).request_id);
+  await page.waitForLoadState("load");
+  await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(NOTE)).toHaveCount(0);
+});
+
+test("«Отменить» в очереди: запрос otmenit, плашка уходит, правка возвращается", async ({ page }) => {
+  const s = newStub();
+  await stubApi(page, s);
+  await openTour(page, job.id, job.k);
+  await sendOne(page);
+  expect(s.ostalos).toBe(1);
+  await page.locator('button[data-z44r="stop"]').click();
+  await expect.poll(() => s.decisions.length).toBe(1);
+  expect(s.decisions[0]).toMatchObject({ delo: "otmenit" });
+  await expect(page.locator(NOTE)).toHaveCount(0);
+  await page.locator(EDIT_OPEN).click();
+  await page.locator('[data-z44-tab="a"]').click();
+  await expect(page.locator('[data-z44r="draw"]')).toBeEnabled();
+  await expect(page.locator("[data-z44r-meter]")).toContainText("2 из 2");
 });
 
 test("две рамки с номерами; × убирает рамку, номер второй держится; «Отправить на исправление» без рамок выключена", async ({ page }) => {
@@ -240,7 +317,7 @@ test("две рамки с номерами; × убирает рамку, но�
   await drawFrame(page, [0.1, 0.1], [0.35, 0.4]);
   await drawFrame(page, [0.55, 0.5], [0.9, 0.85]);
   await page.locator('[data-z44r="send"]').click();
-  await expect(page.locator("[data-z44r-wait]")).toBeVisible();
+  await expect(page.locator(`${NOTE}[data-z44r-note="wait"]`)).toBeVisible();
   const ask = s.asks[0] as { oblasti: { n: number }[] };
   expect(ask.oblasti.map((o) => o.n)).toEqual([1, 2]);
 });
@@ -258,7 +335,7 @@ test("не больше пяти рамок: шестая не рисуется,
   await snap(page, "ramok-pyat");
 });
 
-test("«Весь план»: одна область ves_plan", async ({ page }) => {
+test("«Весь план»: одна область ves_plan, после отправки — плашка", async ({ page }) => {
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
@@ -268,25 +345,46 @@ test("«Весь план»: одна область ves_plan", async ({ page })
   await expect(page.locator('[data-z44r-chip="all"]')).toBeVisible();
   await snap(page, "ves-plan");
   await page.locator('[data-z44r="send"]').click();                       // комментарий не писали
-  await expect(page.locator("[data-z44r-wait]")).toBeVisible();
+  await expect(page.locator(`${NOTE}[data-z44r-note="wait"]`)).toBeVisible();
   expect(s.asks[0]).toMatchObject({ oblasti: [{ n: 1, uroven: null, oblast_m: "ves_plan" }] });
   expect(s.asks[0]).not.toHaveProperty("tekst");
 });
 
-test("сбой: понятная причина по-русски, план прежний, «Выделить заново» ведёт к рамкам", async ({ page }) => {
+test("сбой: «Не получилось — правка не потрачена. Можно попробовать ещё раз», «Закрыть» убирает плашку, снова можно рисовать", async ({ page }) => {
   const s = newStub();
+  await stubApi(page, s);
+  await openTour(page, job.id, job.k);
+  await sendOne(page);
+  s.sost = "sboj"; s.ostalos = 2;                                           // сбой правку не тратит
+  const note = page.locator(`${NOTE}[data-z44r-note="sboj"]`);
+  await expect(note).toContainText("Не получилось — правка не потрачена. Можно попробовать ещё раз", { timeout: 20_000 });
+  await expect(note).not.toContainText(/sboj|failed|error/i);
+  await snap(page, "k7b-sboj");
+  await note.locator('button[data-z44r="hide"]').click();
+  await expect(page.locator(NOTE)).toHaveCount(0);
+  await page.locator(EDIT_OPEN).click();
+  await page.locator('[data-z44-tab="a"]').click();
+  await expect(page.locator('[data-z44r="draw"]')).toBeEnabled();
+});
+
+test("очередь: «В очереди · …» — не ошибка (отказ pozzhe и долгое ожидание), правка не потрачена", async ({ page }) => {
+  const s = newStub();
+  s.refuse = "pozzhe";
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
   await toAuto(page);
   await drawFrame(page, [0.25, 0.25], [0.55, 0.55]);
   await page.locator('[data-z44r="send"]').click();
-  await expect(page.locator("[data-z44r-wait]")).toBeVisible();
-  s.sost = "sboj";
-  await expect(page.locator('[data-z44r-err="failed"]')).toContainText("Не получилось исправить: план остался прежним.", { timeout: 15_000 });
-  await expect(page.locator("[data-z44r-err]")).not.toContainText(/sboj|failed|error/i);
-  await snap(page, "sboj");
-  await page.locator('[data-z44r="again"]').click();
-  await expect(page.locator('[data-z44r-root="draw"]')).toBeVisible();
+  await expect(page.locator('[data-z44r-err="pozzhe"]')).toContainText("В очереди ·");
+  await expect(page.locator('[data-z44r-err="pozzhe"]')).toContainText("Правка не потрачена");
+  await expect(page.locator('[role="alert"]')).toHaveCount(0);
+  await expect(page.locator("[data-z44r-meter]")).toContainText("2 из 2");
+  s.refuse = null;
+  await page.locator('[data-z44r="send"]').click();
+  await expect(page.locator(`${NOTE}[data-z44r-note="wait"]`)).toBeVisible();
+  await page.evaluate(() => { (0, eval)("Z44R.since=Date.now()-3600000; z44rNoteRender()"); });   // ждём давно — «дольше обычного»
+  await expect(page.locator(`${NOTE}[data-z44r-note="queued"]`)).toContainText("В очереди · дольше обычного, это не ошибка");
+  await snap(page, "k7b-ochered");
 });
 
 test("отказ «занято» — понятный текст, правка не потрачена; рамки остаются", async ({ page }) => {
@@ -301,23 +399,20 @@ test("отказ «занято» — понятный текст, правка 
   await expect(page.locator("[data-z44r-meter]")).toContainText("2 из 2");
 });
 
-test("«Вернуть» и предел: после двух правок третья отказана, на экране — «использованы все 2»", async ({ page }) => {
+test("предел: после двух правок третья отказана, на экране — «использованы все 2»", async ({ page }) => {
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
   for (let i = 0; i < 2; i++) {
-    await toAuto(page);
-    await drawFrame(page, [0.25, 0.25], [0.55, 0.55]);
-    await page.locator('[data-z44r="send"]').click();
-    await expect(page.locator("[data-z44r-wait]")).toBeVisible();
-    s.sost = "gotovo";
-    await expect(page.locator("[data-z44r-view]")).toBeVisible({ timeout: 15_000 });
-    if (i === 0) await snap(page, "bylo-stalo-vernut");
+    await sendOne(page);
+    finish(s);
+    await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-z44r="cmp"]').click();
     await page.locator('[data-z44r="rev"]').click();
     await expect.poll(() => s.decisions.length).toBe(i + 1);
     expect(s.decisions[i]).toMatchObject({ delo: "vernut" });
     await page.waitForLoadState("load");
-    await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 15_000 });   // после решения страница перезагружена
+    await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 20_000 });   // после решения страница перезагружена
   }
   expect(s.ostalos).toBe(0);
   await page.locator(EDIT_OPEN).click();
@@ -338,16 +433,21 @@ test("«Вернуть» и предел: после двух правок тр�
   expect(s.asks).toHaveLength(2);
 });
 
-test("после перезагрузки страницы правка «в работе» — снова экран ожидания; английский — без кириллицы", async ({ page }) => {
+test("английский: плашка и метка — без кириллицы; после перезагрузки правка «в работе» — снова плашка", async ({ page }) => {
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k, "en");
-  await toAuto(page);
-  await drawFrame(page, [0.25, 0.25], [0.55, 0.55]);
-  await page.locator('[data-z44r="send"]').click();
-  await expect(page.locator("[data-z44r-wait]")).toContainText("Fixing · 3–8 min");
+  await sendOne(page);
+  await expect(page.locator(NOTE)).toContainText("Fixing · 3–8 min");
+  expect(await page.locator(NOTE).innerText()).not.toMatch(/[А-Яа-я]/);
+  await snap(page, "k7b-ispravlyaem-en");
   await page.reload();
-  await expect(page.locator("[data-z44r-wait]")).toBeVisible({ timeout: 20_000 });
-  expect(await page.locator("[data-z44r-root]").innerText()).not.toMatch(/[А-Яа-я]/);
-  await snap(page, "ozhidanie-en");
+  await expect(page.locator(`${NOTE}[data-z44r-note="wait"]`)).toBeVisible({ timeout: 20_000 });
+  finish(s);
+  const label = page.locator(`${NOTE}[data-z44r-note="label"]`);
+  await expect(label).toContainText("Corrected layout", { timeout: 30_000 });
+  expect(await label.innerText()).not.toMatch(/[А-Яа-я]/);
+  await label.locator('[data-z44r="cmp"]').click();
+  expect(await page.locator(NOTE).innerText()).not.toMatch(/[А-Яа-я]/);
+  await snap(page, "k7b-gotovo-en");
 });

@@ -29,21 +29,47 @@ type Api = {
   z44rTxt: (k: string, en?: boolean, a?: Record<string, unknown>) => string;
   z44RamkiHtml: (en?: boolean) => string;
   z44RamkiInit: () => void;
+  z44rNoteHtml: () => string;
+  z44rNoteKind: () => string;
+  z44rSend: () => Promise<void>;
+  z44rTick: () => Promise<void>;
+  z44rTake: (d: Dor) => void;
+  z44rResume: (again?: boolean) => Promise<void>;
+  z44rVis: () => void;
+  z44rDecide: (delo: string) => Promise<void>;
   Z44R: Record<string, unknown>;
   listeners: string[];
+  sim: Sim;
+};
+type Dor = { ostalos: number; sostoyanie: string; versiya: number };
+type Sim = {
+  timers: { ms: number }[]; reloads: number; exits: number; tabs: string[]; posts: Record<string, unknown>[]; store: Record<string, string>; session: Record<string, string>;
+  dor: Dor | null; hidden: boolean; reply: { status: number; body: unknown }[]; busy: boolean;
 };
 const LIM = { dorabotka_pravok: DORABOTKA_CFG.pravok_max, dorabotka_ramok: DORABOTKA_CFG.ramok_max, dorabotka_ozh_min: DORABOTKA_CFG.ozhidanie_min_min, dorabotka_ozh_max: DORABOTKA_CFG.ozhidanie_max_min };
 const lim = { pravok: LIM.dorabotka_pravok, ramok: LIM.dorabotka_ramok };
 
-function env(o: { on?: boolean; en?: boolean } = {}): Api {
+// `ver` — версия тура в HTML страницы (`__TOUR_VER`); `tro` — режим правки включён; в `sim` — всё, что страница сделала снаружи (таймеры, перезагрузки, запросы)
+function env(o: { on?: boolean; en?: boolean; ver?: number; tro?: boolean } = {}): Api {
   const listeners: string[] = [];
-  const win: Record<string, unknown> = { __TOUR_EKRAN: o.on === false ? {} : { dorabotka_try: true, ...LIM }, addEventListener: (t: string) => { listeners.push(`w:${t}`); } };
-  const doc = { addEventListener: (t: string) => { listeners.push(t); }, getElementById: () => null, querySelector: () => null };
+  const sim: Sim = { timers: [], reloads: 0, exits: 0, tabs: [], posts: [], store: {}, session: {}, dor: null, hidden: false, reply: [], busy: false };
+  const win: Record<string, unknown> = { __TOUR_VER: o.ver ?? 3, __TOUR_EKRAN: o.on === false ? {} : { dorabotka_try: true, ...LIM }, addEventListener: (t: string) => { listeners.push(`w:${t}`); } };
+  const doc = { addEventListener: (t: string) => { listeners.push(t); }, getElementById: () => null, querySelector: () => null, get hidden() { return sim.hidden; } };
+  const store = (m: Record<string, string>) => ({ getItem: (k: string) => (k in m ? m[k] : null), setItem: (k: string, v: string) => { m[k] = String(v); }, removeItem: (k: string) => { delete m[k]; } });
+  const fetchSim = async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body) as Record<string, unknown>; sim.posts.push(body);
+    const r = sim.reply.shift() ?? { status: 202, body: { ok: true, nomer: 1, dorabotka: { ostalos: 1, sostoyanie: "ochered", versiya: 3 } } };
+    return { ok: r.status < 300, status: r.status, json: async () => r.body };
+  };
+  const TRO = { on: o.tro ?? true, busy: false };
   const api = new Function("window", "document", "TR_EN", "escHtml", "z44TabyOn", "z44Tab", "TRO", "D", "TRIAL", "trEditable", "trJobId", "trKey", "tcfGet", "trCanEdit", "troEnter", "troExit", "z44SetTab", "trPlanName", "trPlanLayout", "tcfPanels",
-    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rPlanSvg,z44rTxt,z44RamkiHtml,z44RamkiInit,Z44R};`)(
-    win, doc, () => !!o.en, (s: string) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), () => true, () => "a", { on: true }, { plan: { rooms: [] } },
-    () => true, () => false, () => "", () => "", async () => null, () => true, () => {}, () => {}, () => {}, () => "", () => ({}), () => []);
-  return { ...api, listeners } as Api;
+    "TRG", "tcfBusy", "tcfIn3D", "troToSend", "setTimeout", "clearTimeout", "fetch", "location", "localStorage", "sessionStorage",
+    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rPlanSvg,z44rTxt,z44RamkiHtml,z44RamkiInit,z44rNoteHtml,z44rNoteKind,z44rSend,z44rTick,z44rTake,z44rResume,z44rVis,z44rDecide,Z44R};`)(
+    win, doc, () => !!o.en, (s: string) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), () => true, () => "a", TRO, { plan: { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3 }], trTf: [] } },
+    () => true, () => true, () => "job1", () => "A".repeat(22), async () => (sim.dor ? { dorabotka: sim.dor } : null), () => true, () => {}, () => { sim.exits++; TRO.on = false; }, (t: string) => { sim.tabs.push(t); }, () => "", () => ({}), () => [],
+    { ov: null }, () => sim.busy, () => false, () => [], (_f: () => void, ms: number) => { sim.timers.push({ ms }); return sim.timers.length; }, () => {}, fetchSim,
+    { reload: () => { sim.reloads++; } }, store(sim.store), store(sim.session));
+  return { ...api, listeners, sim } as Api;
 }
 const box: Rect = { x1: 0, y1: 0, x2: 10, y2: 8 };
 const rect = (x1: number, y1: number, x2: number, y2: number): Rect => ({ x1, y1, x2, y2 });
@@ -203,32 +229,28 @@ describe("К7 · экраны и тексты", () => {
     expect(h).not.toMatch(/data-z44r="send"[^>]*disabled/);
     expect(h).toContain(`2 из ${DORABOTKA_CFG.pravok_max}`);
   });
-  it("ожидание: «Исправляем · 3–8 мин» и «Страницу можно закрыть»; никаких вопросов человеку (кнопок решения нет)", () => {
+  it("пока правка идёт: «Выделить рамкой» и «Весь план» выключены, «Отправить» выключена, объяснение — и счётчик «Осталось 1 из 2» рядом", () => {
     const e = env();
-    e.Z44R.st = "wait"; e.Z44R.ost = 1;
+    e.Z44R.sost = "idet"; e.Z44R.ost = 1;
     const h = e.z44RamkiHtml(false);
-    expect(h).toContain(`Исправляем · ${DORABOTKA_CFG.ozhidanie_min_min}–${DORABOTKA_CFG.ozhidanie_max_min} мин`);
-    expect(h).toContain("Страницу можно закрыть");
+    expect(h).toContain('data-z44r-err="busytab"');
+    expect(h).toContain("Правка этого листа ещё идёт");
+    expect(h).toMatch(/data-z44r="draw"[^>]*disabled/);
+    expect(h).toMatch(/data-z44r="whole"[^>]*disabled/);
+    expect(h).toMatch(/data-z44r="send"[^>]*disabled/);
     expect(h).toContain(`1 из ${DORABOTKA_CFG.pravok_max}`);
-    expect(h).not.toMatch(/<button/);
+    expect(h).not.toMatch(/data-z44r="(ok|rev|again)"/);
+    e.Z44R.sost = "net";
+    expect(e.z44RamkiHtml(false)).not.toMatch(/data-z44r="draw"[^>]*disabled/);
   });
-  it("«Было | Стало»: «Принять» и «Вернуть» (без ключа заявки — выключены)", () => {
+  it("pozzhe — не ошибка: «В очереди · …», без role=alert, правка не потрачена", () => {
     const e = env();
-    e.Z44R.st = "view"; e.Z44R.rid = RID; e.Z44R.was = {};
+    e.Z44R.err = "pozzhe"; e.Z44R.whole = true;
     const h = e.z44RamkiHtml(false);
-    expect(h).toContain("Принять");
-    expect(h).toContain("Вернуть");
-    expect(h).not.toMatch(/data-z44r="ok"[^>]*disabled/);
-    e.Z44R.rid = "";
-    expect(e.z44RamkiHtml(false)).toMatch(/data-z44r="ok"[^>]*disabled/);
-  });
-  it("сбой: понятная причина по-русски и «Выделить заново»; лимит исчерпан — кнопка выключена", () => {
-    const e = env();
-    e.Z44R.st = "fail"; e.Z44R.ost = 1;
-    expect(e.z44RamkiHtml(false)).toContain("Не получилось исправить: план остался прежним.");
-    expect(e.z44RamkiHtml(false)).not.toMatch(/data-z44r="again"[^>]*disabled/);
-    e.Z44R.ost = 0;
-    expect(e.z44RamkiHtml(false)).toMatch(/data-z44r="again"[^>]*disabled/);
+    expect(h).toContain("В очереди ·");
+    expect(h).toContain("Правка не потрачена");
+    expect(h).toContain('class="z44r-err soft"');
+    expect(h).not.toMatch(/data-z44r-err="pozzhe"[^>]*role="alert"|role="alert"[^>]*data-z44r-err="pozzhe"/);
   });
   it("отказы К4: каждый код — своя понятная фраза без служебных слов", () => {
     const e = env();
@@ -253,11 +275,14 @@ describe("К7 · экраны и тексты", () => {
   });
   it("EN: у каждого состояния английский текст без кириллицы", () => {
     const e = env({ en: true });
-    for (const st of ["draw", "wait", "view", "fail"]) {
-      e.Z44R.st = st; e.Z44R.err = ""; e.Z44R.rid = RID; e.Z44R.ost = 1; e.Z44R.whole = false; e.Z44R.frames = [{ n: 1, ...rect(1, 1, 2, 2) }]; e.Z44R.was = {};
-      expect(e.z44RamkiHtml(true), st).not.toMatch(/[А-Яа-я]/);
+    for (const sost of ["net", "ochered", "idet", "gotovo", "sboj"]) {
+      e.Z44R.sost = sost; e.Z44R.ver = 4; e.Z44R.err = ""; e.Z44R.rid = RID; e.Z44R.ost = 1; e.Z44R.whole = false; e.Z44R.frames = [{ n: 1, ...rect(1, 1, 2, 2) }]; e.Z44R.was = { rooms: [] }; e.Z44R.baza = 3; e.Z44R.cmp = true;
+      expect(e.z44RamkiHtml(true), sost).not.toMatch(/[А-Яа-я]/);
+      expect(e.z44rNoteHtml(), sost).not.toMatch(/[А-Яа-я]/);
     }
-    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "failed", "slow", "nowas", "norid"]) expect(e.z44rTxt(k, true, { n: 2 }), k).not.toMatch(/[А-Яа-я]/);
+    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "wait", "close", "queued", "updating", "label", "cmp", "closeb", "stop", "was", "now", "rev", "sboj", "busytab"]) expect(e.z44rTxt(k, true, { n: 2, a: 3, b: 8 }), k).not.toMatch(/[А-Яа-я]/);
+    expect(e.z44rTxt("label", true)).toBe("Corrected layout");
+    expect(e.z44rTxt("label", false)).toBe("Скорректированная планировка");
   });
 });
 
@@ -296,11 +321,176 @@ describe("К7 · выключатель и размеры на телефоне"
     const min = 30 * px;
     expect(e.z44rNorm([2, 2], [2 + min * 0.9, 5], box, min)).toBeNull();
     expect(e.z44rNorm([2, 2], [2 + min * 1.01, 2 + min * 1.01], box, min)).not.toBeNull();
-    expect(css).toMatch(/@media\(max-width:760px\)\{.*\.z44r \.btn\{min-height:46px\}/);
-    expect(css).toMatch(/\.z44r \.btn\{min-height:44px/);
-    // иконка часов на экране ожидания без своего размера раздувалась в чёрный круг на всю ширину (кадр e2e 17.12)
-    expect(css).toMatch(/\.z44r-wait b svg\{width:20px;height:20px;[^}]*fill:none/);
-    expect(css).toMatch(/\.z44r-view\{grid-template-columns:1fr;/);
+    expect(css).toMatch(/@media\(max-width:760px\)\{.*\.z44r \.btn,\.z44r-note \.btn\{min-height:46px\}/);
+    expect(css).toMatch(/\.z44r \.btn,\.z44r-note \.btn\{min-height:44px/);
+    expect(css).toMatch(/\.z44r \.btn svg,\.z44r-note \.btn svg,/);
+    // иконка часов на плашке без своего размера раздувалась в чёрный круг на всю ширину (кадр e2e 17.12)
+    expect(css).toMatch(/\.z44r-note b svg\{width:18px;height:18px;[^}]*fill:none/);
+    expect(css).toMatch(/\.z44r-lnk\{[^}]*min-height:32px/);
+  });
+});
+
+describe("К7б · «не жду»: плашка, опрос, подмена плана, метка", () => {
+  const sent = (e: Api) => { e.Z44R.whole = true; e.Z44R.ost = 2; return e.z44rSend(); };
+  it("«Весь план» → 202: режим рисования выключен (troExit), рамки сняты, плашка и опрос раз в 5 с", async () => {
+    const e = env({ ver: 3 });
+    await sent(e);
+    expect(e.sim.posts).toHaveLength(1);
+    expect(e.sim.posts[0]).toMatchObject({ baza: 3, oblasti: [{ n: 1, oblast_m: "ves_plan" }] });
+    expect(e.sim.exits).toBe(1);
+    expect(e.Z44R.frames).toEqual([]); expect(e.Z44R.whole).toBe(false); expect(e.Z44R.busy).toBe(false);
+    expect(e.Z44R.sost).toBe("ochered");
+    const n = e.z44rNoteHtml();
+    expect(n).toContain(`Исправляем · ${DORABOTKA_CFG.ozhidanie_min_min}–${DORABOTKA_CFG.ozhidanie_max_min} мин`);
+    expect(n).toContain('data-z44r="stop"');
+    expect(n).not.toContain("Страницу можно закрыть");
+    expect(e.sim.timers.map((t) => t.ms)).toEqual([5000]);
+    expect(JSON.parse(e.sim.store["z44r:job1"] ?? "{}").baza).toBe(3);
+  });
+  it("повтор (200) принимается так же, как 202", async () => {
+    const e = env();
+    e.sim.reply.push({ status: 200, body: { ok: true, nomer: 1, dorabotka: { ostalos: 1, sostoyanie: "idet", versiya: 3 } } });
+    await sent(e);
+    expect(e.Z44R.sost).toBe("idet"); expect(e.z44rNoteKind()).toBe("wait"); expect(e.sim.exits).toBe(1);
+  });
+  it("несохранённые ручные правки не теряются: вместо выхода — таб «Вручную»", async () => {
+    const e = env();
+    const src = block.replace("!troToSend().length", "false");
+    expect(src).not.toBe(block);
+    await sent(e);   // troToSend() пуст в заглушке → выход; ветка с правками проверяется по тексту блока
+    expect(block).toMatch(/else if\(TRO\.on\)\{ try\{z44SetTab\('m'\)/);
+  });
+  it("отказы при отправке: busy/stale/limit/zakryto — своя фраза, плашки нет; pozzhe — «В очереди», не ошибка; режим рисования остаётся", async () => {
+    for (const c of ["busy", "stale", "limit", "pozzhe", "zakryto"]) {
+      const e = env();
+      e.sim.reply.push({ status: c === "limit" ? 429 : 409, body: { ok: false, error: c } });
+      await sent(e);
+      expect(e.Z44R.err, c).toBe(c); expect(e.sim.exits).toBe(0); expect(e.z44rNoteKind()).toBe("");
+      expect(e.z44RamkiHtml(false)).toContain(`data-z44r-err="${c}"`);
+    }
+  });
+  it("опрос: 5 с, в скрытой вкладке 30 с; пока идёт — шлёт edits, готово → перезагрузка за новым планом", async () => {
+    const e = env({ ver: 3 });
+    await sent(e);
+    e.sim.dor = { ostalos: 1, sostoyanie: "idet", versiya: 3 };
+    e.sim.hidden = true; e.sim.timers.length = 0;
+    await e.z44rTick();
+    expect(e.sim.timers.map((t) => t.ms)).toEqual([30000]);
+    e.sim.hidden = false; e.sim.timers.length = 0;
+    await e.z44rTick();
+    expect(e.sim.timers.map((t) => t.ms)).toEqual([5000]);
+    expect(e.sim.reloads).toBe(0);
+    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    e.sim.timers.length = 0;
+    await e.z44rTick();
+    expect(e.sim.reloads).toBe(1);          // версия тура в HTML — подмена только перезагрузкой
+    expect(e.sim.timers).toEqual([]);       // опрос закончился
+    expect(e.z44rNoteKind()).toBe("updating");
+    expect(e.z44rNoteHtml()).toContain("Готово · обновляем план…");
+  });
+  it("перезагрузка откладывается, пока идёт пересборка / 3D; цикла перезагрузок нет (не больше 2 на версию)", async () => {
+    const e = env({ ver: 3 });
+    e.sim.busy = true;
+    e.z44rTake({ ostalos: 1, sostoyanie: "gotovo", versiya: 4 });
+    expect(e.sim.reloads).toBe(0);
+    expect(e.sim.timers.map((t) => t.ms)).toEqual([2000]);
+    const f = env({ ver: 3 });
+    f.sim.session["z44r-rl:job1:4"] = "2";
+    f.z44rTake({ ostalos: 1, sostoyanie: "gotovo", versiya: 4 });
+    expect(f.sim.reloads).toBe(0);
+  });
+  it("после перезагрузки (версия страницы = версии сервера): метка «Скорректированная планировка» без «Было | Стало» по умолчанию; «Сравнить» — если есть снимок «Было»", async () => {
+    const e = env({ ver: 4 });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3, was: { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3, poly: null, outdoor: false }], walls: [], labels: [], names: {} } });
+    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    await e.z44rResume();
+    expect(e.z44rNoteKind()).toBe("label");
+    const n = e.z44rNoteHtml();
+    expect(n).toContain("Скорректированная планировка");
+    expect(n).toContain('data-z44r="cmp"');
+    expect(n).not.toContain("data-z44r-view");
+    expect(n).not.toMatch(/data-z44r="ok"|Принять/);
+    expect(e.sim.reloads).toBe(0);
+    e.Z44R.cmp = true;
+    const m = e.z44rNoteHtml();
+    expect(m).toContain("data-z44r-view"); expect(m).toContain("Было"); expect(m).toContain("Стало");
+    expect(m).toContain('data-z44r="rev"'); expect(m).toContain('data-z44r="closecmp"');
+  });
+  it("нет снимка «Было» (другое устройство) — метка есть, «Сравнить» скрыта; EN — «Corrected layout»", async () => {
+    const e = env({ ver: 4, en: true });
+    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    await e.z44rResume();
+    const n = e.z44rNoteHtml();
+    expect(n).toContain("Corrected layout"); expect(n).not.toContain('data-z44r="cmp"');
+  });
+  it("«Вернуть»: запрос delo=vernut с ключом заявки, метка снимается, снимок забывается, страница уходит на прежнюю версию", async () => {
+    const e = env({ ver: 4, tro: false });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3, was: { rooms: [] } });
+    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    await e.z44rResume();
+    e.sim.reply.push({ status: 200, body: { ok: true, dorabotka: { ostalos: 1, sostoyanie: "net", versiya: 5 } } });
+    await e.z44rDecide("vernut");
+    expect(e.sim.posts.at(-1)).toEqual({ k: "A".repeat(22), delo: "vernut", request_id: RID });
+    expect(e.z44rNoteKind()).toBe("");
+    expect(e.sim.store["z44r:job1"]).toBeUndefined();
+    expect(e.sim.reloads).toBe(1);
+  });
+  it("«Отменить» малой ссылкой в очереди: delo=otmenit, плашка уходит", async () => {
+    const e = env();
+    await sent(e);
+    e.sim.reply.push({ status: 200, body: { ok: true, dorabotka: { ostalos: 2, sostoyanie: "net", versiya: 3 } } });
+    await e.z44rDecide("otmenit");
+    expect(e.sim.posts.at(-1)).toMatchObject({ delo: "otmenit" });
+    expect(e.z44rNoteKind()).toBe("");
+    expect(e.Z44R.ost).toBe(2);
+  });
+  it("сбой: «Не получилось — правка не потрачена. Можно попробовать ещё раз», рисование снова доступно; без записи этого устройства плашки нет", async () => {
+    const e = env();
+    await sent(e);
+    e.sim.dor = { ostalos: 2, sostoyanie: "sboj", versiya: 3 };
+    e.z44rTake(e.sim.dor);
+    expect(e.z44rNoteKind()).toBe("sboj");
+    expect(e.z44rNoteHtml()).toContain("Не получилось — правка не потрачена. Можно попробовать ещё раз");
+    expect(e.z44RamkiHtml(false)).not.toMatch(/data-z44r="draw"[^>]*disabled/);
+    const f = env();
+    f.z44rTake({ ostalos: 2, sostoyanie: "sboj", versiya: 3 });
+    expect(f.z44rNoteKind()).toBe("");
+  });
+  it("долгая очередь — «В очереди · дольше обычного, это не ошибка», без role=alert", async () => {
+    const e = env();
+    await sent(e);
+    e.Z44R.since = Date.now() - DORABOTKA_CFG.ozhidanie_max_min * 2 * 60000 - 1000;
+    expect(e.z44rNoteKind()).toBe("queued");
+    const n = e.z44rNoteHtml();
+    expect(n).toContain("В очереди · дольше обычного, это не ошибка");
+    expect(n).not.toContain("alert");
+  });
+  it("после перезагрузки время начала правки читается целиком (не обрезается до 32 бит): плашка «Исправляем», не «дольше обычного»", async () => {
+    const e = env({ ver: 3 });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: Date.now() - 5000, baza: 3, was: null });
+    e.sim.dor = { ostalos: 1, sostoyanie: "idet", versiya: 3 };
+    await e.z44rResume();
+    expect(Math.abs(Date.now() - Number(e.Z44R.since))).toBeLessThan(60000);
+    expect(e.z44rNoteKind()).toBe("wait");
+  });
+  it("вернулись на вкладку: идёт — сразу опрос, а не через 30 с", async () => {
+    const e = env();
+    await sent(e);
+    e.sim.dor = { ostalos: 1, sostoyanie: "idet", versiya: 3 };
+    e.sim.timers.length = 0;
+    e.z44rVis();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(e.sim.timers.map((t) => t.ms)).toEqual([5000]);
+  });
+  it("выключатель ВЫКЛ — плашки нет вовсе", () => {
+    const e = env({ on: false });
+    e.Z44R.sost = "gotovo"; e.Z44R.ver = 3;
+    expect(e.z44rNoteHtml()).toBe("");
+  });
+  it("в блоке нет «Принять», «нейросеть» и ожидания, блокирующего экран", () => {
+    expect(block).not.toMatch(/data-z44r="ok"|'ok'|>Принять<|>Accept</);
+    expect(block).not.toContain("z44r-wait");
+    expect(css).not.toContain("z44r-viewing");
   });
 });
 
