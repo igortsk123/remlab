@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 
 import { bundleOf } from "./_trial-bundle-db";
 import { png, sampleResult } from "./_trial-helpers";
@@ -28,6 +29,7 @@ const planBundle = (id: string, openings: unknown[] = []) => JSON.stringify(bund
 }));
 
 let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
 let repo: typeof import("@/lib/trial/repo-worker");
 let create: typeof import("@/lib/trial/repo-create");
 let n = 0;
@@ -60,6 +62,7 @@ const rowsOf = (id: string) => pg`select room_key, src_id, name, kind, w_cm, d_c
 
 describe.skipIf(!URL)("разрез комнаты новой стеной (real postgres)", () => {
   beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_DIR = DIR;
     process.env.TRIAL_WORKER_TOKEN = "w".repeat(40);
@@ -74,7 +77,7 @@ describe.skipIf(!URL)("разрез комнаты новой стеной (real
     });
     repo = await import("@/lib/trial/repo-worker");
     create = await import("@/lib/trial/repo-create");
-  });
+  }, TRIAL_DB_LOCK_WAIT_MS);
   beforeEach(async () => {
     await pg`delete from trial_jobs`;
     await fs.rm(DIR, { recursive: true, force: true });
@@ -83,6 +86,7 @@ describe.skipIf(!URL)("разрез комнаты новой стеной (real
   });
   afterAll(async () => {
     await pg?.end();
+    await dbLock?.release();
     await fs.rm(DIR, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
   });

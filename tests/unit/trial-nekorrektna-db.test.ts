@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 
 // «Планировка некорректна» на /try (Z44, К13) на НАСТОЯЩЕЙ Postgres: миграция 060, ручка `POST /api/trial/<id>/nekorrektna`, запись случая
 // (строка + папка `<том>/<id>/nekorrektna/`), условия (0 правок осталось, правка не идёт, план не подтверждён), повторы, ключ, поле `nekorrektna`
@@ -17,6 +18,7 @@ const bundle = (id: string, v: number) => JSON.stringify({ trial: { job_id: id }
 const rid = (n: number) => `req-${String(n).padStart(8, "0")}`;
 
 let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
 let tok: typeof import("@/lib/token");
 let bundles: typeof import("@/lib/trial/bundle");
 let repo: typeof import("@/lib/trial/repo-nekorrektna");
@@ -77,6 +79,7 @@ const exists = (p: string) => fs.lstat(p).then(() => true, () => false);
 
 describe.skipIf(!URL)("планировка некорректна: таблица, ручка, запись случая, читатели (real postgres)", () => {
   beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_DIR = DIR;
     process.env.TRIAL_DORABOTKA = "1";
@@ -95,10 +98,11 @@ describe.skipIf(!URL)("планировка некорректна: таблиц
     repo = await import("@/lib/trial/repo-nekorrektna");
     route = await import("@/app/api/trial/[id]/nekorrektna/route");
     status = await import("@/lib/trial/repo-plan-status");
-  });
+  }, TRIAL_DB_LOCK_WAIT_MS);
 
   afterAll(async () => {
     await pg?.end();
+    await dbLock?.release();
     await fs.rm(DIR, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
     delete process.env.TRIAL_DORABOTKA;

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 
 import { askDbTests } from "./_trial-ask-db";
 import { workerAliveDbTests } from "./_trial-worker-alive-db";
@@ -51,6 +52,7 @@ type Lib = {
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
 
 const ENV_KEYS = ["TRIAL_QUEUE_MAX", "TRIAL_DAILY_CAP", "TRIAL_OWN_KEY", "TRIAL_KEEP_SOURCE_FOR_TOUR", "TRIAL_KOMNATY_SHOW"] as const;
 const lsDir = async () => (await fs.readdir(DIR).catch(() => [] as string[])).sort();
@@ -67,6 +69,7 @@ async function seed(listing = "SECRET-LISTING 4.0 x 3.0") {
 
 describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_DIR = DIR;
     process.env.TRIAL_WORKER_TOKEN = TOKEN;
@@ -86,7 +89,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
       pub: await import("@/lib/trial/repo-public"),
       token: await import("@/lib/token"),
     };
-  });
+  }, TRIAL_DB_LOCK_WAIT_MS);
 
   beforeEach(async () => {
     await pg`delete from trial_jobs`;
@@ -101,6 +104,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
 
   afterAll(async () => {
     await pg?.end();
+    await dbLock?.release();
     await fs.rm(DIR, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
   });

@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
+import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 
 // «Поправить рамкой» на /try (Z44, К4) на НАСТОЯЩЕЙ Postgres: миграция 058 повторяется (и 025/028/031 после неё при строках `oblast`),
 // запрос → очередь `oblast`, повтор request_id, busy / stale / limit (3-я отказ, суточного лимита нет), чужой и пустой ключ, 422 по контракту,
@@ -20,6 +21,7 @@ const rid = (n: number) => `req-${String(n).padStart(8, "0")}`;
 const FRAME = { n: 1, uroven: null, oblast_m: { x1: 1, y1: 1, x2: 3, y2: 3 } };
 
 let pg: ReturnType<typeof postgresT>;
+let dbLock: TrialDbLock | undefined;
 let tok: typeof import("@/lib/token");
 let repo: typeof import("@/lib/trial/repo-dorabotka");
 let bundles: typeof import("@/lib/trial/bundle");
@@ -34,8 +36,10 @@ async function job(): Promise<string> {
   return id;
 }
 
+let hits = 0;   // свой адрес на каждый запрос: счётчик лимита (120/мин на адрес, в БД) общий для всех файлов пробы
 async function send(id: string, b: Record<string, unknown>) {
-  const r = await route.POST(new Request(`http://app/api/trial/${id}/dorabotka`, { method: "POST", body: JSON.stringify(b) }), { params: Promise.resolve({ id }) });
+  const ip = `10.${process.pid % 250}.${(++hits >> 8) & 255}.${hits & 255}`;
+  const r = await route.POST(new Request(`http://app/api/trial/${id}/dorabotka`, { method: "POST", headers: { "x-forwarded-for": ip }, body: JSON.stringify(b) }), { params: Promise.resolve({ id }) });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 }
 const ask = (id: string, n = 1, over: Record<string, unknown> = {}) => send(id, { k: KEY, baza: 1, oblasti: [FRAME], request_id: rid(n), ...over });
@@ -60,6 +64,7 @@ const failWork = async (id: string, n: number, code: string) => pg`update trial_
 
 describe.skipIf(!URL)("поправить рамкой: таблица, ручка, лимит 2, версии (real postgres)", () => {
   beforeAll(async () => {
+    dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_DIR = DIR;
     process.env.TRIAL_DORABOTKA = "1";
@@ -77,10 +82,11 @@ describe.skipIf(!URL)("поправить рамкой: таблица, ручк
     repo = await import("@/lib/trial/repo-dorabotka");
     bundles = await import("@/lib/trial/bundle");
     route = await import("@/app/api/trial/[id]/dorabotka/route");
-  });
+  }, TRIAL_DB_LOCK_WAIT_MS);
 
   afterAll(async () => {
     await pg?.end();
+    await dbLock?.release();
     await fs.rm(DIR, { recursive: true, force: true });
     delete process.env.DATABASE_URL;
     delete process.env.TRIAL_DORABOTKA;

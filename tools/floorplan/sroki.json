@@ -20,6 +20,7 @@
   "TRIAL_API_URL": {"tip": "url", "chto": "адрес сайта для воркера"},
   "TRIAL_BEDROOM_TIMEOUT_S": {"tip": "chislo", "min": 1, "chto": "срок мебели спален (прежний путь)"},
   "TRIAL_CARDS": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "снимки карточек комнат; код: всё, кроме 0, — вкл"},
+  "TRIAL_DORABOTKA": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "«Поправить рамкой» на /try (Z44); код: только 1 — вкл, по умолчанию выкл; сайт — docker-compose.yml (app), воркер — drop-in юнита"},
   "TRIAL_DEV_KEEP_HOURS": {"tip": "chislo", "min": 1, "chto": "сколько часов хранить папки заданий на DEV"},
   "TRIAL_ETAZHI_ASK": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "экран площадей на пути Этажей; код: только 1 — вкл"},
   "TRIAL_ETAZHI_DAY_CAP": {"tip": "celoe", "min": 0, "chto": "потолок прогонов агента за сутки на всю /try"},
