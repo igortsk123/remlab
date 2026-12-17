@@ -12,3 +12,5 @@ scipy
 opencv-python-headless
 # xdist: pytest tools/ops/tests идёт -n auto (T-20261212-testy-vse)
 pytest-xdist
+# AD2 (tools/direktor/ad2): схема комплекта требует SQLite ≥ 3.51.3, setup-python на ubuntu-24.04 даёт системную 3.45.1 — колесо с 3.55 (T-20261217-ai-director-2)
+sqlean.py==3.55.0

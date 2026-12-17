@@ -1,0 +1,21 @@
+# AD2 — AI Director 2.0 поверх действующего директора (T-20261217-ai-director-2)
+
+Комплект: `~/remlab-logs/T-20261217-ai-director-2/kit/` (вне git). Здесь — его код, перенесённый на наши живые данные. Действующий путь
+(приём Telegram, план, пуш, выкладка) не меняется: AD2 читает копии файлов и пишет только в свою теневую SQLite. Переключение —
+по `kit/MIGRATION.md` и слову владельца, после G (E01–E24 + репетиция отката).
+
+| Файл | Откуда | Что |
+|---|---|---|
+| `db/001.sql` | `kit/stage03/db/001.sql` без изменений | единственная схема (сверяется по SHA при каждом открытии) |
+| `db/store.py` | `kit/stage03/db/store.py` | границы транзакций; изменён только выбор SQLite: ниже 3.51.3 → `sqlean` |
+| `import_tekushchee.py` | перенос `import_snapshot.py` | срез сегодняшних файлов (D02–D08 + блокнот) → теневая база, одна транзакция |
+| `verify_tekushchee.py` | перенос `verify_import.py` | без потерь построчно, повтор, откат битой строки, отказ чужому срезу |
+
+Вход — папка копий с именами: `glavnye-zadachi.txt`, `zadachi.tsv`, `svodka-obhoda.md`, `journal.jsonl` (algor),
+`plan-zadach.md`, `obhod-direktora-posl-300.log` (последние 300 строк), `session-scratch.md` (pakardev). Теневые базы и копии
+входа — вне git: `~/remlab-logs/T-20261217-ai-director-2/ten/`.
+
+    ~/venvs/ci-ops/bin/python -B tools/direktor/ad2/import_tekushchee.py ten/ad2.sqlite ten/vhod/<срез>
+    ~/venvs/ci-ops/bin/python -B tools/direktor/ad2/verify_tekushchee.py ten/vhod/<срез> --baza ten/ad2.sqlite
+
+SQLite: нужна ≥ 3.51.3 (системный python3 3.46 не годится; venv `ci-ops` — 3.54). Тест — `tools/ops/tests/test_ad2_import.py`.

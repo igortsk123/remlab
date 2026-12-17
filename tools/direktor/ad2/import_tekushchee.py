@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""AD2 · ИМПОРТ ТЕКУЩЕГО СРЕЗА ДИРЕКТОРА В ТЕНЕВУЮ БАЗУ (T-20261217-ai-director-2 B; владелец TG 7502/7508 через директора 17.12).
+
+Перенос `kit/stage03/db/import_snapshot.py` строка в строку: те же таблицы, ключи, состояния и имена статистики, та же одна транзакция.
+Отличие одно — вход: вместо двух ZIP среза 17.12 утра — папка с сегодняшними копиями живых файлов под ролями комплекта
+(03-MIGRATION-MAPPING.md; MIGRATION.md п. 4 «адаптировать разбор, ожидаемые числа не подгонять»):
+
+    D02 glavnye-zadachi.txt      algor ~/.local/share/remlab/          → legacy, ссылка П при распознавании
+    D03 zadachi.tsv              algor ~/.local/share/remlab/          → tasks (legacy), revisions, observations progress_pct, aliases TG и T
+    D04 svodka-obhoda.md         algor ~/.local/state/remlab/ (/plan)  → legacy, observations для совпавших Z (только строки ⏳)
+    D05 journal.jsonl            algor ~/.local/state/remlab/owner-journal/ → msg → inbox, tekst → attachments, zakryt — только legacy
+    D06 plan-zadach.md           pakardev ~/igor/remlab/.memory_bank/  → legacy, ссылка П
+    D08 obhod-direktora-posl-300.log  pakardev ~/.local/state/remlab/ (последние 300 строк) → legacy, ссылка П
+    B   session-scratch.md       pakardev ~/igor/remlab/.memory_bank/_intake/ → три открытых дела блокнота (как в комплекте)
+
+Импорт не создаёт разрешений, операций, выпусков, решений (routing) и не обращается к сети. Тот же вход — `already_imported`;
+другой срез в непустую базу — отказ (Conflict). Битая строка — ValueError, ничего не записано.
+
+    python import_tekushchee.py БАЗА ПАПКА_ВХОДА
+Сверка без потерь и откат — `verify_tekushchee.py` (перенос `verify_import.py`).
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'))
+from store import audit, check, create, encode, init, receive, sha, tx  # noqa: E402
+
+FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: 'journal.jsonl',
+         6: 'plan-zadach.md', 8: 'obhod-direktora-posl-300.log'}
+BLOKNOT = 'session-scratch.md'
+ZAMETKI = r'^- 2026-12-(10 21:13|11 17:12|15 01:51) '    # три открытых дела блокнота — те же, что в срезе комплекта
+
+
+def expand(raw):
+    items = set()
+    for part in raw.split(','):
+        m = re.fullmatch(r'(\d+)(?:[-–](\d+))?', part.strip())
+        check(m, 'unparsed Telegram reference')
+        a = int(m[1]); b = int(m[2] or m[1])
+        check(0 < a <= b < a + 1000, 'check reference range')
+        items.update(range(a, b + 1))
+    return items
+
+
+def import_folder(path, vhod):
+    vhod = Path(vhod)
+    raw = {n: (vhod / FAYLY[n]).read_bytes() for n in FAYLY}
+    mem = (vhod / BLOKNOT).read_bytes()
+    src_sha = sha(encode({FAYLY[n]: sha(raw[n]) for n in sorted(raw)}))
+    batch = sha(src_sha + ':' + sha(mem))
+    init(path)
+    with tx(path) as c:
+        check(c.execute('SELECT mode FROM project').fetchone() == ('shadow',), 'shadow only')
+        prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
+        if prev: return json.loads(prev[0]), 'already_imported'
+        check(not c.execute('SELECT 1 FROM imports UNION ALL SELECT 1 FROM tasks UNION ALL SELECT 1 FROM inbox').fetchone(), 'use a fresh shadow database for a new snapshot')
+
+        def keep(name, i, ref, line):
+            c.execute('INSERT INTO legacy VALUES(?,?,?,?,?)', (batch, name, i, ref, line))
+
+        def lines(n):
+            return enumerate(raw[n].decode().splitlines(), 1)
+
+        def alias(job, ns, value, ref):
+            c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate')", (job, ns, value, ref))
+        stats = {'sources_sha256': {FAYLY[n]: sha(raw[n]) for n in sorted(raw)}, 'memory_sha256': sha(mem)}
+        ids = set(); msgs = {}; counts = collections.Counter(); closed = set()
+        for i, line in lines(5):
+            ev = json.loads(line); kind = ev['t']; counts[kind] += 1
+            k = (ev['bot'], ev['id'])
+            ref = 'D05/' + str(i)
+            keep('D05', i, str(ev['id']), line)
+            if kind == 'msg':
+                mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), 1, ev['tip'], ref, ev['ts'])
+                msgs.setdefault(k, []).append(mid)
+                if k[0] == 'tg-remlab': ids.add(k[1])
+            if kind == 'zakryt': closed.add(k)
+        unresolved = 0
+        for i, line in lines(5):
+            ev = json.loads(line)
+            if ev['t'] == 'tekst':
+                targets = msgs.get((ev['bot'], ev['id']), [])
+                if len(targets) != 1: unresolved += 1; continue
+                ref = 'D05/' + str(i)
+                c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, targets[0], 'transcript_fragment', ref, sha(line)))
+        stats.update(events=dict(counts), unresolved_transcripts=unresolved,
+                     open_messages=len([k for k in msgs if k[0] == 'tg-remlab' and k not in closed]))
+        tasks = {}; refs = set(); prior = set()
+        for i, line in lines(3):
+            if not line.strip() or line.startswith('#'): continue
+            z, section, title, pr, worker, tg, where = line.split('\t')
+            check(re.fullmatch('Z[0-9]+', z) and 0 <= int(pr) <= 100)
+            ref = 'D03/' + str(i)
+            keep('D03', i, z, line)
+            create(c, z, title, 'legacy-unverified', ref, 'legacy')
+            tasks[z] = int(pr)
+            c.execute('INSERT INTO observations VALUES(?,?,1,NULL,?,?,?,?,?)', (ref, z, 'progress_pct', pr, 'reported', ref, 'unknown'))
+            for val in sorted(expand(tg)): alias(z, 'TG', str(val), ref); refs.add(val)
+            prior.update(int(x) for x in tg.split(',') if x.isdigit())
+            for val in sorted(set(re.findall(r'T-\d{8}-[\w-]+', where))): alias(z, 'T', val, ref)
+        for i, line in lines(3):                                   # комментарии реестра — тоже дословно (в срезе комплекта их не было)
+            if not line.strip() or line.startswith('#'): keep('D03', i, 'comment', line)
+        report = {}
+        m0 = re.search(r'Обход (\d\d:\d\d)', raw[4].decode())
+        when = (m0[1] if m0 else 'unknown') + ' Europe/London (snapshot)'
+        for i, line in lines(4):
+            m = re.search(r'⏳ (\d+[а-я]?)\. .*?— (\d+) %', line.replace(chr(92), ''))
+            keep('D04', i, 'Z' + m[1] if m else 'header', line)
+            if m:
+                z = 'Z' + m[1]; report[z] = int(m[2])
+                if z in tasks:
+                    ref = 'D04/' + str(i)
+                    c.execute('INSERT INTO observations VALUES(?,?,1,NULL,?,?,?,?,?)', (ref, z, 'progress_pct', m[2], 'reported', ref, when))
+        for n in [2, 6, 8]:
+            for i, line in lines(n):
+                m = re.match(r'^\**(П\d+\.\d+) ·', line)
+                keep('D%02d' % n, i, m[1] if m else 'context', line)
+        scratch = mem.decode().splitlines()
+        backlog = 0
+        for i, line in enumerate(scratch, 1):
+            if re.match(ZAMETKI, line):
+                keep('B-scratch', i, 'review', line); backlog += 1
+        check(backlog == 3, 'snapshot-specific unresolved notes differ')
+        stats.update(tasks=len(tasks), reported_done=sum(x == 100 for x in tasks.values()), refs=len(refs),
+                     previous_refs=len(prior), added_refs=sorted(refs - prior), matched_numeric=len(refs & ids),
+                     unmatched_numeric=len(refs - ids), above_journal_max=len([x for x in refs if x > max(ids)]),
+                     unresolved_notes=backlog, unmapped_report=sorted(report.keys() - tasks.keys()),
+                     conflicting_pct={k: [tasks[k], v] for k, v in report.items() if k in tasks and v != tasks[k]},
+                     T_candidates=c.execute("SELECT COUNT(*) FROM aliases WHERE namespace='T'").fetchone()[0])
+        c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'RemLab ' + vhod.name, encode(stats)))
+        audit(c, 'snapshot_imported', batch, stats=stats)
+        check(not c.execute('PRAGMA foreign_key_check').fetchall())
+        return stats, 'imported'
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    a.add_argument('db'); a.add_argument('vhod')
+    x = a.parse_args()
+    stats, status = import_folder(x.db, x.vhod)
+    print(json.dumps({'result': status, 'counts': stats}, ensure_ascii=False, indent=2, sort_keys=True))
