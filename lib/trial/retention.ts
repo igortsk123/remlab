@@ -12,7 +12,9 @@ import { removeBundles } from "@/lib/trial/bundle";
 import { notWaiting, terminalSet } from "@/lib/trial/sql";
 import { INPUT_NAME_RE, PLAN_NAME_RE, PREVIEW_NAME_RE, planIdOf, planName, planPath, previewName, previewPath, removeInput } from "@/lib/trial/storage";
 import { TOKEN_RE } from "@/lib/token";
-import { ULUCHSH_NAME_RE, uluchshName, uluchshPath } from "@/lib/trial/uluchsh-store";
+
+// Улучшатель плохих фото убран (17.12.2026), но на томе и в `trial_jobs.uluchsh_path` (051) могли остаться старые `<id>.uluchsh.webp`: уборка их ведёт по-прежнему.
+const ULUCHSH_NAME_RE = /^[A-Za-z0-9_-]{22}\.uluchsh\.webp$/;
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 export type TrialRetention = { kind: string; days: number | null; deleted: number; kept?: number };
@@ -100,12 +102,12 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   await tx.execute(sql`update trial_rebuilds r set listing_text = null from trial_jobs j
     where j.id = r.job_id and j.status = 'expired' and r.listing_text is not null`);
   let bundlesKept = 0;
-  for (const r of results) { // данные страницы, превью чертежа, улучшенный лист (С3) и план Этажей уходят вместе с результатом; не вышло — повторят `orphanBundleDirs`/`orphans`
+  for (const r of results) { // данные страницы, превью чертежа, старый улучшенный лист (С3) и план Этажей уходят вместе с результатом; не вышло — повторят `orphanBundleDirs`/`orphans`
     await removeBundles(dir, r.id, rm).catch(() => { bundlesKept++; });
     const pv = previewPath(dir, previewName(r.id));
     if (pv) await rm(pv, { force: true }).catch(() => undefined);
-    const ul = uluchshPath(dir, uluchshName(r.id));
-    if (ul) await rm(ul, { force: true }).catch(() => undefined);
+    const ulName = `${r.id}.uluchsh.webp`;
+    if (ULUCHSH_NAME_RE.test(ulName)) await rm(path.join(dir, ulName), { force: true }).catch(() => undefined);
     for (const o of [false, true]) {
       const pl = planPath(dir, r.id, o);
       if (pl) await rm(pl, { force: true }).catch(() => undefined);

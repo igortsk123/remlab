@@ -384,7 +384,7 @@ const areaCheck = z.object({
 });
 
 /** Задание модели, как оно ушло (T-try-S3 ч.2, служебные кнопки владельца; `db/init/052-trial-zadaniya.sql`): шаг — `labels` (Gemini, таблица комнат),
- *  `uluchsh` (улучшатель плохого листа, A9c — только если звался; совет 110 § 1), `reader` (Opus, чтение плана); версия и начало md5 текста.
+ *  `uluchsh` (УСТАРЕЛО: улучшатель плохого листа убран 17.12.2026; значение читается только из уже сохранённых результатов), `reader` (Opus, чтение плана); версия и начало md5 текста.
  *  Воркер кладёт список в `komnaty.doc.zadaniya` и `etazhi.zadaniya`; сервер вынимает его при приёме и хранит отдельно — публичные ответы текстов
  *  не несут, владельцу они отдаются по `?o=`. */
 export const TRIAL_ZADANIE_MAX = 40_000;
@@ -399,7 +399,7 @@ export const trialZadanie = z.object({
 });
 export const trialZadaniya = z.array(trialZadanie).max(4);
 export type TrialZadanie = z.infer<typeof trialZadanie>;
-/** Страница владельца → сервер: комментарий к шагу с моделью (`learn` с этим шагом; улучшатель — своя ручка `/uluchsh`). */
+/** Страница владельца → сервер: комментарий к шагу с моделью (`learn` с этим шагом). */
 export const trialStepCommentIn = z.object({ shag: z.enum(["labels", "reader"]), comment: z.string().trim().min(1).max(2000) });
 
 /** Строка итога чтения путём Этажей (T-try-etazhi-1, ADR-0498; `tools/floorplan/try_etazhi.py:build_result`): чем прочитано и что сказал сторож
@@ -422,7 +422,7 @@ export const etazhiBlock = z.object({
   /** начало sha256 листа задания (16 знаков) */
   sheetSha: z.string().regex(/^[0-9a-f]{16}$/),
   readAt: z.string().max(40),
-  /** что читали (T-try-S3 ч.2): `ishodnik` — только исходный лист, `ishodnik+uluchshennoe` — читатель П (схема улучшателя + исходник). Нет поля — улучшателя не было (плохого листа нет / путь прежний). */
+  /** УСТАРЕЛО: улучшатель плохих фото убран 17.12.2026; поле читается только из уже сохранённых результатов (совместимость), новые его не пишут и страница не показывает. */
   uluchshenie: z.object({
     chitali: z.enum(["ishodnik", "ishodnik+uluchshennoe"]),
     /** почему только исходник: `chertezh|oshibka|potolok|limit|vremya|vyklyuchen|net_zapuska|ne_plohoj|net_snimka` */

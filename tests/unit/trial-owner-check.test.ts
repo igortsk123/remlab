@@ -5,10 +5,9 @@ import { etazhiBlock, trialJobView, type EtazhiBlock, type TrialJobView, type Tr
 import { ownerKeyMatches, ownerKeyParam } from "@/lib/trial/owner-key";
 import { trialMarkIn, trialPlanIn } from "@/contracts/trial";
 import {
-  MARK_LABEL, celostnostLines, checkHref, effortLine, ispravlenoLines, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, ownerUluchshHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
-  sheetImageHref, sizeNote, startHref, tourLink, uluchshenieLine, uluchshenieTask, verdictTone, viewer3dHref,
+  MARK_LABEL, celostnostLines, checkHref, effortLine, ispravlenoLines, listaLine, maybeWrong, okEditKey, okOwnerKey, ownerPlanHref, ownerSheetHref, planTitle, noteList, noteText, readerLine, resultLine, resultRoomNotes, roomNotes, savedLine, scaleSentence,
+  sheetImageHref, sizeNote, startHref, tourLink, verdictTone, viewer3dHref,
 } from "@/lib/trial/owner-check";
-import { ZADANIE_VERSIYA } from "@/lib/trial/uluchsh-zadanie";
 import { stepsOf, waitingNote } from "@/lib/trial/steps";
 
 // Путь Этажей на странице /try (T-try-etazhi-1, ADR-0498): ключ владельца в адресе, строка итога, масштаб словами, шаги хода и «очередь занята».
@@ -151,36 +150,12 @@ describe("строки «Целостность плана» (T-20261130-celostn
   });
 });
 
-describe("строка улучшателя на Э4 (T-try-S3, часть 2)", () => {
-  const U = { chitali: "ishodnik+uluchshennoe", versiya: ZADANIE_VERSIYA, md5: "ed5492ed", W: 400, H: 300, snapshotP: "20261129-1520-uluchsh-P", stroka: "Строка Б.", ploshchad: "Общая площадь квартиры: 41,5 м²" } as const;
-  const withU = (u: unknown): EtazhiBlock => etazhiBlock.parse({ ...BLOCK, uluchshenie: u });
-  it("поля нет — строки нет (улучшателя не было, прежний путь)", () => {
-    expect(BLOCK.uluchshenie).toBeUndefined();
-    expect(uluchshenieLine(BLOCK)).toBeNull();
-  });
-  it("читали исходник + улучшенное / только исходник с причиной словами", () => {
-    expect(uluchshenieLine(withU(U))).toBe("читали: исходник + улучшенное");
-    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9d", why: "chertezh" }))).toBe("читали: только исходник — улучшенная схема не прошла проверку чертежа");
-    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9d", why: "vremya" }))).toBe("читали: только исходник — улучшение не успело за 3 минуты");
-    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9d" }))).toBe("читали: только исходник");
-    expect(uluchshenieLine(withU({ chitali: "ishodnik", versiya: "A9d", why: "новая_причина" }))).toBe("читали: только исходник — новая_причина");   // неизвестный код — как есть
-  });
-  it("«Посмотреть задание»: задание версии с размером листа, строка площади, строка Б; чужая версия — null", () => {
-    const t = uluchshenieTask(withU(U).uluchshenie!);
-    expect(t).toContain(`версия ${ZADANIE_VERSIYA} (md5 ed5492ed)`);
-    expect(t).toContain('viewBox="0 0 400 300"');
-    expect(t).not.toContain("{W}");
-    expect(t).toContain("Общая площадь квартиры: 41,5 м²");
-    expect(t).toContain("строка Б, снимок 20261129-1520-uluchsh-P):\nСтрока Б.");
-    expect(uluchshenieTask(withU({ chitali: "ishodnik", versiya: "A8" }).uluchshenie!)).toBeNull();
-  });
-  it("контракт: лишнее/битое не принимает", () => {
+describe("устаревшее поле uluchshenie (улучшатель убран 17.12.2026)", () => {
+  it("сохранённый результат с полем по-прежнему читается; без поля — тоже", () => {
+    const U = { chitali: "ishodnik+uluchshennoe", versiya: "A9d", md5: "ed5492ed", W: 400, H: 300 };
+    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: U }).success).toBe(true);
     expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "что-то", versiya: "A9d" } }).success).toBe(false);
-    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "ishodnik", versiya: "A9d", md5: "ZZ" } }).success).toBe(false);
-    expect(etazhiBlock.safeParse({ ...BLOCK, uluchshenie: { chitali: "ishodnik", versiya: "A9d", stroka: "я".repeat(1501) } }).success).toBe(false);
-  });
-  it("улучшенный лист — по ключу владельца", () => {
-    expect(ownerUluchshHref("id1", OWN)).toBe(`/api/trial/id1/uluchsh/image?o=${OWN}`);
+    expect(etazhiBlock.safeParse(BLOCK).success).toBe(true);
   });
 });
 

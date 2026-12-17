@@ -97,7 +97,7 @@ export function zadaniyaDbTests(c: () => Ctx): void {
 
     it("результат: задание Opus вынуто из etazhi, публичный результат без него; тексты Gemini и Opus рядом; повтор безвреден", async () => {
       const etazhi = {
-        reader: "etazhi", snapshot: { name: "20261129-1832-uluchsh-P", sha256: "c".repeat(64), date: "29.11" }, verdict: "ready", verdictText: "проверено",
+        reader: "etazhi", snapshot: { name: "20261129-1832-reader-P", sha256: "c".repeat(64), date: "29.11" }, verdict: "ready", verdictText: "проверено",
         rules: [], scale: { status: "not_verified", lin: null }, sheetSha: "d".repeat(16), readAt: "2026-11-29T18:00:00Z", zadaniya: [zad("reader")],
       };
       const f2 = await taken();

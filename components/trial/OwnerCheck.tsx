@@ -17,7 +17,6 @@ import { ExpandIcon, PlanEdit2D } from "@/components/trial/PlanEdit2D";
 import { SheetZoom } from "@/components/trial/SheetZoom";
 import { OverlayCard } from "@/components/trial/OverlayCard";
 import { OwnerSteps } from "@/components/trial/StepTools";
-import { UluchshenieNote } from "@/components/trial/UluchshenieNote";
 import {
   floorplanResult, trialMarkRow, trialOwnerPlanView, type EtazhiBlock, type FloorplanResult, type TrialMarkRow, type TrialOwnerPanel, type TrialOwnerPlanView,
 } from "@/contracts/trial";
@@ -201,7 +200,6 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
           {e.lista ? <p className={c.meta} data-testid="check-lista">{listaLine(e, lang)}</p> : null}
           {ispravlenoLines(e, lang).map((t, i) => <p key={i} className={c.meta} data-testid="check-ispravleno">{t}</p>)}
           {celostnostLines(e, lang).map((t, i) => <p key={i} className={c.meta} data-testid="check-celostnost">{t}</p>)}
-          <UluchshenieNote id={id} o={o} e={e} />
           <OwnerSteps id={id} o={o} only={["labels", "reader"]} />
         </div>
       ) : <p className={`${l.card} ${c.box} ${c.legacy}`}>{summary ? "Это задание прочитано прежним путём — строки итога нет." : "Результата ещё нет: задание не готово."}</p>}

@@ -1,10 +1,9 @@
 "use client";
 
 // Служебные кнопки владельца у шагов с моделью (T-try-S3 ч.2, владелец TG 2376 «где какой промпт, где мне комментарий ставить»): у каждого шага —
-// «Задание» (текст, ушедший модели, с версией и md5) и поле «Комментарий» + «Сохранить» (отметка `learn` с шагом: labels / uluchshatel / reader).
+// «Задание» (текст, ушедший модели, с версией и md5) и поле «Комментарий» + «Сохранить» (отметка `learn` с шагом: labels / reader).
 // ТОЛЬКО по ссылке владельца (ключ `o`, ADR-0418): без ключа ручка отвечает 404 — не рисуется НИЧЕГО (демо-гости и покупатель служебного не видят).
-// `OwnerSteps` сам ходит за заданиями Gemini (`labels`) и Opus (`reader`); улучшатель на Э4 — `UluchshenieNote`: его задание (`uluchsh`, как ушло)
-// из того же списка, комментарий — своя ручка `/uluchsh`.
+// `OwnerSteps` сам ходит за заданиями Gemini (`labels`) и Opus (`reader`). (Улучшатель плохих фото убран 17.12.2026.)
 
 import { useEffect, useId, useState } from "react";
 import l from "@/components/trial/landing.module.css";
@@ -64,8 +63,7 @@ export function StepBox({ shag, title, head, text, send }: { shag: string; title
 
 export const zadanieHead = (z: TrialZadanie) => `Задание — ${z.nazvanie}, модель ${z.model} · версия ${z.versiya} (md5 ${z.md5}):`;
 
-/** Задания задания-пробы владельцу (`GET …/zadaniya?o=`); нет ключа, 404, сеть — null. `rev` — перечитать, когда он сменился (окно Э2: улучшатель
- *  дошёл до ok/fail, его задание пришло на сервер позже таблицы). */
+/** Задания задания-пробы владельцу (`GET …/zadaniya?o=`); нет ключа, 404, сеть — null. `rev` — перечитать, когда он сменился. */
 export function useOwnerZadaniya(id: string, o: string | null, rev?: string | null): TrialZadanie[] | null {
   const [list, setList] = useState<TrialZadanie[] | null>(null);
   useEffect(() => {
