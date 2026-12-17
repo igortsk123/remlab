@@ -1069,15 +1069,27 @@ def bez_mashiny(tovar) -> bool:
     return KD.est(tovar)
 
 
+def _proekciya_zapisana(tovar, dop) -> bool:
+    """К5.2 P3: шаг проекции записал `glb_proekciya` и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем. Проекция выключена: `run.py` подставляет вместо
+    `glb_proekciya` запасной вход (`zamena_vhoda`: `glb_forma`) — это не её файл, цвет правится как раньше (иначе «только мерка» без проекции = краска без согласования с фото)."""
+    if not dop.get('cvet_tolko_merka_posle_proekcii'):
+        return False
+    gp = tovar.fayly.get('glb_proekciya')
+    return bool(gp and os.path.isfile(gp) and os.path.basename(gp) == _kontrakt().IMYA_FAYLA['glb_proekciya'])
+
+
 def _forma_vhod(tovar, K):
     """Форма для цвета: `glb_shvy` (после шага швов кодом, З15), если он объявлен в `vhod` шага (к2–к4) и записан; иначе `glb_forma` (к1: шаг швов не стоит)."""
     for imya in ('glb_shvy', 'glb_proekciya', 'glb_forma'):                      # К5.2 P3: glb_proekciya — форма после проекции фото (если шаг стоял и записал файл)
         if tovar.razresheno is not None and imya not in tovar.razresheno:
             continue
         try:
-            return tovar.fayl(imya)
+            p = tovar.fayl(imya)
         except K.NetFayla:
             continue
+        if imya != 'glb_forma' and os.path.basename(p) != K.IMYA_FAYLA[imya]:       # run.py подставил вместо отсутствующего шага запасной вход (zamena_vhoda) — это не его файл: идём к следующему, иначе glb_shvy-запасной (= glb_forma) закрыл бы проекцию
+            continue
+        return p
     raise K.NetFayla('нет файла формы (glb_forma / glb_shvy) от предыдущих шагов')
 
 
@@ -1097,9 +1109,8 @@ def run(tovar, kontekst):
     except K.NetFayla as e:
         return K.ne_provereno(str(e))
     dop = getattr(kontekst, 'dop', None) or {}
-    # К5.2 P3: есть `glb_proekciya` (цвет уже согласован с фото на 360°) и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем, второго сдвига нет.
-    gp = tovar.fayly.get('glb_proekciya') if dop.get('cvet_tolko_merka_posle_proekcii') else None
-    tolko_merka = bool(gp and os.path.isfile(gp))                               # вход — `_forma_vhod`: glb_shvy (дозаливка поверх проекции) или glb_proekciya, иначе glb_forma
+    # К5.2 P3: есть настоящий `glb_proekciya` (цвет уже согласован с фото на 360°) и стоит ключ `cvet_tolko_merka_posle_proekcii` — цвет только меряем, второго сдвига нет.
+    tolko_merka = _proekciya_zapisana(tovar, dop)                               # вход — `_forma_vhod`: glb_shvy (дозаливка поверх проекции) или glb_proekciya, иначе glb_forma
     # Канон (директор 11.12, владелец TG 5646): цвет правится ТОЛЬКО по частям, один сдвиг на всю модель запрещён. С ключом `cvet_tolko_po_chastyam` товар без меток частей
     # не трогаем: краска остаётся от генератора, в паспорте «не проверено» с причиной. Без ключа поведение прежнее.
     # Исключение (владелец 13.12, TG 2598, ключ `cvet_odin_cvet_bez_chastej`): на фото один главный цвет — правим только главный материал способом к2.

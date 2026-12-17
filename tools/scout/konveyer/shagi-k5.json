@@ -37,6 +37,7 @@
   "list"
  ],
  "zamena_vhoda": {
+  "glb_proekciya": "glb_forma",
   "glb_forma": "glb_postavlen",
   "glb_postavlen": "glb_syroy",
   "glb_cvet": "glb_shvy",
