@@ -143,7 +143,7 @@ def test_zad_bajty_ne_menyayutsya_esli_gruppa_ne_sdvigalas():
         foto = os.path.join(d, 'foto.rgba.png')
         _foto(foto, tex, glb)                                                           # фото того же цвета, что краска: сдвиг группы ≈ 0
         K = PF.karty_pw(glb, foto)
-        V = PF.varianty(K, None, glb)
+        V = PF.varianty(K, None, glb, {'yark_k': 0})                                      # выравнивание яркости сознательно меняет и W = 0 (тень в краске) — здесь выкл
         assert np.abs(np.array(V['sdvigi'][0]['сдвиг'], float)).max() < 1.5, V['sdvigi']
         # у нулевого сдвига: задние тексели (W = 0) совпадают побайтно
         rb, cb = _texel('back', 0.5, 0.7)
@@ -298,6 +298,84 @@ def test_po_granyam_foto_i_ves_sidyat_v_tekselyah_svoej_grani():
     assert pered.sum() > 0 and (K['W0'][ty[pered], tx[pered]] > 0.3).mean() > 0.9, (K['W0'][ty[pered], tx[pered]] > 0.3).mean()
     zad = nr[:, 2] < -0.9
     assert (K['W0'][ty[zad], tx[zad]] == 0).all()           # зад — вес 0 и теперь
+
+
+def test_melkaya_dyrka_vesa_ne_rastushevyvaetsya_a_bolshaya_oblast_da():
+    """Стол 01979270 (директор 17.12): растушёвка считала краем каждую мелкую дырку веса и делала вокруг неё пятно. Мелкие (< kraj_min_plosh) — вес не тронут; большая область — плавно."""
+    P = dict(PF.DEFAULTS)
+    cover = np.ones((300, 300), bool)
+    W = np.ones((300, 300), np.float32)
+    W[100:103, 100:103] = 0                                   # мелкая дырка (9 текселей)
+    W[:, 200:] = 0                                            # большая область нуля
+    W2 = PF.rastushevka_kraya(W, cover, P)
+    assert W2[100, 90] == 1.0 and W2[90, 100] == 1.0, (W2[100, 90], W2[90, 100])
+    assert 0 < W2[150, 190] < 1.0 and W2[150, 100] == 1.0
+
+
+def test_vorota_po_granyam_panel_ne_krapit():
+    """Ворота по граням сетки: на плоской сетке половина граней «плохая» подряд — закрыты; одиночные плохие среди хороших — открыты (не крапина)."""
+    P = dict(PF.DEFAULTS)
+    n = 24
+    xs, ys = np.meshgrid(np.arange(n + 1, dtype=np.float32), np.arange(n + 1, dtype=np.float32))
+    V = np.stack([xs.ravel(), ys.ravel(), np.zeros(xs.size, np.float32)], 1)
+    F = []
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i
+            F += [[a, a + 1, a + n + 1], [a + 1, a + n + 2, a + n + 1]]
+    F = np.array(F)
+    nf = len(F)
+    T = 64
+    f = np.arange(nf)
+    uvc = np.stack([((f % T) + 0.5) / T, ((f // T) + 0.5) / T], 1)
+    fid = -np.ones((T, T), np.int64)
+    fid[f // T, f % T] = f
+    quad = f // 2
+    qi = quad % n
+    bad_f = (qi < n // 2)                                     # левая половина — плохая
+    rng = np.random.RandomState(1)
+    bad_f = bad_f | ((qi >= n // 2) & (rng.rand(nf) < 0.04))   # + одиночные плохие справа
+    Pl = np.zeros((T, T, 3), np.float32)
+    Bl = np.zeros((T, T, 3), np.float32)
+    Pl[f // T, f % T, 0] = np.where(bad_f, 30.0, 0.0)
+    W0 = np.ones((T, T), np.float32)
+    cover = fid >= 0
+    K = {'uvc': uvc, 'F': F, 'V': V, 'fid': fid}
+    W, dolya = PF.vorota_po_granyam(Pl, Bl, W0, cover, K, P)
+    Wf = W[f // T, f % T]
+    levo = qi < n // 4
+    pravo = qi >= 3 * n // 4
+    assert Wf[levo].max() < 0.1, Wf[levo].max()
+    assert Wf[pravo].min() > 0.9, Wf[pravo].min()            # одиночные плохие справа — не крапина
+
+
+def _tekstura_s_pyatnom(pyatno):
+    L = np.full((300, 900), 55.0, np.float32)
+    yy, xx = np.mgrid[:300, :900]
+    L -= pyatno * np.exp(-(((yy - 150) ** 2 + (xx - 250) ** 2) / (2 * 80.0 ** 2)))
+    lab = np.zeros((300, 900, 3), np.float32)
+    lab[..., 0] = L
+    lab[..., 1], lab[..., 2] = -8.0, 16.0                      # олива
+    lab[:, 750:, 0], lab[:, 750:, 1], lab[:, 750:, 2] = 28.0, 6.0, 10.0   # «ножки» — другой материал
+    return PF._rgb(lab.reshape(-1, 3)).reshape(300, 900, 3)
+
+
+def test_yarkost_gruppy_snimaet_zapechyonnuyu_ten_a_ne_trogaet_drugoj_material():
+    """Стул Лион (директор 17.12): тёмное пятно-тень в краске у однотонного велюра. Выравнивание яркости по группе снимает большую часть глубины пятна, ножки (другой
+    оттенок) и ровная ткань — побайтно прежние."""
+    P = dict(PF.DEFAULTS)
+    cover = np.ones((300, 900), bool)
+    gmap = np.zeros((300, 900), np.int32)
+    tex = _tekstura_s_pyatnom(20.0)
+    out, sn, dolya = PF.vyravnyat_yarkost(tex, cover, gmap, 1, P)
+    L0, L1 = PF._lab(tex)[..., 0], PF._lab(out)[..., 0]
+    glub_do = 55.0 - L0[150, 250]
+    glub_posle = 55.0 - L1[150, 250]
+    assert glub_do > 15 and glub_posle < 0.6 * glub_do, (glub_do, glub_posle)
+    assert (out[:, 770:] == tex[:, 770:]).all()                 # ножки не тронуты
+    rovno = _tekstura_s_pyatnom(0.0)
+    o2, s2, d2 = PF.vyravnyat_yarkost(rovno, cover, gmap, 1, P)
+    assert (o2 == rovno).all() and d2 == 0.0                    # ровная ткань — байты те же
 
 
 if __name__ == '__main__':

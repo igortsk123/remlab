@@ -424,6 +424,11 @@ def rastushevka_kraya(W, cover, P):
     if px <= 0:
         return W
     kraj = (cover & (W <= 0.05)).astype(np.uint8)
+    mn = int(P.get("kraj_min_plosh", 0))
+    if mn > 0 and kraj.any():                              # мелкие дырки веса (крапина) краем не считаем — иначе каждая растушёвывается в пятно
+        n, lab, st, _c = cv2.connectedComponentsWithStats(kraj, connectivity=8)
+        malo = np.nonzero(st[:, cv2.CC_STAT_AREA] < mn)[0]
+        kraj[np.isin(lab, malo[malo > 0])] = 0
     if not kraj.any() or not (W > 0.05).any():
         return W
     d = cv2.distanceTransform(1 - kraj, cv2.DIST_L2, 5)
@@ -481,6 +486,76 @@ def gladko_popravku_po_granyam(texC, tex, K, P):
     return out
 
 
+def vyravnyat_yarkost(texC, cover, gmap, ngr, P):
+    """Выравнивание яркости по группе материала: затенение фото, запечённое в краску (стул Лион: тёмное пятно на внутренней стороне спинки у однотонного велюра, директор 17.12),
+    вычитается; цвет (a, b) и мелкая фактура остаются. Низкая частота яркости (`yark_sigma`, по текселям группы того же материала — оттенок в пределах `yark_ab` от медианного)
+    минус медиана группы, не больше `yark_max`, снимается с `yark_k` долей; другой материал в группе (ножки) не трогается. Меньше 0,5 L — байты не меняются.
+    → (texC, средний |снятое| по тронутым текселям, доля текселей группы, где что-то снято)."""
+    import cv2
+    if P['yark_k'] <= 0:
+        return texC, 0.0, 0.0
+    L3 = _lab(texC)
+    Ln = L3.copy()
+    tr = np.zeros(cover.shape, bool)
+    sg = P['yark_sigma']
+    for g in range(ngr):
+        m = (gmap == g) & cover
+        if int(m.sum()) < P['min_tekseley']:
+            continue
+        med = np.median(L3[m], axis=0)
+        dab = np.linalg.norm(L3[..., 1:] - med[1:], axis=-1)
+        wc = np.clip(1 - (dab - P['yark_ab']) / max(P['yark_ab_shirina'], 1e-3), 0, 1) * m
+        den = cv2.GaussianBlur(wc.astype(np.float32), (0, 0), sg)
+        low = cv2.GaussianBlur((L3[..., 0] * wc).astype(np.float32), (0, 0), sg) / np.maximum(den, 1e-3)
+        sel = wc > 0.5
+        medL = float(np.median(L3[..., 0][sel])) if sel.any() else float(med[0])      # медиана яркости — по текселям ТОГО ЖЕ материала, а не всей группы
+        d = np.clip(low - medL, -P['yark_max'], P['yark_max']) * P['yark_k']
+        d = np.where(den > 0.05, d, 0)
+        sn = d * wc
+        mk = m & (np.abs(sn) >= 0.5)
+        Ln[..., 0][mk] = np.clip(L3[..., 0][mk] - sn[mk], 0, 100)
+        tr |= mk
+    if not tr.any():
+        return texC, 0.0, 0.0
+    out = texC.copy()
+    out[tr] = _rgb(Ln[tr])
+    return out, float(np.abs(Ln[..., 0][tr] - L3[..., 0][tr]).mean()), float(tr.sum() / max(1, cover.sum()))
+
+
+def vorota_po_granyam(P_lab, Bh_lab, W0, cover, K, P):
+    """Ворота «цвет фото далёк от краски» — по граням СЕТКИ, а не по текселям. У развёртки-осколков соседний тексель — чужая грань, и решение по текселю на плоской
+    однотонной панели (ящики стола) рваное: крапина, C хуже A (директор 17.12). Здесь: плохая грань = ΔE между фото и краской в её тексele > `gate_dE`; доля плохих среди
+    видимых соседей (сглаживание по смежности граней `gate_graf_iter` раз) ниже `gate_dolya_nizhe` — ворота открыты, выше на `gate_dolya_shirina` — закрыты, между — плавно.
+    Грань целиком идёт или не идёт: панель красится ровно. → (W0 после ворот, доля отсечённых от видимых)."""
+    n = int(P['gate_graf_iter'])
+    H, Wd = W0.shape
+    uvc, F, V = K['uvc'], K['F'], K['V']
+    tx = np.clip((uvc[:, 0] * Wd).astype(int), 0, Wd - 1)
+    ty = np.clip((uvc[:, 1] * H).astype(int), 0, H - 1)
+    w0f = W0[ty, tx]
+    vw = (w0f > 0.05).astype(np.float32)
+    bad = ((np.linalg.norm(P_lab[ty, tx] - Bh_lab[ty, tx], axis=-1) > P['gate_dE']) & (w0f > 0.05)).astype(np.float32)
+    A = sosedi_granej(V, F)
+    num, den = bad.copy(), vw.copy()
+    for _ in range(n):
+        num = num + A @ num
+        den = den + A @ den
+        s = np.maximum(den.max(), 1e-6)
+        num, den = num / s, den / s                         # масштаб — только чтобы числа не росли; доля = num/den
+    frac = num / np.maximum(den, 1e-6)
+    frac = np.where(den > 1e-6, frac, 0.0)
+    m_f = (1.0 - np.clip((frac - P['gate_dolya_nizhe']) / max(P['gate_dolya_shirina'], 1e-3), 0, 1)).astype(np.float32)
+    fid = K['fid']
+    mimg = np.ones((H, Wd), np.float32)
+    ok = fid >= 0
+    mimg[ok] = m_f[fid[ok]]
+    flat = ty * Wd + tx
+    cn = np.bincount(flat, minlength=H * Wd).astype(np.float32)
+    got = np.nonzero(cn > 0)[0]
+    mimg[got // Wd, got % Wd] = (np.bincount(flat, weights=m_f, minlength=H * Wd)[got] / cn[got]).astype(np.float32)
+    return W0 * mimg, float((m_f[vw > 0] < 0.5).mean()) if (vw > 0).any() else 0.0
+
+
 def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> dict:
     """→ {'B': tex_B, 'C': tex_C, 'gruppy': [...], 'chisla': {...}}; A = исходная текстура."""
     from scipy import ndimage
@@ -520,7 +595,9 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
     w_res = np.clip(1 - (rl - P['ostatok_l']) / P['ostatok_spad'], 0, 1)
     gate_dolya = 0.0
     W0g = W0
-    if P.get('gate_dE', 0) > 0:
+    if P.get('gate_dE', 0) > 0 and P.get('gate_po_granyam', 0):
+        W0g, gate_dolya = vorota_po_granyam(P_lab, Bh_lab, W0, cover, K, P)
+    elif P.get('gate_dE', 0) > 0:
         Pb = cv2.GaussianBlur(P_lab, (0, 0), P['gate_sigma'])
         Bb = cv2.GaussianBlur(Bh_lab, (0, 0), P['gate_sigma'])
         bad = ((np.linalg.norm(Pb - Bb, axis=-1) > P['gate_dE']) & (W0 > 0.05)).astype(np.uint8)
@@ -552,8 +629,21 @@ def varianty(K: dict, chasti: dict | None, glb: str, P: dict | None = None) -> d
           'доля_W_текст': round(float((W > 0.5).sum() / max(1, cover.sum())), 4),
           'ворота_доля_отсечено': round(gate_dolya, 4), 'дыры_закрыто_доля': round(dyr_dolya, 4), 'шум_доля_отсечено': round(shum_dolya, 4), 'групп': ngr, 'без_сдвига_частей': len(bez), 'тексели_W0_без_изменений_байт_ошибок': zad_bajt, 'тексели_W0_без_сдвига': teksely_zad,
           'камера': {'reg': [round(float(x), 3) for x in K['reg']], **K['reg_info']}}
+    texC, yark_sn, yark_dolya = vyravnyat_yarkost(texC, cover, gmap, ngr, P)
+    ch['яркость_снято_L'] = round(yark_sn, 2)
+    ch['яркость_тронуто_доля'] = round(yark_dolya, 4)
     texC = gladko_popravku_po_granyam(texC, tex, K, P)       # после учёта байт: сглаживание сознательно переносит поправку на соседние грани
     ch['сглаживание_по_граням_шагов'] = int(P['graf_iter'])
+    # автопроверка (P-034, директор 17.12): разброс яркости C на текселях с надёжным фото не больше, чем у самого фото (панель плоская — и после проекции ровная)
+    L_C, L_P = _lab(texC)[..., 0], _lab(Pimg)[..., 0]
+    rz = []
+    for g in range(ngr):
+        mg = (gmap == g) & cover & (W0 > P['w_vysokij'])
+        if int(mg.sum()) >= P['min_tekseley']:
+            sc, sp = float(L_C[mg].std()), float(L_P[mg].std())
+            rz.append({'группа': g, 'разброс_L_C': round(sc, 2), 'разброс_L_фото': round(sp, 2), 'не_больше_фото': bool(sc <= sp + P['razbros_dopusk'])})
+    ch['разброс_групп'] = rz
+    ch['разброс_C_не_больше_фото'] = all(r['не_больше_фото'] for r in rz)
     return {'B': texB, 'C': texC, 'W': W, 'gruppy': ginf, 'sdvigi': sinf, 'chisla': ch, 'gmap': gmap}
 
 
