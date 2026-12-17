@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "mode": "shadow",
+  "format": "markdownv2",
+  "zone": "Europe/London",
+  "quiet_from": "20:00",
+  "resume": "07:04",
+  "max_age_hours": 24,
+  "target_lines": 8,
+  "wire_limit_utf16": 4096
+}

@@ -10,6 +10,8 @@
 | `db/store.py` | `kit/stage03/db/store.py` | границы транзакций; изменён только выбор SQLite: ниже 3.51.3 → `sqlean` |
 | `import_tekushchee.py` | перенос `import_snapshot.py` | срез сегодняшних файлов (D02–D08 + блокнот) → теневая база, одна транзакция |
 | `verify_tekushchee.py` | перенос `verify_import.py` | без потерь построчно, повтор, откат битой строки, отказ чужому срезу |
+| `director.py`, `bulletin.py`, `profile.json` | `kit/stage04`, `kit/stage13-14` без изменений | директор этапа 4 (route/plan/validate), сводка 13–14 |
+| `c_obhod.py` | адаптер C | база (только чтение) → сигналы → `director.plan` → `bulletin.render` → сверка с `svodka-obhoda.md` и реестром |
 
 Вход — папка копий с именами: `glavnye-zadachi.txt`, `zadachi.tsv`, `svodka-obhoda.md`, `journal.jsonl` (algor),
 `plan-zadach.md`, `obhod-direktora-posl-300.log` (последние 300 строк), `session-scratch.md` (pakardev). Теневые базы и копии
