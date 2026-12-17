@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 RULES = os.path.join(HERE, 'rules', 'render-foto.json')
 EXECUTOR = 'salad-gpu'      # фото комнат — только машина Salad; процессор DEV запасом не берём (владелец, TG 7257)
-DEFAULTS = {'enabled': 1, 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
+DEFAULTS = {'enabled': 1, 'posle_rasstanovki': 0, 'img_remap': {}, 'max_frames': 400, 'batch_frames': 20, 'cap_usd': 3.0, 'wait_min': 25, 'poll_s': 30}
 
 
 def rules(path: str = RULES) -> dict:
@@ -138,6 +138,24 @@ def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_
             files[c] = f'{name}/{vid}-{c}.jpg'
         rec['frames'][vid] = {'key': got[vid], **files}
     return rec
+
+
+def zakaz_kadrov(jid: str, data: dict, rt, python: str, r: dict | None = None, log=print) -> int:
+    """ОДНО МЕСТО ЗАКАЗА ФОТО КОМНАТ (владелец 18.12, TG 7276/7281): расстановка комнат принята → кадры C1/C2 каждой комнаты с предметами ставятся в очередь Salad.
+    Зовут и воркер /try (после версии с мебелью, `Worker.tour_foto`), и пакет/сотня (`main`) — второго пути нет. Машина включается ТОЛЬКО здесь и только если есть что снимать.
+    Выключатели `rules/render-foto.json`: `enabled` (шаг целиком) и `posle_rasstanovki` (заказ из воркера; у `main` не проверяется). `rt` — `render_tour` (None — крючки выключены).
+    → число комнат с предметами, по которым заказ ушёл (0 — не заказывали)."""
+    r = r or rules()
+    if rt is None or not int(r['enabled']):
+        return 0
+    prep, have = prepare(data, r)
+    if not have:
+        return 0
+    rt.begin(jid, python, log)
+    if not rt.publish(jid, json.dumps(prep, ensure_ascii=False).encode('utf-8'), 'etazhi', log):
+        return 0
+    log(f'фото комнат: заказ кадров {jid} — комнат с предметами {len(have)}, машина Salad')
+    return len(have)
 
 
 def foto_net(data: dict, rec: dict) -> dict:
@@ -265,8 +283,7 @@ def main(argv: list) -> int:
             return 3
         for name in chunk:
             if plan[name][1]:
-                RT.begin(jid_of(name), py, print)
-                RT.publish(jid_of(name), json.dumps(plan[name][0], ensure_ascii=False).encode('utf-8'), 'etazhi')
+                zakaz_kadrov(jid_of(name), plan[name][0], RT, py, r)
         t0 = time.time()
         while time.time() - t0 < float(opt.get('--wait') or r['wait_min']) * 60:
             left = sum(len(plan[n][1]) - len(ready_keys(plan[n][1], results, jobs_path)) for n in chunk)

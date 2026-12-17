@@ -812,6 +812,26 @@ class Worker:
         except Exception as e:  # noqa: BLE001
             log(f'{jid}: фото тура — «версия принята» не сработало ({e!r})')
 
+    def tour_foto(self, jid: str, data: bytes, tag: str) -> int:
+        """Путь Этажей: версия с расстановкой принята → заказ фото комнат на Salad (владелец 18.12, TG 7276/7281). Заказ — ОДНА общая функция
+        `etazhi/render_foto.zakaz_kadrov`, та же, что у пакета/сотни; выключатели `rules/render-foto.json` (`enabled`, `posle_rasstanovki`) и `TRIAL_TOUR_WARM=1`.
+        → число комнат, по которым заказ ушёл (0 — не заказывали). Любой сбой — строка в журнал: версия и разбор от фото не зависят."""
+        try:
+            rt = self._tour_mod()
+            if rt is None:
+                return 0
+            ef = str(HERE / 'etazhi')
+            if ef not in sys.path:
+                sys.path.append(ef)
+            import render_foto
+            r = render_foto.rules()
+            if not int(r['posle_rasstanovki']):
+                return 0
+            return render_foto.zakaz_kadrov(jid, json.loads(data), rt, self.cfg.python, r, log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f'{jid}: фото комнат после расстановки ({tag}) — заказ не ушёл ({e!r})')
+            return 0
+
     def tour_end(self, jid: str) -> None:
         try:
             rt = self._tour_mod()
