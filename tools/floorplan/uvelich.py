@@ -195,6 +195,10 @@ def prepare(im, r=None):
     h, w = rgb.shape[:2]
     meta = {'k': 1.0, 'razmer_do': [w, h], 'kontrast': False, 'clip': None, 'myagko': False,
             'uvelich_on': bool(r['uvelich']['on']), 'kontrast_on': bool(r['kontrast']['on']), 'prokhody_on': bool(r['gaps']['on'])}
+    import plosk_svet as PS
+    svet, meta['plosk_svet'] = PS.prigotovit(im, r['plosk_svet'])      # шаг 0 (TG 6958): свет и штрихи ДО увеличения; None — сторож оставил исходный
+    if svet is not None:
+        rgb = np.array(svet)
     p10 = None
     if r['gaps']['on'] and r['uvelich']['on']:
         mask, meta['shtrikh_sten'] = wall_mask(rgb, r)
@@ -218,7 +222,7 @@ def prepare(im, r=None):
     kc = r['kontrast']
     razmah, rms = contrast_stats(rgb)
     meta['razmah'], meta['rms'] = round(razmah, 1), round(rms, 1)
-    if kc['on']:
+    if kc['on'] and svet is None:                      # обработанный правилом свет+штрихи лист второго CLAHE не получает
         pale = razmah < kc['range_max'] or rms < kc['std_max']
         clip = kc['clip'] if pale else kc['clip_ok']
         soft = is_soft_scan(rgb, r)
