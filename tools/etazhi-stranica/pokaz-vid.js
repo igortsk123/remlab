@@ -23,7 +23,7 @@
   function preOtpustit() {
     if (!window.__preOnly) return;
     window.__preOnly = false;
-    try { if (typeof MC !== 'undefined' && MC_IOS) MC.ok = false; } catch (e) { /* iPhone: докачка снята, чтение с устройства остаётся */ }
+    try { if (typeof MC !== 'undefined' && MC_IOS && !MC_IOS_ON) MC.ok = false; } catch (e) { /* iPhone: докачка снята, чтение с устройства остаётся */ }
   }
   var preStart = false;
 

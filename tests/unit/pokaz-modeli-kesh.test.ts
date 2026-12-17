@@ -10,7 +10,7 @@ const BLOCK = html.slice(a, b);
 const css = readFileSync("tools/etazhi-stranica/pokaz.css", "utf8");
 
 type Room = { id: string; title_ru?: string };
-type Opt = { ready?: boolean; ios?: boolean; rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; pre?: boolean; search?: string; vk?: { open: boolean; ready: boolean }; putFails?: boolean; soft?: boolean; force?: boolean };
+type Opt = { ready?: boolean; ios?: boolean; rooms?: Room[]; saveData?: boolean; touch?: boolean; state?: string; noCaches?: boolean; pre?: boolean; search?: string; vk?: { open: boolean; ready: boolean }; putFails?: boolean; soft?: boolean; force?: boolean; iosOn?: boolean; iosMb?: number };
 
 function stand(o: Opt = {}) {
   const store = new Map<string, Response>();
@@ -22,7 +22,7 @@ function stand(o: Opt = {}) {
     delete: async (k: { url: string }) => store.delete(k.url),
   };
   const win: Record<string, unknown> = {
-    __preOnly: !!o.pre, __vidyKvartiry: o.vk ? { state: () => o.vk } : undefined,
+    __preOnly: !!o.pre, __TOUR_EKRAN: o.iosOn ? { mc_ios: true, mc_ios_mb: o.iosMb } : {}, __vidyKvartiry: o.vk ? { state: () => o.vk } : undefined,
     fetch: async (u: string) => { net.push(String(u)); return new Response(new Uint8Array(1000), { status: 200 }); },
   };
   const rooms = o.rooms ?? [{ id: "kitchen" }, { id: "kids", title_ru: "Детская" }, { id: "living", title_ru: "Гостиная" }, { id: "bedroom", title_ru: "Спальня" }];
@@ -170,7 +170,7 @@ describe("модели на устройстве: защита от возвра
     expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 5)).toBe(true);   // iPad в режиме «настольного сайта»
     expect(ios("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 0)).toBe(false);
     expect(ios("Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile")).toBe(false);
-    expect(html).toContain("typeof caches.open==='function'&&(!MC_IOS||MC_PRE)");
+    expect(html).toContain("typeof caches.open==='function'&&(!MC_IOS||MC_PRE||MC_IOS_ON)");
     const s1 = stand({ ios: true }); expect(s1.MC.ok).toBe(false); expect(s1.win.__mcWrapped).toBeUndefined();   // iPhone без «подгрузки без сцены» — как в c2e6b7a06
     const s2 = stand({ ios: true, search: "?embed=1&pre=1" }); expect(s2.MC.ok).toBe(true); expect(s2.win.__mcWrapped).toBe(true);   // подгрузка без сцены — разрешена (A4)
   });
@@ -241,6 +241,33 @@ describe("модели на устройстве: подгрузка без сц
     const s = stand({ ios: true, search: "?embed=1&pre=1" });
     const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(2000); await p;
     expect(s.MC.state).toBe("ios-off"); expect(s.net).toHaveLength(0);
+  });
+  it("iPhone за выключателем mc_ios (А4, директор 17.12): кэш и очередь — как на остальных, но по одному файлу, с потолком; без выключателя — прежнее", async () => {
+    const tur = JSON.parse(readFileSync("tools/scout/rules/tur-ekran.json", "utf8")) as Record<string, unknown>;
+    expect(tur.mc_ios).toBe(false); expect(tur.mc_ios_mb).toBe(60);                    // по умолчанию выкл., потолок 60 МБ
+    expect(readFileSync("tools/etazhi-stranica/pokaz-vid.js", "utf8")).toContain("MC_IOS && !MC_IOS_ON) MC.ok = false");   // «Интерьер» не снимает докачку, когда включено
+    vi.useFakeTimers();
+    const off = stand({ ios: true, ready: true }); expect(off.MC.ok).toBe(false);          // выключатель не включён — как было
+    const dev = stand({ ios: false, iosOn: true }); expect(dev.MC.ok).toBe(true);          // не iPhone — выключатель ничего не меняет
+    const s = stand({ ios: true, iosOn: true, touch: true });
+    expect(s.MC.ok).toBe(true); expect(s.win.__mcWrapped).toBe(true);                    // Cache API и обёртка включены без «Фото»
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(60000); await p;
+    expect(s.MC.state).toBe("done"); expect(s.net.length).toBeGreaterThan(0);              // очередь прошла все комнаты
+    expect(s.asked[0]).toBe("living");                                                    // порядок прежний: гостиная первой
+  });
+  it("iPhone за выключателем: потолок mc_ios_mb останавливает докачку", async () => {
+    vi.useFakeTimers();
+    const s = stand({ ios: true, iosOn: true, touch: true, iosMb: 0.0025 });              // ≈ 2,6 КБ: файлы по 1000 байт — 3-го уже не берём
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(60000); await p;
+    expect(s.MC.state).toBe("cap"); expect(s.net.length).toBeLessThanOrEqual(4); expect(s.MC.bytes).toBeGreaterThan(2000);
+  });
+  it("iPhone за выключателем: между файлами пауза — за 1 с не больше 3 файлов (кадрам сцены есть место)", async () => {
+    vi.useFakeTimers();
+    const s = stand({ ios: true, iosOn: true, touch: true });
+    const p = s.mcQueue(); await vi.advanceTimersByTimeAsync(3000); const n3 = s.net.length;
+    await vi.advanceTimersByTimeAsync(60000); await p;
+    expect(s.net.length).toBeGreaterThan(n3);
+    expect(n3).toBeLessThanOrEqual(6);
   });
   it("передний план грузится («Загружаем» в тур-странице) — очередь ждёт, фоном не спорит за канал", async () => {
     vi.useFakeTimers();

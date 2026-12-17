@@ -14658,7 +14658,10 @@ const MC_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platfo
 // нажали «Интерьер»/«3D вид» — оболочка шлёт `vid`, и та же страница строит сцену из уже лежащих файлов. На iPhone/iPad Cache API и очередь — только в этом режиме и только пока сцены нет
 const MC_PRE=/[?&]pre=1(?:&|$)/.test(location.search)&&LIVE_SHELL;
 const MC_OFF=/[?&]mc=0(?:&|$)/.test(location.search);   // выключатель: `?mc=0` — без Cache API, очереди и общих загрузок (сравнить с прежним поведением)
-const MC_CAN=!MC_OFF&&typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&(!MC_IOS||MC_PRE);
+// A4 на iPhone/iPad ЗА ВЫКЛЮЧАТЕЛЕМ (`mc_ios` в tur-ekran.json → `__TOUR_EKRAN.mc_ios`, по умолчанию ВЫКЛ; директор 17.12): Cache API и очередь — как на остальных устройствах, но очередь по одному файлу,
+// с паузой после каждого, потолок `mc_ios_mb`, и только после готовой сцены и пройденной пробы кадра (общее правило очереди). Включает директор после глаза владельца на iPhone.
+const MC_IOS_ON=MC_IOS&&(window.__TOUR_EKRAN||{}).mc_ios===true;
+const MC_CAN=!MC_OFF&&typeof caches==='object'&&!!caches&&typeof caches.open==='function'&&(!MC_IOS||MC_PRE||MC_IOS_ON);
 const MC={name:'remlab-rt-v1', ok:MC_CAN, read:MC_CAN, hit:0, miss:0, put:0, fail:0, dup:0, bytes:0, seen:new Set(), flight:new Map(),
   done:new Set(), running:false, t:0, state:'', rooms:[], prio:''};
 function mcPrio(id){ id=String(id||''); if(id&&MC.prio!==id)MC.prio=id; }   // комната, на которую переключился человек: её модели в очереди — первые (TG 6268)
@@ -14705,11 +14708,11 @@ async function mcQueue(force){
   if(!MC.ok||MC.running||!D||LIVE.ok===false)return;
   const pre=!!window.__preOnly||force===true;   // подгрузка без сцены (A4): сцены нет и не будет, пока человек на «Фото»
   if(!pre&&(LIVE.ok!==true||!LIVE.scene||LIVE.state==='warming')){mcSoon(); return;}
-  if(MC_IOS&&!pre){MC.state='ios-off'; return;}   // iPhone/iPad: очередь — только пока сцены нет; открыли «Интерьер» — докачка стоит, сцене не мешаем   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
+  if(MC_IOS&&!MC_IOS_ON&&!pre){MC.state='ios-off'; return;}   // iPhone/iPad: очередь — только пока сцены нет; открыли «Интерьер» — докачка стоит, сцене не мешаем   // только когда сцена построена и проба кадра пройдена — иначе очередь отнимает у неё процессор и канал, и «медленный кадр» выключает 3D (iPhone, TG 6023)
   const c=navigator.connection; if(c&&(c.saveData||/(^|slow-)2g$/.test(c.effectiveType||'')))return;   // экономия трафика / 2g — ничего заранее
   const soft=liveSoftGL(); if(soft&&!LIVE.force)return;
   MC.running=true; MC.state='run';
-  const cap=(isTouchUI()?80:300)*1048576, par=isTouchUI()?1:2;   // телефону — меньше: память и трафик
+  const cap=(MC_IOS_ON?Math.min(80,Number((window.__TOUR_EKRAN||{}).mc_ios_mb)||60):isTouchUI()?80:300)*1048576, par=isTouchUI()?1:2;   // телефону — меньше: память и трафик; iPhone — ещё меньше
   try{
     const M=await sceneModule(); if(!M.sceneAssetUrls){MC.state='no-engine'; return;}
     const rt=await rtMeshes();
@@ -14731,7 +14734,7 @@ async function mcQueue(force){
       if(!MC.ok){MC.state='stop'; return;}   // iPhone: открыли «Интерьер» — докачка снята
       await mcIdle();
       try{ if(mcMine(u)&&await mcHas(new URL(u,location.href).href)){MC.done.add(u); continue;}
-        const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); }
+        const r=await fetch(u,{priority:'low'}); if(!r.ok)throw new Error(r.status); MC.bytes+=(await r.arrayBuffer()).byteLength; MC.done.add(u); if(MC_IOS_ON)await mcSleep(400); }   // iPhone: пауза после файла — кадры сцены не ждут
       catch(e){ MC.fail++; } } };
     await Promise.all(Array.from({length:par},one));
     if(MC.state==='run')MC.state='done';
