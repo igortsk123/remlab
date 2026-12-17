@@ -211,6 +211,13 @@ for (const pr of VIEWS) {
     const bedroom = () => floor(400, 700);
     const walls = () => gl<number>(page, "troPanels()[0].walls.length");
     const wallsBefore = await walls();
+    // наружный контур: габарит и площадь всех комнат квартиры (вместе с пустым местом) не меняются
+    const outline = () => gl<{ box: number[]; area: number }>(page, `(()=>{
+      const polys=D.plan.rooms.filter(r=>!r.outdoor).map(troRoomPoly);
+      const ar=P=>Math.abs(P.reduce((a,q,i)=>a+q[0]*P[(i+1)%P.length][1]-P[(i+1)%P.length][0]*q[1],0)/2);
+      const xs=polys.flat().map(q=>q[0]), ys=polys.flat().map(q=>q[1]);
+      return {box:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(2)), area:+polys.reduce((a,P)=>a+ar(P),0).toFixed(2)};})()`);
+    const outlineBefore = await outline();
 
     { const q = await living(); await page.mouse.click(q.x, q.y); }
     expect(await gl<string | null>(page, "TRO.room")).not.toBeNull();
@@ -219,8 +226,18 @@ for (const pr of VIEWS) {
     await page.locator('[data-tr-op="del"]').first().click();
     expect(await gl<boolean>(page, "!!TRO.ask")).toBe(true);
     const ask = await gl<string>(page, "troRoomInfo(troRoomSel())");
-    expect(ask).toContain("«Гостиная»");
-    await expect(page.locator(".tr-op-pop")).toContainText("«Гостиная»");
+    // имя в вопросе — то же слово, что подпись этой комнаты на плане (ближайшая к центру комнаты строка имени)
+    const nm = await page.evaluate(() => {
+      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+      const r = (window as unknown as { eval: (c: string) => { x: number; y: number; w: number; d: number } }).eval("troRoomSel()");
+      const cx = r.x + r.w / 2, cy = r.y + r.d / 2;
+      const T = [...svg.querySelectorAll("text[x][y]")].filter((e) => { const v = (e.textContent || "").trim(); return v && !/Уйдёт|Остаётся|скоро|✎|м²/.test(v) && !e.closest("[data-tr-op-ovl]"); });
+      T.sort((a, b) => Math.hypot(+a.getAttribute("x")! - cx, +a.getAttribute("y")! - cy) - Math.hypot(+b.getAttribute("x")! - cx, +b.getAttribute("y")! - cy));
+      return (T[0]?.textContent || "").trim();
+    });
+    expect(nm).not.toBe("");
+    expect(ask).toContain(`«${nm}»`);
+    await expect(page.locator(".tr-op-pop")).toContainText(`«${nm}»`);
     expect(await count(page, "[data-tr-go]")).toBeGreaterThanOrEqual(0);
     expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
     // метки не налезают друг на друга и на имя комнаты
@@ -237,6 +254,10 @@ for (const pr of VIEWS) {
     await page.locator('[data-tr-op="delyes"]').first().click();
     expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(1);
     expect(await walls()).toBe(wallsBefore);   // стены квартиры остались
+    expect(await outline(), "наружный контур не изменился").toEqual(outlineBefore);
+    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length")).toBe(1);   // место комнаты — пустой пол внутри контура
+    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost&&troRoomDelOk(r)).length")).toBe(0);   // его не выбрать
+    expect(await count(page, "[data-tr-room-sel]")).toBe(0);
     await shot("3-udalena");
 
     // спальня — последняя жилая: «Удалить» неактивна, подсказка

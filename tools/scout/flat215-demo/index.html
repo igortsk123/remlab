@@ -2302,7 +2302,7 @@ function trPlanLayout(PN,BASE){
     const x0=Math.min(...fr.map(r=>r.bbox.x)), y0=Math.min(...fr.map(r=>r.bbox.y)), x1=Math.max(...fr.map(r=>r.bbox.x+r.bbox.w));
     const px=x=>ox+m(x-x0), py=y=>top+m(y-y0);
     rs.forEach(r=>{const b=r.bbox;
-      rooms.push({id:r.id, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
+      rooms.push({id:r.id, ghost:!!r.ghost||undefined, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
         poly:(r.contour||[]).length>=3?r.contour.map(q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)]):null});});
     const cv=q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)];
     const po=trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya), ulica=new Set(po.filter(o=>o.na_ulice).map(o=>o.key));
@@ -2316,7 +2316,7 @@ function trPlanLayout(PN,BASE){
     // мебель из ответа нейросети (серые коробки, serye-korobki-01): есть в панели только при включённом выключателе — ставим ровно где сказано
     const naUlice=c=>{const h=rs.filter(r=>trInPoly(c,trPolyOf(r))); return h.length>0&&h.every(r=>(r.flags||[]).includes('outdoor'));};   // К2: балкон не обставляем
     const komOf=c=>k+':'+((rs.find(r=>trInPoly(c,trPolyOf(r)))||{}).id||'');   // комната предмета — для «одна мойка и одна плита на кухню»
-    (p.furniture||[]).forEach(f=>{ if(!naUlice(f.c))furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en, kom:komOf(f.c)}); });
+    (p.furniture||[]).forEach(f=>{ if(!naUlice(f.c)&&!rs.some(r=>r.ghost&&trInPoly(f.c,trPolyOf(r))))furn.push({type:f.type, pts:trFurnQuad(f).map(cv), c:cv(f.c), w:m(f.w), d:m(f.d), rot:f.rot||0, goods:!!f.goods, flat:!!f.flat, ru:f.ru, en:f.en, kom:komOf(f.c)}); });
     tf.push({id:p.id, ox, top, x0, y0});
     const n=(p.storey!=null?+p.storey:k)+1;
     // часть дома не этаж (гараж, T-20261111-11): подпись — её имя (`trial_bundle.panel_part` → `titleRu/titleEn`), иначе «Этаж N»
@@ -4242,19 +4242,21 @@ function troDel(){ const op=TRO.ops[TRO.sel]; TRO.ask=false; if(!op)return; troS
 // УДАЛИТЬ КОМНАТУ ЦЕЛИКОМ (владелец TG 7357/7402/7404/7408; нейросеть бывает ошибается): одна кнопка «Удалить» у выбранной комнаты — лоджии, балкона и обычной
 // (`troRoomDelOk`). Защиты: последнюю жилую не удалить (`troRoomBlock`, сервер — 422 `last_room`), потеря прохода от входной двери — предупреждение (`troReachLost`). Место комнаты остаётся пустым; стены квартиры (наружный контур и стены, общие с соседними комнатами) остаются ВСЕГДА,
 // уходят комната, её окна и двери, а у лоджии — ограждение и стены без соседа. До «Да» план подсвечивает: красным — уйдёт, зелёным — останется. Отмена — ↶ / Ctrl+Z (снимок)
-const troRoomDelOk=r=>!!r;
+const troRoomDelOk=r=>!!r&&!r.ghost;
 const troRoomPoly=r=>r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
 const troRoomAt=p=>(((D.plan||{}).rooms)||[]).find(r=>troRoomDelOk(r)&&trInPoly(p,troRoomPoly(r)))||null;
 const troRoomSel=()=>TRO.room?(((D.plan||{}).rooms)||[]).find(r=>r.id===TRO.room&&troRoomDelOk(r))||null:null;
 const troRoomPanel=id=>troPanels().find(p=>(p.rooms||[]).some(r=>r&&r.id===id))||null;
-// настоящее имя комнаты: правленое/подпись страницы, иначе имя из плана панели (как построено), в крайнем случае — её номер
-const troRoomName=rm=>{const pn=troRoomPanel(rm.id), pr=pn&&pn.rooms.find(r=>r&&r.id===rm.id); return trRoomTitle(rm.id)||String((pr&&pr.name)||'').trim()||rm.id;};
+// имя комнаты — то же, что подпись на плане (`flatPlan`: правленое имя, иначе название из реестра квартиры, иначе номер): в вопросе и на плане одно слово
+const troRoomName=rm=>{const hr=planRoomMap()[rm.id]; return String(tcfLabel(rm.id,(hr&&hr.title)||rm.id).title||rm.id);};
 const troGoneIds=()=>{const o={}; Object.keys(TRO.gone||{}).forEach(k=>o[k]=1); Object.keys(TCF.rooms||{}).forEach(k=>{if(TCF.rooms[k]&&TCF.rooms[k].removed)o[k]=1;}); return o;};
 // окна и двери комнаты: центр внутри её контура или на нём (рабочая копия проёмов, координаты панели, см)
 function troRoomOps(rm){
   const pn=troRoomPanel(rm.id), pr=pn&&pn.rooms.find(r=>r&&r.id===rm.id); if(!pr)return [];
-  const P=trPolyOf(pr);
-  return Object.values(TRO.ops).filter(op=>op.panel===pn.id&&!op.removed&&(trInPoly(troC(op),P)||trPolyDist(troC(op),P)<=TR_WALL_NEAR/2));
+  const P=trPolyOf(pr), outdoor=(pr.flags||[]).includes('outdoor')||trOutdoor(rm.id), all=pn.rooms.filter(r=>r&&r.id).map(trPolyOf);
+  // обычная комната: проём в наружной стене (по одну сторону нет никакой комнаты) остаётся — наружный контур не удаляется; лоджия уходит вся
+  const outer=op=>{const c=troC(op), u=op.edge.u, n=[-u[1],u[0]], at=sg=>{const q=[c[0]+n[0]*30*sg, c[1]+n[1]*30*sg]; return all.some(O=>trInPoly(q,O));}; return !(at(1)&&at(-1));};
+  return Object.values(TRO.ops).filter(op=>op.panel===pn.id&&!op.removed&&(trInPoly(troC(op),P)||trPolyDist(troC(op),P)<=TR_WALL_NEAR/2)&&(outdoor||!outer(op)));
 }
 // стороны контура комнаты: `keep` — общие с соседней комнатой квартиры (у лоджии — стена квартиры) и наружный контур обычной комнаты; `go` — без соседа у лоджии (её ограждение)
 function troRoomEdges(rm){
@@ -4514,7 +4516,9 @@ const tcfContours=()=>{const o={}; Object.keys(TCF.rooms).forEach(id=>{const d=T
 function tcfPanels(){
   const sizes=tcfSizes(), has=Object.keys(sizes).length, cs=tcfContours(), hc=Object.keys(cs).length, gone=troGoneIds(), hg=Object.keys(gone).length; TCF_INV={};
   // удалённые комнаты (лоджия/балкон; сохранённые и ещё нет) — из панелей прочь: на плане их площади, подписи и стен нет (владелец TG 7357)
-  const PN0=tcfPanelsOpen(), PN=hg?PN0.map(p=>p&&p.rooms&&p.rooms.some(r=>r&&gone[r.id])?Object.assign({},p,{rooms:p.rooms.filter(r=>!(r&&gone[r.id]))}):p):PN0;
+  // обычная комната внутри контура квартиры остаётся пустым местом (`ghost`: пол без имени и площади, не выбирается) — наружный контур и общие стены на месте (владелец TG 7404)
+  const PN0=tcfPanelsOpen(), out0=r=>(r.flags||[]).includes('outdoor')||trOutdoor(r.id);
+  const PN=hg?PN0.map(p=>p&&p.rooms&&p.rooms.some(r=>r&&gone[r.id])?Object.assign({},p,{rooms:p.rooms.filter(r=>!(r&&gone[r.id]&&out0(r))).map(r=>r&&gone[r.id]?Object.assign({},r,{ghost:true}):r)}):p):PN0;
   if(!has&&!hc&&!hg&&!TRG.ov&&!TRG.cuts.length&&!(TCF.splits||[]).length)return PN;
   // комната с черновыми размерами берёт их, а не сдвиг стены (две правки одной комнаты не складываем)
   const ov=TRG.ov&&{rooms:Object.fromEntries(Object.entries(TRG.ov.rooms).filter(([k])=>!sizes[k])), c:TRG.ov.c};
@@ -4548,7 +4552,7 @@ const tcfUnmap=(panelId,c)=>(TCF_INV[panelId]||(x=>x))(c);
 function tcfReplan(){
   if(!(D.plan&&D.plan.trTf))return;
   try{ const PN=tcfPanels(), L=trPlanLayout(PN,(D.trial||{}).panels);
-    const kak=a=>JSON.stringify((a||[]).map(p=>p&&[(p.rooms||[]).map(r=>[r.contour,r.bbox]),p.openings])), same=kak(PN)===kak((D.trial||{}).panels);
+    const kak=a=>JSON.stringify((a||[]).map(p=>p&&[(p.rooms||[]).map(r=>[r.contour,r.bbox]),p.openings])), same=kak(PN)===kak((D.trial||{}).panels)&&!PN.some(p=>p&&(p.rooms||[]).some(r=>r&&r.ghost));
     D.plan=Object.assign({},D.plan,{rooms:L.rooms, labels:L.labels, trOpenings:L.ops, trTf:L.tf, trFurn:L.furn, trWalls:same?L.walls||[]:[]});
     // площадь правленых комнат — из той же перестроенной геометрии (одна формула, S4): подпись на плане и окно правки показывают это число
     TCF_AREA={}; PN.forEach(p=>((p&&p.rooms)||[]).forEach(r=>{if(r&&(r.edited||r.contoured||r.walled)&&r.areaM2>0)TCF_AREA[r.id]=r.areaM2;}));
@@ -6548,6 +6552,7 @@ function flatPlan(){
       stroke:'#585E58','stroke-width':PART},g);
     if(go&&!pts&&!TRIAL())el('rect',{x:r.x+PART/2,y:r.y+PART/2,width:r.w-PART,height:r.d-PART,fill:'none',
       stroke:'#3B76A2','stroke-width':0.05},g);
+    if(r.ghost){g.style.cursor='default'; return;}   // удалённая комната: пустой пол внутри стен — без имени, площади и нажатия
     if(pts&&roomApprox(r.id))el('polygon',{points:pts,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);
     else if(roomApprox(r.id))el('rect',{x:r.x+PART,y:r.y+PART,width:r.w-PART*2,height:r.d-PART*2,fill:'none',stroke:'#C7652B','stroke-width':0.04,'stroke-dasharray':'0.18 0.12','data-approx':'1'},g);   // проба: прямоугольник вместо контура — пунктиром
     // Р3: правленая комната наехала на соседей — рамка и строка «наезжает на …» (не запрет: человек видит и решает)
