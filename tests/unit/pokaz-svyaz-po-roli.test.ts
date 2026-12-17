@@ -27,8 +27,8 @@ function stand(vkl: boolean) {
 const predmet = (type: string, x: number, y: number) => ({ type, c: [x / 100, y / 100], kom: "k:bedroom-1", flat: false, rsK: 0 });
 
 describe("«Планировка» /try: связь предмета плана с предметом комнаты по роли", () => {
-  it("выключатель в правиле есть и по умолчанию выкл.", () => {
-    expect((TUR_EKRAN as Record<string, unknown>).plan_svyaz_po_roli).toBe(false);
+  it("выключатель в правиле есть и включён (17.12, владелец TG 6356 №46)", () => {
+    expect((TUR_EKRAN as Record<string, unknown>).plan_svyaz_po_roli).toBe(true);
     expect(String((TUR_EKRAN as Record<string, unknown>)._plan_svyaz_po_roli_why).length).toBeGreaterThan(30);
   });
 

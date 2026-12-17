@@ -8,8 +8,8 @@ import FON_TRY from "@/tools/floorplan/etazhi/rules/fon-try.json";
 const room = (srcId: string, wCm: number) => ({ panel: "p0", srcId, name: srcId, kind: "bedroom", wCm, dCm: 300, built: false, dimsOk: false, contour: null });
 
 describe("fonSaveOn", () => {
-  it("в файле выключен; включается только значением true И читателем etazhi", () => {
-    expect(FON_TRY.pereschet_po_sohranit).toBe(false);
+  it("в файле включён (17.12); работает только при значении true И читателе etazhi", () => {
+    expect(FON_TRY.pereschet_po_sohranit).toBe(true);   // включён 17.12 (владелец TG 6356 №50); откат — false в файле
     expect(fonSaveOn("etazhi", { pereschet_po_sohranit: false })).toBe(false);
     expect(fonSaveOn("etazhi", {})).toBe(false);
     expect(fonSaveOn("legacy", { pereschet_po_sohranit: true })).toBe(false);

@@ -244,7 +244,7 @@ describe("модели на устройстве: подгрузка без сц
   });
   it("iPhone за выключателем mc_ios (А4, директор 17.12): кэш и очередь — как на остальных, но по одному файлу, с потолком; без выключателя — прежнее", async () => {
     const tur = JSON.parse(readFileSync("tools/scout/rules/tur-ekran.json", "utf8")) as Record<string, unknown>;
-    expect(tur.mc_ios).toBe(false); expect(tur.mc_ios_mb).toBe(60);                    // по умолчанию выкл., потолок 60 МБ
+    expect(tur.mc_ios).toBe(true); expect(tur.mc_ios_mb).toBe(60);                     // включён для всех 17.12 (владелец TG 6356 №45), потолок 60 МБ
     expect(readFileSync("tools/etazhi-stranica/pokaz-vid.js", "utf8")).toContain("MC_IOS && !MC_IOS_ON) MC.ok = false");   // «Интерьер» не снимает докачку, когда включено
     vi.useFakeTimers();
     const off = stand({ ios: true, ready: true }); expect(off.MC.ok).toBe(false);          // выключатель не включён — как было
