@@ -1,7 +1,8 @@
 // «Подтвердить планировку» (план trial-confirm-plan-01, пп. 3 и 5; T-20261111-16). Под блокировкой строки задания: ключ → повтор
 // `request_id` (тот же ответ, и у пустого подтверждения) → задание готово → версия та, что видит страница (иначе `stale`) → никакой
 // активной пересборки (иначе `busy`) и суточный лимит пересборок `edit` (`editGate`) → галочки «размеры верны» — комнаты этой версии →
-// ОДНА пересборка `edit` ВСЕГДА (и без черновиков: пересчитает фото-право, неправленое берётся готовым) → черновики подтверждены под неё
+// ОДНА пересборка `edit` ВСЕГДА (и без черновиков: пересчитает фото-право, неправленое берётся готовым; кроме «Всё верно» без правок над версией
+// режима 2 с уже собранной мебелью — `furnishedVersion`: строка закрывается сразу, пересчитывать нечего, fon-try-07 Ф2а) → черновики подтверждены под неё
 // (`repo-draft.ts:confirmDrafts`) → галочки в строки правок (`dims_ok`) → ход: задетые комнаты «в очереди» и оценка времени (`rebuild-eta.ts`).
 
 import { sql } from "drizzle-orm";
@@ -21,14 +22,14 @@ type Counts = { rooms: number; openings: number };
 export type ConfirmAsk =
   | { ok: true; repeated: boolean; rebuild: { id: string; status: string }; confirmed: Counts }
   | { ok: false; status: number; error: string; version?: number };
-type JobRow = { status: string; edit_key_hash: string | null; bundle_version: number; past_term: boolean };
+type JobRow = { status: string; edit_key_hash: string | null; bundle_version: number; bundle_hash: string | null; past_term: boolean };
 const no = (status: number, error: string, version?: number): ConfirmAsk => ({ ok: false, status, error, ...(version !== undefined ? { version } : {}) });
 /** Галочка меняет сборку только у гостиной/спальни без права на фото в этой версии; у прочих — запоминается без пересчёта комнаты. */
 const dimsMatter = (r: PageRoom): boolean => (r.kind === "living" || r.kind === "bedroom") && !r.photoOk;
 
 export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir()): Promise<ConfirmAsk> {
   return db().transaction(async (tx): Promise<ConfirmAsk> => {
-    const [job] = await q<JobRow>(tx, sql`select status, edit_key_hash, bundle_version,
+    const [job] = await q<JobRow>(tx, sql`select status, edit_key_hash, bundle_version, bundle_hash,
         coalesce(result_expires_at < now(), false) as past_term from trial_jobs where id = ${id} for update`);
     if (!job) return no(404, "not_found");
     if (job.status === "expired" || job.past_term) return no(410, "expired");
@@ -54,11 +55,34 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     const counts = await confirmDrafts(tx, id, rid);
     await markDims(tx, id, rid, bundle, rooms, ok, inp.request_id);
     const touched = await touchedRooms(tx, id, rid, rooms);
+    if (touched.length === 0 && counts.rooms === 0 && counts.openings === 0 && furnishedVersion(bundle) && !(await unbuiltEdits(tx, id))) {
+      // «Всё верно» без правок над версией, где мебель УЖЕ собрана (фоновая сборка 3D, план fon-try-07 Ф2а): пересобирать нечего — тот же сборщик из тех же
+      // данных дал бы те же байты. Строка подтверждения есть (ворота покупателя открыты), пересборка закрыта сразу, воркер её не берёт.
+      const progress = { confirm: true, counts, rooms: {}, done: 0, total: 0, instant: true };
+      await tx.execute(sql`update trial_rebuilds set status = 'done', result_version = ${job.bundle_version}, bundle_hash = ${job.bundle_hash},
+          finished_at = now(), progress = ${JSON.stringify(progress)}::jsonb where id = ${rid}`);
+      return { ok: true, repeated: false, rebuild: { id: rid, status: "done" }, confirmed: counts };
+    }
     const eta = etaOf(await stageEstimate(tx, id), touched);
-    const progress = { confirm: true, counts, rooms: Object.fromEntries(touched.map((r) => [r.id, "queued"])), done: 0, total: touched.length, ...eta };
+    const progress ={ confirm: true, counts, rooms: Object.fromEntries(touched.map((r) => [r.id, "queued"])), done: 0, total: touched.length, ...eta };
     await tx.execute(sql`update trial_rebuilds set progress = ${JSON.stringify(progress)}::jsonb where id = ${rid}`);
     return { ok: true, repeated: false, rebuild: { id: rid, status: "queued" }, confirmed: counts };
   });
+}
+
+/** Версия данных режима 2 («мебель по ответу нейросети», `opus_mebel_tur.py`): мебель собрана для всех комнат (`complete`, значки на плане), ни одна комната не
+ *  ждёт подтверждения или проверки. Версия «стены» (`awaiting_confirm`) и версии старого конвейера этого признака не имеют — идут прежним путём. */
+export function furnishedVersion(bundle: unknown): boolean {
+  const b = bundle as { trial?: { complete?: unknown; mebel_znachki?: unknown }; apartment_rooms?: { furniture_state?: unknown }[] } | null;
+  if (!b?.trial || b.trial.mebel_znachki !== true || b.trial.complete !== true || !Array.isArray(b.apartment_rooms) || b.apartment_rooms.length === 0) return false;
+  return b.apartment_rooms.every((r) => r.furniture_state !== "awaiting_confirm" && r.furniture_state !== "pending" && r.furniture_state !== "awaiting_check");
+}
+
+/** Подтверждённые, но ещё не вошедшие в версию правки комнат и проёмов (прошлая пересборка не удалась): пока они есть, пересборка нужна. */
+async function unbuiltEdits(tx: Tx, id: string): Promise<boolean> {
+  const [r] = await q<{ n: number }>(tx, sql`select (select count(*) from trial_room_edits where job_id = ${id} and not built and confirmed_at is not null)
+      + (select count(*) from trial_opening_edits where job_id = ${id} and not built and confirmed_at is not null) as n`);
+  return Number(r?.n ?? 0) > 0;
 }
 
 /** Галочки «размеры верны» → `dims_ok` строк правок комнат этой версии (нет строки — новая, без смены имени и размеров). Изменение,

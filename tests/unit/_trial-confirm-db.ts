@@ -39,15 +39,25 @@ const planBundle = (id: string, rev = 1) => JSON.stringify(bundleOf(id, {
   openings: [{ kind: "door", c: [400, 150], widthCm: 80, exterior: false }] }] },
 }));
 
+/** Версия режима 2 с мебелью (`opus_mebel_tur.py`): значки на плане, всё собрано; у второй спальни честный отказ — он тоже окончательный. */
+const furnishedBundle = (id: string) => JSON.stringify(bundleOf(id, {
+  rev: 1,
+  apartment_rooms: [{ id: "living", titleRu: "Гостиная", furniture_state: "ready", photo_ok: false },
+    { id: "bedroom-1", titleRu: "Спальня 1", furniture_state: "ready", photo_ok: false },
+    { id: "bedroom-2", titleRu: "Спальня 2", furniture_state: "refused", furniture_text: "Не удалось подобрать мебель для этой комнаты.", photo_ok: false }],
+  trial: { job_id: id, complete: true, mebel_znachki: true, panels: [{ id: "p0", title: "", rooms: [room("living", "r1", 0, "living"),
+    room("bedroom-1", "r2", 400, "bedroom"), room("bedroom-2", "r3", 800, "bedroom")], openings: [] }] },
+}));
+
 export function confirmDbTests(c: () => Ctx): void {
   describe("«Подтвердить планировку»", () => {
     const W = () => import("@/lib/trial/repo-rebuild-worker");
-    const doneJob = async () => {
+    const doneJob = async (bundle: (id: string) => string = planBundle) => {
       const { id } = await c().seed();
       const a = (await c().repo.claim(`w-${id}`))!;
       const f = { id, attempt: a.attempt, leaseToken: a.leaseToken };
       const { publishBundle } = await import("@/lib/trial/repo-bundle");
-      await publishBundle(f, planBundle(id), sha(planBundle(id)), c().dir, PIN);
+      await publishBundle(f, bundle(id), sha(bundle(id)), c().dir, PIN);
       await c().repo.acceptResult(f, JSON.stringify(sampleResult()), "r".repeat(64));
       const { editKeyHash } = await import("@/lib/trial/edit-key");
       await c().pg`update trial_jobs set edit_key_hash = ${editKeyHash(KEY)} where id = ${id}`;
@@ -122,6 +132,41 @@ export function confirmDbTests(c: () => Ctx): void {
       expect(await rebuilds(id)).toHaveLength(1);
       const got = (await (await W()).claimRebuild("w1", { edit: true }))!;
       expect(got).toMatchObject({ kind: "edit", confirm: true, edits: [{ srcId: "r2", wCm: 460, built: false, dimsOk: false }] });
+    });
+
+    it("«Всё верно» над версией с мебелью (фоновая сборка 3D): строка подтверждения закрыта сразу, воркер её не берёт, версия та же, ворота открыты", async () => {
+      const id = await doneJob(furnishedBundle);
+      const b = confirm();
+      const r = await post("confirm", id, b);
+      expect(r).toMatchObject({ status: 202, body: { ok: true, repeated: false, rebuild: { status: "done" }, confirmed: { rooms: 0, openings: 0 } } });
+      expect(await rebuilds(id)).toEqual([{ id: (r.body.rebuild as { id: string }).id, kind: "edit", status: "done" }]);
+      expect(await c().pg`select result_version, bundle_hash is not null as h, finished_at is not null as f, progress->>'confirm' as c, progress->>'instant' as i
+        from trial_rebuilds where job_id = ${id}`).toMatchObject([{ result_version: 1, h: true, f: true, c: "true", i: "true" }]);
+      expect(await post("confirm", id, b)).toMatchObject({ status: 202, body: { repeated: true, rebuild: r.body.rebuild } });   // повтор — тот же ответ
+      expect(await (await W()).claimRebuild("w1", { edit: true, listing: true, reparse: true })).toBeNull();
+      // признак ворот покупателя (`buyer-gate.ts:CONFIRMED_SQL`): строка kind 'edit' с progress.confirm
+      expect(await c().pg`select count(*)::int as n from trial_rebuilds r where r.job_id = ${id} and r.kind = 'edit' and r.progress @> '{"confirm": true}'::jsonb`)
+        .toEqual([{ n: 1 }]);
+      expect(await c().pg`select bundle_version from trial_jobs where id = ${id}`).toEqual([{ bundle_version: 1 }]);
+    });
+
+    it("«Всё верно» над версией с мебелью, но с правкой комнаты — прежний путь: очередь и пересборка", async () => {
+      const id = await doneJob(furnishedBundle);
+      await post("room-edit", id, draft());
+      const r = await post("confirm", id, confirm());
+      expect(r).toMatchObject({ status: 202, body: { rebuild: { status: "queued" }, confirmed: { rooms: 1 } } });
+      expect(await rebuilds(id)).toMatchObject([{ status: "queued" }]);
+    });
+
+    it("«Всё верно» над версией «стены» (комната ждёт подтверждения) и над версией без значков — тоже очередь, как раньше", async () => {
+      const walls = (id: string) => JSON.stringify({ ...JSON.parse(furnishedBundle(id)), apartment_rooms: [
+        { id: "living", titleRu: "Гостиная", furniture_state: "awaiting_confirm", photo_ok: false },
+        { id: "bedroom-1", titleRu: "Спальня 1", furniture_state: "awaiting_confirm", photo_ok: false }] });
+      const old = (id: string) => { const b = JSON.parse(furnishedBundle(id)); delete b.trial.mebel_znachki; return JSON.stringify(b); };
+      for (const make of [walls, old]) {
+        const id = await doneJob(make);
+        expect(await post("confirm", id, confirm())).toMatchObject({ status: 202, body: { rebuild: { status: "queued" } } });
+      }
     });
 
     it("пустое подтверждение — тоже одна пересборка (пересчёт фото-права); повтор — тот же ответ", async () => {
