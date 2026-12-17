@@ -185,20 +185,15 @@ def test_s5_polnyj_povtor_shag1_potom_zashchita_v_konfiguracii_repo(tmp_path):
 # --- 6. выключатель: умолчание кода ≠ репо ---------------------------------------------------------------------------------------------------------
 
 
-def test_s6_umolchanie_koda_vykl_a_repo_zadano_yavno(tmp_path):
-    """нет файла правил / нет ключа → ВЫКЛ (умолчание кода); репо — то, что записано в `rules/try-po-mestu.json`; тест фиксирует ОБА и сочетание «остаток после поиска ВЫКЛ» (T-12: ВКЛ хуже по мере)."""
-    assert TE.po_mestu_vkl(tmp_path / 'net.json') == {'ostatok': False, 'odno': False}
-    f = tmp_path / 'bez-klyucha.json'
-    f.write_text('{}', encoding='utf-8')
-    assert TE.po_mestu_vkl(f) == {'ostatok': False, 'odno': False}
-    repo = TE.po_mestu_vkl()
-    assert repo['ostatok'] is False, 'T-20261206-12: ostatok_posle_poiska ВКЛ даёт cheboksary хуже по мере — включать только осознанно (обновить этот тест вместе с решением директора)'
+def test_s6_repo_tolko_po_mestu_a_ostatok_i_odno_mesto_ubrany():
+    """В `rules/try-po-mestu.json` остался один выключатель — `po_mestu` (ВКЛ с 05.12); «остаток после поиска» и «одно место» убраны 17.12.2026 (владелец TG 6354/6369; были ВЫКЛ)."""
     R = json.loads(TE.PO_MESTU_RULES.read_text(encoding='utf-8'))
-    assert {k for k, v in R.items() if isinstance(v, dict) and 'enabled' in v} >= {'ostatok_posle_poiska', 'odno_mesto', 'po_mestu'}
+    assert {k for k, v in R.items() if isinstance(v, dict) and 'enabled' in v} == {'po_mestu'} and R['po_mestu']['enabled'] is True
+    assert not hasattr(TE, 'odno_mesto') and not hasattr(TE, 'po_mestu_vkl')
 
 
 # --- 7. старый остаток после выправления ------------------------------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='остаток привязки после поиска формы (T-20261206-10/12): `ostatok_posle_poiska` ВЫКЛ → шаг 1 читает остаток НЕ с выправленного листа; контракт «остаток связан с листом и привязкой» — '
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='остаток привязки после поиска формы (T-20261206-10/12): `ostatok_posle_poiska` убран 17.12.2026 → шаг 1 читает остаток НЕ с выправленного листа; контракт «остаток связан с листом и привязкой» — '
                    'T-15 (загрузчик состояния). Починят — снять xfail.')
 def test_s7_ostatok_fit_g2_soglasovan_s_vypryamlennym_listom(tmp_path):
     gr = cv2.rotate(_sheet(), cv2.ROTATE_90_CLOCKWISE)

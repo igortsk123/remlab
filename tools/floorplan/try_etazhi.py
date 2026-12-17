@@ -2517,7 +2517,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=(), 
     return got
 
 
-def nomera_v_result(ctx, res: dict, plan_path, fit_path, om: dict | None = None) -> None:
+def nomera_v_result(ctx, res: dict, plan_path, fit_path) -> None:
     """Сверка номеров комнат по плану Opus ДО правок человека (индексы комнат те же, что у `p0-r{j}`; та же привязка, что сверка С5) → имена итога
     (`imena_po_nomeram`). Нет таблицы, номеров или плана — имена как были; сбой — строка в журнал, итог не падает."""
     kp = Path(ctx.wd) / 'komnaty.json'
@@ -2534,12 +2534,8 @@ def nomera_v_result(ctx, res: dict, plan_path, fit_path, om: dict | None = None)
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
         fit = json.loads(Path(fit_path).read_text(encoding='utf-8')) if fit_path else None
         sheet = getattr(ctx, 'sheet', None) or Path(ctx.wd) / 'sheet.png'
-        if om and om['prinyato']:                            # «одно место»: точки подписей — на выправленный лист, привязка найденного положения
-            import mesto_plana as MP
-            kt, sheet, fit = MP.tablica_na_vypryamlennyj(kom, om['fun'], om['wh0'], om['wh2']), om['sheet2'], om['fit']
-        else:
-            kt = kom
-            fit = PODG.proverit(fit, plan, sheet, kom, kljuch=str(fit_path) if fit_path else None)   # вырожденная подгонка (совет 117 § 1): тот же результат, что в plan_po_rukam (память по пути fit.json)
+        kt = kom
+        fit = PODG.proverit(fit, plan, sheet, kom, kljuch=str(fit_path) if fit_path else None)   # вырожденная подгонка (совет 117 § 1): тот же результат, что в plan_po_rukam (память по пути fit.json)
         nsv = NM.sverit(kt['nomera'], kt, plan, fit=fit, sheet_px=_sheet_px(ctx, fit), sheet=sheet if Path(sheet).exists() else None)
         for r in nsv.get('raskhozhdeniya') or []:            # совет 114: строка на каждый перенос — видеть частоту по журналам
             if r.get('vid') == 'perenos':
@@ -2700,7 +2696,7 @@ def tolshchina_po_pikselyam(ctx, col: dict, ruki: dict | None, switch: Path | No
         return None
 
 
-def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict | None = None, om: dict | None = None) -> dict | None:
+def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict | None = None) -> dict | None:
     """Проёмы по значкам листа (T-20261202-1, замечания владельца 9000006/9000008; `etazhi/proemy_lista.py`, выключатели и пороги — `etazhi/proemy_lista.json`):
     арка ≠ дверь (внутренняя дверь без значка, какой у других дверей этого листа, → `passage`), сторона и петля открывания (с листа; нет — входная наружу, внутренние в коридор),
     сторож «подпись балкона есть, балкона на плане нет». Встаёт после толщины по пикселям и ДО подтяжки стен: план — `opus/plan-clean.json`, привязка — `fit-ruki.json`/`fit.json`.
@@ -2731,16 +2727,9 @@ def proemy_po_listu(ctx, col: dict, ruki: dict | None, l5: dict | None, pr: dict
             log('проёмы по листу: лист %dx%d не тот, что у привязки %s — пропуск' % (g.shape[1], g.shape[0], fit['sheet_px']))
             return None
         podpisi = (l5 or {}).get('rooms')
-        if om and om['prinyato']:                                  # «одно место»: лист и привязка найденного положения, точки подписей — на выправленный лист
-            import mesto_plana as MP
-            g, fit = om['g'], om['fit']
-            podpisi = MP.podpisi_na_vypryamlennyj(podpisi, om['fun'], om['wh0'], om['wh2'])
         notes: list = []
         plan2, rep = PL.primenit(plan, g, fit, notes, pr)
         rep['balkon_propal'] = PL.balkon_propal(plan2, podpisi, TL.to_px_fn(fit)[0], (g.shape[1], g.shape[0]), pr)
-        if om and om['prinyato']:                                  # точку в журнале — обратно в px исходного листа, как без «одного места»
-            for b in rep['balkon_propal']:
-                b['pt'] = [round(float(v), 1) for v in om['fun']([b['pt']])[0]]
         for n in notes:
             log(f'проёмы по листу: {n}')
         for b in rep['balkon_propal']:
@@ -2850,20 +2839,6 @@ def dopusk_mesta(PT, ctx, plan: dict, g, sheet, fit: dict, poisk: dict | None, R
     return None if est else 'место не подтверждено: %s' % prichina
 
 
-def po_mestu_vkl(path: Path | None = None) -> dict:
-    """Выключатели `rules/try-po-mestu.json` (план try-odno-mesto-01) → {'ostatok': остаток привязки после принятого поиска пересчитывается, 'odno': проёмы, окна, имена
-    и проверки — по одному найденному положению; толщина в «одно место» не входит — снята навсегда, T-20261205-16, совет 246}. `odno_mesto` действует только вместе с `po_mestu`. Нет файла/ключа — ВЫКЛ."""
-    try:
-        R = json.loads(Path(path or PO_MESTU_RULES).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        R = None
-
-    def on(k):
-        v = R.get(k) if isinstance(R, dict) else None
-        return isinstance(v, dict) and v.get('enabled') is True
-    return {'ostatok': on('ostatok_posle_poiska'), 'odno': on('odno_mesto') and on('po_mestu')}
-
-
 def _vhod_podtyazhki(ctx, col: dict, ruki: dict | None) -> dict | None:
     """Вход шага 1 и поиска формы: план (при повторном проходе по своему выходу — из копии), привязка, лист. Чего-то нет или лист не тот — строка в журнал и None."""
     import cv2
@@ -2893,9 +2868,9 @@ def _vhod_podtyazhki(ctx, col: dict, ruki: dict | None) -> dict | None:
     return {'pc': pc, 'fp': fp, 'bak': bak, 'zp': zp, 'raw': raw, 'put': put, 'plan': plan, 'fit': fit, 'sheet': sheet, 'g': g}
 
 
-def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path | None, ostatok: bool) -> dict | None:
-    """Поиск формы (`vypryamlenie.poisk_dlya_shaga1`); сбой или не принят — None. `ostatok`: привязка найденного положения собирается здесь ОДИН раз — доля на линиях уже новая,
-    остаток тоже пересчитывается по выправленному листу (`mesto_plana.fit_s_ostatkom`; иначе остаётся остаток старой привязки и «весь план мимо листа» читает его)."""
+def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path | None) -> dict | None:
+    """Поиск формы (`vypryamlenie.poisk_dlya_shaga1`); сбой или не принят — None. Остаток привязки найденного положения не пересчитывается
+    (опция «остаток после поиска» убрана 17.12.2026, владелец TG 6369; для допуска места остаток считает `podtyazhka_sten` сам)."""
     poisk = None
     t_poisk = time.time()
     try:                                               # поиск формы: сбой — шаг 1 как раньше
@@ -2908,14 +2883,6 @@ def _poisk_formy(ctx, plan: dict, g, fit: dict, rabota: Path, vyp_switch: Path |
     except Exception as e:  # noqa: BLE001
         poisk = None
         log('подтяжка стен: поиск формы сбой %s: %s — шаг 1 как раньше' % (type(e).__name__, e))
-    if poisk and ostatok:
-        try:
-            import mesto_plana as MP
-            poisk = dict(poisk, fit_g2=MP.fit_s_ostatkom(plan, poisk['g2'], poisk['fit_g2']))
-        except Exception as e:  # noqa: BLE001
-            if type(e).__name__ == 'TolkoSalad':
-                raise
-            log('подтяжка стен: остаток после поиска не пересчитан (%s: %s) — прежний' % (type(e).__name__, e))
     return poisk
 
 
@@ -2952,47 +2919,7 @@ def tochki_zadaniya(ctx, pc: Path, sheet, sheet_pt, poisk: dict | None) -> dict 
         return None
 
 
-def odno_mesto(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, po_switch: Path | None = None) -> dict | None:
-    """«Одно текущее место» (план try-odno-mesto-01; выключатель `try-po-mestu.json#odno_mesto`): поиск формы и проверка найденного положения — до проёмов, окон и имён, чтобы
-    они читали тот же лист и ту же привязку, что стены сайта. Толщина в «одно место» НЕ входит (снята навсегда, T-20261205-16, совет 246: перенос толщины на найденное место
-    не прошёл — лучше 9 / хуже 13). Зовётся из `build_result` после `plan_po_rukam`. ВЫКЛ (или выключена подтяжка) — None, ничего не читает и не пишет.
-    → {'poisk': результат поиска | None, 'r': повтор проверок по месту | None, 'prinyato': ворота «легло» (`try_polnyj.mesto_podtverzhdeno`)}; при пройденных воротах ещё
-    'g' (выправленный лист), 'sheet2' (его файл), 'fit' (привязка на нём), 'fun' (px выправленного → px исходного), 'wh0', 'wh2'.
-    Ворота не пройдены — остальные шаги идут как раньше (по старому месту); подтяжка в обоих случаях берёт этот же поиск и второй раз не ищет."""
-    if not po_mestu_vkl(po_switch)['odno']:
-        return None
-    if not any(podtyazhka_vkl(switch)):
-        return None
-    try:
-        if str(HERE / 'etazhi') not in sys.path:
-            sys.path.append(str(HERE / 'etazhi'))
-        v = _vhod_podtyazhki(ctx, col, ruki)
-        if v is None:
-            return None
-        om = {'poisk': None, 'r': None, 'prinyato': False}
-        poisk = om['poisk'] = _poisk_formy(ctx, v['plan'], v['g'], v['fit'], v['pc'].parent / 'poisk-formy', vyp_switch, True)
-        if not poisk:
-            return om
-        r = om['r'] = _povtor_po_mestu(ctx, str(v['put']), str(poisk.get('sheet2') or ''), poisk.get('fit_g2'))
-        import try_polnyj
-        if r is None or not try_polnyj.mesto_podtverzhdeno(r['overlay']):
-            log('одно место: найденное положение не подтверждено — проёмы, окна и имена по старому')
-            return om
-        g2 = poisk['g2']
-        wh2 = (int(g2.shape[1]), int(g2.shape[0]))
-        om.update(prinyato=True, g=g2, sheet2=str(poisk['sheet2']), fun=poisk['fun'], wh0=(int(v['g'].shape[1]), int(v['g'].shape[0])), wh2=wh2,
-                  fit=dict({k: x for k, x in poisk['fit_g2'].items() if k != 'vyrozhd'}, sheet_px=list(wh2)))
-        log('одно место: проёмы, окна и имена — по найденному положению')
-        return om
-    except Exception as e:  # noqa: BLE001 — шаг необязательный: всё как без него
-        if type(e).__name__ == 'TolkoSalad':
-            raise
-        log('одно место: сбой %s: %s — шаги как раньше' % (type(e).__name__, e))
-        return None
-
-
-def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, pl_switch: Path | None = None,
-                   om: dict | None = None, po_switch: Path | None = None) -> dict | None:
+def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = None, vyp_switch: Path | None = None, pl_switch: Path | None = None) -> dict | None:
     """Подтяжка стен плана агента к линиям листа (`etazhi/podtyazhka.py`; владелец TG 2865–2881): после замера толщины, ДО переходника и масштаба по площадям.
     План — `opus/plan-clean.json` (правила, цифры человека, толщина), привязка — `fit-ruki.json`/`fit.json` (её НЕ меняем; шаг 0 `vkl_shag0` — уточнённая по
     полосам привязка, тот же формат, своим файлом `fit-polosy.json` рядом, только для подтяжки; не принят — файла нет или found 'ne_prinyat');
@@ -3029,10 +2956,7 @@ def podtyazhka_sten(ctx, col: dict, ruki: dict | None, switch: Path | None = Non
             except (OSError, ValueError, KeyError):
                 R = dict(R, vkl_b_vida=False)              # классов нет — ветку вида на этом листе не включаем (Б как была)
         g_pt, fit_pt, sheet_pt = g, fit, sheet
-        if om is not None:                                 # «одно место»: поиск уже сделан до толщины и проёмов — тот же, второй раз не ищем
-            poisk = om['poisk']
-        else:
-            poisk = _poisk_formy(ctx, plan, g, fit, pc.parent / 'poisk-formy', vyp_switch, po_mestu_vkl(po_switch)['ostatok'])
+        poisk = _poisk_formy(ctx, plan, g, fit, pc.parent / 'poisk-formy', vyp_switch)
         if poisk:
             g_pt, fit_pt, sheet_pt = poisk['g2'], poisk['fit_g2'], poisk['sheet2']
         zapret = None
@@ -3399,7 +3323,7 @@ def _povtor_po_mestu(ctx, plan_mesta: str, sheet2: str, fit_g2: dict | None) -> 
         return None
 
 
-def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = None, om: dict | None = None) -> None:
+def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = None) -> None:
     """T-20261204-68 Б2 (совет 230): все проверки, зависящие от места, читают статус той привязки, по которой показан план. Только при принятом поиске формы
     (`pt['mesto']` из `podtyazhka_sten`): сторож («Нал», ворота П1–П3, «Ст», флажок площади — `try_polnyj.po_mestu`, план тот же, что в первый раз) повторяется по найденному
     положению: мерится план до подтяжки, под который искали место, и **только если по нему «легло»** (`try_polnyj.mesto_podtverzhdeno`, T-20261205-01; иначе остаётся вердикт первого прохода)
@@ -3408,15 +3332,12 @@ def proverki_po_mestu(ctx, col: dict, pt: dict | None, switch: Path | None = Non
     `try-po-mestu.json#po_mestu.enabled` ВЫКЛ или поиска нет — ничего не читает, не пишет и `col` не трогает. Любой сбой — строка в журнал, проверки первого прохода остаются.
     Модули проверок в снимке не те, что в репо (`try_polnyj.snimok_ne_repo`, совет 237 § 3) — СТОП строкой в журнал: повтор не делается, а не считается старым кодом."""
     mesto = (pt or {}).get('mesto')
-    if om is None and not mesto:
+    if not mesto:
         return
     try:
-        if om is not None:                                    # «одно место»: повтор уже посчитан до толщины — тот же результат
-            r = om['r']
-        else:
-            if json.loads(Path(switch or PO_MESTU_RULES).read_text(encoding='utf-8'))['po_mestu'].get('enabled') is not True:
-                return
-            r = _povtor_po_mestu(ctx, mesto['plan'], mesto['sheet2'], mesto['fit'])
+        if json.loads(Path(switch or PO_MESTU_RULES).read_text(encoding='utf-8'))['po_mestu'].get('enabled') is not True:
+            return
+        r = _povtor_po_mestu(ctx, mesto['plan'], mesto['sheet2'], mesto['fit'])
         if r is None:
             return
         import try_polnyj
@@ -3692,15 +3613,13 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
         potolok = plan_po_pravilam(ctx, col, l5)        # до переходника: он и кнопка 3D берут уже очищенный plan-clean.json
     with zamer(ctx, 'plan_po_rukam'):
         ruki = plan_po_rukam(ctx, col)
-    om = odno_mesto(ctx, col, ruki)                     # поиск и проверка найденного положения — до шагов, которые меряют по листу (try-odno-mesto-01; ВЫКЛ — None, порядок прежний)
-    kw = {} if om is None else {'om': om}
     with zamer(ctx, 'tolshchina'):
         tolshchina_po_pikselyam(ctx, col, ruki)         # толщина стен по пикселям листа (свой try, выключатель steny.json; выкл — ничего не трогает)
     with zamer(ctx, 'proemy'):
-        pl = proemy_po_listu(ctx, col, ruki, l5, **kw)  # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
+        pl = proemy_po_listu(ctx, col, ruki, l5)  # арка ≠ дверь, сторона открывания, сторож балкона (T-20261202-1; выключатели proemy_lista.json) — после толщины, ДО подтяжки
     with zamer(ctx, 'podtyazhka'):
-        pt = podtyazhka_sten(ctx, col, ruki, **kw)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
-    proverki_po_mestu(ctx, col, pt, **kw)               # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
+        pt = podtyazhka_sten(ctx, col, ruki)      # стены к линиям листа (А/Б, выключатели podtyazhka.json; выкл — ничего не трогает; до масштаба по площадям); поиск формы — свой замер внутри
+    proverki_po_mestu(ctx, col, pt)                   # поиск принят — проверки, зависящие от места, заново по найденному положению (Б2; выключатель try-po-mestu.json ВЫКЛ)
     zamer_posle_podtyazhki(ctx, col, pt)                # col['overlay'] — замер итоговых стен после подтяжки (или помечен устаревшим); до подтяжки — col['overlay_do_podtyazhki'] (Д3)
     zamer_posle_okon(ctx, col, pt, ruki)                # план после замера переписан (правила, правки человека) — замер итога заново по итоговому плану (T-20261206-18-fix п. 2)
     with zamer(ctx, 'perehodnik'):
@@ -3773,7 +3692,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     # имена комнат итога — из номеров (одно имя с Э2 и листом с кружками): ДО спален — правило спален смотрит на вид имени, не на номер
     plan_do_pravok = ruki['do'] if ruki and ruki['do'] else col['plan']
     with zamer(ctx, 'imena'):
-        nomera_v_result(ctx, res, plan_do_pravok, col['fit'], **({} if ruki and ruki['do'] else kw))   # план до правок человека: привязка найденного положения — для плана с правками
+        nomera_v_result(ctx, res, plan_do_pravok, col['fit'])   # план до правок человека, если они есть
         dk_v_result(ctx, res, plan_do_pravok, col['fit'])      # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
     # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
     # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
