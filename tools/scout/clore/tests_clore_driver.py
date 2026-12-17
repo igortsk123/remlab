@@ -78,8 +78,9 @@ PUSTO = tempfile.mkdtemp(prefix='cd-')     # пустые списки: наст
 ok('отбор: 31 ГБ по 1000 Мбит ≈ 4,4 мин; ожидание новой машины — 45 мин из настроек (владелец TG 6789)', abs(D.vremya_zagruzki_s(31, 1000) - 266.3) < 1 and D.nastrojki()['zagruzka_max_min'] == PREDEL == 45)
 pula = [server(1, cena=20), server(2, cena=12, down=600), server(3, cena=12, down=900), server(4, cena=5, disk=60), server(5, cena=40)]
 ok('выбор: дешевле, при равной цене быстрее вход; малый диск не берём', D.vybrat_server(pula, 1.0, papka=PUSTO)['id'] == 3)
-ok('цена выше потолка — никого; без ключа цена берётся из настроек (0,6 долл/ч)', D.vybrat_server(pula, 0.1, papka=PUSTO) is None and D.vybrat_server([server(5, cena=40)], papka=PUSTO) is None
-   and D.vybrat_server([server(5, cena=14)], papka=PUSTO)['id'] == 5)
+ok('цена выше явного потолка — никого; без ключа потолок из настроек (с 17.12 16:36 его нет: cena_max_h 1000, владелец TG 6986)',
+   D.vybrat_server(pula, 0.1, papka=PUSTO) is None and D.vybrat_server([server(5, cena=40)], 1.0, papka=PUSTO) is None
+   and D.nastrojki()['cena_max_h'] >= 1000 and D.vybrat_server([server(5, cena=40)], papka=PUSTO)['id'] == 5 and D.vybrat_server([server(5, cena=14)], papka=PUSTO)['id'] == 5)
 
 
 def zamer(sid, *down, **kw):
@@ -110,7 +111,7 @@ obshchiy = tempfile.mkdtemp(prefix='cd-')
 open(os.path.join(obshchiy, 'belyj-spisok.txt'), 'w', encoding='utf-8').write('# id\tдата\tчем проверен\n2\t13.12 13:18\tподнялась, воркер ответил\t1\n')
 ok('общий белый список (.txt, пишут руками) тоже первым, хоть и дороже', D.vybrat_server(troe, papka=obshchiy)['id'] == 2 and D.vybrat_server(troe, papka=tempfile.mkdtemp(prefix='cd-'))['id'] == 1)
 ok('белый не отсеивается по рейтингу и входу, а предел цены — как у всех', D.vybrat_server([dict(server(2, cena=10, down=50), rating={'cnt': 0, 'avg': 1.0})], papka=obshchiy)['id'] == 2
-   and D.vybrat_server([server(2, cena=99)], papka=obshchiy) is None and D.vybrat_server([server(9, cena=10, down=50)], papka=obshchiy) is None)
+   and D.vybrat_server([server(2, cena=99)], 1.0, papka=obshchiy) is None and D.vybrat_server([server(9, cena=10, down=50)], papka=obshchiy) is None)
 bylo_tolko = D.NASTROJKI
 with open(bylo_tolko, encoding='utf-8') as f:
     boevye = json.load(f)
