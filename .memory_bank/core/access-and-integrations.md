@@ -3,12 +3,12 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-12-16
+updated: 2026-12-17
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-09
+last_verified: 2026-12-17
 review_after: 2027-01-09
 ---
 
@@ -29,7 +29,7 @@ review_after: 2027-01-09
 
 - **Vercel AI Gateway:** основной путь к LLM; «нет денег» — `tools/scout/llm_gateway.py:NoCredits`; баланс — `GET /v1/credits`
   ключом `VERCEL_AI_GATEWAY_KEY` (0 → 402 у фото и у Codex `vercel-sol`), тревога `gateway_no_credits` (`tools/ops/dev-checks.sh`).
-- **fal.ai:** `tools/scout/falmini.py`; меши — Salad (ADR-0131); 403 «locked» = баланс пуст.
+- **fal.ai:** `tools/scout/falmini.py`; меши — Salad (ADR-0131); 403 «locked» = баланс пуст (`tools/scout/cutout_sync.py:fal_fatal`).
 
 ## Прочие доступы (детали — `../domain/integrations.md`)
 - **Мост мешей DEV↔прод:** `MESH_REVIEW_SECRET` + `MESH_REVIEW_MACHINE_TOKEN` — Tier 2.
