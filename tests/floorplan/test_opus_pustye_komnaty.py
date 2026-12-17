@@ -1,0 +1,76 @@
+"""Режим 2 (`opus_mebel_tur`): комната без единого предмета не может быть «ready» (живой дефект 16.12: сервер отклонял версию с мебелью —
+`bundle_rejected 422 ready_without_items`, «Подтвердить планировку» падало `pipeline_error` на каждой попытке).
+
+Причина была одна на все листы: сборщик ставил `ready` КАЖДОЙ комнате ответа, даже если предметов в ней не вышло (нейросеть ванную не обставляет;
+нет модели вида — «не ставим»; всё убрано правилом дверей). Контракт (`contracts/trial-bundle.ts:bundleProblem`) требует: `ready` ⇒ в варианте
+комнаты есть предметы. Тест берёт настоящий лист задания (результат и план агента — `tests/fixtures/opus-pustye-komnaty-*.json`), пустой каталог
+(детерминированно: модели ни у кого нет, видов кодом — гостиная и кухня) и проверяет те же связи, что сервер."""
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'scout'))
+
+import opus_mebel_tur as T  # noqa: E402
+
+FX = Path(__file__).resolve().parents[1] / 'fixtures'
+
+
+def _build():
+    res = json.loads((FX / 'opus-pustye-komnaty-result.json').read_text(encoding='utf-8'))
+    plan = json.loads((FX / 'opus-pustye-komnaty-plan.json').read_text(encoding='utf-8'))
+    return T.build('PustyeKomnaty0000000000', res, plan, catalog={})
+
+
+def bundle_problem(b: dict):
+    """Те же связи, что `contracts/trial-bundle.ts:bundleProblem` (последние четыре — про состояние мебели и предметы)."""
+    textual = {'refused', 'not_furnished', 'awaiting_check', 'awaiting_confirm'}
+    rooms = {v['room_id'] for v in b['variants']}
+    if any(v['room_id'] not in b['rooms_geo'] for v in b['variants']):
+        return 'variant_without_room'
+    if any(r['furniture_state'] in textual and not (r.get('furniture_text') or '').strip() for r in b['apartment_rooms']):
+        return 'refused_without_text'
+    furnished = {v['room_id'] for v in b['variants'] if v['items']}
+    if any(r['furniture_state'] == 'ready' and r['id'] not in furnished for r in b['apartment_rooms']):
+        return 'ready_without_items'
+    if any(r['furniture_state'] != 'ready' and r['id'] in furnished for r in b['apartment_rooms']):
+        return 'items_in_unfurnished_room'
+    if b['trial']['complete'] and any(r['furniture_state'] == 'pending' for r in b['apartment_rooms']):
+        return 'complete_with_pending'
+    return None if rooms else 'no_variants'
+
+
+def test_pustye_komnaty_ne_ready_server_prinimaet():
+    data, stats = _build()
+    assert bundle_problem(data) is None                                     # до правки: ready_without_items (ванные, спальни без моделей, прихожая, прочее)
+    state = {r['id']: r['furniture_state'] for r in data['apartment_rooms']}
+    assert state['living'] == 'ready' and state['kitchen-1'] == 'ready'     # встали предметы — «ready», как раньше
+    assert stats['rooms'] == 2 and stats['items'] > 0
+    assert sorted(stats['pustye']) == ['bathroom-1', 'bathroom-2', 'bedroom-1', 'bedroom-2', 'hall-1', 'other-1']
+
+
+def test_pustaya_cel_mebeli_otkaz_s_tekstom_i_pustym_vidom_prochee_ne_obstavlyaem():
+    data, _ = _build()
+    rooms = {r['id']: r for r in data['apartment_rooms']}
+    for rid in ('bedroom-1', 'bedroom-2'):                                  # цель мебели: честный отказ, комната на странице остаётся с текстом
+        r = rooms[rid]
+        assert r['furniture_state'] == 'refused' and r['furniture_outcome'] == 'failed' and r['furniture_code'] == T.PUSTO and r['furniture_text']
+        v = next(v for v in data['variants'] if v['room_id'] == rid)
+        assert v['items'] == [] and rid in data['rooms_geo']
+    for rid in ('bathroom-1', 'bathroom-2', 'hall-1', 'other-1'):            # как у версии «стены»: не цель — «не обставляем», ни вида, ни геометрии
+        r = rooms[rid]
+        assert r['furniture_state'] == 'not_furnished' and r['furniture_text'] and r['contentState'] == 'soon'
+        assert all(v['room_id'] != rid for v in data['variants']) and rid not in data['rooms_geo']
+    assert data['rooms_enabled'] == sorted(data['rooms_geo'])
+    summary = data['trial']['furniture_outcome']
+    assert summary['total'] == 3 and summary['ready'] == 1                  # гостиная и 2 спальни — цели; встала одна
+    assert [x['room'] for x in summary['refused']] == ['bedroom-1', 'bedroom-2']
+
+
+def test_kontrol_staryj_kod_daval_ready_bez_predmetov():
+    """−контроль: правило проверки ловит именно прежнее поведение (все комнаты «ready»)."""
+    data, _ = _build()
+    for r in data['apartment_rooms']:
+        r['furniture_state'] = 'ready'
+    assert bundle_problem(data) == 'ready_without_items'

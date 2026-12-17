@@ -40,6 +40,7 @@ import mesh_photo as MP  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
 UMENSHENA = 'уменьшена'          # почему у `choose`: ни одна модель не подошла по форме — взята и уменьшена (правило `bez_korobok`)
+PUSTO = 'opus_empty'              # код отказа гостиной/спальни, когда по ответу нейросети в ней не встал ни один предмет (исход «не удалось подобрать мебель»)
 BOX = 'opus_box'                 # `strategy` предмета без модели: 3D рисует коробку его размера (`lib/configurator/fromDemo.ts`)
 
 
@@ -356,7 +357,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     levels = furniture_of(plan, kcfg)
     stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0, 'storona_nasha': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
-             'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
+             'pustye': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0},
              'dveri_ubrano': [], 'dveri_u_dveri': [], 'net_modeli': {}}
     kodom = vidy_kodom()
@@ -461,6 +462,21 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 full['storey'] = old['storey']
             elif entry.get('storey') is not None:
                 full['storey'] = entry['storey']
+            if not out_items:
+                # ничего не встало (нейросеть не дала предметов комнаты, или ни одному не нашлось модели/места): `ready` без предметов сервер не принимает
+                # (`ready_without_items`, 422 на живом листе 16.12 — версия с мебелью не публиковалась вовсе). Как у версии «стены»: цель мебели (гостиная,
+                # спальня) — честный отказ с текстом и пустым видом, прочие комнаты — «не обставляем», без вида и без геометрии
+                stats['pustye'].append(rid)
+                entry.pop('approx_consent', None)
+                if entry['kind'] in (TB.LIVING, TB.BEDROOM) and not entry.get('outdoor'):
+                    rooms_geo[rid] = full
+                    v = TB._empty_variant(rid, full, 'failed', {'code': PUSTO})
+                    v.update(id=f'opus-{rid}')
+                    variants.append(v)
+                    entry.update(TB._outcome('refused', PUSTO), contentState='ready', photo_ok=False)
+                else:
+                    entry.update(TB._outcome('not_furnished', 'room_kind_not_furnished'), contentState='soon', photo_ok=False)
+                continue
             rooms_geo[rid] = full
             v = TB._empty_variant(rid, full, 'ready')
             v.update(id=f'opus-{rid}', items=out_items)
