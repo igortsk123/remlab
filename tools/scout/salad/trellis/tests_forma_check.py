@@ -971,5 +971,29 @@ ok('честный клин в плане (трапеция ≈17°), вкл.: �
 wbx, ubx = FY.guard(FY.angles(*prizma([(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.0, 0.5)]), RY), R_ON, straightened=True)
 ok('прямой ящик, вкл.: молчит (ни отказа, ни записи о сужении)', not wbx and not any('сужаются' in x for x in ubx), str((wbx, ubx)))
 
+# Z32, ❓18: конусная опора — сужение по слоям высоты. Саймон Орех (витрина): пара наклонных граней не находится (пики нормалей 0,04 доли), клин мерка не видит, а «перед–верх 81,5°»
+# отказывает. Форма — точная (tests/fixtures/forma-simon-orekh.npz, 22,5 тыс вершин): стенки сужаются симметрично 8,4° (перед) и 15,8° (бок).
+_fo = np.load(os.path.join(HERE, '..', '..', '..', '..', 'tests', 'fixtures', 'forma-simon-orekh.npz'))
+Vor, For = _fo['V'].astype(float), _fo['F'].astype(np.int64)
+Ror, _ = FY.orientation(Vor, For)
+aor = FY.angles(Vor @ Ror.T, For, RY)
+so = (aor.get('сужение_опоры') or {}).get('перед') or {}
+ok('Орех: пары граней нет (клин не найден), но по слоям высоты стенки сужаются симметрично ≈8,4° с каждой стороны на ≥ 70 % высоты',
+   aor.get('клин_перед') is None and abs(so.get('lo', 0) - 8.4) < 1.0 and abs(so.get('hi', 0) - 8.4) < 1.0 and so.get('доля', 0) >= 0.7, str((aor.get('клин_перед'), aor.get('сужение_опоры'))))
+wo0, _ = FY.guard(aor, R_OFF, straightened=True, kind=ksm)
+ok('Орех, выкл.: отказ «перед–верх» как раньше', any('перед–верх' in x for x in wo0), str(wo0))
+wo1, uo1 = FY.guard(aor, R_ON, straightened=True, kind=ksm)
+ok('Орех, вкл.: отказа нет, в «не измерено» — «стенки опоры сужаются симметрично»', not wo1 and any('сужаются симметрично' in x for x in uo1), str((wo1, uo1)))
+ok('Орех, вкл.: сужение по слоям засчитано по оси «перед» (≈16,9° между гранями)', abs(FY.taper_osi(aor, R_ON).get('перед', 0) - 16.85) < 2.0, str(FY.taper_osi(aor, R_ON)))
+# плохой ловит: настоящий клин не маскируется конусом
+ok('честный клин в плане (трапеция ≈17°): по слоям высоты сужения нет — taper_osi пуст', not FY.taper_osi(at_, R_ON), str((at_.get('сужение_опоры'), FY.taper_osi(at_, R_ON))))
+ok('клин в профиле (склоны 2,3° и 13,5°): по слоям несимметричен или не прямая — taper_osi пуст', not FY.taper_osi(apk, R_ON), str(FY.taper_osi(apk, R_ON)))
+_az = dict(aor, клин_перед={'клин': 12.0, 'az': 10.0, 'el_s': 0.0, 'el_d': 0.0})
+ok('опора-конус под трапецией в плане (азимут клина 10°): сужение по оси «перед» не засчитывается — отказ «клином» остаётся',
+   'перед' not in FY.taper_osi(_az, R_ON), str(FY.taper_osi(_az, R_ON)))
+_as = dict(aor, сужение_опоры={'перед': {'lo': 2.0, 'hi': 14.0, 'доля': 0.85}})
+ok('несимметричное сужение по слоям (2° и 14°): не засчитывается', 'перед' not in FY.taper_osi(_as, R_ON), str(FY.taper_osi(_as, R_ON)))
+ok('выключатель выкл.: taper_osi пуст и на Орехе', not FY.taper_osi(aor, R_OFF), str(FY.taper_osi(aor, R_OFF)))
+
 print('ИТОГО: всё в норме' if not bad else f'ИТОГО: упало {bad}')
 sys.exit(1 if bad else 0)

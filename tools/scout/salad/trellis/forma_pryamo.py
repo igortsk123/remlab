@@ -264,6 +264,49 @@ def klin_az_el(side, s, min_share=0.04):
     return best
 
 
+def suzhenie_sloi(V, nl=40, min_run=0.35, resid=0.03):
+    """Сужение опоры по слоям высоты — для конуса и овального основания, где у боковых нормалей нет двух чётких пиков (у Саймона Орех пики 0,04 доли и пара граней не находится).
+    V — выпрямленная сетка (верх — по y; плана — x и z). Для каждой горизонтальной оси берём край (мин и макс по оси) в слоях высоты и ищем от низа самый длинный участок, где оба края
+    ложатся на прямую (отклонение ≤ resid ширины): опора с постоянным наклоном стенок. → {'перед'|'бок': {'lo': наклон левой стенки°, 'hi': правой°, 'доля': доля высоты участка}}; наклон > 0 —
+    стенка идёт внутрь вверх. Ось «перед» — z, «бок» — x (план выпрямлен). Решение «симметрично ли» — в taper_osi."""
+    V = np.asarray(V, float)
+    out = {}
+    if len(V) < 200:
+        return out
+    y = V[:, 1]
+    H = float(np.ptp(y))
+    if H <= 1e-9:
+        return out
+    b = np.clip(((y - y.min()) / H * nl).astype(int), 0, nl - 1)
+    yc = (np.arange(nl) + 0.5) / nl * H
+    for ax, name in ((2, 'перед'), (0, 'бок')):
+        lo = np.full(nl, np.nan)
+        hi = np.full(nl, np.nan)
+        for i in range(nl):
+            m = b == i
+            if m.sum() >= 8:
+                lo[i], hi[i] = V[m, ax].min(), V[m, ax].max()
+        best = None
+        for i0 in range(0, 4):
+            if np.isnan(lo[i0]):
+                continue
+            j = i0 + 3
+            run = None
+            while j < nl and not np.isnan(lo[j]) and not np.isnan(lo[i0:j + 1]).any():
+                x = yc[i0:j + 1]
+                pl, ph = np.polyfit(x, lo[i0:j + 1], 1), np.polyfit(x, hi[i0:j + 1], 1)
+                wbar = float(np.mean(hi[i0:j + 1] - lo[i0:j + 1]))
+                if max(np.abs(np.polyval(pl, x) - lo[i0:j + 1]).max(), np.abs(np.polyval(ph, x) - hi[i0:j + 1]).max()) > resid * wbar:
+                    break
+                run = (j, pl[0], ph[0])
+                j += 1
+            if run and (best is None or run[0] - i0 > best[0]):
+                best = (run[0] - i0 + 1, run[1], run[2])
+        if best and best[0] / nl >= min_run:
+            out[name] = {'lo': round(float(np.degrees(np.arctan(best[1]))), 2), 'hi': round(float(np.degrees(np.arctan(-best[2]))), 2), 'доля': round(best[0] / nl, 2)}
+    return out
+
+
 def taper_osi(ang, R):
     """Оси, где «клин» граней — на деле СИММЕТРИЧНОЕ сужение стенок (опора стола — усечённая пирамида или конус: фото и модель совпадают, сужение — дизайн, не брак).
     Признак: противоположные грани разошлись только по наклону (азимут ≤ taper_az_max), на taper_min…taper_max °, и симметрично (наклоны равны по величине, обе стенки
@@ -280,6 +323,13 @@ def taper_osi(ang, R):
         if k['az'] <= float(R.get('taper_az_max', 3.0)) and float(R.get('taper_min', 4.0)) <= el <= float(R.get('taper_max', 24.0)) \
                 and abs(k['el_s'] + k['el_d']) <= float(R.get('taper_sym_tol', 2.5)):
             out[ax] = round(el, 2)
+    for ax, t in (ang.get('сужение_опоры') or {}).items():
+        k = ang.get('клин_' + ax)
+        if ax in out or (k and k['az'] > float(R.get('taper_az_max', 3.0))):          # клин с разошедшимся азимутом — трапеция в плане, не сужение: опору-конус под ней не засчитываем
+            continue
+        th = (t['lo'] + t['hi']) / 2
+        if float(R.get('taper_min', 4.0)) / 2 <= th <= float(R.get('taper_max_side', 18.0)) and min(t['lo'], t['hi']) > 0 and abs(t['lo'] - t['hi']) <= float(R.get('taper_sym_tol', 2.5)):
+            out[ax] = round(2 * th, 2)
     return out
 
 
@@ -340,6 +390,7 @@ def angles(V, F, R=None):
     out['перед_верх'] = _ang(s1, top)
     out['непараллельно_перед'] = _nonparallel(side, s1)
     out['клин_перед'] = klin_az_el(side, s1)
+    out['сужение_опоры'] = suzhenie_sloi(V)
     if s2 is not None:
         out['перед_бок'] = _ang(s1, s2)
         out['бок_верх'] = _ang(s2, top)
