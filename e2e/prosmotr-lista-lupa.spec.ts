@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-// Владелец TG 6725: «при просмотре фото и в /try и в сотне — если лупой кликаем на фото, полноэкранный закрывается».
-// Правило: просмотр исходного листа на весь экран закрывается ТОЛЬКО крестиком, Esc или кликом по фону мимо фото; клик/касание по самому фото (и нажатие на фото,
-// отпущенное мимо) — нет. Оба просмотра берём из страницы как есть: сотня и проба `zoomOpen('sheet')` (с лупой), старый просмотр пробы `trSrcZoom`.
+// Владелец TG 7096 (отменяет TG 6725 «клик по фото не закрывает»): в полноэкранном просмотре исходного листа ПРОСТОЙ щелчок мышью / касание без сдвига ЗАКРЫВАЕТ;
+// ведение мыши — лупа (не закрывает), перетаскивание, колесо, щипок, двойное касание — не закрывают, а двигают/приближают. Крестик и Esc — как были.
+// Оба просмотра берём из страницы как есть: сотня и проба `zoomOpen('sheet')` (с лупой), старый просмотр пробы `trSrcZoom`.
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const i = html.indexOf("<!-- ЛИСТАЛКА СОТНИ BEGIN"), j = html.indexOf("<!-- ЛИСТАЛКА СОТНИ END -->");
 const a = html.indexOf("function trSrcZoom(){"), b = html.indexOf("// подпись под листом", a);
@@ -34,47 +34,68 @@ async function otkryt(page: Page, kak: "sotnya" | "proba") {
 const sel = (kak: string) => (kak === "sotnya" ? "#pgZoom" : "#trSrcZoom");
 const foto = (kak: string) => (kak === "sotnya" ? "#pgZoom > svg" : '#trSrcZoom [data-z="img"]');
 const otkryto = (page: Page, kak: string) => page.evaluate((s) => !!document.querySelector(s), sel(kak));
+// масштаб листа: сотня/проба — viewBox, старый просмотр — ширина картинки
+const masshtab = (page: Page, kak: string) => page.evaluate((k) => k === "sotnya" ? document.querySelector("#pgZoom > svg")!.getAttribute("viewBox") : (document.querySelector('#trSrcZoom [data-z="img"]') as HTMLElement).style.width || "1", kak);
+
+// палец: касание/сдвиг через протокол (у `touchscreen` в Playwright только tap)
+async function palec(page: Page, tochki: Array<[number, number]>) {
+  const cdp = await page.context().newCDPSession(page);
+  const [p0, ...rest] = tochki;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p0[0], y: p0[1] }] });
+  for (const p of rest) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p[0], y: p[1] }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
 
 for (const kak of ["sotnya", "proba"] as const) {
-  test.describe(`просмотр исходного листа (${kak}): клик по фото не закрывает`, () => {
-    test("мышь: клик по фото, с лупой и после колеса, открыт; Esc закрывает", async ({ page }) => {
+  test.describe(`просмотр исходного листа (${kak}): щелчок закрывает, движение — нет`, () => {
+    test("мышь: ведение, колесо и перетаскивание не закрывают; простой щелчок закрывает", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await otkryt(page, kak);
       const r = (await page.locator(foto(kak)).boundingBox())!;
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      await page.mouse.move(cx - 30, cy - 30); await page.mouse.move(cx, cy);
-      await page.mouse.click(cx, cy);
-      await page.mouse.wheel(0, -400); await page.waitForTimeout(150);
-      await page.mouse.click(cx + 5, cy + 5);
-      await page.mouse.dblclick(cx, cy);
-      await page.mouse.down(); await page.mouse.move(cx + 8, cy + 8); await page.mouse.up();
+      await page.mouse.move(cx - 30, cy - 30); await page.mouse.move(cx, cy); await page.mouse.move(cx + 20, cy + 10);
+      if (kak === "sotnya") expect(await page.evaluate(() => getComputedStyle(document.querySelector("#pgZoom .pgZL")!).display)).toBe("block");   // лупа под курсором
+      await page.mouse.wheel(0, kak === "sotnya" ? -400 : 0); await page.waitForTimeout(150);
+      await page.mouse.down(); await page.mouse.move(cx + 40, cy + 40, { steps: 4 }); await page.mouse.up();   // протащили — не щелчок
       await page.waitForTimeout(250);
       expect(await otkryto(page, kak)).toBe(true);
-      await page.keyboard.press("Escape");
+      await page.mouse.click(cx, cy);
       expect(await otkryto(page, kak)).toBe(false);
     });
 
-    test("крестик закрывает", async ({ page }) => {
+    test("крестик и Esc закрывают", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await otkryt(page, kak);
       await page.click(kak === "sotnya" ? "#pgZoom .pgZB button" : '#trSrcZoom [data-z="x"]');
       expect(await otkryto(page, kak)).toBe(false);
+      await otkryt(page, kak);
+      await page.keyboard.press("Escape");
+      expect(await otkryto(page, kak)).toBe(false);
     });
 
-    test("телефон 375×667: касание фото не закрывает", async ({ browser }) => {
+    test("телефон 375×667: ведение пальцем не закрывает, двойное касание приближает, одно касание закрывает", async ({ browser }) => {
       const ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
       const page = await ctx.newPage();
       await otkryt(page, kak);
       const r = (await page.locator(foto(kak)).boundingBox())!;
-      await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
-      await page.waitForTimeout(300);
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      await palec(page, [[cx, cy], [cx + 12, cy + 4], [cx + 30, cy + 10], [cx + 50, cy + 16]]);   // ведение пальцем
+      await page.waitForTimeout(500);
       expect(await otkryto(page, kak)).toBe(true);
+      const pered = await masshtab(page, kak);
+      await page.touchscreen.tap(cx, cy); await page.waitForTimeout(80); await page.touchscreen.tap(cx, cy);   // двойное касание
+      await page.waitForTimeout(600);
+      expect(await otkryto(page, kak)).toBe(true);
+      expect(await masshtab(page, kak)).not.toBe(pered);
+      await page.touchscreen.tap(cx + 4, cy + 4);   // одно касание без сдвига
+      await page.waitForTimeout(600);
+      expect(await otkryto(page, kak)).toBe(false);
       await ctx.close();
     });
   });
 }
 
-test("старый просмотр пробы: нажали на фото, отпустили на фоне — не закрывается", async ({ page }) => {
+test("старый просмотр пробы: нажали на фото, отпустили на фоне после протаскивания — не закрывается", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await otkryt(page, "proba");
   const im = (await page.locator(foto("proba")).boundingBox())!;
@@ -83,7 +104,7 @@ test("старый просмотр пробы: нажали на фото, от
   expect(await otkryto(page, "proba")).toBe(true);
 });
 
-test("старый просмотр пробы: клик по фону мимо фото закрывает (как и просили)", async ({ page }) => {
+test("старый просмотр пробы: щелчок по фону мимо фото закрывает", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await otkryt(page, "proba");
   await page.mouse.click(6, 400);   // слева: поля по бокам вписанного листа 4:3 — фон
