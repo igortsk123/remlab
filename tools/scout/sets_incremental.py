@@ -155,7 +155,7 @@ def _gate_error(where: str, e: Exception) -> bool:
 
 def _mesh_gate_ok(cand: dict) -> bool:
     """Фаза hard правила «сеты только с мешами» (ADR-0131): включается MESH_GATE_PHASE.
-    off/shadow — не режет (отчёт покрытия делает mesh_ready.py --coverage в refresh_daily)."""
+    off/shadow — не режет (shadow — по умолчанию, первая ступень; отчёт покрытия делает mesh_ready.py --coverage в refresh_daily)."""
     try:
         from mesh_ready import gate_active, mesh_ready
         if not gate_active():
@@ -163,7 +163,7 @@ def _mesh_gate_ok(cand: dict) -> bool:
         return mesh_ready(f"{cand.get('mid')}:{cand.get('eid')}")
     except Exception:  # noqa: BLE001 — в hard-фазе сбой предиката закрывает слот (fail-closed)
         import os
-        return os.environ.get('MESH_GATE_PHASE', 'off') in ('off', 'shadow')
+        return os.environ.get('MESH_GATE_PHASE', 'shadow') in ('off', 'shadow')
 
 
 def _slot_ok(role: str, cand: dict, s: dict, chosen: dict | None = None, current: bool = False) -> bool:

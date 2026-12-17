@@ -2,14 +2,14 @@
 """Единый предикат «у товара есть годный меш» + shadow-отчёт покрытия сетов (ADR-0131).
 
 Правило владельца: сеты собираются только из товаров с мешами — вводится ЭТАПНО (q25):
-  MESH_GATE_PHASE=off      (сейчас) — предикат никого не режет;
-  MESH_GATE_PHASE=shadow   — только отчёт покрытия (этот файл, шаг в refresh_daily);
+  MESH_GATE_PHASE=off      — предикат никого не режет, отчёта тоже нет;
+  MESH_GATE_PHASE=shadow   (СЕЙЧАС, по умолчанию с 17.12.2026, владелец TG 6354) — первая ступень: только отчёт покрытия (`--coverage`, шаг mesh_coverage в refresh_daily), ничего не режет;
   MESH_GATE_PHASE=hard_new — новые сеты не публикуются без мешей (гейт в подборе);
   MESH_GATE_PHASE=rolling / full — по решению владельца после цифр coverage.
 Один и тот же предикат обязан использоваться и первичной сборкой, и лечением слотов —
 fail-closed в hard-фазах (сейчас первичная сборка идёт мимо _slot_ok, q25).
 
-  ~/venvs/scout/bin/python mesh_ready.py --coverage   # shadow-отчёт по sets3.json
+  ~/venvs/scout/bin/python mesh_ready.py --coverage [--json ФАЙЛ]   # shadow-отчёт по sets3.json (цифры — и в JSON)
   ~/venvs/scout/bin/python mesh_ready.py --shadow     # тень: прежний предикат против `product_photo_current` (T-20261118-04/22; пропало должно быть 0)
 
 Откуда хеш ТЕКУЩЕГО фото — выключатель `rules/mesh-ready.json:photo_current` (по потребителю, `_why` у каждого поля).
@@ -152,38 +152,93 @@ def shadow() -> int:
     return 1 if lost else 0
 
 
+PHASES = ('off', 'shadow', 'hard_new', 'rolling', 'full')
+HARD_PHASES = ('hard_new', 'rolling', 'full')
+DEFAULT_PHASE = 'shadow'    # первая ступень (владелец TG 6354, 17.12.2026): только отчёт покрытия, ничего не режет
+
+
+def gate_phase() -> str:
+    """Фаза гейта «сеты только с мешами» (ADR-0131) — из env `MESH_GATE_PHASE`; не задана или не из PHASES (опечатка) — `shadow`: жёсткую фазу опечаткой не включить."""
+    v = os.environ.get('MESH_GATE_PHASE', DEFAULT_PHASE)
+    return v if v in PHASES else DEFAULT_PHASE
+
+
 def gate_active() -> bool:
-    return os.environ.get('MESH_GATE_PHASE', 'off') in ('hard_new', 'rolling', 'full')
+    """Режет ли гейт: только жёсткие фазы (hard_new / rolling / full); off и shadow не режут."""
+    return gate_phase() in HARD_PHASES
 
 
-def coverage() -> None:
-    sets = json.load(open(os.path.join(HERE, 'sets3.json')))
-    full, part_rows, role_tot, role_ok = 0, [], {}, {}
-    for n, s in enumerate(sets, 1):
-        items = {slot: v for slot, v in (s.get('items') or {}).items()
-                 if (slot.split(' ')[0] if slot.split(' ')[-1].isdigit() else slot)
-                 not in non_mesh_roles()}      # мягкому декору и плоскому меш не нужен
-        skus = {f"{v.get('mid')}:{v.get('eid')}" for v in items.values()
-                if v and v.get('mid') is not None}
-        ok = {p for p in skus if mesh_ready(p)}
+def _rola(slot: str) -> str:
+    return slot.split(' ')[0] if slot.split(' ')[-1].isdigit() else slot
+
+
+def coverage_numbers(sets: list, ready) -> dict:
+    """Цифры покрытия сетов мешами (чистая функция: `ready(sku) -> bool`; мягкому декору и плоскому меш не нужен — `non_mesh_roles`).
+    → {'sets': {'vsego', 'polnostyu', 'chastichno', 'ni_odnogo'}, 'sku': {'vsego', 'gotovo'}, 'slotov': {'vsego', 'gotovo'},
+       'roli': {роль: {'slotov', 'gotovo', 'sku', 'sku_gotovo', 'setov_bez_mesha'}}, 'otrezala_by_hard_new': сетов, где хоть одного меша нет}.
+    Это ровно то, что отрезала бы жёсткая фаза hard_new: ничего не режется, цифры — для решения владельца о ступени."""
+    skip = non_mesh_roles()
+    full = part = none = 0
+    sku_all: set = set()
+    sku_ok: set = set()
+    slots_all = slots_ok = 0
+    roli: dict = {}
+    for s in sets:
+        items = {slot: v for slot, v in (s.get('items') or {}).items() if _rola(slot) not in skip}
+        skus = {f"{v.get('mid')}:{v.get('eid')}" for v in items.values() if v and v.get('mid') is not None}
+        ok = {k for k in skus if ready(k)}
+        sku_all |= skus
+        sku_ok |= ok
         if skus and ok == skus:
             full += 1
-        part_rows.append((n, len(ok), len(skus)))
+        elif ok:
+            part += 1
+        elif skus:
+            none += 1
+        bez = set()
         for slot, v in items.items():
             if not v or v.get('mid') is None:
                 continue
-            role = slot.split(' ')[0] if slot.split(' ')[-1].isdigit() else slot
-            role_tot[role] = role_tot.get(role, 0) + 1
-            if mesh_ready(f"{v['mid']}:{v['eid']}"):
-                role_ok[role] = role_ok.get(role, 0) + 1
-    print(f'[mesh-coverage] сетов полностью с мешами: {full}/{len(sets)}', flush=True)
-    for role in sorted(role_tot, key=lambda r: -role_tot[r]):
-        print(f'  {role:16s} {role_ok.get(role, 0)}/{role_tot[role]}', flush=True)
+            k = f"{v['mid']}:{v['eid']}"
+            r = roli.setdefault(_rola(slot), {'slotov': 0, 'gotovo': 0, 'sku': set(), 'sku_gotovo': set(), 'setov_bez_mesha': 0})
+            r['slotov'] += 1
+            r['sku'].add(k)
+            slots_all += 1
+            if ready(k):
+                r['gotovo'] += 1
+                r['sku_gotovo'].add(k)
+                slots_ok += 1
+            else:
+                bez.add(_rola(slot))
+        for rl in bez:
+            roli[rl]['setov_bez_mesha'] += 1
+    for r in roli.values():
+        r['sku'], r['sku_gotovo'] = len(r['sku']), len(r['sku_gotovo'])
+    n = len(sets)
+    return {'sets': {'vsego': n, 'polnostyu': full, 'chastichno': part, 'ni_odnogo': none}, 'sku': {'vsego': len(sku_all), 'gotovo': len(sku_ok)},
+            'slotov': {'vsego': slots_all, 'gotovo': slots_ok}, 'roli': roli, 'otrezala_by_hard_new': part + none}
+
+
+def coverage(json_path: str | None = None) -> dict:
+    sets = json.load(open(os.path.join(HERE, 'sets3.json')))
+    c = coverage_numbers(sets, mesh_ready)
+    n = c['sets']['vsego']
+    print(f"[mesh-coverage] фаза {gate_phase()} (режет: {'да' if gate_active() else 'нет'}) · сетов полностью с мешами: {c['sets']['polnostyu']}/{n}", flush=True)
+    print(f"  сетов: полностью {c['sets']['polnostyu']} · частично {c['sets']['chastichno']} · ни одного меша {c['sets']['ni_odnogo']} · жёсткая фаза hard_new не собрала бы {c['otrezala_by_hard_new']} из {n}", flush=True)
+    print(f"  товаров в сетах: {c['sku']['gotovo']}/{c['sku']['vsego']} с мешем · ячеек: {c['slotov']['gotovo']}/{c['slotov']['vsego']}", flush=True)
+    print('  роль: ячеек с мешем / всего · товаров с мешем / всего · сетов, где этой роли меша нет', flush=True)
+    for role in sorted(c['roli'], key=lambda r: -c['roli'][r]['slotov']):
+        r = c['roli'][role]
+        print(f"  {role:16s} {r['gotovo']}/{r['slotov']} · {r['sku_gotovo']}/{r['sku']} · {r['setov_bez_mesha']}", flush=True)
+    if json_path:
+        with open(json_path, 'w', encoding='utf-8') as f:
+            json.dump(c, f, ensure_ascii=False, indent=1)
+    return c
 
 
 if __name__ == '__main__':
     if '--coverage' in sys.argv:
-        coverage()
+        coverage(sys.argv[sys.argv.index('--json') + 1] if '--json' in sys.argv else None)
     elif '--shadow' in sys.argv:
         sys.exit(shadow())
     else:

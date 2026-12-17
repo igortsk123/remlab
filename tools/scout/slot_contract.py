@@ -58,7 +58,7 @@ def mesh_ok(sku: str) -> bool:
         from mesh_ready import gate_active, mesh_ready
         return mesh_ready(sku) if gate_active() else True
     except Exception:  # noqa: BLE001 — в жёсткой фазе сбой предиката закрывает слот
-        return os.environ.get('MESH_GATE_PHASE', 'off') in ('off', 'shadow')
+        return os.environ.get('MESH_GATE_PHASE', 'shadow') in ('off', 'shadow')
 
 
 # Требование меша к ЗАМЕНЕ вводится этапно — как и всё остальное. Сегодня покрытие резерва 0%
