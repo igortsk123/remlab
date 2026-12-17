@@ -13,7 +13,9 @@
 
   python tools/floorplan/cards.py --job <id> [--job <id> …]   # снять и отправить (окружение воркера: TRIAL_API_URL, TRIAL_WORKER_TOKEN)
   … --dry-run [--out папка]                                   # снять, не отправлять (кадры — в папку прогона)
-Код выхода: 0 — все туры с кадрами (или снимать нечего), 1 — хоть один не снят / не принят.
+Страница тура ЗАКРЫТА покупателю (ворота до «Подтвердить планировку») — тур пропускается (`skipped/closed`): снимальщик ждал бы 90 с впустую. Тур, который
+уже снимает другой цикл, — пропускается (`skipped/locked`; замок-файл на задание в `<TRIAL_WORK_DIR>/cards/locks`, отпускается сам при выходе).
+Код выхода: 0 — все туры с кадрами (или снимать нечего / пропущены), 1 — хоть один не снят / не принят.
 """
 from __future__ import annotations
 
@@ -78,8 +80,52 @@ def upload(call, jid: str, cards: list[dict]) -> tuple[int, str | None]:
     return sent, None
 
 
-def make(jid: str, api_url: str, run_dir: Path, call=None, dry: bool = False, cmd=None, runner=subprocess.run) -> dict:
-    """Один тур: снять кадры страницы тура → отправить. → строка отчёта."""
+CLOSED_HTTP = (401, 403, 404, 410)   # страница тура покупателю закрыта (ворота «до Подтвердить планировку», `lib/trial/buyer-gate.ts`) или тура нет
+PROBE_TIMEOUT_S = 20
+
+
+def tour_open(url: str, opener=None) -> bool | None:
+    """Открыта ли страница тура ПОКУПАТЕЛЮ (без ключа и без токена воркера — как видит её снимальщик). False — закрыта: снимать нечего, страница
+    без `trHomeShot` и снимальщик ждал бы 90 с впустую (ночь 17.12: 483 запуска, 0 снимков, ≈11 из 15 ядер pakardev). None — не узнали (сеть, 5xx):
+    снимаем как раньше. True — открыта."""
+    import urllib.error
+    import urllib.request
+    try:
+        r = (opener or urllib.request.urlopen)(urllib.request.Request(url, headers={'User-Agent': 'remlab-cards/1'}), timeout=PROBE_TIMEOUT_S)
+        code = getattr(r, 'status', None) or r.getcode()
+        getattr(r, 'close', lambda: None)()
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except (OSError, ValueError):
+        return None
+    if code in CLOSED_HTTP:
+        return False
+    return True if 200 <= int(code) < 300 else None
+
+
+def lock_jobs(ids: list[str], lock_dir: Path) -> tuple[list[str], list[str], list]:
+    """Замок по заданиям: до конца процесса держим по файлу на задание (`flock`, сам отпускается при выходе/падении). → (взяли, заняты другим циклом,
+    дескрипторы — держать живыми). Два цикла по одним и тем же турам не снимают их дважды (ночь 17.12: три цикла по 384 тура одновременно)."""
+    import fcntl
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    mine, busy, held = [], [], []
+    for j in ids:
+        f = open(lock_dir / (re.sub(r'[^A-Za-z0-9_-]', '_', j)[:80] + '.lock'), 'a')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            busy.append(j)
+            continue
+        mine.append(j)
+        held.append(f)
+    return mine, busy, held
+
+
+def make(jid: str, api_url: str, run_dir: Path, call=None, dry: bool = False, cmd=None, runner=subprocess.run, probe=None) -> dict:
+    """Один тур: снять кадры страницы тура → отправить. → строка отчёта. `probe(url)` — открыта ли страница покупателю (False — пропуск `closed`)."""
+    if probe is not None and probe(tour_url(api_url, jid)) is False:
+        return {'id': jid, 'status': 'skipped', 'why': 'closed'}
     run_dir.mkdir(parents=True, exist_ok=True)
     out = run_dir / f'{jid}.json'
     t0 = time.time()
@@ -157,10 +203,14 @@ def main(argv=None) -> int:
             return api.call(method, path, body)
         except wk.NetError as e:
             return None, {'error': str(e)[:200]}
-    rows = [make(j, cfg.url, run_dir, call, a.dry_run) for j in a.job]
+    ids = list(dict.fromkeys(a.job))             # повтор id в пачке — один раз
+    mine, busy, held = lock_jobs(ids, cfg.base / 'cards' / 'locks')
+    rows = [{'id': j, 'status': 'skipped', 'why': 'locked'} for j in busy]      # по этому туру уже идёт другой цикл
+    rows += [make(j, cfg.url, run_dir, call, a.dry_run, probe=tour_open) for j in mine]
+    del held                                      # замки держались до конца пачки
     for r in rows:
         print(json.dumps(r, ensure_ascii=False), flush=True)
-    return 0 if all(r['status'] in ('sent', 'rendered', 'empty') for r in rows) else 1
+    return 0 if all(r['status'] in ('sent', 'rendered', 'empty', 'skipped') for r in rows) else 1
 
 
 if __name__ == '__main__':

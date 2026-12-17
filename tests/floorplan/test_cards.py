@@ -100,6 +100,75 @@ def test_spawn_batch_one_service_for_many_tours(tmp_path):
     assert any(x.startswith('--unit=remlab-cards-batch3-') for x in seen[0])
 
 
+def _opener(code=None, exc=None):
+    import urllib.error
+
+    def op(req, timeout=None):
+        if exc is not None:
+            raise exc
+        if code >= 400:
+            raise urllib.error.HTTPError(req.full_url, code, 'x', {}, None)
+        return SimpleNamespace(status=code, close=lambda: None)
+    return op
+
+
+def test_tour_open_closed_gate_is_false_unknown_is_none():
+    """Ночь 17.12: тур закрыт покупателю (403) — снимальщик ждал 90 с впустую, 483 запуска, 0 снимков."""
+    assert CD.tour_open('https://x.test/try/J/tour/', _opener(403)) is False
+    assert CD.tour_open('https://x.test/try/J/tour/', _opener(404)) is False
+    assert CD.tour_open('https://x.test/try/J/tour/', _opener(200)) is True
+    assert CD.tour_open('https://x.test/try/J/tour/', _opener(503)) is None            # не узнали — снимаем как раньше
+    assert CD.tour_open('https://x.test/try/J/tour/', _opener(exc=OSError('net'))) is None
+
+
+def test_make_closed_gate_skipped_open_gate_renders(tmp_path):
+    ran = []
+
+    def runner(cmd, cwd=None, timeout=None):
+        ran.append(cmd)
+        return _runner({'cards': [{'key': KEY, 'jpg': JPG}]})(cmd, cwd, timeout)
+    urls = []
+
+    def closed(u):
+        urls.append(u)
+        return False
+    assert CD.make('J', 'https://x.test', tmp_path, dry=True, runner=runner, probe=closed) == {'id': 'J', 'status': 'skipped', 'why': 'closed'}
+    assert ran == [] and urls == ['https://x.test/try/J/tour/']                         # браузер не запускался
+    assert CD.make('J', 'https://x.test', tmp_path, dry=True, runner=runner, probe=lambda u: True)['status'] == 'rendered' and len(ran) == 1
+    assert CD.make('J', 'https://x.test', tmp_path, dry=True, runner=runner, probe=lambda u: None)['status'] == 'rendered'   # не узнали — снимаем
+
+
+def test_lock_jobs_second_cycle_skips_same_tours(tmp_path):
+    a, busy_a, held_a = CD.lock_jobs(['J-1', 'J-2'], tmp_path / 'locks')
+    assert a == ['J-1', 'J-2'] and busy_a == []
+    b, busy_b, held_b = CD.lock_jobs(['J-2', 'J-3'], tmp_path / 'locks')                # второй цикл: J-2 занят первым
+    assert b == ['J-3'] and busy_b == ['J-2']
+    for f in held_a:
+        f.close()                                                                     # первый закончил — замок свободен
+    c, busy_c, held_c = CD.lock_jobs(['J-1', 'J-2'], tmp_path / 'locks')
+    assert c == ['J-1', 'J-2'] and busy_c == []
+    for f in held_b + held_c:
+        f.close()
+
+
+def test_main_skips_locked_and_closed_without_failing(tmp_path, monkeypatch, capsys):
+    import worker as wk
+    monkeypatch.setattr(wk.Cfg, 'from_env', classmethod(lambda cls: SimpleNamespace(token='t', base=tmp_path, url='https://x.test')))
+    monkeypatch.setattr(wk, 'Api', lambda cfg: SimpleNamespace(call=lambda *a: (200, {'ok': True})))
+    monkeypatch.setattr(CD, 'tour_open', lambda u, opener=None: '/try/CLOSED/' not in u)
+    made = []
+    monkeypatch.setattr(CD, 'make', lambda j, url, run, call, dry, probe=None: made.append(j) or ({'id': j, 'status': 'skipped', 'why': 'closed'}
+                        if probe(CD.tour_url(url, j)) is False else {'id': j, 'status': 'sent'}))
+    _, busy, held = CD.lock_jobs(['BUSY'], tmp_path / 'cards' / 'locks')                # другой цикл держит BUSY
+    assert busy == []
+    rc = CD.main(['--job', 'OPEN', '--job', 'CLOSED', '--job', 'BUSY', '--job', 'OPEN'])
+    rows = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert rc == 0 and made == ['OPEN', 'CLOSED']                                      # BUSY не снимался, повтор OPEN — один раз
+    assert {(r['id'], r['status'], r.get('why')) for r in rows} == {('BUSY', 'skipped', 'locked'), ('OPEN', 'sent', None), ('CLOSED', 'skipped', 'closed')}
+    for f in held:
+        f.close()
+
+
 def test_conveyor_hook_only_when_enabled(monkeypatch):
     import conveyor as CV
     calls = []
