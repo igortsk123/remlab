@@ -22,13 +22,13 @@ function env(o: Opts = {}) {
   const opened = { n: 0 };
   const two = { classList: { contains: () => o.sheet === false } };
   const api = new Function("TR_EN", "escHtml", "tcfCount", "TCF", "trJobId", "trCanEdit", "troPanels", "homeRooms", "tcfBarHtml", "tcfPlural", "TRE_TXT", "localStorage", "location", "history", "document", "plan3dOpen",
-    `${src}\nreturn {TRP, trpOk, trpBack, trpMark, trpLink, trpShort, trpBar, trpV3d};`)(
+    `${src}\nreturn {TRP, trpOk, trpBack, trpMark, trpLink, trpShort, trpBar, trpCopyRow, trpV3d};`)(
     () => !!o.en, (s: string) => String(s), () => TCF.ed.drafts, TCF, () => "JOBJOBJOBJOBJOBJOBJOBJ", () => true, () => [1],
     () => rooms, () => '<div data-tcf="run">ход пересчёта</div>', (n: number, en: boolean) => (en ? (n === 1 ? "edit" : "edits") : n % 10 === 1 && n % 100 !== 11 ? "правка" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "правки" : "правок"),
     { _: ["ошибка", "error"], busy: ["занято", "busy"] },
     { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } }, g, { state: null, replaceState: (_s: unknown, _t: string, u: string) => { g.search = "?" + (u.split("?")[1] ?? "").split("#")[0]; } },
     { getElementById: () => two }, () => { opened.n++; });
-  return { ...api, store, g, opened } as { trpV3d: () => void; opened: { n: number }; TRP: { err: string; auto?: boolean }; trpOk: () => boolean; trpBack: () => boolean; trpMark: () => void; trpLink: () => string; trpShort: () => string; trpBar: () => string; store: Record<string, string>; g: typeof g };
+  return { ...api, store, g, opened } as { trpCopyRow: (st: string) => string; trpV3d: () => void; opened: { n: number }; TRP: { err: string; auto?: boolean }; trpOk: () => boolean; trpBack: () => boolean; trpMark: () => void; trpLink: () => string; trpShort: () => string; trpBar: () => string; store: Record<string, string>; g: typeof g };
 }
 
 describe("экраны подтверждения: источник найден", () => {
@@ -131,6 +131,36 @@ describe("ссылка клиента", () => {
     const e = env({ search: "?k=SECRETSECRETSECRETSECRE&staryj=1" });
     expect(e.trpLink()).toBe("https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour?quiz=1");
     expect(e.trpLink()).not.toMatch(/k=|staryj/);
+  });
+});
+
+// Z42 (владелец TG 6400/6401/6403): во время хода «3D-план строится → Расставляем мебель → Готово» уже есть «Скопировать ссылку на тур» и пояснение
+describe("Z42: копирование ссылки в ходе", () => {
+  it("идёт ход: ход пересчёта + кнопка «Скопировать ссылку на тур» + «3D-тур будет готов через пару минут…»", () => {
+    const h = env({ st: "run" }).trpBar();
+    expect(h).toContain('data-tr-pd="run"'); expect(h).toContain("ход пересчёта");
+    expect(h).toContain('data-trp="copy">Скопировать ссылку на тур<');
+    expect(h).toContain("3D-тур будет готов через пару минут. Можно скопировать ссылку, не дожидаясь завершения");
+    expect(h).not.toContain('data-trp="ok"');
+  });
+  it("EN: «Copy tour link» и пояснение по-английски, кириллицы нет (ход заглушён — без неё)", () => {
+    const h = env({ st: "run", en: true }).trpCopyRow("run");
+    expect(h).toContain("Copy tour link"); expect(h).toContain("The 3D tour will be ready in a couple of minutes");
+    expect(h).not.toMatch(/[А-Яа-яЁё]/);
+  });
+  it("«Готово» до перезагрузки — только кнопка, без «будет готов»; «не получилось» и покой — ничего", () => {
+    const e = env();
+    expect(e.trpCopyRow("done")).toContain('data-trp="copy"'); expect(e.trpCopyRow("done")).not.toContain("будет готов");
+    expect(e.trpCopyRow("fail")).toBe(""); expect(e.trpCopyRow("idle")).toBe("");
+    expect(env({ st: "fail" }).trpBar()).not.toContain('data-trp="copy"');
+  });
+  it("копирует ту же ссылку клиента: без `k` и служебного, с `quiz=1`", () => {
+    const e = env({ st: "run", search: "?k=SECRETSECRETSECRETSECRE&staryj=1" });
+    expect(e.trpLink()).toBe("https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour?quiz=1");
+  });
+  it("кнопка копирования возвращает свою подпись, не «Скопировать»", () => {
+    expect(copySrc).toContain("l0=b.textContent"); expect(copySrc).toContain("b.textContent=l0");
+    expect(copySrc).not.toMatch(/b\.textContent=T\('Скопировать'/);
   });
 });
 

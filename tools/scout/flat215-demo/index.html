@@ -1668,6 +1668,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .tr-pd .trp-lb{font-size:14px;color:var(--muted);margin-right:6px}
 .tr-pd .trp-sv{color:#2F7D4F;font-weight:700}.tr-pd .trp-okt{color:#2F7D4F;font-weight:700;font-size:15px;margin-right:6px}
 .tr-pd .trp-url{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid #e4dbd1;border-radius:999px;background:var(--bg,#faf6f0);color:var(--muted);font-size:13px;white-space:nowrap}
+.tr-pd .trp-run{margin-top:10px}.tr-pd .trp-run .p{padding:0 16px}
 .tr-pd .trp-q{margin:8px 6px 0;font-size:12.5px;line-height:1.35;color:var(--muted);text-align:center}
 @media(max-width:700px){.tr-pd .trp-l{display:none}.tr-pd .trp-lb{flex:1 1 100%;text-align:center;margin:0 0 2px}.tr-pd .p{flex:1}.tr-pd .p.cta{flex:1.6}
   .pg-two>.tr-pd{position:sticky;bottom:0;z-index:var(--z-sticky);margin-top:10px;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07);background:var(--surface,#fff)}}
@@ -3424,6 +3425,14 @@ function trpMark(){
 const trpLink=()=>{ const u=new URL(location.pathname.replace(/\/+$/,''),location.origin); u.searchParams.set('quiz','1'); return u.href; };
 const trpShort=()=>location.host+'/try/'+trJobId().slice(0,4)+'…/tour';
 function trpRooms(){ try{ const r=homeRooms(); return {all:r.length, ready:r.filter(x=>x.contentState==='ready').length}; }catch(e){ return {all:0,ready:0}; } }
+// Z42 (владелец TG 6400/6401/6403): пока идёт ход («3D-план строится → Расставляем мебель → Готово») ссылка на тур уже рабочая — тур откроется и догрузится сам:
+// кнопка копирования и пояснение сразу, не дожидаясь конца. «Готово» (до перезагрузки) — только кнопка; «не получилось» — ничего
+function trpCopyRow(st){
+  if(st!=='run'&&st!=='done')return '';
+  const T=(ru,en)=>TR_EN()?en:ru;
+  return `<div class="rw trp-run"><button class="p" type="button" data-trp="copy">${T('Скопировать ссылку на тур','Copy tour link')}</button></div>`+
+    (st==='run'?`<div class="trp-q" data-trp-note>${T('3D-тур будет готов через пару минут. Можно скопировать ссылку, не дожидаясь завершения','The 3D tour will be ready in a couple of minutes. You can copy the link without waiting for it to finish')}</div>`:'');
+}
 // Z43 (владелец TG 6404): «Смотреть в 3D» ведёт в НОВЫЙ дизайн тура. Эта страница — прежний тур, куда оболочку уводят служебным `?staryj=1` (агент до «Подтвердить» — мастер:
 // `pokaz-vid.js` → `staryj()` оболочки); после подтверждения с этого адреса уходим на тот же тур без `staryj`/`pd`/`vkladka` и без `#plan` — ключ агента `k` и язык остаются.
 // Не «прежний тур по ссылке оболочки» (нет `staryj=1`: выключатель дизайна или откат) — прежнее окно 3D на этой странице
@@ -3437,7 +3446,7 @@ function trpV3d(){
 function trpBar(){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, n=tcfCount(), rm=trpRooms(), left=rm.all>0&&rm.ready<rm.all;
   const wrap=(k,h)=>`<div class="tr-ob tr-pd" data-tr-pd="${k}">${h}</div>`;
-  if(TCF.st!=='idle')return wrap(TCF.st,tcfBarHtml(''));   // ход пересчёта / «Готово» / «не получилось» — прежние
+  if(TCF.st!=='idle')return wrap(TCF.st,tcfBarHtml('')+trpCopyRow(TCF.st));   // ход пересчёта / «Готово» / «не получилось» — прежние; копирование ссылки — уже в ходе (Z42)
   if(trpOk()&&!trpBack())return wrap('ok',
     `<div class="rw"><b class="trp-okt">✓ ${T('Планировка подтверждена','Layout confirmed')}</b><span class="trp-url" data-trp-url>${escHtml(trpShort())}</span>`+
     `<button class="p" type="button" data-trp="copy">${T('Скопировать','Copy link')}</button>`+
@@ -3455,7 +3464,7 @@ function trpBar(){
       :T('3D готов — посмотрите его после подтверждения','The 3D is ready — you can view it after you confirm')}</div>`);
 }
 async function trpCopy(b){
-  const url=trpLink(), T=tcfT, done=()=>{ b.textContent=T('Скопировано ✓','Copied ✓'); setTimeout(()=>{ if(b.isConnected)b.textContent=T('Скопировать','Copy link'); },2200); };
+  const url=trpLink(), T=tcfT, l0=b.textContent, done=()=>{ b.textContent=T('Скопировано ✓','Copied ✓'); setTimeout(()=>{ if(b.isConnected)b.textContent=l0; },2200); };   // прежняя подпись — у кнопки в ходе она длиннее
   try{ await navigator.clipboard.writeText(url); return done(); }catch(e){}
   try{ const ta=document.createElement('textarea'); ta.value=url; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;left:-9999px;top:0';
     document.body.appendChild(ta); ta.select(); const ok=document.execCommand('copy'); ta.remove(); if(ok)return done(); }catch(e){}
