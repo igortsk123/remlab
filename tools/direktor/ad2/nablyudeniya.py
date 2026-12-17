@@ -51,6 +51,8 @@ def posl_stroka(path):
 def okna_rabochih(run=subprocess.run):
     """{машина: [окна «рабочий …»] или None — машина не ответила}."""
     out = {}
+    if os.environ.get('AD2_BEZ_SETI') == '1':                       # тесты и CI: без ssh
+        return {imya: None for imya, _ in MASHINY}
     for imya, pre in MASHINY:
         argv = pre + [OKNA] if pre else ['sh', '-c', OKNA]
         try:
@@ -86,12 +88,27 @@ def zadachi(c):
     return batch, [(ref, raw.split('\t'), rev) for ref, raw, rev in rows]
 
 
-def sobrat(db, now, *, koren=None, okna=None, token=None):
+def clore_zakazy():
+    """Заказы Clore — только чтение (GET my_orders, tools/scout/clore/clore_api; ключ читает сам clore_api, не печатается;
+    директор 17.12 23:06). → (число, [id]) или None — не прочитано."""
+    if os.environ.get('AD2_BEZ_SETI') == '1':
+        return None
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'scout', 'clore'))
+        import clore_api
+        z = clore_api.Clore(clore_api.chitat_klyuch()).my_orders()
+        return len(z), sorted(str(o.get('id')) for o in z)
+    except Exception:  # noqa: BLE001 — сеть/ключ: факт «не прочитано», а не ноль
+        return None
+
+
+def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
     """Одна транзакция наблюдений. koren — подмена ~ (проверки); okna — готовый ответ okna_rabochih().
     В тени (shadow) — без полномочий; в active — только с действующим token (store.auth), как dispatcher.observe."""
     koren = koren or os.path.expanduser('~')
     put = lambda p: os.path.join(koren, p[2:]) if p.startswith('~/') else p   # noqa: E731
     okna = okna_rabochih() if okna is None else okna
+    clore = clore_zakazy() if clore is None else clore             # clore=False — не читать (тесты); кортеж — готовый ответ
     t_now = now.isoformat(timespec='seconds')
     with s.tx(db) as c:
         mode = c.execute('SELECT mode FROM project').fetchone()[0]
@@ -140,7 +157,8 @@ def sobrat(db, now, *, koren=None, okna=None, token=None):
             plan=f'реестр: задач {len(rows)}, ход найден {nashel}, нет hod.txt {net}',
             workers=' · '.join(f'{k} ' + (str(len(v)) if v is not None else '?') for k, v in okna.items()) +
                     ('' if all(v is not None for v in okna.values()) else ' — missing: машина не ответила'),
-            operations='missing: Salad и Clore не прочитаны (заказы — по слову директора)')
+            operations='missing: Salad не прочитан (по слову директора); ' + (
+                f'Clore заказов {clore[0]} [{",".join(clore[1])}]' if clore else 'Clore не прочитан'))
         if any(v is None for v in okna.values()):
             facts['workers'] = 'missing: ' + facts['workers']
         state = 'degraded' if any(v.startswith('missing:') for v in facts.values()) else 'done'

@@ -12,6 +12,7 @@
 """
 import argparse
 import json
+import re
 import os
 import sys
 from datetime import datetime, timezone
@@ -64,7 +65,9 @@ def sobrat(c, now, md=True):
         if n:
             chasti.append(f'{imya} {n}')
     rab = f'{vsego}+?' if net else vsego
-    salad = clore = '?'                                     # operations: missing — заказы не читаются без слова директора
+    salad = '?'                                             # Salad не читается без слова директора
+    m = re.search(r'Clore заказов (\d+)', src.get('operations', ''))
+    clore = m[1] if m else '?'
     out += [esc(f'🎨 к5 · 100 товаров под этажи: {k5}', md),
             esc(f'👷 Рабочих {rab}: {" · ".join(chasti) or "нет"} · 🖥 Salad {salad} машин · Clore {clore}', md)]
     razdely = {}

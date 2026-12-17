@@ -74,3 +74,16 @@ def test_sravnenie(tmp_path):
     drugaya[3] = drugaya[3] + 'x'
     assert len(sv.sravnit(t, drugaya)) == 1 and 'строка 4' in sv.sravnit(t, drugaya)[0]
     assert len(sv.sravnit(t, t[:-1])) == 1
+
+
+def test_clore_iz_zakazov(tmp_path):
+    db, dom = mir(tmp_path)
+    r = nab.sobrat(db, NOW, koren=dom, okna={"algor": [], "pakardev": []}, clore=(2, ["11", "12"]))
+    assert "Clore заказов 2 [11,12]" in r["facts"]["operations"] and r["state"] == "degraded"   # Salad по-прежнему не читается
+    with s.tx(db, True) as c:
+        assert sv.sobrat(c, NOW, md=False)[2].endswith("Clore 2")
+    db2, dom2 = mir(tmp_path / "b") if (tmp_path / "b").mkdir() is None else None
+    r2 = nab.sobrat(db2, NOW, koren=dom2, okna={"algor": [], "pakardev": []})
+    assert "Clore не прочитан" in r2["facts"]["operations"]                                  # AD2_BEZ_SETI: сети нет — «?», не 0
+    with s.tx(db2, True) as c:
+        assert sv.sobrat(c, NOW, md=False)[2].endswith("Clore ?")
