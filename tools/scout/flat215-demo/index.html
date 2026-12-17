@@ -8799,11 +8799,24 @@ async function loadServerShots(){
 }
 // ФОТО ТУРА — У ТУРА (T-20261112-115): общий реестр подбирает кадры по стилю и названию, в туре это чужие фото; свои готовые фото задания
 // отдаёт сервер тура (`/api/trial/<id>/photos`, ворота как у данных: агент — с ключом ссылки) в той же форме, что записи реестра
+// Z30 Ф7 «ЧТО ЕЩЁ ГРУЗИТСЯ»: сервер отдаёт вместе с готовыми фото число автофото, которые ещё делаются (`/photos` → `pending`). Оболочка (`pokaz-vid.js:dannye`)
+// пишет «Фото готовится…», пока `FZ.n>0`; страница спрашивает снова раз в 15 с (только на виду, не дольше 25 мин) — готовые подтянет тот же `loadShots`
+const FZ={n:0, t:0, t0:0};
+function fotoZhdemSeen(n){
+  FZ.n=+n>0?Math.min(99,Math.floor(+n)):0; clearTimeout(FZ.t);
+  if(FZ.n>0){ if(!FZ.t0)FZ.t0=Date.now(); FZ.t=setTimeout(fotoZhdemPoll,15000); } else FZ.t0=0;
+}
+function fotoZhdemPoll(){
+  if(Date.now()-FZ.t0>25*60000){ FZ.n=0; return; }   // больше срока автозаказа — не ждём
+  FZ.t=setTimeout(fotoZhdemPoll,15000);              // не вышло спросить — спросим снова
+  if(document.visibilityState==='visible')loadShots();
+}
 async function loadTourShots(){
   try{
     const k=trKey(), r=await fetch('/api/trial/'+trJobId()+'/photos'+(k?'?k='+k:''),{cache:'no-store'});
     if(!r.ok)return [];
     const j=await r.json(); SHOTS_LOADED=Array.isArray(j&&j.shots);
+    fotoZhdemSeen(j&&j.pending);
     return srvShotsOf(SHOTS_LOADED?j.shots:[]);
   }catch(e){ return []; }
 }

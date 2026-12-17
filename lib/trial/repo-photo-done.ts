@@ -50,6 +50,15 @@ export async function finishPhoto(id: string, inp: TrialPhotoDoneIn, dir = trial
 type ListRow = { id: string; done: string; quality: string | null; room_id: string; variant_id: string | null; style: string | null;
   state_id: string | null; cams: unknown; source: PhotoSource | null; shots: unknown };
 
+/** Z30 Ф7: сколько фото тура «Фото готовится…» ещё делается — автозаказы (`source = 'auto'`) в очереди или в работе, не старше `PENDING_MIN` минут
+ *  (старше — зависли или брошены, строку «готовится» не держим). Оболочка тура пишет «Фото готовится…», пока число больше нуля. */
+export const PENDING_MIN = 25;
+export async function tourPhotosPending(id: string): Promise<number> {
+  const [r] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_photos where job_id = ${id} and source = 'auto'
+      and status in ('queued', 'working') and created_at > now() - make_interval(mins => ${PENDING_MIN})`);
+  return r?.n ?? 0;
+}
+
 /** Готовые фото тура для страницы (старые сначала — страница берёт последний снятый кадр расстановки). Адреса — внутри тура. */
 export async function tourPhotos(id: string, limit = 200): Promise<TourPhotoRec[]> {
   const list = await rows<ListRow>(sql`select id, ${iso(sql`done_at`)} as done, quality, room_id, variant_id, style, state_id, cams,

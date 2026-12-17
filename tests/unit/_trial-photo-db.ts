@@ -282,5 +282,20 @@ export function photoDbTests(c: () => Ctx): void {
       await c().pg`update trial_jobs set result_expires_at = now() - interval '1 minute' where id = ${id}`;
       expect((await list(id)).status).toBe(410);
     });
+
+    it("Z30 Ф7: `/photos` отдаёт `pending` — сколько автофото ещё делается (очередь и работа, не старше 25 мин); чужие источники, готовые, упавшие и брошенные не в счёт", async () => {
+      const id = await doneJob();
+      await keyed(id);
+      const put = (n: string, status: string, source: string, age = "1 minute") => c().pg`insert into trial_photos (id, job_id, room_id, status, source, created_at)
+        values (${n}, ${id}, 'living', ${status}, ${source}, now() - ${age}::interval)`;
+      const pend = async () => ((await list(id, `?k=${KEY}`)).body as { pending?: number }).pending;
+      expect(await pend()).toBe(0);                                     // ничего не делается
+      await put("a1", "queued", "auto"); await put("a2", "working", "auto");
+      await put("b1", "queued", "agent"); await put("b2", "working", "buyer");   // свои заказы людей — их ход пишет страница сама
+      await put("f1", "failed", "auto"); await put("o1", "queued", "auto", "26 minutes");   // упавший и брошенный
+      expect(await pend()).toBe(2);
+      await c().pg`update trial_photos set status = 'failed' where id = 'a1'`;
+      expect(await pend()).toBe(1);
+    });
   });
 }

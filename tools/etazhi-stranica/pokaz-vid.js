@@ -1036,11 +1036,13 @@
     var vs = allVariants(), komnaty = (D.apartment_rooms || []).map(function (r) {
       var i = variantOf(r.id);
       if (i >= 0 && i === cur && items.length) pomnim[r.id] = predmetyIz(vs[i], true);
+      // Z30 Ф7: мебель этой комнаты ещё ставится (страница тура сама пишет «подбирается») — оболочка вместо «предметов нет» пишет «Мебель ставим…»
+      var stavim = (i >= 0 && typeof varPending === 'function' && !!varPending(vs[i])) || (typeof roomOutcome === 'function' && roomOutcome(r.id) === 'pending');
       return {id: r.id, kind: r.kind, title_ru: r.titleRu || r.titleEn || r.id, title_en: r.titleEn || r.titleRu || r.id, area_m2: +r.areaM2 || 0,
-        predmety: pomnim[r.id] || (i >= 0 ? predmetyIz(vs[i], false) : [])};
+        predmety: pomnim[r.id] || (i >= 0 ? predmetyIz(vs[i], false) : []), mebel_zhdem: stavim};
     });
     if (!komnaty.length) komnaty = vs.map(function (v) { var id = roomIdOf(v); return {id: id, title_ru: v.title || id, title_en: v.title || id, area_m2: 0, predmety: predmetyIz(v, false)}; });
-    return {komnaty: komnaty, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: []}, rieltor: null, kvartira: {
+    return {komnaty: komnaty, foto_zhdem: typeof FZ === 'object' && FZ.n > 0, bez_magazinov_en: !!(typeof MASK === 'function' && MASK()), vidy: {foto: []}, rieltor: null, kvartira: {
       komnat: komnaty.filter(function (k) { return k.kind === 'living' || k.kind === 'bedroom'; }).length,
       area_m2: komnaty.reduce(function (a, k) { return a + k.area_m2; }, 0)}};
   }

@@ -118,12 +118,19 @@ function podskazkaSnimka() {                               // подсказка
   $('podsktext').textContent = t('podsk');
   if (!p.hidden && !byla) requestAnimationFrame(podskazkaMesto);
 }
+// Z30 Ф7 «ЧТО ЕЩЁ ГРУЗИТСЯ»: страница тура сообщает, что мебель комнаты ещё ставится (`predmety` пуст, `mebel_zhdem`) и что автофото ещё делаются (`foto_zhdem`) —
+// оболочка пишет это словами вместо пустоты и «предметов нет»; пропадает само, когда данные пришли (страница тура шлёт состав заново)
+const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
+const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
 function snimokUi() {
   if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате и пока нет снимка
     const byla = !$('snap').hidden;
     $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length || !menyali[room().id];
     if (byla === $('snap').hidden) Sh.layout();
     podskazkaSnimka();
+    const zhdem = zhdemChto();
+    $('snimok').hidden = !zhdem || S.tab === 'plan';
+    if (zhdem) { $('snimok').textContent = t(zhdem); $('snimok').dataset.st = 'hod'; }
     return;
   }
   if (S.tab === 'foto' && !$('empty').hidden) $('empty').textContent = t(fotoTekst());   // фото по заказу делается — вкладка «Фото» не обещает «ещё нет»
@@ -500,7 +507,7 @@ function draw() {
     L(f, 'adres') ? el('div', {class: 'addr', text: L(f, 'adres')}) : null].filter(Boolean));
   $('title').replaceChildren(L(r, 'title') + ' ', ...(sum(items(r)) ? [el('small', {text: `(${money(sum(items(r)))})`})] : []));
   $('sub').replaceChildren(...['items', 'fin'].map(k => el('button', {role: 'tab', 'aria-selected': String(S.sub === k), text: t(k), onclick: () => { S.sub = k; draw(); }})));
-  $('list').replaceChildren(...(S.sub === 'fin' ? [finishes()] : items(r).length ? items(r).map(itemRow) : [el('p', {class: 'none', text: t('none')})]));
+  $('list').replaceChildren(...(S.sub === 'fin' ? [finishes()] : items(r).length ? items(r).map(itemRow) : [el('p', {class: 'none', text: t(mebelStavitsya(r) ? 'mebelstavim' : 'none')})]));
   document.querySelector('.total').hidden = PROD && !sum(all);
   $('tl').textContent = t('total'); $('ts').textContent = money(sum(all));
   $('tc').textContent = `${t('picked')}: ${all.length} ${plural(all.length)}`;
