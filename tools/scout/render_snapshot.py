@@ -140,9 +140,20 @@ def flat_base_card(base_items: list, ref, role: str):
     if not isinstance(ref, int) or isinstance(ref, bool) or not (0 <= ref < len(base_items)):
         return None
     b = base_items[ref]
-    if not isinstance(b, dict) or b.get('role') != role or AS.strategy(role) != 'procedural_plane' or not isinstance(b.get('sku'), dict):
+    if not isinstance(b, dict) or b.get('role') != role or not isinstance(b.get('sku'), dict):
+        return None
+    if AS.strategy(role) != 'procedural_plane' and not is_box_item(b):
         return None
     return b['sku']
+
+
+def is_box_item(b: dict) -> bool:
+    """ПРЕДМЕТ БЕЗ ТОВАРА (владелец 18.12, TG 7270: «рисовать тем, что есть»): нейросеть поставила предмет по размеру места (`strategy: opus_box`, у `sku` нет ни `sid`,
+    ни `pid`, `msid` пуст) — каталог модели не имеет. Сцена рисует его коробкой габарита (`draft_render`: нет меша → clay-форма, как `/demo`). Признак — данные
+    варианта на сервере; страница ключ не называет, а ссылается на номер предмета (`ref`)."""
+    sk = b.get('sku') if isinstance(b, dict) else None
+    return (isinstance(sk, dict) and b.get('strategy') == 'opus_box'
+            and not sk.get('sid') and not sk.get('pid') and not sk.get('msid'))
 
 
 def _key_of(item: dict, n: int) -> dict:
@@ -152,7 +163,7 @@ def _key_of(item: dict, n: int) -> dict:
         return {'sid': sku['sid']}
     if sku.get('pid'):
         return {'pid': sku['pid']}
-    return {'ref': n} if AS.strategy(item.get('role')) == 'procedural_plane' else {}
+    return {'ref': n} if AS.strategy(item.get('role')) == 'procedural_plane' or is_box_item(item) else {}
 
 
 def product_key(sku: dict):
@@ -715,6 +726,25 @@ def _selftest() -> int:
        '`ref` на предмет другой роли, не плоский, вне списка, не число или вместе с ключом — bad_item')
     ok(tbad({'v': 1, 'variant_id': 'tv1'}, tour) is None and tbad({'v': 1, 'variant_id': 'v1', 'items': [{'role': 'диван', 'ref': 0, 'x': 1, 'y': 1, 'rot': 0}]}, data) == 'bad_item',
        'мебель по `ref` не берётся (только плоские); у /demo `ref` не работает, их хеши не затронуты')
+    # ——— предмет без товара (`opus_box`, владелец 18.12 TG 7270): нет ключа и модели — рисуется коробкой габарита по `ref`
+    bx = copy.deepcopy(tour)
+    bx['variants'][0]['items'].append({'role': 'ванна', 'x': 170, 'y': 95, 'rot': 270, 'w': 170, 'd': 70, 'h': 60, 'dims_src': 'нейросеть', 'strategy': 'opus_box',
+                                       'sku': {'name': 'Ванна · 170×70 см', 'msid': None, 'w': 170, 'd': 70, 'h': 60}})
+    nb = len(bx['variants'][0]['items']) - 1
+    box_req = {'v': 1, 'variant_id': 'tv1', 'items': [{'role': 'ванна', 'ref': nb, 'x': 170, 'y': 95, 'rot': 270}]}
+    bs = canonicalize(bx, box_req)['variant']['items'][0]
+    ok(bs['w'] == 170 and bs['d'] == 70 and bs['h'] == 60 and bs['strategy'] == 'opus_box' and not bs['sku'].get('msid'),
+       'коробка без товара: снимок по `ref`, размеры и `strategy` — предмета варианта, модели нет')
+    ok(canonicalize(bx, {'v': 1, 'variant_id': 'tv1'})['variant']['items'][-1]['strategy'] == 'opus_box', 'снимок варианта «как есть» берёт коробку: ключ — `ref`')
+    ok(_key_of(bx['variants'][0]['items'][nb], nb) == {'ref': nb} and _key_of({'role': 'диван', 'sku': {'name': 'Х'}}, 0) == {},
+       'ключ по номеру — только предмету `opus_box` без `sid`/`pid`/`msid`; обычный предмет без ключа по-прежнему отказ')
+    no_mark = copy.deepcopy(bx)
+    del no_mark['variants'][0]['items'][nb]['strategy']
+    withmsid = copy.deepcopy(bx)
+    withmsid['variants'][0]['items'][nb]['sku']['msid'] = 'm9'
+    ok(tbad(box_req, no_mark) == 'bad_item' and tbad(box_req, withmsid) == 'bad_item',
+       'без метки `opus_box` или с моделью (`msid`) предмет по `ref` не берётся — bad_item')
+    ok(tbad({**box_req, 'items': [{**box_req['items'][0], 'ref': 0}]}, bx) == 'bad_item', '`ref` коробки на предмет другой роли — bad_item')
     print('итог:', 'чисто' if not bad else f'{bad} провал(ов)')
     return 1 if bad else 0
 
