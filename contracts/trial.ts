@@ -41,6 +41,8 @@ export const trialJobView = z.object({
   reader: z.enum(["legacy", "etazhi"]).default("legacy"),
   /** `etazhi` и задание в очереди, а воркер сам себя притормозил (потолок прогонов в сутки / страж недели): «очередь занята, результат позже». */
   queueBusy: z.boolean().default(false),
+  /** Очередь занята суточным потолком прогонов, и воркер знает, когда освободится место (UTC ISO): «стоит: суточный потолок, освободится в ЧЧ:ММ». null — причина другая или время неизвестно. */
+  queueFreeAt: z.string().nullable().default(null),
   errorCode: trialErrorCode.nullable(),
   resultVersion: z.number().int().nonnegative(),
   /** Опубликованная версия данных страницы (`/api/trial/<id>/bundle`, ETag `"v<N>"`); 0 — ещё нет. */

@@ -13,7 +13,7 @@ import { inLine, iso, jsonOf, rows, workerOnline } from "@/lib/trial/sql";
 type ViewRow = {
   id: string; status: string; stage: string; stages: unknown; created_at: string; finished_at: string | null;
   elapsed_sec: number; error_code: string | null; result_version: number; bundle_version: number; queue_ahead: number | null;
-  worker_alive: boolean; queue_busy: boolean; rebuild: Last | string | null; scale_status: string | null;
+  worker_alive: boolean; queue_busy: boolean; queue_free_at: string | null; rebuild: Last | string | null; scale_status: string | null;
   edit_key_hash: string | null; komnaty_state: string | null; komnaty: unknown; trace_seq: number | null;
   komnaty_shown_at: string | null; komnaty_go_at: string | null; komnaty_auto: boolean | null; vtoroj_itog: string | null;
 };
@@ -69,6 +69,8 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
         where ${inLine(sql.raw("o"))} and (o.created_at, o.id) < (j.created_at, j.id)) end as queue_ahead,
       exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))}) as worker_alive,
       exists (select 1 from trial_workers w where ${workerOnline(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_busy,
+      (select min(substring(w.paused_reason from 'свободно с ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)')) from trial_workers w
+        where ${workerOnline(sql.raw("w"))} and w.paused_reason like 'etazhi_queue_busy%') as queue_free_at,
       (select jsonb_build_object('status', r.status, 'code', r.error_code, 'kind', r.kind) from trial_rebuilds r where r.job_id = j.id
         order by r.created_at desc, r.id desc limit 1) as rebuild,
       j.edit_key_hash, j.komnaty_state, case when j.komnaty_state = 'wait' then j.komnaty end as komnaty, j.trace_seq,
@@ -84,6 +86,7 @@ export async function jobView(id: string, k?: string | null): Promise<TrialJobVi
     id: r.id, status: r.status, stage: r.stage, stages: jsonOf(r.stages), createdAt: r.created_at, finishedAt: r.finished_at,
     elapsedSec: r.elapsed_sec, queueAhead: r.queue_ahead, workerAlive: r.worker_alive,
     reader: etazhi ? "etazhi" : "legacy", queueBusy: etazhi && r.status === "queued" && r.queue_busy,
+    queueFreeAt: etazhi && r.status === "queued" && r.queue_busy ? r.queue_free_at : null,
     errorCode: r.status === "failed" ? (code.success ? code.data : "internal") : null, resultVersion: r.result_version,
     bundleVersion: r.bundle_version, ...rebuildOf(r.rebuild, r.status), secondPass: secondPassOf(r.vtoroj_itog),
     // результат готов — его масштаб (данных страницы может и не быть); иначе — последняя опубликованная версия данных

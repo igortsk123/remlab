@@ -95,7 +95,8 @@ SOURCE_MAX = 3 * 1024 * 1024         # = lib/trial/storage.ts:PREVIEW_MAX_BYTES
 KOMNATY_EKRAN = 'komnaty-ekran.json'  # = try_etazhi.EKRAN_FILE: экран Э2 (С1) — задание ждёт «Далее»
 KOMNATY_KEEP_DAYS = 30               # папку ждущего «Далее» держим, пока жив файл задания на проде (`trialFileHours`): правки — к её номерам строк
 PLAN_MAX = 2_000_000                 # план агента для «Посмотреть в 3D» (planwalk, Э4): = TRIAL_PLAN_MAX сервера (contracts/trial.ts), больше — не шлём
-BASE_MAX = 9 * 1024 * 1024               # версия страницы-основа пересборки (Z30 Ф2б): потолок данных тура 8 МБ с запасом
+POTOLOK_EVERY_S = 30                 # статус суточного потолка и сторож 90 % — не чаще раза в 30 с
+BASE_MAX = 9 * 1024 * 1024              # версия страницы-основа пересборки (Z30 Ф2б): потолок данных тура 8 МБ с запасом
 
 
 def log(msg: str) -> None:
@@ -411,7 +412,9 @@ class Worker:
         self.lock = threading.Lock()                 # серия сбоев и таблица пула — общие для потоков
         self.active: dict[str, tuple[threading.Thread, str]] = {}   # единица пула (номер задания/пересборки) → (поток, номер задания)
         self.pool_hold = False                       # пул сейчас полон или не хватает памяти — для строки журнала по краю
-        self.numbers_seen: tuple = (0.0, None)       # счётчик лимита лучшей учётки: (когда, числа | исключение)
+        self.potolok_at = 0.0                         # когда писали статус суточного потолка (раз в POTOLOK_EVERY_S)
+        self.potolok_armed = True                     # сторож 90 % потолка взведён: тревога один раз за переход через порог
+        self.numbers_seen: tuple = (0.0, None)      # счётчик лимита лучшей учётки: (когда, числа | исключение)
         self.room_seen: tuple = (0.0, None)          # запас учёток в чтениях: (когда, число)
 
     @property
@@ -516,6 +519,27 @@ class Worker:
         why = try_etazhi.queue_busy(self.cfg.base, now=now)
         self.etazhi_seen = (now, why)
         return why
+
+    def potolok_tick(self, now: float | None = None) -> None:
+        """Статус суточного потолка → `<base>/etazhi-potolok.json` (его читает `progon_sotnya` ДО подачи пачки) и сторож 90 % ДЕЙСТВУЮЩЕГО потолка (`TRIAL_ETAZHI_DAY_CAP`
+        этого процесса) → строка в журнал директора (`try_etazhi.trevoga_file`) и в журнал воркера. Только путь Этажей; не чаще раза в POTOLOK_EVERY_S; сбой записи не роняет цикл."""
+        if self.cfg.reader != 'etazhi':
+            return
+        now = time.time() if now is None else now
+        if now - self.potolok_at < POTOLOK_EVERY_S:
+            return
+        self.potolok_at = now
+        import try_etazhi
+        with self.lock:
+            flight = sorted(j for u, (_, j) in self.active.items() if u == j)
+        try:
+            st = try_etazhi.write_potolok(self.cfg.base, now=now, pending=flight)
+        except OSError as e:
+            log(f'потолок: статус не записан: {e}')
+            return
+        self.potolok_armed, line = try_etazhi.potolok_trevoga(st, self.potolok_armed, now=now)
+        if line:
+            log(line)
 
     # ── пул ──
     def pool_numbers(self) -> tuple:
@@ -630,6 +654,7 @@ class Worker:
             it += 1
             self.janitor()
             self.sync_marks()
+            self.potolok_tick()
             reason = self.breaker()
             if reason != self.last_reason:
                 log(f'предохранитель: {reason}' if reason else 'предохранитель: снят — беру задания')

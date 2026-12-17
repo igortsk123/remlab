@@ -114,7 +114,11 @@ export function marksDbTests(c: () => Ctx): void {
         expect(await pub.jobView(id)).toMatchObject({ reader: "etazhi", status: "queued", queueBusy: true });
         await c().repo.touchWorker("w-busy", "t");
         expect(await pub.jobView(id)).toMatchObject({ queueBusy: false });
+        expect(await pub.jobView(id)).toMatchObject({ queueBusy: false, queueFreeAt: null });
+        await c().repo.touchWorker("w-busy", "t", "etazhi_queue_busy: потолок прогонов за сутки: 10 из 10 — освободится в 08:12 UTC; свободно с 2026-12-18T08:12:00Z");
+        expect(await pub.jobView(id)).toMatchObject({ queueBusy: true, queueFreeAt: "2026-12-18T08:12:00Z" });
         await c().repo.touchWorker("w-busy", "t", "etazhi_queue_busy: страж недели");
+        expect(await pub.jobView(id)).toMatchObject({ queueBusy: true, queueFreeAt: null });
         process.env.TRIAL_READER = "legacy";
         expect(await pub.jobView(id)).toMatchObject({ reader: "legacy", queueBusy: false });
       } finally { if (was === undefined) delete process.env.TRIAL_READER; else process.env.TRIAL_READER = was; }
