@@ -3163,7 +3163,7 @@ function trWallFrom(rooms,e,tol){
 // КУСОК СТЕНЫ (`wall.piece`, T-20261216-plan-pravka; владелец TG 5787/5812): тянется только отрезок [lo, hi] линии, а не вся стена. Вершины контура
 // внутри отрезка переезжают на `delta`; если ребро выходит за отрезок (комната дальше идёт по той же линии), на границе куска встаёт «уступ» —
 // короткое ребро поперёк, и стена за куском остаётся на месте. Остальное — как у целой стены (площадь, стороны, соседние рёбра, проёмы на куске едут с ним)
-function trWallMove(rooms,openings,wall,delta,lim,near,outline){
+function trWallMove(rooms,openings,wall,delta,lim,near,outline,snapped){
   if(outline&&outline.length){const R=trWallReach(outline,wall,lim.wall_gap_cm||10,lim.snap_cm||5,Math.abs(delta)); if(delta<R.min||delta>R.max)return {ok:false, reason:'outer', room:null};}   // за внешний контур — отказ
   const k=wall.axis==='y'?1:0, j=1-k, by={}, rd=v=>Math.round(v*10)/10, part=!!wall.piece, inR=v=>v>=wall.lo-1&&v<=wall.hi+1;
   wall.edges.forEach(m=>{(by[m.room]=by[m.room]||[]).push(m.i);});
@@ -3182,8 +3182,19 @@ function trWallMove(rooms,openings,wall,delta,lim,near,outline){
     if(part&&Q.length>1&&Math.abs(Q[0][0]-Q[Q.length-1][0])<0.05&&Math.abs(Q[0][1]-Q[Q.length-1][1])<0.05){Q.pop(); E.pop();}
     for(let i=0;i<Q.length;i++){const e=E[i]; if(e<0)continue; const a=Q[i], b=Q[(i+1)%Q.length], a0=P[e], b0=P[(e+1)%n];
       const L0=Math.hypot(b0[0]-a0[0],b0[1]-a0[1]); if(L0<lim.wall_gap_cm)continue;   // уже была короче — не наша забота
-      const dot=(b[0]-a[0])*(b0[0]-a0[0])+(b[1]-a[1])*(b0[1]-a0[1]);
-      if(dot<=0||Math.hypot(b[0]-a[0],b[1]-a[1])<lim.wall_gap_cm)return {ok:false, reason:'wall_gap', room:r.id};}
+      const sNew=((b[0]-a[0])*(b0[0]-a0[0])+(b[1]-a[1])*(b0[1]-a0[1]))/L0;
+      // ребро сузилось до щели короче `wall_gap_cm` — не ошибка: стена прилипает к линии соседней и ребро схлопывается (уступ исчез); дальше — как есть (Z64)
+      if(sNew>=0.15&&sNew<lim.wall_gap_cm&&!snapped)return trWallMove(rooms,openings,wall,delta*L0/(L0-sNew),lim,near,outline,true);}
+    const Qc=(()=>{const c=Q.filter((q,i)=>Math.hypot(q[0]-Q[(i+1)%Q.length][0],q[1]-Q[(i+1)%Q.length][1])>=0.15); let ch=true;   // схлопнувшееся ребро и «спица» (туда-обратно по одной линии) — убрать
+      while(ch&&c.length>3){ch=false; for(let i=0;i<c.length;i++){const p=c[(i+c.length-1)%c.length], q=c[i], s=c[(i+1)%c.length];
+        if(Math.abs((q[0]-p[0])*(s[1]-q[1])-(q[1]-p[1])*(s[0]-q[0]))<0.5){c.splice(i,1); ch=true; break;}}}
+      return c;})();
+    const sg=(p,q,s,t)=>{const o=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]); return o(p,q,s)*o(p,q,t)<0&&o(s,t,p)*o(s,t,q)<0;};
+    const area2=C=>C.reduce((a,p,i)=>{const q=C[(i+1)%C.length]; return a+p[0]*q[1]-q[0]*p[1];},0);
+    let bad=Qc.length<3||area2(Qc)*area2(P)<=0;
+    for(let i=0;i<Qc.length&&!bad;i++)for(let j=i+2;j<Qc.length&&!bad;j++){if(i===0&&j===Qc.length-1)continue; if(sg(Qc[i],Qc[(i+1)%Qc.length],Qc[j],Qc[(j+1)%Qc.length]))bad=true;}
+    if(bad)return {ok:false, reason:'wall_gap', room:r.id};      // комната вывернулась (стена прошла через противоположную) — отказ
+    Q.splice(0,Q.length,...Qc);
     const b0=box(P), b1=box(Q);
     if((b1.w<lim.side_min_cm&&b1.w<b0.w)||(b1.d<lim.side_min_cm&&b1.d<b0.d))return {ok:false, reason:'side_min', room:r.id};
     const A1=trContourArea(Q,lim.rect_tol);
@@ -3196,7 +3207,7 @@ function trWallMove(rooms,openings,wall,delta,lim,near,outline){
     // проём стоял на ребре и влезал — на новом месте (с ней или на месте у её соседних рёбер) должен влезать, иначе — `off`
     const w=+o.widthCm; if(w>0&&tredFit(rooms,c,w,near)&&!tredFit(after,c2,w,near))off.push(i);});
   if(off.length)return {ok:false, reason:'opening', room:null, off};
-  return {ok:true, rooms:out, areas, moves, off};
+  return {ok:true, rooms:out, areas, moves, off, delta};
 }
 // ВНЕШНИЙ КОНТУР КВАРТИРЫ (владелец TG 6763/6764: «стена не уходит за внешние границы — за пределы квартиры»). Контур — комнаты `outline` как ПРОЧИТАНЫ (панель
 // до сдвигов стен): точка внутри, если она в какой-то комнате или в ≤ 1 см от её стены; щель между комнатами (общая стена с толщиной, до 2·`gap` см) не граница —
@@ -3210,7 +3221,10 @@ function trOutlineHas(outline,p,gap){
 function trWallReach(outline,wall,gap,snap,cap){
   const k=wall.axis==='y'?1:0, j=1-k, n=Math.max(1,Math.ceil((wall.hi-wall.lo)/20)), out={min:0, max:0};
   const layer=d=>{for(let i=0;i<=n;i++){const p=[0,0]; p[j]=wall.lo+(wall.hi-wall.lo)*i/n; p[k]=wall.pos+d; if(!trOutlineHas(outline,p,gap))return false;} return true;};
-  [[1,'max'],[-1,'min']].forEach(([s,key])=>{for(let d=snap;d<=cap+snap;d+=snap){if(!layer(s*d))break; out[key]=s*d;}});
+  // сторона, где сразу за стеной нигде нет комнат, — стена сама часть внешнего контура: наружу она идёт вместе с контуром, предела нет (Z64)
+  const bare=d=>{for(let i=0;i<=n;i++){const p=[0,0]; p[j]=wall.lo+(wall.hi-wall.lo)*i/n; p[k]=wall.pos+d; if(trOutlineHas(outline,p,gap))return false;} return true;};
+  [[1,'max'],[-1,'min']].forEach(([s,key])=>{for(let d=snap;d<=cap+snap;d+=snap){if(!layer(s*d))break; out[key]=s*d;}
+    if(out[key]===0&&bare(s*snap))out[key]=s*(cap+snap);});
   return out;
 }
 // КУСОК СТЕНЫ ДО БЛИЖАЙШЕГО ПЕРЕХОДА (T-20261216-plan-pravka; владелец TG 5787: «только кусок до ближайшего перехода — угла или края двери, окна, проёма»).
@@ -3996,7 +4010,7 @@ function troWallGrab(svg,e){
     const d0=d, hit=(d=Math.max(reach.min,Math.min(reach.max,d)))!==d0, sno=sn&&sn.snap&&!hit?sn:null;       // внешний контур главнее прилипания
     if(d===W.delta&&(hit?W.err==='wall_outer':!W.err)&&!!sno===!!W.snapTo)return;
     const r=trWallMove(base.rooms||[],base.openings||[],W.wall,d,lim,TR_WALL_NEAR,outline);
-    if(r.ok){W.delta=d; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
+    if(r.ok){W.delta=Math.round(r.delta*10)/10; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; troWallCommit(base);};
