@@ -253,14 +253,14 @@ describe("П2 · стена не выходит за внешний контур
   const rooms = PANEL.rooms, lim = { side_min_cm: 50, wall_gap_cm: 10, snap_cm: 5 }, tol = 12, near = 45;
   const wallOf = (a: Pt, u: Pt, Ln: number, rs: unknown[] = rooms) => L.trWallFrom(rs, { a, u, L: Ln }, tol);
   const reach = (w: unknown, rs: unknown[] = rooms) => L.trWallReach(rs, w, 10, 5, 5000);
-  it("наружная стена: наружу — ни шагу (упор), внутрь — свободно", () => {
+  it("Z64: наружная стена — сама часть контура: наружу идёт вместе с ним (предела нет), внутрь — свободно", () => {
     const top = wallOf([11, 11], [1, 0], 626), left = wallOf([11, 11], [0, 1], 233);   // верхняя и левая стены «Комнаты 1»
-    expect(reach(top).min).toBe(0);                // y < 11 — за пределами квартиры
+    expect(reach(top).min).toBeLessThan(-1000);    // y < 11 — наружу можно
     expect(reach(top).max).toBeGreaterThan(300);
-    expect(reach(left).min).toBe(0);               // x < 11
+    expect(reach(left).min).toBeLessThan(-1000);   // x < 11
     const right = wallOf([637, 11], [0, 1], 233), bottom = wallOf([11, 860], [1, 0], 626, rooms.slice(2));
-    expect(reach(right).max).toBe(0);              // x > 637
-    expect(reach(bottom).max).toBe(0);             // y > 860
+    expect(reach(right).max).toBeGreaterThan(1000);   // x > 637
+    expect(reach(bottom).max).toBeGreaterThan(1000);  // y > 860
   });
   it("внутренняя стена идёт до внешнего контура и упирается в него с обеих сторон", () => {
     const mid = wallOf([11, 244], [1, 0], 626), r = reach(mid);
@@ -282,9 +282,12 @@ describe("П2 · стена не выходит за внешний контур
       { id: "b", bbox: { x: 110, y: 0, w: 100, d: 200 }, contour: [[110, 0], [210, 0], [210, 200], [110, 200]] }];
     expect(reach(wallOf([100, 0], [0, 1], 200, Gp), Gp).max).toBe(110);   // сквозь щель до правой стены квартиры (210)
   });
-  it("trWallMove: за контур — отказ outer, у контура и внутрь — как раньше; без контура (старые вызовы) — без проверки", () => {
-    const top = wallOf([11, 11], [1, 0], 626);
-    expect(L.trWallMove(rooms, [], top, -5, lim, near, rooms)).toMatchObject({ ok: false, reason: "outer" });
+  it("trWallMove: внешняя стена наружу на 1 м — можно, комната растёт; внутрь — можно (Z64)", () => {
+    const top = wallOf([11, 11], [1, 0], 626), o = L.trWallMove(rooms, [], top, -100, lim, near, rooms);
+    expect(o.ok).toBe(true);
+    const a = o.areas.find((x: { id: string }) => x.id === "other-1");
+    expect(a.after).toBeGreaterThan(a.before);     // 14,59 → 20,85
+    expect(L.trWallMove(rooms, [], top, 50, lim, near, rooms).ok).toBe(true);
     expect(L.trWallMove(rooms, [], top, 0, lim, near, rooms).ok).toBe(true);
     expect(L.trWallMove(rooms, [], top, 50, lim, near, rooms).ok).toBe(true);
     expect(L.trWallMove(rooms, [], top, -50, lim, near).ok).toBe(true);          // контур не передан — прежнее поведение
@@ -292,9 +295,21 @@ describe("П2 · стена не выходит за внешний контур
   it("кусок стены и концевая стена: те же пределы", () => {
     const edge = { a: [11, 11] as Pt, u: [1, 0] as Pt, L: 626 };
     const pc = L.trWallPiece(rooms, [], edge, [300, 11], near, tol);
-    expect(reach(pc.wall).min).toBe(0);            // кусок наружной стены наружу не идёт
+    expect(reach(pc.wall).min).toBeLessThan(-1000);   // Z64: кусок наружной стены наружу идёт
     const ew = L.trWallEndWall(rooms, pc, 0, tol);  // стена в углу на левом конце куска — левая наружная
-    expect(reach(ew).min).toBe(0);
+    expect(reach(ew).min).toBeLessThan(-1000);
+  });
+  it("Z64: внутренняя стена наружу за контур — нельзя (упёрлась), у уступа ближе 10 см — прилипает, не ошибка", () => {
+    const mid = wallOf([11, 244], [1, 0], 626);
+    expect(L.trWallMove(rooms, [], mid, 700, lim, near, rooms)).toMatchObject({ ok: false, reason: "outer" });
+    expect(L.trWallMove(rooms, [], mid, -300, lim, near, rooms)).toMatchObject({ ok: false, reason: "outer" });
+    // «Балкон» с уступом 11 см у правого края (как на листе владельца): стена идёт внутрь на 5 см — уступ схлопывается, стена встаёт на его линию
+    const bal = { id: "b", bbox: { x: 402, y: 1022, w: 449, d: 150 }, contour: [[402, 1022], [851, 1022], [851, 1161], [851, 1172], [402, 1172], [402, 1036]] };
+    const Bs = [bal], w = wallOf([851, 1172], [-1, 0], 449, Bs), r = L.trWallMove(Bs, [], w, -5, lim, near, Bs);
+    expect(r.ok).toBe(true);
+    expect(r.delta).toBeCloseTo(-11, 1);           // ребро 11 см сузилось бы до 6 < 10 → прилипла к линии, уступ исчез
+    expect(r.rooms[0].contour.length).toBe(4);     // уступ пропал (и лишняя вершина на прямой) — прямоугольник
+    expect(L.trWallMove(Bs, [], w, -100, lim, near, Bs).ok).toBe(true);   // внутрь на метр — можно
   });
   it("страница: тяга упирается в контур — подсказка RU/EN, прочитанный план как контур", () => {
     expect(html).toContain("trWallReach(outline,W.wall,TRED.wall_gap_cm,TRED.snap_cm,TRED.side_max_cm)");
