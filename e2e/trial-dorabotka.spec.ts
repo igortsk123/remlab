@@ -9,7 +9,7 @@ import { TRIAL_DB, TRIAL_DORABOTKA_BASE, TRIAL_DORABOTKA_DEMO, TRIAL_ETAZHI_OWN_
 // Z44 К7 + К7б «Поправить рамкой» («не жду»: после отправки сразу обычный экран с плашкой, готовый план подменяется сам, метка «Скорректированная планировка»):
 // таб «Автоматом» на НАСТОЯЩЕЙ странице тура (`tools/scout/flat215-demo/index.html`, свой сервер с `TRIAL_DORABOTKA=1`, ключ агента `k`).
 // Ручка `/api/trial/<id>/dorabotka` и поле `dorabotka` в статусе правок подменены (REMLAB_FAKE_AI=1; воркер правок — отдельный кусок): тело запроса проверяется
-// схемой К0, ответы — по сценарию теста. Комментария у правки нет (владелец, TG 6550). Случаи: одна рамка, две, весь план, сбой, «Вернуть», предел (третья попытка отказана), «Принять».
+// схемой К0, ответы — по сценарию теста. Комментария у правки нет (владелец, TG 6550). Случаи: одна рамка, две, весь план, сбой, «Вернуть назад», предел (третья попытка отказана), «Принять».
 // Снимки 1280×800 и 375×667 — при заданной TRY_SNIMKI (папка). Ключ в кадры не попадает (адресной строки в кадре нет). Без TEST_DATABASE_URL — пропуск.
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
@@ -239,39 +239,32 @@ test("не жду: отправил → сразу обычный экран с 
   await page.goto("about:blank");
   await page.goBack();
   await expect(page.locator(NOTE)).toContainText("Исправляем · 3–8 мин", { timeout: 20_000 });
-  // правка готова: страница сама подменяет план (перезагрузка за новой версией) и ставит метку; «Было | Стало» по умолчанию нет
+  // правка готова: страница сама подменяет план (перезагрузка за новой версией) и ставит метку «Скорректированная планировка» с одной малой «Вернуть назад»
   await page.evaluate(() => { (window as unknown as { __k7b: number }).__k7b = 1; });
   finish(s);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __k7b?: number }).__k7b ?? 0).catch(() => 0), { timeout: 25_000 }).toBe(0);   // страница перезагрузилась
   const label = page.locator(`${NOTE}[data-z44r-note="label"]`);
   await expect(label).toContainText("Скорректированная планировка", { timeout: 20_000 });
-  await expect(page.locator("[data-z44r-view]")).toHaveCount(0);
-  await expect(page.locator('[data-z44r="ok"]')).toHaveCount(0);              // отдельной «Принять» нет
-  await expect(label.locator('button[data-z44r="cmp"]')).toHaveText("Сравнить");
+  await expect(label.locator('button[data-z44r="rev"]')).toHaveText("Вернуть назад");
+  // «Сравнить», «Было | Стало» и «Принять» нет совсем (владелец, TG 6674)
+  await expect(page.locator('[data-z44r="cmp"], [data-z44r-view], [data-z44r="ok"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Сравнить|Принять/ })).toHaveCount(0);
   await snap(page, "k7b-gotovo-metka");
   // метка не пропадает от перезагрузки
   await page.reload();
   await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toContainText("Скорректированная планировка", { timeout: 20_000 });
   await expect(page.locator("[data-z44r-meter]")).toHaveCount(0);             // счётчик — в режиме «Поправить рамкой»
-  // «Сравнить» → «Было | Стало»
-  await page.locator('[data-z44r="cmp"]').click();
-  await expect(page.locator("[data-z44r-view]")).toContainText("Было");
-  await expect(page.locator("[data-z44r-view]")).toContainText("Стало");
-  await expect(page.locator("[data-z44r-view] svg")).toHaveCount(2);
-  await snap(page, "k7b-bylo-stalo");
-  await page.locator('[data-z44r="closecmp"]').click();
-  await expect(page.locator("[data-z44r-view]")).toHaveCount(0);
+  await expect(page.locator('[data-z44r="rev"]')).toBeEnabled();
   expect(s.decisions).toHaveLength(0);                                        // сами «принять» не шлём — К4 принимает при следующей правке
 });
 
-test("«Вернуть» из «Сравнить»: запрос vernut, метка снимается, страница снова на прежней версии", async ({ page }) => {
+test("«Вернуть назад»: запрос vernut, метка снимается, страница снова на прежней версии", async ({ page }) => {
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
   await sendOne(page);
   finish(s);
   await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toBeVisible({ timeout: 30_000 });
-  await page.locator('[data-z44r="cmp"]').click();
   await page.locator('[data-z44r="rev"]').click();
   await expect.poll(() => s.decisions.length).toBe(1);
   expect(s.decisions[0]).toMatchObject({ delo: "vernut", k: job.k });
@@ -279,6 +272,7 @@ test("«Вернуть» из «Сравнить»: запрос vernut, мет�
   await page.waitForLoadState("load");
   await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 20_000 });
   await expect(page.locator(NOTE)).toHaveCount(0);
+  await expect(page.locator('button[data-tcf-act="open"]')).toBeVisible();   // «Подтвердить планировку» на месте
 });
 
 test("«Отменить» в очереди: запрос otmenit, плашка уходит, правка возвращается", async ({ page }) => {
@@ -407,7 +401,6 @@ test("предел: после двух правок третья отказан
     await sendOne(page);
     finish(s);
     await expect(page.locator(`${NOTE}[data-z44r-note="label"]`)).toBeVisible({ timeout: 30_000 });
-    await page.locator('[data-z44r="cmp"]').click();
     await page.locator('[data-z44r="rev"]').click();
     await expect.poll(() => s.decisions.length).toBe(i + 1);
     expect(s.decisions[i]).toMatchObject({ delo: "vernut" });
@@ -447,7 +440,6 @@ test("английский: плашка и метка — без кирилли
   const label = page.locator(`${NOTE}[data-z44r-note="label"]`);
   await expect(label).toContainText("Corrected layout", { timeout: 30_000 });
   expect(await label.innerText()).not.toMatch(/[А-Яа-я]/);
-  await label.locator('[data-z44r="cmp"]').click();
-  expect(await page.locator(NOTE).innerText()).not.toMatch(/[А-Яа-я]/);
+  await expect(label.locator('[data-z44r="rev"]')).toHaveText("Undo correction");
   await snap(page, "k7b-gotovo-en");
 });

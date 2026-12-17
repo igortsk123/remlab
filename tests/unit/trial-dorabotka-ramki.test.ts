@@ -4,7 +4,7 @@ import { trialDorabotkaIn } from "@/contracts/trial-dorabotka";
 import DORABOTKA_CFG from "@/lib/trial/dorabotka.json";
 import { dorabotkaLim } from "@/lib/trial/tour-page";
 
-// Z44 К7: рамки, «Отправить на исправление» (комментария нет — TG 6550), ожидание, «Было | Стало». Тест гоняет настоящий блок `Z44 RAMKI` страницы на заглушках (как `TRED PURE`):
+// Z44 К7: рамки, «Отправить на исправление» (комментария нет — TG 6550), ожидание. Тест гоняет настоящий блок `Z44 RAMKI` страницы на заглушках (как `TRED PURE`):
 // чистая геометрия рамок, тело запроса по К0, тексты состояний. Живой путь — `e2e/trial-dorabotka.spec.ts`.
 const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const cut = (from: string, to: string): string => { const i = html.indexOf(from), j = html.indexOf(to, i + 1); return i >= 0 && j > i ? html.slice(i, j) : ""; };
@@ -25,7 +25,6 @@ type Api = {
   z44rToLevel: (r: Rect, l: Level | null) => Rect | null;
   z44rBody: (o: Record<string, unknown>) => Record<string, unknown> | null;
   z44rCanSend: (R: Record<string, unknown>, lim: Record<string, number>) => boolean;
-  z44rPlanSvg: (plan: unknown, frames: Frame[], kind: string, names?: Record<string, string>) => string;
   z44rTxt: (k: string, en?: boolean, a?: Record<string, unknown>) => string;
   z44RamkiHtml: (en?: boolean) => string;
   z44RamkiInit: () => void;
@@ -64,7 +63,7 @@ function env(o: { on?: boolean; en?: boolean; ver?: number; tro?: boolean } = {}
   const TRO = { on: o.tro ?? true, busy: false };
   const api = new Function("window", "document", "TR_EN", "escHtml", "z44TabyOn", "z44Tab", "TRO", "D", "TRIAL", "trEditable", "trJobId", "trKey", "tcfGet", "trCanEdit", "troEnter", "troExit", "z44SetTab", "trPlanName", "trPlanLayout", "tcfPanels",
     "TRG", "tcfBusy", "tcfIn3D", "troToSend", "setTimeout", "clearTimeout", "fetch", "location", "localStorage", "sessionStorage",
-    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rPlanSvg,z44rTxt,z44RamkiHtml,z44RamkiInit,z44rNoteHtml,z44rNoteKind,z44rSend,z44rTick,z44rTake,z44rResume,z44rVis,z44rDecide,Z44R};`)(
+    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rTxt,z44RamkiHtml,z44RamkiInit,z44rNoteHtml,z44rNoteKind,z44rSend,z44rTick,z44rTake,z44rResume,z44rVis,z44rDecide,Z44R};`)(
     win, doc, () => !!o.en, (s: string) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), () => true, () => "a", TRO, { plan: { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3 }], trTf: [] } },
     () => true, () => true, () => "job1", () => "A".repeat(22), async () => (sim.dor ? { dorabotka: sim.dor } : null), () => true, () => {}, () => { sim.exits++; TRO.on = false; }, (t: string) => { sim.tabs.push(t); }, () => "", () => ({}), () => [],
     { ov: null }, () => sim.busy, () => false, () => [], (_f: () => void, ms: number) => { sim.timers.push({ ms }); return sim.timers.length; }, () => {}, fetchSim,
@@ -276,30 +275,13 @@ describe("К7 · экраны и тексты", () => {
   it("EN: у каждого состояния английский текст без кириллицы", () => {
     const e = env({ en: true });
     for (const sost of ["net", "ochered", "idet", "gotovo", "sboj"]) {
-      e.Z44R.sost = sost; e.Z44R.ver = 4; e.Z44R.err = ""; e.Z44R.rid = RID; e.Z44R.ost = 1; e.Z44R.whole = false; e.Z44R.frames = [{ n: 1, ...rect(1, 1, 2, 2) }]; e.Z44R.was = { rooms: [] }; e.Z44R.baza = 3; e.Z44R.cmp = true;
+      e.Z44R.sost = sost; e.Z44R.ver = 4; e.Z44R.err = ""; e.Z44R.rid = RID; e.Z44R.ost = 1; e.Z44R.whole = false; e.Z44R.frames = [{ n: 1, ...rect(1, 1, 2, 2) }]; e.Z44R.baza = 3;
       expect(e.z44RamkiHtml(true), sost).not.toMatch(/[А-Яа-я]/);
       expect(e.z44rNoteHtml(), sost).not.toMatch(/[А-Яа-я]/);
     }
-    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "wait", "close", "queued", "updating", "label", "cmp", "closeb", "stop", "was", "now", "rev", "sboj", "busytab"]) expect(e.z44rTxt(k, true, { n: 2, a: 3, b: 8 }), k).not.toMatch(/[А-Яа-я]/);
+    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "wait", "close", "queued", "updating", "label", "closeb", "stop", "rev", "sboj", "busytab"]) expect(e.z44rTxt(k, true, { n: 2, a: 3, b: 8 }), k).not.toMatch(/[А-Яа-я]/);
     expect(e.z44rTxt("label", true)).toBe("Corrected layout");
     expect(e.z44rTxt("label", false)).toBe("Скорректированная планировка");
-  });
-});
-
-describe("К7 · «Было | Стало»: схема плана", () => {
-  const e = env();
-  const plan = { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3, poly: null, outdoor: false }, { id: "r2", x: 5, y: 1, w: 2, d: 3, poly: null, outdoor: true }], walls: [{ win: false, rings: [[[1, 1], [5, 1], [5, 1.2], [1, 1.2]]] }], labels: [] };
-  it("рисует комнаты, стены и подпись; рамки — бледные у «было», зелёные у «стало»", () => {
-    const was = e.z44rPlanSvg(plan, [{ n: 1, ...rect(1, 1, 3, 3) }], "was", { r1: "Спальня" });
-    const now = e.z44rPlanSvg(plan, [{ n: 1, ...rect(1, 1, 3, 3) }], "now", { r1: "Спальня" });
-    expect(was).toContain("<svg");
-    expect(was).toContain("Спальня");
-    expect(was).toContain('opacity=".5"');
-    expect(now).toContain("#2d7a52");
-  });
-  it("нет комнат — пусто; чужой текст в подписи экранируется", () => {
-    expect(e.z44rPlanSvg({ rooms: [] }, [], "now")).toBe("");
-    expect(e.z44rPlanSvg(plan, [], "now", { r1: "<b>x</b>" })).not.toContain("<b>x</b>");
   });
 });
 
@@ -399,33 +381,36 @@ describe("К7б · «не жду»: плашка, опрос, подмена п�
     f.z44rTake({ ostalos: 1, sostoyanie: "gotovo", versiya: 4 });
     expect(f.sim.reloads).toBe(0);
   });
-  it("после перезагрузки (версия страницы = версии сервера): метка «Скорректированная планировка» без «Было | Стало» по умолчанию; «Сравнить» — если есть снимок «Было»", async () => {
+  it("после перезагрузки (версия страницы = версии сервера): метка «Скорректированная планировка» и одна малая «Вернуть назад»; ни «Сравнить», ни «Было | Стало», ни «Принять»", async () => {
     const e = env({ ver: 4 });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3, was: { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3, poly: null, outdoor: false }], walls: [], labels: [], names: {} } });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
     e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
     await e.z44rResume();
     expect(e.z44rNoteKind()).toBe("label");
     const n = e.z44rNoteHtml();
     expect(n).toContain("Скорректированная планировка");
-    expect(n).toContain('data-z44r="cmp"');
-    expect(n).not.toContain("data-z44r-view");
-    expect(n).not.toMatch(/data-z44r="ok"|Принять/);
+    expect(n).toMatch(/<button class="z44r-lnk" type="button" data-z44r="rev">Вернуть назад<\/button>/);
+    expect(n).not.toMatch(/data-z44r="cmp"|data-z44r="closecmp"|data-z44r-view|Сравнить|Было|Стало|data-z44r="ok"|Принять/);
     expect(e.sim.reloads).toBe(0);
-    e.Z44R.cmp = true;
-    const m = e.z44rNoteHtml();
-    expect(m).toContain("data-z44r-view"); expect(m).toContain("Было"); expect(m).toContain("Стало");
-    expect(m).toContain('data-z44r="rev"'); expect(m).toContain('data-z44r="closecmp"');
   });
-  it("нет снимка «Было» (другое устройство) — метка есть, «Сравнить» скрыта; EN — «Corrected layout»", async () => {
+  it("«Вернуть назад» отключена, пока идёт запрос; нет ключа заявки (другое устройство) — кнопки нет, метка есть; EN — «Corrected layout» и «Undo correction»", async () => {
     const e = env({ ver: 4, en: true });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
     e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
     await e.z44rResume();
     const n = e.z44rNoteHtml();
-    expect(n).toContain("Corrected layout"); expect(n).not.toContain('data-z44r="cmp"');
+    expect(n).toContain("Corrected layout"); expect(n).toContain(">Undo correction<"); expect(n).not.toMatch(/[А-Яа-я]/);
+    e.Z44R.busy = true;
+    expect(e.z44rNoteHtml()).toMatch(/data-z44r="rev" disabled/);
+    const f = env({ ver: 4 });
+    f.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    await f.z44rResume();
+    const m = f.z44rNoteHtml();
+    expect(m).toContain("Скорректированная планировка"); expect(m).not.toContain('data-z44r="rev"');
   });
-  it("«Вернуть»: запрос delo=vernut с ключом заявки, метка снимается, снимок забывается, страница уходит на прежнюю версию", async () => {
+  it("«Вернуть назад»: запрос delo=vernut с ключом заявки, метка снимается, запись устройства стирается, страница уходит на прежнюю версию", async () => {
     const e = env({ ver: 4, tro: false });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3, was: { rooms: [] } });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
     e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
     await e.z44rResume();
     e.sim.reply.push({ status: 200, body: { ok: true, dorabotka: { ostalos: 1, sostoyanie: "net", versiya: 5 } } });
@@ -434,6 +419,16 @@ describe("К7б · «не жду»: плашка, опрос, подмена п�
     expect(e.z44rNoteKind()).toBe("");
     expect(e.sim.store["z44r:job1"]).toBeUndefined();
     expect(e.sim.reloads).toBe(1);
+  });
+  it("отказ на «Вернуть назад» — метка остаётся, страница не перезагружается", async () => {
+    const e = env({ ver: 4, tro: false });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
+    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
+    await e.z44rResume();
+    e.sim.reply.push({ status: 409, body: { ok: false, error: "zakryto" } });
+    await e.z44rDecide("vernut");
+    expect(e.z44rNoteKind()).toBe("label");
+    expect(e.sim.reloads).toBe(0);
   });
   it("«Отменить» малой ссылкой в очереди: delo=otmenit, плашка уходит", async () => {
     const e = env();
@@ -467,7 +462,7 @@ describe("К7б · «не жду»: плашка, опрос, подмена п�
   });
   it("после перезагрузки время начала правки читается целиком (не обрезается до 32 бит): плашка «Исправляем», не «дольше обычного»", async () => {
     const e = env({ ver: 3 });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: Date.now() - 5000, baza: 3, was: null });
+    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: Date.now() - 5000, baza: 3 });
     e.sim.dor = { ostalos: 1, sostoyanie: "idet", versiya: 3 };
     await e.z44rResume();
     expect(Math.abs(Date.now() - Number(e.Z44R.since))).toBeLessThan(60000);

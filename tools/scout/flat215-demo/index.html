@@ -1799,13 +1799,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 [data-z44r-layer] .xp{fill:none;stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2.4px;stroke-linecap:round}
 [data-z44r-layer] .hd{fill:#fff;stroke:#e5322d;vector-effect:non-scaling-stroke;stroke-width:2px}
 [data-z44r-layer]{pointer-events:none}
-.z44r-view{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;margin:6px 0 0}
-.z44r-note .z44r-bar{flex:1 1 100%}
-.z44r-col{min-width:0}
-.z44r-col svg{display:block;width:100%;height:auto;max-height:40vh;background:#fff;border:1px solid var(--line);border-radius:14px}
-.z44r-lbl{display:inline-block;border-radius:999px;padding:2px 12px;margin-bottom:6px;font-weight:800;font-size:13px;background:var(--line);color:var(--ink)}
-.z44r-lbl.g{background:rgb(45 122 82);color:#fff}
-@media(max-width:760px){.z44r-view{grid-template-columns:1fr 1fr;gap:8px}.z44r .btn,.z44r-note .btn{min-height:46px}.z44r-bar .btn{flex:1 1 100%}.z44r-note .z44r-bar .btn{flex:1 1 40%}}
+@media(max-width:760px){.z44r .btn,.z44r-note .btn{min-height:46px}.z44r-bar .btn{flex:1 1 100%}}
 @media(prefers-reduced-motion:reduce){.z44r-note b svg{animation:none}}
 /* Z44 RAMKI CSS END */
 </style></head><body><div class="wrap">
@@ -4227,24 +4221,6 @@ function z44rRid(){
   try{const b=new Uint8Array(20); crypto.getRandomValues(b); b.forEach(v=>{s+=A[v%64];});}catch(e){for(let i=0;i<20;i++)s+=A[Math.floor(Math.random()*64)];}
   return s;
 }
-// схема плана строкой SVG для «Было | Стало»: пол комнат, стены настоящей толщины (если есть), подписи; рамки — тонко (было — бледно, стало — зелёным)
-function z44rPlanSvg(plan,frames,kind,names){
-  const P=plan||{}, R=P.rooms||[], box=z44rBox(R,0.5); if(!box)return '';
-  const n=v=>z44rRound(v,3), pts=q=>q.map(p=>n(p[0])+','+n(p[1])).join(' ');
-  let s=`<svg viewBox="${n(box.x1)} ${n(box.y1)} ${n(box.x2-box.x1)} ${n(box.y2-box.y1)}" preserveAspectRatio="xMidYMid meet" role="img" data-z44r-plan="${kind}">`;
-  const W=P.walls||P.trWalls||[];
-  R.slice().sort((a,b)=>(b.outdoor?1:0)-(a.outdoor?1:0)).forEach(r=>{
-    const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.d],[r.x,r.y+r.d]];
-    s+=`<polygon points="${pts(q)}" fill="${r.outdoor?'#F1EFE9':'#FBFAF7'}" stroke="${r.outdoor||!W.length?'#585E58':'none'}" stroke-width="${r.outdoor?0.04:0.09}"/>`;});
-  W.forEach(w=>{ s+=`<path d="${w.rings.map(k=>'M'+k.map(v=>v[0]+' '+v[1]).join('L')+'Z').join('')}" fill-rule="evenodd" fill="${w.win?'#DCEAF6':'#585E58'}"/>`; });
-  R.forEach(r=>{ const nm=names&&names[r.id]; if(!nm||r.outdoor)return;
-    const q=r.poly&&r.poly.length>=3?r.poly:[[r.x,r.y],[r.x+r.w,r.y+r.d]], xs=q.map(p=>p[0]), ys=q.map(p=>p[1]);
-    s+=`<text x="${n((Math.min(...xs)+Math.max(...xs))/2)}" y="${n((Math.min(...ys)+Math.max(...ys))/2)}" font-size="0.36" fill="#5C655E" font-weight="600" text-anchor="middle" font-family="system-ui,sans-serif">${escHtml(String(nm))}</text>`;});
-  (P.labels||[]).forEach(l=>{ s+=`<text x="${n(l.x)}" y="${n(l.y)}" font-size="0.36" fill="#5C655E" font-weight="600" font-family="system-ui,sans-serif">${escHtml(String(l.t))}</text>`; });
-  (frames||[]).forEach(f=>{ const g=kind==='now';
-    s+=`<rect x="${n(f.x1)}" y="${n(f.y1)}" width="${n(f.x2-f.x1)}" height="${n(f.y2-f.y1)}" fill="${g?'rgba(45,122,82,.10)':'none'}" stroke="${g?'#2d7a52':'#e5322d'}" stroke-width="${g?2.5:1.5}" vector-effect="non-scaling-stroke"${g?'':' opacity=".5"'}/>`;});
-  return s+'</svg>';
-}
 // тексты: RU/EN парами, коды отказов К4 (`busy` `stale` `limit` `pozzhe` `zakryto`) и сети
 function z44rTxt(k,EN,a){
   const t={
@@ -4257,8 +4233,8 @@ function z44rTxt(k,EN,a){
     wait:['Исправляем · {a}–{b} мин','Fixing · {a}–{b} min'], close:['Можно листать дальше — план обновится сам.','Keep browsing — the plan will update by itself.'],
     queued:['В очереди · дольше обычного, это не ошибка. Страницу можно закрыть — результат сохранится.','In the queue · longer than usual, this is not an error. You can close the page — the result will be kept.'],
     updating:['Готово · обновляем план…','Done · updating the plan…'],
-    label:['Скорректированная планировка','Corrected layout'], cmp:['Сравнить','Compare'], closeb:['Закрыть','Close'], stop:['Отменить','Cancel'],
-    was:['Было','Before'], now:['Стало','After'], rev:['Вернуть','Revert'],
+    label:['Скорректированная планировка','Corrected layout'], closeb:['Закрыть','Close'], stop:['Отменить','Cancel'],
+    rev:['Вернуть назад','Undo correction'],
     sboj:['Не получилось — правка не потрачена. Можно попробовать ещё раз','It did not work — the edit was not used. You can try again'],
     busytab:['Правка этого листа ещё идёт — выделять рамкой пока нельзя. Вручную править можно.','This sheet is still being fixed — frames are off for now. You can still edit manually.'],
     busy:['Предыдущая правка ещё идёт. Подождите, пока она закончится.','The previous change is still running. Please wait until it finishes.'],
@@ -4275,23 +4251,17 @@ function z44rTxt(k,EN,a){
 }
 const z44rLim=()=>{const E=window.__TOUR_EKRAN||{}; return {pravok:E.dorabotka_pravok|0, ramok:E.dorabotka_ramok|0, ozhMin:E.dorabotka_ozh_min|0, ozhMax:E.dorabotka_ozh_max|0};};
 // состояние: рисование всегда на экране проверки (таб «Автоматом»); `sost` — слово К4 (net | ochered | idet | gotovo | sboj), `ver` — версия тура на сервере,
-// `was` — снимок «Было» с этого устройства (с `baza` — версией, поверх которой слали), `cmp` — открыто «Сравнить», `off` — плашку закрыли
+// `rid` — ключ заявки с этого устройства (нужен для «Вернуть назад»), `baza` — версия, поверх которой слали, `off` — плашку закрыли
 const Z44R={frames:[], whole:false, rid:'', nomer:0, ost:null, err:'', busy:false, drag:null, draft:null, armed:false,
-  sost:'net', ver:0, since:0, timer:0, was:null, baza:0, cmp:false, off:false, updating:false};
+  sost:'net', ver:0, since:0, timer:0, baza:0, off:false, updating:false};
 const z44rActive=()=>z44TabyOn()&&TRO.on&&z44Tab()==='a';
 const z44rBusy=()=>Z44R.sost==='ochered'||Z44R.sost==='idet';
 function z44rKey(){ return 'z44r:'+trJobId(); }
 function z44rSave(on){
   try{ if(!on){localStorage.removeItem(z44rKey()); return;}
-    localStorage.setItem(z44rKey(),JSON.stringify({rid:Z44R.rid, nomer:Z44R.nomer, since:Z44R.since, baza:Z44R.baza, was:Z44R.was})); }catch(e){}
+    localStorage.setItem(z44rKey(),JSON.stringify({rid:Z44R.rid, nomer:Z44R.nomer, since:Z44R.since, baza:Z44R.baza})); }catch(e){}
 }
 function z44rLoad(){ try{ const j=JSON.parse(localStorage.getItem(z44rKey())||'null'); return j&&typeof j==='object'?j:null; }catch(e){ return null; } }
-// снимок плана страницы (как был при отправке) для «Было»
-function z44rSnap(){
-  const P=D.plan||{}, rooms=(P.rooms||[]).map(r=>({id:r.id,x:r.x,y:r.y,w:r.w,d:r.d,poly:r.poly||null,outdoor:!!r.outdoor})), names={};
-  rooms.forEach(r=>{const nm=trPlanName(r.id); if(nm)names[r.id]=nm;});
-  return {rooms, walls:P.trWalls||[], labels:P.labels||[], names};
-}
 function z44rLevels(){
   const TF=(D.plan||{}).trTf||[], PN=typeof tcfPanels==='function'?tcfPanels():((D.trial||{}).panels||[]);
   return TF.map(t=>{const p=(PN||[]).find(q=>q&&q.id===t.id), rs=((p&&p.rooms)||[]).filter(r=>r&&r.bbox&&r.bbox.w>0&&r.bbox.d>0); if(!rs.length)return null;
@@ -4305,7 +4275,7 @@ const z44rMeter=(EN,L)=>{const total=L.pravok, left=Z44R.ost==null?total:Z44R.os
 const Z44R_X='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const Z44R_IC={frame:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5"/></svg>',
   plus:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>', send:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
-  check:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>', undo:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 8"/></svg>',
+  check:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
   back:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>', clock:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'};
 // полоса «Автоматом»: рамки и «Отправить на исправление»; пока правка идёт — «Выделить» неактивна (К4 `busy`), ручной способ — табом
 function z44RamkiHtml(EN){
@@ -4343,16 +4313,9 @@ function z44rNoteHtml(){
   if(k==='wait'||k==='queued')
     h=`<b>${Z44R_IC.clock}${k==='wait'?T('wait',{a:L.ozhMin,b:L.ozhMax}):T('queued')}</b>${R.rid?lnk('stop',T('stop'),R.busy):''}`+(k==='wait'?`<small>${T('close')}</small>`:'');
   else if(k==='updating')h=`<b>${Z44R_IC.clock}${T('updating')}</b>`;
-  else if(k==='label')h=`<b>${Z44R_IC.check}${T('label')}</b>${R.was&&R.baza&&R.baza<R.ver?lnk('cmp',T('cmp')):''}`;
+  else if(k==='label')h=`<b>${Z44R_IC.check}${T('label')}</b>${R.rid?lnk('rev',T('rev'),R.busy):''}`;
   else h=`<b>${T('sboj')}</b>${lnk('hide',T('closeb'))}`;
-  return `<div class="z44r-note ${k}" data-z44r-note="${k}" role="status">${h}${k==='label'&&R.cmp&&R.was?z44rCmpHtml(EN):''}</div>`;
-}
-// «Сравнить»: Было | Стало и «Вернуть»; «Стало» — план этой страницы (уже исправленный)
-function z44rCmpHtml(EN){
-  const R=Z44R, T=k=>z44rTxt(k,EN), cur=z44rSnap();
-  return `<div class="z44r-view" data-z44r-view><div class="z44r-col"><span class="z44r-lbl">${T('was')}</span>${z44rPlanSvg(R.was,[],'was',R.was.names)}</div>`+
-    `<div class="z44r-col"><span class="z44r-lbl g">${T('now')}</span>${z44rPlanSvg(cur,[],'now',cur.names)}</div></div>`+
-    `<div class="z44r-bar"><button class="btn ghost" type="button" data-z44r="closecmp">${T('closeb')}</button><button class="btn" type="button" data-z44r="rev"${R.busy||!R.rid?' disabled':''}>${Z44R_IC.undo}${T('rev')}</button></div>`;
+  return `<div class="z44r-note ${k}" data-z44r-note="${k}" role="status">${h}</div>`;
 }
 // плашка на месте: заменить, убрать или вставить сверху блока плана
 function z44rNoteRender(){
@@ -4448,7 +4411,7 @@ async function z44rSend(){
   Z44R.busy=false;
   if(j.ok){
     z44rStatus(j.dorabotka); if(!z44rBusy())Z44R.sost='ochered';
-    Z44R.nomer=j.nomer|0; Z44R.was=z44rSnap(); Z44R.baza=window.__TOUR_VER|0; Z44R.since=Date.now(); Z44R.off=false; Z44R.cmp=false;
+    Z44R.nomer=j.nomer|0; Z44R.baza=window.__TOUR_VER|0; Z44R.since=Date.now(); Z44R.off=false;
     Z44R.frames=[]; Z44R.whole=false; Z44R.armed=false; z44rSave(true);
     if(TRO.on&&!TRO.busy&&!troToSend().length){ try{troExit();}catch(x){} }   // ручные правки не теряем: они остаются, человек переходит на «Вручную»
     else if(TRO.on){ try{z44SetTab('m');}catch(x){} }
@@ -4459,12 +4422,12 @@ async function z44rSend(){
   if(j.error==='busy')z44rResume(true);
   z44rRender();
 }
-// решения человека: «Вернуть» (прежняя версия) и «Отменить» (запрос из очереди) — после них страница перезагружается на прежние данные
+// решения человека: «Вернуть назад» (прежняя версия) и «Отменить» (запрос из очереди) — после них страница перезагружается на прежние данные
 async function z44rDecide(delo){
   if(Z44R.busy||!Z44R.rid)return;
   Z44R.busy=true; Z44R.err=''; z44rRender();
   const j=await z44rPost({k:trKey(), delo, request_id:Z44R.rid}); Z44R.busy=false;
-  if(j.ok){ z44rSave(false); z44rStatus(j.dorabotka); Z44R.sost='net'; Z44R.cmp=false; z44rRender(); if(delo==='vernut')z44rReload(); return; }
+  if(j.ok){ z44rSave(false); z44rStatus(j.dorabotka); Z44R.sost='net'; z44rRender(); if(delo==='vernut')z44rReload(); return; }
   Z44R.err=j.error; z44rRender();
 }
 // перезагрузка за страницей: версия тура приходит в HTML, подменить её на месте нельзя. Не мешаем правке, 3D, пересборке и диалогам; от зацикливания — счётчик в sessionStorage
@@ -4491,14 +4454,14 @@ async function z44rTick(){
 function z44rTake(d){
   const was=Z44R.sost; z44rStatus(d);
   if(Z44R.sost==='gotovo'&&Z44R.ver>0&&Z44R.ver!==(window.__TOUR_VER|0)){ z44rReload(); return; }
-  if(Z44R.sost==='net'&&(was==='ochered'||was==='idet')){ z44rSave(false); Z44R.cmp=false; }
+  if(Z44R.sost==='net'&&(was==='ochered'||was==='idet')){ z44rSave(false); }
 }
-// после перезагрузки: что с правкой сейчас (снимок «Было» и ключ заявки — с этого устройства)
+// после перезагрузки: что с правкой сейчас (ключ заявки — с этого устройства)
 async function z44rResume(again){
   if(!TRIAL()||window.__EMBED||!trEditable())return;
   const j=await tcfGet('edits',true), d=j&&j.dorabotka; if(!d||j.confirmedAt)return;
   const s=z44rLoad();
-  if(s){Z44R.rid=s.rid||Z44R.rid; Z44R.nomer=s.nomer|0; Z44R.since=Number(s.since)||0; Z44R.baza=s.baza|0; Z44R.was=s.was||null;}
+  if(s){Z44R.rid=s.rid||Z44R.rid; Z44R.nomer=s.nomer|0; Z44R.since=Number(s.since)||0; Z44R.baza=s.baza|0;}
   z44rTake(d);
   if(z44rBusy()&&!Z44R.since)Z44R.since=Date.now();
   z44rRender(); z44rPoll();
@@ -4517,8 +4480,6 @@ function z44rClick(e){
   else if(a==='send'){z44rSend(); return;}
   else if(a==='stop'){z44rDecide('otmenit'); return;}
   else if(a==='rev'){z44rDecide('vernut'); return;}
-  else if(a==='cmp'){R.cmp=true;}
-  else if(a==='closecmp'){R.cmp=false;}
   else if(a==='hide'){R.off=true; R.rid=''; z44rSave(false);}
   else if(a==='reload'){location.reload(); return;}
   z44rRender();
