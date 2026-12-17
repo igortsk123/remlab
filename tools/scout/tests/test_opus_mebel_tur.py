@@ -287,3 +287,15 @@ def test_dver_3d_deg_v_dannyh_tura_pod_vyklyuchatelem(monkeypatch):
     monkeypatch.setattr(O, "rules", lambda: {**CFG, "dver_3d_deg": 0})
     data, _st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
     assert "door_leaf_deg" not in data["trial"]
+
+
+def test_stulya_ne_stavyatsya_v_telo_steny_list4_17_12():
+    """Лист 4 владельца (z47-017, 17.12): контур комнаты идёт по оси фасада 0,4 м (y=400), внутренняя грань y=380 — стул 45 см у южной стороны стола заходил в стену на 15 см."""
+    stol = item("стол обеденный", (250, 310), 80, 70)
+    steny = OS.wall_solid([{"z0": 0.0, "z1": 260.0, "polys": [{"outer": [[0, 380], [500, 380], [500, 420], [0, 420]], "holes": []}]},
+                           {"z0": 210.0, "z1": 260.0, "polys": [{"outer": [[0, 300], [10, 300], [10, 310], [0, 310]], "holes": []}]}])
+    novye, _ = OS.dostavit([stol], CFG["stulya_k_stolu"], ROOM, [], _mk, O._unit)
+    assert any(abs(x["c"][1] - 372.5) < 1 for x in novye)                          # без тела стен — прежнее поведение: стул «влез» по оси
+    novye, st = OS.dostavit([stol], CFG["stulya_k_stolu"], ROOM, [], _mk, O._unit, steny)
+    assert all(not steny.intersects(OS._rect(tuple(x["c"]), 45, 45, 0).buffer(-1.0)) for x in novye) and st["dobavleno"] >= 1
+    assert not any(x["c"][1] > 330 for x in novye)                                  # у стены — ни одного

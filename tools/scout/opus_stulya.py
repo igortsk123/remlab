@@ -100,9 +100,24 @@ def extra_seats(table: dict, cfg: dict, size: tuple, unit) -> list:
     return out
 
 
-def dostavit(here: list, cfg: dict, P: Polygon, zones: list, make, unit) -> tuple[list, dict]:
+def wall_solid(walls: list | None, z_max: float = 90.0):
+    """Тело стен плана (`panel['walls']` итога: куски `z0`, `z1`, `polys` = [{outer, holes}]) → одна геометрия или None. Берём куски, что начинаются ниже `z_max` см
+    (стены целиком и подоконные; надоконные от 210 см стулу не мешают). Контур комнаты идёт по ОСИ стены, внутренняя грань — на полтолщины ближе (лист 4 владельца 17.12)."""
+    parts = []
+    for w in walls or []:
+        if float(w.get('z0') or 0.0) >= z_max:
+            continue
+        for q in w.get('polys') or []:
+            try:
+                parts.append(Polygon(q['outer'], q.get('holes') or []).buffer(0))
+            except (ValueError, TypeError, KeyError):
+                continue
+    return unary_union(parts) if parts else None
+
+
+def dostavit(here: list, cfg: dict, P: Polygon, zones: list, make, unit, walls=None) -> tuple[list, dict]:
     """→ (новые предметы комнаты, счёт {'stolov','mest','bylo','dobavleno','ne_vlezlo'}). `make(tip, c, w, d)` → предмет в формате `korobki.predmet`
-    (с `rot_est=False`); `here` — предметы комнаты (в координатах листа, см)."""
+    (с `rot_est=False`); `here` — предметы комнаты (в координатах листа, см); `walls` — `wall_solid(...)`: стул в тело стены не ставим."""
     stat = {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0}
     if not cfg or not int(cfg.get('enabled', 0)):
         return [], stat
@@ -132,6 +147,8 @@ def dostavit(here: list, cfg: dict, P: Polygon, zones: list, make, unit) -> tupl
         def try_put(pc):
             r = _rect(pc, w, d, 0.0)
             if not room.contains(r) or (zone is not None and zone.intersects(r)) or any(r.buffer(-1.0).intersects(b) for b in busy):
+                return False
+            if walls is not None and walls.intersects(r.buffer(-1.0)):
                 return False
             item = make(chair, pc, w, d)
             item['dobavlen'] = True

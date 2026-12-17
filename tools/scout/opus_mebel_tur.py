@@ -466,7 +466,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 def make(tip, c, w, d):
                     x = K.predmet({'type': tip, 'center': [c[0], c[1]], 'size': [w, d], 'rotation': 0}, 1.0, set(), kcfg)
                     return {**x, 'rot_est': False} if x else None
-                new, sc = OS.dostavit(here, scfg, P, zones, make, _unit)
+                new, sc = OS.dostavit(here, scfg, P, zones, make, _unit, OS.wall_solid(panel.get('walls')))
                 here = here + [x for x in new if x]
                 for k, v in sc.items():
                     stats['stulya'][k] += v

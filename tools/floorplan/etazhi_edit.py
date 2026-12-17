@@ -63,7 +63,7 @@ def spalni(result: dict) -> list:
         okna = [o['c'] for o in p.get('openings') or [] if o.get('kind') == 'window' and isinstance(o.get('c'), list) and len(o['c']) >= 2]
         for r in rooms:
             n = str(r.get('name') or '').lower()
-            if (r.get('kind') != 'other' or 'outdoor' in (r.get('flags') or []) or not _living_candidate(n)
+            if (r.get('kind') != 'other' or {'outdoor', 'stairs'} & set(r.get('flags') or []) or not _living_candidate(n)
                     or float(r.get('areaM2') or 0) < SPALNI['spalnya_min_m2']):
                 continue
             if okna and not any(opening_edits.wall_dist(r, c) <= SPALNI['okno_cm'] for c in okna):

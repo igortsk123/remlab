@@ -174,6 +174,34 @@ def test_spalni_one_room_flat_and_no_living_zero():
     assert EE.spalni(nol) == []
 
 
+def test_spalni_komnata_s_lestnicej_ne_spalnya_17_12():
+    """Лист 5 владельца (17.12): «Помещение 1» 10,5 м² с лестницей получила спальню и осталась без мебели. Комната с флагом `stairs` — не спальня;
+    −контроль: та же комната без флага — спальня."""
+    import etazhi_edit as EE
+    res = _flat()
+    for r in res['panels'][0]['rooms']:
+        if r['id'] == 'p0-r3':
+            r['flags'].append('stairs')
+    assert [g[1] for g in EE.spalni(res)] == ['p0-r1', 'p0-r8']
+    assert [g[1] for g in EE.spalni(_flat())] == ['p0-r1', 'p0-r3', 'p0-r8']
+
+
+def test_plan_to_result_flag_lestnicy_v_komnate_17_12():
+    """`convert_level`: лестница, середина которой в комнате, ставит комнате флаг `stairs`; соседняя комната и план без лестниц — без флага."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'floorplan' / 'etazhi'))
+    import plan_to_result as PTR
+    lv = {'id': 'L1', 'walls': [], 'openings': [],
+          'rooms': [{'id': 'a', 'name': 'Помещение 1', 'polygon': [[6.6, 0], [10.75, 0], [10.75, 2.85], [6.6, 2.85]]},
+                    {'id': 'b', 'name': 'Комната 2', 'polygon': [[0, 0], [6.6, 0], [6.6, 2.85], [0, 2.85]]}],
+          'stairs': [{'id': 'st2', 'from': [6.95, 2.65], 'to': [6.95, 0.95], 'width': 0.65, 'steps': 6}]}
+    got = PTR.convert_level(lv, 100.0, 0, [])
+    fl = {r['name']: r['flags'] for r in got['rooms']}
+    assert 'stairs' in fl['Помещение 1'] and 'stairs' not in fl['Комната 2']
+    lv['stairs'] = []
+    assert all('stairs' not in r['flags'] for r in PTR.convert_level(lv, 100.0, 0, [])['rooms'])
+
+
 def test_confirm_etazhi_assigns_bedrooms_and_furnishes_them(prod, mk, tmp_path):
     """Подтверждение на пути Этажей: «Комната N» → спальня для мебели (`result-spalni.json`, канон не тронут), спальни обставлены,
     имя не меняется; без подтверждения правило не действует (−контроль). Итог `trial.furniture_outcome` — тест сборщика и `test_furniture_summary_states`."""

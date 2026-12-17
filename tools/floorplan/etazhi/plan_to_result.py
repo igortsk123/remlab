@@ -247,6 +247,8 @@ def convert_level(lv, k, pi, notes):
             fl.append('area_from_label')
         if not room['name']:
             fl.insert(0, 'unlabeled')
+        if any(pg.contains(LineString([(x * k, y * k) for x, y in (st['from'], st['to'])]).interpolate(0.5, normalized=True)) for st in lv.get('stairs') or [] if st.get('from') and st.get('to')):
+            fl.append('stairs')        # лестница в комнате: спальней для мебели не назначаем (`etazhi_edit.spalni`; лист 5 владельца 17.12)
         rooms.append(room)
     if rooms and not any(r['kind'] == 'living' for r in rooms):
         # правило директора 26.11 с поправками Fable 28.11: гостиной нет по имени → living = самая большая комната из кандидатов (living_candidate: LIVING_CANDIDATE_NAME минус LIVING_NEVER_NAME); иначе гостиной нет
