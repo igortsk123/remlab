@@ -63,3 +63,22 @@ def test_e15_e16_e17(tmp_path):
     assert sc.e16(baza(tmp_path, 'b'))['prohod']
     r17 = sc.e17(baza(tmp_path, 'c'), task='Z1')
     assert r17['prohod'] and r17['broni'][2].startswith('отказ') and r17['sovmestnoe_derevo_check_z44']
+
+
+def test_nablyudatel_uzel_iz_plana(tmp_path):
+    import nablyudatel as nb
+    p = tmp_path / "plan.md"
+    p.write_text("Директор: algor (проверка)\n", encoding="utf-8")
+    vyzov = []
+    def run(argv, **kw):
+        vyzov.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "S1 1797000000\n", "")
+    f = nb.fakty_uzla(run=run, plan=str(p))
+    assert f["mashina"] == "algor" and vyzov[0][-2] == "algor@192.168.0.33" and f["mtime"] == 1797000000
+    p.write_text("Директор: router\nДиректор: algor\n", encoding="utf-8")
+    try:
+        nb.fakty_uzla(run=run, plan=str(p))
+    except nb.KTO.NeOpredelen:
+        pass
+    else:
+        raise AssertionError("две строки «Директор:» — не выбирать")

@@ -22,11 +22,14 @@ import kto as KTO  # noqa: E402
 import store as s  # noqa: E402
 
 FAYL = '.local/state/remlab/svodka-obhoda.md'
+# Строка «Директор:» — из РАБОЧЕЙ копии (как srez.sh), не из копии ветки: 17.12 в main она «router», и стенд из копии ветки
+# смотрел на router (сводка там молчит 4 дня), когда директор — algor. Расхождение — препятствие §2.6 perekluchenie.md.
+PLAN = os.path.join(os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab'), '.memory_bank', 'plan-zadach.md')
 
 
 def fakty_uzla(run=subprocess.run, plan=None):
     """{'service','session','signal_file','mtime'} узла директора; узел не ответил — service False."""
-    mashina = KTO.iz_plana(plan or KTO.PLAN)
+    mashina = KTO.iz_plana(plan or PLAN)
     m = KTO.MASHINY[mashina]
     sh = (f'tmux has-session -t {m.okno.split(":")[0]} 2>/dev/null && echo S1 || echo S0; '
           f'[ -f ~/{FAYL} ] && stat -c %Y ~/{FAYL} || echo F0')
