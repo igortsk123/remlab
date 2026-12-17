@@ -10,6 +10,7 @@ const html = readFileSync("tools/scout/flat215-demo/index.html", "utf8");
 const cut = (from: string, to: string): string => { const i = html.indexOf(from), j = html.indexOf(to, i + 1); return i >= 0 && j > i ? html.slice(i, j) : ""; };
 const block = cut("/* Z44 RAMKI START */", "/* Z44 RAMKI END */");
 const css = cut("/* Z44 RAMKI CSS START */", "/* Z44 RAMKI CSS END */");
+const code = block.replace(/^\s*\/\/.*$/gm, "");
 
 type Rect = { x1: number; y1: number; x2: number; y2: number };
 type Frame = Rect & { n: number };
@@ -36,13 +37,23 @@ type Api = {
   z44rResume: (again?: boolean) => Promise<void>;
   z44rVis: () => void;
   z44rDecide: (delo: string) => Promise<void>;
+  z44rVersii: (l: unknown) => Ver[];
+  z44rVersView: (l: Ver[] | null) => { list: Ver[]; i: number; cur: Ver; prev: number; next: number } | null;
+  z44rVName: (v: Ver, en?: boolean) => string;
+  z44rNekorrShow: (s: Record<string, unknown> | null) => boolean;
+  z44rBarParts: (en?: boolean) => { pre: string; mid: string; under: string; busy: boolean };
+  z44rVybrat: (dir: number) => Promise<void>;
+  z44rNekorrSend: () => Promise<void>;
+  z44rDlgHtml: () => string;
+  z44rClick: (e: unknown) => void;
   Z44R: Record<string, unknown>;
   listeners: string[];
   sim: Sim;
 };
-type Dor = { ostalos: number; sostoyanie: string; versiya: number };
+type Ver = { nomer: number; podpis: string; tekushchaya: boolean; ruchnaya: boolean };
+type Dor = { ostalos: number; sostoyanie: string; versiya: number; versii?: Partial<Ver>[]; nekorrektna?: boolean };
 type Sim = {
-  timers: { ms: number }[]; reloads: number; exits: number; tabs: string[]; posts: Record<string, unknown>[]; store: Record<string, string>; session: Record<string, string>;
+  timers: { ms: number }[]; reloads: number; exits: number; tabs: string[]; posts: Record<string, unknown>[]; urls: string[]; store: Record<string, string>; session: Record<string, string>;
   dor: Dor | null; hidden: boolean; reply: { status: number; body: unknown }[]; busy: boolean;
 };
 const LIM = { dorabotka_pravok: DORABOTKA_CFG.pravok_max, dorabotka_ramok: DORABOTKA_CFG.ramok_max, dorabotka_ozh_min: DORABOTKA_CFG.ozhidanie_min_min, dorabotka_ozh_max: DORABOTKA_CFG.ozhidanie_max_min };
@@ -51,19 +62,19 @@ const lim = { pravok: LIM.dorabotka_pravok, ramok: LIM.dorabotka_ramok };
 // `ver` — версия тура в HTML страницы (`__TOUR_VER`); `tro` — режим правки включён; в `sim` — всё, что страница сделала снаружи (таймеры, перезагрузки, запросы)
 function env(o: { on?: boolean; en?: boolean; ver?: number; tro?: boolean } = {}): Api {
   const listeners: string[] = [];
-  const sim: Sim = { timers: [], reloads: 0, exits: 0, tabs: [], posts: [], store: {}, session: {}, dor: null, hidden: false, reply: [], busy: false };
+  const sim: Sim = { timers: [], reloads: 0, exits: 0, tabs: [], posts: [], urls: [], store: {}, session: {}, dor: null, hidden: false, reply: [], busy: false };
   const win: Record<string, unknown> = { __TOUR_VER: o.ver ?? 3, __TOUR_EKRAN: o.on === false ? {} : { dorabotka_try: true, ...LIM }, addEventListener: (t: string) => { listeners.push(`w:${t}`); } };
-  const doc = { addEventListener: (t: string) => { listeners.push(t); }, getElementById: () => null, querySelector: () => null, get hidden() { return sim.hidden; } };
+  const doc = { addEventListener: (t: string) => { listeners.push(t); }, getElementById: () => null, querySelector: () => null, body: { insertAdjacentHTML: () => {} }, get hidden() { return sim.hidden; } };
   const store = (m: Record<string, string>) => ({ getItem: (k: string) => (k in m ? m[k] : null), setItem: (k: string, v: string) => { m[k] = String(v); }, removeItem: (k: string) => { delete m[k]; } });
-  const fetchSim = async (_u: string, init: { body: string }) => {
-    const body = JSON.parse(init.body) as Record<string, unknown>; sim.posts.push(body);
+  const fetchSim = async (u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body) as Record<string, unknown>; sim.posts.push(body); sim.urls.push(u);
     const r = sim.reply.shift() ?? { status: 202, body: { ok: true, nomer: 1, dorabotka: { ostalos: 1, sostoyanie: "ochered", versiya: 3 } } };
     return { ok: r.status < 300, status: r.status, json: async () => r.body };
   };
   const TRO = { on: o.tro ?? true, busy: false };
   const api = new Function("window", "document", "TR_EN", "escHtml", "z44TabyOn", "z44Tab", "TRO", "D", "TRIAL", "trEditable", "trJobId", "trKey", "tcfGet", "trCanEdit", "troEnter", "troExit", "z44SetTab", "trPlanName", "trPlanLayout", "tcfPanels",
     "TRG", "tcfBusy", "tcfIn3D", "troToSend", "setTimeout", "clearTimeout", "fetch", "location", "localStorage", "sessionStorage",
-    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rTxt,z44RamkiHtml,z44RamkiInit,z44rNoteHtml,z44rNoteKind,z44rSend,z44rTick,z44rTake,z44rResume,z44rVis,z44rDecide,Z44R};`)(
+    `${block}\nreturn {z44rNorm,z44rBox,z44rAdd,z44rDel,z44rDrag,z44rHit,z44rLevelOf,z44rToLevel,z44rBody,z44rCanSend,z44rTxt,z44RamkiHtml,z44RamkiInit,z44rNoteHtml,z44rNoteKind,z44rSend,z44rTick,z44rTake,z44rResume,z44rVis,z44rDecide,z44rVersii,z44rVersView,z44rVName,z44rNekorrShow,z44rBarParts,z44rVybrat,z44rNekorrSend,z44rDlgHtml,z44rClick,Z44R};`)(
     win, doc, () => !!o.en, (s: string) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), () => true, () => "a", TRO, { plan: { rooms: [{ id: "r1", x: 1, y: 1, w: 4, d: 3 }], trTf: [] } },
     () => true, () => true, () => "job1", () => "A".repeat(22), async () => (sim.dor ? { dorabotka: sim.dor } : null), () => true, () => {}, () => { sim.exits++; TRO.on = false; }, (t: string) => { sim.tabs.push(t); }, () => "", () => ({}), () => [],
     { ov: null }, () => sim.busy, () => false, () => [], (_f: () => void, ms: number) => { sim.timers.push({ ms }); return sim.timers.length; }, () => {}, fetchSim,
@@ -239,6 +250,7 @@ describe("К7 · экраны и тексты", () => {
     expect(h).toMatch(/data-z44r="send"[^>]*disabled/);
     expect(h).toContain(`1 из ${DORABOTKA_CFG.pravok_max}`);
     expect(h).not.toMatch(/data-z44r="(ok|rev|again)"/);
+    expect(h).not.toMatch(/Вернуть назад/);
     e.Z44R.sost = "net";
     expect(e.z44RamkiHtml(false)).not.toMatch(/data-z44r="draw"[^>]*disabled/);
   });
@@ -279,7 +291,7 @@ describe("К7 · экраны и тексты", () => {
       expect(e.z44RamkiHtml(true), sost).not.toMatch(/[А-Яа-я]/);
       expect(e.z44rNoteHtml(), sost).not.toMatch(/[А-Яа-я]/);
     }
-    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "wait", "close", "queued", "updating", "label", "closeb", "stop", "rev", "sboj", "busytab"]) expect(e.z44rTxt(k, true, { n: 2, a: 3, b: 8 }), k).not.toMatch(/[А-Яа-я]/);
+    for (const k of ["busy", "stale", "limit", "pozzhe", "zakryto", "net", "bad", "wait", "close", "queued", "updating", "label", "closeb", "stop", "sboj", "busytab", "orig", "origl", "v1", "v2", "mine", "vn", "prev", "next", "nekorr", "sure", "no", "yes", "thanks", "editwait", "uzhe", "ne_ischerpano", "idet_pravka"]) expect(e.z44rTxt(k, true, { n: 2, a: 3, b: 8 }), k).not.toMatch(/[А-Яа-я]/);
     expect(e.z44rTxt("label", true)).toBe("Corrected layout");
     expect(e.z44rTxt("label", false)).toBe("Скорректированная планировка");
   });
@@ -381,53 +393,14 @@ describe("К7б · «не жду»: плашка, опрос, подмена п�
     f.z44rTake({ ostalos: 1, sostoyanie: "gotovo", versiya: 4 });
     expect(f.sim.reloads).toBe(0);
   });
-  it("после перезагрузки (версия страницы = версии сервера): метка «Скорректированная планировка» и одна малая «Вернуть назад»; ни «Сравнить», ни «Было | Стало», ни «Принять»", async () => {
+  it("после перезагрузки (версия страницы = версии сервера) при одной версии: метка «Скорректированная планировка» без листалки; ни «Вернуть назад», ни «Сравнить», ни «Принять»", async () => {
     const e = env({ ver: 4 });
     e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
     e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
     await e.z44rResume();
-    expect(e.z44rNoteKind()).toBe("label");
-    const n = e.z44rNoteHtml();
-    expect(n).toContain("Скорректированная планировка");
-    expect(n).toMatch(/<button class="z44r-lnk" type="button" data-z44r="rev">Вернуть назад<\/button>/);
-    expect(n).not.toMatch(/data-z44r="cmp"|data-z44r="closecmp"|data-z44r-view|Сравнить|Было|Стало|data-z44r="ok"|Принять/);
-    expect(e.sim.reloads).toBe(0);
-  });
-  it("«Вернуть назад» отключена, пока идёт запрос; нет ключа заявки (другое устройство) — кнопки нет, метка есть; EN — «Corrected layout» и «Undo correction»", async () => {
-    const e = env({ ver: 4, en: true });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
-    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
-    await e.z44rResume();
-    const n = e.z44rNoteHtml();
-    expect(n).toContain("Corrected layout"); expect(n).toContain(">Undo correction<"); expect(n).not.toMatch(/[А-Яа-я]/);
-    e.Z44R.busy = true;
-    expect(e.z44rNoteHtml()).toMatch(/data-z44r="rev" disabled/);
-    const f = env({ ver: 4 });
-    f.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
-    await f.z44rResume();
-    const m = f.z44rNoteHtml();
-    expect(m).toContain("Скорректированная планировка"); expect(m).not.toContain('data-z44r="rev"');
-  });
-  it("«Вернуть назад»: запрос delo=vernut с ключом заявки, метка снимается, запись устройства стирается, страница уходит на прежнюю версию", async () => {
-    const e = env({ ver: 4, tro: false });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
-    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
-    await e.z44rResume();
-    e.sim.reply.push({ status: 200, body: { ok: true, dorabotka: { ostalos: 1, sostoyanie: "net", versiya: 5 } } });
-    await e.z44rDecide("vernut");
-    expect(e.sim.posts.at(-1)).toEqual({ k: "A".repeat(22), delo: "vernut", request_id: RID });
     expect(e.z44rNoteKind()).toBe("");
-    expect(e.sim.store["z44r:job1"]).toBeUndefined();
-    expect(e.sim.reloads).toBe(1);
-  });
-  it("отказ на «Вернуть назад» — метка остаётся, страница не перезагружается", async () => {
-    const e = env({ ver: 4, tro: false });
-    e.sim.store["z44r:job1"] = JSON.stringify({ rid: RID, nomer: 1, since: 1, baza: 3 });
-    e.sim.dor = { ostalos: 1, sostoyanie: "gotovo", versiya: 4 };
-    await e.z44rResume();
-    e.sim.reply.push({ status: 409, body: { ok: false, error: "zakryto" } });
-    await e.z44rDecide("vernut");
-    expect(e.z44rNoteKind()).toBe("label");
+    expect(e.z44rNoteHtml()).toBe("");
+    expect(code).not.toMatch(/Вернуть назад|Undo correction|data-z44r="(rev|cmp|closecmp)"|vernut|Сравнить|Было \| Стало/);
     expect(e.sim.reloads).toBe(0);
   });
   it("«Отменить» малой ссылкой в очереди: delo=otmenit, плашка уходит", async () => {
@@ -497,5 +470,220 @@ describe("К7 · числа страницы — из dorabotka.json", () => {
   it("в блоке страницы нет зашитых чисел 5 и 2 как предел — только `__TOUR_EKRAN`", () => {
     expect(block).not.toMatch(/ramok\s*[<>=]=?\s*5\b|pravok\s*[<>=]=?\s*2\b/);
     expect(block).toContain("dorabotka_ramok");
+  });
+});
+
+describe("К7в · листание версий, красная «Планировка некорректна», «Редактировать»", () => {
+  const V = (cur: number, mine: number[] = [], n = 3): Ver[] =>
+    [0, 1, 2].slice(0, n).map((i) => ({ nomer: i, podpis: ["iskhodnaya", "pervaya", "vtoraya"][i]!, tekushchaya: i === cur, ruchnaya: mine.includes(i) }));
+  const withV = (cur: number, o: { en?: boolean; mine?: number[]; n?: number; ver?: number; tro?: boolean } = {}) => {
+    const e = env({ en: o.en, ver: o.ver, tro: o.tro });
+    e.Z44R.versii = e.z44rVersii(V(cur, o.mine, o.n)); e.Z44R.sost = "net"; e.Z44R.ost = 0;
+    return e;
+  };
+  const click = (e: Api, act: string, self = true) => {
+    const b: Record<string, unknown> = { getAttribute: () => act, disabled: false }; b.closest = (s: string) => (s === "[data-z44r]" ? b : null);
+    const t = self ? b : { closest: (s: string) => (s === "[data-z44r]" ? b : null) };
+    e.z44rClick({ target: t, preventDefault: () => {}, stopPropagation: () => {} });
+  };
+  const tick = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+  it("версии с сервера: порядок по номеру, не больше трёх, повторы и чужое отброшены; подпись по номеру, если не пришла", () => {
+    const e = env();
+    const l = e.z44rVersii([{ nomer: 2, podpis: "vtoraya" }, { nomer: 0 }, { nomer: 1, tekushchaya: true, ruchnaya: true }, { nomer: 1 }, { nomer: 3 }, null, { nomer: "1" }]);
+    expect(l.map((v) => v.nomer)).toEqual([0, 1, 2]);
+    expect(l.map((v) => v.podpis)).toEqual(["iskhodnaya", "pervaya", "vtoraya"]);
+    expect(l[1]).toMatchObject({ tekushchaya: true, ruchnaya: true });
+    expect(e.z44rVersii("x")).toEqual([]);
+  });
+  it("листалка: меньше двух версий — блока нет; показанная — `tekushchaya`, без отметки — последняя; соседи -1 на краях", () => {
+    const e = env();
+    expect(e.z44rVersView(e.z44rVersii([]))).toBeNull();
+    expect(e.z44rVersView(e.z44rVersii(V(0, [], 1)))).toBeNull();
+    expect(e.z44rVersView(e.z44rVersii(V(0)))).toMatchObject({ i: 0, prev: -1, next: 1 });
+    expect(e.z44rVersView(e.z44rVersii(V(1)))).toMatchObject({ i: 1, prev: 0, next: 2 });
+    expect(e.z44rVersView(e.z44rVersii(V(2)))).toMatchObject({ i: 2, prev: 1, next: -1 });
+    expect(e.z44rVersView(e.z44rVersii(V(-1)))).toMatchObject({ i: 2 });
+  });
+  it("подписи: «Исходная», «1-я исправленная», «2-я исправленная»; ручная правка — «· с вашими правками»; EN без кириллицы", () => {
+    const e = env(), f = env({ en: true });
+    const l = e.z44rVersii(V(0, [1]));
+    expect(l.map((v) => e.z44rVName(v))).toEqual(["Исходная", "1-я исправленная · с вашими правками", "2-я исправленная"]);
+    expect(l.map((v) => f.z44rVName(v, true)).join("|")).toBe("Original|1st correction · with your edits|2nd correction");
+    expect(f.z44rVName(l[1]!, true)).not.toMatch(/[А-Яа-я]/);
+  });
+  it("плашка с листалкой: подпись, «версия N из M», три точки; на «Исходной» заголовок без галочки; на краях стрелка неактивна", () => {
+    const e = withV(1);
+    const n = e.z44rNoteHtml();
+    expect(e.z44rNoteKind()).toBe("vers");
+    expect(n).toContain("Скорректированная планировка");
+    expect(n).toContain("1-я исправленная"); expect(n).toContain("версия 2 из 3");
+    expect(n.match(/<s[ >]/g)).toHaveLength(3); expect(n.match(/<s class="on">/g)).toHaveLength(1);
+    expect(n).not.toMatch(/data-z44r="(prev|next)"[^>]*disabled/);
+    const o = withV(0).z44rNoteHtml();
+    expect(o).toContain("Исходная планировка"); expect(o).toContain('data-z44r-vname="0"');
+    expect(o).toMatch(/data-z44r="prev"[^>]*disabled/); expect(o).not.toMatch(/data-z44r="next"[^>]*disabled/);
+    expect(withV(2).z44rNoteHtml()).toMatch(/data-z44r="next"[^>]*disabled/);
+    expect(withV(1, { mine: [1] }).z44rNoteHtml()).toContain("1-я исправленная · с вашими правками");
+  });
+  it("одна версия — блока нет; идёт правка — вместо листалки «Исправляем»; EN — без кириллицы", () => {
+    const e = withV(0, { n: 1 });
+    expect(e.z44rNoteKind()).toBe(""); expect(e.z44rNoteHtml()).toBe("");
+    const f = withV(1); f.Z44R.sost = "idet";
+    expect(f.z44rNoteKind()).toBe("wait"); expect(f.z44rNoteHtml()).not.toContain("z44r-vr");
+    const g = withV(2, { en: true, mine: [2] });
+    expect(g.z44rNoteHtml()).not.toMatch(/[А-Яа-я]/);
+    expect(g.z44rNoteHtml()).toContain("2nd correction · with your edits");
+  });
+  it("стрелки неактивны, пока идёт выбор версии", () => {
+    const e = withV(1); e.Z44R.vpick = true;
+    const n = e.z44rNoteHtml();
+    expect(n).toMatch(/data-z44r="prev"[^>]*disabled/); expect(n).toMatch(/data-z44r="next"[^>]*disabled/);
+  });
+  it("кнопка «Планировка некорректна»: только при «Осталось 0», без правки в работе, до отправки и в туре агента", () => {
+    const e = env();
+    const ok = { taby: true, ost: 0, busy: false, nekorr: false };
+    expect(e.z44rNekorrShow(ok)).toBe(true);
+    for (const bad of [{ taby: false }, { ost: 1 }, { ost: null }, { busy: true }, { nekorr: true }]) expect(e.z44rNekorrShow({ ...ok, ...bad }), JSON.stringify(bad)).toBe(false);
+    expect(e.z44rNekorrShow(null)).toBe(false);
+  });
+  it("полоса кнопок: при «Осталось 0» красная кнопка (RU/EN), «Осталось» остаётся; при 1 — только счётчик; при 2 — ничего; идёт правка — строка про «Редактировать»", () => {
+    const e = env(); e.Z44R.sost = "net";
+    e.Z44R.ost = 0; let p = e.z44rBarParts(false);
+    expect(p.mid).toContain("Планировка некорректна"); expect(p.mid).toContain('data-z44r="nekorr"'); expect(p.pre).toContain("data-z44r-bmeter"); expect(p.pre).toContain(`0 из ${DORABOTKA_CFG.pravok_max}`);
+    expect(e.z44rBarParts(true).mid).toContain("Layout is incorrect");
+    e.Z44R.ost = 1; p = e.z44rBarParts(false);
+    expect(p.mid).toBe(""); expect(p.pre).toContain(`1 из ${DORABOTKA_CFG.pravok_max}`);
+    e.Z44R.ost = DORABOTKA_CFG.pravok_max; p = e.z44rBarParts(false);
+    expect(p).toMatchObject({ pre: "", mid: "", under: "", busy: false });
+    e.Z44R.ost = 1; e.Z44R.sost = "idet"; p = e.z44rBarParts(false);
+    expect(p.busy).toBe(true); expect(p.mid).toBe("");
+    expect(p.under).toContain("«Редактировать» станет доступна, когда исправление закончится");
+    expect(e.z44rBarParts(true).under).toContain("“Edit” will be available when the fix is done");
+    expect(e.z44rBarParts(true).under).not.toMatch(/[А-Яа-я]/);
+  });
+  it("после «Спасибо» кнопка не возвращается; ошибка — спокойный текст под кнопкой, без «нейросеть»", () => {
+    const e = env(); e.Z44R.sost = "net"; e.Z44R.ost = 0; e.Z44R.nekorr = true;
+    expect(e.z44rBarParts(false).mid).toBe("");
+    e.Z44R.nekorr = false; e.Z44R.nerr = "ne_ischerpano";
+    const p = e.z44rBarParts(false);
+    expect(p.under).toContain('data-z44r-nerr="ne_ischerpano"'); expect(p.under).toContain("Правки рамкой ещё остались");
+    expect(p.under).not.toMatch(/нейросет/i);
+  });
+  it("«Поправить рамкой» при «Осталось 0» неактивна с пометкой «Правки закончились»", () => {
+    const e = env(); e.Z44R.st = "draw"; e.Z44R.whole = true; e.Z44R.ost = 0;
+    const h = e.z44RamkiHtml(false);
+    expect(h).toContain("Правки закончились"); expect(h).toMatch(/data-z44r="send"[^>]*disabled/);
+  });
+  it("окна: «Вы уверены…» — «Нет, вернуться» основная, «Да» обычная; «Спасибо…» + «Закрыть»; EN без кириллицы", () => {
+    const e = env(); e.Z44R.dlg = "ask";
+    const a = e.z44rDlgHtml();
+    expect(a).toContain("Вы уверены, что ни один из вариантов планировки нельзя взять в работу?");
+    expect(a).toMatch(/class="btn cta"[^>]*data-z44r="dno"[^>]*>Нет, вернуться</); expect(a).toMatch(/class="btn"[^>]*data-z44r="dyes"[^>]*>Да</);
+    e.Z44R.dlg = "thanks";
+    const t = e.z44rDlgHtml();
+    expect(t).toContain("Спасибо, информация будет разобрана нашими специалистами."); expect(t).toContain(">Закрыть<");
+    const f = env({ en: true }); f.Z44R.dlg = "ask"; expect(f.z44rDlgHtml()).not.toMatch(/[А-Яа-я]/);
+    f.Z44R.dlg = "thanks"; expect(f.z44rDlgHtml()).not.toMatch(/[А-Яа-я]/);
+    expect(env().z44rDlgHtml()).toBe("");
+  });
+  it("нажатия: красная кнопка открывает окно, «Нет» и подложка закрывают; при «Осталось 1» окно не открывается", () => {
+    const e = env(); e.Z44R.sost = "net"; e.Z44R.ost = 1;
+    click(e, "nekorr"); expect(e.Z44R.dlg).toBe("");
+    e.Z44R.ost = 0; click(e, "nekorr"); expect(e.Z44R.dlg).toBe("ask");
+    click(e, "dno"); expect(e.Z44R.dlg).toBe("");
+    click(e, "nekorr"); click(e, "dback", false); expect(e.Z44R.dlg).toBe("ask");
+    click(e, "dback", true); expect(e.Z44R.dlg).toBe("");
+  });
+  it("листание: «→» шлёт delo=vybrat с номером соседней версии и свежим request_id; версия тура другая — страница берёт тур заново", async () => {
+    const e = withV(1, { ver: 3, tro: false }); e.Z44R.ost = 1;
+    e.sim.reply.push({ status: 200, body: { ok: true, dorabotka: { ostalos: 1, sostoyanie: "net", versiya: 5, versii: V(2) } } });
+    await e.z44rVybrat(1);
+    expect(e.sim.posts[0]).toMatchObject({ k: K, delo: "vybrat", nomer_versii: 2 });
+    expect(String(e.sim.posts[0]!.request_id)).toMatch(/^[A-Za-z0-9_-]{16,}$/);
+    expect(e.sim.urls[0]).toMatch(/\/api\/trial\/job1\/dorabotka$/);
+    expect((e.Z44R.versii as Ver[]).map((v) => v.tekushchaya)).toEqual([false, false, true]);
+    expect(e.Z44R.ost).toBe(1);               // листание «Осталось» не двигает
+    expect(e.sim.reloads).toBe(1);
+    e.Z44R.updating = false;
+    e.sim.reply.push({ status: 200, body: { ok: true, repeated: true } });
+    await e.z44rVybrat(-1);
+    expect(e.sim.posts[1]).toMatchObject({ delo: "vybrat", nomer_versii: 1 });
+    expect(e.sim.posts[1]!.request_id).not.toBe(e.sim.posts[0]!.request_id);
+  });
+  it("ответ без `versii`: страница сама читает edits; листание 0→1→2→0 — номера запросов", async () => {
+    const e = withV(0, { ver: 3, tro: false }); e.Z44R.ost = 1;
+    const seq: number[] = [];
+    for (const [dir, to] of [[1, 1], [1, 2], [-1, 1], [-1, 0]] as const) {
+      e.Z44R.updating = false;
+      const i = (e.Z44R.versii as Ver[]).findIndex((v) => v.tekushchaya);
+      e.sim.dor = { ostalos: 1, sostoyanie: "net", versiya: 3, versii: V(to) };
+      e.sim.reply.push({ status: 200, body: { ok: true } });
+      await e.z44rVybrat(dir);
+      seq.push(e.sim.posts.at(-1)!.nomer_versii as number);
+      expect(i).toBe(to - dir);
+      expect((e.Z44R.versii as Ver[]).findIndex((v) => v.tekushchaya)).toBe(to);
+    }
+    expect(seq).toEqual([1, 2, 1, 0]);
+  });
+  it("отказы листания: правка в работе (idet_pravka) и уже подтверждено (uzhe_podtverzhdeno) — спокойный текст под листалкой, страница не перезагружается", async () => {
+    for (const [code, key] of [["idet_pravka", "idet_pravka"], ["uzhe_podtverzhdeno", "uzhe"]] as const) {
+      const e = withV(1, { tro: false });
+      e.sim.dor = { ostalos: 1, sostoyanie: "net", versiya: 3, versii: V(1) };
+      e.sim.reply.push({ status: 409, body: { ok: false, error: code } });
+      await e.z44rVybrat(1);
+      expect(e.Z44R.verr).toBe(key); expect(e.sim.reloads).toBe(0);
+      const n = e.z44rNoteHtml();
+      expect(n).toContain(`data-z44r-verr="${key}"`); expect(n).not.toMatch(/нейросет/i);
+    }
+    const f = withV(1, { tro: false });
+    f.sim.reply.push({ status: 500, body: null });
+    await f.z44rVybrat(-1);
+    expect(f.Z44R.verr).toBe("_"); expect(f.Z44R.vpick).toBe(false);
+  });
+  it("листание не идёт на краях, при идущей правке и повторно, пока запрос не вернулся", async () => {
+    const e = withV(0); await e.z44rVybrat(-1); expect(e.sim.posts).toHaveLength(0);
+    const f = withV(1); f.Z44R.sost = "idet"; await f.z44rVybrat(1); expect(f.sim.posts).toHaveLength(0);
+    const g = withV(1); g.Z44R.vpick = true; await g.z44rVybrat(1); expect(g.sim.posts).toHaveLength(0);
+  });
+  it("«Да» → POST …/nekorrektna с k и request_id, «Спасибо», кнопка пропадает; повтор «Да» тем же request_id", async () => {
+    const e = env(); e.Z44R.sost = "net"; e.Z44R.ost = 0; e.Z44R.dlg = "ask";
+    e.sim.reply.push({ status: 202, body: { ok: true, repeated: false, nekorrektna: true } });
+    await e.z44rNekorrSend();
+    expect(e.sim.urls[0]).toMatch(/\/api\/trial\/job1\/nekorrektna$/);
+    expect(Object.keys(e.sim.posts[0]!).sort()).toEqual(["k", "request_id"]);
+    expect(e.sim.posts[0]!.k).toBe(K);
+    expect(e.Z44R.dlg).toBe("thanks"); expect(e.Z44R.nekorr).toBe(true);
+    expect(e.z44rBarParts(false).mid).toBe("");
+    e.Z44R.nekorr = false; e.Z44R.dlg = "ask";
+    e.sim.reply.push({ status: 200, body: { ok: true, repeated: true, nekorrektna: true } });
+    await e.z44rNekorrSend();
+    expect(e.sim.posts[1]!.request_id).toBe(e.sim.posts[0]!.request_id);
+  });
+  it("«Да» → 409 ne_ischerpano / idet_pravka / uzhe_podtverzhdeno: окно закрыто, под кнопкой спокойный текст, «нейросеть» нет", async () => {
+    for (const [code, key] of [["ne_ischerpano", "ne_ischerpano"], ["idet_pravka", "idet_pravka"], ["uzhe_podtverzhdeno", "uzhe"]] as const) {
+      const e = env(); e.Z44R.sost = "net"; e.Z44R.ost = 0; e.Z44R.dlg = "ask";
+      e.sim.dor = { ostalos: 1, sostoyanie: "net", versiya: 3 };
+      e.sim.reply.push({ status: 409, body: { ok: false, error: code } });
+      await e.z44rNekorrSend();
+      expect(e.Z44R.dlg).toBe(""); expect(e.Z44R.nekorr).toBe(false); expect(e.Z44R.nerr).toBe(key);
+      const u = e.z44rBarParts(false).under;
+      expect(u).toContain(`data-z44r-nerr="${key}"`); expect(u).not.toMatch(/нейросет/i);
+      if (code === "ne_ischerpano") expect(e.Z44R.ost).toBe(1);   // статус обновлён с сервера — кнопка уходит сама
+    }
+  });
+  it("после перезагрузки сервер говорит `nekorrektna:true` — кнопки нет; сеть упала — окно закрыто, ошибка «net»", async () => {
+    const e = env({ ver: 3 });
+    e.sim.dor = { ostalos: 0, sostoyanie: "net", versiya: 3, nekorrektna: true, versii: V(2) };
+    await e.z44rResume();
+    expect(e.Z44R.nekorr).toBe(true); expect(e.z44rBarParts(false).mid).toBe("");
+    const f = env(); f.Z44R.sost = "net"; f.Z44R.ost = 0; f.Z44R.dlg = "ask";
+    f.sim.reply.push({ status: 0, body: null });
+    await f.z44rNekorrSend(); await tick();
+    expect(f.Z44R.dlg).toBe(""); expect(f.Z44R.nerr).toBeTruthy();
+  });
+  it("в блоке нет «Вернуть назад», «Сравнить», «Было | Стало», «Принять», зашитых путей без `k` и слова «нейросеть»", () => {
+    expect(code + css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/Вернуть назад|Undo correction|Сравнить|Было \| Стало|>Принять<|нейросет/);
+    expect(block).toContain("'nekorrektna'");
   });
 });

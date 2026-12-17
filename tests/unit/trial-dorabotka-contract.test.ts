@@ -5,7 +5,7 @@ import {
   DORABOTKA_PRAVOK_MAX, DORABOTKA_RAMOK_MAX, DORABOTKA_TEKST_MAX,
   trialDorabotkaBody, trialDorabotkaDeloIn, trialDorabotkaIn, trialDorabotkaStatus, trialDorabotkaView,
 } from "@/contracts/trial-dorabotka";
-import { dorabotkaPath, injectTour } from "@/lib/trial/tour-page";
+import { dorabotkaPath, injectTour, nekorrektnaPath } from "@/lib/trial/tour-page";
 
 // «Поправить рамкой» на /try (Z44, К0): контракт запроса и статуса, числа в json, пропуск ручки песочницей тура и «шов» в странице
 // (пустые блоки-маркеры для К6 и К7: поведения 0, существующие маркеры целы).
@@ -147,6 +147,14 @@ describe("песочница тура и «Поправить рамкой»", (
     const s = sandbox();
     expect((await s.fetch(dorabotkaPath(ID))).passed).toBe(true);
     expect((await s.fetch(`${dorabotkaPath(ID)}?k=${K}`)).passed).toBe(true);
+  });
+
+  it("«Планировка некорректна» (К13): адрес — свой id; чужой id и соседние пути закрыты", async () => {
+    expect(nekorrektnaPath(ID)).toBe(`/api/trial/${ID}/nekorrektna`);
+    const s = sandbox();
+    expect((await s.fetch(nekorrektnaPath(ID))).passed).toBe(true);
+    for (const u of [`${nekorrektnaPath(ID)}?k=${K}`, nekorrektnaPath(OTHER), `${nekorrektnaPath(ID)}/x`, `${nekorrektnaPath(ID)}x`, `${nekorrektnaPath(ID)}?k=short`, `${nekorrektnaPath(ID)}?k=${K}&x=1`, `https://x.test${nekorrektnaPath(OTHER)}`])
+      expect((await s.fetch(u)).passed, u).toBeUndefined();
   });
 
   it("чужой id, соседние пути, чужой формат параметров, sendBeacon — закрыто, как было", async () => {
