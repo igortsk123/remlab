@@ -104,7 +104,48 @@ jobs:
       - run: pnpm test
         env:
           TEST_DATABASE_URL: postgres://remlab:test@localhost:5432/remlab
-      - run: pnpm build
+      # реестр конвейера (tools/ops/conveyor-manifest.yml): эталон проёмов = пересборка, ручная правка — красный (T-20261112-121).
+      # Здесь, а не в scout-orient: пересборке нужны node_modules (esbuild) и numpy; python ставим последним шагом — прежние шаги gate не меняются
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci-gate.txt
+      - run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
+      - run: python tools/assets/opening_golden.py --check
+
+  e2e:
+    # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
+    # Части 1–4 — `pnpm e2e --shard=N/4` (Playwright сам делит ФАЙЛЫ по числу тестов, новые спеки подхватываются без списка), у каждой своя postgres и свои три сервера пробы;
+    # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false   # красная часть не гасит остальные: видно все падения за один прогон
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    services:
+      postgres:
+        image: mirror.gcr.io/pgvector/pgvector:pg17   # зеркало: Docker Hub отказывает раннерам GitHub (toomanyrequests, 16.12)
+        env:
+          POSTGRES_USER: remlab
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: remlab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U remlab" --health-interval 10s
+          --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.part != 5
+        run: pnpm build
       # 11.11: `install --with-deps` падал 3 раза из 3 с 4ccbe10f (наш код не менялся; скачивание браузера с CDN работает — проверено
       # с DEV) → системные пакеты отдельным шагом, их ошибка — аннотацией (читается без входа в GitHub); не встали — браузер без них:
       # в образе ubuntu-24.04 библиотеки Chrome уже стоят, e2e сам покажет, если чего-то нет.
@@ -125,22 +166,24 @@ jobs:
           done
           exit 1
       # e2e/trial.spec.ts (проба агентов) поднимает второй сервер на этой же тестовой базе — ручки пробы без Postgres не работают
-      - run: pnpm e2e
+      - if: matrix.part != 5
+        run: pnpm e2e --shard=${{ matrix.part }}/4
         env:
           TEST_DATABASE_URL: postgres://remlab:test@localhost:5432/remlab
-      # реестр конвейера (tools/ops/conveyor-manifest.yml): эталон проёмов = пересборка, ручная правка — красный (T-20261112-121).
-      # Здесь, а не в scout-orient: пересборке нужны node_modules (esbuild) и numpy; python ставим последним шагом — прежние шаги gate не меняются
-      - uses: actions/setup-python@v5
+      - if: matrix.part == 5
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-ci-gate.txt
-      - run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
-      - run: python tools/assets/opening_golden.py --check
+      - if: matrix.part == 5
+        run: pip install -r requirements-ci-gate.txt   # один набор на job вместо отдельных pip install по шагам (T-20261212-testy-vse)
       # лист «со всех сторон» браузером (T-20261123-27/1, sides_sheet.py): тот же Playwright/Chromium; виды из data/flat3d/sides-sheet.json, подмена съёмки, настоящий ящик (≈10 с на товар вместо ≈5 мин numpy-рендера)
-      - run: REMLAB_SHEET_E2E=1 python tools/assets/tests/test_sides_sheet.py
+      - if: matrix.part == 5
+        run: REMLAB_SHEET_E2E=1 python tools/assets/tests/test_sides_sheet.py
       # шаг «08-frames» (T-20261123-26/1): настоящая съёмка кадров страницы — тот же Playwright/Chromium, что поставлен выше (проверка в этом job, потому что node_modules и браузер только здесь); сеть нужна для model-viewer с CDN
-      - run: REMLAB_FRAMES_E2E=1 python tools/assets/tests/test_frames_stage.py   # кадры now/mat/mask для ворот цвета этапа 9: правила, азимут, все отказы → «нет кадров» → uncertain, настоящая съёмка синтетического ящика (тот же цвет → ok, бледнее → refused); ID товаров нет
+      - if: matrix.part == 5
+        run: REMLAB_FRAMES_E2E=1 python tools/assets/tests/test_frames_stage.py   # кадры now/mat/mask для ворот цвета этапа 9: правила, азимут, все отказы → «нет кадров» → uncertain, настоящая съёмка синтетического ящика (тот же цвет → ok, бледнее → refused); ID товаров нет
 
   plan-evidence:
     # Процент пункта плана — из доказательств (T-20261123-48/6): ручной ≥ 90 % без ev: или расхождение > 10 п. у пункта с ev печатаются предупреждением, сборку не валят

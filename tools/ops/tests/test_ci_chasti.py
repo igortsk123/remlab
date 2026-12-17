@@ -59,6 +59,34 @@ def test_floorplan_hvost_i_doli():
             assert s.get('if') in ('matrix.shard != %d' % hvost, 'matrix.shard == %d' % hvost), 'floorplan: шаг %d без if доли/хвоста: %r' % (i, str(s.get('run'))[:90])
 
 
+def test_gate_i_e2e():
+    jobs = _jobs()
+    gate = jobs['gate']
+    runs = [str(s.get('run') or '') for s in gate['steps']]
+    for bad in ('pnpm e2e', 'pnpm build', 'sides_sheet', 'test_frames_stage', 'playwright install'):
+        assert not any(bad in r for r in runs), 'gate: «%s» ушло в job e2e, в gate его нет' % bad
+    for need in ('pnpm test', 'pnpm typecheck', 'pnpm lint', 'opening_golden'):
+        assert any(need in r for r in runs), 'gate: нет проверки «%s»' % need
+    e2e = jobs['e2e']
+    parts = e2e['strategy']['matrix']['part']
+    n_shard = len(parts) - 1
+    last = max(parts)
+    assert parts == list(range(1, last + 1)) and n_shard >= 2, parts
+    main = [s for s in e2e['steps'] if 'pnpm e2e' in str(s.get('run'))]
+    assert len(main) == 1 and main[0]['run'] == 'pnpm e2e --shard=${{ matrix.part }}/%d' % n_shard and main[0].get('if') == 'matrix.part != %d' % last, 'главный e2e — доли 1..%d из %d, часть %d не гоняет его' % (n_shard, n_shard, last)
+    assert main[0]['env']['TEST_DATABASE_URL'], 'e2e без тестовой базы: проба агентов не поднимется'
+    # все шаги после подготовки — либо общая установка браузера, либо привязаны к части
+    free_ok = ('Playwright — системные пакеты', 'Playwright — браузер')
+    for i, s in enumerate(e2e['steps']):
+        if i < 4:
+            assert not s.get('if'), 'e2e: подготовка без if, шаг %d' % i
+            continue
+        assert s.get('if') or s.get('name') in free_ok, 'e2e: шаг %d без части: %r' % (i, str(s.get('run') or s)[:90])
+    tail = [s for s in e2e['steps'] if s.get('if') == 'matrix.part == %d' % last]
+    assert sum('sides_sheet' in str(s.get('run')) for s in tail) == 1 and sum('test_frames_stage' in str(s.get('run')) for s in tail) == 1, 'лист и кадры — только в последней части'
+    assert [s for s in e2e['steps'] if s.get('run') == 'pnpm build' and s.get('if') == 'matrix.part != %d' % last], 'сборка сайта — в частях с Playwright'
+
+
 if __name__ == '__main__':
     n = 0
     for k, v in sorted(globals().items()):
