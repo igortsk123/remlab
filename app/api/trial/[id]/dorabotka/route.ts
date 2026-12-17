@@ -13,7 +13,8 @@ const KEY = /^[A-Za-z0-9_-]{22}$/;
 
 /** «Поправить рамкой» (Z44, К4): `POST` с `delo` — «принять / вернуть / отменить», без `delo` — «На доработку». Право — ключ правки агента `k` в теле
  *  (у покупателя ключа нет). Ответы: 202 поставлено, 200 повтор или решение; 403 `forbidden` (нет/чужой ключ) и `zakryto` (после «Подтвердить планировку»);
- *  404; 409 `busy` | `stale` | `not_ready`; 410; 422 `bad_request` (тело не по контракту: текст > 1000, рамок > 5 …); 429 `limit`. Выключено — 404. */
+ *  `delo: "vybrat"` + `nomer_versii` 0|1|2 (К4б, листалка) — выбрать версию плана текущей (ответ с `dorabotka.versii`);
+ *  404; 409 `busy` | `stale` | `not_ready` | `idet_pravka` | `uzhe_podtverzhdeno` (выбор версии); 410; 422 `bad_request` (тело не по контракту: текст > 1000, рамок > 5 …); 429 `limit`. Выключено — 404. */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   if (foreignOrigin(req)) return fail(403, "forbidden");
   const limited = await guard(req, "trialRead");
