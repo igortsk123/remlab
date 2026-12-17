@@ -2973,7 +2973,7 @@ const TRE_TXT={
 // (страница получает их подстановкой `window.__TOUR_EDITOR`, `lib/trial/tour-page.ts`); запасные значения `TRED_DEF` — те же числа (тест сверяет)
 // TRED PURE START
 const TRED_DEF={door_min_cm:45, door_max_cm:160, door_default_cm:80, window_default_cm:120, opening_default_cm:80, door_bath_cm:70, door_entry_cm:90, snap_wall_cm:50,
-  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, vnutr_chulan_max_m2:1, door_leaf_deg:30};
+  open_min_cm:30, open_max_cm:600, side_min_cm:50, side_max_cm:5000, wall_gap_cm:10, snap_cm:5, contour_max_vertices:64, rect_tol:0.03, source_min_px:200, vnutr_chulan_max_m2:1, door_leaf_deg:30, split_end_tol_cm:3, split_wall_cm:8};
 // пределы: запасные + числа из подстановки сервера (`_why` и прочий текст не берём)
 function tredLim(w){ const o=Object.assign({},TRED_DEF), s=(w&&w.__TOUR_EDITOR)||{};
   Object.keys(TRED_DEF).forEach(k=>{if(typeof s[k]==='number'&&isFinite(s[k])&&s[k]>0)o[k]=s[k];}); return o; }
@@ -3202,6 +3202,63 @@ function trEndSnap(rooms,wall,at,d,lim,tol){
       if(at<Math.min(a[j],c[j])-1||at>Math.max(a[j],c[j])+1)continue;
       const dist=Math.abs(pos-want); if(dist<=lo&&(!best||dist<best.dist))best={dist, pos};}});
   return best?{snap:true, d:Math.round((best.pos-wall.pos)*10)/10, dist:Math.round(best.dist*10)/10, pos:best.pos}:{snap:false, d};
+}
+// РАЗРЕЗ КОМНАТЫ НОВОЙ СТЕНОЙ (Z44 К9; db/init/059): порт `lib/trial/plan-edit.ts:splitContour` и `lib/trial/room-contour.ts:checkContour` — те же шаги и числа
+// (`split_end_tol_cm`, `split_wall_cm`, `side_min_cm`); паритет с TS держит `tests/unit/trial-stena-razrez-page.test.ts`. → {ok:true, a, b, line, areaA, areaB} | {ok:false, error}
+// (`split_bad` | `split_small` | `split_on_opening`). Части — по убыванию площади: `a` больше (остаётся у комнаты страницы), `b` меньше (новая комната)
+const trSpCr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+const trSpR1=v=>Math.round(v*10)/10;
+function trSpSeg(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L2=dx*dx+dy*dy, t=L2>0?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L2)):0;
+  return {d:Math.hypot(p[0]-a[0]-dx*t, p[1]-a[1]-dy*t), t}; }
+function trSpMeet(a,b,c,d){ const d1=trSpCr(c,d,a), d2=trSpCr(c,d,b), d3=trSpCr(a,b,c), d4=trSpCr(a,b,d);
+  if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0)))return true;
+  return trSpSeg(a,c,d).d<1e-6||trSpSeg(b,c,d).d<1e-6||trSpSeg(c,a,b).d<1e-6||trSpSeg(d,a,b).d<1e-6; }
+function trSpCross(a,b,c,d){ const d1=trSpCr(c,d,a), d2=trSpCr(c,d,b), d3=trSpCr(a,b,c), d4=trSpCr(a,b,d);
+  if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0)))return true;
+  const on=(p,q,r)=>Math.min(p[0],q[0])<=r[0]&&r[0]<=Math.max(p[0],q[0])&&Math.min(p[1],q[1])<=r[1]&&r[1]<=Math.max(p[1],q[1]);
+  return (d1===0&&on(c,d,a))||(d2===0&&on(c,d,b))||(d3===0&&on(a,b,c))||(d4===0&&on(a,b,d)); }
+function trSpCheck(c,lim){ const n=c.length;
+  if(n<3||n>lim.contour_max_vertices||c.some(p=>!Array.isArray(p)||p.length!==2||!isFinite(p[0])||!isFinite(p[1])))return 'bad_contour';
+  for(let i=0;i<n;i++){const a=c[i], b=c[(i+1)%n]; if(Math.hypot(b[0]-a[0],b[1]-a[1])<1)return 'bad_contour';}
+  if(trPolyAreaCm2(c)<=0)return 'bad_contour';
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){if(j===i+1||(i===0&&j===n-1))continue; if(trSpCross(c[i],c[(i+1)%n],c[j],c[(j+1)%n]))return 'bad_contour';}
+  const b=trBoxOf(c); if(b.w<lim.side_min_cm||b.d<lim.side_min_cm)return 'side_min'; if(b.w>lim.side_max_cm||b.d>lim.side_max_cm)return 'side_max';
+  return ''; }
+function trSpLocate(p,ring,tol){ let bv=-1, bvd=Infinity;
+  ring.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]); if(d<bvd){bvd=d; bv=i;}});
+  if(bvd<=tol)return {v:bv};
+  let be=-1, bed=Infinity, bt=0;
+  for(let i=0;i<ring.length;i++){const s=trSpSeg(p,ring[i],ring[(i+1)%ring.length]); if(s.d<bed){bed=s.d; be=i; bt=s.t;}}
+  if(be<0||bed>tol)return null;
+  const a=ring[be], b=ring[(be+1)%ring.length]; return {e:be, pt:[trSpR1(a[0]+(b[0]-a[0])*bt), trSpR1(a[1]+(b[1]-a[1])*bt)]}; }
+function trSplit(contour,line,lim,openings){
+  const tol=lim.split_end_tol_cm, wall=lim.split_wall_cm, bad=error=>({ok:false, error});
+  const base=(contour||[]).map(p=>[p[0],p[1]]);
+  if(base.length<3||!Array.isArray(line)||line.length!==2||line.some(p=>!Array.isArray(p)||p.length!==2||!isFinite(p[0])||!isFinite(p[1])))return bad('split_bad');
+  const l0=trSpLocate(line[0],base,tol), l1=trSpLocate(line[1],base,tol);
+  if(!l0||!l1)return bad('split_bad');
+  if('e' in l0&&'e' in l1&&l0.e===l1.e)return bad('split_bad');
+  const ring=[], idx=[-1,-1];
+  base.forEach((p,i)=>{ ring.push(p);
+    [l0,l1].forEach((l,k)=>{if('v' in l&&l.v===i)idx[k]=ring.length-1;});
+    [l0,l1].forEach((l,k)=>{if('e' in l&&l.e===i){ring.push(l.pt); idx[k]=ring.length-1;}}); });
+  const i1=idx[0], i2=idx[1], n=ring.length;
+  if(i1<0||i2<0||i1===i2||(i1+1)%n===i2||(i2+1)%n===i1)return bad('split_bad');
+  const p1=ring[i1], p2=ring[i2];
+  if(Math.hypot(p2[0]-p1[0],p2[1]-p1[1])<1)return bad('split_bad');
+  for(let k=0;k<n;k++){ if(k===i1||k===i2)continue;
+    if(trSpSeg(ring[k],p1,p2).d<0.5)return bad('split_bad');
+    const next=(k+1)%n; if(next===i1||next===i2)continue;
+    if(trSpMeet(p1,p2,ring[k],ring[next]))return bad('split_bad'); }
+  for(const i of [i1,i2])for(const nb of [ring[(i+1)%n], ring[(i+n-1)%n]]){ const other=i===i1?p2:p1;
+    if(Math.abs(trSpCr(ring[i],other,nb))<1e-6&&(other[0]-ring[i][0])*(nb[0]-ring[i][0])+(other[1]-ring[i][1])*(nb[1]-ring[i][1])>0)return bad('split_bad'); }
+  if(!tredIn([(p1[0]+p2[0])/2,(p1[1]+p2[1])/2],ring))return bad('split_bad');
+  const lo=Math.min(i1,i2), hi=Math.max(i1,i2), parts=[ring.slice(lo,hi+1), ring.slice(hi).concat(ring.slice(0,lo+1))];
+  for(const c of parts){const e=trSpCheck(c,lim); if(e)return bad(e==='side_min'?'split_small':'split_bad');}
+  for(const op of openings||[]){ const half=op.widthCm/2+wall/2;
+    if(Math.hypot(op.c[0]-p1[0],op.c[1]-p1[1])<half||Math.hypot(op.c[0]-p2[0],op.c[1]-p2[1])<half)return bad('split_on_opening'); }
+  const areas=parts.map(trPolyAreaCm2), bi=areas[0]>=areas[1]?0:1;
+  return {ok:true, a:parts[bi], b:parts[1-bi], line:[p1,p2], areaA:areas[bi], areaB:areas[1-bi]};
 }
 // TRED PURE END
 const TRED=tredLim(window);
