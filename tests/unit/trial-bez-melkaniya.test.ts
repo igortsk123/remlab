@@ -127,6 +127,14 @@ describe("единая заглушка «Пожалуйста, подождит
     expect(run("?lang=ru", "", false, true, null).cls.has("zhdi")).toBe(false);          // рамка (3D-окно, встройка, оболочка) — не трогаем
     expect(run(`?lang=ru&k=${K}&staryj=1`, "#plan", true, true, null).cls.has("zhdi")).toBe(false);   // мастер — своя заглушка выше
   });
+  it("«Исходный лист»: пока картинка не загрузилась — заглушка в окне листа, а не пустая картинка с подписью", () => {
+    expect(index).toContain(".pg-img:not(.pg-ok){display:none}");
+    expect(index).toContain(".pg-img.pg-ok+.pg-ld{display:none}");
+    expect(index).toContain("im.addEventListener('load',function(){ im.classList.add('pg-ok'); });");
+    expect(index).toContain("T('Пожалуйста, подождите…','Please wait…')");
+    expect(index).toContain("ws.appendChild(im); ws.appendChild(ld);");
+    expect(index).toContain("im.classList.remove('pg-ok'); im.src=url;");
+  });
   it("внешняя страница сотни: заглушка поверх рамки при каждой смене листа, до полосы проверки; не дольше 12 с и не перехватывает нажатия", () => {
     expect(host).toContain("zhdiPokazat(o);");
     expect(host).toContain('d.querySelector(".tr-ob.tr-pd")'); expect(host).toContain("Date.now() - t0 > 12000");

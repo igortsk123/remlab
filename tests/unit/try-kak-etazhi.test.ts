@@ -143,7 +143,8 @@ describe("панель «Исходный лист | Планировка»", ()
     let mounts = 0, furs = 0;
     const nodes: Record<string, unknown> = {};
     const cls = new Set<string>();
-    const img = { src: "", getAttribute: () => img.src || null, parentNode: { parentNode: { appendChild: (p: { id: string }) => { nodes[p.id] = p; } } } };
+    cls.add("pg-ok");
+    const img = { src: "", classList: { remove: (c: string) => { cls.delete(c); } }, getAttribute: () => img.src || null, parentNode: { parentNode: { appendChild: (p: { id: string }) => { nodes[p.id] = p; } } } };
     const two = { classList: { toggle: (c: string, on: boolean) => { if (on) cls.add(c); else cls.delete(c); } } };
     const win: { __pgPanel?: (u: string, has: boolean, note: string) => void } = {};
     const cur: { list?: string }[] = [];
@@ -154,6 +155,7 @@ describe("панель «Исходный лист | Планировка»", ()
     expect([mounts, img.src, cls.has("nosrc"), cur[0]!.list]).toEqual([1, "", false, ""]);
     win.__pgPanel!("blob:x", true, "одна из трёх");
     expect([mounts, img.src, (nodes.pgNote as { textContent: string }).textContent, furs]).toEqual([1, "blob:x", "одна из трёх", 2]);
+    expect(cls.has("pg-ok")).toBe(false);   // новая картинка: прежняя отметка «загружена» снята — до `load` стоит заглушка
     win.__pgPanel!("", false, "");
     expect(cls.has("nosrc")).toBe(true);
   });
