@@ -235,6 +235,8 @@ def ramka_px(plan, oblast, uroven=None):
     box = [lo[0], lo[1], hi[0], hi[1]]
     if W and H:
         box = [min(max(box[0], 0), W), min(max(box[1], 0), H), min(max(box[2], 0), W), min(max(box[3], 0), H)]
+        if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+            raise PlanError('рамка целиком за краем картинки')
     return [int(round(float(v))) for v in box]
 
 

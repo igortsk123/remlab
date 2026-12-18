@@ -187,10 +187,15 @@ describe("К7 · тело запроса по К0", () => {
     expect(Object.keys(b ?? {}).sort()).toEqual(["baza", "k", "oblasti", "request_id"]);
     expect(e.z44rBody({ ...base, whole: false, frames: [] })).toBeNull();
   });
-  it("рамка выходит за уровень — срезается; несколько этажей — берётся тот, где рамка; id вне шаблона К0 → null-уровень", () => {
+  it("за контур плана можно до 2 м (балкон, TG 7702): дальше — срезается; схема К0 пускает", () => {
+    const b = e.z44rBody({ ...base, whole: false, frames: [{ n: 1, ...rect(-5, -5, 2, 2) }, { n: 2, ...rect(8, 6, 14, 12) }] });
+    expect(b?.oblasti).toEqual([{ n: 1, uroven: "p1", oblast_m: { x1: -1, y1: 0, x2: 3, y2: 4 } }, { n: 2, uroven: "p1", oblast_m: { x1: 9, y1: 8, x2: 13, y2: 12 } }]);
+    expect(okK0(b)).toBe(true);
+  });
+  it("рамка выходит за уровень (за 2 м) — срезается; несколько этажей — берётся тот, где рамка; id вне шаблона К0 → null-уровень", () => {
     const two: Level[] = [lv, { ...lv, id: "bad id!", ox: 12, x0: 0, y0: 0, x1: 12, x2: 22 }];
     const a = e.z44rBody({ ...base, whole: false, levels: two, frames: [{ n: 1, ...rect(8, 1, 11, 4) }] });
-    expect(a?.oblasti).toEqual([{ n: 1, uroven: "p1", oblast_m: { x1: 9, y1: 3, x2: 11, y2: 6 } }]);
+    expect(a?.oblasti).toEqual([{ n: 1, uroven: "p1", oblast_m: { x1: 9, y1: 3, x2: 12, y2: 6 } }]);
     const b = e.z44rBody({ ...base, whole: false, levels: two, frames: [{ n: 1, ...rect(14, 1, 16, 4) }] });
     expect((b?.oblasti as Array<{ uroven: unknown }>)[0]?.uroven).toBeNull();
   });

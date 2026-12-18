@@ -4922,10 +4922,12 @@ function z44rLevelOf(rect,levels){
     if(s>bs){bs=s; best=l;}});
   return best;
 }
-// рамка в метрах уровня: срезана по уровню, X = (страница − ox) + x0/100; в пределах 0…1000, как просит К0
+// рамку можно тянуть за контур плана на Z44R_OUT м (бывает, что балкон не нарисован, владелец TG 7702); тот же предел — в contracts/trial-dorabotka.ts
+const Z44R_OUT=2;
+// рамка в метрах уровня: срезана по уровню (+Z44R_OUT), X = (страница − ox) + x0/100; в пределах 0…1000, как просит К0
 function z44rToLevel(rect,lv){
   if(!lv)return rect;
-  const c=(v,o,z0,lo,hi)=>z44rRound(z44rClamp((z44rClamp(v,lo,hi)-o)+z0/100,0,1000),2);
+  const c=(v,o,z0,lo,hi)=>z44rRound(z44rClamp((z44rClamp(v,lo-Z44R_OUT,hi+Z44R_OUT)-o)+z0/100,-Z44R_OUT,1000),2);
   const x1=c(rect.x1,lv.ox,lv.x0,lv.x1,lv.x2), x2=c(rect.x2,lv.ox,lv.x0,lv.x1,lv.x2), y1=c(rect.y1,lv.top,lv.y0,lv.y1,lv.y2), y2=c(rect.y2,lv.top,lv.y0,lv.y1,lv.y2);
   return x2>x1&&y2>y1?{x1,y1,x2,y2}:null;
 }
@@ -5002,7 +5004,7 @@ function z44rLevels(){
     return {id:t.id, ox:t.ox, top:t.top, x0:t.x0, y0:t.y0,
       x1:Math.min(...rs.map(r=>X(r.bbox.x))), x2:Math.max(...rs.map(r=>X(r.bbox.x+r.bbox.w))), y1:Math.min(...rs.map(r=>Y(r.bbox.y))), y2:Math.max(...rs.map(r=>Y(r.bbox.y+r.bbox.d)))};}).filter(Boolean);
 }
-const z44rBoxNow=()=>z44rBox((D.plan||{}).rooms||[],0.5);
+const z44rBoxNow=(pad)=>z44rBox((D.plan||{}).rooms||[],pad==null?Z44R_OUT:pad);
 const z44rMeter=(EN,L,at)=>{const total=L.pravok, left=Z44R.ost==null?total:Z44R.ost;
   return `<span class="z44r-meter" ${at||'data-z44r-meter'}>${z44rTxt('left',EN)} <i>${Array.from({length:total},(_,i)=>`<s${i>=left?' class="u"':''}></s>`).join('')}</i> ${left} ${z44rTxt('of',EN)} ${total}</span>`;};
 const Z44R_X='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -5133,7 +5135,7 @@ function z44rLayer(){
   const px=1/m.a, ns='http://www.w3.org/2000/svg', g=document.createElementNS(ns,'g'); g.setAttribute('data-z44r-layer','1');
   const el=(t,a,c)=>{const e=document.createElementNS(ns,t); for(const k in a)e.setAttribute(k,a[k]); if(c)e.setAttribute('class',c); g.appendChild(e); return e;};
   const list=Z44R.frames.slice();
-  if(Z44R.whole){const b=z44rBoxNow(); if(b)el('rect',{x:b.x1,y:b.y1,width:b.x2-b.x1,height:b.y2-b.y1},'all');}
+  if(Z44R.whole){const b=z44rBoxNow(0.5); if(b)el('rect',{x:b.x1,y:b.y1,width:b.x2-b.x1,height:b.y2-b.y1},'all');}
   if(Z44R.draft)el('rect',{x:Z44R.draft.x1,y:Z44R.draft.y1,width:Z44R.draft.x2-Z44R.draft.x1,height:Z44R.draft.y2-Z44R.draft.y1},'f');
   if(!Z44R.whole)list.forEach(f=>{
     el('rect',{x:f.x1,y:f.y1,width:f.x2-f.x1,height:f.y2-f.y1,'data-z44r-frame':f.n},'f');

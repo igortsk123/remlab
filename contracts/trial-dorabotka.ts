@@ -10,8 +10,9 @@ import CFG from "@/lib/trial/dorabotka.json";
 export const DORABOTKA_PRAVOK_MAX = CFG.pravok_max;
 export const DORABOTKA_RAMOK_MAX = CFG.ramok_max;
 
-/** Метры плана: не отрицательные (план начинается в нуле), с запасом до 1000 м — как у «этажей». */
-const metry = z.number().finite().min(0).max(1000);
+/** Метры плана: до 2 м левее/выше нуля (рамку можно тянуть за контур — балкон, который не нарисован; тот же предел Z44R_OUT на странице), с запасом до 1000 м. */
+export const DORABOTKA_ZA_KONTUR_M = 2;
+const metry = z.number().finite().min(-DORABOTKA_ZA_KONTUR_M).max(1000);
 const versiya = z.number().int().min(1).max(999);
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 /** Ключ правки из ссылки агента (как у `trialRebuildIn`, `trialAreasIn`): право — только у него, покупатель ключа не получает. */
