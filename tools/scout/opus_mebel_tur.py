@@ -509,8 +509,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 plosk = bool(flat and prod)
                 if sid and goods is not None:
                     sku = TB.attach_goods(sku, sid, tip, goods, prod['origin'])
-                if plosk and not sku.get('img'):
-                    sku['img'] = prod['foto']                  # у ковра плитки витрины может не быть — своё фото из каталога
+                if plosk and not (sku.get('img') and ODK.na_prode(sku['img'])):
+                    sku['img'] = prod['foto']                  # плитки витрины нет или она не на проде (чёрная плоскость) — опубликованное фото из каталога
                 item = {'role': role, 'x': round(it['c'][0] - x0, 1), 'y': round(it['c'][1] - y0, 1), 'rot': rot, 'w': round(w, 1),
                         'd': round(d, 1), 'h': round(h, 1), 'dims_src': 'каталог' if plosk else ('правило стульев' if it.get('dobavlen') else ('декор кодом' if it.get('dekor') else 'нейросеть')), 'sku': sku,
                         **({} if mesh or plosk else {'strategy': BOX})}

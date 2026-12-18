@@ -153,6 +153,19 @@ def test_kovyor_plosko_tochnogo_razmera_kataloga(monkeypatch):
     assert st["ploskie_otlichie"] == [0.067]          # 200×140 против 210×150 (больший перекос — по короткой стороне): ближайший ковёр, отличие считаем
 
 
+def test_kovyor_plitka_goods_ne_na_prode_beryom_foto_kataloga(monkeypatch):
+    # z47-040: плитка ковра из goods лежит локально, но не на проде (чёрная плоскость в 3D) — ставим опубликованное фото каталога
+    import opus_dekor as ODK
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    monkeypatch.setattr(ODK, "na_prode", lambda img: img != "img/00000000000000de.jpg")
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "ковёр", "room": "r1", "center": [2.5, 2.0], "size": [1.5, 2.1], "rotation": 90}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    cat = {"ковёр": [{**prod("1_a", 210, 150, role="ковёр", h=1.0), "foto": "img/00000000000000ae.jpg"}]}
+    ctx = {**CTX, "goods": lambda sid, role: {"name": "Ковёр", "price": 100, "img": "img/00000000000000de.jpg", "_imgs": []}}
+    data, _ = O.build(JOB, res, plan, catalog=cat, ctx=ctx)
+    assert data["variants"][0]["items"][0]["sku"]["img"] == "img/00000000000000ae.jpg"
+
+
 def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
     # комната с уступом: полоска x<97 есть только при y от 272 до 478, камера (23, 483) — в стене под уступом
     poly = [[97, 0], [408, 0], [408, 597], [97, 597], [97, 478], [0, 478], [0, 272], [97, 272]]
