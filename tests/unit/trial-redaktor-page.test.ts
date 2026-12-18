@@ -749,3 +749,18 @@ describe("Z65 · почему «Сохранить» серая", () => {
     expect(html).toContain("trEditable()&&!tcfDraftOf(br.id)&&trEdited(br.id)");
   });
 });
+
+describe("Z52 · «+ Стена»: подпись площади не перехватывает старт стены", () => {
+  it("пока включён режим «Стена» (nwMode или идущая стена), нажатие и клик у подписи площади отдаются стене", () => {
+    expect(html).toContain("const areaYield=()=>!!(typeof TRO!=='undefined'&&TRO.on&&troNwOn()&&(TRO.nwMode||TRO.nw));");
+    expect(html).toContain("const go=e=>{if(areaYield())return false;");
+    expect(html).toContain("if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);");
+  });
+  it("второй жест «щелчок — начало, щелчок — конец»: одно нажатие без движения ждёт конец, второе нажатие ставит конец, мышь ведёт линию", () => {
+    expect(html).toContain("if(nw.fresh){nw.fresh=false; nw.wait=true;");
+    expect(html).toContain("if(TRO.nw&&TRO.nw.wait){");
+    expect(html).toContain("nw.wait=false; nw.d=troNwAim(svg,e,nw);");
+    expect(html).toContain("svg.addEventListener('pointermove',e=>troNwHover(svg,e));");
+    expect(html).toContain("spots.some(");
+  });
+});

@@ -52,11 +52,15 @@ describe("К9 · режим «Стена» на странице", () => {
   });
   it("подсказки RU и EN: режим без линии, ведут, готова, висит", () => {
     const ru = load({ tro: { nwMode: true } });
-    expect(ru.troNwInfo()).toBe("Нажмите там, где начинается стена.");
+    expect(ru.troNwInfo()).toBe("Нажмите там, где начинается стена, и проведите линию — или щёлкните ещё раз там, где она кончается.");
     const en = load({ en: true, tro: { nwMode: true } });
-    expect(en.troNwInfo()).toBe("Tap where the wall starts.");
+    expect(en.troNwInfo()).toBe("Tap where the wall starts, then drag the line — or tap again where it ends.");
     const drag = load({ tro: { drag: { h: "nw" }, nw: { d: 0 } } });
     expect(drag.troNwInfo()).toContain("Ведите линию");
+    expect(load({ tro: { nw: { d: 0, wait: true } } }).troNwInfo()).toContain("Щёлкните там, где стена кончается");
+    expect(load({ en: true, tro: { nw: { d: 0, wait: true } } }).troNwInfo()).toContain("Tap where the wall ends");
+    expect(load({ tro: { nw: { d: 180, wait: true, snapTo: null } } }).troNwInfo()).toContain("где щёлкнете");
+    expect(load({ tro: { nw: { d: 300, ok: true, wait: true } } }).troNwSel()).toBe(false);
     const snap = load({ tro: { drag: { h: "nw" }, nw: { d: 280, snapTo: { dist: 20 } } } });
     expect(snap.troNwInfo()).toBe("До стены 20 см — конец притянется.");
     const free = load({ en: true, tro: { drag: { h: "nw" }, nw: { d: 180, snapTo: null } } });
