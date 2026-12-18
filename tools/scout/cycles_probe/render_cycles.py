@@ -1143,14 +1143,32 @@ def furniture_obs():
     return _out
 
 
+def shell_voids():
+    """Вырезы дверей контура без створки (дверь на внутреннем ребре Г-образной комнаты в сцене не строится): за ними виден мир — ракурс туда не смотрит (`SG.void_bg`)."""
+    _boxes = []
+    for _o in M['objs']:
+        if _o['role'].split(' ')[0] != 'дверь':
+            continue
+        _v = np.load(os.path.join(a.scene_dir, _o['file']))['v'] * 100.0
+        _lo, _hi = _v.min(axis=0), _v.max(axis=0)
+        _boxes.append((float(_lo[0]), float(-_hi[1]), float(_hi[0]), float(-_lo[1])))
+    return SG.empty_cuts(SHELL, _boxes)
+
+
+def cam_pose(c):
+    """Высота глаза (см) и наклон взгляда вниз (рад, минус — вниз) камеры сцены: для доли фона в кадре."""
+    _f = Vector(c['fwd']).normalized()
+    return c['eye'][2] * 100.0, math.asin(max(-1.0, min(1.0, _f.z)))
+
+
 def shell_cam(cam_name):
     """Комната с контуром: камера C1/C2 планировщика (по прямоугольнику W×D) не проходит проверку — внутри контура, стена не ближе 0,8 м, под ближней стеной
     меньше 20 % кадра — заменяется выбором `SG.pick_view` (точка и взгляд внутри контура, максимум пола). Прошла (прямоугольник) — не трогаем. Возвращает
     (eye, fwd) в метрах мира Blender или None. Оси: план (x, y) = Blender (x, −y)."""
     _cs = [c for c in M['cams'] if c['name'] in ('C1', 'C2')]
     _req = [{'name': c['name'], 'x': c['eye'][0] * 100.0, 'y': -c['eye'][1] * 100.0, 'ang': math.atan2(-c['fwd'][1], c['fwd'][0]), 'hfov': c['fov'],
-             'aspect': c['w'] / c['h']} for c in _cs]
-    _got = next((g for g in SG.fit_cams(SHELL['poly'], _req, furniture_obs()) if g['name'] == cam_name), None)
+             'aspect': c['w'] / c['h'], 'eye_h': cam_pose(c)[0], 'pitch': cam_pose(c)[1]} for c in _cs]
+    _got = next((g for g in SG.fit_cams(SHELL['poly'], _req, furniture_obs(), shell_voids()) if g['name'] == cam_name), None)
     if not _got or not _got['moved']:
         return None
     _c = next(c for c in _cs if c['name'] == cam_name)
@@ -1181,7 +1199,8 @@ def setup_camera(cam_name):
                    'w': int(round(_lc['w'] * a.live_scale)), 'h': int(round(_lc['h'] * a.live_scale))})
         if SHELL and not SG.inside(SHELL['poly'], cd['eye'][0] * 100.0, -cd['eye'][1] * 100.0):
             # глаз «как на экране» вне контура (в вырезе у вогнутого угла) — стена вплотную к объективу; кадр из точки внутри комнаты. Внутри контура — как на экране.
-            _p = SG.pick_view(SHELL['poly'], cd['fov'], cd['w'] / cd['h'], obs=furniture_obs())
+            _eh, _pt = cam_pose(cd)
+            _p = SG.pick_view(SHELL['poly'], cd['fov'], cd['w'] / cd['h'], obs=furniture_obs(), voids=shell_voids(), eye_h=_eh, pitch=_pt)
             if _p:
                 _f = Vector((math.cos(_p[2]), -math.sin(_p[2]), 0.0))
                 _r = _f.cross(Vector((0.0, 0.0, 1.0))).normalized()

@@ -470,8 +470,17 @@ def ceiling_finding(dark: list[bool], rules: dict) -> dict | None:
     return {"code": "BLACK_CEILING", "level": "brak", "why": f"потолок в кадре чёрный ({share:.0%} его точек) — накладка или поверхность без света перед плитой потолка"}
 
 
+def background_finding(bg: float | None, rules: dict) -> dict | None:
+    """ФОН В КАДРЕ: `bg` — доля пикселей маски кода 0 (мир: плоская маска красит всё, что есть в сцене, мир чёрный и без света) — камера видит наружу модели
+    (разрыв в стене, пустой проём без пола за ним). Окна закрыты картинкой вида (код 1), в норме доля 0 (замер 18.12 по 50 готовым маскам: 49 — 0 %, одна — 0,19 %)."""
+    t = rules.get("background")
+    if not t or bg is None or bg < t["brakShare"]:
+        return None
+    return {"code": "BACKGROUND_IN_FRAME", "level": "brak", "why": f"в кадре виден фон мира ({bg:.1%} пикселей) — камера смотрит наружу модели: за разрыв в стене или в пустой проём"}
+
+
 def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rules: dict, art: dict | None = None, cam: dict | None = None, anom: dict | None = None,
-                   ceil: list[bool] | None = None) -> dict:
+                   ceil: list[bool] | None = None, bg: float | None = None) -> dict:
     """Разбор одного кадра по маске.
     expect  слот → класс (обязательные в сцене); present — слот → сколько объектов в сцене; px — слот (у картины `слот:canvas`) → пикселей;
     geo     слот → {inFrame, clipped (доля прямоугольника, что внутри кадра), rect (x0,y0,x1,y1 в долях)}; cover(rect, слот) → доля прямоугольника, закрытая ДРУГИМИ предметами;
@@ -548,6 +557,9 @@ def evaluate_frame(expect: dict, present: dict, px: dict, geo: dict, cover, rule
     bc = ceiling_finding(ceil or [], rules)
     if bc:
         frame.append(bc)
+    bf = background_finding(bg, rules)
+    if bf:
+        frame.append(bf)
     levels = [r["level"] for r in res] + [f["level"] for f in frame]
     verdict = "brak" if "brak" in levels else "warn" if "warn" in levels else "indeterminate" if "indeterminate" in levels else "ok"
     return {"verdict": verdict, "slots": res, "frame": frame}
@@ -1041,7 +1053,7 @@ class Guard:
             dot = max(-1.0, min(1.0, sum(p * q for p, q in zip(ex["fwd"], ac["fwd"]))))
             camrec = {"posErrM": posd, "dirErrDeg": math.degrees(math.acos(dot)), "lensErrFrac": abs(ac["lens"] - ex["lens"]) / max(ex["lens"], 1e-9)}
             present = {s: len(obs) for s, obs in reg.items()}
-            ev = evaluate_frame(expect, present, px, geo, cover, self.rules, art, camrec, anom, ceil)
+            ev = evaluate_frame(expect, present, px, geo, cover, self.rules, art, camrec, anom, ceil, float(counts[0]) / max(lab.size, 1))
             ev["camera"] = {**camrec, "expected": {"pos": ex["pos"], "lens": ex["lens"]}, "actual": {"pos": ac["pos"], "lens": ac["lens"]}}
             ev["maskFile"] = os.path.basename(mp)
             ev["geo"] = {k: {"nearCam": v.get("nearCam", False), "inFrame": v["inFrame"], "clipped": round(v["clipped"], 3), "rect": [round(x, 3) for x in v["rect"]] if v["rect"] else None, "behind": v.get("behind", 0)} for k, v in geo.items()}
