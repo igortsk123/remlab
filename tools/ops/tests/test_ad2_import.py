@@ -16,7 +16,7 @@ os.environ['AD2_BEZ_SETI'] = '1'                       # AD2 в тестах: н
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import import_tekushchee as imp  # noqa: E402
 import verify_tekushchee as ver  # noqa: E402
-from store import Conflict  # noqa: E402
+from store import Conflict, tx  # noqa: E402
 
 REESTR = ('# Реестр задач (подставной)\n'
           'Z1\tВ ночь — главное\tпокрасить сотню\t5\tр6\t6256,6257\t~/remlab-logs/T-20261216-k5-100/brif.md\n'
@@ -83,3 +83,24 @@ def test_vtoroj_srez_v_tu_zhe_bazu(tmp_path):
     (b / 'svodka-obhoda.md').write_text(SVODKA + '⏳ 4\\. ещё — 1 %\n', encoding='utf-8')
     with pytest.raises(Conflict):
         imp.import_folder(db, b)
+
+
+def test_dela_s_naznacheniem(tmp_path, monkeypatch):
+    """18.12: ночной свод убрал три дела из блокнота с назначениями — импорт принимает и пишет назначения; без назначения — отказ."""
+    import subprocess
+    repo = tmp_path / "repo"
+    (repo / ".memory_bank" / "plans").mkdir(parents=True)
+    (repo / ".memory_bank" / "plans" / "pokaz-try-01.md").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    monkeypatch.setenv("REMLAB_REPO", str(repo))
+    vhod = srez(tmp_path / "vhod", bloknot="# блокнот чист\n")
+    (vhod / "glavnye-zadachi.txt").write_text("1 · правка плана (TG 6408) · Z2\n- утро (из блокнота): (а) TG 5096 гейты; (б) OOMScoreAdjust 500\n", encoding="utf-8")
+    db = tmp_path / "ad2.sqlite"
+    st, res = imp.import_folder(db, vhod)
+    assert res == "imported" and st["unresolved_notes"] == 0 and st["notes_assigned"] == ["10 21:13", "11 17:12", "15 01:51"]
+    with tx(db, True) as c:
+        assert c.execute("SELECT count(*) FROM legacy WHERE source=\"B-scratch\" AND ref=\"naznachenie\"").fetchone() == (3,)
+    (vhod / "glavnye-zadachi.txt").write_text("1 · правка плана (TG 6408) · Z2\n", encoding="utf-8")
+    with pytest.raises(Conflict, match="10 21:13"):
+        imp.import_folder(tmp_path / "ad2-b.sqlite", vhod)

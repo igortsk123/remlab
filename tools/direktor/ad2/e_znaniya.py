@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store  # noqa: E402
-from import_tekushchee import ZAMETKI  # noqa: E402
+from import_tekushchee import ZAMETKI, dela_bloknota  # noqa: E402
 
 ZAPIS = re.compile(r'^- 20\d\d-\d\d-\d\d ')
 KUDA = '.memory_bank (свод P-074)'
@@ -106,11 +106,12 @@ def reshit(db, repo, key, state, reason, *, revision=None, anchor=None, target=N
         store.audit(c, 'knowledge.' + state, key, reason=reason, anchor=anchor, revision=revision)
 
 
-def repeticiya(bloknot):
-    """check_memory.run комплекта на временной копии с сегодняшним блокнотом. → строки итога."""
+def repeticiya(bloknot, glavnye=None):
+    """check_memory.run комплекта на временной копии с сегодняшним блокнотом. → строки итога.
+    Три открытых дела комплекта: каждое в блокноте или с проверенным назначением (glavnye-zadachi.txt / git) — иначе отказ."""
     original = Path(bloknot).read_bytes()
-    old = [z for z in original.decode().splitlines() if re.match(ZAMETKI, z)]
-    require(len(old) == 3, 'три открытых дела комплекта не на месте')
+    dela = dela_bloknota(original.decode(), Path(glavnye).read_text(encoding='utf-8') if glavnye else '')
+    require(all(dela.values()), 'три открытых дела комплекта не на месте и без назначения: ' + ', '.join(k for k, v in dela.items() if not v))
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
@@ -212,7 +213,7 @@ def repeticiya(bloknot):
         require(scratch.read_bytes().startswith(original) and all(scratch.read_text().count(f'- demo [{k}] ') == 1 for k in 'ABCDE'),
                 'scratch lost')
         zap = len([z for z in original.decode().splitlines() if ZAPIS.match(z)])
-        out.append(f'E22 PASS: {zap} записей сегодняшнего блокнота сохранены побайтно (3 открытых дела комплекта), 4 в срезе, '
+        out.append(f'E22 PASS: {zap} записей сегодняшнего блокнота сохранены побайтно, 3 дела комплекта: {dela}, 4 в срезе, '
                    f'1 поздняя, 1 коммит Git {states()}')
     return out
 

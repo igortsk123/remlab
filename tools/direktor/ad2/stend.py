@@ -93,7 +93,7 @@ def stend(ten, vhod, vyhod, repo, baza):
         uzly = dict(c.execute("SELECT node,count(*) FROM workers WHERE status<>'offline' GROUP BY node").fetchall())
     zapis('E13', dict(naznacheniya=n, okna=uzly), bool(uzly))
     # E: память (E21, E22) на блокноте среза
-    e = e_znaniya.repeticiya(Path(vhod) / BLOKNOT)
+    e = e_znaniya.repeticiya(Path(vhod) / BLOKNOT, Path(vhod) / FAYLY[2])
     zapis('E21', e[0], e[0].startswith('E21 PASS'))
     zapis('E22', e[1], e[1].startswith('E22 PASS'))
     # E05, E06, E07, E10, E12, E19

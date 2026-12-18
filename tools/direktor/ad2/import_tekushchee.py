@@ -36,6 +36,26 @@ FAYLY = {2: 'glavnye-zadachi.txt', 3: 'zadachi.tsv', 4: 'svodka-obhoda.md', 5: '
 BLOKNOT = 'session-scratch.md'
 POKAZANO = 'zadachi-pokazano.txt'   # необязательный: какие ✅ уже показаны владельцу (svodka-zadachi --otmetit) → legacy D04p
 ZAMETKI = r'^- 2026-12-(10 21:13|11 17:12|15 01:51) '    # три открытых дела блокнота — те же, что в срезе комплекта
+# Дело закрыто, только если назначение проверено по факту (MIGRATION п. 4; E22 «сохранены либо имеют проверенные назначения»).
+# 18.12 ночной свод убрал их из блокнота: (а) и (б) → glavnye-zadachi.txt (строка «из блокнота памяти»), (в) → файл в git.
+DELA = (('10 21:13', 'glavnye', '5096'), ('11 17:12', 'glavnye', 'OOMScore'), ('15 01:51', 'git', '.memory_bank/plans/pokaz-try-01.md'))
+
+
+def dela_bloknota(bloknot, glavnye, repo=None):
+    """→ {дата: 'v_bloknote' | 'naznacheno: …' | None}. None — дело потеряно (нет в блокноте и назначение не найдено)."""
+    import subprocess
+    repo = repo or os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab')
+    out = {}
+    for data, gde, metka in DELA:
+        if any(re.match(r'^- 2026-12-' + data + ' ', z) for z in bloknot.splitlines()):
+            out[data] = 'v_bloknote'
+        elif gde == 'glavnye' and metka in glavnye:
+            out[data] = 'naznacheno: glavnye-zadachi.txt «' + next(z for z in glavnye.splitlines() if metka in z)[:60] + '»'
+        elif gde == 'git' and subprocess.run(['git', '-C', repo, 'ls-files', '--error-unmatch', metka], capture_output=True).returncode == 0:
+            out[data] = 'naznacheno: в git ' + metka
+        else:
+            out[data] = None
+    return out
 
 
 def expand(raw):
@@ -132,11 +152,15 @@ def import_folder(path, vhod):
         for i, line in enumerate(scratch, 1):
             if re.match(ZAMETKI, line):
                 keep('B-scratch', i, 'review', line); backlog += 1
-        check(backlog == 3, 'snapshot-specific unresolved notes differ')
+        dela = dela_bloknota(mem.decode(), raw[2].decode())
+        check(all(dela.values()), 'snapshot-specific unresolved notes differ: ' + ', '.join(k for k, v in dela.items() if not v))
+        for n, (k, v) in enumerate(sorted(dela.items()), 1):
+            if v != 'v_bloknote':
+                keep('B-scratch', 100000 + n, 'naznachenie', f'- 2026-12-{k} — {v}')
         stats.update(tasks=len(tasks), reported_done=sum(x == 100 for x in tasks.values()), refs=len(refs),
                      previous_refs=len(prior), added_refs=sorted(refs - prior), matched_numeric=len(refs & ids),
                      unmatched_numeric=len(refs - ids), above_journal_max=len([x for x in refs if x > max(ids)]),
-                     unresolved_notes=backlog, unmapped_report=sorted(report.keys() - tasks.keys()),
+                     unresolved_notes=backlog, notes_assigned=sorted(k for k, v in dela.items() if v != 'v_bloknote'), unmapped_report=sorted(report.keys() - tasks.keys()),
                      conflicting_pct={k: [tasks[k], v] for k, v in report.items() if k in tasks and v != tasks[k]},
                      T_candidates=c.execute("SELECT COUNT(*) FROM aliases WHERE namespace='T'").fetchone()[0])
         c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'RemLab ' + vhod.name, encode(stats)))

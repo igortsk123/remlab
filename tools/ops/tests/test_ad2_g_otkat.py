@@ -16,7 +16,7 @@ import g_otkat as g  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
 
 AD2 = os.path.join(ROOT, 'tools', 'direktor', 'ad2')
-ZAPRET = ('send-keys', 'paste-buffer', 'load-buffer', 'api.telegram', 'git push', 'deploy.sh', 'systemctl', 'crontab', 'kill ',
+ZAPRET = ('send-keys', 'paste-buffer', 'load-buffer', 'api.telegram', 'git push', 'deploy.sh', 'crontab', 'kill ',
           'pkill', 'reply(', 'claude -p')
 
 
@@ -40,6 +40,9 @@ def test_ad2_ne_deystvuet_po_zhivomu_puti():
             t = f.read()
         for z in ZAPRET:
             assert z not in t, f'{name}: «{z}» — AD2 в тени не действует по живому пути'
+        # systemctl — только чтение (list-timers, status); менять службы AD2 не может
+        m = re.search(r'systemctl[^\n]*?\b(start|stop|restart|enable|disable|daemon-reload|kill|mask|reload)\b', t)
+        assert not m, f'{name}: «{m and m[0]}» — службы меняет только директор'
     with open(os.path.join(AD2, 'srez.sh'), encoding='utf-8') as f:
         scp = [s for s in f.read().splitlines() if re.search(r'\bscp\b', s) and not s.lstrip().startswith('#')]
     assert scp and all('"$HOST:$1" "$D/"' in s for s in scp), scp
