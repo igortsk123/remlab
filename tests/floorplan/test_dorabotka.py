@@ -94,6 +94,23 @@ def test_ves_plan_i_drugoj_etazh():
         C.vne_ramki(a, b, RAMKA, 'L9')
 
 
+def test_id_paneli_stranicy_svoditsya_k_etazhu_plana():
+    # лист сотни 020 (18.12): страница шлёт id панели 'p0', в плане этаж 'L0' — отказ «нет этажа» до модели
+    a = plan()
+    assert C.uroven_ramki(a, 'p0') == 'L0'
+    with pytest.raises(C.PlanError):                       # не id панели и не этаж — по-прежнему отказ (опечатка)
+        C.uroven_ramki(a, 'L7')
+    assert C.ramka_px(a, RAMKA, 'p0') == C.ramka_px(a, RAMKA, 'L0')
+    assert C.vne_ramki(a, copy.deepcopy(a), RAMKA, 'p0')['n'] == 0
+    verh = copy.deepcopy(a['levels'][0])
+    verh['id'] = 'L1'
+    a['levels'].append(verh)
+    assert (C.uroven_ramki(a, 'p0'), C.uroven_ramki(a, 'p1'), C.uroven_ramki(a, 'L1')) == ('L0', 'L1', 'L1')
+    for bad in ('p2', 'L9', ''):
+        with pytest.raises(C.PlanError):
+            C.uroven_ramki(a, bad)
+
+
 def test_ramka_v_piksely():
     assert C.ramka_px(plan(), RAMKA) == [60, 20, 310, 270]
     p = plan()

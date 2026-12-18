@@ -152,12 +152,16 @@ def kasaetsya(vid, el, walls, rect):
 
 
 def uroven_ramki(plan, uroven):
-    """id этажа, на котором рамка: заданный или первый. Нет такого — PlanError."""
+    """id этажа, на котором рамка: заданный или первый. Страница шлёт id панели (`p<N>` = N-й этаж плана): он сводится к этажу.
+    Любой другой неизвестный id — PlanError."""
     ids = [lv.get('id') for lv in plan.get('levels') or []]
     if uroven is None and ids:
         return ids[0]
     if uroven in ids:
         return uroven
+    m = re.fullmatch(r'p(\d+)', str(uroven))
+    if m and int(m.group(1)) < len(ids):
+        return ids[int(m.group(1))]
     raise PlanError('в плане нет этажа %r (есть %s)' % (uroven, ids))
 
 
