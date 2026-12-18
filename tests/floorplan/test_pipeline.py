@@ -275,10 +275,12 @@ def test_prepare_images(tmp_path, monkeypatch):
     with pytest.raises(pl.TrialError) as e:
         pl.prepare(bad, 'image/png', tmp_path / 'w3')
     assert e.value.code == 'unsupported'
+    predel = Image.MAX_IMAGE_PIXELS
     monkeypatch.setattr(pl, 'MAX_PIXELS', 800 * 600 - 1)            # картинка-бомба: отказ по заголовку
     with pytest.raises(pl.TrialError) as e:
         pl.prepare(j, 'image/jpeg', tmp_path / 'w4')
     assert e.value.code == 'too_large'
+    assert Image.MAX_IMAGE_PIXELS == predel                          # глобальный предел PIL не меняем: иначе тесты в одном процессе (xdist) падают по порядку
 
 
 @pytest.mark.skipif(not shutil.which('pdftoppm'), reason='нет poppler')
