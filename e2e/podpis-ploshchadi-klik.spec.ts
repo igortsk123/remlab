@@ -34,6 +34,7 @@ test("подпись площади выигрывает у окна и руче
 });
 
 test("в правке нажатие на подпись площади не идёт в выбор окна/стены (`troDown`), а щелчок открывает правку площади", () => {
-  expect(HANDLER).toMatch(/^svg\.addEventListener\('pointerdown',e=>\{if\(e\.button>0\)return; if\(areaOn\(\)&&areaAt\(svg,e\)\)return; e\.preventDefault\(\); troDown\(svg,e\);\}\);/);
-  expect(html).toMatch(/const go=e=>\{const t=areaAt\(svg,e\); if\(!t\)return false;/);
+  expect(HANDLER).toMatch(/^svg\.addEventListener\('pointerdown',e=>\{if\(e\.button>0\)return; if\(areaOn\(\)&&!areaYield\(\)&&areaAt\(svg,e\)\)return; e\.preventDefault\(\); troDown\(svg,e\);\}\);/);
+  // Z52: пока включена «Стена» (areaYield), подпись площади уступает старту стены; иначе — как было: на подписи нажатие в troDown не идёт
+  expect(html).toMatch(/const go=e=>\{if\(areaYield\(\)\)return false; const t=areaAt\(svg,e\); if\(!t\)return false;/);
 });

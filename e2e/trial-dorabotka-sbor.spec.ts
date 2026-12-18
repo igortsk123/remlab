@@ -519,7 +519,7 @@ for (const pr of STENA_PROFILES) {
     await expect(page.locator(".tr-op-wrap svg")).toBeVisible();
     await quiet(page);
     const nw = page.locator("[data-tr-nw]"), mv = page.locator('[data-tr-add="wall"]');
-    await nw.scrollIntoViewIfNeeded();
+    await expect(async () => { await nw.scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново на каждой попытке
     await expect(nw).toBeVisible();
     await expect(mv).toBeVisible();
     await expect(nw).toContainText("+ Стена");
@@ -566,13 +566,13 @@ for (const pr of STENA_PROFILES) {
     await shot("2-dvigat");
     await page.mouse.up();
 
-    // «+ Стена»: режим рисования, подсказка «Нажмите там, где начинается стена.»; «Двигать» выключен
-    await nw.scrollIntoViewIfNeeded();
+    // «+ Стена»: режим рисования, подсказка «Нажмите там, где начинается стена, и проведите линию…» (Z52 удлинил); «Двигать» выключен
+    await expect(async () => { await nw.scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново на каждой попытке
     await nw.click();
     await expect(nw).toHaveAttribute("aria-pressed", "true");
     await expect(mv).toHaveAttribute("aria-pressed", "false");
     await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
-    await expect(page.locator("[data-tr-op-info]").first()).toContainText("Нажмите там, где начинается стена.");
+    await expect(page.locator("[data-tr-op-info]").first()).toContainText("Нажмите там, где начинается стена");
     const da = await sheetPx(page, 330, 160), db = await sheetPx(page, 330, 60);
     await page.mouse.move(da.x, da.y);
     await page.mouse.down();
