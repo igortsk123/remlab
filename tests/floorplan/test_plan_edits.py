@@ -123,6 +123,26 @@ def test_room_edit_name_and_area_go_to_plan_walls_stay():
     assert 'area' not in src['rooms'][1]                              # исходный план не меняется
 
 
+def test_merged_room_has_one_floor_in_3d():
+    """«Слить с соседней» (TG 7408): полигон удалённой комнаты уходит из комнат уровня — иначе в 3D два пола в одном месте и он мерцает.
+    −Контроль: без слияния (удалена, но не накрыта контуром) комнат столько же; остальные комнаты не тронуты."""
+    import room_edits as RE
+    res = result_of(PLAN)
+    ct = [[0, 0], [973, 0], [973, 357], [497, 357], [497, 267], [0, 267]]
+    base = {'panel': 'p0', 'name': 'Кухня', 'kind': '', 'wCm': None, 'dCm': None, 'built': False}
+    ed, done = RE.apply(res, [{**base, 'srcId': 'p0-r0', 'anchor': {'x': 0.25, 'y': 0.2}, 'contour': ct},
+                              {**base, 'srcId': 'p0-r1', 'anchor': {'x': 0.75, 'y': 0.2}, 'removed': True}])
+    assert len(done) == 2
+    logs = []
+    lv, src = PE.from_result(PLAN, ed, log=logs.append)['levels'][0], PLAN['levels'][0]
+    assert [r['id'] for r in lv['rooms']] == ['r_kitchen', 'r_bath', 'r_room2', 'r_hall']
+    assert lv['rooms'][0]['polygon'] == [[p[0] / 100, p[1] / 100] for p in ct]
+    assert lv['rooms'][1:] == src['rooms'][2:]
+    assert any('слитые комнаты' in m for m in logs)
+    ed2, _ = RE.apply(res, [{**base, 'srcId': 'p0-r1', 'anchor': {'x': 0.75, 'y': 0.2}, 'removed': True}])
+    assert len(PE.from_result(PLAN, ed2)['levels'][0]['rooms']) == len(src['rooms'])
+
+
 def test_door_near_corner_stays_on_its_wall_and_window_needs_exterior_wall():
     res = result_of(PLAN)
     ed, _ = OE.apply(res, [edit(res, 's0', c=[640.0, 640.0], widthCm=80),
