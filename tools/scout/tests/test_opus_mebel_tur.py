@@ -326,7 +326,8 @@ def test_stulya_vyklyuchatel():
     assert new == [] and st['dobavleno'] == 0
 
 
-def test_bez_modeli_stavim_tolko_vidy_kotorye_risuem_kodom(monkeypatch):
+def test_bez_modeli_stavim_brusok_s_pometkoj_a_ne_snimaem(monkeypatch):
+    """Владелец TG 8026 (18.12): предмет ответа без модели в каталоге — брусок его места (`strategy: opus_box`), не снимается молча."""
     monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
     tipy = ['диван', 'кровать', 'шкаф', 'ванна', 'холодильник', 'стол обеденный']
     plan = {'units': 'm', 'levels': [{'furniture': [{'id': f'f{i}', 'type': t, 'room': 'r1', 'center': [1.0 + i * 0.5, 1.0 + i * 0.4], 'size': [0.6, 0.6],
@@ -334,9 +335,22 @@ def test_bez_modeli_stavim_tolko_vidy_kotorye_risuem_kodom(monkeypatch):
     res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
     data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
     korobki = [i for i in data['variants'][0]['items'] if i.get('strategy') == O.BOX]
-    assert korobki and all(i['role'].rstrip(' 0123456789') in O.vidy_kodom() for i in korobki)     # ни одного бруска без вида из списка
-    assert {'диван', 'кровать', 'шкаф'} <= set(st['net_modeli']) and st['vne_komnat'] == 0
-    assert not {x['type'] for x in data['trial']['panels'][0].get('furniture', [])} & {'диван', 'кровать', 'шкаф'}
+    assert len(korobki) == len(tipy) and st['items'] == len(tipy)                      # ни один предмет ответа не снят
+    assert {'диван', 'кровать', 'шкаф'} <= set(st['zaglushki']) and st['vne_komnat'] == 0
+    assert not set(st['zaglushki']) & O.vidy_kodom()                                    # виды «кодом» — свои модели 3D, не заглушки
+    assert all(not i['sku']['msid'] for i in korobki)                                   # без модели: страница пишет «пока без модели»
+
+
+def test_garderobnaya_kladovaya_kabinet_obstavlyayutsya_po_otvetu(monkeypatch):
+    """Владелец TG 8026 (❓146): гардеробная, кладовая, кабинет — не «не обставляем», а по ответу нейросети; нет модели — брусок."""
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    for kind in ('dressing room', 'storage', 'study'):
+        plan = {'units': 'm', 'levels': [{'furniture': [{'id': 'f1', 'type': 'шкаф', 'room': 'r1', 'center': [6.0, 1.0], 'size': [0.6, 0.6], 'rotation': 0}]}]}
+        res = result(panel('p0', [room('r0', 'living', name='Гостиная'), room('r1', kind, [(510, 0), (700, 0), (700, 400), (510, 400)], name='Комната')], [WINDOW, DOOR]))
+        data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+        assert st['items'] == 1 and st['pustye'] == ['living'], kind              # гостиная пуста, комната ответа — обставлена
+        v = [v for v in data['variants'] if v['room_id'] != 'living'][0]
+        assert v['items'][0]['strategy'] == O.BOX and v['items'], kind
 
 
 def test_stulya_v_zhivyh_pravilah_vyklyucheny_17_12(monkeypatch):
@@ -359,7 +373,7 @@ def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
     its = data["variants"][0]["items"]
     chairs = [i for i in its if i["dims_src"] == "правило стульев"]
     assert len(chairs) == st["stulya"]["dobavleno"] and all(i["sku"]["msid"] == "ms" and "strategy" not in i for i in chairs)
-    assert st["net_modeli"] == {} and its[0]["strategy"] == O.BOX      # стол без модели рисуется кодом
+    assert st["zaglushki"] == {} and its[0]["strategy"] == O.BOX     # стол без модели рисуется кодом
     assert [i for i in its if i["dims_src"] == "нейросеть"][0]["w"] in (140.0, 80.0)                         # стол — как в ответе
 
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 // ДВЕРИ ПЛАНА ТУРА (T-20261112-48/2, П1.9): чертёж «3D-планировки» тура рисует створки по тому же правилу, что 3D
 // (`tools/scout/trial_room.py:_place_opening`): дверь шире 120 или с парой дуг на листе (`leaves: 2`) — две створки по половине проёма,
-// створка не шире 100; внутренняя шире 120 без факта дуги — проём 90 без створок; проход без дуги шире 110 — проём без границы.
+// створка не шире 100; внутренняя дверь любой ширины остаётся дверью (TG 8026), проход (`opening`) — проём без границы.
 // Функции берём прямо из страницы (блоки TROPEN и TRLEAF).
 type Pt = [number, number];
 type Op = { kind: string; c: Pt; widthCm: number; exterior?: boolean; arc?: boolean; leaves?: number };
@@ -73,11 +73,17 @@ describe("двери плана тура — створки как в 3D", () =>
     L.forEach(([H, T]) => expect(len(H, T)).toBeCloseTo(100, 5));
   });
 
-  it("внутренняя шире 120 без факта дуги — проём 90 без створок; проход без дуги шире 110 — проём без створок", () => {
-    const w = door({ widthCm: 160, arc: undefined });
-    expect(w.kind).toBe("gap");
-    expect(len(w.pts[0]!, w.pts[1]!)).toBeCloseTo(90, 5);
-    const p = door({ widthCm: 150, arc: false });
+  it("широкая внутренняя дверь остаётся дверью своей ширины — при любом факте дуги (владелец TG 8026: «широкая дверь → проход» убрана)", () => {
+    for (const arc of [undefined, false, true]) {
+      const w = door({ widthCm: 160, arc });
+      expect(w.kind).toBe("door");
+      expect(len(w.pts[0]!, w.pts[1]!)).toBeCloseTo(160, 5);
+      expect(w.leaves).toBe(2);
+    }
+  });
+
+  it("проход нейросети (opening) — проём без створок реальной ширины", () => {
+    const p = door({ kind: "opening", widthCm: 150 });
     expect(p.kind).toBe("gap");
     expect(len(p.pts[0]!, p.pts[1]!)).toBeCloseTo(150, 5);
   });

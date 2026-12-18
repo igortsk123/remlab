@@ -29,10 +29,15 @@ describe("мебель без модели — кодом, не бруском",
     }
   });
 
-  it("номер предмета в роли не мешает; вида нет в списке — ничего не рисуем (не тумба вместо кровати)", () => {
+  it("номер предмета в роли не мешает; вида нет в списке — серый брусок по размеру места (владелец TG 8026), не тумба и не пустота", () => {
     expect(meshes("унитаз 2").length).toBe(meshes("унитаз").length);
     for (const role of ["", "кровать", "диван", "шкаф", "шкаф-купе", "кресло", "стул", "комод", "люстра", "корзина для белья"]) {
-      expect(buildFixture(ctx, { role, widthCm: 160, depthCm: 200, heightCm: 90 }), role).toBeNull();
+      const g = buildFixture(ctx, { role, widthCm: 160, depthCm: 200, heightCm: 90 });
+      expect(g, role).not.toBeNull();
+      const size = new Box3().setFromObject(g!);
+      expect(size.max.x - size.min.x, role).toBeCloseTo(160 * CM, 3);
+      expect(size.max.z - size.min.z, role).toBeCloseTo(200 * CM, 3);
+      expect(size.max.y - size.min.y, role).toBeCloseTo(90 * CM, 3);
     }
   });
 

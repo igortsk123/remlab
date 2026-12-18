@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Подгонка проёмов /try к стандарту (владелец TG 7427, ❓102 «да», 17.12.2026). Одно правило на все проёмы, без листа и без ID.
 
-Дверь (`door`): ширина → ближайшая из 0,7/0,8/0,9 (`dveri_m`; ровно посередине — большая: 0,75 → 0,8; балкон/лоджия 0,65 → 0,7 — тем же правилом). Входная
-(id `d_entrance`) — только к 0,9 и только если разница ≤ `vhod_dopusk_m`. Двери уже `dver_ot_m` и шире `dver_do_m`, двустворчатые и проходы (`passage`) не трогаем
-(владелец TG 7427, план Z72, директор 18.12).
-Окно (`window`): ширина → ближайшая из `okna_odinakovye.json` ryad_m, только если разница ≤ его dopusk_m (10 см); иначе — как дала нейросеть.
+Дверь (`door`): ширина → ближайшая из 0,7/0,8/0,9/1,2 (`dveri_m`; ровно посередине — большая: 0,75 → 0,8; балкон/лоджия 0,65 → 0,7 — тем же правилом) ВСЕГДА, при любой
+разнице: двери 1,6 м не бывает (владелец TG 8026, ❓147, 18.12; до этого — только 0,6…1,0). Входная (id `d_entrance`) — к ближайшей из `vhod_m` (0,9/1,2).
+Проходы (`passage`) не трогаем — как дала нейросеть. Дверь остаётся дверью: «широкая дверь → проход» в коде убрано (`trial_room._kind_rules`).
+Окно (`window`): ширина → ближайшая из `okna_odinakovye.json` ryad_m, только если разница ≤ его dopusk_m (10 см); иначе — как дала нейросеть;
+окно от `panorama_m` (2,0 м) не трогаем (ADR-0569).
 Центр проёма остаётся на месте. Новая ширина не влезает (конец стены, соседний проём вплотную, примыкающая перегородка — `okna_odinakovye._vlezaet`) —
 проём не трогаем (строка в журнал). Помета изменённого проёма — `src: podgonka_proemov`. Порядок и id проёмов не меняются.
 Выключатель — `podgonka_proemov.json` (`enabled: false` или нечего менять → план тот же объект). Вход не меняется — копия. Тест — tests/test_podgonka_proemov.py."""
@@ -26,15 +27,13 @@ def _cel(g, pr, ryad):
         return None
     if o.get('type') == 'door' and pr.get('dveri'):
         w = g['width']
-        if w < pr['dver_ot_m'] - OO.EPS or w > pr['dver_do_m'] + OO.EPS:
-            return None
-        ryad_d = pr['dveri_m']
-        if o.get('id') == 'd_entrance':
-            S = float(ryad_d[-1])
-            return (S, 'входная дверь') if abs(S - w) <= pr['vhod_dopusk_m'] + OO.EPS else None
+        vhod = o.get('id') == 'd_entrance'
+        ryad_d = pr['vhod_m'] if vhod else pr['dveri_m']
         S = min(sorted(ryad_d, reverse=True), key=lambda s: round(abs(s - w), 6))
-        return float(S), 'дверь'
+        return float(S), 'входная дверь' if vhod else 'дверь'
     if o.get('type') == 'window' and pr.get('okna'):
+        if g['width'] >= OO.PRAVILA['panorama_m'] - OO.EPS:          # окно от 2,0 м — не трогаем (ADR-0569, владелец TG 8026)
+            return None
         S = min(ryad, key=lambda s: abs(s - g['width']))
         if abs(S - g['width']) > OO.PRAVILA['dopusk_m'] + OO.EPS:
             return None

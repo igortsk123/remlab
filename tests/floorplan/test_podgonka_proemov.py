@@ -28,12 +28,12 @@ def test_dver_po_vidu_i_okno_k_ryadu_centr_na_meste():
         assert abs(o['offset'] + o['width'] / 2 - (o0['offset'] + o0['width'] / 2)) < 1e-6 and o['src'] == PG.SRC
 
 
-def test_dvustvorchataya_prohod_vne_dopuska_vyklyuchatel_ne_trogayut():
+def test_shirokaya_dver_k_standartu_prohod_vne_dopuska_okno_vyklyuchatel_ne_trogayut():
     ops = [{'id': 'd2', 'type': 'door', 'wall': 'w_out', 'offset': 0.5, 'width': 1.5}, {'id': 'p1', 'type': 'passage', 'wall': 'w_out', 'offset': 2.5, 'width': 1.0},
            {'id': 'w2', 'type': 'window', 'wall': 'w_top', 'offset': 1.0, 'width': 1.65}]
     p = plan(ops)
     got = PG.primenit(p, [])
-    assert got is p and widths(got) == {'d2': 1.5, 'p1': 1.0, 'w2': 1.65}
+    assert got is not p and widths(got) == {'d2': 1.2, 'p1': 1.0, 'w2': 1.65}         # дверь 1,5 м → 1,2; проход и окно вне допуска как есть
     on = [{'id': 'w1', 'type': 'window', 'wall': 'w_top', 'offset': 1.0, 'width': 1.43}]
     p = plan(on)
     assert PG.primenit(p, [], dict(PG.PRAVILA, enabled=False)) is p                       # выкл — ответ как есть

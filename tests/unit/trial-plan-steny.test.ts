@@ -62,24 +62,23 @@ describe("2D тура: стены из ответа настоящей толщ�
 });
 
 describe("2D тура: балкон без мебели и окон", () => {
-  it("e002: три «окна» ограждения балкона не рисуются окнами, два окна квартиры остаются", () => {
-    const { P } = run("e002");   // лист без окон на балконе, а прочтение v8 отдало ограждение тремя окнами
-    expect(P.ops.filter((o) => o.na_ulice)).toHaveLength(3);
-    expect(P.ops.filter((o) => o.kind === "window" && !o.na_ulice)).toHaveLength(2);
+  it("e002: все пять «окон» ответа рисуются окнами — окно у балкона не превращается в стену (владелец TG 8026, ❓147)", () => {
+    const { P } = run("e002");   // прежнее правило К2 снимало три «окна» ограждения балкона; теперь ответ нейросети как есть
+    expect(P.ops.filter((o) => o.na_ulice)).toHaveLength(0);
+    expect(P.ops.filter((o) => o.kind === "window")).toHaveLength(5);
   });
-  it("e002: ограждение балкона — стена, не подоконная полоса", () => {
+  it("e002: у окна балкона подоконная полоса есть — окно не сносится в стену", () => {
     const { P, id } = run("e002");
     const t = P.tf.find((q) => q.id === id)!;
     const x = t.ox + (812 - t.x0) / 100;
-    expect(P.walls!.filter((w) => w.win && w.rings[0]!.every((q) => Math.abs(q[0] - x) < 0.2))).toHaveLength(0);
+    expect(P.walls!.filter((w) => w.win && w.rings[0]!.every((q) => Math.abs(q[0] - x) < 0.2)).length).toBeGreaterThan(0);
   });
-  it("e007: Г-образное остекление балкона — стена, а не окно квартиры (рамка полосы задевает окно кухни)", () => {
+  it("e007: окно у остекления балкона остаётся окном — у полосы балкона есть подоконная часть", () => {
     const { P, id } = run("e007");
     const t = P.tf.find((q) => q.id === id)!;
     const uBalkona = P.walls!.filter((w) => w.rings[0]!.some((q) => Math.abs(q[0] - (t.ox + (0 - t.x0) / 100)) < 0.05));
     expect(uBalkona.length).toBeGreaterThan(0);
-    expect(uBalkona.filter((w) => w.win)).toHaveLength(0);
-    expect(P.walls!.filter((w) => w.win).length).toBeGreaterThan(0);   // подоконные полосы окон квартиры остаются
+    expect(uBalkona.filter((w) => w.win).length).toBeGreaterThan(0);
   });
   it("e002: мебель на балконе не показывается, остальная — вся", () => {
     const panels = DATA.e002!;

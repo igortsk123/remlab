@@ -62,7 +62,7 @@ def test_perenos_vne_zony_bajty_ravny_a_zona_peresobrana():
     assert {i['sku']['msid'] for v in staraya['variants'] if v['room_id'] == 'bedroom-2' for i in v['items'] if i['role'] == 'кровать'} <= {'bed1', 'bed2'}
     # итоги версии — по итоговым комнатам, публичность цела
     assert [v['room_id'] for v in novaya['variants']] == [e['id'] for e in novaya['apartment_rooms'] if e['id'] in {v['room_id'] for v in novaya['variants']}]
-    assert novaya['rooms_enabled'] == sorted(novaya['rooms_geo']) == ['bedroom-1', 'bedroom-2', 'kitchen-1', 'living']
+    assert novaya['rooms_enabled'] == sorted(novaya['rooms_geo']) == ['bedroom-1', 'bedroom-2', 'hall-1', 'kitchen-1', 'living', 'other-1']      # комнаты с предметами ответа обставлены и без модели (бруски, TG 8026)
     assert novaya['trial']['furniture_outcome']['state'] == 'ready'
     TB.assert_public(novaya, [], goods=True)
 
@@ -83,7 +83,7 @@ def test_smena_ceny_i_nalichiya_ne_menyaet_vne_zony():
     assert DS.proverit(staraya, novaya, VNE) == []
     novaya2, _ = sobrat({'кровать': [], 'шкаф': []}, old=staraya, vne=VNE)                   # товаров в каталоге не осталось вовсе
     assert DS.proverit(staraya, novaya2, VNE) == []
-    assert not [v for v in novaya2['variants'] if v['room_id'] == 'bedroom-2' and any(i['role'] == 'кровать' for i in v['items'])]   # в зоне — честно без кровати
+    assert not [v for v in novaya2['variants'] if v['room_id'] == 'bedroom-2' and any(i['role'] == 'кровать' and i.get('strategy') != 'opus_box' for i in v['items'])]   # в зоне — без товара-кровати (место — брусок с пометкой)
 
 
 def test_storozh_lovit_podmenu_odnogo_bajta():

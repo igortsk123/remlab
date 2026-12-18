@@ -46,26 +46,26 @@ def test_pustye_komnaty_ne_ready_server_prinimaet():
     assert bundle_problem(data) is None                                     # до правки: ready_without_items (ванные, спальни без моделей, прихожая, прочее)
     state = {r['id']: r['furniture_state'] for r in data['apartment_rooms']}
     assert state['living'] == 'ready' and state['kitchen-1'] == 'ready'     # встали предметы — «ready», как раньше
-    assert stats['rooms'] == 2 and stats['items'] > 0
-    assert sorted(stats['pustye']) == ['bathroom-1', 'bathroom-2', 'bedroom-1', 'bedroom-2', 'hall-1', 'other-1']
+    assert stats['rooms'] == 6 and stats['items'] > 0                       # владелец TG 8026: нет модели — серый брусок с пометкой, комнату не снимаем
+    assert sorted(stats['pustye']) == ['bathroom-1', 'bathroom-2']          # ванные нейросеть не обставила — предметов нет вовсе
+    assert stats['zaglushki'].get('кровать') == 2                          # учтено: без модели вида (в списке страницы — «пока без модели»)
 
 
-def test_pustaya_cel_mebeli_otkaz_s_tekstom_i_pustym_vidom_prochee_ne_obstavlyaem():
+def test_komnaty_s_predmetami_otveta_obstavleny_bruskami_pustye_ne_obstavlyaem():
     data, _ = _build()
     rooms = {r['id']: r for r in data['apartment_rooms']}
-    for rid in ('bedroom-1', 'bedroom-2'):                                  # цель мебели: честный отказ, комната на странице остаётся с текстом
+    for rid in ('bedroom-1', 'bedroom-2', 'hall-1', 'other-1'):             # предметы из ответа нейросети есть — комната «ready», места занимают бруски
         r = rooms[rid]
-        assert r['furniture_state'] == 'refused' and r['furniture_outcome'] == 'failed' and r['furniture_code'] == T.PUSTO and r['furniture_text']
+        assert r['furniture_state'] == 'ready' and rid in data['rooms_geo']
         v = next(v for v in data['variants'] if v['room_id'] == rid)
-        assert v['items'] == [] and rid in data['rooms_geo']
-    for rid in ('bathroom-1', 'bathroom-2', 'hall-1', 'other-1'):            # как у версии «стены»: не цель — «не обставляем», ни вида, ни геометрии
+        assert v['items'] and all(it['strategy'] == T.BOX for it in v['items'])
+    for rid in ('bathroom-1', 'bathroom-2'):                                # предметов нет вовсе — честно «не обставляем», ни вида, ни геометрии
         r = rooms[rid]
         assert r['furniture_state'] == 'not_furnished' and r['furniture_text'] and r['contentState'] == 'soon'
         assert all(v['room_id'] != rid for v in data['variants']) and rid not in data['rooms_geo']
     assert data['rooms_enabled'] == sorted(data['rooms_geo'])
     summary = data['trial']['furniture_outcome']
-    assert summary['total'] == 3 and summary['ready'] == 1                  # гостиная и 2 спальни — цели; встала одна
-    assert [x['room'] for x in summary['refused']] == ['bedroom-1', 'bedroom-2']
+    assert summary['total'] == 3 and summary['ready'] == 3 and summary['refused'] == []   # цели (гостиная и 2 спальни) обставлены
 
 
 def test_kontrol_staryj_kod_daval_ready_bez_predmetov():

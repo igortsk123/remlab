@@ -852,25 +852,10 @@ def _swing_of(op: dict, T, u, nin) -> tuple:
 def _kind_rules(op: dict, cfg: dict, legacy: bool = False) -> tuple:
     """Вид проёма листа → (вид, ширина, открытый проход?, широкий портал?) — одно правило для ядра (`_place_opening`) и ребра `poly`
     (`poly_openings`).
-    ВНУТРЕННЯЯ ГРАНИЦА — КАК НА ЛИСТЕ (T-20261112-51/2, владелец TG 870, «Этажи»: «всё ровно как у застройщика»). Разбор мерит у
-    каждой внутренней двери дугу/полотно (`arc`, `tools/floorplan/bench.py:INNER_ARC`). Без них и строго шире `inner_open_min_cm` —
-    открытый проход (`open`): ни стены, ни портала, ни перемычки, реальной ширины (`opening-ir.ts:openingIR`, за ним — кусок прохода
-    `portal_stubs`); с ними — дверь с полотном реальной ширины (две створки — шире `double_door_min_cm`, ниже). Узкая без дуги остаётся
-    дверью: на регрессе 12.11 у узких «нет дуги» — чаще промах замера (FYyX en-suite 107 см с дугой у торца, ниша камина 57), чем
-    настоящий проход. Факта нет (результат до T-51/2) — правило ширины T-41: внутренняя «дверь» шире `wide_inner_door_cm` — портал
-    `wide_inner_gap_cm` по центру (`index.html:trOpeningsOf` — те же правила)."""
-    w = float(op['widthCm'])
-    kind = op['kind']
-    inner = kind == 'door' and not op.get('exterior')
-    arc = None if legacy else op.get('arc')
-    opened = (inner and arc is False and w > float(cfg.get('inner_open_min_cm', 110))
-              and bool(cfg.get('inner_open_without_arc', True)))
-    wide = inner and arc is None and w > float(cfg['wide_inner_door_cm'])
-    if opened:
-        kind = 'opening'
-    elif wide:
-        kind, w = 'opening', float(cfg['wide_inner_gap_cm'])
-    return kind, w, opened, wide
+    Вид и ширину даёт ответ нейросети как есть: дверь остаётся дверью (к стандарту её подгоняет `etazhi/podgonka_proemov.py`), проход —
+    проходом. Прежние превращения «широкая / без дуги внутренняя дверь → проход или портал» (T-41, T-51/2) убраны (владелец TG 8026,
+    ❓147, 18.12). Два последних значения оставлены для потребителей — всегда False."""
+    return op['kind'], float(op['widthCm']), False, False
 
 
 def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> dict:

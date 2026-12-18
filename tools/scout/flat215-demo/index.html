@@ -2311,11 +2311,11 @@ function trPlanLayout(PN,BASE){
       rooms.push({id:r.id, ghost:!!r.ghost||undefined, x:px(b.x), y:py(b.y), w:m(b.w), d:m(b.d), outdoor:(r.flags||[]).includes('outdoor')||trOutdoor(r.id),
         poly:(r.contour||[]).length>=3?r.contour.map(q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)]):null});});
     const cv=q=>[+px(q[0]).toFixed(3), +py(q[1]).toFixed(3)];
-    const po=trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya), ulica=new Set(po.filter(o=>o.na_ulice).map(o=>o.key));
+    const po=trOpeningsOf(p,rs,(window.__TOUR_EDITOR||{}).bez_otkryvaniya);
     po.forEach(o=>ops.push(Object.assign(o,{pts:o.pts.map(cv), more:(o.more||[]).map(s=>s.map(cv)), t:+m(o.t).toFixed(3), panel:p.id})));
     // СТЕНЫ НАСТОЯЩЕЙ ТОЛЩИНЫ (T-20261213-etazhi-12, К1): полосы `panel.walls` от пола (z0=0) — двери и проходы в них уже вырезаны;
     // низкая полоса под окном комнаты — подоконная часть (`win`, на плане светлая), прочие (в том числе ограждение балкона) — стена
-    const wins=(p.openings||[]).map((o,i)=>({o, key:o&&typeof o.key==='string'?o.key:'s'+i})).filter(x=>x.o&&x.o.kind==='window'&&Array.isArray(x.o.c)&&!ulica.has(x.key));
+    const wins=(p.openings||[]).map((o,i)=>({o, key:o&&typeof o.key==='string'?o.key:'s'+i})).filter(x=>x.o&&x.o.kind==='window'&&Array.isArray(x.o.c));
     (p.walls||[]).forEach(b=>{ if(!b||b.z0!==0)return; (b.polys||[]).forEach(q=>{ if(!q||!(q.outer||[]).length)return;
       const win=b.z1<200&&wins.some(x=>trInPoly(x.o.c,q.outer)||trPolyDist(x.o.c,q.outer)<=30);   // по самой полосе, не по рамке: у балкона она Г-образная
       walls.push({win, rings:[q.outer].concat(q.holes||[]).map(k=>k.map(cv))}); }); });
@@ -2584,11 +2584,11 @@ function trFitLabel(B,L,r){
   return z&&z.fs<TR_FS_TINY?{fs:TR_FS_MIN, cx:r.x+r.w/2, cy:r.y+r.d/2, n:0}:z;
 }
 // TRLABEL END
-// Внутренняя «дверь» шире 1,2 м (/2): у распознавания рамка двери бывает вдвое шире настоящей (кухня–прихожая тура D — 160 см при двери
-// ~80 на чертеже; 184 см у ванной там, где на чертеже двери нет) — стену не стираем: проём стандартной ширины TR_DOOR_STD по центру, без
-// дуги (направление и сама дверь сомнительны). Наружная или «проход» — реальной ширины
+// Дверь остаётся дверью любой ширины, проход — проходом, дальний проём и окно у балкона не пропадают (владелец TG 8026, ❓147, 18.12):
+// «широкая дверь → проход / портал TR_DOOR_STD» и отбраковка «дальше TR_WALL_NEAR» убраны; ширину двери к стандарту подгоняет код
+// (`etazhi/podgonka_proemov.py`), здесь она как пришла в панели. Двустворчатая — шире TR_DOOR_MAX или с парой дуг
 // TROPEN START
-const TR_DOOR_MAX=120, TR_WALL_NEAR=45, TR_DOOR_STD=90, TR_OPEN_MIN=110, TR_LEAF_MAX=100;
+const TR_DOOR_MAX=120, TR_WALL_NEAR=45, TR_LEAF_MAX=100;
 function trPolyOf(r){ const b=r.bbox; return (r.contour||[]).length>=3?r.contour:[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.d],[b.x,b.y+b.d]]; }
 function trSegDist(p,a,b){ const dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy, t=L?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L)):0;
   return Math.hypot(p[0]-a[0]-t*dx, p[1]-a[1]-t*dy); }
@@ -2612,18 +2612,13 @@ function trVnutr(A,B){
 function trOpeningsOf(panel,rs,noSwing){
   const R=rs.map(r=>({r, P:trPolyOf(r), a:+r.areaM2||(r.bbox.w*r.bbox.d/1e4)})), out=[];
   (panel.openings||[]).forEach((o,i)=>{
-    const c=o&&o.c; let w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
+    const c=o&&o.c, w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
     const key=typeof o.key==='string'?o.key:'s'+i;   // ключ проёма для правки агентом (сборка с правками даёт свой, T-20261110-39)
-    // T-20261112-51/2 (владелец TG 870: «всё ровно как у застройщика»): внутренняя «дверь» без дуги/полотна на листе (`arc:false`)
-    // шире TR_OPEN_MIN — открытый проход: граница комнат не рисуется на всю ширину (как у застройщика); узкая без дуги — дверь, как
-    // раньше (`trial_room.py:_place_opening`, `trial-room.json:inner_open_min_cm` — то же правило); TR_DOOR_STD — только без факта
-    const inner=o.kind==='door'&&!o.exterior, open=inner&&o.arc===false&&w>TR_OPEN_MIN;
-    const wide=inner&&typeof o.arc!=='boolean'&&w>TR_DOOR_MAX; if(wide)w=TR_DOOR_STD;
     // стена — ближайшее ребро контура, достаточно длинное для проёма (короткий скос угла направление не задаёт)
     let best=null;
     R.forEach(x=>{const P=x.P; for(let i=0;i<P.length;i++){const a=P[i], b=P[(i+1)%P.length], d=trSegDist(c,a,b), L=Math.hypot(b[0]-a[0],b[1]-a[1]);
       if(L>=Math.min(w*0.5,60)&&(!best||d<best.d))best={d, a, u:[(b[0]-a[0])/L,(b[1]-a[1])/L], x};}});
-    if(!best||best.d>TR_WALL_NEAR)return;
+    if(!best)return;                                  // дальний проём не пропадает (TG 8026): стена — ближайшая, какой бы далёкой ни была
     const u=best.u, n=[-u[1],u[0]], pr=(c[0]-best.a[0])*u[0]+(c[1]-best.a[1])*u[1];
     const q=[best.a[0]+u[0]*pr, best.a[1]+u[1]*pr];   // центр проёма — на линии стены (у распознавания он бывает на 20–30 см в комнате)
     const at=s=>{const p=[q[0]+n[0]*s, q[1]+n[1]*s], h=R.filter(x=>trInPoly(p,x.P)).sort((x,y)=>x.a-y.a); return h[0]||null;};
@@ -2647,9 +2642,7 @@ function trOpeningsOf(panel,rs,noSwing){
     // между контурами (у распознавания 10–40 см) закрашена стеной, и разрыв в ней лёг бы белой полосой посреди стены
     const clear=sg=>[10,20,30,40,50].every(s=>{const p=[q[0]+n[0]*s*sg, q[1]+n[1]*s*sg]; return !R.some(x=>trInPoly(p,x.P));});
     const ext=side[0]&&!side[1]&&clear(-1)?[-n[0],-n[1]]:side[1]&&!side[0]&&clear(1)?[n[0],n[1]]:null;
-    if(o.kind==='window'&&(side[0]||side[1])&&side.filter(Boolean).every(x=>(x.r.flags||[]).includes('outdoor'))){   // К2: ограждение балкона — стена, не окно
-      out.push({kind:'window', pts:[e1,e2], more, main, t, key, ext, na_ulice:true}); return;}
-    if(o.kind!=='door'||open||wide||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext, inner:!!(side[0]&&side[1])&&!side.some(x=>(x.r.flags||[]).includes('outdoor'))}); return;}
+    if(o.kind!=='door'||!(side[0]||side[1])){out.push({kind:o.kind==='window'?'window':'gap', pts:[e1,e2], more, main, t, key, ext, inner:!!(side[0]&&side[1])&&!side.some(x=>(x.r.flags||[]).includes('outdoor'))}); return;}
     const pref=x=>!x?-1:(x.r.kind!=='hall'&&x.a>=1.5?2:1);
     const k=pref(side[0])!==pref(side[1])?(pref(side[0])>pref(side[1])?0:1):((side[0]?side[0].a:0)>=(side[1]?side[1].a:0)?0:1);
     // СТОРОНА С ЛИСТА ГЛАВНЕЕ ПРАВИЛА (T-20261202-1, ц5): итог несёт `swing {n, h?}` — единичный вектор створки и петлю (см панели, как у `c`);
@@ -3637,7 +3630,7 @@ function troInit(){
   troPanels().forEach(p=>(p.openings||[]).forEach((o,i)=>{
     const c=o&&o.c, w=+(o&&o.widthCm); if(!Array.isArray(c)||!(w>0)||!/^(door|window|opening)$/.test(o.kind))return;
     const key=typeof o.key==='string'?o.key:'s'+i, e=troEdge(p,c,Math.min(w*0.5,60));
-    if(!e||e.d>TR_WALL_NEAR)return;                                       // на плане не нарисован — и править нечего
+    if(!e)return;                                                         // на плане не нарисован — и править нечего
     TRO.ops[p.id+'|'+key]={panel:p.id, key, kind:o.kind, w, edge:e, t:e.s, c0:[+c[0],+c[1]], exterior:!!o.exterior, src:true, draft:!!o.draft, removed:false, touched:false, w0:w, arc:o.arc, swing:o.swing, leaves:o.leaves};   // swing/leaves — сторона и число створок с листа: без них створка рисуется по запасному правилу (Z58)
   }));
 }
@@ -7015,7 +7008,6 @@ function flatPlan(){
   });
   OPS.forEach(o=>{                                   // проба: проёмы распознавания по направлению стены (`trOpeningsOf`)
     if(TRO_ON&&o.panel+'|'+o.key===TRO.sel)return;   // выбранный агентом — поверх плана (`troOverlay`)
-    if(o.na_ulice)return;                        // К2: «окно» в ограждении балкона — остаётся стеной всегда (стены из ответа, из контуров, после удаления и слияния комнат)
     const [a,b]=o.pts;
     const GAP=o.kind==='gap'&&o.inner?'#FBFAF7':'#fff';   // снятая стена/проём между двумя комнатами: пол сплошной — цветом заливки комнат, не белой полосой («шрам», TG 7344)
     let GT=o.t, A=a, B=b;   // полоса стены может быть толще линии проёма (косая 20 см): закрашиваем по её фактической толщине, иначе остаются тёмные края

@@ -52,15 +52,18 @@ check(abs(o['d1']['width'] / s - 0.9) < 1e-9 and abs(o['d2']['width'] / s - 0.8)
 for w, ожид in ((0.75, 0.8), (0.65, 0.7), (0.67, 0.7), (0.71, 0.7), (0.79, 0.8), (0.85, 0.9), (0.86, 0.9), (0.95, 0.9), (1.0, 0.9)):
     _, _q, oo, s, _n = run([dict(mezh, id='dd', width=w)])
     check(abs(oo['dd']['width'] - ожид) < 1e-9, 'дверь %.2f → %.1f (ровно посередине 0,75 — вверх, до 0,8)' % (w, ожид))
-for w in (0.5, 0.59, 1.01, 1.1):
+for w, ожид in ((0.5, 0.7), (0.59, 0.7), (1.01, 0.9), (1.1, 1.2), (1.5, 1.2), (1.6, 1.2), (2.0, 1.2)):
     _, _q, oo, s, _n = run([dict(mezh, id='dd', width=w)])
-    check(oo['dd']['width'] == w, 'дверь %.2f уже 0,6 или шире 1,0 — как дала нейросеть' % w)
+    check(abs(oo['dd']['width'] - ожид) < 1e-9, 'дверь %.2f → %.1f ВСЕГДА к ближайшей стандартной (двери 1,6 м не бывает; владелец TG 8026)' % (w, ожид))
 for w, ожид in ((0.83, 0.9), (0.98, 0.9), (0.95, 0.9)):
     _, _q, oo, s, _n = run([dict(vhod, id='d_entrance', width=w)])
     check(abs(oo['d_entrance']['width'] - ожид) < 1e-9, 'входная %.2f → 0,9 (в пределах 10 см)' % w)
-for w in (0.68, 0.79, 0.5):
+for w, ожид in ((0.68, 0.9), (0.79, 0.9), (0.5, 0.9), (1.3, 1.2), (1.6, 1.2)):
     _, _q, oo, s, _n = run([dict(vhod, id='d_entrance', width=w)])
-    check(oo['d_entrance']['width'] == w, 'входная %.2f дальше 10 см от 0,9 — не трогаем (не 0,8 и не 0,7)' % w)
+    check(abs(oo['d_entrance']['width'] - ожид) < 1e-9, 'входная %.2f → %.1f (ближайшая из 0,9/1,2, без допуска; не 0,8 и не 0,7)' % (w, ожид))
+_, _q, ow, s, _n = run([dict(okno, id='w5', width=2.1), dict(okno, id='w6', width=2.0, offset=0.0), dict(okno, id='w7', width=2.4, offset=0.0)])
+check(ow['w5']['width'] == 2.1 and ow['w6']['width'] == 2.0 and ow['w7']['width'] == 2.4 and 'src' not in ow['w5'],
+      'окна от 2,0 м не трогаем (ADR-0569: 2,0 / 2,1 / 2,4 как дала нейросеть)')
 check(abs(o['w1']['width'] / s - 1.5) < 1e-9, 'окно 1,43 → ближайшее из ряда 1,5 (разница 7 см ≤ 10)')
 for i in ('d1', 'd2', 'd3', 'w1'):
     c0 = next(x for x in p['levels'][0]['openings'] if x['id'] == i)
@@ -72,11 +75,11 @@ check(o2['w2']['width'] == 1.2 and 'src' not in o2['w2'] and q2 is not None, 'о
 _, _q, o3, s, _n = run([dict(okno, id='w3', width=1.65)])
 check(o3['w3']['width'] == 1.65 and 'src' not in o3['w3'], 'окно 1,65: до 1,5 и до 1,8 — по 15 см, вне допуска 10 → как дала нейросеть')
 _, _q, o4, s, _n = run([dict(mezh, id='d4', width=1.5)])
-check(o4['d4']['width'] == 1.5, 'двустворчатая (1,5 м) не тронута')
+check(abs(o4['d4']['width'] - 1.2) < 1e-9 and o4['d4']['src'] == PG.SRC, 'дверь 1,5 м → 1,2 (двери 1,5 не бывает), помечена')
 _, _q, o5, s, _n = run([dict(mezh, id='p1', type='passage', width=1.1)])
 check(o5['p1']['width'] == 1.1, 'проход не тронут')
 _, _q, o6, s, _n = run([dict(mezh, id='d5', width=0.5)])
-check(o6['d5']['width'] == 0.5, 'узкая дверь 0,5 (уже 0,6) не тронута')
+check(abs(o6['d5']['width'] - 0.7) < 1e-9, 'узкая дверь 0,5 → 0,7')
 
 # не влезает: окно у самого угла (ширина вырастет до 1,5, а до конца стены 0,05 м), и дверь вплотную к соседней
 tight = {'id': 'w4', 'type': 'window', 'wall': 'w_top', 'offset': 0.0, 'width': 1.43}
@@ -125,7 +128,7 @@ FIX = Path(__file__).resolve().parents[1] / 'fixtures' / 'proemy-z72'
 OJIDAEM = {
     'z47-001': {'d_entrance': 90, 'd_store': 70, 'd_bath': 65, 'd_living': 80, 'd_kitchen': 80, 'd_balc': 70},
     'z47-040': {'d_entrance': 90, 'p_bed': 95, 'd_closet': 80, 'd_bath': 80, 'd_r7': 80, 'p_r6': 88, 'd_r5': 90, 'd_bal': 70},
-    'z47-077': {'d_entrance': 68, 'd_4_5': 70, 'd_5_1': 70, 'd_3_1': 80, 'd_1_2': 70},
+    'z47-077': {'d_entrance': 90, 'd_4_5': 70, 'd_5_1': 70, 'd_3_1': 80, 'd_1_2': 70},
     'try-220229': {'d_entrance': 90, 'd_bath': 80, 'd_loggia': 80},
     'try-220232': {'d_entrance': 90, 'd_bal': 70, 'd_kitchen': 80, 'd_bath': 80, 'd_bed1': 80, 'd_bed2': 80},
 }

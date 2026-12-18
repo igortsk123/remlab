@@ -487,7 +487,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
+             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -580,12 +580,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     stats['povtory'].append({'room': rid, 'type': tip, 'sid': prod['sid'], 'pochemu': povtor})
                     print(f'opus_mebel: повтор «{tip}» {prod["sid"]} в комнате {rid} ({povtor}) — стоит и в другой комнате', flush=True)
                 mesh = prod is not None and not flat
-                if not mesh and not flat and tip not in kodom:      # не «брусок её размера»: кровать без модели выглядела бы дубовой тумбой
-                    if it.get('dekor'):                       # кашпо кодом без модели — молча не ставим, в учёт ответа нейросети оно не входит
-                        continue
-                    stats['net_modeli'][tip] = stats['net_modeli'].get(tip, 0) + 1
-                    print(f'opus_mebel: нет модели вида «{tip}» ({why}), комната {rid} — не ставим', flush=True)
+                if not mesh and not flat and it.get('dekor'):      # кашпо кодом без модели — не ставим: в учёт ответа нейросети оно не входит
                     continue
+                if not mesh and not flat and tip not in kodom:    # владелец TG 8026: предмет ответа без модели в каталоге — брусок его места с пометкой «пока без модели», не снимаем
+                    stats['zaglushki'][tip] = stats['zaglushki'].get(tip, 0) + 1
+                    print(f'opus_mebel: нет модели вида «{tip}» ({why}), комната {rid} — брусок места с пометкой', flush=True)
                 if flat and prod:                     # плита каталожного размера вдоль длинной стороны места (центр и поворот — ответа)
                     long_, short_ = max(prod['w'], prod['d']), min(prod['w'], prod['d'])
                     stats['ploskie_otlichie'].append(round(max(abs(max(w, d) - long_) / max(w, d), abs(min(w, d) - short_) / min(w, d)), 3))
@@ -718,7 +717,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     if ctx is not None:                                   # ленты замен и кружки цвета — как у сборщика старого пути и перевыпуска (`lenty_tura`)
         stats.update(lenty_tura(data, goods, ctx))
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] - stats.get('dekor_predmetov', 0) + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] - stats.get('dekor_predmetov', 0) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
     return stats
 
 

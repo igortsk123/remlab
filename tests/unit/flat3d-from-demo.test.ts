@@ -66,10 +66,15 @@ describe("мост витрина → конфигуратор", () => {
     expect(opt.asset.kind === "kit" && opt.asset.kit).toBe("box");
   });
 
-  it("opus_box вида не из списка (кровать, диван, шкаф) — не ставится вовсе", () => {
+  it("opus_box вида не из списка (кровать, диван, шкаф) — ставится серым бруском на своём месте, не снимается (владелец TG 8026, ❓146)", () => {
     const items = ["кровать", "диван 2", "шкаф", "ванна"].map((role, i) => ({ role, x: 40 + i * 60, y: 100, rot: 0, w: 60, d: 60, h: 60, strategy: "opus_box", sku: { name: role } }));
     const r = fromDemoVariant({ ...data, variants: [{ ...data.variants[0]!, id: "opus-r1", items, decor: [] }] }, "opus-r1", CTX)!;
-    expect(r.apartment.slots.filter((s) => s.kind === "furniture").map((s) => s.id)).toEqual(["ванна#0"]);
+    const furniture = r.apartment.slots.filter((s) => s.kind === "furniture");
+    expect(furniture.map((s) => s.id)).toEqual(["кровать#0", "диван 2#0", "шкаф#0", "ванна#0"]);
+    for (const s of furniture) {
+      const opt = r.catalogue.options.find((o) => o.id === `opt:${s.id}`)!;
+      expect(opt.asset.kind === "kit" && opt.asset.kit).toBe("box");
+    }
   });
 
   it("сохраняет координаты и поворот как есть — конвенции совпадают", () => {

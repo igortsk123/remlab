@@ -914,7 +914,7 @@ export class FlatViewer {
     } else if (spec.kind === "box") {
       const boxRoom = findRoom(this.apartment, spec.roomId);
       group = buildFixture(this.kitCtx, { role: spec.features[0] ?? "", widthCm: p.wCm, depthCm: p.dCm, heightCm: p.hCm,
-        windowBehind: boxRoom ? windowBehind(boxRoom, p) : false }) ?? new THREE.Group();          // вида нет в списке — не ставим
+        windowBehind: boxRoom ? windowBehind(boxRoom, p) : false });
     } else if (spec.kind === "tv") {
       group = buildTv(this.kitCtx, { widthCm: p.wCm, heightCm: p.hCm, depthCm: p.dCm, hung: spec.hung });
     } else if (spec.kind === "wall-plane") {

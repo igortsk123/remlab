@@ -614,15 +614,18 @@ def test_poly_openings_sit_on_their_edges_with_edge_number_and_offset():
 
 
 def test_poly_open_passage_stays_portal_with_lintel_on_every_edge():
-    """П. 9.11 «в»: широкий внутренний проход без дуги на ребре контура — портал с перемычкой (`kind=opening`, без `open`/`junction`):
-    стоек угла и заглушки у косого ребра нет, вырез до потолка открыл бы небо клином (класс TG 855)."""
+    """П. 9.11 «в»: проход нейросети (`opening`) на ребре контура — портал с перемычкой (`kind=opening`, без `open`/`junction`):
+    стоек угла и заглушки у косого ребра нет, вырез до потолка открыл бы небо клином (класс TG 855). Широкая «дверь» проходом не
+    становится (владелец TG 8026): остаётся дверью."""
     cfg = TR.rules()
     fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
     ring = TR.poly_ring(fr, cfg)
-    wide = {'kind': 'door', 'widthCm': 130, 'c': (525, 425), 'exterior': False, 'arc': False, '_idx': 4}
+    wide = {'kind': 'opening', 'widthCm': 130, 'c': (525, 425), 'exterior': False, '_idx': 4}
     ops, dropped = TR.poly_openings(fr, ring, [wide], cfg)
     assert not dropped and len(ops) == 1
     assert ops[0]['kind'] == 'opening' and 'open' not in ops[0] and 'junction' not in ops[0]
+    ops, dropped = TR.poly_openings(fr, ring, [dict(wide, kind='door', arc=False)], cfg)
+    assert not dropped and ops[0]['kind'] == 'door'
 
 
 def test_poly_opening_at_corner_slides_along_edge_not_dropped():
@@ -717,7 +720,7 @@ def test_double_door_only_strictly_wider_than_rule():
 def test_door_with_two_arcs_is_double_at_any_width():
     """T-20261112-48: на листе у наружной двери пара дуг (разбор пишет `leaves: 2`) — две створки и при ширине до порога
     (французская 110–120 см), в том числе в комнату вне контура дома (оранжерея iT0X: в туре дверь внутренняя). Без признака —
-    как было; широкая внутренняя (T-41) — портал и с признаком."""
+    как было; широкая внутренняя остаётся дверью (портал T-41 убран, TG 8026)."""
     from shapely.geometry import Polygon
     cfg = TR.rules()
     P = Polygon([(0, 0), (400, 0), (400, 300), (0, 300)])
@@ -728,99 +731,56 @@ def test_door_with_two_arcs_is_double_at_any_width():
     assert placed(115, leaves=2)['leaf'] == 57.5 and placed(119.2, ext=False, leaves=2)['leaf'] == 59.6
     cap = cfg['door_leaf_max_cm']
     assert placed(115)['leaf'] == min(115, cap) and placed(115, ext=False)['leaf'] == min(115, cap)
-    assert placed(156.8, ext=False, leaves=2)['kind'] == 'opening'
+    assert placed(156.8, ext=False, leaves=2)['kind'] == 'door'                      # широкая внутренняя — дверь (TG 8026)
 
 
-def test_wide_inner_door_is_portal_like_on_plan():
-    """T-20261112-41 (владелец TG 1781, «Этажи»: проход коридор → кухня-гостиная распознан «дверью» 157 см — в 3D стала двустворчатой,
-    на плане её нет). Внутренняя «дверь» строго шире `wide_inner_door_cm` — портал без полотна шириной `wide_inner_gap_cm` по центру,
-    как её рисует план (`index.html:TR_DOOR_MAX`/`TR_DOOR_STD`); наружная и на пороге — дверь как была."""
+def test_wide_inner_door_stays_door():
+    """Владелец TG 8026 (❓147, 18.12): «широкая дверь → проход» убрана — дверь любой ширины остаётся дверью той же ширины (к стандарту
+    её подгоняет `etazhi/podgonka_proemov.py`); прежний портал T-20261112-41 и «проход без дуги» T-51/2 не строятся."""
     from shapely.geometry import Polygon
     cfg = TR.rules()
-    lim, gap = cfg['wide_inner_door_cm'], cfg['wide_inner_gap_cm']
     P = Polygon([(0, 0), (400, 0), (400, 300), (0, 300)])
 
-    def placed(w, ext=False):
-        return TR._place_opening(P, {'kind': 'door', 'c': (200, 0), 'widthCm': w, '_idx': 0, 'exterior': ext}, lambda p: p, cfg)
-    o = placed(156.8)
-    assert (o['kind'], o['w'], o['c'], o.get('wide_door')) == ('opening', gap, (200, 0), True) and 'leaf' not in o
-    assert placed(lim)['kind'] == 'door' and placed(156.8, ext=True)['kind'] == 'door'
-    # в расстановке — резерв прохода без дуги, а сверке готовой коробки — метка `_wide`
-    cand = {'openings': [{'o': o, 'wall': 'south', 'offset_cm': 155, 'width_cm': gap}], 'residues': []}
-    assert TR.solver_openings(cand, cfg) == [{'wall': 'south', 'offset_cm': 155, 'width_cm': gap, 'kind': 'door', 'swing_cm': 0,
-                                              '_wide': True}]
+    def placed(w, ext=False, **kw):
+        return TR._place_opening(P, {'kind': 'door', 'c': (200, 0), 'widthCm': w, '_idx': 0, 'exterior': ext, **kw}, lambda p: p, cfg)
+    for kw in ({}, {'arc': False}, {'arc': True}):
+        o = placed(156.8, **kw)
+        assert (o['kind'], o['w'], o['c']) == ('door', 156.8, (200, 0)) and 'leaf' in o and 'open' not in o and 'wide_door' not in o
+    assert placed(156.8, ext=True)['kind'] == 'door'
+    assert placed(80, arc=False)['kind'] == 'door'
+    assert 'wide_inner_door_cm' not in cfg and 'inner_open_min_cm' not in cfg
 
 
-def test_wide_door_of_tail_is_portal_with_passage_behind():
-    """T-20261112-41: широкая внутренняя «дверь» хвоста Г-комнаты — в пристройке проход без полотна, а не двустворчатая дверь; за ним —
-    кусок прохода (`portal_stubs`), стыки ядра с пристройкой помечены `junction` (без перемычки)."""
+def test_wide_door_of_tail_stays_door():
+    """Широкая внутренняя «дверь» хвоста Г-комнаты остаётся дверью в пристройке: ни портала, ни куска прохода за ним (TG 8026)."""
     cfg = TR.rules()
     ad = TR.adapt(result([room('r1', 'living', L_ROOM)], [op('window', (300, 0), 150, True), op('door', (0, 525), 157)]))
     c = ad['candidates'][0]
     (a,) = TR.annexes(c, ad['ops'], cfg)
-    assert [(o['kind'], o['wall']) for o in a['openings']] == [('opening', 'south'), ('opening', 'west')]
+    assert [(o['kind'], o['wall']) for o in a['openings']] == [('opening', 'south'), ('door', 'west')]
     side = a['openings'][1]
-    assert (side['offset_cm'], side['width_cm']) == (80, cfg['wide_inner_gap_cm']) and 'junction' not in side
-    assert not any(o['kind'] == 'door' for o in a['openings'])
+    assert side['width_cm'] == 157 and 'junction' not in side
+    assert TR.portal_stubs(600, 400, [], [a], cfg) == []
     core_ops = [{'kind': 'window', 'wall': 'south', 'offset_cm': 225, 'width_cm': 150},
                 {'kind': 'opening', 'wall': 'north', 'offset_cm': 0, 'width_cm': 250}]
     marked = TR.mark_junctions(core_ops, [a])
     assert marked[1]['junction'] is True and 'junction' not in marked[0] and 'junction' not in core_ops[1]
+    assert TR.portal_stubs(600, 400, marked, [a], cfg) == []
+
+
+def test_passage_of_tail_has_portal_stub_behind():
+    """Проход нейросети (`opening`) из хвоста Г-комнаты — портал без полотна реальной ширины, за ним — кусок прохода (`portal_stubs`)."""
+    cfg = TR.rules()
+    ad = TR.adapt(result([room('r1', 'living', L_ROOM)], [op('window', (300, 0), 150, True), op('opening', (0, 525), 90)]))
+    (a,) = TR.annexes(ad['candidates'][0], ad['ops'], cfg)
+    core_ops = [{'kind': 'window', 'wall': 'south', 'offset_cm': 225, 'width_cm': 150},
+                {'kind': 'opening', 'wall': 'north', 'offset_cm': 0, 'width_cm': 250}]
+    marked = TR.mark_junctions(core_ops, [a])
     (s,) = TR.portal_stubs(600, 400, marked, [a], cfg)
     depth, ext = cfg['portal_stub_depth_cm'], cfg['portal_stub_side_cm']
     assert s['stub'] and (s['x'], s['w']) == (-depth, depth)          # за западной стеной хвоста, вглубь от неё
     assert (s['y'], s['d']) == (400 + 80 - ext, 90 + 2 * ext)
     assert s['openings'] == [{'kind': 'opening', 'wall': 'east', 'offset_cm': ext, 'width_cm': 90, 'junction': True}]
-
-
-def test_inner_boundary_follows_arc_on_sheet():
-    """T-20261112-51/2 (владелец TG 870, «Этажи»: «Д1 как у застройщика, всё ровно как у застройщика»). Внутренняя граница — как на листе:
-    без дуги/полотна (`arc: false` разбора) — открытый проход реальной ширины (`open`, ни стены, ни портала); с дугой — дверь с полотном
-    реальной ширины, шире `double_door_min_cm` — две створки; без факта (результат до T-51/2) и в сверке старых коробок (`legacy`) —
-    правило ширины T-41. Наружная дверь факт не читает. Проходом становится только разрыв строго шире `inner_open_min_cm` (план тура —
-    то же число `index.html:TR_OPEN_MIN`)."""
-    from shapely.geometry import Polygon
-    cfg = TR.rules()
-    P = Polygon([(0, 0), (400, 0), (400, 300), (0, 300)])
-
-    def placed(w, ext=False, legacy=False, **kw):
-        op_ = {'kind': 'door', 'c': (200, 0), 'widthCm': w, '_idx': 0, 'exterior': ext, **kw}
-        return TR._place_opening(P, op_, lambda p: p, cfg, legacy=legacy)
-    o = placed(156.8, arc=False)
-    assert (o['kind'], o['w'], o.get('open'), o.get('wide_door')) == ('opening', 156.8, True, None) and 'leaf' not in o
-    # узкая без дуги — дверь, как раньше: у узких «нет дуги» на регрессе чаще промах замера (FYyX en-suite 107 см с дугой у торца)
-    n = placed(80, arc=False)
-    assert (n['kind'], n['w'], n['leaf']) == ('door', 80, 80) and 'open' not in n
-    lim = cfg['inner_open_min_cm']
-    assert placed(lim, arc=False)['kind'] == 'door' and placed(lim + 0.5, arc=False)['kind'] == 'opening'   # порог — строго шире
-    assert placed(119.9, arc=False).get('open')                     # «Этажи»: коридор → прихожая на новом разборе 119,9 см
-    page = open(os.path.join(os.path.dirname(TR.__file__), 'flat215-demo', 'index.html'), encoding='utf-8').read()
-    assert f'TR_OPEN_MIN={lim:g}' in page.replace(' ', '')          # план тура рисует проход по тому же порогу
-    d = placed(156.8, arc=True)
-    assert (d['kind'], d['w'], d['leaf']) == ('door', 156.8, 78.4) and 'open' not in d             # с дугой — двустворчатая
-    assert placed(80, arc=True)['leaf'] == 80
-    assert placed(156.8)['w'] == cfg['wide_inner_gap_cm'] and placed(156.8)['wide_door']           # без факта — T-41
-    assert placed(156.8, arc=False, legacy=True)['w'] == cfg['wide_inner_gap_cm']
-    assert placed(156.8, ext=True, arc=False)['kind'] == 'door'
-    # расстановка — резерв прохода без дуги; страница пишет проход `open` (3D — без перемычки и наличника)
-    cand = {'openings': [{'o': o, 'wall': 'south', 'offset_cm': 121.6, 'width_cm': 156.8}], 'residues': []}
-    so = TR.solver_openings(cand, cfg)
-    assert so == [{'wall': 'south', 'offset_cm': 121.6, 'width_cm': 156.8, 'kind': 'door', 'swing_cm': 0, '_open': True}]
-    import trial_bundle as TB
-    assert TB._openings_for_page(so) == [{'wall': 'south', 'offset_cm': 121.6, 'width_cm': 156.8, 'kind': 'opening', 'open': True}]
-
-
-def test_open_passage_of_tail_has_real_width_and_passage_behind():
-    """T-20261112-51/2: проход без дуги из хвоста Г-комнаты («Этажи»: коридор → кухня-гостиная) — в пристройке проход реальной ширины
-    `open`, не стык; за ним — кусок прохода той же ширины."""
-    cfg = TR.rules()
-    door = dict(op('door', (0, 525), 157), arc=False)
-    ad = TR.adapt(result([room('r1', 'living', L_ROOM)], [op('window', (300, 0), 150, True), door]))
-    (a,) = TR.annexes(ad['candidates'][0], ad['ops'], cfg)
-    side = a['openings'][1]
-    assert (side['kind'], side['wall'], side['width_cm'], side.get('open')) == ('opening', 'west', 157, True) and 'junction' not in side
-    (s,) = TR.portal_stubs(600, 400, [], [a], cfg)
-    assert s['stub'] and s['openings'][0]['width_cm'] == 157
 
 
 def test_portal_stub_shrinks_instead_of_overlapping():

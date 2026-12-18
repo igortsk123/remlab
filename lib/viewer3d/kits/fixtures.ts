@@ -104,10 +104,16 @@ function table(g: THREE.Group, w: number, d: number, h: number): void {
   for (const x of [-w / 2 + 3, w / 2 - 3]) for (const z of [-d / 2 + 3, d / 2 - 3]) g.add(boxOn(4, h - 3, 4, x, 0, z, OAK));
 }
 
-/** Модель предмета по его виду. `null` — вида нет в списке (`data/flat3d/fixture-roles.json`): предмет не ставится. */
-export function buildFixture(ctx: KitCtx, p: FixtureSpec): THREE.Group | null {
+const PLACEHOLDER = new THREE.MeshStandardMaterial({ color: 0xc9c9c9, roughness: 0.9 });
+
+/** Модель предмета по его виду. Вида нет в списке (`data/flat3d/fixture-roles.json`) — серый брусок его места (владелец TG 8026: не снимать молча; «пока без модели» подписывает страница). */
+export function buildFixture(ctx: KitCtx, p: FixtureSpec): THREE.Group {
   const role = p.role.replace(/\s+\d+$/, "");
-  if (!isFixtureRole(role)) return null;
+  if (!isFixtureRole(role)) {
+    const g = new THREE.Group();
+    g.add(boxOn(p.widthCm, Math.max(1, p.heightCm), p.depthCm, 0, 0, 0, PLACEHOLDER));
+    return g;
+  }
   const { widthCm: w, depthCm: d } = p;
   const h = Math.max(1, p.heightCm);
   if (role === "кухня-ряд") {
