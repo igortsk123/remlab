@@ -6554,9 +6554,14 @@ function areaAt(svg,e){
   for(const n of document.elementsFromPoint(e.clientX,e.clientY)){const a=hit(n); if(a&&svg.contains(a))return a;}
   return null;
 }
+// Жест протяжки (ручка, стена, «+ Стена», рамка): click, который браузер шлёт в конце короткой протяжки (до ~15 px), подпись под пальцем не открывает.
+// Состояние общее для всех перерисовок: после сдвига стены план рисуется заново (новый svg), а click приходит уже в него.
+let AREA_GEST=null;
 function areaBind(svg){
   if(!areaOn())return;
-  const go=e=>{if(areaYield())return false; const t=areaAt(svg,e); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
+  const go=e=>{if(areaYield())return false; const g=AREA_GEST; AREA_GEST=null; if(e.type==='click'&&g&&g.t&&e.timeStamp-g.t<1500&&(g.drag||g.mv>6||!g.lab))return false; const t=areaAt(svg,e); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
+  svg.addEventListener('pointerdown',e=>{AREA_GEST={lab:!!areaAt(svg,e),x:e.clientX,y:e.clientY,t:0,mv:0,drag:false};},true);
+  svg.addEventListener('pointerup',e=>{const g=AREA_GEST; if(g){g.t=e.timeStamp; g.mv=Math.hypot(e.clientX-g.x,e.clientY-g.y); g.drag=typeof TRO!=='undefined'&&!!TRO.drag;}},true);
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
 }
