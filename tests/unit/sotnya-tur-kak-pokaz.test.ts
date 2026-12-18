@@ -80,12 +80,12 @@ describe("страница сотни: карточки с ссылкой пок
     const doc = { getElementById: (i: string) => nodes[i], createElement: mk };
     const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K }];
     const fetchOk = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ listy }) });
-    new Function("document", "fetch", "setInterval", host.match(/<script>([\s\S]*)<\/script>/)![1])(doc, fetchOk, (f: () => void) => { tick = f; });
+    new Function("document", "fetch", "setInterval", host.match(/<script>([\s\S]*)<\/script>/)![1]!)(doc, fetchOk, (f: () => void) => { tick = f; });
     expect(tick).toBeTypeOf("function");
     return Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve()).then(() => {
       expect(grid.hidden).toBe(false);
       expect(grid.cards).toHaveLength(2);
-      const [a1, a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string });
+      const [a1, a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string }) as [{ href: string; target: string }, { href: string; target: string }];
       expect(a1.href).toBe(`/try/${JOB}/tour?quiz=1`);
       expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=1`);
       expect(a1.target).toBe("_blank");
