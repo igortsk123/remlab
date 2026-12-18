@@ -120,6 +120,33 @@ def test_every_tour_of_a_pass_lands_in_permanent_journal(env):
     assert last['id'] == A and last['dry'] is True
 
 
+def _fon(cfg, jid, rooms):
+    d = cfg.base / jid / 'a1-1'
+    d.mkdir(parents=True)
+    vs = [{'id': f'{r}-x', 'room_id': r, 'items': [{'role': 'диван'}]} for r in rooms]
+    (d / 'bundle-2-v2-fon.json').write_text(json.dumps({'trial': {'job_id': jid}, 'variants': vs, 'rev': 'fon'}))
+
+
+def test_old_bundle_takes_fon_only_when_it_has_more_furnished_rooms(env, capsys, tmp_path):
+    """T-20261218-reissue-mebel: --old-bundle — прежняя версия из фон-бандла, если в нём комнат с мебелью больше, чем в живой; --jobs-file задаёт туры."""
+    p, cfg, cmd = env
+    p.tours[A] = {'version': 3, 'bundle': json.dumps({'trial': {'job_id': A}, 'variants': [{'id': 'l-x', 'room_id': 'living', 'items': [{'role': 'диван'}]}]})}
+    _fon(cfg, A, ['living', 'kitchen-1', 'hall-1'])
+    ids = tmp_path / 'ids.txt'
+    ids.write_text(f'# сотня\n{A}\n')
+    assert RS.main(['--jobs-file', str(ids), '--old-bundle', '--pause', '0.01'], cfg=cfg, cmd=cmd) == 0
+    pub = json.loads(p.tours[A]['bundle'])
+    assert {v['room_id'] for v in pub['variants']} == {'living', 'kitchen-1', 'hall-1'}
+    assert 'прежняя — фон-бандл' in capsys.readouterr().out
+    row = json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])
+    assert row['old_from'] == 'fon'
+    # фон не богаче живой — берётся живая, как всегда
+    p.tours[A] = {'version': 9, 'bundle': json.dumps({'trial': {'job_id': A}, 'variants': [{'id': f'{r}-x', 'room_id': r, 'items': [{'role': 'диван'}]} for r in ('living', 'kitchen-1', 'hall-1', 'b')]})}
+    assert RS.main(['--job', A, '--old-bundle'], cfg=cfg, cmd=cmd) == 0
+    assert len(json.loads(p.tours[A]['bundle'])['variants']) == 4
+    assert json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])['old_from'] == 'live'
+
+
 def test_busy_stale_and_dry_run_leave_tour_alone(env, capsys):
     p, cfg, cmd = env
     p.busy.add(A)
