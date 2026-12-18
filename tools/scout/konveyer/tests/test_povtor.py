@@ -451,6 +451,18 @@ def test_bolshe_tryoh_peredelok_ne_delaem(v_istorii):
     assert V.peredelok(d) == 2
 
 
+def test_stupeni_szhatiya_ne_peredelki_v_zhurnale_i_schete(monkeypatch):
+    """Проба Z32 (18.12): в паспорте 4 записи, из них 2 «ступень сжатия» (не переделка); по правилу «не больше 3» это вторая переделка, а не четвёртая."""
+    monkeypatch.setattr(R, '_papki_vseh_konvejerov', lambda: [])
+    stupen = {'prichina': 'ступень 1: текстуры 2048/q82, доля граней 1.0: влезло, ssim 0.9902'}
+    perechet = {'prichina': V.tekst_popytki('cvet', 'cvet', 'pereschet_chastej', 'o1', 0.0, 'проба'), 'parametry': {}}
+    zerno = {'prichina': V.tekst_popytki('cvet', 'cvet', 'zerno_tekstury', 'o2', 0.0, 'проба'), 'parametry': {}}
+    d = pasp('cvet', 'брак: цвет — часть вне мерки: Door')
+    d['popytki'] = [stupen, perechet, stupen, zerno]
+    assert V.peredelok(d) == 2
+    assert R.podpis_peredelki(d, len(d['popytki'])) == 'переделка 2 из 3 (запись 4 в паспорте)'
+
+
 def test_predel_peredelok_na_tovar_po_vsem_konvejeram(tmp_path, monkeypatch):
     """У товара паспорт в каждом конвейере; три переделки в СОСЕДНИХ папках запрещают четвёртую, копия той же попытки не удваивается."""
     zapis = lambda i, r='povtor_koda': {'prichina': V.tekst_popytki('cvet', 'cvet', r, f'o{i}', 0.0, 'проба'), 'parametry': {}}  # noqa: E731

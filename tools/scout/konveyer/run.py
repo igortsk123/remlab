@@ -802,6 +802,12 @@ def _net_v_poryadke(vernut_na: str, poryadok: list) -> str:
             f'запускать с shagi.json, где {vernut_na} есть; «не годен» не ставлю: переделку не пробовали')
 
 
+def podpis_peredelki(pas_d: dict, zapis: int) -> str:
+    """Строка журнала: номер записи в паспорте (в ней и ступени сжатия — не переделки) и сколько переделок по правилу «не больше 3» (владелец TG 3586)."""
+    sdelano = PV.peredelok(pas_d, *SCH.pasporta_tovara(str(pas_d.get('nomer') or ''), _papki_vseh_konvejerov()))
+    return f'переделка {sdelano} из {PV.MAX_PEREDELOK} (запись {zapis} в паспорте)'
+
+
 def reshenie_o_peredelke(pas: P.Pasport, kontekst: K.Kontekst, reshit, otkaz: dict | None = None, cfg: dict | None = None) -> tuple:
     """→ (решение | None, почему нет, окончательно). «Окончательно» False — переделку не пробовали (--suho, выключена, `ne_provereno` от повтора): товар не объявляется «не годен».
     `reshit(pasport, kontekst) -> Reshenie` (р.1, `povtor.py`): 'stop' → «не годен: …», 'ne_provereno' → «отказ без переделки», 'popytka' → шаг возврата `shag_vozvrata`
@@ -956,7 +962,7 @@ def _krugi_i_itog(sostoyaniya: list, nomera: list, kontekst: K.Kontekst, cfg: di
             pas.zapisat()
             st.tovar.fayly = pas.fayly()
             st.tovar.ubrano = pas.ubrannye()
-            log(f'   {K.korotkij_nomer(st.nomer)}: переделка {len(pas.d["popytki"])}: {r["kratko"] or r["prichina"]} (назад на {r["vernut_na"]})')
+            log(f'   {K.korotkij_nomer(st.nomer)}: {podpis_peredelki(pas.d, len(pas.d["popytki"]))}: {r["kratko"] or r["prichina"]} (назад на {r["vernut_na"]})')
             sleduyushchie.append(st)
         if not sleduyushchie:
             break
