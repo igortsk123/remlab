@@ -383,6 +383,7 @@ jobs:
       - run: python tools/floorplan/etazhi/tests/test_dveri_min.py   # помощники «вид двери» (вход / санузел / межкомнатная; dveri_min.py); правило «узкая дверь → минимум» убрано 17.12.2026
         if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/tests/test_podgonka_proemov.py   # подгонка проёмов к стандарту (podgonka_proemov.py; владелец TG 7427, ❓102)
+        if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_ramka.py   # сторож Этажей, подписи листа (T-171/ramka, ВКЛ по умолчанию): сетка 0–1000 → пиксели листа (kazan-14772418 y=706 ↔ 1320 px, spb-10228580 x=353 ↔ 174 px), «общая площадь — не комната» (spb-10228580: 26,24 при комнате 17,08), порог привязки долей листа, отказ с причиной; выключатели storozh_rules.json (labels_frame, labels_total_not_room) выкл = как было; герметично — подписи в tools/floorplan/etazhi/fixtures, модули чужих папок подменены (нужны opencv/numpy выше и shapely из requirements планировщика)
         if: matrix.shard == 6
       - run: python tools/floorplan/etazhi/test_ext.py && python tools/floorplan/etazhi/test_ext_live.py   # числа кругов 2б/2в сторожа Этажей считаются на листе (T-171/paket-ext, ext.py): перенос арифметики stolb2b_ext/stolb2c_ext, масштаб/ось Y/поворот, окна, отказы по настройкам vetka_fit, статусы; with_ext_live — вызов по выключателям (wide_line/pale_line/windows), «легло» + стены, «Ст» звонит — иначе числа не считаются; герметично (массивы в памяти, vetka_fit — заглушка; нужны numpy и cv2 выше)
@@ -745,6 +746,8 @@ jobs:
         run: python -m pytest tools/scout/tests/test_opus_mebel_tur.py -q -p no:cacheprovider  # тур этажей: мебель по ответу нейросети — место и размер как в ответе, модель или коробка, одна модель на вид без модели (T-20261208-41)
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_opus_dveri.py -q -p no:cacheprovider  # тур этажей: мебель не загораживает двери — зона (полоса 80 см + дуга створки), уменьшить → сдвинуть → убрать с записью, выключатель dveri_ne_zagorazhivat (ночь 09→10.12, Н5)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_opus_dekor.py -q -p no:cacheprovider  # тур этажей: декор кодом на типовых местах — люстра, лампа, картина, ваза, ковёр, кашпо, зеркало; выключатель и виды (R-TRY-DEKOR-KODOM, TG 7492/7493)
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_trial_walls.py -q -p no:cacheprovider  # толщина стен «как у нейросети» (А3, T-20261130-kosye-steny-3d, R-TRY-TOLSHCHINA-STEN): порядок источников толщины, грань на t/2, площадь = area_flag.net_detail, острый стык без шипа, концы не сошлись → запасной способ, ВЫКЛ — кадр как был, оси стен в результате переходника
       - if: matrix.part == 3

@@ -66,7 +66,7 @@ describe("полоса и метки «как на этажах»", () => {
     for (const m of ['data-tr-op="del"', "data-tr-add=\"${k}\"", 'data-tr-op="undo"', 'data-tr-op="redo"', 'data-tr-op="cancel"', 'data-tr-op="save"', "↶", "↷"]) expect(bar, m).toContain(m);
     expect(bar).toContain("TRO.hist.length?'':' disabled'");
     expect(bar).toContain("TRO.redo.length?'':' disabled'");
-    expect(bar).toContain("(op&&!op.removed)||pcs||troNwSel()?'':' disabled'");                             // «Удалить» — только когда что-то выбрано
+    expect(bar).toContain("(op&&!op.removed)||pcs||troNwSel()||(troRoomSel()&&!troRoomBlock(troRoomSel()))?'':' disabled'");                           // «Удалить» — только когда что-то выбрано
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
   });

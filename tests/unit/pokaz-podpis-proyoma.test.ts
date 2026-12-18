@@ -31,6 +31,6 @@ describe("подпись ширины проёма у проёма (Z39)", () =>
     expect(p).toContain("trKakEtazhi()?'':troInfo(op)");
     expect(p).not.toContain("trKakEtazhi()&&!TRO.drag?'':troInfo(op)");                   // прежнее «в полосе внизу, пока тянут» убрано
     expect(p).toContain("TRO.drag&&TRO.err&&TRE_TXT[TRO.err]");                            // отказ «Дверь бывает от 45 до 160 см…» остаётся
-    expect(fn("troBarKak")).toContain("const st=op?`<b data-tr-op-info></b>`");            // полоса снизу у выбранного проёма — без текста
+    expect(fn("troBarKak")).toContain(":op?`<b data-tr-op-info></b>`:TRO.add");           // полоса снизу у выбранного проёма — без текста (перед ним теперь ветка выбранной комнаты, z64)
   });
 });

@@ -48,6 +48,7 @@
   "TRIAL_POOL_PCT_NA_CHTENIE": {"tip": "chislo", "min": 0.5, "pusto": 3, "chto": "% пятичасового окна учётки на одно чтение агентом — по нему считается, сколько чтений учётки ещё выдержат"},
   "TRIAL_READER": {"tip": "odno_iz", "znacheniya": ["legacy", "etazhi"], "pusto": "legacy", "chto": "какой путь читает план (код: иное — ValueError при старте)"},
   "TRIAL_SCENES_ROOT": {"tip": "put", "chto": "папка сцен тура"},
+  "TRIAL_TREVOGA_FILE": {"tip": "put", "chto": "журнал тревог директору (сторож суточного потолка пишет сюда); пусто — ~/remlab-logs/trevogi-direktora.log"},
   "TRIAL_TOUR_WARM": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "платная машина фото тура: только 1 — вкл (инцидент 28.11)"},
   "TRIAL_WORKER_ID": {"tip": "tekst", "chto": "имя воркера"},
   "TRIAL_WORKER_TOKEN": {"tip": "sekret", "chto": "токен воркера — значение не печатается и не сверяется"},

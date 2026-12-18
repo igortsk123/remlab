@@ -87,6 +87,7 @@ BLENDER_READS = {
         ("images.load(os.path.join(a.scene_dir, bdv['tex'])", 'текстуры вида/окна → <job>/scene/tex/*', 'выгрузчик'),
         ("images.load(os.path.join(a.scene_dir, r['tex'])", 'текстуры ковров → <job>/scene/tex/*', 'выгрузчик'),
         ("np.load(os.path.join(a.scene_dir, o['file']))", 'геометрия предметов → <job>/scene/*.npz', 'выгрузчик'),
+        ("np.load(os.path.join(a.scene_dir, _o['file']))", 'геометрия предметов для следов мебели (furniture_obs) → <job>/scene/*.npz — те же файлы, что строкой выше', 'выгрузчик'),
         ("json.load(open(a.export", 'описание отделки → <job>/dump/scene-export.json', 'дампер (reads.json) + программа'),
         ("images.load(os.path.join(PUB, maps[key]", 'карты стен/пола/акцента → public/flat3d/materials/<карта>', 'актив комнаты material:<файл> + `check_blender_inputs` (maps ⊆ входа, тот же sha256)'),
         ("json.load(open(a.demo_nodes", 'узлы декора → <job>/dump/demo_nodes_uuids.json', 'дампер'),

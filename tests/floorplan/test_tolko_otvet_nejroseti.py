@@ -39,7 +39,7 @@ def otvet():
              w('bb', (0.5, 5.2), (3.5, 5.2)), w('bl', (0.5, 4), (0.5, 5.2)), w('br', (3.5, 4), (3.5, 5.2))]
     openings = [{'id': 'd_entrance', 'wall': 'r', 'type': 'door', 'offset': 1.0, 'width': 0.9, 'opens_to': 'left'},      # вход уже наружу: страховка TG 4267 (vhod_naruzhu) его не трогает
                 {'id': 'd1', 'wall': 'm', 'type': 'door', 'offset': 1.0, 'width': 0.6}, {'id': 'd2', 'wall': 'm', 'type': 'door', 'offset': 1.4, 'width': 0.6},
-                {'id': 'win1', 'wall': 't', 'type': 'window', 'offset': 1.0, 'width': 1.4}, {'id': 'win2', 'wall': 't', 'type': 'window', 'offset': 5.0, 'width': 1.48}]
+                {'id': 'win1', 'wall': 't', 'type': 'window', 'offset': 1.0, 'width': 1.35}, {'id': 'win2', 'wall': 't', 'type': 'window', 'offset': 5.0, 'width': 1.5}]   # ширины уже из ряда: подгонка проёмов (TG 7427, ВКЛ 17.12) их не трогает, остальное — как дала нейросеть
     rooms = [{'id': 'A', 'name': 'Спальня', 'polygon': sq(0, 0, 4, 4)}, {'id': 'C', 'name': 'Гостиная', 'polygon': sq(4, 0, 8, 4)},
              {'id': 'B', 'name': 'Балкон', 'polygon': sq(0.5, 4, 3.5, 5.2)}]
     return {'units': 'm', 'levels': [{'id': 'L0', 'walls': walls, 'openings': openings, 'rooms': rooms, 'height': 2.7,
@@ -172,7 +172,7 @@ def _otvet_s_dveryami():
     lv = p['levels'][0]
     w = lv['walls'][0]['id']
     lv['openings'] = [{'id': 'v1', 'wall': w, 'type': 'door', 'offset': 0.3, 'width': 0.9, 'opens_to': 'right', 'hinge': 'end'},
-                      {'id': 'v2', 'wall': w, 'type': 'door', 'offset': 1.5, 'width': 0.8}]
+                      {'id': 'v2', 'wall': w, 'type': 'door', 'offset': 1.5, 'width': 0.9}]   # 0,9 — стандарт входа на наружной стене: подгонка проёмов (TG 7427, ВКЛ 17.12) не трогает
     return p
 
 

@@ -13,7 +13,7 @@ function stand(o: Partial<Tro> = {}, opts: { trial?: boolean; modal?: boolean } 
   const log: string[] = [];
   const TRO: Tro = { on: true, sel: "k", ops: { k: {} }, wall: null, ask: false, ...o };
   const env = {
-    TRO, TRIAL: () => opts.trial !== false, flatPlan: () => log.push("flatPlan"), troPieceDelete: () => log.push("piece"), troNwSel: () => false, troNwDel: () => log.push("nw"), troDel: () => log.push("del"),
+    TRO, TRIAL: () => opts.trial !== false, flatPlan: () => log.push("flatPlan"), troPieceDelete: () => log.push("piece"), troNwSel: () => false, troRoomSel: () => null, troRoomBlock: () => false, troRoomDel: () => log.push("room"), troNwDel: () => log.push("nw"), troDel: () => log.push("del"),
     document: { querySelector: () => (opts.modal ? {} : null) },
   };
   const fn = new Function(...Object.keys(env), `${SRC}; return troKeyDel;`)(...Object.values(env)) as (e: unknown) => boolean;
