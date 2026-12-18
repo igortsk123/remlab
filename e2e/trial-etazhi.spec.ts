@@ -238,7 +238,7 @@ test("служебный режим не держит: кнопка на кар�
   const fin = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH,
     data: { ...lease, result: { ...res, scale: { ...(res.scale as object), status: "area", areaM2: 54.3, areaSrc: "both" }, etazhi: block("ready") }, spentUsd: 0.1 } });
   expect(fin.status(), await fin.text()).toBe(200);
-  expect(new URL((await nav).url()).pathname + new URL((await nav).url()).search).toBe(`/try/${id}/tour?lang=ru&k=${k}&vkladka=plan`);
+  expect(new URL((await nav).url()).pathname + new URL((await nav).url()).search).toBe(`/try/${id}/tour?lang=ru&k=${k}&vkladka=plan&staryj=1`);
   await expect(page.getByText("3D готово")).toHaveCount(0);                           // переход начался: экрана «готово» не было
 });
 
