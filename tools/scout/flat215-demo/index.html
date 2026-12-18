@@ -6306,6 +6306,7 @@ function areaParse(txt){ const n=parseFloat(String(txt==null?'':txt).replace(/\s
 function areaRoomsFor(panelRooms){ return (panelRooms||[]).map(r=>({id:r.id,area:r.areaM2,area_approx:areaIsApprox(r),area_by:r.area_by,contour:r.contour})); }
 function areaPanelRooms(){ const o=[]; ((((typeof D!=='undefined'&&D)||{}).trial||{}).panels||[]).forEach(p=>(p.rooms||[]).forEach(r=>o.push(r))); return o; }
 function areaOn(){ return areaRule('area_edit')&&areaPanelRooms().length>0; }
+const areaYield=()=>!!(typeof TRO!=='undefined'&&TRO.on&&troNwOn()&&(TRO.nwMode||TRO.nw));   // Z52: пока включена «Стена», нажатие у подписи площади — старт стены, а не правка числа
 function areaTxt(id,a){ const t=homeM2(a); return t&&areaApprox(id)?'~'+t:t; }   // площадь комнаты с «~», если метка «примерная»
 function areaApprox(id){ const r=areaPanelRooms().find(x=>x.id===id); if(r)return areaIsApprox(r); return areaIsApprox((((D&&D.apartment_rooms)||[]).find(x=>x.id===id))); }
 function areaSet(id,v,approx,by){      // площадь — в обе таблицы: панель (план) и реестр (карточки, подписи)
@@ -6526,7 +6527,7 @@ function areaAt(svg,e){
 }
 function areaBind(svg){
   if(!areaOn())return;
-  const go=e=>{const t=areaAt(svg,e); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
+  const go=e=>{if(areaYield())return false; const t=areaAt(svg,e); if(!t)return false; e.stopPropagation(); e.preventDefault(); areaEdit(t.getAttribute('data-area')||t.getAttribute('data-area-name')); return true;};
   svg.addEventListener('click',go,true);
   svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e);},true);
 }
@@ -6862,7 +6863,7 @@ function flatPlan(){
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);});   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);});   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
     troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
