@@ -89,10 +89,13 @@ def dozapis(db, vhod):
         klyuch = {}
         for k, line in enumerate(novye, strok0 + 1):
             ev = json.loads(line)
-            key = (ev['bot'], ev['id'])
             ref = f'D05/{k}@{b12}'
-            keep('D05', k, str(ev['id']), line)
-            stats['events_' + ev['t']] += 1
+            keep('D05', k, str(ev.get('id', ev.get('t', '?'))), line)   # каждая строка журнала — дословно, в т.ч. napom (поле ids, без id)
+            stats['events_' + str(ev.get('t'))] += 1
+            if ev.get('t') not in ('msg', 'tekst', 'zakryt') or 'id' not in ev:
+                stats['propushcheno_' + str(ev.get('t'))] += 1          # напоминания и прочее: только legacy (18.12 14:08 упал на napom)
+                continue
+            key = (ev['bot'], ev['id'])
             if ev['t'] == 'msg':
                 if key in est:
                     stats['msg_povtor'] += 1

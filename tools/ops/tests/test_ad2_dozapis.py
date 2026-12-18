@@ -72,3 +72,21 @@ def test_perepisannyj_zhurnal_otkaz(tmp_path):
         dz.dozapis(db, b)
     with s.tx(db, True) as c:
         assert s.sha('\n'.join(c.iterdump())) == do
+
+
+def test_napom_bez_id(tmp_path):
+    """18.12 14:08 обход упал: в журнале t=napom (поле ids, без id). Строка — в legacy, событие пропущено со счётом; импорт тоже не падает."""
+    db, b = dva_sreza(tmp_path)
+    with open(b / "journal.jsonl", "a", encoding="utf-8") as f:
+        f.write('00, "ts": "2026-12-17T22:05:00Z", "chat": "1", "user": "u", "tip": "text", "nachalo": "y"}\n')   # дописать недописанную
+        f.write(json.dumps({"t": "napom", "bot": "tg-remlab", "chat": "1", "ts": "2026-12-18T14:06:00Z", "ids": [7100, 7200]}) + "\n")
+    st, res = dz.dozapis(db, b)
+    assert res == "imported" and st["propushcheno_napom"] == 1 and st["events_napom"] == 1
+    assert dz.proverit(db, b) == []
+    with s.tx(db, True) as c:
+        assert c.execute("SELECT count(*) FROM legacy WHERE source=\"D05\" AND raw LIKE \"%napom%\"").fetchone() == (1,)
+    c2 = srez(tmp_path / 'c')                                                   # отдельный срез без повтора 6256 (импорт комплекта на повторе стоп)
+    with open(c2 / 'journal.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps({"t": "napom", "bot": "tg-remlab", "chat": "1", "ts": "2026-12-18T14:06:00Z", "ids": [6257]}) + "\n")
+    st2, res2 = imp.import_folder(tmp_path / "svezhaya.sqlite", c2)
+    assert res2 == "imported" and st2["events"]["napom"] == 1

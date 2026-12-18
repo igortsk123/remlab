@@ -97,9 +97,11 @@ def import_folder(path, vhod):
         ids = set(); msgs = {}; counts = collections.Counter(); closed = set()
         for i, line in lines(5):
             ev = json.loads(line); kind = ev['t']; counts[kind] += 1
-            k = (ev['bot'], ev['id'])
             ref = 'D05/' + str(i)
-            keep('D05', i, str(ev['id']), line)
+            keep('D05', i, str(ev.get('id', kind)), line)              # napom и прочие без id — только legacy (18.12 14:08)
+            if 'id' not in ev:
+                continue
+            k = (ev['bot'], ev['id'])
             if kind == 'msg':
                 mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), 1, ev['tip'], ref, ev['ts'])
                 msgs.setdefault(k, []).append(mid)
@@ -108,7 +110,7 @@ def import_folder(path, vhod):
         unresolved = 0
         for i, line in lines(5):
             ev = json.loads(line)
-            if ev['t'] == 'tekst':
+            if ev['t'] == 'tekst' and 'id' in ev:
                 targets = msgs.get((ev['bot'], ev['id']), [])
                 if len(targets) != 1: unresolved += 1; continue
                 ref = 'D05/' + str(i)
