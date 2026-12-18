@@ -104,10 +104,9 @@ def pdf_pages(pdf: Path, out: Path) -> tuple[list[Path], int]:
 def _open_image(path: Path):
     from PIL import Image
     import warnings
-    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter('ignore', Image.DecompressionBombWarning)   # порог — своей проверкой ниже
+            warnings.simplefilter('ignore', Image.DecompressionBombWarning)   # порог — своей проверкой ниже; глобальный Image.MAX_IMAGE_PIXELS не трогаем (утекал в другие тесты и код процесса)
             im = Image.open(path)
         w, h = im.size
         if w * h > MAX_PIXELS:
