@@ -1215,7 +1215,9 @@ jobs:
             echo "== $m --selftest"; python tools/scout/$m.py --selftest || exit 1
           done
       - if: matrix.part == 1
-        run: python tools/scout/tests/test_sanok_card_dims.py   # размеры Санок с карточки магазина (T-20261210-p-sanok): порядок осей у унитаза и раковины по физике и полям карточки, ванна без «глубины чаши» вместо высоты
+        run: python tools/scout/tests/test_page_alive_redirect.py   # проба страницы: редирект с карточки на каталог/главную = gone, Offer'ы страницы-списка — не наличие, OutOfStock = oos; 10 снятых 18.12 страниц divan.ru (Z60-NALICHIE, TG 7571/7657); чистый python, без сети и баз
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_sanok_card_dims.py  # размеры Санок с карточки магазина (T-20261210-p-sanok): порядок осей у унитаза и раковины по физике и полям карточки, ванна без «глубины чаши» вместо высоты
       - if: matrix.part == 1
         run: python tools/scout/tests/test_bath_catalog.py  # сантехника в каталоге (T-20261208-20, Санок): роль по разделу сайта и главному слову, размеры из названия/описания без выдумок; не в платные меши/обогащение и не в комплекты гостиной
       - if: matrix.part == 1

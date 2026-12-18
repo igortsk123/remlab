@@ -8,8 +8,10 @@
 ЧЕТЫРЕ ВЕРДИКТА, И ТОЛЬКО ОДИН ИЗ НИХ СНИМАЕТ ТОВАР МОЛЧА — НИКАКОЙ.
   alive   — есть положительное свидетельство продажи ЭТОГО товара;
   oos     — есть точное свидетельство, что он не продаётся (schema OutOfStock, qty=0);
-  gone    — страницы товара больше нет (404/410);
-  unknown — доказательств нет: антибот, капча, таймаут, редирект, 200 без сигнала.
+  gone    — страницы товара больше нет (404/410) или магазин увёл с карточки на каталог/главную
+            (редирект на предка пути или на страницу-список: 18.12 так divan.ru отдаёт снятые товары — «Распродажа мебели»);
+  unknown — доказательств нет: антибот, капча, таймаут, редирект на другую карточку, 200 без сигнала,
+            страница-список без редиректа (её Offer'ы — чужие товары, не свидетельство про эту карточку).
 `unknown` НИКОГДА не приговор (уроки 320/326: прежняя версия убила 119 живых товаров divan.ru
 по фразе «Нет в наличии» из ШАБЛОНА страницы). Снятие — с первого отказа (ADR-0148); защита —
 якорь домена и карантин магазина в `stock_check`, негатив только по текущей ссылке (Н1).
@@ -218,6 +220,46 @@ def inline_stock_state(body: str):
     return 'negative'
 
 
+_LISTING_TYPES = {'itemlist', 'collectionpage', 'aggregateoffer', 'offercatalog', 'searchresultspage'}
+_ROOT_TYPE_RE = re.compile(r'"@type"\s*:\s*\[?\s*"([A-Za-z]+)"')
+
+
+def _ldjson_root_types(body: str) -> set:
+    """Корневые @type каждого блока JSON-LD (и элементов @graph), строчными. Оборванный блок — по первому @type."""
+    out = set()
+    for m in _LDJSON_RE.finditer(body or ''):
+        raw = m.group(1).strip()
+        try:
+            data = json.loads(raw)
+        except Exception:  # noqa: BLE001 — чтение остановили на середине блока: берём первый @type
+            r = _ROOT_TYPE_RE.search(raw)
+            if r:
+                out.add(r.group(1).lower())
+            continue
+        for x in (data if isinstance(data, list) else [data]):
+            nodes = x.get('@graph') if isinstance(x, dict) and isinstance(x.get('@graph'), list) else [x]
+            for n in nodes:
+                t = n.get('@type') if isinstance(n, dict) else None
+                out.update(str(tt).lower() for tt in (t if isinstance(t, list) else [t]) if tt)
+    return out
+
+
+def is_listing_page(body: str) -> bool:
+    """Страница-список (каталог, распродажа, поиск), а не карточка: в JSON-LD список/витрина и нет Product на верхнем уровне.
+    Offer'ы такой страницы — чужих товаров: их InStock не свидетельство про нашу карточку."""
+    t = _ldjson_root_types(body)
+    return bool(t & _LISTING_TYPES) and 'product' not in t
+
+
+def _left_the_card(final_url: str, url: str, body: str) -> bool:
+    """Редирект увёл с карточки на каталог/главную: путь — корень или предок пути карточки, либо страница-список."""
+    fp = urllib.parse.urlsplit(final_url).path.rstrip('/')
+    op = urllib.parse.urlsplit(url).path.rstrip('/')
+    if fp == op:
+        return False
+    return fp == '' or op.startswith(fp + '/') or is_listing_page(body)
+
+
 def classify_full(shop: str, http_code, body: str = '', error: str = '', final_url: str = '',
                   url: str = '') -> dict:
     """→ {verdict, reason, response_kind, failure_kind, evidence_kind}. Единственное место, где
@@ -252,10 +294,16 @@ def classify_full(shop: str, http_code, body: str = '', error: str = '', final_u
         return out('unknown', f'http {http_code} (редирект без страницы)', 'redirect', 'redirected')
     if http_code != 200:
         return out('unknown', f'http {http_code}', 'http', 'http_error')
-    # Редирект со страницы товара на каталог/главную — товара нет, но доказательства слабее 404:
-    # магазины так маскируют и временные проблемы. Поэтому unknown, а не gone.
+    # Редирект с карточки на каталог/распродажу/главную — карточки больше нет (владелец 18.12.2026, Z60-NALICHIE:
+    # divan.ru так отправляет снятые товары на /category/rasprodaza-mebeli). Страница-список опознаётся
+    # по JSON-LD (список без Product) или по пути (корень/предок пути карточки); иная страница — unknown, как раньше.
     if final_url and url and url_key(final_url) != url_key(url):
+        if _left_the_card(final_url, url, body):
+            return out('gone', 'редирект с карточки на каталог/главную', 'redirect', None, 'redirect_gone')
         return out('unknown', 'редирект на другую страницу', 'redirect', 'redirected')
+    # Страница-список без редиректа: Offer'ы в ней чужие, по ним карточку не судим (в schema_state их брали регуляркой по всему телу).
+    if is_listing_page(body):
+        return out('unknown', 'страница-список, не карточка', 'http', 'no_signal')
     if c['evidence'] == 'series':
         return out('unknown', 'страница серии не доказывает вариант', 'http', 'no_signal')
     if 'schema' in c['signals']:

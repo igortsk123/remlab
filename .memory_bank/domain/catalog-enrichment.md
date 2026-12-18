@@ -382,7 +382,10 @@ credit_balance_exhausted), 3 Traceback подряд = алерт+выход, г�
 `in_stock` = `shop_status.program_state<>'retired'` И (по ТЕКУЩЕЙ ссылке: страница `product_page_status.state='alive'` → да; `gone`/`oos` → нет;
 страница не проверена — запасной источник: статус `active` из фида, `product_enrichment.status`, нет строки — `products.status`) —
 **страница товара главнее фида** (владелец 18.12.2026, TG 7571, Z60-NALICHIE: товар убран из фида, а страница жива — в наличии;
-`stock_truth.py:WANT_SQL`/`DERIVED_SQL`; `TRUTH_SQL` в коде осталась, но не используется). Материализует **только**
+`stock_truth.py:WANT_SQL`/`DERIVED_SQL`; `TRUTH_SQL` в коде осталась, но не используется). «Страница жива» верна лишь при честной пробе
+(`page_alive.py`, 18.12: 10 из 10 «вернувшихся» divan.ru не продавались — магазин уводит снятые товары редиректом на `/category/rasprodaza-mebeli`,
+а Offer'ы InStock там — чужие): редирект с карточки на предка пути/главную/страницу-список = `gone`, страница-список без редиректа = `unknown`,
+редирект на другую карточку = `unknown`; тест `tools/scout/tests/test_page_alive_redirect.py` на снятых страницах. Материализует **только**
 `stock_truth.reconcile()` (новым строкам `load3` при вставке ставит заглушку `'t'`, обновление `in_stock` не трогает, `reconcile`
 в конце того же прогона пересчитывает всё); прочие прямые записи `in_stock` сняты,
 `resurrect.py` удалён (воскрешение — обычный переход reducer'а по положительному свидетельству).
