@@ -159,14 +159,14 @@ def group_ratio(group: list, sup: dict, r: dict) -> float:
 
 
 def fits(group: list, sup: dict, ceiling: float, r: dict) -> bool:
-    """ЕДИНСТВЕННОЕ условие «группа картин (строки с габаритом Ш×В) подходит опоре»: доля ширины в коридоре `share_range` и высота под
-    потолок. Его берут и подбор (`pick`), и пересчёт после подмены опоры (`refit`)."""
-    lo, hi = r['share_range']
-    return bool(group) and lo <= group_ratio(group, sup, r) <= hi and max(float(p['h']) for p in group) <= headroom(sup, ceiling, r)
+    """ЕДИНСТВЕННОЕ условие «сцена повесит группу картин (строки с габаритом Ш×В) над опорой»: доля ширины не выше верха `share_range`
+    (как `wall-art.ts:hangOver`, нижнюю границу сцена не проверяет) и высота под потолок. Его берут подбор (`pick`) и пересчёт (`refit`)."""
+    return bool(group) and group_ratio(group, sup, r) <= r['share_range'][1] and max(float(p['h']) for p in group) <= headroom(sup, ceiling, r)
 
 
 def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = None) -> list:
-    """1–2 картины к опоре из групп, что проходят `fits`: ширина группы / ширина опоры ближе всего к `share`. → [] — нет."""
+    """1–2 картины к опоре из групп, что проходят `fits` (сцена повесит) и не уже нижней границы `share_range` (выбор сборки: картина не
+    должна теряться на стене — это предпочтение подбора, не условие «повесит»); ближе всего к `share`. → [] — нет."""
     used = used or set()
     ok = [p for p in cands if p.get('w') and p.get('h')]
     best = None
@@ -174,7 +174,7 @@ def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = Non
     if int(r.get('max_count') or 1) >= 2:
         groups += [[p, q] for i, p in enumerate(ok) for q in ok[i + 1:] if _similar(p, q)]
     for g in groups:
-        if not fits(g, sup, ceiling, r):
+        if not fits(g, sup, ceiling, r) or group_ratio(g, sup, r) < r['share_range'][0]:
             continue
         score = (abs(group_ratio(g, sup, r) - float(r['share'])) + PAIR_PENALTY * (len(g) - 1) + USED_PENALTY * sum(p.get('sid') in used for p in g)
                  + SERIES_PENALTY * (len({series(p.get('name')) for p in g}) - 1))

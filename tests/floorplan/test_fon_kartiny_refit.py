@@ -45,9 +45,17 @@ def test_even_single_too_wide_goes_away():
     assert WA.refit(v, 270, R) == ['A1', 'A2'] and names(v) == []
 
 
-def test_single_too_narrow_for_huge_sofa_goes_away():
+def test_narrow_single_stays_scene_hangs_it_without_lower_bound():
     v = var(300, [art('A1', w=80)])
-    assert WA.refit(v, 270, R) == ['A1']                                                  # 80/300 = 27 % < 45 %
+    assert WA.refit(v, 270, R) == [] and names(v) == ['A1']                               # 80/300 = 27 % < 45 %: сцена нижнюю границу не проверяет
+
+
+def test_pick_keeps_lower_bound_as_preference_over_fits():
+    sup = {'role': 'диван', 'w': 300, 'd': 90, 'h': 90}
+    c = {'sid': 'a', 'name': 'Картина a', 'w': 80.0, 'h': 70.0}
+    assert WA.fits([c], sup, 270, R) and WA.pick([c], sup, 270, R) == []                 # повесит, но подбор такую не берёт
+    wide = {**c, 'sid': 'b', 'w': 150.0}
+    assert WA.pick([c, wide], sup, 270, R) == [wide]
 
 
 def test_tall_support_leaves_no_room_under_ceiling():
