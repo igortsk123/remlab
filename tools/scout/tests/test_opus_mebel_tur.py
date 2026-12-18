@@ -35,7 +35,7 @@ def test_povorot_tolko_ot_nejroseti_kodom_ne_menyaetsya():
     for it in (item('диван', (250, 355), 220, 90), item('диван', (250, 45), 220, 90), item('диван', (45, 200), 220, 90, 90.0),
                item('диван', (60, 60), 220, 90, 180.0), item('стул', (250, 130), 45, 45, 180.0), item('стул', (250, 130), 45, 45)):
         assert O.lico(it) == (it['rot'], it['w'], it['d'])
-    assert not hasattr(O, 'facing') and not hasattr(O, 'wall_gap')
+    assert not hasattr(O, 'facing')       # сторону лица у сидений решает отдельно `storona_sidenya` (18.12, TG 7763/7771; тесты — test_opus_mebel_tur_sidenya.py)
 
 
 def prod(sid, w, d, msid=None, role='диван', h=80.0):

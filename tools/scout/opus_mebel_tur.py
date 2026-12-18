@@ -9,7 +9,8 @@
 Исключения из «кодом не двигаем» — общие правила владельца: стулья к обеденному столу (`opus_stulya.py`, с 17.12 выключено) и мебель не загораживает двери —
 только сдвинуть вдоль своей стены, ровно настолько, чтобы не закрывать дверь (`opus_dveri.py`, правила `dveri_ne_zagorazhivat`, выключатель `enabled`; владелец 17.12, TG 7423).
 
-Поворот — ровно из ответа нейросети (`rotation`; нет в ответе — 0): код его не выбирает (владелец 17.12, TG 7423, ❓110). Правила — `rules/opus-mebel-tur.json`.
+Ось поворота — ровно из ответа нейросети (`rotation`; нет в ответе — 0): код её не меняет (владелец 17.12, TG 7423, ❓110). Единственное, что решает код, — какой из двух сторон этой оси
+смотрит ЛИЦО у сидений (диван, кресло, пуф, банкетка): `storona_sidenya`, правило `sidenya` (владелец 18.12, TG 7763/7771). Правила — `rules/opus-mebel-tur.json`.
 Сборка отдельная: сайт /try её не вызывает.
 
   ~/venvs/scout/bin/python opus_mebel_tur.py <job_id> <result.json> <plan-clean.json> --out demo-data.json [--no-cams] [--old <прежняя версия>] [--vne <комнаты вне зоны>]   # --old: пары ракурсов комнат с тем же ключом входов переносятся (считаются только правленые)
@@ -62,6 +63,55 @@ def _unit(deg: float) -> tuple[float, float]:
 def lico(item: dict) -> tuple[float, float, float]:
     """Предмет `korobki.predmet` (c, w, d, rot) → (угол лица тура, ширина, глубина) — как в ответе нейросети: `rot` без изменений, ширина и глубина не меняются местами."""
     return (item['rot'], item['w'], item['d'])
+
+
+def wall_gap(c: tuple, n: tuple, half: float, poly: Polygon) -> float:
+    """Расстояние от задней грани предмета (`n` — куда смотрит лицо) до стены комнаты за спиной, см. Центр вне комнаты — далеко."""
+    far = LineString([c, (c[0] - n[0] * 5000, c[1] - n[1] * 5000)])
+    hit = far.intersection(poly.exterior)
+    if hit.is_empty:
+        return 1e9
+    return max(0.0, Point(c).distance(hit) - half)
+
+
+def storona_sidenya(item: dict, others: list, poly: Polygon, scfg: dict) -> tuple[float, str | None]:
+    """СТОРОНА ЛИЦА у сиденья (владелец TG 7763/7771, 18.12; правило `sidenya` в `rules/opus-mebel-tur.json`). Ось ответа нейросети (0/90/180/270)
+    не меняем — решаем только, какой из двух сторон этой оси лицо. Нейросеть сторону не называет (в 21 туре сотни у всех диванов и кресел `rot` только 0 или 90).
+    Лицо тура = (sin rot, cos rot). Правило (то же, что было в `facing()` до Z71, но только две стороны одной оси): спинкой к ближней стене;
+    стоит не у стены (дальше `u_steny_cm`) — лицом к ближнему из `centry` (телевизор, камин, столик), нет такого — к ближней стене спинкой; обе стороны
+    одинаково — лицом к середине комнаты. СТОРОЖ: лицо ближе `v_stenu_cm` к стене, а с обратной стороны просторнее — разворот на 180°.
+    → (rot, причина: None — как в ответе | 'storona' — выбрана другая сторона | 'storozh' — сторож развернул)."""
+    rot = float(item['rot'])
+    if not scfg.get('enabled') or item['type'] not in scfg['vidy'] or rot % 90:
+        return item['rot'], None
+    c, half = (item['c'][0], item['c'][1]), item['d'] / 2
+
+    def face(r: float) -> tuple[float, float]:
+        return (round(math.sin(math.radians(r)), 6), round(math.cos(math.radians(r)), 6))
+
+    cand = [rot % 360, (rot + 180) % 360]
+    back = [wall_gap(c, face(r), half, poly) for r in cand]       # зазор от спинки до стены за ней при каждой из двух сторон
+    i = min(range(2), key=lambda j: (round(back[j]), j))
+    pick = None
+    if abs(back[0] - back[1]) < 1:                                  # обе стороны одинаково — лицом к середине комнаты
+        m = poly.representative_point()
+        pick = max(cand, key=lambda r: face(r)[0] * (m.x - c[0]) + face(r)[1] * (m.y - c[1]))
+    elif back[i] > scfg['u_steny_cm']:                              # не у стены — к якорю: телевизор, камин, столик
+        targets = [o for o in others if o['type'] in scfg['centry']]
+        if targets:
+            near = min(targets, key=lambda o: math.dist(c, o['c']))
+            vx, vy = near['c'][0] - c[0], near['c'][1] - c[1]
+            pick = max(cand, key=lambda r: face(r)[0] * vx + face(r)[1] * vy)
+    pick = cand[i] if pick is None else pick
+    why = 'storona' if round(pick % 360) != round(rot % 360) else None
+    ahead = wall_gap(c, tuple(-v for v in face(pick)), half, poly)   # зазор от лица до стены впереди
+    behind = wall_gap(c, face(pick), half, poly)
+    fx, fy = face(pick)
+    anchor_ahead = any(o['type'] in scfg['centry'] and (o['c'][0] - c[0]) * fx + (o['c'][1] - c[1]) * fy > 0
+                       and math.dist(c, o['c']) <= ahead + half + 50 for o in others)   # телевизор у этой стены впереди — «стена» за ним не в счёт
+    if ahead < scfg['v_stenu_cm'] and behind > ahead and not anchor_ahead:
+        return (pick + 180) % 360, 'storozh'
+    return pick, why
 
 
 # ───────────────────────── товары ─────────────────────────
@@ -398,7 +448,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}}
+             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -471,6 +521,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             for it in here:
                 rot, w, d = lico(it)
                 tip = it['type']
+                rot, why_rot = storona_sidenya({**it, 'rot': rot}, [o for o in here if o is not it], P, cfg.get('sidenya') or {})
+                if why_rot:                                   # лицо сиденья выбрано кодом (ось ответа не тронута): строка в журнал сборки и счётчик
+                    stats['sidenya'][why_rot] += 1
+                    why_txt = 'сторож: лицо было в стену' if why_rot == 'storozh' else 'спинкой к ближней стене / лицом к якорю'
+                    print(f'opus_mebel: сиденье «{tip}» в комнате {rid}: ответ rot={it["rot"]:g}, стало {rot:g} ({why_txt})', flush=True)
                 flat = tip in cfg.get('ploskie', {})
                 prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato)
                 if prod is not None:
