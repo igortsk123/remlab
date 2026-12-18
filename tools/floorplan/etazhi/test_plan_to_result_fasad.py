@@ -104,9 +104,8 @@ check(t['w_bottom'] == (34.0, True) and t['w_right'] == (34.0, True) and t['w_le
 t, _, _ = ts_of(synth(TH, ['right', 'bottom', 'left'], entrance=None))
 check(t['w_right'] == (30.0, True) and t['w_top'] == (20.0, False), 'входа нет — линии входа нет, окна у стен без окон не меняют: %s' % t)
 
-# 3. пределы — одно значение с правилом trial-room.json; контракт знает поле fa
-rules = json.load(open(os.path.join(REPO, 'tools', 'scout', 'rules', 'trial-room.json'), encoding='utf-8'))['telo_sten']
-check(P.FASAD_MIN_CM == rules['ext_min_cm'] and P.FASAD_MAX_CM == rules['ext_max_cm'], 'пределы фасада = telo_sten.ext_min_cm/ext_max_cm: %s %s' % (P.FASAD_MIN_CM, rules))
+# 3. нет пределов толщины (владелец TG 7423, ❓107); контракт знает поле fa
+check(not hasattr(P, "FASAD_MIN_CM") and not hasattr(P, "FASAD_MAX_CM"), "пределов 20–70 у фасада нет — толщина как дала нейросеть")
 schema = json.load(open(os.path.join(REPO, 'tests', 'fixtures', 'trial-result.schema.json'), encoding='utf-8'))
 props = schema['properties']['panels']['items']['properties']['wallAxes']['items']['properties']
 check('fa' in props and props['fa']['type'] == 'boolean', 'схема результата знает wallAxes[].fa')

@@ -75,8 +75,7 @@ def wall_axis(w, a, b, k, fasad=None):
 
 
 # Z66 (владелец, директор 18.12): фасадные стены — наружные с окнами — одной толщиной, самой толстой из них. Не трогаем: сторону входа (вся линия входной двери), стены, что граничат
-# с балконом/лоджией, внутренние. Пределы наружной стены — = `tools/scout/rules/trial-room.json` telo_sten.ext_min_cm / ext_max_cm (равенство держит тест; в снимок идёт один этот файл).
-FASAD_MIN_CM, FASAD_MAX_CM = 20.0, 70.0
+# с балконом/лоджией, внутренние. Пределов толщины нет — как дала нейросеть (владелец TG 7423, ❓107); от ошибки чтения защищает только FASAD_VYBROS.
 FASAD_VYBROS = 1.5              # стена толще медианы окон листа больше чем в столько раз — в максимум не идёт (ошибка чтения), толщину фасада получает как все
 FASAD_VHOD_LINIYA_CM = 30.0     # линия входа: наружные стены, лежащие на одной прямой с входной стеной (отступ от прямой не больше этого) …
 FASAD_VHOD_UGOL = 5.0           # … и не круче этого угла, град.
@@ -93,7 +92,7 @@ def _wall_t_cm(w, k):
 
 def fasad_tolshchina(lv, k):
     """→ ({id стены: толщина фасада, см}, заметка|None). Фасад — наружные стены с окном, кроме линии входной двери (`d_entrance`) и стен у балкона/лоджии.
-    Толщина = максимум их толщин (в пределах FASAD_MIN/MAX_CM и не толще FASAD_VYBROS × медиана окон листа). Меньше двух таких стен или нет годной толщины — {}."""
+    Толщина = максимум их толщин (не толще FASAD_VYBROS × медиана окон листа). Меньше двух таких стен или нет годной толщины — {}."""
     walls = {w['id']: w for w in lv.get('walls', [])}
     seg = {i: ([c * k for c in w['from']], [c * k for c in w['to']]) for i, w in walls.items()}
     seg = {i: s for i, s in seg.items() if math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) >= 1.0}
@@ -129,7 +128,7 @@ def fasad_tolshchina(lv, k):
     if len(fasad) < 2:
         return {}, None
     t = {i: _wall_t_cm(walls[i], k) for i in fasad}
-    po_oknam = sorted(t[i] for i in fasad for _ in range(okna[i]) if t[i] is not None and FASAD_MIN_CM <= t[i] <= FASAD_MAX_CM)
+    po_oknam = sorted(t[i] for i in fasad for _ in range(okna[i]) if t[i] is not None and t[i] > 0)
     if not po_oknam:
         return {}, None
     n = len(po_oknam)
