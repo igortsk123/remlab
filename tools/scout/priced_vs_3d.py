@@ -231,11 +231,26 @@ def core_gaps(facts: dict) -> list:
     return out
 
 
-def violations(facts: dict) -> tuple[list, list]:
+def core_lost_of(path: str) -> dict:
+    """{id варианта: [роли ядра]} из флага `core_lost` данных витрины: набор вышел без дивана без замены по слову владельца (TG 5697,
+    `demo_dopusk.gate`). Файл не читается / без флагов — пусто (ворота строгие)."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {str(v.get('id')): list(v['core_lost']) for v in (d.get('variants') or []) if isinstance(v, dict) and v.get('core_lost')} \
+        if isinstance(d, dict) else {}
+
+
+def violations(facts: dict, lost: dict | None = None) -> tuple[list, list]:
     """Факты помощника одного файла → (блокирующие строки, строки только для отчёта). Строка — то же, что в отчёте (`summarize`),
-    плюс дыры ядра гостиной (`core_gaps`)."""
+    плюс дыры ядра гостиной (`core_gaps`). `lost` — {вариант: роли}: дыра ядра этой роли у варианта с флагом `core_lost` — не блок,
+    а отчёт (владелец TG 5697: набор не скрывается, выходит с пустым местом; любая другая дыра по-прежнему отказ)."""
     rows = summarize({'f': facts}, 'demo')['rows'] + core_gaps(facts)
-    report = [r for r in rows if room_kind(r['room']) in REPORT_ONLY_KINDS]
+    lost = lost or {}
+    report = [r for r in rows if room_kind(r['room']) in REPORT_ONLY_KINDS
+              or (r['reason'] == NO_CORE and r['role'] in lost.get(str(r['variant']), ()))]
     return [r for r in rows if r not in report], report
 
 
@@ -273,7 +288,7 @@ def guard(new_path: str, old_path: str | None = None, out_dir: str | None = None
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         tail = (getattr(e, 'stderr', '') or str(e) or type(e).__name__).strip()[-200:]
         return {'ok': True, 'block': [], 'report': [], 'error': f'{type(e).__name__}: {tail}'}
-    block, report = violations(facts.get(new_path) or {})
+    block, report = violations(facts.get(new_path) or {}, core_lost_of(new_path))
     if old_path:
         had = {row_key(r) for r in sum(violations(facts.get(old_path) or {}), [])}
         block = [r for r in block if row_key(r) not in had]
@@ -294,9 +309,14 @@ def guard_lines(g: dict, what: str = 'витрина') -> list:
                          ([f"гостиная без ядра (диван, столик, носитель ТВ) — {len(core)}"] if core else []))
         out += [f"ОТКАЗ:priced_3d: {head} ({brief(core + price)}) — {what} не выложена, на проде прежняя",
                 f"DIGEST:!{what} не опубликована: {head} ({brief(core + price, 2)})"]
-    if g['report']:
-        out.append(f"WARN:priced_3d: (только отчёт — {', '.join(REPORT_ONLY_KINDS)}) в цене без 3D {len(g['report'])} строк: "
-                   f"{brief(g['report'])}")
+    lost = [r for r in g['report'] if r['reason'] == NO_CORE]
+    rest = [r for r in g['report'] if r['reason'] != NO_CORE]
+    if lost:
+        out.append(f"WARN:priced_3d: набор выходит без ядра по слову владельца (TG 5697, пока нет замены): {brief(lost)} — "
+                   f"{what} выложена, остальное в 3D")
+    if rest:
+        out.append(f"WARN:priced_3d: (только отчёт — {', '.join(REPORT_ONLY_KINDS)}) в цене без 3D {len(rest)} строк: "
+                   f"{brief(rest)}")
     if not out:
         out.append('priced_3d: OK — всё, что в цене, есть в 3D')
     return out

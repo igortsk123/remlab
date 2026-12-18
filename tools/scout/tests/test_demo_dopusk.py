@@ -141,6 +141,24 @@ for night in (1, 2):
     ok(not D.has_sofa(new['variants'][0]), f'ночь {night}: на витрине место дивана пустое — забракованный не показан')
     ok(any('set7' in line and 'без дивана' in line for line in log), f'ночь {night}: строка ❗ в обходе есть')
     ok(D.has_sofa(state['set7']), f'ночь {night}: набор без дивана не запомнен как допущенный')
+# диван снят без замены: картины «над диваном» уходят вместе с ним, на варианте флаг `core_lost` (его читают ворота priced_3d);
+# прочий декор остаётся; вариант, у которого диван на месте, флага не получает
+pic = lambda role: {'role': role, 'strategy': 'procedural_plane', 'sku': {'sid': '1_old', 'msid': '1_old'}}  # noqa: E731
+cushion = {'role': 'подушка', 'sku': {'sid': '1_old', 'msid': '1_old'}}
+v7 = room('set7', 'минимализм', sofa('1_lamp', 200), rug)
+v7['decor'] = [pic('картина'), pic('картина 2'), cushion]
+v1 = room('set1', 'сканди', sofa('1_old', 200), rug)
+v1['decor'] = [pic('картина')]
+new = {'variants': [v7, v1], 'incomplete_styles': []}
+D.gate(new, None, ALLOWED, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+ok([x['role'] for x in new['variants'][0]['decor']] == ['подушка'] and new['variants'][0].get('core_lost') == ['диван'],
+   'диван снят без замены: картины ушли, подушка осталась, флаг core_lost = [диван]')
+ok('core_lost' not in new['variants'][1] and [x['role'] for x in new['variants'][1]['decor']] == ['картина'],
+   'диван на месте: ни флага, ни снятых картин')
+prev_flag = {'variants': [dict(room('set7', 'минимализм', sofa('1_lamp', 200), rug), core_lost=['диван'])]}
+new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200), rug)], 'incomplete_styles': []}
+D.gate(new, prev_flag, ALLOWED, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+ok(new['variants'][0].get('core_lost') == ['диван'], 'флаг ставится заново каждую ночь, пока замены нет')
 new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200))], 'incomplete_styles': []}
 D.gate(new, None, ALLOWED, frozenset(), {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: False)
 ok(len(new['variants']) == 1 and not new['incomplete_styles'], 'диван снят с продажи без замены — набор остаётся, нужен глаз')

@@ -319,8 +319,13 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
         # НИ ОДИН НАБОР НЕ СКРЫВАЕТСЯ (владелец TG 5697, директор 16.12; отменяет otvet-63 §1 / d88489674): сняли диван, а замены нет → набор
         # выходит с пустым местом и строкой ❗ в обходе; новая модель встанет, когда станет «годен». Такой набор не запоминаем: иначе следующей
         # ночью он сошёл бы за «последний допущенный» и диван с его местом пропал бы насовсем
+        base.pop('core_lost', None)
         lost = (v.get('room_id') or 'living') == 'living' and any(has_sofa(o) for o in olds + [v]) and not has_sofa(base)
         if lost:
+            # картины висят «над диваном» — без него им не на чем висеть (в цене без 3D): вместе с диваном уходят; ворота «в цене — в 3D»
+            # (`priced_vs_3d.violations`) по флагу `core_lost` пропускают именно эту дыру ядра строкой WARN (владелец TG 5697 против ядра 13.11)
+            base['decor'] = [x for x in base.get('decor') or [] if str(x.get('role') or '').split(' ')[0] != 'картина']
+            base['core_lost'] = ['диван']
             lines.append(f'DIGEST:!/demo {vid}: гостиная «{v.get("style")}» без дивана — выходит с пустым местом до замены: '
                          + '; '.join(dict.fromkeys(f'диван {x["sku"].get("sid")} — {why}' for o in olds + [v]
                                                    for _, x, why in bad_items(o, allowed, rejected, sha_of) if x.get('role') == 'диван'))[:300])

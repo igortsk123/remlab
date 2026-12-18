@@ -47,9 +47,9 @@ LAMP = {'role': 'лампа', 'strategy': 'carrier_surface',
 LISTED = {'role': 'ваза', 'list_only': True, 'sku': {'name': 'Ваза только в списке', 'price': 1500}}
 
 
-def data(items, decor, room_id='living'):
+def data(items, decor, room_id='living', **flags):
     return {'room': {'w': 400, 'd': 350, 'title': 'Комната', 'height_cm': 270, 'openings': []},
-            'variants': [{'id': 'v1', 'room_id': room_id, 'style': 'сканди', 'items': items, 'decor': decor}]}
+            'variants': [{'id': 'v1', 'room_id': room_id, 'style': 'сканди', 'items': items, 'decor': decor, **flags}]}
 
 
 def run(path, *extra, env=None):
@@ -89,6 +89,39 @@ def main() -> int:
         notv = put('notv.json', data([SOFA, TABLE, DRESSER], [LAMP]))
         r = run(notv)
         ok(r.returncode == 1 and 'носитель ТВ «ядро»' in r.stdout, 'гостиная без тумбы и стенки ТВ — отказ «носитель ТВ»', r.stdout)
+        # ДИВАН СНЯТ БЕЗ ЗАМЕНЫ (владелец TG 5697, 16.12: набор не скрывается): флаг `core_lost` от `demo_dopusk.gate` — дыра «диван» не блок,
+        # а WARN; без флага та же гостиная — отказ; флаг на диван не прикрывает другие дыры (столик, строки в цене без 3D)
+        nosofa = data([TABLE, TV, DRESSER], [LAMP])
+        r = run(put('nosofa.json', nosofa))
+        ok(r.returncode == 1 and 'диван «ядро»' in r.stdout, 'гостиная без дивана и без флага — отказ «ядро: нет в 3D»', r.stdout)
+        r = run(put('nosofa-flag.json', data([TABLE, TV, DRESSER], [LAMP], core_lost=['диван'])))
+        ok(r.returncode == 0 and 'ОТКАЗ' not in r.stdout and 'WARN:priced_3d: набор выходит без ядра' in r.stdout and 'диван «ядро»' in r.stdout
+           and 'priced_3d: OK' not in r.stdout, 'без дивана с флагом core_lost — код 0, WARN вместо отказа', r.stdout + r.stderr[-300:])
+        r = run(put('notable-flag.json', data([TV, DRESSER], [LAMP], core_lost=['диван'])))
+        ok(r.returncode == 1 and 'столик «ядро»' in r.stdout, 'флаг core_lost=[диван] не прикрывает пропавший столик — отказ', r.stdout)
+        r = run(put('noanchor-flag.json', data([TABLE, TV], [LAMP], core_lost=['диван'])))
+        ok(r.returncode == 1 and 'Лампа настольная' in r.stdout, 'флаг не прикрывает строку в цене без 3D (лампа без комода) — отказ', r.stdout)
+        # СКВОЗНО (ночь 16–18.12 падала именно здесь): забракованный диван без замены → `demo_dopusk.gate` → файл витрины → ворота
+        import copy
+        import demo_dopusk as DD
+        def own(x, sid):
+            y = copy.deepcopy(x)
+            y['sku'].update(sid=sid, msid=sid)
+            return y
+        dev = [own(SOFA, 'bad_1'), own(TABLE, 'ok_2'), own(TV, 'ok_3'), own(DRESSER, 'ok_4')]
+        art = own({'role': 'картина', 'strategy': 'procedural_plane', 'sku': {'name': 'Картина', 'price': 3990}}, 'ok_5')
+        allowed = {(x['sku']['sid'], 'x') for x in dev[1:] + [art]}
+        night = data(dev, [art])
+        DD.gate(night, None, allowed, {'bad:1'}, {}, sha_of=lambda m: 'x', available=lambda s: True)
+        v = night['variants'][0]
+        ok(v.get('core_lost') == ['диван'] and not any(x['role'] == 'картина' for x in v['decor'])
+           and not any(x['role'] == 'диван' for x in v['items']), 'сборка: диван забракован без замены — его нет, картин нет, флаг стоит', v.get('core_lost'))
+        r = run(put('night.json', night))
+        ok(r.returncode == 0 and 'ОТКАЗ' not in r.stdout and 'WARN:priced_3d: набор выходит без ядра' in r.stdout,
+           'сквозно: после сборки ворота дают WARN, не отказ — витрина выходит', r.stdout + r.stderr[-300:])
+        v.pop('core_lost')
+        r = run(put('night-noflag.json', night))
+        ok(r.returncode == 1 and 'диван «ядро»' in r.stdout, 'сквозно: без флага та же гостиная — отказ', r.stdout)
         empty = put('empty.json', data([], []))
         r = run(empty)
         ok(r.returncode == 0 and 'priced_3d: OK' in r.stdout, 'пустой вариант (отказ комнаты) ядро не проверяет', r.stdout)
