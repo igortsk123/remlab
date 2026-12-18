@@ -106,6 +106,7 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
     → сколько комнат правлено."""
     src = level.get('rooms') or []
     n = 0
+    gone: set = set()
     for r in panel.get('rooms') or []:
         if r.get('split_of') or not (r.get('edited') or r.get('user_name')):      # часть Б разреза — `split_from_result`
             continue
@@ -119,9 +120,17 @@ def rooms_from_result(level: dict, panel: dict, i: int, k: float, log=None) -> i
             room['name'] = str(r['name'])[:80]
         if r.get('edited') and r.get('areaM2'):
             room['area'] = round(float(r['areaM2']) * 1e4 / (k * k), 4)        # в единицах плана² (обратное переходнику)
-        if r.get('split_line') and r.get('contour'):                           # родитель разреза: полигон — часть А
+        if (r.get('split_line') or r.get('merged')) and r.get('contour'):      # родитель разреза — часть А; слитая комната — контур обеих
             room['polygon'] = [[round(p[0] / k, 4), round(p[1] / k, 4)] for p in r['contour']]
+        for gid in r.get('merged_rooms') or []:                                 # слитая комната: её полигон уже внутри контура выжившей — второго пола нет
+            g = re.fullmatch(rf'p{i}-r(\d+)', str(gid or ''))
+            if g is not None and int(g.group(1)) < len(src):
+                gone.add(int(g.group(1)))
         n += 1
+    if gone:
+        level['rooms'] = [x for j, x in enumerate(src) if j not in gone]
+        if log:
+            log(f'3D: слитые комнаты уровня {i} убраны — {len(gone)}')
     return n
 
 
@@ -149,6 +158,29 @@ def split_from_result(level: dict, panel: dict, k: float, log=None) -> int:
     return n
 
 
+def _merged_walls(level: dict, panel: dict, k: float, log=None) -> int:
+    """«Слить с соседней»: у выжившей комнаты метка `merged` (`room_edits._merged_apply`) — стены уровня, целиком лежащие внутри её нового контура
+    (общая стена; наружные и стены третьих комнат выходят за контур), уходят. → сколько стен убрано."""
+    try:
+        from shapely.geometry import LineString, Polygon
+    except ImportError:
+        return 0
+    shapes = [Polygon(r['contour']) for r in panel.get('rooms') or [] if r.get('merged') and len(r.get('contour') or []) >= 3]
+    if not shapes or not level.get('walls'):
+        return 0
+
+    def inside(w):                 # середина глубже контура (наружная стена идёт по его границе), не меньше 90 % длины внутри
+        ln = LineString([_cm(w['from'], k), _cm(w['to'], k)])
+        return ln.length > 0 and any(s.buffer(-2.0).contains(ln.interpolate(0.5, normalized=True)) and s.buffer(1.0).intersection(ln).length >= 0.9 * ln.length
+                                     for s in shapes)
+    keep = [w for w in level['walls'] if not inside(w)]
+    n = len(level['walls']) - len(keep)
+    level['walls'] = keep
+    if n and log:
+        log(f'3D: слияние комнат — убрано стен {n}')
+    return n
+
+
 def walls_from_result(level: dict, panel: dict, k: float, log=None) -> int:
     """Тяга стены (S4 плана try-redaktor-plana-01) → 3D: у комнат панели с контуром правки (`room_edits._contoured`: `moved_from` — прежний
     контур) стены уровня и полигоны комнат едут за контуром тем же правилом, что полосы стен 2D (`room_edits.follow_point`: у вершины — как
@@ -156,9 +188,9 @@ def walls_from_result(level: dict, panel: dict, k: float, log=None) -> int:
     после этого. Правило геометрическое: без id стен и комнат. → сколько точек (концы стен, вершины полигонов) сдвинуто."""
     pairs = [(r['moved_from']['contour'], r['contour']) for r in panel.get('rooms') or []
              if r.get('moved_from') and len(r['moved_from'].get('contour') or []) == len(r.get('contour') or []) >= 3]
+    n = _merged_walls(level, panel, k, log)
     if not pairs:
-        return 0
-    n = 0
+        return n
 
     def move(pt):
         nonlocal n
