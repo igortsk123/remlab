@@ -39,7 +39,10 @@ ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
 def tmux(*a, run=subprocess.run):
-    r = run(['tmux', *a], capture_output=True, text=True, timeout=20)
+    try:
+        r = run(['tmux', *a], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):                    # нет tmux (CI) или повис — окна неизвестны, ничего не шлём
+        return None
     return r.stdout if r.returncode == 0 else None
 
 

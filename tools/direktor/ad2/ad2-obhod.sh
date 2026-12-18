@@ -5,14 +5,35 @@
 #   ad2-obhod.sh kvitanciya <выпуск> <номер_сообщения>
 # Использование: ad2-obhod.sh <база> <папка> <сессия> <бот/чат> [--vopros «❓ …»]…   (выпуск: fayl — владельцу, fayl_plan — в /plan)
 #                ad2-obhod.sh kvitanciya <база> <выпуск> <номер> <бот/чат>
-set -euo pipefail
+set -uo pipefail   # AD2-5 п. 4: шаги — по отдельности (ниже), срез и дозапись по-прежнему останавливают выпуск
 AD2="$(cd "$(dirname "$0")" && pwd)"
 PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
-  "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5"
-  exit 0
+  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5"
 fi
 BAZA="$1"; PAPKA="$2"; SESSIYA="$3"; POLUCHATEL="$4"; shift 4
-V=$("$AD2/srez.sh" "$PAPKA")
-"$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json"
+E="$PAPKA/ad2-5"; mkdir -p "$E"
+sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводке следующего выпуска (vosstanovlenie.stroki_svodki)
+  "$PY" -B "$AD2/vosstanovlenie.py" sboj "$1" "$2" --hvost "$(tail -c 300 "$E/$1.err" 2>/dev/null)" > /dev/null 2>&1 || true
+}
+# срез и дозапись — как раньше: упали или «РАСХОЖДЕНИЙ» — выпуска нет (обход директора: сводку не слать), но сбой записан
+rc=0; V=$("$AD2/srez.sh" "$PAPKA" 2> "$E/srez.err") || rc=$?
+if [ "$rc" -ne 0 ]; then sboj srez "$rc"; cat "$E/srez.err" >&2; exit "$rc"; fi
+rc=0; "$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json" 2> "$E/dozapis.err" || rc=$?
+if [ "$rc" -ne 0 ]; then sboj dozapis "$rc"; cat "$E/dozapis.err" >&2; exit "$rc"; fi
+# AD2-5 пп. 1–4 — каждый шаг отдельно (режимы rezhimy.json, по умолчанию тень): упал — строка о сбое, обход идёт дальше
+SLOT=$(date -u +%Y-%m-%dT%H:%MZ)
+for shag in progress zavisshie vosstanovlenie; do
+  case $shag in
+    progress) cmd=("$PY" -B "$AD2/progress.py" "$BAZA" --slot "$SLOT") ;;
+    zavisshie) cmd=("$PY" -B "$AD2/zavisshie.py" obhod "$BAZA" --slot "$SLOT") ;;
+    vosstanovlenie) cmd=("$PY" -B "$AD2/vosstanovlenie.py" obhod "$BAZA" ${AD2_SCHET_OT:+--schet-ot "$AD2_SCHET_OT"}) ;;
+  esac
+  rc=0; timeout 240 "${cmd[@]}" > "$E/$shag.json" 2> "$E/$shag.err" || rc=$?
+  [ "$rc" -ne 0 ] && sboj "$shag" "$rc"
+done
+"$PY" -B -c 'import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: d = {}
+for x in d.get("stroki", []): print("ДИРЕКТОРУ (AD2-5):", x, file=sys.stderr)' "$E/zavisshie.json" || true   # строки директору — не в сводку владельцу
 "$PY" -B "$AD2/dostavka.py" vydat "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA/vypuski" "$@"

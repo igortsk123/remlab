@@ -107,7 +107,7 @@ def kratko(sut):
     return sut if len(sut) <= SUT_ZNAKOV else sut[:sut.rfind(' ', 0, SUT_ZNAKOV - 1)].rstrip(' ,;:—') + ' …'
 
 
-def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5):
+def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=()):
     """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto}] (% только отсюда); prezhde — % реестра прошлого обхода
     {Z: %} (None — прошлого нет); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
     Порядок: сначала ИЗМЕНИВШЕЕСЯ за обход — ✅ ставшие 100 %, ⏳ «было → стало %» (больший сдвиг выше), 🆕 новые; затем ❗ застрявшие
@@ -141,7 +141,7 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5):
             pokazany.add(zid)
     if zhdut:
         zastr.append(f'⏸ ждут выкладки/владельца: {len(zhdut)} ({", ".join(zhdut)})')
-    q = list(voprosy)
+    q = list(dop) + list(voprosy)                                  # dop — строки AD2-5 (❗ сбой шага, 🤖 решений) перед ❓
     mesto = max(0, maks - 1 - len(q))
     stroki = [x[3] for x in izm] + zastr
     if not izm and prezhde is not None:
@@ -162,7 +162,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
-    cikly = c.execute('SELECT snapshot FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
+    cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
     if len(cikly) == 2:
         prezhde = json.loads(cikly[1][0]).get('reestr')
@@ -181,7 +181,12 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
             ch = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
             if ch > SVEZHO_CH:
                 stoit[z['id']] = ch
-    t = kratkaya(zz, prezhde, stoit, now, voprosy)
+    try:                                                           # AD2-5: сводка не падает из-за строк пп. 1–5
+        import vosstanovlenie
+        dop = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
+    except Exception:  # noqa: BLE001
+        dop = []
+    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop)
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 
 
