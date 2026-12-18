@@ -121,7 +121,7 @@ for (const pr of PROFILES) {
     await expect(stena).toBeVisible();
     await stena.click();
     await expect(stena).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".tr-ob .st").first()).toContainText(ru ? "Нажмите там, где начинается стена." : "Tap where the wall starts.");
+    await expect(page.locator(".tr-ob .st").first()).toContainText(ru ? "Нажмите там, где начинается стена" : "Tap where the wall starts");
     await kadr(page, `st1-${pr.tag}`);
 
     // висящая стена в гостиной: отпустили вдали от стен → «висит», сохранить закрыто, «Удалить» снимает
