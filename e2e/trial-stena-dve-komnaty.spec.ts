@@ -119,7 +119,7 @@ for (const pr of VIEWS) for (const L of LANGS) {
     };
 
     await page.goto(url); await open();
-    await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded();
+    await expect(async () => { await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново
     await view();
     const before = await areas();
     await shot("1-do");

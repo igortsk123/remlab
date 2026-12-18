@@ -116,7 +116,7 @@ for (const pr of PROFILES) {
     await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=${pr.lang}&vkladka=plan&staryj=1#plan`);
     await page.getByRole("button", { name: ru ? /Редактировать/ : /Edit/ }).click({ timeout: 20_000 });
     await expect(page.locator("[data-z44-tab]").first()).toBeVisible({ timeout: 30_000 });
-    await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded();
+    await expect(async () => { await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново
     const stena = page.locator("[data-tr-nw]");
     await expect(stena).toBeVisible();
     await stena.click();
