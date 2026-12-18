@@ -12,6 +12,11 @@
 #                                        (P-071, владелец TG 5506: мелкая доработка — на сайт сразу). Перед выкладкой новый экран
 #                                        открывается браузером (`page-check.mjs`) на наборах, что СЕЙЧАС на сайте; не прошёл — отказ.
 #                                        После выкладки туры перевыпускаются, как после полной (ниже, T-92)
+#   publish_demo.sh --plitki           — ТОЛЬКО НЕДОСТАЮЩИЕ ПЛИТКИ ТОВАРОВ: файлы `img/*.jpg` локальной сборки, которых нет на сайте,
+#                                        добавляются в `<папка>/img/` (ничего не заменяется и не удаляется, копия и откат не нужны).
+#                                        Ночь зовёт сразу за `trial_images`, не дожидаясь ворот витрины: плитки скачаны локально,
+#                                        а полная выкладка могла не пройти (ворота priced_3d с 16.12) — тур отдаёт их 302 на /demo/img/
+#                                        и без этого получал 404 (T-20261218-siteno-404)
 # Настройки (окружение): PUB_DIR — папка на сервере, `demo` (по умолчанию) или `test/<имя>` для пробы; PUB_SRC — что
 # публиковать (по умолчанию ~/scout-scenes/flat215-demo); PUB_KEEP — сколько копий хранить (1, ❓40 владельца TG 3472); PUB_TMP — где собрать архив
 # (по умолчанию ~/.cache/remlab-publish, на диске); PUB_PHOTOS_DONE=1 — фото нейросети этой сборки уже сняты (ставит ночь),
@@ -179,6 +184,20 @@ case "$ACT" in
     echo "отменить откат: publish_demo.sh --rollback ${U##*.prev-}"
     prune
     ;;
+  plitki-ls)   # какие плитки уже на сайте (имена файлов); нет витрины — пусто, решает вызывающий
+    [ -f "$LIVE/index.html" ] || { echo "на сайте нет index.html — плитки класть некуда" >&2; exit 1; }
+    ls -1 "$LIVE/img" 2>/dev/null || true
+    ;;
+  plitki)      # добавить новые плитки из архива; существующие не трогать (--ignore-existing), лишнее не удалять
+    TGZ="$RTMP/remlab-plitki-$NAME.tgz"; STAGE="$PAR/.$NAME-plitki"
+    [ -f "$LIVE/index.html" ] || { echo "на сайте нет index.html — плитки класть некуда"; rm -f -- "$TGZ"; exit 1; }
+    rm -rf -- "$STAGE" && mkdir -p "$STAGE" "$LIVE/img"
+    tar xzf "$TGZ" -C "$STAGE"
+    own "$STAGE"
+    rsync -a --ignore-existing "$STAGE/" "$LIVE/img/"
+    echo "плиток на сайте теперь: $(ls -1 "$LIVE/img" | wc -l)"
+    rm -rf -- "$STAGE" "$TGZ"
+    ;;
   ekran-get)   # что СЕЙЧАС на сайте: страница, наборы и манифест — на них проверяется новый экран
     [ -f "$LIVE/index.html" ] && [ -f "$LIVE/demo-data.json" ] && [ -d "$LIVE/lib" ] || { echo "на сайте нет index.html, demo-data.json или lib/" >&2; exit 1; }
     tar czf - -C "$LIVE" index.html demo-data.json lib
@@ -319,8 +338,31 @@ sys.exit(0 if a == b else 1)' "$live/lib/scene.json" "$stage/lib/scene.json" \
   reissue_tours "только экран"
 }
 
+# ТОЛЬКО НЕДОСТАЮЩИЕ ПЛИТКИ (`--plitki`, шапка): сравнить имена `img/*.jpg` локальной сборки с сайтом и довезти разницу.
+plitki_publish() {
+  local w n first code
+  [ -d "$PUB_SRC/img" ] || { echo "нет локальной папки плиток $PUB_SRC/img"; exit 1; }
+  mkdir -p "$PUB_TMP"
+  PLITKI_W=$(mktemp -d "$PUB_TMP/plitki.XXXXXX"); w=$PLITKI_W
+  trap 'rm -rf -- "$PLITKI_W"' EXIT
+  remote plitki-ls | LC_ALL=C sort > "$w/live.txt"
+  find "$PUB_SRC/img" -maxdepth 1 -type f -size +0 -name '*.jpg' -printf '%f\n' | grep -E '^[0-9A-Za-z._-]+\.jpg$' | LC_ALL=C sort > "$w/local.txt" || true
+  LC_ALL=C comm -23 "$w/local.txt" "$w/live.txt" > "$w/new.txt"
+  n=$(wc -l < "$w/new.txt")
+  echo "плитки: локально $(wc -l < "$w/local.txt"), на сайте $(wc -l < "$w/live.txt"), довезти $n"
+  [ "$n" -gt 0 ] || { echo "плиток для доставки нет"; exit 0; }
+  tar czf "$w/plitki.tgz" -C "$PUB_SRC/img" -T "$w/new.txt"
+  scp -P "$PORT" -o StrictHostKeyChecking=no "$w/plitki.tgz" "$HOST:$PUB_RTMP/remlab-plitki-$(basename "$PUB_DIR").tgz"
+  remote plitki
+  first=$(head -n 1 "$w/new.txt")
+  code=$(curl -s -o /dev/null -m 25 -w '%{http_code}' "${PUB_URL}img/$first?v=$(date +%s)") || true
+  [ "$code" = 200 ] || { echo "плитка $first после доставки не отвечает: HTTP $code"; exit 1; }
+  echo "плиток довезено: $n (витрина и туры не менялись)"
+}
+
 case "${1:-}" in
   --list) remote list; exit 0 ;;
+  --plitki) plitki_publish; exit 0 ;;
   --rollback)
     [[ -z "${2:-}" || "$2" =~ ^[0-9]{8}-[0-9]{6}(-undo)?$ ]] || { echo "метка $2: нужен вид ГГГГММДД-ЧЧММСС[-undo]"; exit 2; }
     remote rollback "${2:-}"
@@ -328,7 +370,7 @@ case "${1:-}" in
     echo "демо после отката: $PUB_URL"; reissue_tours откат; exit 0 ;;
   --ekran) ekran_publish; exit 0 ;;
   "") ;;
-  *) echo "неизвестный ключ $1 (есть: --list, --rollback [метка], --ekran)"; exit 2 ;;
+  *) echo "неизвестный ключ $1 (есть: --list, --rollback [метка], --ekran, --plitki)"; exit 2 ;;
 esac
 
 [ -f "$PUB_SRC/index.html" ] || { echo "нет $PUB_SRC/index.html — сборка не выполнялась"; exit 1; }

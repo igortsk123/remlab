@@ -485,6 +485,45 @@ def main():
     ok(r.returncode == 0 and 'выкладывать нечего' in out, f'повтор того же экрана: нечего выкладывать: {out.strip()[-120:]}')
     ok(not [x for x in os.listdir(os.path.dirname(src)) if x.startswith('.ekran.')], 'временная папка убрана')
 
+    # 19. ТОЛЬКО ПЛИТКИ (T-20261218-siteno-404): `--plitki` довозит на сайт недостающие `img/*.jpg` независимо от ворот витрины; то, что на
+    # сайте, не заменяется и не удаляется, остальное не трогается, копии и перевыпуска туров нет
+    build(40, extra={'img/aaa.jpg': 'A-новая', 'img/bbb.jpg': 'B', 'img/bbb-l.jpg': 'BL', 'img/zero.jpg': '', 'img/note.txt': 'не плитка'})
+    put(os.path.join(live, 'img', 'aaa.jpg'), 'A-на-сайте')
+    put(os.path.join(live, 'img', 'gone.jpg'), 'нет в локальной сборке')
+    before, copies, n = tree(live), prevs('all'), shim_len()
+    r = run('--plitki')
+    out = r.stdout + r.stderr
+    after = tree(live)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    ok(r.returncode == 0, f'плитки: код 0 ({r.returncode}: {out.strip()[-300:]})')
+    ok(changed == ['img/bbb-l.jpg', 'img/bbb.jpg'], f'плитки: на сайте добавлены только недостающие плитки: {changed}')
+    ok(open(os.path.join(live, 'img', 'aaa.jpg'), encoding='utf-8').read() == 'A-на-сайте', 'плитки: уже лежащая на сайте не заменена')
+    ok(os.path.exists(os.path.join(live, 'img', 'gone.jpg')), 'плитки: чего нет в локальной сборке — не удалено')
+    ok(prevs('all') == copies and not any(line.startswith(('reissue', 'photos')) for line in shim_since(n)),
+       'плитки: копии не делались, туры не перевыпускались, фото не снимались')
+    ok(not [x for x in os.listdir(srv) if x.startswith('.demo-plitki')] and not os.listdir(rtmp), 'плитки: временное на «сервере» убрано')
+
+    r = run('--plitki')
+    ok(r.returncode == 0 and 'плиток для доставки нет' in r.stdout and tree(live) == after, f'плитки: повтор — нечего доставлять: {r.stdout.strip()[-120:]}')
+
+    # ворота витрины не прошли (метка правил не та) — полная выкладка отказывает, а плитки всё равно доезжают
+    put(os.path.join(src, 'demo-data.json'), '{"v": 41, "build": "bad.stamp", "variants": []}')
+    put(os.path.join(src, 'img', 'ccc.jpg'), 'C')
+    ok(run().returncode != 0, 'плитки: при той же сборке полная выкладка не проходит (ворота)')
+    before = tree(live)
+    r = run('--plitki')
+    after = tree(live)
+    ok(r.returncode == 0 and [k for k in set(before) | set(after) if before.get(k) != after.get(k)] == ['img/ccc.jpg'],
+       f'плитки: при упавших воротах плитка доехала, витрина не тронута: {(r.stdout + r.stderr).strip()[-160:]}')
+
+    put(os.path.join(src, 'img', 'ddd.jpg'), 'D')
+    r = run('--plitki', FAKE_HTTP='404')
+    ok(r.returncode == 1 and 'не отвечает: HTTP 404' in r.stdout, f'плитки: доставили, а сайт не отдаёт — код 1: {(r.stdout + r.stderr).strip()[-160:]}')
+
+    shutil.rmtree(os.path.join(src, 'img'))
+    r = run('--plitki')
+    ok(r.returncode == 1 and 'нет локальной папки плиток' in r.stdout, f'плитки: нет локальной папки — отказ: {r.stdout.strip()[-120:]}')
+
     print('итог:', 'OK' if not BAD else f'FAIL ({len(BAD)})')
     if BAD:
         remlab_tmp.keep('провал test_publish_demo')   # папка случая — для разбора (успех — убирается, T-20261107-13)

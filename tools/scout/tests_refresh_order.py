@@ -97,7 +97,7 @@ ROOM_BANK = ('orient_bed_guard', 'mesh_color_guard', 'grey_sync', 'room_bindings
                                                                                          'bank_rehearse', 'bank_state')))
 # проверка СОБРАННОЙ (сжатой) страницы в браузере (T-20261112-90) — сразу за сборкой витрины
 # ворота «без ракурсов не выкладываем» (T-20261113-17/2) — сразу за demo_rt, до платной досъёмки
-DEMO = ('flat215_demo', 'page_check', 'trial_images', 'demo_rt', 'cams_gate', 'priced_3d', 'flat215_publish', 'tour_reissue')  # туры — за публикацией (T-92)
+DEMO = ('flat215_demo', 'page_check', 'trial_images', 'trial_tiles_publish', 'demo_rt', 'cams_gate', 'priced_3d', 'flat215_publish', 'tour_reissue')  # туры — за публикацией (T-92)
 
 
 def chain_of(room: str) -> list[str]:
@@ -377,6 +377,9 @@ def _rooms_bank(text: str, ok) -> int:
        and fn.index('flat215_demo') + 1 == fn.index('page_check') and fn.index('page_check') + 1 == fn.index('trial_images') < fn.index('demo_rt')
        and cmd['page_check'].startswith('bash -c') and 'page-check.mjs' in cmd['page_check'] and '--src flat215-demo/index.html' in cmd['page_check']
        and cmd['trial_images'] == '$PY trial_bundle.py --cache-images'
+       # плитки — на прод сразу за скачиванием и ДО ворот витрины (T-20261218-siteno-404): упавшая выкладка их не держит
+       and fn.index('trial_images') + 1 == fn.index('trial_tiles_publish') + 0 < fn.index('demo_rt')
+       and cmd['trial_tiles_publish'] == 'bash publish_demo.sh --plitki'
        # ракурсы в данных (T-20261113-17/2) — сразу за demo_rt, до платной досъёмки: не платим за сборку, которая не уедет
        and fn.index('demo_rt') + 1 == fn.index('cams_gate') < fn.index('demo_real')
        and cmd['cams_gate'].startswith('$PY cams_gate.py --check ') and cmd['cams_gate'].endswith('/demo-data.json')
