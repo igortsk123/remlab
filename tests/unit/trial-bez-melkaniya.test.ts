@@ -139,8 +139,8 @@ describe("единая заглушка «Пожалуйста, подождит
     expect(index).toMatch(/im\.id='pgImg';[^\n]*im\.decoding='sync';/);
     expect(index).not.toMatch(/im\.id='pgImg'[^\n]*im\.decoding='async'/);
   });
-  it("внешняя страница сотни: заглушка — только пока список не пришёл и страница уходит на тур; рамки и полосы проверки нет (тур целиком, как у клиента)", () => {
-    expect(host).toContain("location.replace(adres(l))");
+  it("внешняя страница сотни: заглушка — только пока список не пришёл; рамки и полосы проверки нет (тур открывается в новом окне, целиком, как у клиента)", () => {
+    expect(host).toContain('a.target = "_blank"');
     expect(host).toContain("zhdi.hidden = true");
     expect(host).not.toContain("zhdiPokazat");
   });

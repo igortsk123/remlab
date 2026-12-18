@@ -6,16 +6,21 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Сотня /try</title>
 <style>
-  :root { --bg: #FAF7F2; --fg: #2A2522; --mut: #8a6d5c; --line: #e3d9cc; }
-  html, body { min-height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
-  #pusto { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--mut); }
+  /* Цвета, шрифт, карточка и кнопка — из показа /test/try-pokaz/ (tools/etazhi-stranica/pokaz.css: :root, .res figure, .big.fill); своего оформления у страницы сотни нет */
+  :root { --t: #b06a48; --tl: #fbf1ed; --ink: #222224; --gr: #8a8a8e; --line: #e7e5e3; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; background: #faf8f5; color: var(--ink); font: 14px/1.35 Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; -webkit-text-size-adjust: 100%; }
+  #pusto { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--gr); font-size: 15px; }
   #pusto[hidden], #spisok[hidden], #zhdi[hidden] { display: none; }
-  /* «Пожалуйста, подождите…» с ползунком — как заглушка тура (html.zhdi, ZHDI_CSS): пока список листов не пришёл и страница уходит на тур (владелец TG 6755–6757) */
+  /* «Пожалуйста, подождите…» с ползунком — как заглушка тура (html.zhdi, ZHDI_CSS), пока список листов не пришёл */
   #zhdi { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #faf6f0; color: #7a6f66; font: 600 15px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
   #zhdi i { display: block; width: min(240px, 62vw); height: 8px; border-radius: 999px; background: linear-gradient(90deg, transparent, #b06a47 28%, #b06a47 72%, transparent) 0 0/42% 100% no-repeat #e6d6cc; animation: zhdiK 1.1s ease-in-out infinite alternate; }
   @keyframes zhdiK { to { background-position: 100% 0; } }
-  #spisok { max-width: 640px; margin: 0 auto; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
-  #spisok a { display: block; padding: 12px 8px; text-align: center; font-weight: 700; color: var(--fg); text-decoration: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+  #spisok { max-width: 1120px; margin: 0 auto; padding: 20px 24px calc(20px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+  #spisok figure { display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  #spisok figcaption { font-weight: 700; font-size: 17px; }
+  #spisok a { display: block; height: 44px; border-radius: 9px; font-weight: 600; font-size: 15px; text-align: center; line-height: 42px; margin-top: 8px; border: 1px solid var(--t); background: var(--t); color: #fff; text-decoration: none; }
+  @media (max-width: 600px) { #spisok { padding: 10px; grid-template-columns: 1fr; gap: 10px; } }
 </style>
 </head>
 <body>
@@ -26,22 +31,23 @@
 (function () {
   var SPISOK = "spisok.json", PERIOD = 30000;
   var zhdi = document.getElementById("zhdi"), pusto = document.getElementById("pusto"), kuda = document.getElementById("spisok");
-  var ushli = false;
 
-  // Тур листа — РОВНО ссылка, которую получает клиент (`tourHref` в lib/trial/i18n.ts): та же оболочка, что у /test/try-pokaz/; своих рамки, полосы и подписей у страницы сотни нет.
-  // Сторож — tests/unit/sotnya-tur-kak-pokaz.test.ts (адрес из этой функции сверяется с `tourHref` и режимом `obolochka`).
-  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?lang=ru&k=" + encodeURIComponent(l.k); }
+  // «Смотреть в 3D →» — ссылка покупателя, БЕЗ ключа агента (`tourLinks().buyer` в lib/trial/i18n.ts: `/try/<job>/tour?quiz=1`), всегда в новом окне.
+  // Ключ листа из списка на страницу не попадает: ни в адрес, ни в подпись. Сторож — tests/unit/sotnya-tur-kak-pokaz.test.ts.
+  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?quiz=1"; }
+
+  function nomer(id) { var m = /(\d+)\s*$/.exec(id); return m ? String(parseInt(m[1], 10)) : id; }
 
   function risovat(listy) {
-    var h = decodeURIComponent(location.hash.replace(/^#/, ""));
-    var l = listy.find(function (x) { return x.id === h; });
-    if (l && !ushli) { ushli = true; location.replace(adres(l)); return; }          // ссылка на лист — сразу в тур, как у клиента
-    if (ushli) return;
     zhdi.hidden = true;
     pusto.hidden = listy.length > 0;
     kuda.hidden = listy.length === 0;
     kuda.replaceChildren.apply(kuda, listy.map(function (x) {
-      var a = document.createElement("a"); a.href = adres(x); a.textContent = x.id; return a;
+      var f = document.createElement("figure"), c = document.createElement("figcaption"), a = document.createElement("a");
+      c.textContent = "Лист " + nomer(x.id);
+      a.href = adres(x); a.target = "_blank"; a.rel = "noopener"; a.textContent = "Смотреть в 3D →";
+      f.appendChild(c); f.appendChild(a);
+      return f;
     }));
   }
   function zagruzit() {
