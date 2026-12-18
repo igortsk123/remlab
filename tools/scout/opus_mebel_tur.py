@@ -135,7 +135,7 @@ def _ploskie(tip: str, rows: list, cfg: dict, foto=None) -> list:
     import rug_kids
     import unfit
     import trial_bundle as TB
-    foto = foto or (lambda sid, url: TB.demo_img(url))
+    foto = foto or (lambda sid, url: (lambda f: f if f and ODK.na_prode(f) else None)(TB.demo_img(url)))    # плитка не на проде — ковёр без фото в 3D, товара как будто нет
     ne = [x.lower() for x in cfg['ne_beryom'].get(tip, [])]
     got = []
     for (mid, eid, name, w, d, h, img, ln, dia), origin in rows:

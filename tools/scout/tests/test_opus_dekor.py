@@ -230,6 +230,16 @@ def test_kartiny_bez_opublikovannoj_plitki_ne_beryom(monkeypatch):
     assert [k['eid'] for k in got] == ['a']
 
 
+def test_kovyor_bez_opublikovannoj_plitki_ne_beryom(monkeypatch):
+    import rug_kids
+    monkeypatch.setattr(rug_kids, 'is_kids_rug', lambda img: False)
+    monkeypatch.setattr(TB, 'demo_img', lambda url: 'img/' + url)
+    monkeypatch.setattr(ODK, 'na_prode', lambda img: img == 'img/pub')
+    rows = [(('1', n, 'Ковёр ' + n, '200', '140', None, u, None, None), 'products') for n, u in (('a', 'pub'), ('b', 'new'))]
+    got = O._ploskie('ковёр', rows, CFG)
+    assert [p['sid'] for p in got] == ['1_a']
+
+
 def test_kashpo_chasha_i_nastennoe_ne_beryom():
     rows = [['кашпо', '1', n, name, '30', '30', h, 'u', None, None] for n, name, h in
             (('a', 'Кашпо напольное Glasar 30х30х40 см', '40'), ('b', 'Чаша декоративная латунная 30 см', '40'), ('c', 'Кашпо настенное Glasar 27х14х46 см', '46'),
