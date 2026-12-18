@@ -78,7 +78,7 @@ def test_novye_pervymi_v_dopuske_s_rotaciej():
 def test_novye_pervymi_spisok_i_vybrat_nesyot_seed():
     rule = CFG['novye_pervymi']
     ids = O.novye_sid(rule)
-    assert len(ids) == 158 and all('_' in s for s in ids)
+    assert len(ids) == 452 and all('_' in s for s in ids)
     n1, n2 = sorted(ids)[:2]
     cat = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 220, 95, 'm1'), prod(n2, 220, 95, 'm2')]}
     on = {**CFG, 'novye_pervymi': {**rule, 'enabled': 1}}
