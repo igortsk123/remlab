@@ -130,6 +130,22 @@ def test_contour_edit_wall_pull_keeps_sum_of_areas_and_beats_dims():
     assert 'plan' not in ra and rb['moved_from']['bbox']['x'] == 500 and rb['bbox']['x'] == 550.0
 
 
+def test_wall_pull_moves_label_area_by_contour_delta_not_jump_to_contour():
+    """Тур p4 (T-20261218-ploshchadi-pravka-2): подпись листа 19,1 и 11,5 (без стен), контуры 21,19 и 13,1. Тяга общей стены на 15 см прежде ставила
+    площадь контура (22,08 и 12,36 — гостиная «+2,98», спальня «+0,86», сумма 30,6 → 34,44). Теперь подпись меняется на изменение контура:
+    одна комната получает, что другая потеряла (здесь поровну, 15 см × 4 м = 0,6 м²), сумма та же."""
+    res = _res()
+    a, b = res['panels'][0]['rooms'][:2]
+    a.update(areaM2=16.0, areaContourM2=20.0, flags=['area_from_label'])      # подпись 16 против контура 20 (5 × 4 м)
+    b.update(areaM2=10.0, areaContourM2=12.0, flags=['area_from_label'])      # подпись 10 против контура 12 (3 × 4 м)
+    na = [[0, 0], [515, 0], [515, 400], [0, 400]]
+    nb = [[515, 0], [800, 0], [800, 400], [515, 400]]
+    out, _ = RE.apply(res, [{**_e('a', w=1, d=1), 'contour': na}, {**_e('b', anchor=(650 / 800, 0.5)), 'contour': nb}])
+    ra, rb = out['panels'][0]['rooms'][:2]
+    assert ra['areaM2'] == 16.6 and rb['areaM2'] == 9.4 and round(ra['areaM2'] + rb['areaM2'], 2) == 26.0
+    assert ra['areaContourM2'] == 20.6 and rb['areaContourM2'] == 11.4         # контуры — как были по геометрии
+
+
 def test_wall_bands_follow_pulled_wall():
     """S4: полосы стен панели едут за контурами: общая стена (x = 500 ± 6) → 550 ± 6; полоса верхней стены растягивается; дальняя стена на месте."""
     res = _res()

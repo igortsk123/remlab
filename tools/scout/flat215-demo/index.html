@@ -3113,10 +3113,14 @@ function trRoomScale(room,w,d,tol){
   return {room:Object.assign({},room,{contour:P, bbox:{x:r1(cx-w/2), y:r1(cy-d/2), w, d}, areaM2:trAreaOf(P,w,d,tol), edited:{w,d}}), f, inv};
 }
 // сохранённые на сервере контуры комнат (`GET edits`: тяга стены, S4) поверх панели: комната берёт контур, охват и площадь по нему (`contours`: {id: [[x,y],…]})
+// Тяга стены меняет показанную площадь ровно на изменение площади контура (как сервер, `room_edits.py:_contoured`): подпись листа — площадь без стен, меньше контура,
+// и заменять её площадью контура — скачок, которого человек не делал. Контур уже тот же (сервер пересобрал) — площадь как есть
+function trAreaMoved(r,c,tol){ const n=trContourArea(c,tol), a=+r.areaM2, o=Array.isArray(r.contour)&&r.contour.length>=3?trContourArea(r.contour,tol):0;
+  if(!(a>0&&o>0))return n; const v=tredR2(a+n-o); return v>0?v:n; }
 function trApplyContours(panel,contours,tol){
   if(!panel||!contours)return panel; let hit=false;
   const rooms=(panel.rooms||[]).map(r=>{const c=r&&contours[r.id]; if(!(Array.isArray(c)&&c.length>=3))return r; hit=true;
-    return Object.assign({},r,{contour:c, bbox:trBoxOf(c), areaM2:trContourArea(c,tol), contoured:true});});
+    return Object.assign({},r,{contour:c, bbox:trBoxOf(c), areaM2:trAreaMoved(r,c,tol), contoured:true});});
   return hit?Object.assign({},panel,{rooms}):panel;
 }
 // комната, на ребре контура которой стоит точка `c` (ближайшее ребро в пределах `near` см, как у `trOpeningsOf`) — «чей» проём

@@ -15,7 +15,7 @@ const cut = (from: string, to: string): string => { const i = html.indexOf(from)
 const head = cut("const TRE_TXT={", "const TRE_KEY=");
 const NAMES = ["TRE_TXT", "TRED_DEF", "TRED", "tredLim", "tredErr", "trErrKey", "tredR2", "trAreaWL", "trAreaToDims", "trPolyArea", "trRoomScale", "tredOwner",
   "trDraftPanel", "trOverlap", "trOverlapNew", "trWallFrom", "trWallMove", "trApplyGeo", "trOpeningCheck", "trOpeningStd", "trAreaOpen", "trDimsDraft",
-  "trAreaOf", "trBoxOf", "trContourArea", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap", "trOutlineHas", "trWallReach", "trWallStick"];
+  "trAreaOf", "trBoxOf", "trContourArea", "trAreaMoved", "trApplyContours", "tredFit", "trWallPiece", "trWallEndWall", "trOpeningCtx", "trEndSnap", "trOutlineHas", "trWallReach", "trWallStick"];
 function load(win: Record<string, unknown> = {}) {
   if (!head) return {} as Record<string, any>;
   const body = `${head}\n;return {${NAMES.map((n) => `${n}: typeof ${n}==='undefined'?undefined:${n}`).join(",")}};`;
@@ -421,6 +421,13 @@ describe("S4 · контур комнаты: одна площадь на окн
     const t = L.trRoomScale(k, k.bbox.w * 1.1, k.bbox.d * 1.1);
     expect(t.room.areaM2).toBe(L.trContourArea(t.room.contour));
     expect(t.room.areaM2).not.toBe(L.trAreaWL((k.bbox.w * 1.1) / 100, (k.bbox.d * 1.1) / 100));
+  });
+  it("trAreaMoved: подпись листа (19,1) меньше контура (21,19) — после тяги стены она меняется на изменение контура, а не прыгает на площадь контура (тур p4, как room_edits._contoured)", () => {
+    const old: Pt[] = [[0, 0], [500, 0], [500, 400], [0, 400]];
+    const pulled: Pt[] = [[0, 0], [515, 0], [515, 400], [0, 400]];
+    expect(L.trAreaMoved({ areaM2: 16, contour: old }, pulled)).toBe(16.6);
+    expect(L.trAreaMoved({ areaM2: 20, contour: old }, pulled)).toBe(20.6);            // подпись = контуру — как раньше
+    expect(L.trAreaMoved({ areaM2: 16 }, pulled)).toBe(20.6);                          // старого контура нет — площадь контура
   });
   it("trApplyContours: сохранённый контур ложится на комнату (охват и площадь по нему), остальные — те же объекты; без контуров — та же панель", () => {
     const c: Pt[] = [[11, 244], [687, 244], [687, 558], [11, 558]];

@@ -102,10 +102,18 @@ def _contoured(room: dict, contour: list) -> None:
     проёмов масштабом правки размера) НЕ ставим: проёмы и стены панели переезжают вместе с контуром (`follow_walls`), поэтому публикация и
     привязка (`trial_room.openings_of`) идут по новому контуру. Прежний контур — `moved_from` (3D: `plan_edits.walls_from_result`)."""
     new = _bbox_of(contour)
+    was = room.get('areaM2')
+    was_c = area_m2(room.get('contour') or [], room['bbox']['w'], room['bbox']['d'])
     room['moved_from'] = {'bbox': dict(room['bbox']), 'contour': [list(p) for p in room.get('contour') or []]}
     room['contour'] = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in contour]
     room['bbox'] = new
     room['areaM2'] = area_m2(room['contour'], new['w'], new['d'])
+    # Тяга стены двигает контур, а не вводит площадь: показанная площадь меняется ровно на изменение площади контура (одна комната теряет, что другая
+    # получила). Подпись листа — площадь без стен и меньше контура: заменять её площадью контура = скачок (19,1 → 22,08 при тяге на 15 см), которого человек не делал
+    if isinstance(was, (int, float)) and not isinstance(was, bool) and was > 0 and was_c > 0 and was_c != was:
+        moved = round(float(was) + room['areaM2'] - was_c, 2)
+        if moved > 0:
+            room['areaM2'] = moved
     room['areaContourM2'] = round(poly_area_cm2(room['contour']) / 1e4, 2)
     room['edited'] = {'w': int(round(new['w'])), 'd': int(round(new['d']))}
     if USER_DIMS not in (room.get('flags') or []):
