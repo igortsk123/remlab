@@ -188,7 +188,7 @@ describe("слой показа /try", () => {
   type Uzel = { hidden: boolean; textContent: string; dataset: Record<string, string>; style: { setProperty: () => void } };
   const uzel = (): Uzel => ({ hidden: true, textContent: "", dataset: {}, style: { setProperty: () => {} } });
 
-  function obolochkaFoto(o: { vkl?: boolean; video?: boolean; otvety?: unknown[]; boevoy?: { snimki?: number; predmety?: number } } = {}) {
+  function obolochkaFoto(o: { vkl?: boolean; video?: boolean; otvety?: unknown[]; boevoy?: { snimki?: number; predmety?: number; bezFoto?: boolean } } = {}) {
     const kod = kusok(c.skript, "let sn = null;", "\nfunction drawView() {");
     const nodes: Record<string, Uzel> = {};
     const $ = (id: string) => (nodes[id] ??= uzel());
@@ -199,7 +199,7 @@ describe("слой показа /try", () => {
     const zakazy: string[] = [], pokazano: string[] = [], zhdut: (() => void)[] = [], otvety = [...(o.otvety ?? [])];
     const api = new Function("$", "q", "K", "D", "S", "Sh", "room", "t", "Foto", "localStorage", "requestAnimationFrame", "innerHeight", "drawView", "setTimeout", "fetch", "PROD", "fotos", "items", "addEventListener",
       `${kod}\nreturn {snimokUi, zakazat, izm, podskazkaUbrat, menyal, menyali, fotoGotovo};`)(
-      $, new URLSearchParams(o.vkl === false ? "" : "snimok=1"), {}, D, S, { layout: () => {} }, () => ({ id: "living" }), (k: string) => k,
+      $, new URLSearchParams(o.vkl === false ? "" : "snimok=1"), {}, D, S, { layout: () => {} }, () => ({ id: "living", foto_mozhno: !o.boevoy?.bezFoto }), (k: string) => k,
       { zoom: (url: string) => pokazano.push(url) }, { getItem: (k: string) => pamyat[k] ?? null, setItem: (k: string, v: string) => (pamyat[k] = v) },
       () => {}, 667, () => risovat(), (f: () => void) => zhdut.push(f),
       (url: string) => { zakazy.push(url); return Promise.resolve({ json: () => Promise.resolve(otvety.shift()) }); },
@@ -268,6 +268,12 @@ describe("слой показа /try", () => {
     expect(c.vid).toContain("if (!sdannymi) snimatMozhno();");
     expect(c.vid).toContain("d.type === 'foto') foto =");
     expect(c.vid).toContain("vwRealistic();");
+  });
+
+  it("боевой тур: комнате без photo_ok 📷 не показываем даже после замены (нажатие молчало)", () => {
+    const x = obolochkaFoto({ vkl: false, boevoy: { snimki: 0, predmety: 3, bezFoto: true } });
+    x.api.snimokUi(); x.api.menyal("living");
+    expect(x.$("snap").hidden).toBe(true);
   });
 
   it("боевой тур: замена → 📷 → фото готово → 📷 нет → новая замена → 📷 снова (Z6, владелец: после фото кнопка скрыта до новой правки)", () => {

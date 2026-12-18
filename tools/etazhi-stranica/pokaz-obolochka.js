@@ -141,9 +141,9 @@ function podskazkaSnimka() {                               // подсказка
 const mebelStavitsya = r => !!r && !!r.mebel_zhdem && !items(r).length;
 const zhdemChto = () => (!D ? '' : mebelStavitsya(room()) ? 'mebelstavim' : K && K.foto_zhdem ? 'fotogotovitsya' : '');
 function snimokUi() {
-  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате и пока нет снимка
+  if (PROD) {                                              // боевой тур: заказ ведёт сама страница 3D; кнопка — только после изменений в комнате, пока нет снимка и если комнате можно фото (`foto_mozhno` = `photo_ok` страницы)
     const byla = !$('snap').hidden;
-    $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length || !menyali[room().id];
+    $('snap').hidden = S.tab === 'plan' || (S.tab === 'foto' && fotos().length > 0) || !items(room()).length || !menyali[room().id] || !room().foto_mozhno;
     if (byla === $('snap').hidden) Sh.layout();
     podskazkaSnimka();
     const zhdem = zhdemChto();
