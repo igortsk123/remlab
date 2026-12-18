@@ -40,6 +40,7 @@ import okna_balkona  # рядом: правило 4 — окна балкона/
 import vhod_naruzhu  # рядом: правило 6 (Ч6, TG 4404) — входная дверь без поля открывания открывается наружу, за флагом vhod_naruzhu.json
 import dver_balkona  # рядом: правило 5 — у балкона/лоджии без двери код ставит дверь на общей стене (справа от окна, иначе слева), за флагом dver_balkona.json
 import steklo_balkona  # рядом: Ч3 (TG 4452) — балкон/лоджия без окон на наружной стороне застекляются, за флагом steklo_balkona.json
+import podgonka_proemov  # рядом: двери и окна ответа → стандартная ширина (TG 7427, ❓102), за флагом podgonka_proemov.json
 import okna_odinakovye  # рядом: Ч4 (TG 4404/4452) — окна одного фасада одного стандарта — одной ширины, за флагом okna_odinakovye.json
 
 # Пределы высоты потолка с ЛИСТА, м (владелец TG 2310, ответ 98б): жилая квартира 2,4–3,5 м. Вне — не высота (опечатка, размер, площадь «2,2»
@@ -428,4 +429,5 @@ def primenit(plan, tekst='', h_teksta=None, gemini=None, podpisi=None, ulichnye=
     p2 = vhod_naruzhu.primenit(p2, notes)                                # Ч6 входная дверь наружу (владелец TG 4404): выкл — тот же объект плана
     p2 = steklo_balkona.primenit(p2, notes)                              # Ч3 стекло балкона/лоджии (TG 4452): после двери балкона; выкл — тот же объект плана
     p2 = okna_odinakovye.primenit(p2, notes)                             # Ч4 одна ширина окон фасада: после Ч3; выкл — тот же объект плана
+    p2 = podgonka_proemov.primenit(p2, notes)                            # подгонка проёмов к стандарту (TG 7427): последней; выкл — тот же объект плана
     return (p2 if p2 != plan else plan), h, src, notes

@@ -1,0 +1,397 @@
+"""ДЕКОР ТУРА /try КОДОМ НА ТИПОВЫХ МЕСТАХ (владелец TG 7492/7493, 17.12; второе исключение из «/try = только ответ нейросети» — первое подгонка окон и дверей).
+
+Нейросеть декор не рисует (`try-korobki.json:ne_risuem`) — его ставит код по паспортам комнат, теми же решателями, что у /demo:
+  • люстра — `chandelier.py` (решатель паспорта гостиной на носителях зоны отдыха; нет носителей — центр комнаты по потолку);
+  • лампа — `dependent_decor.py` (гостиная — на комод, спальня — на каждую прикроватную тумбу).
+Товар — из каталога `products` (cat_role), только с годной моделью (`flat215_demo.decor_model`): нет модели — вида нет. Стиля у /try
+нет — берём подходящие по размеру в порядке артикулов (тот же набор у одного листа всегда один и тот же). Строка декора — как у /demo
+(`role, strategy, place, sku`); сборщик превращает её в декор варианта (`trial_bundle._decor_item`). Включатель — `opus-mebel-tur.json:dekor`.
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import chandelier as CH  # noqa: E402
+import dependent_decor as DD  # noqa: E402
+
+LAMP_ROOMS = {'living': 'living', 'bedroom': 'bedroom'}    # тип комнаты тура → тип паспорта лампы (`DD.ROOM_DEPS`)
+
+
+def _f(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x > 0 else None
+
+
+def load_kandidaty(fetch=None, model=None) -> dict:
+    """{'люстра': [товар], 'лампа': [товар], 'картина': [товар с плиткой и рисунком]} — товары в продаже с годной моделью, по артикулу. Товар — как в банке витрины:
+    `mid, eid, name, w, d, h, dia`; `model(it)` → (габариты меша, причина отказа) — как `flat215_demo.decor_model` (нет — проверка настоящая)."""
+    import catalog_rules as CR
+    if fetch is None:
+        import catalog_items as CI
+        fetch = CI.fetch
+    import flat215_demo as FD
+    if model is None:
+        import trial_demo as TD
+        _m = FD.decor_model
+
+        def model(it):  # noqa: E306
+            return (_m(it) if TD.item_has_mesh(it) else (None, 'нет годной модели'))
+    out = {}
+    for role in (CH.ROLE, DD.LAMP_ROLE, VASE_ROLE):
+        rows = fetch("select shop_mid, external_id, name, w_cm, d_cm, h_cm, dia_cm from products p where "
+                     f"{CR.products_shown_sql()} and cat_role = '{role}' order by shop_mid, external_id")
+        got = []
+        for mid, eid, name, w, d, h, dia in rows:
+            it = {'mid': mid, 'eid': eid, 'name': name, 'w': _f(w), 'd': _f(d), 'h': _f(h), 'dia': _f(dia)}
+            if role == VASE_ROLE:                 # круглая ваза: диаметр — и ширина, и глубина; без всех трёх габаритов вазу в кадр не ставим
+                it['w'], it['d'] = it['w'] or it['dia'], it['d'] or it['dia']
+                if not (it['w'] and it['d'] and it['h']):
+                    continue
+            ext, bad = model(it)
+            if bad or not ext:
+                continue
+            sid = f"{mid}_{eid}"
+            msid = FD._msid(sid)
+            got.append({**it, '_ext': ext, 'msid': msid, '_base': FD._mesh_base(msid) if role == DD.LAMP_ROLE else None})
+        out[role] = got
+    out[ART_ROLE] = _kartiny(fetch)
+    rows = fetch("select shop_mid, external_id, name, w_cm, h_cm from products p where "
+                 f"{CR.products_shown_sql()} and cat_role = '{MIRROR_ROLE}' order by shop_mid, external_id")
+    out[MIRROR_ROLE] = [{'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': _f(w), 'h': _f(h)}
+                        for mid, eid, name, w, h in rows if _f(w) and _f(h)]
+    return out
+
+
+ART_ROLE = 'картина'
+_ART_VERDICT: dict = {}      # фото плитки → есть ли на полотне рисунок (`wall_art.has_content`); считаем раз на процесс — 200+ картин
+
+
+_PUBLISHED: dict = {}        # плитка → отдаёт ли её прод; HEAD раз на процесс
+
+
+def na_prode(img: str) -> bool:
+    """Плитка `img/…` витрины лежит на проде (`/demo/img/…`)? Тур берёт картинки оттуда: у плитки, которую ночная выкладка ещё не донесла, картина в 3D
+    рисуется сплошным чёрным полотном (кадр z47-040, директор 17.12). Нет ответа сети — считаем, что нет: чёрной картины лучше не ставить совсем.
+    `OPUS_DEKOR_IMG_CHECK=0` — не проверять (тесты, офлайн-сборка)."""
+    if os.environ.get('OPUS_DEKOR_IMG_CHECK', '1') == '0':
+        return True
+    if img not in _PUBLISHED:
+        import urllib.request
+        import flat215_demo as FD
+        try:
+            req = urllib.request.Request(FD.IMG_FALLBACK.rstrip('/') + '/' + img, method='HEAD')
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                _PUBLISHED[img] = resp.status == 200
+        except OSError:
+            _PUBLISHED[img] = False
+    return _PUBLISHED[img]
+
+
+def _kartiny(fetch) -> list:
+    """Картины каталога с плиткой витрины и рисунком на полотне (не белый рельеф): `{sid, mid, eid, name, w, h, img}` — как пул `/demo` (`wall_art`)."""
+    import catalog_rules as CR
+    import flat215_demo as FD
+    import mesh_photo as MP
+    import trial_bundle as TB
+    import wall_art as WA
+    r = WA.rules()
+    rows = fetch(f"select shop_mid, external_id, name, w_cm, h_cm, {MP.photo_sql(None)} from products p "
+                 f"where {CR.products_shown_sql()} and cat_role = '{r['role']}' order by shop_mid, external_id")
+    out = []
+    for mid, eid, name, w, h, photo in rows:
+        w, h = _f(w), _f(h)
+        img = TB.demo_img(photo) if photo else None
+        if not (w and h and img):
+            continue
+        if img not in _ART_VERDICT:
+            try:
+                _ART_VERDICT[img] = WA.has_content(WA.art_stats(os.path.join(FD.OUT, img), {'w': w, 'h': h}, r), r)
+            except (OSError, ValueError):
+                _ART_VERDICT[img] = False
+        if _ART_VERDICT[img] and na_prode(img):
+            out.append({'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': w, 'h': h, 'img': img})
+    return out
+
+
+def kartiny(objs: list, ceil_cm, kand: list, used: set) -> tuple:
+    """Картина (одна или пара) над кроватью, диваном или комодом — подбор `/demo` (`wall_art.pick`: доля ширины опоры, высота под потолок).
+    Место в 3D считает сцена от опоры (`wall-art.ts`), строка места не несёт. → ([строки], журнал)."""
+    import wall_art as WA
+    r = WA.rules()
+    if not WA.enabled(r) or not kand:
+        return [], []
+    sup = WA.support(objs, r)
+    if not sup:
+        return [], ['картина: нет опоры (кровать, диван, комод)']
+    got = WA.pick(kand, sup, float(ceil_cm or WA.CEILING_CM), r, used)
+    if not got:
+        return [], [f"картина: нет по размеру над «{WA.base_role(sup.get('role'))}»"]
+    used.update(p['sid'] for p in got)
+    rows = []
+    for k, p in enumerate(got):
+        d = WA.decor_row(p, r['role'] + (f' {k + 1}' if k else ''), r)
+        rows.append(_row(d['role'], d['strategy'], {}, p, {'sid': p['sid'], 'msid': None, 'w': d['sku']['w'], 'd': d['sku']['d'], 'h': d['sku']['h']}))
+    return rows, []
+
+
+VASE_ROLE = 'ваза'
+VASE_SUPPORTS = ('столик', 'стол обеденный')     # опоры настольного декора сцены (`scene-extras.ts:DECOR_SUPPORTS`, владелец 08.09)
+VASE_EDGE_CM = 4.0                                # отступ от края опоры (`DECOR_EDGE_CM`)
+VASE_SHARE = 0.25                                 # ширина вазы ≈ четверть ширины опоры — ваза на столе, а не ваза-стол
+VASE_H_CM = (15.0, 50.0)
+
+
+def vaza(objs: list, kand: list) -> tuple:
+    """Одна ваза на журнальный столик, иначе на обеденный стол — как сцена (`decorLayout`: по длинной оси опоры, отступ 4 см). Нужны все
+    три габарита и годная модель (кандидаты `load_kandidaty`); место не пишем — его считает сцена (`resolve.placeTabletop`).
+    Не влезает в опору (ширина ≤ длина − 2×отступ, глубина ≤ ширина − 2×отступ) или высота вне `VASE_H_CM` — не ставим. → ([строка], журнал)."""
+    for role in VASE_SUPPORTS:
+        sup = next((o for o in objs if o.get('role') == role and o.get('w') and o.get('d') and o.get('h')), None)
+        if not sup:
+            continue
+        span, deep = float(sup['w']) - 2 * VASE_EDGE_CM, float(sup['d']) - 2 * VASE_EDGE_CM
+        ok = [it for it in kand if it['w'] <= span and it['d'] <= deep and VASE_H_CM[0] <= it['h'] <= VASE_H_CM[1]]
+        if not ok:
+            continue
+        it = min(ok, key=lambda x: (abs(x['w'] - VASE_SHARE * span), x['mid'], x['eid']))
+        sku = {'sid': f"{it['mid']}_{it['eid']}", 'msid': it['msid'], 'w': it['w'], 'd': it['d'], 'h': it['h']}
+        return [_row(VASE_ROLE, None, {}, it, sku)], []
+    return [], [f'ваза: нет столика или стола, куда она встанет ({len(kand)} ваз в каталоге)']
+
+
+def _sets(role: str, pool: list) -> list:
+    """Подставной «набор» для решателей паспорта: все кандидаты как роли «люстра», «люстра 2», … одного стиля."""
+    items = {role if k == 0 else f'{role} {k + 1}': it for k, it in enumerate(pool)}
+    return [{'style': 'try', 'items': items}]
+
+
+def _model(it: dict):
+    return it['_ext'], None
+
+
+def _sku(it: dict, role: str, dims=None) -> dict:
+    sid = f"{it['mid']}_{it['eid']}"
+    return {'sid': sid, 'name': it.get('name'), 'msid': it['msid'], 'w': it['w'], 'd': it['d'], 'h': it['h']}
+
+
+def _row(role: str, strategy: str, place: dict, it: dict, sku: dict, **extra) -> dict:
+    """Строка декора для `trial_bundle._decor_item`: роль, стратегия, место, товар (`sid`, `msid`, габариты)."""
+    return {'role': role, 'strategy': strategy, 'place': place, 'sid': sku['sid'], 'msid': sku['msid'],
+            'w': sku['w'], 'd': sku['d'], 'h': sku['h'], 'name': it.get('name'), **extra}
+
+
+def lustra(objs: list, room_wd: tuple, ceil_cm: float, centre: tuple | None, kand: list, tag: str = '') -> tuple:
+    """→ (строка декора или None, журнал). Гостиная с носителями зоны отдыха — решатель паспорта; нет носителей (спальня, пустая гостиная) —
+    центр комнаты `centre` (x, y в осях комнаты), низ — по норме паспорта."""
+    why = []
+    if not kand:
+        return None, ['нет люстры с годной моделью']
+    ceil = float(ceil_cm or CH.DEFAULT_CEILING_CM)
+    sets = _sets(CH.ROLE, kand)
+    if CH.carriers_from_variant(objs):
+        it, dims, pl, why = CH.pick(sets, 0, objs, room_wd, ceil, _model)
+        if it:
+            place = {'x': pl.x, 'y': pl.y, 'bottom_cm': pl.elev_cm, 'slot_instance_id': pl.slot_instance_id}
+            return _lustra_row(it, dims, place, ceil), why
+        if why and 'решатель' in why[-1] and 'FIT_FAIL' not in why[-1]:
+            return None, why                    # отказ по комнате (низкий потолок) — центр тоже не поможет
+    if centre is None:
+        return None, why or ['нет центра комнаты']
+    low = CH.bottom_min_cm()
+    for it in kand:
+        dia = CH.diameter(it)
+        dims = CH.hang_dims(it['_ext'], dia) if dia else None
+        if not dims or not CH.fits(CH.body_h(it, dims), ceil, low):
+            why.append(f"{it['name']}: не подходит по размеру")
+            continue
+        place = {'x': round(centre[0], 1), 'y': round(centre[1], 1), 'bottom_cm': round(ceil - CH.drop_cm(dims, ceil, low), 1),
+                 'slot_instance_id': 'ceiling.chandelier#0'}
+        return _lustra_row(it, dims, place, ceil), why
+    return None, why
+
+
+def _lustra_row(it: dict, dims: dict, place: dict, ceil: float) -> dict:
+    sid = f"{it['mid']}_{it['eid']}"
+    dia = CH.diameter(it)
+    sku = {'sid': sid, 'msid': it['msid'], 'w': dia, 'd': dia, 'h': CH.body_h(it, dims)}
+    return _row(CH.ROLE, CH.STRATEGY, place, it, sku, dia=dia, hang=dims)
+
+
+def lampy(room_type: str, objs: list, room_wd: tuple, kand: list) -> tuple:
+    """→ ([строки декора], журнал): лампа на комод (гостиная) или на каждую тумбу (спальня); одна и та же лампа на все тумбы."""
+    rt = LAMP_ROOMS.get(room_type)
+    if not rt or not kand:
+        return [], ['нет ламп с годной моделью'] if rt else []
+    cfg = DD.ROOM_DEPS[rt]
+    pid = cfg['carriers'][cfg['lamp_carrier']]
+    n = sum(1 for k, _o in DD.carrier_objs(objs, cfg['carriers']) if k.startswith(f'{pid}#'))
+    if not n:
+        return [], []
+    it, pls, why = DD.lamp_pick_all(_sets(DD.LAMP_ROLE, kand), 0, objs, room_wd, _model, lambda x: x.get('_base'), rt, n)
+    if not it:
+        return [], why
+    sk = _sku(it, DD.LAMP_ROLE)
+    out = []
+    for k, pl in enumerate(pls):
+        row = DD.lamp_row(pl, objs, None, rt, DD.LAMP_ROLE if k == 0 else f'{DD.LAMP_ROLE} {k + 1}')
+        del row['sku']
+        out.append(_row(row['role'], row['strategy'], row['place'], it, sk))
+    return out, why
+
+
+RUG_ROLE, PLANTER_ROLE, MIRROR_ROLE = 'ковёр', 'кашпо', 'зеркало'
+MIRROR_D_CM = 3.0                                  # толщина настенного зеркала (плоскость: высота больше глубины — `fromDemo.ts:isWallPlane`)
+MIRROR_CARRIERS = ('консоль', 'обувница', 'банкетка', 'комод')     # низкое у стены прихожей, над которым зеркало висит (паспорт прихожей, `over_low`)
+
+
+def _frame(it: dict) -> tuple:
+    """Оси предмета тура в осях комнаты: ширина — вдоль u, лицо — f (диван при rot 90 у левой стены смотрит в +x)."""
+    import math
+    a = math.radians(it['rot'])
+    return (math.cos(a), -math.sin(a)), (math.sin(a), math.cos(a))
+
+
+def _rect(c, u, f, w, d):
+    from shapely.geometry import Polygon
+    hw, hd = w / 2, d / 2
+    return Polygon([(c[0] + sx * hw * u[0] + sy * hd * f[0], c[1] + sx * hw * u[1] + sy * hd * f[1]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+
+def _foot(it: dict):
+    u, f = _frame(it)
+    return _rect(it['c'], u, f, it['w'], it['d'])
+
+
+def kovyor_mesto(room_type: str, here: list, P, choose, make) -> tuple:
+    """Ковёр под диваном (гостиная) или кроватью (спальня) — плоскость каталожного размера с фото (не 3D). Нейросеть дала ковёр в комнате — не добавляем.
+    Диван: ковёр шире дивана, передним краем под диван на 30 см. Кровать: шире кровати на 40 см с каждой стороны, от середины к изножью и ещё на 50 см
+    (изножье — торец, дальше от ближней стены). `choose(w, d)` → товар (размеры `w`, `d`) или None; `make(c, w, d, rot)` → предмет для комнаты.
+    Должен целиком лежать в комнате. → (предмет | None, журнал)."""
+    if any(it['type'] == RUG_ROLE for it in here):
+        return None, []
+    anchor_role = {'living': 'диван', 'bedroom': 'кровать'}.get(room_type)
+    cand = [it for it in here if it['type'] == anchor_role]
+    if not cand:
+        return None, []
+    a = max(cand, key=lambda it: it['w'] * it['d'])
+    u, f = _frame(a)
+    if anchor_role == 'диван':
+        want = (a['w'] + 60, 160.0)                                     # вдоль дивана × вперёд
+        p = choose(*want)
+        if not p:
+            return None, ['ковёр: нет товара']
+        long_, short_ = max(p['w'], p['d']), min(p['w'], p['d'])
+        if not (0.8 * a['w'] <= long_ <= a['w'] + 140 and short_ >= 110):
+            return None, [f"ковёр: «{p.get('sid')}» {long_:.0f}×{short_:.0f} не под диван {a['w']:.0f}"]
+        rw, rd = long_, short_
+        t = rd / 2 - a['d'] / 2 + 30
+        c = (a['c'][0] + f[0] * t, a['c'][1] + f[1] * t)
+    else:
+        along_axis_f = a['d'] >= a['w']
+        L, S = (a['d'], a['w']) if along_axis_f else (a['w'], a['d'])
+        ax = f if along_axis_f else u
+        ends = [(a['c'][0] + ax[0] * L / 2 * s, a['c'][1] + ax[1] * L / 2 * s) for s in (1, -1)]
+        from shapely.geometry import Point
+        foot = max((0, 1), key=lambda k: P.exterior.distance(Point(ends[k])))      # изножье — торец, дальше от ближней стены
+        s = 1 if foot == 0 else -1
+        across, along = S + 80, L * 0.5 + 50
+        want = (across, along) if along_axis_f else (along, across)
+        p = choose(*want)
+        if not p:
+            return None, ['ковёр: нет товара']
+        long_, short_ = max(p['w'], p['d']), min(p['w'], p['d'])
+        import math
+        cost = lambda x, y: abs(math.log(x / across)) + abs(math.log(y / along))     # noqa: E731
+        ra, rl = (long_, short_) if cost(long_, short_) <= cost(short_, long_) else (short_, long_)     # какая сторона ковра поперёк кровати
+        if ra < S + 40 or rl < 100:
+            return None, [f"ковёр: «{p.get('sid')}» {long_:.0f}×{short_:.0f} не под кровать {a['w']:.0f}×{a['d']:.0f}"]
+        rw, rd = (ra, rl) if along_axis_f else (rl, ra)
+        shift = L / 2 + 50 - rl / 2
+        c = (a['c'][0] + ax[0] * s * shift, a['c'][1] + ax[1] * s * shift)
+    rect = _rect(c, u, f, rw, rd)
+    if not P.buffer(2).contains(rect):
+        return None, [f'ковёр {rw:.0f}×{rd:.0f} не лёг в комнату']
+    return make(c, rw, rd, a['rot']), []
+
+
+def kashpo_mesto(here: list, P, zones: list, make, size_cm: float = 40.0) -> tuple:
+    """Кашпо на полу у торца дивана (вровень со спинкой), в комнате, не на предмете (кроме ковра) и не в зоне двери. → (предмет | None, журнал)."""
+    sofas = [it for it in here if it['type'] == 'диван']
+    if not sofas:
+        return None, []
+    a = max(sofas, key=lambda it: it['w'] * it['d'])
+    u, f = _frame(a)
+    others = [_foot(it) for it in here if it is not a and it['type'] != RUG_ROLE]
+    s = size_cm
+    for side in (1, -1):
+        off = a['w'] / 2 + s / 2 + 8
+        c = (a['c'][0] + u[0] * side * off - f[0] * (a['d'] / 2 - s / 2), a['c'][1] + u[1] * side * off - f[1] * (a['d'] / 2 - s / 2))
+        rect = _rect(c, u, f, s, s)
+        if P.buffer(-3).contains(rect) and not any(rect.intersection(o).area > 1 for o in others + list(zones)) and rect.intersection(_foot(a)).area < 1:
+            return make(c, s, s, a['rot']), []
+    return None, ['кашпо: у торцов дивана нет свободного места']
+
+
+def zerkalo(items: list, kand: list, ceil_cm, room_poly=None, origin=(0.0, 0.0)) -> tuple:
+    """Зеркало прихожей — настенная плоскость над низким предметом у стены (консоль, обувница, банкетка, комод): по центру предмета, лицом туда же,
+    низ — выше предмета на 25 см (не ниже 100 см), верх — не выше потолка минус 20 см. Ширина — не больше предмета, ближе всего к 0,8 его ширины.
+    `items` — предметы комнаты в осях комнаты. → (предмет-плоскость | None, журнал)."""
+    if not kand:
+        return None, ['зеркало: нет в каталоге']
+    ceil = float(ceil_cm or 260)
+    for role in MIRROR_CARRIERS:
+        for car in (i for i in items if i['role'].split(' ')[0] == role and 20 <= (i.get('h') or 0) <= 100):
+            ok = [m for m in kand if 40 <= m['w'] <= car['w'] and 50 <= m['h'] <= 140 and max(100, car['h'] + 25) + m['h'] <= ceil - 20]
+            if not ok:
+                continue
+            m = min(ok, key=lambda x: (abs(x['w'] - 0.8 * car['w']), x['mid'], x['eid']))
+            elev = float(max(100, car['h'] + 25))
+            u, f = _frame({'rot': car['rot']})
+            back = car['d'] / 2 - MIRROR_D_CM / 2
+            s, rot = -1, car['rot']                              # по умолчанию — за спиной предмета; нейросеть иногда ставит его лицом к стене
+            if room_poly is not None:
+                from shapely.geometry import Point
+                ox, oy = origin
+
+                def _wall_gap(sg):
+                    return room_poly.exterior.distance(Point(car['x'] + ox + sg * f[0] * (car['d'] / 2 + 5), car['y'] + oy + sg * f[1] * (car['d'] / 2 + 5)))
+                if _wall_gap(1) < _wall_gap(-1):
+                    s, rot = 1, (car['rot'] + 180) % 360         # стена с лицевой стороны — вешаем на неё, лицом в комнату
+            return {'role': MIRROR_ROLE, 'x': round(car['x'] + s * f[0] * back, 1), 'y': round(car['y'] + s * f[1] * back, 1), 'rot': rot,
+                    'w': m['w'], 'd': MIRROR_D_CM, 'h': m['h'], 'elev': elev, 'dims_src': 'декор кодом', 'sid': m['sid'], 'name': m['name']}, []
+    return None, ['зеркало: нет низкого предмета у стены прихожей']
+
+
+def dekor_komnaty(room_type: str, objs: list, room_wd: tuple, ceil_cm, centre, kand: dict, cfg: dict, art_used: set | None = None) -> tuple:
+    """Весь декор комнаты по включённым видам `cfg['vidy']` и типам комнат `cfg['komnaty']` → ([строки], журнал)."""
+    rows, log = [], []
+    art_used = set() if art_used is None else art_used
+    vidy = cfg.get('vidy') or {}
+    if room_type not in (cfg.get('komnaty') or []):
+        return rows, log
+    if vidy.get(CH.ROLE):
+        row, why = lustra(objs, room_wd, ceil_cm, centre, kand.get(CH.ROLE) or [])
+        if row:
+            rows.append(row)
+        elif why:
+            log.append(f'люстра: {"; ".join(why[-3:])}')
+    if vidy.get(DD.LAMP_ROLE):
+        rr, why = lampy(room_type, objs, room_wd, kand.get(DD.LAMP_ROLE) or [])
+        rows += rr
+        if not rr and why:
+            log.append(f'лампа: {"; ".join(why[-3:])}')
+    if vidy.get(VASE_ROLE):
+        rr, why = vaza(objs, kand.get(VASE_ROLE) or [])
+        rows += rr
+        log += why
+    if vidy.get(ART_ROLE):
+        rr, why = kartiny(objs, ceil_cm, kand.get(ART_ROLE) or [], art_used)
+        rows += rr
+        log += why
+    return rows, log

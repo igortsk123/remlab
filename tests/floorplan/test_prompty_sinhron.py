@@ -103,11 +103,12 @@ def test_minus_runner_snimka_ne_chitaet_pripisku_gemini_ne_zovetsya(tmp_path):
 
 
 def test_vid_po_imeni_perehodnika_soglasen_s_tablicej():
-    """Имя из списка без `use` в плане → тот же вид, что в таблице типов. «Комната» — не здесь: гостиную среди таких комнат выбирает запасное правило переходника."""
+    """Имя из списка без `use` в плане → тот же вид, что в таблице типов. «Комната» — не здесь: нейтральное имя код в гостиную не превращает (17.12, TG 7391) — other."""
     sys.path.insert(0, str(FP / 'etazhi'))
     import plan_to_result as PR
+    assert not hasattr(PR, 'living_candidate')
     for t in TIPY:
         if t['tip'] == 'Комната':
-            assert PR.living_candidate(t['tip'])
+            assert PR.guess_use({'name': t['tip']}) == 'other'
             continue
         assert PR.guess_use({'name': t['tip']}) == t['vid'], t

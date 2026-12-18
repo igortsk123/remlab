@@ -1589,6 +1589,9 @@ def _decor_item(row: dict, goods=None) -> dict:
     out = {'role': row['role'], 'strategy': row['strategy'],
            'place': {k: v for k, v in (row.get('place') or {}).items() if k in DECOR_PLACE_KEYS},
            'sku': {k: v for k, v in sku.items() if k in PUBLIC_SKU_KEYS}}
+    if not out['strategy']:
+        del out['strategy']                  # ваза на столе: стратегии нет — как у /demo, место считает сцена (`resolve.placeTabletop`)
+    out['sku'].update({k: row[k] for k in ('dia', 'hang') if row.get(k)})      # люстра: диаметр и габарит подвеса по мешу (`fromDemo.ts:isCeilingDecor`)
     return _keep_sid(out, row.get('sid'))
 
 

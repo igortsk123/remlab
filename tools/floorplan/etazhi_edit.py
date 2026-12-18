@@ -12,10 +12,7 @@
   ОДНА итоговая версия с мебелью. Человек подтвердил план — комнаты, что ждут проверки размера, обставляются «как есть» (`approx_consent`, все `*`:
   страница пишет «размеры примерные»), иначе на пути Этажей (масштаб по площадям, часто «не подтверждён») гостиная не обставилась бы никогда.
   Ход «Расставляем мебель · N из M» — `progress.json` (гостиная и спальни этой версии) → пульс аренды → `…/rebuild/heartbeat`.
-  Спальни для мебели (совет 104 § 3): имена Этажей (kod-d) зовут вторую жилую «Комната N» (kind other) — до стадий `spalni` делает её
-  спальней на копии результата (`result-spalni.json`, флаг `bedroom_assigned`, имя не меняется); пороги — `rules/etazhi-spalni.json`.
-  С 29.11 то же правило зовёт и первый проход (`try_etazhi.build_result`): спальни есть в туре ещё до «Подтвердить»; здесь оно
-  досчитывает старые задания (их result.json собран без него) — у новых комнат kind other для него уже не осталось.
+  Тип и имя комнат код не назначает (владелец 17.12, TG 7391): спальни по площади и окну (`spalni`, совет 104) убраны.
   Итог мебели версии — `trial.furniture_outcome` пакета (`trial_bundle.furniture_summary`).
   РЕЖИМ 2 (`TRIAL_ETAZHI_FURNISH=2`, T-20261209-04, владелец TG 4267): подтверждение собирает версию `opus_mebel_tur.py` — мебель ВО ВСЕХ комнатах, где
   нейросеть дала предметы (центр, размер, поворот — из ответа), товар наш по типу и размеру, нет товара — серая коробка; один вариант на комнату,
@@ -27,7 +24,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -36,42 +32,6 @@ import opening_edits
 
 VSE = '*'                                    # = conveyor.Rebuild.chosen: все комнаты, что ждут проверки размера
 HERE = Path(__file__).resolve().parent
-SPALNI = json.loads((HERE.parent / 'scout' / 'rules' / 'etazhi-spalni.json').read_text(encoding='utf-8'))
-BEDROOM_ASSIGNED = 'bedroom_assigned'
-
-
-def _living_candidate(name) -> bool:
-    """Одно определение «жилой-кандидат» с запасным правилом гостиной переходника (`etazhi/plan_to_result.living_candidate`)."""
-    if str(HERE / 'etazhi') not in sys.path:
-        sys.path.append(str(HERE / 'etazhi'))
-    from plan_to_result import living_candidate
-    return living_candidate(name)
-
-
-def spalni(result: dict) -> list:
-    """Спальни ДЛЯ МЕБЕЛИ на копии результата (совет 104 § 3; пороги — `rules/etazhi-spalni.json`, у каждого `_why`): на панели с гостиной
-    комната kind other становится bedroom (флаг `bedroom_assigned`, имя не меняется), если она жилая-кандидат (`living_candidate`: нейтральное
-    имя — «Комната N», «Помещение N», безымянная, «жилая»; явное нежилое слово — кладовая, гардероб, коридор… — нет), не балкон (`outdoor`),
-    площадью ≥ `spalnya_min_m2` и с окном у стены — если окна на панели известны. Нейтральное имя спальню не решает (директор router 30.11):
-    «Комната 2» и «Помещение 2» — одно и то же, решают тип, площадь и окно (иначе переименование имён снимало бы спальни).
-    Однушка (гостиная — единственная жилая) и панель без гостиной — 0 спален. Меняет `result` на месте → [(панель, id, имя, м²)]."""
-    got = []
-    for p in result.get('panels') or []:
-        rooms = p.get('rooms') or []
-        if not any(r.get('kind') == 'living' for r in rooms):
-            continue
-        okna = [o['c'] for o in p.get('openings') or [] if o.get('kind') == 'window' and isinstance(o.get('c'), list) and len(o['c']) >= 2]
-        for r in rooms:
-            n = str(r.get('name') or '').lower()
-            if (r.get('kind') != 'other' or 'outdoor' in (r.get('flags') or []) or not _living_candidate(n)
-                    or float(r.get('areaM2') or 0) < SPALNI['spalnya_min_m2']):
-                continue
-            if okna and not any(opening_edits.wall_dist(r, c) <= SPALNI['okno_cm'] for c in okna):
-                continue
-            r['kind'] = conveyor.BEDROOM
-            r['flags'] = list(r.get('flags') or []) + [BEDROOM_ASSIGNED]
-            got.append((p.get('id'), r.get('id'), r.get('name'), r.get('areaM2')))
-    return got
 
 
 class EtazhiEdit(conveyor.EditRebuild):
@@ -89,13 +49,6 @@ class EtazhiEdit(conveyor.EditRebuild):
             self.opus_plan = Path(plan_path)
         if self.mebel:
             self.want = [VSE]                    # подтвердил план — согласие «размеры примерные» для всех ждущих проверки
-        if self.mebel or self.opus:
-            res = json.loads(json.dumps(self.result))       # копия: канон (`self.canon`) не трогаем
-            got = spalni(res)
-            if got:
-                self.result_path = self._write('result-spalni.json', res)
-                self.result = res
-            self.log('etazhi: спальни для мебели (совет 104) — ' + (', '.join(f'{p}/{i} «{nm}» {a} м²' for p, i, nm, a in got) or 'нет'))
 
     def _log_off_wall(self) -> None:
         """S4 (тяга стены): проём, что после правок комнат стоит не у стены (не влез на сдвинутую), — причина в журнал задания."""

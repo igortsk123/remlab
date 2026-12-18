@@ -7,7 +7,8 @@ Storeroom, Store room). Известное ограничение (Fable): по�
 [История: правка rab-10 28.11 (тогда — живой файл вне репо, по вердикту Fable; прежний — plan_to_result.py.bak-1128-kg). Что изменено против прежнего:
  1) «кухня-гостиная…» → гостиная (флаг kitchen_zone), «кухня-столовая»/kitchen-diner — гостиная ТОЛЬКО если на уровне нет комнаты с явным именем гостиная/зал/living (иначе кухня); «С/у» → санузел;
  2) запасное правило 26.11 (гостиной нет по имени): гостиную назначаем только среди комнат без узнаваемого имени (Комната N, Room, цифра, студия); спальню, холл, санузел, кухню, столовую — никогда;
-    нет ни явной, ни безымянных — гостиной нет (заметка «гостиной нет…» + флаг результата no_living_found, мебель гостиной не ставится).]
+    нет ни явной, ни безымянных — гостиной нет (заметка «гостиной нет…» + флаг результата no_living_found, мебель гостиной не ставится).
+ 3) 17.12 (владелец TG 7381/7391): запасное правило и «кухня-столовая → кухня» убраны — код тип комнаты не назначает, только имя нейросети → вид каталога.]
 T-98/5 · ветка А: plan.v1 (Planwalk, читает нейросеть) → НАШ формат: `result.json` (floorplanResult, contracts/trial.ts; сантиметры, y вниз) и `model-T-0.json` (метры, как у стенда).
   python3 -I plan_to_result.py --plan plan.json --sheet лист.png --out папка [--fit fit.json] [--scale-status not_verified|area|listing] [--title "…"]
 Стены plan.v1 (осевые отрезки с толщиной) → полосы как у стенда: 0–260 см (с вырезами проёмов), 0–90 (подоконники под окнами), 210–260 (перемычки над проёмами).
@@ -140,36 +141,12 @@ def fasad_tolshchina(lv, k):
 
 # Кухня-гостиная / кухня-столовая / кухня-гостиная-столовая (и en: kitchen-living, kitchen/diner) — это ГОСТИНАЯ с кухонной зоной (её обставляют, как в продукте:
 # pipeline.TYPE_KIND kitchen_living → living, lib/trial/room-kind.ts). Проверяется РАНЬШЕ «кухн» → kitchen (иначе кухня-гостиная — кухня, а гостиной назначается чужая комната).
-# Простое «Кухня»/«Kitchen» остаётся kitchen. Явное use из плана главнее имени (guess_use).
+# Простое «Кухня»/«Kitchen» остаётся kitchen. Явное use из плана главнее имени (guess_use). Код тип комнаты не придумывает: только имя нейросети → тип каталога.
 KITCHEN_LIVING = (r'кухн\w*\W{0,3}(?:и\W+)?(?:гостин|столов)|(?:гостин|столов)\w*\W{0,3}(?:и\W+)?кухн|'
                   r'kitchen\W{0,3}(?:and\W+)?(?:living|diner|dining|lounge)|(?:living|diner|dining)\W{0,3}kitchen')
-# «Кухня-столовая»/kitchen-diner без «гостин»/living — гостиная лишь когда явной гостиной (гостиная/зал/living) на уровне нет (convert_level).
-LIVING_EXPLICIT = r'living|гостин|зал'
-# ЗАПАСНОЕ ПРАВИЛО (гостиной по имени нет): два списка словами, оба — по имени комнаты в нижнем регистре (re.search).
-# «НИКОГДА гостиная»: спальня, холл, коридор, прихожая, санузел, кухня (+ столовая, кабинет, кладовая, гардероб — и англ. cloak/cloakroom, dressing room, store/storeroom/store room — и прочие узнаваемые не-жилые). Сильнее списка кандидатов.
-LIVING_NEVER_NAME = (r'спальн|bedroom|детск|холл|hall|corridor|коридор|прихож|санузел|с/у|с\.у|ванн|bath|туалет|wc|toilet|душ|shower|кухн|kitchen|'
-                     r'столов|dining|diner|кабинет|office|study|кладов|storage|гардероб|wardrobe|closet|pantry|котельн|laundry|постир|тамбур|мастерск|workshop|гараж|garage|лестниц|stair|'
-                     r'utility|boiler|техническ|подсобн|сушил|прачеч|cloak|dressing|store')
-# «МОЖЕТ стать гостиной» (кандидаты): пустое имя; имя без букв (цифры, «9.8»); код вида «2М-2»; «Комната/Room» (с номером, пояснением, Large room); «жилая комната»;
-# «студия/Studio»; «Open area/Open space»; «Unlabelled room…»; «помещение». Имя вне обоих списков («Зона отдыха», «Atrium») кандидатом НЕ бывает.
-LIVING_CANDIDATE_NAME = (r'^\W*[\d.,\s()\-]*$|^\W*\d+\W*[а-яa-z]{1,2}\W*\d*\W*$|комнат|room|жил|студи|studio|open\s*(?:area|space)|unlabel|помещени')
-
-
-def living_candidate(name):
-    """Годится ли комната без явной гостиной в кандидаты запасного правила: подходит под LIVING_CANDIDATE_NAME и не под LIVING_NEVER_NAME."""
-    n = (name or '').lower()
-    return bool(re.search(LIVING_CANDIDATE_NAME, n)) and not re.search(LIVING_NEVER_NAME, n)
-
-
 NAME_USE = [('outdoor', r'balcon|балкон|лодж|loggia|terrace|террас'), ('living', KITCHEN_LIVING), ('kitchen', r'kitchen|кухн'),
             ('bathroom', r'bath|ванн|санузел|туалет|wc|toilet|shower|душ|с/у|с\.у|постирочн'),
             ('hall', r'corridor|hall|прихож|коридор|entry|передн|^\s*лестница'), ('living', r'living|гостин|зал'), ('bedroom', r'bedroom|спальн|детск')]
-
-
-def is_diner_combo(name):
-    """«кухня-столовая»/kitchen-diner: комбо-имя БЕЗ «гостин»/living."""
-    n = (name or '').lower()
-    return bool(re.search(KITCHEN_LIVING, n)) and not re.search(r'living|гостин', n)
 
 
 def guess_use(r):
@@ -285,8 +262,6 @@ def convert_level(lv, k, pi, notes):
     if op_geo_all:
         bands.append({'z0': LINTEL, 'z1': H, 'polys': polys_of(strips.intersection(holes))})
     rooms = []
-    explicit_living = any(r.get('use') == 'living' or (re.search(LIVING_EXPLICIT, (r.get('name') or '').lower()) and not is_diner_combo(r.get('name')))
-                          for r in lv.get('rooms', []))
     for j, r in enumerate(lv.get('rooms', [])):
         pts = [[x * k, y * k] for x, y in r['polygon']]
         if len(pts) < 3:
@@ -301,8 +276,6 @@ def convert_level(lv, k, pi, notes):
         if max(xs) - min(xs) <= 0 or max(ys) - min(ys) <= 0:
             continue
         use = guess_use(r)
-        if use == 'living' and r.get('use') in (None, 'other') and is_diner_combo(r.get('name')) and explicit_living:
-            use = 'kitchen'                # на листе есть явная гостиная/зал/living — «кухня-столовая» это кухня
         fl = []
         kind = KIND.get(use, 'other')
         if use == 'living' and re.search(KITCHEN_LIVING, (r.get('name') or '').lower()):
@@ -321,15 +294,7 @@ def convert_level(lv, k, pi, notes):
             fl.insert(0, 'unlabeled')
         rooms.append(room)
     if rooms and not any(r['kind'] == 'living' for r in rooms):
-        # правило директора 26.11 с поправками Fable 28.11: гостиной нет по имени → living = самая большая комната из кандидатов (living_candidate: LIVING_CANDIDATE_NAME минус LIVING_NEVER_NAME); иначе гостиной нет
-        cand = [r for r in rooms if r['kind'] == 'other' and 'outdoor' not in r['flags'] and living_candidate(r['name'])]
-        if not cand:
-            notes.append(f'{lv.get("id", pi)}: гостиной нет — явной нет, безымянных комнат нет (спальню/холл/санузел гостиной не назначаем)')
-        else:
-            big = max(cand, key=lambda r: r['bbox']['w'] * r['bbox']['d'] if False else Polygon(r['contour']).area)
-            big['kind'] = 'living'
-            big['flags'].append('living_assigned_largest')
-            notes.append(f'{lv.get("id", pi)}: living назначена самой большой жилой комнатой «{big["name"]}» ({big["areaM2"]} м²)')
+        notes.append(f'{lv.get("id", pi)}: гостиной в ответе нейросети нет — код её не назначает (правило владельца 17.12, TG 7391)')
     return {'id': f'p{pi}', 'title': lv.get('name') or lv.get('id') or f'Plan {pi + 1}', 'rooms': rooms, 'walls': bands, 'openings': ops,
             'wallAxes': axes}
 
@@ -441,7 +406,7 @@ def main():
             p['sheet'] = {'x0': f['shift_px'][0], 'y0': f['shift_px'][1], 'pxPerCm': f['scale_px_per_unit_cm'], **({'h': hh} if hh else {})}
     res = {'version': 1, 'units': 'cm', 'source': {'mime': mime, 'pages': 1, 'usedPages': 1, 'imageW': im.size[0], 'imageH': im.size[1]},
            'scale': {'status': a.scale_status, 'ppm': None, 'inliers': 0, 'n': 0}, 'panels': panels,
-           'flags': ['neural_plan_v1'] + (['no_living_found'] if any('гостиной нет' in n for n in notes) else []), 'timings': {}, 'costUsd': 0.0}
+           'flags': ['neural_plan_v1'] + (['no_living_found'] if any('гостиной в ответе нейросети нет' in n for n in notes) else []), 'timings': {}, 'costUsd': 0.0}
     bad = check_result(res)
     os.makedirs(a.out, exist_ok=True)
     json.dump(res, open(f'{a.out}/result.json', 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))

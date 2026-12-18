@@ -386,17 +386,11 @@ class Conveyor:
         """Z30 Ф1 (`etazhi/rules/fon-try.json → mebel_srazu`): после версии «стены» — ВТОРАЯ версия с мебелью по ответу нейросети (`opus_mebel_tur`, тот же сборщик,
         что у «Подтвердить» в режиме 2), чтобы риелтор видел мебель, пока проверяет план. Это НЕ подтверждение: ворота клиента смотрят только строку
         подтверждения пересборки (`lib/trial/buyer-gate.ts`), а здесь пересборки нет. Не собралась или сервер не принял (`bundle_rejected`) — остаётся
-        версия «стены», задание не падает; фон не должен ухудшить прежний путь. Спальни — как у подтверждения (`etazhi_edit.spalni`, на копии результата)."""
+        версия «стены», задание не падает; фон не должен ухудшить прежний путь. Тип и имя комнат код не назначает — только из ответа нейросети (владелец 17.12, TG 7391)."""
         t0 = time.time()
         before = (self.cur, self.cur_bytes, self.last, self.result_path, self.result)
         try:
-            import etazhi_edit
-            res = json.loads(json.dumps(self.result))               # копия: канон не трогаем
-            got = etazhi_edit.spalni(res)
-            if got:
-                self.result_path = self._write('result-spalni.json', res)
-                self.result = res
-            self.log('etazhi: фон — мебель по ответу нейросети сразу после стен (план ' + plan.name + '), спален для мебели: ' + str(len(got)))
+            self.log('etazhi: фон — мебель по ответу нейросети сразу после стен (план ' + plan.name + ')')
             self.opus_plan, self.walls = plan, True
             self.step('v2-fon', None, None, None)
         except Exception as e:                                       # noqa: BLE001 — фон не должен ронять задание

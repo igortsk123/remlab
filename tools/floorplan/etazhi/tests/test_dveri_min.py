@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dveri_min as DM  # noqa: E402
 import plan_pravila as PP  # noqa: E402
 import vhod_naruzhu as VN  # noqa: E402
+import podgonka_proemov as PG  # noqa: E402
 
 bad = []
 
@@ -48,6 +49,7 @@ check(not hasattr(PP, 'dveri_min'), 'plan_pravila не зовёт dveri_min (п�
 src = plan([op('d1', 'w_out', 1.0, 0.35), op('d2', 'w_ab', 1.0, 0.4)])
 raw = json.dumps(src, ensure_ascii=False, sort_keys=True)
 VN.PRAVILA['enabled'] = False                                               # Ч6 (вход наружу) пишет opens_to — здесь проверяем только, что узкие двери не тронуты
+PG.PRAVILA['enabled'] = False                                               # подгонка проёмов (17.12) подтягивает узкие к стандарту — у неё свой тест
 p, h, _s, _n = PP.primenit(src)
 check(json.dumps(p, ensure_ascii=False, sort_keys=True) == raw, 'plan_pravila.primenit: узкие двери 0,35 и 0,4 м остались как были')
 

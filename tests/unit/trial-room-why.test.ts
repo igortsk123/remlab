@@ -25,6 +25,7 @@ const WHY = {
   scale_unverified: { ruS: "не смогли проверить размеры", enS: "couldn’t verify the sizes", ruL: "Не смогли проверить размеры комнаты по плану", enL: "We couldn’t verify the room sizes from the plan" },
   no_window: { ruS: "нет окна", enS: "no window", ruL: "В комнате нет окна — мебель не расставили", enL: "The room has no window, so we didn’t place furniture" },
   failed: { ruS: "что-то пошло не так", enS: "something went wrong", ruL: "Мебель не получилось расставить", enL: "We couldn’t place the furniture" },
+  opus_empty: { ruS: "мебели в комнате нет", enS: "no furniture in the room", ruL: "Мебели в комнате нет: лестница, проходная или пустая комната", enL: "No furniture in this room: stairs, a passage or an empty room" },
 } as const;
 const CODES = Object.keys(WHY) as (keyof typeof WHY)[];
 const NO_PRODUCTS_TEXT = ["нет товаров", "Подходящей мебели не нашлось", "no products", "No matching furniture found"];
@@ -50,6 +51,16 @@ describe("подпись комнаты-отказа: своя причина, �
   it("код может прийти и в `furniture_code`, и в `furniture_state` (прежние слова сборщика) — подпись та же", () => {
     expect(page([{ id: "living", furniture_code: "no_window" }]).outcomeTxt("living", true)).toBe("нет окна");
     expect(page([{ id: "living", furniture_state: "failed" }], "en").outcomeTxt("living", true)).toBe("something went wrong");
+  });
+  it("лист 5 владельца (17.12): исход `failed` + код `opus_empty` (нейросеть не дала в комнате мебели) — «мебели в комнате нет», не «что-то пошло не так»", () => {
+    const R: Room[] = [{ id: "living", furniture_state: "refused", furniture_outcome: "failed", furniture_code: "opus_empty", furniture_text: "Не удалось подобрать мебель для этой комнаты." }];
+    const ru = page(R, "ru"), en = page(R, "en");
+    expect(ru.roomOutcome("living")).toBe("no_products");
+    expect(ru.outcomeTxt("living", true)).toBe(WHY.opus_empty.ruS);
+    expect(ru.outcomeTxt("living", false)).toBe(WHY.opus_empty.ruL);
+    expect(en.outcomeTxt("living", true)).toBe(WHY.opus_empty.enS);
+    expect(en.outcomeTxt("living", false)).toBe(WHY.opus_empty.enL);
+    expect(page([{ id: "living", furniture_outcome: "failed" }]).outcomeTxt("living", true)).toBe("что-то пошло не так");   // настоящий сбой — прежний текст
   });
   it("текст сборщика не заменяет причину: у `scale_unverified` свой текст страницы, а не `furniture_text`", () => {
     const R: Room[] = [{ id: "living", furniture_outcome: "scale_unverified", furniture_text: "Нет подходящих товаров согласно действующим шаблонам.", furniture_text_en: "No suitable products." }];
