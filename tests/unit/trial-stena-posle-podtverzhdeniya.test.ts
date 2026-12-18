@@ -10,10 +10,25 @@ describe("«+ Стена» на подтверждённых листах", () =
   const stena = line("const z44StenaOn=");
   const taby = line("const z44TabyOn=");
 
-  it("условие кнопки не смотрит на confirmedAt, но требует свою правку, не встраивание и dorabotka_try", () => {
+  it("условие кнопки не смотрит на confirmedAt и dorabotka_try, но требует свою правку и не встраивание", () => {
     expect(stena).not.toBe("");
     expect(stena).not.toMatch(/confirmedAt/);
-    for (const part of ["TRIAL()", "!window.__EMBED", "trEditable()", "dorabotka_try===true"]) expect(stena).toContain(part);
+    expect(stena).not.toMatch(/dorabotka_try|TOUR_EKRAN/);
+    for (const part of ["TRIAL()", "!window.__EMBED", "trEditable()"]) expect(stena).toContain(part);
+  });
+
+  it("выключатель платной рамки Z44 выключен (dorabotka_try нет) — кнопка «+ Стена» есть", () => {
+    const run = (tour: unknown, embed: boolean, editable: boolean): boolean => {
+      const g = { __TOUR_EKRAN: tour, __EMBED: embed };
+      const body = stena.replace(/^const z44StenaOn=/, "return (").replace(/;.*$/, "") + ")()";
+      return new Function("window", "TRIAL", "trEditable", body)(g, () => true, () => editable) as boolean;
+    };
+    expect(run({}, false, true)).toBe(true);
+    expect(run({ dorabotka_try: false }, false, true)).toBe(true);
+    expect(run(undefined, false, true)).toBe(true);
+    expect(run({ dorabotka_try: true }, false, true)).toBe(true);
+    expect(run({}, true, true)).toBe(false);
+    expect(run({}, false, false)).toBe(false);
   });
 
   it("панель Z44 (z44TabyOn) после подтверждения по-прежнему скрыта", () => {

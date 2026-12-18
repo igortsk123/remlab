@@ -4886,8 +4886,8 @@ async function tcfInit(){
 // его `z44RamkiHtml(EN)` — если есть — встаёт в полосу, `z44Tab()` говорит, какой таб открыт.
 const Z44T={tab:'m'};
 const z44TabyOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true&&!(TCF.ed&&TCF.ed.confirmedAt);
-// «+ Стена» — и на подтверждённых листах (сотня: у всех confirmedAt; владелец TG 7803/7839); остальное Z44 после «Подтвердить» по-прежнему скрыто
-const z44StenaOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true;
+// «+ Стена» — бесплатная правка, как «Двигать стену»: не за выключателем `dorabotka_try` (платная рамка Z44, на проде ВЫКЛ) и на подтверждённых листах (сотня: у всех confirmedAt; владелец TG 7803/7839, директор 18.12); остальное Z44 по-прежнему за ним
+const z44StenaOn=()=>TRIAL()&&!window.__EMBED&&trEditable();
 const z44Tab=()=>z44TabyOn()&&TRO.on?Z44T.tab:'m';
 // надписи: RU/EN парами; в тексте для человека — «система»
 function z44Txt(k,EN){
