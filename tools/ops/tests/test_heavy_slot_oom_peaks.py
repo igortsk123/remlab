@@ -100,21 +100,31 @@ def _run_wrapper(tmp_path, *cmd, extra_env=None, prio=None):
 ADJ_PROBE = "import time;time.sleep(0.5);open({out!r},'w').write(open('/proc/self/oom_score_adj').read())"
 
 
+def _base_and_target():
+    # От своего oom_score_adj, не от 500: раннер GitHub Actions сам запускает шаги с 500 (CI 2c569465f: «500 < 500»).
+    base = int(Path('/proc/self/oom_score_adj').read_text())
+    return base, min(1000, max(base + 100, 500))
+
+
 def test_wrapper_does_not_raise_trial_class_runs(tmp_path):
+    base, target = _base_and_target()
     for name, kw in (('prio-flag', {'prio': H.PRIO_TRIAL}), ('prio-env', {'extra_env': {'HEAVY_SLOT_PRIO': str(H.PRIO_TRIAL)}})):
         out = tmp_path / (name + '.adj')
         (tmp_path / name).mkdir()
+        kw = dict(kw)
+        kw['extra_env'] = {**kw.get('extra_env', {}), 'HEAVY_SLOT_OOM_ADJ': str(target)}
         r = _run_wrapper(tmp_path / name, sys.executable, '-c', ADJ_PROBE.format(out=str(out)), **kw)
         assert r.returncode == 0, r.stderr
-        assert int(out.read_text()) < 500, name
+        assert int(out.read_text()) == base, name
 
 
 def test_wrapper_gives_child_oom_adj_500(tmp_path):
+    base, target = _base_and_target()
     out = tmp_path / 'adj'
-    r = _run_wrapper(tmp_path, sys.executable, '-c',
-                     f"import time;time.sleep(0.5);open({str(out)!r},'w').write(open('/proc/self/oom_score_adj').read())")
+    r = _run_wrapper(tmp_path, sys.executable, '-c', ADJ_PROBE.format(out=str(out)), extra_env={'HEAVY_SLOT_OOM_ADJ': str(target)})
     assert r.returncode == 0, r.stderr
-    assert int(out.read_text()) >= 500
+    got = int(out.read_text())
+    assert got == target and (base >= 1000 or got > base)
 
 
 def test_wrapper_marks_killed_command_as_interrupted(tmp_path):
