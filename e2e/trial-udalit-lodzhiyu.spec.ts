@@ -174,7 +174,7 @@ for (const pr of VIEWS) {
 
 // Обычная комната (TG 7402/7408): имя в вопросе, метки «Уйдёт»/«Остаётся» не налезают на имя и друг на друга, стены квартиры остаются, последнюю жилую не удалить.
 for (const pr of VIEWS) {
-  test(`удалить обычную комнату · ${pr.tag}: имя в вопросе → метки врозь → «Да» → стены на месте → последняя жилая не удаляется → Ctrl+Z → «Сохранить» → после перезагрузки нет`, async ({ browser, request }) => {
+  test(`удалить обычную комнату · ${pr.tag}: вопрос «площадь перейдёт соседу» → «Да» → слита, контур и окна на месте → последняя жилая не удаляется → Ctrl+Z → «Сохранить» → после перезагрузки нет`, async ({ browser, request }) => {
     const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
     const page = await ctx.newPage();
     const { id, k } = await ready(page, request);
@@ -232,86 +232,37 @@ for (const pr of VIEWS) {
     const sigBefore = await sig();
     await page.locator('[data-tr-op="del"]').first().click();
     expect(await gl<boolean>(page, "!!TRO.ask")).toBe(true);
-    // подсветка вопроса = то, что будет после: красным — проёмы, что уйдут; зелёным «Остаётся» — проёмы наружной стены, что останутся
-    const ops = await gl<{ goWin: number; goDoor: number; keep: number; keepWin: number }>(page, `(()=>{const o=troRoomOpsIn(troRoomSel());
-      return {goWin:o.go.filter(x=>x.kind==="window").length, goDoor:o.go.filter(x=>x.kind==="door").length, keep:o.keep.length, keepWin:o.keep.filter(x=>x.kind==="window").length};})()`);
-    expect(ops.keepWin, "в наружной стене комнаты есть окно").toBeGreaterThan(0);
-    expect(await count(page, "[data-tr-keep-op]")).toBe(ops.keep);
-    expect(await count(page, "[data-tr-go-op]")).toBe(ops.goWin + ops.goDoor + (await gl<number>(page, "troRoomOpsIn(troRoomSel()).go.filter(x=>x.kind==='opening').length")));
-    expect(await page.locator(".tr-op-wrap svg text", { hasText: "Остаётся" }).count(), "у каждого остающегося проёма своя подпись «Остаётся»").toBeGreaterThanOrEqual(ops.keep);
+    // внутренняя комната (владелец TG 7631): «Удалить» отдаёт её площадь соседу с самой длинной общей стеной — вопрос и подсветка те же, что у «Слить с соседней»
+    const nb = await gl<string>(page, "troRoomName({id:troDelMrg(troRoomSel()).M.keep})");
+    const nm = await gl<string>(page, "troRoomName(troRoomSel())");
+    expect(nb).not.toBe(nm);
     const ask = await gl<string>(page, "troRoomInfo(troRoomSel())");
-    // текст называет то, что реально уходит: двери по счёту, окно — только если уходит; нет уходящих — без скобок
-    if (ops.goDoor) expect(ask).toMatch(ops.goDoor === 1 ? /вместе с дверью/ : new RegExp(`вместе с ${ops.goDoor} дверями`));
-    if (ops.goWin) expect(ask).toContain("окн");
-    else expect(ask).toContain("Стены и окна квартиры остаются");
-    if (!ops.goDoor && !ops.goWin) expect(ask).not.toMatch(/вместе с|\(\d+\)/);
-    expect(ask).not.toContain("окнами и дверями");
-    // «Уйдёт» стоит у красной точки уходящего проёма: ближе к нему, чем к любому остающемуся
-    if (ops.goDoor + ops.goWin) {
-      const d = await page.evaluate(() => {
-        const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
-        const T = [...svg.querySelectorAll("text")].find((e) => (e.textContent || "").trim() === "Уйдёт")!;
-        const at = [+T.getAttribute("x")!, +T.getAttribute("y")!];
-        const dist = (e: Element) => Math.hypot(+e.getAttribute("cx")! - at[0]!, +e.getAttribute("cy")! - at[1]!);
-        const go = [...svg.querySelectorAll("[data-tr-go-op]")].map(dist), keep = [...svg.querySelectorAll("[data-tr-keep-op]")].map(dist);
-        return { go: Math.min(...go), keep: keep.length ? Math.min(...keep) : 1e9 };
-      });
-      expect(d.go, "«Уйдёт» ближе к уходящему проёму, чем к любому остающемуся").toBeLessThan(d.keep);
-    }
-    // имя в вопросе — то же слово, что подпись этой комнаты на плане (ближайшая к центру комнаты строка имени)
-    const nm = await page.evaluate(() => {
-      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
-      const r = (window as unknown as { eval: (c: string) => { x: number; y: number; w: number; d: number } }).eval("troRoomSel()");
-      const cx = r.x + r.w / 2, cy = r.y + r.d / 2;
-      const T = [...svg.querySelectorAll("text[x][y]")].filter((e) => { const v = (e.textContent || "").trim(); return v && !/Уйдёт|Остаётся|скоро|✎|м²/.test(v) && !e.closest("[data-tr-op-ovl]"); });
-      T.sort((a, b) => Math.hypot(+a.getAttribute("x")! - cx, +a.getAttribute("y")! - cy) - Math.hypot(+b.getAttribute("x")! - cx, +b.getAttribute("y")! - cy));
-      return (T[0]?.textContent || "").trim();
-    });
-    expect(nm).not.toBe("");
-    expect(ask).toContain(`«${nm}»`);
+    expect(ask).toContain(`«${nm}» будет удалена — её площадь перейдёт к «${nb}»`);
+    expect(ask).toContain("Общая стена");
+    expect(ask).toContain("наружные стены и окна остаются");
     await expect(page.locator(".tr-op-pop")).toContainText(`«${nm}»`);
-    expect(await count(page, "[data-tr-go]")).toBeGreaterThanOrEqual(0);
-    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);
-    // метки не налезают друг на друга и на имя комнаты
-    const boxes = await page.evaluate(() => {
-      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
-      const bb = (el: Element) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, txt: el.textContent || "" }; };
-      const room = (svg.querySelector("[data-tr-room-sel]") as Element).getBoundingClientRect();
-      // подписи вопроса и всё, что написано на плане внутри этой комнаты (имя, площадь, «скоро»)
-      return [...svg.querySelectorAll("text")].map((el) => ({ el, b: bb(el) })).filter(({ el, b }) => {
-        if (el.closest("[data-tr-op-ovl]")) return /Уйдёт|Остаётся/.test(b.txt);
-        const cx = (b.l + b.r) / 2, cy = (b.t + b.b) / 2;
-        return !!b.txt.trim() && cx >= room.left && cx <= room.right && cy >= room.top && cy <= room.bottom;
-      }).map(({ b }) => b);
-    });
-    expect(boxes.filter((x) => /Уйдёт/.test(x.txt)).length).toBe(1);
-    // подписи вопроса — только внутри удаляемой комнаты (не в соседней и не на стене)
-    const out = await page.evaluate(() => {
-      const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
-      const room = (svg.querySelector("[data-tr-room-sel]") as Element).getBoundingClientRect();
-      return [...svg.querySelectorAll("[data-tr-op-ovl] text")].map((el) => ({ el, r: el.getBoundingClientRect() }))
-        .filter(({ el }) => /Уйдёт|Остаётся/.test(el.textContent || ""))
-        .filter(({ r }) => r.left < room.left - 1 || r.right > room.right + 1 || r.top < room.top - 1 || r.bottom > room.bottom + 1)
-        .map(({ el }) => el.textContent);
-    });
-    expect(out, "подписи вопроса вышли за пределы удаляемой комнаты").toEqual([]);
-    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i]!, b = boxes[j]!;
-      expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b, `«${a.txt}» налезает на «${b.txt}» ${JSON.stringify([a,b])}`).toBe(true);
-    }
+    await expect(page.locator(".tr-op-pop")).toContainText(`«${nb}»`);
+    expect(await count(page, "[data-tr-mrg-wall]")).toBe(1);
+    expect(await count(page, "[data-tr-mrg-op]")).toBe(1);
+    expect(await count(page, "[data-tr-mrg-room]")).toBe(2);
+    expect(await count(page, "[data-tr-mrg-new]")).toBe(1);
+    expect(await page.locator(".tr-op-wrap svg text", { hasText: "Стена уйдёт" }).count()).toBe(1);
+    expect(await count(page, "[data-tr-keep-op],[data-tr-go-op]"), "красно-зелёных точек комнаты без соседа здесь нет").toBe(0);
+    expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(0);   // до «Да» ничего не удалено
+    const sharedDoors = await gl<number>(page, "troDelMrg(troRoomSel()).M.ops.filter(o=>o.kind==='door').length");
+    const winTotal = async () => Object.values((await sig()).win).reduce((a, v) => a + v, 0);
+    const winBefore = await winTotal();
     await shot("2-vopros");
     await page.locator('[data-tr-op="delyes"]').first().click();
     expect(await gl<number>(page, "Object.keys(TRO.gone).length")).toBe(1);
-    expect(await walls()).toBe(wallsBefore);   // стены квартиры остались
+    expect(await gl<string>(page, "Object.values(TRO.gone)[0].into"), "площадь ушла соседу").toBeTruthy();
+    expect(await walls(), "данные стен панели не тронуты").toBe(wallsBefore);
     expect(await outline(), "наружный контур не изменился").toEqual(outlineBefore);
-    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length")).toBe(1);   // место комнаты — пустой пол внутри контура
-    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost&&troRoomDelOk(r)).length")).toBe(0);   // его не выбрать
-    expect(await count(page, "[data-tr-room-sel]")).toBe(0);
-    // удаление одной комнаты не меняет другие: окна у всех оставшихся комнат те же, что до; створки — минус двери самой удалённой комнаты
+    expect(await gl<number>(page, "D.plan.rooms.filter(r=>r.ghost).length"), "на месте комнаты нет пустого пола").toBe(0);
+    expect(await count(page, "[data-tr-room-sel],[data-tr-mrg-wall]")).toBe(0);
+    expect(await winTotal(), "окна наружных стен на месте").toBe(winBefore);
     const sigAfter = await sig();
-    expect(Object.keys(sigAfter.win).length, "оставшиеся комнаты на месте").toBeGreaterThan(1);
-    expect(sigAfter.win, "окна оставшихся комнат до = после").toEqual(Object.fromEntries(Object.keys(sigAfter.win).map((id) => [id, sigBefore.win[id]])));
-    expect(sigAfter.leaves, "двери оставшихся комнат до = после").toBe(sigBefore.leaves - ops.goDoor);
+    expect(sigAfter.leaves, "створки: минус дверь общей стены").toBe(sigBefore.leaves - sharedDoors);
     await shot("3-udalena");
 
     // спальня — последняя жилая: «Удалить» неактивна, подсказка
@@ -326,12 +277,16 @@ for (const pr of VIEWS) {
     { const q = await living(); await page.mouse.click(q.x, q.y); }
     await page.locator('[data-tr-op="del"]').first().click();
     await page.locator('[data-tr-op="delyes"]').first().click();
-    const roomP = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/room-edit"));
+    const posts: { room: string; remove?: boolean; contour?: number[][] }[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/room-edit")) posts.push(r.postDataJSON()); });
+    const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/room-edit") && !!(r.request().postDataJSON() as { remove?: boolean }).remove);
     await page.locator('[data-tr-op="save"]').click();
-    const rr = await roomP;
-    expect(rr.status(), await rr.text()).toBe(200);
-    expect((rr.request().postDataJSON() as { remove?: boolean }).remove).toBe(true);
-    await expect.poll(() => pg`select removed from trial_room_edits where job_id = ${id}`.then((x) => x.map((r) => r.removed)), { timeout: 15_000 }).toEqual([true]);
+    expect((await done).status()).toBe(200);
+    expect(posts.length).toBe(2);
+    expect(posts[0]!.remove, "сперва контур соседа").toBeUndefined();
+    expect(posts[0]!.contour!.length).toBeGreaterThanOrEqual(4);
+    expect(posts[1]!.remove).toBe(true);
+    await expect.poll(() => pg`select removed from trial_room_edits where job_id = ${id} order by removed nulls first`.then((x) => x.map((r) => !!r.removed)), { timeout: 15_000 }).toEqual([false, true]);
 
     await page.goto(url);
     await page.reload();
