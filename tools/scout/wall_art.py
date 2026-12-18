@@ -120,21 +120,30 @@ def _similar(p: dict, q: dict) -> bool:
     return all(abs(float(p[k]) - float(q[k])) <= PAIR_SIMILAR * max(float(p[k]), float(q[k])) for k in ('w', 'h'))
 
 
-def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = None) -> list:
-    """1–2 картины к опоре: ширина группы / ширина опоры ближе всего к `share` внутри `share_range`; высота влезает. → [] — нет."""
-    used = used or set()
+def group_ratio(group: list, sup: dict, r: dict) -> float:
+    """Ширина группы картин (пары — с зазором `pair_gap_cm`) / ширина опоры."""
+    return (sum(float(p['w']) for p in group) + float(r['pair_gap_cm']) * (len(group) - 1)) / float(sup['w'])
+
+
+def fits(group: list, sup: dict, ceiling: float, r: dict) -> bool:
+    """ЕДИНСТВЕННОЕ условие «группа картин (строки с габаритом Ш×В) подходит опоре»: доля ширины в коридоре `share_range` и высота под
+    потолок. Его берут и подбор (`pick`), и пересчёт после подмены опоры (`refit`)."""
     lo, hi = r['share_range']
-    room = headroom(sup, ceiling, r)
-    ok = [p for p in cands if p.get('w') and p.get('h') and float(p['h']) <= room]
+    return bool(group) and lo <= group_ratio(group, sup, r) <= hi and max(float(p['h']) for p in group) <= headroom(sup, ceiling, r)
+
+
+def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = None) -> list:
+    """1–2 картины к опоре из групп, что проходят `fits`: ширина группы / ширина опоры ближе всего к `share`. → [] — нет."""
+    used = used or set()
+    ok = [p for p in cands if p.get('w') and p.get('h')]
     best = None
     groups = [[p] for p in ok]
     if int(r.get('max_count') or 1) >= 2:
         groups += [[p, q] for i, p in enumerate(ok) for q in ok[i + 1:] if _similar(p, q)]
     for g in groups:
-        ratio = (sum(float(p['w']) for p in g) + float(r['pair_gap_cm']) * (len(g) - 1)) / float(sup['w'])
-        if not lo <= ratio <= hi:
+        if not fits(g, sup, ceiling, r):
             continue
-        score = (abs(ratio - float(r['share'])) + PAIR_PENALTY * (len(g) - 1) + USED_PENALTY * sum(p.get('sid') in used for p in g)
+        score = (abs(group_ratio(g, sup, r) - float(r['share'])) + PAIR_PENALTY * (len(g) - 1) + USED_PENALTY * sum(p.get('sid') in used for p in g)
                  + SERIES_PENALTY * (len({series(p.get('name')) for p in g}) - 1))
         # СНАЧАЛА — сколько картин группы уже висит в других вариантах (T-20261216-raznye-tovary, слово директора: разные товары в разных
         # комнатах): группа без повторов всегда лучше группы с повтором, даже если по ширине та ближе к `share`; повтор остаётся только
@@ -143,6 +152,26 @@ def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = Non
         if best is None or key < best[0]:
             best = (key, g)
     return best[1] if best else []
+
+
+def refit(v: dict, ceiling: float, r: dict | None = None) -> list:
+    """ПОСЛЕ ЛЮБОЙ ПОДМЕНЫ ОПОРЫ (диван, кровать, комод сменили товар — размер другой) картины варианта пересчитываются по тому же условию, что
+    `pick`: картины подобраны под ширину прежней опоры, а сцена вешает группу, только если она влезает в коридор доли новой (`wall-art.ts:hangOver`),
+    иначе показывает одну первую, остальные — `unplaced`: в цене есть, в 3D нет (z47-068: диван 240 → 175 см, пара 170 см = 97 % вместо ≤ 85 %).
+    Группа подходит — как была; первая одна подходит — остальные убираем; ни одна или опоры нет — убираем все. → имена убранных."""
+    r = r or rules()
+    arts = [d for d in v.get('decor') or [] if is_art(d, r)]
+    if not arts or not enabled(r):
+        return []
+    sup = support(v.get('items') or [], r)
+    rows = [{'w': (d.get('sku') or {}).get('w'), 'h': (d.get('sku') or {}).get('h')} for d in arts]
+    if sup and all(p['w'] and p['h'] for p in rows):
+        keep = next((n for n in range(len(arts), 0, -1) if fits(rows[:n], sup, ceiling, r)), 0)
+    else:
+        keep = 0
+    gone = arts[keep:]
+    v['decor'] = [d for d in v['decor'] if not any(d is g for g in gone)]
+    return [(d.get('sku') or {}).get('name') for d in gone]
 
 
 def room_kind(data: dict, v: dict) -> str:

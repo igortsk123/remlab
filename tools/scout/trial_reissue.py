@@ -28,6 +28,7 @@ import re
 import sys
 
 import trial_bundle as TB
+import wall_art as WA
 
 OUTCOME_KEYS = ('furniture_state', 'furniture_outcome', 'furniture_code', 'furniture_text', 'furniture_text_en')
 GEO_KEEP = ('w', 'd', 'openings', 'radiators')        # коробка под мебелью: предметы стоят в её координатах
@@ -295,6 +296,10 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     # без плитки фото за старый предмет и поставил бы витринную
     report['goods_from_feeds'] = TB.goods_from_feeds([v for rid in carried for v in carried[rid]], demo, TB._Goods(ctx.get('goods')),
                                                      new['rooms_geo'])
+    # подмена товара опоры (диван, кровать, комод — другой размер) делает прежнюю пару картин лишней для новой опоры: пересчёт по условию подбора (z47-068)
+    ref = {v.get('id'): gone for rid in carried for v in carried[rid] for gone in [WA.refit(v, WA.ceiling_of(new, v, None))] if gone}
+    if ref:
+        report['kartiny_refit'] = ref
     TB.name_items(variants)
     # семья цветов у перенесённых предметов (тур собран до T-96) — тем же `sku_scene.family`, что у сборки (T-20261112-53);
     # переключатель — тот же, что у живых полей сцены сборки (`scene_live`)
