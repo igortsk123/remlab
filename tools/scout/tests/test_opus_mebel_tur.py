@@ -78,8 +78,9 @@ def test_novye_pervymi_v_dopuske_s_rotaciej():
 def test_novye_pervymi_spisok_i_vybrat_nesyot_seed():
     rule = CFG['novye_pervymi']
     ids = O.novye_sid(rule)
-    assert len(ids) == 449 and all('_' in s for s in ids)
+    assert len(ids) == 446 and all('_' in s for s in ids)
     assert not ids & {'114082_11973739397287708709', '114667_14556198550323006071', '112923_2624231075466891394'}  # без глубины в паспорте
+    assert not ids & {'114082_1962902156970073544', '114082_2755758162581990714', '114082_8482087892754270211'}  # антресоли, не стеллажи (P-034 18.12)
     n1, n2 = sorted(ids)[:2]
     cat = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 220, 95, 'm1'), prod(n2, 220, 95, 'm2')]}
     on = {**CFG, 'novye_pervymi': {**rule, 'enabled': 1}}
@@ -143,6 +144,19 @@ def test_tyazhyolaya_i_propavshaya_model_ne_stavitsya():
     cat = {'диван': [prod('1_a', 200, 90, 'light'), prod('1_b', 200, 90, 'heavy'), prod('1_c', 200, 90, 'gone')]}
     assert O.bez_tyazhyolyh(cat, {'light': 400_000, 'heavy': 9_000_000}.get, CFG) == 2
     assert [p['msid'] for p in cat['диван']] == ['light', None, None]
+
+
+def test_antresol_ne_stellazh():
+    """P-034 18.12: в категории «Стеллажи» магазинов 114082/114667 лежат одни антресоли (навесные, 40 см) — на месте стеллажа их нет."""
+    rows = [['стеллаж', '114082', 'a', 'Антресоль 80 2Д Кашемир', '80', '35', '40', 'u', None, None],
+            ['стеллаж', '112923', 'b', 'Стеллаж divan.ru Моррис 80x205 Латте', '80', '35', '205', 'u', None, None]]
+    fetch = lambda sql: rows if 'from products' in sql else []  # noqa: E731
+    got = O.load_catalog(CFG, fetch=fetch, has_mesh=lambda *a: None)
+    assert [p['sid'] for p in got['стеллаж']] == ['112923_b']
+    assert 'антресол' in CFG['ne_beryom']['стеллаж']
+    # контроль −: без стоп-слова антресоль в каталог проходит (тест видит дефект)
+    bez = {**CFG, 'ne_beryom': {**CFG['ne_beryom'], 'стеллаж': []}}
+    assert [p['sid'] for p in O.load_catalog(bez, fetch=fetch, has_mesh=lambda *a: None)['стеллаж']] == ['114082_a', '112923_b']
 
 
 def test_barnyj_stul_ne_berom():
