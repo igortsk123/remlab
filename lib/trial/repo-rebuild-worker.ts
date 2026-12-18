@@ -39,7 +39,8 @@ export async function exhaustRebuilds(): Promise<void> {
     where status = 'running' and lease_until < now() and attempt >= max_attempts`);
   await db().execute(sql`update trial_rebuilds r set status = 'failed', error_code = 'stale', ${doneSet}
     from trial_jobs j where j.id = r.job_id and r.status in ('queued', 'running') and j.status <> 'done'
-      and (r.kind <> 'listing' or j.status in ('failed', 'cancelled', 'expired'))`);
+      and (r.kind <> 'listing' or j.status in ('failed', 'cancelled', 'expired'))
+      and not (r.status = 'queued' and r.kind = 'edit' and j.status = 'running' and coalesce((r.progress->>'confirm')::boolean, false))`);
   // «Поправить рамкой» (Z44 К10): страница ушла от показанной версии (ручная правка, возврат) — результат поверх неё не нужен; воркер узнает по heartbeat
   await db().execute(sql`update trial_rebuilds r set status = 'failed', error_code = 'stale', ${doneSet}
     from trial_jobs j where j.id = r.job_id and r.kind = 'oblast' and r.status in ('queued', 'running') and j.bundle_version <> r.base_version`);
