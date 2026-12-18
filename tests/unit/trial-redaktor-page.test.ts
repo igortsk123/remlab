@@ -682,7 +682,7 @@ describe("П2 · страница: единая кнопка, кусок сте�
   });
   it("нажатие на стену выделяет кусок (`troPieceSelect`), а не открывает выбор «Окно / Дверь / Проём»; нажатие рядом с проёмом выбирает проём", () => {
     expect(html).toContain("function troPieceSelect(w,p)");
-    expect(html).toContain("if(pick==='wall')troPieceSelect(w,p); else flatPlan();");
+    expect(html).toContain("if(pick==='wall'){troPieceSelect(w,p); troPieceGrabNow(e);} else flatPlan();");
     expect(html).toContain("if(pc.opening!=null){TRO.sel=");
   });
   it("ручки — прежние: середина — `troWallGrab`, конец у проёма — `troGrab` (край проёма), конец у угла — `troWallGrab` перпендикулярной стены; кнопок «Длиннее / Короче / Шире / Уже» нет", () => {

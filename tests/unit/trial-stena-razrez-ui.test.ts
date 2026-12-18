@@ -14,7 +14,7 @@ type Anyf = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 function load(over: { en?: boolean; tro?: Anyf; kid?: (id: string) => unknown; on?: boolean } = {}): Anyf {
   const body = `${pure}\n${polyOf}\n${nwSrc}\n;return {TRED,troNwPt,troNwSense,troNwInfo,troNwBad,troNwSel,troNwOn};`;
   const TRO = Object.assign({ nw: null, nwMode: false, drag: null }, over.tro);
-  return new Function("window", "TRO", "TRG", "z44TabyOn", "z44Tab", "TR_EN", "tcfKidOf", body)(
+  return new Function("window", "TRO", "TRG", "z44StenaOn", "z44Tab", "TR_EN", "tcfKidOf", body)(
     { __TOUR_EDITOR: editorLimits() }, TRO, { cuts: [] }, () => over.on !== false, () => "m", () => !!over.en, over.kid ?? (() => null)) as Anyf;
 }
 const room = (id: string, x: number, y: number, w: number, d: number) => ({ id, bbox: { x, y, w, d }, contour: [] as number[][] });
@@ -76,7 +76,7 @@ describe("К9 · режим «Стена» на странице", () => {
     expect(load({ on: false, tro: { nw: { d: 300, ok: true } } }).troNwSel()).toBe(false);
   });
   it("страница: кнопка «Стена» первой в ряду и только за таб-флагом; отправка split в исходных координатах; сохранение закрыто у «висящей»", () => {
-    expect(html).toContain("(z44TabyOn()?`<button class=\"p\" type=\"button\" data-tr-nw aria-pressed=\"${!!TRO.nwMode}\"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')");
+    expect(html).toContain("(z44StenaOn()?`<button class=\"p\" type=\"button\" data-tr-nw aria-pressed=\"${!!TRO.nwMode}\"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')");
     expect(html).toContain("split:{line:[tcfUnmap(pnl,troNwPt(cut,0)),tcfUnmap(pnl,troNwPt(cut,1))], names:[nmA, cut.name]}");
     expect(html).toContain("request_id:cut.req, room:cut.of");
     expect(html).toContain("data-tr-op=\"save\"${TRO.busy||!n||troNwBad()?' disabled':''}");
