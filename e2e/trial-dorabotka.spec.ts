@@ -464,19 +464,28 @@ test("375 px: листалка и красная кнопка нажимаютс
   await page.setViewportSize({ width: 375, height: 667 });
   await openTour(page, job.id, job.k);
   await twoEdits(page, s);
-  const noScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
-  expect(await noScroll()).toBe(true);
+  // после выбора версии страница сама перезагружается (trialPoll → location.reload): всё, что трогает DOM после, — повторяемыми блоками, иначе
+  // перезагрузка посреди шага роняла проверку («Element is not attached», «Execution context was destroyed»; 18.12)
+  const noScroll = () => expect(async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  }).toPass({ timeout: 15_000 });
+  await noScroll();
   await page.locator(VERS).locator(ARR("prev")).click();
   await expect(page.locator(VERS).locator(NAME)).toContainText("1-я исправленная", { timeout: 30_000 });
   await page.locator(VERS).locator(ARR("next")).click();
   await expect(page.locator(VERS).locator(NAME)).toContainText("2-я исправленная", { timeout: 30_000 });
-  await page.locator(NEKORR).scrollIntoViewIfNeeded();
-  await page.locator(NEKORR).click();
-  const box = await page.locator(`${MODAL("ask")} .tr-ed`).boundingBox();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(376);
-  await page.locator(MODAL("ask")).locator('[data-z44r="dno"]').click();
-  expect(await noScroll()).toBe(true);
+  await page.waitForLoadState("load");
+  await expect(async () => {
+    await page.locator(NEKORR).click({ timeout: 5_000 });   // click сам прокручивает к кнопке и ждёт, пока она устоит
+    const dlg = page.locator(`${MODAL("ask")} .tr-ed`);
+    await expect(dlg).toBeVisible({ timeout: 5_000 });
+    const box = await dlg.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(376);
+    await page.locator(MODAL("ask")).locator('[data-z44r="dno"]').click({ timeout: 5_000 });
+    await expect(page.locator(MODAL("ask"))).toHaveCount(0);
+  }).toPass({ timeout: 30_000 });
+  await noScroll();
 });
 
 test("«Отменить» в очереди: запрос otmenit, плашка уходит, правка возвращается", async ({ page }) => {
@@ -626,6 +635,7 @@ test("предел: после двух правок третья отказан
 });
 
 test("английский: плашка, листалка, красная кнопка и окна — без кириллицы; после перезагрузки правка «в работе» — снова плашка", async ({ page }) => {
+  test.setTimeout(60_000);   // как у соседей с перезагрузками: 20 с при лимите 30 с, под нагрузкой машины упирался в лимит (18.12)
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k, "en");
