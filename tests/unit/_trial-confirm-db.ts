@@ -220,6 +220,27 @@ export function confirmDbTests(c: () => Ctx): void {
       expect(await w.claimRebuild("w1", { edit: true })).toMatchObject({ id: rid, kind: "edit", confirm: true });
     });
 
+    it("цепочка: running + стены → подтверждение в очереди → фон собрал мебель (версия +1) → done → воркер берёт подтверждение, оно доходит до done, не stale", async () => {
+      const id = await doneJob();
+      await c().pg`update trial_jobs set status = 'running' where id = ${id}`;
+      const r = await post("confirm", id, confirm({ rooms_ok: ["living"] }));
+      expect(r).toMatchObject({ status: 202, body: { rebuild: { status: "queued" } } });
+      const rid = (r.body.rebuild as { id: string }).id;
+      const w = await W();
+      await w.exhaustRebuilds();
+      // фоновая сборка опубликовала версию 2 (мебель) и закрыла задание
+      const v2 = furnishedBundle(id);
+      await fs.writeFile(path.join(c().dir, id, "bundle-2.json"), v2);
+      await c().pg`update trial_jobs set status = 'done', bundle_version = 2, result_version = 2, bundle_hash = ${sha(v2)} where id = ${id}`;
+      const g = (await w.claimRebuild("w1", { edit: true }))!;
+      expect(g).toMatchObject({ id: rid, kind: "edit", confirm: true, baseVersion: 2 });
+      expect(await c().pg`select base_version from trial_rebuilds where id = ${rid}`).toEqual([{ base_version: 2 }]);
+      const out = JSON.stringify(bundleOf(id, { rev: 3, tag: "after-confirm" }));
+      expect(await w.publishRebuild(lease(g, id), out, sha(out), c().dir, PIN)).toMatchObject({ version: 3, repeated: false });
+      expect(await rebuilds(id)).toEqual([{ id: rid, kind: "edit", status: "done" }]);
+      expect(await c().pg`select bundle_version from trial_jobs where id = ${id}`).toEqual([{ bundle_version: 3 }]);
+    });
+
     it("подтверждение: задание ещё не опубликовало план (нет бандла) или упало — по-прежнему not_ready", async () => {
       const id = await doneJob();
       await c().pg`update trial_jobs set status = 'running' where id = ${id}`;
