@@ -121,6 +121,12 @@ TSC_BIN = 'node_modules/typescript/bin/tsc'
 TS_SHAG = 'pnpm typecheck'
 TS_FAJLY = re.compile(r'(\.(ts|tsx|mts)|(^|/)tsconfig[^/]*\.json|(^|/)package\.json)$')
 VITEST_POTOKOV = '4'     # без HEAVY_SLOT_CORES vitest берёт nproc − 1 процессов
+# vitest по изменённому коду (T-20261218-z85-vykladka, красный gate 17.12 17:42: tests/unit/trial-dorabotka-db.test.ts): тест берётся, если он сам изменён, называет изменённый
+# файл (mentions) или тянет его по цепочке импортов («@/…» и относительные пути; vi.mock и import() — те же строки-пути). Тесты на живую базу без TEST_DATABASE_URL сами пропускаются
+VITEST_TESTY = re.compile(r'^tests/unit/.+\.test\.ts$')
+TS_KOD = re.compile(r'\.(ts|tsx|mts|js|mjs|json)$')
+TS_IMPORT = re.compile(r'''["'](@/[^"'\s]+|\.{1,2}/[^"'\s]+)["']''')
+TS_RASSHIR = ('', '.ts', '.tsx', '.mts', '.js', '.mjs', '.json', '/index.ts', '/index.tsx', '/index.js')
 # обязательные проверки (ALWAYS и vitest страницы) не бросаем по общему потолку: под нагрузкой 120 с им мало, а ручной прогон их проходил (13.12, load ~30).
 # Из памяти их не берём: они читают весь репозиторий и файлы вне него, отпечаток по путям этого не видит
 ALWAYS_BUDGET = 900.0
@@ -324,6 +330,48 @@ def tolko_prompty(units: list, changed: list):
     return always + [dict(bu, cmd=cmd, paths=[PROMPTY_TEST], tests=[PROMPTY_TEST], pytest=dict(pt, tests=[PROMPTY_TEST]), why=['изменены только промпты'])]
 
 
+def ts_testy(changed: list, files: list, src, unique) -> dict:
+    """{vitest-тест: [изменённые файлы]}: тест изменён, называет файл или тянет его цепочкой импортов (граф — по строкам-путям «@/…» и «./…»)."""
+    izm = [f for f in changed if TS_KOD.search(f)]
+    tests = [t for t in files if VITEST_TESTY.match(t)]
+    if not izm or not tests:
+        return {}
+    known = set(files)
+    out = {}
+
+    def resolve(importer, spec):
+        base = spec[2:] if spec.startswith('@/') else os.path.normpath(os.path.join(os.path.dirname(importer), spec)).replace(os.sep, '/')
+        for e in TS_RASSHIR:
+            if base + e in known:
+                return base + e
+        return base[:-3] + '.ts' if base.endswith('.js') and base[:-3] + '.ts' in known else None
+
+    rev = {}
+    for p in files:
+        if p.endswith(('.ts', '.tsx', '.mts', '.js', '.mjs')) and p not in ('package.json',):
+            for s in set(TS_IMPORT.findall(src(p))):
+                r = resolve(p, s)
+                if r and r != p:
+                    rev.setdefault(r, set()).add(p)
+    tset = set(tests)
+    for f in izm:
+        if f in tset:
+            out.setdefault(f, []).append(f)
+        seen, todo = {f}, [f]
+        while todo:
+            for p in rev.get(todo.pop(), ()):
+                if p not in seen:
+                    seen.add(p)
+                    todo.append(p)
+                    if p in tset:
+                        out.setdefault(p, []).append(f)
+    for t in tests:
+        for f in izm:
+            if f != t and mentions(t, src(t), f, unique(f)):
+                out.setdefault(t, []).append(f)
+    return {t: sorted(set(w)) for t, w in out.items()}
+
+
 def select(units: list, changed: list, root: str) -> list:
     """Команды, которые касаются изменённых файлов: сперва запускающие их прямо, потом читающие."""
     prompty = tolko_prompty(units, changed)
@@ -441,11 +489,13 @@ def select(units: list, changed: list, root: str) -> list:
                                pytest=dict(pt, tests=[DOLGIJ_TEST]), why=kod))
     stranica = [f for f in changed if f.startswith((VITEST_PAPKA, VITEST_PAPKA_POKAZ))]
     pnpm = next((u for u in units if u['cmd'] == 'pnpm test'), None)
-    if stranica and pnpm:
+    if pnpm and (stranica or any(TS_KOD.search(f) for f in changed)):
         chitayut = {t: [f for f in stranica if mentions(t, src(t), f, unique(f))
                         or (f.startswith(VITEST_PAPKA_POKAZ) and VITEST_PAPKA_POKAZ in src(t))]
                     for t in files if t.startswith('tests/unit/') and t.endswith('.test.ts')}
         chitayut = {t: w for t, w in chitayut.items() if w}
+        for t, w in ts_testy(changed, files, src, unique).items():
+            chitayut[t] = sorted(set(chitayut.get(t, [])) | set(w))
         if chitayut:
             tt = sorted(chitayut)
             direct.append({'job': pnpm['job'], 'cmd': 'node ' + VITEST_BIN + ' run ' + ' '.join(shlex.quote(t) for t in tt), 'paths': tt, 'slow': False,
@@ -948,7 +998,8 @@ ci.yml, не руками), и гоняет их до пуша. Всегда и 
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
 (какие — решает сторож выключателей) запускает rule_switch_guard.py --check. Изменённый .json тянет и проверки тех, кто берёт его
 через модуль-читатель (.py, .mjs). Любой изменённый .ts/.tsx/.mts, tsconfig*.json или package.json — ОДИН `tsc --noEmit` на весь пуш (= шаг CI `pnpm typecheck`;
-18.12, CI a34148049: `type: string` в e2e-спеке прошёл prepush без типов), обязательной проверкой. pnpm (кроме типов и vitest страницы демо), docker, playwright, pip и pytest без целей
+18.12, CI a34148049: `type: string` в e2e-спеке прошёл prepush без типов), обязательной проверкой. Изменённый .ts/.tsx/.mts/.js/.mjs/.json тянет и vitest-тесты tests/unit
+(`vitest run <только они>`, обязательно): тест изменён, называет файл или тянет его цепочкой импортов (Z85, красный gate 17.12). pnpm (кроме типов и vitest), docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
 ЗАПУСК.
@@ -1235,6 +1286,17 @@ jobs:
     ap = [u for u in su if u.get('obyazatelna') and u.get('pytest') and u['pytest']['tests'][0] in ALWAYS_PYTEST]
     check(sorted(u['pytest']['tests'][0] for u in ap) == sorted(ALWAYS_PYTEST) and all(x.startswith('python -m pytest tools/ops/tests/test_') for x in (u['cmd'] for u in ap)),
           'настоящий ci.yml: правка любого кода тянет test_sroki и test_heavy_slot_oom_peaks обязательными (17.12 17:42, Z85)', [u['cmd'] for u in su][:8])
+    tfiles = ['lib/a.ts', 'lib/b.ts', 'lib/deep/c.ts', 'lib/solo.ts', 'app/api/x/route.ts', 'data/r.json', 'tests/unit/t_a.test.ts', 'tests/unit/t_c.test.ts', 'tests/unit/t_n.test.ts', 'tests/unit/t_r.test.ts']
+    tsrc = {'lib/a.ts': 'import { b } from "./b";', 'lib/b.ts': 'import c from "./deep/c.js";', 'lib/deep/c.ts': 'export const c = 1;', 'lib/solo.ts': 'export {}',
+            'app/api/x/route.ts': 'import { a } from "@/lib/a";', 'data/r.json': '{}',
+            'tests/unit/t_a.test.ts': 'import { a } from "@/lib/a"; vi.mock("../../lib/b");', 'tests/unit/t_c.test.ts': 'import("@/app/api/x/route");',
+            'tests/unit/t_n.test.ts': 'import x from "node:fs"; import y from "vitest";', 'tests/unit/t_r.test.ts': 'readFileSync("data/r.json")'}
+    tt = ts_testy(['lib/deep/c.ts'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True)
+    check(sorted(tt) == ['tests/unit/t_a.test.ts', 'tests/unit/t_c.test.ts'], 'vitest по изменённому коду: тест берётся по цепочке импортов (c ← b ← a ← тест; c ← … ← route ← тест, «.js» → .ts)', tt)
+    check(ts_testy(['lib/solo.ts'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True) == {}, '(−) файл, который тесты не тянут, тестов не берёт', None)
+    check(sorted(ts_testy(['data/r.json'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True)) == ['tests/unit/t_r.test.ts'], 'тест, читающий файл по пути, берётся по упоминанию', None)
+    check(sorted(ts_testy(['tests/unit/t_n.test.ts'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True)) == ['tests/unit/t_n.test.ts'], 'изменённый тест берётся сам', None)
+    check(ts_testy(['README.md', 'tools/x.py'], tfiles, lambda p: tsrc.get(p, ''), lambda f: True) == {}, '(−) не TS/JS/JSON — vitest не нужен', None)
     su2 = select(real, ['tools/ops/tests/test_sroki.py'], ROOT_DEFAULT)
     check(sum('test_sroki.py' in u['cmd'] for u in su2) == 1, '(−) test_sroki, уже взятый по изменению, второй раз не добавляется', [u['cmd'] for u in su2][:6])
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
