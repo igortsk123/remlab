@@ -352,13 +352,20 @@ def long_nice() -> int:
 
 
 def oom_adj_target() -> int:
-    """oom_score_adj фонового расчёта (HEAVY_SLOT_OOM_ADJ, 500; 0 — не трогать): сторож памяти снимает сперва его, воркер /try
-    (юнит, 200) и листы людей — после. Поднять свой процесс без root можно, опустить — нет."""
+    """oom_score_adj нашего фонового расчёта (класс очереди ниже пробы; HEAVY_SLOT_OOM_ADJ, 500; 0 — не трогать): сторож памяти
+    снимает сперва его, воркер /try (юнит, 200) и листы людей — после. Поднять свой процесс без root можно, опустить — нет."""
     return int(_env_f('HEAVY_SLOT_OOM_ADJ', 500))
 
 
-def oom_raise(pid: int, target: int | None = None) -> bool:
-    """Поднять oom_score_adj процесса `pid` (свой потомок) до `target`, если он ниже; потомки наследуют. → поднят ли."""
+PRIO_TRIAL = 1    # класс стадий пробы в очереди (`tools/floorplan/conveyor.py:SLOT_PRIO_TRIAL`; сверяет tools/ops/tests/test_heavy_slot_oom_peaks.py)
+
+
+def oom_raise(pid: int, target: int | None = None, prio: int = 0) -> bool:
+    """Поднять oom_score_adj процесса `pid` (свой потомок) до `target`, если он ниже; потомки наследуют. → поднят ли.
+    Только нашим фоновым: класс очереди `prio` ниже `PRIO_TRIAL`. Шаги листов людей (воркер /try: стенд, конвейер, карточки, доработка —
+    класс пробы и выше) не трогаем — они остаются на oom_score_adj воркера (200) и снимаются позже фоновых."""
+    if prio >= PRIO_TRIAL:
+        return False
     t = oom_adj_target() if target is None else target
     p = f'/proc/{pid}/oom_score_adj'
     try:
@@ -2750,7 +2757,7 @@ def run(argv: list) -> int:
                 except OSError as e:
                     log(label, f'nice не поставился ({e.__class__.__name__}) — иду с обычным приоритетом')
             p = subprocess.Popen(cmd, pass_fds=(info['fd'],) if info['fd'] is not None else (), env=thread_env(child_env(), info.get('cores')))
-            oom_raise(p.pid)
+            oom_raise(p.pid, prio=int(info.get('prio') or 0))
 
             def _fwd(sig, _frm):
                 info['interrupted'] = True          # нам послали сигнал — команду гасят, не ждут конца

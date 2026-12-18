@@ -69,11 +69,44 @@ def test_oom_raise_lifts_child_but_never_lowers():
     assert H.oom_raise(p.pid, 900) is False                    # процесса нет — молча
 
 
-def _run_wrapper(tmp_path, *cmd, extra_env=None):
+def test_oom_raise_skips_trial_class_and_above():
+    p = subprocess.Popen(['sleep', '30'])
+    try:
+        cur = int(Path(f'/proc/{p.pid}/oom_score_adj').read_text())
+        for prio in (H.PRIO_TRIAL, H.PRIO_TRIAL + 1, H.PRIO_MAX):
+            assert H.oom_raise(p.pid, cur + 300, prio=prio) is False
+            assert int(Path(f'/proc/{p.pid}/oom_score_adj').read_text()) == cur
+        assert H.oom_raise(p.pid, cur + 300, prio=H.PRIO_TRIAL - 1) is True
+        assert int(Path(f'/proc/{p.pid}/oom_score_adj').read_text()) == cur + 300
+    finally:
+        p.terminate()
+        p.wait()
+
+
+def test_trial_class_constant_matches_conveyor():
+    src = (ROOT / 'tools' / 'floorplan' / 'conveyor.py').read_text(encoding='utf-8')
+    assert int(re.search(r'^SLOT_PRIO_TRIAL = (\d+)', src, re.M).group(1)) == H.PRIO_TRIAL
+
+
+def _run_wrapper(tmp_path, *cmd, extra_env=None, prio=None):
     e = dict(os.environ, HEAVY_SLOT_DIR=str(tmp_path / 'slots'), HOME=str(tmp_path), DISK_GUARD='0', HEAVY_SLOT_MEASURE_MIN_S='0')
+    e.pop('HEAVY_SLOT_PRIO', None)
     e.update(extra_env or {})
-    return subprocess.run([sys.executable, str(OPS / 'heavy_slot.py'), 'oom-test', '--min-gb', '0.05', '--timeout', '30', '--short', '--', *cmd],
+    pr = [] if prio is None else ['--prio', str(prio)]
+    return subprocess.run([sys.executable, str(OPS / 'heavy_slot.py'), 'oom-test', '--min-gb', '0.05', '--timeout', '30', '--short', *pr, '--', *cmd],
                           env=e, capture_output=True, text=True, timeout=90)
+
+
+ADJ_PROBE = "import time;time.sleep(0.5);open({out!r},'w').write(open('/proc/self/oom_score_adj').read())"
+
+
+def test_wrapper_does_not_raise_trial_class_runs(tmp_path):
+    for name, kw in (('prio-flag', {'prio': H.PRIO_TRIAL}), ('prio-env', {'extra_env': {'HEAVY_SLOT_PRIO': str(H.PRIO_TRIAL)}})):
+        out = tmp_path / (name + '.adj')
+        (tmp_path / name).mkdir()
+        r = _run_wrapper(tmp_path / name, sys.executable, '-c', ADJ_PROBE.format(out=str(out)), **kw)
+        assert r.returncode == 0, r.stderr
+        assert int(out.read_text()) < 500, name
 
 
 def test_wrapper_gives_child_oom_adj_500(tmp_path):
