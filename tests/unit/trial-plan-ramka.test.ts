@@ -96,7 +96,7 @@ describe("рамка 2D-плана тура содержит дуги двере
 
   it("страница берёт viewBox плана из этой рамки", () => {
     const body = html.slice(html.indexOf("\nfunction flatPlan(){"), html.indexOf("\nfunction planRoomMap(){"));
-    expect(body).toContain("const VB=trPlanFrame(P,OPS,PAD,");
+    expect(body).toContain("const VB=trPlanFrame(P,OPS,"); // поле PAD или шире в правке рамкой (Z44R_OUT, 0a924fb4a)
     expect(body).toContain("svg.setAttribute('viewBox',`${VB.x} ${VB.y} ${VB.w} ${VB.h}`)");
   });
 });
