@@ -95,6 +95,9 @@ def sobrat(c, now, md=True):
     return out
 
 
+# «кто» говорит, что задача ждёт внешнего (выкладки, пачки, кадров, проверки, владельца) — хода и не должно быть: не ❗, а строка ⏸
+# (директор 18.12 14:07: «не прятать: одной строкой ⏸ ждут выкладки/владельца: N (номера)»). Тот же признак — у счётчика ложных ❗.
+ZHDYOT = re.compile(r'выклад|в пачке|пачк|в main|жд[её]т|жду|пауз|владел|кадр|проверк|на сайте|приёмк', re.I)
 MAKS_STROK = 8          # правило владельца: сводка 5–8 строк одним сообщением (директор 18.12 07:05)
 SUT_ZNAKOV = 60
 
@@ -127,11 +130,17 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5):
                 izm.append((1, -abs(z['pr'] - was), z['id'], f"⏳ {nom(z)}. {kratko(z['sut'])} — {was} → {z['pr']} %"))
     izm.sort()
     pokazany = {x[2] for x in izm}
+    zhdut = []
     for zid, ch in sorted(stoit.items(), key=lambda x: -x[1]):
         z = po.get(zid)
         if z and z['pr'] < 100 and zid not in pokazany:
-            zastr.append(f"❗ {nom(z)}. {kratko(z['sut'])} — {z['pr']} % · стоит {round(ch)} ч")
+            if ZHDYOT.search(z.get('kto', '')):
+                zhdut.append(nom(z))                                             # ждёт внешнего — в строку ⏸, не ❗
+            else:
+                zastr.append(f"❗ {nom(z)}. {kratko(z['sut'])} — {z['pr']} % · стоит {round(ch)} ч")
             pokazany.add(zid)
+    if zhdut:
+        zastr.append(f'⏸ ждут выкладки/владельца: {len(zhdut)} ({", ".join(zhdut)})')
     q = list(voprosy)
     mesto = max(0, maks - 1 - len(q))
     stroki = [x[3] for x in izm] + zastr

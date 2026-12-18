@@ -45,3 +45,12 @@ def test_dostavka_korotko_i_plan_polno(tmp_path):
     assert len(korot) <= 8 and korot[-1] == '❓ 118 — у владельца' and len(poln) > len(korot)   # открытых 2 — пяти строк не набрать
     dv.kvitanciya(akt, r['vypusk'], '9001')
     assert dv.plan(akt)[1].splitlines() == korot                                                  # выпуск (квитанция) — короткий текст
+
+
+def test_zhdut_odnoj_strokoj():
+    """18.12 14:07: ждущие внешнего — не ❗, а одна строка «⏸ ждут выкладки/владельца: N (номера)»; ❗ — только настоящие."""
+    zz = [dict(id="Z32", sut="покраска к5", pr=5, kto="p6"), dict(id="Z50", sut="контур", pr=98, kto="в main, ждёт выкладки n34"),
+          dict(id="Z44", sut="сборка", pr=99, kto="ждёт первой правки владельца"), dict(id="Z78", sut="агент", pr=95, kto="p3 готово, в пачке, выкладка")]
+    t = sv.kratkaya(zz, {z["id"]: z["pr"] for z in zz}, {"Z50": 22, "Z32": 21, "Z44": 21, "Z78": 6}, NOW)
+    assert [x for x in t if x.startswith("❗")] == ["❗ 32. покраска к5 — 5 % · стоит 21 ч"]
+    assert "⏸ ждут выкладки/владельца: 3 (50, 44, 78)" in t

@@ -24,7 +24,7 @@ import dispatcher as d  # noqa: E402
 import razbor as rz  # noqa: E402
 import store as s  # noqa: E402
 
-ZHDYOT = re.compile(r'выклад|в пачке|пачк|в main|жд[её]т|жду|пауз|владел|кадр|проверк|на сайте|приёмк', re.I)
+from svodka_iz_bazy import ZHDYOT  # noqa: E402  — один признак «ждёт внешнего» со сводкой
 STROKA = re.compile(r'^❗ (\d+)\\?\. ')
 
 
