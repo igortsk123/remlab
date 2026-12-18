@@ -69,6 +69,19 @@ def test_thickness_lista_fills_walls_without_own_pixels():
     assert got[-1] == (22.0, 'lista')
 
 
+def test_facade_wall_thickness_beats_pixel_and_lista():
+    """Z66: стена фасада (`fa` — переходник уже выровнял её с соседями по окнам) берёт `t` как есть, раньше пикселей и толщины листа;
+    стена без `fa` — по-старому; `fa` без `t` ничего не ломает (падает в прежний порядок)."""
+    ok = [{'a': [i * 100, 0], 'b': [i * 100 + 90, 0], 'ext': True, 't': 40.0, 'tp': 22.0, 'ok': True} for i in range(4)]
+    fa = {'a': [0, 200], 'b': [300, 200], 'ext': True, 't': 34.0, 'tp': 22.0, 'ok': True, 'fa': True}
+    plain = {'a': [0, 300], 'b': [300, 300], 'ext': True, 't': 34.0, 'tp': 22.0, 'ok': True}
+    got, _ = TW.thickness_each(ok + [fa, plain], WC)
+    assert got[-2] == (34.0, 'fasad') and got[-1] == (22.0, 'pixel')
+    bare = {'a': [0, 400], 'b': [300, 400], 'ext': True, 'tp': 22.0, 'ok': True, 'fa': True}
+    got, _ = TW.thickness_each(ok + [bare], WC)
+    assert got[-1] == (22.0, 'pixel')
+
+
 def test_typical_marks_room_conditional_and_own_does_not():
     """Нет своей толщины — «условная» (пометка), есть — нет."""
     a = TW.inner_contour(axes_of(RECT, t=0), RECT, WC)

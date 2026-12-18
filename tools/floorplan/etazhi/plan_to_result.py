@@ -58,16 +58,84 @@ def thick_cm(w, k):
     return float(w['thickness']) * k if w.get('thickness') else {'exterior': 30.0, 'partition': 8.0}.get(w.get('kind'), 12.0)
 
 
-def wall_axis(w, a, b, k):
+def wall_axis(w, a, b, k, fasad=None):
     """Ось стены для 3D (А3 «толщина как у нейросети», `tools/scout/trial_walls.py`): отрезок a→b (см), наружная ли, `t` — толщина агента (см; нет — поля нет),
-    `tp`/`ok` — толщина по пикселям (`tolshchina.py`, метры → см; поля нет, пока та ступень выключена). Выбор источника и пределы — на стороне читателя."""
+    `tp`/`ok` — толщина по пикселям (`tolshchina.py`, метры → см; поля нет, пока та ступень выключена). Выбор источника и пределы — на стороне читателя.
+    `fasad` — толщина фасада (см, `fasad_tolshchina`): стена в фасаде — `t` = она и признак `fa` (читатель берёт её раньше пикселей и листа)."""
     out = {'a': [round(a[0], 1), round(a[1], 1)], 'b': [round(b[0], 1), round(b[1], 1)], 'ext': w.get('kind') == 'exterior'}
     if w.get('thickness'):
         out['t'] = round(float(w['thickness']) * k, 1)
     if w.get('thickness_px') is not None:
         out['tp'] = round(float(w['thickness_px']) * 100.0, 1)
         out['ok'] = bool(w.get('thickness_px_ok'))
+    if fasad is not None:
+        out['t'], out['fa'] = round(fasad, 1), True
     return out
+
+
+# Z66 (владелец, директор 18.12): фасадные стены — наружные с окнами — одной толщиной, самой толстой из них. Не трогаем: сторону входа (вся линия входной двери), стены, что граничат
+# с балконом/лоджией, внутренние. Пределы наружной стены — = `tools/scout/rules/trial-room.json` telo_sten.ext_min_cm / ext_max_cm (равенство держит тест; в снимок идёт один этот файл).
+FASAD_MIN_CM, FASAD_MAX_CM = 20.0, 70.0
+FASAD_VYBROS = 1.5              # стена толще медианы окон листа больше чем в столько раз — в максимум не идёт (ошибка чтения), толщину фасада получает как все
+FASAD_VHOD_LINIYA_CM = 30.0     # линия входа: наружные стены, лежащие на одной прямой с входной стеной (отступ от прямой не больше этого) …
+FASAD_VHOD_UGOL = 5.0           # … и не круче этого угла, град.
+FASAD_BALKON_CM = 40.0          # стена граничит с балконом/лоджией, если её отрезок ложится на границу такой комнаты хотя бы на столько
+FASAD_BALKON_DOPUSK_CM = 15.0   # … с таким допуском от оси
+
+
+def _wall_t_cm(w, k):
+    """Толщина стены для фасада, см: по пикселям (если ok), иначе агента; нет данных — None."""
+    if w.get('thickness_px') is not None and w.get('thickness_px_ok'):
+        return float(w['thickness_px']) * 100.0
+    return float(w['thickness']) * k if w.get('thickness') else None
+
+
+def fasad_tolshchina(lv, k):
+    """→ ({id стены: толщина фасада, см}, заметка|None). Фасад — наружные стены с окном, кроме линии входной двери (`d_entrance`) и стен у балкона/лоджии.
+    Толщина = максимум их толщин (в пределах FASAD_MIN/MAX_CM и не толще FASAD_VYBROS × медиана окон листа). Меньше двух таких стен или нет годной толщины — {}."""
+    walls = {w['id']: w for w in lv.get('walls', [])}
+    seg = {i: ([c * k for c in w['from']], [c * k for c in w['to']]) for i, w in walls.items()}
+    seg = {i: s for i, s in seg.items() if math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) >= 1.0}
+    entr = [i for o in lv.get('openings', []) if o.get('id') == 'd_entrance' and (i := o.get('wall')) in seg]
+    outdoor = []
+    for r in lv.get('rooms', []):
+        if guess_use(r) in ('balcony', 'outdoor') or r.get('ceiling') is False:
+            pg = Polygon([[x * k, y * k] for x, y in r['polygon']])
+            outdoor.append(pg if pg.is_valid else pg.buffer(0))
+    sin_max = math.sin(math.radians(FASAD_VHOD_UGOL))
+
+    def na_linii_vhoda(i):
+        a, b = seg[i]
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        for e in entr:
+            ea, eb = seg[e]
+            EL = math.hypot(eb[0] - ea[0], eb[1] - ea[1])
+            ex, ey = (eb[0] - ea[0]) / EL, (eb[1] - ea[1]) / EL
+            if abs(ex * (b[1] - a[1]) - ey * (b[0] - a[0])) / L <= sin_max and abs(ex * (my - ea[1]) - ey * (mx - ea[0])) <= FASAD_VHOD_LINIYA_CM:
+                return True
+        return False
+
+    def u_balkona(i):
+        line = LineString(seg[i])
+        return any(line.buffer(FASAD_BALKON_DOPUSK_CM).intersection(pg.boundary).length >= FASAD_BALKON_CM for pg in outdoor)
+
+    okna = {}
+    for o in lv.get('openings', []):
+        if o.get('type') == 'window' and o.get('wall') in seg:
+            okna[o['wall']] = okna.get(o['wall'], 0) + 1
+    fasad = [i for i in okna if walls[i].get('kind') == 'exterior' and not na_linii_vhoda(i) and not u_balkona(i)]
+    if len(fasad) < 2:
+        return {}, None
+    t = {i: _wall_t_cm(walls[i], k) for i in fasad}
+    po_oknam = sorted(t[i] for i in fasad for _ in range(okna[i]) if t[i] is not None and FASAD_MIN_CM <= t[i] <= FASAD_MAX_CM)
+    if not po_oknam:
+        return {}, None
+    n = len(po_oknam)
+    med = po_oknam[n // 2] if n % 2 else (po_oknam[n // 2 - 1] + po_oknam[n // 2]) / 2
+    mx = max(v for v in po_oknam if v <= FASAD_VYBROS * med)
+    was = sorted({round(v) for v in t.values() if v is not None})
+    return {i: mx for i in fasad}, f'{lv.get("id", "")}: фасад — {len(fasad)} стен с окнами → {round(mx, 1)} см (были {was})'
 
 
 # Кухня-гостиная / кухня-столовая / кухня-гостиная-столовая (и en: kitchen-living, kitchen/diner) — это ГОСТИНАЯ с кухонной зоной (её обставляют, как в продукте:
@@ -173,15 +241,19 @@ def corner_fills(segs, ts, tol=UGOL_JOIN_CM, limit=UGOL_MITRE):
 
 def convert_level(lv, k, pi, notes):
     walls = {w['id']: w for w in lv.get('walls', [])}
+    fasad, fasad_note = fasad_tolshchina(lv, k)
+    if fasad_note:
+        notes.append(fasad_note)
+    tc = lambda w: fasad.get(w['id'], thick_cm(w, k))
     wall_geo, axes, segs, ts = [], [], [], []
     for w in walls.values():
         a, b = [c * k for c in w['from']], [c * k for c in w['to']]
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1.0:
             continue
-        wall_geo.append(LineString([a, b]).buffer(thick_cm(w, k) / 2, cap_style=2))
-        axes.append(wall_axis(w, a, b, k))
+        wall_geo.append(LineString([a, b]).buffer(tc(w) / 2, cap_style=2))
+        axes.append(wall_axis(w, a, b, k, fasad.get(w['id'])))
         segs.append((a, b))
-        ts.append(thick_cm(w, k))
+        ts.append(tc(w))
     strips = unary_union(wall_geo) if wall_geo else Polygon()
     full = unary_union(wall_geo + corner_fills(segs, ts)) if wall_geo else Polygon()     # сплошная стена — с углами
     ops, op_geo_all, op_geo_win = [], [], []
@@ -199,7 +271,7 @@ def convert_level(lv, k, pi, notes):
         c = [round(a[0] + ux * t, 1), round(a[1] + uy * t, 1)]
         kind = {'door': 'door', 'window': 'window'}.get(o.get('type'), 'opening')
         ops.append({'kind': kind, 'c': c, 'widthCm': round(wid, 1), 'exterior': w.get('kind') == 'exterior'})
-        th = thick_cm(w, k)
+        th = tc(w)
         rect = box(-wid / 2, -(th / 2 + 2), wid / 2, th / 2 + 2)
         rect = affinity.translate(affinity.rotate(rect, math.degrees(math.atan2(uy, ux)), origin=(0, 0)), c[0], c[1])
         op_geo_all.append(rect)
