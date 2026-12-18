@@ -87,3 +87,19 @@ def test_clore_iz_zakazov(tmp_path):
     assert "Clore не прочитан" in r2["facts"]["operations"]                                  # AD2_BEZ_SETI: сети нет — «?», не 0
     with s.tx(db2, True) as c:
         assert sv.sobrat(c, NOW, md=False)[2].endswith("Clore ?")
+
+
+def test_k5_istochnik_iz_reestra_i_vozrast(tmp_path):
+    """18.12 13:38: в /plan была вчерашняя строка к5 (зашитая папка, старый status.txt). Папка к5 — из реестра, старше 3 ч — «хода нет с …»."""
+    rows = [("Z5", ["Z5", "x", "другое", "10", "p1", "1", "~/remlab-logs/T-20261218-drugoe/brif.md"], 1),
+            ("Z32", ["Z32", "x", "100 товаров покрасить к5 к утру", "5", "p6", "2", "~/remlab-logs/T-20261220-k5-novaya/brif.md"], 1)]
+    assert nab.k5_papka(rows) == "~/remlab-logs/T-20261220-k5-novaya"
+    assert nab.k5_papka(rows[:1]) == nab.K5_PAPKA
+    db, dom = mir(tmp_path)
+    k5 = tmp_path / "dom" / "remlab-logs" / "T-20261216-k5-100"
+    for f in ("status.txt", "hod.txt"):
+        os.utime(k5 / f, (NOW.timestamp() - 21 * 3600,) * 2)
+    nab.sobrat(db, NOW, koren=dom, okna={"algor": [], "pakardev": []}, clore=False)
+    with s.tx(db, True) as c:
+        t = sv.sobrat(c, NOW, md=False)
+    assert t[1].startswith("🎨 к5 · 100 товаров под этажи: хода нет с ") and t[1].endswith("(21 ч)")

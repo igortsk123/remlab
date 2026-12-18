@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from nablyudeniya import K5_PAPKA, papka, posl_batch, zadachi  # noqa: E402
+from nablyudeniya import k5_papka, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
@@ -49,8 +49,14 @@ def sobrat(c, now, md=True):
     loc = now.astimezone(LONDON)
     z0 = f'Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто задач {len(nezakr)}, готовность {gotov} %'
     out = [('*' + esc(z0, md) + '*') if md else z0]
-    k5 = next((posl_nabl(c, z['id'], 'k5_status') for z in zz if papka(z['gde']) == K5_PAPKA), None)
-    k5 = k5[0] if k5 and k5[0] else 'хода ещё нет'
+    k5p = k5_papka(rows)
+    k5n = next((posl_nabl(c, z['id'], 'k5_status') for z in zz if papka(z['gde']) == k5p), None)
+    if k5n and k5n[0] and k5n[1]:
+        vozr = (now - datetime.fromisoformat(k5n[1])).total_seconds() / 3600
+        k5 = k5n[0] if vozr <= SVEZHO_CH else \
+            f'хода нет с {datetime.fromisoformat(k5n[1]).astimezone(LONDON):%d.%m %H:%M} ({round(vozr)} ч)'   # старое содержимое не выдавать за текущее
+    else:
+        k5 = 'хода ещё нет'
     k5 = k5 if len(k5) <= 90 else k5[:k5.rfind(' ', 0, 88)] + ' …'
     cyc = c.execute("SELECT snapshot FROM cycles ORDER BY slot_utc DESC LIMIT 1").fetchone()
     src = json.loads(cyc[0])['sources'] if cyc else {}

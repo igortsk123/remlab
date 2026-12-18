@@ -26,7 +26,16 @@ import sqlite_vybor  # noqa: E402,F401  — до store
 import dispatcher as d  # noqa: E402
 import store as s  # noqa: E402
 
-K5_PAPKA = '~/remlab-logs/T-20261216-k5-100'          # как K5_STATUS в tools/direktor/bin/svodka-zadachi
+K5_PAPKA = '~/remlab-logs/T-20261216-k5-100'          # запасной (как K5_STATUS в svodka-zadachi); основной — k5_papka() по реестру
+
+
+def k5_papka(rows):
+    """Папка к5 — из реестра: первая открытая задача со словом «к5» в сути и папкой в «где» (18.12: зашитая папка дала вчерашний
+    статус в /plan, директор 13:38 «поправь источник»). Нет такой — запасная K5_PAPKA. rows — [(Z, поля реестра, rev)]."""
+    for z, f, _ in rows:
+        if int(f[3]) < 100 and re.search(r'(?<![\w])к5(?![\w])', f[2], re.I) and papka(f[6]):
+            return papka(f[6])
+    return K5_PAPKA
 MASHINY = (('algor', ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 'algor@192.168.0.33']), ('pakardev', []))
 OKNA = "tmux list-windows -t рабочие -F '#W' 2>/dev/null"
 
@@ -153,6 +162,7 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
             return dict(cycle=key, state=None, novyj=False, facts={})
         batch, rows = zadachi(c)
         nashel = net = 0
+        k5p = k5_papka(rows)
         for z, f, rev in rows:
             p = papka(f[6])
             if not p:
@@ -166,10 +176,10 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
                 c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'hod_last',NULL,'unknown',?,?)",
                           (f'hod/{z}/{t_now}', z, rev, p + '/hod.txt', t_now))
                 net += 1
-            if p == K5_PAPKA:
-                st = os.path.join(put(p), 'status.txt')
-                src = st if os.path.isfile(st) else hod
-                if os.path.isfile(src):
+            if p == k5p:
+                kand = [x for x in (os.path.join(put(p), 'status.txt'), hod) if os.path.isfile(x)]
+                src = max(kand, key=lambda x: os.stat(x).st_mtime) if kand else None   # свежий из status.txt и hod.txt
+                if src:
                     c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'k5_status',?,'measured',?,?)",
                               (f'k5/{z}/{t_now}', z, rev, posl_stroka(src), p + '/' + os.path.basename(src), iso(os.stat(src).st_mtime)))
         for imya, spisok in okna.items():
