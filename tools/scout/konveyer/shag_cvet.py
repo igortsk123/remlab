@@ -57,6 +57,7 @@ DEFAULTS = {
     'razdel_dl': 8.0,     # Р2: части одного материала, светлые места которых на фото различаются больше этого L, красятся своими сдвигами
     'cel_razhod': 15.0,    # Р1: цель по частям и цель по стороне расходятся больше этого L — «цель неустойчива», шаг не красит (ne_provereno)
     'min_px': 120,          # меньше точек части в кадре — «не проверено»
+    'tonkaya_dolya': 0.03,  # часть занимает в кадре меньше этой доли силуэта модели — «тонкая» (ножки, каркас)
     'own_area': 0.005,      # часть меньше этой доли атласа в материал не берём (кроме ножек/мелочи ниже)
     'own_area_small': 0.0015,  # ножки, ручки, планки — свои зоны, порог ниже
     'mat_de': 7.0,          # части ближе этого ΔE по средней текстуре — один материал
@@ -271,6 +272,13 @@ def shtraf_tura(rep: dict | None, P: dict | None = None) -> float:
         elif r.get('ΔL') is not None:
             s += max(0.0, P['dl_min'] - r['ΔL']) + max(0.0, r['ΔE'] - P['de_max'])
     return s
+
+
+def tonkaya_ne_sovmeshchena(v: dict, part: int, R: dict, P: dict) -> bool:
+    """Кадр, где силуэт фото и модели не совпал (IoU < iou_min), а часть тонкая (ножки, каркас): пиксели фото под ней — чужая обивка, мерка ложная."""
+    if v.get('iou', 1.0) >= R['iou_min']:
+        return False
+    return int(((v['ids'] == part) & v['msk']).sum()) < P['tonkaya_dolya'] * max(1, int(v['msk'].sum()))
 
 
 def merka_chasti(photo_lab, model_lab, P: dict | None = None) -> dict:
@@ -644,7 +652,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         img_m, idm, msk = CF.render_flat2(V2, F, fa, lab_f, yaw, el, PX)
         pr, pm = CF.align_photo_to_view(prgb, pmask, msk)
         _i, idm_s, _m = CF.render_flat2(V2, F, fa, sub_ids, yaw, el, PX)
-        vs.append({'name': os.path.basename(p_), 'yaw': yaw, 'el': el, 'ids': idm - 1, 'ids_s': idm_s, 'msk': msk, 'pr': pr, 'pm': pm, 'img': img_m})
+        vs.append({'name': os.path.basename(p_), 'yaw': yaw, 'el': el, 'ids': idm - 1, 'ids_s': idm_s, 'msk': msk, 'pr': pr, 'pm': pm, 'img': img_m,
+                   'iou': float(CF.iou(pm, msk))})
     sent: dict = {}
     for v in vs:
         both = CF.erode(v['msk'] & v['pm'], R['edge_px'])
@@ -653,6 +662,8 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
                 continue
             m = CF.erode(both & (v['ids_s'] == sid + 1), 1)
             if m.sum() < P['min_px']:
+                continue
+            if tonkaya_ne_sovmeshchena(v, int(sid) // 6, R, P):
                 continue
             a, b = _svetlye(v["pr"][m], R, P["win"], P["blik_dl"]), _svetlye(v["img"][m], R, P["win"], P["blik_dl"])
             if a is not None and b is not None:
@@ -672,9 +683,13 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
         rep_: dict = {}
         for p in range(NP):
             best = None
+            ne_sovm = False
             for v, img_v in zip(vs, kadry):
                 m = CF.erode(CF.erode(v['msk'] & v['pm'], R['edge_px']) & (v['ids'] == p), 1)
                 if m.sum() < P['min_px']:
+                    continue
+                if tonkaya_ne_sovmeshchena(v, p, R, P):
+                    ne_sovm = True
                     continue
                 a, b = _svetlye(v["pr"][m], R, P["win"], P["blik_dl"]), _svetlye(img_v[m], R, P["win"], P["blik_dl"])
                 if a is None or b is None:
@@ -689,7 +704,7 @@ def vypolnit(glb: str, foto: str, out_glb: str, chasti: dict | None = None, view
                     best, vid = (best[0], best[1], b[0], best[3]), 'перёд'
             row = {'имя': nmx[p], 'доля': round(share[p], 4)}
             if best is None:
-                row.update({'статус': 'ne_provereno', 'почему': 'не видна на фото или мало точек'})
+                row.update({'статус': 'ne_provereno', 'почему': 'силуэт фото и модели не совпал, часть тонкая — мерка по ней ненадёжна' if ne_sovm else 'не видна на фото или мало точек'})
             else:
                 mr = merka_chasti(best[1], best[2], P)
                 row.update({'статус': 'ok' if mr['ok'] else 'ne_ok', 'ΔL': mr['ΔL'], 'ΔE': mr['ΔE'], 'точек': best[0], 'кадр': best[3], 'кадр_тура': vid, 'фото_Lab': [round(float(x), 1) for x in best[1]], 'модель_Lab': [round(float(x), 1) for x in best[2]]})

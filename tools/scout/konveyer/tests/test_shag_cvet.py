@@ -126,6 +126,43 @@ def test_e2e_chasti_raznogo_cveta_na_foto_dayut_svoi_sdvigi():
         assert rep['статус'] == S.PROSHLA, rep['причина']
 
 
+# ───────────── защита мерки: тонкая часть при плохом совмещении силуэтов (Элиза-1, Z32 18.12) ─────────────
+def _kadr(iou, chast_px, sil_px=10000):
+    ids = np.full(sil_px, -1)
+    ids[:chast_px] = 3
+    return {'iou': iou, 'ids': ids, 'msk': np.ones(sil_px, bool)}
+
+
+def test_tonkaya_ne_sovmeshchena_tolko_tonkaya_i_tolko_pri_plohom_iou():
+    R, P = {'iou_min': 0.85}, S.DEFAULTS
+    assert S.tonkaya_ne_sovmeshchena(_kadr(0.818, 106), 3, R, P)             # ножки Элизы-1: ~1 % кадра, IoU 0,818 → мерка ложная
+    assert not S.tonkaya_ne_sovmeshchena(_kadr(0.90, 106), 3, R, P)          # совмещение хорошее — меряем как раньше
+    assert not S.tonkaya_ne_sovmeshchena(_kadr(0.818, 4000), 3, R, P)        # крупная часть (обивка 40 %) — меряем и при IoU 0,82
+    assert not S.tonkaya_ne_sovmeshchena({'ids': np.zeros(4, int), 'msk': np.ones(4, bool)}, 0, R, P)   # кадр без iou — как раньше
+
+
+def test_e2e_plohoj_iou_tonkaya_chast_ne_provereno_a_ne_ne_ok():
+    if not _have_geo():
+        return
+    import color_fidelity as CF
+    with remlab_tmp.tmpdir('cvet-') as d:
+        istina = os.path.join(d, 'true.glb')
+        _dve_chasti(istina, (170, 170, 170), (95, 95, 95), d)
+        foto = _foto_iz(istina, d)
+        glb = os.path.join(d, 'forma.glb')
+        ch = _dve_chasti(glb, (125, 125, 125), (125, 125, 125), d)
+        kontrol = S.vypolnit(glb, foto, os.path.join(d, 'k.glb'), chasti=ch, pcc=False, tur=_tur())
+        assert all(p['статус'] == 'ok' for p in kontrol['части']), kontrol['части']          # контроль: IoU хороший → меряется, как раньше
+        iou0 = CF.iou
+        CF.iou = lambda *_a, **_k: 0.70
+        try:
+            rep = S.vypolnit(glb, foto, os.path.join(d, 'c.glb'), chasti=ch, pcc=False, tur=_tur(), P={'tonkaya_dolya': 0.9})   # обе части в кадре «тонкие» по порогу
+        finally:
+            CF.iou = iou0
+        assert all(p['статус'] == 'ne_provereno' and 'силуэт' in p['почему'] for p in rep['части']), rep['части']
+        assert rep['статус'] != S.PROSHLA
+
+
 # ───────────── Р3: второй проход по свету тура ─────────────
 def _tur_rep(*dl, tochek=1000):
     return {i: {'статус': 'ok' if d >= -5 else 'ne_ok', 'ΔL': d, 'точек': tochek} for i, d in enumerate(dl)}
