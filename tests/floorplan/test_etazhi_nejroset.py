@@ -37,9 +37,21 @@ def test_mode2_confirm_builds_opus_version_not_old_stages(prod, mk, tmp_path, mo
     assert not (next((tmp_path / 'trial' / JID).glob('r1-*')) / 'bedrooms-parts.json').exists()      # стадия спален — тоже
 
 
-def test_mode2_no_agent_plan_falls_back_to_walls_version(prod, mk, tmp_path, monkeypatch):
-    """Плана агента нет (чтение старого задания) — подтверждение не теряется: версия «стены и проёмы», мебель потом; сборщик «по нейросети» не звался."""
+def _base(n_furnished):
+    """Действующая версия страницы (`GET rebuild/<id>/base`): `n_furnished` комнат с мебелью и одна без."""
+    rooms = [{'id': f'bedroom-{i}', 'furniture_state': 'ready', 'furniture_outcome': 'furnished'} for i in range(n_furnished)]
+    rooms.append({'id': 'kitchen', 'furniture_state': 'not_furnished', 'furniture_outcome': None})
+    return json.dumps({'apartment_rooms': rooms}).encode()
+
+
+def _fails(prod):
+    return [(f['code'], f['detail']) for f in prod.by('/api/trial/worker/rebuild/fail')]
+
+
+def test_mode2_no_agent_plan_publishes_walls_only_if_base_has_no_furniture(prod, mk, tmp_path, monkeypatch):
+    """Плана агента нет, у действующей версии мебели тоже нет — терять нечего: версия «стены и проёмы» уходит, сборщик «по нейросети» не звался."""
     _plan(prod, est=False)
+    prod.base = _base(0)
     _edit_rebuild(prod, [], confirm=True)
     w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
     w.loop(max_iter=1)
@@ -48,16 +60,61 @@ def test_mode2_no_agent_plan_falls_back_to_walls_version(prod, mk, tmp_path, mon
     assert 'opus' not in data and 'ready' not in _rooms(data).values()
 
 
-def test_mode2_builder_refusal_falls_back_to_walls_version(prod, mk, tmp_path, monkeypatch):
-    """Сборщик «по нейросети» отказал (`no_rooms`) — одна версия «стены и проёмы», задание не падает."""
+def test_mode2_no_agent_plan_with_furnished_base_publishes_nothing(prod, mk, tmp_path, monkeypatch):
+    """Плана агента нет, а у действующей версии мебель есть — версия без мебели её не затирает: failed, страница прежняя."""
+    _plan(prod, est=False)
+    prod.base = _base(2)
+    _edit_rebuild(prod, [], confirm=True)
+    w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
+    w.loop(max_iter=1)
+    assert prod.bundles == [] and (RID, 'rebuilt') not in w.done
+    assert [c for c, _d in _fails(prod)] == ['pipeline_error'] and 'в новой версии комнат с мебелью 0, в действующей 2' in _fails(prod)[0][1]
+
+
+def test_mode2_builder_refusal_publishes_nothing(prod, mk, tmp_path, monkeypatch):
+    """Сборщик «по нейросети» отказал (`no_rooms`) — версия НЕ публикуется (`-refused` не собирается), пересборка failed, а не done (лист 027, 18.12)."""
     _plan(prod)
     monkeypatch.setenv('FAKE_OPUS', 'refuse')
     _edit_rebuild(prod, [], confirm=True)
     w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
     w.loop(max_iter=1)
-    assert w.done == [(RID, 'rebuilt')] and len(prod.bundles) == 1
-    data = prod.bundles[0]['data']
-    assert 'opus' not in data and 'ready' not in _rooms(data).values()
+    assert prod.bundles == [] and prod.by('/api/trial/worker/rebuild/publish') == [] and (RID, 'rebuilt') not in w.done
+    assert [c for c, _d in _fails(prod)] == ['pipeline_error'] and 'no_rooms' in _fails(prod)[0][1]
+    assert not list((tmp_path / 'trial' / JID).glob('r1-*/bundle-*-refused*'))                # запасная сборка даже не начиналась
+
+
+def test_mode2_builder_timeout_publishes_nothing(prod, mk, tmp_path, monkeypatch):
+    """Шаг v1-final оборвался по сроку (027: 176 с под нагрузкой) — версия не растёт, пересборка failed с кодом `timeout`."""
+    _plan(prod)
+    prod.base = _base(3)
+    monkeypatch.setenv('FAKE_OPUS', 'sleep')
+    _edit_rebuild(prod, [], confirm=True)
+    w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True, bundle_timeout_s=1.0)
+    w.loop(max_iter=1)
+    assert prod.bundles == [] and prod.by('/api/trial/worker/rebuild/publish') == [] and (RID, 'rebuilt') not in w.done
+    assert [c for c, _d in _fails(prod)] == ['timeout'] and 'bundle_timeout' in _fails(prod)[0][1]
+
+
+def test_mode2_less_furniture_than_current_publishes_nothing(prod, mk, tmp_path, monkeypatch):
+    """Сборка прошла, но комнат с мебелью меньше, чем в действующей версии (2 → 0) — на страницу не уходит."""
+    _plan(prod)
+    prod.base = _base(2)
+    monkeypatch.setenv('FAKE_OPUS', 'empty')
+    _edit_rebuild(prod, [], confirm=True)
+    w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
+    w.loop(max_iter=1)
+    assert prod.bundles == [] and (RID, 'rebuilt') not in w.done
+    assert [c for c, _d in _fails(prod)] == ['pipeline_error'] and 'в новой версии комнат с мебелью 0, в действующей 2' in _fails(prod)[0][1]
+
+
+def test_mode2_not_less_furniture_publishes(prod, mk, tmp_path, monkeypatch):
+    """−контроль: мебели не меньше (в действующей 2 комнаты, в новой — все) — версия уходит, пересборка done."""
+    _plan(prod)
+    prod.base = _base(2)
+    _edit_rebuild(prod, [], confirm=True)
+    w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
+    w.loop(max_iter=1)
+    assert w.done == [(RID, 'rebuilt')] and len(prod.bundles) == 1 and _fails(prod) == []
 
 
 def test_mode2_edit_without_confirm_is_walls_only(prod, mk, tmp_path, monkeypatch):

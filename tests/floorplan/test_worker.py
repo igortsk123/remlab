@@ -162,12 +162,15 @@ print(json.dumps({'ok': True}))
 '''
 
 FAKE_OPUS = r'''
-import json, os, sys
+import json, os, sys, time
 a = sys.argv[1:]
 out = a[a.index('--out') + 1]
 jid, res, plan = a[0], a[1], a[2]
-if os.environ.get('FAKE_OPUS', 'ok') == 'refuse':
+mode = os.environ.get('FAKE_OPUS', 'ok')
+if mode == 'refuse':
     print(json.dumps({'refusal': 'no_rooms', 'detail': 'x'})); sys.exit(2)
+if mode == 'sleep':                          # обрыв по сроку (027: 176 с при потолке 180 с под нагрузкой)
+    time.sleep(60)
 result = json.load(open(res))
 rooms, pages, n = [], [], {}
 for p in result['panels']:
@@ -176,7 +179,8 @@ for p in result['panels']:
         n[r['kind']] = n.get(r['kind'], 0) + 1
         rid = 'living' if r['kind'] == 'living' and n['living'] == 1 else f"{r['kind']}-{n[r['kind']]}"
         pages[-1]['rooms'].append({'id': rid, 'src_id': r['id'], 'name': r.get('name'), 'bbox': r.get('bbox')})
-        rooms.append({'id': rid, 'kind': r['kind'], 'furniture_state': 'ready', 'furniture_code': None})
+        rooms.append({'id': rid, 'kind': r['kind'], 'furniture_state': 'ready', 'furniture_code': None,
+                      'furniture_outcome': 'empty' if mode == 'empty' else 'furnished'})
 data = {'apartment_rooms': rooms, 'opus': {'argv': a, 'plan': os.path.basename(plan)}, 'cams': '--no-cams' not in a,
         'trial': {'job_id': jid, 'complete': True, 'furniture': 'ready', 'panels': pages}}
 json.dump(data, open(out, 'w'))

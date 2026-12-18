@@ -1030,12 +1030,12 @@ class Worker:
         p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
         return p
 
-    def base_bundle(self, jid: str, rid: str, lease: dict, wd: Path) -> Path | None:
+    def base_bundle(self, jid: str, rid: str, lease: dict, wd: Path, guard: bool = False) -> Path | None:
         """Z30 Ф2б: версия данных страницы, от которой считает пересборка (`GET rebuild/<id>/base` под арендой), — для переноса ракурсов неправленых комнат.
         Только при `fon_kamery` и режиме 2. Любой сбой (сеть, 409/410, не данные тура) → None: считаем всё, как раньше — перенос ускорение, не условие."""
-        if not (self.cfg.fon_kamery and self.cfg.etazhi_furnish and self.cfg.etazhi_nejroset):
+        if not (self.cfg.etazhi_furnish and self.cfg.etazhi_nejroset and (guard or self.cfg.fon_kamery)):   # guard — охрана «мебели не меньше, чем в действующей версии»
             return None
-        dest = wd / 'bundle-base.json'
+        dest = wd / ('bundle-guard.json' if guard else 'bundle-base.json')
         try:
             st, info = self.api.call('GET', f'/api/trial/worker/rebuild/{rid}/base', stream_to=dest, max_bytes=BASE_MAX,
                                      headers={'X-Trial-Attempt': str(lease['attempt']), 'X-Trial-Lease': lease['leaseToken']})
@@ -1247,6 +1247,8 @@ class Worker:
                                             plan_path=self.agent_plan(jid, wd) if self.cfg.etazhi_nejroset and confirm_like else None)
                 if cv.opus and cv.opus_plan is not None and (edits or ops):     # без правок («Всё верно») пересборку закрывает сервер сам (Ф2а); с ними — ракурсы прочих комнат из основы
                     cv.opus_old = self.base_bundle(jid, rid, lease, wd)
+                if cv.opus:
+                    cv.opus_base = self.base_bundle(jid, rid, lease, wd, guard=True)
                 end = cv.rebuild()
             elif edit:
                 end = conveyor.EditRebuild(self, lease, wd, hb, res_p, jid, rb.get('rooms') or [], edits, opening_edits=ops,
