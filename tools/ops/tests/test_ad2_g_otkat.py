@@ -32,12 +32,28 @@ def test_otkat(tmp_path):
     assert it['pereklyuchena_rezhim'] == 'recovery' and it['tenevaya_rezhim'] == 'shadow'
 
 
+def ukazaniya_bez_klavish(t):
+    """ukazaniya.py: ровно 3 send-keys (C-u, текст -l, Enter) и только в _klavishi, текст которой — из SHABLONY (ukazaniya.tekst);
+    _klavishi зовёт только otpravit. Остальной файл проверяется общим запретом (kill, push, Telegram…)."""
+    m = re.search(r'\ndef _klavishi\(.*?(?=\ndef )', t, re.S)
+    assert m, 'ukazaniya.py: нет _klavishi'
+    telo = m[0]
+    assert telo.count("'send-keys'") == 4, 'send-keys: C-u, -l текст, Enter и один Enter-повтор — больше ничего'
+    assert sorted(re.findall(r"'send-keys', '-t', okno, ([^)]*?), run=run", telo)) == ["'-l', t", "'C-u'", "'Enter'", "'Enter'"]
+    ostalnoe = t.replace(telo, '\n')
+    assert ostalnoe.count('_klavishi(') == 1 and 't = tekst(shablon, rab, **kw)' in ostalnoe, 'отправка — только шаблона из набора'
+    assert "'Up'" not in t and 'paste-buffer' not in t
+    return ostalnoe
+
+
 def test_ad2_ne_deystvuet_po_zhivomu_puti():
     for name in sorted(os.listdir(AD2)):
         if not name.endswith(('.py', '.sh', '.json')):
             continue
         with open(os.path.join(AD2, name), encoding='utf-8') as f:
             t = f.read()
+        if name == 'ukazaniya.py':                                  # AD2-5 п. 2: send-keys — только здесь и только в _klavishi
+            t = ukazaniya_bez_klavish(t)
         for z in ZAPRET:
             assert z not in t, f'{name}: «{z}» — AD2 в тени не действует по живому пути'
         # systemctl — только чтение (list-timers, status); менять службы AD2 не может
