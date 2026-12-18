@@ -63,10 +63,10 @@ describe("полоса и метки «как на этажах»", () => {
   });
   it("кнопки: Удалить, + Окно / Дверь / Проём, ↶ ↷, Отмена, Сохранить (n)", () => {
     const bar = cut("function troBarKak(n){", "// полоса над планом");
-    for (const m of ['data-tr-op="del"', "data-tr-add=\"${k}\"", 'data-tr-op="undo"', 'data-tr-op="redo"', 'data-tr-op="cancel"', 'data-tr-op="save"', "↶", "↷"]) expect(bar, m).toContain(m);
+    expect(bar).not.toContain('data-tr-op="del"');   // «Удалить» — плашкой под выбранным элементом (владелец TG 7937)
+    for (const m of ["data-tr-add=\"${k}\"", 'data-tr-op="undo"', 'data-tr-op="redo"', 'data-tr-op="cancel"', 'data-tr-op="save"', "↶", "↷"]) expect(bar, m).toContain(m);
     expect(bar).toContain("TRO.hist.length?'':' disabled'");
     expect(bar).toContain("TRO.redo.length?'':' disabled'");
-    expect(bar).toContain("(op&&!op.removed)||pcs||troNwSel()||(troRoomSel()&&!troRoomBlock(troRoomSel()))?'':' disabled'");                           // «Удалить» — только когда что-то выбрано
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
   });
@@ -81,11 +81,11 @@ describe("полоса и метки «как на этажах»", () => {
     expect(html).toContain("if(kind==='wall')return troWallStart();");
     expect(html).toContain("Щёлкните по стене, которую двигать.");
   });
-  it("метка «Стена · 1,5 м» — только у выбранного куска без сдвига; «Удалить» у проёма — в полосе, в окошке лишь вопрос", () => {
+  it("метка «Стена · 1,5 м» — только у выбранного куска без сдвига; плашка у выбранного гаснет после нажатия на план (popOff), пока не спросили «Вы уверены?»", () => {
     expect(html).toContain("const idle=trKakEtazhi()&&W.piece&&!W.delta;");
     expect(html).toContain("(EN?'Wall · ':'Стена · ')+len");
     expect(html).toContain("trFmt(W.piece.len/100,1)");
-    expect(html).toContain("if(trKakEtazhi()&&on&&!TRO.ask)return;");
+    expect(html).toContain("if(TRO.drag||(on&&TRO.popOff===troPopKey()&&!TRO.ask))return;");
   });
   it("покупатель (без ключа) правку не получает: вход — только через trCanEdit → trEditable → ключ k", () => {
     expect(html).toContain("const trEditable=()=>TRIAL()&&!!trKey()&&!!trJobId()&&window.__TOUR_VER!=null;");

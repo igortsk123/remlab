@@ -82,8 +82,8 @@ describe("К9 · режим «Стена» на странице", () => {
     expect(html).toContain("data-tr-op=\"save\"${TRO.busy||!n||troNwBad()?' disabled':''}");
     expect(html).toContain("if(troNwBad()){TRO.err=TRO.nw.err||'nw_dangle'; return flatPlan();}");
     expect(html).toContain("TRO.err='wall_cut'");
-    expect(html).toContain("Удалить новую стену?");
-    expect(html).toContain("Delete the new wall?");
+    expect(html).toContain("Вы уверены, что хотите удалить новую стену?");
+    expect(html).toContain("Are you sure you want to delete the new wall?");
     // блоки К6/К7 не тронуты
     expect(html).toContain("Z44 TABY");
     expect(html).toContain("Z44 RAMKI");

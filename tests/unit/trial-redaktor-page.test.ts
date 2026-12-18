@@ -485,7 +485,7 @@ describe("Р5 · вид проёма и пределы ширины", () => {
     expect(P.trOpeningStd("window", 100, P.TRED)).toBe(100);
   });
   it("страница: чип «Проём», вид уходит на сервер как есть, пределы до отправки, TRO_W из TRED", () => {
-    expect(html).toContain('data-tr-op-kind="opening"');
+    expect(html).toContain("chip('opening'");
     expect(html).toContain("kind:op.kind, c:tcfUnmap(");
     expect(html).not.toContain("kind:op.kind==='window'?'window':'door'");
     expect(html).toContain("const TRO_W={door:TRED.door_default_cm, window:TRED.window_default_cm, opening:TRED.opening_default_cm}");
@@ -696,9 +696,9 @@ describe("П2 · страница: единая кнопка, кусок сте�
   it("«Удалить» — одна кнопка и с подтверждением: del → вопрос → «Да, удалить» убирает; наружную стену не убирают, длиннее 6 м — отказ", () => {
     expect(html).toContain("if(a==='del'){TRO.ask=true; flatPlan();}");
     expect(html).toContain("a==='delyes'");
-    expect(html).toContain("else if(pcs||op||nws||rms)pop.innerHTML=");                           // у выбранного куска или проёма в окошке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
-    expect(html).toContain("s.y-pop.offsetHeight-18>=barB");                               // окошко не уходит под липкую полосу с подсказкой (320 px)
-    const shown = html.split("\n").filter((l) => /^\s*wall_(exterior|piece_long):|Кусок стены, |Нажмите на стену, дверь или окно|Удалить этот кусок стены/.test(l)).join("\n");
+    expect(html).toContain("else if(pcs||nws||rms)pop.innerHTML=delBtn;");                        // у выбранного куска в плашке одна «Удалить» (TG 5812), без «Окно / Дверь / Проём»
+    expect(html).toContain("pop.style.transform='translateX(-50%)'");                              // плашка — прямо под элементом, по центру (владелец TG 7941)
+    const shown = html.split("\n").filter((l) => /^\s*wall_(exterior|piece_long):|Кусок стены, |Нажмите на стену, дверь или окно|удалить этот кусок стены/.test(l)).join("\n");
     expect(shown.length).toBeGreaterThan(300);
     expect(shown).not.toMatch(/[—–]/);                                                     // длинного тире в новых подсказках и вопросах нет (владелец TG 5804)
     expect(html).toContain("data-tr-op=\"delno\"");
