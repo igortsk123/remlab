@@ -69,7 +69,7 @@ def pereschitat(komnaty: list, total=None, pravila: dict = None) -> dict:
         return {'komnaty': rez, 'proverit': False, 'prichina': None}
     znakov = int(pr['okruglenie_znakov'])
     est_total = _chislo(total) and total > 0
-    pul = [r for r in rez if not (est_total and r.get('outdoor') is True)]   # общая — без лоджий и балконов (паритет с lib/trial/areas-approx.ts)
+    pul = [r for r in rez if r.get('outdoor') is not True]   # лоджии и балконы не пересчитываются и в масштаб не входят никогда (паритет с lib/trial/areas-approx.ts)
     primern = [r for r in pul if r.get('area_approx') is True and _chislo(r.get('area'))]
     if not primern:
         return {'komnaty': rez, 'proverit': False, 'prichina': None}

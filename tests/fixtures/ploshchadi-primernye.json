@@ -164,14 +164,35 @@
       "want": {"areas": {"A": 20, "B": 20, "C": 10, "L1": 4, "L2": 3}, "approx": {"L1": false, "L2": true}, "check": false, "why": null}
     },
     {
-      "what": "общей нет: масштаб считается как раньше, лоджия в нём участвует (поведение без общей не менялось)",
+      "what": "общая 48 (как в туре p4): остаток делится между примерными жилыми, примерный балкон (оценка нейросети) остаётся как был",
+      "rooms": [
+        {"id": "A", "area": 36.6, "area_approx": false, "contour": [[0,0],[6,0],[6,6],[0,6]]},
+        {"id": "H", "area": 5.23, "area_approx": true, "contour": [[0,0],[4,0],[4,1.5],[0,1.5]]},
+        {"id": "G", "area": 2.66, "area_approx": true, "contour": [[0,0],[2,0],[2,1.5],[0,1.5]]},
+        {"id": "L2", "area": 2.27, "area_approx": true, "outdoor": true, "contour": [[0,0],[3,0],[3,1],[0,1]]}
+      ],
+      "total": 48,
+      "want": {"areas": {"A": 36.6, "H": 7.6, "G": 3.8, "L2": 2.27}, "approx": {"L2": true}, "check": false, "why": null}
+    },
+    {
+      "what": "общей нет: масштаб считается только по жилым, лоджия (точная, площадь 10 при контуре 4) в нём не участвует — прежде тянула масштаб до 1,25 (T-20261218-ploshchadi-pravka)",
       "rooms": [
         {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
         {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
-        {"id": "L1", "area": 4, "area_approx": false, "outdoor": true, "contour": [[0,0],[2,0],[2,2],[0,2]]}
+        {"id": "L1", "area": 10, "area_approx": false, "outdoor": true, "contour": [[0,0],[2,0],[2,2],[0,2]]}
       ],
       "total": null,
-      "want": {"areas": {"A": 20, "B": 12, "L1": 4}, "check": false, "why": null}
+      "want": {"areas": {"A": 20, "B": 12, "L1": 10}, "check": false, "why": null}
+    },
+    {
+      "what": "общей нет: примерный балкон (оценка нейросети) пересчёт не трогает, как и без правки; жилая примерная B пересчитывается по масштабу",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "L2", "area": 2.27, "area_approx": true, "outdoor": true, "contour": [[0,0],[3,0],[3,1],[0,1]]}
+      ],
+      "total": null,
+      "want": {"areas": {"A": 20, "B": 12, "L2": 2.27}, "approx": {"L2": true}, "check": false, "why": null}
     }
   ]
 }

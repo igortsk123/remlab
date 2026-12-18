@@ -2332,6 +2332,9 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                          'rooms': [{'id': ids[id(r)], 'src_id': r['id'], 'name': r.get('name'), 'kind': r['kind'], 'areaM2': r.get('areaM2'),
                                     'bbox': (r.get('plan') or {}).get('bbox') or r.get('bbox'),
                                     'contour': (r.get('plan') or {}).get('contour') or r.get('contour'), 'flags': r.get('flags') or [],
+                                    # метка «~» и чем получена площадь («код» / «нейросеть» / «из общей» / «человек»): страница по ним берёт общую и пересчитывает
+                                    **({'area_approx': r['area_approx']} if isinstance(r.get('area_approx'), bool) else {}),
+                                    **({'area_by': r['area_by']} if isinstance(r.get('area_by'), str) and r['area_by'] else {}),
                                     **({'edited': r['edited']} if r.get('edited') else {})} for r in p['rooms']],
                          'openings': p.get('openings') or [], 'walls': p.get('walls') or [],
                          # мебель из ответа нейросети коробками (`tools/floorplan/korobki.py`; выключатель try-korobki.json — выкл, поля нет)

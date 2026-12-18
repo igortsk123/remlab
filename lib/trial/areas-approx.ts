@@ -3,7 +3,7 @@
 // ТОЧНОЙ (`area_approx: false`, `area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана. ТОЧНЫЕ (с листа или от человека) — никогда.
 // Правило одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`:
 //  • есть общая площадь S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров;
-//  • лоджия/балкон (`outdoor: true`) при S в расчёт не входит: общая — без них;
+//  • лоджия/балкон (`outdoor: true`) в расчёт не входит НИКОГДА (ни с S, ни без): общая — без них, их площадь пересчёт не меняет и в масштаб не берёт;
 //  • S нет: масштаб k = ΣT / Σ(контуры точных), примерная = контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
 //  • area = null (нейросеть площадь не дала), а length и width комнаты есть: площадь = length × width, area_approx = true, area_by = "код" (шаг до пересчёта);
 //  • остаток ≤ 0, примерная меньше минимума, нет контура — НЕ пересчитывать (без подгонки), `check = true`: «проверьте площади».
@@ -67,7 +67,7 @@ export function recalcApprox<R extends ApproxRoom>(rooms: R[], total: number | n
   if (!pr.enabled) return { rooms: out, check: false, why: null };
   const n = pr.okruglenie_znakov;
   const hasTotal = num(total) && total > 0;
-  const pool = hasTotal ? out.filter((r) => r.outdoor !== true) : out;   // общая — без лоджий и балконов: при общей они ни в точных, ни в примерных
+  const pool = out.filter((r) => r.outdoor !== true);   // лоджии и балконы не входят в общую и не пересчитываются никогда: ни в точных (масштаб), ни в примерных
   const approx = pool.filter((r) => r.area_approx === true && num(r.area));
   if (!approx.length) return { rooms: out, check: false, why: null };
   const exact = pool.filter((r) => r.area_approx !== true && num(r.area) && r.area > 0);

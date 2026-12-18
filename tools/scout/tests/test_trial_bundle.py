@@ -973,6 +973,18 @@ def test_panels_keep_plan_geometry_and_carry_agent_size():
     assert pr['b2']['areaM2'] == round(14 * 450 / 400 * 300 / 350, 2) and 'edited' not in pr['b1']
 
 
+def test_panels_carry_area_approx_and_area_by():
+    """Тур p4 (T-20261218-ploshchadi-pravka): сервер поделил общую площадь («из общей»), а в панель тура `area_by` не доходил — страница не брала общую и
+    пересчитывала по масштабу. Теперь метки площади из итога доходят до комнат панели как есть; у комнат без меток полей нет."""
+    flat = flat_with_bedrooms()
+    b1 = next(r for r in flat['panels'][0]['rooms'] if r['id'] == 'b1')
+    b1.update(area_approx=True, area_by='из общей')
+    d = TB.build(JOB, flat, None, ctx=CTX, parts=[bedroom_part()])
+    pr = {r['src_id']: r for r in d['trial']['panels'][0]['rooms']}
+    assert pr['b1']['area_approx'] is True and pr['b1']['area_by'] == 'из общей'
+    assert 'area_by' not in pr['b2'] and 'area_approx' not in pr['b2']
+
+
 def test_edit_area_is_what_edit_window_promised():
     """«Спальня 1»: площадь показана по подписи листа (14,9; контур 11,29 — `area_label_off`), агент ввёл 3,58 × 3,64. С S3 плана
     try-redaktor-plana-01 (владелец TG 2366) площадь правленой комнаты = Ш × Д до сотых = 13,03 — то, что человек ввёл (прежде,
