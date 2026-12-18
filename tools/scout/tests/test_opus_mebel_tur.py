@@ -413,6 +413,23 @@ def test_tur_rezhima_2_otdaet_lenty_zamen_kak_pokaz(monkeypatch):
     assert "slot_band_cm" in data["rules"]
 
 
+def test_proyom_ne_vstavshij_na_rebro_ne_teryaetsya_molcha(monkeypatch):
+    """Проём листа, не вставший на ребро контура, — не молча (❓29): в данных комнаты `poly_dropped`, в счёте `proemy_poteryany`, в бандле флаг
+    `opening_dropped`; без потерь — ни того, ни другого."""
+    import trial_room as TR
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    cat = {'диван': [prod('1_a', 220, 95, 'm1', h=85.0)]}
+    data, st = O.build(JOB, res, PLAN, catalog=cat, ctx=CTX)
+    assert st['proemy_poteryany'] == [] and 'opening_dropped' not in data['trial']['flags']
+    assert not any('poly_dropped' in g for g in data['rooms_geo'].values())
+    real = TR.poly_openings
+    monkeypatch.setattr(TR, 'poly_openings', lambda fr, ring, ours, cfg: (real(fr, ring, ours, cfg)[0], [5]))
+    data, st = O.build(JOB, res, PLAN, catalog=cat, ctx=CTX)
+    assert st['proemy_poteryany'] and st['proemy_poteryany'][0]['idx'] == [5]
+    assert 'opening_dropped' in data['trial']['flags'] and data['rooms_geo']['living']['poly_dropped'] == [5]
+
+
 def test_stulya_ne_stavyatsya_v_telo_steny_list4_17_12():
     """Лист 4 владельца (z47-017, 17.12): контур комнаты идёт по оси фасада 0,4 м (y=400), внутренняя грань y=380 — стул 45 см у южной стороны стола заходил в стену на 15 см."""
     stol = item("стол обеденный", (250, 310), 80, 70)

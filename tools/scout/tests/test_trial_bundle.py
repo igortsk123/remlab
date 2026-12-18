@@ -409,6 +409,21 @@ def test_slanted_room_gets_poly_and_edge_openings_core_keeps_solver_box():
     assert ax == []
 
 
+def test_dropped_poly_opening_is_flagged_not_silent(monkeypatch):
+    """Проём, не вставший на ребро контура, не пропадает молча: номера — в `poly_dropped` коробки, флаг `opening_dropped` — в бандле
+    (владелец через директора, ❓29); без потерь — ни ключа, ни флага."""
+    cfg = TB.TR.rules()
+    res = slant_flat()
+    geo, _ = _geo_with(res, cfg)
+    assert 'poly_dropped' not in geo and 'opening_dropped' not in build(res)['trial']['flags']
+    real = TB.TR.poly_openings
+    monkeypatch.setattr(TB.TR, 'poly_openings', lambda fr, ring, ours, c: (real(fr, ring, ours, c)[0], [7]))
+    geo, _ = _geo_with(res, cfg)
+    assert geo['poly_dropped'] == [7] and 'poly_dropped' in TB.POLY_KEYS
+    d = build(res)
+    assert 'opening_dropped' in d['trial']['flags'] and d['rooms_geo']['living']['poly_dropped'] == [7]
+
+
 def test_poly_switch_off_and_straight_room_are_byte_identical():
     """−контроль: выключатель `poly.enabled=false` и прямая комната — коробка без `poly`/`poly_openings`, `openings` и `ax` как были."""
     cfg = TB.TR.rules()

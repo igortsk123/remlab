@@ -183,6 +183,7 @@ CODE_OUTCOME = {
     'room_kind_not_furnished': 'not_furnished',
     **{c: c for c in TD.SPACE_CODES},
 }
+OPENING_DROPPED = 'opening_dropped'       # флаг бандла: проём листа не встал на ребро контура комнаты (`geo['poly_dropped']`) — на 3D его нет
 APPROX_SHARE = 0.92                       # ядро-прямоугольник меньше этой доли контура — комната «приближённая» (`rooms_geo[].approx`)
 
 # ───────────────────────── подписи комнат (ru ↔ en) ─────────────────────────
@@ -871,8 +872,6 @@ def _openings_for_page(ops: list) -> list:
         if o.get('kind') == 'door' and not o.get('swing_cm'):
             o = {k: v for k, v in o.items() if k != 'swing_cm'}
             o['kind'] = 'opening'
-            if src.get('_open'):
-                o['open'] = True          # открытый проход без стены на листе (T-20261112-51/2): 3D — без перемычки и наличника
         out.append(o)
     return out
 
@@ -965,17 +964,10 @@ def _core_of_in(panel: dict, room: dict, geo: dict, cfg: dict, fr: dict):
         ours, amb = TR._openings_of(panel, room, cfg)
         if amb:
             return None
-        # коробка, собранная до T-20261112-51/2, считала проёмы без факта дуги (портал 90 на месте широкой внутренней «двери») — ядро
-        # сверяем и по нынешним проёмам, и по прежнему правилу; совпало по прежнему — пристройки строятся по нему (коробка та же)
-        ops_now = TR.place_openings(fr, ours, cfg)
-        ops_old = TR.place_openings(fr, ours, cfg, legacy=True)
+        ops = TR.place_openings(fr, ours, cfg)
     except TR.Refusal:
         return None
-    for ops in (ops_now, ops_old) if ops_old != ops_now else (ops_now,):
-        m = _core_match(fr, ops, geo, want, cfg)
-        if m:
-            return m
-    return None
+    return _core_match(fr, ops, geo, want, cfg)
 
 
 def _core_match(fr: dict, ops: list, geo: dict, want: list, cfg: dict):
@@ -992,14 +984,12 @@ def _core_match(fr: dict, ops: list, geo: dict, want: list, cfg: dict):
                 continue
             cand = TR.core_candidate(fr['poly'], g.bounds, ops, TR.need_group(), cfg)
             so = TR.solver_openings(cand, cfg)
-            # коробка, собранная до T-20261112-41, на месте портала широкой внутренней «двери» (`_wide`) держит дверь — сверяем и без него;
-            # собранная до T-20261112-96/3 — без портала углубления (`_junction` 'recess': там была стена) — и без него
+            # собранная до T-20261112-96/3 коробка — без портала углубления (`_junction` 'recess': там была стена): сверяем и без него
             old = [o for o in so if o.get('_junction') != 'recess']
-            for i, got in enumerate((_portals(so), _portals([o for o in so if not o.get('_wide')]), _portals(old),
-                                     _portals([o for o in old if not o.get('_wide')]))):
+            for i, got in enumerate((_portals(so), _portals(old))):
                 if len(got) == len(want) and all(p[0] == q[0] and abs(p[1] - q[1]) <= ANNEX_TOL_CM and abs(p[2] - q[2]) <= ANNEX_TOL_CM
                                                  for p, q in zip(got, want)):
-                    if i >= 2 and len(old) < len(so):        # у старой коробки там стена — пристройки углубления за ней нет
+                    if i >= 1 and len(old) < len(so):        # у старой коробки там стена — пристройки углубления за ней нет
                         cand = dict(cand, residues=[r for r in cand['residues'] if r['kind'] != 'recess'])
                     return cand, ops, fr
     return None
@@ -1068,7 +1058,7 @@ def shell_of(panel: dict, room: dict, geo: dict, cfg: dict) -> tuple[list, list]
     return ops, ax
 
 
-POLY_KEYS = ('poly', 'poly_openings', 'poly_wall_cm', 'wall_mode', 'wall_cond', 'wall_note')
+POLY_KEYS = ('poly', 'poly_openings', 'poly_dropped', 'poly_wall_cm', 'wall_mode', 'wall_cond', 'wall_note')
 
 
 def with_poly(panel: dict, room: dict, geo: dict, cfg: dict, ax: list) -> list:
@@ -1098,9 +1088,11 @@ def with_poly(panel: dict, room: dict, geo: dict, cfg: dict, ax: list) -> list:
             break
     if not ring:
         return ax
-    ops, _dropped = TR.poly_openings(fr, ring, ours, cfg)
+    ops, dropped = TR.poly_openings(fr, ring, ours, cfg)
     geo['poly'] = [list(p) for p in ring]
     geo['poly_openings'] = ops
+    if dropped:
+        geo['poly_dropped'] = dropped       # проёмы листа, не вставшие на ребро контура (номера на листе): флаг `opening_dropped` бандла
     if fr.get('wall'):           # А3: толщина стены у каждого ребра `poly` (см; 0 — не нашлась), режим и «условная» — для служебного показа
         w = fr['wall']
         axes_f = [(fr['T'](p), fr['T'](q), t) for p, q, t in w['axes']]
@@ -2326,7 +2318,8 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
              **({'scale_note': {'ru': note[0], 'en': note[1]}} if note else {}), 'furniture': SCENE_FURNITURE[scene['status']] if scene else idle,
              'complete': all(r['furniture_state'] != 'pending' for r in apartment_rooms),
              'flags': sorted(set(result.get('flags') or []) | set(flags) | set(storey_flags) | set((scene or {}).get('flags') or [])
-                             | ({'goods_unavailable'} if goods.down else set())),
+                             | ({'goods_unavailable'} if goods.down else set())
+                             | ({OPENING_DROPPED} if any(g.get('poly_dropped') for g in rooms_geo.values()) else set())),
              **goods_meta(variants, ctx['money_en'] if 'money_en' in ctx else uk_money()),
              **({'dev_flat': ctx['dev_flat']} if ctx.get('dev_flat') else {}),
              'refused_rooms': [{'room_id': ids[id(x['room'])], 'code': x['code'], 'detail': x['detail']} for x in refused],

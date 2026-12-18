@@ -630,13 +630,13 @@ class SkewOpening(Exception):
     """Проём лежит на косой части комнаты, вне ядра (кадр `true_frame`): не ставится, комната не отказывает."""
 
 
-def place_openings(fr: dict, ours: list, cfg: dict, legacy: bool = False) -> list:
+def place_openings(fr: dict, ours: list, cfg: dict) -> list:
     """Проёмы листа → кадр комнаты. У прежнего кадра — как `_place_opening` (отказ при уехавшем проёме); у `true_frame` проёмы на
     косой части, далеко от ядра, пропускаются (`fr['dropped']` — их номера на листе)."""
     out = []
     for o in ours:
         try:
-            out.append(_place_opening(fr['poly'], o, fr['T'], cfg, legacy))
+            out.append(_place_opening(fr['poly'], o, fr['T'], cfg))
         except SkewOpening:
             fr['dropped'].append(o['_idx'])
     return out
@@ -796,7 +796,7 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
         (ax, ay), (bx, by) = segs[i]
         L = lines[i].length
         ux, uy = (bx - ax) / L, (by - ay) / L
-        kind, w, opened, _wide = _kind_rules(op, cfg)
+        kind, w = _kind_rules(op)
         margin = float(pc['corner_margin_cm'])
         lo = (c[0] - ax) * ux + (c[1] - ay) * uy - w / 2
         u0 = min(max(lo, margin), L - w - margin)
@@ -818,8 +818,6 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
                 o['hinge'] = hinge
             if into is False:
                 o['into'] = False
-        # открытый проход (`opened`) на ребре контура — портал с перемычкой, БЕЗ флага `open` (план try-kosye-steny-3d-01 п. 9.11 «в»):
-        # стойки угла и заглушка прохода (`portal_stubs`) у косого ребра не построены, без них вырез до потолка открыл бы небо клином
         out.append(o)
     return out, dropped
 
@@ -849,18 +847,16 @@ def _swing_of(op: dict, T, u, nin) -> tuple:
         return None, None
 
 
-def _kind_rules(op: dict, cfg: dict, legacy: bool = False) -> tuple:
-    """Вид проёма листа → (вид, ширина, открытый проход?, широкий портал?) — одно правило для ядра (`_place_opening`) и ребра `poly`
-    (`poly_openings`).
+def _kind_rules(op: dict) -> tuple:
+    """Вид проёма листа → (вид, ширина) — одно правило для ядра (`_place_opening`) и ребра `poly` (`poly_openings`).
     Вид и ширину даёт ответ нейросети как есть: дверь остаётся дверью (к стандарту её подгоняет `etazhi/podgonka_proemov.py`), проход —
     проходом. Прежние превращения «широкая / без дуги внутренняя дверь → проход или портал» (T-41, T-51/2) убраны (владелец TG 8026,
-    ❓147, 18.12). Два последних значения оставлены для потребителей — всегда False."""
-    return op['kind'], float(op['widthCm']), False, False
+    ❓147, 18.12)."""
+    return op['kind'], float(op['widthCm'])
 
 
-def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> dict:
-    """Проём листа → кадр осевого контура: центр, ширина, направление ребра, внутренняя нормаль.
-    `legacy` — без факта дуги (правило ширины T-41, как до T-51/2): сверка коробок, собранных раньше (`trial_bundle._core_of`)."""
+def _place_opening(P: Polygon, op: dict, T, cfg: dict) -> dict:
+    """Проём листа → кадр осевого контура: центр, ширина, направление ребра, внутренняя нормаль."""
     c = T(op['c'])
     pt = Point(c)
     d = P.exterior.distance(pt)
@@ -896,15 +892,11 @@ def _place_opening(P: Polygon, op: dict, T, cfg: dict, legacy: bool = False) -> 
     q = P.exterior.interpolate(P.exterior.project(pt))
     if not P.contains(Point(q.x + nin[0] * 5, q.y + nin[1] * 5)):
         nin = (-nin[0], -nin[1])
-    kind, w, opened, wide = _kind_rules(op, cfg, legacy)
+    kind, w = _kind_rules(op)
     o = {'kind': kind, 'c': (round(c[0], 1), round(c[1], 1)), 'w': w, 'axis': 'x' if ux else 'y', 'n_in': nin,
          'exterior': bool(op.get('exterior')), 'src': op['_idx'], 'edge_q': (q.x, q.y), 'between': bool(op.get('_between'))}
     if shifted:
         o['_shifted_cm'] = round(shifted)
-    if opened:
-        o['open'] = True
-    if wide:
-        o['wide_door'] = True
     if kind == 'door':
         # две створки — у проёма СТРОГО шире порога (T-20261112-35) и у двери, на листе которой пара дуг (`leaves: 2`, T-20261112-48:
         # французская 110–120 см). Признак разбор пишет только НАРУЖНОЙ по листу двери (`bench.TWO_ARCS`); здесь она бывает и
@@ -1180,11 +1172,7 @@ def solver_openings(cand: dict, cfg: dict, hinge: str = 'left') -> list:
         if o['kind'] == 'window':
             out.append(dict(base, kind='window', sill_cm=cfg['window_sill_cm'], height_cm=cfg['window_height_cm']))
         elif o['kind'] == 'opening':
-            # `_wide` — портал из широкой внутренней «двери» (`_place_opening`, T-20261112-41): у коробок, собранных раньше, на его месте
-            # дверь — сверка ядра готовой коробки (`trial_bundle._core_of`) сравнивает порталы и с ним, и без него
-            # `_open` — открытый проход без стены (T-20261112-51/2): страница пишет его `open` (`trial_bundle._openings_for_page`)
-            out.append(dict(base, kind='door', swing_cm=0, **({'_wide': True} if o.get('wide_door') else {}),
-                            **({'_open': True} if o.get('open') else {})))
+            out.append(dict(base, kind='door', swing_cm=0))
         else:
             ent = bool(o['exterior']) and o['w'] < cfg['patio_door_min_cm']
             # дверь из ниши обрезана до общей со стороной ядра части — полотно не шире её (полная дуга — в `post_check`)
@@ -1280,8 +1268,8 @@ def annexes(cand: dict, ops: list, cfg: dict) -> list:
                 if o['kind'] == 'window':
                     ops_out.append(dict(base, kind='window', sill_cm=cfg['window_sill_cm'], height_cm=cfg['window_height_cm']))
                 elif o['kind'] == 'opening':
-                    # проход без полотна; за ним — кусок прохода (`portal_stubs`); без стены на листе — `open` (T-51/2)
-                    ops_out.append(dict(base, kind='opening', **({'open': True} if o.get('open') else {})))
+                    # проход без полотна; за ним — кусок прохода (`portal_stubs`)
+                    ops_out.append(dict(base, kind='opening'))
                 else:
                     ent = bool(o['exterior']) and o['w'] < cfg['patio_door_min_cm']
                     ops_out.append(dict(base, kind='door', swing_cm=round(min(o['leaf'], w)), hinge='left', is_entrance=ent,

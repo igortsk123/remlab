@@ -377,7 +377,7 @@ def room_geo(panel: dict, room: dict, tr_cfg: dict) -> dict:
     def T(pt):
         return (pt[0] - x0, pt[1] - y0)
     ours, _amb = TR._openings_of(panel, room, tr_cfg)
-    on_poly, _dropped = TR.poly_openings({'T': T}, ring, ours, tr_cfg)
+    on_poly, dropped = TR.poly_openings({'T': T}, ring, ours, tr_cfg)
     # проёмы на сторонах охвата — и в `openings` (их читают свет, шторы, ракурсы и ходьба), как у косых комнат (`trial_bundle.with_poly`)
     core = []
     for o in on_poly:
@@ -392,7 +392,7 @@ def room_geo(panel: dict, room: dict, tr_cfg: dict) -> dict:
                 core.append({**{kk: v for kk, v in o.items() if kk != 'edge'}, 'wall': wall, 'offset_cm': round(min(p1[k], p2[k]), 1)})
                 break
     return {'w': round(w, 1), 'd': round(d, 1), 'openings': core, 'radiators': [], 'poly': [list(p) for p in ring],
-            'poly_openings': on_poly, '_shift': (x0, y0)}
+            'poly_openings': on_poly, '_shift': (x0, y0), **({'poly_dropped': dropped} if dropped else {})}
 
 
 def assign(levels_items: list, rooms: list) -> dict:
@@ -487,7 +487,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
+             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -644,6 +644,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             entry = entries[rid]
             title = {'w': geo['w'], 'd': geo['d'], **TB._geo_titles(room, geo, entry['kind'])}
             full = {**title, **{k: geo[k] for k in ('openings', 'radiators', 'poly', 'poly_openings')}, 'approx': TB._approx(room, geo)}
+            if geo.get('poly_dropped'):
+                full['poly_dropped'] = geo['poly_dropped']
+                stats['proemy_poteryany'].append({'room': rid, 'idx': geo['poly_dropped']})
             if entry['kind'] != TB.LIVING:
                 full['kind'] = entry['kind']
             if result.get('ceilingCm'):
@@ -699,6 +702,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     TB.name_items(variants)
     TB.put_swatches(variants)
     TB.scene_fields(variants, TB.scene_live if goods is not None else None)
+    if stats['proemy_poteryany']:
+        data['trial']['flags'] = sorted(set(data['trial'].get('flags') or []) | {TB.OPENING_DROPPED})
     data.update(variants=variants, rooms_geo=rooms_geo, room=rooms_geo.get(TB.LIVING) or (rooms_geo[variants[0]['room_id']] if variants else data.get('room')),
                 rooms_enabled=sorted(rooms_geo), feeds={}, sofa_feed=[])
     trial = data['trial']

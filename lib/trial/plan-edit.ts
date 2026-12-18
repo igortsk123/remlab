@@ -24,7 +24,7 @@ export type OpOut = { key: string; kind: "door" | "window"; c: Pt; w_cm: number;
 export const STEP_CM = 10;
 export const NEW_W: Record<"door" | "window", number> = { door: 80, window: 100 };
 export const CORNER_CM = 10;
-export const WALL_NEAR_CM = 60;
+const WALL_NEAR_CM = 60;
 export const NAME: Record<Kind, string> = { door: "Дверь", window: "Окно", opening: "Проём" };
 
 export function geo(w: Wall): Geo {
