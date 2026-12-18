@@ -753,7 +753,7 @@ describe("Z65 · почему «Сохранить» серая", () => {
 describe("Z52 · «+ Стена»: подпись площади не перехватывает старт стены", () => {
   it("пока включён режим «Стена» (nwMode или идущая стена), нажатие и клик у подписи площади отдаются стене", () => {
     expect(html).toContain("const areaYield=()=>!!(typeof TRO!=='undefined'&&TRO.on&&troNwOn()&&(TRO.nwMode||TRO.nw));");
-    expect(html).toContain("const go=e=>{if(areaYield())return false;");
+    expect(html).toContain("const go=e=>{if(areaYield())return false; const g=AREA_GEST; AREA_GEST=null;");
     expect(html).toContain("if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);");
   });
   it("второй жест «щелчок — начало, щелчок — конец»: одно нажатие без движения ждёт конец, второе нажатие ставит конец, мышь ведёт линию", () => {
