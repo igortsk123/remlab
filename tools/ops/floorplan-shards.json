@@ -87,6 +87,7 @@
   "tests/floorplan/test_opus_agent_week_allow.py": 3.9,
   "tests/floorplan/test_opus_agent.py": 3.9,
   "tests/floorplan/test_sudya_balkony.py": 3.8,
+  "tests/floorplan/test_ploshchadi_iz_obshchej.py": 3.5,
   "tests/floorplan/test_ploshchadi_primernye.py": 3.5,
   "tests/floorplan/test_corner_door.py": 3.4,
   "tests/floorplan/test_zapyataya.py": 3.3,

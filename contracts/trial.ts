@@ -339,7 +339,7 @@ const room = z.object({
   dims: z.object({ w: num.positive(), d: num.positive(), src: z.enum(["plan", "listing"]) }).optional(),
   flags,
   /** «~» у примерной площади (T-20261212-24, `tools/floorplan/etazhi/ploshchadi_primernye.py:pometit_v_result`, выключатель `metka_v_itoge`):
-   *  комнате без напечатанной площади / с оценкой нейросети — `area_approx: true`, `area_by` — «код» | «нейросеть» | «человек» */
+   *  комнате без напечатанной площади / с оценкой нейросети — `area_approx: true`, `area_by` — «код» | «нейросеть» | «из общей» (поделена из общей площади человека, «~» остаётся) | «человек» */
   area_approx: z.boolean().optional(),
   area_by: z.string().max(20).optional(),
 }).refine((r) => {

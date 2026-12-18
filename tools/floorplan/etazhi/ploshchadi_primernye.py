@@ -68,10 +68,12 @@ def pereschitat(komnaty: list, total=None, pravila: dict = None) -> dict:
     if not pr.get('enabled'):
         return {'komnaty': rez, 'proverit': False, 'prichina': None}
     znakov = int(pr['okruglenie_znakov'])
-    primern = [r for r in rez if r.get('area_approx') is True and _chislo(r.get('area'))]
+    est_total = _chislo(total) and total > 0
+    pul = [r for r in rez if not (est_total and r.get('outdoor') is True)]   # общая — без лоджий и балконов (паритет с lib/trial/areas-approx.ts)
+    primern = [r for r in pul if r.get('area_approx') is True and _chislo(r.get('area'))]
     if not primern:
         return {'komnaty': rez, 'proverit': False, 'prichina': None}
-    tochnye = [r for r in rez if r.get('area_approx') is not True and _chislo(r.get('area')) and r['area'] > 0]
+    tochnye = [r for r in pul if r.get('area_approx') is not True and _chislo(r.get('area')) and r['area'] > 0]
     kp = [kontur_m2(_kontur(r)) for r in primern]
     if min(kp) <= 0:
         return {'komnaty': rez, 'proverit': True, 'prichina': 'bez_kontura'}
@@ -156,17 +158,127 @@ def pometit_d(d: dict, plan: dict = None, pravila: dict = None) -> int:
     return n
 
 
+def _kontur_itog_m2(r: dict) -> float:
+    """Площадь контура комнаты ИТОГА (контур в см): `areaContourM2`, иначе по точкам."""
+    v = r.get('areaContourM2')
+    if _chislo(v) and v > 0:
+        return float(v)
+    return kontur_m2(r.get('contour')) / 1e4
+
+
+def _snyat_primernost(r: dict, pr: dict) -> None:
+    r['area_approx'] = False
+    r['flags'] = [f for f in (r.get('flags') or []) if f != 'area_approx']
+    r['area_by'] = pr['area_by_chelovek']
+
+
+def utochnit_iz_obshchej(res: dict, total, chelovek: list = None, tier=None, kvartir: int = 1, pravila: dict = None) -> dict:
+    """Примерные площади итога /try из ОБЩЕЙ площади, которую назвал человек (T-20261218-primernye-iz-obshchej, владелец TG 7660/7662, директор 18.12).
+    Остаток = общая − Σточных делится между примерными строго пропорционально площади их контуров; точные, контуры, стены, `scale.*` не меняются; у уточнённых
+    `areaM2` и `area_by = "из общей"` (знак «≈» остаётся). Итог меняется на месте. `chelovek` — id комнат итога, чью площадь человек назвал на Э2 (они ТОЧНЫЕ, «~» снят);
+    `total` — число человека (только «общая без стен», conv rooms — решает вызывающий); `tier` — `scale.tier`; `kvartir` — квартир на листе.
+    ТОЧНАЯ = есть метка площади с листа (`area_from_label`) И не `area_approx`; комната без метки и без `area_approx` (метка «~» не отработала) — отказ целиком.
+    Отказ — всегда целиком, итог без изменений (кроме комнат человека). → {'prichina': код|None, 'primeneno': bool, 'proverit': bool, 'bylo_stalo': [{id, bylo, stalo}]}.
+    Коды: vyklyuchen, net_metki, neskolko_panelej, net_obshchej, neskolko_kvartir, masshtab_off, ne_razmecheno, net_tochnyh, net_primernyh (не отказ — нечего делать),
+    bez_kontura, ostatok, malo, bolshe_kontura, rashozhdenie (проверка разумности) — эти отдают `proverit = True`."""
+    pr = {**PRAVILA, **(pravila or {})}
+    rez = {'prichina': None, 'primeneno': False, 'proverit': False, 'bylo_stalo': []}
+
+    def otkaz(kod, proverit=False):
+        rez.update(prichina=kod, proverit=proverit)
+        return rez
+    if not (pr.get('enabled') and pr.get('iz_obshchej')):
+        return otkaz('vyklyuchen')
+    if not pr.get('metka_v_itoge') or 'area_metka_ne_postavlena' in ((res or {}).get('flags') or []):
+        return otkaz('net_metki')                       # без метки «~» (выключатель или сбой `ploshchadi_v_result`) оценки нейросети выглядят точными
+    panels = (res or {}).get('panels') or []
+    if len(panels) != 1:
+        return otkaz('neskolko_panelej')                # этажи — как две квартиры: пересчёт по всем панелям не делаем
+    rooms = panels[0].get('rooms') or []
+    chel = set(chelovek or [])
+    for r in rooms:
+        if r.get('id') in chel and r.get('area_approx') is True:
+            _snyat_primernost(r, pr)                    # человек назвал площадь на Э2 — его число точное, «~» снимается
+    zhil = [r for r in rooms if 'outdoor' not in (r.get('flags') or [])]
+    if not (_chislo(total) and total > 0):
+        return otkaz('net_obshchej')
+    if kvartir > 1:
+        return otkaz('neskolko_kvartir')
+    if tier == 'off':
+        return otkaz('masshtab_off')
+    tochnye, primernye = [], []
+    for r in zhil:
+        if r.get('area_approx') is True:
+            primernye.append(r)
+        elif 'area_from_label' in (r.get('flags') or []) and _chislo(r.get('areaM2')) and r['areaM2'] > 0:
+            tochnye.append(r)
+        else:
+            return otkaz('ne_razmecheno', True)
+    if not tochnye:
+        return otkaz('net_tochnyh')
+    if not primernye:
+        return otkaz('net_primernyh')
+    kp = [_kontur_itog_m2(r) for r in primernye]
+    if min(kp) <= 0:
+        return otkaz('bez_kontura', True)
+    ostatok = total - sum(r['areaM2'] for r in tochnye)
+    if ostatok <= 0:
+        return otkaz('ostatok', True)
+    znakov = int(pr['okruglenie_znakov'])
+    novye = [ostatok * c / sum(kp) for c in kp]
+    if min(novye) < float(pr['min_primernaya_iz_obshchej_m2']):
+        return otkaz('malo', True)
+    if any(v > float(pr['max_kontur_dolya']) * c for v, c in zip(novye, kp)):
+        return otkaz('bolshe_kontura', True)
+    vse_kontury = sum(_kontur_itog_m2(r) for r in zhil)
+    if vse_kontury <= 0:
+        return otkaz('bez_kontura', True)
+    for v, c in zip(novye, kp):                         # доля по контуру против доли в итоге: расходятся — масштаб или общая не про этот план, не меняем
+        d_kont, d_itog = c / vse_kontury, v / total
+        if abs(d_itog - d_kont) / d_kont * 100 > float(pr['max_rashozhdenie_doli_pct']):
+            return otkaz('rashozhdenie', True)
+    okr = [_okrugl(v, znakov) for v in novye]
+    i = max(range(len(kp)), key=lambda j: kp[j])
+    okr[i] = _okrugl(okr[i] + _okrugl(ostatok - sum(okr), znakov), znakov)
+    for r, v in zip(primernye, okr):
+        rez['bylo_stalo'].append({'id': r.get('id'), 'bylo': r.get('areaM2'), 'stalo': v})
+        r['areaM2'] = v
+        r['area_by'] = pr['area_by_obshchaya']
+    rez['primeneno'] = True
+    return rez
+
+
+def flagi_iz_obshchej(res: dict, rez: dict) -> None:
+    """Флаги итога по ответу `utochnit_iz_obshchej`: уточнили — `area_iz_obshchej`; отказ с `proverit` — `area_iz_obshchej_ne_soshlas`."""
+    fl = list(res.get('flags') or [])
+    if rez.get('primeneno') and 'area_iz_obshchej' not in fl:
+        fl.append('area_iz_obshchej')
+    if rez.get('proverit') and 'area_iz_obshchej_ne_soshlas' not in fl:
+        fl.append('area_iz_obshchej_ne_soshlas')
+    res['flags'] = fl
+
+
 def _cli(argv: list) -> int:
     """python3 -I ploshchadi_primernye.py metka <файл.json> [--plan plan-clean.json] [--out файл]: файл — `d/<лист>.json` тура или `result.json` /try; метка ставится с ВКЛЮЧЁННЫМ
     выключателем `metka_v_itoge` (для тестового сайта сотни; живой /try берёт выключатель из json). Печатает число помеченных комнат."""
     import argparse
     ap = argparse.ArgumentParser(prog='ploshchadi_primernye.py')
-    ap.add_argument('rezhim', choices=['metka'])
+    ap.add_argument('rezhim', choices=['metka', 'iz-obshchej'])
     ap.add_argument('fajl')
     ap.add_argument('--plan')
     ap.add_argument('--out')
+    ap.add_argument('--total', type=float)
+    ap.add_argument('--kvartir', type=int, default=1)
     a = ap.parse_args(argv)
     d = json.loads(Path(a.fajl).read_text(encoding='utf-8'))
+    if a.rezhim == 'iz-obshchej':           # готовый result.json (сотня): правило «из общей» с ВКЛЮЧЁННЫМ выключателем; печатает ответ правила
+        if a.total is None:
+            raise SystemExit('нужен --total N (общая, м²)')
+        rez = utochnit_iz_obshchej(d, a.total, tier=((d.get('scale') or {}).get('tier')), kvartir=a.kvartir, pravila={'iz_obshchej': True})
+        flagi_iz_obshchej(d, rez)
+        Path(a.out or a.fajl).write_text(json.dumps(d, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+        print(json.dumps(rez, ensure_ascii=False))
+        return 0
     plan = json.loads(Path(a.plan).read_text(encoding='utf-8')) if a.plan else None
     vkl = {'metka_v_itoge': True}
     if isinstance(d.get('trial'), dict):

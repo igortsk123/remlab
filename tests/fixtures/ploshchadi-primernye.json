@@ -150,6 +150,28 @@
       ],
       "total": 50,
       "want": {"areas": {"A": 20, "B": 20, "C": 10}, "check": false, "why": null}
+    },
+    {
+      "what": "общая задана: лоджия (outdoor) не входит ни в точные, ни в примерные — остаток 50 − 20 делится только между жилыми B и C",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "C", "area": 9, "area_approx": true, "contour": [[0,0],[2,0],[2,3],[0,3]]},
+        {"id": "L1", "area": 4, "area_approx": false, "outdoor": true, "contour": [[0,0],[2,0],[2,2],[0,2]]},
+        {"id": "L2", "area": 3, "area_approx": true, "outdoor": true, "contour": [[0,0],[3,0],[3,1],[0,1]]}
+      ],
+      "total": 50,
+      "want": {"areas": {"A": 20, "B": 20, "C": 10, "L1": 4, "L2": 3}, "approx": {"L1": false, "L2": true}, "check": false, "why": null}
+    },
+    {
+      "what": "общей нет: масштаб считается как раньше, лоджия в нём участвует (поведение без общей не менялось)",
+      "rooms": [
+        {"id": "A", "area": 20, "area_approx": false, "contour": [[0,0],[4,0],[4,5],[0,5]]},
+        {"id": "B", "area": 15, "area_approx": true, "contour": [[0,0],[3,0],[3,4],[0,4]]},
+        {"id": "L1", "area": 4, "area_approx": false, "outdoor": true, "contour": [[0,0],[2,0],[2,2],[0,2]]}
+      ],
+      "total": null,
+      "want": {"areas": {"A": 20, "B": 12, "L1": 4}, "check": false, "why": null}
     }
   ]
 }

@@ -3,6 +3,7 @@
 // ТОЧНОЙ (`area_approx: false`, `area_by: "человек"`), остальные ПРИМЕРНЫЕ пересчитываются по пропорции плана. ТОЧНЫЕ (с листа или от человека) — никогда.
 // Правило одно, на все планы, без ID; числа и выключатель — `tools/scout/rules/ploshchadi-primernye.json`:
 //  • есть общая площадь S: остаток S − ΣT (T — точные) делится между примерными пропорционально площадям их контуров;
+//  • лоджия/балкон (`outdoor: true`) при S в расчёт не входит: общая — без них;
 //  • S нет: масштаб k = ΣT / Σ(контуры точных), примерная = контур × k; нет ни одной точной — остаются оценками нейросети (без флага);
 //  • area = null (нейросеть площадь не дала), а length и width комнаты есть: площадь = length × width, area_approx = true, area_by = "код" (шаг до пересчёта);
 //  • остаток ≤ 0, примерная меньше минимума, нет контура — НЕ пересчитывать (без подгонки), `check = true`: «проверьте площади».
@@ -16,6 +17,7 @@ export type ApproxRoom = {
   area?: number | null;
   area_approx?: boolean;
   area_by?: string;
+  outdoor?: boolean;
   length?: number | null;
   width?: number | null;
   contour?: Pt[];
@@ -64,13 +66,14 @@ export function recalcApprox<R extends ApproxRoom>(rooms: R[], total: number | n
   const out = estimateByDims(rooms, rules);
   if (!pr.enabled) return { rooms: out, check: false, why: null };
   const n = pr.okruglenie_znakov;
-  const approx = out.filter((r) => r.area_approx === true && num(r.area));
+  const hasTotal = num(total) && total > 0;
+  const pool = hasTotal ? out.filter((r) => r.outdoor !== true) : out;   // общая — без лоджий и балконов: при общей они ни в точных, ни в примерных
+  const approx = pool.filter((r) => r.area_approx === true && num(r.area));
   if (!approx.length) return { rooms: out, check: false, why: null };
-  const exact = out.filter((r) => r.area_approx !== true && num(r.area) && r.area > 0);
+  const exact = pool.filter((r) => r.area_approx !== true && num(r.area) && r.area > 0);
   const cp = approx.map(contourOf);
   if (Math.min(...cp) <= 0) return { rooms: out, check: true, why: "bez_kontura" };
   const sumCp = cp.reduce((a, b) => a + b, 0);
-  const hasTotal = num(total) && total > 0;
   let rest = 0;
   let next: number[];
   if (hasTotal) {
