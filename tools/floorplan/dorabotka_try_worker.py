@@ -293,19 +293,39 @@ def istoriya_dlya_modeli(zapisi, lyudi, R):
             'ispravleno_dorabotkami': {lid: {vid: sorted(ids) for vid, ids in d.items()} for lid, d in vse.items()}}
 
 
+def ramka_za_konturom(plan, ramki):
+    """Есть ли рамка, выходящая за все точки своего этажа (стены, комнаты, мебель) — владелец тянет её за контур, когда балкон не нарисован (TG 7702)."""
+    for r in ramki:
+        if r['oblast_m'] == 'ves_plan':
+            continue
+        lv = next((x for x in plan.get('levels') or [] if x.get('id') == r['uroven']), None)
+        pts = list(_tochki_urovnya(lv)) if lv else []
+        if not pts:
+            continue
+        a, b, c, d_ = r['oblast_m']
+        if a < min(p[0] for p in pts) or c > max(p[0] for p in pts) or b < min(p[1] for p in pts) or d_ > max(p[1] for p in pts):
+            return True
+    return False
+
+
+ZA_KONTUROM = ('Рамка выходит за контур плана: на листе там может быть то, что в плане не нарисовано (балкон, лоджия, пристройка). '
+               'Если оно видно на листе внутри рамки — дорисуй его в плане, оставаясь в рамке; если там пусто — ничего не добавляй.')
+
+
 def zadanie_modeli(prompt, plan, ramki, v_oblasti, istoriya, kartinki_n):
     """Текст входа модели: промпт ({W}/{H} — размер листа) + данные доработки. Картинки идут отдельно, порядок — как перечислен ниже.
     Текста человека нет (владелец, TG 6550): комментарий не принимается и не подставляется; раздел 0 v3 о комментарии не говорит.
     `v_oblasti` — результат `dorabotka_sliyanie.v_oblasti`: {'razreshennye': [id…], 'svyazannye': [id…]}; модель получает два списка под именами из раздела 0."""
     W, H = plan.get('image_px') or (0, 0)
     j = lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))  # noqa: E731
+    za = ('\n\n' + ZA_KONTUROM) if ramka_za_konturom(plan, ramki) else ''
     return (prompt.replace('{W}', str(W)).replace('{H}', str(H)) + '\n\n## Данные доработки\n\n'
             'Изображения по порядку: %s.\n\n'
-            'Рамки (JSON): %s\n\n'
+            'Рамки (JSON): %s%s\n\n'
             'v_oblasti — id элементов, которые можно менять (JSON): %s\n\n'
             'svyazannye — id связанных элементов, которые следуют за изменяемыми только в узлах (JSON): %s\n\n'
             'История (JSON): %s\n\n'
-            'Текущий план:\n```json\n%s\n```\n' % (kartinki_n, j(ramki), j(v_oblasti['razreshennye']), j(v_oblasti['svyazannye']), j(istoriya), j(plan)))
+            'Текущий план:\n```json\n%s\n```\n' % (kartinki_n, j(ramki), za, j(v_oblasti['razreshennye']), j(v_oblasti['svyazannye']), j(istoriya), j(plan)))
 
 
 def zamorozheno_iz_lyudej(lyudi):

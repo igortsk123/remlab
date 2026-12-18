@@ -492,3 +492,24 @@ def test_parallelno_odin_job_ne_odnovremenno(tmp_path):
     itogi = W.vypolnit_parallelno([{'n': 0, 'job_id': 'J'}, {'n': 1, 'job_id': 'J'}, {'n': 2, 'job_id': 'K'}], dict(R, processov=3), delat)
     (_, s0, e0), (_, s1, e1), (_, s2, e2) = (x[1] for x in itogi)
     assert s1 >= e0 and s2 < e0                                          # второй запрос того же задания ждёт первого; другое задание идёт сразу
+
+
+def test_ramka_za_konturom_strochka_v_zadanie_i_id_paneli():
+    # TG 7702: рамку тянут за контур (балкон не нарисован); страница шлёт id панели p0 — этаж плана L0
+    b = plan()
+    za = W.ramki_dlya_modeli(b, [ramka(5, -1.5, 6, -0.5, uroven="p0")])
+    vnutri = W.ramki_dlya_modeli(b, [ramka(5, 0.5, 6, 1.5, uroven="p0")])
+    assert za[0]["uroven"] == "L0" and vnutri[0]["uroven"] == "L0"
+    assert W.ramka_za_konturom(b, za) and not W.ramka_za_konturom(b, vnutri)
+    vo = {"razreshennye": [], "svyazannye": []}
+    assert W.ZA_KONTUROM in W.zadanie_modeli("P", b, za, vo, {}, "лист")
+    assert W.ZA_KONTUROM not in W.zadanie_modeli("P", b, vnutri, vo, {}, "лист")
+    assert not W.ramka_za_konturom(b, W.ramki_dlya_modeli(b, [{"n": 1, "uroven": None, "oblast_m": "ves_plan"}]))
+
+
+def test_ramka_px_rezhet_po_kartinke_a_celikom_za_kraem_net_pikselej():
+    b = plan()
+    assert C.ramka_px(b, {"x1": -2, "y1": -2, "x2": 1, "y2": 1})[:2] == [0, 0]
+    with pytest.raises(C.PlanError):
+        C.ramka_px(b, {"x1": 1, "y1": -3, "x2": 2, "y2": -2.5})
+    assert W.ramki_dlya_modeli(b, [ramka(1, -3, 2, -2.5)])[0]["oblast_px"] is None

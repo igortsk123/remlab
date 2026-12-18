@@ -51,9 +51,11 @@ describe("запрос: границы", () => {
     expect(ok(req({ oblasti: [{ n: 1, uroven: null, oblast_m: "VES_PLAN" }] }))).toBe(false);
   });
 
-  it("отрицательные и перевёрнутые координаты, нулевая рамка, нечисла — отказ", () => {
-    expect(ok(req({ oblasti: [box(1, -0.1, 1, 3, 3)] }))).toBe(false);
-    expect(ok(req({ oblasti: [box(1, 1, -1, 3, 3)] }))).toBe(false);
+  it("за контур плана — не дальше 2 м; перевёрнутые координаты, нулевая рамка, нечисла — отказ", () => {
+    expect(ok(req({ oblasti: [box(1, -0.1, 1, 3, 3)] }))).toBe(true);
+    expect(ok(req({ oblasti: [box(1, -2, -2, 3, 3)] }))).toBe(true);    // балкон за контуром (TG 7702)
+    expect(ok(req({ oblasti: [box(1, -2.1, 1, 3, 3)] }))).toBe(false);
+    expect(ok(req({ oblasti: [box(1, 1, -2.1, 3, 3)] }))).toBe(false);
     expect(ok(req({ oblasti: [box(1, 3, 1, 1, 3)] }))).toBe(false);   // x2 < x1
     expect(ok(req({ oblasti: [box(1, 1, 3, 3, 1)] }))).toBe(false);   // y2 < y1
     expect(ok(req({ oblasti: [box(1, 1, 1, 1, 3)] }))).toBe(false);   // нулевая ширина
