@@ -5,6 +5,7 @@ import os
 import sys
 
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -85,6 +86,49 @@ def test_novye_pervymi_spisok_i_vybrat_nesyot_seed():
     # обе новые заняты (bez_povtorov) → свободный старый
     busy = O.vybrat('диван', 220, 95, cat, {**on, 'bez_povtorov': {'enabled': 1, 'dobavka_max': 0.25}}, {'m1', 'm2'}, 'x')
     assert busy[0]['sid'] == '1_old'
+
+
+def test_razmer_mesta_u_dveri_maksimum_i_koridor_iz_zones_json():
+    """Владелец TG 7754: у двери размер места — максимум (больше по любой стороне → отказ, берём следующий); в остальных местах — коридор −20 %/+10 % из zones.json."""
+    import slot_rules as SR
+    rm = CFG['razmer_mesta']
+    assert rm['enabled'] and (SR.slot_envelopes()['tolerance'] == [0.8, 1.1])            # числа коридора — из шаблонов комнат, в правилах не копируются
+    off = {**CFG, 'razmer_mesta': {**rm, 'enabled': 0}, 'novye_pervymi': {**CFG['novye_pervymi'], 'enabled': 0}}
+    on = {**CFG, 'novye_pervymi': {**CFG['novye_pervymi'], 'enabled': 0}}
+    cat = {'диван': [prod('1_big', 222, 95, 'm1'), prod('1_in', 218, 94, 'm2'), prod('1_small', 190, 80, 'm3')]}
+    assert O.choose('диван', 220, 95, cat, off, u_dveri=True)[0]['sid'] == '1_big'          # без правила потолка нет — больший побеждает
+    assert O.choose('диван', 220, 95, cat, on, u_dveri=True)[0]['sid'] == '1_in'            # у двери больший — отказ, берём следующий
+    assert O.choose('диван', 220, 95, {'диван': [prod('1_a', 220, 96, 'm1')]}, on, u_dveri=True)[0] is not None    # 1 см — на округление
+    assert O.choose('диван', 220, 95, {'диван': [prod('1_a', 220, 97, 'm1')]}, {**on, 'bez_korobok': 0}, u_dveri=True) == (None, 'размер места')
+    # у двери ничего не влезает — вписанная уменьшенная модель, больше места она не бывает
+    p, why = O.choose('диван', 200, 90, {'диван': [prod('1_a', 230, 100, 'm1')]}, {**on, 'bez_korobok': 1}, u_dveri=True)
+    w, d, _h = O.vpisat(200, 90, p)
+    assert why == O.UMENSHENA and w <= 200 and d <= 90 + 1e-6
+    # не у двери: коридор [0,8; 1,1] по каждой стороне
+    c2 = {'диван': [prod('1_wide', 250, 95, 'm1'), prod('1_ok', 236, 100, 'm2'), prod('1_low', 180, 80, 'm3')]}      # 250/220=1,14 (вне), 236/220=1,07, 180/220=0,82
+    assert O.choose('диван', 220, 95, c2, on)[0]['sid'] == '1_ok'
+    assert O.choose('диван', 220, 95, {'диван': [prod('1_wide', 250, 95, 'm1'), prod('1_tiny', 170, 95, 'm2')]}, {**on, 'bez_korobok': 0}) == (None, 'размер места')
+    assert O.choose('диван', 220, 95, {'диван': [prod('1_ok', 236, 100, 'm2')]}, off)[0]['sid'] == '1_ok'
+    # новые первыми работают внутри разрешённого: новая, не прошедшая потолок у двери, не берётся
+    n1 = sorted(O.novye_sid(CFG['novye_pervymi']))[0]
+    nov = {**CFG, 'novye_pervymi': {**CFG['novye_pervymi'], 'enabled': 1, 'dopusk': 0.1}}
+    cat2 = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 225, 95, 'm1')]}
+    assert O.choose('диван', 220, 95, cat2, nov, 'a', u_dveri=True)[0]['sid'] == '1_old'
+    assert O.choose('диван', 220, 95, cat2, nov, 'a')[0]['sid'] == n1
+    assert O.vybrat('диван', 220, 95, cat2, nov, set(), 'a', True)[0]['sid'] == '1_old'      # vybrat несёт признак «у двери»
+
+
+def test_razmer_mesta_u_dveri_v_sborke_tura():
+    """В сборке «у двери» = пятно места не дальше `u_dveri_cm` от зоны двери (`opus_dveri.zony`): считается после сдвига от двери, мебель без двери — коридор."""
+    import opus_dveri as OD
+    dcfg = CFG['dveri_ne_zagorazhivat']
+    ring = [(0, 0), (500, 0), (500, 400), (0, 400)]
+    P = Polygon(ring)
+    z = OD.zony([{'edge': 0, 'offset_cm': 100, 'width_cm': 90, 'kind': 'door'}], (0, 0), ring, P, dcfg)
+    uz = unary_union(z)
+    near = OD._rect((145, 110), 80, 40, 0)                 # лежит за полосой двери (80 см вглубь), вплотную: расстояние 0–20 см
+    far = OD._rect((400, 300), 80, 40, 0)
+    assert near.distance(uz) <= CFG['razmer_mesta']['u_dveri_cm'] < far.distance(uz)
 
 
 def test_zakaz_odin_tovar_na_vid_bez_modeli():

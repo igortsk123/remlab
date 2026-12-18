@@ -34,13 +34,14 @@ for p in (HERE, FLOORPLAN):
 
 from shapely.geometry import LineString, Point, Polygon  # noqa: E402
 from shapely.geometry.polygon import orient  # noqa: E402
-from shapely.ops import nearest_points  # noqa: E402
+from shapely.ops import nearest_points, unary_union  # noqa: E402
 
 import catalog_rules as CR  # noqa: E402
 import korobki as K  # noqa: E402
 import opus_dekor as ODK  # noqa: E402
 import opus_dveri as OD  # noqa: E402
 import opus_stulya as OS  # noqa: E402
+import slot_rules as SR  # noqa: E402
 import mesh_photo as MP  # noqa: E402
 
 RULES = os.path.join(HERE, 'rules', 'opus-mebel-tur.json')
@@ -248,7 +249,16 @@ def _rotaciya(seed: str, tip: str, sid: str) -> str:
     return hashlib.sha1(f'{seed}|{tip}|{sid}'.encode()).hexdigest()
 
 
-def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict, seed: str = '') -> tuple[dict | None, str]:
+def razmer_mesta_ok(p: dict, w: float, d: float, u_dveri: bool, rule: dict) -> bool:
+    """Правило `razmer_mesta` (владелец TG 7754): у двери/прохода размер места — максимум (товар не больше ни по одной стороне, `dopusk_cm` — на округление
+    каталога); в остальных местах — коридор от размера места, числа те же, что у шаблонов комнат (`zones.json → template_slot_envelopes.tolerance`, −20 % / +10 %)."""
+    if u_dveri:
+        return p['w'] <= w + rule['dopusk_cm'] and p['d'] <= d + rule['dopusk_cm']
+    lo, hi = SR.slot_envelopes().get('tolerance') or [0.8, 1.1]
+    return lo <= p['w'] / w <= hi and lo <= p['d'] / d <= hi
+
+
+def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict, seed: str = '', u_dveri: bool = False) -> tuple[dict | None, str]:
     """(товар с моделью | None, почему коробка: '' | 'нет товара' | 'нет модели' | 'форма'). Из моделей вида — ближайшая по размеру;
     ни одна не подходит без заметного искажения — коробка. Правило `novye_pervymi`: среди моделей, чья посадка не хуже лучшей больше чем на `dopusk`,
     первыми идут новые (отбор Z60); какая именно — по хешу `seed` (лист) + вида + товара, чтобы на разных листах вставали разные."""
@@ -259,9 +269,13 @@ def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict, seed: str = '
     if not with_mesh:
         return None, 'нет модели'
     fits = [(m, p) for p in with_mesh if (m := misfit(w, d, p, cfg)) is not None]
+    rm = cfg.get('razmer_mesta') or {}
+    razmer = bool(rm.get('enabled')) and fits
+    if razmer:
+        fits = [x for x in fits if razmer_mesta_ok(x[1], w, d, u_dveri, rm)]
     if not fits:
         if not cfg.get('bez_korobok'):
-            return None, 'форма'
+            return None, 'размер места' if razmer else 'форма'
         # без коробок (T-20261214, показ): модель вида с самой похожей пропорцией, уменьшенная целиком (`vpisat`)
         return min(with_mesh, key=lambda p: (round(abs(math.log((w / d) / (p['w'] / p['d']))), 3), round(abs(math.log(w / p['w'])), 3),
                                              p['sid'])), UMENSHENA
@@ -294,14 +308,14 @@ def _ball_ploskogo(p: dict, w: float, d: float) -> float:
     return abs(math.log(a / max(p['w'], p['d']))) + abs(math.log(b / min(p['w'], p['d'])))
 
 
-def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set, seed: str = '') -> tuple[dict | None, str, str]:
+def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set, seed: str = '', u_dveri: bool = False) -> tuple[dict | None, str, str]:
     """Выбор товара на место с «памятью комнат» (Z27: одна и та же кровать/комод во всех комнатах квартиры).
     → (товар | None, почему коробка — как у `choose`, причина повтора: '' | 'нет другой' | 'хуже посадка').
     Правило `bez_povtorov` выключено или `zanyato` пуст — ровно прежний выбор. Ближайший по размеру товар уже стоит в другой комнате → берём ближайший из
     НЕзанятых, если посадка не хуже ближайшего больше чем на `dobavka_max` (сумма |ln| сторон; у «уменьшенной» модели порога нет, она и так вписана);
     иначе остаётся прежний (повтор допускается и записывается причиной)."""
     flat = tip in cfg.get('ploskie', {})
-    prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg, seed)
+    prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg, seed, u_dveri)
     rule = cfg.get('bez_povtorov') or {}
     if not rule.get('enabled') or prod is None or _klyuch(prod) not in zanyato:
         return prod, why, ''
@@ -312,7 +326,7 @@ def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set,
     if flat:
         alt = choose_flat(tip, w, d, alt_cat)
         return (alt, '', '') if alt is not None and _ball_ploskogo(alt, w, d) <= _ball_ploskogo(prod, w, d) + rule['dobavka_max'] else (prod, '', 'хуже посадка')
-    alt, why2 = choose(tip, w, d, alt_cat, cfg, seed)
+    alt, why2 = choose(tip, w, d, alt_cat, cfg, seed, u_dveri)
     if alt is None:                                # у незанятых нет модели или она не подходит по форме
         return prod, why, 'нет другой' if why2 in ('нет товара', 'нет модели') else 'хуже посадка'
     if why == UMENSHENA:
@@ -473,7 +487,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
+             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'net_modeli': {}, 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -513,8 +527,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 for k, v in sc.items():
                     stats['stulya'][k] += v
             dcfg = cfg.get('dveri_ne_zagorazhivat') or {}
+            rmc = cfg.get('razmer_mesta') or {}
+            dzu = None                                    # зона дверей комнаты для `razmer_mesta`: место в `u_dveri_cm` от неё — «у двери»
             if dcfg.get('enabled'):                       # Н5: мебель не загораживает двери — только сдвинуть вдоль своей стены (`opus_dveri.py`)
                 dz = OD.zony([o for o in geo['poly_openings'] if o.get('kind') in dcfg['vidy']], (x0, y0), geo['poly'], P, dcfg)
+                dzu = unary_union(dz) if dz and rmc.get('enabled') else None
                 here, sc = OD.prover(here, dz, P, dcfg, _unit, cfg.get('ploskie', {}))
                 for k, v in sc.items():
                     if not k.endswith('_spisok'):
@@ -552,7 +569,11 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     why_txt = 'сторож: лицо было в стену' if why_rot == 'storozh' else 'спинкой к ближней стене / лицом к якорю'
                     print(f'opus_mebel: сиденье «{tip}» в комнате {rid}: ответ rot={it["rot"]:g}, стало {rot:g} ({why_txt})', flush=True)
                 flat = tip in cfg.get('ploskie', {})
-                prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato, seed)
+                u_dveri = (dzu is not None and OD._proveryaem(it, dcfg, cfg.get('ploskie', {}))
+                           and OD._rect(it['c'], w, d, rot).distance(dzu) <= rmc['u_dveri_cm'])
+                prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato, seed, u_dveri)
+                if u_dveri:
+                    stats['u_dveri_mest'].append({'room': rid, 'type': tip, 'sid': prod['sid'] if prod else None, 'pochemu': why})
                 if prod is not None:
                     room_used.add(_klyuch(prod))
                 if povtor:
