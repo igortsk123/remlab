@@ -24,8 +24,9 @@
 Новый или изменённый .json правил (пути — `rules_files` сторожа выключателей) — всегда `rule_switch_guard.py --check` (T-20261208-02).
 Изменённый .json — ещё и правка модулей (.py, .mjs), чей КОД его читает (T-20261208-35): берутся проверки, что запускают или импортируют такой модуль-читатель, хотя сами
 файл не называют. Комментарии и docstring связью не считаются; глубина — один шаг от читателя (вся цепочка импортов — сотни скриптов), дальше — CI.
-Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключение: правка в `tools/scout/flat215-demo/` — ВСЕ
-vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12).
+Не локально (медленно или нужна установка): pnpm, docker, playwright, pip — их проверяет CI. Исключения: правка в `tools/scout/flat215-demo/` — ВСЕ
+vitest из tests/unit, читающие изменённый файл (вместо `pnpm test`), обязательной проверкой (13.12); правка любого .ts/.tsx/.mts, tsconfig*.json или package.json —
+один `node_modules/typescript/bin/tsc --noEmit` (вместо `pnpm typecheck`) на весь пуш, обязательной проверкой (18.12).
 ОКРУЖЕНИЕ КАК В CI: диски /mnt проверкам не видны (bwrap, /mnt пуст и только для чтения; `crontab -l` там — «крона нет»); в копии без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules — ln -s …»
 вместо FAIL кода. Обязательным проверкам — свой потолок, не меньше 900 с.
 ВСЕГДА и первыми — команды `ALWAYS` (реестр конвейера `tools/ops/conveyor_check.py` и линт особых случаев `conveyor_ids.py`,
@@ -109,6 +110,12 @@ VITEST_PAPKA = 'tools/scout/flat215-demo/'
 # 16.12 правка pokaz-obolochka.js без пересборки слоя прошла крюк и уронила CI gate (trial-tour-novyj). Правка здесь → все vitest, упоминающие папку.
 VITEST_PAPKA_POKAZ = 'tools/etazhi-stranica/'
 VITEST_BIN = 'node_modules/vitest/vitest.mjs'
+# проверка типов TS (T-20261217-ci-uskorenie, директор 18.12): CI gate шагом `pnpm typecheck` (= `tsc --noEmit`) краснел на a34148049 (e2e/podpis-ploshchadi-klik.spec.ts:66,
+# `type: string` вместо объединения строк), а prepush типы не запускал вовсе — на *.ts правило не было. Правка любого .ts/.tsx/.mts, tsconfig*.json или package.json →
+# ОДИН запуск tsc на весь пуш (не по файлу), обязательной проверкой: из памяти не берётся, потолок не меньше 900 с. Шаг берётся из ci.yml (нет `pnpm typecheck` в CI — нет и здесь)
+TSC_BIN = 'node_modules/typescript/bin/tsc'
+TS_SHAG = 'pnpm typecheck'
+TS_FAJLY = re.compile(r'(\.(ts|tsx|mts)|(^|/)tsconfig[^/]*\.json|(^|/)package\.json)$')
 VITEST_POTOKOV = '4'     # без HEAVY_SLOT_CORES vitest берёт nproc − 1 процессов
 # обязательные проверки (ALWAYS и vitest страницы) не бросаем по общему потолку: под нагрузкой 120 с им мало, а ручной прогон их проходил (13.12, load ~30).
 # Из памяти их не берём: они читают весь репозиторий и файлы вне него, отпечаток по путям этого не видит
@@ -430,6 +437,11 @@ def select(units: list, changed: list, root: str) -> list:
             direct.append({'job': pnpm['job'], 'cmd': 'node ' + VITEST_BIN + ' run ' + ' '.join(shlex.quote(t) for t in tt), 'paths': tt, 'slow': False,
                            'env': dict(pnpm['env']) if os.environ.get('HEAVY_SLOT_CORES') else dict(pnpm['env'], HEAVY_SLOT_CORES=VITEST_POTOKOV),
                            'why': sorted({f for w in chitayut.values() for f in w}), 'obyazatelna': True})
+    ts = sorted(f for f in changed if TS_FAJLY.search(f))
+    tc = next((u for u in units if u['cmd'] == TS_SHAG), None)
+    if ts and tc:
+        direct.append({'job': tc['job'], 'cmd': 'node %s --noEmit' % TSC_BIN, 'paths': ts, 'slow': False, 'env': dict(tc['env']),
+                       'why': ts[:5] + (['+%d' % (len(ts) - 5)] if len(ts) > 5 else []), 'obyazatelna': True})
     rules = rule_files_changed(changed, root)      # T-20261208-02: сторож выключателей — шагом CI, один раз; файлы правил в причинах (их содержимое видит память «зелёного»)
     if rules:
         gu = next((u for u in units if not u['slow'] and SWITCH_GUARD in u['paths'] and '--check' in u['cmd'].split()), None)
@@ -738,7 +750,7 @@ def run_units(sel: list, root: str, budget: float, runner_temp: str, py: str | N
                 notrun.append(u)
                 print(f"FAIL НЕ ЗАПУЩЕНА: в {py} нет pytest — поставь (pip install pytest в venv scout): {u['cmd'].splitlines()[0][:110]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
                 continue
-        if no_nm and VITEST_BIN in u['cmd']:
+        if no_nm and (VITEST_BIN in u['cmd'] or TSC_BIN in u['cmd']):
             notrun.append(u)
             print(f"НЕ ЗАПУЩЕНА: {node_modules_podskazka(root)}: {u['cmd'].splitlines()[0][:90]}  ← {', '.join(u['why'])[:80]}", file=out, flush=True)
             continue
@@ -920,7 +932,8 @@ HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быст�
 ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
 (какие — решает сторож выключателей) запускает rule_switch_guard.py --check. Изменённый .json тянет и проверки тех, кто берёт его
-через модуль-читатель (.py, .mjs). pnpm, docker, playwright, pip и pytest без целей
+через модуль-читатель (.py, .mjs). Любой изменённый .ts/.tsx/.mts, tsconfig*.json или package.json — ОДИН `tsc --noEmit` на весь пуш (= шаг CI `pnpm typecheck`;
+18.12, CI a34148049: `type: string` в e2e-спеке прошёл prepush без типов), обязательной проверкой. pnpm (кроме типов и vitest страницы демо), docker, playwright, pip и pytest без целей
 (весь репо) — не локально: их проверяет CI. Команды идут без живой базы (docker подменён, как в CI).
 
 ЗАПУСК.
@@ -1011,6 +1024,7 @@ jobs:
       - run: node tools/ops/reads_night.mjs --selftest   # комментарий
       - run: python3 tools/ops/fails.py --selftest
       - run: pnpm test
+      - run: pnpm typecheck
   scout:
     env:
       MY_PRIORS: tools/scout/fx.json
@@ -1074,9 +1088,21 @@ jobs:
     s = pick(['tools/scout/m1.py'])
     check(s == ['python tools/scout/m1.py --selftest', 'python tools/scout/tests/test_t.py'],
           'модуль: сперва свой селфтест, потом тест, который его импортирует; соседний m2 — нет', s)
-    s = pick(['tools/ops/fails.py', 'README.md', 'app/page.tsx'])
+    s = pick(['tools/ops/fails.py', 'README.md', 'docs/a.md'])
     check(s == ['python3 tools/ops/fails.py --selftest'], 'сам скрипт проверки — его команда; чужие файлы — ничего', s)
-    check(pick(['package.json']) == [], 'pnpm-шаги не выбираются', pick(['package.json']))
+    check(pick(['README.md', 'tools/ops/x.json']) == [], 'pnpm-шаги не выбираются (кроме типов — ниже)', pick(['README.md', 'tools/ops/x.json']))
+    # типы TS (директор 18.12, CI a34148049: `type: string` в e2e/*.spec.ts, а prepush типы не гонял): любой .ts/.tsx/.mts, tsconfig*.json, package.json → ОДИН tsc на пуш
+    tsc = 'node %s --noEmit' % TSC_BIN
+    for ch in (['e2e/podpis-ploshchadi-klik.spec.ts'], ['app/page.tsx'], ['lib/x.mts'], ['tsconfig.json'], ['tsconfig.e2e.json'], ['package.json'], ['tests/unit/a.test.ts']):
+        check(pick(ch) == [tsc], f'(+) {ch[0]} → проверка типов', pick(ch))
+    s = pick(['e2e/a.spec.ts', 'app/b.tsx', 'lib/c.mts', 'tsconfig.json', 'package.json', 'README.md'])
+    check(s == [tsc], 'много файлов TS за пуш — одна проверка типов, не по файлу', s)
+    tu = [u for u in select(units, ['app/page.tsx'], root) if TSC_BIN in u['cmd']]
+    check(len(tu) == 1 and tu[0]['obyazatelna'] and not tu[0]['slow'] and tu[0]['job'] == 'gate', 'проверка типов — обязательная (из памяти не берётся, потолок ≥ 900 с), job из ci.yml', tu)
+    for ch in (['README.md'], ['tools/scout/m1.py'], ['tools/ops/x.json'], ['d.ts.md'], ['app/page.tsx.bak']):
+        check(not [c for c in pick(ch) if TSC_BIN in c], f'(−) {ch[0]} — проверку типов не запускает', pick(ch))
+    check(not [u for u in select([x for x in units if x['cmd'] != TS_SHAG], ['app/page.tsx'], root) if TSC_BIN in u['cmd']],
+          '(−) в ci.yml нет шага `pnpm typecheck` — своего правила не придумываем')
     # карта pytest (T-20261127-175): файл правил, упомянутый тестами в РАЗНЫХ job, → каждый такой тест, суженной командой; соседние тесты — нет
     s = pick(['tools/scout/rules/pt.json'])
     check(sorted(s) == sorted(['python -m pytest tools/pl2/test_x.py -q -p no:cacheprovider', 'python -m pytest tools/pl/tests/test_hash.py -q']),
@@ -1266,6 +1292,10 @@ jobs:
     rc = run_units(vt, root, 30, rt, py=sys.executable, out=buf)
     check(rc == 1 and 'НЕ ЗАПУЩЕНА: нет node_modules' in buf.getvalue() and 'нет node_modules)' in buf.getvalue() and 'FAIL' not in buf.getvalue(),
           'vitest без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules», не FAIL кода; пуш стоит', (rc, buf.getvalue()))
+    buf = io.StringIO()
+    rc = run_units([u for u in select(units, ['app/page.tsx'], root) if TSC_BIN in u['cmd']], root, 30, rt, py=sys.executable, out=buf)
+    check(rc == 1 and 'НЕ ЗАПУЩЕНА: нет node_modules' in buf.getvalue() and 'FAIL' not in buf.getvalue(),
+          'проверка типов без node_modules — «НЕ ЗАПУЩЕНА: нет node_modules», не FAIL кода; пуш стоит', (rc, buf.getvalue()))
     for imya, tekst in (('net_paketa', "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'yaml' imported from /x/y.mjs"),
                         ('net_svoego', "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/x/tools/ops/net.mjs' imported from /x/y.mjs")):
         with open(os.path.join(root, f'tools/scout/{imya}.py'), 'w', encoding='utf-8') as f:
