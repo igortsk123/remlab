@@ -41,7 +41,9 @@ CPUQuota=200%
 MemoryHigh=3G
 MemoryMax=4G
 MemorySwapMax=0
-OOMScoreAdjust=500
+# 200, не 500 (директор 18.12, урок 1367 п.7): воркер ведёт листы людей — сторож памяти (earlyoom) снимает сперва фоновые расчёты
+# (heavy_slot.py поднимает им oom_score_adj до 500, HEAVY_SLOT_OOM_ADJ), воркер и живой рендер (200) — после.
+OOMScoreAdjust=200
 
 [Install]
 WantedBy=default.target

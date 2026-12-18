@@ -351,6 +351,35 @@ def long_nice() -> int:
     return int(_env_f('HEAVY_SLOT_LONG_NICE', 10))
 
 
+def oom_adj_target() -> int:
+    """oom_score_adj нашего фонового расчёта (класс очереди ниже пробы; HEAVY_SLOT_OOM_ADJ, 500; 0 — не трогать): сторож памяти
+    снимает сперва его, воркер /try (юнит, 200) и листы людей — после. Поднять свой процесс без root можно, опустить — нет."""
+    return int(_env_f('HEAVY_SLOT_OOM_ADJ', 500))
+
+
+PRIO_TRIAL = 1    # класс стадий пробы в очереди (`tools/floorplan/conveyor.py:SLOT_PRIO_TRIAL`; сверяет tools/ops/tests/test_heavy_slot_oom_peaks.py)
+
+
+def oom_raise(pid: int, target: int | None = None, prio: int = 0) -> bool:
+    """Поднять oom_score_adj процесса `pid` (свой потомок) до `target`, если он ниже; потомки наследуют. → поднят ли.
+    Только нашим фоновым: класс очереди `prio` ниже `PRIO_TRIAL`. Шаги листов людей (воркер /try: стенд, конвейер, карточки, доработка —
+    класс пробы и выше) не трогаем — они остаются на oom_score_adj воркера (200) и снимаются позже фоновых."""
+    if prio >= PRIO_TRIAL:
+        return False
+    t = oom_adj_target() if target is None else target
+    p = f'/proc/{pid}/oom_score_adj'
+    try:
+        with open(p, encoding='utf-8') as f:
+            cur = int(f.read().strip())
+        if t <= 0 or cur >= t:
+            return False
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(str(t))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _nice_of(pid: int) -> int | None:
     """Фактический nice процесса (поле 19 /proc/pid/stat); нет процесса — None."""
     try:
@@ -1030,20 +1059,22 @@ def _peaks_path(d: str) -> str:
     return os.path.join(d, 'peaks.tsv')
 
 
-_PEAK_COLS = ('ts', 'type', 'label', 'peak_gb', 'peak_rss_gb', 'hold_s', 'min_gb', 'eff_gb')
+_PEAK_COLS = ('ts', 'type', 'label', 'peak_gb', 'peak_rss_gb', 'hold_s', 'min_gb', 'eff_gb', 'state')
+_PEAK_NUM = _PEAK_COLS[3:8]
+INTERRUPTED = 'interrupted'    # 9-я колонка: прогон оборвали (сигнал, SIGKILL earlyoom, Ctrl-C) — пик занижен; старые строки из 8 колонок — полные
 
 
 def _peaks(d: str) -> list:
-    """Замеры из `peaks.tsv` → [{ts, type, label, peak_gb, peak_rss_gb, hold_s, min_gb, eff_gb}] (числа — float)."""
+    """Замеры из `peaks.tsv` → [{ts, type, label, peak_gb, peak_rss_gb, hold_s, min_gb, eff_gb, state}] (числа — float; state — '' или INTERRUPTED)."""
     out = []
     with contextlib.suppress(OSError):
         for ln in open(_peaks_path(d), encoding='utf-8'):
             a = ln.rstrip('\n').split('\t')
-            if len(a) != len(_PEAK_COLS) or a[0] == 'ts':
+            if len(a) not in (len(_PEAK_COLS) - 1, len(_PEAK_COLS)) or a[0] == 'ts':
                 continue
-            r = dict(zip(_PEAK_COLS, a))
+            r = dict(zip(_PEAK_COLS, a + ['']))
             try:
-                for k in _PEAK_COLS[3:]:
+                for k in _PEAK_NUM:
                     r[k] = float(r[k])
             except ValueError:
                 continue
@@ -1052,12 +1083,13 @@ def _peaks(d: str) -> list:
 
 
 def _counted(rows: list, typ: str) -> list:
-    """Засчитанные замеры типа: держание ≥ HEAVY_SLOT_MEASURE_MIN_S (упавший за секунды прогон пика не показал), последние 10."""
+    """Засчитанные замеры типа: держание ≥ HEAVY_SLOT_MEASURE_MIN_S (упавший за секунды прогон пика не показал), последние 10.
+    Оборванные прогоны не считаются: пик до обрыва ниже настоящего (t10-v2-h: порог 0,50 ГБ при факте 4,5)."""
     min_s = _env_f('HEAVY_SLOT_MEASURE_MIN_S', 30)
     mc = measure_cfg()
     if typ in mc['short_types']:
         min_s = min(min_s, mc['short_min_s'])      # T-20261125-90/2: короткие по природе шаги (заказ «Фото по кнопке» держит слот 1–2 с) — пик виден и за секунду
-    return [r for r in rows if r['type'] == typ and r['hold_s'] >= min_s][-10:]
+    return [r for r in rows if r['type'] == typ and r['hold_s'] >= min_s and r.get('state') != INTERRUPTED][-10:]
 
 
 def eff_mult(n: int) -> float:
@@ -1081,7 +1113,8 @@ def eff_threshold(d: str, typ: str, declared: float, rows: list | None = None) -
                  f'→ {eff:.2f}')
 
 
-def _record(d: str, typ: str, label: str, peak: float, peak_rss: float, hold: float, declared: float, eff: float) -> None:
+def _record(d: str, typ: str, label: str, peak: float, peak_rss: float, hold: float, declared: float, eff: float,
+            interrupted: bool = False) -> None:
     p = _peaks_path(d)
     try:
         new = not os.path.exists(p)
@@ -1089,7 +1122,7 @@ def _record(d: str, typ: str, label: str, peak: float, peak_rss: float, hold: fl
             if new:
                 f.write('\t'.join(_PEAK_COLS) + '\n')
             f.write('\t'.join([time.strftime('%Y-%m-%d %H:%M:%S'), typ, label, f'{peak:.3f}', f'{peak_rss:.3f}',
-                               f'{hold:.1f}', f'{declared:g}', f'{eff:.3f}']) + '\n')
+                               f'{hold:.1f}', f'{declared:g}', f'{eff:.3f}'] + ([INTERRUPTED] if interrupted else [])) + '\n')
     except OSError as e:
         sys.stderr.write(f'heavy-slot: замер не записан ({e.__class__.__name__})\n')
 
@@ -2166,6 +2199,9 @@ def heavy_slot(label: str, min_gb: float = 6.0, timeout: float | None = None, no
         t_run = time.time()
         try:
             yield info
+        except BaseException:
+            info['interrupted'] = True              # SystemExit от SIGTERM/SIGHUP, Ctrl-C, исключение тела: замер неполный
+            raise
         finally:
             if old is None:
                 os.environ.pop('HEAVY_SLOT_HELD', None)
@@ -2181,7 +2217,7 @@ def heavy_slot(label: str, min_gb: float = 6.0, timeout: float | None = None, no
                        f'порог {min_gb:g}' + (f' (по замеру {own:.2f})' if own < min_gb else '')
                 + (f'; WARN: держание дольше {long_s / 60:g} мин' if hold > long_s else '')
                 + ((lambda o: f'; ПЕРЕБОР ×{o[0]:.1f} (заявил {min_gb:g}, пик {peak:.1f}) — в следующий раз --min-gb {o[1]:g}' if o else '')(overrun_of(min_gb, peak))))
-            _record(d, typ, label, peak, peak_rss, hold, min_gb, own)
+            _record(d, typ, label, peak, peak_rss, hold, min_gb, own, bool(info.get('interrupted')))
     finally:
         if ticket:
             _unlink(ticket)
@@ -2721,13 +2757,17 @@ def run(argv: list) -> int:
                 except OSError as e:
                     log(label, f'nice не поставился ({e.__class__.__name__}) — иду с обычным приоритетом')
             p = subprocess.Popen(cmd, pass_fds=(info['fd'],) if info['fd'] is not None else (), env=thread_env(child_env(), info.get('cores')))
+            oom_raise(p.pid, prio=int(info.get('prio') or 0))
 
             def _fwd(sig, _frm):
+                info['interrupted'] = True          # нам послали сигнал — команду гасят, не ждут конца
                 p.send_signal(sig)
             for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 signal.signal(s, _fwd)
             rc = p.wait()
-            log(label, f'команда завершилась rc={rc}')
+            if rc < 0:
+                info['interrupted'] = True          # команду убил сигнал (earlyoom SIGKILL/SIGTERM) — пик занижен
+            log(label, f'команда завершилась rc={rc}' + ('; прервана — замер не засчитывается' if info.get('interrupted') else ''))
             return 128 - rc if rc < 0 else rc
     except SlotCancelled:
         _otmetit_otkaz(f'{label}: отменён (--cancel)')
