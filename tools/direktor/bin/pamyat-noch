@@ -1,0 +1,134 @@
+#!/bin/bash
+# Ночной свод памяти всех проектов машины (владелец 17.11.2026 — общее правило всех проектов: «свод автоматический раз в
+# сутки ночью, также тех, где VS Code; сбой — кратко писать мне»). Запуск — таймер systemd pamyat-noch.timer.
+# По очереди для каждого проекта с навыком memory-check (pakardev — все в /home/pakar/igor; прочие — смонтированные и
+# ~/projects): была ли работа с прошлого свода (сессии на машине, блокнот) — нет: пропуск. Есть вкладка бота проекта в
+# tmux — свод делает он (pamyat-svesti: как кнопка /pamyat + стенограмма прочих сессий); нет — claude -p в папке проекта
+# по стенограмме (stenogramma), без коммитов и вопросов. Один проект на двух машинах одновременно не сводится (замок
+# /tmp/pamyat-zamok-<проект> на pakardev). Сбой (лимит, окно выбора, ошибка, срок) — кратко владельцу в Telegram.
+# Проверка без действий: pamyat-noch --proba. Журнал — ~/.local/state/pamyat/zhurnal.log.
+# Один и тот же файл на pakardev, algor, common и router.
+set -u
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" LC_ALL=C.UTF-8
+proba=0; [ "${1:-}" = "--proba" ] && proba=1
+DO_CHASA="${PAMYAT_DO:-09:00}"   # позже — не начинать новый свод (утро владельца)
+VLADELEC=95903801
+sost="$HOME/.local/state/pamyat"; mkdir -p "$sost"
+zh="$sost/zhurnal.log"
+z() { echo "$(TZ=Europe/London date '+%d.%m %H:%M') $*" | tee -a "$zh"; }
+mashina=$(hostname)
+srok=$(TZ=Europe/London date -d "TZ=\"Europe/London\" $DO_CHASA" +%s); [ "$srok" -lt "$(date +%s)" ] && srok=$((srok + 86400))
+if [ "$mashina" = pakardev ]; then na_pakardev() { bash -c "$1" </dev/null; }
+else na_pakardev() { ssh -n -o BatchMode=yes -o ConnectTimeout=10 pakar@192.168.0.44 "$1"; }; fi
+# занята: строка хода «Twisting… (…», «esc to interrupt» (старые версии) или фоновые помощники сессии («Waiting for 1 background
+# agent», строки «◯ verify …» под полем ввода) — свод идёт помощниками, пока главный ход пуст (common 17.11).
+zanyat() { tmux capture-pane -p -t "$1" 2>/dev/null | grep -qE 'esc to interrupt|[A-Za-z]+… \(|Waiting for [0-9]+ background|^ +◯ '; }
+vybor() { tmux capture-pane -p -t "$1" 2>/dev/null | grep -qE 'Enter to confirm|Esc to cancel'; }
+zamok() { na_pakardev "d=/tmp/pamyat-zamok-$1; if [ -d \$d ] && [ \$(( \$(date +%s) - \$(stat -c %Y \$d) )) -gt 7200 ]; then rmdir \$d; fi; mkdir \$d 2>/dev/null"; }
+zamok_vzyat() {  # ждать замок проекта до срока; не дождался — сбой
+  while [ "$(date +%s)" -lt "$srok" ]; do zamok "$1" && return 0; sleep 120; done
+  sboi+=("$1: не дождался очереди — проект сводился на другой машине до $DO_CHASA"); return 1
+}
+otpustit() { na_pakardev "rmdir /tmp/pamyat-zamok-$1 2>/dev/null"; }
+soobschit() {  # кратко владельцу: бот проекта на этой машине, иначе любой бот машины
+  local f="$HOME/.claude/channels/tg-$1/.env"
+  [ -s "$f" ] || f=$(ls "$HOME"/.claude/channels/tg-*/.env 2>/dev/null | head -1)
+  local t; t=$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$f" 2>/dev/null | tr -d '"')
+  [ -n "$t" ] || { z "некому сообщить (нет бота): $2"; return; }
+  [ "$proba" = 1 ] && { z "ПРОБА: сообщил бы: $2"; return; }
+  curl -s -m 20 "https://api.telegram.org/bot$t/sendMessage" --data-urlencode "chat_id=$VLADELEC" --data-urlencode "text=$2" >/dev/null ||
+    z "Telegram не принял сообщение: $2"
+}
+nablyudat() {  # ждать конца свода во вкладке: 0 — закончен, 1 — окно выбора, 2 — час прошёл
+  local p=$1 tikho=0 nachalo; nachalo=$(date +%s); sleep 60
+  while [ $(( $(date +%s) - nachalo )) -lt 3600 ]; do
+    vybor "$p" && return 1
+    if zanyat "$p"; then tikho=0; else tikho=$((tikho + 1)); fi
+    [ "$tikho" -ge 3 ] && return 0
+    sleep 30
+  done
+  return 2
+}
+
+proekty=()
+for d in /home/pakar/igor/* "$HOME"/projects/*; do
+  [ -f "$d/.claude/skills/memory-check/SKILL.md" ] || continue
+  [ "$mashina" = pakardev ] || [[ "$d" == "$HOME"/projects/* ]] || mountpoint -q "$d" || continue
+  proekty+=("$d")
+done
+z "старт на $mashina: проектов с /memory-check — ${#proekty[@]}"
+krome=$(cat "$HOME"/.local/state/claude-strazh/*.sessiya "$sost/svoi-sessii" 2>/dev/null | tr -s '\n' ',')
+sboi=()
+for papka in "${proekty[@]}"; do
+  proekt=$(basename "$papka")
+  s=$(cat "$sost/$proekt.s" 2>/dev/null || echo $(( $(date +%s) - 3 * 86400 )))   # первый раз — за трое суток
+  echo "$s" > "$sost/$proekt.s"
+  # вкладка бота этого проекта на машине
+  # вкладка бота: окно tg-* общей сессии (common, pakardev, router) или своя сессия tg-* (algor); цель — как в celi стража
+  read -r pane okno < <(tmux list-panes -a -F '#{pane_id} #{session_name} #{window_name} #{pane_current_path}' 2>/dev/null |
+    awk -v p="$papka" '$4 == p && $3 ~ /^tg-/ {print $1, $2":"$3; exit} $4 == p && $2 ~ /^tg-/ {print $1, $2; exit}')
+  vedushchiy_rabotal=0
+  if [ -n "$pane" ]; then
+    sid=$(cat "$HOME/.local/state/claude-strazh/$okno.sessiya" 2>/dev/null)
+    [ -n "$sid" ] && f=$(ls "$HOME"/.claude/projects/*/"$sid".jsonl 2>/dev/null | head -1) && [ -n "$f" ] && [ "$(stat -c %Y "$f")" -gt "$s" ] && vedushchiy_rabotal=1
+  fi
+  st="$sost/$proekt-stenogramma.md"
+  stenogramma "$papka" "$s" --krome "$krome" --maks 150 > "$st" 2>/dev/null || : > "$st"
+  bloknot=$(sed -n '/SCRATCH START/,$p' "$papka/.memory_bank/_intake/session-scratch.md" 2>/dev/null | grep -cE '^- ' )
+  [ "$bloknot" -le 1 ] && bloknot=0   # одна строка «свод выполнен» — пусто
+  if [ ! -s "$st" ] && [ "$vedushchiy_rabotal" = 0 ] && [ "$bloknot" = 0 ]; then z "$proekt: работы с прошлого свода нет — пропуск"; continue; fi
+  z "$proekt: стенограмма $(grep -c '^## Сессия' "$st") сесс., бот ${pane:-нет}$([ "$vedushchiy_rabotal" = 1 ] && echo ' (работал)'), блокнот $bloknot стр."
+  [ "$proba" = 1 ] && continue
+  if [ -n "$pane" ]; then
+    gotov=0
+    while [ "$(date +%s)" -lt "$srok" ]; do
+      if ! zanyat "$pane" && ! vybor "$pane"; then sleep 60; ! zanyat "$pane" && ! vybor "$pane" && { gotov=1; break; }; fi
+      sleep 120
+    done
+    if [ "$gotov" = 0 ]; then
+      vybor "$pane" && sboi+=("$proekt: бот ждёт в окне выбора (лимит или разрешение) — свод не запущен") ||
+        sboi+=("$proekt: бот был занят до $DO_CHASA — свод не запущен")
+      continue
+    fi
+    zamok_vzyat "$proekt" || continue
+    otvet=$(TMUX_PANE=$pane PAMYAT_OTKUDA="ночной свод памяти pamyat-noch" PAMYAT_TIHO=1 pamyat-svesti); z "$proekt: $otvet"
+    case "$otvet" in Запустил*|*очередь*) ;; *) sboi+=("$proekt: $otvet"); echo "$s" > "$sost/$proekt.s"; otpustit "$proekt"; continue ;; esac
+    nablyudat "$pane"; k=$?
+    [ "$k" = 0 ] || echo "$s" > "$sost/$proekt.s"   # не досвёл — следующий раз с того же места
+    [ "$k" = 1 ] && sboi+=("$proekt: свод встал в окне выбора (лимит или разрешение)")
+    [ "$k" = 2 ] && sboi+=("$proekt: свод идёт дольше часа")
+    [ "$k" = 0 ] && z "$proekt: свод ботом закончен"
+  else
+    zamok_vzyat "$proekt" || continue
+    s_novoe=$(date +%s)
+    prompt="Ночной свод памяти (pamyat-noch на $mashina, правило владельца 17.11.2026). Запусти навык memory-check (Skill memory-check) для этого проекта и доведи аудит до «чисто» (что не чистится — в отчёт)."
+    [ -s "$st" ] && prompt+=" Твоя сессия пустая: вместо доскана своего диалога прочитай стенограмму сессий проекта на этой машине с $(TZ=Europe/London date -d @"$s" '+%-d.%m %H:%M') — $st (слова владельца и ответы, без вывода инструментов) — и перенеси в память значимое, чего там нет."
+    prompt+=" Работаешь без человека: вопросов не задавай (что требует решения владельца — в open-questions.md или блокнот), git commit и push не делай, кода проекта не меняй — только файлы памяти. Последней строкой ответа: «ИТОГ: ок» или «ИТОГ: сбой — <причина в 5–10 слов>»."
+    otv=$(cd "$papka" && timeout 3600 claude -p "$prompt" --model claude-opus-5-5 --effort high --permission-mode auto \
+          --settings '{"enabledPlugins":{"telegram@claude-plugins-official":false}}' --output-format json 2>&1); k=$?
+    sid=$(jq -r '.session_id // empty' <<<"$otv" 2>/dev/null); [ -n "$sid" ] && echo "$sid" >> "$sost/svoi-sessii"
+    itog=$(jq -r '.result // empty' <<<"$otv" 2>/dev/null | grep -oE 'ИТОГ: .*' | tail -1)
+    if [ "$k" = 0 ] && [ "$(jq -r '.is_error' <<<"$otv" 2>/dev/null)" = false ] && [[ "$itog" == "ИТОГ: ок"* ]]; then
+      echo "$s_novoe" > "$sost/$proekt.s"; z "$proekt: свод без окна закончен ($itog)"
+    else
+      prichina=${itog#ИТОГ: }; [ -n "$prichina" ] || prichina=$(jq -r '.result // empty' <<<"$otv" 2>/dev/null | tail -c 150)
+      [ -n "$prichina" ] || prichina="claude -p код $k: $(tail -c 150 <<<"$otv")"
+      sboi+=("$proekt: $prichina")
+    fi
+  fi
+  otpustit "$proekt"
+done
+python3 - <<'EOF' 2>/dev/null   # плагин Telegram без токена мог закэшировать сбой — снять (как start-tg)
+import json, os
+p = os.path.expanduser('~/.claude/mcp-needs-auth-cache.json')
+try: d = json.load(open(p))
+except Exception: raise SystemExit
+if d.pop('plugin:telegram:telegram', None) is not None: json.dump(d, open(p, 'w'))
+EOF
+if [ "${#sboi[@]}" -gt 0 ]; then
+  for x in "${sboi[@]}"; do z "СБОЙ $x"; done
+  pervyi="${sboi[0]%%:*}"
+  soobschit "$pervyi" "❗ Ночной свод памяти на $mashina — сбой:
+$(printf '• %s\n' "${sboi[@]}")"
+fi
+z "конец на $mashina, сбоев ${#sboi[@]}"

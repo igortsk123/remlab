@@ -14,6 +14,7 @@
 | `obhod-shablon` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:49 | шаблон обхода: числа конвейеров, Salad, рабочие |
 | `obhod-problema` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:33 | прогнозы задач, журнал `problemy.jsonl` |
 | `limity-plan-chas` | pakardev `~/.local/bin/`, таймер `limity-plan.timer` (ЧЧ:02) | 29.11 15:23 | тревоги счёта лимитов (`limity_plan.py --trevoga`) — в окно директора |
+| `pamyat-noch` | pakardev `~/.local/bin/` (источник; algor — копия), таймер `pamyat-noch.timer` | 17.11 14:21 | ночной свод памяти проектов машины |
 | `sbor-storozh` | pakardev `~/.local/bin/`, таймер `sbor-storozh.timer` (5 мин) | 30.11 12:31 | сторож сбора объявлений — в окно директора |
 
 Отличаются от живых (ставит директор после приёмки): `limity-plan-chas` и `sbor-storozh` — адресат тревог по `kto.py` через
