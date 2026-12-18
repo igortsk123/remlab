@@ -238,6 +238,7 @@ def test_remote_live_stops_at_day_cap_gate_before_any_upload(plans, tmp_path, mo
 def test_gate_goes_through_shared_vorota(monkeypatch):
     sys_path = list(sys.path)
     try:
+        sys.path.insert(0, str(Path(te.__file__).resolve().parents[1] / "floorplan"))   # как в te.gate: модуль ворот лежит в tools/floorplan
         import potolok_proverka as pp
         monkeypatch.setattr(pp, "vorota", lambda batch, **kw: (batch, kw))
         assert te.gate(7, True) == (7, {"bez_proverki": True, "who": "trial_e2e"})
