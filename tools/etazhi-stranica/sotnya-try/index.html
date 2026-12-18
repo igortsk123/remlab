@@ -19,6 +19,9 @@
   #spisok { max-width: 1120px; margin: 0 auto; padding: 20px 24px calc(20px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
   #spisok figure { display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
   #spisok figcaption { font-weight: 700; font-size: 17px; }
+  #spisok img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: contain; background: #f4f1ee; border-radius: 9px; }
+  #spisok img[hidden] { display: none; }
+  #spisok p { color: var(--gr); font-size: 14px; white-space: pre-line; }
   #spisok a { display: block; height: 44px; border-radius: 9px; font-weight: 600; font-size: 15px; text-align: center; line-height: 42px; margin-top: 8px; border: 1px solid var(--t); background: var(--t); color: #fff; text-decoration: none; }
   @media (max-width: 600px) { #spisok { padding: 10px; grid-template-columns: 1fr; gap: 10px; } }
 </style>
@@ -38,15 +41,35 @@
 
   function nomer(id) { var m = /(\d+)\s*$/.exec(id); return m ? String(parseInt(m[1], 10)) : id; }
 
+  // «64,5 м²» и строкой ниже «3 комнаты · 9 помещений» — из плана листа (apartment_rooms задания): комнаты = гостиная + спальни, помещения = все, что в туре; чего нет в списке, того в подписи нет
+  function slovo(n, a, b, c) { var m = n % 100, d = n % 10; return n + " " + (m > 10 && m < 15 ? c : d === 1 ? a : d > 1 && d < 5 ? b : c); }
+  function podpis(x) {
+    var p = [], s = [];
+    if (x.m2 > 0) s.push(String(x.m2).replace(".", ",") + " м²");
+    if (x.rooms > 0) p.push(slovo(x.rooms, "комната", "комнаты", "комнат"));
+    if (x.spaces > 0) p.push(slovo(x.spaces, "помещение", "помещения", "помещений"));
+    if (p.length) s.push(p.join(" · "));
+    return s.join("\n");
+  }
+
   function risovat(listy) {
     zhdi.hidden = true;
     pusto.hidden = listy.length > 0;
     kuda.hidden = listy.length === 0;
     kuda.replaceChildren.apply(kuda, listy.map(function (x) {
       var f = document.createElement("figure"), c = document.createElement("figcaption"), a = document.createElement("a");
+      if (x.plan) {
+        var im = document.createElement("img");
+        im.src = x.plan; im.alt = "План листа " + nomer(x.id); im.loading = "lazy";
+        im.onerror = function () { im.hidden = true; };
+        f.appendChild(im);
+      }
       c.textContent = "Лист " + nomer(x.id);
+      f.appendChild(c);
+      var s = podpis(x);
+      if (s) { var p = document.createElement("p"); p.textContent = s; f.appendChild(p); }
       a.href = adres(x); a.target = "_blank"; a.rel = "noopener"; a.textContent = "Смотреть в 3D →";
-      f.appendChild(c); f.appendChild(a);
+      f.appendChild(a);
       return f;
     }));
   }
