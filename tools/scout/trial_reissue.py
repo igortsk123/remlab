@@ -167,6 +167,12 @@ def osi_storozh(base: dict, new: dict, res0: dict, res1: dict) -> tuple[list, li
     return ok, bad
 
 
+def disowned(new: dict, e: dict, o: dict | None) -> bool:
+    """Прежняя «гостиная» без подписи (вид `other`), которую текущий сборщик не угадывает (`no_living`, T-20261110-12): её предметы не переносим
+    и потерей мебели не считаем."""
+    return bool(o) and e['kind'] == 'other' and o.get('kind') == 'other' and 'no_living' in (new['trial'].get('flags') or [])
+
+
 def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_keys: set | None = None) -> tuple[dict, dict]:
     """→ (новые данные страницы, отчёт). Отказ сборщика (план не собрать текущим кодом) — `BundleRefused` наверх: тур остаётся прежним.
     `osi_keys` — (панель, комната) с доклеенными осями стен (`osi_vkleit`): перенесённая ПУСТАЯ комната, у которой кадр сменился на внутренние грани,
@@ -200,7 +206,13 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
         # цель — по виду или по «подбирается» текущего сборщика (гостиная с подписью у комнаты вида `other`); НЕ по прежнему исходу:
         # гостиную без подписи сборщик больше не угадывает (T-20261110-12), и прежний отказ угаданной «гостиной» (FYyX…: ванная без
         # подписи, «гостиная мала») иначе воскресал бы на безымянной комнате
-        target = (e['kind'] in TB.TARGET_KINDS or (o or {}).get('kind') in TB.TARGET_KINDS or e['furniture_state'] == 'pending')
+        # и по ПРЕДМЕТАМ прежней версии, не по виду комнаты (T-20261218-reissue-mebel: фон-мебель кухни/прихожей/детской стояла у комнат
+        # вида вне TARGET_KINDS — перевыпуск собирал их заново «не обставляем» и затирал мебель на 97 листах сотни)
+        had_items = any(v.get('items') for v in old_vars.get(oid, [])) if oid else False
+        if had_items and disowned(new, e, o):
+            had_items = False
+            report.setdefault('disowned', []).append(rid)
+        target = (e['kind'] in TB.TARGET_KINDS or (o or {}).get('kind') in TB.TARGET_KINDS or e['furniture_state'] == 'pending' or had_items)
         if not target:
             continue
         if o is None or o.get('furniture_state') not in TB.ROOM_STATES or o['furniture_state'] == 'pending':
@@ -262,6 +274,17 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     lost = sorted({v['room_id'] for v in variants} - set(new['rooms_geo']))
     if lost:
         raise TB.BundleRefused('parts_mismatch', f'вариант без коробки комнаты: {lost}')
+    # ЗАЩИТА (T-20261218-reissue-mebel): версия, где комнат с мебелью меньше, чем в прежней, не публикуется — отказ с причиной.
+    # Комната, которой больше нет в плане, не в счёт (её мебель уходить может); остальные — сколько было, столько и должно остаться
+    still_there = set(new_keys.values())
+    was = sorted(oid for oid, vs in old_vars.items() if oid in old_keys and old_keys[oid] in still_there and any(v.get('items') for v in vs)
+                 and not any(oid == by_key.get(new_keys.get(d)) for d in report.get('disowned', [])))
+    now = {v['room_id'] for v in variants if v.get('items')}
+    report['mebel_do'], report['mebel_posle'] = len(was), len(now)
+    new_by_key = {k: rid for rid, k in new_keys.items()}
+    lost_furn = [oid for oid in was if new_by_key[old_keys[oid]] not in now]
+    if lost_furn:
+        raise TB.BundleRefused('furniture_lost', f'комнат с мебелью было {len(was)}, стало {len(now)}; пропала мебель у: {", ".join(lost_furn[:8])}')
     with_variant = {v['room_id'] for v in variants}
     for e in new['apartment_rooms']:
         e['contentState'] = 'ready' if e['id'] in with_variant else 'soon'

@@ -108,6 +108,18 @@ def test_batch_publishes_built_and_reports_refusal_and_crash(env, capsys):
     assert [r['status'] for r in rep] == ['published', 'refused', 'failed']
 
 
+def test_every_tour_of_a_pass_lands_in_permanent_journal(env):
+    """T-20261218-reissue-mebel (3): строка на каждый тур прохода — исход и причина — в постоянном журнале (раньше перевыпуск следа не оставлял)."""
+    p, cfg, cmd = env
+    RS.main(['--days', '7'], cfg=cfg, cmd=cmd)
+    rows = [json.loads(x) for x in (cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()]
+    assert [(r['id'], r['status']) for r in rows] == [(A, 'published'), (B, 'refused'), (C, 'failed')]
+    assert rows[0]['from'] == 3 and rows[0]['version'] == 4 and rows[1]['why'] == 'no_core' and all(r['dry'] is False and r['t'] for r in rows)
+    RS.main(['--job', A, '--dry-run'], cfg=cfg, cmd=cmd)
+    last = json.loads((cfg.base / RS.ZHURNAL).read_text(encoding='utf-8').splitlines()[-1])
+    assert last['id'] == A and last['dry'] is True
+
+
 def test_busy_stale_and_dry_run_leave_tour_alone(env, capsys):
     p, cfg, cmd = env
     p.busy.add(A)

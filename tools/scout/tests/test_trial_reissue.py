@@ -315,3 +315,50 @@ def test_glue_with_inner_floor_on_refused_by_guard(monkeypatch):
     with pytest.raises(TB.BundleRefused) as e:
         RI.s_osyami(JOB, res, old, CTX, {'panels': {'p0': {'wallAxes': _axes(SKEW_LIVING, STRAIGHT_BED), 'net': {}}}}, base, rep0)
     assert e.value.code == 'osi_guard' and 'bedroom-1' in str(e.value)
+
+
+def kitchen_furnished(flat=None):
+    """Прежняя версия с фон-мебелью в кухне (вид вне TARGET_KINDS) — как на листах сотни до перевыпуска."""
+    flat, old = old_tour(flat)
+    k = next(r for r in old["apartment_rooms"] if r["id"] == "kitchen-1")
+    k.update(furniture_state="ready", furniture_outcome="furnished", furniture_code=None, furniture_text="x")
+    v = copy.deepcopy(next(x for x in old["variants"] if x["room_id"] == "bedroom-1"))
+    v.update(id="kitchen-1-scandi", room_id="kitchen-1")
+    old["variants"].append(v)
+    old["rooms_geo"]["kitchen-1"] = copy.deepcopy(old["rooms_geo"]["bedroom-1"])
+    return flat, old
+
+
+def test_furniture_carried_by_items_not_by_room_kind():
+    """T-20261218-reissue-mebel (1): мебель комнаты вида вне гостиная/спальня (кухня) переносится — по предметам прежней версии."""
+    flat, old = kitchen_furnished()
+    new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
+    assert "kitchen-1" in rep["kept_furniture"]
+    assert [it["role"] for v in new["variants"] if v["room_id"] == "kitchen-1" for it in v["items"]] == ["кровать"]
+    assert rep["mebel_do"] == 4 and rep["mebel_posle"] == 4
+    e = next(r for r in new["apartment_rooms"] if r["id"] == "kitchen-1")
+    assert e["furniture_state"] == "ready" and e["contentState"] == "ready"
+    hall = next(r for r in new["apartment_rooms"] if r["id"] == "hall-1")
+    assert hall["furniture_state"] == "not_furnished" and "hall-1" not in rep["kept_furniture"]      # без предметов — как раньше
+
+
+def test_refused_when_furnished_rooms_would_be_fewer(monkeypatch):
+    """(2): версия, где комнат с мебелью меньше, чем в прежней, не публикуется — отказ `furniture_lost` с причиной."""
+    flat, old = kitchen_furnished()
+    real = RI._carry_variant
+
+    def lossy(v, oid, rid):
+        out = real(v, oid, rid)
+        return {**out, 'items': []} if oid == 'kitchen-1' else out
+    monkeypatch.setattr(RI, '_carry_variant', lossy)
+    with pytest.raises(TB.BundleRefused) as e:
+        RI.reissue(JOB, flat, old, ctx=CTX)
+    assert e.value.code == "furniture_lost" and "kitchen-1" in e.value.detail and "было 4, стало 3" in e.value.detail
+
+
+def test_room_gone_from_plan_is_not_counted_as_lost():
+    """Комнату убрали из плана — её мебель вправе уйти: защита её не считает."""
+    flat, old = kitchen_furnished()
+    flat["panels"][0]["rooms"] = [r for r in flat["panels"][0]["rooms"] if r["id"] != "k1"]
+    new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
+    assert rep["mebel_do"] == 3 and rep["mebel_posle"] == 3

@@ -58,7 +58,8 @@ READ_MAX = 24 * 1024 * 1024                  # ответ «исходник»: 
 SKIP = ('busy', 'expired', 'not_ready', 'not_found', 'no_bundle')   # пропуски: тур не трогаем, пересборка не сбоила
 WHY = {'hold': 'в списке «держать» (--hold) — не перевыпускаем, пока ведущий не снимет', 'busy': 'идёт пересборка агента', 'expired': 'срок тура вышел', 'not_ready': 'тур ещё не готов', 'not_found': 'тура нет',
        'no_bundle': 'файла версии данных нет на сервере — пересобирать не из чего', 'stale': 'версия сменилась, пока собирали'}
-ROOMS = ('kept_furniture', 'kept_outcome', 'no_source', 'renamed_rooms')
+ROOMS = ('kept_furniture', 'kept_outcome', 'no_source', 'renamed_rooms', 'mebel_do', 'mebel_posle')
+ZHURNAL = 'reissue-zhurnal.jsonl'    # <TRIAL_WORK_DIR>/reissue-zhurnal.jsonl — строка на КАЖДЫЙ тур каждого прохода (T-20261218-reissue-mebel)
 
 # ── ДОКЛЕЙКА ОСЕЙ СТЕН старым турам читателя Этажей (ответ советника 137, план try-kosye-steny-3d-01 § 10, `R-TRY-DOKLEIT-OSI`) ──
 # Тело стен (А3) строится по `wallAxes` панели результата; у туров, собранных до А3, их нет, а перевыпуск лист не читает — включение до них не доходит.
@@ -231,6 +232,20 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     return {**row, 'status': 'skipped' if why in SKIP + ('stale',) else 'failed', 'why': why or f'http {st}'}
 
 
+def zhurnal_add(base: Path, r: dict, dry: bool) -> None:
+    """Строка в постоянный журнал перевыпусков: когда, тур, исход (опубликован/отказ/пропуск/сбой), версии, комнат с мебелью было → стало.
+    Журнал не ломает проход: не записался — молча дальше."""
+    keys = ('id', 'status', 'why', 'detail', 'from', 'version', 'mebel_do', 'mebel_posle', 'kept_furniture', 'sec')
+    row = {'t': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'dry': dry, **{k: r.get(k) for k in keys if r.get(k) is not None}}
+    try:
+        path = base / ZHURNAL
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
 def hold_list(path: str | None) -> set[str]:
     """Файл «держать»: id туров построчно, «*» — все; пустые строки и `#…` — мимо. Нет файла — пусто."""
     if not path:
@@ -269,7 +284,7 @@ def _line(r: dict) -> str:
         ver = f"v{r['from']} → v{r['version']}" + (' (данные те же, обновлена только витрина)' if r.get('repeated') else '')
         kept = ', '.join(r.get('kept_furniture') or []) or '—'
         tail = f"; без источника мебели (отказ с текстом): {', '.join(r['no_source'])}" if r.get('no_source') else ''
-        return f"{r['id']}: опубликован {ver}, {rel}; мебель прежняя в комнатах: {kept}{tail}"
+        return f"{r['id']}: опубликован {ver}, {rel}; мебель прежняя в комнатах: {kept} (с мебелью {r.get('mebel_do', '?')} → {r.get('mebel_posle', '?')}){tail}"
     if s == 'built':
         return f"{r['id']}: собран (без публикации), мебель прежняя в: {', '.join(r.get('kept_furniture') or []) or '—'}" + \
             (' · байты те же' if r.get('same_bytes') else '')
@@ -549,6 +564,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         if '*' in held or jid in held:
             r = {'id': jid, 'status': 'skipped', 'why': 'hold', 'sec': 0}
             rows.append(r)
+            zhurnal_add(cfg.base, r, a.dry_run)
             print(line(r), flush=True)
             continue
         t0 = time.monotonic()
@@ -564,6 +580,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         if r['status'] == 'skipped' and r.get('why') in ('expired', 'not_found'):
             (cfg.base / OSI_DIR / f'{jid}.json').unlink(missing_ok=True)      # тура больше нет — его оси на складе не держим
         rows.append(r)
+        zhurnal_add(cfg.base, r, a.dry_run)
         print(line(r), flush=True)
     (run_dir / 'report.json').write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding='utf-8')
     need = [r['id'] for r in rows if r.get('cards_need')]
