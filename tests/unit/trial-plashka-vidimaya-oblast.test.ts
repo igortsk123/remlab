@@ -49,6 +49,23 @@ describe("плашка внутри видимой части экрана (375�
   });
 });
 
+describe("окно «Вы уверены?» на телефоне 375×667 (T-20261218-udalit-pod-panelyu-2)", () => {
+  const rule = html.split("\n").find((l) => /^body:has\(\.tr-op-modal\)/.test(l)) ?? "";
+  it("пока окно открыто, нижняя панель правки (.tr-ob, .pg-two>.tr-pd) невидима и не ловит касания — кнопки окна не закрыты", () => {
+    expect(rule).toContain("body:has(.tr-op-modal) .tr-ob");
+    expect(rule).toContain("body:has(.tr-op-modal) .pg-two>.tr-pd");
+    expect(rule).toContain("visibility:hidden");
+    expect(rule).toContain("pointer-events:none");
+  });
+  it("окно — на весь экран, коробка по центру (при 667 это y≈243…423); нижняя часть попадает под панель, поэтому панель и скрыта", () => {
+    expect(html).toMatch(/\.tr-op-pop\.tr-op-modal\{position:fixed;inset:0;[^}]*align-items:center;justify-content:center/);
+    const boxTop = VH / 2 - 90, boxBottom = VH / 2 + 90;   // коробка ≈ 180 px: вопрос в 3 строки + кнопки
+    expect(boxTop).toBeGreaterThan(HEAD);
+    const PANEL_TOP = 321;                                  // верх панели в режиме «Вручную» на кадре p7
+    expect(boxBottom).toBeGreaterThan(PANEL_TOP);           // без правила кнопки (y 348–384) уходили под панель
+  });
+});
+
 describe("правило общее для всех плашек правки", () => {
   it("видимая часть берётся из липких шапки и нижней панели (.tr-ob, .tr-pd), а не из innerHeight", () => {
     const va = fnBody("troVisArea");

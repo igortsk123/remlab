@@ -1700,6 +1700,8 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
 .tr-op-pop.tr-op-modal{position:fixed;inset:0;z-index:calc(var(--z-sticky) + 20);display:flex;align-items:center;justify-content:center;padding:16px;border-radius:0;background:rgba(20,16,12,.42);box-shadow:none;transform:none;width:auto;max-width:none;white-space:normal}
 .tr-op-pop.tr-op-modal .tr-op-box{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:min(360px,100%);padding:18px 16px 14px;border-radius:20px;background:var(--surface,#fff);box-shadow:0 8px 32px rgba(0,0,0,.3)}
 .tr-op-pop.tr-op-modal .ask{flex:1 1 100%;padding:0 0 6px;font-size:16px}
+/* окно «Вы уверены?» лежало под нижней панелью правки (375×667, p7): пока оно открыто, панель невидима и не ловит касания; место в вёрстке остаётся */
+body:has(.tr-op-modal) .tr-ob,body:has(.tr-op-modal) .pg-two>.tr-pd{visibility:hidden;pointer-events:none}
 /* ——— КОМПЬЮТЕР ≥ 1024 px — СВОЙ ВИД (T-20261113-20, владелец TG 1572–1575: «на вебе как мобильный, кнопка во всю ширину — нелогично»;
    Codex `_intake/codex/2026-11-13-web-layout-answer.md`). Правило одно на /demo и туры (одна страница); телефон и планшет (< 1024) — без
    изменений. Главная: слева фото комнаты, справа колонка комнат постоянной ширины `--hm-side`; итог «Выбрано / сертификат» и «Отправить
