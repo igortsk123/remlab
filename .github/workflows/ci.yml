@@ -278,6 +278,7 @@ jobs:
   floorplan:
     # floorplan: планы этажей и проба /try (tests/floorplan, tools/floorplan/etazhi)
     runs-on: ubuntu-latest
+    timeout-minutes: 30   # норма 4–6 мин; 18.12 шард 2 завис на 92 % и стоял 2,5 ч, держа пуш (TG 7745) — снимаем сами, без ожидания
     # 5 шардов + хвост (T-20261217-ci-uskorenie, владелец TG 7004/7006/7007/7092/7239): главный pytest делится ПО ФАЙЛАМ на 5 долей, доля — из FLOORPLAN_SHARD (tests/floorplan/conftest.py ←
     # tools/ops/floorplan_shards.py, веса — tools/ops/floorplan-shards.json); шаги после главного pytest (одиночные, ~5 мин) идут ОТДЕЛЬНОЙ частью 6 (`if: matrix.shard == 6`), параллельно долям
     strategy:
