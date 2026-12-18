@@ -4033,6 +4033,30 @@ function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w
   else if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
   else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
+// Щипок на телефоне не выбирает (T-20261218-shchipok-ne-vybor, p7): первый палец уже выбрал комнату/стену под собой, второй палец — это щипок;
+// выбор первого пальца откатывается, а пока пальцы на плане и ещё TPG_AFTER мс после — новые касания плана ничего не выбирают
+const TPG={ids:new Set(), snap:null, until:0, multi:false, t:0}, TPG_AFTER=350, TPG_KEYS=['sel','room','pick','wall','ask','err','popOff'];
+function troTouchDown(e){   // true — нажатие часть щипка, выбор не делаем
+  if(e.pointerType!=='touch')return false;
+  const now=performance.now();
+  if(TPG.ids.size&&now-TPG.t>8000)TPG.ids.clear();
+  if(!TPG.ids.size&&now>TPG.until){TPG.multi=false; TPG.snap=null;}
+  TPG.t=now;
+  if(!TPG.ids.size&&!TPG.multi)TPG.snap=Object.fromEntries(TPG_KEYS.map(k=>[k,TRO[k]]));   // состояние ДО выбора первого пальца
+  TPG.ids.add(e.pointerId);
+  if(TPG.ids.size>=2&&!TPG.multi&&!TRO.drag){
+    TPG.multi=true;
+    const sn=TPG.snap, ch=sn&&TPG_KEYS.some(k=>TRO[k]!==sn[k]);
+    if(ch){TPG_KEYS.forEach(k=>{TRO[k]=sn[k];}); flatPlan();}
+  }
+  return TPG.multi;
+}
+function troTouchUp(e){
+  if(e.pointerType!=='touch')return;
+  TPG.ids.delete(e.pointerId);
+  if(!TPG.ids.size&&TPG.multi)TPG.until=performance.now()+TPG_AFTER;
+}
+document.addEventListener('pointerup',troTouchUp,true); document.addEventListener('pointercancel',troTouchUp,true);
 function troDown(svg,e){
   if(TRO.busy)return;
   TRO.popOff=troPopKey();   // нажал на план — плашка у выбранного исчезает
@@ -7073,7 +7097,7 @@ function flatPlan(){
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);}); svg.addEventListener('pointermove',e=>troNwHover(svg,e));   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); if(troTouchDown(e))return; troDown(svg,e);}); svg.addEventListener('pointermove',e=>troNwHover(svg,e));   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
     troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
