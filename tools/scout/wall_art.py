@@ -45,13 +45,46 @@ def is_art(d: dict, r: dict) -> bool:
     return d.get('strategy') == 'procedural_plane' or base_role(d.get('role')) == r['role']
 
 
+# Поверхность стены отстоит от линии комнаты на 1 см; спинка rot 0 — к южной стене, 90 — к западной, 180 — к северной, 270 — к восточной.
+# Порт `lib/configurator/wall-art-geo.ts:backWall` + проверка `wall-art.ts:supportAgainstWall`; сверка на одних данных — `tests/fixtures/wall-art-back.json`
+WALL_INSET_CM = 1.0
+BACK_WALL = {0: 'south', 90: 'west', 180: 'north', 270: 'east'}
+
+
+def right_angle(rot: float) -> int | None:
+    """Поворот, кратный 90° (допуск 1°), → 0/90/180/270; косо стоящая мебель — None."""
+    rr = ((float(rot) % 360) + 360) % 360
+    k = round(rr / 90) % 4
+    return k * 90 if abs(rr - round(rr / 90) * 90) <= 1 else None
+
+
+def back_wall(room_wd: tuple, it: dict) -> tuple | None:
+    """Стена за спинкой предмета и зазор спинки до неё, см (предмет в координатах комнаты: x, y, rot, глубина `d`); косо — None."""
+    rot = right_angle(it.get('rot') or 0)
+    if rot is None:
+        return None
+    w, d = float(room_wd[0]), float(room_wd[1])
+    wall, half, x, y = BACK_WALL[rot], float(it['d']) / 2, float(it['x']), float(it['y'])
+    gap = {'south': y - half, 'north': d - (y + half), 'west': x - half, 'east': w - (x + half)}[wall]
+    return wall, gap
+
+
+def at_wall(it: dict, room_wd: tuple, r: dict) -> bool:
+    """Опора стоит спинкой к стене (зазор ≤ `back_gap_cm`, не глубже стены) — иначе сцена картину над ней не вешает (диван посреди комнаты)."""
+    back = back_wall(room_wd, it)
+    return bool(back) and -WALL_INSET_CM - 1 <= back[1] <= float(r['back_gap_cm'])
+
+
+def supports(items: list, r: dict, room_wd: tuple | None = None) -> list:
+    """Опоры картины в наборе по порядку правил (кровать → диван → комод), с шириной и высотой. Есть `room_wd` (Ш, Г комнаты) — только те,
+    что стоят спинкой у стены: сцена берёт первую опору с местом, а не первую по роли."""
+    return [it for role in r['supports'] for it in items
+            if base_role(it.get('role')) == role and it.get('w') and it.get('h') and (room_wd is None or at_wall(it, room_wd, r))]
+
+
 def support(items: list, r: dict) -> dict | None:
-    """Опора картины в наборе — первая по порядку правил (кровать → диван → комод), с шириной и высотой."""
-    for role in r['supports']:
-        for it in items:
-            if base_role(it.get('role')) == role and it.get('w') and it.get('h'):
-                return it
-    return None
+    """Первая опора по порядку правил (без проверки стены — сборка витрины `/demo`)."""
+    return next(iter(supports(items, r)), None)
 
 
 def headroom(sup: dict, ceiling: float, r: dict) -> float:
@@ -154,21 +187,22 @@ def pick(cands: list, sup: dict, ceiling: float, r: dict, used: set | None = Non
     return best[1] if best else []
 
 
-def refit(v: dict, ceiling: float, r: dict | None = None) -> list:
+def refit(v: dict, ceiling: float, r: dict | None = None, room_wd: tuple | None = None) -> list:
     """ПОСЛЕ ЛЮБОЙ ПОДМЕНЫ ОПОРЫ (диван, кровать, комод сменили товар — размер другой) картины варианта пересчитываются по тому же условию, что
     `pick`: картины подобраны под ширину прежней опоры, а сцена вешает группу, только если она влезает в коридор доли новой (`wall-art.ts:hangOver`),
     иначе показывает одну первую, остальные — `unplaced`: в цене есть, в 3D нет (z47-068: диван 240 → 175 см, пара 170 см = 97 % вместо ≤ 85 %).
+    Опора — первая по порядку правил, что стоит спинкой у стены (`room_wd` — Ш, Г комнаты; `at_wall`, одно правило с сценой): кровать
+    посреди комнаты картине не опора (спальни тура Bnnl4DNMuVGm7CEmb32fxA: 4 картины в цене, в 3D нет), сцена идёт к следующей опоре.
     Группа подходит — как была; первая одна подходит — остальные убираем; ни одна или опоры нет — убираем все. → имена убранных."""
     r = r or rules()
     arts = [d for d in v.get('decor') or [] if is_art(d, r)]
     if not arts or not enabled(r):
         return []
-    sup = support(v.get('items') or [], r)
     rows = [{'w': (d.get('sku') or {}).get('w'), 'h': (d.get('sku') or {}).get('h')} for d in arts]
-    if sup and all(p['w'] and p['h'] for p in rows):
-        keep = next((n for n in range(len(arts), 0, -1) if fits(rows[:n], sup, ceiling, r)), 0)
-    else:
-        keep = 0
+    keep = 0
+    if all(p['w'] and p['h'] for p in rows):
+        keep = next((n for sup in supports(v.get('items') or [], r, room_wd) for n in range(len(arts), 0, -1)
+                     if fits(rows[:n], sup, ceiling, r)), 0)
     gone = arts[keep:]
     v['decor'] = [d for d in v['decor'] if not any(d is g for g in gone)]
     return [(d.get('sku') or {}).get('name') for d in gone]
@@ -185,6 +219,12 @@ def room_kind(data: dict, v: dict) -> str:
 def ceiling_of(data: dict, v: dict, default: float | None) -> float:
     geo = (data.get('rooms_geo') or {}).get(v.get('room_id') or 'living') or data.get('room') or {}
     return float(geo.get('height_cm') or default or CEILING_CM)
+
+
+def room_wd_of(data: dict, v: dict) -> tuple | None:
+    """Ширина и глубина комнаты варианта, см (коробка сцены — `rooms_geo`, как `ceiling_of`); нет размеров — None (стену не проверяем)."""
+    geo = (data.get('rooms_geo') or {}).get(v.get('room_id') or 'living') or data.get('room') or {}
+    return (float(geo['w']), float(geo['d'])) if geo.get('w') and geo.get('d') else None
 
 
 def decor_row(p: dict, role: str, r: dict) -> dict:

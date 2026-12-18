@@ -4,7 +4,7 @@
 // место считается заново; свободного куска стены нет — картина в составе и цене, но в 3D не висит (`unplaced`).
 // Числа — ОДНО МЕСТО с подбором товара сборкой витрины: `data/flat3d/wall-art.json` (`tools/scout/wall_art.py`).
 
-import type { Apartment, Room } from "@/contracts/apartment";
+import type { Apartment, Placement, Room, WallSide } from "@/contracts/apartment";
 import rulesJson from "@/data/flat3d/wall-art.json";
 import type { ResolvedItem } from "@/lib/configurator/resolve";
 import { alongOf, backWall, onWall, WALL_INSET_CM } from "@/lib/configurator/wall-art-geo";
@@ -28,14 +28,23 @@ export const WALL_ART_RULES: WallArtRules = rulesJson;
 type Spot = { x: number; y: number; rot: number; elev: number };
 
 /**
+ * Опора стоит спинкой у стены (зазор ≤ `back_gap_cm`, не глубже стены) → эта стена, иначе null. ОДНО правило сцены и сборки тура
+ * (порт — `tools/scout/wall_art.py:at_wall`; сверка на одних данных — `tests/fixtures/wall-art-back.json`).
+ */
+export function supportWall(room: Room, p: Placement, r: Pick<WallArtRules, "back_gap_cm">): WallSide | null {
+  const back = backWall(room, p);
+  if (!back || back.gap > r.back_gap_cm || back.gap < -WALL_INSET_CM - 1) return null;
+  return back.wall;
+}
+
+/**
  * Повесить группу картин над опорой: ряд по центру опоры с зазором, низ — над верхом опоры, центры по одной линии. Опора должна
  * стоять спинкой к стене, группа — не шире верха коридора доли; остальное — общее правило места (`wall-art-spot.spanProblem`:
  * край стены, потолок, проёмы, створки, мебель, картины, ТВ). Любая помеха — null.
  */
 function hangOver(room: Room, sup: ResolvedItem, art: ResolvedItem[], blockers: Blocker[], r: WallArtRules): Spot[] | null {
-  const back = backWall(room, sup.placement);
-  if (!back || back.gap > r.back_gap_cm || back.gap < -WALL_INSET_CM - 1) return null;
-  const { wall } = back;
+  const wall = supportWall(room, sup.placement, r);
+  if (!wall) return null;
   const total = art.reduce((s, i) => s + i.placement.wCm, 0) + r.pair_gap_cm * (art.length - 1);
   if (total > sup.placement.wCm * (r.share_range[1] ?? 0.85)) return null;
   const centre = alongOf(room, wall, sup.placement.x, sup.placement.y);

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { fromDemoVariant } from "@/lib/configurator/fromDemo";
 import { defaultConfiguration, resolveScene } from "@/lib/configurator/resolve";
-import { placeWallArt, WALL_ART_RULES } from "@/lib/configurator/wall-art";
+import { placeWallArt, supportWall, WALL_ART_RULES } from "@/lib/configurator/wall-art";
+import { backWall } from "@/lib/configurator/wall-art-geo";
+import type { Placement, Room } from "@/contracts/apartment";
+import back from "@/tests/fixtures/wall-art-back.json";
 import { wallArtWhere } from "@/lib/viewer3d/demo-scene";
 import type { Configuration } from "@/contracts/configurator";
 
@@ -105,4 +108,19 @@ describe("картина над мебелью", () => {
     placeWallArt(r.apartment, sc.items, { ...WALL_ART_RULES, enabled: false });
     expect(sc.items.find((i) => i.titleRu === "Картина 1")!.unplaced).toBe(true);
   });
+});
+
+// z47-068: «опора спинкой у стены» — те же случаи читает Python-порт сборки тура (tests/floorplan/test_fon_wall_art_back.py)
+describe("опора у стены: сцена ↔ сборка тура на одних данных", () => {
+  it("порог зазора — из правил картин, как в фикстуре", () => {
+    expect(WALL_ART_RULES.back_gap_cm).toBe(back.back_gap_cm);
+  });
+  for (const c of back.cases) {
+    it(c.name, () => {
+      const room = { x: 0, y: 0, w: c.room[0], d: c.room[1] } as Room;
+      const p = { x: c.it.x, y: c.it.y, rot: c.it.rot, wCm: 100, dCm: c.it.d, hCm: 80 } as Placement;
+      expect(supportWall(room, p, WALL_ART_RULES)).toBe(c.wall);
+      expect(backWall(room, p)?.gap ?? null).toBe(c.gap);
+    });
+  }
 });

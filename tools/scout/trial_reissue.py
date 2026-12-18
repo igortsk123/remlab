@@ -297,7 +297,8 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     report['goods_from_feeds'] = TB.goods_from_feeds([v for rid in carried for v in carried[rid]], demo, TB._Goods(ctx.get('goods')),
                                                      new['rooms_geo'])
     # подмена товара опоры (диван, кровать, комод — другой размер) делает прежнюю пару картин лишней для новой опоры: пересчёт по условию подбора (z47-068)
-    ref = {v.get('id'): gone for rid in carried for v in carried[rid] for gone in [WA.refit(v, WA.ceiling_of(new, v, None))] if gone}
+    ref = {v.get('id'): gone for rid in carried for v in carried[rid]
+           for gone in [WA.refit(v, WA.ceiling_of(new, v, None), room_wd=WA.room_wd_of(new, v))] if gone}
     if ref:
         report['kartiny_refit'] = ref
     TB.name_items(variants)

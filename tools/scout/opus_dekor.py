@@ -119,17 +119,23 @@ def _kartiny(fetch) -> list:
     return out
 
 
-def kartiny(objs: list, ceil_cm, kand: list, used: set) -> tuple:
+def kartiny(objs: list, ceil_cm, kand: list, used: set, room_wd: tuple | None = None) -> tuple:
     """Картина (одна или пара) над кроватью, диваном или комодом — подбор `/demo` (`wall_art.pick`: доля ширины опоры, высота под потолок).
-    Место в 3D считает сцена от опоры (`wall-art.ts`), строка места не несёт. → ([строки], журнал)."""
+    Опора — стоящая спинкой у стены (`wall_art.at_wall`, одно правило с сценой; `room_wd` — Ш, Г комнаты): кровать посреди комнаты — не опора,
+    берём следующую, иначе картины нет (в цене без места в 3D не бывает). Место в 3D считает сцена (`wall-art.ts`), строка места не несёт.
+    → ([строки], журнал)."""
     import wall_art as WA
     r = WA.rules()
     if not WA.enabled(r) or not kand:
         return [], []
-    sup = WA.support(objs, r)
-    if not sup:
-        return [], ['картина: нет опоры (кровать, диван, комод)']
-    got = WA.pick(kand, sup, float(ceil_cm or WA.CEILING_CM), r, used)
+    sups = WA.supports(objs, r, room_wd)
+    if not sups:
+        return [], ['картина: нет опоры у стены (кровать, диван, комод)' if WA.supports(objs, r) else 'картина: нет опоры (кровать, диван, комод)']
+    got, sup = [], sups[0]
+    for sup in sups:
+        got = WA.pick(kand, sup, float(ceil_cm or WA.CEILING_CM), r, used)
+        if got:
+            break
     if not got:
         return [], [f"картина: нет по размеру над «{WA.base_role(sup.get('role'))}»"]
     used.update(p['sid'] for p in got)
@@ -391,7 +397,7 @@ def dekor_komnaty(room_type: str, objs: list, room_wd: tuple, ceil_cm, centre, k
         rows += rr
         log += why
     if vidy.get(ART_ROLE):
-        rr, why = kartiny(objs, ceil_cm, kand.get(ART_ROLE) or [], art_used)
+        rr, why = kartiny(objs, ceil_cm, kand.get(ART_ROLE) or [], art_used, room_wd)
         rows += rr
         log += why
     return rows, log

@@ -92,8 +92,11 @@ def test_kartina_nad_divanom_i_nad_krovatyu_raznye_v_komnatah(monkeypatch):
     k = [x for x in v['decor'] if x['role'] == 'картина']
     assert len(k) == 1 and k[0]['strategy'] == 'procedural_plane' and k[0]['sku']['w'] == 140 and k[0]['sku']['h'] == 90
     assert k[0]['place'] == {} and k[0]['sku'].get('msid') in (None, '') and st['dekor']['картина'] == 1
-    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})
+    bed_at_wall = {'units': 'm', 'levels': [{'furniture': [{**BEDROOM['levels'][0]['furniture'][0], 'center': [2.5, 1.2]}, *BEDROOM['levels'][0]['furniture'][1:]]}]}
+    v, _ = tur(monkeypatch, 'bedroom', bed_at_wall, CAT_B, {'картина': [art('b1', 100, 70)]})                # изголовье в 20 см от стены — опора
     assert [x['role'] for x in v['decor']] == ['картина']
+    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})                    # изголовье в 50 см — сцена не вешает (z47-068), в цену не берём
+    assert not [x for x in v['decor'] if x['role'] == 'картина']
     v, _ = tur(monkeypatch, 'living', LIVING, CAT_L, {'картина': [art('c1', 30, 20)]})       # не в доле ширины опоры (45–85 %) — не вешаем
     assert not v['decor']
 
