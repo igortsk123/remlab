@@ -629,7 +629,9 @@ jobs:
       - if: matrix.part == 2
         run: python tools/scout/tests/test_frame_black_ceiling.py   # чёрный потолок в кадре — брак сторожа (по самому кадру), ворота публикации не пропускают
       - if: matrix.part == 2
-        run: python tools/scout/tests/test_ceiling_seen.py   # потолок в кадре не чёрный: камерному лучу цвет паспорта (--ceil-seen), свету комнаты не прибавляет (T-20261209-04 п.3; разбор исходника, Blender не нужен)
+        run: python tools/scout/tests/test_frame_background.py   # фон мира в кадре ≥ 0,5 % — брак сторожа, ворота публикации не пропускают (T-20261217-z68-foto-kontur)
+      - if: matrix.part == 2
+        run: python tools/scout/tests/test_ceiling_seen.py  # потолок в кадре не чёрный: камерному лучу цвет паспорта (--ceil-seen), свету комнаты не прибавляет (T-20261209-04 п.3; разбор исходника, Blender не нужен)
       - if: matrix.part == 2
         run: python tools/scout/tests/test_light_metrics.py   # мерка пересвета кадра (T-20261118-08/1)
       - if: matrix.part == 2
