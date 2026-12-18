@@ -63,7 +63,7 @@ test.describe("Z64 · касание телефона", () => {
   test.use({ hasTouch: true, viewport: { width: 900, height: 600 } });
   const gesture = async (page: import("@playwright/test").Page, from: { x: number; y: number }, steps: number, dx: number) => {
     const cdp = await page.context().newCDPSession(page);
-    const tp = (type: string, p?: { x: number; y: number }) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [{ x: p.x, y: p.y, id: 1 }] : [] });
+    const tp = (type: "touchStart" | "touchMove" | "touchEnd", p?: { x: number; y: number }) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [{ x: p.x, y: p.y, id: 1 }] : [] });
     await tp("touchStart", from);
     for (let i = 1; i <= steps; i++) await tp("touchMove", { x: from.x + (dx * i) / steps, y: from.y });
     await tp("touchEnd");
