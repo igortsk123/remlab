@@ -332,3 +332,22 @@ def test_stulya_ne_stavyatsya_v_telo_steny_list4_17_12():
     novye, st = OS.dostavit([stol], STULYA_VKL, ROOM, [], _mk, O._unit, steny)
     assert all(not steny.intersects(OS._rect(tuple(x["c"]), 45, 45, 0).buffer(-1.0)) for x in novye) and st["dobavleno"] >= 1
     assert not any(x["c"][1] > 330 for x in novye)                                  # у стены — ни одного
+
+
+def _photo_ok_tura(monkeypatch, status, flags=()):
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    r1 = room('r1', 'living', name='Гостиная')
+    r1['flags'] = list(flags)
+    res = result(panel('p0', [r1], [WINDOW, DOOR]), status=status)
+    data, _ = O.build(JOB, res, PLAN, catalog={'диван': [prod('1_a', 220, 95, 'm1', h=85.0)]}, ctx=CTX)
+    gost = [e for e in data['apartment_rooms'] if e['kind'] == 'living']
+    assert len(gost) == 1
+    return gost[0]['photo_ok']
+
+
+def test_foto_tura_podtverzhdyonnyj_list_otkryt_a_nepodtverzhdyonnyj_net(monkeypatch):
+    # T-20261218-foto-podtverdite: у тура «мебель по ответу нейросети» признак фото шёл всегда False — у подтверждённого листа «Фото» просило подтвердить планировку
+    assert _photo_ok_tura(monkeypatch, 'area') is False                          # масштаб по общей площади, размеры не подтверждены — просьба «подтвердите»
+    assert _photo_ok_tura(monkeypatch, 'area', [TB.USER_DIMS]) is True           # агент подтвердил планировку — фото можно при любом масштабе
+    assert _photo_ok_tura(monkeypatch, 'verified') is True                       # масштаб сверен — как у обычного тура
+    assert _photo_ok_tura(monkeypatch, 'verified', [TB.APPROX_CONSENT]) is False  # «обставлена как есть» по согласию агента — фото нет, как у обычного тура

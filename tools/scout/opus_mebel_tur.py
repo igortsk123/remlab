@@ -587,7 +587,10 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             if decor_rows:
                 v['decor'] = [TB._decor_item({**r, 'colour_en': TB.colour_en(r.get('name'), r['role'])}, goods) for r in decor_rows]
             variants.append(v)
-            entry.update(TB._outcome('ready'), contentState='ready', photo_ok=False)
+            # доверие к размерам — общее правило страницы и сервера (`TB.photo_ok`): подтверждённая планировка (user_dims) открывает фото, неподтверждённая — нет;
+            # раньше тут стояло False всем — у подтверждённого листа сотни «Фото» просило подтвердить планировку (T-20261218-foto-podtverdite)
+            consent = entry.get('approx_consent') is True or TB.APPROX_CONSENT in (room.get('flags') or [])
+            entry.update(TB._outcome('ready'), contentState='ready', photo_ok=TB.photo_ok(result, room, entry['kind'], 'ready', consent))
             entry.pop('approx_consent', None)
             stats['rooms'] += 1
     if not variants and not kvne:
