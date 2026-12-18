@@ -202,6 +202,116 @@ def runs_ids_last_day(base, now: float | None = None) -> set:
     return ids
 
 
+def day_cap(env=os.environ) -> int:
+    """Действующий суточный потолок прогонов: `TRIAL_ETAZHI_DAY_CAP` процесса (drop-in `day-cap.conf` — после перезапуска воркера), иначе DAY_CAP_DEFAULT."""
+    try:
+        return int(env.get('TRIAL_ETAZHI_DAY_CAP', DAY_CAP_DEFAULT))
+    except ValueError:
+        return DAY_CAP_DEFAULT
+
+
+def runs_times_last_day(base, now: float | None = None) -> list:
+    """Времена записанных прогонов за 24 ч, по возрастанию."""
+    now = time.time() if now is None else now
+    ts = []
+    try:
+        for ln in open(runs_file(base), encoding='utf-8'):
+            try:
+                t = float(json.loads(ln).get('t', 0))
+                if now - t < 86400:
+                    ts.append(t)
+            except (ValueError, TypeError, AttributeError):
+                continue
+    except OSError:
+        pass
+    return sorted(ts)
+
+
+def cap_status(base, env=os.environ, now: float | None = None, pending=()) -> dict:
+    """Состояние суточного потолка: {cap, used, left, free_at}. `used` — записанные за 24 ч + ещё не записанные из `pending` (как в `queue_busy`);
+    `left` = cap − used (может быть < 0); `free_at` — время (epoch), когда освободится место, если потолок упёрт: прогон, чей срок в 24 ч истекает
+    первым из тех, что держат потолок. Если упор целиком из незаписанных заданий в пути — None (время неизвестно)."""
+    now = time.time() if now is None else now
+    cap = day_cap(env)
+    ts = runs_times_last_day(base, now)
+    wait = {str(p) for p in pending}
+    if wait:
+        wait -= runs_ids_last_day(base, now)
+    used = len(ts) + len(wait)
+    free_at = None
+    if used >= cap:
+        i = used - cap
+        if i < len(ts):
+            free_at = ts[i] + 86400
+    return {'cap': cap, 'used': used, 'left': cap - used, 'free_at': free_at, 'in_flight': len(wait)}
+
+
+def free_at_text(free_at: float | None) -> str:
+    """Для причины паузы: « — освободится в ЧЧ:ММ UTC; свободно с 2026-12-18T08:12:00Z» (сайт берёт вторую часть) или пусто."""
+    if free_at is None:
+        return ''
+    g = time.gmtime(free_at)
+    return f' — освободится в {time.strftime("%H:%M", g)} UTC; свободно с {time.strftime("%Y-%m-%dT%H:%M:%SZ", g)}'
+
+
+POTOLOK_FILE = 'etazhi-potolok.json'
+POTOLOK_ALARM_PCT = 90                                       # тревога директору при потолке ≥ 90 % действующего (владелец TG 7431/7433)
+
+
+def potolok_file(base) -> Path:
+    return Path(base) / POTOLOK_FILE
+
+
+def write_potolok(base, env=os.environ, now: float | None = None, pending=()) -> dict:
+    """Статус потолка для страницы сотни/сторожей: `<base>/etazhi-potolok.json` {t, cap, used, left, free_at (ISO UTC или null), in_flight}; пишет воркер, потолок — ДЕЙСТВУЮЩИЙ (его env).
+    Запись атомарная (временный файл → rename): читатель не увидит половину. Возвращает словарь статуса (free_at — epoch)."""
+    now = time.time() if now is None else now
+    st = cap_status(base, env, now, pending)
+    out = {**st, 't': now, 'free_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(st['free_at'])) if st['free_at'] else None}
+    Path(base).mkdir(parents=True, exist_ok=True)
+    tmp = potolok_file(base).with_suffix('.tmp')
+    tmp.write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
+    os.replace(tmp, potolok_file(base))
+    return st
+
+
+def read_potolok(base, now: float | None = None, max_age_s: float = 300) -> dict | None:
+    """Свежий статус воркера или None (нет файла / старше max_age_s / не разобран — воркер не пишет, потолок неизвестен)."""
+    now = time.time() if now is None else now
+    try:
+        d = json.loads(potolok_file(base).read_text(encoding='utf-8'))
+        if now - float(d['t']) > max_age_s:
+            return None
+        return {k: d[k] for k in ('cap', 'used', 'left')} | {'free_at': d.get('free_at'), 't': float(d['t'])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def trevoga_file(env=os.environ) -> Path:
+    return Path(env.get('TRIAL_TREVOGA_FILE') or Path.home() / 'remlab-logs' / 'trevogi-direktora.log')
+
+
+def potolok_trevoga(st: dict, armed: bool, env=os.environ, now: float | None = None) -> tuple[bool, str | None]:
+    """Сторож потолка: ≥ POTOLOK_ALARM_PCT % действующего потолка → ОДНА строка тревоги в журнал директора (`trevoga_file`) за переход через порог; опустился ниже —
+    сторож взводится снова. → (взведён ли сторож дальше, строка или None). `armed` — можно слать тревогу."""
+    pct = 100.0 * st['used'] / st['cap'] if st['cap'] > 0 else 100.0
+    if pct < POTOLOK_ALARM_PCT:
+        return True, None
+    if not armed:
+        return False, None
+    now = time.time() if now is None else now
+    line = (f'[{time.strftime("%Y-%m-%d %H:%M", time.gmtime(now))} UTC] ТРЕВОГА /try: суточный потолок прогонов {st["used"]} из {st["cap"]} ({pct:.0f} %)'
+            + (f', освободится в {time.strftime("%H:%M", time.gmtime(st["free_at"]))} UTC' if st.get('free_at') else '') + '; упрёмся — новые задания встанут «очередь занята»')
+    try:
+        f = trevoga_file(env)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, 'a', encoding='utf-8') as fh:
+            fh.write(line + '\n')
+    except OSError:
+        pass
+    return False, line
+
+
 def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
     """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним).
     По умолчанию — ЛУЧШАЯ из учёток по запасу (`uchetki.best_numbers`, список — rules/uchetki.json): ворота смотрят на ту же учётку, что выберет вызов, а не на отдельную логику
@@ -241,17 +351,10 @@ def queue_busy(base, env=os.environ, now: float | None = None, numbers=limit_num
     при голой проверке «записано < потолка» все прошли бы мимо потолка (проверка-потом-запись). Ещё не записанные из них считаются как уже сделанные. Сама запись — одна строка
     в режиме добавления (`record_run`): параллельные записи строк не теряют."""
     now = time.time() if now is None else now
-    try:
-        cap = int(env.get('TRIAL_ETAZHI_DAY_CAP', DAY_CAP_DEFAULT))
-    except ValueError:
-        cap = DAY_CAP_DEFAULT
-    n = runs_last_day(base, now)
-    wait = {str(p) for p in pending}
-    if wait:
-        wait -= runs_ids_last_day(base, now)
-        n += len(wait)
+    st = cap_status(base, env, now, pending)
+    n, cap, wait = st['used'], st['cap'], st['in_flight']
     if n >= cap:
-        return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {len(wait)})' if wait else '')
+        return f'потолок прогонов за сутки: {n} из {cap}' + (f' (в пути, ещё не записаны: {wait})' if wait else '') + free_at_text(st['free_at'])
     import api_opus
     if api_opus.put(env) == 'api':        # чтение по API (рубильник): окна подписки ни при чём, остаётся суточный потолок прогонов
         return None
@@ -3621,13 +3724,6 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     with zamer(ctx, 'imena'):
         nomera_v_result(ctx, res, plan_do_pravok, col['fit'])   # план до правок человека, если они есть
         dk_v_result(ctx, res, plan_do_pravok, col['fit'])      # ДК — своим вызовом, не зависит от номеров комнат (совет 115 § ❗)
-    # спальни для мебели — СРАЗУ в первом результате, тем же правилом, что при «Подтвердить» (`etazhi_edit.spalni`, rules/etazhi-spalni.json):
-    # иначе до подтверждения «Комната N» (kind other) в туре — «Эту комнату не обставляем», хотя таблица и правило зовут её спальней
-    # (дефект на живом 29.11, лист без надписей: 11,4 и 13,3 м²); теперь спальня до подтверждения — как гостиная: «ждёт проверки размера»
-    import etazhi_edit
-    got = etazhi_edit.spalni(res)
-    if got:
-        log('спальни для мебели в первом результате: ' + ', '.join(f'{i} «{nm}» {a} м²' for _p, i, nm, a in got))
     return res
 
 

@@ -30,29 +30,12 @@ def footprint(w, d, rot):
     return (round(abs(w * math.cos(a)) + abs(d * math.sin(a))), round(abs(w * math.sin(a)) + abs(d * math.cos(a))))
 
 
-def test_spinka_k_blizhnej_stene_bez_rotation():
-    rot, w, d = O.facing(item('диван', (250, 355), 220, 90), [], ROOM, CFG)       # у нижней стены
-    assert front(rot) == (0, -1) and (w, d) == (220, 90)
-    rot, w, d = O.facing(item('диван', (250, 45), 220, 90), [], ROOM, CFG)        # у верхней
-    assert front(rot) == (0, 1)
-
-
-def test_rotation_90_zadayot_pryamougolnik_a_storonu_stena():
-    for x, kuda in ((45, (1, 0)), (455, (-1, 0))):                                # при 90 стена бывает с обеих сторон
-        rot, w, d = O.facing(item('диван', (x, 200), 220, 90, 90.0), [], ROOM, CFG)
-        assert front(rot) == kuda and footprint(w, d, rot) == (90, 220)
-
-
-def test_rotation_180_i_270_zadayut_storonu():
-    for r, kuda in ((180.0, (0, -1)), (270.0, (-1, 0))):
-        rot, w, d = O.facing(item('диван', (60, 60), 220, 90, r), [], ROOM, CFG)  # стена ближе с другой стороны — слово ответа важнее
-        assert rot == r and front(rot) == kuda and (w, d) == (220, 90)
-
-
-def test_stul_licom_k_stolu():
-    stol = item('стол обеденный', (250, 200), 140, 80)
-    rot, _w, _d = O.facing(item('стул', (250, 130), 45, 45, 180.0), [stol], ROOM, CFG)
-    assert front(rot) == (0, 1)
+def test_povorot_tolko_ot_nejroseti_kodom_ne_menyaetsya():
+    """Владелец 17.12 (TG 7423, ❓110): поворот — как в ответе нейросети (нет — 0); ни стена, ни стол его не меняют."""
+    for it in (item('диван', (250, 355), 220, 90), item('диван', (250, 45), 220, 90), item('диван', (45, 200), 220, 90, 90.0),
+               item('диван', (60, 60), 220, 90, 180.0), item('стул', (250, 130), 45, 45, 180.0), item('стул', (250, 130), 45, 45)):
+        assert O.lico(it) == (it['rot'], it['w'], it['d'])
+    assert not hasattr(O, 'facing') and not hasattr(O, 'wall_gap')
 
 
 def prod(sid, w, d, msid=None, role='диван', h=80.0):
@@ -128,7 +111,7 @@ def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     cat = {'диван': [prod('1_a', 220, 95, 'm1', h=85.0)]}
     data, st = O.build(JOB, res, PLAN, catalog=cat, ctx=CTX)
     assert (st['items'], st['mesh'], st['box'], st['bez_rotation'], st['vne_komnat']) == (3, 1, 2, 1, 0)
-    assert st['storona_nasha'] == 2 and st['sverka']['v_otvete'] == 3 == st['sverka']['razobrano']
+    assert st['sverka']['v_otvete'] == 3 == st['sverka']['razobrano']
     plan2d = {x['type']: x for x in data['trial']['panels'][0]['furniture']}
     assert data['trial']['mebel_znachki'] is True
     for f in PLAN['levels'][0]['furniture']:                                      # место и пятно на полу — как в ответе
@@ -170,6 +153,19 @@ def test_kovyor_plosko_tochnogo_razmera_kataloga(monkeypatch):
     assert st["ploskie_otlichie"] == [0.067]          # 200×140 против 210×150 (больший перекос — по короткой стороне): ближайший ковёр, отличие считаем
 
 
+def test_kovyor_plitka_goods_ne_na_prode_beryom_foto_kataloga(monkeypatch):
+    # z47-040: плитка ковра из goods лежит локально, но не на проде (чёрная плоскость в 3D) — ставим опубликованное фото каталога
+    import opus_dekor as ODK
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    monkeypatch.setattr(ODK, "na_prode", lambda img: img != "img/00000000000000de.jpg")
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "ковёр", "room": "r1", "center": [2.5, 2.0], "size": [1.5, 2.1], "rotation": 90}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    cat = {"ковёр": [{**prod("1_a", 210, 150, role="ковёр", h=1.0), "foto": "img/00000000000000ae.jpg"}]}
+    ctx = {**CTX, "goods": lambda sid, role: {"name": "Ковёр", "price": 100, "img": "img/00000000000000de.jpg", "_imgs": []}}
+    data, _ = O.build(JOB, res, plan, catalog=cat, ctx=ctx)
+    assert data["variants"][0]["items"][0]["sku"]["img"] == "img/00000000000000ae.jpg"
+
+
 def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
     # комната с уступом: полоска x<97 есть только при y от 272 до 478, камера (23, 483) — в стене под уступом
     poly = [[97, 0], [408, 0], [408, 597], [97, 597], [97, 478], [0, 478], [0, 272], [97, 272]]
@@ -184,12 +180,15 @@ def test_kamera_iz_steny_vozvraschaetsya_v_komnatu():
 import opus_stulya as OS  # noqa: E402
 
 
+STULYA_VKL = {**CFG['stulya_k_stolu'], 'enabled': 1}      # модуль рабочий, но в живых правилах выключен (17.12): тесты — с включённым
+
+
 def _mk(tip, c, w, d):
     return {'type': tip, 'c': [c[0], c[1]], 'w': w, 'd': d, 'rot': 0.0, 'rot_est': False, 'h': 90.0, 'ru': tip, 'en': 'chair'}
 
 
 def _go(here, cfg=None, zones=(), poly=ROOM):
-    return OS.dostavit(here, cfg or CFG['stulya_k_stolu'], poly, list(zones), _mk, O._unit)
+    return OS.dostavit(here, cfg or STULYA_VKL, poly, list(zones), _mk, O._unit)
 
 
 def test_stulya_pryamougolnyj_stol_po_dva_s_dlinnoj_storony():
@@ -263,7 +262,18 @@ def test_bez_modeli_stavim_tolko_vidy_kotorye_risuem_kodom(monkeypatch):
     assert not {x['type'] for x in data['trial']['panels'][0].get('furniture', [])} & {'диван', 'кровать', 'шкаф'}
 
 
+def test_stulya_v_zhivyh_pravilah_vyklyucheny_17_12(monkeypatch):
+    """Владелец 17.12 (TG 7395): стулья к столу кодом на /try не ставятся — только то, что дала нейросеть."""
+    assert CFG["stulya_k_stolu"]["enabled"] == 0
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    data, st = O.build(JOB, res, plan, catalog={"стул": [prod("s_1", 45, 50, "ms", role="стул", h=85.0)]}, ctx=CTX)
+    assert st["stulya"]["dobavleno"] == 0 and st["items"] == 1
+
+
 def test_stulya_v_ture_pomecheny_i_sverka_ne_lomaetsya(monkeypatch):
+    monkeypatch.setattr(O, "rules", lambda: {**CFG, "stulya_k_stolu": STULYA_VKL})
     monkeypatch.setattr(TB, "scene_live", lambda skus: {})
     plan = {"units": "m", "levels": [{"furniture": [{"id": "f1", "type": "стол обеденный", "room": "r1", "center": [2.5, 2.0], "size": [1.4, 0.8], "rotation": 0}]}]}
     res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
@@ -310,3 +320,15 @@ def test_tur_rezhima_2_otdaet_lenty_zamen_kak_pokaz(monkeypatch):
     assert all(DF.has_goods(r) for r in feed if r.get("src") == "pool")
     assert data["sofa_feed"] == data["feeds"].get("диван", []) and st["feeds"] == {k: len(x) for k, x in data["feeds"].items()}
     assert "slot_band_cm" in data["rules"]
+
+
+def test_stulya_ne_stavyatsya_v_telo_steny_list4_17_12():
+    """Лист 4 владельца (z47-017, 17.12): контур комнаты идёт по оси фасада 0,4 м (y=400), внутренняя грань y=380 — стул 45 см у южной стороны стола заходил в стену на 15 см."""
+    stol = item("стол обеденный", (250, 310), 80, 70)
+    steny = OS.wall_solid([{"z0": 0.0, "z1": 260.0, "polys": [{"outer": [[0, 380], [500, 380], [500, 420], [0, 420]], "holes": []}]},
+                           {"z0": 210.0, "z1": 260.0, "polys": [{"outer": [[0, 300], [10, 300], [10, 310], [0, 310]], "holes": []}]}])
+    novye, _ = OS.dostavit([stol], STULYA_VKL, ROOM, [], _mk, O._unit)
+    assert any(abs(x["c"][1] - 372.5) < 1 for x in novye)                          # без тела стен — прежнее поведение: стул «влез» по оси
+    novye, st = OS.dostavit([stol], STULYA_VKL, ROOM, [], _mk, O._unit, steny)
+    assert all(not steny.intersects(OS._rect(tuple(x["c"]), 45, 45, 0).buffer(-1.0)) for x in novye) and st["dobavleno"] >= 1
+    assert not any(x["c"][1] > 330 for x in novye)                                  # у стены — ни одного

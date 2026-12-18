@@ -2064,7 +2064,7 @@ const TR_NOGOODS=()=>TRIAL()&&!D.trial.goods;
 // not_furnished; прочие коды причин — отказ или «не обставляется» по таблице), нет его — `furniture_state` (ready / pending / refused /
 // not_furnished). Прежние слова сборщика (partial/none/failed, `furniture_code`) читаются так же — данные и страница вливаются порознь
 const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pending:'pending',no_products:'no_products',refused:'no_products',failed:'no_products',
-  not_readable:'not_readable',no_entry:'not_readable',scale_unverified:'no_products',no_window:'no_products',   // нет входа — текст свой (T-11)
+  not_readable:'not_readable',no_entry:'not_readable',scale_unverified:'no_products',no_window:'no_products',opus_empty:'no_products',   // нет входа — текст свой (T-11)
   no_space:'no_space',no_space_walkthrough:'no_space',   // товары были, места под диван и ТВ нет (T-20261110-09) — не «нет товаров»
   not_furnished:'not_furnished',none:'not_furnished',largest_living_only:'not_furnished',room_kind_not_furnished:'not_furnished',one_living_furnished:'not_furnished',
   size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
@@ -2072,7 +2072,7 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
 // ОТКАЗЫ МЕБЕЛИ — один список кодов (`apartment_rooms[].furniture_outcome`/`furniture_code`, `trial.furniture_outcome.refused[]`; не отказ: pending / size_unverified / not_furnished);
 // по нему строка «Мебель не получилось расставить» (`trPlanFurnFail`), тексты причин — `refusalShort` ниже
-const TR_REFUSED=/^(no_products|no_space|no_space_walkthrough|not_readable|no_entry|scale_unverified|no_window|failed)$/;
+const TR_REFUSED=/^(no_products|no_space|no_space_walkthrough|not_readable|no_entry|scale_unverified|no_window|failed|opus_empty)$/;
 const trRoom=id=>TRIAL()?(D.apartment_rooms||[]).find(x=>x&&x.id===id):undefined;
 // БАЛКОН, ЛОДЖИЯ, ТЕРРАСА (T-20261111-20/2, владелец TG 1624: «все элементы, как на плане»): уличное помещение (`apartment_rooms[].outdoor`,
 // сборщик `trial_bundle.py`) — на плане тонкой обводкой ограждения без стен дома и без строки состояния (`flatPlan`), в 3D — плитой с
@@ -2158,10 +2158,11 @@ const noSpaceTxt=walk=>walk?(TR_EN()?'Walk-through room: no space for a sofa and
 const TR_WHY={
   scale_unverified:['не смогли проверить размеры','couldn’t verify the sizes','Не смогли проверить размеры комнаты по плану','We couldn’t verify the room sizes from the plan'],
   no_window:['нет окна','no window','В комнате нет окна — мебель не расставили','The room has no window, so we didn’t place furniture'],
-  failed:['что-то пошло не так','something went wrong','Мебель не получилось расставить','We couldn’t place the furniture']};
+  failed:['что-то пошло не так','something went wrong','Мебель не получилось расставить','We couldn’t place the furniture'],
+  opus_empty:['мебели в комнате нет','no furniture in the room','Мебели в комнате нет: лестница, проходная или пустая комната','No furniture in this room: stairs, a passage or an empty room']};
 const trWhy=(k,short)=>{ const t=TR_WHY[k]; return t?t[(TR_EN()?1:0)+(short?0:2)]:''; };
 // код причины комнаты — тот же, по которому `roomOutcome` взял исход (сперва `furniture_outcome`, потом `furniture_code`, `furniture_state`); без своего текста — ''
-const trWhyCode=r=>{ const k=[r.furniture_outcome,r.furniture_code,r.furniture_state].find(c=>TR_OUT[c]); return TR_WHY[k]?k:''; };
+const trWhyCode=r=>{ if(r.furniture_code==='opus_empty')return 'opus_empty'; const k=[r.furniture_outcome,r.furniture_code,r.furniture_state].find(c=>TR_OUT[c]); return TR_WHY[k]?k:''; };
 // текст исхода комнаты по коду и языку: «не обставляется», «не разобрана», «нет места», «нет подходящих товаров» и причины из `TR_WHY` (масштаб, нет окна,
 // не получилось) — разные. Прочий код отказа без своей надписи — текст сборщика на языке показа (`furniture_text_en`/`furniture_text`), нет его — «нет товаров»
 function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
@@ -2179,7 +2180,7 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
 // причина отказа по коду (сначала точный `code`, потом `outcome`), коротко и простыми словами; нет надписи — «нет товаров»
 const refusalShort=(code,outcome)=>{ const k=[code,outcome].find(c=>TR_REFUSED.test(c||'')), E=TR_EN();
   return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:trWhy('scale_unverified',1),
-    no_window:trWhy('no_window',1), failed:trWhy('failed',1),
+    no_window:trWhy('no_window',1), failed:trWhy('failed',1), opus_empty:trWhy('opus_empty',1),
     no_space:noSpaceShort(), not_readable:unreadShort(), no_entry:noEntryShort(), no_products:refusedShort()})[k]||refusedShort(); };
 const varNoneTxt=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),false):(varNotFurn(v)?notFurnTxt():refusedTxt());
 const varNoneShort=v=>v&&roomOutcome(roomIdOf(v))?outcomeTxt(roomIdOf(v),true):(varNotFurn(v)?notFurnShort():refusedShort());

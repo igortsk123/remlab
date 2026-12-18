@@ -202,10 +202,17 @@ export const geometryReady = (job: TrialJobView): boolean =>
 export const tourMissing = (job: TrialJobView): boolean => job.status === "done" && job.bundleVersion <= 0;
 
 /** Строка под полоской: очередь, «машина занята» или как в макете. */
-export function waitingNote(job: TrialJobView, lang: TrialLang): string {
+export function waitingNote(job: TrialJobView, lang: TrialLang, tz?: string): string {
   const ru = lang === "ru";
   // путь Этажей: потолок прогонов в сутки / страж недели — не «машина выключена», а «очередь занята» (T-try-etazhi-1)
   if (job.reader === "etazhi" && job.status === "queued" && job.queueBusy) {
+    const free = job.queueFreeAt ? new Date(job.queueFreeAt) : null;
+    if (free && !Number.isNaN(free.getTime())) {   // суточный потолок прогонов: воркер назвал время, когда освободится место (17.12, TG 7431)
+      const hm = new Intl.DateTimeFormat(ru ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, ...(tz ? { timeZone: tz } : {}) }).format(free);
+      return ru
+        ? `Стоит: суточный потолок, освободится в ${hm}. План сохранён и запустится сам: страницу можно закрыть и вернуться по ссылке.`
+        : `On hold: the daily limit has been reached; it frees up at ${hm}. Your plan is saved and will start on its own; you can close this page and come back.`;
+    }
     return ru
       ? "Очередь занята, результат позже. План сохранён и запустится сам: страницу можно закрыть и вернуться по ссылке."
       : "The queue is full, so the result will come later. Your plan is saved and will start on its own; you can close this page and come back.";

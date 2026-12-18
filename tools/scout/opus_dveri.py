@@ -7,10 +7,10 @@
     от петли; петля неизвестна (`bez_storony`), створок две (полотно ≈ половина проёма) — от обоих косяков; створка уходит наружу (`into: False`) — только полоса;
   • проверяется каждый предмет, кроме плоских (ковёр), настенных и всего на воде/канализации (`ne_proveryat`; решение директора 09.12: ванну, унитаз, раковину, душ, стиральную и посудомоечную машину, бойлер не убираем и не двигаем,
     а зашедших в зону двери только считаем — `pometka_u_dveri`, «у двери»): пятно на полу — прямоугольник ответа (центр, ширина, глубина, поворот);
-  • загородило (пятно пересекает зону больше `dopusk_cm2`) — по порядку: 1) УМЕНЬШИТЬ — укоротить ширину и/или глубину (шагом `shag_umenshit`, не ниже `umenshit_do` от
-    ответа и не меньше `min_storona_cm`), дальний от двери край стоит на месте; дальше товар и коробка подбираются уже по новому размеру (`choose`);
-    2) иначе СДВИНУТЬ — вдоль осей предмета на `shag_cm` до `sdvig_max_cm`, ближайшее место, где зона свободна, пятно в контуре комнаты и на других предметах
-    не больше, чем было; 3) иначе УБРАТЬ — предмета в туре нет, в счётчиках `ubrano` и в списке с видом и комнатой (не молча);
+  • загородило (пятно пересекает зону больше `dopusk_cm2`) — ТОЛЬКО СДВИНУТЬ (владелец 17.12, TG 7423, ❓109): вдоль оси предмета, параллельной его стене
+    (ближайшее ребро контура комнаты), в любую из двух сторон, ровно на столько, сколько надо, чтобы зона двери освободилась (шаг `shag_cm`, не дальше `sdvig_max_cm`);
+    пятно в контуре комнаты и на других предметах не больше, чем было. Размер не меняем и предмет не убираем: места для сдвига нет — предмет остаётся
+    где был, в счётчиках `ne_sdvinuto` и в списке с видом и комнатой (не молча);
   • чинит и ошибку нейросети, и достроенные стулья; число загороженных дверей — до и после (`zagorozheno_bylo` → `zagorozheno_stalo`).
 Чистая функция: без сети и файлов — проверяется `tools/scout/tests/test_opus_dveri.py`."""
 from __future__ import annotations
@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 
 from shapely.affinity import rotate as _rotate
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 
@@ -70,41 +70,29 @@ def _zagorozheno(rects: list, zones: list, tol: float) -> int:
     return sum(1 for z in zones if any(r.intersection(z).area > tol for r in rects))
 
 
-def _ukorotit(it: dict, r: Polygon, hit, zone, others: list, cfg: dict, unit):
-    """Меньший предмет: ширина и/или глубина короче, дальний от двери край стоит. → (c, w, d) или None."""
-    tol = float(cfg['dopusk_cm2'])
-    c, w, d, rot = it['c'], float(it['w']), float(it['d']), it['rot']
-    ax, ay = unit(rot), unit(rot + 90)
-    ic = hit.centroid
-    far = [1 if (c[0] - ic.x) * a[0] + (c[1] - ic.y) * a[1] >= 0 else -1 for a in (ax, ay)]   # в какую сторону оси лежит дальний край
-    k = 1.0
-    step = float(cfg['shag_umenshit'])
-    while True:
-        k = round(k - step, 4)
-        if k < float(cfg['umenshit_do']) - 1e-9:
-            return None
-        for mw, md in ((k, 1.0), (1.0, k), (k, k)):
-            w2, d2 = w * mw, d * md
-            if min(w2, d2) < float(cfg['min_storona_cm']):
-                continue
-            c2 = (c[0] + ax[0] * far[0] * (w - w2) / 2 + ay[0] * far[1] * (d - d2) / 2,
-                  c[1] + ax[1] * far[0] * (w - w2) / 2 + ay[1] * far[1] * (d - d2) / 2)
-            r2 = _rect(c2, w2, d2, rot)
-            if r2.intersection(zone).area <= tol:
-                return c2, w2, d2
+def _os_steny(c: tuple, P: Polygon, ax: tuple, ay: tuple) -> tuple:
+    """Ось предмета (ширина `ax` или глубина `ay`), параллельная ближайшему к нему ребру контура комнаты, — вдоль своей стены."""
+    ring = list(P.exterior.coords)
+    pt = Point(c)
+    best = min(range(len(ring) - 1), key=lambda i: pt.distance(LineString([ring[i], ring[i + 1]])))
+    ex, ey = ring[best + 1][0] - ring[best][0], ring[best + 1][1] - ring[best][1]
+    L = math.hypot(ex, ey) or 1.0
+    ex, ey = ex / L, ey / L
+    return ax if abs(ax[0] * ex + ax[1] * ey) >= abs(ay[0] * ex + ay[1] * ey) else ay
 
 
 def _sdvinut(it: dict, r: Polygon, zone, others: list, P: Polygon, cfg: dict, unit):
-    """Тот же предмет на ближайшем месте вдоль его осей: зона свободна, пятно не выходит из комнаты больше, чем было, на других предметах не больше, чем было."""
+    """Тот же предмет, сдвинутый вдоль своей стены на наименьшее расстояние, при котором зона двери свободна (пятно не выходит из комнаты больше, чем было,
+    и не ложится на другие предметы больше, чем было). Нет такого сдвига — None."""
     tol = float(cfg['dopusk_cm2'])
     c, w, d, rot = it['c'], float(it['w']), float(it['d']), it['rot']
-    ax, ay = unit(rot), unit(rot + 90)
+    v = _os_steny(c, P, unit(rot), unit(rot + 90))
     out0 = r.difference(P).area
     ov0 = sum(r.intersection(o).area for o in others)
     t = float(cfg['shag_cm'])
     while t <= float(cfg['sdvig_max_cm']) + 1e-9:
-        for v in (ax, (-ax[0], -ax[1]), ay, (-ay[0], -ay[1])):
-            c2 = (c[0] + v[0] * t, c[1] + v[1] * t)
+        for sg in (1, -1):
+            c2 = (c[0] + v[0] * t * sg, c[1] + v[1] * t * sg)
             r2 = _rect(c2, w, d, rot)
             if (r2.intersection(zone).area <= tol and r2.difference(P).area <= out0 + tol
                     and sum(r2.intersection(o).area for o in others) <= ov0 + tol):
@@ -114,12 +102,12 @@ def _sdvinut(it: dict, r: Polygon, zone, others: list, P: Polygon, cfg: dict, un
 
 
 def prover(here: list, zones: list, P: Polygon, cfg: dict, unit, ploskie=()) -> tuple:
-    """Предметы комнаты (`korobki.predmet`: type, c, w, d, rot) + зоны её дверей → (предметы без убранных, счётчики).
-    Счётчики: dverej, predmetov (проверяемых), zagorozheno_bylo/stalo (мебелью — сантехника отдельно), umensheno, sdvinuto, ubrano, ubrano_spisok [вид];
+    """Предметы комнаты (`korobki.predmet`: type, c, w, d, rot) + зоны её дверей → (предметы на тех же местах или сдвинутые, счётчики).
+    Счётчики: dverej, predmetov (проверяемых), zagorozheno_bylo/stalo (мебелью — сантехника отдельно), sdvinuto, ne_sdvinuto, ne_sdvinuto_spisok [вид];
     u_dveri / u_dveri_spisok — сантехника (`pometka_u_dveri`) в зоне двери: остаётся на месте с пометкой."""
     tol = float(cfg['dopusk_cm2'])
-    sc = {'dverej': len(zones), 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'umensheno': 0, 'sdvinuto': 0, 'ubrano': 0, 'u_dveri': 0,
-          'ubrano_spisok': [], 'u_dveri_spisok': []}
+    sc = {'dverej': len(zones), 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0,
+          'ne_sdvinuto_spisok': [], 'u_dveri_spisok': []}
     if not zones:
         return list(here), sc
     union = unary_union(zones)
@@ -131,7 +119,6 @@ def prover(here: list, zones: list, P: Polygon, cfg: dict, unit, ploskie=()) -> 
     sc['predmetov'] = len(checked)
     rects = {i: _rect(here[i]['c'], here[i]['w'], here[i]['d'], here[i]['rot']) for i in range(len(here))}
     sc['zagorozheno_bylo'] = _zagorozheno([rects[i] for i in checked], zones, tol)
-    gone: set = set()
     new = {i: here[i] for i in range(len(here))}
     for i in checked:
         r = rects[i]
@@ -139,22 +126,14 @@ def prover(here: list, zones: list, P: Polygon, cfg: dict, unit, ploskie=()) -> 
         if hit.area <= tol:
             continue
         it = new[i]
-        others = [rects[j] for j in rects if j != i and j not in gone]
-        k = _ukorotit(it, r, hit, union, others, cfg, unit)
-        if k:
-            c2, w2, d2 = k
-            new[i] = {**it, 'c': [c2[0], c2[1]], 'w': w2, 'd': d2, 'dveri': 'umensheno'}
-            sc['umensheno'] += 1
-        else:
-            c2 = _sdvinut(it, r, union, others, P, cfg, unit)
-            if c2 is not None:
-                new[i] = {**it, 'c': [c2[0], c2[1]], 'dveri': 'sdvinuto'}
-                sc['sdvinuto'] += 1
-            else:
-                gone.add(i)
-                sc['ubrano'] += 1
-                sc['ubrano_spisok'].append(it['type'])
-                continue
+        others = [rects[j] for j in rects if j != i]
+        c2 = _sdvinut(it, r, union, others, P, cfg, unit)
+        if c2 is None:
+            sc['ne_sdvinuto'] += 1
+            sc['ne_sdvinuto_spisok'].append(it['type'])
+            continue
+        new[i] = {**it, 'c': [c2[0], c2[1]], 'dveri': 'sdvinuto'}
+        sc['sdvinuto'] += 1
         rects[i] = _rect(new[i]['c'], new[i]['w'], new[i]['d'], new[i]['rot'])
-    sc['zagorozheno_stalo'] = _zagorozheno([rects[i] for i in checked if i not in gone], zones, tol)
-    return [new[i] for i in range(len(here)) if i not in gone], sc
+    sc['zagorozheno_stalo'] = _zagorozheno([rects[i] for i in checked], zones, tol)
+    return [new[i] for i in range(len(here))], sc

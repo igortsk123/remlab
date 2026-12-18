@@ -11,7 +11,7 @@ const at = (sec: number) => new Date(Date.parse(T0) + sec * 1000).toISOString();
 const base = (over: Partial<JobLike> = {}): JobLike => ({
   id: "x".repeat(22), status: "running", stage: "raster", stages: [], createdAt: T0, finishedAt: null, elapsedSec: 0,
   queueAhead: null, workerAlive: true, errorCode: null, resultVersion: 0, bundleVersion: 0, rebuild: null, rebuildError: null,
-  reader: "etazhi", queueBusy: false, askSizes: false, listing: null, listingError: null, roomEdit: null, roomEditError: null, tourUpdate: null, secondPass: null,
+  reader: "etazhi", queueBusy: false, queueFreeAt: null, askSizes: false, listing: null, listingError: null, roomEdit: null, roomEditError: null, tourUpdate: null, secondPass: null,
   ask: null, ...over,
 }) as JobLike;
 type St = TrialJobView["stages"];

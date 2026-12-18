@@ -359,11 +359,9 @@ NSV_NVW = {'komnaty': {'2': {'metka': '1', 'stroka': 0}, '1': {'metka': '2', 'st
            'slitye': {}, 'novye': {'7': '8'}}
 
 
-def test_imena_itoga_po_nomeram_i_spalni_ostayutsya(imena_staroe):
+def test_imena_itoga_po_nomeram_spalni_ne_naznachayutsya(imena_staroe):
     """Имя комнаты итога = имя строки таблицы с номером (как на Э2); нейтральное у таблицы, а у итога имя по правилу (Балкон) — оно с номером
-    листа; комната без точки — нейтральное слово со свободным номером. Спальни после переименования — те же 11,4 и 13,3 (правило спален не
-    по имени), кухня, санузлы, «вне квартиры», 16,75 без окна — нет. −контроль: без сверки номеров имена не меняются."""
-    import etazhi_edit as EE
+    листа; комната без точки — нейтральное слово со свободным номером. Спальни код не назначает (17.12, TG 7391): «Комната N» остаётся other. −контроль: без сверки номеров имена не меняются."""
     import try_etazhi as TE
     fx, res = _list_nVW()
     got = TE.imena_po_nomeram(res, KOM_NVW, NSV_NVW)
@@ -372,9 +370,7 @@ def test_imena_itoga_po_nomeram_i_spalni_ostayutsya(imena_staroe):
                   'p0-r5': 'Туалет 5', 'p0-r6': 'Комната 6', 'p0-r7': 'Комната 8', 'p0-r8': 'Балкон 7'}, im
     assert ('p0-r6', 'Комната 4', 'Комната 6') in got and all(a != b for _i, a, b in got)
     assert len(set(im.values())) == len(im)                                      # двух комнат с одним именем нет (малая 2,6 м² — свободный номер 9)
-    EE.spalni(res)
-    beds = sorted(r['areaM2'] for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom')
-    assert beds == fx['spalni_po_tablice_m2'] == [11.4, 13.3]
+    assert [r for r in res['panels'][0]['rooms'] if r['kind'] == 'bedroom'] == []
     kinds = {r['name']: r['kind'] for r in res['panels'][0]['rooms']}
     assert kinds['Кухня 1'] == 'kitchen' and kinds['Ванная 4'] == 'bathroom' and kinds['Туалет 5'] == 'bathroom' and kinds['Балкон 7'] == 'other'
     assert kinds['Комната 8'] == 'other'
