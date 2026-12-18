@@ -13,4 +13,4 @@
 > только для этого диалога. Значения секретов — НИКОГДА (только в `_secrets/`, вне git).
 
 <!-- SCRATCH START — /memory-check переносит обработанное в банк и усекает до этой метки -->
-- 2026-12-18 03:00 — свод выполнен (/memory-check, ночной algor): ADR-0569, урок 1375, core/trial-ramka.md (Z44), P-075 TG 7509, k5-2 § 7; pokaz-try-01.md закоммичен; две открытые задачи (гейты 1/3 «потолок» в `.claude/rules/10-decision-gates.md` по TG 5096; OOMScoreAdjust воркера /try 500↔200 и peaks без прерванных) — в списке директора на утро (`glavnye-zadachi.txt`); блокнот чист
+- 2026-12-18 03:45 — свод выполнен (/memory-check, ночной pakardev): урок 1376 (пуш поверх идущего красного CI — ci-pered-pushem.py; правка функции flat215-demo → git grep в tests/e2e; /mnt/hdd 100 %; OOM 4820e7832 ждёт влития), строка в core/lessons.md; блокнот чист

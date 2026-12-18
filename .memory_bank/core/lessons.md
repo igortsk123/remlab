@@ -3,7 +3,7 @@ tier: 1
 topic: lessons
 scope: Уроки перед планированием — что НЕ сработало
 tier2: "../lessons/README.md"
-updated: 2026-12-17
+updated: 2026-12-18
 importance: high
 source: manual
 review_after: 2027-01-09
@@ -113,3 +113,4 @@ last_verified: 2026-12-09
 - 15.12 01:50, свод (common): затёртые паспорта и `vernut_godnuyu`, `--suho` пишет паспорт, переделка/Salad-шаг выключены молча, ≤3 переделок, ложные отказы формы, Clore для частей, перезапуск страницы конвейеров прерывает сборку (1366) → `lessons/mesh-salad-pool.md`; пуш только скриптом, правка `shagi*.json` → весь `konveyer/tests`, CI «не в своём job», «дерево: HEAD» в отчёте о тестах, `inputs_undeclared` после перезапуска рендера, ручное удаление — только `udalit_spisok.py` (1367) → `lessons/dev-ops.md`; показ /try, v13+4, десятка, двери по точкам не лечат (1368) → `lessons/floorplan-trial.md`.
 - 15.12–17.12, своды (common → algor): два хозяина у товара, цвет по частям (1369) → `lessons/mesh-salad-pool.md`; worktree и автоочистка, смена директора (1370, 1373) → `lessons/dev-ops.md` (страницы владельца — `DERZHAT.txt`, CI-зеркало образов, рабочий не правит `~/igor/remlab`, `rm` нельзя); 422 `ready_without_items`, выключатель без пробы выпадает, чтение скачет — судить по ≥5 прочтениям, перезапуск воркера /try только без задания (1371) → `lessons/floorplan-trial.md`; драйвер не-к5 после «закрыть все», число, которое нигде не пишется (разрешение TRELLIS.2), мерка позы без масштаба (1372) → `lessons/mesh-salad-pool.md`.
 - 17.12 утро: циклы карточек туров после выкладки /demo держали heavy-slot всю ночь — замок на задание, бюджет по процессорному времени (1374) → `lessons/dev-ops.md`.
+- 17–18.12, своды (algor, pakardev): пачка ломается на стыке веток, глобальное состояние в тестах, прилипание ломает старый e2e (1375); пуш поверх идущего красного CI — `ci-pered-pushem.py`, правка функции `tools/scout/flat215-demo/index.html` → `git grep` её в tests/e2e (вырезки `new Function`, проверки по исходнику), `/mnt/hdd` 100 % (1376) → `lessons/dev-ops.md`.
