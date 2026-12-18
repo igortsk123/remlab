@@ -418,6 +418,7 @@ class Worker:
         self.potolok_armed = True                     # сторож 90 % потолка взведён: тревога один раз за переход через порог
         self.numbers_seen: tuple = (0.0, None)      # счётчик лимита лучшей учётки: (когда, числа | исключение)
         self.room_seen: tuple = (0.0, None)          # запас учёток в чтениях: (когда, число)
+        self.foto_net_seen: set = set()              # задания, по которым уже записано «автофото не заказано» (одна строка на тур)
 
     @property
     def child(self) -> 'subprocess.Popen | None':
@@ -862,6 +863,8 @@ class Worker:
         try:
             rt = self._tour_mod()
             if rt is None:
+                self.foto_ne_zakazano(jid, 'TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)' if os.environ.get('TRIAL_TOUR_WARM', '0') != '1'
+                                      else 'модуль фото тура не загружен')
                 return 0
             ef = str(HERE / 'etazhi')
             if ef not in sys.path:
@@ -869,11 +872,23 @@ class Worker:
             import render_foto
             r = render_foto.rules()
             if not int(r['posle_rasstanovki']):
+                self.foto_ne_zakazano(jid, 'posle_rasstanovki=0 в rules/render-foto.json')
+                return 0
+            if not int(r['enabled']):
+                self.foto_ne_zakazano(jid, 'enabled=0 в rules/render-foto.json')
                 return 0
             return render_foto.zakaz_kadrov(jid, json.loads(data), rt, self.cfg.python, r, log=log)
         except Exception as e:  # noqa: BLE001
             log(f'{jid}: фото комнат после расстановки ({tag}) — заказ не ушёл ({e!r})')
             return 0
+
+    def foto_ne_zakazano(self, jid: str, why: str) -> None:
+        """Автофото после расстановки пропущено выключателем — одна строка на тур (18.12: при `TRIAL_TOUR_WARM=0` 92 тура прошли без единой строки, пропуск не был виден)."""
+        with self.lock:
+            if jid in self.foto_net_seen:
+                return
+            self.foto_net_seen.add(jid)
+        log(f'{jid}: автофото не заказано: {why}')
 
     def tour_end(self, jid: str) -> None:
         try:

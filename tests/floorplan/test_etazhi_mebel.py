@@ -140,6 +140,39 @@ def test_zakaz_kadrov_krjuchki_vykl_po_umolchaniyu(prod, mk, monkeypatch):
     assert w.tour_foto(JID, json.dumps(_S_PREDMETAMI).encode(), 'v2') == 0      # TRIAL_TOUR_WARM не 1 — модуль не загружается, машину не включаем
 
 
+def test_foto_ne_zakazano_stroka_raz_na_tur(prod, mk, tur, monkeypatch, capsys):
+    """18.12: при выключенном автофото 92 тура прошли без единой строки. Теперь пропуск — одна строка «автофото не заказано: причина» на тур; −контроль: заказ ушёл — строки нет."""
+    import render_foto
+    w = mk(reader='etazhi', furnish=False)
+    data = json.dumps(_S_PREDMETAMI).encode()
+    assert w.tour_foto(JID, data, 'v2') == 1
+    assert 'автофото не заказано' not in capsys.readouterr().out                    # заказ ушёл — пропуска нет
+
+    with monkeypatch.context() as m:
+        m.setattr(render_foto, 'rules', lambda *a, **k: {**render_foto.DEFAULTS, 'posle_rasstanovki': 0})
+        assert w.tour_foto(JID, data, 'v1') == 0 and w.tour_foto(JID, data, 'v2') == 0     # два вызова на одном туре → одна строка
+        assert w.tour_foto('other-job', data, 'v2') == 0                                   # другой тур → своя строка
+    out = capsys.readouterr().out.splitlines()
+    assert [x.split(' ', 2)[2] for x in out if 'автофото не заказано' in x] == [
+        f'{JID}: автофото не заказано: posle_rasstanovki=0 в rules/render-foto.json',
+        'other-job: автофото не заказано: posle_rasstanovki=0 в rules/render-foto.json']
+
+    with monkeypatch.context() as m:
+        m.setattr(render_foto, 'rules', lambda *a, **k: {**render_foto.DEFAULTS, 'posle_rasstanovki': 1, 'enabled': 0})
+        assert w.tour_foto('job-enabled0', data, 'v2') == 0
+    assert 'job-enabled0: автофото не заказано: enabled=0 в rules/render-foto.json' in capsys.readouterr().out
+
+
+def test_foto_ne_zakazano_krjuchki_vykl(prod, mk, monkeypatch, capsys):
+    """Боевой случай 18.12: `TRIAL_TOUR_WARM=0` — модуль не грузится, в журнале причина (раз на тур)."""
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '0')
+    w = mk(reader='etazhi', furnish=False)
+    data = json.dumps(_S_PREDMETAMI).encode()
+    assert w.tour_foto(JID, data, 'v1') == 0 and w.tour_foto(JID, data, 'v2') == 0
+    stroki = [x for x in capsys.readouterr().out.splitlines() if 'автофото не заказано' in x]
+    assert len(stroki) == 1 and stroki[0].endswith(f'{JID}: автофото не заказано: TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)')
+
+
 def test_etazhi_edit_posle_versii_s_mebelyu_zovet_tour_foto(prod, mk, monkeypatch):
     """Проводка: принятая версия на пути Этажей доходит до `Worker.tour_foto` (раньше `_tour` возвращал None — фото не заказывались никогда)."""
     seen = []
