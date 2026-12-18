@@ -558,10 +558,11 @@ for (const pr of STENA_PROFILES) {
     const mid = await sheetPx(page, wm[0]!, wm[1]!);
     await page.mouse.move(mid.x, mid.y);
     await page.mouse.down();
-    const to = await sheetPx(page, wm[0]!, wm[1]! - 50);
+    // −25, не −50: линия на 10 см и ближе к соседней стене (y=60) прилипает к ней (Z63, wall_gap_cm=10); −50 даёт ровно −40
+    const to = await sheetPx(page, wm[0]!, wm[1]! - 25);
     await page.mouse.move(to.x, to.y, { steps: 10 });
-    expect(((await wallState(page))!).delta).toBe(-50);
-    await expect(page.locator("[data-tr-op-info]").first()).toContainText("−50 см");
+    expect(((await wallState(page))!).delta).toBe(-25);
+    await expect(page.locator("[data-tr-op-info]").first()).toContainText("−25 см");
     await shot("2-dvigat");
     await page.mouse.up();
 
