@@ -1,0 +1,32 @@
+{
+ "_why": "веса частей e2e в CI (Z85, T-20261218-z85-vykladka): секунды файла по логам прогона 50332620747 (18.12): время между строками «[k/N] [chromium] › e2e/…»; одна `serial`-группа flat3d.spec.ts — 260 с, она сама задаёт нижний предел части; новые файлы без веса получают default_s",
+ "parts": 4,
+ "default_s": 15,
+ "files": {
+  "e2e/flat3d.spec.ts": 260,
+  "e2e/trial-dorabotka.spec.ts": 134,
+  "e2e/trial-dorabotka-sbor.spec.ts": 73,
+  "e2e/etazhi-dorabotka-ruchki.spec.ts": 53,
+  "e2e/etazhi-dorabotka.spec.ts": 49,
+  "e2e/trial-etazhi.spec.ts": 46,
+  "e2e/trial.spec.ts": 40,
+  "e2e/trial-stena-dve-komnaty.spec.ts": 34,
+  "e2e/trial-progulka.spec.ts": 22,
+  "e2e/trial-komnaty.spec.ts": 19,
+  "e2e/trial-udalit-lodzhiyu.spec.ts": 15,
+  "e2e/flow.spec.ts": 14,
+  "e2e/trial-ask.spec.ts": 12,
+  "e2e/trial-stena-prilip.spec.ts": 12,
+  "e2e/z44-nekorrektnye.spec.ts": 9,
+  "e2e/prosmotr-lista-lupa.spec.ts": 6,
+  "e2e/trial-kosaya-stena.spec.ts": 6,
+  "e2e/trial-imya-fajla.spec.ts": 4,
+  "e2e/trial-naruzhnaya-stena.spec.ts": 3,
+  "e2e/estimate.spec.ts": 2,
+  "e2e/legal.spec.ts": 2,
+  "e2e/podpis-ploshchadi-klik.spec.ts": 1,
+  "e2e/smoke.spec.ts": 1,
+  "e2e/trial-stena-razrez.spec.ts": 1,
+  "e2e/embed.spec.ts": 1
+ }
+}

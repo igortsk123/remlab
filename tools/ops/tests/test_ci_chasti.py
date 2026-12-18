@@ -73,7 +73,7 @@ def test_gate_i_e2e():
     last = max(parts)
     assert parts == list(range(1, last + 1)) and n_shard >= 2, parts
     main = [s for s in e2e['steps'] if 'pnpm e2e' in str(s.get('run'))]
-    assert len(main) == 1 and main[0]['run'] == 'pnpm e2e --shard=${{ matrix.part }}/%d' % n_shard and main[0].get('if') == 'matrix.part != %d' % last, 'главный e2e — доли 1..%d из %d, часть %d не гоняет его' % (n_shard, n_shard, last)
+    assert len(main) == 1 and main[0]['run'] == 'pnpm e2e $(python3 tools/ops/e2e_shards.py --list ${{ matrix.part }}/%d)' % n_shard and main[0].get('if') == 'matrix.part != %d' % last, 'главный e2e — доли 1..%d из %d, часть %d не гоняет его' % (n_shard, n_shard, last)
     assert main[0]['env']['TEST_DATABASE_URL'], 'e2e без тестовой базы: проба агентов не поднимется'
     steps = e2e['steps']
     ii = [i for i, s in enumerate(steps) if 'apply-db-init.sh' in str(s.get('run'))]

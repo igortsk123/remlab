@@ -116,7 +116,7 @@ jobs:
 
   e2e:
     # Playwright и лист/кадры браузером — отдельным job параллельно gate (T-20261217-ci-uskorenie, владелец TG 7092/7239): раньше шли в gate после vitest и сборки, ≈ 8 мин одним куском.
-    # Части 1–4 — `pnpm e2e --shard=N/4` (Playwright сам делит ФАЙЛЫ по числу тестов, новые спеки подхватываются без списка), у каждой своя postgres и свои три сервера пробы;
+    # Части 1–4 — `pnpm e2e <файлы части>`: файлы делит tools/ops/e2e_shards.py по ВРЕМЕНИ (веса — tools/ops/e2e-shards.json; новая спека без веса попадает в какую-то часть сама; раньше `--shard=N/4` делил по числу тестов: 8,4 против 3,6 мин, Z85), у каждой своя postgres и свои три сервера пробы;
     # часть 5 — лист «со всех сторон» и кадры этапа (≈ 30 с, сборка сайта им не нужна). Шаги — те же, что были в gate; сторож деления — tools/ops/tests/test_ci_chasti.py.
     runs-on: ubuntu-24.04
     strategy:
@@ -175,7 +175,7 @@ jobs:
           PSQL_CMD: psql -h localhost -U remlab -d remlab -q -v ON_ERROR_STOP=1
       # e2e/trial.spec.ts (проба агентов) поднимает второй сервер на этой же тестовой базе — ручки пробы без Postgres не работают
       - if: matrix.part != 5
-        run: pnpm e2e --shard=${{ matrix.part }}/4
+        run: pnpm e2e $(python3 tools/ops/e2e_shards.py --list ${{ matrix.part }}/4)
         env:
           TEST_DATABASE_URL: postgres://remlab:test@localhost:5432/remlab
       - if: matrix.part == 5
@@ -1311,7 +1311,7 @@ jobs:
         run: python tools/scout/salad/tests_money_guard.py   # сторож денег: смена SALAD_GROUP посреди цикла, слепота, причина остановки — по фактам (T-20261020-24); потолок цены меша — гасит одну дорогую группу (mesh-15)
       - if: matrix.part == 2
         run: python tools/scout/salad/tests_holder_registry.py   # реестр держателей групп Salad + tools/ops/salad_live.py: жив/МЁРТВ/нет записи/тёплая метка, итог «❗ без держателя», сбой записи не роняет драйвер, ключ не печатается (T-20261124-42/1, урок 929)
-      - if: matrix.part == 2
+      - if: matrix.part == 3   # была часть 2 (Z85: части 2/3 были 6,7/4,8 мин, пул ≈ 98 с — в часть 3, границу двигаем по замеренным секундам)
         run: python tools/scout/salad/tests_pool.py   # пул нод без Salad; курсор при 75 и `<снимок>.done` — без повторов (план mesh-13)
         env:
           SALAD_GROUP: g
