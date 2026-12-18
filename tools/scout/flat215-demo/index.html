@@ -6723,7 +6723,7 @@ function flatPlan(){
   const LB=P.labels||[];                              // подписи этажей (план пробы из этажей распознавания, `trialPlanFromPanels`)
   const PAD=0.5, ns='http://www.w3.org/2000/svg';
   const OPS=TRO_ON?troLayoutOps():(P.trOpenings||[]);
-  const VB=trPlanFrame(P,OPS,PAD,t=>trTextEm(t,600));  // стены, подписи, дуги дверей (в том числе наружу) и поле
+  const VB=trPlanFrame(P,OPS,TRIAL()&&typeof z44rActive==='function'&&z44rActive()?Math.max(PAD,Z44R_OUT):PAD,t=>trTextEm(t,600));   // правка рамкой: поле плана шире на Z44R_OUT м — рамку видно и тянется за контур  // стены, подписи, дуги дверей (в том числе наружу) и поле
   const svg=document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox',`${VB.x} ${VB.y} ${VB.w} ${VB.h}`);
   svg.setAttribute('width','100%');svg.style.maxHeight='68vh';svg.style.display='block';
