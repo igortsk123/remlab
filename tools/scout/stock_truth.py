@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """НАЛИЧИЕ ТОВАРА — единственный вычислитель (31.08.2026, ADR «наличие ≠ есть в фиде»).
 
-  in_stock = фид активен  И  программа магазина жива  И  карточка не признана мёртвой
+  in_stock = программа магазина жива  И  (карточка жива — по СТРАНИЦЕ товара, как её видит покупатель;
+             карточка не проверена — запасной источник: фид активен);  карточка «нет/удалена» — всегда нет
+
+Источник наличия — страница товара (владелец 18.12.2026, TG 7571): магазин мог убрать позицию из фида,
+а страница живая и продаёт — такой товар в наличии. Фид решает, только пока страница не дала ответа.
 
 До этого наличие писали пятеро (`load3`, `health`, `linkcheck`, `gdeslon_api`, `resurrect`),
 и последний писавший побеждал: `load3` каждое утро ставил `in_stock=true` всем, кто есть в фиде,
@@ -188,7 +192,14 @@ select p.shop_mid, p.external_id,
 # Производные поля честной модели (Н2). Негатив/позитив карточки действует только по ТЕКУЩЕЙ ссылке;
 # время свидетельства — последнее РЕШАЮЩЕЕ принятое наблюдение, а не checked_at (тот двигается и на
 # неудачных попытках, см. Codex 03.09).
-DERIVED_SQL = """
+# Правило наличия — одно место (тест: tests/stock_truth_page_first_dbtest.py). Колонки — из `cur` (алиас c).
+WANT_SQL = """case when c.page_verdict in ('gone','oos') then false
+                  when c.page_verdict = 'alive' then c.program_ok
+                  else (c.feed_active and c.program_ok) end"""
+BASIS_SQL = """case when c.page_verdict in ('alive','oos','gone') then 'page'
+                   when c.feed_active and c.program_ok then 'feed' else 'none' end"""
+
+DERIVED_SQL = f"""
 with cur as (
   select p.shop_mid, p.external_id, p.in_stock as had,
          (coalesce(e.status, p.status) = 'active') as feed_active,
@@ -207,14 +218,13 @@ ev as (
     from product_page_observation o group by 1, 2),
 truth as (
   select c.shop_mid, c.external_id, c.had,
-         (c.feed_active and c.program_ok and c.page_verdict not in ('gone','oos')) as want,
+         ({WANT_SQL}) as want,
          case when c.page_verdict = 'alive' then 'in_stock'
               when c.page_verdict = 'oos' then 'out_of_stock'
               else 'unknown' end as availability_state,
          case when c.page_verdict in ('alive','oos') then 'alive'
               when c.page_verdict = 'gone' then 'gone' else 'unknown' end as page_state,
-         case when c.page_verdict in ('alive','oos','gone') then 'page'
-              when c.feed_active and c.program_ok then 'feed' else 'none' end as availability_basis,
+         ({BASIS_SQL}) as availability_basis,
          ev.evidence_at, ev.probe_at
     from cur c left join ev on ev.shop_mid = c.shop_mid and ev.external_id = c.external_id)
 """
