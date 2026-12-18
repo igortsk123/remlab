@@ -48,7 +48,7 @@ remlab — бесплатная платформа «планировка → 3D
 | Покраска мешей v3 — этапы, код, статус | `core/stablegen-paint.md` | `plans/paint-photo-fill-01.md` |
 | Размеры: наличие, честность, парсер, footprint | `core/stock-and-dims.md` | `domain/stock-and-dims.md` |
 | Стили — паспорта, скоринг, сеты | `core/styles.md` | `domain/interior-styles.md` |
-| Правка рамкой на /try (Z44) и кнопка «Редактировать» — слова владельца | `core/trial-ramka.md` | `plans/etazhi-dorabotka-01.md` |
+| Правка рамкой /try (Z44) | `core/trial-ramka.md` | `plans/etazhi-dorabotka-01.md` |
 | Stage 1 UX-flow, аналитика | `core/user-flow.md` | `domain/user-flow-details.md` |
 | Спальня — каталог, наборы, показ, детская | `core/bedroom.md` | `domain/pipeline-order-details.md` |
 | Дизайн демо в Фигме | `core/design-figma.md` | `completed_plans/design-01-figma-export.md` |

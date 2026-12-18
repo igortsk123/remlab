@@ -1,7 +1,7 @@
 ---
 tier: 1
 topic: trial-ramka
-scope: Правка рамкой на /try (Z44) и кнопка «Редактировать» — слова владельца
+scope: Правка рамкой /try (Z44)
 tier2: ../plans/etazhi-dorabotka-01.md
 updated: 2026-12-18
 importance: high
