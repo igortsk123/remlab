@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""AD2-5 · п. 5: ЖУРНАЛ САМОСТОЯТЕЛЬНЫХ РЕШЕНИЙ и РЕЖИМЫ ПУНКТОВ (владелец TG 8045/8047, советник 18.12 §149; plan-ad2-5.md).
+
+Журнал — `~/.local/state/remlab/ad2/resheniya.jsonl` (AD2_RESHENIYA) + событие history `reshenie.ad2`: строка на решение —
+время, пункт, что решил, почему (правило), на основании чего (SHA, строка хода, статус выкладки), откат (как вернуть / «не откатывается»),
+тень или действие. В сводку — одна строка «🤖 решений за обход: N (…)».
+Режимы — `~/.local/state/remlab/ad2/rezhimy.json` (AD2_REZHIMY): пункт → off | ten | predlozhenie | vkl. По умолчанию всё «ten»
+(ночь 18→19.12 — только тень). Включает директор: `resheniya.py vklyuchit p1 predlozhenie --osnovanie "TG …"` — время включения
+пишется в журнал решений и строкой в журнал испытания (hod.txt задачи): советник §149 — итоги суток делятся на «до» и «после».
+
+    python resheniya.py vklyuchit p1 predlozhenie --osnovanie "директор 18.12 …"     python resheniya.py rezhimy
+"""
+import argparse
+import collections
+import json
+import os
+import sys
+import uuid
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+import sqlite_vybor  # noqa: E402,F401  — до store
+import store as s  # noqa: E402
+
+PUNKTY = {'p1': 'прогресс', 'p2': 'зависшие и указания', 'p3': 'контроль указаний', 'p4': 'восстановление', 'p5': 'журнал решений'}
+REZHIMY = ('off', 'ten', 'predlozhenie', 'vkl')
+HOD = os.path.expanduser('~/remlab-logs/T-20261217-ai-director-2/hod.txt')
+
+
+def put(imya, env):
+    return os.environ.get(env) or os.path.expanduser(f'~/.local/state/remlab/ad2/{imya}')
+
+
+def rezhimy():
+    try:
+        r = json.load(open(put('rezhimy.json', 'AD2_REZHIMY'), encoding='utf-8'))
+    except (OSError, ValueError):
+        r = {}
+    return {p: r.get(p, 'ten') for p in PUNKTY}
+
+
+def zapisat(c, punkt, chto, pochemu, osnovanie, otkat, *, ten=None, now=None):
+    """Одна строка журнала решений. ten — None: по режиму пункта (всё, кроме vkl/predlozhenie, — тень)."""
+    s.check(punkt in PUNKTY and chto and pochemu, 'пункт, что и почему обязательны')
+    if ten is None:
+        ten = rezhimy()[punkt] in ('off', 'ten')
+    z = dict(id=uuid.uuid4().hex[:12], vremya=(now or datetime.now(timezone.utc)).isoformat(timespec='seconds'), punkt=punkt,
+             chto=chto, pochemu=pochemu, osnovanie=osnovanie, otkat=otkat, ten=bool(ten))
+    os.makedirs(os.path.dirname(put('resheniya.jsonl', 'AD2_RESHENIYA')), exist_ok=True)
+    with open(put('resheniya.jsonl', 'AD2_RESHENIYA'), 'a', encoding='utf-8') as f:
+        f.write(json.dumps(z, ensure_ascii=False) + '\n')
+    s.audit(c, 'reshenie.ad2', punkt, **z)
+    return z
+
+
+def schet(c, ot):
+    """Решения с момента ot (UTC ISO): {пункт: число}, отдельно тень."""
+    n = collections.Counter()
+    for (d,) in c.execute("SELECT details FROM history WHERE kind='reshenie.ad2' AND at>=?", (ot,)):
+        z = json.loads(d)
+        n[('ten:' if z.get('ten') else '') + z['punkt']] += 1
+    return n
+
+
+def stroka_svodki(c, ot):
+    n = schet(c, ot)
+    dejstvij = {p: n[p] for p in PUNKTY if n[p]}
+    teni = sum(v for k, v in n.items() if k.startswith('ten:'))
+    if not dejstvij and not teni:
+        return None
+    chasti = [f'{PUNKTY[p]} {v}' for p, v in dejstvij.items()]
+    return f'🤖 решений за обход: {sum(dejstvij.values())}' + (f' ({", ".join(chasti)})' if chasti else '') + (f' · в тени {teni}' if teni else '')
+
+
+def vklyuchit(db, punkt, rezhim, osnovanie, *, hod=HOD):
+    s.check(punkt in PUNKTY and rezhim in REZHIMY and osnovanie and osnovanie.strip(), 'пункт, режим и основание')
+    r = rezhimy()
+    bylo = r[punkt]
+    r[punkt] = rezhim
+    p = put('rezhimy.json', 'AD2_REZHIMY')
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(r, f, ensure_ascii=False)
+    os.replace(p + '.tmp', p)
+    with s.tx(db) as c:
+        z = zapisat(c, 'p5', f'{punkt} ({PUNKTY[punkt]}): {bylo} → {rezhim}', 'включение пункта директором', osnovanie,
+                    f'resheniya.py vklyuchit {punkt} {bylo}', ten=False)
+    if hod:
+        with open(hod, 'a', encoding='utf-8') as f:
+            f.write(f"{datetime.now(timezone.utc).astimezone().strftime('%a %d.%m %H:%M')} AD2-5: ВКЛЮЧЕНИЕ {punkt} ({PUNKTY[punkt]}) "
+                    f"{bylo} → {rezhim} — {osnovanie} (граница «до/после» для итогов суток)\n")
+    return z
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    sub = a.add_subparsers(dest='cmd', required=True)
+    v = sub.add_parser('vklyuchit'); v.add_argument('punkt', choices=list(PUNKTY)); v.add_argument('rezhim', choices=REZHIMY)
+    v.add_argument('--osnovanie', required=True); v.add_argument('--db', default=os.path.expanduser('~/.local/state/remlab/ad2/ad2.sqlite'))
+    sub.add_parser('rezhimy')
+    x = a.parse_args()
+    if x.cmd == 'vklyuchit':
+        print(json.dumps(vklyuchit(x.db, x.punkt, x.rezhim, x.osnovanie), ensure_ascii=False))
+    print(json.dumps(rezhimy(), ensure_ascii=False))

@@ -1,0 +1,49 @@
+"""AD2-5 · п. 5: журнал решений и режимы пунктов (tools/direktor/ad2/resheniya.py). По умолчанию всё в тени; решение — строка
+в файле и событие в базе; включение — время в журнал решений и строка в журнал испытания; строка сводки считает действия и тень."""
+import json
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+sys.path.insert(0, os.path.dirname(__file__))
+from test_ad2_import import srez  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
+import import_tekushchee as imp  # noqa: E402
+import resheniya as rs  # noqa: E402
+import store as s  # noqa: E402
+
+
+@pytest.fixture
+def mir(tmp_path, monkeypatch):
+    monkeypatch.setenv('AD2_RESHENIYA', str(tmp_path / 'resheniya.jsonl'))
+    monkeypatch.setenv('AD2_REZHIMY', str(tmp_path / 'rezhimy.json'))
+    db = tmp_path / 'ad2.sqlite'
+    imp.import_folder(db, srez(tmp_path / 'vhod'))
+    return db, tmp_path
+
+
+def test_ten_po_umolchaniyu_i_zapis(mir):
+    db, tmp = mir
+    assert set(rs.rezhimy().values()) == {'ten'}
+    with s.tx(db) as c:
+        z = rs.zapisat(c, 'p1', 'Z1 5 → 80 %', 'сдан SHA', 'hod.txt: «SHA abc123»', 'вернуть 5 % в zadachi.tsv')
+        assert z['ten'] is True
+        assert rs.stroka_svodki(c, '2000-01-01') == '🤖 решений за обход: 0 · в тени 1'
+    zap = [json.loads(x) for x in open(tmp / 'resheniya.jsonl', encoding='utf-8')]
+    assert zap[0]['chto'] == 'Z1 5 → 80 %' and zap[0]['otkat'].startswith('вернуть')
+    with pytest.raises(s.Conflict):
+        with s.tx(db) as c:
+            rs.zapisat(c, 'p9', 'x', 'y', 'z', 'w')
+
+
+def test_vklyuchenie_v_zhurnal_ispytaniya(mir):
+    db, tmp = mir
+    hod = tmp / 'hod.txt'
+    rs.vklyuchit(db, 'p1', 'predlozhenie', 'директор 19.12 08:00', hod=str(hod))
+    assert rs.rezhimy()['p1'] == 'predlozhenie' and rs.rezhimy()['p2'] == 'ten'
+    assert 'ВКЛЮЧЕНИЕ p1 (прогресс) ten → predlozhenie' in hod.read_text(encoding='utf-8')
+    with s.tx(db) as c:
+        rs.zapisat(c, 'p1', 'Z1 5 → 80 %', 'сдан SHA', 'hod', 'вернуть')
+        assert rs.stroka_svodki(c, '2000-01-01') == '🤖 решений за обход: 2 (прогресс 1, журнал решений 1)'
