@@ -15,6 +15,7 @@ import s from "@/components/trial/trial.module.css";
 import { floorplanResult, type TrialJobView } from "@/contracts/trial";
 import { textOf, tourHref, type TrialLang } from "@/lib/trial/i18n";
 import { checkHref, deviationLine, okOwnerKey } from "@/lib/trial/owner-check";
+import { editKeyOf } from "@/lib/trial/edit-key-browser";
 import { clock, timer } from "@/lib/trial/steps";
 import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 
@@ -50,7 +51,7 @@ type Props = { id: string; job: TrialJobView; lang: TrialLang; steps: WaitStep[]
 export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const t = textOf(lang);
   // ключ правки агента едет из его ссылки `/try/<id>?k=…` в тур — без него «Обустроить» на странице нет (только просмотр)
-  const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  const k = editKeyOf(id);
   // путь Этажей по ссылке владельца (`?o=`, T-try-etazhi-1): вместо тура — страница проверки (итог читателя, лист, кнопки); остальным — тур как всегда
   const o = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
   const ownerCheck = job.reader === "etazhi" && okOwnerKey(o);

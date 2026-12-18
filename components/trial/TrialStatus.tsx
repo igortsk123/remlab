@@ -12,6 +12,7 @@ import { KomnatyList } from "@/components/trial/KomnatyList";
 import { KomnatyTable } from "@/components/trial/KomnatyTable";
 import { NotPlanCard } from "@/components/trial/NotPlanCard";
 import { TrialResult } from "@/components/trial/TrialResult";
+import { editKeyOf } from "@/lib/trial/edit-key-browser";
 import { useElapsed, useFileName, useTableMark, useTrialJob } from "@/components/trial/useTrialJob";
 import { WaitCard, type WaitStep } from "@/components/trial/WaitCard";
 import l from "@/components/trial/landing.module.css";
@@ -80,14 +81,14 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const worked = workSec(job, job.elapsedSec, mark);   // готовое задание: время работы системы, без времени у таблицы
   if (job.reader === "etazhi" && job.status === "done" && okOwnerKey(owner)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
   if (geometryReady(job)) return <TrialResult id={id} job={job} lang={lang} steps={steps} workSec={worked} refresh={retry} />;
-  const kk = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  const kk = editKeyOf(id);
   const staff = sluzhebnyVisible(job.reader, owner) ? { href: sluzhebnyHref(id, kk), label: t.done.staff } : undefined;
   if (tourMissing(job)) return <Message {...m} title={t.msg.failedTitle} text={t.msg.noTourText} staff={staff} />;
   if (job.status === "failed" || job.status === "cancelled") {
     return <Message {...m} title={t.msg.failedTitle} text={job.status === "cancelled" ? t.msg.cancelledText : errorText(job.errorCode, lang)} />;
   }
   // «Спросить площади» (план try-ploshchadi-01): вопрос читателя подписей — карточкой над ожиданием; ключ правки — из ссылки агента
-  const k = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("k");
+  const k = editKeyOf(id);
   // С1 (план try-skvoznoy-02): Э2 — таблица комнат ждёт «Далее» загрузившего (таблицу сервер отдаёт только с его ключом); Э3 — «Строим план»
   const km = job.komnaty;
   if (km?.state === "wait" && km.doc && k) {
