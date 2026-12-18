@@ -94,8 +94,8 @@ const sheetPx = (page: Page, x: number, y: number) => page.evaluate(([cx, cy]) =
 
 // Спальня p0-r4: прямоугольник x 681,5–993, y 72–807 (311,5 × 735 см). Новая стена — по y=250 (выше подписи комнаты: на телефоне нажатие по подписи — правка площади), от левой стены к правой.
 const ROOM = "p0-r4", X0 = 681.5, X1 = 993, Y = 250, AREA = (X1 - X0) * 735 / 1e4;
-const LANGS = [{ lang: "ru", T: { start: "Нажмите там, где начинается стена.", reached: "Дотянулась", saved: "Сохранено", kid: "Комната" } },
-  { lang: "en", T: { start: "Tap where the wall starts.", reached: "reached the other wall", saved: "Saved", kid: "Room" } }];
+const LANGS = [{ lang: "ru", T: { start: "Нажмите там, где начинается стена", end: "Щёлкните там, где стена кончается", reached: "Дотянулась", saved: "Сохранено", kid: "Комната" } },
+  { lang: "en", T: { start: "Tap where the wall starts", end: "Tap where the wall ends", reached: "reached the other wall", saved: "Saved", kid: "Room" } }];
 
 for (const pr of VIEWS) for (const L of LANGS) {
   test(`«+ Стена» · ${pr.tag} · ${L.lang}: за контур не выходит → две комнаты с площадями → «Сохранить» → после перезагрузки так же`, async ({ browser, request }) => {
@@ -181,6 +181,92 @@ for (const pr of VIEWS) for (const L of LANGS) {
     expect(Object.values(back).reduce((a, b) => a + b, 0)).toBeCloseTo(AREA, 0);
     expect(await gl<string>(page, "TCF.splits[0].of")).toBe(ROOM);
     await shot("4-posle-perezagruzki");
+    await ctx.close();
+  });
+}
+
+// Второй жест — «щелчок: начало, щелчок: конец» (владелец TG 6965/6966): тот же разрез, то же притяжение к стене и «висит» за контуром; плашка длины не закрывает площадь меньшей части.
+for (const pr of VIEWS) for (const L of LANGS) {
+  test(`«+ Стена» двумя щелчками · ${pr.tag} · ${L.lang}: начало → конец у стены → две комнаты; за контуром «висит»; плашка длины отдельно от площади части Б`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request, true);
+    const url = `${BASE}/try/${id}/tour?k=${k}&lang=${L.lang}&vkladka=plan&staryj=1#plan`;
+    await page.goto(url);
+    await page.locator(EDIT_OPEN).click({ timeout: 30_000 }); await page.locator('[data-z44-tab="m"]').click();
+    await gl<number>(page, `[["p0-r0","Прихожая","Hall"],["p0-r1","Туалет","WC"],["p0-r2","Кухня","Kitchen"],["p0-r3","Гостиная","Living room"],["${ROOM}","Спальня","Bedroom"],["p0-r5","Ванная","Bathroom"],["p0-r6","Гардеробная","Dressing room"]].forEach(([i,r,e])=>D.apartment_rooms.push({id:i,titleRu:r,titleEn:e}))`);
+    const dir = process.env.TRY_SNIMKI;
+    const view = async () => { const q = await sheetPx(page, (X0 + X1) / 2, 440); await page.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), q.y); await page.waitForTimeout(250); };
+    const shot = async (name: string) => { if (!dir) return; await fs.mkdir(dir, { recursive: true }); await view(); await page.waitForTimeout(300); await page.screenshot({ path: path.join(dir, `stena2-${name}-${pr.tag}-${L.lang}.png`) }); };
+    const state = () => gl<{ cuts: number; err: string; nw: boolean; ok: boolean; wait: boolean; d: number }>(page, "({cuts:TRG.cuts.length,err:TRO.err||'',nw:!!TRO.nw,ok:!!(TRO.nw&&TRO.nw.ok),wait:!!(TRO.nw&&TRO.nw.wait),d:TRO.nw?TRO.nw.d:0})");
+    const areas = () => gl<Record<string, number>>(page, "(function(){const o={};for(const r of Object.keys(TCF_AREA||{}))o[r]=TCF_AREA[r];return o;})()");
+    const hint = page.locator(".tr-ob .st").first();
+    const tap = async (x: number, y: number) => {
+      await view(); const q = await sheetPx(page, x, y);
+      if (pr.touch) await page.touchscreen.tap(q.x, q.y); else await page.mouse.click(q.x, q.y);
+      await page.waitForTimeout(150);
+    };
+
+    await view();
+    const before = await areas();
+    await page.locator("[data-tr-nw]").click();
+    await expect(hint).toContainText(L.T.start);
+
+    // щелчок 1 — начало: линии ещё нет, подсказка зовёт ко второму щелчку, ничего не разрезано
+    await tap(X0, Y);
+    expect(await state()).toMatchObject({ cuts: 0, nw: true, wait: true, d: 0 });
+    await expect(hint).toContainText(L.T.end);
+    await expect(page.locator("[data-tr-nw-wait]")).toHaveCount(1);
+    await shot("1-nachalo");
+
+    // щелчок 2 дальше 50 см за правой стеной — «висит», сохранить закрыт, контур цел
+    await tap(X1 + 60, Y);
+    expect(await state()).toMatchObject({ cuts: 0, nw: true, wait: false, ok: false });
+    expect((await state()).err, "причина названа").not.toBe("");
+    await expect(page.locator('[data-tr-op="save"]')).toBeDisabled();
+    expect(await areas(), "площади не изменились").toEqual(before);
+    await shot("2-za-konturom");
+    await page.locator('[data-tr-op="del"]').click();
+    await page.locator('[data-tr-op="delyes"]').click();
+    expect(await state()).toMatchObject({ cuts: 0, nw: false });
+
+    // начало и конец в 8 см от правой стены — притянулся, комната разрезана
+    await tap(X0, Y);
+    if (!pr.touch) {   // мышь: после первого щелчка линия идёт за указателем
+      await page.mouse.move((await sheetPx(page, X1 - 100, Y)).x, (await sheetPx(page, X1 - 100, Y)).y, { steps: 5 });
+      await expect.poll(async () => (await state()).d, { timeout: 5000 }).toBeGreaterThan(100);
+    }
+    await tap(X1 - 8, Y);
+    await expect(hint).toContainText(L.T.reached);
+    expect(await state()).toMatchObject({ cuts: 1, ok: true, wait: false });
+    const cut = await gl<{ id: string; of: string; d: number }>(page, "(function(){const c=TRG.cuts[0];return {id:c.id,of:c.of,d:c.d};})()");
+    expect(cut).toMatchObject({ of: ROOM, d: X1 - X0 });
+    const two = await areas();
+    expect(two[ROOM]! + two[cut.id]!, "сумма площадей = площадь Спальни").toBeCloseTo(AREA, 0);
+    expect(two[cut.id], "часть Б (меньшая, y 72–250)").toBeCloseTo((X1 - X0) * (Y - 72) / 1e4, 0);
+    await expect(page.locator('[data-tr-op="save"]')).toBeEnabled();
+
+    // плашка длины не налезает на площадь меньшей части и не выходит за лист
+    const dec = (v: number) => v.toFixed(2).replace(".", L.lang === "ru" ? "," : ".");
+    const boxes = await page.evaluate((needle) => {
+      const svg = document.querySelector(".tr-op-wrap svg")!;
+      const pill = svg.querySelector('[data-tr-nw-pill="len"]')!.getBoundingClientRect();
+      const lab = [...svg.querySelectorAll("text")].find((t) => (t.textContent || "").includes(needle))!.getBoundingClientRect();
+      const s = svg.getBoundingClientRect();
+      return { pill: [pill.left, pill.top, pill.right, pill.bottom], lab: [lab.left, lab.top, lab.right, lab.bottom], svg: [s.left, s.top, s.right, s.bottom] };
+    }, dec(two[cut.id]!));
+    const hit = !(boxes.pill[2]! <= boxes.lab[0]! || boxes.lab[2]! <= boxes.pill[0]! || boxes.pill[3]! <= boxes.lab[1]! || boxes.lab[3]! <= boxes.pill[1]!);
+    expect(hit, `плашка длины ${JSON.stringify(boxes.pill)} и площадь части Б ${JSON.stringify(boxes.lab)} не пересекаются`).toBe(false);
+    expect(boxes.pill[0]!).toBeGreaterThanOrEqual(boxes.svg[0]! - 1);
+    expect(boxes.pill[2]!).toBeLessThanOrEqual(boxes.svg[2]! + 1);
+    await shot("3-posle");
+
+    // «Сохранить» — тот же один room-edit с линией по исходным координатам
+    const resP = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/room-edit"));
+    const body = page.waitForRequest((r) => r.method() === "POST" && r.url().includes("/room-edit"));
+    await page.locator('[data-tr-op="save"]').click();
+    expect((await resP).status()).toBe(200);
+    expect((await body).postDataJSON().split.line).toEqual([[X0, Y], [X1, Y]]);
     await ctx.close();
   });
 }

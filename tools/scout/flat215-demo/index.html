@@ -4214,10 +4214,12 @@ function troNwSense(nw,rooms){
 }
 function troNwInfo(){
   const EN=TR_EN(), T=(ru,en)=>EN?en:ru, nw=TRO.nw, lim=TRED.snap_wall_cm;
-  if(!nw)return TRO.nwMode?T('Нажмите там, где начинается стена.','Tap where the wall starts.'):'';
-  if(TRO.drag){
-    if(!nw.d)return T('Ведите линию внутрь комнаты — до другой стены.','Drag the line into the room, to another wall.');
+  if(!nw)return TRO.nwMode?T('Нажмите там, где начинается стена, и проведите линию — или щёлкните ещё раз там, где она кончается.','Tap where the wall starts, then drag the line — or tap again where it ends.'):'';
+  if(TRO.drag||nw.wait){   // два жеста: «нажал — веди — отпусти» и «щелчок — начало, щелчок — конец» (nw.wait — начало поставлено, ждём конец)
+    if(!nw.d)return nw.wait?T('Щёлкните там, где стена кончается — внутри комнаты, у другой стены.','Tap where the wall ends — inside the room, at another wall.')
+      :T('Ведите линию внутрь комнаты — до другой стены.','Drag the line into the room, to another wall.');
     return nw.snapTo?T(`До стены ${Math.round(nw.snapTo.dist)} см — конец притянется.`,`${Math.round(nw.snapTo.dist)} cm to the wall — the end will snap.`)
+      :nw.wait?T(`До стены больше ${lim} см — конец встанет, где щёлкнете.`,`More than ${lim} cm to the wall — the end stays where you tap.`)
       :T(`До стены больше ${lim} см — конец останется, где отпустите.`,`More than ${lim} cm to the wall — the end stays where you let go.`);
   }
   return nw.ok?T('Дотянулась до стены. Потяните за конец — длина изменится.','The wall reached the other wall. Drag an end to change the length.')
@@ -4225,11 +4227,14 @@ function troNwInfo(){
 }
 const troNwBad=()=>!!(TRO.nw&&!TRO.nw.ok&&TRO.nw.d);
 const troWhyDisabled=(n,EN)=>TRO.busy?(EN?'Saving…':'Идёт сохранение…'):troNwBad()?(EN?'Finish the new wall':'Достройте новую стену'):!n?(EN?'Nothing to save — move a wall or a door':'Нечего сохранять — подвиньте стену или дверь'):'';
-const troNwSel=()=>!!(TRO.nw&&TRO.nw.d&&!TRO.drag&&troNwOn());
+const troNwSel=()=>!!(TRO.nw&&TRO.nw.d&&!TRO.drag&&!TRO.nw.wait&&troNwOn());
 function troNwBase(panel){ return troPanels().find(p=>p.id===panel); }
 // нажатие в режиме. true — обработано; false — не наше (нажатие идёт дальше по обычным веткам `troDown`)
 function troNwDown(svg,e,p,tol){
   if(!troNwOn())return false;
+  if(TRO.nw&&TRO.nw.wait){   // второй щелчок: начало уже стоит — это конец (притяжение к стене и «висит» — как у «нажал-веди-отпусти»; зажатый указатель ещё можно подвести)
+    const nw=TRO.nw, bs=troNwBase(nw.panel); if(!bs){TRO.nw=null; flatPlan(); return true;}
+    nw.wait=false; nw.d=troNwAim(svg,e,nw); TRO.err=''; troNwSense(nw,bs.rooms||[]); troNwDrag(svg,e,nw,bs); return true;}
   const d2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   const grab=(nw,flip)=>{const base=troNwBase(nw.panel); if(!base)return false;
     if(flip){nw.pos+=nw.d; nw.d=-nw.d;}   // тянут начало: оно становится «концом», вторая точка — опорой
@@ -4249,17 +4254,26 @@ function troNwDown(svg,e,p,tol){
   if(!pn||!tf2)return true;
   if(!axis){TRO.err='wall_skew'; flatPlan(); return true;}
   const c=troToCm(tf2,p), k=axis==='y'?1:0, j=1-k, lo=Math.min(e2.a[j],b[j]), hi=Math.max(e2.a[j],b[j]);
-  const nw={panel:w.panel, axis, pos:Math.round(e2.a[k]*10)/10, at:Math.round(Math.max(lo,Math.min(hi,Math.round(c[j]/TRED.snap_cm)*TRED.snap_cm))*10)/10, d:0, of:null, kid:false, ok:false, err:'', name:TR_EN()?'Room':'Комната', near:null, snapTo:null};
+  const nw={panel:w.panel, axis, pos:Math.round(e2.a[k]*10)/10, at:Math.round(Math.max(lo,Math.min(hi,Math.round(c[j]/TRED.snap_cm)*TRED.snap_cm))*10)/10, d:0, of:null, kid:false, ok:false, err:'', name:TR_EN()?'Room':'Комната', near:null, snapTo:null, fresh:true, wait:false};
   TRO.nw=nw; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troNwDrag(s,e,nw,pn);
   return true;
 }
+// куда указывает `ev`: длина новой стены (со знаком) от её начала, шаг 5 см
+function troNwAim(svg,ev,nw){
+  const m=svg.getScreenCTM(), tf=troTf(nw.panel); if(!m||!tf)return nw.d;
+  const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]), k=nw.axis==='y'?1:0;
+  return Math.round((c[k]-nw.pos)/TRED.snap_cm)*TRED.snap_cm; }
+// мышь над планом, начало поставлено щелчком: линия идёт за указателем (на телефоне наведения нет — линия появится вторым нажатием)
+function troNwHover(svg,ev){
+  const nw=TRO.nw; if(!nw||!nw.wait||TRO.drag||ev.pointerType==='touch'||!troNwOn())return;
+  const base=troNwBase(nw.panel), d=troNwAim(svg,ev,nw); if(!base||d===nw.d)return;
+  nw.d=d; TRO.err=''; troNwSense(nw,base.rooms||[]); troPaint(svg); }
 // тянут конец: длина — шаг 5 см вдоль линии, указатель за стеной не «залипает» (притяжение — только на отпускании); отпустили — `troNwCommit`
 function troNwDrag(svg,e,nw,base){
   const m=svg.getScreenCTM(), tf=troTf(nw.panel); if(!m||!tf||!base)return;
-  const k=nw.axis==='y'?1:0, rooms=base.rooms||[];
+  const rooms=base.rooms||[];
   try{svg.setPointerCapture(e.pointerId);}catch(x){}
-  const mv=ev=>{const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]);
-    const d=Math.round((c[k]-nw.pos)/TRED.snap_cm)*TRED.snap_cm; if(d===nw.d)return;
+  const mv=ev=>{const d=troNwAim(svg,ev,nw); if(d===nw.d)return;
     nw.d=d; TRO.err=''; troNwSense(nw,rooms); troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; troNwCommit(nw,base);};
@@ -4267,7 +4281,10 @@ function troNwDrag(svg,e,nw,base){
 }
 // отпустили: конец притянут (если ≤ предела), `trSplit` решает — годная ложится в `TRG.cuts` и режет комнату, негодная «висит» с причиной
 function troNwCommit(nw,base){
-  if(!nw.d){TRO.nw=null; nw.snapped=false; return flatPlan();}
+  if(!nw.d){
+    if(nw.fresh){nw.fresh=false; nw.wait=true; nw.near=null; nw.snapTo=null; return flatPlan();}   // одно нажатие без движения = щелчок-начало: ждём второй щелчок (конец)
+    TRO.nw=null; nw.snapped=false; nw.wait=false; return flatPlan();}
+  nw.fresh=false; nw.wait=false;
   troNwSense(nw,base.rooms||[]); if(nw.snapTo)nw.d=nw.snapTo.d; troNwSense(nw,base.rooms||[]);
   const par=(base.rooms||[]).find(r=>r&&r.id===nw.of); let err='', res=null;
   if(!par)err='nw_dangle'; else if(nw.kid)err='split_kid';
@@ -4295,26 +4312,38 @@ function troNwToggle(){
 // поверх плана: линия, живая метка длины «133 см», кольцо в начале и в точке прилипания, подсветка стены, к которой притянет, пилюля «до стены N см», ручки на концах
 function troNwOverlay(svg,mk,px){
   const nw=TRO.nw, tf=nw&&troTf(nw.panel); if(!tf)return;
-  const EN=TR_EN(), A=troToM(tf,troNwPt(nw,0)), B=troToM(tf,troNwPt(nw,1)), drag=!!TRO.drag, bad=!nw.ok&&!drag&&nw.d!==0, vert=nw.axis==='y', col=bad?'#A1452B':'#C7652B';
+  const EN=TR_EN(), A=troToM(tf,troNwPt(nw,0)), B=troToM(tf,troNwPt(nw,1)), drag=!!TRO.drag||!!nw.wait, bad=!nw.ok&&!drag&&nw.d!==0, vert=nw.axis==='y', col=bad?'#A1452B':'#C7652B';
   const ring=(q,a)=>mk('circle',Object.assign({cx:q[0],cy:q[1],r:px*11,fill:'rgba(46,139,87,.18)',stroke:'#2E8B57','stroke-width':px*3},a));
   if(drag&&nw.snapTo){const s=nw.snapTo.pos, h=troToM(tf,vert?[nw.at-50,s]:[s,nw.at-50]), t=troToM(tf,vert?[nw.at+50,s]:[s,nw.at+50]);   // стена, к которой притянет
     mk('line',{x1:h[0],y1:h[1],x2:t[0],y2:t[1],stroke:'#2E8B57','stroke-opacity':.45,'stroke-width':px*9,'stroke-linecap':'round','data-tr-nw-wall':'1'});}
   if(nw.d){
     mk('line',{x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:'#fff','stroke-width':0.2});
     mk('line',Object.assign({x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:col,'stroke-width':Math.max(0.08,px*(drag||bad?5:7)),'data-tr-nw-line':'1'},drag||bad?{'stroke-dasharray':`${px*10} ${px*6}`}:{'stroke-linecap':'round'}));}
-  ring(A,Object.assign({'data-tr-nw-start':'1'},drag&&!nw.d?{'data-tr-snap':'1'}:{}));
+  ring(A,Object.assign({'data-tr-nw-start':'1'},drag&&!nw.d?{'data-tr-snap':'1'}:{},nw.wait?{'data-tr-nw-wait':'1'}:{}));
   if(drag&&nw.snapTo)ring(troToM(tf,troNwPt(Object.assign({},nw,{d:nw.snapTo.d}),1)),{'data-tr-snap':'1'});
   if(!nw.d)return;
   if(!drag){const L=Math.hypot(B[0]-A[0],B[1]-A[1])||1, ux=(B[0]-A[0])/L, uy=(B[1]-A[1])/L, z=px*5, q=px*3, t=px*2.2;   // ↕ вдоль линии на обоих концах
     [A,B].forEach((c,i)=>{mk('circle',{cx:c[0],cy:c[1],r:px*11,fill:col,stroke:'#fff','stroke-width':px*3,'data-tr-nw-h':String(i)});
       mk('path',{d:`M${c[0]-ux*z} ${c[1]-uy*z}L${c[0]+ux*z} ${c[1]+uy*z}M${c[0]-ux*z} ${c[1]-uy*z}l${ux*q-uy*t} ${uy*q+ux*t}M${c[0]-ux*z} ${c[1]-uy*z}l${ux*q+uy*t} ${uy*q-ux*t}`+
         `M${c[0]+ux*z} ${c[1]+uy*z}l${-ux*q-uy*t} ${-uy*q+ux*t}M${c[0]+ux*z} ${c[1]+uy*z}l${-ux*q+uy*t} ${-uy*q-ux*t}`,fill:'none',stroke:'#fff','stroke-width':px*1.8,'stroke-linecap':'round','stroke-linejoin':'round','pointer-events':'none'});});}
-  const pill=(txt,x,y,fill,stroke,tc,at)=>{const bg=mk('rect',{rx:px*10,ry:px*10,fill,stroke,'stroke-width':px*1.5,'data-tr-nw-pill':at}), tx=mk('text',{x,y,'text-anchor':'start','font-size':px*13,'font-weight':'600',fill:tc,'pointer-events':'none'});
+  const pill=(txt,x,y,fill,stroke,tc,at,anc)=>{const bg=mk('rect',{rx:px*10,ry:px*10,fill,stroke,'stroke-width':px*1.5,'data-tr-nw-pill':at}), tx=mk('text',{x,y,'text-anchor':anc||'start','font-size':px*13,'font-weight':'600',fill:tc,'pointer-events':'none'});
     tx.textContent=txt;
     try{const vb=svg.viewBox.baseVal; let bb=tx.getBBox(); if(vb&&vb.width&&bb.x+bb.width+px*10>vb.x+vb.width){tx.setAttribute('x',vb.x+vb.width-bb.width-px*10); bb=tx.getBBox();}
-      bg.setAttribute('x',bb.x-px*9); bg.setAttribute('y',bb.y-px*4); bg.setAttribute('width',bb.width+px*18); bg.setAttribute('height',bb.height+px*8);}catch(x){}};
+      bg.setAttribute('x',bb.x-px*9); bg.setAttribute('y',bb.y-px*4); bg.setAttribute('width',bb.width+px*18); bg.setAttribute('height',bb.height+px*8);}catch(x){}
+    return {bg,tx};};
   const len=Math.abs(nw.d), mid=[(A[0]+B[0])/2,(A[1]+B[1])/2], cm=`${Math.round(len)} ${EN?'cm':'см'}`;
-  pill(cm,vert?mid[0]+px*22:mid[0]-px*18,vert?mid[1]+px*5:mid[1]-px*22,'#fff',col,'#2A2F2C','len');   // метка длины рядом с серединой (макет: «133 см»)
+  // метка длины рядом с серединой (макет: «133 см»), с той стороны линии, где у комнаты больше места: на малой части там стоит её площадь (владелец TG 6965/6966)
+  const bs=troNwBase(nw.panel), par=bs&&(bs.rooms||[]).find(r=>r&&r.id===nw.of), bb=par&&trBoxOf(trPolyOf(par));
+  const lo=bb?(vert?nw.at-bb.x:nw.at-bb.y):0, hi=bb?(vert?bb.x+bb.w-nw.at:bb.y+bb.d-nw.at):0, after=!bb||hi>=lo;   // after — больше места справа (вертикальная линия) / снизу (горизонтальная)
+  // места по очереди: большая сторона, малая, потом вдоль линии на ¼ и ¾, в конце — прямо на линии; берётся первое, где плашка не задевает ни одну подпись плана (на телефоне план мелкий — рядом с линией тесно)
+  const others=[...svg.querySelectorAll('text')].map(t=>{try{return t.getBBox();}catch(x){return null;}}).filter(Boolean);
+  const clash=(a,b)=>!(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y);
+  const put=(x,y,anc)=>{const o=pill(cm,x,y,'#fff',col,'#2A2F2C','len',anc); let r=null; try{r=o.bg.getBBox();}catch(x){} if(r&&others.some(b=>clash(r,b))){o.bg.remove(); o.tx.remove(); return false;} return true;};
+  const sg=after?1:-1, tt=[.5,.25,.75].map(t=>[A[0]+(B[0]-A[0])*t, A[1]+(B[1]-A[1])*t]);
+  const spots=[];
+  [[22,32,22],[12,20,8]].forEach(lv=>tt.forEach(m=>[sg,-sg].forEach(s=>spots.push(vert?[m[0]+s*px*lv[0],m[1]+px*5,s>0?'start':'end']:[m[0]-px*18,m[1]+(s>0?px*lv[1]:-px*lv[2]),'start']))));   // сперва с зазором, потом вплотную к линии
+  spots.push([mid[0],mid[1]+px*5,'middle']);
+  spots.some((s,i)=>i===spots.length-1?(pill(cm,s[0],s[1],'#fff',col,'#2A2F2C','len',s[2]),true):put(s[0],s[1],s[2]));
   if(drag&&nw.near){const n=Math.round(nw.near.dist), near=!!nw.snapTo;
     pill(EN?`to the wall ${n} cm`:`до стены ${n} см`,B[0]+px*18,B[1]+px*(vert?(nw.d>0?18:-10):-12),near?'#E7F3EC':'#fff',near?'#2E8B57':'#B9B2A8',near?'#1F6B40':'#5C655E','near');}
 }
@@ -6863,7 +6892,7 @@ function flatPlan(){
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);});   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);}); svg.addEventListener('pointermove',e=>troNwHover(svg,e));   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
     troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
