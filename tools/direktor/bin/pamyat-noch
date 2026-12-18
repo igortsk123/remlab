@@ -61,6 +61,13 @@ krome=$(cat "$HOME"/.local/state/claude-strazh/*.sessiya "$sost/svoi-sessii" 2>/
 sboi=()
 for papka in "${proekty[@]}"; do
   proekt=$(basename "$papka")
+  # >>> svod-direktor: remlab — свод только на машине директора (kto.py, строка «Директор:»; kit stage08 — один исполнитель свода;
+  # 17.12 сводили algor 02:30 и pakardev 03:30). Директор не определён — свода нет нигде и строка в журнал (сбой виден).
+  if [ "$proekt" = remlab ]; then
+    direktor=$(python3 "$papka/tools/direktor/kto.py" 2>/dev/null)
+    [ "$direktor" = "$mashina" ] || { z "remlab: свод не здесь — директор ${direktor:-не определён}"; continue; }
+  fi
+  # <<< svod-direktor
   s=$(cat "$sost/$proekt.s" 2>/dev/null || echo $(( $(date +%s) - 3 * 86400 )))   # первый раз — за трое суток
   echo "$s" > "$sost/$proekt.s"
   # вкладка бота этого проекта на машине

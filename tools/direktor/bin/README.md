@@ -19,6 +19,7 @@
 
 Отличаются от живых (ставит директор после приёмки): `limity-plan-chas` и `sbor-storozh` — адресат тревог по `kto.py` через
 `tools/direktor/stroka.py` / `puls.stroka_direktoru`, а не жёстко router (п. 7; тест `tools/ops/tests/test_trevogi_kto.py`).
+`pamyat-noch` — блок `svod-direktor`: свод remlab только на машине директора по `kto.py` (§2 п. 7; тест `tools/ops/tests/test_svod_direktor.py`).
 Им нужна рабочая копия `~/igor/remlab` (или `REMLAB_REPO`), где строка «Директор:» плана — верная.
 
 Ключи скрипты читают при запуске из своих файлов окружения, в копиях секретов нет (gitleaks: no leaks).
