@@ -225,6 +225,26 @@ def test_remote_base_requires_live_and_dry_run_uploads_nothing(plans, tmp_path, 
     assert "daily_cap" in capsys.readouterr().out
 
 
+def test_remote_live_stops_at_day_cap_gate_before_any_upload(plans, tmp_path, monkeypatch):
+    """Z75: на нелокальный адрес пачка идёт через общие ворота суточного потолка; не хватает — выход 3, папка журнала не создаётся, ничего не грузится."""
+    seen = []
+    monkeypatch.setattr(te, "gate", lambda batch, bez=False: seen.append((batch, bez)) or 3)
+    out = tmp_path / "out"
+    args = ["--input", str(plans / "D.png"), "--listing", f"D={plans / 'D.txt'}", "--base", "https://example.invalid", "--live", "--out", str(out), "-n", "4"]
+    assert te.main(args) == 3 and seen == [(4, False)] and not out.exists()
+    assert te.main([*args, "--bez-proverki"]) == 3 and seen[-1] == (4, True)         # флаг доходит до ворот (ворота сами пропускают)
+
+
+def test_gate_goes_through_shared_vorota(monkeypatch):
+    sys_path = list(sys.path)
+    try:
+        import potolok_proverka as pp
+        monkeypatch.setattr(pp, "vorota", lambda batch, **kw: (batch, kw))
+        assert te.gate(7, True) == (7, {"bez_proverki": True, "who": "trial_e2e"})
+    finally:
+        sys.path[:] = sys_path
+
+
 def test_listing_required_like_site(stub, plans, tmp_path, capsys):
     """Текст к плану обязателен (TG 2725): замерщик без --listing не грузит (выход 2, строка «нужен --listing»);
     заглушка, как сайт, на пустой текст отвечает 400 listing_required."""

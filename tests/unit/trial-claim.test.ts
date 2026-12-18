@@ -23,6 +23,7 @@ import { reparseDbTests } from "./_trial-reparse-db";
 import { openingEditDbTests } from "./_trial-opening-edit-db";
 import { roomEditDbTests } from "./_trial-room-edit-db";
 import { sourceDbTests } from "./_trial-source-db";
+import { queueDbTests } from "./_trial-queue-db";
 import { zadaniyaDbTests } from "./_trial-zadaniya-db";
 import { png, sampleResult, withOneRowStats } from "./_trial-helpers";
 
@@ -505,4 +506,5 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   ownerE4DbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   ownerS4DbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   zadaniyaDbTests(() => ({ pg, repo: L.repo, seed, token: TOKEN }));
+  queueDbTests(() => ({ pg, repo: L.repo, seed, token: TOKEN }));
 });

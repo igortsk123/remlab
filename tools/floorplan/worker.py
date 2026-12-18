@@ -535,7 +535,7 @@ class Worker:
         with self.lock:
             flight = sorted(j for u, (_, j) in self.active.items() if u == j)
         try:
-            st = try_etazhi.write_potolok(self.cfg.base, now=now, pending=flight)
+            st = try_etazhi.write_potolok(self.cfg.base, now=now, pending=flight, queued=self.queue_size())
         except OSError as e:
             log(f'потолок: статус не записан: {e}')
             return
@@ -544,6 +544,15 @@ class Worker:
             log(line)
             self.trevoga_thread = threading.Thread(target=self.trevoga_okno, args=(line,), daemon=True)   # вставка в окно директора — до 150 с, цикл не держим
             self.trevoga_thread.start()
+
+    def queue_size(self) -> int | None:
+        """Сколько заданий стоит в очереди сервера (`GET /api/trial/worker/queue`): остаток потолка для пачки вычитает их (в `used` их ещё нет). Сеть/сервер/старый сервер (404) — None, цикл не роняем."""
+        try:
+            st, body = self.api.call('GET', '/api/trial/worker/queue')
+        except NetError:
+            return None
+        n = (body or {}).get('queued') if st == 200 else None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
     def trevoga_okno(self, line: str) -> None:
         import try_etazhi

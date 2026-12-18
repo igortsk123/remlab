@@ -262,12 +262,13 @@ def potolok_file(base) -> Path:
     return Path(base) / POTOLOK_FILE
 
 
-def write_potolok(base, env=os.environ, now: float | None = None, pending=()) -> dict:
-    """Статус потолка для страницы сотни/сторожей: `<base>/etazhi-potolok.json` {t, cap, used, left, free_at (ISO UTC или null), in_flight}; пишет воркер, потолок — ДЕЙСТВУЮЩИЙ (его env).
+def write_potolok(base, env=os.environ, now: float | None = None, pending=(), queued: int | None = None) -> dict:
+    """Статус потолка для страницы сотни/сторожей: `<base>/etazhi-potolok.json` {t, cap, used, left, free_at (ISO UTC или null), in_flight, queued}; пишет воркер, потолок — ДЕЙСТВУЮЩИЙ (его env).
+    `queued` — сколько заданий стоит в очереди сервера (воркер их ещё не взял, в `used` их нет); None — не узнали (сервер не отвечает / старый сервер).
     Запись атомарная (временный файл → rename): читатель не увидит половину. Возвращает словарь статуса (free_at — epoch)."""
     now = time.time() if now is None else now
     st = cap_status(base, env, now, pending)
-    out = {**st, 't': now, 'free_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(st['free_at'])) if st['free_at'] else None}
+    out = {**st, 't': now, 'queued': queued, 'free_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(st['free_at'])) if st['free_at'] else None}
     Path(base).mkdir(parents=True, exist_ok=True)
     tmp = potolok_file(base).with_suffix('.tmp')
     tmp.write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
@@ -282,7 +283,8 @@ def read_potolok(base, now: float | None = None, max_age_s: float = 300) -> dict
         d = json.loads(potolok_file(base).read_text(encoding='utf-8'))
         if now - float(d['t']) > max_age_s:
             return None
-        return {k: d[k] for k in ('cap', 'used', 'left')} | {'free_at': d.get('free_at'), 't': float(d['t'])}
+        q = d.get('queued')
+        return {k: d[k] for k in ('cap', 'used', 'left')} | {'free_at': d.get('free_at'), 't': float(d['t']), 'queued': q if isinstance(q, int) and q >= 0 else None}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

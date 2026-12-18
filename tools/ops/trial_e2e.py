@@ -481,6 +481,13 @@ def parse_named(vals: list[str]) -> list[tuple[str, Path]]:
     return out
 
 
+def gate(batch: int, bez_proverki: bool = False) -> int:
+    """Общие ворота суточного потолка (`tools/floorplan/potolok_proverka.vorota`): 0 — подавать можно; иначе пачка не уходит, строка в консоль."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "floorplan"))
+    from potolok_proverka import vorota
+    return vorota(batch, bez_proverki=bez_proverki, who="trial_e2e")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Замер пробы от загрузки до готового (p50/p95, тёплый/холодный).")
     ap.add_argument("--input", action="append", default=[], help="ИМЯ=путь к плану (JPEG/PNG/WebP/PDF); можно несколько")
@@ -498,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-worker-sec", type=float, default=45.0)
     ap.add_argument("--temp", choices=["auto", "cold", "warm"], default="auto")
     ap.add_argument("--fresh-input", action="store_true", help="каждый прогон мимо кэша VLM (платно)")
+    ap.add_argument("--bez-proverki", action="store_true", help="не сверять остаток суточного потолка прогонов (только по слову директора)")
     ap.add_argument("--dry-run", action="store_true", help="проверить входы и показать план прогона, ничего не грузить")
     ap.add_argument("--report-only", type=Path, help="пересобрать table.md/tsv из <папка>/runs.json")
     a = ap.parse_args(argv)
@@ -534,6 +542,8 @@ def main(argv: list[str] | None = None) -> int:
     if not is_local(a.base) and not a.live:
         print("отказ: нелокальный адрес без --live (каждая загрузка — настоящее задание)", file=sys.stderr)
         return 2
+    if not is_local(a.base) and gate(total, a.bez_proverki) != 0:   # Z75: суточный потолок прогонов с очередью сервера — до первой загрузки
+        return 3
     outdir = new_run_dir(a.out)
     print(f"журнал: {outdir}")
     s = Series(cfg, items, a.n, outdir)

@@ -65,6 +65,33 @@ def test_proverka_hvataet_ne_hvataet_ne_znayu(tmp_path):
     assert code == pp.NE_HVATAET and line.startswith('потолок: осталось 60, пачке нужно 61')
 
 
+def test_proverka_vychitaet_ochered_servera_i_pomechaet_neizvestnuyu(tmp_path):
+    _runs(tmp_path, 200)
+    env = {'TRIAL_ETAZHI_DAY_CAP': '260'}
+    te.write_potolok(tmp_path, env, NOW, queued=25)                                  # осталось 60, из них 25 уже стоят в очереди → пачке доступно 35
+    code, line = pp.proverit(tmp_path, 35, NOW + 1)
+    assert code == pp.OK and 'осталось 35 из 260' in line and 'в очереди сервера 25' in line
+    code, line = pp.proverit(tmp_path, 36, NOW + 1)
+    assert code == pp.NE_HVATAET and line.startswith('потолок: осталось 35, пачке нужно 36') and 'в очереди сервера 25' in line
+    te.write_potolok(tmp_path, env, NOW, queued=None)                                # воркер очередь не отдал — не блокируем, но говорим
+    code, line = pp.proverit(tmp_path, 60, NOW + 1)
+    assert code == pp.OK and 'очередь сервера не учтена' in line
+    te.write_potolok(tmp_path, env, NOW, queued=500)                                 # очередь больше остатка — остаток 0, не минус
+    assert pp.proverit(tmp_path, 1, NOW + 1)[0] == pp.NE_HVATAET and pp.proverit(tmp_path, 0, NOW + 1)[0] == pp.OK
+    assert te.read_potolok(tmp_path, NOW + 1)['queued'] == 500
+
+
+def test_vorota_otkaz_pishet_stroku_direktoru_a_bez_proverki_propuskaet(tmp_path):
+    _runs(tmp_path, 10)
+    te.write_potolok(tmp_path, {'TRIAL_ETAZHI_DAY_CAP': '12'}, time.time(), queued=1)
+    said, hod = [], tmp_path / 'hod.txt'
+    assert pp.vorota(5, tmp_path, hod=hod, who='t', out=said.append) == pp.NE_HVATAET
+    assert 'в очереди сервера 1' in said[0] and 'London] t → директор: потолок: осталось 1, пачке нужно 5' in hod.read_text(encoding='utf-8')
+    said2, hod2 = [], tmp_path / 'hod2.txt'
+    assert pp.vorota(5, tmp_path, bez_proverki=True, hod=hod2, out=said2.append) == pp.OK
+    assert 'проверка обойдена' in said2[0] and not hod2.exists()                      # обход виден в строке, директору не пишется
+
+
 def test_proverka_cli_pishet_stroku_direktoru(tmp_path):
     _runs(tmp_path, 10)
     te.write_potolok(tmp_path, {'TRIAL_ETAZHI_DAY_CAP': '10'}, time.time())
@@ -94,8 +121,21 @@ def test_storozh_90_procentov_ot_dejstvuyushchego_potolka(tmp_path):
     assert armed3 and line3 is None                                                  # ниже порога — сторож взведён снова
 
 
-def _worker(tmp_path, reader='etazhi'):
+class _Api:
+    """Ответ `GET /api/trial/worker/queue`: (статус, тело) или сетевой сбой."""
+    def __init__(self, st=200, body=None, boom=False):
+        self.st, self.body, self.boom, self.paths = st, {'ok': True, 'queued': 0} if body is None else body, boom, []
+
+    def call(self, method, path, *a, **k):
+        self.paths.append((method, path))
+        if self.boom:
+            raise wk.NetError('нет сети')
+        return self.st, self.body
+
+
+def _worker(tmp_path, reader='etazhi', api=None):
     w = wk.Worker.__new__(wk.Worker)
+    w.api = api or _Api()
     w.cfg = SimpleNamespace(base=tmp_path, reader=reader)
     w.lock = __import__('threading').Lock()
     w.active = {}
@@ -146,6 +186,27 @@ def test_worker_potolok_tick_pishet_status_i_trevogu_raz_v_30_s(tmp_path, monkey
     st = te.read_potolok(tmp_path, NOW + 31)
     assert st['used'] == 10 and st['left'] == 0 and st['free_at']                    # время освобождения записано
     assert len((tmp_path / 'tr.log').read_text(encoding='utf-8').splitlines()) == 1  # одна тревога за переход, не по строке на проход
+
+
+def test_worker_queue_size_chitaet_server_i_ne_padaet(tmp_path):
+    w = _worker(tmp_path, api=_Api(body={'ok': True, 'queued': 7}))
+    assert w.queue_size() == 7 and w.api.paths == [('GET', '/api/trial/worker/queue')]
+    assert _worker(tmp_path, api=_Api(st=404, body=None)).queue_size() is None       # сервер ещё без маршрута
+    assert _worker(tmp_path, api=_Api(boom=True)).queue_size() is None               # нет сети
+    assert _worker(tmp_path, api=_Api(body={'queued': -1})).queue_size() is None     # мусор не принимаем
+    assert _worker(tmp_path, api=_Api(body={'queued': True})).queue_size() is None
+
+
+def test_worker_potolok_tick_kladet_ochered_servera_v_status(tmp_path, monkeypatch):
+    monkeypatch.setenv('TRIAL_TREVOGA_OKNO', '0')
+    monkeypatch.setenv('TRIAL_ETAZHI_DAY_CAP', '100')
+    monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'tr.log'))
+    _runs(tmp_path, 4)
+    _worker(tmp_path, api=_Api(body={'ok': True, 'queued': 9})).potolok_tick(NOW)
+    assert te.read_potolok(tmp_path, NOW)['queued'] == 9
+    _worker(tmp_path, api=_Api(boom=True)).potolok_tick(NOW + 40)                    # сервер не ответил — статус всё равно пишется, очередь «не знаю»
+    st = te.read_potolok(tmp_path, NOW + 40)
+    assert st['used'] == 4 and st['queued'] is None
 
 
 def test_worker_potolok_tick_tolko_put_etazhi(tmp_path):

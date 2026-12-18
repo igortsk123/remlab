@@ -8,7 +8,7 @@ import { type TrialClaimedS1, type TrialFailIn, type TrialHeartbeatIn, type Tria
 import { db } from "@/lib/db";
 import { randomToken } from "@/lib/token";
 import { TRIAL_LEASE_SEC } from "@/lib/trial/config";
-import { claimable, iso, jsonOf, rows, terminalSet } from "@/lib/trial/sql";
+import { claimable, iso, jsonOf, notWaiting, rows, terminalSet } from "@/lib/trial/sql";
 
 const NOW_ISO = iso(sql`now()`);
 export const fence = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
@@ -113,4 +113,13 @@ export async function failJob(f: TrialFailIn): Promise<"queued" | "failed" | "le
 export async function leasedInput(f: { id: string; attempt: number; leaseToken: string }): Promise<{ name: string | null; mime: string } | undefined> {
   const [r] = await rows<{ input_path: string | null; input_mime: string }>(sql`select input_path, input_mime from trial_jobs where ${fence(f)}`);
   return r ? { name: r.input_path, mime: r.input_mime } : undefined;
+}
+
+/** Сколько заданий ждут воркера (и отложенные повторы, и зависшие с истёкшей арендой): каждое съест прогон суточного потолка, а воркер их не видит —
+ *  «осталось» для пачки = потолок − занято − это число (Z75). Идущие сейчас (аренда жива) не считаем: воркер знает их сам (`in_flight`). */
+export async function queuedCount(): Promise<number> {
+  const t = sql.raw("j");
+  const [r] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j where ${claimable(t)}
+    or (j.status = 'queued' and j.attempt < j.max_attempts and j.input_path is not null and ${notWaiting(t)})`);
+  return r?.n ?? 0;
 }
