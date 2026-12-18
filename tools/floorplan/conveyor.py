@@ -255,7 +255,10 @@ class Conveyor:
         data, code = self.build(tag, scene, parts, cams=publish)
         if data is None and code and not self.stopped and fallback:
             self.log(f'{tag}: {code} — комната получает отказ этим кодом')
-            scene, parts = fallback(code)
+            got = fallback(code)
+            if got is None:                          # запасной версии нет: версию не собирать и не публиковать (`-refused` не пишется)
+                return scene, parts
+            scene, parts = got
             data, code = self.build(tag + '-refused', scene, parts, cams=publish)
         if data is None:
             if not self.stopped:

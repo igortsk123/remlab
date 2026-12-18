@@ -44,6 +44,8 @@ class EtazhiEdit(conveyor.EditRebuild):
         # `nejroset` — режим 2 настройки `TRIAL_ETAZHI_FURNISH` (T-20261209-04, владелец TG 4267): мебель по ответу нейросети (`opus_mebel_tur.py`),
         # старые стадии (гостиная `trial_demo`, спальни `trial_bedroom`) не идут; `plan_path` — копия плана агента с сервера (`worker.agent_plan`)
         self.opus = bool(self.confirm and furnish and nejroset)
+        self.opus_base: Path | None = None           # действующая версия страницы (с сервера): новая с меньшим числом комнат с мебелью не публикуется
+        self.opus_fail: str | None = None            # код отказа/обрыва шага v1-final — версия не публикуется
         self.mebel = bool(self.confirm and furnish and not self.opus)
         if self.opus and plan_path is not None and Path(plan_path).is_file():
             self.opus_plan = Path(plan_path)
@@ -92,8 +94,10 @@ class EtazhiEdit(conveyor.EditRebuild):
 
     def _rebuild_opus(self) -> str:
         """Мебель по ответу нейросети: ОДНА итоговая версия — стены и проёмы плюс предметы ответа (центр, размер, поворот — из ответа; товар наш по типу
-        и размеру, нет товара — серая коробка), `opus_mebel_tur.py` вместо стадий гостиной и спален. Плана агента нет или сборщик отказал —
-        версия «стены и проёмы», как при `TRIAL_ETAZHI_FURNISH=0` (подтверждение не теряется)."""
+        и размеру, нет товара — серая коробка), `opus_mebel_tur.py` вместо стадий гостиной и спален. Сборщик отказал или шаг оборвался по сроку —
+        НИЧЕГО не публикуется (`failed:pipeline_error` / `failed:timeout`, страница остаётся на прежней версии; раньше уходила версия «стены и проёмы»
+        без мебели и пересборка закрывалась done — лист 027, 18.12: мебель 3 → 0). Так же — версия с меньшим числом комнат с мебелью, чем у действующей (`publish`).
+        Плана агента нет — версия «стены и проёмы» уходит, только если у действующей версии мебели тоже нет."""
         t0 = time.time()
         if self.opus_plan is None:
             self.log('etazhi: мебель по нейросети — плана агента задания нет, версия «стены и проёмы» без мебели')
@@ -102,19 +106,49 @@ class EtazhiEdit(conveyor.EditRebuild):
         self.walls = True
 
         def fallback(code):
-            self.log(f'etazhi: мебель по нейросети не собралась ({code}) — версия «стены и проёмы» без мебели')
-            self.opus_plan = None
-            return None, None
+            self.opus_fail = code
+            self.detail = f'мебель по нейросети не собралась ({code}); версия не опубликована, страница осталась прежней'
+            self.log(f'etazhi: {self.detail}')
+            return None
         self.step('v1-final', None, None, fallback)
         self.timings['rebuild_s'] = round(time.time() - t0, 1)
         if self.stopped:
             return self.stopped
+        if self.opus_fail:
+            return 'failed:timeout' if self.opus_fail == 'bundle_timeout' else 'failed:pipeline_error'
         if self.cur is None:
             return 'failed:pipeline_error'
         self.log(f'мебель по нейросети: {self.outcome}, время {json.dumps(self.timings)}')
         if self.outcome in ('published', 'stale'):
             return self.outcome
         return 'failed:pipeline_error'
+
+    @staticmethod
+    def mebel_komnat(bundle: dict) -> int:
+        """Комнат с мебелью в версии: `furniture_outcome == 'furnished'` (нет поля — по `furniture_state == 'ready'`)."""
+        n = 0
+        for r in bundle.get('apartment_rooms') or []:
+            out = r.get('furniture_outcome')
+            if out == 'furnished' or (out is None and r.get('furniture_state') == 'ready'):
+                n += 1
+        return n
+
+    def publish(self, tag: str, data: bytes) -> bool:
+        """Режим 2: версия, где комнат с мебелью меньше, чем в действующей, на страницу не уходит (027: 3 → 0 после обрыва сборки)."""
+        if self.opus and self.opus_base is not None:
+            try:
+                n0 = self.mebel_komnat(json.loads(self.opus_base.read_text(encoding='utf-8')))
+            except (OSError, ValueError):
+                n0 = 0
+                self.log(f'{tag}: действующая версия не прочиталась — охрана «мебели меньше» пропущена')
+            n1 = self.mebel_komnat(json.loads(data))
+            if n1 < n0:
+                self.opus_fail = 'furniture_less'
+                self.detail = f'в новой версии комнат с мебелью {n1}, в действующей {n0}; версия не опубликована'
+                self.outcome = 'rejected'
+                self.log(f'{tag}: {self.detail}')
+                return False
+        return super().publish(tag, data)
 
     def rebuild(self) -> str:
         self._log_off_wall()
