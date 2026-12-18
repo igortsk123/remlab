@@ -38,6 +38,7 @@ BEDROOM_STYLE_SCORES=<копия>/tools/scout/style-scores-bedroom.json (без 
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -175,7 +176,17 @@ def build(cfg: wk.Cfg, jid: str, d: Path, result: dict, old: str, cmd: list | No
     return rc, last, new_p
 
 
-def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list | None = None, cards: str = 'each') -> dict:
+def furnished_rooms(bundle: dict) -> int:
+    return len({v.get('room_id') for v in bundle.get('variants') or [] if v.get('items')})
+
+
+def fon_bundle(base: Path, jid: str) -> str | None:
+    """Текст последней фон-версии тура из папки задания (`<base>/<id>/a1-*/bundle-*-fon.json`, T-20261218-reissue-mebel) или None."""
+    found = sorted(glob.glob(str(base / jid / '*' / 'bundle-*-fon.json')), key=os.path.getmtime)
+    return Path(found[-1]).read_text(encoding='utf-8') if found else None
+
+
+def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list | None = None, cards: str = 'each', old_fon: bool = False) -> dict:
     """Один тур: исходник → сборка → публикация. → строка отчёта {id, status, …}. `cards` — снимки карточек: `each` — сразу
     по туру (`cards.spawn`), `batch` — пометка `cards_need` (снимет пачка после прохода), `off` — не снимать."""
     st, src = api.call('GET', f'/api/trial/worker/reissue/{jid}', read_max=READ_MAX)
@@ -191,9 +202,18 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
         import opening_edits
         result = opening_edits.apply(result, src['openingEdits'])[0]
     osi, osi_line = osi_dlya_tura(cfg.base, jid, result)
-    rc, rep, new_p = build(cfg, jid, run_dir / jid, result, src['bundle'], cmd, osi)
+    old_text, old_from = src['bundle'], 'live'
+    if old_fon:                              # --old-bundle: прежняя версия — фон-бандл, если в нём комнат с мебелью больше, чем в живой
+        fon = fon_bundle(cfg.base, jid)
+        try:
+            if fon and furnished_rooms(json.loads(fon)) > furnished_rooms(json.loads(src['bundle'])):
+                old_text, old_from = fon, 'fon'
+        except ValueError:
+            pass
+    rc, rep, new_p = build(cfg, jid, run_dir / jid, result, old_text, cmd, osi)
+    rep = {**rep, 'old_from': old_from}
     if rc == 2:
-        return {'id': jid, 'status': 'refused', 'why': rep.get('refusal'), 'detail': rep.get('detail'), 'from': base, 'osi_line': osi_line}
+        return {'id': jid, 'status': 'refused', 'why': rep.get('refusal'), 'detail': rep.get('detail'), 'from': base, 'osi_line': osi_line, 'old_from': old_from}
     if rc != 0 or not new_p.exists():
         return {'id': jid, 'status': 'failed', 'why': rep.get('why') or f'rc={rc}', 'from': base}
     data = new_p.read_bytes()
@@ -213,7 +233,7 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     if not g['ok']:
         return {'id': jid, 'status': 'refused', 'why': 'priced_not_3d', 'from': base,
                 'detail': f"в цене без 3D или без ядра {len(g['block'])}: {priced_vs_3d.brief(g['block'])} — тур на прежней версии"}
-    row = {'id': jid, 'from': base, 'same_bytes': data == src['bundle'].encode('utf-8'), **{k: rep.get(k) for k in ROOMS},
+    row = {'id': jid, 'from': base, 'old_from': old_from, 'same_bytes': data == src['bundle'].encode('utf-8'), **{k: rep.get(k) for k in ROOMS},
            **({'priced_3d_error': g['error']} if g['error'] else {}), **({'osi_line': osi_line} if osi_line else {}),
            **({'osi': rep['osi']} if rep.get('osi') else {})}
     if dry:
@@ -235,7 +255,7 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
 def zhurnal_add(base: Path, r: dict, dry: bool) -> None:
     """Строка в постоянный журнал перевыпусков: когда, тур, исход (опубликован/отказ/пропуск/сбой), версии, комнат с мебелью было → стало.
     Журнал не ломает проход: не записался — молча дальше."""
-    keys = ('id', 'status', 'why', 'detail', 'from', 'version', 'mebel_do', 'mebel_posle', 'kept_furniture', 'sec')
+    keys = ('id', 'status', 'why', 'detail', 'from', 'old_from', 'version', 'mebel_do', 'mebel_posle', 'kept_furniture', 'sec')
     row = {'t': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'dry': dry, **{k: r.get(k) for k in keys if r.get(k) is not None}}
     try:
         path = base / ZHURNAL
@@ -284,7 +304,7 @@ def _line(r: dict) -> str:
         ver = f"v{r['from']} → v{r['version']}" + (' (данные те же, обновлена только витрина)' if r.get('repeated') else '')
         kept = ', '.join(r.get('kept_furniture') or []) or '—'
         tail = f"; без источника мебели (отказ с текстом): {', '.join(r['no_source'])}" if r.get('no_source') else ''
-        return f"{r['id']}: опубликован {ver}, {rel}; мебель прежняя в комнатах: {kept} (с мебелью {r.get('mebel_do', '?')} → {r.get('mebel_posle', '?')}){tail}"
+        return f"{r['id']}: опубликован {ver}, {rel}; мебель прежняя в комнатах: {kept} {(' (с мебелью %s → %s)' % (r['mebel_do'], r['mebel_posle'])) if r.get('mebel_do') is not None else ''}{' · прежняя — фон-бандл' if r.get('old_from') == 'fon' else ''}{tail}"
     if s == 'built':
         return f"{r['id']}: собран (без публикации), мебель прежняя в: {', '.join(r.get('kept_furniture') or []) or '—'}" + \
             (' · байты те же' if r.get('same_bytes') else '')
@@ -531,6 +551,9 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     ap.add_argument('--sheets', help='--reparse --dry-run: TSV «id, лист, [текст объявления|-]»')
     ap.add_argument('--approve', help='--reparse: TSV «id, ключ находки, [почему]» — одобренная ведущим разница')
     ap.add_argument('--out', help='папка прогона (по умолчанию <TRIAL_WORK_DIR>/reparse|reissue/<время>)')
+    ap.add_argument('--old-bundle', action='store_true', help='прежняя версия — фон-бандл задания (a1-*/bundle-*-fon.json), если в нём комнат с мебелью больше, чем в живой')
+    ap.add_argument('--jobs-file', help='файл: id туров построчно (# — комментарий)')
+    ap.add_argument('--pause', type=float, default=0, help='пауза между турами, секунд')
     ap.add_argument('--hold', help='файл «держать»: id туров построчно или «*» — такие не пересобираются (skipped/hold)')
     ap.add_argument('--sources', action='store_true', help='только список: у каких туров жив исходный файл (превью чертежа)')
     ap.add_argument('--carry-pids-by-img', action='store_true',
@@ -540,12 +563,14 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     if not cfg.token:
         print('нет TRIAL_WORKER_TOKEN', file=sys.stderr)
         return 2
-    if not a.job and not a.days:
-        ap.error('нужен --job или --days')
+    if not a.job and not a.days and not a.jobs_file:
+        ap.error('нужен --job, --jobs-file или --days')
     api = api or wk.Api(cfg)
     if a.carry_pids_by_img and cmd is None:
         cmd = [cfg.python, str(HERE.parent / 'scout' / 'trial_reissue.py'), '--carry-pids-by-img']
     ids = list(dict.fromkeys(x for x in a.job if wk.TOKEN_RE.match(x)))
+    if a.jobs_file:
+        ids += [x for x in hold_list(a.jobs_file) if wk.TOKEN_RE.match(x) and x not in ids]
     if a.days:
         st, got = api.call('GET', f'/api/trial/worker/reissue?days={int(a.days)}')
         if st != 200 or not isinstance(got, dict):
@@ -567,10 +592,12 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
             zhurnal_add(cfg.base, r, a.dry_run)
             print(line(r), flush=True)
             continue
+        if a.pause and rows:
+            time.sleep(a.pause)
         t0 = time.monotonic()
         for attempt in (1, 2):               # `stale` — агент пересобрал, пока мы собирали: один повтор от его новой версии
             try:
-                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards)
+                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards, *((True,) if a.old_bundle else ()))
             except wk.NetError as e:
                 r = {'id': jid, 'status': 'failed', 'why': str(e)[:300]}
             if not (r['status'] == 'skipped' and r.get('why') == 'stale' and attempt == 1):
