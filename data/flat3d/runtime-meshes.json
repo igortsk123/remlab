@@ -636,14 +636,14 @@
    "texture_px-lite": 512
   },
   "112923_17407751225354767108": {
-   "size": 386916,
-   "source_bytes": 3562560,
-   "src_sha": "3258f2789d015870",
-   "texture_px": 2048,
+   "size": 265540,
+   "source_bytes": 3418380,
+   "src_sha": "6c47ed0daa47a0de",
+   "texture_px": 1024,
    "triangles": 40000,
    "packed": true,
-   "size-lite": 207376,
-   "src_sha-lite": "0670109b2757dcfe",
+   "size-lite": 212784,
+   "src_sha-lite": "01767d51e1a3a7bc",
    "texture_px-lite": 512
   },
   "112923_10175165970415756486": {
