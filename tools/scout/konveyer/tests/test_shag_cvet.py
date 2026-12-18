@@ -127,17 +127,25 @@ def test_e2e_chasti_raznogo_cveta_na_foto_dayut_svoi_sdvigi():
 
 
 # ───────────── защита мерки: тонкая часть при плохом совмещении силуэтов (Элиза-1, Z32 18.12) ─────────────
-def _kadr(iou, chast_px, sil_px=10000):
-    ids = np.full(sil_px, -1)
-    ids[:chast_px] = 3
-    return {'iou': iou, 'ids': ids, 'msk': np.ones(sil_px, bool)}
+def _kadr(iou, vsego, uceleli):
+    """Часть 3 занимает `vsego` пикселей силуэта; общий силуэт фото∩модели (после срезки края) закрывает из них `uceleli`."""
+    n = 40000
+    ids = np.full((200, 200), -1)
+    ids.ravel()[:vsego] = 3
+    pm = np.zeros((200, 200), bool)
+    pm.ravel()[vsego - uceleli:] = True                  # фото не покрывает первые пиксели части (сдвиг силуэта)
+    return {'iou': iou, 'ids': ids, 'msk': np.ones((200, 200), bool), 'pm': pm}, n
 
 
 def test_tonkaya_ne_sovmeshchena_tolko_tonkaya_i_tolko_pri_plohom_iou():
-    R, P = {'iou_min': 0.85}, S.DEFAULTS
-    assert S.tonkaya_ne_sovmeshchena(_kadr(0.818, 106), 3, R, P)             # ножки Элизы-1: ~1 % кадра, IoU 0,818 → мерка ложная
-    assert not S.tonkaya_ne_sovmeshchena(_kadr(0.90, 106), 3, R, P)          # совмещение хорошее — меряем как раньше
-    assert not S.tonkaya_ne_sovmeshchena(_kadr(0.818, 4000), 3, R, P)        # крупная часть (обивка 40 %) — меряем и при IoU 0,82
+    if not _have_geo():
+        return
+    R, P = {'iou_min': 0.85, 'edge_px': 0}, S.DEFAULTS
+    tonkaya, _ = _kadr(0.818, 7000, 1000)                # основание Элизы-1: 7398 пикселей, уцелело 1061 (0,14)
+    krupnaya, _ = _kadr(0.818, 7000, 6000)               # обивка: уцелело 0,86
+    assert S.tonkaya_ne_sovmeshchena(tonkaya, 3, R, P)
+    assert not S.tonkaya_ne_sovmeshchena(dict(tonkaya, iou=0.90), 3, R, P)    # совмещение хорошее — меряем как раньше
+    assert not S.tonkaya_ne_sovmeshchena(krupnaya, 3, R, P)                   # крупная часть — меряем и при IoU 0,82
     assert not S.tonkaya_ne_sovmeshchena({'ids': np.zeros(4, int), 'msk': np.ones(4, bool)}, 0, R, P)   # кадр без iou — как раньше
 
 
@@ -156,7 +164,7 @@ def test_e2e_plohoj_iou_tonkaya_chast_ne_provereno_a_ne_ne_ok():
         iou0 = CF.iou
         CF.iou = lambda *_a, **_k: 0.70
         try:
-            rep = S.vypolnit(glb, foto, os.path.join(d, 'c.glb'), chasti=ch, pcc=False, tur=_tur(), P={'tonkaya_dolya': 0.9})   # обе части в кадре «тонкие» по порогу
+            rep = S.vypolnit(glb, foto, os.path.join(d, 'c.glb'), chasti=ch, pcc=False, tur=_tur(), P={'tonkaya_vyzhivanie': 1.1})   # обе части «тонкие» по порогу
         finally:
             CF.iou = iou0
         assert all(p['статус'] == 'ne_provereno' and 'силуэт' in p['почему'] for p in rep['части']), rep['части']
