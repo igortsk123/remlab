@@ -2802,7 +2802,67 @@ def ploshchadi_v_result(res: dict, col: dict) -> int:
         return PP.pometit_v_result(res, json.loads(Path(col['plan']).read_text(encoding='utf-8')))
     except Exception as e:  # noqa: BLE001 — итог не роняем
         log('примерные площади: метка не поставлена (%s: %s)' % (type(e).__name__, e))
+        res['flags'] = list(dict.fromkeys(list(res.get('flags') or []) + ['area_metka_ne_postavlena']))   # без метки оценки нейросети выглядят точными: правило «из общей» не запускается
         return 0
+
+
+def obshchaya_cheloveka(tab: dict | None) -> float | None:
+    """Общая площадь, которую назвал ЧЕЛОВЕК, по клетке `komnaty.json obshchaya.ploshchad`: правка на Э2 (src ruki) — число таблицы (общая без стен); слова человека
+    (поле формы) — `person`, только русское «общая площадь» (`listing.total_area` conv rooms: Total/GIA включает стены — не берём), не «около» и не переспрос
+    (в ≥ 3 раза / 10ⁿ). `src` клетки признаком не годится: `person` там только при расхождении с листом. Из объявления по ссылке — нет."""
+    import listing
+    ko = ((tab or {}).get('obshchaya') or {}).get('ploshchad')
+    if not isinstance(ko, dict):
+        return None
+
+    def chislo(v):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 else None
+    if ko.get('src') == 'ruki':
+        return chislo(ko.get('znach'))
+    per = chislo(ko.get('person'))
+    if per is None or ko.get('perespros'):
+        return None
+    ta = listing.total_area(str(ko.get('citata') or ''))
+    if not ta or ta.get('conv') != 'rooms' or ta.get('approx') or abs(float(ta['m2']) - per) > 0.01:
+        return None
+    return per
+
+
+def ploshchadi_iz_obshchej(res: dict, wd, tier=None) -> dict:
+    """Примерные площади итога из общей площади человека (`etazhi/ploshchadi_primernye.py:utochnit_iz_obshchej`, выключатель `iz_obshchej`, по умолчанию выкл). Всё нужное
+    читает из файлов задания (`komnaty.json`, `ruki.json`) — поэтому зовётся и в `build_result` (после метки «~»), и ещё раз в конце `run_job` (после второго прохода и
+    перепривязки, что пересобирают итог): повтор даёт то же (примерные остаются примерными). Журнал «было → стало» — `<задание>/ploshchadi-iz-obshchej.json`.
+    Сбой — итог как был. → ответ правила ({} при сбое)."""
+    try:
+        if str(HERE / 'etazhi') not in sys.path:
+            sys.path.append(str(HERE / 'etazhi'))
+        import ploshchadi_primernye as PP
+        if not (PP.PRAVILA.get('enabled') and PP.PRAVILA.get('iz_obshchej')):
+            return {}
+        wd = Path(wd)
+        try:
+            tab = json.loads((wd / 'komnaty.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            tab = None
+        try:
+            zh = json.loads((wd / 'ruki.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            zh = {}
+        chel = ['p0-r%d' % p['komnata'] for p in (zh.get('pravki') or [])
+                if p.get('pole') == 'ploshchad' and p.get('stroka') != 'obshchaya' and isinstance(p.get('komnata'), int) and p.get('status') in ('primeneno', 'sovpalo')]
+        apt = (tab or {}).get('apartments')
+        tier = tier or ((res.get('scale') or {}).get('tier'))
+        rez = PP.utochnit_iz_obshchej(res, obshchaya_cheloveka(tab), chel, tier, apt if isinstance(apt, int) and not isinstance(apt, bool) else 1)
+        PP.flagi_iz_obshchej(res, rez)
+        if rez.get('prichina') not in (None, 'vyklyuchen', 'net_obshchej'):
+            log('примерные площади из общей: %s%s' % (rez['prichina'], ' (%s)' % json.dumps(rez['bylo_stalo'], ensure_ascii=False) if rez.get('primeneno') else ''))
+        if rez.get('primeneno'):
+            log('примерные площади из общей: уточнено %d комн.: %s' % (len(rez['bylo_stalo']), json.dumps(rez['bylo_stalo'], ensure_ascii=False)))
+            _atomic(wd / 'ploshchadi-iz-obshchej.json', json.dumps(rez, ensure_ascii=False, indent=1) + '\n')
+        return rez
+    except Exception as e:  # noqa: BLE001 — итог не роняем
+        log('примерные площади из общей: сбой %s: %s — итог как был' % (type(e).__name__, e))
+        return {}
 
 
 def korobki_v_result(res: dict, col: dict) -> int:
@@ -3672,6 +3732,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     privyazka_ne_tochka(ctx, col, res, ruki['fit'] if ruki and (ruki['do'] or ruki['zh'].get('fit_baza')) else col['fit'], ruki)   # тот же fit, что у переходника; план-точка на листе (T-20261207-02): другая привязка с замером по ней — до превью листа, имён комнат и второго прохода
     korobki_v_result(res, col)                                  # мебель из ответа нейросети коробками на плане 2D (serye-korobki-01; выключатель try-korobki.json, выкл — ничего)
     ploshchadi_v_result(res, col)                               # метка «~» у площадей без подписи на листе (выключатель metka_v_itoge, с 12.12 вкл)
+    ploshchadi_iz_obshchej(res, ctx.wd, sc.get('tier'))         # примерные из общей человека (выключатель iz_obshchej, умолчание выкл); после масштаба и метки; повтор — в конце run_job
     proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):
@@ -3882,6 +3943,7 @@ def run_job(a, chain=None) -> int:
         res['source'] = {**source, **{k: v for k, v in res['source'].items() if k == 'preview'}}
         res['timings']['raster'] = round(float(res['timings'].get('raster', 0.0)), 2)
         res['flags'] = list(dict.fromkeys(list(flags) + res['flags']))
+        ploshchadi_iz_obshchej(res, ctx.wd)                 # после второго прохода и перепривязки, что пересобирают итог: то же правило ещё раз (повтор не меняет уже уточнённое)
         otkaz_pri_tochke(ctx, res)                          # T-20261207-02: «готового» плана-точки быть не может
         _atomic(W / 'result.json', json.dumps(res, separators=(',', ':'), ensure_ascii=False))
         return 0

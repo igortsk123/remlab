@@ -6332,7 +6332,17 @@ function areaRule(k){ return Object.assign({area_edit:true,area_banner:true},win
 function areaIsApprox(r){ if(!r)return false; if(typeof r.area_approx==='boolean')return r.area_approx; return Array.isArray(r.flags)&&r.flags.indexOf('area_approx')>=0; }
 function areaParse(txt){ const n=parseFloat(String(txt==null?'':txt).replace(/\s/g,'').replace(',','.')); return n>0&&n<=500?Math.round(n*100)/100:0; }
 // комнаты панели → вход модуля пересчёта: площадь, метка, чем получена, контур (см; пропорция от единиц не зависит)
-function areaRoomsFor(panelRooms){ return (panelRooms||[]).map(r=>({id:r.id,area:r.areaM2,area_approx:areaIsApprox(r),area_by:r.area_by,contour:r.contour})); }
+function areaRoomsFor(panelRooms){ return (panelRooms||[]).map(r=>({id:r.id,area:r.areaM2,area_approx:areaIsApprox(r),area_by:r.area_by,outdoor:areaIsOutdoor(r),contour:r.contour})); }
+function areaIsOutdoor(r){ return !!r&&((r.flags||[]).indexOf('outdoor')>=0||!!r.outdoor||(typeof trOutdoor==='function'&&trOutdoor(r.id))); }
+// «Из общей» (T-20261218-primernye-iz-obshchej): сервер поделил общую площадь, введённую человеком, между примерными комнатами (`area_by: "из общей"`, «~» остаётся).
+// Общую страница берёт как сумму жилых комнат на загрузке листа (`__areas0`, без лоджий): сервер ставит её равной введённой, нового поля в схеме нет.
+// Правка человека передаёт её в `editArea`, и остальные примерные снова делят остаток общей, а не масштаб по точным.
+function areaFromTotal(){ return Object.values((typeof D!=='undefined'&&D&&D.__areas0)||{}).some(o=>o&&o.b==='из общей'&&o.p); }
+function areaTotal(){
+  const z=(typeof D!=='undefined'&&D&&D.__areas0)||null; if(!z||!areaFromTotal())return null;
+  const s=areaPanelRooms().filter(r=>!areaIsOutdoor(r)&&z[r.id]).reduce((a,r)=>a+(z[r.id].a>0?z[r.id].a:0),0);
+  return s>0?Math.round(s*100)/100:null;
+}
 function areaPanelRooms(){ const o=[]; ((((typeof D!=='undefined'&&D)||{}).trial||{}).panels||[]).forEach(p=>(p.rooms||[]).forEach(r=>o.push(r))); return o; }
 function areaOn(){ return areaRule('area_edit')&&areaPanelRooms().length>0; }
 const areaYield=()=>!!(typeof TRO!=='undefined'&&TRO.on&&troNwOn()&&(TRO.nwMode||TRO.nw));   // Z52: пока включена «Стена», нажатие у подписи площади — старт стены, а не правка числа
@@ -6362,7 +6372,7 @@ function nameSet(id,n){
 function nameBad(n){ return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n); }
 function areaRestore(){                // сохранённые правки — на данные листа, один раз; прежние значения запоминаем (сохраняем только изменённое)
   if(typeof D==='undefined'||!D||D.__areas0||!areaOn())return;
-  D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||'')};});
+  D.__areas0={}; areaPanelRooms().forEach(r=>{D.__areas0[r.id]={a:r.areaM2,p:areaIsApprox(r),n:String(r.name||''),b:r.area_by||''};});
   areaPanelRooms().filter(areaIsApprox).forEach(r=>{const g=D.rooms_geo&&D.rooms_geo[r.id]; if(!g)return; const was=g.title_ru;   // подписи 3D пришли без «~»
     [g,D.room&&D.room.title_ru===was?D.room:null].forEach(t=>{if(t)['title','title_ru','title_en'].forEach(k=>{if(typeof t[k]==='string')t[k]=t[k].replace(/(\s)(\d+(?:[.,]\d+)?\s*(?:м²|m²))$/,'$1~$2');});});});
   const m=lsJson(AREA_KEY,{}); Object.keys(m).forEach(id=>{const x=m[id]; if(!x||!D.__areas0[id])return; if(x.a>0)areaSet(id,x.a,!!x.p,x.by||undefined); if(typeof x.n==='string'&&x.n.trim()&&!nameBad(x.n))nameSet(id,x.n);});
@@ -6374,7 +6384,7 @@ function areaSave(){
   lsPut(AREA_KEY,m);
 }
 async function areaCompute(id,v){
-  try{ const M=await sceneModule(); return M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,null):null; }catch(e){ return null; }
+  try{ const M=await sceneModule(); return M&&M.editArea?M.editArea(areaRoomsFor(areaPanelRooms()),id,v,areaTotal()):null; }catch(e){ return null; }
 }
 function areaShow(){ areaSave(); flatPlan(); try{drawHome(true);}catch(e){} }
 async function areaApply(id,v,name){
@@ -6388,7 +6398,7 @@ async function areaApply(id,v,name){
 function areaWas(id){ const o=((typeof D!=='undefined'&&D&&D.__areas0)||{})[id], r=areaPanelRooms().find(x=>x.id===id); return o&&r&&(o.a!==r.areaM2||o.p!==areaIsApprox(r)||o.n!==String(r.name||''))?o:null; }
 function areaKakBylo(id){
   const z=D.__areas0||{}, o=z[id]; if(!o)return;
-  areaPanelRooms().forEach(r=>{const q=z[r.id]; if(q&&(r.id===id||r.area_by!=='человек'))areaSet(r.id,q.a,q.p,undefined);});
+  areaPanelRooms().forEach(r=>{const q=z[r.id]; if(q&&(r.id===id||r.area_by!=='человек'))areaSet(r.id,q.a,q.p,q.b||undefined);});
   nameSet(id,o.n); AREA_CHECK=false; areaShow();
 }
 // с ключом владельца ручная правка идёт новой версией листа на сервере («Доработать», без нейросети): мост даёт скрипт `sotnya.ts`
@@ -6399,7 +6409,8 @@ function areaBanner(){
   if(!areaOn())return '';
   const EN=LANG==='en', T=(ru,en)=>EN?en:ru, any=areaPanelRooms().some(areaIsApprox);
   if(!any&&!AREA_CHECK)return areaRule('area_banner')?`<p class="ar-hint">${T('Нажмите на площадь комнаты, чтобы поправить','Tap a room area to correct it')}</p>`:'';
-  const a=any&&areaRule('area_banner')?T('На плане есть примерные площади — уточните их перед публикацией тура','The plan has approximate areas — please refine them before publishing the tour'):'';
+  const tot=areaTotal(), nm=tot?String(tot).replace('.',EN?'.':','):'';
+  const a=any&&areaRule('area_banner')?(tot?T(`Площади со знаком ~ рассчитаны по общей площади (${nm} м²), которую вы указали — проверьте или поправьте`,`Areas marked ~ are calculated from the total area (${nm} m²) you entered — please check or correct them`):T('На плане есть примерные площади — уточните их перед публикацией тура','The plan has approximate areas — please refine them before publishing the tour')):'';
   const c=AREA_CHECK?T('Площади не сходятся с планом — проверьте их','The areas do not add up with the plan — please check them'):'';
   return `<p class="ar-note" role="status"><b>~</b> <span>${[a,c].filter(Boolean).join('. ')}</span></p>`;
 }
