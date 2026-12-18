@@ -78,8 +78,9 @@ describe("щипок двумя пальцами не заканчивается
 });
 
 describe("подключение к странице", () => {
-  it("нажатие на план идёт через troTouchDown до troDown; отпускание и отмена — на документе", () => {
-    expect(html).toContain("e.preventDefault(); if(troTouchDown(e))return; troDown(svg,e);");
+  it("troDown первой строкой спрашивает troTouchDown (нажатие на план по-прежнему идёт через обработчик Z52 без изменений); отпускание и отмена — на документе", () => {
+    expect(html).toContain("function troDown(svg,e){\n  if(troTouchDown(e))return;");
+    expect(html).toContain("if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);");   // строка Z52 цела
     expect(html).toContain("document.addEventListener('pointerup',troTouchUp,true); document.addEventListener('pointercancel',troTouchUp,true);");
   });
 });

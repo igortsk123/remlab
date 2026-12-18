@@ -4058,6 +4058,7 @@ function troTouchUp(e){
 }
 document.addEventListener('pointerup',troTouchUp,true); document.addEventListener('pointercancel',troTouchUp,true);
 function troDown(svg,e){
+  if(troTouchDown(e))return;   // касание — часть щипка: ничего не выбираем
   if(TRO.busy)return;
   TRO.popOff=troPopKey();   // нажал на план — плашка у выбранного исчезает
   const m=svg.getScreenCTM(); if(!m)return;
@@ -7097,7 +7098,7 @@ function flatPlan(){
   LB.forEach(l=>{el('text',{x:l.x,y:l.y,'font-size':0.36,fill:'#5C655E','font-weight':'600'}).textContent=l.t;});
   areaBind(svg);
   if(TRO_ON){const wr=document.createElement('div'); wr.className='tr-op-wrap'; wr.appendChild(svg); box.appendChild(wr); svg.setAttribute('data-tr-op-svg','1');
-    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); if(troTouchDown(e))return; troDown(svg,e);}); svg.addEventListener('pointermove',e=>troNwHover(svg,e));   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
+    svg.addEventListener('pointerdown',e=>{if(e.button>0)return; if(areaOn()&&!areaYield()&&areaAt(svg,e))return; e.preventDefault(); troDown(svg,e);}); svg.addEventListener('pointermove',e=>troNwHover(svg,e));   // подпись площади — своя правка (`areaBind`), не выбор окна/стены под ней (TG 7046/7060)
     troPaint(svg);}
   else box.appendChild(svg);
   if(TRIAL())box.insertAdjacentHTML('beforeend',troAddHtml());
