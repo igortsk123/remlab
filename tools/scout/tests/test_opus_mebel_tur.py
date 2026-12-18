@@ -54,6 +54,39 @@ def test_choose_blizhajshaya_model_ili_prichina():
     assert O.choose('ванна', 170, 70, cat, CFG) == (None, 'нет товара')
 
 
+def test_novye_pervymi_v_dopuske_s_rotaciej():
+    """T-20261218-novye-pervymi (TG 7664/7665/7667): при равной посадке (в допуске) первыми новые модели Z60; размеры не ломаем; по листам — разные."""
+    rule = CFG['novye_pervymi']
+    n1, n2, n3 = sorted(O.novye_sid(rule))[:3]
+    on = {**CFG, 'novye_pervymi': {**rule, 'enabled': 1, 'dopusk': 0.1}}
+    off = {**CFG, 'novye_pervymi': {**rule, 'enabled': 0}}
+    cat = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 218, 95, 'm1'), prod(n2, 225, 93, 'm2'), prod(n3, 300, 95, 'm3'),
+                     prod('1_old2', 215, 95, 'm4')]}
+    assert O.choose('диван', 220, 95, cat, off)[0]['sid'] == '1_old'                       # правило выключено — как раньше
+    got = {O.choose('диван', 220, 95, cat, on, seed=f'лист{i}')[0]['sid'] for i in range(40)}
+    assert got == {n1, n2}                                                                # n3 хуже допуска — не берётся; на разных листах — разные
+    assert O.choose('диван', 220, 95, cat, on, seed='a') == O.choose('диван', 220, 95, cat, on, seed='a')   # на одном листе — стабильно
+    # новая вне допуска или не проходит форму — прежний выбор
+    far = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n3, 300, 95, 'm3'), prod(n1, 100, 95, 'm1')]}
+    assert O.choose('диван', 220, 95, far, on, seed='a')[0]['sid'] == '1_old'
+    assert O.choose('диван', 900, 90, {'диван': [prod(n1, 220, 95, 'm1')]}, {**on, 'bez_korobok': 0}) == (None, 'форма')
+    # новая без модели не берётся (место ищется среди моделей)
+    assert O.choose('диван', 220, 95, {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 218, 95)]}, on, seed='a')[0]['sid'] == '1_old'
+
+
+def test_novye_pervymi_spisok_i_vybrat_nesyot_seed():
+    rule = CFG['novye_pervymi']
+    ids = O.novye_sid(rule)
+    assert len(ids) == 158 and all('_' in s for s in ids)
+    n1, n2 = sorted(ids)[:2]
+    cat = {'диван': [prod('1_old', 220, 95, 'm0'), prod(n1, 220, 95, 'm1'), prod(n2, 220, 95, 'm2')]}
+    on = {**CFG, 'novye_pervymi': {**rule, 'enabled': 1}}
+    assert {O.vybrat('диван', 220, 95, cat, on, set(), f'л{i}')[0]['sid'] for i in range(40)} == {n1, n2}
+    # обе новые заняты (bez_povtorov) → свободный старый
+    busy = O.vybrat('диван', 220, 95, cat, {**on, 'bez_povtorov': {'enabled': 1, 'dobavka_max': 0.25}}, {'m1', 'm2'}, 'x')
+    assert busy[0]['sid'] == '1_old'
+
+
 def test_zakaz_odin_tovar_na_vid_bez_modeli():
     stoly = [prod('1_big', 160, 80, role='стол рабочий'), prod('1_fit', 120, 60, role='стол рабочий')]
     cat = {'стол рабочий': stoly, 'письменный стол': stoly, 'диван': [prod('1_s', 200, 90, 'm1')], 'полка': [prod('1_p', 80, 25, role='полка')]}

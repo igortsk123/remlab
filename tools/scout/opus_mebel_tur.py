@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -231,9 +232,26 @@ def vpisat(w: float, d: float, p: dict) -> tuple[float, float, float]:
     return p['w'] * k, p['d'] * k, p['h'] * k
 
 
-def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict | None, str]:
+_NOVYE: dict = {}
+
+
+def novye_sid(rule: dict) -> frozenset:
+    """Товары отбора Z60 (`novye_pervymi.spisok` — json рядом с правилами, ключ `sid`)."""
+    name = rule['spisok']
+    if name not in _NOVYE:
+        with open(os.path.join(os.path.dirname(RULES), name), encoding='utf-8') as f:
+            _NOVYE[name] = frozenset(json.load(f)['sid'])
+    return _NOVYE[name]
+
+
+def _rotaciya(seed: str, tip: str, sid: str) -> str:
+    return hashlib.sha1(f'{seed}|{tip}|{sid}'.encode()).hexdigest()
+
+
+def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict, seed: str = '') -> tuple[dict | None, str]:
     """(товар с моделью | None, почему коробка: '' | 'нет товара' | 'нет модели' | 'форма'). Из моделей вида — ближайшая по размеру;
-    ни одна не подходит без заметного искажения — коробка."""
+    ни одна не подходит без заметного искажения — коробка. Правило `novye_pervymi`: среди моделей, чья посадка не хуже лучшей больше чем на `dopusk`,
+    первыми идут новые (отбор Z60); какая именно — по хешу `seed` (лист) + вида + товара, чтобы на разных листах вставали разные."""
     pool = catalog.get(tip) or []
     if not pool:
         return None, 'нет товара'
@@ -247,7 +265,14 @@ def choose(tip: str, w: float, d: float, catalog: dict, cfg: dict) -> tuple[dict
         # без коробок (T-20261214, показ): модель вида с самой похожей пропорцией, уменьшенная целиком (`vpisat`)
         return min(with_mesh, key=lambda p: (round(abs(math.log((w / d) / (p['w'] / p['d']))), 3), round(abs(math.log(w / p['w'])), 3),
                                              p['sid'])), UMENSHENA
-    return min(fits, key=lambda x: (round(x[0], 3), x[1]['sid']))[1], ''
+    best = min(fits, key=lambda x: (round(x[0], 3), x[1]['sid']))
+    rule = cfg.get('novye_pervymi') or {}
+    if rule.get('enabled'):
+        novye = novye_sid(rule)
+        ok = [x for x in fits if x[1]['sid'] in novye and round(x[0], 3) <= round(best[0], 3) + rule['dopusk']]
+        if ok:
+            return min(ok, key=lambda x: (_rotaciya(seed, tip, x[1]['sid']), x[1]['sid']))[1], ''
+    return best[1], ''
 
 
 def choose_flat(tip: str, w: float, d: float, catalog: dict) -> dict | None:
@@ -269,14 +294,14 @@ def _ball_ploskogo(p: dict, w: float, d: float) -> float:
     return abs(math.log(a / max(p['w'], p['d']))) + abs(math.log(b / min(p['w'], p['d'])))
 
 
-def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set) -> tuple[dict | None, str, str]:
+def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set, seed: str = '') -> tuple[dict | None, str, str]:
     """Выбор товара на место с «памятью комнат» (Z27: одна и та же кровать/комод во всех комнатах квартиры).
     → (товар | None, почему коробка — как у `choose`, причина повтора: '' | 'нет другой' | 'хуже посадка').
     Правило `bez_povtorov` выключено или `zanyato` пуст — ровно прежний выбор. Ближайший по размеру товар уже стоит в другой комнате → берём ближайший из
     НЕзанятых, если посадка не хуже ближайшего больше чем на `dobavka_max` (сумма |ln| сторон; у «уменьшенной» модели порога нет, она и так вписана);
     иначе остаётся прежний (повтор допускается и записывается причиной)."""
     flat = tip in cfg.get('ploskie', {})
-    prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg)
+    prod, why = (choose_flat(tip, w, d, catalog), '') if flat else choose(tip, w, d, catalog, cfg, seed)
     rule = cfg.get('bez_povtorov') or {}
     if not rule.get('enabled') or prod is None or _klyuch(prod) not in zanyato:
         return prod, why, ''
@@ -287,7 +312,7 @@ def vybrat(tip: str, w: float, d: float, catalog: dict, cfg: dict, zanyato: set)
     if flat:
         alt = choose_flat(tip, w, d, alt_cat)
         return (alt, '', '') if alt is not None and _ball_ploskogo(alt, w, d) <= _ball_ploskogo(prod, w, d) + rule['dobavka_max'] else (prod, '', 'хуже посадка')
-    alt, why2 = choose(tip, w, d, alt_cat, cfg)
+    alt, why2 = choose(tip, w, d, alt_cat, cfg, seed)
     if alt is None:                                # у незанятых нет модели или она не подходит по форме
         return prod, why, 'нет другой' if why2 in ('нет товара', 'нет модели') else 'хуже посадка'
     if why == UMENSHENA:
@@ -428,7 +453,7 @@ def zanyato_iz_staroj(old: dict, komnaty: list, catalog: dict) -> set:
 
 
 def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None,
-           prezhnyaya: dict | None = None, vne=None, ctx: dict | None = None, dekor_kand: dict | None = None) -> dict:
+           prezhnyaya: dict | None = None, vne=None, ctx: dict | None = None, dekor_kand: dict | None = None, seed: str = '') -> dict:
     """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
     → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}.
     Z44 К2 (доработка рамкой, план v3 § 4в): `prezhnyaya` — прежняя версия, `vne` — комнаты вне зоны (список id или {id в новой: id в прежней}). Они НЕ подбираются
@@ -505,7 +530,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     return {**x, 'rot_est': True, 'dekor': True} if x else None
                 extra, dlog = [], []
                 if vd.get(ODK.RUG_ROLE):                  # ковёр под диван/кровать — плоскость каталожного размера с фото (не 3D)
-                    x, lg = ODK.kovyor_mesto(kind, here, P, lambda w, d: vybrat(ODK.RUG_ROLE, w, d, catalog, cfg, zanyato)[0],
+                    x, lg = ODK.kovyor_mesto(kind, here, P, lambda w, d: vybrat(ODK.RUG_ROLE, w, d, catalog, cfg, zanyato, seed)[0],
                                              lambda c, w, d, rot: mk(ODK.RUG_ROLE, c, w, d, rot))
                     extra, dlog = extra + [x] * bool(x), dlog + lg
                 if vd.get(ODK.PLANTER_ROLE) and kind == TB.LIVING:
@@ -527,7 +552,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     why_txt = 'сторож: лицо было в стену' if why_rot == 'storozh' else 'спинкой к ближней стене / лицом к якорю'
                     print(f'opus_mebel: сиденье «{tip}» в комнате {rid}: ответ rot={it["rot"]:g}, стало {rot:g} ({why_txt})', flush=True)
                 flat = tip in cfg.get('ploskie', {})
-                prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato)
+                prod, why, povtor = vybrat(tip, w, d, catalog, cfg, zanyato, seed)
                 if prod is not None:
                     room_used.add(_klyuch(prod))
                 if povtor:
@@ -704,7 +729,7 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     if catalog is None:
         catalog = load_catalog(cfg)
     goods = TB._Goods(ctx.get('goods'), ctx.get('room_goods'))
-    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne, ctx=ctx)
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne, ctx=ctx, seed=job_id)
     if goods.want_img and ctx.get('img_queue'):      # товар без плитки фото — адреса в очередь ночного кэша, как у тура старой сборки (trial_bundle.build)
         try:
             stats['img_queued'] = {'new': ctx['img_queue'](goods.want_img), 'want': len(goods.want_img)}
