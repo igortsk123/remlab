@@ -3681,7 +3681,7 @@ function troBarKak(n){
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p del" type="button" data-tr-op="del"${off}${(op&&!op.removed)||pcs||troNwSel()||(troRoomSel()&&!troRoomBlock(troRoomSel()))?'':' disabled'}>${T('Удалить','Delete')}</button>`+
     `<button class="p" type="button" data-tr-op="merge"${off}${troRoomSel()&&troMergeNbs(troRoomSel()).length?'':' disabled'}>${T('Слить с соседней','Merge with neighbour')}</button><i class="sep"></i>`+
-    (z44TabyOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
+    (z44StenaOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
     `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
@@ -4201,7 +4201,7 @@ function troWallReset(){ TRG.ov=null; TRO.wall=null; TRO.err=''; tcfReplan(); if
 // нажали там, где стена начинается → ведут линию внутрь комнаты (шаг 5 см, живая метка длины) → конец дотянется до перпендикулярной стены ≤ `snap_wall_cm`
 // (`trEndSnap`; живьём — зелёное кольцо и «до стены N см»), дальше — где отпустили. Годная (`trSplit` = тот же код, что у сервера) ложится в `TRG.cuts` и режет комнату на плане;
 // негодная («висит») остаётся выбранной, «Сохранить» закрыт. У выбранной — «Удалить», ручки на обоих концах, ↶/↷. Отдельные имена `troNw*`: блоки К6/К7 не тронуты
-const troNwOn=()=>z44TabyOn()&&z44Tab()==='m';
+const troNwOn=()=>z44StenaOn()&&z44Tab()==='m';
 // конец `i` (0 — начало, 1 — конец) новой стены, см листа: `axis`/`pos` — линия стартовой стены ('y' — горизонтальная), `at` — где вдоль неё, `d` — длина со знаком поперёк
 function troNwPt(nw,i){ const v=i?nw.d:0; return nw.axis==='y'?[nw.at,nw.pos+v]:[nw.pos+v,nw.at]; }
 // куда смотрит линия и что рядом: комната под началом (`of`, не часть Б), ближайшая перпендикулярная стена (`near`: dist, pos, d) и липнет ли она (`snapTo`)
@@ -4819,6 +4819,8 @@ async function tcfInit(){
 // его `z44RamkiHtml(EN)` — если есть — встаёт в полосу, `z44Tab()` говорит, какой таб открыт.
 const Z44T={tab:'m'};
 const z44TabyOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true&&!(TCF.ed&&TCF.ed.confirmedAt);
+// «+ Стена» — и на подтверждённых листах (сотня: у всех confirmedAt; владелец TG 7803/7839); остальное Z44 после «Подтвердить» по-прежнему скрыто
+const z44StenaOn=()=>TRIAL()&&!window.__EMBED&&trEditable()&&(window.__TOUR_EKRAN||{}).dorabotka_try===true;
 const z44Tab=()=>z44TabyOn()&&TRO.on?Z44T.tab:'m';
 // надписи: RU/EN парами; в тексте для человека — «система»
 function z44Txt(k,EN){
