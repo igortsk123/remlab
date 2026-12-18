@@ -23,6 +23,9 @@ if ! HEAVY=$("$PY" "$(dirname "$0")/runtime_mesh.py" --heavy-in "$SRC" 2>&1); th
 fi
 echo "$HEAVY" | tail -1
 echo "выкладываю $COUNT моделей ($(du -sh "$SRC" | cut -f1))"
+# Модель на сайте без файла у рендера = «Сделать фото» отвечает 409 inputs_missing (T-20261218-mesh-bez-fajla): оригинал каждой выкладываемой модели —
+# в галерею рендера, только добавление, сверка sha256; сбой — остановка ДО rsync (ERR-ловушка), на сайт без файла у рендера не едет
+"$PY" "$(dirname "$0")/galereya_dobavit.py" "$SRC"
 # БЕЗ --delete: на проде могут лежать модели прошлых партий, которые ещё открыты по ссылкам
 rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=no" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/
 # проба — первая полная модель БЕЗ пайпа: `find | head -1` под pipefail ронял скрипт молча — head закрывал канал, find получал

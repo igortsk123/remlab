@@ -574,7 +574,9 @@ jobs:
       - if: matrix.part == 2
         run: python tools/assets/tests/test_rt_weight.py   # П-4: порог веса лёгкой копии ТОЛЬКО в rules/rt-weight.json, лестница 1024 → 512 → упрощение → отказ с причиной, рабочие файлы убраны, publish_rt.sh читает порог из правила (T-20261120-150/1, план painted-to-rt-01)
       - if: matrix.part == 2
-        run: python tools/assets/tests/test_rt_normals.py   # T-64/3: нормали лёгкой копии только у копий реже порога граней (rules/rt-weight.json:normals), решение по граням шага лестницы, порога в коде нет
+        run: python tools/assets/tests/test_galereya_dobavit.py   # оригинал выкладываемой модели — в галерею рендера, только добавление, сверка sha256; шаг в publish_rt.sh до rsync (T-20261218-mesh-bez-fajla)
+      - if: matrix.part == 2
+        run: python tools/assets/tests/test_rt_normals.py  # T-64/3: нормали лёгкой копии только у копий реже порога граней (rules/rt-weight.json:normals), решение по граням шага лестницы, порога в коде нет
       - if: matrix.part == 2
         run: python tools/assets/tests/test_painted_binding.py  # крашеная модель: склад (model.glb + manifest), стратегия данными, победитель у SKU только с guard=pass и без отказа по весу, без mtime (T-20261120-150/1)
       - if: matrix.part == 2
