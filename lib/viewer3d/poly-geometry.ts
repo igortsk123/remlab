@@ -65,7 +65,7 @@ export function edgeFrames(poly: readonly Pt[], inset: number): (EdgeFrame | nul
     if (!a || !b) return plain(dir[i] ?? dir[prev] ?? null);
     const m = meet(a[0], a[1], b[0], b[1]);
     // острый угол: пересечение уехало далеко от вершины — простой сдвиг по нормали ребра
-    if (!m || Math.hypot(m[0] - p[0], m[1] - p[1]) > inset * 6) return plain(dir[i]!);
+    if (!m || Math.hypot(m[0] - p[0], m[1] - p[1]) > Math.abs(inset) * 6) return plain(dir[i]!);
     return m;
   };
   return poly.map((p, i) => {
