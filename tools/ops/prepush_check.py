@@ -99,6 +99,10 @@ SLOJ_PRAVIL = re.compile(r'^(CLAUDE\.md|\.memory_bank/INDEX\.md|\.claude/rules/[
 SLOJ_PROVERKI = (('tools/memory-project-audit.mjs', 'node tools/memory-project-audit.mjs .'),      # = pnpm -s memory:project-audit
                  ('tools/rules-lint.mjs', 'node tools/rules-lint.mjs --check .'))
 SELF = 'tools/ops/prepush_check.py'
+# стражи, читающие код целиком (T-20261218-z85-vykladka, красные CI 17–18.12): test_sroki обходит весь код /try в поисках TRIAL_* — ни одна правка не «называет» его файл,
+# а CI на новой переменной краснел (17.12 17:42). ~5 с каждый. Идут при любой правке, кроме одних доков; берутся из pytest-шага CI с его опциями
+ALWAYS_PYTEST = ('tools/ops/tests/test_sroki.py', 'tools/ops/tests/test_heavy_slot_oom_peaks.py')
+TOLKO_DOKI = re.compile(r'(\.md$|^\.memory_bank/)')
 # промпты /try — данные (T-20261208-12, владелец TG 4538 «зачем общие тесты, если ты просто файлы подменяешь»): если изменены ТОЛЬКО они, вместо всего floorplan
 # идут ALWAYS и быстрый тест промптов. Любой другой файл рядом — обычный отбор. Это строка карты «путь → проверки», крюк не обходится
 PROMPTY_FAJLY = re.compile(r'^tools/floorplan/prompty/(AKTIVNYE\.json|(opus|gemini)/[^/]+\.md)$')
@@ -414,6 +418,16 @@ def select(units: list, changed: list, root: str) -> list:
             pt = bu['pytest']
             cmd = 'python -m pytest ' + SBOI_TEST + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
             direct.append(dict(bu, cmd=cmd, paths=[SBOI_TEST], tests=[SBOI_TEST], pytest=dict(pt, tests=[SBOI_TEST]), why=['всегда при правке %s** (набор сбоев /try, T-20261206-17)' % SBOI_TRIGGER]))
+    if any(not TOLKO_DOKI.search(f) for f in changed):
+        for t in ALWAYS_PYTEST:
+            if t in taken:
+                continue
+            bu = next((u for u in units if not u['slow'] and u.get('pytest') and t in u['pytest']['tests'] and not u['pytest'].get('nodeid')), None)
+            if bu:
+                pt = bu['pytest']
+                cmd = 'python -m pytest ' + t + (' ' + ' '.join(shlex.quote(o) for o in pt['opts']) if pt['opts'] else '')
+                taken.add(t)
+                direct.append(dict(bu, cmd=cmd, paths=[t], tests=[t], pytest=dict(pt, tests=[t]), why=['всегда (страж читает код целиком)'], obyazatelna=True))
     kod = [f for f in changed if DOLGIJ_KOD.match(f)]
     if kod:
         est = [u for u in direct + indirect if u.get('pytest') and DOLGIJ_TEST in u['pytest']['tests']]
@@ -929,7 +943,8 @@ HELP = """prepush_check.py — проверка ПЕРЕД ПУШЕМ: быст�
 
 ЧТО ДЕЛАЕТ. Первым делом — метки конфликта слияния в добавленных строках (`git diff --check`): нашлись — отказ с путём и строкой.
 Дальше берёт список изменённых файлов, находит в .github/workflows/ci.yml команды, которые их запускают или читают (карта «путь → команда» строится из
-ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. pytest-шаги сужаются до тестов, которые изменены или упоминают
+ci.yml, не руками), и гоняет их до пуша. Всегда и первыми — conveyor_check.py, conveyor_ids.py и страж заморозки test_no_frozen_sheets_in_repo.py. При любой правке, кроме
+одних доков (*.md, .memory_bank/), — ещё test_sroki.py и test_heavy_slot_oom_peaks.py обязательными (читают код целиком, 17.12 17:42; Z85). pytest-шаги сужаются до тестов, которые изменены или упоминают
 изменённый файл; правка conftest.py / __init__.py тянет ВСЕ тесты их каталога и подкаталогов из pytest-шагов CI. Новый или изменённый .json правил
 (какие — решает сторож выключателей) запускает rule_switch_guard.py --check. Изменённый .json тянет и проверки тех, кто берёт его
 через модуль-читатель (.py, .mjs). Любой изменённый .ts/.tsx/.mts, tsconfig*.json или package.json — ОДИН `tsc --noEmit` на весь пуш (= шаг CI `pnpm typecheck`;
@@ -1215,6 +1230,13 @@ jobs:
           'настоящий ci.yml: правка любого файла tools/floorplan/** запускает набор сбоев /try test_sboi_try (T-20261206-17)', s[:8])
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
     check(not any('test_sboi_try' in x for x in s), '(−) правка вне tools/floorplan набор сбоев не тянет', s[:8])
+    check(not any('test_sroki' in x or 'test_heavy_slot_oom_peaks' in x for x in s), '(−) правка одних доков стражи кода целиком не тянет (Z85)', s[:8])
+    su = select(real, ['tools/floorplan/etazhi/steny_core.py'], ROOT_DEFAULT)
+    ap = [u for u in su if u.get('obyazatelna') and u.get('pytest') and u['pytest']['tests'][0] in ALWAYS_PYTEST]
+    check(sorted(u['pytest']['tests'][0] for u in ap) == sorted(ALWAYS_PYTEST) and all(x.startswith('python -m pytest tools/ops/tests/test_') for x in (u['cmd'] for u in ap)),
+          'настоящий ci.yml: правка любого кода тянет test_sroki и test_heavy_slot_oom_peaks обязательными (17.12 17:42, Z85)', [u['cmd'] for u in su][:8])
+    su2 = select(real, ['tools/ops/tests/test_sroki.py'], ROOT_DEFAULT)
+    check(sum('test_sroki.py' in u['cmd'] for u in su2) == 1, '(−) test_sroki, уже взятый по изменению, второй раз не добавляется', [u['cmd'] for u in su2][:6])
     s = [u['cmd'] for u in select(real, ['README.md'], ROOT_DEFAULT)]
     check(s[:len(ALWAYS)] == list(ALWAYS), 'настоящий ci.yml: реестр конвейера и линт особых случаев — при любой правке и первыми (T-20261112-121)', s[:3])
     check('python tools/floorplan/etazhi/test_no_frozen_sheets_in_repo.py' in s[:len(ALWAYS)],
