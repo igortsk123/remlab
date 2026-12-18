@@ -584,6 +584,9 @@
                 },
                 "ok": {
                   "type": "boolean"
+                },
+                "fa": {
+                  "type": "boolean"
                 }
               },
               "required": [

@@ -364,8 +364,8 @@ const panel = z.object({
      *  (h[8] = 1); вид «Наложение» рисует план по ней. Нет поля — по рамке x0/y0/pxPerCm, как раньше. */
     h: z.array(num).length(9).optional() }).optional(),
   /** оси стен плана для 3D (А3 «толщина как у нейросети», `tools/floorplan/etazhi/plan_to_result.py:wall_axis`, читает `tools/scout/trial_walls.py`): отрезок a→b, см листа;
-   *  `t` — толщина агента, `tp`/`ok` — по пикселям листа (нет поля — не мерили / ступень выключена). Старые результаты — без поля: комната как была */
-  wallAxes: z.array(z.object({ a: pt, b: pt, ext: z.boolean(), t: num.positive().optional(), tp: num.positive().optional(), ok: z.boolean().optional() })).max(1500).optional(),
+   *  `t` — толщина агента (у стены фасада — толщина фасада, `fa`; Z66), `tp`/`ok` — по пикселям листа (нет поля — не мерили / ступень выключена). Старые результаты — без поля: комната как была */
+  wallAxes: z.array(z.object({ a: pt, b: pt, ext: z.boolean(), t: num.positive().optional(), tp: num.positive().optional(), ok: z.boolean().optional(), fa: z.boolean().optional() })).max(1500).optional(),
   /** мебель из ответа нейросети коробками (`tools/floorplan/korobki.py`, план serye-korobki-01; есть только при включённом `try-korobki.json`): центр `c`, ширина `w`,
    *  глубина `d`, высота `h` — см листа, `rot` — градусы по часовой; `goods` — в каталоге есть товар такой роли; `ru`/`en` — подпись; `flat` — ковёр */
   furniture: z.array(z.object({ type: z.string().min(1).max(60), c: pt, w: num.positive(), d: num.positive(), rot: num, h: num.positive(), goods: z.boolean(),
