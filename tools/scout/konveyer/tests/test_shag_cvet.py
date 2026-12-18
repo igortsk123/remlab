@@ -344,6 +344,16 @@ def test_itog_unmeasured_is_never_proshla():
     assert st2 == S.NE_PROVERENO and n2['покрытие'] == 0.3
 
 
+def test_itog_cover_min_085_unmeasured_over_15_percent_is_not_proshla():
+    ne_izm = {0: _part('ok'), 1: _part('ne_provereno')}
+    st, _w, n = S.itog_shaga(ne_izm, {0: 0.7, 1: 0.3})          # Блест/Висмар-3: 16–34 % не измерено — раньше «прошла»
+    assert st == S.NE_PROVERENO and n['покрытие'] == 0.7
+    st, _w, n = S.itog_shaga(ne_izm, {0: 0.84, 1: 0.16})
+    assert st == S.NE_PROVERENO
+    st, _w, n = S.itog_shaga(ne_izm, {0: 0.9, 1: 0.1})
+    assert st == S.PROSHLA and n['покрытие'] == 0.9
+
+
 def test_itog_tiny_unmeasured_part_does_not_block():
     st, _w, _n = S.itog_shaga({0: _part('ok'), 1: _part('ne_provereno')}, {0: 0.995, 1: 0.005})
     assert st == S.PROSHLA
