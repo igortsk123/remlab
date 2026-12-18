@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Frame, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { TRIAL_DB, TRIAL_DORABOTKA_BASE, TRIAL_DORABOTKA_DEMO, TRIAL_ETAZHI_OWN_KEY, TRIAL_TOKEN } from "./trial-env";
 
@@ -81,6 +81,8 @@ async function ready(page: Page, request: APIRequestContext, fx = { result: FIXT
   const result = { ...base, scale: { ...(base.scale as object), status: "area", lin: 0.02 }, etazhi };
   const r = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease, result, spentUsd: 0.1 } });
   expect(r.status(), await r.text()).toBe(200);
+  // Открытая страница результата по ссылке владельца сама уходит на «Страницу проверки» (TrialResult: location.replace) — ждём, чтобы этот переход не перебил следующий goto.
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 40_000 });
   return { id, k };
 }
 
@@ -126,14 +128,52 @@ async function workerOblast(api: APIRequestContext, id: string, failCode?: strin
   return { nomer, version: ((await pub.json()) as { version: number }).version };
 }
 
+/** Разметка не меняется два кадра подряд (страница дорисовала). Ошибка «контекст уничтожен» — идёт перезагрузка, ждём дальше. */
+async function quiet(f: Page | Frame) {
+  await expect.poll(() => f.evaluate(() => new Promise<boolean>((res) => {
+    let moved = false;
+    const mo = new MutationObserver(() => { moved = true; });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    requestAnimationFrame(() => requestAnimationFrame(() => { mo.disconnect(); res(!moved); }));
+  })).catch(() => false), { message: "страница не затихла (идёт перерисовка/перезагрузка)", timeout: 20_000 }).toBe(true);
+}
+/** Страница с ключом после загрузки сама дочитывает `edits` и `rebuild-status` и затем перерисовывает план (tcfInit): ответ `rebuild-status` — конец этой загрузки.
+ *  Счётчик ответов: после перезагрузки страницы он растёт ещё раз. */
+async function still(page: Page) {
+  await expect.poll(() => page.evaluate(() => new Promise<boolean>((res) => {
+    const t = () => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); return [r.x, r.y, r.width, r.height, window.scrollY].join(); };
+    const a = t(); requestAnimationFrame(() => requestAnimationFrame(() => res(a === t())));
+  })), { message: "лист двигается", timeout: 20_000 }).toBe(true);
+}
+/** Страница тура в первые доли секунды сама переходит дальше (адрес с ключом) и обрывает первую навигацию: net::ERR_ABORTED — не сбой; готовность ждут следующие ожидания. */
+async function gotoTour(page: Page, url: string) {
+  try {
+    await page.goto(url);
+  } catch (e) {
+    if (!/ERR_ABORTED|interrupted by another navigation/.test(String(e))) throw e;
+  }
+}
+function initDone(page: Page) {
+  let n = 0;
+  page.on("response", (r) => { if (/\/rebuild-status\?/.test(r.url())) { void r.finished().then(() => { n++; }, () => {}); } });
+  return {
+    n: () => n,
+    async wait(count: number, f: Page | Frame = page) {
+      await expect.poll(() => n, { message: "страница не дочитала данные (rebuild-status)", timeout: 40_000 }).toBeGreaterThanOrEqual(count);
+      await quiet(f);
+    },
+  };
+}
 async function openTour(page: Page, id: string, k: string, lang = "ru") {
   const bad: string[] = [];
   page.on("pageerror", (e) => bad.push(`pageerror: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") bad.push(`console: ${m.text()}`); });
   page.on("response", (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
-  await page.goto(`${BASE}/try/${id}/tour/?k=${k}&lang=${lang}&vkladka=plan&staryj=1#plan`);
+  const init = initDone(page);
+  await gotoTour(page, `${BASE}/try/${id}/tour/?k=${k}&lang=${lang}&vkladka=plan&staryj=1#plan`);
   try {
     await expect(page.locator("#flatRooms .tr-op-wrap, #flatRooms svg").first()).toBeVisible({ timeout: 20_000 });
+    await init.wait(1);
   } catch (e) {
     throw new Error(`${(e as Error).message}\nURL: ${page.url().replace(/k=[A-Za-z0-9_-]{22}/, "k=…")}\nbody: ${(await page.locator("body").innerText()).slice(0, 300)}\n${bad.join("\n")}`);
   }
@@ -206,6 +246,14 @@ async function oneEdit(page: Page, api: APIRequestContext, id: string, name: str
 const dorabotkaOf = async (api: APIRequestContext, id: string, k: string) =>
   ((await (await api.get(`${BASE}/api/trial/${id}/edits?k=${k}`)).json()) as { dorabotka: { ostalos: number; sostoyanie: string; nekorrektna: boolean;
     versii: { nomer: number; podpis: string; versiya_tura: number; tekushchaya: boolean }[] } }).dorabotka;
+/** Листание версий: после каждой публикации страница сама перезагружается, и нажатие в этот момент пропадает. Нажимаем, только пока сервер не на нужной версии, и ждём её подпись; потеряно — нажмём снова. */
+async function listat(page: Page, api: APIRequestContext, id: string, k: string, arrow: "prev" | "next", nomer: number, name: string) {
+  await expect(async () => {
+    const d = await dorabotkaOf(api, id, k);
+    if (d.versii.find((v) => v.tekushchaya)?.nomer !== nomer) await page.locator(VERS).locator(ARR(arrow)).click({ timeout: 5_000 });
+    await expect(page.locator(VERS).locator(NAME)).toContainText(name, { timeout: 8_000 });
+  }).toPass({ timeout: 60_000 });
+}
 const bundleVersion = async (id: string) => Number((await pg`select bundle_version from trial_jobs where id = ${id}`)[0]!.bundle_version);
 
 test("сквозной путь (RU): рамка → отправить → ожидание → готово → вторая правка → листание версий → «Планировка некорректна» → Да → Спасибо", async ({ page, request }) => {
@@ -230,20 +278,16 @@ test("сквозной путь (RU): рамка → отправить → ож
   expect(vPub).toBeGreaterThan(v0);
 
   // листание: «Исходная» ← «1-я» ← «2-я»; каждый шаг — настоящий vybrat: тур публикуется вперёд новым номером, «Осталось» не двигается
-  await page.locator(VERS).locator(ARR("prev")).click();
-  await expect(page.locator(VERS).locator(NAME)).toContainText("1-я исправленная", { timeout: 40_000 });
-  await page.locator(VERS).locator(ARR("prev")).click();
-  await expect(page.locator(VERS).locator(NAME)).toContainText("Исходная", { timeout: 40_000 });
+  await listat(page, request, id, k, "prev", 1, "1-я исправленная");
+  await listat(page, request, id, k, "prev", 0, "Исходная");
   await snap(page, "k12-vers-iskhodnaya");
   const dI = await dorabotkaOf(request, id, k);
   expect([dI.ostalos, dI.versii.filter((v) => v.tekushchaya).map((v) => v.nomer)]).toEqual([0, [0]]);
   expect(await bundleVersion(id)).toBeGreaterThan(vPub);
   await expect(meterOf(page)).toContainText("0 из 2");
-  await page.locator(VERS).locator(ARR("next")).click();
-  await expect(page.locator(VERS).locator(NAME)).toContainText("1-я исправленная", { timeout: 40_000 });
-  await page.locator(VERS).locator(ARR("next")).click();
-  await expect(page.locator(VERS).locator(NAME)).toContainText("2-я исправленная", { timeout: 40_000 });
-  await expect(page.locator(VERS).locator(ARR("next"))).toBeDisabled();
+  await listat(page, request, id, k, "next", 1, "1-я исправленная");
+  await listat(page, request, id, k, "next", 2, "2-я исправленная");
+  await expect(page.locator(VERS).locator(ARR("next"))).toBeDisabled({ timeout: 40_000 });
 
   // «Планировка некорректна» → «Нет» (ничего не пишет) → «Да» → «Спасибо»; после перезагрузки кнопки нет
   await page.locator(NEKORR).click();
@@ -263,7 +307,7 @@ test("сквозной путь (RU): рамка → отправить → ож
   expect((await dorabotkaOf(request, id, k)).nekorrektna).toBe(true);
   expect(Number((await pg`select count(*)::int as n from trial_nekorrektnye where job_id = ${id}`)[0]!.n)).toBe(1);
   await page.reload();
-  await expect(page.locator(VERS).locator(NAME)).toContainText("2-я исправленная", { timeout: 20_000 });
+  await expect(page.locator(VERS).locator(NAME)).toContainText("2-я исправленная", { timeout: 40_000 });
   await expect(page.locator(NEKORR)).toHaveCount(0);
 });
 
@@ -311,21 +355,20 @@ test("английский: плашка, листалка, красная кн�
 test("в оболочке сотни (<object>, staryj=1 и k): рамка → правка воркером → листание «Исходная», k доходит до настоящих ручек", async ({ page, request }) => {
   const { id, k } = await ready(page, request);
   await page.goto(`${BASE}/try`, { waitUntil: "networkidle" });
+  const init = initDone(page);
   await page.evaluate((src) => {
     const o = document.createElement("object");
     o.type = "text/html"; o.data = src; o.id = "z44-obj"; o.style.cssText = "width:1100px;height:900px;border:0";
     document.body.replaceChildren(o);
   }, `/try/${id}/tour?lang=ru&k=${k}&vkladka=plan&staryj=1#plan`);
+  const innerNow = () => page.frames().find((x) => /\/tour/.test(x.url()) && x !== page.mainFrame());
   const inner = async () => {
-    for (let i = 0; i < 100; i++) {
-      const f = page.frames().find((x) => /\/tour/.test(x.url()) && x !== page.mainFrame());
-      if (f) return f;
-      await page.waitForTimeout(200);
-    }
-    throw new Error("страница в <object> не открылась: " + page.frames().map((x) => x.url()).join(" | "));
+    await expect.poll(() => !!innerNow(), { message: "страница в <object> не открылась: " + page.frames().map((x) => x.url()).join(" | "), timeout: 60_000 }).toBe(true);
+    return innerNow()!;
   };
   const f = await inner();
   await expect(f.locator(EDIT_OPEN)).toBeVisible({ timeout: 30_000 });
+  await init.wait(1, f);
   await f.locator(EDIT_OPEN).click();
   await f.locator('[data-z44-tab="a"]').click();
   await expect(f.locator('[data-z44r-root="draw"]')).toBeVisible();
@@ -347,11 +390,13 @@ test("в оболочке сотни (<object>, staryj=1 и k): рамка → �
   await expect(f.locator(`${NOTE}[data-z44r-note="wait"]`)).toContainText("Исправляем · 3–8 мин");
   expect((await dorabotkaOf(request, id, k)).sostoyanie).toBe("ochered");
   await workerOblast(request, id);
-  await expect.poll(async () => (await inner()).locator(VERS).count(), { timeout: 40_000 }).toBe(1);
+  // правка готова → страница сама перезагружается за новой версией (z44rReload): ждём второй конец загрузки (rebuild-status) и тишину, только потом листаем
+  await init.wait(2, await inner());
   const g = await inner();
+  await expect(g.locator(VERS)).toHaveCount(1);
   await expect(g.locator(VERS).locator(NAME)).toContainText("1-я исправленная");
   await g.locator(VERS).locator(ARR("prev")).click();
-  await expect((await inner()).locator(VERS).locator(NAME)).toContainText("Исходная", { timeout: 40_000 });
+  await expect.poll(async () => (await (await inner()).locator(VERS).locator(NAME).textContent().catch(() => "")) ?? "", { timeout: 40_000 }).toContain("Исходная");
   const d = await dorabotkaOf(request, id, k);
   expect(d.versii.filter((v) => v.tekushchaya).map((v) => v.nomer)).toEqual([0]);
 });
@@ -366,6 +411,21 @@ const sheetPx = (page: Page, x: number, y: number) => page.evaluate(([cx, cy]) =
   const q = pt.matrixTransform(svg.getScreenCTM()!);
   return { x: q.x, y: q.y };
 }, [x, y] as [number, number]);
+/** Точка куска стены на листе (см панели p0, y — линия стены, x0..x1 — её длина) с запасом ±4 px от зоны правки названия/площади: пальцем зона — вся подпись, нажатие в неё открывает «Название»; click приходит с целыми координатами, поэтому запас. Ближайшая к середине. */
+const wallFreePx = (page: Page, y: number, x0: number, x1: number) => page.evaluate(([cy, a, b]) => {
+  const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement;
+  const mid = (a! + b!) / 2, xs: number[] = [];
+  for (let x = a! + 20; x <= b! - 20; x += 5) xs.push(x);
+  xs.sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid));
+  for (const cx of xs) {
+    const m = (0, eval)(`troToM(troTf("p0"), [${cx}, ${cy}])`) as number[];
+    const pt = svg.createSVGPoint(); pt.x = m[0]!; pt.y = m[1]!;
+    const q = pt.matrixTransform(svg.getScreenCTM()!);
+    const busy = [-4, 0, 4].some((dx) => [-4, 0, 4].some((dy) => document.elementsFromPoint(Math.floor(q.x) + dx, Math.floor(q.y) + dy).some((n) => n.closest("[data-area],[data-area-name],[data-area-hit]"))));
+    if (!busy) return { x: q.x, y: q.y };
+  }
+  return null;
+}, [y, x0, x1] as [number, number, number]);
 const wallState = (page: Page) => gl<{ piece: unknown; delta: number; err: string; snap: number | null; pos: number; axis: string } | null>(page,
   `TRO.wall&&{piece:TRO.wall.piece&&{axis:TRO.wall.piece.axis,pos:TRO.wall.piece.pos,lo:TRO.wall.piece.lo,hi:TRO.wall.piece.hi,ends:TRO.wall.piece.ends.map(e=>e.type)},delta:TRO.wall.delta,err:TRO.wall.err,snap:TRO.wall.snapTo?Math.round(TRO.wall.snapTo.dist):null,pos:TRO.wall.wall.pos,axis:TRO.wall.wall.axis}`);
 
@@ -380,9 +440,14 @@ for (const pr of STENA_PROFILES) {
     const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
     const page = await ctx.newPage();
     const { id, k } = await ready(page, request, S4);
-    await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
-    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    const init = initDone(page);
+    await gotoTour(page, `${BASE}/try/${id}/tour/?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
+    await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 30_000 });
+    await init.wait(1);
+    await page.locator(EDIT_OPEN).click();
     await page.locator('[data-z44-tab="m"]').click();
+    await expect(page.locator(".tr-op-wrap svg")).toBeVisible();
+    await quiet(page);
     await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
     const info = page.locator("[data-tr-op-info]").first();
     const shot = async (name: string) => {
@@ -394,7 +459,9 @@ for (const pr of STENA_PROFILES) {
     };
 
     // кусок стены y=100 между x=150 и x=500: оба конца — углы
-    const sel = await sheetPx(page, 300, 100);
+    await still(page);
+    const sel = (await wallFreePx(page, 100, 150, 500))!;
+    expect(sel, "на куске стены нет точки вне зоны правки названия").not.toBeNull();
     await page.mouse.click(sel.x, sel.y);
     const w0 = (await wallState(page))!;
     expect([w0.piece, w0.delta, w0.err]).toEqual([{ axis: "y", pos: 100, lo: 150, hi: 500, ends: ["corner", "corner"] }, 0, ""]);
@@ -443,9 +510,14 @@ for (const pr of STENA_PROFILES) {
     const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
     const page = await ctx.newPage();
     const { id, k } = await ready(page, request, S4);
-    await page.goto(`${BASE}/try/${id}/tour?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
-    await page.locator(EDIT_OPEN).click({ timeout: 30_000 });
+    const init = initDone(page);
+    await gotoTour(page, `${BASE}/try/${id}/tour/?k=${k}&lang=ru&vkladka=plan&staryj=1#plan`);
+    await expect(page.locator(EDIT_OPEN)).toBeVisible({ timeout: 30_000 });
+    await init.wait(1);
+    await page.locator(EDIT_OPEN).click();
     await page.locator('[data-z44-tab="m"]').click();
+    await expect(page.locator(".tr-op-wrap svg")).toBeVisible();
+    await quiet(page);
     const nw = page.locator("[data-tr-nw]"), mv = page.locator('[data-tr-add="wall"]');
     await nw.scrollIntoViewIfNeeded();
     await expect(nw).toBeVisible();
@@ -477,7 +549,8 @@ for (const pr of STENA_PROFILES) {
     await mv.click();
     await expect(mv).toHaveAttribute("aria-pressed", "true");
     await page.evaluate(() => { const r = (document.querySelector(".tr-op-wrap svg") as SVGSVGElement).getBoundingClientRect(); window.scrollBy(0, r.top - 90); });
-    const sel = await sheetPx(page, 300, 100);
+    const sel = (await wallFreePx(page, 100, 150, 500))!;
+    expect(sel, "на куске стены нет точки вне зоны правки названия").not.toBeNull();
     await page.mouse.click(sel.x, sel.y);
     const w0 = (await wallState(page))!;
     expect([w0.axis, w0.pos, w0.delta]).toEqual(["y", 100, 0]);

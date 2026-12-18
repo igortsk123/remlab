@@ -83,6 +83,8 @@ async function ready(page: Page, request: APIRequestContext): Promise<{ id: stri
   const result = { ...base, scale: { ...(base.scale as object), status: "area", lin: 0.02 }, etazhi };
   const r = await request.post(`${BASE}/api/trial/worker/result`, { headers: AUTH, data: { ...lease, result, spentUsd: 0.1 } });
   expect(r.status(), await r.text()).toBe(200);
+  // Открытая страница результата по ссылке владельца сама уходит на «Страницу проверки» (TrialResult: location.replace) — ждём, чтобы этот переход не перебил следующий goto.
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=`), { timeout: 40_000 });
   return { id, k };
 }
 
@@ -158,14 +160,28 @@ async function stubApi(page: Page, s: Stub) {
   });
 }
 
+/** Разметка не меняется два кадра подряд (страница дорисовала). Ошибка «контекст уничтожен» — идёт перезагрузка, ждём дальше. */
+async function quiet(page: Page) {
+  await expect.poll(() => page.evaluate(() => new Promise<boolean>((res) => {
+    let moved = false;
+    const mo = new MutationObserver(() => { moved = true; });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    requestAnimationFrame(() => requestAnimationFrame(() => { mo.disconnect(); res(!moved); }));
+  })).catch(() => false), { message: "страница не затихла (идёт перерисовка/перезагрузка)", timeout: 20_000 }).toBe(true);
+}
 async function openTour(page: Page, id: string, k: string, lang = "ru") {
   const bad: string[] = [];
   page.on("pageerror", (e) => bad.push(`pageerror: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") bad.push(`console: ${m.text()}`); });
   page.on("response", (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
-  await page.goto(`${BASE}/try/${id}/tour/?k=${k}&lang=${lang}&vkladka=plan&staryj=1#plan`);
+  try {
+    await page.goto(`${BASE}/try/${id}/tour/?k=${k}&lang=${lang}&vkladka=plan&staryj=1#plan`);
+  } catch (e) {
+    if (!/ERR_ABORTED|interrupted by another navigation/.test(String(e))) throw e;   // тур в первые доли секунды сам переходит на адрес с ключом
+  }
   try {
     await expect(page.locator("#flatRooms .tr-op-wrap, #flatRooms svg").first()).toBeVisible({ timeout: 20_000 });
+    await quiet(page);
   } catch (e) {
     throw new Error(`${(e as Error).message}\nURL: ${page.url().replace(/k=[A-Za-z0-9_-]{22}/, "k=…")}\nbody: ${(await page.locator("body").innerText()).slice(0, 300)}\n${bad.join("\n")}`);
   }
@@ -186,11 +202,22 @@ async function drawFrame(page: Page, a: [number, number], b: [number, number]) {
     const w = (0, eval)("z44rBoxNow()") as { x1: number; y1: number; x2: number; y2: number };
     return { x: w.x1 * m.a + m.e, y: w.y1 * m.d + m.f, width: (w.x2 - w.x1) * m.a, height: (w.y2 - w.y1) * m.d };
   });
-  const at = (p: [number, number]) => ({ x: box.x + box.width * p[0], y: box.y + box.height * p[1] });
-  await page.mouse.move(at(a).x, at(a).y);
+  // Пальцем зона правки названия/площади — вся подпись комнаты: отпустить рамку над ней = нажатие в зону, открывается «Название» поверх кнопки «Отправить».
+  // Концы рамки сдвигаем в ближайшую точку без зон (с запасом 4 px: нажатие целочисленное, зона дробная).
+  const free = (p: { x: number; y: number }) => page.evaluate(({ x, y }) => {
+    const busy = (cx: number, cy: number) => [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]].some(([dx, dy]) =>
+      document.elementsFromPoint(cx + dx!, cy + dy!).some((n) => n.closest("[data-area],[data-area-name],[data-area-hit]")));
+    for (let r = 0; r <= 60; r += 6) for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]] as [number, number][]) {
+      if (!busy(x + dx, y + dy)) return { x: x + dx, y: y + dy };
+    }
+    return { x, y };
+  }, p);
+  const A = await free({ x: box.x + box.width * a[0], y: box.y + box.height * a[1] });
+  const B = await free({ x: box.x + box.width * b[0], y: box.y + box.height * b[1] });
+  await page.mouse.move(A.x, A.y);
   await page.mouse.down();
-  await page.mouse.move((at(a).x + at(b).x) / 2, (at(a).y + at(b).y) / 2, { steps: 4 });
-  await page.mouse.move(at(b).x, at(b).y, { steps: 4 });
+  await page.mouse.move((A.x + B.x) / 2, (A.y + B.y) / 2, { steps: 4 });
+  await page.mouse.move(B.x, B.y, { steps: 4 });
   await page.mouse.up();
 }
 const frames = (page: Page) => page.locator("[data-z44r-layer] rect[data-z44r-frame]");
@@ -305,6 +332,7 @@ test("не жду: отправил → сразу обычный экран с 
 });
 
 test("листание ‹ ›: 2-я → 1-я → Исходная → 1-я → 2-я; «Осталось» не двигается, каждый шаг — запрос vybrat со свежим request_id; «Подтвердить» берёт показанную версию", async ({ page }) => {
+  test.setTimeout(60_000);   // две правки с перезагрузками: 18–21 с при лимите 30 с; внутренние ожидания — по 40 с
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
@@ -412,6 +440,7 @@ test("«Планировка некорректна»: только при «О�
 });
 
 test("«Планировка некорректна» → «Да» → отказ «ещё остались правки»: окно закрыто, спокойный текст под кнопкой, без «нейросеть»", async ({ page }) => {
+  test.setTimeout(60_000);   // две правки с перезагрузками: 18–21 с при лимите 30 с; внутренние ожидания — по 40 с
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
@@ -429,6 +458,7 @@ test("«Планировка некорректна» → «Да» → отка�
 });
 
 test("375 px: листалка и красная кнопка нажимаются, окно помещается, горизонтальной прокрутки нет", async ({ page }) => {
+  test.setTimeout(60_000);   // две правки с перезагрузками: 18–21 с при лимите 30 с; внутренние ожидания — по 40 с
   const s = newStub();
   await stubApi(page, s);
   await page.setViewportSize({ width: 375, height: 667 });
@@ -569,6 +599,7 @@ test("отказ «занято» — понятный текст, правка 
 });
 
 test("предел: после двух правок третья отказана, на экране — «использованы все 2»", async ({ page }) => {
+  test.setTimeout(60_000);   // две правки с перезагрузками: 18–21 с при лимите 30 с; внутренние ожидания — по 40 с
   const s = newStub();
   await stubApi(page, s);
   await openTour(page, job.id, job.k);
