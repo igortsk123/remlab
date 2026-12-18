@@ -287,3 +287,26 @@ def test_dver_3d_deg_v_dannyh_tura_pod_vyklyuchatelem(monkeypatch):
     monkeypatch.setattr(O, "rules", lambda: {**CFG, "dver_3d_deg": 0})
     data, _st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
     assert "door_leaf_deg" not in data["trial"]
+
+
+def test_tur_rezhima_2_otdaet_lenty_zamen_kak_pokaz(monkeypatch):
+    """Ленты замен и кружки цвета (владелец TG 7436/6547: сотня = /try как есть): сборщик «мебель по ответу нейросети» кладёт в данные те же `feeds`, что сборщик
+    старого пути и перевыпуск (`feeds_for`) — иначе у предмета нет «Заменить». Товар витрины без фото или магазина в ленту не идёт."""
+    import demo_feeds as DF
+    monkeypatch.setattr(TB, "scene_live", lambda skus: {})
+    res = result(panel("p0", [room("r1", "living", name="Гостиная")], [WINDOW, DOOR]))
+    cat = {"диван": [prod("1_a", 220, 95, "m1", h=85.0)]}
+    data0, _ = O.build(JOB, res, PLAN, catalog=cat, ctx=CTX)
+    v0 = data0["variants"][0]
+    row = {"sid": "8_s", "name": "Диван витрины", "w": 200, "d": 90, "h": 80, "style": v0["style"], "styles": [v0["style"]], "msid": "mS",
+           "img": "img/aaaaaaaaaaaaaaaa.jpg", "url": "https://s.example/s", "shop": "Витрина", "price": 9000}
+    demo = {DF.room_kind(v0["room_id"]): {"диван": [row, {**row, "sid": "8_nofoto", "name": "Диван без фото", "img": None},
+                                                      {**row, "sid": "8_nourl", "name": "Диван без магазина", "url": None}]}}
+    data, st = O.build(JOB, res, PLAN, catalog=cat, ctx={**CTX, "demo_feeds": lambda: demo})
+    assert data["feeds"], "ленты замен пусты — у предмета нет кнопки «Заменить»"
+    feed = next(iter(data["feeds"].values()))
+    names = [r["name"] for r in feed]
+    assert "Диван витрины" in names and "Диван без фото" not in names and "Диван без магазина" not in names
+    assert all(DF.has_goods(r) for r in feed if r.get("src") == "pool")
+    assert data["sofa_feed"] == data["feeds"].get("диван", []) and st["feeds"] == {k: len(x) for k, x in data["feeds"].items()}
+    assert "slot_band_cm" in data["rules"]

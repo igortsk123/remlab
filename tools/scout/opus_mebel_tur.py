@@ -412,7 +412,7 @@ def zanyato_iz_staroj(old: dict, komnaty: list, catalog: dict) -> set:
 
 
 def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg: dict, goods=None, tr_cfg: dict | None = None,
-           prezhnyaya: dict | None = None, vne=None) -> dict:
+           prezhnyaya: dict | None = None, vne=None, ctx: dict | None = None) -> dict:
     """`data` — версия «только стены» (`trial_bundle.build(..., walls_only=True)`), меняется на месте: все комнаты — с мебелью ответа.
     → счётчики {'rooms', 'items', 'mesh', 'box', 'pochemu_korobka', 'sverka'}.
     Z44 К2 (доработка рамкой, план v3 § 4в): `prezhnyaya` — прежняя версия, `vne` — комнаты вне зоны (список id или {id в новой: id в прежней}). Они НЕ подбираются
@@ -593,9 +593,28 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             p.pop('furniture', None)
     if kvne:                                              # Z44 К2: комнаты вне зоны — байты прежней версии; итоги версии пересчитаны по итоговым комнатам
         stats['pereneseno'] = DS.perenesti(prezhnyaya, data, kvne)
+    if ctx is not None:                                   # ленты замен и кружки цвета — как у сборщика старого пути и перевыпуска (`lenty_tura`)
+        stats.update(lenty_tura(data, goods, ctx))
     TB.assert_public(data, [], goods=True)
     stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] + sum(stats['net_modeli'].values()) - stats['stulya']['dobavleno'] + stats['dveri']['ubrano'])   # этаж или комната без тура — предмет не показан; убранные с двери — в `dveri.ubrano`
     return stats
+
+
+def lenty_tura(data: dict, goods, ctx: dict) -> dict:
+    """Ленты замен тура = ленты /demo под слот комнаты (T-20261110-37) по ИТОГОВЫМ вариантам (после переноса комнат вне зоны), тем же `feeds_for`,
+    что у сборщика старого пути и перевыпуска: без них у предмета нет «Заменить» и кружков цвета (владелец TG 7436/6547: сотня = /try как есть).
+    Меняет `data` на месте: `feeds`, `sofa_feed`, `rules.slot_band_cm`, цвет предметов лент. → {'feeds': {ключ: штук}, 'feeds_short', 'names'}."""
+    import trial_bundle as TB
+    demo = ctx['demo_feeds']() if ctx.get('demo_feeds') else None
+    variants = data['variants']
+    bands: dict = {}
+    feeds, short = TB.feeds_for(variants, demo, geo=data['rooms_geo'], bands=bands)
+    names = TB.unify_cards(variants, feeds, goods, TB.known_sids(demo))
+    rules = dict(data.get('rules') or {})
+    rules['slot_band_cm'] = {**(rules.get('slot_band_cm') or {}), **bands}
+    TB.put_swatches([{'items': [{'sku': f} for f in lst if isinstance(f, dict)]} for lst in feeds.values()])
+    data.update(feeds=feeds, sofa_feed=feeds.get('диван', []), rules=rules)
+    return {'feeds': {k: len(v) for k, v in feeds.items()}, 'feeds_short': short, 'names': names}
 
 
 def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ctx: dict | None = None,
@@ -609,7 +628,7 @@ def build(job_id: str, result: dict, plan: dict, catalog: dict | None = None, ct
     if catalog is None:
         catalog = load_catalog(cfg)
     goods = TB._Goods(ctx.get('goods'), ctx.get('room_goods'))
-    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne)
+    stats = sdelat(data, result, plan, catalog, cfg, kcfg, goods=goods, prezhnyaya=old, vne=vne, ctx=ctx)
     if goods.want_img and ctx.get('img_queue'):      # товар без плитки фото — адреса в очередь ночного кэша, как у тура старой сборки (trial_bundle.build)
         try:
             stats['img_queued'] = {'new': ctx['img_queue'](goods.want_img), 'want': len(goods.want_img)}
