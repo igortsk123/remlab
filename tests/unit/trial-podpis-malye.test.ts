@@ -13,27 +13,41 @@ const fn = (name: string) => cut(`function ${name}(`, "\n}\n") + "\n}";
 const run = <T>(src: string, stubs: Record<string, unknown>): T => new Function(...Object.keys(stubs), src)(...Object.values(stubs)) as T;
 
 describe("areaTight: тесная ли комната — по месту на экране", () => {
-  const tight = (bw: number, bh: number, lw: number, lh: number, A: number, finger: boolean) =>
-    run<boolean>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaBox")}\n${fn("areaTight")}\nreturn areaTight(${bw},${bh},${lw},${lh},${A},${finger});`, {});
-  it("телефон, лист z47-001: кладовая и санузел — тесные; прихожая, кухня, гостиная, балкон — нет", () => {
-    expect(tight(58, 41, 40, 14, 2344, true)).toBe(true);     // кладовая
-    expect(tight(74, 82, 46, 28, 6144, true)).toBe(true);     // санузел
-    expect(tight(85, 114, 46, 30, 7952, true)).toBe(false);   // прихожая
-    expect(tight(143, 116, 46, 30, 15891, true)).toBe(false); // кухня
-    expect(tight(142, 230, 43, 30, 32671, true)).toBe(false); // гостиная
-    expect(tight(165, 53, 46, 28, 7282, true)).toBe(false);   // балкон: места под нажатие хватает
+  // (габарит комнаты на экране, px) × (вся подпись — название и площадь, px); числа — снято на живом листе z47-001
+  const tight = (bw: number, bh: number, lw: number, lh: number) =>
+    run<boolean>(`${cut("const AREA_HIT=", "\n")}\n${fn("areaTight")}\nreturn areaTight(${bw},${bh},${lw},${lh});`, {});
+  it("телефон, просмотр: кладовая и санузел — только ✎; прихожая, кухня, гостиная, балкон — с подписью", () => {
+    expect(tight(58, 41, 66, 28)).toBe(true);      // кладовая
+    expect(tight(74, 83, 56, 28)).toBe(true);      // санузел
+    expect(tight(85, 113, 69, 28)).toBe(false);    // прихожая
+    expect(tight(143, 116, 50, 31)).toBe(false);   // кухня
+    expect(tight(142, 229, 72, 31)).toBe(false);   // гостиная
+    expect(tight(165, 53, 53, 31)).toBe(false);    // балкон
   });
-  it("ПК: места больше — санузел с подписью не тесный, кладовая 104×72 тесная", () => {
-    expect(tight(133, 148, 59, 32, 19637, false)).toBe(false);
-    expect(tight(104, 72, 59, 32, 7491, false)).toBe(true);
-    expect(tight(256, 208, 59, 32, 50789, false)).toBe(false);
+  it("телефон, правка (план мельче): то же — кухня 126×102 с подписью, кладовая и санузел только ✎", () => {
+    expect(tight(51, 36, 66, 28)).toBe(true);
+    expect(tight(65, 72, 28, 56)).toBe(true);      // санузел, подпись стоит столбцом
+    expect(tight(75, 99, 69, 28)).toBe(false);     // прихожая
+    expect(tight(126, 102, 50, 28)).toBe(false);   // кухня — мебель в расчёт не идёт
+    expect(tight(125, 201, 72, 31)).toBe(false);   // гостиная
+    expect(tight(145, 47, 53, 31)).toBe(false);    // балкон
   });
-  it("одно правило для всех — зависит от места на экране, не от числа м²: та же комната 2 м² на крупном плане не тесная", () => {
-    expect(tight(58, 41, 40, 14, 2344, false)).toBe(true);
-    expect(tight(232, 164, 40, 14, 37500, false)).toBe(false);
+  it("ПК: санузел 133×148 и 105×117 с подписью, кладовая только ✎", () => {
+    expect(tight(133, 148, 80, 38)).toBe(false);
+    expect(tight(105, 117, 66, 31)).toBe(false);
+    expect(tight(103, 72, 66, 28)).toBe(true);
+    expect(tight(82, 57, 66, 28)).toBe(true);
+    expect(tight(256, 207, 63, 38)).toBe(false);
   });
-  it("крошечная комната (правка только по площади) — всегда тесная", () => {
-    expect(tight(40, 30, 34, 14, 1200, true)).toBe(true);
+  it("правило одно для всех — зависит от места на экране, не от числа м²: та же подпись на крупном плане не тесная", () => {
+    expect(tight(58, 41, 40, 14)).toBe(true);
+    expect(tight(232, 164, 40, 14)).toBe(false);
+  });
+  it("запас под палец: подпись + поля + 44 px по ширине или по высоте", () => {
+    expect(tight(100 + 20 + 43, 44, 100, 30)).toBe(true);   // чуть меньше запаса — только ✎
+    expect(tight(100 + 20 + 44, 44, 100, 30)).toBe(false);
+    expect(tight(44, 30 + 20 + 44, 100, 30)).toBe(false);
+    expect(tight(44, 30 + 20 + 43, 100, 30)).toBe(true);
   });
 });
 
@@ -43,8 +57,10 @@ describe("planTypo: у тесной комнаты остаётся один ✎
     setAttribute(k, v) { this.a[k] = String(v); }, removeAttribute(k) { delete this.a[k]; }, getAttribute(k) { return this.a[k] ?? null; },
     getComputedTextLength() { return this.textContent.length * 0.55 * Number(this.a["font-size"] ?? 0.3); },
     appendChild(n) { this.kids.push(n as { a: Record<string, string>; textContent: string }); } });
-  const draw = (w: number, d: number, isTight: boolean | null, area = "2 м² ✎") => {
+  const draw = (w: number, d: number, isTight: boolean | null, area = "2 м² ✎", finger = false) => {
     const texts = [txt("Туалет"), txt(area)], tips: { textContent: string }[] = [];
+    Object.assign(texts[1]!, { style: {} });
+    texts[1]!.setAttribute("role", "button"); texts[1]!.setAttribute("tabindex", "0");
     const g = { querySelector: () => null, appendChild: (n: { textContent: string }) => { tips.push(n); return n; } };
     const r = { id: "wc", x: 0, y: 0, w, d }, calls: number[][] = [];
     const env = { rooms: [r], furn: [], wet: [], rugs: [], lines: [], ...(isTight === null ? {} : { tight: (...a: number[]) => { calls.push(a); return isTight; } }) };
@@ -52,6 +68,7 @@ describe("planTypo: у тесной комнаты остаётся один ✎
       planTypo({getScreenCTM:()=>({a:40}),clientWidth:300}, LBL, env);`, {
       env, LBL: [{ r, g, cx: w / 2, cy: d / 2, fs: 0.3, k: 1, area: 1, name: "Туалет", texts }],
       document: { createElementNS: () => { const n = txt(""); return n; } },
+      matchMedia: () => ({ matches: finger }),
     });
     return { name: texts[0]!, area: texts[1]!, tips, calls };
   };
@@ -67,11 +84,22 @@ describe("planTypo: у тесной комнаты остаётся один ✎
     // ✎ — внутри комнаты
     expect([Number(o.area.a.x) > 0, Number(o.area.a.x) < 2, Number(o.area.a.y) > 0, Number(o.area.a.y) < 1.5]).toEqual([true, true, true, true]);
   });
+  it("✎ — в углу комнаты, не в середине: середина остаётся комнатой (нажатие выбирает её)", () => {
+    const o = draw(2, 1.5, true);
+    const x = Number(o.area.a.x), y = Number(o.area.a.y);
+    expect(Math.abs(x - 1) > 0.5 || Math.abs(y - 0.75) > 0.3).toBe(true);
+    expect(Math.min(x, 2 - x)).toBeGreaterThan(0.2);   // от стены — не вплотную
+  });
+  it("палец: у ✎ снимаются role/tabindex (браузер не тянет к нему соседние нажатия), мышь — остаются", () => {
+    const f = draw(2, 1.5, true, "2 м² ✎", true), m = draw(2, 1.5, true, "2 м² ✎", false);
+    expect([f.area.getAttribute("role"), f.area.getAttribute("tabindex")]).toEqual([null, null]);
+    expect([m.area.getAttribute("role"), m.area.getAttribute("tabindex")]).toEqual(["button", "0"]);
+  });
   it("решение принимается по габариту комнаты и подписи на экране (px) и площади (px²)", () => {
     const o = draw(2, 1.5, true);
     expect(o.calls).toHaveLength(1);
-    const [bw, bh, lw, lh, A] = o.calls[0]!;
-    expect([bw, bh, A]).toEqual([80, 60, 4800]);
+    const [bw, bh, lw, lh] = o.calls[0]!;
+    expect([bw, bh]).toEqual([80, 60]);
     expect(lw!).toBeGreaterThan(0);
     expect(lh!).toBeGreaterThan(0);
   });
@@ -132,7 +160,8 @@ describe("areaZones: зона вокруг ✎ — маленькая, оста�
 
 describe("исходник страницы", () => {
   it("правило тесной комнаты передаётся в planTypo, прежний ✎-режим сбрасывается перед каждой раскладкой", () => {
-    expect(html).toMatch(/lines:planLines\(svg\), tight:\(bw,bh,lw,lh,A\)=>areaTight\(/);
+    expect(html).toMatch(/lines:planLines\(svg\), tight:areaTight\}/);
+    expect(html).toMatch(/elementsFromPoint\(e\.clientX,e\.clientY\)\)\{if\(n\.closest&&n\.closest\('\[data-tr-wall-h\]'\)\)return null;/);   // ручка стены поверх зоны ✎ — ручка
     expect(html).toContain("x.removeAttribute('data-pen-only')");
   });
 });

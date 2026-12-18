@@ -112,7 +112,7 @@ for (const pr of VIEWS) {
     expect(await count(page, "[data-outdoor]")).toBeGreaterThan(0);
 
     // внутри лоджии: комната выбрана, кнопка «Удалить» доступна, обычные комнаты не выбираются
-    const loggiaPt = () => sheetPx(page, 775, 70);
+    const loggiaPt = () => page.evaluate(() => { const r = (document.querySelector("[data-outdoor]") as Element).getBoundingClientRect(); return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.75 }; });   // ниже угла: у маленькой лоджии на телефоне там ✎ с зоной нажатия
     { const q = await loggiaPt(); await page.mouse.click(q.x, q.y); }
     const sel = await gl<{ room: string | null; ask: boolean }>(page, "({room:TRO.room,ask:!!TRO.ask})");
     expect(sel.room).not.toBeNull();

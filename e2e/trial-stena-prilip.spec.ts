@@ -94,6 +94,8 @@ const sheetPx = (page: Page, x: number, y: number) => page.evaluate(([cx, cy]) =
 
 // кусок стены Ванной: y = 836, x 580–652 (между дверью и углом, середина 616); линия Спальни — y = 807
 const PIECE_MID: [number, number] = [616, 836];
+// нажимать — не в середине куска: у маленькой комнаты за стеной на телефоне ✎ стоит в углу и его зона нажатия накрывает середину (ЗОНА ✎ побеждает стену)
+const PIECE_TAP: [number, number] = [636, 828];
 const STICK_STATE = "TRO.wall&&{delta:TRO.wall.delta,stick:!!TRO.wall.stick,ring:document.querySelectorAll('[data-tr-stick]').length,line:document.querySelectorAll('[data-tr-stick-line]').length,lbl:(document.querySelector('[data-tr-wall-lbl]')||{}).textContent||''}";
 type St = { delta: number; stick: boolean; ring: number; line: number; lbl: string };
 
@@ -116,7 +118,7 @@ for (const pr of VIEWS) {
 
     const view = async () => { const q = await sheetPx(page, 650, 820); await page.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), q.y); await page.waitForTimeout(250); };
     await view();
-    const at = await sheetPx(page, ...PIECE_MID);
+    const at = await sheetPx(page, ...PIECE_TAP);
     await page.mouse.click(at.x, at.y);
     const sel = await gl<{ axis: string; len: number } | null>(page, "TRO.wall&&{axis:TRO.wall.wall.axis,len:Math.round(TRO.wall.piece&&TRO.wall.piece.len)}");
     expect(sel, "кусок стены Ванной выделился").toEqual({ axis: "y", len: 72 });
@@ -188,7 +190,7 @@ for (const pr of VIEWS) {
     };
     const select = async () => {
       const q = await sheetPx(page, 650, 820); await page.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), q.y); await page.waitForTimeout(250);
-      const at = await sheetPx(page, ...PIECE_MID); await page.mouse.click(at.x, at.y);
+      const at = await sheetPx(page, ...PIECE_TAP); await page.mouse.click(at.x, at.y);
       expect(await gl<{ axis: string; len: number } | null>(page, "TRO.wall&&{axis:TRO.wall.wall.axis,len:Math.round(TRO.wall.piece&&TRO.wall.piece.len)}")).toEqual({ axis: "y", len: 72 });
     };
     const contours = () => gl<Record<string, number[][]>>(page, "(function(){const o={};for(const [i,r] of Object.entries((TRG.ov&&TRG.ov.rooms)||{}))o[i]=r.contour;return o;})()");
