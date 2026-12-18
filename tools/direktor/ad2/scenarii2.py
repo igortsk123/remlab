@@ -198,9 +198,18 @@ def e19(db, project_state, zhivoy_fn):
     raznye = sorted({v for vs in zayavki.values() for v in vs})
     skryto = dict(status='konflikt' if len(raznye) > 1 else ('odna' if raznye else 'net'), versii=raznye, prod=None)
     snap, sha = zhivoy_fn()
-    m = re.search(r'prompt-[a-z]+-(v\d+)', snap)
-    otkryto = dict(status='podtverzhdeno' if m else 'ne_ustanovleno', sreda='/try (воркер pakardev, снимок ZHIVOY)',
-                   versiya=m[1] if m else None, ssylka=f'{snap} sha256(SHA256SUMS)={sha[:12]}')
+    # версия — из реестра активных промптов ВНУТРИ снимка (AKTIVNYE.json); имя папки — только запасной путь:
+    # 18.12 снимок назван по коммиту (20261218-0259-19eea4c37), и E19 по имени папки провалился
+    akt = Path(snap, 'tools', 'floorplan', 'prompty', 'AKTIVNYE.json')
+    versiya, istochnik = None, None
+    if akt.is_file():
+        o = json.loads(akt.read_text(encoding='utf-8')).get('opus') or {}
+        versiya, istochnik = o.get('versiya'), f'AKTIVNYE.json opus sha256={str(o.get("sha256"))[:12]}'
+    if not versiya:
+        m = re.search(r'prompt-[a-z]+-(v\d+)', snap)
+        versiya, istochnik = (m[1], 'имя папки снимка') if m else (None, None)
+    otkryto = dict(status='podtverzhdeno' if versiya else 'ne_ustanovleno', sreda='/try (воркер pakardev, снимок ZHIVOY)',
+                   versiya=versiya, istochnik=istochnik, ssylka=f'{snap} sha256(SHA256SUMS)={sha[:12]}')
     ok = skryto['status'] == 'konflikt' and skryto['prod'] is None and otkryto['status'] == 'podtverzhdeno'
     return dict(zayavki=zayavki, bez_konfiguracii=skryto, s_konfiguraciej=otkryto, prohod=ok)
 

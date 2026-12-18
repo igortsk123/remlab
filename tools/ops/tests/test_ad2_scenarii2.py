@@ -68,6 +68,11 @@ def test_e19(tmp_path):
         c.execute("INSERT INTO legacy VALUES(?, 'D08', 9999, 'context', 'obhod · v17 живой на /try')", (b,))
     r = s2.e19(db, str(ps), lambda: ('/x/versii-kandidat/20261217-184411-prompt-opus-v18', 'a' * 64))
     assert r['prohod'] and r['bez_konfiguracii']['versii'] == ['v13+4', 'v17'] and r['s_konfiguraciej']['versiya'] == 'v18'
+    snap = tmp_path / 'versii-kandidat' / '20261218-0259-19eea4c37'               # имя по коммиту — версия из AKTIVNYE.json
+    (snap / 'tools' / 'floorplan' / 'prompty').mkdir(parents=True)
+    (snap / 'tools' / 'floorplan' / 'prompty' / 'AKTIVNYE.json').write_text('{"opus": {"versiya": "v18", "sha256": "3a03"}}', encoding='utf-8')
+    r3 = s2.e19(db, str(ps), lambda: (str(snap), 'c' * 64))
+    assert r3['prohod'] and r3['s_konfiguraciej']['versiya'] == 'v18' and r3['s_konfiguraciej']['istochnik'].startswith('AKTIVNYE')
     r2 = s2.e19(db, str(ps), lambda: ('/x/versii/20261128-0400', 'b' * 64))
     assert not r2['prohod'] and r2['s_konfiguraciej']['status'] == 'ne_ustanovleno'
 
