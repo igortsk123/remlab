@@ -144,10 +144,12 @@ def load_catalog(cfg: dict, fetch=None, has_mesh=None, foto=None) -> dict:
             rows.setdefault(f'{room}:{r[0]}', []).append((r[1:], f'room_catalog:{room}'))
     if has_mesh is None:
         import flat215_demo as FD
+        import scene_inputs as SI
         import trial_demo as TD
 
         def has_mesh(mid, eid, name):  # noqa: E306
-            return FD._msid(f'{mid}_{eid}') if TD.item_has_mesh({'mid': mid, 'eid': eid, 'name': name}) else None
+            m = FD._msid(f'{mid}_{eid}') if TD.item_has_mesh({'mid': mid, 'eid': eid, 'name': name}) else None
+            return m if m and SI.mesh_path(m) else None     # модель на сайте есть, а файла у рендера нет — «Сделать фото» даёт 409 inputs_missing (T-20261218-mesh-bez-fajla): моделью не ставим
     out = Catalog()
     seen_mesh: dict = {}
     for tip, keys in cfg['roli'].items():

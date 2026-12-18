@@ -37,11 +37,16 @@ def load_kandidaty(fetch=None, model=None) -> dict:
         fetch = CI.fetch
     import flat215_demo as FD
     if model is None:
+        import scene_inputs as SI
         import trial_demo as TD
         _m = FD.decor_model
 
         def model(it):  # noqa: E306
-            return (_m(it) if TD.item_has_mesh(it) else (None, 'нет годной модели'))
+            if not TD.item_has_mesh(it):
+                return (None, 'нет годной модели')
+            if not SI.mesh_path(FD._msid(f"{it['mid']}_{it['eid']}")):     # файла у рендера нет — «Сделать фото» даёт 409 inputs_missing (T-20261218-mesh-bez-fajla)
+                return (None, 'нет файла модели у рендера')
+            return _m(it)
     out = {}
     for role in (CH.ROLE, DD.LAMP_ROLE, VASE_ROLE):
         rows = fetch("select shop_mid, external_id, name, w_cm, d_cm, h_cm, dia_cm from products p where "
