@@ -78,7 +78,7 @@ describe("страница сотни: карточки с ссылкой пок
     const nodes: Record<string, unknown> = { zhdi: { hidden: false }, pusto: flags, spisok: grid };
     let tick: (() => void) | null = null;
     const doc = { getElementById: (i: string) => nodes[i], createElement: mk };
-    const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K }];
+    const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K, plan: "pl/z47-001.jpg?v=ab12cd34", rooms: 3, spaces: 6, m2: 38.5 }];
     const fetchOk = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ listy }) });
     new Function("document", "fetch", "setInterval", host.match(/<script>([\s\S]*)<\/script>/)![1]!)(doc, fetchOk, (f: () => void) => { tick = f; });
     expect(tick).toBeTypeOf("function");
@@ -89,8 +89,25 @@ describe("страница сотни: карточки с ссылкой пок
       expect(a1.href).toBe(`/try/${JOB}/tour?quiz=1`);
       expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=1`);
       expect(a1.target).toBe("_blank");
-      expect(grid.cards.map((c) => c.kids[0] && (c.kids[0] as { textContent: string }).textContent)).toEqual(["Лист 1", "Лист 3"]);
+      const caption = (c: { kids: unknown[] }) => (c.kids as { textContent: string }[]).find((x) => /^Лист /.test(x.textContent))!.textContent;
+      expect(grid.cards.map(caption)).toEqual(["Лист 1", "Лист 3"]);
       expect(JSON.stringify(els)).not.toContain(K);
+      // лист 1: картинка плана первой, подпись «комнат · м²»; лист 3 (в списке нет плана и чисел): ни картинки, ни пустой подписи
+      const kids = (i: number) => grid.cards[i]!.kids as { tag: string; src?: string; alt?: string; textContent: string }[];
+      expect(kids(0).map((x) => x.tag)).toEqual(["img", "figcaption", "p", "a"]);
+      expect(kids(0)[0]).toMatchObject({ src: "pl/z47-001.jpg?v=ab12cd34", alt: "План листа 1" });
+      expect(kids(0)[2]!.textContent).toBe("38,5 м²\n3 комнаты · 6 помещений");
+      expect(kids(1).map((x) => x.tag)).toEqual(["figcaption", "a"]);
     });
+  });
+  it("подпись плана: «комната / комнаты / комнат» по-русски, дробные м² с запятой", () => {
+    const src = host.match(/function slovo\(n, a, b, c\) \{[^\n]*\}\n\s*function podpis\(x\) \{[\s\S]*?\n  \}/)![0];
+    const podpis = new Function(`${src}\nreturn podpis;`)() as (x: { rooms?: number; spaces?: number; m2?: number }) => string;
+    expect([1, 2, 4, 5, 11, 12, 14, 21, 22].map((n) => podpis({ rooms: n }))).toEqual(
+      ["1 комната", "2 комнаты", "4 комнаты", "5 комнат", "11 комнат", "12 комнат", "14 комнат", "21 комната", "22 комнаты"]);
+    expect([1, 2, 5, 11, 21].map((n) => podpis({ spaces: n }))).toEqual(["1 помещение", "2 помещения", "5 помещений", "11 помещений", "21 помещение"]);
+    expect(podpis({ rooms: 3, spaces: 9, m2: 41.5 })).toBe("41,5 м²\n3 комнаты · 9 помещений");
+    expect(podpis({ m2: 30 })).toBe("30 м²");
+    expect(podpis({})).toBe("");
   });
 });
