@@ -1657,7 +1657,7 @@ body.tr-kak-etazhi .tr-op-open:empty{display:none}
   background:var(--surface,#fff);border-top:1px solid #e4dbd1;box-shadow:0 -4px 14px rgba(41,37,36,.07)}
 .tr-ob .st{font-size:13px;line-height:1.35;color:var(--muted);margin:0 6px 8px;padding:0;border:0;background:none}.tr-ob .st b{color:var(--ink);font-weight:600}.tr-ob .st:has(>b:empty){display:none}
 .tr-ob .err{font-size:13px;line-height:1.35;color:#96601F;margin:0 6px 8px}
-.tr-ob .sw{display:flex;justify-content:center;gap:4px;margin:0 6px 6px}
+.tr-ob .tr-wm{display:flex;justify-content:center;gap:4px;margin:0 6px 6px}
 .tr-ob .st[data-tr-wmode-hint]{text-align:center;margin-bottom:8px}
 .tr-ob .why{font-size:12.5px;line-height:1.3;color:var(--muted);margin:6px 6px 0;text-align:right}
 .tr-ob .rw{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center}
@@ -3340,6 +3340,32 @@ function trEndSnap(rooms,wall,at,d,lim,tol){
       const dist=Math.abs(pos-want); if(dist<=lo&&(!best||dist<best.dist))best={dist, pos};}});
   return best?{snap:true, d:Math.round((best.pos-wall.pos)*10)/10, dist:Math.round(best.dist*10)/10, pos:best.pos}:{snap:false, d};
 }
+// ПРИЛИПАНИЕ СТЕНЫ К ЛИНИИ СОСЕДНЕЙ (Z63; владелец TG 7124: «чтоб эффект прилипания был»). Стену (или кусок) тянут поперёк; `raw` — где её линия по пальцу, см от `wall.pos`
+// (без округления). Если новая линия ближе `lim.wall_gap_cm` (10 см) к линии ПАРАЛЛЕЛЬНОЙ стены (продолжение или соседняя; рядом по линии — не дальше `lim.snap_wall_cm`
+// от куска) — стена встаёт ровно на неё и держится, пока палец не уйдёт дальше 10 см; уступ исчезает. Своя прежняя линия не в счёте, кроме куска: за куском стена идёт
+// дальше по той же линии — возврат к ней тоже липнет. Рёбра самой стены и её двойник в толщине стены (≤ `tol`) — не соседи. → {d, pos, lo, hi, dist} | null
+// (`lo`–`hi` — где идёт линия-продолжение: её стена и кусок вместе)
+function trWallStick(rooms,wall,raw,lim,tol){
+  const k=wall.axis==='y'?1:0, j=1-k, gap=lim.wall_gap_cm, reach=lim.snap_wall_cm||50, own=new Set((wall.edges||[]).map(m=>m.room+'|'+m.i)); let best=null;
+  if(!(gap>0)||!Number.isFinite(raw))return null;
+  (rooms||[]).forEach(r=>{if(!r||!r.bbox)return; const P=tredPoly(r);
+    for(let i=0;i<P.length;i++){const a=P[i], c=P[(i+1)%P.length]; if(tredAxis(a,c)!==wall.axis)continue;
+      const pos=(a[k]+c[k])/2, e0=Math.min(a[j],c[j]), e1=Math.max(a[j],c[j]), off=pos-wall.pos, mine=own.has(r.id+'|'+i);
+      if(e1<wall.lo-reach||e0>wall.hi+reach)continue;
+      if(mine){if(!(wall.piece&&Math.abs(off)<=1&&(e0<wall.lo-1||e1>wall.hi+1)))continue;}   // ребро самой стены — лишь как «остаток линии» за куском
+      else if(Math.abs(off)<=(tol||12))continue;                                         // двойник в толщине стены — та же стена
+      const dist=Math.abs(off-raw); if(dist>gap||(best&&dist>=best.dist))continue;
+      best={d:Math.round(off*10)/10, pos, dist:Math.round(dist*10)/10, lo:Math.min(e0,wall.lo), hi:Math.max(e1,wall.hi), n0:e0, n1:e1};}});
+  // стык: между концом куска и началом линии соседа осталась щель ≤ `snap_wall_cm`, и по ней шла та же линия (ребро тянущейся комнаты) — кусок продлевается до соседа,
+  // иначе после отпускания у стыка остаётся ниша-уступ (ребро щели так и стоит на старой линии)
+  if(best&&wall.piece&&best.d!==0){const byId={}; (rooms||[]).forEach(r=>{if(r)byId[r.id]=r;});
+    const covers=(a,b)=>(wall.edges||[]).some(m=>{const r=byId[m.room]; if(!r||!r.bbox)return false; const P=tredPoly(r), p=P[m.i], q=P[(m.i+1)%P.length]; return Math.min(p[j],q[j])<=a+1&&Math.max(p[j],q[j])>=b-1;});
+    const ext={lo:wall.lo, hi:wall.hi};
+    if(best.n0>wall.hi+1&&best.n0-wall.hi<=reach&&covers(wall.hi,best.n0))ext.hi=best.n0;
+    if(best.n1<wall.lo-1&&wall.lo-best.n1<=reach&&covers(best.n1,wall.lo))ext.lo=best.n1;
+    if(ext.lo!==wall.lo||ext.hi!==wall.hi)best.ext=ext;}
+  return best;
+}
 // РАЗРЕЗ КОМНАТЫ НОВОЙ СТЕНОЙ (Z44 К9; db/init/059): порт `lib/trial/plan-edit.ts:splitContour` и `lib/trial/room-contour.ts:checkContour` — те же шаги и числа
 // (`split_end_tol_cm`, `split_wall_cm`, `side_min_cm`); паритет с TS держит `tests/unit/trial-stena-razrez-page.test.ts`. → {ok:true, a, b, line, areaA, areaB} | {ok:false, error}
 // (`split_bad` | `split_small` | `split_on_opening`). Части — по убыванию площади: `a` больше (остаётся у комнаты страницы), `b` меньше (новая комната)
@@ -3798,15 +3824,18 @@ function troOverlay(svg){
     mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#fff','stroke-width':0.2});
     const idle=trKakEtazhi()&&W.piece&&!W.delta;   // «как на этажах»: выбранный кусок — сплошной оранжевый, метка «Стена · 1,5 м», стрелки у ручки (владелец TG 6097)
     mk('line',Object.assign({x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#C7652B','stroke-width':Math.max(0.08,px*(idle?7:5)),'data-tr-wall-line':'1'},idle?{'stroke-linecap':'round'}:{'stroke-dasharray':`${px*10} ${px*6}`}));
+    if(W.stick&&!sl){const s=W.stick, e0=troToM(tf,w.axis==='y'?[s.lo-30,s.pos]:[s.pos,s.lo-30]), e1=troToM(tf,w.axis==='y'?[s.hi+30,s.pos]:[s.pos,s.hi+30]);   // Z63: тонкая линия — продолжение соседней стены, пропадает при отрыве
+      mk('line',{x1:e0[0],y1:e0[1],x2:e1[0],y2:e1[1],stroke:'#B06A4A','stroke-width':Math.max(0.05,px*1.6),'stroke-linecap':'round','pointer-events':'none','data-tr-stick-line':'1'});
+      mk('circle',{cx:h[0],cy:h[1],r:px*20,fill:'none',stroke:'#C7652B','stroke-width':px*2.5,'pointer-events':'none','data-tr-stick':'1'});}   // кольцо у ручки — «встала»
     if(W.piece&&!W.delta&&!sl)[0,1].forEach(i=>{const q=troToM(tf,troPieceEndPt(W.piece,i)); mk('circle',{cx:q[0],cy:q[1],r:px*9,fill:'#fff',stroke:'#C7652B','stroke-width':px*3,'data-tr-piece-end':String(i)});});   // концы куска — «длиннее / короче»
     if(!sl)mk('circle',{cx:h[0],cy:h[1],r:px*11,fill:'#C7652B',stroke:'#fff','stroke-width':px*3,'data-tr-wall-h':'1'});   // косую стену не двигаем — ручки нет, только «Удалить»
     if(W.snapTo&&W.snapAt!=null){const sp=troToM(tf,w.axis==='y'?[W.snapAt,w.pos+W.delta]:[w.pos+W.delta,W.snapAt]);   // конец дотянут до стены: зелёное кольцо в точке касания
       mk('circle',{cx:sp[0],cy:sp[1],r:px*12,fill:'rgba(46,139,87,.18)',stroke:'#2E8B57','stroke-width':px*3,'data-tr-snap':'1'});}
     // подпись — у ручки сбоку: у горизонтальной стены справа и над линией, у вертикальной справа от ручки; на имя комнаты не ложится
     if(!idle){
-    const hz=w.axis==='y', tx=mk('text',{x:h[0]+px*20,y:hz?h[1]-px*14:h[1]+px*5,'text-anchor':'start','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
+    const hz=w.axis==='y', tx=mk('text',{x:h[0]+px*20,y:hz?h[1]-px*14:h[1]+px*5,'text-anchor':'start','font-size':px*14,'font-weight':'600',fill:W.err?'#A1452B':W.stick?'#C7652B':'#2A2F2C',stroke:'#fff','stroke-width':px*4,
       'paint-order':'stroke','data-tr-wall-lbl':'1'});
-    tx.textContent=W.err?(TR_EN()?'limit':'предел'):W.delta?(W.delta>0?'+':'−')+Math.abs(W.delta)+(TR_EN()?' cm':' см'):'';   // коротко; площади и причина отказа — в полосе (`troWallInfo`)
+    tx.textContent=W.err?(TR_EN()?'limit':'предел'):W.stick?(TR_EN()?'flush':'ровно'):W.delta?(W.delta>0?'+':'−')+Math.abs(W.delta)+(TR_EN()?' cm':' см'):'';   // коротко; площади и причина отказа — в полосе (`troWallInfo`)
     try{const vb=svg.viewBox.baseVal, bb=tx.getBBox();
       if(vb&&vb.width&&bb.x+bb.width>vb.x+vb.width){tx.setAttribute('text-anchor','end'); tx.setAttribute('x',h[0]-px*20);}}catch(x){}   // у правого края схемы — слева от ручки
     }else{
@@ -4055,7 +4084,7 @@ const troWallModeOn=()=>{const W=TRO.wall; return !!(W&&W.room&&!W.delta&&!TRO.d
 function troWallModeHtml(EN){
   if(!troWallModeOn())return '';
   const one=!!TRO.wall.one, off=TRO.busy?' disabled':'';
-  return `<div class="sw" data-tr-wmodes role="group">`+['joint','one'].map(m=>`<button type="button" class="p" data-tr-wmode="${m}" aria-pressed="${(m==='one')===one}"${off}>${TRO_WMODE_TXT[m][EN?1:0]}</button>`).join('')+`</div>`+
+  return `<div class="tr-wm" data-tr-wmodes role="group">`+['joint','one'].map(m=>`<button type="button" class="p" data-tr-wmode="${m}" aria-pressed="${(m==='one')===one}"${off}>${TRO_WMODE_TXT[m][EN?1:0]}</button>`).join('')+`</div>`+
     `<div class="st" data-tr-wmode-hint>${escHtml(TRO_WMODE_HINT[one?'one':'joint'][EN?1:0])}</div>`;
 }
 function troWallGrab(svg,e){
@@ -4067,10 +4096,12 @@ function troWallGrab(svg,e){
   const mv=ev=>{const pt=svg.createSVGPoint(); pt.x=ev.clientX; pt.y=ev.clientY; const q=pt.matrixTransform(m.inverse()), c=troToCm(tf,[q.x,q.y]);
     let d=Math.round((c[k]-W.wall.pos)/TRED.snap_cm)*TRED.snap_cm, sn=null;
     if(W.snapAt!=null){sn=trEndSnap(base.rooms||[],W.wall,W.snapAt,d,TRED,12); if(sn.snap)d=sn.d;}       // конец куска: ближе `snap_wall_cm` к стене — дотянут до неё
-    const d0=d, hit=(d=Math.max(reach.min,Math.min(reach.max,d)))!==d0, sno=sn&&sn.snap&&!hit?sn:null;       // внешний контур главнее прилипания
-    if(d===W.delta&&(hit?W.err==='wall_outer':!W.err)&&!!sno===!!W.snapTo)return;
-    const r=trWallMove(base.rooms||[],base.openings||[],troWallOf(W),d,lim,TR_WALL_NEAR,outline);
-    if(r.ok){W.delta=Math.round(r.delta*10)/10; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
+    // Z63: линия ближе 10 см к параллельной стене — встаёт ровно на неё и держится, пока палец не уйдёт дальше (по пальцу, не по округлённому шагу)
+    let stk=null; if(W.snapAt==null&&!W.wall.slant){stk=trWallStick(base.rooms||[],troWallOf(W),c[k]-W.wall.pos,{wall_gap_cm:TRED.wall_gap_cm, snap_wall_cm:TRED.snap_wall_cm},12); if(stk)d=stk.d;}
+    const d0=d, hit=(d=Math.max(reach.min,Math.min(reach.max,d)))!==d0, sno=sn&&sn.snap&&!hit?sn:null; if(hit)stk=null;       // внешний контур главнее прилипания
+    if(d===W.delta&&(hit?W.err==='wall_outer':!W.err)&&!!sno===!!W.snapTo&&!!stk===!!W.stick)return;
+    const mw=troWallOf(W), r=trWallMove(base.rooms||[],base.openings||[],stk&&stk.ext?Object.assign({},mw,stk.ext):mw,d,lim,TR_WALL_NEAR,outline);   // стык с линией соседа — кусок продлён до неё (нет ниши)
+    if(r.ok){W.delta=Math.round(r.delta*10)/10; W.res=r; W.err=hit?'wall_outer':''; W.snapTo=sno; W.stick=stk;} else W.err=r.reason==='wall_gap'?'wall_gap':'wall_'+r.reason;       // отказ — стена остаётся на последнем допустимом месте; у контура — стоит на нём и подсказка
     troPaint(svg);};
   const up=()=>{svg.removeEventListener('pointermove',mv); svg.removeEventListener('pointerup',up); svg.removeEventListener('pointercancel',up);
     TRO.drag=null; troWallCommit(base);};
@@ -4078,7 +4109,7 @@ function troWallGrab(svg,e){
 }
 function troWallCommit(base){
   const W=TRO.wall, r=W&&W.res; if(!W)return;
-  if(!r||!r.ok||!W.delta){W.err=''; W.res=null; W.delta=0; return flatPlan();}
+  if(!r||!r.ok||!W.delta){W.err=''; W.res=null; W.delta=0; W.stick=null; return flatPlan();}
   troSnap(); const ov=TRG.ov||{rooms:{}, c:{}};
   r.rooms.forEach(x=>{ov.rooms[x.id]={contour:x.contour, bbox:x.bbox, areaM2:x.areaM2};});
   r.moves.forEach(mv=>{const o=(base.openings||[])[mv.i]; ov.c[W.panel+'|'+(o&&typeof o.key==='string'?o.key:'s'+mv.i)]=mv.c;});
