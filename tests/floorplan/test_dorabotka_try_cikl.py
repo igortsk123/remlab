@@ -169,14 +169,14 @@ def oblast(prod, mk, tmp_path, monkeypatch):
     script = tmp_path / 'fake_oblast.py'
     script.write_text(FAKE_OBLAST)
 
-    def run(rezhim='ok', osnova=True, flag='1'):
+    def run(rezhim='ok', osnova=True, flag='1', uroven=None):
         monkeypatch.setenv('FAKE_OBLAST', rezhim)
         if flag is None:
             monkeypatch.delenv('TRIAL_DORABOTKA', raising=False)
         else:
             monkeypatch.setenv('TRIAL_DORABOTKA', flag)
         prod.queue.append({'id': RID, 'jobId': JID, 'attempt': 1, 'leaseToken': LEASE, 'leaseUntil': 'x', 'kind': 'oblast', 'baseVersion': 1,
-                           'result': {}, 'oblast': {'nomer': 1, 'oblasti': [{'n': 1, 'uroven': None, 'oblast_m': dict((FA if rezhim == 'vne' else FW)['oblast_m'])}], 'bazaVersion': 1}})
+                           'result': {}, 'oblast': {'nomer': 1, 'oblasti': [{'n': 1, 'uroven': uroven, 'oblast_m': dict((FA if rezhim == 'vne' else FW)['oblast_m'])}], 'bazaVersion': 1}})
         if osnova:                                                    # рабочая папка исходного задания на этой машине
             o = tmp_path / 'trial' / JID / 'a1-000000'
             (o / 'etazhi' / 'run' / f'try-{JID}' / 'opus').mkdir(parents=True, exist_ok=True)
@@ -202,6 +202,20 @@ def test_zadanie_dorabotki_iz_ocheredi_vzyato_i_zakryto(prod, oblast):
     pub = prod.by('/api/trial/worker/rebuild/publish')[0]
     assert pub['id'] == RID and pub['jobId'] == JID and pub['attempt'] == 1 and pub['leaseToken'] == LEASE
     assert prod.by(f'/api/trial/worker/rebuild/{RID}/zhurnal')[0]['leaseToken'] == LEASE
+
+
+def test_ramka_s_id_paneli_p0_na_plane_s_etazhom_L0_dohodit_do_versii(prod, oblast):
+    """Как шлёт страница (uroven p0 — id панели), а в плане этаж L0 (T-20261218-ramka-020: так отказывал лист сотни 020 до модели): весь цикл до версии, отказа нет."""
+    w = oblast(uroven='p0')
+    assert (RID, 'rebuilt') in w.done and prod.fails == [] and prod.order == ['zhurnal', 'publish']
+    assert prod.by(f'/api/trial/worker/rebuild/{RID}/oblast') and prod.plan['levels'][0]['id'] == 'L0'
+    assert prod.lease['oblast']['oblasti'][0]['uroven'] == 'p0'
+    assert el(prod.versions[0]['plan'], 'openings', 'win1')['offset'] == 1.3
+
+
+def test_ramka_s_neizvestnym_etazhom_otkaz_bez_versii(prod, oblast):
+    w = oblast(uroven='L7')
+    assert prod.versions == [] and len(prod.fails) == 1 and (RID, 'rebuilt') not in w.done
 
 
 def test_bez_flaga_navyk_oblast_ne_zayavlyaetsya(prod, oblast):
