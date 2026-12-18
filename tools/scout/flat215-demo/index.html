@@ -3964,6 +3964,21 @@ function troOverlay(svg){
 function troPopKey(){const op=TRO.ops[TRO.sel], w=TRO.wall&&TRO.wall.piece, pc=w&&TRO.wall.piece;
   if(op&&!op.removed)return 'o'+TRO.sel; if(pc)return 'p'+TRO.wall.panel+':'+[pc.axis,pc.pos,pc.lo,pc.hi].join(','); if(TRO.nw&&troNwSel())return 'n'; if(TRO.room)return 'r'+TRO.room; return '';}
 // всплывашка у проёма / точки: выбор «Окно» / «Дверь», у выбранного — ещё «Удалить»
+// видимая часть экрана для всплывающих кнопок правки: между липкой шапкой и верхом нижней панели (владелец/р7: «Удалить» уходила под панель)
+function troVisArea(){
+  let t=0,b=innerHeight;
+  document.querySelectorAll('.hm-hd,.tr-ob,.pg-two>.tr-pd').forEach(el=>{
+    const cs=getComputedStyle(el); if(cs.position!=='sticky'&&cs.position!=='fixed')return;
+    const r=el.getBoundingClientRect(); if(!r.width||!r.height)return;
+    if(r.top>=innerHeight/2)b=Math.min(b,r.top); else if(r.bottom<=innerHeight/2)t=Math.max(t,r.bottom);
+  });
+  return {t,b};
+}
+// верх плашки в координатах экрана: под элементом, иначе над ним, иначе прижата внутрь видимой части
+function troPopFit(lowY,topY,h,vTop,vBot){
+  const y=lowY+h+6<=vBot?lowY:topY-h-6>=vTop?topY-h:lowY;
+  return Math.max(vTop+2,Math.min(y,vBot-h-2));
+}
 function troPopup(wrap,svg){
   const old=wrap.querySelector('.tr-op-pop'); if(old)old.remove();
   const op=TRO.ops[TRO.sel], EN=TR_EN(), pcs=TRO.wall&&TRO.wall.piece&&!TRO.drag&&!TRO.wall.delta?TRO.wall:null, nws=troNwSel(), rms=troRoomSel(), on=!!(op&&!op.removed)||!!pcs||nws||!!rms; let at=null;
@@ -4006,7 +4021,7 @@ function troPopup(wrap,svg){
     const S=at.map(p=>{const pt=svg.createSVGPoint(); pt.x=p[0]; pt.y=p[1]; return pt.matrixTransform(m2);}), midX=S[0].x, lowY=Math.max(...S.map(p=>p.y))+(on?14:0), topY=Math.min(...S.map(p=>p.y))-(on?14:0);
     const w=pop.offsetWidth, h=pop.offsetHeight, vl=4-r2.left, vr=innerWidth-4-r2.left;
     const x=vr-vl<w?(vl+vr)/2:Math.max(vl+w/2,Math.min(vr-w/2,midX-r2.left));
-    const below=lowY+h+6<=innerHeight, y=below?lowY-r2.top:topY-r2.top-h;
+    const va=troVisArea(), y=troPopFit(lowY,topY,h,va.t,va.b)-r2.top;
     pop.style.left=x+'px'; pop.style.top=y+'px'; pop.style.transform='translateX(-50%)';};
   place(); requestAnimationFrame(place);
 }
