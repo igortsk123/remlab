@@ -39,7 +39,8 @@ export async function askConfirm(id: string, inp: TrialConfirmIn, dir = trialDir
     const [same] = await q<{ id: string; status: string; counts: Counts | null }>(tx, sql`select id, status, progress->'counts' as counts
         from trial_rebuilds where job_id = ${id} and request_id = ${inp.request_id}`);
     if (same) return { ok: true, repeated: true, rebuild: { id: same.id, status: same.status }, confirmed: same.counts ?? { rooms: 0, openings: 0 } };
-    if (job.status !== "done") return no(409, "not_ready");
+    // план (стены) уже показан → подтверждение принимается и пока идёт фоновая сборка мебели (`running`); нет бандла — ниже `not_ready`
+    if (job.status !== "done" && job.status !== "running") return no(409, "not_ready");
     if (job.bundle_version !== inp.base_version) return no(409, "stale", job.bundle_version);
     const gate = await editGate(tx, id);
     if (!gate.ok) return gate;

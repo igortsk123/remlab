@@ -202,6 +202,34 @@ export function confirmDbTests(c: () => Ctx): void {
       expect((await get("rebuild-status", id)).body).toMatchObject({ rebuild: { status: "queued", total: 0, done: 0, etaS: expect.any(Number) } });
     });
 
+    it("подтверждение при идущей фоновой сборке (задание running, бандл стен опубликован): принято всегда, очередь доживает до done и стартует после", async () => {
+      const id = await doneJob();
+      await c().pg`update trial_jobs set status = 'running' where id = ${id}`;
+      const b = confirm();
+      const r = await post("confirm", id, b);
+      expect(r).toMatchObject({ status: 202, body: { ok: true, repeated: false, rebuild: { status: "queued" } } });
+      const rid = (r.body.rebuild as { id: string }).id;
+      expect(await post("confirm", id, b)).toMatchObject({ status: 202, body: { repeated: true, rebuild: { id: rid } } });
+      expect(await c().pg`select count(*)::int as n from trial_rebuilds r where r.job_id = ${id} and r.kind = 'edit' and r.progress @> '{"confirm": true}'::jsonb`)
+        .toEqual([{ n: 1 }]);                                                                  // ворота покупателя открыты
+      const w = await W();
+      await w.exhaustRebuilds();                                                               // сторож не снимает очередь как stale
+      expect(await rebuilds(id)).toEqual([{ id: rid, kind: "edit", status: "queued" }]);
+      expect(await w.claimRebuild("w1", { edit: true })).toBeNull();                           // пока сборка идёт — не стартует
+      await c().pg`update trial_jobs set status = 'done' where id = ${id}`;
+      expect(await w.claimRebuild("w1", { edit: true })).toMatchObject({ id: rid, kind: "edit", confirm: true });
+    });
+
+    it("подтверждение: задание ещё не опубликовало план (нет бандла) или упало — по-прежнему not_ready", async () => {
+      const id = await doneJob();
+      await c().pg`update trial_jobs set status = 'running' where id = ${id}`;
+      await fs.rename(path.join(c().dir, id, "bundle-1.json"), path.join(c().dir, id, "bundle-1.json.gone"));
+      expect(await post("confirm", id, confirm())).toMatchObject({ status: 409, body: { error: "not_ready" } });
+      await c().pg`update trial_jobs set status = 'failed' where id = ${id}`;
+      expect(await post("confirm", id, confirm())).toMatchObject({ status: 409, body: { error: "not_ready" } });
+      expect(await rebuilds(id)).toEqual([]);
+    });
+
     it("путь Этажей (TRIAL_READER=etazhi): правки комнат и проёмов агента открыты (S1), «Подтвердить» — одна пересборка с confirm и правками; «Обустроить» — 409 reader_etazhi", async () => {
       const id = await doneJob();
       const was = process.env.TRIAL_READER;
