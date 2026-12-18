@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 import math
 import os
 import sys
@@ -39,7 +40,8 @@ import try_sverka as TS  # noqa: E402
 
 VF_PATH = HERE / 'steny' / 'work' / 'vetka_fit.py'
 _VF = None
-_PAMYAT: dict = {}                                       # kljuch → (отпечаток fit, результат)
+_LOG = logging.getLogger('podgonka')
+_PAMYAT: dict = {}                                     # kljuch → (отпечаток fit, результат)
 ENV_OFF = ('INK_PALE', 'INK_THICK', 'INK_LAYERS', 'INK_LOCAL', 'CORRECT_V2', 'SOFT_INK', 'FIT_V3')   # как у `try_polnyj`: fit.json на /try считается без этих настроек
 
 
@@ -200,6 +202,7 @@ def chernila(sheet, sheet_px, akkuratno: bool = False):
         ys, xs = np.nonzero(ink)
         return (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())), ink
     except Exception:  # noqa: BLE001 — сбой чтения листа: признак не определён, подгонка как была
+        _LOG.warning('chernila: лист %s не прочитался — признак не определён', sheet, exc_info=True)
         return None
 
 
@@ -310,6 +313,7 @@ def _malo_tochek(fit, plan, segs, sheet, sp, sum_m2, V):
         dt = cv2.distanceTransform((~ch2[1]).astype(np.uint8), cv2.DIST_L2, 3)
         v0 = _ocenka(vf, P, dt, float(fit['scale_px_per_unit_cm']), float(fit['shift_px'][0]), float(fit['shift_px'][1]))
     except Exception:  # noqa: BLE001 — нет cv2/scipy или сбой счёта: подгонка как была
+        _LOG.warning('_malo_tochek: вторая попытка не посчиталась — подгонка как была', exc_info=True)
         return fit
     if v2 is None or v2['inliers'] < porog3 or v2['inliers'] < v0['inliers'] + float(V['malo_tochek_min_prirost']):
         return fit
@@ -361,6 +365,7 @@ def _proverit(fit, plan, sheet, tablica, R):
     try:
         segs = _vf().segs_of(plan)                                          # тот же разбор стен, что у подгонки; нет cv2/scipy (import vetka_fit) — признак не считаем, подгонка как была
     except Exception:  # noqa: BLE001
+        _LOG.warning('_proverit: разбор стен плана не удался — признак не считаем', exc_info=True)
         return fit
     if not segs:
         return fit

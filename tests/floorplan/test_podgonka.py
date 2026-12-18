@@ -57,7 +57,7 @@ def sheet_png(tmp_path, name='sheet.png', diagonal=False):
                           (int(round(150 + x1 * 100 * S_TRUE)), int(round(100 + y1 * 100 * S_TRUE))), ink, 3)
     img = cv2.GaussianBlur(img, (0, 0), 1.2)                # сглаживание, как у скана: на резком двухуровневом листе Оцу берёт порог на самом тёмном уровне и чернил нет
     p = tmp_path / name
-    cv2.imwrite(str(p), img)
+    assert cv2.imwrite(str(p), img) and p.stat().st_size > 0      # тихий отказ записи (диск/квота) иначе даёт «листа нет» и подгонку как была
     return p
 
 
@@ -371,7 +371,10 @@ def test_malo_tochek_otryv_chertezh_protiv_faktury():
 def test_malo_tochek_otryv_porog_iz_pravil(tmp_path):
     f = fit_of(shift=ROW, inl=0.35)
     assert PG.proverit(f, plan(), sheet_png(tmp_path), tab(), R={**V, 'malo_tochek_min_otryv': 1.0}) is f      # отрыв не набран — как была
-    out = PG.proverit(f, plan(), sheet_png(tmp_path, name='s2.png'), tab())
+    s2 = sheet_png(tmp_path, name='s2.png')
+    assert PG.chernila(s2, SHEET_PX) and PG.chernila(s2, SHEET_PX, akkuratno=True), 'чернила листа не нашлись: проверка вернёт fit без блока'
+    out = PG.proverit(f, plan(), s2, tab())
+    assert 'vyrozhd' in out, 'вторая попытка не дала блока: fit вернулся как был (причину смотри в Captured log)'
     assert out['vyrozhd']['stalo']['otryv'] >= V['malo_tochek_min_otryv'] and len(V['_why_malo_tochek_otryv']) > 60
 
 
