@@ -6687,7 +6687,7 @@ function areaAt(svg,e){
   const hit=n=>n&&n.closest&&n.closest('[data-area],[data-area-name],[data-area-hit]');
   const t=hit(e.target); if(t&&svg.contains(t))return t;
   if(typeof e.clientX!=='number'||!document.elementsFromPoint)return null;
-  for(const n of document.elementsFromPoint(e.clientX,e.clientY)){if(n.closest&&n.closest('[data-tr-wall-h]'))return null; const a=hit(n);   /* ручка стены поверх зоны ✎ маленькой комнаты — ручка, а не правка */ if(a&&svg.contains(a))return a;}
+  for(const n of document.elementsFromPoint(e.clientX,e.clientY)){if(n.closest&&n.closest('[data-tr-wall-h],[data-tr-piece-end]'))return null; const a=hit(n);   /* ручка стены и конец куска поверх зоны ✎ маленькой комнаты — ручка, а не правка */ if(a&&svg.contains(a))return a;}
   return null;
 }
 // Жест протяжки (ручка, стена, «+ Стена», рамка): click, который браузер шлёт в конце короткой протяжки (до ~15 px), подпись под пальцем не открывает.

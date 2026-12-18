@@ -161,7 +161,7 @@ describe("areaZones: зона вокруг ✎ — маленькая, оста�
 describe("исходник страницы", () => {
   it("правило тесной комнаты передаётся в planTypo, прежний ✎-режим сбрасывается перед каждой раскладкой", () => {
     expect(html).toMatch(/lines:planLines\(svg\), tight:areaTight\}/);
-    expect(html).toMatch(/elementsFromPoint\(e\.clientX,e\.clientY\)\)\{if\(n\.closest&&n\.closest\('\[data-tr-wall-h\]'\)\)return null;/);   // ручка стены поверх зоны ✎ — ручка
+    expect(html).toMatch(/elementsFromPoint\(e\.clientX,e\.clientY\)\)\{if\(n\.closest&&n\.closest\('\[data-tr-wall-h\],\[data-tr-piece-end\]'\)\)return null;/);   // ручка стены и конец куска поверх зоны ✎ — ручка (К12: тяга конца куска на телефоне)
     expect(html).toContain("x.removeAttribute('data-pen-only')");
   });
 });
