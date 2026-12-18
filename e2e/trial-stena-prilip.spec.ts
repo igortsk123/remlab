@@ -59,11 +59,12 @@ async function claimJob(api: APIRequestContext, id: string): Promise<Lease> {
   return { id, attempt: job!.attempt, leaseToken: job!.leaseToken };
 }
 
-async function ready(page: Page, request: APIRequestContext): Promise<{ id: string; k: string }> {
+async function ready(page: Page, request: APIRequestContext, srcIds = false): Promise<{ id: string; k: string }> {
   const { id, k } = await upload(page);
   const lease = await claimJob(request, id);
   const geo = { w: 400, d: 300, title: "Гостиная", openings: [], radiators: [] };
-  const panels = (JSON.parse(await fs.readFile(ZHIVOJ.result, "utf8")) as { panels: unknown[] }).panels;
+  const panels = (JSON.parse(await fs.readFile(ZHIVOJ.result, "utf8")) as { panels: { rooms: Record<string, unknown>[] }[] }).panels;
+  if (srcIds) for (const p of panels) p.rooms.forEach((r, i) => { r.src_id = i; });   // как в боевом листе: сервер по src_id находит комнату правки (room-edit)
   const bundle = JSON.stringify({ trial: { job_id: id, scale: "not_verified", panels }, room: geo, rooms_geo: { living: geo },
     apartment_rooms: [{ id: "living", furniture_state: "awaiting_check", furniture_text: "Size may be approximate." }],
     variants: [{ id: "trial-living", room_id: "living", style: "scandi", items: [], pending: false, furniture_state: "awaiting_check" }],
@@ -165,6 +166,85 @@ for (const pr of VIEWS) {
     expect(hall).toContainEqual([681.5, 807]);
     expect(hall.some((p) => p[0]! > 652 && p[0]! < 681.5), "ниши у стыка нет").toBe(false);
     await shot("4-otpustil");
+    await ctx.close();
+  });
+
+  test(`«Только эту» · ${pr.tag}: тянется одна комната, соседи стоят → «Сохранить» → после перезагрузки так же → EN`, async ({ browser, request }) => {
+    const ctx = await browser.newContext({ viewport: pr.viewport, hasTouch: pr.touch, isMobile: pr.touch, storageState: "e2e/cookies-seen.json" });
+    const page = await ctx.newPage();
+    const { id, k } = await ready(page, request, true);
+    const url = (lang: string) => `${BASE}/try/${id}/tour?k=${k}&lang=${lang}&vkladka=plan&staryj=1#plan`;
+    const open = async () => { await page.locator(EDIT_OPEN).click({ timeout: 30_000 }); await page.locator('[data-z44-tab="m"]').click();
+      // в боевом туре названия комнат даёт сборка (apartment_rooms); в усечённой фикстуре их нет, а сервер требует name — задаём как в бою
+      await gl<number>(page, "D.apartment_rooms.push({id:\"p0-r0\",titleRu:\"Прихожая\",titleEn:\"Hall\"})");
+    };
+    const dir = process.env.TRY_SNIMKI;
+    const shot = async (name: string) => {
+      if (!dir) return;
+      await fs.mkdir(dir, { recursive: true });
+      await page.evaluate(([cx, cy]) => { const svg = document.querySelector(".tr-op-wrap svg") as SVGSVGElement; const m = (0, eval)(`troToM(troTf("p0"), [${cx}, ${cy}])`) as number[]; const pt = svg.createSVGPoint(); pt.x = m[0]!; pt.y = m[1]!; const q = pt.matrixTransform(svg.getScreenCTM()!); window.scrollBy(0, q.y - window.innerHeight / 2); }, [650, 820] as [number, number]);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(dir, `odna-${name}-${pr.tag}.png`) });
+    };
+    const select = async () => {
+      const q = await sheetPx(page, 650, 820); await page.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), q.y); await page.waitForTimeout(250);
+      const at = await sheetPx(page, ...PIECE_MID); await page.mouse.click(at.x, at.y);
+      expect(await gl<{ axis: string; len: number } | null>(page, "TRO.wall&&{axis:TRO.wall.wall.axis,len:Math.round(TRO.wall.piece&&TRO.wall.piece.len)}")).toEqual({ axis: "y", len: 72 });
+    };
+    const contours = () => gl<Record<string, number[][]>>(page, "(function(){const o={};for(const [i,r] of Object.entries((TRG.ov&&TRG.ov.rooms)||{}))o[i]=r.contour;return o;})()");
+    const changed = (a: Record<string, number[][]>, b: Record<string, number[][]>) => Object.keys(b).filter((i) => JSON.stringify(a[i]) !== JSON.stringify(b[i]));
+    const drag = async (downCm: number) => {
+      const h = await page.locator("[data-tr-wall-h]").boundingBox(); expect(h).not.toBeNull();
+      const hx = h!.x + h!.width / 2, hy = h!.y + h!.height / 2;
+      const px = await sheetPx(page, PIECE_MID[0], PIECE_MID[1] + 10), cm = (px.y - hy) / 10;
+      await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(hx, hy + downCm * cm, { steps: 4 }); await page.mouse.up();
+    };
+
+    await page.goto(url("ru")); await open();
+    const before = await contours();
+
+    // «С соседними» (контроль): тот же жест двигает две комнаты — Ванную и ту, что за стеной
+    await select(); await drag(-15);
+    const joint = changed(before, await contours());
+    console.log(`${pr.tag} «С соседними»: сдвинулись ${joint.join(", ")}`);
+    expect(joint.length, `«С соседними»: сдвинулись ${joint.join(", ")}`).toBeGreaterThanOrEqual(2);
+    await page.goto(url("ru")); await open();
+    expect(changed(before, await contours()), "без «Сохранить» после перезагрузки лист прежний").toEqual([]);
+
+    // «Только эту»: сдвигается одна комната, остальные стоят
+    await select();
+    await page.locator('[data-tr-wmode="one"]').click();
+    await expect(page.locator('[data-tr-wmode="one"]')).toHaveAttribute("aria-pressed", "true");
+    await shot("1-do");
+    await drag(-15);
+    const mid = await contours(), one = changed(before, mid);
+    console.log(`${pr.tag} «Только эту»: сдвинулись ${one.join(", ")}`);
+    expect(one.length, `«Только эту»: сдвинулись ${one.join(", ")}`).toBe(1);
+    await shot("2-potyanuli");
+
+    const posts: { room: string; contour: number[][] }[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/room-edit")) posts.push(r.postDataJSON() as { room: string; contour: number[][] }); });
+    await page.locator('[data-tr-op="save"]').click();
+    await expect.poll(() => posts.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(1500);
+    expect(posts.map((q) => q.room), "на сервер ушла одна комната — та, что тянули").toEqual(one);
+    for (const q of posts) expect(q.contour).toEqual(mid[q.room]);
+
+    await page.goto(url("ru")); await page.reload(); await open();
+    const savedNow = () => gl<Record<string, number[][] | null>>(page, "(function(){const o={};for(const [i,r] of Object.entries(TCF.rooms||{}))o[i]=r.contour;return o;})()");
+    await expect.poll(async () => Object.keys(await savedNow()).length, { timeout: 15_000 }).toBeGreaterThan(0).catch(() => undefined);
+    const saved = await savedNow();
+    expect(Object.keys(saved), "после перезагрузки сервер держит ту же одну комнату").toEqual(one);
+    for (const i of one) expect(saved[i], "контур комнаты — как после тяги").toEqual(mid[i]);
+    await shot("3-posle-perezagruzki");
+
+    await page.goto(url("en")); await open(); await select();
+    await expect(page.locator('[data-tr-wmode="joint"]')).toHaveText("With neighbours");
+    await expect(page.locator('[data-tr-wmode="one"]')).toHaveText("This wall only");
+    await expect(page.locator("[data-tr-wmode-hint]")).toHaveText("The wall will move together with the other adjoining walls");
+    await page.locator('[data-tr-wmode="one"]').click();
+    await expect(page.locator("[data-tr-wmode-hint]")).toHaveText("The wall will move independently of the other adjoining walls");
+    await shot("4-en");
     await ctx.close();
   });
 }
