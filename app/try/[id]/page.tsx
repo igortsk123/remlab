@@ -3,6 +3,8 @@ import { TrialStatus } from "@/components/trial/TrialStatus";
 import { TryShell } from "@/components/trial/TryShell";
 import { textOf } from "@/lib/trial/i18n";
 import { pageLang } from "@/lib/trial/page-lang";
+import { ZHDI_CSS } from "@/lib/trial/pokaz-sloy";
+import { zhdiPageJs } from "@/lib/trial/zhdi-stranica";
 
 // Задание пробы (план agent-trial-01, T-C): id в адресе — ключ ссылки, поэтому noindex и no-referrer (заголовки ответов —
 // Caddy и `lib/trial/config.ts:TRIAL_HEADERS`). Всё живое — на клиенте: опрос статуса, по готовности геометрии — переход
@@ -20,8 +22,12 @@ export default async function TrialPage({ params, searchParams }: { params: Prom
   const { id } = await params;
   const { lang, explicit } = await pageLang(await searchParams);
   return (
-    <TryShell lang={lang} explicit={explicit} path={`/try/${encodeURIComponent(id)}`}>
-      <TrialStatus id={id} lang={lang} />
-    </TryShell>
+    <>
+      <style>{ZHDI_CSS}</style>
+      <script dangerouslySetInnerHTML={{ __html: zhdiPageJs(lang) }} />
+      <TryShell lang={lang} explicit={explicit} path={`/try/${encodeURIComponent(id)}`}>
+        <TrialStatus id={id} lang={lang} />
+      </TryShell>
+    </>
   );
 }

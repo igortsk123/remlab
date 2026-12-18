@@ -18,6 +18,7 @@ import { checkHref, deviationLine, okOwnerKey } from "@/lib/trial/owner-check";
 import { editKeyOf } from "@/lib/trial/edit-key-browser";
 import { clock, timer } from "@/lib/trial/steps";
 import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
+import { zhdiOff } from "@/lib/trial/zhdi-stranica";
 
 /** Пауза перед переходом: видно, что все шаги готовы, и успеваешь прочесть плашку масштаба. */
 export const OPEN_TOUR_DELAY_MS = 2500;
@@ -82,6 +83,7 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
     return () => { clearTimeout(go); clearTimeout(spare); };
   }, [href, ask, waitSum]);
   const opening = !ask && !late; // переход идёт: ни «3D готово», ни кнопок, ни «Открываем…»
+  useEffect(() => { if (!opening) zhdiOff(); }, [opening]); // Z49: при переходе заглушка «Пожалуйста, подождите…» держится до тура; страница осталась — снимаем
 
   const worked = workSec ?? job.elapsedSec;
   const note = [t.done.readyIn(clock(worked)), sum?.rooms ? t.done.rooms(sum.rooms) : null].filter(Boolean).join(" · ");

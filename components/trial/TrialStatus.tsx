@@ -6,7 +6,7 @@
 // языке страницы (план agent-trial-08, П).
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AreasAsk } from "@/components/trial/AreasAsk";
 import { KomnatyList } from "@/components/trial/KomnatyList";
 import { KomnatyTable } from "@/components/trial/KomnatyTable";
@@ -22,6 +22,7 @@ import { docOfKvartira, kvartiryOf } from "@/lib/trial/komnaty-kvartiry";
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { sluzhebnyHref, sluzhebnyVisible } from "@/lib/trial/sluzhebny";
 import { textOf, withLang, type TrialLang, type TrialText } from "@/lib/trial/i18n";
+import { zhdiOff } from "@/lib/trial/zhdi-stranica";
 import { clock, errorText, geometryReady, progressOf, stepsOf, timer, tourMissing, waitingNote, workSec, type JobLike } from "@/lib/trial/steps";
 
 // `staff` — адрес кнопки «Служебный режим» (TG 2363): у задания Этажей без тура страницы итога нет, а владельцу страница проверки нужна именно тогда
@@ -70,6 +71,11 @@ function Body({ id, lang }: { id: string; lang: TrialLang }) {
   const fileName = useFileName(id);
   const mark = useTableMark(id, state);
   const m = { t: t.msg, lang };
+  // Z49: заглушка «Пожалуйста, подождите…» (см. `zhdi-stranica.ts`) уходит, когда страница остаётся; при переходе в тур её снимает/держит `TrialResult`
+  const ownerQ = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("o");
+  const leaves = state.kind === "ok" && (geometryReady(state.job) || (state.job.reader === "etazhi" && state.job.status === "done" && okOwnerKey(ownerQ)));
+  const stays = state.kind !== "loading" && !leaves;
+  useEffect(() => { if (stays) zhdiOff(); }, [stays]);
   if (state.kind === "loading") return <div className={`${l.card} ${l.wait} ${s.msgCard}`} role="status"><p className={s.note}>{t.wait.loading}</p></div>;
   if (state.kind === "error") return <Message {...m} title={t.msg.errorTitle} text={t.msg.errorText} retry={retry} />;
   if (state.kind === "missing") return <Message {...m} title={t.msg.missingTitle} text={t.msg.missingText} />;
