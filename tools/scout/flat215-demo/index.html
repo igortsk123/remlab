@@ -3239,6 +3239,16 @@ function trWallReach(outline,wall,gap,snap,cap){
     if(out[key]===0&&bare(s*snap))out[key]=s*(cap+snap);});
   return out;
 }
+// ЗА СТЕНОЙ ЕСТЬ КОМНАТА (T-20261218-naruzhnaya-stena; владелец TG 7895: внутренняя стена с косым соседним ребром названа наружной). Отрезок A–B (см листа): по обе стороны
+// от него в пределах `reach` см (щель косой или толстой стены) есть комната или площадка (точка внутри контура или ≤ 1 см от него) — в трёх точках вдоль отрезка.
+// Наружная стена — только та, за которой не нашлось ни одной
+const TR_BEHIND_CM=40;
+function trBehindWall(rooms,A,B,reach){
+  const L=Math.hypot(B[0]-A[0],B[1]-A[1]); if(!(L>0))return false;
+  const n=[-(B[1]-A[1])/L,(B[0]-A[0])/L], at=q=>(rooms||[]).some(r=>{if(!r||!r.bbox)return false; const P=tredPoly(r); return tredIn(q,P)||tredPolyD(q,P)<=1;});
+  const side=(q,s)=>{for(let d=2;d<=reach;d+=2){if(at([q[0]+n[0]*s*d,q[1]+n[1]*s*d]))return true;} return false;};
+  return [.15,.5,.85].every(t=>{const q=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]; return side(q,1)&&side(q,-1);});
+}
 // КУСОК СТЕНЫ ДО БЛИЖАЙШЕГО ПЕРЕХОДА (T-20261216-plan-pravka; владелец TG 5787: «только кусок до ближайшего перехода — угла или края двери, окна, проёма»).
 // Берётся стена по ребру `e` (как `trWallFrom`) и точка нажатия `p` (см); переходы вдоль линии — концы стены, любая вершина контура комнаты на этой линии
 // (угол, примыкание перегородки) и края проёмов на стене (≤ `near` см от линии). Кусок — между ближайшими переходами слева и справа от нажатия; нажали ВНУТРИ проёма —
@@ -3261,7 +3271,7 @@ function trWallPiece(rooms,openings,e,p,near,tol){
   if(!(hi.v-lo.v>1))return {skew:true};
   const pe={a:ax==='y'?[lo.v,pos]:[pos,lo.v], u:ax==='y'?[1,0]:[0,1], L:hi.v-lo.v}, wall=Object.assign(trWallFrom(rooms,pe,tol),{piece:true});
   const ids=[...new Set(wall.edges.map(m=>m.room))], end=c=>c.t==='opening'?{type:'opening', i:c.i}:{type:'corner'};
-  return {axis:ax, pos, lo:lo.v, hi:hi.v, len:hi.v-lo.v, ends:[end(lo),end(hi)], rooms:ids, exterior:ids.length<2, wall};
+  return {axis:ax, pos, lo:lo.v, hi:hi.v, len:hi.v-lo.v, ends:[end(lo),end(hi)], rooms:ids, exterior:ids.length<2&&!trBehindWall(rooms,ax==='y'?[lo.v,pos]:[pos,lo.v],ax==='y'?[hi.v,pos]:[pos,hi.v],TR_BEHIND_CM), wall};
 }
 // КОСАЯ СТЕНА (владелец TG 7344 «да»: «удалить косую стену»; двигать её по-прежнему нельзя): та же идея куска, но вдоль косого ребра `e` ({a, u, L}) — между его вершинами и краями проёмов
 // на нём. Стена общая, если у другой комнаты есть ребро вдоль той же линии (угол ≤ ~1°, ≤ `tol` см от линии, перекрытие > 1 см). Ручек нет — только «Удалить» (кусок становится проёмом).
@@ -3284,7 +3294,7 @@ function trSlantPiece(rooms,openings,e,p,near,tol){
   const lo=cuts.filter(c=>c.v<=s).sort((x,y)=>y.v-x.v)[0], hi=cuts.filter(c=>c.v>=s).sort((x,y)=>x.v-y.v)[0];
   if(!lo||!hi||!(hi.v-lo.v>1))return {skew:true};
   const A=[a[0]+u[0]*lo.v,a[1]+u[1]*lo.v], B=[a[0]+u[0]*hi.v,a[1]+u[1]*hi.v], ids=[...new Set(edges.map(m=>m.room))], end=c=>c.t==='opening'?{type:'opening', i:c.i}:{type:'corner'};
-  return {slant:true, axis:'', lo:lo.v, hi:hi.v, A, B, len:hi.v-lo.v, ends:[end(lo),end(hi)], rooms:ids, exterior:ids.length<2, wall:{slant:true, axis:'', lo:lo.v, hi:hi.v, pts:[A,B], edges, piece:true}};
+  return {slant:true, axis:'', lo:lo.v, hi:hi.v, A, B, len:hi.v-lo.v, ends:[end(lo),end(hi)], rooms:ids, exterior:ids.length<2&&!trBehindWall(rooms,A,B,TR_BEHIND_CM), wall:{slant:true, axis:'', lo:lo.v, hi:hi.v, pts:[A,B], edges, piece:true}};
 }
 // стена, что стоит в углу на конце куска и тянется вдоль него («длиннее / короче»): рёбра поперёк куска, начинающиеся в точке конца (≤ `tol` см); берём самое длинное
 // и тянем целиком (`trWallFrom`) — её сдвиг и есть удлинение или укорочение куска. Нет такой — null (у проёма на конце тянут сам проём)
