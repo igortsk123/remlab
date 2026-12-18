@@ -89,6 +89,79 @@ def sobrat(c, now, md=True):
     return out
 
 
+MAKS_STROK = 8          # правило владельца: сводка 5–8 строк одним сообщением (директор 18.12 07:05)
+SUT_ZNAKOV = 60
+
+
+def kratko(sut):
+    sut = sut.replace('🔥 ', '').strip()
+    return sut if len(sut) <= SUT_ZNAKOV else sut[:sut.rfind(' ', 0, SUT_ZNAKOV - 1)].rstrip(' ,;:—') + ' …'
+
+
+def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5):
+    """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto}] (% только отсюда); prezhde — % реестра прошлого обхода
+    {Z: %} (None — прошлого нет); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
+    Порядок: сначала ИЗМЕНИВШЕЕСЯ за обход — ✅ ставшие 100 %, ⏳ «было → стало %» (больший сдвиг выше), 🆕 новые; затем ❗ застрявшие
+    (дольше — выше). Шапка + строки + ❓ ≤ maks; не влезло — «ещё N — в /plan». Меньше minimum — добор открытыми по порядку реестра.
+    18.12 07:05 (директор): 5–8 строк, % у каждой, ✅ только 100, ❓ в конце, полное — в /plan."""
+    otkr = [z['pr'] for z in zz if z['pr'] < 100]
+    loc = now.astimezone(LONDON)
+    out = [f'*Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто {len(otkr)}, готовность {round(sum(otkr) / len(otkr)) if otkr else 100} %*']
+    po = {z['id']: z for z in zz}
+    nom = lambda z: z['id'].lstrip('Zz')                                          # noqa: E731
+    izm, zastr = [], []
+    if prezhde is not None:
+        for z in zz:
+            was = prezhde.get(z['id'])
+            if was is None:
+                izm.append((2, 0, z['id'], f"🆕 {nom(z)}. {kratko(z['sut'])} — {z['pr']} %"))
+            elif z['pr'] == 100 and was < 100:
+                izm.append((0, 0, z['id'], f"✅ {nom(z)}. {kratko(z['sut'])} — 100 %"))
+            elif z['pr'] != was:
+                izm.append((1, -abs(z['pr'] - was), z['id'], f"⏳ {nom(z)}. {kratko(z['sut'])} — {was} → {z['pr']} %"))
+    izm.sort()
+    pokazany = {x[2] for x in izm}
+    for zid, ch in sorted(stoit.items(), key=lambda x: -x[1]):
+        z = po.get(zid)
+        if z and z['pr'] < 100 and zid not in pokazany:
+            zastr.append(f"❗ {nom(z)}. {kratko(z['sut'])} — {z['pr']} % · стоит {round(ch)} ч")
+            pokazany.add(zid)
+    q = list(voprosy)
+    mesto = max(0, maks - 1 - len(q))
+    stroki = [x[3] for x in izm] + zastr
+    if not izm and prezhde is not None:
+        stroki = ['за обход без изменений'] + stroki
+    if len(stroki) > mesto:
+        stroki = stroki[:max(0, mesto - 1)] + [f'… ещё {len(stroki) - max(0, mesto - 1)} — в /plan']
+    for z in zz:                                                                  # добор до minimum
+        if len(out) + len(stroki) + len(q) >= minimum:
+            break
+        if z['pr'] < 100 and z['id'] not in pokazany:
+            stroki.append(f"⏳ {nom(z)}. {kratko(z['sut'])} — {z['pr']} %")
+            pokazany.add(z['id'])
+    return out + stroki + q
+
+
+def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
+    """voprosy — готовые строки ❓ директора."""
+    """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
+    _, rows = zadachi(c)
+    zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
+    cikly = c.execute('SELECT snapshot FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
+    prezhde = None
+    if len(cikly) == 2:
+        prezhde = json.loads(cikly[1][0]).get('reestr')
+    stoit = {}
+    for z in zz:
+        h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
+        if h and h[2] == 'measured':
+            ch = (now - datetime.fromisoformat(h[1])).total_seconds() / 3600
+            if ch > SVEZHO_CH:
+                stoit[z['id']] = ch
+    t = kratkaya(zz, prezhde, stoit, now, voprosy)
+    return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
+
+
 def sravnit(nashe, ego):
     """Построчно. → список «строка N: база … | директор …»."""
     bad = []

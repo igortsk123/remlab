@@ -6,7 +6,8 @@
 
     dostavka.py vydat      БАЗА --sessiya S --poluchatel БОТ/ЧАТ [--seychas ISO] [--papka P]
         наблюдение слота (если ещё нет) → release (freeze = сводка из базы) → claim_report (inflight) → текст в файл P/<слот>.md.
-        Печатает JSON {vypusk, fayl, strok}; выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
+        Печатает JSON {vypusk, fayl (короткая сводка владельцу, 5–8 строк — её и замораживает выпуск), fayl_plan (полная — в /plan), strok};
+        --vopros «❓ 118, 121 — у владельца» (повторяемый) — строки ❓ директора в конец короткой сводки, место под них оставляется; выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
     dostavka.py kvitanciya БАЗА ВЫПУСК НОМЕР_СООБЩЕНИЯ --poluchatel БОТ/ЧАТ
         квитанция: номер сообщения, которое бот отправил. Повтор того же номера — без изменений; другой номер — отказ.
     dostavka.py poteryan   БАЗА ВЫПУСК     — отправка была, ответа нет (unknown): новый выпуск не создаётся до квитанции.
@@ -44,7 +45,7 @@ def token(c, sessiya):
     return t
 
 
-def vydat(db, sessiya, now, papka, *, okna=None, koren=None):
+def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=()):
     with s.tx(db, True) as c:
         t = token(c, sessiya)
     slot = d.stamp(d.latest(now))
@@ -54,7 +55,8 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None):
         nab.sobrat(db, now, okna=okna, koren=koren, token=t)
     with s.tx(db) as c:
         token(c, sessiya)
-        tekst = '\n'.join(sv.sobrat(c, now, md=True))
+        tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy)))   # владельцу: 5–8 строк (правило 18.12 07:05)
+        polnyj = '\n'.join(sv.sobrat(c, now, md=True))                                             # полное — в /plan
         rid = d.release(c, t, now, freeze=rep.freezer(tekst, now))
         if not rid:
             return dict(vypusk=None, pochemu='нет выпуска: тихие часы, слот уже выпущен или прошлый не подтверждён')
@@ -62,7 +64,9 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None):
     Path(papka).mkdir(parents=True, exist_ok=True)
     fayl = Path(papka) / (slot.replace(':', '') + '.md')
     fayl.write_text(tekst + '\n', encoding='utf-8')
-    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()))
+    fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
+    fayl_plan.write_text(polnyj + '\n', encoding='utf-8')
+    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan))
 
 
 def kvitanciya(db, rid, nomer):
@@ -87,6 +91,7 @@ def main(argv=None):
     sub = a.add_subparsers(dest='cmd', required=True)
     v = sub.add_parser('vydat'); v.add_argument('db'); v.add_argument('--sessiya', required=True); v.add_argument('--poluchatel', required=True)
     v.add_argument('--seychas'); v.add_argument('--papka', default='vypuski')
+    v.add_argument('--vopros', action='append', default=[], help='строка ❓ директора (повторяемый) — в конец короткой сводки')
     k = sub.add_parser('kvitanciya'); k.add_argument('db'); k.add_argument('rid'); k.add_argument('nomer'); k.add_argument('--poluchatel', required=True)
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
     pl = sub.add_parser('plan'); pl.add_argument('db')
@@ -94,7 +99,7 @@ def main(argv=None):
     if x.cmd == 'vydat':
         poluchatel(x.poluchatel)
         now = datetime.fromisoformat(x.seychas) if x.seychas else datetime.now(timezone.utc)
-        print(json.dumps(vydat(x.db, x.sessiya, now, x.papka), ensure_ascii=False))
+        print(json.dumps(vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros), ensure_ascii=False))
     elif x.cmd == 'kvitanciya':
         poluchatel(x.poluchatel)
         print(kvitanciya(x.db, x.rid, x.nomer))

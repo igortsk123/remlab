@@ -191,7 +191,8 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
         if any(v is None for v in okna.values()):
             facts['workers'] = 'missing: ' + facts['workers']
         state = 'degraded' if any(v.startswith('missing:') for v in facts.values()) else 'done'
-        payload = s.encode(dict(observed=d.stamp(now), authority=s.token(c), sources=facts, mode=mode))
+        reestr = {z: int(f[3]) for z, f, _ in rows}                 # % реестра на этот обход — база «изменилось за обход» короткой сводки
+        payload = s.encode(dict(observed=d.stamp(now), authority=s.token(c), sources=facts, mode=mode, reestr=reestr))
         n = c.execute('INSERT INTO cycles VALUES(?,?,?,?,?) ON CONFLICT(profile,slot_utc) DO NOTHING',
                       (key, d.PROFILE, slot, state, payload)).rowcount
         s.audit(c, 'cycle.result' if n else 'cycle.duplicate', key, trigger='shadow')
