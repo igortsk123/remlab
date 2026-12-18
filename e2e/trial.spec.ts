@@ -121,7 +121,7 @@ test("загрузка → задание в базе → шаги → гото�
   await expect(page.getByRole("link", { name: "View floor plan" })).toHaveCount(0); // кнопка — только запасная, через 2,5 с
   await expect(page.getByTestId("grey-tour")).toHaveCount(0); // серого тура больше нет
   await page.waitForURL(tourUrl(id, "en"), { timeout: 10_000 }); // сам, без нажатия
-  await expect(page.frameLocator("#d3").locator("body[data-e2e-tour]")).toBeAttached(); // тур открылся (внутри оболочки нового дизайна): закреплённая копия витрины (заглушка DEMO_DIR)
+  await expect(page.locator("body[data-e2e-tour]")).toBeAttached(); // тур открылся сразу экраном проверки (staryj=1, без оболочки нового дизайна; TG 7856): закреплённая копия витрины (заглушка DEMO_DIR)
   expect((await pg`select status from trial_jobs where id = ${id}`)[0]!.status).toBe("done");
 });
 
