@@ -77,7 +77,7 @@ def freezer(tekst, now):
 
 def dump(db):
     with s.tx(db, True) as c:
-        return s.sha('\n'.join(c.iterdump()))
+        return sqlite_vybor.dump_sha(c)
 
 
 def repeticiya(ten, vyhod):

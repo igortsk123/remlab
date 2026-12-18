@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_import import REESTR, srez  # noqa: E402  (remlab_tmp.use и путь к ad2 — там)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import dozapis as dz  # noqa: E402
+import sqlite_vybor  # noqa: E402
 import import_tekushchee as imp  # noqa: E402
 import store as s  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
@@ -67,11 +68,11 @@ def test_perepisannyj_zhurnal_otkaz(tmp_path):
     zh = (b / 'journal.jsonl').read_text(encoding='utf-8')
     (b / 'journal.jsonl').write_text(zh.replace('"nachalo": "a"', '"nachalo": "A"', 1), encoding='utf-8')
     with s.tx(db, True) as c:
-        do = s.sha('\n'.join(c.iterdump()))
+        do = sqlite_vybor.dump_sha(c)
     with pytest.raises(s.Conflict, match='переписан'):
         dz.dozapis(db, b)
     with s.tx(db, True) as c:
-        assert s.sha('\n'.join(c.iterdump())) == do
+        assert sqlite_vybor.dump_sha(c) == do
 
 
 def test_napom_bez_id(tmp_path):

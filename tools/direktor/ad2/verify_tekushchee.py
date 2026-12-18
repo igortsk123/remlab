@@ -76,7 +76,7 @@ def snapshot(p):
         check(n == c.execute("SELECT count(*) FROM legacy WHERE source='D03' AND ref<>'comment'").fetchone()[0])
         for name in ('verdicts', 'operations', 'deliveries', 'routing', 'grants'):
             check(c.execute('SELECT count(*) FROM ' + name).fetchone() == (0,))
-        return sha('\n'.join(c.iterdump()))
+        return sqlite_vybor.dump_sha(c)
 
 
 def verify(vhod):
