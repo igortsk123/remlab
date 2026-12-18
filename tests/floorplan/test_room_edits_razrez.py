@@ -55,6 +55,28 @@ def test_split_builds_two_rooms_and_new_wall_band():
     assert res['panels'][0]['walls'][1]['polys'] == []                                       # низкая полоса (подоконники) не тронута
 
 
+def test_split_shares_label_area_by_contours_sum_stays():
+    """Тур p4 (T-20261218): подпись листа 19,6 меньше контура 22,9. Разрез делит комнату: части — доли подписи по площади контуров, сумма = подпись
+    (раньше: тяга-формула «подпись + разница контура» давала родителю чужую площадь, а после перезагрузки страница не сходилась с сервером)."""
+    src = _res()
+    src['panels'][0]['rooms'][0]['areaM2'] = 17.0                                  # контур 20,0 (500 × 400), подпись 17,0
+    a_c, b_c = [[0, 0], [200, 0], [200, 400], [0, 400]], [[200, 0], [500, 0], [500, 400], [200, 400]]
+    parent, child = _pair()
+    parent['contour'], child['contour'] = a_c, b_c
+    res, _ = RE.apply(src, [parent, child])
+    a, b = res['panels'][0]['rooms'][0], res['panels'][0]['rooms'][-1]
+    assert (a['areaM2'], b['areaM2']) == (6.8, 10.2) and round(a['areaM2'] + b['areaM2'], 2) == 17.0
+    assert (a['areaContourM2'], b['areaContourM2']) == (8.0, 12.0)
+
+
+def test_split_without_label_takes_contour_areas():
+    src = _res()
+    src['panels'][0]['rooms'][0].pop('areaM2')
+    res, _ = RE.apply(src, _pair())
+    a, b = res['panels'][0]['rooms'][0], res['panels'][0]['rooms'][-1]
+    assert (a['areaM2'], b['areaM2']) == (10.0, 10.0)
+
+
 def test_far_walls_stay_in_place():
     res, _ = RE.apply(_res(), _pair())
     assert res['panels'][0]['walls'][0]['polys'][1]['outer'][0] == [494, 0]

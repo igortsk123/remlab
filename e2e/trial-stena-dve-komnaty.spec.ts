@@ -93,7 +93,7 @@ const sheetPx = (page: Page, x: number, y: number) => page.evaluate(([cx, cy]) =
 }, [x, y] as [number, number]);
 
 // Спальня p0-r4: прямоугольник x 681,5–993, y 72–807 (311,5 × 735 см). Новая стена — по y=250 (выше подписи комнаты: на телефоне нажатие по подписи — правка площади), от левой стены к правой.
-const ROOM = "p0-r4", X0 = 681.5, X1 = 993, Y = 250, AREA = (X1 - X0) * 735 / 1e4;
+const ROOM = "p0-r4", X0 = 681.5, X1 = 993, Y = 250;
 const LANGS = [{ lang: "ru", T: { start: "Нажмите там, где начинается стена", end: "Щёлкните там, где стена кончается", reached: "Дотянулась", saved: "Сохранено", kid: "Комната" } },
   { lang: "en", T: { start: "Tap where the wall starts", end: "Tap where the wall ends", reached: "reached the other wall", saved: "Saved", kid: "Room" } }];
 
@@ -121,7 +121,7 @@ for (const pr of VIEWS) for (const L of LANGS) {
     await page.goto(url); await open();
     await expect(async () => { await page.locator("[data-tr-nw]").scrollIntoViewIfNeeded({ timeout: 2000 }); }).toPass({ timeout: 15_000 });   // полоса перерисовывается — локатор берётся заново
     await view();
-    const before = await areas();
+    const before = await areas(), label = await gl<number>(page, `areaPanelRooms().find(r=>r.id==="${ROOM}").areaM2`);
     await shot("1-do");
     await page.locator("[data-tr-nw]").click();
     await expect(page.locator("[data-tr-nw]")).toHaveAttribute("aria-pressed", "true");
@@ -147,9 +147,10 @@ for (const pr of VIEWS) for (const L of LANGS) {
     expect(cut).toMatchObject({ of: ROOM, d: X1 - X0 });
     const two = await areas();
     expect(Object.keys(two).sort(), "две комнаты — родитель и часть Б").toEqual([cut.id, ROOM].sort());
-    expect(two[ROOM]! + two[cut.id]!, "сумма площадей = площадь Спальни").toBeCloseTo(AREA, 0);
-    expect(two[ROOM], "родитель (большая часть, y 250–807)").toBeCloseTo((X1 - X0) * (807 - Y) / 1e4, 0);
-    expect(two[cut.id], "часть Б (меньшая, y 72–250)").toBeCloseTo((X1 - X0) * (Y - 72) / 1e4, 0);
+    // разрез делит подпись комнаты (она меньше контура: стены не в счёте) по площадям контуров частей; сумма = подпись до разреза
+    expect(two[ROOM]! + two[cut.id]!, "сумма площадей = подпись Спальни до разреза").toBeCloseTo(label, 1);
+    expect(two[ROOM], "родитель (большая часть, y 250–807)").toBeCloseTo(label * (807 - Y) / 735, 1);
+    expect(two[cut.id], "часть Б (меньшая, y 72–250)").toBeCloseTo(label * (Y - 72) / 735, 1);
     await expect(page.locator('[data-tr-op="save"]')).toBeEnabled();
     const texts = await page.locator(".tr-op-wrap svg text").allTextContents();
     const dec = (v: number) => v.toFixed(2).replace(".", L.lang === "ru" ? "," : "."), joined = texts.join(" ");
@@ -178,7 +179,8 @@ for (const pr of VIEWS) for (const L of LANGS) {
     const back = await areas();
     expect(Object.keys(back).sort(), "после перезагрузки комнат две").toHaveLength(2);
     expect(back[ROOM]).toBeCloseTo(two[ROOM]!, 1);
-    expect(Object.values(back).reduce((a, b) => a + b, 0)).toBeCloseTo(AREA, 0);
+    expect(back[cut.id]).toBeCloseTo(two[cut.id]!, 1);
+    expect(Object.values(back).reduce((a, b) => a + b, 0)).toBeCloseTo(label, 1);
     expect(await gl<string>(page, "TCF.splits[0].of")).toBe(ROOM);
     await shot("4-posle-perezagruzki");
     await ctx.close();
@@ -208,7 +210,7 @@ for (const pr of VIEWS) for (const L of LANGS) {
     };
 
     await view();
-    const before = await areas();
+    const before = await areas(), label = await gl<number>(page, `areaPanelRooms().find(r=>r.id==="${ROOM}").areaM2`);
     await page.locator("[data-tr-nw]").click();
     await expect(hint).toContainText(L.T.start);
 
@@ -242,8 +244,8 @@ for (const pr of VIEWS) for (const L of LANGS) {
     const cut = await gl<{ id: string; of: string; d: number }>(page, "(function(){const c=TRG.cuts[0];return {id:c.id,of:c.of,d:c.d};})()");
     expect(cut).toMatchObject({ of: ROOM, d: X1 - X0 });
     const two = await areas();
-    expect(two[ROOM]! + two[cut.id]!, "сумма площадей = площадь Спальни").toBeCloseTo(AREA, 0);
-    expect(two[cut.id], "часть Б (меньшая, y 72–250)").toBeCloseTo((X1 - X0) * (Y - 72) / 1e4, 0);
+    expect(two[ROOM]! + two[cut.id]!, "сумма площадей = подпись Спальни до разреза").toBeCloseTo(label, 1);
+    expect(two[cut.id], "часть Б (меньшая, y 72–250): доля подписи по контуру").toBeCloseTo(label * (Y - 72) / 735, 1);
     await expect(page.locator('[data-tr-op="save"]')).toBeEnabled();
 
     // плашка длины не налезает на площадь меньшей части и не выходит за лист

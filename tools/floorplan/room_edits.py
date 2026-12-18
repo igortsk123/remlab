@@ -153,6 +153,7 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             taken.add(id(got[1]))
             hits.append((e, *got))
     done = []
+    labels = {}                                  # id правки родителя разреза → показанная площадь комнаты до правки (подпись листа)
     dropped = []                                 # (панель, прежняя комната) — удалённые целиком; среди них слитые («Слить с соседней»)
     for e, pan, room in hits:
         if e.get('removed') is True:
@@ -171,6 +172,7 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
         ct = e.get('contour')
         if (isinstance(ct, list) and len(ct) >= 3 and room['bbox']['w'] > 0 and room['bbox']['d'] > 0
                 and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in ct)):
+            labels[id(e)] = room.get('areaM2')
             _contoured(room, ct)                 # контур правки (S4) главнее габаритов: охват и площадь — по нему
         elif isinstance(w, (int, float)) and isinstance(d, (int, float)) and w > 0 and d > 0 and room['bbox']['w'] > 0 and room['bbox']['d'] > 0:
             _scaled(room, float(w), float(d))
@@ -179,7 +181,7 @@ def apply(result: dict, edits: list | None, strict: bool = False) -> tuple[dict,
             # то же доверие, что у правки размера (проверка снята, фото можно); геометрия, площадь и подпись не меняются
             room['flags'] = list(room.get('flags') or []) + [USER_DIMS]
         done.append((e, pan['id'], str(room['id'])))
-    cuts = _split_apply(res, edits, kids, done)
+    cuts = _split_apply(res, edits, kids, done, labels)
     _merged_apply(dropped)
     for pan in res.get('panels') or []:
         pairs = [(r['moved_from']['contour'], r['contour']) for r in pan.get('rooms') or []
@@ -261,12 +263,27 @@ def _contour_ok(ct) -> bool:
             and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in ct))
 
 
-def _split_apply(res: dict, edits: list, kids: list, done: list) -> list:
+def _split_areas(parts: list, label) -> None:
+    """Разрез делит комнату, а не вводит площадь: сумма частей (родитель первым) = показанная площадь комнаты до разреза (подпись листа), доли —
+    по площади контуров (тяга стены, наоборот, меняет площадь на разницу контура: `_contoured`). Подписи нет — площади частей по контуру."""
+    cs = [area_m2(r['contour'], r['bbox']['w'], r['bbox']['d']) for r in parts]
+    if isinstance(label, (int, float)) and not isinstance(label, bool) and label > 0 and sum(cs) > 0:
+        left = round(float(label), 2)
+        for r, c in zip(parts[:-1], cs):
+            r['areaM2'] = round(float(label) * c / sum(cs), 2)
+            left = round(left - r['areaM2'], 2)
+        parts[-1]['areaM2'] = left
+    else:
+        for r, c in zip(parts, cs):
+            r['areaM2'] = c
+
+
+def _split_apply(res: dict, edits: list, kids: list, done: list, labels: dict | None = None) -> list:
     """Разрез комнаты новой стеной (Z44 К9, `db/init/059`): часть Б — своя строка правки со `split` {of: ключ родителя, line}. Родитель уже получил
     контур части А обычной правкой; Б строится из него копией (вид, охват панели те же), в КОНЕЦ комнат панели. Ребёнок без родителя с контуром
     (родитель снят, перечитан, комнаты нет) не строится — строка спит. Прежний контур родителя (`moved_from`) снимается: «тяга» полос стен по паре
     «целая комната → её часть» утащила бы дальние стены к линии разреза. → [(панель, линия новой стены)] для полосы стен."""
-    cuts = []
+    cuts, groups = [], {}
     for k in kids:
         sp = k.get('split') or {}
         parent = next((e for e in edits if f"{e.get('panel')}|{e.get('srcId')}" == sp.get('of') and _contour_ok(e.get('contour'))), None)
@@ -292,12 +309,15 @@ def _split_apply(res: dict, edits: list, kids: list, done: list) -> list:
         room['bbox'] = dict(src['bbox'])
         _contoured(room, k['contour'])
         room.pop('moved_from', None)
+        groups.setdefault(id(parent), [src]).append(room)
         room['split_of'] = str(src['id'])
         room['split_line'] = [[float(p[0]), float(p[1])] for p in line]
         src['split_line'] = room['split_line']
         pan.setdefault('rooms', []).append(room)
         done.append((k, pan['id'], room['id']))
         cuts.append((pan, room['split_line']))
+    for pid, parts in groups.items():
+        _split_areas(parts, (labels or {}).get(pid))
     return cuts
 
 

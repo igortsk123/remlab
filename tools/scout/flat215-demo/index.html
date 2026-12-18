@@ -3120,7 +3120,7 @@ function trAreaMoved(r,c,tol){ const n=trContourArea(c,tol), a=+r.areaM2, o=Arra
 function trApplyContours(panel,contours,tol){
   if(!panel||!contours)return panel; let hit=false;
   const rooms=(panel.rooms||[]).map(r=>{const c=r&&contours[r.id]; if(!(Array.isArray(c)&&c.length>=3))return r; hit=true;
-    return Object.assign({},r,{contour:c, bbox:trBoxOf(c), areaM2:trAreaMoved(r,c,tol), contoured:true});});
+    return Object.assign({},r,{contour:c, bbox:trBoxOf(c), areaM2:trAreaMoved(r,c,tol), areaWas:r.areaWas>0?r.areaWas:(+r.areaM2||0), contoured:true});});   // areaWas — подпись до правки: разрез делит её между частями (`tcfSplitPanel`)
   return hit?Object.assign({},panel,{rooms}):panel;
 }
 // комната, на ребре контура которой стоит точка `c` (ближайшее ребро в пределах `near` см, как у `trOpeningsOf`) — «чей» проём
@@ -4825,7 +4825,8 @@ function tcfPanels(){
 const tcfOpeningsOf=p=>((p&&p.openings)||[]).filter(o=>o&&Array.isArray(o.c)&&o.widthCm>0).map(o=>({c:o.c, widthCm:o.widthCm}));
 function tcfSplitPanel(p){
   if(!p||!p.id||!(TRG.cuts.length||(TCF.splits||[]).length))return p;
-  const rooms=(p.rooms||[]).slice(), put=(id,name,kind,of,contour)=>rooms.push({id, src_id:id, name, kind:kind||'other', areaM2:trContourArea(contour,TRED.rect_tol),
+  const rooms=(p.rooms||[]).slice(), base={}; rooms.forEach(r=>{if(r&&r.id)base[r.id]=r.areaWas>0?r.areaWas:(+r.areaM2||0);});   // подпись комнаты до разреза
+  const put=(id,name,kind,of,contour)=>rooms.push({id, src_id:id, name, kind:kind||'other', areaM2:trContourArea(contour,TRED.rect_tol),
     bbox:trBoxOf(contour), contour, flags:[], contoured:true, splitOf:of});
   (TCF.splits||[]).filter(s=>s.panel===p.id).forEach(s=>put(s.id,s.name,s.kind,s.of,s.contour));
   TRG.cuts.filter(c=>c.panel===p.id).forEach(c=>{
@@ -4833,6 +4834,10 @@ function tcfSplitPanel(p){
     const par=rooms[i], res=trSplit(trPolyOf(par),[troNwPt(c,0),troNwPt(c,1)],TRED,tcfOpeningsOf(p)); if(!res.ok)return;
     rooms[i]=Object.assign({},par,{contour:res.a, bbox:trBoxOf(res.a), areaM2:trContourArea(res.a,TRED.rect_tol), contoured:true});
     put(c.id,c.name,'other',c.of,res.b);});
+  // разрез делит комнату, а не вводит площадь: сумма частей = подпись до разреза, доли — по площади контуров (как сервер, `room_edits.py:_split_areas`); подписи нет — по контуру
+  [...new Set(rooms.filter(r=>r&&r.splitOf).map(r=>r.splitOf))].forEach(of=>{
+    const g=rooms.filter(r=>r&&(r.id===of||r.splitOf===of)), lab=base[of], ca=r=>trContourArea(r.contour,TRED.rect_tol), S=g.reduce((s,r)=>s+ca(r),0); if(!(lab>0&&S>0))return;
+    let left=tredR2(lab); g.forEach((r,i)=>{const v=i<g.length-1?tredR2(lab*ca(r)/S):left; left=tredR2(left-v); rooms[rooms.indexOf(r)]=Object.assign({},r,{areaM2:v});});});
   return Object.assign({},p,{rooms});
 }
 // часть Б (новая комната от разреза): сохранённая или ещё нет → {name, saved, of}; не часть — null
