@@ -11,10 +11,11 @@ const adres = new Function(`${host.match(/function adres\(l\) \{[^\n]*\}/)![0]}\
 const JOB = "l4ZXhWvMyy1SkfIUAuGL-g", K = "ZW8Z8Ds1bDlzlJbJansYMw";
 
 describe("страница сотни: карточки с ссылкой покупателя, тур — оболочка показа", () => {
-  it("адрес карточки — ровно ссылка покупателя `tourLinks().buyer`: без ключа агента и служебных параметров старого экрана", () => {
+  it("адрес карточки — ссылка тура без ключа агента и без опроса `tourLinks(job, null).agent` (`quiz=0`, Z74): ни `quiz=1`, ни служебных параметров старого экрана", () => {
     const a = adres({ job: JOB, k: K });
-    expect(a).toBe(tourLinks(JOB, K).buyer);
-    expect(a).toBe(`/try/${JOB}/tour?quiz=1`);
+    expect(a).toBe(tourLinks(JOB, null).agent);
+    expect(a).toBe(`/try/${JOB}/tour?quiz=0`);
+    expect(a).not.toContain("quiz=1");
     for (const p of ["k=", K, "staryj", "vkladka", "embed", "vid=", "#"]) expect(a).not.toContain(p);
   });
   it("сервер отвечает на этот адрес оболочкой (как покупателю), а не прежним туром-мастером", () => {
@@ -26,11 +27,12 @@ describe("страница сотни: карточки с ссылкой пок
     expect(obolochkaTura("ru")).toBe(obolochka(c, { lang: "ru" }));   // боевая оболочка (pokaz-sloy.json) = оболочка из файлов показа
     expect(obolochkaTura("en")).toBe(obolochka(c, { lang: "en" }));
   });
-  it("вкладки: те же четыре, «Фото» первой, и в боевом туре без фото (владелец TG 7439: «где раздел фото?»)", () => {
+  it("вкладки: те же четыре, «Фото» первой и всегда (владелец TG 7439: «где раздел фото?»); тур без фото открывается на «Интерьер» (Z74)", () => {
     const { skript } = chitat();
     const строка = skript.match(/const tabs = \(\) => [^\n]*?;/)![0];
     expect(строка).not.toContain("PROD");
     expect(new Function(`${строка}\nreturn tabs();`)()).toEqual(["foto", "interyer", "plan", "tur"]);
+    expect(skript).toContain("(pervyj && S.tab === 'foto' && !fotos().length)) S.tab = 'interyer';");   // у комнаты нет фото — первым открывается «Интерьер»
     // пустое «Фото» — тот же текст, что у показа: общий `fotoTekst` + «готовится» от страницы тура
     expect(skript).toContain("const fotoTekst = ");
     expect(skript).toContain("fotogotovitsya");
@@ -86,8 +88,8 @@ describe("страница сотни: карточки с ссылкой пок
       expect(grid.hidden).toBe(false);
       expect(grid.cards).toHaveLength(2);
       const [a1, a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string }) as [{ href: string; target: string }, { href: string; target: string }];
-      expect(a1.href).toBe(`/try/${JOB}/tour?quiz=1`);
-      expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=1`);
+      expect(a1.href).toBe(`/try/${JOB}/tour?quiz=0`);
+      expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=0`);
       expect(a1.target).toBe("_blank");
       const caption = (c: { kids: unknown[] }) => (c.kids as { textContent: string }[]).find((x) => /^Лист /.test(x.textContent))!.textContent;
       expect(grid.cards.map(caption)).toEqual(["Лист 1", "Лист 3"]);

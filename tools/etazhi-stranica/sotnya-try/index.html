@@ -35,9 +35,9 @@
   var SPISOK = "spisok.json", PERIOD = 30000;
   var zhdi = document.getElementById("zhdi"), pusto = document.getElementById("pusto"), kuda = document.getElementById("spisok");
 
-  // «Смотреть в 3D →» — ссылка покупателя, БЕЗ ключа агента (`tourLinks().buyer` в lib/trial/i18n.ts: `/try/<job>/tour?quiz=1`), всегда в новом окне.
+  // «Смотреть в 3D →» — тур БЕЗ ключа агента и БЕЗ опроса о стиле (`tourLinks(job).agent` без `k`: `/try/<job>/tour?quiz=0`; Z74, совет 10), всегда в новом окне.
   // Ключ листа из списка на страницу не попадает: ни в адрес, ни в подпись. Сторож — tests/unit/sotnya-tur-kak-pokaz.test.ts.
-  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?quiz=1"; }
+  function adres(l) { return "/try/" + encodeURIComponent(l.job) + "/tour?quiz=0"; }
 
   function nomer(id) { var m = /(\d+)\s*$/.exec(id); return m ? String(parseInt(m[1], 10)) : id; }
 
