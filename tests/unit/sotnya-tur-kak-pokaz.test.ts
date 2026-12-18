@@ -1,23 +1,23 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { chitat, obolochka } from "../../tools/etazhi-stranica/inject-pokaz";
-import { tourHref } from "../../lib/trial/i18n";
+import { tourLinks } from "../../lib/trial/tour-page";
 import { obolochkaTura, vidTura } from "../../lib/trial/tour-novyj";
 
-// Тур со страницы сотни — «ссылка для клиента, 1 в 1 как try-pokaz ВСЕГДА» (владелец TG 7436–7441):
-// страница сотни не своя копия тура, а переход на тот же адрес тура, который получает клиент; оболочка тура и показа — одни файлы.
+// Страница сотни — «как показ try-pokaz» (владелец TG 7609–7617): карточки листов, «Смотреть в 3D →» — ссылка ПОКУПАТЕЛЯ в новом окне.
+// Ключ агента `k` из списка листов на страницу не попадает; оболочка тура и показа — одни файлы.
 const host = readFileSync("tools/etazhi-stranica/sotnya-try/index.html", "utf8");
-const adres = new Function(`${host.match(/function adres\(l\) \{[^\n]*\}/)![0]}\nreturn adres;`)() as (l: { job: string; k: string }) => string;
+const adres = new Function(`${host.match(/function adres\(l\) \{[^\n]*\}/)![0]}\nreturn adres;`)() as (l: { job: string; k?: string }) => string;
 const JOB = "l4ZXhWvMyy1SkfIUAuGL-g", K = "ZW8Z8Ds1bDlzlJbJansYMw";
 
-describe("тур листа сотни = тур клиента = оболочка показа", () => {
-  it("адрес листа — ровно `tourHref` (одна ссылка с /try), без служебных параметров вида старого экрана", () => {
+describe("страница сотни: карточки с ссылкой покупателя, тур — оболочка показа", () => {
+  it("адрес карточки — ровно ссылка покупателя `tourLinks().buyer`: без ключа агента и служебных параметров старого экрана", () => {
     const a = adres({ job: JOB, k: K });
-    expect(a).toBe(tourHref(JOB, "ru", K));
-    for (const p of ["staryj", "vkladka", "embed", "vid="]) expect(a).not.toContain(p);
-    expect(a).not.toContain("#");
+    expect(a).toBe(tourLinks(JOB, K).buyer);
+    expect(a).toBe(`/try/${JOB}/tour?quiz=1`);
+    for (const p of ["k=", K, "staryj", "vkladka", "embed", "vid=", "#"]) expect(a).not.toContain(p);
   });
-  it("сервер отвечает на этот адрес оболочкой (как человеку), а не прежним туром-мастером", () => {
+  it("сервер отвечает на этот адрес оболочкой (как покупателю), а не прежним туром-мастером", () => {
     const u = new URL(adres({ job: JOB, k: K }), "https://x.test");
     for (const dest of ["document", "object", null]) expect(vidTura(u.searchParams, dest, "ru").rezhim, String(dest)).toBe("obolochka");
   });
@@ -64,8 +64,33 @@ describe("тур листа сотни = тур клиента = оболочк�
     expect(run(sofa, null)).toBeNull();
     expect(run({ name: "Ковёр без ленты" }, [])).toBeNull();
   });
-  it("страница сотни не оборачивает тур: нет рамки, нижней полосы, листалки, подписи версии", () => {
-    for (const s of ["<object", "<iframe", 'id="niz"', "data-podpis", "staryj", "vkladka", "листалка", "готово "]) expect(host, s).not.toContain(s);
-    expect(host).toContain("location.replace(adres(l))");
+  it("страница сотни не оборачивает тур и не светит служебное: нет рамки, листалки, версии, ключа; кнопка — новое окно", () => {
+    for (const s of ["<object", "<iframe", 'id="niz"', "data-podpis", "staryj", "vkladka", "листалка", "готово ", "Правка плана", "Ссылка покупателю", "location.replace", "l.k", "x.k", "encodeURIComponent(l.k)"]) expect(host, s).not.toContain(s);
+    expect(host).toContain('a.target = "_blank"');
+    expect(host).toContain("Смотреть в 3D →");
+    expect(host).toContain('"Лист " + nomer(x.id)');
+  });
+  it("карточки рисуются из списка: по одной на лист, по порядку id, ключ нигде не выводится", () => {
+    const els: { tag: string; textContent: string; href?: string; target?: string; rel?: string; kids: unknown[] }[] = [];
+    const mk = (tag: string) => { const e = { tag, textContent: "", kids: [] as unknown[], appendChild(c: unknown) { this.kids.push(c); } }; els.push(e as never); return e; };
+    const grid = { hidden: true, cards: [] as { kids: { textContent: string; href?: string; target?: string }[] }[], replaceChildren(...c: never[]) { this.cards = c; } };
+    const flags = { hidden: true };
+    const nodes: Record<string, unknown> = { zhdi: { hidden: false }, pusto: flags, spisok: grid };
+    let tick: (() => void) | null = null;
+    const doc = { getElementById: (i: string) => nodes[i], createElement: mk };
+    const listy = [{ id: "z47-003", job: "C".repeat(22), k: K }, { id: "z47-001", job: JOB, k: K }];
+    const fetchOk = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ listy }) });
+    new Function("document", "fetch", "setInterval", host.match(/<script>([\s\S]*)<\/script>/)![1]!)(doc, fetchOk, (f: () => void) => { tick = f; });
+    expect(tick).toBeTypeOf("function");
+    return Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve()).then(() => {
+      expect(grid.hidden).toBe(false);
+      expect(grid.cards).toHaveLength(2);
+      const [a1, a3] = grid.cards.map((c) => c.kids.find((x) => x.href) as { href: string; target: string }) as [{ href: string; target: string }, { href: string; target: string }];
+      expect(a1.href).toBe(`/try/${JOB}/tour?quiz=1`);
+      expect(a3.href).toBe(`/try/${"C".repeat(22)}/tour?quiz=1`);
+      expect(a1.target).toBe("_blank");
+      expect(grid.cards.map((c) => c.kids[0] && (c.kids[0] as { textContent: string }).textContent)).toEqual(["Лист 1", "Лист 3"]);
+      expect(JSON.stringify(els)).not.toContain(K);
+    });
   });
 });

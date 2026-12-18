@@ -425,6 +425,7 @@ describe("слой показа /try", () => {
       return { S, zapisi, draw: api.draw, adres: u };
     };
     for (const bez of ["https://x.test/try/", "https://x.test/try/?lang=ru", "https://x.test/try/?ru=&lang=ru", "https://x.test/try/?vkladka=kakaya-to", "https://x.test/try/?vid=foo"]) expect(otkryt(bez).S.tab).toBe("foto");
+    expect(otkryt("https://x.test/try/?quiz=1").S.tab).toBe("interyer");                 // ссылка покупателя — сразу 3D, где идёт опрос (TG 7706)
     expect(otkryt("https://x.test/try/?vkladka=plan").S.tab).toBe("plan");
     expect(otkryt("https://x.test/try/?vid=tur").S.tab).toBe("tur");                      // прежние ссылки с ?vid= живы
     expect(otkryt("https://x.test/try/?vid=tur&vkladka=interyer").S.tab).toBe("interyer");  // новое важнее
@@ -442,7 +443,7 @@ describe("слой показа /try", () => {
     const stary = otkryt("https://x.test/try/?vid=plan"); stary.draw(); stary.S.tab = "foto"; stary.draw();
     expect(stary.zapisi).toEqual(["https://x.test/try/?vkladka=foto"]);                    // ?vid= заменён, чтобы не спорил с новой вкладкой
     // мутации: по умолчанию «Интерьер» (как было); адрес пишется при открытии
-    expect(otkryt("https://x.test/try/", kod1.replace("VKLADKI.includes(v) ? v : 'foto'", "VKLADKI.includes(v) ? v : 'interyer'")).S.tab).toBe("interyer");
+    expect(otkryt("https://x.test/try/", kod1.replace("v : q.has('quiz') ? 'interyer' : 'foto'", "v : 'interyer'")).S.tab).toBe("interyer");
     expect(c.skript).toContain("p.set('vid', !S.tab || S.tab === 'foto' ? 'interyer' : S.tab);");   // «foto» — не вид тура
     expect(c.skript).toMatch(/function draw\(\) \{\n  const r = room\(\)[^\n]*\n  adresVkladki\(\);/);
   });

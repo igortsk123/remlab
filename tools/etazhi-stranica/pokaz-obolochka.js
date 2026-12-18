@@ -27,7 +27,7 @@ function yazykPriOtkrytii() { const a = q.get('lang'); if (a === 'ru' || a === '
 // Вкладка при открытии (владелец TG 5728/5716): ?vkladka= — его пишет сама страница при переключении, поэтому обновление оставляет на той же
 // вкладке; прежний ?vid= читаем так же; ссылка без вкладки — всегда «Фото» (прежнее «Интерьер» по умолчанию отменено)
 const VKLADKI = ['foto', 'interyer', 'plan', 'tur'];
-function nachalnaya() { const v = q.get('vkladka') || q.get('vid'); return VKLADKI.includes(v) ? v : 'foto'; }
+function nachalnaya() { const v = q.get('vkladka') || q.get('vid'); return VKLADKI.includes(v) ? v : q.has('quiz') ? 'interyer' : 'foto'; }   // ссылка покупателя (?quiz=1) открывается сразу на 3D, где идёт опрос о стиле
 const S = {lang: yazykPriOtkrytii() === 'en' ? 'en' : 'ru', tab: nachalnaya(), room: 0, shot: 0, sub: 'items', zam: {}, otd: {}, gruppy: [], ekran: !PROD && q.get('ekran') === 'rezultat' ? 'rezultat' : '3d'};
 let gotovo = false;
 let D, K;   // pokaz.json: квартира и товары в одном файле (пишет c1, здесь только читаем)
@@ -643,7 +643,11 @@ addEventListener('message', e => {   // от страницы 3D: «готова
   if (PROD && e.data.type === 'dannye') { prishli(e.data.d); return zhdiOff(); }   // первые данные — оболочка уже нарисована под заглушкой; снимаем в том же ходе (Z45)
   if (PROD && e.data.type === 'foto-gotovo') return fotoGotovo(e.data.komnata);
   if (PROD && e.data.type === 'staryj') return staryj(e.data.plan);
-  if (e.data.type === 'opros') { $('app').classList.toggle('opros', !!e.data.open); return; }
+  if (e.data.type === 'opros') {
+    $('app').classList.toggle('opros', !!e.data.open);
+    if (e.data.open && S.tab === 'foto') { S.tab = 'interyer'; S.shot = 0; S.snova = true; draw(); }   // опрос — в рамке 3D: на «Фото» она скрыта, и экран остаётся пустым
+    return;
+  }
   if (e.data.type === 'podbor-okno') { podborMesto(!!e.data.open); return; }
   if (e.data.type === 'gotovo') { gotovo = true; clearTimeout(S.zhdat); if (!D) return; }
   if (!D) return;
@@ -678,12 +682,12 @@ addEventListener('message', e => {   // от страницы 3D: «готова
 // или агент до «Подтвердить» (тогда она уводит в мастер, и оболочка вообще не мелькает). Класс ставит скрипт в <head> (`pokaz-sloy.ts`), снимаем: первые данные, переход, 15 с.
 function zhdiOff() { document.documentElement.classList.remove('zhdi'); }
 function prishli(d) {                 // состав квартиры от страницы тура: первый раз — рисуем всё, дальше — обновляем колонку
-  const bylo = D ? room().id : q.get('komnata');
+  const bylo = D ? room().id : q.get('komnata'), pervyj = !D;
   D = K = d;
   if (PROD) D.komnaty.forEach(k => { const p = items(k).map(x => String(x.msid)).join('|'); if (!p) return; if (!(k.id in bazaSostava)) bazaSostava[k.id] = p; else if (bazaSostava[k.id] !== p) menyal(k.id); });   // боевой тур: товар заменили в окне подбора 3D — состав комнаты не тот, что пришёл первым (Z6)
   const i = D.komnaty.findIndex(x => x.id === bylo);
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
-  if (!tabs().includes(S.tab)) S.tab = 'interyer';
+  if (!tabs().includes(S.tab) || (pervyj && S.tab === 'foto' && !fotos().length)) S.tab = 'interyer';   // у комнаты нет фото — покупателю пустую вкладку не показываем
   const k = zhdu && D.komnaty.find(r => r.id === zhdu.kom);      // выбранное в окне подбора доезжает новой колонкой
   if (k && items(k).length && !items(k).some(x => String(x.msid) === zhdu.msid)) { zhdu = null; kZamene(); }
   draw();
@@ -714,7 +718,7 @@ else if (PROD) zapusk(); else json(rel('data', 'pokaz.json')).then(d => {
   D = K = d;
   const i = D.komnaty.findIndex(x => x.id === q.get('komnata'));
   S.room = i >= 0 ? i : Math.max(0, D.komnaty.findIndex(x => items(x).length));
-  if (!tabs().includes(S.tab)) S.tab = 'interyer';   // открываемся на комнате: на ней кнопка «Сделать фото» (TG 3314)
+  if (!tabs().includes(S.tab) || (S.tab === 'foto' && !fotos().length)) S.tab = 'interyer';   // открываемся на комнате: на ней кнопка «Сделать фото» (TG 3314)
   draw();
   $('card').hidden = !matchMedia('(min-width:701px)').matches;   // на ПК карточка риелтора открыта, как в кадре; на телефоне — по фото
   $('face').setAttribute('aria-expanded', String(!$('card').hidden));
