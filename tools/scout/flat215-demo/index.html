@@ -4013,7 +4013,13 @@ function troDown(svg,e){
     if(rm){if(TRO.room!==rm.id)TRO.ask=false; TRO.room=rm.id; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; return flatPlan();}}
   TRO.room=null;
   if(pick==='op'){if(TRO.sel!==hit.id)TRO.ask=false; TRO.sel=hit.id; TRO.pick=null; TRO.wall=null; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troGrab(s,e,hit.op,'m',true); return;}
-  TRO.sel=null; TRO.pick=null; TRO.ask=false; if(pick==='wall')troPieceSelect(w,p); else flatPlan();
+  TRO.sel=null; TRO.pick=null; TRO.ask=false; if(pick==='wall'){troPieceSelect(w,p); troPieceGrabNow(e);} else flatPlan();
+}
+// нажал на стену — кусок выделился и сразу тянется (крест уже под пальцем): «нажал-потянул» без второго нажатия на ручку; косой кусок и отказы — только выделение
+function troPieceGrabNow(e){
+  const W=TRO.wall, pc=W&&W.piece; if(!pc||pc.slant||TRO.err||TRO.busy)return;
+  if(troTouched().length||W.wall.edges.some(m=>{const d=TCF.rooms[m.room]; return d&&d.w>0&&d.d>0&&!d.contour;}))return;   // как у ручки середины: после правок проёмов / у комнаты без контура — сперва выделение и подсказка
+  const s=document.querySelector('.tr-op-wrap svg'); if(s)troWallGrab(s,e);
 }
 // КУСОК СТЕНЫ (T-20261216-plan-pravka; владелец TG 5787/5812). Нажали стену — выделяется кусок до ближайшего перехода (угла, края двери, окна, проёма),
 // на нём ручки: середина тянется поперёк («Сдвинуть»), концы — вдоль («длиннее / короче»); кнопка одна — «Удалить», с подтверждением. Ручки — те же, что у
