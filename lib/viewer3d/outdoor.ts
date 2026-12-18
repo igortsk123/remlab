@@ -13,8 +13,8 @@ import type { Annex, Room, WallSide } from "@/contracts/apartment";
 const CM = 0.01;
 /** Плита — толщина под полом (верх — на уровне пола комнаты). */
 export const SLAB_CM = 14;
-/** Ограждение: высота поручня по норме для балконов (СП 54: не ниже 1,0 м), отступ от края плиты, шаг стоек и прутьев. */
-export const RAIL_H_CM = 100;
+/** Ограждение: высота 1,2 м (советник 18.12, раздел 145; норма СП 54 — не ниже 1,0 м), отступ от края плиты, шаг стоек и прутьев. */
+export const RAIL_H_CM = 120;
 const RAIL_INSET_CM = 3;
 const POST_STEP_CM = 120;
 const BAR_STEP_CM = 12;

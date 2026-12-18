@@ -61,10 +61,11 @@ describe("балкон в 3D комнаты тура", () => {
     expect(bb.max.y).toBeCloseTo(0, 5);
   });
 
-  it("ограждение по трём сторонам, высотой 1 м, не входит в стену дома", () => {
+  it("ограждение по трём сторонам, высотой 1,2 м, не входит в стену дома", () => {
     const boxes = railingBoxes(0, -184.5, 273.7, 0, "north");
     const top = Math.max(...boxes.map((b) => b.z + b.sz / 2));
-    expect(top).toBeCloseTo(RAIL_H_CM, 5);
+    expect(RAIL_H_CM).toBe(120);
+    expect(top).toBeCloseTo(120, 5);
     // ни один брус не доходит до стены дома (y = 0): стойка в стене прошла бы сквозь неё в комнату
     expect(Math.max(...boxes.map((b) => b.y + b.sy / 2))).toBeLessThan(-3);
     // поручень по южной стороне — во всю ширину; по северной (стена дома) поручня нет
