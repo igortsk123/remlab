@@ -125,6 +125,26 @@ test("загрузка → задание в базе → шаги → гото�
   expect((await pg`select status from trial_jobs where id = ${id}`)[0]!.status).toBe("done");
 });
 
+// T-20261218-agent-put: переключатель языка и новая вкладка не должны терять ключ агента — иначе по готовности его уводит в тур без `k` («Ссылка не активирована»)
+test("агент: «Русский» на странице задания и ссылка без ?k= в том же браузере — тур открывается с ключом, чужой браузер видит заглушку", async ({ page, request, browser }) => {
+  const id = await upload(page, "Lounge 3.77 x 4.20 m", "en");
+  const k = new URL(page.url()).searchParams.get("k")!;
+  await page.getByTestId("trial-lang").getByRole("link", { name: "Русский" }).click();
+  await page.waitForURL(new RegExp(`/try/${id}\\?(lang=ru&k=${k}|k=${k}&lang=ru)$`), { timeout: 10_000 }); // ключ не потерян
+  const tab = await page.context().newPage(); // «новое окно» того же браузера: ссылка скопирована без хвоста, ключ — из хранилища
+  await tab.goto(`${TRIAL_BASE}/try/${id}?lang=ru`);
+  const lease = await claim(request, id);
+  await publish(request, lease, "pending", "listing");
+  await finish(request, lease, JSON.parse(await fs.readFile(FIXTURE, "utf8")));
+  await tab.waitForURL(tourUrl(id, "ru"), { timeout: 10_000 });
+  await page.waitForURL(tourUrl(id, "ru"), { timeout: 10_000 });
+  const stranger = await browser.newContext(); // другой браузер: ключа нет нигде — страница покупателя, без тура агента
+  const sp = await stranger.newPage();
+  await sp.goto(`${TRIAL_BASE}/try/${id}/tour?lang=ru&vkladka=plan`);
+  await expect(sp.getByText("Ссылка не активирована")).toBeVisible();
+  await stranger.close();
+});
+
 // Р2-текст (T-20261109-33): размеров нет — у агента окошко «напишите размеры», в тур сам не уводим; текст принимается и после `done`
 test("масштаб не подтверждён → окошко «размеры словами», без автоперехода; текст принят, в статусе его нет", async ({ page, request }) => {
   const id = await upload(page, BEZ_RAZMEROV);
