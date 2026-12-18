@@ -312,6 +312,19 @@ def potolok_trevoga(st: dict, armed: bool, env=os.environ, now: float | None = N
     return False, line
 
 
+def trevoga_direktoru(line: str, env=os.environ, run=subprocess.run) -> str:
+    """Строка тревоги — в окно директора (`tools/direktor/stroka.py`: адресат по строке «Директор:» плана, как у сторожей `limity-plan-chas` и `sbor-storozh`):
+    журнал `trevoga_file` никто не читает, а тревога нужна до упора. → '' — вставлена, иначе причина (окно занято/не найдено, `TRIAL_TREVOGA_OKNO=0` — выключено)."""
+    if env.get('TRIAL_TREVOGA_OKNO') == '0':
+        return 'выключено (TRIAL_TREVOGA_OKNO=0)'
+    stroka = Path(__file__).resolve().parents[1] / 'direktor' / 'stroka.py'
+    try:
+        r = run([sys.executable, str(stroka), '--shapka', '[потолок /try] ', line], capture_output=True, encoding='utf-8', errors='replace', timeout=150)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f'{type(e).__name__}: {e}'[:200]
+    return '' if r.returncode == 0 else ((r.stderr or '').strip()[-200:] or f'код {r.returncode}')
+
+
 def limit_numbers(cmd: str | None = None) -> tuple[int, int, int, int]:
     """`limit-tekst --chisla` → (п5, сброс5, п7, сброс7) — тот же счётчик, что у `opus_agent`. Нет/не разобран — ValueError (без счётчика не гоним).
     По умолчанию — ЛУЧШАЯ из учёток по запасу (`uchetki.best_numbers`, список — rules/uchetki.json): ворота смотрят на ту же учётку, что выберет вызов, а не на отдельную логику

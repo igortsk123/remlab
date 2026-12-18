@@ -49,6 +49,7 @@
   "TRIAL_READER": {"tip": "odno_iz", "znacheniya": ["legacy", "etazhi"], "pusto": "legacy", "chto": "какой путь читает план (код: иное — ValueError при старте)"},
   "TRIAL_SCENES_ROOT": {"tip": "put", "chto": "папка сцен тура"},
   "TRIAL_TREVOGA_FILE": {"tip": "put", "chto": "журнал тревог директору (сторож суточного потолка пишет сюда); пусто — ~/remlab-logs/trevogi-direktora.log"},
+  "TRIAL_TREVOGA_OKNO": {"tip": "odno_iz", "znacheniya": ["0"], "chto": "тревога суточного потолка ещё и вставляется в окно директора (tools/direktor/stroka.py); 0 — только журнал и журнал воркера (тесты)"},
   "TRIAL_TOUR_WARM": {"tip": "odno_iz", "znacheniya": ["0", "1"], "chto": "платная машина фото тура: только 1 — вкл (инцидент 28.11)"},
   "TRIAL_WORKER_ID": {"tip": "tekst", "chto": "имя воркера"},
   "TRIAL_WORKER_TOKEN": {"tip": "sekret", "chto": "токен воркера — значение не печатается и не сверяется"},

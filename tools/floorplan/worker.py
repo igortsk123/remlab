@@ -542,6 +542,13 @@ class Worker:
         self.potolok_armed, line = try_etazhi.potolok_trevoga(st, self.potolok_armed, now=now)
         if line:
             log(line)
+            self.trevoga_thread = threading.Thread(target=self.trevoga_okno, args=(line,), daemon=True)   # вставка в окно директора — до 150 с, цикл не держим
+            self.trevoga_thread.start()
+
+    def trevoga_okno(self, line: str) -> None:
+        import try_etazhi
+        why = try_etazhi.trevoga_direktoru(line)
+        log('потолок: тревога в окно директора — ' + ('вставлена' if not why else f'НЕ вставлена: {why} (строка осталась в журнале тревог)'))
 
     # ── пул ──
     def pool_numbers(self) -> tuple:

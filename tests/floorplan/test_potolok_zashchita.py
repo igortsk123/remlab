@@ -103,7 +103,35 @@ def _worker(tmp_path, reader='etazhi'):
     return w
 
 
+def test_trevoga_direktoru_idet_cherez_stroka_py_i_vozvrashchaet_prichinu():
+    seen = {}
+
+    def run(cmd, **kw):
+        seen['cmd'] = cmd
+        return SimpleNamespace(returncode=0, stderr='')
+    assert te.trevoga_direktoru('ТРЕВОГА 234 из 260', {}, run) == ''
+    assert seen['cmd'][1].endswith('tools/direktor/stroka.py') and seen['cmd'][-1] == 'ТРЕВОГА 234 из 260' and '[потолок /try] ' in seen['cmd']
+    assert te.trevoga_direktoru('x', {}, lambda c, **k: SimpleNamespace(returncode=1, stderr='❗ не вставлено: окно занято\n')) == '❗ не вставлено: окно занято'
+    assert te.trevoga_direktoru('x', {}, lambda c, **k: (_ for _ in ()).throw(OSError('нет python'))).startswith('OSError')
+    assert 'выключено' in te.trevoga_direktoru('x', {'TRIAL_TREVOGA_OKNO': '0'}, run)
+
+
+def test_worker_vstavlyaet_trevogu_v_okno_direktora_odin_raz_za_perekhod(tmp_path, monkeypatch):
+    monkeypatch.setenv('TRIAL_ETAZHI_DAY_CAP', '10')
+    monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'tr.log'))
+    sent = []
+    monkeypatch.setattr(te, 'trevoga_direktoru', lambda line, *a, **k: sent.append(line) or '')
+    _runs(tmp_path, 9, start_ago=100, step=5)
+    w = _worker(tmp_path)
+    w.potolok_tick(NOW)
+    w.trevoga_thread.join(5)
+    assert len(sent) == 1 and '9 из 10' in sent[0]
+    w.potolok_tick(NOW + 31)                                                         # выше порога по-прежнему — повтора нет
+    assert len(sent) == 1
+
+
 def test_worker_potolok_tick_pishet_status_i_trevogu_raz_v_30_s(tmp_path, monkeypatch):
+    monkeypatch.setenv('TRIAL_TREVOGA_OKNO', '0')
     monkeypatch.setenv('TRIAL_ETAZHI_DAY_CAP', '10')
     monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'tr.log'))
     _runs(tmp_path, 9, start_ago=100, step=5)
