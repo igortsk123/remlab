@@ -28,6 +28,7 @@ import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
 from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, expand  # noqa: E402
 from nablyudeniya import posl_batch  # noqa: E402
+import razbor as rz  # noqa: E402
 
 ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
 
@@ -104,6 +105,9 @@ def dozapis(db, vhod):
                     c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, msg, 'transcript_fragment', ref, s.sha(line)))
                 else:
                     stats['tekst_bez_soobshcheniya'] += 1
+        for k, v in rz.privyazat_zakrytiya(c, batch).items():           # закрытия этого среза → routing (18.12: привязка старых записей)
+            if v:
+                stats['routing_' + k] += v
         s.audit(c, 'ad2.poziciya', batch, bajty=bajty + len(prinyato), sha=s.sha(zh[:bajty + len(prinyato)]), strok=strok0 + len(novye))
 
         # реестр

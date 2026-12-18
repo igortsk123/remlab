@@ -12,6 +12,7 @@
 Решение пишет директор (один писатель, P-074); в тени — только предложения и проверки.
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,8 +44,66 @@ def reshit(c, msg, punkty):
         s.audit(c, 'routing', msg, item=n, disposition=disp, task=task)
 
 
+ZADACHA = re.compile(r'(?<![\w])Z(\d+)(?![\d])')
+
+
+def punkty_zakrytiya(c, adres, ref):
+    """Закрытие старой системы (zhurnal-vladeltsa zakryt) → пункты routing. «план … · Zn …» → task Zn (есть в базе) или clarify
+    (Zn нет — открыто, как велит комплект); «разобрано <пояснение>» → reply. Основание — адрес и строка журнала."""
+    osn = f'закрыто старой системой ({ref}): {adres}'[:400]
+    if adres.startswith('разобрано'):
+        return [('reply', None, osn)]
+    nomera = list(dict.fromkeys('Z' + n for n in ZADACHA.findall(adres)))
+    if not nomera:
+        return [('clarify', None, osn + ' — задача не названа')]
+    return [('task', z, osn) if c.execute('SELECT 1 FROM tasks WHERE id=?', (z,)).fetchone() else ('clarify', None, osn + f' — {z} нет в базе')
+            for z in nomera]
+
+
+def privyazat_zakrytiya(c, batch=None):
+    """Привязка закрытий журнала (legacy D05 «zakryt») к сообщениям inbox: по последнему закрытию каждого (бот, номер).
+    batch — только закрытия этого среза (дозапись); None — все (разовая привязка старых записей). Решение уже есть и такое же — пропуск;
+    другое — не переписывается (routing комплекта неизменяем), счёт «perekryto». → счётчики."""
+    import json
+    q = "SELECT raw, ref, line FROM legacy WHERE source='D05' AND raw LIKE '%\"zakryt\"%'" + (' AND batch=?' if batch else '') + ' ORDER BY rowid'
+    posl = {}
+    for raw, ref, line in c.execute(q, (batch,) if batch else ()):
+        e = json.loads(raw)
+        posl[(e['bot'], str(e['id']))] = (e.get('adres') or '', f'D05/{line}')
+    sch = dict(privyazano=0, uzhe=0, perekryto=0, net_soobshcheniya=0, task=0, reply=0, clarify=0)
+    for (bot, mid), (adres, ref) in posl.items():
+        m = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (bot, mid)).fetchone()
+        if not m:
+            sch['net_soobshcheniya'] += 1
+            continue
+        punkty = punkty_zakrytiya(c, adres, ref)
+        bylo = c.execute('SELECT disposition,task,basis FROM routing WHERE msg=? ORDER BY item', (m[0],)).fetchall()
+        if bylo:
+            sch['uzhe' if bylo == [tuple(p) for p in punkty] else 'perekryto'] += 1
+            continue
+        reshit(c, m[0], punkty)
+        sch['privyazano'] += 1
+        for p in punkty:
+            sch[p[0]] += 1
+    return sch
+
+
 def nerazobrano(c):
     """→ [(msg_id, бот, номер, старое «закрыто» есть?)] слов без решения."""
     return [(i, b, int(m), bool(z)) for i, b, m, z in c.execute(
         """SELECT i.id,i.bot,i.mid,EXISTS(SELECT 1 FROM legacy l WHERE l.source='D05' AND l.ref=i.mid AND l.raw LIKE '%"zakryt"%')
-           FROM inbox i WHERE NOT EXISTS(SELECT 1 FROM routing r WHERE r.msg=i.id) ORDER BY CAST(i.mid AS INTEGER)""")]
+           FROM inbox i WHERE NOT EXISTS(SELECT 1 FROM routing r WHERE r.msg=i.id AND r.disposition<>'clarify')
+           ORDER BY CAST(i.mid AS INTEGER)""")]                     # clarify — открыто (kit 04 §5)
+
+
+if __name__ == '__main__':
+    import argparse
+    import json
+    a = argparse.ArgumentParser(description="разовая привязка закрытий журнала (старых записей) к routing")
+    a.add_argument('cmd', choices=['privyazat', 'nerazobrano']); a.add_argument('db')
+    x = a.parse_args()
+    with s.tx(x.db, x.cmd == 'nerazobrano') as c:
+        if x.cmd == 'privyazat':
+            print(json.dumps(privyazat_zakrytiya(c), ensure_ascii=False))
+        n = nerazobrano(c)
+        print(json.dumps(dict(nerazobrano=len(n), iz_nih_staroe_zakryto=sum(1 for *_, z in n if z)), ensure_ascii=False))

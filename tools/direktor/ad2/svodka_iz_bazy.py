@@ -157,6 +157,14 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     prezhde = None
     if len(cikly) == 2:
         prezhde = json.loads(cikly[1][0]).get('reestr')
+    if prezhde is None and len(cikly) == 2:                        # прошлый цикл старый (до 2e703a7e8, без % реестра) —
+        b_now = posl_batch(c, 'D03')                                # «прежде» = предыдущая версия реестра (18.12: первый живой
+        b_prev = c.execute("""SELECT i.digest FROM imports i WHERE i.rowid < (SELECT rowid FROM imports WHERE digest=?) AND EXISTS
+                             (SELECT 1 FROM legacy l WHERE l.batch=i.digest AND l.source='D03') ORDER BY i.rowid DESC LIMIT 1""",
+                           (b_now,)).fetchone()                     # выпуск 13:38 вышел без строк «изменилось»)
+        if b_prev:
+            prezhde = {ref: int(raw.split('\t')[3]) for ref, raw in c.execute(
+                "SELECT ref,raw FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b_prev[0],))}
     stoit = {}
     for z in zz:
         h = posl_nabl(c, z['id'], 'hod_last') if z['pr'] < 100 else None
