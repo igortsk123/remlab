@@ -2829,7 +2829,7 @@ def obshchaya_cheloveka(tab: dict | None) -> float | None:
 
 
 def ploshchadi_iz_obshchej(res: dict, wd, tier=None) -> dict:
-    """Примерные площади итога из общей площади человека (`etazhi/ploshchadi_primernye.py:utochnit_iz_obshchej`, выключатель `iz_obshchej`, по умолчанию выкл). Всё нужное
+    """Примерные площади итога из общей площади человека (`etazhi/ploshchadi_primernye.py:utochnit_iz_obshchej`, выключатель `iz_obshchej`, с 18.12 включён). Всё нужное
     читает из файлов задания (`komnaty.json`, `ruki.json`) — поэтому зовётся и в `build_result` (после метки «~»), и ещё раз в конце `run_job` (после второго прохода и
     перепривязки, что пересобирают итог): повтор даёт то же (примерные остаются примерными). Журнал «было → стало» — `<задание>/ploshchadi-iz-obshchej.json`.
     Сбой — итог как был. → ответ правила ({} при сбое)."""
@@ -3732,7 +3732,7 @@ def build_result(ctx: Ctx, col: dict, l5: dict | None, person: dict | None = Non
     privyazka_ne_tochka(ctx, col, res, ruki['fit'] if ruki and (ruki['do'] or ruki['zh'].get('fit_baza')) else col['fit'], ruki)   # тот же fit, что у переходника; план-точка на листе (T-20261207-02): другая привязка с замером по ней — до превью листа, имён комнат и второго прохода
     korobki_v_result(res, col)                                  # мебель из ответа нейросети коробками на плане 2D (serye-korobki-01; выключатель try-korobki.json, выкл — ничего)
     ploshchadi_v_result(res, col)                               # метка «~» у площадей без подписи на листе (выключатель metka_v_itoge, с 12.12 вкл)
-    ploshchadi_iz_obshchej(res, ctx.wd, sc.get('tier'))         # примерные из общей человека (выключатель iz_obshchej, умолчание выкл); после масштаба и метки; повтор — в конце run_job
+    ploshchadi_iz_obshchej(res, ctx.wd, sc.get('tier'))         # примерные из общей человека (выключатель iz_obshchej, с 18.12 включён); после масштаба и метки; повтор — в конце run_job
     proemy_v_result(res, col, pl)                               # сторона открывания дверей плана → `openings[].swing` итога (тур ставит створку и петли как на листе / по правилу)
     res['scale'] = {'status': sc['status'], 'ppm': None, 'inliers': 0, 'n': 0}
     if sc.get('areaM2'):

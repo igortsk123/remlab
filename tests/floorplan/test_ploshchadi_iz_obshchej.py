@@ -74,8 +74,14 @@ def test_vyklyuchatel_vyklyuchen_bayt_v_bayt():
     res = etalon()
     res['panels'][0]['rooms'][3]['area_approx'] = True
     do = copy.deepcopy(res)
-    rez = P.utochnit_iz_obshchej(res, 70.0, ['p0-r3'])                  # по умолчанию iz_obshchej=false
+    rez = P.utochnit_iz_obshchej(res, 70.0, ['p0-r3'], pravila={'iz_obshchej': False})   # выключатель выключен явно (в json он включён с 18.12)
     assert rez['prichina'] == 'vyklyuchen' and res == do
+
+
+def test_vklyuchatel_vklyuchen_po_umolchaniyu_bez_podmeny():
+    res = etalon()
+    rez = P.utochnit_iz_obshchej(res, 70.0)                             # без pravila и без подмены — как в json
+    assert rez['primeneno'] and areas(res)['p0-r3'] == pytest.approx(12.0) and areas(res)['p0-r4'] == pytest.approx(8.0)
 
 
 def test_a_tochnaya_tolko_s_metkoj_lista_komnata_bez_metki_otkaz_celikom():
@@ -260,10 +266,17 @@ def zadanie(tmp_path, ruki=None, apartments=1, **kl):
     return tmp_path
 
 
-def test_obertka_vyklyuchena_po_umolchaniyu_ne_chitaet_i_ne_pishet(tmp_path):
+def test_obertka_vyklyuchena_yavno_ne_chitaet_i_ne_pishet(tmp_path, monkeypatch):
+    monkeypatch.setitem(P.PRAVILA, 'iz_obshchej', False)                # выключено явной подменой (в json включено с 18.12)
     res = etalon()
     do = copy.deepcopy(res)
     assert te.ploshchadi_iz_obshchej(res, zadanie(tmp_path)) == {} and res == do and not (tmp_path / 'ploshchadi-iz-obshchej.json').exists()
+
+
+def test_obertka_vklyuchena_po_umolchaniyu_bez_podmeny(tmp_path):
+    res = etalon()
+    rez = te.ploshchadi_iz_obshchej(res, zadanie(tmp_path))
+    assert rez['primeneno'] and (tmp_path / 'ploshchadi-iz-obshchej.json').exists()
 
 
 def test_obertka_primenyaet_pishet_zhurnal_i_povtor_posle_peresborki(tmp_path, vkl):
@@ -337,5 +350,5 @@ def test_cli_iz_obshchej(tmp_path, capsys):
 
 
 def test_klyuchi_json_i_dlina_area_by():
-    assert P.PRAVILA['iz_obshchej'] is False                              # по умолчанию выкл — включает директор
+    assert P.PRAVILA['iz_obshchej'] is True                               # включён по умолчанию (директор 18.12, T-20261218-z88-vkl)
     assert len(P.PRAVILA['area_by_obshchaya']) <= 20 and P.PRAVILA['max_kontur_dolya'] == 3.0
