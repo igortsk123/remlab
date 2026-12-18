@@ -3654,7 +3654,15 @@ function troInfo(op){
 }
 // ширина проёма для подписи у самого проёма пока тянут: «99 см» (Z39)
 function troWidthTxt(op){ return `${Math.round(op.w)} ${TR_EN()?'cm':'см'}`; }
-function troEnter(){ if(!trCanEdit())return; troInit(); TRO.hist=[]; TRO.redo=[]; TRO.on=true; trRedraw(); }
+// После «✎ Исправить» вид перестраивается, а прокрутка страницы остаётся прежней: верх плана (прихожая, кладовая) уходил под липкую шапку
+// (владелец TG 7955). Низ шапки и строки `#hmMix` — как у `homeToRooms`; план ставим на 8 px ниже них (ПК и 375)
+function troPlanVisible(){
+  const w=document.querySelector('.tr-op-wrap'); if(!w)return;
+  const lim=Math.max(0,...['hmHd','hmCert','hmMix'].map(id=>document.getElementById(id)).filter(e=>e&&!e.hidden&&e.offsetParent).map(e=>e.getBoundingClientRect().bottom));
+  const d=w.getBoundingClientRect().top-lim-8;
+  if(d<0)scrollBy({top:d,behavior:'instant'});
+}
+function troEnter(){ if(!trCanEdit())return; troInit(); TRO.hist=[]; TRO.redo=[]; TRO.on=true; trRedraw(); troPlanVisible(); requestAnimationFrame(troPlanVisible); }
 function troExit(){ const had=TRG.cuts.length>0||Object.keys(TRO.gone).length>0; TRG.cuts=[]; TRO.gone={}; TRO.room=null; TRO.nw=null; TRO.nwMode=false; if(had)tcfReplan(); TRO.ask=false; TRO.on=false; TRO.hist=[]; TRO.redo=[]; TRO.ops={}; TRO.sel=null; TRO.drag=null; TRO.pick=null; TRO.err=''; TRO.wall=null; TRO.add=''; TRO.hover=null; trRedraw(); }
 // Р4: пометка «стены сдвинуты, не сохранено», «Сохранить» и «Сбросить стены» — в полосе над планом, пока несохранённый сдвиг есть (S4: сохраняется на сервере)
 function troWallNote(inMode){
