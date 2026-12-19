@@ -208,6 +208,10 @@ def test_spisok_repo_ne_ustarel():
     spisok = SP.zagruzit_spisok()
     korni = SP.REPO
     assert all((korni / f).is_file() for f in spisok['konstanty_v'])
-    assert all(any(korni.glob(o)) for o in spisok['pravila_json'])
-    r = SP.proverit(korni, lambda put: (korni / put).read_bytes() if (korni / put).is_file() else None, spisok)
+    for o in spisok['pravila_json']:   # упакованный путь срезов (tools/assets/_data/…) в репо лежит как data/…
+        for pre, na in spisok.get('perenosy', []):
+            if o.startswith(pre):
+                o = na + o[len(pre):]
+        assert any(korni.glob(o)), o
+    r =SP.proverit(korni, lambda put: (korni / put).read_bytes() if (korni / put).is_file() else None, spisok, ploskij=False)
     assert r['ok'] and r['sveren'] > 50

@@ -7,7 +7,10 @@
 Исключение — только явной строкой в `isklyucheniya` с причиной (снимок нарочно старше: промпты, код чтения). Сверяются файлы, которые ЕСТЬ в снимке и в main
 по одному пути; файла нет в снимке или нет в main — не расхождение. Читает только чтение: main берётся из git (`git show <ref>:<путь>`), в снимок ничего не пишется.
 
-    python3 tools/ops/snimok_pravila.py <папка-снимка> [--ref origin/main] [--otstavanie "TG 1234: причина"] [--json]
+Те же правила — для рабочих копий git (`--derevo`, wt-*; kit_driver.require_slot перед платным) и срезов кода `code.tar` для Salad/Clore (stage_trial.preflight): там «отстало» = main менял правило
+после ответвления копии (merge-base), а у копии оно не такое. Плоский снимок без tools/ — файлы корня по карте make_snapshot_sha (REPO_MAP/FLOORPLAN_MAP) с применёнными правками сборщика.
+
+    python3 tools/ops/snimok_pravila.py <папка-снимка | копия git с --derevo> [--ref origin/main] [--derevo] [--otstavanie "TG 1234: причина"] [--json]
 Выход: 0 — сошлось; 1 — расходится (строки «что в снимке, что в main» и готовая команда пересборки); 2 — не сверено (нет снимка, main не читается).
 Осознанное отставание — флагом `--otstavanie` или env `SNIMOK_OTSTAVANIE`: «TG <номер>: причина» (слово владельца); расхождения тогда печатаются, но rc 0."""
 from __future__ import annotations
@@ -74,41 +77,120 @@ def _json_ravny(a: bytes, b: bytes) -> bool:
         return a == b
 
 
-def proverit(snap, chitat, spisok: dict | None = None) -> dict:
-    """→ {'ok', 'rashozhdeniya': [строки], 'sveren': число файлов, 'propushcheno': [(путь, причина)]}. Не бросает на отсутствующем файле; снимка нет — NeSvereno."""
+def karta_snimka() -> list:
+    """Плоская часть снимка: (путь в репо, путь в снимке) — ТА ЖЕ таблица, по которой сборщик кладёт файлы (REPO_MAP + FLOORPLAN_MAP): одного источника хватает и на сборку, и на сверку."""
+    sys.path.insert(0, str(HERE))
+    try:
+        import make_snapshot_sha as MS
+    except Exception as e:  # noqa: BLE001
+        raise NeSvereno('карта снимка (make_snapshot_sha.REPO_MAP) не читается: %s' % e) from e
+    return list(MS.REPO_MAP) + list(MS.FLOORPLAN_MAP)
+
+
+def pravki_sborshchika_modul():
+    sys.path.insert(0, str(HERE))
+    try:
+        import make_snapshot_sha_pravki as P
+    except Exception as e:  # noqa: BLE001
+        raise NeSvereno('таблица правок сборщика (make_snapshot_sha_pravki) не читается: %s' % e) from e
+    return P
+
+
+def pravki_sborshchika(put: str, main: bytes, snap) -> bytes:
+    """Сборщик нарочно правит копию файла при сборке (PRAVKI: например включает флажок и меняет путь модуля). Ту же правку применяем к main — иначе штатное отличие выглядит расхождением.
+    Правка не применилась (main поменял строку) — main как есть: сборка тоже откажет."""
+    P = pravki_sborshchika_modul()
+    if put not in P.PRAVKI:
+        return main
+    try:
+        return P.apply(put, main.decode('utf-8'), str(Path(snap).resolve())).encode('utf-8')
+    except P.PravkaError:
+        return main
+
+
+def osnova_git(repo, ref: str, rev: str = 'HEAD'):
+    """→ функция путь → bytes | None: файлы на общей базе `rev` и `ref` (merge-base). От неё считается, что «main менял правило после ответвления»."""
+    r = subprocess.run(['git', '-C', str(repo), 'merge-base', rev, ref], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise NeSvereno('у %s и %s нет общей базы в %s: сверять не с чем (git fetch)' % (rev, ref, repo))
+    return chitat_main_git(r.stdout.strip(), repo)
+
+
+def proverit(snap, chitat, spisok: dict | None = None, osnova=None, ploskij: bool = True) -> dict:
+    """→ {'ok', 'rashozhdeniya': [строки], 'sveren': число файлов, 'propushcheno': [(путь, причина)]}. Не бросает на отсутствующем файле; снимка нет — NeSvereno.
+    Снимок кода (osnova=None): правило обязано быть как в main. Дерево или срез кода по SHA (osnova — файлы на общей базе с main): расхождение только там, где main менял
+    правило ПОСЛЕ ответвления, а у копии оно не такое; собственная правка ветки отставанием не считается. ploskij — ещё и плоские JSON-правила снимка по карте сборщика."""
     snap = Path(snap)
     if not snap.is_dir():
         raise NeSvereno('снимок %s не найден' % snap)
     spisok = spisok or zagruzit_spisok()
     iskl = {x['put']: x['prichina'] for x in spisok.get('isklyucheniya', [])}
+    perenosy = [tuple(x) for x in spisok.get('perenosy', [])]
     r = {'ok': True, 'rashozhdeniya': [], 'sveren': 0, 'propushcheno': []}
-    puti: dict[str, str] = {}
+
+    def v_main(put: str) -> str:
+        for pre, na in perenosy:
+            if put.startswith(pre):
+                return na + put[len(pre):]
+        return put
+
+    puti: dict[str, tuple[str, str]] = {}
     for obrazec in spisok['pravila_json']:
         for p in sorted(snap.glob(obrazec)):
             if p.is_file():
-                puti[p.relative_to(snap).as_posix()] = 'json'
+                rel = p.relative_to(snap).as_posix()
+                puti[rel] = (v_main(rel), 'json')
     for f in spisok['konstanty_v']:
         if (snap / f).is_file():
-            puti.setdefault(f, 'py')
-    for put, vid in sorted(puti.items()):
+            puti.setdefault(f, (f, 'py'))
+    if ploskij and spisok.get('karta_snimka'):
+        for v_repo, v_snimke in karta_snimka():
+            if v_repo.endswith('.json') and (snap / v_snimke).is_file():
+                puti.setdefault(v_snimke, (v_repo, 'json'))
+    for put, (put_main, vid) in sorted(puti.items()):
         if put in iskl:
             r['propushcheno'].append((put, iskl[put]))
             continue
-        main = chitat(put)
+        main = chitat(put_main)
         if main is None:
             continue
+        if vid == 'json' and ploskij and spisok.get('karta_snimka'):
+            main = pravki_sborshchika(put, main, snap)
         mine = (snap / put).read_bytes()
         r['sveren'] += 1
+        base = osnova(put_main) if osnova else None
         if vid == 'json':
-            if not _json_ravny(mine, main):
-                r['rashozhdeniya'].append('%s: файл правил в снимке не такой, как в main' % put)
+            if not _json_ravny(mine, main) and (osnova is None or base is None or not _json_ravny(base, main)):
+                r['rashozhdeniya'].append('%s: файл правил %s не такой, как в main' % (put, 'в снимке' if osnova is None else 'в копии (main менял его после ответвления)'))
             continue
         a, b = konstanty(mine.decode('utf-8')), konstanty(main.decode('utf-8'))
+        c = konstanty(base.decode('utf-8')) if base else {}
         for k in sorted(set(a) | set(b)):
-            if a.get(k, '<нет>') != b.get(k, '<нет>'):
-                r['rashozhdeniya'].append('%s: %s — в снимке %r, в main %r' % (put, k, a.get(k, '<нет>'), b.get(k, '<нет>')))
+            if a.get(k, '<нет>') != b.get(k, '<нет>') and (osnova is None or c.get(k, '<нет>') != b.get(k, '<нет>')):
+                r['rashozhdeniya'].append('%s: %s — %s %r, в main %r' % (put, k, 'в снимке' if osnova is None else 'в копии', a.get(k, '<нет>'), b.get(k, '<нет>')))
     r['ok'] = not r['rashozhdeniya']
     return r
+
+
+def proverit_derevo(root, ref: str = 'origin/main', spisok: dict | None = None) -> dict:
+    """Рабочая копия git (wt-*, личная копия рабочего): её правила читает драйвер, запущенный из неё. Берутся файлы на диске (с несохранёнными правками)."""
+    return proverit(root, chitat_main_git(ref, root), spisok, osnova=osnova_git(root, ref), ploskij=False)
+
+
+def proverit_srez(tar: bytes, repo, sha: str, ref: str = 'origin/main', spisok: dict | None = None) -> dict:
+    """Срез кода `code.tar` для Salad/Clore (git archive по SHA): едет на ноду с заданием, и нода считает ИМЕННО эти правила."""
+    import io
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='srez-pravila-') as d:
+        with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+            for m in tf.getmembers():
+                if not m.isreg() or m.name.startswith('/') or '..' in m.name.split('/'):
+                    continue
+                dst = Path(d) / m.name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(tf.extractfile(m).read())
+        return proverit(d, chitat_main_git(ref, repo), spisok, osnova=osnova_git(repo, ref, sha), ploskij=False)
 
 
 def otstavanie(arg: str | None = None, env=None) -> str | None:
@@ -116,21 +198,46 @@ def otstavanie(arg: str | None = None, env=None) -> str | None:
     return s if OTSTAVANIE_RX.match(s) else None
 
 
-def tekst_otkaza(name: str, r: dict, ref: str) -> str:
-    return ('снимок %s держит правила не такие, как в %s: %s. Пересобрать снимок из main: %s. '
+KOMANDA_DEREVA = 'git fetch origin && git rebase origin/main  (в этой копии; срез для Salad/Clore берётся по --code-ref, например --code-ref origin/main)'
+
+
+def tekst_otkaza(name: str, r: dict, ref: str, kogo: str = 'снимок', komanda: str = KOMANDA) -> str:
+    return ('%s %s держит правила не такие, как в %s: %s. %s: %s. '
             'Осознанное отставание — только со словом владельца: SNIMOK_OTSTAVANIE="TG <номер>: причина"'
-            % (name, ref, '; '.join(r['rashozhdeniya'][:6]) + (' …(+%d)' % (len(r['rashozhdeniya']) - 6) if len(r['rashozhdeniya']) > 6 else ''), KOMANDA))
+            % (kogo, name, ref, '; '.join(r['rashozhdeniya'][:6]) + (' …(+%d)' % (len(r['rashozhdeniya']) - 6) if len(r['rashozhdeniya']) > 6 else ''),
+               'Пересобрать снимок из main' if komanda == KOMANDA else 'Подтянуть к main', komanda))
+
+
+def otkaz_dereva(root, ref: str | None = None, kogo: str = 'копия') -> str:
+    """'' — правила копии не отстали от main (или осознанное отставание); иначе текст отказа. Не сверено (нет ref, нет общей базы) — тоже отказ с причиной."""
+    ref = ref or os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main'
+    try:
+        r = proverit_derevo(root, ref)
+    except (NeSvereno, OSError, ValueError, SyntaxError) as e:
+        return '' if otstavanie() else 'правила %s %s не сверены с main: %s' % (kogo, Path(root).name, e)
+    return '' if (r['ok'] or otstavanie()) else tekst_otkaza(Path(root).name, r, ref, kogo, KOMANDA_DEREVA)
+
+
+def otkaz_sreza(tar: bytes, repo, sha: str, ref: str | None = None) -> str:
+    """То же для `code.tar` (срез по SHA, едет на Salad/Clore). '' — можно запускать."""
+    ref = ref or os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main'
+    try:
+        r = proverit_srez(tar, repo, sha, ref)
+    except (NeSvereno, OSError, ValueError, SyntaxError) as e:
+        return '' if otstavanie() else 'правила среза кода %s не сверены с main: %s' % (sha[:8], e)
+    return '' if (r['ok'] or otstavanie()) else tekst_otkaza(sha[:8], r, ref, 'срез кода', KOMANDA_DEREVA)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='сверка правил снимка кода с main')
-    ap.add_argument('snap', help='папка снимка')
+    ap.add_argument('snap', help='папка снимка (или рабочей копии git с --derevo)')
     ap.add_argument('--ref', default=os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main')
+    ap.add_argument('--derevo', action='store_true', help='папка — рабочая копия git (wt-*): отстало только то, что main менял после ответвления копии')
     ap.add_argument('--otstavanie', help='«TG <номер>: причина» — осознанное отставание (слово владельца)')
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args(argv)
     try:
-        r = proverit(a.snap, chitat_main_git(a.ref))
+        r = proverit_derevo(a.snap, a.ref) if a.derevo else proverit(a.snap, chitat_main_git(a.ref))
     except (NeSvereno, OSError, ValueError, SyntaxError) as e:
         print('❗ правила снимка не сверены: %s' % e)
         return 2

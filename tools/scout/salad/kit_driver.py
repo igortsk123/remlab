@@ -521,6 +521,22 @@ def require_slot(prio: int = SLOT_PRIO, env=None, proc_root: str = '/proc') -> N
         raise SlotRefused(f'heavy-slot с приоритетом {got!r}, нужен --prio {prio}')
     if env is os.environ:                                                 # боевой вызов (тесты подставляют свой env — диск не трогают)
         disk_guard_require('платный запуск Salad/RunPod')
+        pravila_dereva_require()
+
+
+def pravila_dereva_require() -> None:
+    """T-20261219-staryj-snimok (TG 8103): драйвер читает rules/*.json из СВОЕЙ копии git — копия, отставшая от main по правилам (порог недели, тарифы, сроки), запускает платное по старым
+    числам. Отстала — SlotRefused до создания группы (деньги не тратим). Осознанно — SNIMOK_OTSTAVANIE=«TG N: причина». Срез кода для нод проверяет stage_trial.preflight."""
+    ops = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ops'))
+    if ops not in sys.path:
+        sys.path.insert(0, ops)
+    try:
+        import snimok_pravila as SP
+    except ImportError:
+        return
+    why = SP.otkaz_dereva(os.path.abspath(os.path.join(ops, '..', '..')))
+    if why:
+        raise SlotRefused(why)
 
 
 def disk_guard_require(label: str) -> None:

@@ -523,6 +523,15 @@ def resolve_node(variant: str | None, procs: int, fill_procs: int, n_products: i
     return ('' if v == 'low' else v), (procs or dp), (fill_procs or df)
 
 
+def pravila_sreza_otkaz(code: dict, repo: str) -> str:
+    """'' — правила в срезе кода (едет на Salad/Clore) не отстали от main; иначе причина по-русски. Осознанное отставание — SNIMOK_OTSTAVANIE=«TG N: причина»."""
+    ops = os.path.join(ROOT, 'tools', 'ops')
+    if ops not in sys.path:
+        sys.path.insert(0, ops)
+    import snimok_pravila as SP
+    return SP.otkaz_sreza(code['tar'], repo, code['sha'])
+
+
 def make_spec(a, inputs: dict) -> KD.Spec:
     def build(name, class_id, auth):
         warm = float(getattr(a, 'keep_warm', 0) or 0)
@@ -539,6 +548,9 @@ def make_spec(a, inputs: dict) -> KD.Spec:
             why = CT.selfcheck(a.code['tar'], a.code['entries'])
             if why:
                 return False, f'срез кода {a.code["sha"][:8]} неполон: {why}'
+        why = pravila_sreza_otkaz(a.code, getattr(a, 'repo', '') or ROOT)
+        if why:                                                                           # нода считает правила ИЗ среза: старый --code-ref = платное по старым числам (T-20261219-staryj-snimok, TG 8103)
+            return False, why
         say(f'код задания: SHA {a.code["sha"]}, tar {len(a.code["tar"]) / 1024:.0f} КБ, {len(a.code["files"])} файлов, sha256 {a.code["tar_sha256"][:16]}…, вне срезов: {a.code["outside"]}')
         bad = input_problems(inputs) if '06' in stages_of(a) else []
         if '08' in stages_of(a):                                                          # 08: камера этапа 4 и запись каталога обязательны — иначе товар не отправится (счётчик пропусков в items-08)
