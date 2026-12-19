@@ -64,9 +64,9 @@ export function roomsArg(s) {
   });
 }
 
-/** Покупательский адрес тура для съёмки: 3D даже на программном рендере, без опроса, русский (`/tour/` сервер сам ведёт 308 сюда). */
+/** Покупательский адрес тура для съёмки: 3D даже на программном рендере, без опроса, русский (`/tour/` сервер сам ведёт 308 сюда); `staryj=1` — прежняя страница тура без оболочки: `TRIAL()`/`allVariants` живут в ней, в рамке оболочки их не видно. */
 export function tourUrl(job) {
-  return `${job.base}/try/${job.tour}/tour?live=force&quiz=0&lang=ru`;
+  return `${job.base}/try/${job.tour}/tour?live=force&quiz=0&lang=ru&staryj=1`;
 }
 
 /**
@@ -492,7 +492,7 @@ async function selftest() {
   "задание: пара поз — ровно C1, C2 с числами", null);
   check(JSON.stringify(roomsArg("bedroom-1:bedroom-1-loft, living")) === '[{"room_id":"bedroom-1","variant":"bedroom-1-loft"},{"room_id":"living","variant":""}]',
     "--rooms: комната[:вариант] через запятую", roomsArg("bedroom-1:bedroom-1-loft, living"));
-  check(tourUrl(parseJob({ tour: T, rooms: [{ room_id: "a" }] })) === `${PROD}/try/${T}/tour?live=force&quiz=0&lang=ru`
+  check(tourUrl(parseJob({ tour: T, rooms: [{ room_id: "a" }] })) === `${PROD}/try/${T}/tour?live=force&quiz=0&lang=ru&staryj=1`
     && TOUR_READY.includes("TRIAL()") && !TOUR_READY.includes("FLAT"), "адрес тура: покупательский, 3D принудительно, без опроса; ждём именно тур и без карточки квартиры витрины", null);
   const L = [{ i: 0, id: "b1-s", room: "bedroom-1", items: 0 }, { i: 1, id: "b1-m", room: "bedroom-1", items: 4, pending: true },
     { i: 2, id: "b1-l", room: "bedroom-1", items: 5 }, { i: 3, id: "lv", room: "living", items: 7 }];
