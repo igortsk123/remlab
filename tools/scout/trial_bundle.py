@@ -800,15 +800,15 @@ def showcase_aspect(img) -> float | None:
     """Пропорция вырезки (`sku.img_aspect`) плитки `img` по данным витрины (`demo-data.json`, ленты и декор вариантов): ту же цифру `/demo`
     отдаёт сцене, и срез обрезан под ЕЁ ориентацию (`wall_art.annotate_crop`). Нет витрины/плитки в данных — None."""
     import flat215_demo as FD
-    path = os.path.join(FD.OUT, 'demo-data.json')
+    dd_path = os.path.join(FD.OUT, 'demo-data.json')
     try:
-        mt = os.path.getmtime(path)
+        mt = os.path.getmtime(dd_path)
     except OSError:
         return None
-    if _SHOWCASE_ASPECT.get('mtime') != (path, mt):
+    if _SHOWCASE_ASPECT.get('mtime') != (dd_path, mt):
         by: dict = {}
         try:
-            data = json.load(open(path, encoding='utf-8'))
+            data = json.load(open(dd_path, encoding='utf-8'))
         except (OSError, ValueError):
             data = {}
         rows = [p for lst in (data.get('feeds') or {}).values() for p in lst if isinstance(p, dict)]
@@ -817,7 +817,7 @@ def showcase_aspect(img) -> float | None:
             if isinstance(p, dict) and p.get('img') and isinstance(p.get('img_aspect'), (int, float)):
                 by[p['img']] = float(p['img_aspect'])
         _SHOWCASE_ASPECT.clear()
-        _SHOWCASE_ASPECT.update({'mtime': (path, mt), 'by': by})
+        _SHOWCASE_ASPECT.update({'mtime': (dd_path, mt), 'by': by})
     return _SHOWCASE_ASPECT['by'].get(img)
 
 
