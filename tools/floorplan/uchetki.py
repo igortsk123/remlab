@@ -114,9 +114,8 @@ def vhod_clear(name: str) -> None:
 def vhod_alarm(line: str) -> None:
     """Строка директору: в журнал тревог и (без ожидания) в его окно через `tools/direktor/stroka.py`. Выключается `TRIAL_TREVOGA_OKNO=0`. Ничего не бросает."""
     try:
-        import try_etazhi
-        f = try_etazhi.trevoga_file()
-        f.parent.mkdir(parents=True, exist_ok=True)
+        f = os.environ.get('TRIAL_TREVOGA_FILE') or os.path.join(os.path.expanduser('~'), 'remlab-logs', 'trevogi-direktora.log')   # тот же путь, что `try_etazhi.trevoga_file` (импортировать его нельзя: тянет страницу тура в отпечаток кода чтения)
+        os.makedirs(os.path.dirname(f), exist_ok=True)
         with open(f, 'a', encoding='utf-8') as fh:
             fh.write(line + '\n')
         if os.environ.get('TRIAL_TREVOGA_OKNO') == '0':
