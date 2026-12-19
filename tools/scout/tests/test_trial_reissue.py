@@ -396,7 +396,71 @@ def test_carried_tiles_decor_and_misses_counted():
     tiles = {"img/a.jpg": {"5_a", "5_art"}, "img/x.jpg": {"9_x"}}
     goods = lambda sid, role: {"img": {"5_art": "img/0000000000000a47.jpg"}.get(sid)}  # noqa: E731
     st = TB.carried_tiles(vs, lambda: tiles, goods, lambda img: True)
-    assert st == {"set": 1, "no_pid": 1, "no_sid": 1, "no_tile": 2, "off_prod": 0}
+    assert st == {"set": 1, "no_pid": 1, "no_sid": 1, "no_tile": 2, "off_prod": 0, "art_set": 0, "art_off_prod": 0}
     assert vs[0]["decor"][0]["sku"]["img"] == "img/0000000000000a47.jpg" and "img" not in vs[0]["decor"][1]["sku"] and vs[0]["items"][3]["sku"]["img"] == "img/000000000000ad00.jpg"
     calls = []
     assert TB.carried_tiles([{"items": [mk({"img": "i"})]}], lambda: calls.append(1) or {}, goods, lambda i: True)["set"] == 0 and calls == []   # искать некого — каталог не читается
+
+
+# ───────────────────────── срез поля у картины (T-20261219-kartiny-fon) ─────────────────────────
+
+ART_IMG = "img/00000000000a1a1a.jpg"
+ART_FILE = "img/00000000000a1a1a-art.jpg"
+
+
+def _showcase(tmp_path, monkeypatch, with_art=True, aspect=0.66):
+    """Папка витрины: плитка картины, её срез и `demo-data.json` с пропорцией вырезки."""
+    import flat215_demo as FD
+    (tmp_path / "img").mkdir()
+    (tmp_path / ART_IMG).write_bytes(b"x")
+    if with_art:
+        (tmp_path / ART_FILE).write_bytes(b"x")
+    (tmp_path / "demo-data.json").write_text(json.dumps({"feeds": {"картина": [{"img": ART_IMG, "img_art": ART_FILE, "img_aspect": aspect}]}}))
+    monkeypatch.setattr(FD, "OUT", str(tmp_path))
+    TB._SHOWCASE_ASPECT.clear()
+
+
+def test_catalog_goods_gives_art_slice_only_when_prod_serves_it(monkeypatch, tmp_path):
+    """Тур с картиной сохраняет срез поля: `catalog_goods` отдаёт `img_art` и `img_aspect`; срез не на проде — плитка как раньше (иначе чёрное полотно)."""
+    import catalog_media as CM
+    _showcase(tmp_path, monkeypatch)
+    monkeypatch.setattr(CM, "media", lambda mid, eid: {"name": "Картина", "price": 990, "url": "https://x/y", "shop": "divan.ru", "state": "available"})
+    monkeypatch.setattr(TB.TD, "_names_en", lambda it, role: {"name_en": "Art"})
+    monkeypatch.setattr(TB, "demo_img", lambda urls: ART_IMG)
+    import opus_dekor as OD
+    monkeypatch.setattr(OD, "na_prode", lambda img: True)
+    g = TB.catalog_goods("5_art", "картина", {})
+    assert g["img"] == ART_IMG and g["img_art"] == ART_FILE and g["img_aspect"] == 0.66
+    sku = TB.attach_goods({"name": "Картина"}, "5_art", "картина", lambda sid, role: dict(g))
+    assert sku["img_art"] == ART_FILE and sku["img_aspect"] == 0.66            # дошло до sku тура (раньше резалось белым списком)
+    assert {"img_art", "img_aspect"} <= TB.PUBLIC_SKU_KEYS
+    monkeypatch.setattr(OD, "na_prode", lambda img: not img.endswith("-art.jpg"))
+    g = TB.catalog_goods("5_art", "картина", {})
+    assert g["img"] == ART_IMG and "img_art" not in g and "img_aspect" not in g
+
+
+def test_attach_goods_new_photo_drops_stale_art():
+    """Товар поменялся — срез и пропорция прежнего фото не остаются."""
+    sku = TB.attach_goods({"img": "img/0000000000000001.jpg", "img_art": "img/0000000000000001-art.jpg", "img_aspect": 0.5}, "5_art", "картина",
+                          lambda sid, role: {"name": "Новая", "img": "img/0000000000000002.jpg"})
+    assert sku["img"] == "img/0000000000000002.jpg" and "img_art" not in sku and "img_aspect" not in sku
+
+
+def test_carried_tiles_adds_art_slice_to_existing_pictures(monkeypatch, tmp_path):
+    """Перевыпуск: картине с плиткой, но без среза, подтягивается срез (только если лежит в папке витрины и отдаётся продом); остальное не трогается."""
+    _showcase(tmp_path, monkeypatch)
+    mk = lambda sku, role="картина": {"role": role, "sku": sku}  # noqa: E731
+    vs = [{"decor": [mk({"img": ART_IMG, "name": "К"}), mk({"img": ART_IMG, "img_art": "img/keep-art.jpg"}), mk({"img": ART_IMG}, "ваза")]}]
+    st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: True)
+    d = vs[0]["decor"]
+    assert d[0]["sku"] == {"img": ART_IMG, "name": "К", "img_art": ART_FILE, "img_aspect": 0.66}
+    assert d[1]["sku"]["img_art"] == "img/keep-art.jpg" and "img_aspect" not in d[1]["sku"] and d[2]["sku"] == {"img": ART_IMG}      # чужое и не-картина — как было
+    assert st["art_set"] == 1 and st["art_off_prod"] == 0
+    vs = [{"decor": [mk({"img": ART_IMG})]}]
+    st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: not img.endswith("-art.jpg"))   # срез на прод не доехал
+    assert vs[0]["decor"][0]["sku"] == {"img": ART_IMG} and st["art_set"] == 0 and st["art_off_prod"] == 1
+    import flat215_demo as FD
+    monkeypatch.setattr(FD, "OUT", str(tmp_path / "пустая"))                                                      # среза нет на витрине — молча как было
+    vs = [{"decor": [mk({"img": ART_IMG})]}]
+    st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: True)
+    assert vs[0]["decor"][0]["sku"] == {"img": ART_IMG} and st["art_set"] == 0 and st["art_off_prod"] == 0

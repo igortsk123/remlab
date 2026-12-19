@@ -298,9 +298,9 @@ def _alias_key(name: str) -> str:
 ITEM_KEYS = {'role', 'x', 'y', 'rot', 'w', 'd', 'h', 'dims_src', 'sku', 'corner', 'corner_left', 'section', 'elev', 'strategy'}
 SKU_KEYS = {'name', 'name_en', 'colour_en', 'colour_ru', 'msid', 'w', 'd', 'h', 'sleep_w'}
 # товар как в /demo (см. шапку): цена (₽ витрины), фото — плитка витрины `img/<md5>.jpg`, ссылка — та же партнёрская, магазин
-PRODUCT_KEYS = {'price', 'img', 'url', 'shop', 'swatch'}       # swatch — цвет товара по фото (`put_swatches`, T-20261112-29)
+PRODUCT_KEYS = {'price', 'img', 'url', 'shop', 'swatch', 'img_art', 'img_aspect'}   # swatch — цвет по фото (`put_swatches`, T-20261112-29); img_art/img_aspect — срез поля и пропорция вырезки плоского (`wall_art`, `flat_orient`; T-20261219-kartiny-fon)
 # что товар каталога пишет в `sku` поставленного предмета (`attach_goods`): только поля товара, не модель и не размеры (T-96/3)
-GOODS_ONLY = {'name', 'name_en', 'colour_en', 'colour_ru', 'price', 'img', 'url', 'shop'}
+GOODS_ONLY = {'name', 'name_en', 'colour_en', 'colour_ru', 'price', 'img', 'url', 'shop', 'img_art', 'img_aspect'}
 # поля 3D-сцены — тем же кодом, что у /demo (`sku_scene`, T-20261112-96): подкраска цвета, разворот модели, «подвесная»
 SCENE_SKU_KEYS = {'tint', 'yaw', 'hung', 'fam'}            # fam — семья цветов («Цвета этой модели», `sku_scene.family`)
 # ПУБЛИЧНЫЙ КЛЮЧ ТОВАРА `pid` (T-20261118-03/9): у ковра, картины, пледа… модели нет (`msid` = null), `sid` в данные страницы не идёт
@@ -569,8 +569,16 @@ def catalog_goods(sid: str | None, role: str, bank: dict | None = None, tile=Non
     shop = src.get('shop') or m.get('shop') or None
     ne = TD._names_en({'name': name, 'mid': mid, 'eid': eid}, role)
     urls = goods_img_urls(b, m)         # адреса фото по порядку — `_Goods` ставит их в очередь кэша плиток, если плитки ещё нет
-    return {'name': name, 'name_en': ne.get('name_en') or None, 'colour_en': ne.get('colour_en') or None, 'price': int(price),
-            'img': demo_img(urls) or (tile(sid) if tile else None), 'url': url, 'shop': shop, '_imgs': urls}
+    img = demo_img(urls) or (tile(sid) if tile else None)
+    art = showcase_art(img)                  # срез поля у картины (нет среза — поля нет, плитка как раньше); пропорция — только вместе со срезом (он обрезан под неё)
+    out = {'name': name, 'name_en': ne.get('name_en') or None, 'colour_en': ne.get('colour_en') or None, 'price': int(price),
+           'img': img, 'url': url, 'shop': shop, '_imgs': urls}
+    if art:
+        out['img_art'] = art
+        asp = showcase_aspect(img)
+        if asp:
+            out['img_aspect'] = asp
+    return out
 
 
 # ───────────────────────── предложение `room_catalog` (T-20261112-96/3, ответ Codex В2) ─────────────────────────
@@ -759,8 +767,58 @@ def attach_goods(sku: dict, sid, role: str, goods, origin=None) -> dict:
         return sku
     g = goods(sid, _base_role(role), origin) if isinstance(goods, _Goods) else goods(sid, _base_role(role))
     if g:
+        if g.get('img'):
+            sku.pop('img_art', None)             # срез и пропорция — от фото ПРЕЖНЕГО товара: с новым фото без своего среза не остаются
+            sku.pop('img_aspect', None)
         sku.update({k: v for k, v in g.items() if v not in (None, '') and k in GOODS_ONLY})
     return sku
+
+
+# ───────────────────────── срез поля у картины (T-20261219-kartiny-fon) ─────────────────────────
+# Плитка картины на витрине — фото с белым/серым полем; 3D рисует полотно срезом `img/<имя>-art.jpg` (`fromDemo.ts:wallArtItems`: `img_art ?? img`),
+# а срез и пропорцию вырезки пишет только сборка витрины (`wall_art.annotate_crop`, `flat_orient.annotate_aspect`). Тур собирает `sku` по белому
+# списку ключей, поэтому срез сюда подтягиваем сами — тем же путём, что плитку: лежит в папке витрины И отдаётся продом (иначе чёрное полотно, z47-040).
+_SHOWCASE_ASPECT: dict = {}
+
+
+def showcase_art(img, published=None) -> str | None:
+    """`img/<имя>-art.jpg` для плитки `img/<имя>.jpg`, если срез лежит в папке витрины и отдаётся продом (`published(путь)`, по умолчанию
+    `opus_dekor.na_prode`). Нет среза (не картина, плитка без поля, ещё не выложен) — None: тур рисует плитку как раньше."""
+    if not (isinstance(img, str) and re.fullmatch(r'img/[0-9a-f]{16}\.jpg', img)):
+        return None
+    import flat215_demo as FD
+    art = img[:-4] + '-art.jpg'
+    if not os.path.isfile(os.path.join(FD.OUT, art)):
+        return None
+    if published is None:
+        import opus_dekor as OD
+        published = OD.na_prode
+    return art if published(art) else None
+
+
+def showcase_aspect(img) -> float | None:
+    """Пропорция вырезки (`sku.img_aspect`) плитки `img` по данным витрины (`demo-data.json`, ленты и декор вариантов): ту же цифру `/demo`
+    отдаёт сцене, и срез обрезан под ЕЁ ориентацию (`wall_art.annotate_crop`). Нет витрины/плитки в данных — None."""
+    import flat215_demo as FD
+    path = os.path.join(FD.OUT, 'demo-data.json')
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return None
+    if _SHOWCASE_ASPECT.get('mtime') != (path, mt):
+        by: dict = {}
+        try:
+            data = json.load(open(path, encoding='utf-8'))
+        except (OSError, ValueError):
+            data = {}
+        rows = [p for lst in (data.get('feeds') or {}).values() for p in lst if isinstance(p, dict)]
+        rows += [d.get('sku') or {} for v in data.get('variants') or [] for d in (v.get('items') or []) + (v.get('decor') or [])]
+        for p in rows:
+            if isinstance(p, dict) and p.get('img') and isinstance(p.get('img_aspect'), (int, float)):
+                by[p['img']] = float(p['img_aspect'])
+        _SHOWCASE_ASPECT.clear()
+        _SHOWCASE_ASPECT.update({'mtime': (path, mt), 'by': by})
+    return _SHOWCASE_ASPECT['by'].get(img)
 
 
 def put_swatches(variants: list, swatch=None) -> int:
@@ -1577,8 +1635,11 @@ def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
     `tiles_of()` — `catalog_tiles()`, читается только если есть кого искать), фото — тем же резолвером, что у сборки (`catalog_goods`: адреса банка,
     затем каталога, плитка должна лежать в папке витрины); ставится ТОЛЬКО если плитку отдаёт прод (`published(img)`). Меняется одно поле `img`:
     без `sid`, цены и названия, без пересборки и заказов. Нет `pid`, товара с таким `pid`, плитки или плитки на проде — предмет как был.
-    → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n} (предметы и декор без `img`)."""
-    st = {'set': 0, 'no_pid': 0, 'no_sid': 0, 'no_tile': 0, 'off_prod': 0}
+    Картине с плиткой, но без среза поля (`img_art`) — срез и пропорция вырезки с витрины (`showcase_art`/`showcase_aspect`), тоже только если срез отдаёт прод
+    (T-20261219-kartiny-fon: тур собирался без среза, полотно в 3D рисовалось с полем плитки).
+    → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n, 'art_set': n, 'art_off_prod': n} (предметы и декор без `img`; картины без `img_art`)."""
+    st = {'set': 0, 'no_pid': 0, 'no_sid': 0, 'no_tile': 0, 'off_prod': 0, 'art_set': 0, 'art_off_prod': 0}
+    _carried_art(variants, published, st)
     todo = [(it, it['sku']) for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
             if isinstance(it, dict) and isinstance(it.get('sku'), dict) and not it['sku'].get('img')]
     if not todo:
@@ -1604,7 +1665,30 @@ def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
         else:
             sk['img'] = img
             st['set'] += 1
+            _carried_art([{'decor': [it]}], published, st)   # плитка пришла только что — срез к ней тоже
     return st
+
+
+def _carried_art(variants: list, published, st: dict) -> None:
+    """Картинам с плиткой `img`, но без `img_art`: срез поля (и пропорция вырезки) с витрины, если срез отдаёт прод. Меняет только `img_art`/`img_aspect`."""
+    import wall_art as WA
+    role = WA.rules()['role']
+    for v in variants:
+        for it in (v.get('items') or []) + (v.get('decor') or []):
+            sk = it.get('sku') if isinstance(it, dict) else None
+            if not (isinstance(sk, dict) and sk.get('img') and not sk.get('img_art') and _base_role(it.get('role') or '') == role):
+                continue
+            art = showcase_art(sk['img'], lambda p: True)       # лежит ли срез в папке витрины
+            if not art:
+                continue
+            if not published(art):
+                st['art_off_prod'] += 1
+                continue
+            sk['img_art'] = art
+            asp = showcase_aspect(sk['img'])
+            if asp and not sk.get('img_aspect'):
+                sk['img_aspect'] = asp
+            st['art_set'] += 1
 
 
 DECOR_PLACE_KEYS = {'x', 'y', 'bottom_cm', 'slot_instance_id', 'parent_slot_instance_id', 'anchor', 'local', 'carrier', 'fit'}
