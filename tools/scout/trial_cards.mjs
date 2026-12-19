@@ -49,7 +49,7 @@ try {
   const p = await ctx.newPage();
   const errs = [];
   p.on("pageerror", (e) => errs.push(String(e).slice(0, 200)));
-  const u = new URL(URL0); u.searchParams.set("live", "force"); u.searchParams.set("quiz", "0");
+  const u = new URL(URL0); u.searchParams.set("live", "force"); u.searchParams.set("quiz", "0"); u.searchParams.set("staryj", "1");   // без оболочки: trHomeShot — в самой странице тура, в рамке оболочки его не видно
   await p.goto(u.href, { waitUntil: "load", timeout: 120000 });
   await p.waitForFunction("typeof D!=='undefined'&&!!D&&typeof TRIAL==='function'&&TRIAL()&&typeof trHomeShot==='function'", null, { timeout: 90000 });
   const res = await p.evaluate(async ({ only, q }) => {

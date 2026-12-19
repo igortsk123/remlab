@@ -27,6 +27,12 @@ def test_parse_cards_keeps_only_valid():
     assert CD.parse_cards({}) == [] and CD.parse_cards(None) == []
 
 
+def test_renderer_opens_tour_without_shell():
+    # адрес тура отдаёт оболочку, а trHomeShot/TRIAL живут в прежней странице внутри рамки: без ?staryj=1 снимальщик ждёт 90 с и падает (карточки не снимались с 14.12)
+    src = (ROOT / 'tools' / 'scout' / 'trial_cards.mjs').read_text()
+    assert 'searchParams.set("staryj", "1")' in src
+
+
 def test_upload_in_parts_and_stops_on_error():
     calls = []
 
