@@ -155,7 +155,24 @@ def resolve_snapshot(spec: str | None = None, zhivoy: str | None = None) -> dict
     for need in SNAP_NUZHNYE:
         if not (d / need).exists():
             raise EtazhiError('pipeline_error', False, f'etazhi: в снимке {d.name} нет {need}')
+    if spec:
+        pravila_snimka(d)
     return {'dir': str(d), 'name': d.name, 'sums_sha': sums, 'files': n, 'date': snapshot_date(d.name)}
+
+
+def pravila_snimka(d) -> None:
+    """Явный снимок (--snap, TRIAL_ETAZHI_SNAP) держит правила не как main → pipeline_error с причиной и командой пересборки (T-20261219-staryj-snimok: проба балкона шла со стопом
+    недели 60 % вместо принятого 97 %). Живой ZHIVOY отсюда не проверяется (его сторожит `snimok_sverka`, задания сайта не роняем). Осознанное отставание — SNIMOK_OTSTAVANIE='TG N: причина'."""
+    sys.path.insert(0, str(HERE.parent / 'ops'))
+    import snimok_pravila as SP
+    try:
+        r = SP.proverit(d, SP.chitat_main_git(os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main'))
+    except (SP.NeSvereno, OSError, ValueError, SyntaxError) as e:
+        if SP.otstavanie():
+            return
+        raise EtazhiError('pipeline_error', False, f'etazhi: правила снимка {Path(d).name} не сверены с main: {e}') from e
+    if not r['ok'] and not SP.otstavanie():
+        raise EtazhiError('pipeline_error', False, 'etazhi: ' + SP.tekst_otkaza(Path(d).name, r, os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main'))
 
 
 # ── потолок прогонов и страж недели ────────────────────────────────────────────────────────────────────────────

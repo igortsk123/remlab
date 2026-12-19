@@ -1,0 +1,13 @@
+{
+ "_about": "Какие правила снимка кода обязаны совпадать с main (tools/ops/snimok_pravila.py; T-20261219-staryj-snimok, TG 8103). По умолчанию — ВСЕ: новое утверждение владельца разносится во весь код, снимок с прежним значением его теряет (проба балкона 18.12 шла с порогом недели 60 % вместо 97 %). Исключение — только строкой в isklyucheniya с причиной: что снимок держит нарочно старым (промпты, код чтения). Пути — от корня снимка, как в репо (tools/…); файла нет в снимке или в main — не расхождение.",
+ "pravila_json": [
+  "tools/**/rules/*.json",
+  "tools/**/*_rules.json",
+  "tools/floorplan/sroki.json"
+ ],
+ "konstanty_v": [
+  "tools/floorplan/opus_agent.py",
+  "tools/floorplan/uchetki.py"
+ ],
+ "isklyucheniya": []
+}

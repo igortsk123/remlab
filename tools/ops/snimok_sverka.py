@@ -123,6 +123,19 @@ def vybor_vyshe_stopa(spec: str | None = None, env=None, now: float | None = Non
     return ''
 
 
+def pravila_vyshe_main(spec: str | None = None, zhivoy: str | None = None) -> str:
+    """'' — тихо; иначе строка тревоги: правила живого снимка не такие, как в main (список — `snimok_pravila`; T-20261219-staryj-snimok). Не бросает."""
+    try:
+        import snimok_pravila as SP
+        d, _ = TE.snapshot_dir(spec, zhivoy)
+        r = SP.proverit(d, SP.chitat_main_git(os.environ.get('SNIMOK_PRAVILA_REF') or 'origin/main'))
+    except Exception as e:  # noqa: BLE001
+        return 'правила снимка и main не сверены: %s: %s' % (type(e).__name__, str(getattr(e, 'detail', e))[:200])
+    if r['ok']:
+        return ''
+    return 'правила снимка %s не такие, как в main: %s%s — %s' % (Path(d).name, '; '.join(r['rashozhdeniya'][:4]), ' …(+%d)' % (len(r['rashozhdeniya']) - 4) if len(r['rashozhdeniya']) > 4 else '', SP.KOMANDA)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='сверка ЖИВОГО снимка /try с его SHA256SUMS (как боевой resolve_snapshot)')
     ap.add_argument('--snap', help='папка снимка или указатель (по умолчанию — как у боевого /try: TRIAL_ETAZHI_SNAP, иначе ZHIVOY)')
@@ -131,6 +144,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     r = proverit(a.snap or os.environ.get('TRIAL_ETAZHI_SNAP') or None, a.zhivoy)
     r['vybor'] = vybor_vyshe_stopa(a.snap, {**os.environ, **okruzhenie_sluzhby()}, zhivoy=a.zhivoy)
+    r['pravila'] = pravila_vyshe_main(a.snap, a.zhivoy)
     if a.json:
         print(json.dumps(r, ensure_ascii=False))
     elif r['ok']:
@@ -141,6 +155,8 @@ def main(argv=None) -> int:
             print('  - ' + f)
     if r['vybor'] and not a.json:
         print('❗ ' + r['vybor'])
+    if r['pravila'] and not a.json:
+        print('❗ ' + r['pravila'])
     return 0 if r['ok'] else 1
 
 

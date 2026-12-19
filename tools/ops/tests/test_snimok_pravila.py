@@ -1,0 +1,213 @@
+"""Тест сверки правил снимка с main — tools/ops/snimok_pravila.py (T-20261219-staryj-snimok, TG 8103: проба балкона шла из снимка со стопом недели 60 % вместо 97 %).
+Временные папки и временный git; живой снимок, сеть и деньги не трогаются.
+Порог 60 против 97 отказывает · 97 проходит · JSON-правила (формат не важен) · исключение с причиной / без причины · нет файла в main или в снимке — не расхождение ·
+отставание «TG N: причина» · код выхода CLI 0/1/2 · боевой resolve_snapshot: явный снимок отказывает, живой не проверяется, отставание пропускает · сторож живого снимка · настоящий git."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+OPS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(OPS))
+sys.path.insert(0, str(OPS.parent / 'floorplan'))
+import snimok_pravila as SP  # noqa: E402
+import snimok_sverka as SS  # noqa: E402
+import try_etazhi as TE  # noqa: E402
+
+AGENT = 'tools/floorplan/opus_agent.py'
+SROKI = 'tools/floorplan/sroki.json'
+UCHETKI = 'tools/floorplan/rules/uchetki.json'
+MAIN = {
+    AGENT: 'WEEK_STOP = 97   # % недели\nFIVE = 80\nprivate = 1\nEFFORTS = ("low", "high")\n',
+    SROKI: json.dumps({'a': 1, 'b': [1, 2]}),
+    UCHETKI: json.dumps({'porog': {'nedelya': 97}}),
+}
+SPISOK = {'pravila_json': ['tools/**/rules/*.json', 'tools/**/*_rules.json', 'tools/floorplan/sroki.json'],
+          'konstanty_v': [AGENT], 'isklyucheniya': []}
+
+
+def chitat(files=None):
+    f = MAIN if files is None else files
+    return lambda put: f[put].encode('utf-8') if put in f else None
+
+
+def snimok(root: Path, files: dict, name='snap-test') -> Path:
+    d = root / name
+    for f, t in files.items():
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_text(t, encoding='utf-8')
+    return d
+
+
+def test_stop_nedeli_60_otkaz(tmp_path):
+    d = snimok(tmp_path, {**MAIN, AGENT: MAIN[AGENT].replace('97', '60')})
+    r = SP.proverit(d, chitat(), SPISOK)
+    assert not r['ok']
+    assert r['rashozhdeniya'] == ['%s: WEEK_STOP — в снимке 60, в main 97' % AGENT]
+
+
+def test_stop_nedeli_97_prohodit(tmp_path):
+    r = SP.proverit(snimok(tmp_path, MAIN), chitat(), SPISOK)
+    assert r['ok'] and r['rashozhdeniya'] == [] and r['sveren'] == 3
+
+
+def test_nezakonnye_konstanty_ne_meshayut(tmp_path):
+    d = snimok(tmp_path, {**MAIN, AGENT: MAIN[AGENT].replace('private = 1', 'private = 2')})   # имя не из заглавных — не правило
+    assert SP.proverit(d, chitat(), SPISOK)['ok']
+
+
+def test_novaya_konstanta_v_main_ne_v_snimke(tmp_path):
+    d = snimok(tmp_path, {**MAIN, AGENT: 'WEEK_STOP = 97\nFIVE = 80\nEFFORTS = ("low", "high")\n'})
+    glavnoe = {**MAIN, AGENT: MAIN[AGENT] + 'NOVYJ = 5\n'}
+    r = SP.proverit(d, chitat(glavnoe), SPISOK)
+    assert r['rashozhdeniya'] == ['%s: NOVYJ — в снимке \'<нет>\', в main 5' % AGENT]
+
+
+def test_json_pravila_rashodyatsya(tmp_path):
+    d = snimok(tmp_path, {**MAIN, UCHETKI: json.dumps({'porog': {'nedelya': 60}})})
+    r = SP.proverit(d, chitat(), SPISOK)
+    assert r['rashozhdeniya'] == ['%s: файл правил в снимке не такой, как в main' % UCHETKI]
+
+
+def test_json_format_ne_vazhen(tmp_path):
+    d = snimok(tmp_path, {**MAIN, SROKI: json.dumps({'b': [1, 2], 'a': 1}, indent=3)})
+    assert SP.proverit(d, chitat(), SPISOK)['ok']
+
+
+def test_isklyuchenie_s_prichinoj(tmp_path):
+    d = snimok(tmp_path, {**MAIN, SROKI: '{"a": 2}'})
+    spisok = {**SPISOK, 'isklyucheniya': [{'put': SROKI, 'prichina': 'снимок держит прежние сроки нарочно (T-1)'}]}
+    r = SP.proverit(d, chitat(), spisok)
+    assert r['ok'] and r['propushcheno'] == [(SROKI, 'снимок держит прежние сроки нарочно (T-1)')]
+
+
+def test_isklyuchenie_bez_prichiny_otkaz(tmp_path):
+    f = tmp_path / 'spisok.json'
+    f.write_text(json.dumps({**SPISOK, 'isklyucheniya': [{'put': SROKI, 'prichina': '  '}]}), encoding='utf-8')
+    with pytest.raises(SP.NeSvereno):
+        SP.zagruzit_spisok(f)
+
+
+def test_net_fajla_ne_rashozhdenie(tmp_path):
+    d = snimok(tmp_path, {SROKI: MAIN[SROKI]})                      # в снимке нет opus_agent.py и uchetki.json — снимок подмножество
+    assert SP.proverit(d, chitat(), SPISOK)['ok']
+    d2 = snimok(tmp_path, {**MAIN, 'tools/floorplan/novyj_rules.json': '{}'}, name='snap-2')    # файла нет в main — не расхождение
+    assert SP.proverit(d2, chitat(), SPISOK)['ok']
+
+
+def test_net_snimka(tmp_path):
+    with pytest.raises(SP.NeSvereno):
+        SP.proverit(tmp_path / 'net-takogo', chitat(), SPISOK)
+
+
+@pytest.mark.parametrize('s,ok', [('TG 8103: проба балкона, снимок нужен старый', True), ('потому что надо', False), ('TG 8103:', False), ('', False)])
+def test_otstavanie_format(s, ok):
+    assert (SP.otstavanie(s) is not None) is ok
+    assert (SP.otstavanie(None, {'SNIMOK_OTSTAVANIE': s}) is not None) is ok
+
+
+def _cli(monkeypatch, capsys, d, *argv):
+    monkeypatch.setattr(SP, 'chitat_main_git', lambda ref, repo=SP.REPO: chitat())
+    monkeypatch.setattr(SP, 'zagruzit_spisok', lambda path=SP.SPISOK: SPISOK)
+    rc = SP.main([str(d), *argv])
+    return rc, capsys.readouterr().out
+
+
+def test_cli_kody_vyhoda(tmp_path, monkeypatch, capsys):
+    staryj = snimok(tmp_path, {**MAIN, AGENT: MAIN[AGENT].replace('97', '60')}, 'staryj')
+    rc, out = _cli(monkeypatch, capsys, snimok(tmp_path, MAIN, 'novyj'))
+    assert rc == 0 and 'совпадают' in out
+    rc, out = _cli(monkeypatch, capsys, staryj)
+    assert rc == 1 and 'WEEK_STOP — в снимке 60, в main 97' in out and 'make_snapshot_sha.py' in out
+    rc, out = _cli(monkeypatch, capsys, staryj, '--otstavanie', 'TG 8103: нужен старый снимок')
+    assert rc == 0 and 'допущено отставанием: TG 8103' in out
+    rc, out = _cli(monkeypatch, capsys, staryj, '--otstavanie', 'просто так')
+    assert rc == 1
+    rc, out = _cli(monkeypatch, capsys, tmp_path / 'net')
+    assert rc == 2 and 'не сверены' in out
+
+
+FILES_SNAP = {TE.RUNNER: 'print(1)\n', 'reader_v2.py': 'x = 2\n', 'plan_to_result.py': 'y = 3\n'}
+
+
+def _snimok_celyj(root: Path, files: dict) -> Path:
+    import hashlib
+    d = snimok(root, {**FILES_SNAP, **files}, '20260101-0000-test')
+    allf = sorted({**FILES_SNAP, **files})
+    (d / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (hashlib.sha256((d / f).read_bytes()).hexdigest(), f) for f in allf), encoding='utf-8')
+    return d
+
+
+def test_resolve_snapshot_yavnyj_staryj_otkaz(tmp_path, monkeypatch):
+    monkeypatch.delenv('SNIMOK_OTSTAVANIE', raising=False)
+    monkeypatch.setattr(SP, 'chitat_main_git', lambda ref, repo=SP.REPO: chitat())
+    monkeypatch.setattr(SP, 'zagruzit_spisok', lambda path=SP.SPISOK: SPISOK)
+    d = _snimok_celyj(tmp_path, {AGENT: MAIN[AGENT].replace('97', '60')})
+    with pytest.raises(TE.EtazhiError) as e:
+        TE.resolve_snapshot(str(d))
+    assert e.value.detail.count('WEEK_STOP — в снимке 60, в main 97') == 1 and 'make_snapshot_sha.py' in e.value.detail and e.value.code == 'pipeline_error' and not e.value.retryable
+    assert TE.resolve_snapshot(str(_snimok_celyj(tmp_path / 'ok', {AGENT: MAIN[AGENT]})))['name'] == '20260101-0000-test'
+
+
+def test_resolve_snapshot_otstavanie_propuskaet(tmp_path, monkeypatch):
+    monkeypatch.setattr(SP, 'chitat_main_git', lambda ref, repo=SP.REPO: chitat())
+    monkeypatch.setattr(SP, 'zagruzit_spisok', lambda path=SP.SPISOK: SPISOK)
+    d = _snimok_celyj(tmp_path, {AGENT: MAIN[AGENT].replace('97', '60')})
+    monkeypatch.setenv('SNIMOK_OTSTAVANIE', 'TG 8103: проба на старом снимке')
+    assert TE.resolve_snapshot(str(d))['dir'] == str(d.resolve())
+
+
+def test_resolve_snapshot_zhivoj_ne_proveryaetsya(tmp_path, monkeypatch):
+    monkeypatch.delenv('SNIMOK_OTSTAVANIE', raising=False)
+
+    def ne_dolzhno(*a, **k):
+        raise AssertionError('живой снимок сверяет сторож, а не задание сайта')
+    monkeypatch.setattr(SP, 'proverit', ne_dolzhno)
+    d = _snimok_celyj(tmp_path, {AGENT: MAIN[AGENT].replace('97', '60')})
+    ptr = tmp_path / 'ZHIVOY'
+    ptr.write_text(d.name + '\n', encoding='utf-8')
+    assert TE.resolve_snapshot(None, str(ptr))['name'] == d.name
+
+
+def test_resolve_snapshot_main_ne_chitaetsya(tmp_path, monkeypatch):
+    monkeypatch.delenv('SNIMOK_OTSTAVANIE', raising=False)
+    monkeypatch.setenv('SNIMOK_PRAVILA_REF', 'net-takoj-vetki')
+    d = _snimok_celyj(tmp_path, {AGENT: MAIN[AGENT]})
+    with pytest.raises(TE.EtazhiError) as e:
+        TE.resolve_snapshot(str(d))
+    assert 'не сверены с main' in e.value.detail and 'net-takoj-vetki' in e.value.detail
+
+
+def test_storozh_zhivogo_snimka(tmp_path, monkeypatch):
+    monkeypatch.setattr(SP, 'chitat_main_git', lambda ref, repo=SP.REPO: chitat())
+    monkeypatch.setattr(SP, 'zagruzit_spisok', lambda path=SP.SPISOK: SPISOK)
+    assert SS.pravila_vyshe_main(str(snimok(tmp_path, MAIN, 'novyj'))) == ''
+    s = SS.pravila_vyshe_main(str(snimok(tmp_path, {**MAIN, AGENT: MAIN[AGENT].replace('97', '60')}, 'staryj')))
+    assert 'WEEK_STOP — в снимке 60, в main 97' in s and 'make_snapshot_sha.py' in s
+    assert SS.pravila_vyshe_main(str(tmp_path / 'net')).startswith('правила снимка и main не сверены')
+
+
+def test_nastoyashchij_git(tmp_path):
+    repo = tmp_path / 'repo'
+    (repo / 'tools/floorplan').mkdir(parents=True)
+    (repo / AGENT).write_text(MAIN[AGENT], encoding='utf-8')
+    for c in (['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm']):
+        subprocess.run(['git', '-C', str(repo), *c], check=True, capture_output=True)
+    ch = SP.chitat_main_git('main', repo)
+    assert ch(AGENT).decode() == MAIN[AGENT] and ch('net/takogo.json') is None
+    with pytest.raises(SP.NeSvereno):
+        SP.chitat_main_git('net-takoj-vetki', repo)('x')
+    staryj = snimok(tmp_path, {AGENT: MAIN[AGENT].replace('97', '60')})
+    assert SP.proverit(staryj, ch, SPISOK)['rashozhdeniya']
+
+
+def test_spisok_repo_ne_ustarel():
+    """Список в репо жив: образцы находят файлы, файлы-константы существуют, исключения с причинами; репо сверяется с самим собой."""
+    spisok = SP.zagruzit_spisok()
+    korni = SP.REPO
+    assert all((korni / f).is_file() for f in spisok['konstanty_v'])
+    assert all(any(korni.glob(o)) for o in spisok['pravila_json'])
+    r = SP.proverit(korni, lambda put: (korni / put).read_bytes() if (korni / put).is_file() else None, spisok)
+    assert r['ok'] and r['sveren'] > 50
