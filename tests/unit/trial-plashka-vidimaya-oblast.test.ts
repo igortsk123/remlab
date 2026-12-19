@@ -66,6 +66,24 @@ describe("окно «Вы уверены?» на телефоне 375×667 (T-20
   });
 });
 
+describe("видимая часть: панель правки выше половины экрана (Z81, z47-017, 375×667)", () => {
+  const rectOf = (top: number, bottom: number) => ({ width: 375, height: bottom - top, top, bottom });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const area = (els: { cls: string; top: number; bottom: number }[]): { t: number; b: number } => new Function("document", "getComputedStyle", "innerHeight", `${fnBody("troVisArea")}\nreturn troVisArea();`)(
+    { querySelectorAll: () => els.map((e) => ({ e, getBoundingClientRect: () => rectOf(e.top, e.bottom) })) },
+    (n: { e: unknown }) => ({ position: n.e ? "fixed" : "" }), VH);
+  it("панель от 321 до низа экрана: верх видимой части — 321, а не весь экран (прежняя мерка «верх ≥ половины высоты» её не видела)", () => {
+    const va = area([{ cls: "hm-hd", top: 0, bottom: 56 }, { cls: "tr-ob", top: 321, bottom: VH }]);
+    expect(va).toEqual({ t: 56, b: 321 });
+  });
+  it("плашка «Удалить» у куска стены внизу (z47-017: низ был 337 > 321) целиком над панелью", () => {
+    const va = area([{ cls: "hm-hd", top: 0, bottom: 56 }, { cls: "tr-ob", top: 321, bottom: VH }]);
+    const y = fit(274, 246, H, va.t, va.b);
+    expect(y + H).toBeLessThanOrEqual(va.b);
+    expect(y).toBeGreaterThanOrEqual(va.t);
+  });
+});
+
 describe("правило общее для всех плашек правки", () => {
   it("видимая часть берётся из липких шапки и нижней панели (.tr-ob, .tr-pd), а не из innerHeight", () => {
     const va = fnBody("troVisArea");

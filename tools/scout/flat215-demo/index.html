@@ -3972,7 +3972,7 @@ function troVisArea(){
   document.querySelectorAll('.hm-hd,.tr-ob,.pg-two>.tr-pd').forEach(el=>{
     const cs=getComputedStyle(el); if(cs.position!=='sticky'&&cs.position!=='fixed')return;
     const r=el.getBoundingClientRect(); if(!r.width||!r.height)return;
-    if(r.top>=innerHeight/2)b=Math.min(b,r.top); else if(r.bottom<=innerHeight/2)t=Math.max(t,r.bottom);
+    if((r.top+r.bottom)/2>=innerHeight/2)b=Math.min(b,r.top); else t=Math.max(t,r.bottom);   // по середине полосы, а не по верху: панель правки на телефоне выше половины экрана (верх 321 при высоте 667, Z81)
   });
   return {t,b};
 }
@@ -4061,6 +4061,16 @@ function troTouchUp(e){
 }
 document.addEventListener('pointerdown',troTouchTrack,true);
 document.addEventListener('pointerup',troTouchUp,true); document.addEventListener('pointercancel',troTouchUp,true);
+// что под точкой нажатия `p` (координаты плана): ближайший проём и стена; `pick` — 'op' | 'wall' | null, проём и стена — по ближайшей (Z67). Общее для `troDown` и `areaAt`
+function troOpPick(p,m,tol){
+  let hit=null;
+  Object.entries(TRO.ops).forEach(([id,op])=>{if(op.removed)return; const E=troEnds(op); if(!E)return; const d=trSegDist(p,E[0],E[1]);
+    if(d<=tol&&(!hit||d<hit.d))hit={id,op,d};});
+  const w=troWallAt(p,tol), pick=troTarget(hit&&hit.d*m.a, w&&w.edge.d/100*m.a, tol*m.a);
+  return {hit,w,pick,near:Math.min(hit?hit.d*m.a:1e9, w?w.edge.d/100*m.a:1e9)};
+}
+// насколько близко (px) к проёму/стене внутри комнаты нажатие берёт проём/стену, а не комнату: у узкой лоджии и пальцем — только вплотную
+const troRoomNearPx=outdoor=>outdoor||troFinger()?TRO_ROOM_NEAR:troHitPx()/2;
 function troDown(svg,e){
   if(troTouchBlock(e))return;   // касание — часть щипка: ничего не выбираем
   if(TRO.busy)return;
@@ -4083,12 +4093,8 @@ function troDown(svg,e){
   const sel=TRO.ops[TRO.sel];
   if(sel&&!sel.removed){const E=troEnds(sel); if(E){const h=[['a',E[0]],['b',E[1]],['m',E[2]]].map(([k,q])=>[k,d2(p,q)]).sort((x,y)=>x[1]-y[1])[0];
     if(h[1]<=tol)return troGrab(svg,e,sel,h[0]);}}
-  let hit=null;
-  Object.entries(TRO.ops).forEach(([id,op])=>{if(op.removed)return; const E=troEnds(op); if(!E)return; const d=trSegDist(p,E[0],E[1]);
-    if(d<=tol&&(!hit||d<hit.d))hit={id,op,d};});
-  const w=troWallAt(p,tol), pick=troTarget(hit&&hit.d*m.a, w&&w.edge.d/100*m.a, tol*m.a);   // проём и стена — по ближайшей (Z67)
-  const near=Math.min(hit?hit.d*m.a:1e9, w?w.edge.d/100*m.a:1e9), rmIn=troRoomAt(p);   // у узкой лоджии на телефоне зона касания стены (40 px) накрывает её всю: внутри комнаты стена/проём берут только вплотную
-  if(rmIn&&((pick!=='op'&&pick!=='wall')||near>(rmIn.outdoor||troFinger()?TRO_ROOM_NEAR:troHitPx()/2))){const rm=rmIn;   // нажали внутри комнаты, мимо проёма и стены — выбрана комната (кнопка «Удалить»)
+  const {hit,w,pick,near}=troOpPick(p,m,tol), rmIn=troRoomAt(p);   // у узкой лоджии на телефоне зона касания стены (40 px) накрывает её всю: внутри комнаты стена/проём берут только вплотную
+  if(rmIn&&((pick!=='op'&&pick!=='wall')||near>troRoomNearPx(rmIn.outdoor))){const rm=rmIn;   // нажали внутри комнаты, мимо проёма и стены — выбрана комната (кнопка «Удалить»)
     if(rm){if(TRO.room!==rm.id)TRO.ask=false; TRO.room=rm.id; TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.err=''; return flatPlan();}}
   TRO.room=null;
   if(pick==='op'){if(TRO.sel!==hit.id)TRO.ask=false; TRO.sel=hit.id; TRO.pick=null; TRO.wall=null; flatPlan(); const s=document.querySelector('.tr-op-wrap svg'); if(s)troGrab(s,e,hit.op,'m',true); return;}
@@ -6733,10 +6739,21 @@ function areaLine(id,a){
 // в точке нажатия ищем подпись по всему стеку элементов (владелец TG 7046/7060, Z56)
 function areaAt(svg,e){
   const hit=n=>n&&n.closest&&n.closest('[data-area],[data-area-name],[data-area-hit]');
-  const t=hit(e.target); if(t&&svg.contains(t))return t;
+  const t=hit(e.target); if(t&&svg.contains(t))return areaOpenWins(svg,e,t)?null:t;
   if(typeof e.clientX!=='number'||!document.elementsFromPoint)return null;
-  for(const n of document.elementsFromPoint(e.clientX,e.clientY)){if(n.closest&&n.closest('[data-tr-wall-h],[data-tr-piece-end]'))return null; const a=hit(n);   /* ручка стены и конец куска поверх зоны ✎ маленькой комнаты — ручка, а не правка */ if(a&&svg.contains(a))return a;}
+  for(const n of document.elementsFromPoint(e.clientX,e.clientY)){if(n.closest&&n.closest('[data-tr-wall-h],[data-tr-piece-end]'))return null; const a=hit(n);   /* ручка стены и конец куска поверх зоны ✎ маленькой комнаты — ручка, а не правка */ if(a&&svg.contains(a))return areaOpenWins(svg,e,a)?null:a;}
   return null;
+}
+// Z81 (p7, телефон 375): поле вокруг подписи (прозрачная зона нажатия, до 64×56 px) съедало тап по двери/окну рядом — открывалась правка площади вместо выбора
+// проёма (3 из 10–11). Поле уступает проёму, к которому `troDown` и так отнёс бы это нажатие (та же функция `troOpPick`, тот же порог); сам текст подписи
+// (название, площадь, ✎ и их рамка) по-прежнему приоритетнее (TG 7046/7060). Только в режиме правки плана; мимо проёма (ближе стена или ничего) — как было.
+function areaOpenWins(svg,e,a){
+  if(typeof TRO==='undefined'||!TRO.on||!TRO.ops||!svg.hasAttribute('data-tr-op-svg')||!a.hasAttribute('data-area-hit')||typeof e.clientX!=='number')return false;
+  const id=a.getAttribute('data-area'), inBox=x=>{const r=x.getBoundingClientRect(); return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;};
+  for(const x of svg.querySelectorAll('[data-area],[data-area-name]'))if(!x.hasAttribute('data-area-hit')&&(x.getAttribute('data-area')===id||x.getAttribute('data-area-name')===id)&&inBox(x))return false;
+  const m=svg.getScreenCTM&&svg.getScreenCTM(); if(!m||!m.a||!svg.createSVGPoint)return false;
+  const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; const q=pt.matrixTransform(m.inverse()), r=troOpPick([q.x,q.y],m,troHitPx()/m.a);
+  return r.pick==='op'&&r.near<=troRoomNearPx(false);
 }
 // Жест протяжки (ручка, стена, «+ Стена», рамка): click, который браузер шлёт в конце короткой протяжки (до ~15 px), подпись под пальцем не открывает.
 // Состояние общее для всех перерисовок: после сдвига стены план рисуется заново (новый svg), а click приходит уже в него.
