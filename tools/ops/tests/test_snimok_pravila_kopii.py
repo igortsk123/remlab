@@ -231,6 +231,47 @@ def test_srez_nody_otkaz_i_ok(repo, monkeypatch):
     assert ST.pravila_sreza_otkaz(code, str(repo)) == ''
 
 
+SCOUT = OPS.parent / 'scout'
+ZAPUSKATELI = {                      # платные запускатели: все идут через kit_driver.require_slot (там сверка копии) — kit_driver.run_probe/_run_probe_once или прямой вызов
+    'salad/pose/pose_trial.py', 'salad/render/render_trial.py', 'salad/ocr/ocr_words_run.py', 'salad/parts/parts_trial.py', 'salad/stage/stage_trial.py',
+    'salad/steny/steny_trial.py', 'runpod/ultratex/salad_trial.py', 'runpod/ultratex/runpod_trial.py', 'stablegen/sg_salad.py', 'clore/clore_driver.py',
+}
+VYZOV = __import__('re').compile(r'\.run_probe\b|\._run_probe_once\(|\.require_slot\b')
+
+
+def _istochniki():
+    for p in sorted(SCOUT.rglob('*.py')):
+        rel = p.relative_to(SCOUT).as_posix()
+        if '/tests' in '/' + rel or p.name.startswith(('tests_', 'test_')) or rel == 'salad/kit_driver.py' or '__pycache__' in rel:
+            continue
+        yield rel, p.read_text(encoding='utf-8')
+
+
+def test_vse_zapuskateli_idut_cherez_sverku_kopii():
+    nashli = {rel for rel, t in _istochniki() if VYZOV.search(t)}
+    assert nashli == ZAPUSKATELI, 'запускатель вне списка или пропал: %s' % sorted(nashli ^ ZAPUSKATELI)   # новый — добавить сюда и убедиться, что он идёт через require_slot
+
+
+def test_zapuskateli_ne_podmenyayut_slot_check():
+    import re
+    for rel, t in _istochniki():
+        if rel in ZAPUSKATELI:
+            for m in re.finditer(r'slot_check\s*=\s*([^,)\s]+)', t):
+                if rel == 'stablegen/sg_salad.py' and m.group(1) == 'None':   # параметр по умолчанию у run() — для тестов; боевой main() передаёт KD.require_slot
+                    continue
+                assert m.group(1) == 'KD.require_slot','%s: slot_check=%s — мимо сверки копии' % (rel, m.group(1))
+
+
+def test_pravila_voskerov_vhodyat_v_spisok_sverki():
+    spisok = SP.zagruzit_spisok()
+    pokryto = {p.relative_to(SP.REPO).as_posix() for o in spisok['pravila_json'] for p in SP.REPO.glob(o)}
+    chitayut = ['tools/scout/rules/%s.json' % n for n in ('salad-resources', 'salad-groups', 'salad-pose', 'salad-render', 'salad-image-recipe', 'clore')]
+    chitayut.append('tools/scout/salad/ocr/frozen/words_rules.json')
+    for f in chitayut:
+        assert (SP.REPO / f).is_file(), f
+        assert f in pokryto, '%s читает воркер, а сверка его не покрывает' % f
+
+
 def test_karta_snimka_est_v_sborshchike():
     karta = dict(SP.karta_snimka())
     assert karta[STOROZH_REPO] == 'storozh_rules.json' and karta[NOMERA_REPO] == 'rules/nomera.json'
