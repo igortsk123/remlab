@@ -141,7 +141,7 @@ type DemoItem = {
   wallArt?: boolean;
   /** Место картины, выбранное покупателем (`sku.wall_at` декора, T-20261112-97) — в слот как `wallPin`. */
   wallPin?: WallPin;
-  sku?: { name?: string; name_en?: string; price?: number; url?: string; shop?: string; msid?: string; sid?: string; pack?: number; yaw?: number; img?: string;
+  sku?: { name?: string; name_en?: string; price?: number; url?: string; shop?: string; msid?: string; sid?: string; pack?: number; yaw?: number; img?: string; img_art?: string;
     /** Ш/В фото плоского предмета (зеркало, картина) — пишет сборщик витрины (`flat_orient.annotate_aspect`); по нему сцена решает, не перепутаны ли Ш и В карточки (`flat-orient.ts`). */
     img_aspect?: number;
     /** Подкраска цветового варианта на модели семейства (`flat215_demo.annotate_tint`): множитель цвета по каналу. */
@@ -554,11 +554,12 @@ function roomPart(data: DemoData, at: RoomAt<DemoVariant>, ctx: DemoContext): Ro
   const extraOptions: Mat[] = [];
   const extraMaterials: Mat[] = [];
   // плита ковра: материал с фото товара (повтор — один на ковёр) и опция-кит с размером товара вдоль длинной стороны места
-  const rugOption = (id: string, mat: string, sku: { name?: string; name_en?: string; price?: number; url?: string; shop?: string; img?: string },
+  const rugOption = (id: string, mat: string, sku: { name?: string; name_en?: string; price?: number; url?: string; shop?: string; img?: string; img_art?: string },
     w: number, d: number): void => {
     const img = assetUrl(sku.img, ctx.assetBase);
+    const paint = assetUrl(sku.img_art ?? sku.img, ctx.assetBase);   // плита ковра — фото без белого поля (`wall_art.annotate_crop`); карточка — плитка
     extraMaterials.push({ id: mat, titleRu: "Ковёр", titleEn: "Rug", colorHex: "#b8b0a4", roughness: 0.95, tileCm: [w, d],
-      surfaces: ["rug"], ...(img ? { baseColorUrl: img } : {}) });
+      surfaces: ["rug"], ...(paint ? { baseColorUrl: paint } : {}) });
     extraOptions.push({ id, category: "furniture", titleRu: sku.name ?? "Ковёр", titleEn: nameEnOf(sku, "ковёр", sku.name ?? "Rug"),
       descRu: `${Math.round(Math.max(w, d))}×${Math.round(Math.min(w, d))} см`,
       tier: "standard", price: rub(sku.price), availability: "available", roomKinds: kinds,

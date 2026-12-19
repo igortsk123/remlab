@@ -45,6 +45,11 @@ def is_art(d: dict, r: dict) -> bool:
     return d.get('strategy') == 'procedural_plane' or base_role(d.get('role')) == r['role']
 
 
+def is_rug(role: str | None) -> bool:
+    """Ковёр — плита с фото товара (`fromDemo.ts:isRugRole`: роль начинается с «ковёр»); ему тоже срезаем белое поле фото."""
+    return str(role or '').startswith('ковёр')
+
+
 # Поверхность стены отстоит от линии комнаты на 1 см; спинка rot 0 — к южной стене, 90 — к западной, 180 — к северной, 270 — к восточной.
 # Порт `lib/configurator/wall-art-geo.ts:backWall` + проверка `wall-art.ts:supportAgainstWall`; сверка на одних данных — `tests/fixtures/wall-art-back.json`
 WALL_INSET_CM = 1.0
@@ -345,12 +350,12 @@ def art_stats(src: str, p: dict | None = None, r: dict | None = None) -> dict:
 
 
 def annotate_crop(data: dict, out_dir: str, r: dict | None = None) -> tuple[int, int]:
-    """Фото картин (декор вариантов и ленты) без белого поля → `sku.img_art` / `img_art` строки ленты (`img/<имя>-art.jpg`).
+    """Фото картин (декор вариантов и ленты) и ковров (предметы вариантов и ленты `ковёр`) без белого поля → `sku.img_art` / `img_art` строки ленты (`img/<имя>-art.jpg`).
     Источник — крупная копия `-l.jpg`, нет — плитка. → (срезано, всего)."""
     r = r or rules()
     done, seen = 0, {}
 
-    def one(p: dict) -> None:
+    def one(p: dict, rug: bool = False) -> None:
         nonlocal done
         img = p.get('img') or ''
         if not img.startswith('img/'):
@@ -358,8 +363,8 @@ def annotate_crop(data: dict, out_dir: str, r: dict | None = None) -> tuple[int,
         if img not in seen:
             src = os.path.join(out_dir, img)
             name = 'img/' + os.path.basename(img)[:-4] + '-art.jpg'
-            w_, h_ = p.get('w'), p.get('h')
-            if w_ and h_ and p.get('img_aspect'):         # Ш и В карточки перепутаны — по фото, как в сцене (`flat_orient.orient`, rules/flat-orient.json)
+            w_, h_ = p.get('w'), p.get('d') if rug else p.get('h')    # ковёр — плита Ш×Г (h = 1 см, толщина), картина — Ш×В
+            if not rug and w_ and h_ and p.get('img_aspect'):         # Ш и В карточки перепутаны — по фото, как в сцене (`flat_orient.orient`, rules/flat-orient.json)
                 import flat_orient as _FO
                 w_, h_, _ = _FO.orient(float(w_), float(h_), p['img_aspect'])
             asp = float(w_) / float(h_) if w_ and h_ else None
@@ -374,4 +379,8 @@ def annotate_crop(data: dict, out_dir: str, r: dict | None = None) -> tuple[int,
     targets += [p for k, lst in (data.get('feeds') or {}).items() if base_role(k.split(':')[-1]) == r['role'] for p in lst]
     for p in targets:
         one(p)
-    return done, len(targets)
+    rugs = [it.get('sku') or {} for v in data.get('variants') or [] for it in v.get('items') or [] if is_rug(it.get('role'))]
+    rugs += [p for k, lst in (data.get('feeds') or {}).items() if is_rug(k.split(':')[-1]) for p in lst]
+    for p in rugs:
+        one(p, True)
+    return done, len(targets) + len(rugs)

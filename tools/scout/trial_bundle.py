@@ -1670,13 +1670,15 @@ def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
 
 
 def _carried_art(variants: list, published, st: dict) -> None:
-    """Картинам с плиткой `img`, но без `img_art`: срез поля (и пропорция вырезки) с витрины, если срез отдаёт прод. Меняет только `img_art`/`img_aspect`."""
+    """Картинам и коврам с плиткой `img`, но без `img_art`: срез поля с витрины (картине — ещё пропорция вырезки), если срез отдаёт прод.
+    Меняет только `img_art`/`img_aspect`."""
     import wall_art as WA
     role = WA.rules()['role']
     for v in variants:
         for it in (v.get('items') or []) + (v.get('decor') or []):
             sk = it.get('sku') if isinstance(it, dict) else None
-            if not (isinstance(sk, dict) and sk.get('img') and not sk.get('img_art') and _base_role(it.get('role') or '') == role):
+            rug = WA.is_rug(it.get('role') if isinstance(it, dict) else None)
+            if not (isinstance(sk, dict) and sk.get('img') and not sk.get('img_art') and (rug or _base_role(it.get('role') or '') == role)):
                 continue
             art = showcase_art(sk['img'], lambda p: True)       # лежит ли срез в папке витрины
             if not art:
@@ -1685,7 +1687,7 @@ def _carried_art(variants: list, published, st: dict) -> None:
                 st['art_off_prod'] += 1
                 continue
             sk['img_art'] = art
-            asp = showcase_aspect(sk['img'])
+            asp = None if rug else showcase_aspect(sk['img'])      # у ковра пропорции вырезки нет — срез обрезан под Ш×Г
             if asp and not sk.get('img_aspect'):
                 sk['img_aspect'] = asp
             st['art_set'] += 1

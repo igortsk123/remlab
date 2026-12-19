@@ -132,6 +132,32 @@ def test_annotate_crop_sets_img_art(tmp_path):
     assert os.path.exists(tmp_path / 'img' / 'p-art.jpg')
 
 
+def test_annotate_crop_rugs_items_and_feeds(tmp_path):
+    """Ковёр (предмет варианта и ленты `ковёр`/`bedroom:ковёр`) получает срез поля; пропорция — Ш×Г (h = 1 см не берётся)."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'img')
+    gray = Image.new('RGB', (400, 300), (255, 255, 255))
+    gray.paste((10, 10, 10), (40, 30, 360, 270))
+    gray.save(tmp_path / 'img' / 'r.jpg')
+    Image.new('RGB', (400, 300), (40, 90, 120)).save(tmp_path / 'img' / 'full.jpg')           # без поля — среза нет
+    data = {'variants': [{'items': [{'role': 'ковёр', 'w': 230, 'd': 160, 'h': 1, 'sku': {'img': 'img/r.jpg', 'w': 230, 'd': 160, 'h': None}},
+                                    {'role': 'диван', 'sku': {'img': 'img/r.jpg'}},
+                                    {'role': 'ковёр', 'sku': {'img': 'img/full.jpg', 'w': 230, 'd': 160}}]}],
+            'feeds': {'ковёр': [{'img': 'img/r.jpg', 'w': 230, 'd': 160, 'h': 1}], 'bedroom:ковёр': [{'img': 'img/r.jpg', 'w': 300, 'd': 200}],
+                      'диван': [{'img': 'img/r.jpg'}]}}
+    assert WA.annotate_crop(data, str(tmp_path), R) == (3, 4)
+    it = data['variants'][0]['items']
+    assert it[0]['sku']['img_art'] == 'img/r-art.jpg' and 'img_art' not in it[1]['sku'] and 'img_art' not in it[2]['sku']
+    assert data['feeds']['ковёр'][0]['img_art'] == 'img/r-art.jpg' and data['feeds']['bedroom:ковёр'][0]['img_art'] == 'img/r-art.jpg'
+    assert 'img_art' not in data['feeds']['диван'][0]
+    w, h = Image.open(tmp_path / 'img' / 'r-art.jpg').size
+    assert abs(w / h - 320 / 240) < 0.03
+
+
+def test_is_rug():
+    assert WA.is_rug('ковёр') and WA.is_rug('ковёр 2') and not WA.is_rug('картина') and not WA.is_rug(None)
+
+
 def test_server_frame_keeps_vases_on_table():
     import draft_render as DR
     vase = {'role': 'ваза', 'sku': {'name': 'Ваза', 'w': 20, 'd': 20, 'h': 30}}

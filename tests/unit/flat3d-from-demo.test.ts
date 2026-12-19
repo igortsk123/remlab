@@ -328,6 +328,15 @@ describe("мост витрина → конфигуратор: замены к�
     expect(a.asset).toMatchObject({ kind: "kit", kit: "rug", wCm: 230, dCm: 160 });
     const mat = r.catalogue.materials.find((m) => m.id === (a.asset.kind === "kit" ? a.asset.materials.body : ""))!;
     expect(mat).toMatchObject({ baseColorUrl: "/demo/img/a.jpg", tileCm: [230, 160], surfaces: ["rug"] });
+    // срез белого поля (`wall_art.annotate_crop`): плита красится срезом, карточка показывает плитку; нет среза — как было
+    const cut = { ...withRugs, feeds: { ковёр: [rug("a", 230, 160, { img_art: "img/a-art.jpg" }), rug("b", 200, 140)] },
+      variants: [{ ...data.variants[0]!, items: data.variants[0]!.items.map((it) => (it.role === "ковёр" ? { ...it, sku: { ...it.sku, img_art: "img/rug-art.jpg" } } : it)) }] };
+    const c = fromDemoVariant(cut, "set16", { ...CTX, assetBase: "/demo/demo-data.json" })!;
+    const body = (id: string) => { const o = c.catalogue.options.find((x) => x.id === id)!; return c.catalogue.materials.find((m) => m.id === (o.asset.kind === "kit" ? o.asset.materials.body : ""))!; };
+    expect(body("opt:ковёр#0").baseColorUrl).toBe("/demo/img/rug-art.jpg");
+    expect(body("feed:ковёр:a").baseColorUrl).toBe("/demo/img/a-art.jpg");
+    expect(body("feed:ковёр:b").baseColorUrl).toBe("/demo/img/b.jpg");
+    expect(c.catalogue.options.find((o) => o.id === "feed:ковёр:a")!.previewUrl).toBe("/demo/img/a.jpg");
     // диван шире ковра — ковёр не короче дивана (контракт зонного ковра)
     const wide = { ...withRugs, variants: [{ ...data.variants[0]!, items: data.variants[0]!.items.map((it) => (it.role === "диван" ? { ...it, w: 210 } : it)) }] };
     const w = fromDemoVariant(wide, "set16", CTX)!;

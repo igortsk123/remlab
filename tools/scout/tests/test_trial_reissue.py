@@ -456,6 +456,9 @@ def test_carried_tiles_adds_art_slice_to_existing_pictures(monkeypatch, tmp_path
     assert d[0]["sku"] == {"img": ART_IMG, "name": "К", "img_art": ART_FILE, "img_aspect": 0.66}
     assert d[1]["sku"]["img_art"] == "img/keep-art.jpg" and "img_aspect" not in d[1]["sku"] and d[2]["sku"] == {"img": ART_IMG}      # чужое и не-картина — как было
     assert st["art_set"] == 1 and st["art_off_prod"] == 0
+    vs = [{"items": [mk({"img": ART_IMG, "name": "Ковёр"}, "ковёр")]}]                                              # ковёр — тот же срез, без пропорции
+    st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: True)
+    assert vs[0]["items"][0]["sku"] == {"img": ART_IMG, "name": "Ковёр", "img_art": ART_FILE} and st["art_set"] == 1
     vs = [{"decor": [mk({"img": ART_IMG})]}]
     st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: not img.endswith("-art.jpg"))   # срез на прод не доехал
     assert vs[0]["decor"][0]["sku"] == {"img": ART_IMG} and st["art_set"] == 0 and st["art_off_prod"] == 1

@@ -17,6 +17,8 @@ export type FeedItem = {
   h?: number;
   price?: number;
   img?: string;
+  /** Ковёр и картина: фото без белого поля (`wall_art.annotate_crop`) — 3D красит плиту им, а не плиткой с полем. */
+  img_art?: string;
   url?: string;
   shop?: string;
   style?: string;
