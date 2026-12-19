@@ -362,3 +362,41 @@ def test_room_gone_from_plan_is_not_counted_as_lost():
     flat["panels"][0]["rooms"] = [r for r in flat["panels"][0]["rooms"] if r["id"] != "k1"]
     new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
     assert rep["mebel_do"] == 3 and rep["mebel_posle"] == 3
+
+
+# ───────────────────────── плитка, появившаяся после сборки тура (z47-068 ❓14) ─────────────────────────
+
+
+def _bed(d):
+    return next(it for v in d["variants"] if v["room_id"] == "bedroom-1" for it in v["items"])["sku"]
+
+
+def test_carried_item_without_img_gets_published_tile_and_nothing_else():
+    """Тур собран, когда у кровати плитки не было; при перевыпуске плитка есть на витрине и на проде — `img` подтягивается, остальное не трогается."""
+    from test_trial_bundle import CATALOG, GCTX, goods_bedroom_part
+    flat = flat_with_bedrooms()
+    old = TB.build(JOB, flat, scene_for(flat), ctx=GCTX, parts=[goods_bedroom_part()])
+    assert "img" not in _bed(old) and _bed(old)["pid"] == TB.pid_of("7_bed")
+    ctx = {**GCTX, "goods": lambda sid, role: {**CATALOG[sid], "img": "img/000000000000bed1.jpg"} if sid == "7_bed" else dict(CATALOG[sid]),
+           "catalog_tiles": lambda: {"img/000000000000bed1.jpg": {"7_bed"}}, "na_prode": lambda img: True}
+    new, rep = RI.reissue(JOB, flat, old, ctx=ctx)
+    assert _bed(new)["img"] == "img/000000000000bed1.jpg" and rep["carried_tiles"]["set"] == 1
+    before = {k: v for k, v in _bed(old).items() if k != "img"}
+    assert {k: v for k, v in _bed(new).items() if k != "img"} == before
+    ctx["na_prode"] = lambda img: False                                  # плитки на проде нет — как было
+    new, rep = RI.reissue(JOB, flat, old, ctx=ctx)
+    assert "img" not in _bed(new) and rep["carried_tiles"]["off_prod"] == 1 and rep["carried_tiles"]["set"] == 0
+
+
+def test_carried_tiles_decor_and_misses_counted():
+    pid = TB.pid_of("5_art")
+    mk = lambda sku, role="картина": {"role": role, "sku": sku}  # noqa: E731
+    vs = [{"items": [mk({"pid": TB.pid_of("5_a")}, "диван"), mk({}, "комод"), mk({"pid": TB.pid_of("9_x")}, "кресло"), mk({"pid": pid, "img": "img/000000000000ad00.jpg"})],
+           "decor": [mk({"pid": pid}), mk({"pid": TB.pid_of("5_none")})]}]
+    tiles = {"img/a.jpg": {"5_a", "5_art"}, "img/x.jpg": {"9_x"}}
+    goods = lambda sid, role: {"img": {"5_art": "img/0000000000000a47.jpg"}.get(sid)}  # noqa: E731
+    st = TB.carried_tiles(vs, lambda: tiles, goods, lambda img: True)
+    assert st == {"set": 1, "no_pid": 1, "no_sid": 1, "no_tile": 2, "off_prod": 0}
+    assert vs[0]["decor"][0]["sku"]["img"] == "img/0000000000000a47.jpg" and "img" not in vs[0]["decor"][1]["sku"] and vs[0]["items"][3]["sku"]["img"] == "img/000000000000ad00.jpg"
+    calls = []
+    assert TB.carried_tiles([{"items": [mk({"img": "i"})]}], lambda: calls.append(1) or {}, goods, lambda i: True)["set"] == 0 and calls == []   # искать некого — каталог не читается

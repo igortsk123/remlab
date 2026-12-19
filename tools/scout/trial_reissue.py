@@ -54,6 +54,11 @@ def _sleep_w(item: dict, sku: dict) -> None:
         sku['sleep_w'] = int(m.group(1))
 
 
+def _na_prode(img: str) -> bool:
+    import opus_dekor as OD
+    return OD.na_prode(img)
+
+
 def _carry_variant(v: dict, old_rid: str, rid: str) -> dict:
     """Вариант прежней версии → в комнату `rid`: предметы через общий разрешённый список, id — с новым id комнаты."""
     vid = str(v.get('id') or '')
@@ -301,6 +306,9 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
            for gone in [WA.refit(v, WA.ceiling_of(new, v, None), room_wd=WA.room_wd_of(new, v))] if gone}
     if ref:
         report['kartiny_refit'] = ref
+    # плитка товара, появившаяся после сборки тура: перенос варианта её не подтягивал (картина без фото рисуется серым), z47-068 ❓14
+    report['carried_tiles'] = TB.carried_tiles(variants, ctx.get('catalog_tiles') or TB.catalog_tiles, TB._Goods(ctx.get('goods')),
+                                               ctx.get('na_prode') or _na_prode)
     TB.name_items(variants)
     # семья цветов у перенесённых предметов (тур собран до T-96) — тем же `sku_scene.family`, что у сборки (T-20261112-53);
     # переключатель — тот же, что у живых полей сцены сборки (`scene_live`)

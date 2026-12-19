@@ -1567,6 +1567,42 @@ def carried_pids(variants: list, demo: dict | None, tiles: dict | None = None) -
     return st
 
 
+def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
+    """ПЛИТКА ФОТО У ПЕРЕНЕСЁННЫХ ПРЕДМЕТОВ И ДЕКОРА БЕЗ `img` (z47-068 ❓14: плитка товара появилась после сборки тура, а перенос варианта
+    её не подтягивал — у картины гостиной полотно рисовалось серо-бежевым). Товар находим по `sku.pid` (`pid_of(sid)` кандидатов каталога,
+    `tiles_of()` — `catalog_tiles()`, читается только если есть кого искать), фото — тем же резолвером, что у сборки (`catalog_goods`: адреса банка,
+    затем каталога, плитка должна лежать в папке витрины); ставится ТОЛЬКО если плитку отдаёт прод (`published(img)`). Меняется одно поле `img`:
+    без `sid`, цены и названия, без пересборки и заказов. Нет `pid`, товара с таким `pid`, плитки или плитки на проде — предмет как был.
+    → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n} (предметы и декор без `img`)."""
+    st = {'set': 0, 'no_pid': 0, 'no_sid': 0, 'no_tile': 0, 'off_prod': 0}
+    todo = [(it, it['sku']) for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
+            if isinstance(it, dict) and isinstance(it.get('sku'), dict) and not it['sku'].get('img')]
+    if not todo:
+        return st
+    sid_of = None
+    for it, sk in todo:
+        pid = sk.get(PID_KEY)
+        if not pid:
+            st['no_pid'] += 1
+            continue
+        if sid_of is None:
+            sid_of = {pid_of(s): s for sids in (tiles_of() or {}).values() for s in sids}
+        sid = sid_of.get(pid)
+        if not sid:
+            st['no_sid'] += 1
+            continue
+        g = goods(sid, _base_role(it.get('role') or '')) if goods else None
+        img = (g or {}).get('img')
+        if not img:
+            st['no_tile'] += 1
+        elif not published(img):
+            st['off_prod'] += 1
+        else:
+            sk['img'] = img
+            st['set'] += 1
+    return st
+
+
 DECOR_PLACE_KEYS = {'x', 'y', 'bottom_cm', 'slot_instance_id', 'parent_slot_instance_id', 'anchor', 'local', 'carrier', 'fit'}
 
 
