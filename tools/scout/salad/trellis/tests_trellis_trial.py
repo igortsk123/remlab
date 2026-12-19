@@ -654,6 +654,31 @@ if have:
     env.pop('TRIAL_CHILD', None)
     proc = subprocess.Popen([sys.executable, '-u', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'worker_trellis.py')], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    import threading
+    log_buf: list = []
+
+    def _drain() -> None:                        # журнал воркера читаем всё время: не теряется при таймауте и не забивает трубу на занятом раннере
+        for ln in iter(proc.stdout.readline, b''):
+            log_buf.append(ln)
+    drain = threading.Thread(target=_drain, daemon=True)
+    drain.start()
+
+    def log_text() -> str:
+        return b''.join(log_buf).decode('utf-8', 'replace')
+
+    def wait_for(cond, timeout: float = 120.0) -> bool:      # ждём условие по сроку, а не по числу тактов: на загруженном ядре такт растягивается
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            try:
+                if cond():
+                    return True
+            except (ValueError, KeyError):
+                pass
+            time.sleep(0.1)
+        try:
+            return bool(cond())
+        except (ValueError, KeyError):
+            return False
 
     def call(method, path, body=None):
         req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -666,10 +691,7 @@ if have:
         except OSError:
             return 0, b''
     try:
-        for _ in range(100):                      # главный процесс поднялся и отвечает на /health
-            if call('GET', '/health')[0] == 200:
-                break
-            time.sleep(0.1)
+        wait_for(lambda: call('GET', '/health')[0] == 200, 60)      # главный процесс поднялся и отвечает на /health
         h0 = json.loads(call('GET', '/health')[1])
         ok('/health отвечает сразу (двухпроцессный воркер), в ответе ребёнок и память группы', h0['ok'] is True and h0['child']['started'] is True and 'cgroup_gb' in h0, str(h0)[:200])
         ok('/health: поля профиля ресурсов (peak_rss_gb, peak_vram_gb, disk_free_gb, disk_mb_s) на месте', all(k in h0 for k in ('peak_rss_gb', 'peak_vram_gb', 'peak_reserved_gb', 'disk_free_gb', 'disk_mb_s', 'disk_read_mb_s', 'weights_gb_min')), str(h0)[:300])
@@ -677,10 +699,7 @@ if have:
         png = io.BytesIO()
         Image.new('RGBA', (8, 8), (255, 0, 0, 255)).save(png, 'PNG')
         payload = {'job_id': 'j1', 'image_b64': base64.b64encode(png.getvalue()).decode(), 'pipeline_type': '1024_cascade'}
-        for _ in range(150):                      # ждём прогрева ребёнка (fake — мгновенно)
-            if call('GET', '/ready')[0] == 200:
-                break
-            time.sleep(0.1)
+        wait_for(lambda: call('GET', '/ready')[0] == 200)      # ждём прогрева ребёнка (fake — мгновенно)
         ok('после прогрева /ready — 200, в /health тайминги и размер кэша HF', call('GET', '/ready')[0] == 200
            and 'container_to_ready_s' in json.loads(call('GET', '/health')[1])['timings'] and json.loads(call('GET', '/health')[1])['progress'] is not None)
         ok('кривой запрос — 400, нет такого пути — 404', call('POST', '/generate', {'x': 1})[0] == 400 and call('GET', '/net')[0] == 404)
@@ -688,24 +707,16 @@ if have:
         ok('/generate → 202', c == 202 and json.loads(r)['status'] == 'queued')
         c2, _r2 = call('POST', '/generate', payload)
         ok('повтор job_id — 409 (второй раз GPU не жжём)', c2 == 409)
-        j = {}
-        for _ in range(150):
-            j = json.loads(call('GET', '/job/j1')[1])
-            if j.get('status') in ('done', 'failed'):
-                break
-            time.sleep(0.1)
+        wait_for(lambda: json.loads(call('GET', '/job/j1')[1]).get('status') in ('done', 'failed'))
+        j = json.loads(call('GET', '/job/j1')[1])
         ok('задание done, замеры: стадии, пик VRAM, треугольники куба, размер файла', j.get('status') == 'done' and j['metrics']['glb']['triangles'] == 12
            and 'stage_s' in j['metrics'] and j['metrics']['glb']['size_mb'] >= 0, str(j)[:200])
         cg, rg = call('GET', '/glb/j1')
         ok('GLB отдаётся байтами (заголовок glTF)', cg == 200 and rg[:4] == b'glTF')
         pm = dict(payload, job_id='j2', texture_mesh_b64=base64.b64encode(rg).decode())
         c3, _r3 = call('POST', '/generate', pm)
-        j2 = {}
-        for _ in range(150):
-            j2 = json.loads(call('GET', '/job/j2')[1])
-            if j2.get('status') in ('done', 'failed'):
-                break
-            time.sleep(0.1)
+        wait_for(lambda: json.loads(call('GET', '/job/j2')[1]).get('status') in ('done', 'failed'))
+        j2 = json.loads(call('GET', '/job/j2')[1])
         ok('контроль перекраски: форма уходит файлом, в задании только флаг (base64 в ответ не попадает), ?v=ai без второго GLB — 404',
            c3 == 202 and j2.get('params', {}).get('texture_mesh') is True and 'texture_mesh_b64' not in json.dumps(j2) and call('GET', '/glb/j2?v=ai')[0] == 404, str(j2)[:200])
         ok('чужой job — 404', call('GET', '/job/net')[0] == 404 and call('GET', '/glb/net')[0] == 404)
@@ -721,12 +732,15 @@ if have:
         ok('в /health у ребёнка есть состояние процесса и CPU-секунды (стоит или считает)', 'cpu_s' in h1 and h1.get('state') in ('R', 'S', 'D'), str(h1))
         ok('путь с ../ не выходит из каталога заданий', call('GET', '/job/..%2f..%2fetc%2fpasswd')[0] == 404)
     finally:
+        wait_for(lambda: '[child]' in log_text() and '[watch]' in log_text(), 60)      # строки пишут два процесса и поток; даём срок, а не момент
         proc.terminate()
         try:
-            out = proc.communicate(timeout=15)[0].decode('utf-8', 'replace')
+            proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             proc.kill()
-            out = ''
+            proc.wait()
+        drain.join(timeout=60)                     # ребёнок-сирота выходит сам (тикер раз в 5 с), труба закрывается
+        out = log_text()
         ok('журнал воркера: «[child] … HF_TOKEN: …» без значения токена и строки [watch]', '[child]' in out and 'HF_TOKEN: есть' in out and '[watch]' in out and 'SECRETVALUE' not in out, out[:200])
 
 print('[6] страница сверки (make_page): кадры → webp ≤1600, миниатюры, страницы товаров, подписи моделей')
