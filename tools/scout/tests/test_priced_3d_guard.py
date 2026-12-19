@@ -122,6 +122,19 @@ def main() -> int:
         v.pop('core_lost')
         r = run(put('night-noflag.json', night))
         ok(r.returncode == 1 and 'диван «ядро»' in r.stdout, 'сквозно: без флага та же гостиная — отказ', r.stdout)
+        # set7 (владелец TG 8095): диван в браке, но допущенный диван подходящего размера лежит в ленте — встаёт на место, ворота чистые без флага
+        feed_sofa = {'sid': 'ok_6', 'msid': 'ok_6', 'name': 'Диван из ленты', 'price': 31990, 'w': 190, 'd': 85, 'h': 80, 'style': 'современный'}
+        art2 = copy.deepcopy(art)
+        art2['sku'].update(w=60, d=3, h=40)
+        night2 = data([own(SOFA, 'bad_1'), own(TABLE, 'ok_2'), own(TV, 'ok_3'), own(DRESSER, 'ok_4')], [art2])
+        night2['feeds'] = {'диван': [feed_sofa]}
+        DD.gate(night2, None, allowed | {('ok_6', 'x')}, {'bad:1'}, {}, sha_of=lambda m: 'x', available=lambda s: True)
+        v = night2['variants'][0]
+        ok('core_lost' not in v and [x['sku']['sid'] for x in v['items'] if x['role'] == 'диван'] == ['ok_6'] and any(x['role'] == 'картина' for x in v['decor']),
+           'сборка: диван из ленты встал вместо забракованного — флага нет, картина на месте', v.get('core_lost'))
+        r = run(put('night-feed-sofa.json', night2))
+        ok(r.returncode == 0 and 'priced_3d: OK' in r.stdout and 'WARN' not in r.stdout and 'ОТКАЗ' not in r.stdout,
+           'сквозно: гостиная с диваном из ленты — ворота «OK» без флага и без WARN', r.stdout + r.stderr[-300:])
         empty = put('empty.json', data([], []))
         r = run(empty)
         ok(r.returncode == 0 and 'priced_3d: OK' in r.stdout, 'пустой вариант (отказ комнаты) ядро не проверяет', r.stdout)

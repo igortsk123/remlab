@@ -163,6 +163,26 @@ new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 200))], 
 D.gate(new, None, ALLOWED, frozenset(), {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: False)
 ok(len(new['variants']) == 1 and not new['incomplete_styles'], 'диван снят с продажи без замены — набор остаётся, нужен глаз')
 
+# диван снят, а подходящий допущенный диван есть только в ленте (не в наборах): встаёт на то же место, картины остаются, флага нет (владелец TG 8095, set7)
+fp = lambda sid, w, d: {'sid': sid, 'msid': sid, 'w': w, 'd': d, 'h': 87, 'price': 31990, 'style': 'современный'}  # noqa: E731
+allow_feed = ALLOWED | {('1_vidi', '-'), ('1_wide', '-')}
+v7 = room('set7', 'минимализм', sofa('1_lamp', 155, 78), rug)
+v7['decor'] = [pic('картина'), cushion]
+new = {'variants': [v7], 'incomplete_styles': [], 'feeds': {'диван': [fp('1_wide', 190, 90), fp('1_fresh', 146, 78), fp('1_vidi', 146, 78)]}}
+D.gate(new, None, allow_feed, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+got = new['variants'][0]
+sf = [x for x in got['items'] if x['role'] == 'диван']
+ok(len(sf) == 1 and sf[0]['sku']['sid'] == '1_vidi' and (sf[0]['x'], sf[0]['y'], sf[0]['w'], sf[0]['d']) == (10, 20, 146, 78),
+   'диван в браке: на его месте допущенный из ленты (не шире, не глубже; не допущенный и широкий не взяты), место прежнее')
+ok('core_lost' not in got and [x['role'] for x in got['decor']] == ['картина', 'подушка'], 'замена нашлась: флага нет, картины остались')
+ok(D.has_sofa(got) and not any('без дивана' in x for x in D.gate({'variants': [room('set7', 'м', sofa('1_lamp', 155, 78))], 'feeds': new['feeds']},
+                                                                   None, allow_feed, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'),
+                                                                   available=lambda s: True)[1]), 'строки «без дивана» нет')
+new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 155, 78), rug)], 'incomplete_styles': [], 'feeds': {'диван': [fp('1_vidi', 146, 78)]}}
+D.gate(new, None, ALLOWED, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+ok(not D.has_sofa(new['variants'][0]) and new['variants'][0].get('core_lost') == ['диван'],
+   'диван из ленты, но вне списка допущенных — не берётся, место пустое с флагом')
+
 # (г) нет списка — выкладки нет; и сама проверка перед выкладкой
 box = tempfile.mkdtemp()
 env = dict(os.environ, DEMO_DOPUSK=os.path.join(box, 'net.json'), DEMO_DOPUSK_NO_DB='1', DEMO_DOPUSK_GALLERY=box,

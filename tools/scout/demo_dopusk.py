@@ -26,6 +26,7 @@ import atomic_io as _AIO
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIELDS = ('items', 'decor')
+FEED_CORE_ROLES = ('диван',)
 NEW, BRAK = 'не в списке', 'брак в журнале'
 
 
@@ -287,6 +288,9 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
         base = copy.deepcopy(clean or (olds[0] if olds else v))
         pool = [(o.get('style'), f, y) for o in list(state.values()) + data['variants'] for f in FIELDS for y in o.get(f) or []
                 if y.get('sku') and not verdict(y['sku'], allowed, rejected, sha_of)]
+        # диван ядра ищется и в ленте: допущенный диван, которого нет ни в одном наборе, всё равно годится на место снятого (владелец TG 8095)
+        pool += [(y.get('style'), 'items', {'role': role, 'sku': y, 'w': y.get('w'), 'd': y.get('d'), 'h': y.get('h')})
+                 for role in FEED_CORE_ROLES for y in (data.get('feeds') or {}).get(role) or [] if y.get('sid') and not verdict(y, allowed, rejected, sha_of)]
         for field in FIELDS:
             for n, x in reversed(list(enumerate(base.get(field) or []))):
                 sku = x.get('sku')
