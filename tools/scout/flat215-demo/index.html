@@ -3693,7 +3693,14 @@ function troRestore(sn){
   if(sn.ov!==was){tcfReplan(); troInit();} else {TRO.ops=JSON.parse(sn.ops); if((sn.cuts||'[]')!==cutsWas||(sn.gone||'{}')!==goneWas)tcfReplan();}   // новая стена окна и двери не трогает — их правки остаются
   TRO.sel=null; TRO.pick=null; TRO.wall=null; TRO.nw=null; TRO.ask=false; TRO.add=''; TRO.hover=null; TRO.err=''; flatPlan();
 }
-function troUndo(){ if(TRO.busy||!TRO.hist.length)return; TRO.redo.push(troState()); troRestore(TRO.hist.pop()); }
+// «висящая» новая стена (не дошла до другой, в журнал не попадает, «Сохранить» закрыт): ↶ её снимает — иначе убрать линию можно только «Удалить» (Z81, p7).
+// Взятая из готовых (`snapped`) уже записана в журнал — для неё обычный ↶ возвращает прежнее состояние
+const troNwLoose=()=>!!(TRO.nw&&!TRO.nw.ok&&TRO.nw.d&&!TRO.nw.wait&&!TRO.drag&&!TRO.nw.snapped);
+const troCanUndo=()=>!!(TRO.hist.length||troNwLoose());
+function troUndo(){
+  if(TRO.busy)return;
+  if(troNwLoose()){TRO.nw=null; TRO.err=''; TRO.ask=false; return flatPlan();}
+  if(!TRO.hist.length)return; TRO.redo.push(troState()); troRestore(TRO.hist.pop()); }
 function troRedo(){ if(TRO.busy||!TRO.redo.length)return; TRO.hist.push(troState()); troRestore(TRO.redo.pop()); }
 // полоса правки «как на этажах» (владелец TG 6097; «+ Стена» — TG 6862): Удалить | + Окно | + Дверь | + Проём | + Стена | ↶ ↷ | Отмена | Сохранить (n) — одной липкой полосой снизу плана
 function troBarKak(n){
@@ -3709,7 +3716,7 @@ function troBarKak(n){
   return `<div class="tr-ob" data-tr-op-bar${z44TabyOn()?' data-z44-mode="m"':''}>${nwTxt?top.replace(/<div class="st z44-exp"[^>]*>[\s\S]*?<\/div>/,''):top}<div class="st">${st}</div>${troWallModeHtml(EN)}`+(TRO.err?`<div class="err" role="alert">${escHtml((TRE_TXT[TRO.err]||TRE_TXT._)[EN?1:0])}</div>`:'')+
     `<div class="rw"><button class="p" type="button" data-tr-op="merge"${off}${troRoomSel()&&troMergeNbs(troRoomSel()).length?'':' disabled'}>${T('Слить с соседней','Merge with neighbour')}</button><i class="sep"></i>`+
     (z44StenaOn()?`<button class="p" type="button" data-tr-nw aria-pressed="${!!TRO.nwMode}"${off}>+ ${T('Стена','Wall')}</button>`:'')+add('window')+add('door')+add('opening')+add('wall')+`<i class="sep"></i><i class="br"></i>`+
-    `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${TRO.hist.length?'':' disabled'}>↶</button>`+
+    `<button class="p ic" type="button" data-tr-op="undo" aria-label="${T('Назад','Undo')}"${off}${troCanUndo()?'':' disabled'}>↶</button>`+
     `<button class="p ic" type="button" data-tr-op="redo" aria-label="${T('Вперёд','Redo')}"${off}${TRO.redo.length?'':' disabled'}>↷</button><i class="sep"></i>`+
     `<button class="p" type="button" data-tr-op="cancel"${off}>${T('Отмена','Cancel')}</button>`+
     `<button class="p cta" type="button" data-tr-op="save"${TRO.busy||!n||troNwBad()?' disabled':''}>${TRO.busy?T('Сохраняю…','Saving…'):T('Сохранить','Save')+(n?' ('+n+')':'')}</button></div>`+
@@ -4732,7 +4739,7 @@ function troKeyUndo(e){
   const t=e.target; if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||'')||t.isContentEditable))return false;
   if(document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed'))return false;
   const redo=y||e.shiftKey;
-  if(!(redo?TRO.redo:TRO.hist).length)return false;
+  if(!(redo?TRO.redo.length:troCanUndo()))return false;
   e.preventDefault(); e.stopPropagation();
   if(redo)troRedo(); else troUndo();
   return true;

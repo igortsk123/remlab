@@ -7,12 +7,12 @@ const a = html.indexOf("function troKeyUndo(e){"), b = html.indexOf("document.ad
 if (a < 0 || b < a) throw new Error("в странице нет troKeyUndo");
 const SRC = html.slice(a, b);
 
-type Tro = { on: boolean; busy?: boolean; drag?: unknown; hist: number[]; redo: number[] };
+type Tro = { on: boolean; busy?: boolean; drag?: unknown; hist: number[]; redo: number[]; loose?: boolean };
 function stand(o: Partial<Tro> = {}, opts: { trial?: boolean; modal?: boolean } = {}) {
   const log: string[] = [];
   const TRO: Tro = { on: true, hist: [1], redo: [1], ...o };
   const env = {
-    TRO, TRIAL: () => opts.trial !== false, troUndo: () => log.push("undo"), troRedo: () => log.push("redo"),
+    TRO, TRIAL: () => opts.trial !== false, troCanUndo: () => TRO.hist.length > 0 || !!TRO.loose, troUndo: () => log.push("undo"), troRedo: () => log.push("redo"),
     document: { querySelector: () => (opts.modal ? {} : null) },
   };
   const fn = new Function(...Object.keys(env), `${SRC}; return troKeyUndo;`)(...Object.values(env)) as (e: unknown) => boolean;
@@ -54,6 +54,7 @@ describe("Z62 · Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z = кнопки ↶ ↷", () => {
     no2(stand({ redo: [] }), { code: "KeyZ", ctrlKey: true, shiftKey: true });
     const s = stand({ hist: [] });
     expect(s.press({ code: "KeyY", ctrlKey: true }).handled).toBe(true);   // вперёд есть что — работает
+    expect(stand({ hist: [], loose: true }).press({ code: "KeyZ", ctrlKey: true }).handled).toBe(true);   // журнал пуст, но висит новая стена — Ctrl+Z её снимает (Z81)
     function no2(t: ReturnType<typeof stand>, init: Parameters<ReturnType<typeof stand>["press"]>[0]) {
       expect(t.press(init)).toEqual({ handled: false, prevented: false }); expect(t.log).toEqual([]);
     }
