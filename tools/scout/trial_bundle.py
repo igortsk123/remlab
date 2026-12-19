@@ -402,9 +402,10 @@ def demo_img(u) -> str | None:
 
 def goods_img_urls(b: dict | None, m: dict | None) -> list:
     """Адреса фото товара по порядку (T-20261110-25/2): банка — как у товара `/demo`; затем каталога (`catalog_media`, адрес
-    берётся в момент кэширования, банк не переписываем) — у товара без `img` в банке или с мёртвым адресом банка."""
+    берётся в момент кэширования, банк не переписываем) — у товара без `img` в банке или с мёртвым адресом банка;
+    третьим — `img_hd` каталога (адрес Гдеслона бывает 404, а HD магазина жив: люстра Vitaluce, z47-068 ❓14) — его качает второй проход `cache_bank_images`."""
     out: list = []
-    for u in ((b or {}).get('img'), (m or {}).get('img')):
+    for u in ((b or {}).get('img'), (m or {}).get('img'), (m or {}).get('img_hd')):
         if isinstance(u, str) and u and u not in out:
             out.append(u)
     return out
@@ -466,6 +467,9 @@ def cache_bank_images(idx: dict | None = None, media=None, fetch=None, imgdir: s
     plan, src = bank_img_plan(idx, media)
     queued = ({k: v for k, v in read_img_queue(queue).items() if k not in plan and v}   # поставленные туром вне банка (T-96/3)
               if queue else {})
+    for k, v in queued.items():                     # очередь, поставленная до `img_hd`: адрес HD каталога — следом (второй проход)
+        mid, eid = k.split('_', 1) if '_' in k else (k, '')
+        queued[k] = v + [u for u in goods_img_urls(None, media(mid, eid) if eid else None) if u not in v]
     plan.update(queued)
     if queue:
         src['queue'] = len(queued)
@@ -494,7 +498,7 @@ def cache_bank_images(idx: dict | None = None, media=None, fetch=None, imgdir: s
     size1 = _dir_mb(imgdir)
     st.update({'catalog_retry': len(alt), 'tiled_after': after, 'fail': fail, 'dir_mb_after': round(size1, 1)})
     if queued:
-        rest = {k: v for k, v in read_img_queue(queue).items() if not any(has(u) for u in v)}
+        rest = {k: v for k, v in read_img_queue(queue).items() if not any(has(u) for u in queued.get(k, v))}   # с адресом HD, добавленным выше
         write_atomic(queue, rest)
         st['queue_left'] = len(rest)
     log(f'плитки товаров пробы: с плиткой {before} → {after} из {len(plan)}; адрес каталога вторым — {len(alt)}; '

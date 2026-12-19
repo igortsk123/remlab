@@ -2215,3 +2215,30 @@ def test_walls_only_bedroom_without_part_awaits_confirm():
 def test_walls_only_flag_in_cli():
     src = open(os.path.join(HERE, '..', 'trial_bundle.py'), encoding='utf-8').read()
     assert "'--walls-only' in args" in src and 'walls_only=walls_only' in src
+
+
+def test_goods_img_urls_hd_third_and_cache_takes_hd_when_first_is_404(tmp_path):
+    """Адрес Гдеслона 404, HD магазина жив (люстра Vitaluce, z47-068): HD — следующим адресом; второй проход качает его, очередь старого вида дополняется."""
+    import flat215_demo as FD
+    assert TB.goods_img_urls({"img": "//a"}, {"img": "//b", "img_hd": "//hd"}) == ["//a", "//b", "//hd"]
+    assert TB.goods_img_urls(None, {"img": "//b", "img_hd": "//b"}) == ["//b"] and TB.goods_img_urls(None, {"img": None, "img_hd": "//hd"}) == ["//hd"]
+    d = str(tmp_path)
+    q = str(tmp_path / "q.json")
+    TB.write_atomic(q, {"9_lamp": ["//dead"]})                           # поставлена до img_hd: один адрес
+    cat = {("9", "lamp"): {"img": "//dead", "img_hd": "//hd"}, ("8", "bank"): {"img": "//dead2", "img_hd": "//hd2"}}
+    idx = {"8_bank": {"name": "Б", "img": "//dead2"}}
+
+    def fetch(urls, imgdir):
+        got, fail = {}, {}
+        for u in urls:
+            if u.startswith("//dead"):
+                got[u] = None
+                fail["http 404"] = fail.get("http 404", 0) + 1
+            else:
+                _tile(imgdir, u)
+                got[u] = "img/" + FD.img_name(u)
+        return {"got": got, "fail": fail, "retried": 0, "rescued": 0}
+    st = TB.cache_bank_images(idx, media=lambda mid, eid: cat.get((mid, eid)), fetch=fetch, imgdir=d, log=lambda s: None, queue=q)
+    assert st["tiled_after"] == 2 and st["fail"] == {"http 404": 2}
+    assert os.path.isfile(os.path.join(d, FD.img_name("//hd"))) and os.path.isfile(os.path.join(d, FD.img_name("//hd2")))
+    assert TB.read_img_queue(q) == {}                                   # плитка есть — из очереди ушла
