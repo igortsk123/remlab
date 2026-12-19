@@ -1535,6 +1535,12 @@ def scene_live(skus: list) -> dict:
     try:
         import flat215_demo as FD
         st['yaw'] = SS.yaw(skus)
+        bp = SS.bez_pereda(skus)                                  # молчаливого 0 нет: модель без перёда — строкой в журнал сборки (TG 8103)
+        st['bez_pereda'] = len(bp)
+        for m, name in bp[:30]:
+            print(f'trial_scene: нет перёда у модели «{name[:60]}» ({m}) — стоит как в файле модели (разворот 0)', flush=True)
+        if len(bp) > 30:
+            print(f'trial_scene: нет перёда ещё у {len(bp) - 30} моделей', flush=True)
         st['tint'] = SS.tint(skus, FD.OUT)
         st['fam'] = SS.family(skus, FD._mesh_rep())
     except Exception as e:  # noqa: BLE001 — без базы/сети тур собирается без подкраски, но громко

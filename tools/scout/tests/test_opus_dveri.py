@@ -155,12 +155,13 @@ def _tour(monkeypatch, plan, rules=None):
 
 
 def test_v_ture_shkaf_v_dveri_sdvinut_i_schyot(monkeypatch):
-    data, st = _tour(monkeypatch, _plan([4.7, 2.0], [0.6, 1.0]))                        # x 440…500, y 150…250 — ровно на двери (500, 200, 90 см)
+    bez_tipa = {**CFG, 'storona_po_tipu': {**CFG['storona_po_tipu'], 'enabled': 0}}       # сторону лица по типу (TG 8103) здесь не смешиваем
+    data, st = _tour(monkeypatch, _plan([4.7, 2.0], [0.6, 1.0]), rules=bez_tipa)        # x 440…500, y 150…250 — ровно на двери (500, 200, 90 см)
     assert st['dveri']['zagorozheno_bylo'] == 1 and st['dveri']['zagorozheno_stalo'] == 0 and st['dveri']['sdvinuto'] == 1
     assert st['items'] == 1 and st['vne_komnat'] == 0 and st['dveri_ne_sdvinuto'] == []
     f = data['trial']['panels'][0]['furniture'][0]
     assert math.dist(f['c'], [470.0, 200.0]) >= 80                                       # ушёл из полосы
-    off, _ = _tour(monkeypatch, _plan([4.7, 2.0], [0.6, 1.0]), rules={**CFG, 'dveri_ne_zagorazhivat': {**DC, 'enabled': 0}})
+    off, _ = _tour(monkeypatch, _plan([4.7, 2.0], [0.6, 1.0]), rules={**bez_tipa, 'dveri_ne_zagorazhivat': {**DC, 'enabled': 0}})
     g = off['trial']['panels'][0]['furniture'][0]
     assert (f['w'], f['d'], f['rot']) == (g['w'], g['d'], g['rot']) and f['c'][0] == g['c'][0]   # размер и поворот те же, что без правила; сдвиг только вдоль стены
 

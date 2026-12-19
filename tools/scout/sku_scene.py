@@ -110,6 +110,18 @@ def yaw(skus: list, orient: dict | None = None, over: dict | None = None) -> int
     return n
 
 
+def bez_pereda(skus: list) -> list:
+    """Модели без записи перёда (нет `sku.yaw` после `yaw`): 3D ставит их «молча 0» — как лежат в файле модели, могут стоять задом
+    (урок 441, владелец TG 8103). → [(msid, название)] без повторов, для строки в журнал сборки."""
+    out, seen = [], set()
+    for sk in skus:
+        m = sk.get('msid')
+        if m and sk.get('yaw') is None and m not in seen:
+            seen.add(m)
+            out.append((m, sk.get('name') or ''))
+    return out
+
+
 def strategy(items: list) -> int:
     """Не-меш стратегия `procedural_plane` (зеркало, картина, ковёр) в предмет — мост рисует их плоскостью на стене только по
     этому полю. У остальных данные не меняются. → сколько отмечено."""

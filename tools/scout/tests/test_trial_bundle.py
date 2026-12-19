@@ -2242,3 +2242,11 @@ def test_goods_img_urls_hd_third_and_cache_takes_hd_when_first_is_404(tmp_path):
     assert st["tiled_after"] == 2 and st["fail"] == {"http 404": 2}
     assert os.path.isfile(os.path.join(d, FD.img_name("//hd"))) and os.path.isfile(os.path.join(d, FD.img_name("//hd2")))
     assert TB.read_img_queue(q) == {}                                   # плитка есть — из очереди ушла
+
+
+def test_bez_pereda_stroka_ne_molchalivyj_0():
+    """Модель без записи перёда (нет yaw ни в orient.json, ни в ручных) — в список «нет перёда» (строка журнала сборки, TG 8103), с записью — нет."""
+    import sku_scene as SS
+    skus = [{'msid': 'a', 'name': 'Стеллаж Харис'}, {'msid': 'b', 'name': 'Диван'}, {'msid': 'a', 'name': 'Стеллаж Харис'}, {'name': 'без модели'}]
+    assert SS.yaw(skus, orient={'b': {'yaw': 0}}, over={}) == 1
+    assert SS.bez_pereda(skus) == [('a', 'Стеллаж Харис')]
