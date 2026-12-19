@@ -182,6 +182,18 @@ new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 155, 78)
 D.gate(new, None, ALLOWED, {'1:lamp'}, {}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
 ok(not D.has_sofa(new['variants'][0]) and new['variants'][0].get('core_lost') == ['диван'],
    'диван из ленты, но вне списка допущенных — не берётся, место пустое с флагом')
+# вчерашняя выкладка вышла без дивана (в прошлых данных набор с флагом `core_lost`, без дивана): замена из ленты всё равно встаёт на место
+# из запомненного набора с диваном — иначе пустое место воспроизводится каждую ночь (set7, 19.12)
+v7 = room('set7', 'минимализм', sofa('1_lamp', 155, 78), rug)
+v7['decor'] = [pic('картина'), cushion]
+prev_lost = {'variants': [dict(room('set7', 'минимализм', rug), core_lost=['диван'])]}
+new = {'variants': [room('set7', 'минимализм', sofa('1_lamp', 155, 78), rug)], 'incomplete_styles': [],
+       'feeds': {'диван': [fp('1_vidi', 146, 78)]}}
+D.gate(new, prev_lost, allow_feed, {'1:lamp'}, {'set7': v7}, sha_of=lambda m: SHA.get(m, '-'), available=lambda s: True)
+got = new['variants'][0]
+ok(D.has_sofa(got) and [x['sku']['sid'] for x in got['items'] if x['role'] == 'диван'] == ['1_vidi'] and 'core_lost' not in got
+   and [x['role'] for x in got['decor']] == ['картина', 'подушка'],
+   'вчера вышел без дивана: сегодня замена из ленты встала, флага нет, картины на месте')
 
 # (г) нет списка — выкладки нет; и сама проверка перед выкладкой
 box = tempfile.mkdtemp()

@@ -284,8 +284,10 @@ def gate(data: dict, prev: dict | None, allowed: set, rejected, state: dict, sha
             state[vid] = copy.deepcopy(v)
             continue
         olds = [o for o in (state.get(vid), before.get(vid)) if o]
-        clean = next((o for o in olds if not bad_items(o, allowed, rejected, sha_of)), None)
-        base = copy.deepcopy(clean or (olds[0] if olds else v))
+        # прежний набор без дивана (флаг `core_lost` с прошлой ночи) «чистым» не считается: иначе на пустом месте нечего заменять и замена не встаёт никогда
+        solid = [o for o in olds if not o.get('core_lost')]
+        clean = next((o for o in solid if not bad_items(o, allowed, rejected, sha_of)), None)
+        base = copy.deepcopy(clean or (solid[0] if solid else (olds[0] if olds else v)))
         pool = [(o.get('style'), f, y) for o in list(state.values()) + data['variants'] for f in FIELDS for y in o.get(f) or []
                 if y.get('sku') and not verdict(y['sku'], allowed, rejected, sha_of)]
         # диван ядра ищется и в ленте: допущенный диван, которого нет ни в одном наборе, всё равно годится на место снятого (владелец TG 8095)
