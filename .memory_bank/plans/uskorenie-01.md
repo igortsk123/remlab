@@ -4,7 +4,9 @@ tier: 2
 slug: uskorenie-01
 topic: Ускорение очереди тяжёлого — пачка проверок и пересчёты на Salad
 scope: tools/ops, прогоны /try на 94–138 листах
-status: in_progress
+status: partial
+pause_reason: "Ш1–Ш3 не двигались с 04.12; ускорение CI идёт отдельной задачей T-20261217-ci-uskorenie"
+resume_trigger: "очередь heavy-slot снова стоит за фоном или слово директора"
 owner_source: TG 4877, 4879 (04.12 08:49–08:52, «1 ок 2 ок»)
 created: 2026-12-04
 updated: 2026-12-04
