@@ -4033,32 +4033,36 @@ function troPaint(svg){ troOverlay(svg); const w=svg.parentNode; if(w)troPopup(w
   else if(i&&TRO.wall)i.textContent=troWallInfo();   // Р4: площади и отказ — в полосе над планом (на схеме подпись короткая, длинная обрезается краями)
   else if(i&&op)i.textContent=TRO.drag&&TRO.err&&TRE_TXT[TRO.err]?TRE_TXT[TRO.err][TR_EN()?1:0]:trKakEtazhi()?'':troInfo(op); }   // тянут за предел — вместо подписи подсказка (Р5); отпустили — она в строке ошибки
 // нажатие в режиме: ручка выбранного → тянуть; проём → выбрать (и сразу можно двигать); стена → «что поставить»; мимо — снять выбор
-// Щипок на телефоне не выбирает (T-20261218-shchipok-ne-vybor, p7): первый палец уже выбрал комнату/стену под собой, второй палец — это щипок;
-// выбор первого пальца откатывается, а пока пальцы на плане и ещё TPG_AFTER мс после — новые касания плана ничего не выбирают
-const TPG={ids:new Set(), snap:null, until:0, multi:false, t:0}, TPG_AFTER=350, TPG_KEYS=['sel','room','pick','wall','ask','err','popOff'];
-function troTouchDown(e){   // true — нажатие часть щипка, выбор не делаем
-  if(e.pointerType!=='touch')return false;
+// Щипок на телефоне не выбирает (T-20261218-shchipok-ne-vybor, p7): первый палец уже выбрал комнату/стену под собой (а у стены ещё и взял её в руку),
+// второй палец — щипок. Слушатель на документе (до щипка страницы и до troDown): выбор первого пальца откатывается, «взятая» им правка
+// (она началась менее TPG_YOUNG мс назад) отменяется; пока на плане есть пальцы и ещё TPG_AFTER мс после — касания плана ничего не выбирают
+const TPG={ids:new Set(), first:0, snap:null, until:0, multi:false, t:0, t0:0}, TPG_AFTER=350, TPG_YOUNG=500, TPG_KEYS=['sel','room','pick','wall','ask','err','popOff'];
+function troTouchTrack(e){
+  if(e.pointerType!=='touch'||e.__troSyn)return;
+  const sv=e.target&&e.target.closest&&e.target.closest('[data-tr-op-svg]'); if(!sv)return;
   const now=performance.now();
   if(TPG.ids.size&&now-TPG.t>8000)TPG.ids.clear();
   if(!TPG.ids.size&&now>TPG.until){TPG.multi=false; TPG.snap=null;}
   TPG.t=now;
-  if(!TPG.ids.size&&!TPG.multi)TPG.snap=Object.fromEntries(TPG_KEYS.map(k=>[k,TRO[k]]));   // состояние ДО выбора первого пальца
+  if(!TPG.ids.size&&!TPG.multi){TPG.snap=Object.fromEntries(TPG_KEYS.map(k=>[k,TRO[k]])); TPG.first=e.pointerId; TPG.t0=now;}   // состояние ДО выбора первого пальца
   TPG.ids.add(e.pointerId);
-  if(TPG.ids.size>=2&&!TPG.multi&&!TRO.drag){
-    TPG.multi=true;
-    const sn=TPG.snap, ch=sn&&TPG_KEYS.some(k=>TRO[k]!==sn[k]);
-    if(ch){TPG_KEYS.forEach(k=>{TRO[k]=sn[k];}); flatPlan();}
-  }
-  return TPG.multi;
+  if(TPG.ids.size<2||TPG.multi)return;
+  TPG.multi=true;
+  const young=now-TPG.t0<=TPG_YOUNG;
+  if(TRO.drag&&young){const ev=new PointerEvent('pointercancel',{pointerId:TPG.first,pointerType:'touch'}); ev.__troSyn=1; sv.dispatchEvent(ev);}   // ручка/стена, взятые первым пальцем, отпускаются без сдвига
+  const sn=TPG.snap;
+  if(!TRO.drag&&sn&&TPG_KEYS.some(k=>TRO[k]!==sn[k])){TPG_KEYS.forEach(k=>{TRO[k]=sn[k];}); flatPlan();}
 }
+const troTouchBlock=e=>e.pointerType==='touch'&&TPG.multi;   // касание — часть щипка (или сразу после него): ничего не выбираем
 function troTouchUp(e){
-  if(e.pointerType!=='touch')return;
+  if(e.pointerType!=='touch'||e.__troSyn)return;
   TPG.ids.delete(e.pointerId);
   if(!TPG.ids.size&&TPG.multi)TPG.until=performance.now()+TPG_AFTER;
 }
+document.addEventListener('pointerdown',troTouchTrack,true);
 document.addEventListener('pointerup',troTouchUp,true); document.addEventListener('pointercancel',troTouchUp,true);
 function troDown(svg,e){
-  if(troTouchDown(e))return;   // касание — часть щипка: ничего не выбираем
+  if(troTouchBlock(e))return;   // касание — часть щипка: ничего не выбираем
   if(TRO.busy)return;
   TRO.popOff=troPopKey();   // нажал на план — плашка у выбранного исчезает
   const m=svg.getScreenCTM(); if(!m)return;
@@ -18811,7 +18815,7 @@ html.pg-fs-lock,html.pg-fs-lock body{overflow:hidden}
       if(FSP.size===2&&FSd>0&&!TRO.drag){ var a=Array.from(FSP.values()), d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y), mx=(a[0].x+a[1].x)/2, my=(a[0].y+a[1].y)/2;
         var vb=FS.vb||FS.base; vb=pgPan(vb,(e.clientX-ox)/2,(e.clientY-oy)/2,r.w,r.h); FS.vb=vb; fsZoom(d/FSd,mx,my); FSd=d; }
     },true);
-    var up=function(e){ FSP.delete(e.pointerId); if(FSP.size<2)FSd=0; if(e.pointerType==='mouse')FSpan=null; };
+    var up=function(e){ if(e.__troSyn)return; FSP.delete(e.pointerId); if(FSP.size<2)FSd=0; if(e.pointerType==='mouse')FSpan=null; };
     document.addEventListener('pointerup',up,true); document.addEventListener('pointercancel',up,true);
     document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&FS.on&&!TRO.add&&!TRO.ask&&!TRO.sel&&!TRO.wall&&!document.querySelector('#pgZoom,#trSrcZoom,#areaEd,.tr-ed')){ e.preventDefault(); fsClose(); } },true);
     void w0;
