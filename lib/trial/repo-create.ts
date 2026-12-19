@@ -37,7 +37,7 @@ export async function admissionPrecheck(env = process.env, own = false): Promise
 
 /** `editKeyHash` — sha256 ключа правки агента (`lib/trial/edit-key.ts`); сам ключ в базу не попадает. */
 export async function commitUpload(
-  staged: Staged, id: string, dir: string, env = process.env, editKeyHash: string | null = null, own = false,
+  staged: Staged, id: string, dir: string, env = process.env, editKeyHash: string | null = null, own = false, byMachine = false,
 ): Promise<Admission> {
   const finalPath = path.join(dir, inputName(id, staged.mime));
   let renamed = false;
@@ -49,7 +49,7 @@ export async function commitUpload(
       if (v !== "ok") return v;
       await tx.insert(trialJobs).values({
         id, inputHash: staged.inputHash, inputPath: path.basename(finalPath), inputMime: staged.mime, inputBytes: staged.bytes,
-        listingText: staged.listing, consentVersion: POLICY_VERSION, editKeyHash,
+        listingText: staged.listing, consentVersion: POLICY_VERSION, editKeyHash, byMachine,
       });
       await fs.rename(staged.partPath, finalPath);
       renamed = true;

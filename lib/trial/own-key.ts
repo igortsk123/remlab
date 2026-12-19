@@ -32,6 +32,11 @@ function ownByIp(headers: Headers, env: NodeJS.ProcessEnv): boolean {
   return ip !== "local" && list.includes(ip);
 }
 
+/** true — запрос поставила наша машина по ключу (сотня, замерщик, тесты); человек из браузера, даже владелец по адресу, — false. */
+export function isMachineByKey(headers: Headers, env = process.env): boolean {
+  return ownByKey(headers, env);
+}
+
 /** true — запрос с нашей машины: верный ключ в заголовке или адрес из `TRIAL_OWN_IPS`. */
 export function isOwnMachine(headers: Headers, env = process.env): boolean {
   return ownByKey(headers, env) || ownByIp(headers, env);

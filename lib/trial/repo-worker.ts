@@ -33,7 +33,7 @@ export async function exhaustExpired(): Promise<number> {
 type ClaimRow = {
   id: string; kind: string; attempt: number; lease_token: string; lease_until: string; input_mime: string;
   input_bytes: number; input_hash: string | null; listing_text: string | null; budget_usd: string;
-  komnaty_state: string | null; komnaty_pravki: unknown;
+  komnaty_state: string | null; komnaty_pravki: unknown; by_machine: boolean;
 };
 
 /** С1 (Э2): после «Далее» — `go` и журнал правок человека; иначе null (задание с `wait` claim не отдаёт — `claimable`). */
@@ -56,11 +56,11 @@ export async function claim(workerId: string): Promise<TrialClaimedS1 | null> {
       heartbeat_at = now(), started_at = coalesce(j.started_at, now())
     where j.id = (select id from trial_jobs t where ${claimable(sql.raw("t"))} order by created_at, id for update skip locked limit 1)
     returning j.id, j.kind, j.attempt, j.lease_token, ${iso(sql`j.lease_until`)} as lease_until, j.input_mime, j.input_bytes,
-      j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki`);
+      j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki, j.by_machine`);
   if (!r) return null;
   return {
     id: r.id, kind: r.kind, attempt: r.attempt, leaseToken: r.lease_token, leaseUntil: r.lease_until, inputMime: r.input_mime,
-    inputBytes: r.input_bytes, inputHash: r.input_hash, listingText: r.listing_text, budgetUsd: Number(r.budget_usd), komnaty: komnatyOf(r),
+    inputBytes: r.input_bytes, inputHash: r.input_hash, listingText: r.listing_text, budgetUsd: Number(r.budget_usd), byMachine: r.by_machine === true, komnaty: komnatyOf(r),
   };
 }
 

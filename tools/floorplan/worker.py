@@ -419,6 +419,7 @@ class Worker:
         self.numbers_seen: tuple = (0.0, None)      # счётчик лимита лучшей учётки: (когда, числа | исключение)
         self.room_seen: tuple = (0.0, None)          # запас учёток в чтениях: (когда, число)
         self.foto_net_seen: set = set()              # задания, по которым уже записано «автофото не заказано» (одна строка на тур)
+        self.postavil: dict = {}                     # задание → поставила ли его наша машина (`byMachine` из claim); нет записи — не знаем, фото не заказываем
 
     @property
     def child(self) -> 'subprocess.Popen | None':
@@ -871,6 +872,11 @@ class Worker:
                 sys.path.append(ef)
             import render_foto
             r = render_foto.rules()
+            kto = self.postavil.get(jid)
+            if kto is not False:                      # автофото — только у заданий человека (владелец 19.12, TG 8095): сотня, замерщик, тесты — по ключу; не знаем кто — не заказываем
+                self.foto_ne_zakazano(jid, 'задание поставила наша машина (сотня, замерщик, тесты), автофото — только у заданий человека' if kto
+                                      else 'не известно, кто поставил задание (в claim нет byMachine), автофото — только у заданий человека')
+                return 0
             if not int(r['posle_rasstanovki']):
                 self.foto_ne_zakazano(jid, 'posle_rasstanovki=0 в rules/render-foto.json')
                 return 0
@@ -881,6 +887,12 @@ class Worker:
         except Exception as e:  # noqa: BLE001
             log(f'{jid}: фото комнат после расстановки ({tag}) — заказ не ушёл ({e!r})')
             return 0
+
+    def zapomnit_postavil(self, jid: str, claim: dict) -> None:
+        """Из claim (задание или пересборка): `byMachine` — поставила наша машина по ключу. Нет поля (старый сервер) — запись не делаем: `tour_foto` не заказывает."""
+        if isinstance(claim.get('byMachine'), bool):
+            with self.lock:
+                self.postavil[jid] = claim['byMachine']
 
     def foto_ne_zakazano(self, jid: str, why: str) -> None:
         """Автофото после расстановки пропущено выключателем — одна строка на тур (18.12: при `TRIAL_TOUR_WARM=0` 92 тура прошли без единой строки, пропуск не был виден)."""
@@ -906,6 +918,7 @@ class Worker:
             log(f'claim: странное задание {jid[:40]!r} {mime!r}')
             self.fail(lease, self.cfg.base, 'internal', False, 'bad job id or mime')
             return
+        self.zapomnit_postavil(jid, job)
         phase, prior = self.phase_of(job)
         wd = prior or self.cfg.base / jid / f'a{lease["attempt"]}-{time.strftime("%H%M%S")}'
         wd.mkdir(parents=True, exist_ok=True)
@@ -1217,6 +1230,7 @@ class Worker:
     def process_rebuild(self, rb: dict) -> None:
         """Пересборка от claim: аренда своя (id пересборки), результат стен — из Postgres (в ответе claim), итог — одна версия
         (`conveyor.Rebuild`). Потеря аренды — процессы стадий снимаются (`run_child` по `hb.lost`), ничего не публикуется."""
+        self.zapomnit_postavil(str(rb.get('jobId', '')), rb)
         if rb.get('kind') == 'oblast':               # «Поправить рамкой» (Z44 К5в): свой путь, claim отдаёт только при `TRIAL_DORABOTKA=1`
             return self.process_oblast(rb)
         rid, jid = str(rb.get('id', '')), str(rb.get('jobId', ''))

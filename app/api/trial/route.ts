@@ -4,7 +4,7 @@ import { randomJobId } from "@/lib/token";
 import { trialDir } from "@/lib/trial/config";
 import { newEditKey } from "@/lib/trial/edit-key";
 import { fail, trialJson } from "@/lib/trial/http";
-import { isOwnMachine } from "@/lib/trial/own-key";
+import { isMachineByKey, isOwnMachine } from "@/lib/trial/own-key";
 import { admissionPrecheck, commitUpload, type Admission } from "@/lib/trial/repo-create";
 import { receiveUpload } from "@/lib/trial/upload";
 
@@ -34,7 +34,7 @@ export async function POST(req: Request): Promise<Response> {
   const edit = newEditKey();
   let verdict: Admission;
   try {
-    verdict = await commitUpload(up, id, dir, process.env, edit.hash, own);
+    verdict = await commitUpload(up, id, dir, process.env, edit.hash, own, isMachineByKey(req.headers));
   } catch {
     return fail(500, "internal");
   }

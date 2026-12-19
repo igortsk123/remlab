@@ -123,11 +123,11 @@ export async function claimRebuild(workerId: string, skills: RebuildSkills = fal
   if (fonEdits) {
     await db().execute(sql`update trial_rebuilds set progress = coalesce(progress, '{}'::jsonb) || jsonb_build_object('edits_sig', ${editsSig(fonEdits)}::text) where id = ${r.id}`);
   }
-  const [j] = await rows<{ result: unknown; released_rooms: unknown; input_mime: string; listing_text: string | null }>(sql`select result,
-    released_rooms, input_mime, listing_text from trial_jobs where id = ${r.job_id}`);
+  const [j] = await rows<{ result: unknown; released_rooms: unknown; input_mime: string; listing_text: string | null; by_machine: boolean }>(sql`select result,
+    released_rooms, input_mime, listing_text, by_machine from trial_jobs where id = ${r.job_id}`);
   return {
     id: r.id, jobId: r.job_id, attempt: r.attempt, leaseToken: r.lease_token, leaseUntil: r.lease_until,
-    rooms: union(j?.released_rooms, r.rooms), baseVersion: r.base_version, result: j ? jsonOf(j.result) : null, kind: r.kind,
+    rooms: union(j?.released_rooms, r.rooms), baseVersion: r.base_version, result: j ? jsonOf(j.result) : null, byMachine: j?.by_machine === true, kind: r.kind,
     ...(r.kind === "listing" ? { listingText: r.listing_text ?? "", inputMime: j?.input_mime ?? "",
       ...(r.source === "person" ? { listingSource: "person" as const } : {}) } : {}),
     ...(r.kind === "reparse" ? { listingText: j?.listing_text ?? "", inputMime: j?.input_mime ?? "",

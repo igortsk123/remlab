@@ -124,6 +124,7 @@ _S_PREDMETAMI = {'apartment_rooms': [{'id': 'living'}, {'id': 'bedroom-1'}],
 def test_rasstavil_zakaz_kadrov_est_vo_vseh_vetkah(prod, mk, tur, monkeypatch):
     """Владелец 18.12 (TG 7276/7281): расстановка принята → заказ фото комнат ушёл САМ, одной общей функцией; −контроли: без предметов, правило 0, крючки выкл."""
     w = mk(reader='etazhi', furnish=False)
+    w.postavil.update({JID: False, 'other-job': False, 'job-enabled0': False})      # задания человека (byMachine=false)
     data = json.dumps(_S_PREDMETAMI).encode()
     assert w.tour_foto(JID, data, 'v2') == 1 and tur == [('begin', JID), ('publish', 'etazhi')]      # комнат с предметами 1 (спальня пуста)
     tur.clear()
@@ -144,6 +145,7 @@ def test_foto_ne_zakazano_stroka_raz_na_tur(prod, mk, tur, monkeypatch, capsys):
     """18.12: при выключенном автофото 92 тура прошли без единой строки. Теперь пропуск — одна строка «автофото не заказано: причина» на тур; −контроль: заказ ушёл — строки нет."""
     import render_foto
     w = mk(reader='etazhi', furnish=False)
+    w.postavil.update({JID: False, 'other-job': False, 'job-enabled0': False})      # задания человека (byMachine=false)
     data = json.dumps(_S_PREDMETAMI).encode()
     assert w.tour_foto(JID, data, 'v2') == 1
     assert 'автофото не заказано' not in capsys.readouterr().out                    # заказ ушёл — пропуска нет
@@ -171,6 +173,48 @@ def test_foto_ne_zakazano_krjuchki_vykl(prod, mk, monkeypatch, capsys):
     assert w.tour_foto(JID, data, 'v1') == 0 and w.tour_foto(JID, data, 'v2') == 0
     stroki = [x for x in capsys.readouterr().out.splitlines() if 'автофото не заказано' in x]
     assert len(stroki) == 1 and stroki[0].endswith(f'{JID}: автофото не заказано: TRIAL_TOUR_WARM≠1 у службы воркера (крючки фото тура выключены)')
+
+
+def test_avtofoto_tolko_u_zadanij_cheloveka(prod, mk, tur, capsys):
+    """Владелец TG 8095 (❓152): автофото ВКЛЮЧЕНО, но только у заданий, запущенных человеком; сотня, замерщик, тесты (ключ нашей машины) — без фото.
+    Человек (`byMachine=false`) → заказ ушёл; наша машина (`true`) и «не знаем» (нет поля в claim — старый сервер) → заказа нет, в журнале причина, машина не будится."""
+    w = mk(reader='etazhi', furnish=False)
+    data = json.dumps(_S_PREDMETAMI).encode()
+    w.postavil.update({'job-human': False, 'job-sotnya': True})
+    assert w.tour_foto('job-human', data, 'v2') == 1 and tur == [('begin', 'job-human'), ('publish', 'etazhi')]
+    tur.clear()
+    assert w.tour_foto('job-sotnya', data, 'v2') == 0 and w.tour_foto('job-sotnya', data, 'v3') == 0 and tur == []
+    assert w.tour_foto('job-neznau', data, 'v2') == 0 and tur == []
+    out = [x.split(' ', 2)[2] for x in capsys.readouterr().out.splitlines() if 'автофото не заказано' in x]
+    assert out == ['job-sotnya: автофото не заказано: задание поставила наша машина (сотня, замерщик, тесты), автофото — только у заданий человека',
+                   'job-neznau: автофото не заказано: не известно, кто поставил задание (в claim нет byMachine), автофото — только у заданий человека']
+
+
+def test_claim_zapominaet_kto_postavil_zadanie(prod, mk):
+    """`byMachine` из claim задания и пересборки доходит до `Worker.postavil`; без поля — записи нет (фото не заказывается)."""
+    prod.add_job(byMachine=True)
+    w = mk(reader='etazhi', furnish=False)
+    w.loop(max_iter=1)
+    assert w.postavil == {JID: True}
+    w2 = mk(reader='etazhi', furnish=False)
+    w2.zapomnit_postavil('jb', {'byMachine': False})
+    w2.zapomnit_postavil('jc', {})
+    w2.zapomnit_postavil('jd', {'byMachine': 'false'})
+    assert w2.postavil == {'jb': False}
+
+
+def test_pereborka_cheloveka_i_mashiny_do_tour_foto(prod, mk, tur, monkeypatch):
+    """Сквозь настоящий claim пересборки: подтверждение мебели у задания человека — заказ кадров уходит, у задания нашей машины — нет."""
+    import render_foto
+    zakazy = []
+    monkeypatch.setattr(render_foto, 'zakaz_kadrov', lambda jid, *a, **k: zakazy.append(jid) or 1)
+    _edit_rebuild(prod, [], confirm=True, byMachine=False)
+    mk(reader='etazhi', furnish=False).loop(max_iter=1)
+    assert zakazy and set(zakazy) == {JID}, zakazy             # человек: заказ ушёл
+    zakazy.clear()
+    _edit_rebuild(prod, [], confirm=True, byMachine=True, leaseToken='S' * 32)
+    mk(reader='etazhi', furnish=False).loop(max_iter=1)
+    assert zakazy == []                                         # наша машина: версия с мебелью принята, заказа нет
 
 
 def test_etazhi_edit_posle_versii_s_mebelyu_zovet_tour_foto(prod, mk, monkeypatch):

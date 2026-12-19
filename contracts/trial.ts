@@ -617,6 +617,8 @@ export type TrialRebuildFailIn = z.infer<typeof trialRebuildFailIn>;
 export type TrialRebuildClaimed = {
   id: string; jobId: string; attempt: number; leaseToken: string; leaseUntil: string; rooms: string[]; baseVersion: number;
   result: unknown;
+  /** Кем поставлено само задание (`trial_jobs.by_machine`): true — наша машина по ключу, false — человек; автофото воркер заказывает только у человека. */
+  byMachine: boolean;
   /** `listing` — пересборка по тексту агента: `listingText` — его текст (только воркеру), `baseVersion` — версия данных на момент claim. */
   kind: "furnish" | "listing" | "edit" | "reparse" | "oblast"; listingText?: string; inputMime?: string;
   /** `oblast` (Z44 К10): номер правки, рамки и версия, поверх которой правим; `baseVersion` не подменяется текущей — она та, что показана человеку. */
@@ -653,6 +655,8 @@ export type TrialFailIn = z.infer<typeof trialFailIn>;
 export type TrialClaimed = {
   id: string; kind: string; attempt: number; leaseToken: string; leaseUntil: string;
   inputMime: string; inputBytes: number; inputHash: string | null; listingText: string | null; budgetUsd: number;
+  /** true — задание поставила наша машина по ключу (сотня, замерщик, тесты); false — человек. Воркер заказывает автофото только у человека. */
+  byMachine: boolean;
 };
 
 // ── Отметка владельца к заданию (T-try-etazhi-1): «можно строить» / «нужна правка» + комментарий; только по ссылке владельца (`lib/trial/owner-key.ts`) ──

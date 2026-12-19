@@ -655,6 +655,8 @@ export const trialJobs = pgTable(
     bundleHash: text("bundle_hash"),
     // «Обустроить» (`db/init/024-trial-rebuilds.sql`): sha256 ключа правки агента и накопленные комнаты, снятые с проверки размера
     editKeyHash: text("edit_key_hash"),
+    // кем поставлено (`db/init/063-trial-by-machine.sql`): true — наша машина по ключу, false — человек
+    byMachine: boolean("by_machine").notNull().default(false),
     releasedRooms: jsonb("released_rooms").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp("started_at", { withTimezone: true }),

@@ -123,6 +123,26 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
     expect(got.every((j) => j!.attempt === 1 && j!.leaseToken.length >= 30)).toBe(true);
   });
 
+  it("кто поставил задание: byMachine пишется при загрузке и отдаётся воркеру в claim (автофото — только у человека, TG 8095)", async () => {
+    process.env.TRIAL_QUEUE_MAX = "50";
+    const put = async (byMachine?: boolean) => {
+      const id = L.token.randomToken();
+      const partPath = path.join(DIR, `${id}.part`);
+      await fs.writeFile(partPath, png(100));
+      await L.create.commitUpload({ partPath, mime: "image/png", bytes: 100, inputHash: "h".repeat(64), listing: "L 4.0 x 3.0" }, id, DIR, process.env, null, false, byMachine);
+      return id;
+    };
+    const human = await put();                  // по умолчанию — человек
+    const machine = await put(true);
+    expect((await row(human)).by_machine).toBe(false);
+    expect((await row(machine)).by_machine).toBe(true);
+    const first = await L.repo.claim("w1");
+    const second = await L.repo.claim("w2");
+    const byId = new Map([first, second].map((j) => [j!.id, j!.byMachine]));
+    expect(byId.get(human)).toBe(false);
+    expect(byId.get(machine)).toBe(true);
+  });
+
   it("один claim переводит в running ровно одно задание — и при плане Nested Loop со статистикой одной строки (T-20261109-37)", async () => {
     process.env.TRIAL_QUEUE_MAX = "50";
     const ids: string[] = [];
