@@ -8,6 +8,7 @@
 import { chromium } from "@playwright/test";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { bezObolochki } from "./lib/tour-url.mjs";
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ""; };
@@ -58,7 +59,7 @@ async function pass(name) {
   const p = await ctx.newPage();
   const log = [], reqs = [], t0 = Date.now();
   p.on("request", (r) => { const u = r.url(); if (/\.(jpe?g|webp|png|glb)(\?|$)|demo-data\.json/.test(u)) reqs.push([Date.now() - t0, r.resourceType(), u.slice(0, 140)]); });
-  await p.goto(URL0, { waitUntil: "commit", timeout: 120000 });
+  await p.goto(bezObolochki(URL0), { waitUntil: "commit", timeout: 120000 });
   let last = "", mi = 0, firstImg = null, planSeen = false;
   while (Date.now() - t0 < 9000) {
     const dt = Date.now() - t0;
