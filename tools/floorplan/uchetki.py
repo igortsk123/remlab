@@ -56,8 +56,88 @@ OTVET_NET_UCHETKI = 'usage limit: нет доступной учётки'
 OTVET_NET_ZAPASA = 'usage limit: ни у одной учётки нет запаса'
 
 
+VHOD_TTL_S_DEFAULT = 1800                            # сколько учётку с просроченным входом не берём (правила `vhod_prosrochen_min`); вход чинит человек — пока не починил, зря не звоним
+VHOD_TREVOGA_RAZ_S = 3600                            # тревога директору об одной учётке — не чаще раза в час
+VHOD_SKIP = 'вход просрочен'
+
+
 class NoAccount(Exception):
     """Ни одна учётка не ответила / нет включённых: причина — в тексте."""
+
+
+# ── просроченный вход учётки (владелец TG 8103) ──────────────────────────────────────────────────────────────
+
+def vhod_file() -> str:
+    return os.path.join(os.path.dirname(os.path.expanduser(os.environ.get('UCHETKI_LOG') or LOG_DEFAULT)), 'vhod-prosrochen.json')
+
+
+def vhod_read() -> dict:
+    try:
+        with open(vhod_file(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def vhod_write(d: dict) -> None:
+    path = vhod_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(path + '.tmp', path)
+    except OSError as e:
+        sys.stderr.write('uchetki: пометка входа не записана: %s\n' % e)
+
+
+def vhod_ttl(rules: dict) -> float:
+    try:
+        return float(rules.get('vhod_prosrochen_min', VHOD_TTL_S_DEFAULT / 60)) * 60
+    except (TypeError, ValueError):
+        return float(VHOD_TTL_S_DEFAULT)
+
+
+def vhod_marked(rules: dict, now: float) -> dict:
+    """{имя учётки: когда помечена} — у кого вход просрочен и пометка ещё действует."""
+    ttl = vhod_ttl(rules)
+    return {k: v['t'] for k, v in vhod_read().items() if isinstance(v, dict) and now - float(v.get('t') or 0) < ttl}
+
+
+def vhod_clear(name: str) -> None:
+    d = vhod_read()
+    if name in d:
+        del d[name]
+        vhod_write(d)
+
+
+def vhod_alarm(line: str) -> None:
+    """Строка директору: в журнал тревог и (без ожидания) в его окно через `tools/direktor/stroka.py`. Выключается `TRIAL_TREVOGA_OKNO=0`. Ничего не бросает."""
+    try:
+        import try_etazhi
+        f = try_etazhi.trevoga_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, 'a', encoding='utf-8') as fh:
+            fh.write(line + '\n')
+        if os.environ.get('TRIAL_TREVOGA_OKNO') == '0':
+            return
+        stroka = os.path.join(os.path.dirname(HERE), 'direktor', 'stroka.py')
+        subprocess.Popen([sys.executable, stroka, '--shapka', '[учётки] ', line], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception as e:  # noqa: BLE001 — тревога добавка, вызов не роняем
+        sys.stderr.write('uchetki: тревога о входе не ушла: %s\n' % type(e).__name__)
+
+
+def vhod_mark(name: str, rules: dict, now: float | None = None) -> bool:
+    """Пометить учётку «вход просрочен» и, если директору о ней ещё не писали за час, отправить «учётка X: вход просрочен». → была ли отправлена тревога."""
+    now = time.time() if now is None else now
+    d = vhod_read()
+    old = d.get(name) if isinstance(d.get(name), dict) else {}
+    trevoga = now - float(old.get('trevoga') or 0) >= VHOD_TREVOGA_RAZ_S
+    d[name] = {'t': now, 'trevoga': now if trevoga else old.get('trevoga')}
+    vhod_write(d)
+    if trevoga:
+        vhod_alarm('[%s UTC] учётка %s: вход просрочен — нужен новый вход (claude /login на её машине); пока берём остальные учётки' % (time.strftime('%Y-%m-%d %H:%M', time.gmtime(now)), name))
+    return trevoga
 
 
 def hvost(s) -> str:
@@ -213,6 +293,10 @@ def pick(rules: dict | None = None, env=None, run=subprocess.run, now: float | N
     if not states:
         raise NoAccount('в файле правил нет включённых учёток')
     order, skipped = decide(states, th, now)
+    for name, t in vhod_marked(rules, now).items():     # вход просрочен — не берём, пока пометка действует (иначе каждый вызов начинался бы с заведомой неудачи)
+        if name in order:
+            order.remove(name)
+            skipped[name] = '%s (с %s UTC)' % (VHOD_SKIP, time.strftime('%H:%M', time.gmtime(t)))
     blocked = not order
     best = blocked_best(states, th) if blocked else next(s for s in states if s['name'] == order[0])
     return {'order': order, 'best': best, 'skipped': skipped, 'zapasy': zapasy(states), 'states': states, 'blocked': blocked}
@@ -272,8 +356,11 @@ def _die_with_parent():
 
 
 def attempt_kind(acct: dict, p, oa) -> str:
-    """Итог одной попытки: 'ok' | 'limit' (лимит подписки — идём дальше) | 'transport' (ssh не дошёл — идём дальше) | 'fail' (прочий сбой — отдаём потребителю как есть)."""
+    """Итог одной попытки: 'ok' | 'vhod' (вход учётки просрочен — помечаем, идём дальше) | 'limit' (лимит подписки — идём дальше) | 'transport' (ssh не дошёл — идём дальше)
+    | 'fail' (прочий сбой — отдаём потребителю как есть)."""
     parsed = oa.parse_stream(p.stdout)
+    if oa.vhod_prosrochen(parsed, p.stderr):
+        return 'vhod'
     if oa.limit_hit(parsed):
         return 'limit'
     if not parsed['result'] and oa.LIMIT_RX.search(p.stderr or ''):
@@ -342,9 +429,19 @@ def run_claude(args: list[str], data: str | None, rules: dict | None = None, env
         p, vzyata = q, name
         kind = attempt_kind(a, p, oa)
         tries.append(dict({'uchetka': name, 'itog': kind, 'rc': p.returncode}, **({'ne_zapuskalas': mimo, 'oshibka': why} if mimo else {})))
+        if kind == 'vhod':                             # вход просрочен: пометка до конца действия, тревога директору, сразу следующая учётка
+            tries[-1]['trevoga'] = vhod_mark(name, rules, now)
+        elif kind == 'ok':
+            vhod_clear(name)
         if kind in ('ok', 'fail'):
             break
     rec.update(выбрана=vzyata, попытки=tries)
+    if tries and tries[-1]['itog'] == 'vhod':          # дошли до конца списка, и последняя тоже с просроченным входом: понятный отказ (как «учётки нет» — /try пойдёт на шлюз Vercel)
+        why = 'вход просрочен у учёток: %s (нужен новый вход)' % ', '.join(t['uchetka'] for t in tries if t['itog'] == 'vhod')
+        rec['ошибка'] = why
+        journal(rec)
+        ev = {'type': 'uchetka', 'uchetka': None, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
+        return 1, json.dumps({'type': 'result', 'is_error': True, 'result': OTVET_NET_UCHETKI + ' — ' + why}, ensure_ascii=False) + '\n' + json.dumps(ev, ensure_ascii=False) + '\n', why
     ev = {'type': 'uchetka', 'uchetka': vzyata, 'zapasy': r['zapasy'], 'propushcheny': r['skipped'], 'popytki': tries}
     if p is None:                                      # не запустилась нигде: отказ с причиной (без слов про лимит — это не он)
         why = ne_zapustilas(tries)

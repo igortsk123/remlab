@@ -193,6 +193,21 @@ def uchetka_fields(parsed):
     return {'учётка': u.get('uchetka'), 'запасы_учёток': u.get('zapasy'), 'учётки_пропущены': u.get('propushcheny'), 'учётки_попытки': u.get('popytki')}
 
 
+# Вход учётки просрочен (не лимит): ответ claude «this login reached its time limit» / «Failed to authenticate» / «Please run /login». Нужен новый вход руками — повтор на той же учётке бесполезен.
+VHOD_RX = re.compile(r'(login reached its time limit|failed to authenticate|please run /login|oauth token has expired)', re.I)
+
+
+def vhod_prosrochen(parsed, stderr=''):
+    """Текст про просроченный вход учётки (ошибка результата или stderr при оборванной программе) или None."""
+    res = (parsed or {}).get('result') or {}
+    txt = str(res.get('result') or '') if (not res or res.get('is_error')) else ''
+    for s in (txt, stderr if not res else ''):
+        m = VHOD_RX.search(s or '')
+        if m:
+            return (s or '').strip()[:200]
+    return None
+
+
 def limit_hit(parsed):
     """Признак лимита подписки: статус события лимита не allowed*, либо ошибка результата с текстом про лимит."""
     r = parsed.get('rate') or {}
@@ -450,6 +465,10 @@ def one(cid, key, prompt, img):
                     _stop(hit)
                     raise AgentStop('лимит подписки: ' + hit)
                 res = parsed['result']
+                vh = vhod_prosrochen(parsed, p.stderr)
+                if vh:                                    # вход учётки просрочен: каждый следующий вызов упадёт так же — стоп пачки с понятной причиной, не отказ листа
+                    _stop('вход учётки просрочен: ' + vh)
+                    raise AgentStop('вход учётки просрочен (нужен новый вход): ' + vh)
                 if not res and LIMIT_RX.search(p.stderr or ''):   # программа оборвалась с текстом про лимит на stderr
                     _stop('stderr про лимит: ' + (p.stderr or '')[:200])
                     raise AgentStop('лимит подписки (stderr): ' + (p.stderr or '')[:200])

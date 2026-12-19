@@ -70,6 +70,8 @@ def limit_event_out():
 @pytest.fixture(autouse=True)
 def jr(tmp_path, monkeypatch):
     monkeypatch.setenv('UCHETKI_LOG', str(tmp_path / 'zhurnal.jsonl'))
+    monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'trevogi.log'))     # тревога о входе — в файл, окно директора не трогаем
+    monkeypatch.setenv('TRIAL_TREVOGA_OKNO', '0')
     for k in ('UCHETKI_FIVE_MAX', 'UCHETKI_WEEK_MAX', 'UCHETKI_RULES'):
         monkeypatch.delenv(k, raising=False)
     return tmp_path / 'zhurnal.jsonl'
@@ -224,6 +226,72 @@ def test_no_stock_anywhere_is_explicit_limit_result_without_calling_model():
     parsed = AG.parse_stream(out)
     assert 'ни у одной учётки нет запаса' in parsed['result']['result'] and AG.limit_hit(parsed)
     assert parsed['uchetka']['uchetka'] is None
+
+
+# ── просроченный вход учётки (владелец TG 8103) ─────────────────────────────────────────────────────
+
+def vhod_out(text='Your login reached its time limit. Please run /login'):
+    return SimpleNamespace(returncode=1, stderr='', stdout=json.dumps({'type': 'result', 'is_error': True, 'result': text}) + '\n')
+
+
+NUMS3 = {n: (1, FUT, 1, FUT2) for n in 'abc'}
+
+
+def test_expired_login_marks_account_alarms_director_and_goes_to_next(jr, tmp_path):
+    f = Fake(NUMS3, {'a': vhod_out, 'b': lambda: ok_out('ОТВЕТ-B'), 'c': ok_out})
+    rc, out, _ = U.run_claude(['-p'], 'ВХОД', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b'] and 'ОТВЕТ-B' in out                # не упало заданием: b ответила
+    ev = json.loads(out.strip().splitlines()[-1])
+    assert [t['itog'] for t in ev['popytki']] == ['vhod', 'ok'] and ev['popytki'][0]['trevoga'] is True
+    assert 'a' in U.vhod_marked(rules(), NOW + 1) and 'b' not in U.vhod_marked(rules(), NOW + 1)
+    assert 'учётка a: вход просрочен' in (tmp_path / 'trevogi.log').read_text(encoding='utf-8')   # строка директору
+    assert '"vhod"' in jr.read_text(encoding='utf-8')                                             # и строка журнала выбора
+
+
+def test_failed_to_authenticate_on_stderr_is_expired_login_too():
+    dead = SimpleNamespace(returncode=1, stdout='', stderr='Error: Failed to authenticate. API Error: 401')
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': dead, 'b': ok_out})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert rc == 0 and [c[0] for c in f.calls] == ['a', 'b'] and 'a' in U.vhod_marked(rules(), NOW + 1)
+
+
+def test_marked_account_is_skipped_until_ttl_then_tried_again_and_cleared_on_success(tmp_path):
+    f = Fake(NUMS3, {'a': vhod_out, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW)
+    f2 = Fake(NUMS3, {'a': ok_out, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f2, now=NOW + 60)
+    assert [c[0] for c in f2.calls] == ['b']                                                      # a помечена — вызов с неё не начинается
+    assert U.pick(rules(('a', 'b', 'c')), env={}, run=Fake(NUMS3), now=NOW + 60)['skipped']['a'].startswith('вход просрочен')
+    f3 = Fake(NUMS3, {'a': ok_out, 'b': ok_out, 'c': ok_out})
+    U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f3, now=NOW + 3600)            # срок вышел
+    assert [c[0] for c in f3.calls] == ['a'] and U.vhod_marked(rules(), NOW + 3601) == {}         # a ответила — пометка снята
+
+
+def test_alarm_not_repeated_within_hour_for_same_account(tmp_path):
+    for dt in (0, 1900, 3800):                                                                    # пометка истекает через 30 мин, тревога — раз в час
+        f = Fake(NUMS3, {'a': vhod_out, 'b': ok_out, 'c': ok_out})
+        U.run_claude(['-p'], 'x', rules(('a', 'b', 'c')), env={}, run=f, now=NOW + dt)
+    lines = (tmp_path / 'trevogi.log').read_text(encoding='utf-8').splitlines()
+    assert len(lines) == 2 and all('учётка a: вход просрочен' in s for s in lines)               # в 0 и в 3800, но не в 1900
+
+
+def test_all_logins_expired_is_clear_refusal_not_crash(tmp_path):
+    f = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {'a': vhod_out, 'b': lambda: vhod_out('Failed to authenticate')})
+    rc, out, err = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f, now=NOW)
+    assert rc == 1 and [c[0] for c in f.calls] == ['a', 'b']
+    why = U.otvet_net_uchetki(out)                                                                # тот же признак «учётки нет»: /try уйдёт на шлюз
+    assert why and 'вход просрочен у учёток: a, b' in why and 'нужен новый вход' in why
+    assert len((tmp_path / 'trevogi.log').read_text(encoding='utf-8').splitlines()) == 2          # по строке на каждую учётку
+    f2 = Fake({n: (1, FUT, 1, FUT2) for n in 'ab'}, {})
+    rc, out, _ = U.run_claude(['-p'], 'x', rules(('a', 'b')), env={}, run=f2, now=NOW + 5)       # следующий вызов — без звонков на мёртвые учётки
+    assert rc == 1 and f2.calls == [] and 'вход просрочен' in out
+
+
+def test_agent_parses_expired_login_text():
+    assert AG.vhod_prosrochen(AG.parse_stream(vhod_out().stdout))
+    assert AG.vhod_prosrochen(AG.parse_stream(''), 'Failed to authenticate')
+    assert not AG.vhod_prosrochen(AG.parse_stream(ok_out('Failed to authenticate — так называется ошибка').stdout))   # обычный ответ не трогаем
+    assert not AG.vhod_prosrochen(AG.parse_stream(limit_event_out().stdout))
 
 
 def test_remote_command_clean_env_empty_cwd_and_quoting():

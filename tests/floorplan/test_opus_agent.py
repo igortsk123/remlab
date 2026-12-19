@@ -52,6 +52,8 @@ if mode in ('dva-zahoda', 'dlinno-celo'):          # как настоящие �
         res['result'] = '1\\", "wall": "w34"},\\n {"id": "d6"}]}\\n'
 if mode == 'limit-text':
     res.update(is_error=True, result='You have hit your usage limit. It will reset at 5pm')
+if mode == 'login-expired':
+    res.update(is_error=True, result='Your login reached its time limit. Please run /login')
 print(json.dumps(res))
 '''
 
@@ -167,6 +169,13 @@ def test_limit_stops_whole_batch(env, mode):
     env.mp.delenv('FAKE_MODE')
     assert AG.one('kazan-2__b', 'opus', PROMPT, IMG) is False    # со STOP-файлом листы не читаются
     assert env.count() == 1 and 'STOP' in env.rows()[1]['error']
+
+
+def test_expired_login_stops_batch_with_clear_reason_without_retry(env):
+    env.mp.setenv('FAKE_MODE', 'login-expired')
+    assert AG.one('kazan-1__b', 'opus', PROMPT, IMG) is False
+    assert env.count() == 1                                      # повторов нет: повтор на той же учётке тот же отказ
+    assert 'вход учётки просрочен' in env.rows()[0]['error'] and 'вход учётки просрочен' in (env.out / 'STOP').read_text()
 
 
 def test_three_failures_in_a_row_stop_batch(env):
