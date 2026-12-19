@@ -13,4 +13,4 @@
 > только для этого диалога. Значения секретов — НИКОГДА (только в `_secrets/`, вне git).
 
 <!-- SCRATCH START — /memory-check переносит обработанное в банк и усекает до этой метки -->
-- 2026-12-18 03:45 — свод выполнен (/memory-check, ночной pakardev): урок 1376 (пуш поверх идущего красного CI — ci-pered-pushem.py; правка функции flat215-demo → git grep в tests/e2e; /mnt/hdd 100 %; OOM 4820e7832 ждёт влития), строка в core/lessons.md; блокнот чист
+- 2026-12-19 — свод выполнен (/memory-check, ночной algor): уроки 1377 (dev-ops) и 1378 (floorplan-trial), строка в core/lessons.md; блокнот чист
