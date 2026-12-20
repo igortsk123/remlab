@@ -59,13 +59,39 @@ def test_komnaty_s_predmetami_otveta_obstavleny_bruskami_pustye_ne_obstavlyaem()
         assert r['furniture_state'] == 'ready' and rid in data['rooms_geo']
         v = next(v for v in data['variants'] if v['room_id'] == rid)
         assert v['items'] and all(it['strategy'] == T.BOX for it in v['items'])
-    for rid in ('bathroom-1', 'bathroom-2'):                                # предметов нет вовсе — честно «не обставляем», ни вида, ни геометрии
+    for rid in ('bathroom-1', 'bathroom-2'):                                # предметов нет вовсе — честно «не обставляем», без вида
         r = rooms[rid]
         assert r['furniture_state'] == 'not_furnished' and r['furniture_text'] and r['contentState'] == 'soon'
-        assert all(v['room_id'] != rid for v in data['variants']) and rid not in data['rooms_geo']
-    assert data['rooms_enabled'] == sorted(data['rooms_geo'])
+        assert all(v['room_id'] != rid for v in data['variants'])
+    assert data['rooms_enabled'] == sorted(v['room_id'] for v in data['variants'])   # коробка без вида комнату «готовой» не делает
     summary = data['trial']['furniture_outcome']
     assert summary['total'] == 3 and summary['ready'] == 3 and summary['refused'] == []   # цели (гостиная и 2 спальни) обставлены
+
+
+def test_pustaya_komnata_s_korobkoj():
+    """T-20261220-kod-vs-nejroset: комната без предметов не пропадает из 3D — коробка с контуром и проёмами есть."""
+    data, stats = _build()
+    assert sorted(stats['pustye']) == ['bathroom-1', 'bathroom-2']
+    for rid in ('bathroom-1', 'bathroom-2'):
+        g = data['rooms_geo'][rid]
+        assert g['w'] > 0 and g['d'] > 0 and len(g['poly']) >= 3 and 'poly_openings' in g
+
+
+def test_pustoj_balkon_bez_korobki(monkeypatch):
+    """Балкон и лоджия — не коробка: их рисует комната с выходом плитой с ограждением."""
+    import trial_bundle as TB
+    res = json.loads((FX / 'opus-pustye-komnaty-result.json').read_text(encoding='utf-8'))
+    plan = json.loads((FX / 'opus-pustye-komnaty-plan.json').read_text(encoding='utf-8'))
+    baza = TB.build
+
+    def s_balkonom(*a, **kw):
+        data = baza(*a, **kw)
+        next(r for r in data['apartment_rooms'] if r['id'] == 'bathroom-2')['outdoor'] = True
+        return data
+
+    monkeypatch.setattr(TB, 'build', s_balkonom)
+    data, _ = T.build('PustyeKomnaty0000000000', res, plan, catalog={})
+    assert 'bathroom-2' not in data['rooms_geo'] and 'bathroom-1' in data['rooms_geo']
 
 
 def test_kontrol_staryj_kod_daval_ready_bez_predmetov():

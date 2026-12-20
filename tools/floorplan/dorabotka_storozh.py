@@ -212,7 +212,7 @@ def perenesti(staraya: dict, novaya: dict, komnaty_vne) -> dict:
         else:
             p.pop('furniture', None)
     # 4. итоги версии
-    novaya['rooms_enabled'] = sorted(geo)
+    novaya['rooms_enabled'] = sorted({v['room_id'] for v in novaya['variants']})   # коробка без вида (пустая комната) — не «готовая»
     if geo.get(TB.LIVING) is not None:
         novaya['room'] = geo[TB.LIVING]
     elif novaya['variants']:
