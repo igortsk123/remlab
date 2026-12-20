@@ -74,7 +74,7 @@ tier1: ../core/try-isklyucheniya.md
 |---|---|---|---|---|
 | «Это не план» | отказывается показывать: не план или ни одной комнаты | TG 2253, TG 2380 | `tools/floorplan/try_etazhi.py:to_result` | `ne-plan.json:kind_refusal=вкл` |
 | Наложение плана на лист стоит иначе | рамка «точкой» — берёт другую привязку; сам план не меняет | **самовольное** | `tools/floorplan/try_etazhi.py:privyazka_ne_tochka` | `privyazka_tochka.json:vkl=вкл` |
-| Страница осталась прежней | не публикует версию, где мебелированных комнат меньше, чем было | **самовольное** | `tools/floorplan/etazhi_edit.py:publish` | нет |
+| Страница осталась прежней | «Доработать»: не публикует, только если шаг сборки оборвался по сроку или отказал (там версия до `publish` не доходит); версия, где мебелированных комнат стало меньше, **публикуется**, потеря — строка в журнал тревог директора и в его окно | советник за владельца 20.12 (TG 3709), ADR-0569 (п.9: «меньше мебели — не публикуем» заменено на «сбой шага — не публикуем»; привязка к точке — оставлена); плана агента нет — как было | `tools/floorplan/etazhi_edit.py:publish` | `try-sovetnik-0569.json:publikaciya_po_sboyu=вкл` |
 | Пометки «проверено / частично» | только проверяет, план не меняет | — | `tools/floorplan/try_etazhi.py:human_guard`, `tools/floorplan/try_etazhi.py:celostnost_plana`, `tools/floorplan/try_etazhi.py:proverki_po_mestu` | `celostnost.json:enabled=вкл` |
 
 ## Есть в коде, но выключено

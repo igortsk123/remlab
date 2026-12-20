@@ -95,16 +95,37 @@ def test_mode2_builder_timeout_publishes_nothing(prod, mk, tmp_path, monkeypatch
     assert [c for c, _d in _fails(prod)] == ['timeout'] and 'bundle_timeout' in _fails(prod)[0][1]
 
 
-def test_mode2_less_furniture_than_current_publishes_nothing(prod, mk, tmp_path, monkeypatch):
-    """Сборка прошла, но комнат с мебелью меньше, чем в действующей версии (2 → 0) — на страницу не уходит."""
+def test_mode2_less_furniture_than_current_publishes_with_alarm(prod, mk, tmp_path, monkeypatch):
+    """П.9 (советник за владельца 20.12, TG 3709, ADR-0569): сборка прошла, а комнат с мебелью меньше (2 → 0) — версия ВЫХОДИТ, потеря — строкой в журнал тревог директора."""
     _plan(prod)
     prod.base = _base(2)
     monkeypatch.setenv('FAKE_OPUS', 'empty')
+    monkeypatch.setenv('TRIAL_TREVOGA_OKNO', '0')
+    monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'trevogi.log'))
+    _edit_rebuild(prod, [], confirm=True)
+    w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
+    w.loop(max_iter=1)
+    assert len(prod.bundles) == 1 and (RID, 'rebuilt') in w.done and _fails(prod) == []
+    assert 'комнат с мебелью было 2, стало 0' in (tmp_path / 'trevogi.log').read_text(encoding='utf-8')
+
+
+def test_mode2_less_furniture_switch_off_publishes_nothing(prod, mk, tmp_path, monkeypatch):
+    """−контроль: выключатель `publikaciya_po_sboyu` = false — как было: мебели меньше (2 → 0) — на страницу не уходит."""
+    import sovetnik_0569 as S
+    rules = tmp_path / 'sov.json'
+    rules.write_text('{"publikaciya_po_sboyu": false}', encoding='utf-8')
+    monkeypatch.setattr(S, 'RULES', rules)
+    _plan(prod)
+    prod.base = _base(2)
+    monkeypatch.setenv('FAKE_OPUS', 'empty')
+    monkeypatch.setenv('TRIAL_TREVOGA_OKNO', '0')
+    monkeypatch.setenv('TRIAL_TREVOGA_FILE', str(tmp_path / 'trevogi.log'))
     _edit_rebuild(prod, [], confirm=True)
     w = mk(reader='etazhi', furnish=False, etazhi_nejroset=True)
     w.loop(max_iter=1)
     assert prod.bundles == [] and (RID, 'rebuilt') not in w.done
     assert [c for c, _d in _fails(prod)] == ['pipeline_error'] and 'в новой версии комнат с мебелью 0, в действующей 2' in _fails(prod)[0][1]
+    assert not (tmp_path / 'trevogi.log').exists()
 
 
 def test_mode2_not_less_furniture_publishes(prod, mk, tmp_path, monkeypatch):
