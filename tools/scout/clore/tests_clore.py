@@ -176,6 +176,18 @@ def test_belyy_prohodit_reyting_i_vhod():
     assert [x['id'] for x in CA.podhodyat(s, papka=papka)] == [201, 207]
 
 
+def test_karantin_tolko_bez_chistyh():
+    """Владелец TG 5717: карантинную берём, лишь когда чистых среди отобранных нет; сам `podhodyat` карантин не режет."""
+    papka = tempfile.mkdtemp(prefix='cl-')
+    with open(os.path.join(papka, 'karantin-spisok.txt'), 'w', encoding='utf-8') as f:
+        f.write('# id\tдата\tпричина\tзаказ\n301\t20.12 10:00\tмашина замолчала\t1\n')
+    s = [server(301, price=5), server(302, price=9)]
+    ok = CA.podhodyat(s, papka=papka)
+    assert [x['id'] for x in ok] == [301, 302]
+    assert [x['id'] for x in CA.bez_karantina(ok, papka)] == [302]
+    assert [x['id'] for x in CA.bez_karantina(ok[:1], papka)] == [301]
+
+
 def test_zhdem_predel_ot_zakaza():
     """Одно число на все пути: проба ждёт вход столько же, сколько боевой драйвер, и считает от заказа, а не от running."""
     pr = CP.predel_min()

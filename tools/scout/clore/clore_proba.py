@@ -170,6 +170,7 @@ def main(argv=None):
     servers = c.marketplace()
     n = D.nastrojki()
     ok = CA.podhodyat(servers, a.gpu or n['karta'], disk_min=n['disk_min_gb'], ram_min=n['ram_min_gb'], mrl_min=int(n['mrl_min_ch']))   # чёрный список отсеивается там же; --server — по явному слову
+    ok = CA.bez_karantina(ok)
     if a.server:
         ok = [s for s in servers if s['id'] == a.server and not s.get('rented')]
     if not ok:

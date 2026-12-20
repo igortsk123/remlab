@@ -46,6 +46,11 @@ def args(tmp, **kw):
     return types.SimpleNamespace(**d)
 
 
+def kar(papka):
+    """Карантин: {сервер: [когда, почему, заказ]}."""
+    return D.chitat_spisok(papka, 'karantin-spisok.txt')
+
+
 def make_inputs(tmp):
     png = T.CORIGIN.placeholder_png(T.CORIGIN.example())
     open(os.path.join(tmp, 'a_1.rgba.png'), 'wb').write(png)
@@ -365,7 +370,7 @@ minut = (r.a.popytki[0]['usd'] - D.KOMISSIYA_USD) / ceny[r.a.popytki[0]['server'
 ok('предел частей в настройках — 9 мин: заказ короче 10 мин без комиссии Clore', D.nastrojki()['chasti_zagruzka_max_min'] == 9 == D.CHASTI_ZAGRUZKA_MIN)
 ok('свой предел 9 мин вместо общих 30: не встала — сняли около 9-й минуты и взяли другую', len(r.servery) >= 3 and r.c.cancels[:3] == [501, 502, 503] and len(r.c.cancels) == len(r.servery) and 8 <= minut < 10,
    f'{r.servery} {minut:.1f}')
-ok('не поднялась за короткий предел — в чёрный список, перебор продолжается', set(r.servery) == set(D.CA.chernyj_spisok(r.papka)), str(D.CA.chernyj_spisok(r.papka)))
+ok('не поднялась за короткий предел — в карантин, не в чёрный; перебор продолжается', set(r.servery) == set(kar(r.papka)) and not D.CA.chernyj_spisok(r.papka), f'{kar(r.papka)} {D.CA.chernyj_spisok(r.papka)}')
 D.NASTROJKI = BOEVYE_NASTROJKI
 bez_ceny = dict(server(33), price={})
 try:
@@ -395,7 +400,7 @@ ok('нет размера образа или правило выключено 
 r = go(zagruzka_s=10 ** 9, srv=server(7, down=665), obraz_gib=GIB22)
 ok('не откликнулась — снята на 7-й минуте, а не на 30-й; трата ≈ 0,16 вместо ≈ 0,40', r.s.get('stopped_by') == 'obraz_ne_zagruzilsya' and r.m.snyat_ok and 6.5 < r.min < 8 and r.m.trata() < 0.2,
    f'{r.s.get("stopped_by")} {r.min:.1f} мин {r.m.trata():.3f}')
-ok('не поднялась за расчётный срок — в чёрный список (владелец TG 6656)', list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7], str(D.chitat_spisok(r.m.papka, D.CHERNYJ)))
+ok('не поднялась за расчётный (ранний) срок — в карантин, не в чёрный (владелец TG 5717)', list(kar(r.m.papka)) == [7] and not D.chitat_spisok(r.m.papka, D.CHERNYJ), f'{kar(r.m.papka)} {D.chitat_spisok(r.m.papka, D.CHERNYJ)}')
 r = go(zagruzka_s=int(6.5 * 60), srv=server(7, down=665), obraz_gib=GIB22)
 ok('встала за 6,5 мин (в срок) — работает, в чёрный не пишем, машина — в белый список', r.rc == 0 and r.s.get('stopped_by') == 'done' and not D.chitat_spisok(r.m.papka, D.CHERNYJ)
    and list(D.chitat_spisok(r.m.papka, D.BELYJ)) == [7], f'{r.rc} {r.s.get("stopped_by")}')
@@ -405,7 +410,7 @@ r = seriya(po_serveru={7: 10 ** 9})
 minut_vsego = (r.k() - 1_000_000.0) / 60.0
 ok('серия: первая молчит — за срок снята, взята вторая, всё вместе быстрее 15 мин (раньше 30 + 5)', r.rc == 0 and r.servery == [7, 8] and r.c.cancels == [501, 502] and minut_vsego < 15,
    f'{r.rc} {r.servery} {minut_vsego:.1f}')
-ok('в серии первая — в чёрном списке, вторая — нет', list(D.chitat_spisok(r.papka, D.CHERNYJ)) == [7], str(D.chitat_spisok(r.papka, D.CHERNYJ)))
+ok('в серии первая — в карантине, вторая — нет', list(kar(r.papka)) == [7] and not D.chitat_spisok(r.papka, D.CHERNYJ), f'{kar(r.papka)}')
 
 D.NASTROJKI = BOEVYE_NASTROJKI
 print('[3к] держать машину (TG 2656): после прогона не снимаем, следующий прогон того же конвейера берёт тот же заказ')
@@ -523,9 +528,9 @@ D.v_chernyj(sp, 3, 'образ не развернулся за 30 мин')
 novye = open(os.path.join(sp, 'chernyj-spisok.txt'), encoding='utf-8').read()
 ok('дописывает в .txt, известный из .tsv не дублирует; следующий выбор — без него', '\n3\t' in novye and '\n1\t' not in novye and D.vybrat_server(chetyre, papka=sp)['id'] == 4)
 
-print('[3д] карта после входа (TG 2479): драйвер не тот — снять, в чёрный список, взять другую')
+print('[3д] карта после входа (TG 2479): драйвер не тот — снять, в карантин, взять другую')
 r = go(smi='NVIDIA GeForce RTX 5090, 550.120')
-ok('старый драйвер — машина снята, в чёрном списке, не в белом, воркер не запускался', r.s.get('stopped_by') == 'drayver_karty' and r.m.snyat_ok and list(D.chitat_spisok(r.m.papka, D.CHERNYJ)) == [7]
+ok('старый драйвер — машина снята, в карантине, не в белом, воркер не запускался', r.s.get('stopped_by') == 'drayver_karty' and r.m.snyat_ok and list(kar(r.m.papka)) == [7] and not D.chitat_spisok(r.m.papka, D.CHERNYJ)
    and not D.chitat_spisok(r.m.papka, D.BELYJ) and not any('nohup' in x for x in r.ssh.cmds), f'{r.s.get("stopped_by")} {r.ssh.cmds}')
 r = go(smi=None)
 ok('nvidia-smi падает 3 раза — машина негодна', r.s.get('stopped_by') == 'drayver_karty' and sum(x.startswith('nvidia-smi') for x in r.ssh.cmds) == 3, f'{r.s.get("stopped_by")}')
@@ -758,6 +763,169 @@ r = seriya(par=3, potolok=5.0)
 ok('под явным потолком денег — по одной, не по три', len(r.servery) == 1 and r.servery == [7], str(r.servery))
 r = seriya(par=1, po_serveru={7: 10 ** 9})
 ok('parallel_zakaz=1 — прежнее поведение, по одной', r.servery == [7, 8], str(r.servery))
+
+print('[6] чёрный только за общий предел и по слову, остальное — карантин (владелец TG 5717, 20.12)')
+cherny = lambda papka: D.chitat_spisok(papka, D.CHERNYJ)
+
+
+def pisat(papka, imya, *stroki):
+    with open(os.path.join(papka, imya), 'w', encoding='utf-8') as f:
+        f.write(''.join(s + '\n' for s in stroki))
+
+
+def chitat(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+r = go(zagruzka_s=10 ** 9)
+ok('не поднялась за общий предел 45 мин — сразу в чёрный, с номером заказа, не в карантин', list(cherny(r.m.papka)) == [7] and cherny(r.m.papka)[7][-1] == '501' and not kar(r.m.papka),
+   f'{cherny(r.m.papka)} {kar(r.m.papka)}')
+r = go(smert_s=700, stoit=True)
+ok('обрыв ssh (машина замолчала) — в карантин', list(kar(r.m.papka)) == [7] and not cherny(r.m.papka), f'{kar(r.m.papka)} {cherny(r.m.papka)}')
+r = go(stoit=True)
+ok('30 мин без хода — в карантин', list(kar(r.m.papka)) == [7] and not cherny(r.m.papka), f'{kar(r.m.papka)} {cherny(r.m.papka)}')
+r = go(port_zanyat=True)
+ok('занят :8000 (вина образа, не машины) — ни в один список', r.s.get('stopped_by') == 'port_8000_zanyat' and not kar(r.m.papka) and not cherny(r.m.papka), str(kar(r.m.papka)))
+r = go(otkaz='not_enough_money')
+ok('площадка отказала в заказе — ни в один список', not kar(r.m.papka) and not cherny(r.m.papka), str(kar(r.m.papka)))
+r = seriya(po_serveru={7: 10 ** 9}, potolok=0.15)
+ok('снята по потолку денег — ни в один список', r.a.popytki[0]['prichina'] == 'potolok_deneg' and not kar(r.papka) and not cherny(r.papka), f'{r.a.popytki} {kar(r.papka)}')
+r = po3(po_serveru={7: 100, 8: 10 ** 9, 9: 10 ** 9})
+ok('уступившие в группе «по 3» — ни в один список', not kar(r.papka) and not cherny(r.papka), f'{kar(r.papka)} {cherny(r.papka)}')
+
+
+def propal(do=None):
+    """Заказ пропал из my_orders; `do(m, k)` — что случилось перед этим."""
+    k = Chasy()
+    c = FakeClore(k)
+    papka = tempfile.mkdtemp(prefix='cd-')
+    m = mashina(c, k, papka)
+    m.sozdat()
+    if do:
+        do(m, k)
+    c.orders = [o for o in c.orders if o['id'] == 1]
+    for _ in range(3):
+        m.shag()
+    return m, papka
+
+
+m, p = propal()
+ok('Clore отменил заказ — в карантин', m.prichina == 'zakaza_net' and list(kar(p)) == [7] and not cherny(p), f'{m.prichina} {kar(p)}')
+m, p = propal(lambda m, k: D.zapisat_json(m.path, {'snyat': True}))
+ok('заказ сняли мы сами (сторож, команда) — машину не виним', m.prichina == 'zakaza_net' and not kar(p) and not cherny(p), str(kar(p)))
+m, p = propal(lambda m, k: k.sleep(12 * 3600))
+ok('кончилась аренда — машину не виним', m.prichina == 'zakaza_net' and not kar(p) and not cherny(p), str(kar(p)))
+
+print('[6б] выбор: белые, потом чистые; карантин — только без чистых; чёрные никогда')
+p = tempfile.mkdtemp(prefix='cd-')
+pisat(p, 'karantin-spisok.txt', '1\t13.12 10:00\tмашина замолчала\t11')
+pisat(p, 'belyj-spisok.txt', '1\t13.12 10:00\tпроверена')
+pisat(p, 'chernyj-spisok.txt', '3\t13.12 10:00\tпо слову директора')
+troe = [server(1, cena=5), server(2, cena=20), server(3, cena=1)]
+ok('чистая берётся, хоть карантинная дешевле и из белого', [s['id'] for s in D.vybrat_servery(troe, 3, papka=p)] == [2], str([s['id'] for s in D.vybrat_servery(troe, 3, papka=p)]))
+ok('чистых нет — из карантина; чёрная не берётся никогда', [s['id'] for s in D.vybrat_servery([troe[0], troe[2]], 3, papka=p)] == [1] and D.vybrat_server([troe[2]], papka=p) is None)
+ok('чистая не прошла фильтр (цена выше потолка) — считается, что чистых нет', D.vybrat_server(troe, 0.5, papka=p)['id'] == 1)
+
+r_kar = tempfile.mkdtemp(prefix='cd-')
+kk = Chasy()
+odin = FakeClore(kk)                 # один на все серии: номера заказов у настоящего Clore не повторяются
+odin.servers = [server(7, cena=10.0)]
+
+
+def odna(zagruzka_s):
+    odin.zagruzka_s, bylo_n = zagruzka_s, len(odin.bodies)
+    r = seriya(c=odin, k=kk, papka=r_kar, predel_min=9)
+    r.servery = r.servery[bylo_n:]
+    return r
+
+
+r = odna(10 ** 9)
+ok('первый сбой — карантин', r.servery == [7] and list(kar(r_kar)) == [7] and not cherny(r_kar), f'{r.servery} {kar(r_kar)}')
+r = odna(300)
+ok('из карантина взяли (чистых нет), отработала — остаётся в карантине, не в чёрном', r.rc == 0 and r.servery == [7] and list(kar(r_kar)) == [7] and not cherny(r_kar), f'{r.rc} {r.servery}')
+kk.t += 1
+r = odna(10 ** 9)
+ok('из карантина сбой снова — сразу в чёрный «повтор после карантина», из карантина убрана', r.servery == [7] and list(cherny(r_kar)) == [7]
+   and cherny(r_kar)[7][1].startswith('повтор после карантина: ') and not kar(r_kar), f'{cherny(r_kar)} {kar(r_kar)}')
+r = odna(300)
+ok('после этого не берётся вовсе', r.servery == [], str(r.servery))
+
+p = tempfile.mkdtemp(prefix='cd-')
+kuda = [D.uchest_sboy(p, 5, 'машина замолчала', 100), D.uchest_sboy(p, 5, 'то же самое увидел сторож', 100), D.uchest_sboy(p, 6, 'нет хода 30 мин', 101)]
+ok('один заказ дважды (драйвер и сторож) — не повтор', kuda == ['karantin', '', 'karantin'] and list(kar(p)) == [5, 6] and not cherny(p), f'{kuda} {cherny(p)}')
+kuda = [D.uchest_sboy(p, 5, 'машина замолчала', 102), D.uchest_sboy(p, 5, 'ещё раз', 103)]
+ok('новый заказ — в чёрный, строка карантина убрана, соседняя цела; чёрную дальше не трогаем', kuda == ['chernyj', ''] and list(cherny(p)) == [5] and list(kar(p)) == [6], f'{kuda} {kar(p)}')
+kuda = D.uchest_sboy(p, 6, 'не поднялась за 45.0 мин', 101, za_predel=True)
+ok('тот же заказ дошёл до общего предела — в чёрный без слова «повтор»', kuda == 'chernyj' and not cherny(p)[6][1].startswith('повтор') and not kar(p), f'{kuda} {cherny(p).get(6)}')
+
+print('[6в] сторож (умер драйвер) пишет по тому же правилу')
+
+
+def storozh_snyal(st_kw, puls_vozrast_s=10, ofline=False):
+    k = Chasy()
+    c = FakeClore(k)
+    c.create_order({'renting_server': 7})
+    if ofline:
+        c.orders[-1]['online'] = False
+    p = tempfile.mkdtemp(prefix='cd-')
+    put = os.path.join(p, 'zakaz-x.json')
+    D.zapisat_json(put, {'cena_h': 0.5, 't0': k(), 'zagruzka_max_s': 2700.0, 'order_id': 501, 'server': 7, 'snyat': False, **st_kw})
+    D.tronut(put + '.puls')
+
+    def sleep(s):
+        k.sleep(s)
+        os.utime(put + '.puls', (k() - puls_vozrast_s, k() - puls_vozrast_s))
+
+    sleep(0)
+    D.storozh(put, c, clock=k, sleep=sleep)
+    return c, p
+
+
+c, p = storozh_snyal({'zagruzhen': False})
+ok('сторож: не развернулась за общий предел — в чёрный', c.cancels == [501] and list(cherny(p)) == [7] and not kar(p), f'{c.cancels} {cherny(p)} {kar(p)}')
+c, p = storozh_snyal({'zagruzhen': True, 'derzhat': True}, ofline=True)
+ok('сторож: держимая машина не на связи — в карантин', c.cancels == [501] and list(kar(p)) == [7] and not cherny(p), f'{c.cancels} {kar(p)} {cherny(p)}')
+c, p = storozh_snyal({'zagruzhen': True}, puls_vozrast_s=700)
+ok('сторож: молчит драйвер — машина не виновата', c.cancels == [501] and not kar(p) and not cherny(p), f'{c.cancels} {kar(p)}')
+
+print('[6г] перенос прежнего чёрного списка (проба и запись, в tmp)')
+koren = tempfile.mkdtemp(prefix='cd-')
+p = os.path.join(koren, 'clore')
+os.makedirs(p)
+txt = ['# id сервера <TAB> дата <TAB> причина <TAB> заказ',
+       '11\t13.12 10:30\tобраз 22 ГБ не развернулся за 15 мин\t2580916, 2580947',
+       '12\t13.12 10:52\tпо слову директора\tномер не найден',
+       '13\t13.12 13:14\tотменённый заказ (слово владельца TG 2553)\t2581813',
+       '14\t14.12 20:14\tобраз не развернулся за 30 мин',
+       '15\t17.12 14:59\tне поднялась за 30.0 мин (вход 196 Мбит/с)',
+       '16\t18.12 15:15\tне поднялась за 45.0 мин (вход 479 Мбит/с); порт ssh проброшен',
+       '17\t20.12 12:00\tобраз не развернулся за 45 мин (снял сторож)',
+       '18\t20.12 12:00\tповтор после карантина: машина замолчала\t77',
+       '19 13.12 10:00 по слову владельца']
+tsv = ['# сервер\tкогда\tпочему', '11\t13.12 10:30\tобраз 22 ГБ не развернулся за 15 мин', '20\t13.12 10:30\tне встал']
+pisat(p, 'chernyj-spisok.txt', *txt)
+pisat(p, 'chernyj-spisok.tsv', *tsv)
+bylo = {f: chitat(os.path.join(p, f)) for f in sorted(os.listdir(p))}
+pechat = []
+rc = D.perenos(p, False, pechat.append)
+ok('проба: всё названо, на диске ничего не изменилось', rc == 0 and 'в чёрном остаётся 5, в карантин 5' in pechat[0] and 'проба' in pechat[-1]
+   and {f: chitat(os.path.join(p, f)) for f in sorted(os.listdir(p)) if f != 'vorota.lock'} == bylo and not os.path.exists(os.path.join(koren, '_k-ubore')), '\n'.join(pechat))
+rc = D.perenos(p, True, pechat.append)
+ok('запись: в чёрном — за 45 мин, по слову и повтор', rc == 0 and sorted(D.CA.chernyj_spisok(p)) == [12, 16, 17, 18, 19], str(sorted(D.CA.chernyj_spisok(p))))
+ok('остальные — в карантине с исходной причиной и заказом, включая строку только из .tsv', sorted(kar(p)) == [11, 13, 14, 15, 20]
+   and kar(p)[11] == ['13.12 10:30', 'образ 22 ГБ не развернулся за 15 мин', '2580916, 2580947'], str(kar(p)))
+arhiv = os.path.join(koren, '_k-ubore')
+kopii = {f.split('.do-perenosa')[0]: chitat(os.path.join(arhiv, f)) for f in os.listdir(arhiv)}
+ok('прежние файлы целы в _k-ubore, .tsv из папки списков уехал', kopii == bylo and not os.path.exists(os.path.join(p, 'chernyj-spisok.tsv'))
+   and chitat(os.path.join(p, 'chernyj-spisok.txt')).startswith(txt[0] + '\n'), str(sorted(kopii)))
+posle = (chitat(os.path.join(p, 'chernyj-spisok.txt')), chitat(os.path.join(p, 'karantin-spisok.txt')), sorted(os.listdir(arhiv)))
+D.perenos(p, True, pechat.append)
+ok('второй запуск ничего не меняет', posle == (chitat(os.path.join(p, 'chernyj-spisok.txt')), chitat(os.path.join(p, 'karantin-spisok.txt')), sorted(os.listdir(arhiv))))
+ok('без ключа режима команда ничего не делает', D.main(['perenos']) == 2)
+D.NASTROJKI = nastrojki_s(chernyj_prichiny={'za_predel': [''], 'po_slovu': ['по слову'], 'povtor': 'повтор: '})
+ok('пустая фраза причины (совпала бы со всем) не принимается — действуют прежние', D.nastrojki()['chernyj_prichiny'] == boevye['chernyj_prichiny'])
+D.NASTROJKI = BOEVYE_NASTROJKI
 
 print('ИТОГО: ' + ('всё в норме' if not bad else f'провалов {bad}'))
 sys.exit(1 if bad else 0)

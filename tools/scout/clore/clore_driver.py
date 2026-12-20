@@ -16,12 +16,15 @@
 Кроме явно заданного (пробы): `--potolok-serii` или `run.py --potolok` (среда CLORE_POTOLOK_SERII) — сумма по заказам серии ≥ потолка: новых не берём,
 живую снимаем (14.12: проба на 0,2 долл. истратила 0,393 — `--cap` у Clore деньги не держит).
 Числа (предел развёртывания, цена, рейтинг, вход, часы аренды) — `tools/scout/rules/clore.json`, перечитываются на каждой проверке (TG 6060).
-Машину берём из подходящих самую дешёвую; из белого списка (`belyj-spisok.txt` и `.tsv`) — первыми и без отсева по рейтингу и входу, не развернувшиеся за предел (`chernyj-spisok.txt`, прежние записи — `.tsv`) не берём;
-списки лежат в папке состояния (`~/remlab-logs/clore`): `.tsv` белого (быстро развернулась) и чёрный пишет драйвер (и сторож), `.txt` белого — люди.
+Машину берём из подходящих самую дешёвую; из белого списка (`belyj-spisok.txt` и `.tsv`) — первыми и без отсева по рейтингу и входу;
+списки лежат в папке состояния (`~/remlab-logs/clore`): `.tsv` белого (быстро развернулась), чёрный и карантин пишет драйвер (и сторож), `.txt` белого — люди.
+Чёрный и карантин (владелец TG 5717, 20.12; `uchest_sboy`, фразы — `chernyj_prichiny` в настройках): в чёрный (`chernyj-spisok.txt`, прежние записи — `.tsv`; не берём никогда) —
+только не поднявшаяся за общий предел `zagruzka_max_min` и по слову директора/владельца; любая другая проблема машины — в карантин (`karantin-spisok.txt`, бессрочно),
+такую берём, лишь когда чистых под отбор нет; новая проблема машины из карантина — в чёрный. Прежние строки чёрного разносит `clore_driver.py perenos --proba|--zapisat`.
 Не развернулась машина — `zapusk_seriya` снимает её и берёт другую (TG 5970).
 
 Срок отклика по входу (T-20261216-clore-pull): образ известного размера на машине с известным входом должен откликнуться за расчёт × `zagruzka_koef` + `zagruzka_zapas_min`
-(от `zagruzka_min_min` до `zagruzka_verh_min`, `srok_po_vhodu_s`); не успела — снимаем, сервер в чёрный список, берём следующую (владелец TG 6656).
+(от `zagruzka_min_min` до `zagruzka_verh_min`, `srok_po_vhodu_s`); не успела — снимаем, сервер в карантин (срок короче общего), берём следующую (владелец TG 6656).
 Сторожа (сигнал `run()` — `a.cap = 0`, причина — в `summary.stopped_by`): контейнер ни разу не откликнулся по ssh за предел из настроек от заказа (TG 2543: 30 мин;
 статус Clore не в счёт); откликавшаяся машина молчит 5 мин; 30 мин без хода.
 Машина без работы гаснет сама (TG 6241): держимая — только пока есть работа, свободной дольше `prostoj_max_min` заказ снимает сторож
@@ -40,6 +43,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -71,6 +75,10 @@ SREDA_ZHURNALA_POTOLKA = 'CLORE_POTOLOK_ZHURNAL'                  # сюда п�
 SREDA_POTOLKA, PRICHINA_POTOLOK = 'CLORE_POTOLOK_SERII', 'potolok_deneg'   # явный потолок денег серии (пробы) и причина снятия по нему
 BEZ_NOMERA_S = 600.0                                   # состояние без номера заказа старше — брошенное
 ZAMENYAEM = ('obraz_ne_zagruzilsya', 'mashina_mertva', 'zakaza_net', 'zakaz_ne_poyavilsya', 'drayver_karty')      # не развернулась/пропала/не та карта — берём другую
+# причины снятия, которые считаются проблемой МАШИНЫ (чёрный/карантин); карта (`drayver_karty`) учитывается там, где проверена.
+# Не машина: потолок денег, занятый :8000 (образ), не прошедшая установка (общий скрипт), молчащий драйвер, отказ площадки в заказе
+SBOI_MASHINY = {'obraz_ne_zagruzilsya': '', 'mashina_mertva': 'машина замолчала', 'zakaza_net': 'заказ пропал из my_orders (Clore снял или не исполнил)',
+                'zakaz_ne_poyavilsya': 'заказ отправлен, но не появился', 'net_hoda_30_min': 'нет хода 30 мин'}
 KARTA_SMI = 'nvidia-smi --query-gpu=name,driver_version --format=csv,noheader'
 RASHOD_KAZHDYE_S = 3600                                # расход строкой раз в час (владелец TG 6165: потолка нет — видно, куда идут деньги)
 RASHOD = 'rashod.tsv'
@@ -109,6 +117,16 @@ def _baza(b) -> dict | None:
     return {**b, 'obraz': str(b['obraz']), 'skript': str(b['skript']), **{k: float(b[k]) for k in ('obraz_gib', 'vesa_gib', 'ustanovka_max_min')}}
 
 
+def _prichiny(p) -> dict:
+    """`chernyj_prichiny`: за что чёрный список (остальное — карантин). Пустая фраза совпала бы с любой строкой — отказ."""
+    spiski = {k: p[k] for k in ('za_predel', 'po_slovu')}
+    if not all(isinstance(v, list) and v and all(isinstance(x, str) and x.strip() for x in v) for v in spiski.values()):
+        raise ValueError('chernyj_prichiny: za_predel и po_slovu — непустые списки фраз')
+    if not isinstance(p['povtor'], str) or not p['povtor'].strip():
+        raise ValueError('chernyj_prichiny: povtor — непустая строка')
+    return {**spiski, 'povtor': p['povtor']}
+
+
 def nastrojki() -> dict:
     """Числа Clore из `NASTROJKI`; читается КАЖДЫЙ раз. Файл в эту секунду не читается (его правят) — действуют прежние значения этого процесса."""
     try:
@@ -122,7 +140,7 @@ def nastrojki() -> dict:
             raise ValueError('karta — строка как в marketplace: «1x NVIDIA GeForce RTX 5090»')
         d = {**{k: float(d[k]) for k in KLYUCHI_NASTROEK}, 'tolko_belye': tolko, 'karta': karta,
              'chasti_zagruzka_max_min': float(d.get('chasti_zagruzka_max_min', CHASTI_ZAGRUZKA_MIN)), 'chasti_baza': _baza(d.get('chasti_baza')),
-             'parallel_zakaz': max(1, int(d.get('parallel_zakaz', 1))),
+             'parallel_zakaz': max(1, int(d.get('parallel_zakaz', 1))), 'chernyj_prichiny': _prichiny(d['chernyj_prichiny']),
              **{k: float(d.get(k, v)) for k, v in SROK_PO_VHODU.items()}}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not _NAST_PROSHLYE:
@@ -134,7 +152,7 @@ def nastrojki() -> dict:
     return d
 
 
-# ——— чёрный и белый списки машин: «сервер <tab> …», пишет драйвер ———
+# ——— чёрный, карантин и белый списки машин: «сервер <tab> …», пишет драйвер ———
 def chitat_spisok(papka: str, imya: str) -> dict:
     """{номер сервера: остальные поля строки}. Строки с # и без номера — пропуск."""
     out: dict = {}
@@ -153,14 +171,126 @@ def data_london() -> str:
     return datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
 
 
-def v_chernyj(papka: str, server_id: int, pochemu: str) -> None:
+ZAGOLOVKI = {CHERNYJ: '# сервер\tкогда\tпочему\tзаказ — эти серверы не брать\n',
+             CA.KARANTIN_FAYL: '# сервер\tкогда\tпочему\tзаказ — карантин: берём, только если чистых под отбор нет\n'}
+
+
+def _dopisat(papka: str, imya: str, server_id: int, pochemu: str, zakaz) -> None:
+    """Строка «сервер, когда, почему, заказ» в конец списка; вызывать под `zamok`."""
+    path = os.path.join(papka, imya)
+    novyj = not os.path.exists(path)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write((ZAGOLOVKI[imya] if novyj else '') + f'{server_id}\t{data_london()}\t{" ".join(str(pochemu).split())}' + ('' if zakaz is None else f'\t{zakaz}') + '\n')
+
+
+def nomer_v_stroke(stroka: str) -> int | None:
+    m = re.match(r'\s*(\d+)\b', stroka)
+    return int(m[1]) if m else None
+
+
+def _perepisat(path: str, stroki: list) -> None:
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(''.join(s + '\n' for s in stroki))
+    os.replace(tmp, path)
+
+
+def v_chernyj(papka: str, server_id: int, pochemu: str, zakaz=None) -> None:
+    with zamok(papka):
+        if server_id not in CA.chernyj_spisok(papka):
+            _dopisat(papka, CHERNYJ, server_id, pochemu, zakaz)
+
+
+def uchest_sboy(papka: str, server_id: int, pochemu: str, zakaz=None, *, za_predel: bool = False) -> str:
+    """Один сбой машины (владелец TG 5717): не поднялась за общий предел (`za_predel`) — в чёрный; иначе в карантин; машина из карантина с НОВЫМ сбоем — в чёрный.
+    Тот же заказ второй раз (увидели и драйвер, и сторож) повтором не считается. Возвращает, куда записали: 'chernyj' | 'karantin' | '' (уже учтён)."""
+    povtor = nastrojki()['chernyj_prichiny']['povtor']
     with zamok(papka):
         if server_id in CA.chernyj_spisok(papka):
-            return
-        path = os.path.join(papka, CHERNYJ)
-        novyj = not os.path.exists(path)
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(('# сервер\tкогда\tпочему — эти серверы не брать\n' if novyj else '') + f'{server_id}\t{data_london()}\t{pochemu}\n')
+            return ''
+        prezhnyaya = CA.karantin_spisok(papka).get(server_id)
+        if prezhnyaya is not None:
+            polya = prezhnyaya.split('\t')
+            tot_zhe = zakaz is not None and len(polya) > 2 and polya[2] == str(zakaz)
+            if tot_zhe and not za_predel:
+                return ''
+            _dopisat(papka, CHERNYJ, server_id, pochemu if tot_zhe else povtor + pochemu, zakaz)          # сперва в чёрный: обрыв между записями машину не теряет
+            path = os.path.join(papka, CA.KARANTIN_FAYL)
+            with open(path, encoding='utf-8', errors='replace') as f:
+                _perepisat(path, [s for s in f.read().splitlines() if nomer_v_stroke(s) != server_id])
+            return 'chernyj'
+        imya = CHERNYJ if za_predel else CA.KARANTIN_FAYL
+        _dopisat(papka, imya, server_id, pochemu, zakaz)
+        return 'chernyj' if za_predel else 'karantin'
+
+
+def za_chto_chernyj(prichina: str) -> bool:
+    """Оставляет ли строка прежнего чёрного списка машину в чёрном: по слову, повтор после карантина или не поднялась за общий предел (минуты ≥ `zagruzka_max_min`)."""
+    n = nastrojki()
+    p, t = n['chernyj_prichiny'], prichina.strip().lower()
+    if t.startswith(p['povtor'].strip().lower()) or any(t.startswith(f.lower()) for f in p['po_slovu']):
+        return True
+    minuty = (re.search(re.escape(f.lower()) + r'\s*(\d+(?:\.\d+)?)\s*мин', t) for f in p['za_predel'])
+    return any(m and float(m[1]) >= n['zagruzka_max_min'] for m in minuty)
+
+
+def perenos(papka: str, zapisat: bool, say_fn=print) -> int:
+    """Разовый перенос прежнего чёрного списка по новому правилу: в чёрном остаётся только `za_chto_chernyj`, остальные строки — в карантин как есть.
+    Берёт ОБА файла (`.txt` и `.tsv`): строка, оставшаяся в `.tsv`, держала бы машину в чёрном. `zapisat=False` — только печать.
+    Прежние файлы не удаляются: копия `.txt` и сам `.tsv` уходят в `<папка списков>/../_k-ubore/`."""
+    papka = os.path.abspath(os.path.expanduser(papka))
+    with zamok(papka):
+        kommentarii, prochie, po_serveram = [], [], {}
+        for imya in CA.CHERNYE_FAYLY:                                         # .txt первым — его строка главнее
+            try:
+                with open(os.path.join(papka, imya), encoding='utf-8', errors='replace') as f:
+                    stroki = f.read().splitlines()
+            except FileNotFoundError:
+                continue
+            for s in stroki:
+                sid = nomer_v_stroke(s)
+                if sid is not None:
+                    po_serveram.setdefault(sid, []).append(s)
+                elif imya == CHERNYJ:
+                    (kommentarii if s.startswith('#') else prochie).append(s)
+        v_chernom, v_karantin = [], []
+        uzhe = CA.karantin_spisok(papka)
+        for sid, stroki in po_serveram.items():
+            godnye = []
+            for s in stroki:
+                polya = s.split('\t')
+                prichina = polya[2] if len(polya) > 2 else re.sub(r'^\s*\d+\b[ \t,;:]*(\d\d\.\d\d \d\d:\d\d)?[ \t,;:]*', '', s)      # строка, набранная руками без табов
+                if za_chto_chernyj(prichina):
+                    godnye.append(s)
+            (v_chernom if godnye else v_karantin).append((sid, (godnye or stroki)[0]))
+        say_fn(f'перенос чёрного списка в {papka}: машин {len(po_serveram)} → в чёрном остаётся {len(v_chernom)}, в карантин {len(v_karantin)}')
+        for imya_spiska, spisok in (('чёрный', v_chernom), ('карантин', v_karantin)):
+            for _sid, s in spisok:
+                say_fn(f'{imya_spiska}: ' + s.replace('\t', ' | '))
+        if not zapisat:
+            say_fn('проба: ничего не записано')
+            return 0
+        if not v_karantin:
+            say_fn('переносить нечего — файлы не трогаю')
+            return 0
+        arhiv = os.path.join(os.path.dirname(papka), '_k-ubore')
+        os.makedirs(arhiv, exist_ok=True)
+        metka = f'do-perenosa-{datetime.now(ZoneInfo("Europe/London")):%Y%m%d-%H%M%S}'
+        txt, tsv = (os.path.join(papka, f) for f in CA.CHERNYE_FAYLY)
+        kar = os.path.join(papka, CA.KARANTIN_FAYL)
+        try:
+            with open(kar, encoding='utf-8', errors='replace') as f:
+                bylo = f.read().splitlines()
+        except FileNotFoundError:
+            bylo = [ZAGOLOVKI[CA.KARANTIN_FAYL].rstrip('\n')]
+        if os.path.exists(txt):
+            shutil.copy2(txt, os.path.join(arhiv, f'{CA.CHERNYE_FAYLY[0]}.{metka}'))
+        _perepisat(kar, bylo + [s for sid, s in v_karantin if sid not in uzhe])      # сперва карантин: пока чёрный прежний, машины из выбора не выпадают
+        _perepisat(txt, kommentarii + prochie + [s for _sid, s in v_chernom])
+        if os.path.exists(tsv):
+            os.replace(tsv, os.path.join(arhiv, f'{CA.CHERNYE_FAYLY[1]}.{metka}'))
+        say_fn(f'записано; прежние файлы — в {arhiv} (*.{metka})')
+    return 0
 
 
 def srok_po_vhodu_s(server: dict, obraz_gib: float | None, n: dict | None = None) -> float | None:
@@ -207,14 +337,14 @@ def opisanie(server: dict, belye: dict) -> str:
 def vybrat_servery(servers: list, n: int, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
                    za_min: float | None = None) -> list:
     """До `n` лучших свободных серверов (владелец TG 6782: «по 3 одновременно»): отсев `clore_api.podhodyat`; карта, диск, память, срок аренды, рейтинг и вход — из настроек;
-    цена ≤ `cena_max_h`, не в чёрном списке. Порядок: белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
+    цена ≤ `cena_max_h`, не в чёрном списке; машины из карантина — только когда чистых не осталось ни одной (`clore_api.bez_karantina`, после всех фильтров). Порядок: белый список первым, дальше самый дешёвый (при равной цене — быстрее вход). Скорость по расчёту образа не отсеивает (TG 6086).
     `tolko_belye` в настройках — берём только белые."""
     nast, papka = nastrojki(), os.path.expanduser(papka)
     cena_max_h = nast['cena_max_h'] if cena_max_h is None else cena_max_h
     belye = CA.belyj_spisok(papka)
     ok = [s for s in CA.podhodyat(servers, gpu=gpu or nast['karta'], disk_min=nast['disk_min_gb'], ram_min=nast['ram_min_gb'], mrl_min=int(nast['mrl_min_ch']), down_min=nast['vhod_min_mbit'], ocenok=int(nast['otzyvov_min']), reyting_min=nast['reyting_min'], cuda_min=nast['cuda_min'], papka=papka)
           if CA.cena_v_sutki(s) / 24.0 <= cena_max_h and (not nast['tolko_belye'] or s.get('id') in belye) and uspeet_skachat(s, obraz_gib, za_min)]
-    return sorted(ok, key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))[:max(1, n)]
+    return sorted(CA.bez_karantina(ok, papka), key=lambda s: (s.get('id') not in belye, CA.cena_v_sutki(s), -vhod_mbit(s)['vhod']))[:max(1, n)]
 
 
 def vybrat_server(servers: list, cena_max_h: float | None = None, gpu: str | None = None, papka: str = PAPKA, *, obraz_gib: float | None = None,
@@ -539,7 +669,7 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
         if st.get('derzhat') and st.get('zagruzhen'):                  # держимую снимаем только мёртвую: Clore сам пишет «не на связи» дольше MERTVA_S
             o = next((o for o in orders if o.get('id') == oid), None)
             ne_na_svyazi = (clock() if ne_na_svyazi is None else ne_na_svyazi) if o and o.get('online') is False else None
-            if ne_na_svyazi is not None and clock() - ne_na_svyazi >= MERTVA_S:
+            if ne_na_svyazi is not None and clock() - ne_na_svyazi >= MERTVA_S:      # учёт сбоя — ниже, после снятия
                 why = 'mashina_mertva'
         if why == 'net_raboty':
             if snyat_bez_raboty(path, c, clock):
@@ -551,8 +681,13 @@ def storozh(path: str, c, clock=time.time, sleep=time.sleep) -> int:
             say(f'сторож: {why} → заказ {oid} ' + (f'❗ НЕ снят: {err}' if err else 'снят'))
             if not err:
                 zapisat_json(path, {**st, 'order_id': oid, 'snyat': True})
-                if why == 'obraz_ne_zagruzilsya':
-                    v_chernyj(os.path.dirname(os.path.abspath(path)), st['server'], f'образ не развернулся за {predel_storozha(st) / 60:.0f} мин (снял сторож)')
+                if why in SBOI_MASHINY:                        # молчащий драйвер и простой — не вина машины
+                    za_predel = why == 'obraz_ne_zagruzilsya'
+                    try:
+                        chto = f'{nastrojki()["chernyj_prichiny"]["za_predel"][0]} {predel_storozha(st) / 60:.0f} мин' if za_predel else SBOI_MASHINY[why]
+                        uchest_sboy(os.path.dirname(os.path.abspath(path)), st['server'], f'{chto} (снял сторож)', oid, za_predel=za_predel)
+                    except (CloreOtkaz, OSError) as e:
+                        say('❗ сторож: сбой машины не записан:', str(e)[:150])
                 return 0
         elif why and clock() - st['t0'] > PULS_PROTUH_S:
             say(f'сторож: {why}, заказа в my_orders нет — выхожу')
@@ -636,7 +771,7 @@ class CloreMashina:
         self.cena_h = prezhniy['cena_h'] if prezhniy else CA.cena_v_sutki(server) / 24.0   # цена держимого заказа — с аренды
         if cap_usd <= 0:
             raise CloreOtkaz('--cap 0: платное не заказываю')
-        self.v_chernom = False
+        self.sboy_uchten = False
         self.chasy = max(1, min(int(nastrojki()['arenda_max_ch']), int(server.get('mrl') or 10 ** 6)))
         self.ssh_factory, self.storozh_start, self.gateway_cls = ssh_factory, storozh_start, gateway_cls
         self.clock, self.sleep, self.pub, self.nado_puls = clock, sleep, pub, puls
@@ -759,14 +894,14 @@ class CloreMashina:
 
     def _tekushchaya(self) -> dict:
         return {'server': self.server, 'oid': self.oid, 'cena_h': self.cena_h, 't0': self.t0, 'path': self.path, 'known_hosts': self.known_hosts, 'ssh': self.ssh,
-                'diag': self.diag, 'snyat': False, 'chernyj': self.v_chernom, 'chasy': self.chasy, 'prichina': '', 'usd': 0.0}
+                'diag': self.diag, 'snyat': False, 'uchten': self.sboy_uchten, 'chasy': self.chasy, 'prichina': '', 'usd': 0.0}
 
     def _zakazat_sosedej(self) -> None:
         """Заказы остальных серверов группы: у каждого свой файл состояния и сторож (драйвер умрёт — сторож снимет). Отказ площадки основной машине не мешает."""
         for srv in self.sosedi_servery:
             t = self.clock()
             chasy = max(1, min(int(nastrojki()['arenda_max_ch']), int(srv.get('mrl') or 10 ** 6)))
-            s = {'server': srv, 'oid': None, 'cena_h': CA.cena_v_sutki(srv) / 24.0, 't0': t, 'ssh': None, 'diag': novaya_diag(), 'snyat': False, 'chernyj': False, 'chasy': chasy,
+            s = {'server': srv, 'oid': None, 'cena_h': CA.cena_v_sutki(srv) / 24.0, 't0': t, 'ssh': None, 'diag': novaya_diag(), 'snyat': False, 'uchten': False, 'chasy': chasy,
                  'path': os.path.join(self.papka, f'zakaz-{self.name}-{int(t)}-s{srv["id"]}.json'), 'known_hosts': os.path.join(self.papka, f'known_hosts-{self.name}-s{srv["id"]}'),
                  'prichina': '', 'usd': 0.0}
             if not s['cena_h']:
@@ -854,6 +989,8 @@ class CloreMashina:
                     s['diagnoz'] = diagnoz(s['diag'], (t - s['t0']) / 60)
                     self._zapis_json(s)
                     self.say(f'сосед {s["server"]["id"]}: {s["prichina"]}; диагностика: {s["diagnoz"]}')
+                    s['uchten'] = True
+                    uchest_sboy(self.papka, s['server']['id'], f'{s["prichina"]}; {s["diagnoz"]}', s['oid'])
                 continue
             nablyudat(s['diag'], o)
             a = adres(o)
@@ -871,25 +1008,46 @@ class CloreMashina:
         """Соседняя машина ответила раньше основной: работаем на ней, основную и остальных снимаем."""
         stary = self._tekushchaya()
         stary['prichina'] = f'другая машина ({s["server"]["id"]}) поднялась раньше'
-        stary['chernyj'] = True                                            # не провал: в чёрный не пишем
+        stary['uchten'] = True                                             # не провал: ни в чёрный, ни в карантин не пишем
         self.sosedi.remove(s)
         self.sosedi.append(stary)
         self.zakryt_tunnel()
         self.server, self.oid, self.cena_h, self.t0, self.path, self.known_hosts, self.ssh, self.diag, self.chasy = (
             s['server'], s['oid'], s['cena_h'], s['t0'], s['path'], s['known_hosts'], s['ssh'], s['diag'], s['chasy'])
-        self.v_chernom, self.proba_t, self.molchit_s, self.net, self.rashod_t = False, None, None, 0, None
+        self.sboy_uchten, self.proba_t, self.molchit_s, self.net, self.rashod_t = False, None, None, 0, None
         self.zapisat()
         tronut(self.path + '.puls')
         self.say(f'соседняя машина {self.server["id"]} (заказ {self.oid}) ответила раньше основной {stary["server"]["id"]} — работаем на ней, остальных снимаю')
         self._snyat_sosedej(stary['prichina'])
 
-    def _v_chernyj_sosedej(self, minut: float) -> None:
-        """Группа не поднялась за срок — в чёрный список все, у кого свой провал (не уступившие)."""
+    def _ne_podnyalas(self, server: dict, diag: dict, oid) -> None:
+        """Машина не откликнулась за предел этого прогона: общий `zagruzka_max_min` — в чёрный, предел короче (по входу, образ частей) — в карантин."""
+        n = nastrojki()
+        minut = self.predel_s / 60
+        uchest_sboy(self.papka, server['id'], f'{n["chernyj_prichiny"]["za_predel"][0]} {minut:.1f} мин (вход {vhod_mbit(server)["vhod"]:.0f} Мбит/с); {diagnoz(diag, minut)}',
+                    oid, za_predel=minut >= n['zagruzka_max_min'])
+
+    def _ne_podnyalis_sosedi(self) -> None:
+        """Группа не поднялась за срок — учитываем всех, у кого свой провал (не уступившие)."""
         for s in self.sosedi:
-            if s['snyat'] or s['chernyj']:
+            if s['snyat'] or s['uchten']:
                 continue
-            s['chernyj'] = True
-            v_chernyj(self.papka, s['server']['id'], f'не поднялась за {minut:.1f} мин (вход {vhod_mbit(s["server"])["vhod"]:.0f} Мбит/с); {diagnoz(s["diag"], minut)}')
+            s['uchten'] = True
+            self._ne_podnyalas(s['server'], s['diag'], s['oid'])
+
+    def _uchest_prichinu(self) -> None:
+        """Прогон решил снять машину из-за неё самой (`SBOI_MASHINY`) — записать один раз."""
+        if self.sboy_uchten or self.prichina not in SBOI_MASHINY:
+            return
+        if self.prichina == 'zakaza_net':                       # заказ сняли мы сами (сторож, команда) или кончилась аренда — не машина
+            if chitat_json(self.path, {}).get('snyat') or self.clock() - self.t0 >= self.chasy * 3600.0 - MERTVA_S:
+                return
+        self.sboy_uchten = True
+        if self.prichina == 'obraz_ne_zagruzilsya':
+            self._ne_podnyalas(self.server, self.diag, self.oid)
+            self._ne_podnyalis_sosedi()
+        else:
+            uchest_sboy(self.papka, self.server['id'], f'{SBOI_MASHINY[self.prichina]}; {self.diagnoz_tekst()}', self.oid)
 
     # — создать / найти / снять —
     def najti(self, proby: int = 1):
@@ -1042,7 +1200,7 @@ class CloreMashina:
         chto = ' '.join(chto.split())
         self.say('карта не годится:', chto)
         self.prichina = self.prichina or 'drayver_karty'
-        v_chernyj(self.papka, self.server['id'], chto)
+        uchest_sboy(self.papka, self.server['id'], chto, self.oid)
         return False
 
     def svyaz(self, o: dict) -> bool:
@@ -1087,6 +1245,11 @@ class CloreMashina:
 
     def shag(self) -> str | None:
         """Один опрос: 'running' (воркер запущен, туннель открыт) · 'downloading' (ждём) · None (машины нет). Причина снятия — в `prichina`."""
+        sostoyanie = self._opros()
+        self._uchest_prichinu()
+        return sostoyanie
+
+    def _opros(self) -> str | None:
         if not self.otpravlen or self.snyat_ok or self.ostavlena:
             return None
         t = self.clock()
@@ -1133,16 +1296,11 @@ class CloreMashina:
         else:
             if not self.gotov:      # контейнер ещё ни разу не откликнулся: статусу Clore не верим (TG 2453, 2477) — ждём весь предел от заказа
                 self.molchit_s = None
-                if self.prikreplen:                  # держимая уже поднималась: молчит — мертва, в чёрный список за это не пишем
+                if self.prikreplen:                  # держимая уже поднималась: молчит — мертва (в карантин, не в чёрный)
                     if t - self.t_zhdem >= MERTVA_S:
                         self.prichina = self.prichina or 'mashina_mertva'
                 elif t - self.t0 >= self.predel_s:
-                    self.prichina = self.prichina or 'obraz_ne_zagruzilsya'
-                if self.prichina == 'obraz_ne_zagruzilsya' and not self.v_chernom:        # не поднялась за срок — в чёрный список, следующая (владелец TG 6656)
-                    self.v_chernom = True
-                    minut = self.predel_s / 60
-                    v_chernyj(self.papka, self.server['id'], f'не поднялась за {minut:.1f} мин (вход {vhod_mbit(self.server)["vhod"]:.0f} Мбит/с); {diagnoz(self.diag, minut)}')
-                    self._v_chernyj_sosedej(minut)
+                    self.prichina = self.prichina or 'obraz_ne_zagruzilsya'                # учёт (чёрный/карантин) — `_uchest_prichinu`
             else:
                 self.molchit_s = t if self.molchit_s is None else self.molchit_s
                 if t - self.molchit_s >= MERTVA_S:
@@ -1376,6 +1534,8 @@ def zapusk_seriya(a, c, base_mg, obraz_gib: float, cena_max_h: float | None = No
             server, sosedi = servery[0], servery[1:]
             belye = CA.belyj_spisok(papka)
             say(opisanie(server, belye))
+            if server['id'] in CA.karantin_spisok(papka):
+                say('❗ чистых машин под отбор нет — берём из карантина:', CA.karantin_spisok(papka)[server['id']][:150])
             for s in sosedi:
                 say('вместе с ней (по 3 одновременно):', opisanie(s, belye))
         probovali.add(server['id'])
@@ -1623,7 +1783,9 @@ def main(argv=None) -> int:
         return snyat_derzhimye(argv[1], os.path.expanduser(PAPKA), lambda: CA.Clore(CA.chitat_klyuch()))
     if argv == ['prostoj']:
         return snyat_prostaivayushchie(os.path.expanduser(PAPKA), lambda: CA.Clore(CA.chitat_klyuch()))
-    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | parts <ключи parts_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj', file=sys.stderr)
+    if argv in (['perenos', '--proba'], ['perenos', '--zapisat']):          # без ключа режима не пишем
+        return perenos(PAPKA, argv[1] == '--zapisat')
+    print('запуск: clore_driver.py trial <ключи trellis_trial.py> | parts <ключи parts_trial.py> | storozh <файл состояния> | snyat <конвейер> | prostoj | perenos --proba|--zapisat', file=sys.stderr)
     return 2
 
 
