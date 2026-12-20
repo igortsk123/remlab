@@ -519,3 +519,15 @@ def test_perevypusk_ne_mebel_tura_2d_ne_trogaet():
     flat, old = old_tour()
     new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
     assert 'storony' not in rep and new['trial']['panels'] == old['trial']['panels']
+
+
+def test_storony_mebeli_v_chistom_processe():
+    """Боевой перевыпуск — отдельный процесс, в sys.path только tools/scout: korobki (tools/floorplan) подключает opus_mebel_tur.
+    Тесты этого файла путь уже положили и порядок импорта не видят (проба сотни 20.12: все туры «No module named 'korobki'»)."""
+    import subprocess
+    code = ('import sys; sys.path.insert(0, sys.argv[1]); import trial_reissue as RI; '
+            "RI.storony_mebeli({'variants': [], 'trial': {'panels': []}}, {'panels': []}, "
+            "{'r': [{'items': [{'dims_src': next(iter(RI.MEBEL_TURA_SRC))}]}]})")
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+    r = subprocess.run([sys.executable, '-c', code, os.path.join(HERE, '..')], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-600:]

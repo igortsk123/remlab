@@ -189,8 +189,8 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
     по ним берётся пятно предмета. Меняет `carried` и `new['trial']['panels']` на месте. → отчёт или None (тур не такого рода)."""
     if not any(it.get('dims_src') in MEBEL_TURA_SRC for vs in carried.values() for v in vs for it in v['items']):
         return None
+    import opus_mebel_tur as O      # первым: кладёт tools/floorplan в sys.path, где лежит korobki
     import korobki as K
-    import opus_mebel_tur as O
     tcfg, kcfg, tr_cfg = O.rules().get('storona_po_tipu') or {}, K.rules(), TB.TR.rules()
     plan_rooms = {(p['id'], r['id']): (p, r) for p in res['panels'] for r in p['rooms']}
     itog: dict = {'povernuto': 0, 'os': 0, 'kovry': 0, 'narusheniya': [], 'mimo_korobki': []}
