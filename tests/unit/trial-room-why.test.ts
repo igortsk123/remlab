@@ -11,14 +11,16 @@ type Api = {
   varNoneTxt: (v: { room_id: string }) => string;
   varNoneShort: (v: { room_id: string }) => string;
   refusalShort: (code?: string | null, outcome?: string | null) => string;
+  trFitPlan: (id: string, lines: Line[]) => Line[];
 };
+type Line = { t: string; k: number; a: Record<string, string> };
 const html = readFileSync(process.env.TAIMER2B_PAGE || "tools/scout/flat215-demo/index.html", "utf8");
 const a = html.indexOf("// NOFURN START"), b = html.indexOf("// NOFURN END");
 if (a < 0 || b < a) throw new Error("в странице нет блока NOFURN");
 const block = html.slice(a, b);
-const page = (rooms: Room[], lang: "ru" | "en" = "ru") =>
-  new Function("D", "LANG", "roomIdOf", "trRebuilding", `${block};return {roomOutcome,outcomeTxt,varNoneTxt,varNoneShort,refusalShort};`)(
-    { trial: { flags: ["neural_plan_v1"] }, apartment_rooms: rooms, variants: [{ id: "v", room_id: rooms[0]!.id, items: [{}] }] },
+const page = (rooms: Room[], lang: "ru" | "en" = "ru", geo: Record<string, { openings: { kind: string }[] }> = {}) =>
+  new Function("D", "LANG", "roomIdOf", "trRebuilding", `${block};return {roomOutcome,outcomeTxt,varNoneTxt,varNoneShort,refusalShort,trFitPlan};`)(
+    { trial: { flags: ["neural_plan_v1"] }, apartment_rooms: rooms, rooms_geo: geo, variants: [{ id: "v", room_id: rooms[0]!.id, items: [{}] }] },
     lang, (v: { room_id?: string }) => String((v && v.room_id) || "living"), () => false) as Api;
 
 const WHY = {
@@ -79,6 +81,56 @@ describe("подпись комнаты-отказа: своя причина, �
     expect(p.outcomeTxt("a", true)).toBe("нет места");
     expect(p.outcomeTxt("b", true)).toBe("не разобрана");
     expect(p.outcomeTxt("c", true)).toBe("не обставляется");
+  });
+});
+
+// Z94 (Hqr0D3hd): товары есть, а комната мала — человек читает, что не помещается, а не «нет товаров». Такие туры опубликованы с исходом `no_products` и точным кодом
+describe("не помещается — не «нет товаров»", () => {
+  const door = { kind: "door" }, window = { kind: "window" };
+  const at = (code: string, openings: { kind: string }[], lang: "ru" | "en" = "ru") =>
+    page([{ id: "living", furniture_state: "refused", furniture_outcome: "no_products", furniture_code: code }], lang, { living: { openings } });
+  const CASES = [
+    ["living_core_small", "диван не помещается", "the sofa doesn’t fit"],
+    ["room_too_small", "кровать не помещается", "the bed doesn’t fit"],
+    ["bed_no_fit", "кровать не помещается", "the bed doesn’t fit"],
+  ] as const;
+  const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+  it.each(CASES)("%s: коротко, в окне комнаты и в строке плана — RU и EN", (code, ru, en) => {
+    for (const [lang, t] of [["ru", ru], ["en", en]] as const) {
+      const p = at(code, [door, window], lang);
+      expect(p.roomOutcome("living")).toBe("no_space");
+      expect(p.outcomeTxt("living", true)).toBe(t);
+      expect(p.outcomeTxt("living", false)).toBe(cap(t));
+      expect(p.varNoneShort({ room_id: "living" })).toBe(t);
+      expect(p.refusalShort(code, "no_products")).toBe(t);
+      const lines = p.trFitPlan("living", [{ t: "Гостиная", k: 1, a: {} }, { t, k: 0.85, a: { fill: "#000", "data-refused": "1" } }]);
+      const j = t.lastIndexOf(" ");
+      expect(lines.map((l) => l.t)).toEqual(["Гостиная", t.slice(0, j), t.slice(j + 1)]);   // одна дверь — без «проходная»
+      expect(lines[2]!.a["data-hvost"]).toBe("1");
+    }
+  });
+  it("две двери или проём — «комната проходная»", () => {
+    expect(at("living_core_small", [door, window, door]).outcomeTxt("living", false)).toBe("Диван не помещается: комната проходная");
+    expect(at("living_core_small", [door, { kind: "opening" }], "en").outcomeTxt("living", false)).toBe("The sofa doesn’t fit: walk-through room");
+    const p = at("living_core_small", [door, door]);
+    expect(p.trFitPlan("living", [{ t: "диван не помещается", k: 0.85, a: {} }]).map((l) => l.t)).toEqual(["диван не", "помещается", "проходная"]);
+  });
+  it("настоящее «нет товаров» остаётся: кода «мало места» нет", () => {
+    const p = at("no_products", [door, door]);
+    expect(p.outcomeTxt("living", true)).toBe("нет товаров");
+    expect(p.trFitPlan("living", [{ t: "нет товаров", k: 0.85, a: {} }])).toHaveLength(1);
+  });
+  it("обставленная комната не становится отказом из-за старого кода", () => {
+    const p = page([{ id: "living", furniture_outcome: "furnished", furniture_code: "bed_no_fit" }]);
+    expect(p.roomOutcome("living")).toBe("furnished");
+  });
+});
+
+describe("план: вторая половина фразы не остаётся без первой", () => {
+  it("`planTypo` ставит строку с `data-hvost` только вместе с предыдущей", () => {
+    const typo = html.slice(html.indexOf("function planTypo("), html.indexOf("const B=box(z,rows)", html.indexOf("function planTypo(")));
+    expect(typo).toContain("x.hasAttribute('data-hvost'))return");
+    expect(typo).toContain("t[i+1].hasAttribute('data-hvost')?[i,i+1]:[i]");
   });
 });
 

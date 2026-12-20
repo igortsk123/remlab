@@ -867,6 +867,13 @@ def test_pending_written_before_solver_and_no_products_when_nothing_fits(tmp_pat
     assert s['outcome']['code'] == 'living_core_small' and 'band_lowered' in s.get('flags', []) or s['refusal']['code'] == 'living_core_small'
 
 
+def test_no_sets_at_all_is_no_products_not_too_small(tmp_path, monkeypatch):
+    """Z94: наборов нет ни на одной полосе — «нет товаров», а не `living_core_small` («диван не помещается»)."""
+    monkeypatch.setattr(TD, 'TRIAL_ROOT', str(tmp_path))
+    s = TD.build('p0', plan(), sets=bank(), solver=fake_solver(), pick=lambda sets, band: [])
+    assert (s['status'], s['refusal']['code'], s['outcome']['code']) == ('no_products', 'no_products', 'no_products')
+
+
 def test_corner_sofa_that_does_not_fit_does_not_empty_the_room(tmp_path, monkeypatch):
     """T-20261220: угловой диван не влезает в ядро, прямой влезает — комнату обставляем прямыми, не отказ `living_core_small`."""
     monkeypatch.setattr(TD, 'TRIAL_ROOT', str(tmp_path))

@@ -525,7 +525,7 @@ function draw() {
     L(f, 'adres') ? el('div', {class: 'addr', text: L(f, 'adres')}) : null].filter(Boolean));
   $('title').replaceChildren(L(r, 'title') + ' ', ...(sum(items(r)) ? [el('small', {text: `(${money(sum(items(r)))})`})] : []));
   $('sub').replaceChildren(...['items', 'fin'].map(k => el('button', {role: 'tab', 'aria-selected': String(S.sub === k), text: t(k), onclick: () => { S.sub = k; draw(); }})));
-  $('list').replaceChildren(...(S.sub === 'fin' ? [finishes()] : items(r).length ? items(r).map(itemRow) : [el('p', {class: 'none', text: t(mebelStavitsya(r) ? 'mebelstavim' : 'none')})]));
+  $('list').replaceChildren(...(S.sub === 'fin' ? [finishes()] : items(r).length ? items(r).map(itemRow) : [el('p', {class: 'none', text: !mebelStavitsya(r) && r.pochemu || t(mebelStavitsya(r) ? 'mebelstavim' : 'none')})]));
   document.querySelector('.total').hidden = PROD && !sum(all);
   $('tl').textContent = t('total'); $('ts').textContent = money(sum(all));
   $('tc').textContent = `${t('picked')}: ${all.length} ${plural(all.length)}`;

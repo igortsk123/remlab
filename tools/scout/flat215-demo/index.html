@@ -2077,6 +2077,9 @@ const TR_OUT={furnished:'furnished',ready:'furnished',partial:'furnished',pendin
   size_unverified:'awaiting',awaiting_check:'awaiting',   // «ждёт проверки размера» (Р1): без мебели, агент может нажать «Обустроить»
   awaiting_confirm:'await_confirm',   // путь Этажей: «стены» без мебели, мебель — после «Подтвердить планировку»; подбор НЕ идёт (T-20261130-tur-mebel)
   no_furniture:'no_furniture'};   // «мебели нет и не будет» (T-try-E8): путь Этажей — только стены; код можно слать и из сборщика, и выводится страницей (`trNoFurnPath`)
+// НЕ ПОМЕЩАЕТСЯ — НЕ «НЕТ ТОВАРОВ» (Z94, Hqr0D3hd): у этих кодов товары есть, а комната под них мала (`trial_demo`, `trial_bedroom`). Код сильнее общего исхода
+// `no_products`, с которым такие туры уже опубликованы: исход комнаты — `no_space`, подпись — что не помещается; дверей и проёмов две и больше — «проходная» (`trial_demo.entries_of`)
+const TR_FIT=/^(living_core_small|room_too_small|bed_no_fit)$/;
 // ОТКАЗЫ МЕБЕЛИ — один список кодов (`apartment_rooms[].furniture_outcome`/`furniture_code`, `trial.furniture_outcome.refused[]`; не отказ: pending / size_unverified / not_furnished);
 // по нему строка «Мебель не получилось расставить» (`trPlanFurnFail`), тексты причин — `refusalShort` ниже
 const TR_REFUSED=/^(no_products|no_space|no_space_walkthrough|not_readable|no_entry|scale_unverified|no_window|failed|opus_empty)$/;
@@ -2118,7 +2121,8 @@ function trPendOver(){ if(trPendBusy()){ TR_PEND_LAST=Date.now(); return false; 
 const trPendExpired=()=>TRIAL()&&trPendFlag(false);
 // комната «ждёт проверки», по которой идёт «Обустроить», — уже «подбирается» (крутилка, опрос версии), а не пустая с кнопкой
 function roomOutcome(id){ const r=trRoom(id); if(!r)return undefined;
-  const o=TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_code]||TR_OUT[r.furniture_state];
+  let o=TR_OUT[r.furniture_outcome]||TR_OUT[r.furniture_code]||TR_OUT[r.furniture_state];
+  if(o==='no_products'&&TR_FIT.test(r.furniture_code||''))o='no_space';
   if(o==='pending'&&trNoFurnPath()&&!trRebuilding(id))return 'no_furniture';
   if(o==='pending'&&trPendExpired()&&!trPendBusy())return 'pend_expired';   // ход давно стоит — не крутилка (`TR_PEND_MAX_MS`)
   return o==='awaiting'&&trRebuilding(id)?'pending':o; }
@@ -2164,6 +2168,19 @@ const awaitTxt=()=>TR_EN()?'Size may be inaccurate, furniture not placed yet':'�
 // места нет (решатель не нашёл, куда встать дивану и ТВ), а товары были; две двери и больше — «проходная» (T-20261110-09)
 const noSpaceTxt=walk=>walk?(TR_EN()?'Walk-through room: no space for a sofa and TV':'Проходная комната: не нашлось места под диван и ТВ')
   :(TR_EN()?'No space for a sofa and TV':'Не нашлось места под диван и ТВ'), noSpaceShort=()=>TR_EN()?'no space':'нет места';
+const trWalk=id=>(((D.rooms_geo||{})[id]||{}).openings||[]).filter(o=>o&&(o.kind==='door'||o.kind==='opening')).length>=2;
+const trWalkTxt=()=>TR_EN()?'walk-through room':'комната проходная';
+const trFitTxt=(code,walk,short)=>{ const bed=code!=='living_core_small';
+  const t=bed?(TR_EN()?'the bed doesn’t fit':'кровать не помещается'):(TR_EN()?'the sofa doesn’t fit':'диван не помещается');
+  return short?t:t[0].toUpperCase()+t.slice(1)+(walk?': '+trWalkTxt():''); };
+// НА ПЛАНЕ фраза шире комнаты и пропадала молча: делим по последнему слову на две строки, вторая с `data-hvost` — `planTypo` ставит обе или ни одной;
+// у проходной — ещё строка «проходная» (если встаёт)
+const trFitPlan=(id,L)=>{ const r=trRoom(id); if(!r||!TR_FIT.test(r.furniture_code||'')||roomOutcome(id)!=='no_space')return L;
+  const t=outcomeTxt(id,true), i=L.findIndex(l=>l&&l.t===t); if(i<0)return L;
+  const j=t.lastIndexOf(' '), a=L[i].a, tail=(text,attr)=>({t:text,k:L[i].k,a:Object.assign({fill:a.fill},attr)});
+  const add=[Object.assign({},L[i],{t:t.slice(0,j)}), tail(t.slice(j+1),{'data-hvost':'1'})];
+  if(trWalk(id))add.push(tail(TR_EN()?'walk-through':'проходная',{'data-walk':'1'}));
+  L.splice(i,1,...add); return L; };
 // ПРИЧИНЫ ОТКАЗА СВОИМИ СЛОВАМИ — один источник (T-try-taimer-2 ч.2в): и строка плана (`refusalShort`), и подпись комнаты с карточкой (`outcomeTxt`) берут тексты отсюда.
 // [коротко RU, коротко EN, длинно RU, длинно EN]. Исход комнаты у этих кодов один — `no_products` (цвет, кнопки, фильтры на нём), меняется только текст по коду
 const TR_WHY={
@@ -2184,12 +2201,14 @@ function outcomeTxt(id,short){ const o=roomOutcome(id), r=trRoom(id)||{};
   if(o==='pend_expired')return trWhy('failed',short);   // «подбирается» слишком долго без хода — честно: не получилось
   if(o==='not_readable'&&(r.furniture_outcome==='no_entry'||r.furniture_code==='no_entry'))return short?noEntryShort():noEntryTxt();
   if(o==='not_readable')return short?unreadShort():unreadTxt();
+  if(o==='no_space'&&TR_FIT.test(r.furniture_code||''))return trFitTxt(r.furniture_code,trWalk(id),short);
   if(o==='no_space')return short?noSpaceShort():noSpaceTxt(r.furniture_outcome==='no_space_walkthrough'||r.furniture_code==='no_space_walkthrough');
   const why=o==='no_products'?trWhyCode(r):''; if(why)return trWhy(why,short);
   const own=!short&&r.furniture_outcome&&!/^(no_products|failed)$/.test(r.furniture_outcome)?(TR_EN()?r.furniture_text_en:r.furniture_text):'';
   return own||(short?refusedShort():refusedTxt()); }
 // причина отказа по коду (сначала точный `code`, потом `outcome`), коротко и простыми словами; нет надписи — «нет товаров»
 const refusalShort=(code,outcome)=>{ const k=[code,outcome].find(c=>TR_REFUSED.test(c||'')), E=TR_EN();
+  if(TR_FIT.test(code||''))return trFitTxt(code,false,true);
   return ({no_space_walkthrough:E?'walk-through room, no space':'проходная комната, нет места', scale_unverified:trWhy('scale_unverified',1),
     no_window:trWhy('no_window',1), failed:trWhy('failed',1), opus_empty:trWhy('opus_empty',1),
     no_space:noSpaceShort(), not_readable:unreadShort(), no_entry:noEntryShort(), no_products:refusedShort()})[k]||refusedShort(); };
@@ -6700,7 +6719,8 @@ function planTypo(svg,LBL,env){
     }
     const z=hit?hit.z:{name:11,rest:11,show:false}, at=hit?hit.p:[o.cx,o.cy];
     const rows=hit?rowsOf(z).slice():[];   // не встала никуда — не кладём поверх двери: остаётся подсказкой комнаты
-    t.forEach((x,i)=>{if(z.turn||!i||must.includes(i))return; const more=rows.concat(i).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
+    t.forEach((x,i)=>{if(z.turn||!i||must.includes(i)||x.hasAttribute('data-hvost'))return; const para=t[i+1]&&t[i+1].hasAttribute('data-hvost')?[i,i+1]:[i];   // вторая половина фразы — только вместе с первой
+      const more=rows.concat(para).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
       if(hit&&hard(rect(at,b.w,b.h))&&hides(rect(at,b.w,b.h))<=most)rows.splice(0,rows.length,...more);});
     const B=box(z,rows)||{w:0,h:0};
     // МАЛЕНЬКОЕ ПОМЕЩЕНИЕ (владелец TG 8003): подпись с зоной правки закрыла бы комнату — остаётся один ✎, название и площадь — в окне и подсказке
@@ -7035,6 +7055,7 @@ function flatPlan(){
         :aw?(planBezIsh()?null:{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}):pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?vidOdin()?null:{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
         :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?((o==='not_furnished'||o==='awaiting')&&planBezIsh()?null:{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}):{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
     }
+    if(br)trFitPlan(br.id,L);   // «диван не помещается» — двумя строками (Z94)
     for(let i=L.length-1;i>0;i--)if(!L[i])L.splice(i,1);   // тур одним экраном: «3D →» у комнат нет — открывает сама комната, общая кнопка под планом
     if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью
