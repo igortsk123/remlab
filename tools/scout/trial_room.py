@@ -779,7 +779,9 @@ def _leaf_cm(op: dict, w: float, cfg: dict) -> float:
 def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, list]:
     """Проёмы листа → проёмы на РЁБРАХ `poly`: `edge` — номер ребра (от `ring[edge]` к `ring[edge+1]`), `offset_cm` — от начала ребра,
     `width_cm`; вид — по тем же правилам, что у ядра (`_kind_rules`). Проём — на ближайшее ребро (не дальше `poly.opening_max_dist_cm`);
-    у угла сдвигается вдоль ребра, чтобы лечь на него целиком (≤ половины ширины), шире ребра — не ставится. → (проёмы, номера
+    у угла сдвигается вдоль ребра, чтобы лечь на него целиком (≤ половины ширины), шире ребра — не ставится. Дальше порога при
+    `poly.dalnij_kak_na_2d` проём не пропадает (как на 2D, `trOpeningsOf`, TG 8026): ближайшее ребро не короче min(ширина/2, 60) см,
+    сдвиг вдоль него — любой; шире ребра — не ставится. → (проёмы, номера
     на листе, которые не встали). Формат — как `room.openings` страницы (`trial_bundle._openings_for_page`) плюс `edge`."""
     pc = cfg['poly']
     n = len(ring)
@@ -790,17 +792,21 @@ def poly_openings(fr: dict, ring: list, ours: list, cfg: dict) -> tuple[list, li
         c = fr['T'](op['c'])
         pt = Point(c)
         i = min(range(n), key=lambda k: lines[k].distance(pt))
-        if lines[i].distance(pt) > float(pc['opening_max_dist_cm']):
-            dropped.append(op['_idx'])
-            continue
+        kind, w = _kind_rules(op)
+        dalnij = lines[i].distance(pt) > float(pc['opening_max_dist_cm'])
+        if dalnij:
+            dlinnye = [k for k in range(n) if lines[k].length >= min(w * 0.5, 60)]
+            if not (pc.get('dalnij_kak_na_2d') or {}).get('enabled') or not dlinnye:
+                dropped.append(op['_idx'])
+                continue
+            i = min(dlinnye, key=lambda k: lines[k].distance(pt))
         (ax, ay), (bx, by) = segs[i]
         L = lines[i].length
         ux, uy = (bx - ax) / L, (by - ay) / L
-        kind, w = _kind_rules(op)
         margin = float(pc['corner_margin_cm'])
         lo = (c[0] - ax) * ux + (c[1] - ay) * uy - w / 2
         u0 = min(max(lo, margin), L - w - margin)
-        if L - w < 2 * margin or abs(u0 - lo) > w / 2:
+        if L - w < 2 * margin or (abs(u0 - lo) > w / 2 and not dalnij):
             dropped.append(op['_idx'])
             continue
         o = {'kind': kind, 'edge': i, 'offset_cm': round(u0, 1), 'width_cm': round(w, 1)}

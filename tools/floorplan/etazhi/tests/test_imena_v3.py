@@ -25,6 +25,12 @@ OPUS = {'e012': ['Прихожая', 'Ванная', 'Туалет', 'Корид
 MODULI = (NN, PP._neutral_names(), KT._nn())      # три загрузки одного файла: тест, правила плана, путь сайта
 
 
+@pytest.fixture(autouse=True)
+def imya_iz_tablicy_vkl(monkeypatch):
+    """Эти проверки — про имя из строки таблицы (выключатель `imya_iz_tablicy`, сейчас выкл: test_imya_nejroseti.py)."""
+    monkeypatch.setattr(KT, 'imya_iz_tablicy', lambda R=None: True)
+
+
 def fikstura(list_):
     return json.loads((Path(__file__).parent / 'fixtures' / 'imena_v3' / (list_ + '.json')).read_text(encoding='utf-8'))
 

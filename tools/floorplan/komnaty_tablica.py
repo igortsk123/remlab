@@ -1122,6 +1122,18 @@ def imena_bez_nomera(R: dict | None = None) -> bool:
     return bool((R.get('imena_bez_nomera') or {}).get('enabled', False))
 
 
+def imya_iz_tablicy(R: dict | None = None) -> bool:
+    """Выключатель `etazhi/rules/imena.json → imya_iz_tablicy.enabled` (T-20261220-kod-vs-nejroset; TG 4528 «имена решает нейросеть»): ВКЛ — комната итога получает имя
+    строки таблицы листа (`try_etazhi.imena_po_nomeram`: имя строки, «A + B», «Помещение N»). Выкл — имя нейросети, код только убирает номера (TG 2334).
+    `R` с ключом (проверки) главнее файла. Нет файла или ключа — выкл."""
+    if not (isinstance(R, dict) and 'imya_iz_tablicy' in R):
+        try:
+            R = json.loads(IMENA_PATH.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return False
+    return bool((R.get('imya_iz_tablicy') or {}).get('enabled', False))
+
+
 def skleyka_po_ploshchadi(R: dict | None = None) -> bool:
     """Выключатель `etazhi/rules/imena.json → skleyka_po_ploshchadi.enabled` (владелец 30.11, отметка 9000005): ВКЛ — две подписи в одной комнате плана без доказанной
     зоны — имя ОДНОЙ строки (площадь ближе), голое число в имени итога — «Помещение N» (`try_etazhi.imena_po_nomeram`). `R` с ключом (проверки) главнее файла.

@@ -62,7 +62,8 @@ def test_perenos_vne_zony_bajty_ravny_a_zona_peresobrana():
     assert {i['sku']['msid'] for v in staraya['variants'] if v['room_id'] == 'bedroom-2' for i in v['items'] if i['role'] == 'кровать'} <= {'bed1', 'bed2'}
     # итоги версии — по итоговым комнатам, публичность цела
     assert [v['room_id'] for v in novaya['variants']] == [e['id'] for e in novaya['apartment_rooms'] if e['id'] in {v['room_id'] for v in novaya['variants']}]
-    assert novaya['rooms_enabled'] == sorted(novaya['rooms_geo']) == ['bedroom-1', 'bedroom-2', 'hall-1', 'kitchen-1', 'living', 'other-1']      # комнаты с предметами ответа обставлены и без модели (бруски, TG 8026)
+    assert novaya['rooms_enabled'] == ['bedroom-1', 'bedroom-2', 'hall-1', 'kitchen-1', 'living', 'other-1']      # комнаты с предметами ответа обставлены и без модели (бруски, TG 8026)
+    assert sorted(novaya['rooms_geo']) == sorted(novaya['rooms_enabled'] + ['bathroom-1', 'bathroom-2'])      # пустые комнаты — с коробкой, но не «готовые»
     assert novaya['trial']['furniture_outcome']['state'] == 'ready'
     TB.assert_public(novaya, [], goods=True)
 

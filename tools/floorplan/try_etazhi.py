@@ -2492,7 +2492,9 @@ def _skleyka_vybor(panel: dict, rows: dict, nom: dict, nsv: dict) -> dict:
 
 
 def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=(), kak_u_opus=()) -> list:
-    """Имена комнат итога из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
+    """Имена комнат итога. Выключатель `etazhi/rules/imena.json → imya_iz_tablicy` ВЫКЛ (TG 4528 «имена решает нейросеть»): имя — как написала нейросеть,
+    код только убирает номера (`KT.bez_nomera`, TG 2334); ни имени строки таблицы, ни « + », ни «Помещение N». Всё ниже про строку таблицы — при ВКЛ.
+    Имена из номеров (совет 96 ❓2; директор router 30.11): комната плана, в которую легла ровно одна точка подписи
     (`nomera.sverit` → `komnaty`), получает имя строки таблицы с её номером — как на Э2 (`KT.imya_s_nomerom`: «Кухня 1», «Комната 2»).
     Имя таблицы нейтральное («Комната/Помещение N»), а у комнаты итога имя по правилу (Прихожая, Коридор, Спальня — `neutral_names`, кровать
     на листе) — имя по правилу с тем же номером («Прихожая 5»). Две и больше точек в одной комнате (Opus слил): зона открытого пространства (`zony`, стены между точками нет, площадь сходится) —
@@ -2523,12 +2525,13 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=(), 
         return str(i)
     opus = {f'p0-r{j}' for j in kak_u_opus}
     got = []
-    skl = KT.skleyka_po_ploshchadi()                         # отметка 9000005: склейка «A + B» и голые числа; выкл — побайтно как было
+    tab = KT.imya_iz_tablicy()                               # TG 4528: выкл — имя нейросети, строка таблицы его не заменяет
+    skl = tab and KT.skleyka_po_ploshchadi()                 # отметка 9000005: склейка «A + B» и голые числа; выкл — побайтно как было
     for p in (res.get('panels') or [])[:1]:
         vybor = _skleyka_vybor(p, rows, nom, nsv) if skl else {}
         for r in p.get('rooms') or []:
             m = re.fullmatch(r'p0-r(\d+)', str(r.get('id') or ''))
-            if not m or m.group(1) in derzhat or m.group(1) in kak_u_opus:
+            if not tab or not m or m.group(1) in derzhat or m.group(1) in kak_u_opus:
                 continue
             j, bylo = m.group(1), str(r.get('name') or '')
             be = 'Помещение' if skl and bylo.strip() and not re.search(r'[A-Za-zА-Яа-яЁё]', bylo) else bylo      # «1.5», «2.7» — Opus переписал площадь: не имя, нейтральное слово
@@ -2572,7 +2575,7 @@ def imena_po_nomeram(res: dict, kom: dict | None, nsv: dict | None, derzhat=(), 
                     r['name'] = nn
             got = [g for g in got if g[1] != g[2]]
         imena = [str(r.get('name') or '') for r in p.get('rooms') or []]
-        if any(imena.count(str(r.get('name') or '')) > 1 for r in p.get('rooms') or [] if r.get('id') not in opus):   # два одинаковых имени — не угадываем: откат всех переименований
+        if tab and any(imena.count(str(r.get('name') or '')) > 1 for r in p.get('rooms') or [] if r.get('id') not in opus):   # два одинаковых имени из таблицы — не угадываем: откат всех переименований
             po_id = {i: a for i, a, _b in got}
             for r in p.get('rooms') or []:
                 if r.get('id') in po_id:

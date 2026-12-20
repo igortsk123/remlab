@@ -897,7 +897,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             if not out_items:
                 # ничего не встало (нейросеть не дала предметов комнаты, или ни одному не нашлось модели/места): `ready` без предметов сервер не принимает
                 # (`ready_without_items`, 422 на живом листе 16.12 — версия с мебелью не публиковалась вовсе). Как у версии «стены»: цель мебели (гостиная,
-                # спальня) — честный отказ с текстом и пустым видом, прочие комнаты — «не обставляем», без вида и без геометрии
+                # спальня) — честный отказ с текстом и пустым видом, прочие комнаты — «не обставляем», без вида. Коробка комнаты есть и у них
+                # (T-20261220-kod-vs-nejroset): без неё на месте коридора или туалета в 3D дыра; голый вид добавляет страница (`trOwnVariants`).
+                # Балкон и лоджия — не коробка: плита с ограждением у комнаты с выходом (`outdoor_of`)
                 stats['pustye'].append(rid)
                 entry.pop('approx_consent', None)
                 if entry['kind'] in (TB.LIVING, TB.BEDROOM) and not entry.get('outdoor'):
@@ -907,6 +909,8 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     variants.append(v)
                     entry.update(TB._outcome('refused', PUSTO), contentState='ready', photo_ok=False)
                 else:
+                    if not entry.get('outdoor'):
+                        rooms_geo[rid] = full
                     entry.update(TB._outcome('not_furnished', 'room_kind_not_furnished'), contentState='soon', photo_ok=False)
                 continue
             rooms_geo[rid] = full
@@ -930,7 +934,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     if stats['proemy_poteryany']:
         data['trial']['flags'] = sorted(set(data['trial'].get('flags') or []) | {TB.OPENING_DROPPED})
     data.update(variants=variants, rooms_geo=rooms_geo, room=rooms_geo.get(TB.LIVING) or (rooms_geo[variants[0]['room_id']] if variants else data.get('room')),
-                rooms_enabled=sorted(rooms_geo), feeds={}, sofa_feed=[])
+                rooms_enabled=sorted(v['room_id'] for v in variants), feeds={}, sofa_feed=[])   # коробка без вида — не «готовая» комната
     trial = data['trial']
     trial.update(furniture='ready', complete=True, furniture_outcome=TB.furniture_summary(data['apartment_rooms']), mebel_znachki=True,
                  refused_rooms=[], **TB.goods_meta(variants, TB.uk_money() if goods is not None else None))

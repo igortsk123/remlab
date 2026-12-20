@@ -328,6 +328,13 @@ def test_porog_fona_svetlyj_list_kak_byl():
 
 
 
+@pytest.fixture(autouse=True)
+def imya_iz_tablicy_vkl(monkeypatch):
+    """Эти проверки — про имя из строки таблицы (выключатель `imya_iz_tablicy`, сейчас выкл: test_imya_nejroseti.py)."""
+    import komnaty_tablica as KT
+    monkeypatch.setattr(KT, 'imya_iz_tablicy', lambda R=None: True)
+
+
 @pytest.fixture
 def imena_staroe(monkeypatch):
     """Имена по-старому (выключатель `imena_bez_nomera` выкл — слово + номер листа побайтно): эти проверки — контроль «выкл = как раньше»;

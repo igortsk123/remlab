@@ -1077,6 +1077,13 @@ def test_approx_room_marked():
 
 # ── T-20261202-10: версия «только стены» не падает на отказах, нужных одной мебели ──
 # лист 5c2F44 (/try 02.12): Г-образная гостиная, дверь на балкон в углу — лучшее ядро 375×235 её задевает (`opening_cut_by_core:door@south`)
+@pytest.fixture
+def po_yadru(monkeypatch):
+    """Прежняя версия «только стены» — ядро-прямоугольник (`ves_kontur` выкл); новая — тесты T-20261220-kod-vs-nejroset в конце файла."""
+    rules = TB.TR.rules
+    monkeypatch.setattr(TB.TR, 'rules', lambda: {**rules(), 'ves_kontur': {'enabled': False}})
+
+
 def _l_flat():
     def rm(rid, name, kind, contour, flags):
         xs, ys = [p[0] for p in contour], [p[1] for p in contour]
@@ -1099,7 +1106,7 @@ def _walls(res):
     return TB.build(JOB, res, None, ctx=CTX, walls_only=True)
 
 
-def test_walls_only_core_cut_by_door_builds_version_furniture_path_still_refuses():
+def test_walls_only_core_cut_by_door_builds_version_furniture_path_still_refuses(po_yadru):
     res = _l_flat()
     with pytest.raises(TB.BundleRefused) as e:                     # мебельный путь — побайтно прежний: отказ
         build(res)
@@ -1125,7 +1132,7 @@ def test_walls_only_no_core_takes_room_outline_box():
     assert (g['w'], g['d']) == (150, 400) and d['trial']['refused_rooms'] == []
 
 
-def test_walls_only_geometry_refusals_stay_refusals():
+def test_walls_only_geometry_refusals_stay_refusals(po_yadru):
     # неоднозначный проём — это геометрия, а не мебель: версия «только стены» его тоже не угадывает
     bad = result(panel('p0', [room('r1', 'living')], [WINDOW, DOOR, op('window', (250, -40), 80)]))
     with pytest.raises(TB.BundleRefused) as e:
@@ -1133,7 +1140,7 @@ def test_walls_only_geometry_refusals_stay_refusals():
     assert e.value.code == 'opening_ambiguous'
 
 
-def test_walls_only_unchanged_where_core_was_found(monkeypatch):
+def test_walls_only_unchanged_where_core_was_found(monkeypatch, po_yadru):
     """Было ядро без мебельных отказов — версия побайтно прежняя (мягкие правила только когда чистого кандидата нет)."""
     real = TB.core_geometry
     for res in (simple(), result(panel('p0', [room('r1', 'living', [(0, 0), (600, 0), (600, 300), (300, 300), (300, 500), (0, 500)], area=24)],
@@ -1145,7 +1152,7 @@ def test_walls_only_unchanged_where_core_was_found(monkeypatch):
         assert new == old
 
 
-def test_walls_only_flag_is_not_passed_on_furniture_path(monkeypatch):
+def test_walls_only_flag_is_not_passed_on_furniture_path(monkeypatch, po_yadru):
     seen = []
     real = TB.core_geometry
 
@@ -2271,3 +2278,47 @@ def test_bez_pereda_stroka_ne_molchalivyj_0():
     skus = [{'msid': 'a', 'name': 'Стеллаж Харис'}, {'msid': 'b', 'name': 'Диван'}, {'msid': 'a', 'name': 'Стеллаж Харис'}, {'name': 'без модели'}]
     assert SS.yaw(skus, orient={'b': {'yaw': 0}}, over={}) == 1
     assert SS.bez_pereda(skus) == [('a', 'Стеллаж Харис')]
+
+
+# ── T-20261220-kod-vs-nejroset: «только стены» — весь контур нейросети, как в версии с мебелью (`ves_kontur`) ──
+
+KOSAYA = [(0, 0), (503, 0), (452, 397), (0, 397)]          # косая стена, числа не кратны сетке 5 см
+
+
+def test_walls_only_ves_kontur_vklyuchen():
+    R = TB.TR.rules()
+    assert R['ves_kontur']['enabled'] is True and 'T-20261220' in R['_ves_kontur']
+
+
+def test_walls_only_kosaya_komnata_kontur_nejroseti_bez_setki():
+    res = result(panel('p0', [room('r1', 'living', KOSAYA, name='Lounge', area=19)], [op('window', (250, 0), 120), op('door', (0, 200), 90)]))
+    g = _walls(res)['rooms_geo']['living']
+    assert sorted(map(tuple, g['poly'])) == sorted(KOSAYA)
+    assert (g['w'], g['d']) == (503, 397) and 'annexes' not in g
+    assert sorted(o['kind'] for o in g['poly_openings']) == ['door', 'window']
+
+
+def test_walls_only_spalnya_bez_pryamougolnika_s_korobkoj(monkeypatch):
+    """Неоднозначный проём у спальни: ядро-прямоугольник не строится — раньше спальни в 3D не было; весь контур даёт коробку."""
+    spalnya = [(600, 0), (900, 0), (900, 400), (600, 400)]
+    res = result(panel('p0', [room('r1', 'living', name='Lounge'), room('r2', 'bedroom', spalnya, name='Bed', area=12)],
+                      [WINDOW, DOOR, op('window', (750, 0), 90), op('window', (850, -40), 80)]))
+    d = _walls(res)
+    bed = next(r for r in d['apartment_rooms'] if r['kind'] == 'bedroom')
+    assert bed['id'] in d['rooms_geo'] and bed['furniture_state'] == 'awaiting_confirm' and d['trial']['refused_rooms'] == []
+    rules = TB.TR.rules
+    monkeypatch.setattr(TB.TR, 'rules', lambda: {**rules(), 'ves_kontur': {'enabled': False}})
+    old = _walls(res)                                             # − выкл: как было
+    assert bed['id'] not in old['rooms_geo']
+
+
+def test_ves_kontur_mebelnyj_put_ne_menyaet(monkeypatch):
+    new = json.dumps(build(simple()), sort_keys=True, ensure_ascii=False)
+    rules = TB.TR.rules
+    monkeypatch.setattr(TB.TR, 'rules', lambda: {**rules(), 'ves_kontur': {'enabled': False}})
+    assert json.dumps(build(simple()), sort_keys=True, ensure_ascii=False) == new
+
+
+def test_walls_only_g_obraznaya_komnata_ves_kontur():
+    g = _walls(_l_flat())['rooms_geo']['living']
+    assert (g['w'], g['d']) == (375, 418) and len(g['poly']) == 6 and g['approx'] is False     # не ядро 375×235
