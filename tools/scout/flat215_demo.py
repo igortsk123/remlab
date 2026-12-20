@@ -612,17 +612,25 @@ def _mesh_ext_num(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+_MESH_EXT_TOL = 1e-5    # допуск сверки записи: габарит — разность float32 (`_mesh_ext_calc`), основание — float64 по тем же вершинам
+
+
 def _mesh_ext_rec_ok(rec) -> bool:
-    """Запись целая, как её даёт удачный `_mesh_ext_calc`: ext — три конечных числа ≥ 0; base — None или два конечных числа ≥ 0;
-    front — None или конечное число; оба ключа есть. Иное (ext [1], NaN, нет base/front) — промах."""
+    """Запись целая и возможная, как её даёт удачный `_mesh_ext_calc`: оба ключа base и front есть; ext — три конечных числа ≥ 0;
+    base — None или два конечных числа ≥ 0 не шире габарита (нижний срез — часть модели: base[0] ≤ ext[0], base[1] ≤ ext[2]);
+    front — None или доля высоты в [0, 1] (`dependent_decor.mesh_front_top`). Иное (ext [1], NaN, нет base/front, base 1e9 при ext 40,
+    front −1 или 2) — промах."""
     if not isinstance(rec, dict) or 'base' not in rec or 'front' not in rec:
         return False
     ext, base, front = rec.get('ext'), rec['base'], rec['front']
     if not (isinstance(ext, (list, tuple)) and len(ext) == 3 and all(_mesh_ext_num(v) and v >= 0 for v in ext)):
         return False
-    if base is not None and not (isinstance(base, (list, tuple)) and len(base) == 2 and all(_mesh_ext_num(v) and v >= 0 for v in base)):
-        return False
-    return front is None or _mesh_ext_num(front)
+    if base is not None:
+        if not (isinstance(base, (list, tuple)) and len(base) == 2 and all(_mesh_ext_num(v) and v >= 0 for v in base)):
+            return False
+        if any(b > e * (1 + _MESH_EXT_TOL) + _MESH_EXT_TOL for b, e in ((base[0], ext[0]), (base[1], ext[2]))):
+            return False
+    return front is None or (_mesh_ext_num(front) and -_MESH_EXT_TOL <= front <= 1 + _MESH_EXT_TOL)
 
 
 def _mesh_ext_keep(key: str):

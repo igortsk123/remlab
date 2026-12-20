@@ -116,7 +116,13 @@ def test_podmena_s_tem_zhe_razmerom_i_vremenem(home, monkeypatch):
     lambda r: r.update(front=float('nan')),
     lambda r: r.pop('base'),
     lambda r: r.pop('front'),
-], ids=['ext-1', 'ext-nan', 'ext-str', 'ext-bool', 'base-inf', 'front-nan', 'net-base', 'net-front'])
+    lambda r: r.update(base=[1e9, 1e9]),                 # Codex 2б: невозможные значения — основание шире модели, доля высоты вне [0, 1]
+    lambda r: r.update(base=[r['ext'][0] * 1.01, 1.0]),
+    lambda r: r.update(base=[1.0, r['ext'][2] * 1.01]),
+    lambda r: r.update(front=-1),
+    lambda r: r.update(front=2),
+], ids=['ext-1', 'ext-nan', 'ext-str', 'ext-bool', 'base-inf', 'front-nan', 'net-base', 'net-front',
+        'base-1e9', 'base-shire-sh', 'base-shire-g', 'front-minus1', 'front-2'])
 def test_bitaya_zapis_promah(home, monkeypatch, porcha):
     """Codex 2: целый JSON, но запись не такая, как даёт расчёт, — промах: считаем заново, ответ как без кэша, в файле — целая запись."""
     _gallery(home)
@@ -132,6 +138,28 @@ def test_bitaya_zapis_promah(home, monkeypatch, porcha):
     warm = (FD._mesh_extents('S1'), FD._mesh_base('S1'), FD._mesh_front('S1'))
     assert len(calls) == 1 and warm == cold
     assert FD._mesh_ext_rec_ok(_zapisi()[k][0])                # битая запись переписана целой
+
+
+def test_granicy_zapisi_godny():
+    """Края возможного — годны: основание во всю модель, доля высоты 0 и 1, None; чуть за край — промах."""
+    ok = FD._mesh_ext_rec_ok
+    assert ok({'ext': [40.0, 25.0, 60.0], 'base': [40.0, 60.0], 'front': 1.0})
+    assert ok({'ext': [40.0, 25.0, 60.0], 'base': (0.0, 0.0), 'front': 0.0})
+    assert ok({'ext': (40.0, 25.0, 60.0), 'base': None, 'front': None})
+    assert not ok({'ext': [40.0, 25.0, 60.0], 'base': [40.01, 60.0], 'front': 0.5})
+    assert not ok({'ext': [40.0, 25.0, 60.0], 'base': None, 'front': 1.01})
+
+
+def test_nastoyashchie_modeli_godny(home, monkeypatch):
+    """Расчёт по настоящей модели с основанием и верхом у лица (не коробка из 8 вершин) проходит сверку и пишется в файл."""
+    d = home / 'scout-scenes' / 'mesh-pilot-gallery' / 'S5'
+    d.mkdir(parents=True)
+    m = trimesh.creation.icosphere(subdivisions=4, radius=30.0)
+    m.apply_translation((0, 30.0, 0))
+    (d / 'model.glb').write_bytes(m.export(file_type='glb'))
+    ext, base, front = FD._mesh_extents('S5'), FD._mesh_base('S5'), FD._mesh_front('S5')
+    assert ext and base is not None and front is not None
+    assert any(k.startswith('S5|') for k in _zapisi())
 
 
 def test_fajl_ne_rastyot(home, monkeypatch):
