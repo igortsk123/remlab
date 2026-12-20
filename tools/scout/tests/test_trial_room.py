@@ -525,7 +525,8 @@ def test_dalnij_proem_na_blizhajshej_stene_kak_na_2d():
     ugol = {'kind': 'door', 'widthCm': 90, 'c': (-400, -100), 'exterior': False, '_idx': 9}      # проекция за концом стены — у угла
     shire = {'kind': 'window', 'widthCm': 2000, 'c': (250, -150), 'exterior': True, '_idx': 5}
     ops, dropped = TR.poly_openings(fr, ring, [far, ugol, shire], cfg)
-    assert dropped == [5] and [o['kind'] for o in ops] == ['window', 'door']
+    assert dropped == [] and [o['kind'] for o in ops] == ['window', 'door', 'window']                # п.3: шире стены — сужается, не пропадает
+    assert [o.get('suzheno_ot_cm') for o in ops] == [None, None, 2000]
     for o in ops:
         (ax, ay), (bx, by) = ring[o['edge']], ring[(o['edge'] + 1) % len(ring)]
         L = math.hypot(bx - ax, by - ay)
@@ -632,6 +633,35 @@ def test_poly_openings_sit_on_their_edges_with_edge_number_and_offset():
     assert abs(d['offset_cm'] + d['width_cm'] / 2 - L / 2) < 3.0
     w = next(o for o in ops if o['kind'] == 'window')
     assert w['edge'] not in _skew_edges(ring) and w['sill_cm'] and w['height_cm']
+
+
+def _shire_steny(monkeypatch, tmp_path, klyuchi):
+    """Кадр косой комнаты, окно шире любой стены; `klyuchi` — переопределение try-sovetnik-0569.json."""
+    import json
+    cfg = TR.rules()
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, cfg)
+    shire = {'kind': 'window', 'widthCm': 2000, 'c': (250, -150), 'exterior': True, '_idx': 5}
+    f = tmp_path / 'r.json'
+    f.write_text(json.dumps(klyuchi), encoding='utf-8')
+    monkeypatch.setattr(TR.sovetnik(), 'RULES', f)
+    return TR.poly_openings(fr, ring, [shire], cfg), ring
+
+
+def test_proem_shire_steny_suzhaetsya_do_steny_minus_5_sm(monkeypatch, tmp_path):
+    """п.3 (советник за владельца 20.12, TG 3709, ADR-0569): проём шире стены — ширина = длина стены − 5 см, `suzheno_ot_cm` — прежняя; вид и стена те же."""
+    (ops, dropped), ring = _shire_steny(monkeypatch, tmp_path, {})
+    (o,) = ops
+    (ax, ay), (bx, by) = ring[o['edge']], ring[(o['edge'] + 1) % len(ring)]
+    assert dropped == [] and abs(o['width_cm'] - (math.hypot(bx - ax, by - ay) - 5.0)) < 0.06 and o['suzheno_ot_cm'] == 2000 and o['kind'] == 'window'
+
+
+def test_proem_shire_steny_vyklyuchatel_kak_bylo(monkeypatch, tmp_path):
+    """−контроль: `proem_suzit_do_steny=false` — проём шире стены, как было, не ставится; стена короче `proem_suzit_min_cm` — тоже не ставится."""
+    (ops, dropped), _ring = _shire_steny(monkeypatch, tmp_path, {'proem_suzit_do_steny': False})
+    assert ops == [] and dropped == [5]
+    (ops, dropped), _ring = _shire_steny(monkeypatch, tmp_path, {'proem_suzit_min_cm': 100000})
+    assert ops == [] and dropped == [5]
 
 
 def test_poly_open_passage_stays_portal_with_lintel_on_every_edge():

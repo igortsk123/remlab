@@ -291,11 +291,7 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
 
 def sovetnik():
     """`tools/floorplan/sovetnik_0569.py` — выключатели решений советника за владельца (ADR-0569)."""
-    fp = os.path.join(HERE, '..', 'floorplan')
-    if fp not in sys.path:
-        sys.path.append(fp)                                 # в конец: модули scout с теми же именами главнее
-    import sovetnik_0569 as S
-    return S
+    return TR.sovetnik()
 
 
 def korobki():
