@@ -223,17 +223,27 @@
   },
   "mesh_pixal3d_tex": {
    "card": "RTX 5090 (32 GB)",
-   "card_fallbacks": [],
-   "cards_only": ["RTX 5090 (32 GB)"],
-   "_cards_only": "образ собран под sm_120; новый класс sm_120 — проба одним заданием (~0,03 долл.), потом в список. Другое поколение карт — не добавлять ни запасным, ни в готовую группу: растеризатор образа там не работает (RTX 4090 — «Cuda error 209, fineRasterKernel», 13.12, konveyer-75/k3c/k3-kraska/salad-kv130542p17550839.log)",
+   "card_fallbacks": ["RTX 5090 D (32 GB)", "RTX PRO 5000 (48 GB)"],
+   "cards_only": ["RTX 5090 (32 GB)", "RTX 5090 D (32 GB)", "RTX PRO 5000 (48 GB)"],
+   "_cards_only": "образ собран под sm_120; новый класс sm_120 — проба одним заданием (~0,03 долл.), потом в список. Другое поколение карт — не добавлять ни запасным, ни в готовую группу: растеризатор образа там не работает (RTX 4090 — «Cuda error 209, fineRasterKernel», 13.12, konveyer-75/k3c/k3-kraska/salad-kv130542p17550839.log). 20.12 (T-20261220-salad-noch, владелец TG 3698 «фильтры ослабить»): + RTX 5090 D (32 GB, тот же GB202) и RTX PRO 5000 (48 GB, Blackwell sm_120; 13.12 T-20261212-18/proba-sm120: машину дал за 4 мин, нода готова, драйвер 621.40, задание не дошло — потолок 0,06). Память карты обеих ≥ пика 30,6 ГБ (607 замеров). RTX PRO 6000 (96 GB) не взят: цена low 1,60 долл./ч — в 4,4 раза дороже 5090. Карта упала «Cuda error» — класс убрать отсюда тем же днём.",
+   "gruppa_vse_karty": true,
+   "_gruppa_vse_karty": "группа просит основную карту И все card_fallbacks сразу (Salad даёт любую из списка): 5090 на low с 13.12 часами не выдаётся. Цена группы для потолка — самая дорогая из классов (kit_driver.zapasnye_v_gruppu, trellis_trial.build_body)",
    "cpu": 8,
-   "memory_mb": 32768,
+   "memory_mb": 24576,
    "storage_gb": 80,
    "shm_mb": 1024,
    "tier": "low",
-   "expect": {},
-   "basis": "estimate",
-   "basis_note": "краска Pixal3D-tex по готовой форме: ресурсы как у mesh_pixal3d, пики не мерили"
+   "expect": {
+    "peak_vram_gb": 30.6,
+    "peak_rss_gb": 5.71
+   },
+   "basis": "measured",
+   "measured": {
+    "date": "2026-12-20",
+    "log": "summary-trial-pixal3d-tex-*.json в ~/remlab-logs/konveyer-75, T-20261216-k5-100, T-20261216-konvejery-pusk (jobs[].metrics.peak_vram_gb, health.child.rss_peak_gb, fail_classes.oom_ram)",
+    "what": "к3/к5 краска и форма к5 на 5090: пик памяти карты до 30,59 ГБ (607 заданий), пик ОЗУ процесса работы 5,71 ГБ (215 замеров), oom_ram 0 в 177 сводках"
+   },
+   "basis_note": "ОЗУ 32 → 24 ГБ (20.12, запас ×4,2 к пику 5,71): машины с 32 ГБ ОЗУ целиком 32 не отдают; vCPU 8, диск 80 ГиБ (образ 21,96 ГиБ сжатый, распакованный не мерили), shm 1 ГБ — не мерили, прежние"
   },
   "mesh_localmesh": {
    "card": "RTX 4060 Ti (16 GB)",

@@ -392,6 +392,30 @@ def test_drajver_poluchaet_obhod_vorot_tolko_svoej_pachki():
     assert G._obhod_vorot(kontekst, [{'nomer': '1:11'}, {'nomer': '1:22'}]) == ['--views-bypass', '1_11=к3 берёт один кадр']
 
 
+@pytest.mark.parametrize('novye, vzyal', [(False, True), (True, False), (True, True)])
+def test_drajver_novye_gruppy_bez_reuse_i_gasit_svoyu(tmp_path, novye, vzyal):
+    """`k3_novye_gruppy` (T-20261220-salad-noch): готовой группы под новый профиль нет — драйвер без --reuse создаёт свою и гасится по суффиксу;
+    без ключа — как прежде (--reuse и гашение только взятой группы)."""
+    komandy = []
+
+    def zapusk(cmd, log, env, cwd):
+        komandy.append(cmd)
+        if '--stop-only' not in cmd and vzyal:
+            with open(log, 'a', encoding='utf-8') as f:
+                f.write('готовая группа trial-moya: взята под замок, окружение переписано\n')
+        return 0
+    dop = {'zapusk': zapusk, **({'k3_novye_gruppy': True} if novye else {})}
+    kontekst = types.SimpleNamespace(dop=dop)
+    G._drajver(kontekst, str(tmp_path), 'sfx', ['--model', 'pixal3d-tex'], [{'nomer': '1:11'}], 1.0, str(tmp_path / 'out'))
+    start = [c for c in komandy if '--stop-only' not in c]
+    stop = [c for c in komandy if '--stop-only' in c]
+    assert len(start) == 1 and ('--reuse' in start[0]) is (not novye)
+    if vzyal:                                            # взятую группу гасим по имени — и с ключом, и без
+        assert len(stop) == 1 and stop[0][-2:] == ['--reuse', 'trial-moya']
+    else:                                                # своя новая группа — гашение по суффиксу запуска
+        assert len(stop) == 1 and '--reuse' not in stop[0] and stop[0][stop[0].index('--suffix') + 1] == 'sfx'
+
+
 def test_forma_dlya_kraski_nazvana_kak_ishchet_drajver(tmp_path, monkeypatch):
     """Драйвер ищет `<товар>-1024-42-0.clean.glb`; форма с зерном краски в имени — отказ всей пачке «нет формы»."""
     forma = tmp_path / 'd_1-1024-43-0.clean.glb'
