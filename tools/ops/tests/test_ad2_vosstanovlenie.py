@@ -92,8 +92,9 @@ def test_obhod_sh_shag_upal_vypusk_vyshel(okr):
     db, tmp = okr
     with s.tx(db) as c:
         c.execute("UPDATE project SET mode='active',session='dir-A',epoch=epoch+1")
-    kod = tmp / 'kod'
-    shutil.copytree(AD2, kod, ignore=shutil.ignore_patterns('__pycache__'))
+    kod = tmp / "direktor" / "ad2"                              # как в рабочей копии: kto.py рядом, на уровень выше (наблюдения берут из него машины)
+    shutil.copytree(AD2, kod, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(os.path.join(AD2, "..", "kto.py"), tmp / "direktor" / "kto.py")
     papka = tmp / 'rabota'
     papka.mkdir()
     (kod / 'srez.sh').write_text(f'#!/bin/bash\necho {tmp / "vhod"}\n', encoding='utf-8')

@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from nablyudeniya import k5_papka, papka, posl_batch, zadachi  # noqa: E402
+from nablyudeniya import MASHINY, k5_papka, papka, posl_batch, zadachi  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 SPEC = '_*[]()~`>#+-=|{}.!\\'
@@ -61,7 +61,7 @@ def sobrat(c, now, md=True):
     cyc = c.execute("SELECT snapshot FROM cycles ORDER BY slot_utc DESC LIMIT 1").fetchone()
     src = json.loads(cyc[0])['sources'] if cyc else {}
     chasti, vsego, net = [], 0, False
-    for imya in ('algor', 'pakardev'):
+    for imya, _ in MASHINY:                                 # все машины kto.MASHINY, как в наблюдениях (20.12: было только algor и pakardev)
         n = c.execute("SELECT count(*) FROM workers WHERE node=? AND status<>'offline' AND session GLOB 'рабочий*'", (imya,)).fetchone()[0]
         if f'{imya} ?' in src.get('workers', '') or not cyc:
             net = True

@@ -5,11 +5,12 @@
 Собирает то же, что `svodka-zadachi` берёт мимо реестра, и пишет фактами в базу одной транзакцией:
   • ход задачи — последняя строка и время `hod.txt` папки из столбца «где» (как `papka()` сводки) → observations `hod_last`;
   • к5 — `status.txt` (или последняя строка `hod.txt`) папки к5 → observations `k5_status` у задачи этой папки;
-  • рабочие — окна «рабочий …» tmux-сессии «рабочие» на algor и pakardev → таблица `workers` (пропавшее окно — offline);
+  • рабочие — окна «рабочий …» tmux-сессии «рабочие» на каждой машине kto.MASHINY (pakardev, common, algor, router; 20.12)
+    → таблица `workers` (пропавшее окно — offline);
   • цикл — строка `cycles` профиля этапа 10 с четырьмя источниками (inbox, plan, workers, operations); источник, который не прочитан,
     пишется «missing: причина», цикл тогда degraded (как `dispatcher.observe`).
 В тени `dispatcher.observe` не годится: он требует полномочий активного режима (`store.auth`). Здесь та же запись, но только при
-mode=shadow. Сеть: только `ssh algor tmux list-windows` (чтение). Salad и Clore не читаются (заказы — по слову директора) → «missing».
+mode=shadow. Сеть: только `ssh <машина> tmux list-windows` (чтение). Salad и Clore не читаются (заказы — по слову директора) → «missing».
 
     python nablyudeniya.py БАЗА [--seychas 2026-12-17T21:44:00+00:00]
 """
@@ -21,7 +22,9 @@ import sys
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
+sys.path[:0] = [os.path.join(HERE, 'db'), HERE, os.path.dirname(HERE)]
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+import kto  # noqa: E402  — список машин (tools/direktor/kto.py)
 import sqlite_vybor  # noqa: E402,F401  — до store
 import dispatcher as d  # noqa: E402
 import store as s  # noqa: E402
@@ -36,7 +39,10 @@ def k5_papka(rows):
         if int(f[3]) < 100 and re.search(r'(?<![\w])к5(?![\w])', f[2], re.I) and papka(f[6]):
             return papka(f[6])
     return K5_PAPKA
-MASHINY = (('algor', ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', 'algor@192.168.0.33']), ('pakardev', []))
+# Машины рабочих — все машины kto.MASHINY (те же, что limity-mashin: pakardev, common, algor, router), не свой список (20.12: сводка
+# писала «👷 Рабочих 1: algor 1», а рабочие были и на router, и на common). ssh нет — машина своя (pakardev), окна читаются на месте.
+MASHINY = tuple((imya, ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', m.ssh] if m.ssh else [])
+                for imya, m in sorted(kto.MASHINY.items()))           # по имени: строка сводки «algor · common · pakardev · router»
 OKNA = "tmux list-windows -t рабочие -F '#W' 2>/dev/null"
 
 
@@ -87,20 +93,21 @@ def posl_stroka(path):
 
 
 def okna_rabochih(run=subprocess.run):
-    """{машина: [окна «рабочий …»] или None — машина не ответила}."""
-    out = {}
+    """{машина: [окна «рабочий …»] или None — машина не ответила}. Все машины kto.MASHINY, опрос параллельно (4 × ssh ≤ 40 с — не подряд)."""
     if os.environ.get('AD2_BEZ_SETI') == '1':                       # тесты и CI: без ssh
         return {imya: None for imya, _ in MASHINY}
-    for imya, pre in MASHINY:
+
+    def odna(pre):
         argv = pre + [OKNA] if pre else ['sh', '-c', OKNA]
         try:
             r = run(argv, capture_output=True, text=True, timeout=40)
             if r.returncode not in (0, 1):
                 raise RuntimeError(r.stderr)
-            out[imya] = [w for w in r.stdout.split('\n') if w.startswith('рабочий')]
+            return [w for w in r.stdout.split('\n') if w.startswith('рабочий')]
         except Exception:  # noqa: BLE001 — недоступная машина = «?», как в сводке
-            out[imya] = None
-    return out
+            return None
+    with ThreadPoolExecutor(len(MASHINY)) as ex:
+        return dict(zip([imya for imya, _ in MASHINY], ex.map(odna, [pre for _, pre in MASHINY])))
 
 
 def posl_batch(c, source):
