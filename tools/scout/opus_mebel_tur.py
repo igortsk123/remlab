@@ -153,6 +153,12 @@ def proem_za_spinoj(item: dict, rot: float, poly: Polygon, proemy: list, nahlyos
     return any(polosa.intersects(line) for line in proemy)
 
 
+def krovat_ryadom(t: dict, beds: list) -> dict | None:
+    """Кровать, при которой стоит прикроватная тумба (ближняя из тех, до чьей середины не дальше полудиагонали + 60 см)."""
+    near = [b for b in beds if math.dist(t['c'], b['c']) <= math.hypot(b['w'], b['d']) / 2 + 60]
+    return min(near, key=lambda b: math.dist(t['c'], b['c'])) if near else None
+
+
 def proverka_krovatej(items: list, poly: Polygon, tcfg: dict) -> list:
     """АВТОПРОВЕРКА СБОРКИ (T-20261220-krovat-podushki, защита TG 2671). Предметы комнаты в координатах `poly` с итоговым поворотом:
     изголовье кровати не дальше `v_stenu_cm` от стены; прикроватная тумба рядом с кроватью — у её изголовья, а не у ног.
@@ -169,10 +175,9 @@ def proverka_krovatej(items: list, poly: Polygon, tcfg: dict) -> list:
         if gap > tcfg['v_stenu_cm']:
             out.append({'chto': 'izgolovie', 'cm': round(gap)})
     for t in (i for i in items if i['type'] == 'тумба прикроватная'):
-        near = [b for b in beds if math.dist(t['c'], b['c']) <= math.hypot(b['w'], b['d']) / 2 + 60]
-        if not near:
+        bed = krovat_ryadom(t, beds)
+        if bed is None:
             continue
-        bed = min(near, key=lambda b: math.dist(t['c'], b['c']))
         fx, fy = lico_vektor(bed['rot'])
         k_nogam = (t['c'][0] - bed['c'][0]) * fx + (t['c'][1] - bed['c'][1]) * fy   # >0 — от середины кровати в сторону ног
         if k_nogam > -bed['d'] * 0.2:
@@ -259,12 +264,21 @@ def storona_po_tipu(item: dict, others: list, poly: Polygon, tcfg: dict, proemy:
     комнаты; `k_stolu` (стул) — лицом к ближнему столу не дальше `stol_do_cm`. СТОРОЖ: лицо ближе `v_stenu_cm` к стене, а сзади просторнее —
     разворот на 180°. Виды `gluhaya` (кровать): за задом проём из `proemy` (окно, дверь), а другой конец той же оси упирается в глухую стену
     (не дальше `v_stenu_cm`) — спинкой к глухой. Угол не кратен 90 (весь план на листе повёрнут) — не трогаем.
+    Виды `kak_krovat` (прикроватная тумба) рядом с кроватью смотрят туда же, куда изножье: по оси из ответа обе тумбы у боковой стены
+    оказывались ящиками в кровать. Поворот на 90° — только тумбе почти квадратной (`tumba_povorot_do_cm`), причина 'krovat'.
     → (rot, причина: None — как в ответе | 'storona' — задом к стене / лицом к столу | 'storozh' — сторож развернул | 'gluhaya' — к глухой стене)."""
     rot = float(item['rot'])
     tip = item['type']
     stoly = (tcfg.get('k_stolu') or {}).get(tip)
     if not tcfg.get('enabled') or rot % 90 or (tip not in tcfg.get('k_stene', ()) and not stoly):
         return item['rot'], None
+    if tip in tcfg.get('kak_krovat', ()):
+        bed = krovat_ryadom(item, [o for o in others if o['type'] == 'кровать'])
+        if bed is not None:
+            brot = storona_po_tipu(bed, [o for o in others if o is not bed], poly, tcfg, proemy)[0] % 360
+            chetvert = (brot - rot) % 180 != 0
+            if not brot % 90 and not (chetvert and abs(item['w'] - item['d']) > tcfg['tumba_povorot_do_cm']):
+                return (brot, 'krovat') if brot != rot % 360 else (item['rot'], None)
     c, half = (item['c'][0], item['c'][1]), item['d'] / 2
 
     def face(r: float) -> tuple[float, float]:
@@ -680,7 +694,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0},
+             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
              'os_popravlena': 0, 'krovat_narusheniya': []}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
@@ -774,7 +788,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 rot, why_tip = storona_po_tipu({**it, 'rot': rot}, [o for o in here if o is not it], P, tcfg, proemy)
                 if why_tip:                                   # сторона лица по типу (TG 8103): только разворот на 180°, строка в журнал сборки и счётчик
                     stats['po_tipu'][why_tip] += 1
-                    why_txt = 'сторож: лицо было в стену' if why_tip == 'storozh' else 'к глухой стене, а не под окно или дверь' if why_tip == 'gluhaya' else ('лицом к столу' if tip in (tcfg.get('k_stolu') or {}) else 'задом к ближней стене')
+                    why_txt = 'как кровать рядом' if why_tip == 'krovat' else 'сторож: лицо было в стену' if why_tip == 'storozh' else 'к глухой стене, а не под окно или дверь' if why_tip == 'gluhaya' else ('лицом к столу' if tip in (tcfg.get('k_stolu') or {}) else 'задом к ближней стене')
                     print(f'opus_mebel: «{tip}» в комнате {rid}: ответ rot={it["rot"]:g}, стало {rot:g} ({why_txt})', flush=True)
                 flat = tip in cfg.get('ploskie', {})
                 u_dveri = (dzu is not None and OD._proveryaem(it, dcfg, cfg.get('ploskie', {}))

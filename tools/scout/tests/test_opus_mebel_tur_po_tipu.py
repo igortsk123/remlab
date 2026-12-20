@@ -117,6 +117,19 @@ def test_avtoproverka_krovati_i_tumb():
     assert O.proverka_krovatej([{**bed, 'rot': 180.0}], SPALNYA, {**T, 'enabled': 0}) == []
 
 
+def test_tumba_u_krovati_smotrit_kak_krovat():
+    poly = Polygon([(0, 0), (352, 0), (352, 515), (0, 515)])
+    tcfg = O.rules()['storona_po_tipu']
+    bed = it('кровать', (240, 247), 160, 200, 90)          # изголовьем станет к правой стене: rot 270
+    for y, rot in ((137, 0), (357, 0), (357, 180)):
+        t = it('тумба прикроватная', (315, y), 45, 40, rot)
+        assert O.storona_po_tipu(t, [bed], poly, tcfg)[0] % 360 == 270, (y, rot)
+    shirokaya = it('тумба прикроватная', (315, 357), 70, 40, 0)   # широкую на 90° не крутим: пятно вылезет
+    assert O.storona_po_tipu(shirokaya, [bed], poly, tcfg)[0] % 180 == 0
+    daleko = it('тумба прикроватная', (30, 30), 45, 40, 0)
+    assert O.storona_po_tipu(daleko, [bed], poly, tcfg)[1] != 'krovat'
+
+
 def test_znachok_iz_predmeta_tura():
     item = {'x': 100.0, 'y': 80.0, 'w': 160, 'd': 200, 'rot': 90.0}
     z = O.znachok(item, (300, 40), {'type': 'кровать', 'h': 45, 'ru': 'кровать', 'en': 'bed'})
