@@ -210,6 +210,7 @@ ROOM_RU_EN = {
     'холл': 'hall', 'коридор': 'corridor', 'кабинет': 'study', 'детская': 'nursery', 'гардеробная': 'dressing room',
     'гардероб': 'dressing room', 'кладовая': 'storage', 'кладовка': 'storage', 'постирочная': 'utility room', 'балкон': 'balcony',
     'лоджия': 'loggia', 'терраса': 'terrace', 'гараж': 'garage', 'мастерская': 'workshop',
+    'лестница': 'staircase',                      # п.6: единственное имя сотни без перевода (лист z3GK_N) — перевод имени нейросети, а не «Room» от кода
     # нейтральные имена Этажей и таблицы комнат (директор router 30.11): «Комната 2» / «Помещение 1» → «Room 2» / «Room 1» — то же имя
     # и тот же номер, что на листе и на Э2; не «Living room 2» / «Bedroom 2» по виду комнаты
     'комната': 'room', 'помещение': 'room',
@@ -252,7 +253,8 @@ def _tr_room(text: str, table: dict, and_word: str) -> str | None:
 def room_titles(name: str | None, kind: str) -> tuple[str, str]:
     """Распознанная подпись комнаты → (по-русски, по-английски). Язык подписи сохраняется как есть, другой — перевод словарём;
     перевода нет — тип комнаты с тем же номером («Bedroom 3» → «Спальня 3», «Кладовка у лестницы» → «Room»). Кириллица в EN — никогда."""
-    base_ru, base_en = TITLES.get(kind, TITLES['other'])
+    tolko_nejroset = sovetnik().vkl('imya_tolko_nejroseti')   # п.6 (советник за владельца 20.12, TG 3709, ADR-0569): имени нет — подпись пустая; код имени по виду комнаты не даёт
+    base_ru, base_en = ('', '') if tolko_nejroset else TITLES.get(kind, TITLES['other'])
     src = re.sub(r'\s+', ' ', str(name or '').strip())
     if not src:
         return base_ru, base_en
@@ -269,7 +271,7 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
     num = m.group(2) if m and m.group(1).strip() else None
 
     def fb(base):
-        return f'{base} {num}' if num else base
+        return (f'{base} {num}' if num else base) if base else ''
 
     def cap(s):
         return s[:1].upper() + s[1:]
@@ -284,7 +286,16 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
         ru = _tr_room(al, ROOM_EN_RU, 'и') if al else None
         if ru:
             return cap(ru), (src if al.replace(' ', '') == re.sub(r'\W', '', src.lower()) else cap(al))
-    return (cap(ru) if ru else fb(base_ru)), src
+    return (cap(ru) if ru else (src if tolko_nejroset else fb(base_ru))), src
+
+
+def sovetnik():
+    """`tools/floorplan/sovetnik_0569.py` — выключатели решений советника за владельца (ADR-0569)."""
+    fp = os.path.join(HERE, '..', 'floorplan')
+    if fp not in sys.path:
+        sys.path.append(fp)                                 # в конец: модули scout с теми же именами главнее
+    import sovetnik_0569 as S
+    return S
 
 
 def korobki():
@@ -1455,7 +1466,8 @@ def _geo_titles(room: dict, geo: dict, kind: str) -> dict:
     """Подпись комнаты в 3D/плане: `title` (по-русски, как в живом `/demo`), `title_ru`, `title_en`, исходное имя — `name_src`."""
     area = room.get('areaM2') or geo['w'] * geo['d'] / 1e4
     ru, en = room_titles(room.get('name'), kind)
-    return {'title': f'{ru} {area:.1f} м²', 'title_ru': f'{ru} {area:.1f} м²', 'title_en': f'{en} {area:.1f} m²', 'name_src': room.get('name') or ''}
+    return {'title': f'{ru} {area:.1f} м²'.strip(), 'title_ru': f'{ru} {area:.1f} м²'.strip(), 'title_en': f'{en} {area:.1f} m²'.strip(),
+            'name_src': room.get('name') or ''}
 
 
 def _approx(room: dict, geo: dict) -> bool:

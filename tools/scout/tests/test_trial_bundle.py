@@ -1020,14 +1020,14 @@ def test_parts_matched_by_source_room_and_foreign_room_refused():
 @pytest.mark.parametrize('name,kind,ru,en', [
     ('Lounge', 'living', 'Гостиная', 'Lounge'), ('Bedroom 3', 'bedroom', 'Спальня 3', 'Bedroom 3'),
     ('BEDROOM 1', 'bedroom', 'Спальня 1', 'Bedroom 1'), ('Kitchen/Diner', 'kitchen', 'Кухня-столовая', 'Kitchen/Diner'), ('Lounge/Diner', 'living', 'Гостиная/столовая', 'Lounge/Diner'),
-    ('WC #1', 'bathroom', 'Туалет 1', 'WC #1'), ('FIRST FLOOR LANDING', 'hall', 'Прихожая', 'First Floor Landing'),
+    ('WC #1', 'bathroom', 'Туалет 1', 'WC #1'), ('FIRST FLOOR LANDING', 'hall', 'First Floor Landing', 'First Floor Landing'),
     ('Lounge and Dining Room', 'living', 'Гостиная и столовая', 'Lounge and Dining Room'),
     ('Bedroom 2 / En-suite', 'bedroom', 'Спальня 2 / санузел при спальне', 'Bedroom 2 / En-suite'),
-    ('Snug', 'living', 'Малая гостиная', 'Snug'), ('Den', 'living', 'Гостиная', 'Den'), ('Bedroom', 'bedroom', 'Спальня', 'Bedroom'),
+    ('Snug', 'living', 'Малая гостиная', 'Snug'), ('Den', 'living', 'Den', 'Den'), ('Лестница', 'other', 'Лестница', 'Staircase'), ('Bedroom', 'bedroom', 'Спальня', 'Bedroom'),
     ('Кухня-гостиная', 'living', 'Кухня-гостиная', 'Kitchen-living room'), ('Спальня 2', 'bedroom', 'Спальня 2', 'Bedroom 2'),
     ('Гостиная', 'living', 'Гостиная', 'Living room'), ('Санузел', 'bathroom', 'Санузел', 'Bathroom'),
-    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', 'Room'), ('Спальня №4', 'bedroom', 'Спальня №4', 'Bedroom 4'),
-    ('', 'hall', 'Прихожая', 'Hall'), (None, 'bedroom', 'Спальня', 'Bedroom'),
+    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', ''), ('Спальня №4', 'bedroom', 'Спальня №4', 'Bedroom 4'),
+    ('', 'hall', '', ''), (None, 'bedroom', '', ''),
     # T-20261110-33 (тур aRQVC9): сокращения листа — по синонимам распознавания (`listing.alias_key`), не «Помещение»
     ('ES', 'bathroom', 'Санузел при спальне', 'Ensuite'), ('ST.', 'other', 'Кладовая', 'Store'),
     ('BATH ROOM', 'bathroom', 'Ванная', 'Bath Room'), ('Bed 2', 'bedroom', 'Спальня 2', 'Bedroom 2'),
@@ -1038,6 +1038,29 @@ def test_parts_matched_by_source_room_and_foreign_room_refused():
 ])
 def test_room_titles_both_languages(name, kind, ru, en):
     assert TB.room_titles(name, kind) == (ru, en)
+
+
+@pytest.mark.parametrize('name,kind,ru,en', [
+    ('FIRST FLOOR LANDING', 'hall', 'Прихожая', 'First Floor Landing'), ('Den', 'living', 'Гостиная', 'Den'),
+    ('Кладовка у лестницы', 'other', 'Кладовка у лестницы', 'Room'), ('', 'hall', 'Прихожая', 'Hall'), (None, 'bedroom', 'Спальня', 'Bedroom'),
+    ('Чулан 3', 'other', 'Чулан 3', 'Room 3'), ('Лестница', 'other', 'Лестница', 'Staircase'),
+])
+def test_room_titles_prezhnee_imya_po_vidu_pod_vyklyuchatelem(monkeypatch, tmp_path, name, kind, ru, en):
+    """Выключатель `imya_tolko_nejroseti=false` (try-sovetnik-0569.json) — откат п.6: имя по виду комнаты, «тип + номер» в EN, как было."""
+    f = tmp_path / 'r.json'
+    f.write_text('{"imya_tolko_nejroseti": false}', encoding='utf-8')
+    monkeypatch.setattr(TB.sovetnik(), 'RULES', f)
+    assert TB.room_titles(name, kind) == (ru, en)
+
+
+def test_podpis_komnaty_bez_imeni_pustaya_tolko_ploshchad():
+    """п.6 (советник за владельца 20.12, TG 3709, ADR-0569): у комнаты без имени подпись — только площадь, вид комнаты (`kind`) прежний;
+    у комнаты с именем нейросети — имя нейросети и её площадь."""
+    geo = {'w': 400, 'd': 500}
+    bez = TB._geo_titles({'name': '', 'areaM2': 20.0}, geo, 'bedroom')
+    assert (bez['title'], bez['title_ru'], bez['title_en'], bez['name_src']) == ('20.0 м²', '20.0 м²', '20.0 m²', '')
+    s_imenem = TB._geo_titles({'name': 'Спальня', 'areaM2': 20.0}, geo, 'bedroom')
+    assert (s_imenem['title_ru'], s_imenem['title_en']) == ('Спальня 20.0 м²', 'Bedroom 20.0 m²')
 
 
 def _plan(names):

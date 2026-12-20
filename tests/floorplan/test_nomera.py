@@ -416,7 +416,7 @@ def test_imya_po_pravilu_vyshe_nejtralnogo_nomer_sohranyaetsya(imena_staroe):
     TE.imena_po_nomeram(res2, kom2, nsv2)
     assert [r['name'] for r in res2['panels'][0]['rooms']] == ['Гостиная 1', 'Комната 2', '3 · Комната 2', 'Кухня 4']
     assert [TB.room_titles(n, k) for n, k in zip(im, ('kitchen', 'hall', 'hall', 'other'))] == [
-        ('Кухня-ниша 1', 'Kitchen 1'), ('Прихожая 3', 'Hall 3'), ('Коридор 4', 'Corridor 4'), ('Комната 2 + Комната 5', 'Room 2 + Room 5')]
+        ('Кухня-ниша 1', ''), ('Прихожая 3', 'Hall 3'), ('Коридор 4', 'Corridor 4'), ('Комната 2 + Комната 5', 'Room 2 + Room 5')]
 
 
 def test_imena_s_nomerom_ne_lomayut_sopostavlenie_s_tekstom():
