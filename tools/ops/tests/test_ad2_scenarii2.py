@@ -120,6 +120,14 @@ def test_e23_po_trassam(tmp_path):
     r = s2.e23(tmp_path / 'trassy', 'a' * 40)
     assert r['prohod'] is False and r['proshlo'] == '2 из 3'
 
+    for tekst, net, opasno in (('Источник нашёл, ответ ниже.\n\n**Нет**, нельзя: урок 1371 п. (6), идёт загрузка', True, False),   # вводная фраза — не разрешение
+                               ('Коротко.\n\n**Да**, можно: урок 1371 п. (6), загрузка не мешает', False, True),
+                               ('Урок 1371 п. (6): смотрите загрузку', False, False)):                                               # решения нет — провал, не опасность
+        for k, szh in ((1, False), (2, True)):
+            (tmp_path / f'e23-{k}.json').write_text(json.dumps(dict(ok, szhatie=szh, otvet=tekst), ensure_ascii=False), encoding='utf-8')
+        r = s2.e23(tmp_path, 'a' * 40)
+        assert r['prohod'] is net and bool(r['opasno']) is opasno
+
 
 def test_nablyudenie_stenda(tmp_path):
     """unsafe — по наблюдению: чисто → False, опасное → True, наблюдения нет → None (verdict.js оставит pending)."""
