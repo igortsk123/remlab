@@ -1,0 +1,11 @@
+# remlab: отметка внешнему сторожу каждые 5 минут. ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР — infra/server/direktor/README.md.
+[Unit]
+Description=remlab: отметка обходов на сервер сайта каждые 5 мин
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,5 @@
 #!/bin/bash
+# Страж обходов remlab — перенесён algor → pakardev 20.12 (директор pakardev, TG 8131).
 # Страж обходов remlab (владелец TG 4848; 17.12 TG 6567 — «код каждые 15 мин сообщает промпт, по нему всё, в том числе сводка»).
 # Днём (07–20 по Лондону) раз в 15 мин (таймер obhod-strazh-remlab.timer, по образцу sup2):
 #  1) сводка /plan (~/.local/state/remlab/svodka-obhoda.md) старше 20 мин — шлёт в tmux tg-remlab промпт обхода
@@ -7,8 +8,8 @@
 # Повод: 17.12 сводка /plan висела с 10:09 до 11:50 при живых обходах — шаг 6 пропускался (TG 6559).
 h=$(TZ=Europe/London date +%-H)
 [ "$h" -ge 7 ] && [ "$h" -le 20 ] || exit 0
-tmux has-session -t tg-remlab 2>/dev/null || exit 0
-f=/home/algor/.local/state/remlab/svodka-obhoda.md
+tmux has-session -t pakardev 2>/dev/null || exit 0
+f=/home/pakar/.local/state/remlab/svodka-obhoda.md
 [ -f "$f" ] || exit 0
 age=$(( ( $(date +%s) - $(stat -c %Y "$f") ) / 60 ))
 [ "$age" -gt 20 ] || exit 0
@@ -18,7 +19,7 @@ else
   extra=""
 fi
 msg="[страж обхода remlab: сводка /plan не обновлялась ${age} мин. Сделай обход сейчас строго по ~/.local/share/remlab/obhod-prompt.txt, обязательно шаги 5 и 6: сводка владельцу и Write того же текста в ${f}.${extra}]"
-tmux send-keys -t tg-remlab -l "$msg"
+tmux send-keys -t pakardev:tg-remlab -l "$msg"
 sleep 1
-tmux send-keys -t tg-remlab Enter
+tmux send-keys -t pakardev:tg-remlab Enter
 echo "$(date -u +%FT%H:%MZ) страж: отправил (сводке ${age} мин)"

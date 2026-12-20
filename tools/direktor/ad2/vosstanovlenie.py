@@ -66,6 +66,10 @@ def stroki_svodki(c, ot):
     skolko = collections.Counter((z['shag'], z['kod']) for z in sboi_s(ot))
     out = [(f'❗ AD2: обход прерван на шаге «{shag}» (код {kod})' if shag in STOP_SHAGI else
             f'❗ AD2: шаг «{shag}» упал (код {kod}), остальные шаги прошли') + (f' ×{n}' if n > 1 else '') for (shag, kod), n in skolko.items()]
+    import otmetka
+    v = otmetka.stroka()                                          # внешний сторож сам замолчал (аудит 16 п. 4)
+    if v:
+        out.append(v)
     r = rs.stroka_svodki(c, ot)
     if r:
         import ukazaniya as uk

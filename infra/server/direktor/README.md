@@ -28,3 +28,28 @@
 Первый дневной пульс посмотреть на экране директора: текст вставился целиком и ушёл; где стоит хук `obhod-napominanie` — пришёл ли шаблон сводки.
 Не ушло — `journalctl --user -u 'remlab-direktor-puls@*' --since -1h`.
 Выключить: `systemctl --user disable --now remlab-direktor-puls-{obhod,noch,utro,pamyat}.timer`.
+
+# Внешний сторож директора (аудит 16 п. 4)
+
+pakardev раз в 5 минут шлёт отметку (`tools/direktor/ad2/otmetka.py`: последний обход, последняя доставленная сводка) на сервер сайта;
+там `infra/server/direktor-deadman.py` сверяет её с расписанием и сам пишет владельцу в Telegram. Дома пропали свет, сеть, машина или
+сессия — сторож работает. Что и когда он считает бедой — в шапке скрипта.
+
+## Ставит ТОЛЬКО директор
+
+1. Скрипт попадает на сервер обычной выкладкой (`/opt/remlab/scripts/`). Таймер — один раз, из `~/igor/remlab`:
+
+       scp -P 22222 infra/server/systemd/remlab-direktor-deadman.* root@89.167.127.0:/etc/systemd/system/
+       ssh -p 22222 root@89.167.127.0 'systemctl daemon-reload'
+
+2. pakardev — сначала отметки, и только потом сторож (иначе первая же проверка скажет «связи нет»):
+
+       cp infra/server/direktor/remlab-ad2-otmetka.* ~/.config/systemd/user/
+       systemctl --user daemon-reload && systemctl --user enable --now remlab-ad2-otmetka.timer
+       ssh -p 22222 root@89.167.127.0 'cat /opt/remlab/ad2/otmetka.json && DRY=1 python3 /opt/remlab/scripts/direktor-deadman.py'
+       ssh -p 22222 root@89.167.127.0 'systemctl enable --now remlab-direktor-deadman.timer'
+
+3. Проверка: на сервере растёт `/opt/remlab/ad2/zhurnal.jsonl`, вердикт `ok`; на pakardev `~/.local/state/remlab/ad2/vneshnij.json` — `ok: true`.
+   Учебная тревога (одно сообщение владельцу, предупредить его): остановить таймер отметок на 35 минут, потом включить — придёт «снова на связи».
+
+Плановая перезагрузка: `otmetka.py pauza --do <время ISO>` до неё, `--snyat` после. Выключить: `disable --now` обоих таймеров.
