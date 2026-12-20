@@ -16,11 +16,18 @@ ALGOR=$(python3 "$KTO" --ssh-mashiny algor)
 ZHURNAL=.local/state/remlab/owner-journal/journal.jsonl
 S=$(date -u +%Y%m%dT%H%MZ)
 mkdir -p "$KOREN/vhod"
-D="$KOREN/vhod/$S"; N=1
-until mkdir "$D" 2>/dev/null; do          # mkdir без -p — занять папку может только один
-  N=$((N + 1)); [ "$N" -le 20 ] || { echo "срез: не создать папку $D" >&2; exit 1; }
-  D="$KOREN/vhod/$S-$N"
-done
+# занять папку может только один: os.mkdir, а не команда mkdir — на pakardev она из uutils и изредка отвечает «создал» двоим сразу (20.12)
+D=$(python3 -c 'import os, sys
+for n in range(1, 21):
+    d = sys.argv[1] + ("" if n == 1 else f"-{n}")
+    try:
+        os.mkdir(d)
+    except FileExistsError:
+        continue
+    print(d)
+    break
+else:
+    sys.exit("срез: за эту минуту уже 20 папок")' "$KOREN/vhod/$S")
 # зависший ssh не держит обход (Codex d1c57f5d6): соединение ≤ 15 с, связь пропала — обрыв через 30 с, весь файл ≤ AD2_SCP_TIMEOUT (120 с);
 # сбой scp — срез падает, выпуска нет, позиции базы не трогаются
 SCP_TIMEOUT="${AD2_SCP_TIMEOUT:-120}"
