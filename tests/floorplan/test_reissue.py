@@ -346,3 +346,49 @@ def test_without_token_or_target(env):
     cfg.token = TOKEN
     with pytest.raises(SystemExit):
         RS.main([], cfg=cfg, cmd=cmd)
+
+
+FAKE_OTVET = r'''
+import json, sys
+jid, res, plan, _, out = sys.argv[1:6]
+p = json.load(open(plan))
+if p.get('refuse'):
+    print(json.dumps({'refusal': 'no_rooms', 'detail': 'ни одной комнаты'})); sys.exit(2)
+open(out, 'w').write(json.dumps({'trial': {'job_id': jid}, 'mebel': p['mebel']}))
+'''
+
+
+def test_po_otvetu_builds_furniture_from_plan_then_reissues_it(env, tmp_path):
+    """Z94: тур, собранный из наборов, показывал на 2D мебель, которой нет в 3D — `--po-otvetu` собирает мебель по плану нейросети, и именно эта
+    версия идёт «прежней» в обычный перевыпуск; нет плана или отказ сборщика — тур не тронут."""
+    p, cfg, cmd = env
+    otvet = tmp_path / 'fake_otvet.py'
+    otvet.write_text(FAKE_OTVET)
+    ocmd, plans = [sys.executable, str(otvet)], {A: {'mebel': 'po-otvetu'}, B: {'refuse': True}}
+
+    class Api(wk.Api):
+        def call(self, method, path, body=None, **kw):
+            if path.endswith('/plan'):
+                jid = path.split('/')[-2]
+                return (200, {'ok': True, 'plan': plans[jid]}) if jid in plans else (404, {'ok': False})
+            return super().call(method, path, body, **kw)
+
+    api = Api(cfg)
+    run = tmp_path / 'run'
+    r = RS.one(api, cfg, A, run, False, cmd, 'off', otvet=True, otvet_cmd=ocmd)
+    assert r['status'] == 'published' and r['old_from'] == 'otvet'
+    out = json.loads(p.tours[A]['bundle'])
+    assert out['mebel'] == 'po-otvetu' and out['rev'] == 'new'        # собрано по ответу И прошло обычный перевыпуск
+    r = RS.one(api, cfg, B, run, False, cmd, 'off', otvet=True, otvet_cmd=ocmd)
+    assert (r['status'], r['why']) == ('refused', 'no_rooms')
+    r = RS.one(api, cfg, C, run, False, cmd, 'off', otvet=True, otvet_cmd=ocmd)
+    assert r['status'] == 'failed' and r['why'].startswith('no_plan')
+    assert [j for j, _ in p.posts] == [A]
+
+
+def test_po_otvetu_needs_named_tours(env):
+    """Мебель тура меняется целиком — только по названным id, не проходом по дням (его зовёт автоперевыпуск после витрины)."""
+    _, cfg, cmd = env
+    with pytest.raises(SystemExit):
+        RS.main(['--days', '7', '--po-otvetu'], cfg=cfg, cmd=cmd)
+
