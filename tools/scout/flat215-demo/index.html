@@ -2143,6 +2143,10 @@ const TR_NONE=/^(no_products|no_space|not_readable|not_furnished|awaiting|no_fur
 const varRefused=v=>!!(v&&TRIAL()&&(TR_NONE.test(roomOutcome(roomIdOf(v))||'')||(/^(failed|none|no_products|not_furnished|refused)$/.test(v.furniture_state||'')&&!(v.items||[]).length)));
 const varPending=v=>!!(v&&(v.pending||v.furniture_state==='pending'||(TRIAL()&&roomOutcome(roomIdOf(v))==='pending'))&&!(v.items||[]).length&&!varRefused(v));
 const varNotFurn=v=>!!(v&&TRIAL()&&(roomOutcome(roomIdOf(v))==='not_furnished'||/^(none|not_furnished)$/.test(v.furniture_state||'')));
+// КОМНАТА, КОТОРУЮ ФОНОВАЯ СБОРКА 3D ОБСТАВЛЯЕТ (Z30: счётчик «комнат готово N из M» не доходил до M — в M входили санузел, прихожая, лоджия): исход сборки не
+// «не обставляем» (тип кроме гостиной и спальни, вторая гостиная…) и не уличное помещение. Один источник с сервером (`trial_bundle.py`: TARGET_KINDS → `furniture_outcome`),
+// своего списка типов здесь нет. Нет записи комнаты в данных (старая сборка) — считаем обставляемой, как считали раньше
+const trFurnishes=id=>roomOutcome(id)!=='not_furnished'&&!trOutdoor(id);
 const pendTxt=()=>TR_EN()?'Choosing furniture…':'Подбираем мебель…', pendSpin='<i class="tr-spin" aria-hidden="true"></i>';
 // без служебных слов («шаблоны»), по тону страницы (T-20261109-35, владелец 09.11 TG 596); код причины тот же — `no_products`
 const refusedTxt=()=>TR_EN()?'No matching furniture found':'Подходящей мебели не нашлось';
@@ -3741,7 +3745,7 @@ function trpMark(){
 // ссылка клиента — без ключа правки и служебного (как `ssylka()` оболочки)
 const trpLink=()=>{ const u=new URL(location.pathname.replace(/\/+$/,''),location.origin); u.searchParams.set('quiz','1'); return u.href; };
 const trpShort=()=>location.host+'/try/'+trJobId().slice(0,4)+'…/tour';
-function trpRooms(){ try{ const r=homeRooms(); return {all:r.length, ready:r.filter(x=>x.contentState==='ready').length}; }catch(e){ return {all:0,ready:0}; } }
+function trpRooms(){ try{ const r=homeRooms().filter(x=>trFurnishes(x.id)); return {all:r.length, ready:r.filter(x=>x.contentState==='ready').length}; }catch(e){ return {all:0,ready:0}; } }
 // Z42 (владелец TG 6400/6401/6403): пока идёт ход («3D-план строится → Расставляем мебель → Готово») ссылка на тур уже рабочая — тур откроется и догрузится сам:
 // кнопка копирования и пояснение сразу, не дожидаясь конца. «Готово» (до перезагрузки) — только кнопка; «не получилось» — ничего
 function trpCopyRow(st){

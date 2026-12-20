@@ -21,13 +21,13 @@ function env(o: Opts = {}) {
   const g = { search: o.search ?? "?k=x&staryj=1", hash: o.hash ?? "#plan", host: "remont-lab.online", pathname: "/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/", origin: "https://remont-lab.online", went: [] as string[], assign(u: string) { this.went.push(u); }, get href() { return "https://remont-lab.online/try/JOBJOBJOBJOBJOBJOBJOBJ/tour/" + this.search + this.hash; } };
   const opened = { n: 0 };
   const two = { classList: { contains: () => o.sheet === false } };
-  const api = new Function("TR_EN", "escHtml", "tcfCount", "TCF", "trJobId", "trCanEdit", "troPanels", "homeRooms", "tcfBarHtml", "tcfPlural", "TRE_TXT", "localStorage", "location", "history", "document", "plan3dOpen", "z44TabyOn", "z44Txt",
+  const api = new Function("TR_EN", "escHtml", "tcfCount", "TCF", "trJobId", "trCanEdit", "troPanels", "homeRooms", "tcfBarHtml", "tcfPlural", "TRE_TXT", "localStorage", "location", "history", "document", "plan3dOpen", "z44TabyOn", "z44Txt", "trFurnishes",
     `${src}\nreturn {TRP, trpOk, trpBack, trpMark, trpLink, trpShort, trpBar, trpCopyRow, trpV3d};`)(
     () => !!o.en, (s: string) => String(s), () => TCF.ed.drafts, TCF, () => "JOBJOBJOBJOBJOBJOBJOBJ", () => true, () => [1],
     () => rooms, () => '<div data-tcf="run">ход пересчёта</div>', (n: number, en: boolean) => (en ? (n === 1 ? "edit" : "edits") : n % 10 === 1 && n % 100 !== 11 ? "правка" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "правки" : "правок"),
     { _: ["ошибка", "error"], busy: ["занято", "busy"] },
     { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } }, g, { state: null, replaceState: (_s: unknown, _t: string, u: string) => { g.search = "?" + (u.split("?")[1] ?? "").split("#")[0]; } },
-    { getElementById: () => two }, () => { opened.n++; }, () => false, () => "");
+    { getElementById: () => two }, () => { opened.n++; }, () => false, () => "", () => true);   // trFurnishes: все комнаты тут обставляемые; правило — trial-schetchik-komnat.test.ts
   return { ...api, store, g, opened } as { trpCopyRow: (st: string) => string; trpV3d: () => void; opened: { n: number }; TRP: { err: string; auto?: boolean }; trpOk: () => boolean; trpBack: () => boolean; trpMark: () => void; trpLink: () => string; trpShort: () => string; trpBar: () => string; store: Record<string, string>; g: typeof g };
 }
 
