@@ -1,7 +1,7 @@
 """Файловый кэш `{ключ: [значение, время]}` между заданиями (T-20261219-tur-za-11-min): проверка плиток и вердикт картин (`opus_dekor`),
 габариты мешей декора (`flat215_demo._mesh_extents`). Один класс на все кэши — поведение записи одно.
 
-Запись — под замком `flock` с подмешиванием того, что успел записать другой процесс, и подменой файла (`trial_bundle.write_atomic`):
+Запись — под замком `flock` с подмешиванием того, что успел записать другой процесс, и подменой файла (`atomic_io.write_json`):
 два задания не теряют записи друг друга и не видят половину файла. Нет файла / не читается / не пишется — как будто кэша нет
 (значение считается по-старому). Путь — функцией: окружение читается при каждом обращении (тесты подменяют его на временную папку)."""
 import fcntl
@@ -72,8 +72,8 @@ class DiskCache:
                         cur[k] = rec        # в конец: свежее — последним (порядок решает при равном времени, `_limit`)
                 cur = {k: v for k, v in cur.items() if isinstance(v, list) and len(v) == 2 and keep(k, v)}
                 cur = self._limit(cur, limit)
-                import trial_bundle as TB
-                TB.write_atomic(p, {'v1': cur})
+                import atomic_io as AIO     # не trial_bundle: его правила тянулись бы во входы сборки витрины (conveyor_check build_inputs)
+                AIO.write_json(p, {'v1': cur}, ensure_ascii=False, separators=(',', ':'))
             self._data, self._new = cur, {}
         except (OSError, ValueError, ImportError):
             pass
