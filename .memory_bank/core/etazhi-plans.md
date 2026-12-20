@@ -17,10 +17,11 @@ review_after: 2026-12-25
 
 ## Как устроено сейчас (ADR-0543, 08.12)
 - /try = ТОЛЬКО ответ нейросети: чистки и имена ВЫКЛ, кроме оформления, `imena_v3_kak_u_opus`, `tools/floorplan/etazhi/vhod_naruzhu.json` (вход наружу всегда, TG 4267) и `tools/floorplan/etazhi/rules/plan-ruki.json`; 2 защиты 3D. Живое — снимок voronka/ZHIVOY (1256).
+- Код против ответа нейросети — список `../domain/try-isklyucheniya.md` (TG 3704).
 - Читает Opus по подписке (`tools/floorplan/opus_agent.py`), учётка — перебором (`uchetki.py`); неделя ≥97 % — стоп (TG 6251).
 - Двери 2D — полотно 30°; сторона — от нейросети, нет — `door-side.ts` (кладовка < 1 м², санузел, вход — наружу; TG 4541).
 - Промпты: включённые — `tools/floorplan/prompty/AKTIVNYE.json` (Opus v10, Gemini v3-3; ADR-0544/0547); замена — `tools/ops/prompt_swap.py`. Gemini /try — из рабочей копии (1247).
-- Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`opus_mebel_tur.py`); `TRIAL_ETAZHI_FURNISH=2` на живом с 14.12 (откат `=1`); сторону лица (ось из ответа не меняется, только разворот 180°) код решает по типу: сиденья — `storona_sidenya` (TG 7763), кровать/шкаф/комод/стеллаж/тумбы/кухня задом к стене и стул к столу — `storona_po_tipu` (TG 8103), правила `rules/opus-mebel-tur.json`; показ, v13+4, двери — урок 1368. «~» у площади (TG 2635) при живом v10 ставит код (`lib/trial/areas-approx.ts`), нейросеть — с v11.
+- Мебель (TG 4267): места — нейросеть, товар — наш, нет — коробка (`opus_mebel_tur.py`); `TRIAL_ETAZHI_FURNISH=2` на живом с 14.12 (откат `=1`); показ, v13+4, двери — урок 1368.
 - /try = этажи (TG 5339–5353): страница одна (`tools/scout/flat215-demo/index.html`), сведение — `plans/try-kak-etazhi-01.md`
 - «Хорошие планы» кодом не считать. Ссылка сотни (ADR-0550): фото | 2D; комната — 3D, площадь — правка (`lib/etazhi/ruchnaya-pravka.ts`).
 - Площадь — как на листе, без округления (ADR-0541); контур по осям стен (1172).

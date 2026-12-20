@@ -1,6 +1,6 @@
 # Memory Bank — Index (Tier 0)
 
-remlab — бесплатная платформа «планировка → 3D с реальной мебелью», доход — комиссия (ADR-0496, с 28.11; прежняя «Смета-first» ADR-0016 — история). Один факт — в одном месте;
+remlab — бесплатная платформа «планировка → 3D с реальной мебелью», доход — комиссия (ADR-0496, с 28.11). Один факт — в одном месте;
 банк = канон, авто-память харнесса = per-user, мост — `/memory-check`.
 
 ## Decision tree — что читать (Tier 1 `core/*` → Tier 2 по `tier2:`)
@@ -49,6 +49,7 @@ remlab — бесплатная платформа «планировка → 3D
 | Размеры: наличие, честность, парсер, footprint | `core/stock-and-dims.md` | `domain/stock-and-dims.md` |
 | Стили — паспорта, скоринг, сеты | `core/styles.md` | `domain/interior-styles.md` |
 | Правка рамкой /try (Z44) | `core/trial-ramka.md` | `plans/etazhi-dorabotka-01.md` |
+| Исключения /try | `core/try-isklyucheniya.md` | `domain/try-isklyucheniya.md` |
 | Stage 1 UX-flow, аналитика | `core/user-flow.md` | `domain/user-flow-details.md` |
 | Спальня — каталог, наборы, показ, детская | `core/bedroom.md` | `domain/pipeline-order-details.md` |
 | Дизайн демо в Фигме | `core/design-figma.md` | `completed_plans/design-01-figma-export.md` |
