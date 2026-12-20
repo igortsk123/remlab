@@ -40,28 +40,32 @@ bad=0
 . tools/ops/remlab-tmp.sh
 PUB_LOG=$(mktemp -p "$REMLAB_TMP" demo_rt_pub.XXXXXX) || { echo "WARN:demo_rt_missing: нет места под временный файл в $REMLAB_TMP"; exit 1; }
 trap 'rm -f "$PUB_LOG"' EXIT
-if ! RT_MANIFEST="$M" bash tools/assets/publish_rt.sh "$OUT" > "$PUB_LOG" 2>&1; then
-  tail -3 "$PUB_LOG"; bad=1; echo "выкладка копий на /rt/ не прошла"
-else tail -2 "$PUB_LOG"; fi
-# копии моделей вариантов — НА ПРОДЕ, обе (verify 14.10: локальная проверка не видела сбой выкладки)
-miss=$("$PY" - "$DATA" <<'PYEOF'
-import json, sys, urllib.request
-sys.path.insert(0, "tools/assets")
-from runtime_mesh import demo_ids
-var, _ = demo_ids(sys.argv[1])
-bad = []
-for m in var:
-    for suf in ("", "-lite"):
-        try:
-            req = urllib.request.Request(f"https://remont-lab.online/rt/{m}{suf}.glb", method="HEAD")
-            urllib.request.urlopen(req, timeout=20)
-        except Exception:  # noqa: BLE001
-            bad.append(m + suf)
-print(len(bad), " ".join(bad[:5]))
-PYEOF
-)
-echo "копии моделей вариантов на проде: не хватает ${miss:-?}"
-case "$miss" in 0*) ;; *) bad=1;; esac
+# ВЫКЛАДКА + СВЕРКА С ПРОДОМ одним блоком, чтобы при обрыве сети его можно было повторить целиком (T-20261218-vorota-priced3d):
+# 19.12 в 10:11 сеть оборвалась — rsync «connection unexpectedly closed», не ответили все HEAD, и ночь написала «не хватает 114»
+# вместо двух настоящих. `rt_na_prode.py` перед списком и после него шлёт один HEAD на заведомо живой адрес /rt/: не ответил —
+# код 75 «нет связи с продом» (не «не хватает N»); тогда блок повторяется один раз через RT_NET_PAUSE с (по умолчанию 300 = 5 мин)
+vyklad_i_sverka() {
+  bad=0
+  if ! RT_MANIFEST="$M" bash tools/assets/publish_rt.sh "$OUT" > "$PUB_LOG" 2>&1; then
+    tail -3 "$PUB_LOG"; bad=1; echo "выкладка копий на /rt/ не прошла"
+  else tail -2 "$PUB_LOG"; fi
+  # копии моделей вариантов — НА ПРОДЕ, обе (verify 14.10: локальная проверка не видела сбой выкладки)
+  miss=$("$PY" tools/assets/rt_na_prode.py "$DATA"); rc=$?
+  [ "$rc" = 75 ] && return 75
+  echo "копии моделей вариантов на проде: не хватает ${miss:-?}"
+  case "$miss" in 0*) ;; *) bad=1;; esac
+  return 0
+}
+vyklad_i_sverka; net=$?
+if [ "$net" = 75 ]; then
+  echo "нет связи с продом — повторю выкладку и сверку через ${RT_NET_PAUSE:-300} с"
+  sleep "${RT_NET_PAUSE:-300}"
+  vyklad_i_sverka; net=$?
+fi
+if [ "$net" = 75 ]; then
+  echo "WARN:demo_rt_net: нет связи с продом, повторить — наличие моделей не проверялось; демо этой ночью не публикуется (вчерашнее остаётся)"
+  exit 75
+fi
 "$PY" tools/assets/runtime_mesh.py --ids-from-demo "$DATA" --manifest "$M" --out "$OUT" --check || bad=1
 "$PY" tools/assets/runtime_mesh.py --ids-from-demo "$DATA" --manifest "$M" --out "$OUT" --size 512 --suffix=-lite --check || bad=1
 if [ "$bad" = 1 ]; then

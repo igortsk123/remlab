@@ -141,8 +141,8 @@ def main():
             with open(os.path.join(tree, 'tools/assets/publish_rt.sh'), 'w') as g:
                 g.write(f'echo выкладываю 3 моделей; echo строка-2; echo готово-или-нет; exit {rc_pub}\n')
             py = os.path.join(tree, 'bin', 'py')
-            with open(py, 'w') as g:   # подставной python: проверка прода (heredoc) — «не хватает 0», остальное — успех
-                g.write('#!/bin/bash\n[ "${1:-}" = "-" ] && { cat >/dev/null; echo "0 "; }\nexit 0\n')
+            with open(py, 'w') as g:   # подставной python: проверка прода (`rt_na_prode.py`) — «не хватает 0», остальное — успех
+                g.write('#!/bin/bash\ncase "${1:-}" in *rt_na_prode.py) echo "0 ";; esac\nexit 0\n')
             os.chmod(py, 0o755)
             open(os.path.join(tree, 'data/flat3d/runtime-meshes.json'), 'w').write('{}')
             env = {**os.environ, 'HOME': home, 'REMLAB_TMP': rem, 'PY': py, 'DEMO_DATA': os.path.join(t, 'demo-data.json'),

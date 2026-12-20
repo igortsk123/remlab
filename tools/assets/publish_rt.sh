@@ -27,7 +27,17 @@ echo "выкладываю $COUNT моделей ($(du -sh "$SRC" | cut -f1))"
 # в галерею рендера, только добавление, сверка sha256; сбой — остановка ДО rsync (ERR-ловушка), на сайт без файла у рендера не едет
 "$PY" "$(dirname "$0")/galereya_dobavit.py" "$SRC"
 # БЕЗ --delete: на проде могут лежать модели прошлых партий, которые ещё открыты по ссылкам
-rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=no" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/
+# ОБРЫВ СЕТИ — НЕ СБОЙ ВЫКЛАДКИ (T-20261218-vorota-priced3d): 19.12 в 10:11 rsync упал «connection unexpectedly closed (0 bytes)», и ночь
+# пересчитала это как «не хватает 114 моделей». До RT_RSYNC_TRIES попыток (по умолчанию 3) с паузой RT_RSYNC_PAUSE с (по умолчанию 20);
+# rsync без --delete и с -a докачивает только недостающее, повтор безопасен. Все попытки неудачны — код rsync и строка в журнал.
+TRIES=${RT_RSYNC_TRIES:-3}; PAUSE=${RT_RSYNC_PAUSE:-20}; n=1
+while :; do
+  rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=no" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/ && break
+  rc=$?                                           # код rsync (в `if …; then` он терялся бы: статус пустого `if` — 0)
+  if [ "$n" -ge "$TRIES" ]; then echo "rsync на /rt/: $n из $TRIES попыток неудачны (код $rc) — выкладка не прошла"; exit "$rc"; fi
+  echo "rsync на /rt/: попытка $n из $TRIES неудачна (код $rc), повтор через $PAUSE с"
+  sleep "$PAUSE"; n=$((n + 1))
+done
 # проба — первая полная модель БЕЗ пайпа: `find | head -1` под pipefail ронял скрипт молча — head закрывал канал, find получал
 # SIGPIPE (код 141), подстановка падала под `set -e` (замер T-50: 12 из 100 запусков на ~400 моделях)
 PROBE=$(find "$SRC" -name '*.glb' ! -name '*-lite.glb' -print -quit)
