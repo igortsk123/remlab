@@ -161,7 +161,7 @@ describe("страница: мебель не встала нигде — стр
   });
   it("EN и несколько причин: каждая один раз", () => {
     const h = note(world({ st: "idle", en: true, confirmed: true, rooms: rooms("no_products", "no_space", "no_products") }));
-    expect(h).toContain("We couldn’t place the furniture: no products, no space — the rooms are shown without furniture");
+    expect(h).toContain("We couldn’t place the furniture: no products, no suitable item yet — the rooms are shown without furniture");
   });
   it("до подтверждения — строки нет (там строка rab-10); исход не отказ (pending / не обставляем) — строки нет", () => {
     expect(note(world({ st: "idle", confirmed: false, rooms: rooms("no_products") }))).toBe("");
@@ -179,8 +179,8 @@ describe("страница: мебель не встала — настояща�
     refused: codes.map(([code, outcome], i) => ({ room: `r${i}`, kind: "living", outcome: outcome ?? code, code })) });
   it("state none, гостиная no_space_walkthrough: строка с причиной простыми словами, RU и EN", () => {
     const fo = none(["no_space_walkthrough", "no_space"]);
-    expect(note(world({ st: "idle", confirmed: true, fo }))).toContain("Мебель не получилось расставить: проходная комната, нет места — комнаты показаны без мебели");
-    expect(note(world({ st: "idle", confirmed: true, en: true, fo }))).toContain("We couldn’t place the furniture: walk-through room, no space — the rooms are shown without furniture");
+    expect(note(world({ st: "idle", confirmed: true, fo }))).toContain("Мебель не получилось расставить: подходящего товара пока нет — комнаты показаны без мебели");
+    expect(note(world({ st: "idle", confirmed: true, en: true, fo }))).toContain("We couldn’t place the furniture: no suitable item yet — the rooms are shown without furniture");
   });
   it("новые причины: scale_unverified / no_window / failed — свои тексты (не «нет товаров»), RU и EN", () => {
     const fo = none(["scale_unverified"], ["no_window"], ["failed"]);
@@ -191,7 +191,7 @@ describe("страница: мебель не встала — настояща�
   it("state none: причины каждая один раз; не-отказы (size_unverified, not_furnished) в причины не идут", () => {
     const fo = none(["no_products"], ["no_products"], ["no_space"], ["size_unverified"], ["not_furnished"]);
     const h = note(world({ st: "idle", confirmed: true, fo }));
-    expect(h).toContain("Мебель не получилось расставить: нет товаров, нет места — комнаты показаны без мебели");
+    expect(h).toContain("Мебель не получилось расставить: нет товаров, подходящего товара пока нет — комнаты показаны без мебели");
   });
   it("state none, но в refused[] только не-отказы (ждёт проверки размера) — строки нет", () => {
     expect(note(world({ st: "idle", confirmed: true, fo: none(["size_unverified"], ["not_furnished"]) }))).toBe("");
@@ -210,7 +210,7 @@ describe("страница: мебель не встала — настояща�
     const R: Room[] = [{ id: "a", kind: "living", furniture_state: "refused", furniture_outcome: "no_space", furniture_code: "no_space_walkthrough" },
       { id: "b", kind: "bedroom", furniture_state: "refused", furniture_outcome: "no_window" }, { id: "k", kind: "kitchen", furniture_state: "not_furnished" },
       { id: "o", kind: "living", outdoor: true, furniture_state: "pending" } as Room];
-    expect(note(world({ st: "idle", confirmed: true, rooms: R }))).toContain("Мебель не получилось расставить: проходная комната, нет места, нет окна — комнаты показаны без мебели");
+    expect(note(world({ st: "idle", confirmed: true, rooms: R }))).toContain("Мебель не получилось расставить: подходящего товара пока нет, нет окна — комнаты показаны без мебели");
     expect(note(world({ st: "idle", confirmed: true, rooms: [{ id: "a", kind: "living", furniture_state: "refused" }] }))).toContain("нет товаров");
   });
   it("старое задание: есть хоть одна обставленная или ждущая комната-цель — строки нет", () => {

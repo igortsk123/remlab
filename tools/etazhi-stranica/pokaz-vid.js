@@ -1080,7 +1080,7 @@
       if (i >= 0 && i === cur && items.length) pomnim[r.id] = predmetyIz(vs[i], true);
       // Z30 Ф7: мебель этой комнаты ещё ставится (страница тура сама пишет «подбирается») — оболочка вместо «предметов нет» пишет «Мебель ставим…»
       var stavim = (i >= 0 && typeof varPending === 'function' && !!varPending(vs[i])) || (typeof roomOutcome === 'function' && roomOutcome(r.id) === 'pending');
-      // Z94: мебель не помещается — оболочка вместо «предметов нет» пишет причину тем же текстом, что страница тура
+      // Z94: нет подходящего товара — оболочка вместо «предметов нет» пишет причину тем же текстом, что страница тура
       var pochemu = typeof roomOutcome === 'function' && roomOutcome(r.id) === 'no_space' ? outcomeTxt(r.id, false) : '';
       return {id: r.id, kind: r.kind, title_ru: r.titleRu || r.titleEn || r.id, title_en: r.titleEn || r.titleRu || r.id, area_m2: +r.areaM2 || 0,
         predmety: pomnim[r.id] || (i >= 0 ? predmetyIz(vs[i], false) : []), mebel_zhdem: stavim, pochemu: pochemu,

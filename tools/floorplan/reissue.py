@@ -11,6 +11,8 @@
   python tools/floorplan/reissue.py --job <id> [--job <id> …]   # эти туры
   python tools/floorplan/reissue.py --days 7                    # все готовые туры младше 7 дней
   … --dry-run                                                   # собрать и показать, не публиковать
+  … --po-otvetu                                                 # мебель ЗАНОВО по ответу нейросети (`opus_mebel_tur`, Z94): тур, собранный из
+                                                                # наборов, показывал на 2D мебель, которой нет в 3D; только с --job / --jobs-file
   … --cards each|batch|off                                      # снимки карточек: по туру сразу (как было) | одной пачкой после
                                                                 # прохода и только где поменялись данные или витрина | не снимать
 АВТОПЕРЕВЫПУСК (T-20261112-92): после каждой выкладки витрины его зовёт `tools/ops/tour-reissue.sh` (`--days 60 --cards batch`).
@@ -176,6 +178,36 @@ def build(cfg: wk.Cfg, jid: str, d: Path, result: dict, old: str, cmd: list | No
     return rc, last, new_p
 
 
+def po_otvetu(api: wk.Api, cfg: wk.Cfg, jid: str, d: Path, result: dict, old: str, cmd: list | None = None) -> tuple[int, dict, Path]:
+    """Мебель заново по ответу нейросети — тот же сборщик и те же аргументы, что у «Подтвердить» (`conveyor.build` с планом агента): предмет без модели
+    встаёт бруском своего места. План — с сервера (как у `worker.agent_plan`). → (код выхода, отчёт, путь к версии); она дальше идёт «прежней» в перевыпуск."""
+    new_p = d / 'bundle-otvet.json'
+    st, body = api.call('GET', f'/api/trial/worker/{jid}/plan', read_max=READ_MAX)
+    plan = body.get('plan') if st == 200 and isinstance(body, dict) else None
+    if not isinstance(plan, dict):
+        return 1, {'why': f'no_plan (http {st})'}, new_p
+    d.mkdir(parents=True, exist_ok=True)
+    res_p, plan_p, old_p, log_p = d / 'result-otvet.json', d / 'plan.json', d / 'bundle-live.json', d / 'otvet.log'
+    res_p.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+    plan_p.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
+    old_p.write_bytes(old.encode('utf-8'))
+    cmd = (cmd or [cfg.python, str(HERE.parent / 'scout' / 'opus_mebel_tur.py')]) + [jid, str(res_p), str(plan_p), '--out', str(new_p)]
+    with open(log_p, 'wb') as out:
+        try:
+            rc = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=str(HERE.parent.parent), timeout=cfg.bundle_timeout_s,
+                                env={**os.environ, 'PYTHONUNBUFFERED': '1', 'TRIAL_STAGE_TIMEOUT_S': f'{cfg.bundle_timeout_s:g}'}).returncode
+        except subprocess.TimeoutExpired:
+            return -1, {'why': f'timeout {cfg.bundle_timeout_s:g} s'}, new_p
+    if rc == 0 and new_p.exists():
+        return 0, {}, new_p
+    lines = [x for x in log_p.read_text(encoding='utf-8', errors='replace').splitlines() if x.strip()]
+    try:
+        last = json.loads(lines[-1]) if rc == 2 and lines else {}
+    except ValueError:
+        last = {}
+    return rc or 1, last or {'why': child_failure('opus_mebel_tur', rc, log_p)}, new_p
+
+
 def furnished_rooms(bundle: dict) -> int:
     return len({v.get('room_id') for v in bundle.get('variants') or [] if v.get('items')})
 
@@ -186,7 +218,8 @@ def fon_bundle(base: Path, jid: str) -> str | None:
     return Path(found[-1]).read_text(encoding='utf-8') if found else None
 
 
-def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list | None = None, cards: str = 'each', old_fon: bool = False) -> dict:
+def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list | None = None, cards: str = 'each', old_fon: bool = False,
+        otvet: bool = False, otvet_cmd: list | None = None) -> dict:
     """Один тур: исходник → сборка → публикация. → строка отчёта {id, status, …}. `cards` — снимки карточек: `each` — сразу
     по туру (`cards.spawn`), `batch` — пометка `cards_need` (снимет пачка после прохода), `off` — не снимать."""
     st, src = api.call('GET', f'/api/trial/worker/reissue/{jid}', read_max=READ_MAX)
@@ -210,6 +243,12 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
                 old_text, old_from = fon, 'fon'
         except ValueError:
             pass
+    if otvet:                                # --po-otvetu: мебель заново по ответу нейросети; стены, оси и товары дальше — обычный перевыпуск от этой версии
+        rc, rep, new_p = po_otvetu(api, cfg, jid, run_dir / jid, result, old_text, otvet_cmd)
+        if rc != 0:
+            return {'id': jid, 'status': 'refused' if rc == 2 else 'failed', 'why': rep.get('refusal') or rep.get('why') or f'rc={rc}',
+                    'detail': rep.get('detail'), 'from': base}
+        old_text, old_from = new_p.read_text(encoding='utf-8'), 'otvet'
     rc, rep, new_p = build(cfg, jid, run_dir / jid, result, old_text, cmd, osi)
     rep = {**rep, 'old_from': old_from}
     if rc == 2:
@@ -552,6 +591,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     ap.add_argument('--approve', help='--reparse: TSV «id, ключ находки, [почему]» — одобренная ведущим разница')
     ap.add_argument('--out', help='папка прогона (по умолчанию <TRIAL_WORK_DIR>/reparse|reissue/<время>)')
     ap.add_argument('--old-bundle', action='store_true', help='прежняя версия — фон-бандл задания (a1-*/bundle-*-fon.json), если в нём комнат с мебелью больше, чем в живой')
+    ap.add_argument('--po-otvetu', action='store_true', help='мебель заново по ответу нейросети (для туров, собранных из наборов); только с --job / --jobs-file')
     ap.add_argument('--jobs-file', help='файл: id туров построчно (# — комментарий)')
     ap.add_argument('--pause', type=float, default=0, help='пауза между турами, секунд')
     ap.add_argument('--hold', help='файл «держать»: id туров построчно или «*» — такие не пересобираются (skipped/hold)')
@@ -563,6 +603,8 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
     if not cfg.token:
         print('нет TRIAL_WORKER_TOKEN', file=sys.stderr)
         return 2
+    if a.po_otvetu and a.days:
+        ap.error('--po-otvetu меняет мебель тура: только --job или --jobs-file, не --days')
     if not a.job and not a.days and not a.jobs_file:
         ap.error('нужен --job, --jobs-file или --days')
     api = api or wk.Api(cfg)
@@ -597,7 +639,7 @@ def main(argv=None, api: wk.Api | None = None, cfg: wk.Cfg | None = None, cmd: l
         t0 = time.monotonic()
         for attempt in (1, 2):               # `stale` — агент пересобрал, пока мы собирали: один повтор от его новой версии
             try:
-                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards, *((True,) if a.old_bundle else ()))
+                r = one(api, cfg, jid, run_dir, a.dry_run, cmd, a.cards, *((True,) if a.old_bundle else ()), **({'otvet': True} if a.po_otvetu else {}))
             except wk.NetError as e:
                 r = {'id': jid, 'status': 'failed', 'why': str(e)[:300]}
             if not (r['status'] == 'skipped' and r.get('why') == 'stale' and attempt == 1):
