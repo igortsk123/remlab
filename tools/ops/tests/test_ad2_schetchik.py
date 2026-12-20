@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dostavka import OKNA, aktivnaya, at  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
+from test_ad2_dostavka import OKNA, aktivnaya, at, kvit  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import audit16  # noqa: E402
 import dostavka as dv  # noqa: E402
@@ -23,7 +23,7 @@ def test_schetchik_i_vygruzka(tmp_path):
         rz.privyazat_zakrytiya(c)                     # 6256 закрыт «план zadachi.tsv · Z1» → task Z1
     dv.poluchatel('tg-test/1234567')
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)
-    dv.kvitanciya(akt, r['vypusk'], '8001')
+    kvit(akt, r['vypusk'], '8001')
     ot, do = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc), datetime(2026, 12, 18, 9, 40, tzinfo=timezone.utc)
     rez = sch.schitat(akt, ot, do, zhurnal_schet=2)
     assert rez['vypuski']['vsego'] == 1 and rez['vypuski']['po_sostoyaniyam'] == {'confirmed': 1}

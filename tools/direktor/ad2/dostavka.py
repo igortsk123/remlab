@@ -8,8 +8,13 @@
         наблюдение слота (если ещё нет) → release (freeze = сводка из базы) → claim_report (inflight) → текст в файл P/<слот>.md.
         Печатает JSON {vypusk, fayl (короткая сводка владельцу, 5–8 строк — её и замораживает выпуск), fayl_plan (полная — в /plan), strok};
         --vopros «❓ 118, 121 — у владельца» (повторяемый) — строки ❓ директора в конец короткой сводки, место под них оставляется; выпуска нет (тихие часы, слот уже выпущен, прошлый не подтверждён) — {vypusk: null, pochemu}.
-    dostavka.py kvitanciya БАЗА ВЫПУСК НОМЕР_СООБЩЕНИЯ --poluchatel БОТ/ЧАТ
-        квитанция: номер сообщения, которое бот отправил. Повтор того же номера — без изменений; другой номер — отказ.
+    dostavka.py kvitanciya БАЗА ВЫПУСК [НОМЕР] --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
+        квитанция — из ответа транспорта (transport.py; аудит 16 п. 5): номер, чат, текст и попытку берёт из записи разговора сессии.
+        Номер в команде — только для сверки: разошёлся — записан тот, что вернул бот. Ответа нет — выпуск unknown (код 4), а не «доставлен».
+        ФАЙЛ — вывод `transport.py sobrat` с машины директора, если сессия не на этой машине.
+    dostavka.py popravka   БАЗА ВЫПУСК --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
+        прежняя квитанция с неверным номером: строка доставки остаётся, верный номер — отдельным событием ad2.popravka_kvitancii.
+    dostavka.py ne-doshlo  БАЗА ВЫПУСК --osnovanie «…» — ответа транспорта так и нет: закрыть НЕподтверждённым (failed), завершения пойдут снова.
     dostavka.py poteryan   БАЗА ВЫПУСК     — отправка была, ответа нет (unknown): новый выпуск не создаётся до квитанции.
     dostavka.py plan       БАЗА            — /plan = текст последнего ПОДТВЕРЖДЁННОГО выпуска (dispatcher.plan).
 
@@ -20,6 +25,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,6 +37,15 @@ import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
 import store as s  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
+import transport as tr  # noqa: E402
+
+
+CHTO_DELAT = {
+    'unknown': 'отправка была, ясного ответа Telegram нет — не отправлять повторно; проверить глазами и повторить kvitanciya',
+    'net_dannyh': 'записи разговора с этим выпуском на этой машине нет — снять transport.py sobrat на машине директора и передать --transport',
+    'drugoj': 'владельцу ушёл другой текст — выпуск закрыт как недоставленный, завершения пойдут в следующий',
+    'otkaz': 'Telegram отклонил сообщение — исправить разметку (format: text) и отправить тот же файл ещё раз',
+    'ne_otpravlen': 'отправки этого текста нет — отправить файл выпуска как есть и повторить kvitanciya'}
 
 
 def poluchatel(p):
@@ -45,10 +60,11 @@ def token(c, sessiya):
     return t
 
 
-def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=()):
+def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=None):
     with s.tx(db, True) as c:
         t = token(c, sessiya)
     slot = d.stamp(d.latest(now))
+    proshlyj = sverit_proshlyj(db, slot, zapisi)
     with s.tx(db, True) as c:
         est = c.execute('SELECT 1 FROM cycles WHERE profile=? AND slot_utc=?', (d.PROFILE, slot)).fetchone()
     if not est:
@@ -59,21 +75,117 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=()):
         polnyj = '\n'.join(sv.sobrat(c, now, md=True))                                             # полное — в /plan
         rid = d.release(c, t, now, freeze=rep.freezer(tekst, now))
         if not rid:
-            return dict(vypusk=None, pochemu='нет выпуска: тихие часы, слот уже выпущен или прошлый не подтверждён')
+            zhdet = c.execute("""SELECT x.state,r.id FROM deliveries x JOIN reports r ON r.id=x.report WHERE r.recipient=?
+                                 AND x.state IN ('queued','inflight','unknown')""", (d.TARGET,)).fetchone()
+            return dict(vypusk=None, pochemu=f'прошлый выпуск не подтверждён ({zhdet[0]}): {zhdet[1]} — dostavka.py kvitanciya' if zhdet
+                        else 'нет выпуска: тихие часы или слот уже выпущен', proshlyj=proshlyj)
+        # файлы — до выдачи: не записались (нет места) — выпуск не «отправляется», а откатывается целиком
+        Path(papka).mkdir(parents=True, exist_ok=True)
+        fayl = Path(papka) / (slot.replace(':', '') + '.md')
+        fayl.write_text(tekst + '\n', encoding='utf-8')
+        fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
+        fayl_plan.write_text(polnyj + '\n', encoding='utf-8')
         s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
-    Path(papka).mkdir(parents=True, exist_ok=True)
-    fayl = Path(papka) / (slot.replace(':', '') + '.md')
-    fayl.write_text(tekst + '\n', encoding='utf-8')
-    fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
-    fayl_plan.write_text(polnyj + '\n', encoding='utf-8')
-    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan))
+    return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj)
 
 
-def kvitanciya(db, rid, nomer):
-    s.check(str(nomer).strip().isdigit(), 'номер сообщения бота — число')
+def okno(c, rid):
+    """Когда выпуск выдан и когда выдан следующий: отправка этого выпуска — между ними."""
+    r = c.execute("SELECT seq,at FROM history WHERE kind='sending' AND subject=? ORDER BY seq DESC LIMIT 1", (rid,)).fetchone()
+    s.check(r, 'выпуск не выдавался на отправку')
+    do = c.execute("SELECT at FROM history WHERE kind='sending' AND seq>? ORDER BY seq LIMIT 1", (r[0],)).fetchone()
+    return tr.t(r[1]), tr.t(do[0]) if do else None
+
+
+def sverit(db, rid, zapisi=None):
+    """Решение транспорта по выпуску (база не меняется)."""
+    with s.tx(db, True) as c:
+        r = c.execute('SELECT text,recipient FROM reports WHERE id=?', (rid,)).fetchone()
+        s.check(r and r[1] == d.TARGET, 'нет такого выпуска этому получателю')
+        ot, do = okno(c, rid)
+    return tr.reshit(rid, r[0], d.TARGET.split('/')[1], tr.sobrat(ot, do) if zapisi is None else zapisi, ot, do)
+
+
+def zapisat(c, rid, v, *, peredan=None, pozdno=False):
+    """Перенести решение транспорта в состояние доставки. pozdno — выпуск прошлого слота: не отправлялся или отклонён → failed."""
+    sost = c.execute('SELECT state FROM deliveries WHERE report=?', (rid,)).fetchone()[0]
+    z = v['zapis'] or {}
+    sobytie = dict(ishod=v['ishod'], sovpalo=v['sovpalo'], peredan=peredan, **{k: z.get(k) for k in ('nomera', 'popytka', 'sessiya', 'mashina', 'otvet_vremya')})
+    if v['ishod'] == 'confirmed':
+        n = z['nomera'][0]
+        zanyat = c.execute("SELECT report FROM deliveries WHERE receipt=? AND report<>?", (s.encode([d.TARGET, n]), rid)).fetchone()
+        s.check(not zanyat, f'номер {n} уже у другого выпуска')
+        bylo = sost
+        d.receipt(c, rid, d.TARGET, n)
+        if bylo != 'confirmed':
+            s.audit(c, 'ad2.transport', rid, **sobytie)
+            if v['povtory']:
+                s.audit(c, 'ad2.povtor_otpravki', rid, nomera=v['povtory'])
+        return 'confirmed'
+    s.check(sost in ('inflight', 'unknown'), f'выпуск уже {sost}')
+    if v['ishod'] == 'drugoj' or (pozdno and v['ishod'] in ('otkaz', 'ne_otpravlen')):
+        c.execute("UPDATE deliveries SET state='failed' WHERE report=?", (rid,))
+        s.audit(c, 'ad2.transport', rid, **sobytie)
+        return 'failed'
+    if v['ishod'] in ('unknown', 'net_dannyh') and sost == 'inflight':
+        d.lost(c, rid)
+        s.audit(c, 'ad2.transport', rid, **sobytie)
+        return 'unknown'
+    return sost
+
+
+def sverit_proshlyj(db, slot, zapisi=None):
+    """Перед новым выпуском — сверка незакрытого прошлого: не подтверждён номером транспорта — не считается доставленным."""
+    with s.tx(db, True) as c:
+        r = c.execute("""SELECT r.id FROM deliveries x JOIN reports r ON r.id=x.report WHERE r.recipient=? AND x.state IN ('inflight','unknown')""",
+                      (d.TARGET,)).fetchone()
+    if not r:
+        return None
+    v = sverit(db, r[0], zapisi)
     with s.tx(db) as c:
-        d.receipt(c, rid, d.TARGET, str(nomer).strip())
-        return c.execute('SELECT state,receipt FROM deliveries WHERE report=?', (rid,)).fetchone()
+        return dict(vypusk=r[0], ishod=v['ishod'], stalo=zapisat(c, r[0], v, pozdno=r[0].split('/')[1] < slot))
+
+
+def kvitanciya(db, rid, nomer=None, zapisi=None):
+    nomer = str(nomer).strip() if nomer is not None else None
+    s.check(nomer is None or nomer.isdigit(), 'номер сообщения бота — число')
+    v = sverit(db, rid, zapisi)
+    with s.tx(db) as c:
+        bylo = c.execute('SELECT state,receipt FROM deliveries WHERE report=?', (rid,)).fetchone()
+        if bylo[0] == 'confirmed':
+            s.check(nomer in (None, json.loads(bylo[1])[1]), 'квитанция уже есть, номер другой — dostavka.py popravka')
+            return dict(state='confirmed', nomer=json.loads(bylo[1])[1], ishod='уже подтверждён')
+        stalo = zapisat(c, rid, v, peredan=nomer)
+        fakt = v['zapis']['nomera'][0] if v['zapis'] and v['zapis']['nomera'] else None
+        return dict(state=stalo, nomer=fakt, ishod=v['ishod'], sovpalo=v['sovpalo'], peredan=nomer, povtory=v['povtory'])
+
+
+def popravka(db, rid, zapisi=None):
+    """Квитанция с неверным номером: доставку не трогаем, верный номер — отдельным событием (один раз)."""
+    v = sverit(db, rid, zapisi)
+    s.check(v['ishod'] == 'confirmed', f'ответа транспорта с этим текстом нет ({v["ishod"]}) — поправлять нечем')
+    z = v['zapis']
+    with s.tx(db) as c:
+        r = c.execute("SELECT receipt FROM deliveries WHERE report=? AND state='confirmed'", (rid,)).fetchone()
+        s.check(r, 'выпуск не подтверждён — это kvitanciya, не popravka')
+        bylo, fakt = json.loads(r[0])[1], z['nomera'][0]
+        if tr_nomer(c, rid, r[0]) != fakt:
+            s.audit(c, 'ad2.popravka_kvitancii', rid, bylo=bylo, fakt=fakt, popytka=z['popytka'], sessiya=z['sessiya'], mashina=z['mashina'],
+                    otvet_vremya=z.get('otvet_vremya'))
+        return dict(bylo=bylo, fakt=fakt)
+
+
+def tr_nomer(c, rid, receipt):
+    """Действующий номер сообщения выпуска: поправка старше квитанции."""
+    p = c.execute("SELECT details FROM history WHERE kind='ad2.popravka_kvitancii' AND subject=? ORDER BY seq DESC LIMIT 1", (rid,)).fetchone()
+    return json.loads(p[0])['fakt'] if p else (json.loads(receipt)[1] if receipt else None)
+
+
+def ne_doshlo(db, rid, osnovanie):
+    s.check(osnovanie.strip(), 'нужно основание')
+    with s.tx(db) as c:
+        s.check(c.execute("UPDATE deliveries SET state='failed' WHERE report=? AND state='unknown'", (rid,)).rowcount == 1, 'закрывать можно только unknown')
+        s.audit(c, 'ad2.zakryt_nepodtverzhdennym', rid, osnovanie=osnovanie[:300])
 
 
 def poteryan(db, rid):
@@ -92,7 +204,11 @@ def main(argv=None):
     v = sub.add_parser('vydat'); v.add_argument('db'); v.add_argument('--sessiya', required=True); v.add_argument('--poluchatel', required=True)
     v.add_argument('--seychas'); v.add_argument('--papka', default='vypuski')
     v.add_argument('--vopros', action='append', default=[], help='строка ❓ директора (повторяемый) — в конец короткой сводки')
-    k = sub.add_parser('kvitanciya'); k.add_argument('db'); k.add_argument('rid'); k.add_argument('nomer'); k.add_argument('--poluchatel', required=True)
+    k = sub.add_parser('kvitanciya'); k.add_argument('db'); k.add_argument('rid'); k.add_argument('nomer', nargs='?')
+    po = sub.add_parser('popravka'); po.add_argument('db'); po.add_argument('rid')
+    for q in (k, po):
+        q.add_argument('--poluchatel', required=True); q.add_argument('--transport', help='вывод transport.py sobrat с машины директора')
+    n = sub.add_parser('ne-doshlo'); n.add_argument('db'); n.add_argument('rid'); n.add_argument('--osnovanie', required=True)
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
     pl = sub.add_parser('plan'); pl.add_argument('db')
     x = a.parse_args(argv)
@@ -102,7 +218,23 @@ def main(argv=None):
         print(json.dumps(vydat(x.db, x.sessiya, now, x.papka, voprosy=x.vopros), ensure_ascii=False))
     elif x.cmd == 'kvitanciya':
         poluchatel(x.poluchatel)
-        print(kvitanciya(x.db, x.rid, x.nomer))
+        for popytka in range(6):                                   # ответ бота попадает в запись разговора не мгновенно
+            r = sverit(x.db, x.rid, tr.iz_fajla(x.transport) if x.transport else None)
+            if x.transport or r['ishod'] in ('confirmed', 'drugoj') or popytka == 5:
+                break
+            time.sleep(1)
+        r = kvitanciya(x.db, x.rid, None if x.nomer == '-' else x.nomer, tr.iz_fajla(x.transport) if x.transport else None)
+        print(json.dumps(r, ensure_ascii=False))
+        if r['peredan' if 'peredan' in r else 'nomer'] not in (None, r['nomer']):
+            print(f"❗ номер в команде {r['peredan']}, а бот вернул {r['nomer']} — записан номер бота", file=sys.stderr)
+        if r['state'] != 'confirmed':
+            print('❗ НЕ подтверждено: ' + CHTO_DELAT[r['ishod']], file=sys.stderr)
+            return 4
+    elif x.cmd == 'popravka':
+        poluchatel(x.poluchatel)
+        print(json.dumps(popravka(x.db, x.rid, tr.iz_fajla(x.transport) if x.transport else None), ensure_ascii=False))
+    elif x.cmd == 'ne-doshlo':
+        ne_doshlo(x.db, x.rid, x.osnovanie)
     elif x.cmd == 'poteryan':
         poteryan(x.db, x.rid)
     else:

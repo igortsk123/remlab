@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dostavka import OKNA, aktivnaya, at  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
+from test_ad2_dostavka import OKNA, aktivnaya, at, kvit  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import dostavka as dv  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
@@ -43,7 +43,7 @@ def test_dostavka_korotko_i_plan_polno(tmp_path):
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
     assert len(korot) <= 8 and korot[-1] == '❓ 118 — у владельца' and len(poln) > len(korot)   # открытых 2 — пяти строк не набрать
-    dv.kvitanciya(akt, r['vypusk'], '9001')
+    kvit(akt, r['vypusk'], '9001')
     assert dv.plan(akt)[1].splitlines() == korot                                                  # выпуск (квитанция) — короткий текст
 
 

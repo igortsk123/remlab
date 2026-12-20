@@ -1,15 +1,14 @@
 #!/bin/bash
 # AD2: один рабочий обход ПОСЛЕ переключения (запускает директор на pakardev, с algor — через r).
 # срез живых файлов → дозапись по смещению со сверкой → выпуск сводки (dostavka vydat: наблюдение слота, freeze, claim) → файл текста.
-# Дальше директор: reply в Telegram этим текстом (markdownv2) → квитанция номером сообщения:
-#   ad2-obhod.sh kvitanciya <выпуск> <номер_сообщения>
+# Дальше директор: reply в Telegram этим текстом без правок (markdownv2) → квитанция:
+#   ad2-obhod.sh kvitanciya <база> <выпуск> <номер|-> <бот/чат>   — номер берётся из ответа бота, переданный только сверяется (аудит 16 п. 5)
 # Использование: ad2-obhod.sh <база> <папка> <сессия> <бот/чат> [--vopros «❓ …»]…   (выпуск: fayl — владельцу, fayl_plan — в /plan)
-#                ad2-obhod.sh kvitanciya <база> <выпуск> <номер> <бот/чат>
 set -uo pipefail   # AD2-5 п. 4: шаги — по отдельности (ниже), срез и дозапись по-прежнему останавливают выпуск
 AD2="$(cd "$(dirname "$0")" && pwd)"
 PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
-  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5"
+  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}
 fi
 BAZA="$1"; PAPKA="$2"; SESSIYA="$3"; POLUCHATEL="$4"; shift 4
 E="$PAPKA/ad2-5"; mkdir -p "$E"
