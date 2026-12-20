@@ -66,7 +66,34 @@ ok('  и список не гоняется: один HEAD на связь, да
 r = P.proverit(ids, BASE, fake_head(alive, up=lambda n: n < 4))
 ok('сеть оборвалась посреди списка — None, не «не хватает»', r is None, r)
 r = P.proverit(ids, BASE, fake_head(alive | {'3_3', '3_3-lite'}, up=lambda n: n < 7))
-ok('сеть пропала после последней модели (проверка после списка) — None', r is None, r)
+ok('сеть пропала на последней модели — None', r is None, r)
+r = P.proverit(ids, BASE, fake_head(alive, up=lambda n: n < 8))
+ok('модели 3_3 нет, а сеть пропала после списка (последний HEAD на /rt/) — None, не «не хватает 2»', r is None, r)
+# замечание Codex P1: ОДИН таймаут HEAD на модель при живой сети до и после не должен давать ложное «не хватает»
+allm = alive | {'3_3', '3_3-lite'}
+r = P.proverit(ids, BASE, fake_head(allm, up=lambda n: n != 3))
+ok('один таймаут HEAD на модели (3-й вызов), сеть живая до и после — адрес повторён, «не хватает» пусто', r == [], r)
+r = P.proverit(ids, BASE, fake_head(alive, up=lambda n: n != 3))
+ok('  то же, но 3_3 правда нет — «не хватает» только её двух адресов', r == ['3_3', '3_3-lite'], r)
+
+
+def head_dead_model(dead):
+    """/rt/ отвечает, а один адрес модели НИКОГДА не отвечает (None) — вердикта о нём нет."""
+    calls = []
+
+    def head(url, timeout=0):
+        calls.append(url)
+        if url == BASE:
+            return 404
+        return None if url.endswith(dead + '.glb') else 200
+    head.calls = calls
+    return head
+
+
+h = head_dead_model('2_2-lite')
+r = P.proverit(ids, BASE, h)
+ok('адрес модели не отвечает ни с повторами, а /rt/ отвечает — None («нет связи, повторить»), не «не хватает 2_2-lite»', r is None, r)
+ok('  адрес повторён RT_HEAD_RETRIES раз (всего 1 + 2 попытки)', h.calls.count(BASE + '2_2-lite.glb') == 1 + P.RETRIES, h.calls)
 
 # ── 2. скрипты целиком: подмена rsync/curl в PATH, /rt/ — локальный сервер ───────────────────────────────────────────────
 W = tempfile.mkdtemp(prefix='net-retry-')
@@ -96,9 +123,10 @@ write_exe(os.path.join(FB, 'py'),
 class Site(http.server.BaseHTTPRequestHandler):
     models = set()
     up_flag = None                                       # путь: пока файла нет — сервер «оборван» (соединение закрывается молча)
+    drop = set()                                         # адреса, на которые сервер молча рвёт соединение (как таймаут одного HEAD)
 
     def do_HEAD(self):
-        if self.up_flag and not os.path.exists(self.up_flag):
+        if (self.up_flag and not os.path.exists(self.up_flag)) or self.path in self.drop:
             self.close_connection = True
             self.connection.close()
             return
@@ -148,6 +176,16 @@ try:
     ok('publish_rt.sh: обычный путь — одна попытка, «готово», код 0', rc == 0 and n == 1 and 'готово: ' in out and 'попытка' not in out, (rc, n, out[-300:]))
     rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': '5'})
     ok('  число попыток — из RT_RSYNC_TRIES', rc == 12 and n == 5, (rc, n))
+    # замечание Codex P2: мусор в RT_RSYNC_TRIES/RT_RSYNC_PAUSE раньше давал бесконечный повтор — теперь отказ ДО rsync, код 2
+    for var, bad_val in (('RT_RSYNC_TRIES', 'abc'), ('RT_RSYNC_TRIES', '0'), ('RT_RSYNC_TRIES', '-1'), ('RT_RSYNC_TRIES', '2x'),
+                         ('RT_RSYNC_TRIES', '03'), ('RT_RSYNC_PAUSE', 'x'), ('RT_RSYNC_PAUSE', '-5'), ('RT_RSYNC_PAUSE', '1.5')):
+        rc, out, n, _ = run(PUBLISH, [], fail=99, extra={var: bad_val})
+        ok(f'publish_rt.sh: {var}={bad_val} — отказ кода 2 с пояснением, rsync не запускался, без зацикливания',
+           rc == 2 and n == 0 and var in out and 'готово:' not in out, (rc, n, out[-300:]))
+    rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': '1'})
+    ok('  RT_RSYNC_TRIES=1 — одна попытка, без повтора и без паузы', rc == 12 and n == 1 and 'повтор через' not in out, (rc, n, out[-200:]))
+    rc, out, n, _ = run(PUBLISH, [], fail=1, extra={'RT_RSYNC_TRIES': ''})
+    ok('  пустое значение — как не задано (3 попытки)', rc == 0 and n == 2, (rc, n, out[-200:]))
 
     # demo_rt.sh
     both = ['1_1', '1_1-lite', '2_2', '2_2-lite']
@@ -166,6 +204,11 @@ try:
     rc, out, n, _ = run(DEMO_RT, [], fail=3, flag=flag, models=both)
     ok('demo_rt.sh: обрыв в первом блоке, сеть вернулась к повтору — второй блок проходит: «не хватает 0», код 0, не «114»',
        rc == 0 and 'нет связи с продом — повторю' in out and 'не хватает 0' in out and 'WARN:demo_rt' not in out and n == 4, (rc, n, out[-700:]))
+    Site.drop = {'/rt/2_2-lite.glb'}
+    rc, out, n, _ = run(DEMO_RT, [], models=both)
+    ok('demo_rt.sh: /rt/ отвечает, а один адрес модели не отвечает вовсе — код 75 «нет связи», не «не хватает 1»',
+       rc == 75 and 'нет связи с продом' in out and 'не хватает' not in out and 'WARN:demo_rt_net' in out, (rc, out[-500:]))
+    Site.drop = set()
 finally:
     srv.shutdown()
 

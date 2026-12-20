@@ -5,6 +5,8 @@
 «модели нет» от «сети нет»: 19.12 в 10:11 сеть оборвалась, не ответили все 57×2 адреса, и ночь написала «не хватает 114» —
 хотя не хватало двух. Теперь перед проверкой и после неё — один HEAD на заведомо живой адрес (`RT_BASE`, по умолчанию `/rt/`):
 ответил любой код HTTP (даже 404) — связь есть, значит «не хватает» настоящее; не ответил — связи с продом нет, список не нужен.
+Адрес модели, на который не пришло никакого ответа (таймаут), повторяется `RT_HEAD_RETRIES` раз (2); не ответил и после — вся проверка
+«неопределённая» (код 75), а не «этой модели нет»: «нет» — только когда сервер сам ответил 404/5xx.
 
 Вывод: «<сколько не хватает> <первые 5 адресов>» (как раньше), код 0; нет связи — строка «нет связи с продом», код 75 (EX_TEMPFAIL).
 Запуск: python tools/assets/rt_na_prode.py <demo-data.json>"""
@@ -20,7 +22,8 @@ NO_LINK = 75                                            # EX_TEMPFAIL, как у
 SUFFIXES = ("", "-lite")
 BASE = os.environ.get("RT_BASE", "https://remont-lab.online/rt/")
 TIMEOUT = float(os.environ.get("RT_HEAD_TIMEOUT", "20"))
-DEAD_STREAK = 3                                         # столько ответов-«ничего» подряд — перепроверить связь, не тянуть до конца списка
+_r = os.environ.get("RT_HEAD_RETRIES", "2")
+RETRIES = int(_r) if _r.isdigit() else 2                # сколько раз повторить адрес, на который не пришло НИКАКОГО ответа
 
 
 def head(url: str, timeout: float = TIMEOUT):
@@ -38,19 +41,19 @@ def proverit(ids, base: str = BASE, head_fn=head):
     """Список адресов без копии на проде (id и id-lite) или None — нет связи с продом."""
     if head_fn(base) is None:
         return None
-    bad, dead = [], 0
+    bad = []
     for m in ids:
         for suf in SUFFIXES:
-            code = head_fn(f"{base}{m}{suf}.glb")
-            if code is not None and code < 300:         # 2xx — как раньше, когда любой ответ без исключения считался «есть»
-                dead = 0
-                continue
-            bad.append(m + suf)
-            dead = dead + 1 if code is None else 0
-            if dead >= DEAD_STREAK:
-                if head_fn(base) is None:
-                    return None
-                dead = 0
+            url = f"{base}{m}{suf}.glb"
+            code = head_fn(url)
+            for _ in range(RETRIES):                    # единичный таймаут — не «нет модели»: тот же адрес ещё раз
+                if code is not None:
+                    break
+                code = head_fn(url)
+            if code is None:                            # адрес так и не ответил (сервер ответил на /rt/ — но не на модель): вердикт
+                return None                             # о наличии не выносим, это «нет связи», повтор целиком, а не «не хватает»
+            if code >= 300:                             # 404/5xx — сервер ответил, модели нет; 2xx — есть
+                bad.append(m + suf)
     if bad and head_fn(base) is None:                   # сеть могла оборваться посреди списка
         return None
     return bad

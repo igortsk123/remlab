@@ -31,6 +31,9 @@ echo "выкладываю $COUNT моделей ($(du -sh "$SRC" | cut -f1))"
 # пересчитала это как «не хватает 114 моделей». До RT_RSYNC_TRIES попыток (по умолчанию 3) с паузой RT_RSYNC_PAUSE с (по умолчанию 20);
 # rsync без --delete и с -a докачивает только недостающее, повтор безопасен. Все попытки неудачны — код rsync и строка в журнал.
 TRIES=${RT_RSYNC_TRIES:-3}; PAUSE=${RT_RSYNC_PAUSE:-20}; n=1
+# значения из окружения проверяем ДО выкладки: мусор в `[ "$n" -ge "$TRIES" ]` — ошибка внутри `if`, `set -e` её не видит, и цикл не кончался бы
+case "$TRIES" in ''|*[!0-9]*|0|0[0-9]*) echo "RT_RSYNC_TRIES=«$TRIES»: нужно положительное целое число попыток"; exit 2;; esac
+case "$PAUSE" in ''|*[!0-9]*) echo "RT_RSYNC_PAUSE=«$PAUSE»: нужно целое число секунд (0 — без паузы)"; exit 2;; esac
 while :; do
   rsync -a "${ADD_ONLY[@]}" --info=stats1 --exclude runtime-meshes.json -e "ssh -p 22222 -o StrictHostKeyChecking=no" "$SRC/" root@89.167.127.0:/opt/remlab/test/rt/ && break
   rc=$?                                           # код rsync (в `if …; then` он терялся бы: статус пустого `if` — 0)
