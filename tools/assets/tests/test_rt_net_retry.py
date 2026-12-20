@@ -176,16 +176,24 @@ try:
     ok('publish_rt.sh: обычный путь — одна попытка, «готово», код 0', rc == 0 and n == 1 and 'готово: ' in out and 'попытка' not in out, (rc, n, out[-300:]))
     rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': '5'})
     ok('  число попыток — из RT_RSYNC_TRIES', rc == 12 and n == 5, (rc, n))
-    # замечание Codex P2: мусор в RT_RSYNC_TRIES/RT_RSYNC_PAUSE раньше давал бесконечный повтор — теперь отказ ДО rsync, код 2
-    for var, bad_val in (('RT_RSYNC_TRIES', 'abc'), ('RT_RSYNC_TRIES', '0'), ('RT_RSYNC_TRIES', '-1'), ('RT_RSYNC_TRIES', '2x'),
-                         ('RT_RSYNC_TRIES', '03'), ('RT_RSYNC_PAUSE', 'x'), ('RT_RSYNC_PAUSE', '-5'), ('RT_RSYNC_PAUSE', '1.5')):
-        rc, out, n, _ = run(PUBLISH, [], fail=99, extra={var: bad_val})
-        ok(f'publish_rt.sh: {var}={bad_val} — отказ кода 2 с пояснением, rsync не запускался, без зацикливания',
-           rc == 2 and n == 0 and var in out and 'готово:' not in out, (rc, n, out[-300:]))
+    # замечание Codex P2 (дважды): мусор и огромное число в RT_RSYNC_TRIES раньше давали бесконечный повтор (`[ -ge ]` с числом
+    # больше 64 бит — ошибка внутри `if`). Теперь число попыток — только цифры 1–10, иначе 3 (строка в журнал); цикл конечный
+    for bad_val in ('abc', '0', '-1', '2x', '03', '11', '100', '9999999999999999999', '99999999999999999999999999', '1 2', '０５'):
+        rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': bad_val})
+        ok(f'publish_rt.sh: RT_RSYNC_TRIES={bad_val} — строка «не годится… беру 3», ровно 3 попытки, код rsync, конец без зависания',
+           rc == 12 and n == 3 and 'RT_RSYNC_TRIES=' in out and 'беру 3' in out and '3 из 3 попыток неудачны' in out, (rc, n, out[-300:]))
+    for good in ('1', '2', '10'):
+        rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': good})
+        ok(f'  RT_RSYNC_TRIES={good} (в пределах 1–10) — берётся как есть, без предупреждения', rc == 12 and n == int(good) and 'не годится' not in out, (rc, n, out[-200:]))
     rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': '1'})
     ok('  RT_RSYNC_TRIES=1 — одна попытка, без повтора и без паузы', rc == 12 and n == 1 and 'повтор через' not in out, (rc, n, out[-200:]))
     rc, out, n, _ = run(PUBLISH, [], fail=1, extra={'RT_RSYNC_TRIES': ''})
-    ok('  пустое значение — как не задано (3 попытки)', rc == 0 and n == 2, (rc, n, out[-200:]))
+    ok('  пустое значение — как не задано (3 попытки), без предупреждения', rc == 0 and n == 2 and 'не годится' not in out, (rc, n, out[-200:]))
+    # пауза: только цифры 0–999 с, иначе 20 с (проверяем при одной попытке — паузы не будет, тест не ждёт)
+    for bad_val in ('x', '-5', '1.5', '1000', '9999999999999999999'):
+        rc, out, n, _ = run(PUBLISH, [], fail=99, extra={'RT_RSYNC_TRIES': '1', 'RT_RSYNC_PAUSE': bad_val})
+        ok(f'publish_rt.sh: RT_RSYNC_PAUSE={bad_val} — «не годится… беру 20», выкладка не падает из-за паузы',
+           rc == 12 and n == 1 and 'RT_RSYNC_PAUSE=' in out and 'беру 20' in out, (rc, n, out[-300:]))
 
     # demo_rt.sh
     both = ['1_1', '1_1-lite', '2_2', '2_2-lite']
