@@ -5,7 +5,8 @@
     то есть в коде без переменной платная машина НЕ включается; сравнение — с `on_value` (форма `!= '0'` включает при пустой переменной — красный);
  2. исходник юнита службы включает её явно: строка `Environment=… VAR=1` (не в комментарии);
  3. ± контроль: подменённый текст с умолчанием «1» / `!= '0'` / без чтения / без строки в юните — функция проверки возвращает находки;
- 4. служба кадров (`draft_service`): флаг «выкл»/нет/«0»/«true» — НЕ стартуют ни заготовка (`Prewarmer`, он может включить машину), ни гасилка тура; «1» — оба.
+ 4. служба кадров (`draft_service`): флаги «выкл»/нет/«0»/«true» — НЕ стартуют ни заготовка (`Prewarmer`, он может включить машину), ни постановщик тура; `RENDER_PREWARM=1` — оба;
+    `RENDER_TOURWARM=1` — только постановщик тура (машину сам не включает).
 Без сети и Salad: заготовка и гасилка подменены.
     python3 tools/scout/tests/test_paid_switches.py   (и pytest)"""
 import json
@@ -60,7 +61,7 @@ def test_list_shape():
     d = load()
     assert d['on_value'] == '1'
     names = [s['env'] for s in d['switches']]
-    assert len(names) == len(set(names)) and {'TRIAL_TOUR_WARM', 'RENDER_PREWARM'} <= set(names), names
+    assert len(names) == len(set(names)) and {'TRIAL_TOUR_WARM', 'RENDER_PREWARM', 'RENDER_TOURWARM'} <= set(names), names
     for s in d['switches']:
         for k in ('env', 'enables', 'file', 'unit'):
             assert s.get(k), (s.get('env'), k)
@@ -98,7 +99,7 @@ def test_control_unit_value_off():
 
 
 def test_photo_machine_only_by_button():
-    assert {s['env']: s.get('unit_value') for s in load()['switches']} == {'TRIAL_TOUR_WARM': '0', 'RENDER_PREWARM': '0'}
+    assert {s['env']: s.get('unit_value') for s in load()['switches']} == {'TRIAL_TOUR_WARM': '0', 'RENDER_PREWARM': '0', 'RENDER_TOURWARM': '0'}
 
 
 # ——— служба кадров: заготовка и гасилка стартуют вместе и только по «1»
@@ -111,7 +112,12 @@ def _import_ds():
 def test_service_flags_default_off_and_exactly_one():
     DS = _import_ds()
     for env, want in (({}, (False, False)), ({'RENDER_PREWARM': '0'}, (False, False)), ({'RENDER_PREWARM': ''}, (False, False)),
-                      ({'RENDER_PREWARM': 'true'}, (False, False)), ({'RENDER_PREWARM': '2'}, (False, False)), ({'RENDER_PREWARM': '1'}, (True, True))):
+                      ({'RENDER_PREWARM': 'true'}, (False, False)), ({'RENDER_PREWARM': '2'}, (False, False)), ({'RENDER_PREWARM': '1'}, (True, True)),
+                      ({'RENDER_TOURWARM': '0'}, (False, False)), ({'RENDER_TOURWARM': ''}, (False, False)), ({'RENDER_TOURWARM': 'true'}, (False, False)),
+                      ({'RENDER_TOURWARM': '2'}, (False, False)), ({'RENDER_TOURWARM': 'yes'}, (False, False)),
+                      ({'RENDER_TOURWARM': '1'}, (False, True)),                                    # только постановщик тура: заготовка (она включает машину) не стартует
+                      ({'RENDER_TOURWARM': '1', 'RENDER_PREWARM': '0'}, (False, True)), ({'RENDER_TOURWARM': '0', 'RENDER_PREWARM': '1'}, (True, True)),
+                      ({'RENDER_TOURWARM': '1', 'RENDER_PREWARM': '1'}, (True, True))):
         assert DS._render_warm_flags(env) == want, (env, DS._render_warm_flags(env))
 
 
@@ -169,6 +175,9 @@ def test_service_start_flag_off_starts_neither_flag_on_starts_both():
     made, Q = _run_start(DS, *DS._render_warm_flags({'RENDER_PREWARM': '1'}))
     assert made == ['_FakePrewarmer', '_FakePrewarmer.start', '_FakeTourWarmer', '_FakeTourWarmer.start'], made   # «1»: оба
     assert Q.prewarm.name == '_FakePrewarmer' and Q.tourwarm.name == '_FakeTourWarmer'
+    made, Q = _run_start(DS, *DS._render_warm_flags({'RENDER_TOURWARM': '1'}))
+    assert made == ['_FakeTourWarmer', '_FakeTourWarmer.start'] and not hasattr(Q, 'prewarm'), made   # только тур: `Prewarmer` (он МОЖЕТ включить машину) не создан
+    assert Q.tourwarm.name == '_FakeTourWarmer'
 
 
 def test_main_block_uses_flags_helper():
@@ -176,6 +185,7 @@ def test_main_block_uses_flags_helper():
     src = (HERE.parent / 'draft_service.py').read_text(encoding='utf-8')
     assert "_pw_on, _tw_on = _render_warm_flags()" in src and 'if _pw_on or _tw_on:' in src
     assert "environ.get('RENDER_PREWARM'" not in src.replace("env.get('RENDER_PREWARM', '0')", '')
+    assert "environ.get('RENDER_TOURWARM'" not in src.replace("env.get('RENDER_TOURWARM', '0')", '')
 
 
 if __name__ == '__main__':

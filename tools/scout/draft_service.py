@@ -1210,13 +1210,14 @@ def _prewarm_demo() -> None:
 
 
 def _render_warm_flags(env=None) -> tuple:
-    """Что запускать при старте службы: (заготовка кадров `Prewarmer`, гасилка тура `TourWarmer`). ПО УМОЛЧАНИЮ ВСЁ ВЫКЛ (T-20261128 prewarm, инцидент 28.11 15:22: `Prewarmer` сам включил общую платную машину рендера);
-    включает ТОЛЬКО явная `RENDER_PREWARM=1` (боевой юнит `tools/scout/systemd/remlab-render.service` ставит её сам); любое другое значение и отсутствие — выкл. Список платных включателей — `rules/paid-switches.json`.
-    Гасилка тура — на ТОМ ЖЕ флаге (решение Fable 28.11): машина общая с боевой службой, DEV с гасилкой мог бы погасить машину, на которой рендерит прод; кто вправе включать — тот и гасит, страховка — автостоп 20 мин.
-    Отдельного флага с умолчанием «вкл» не делать."""
+    """Что запускать при старте службы: (заготовка кадров `Prewarmer`, постановщик и гасилка тура `TourWarmer`). ПО УМОЛЧАНИЮ ВСЁ ВЫКЛ (T-20261128 prewarm, инцидент 28.11 15:22: `Prewarmer` сам включил общую платную машину рендера).
+    `Prewarmer` — только явная `RENDER_PREWARM=1`: он сам включает платную машину. `TourWarmer` — явная `RENDER_TOURWARM=1` ИЛИ `RENDER_PREWARM=1`; любое другое значение и отсутствие — выкл. Список платных включателей — `rules/paid-switches.json`.
+    Почему тур отделён от заготовки (T-20261219-tur-za-11-min, 20.12): 28.11 `TourWarmer` держали на флаге заготовки (DEV с гасилкой мог бы погасить машину, на которой рендерит прод). Но он машину САМ НЕ включает — её включает воркер /try
+    (`render_tour.begin`), а постановщик только превращает заявки из спула в кадры. При выключенной заготовке (с 12.12) заявки лежали нетронутыми, машина простаивала до автостопа 20 мин, кадры не появлялись (тур eULbx 19.12).
+    На pakardev эта служба и есть боевая, поэтому включить постановщик тура отдельно можно; гасит он только машину, которую включил тур (автостоп 20 мин — страховка). Умолчание «вкл» у любого из флагов не делать."""
     env = os.environ if env is None else env
     pw = env.get('RENDER_PREWARM', '0') == '1'
-    tw = pw
+    tw = pw or env.get('RENDER_TOURWARM', '0') == '1'
     return pw, tw
 
 
@@ -1251,11 +1252,11 @@ if __name__ == '__main__':
     print(f'черновой рендер слушает :{port}', flush=True)
     if os.environ.get('PREWARM', '1') == '1':
         threading.Thread(target=_prewarm_demo, daemon=True).start()
-    _pw_on, _tw_on = _render_warm_flags()                 # заготовка кадров всех комнат под текущим ключом (T-20261118-07): по умолчанию ВЫКЛ, `RENDER_PREWARM=1` включает (T-20261128 prewarm)
+    _pw_on, _tw_on = _render_warm_flags()                 # заготовка кадров всех комнат под текущим ключом (T-20261118-07): по умолчанию ВЫКЛ, `RENDER_PREWARM=1` включает (T-20261128 prewarm); постановщик тура — отдельно `RENDER_TOURWARM=1`
     if _pw_on or _tw_on:
         threading.Thread(target=_render_prewarm_start, args=(_pw_on, _tw_on), daemon=True).start()
     else:
-        print('заготовка кадров и гасилка тура выключены (RENDER_PREWARM не «1»)', flush=True)
+        print('заготовка кадров и постановщик тура выключены (ни RENDER_PREWARM, ни RENDER_TOURWARM не «1»)', flush=True)
     resume = JOBS.load()                    # до первого запроса: страницы спросят про свои номера сразу после старта
     srv = ThreadingHTTPServer((os.environ.get('DRAFT_HOST', '0.0.0.0'), port), H)
     if resume:                              # порт уже открыт — запрос к себе дождётся serve_forever

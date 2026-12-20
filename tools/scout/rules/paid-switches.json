@@ -15,10 +15,19 @@
       "env": "RENDER_PREWARM",
       "unit_value": "0",
       "unit_why": "машина фото включается только по нажатию и гаснет сама (владелец 12.12, TG 5646)",
-      "enables": "заготовка кадров `Prewarmer` (`turn_on('prewarm')` → `render_machine.py on --by prewarm`) и гасилка/постановщик тура `TourWarmer` (одним флагом, решение Fable 28.11: DEV с гасилкой не должен гасить машину, на которой рендерит прод)",
+      "enables": "заготовка кадров `Prewarmer` (`turn_on('prewarm')` → `render_machine.py on --by prewarm`); она же включает и `TourWarmer` (как `RENDER_TOURWARM`)",
       "file": "tools/scout/draft_service.py",
       "unit": "tools/scout/systemd/remlab-render.service",
       "incident": "28.11 15:22:09 on by=prewarm, боевая служба remlab-render"
+    },
+    {
+      "env": "RENDER_TOURWARM",
+      "unit_value": "0",
+      "unit_why": "машина фото включается только по нажатию и гаснет сама (владелец 12.12, TG 5646); автофото после расстановки (владелец 18.12, TG 7276/7281) включает директор отдельной строкой в юните службы",
+      "enables": "постановщик и гасилка тура `TourWarmer` (`render_tour.py`): заявки воркера из спула `~/scout-cache/tour-warm/` → кадры всех комнат; машину сам НЕ включает (её включает воркер при TRIAL_TOUR_WARM=1), гасит только включённую туром. Отделён от RENDER_PREWARM 20.12 (T-20261219-tur-za-11-min): без него заявки лежали нетронутыми, машина простаивала до автостопа",
+      "file": "tools/scout/draft_service.py",
+      "unit": "tools/scout/systemd/remlab-render.service",
+      "incident": "19.12 тур eULbx: машина включена 10:19:50, заявка в спуле не потреблена, кадров нет"
     }
   ],
   "reviewed_not_switches": [
