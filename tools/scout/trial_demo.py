@@ -1235,6 +1235,7 @@ def build(trial_id: str, result: dict, sets: list | None = None, solver=run_solv
     flags = list(ad['flags']) + bflags
     start = [b for b, _ in BANDS].index(band)
     picked, groups, cands, chosen_sets = [], [], [], {}
+    had_groups = False                                        # хоть на одной полосе был набор товаров
     # сперва по всем полосам ищем ядро под ВСЕ формы дивана; нигде не нашлось — берём формы, что встают: угловой диван, не влезающий
     # в комнату, не повод оставить её пустой (T-20261220, Hqr0D3hd 360×300: прямой вставал, а гостиная получала `living_core_small`)
     for every_shape in (True, False):
@@ -1245,6 +1246,7 @@ def build(trial_id: str, result: dict, sets: list | None = None, solver=run_solv
                 continue
             chosen_sets = {i: usable_set(sets[i - 1], mesh_ok, picker) for i in picked}
             groups = shape_groups([chosen_sets[i] for i in picked], band)
+            had_groups = had_groups or bool(groups)
             for g in groups:                                     # номер набора в банке — для отчёта
                 g['styles'] = [(st, next(i for i in picked if chosen_sets[i] is st)) for st, _ in g['styles']]
             if not every_shape:
@@ -1260,8 +1262,10 @@ def build(trial_id: str, result: dict, sets: list | None = None, solver=run_solv
             break
     tokens = shop_tokens([sets[i - 1] for i in picked]) if picked else []
     if not cands:
-        scene.update(status='no_products', refusal={'code': 'living_core_small',
-                                                    'detail': 'диван и ТВ реальных товаров не влезают ни в одно ядро ни на одной полосе'})
+        # наборы были, но не влезли — «не помещается»; наборов не было вовсе — это «нет товаров», страница пишет разное (Z94)
+        refusal = ({'code': 'living_core_small', 'detail': 'диван и ТВ реальных товаров не влезают ни в одно ядро ни на одной полосе'}
+                   if had_groups else {'code': 'no_products', 'detail': 'в банке нет ни одного набора ни на одной полосе'})
+        scene.update(status='no_products', refusal=refusal)
         scene['timings'] = {'adapter_s': round(time.time() - t0, 3), 'solver_s': 0, 'assembly_s': 0,
                             'total_s': round(time.time() - t0, 3)}
         _write_scene(OUT, scene, tokens)
