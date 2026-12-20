@@ -212,6 +212,48 @@ def test_ploskie_sbornik_toj_zhe_vyhod_holodnyj_i_tyoplyj_kesh(seti, monkeypatch
     assert json.dumps(тёплый, sort_keys=True) == json.dumps(холодный, sort_keys=True) and len(seti.calls) == n   # без сети, тот же выход
 
 
+# ——— оборванная строка ответа каталога (20.12, тур eULbx: «expected 7, got 3» — декор не загрузился совсем)
+
+def test_rows_oborvannaya_stroka_povtor_odin_raz():
+    otvety = [[['1', 'a', 'Люстра'], ['1', 'b', 'Х', '1', '2', '3', None]], [['1', 'a', 'Люстра', '1', '2', '3', None], ['1', 'b', 'Х', '1', '2', '3', None]]]
+    calls = []
+
+    def fetch(sql):
+        calls.append(sql)
+        return otvety[len(calls) - 1]
+    got = ODK._rows(fetch, 'select 1', 7)
+    assert len(calls) == 2 and [r[1] for r in got] == ['a', 'b'] and all(len(r) == 7 for r in got)
+
+
+def test_rows_stabilno_oborvannaya_otkaz_s_primerom_a_ne_bezymyannyj_valueerror():
+    def fetch(sql):
+        return [['1', 'a', 'Люстра'], ['1', 'b', 'Х', '1', '2', '3', None]]
+    with pytest.raises(RuntimeError, match=r'не из 7 полей \(1 из 2\).*Люстра'):
+        ODK._rows(fetch, 'select 1', 7)
+
+
+def test_rows_celye_stroki_odin_zapros():
+    calls = []
+    rows = [['1', 'a', 'Х', '1', '2']]
+    assert ODK._rows(lambda sql: calls.append(sql) or rows, 'q', 5) == rows and len(calls) == 1
+    assert ODK._rows(lambda sql: [], 'q', 5) == []
+
+
+def test_load_kandidaty_perezaprashivaet_oborvannuyu_stroku(monkeypatch):
+    shirina = {'люстра': 7, 'лампа': 7, 'ваза': 7}
+    seen = {}
+
+    def fetch(sql):
+        for role, n in shirina.items():
+            if f"cat_role = '{role}'" in sql:
+                seen[role] = seen.get(role, 0) + 1
+                return [['1', 'a', 'Х']] if seen[role] == 1 else []
+        return []
+    monkeypatch.setattr(ODK, '_kartiny', lambda f: [])
+    got = ODK.load_kandidaty(fetch=fetch, model=lambda it: (None, 'нет'))
+    assert seen == {'люстра': 2, 'лампа': 2, 'ваза': 2} and got['люстра'] == []
+
+
 def test_ploskie_s_chuzhim_foto_ne_trogaet_set(seti, monkeypatch):
     import rug_kids
     monkeypatch.setattr(rug_kids, 'is_kids_rug', lambda img: False)

@@ -32,6 +32,17 @@ def _f(v):
     return x if x > 0 else None
 
 
+def _rows(fetch, sql: str, n: int) -> list:
+    """Запрос к каталогу: у каждой строки ровно `n` полей. Оборванная строка (20.12, тур eULbx: «expected 7, got 3» — кандидаты декора не загрузились совсем, тур без люстр, ламп, ваз, картин и зеркал)
+    — запрос повторяем один раз; снова не так — отказ с примером строки, а не безымянный `ValueError` распаковки."""
+    for _ in range(2):
+        rows = fetch(sql)
+        bad = [r for r in rows if len(r) != n]
+        if not bad:
+            return rows
+    raise RuntimeError(f'opus_dekor: запрос к каталогу дал строки не из {n} полей ({len(bad)} из {len(rows)}), пример: {bad[0][:3]!r}')
+
+
 def load_kandidaty(fetch=None, model=None) -> dict:
     """{'люстра': [товар], 'лампа': [товар], 'картина': [товар с плиткой и рисунком]} — товары в продаже с годной моделью, по артикулу. Товар — как в банке витрины:
     `mid, eid, name, w, d, h, dia`; `model(it)` → (габариты меша, причина отказа) — как `flat215_demo.decor_model` (нет — проверка настоящая)."""
@@ -53,8 +64,8 @@ def load_kandidaty(fetch=None, model=None) -> dict:
             return _m(it)
     out = {}
     for role in (CH.ROLE, DD.LAMP_ROLE, VASE_ROLE):
-        rows = fetch("select shop_mid, external_id, name, w_cm, d_cm, h_cm, dia_cm from products p where "
-                     f"{CR.products_shown_sql()} and cat_role = '{role}' order by shop_mid, external_id")
+        rows = _rows(fetch, "select shop_mid, external_id, name, w_cm, d_cm, h_cm, dia_cm from products p where "
+                     f"{CR.products_shown_sql()} and cat_role = '{role}' order by shop_mid, external_id", 7)
         got = []
         for mid, eid, name, w, d, h, dia in rows:
             it = {'mid': mid, 'eid': eid, 'name': name, 'w': _f(w), 'd': _f(d), 'h': _f(h), 'dia': _f(dia)}
@@ -70,8 +81,8 @@ def load_kandidaty(fetch=None, model=None) -> dict:
             got.append({**it, '_ext': ext, 'msid': msid, '_base': FD._mesh_base(msid) if role == DD.LAMP_ROLE else None})
         out[role] = got
     out[ART_ROLE] = _kartiny(fetch)
-    rows = fetch("select shop_mid, external_id, name, w_cm, h_cm from products p where "
-                 f"{CR.products_shown_sql()} and cat_role = '{MIRROR_ROLE}' order by shop_mid, external_id")
+    rows = _rows(fetch, "select shop_mid, external_id, name, w_cm, h_cm from products p where "
+                 f"{CR.products_shown_sql()} and cat_role = '{MIRROR_ROLE}' order by shop_mid, external_id", 5)
     out[MIRROR_ROLE] = [{'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': _f(w), 'h': _f(h)}
                         for mid, eid, name, w, h in rows if _f(w) and _f(h)]
     return out
@@ -244,8 +255,8 @@ def _kartiny(fetch) -> list:
     import trial_bundle as TB
     import wall_art as WA
     r = WA.rules()
-    rows = fetch(f"select shop_mid, external_id, name, w_cm, h_cm, {MP.photo_sql(None)} from products p "
-                 f"where {CR.products_shown_sql()} and cat_role = '{r['role']}' order by shop_mid, external_id")
+    rows = _rows(fetch, f"select shop_mid, external_id, name, w_cm, h_cm, {MP.photo_sql(None)} from products p "
+                 f"where {CR.products_shown_sql()} and cat_role = '{r['role']}' order by shop_mid, external_id", 6)
     cand = []
     for mid, eid, name, w, h, photo in rows:
         w, h = _f(w), _f(h)
