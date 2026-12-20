@@ -93,9 +93,8 @@ def repeticiya(ten, vyhod):
     s.check(not db.exists(), 'папка репетиции уже использована')
     d_repeticiya.bekap(ten, db)
     itog = {}
+    t = d_repeticiya.aktivirovat_kopiyu(db, 'repeticiya-F')
     with s.tx(db) as c:
-        c.execute("UPDATE project SET mode='active',session='repeticiya-F',epoch=epoch+1")
-        t = s.token(c)
         _, rows = zadachi(c)
         job = next(z for z, f, _ in rows if int(f[3]) < 100)
         vr = v_ready(c, job)                                       # пересмотр legacy → ready (уже ready — как есть; только копия)

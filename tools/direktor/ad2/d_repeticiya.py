@@ -21,7 +21,7 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,8 +34,26 @@ import svodka_iz_bazy as sv  # noqa: E402
 TAB = ('tasks', 'revisions', 'inbox', 'legacy', 'observations', 'workers', 'cycles', 'history')
 
 
-def at(iso):
-    return datetime.fromisoformat(iso).astimezone(timezone.utc)
+def den_repeticii(c):
+    """День после последнего цикла базы: слоты репетиции не совпадают с настоящими (на включённой базе 18.12 уже прожито)."""
+    r = c.execute('SELECT max(slot_utc) FROM cycles').fetchone()[0]
+    den = datetime.fromisoformat(r).astimezone(timezone.utc).date() + timedelta(days=1) if r else datetime(2026, 12, 18).date()
+    return lambda hhmm: datetime.fromisoformat(f'{den}T{hhmm}:00+00:00')
+
+
+def aktivirovat_kopiyu(db, sessiya):
+    """Сделать сессию действующей в КОПИИ: из тени — включить; уже включена — штатная передача (drain → transfer), не прямой UPDATE:
+    его база и не пускает. Копия снята посреди доставки — отказ: её исход знает только настоящий получатель."""
+    with s.tx(db) as c:
+        if c.execute('SELECT mode FROM project').fetchone()[0] != 'active':
+            c.execute("UPDATE project SET mode='active',session=?,epoch=epoch+1", (sessiya,))
+            return s.token(c)
+        n = c.execute("""SELECT (SELECT count(*) FROM deliveries WHERE state IN ('inflight','unknown'))
+                         + (SELECT count(*) FROM operations WHERE status IN ('inflight','unknown'))""").fetchone()[0]
+        s.check(not n, f'копия снята посреди отправки (в пути {n}) — снять ещё раз после квитанции')
+        t = s.token(c)
+        s.drain(c, t)
+        return d.transfer(c, t, sessiya, eligible=True, isolated=True, reason='owner')
 
 
 def bekap(src, dst):
@@ -95,20 +113,22 @@ def repeticiya(ten, vyhod):
         zhurnal.append(dict(scenariy=scen, **kw))
 
     facts = {k: 'repeticiya' for k in d.SOURCES}
-    with s.tx(db) as c:
-        c.execute("UPDATE project SET mode='active',session='repeticiya-A',epoch=epoch+1")
-        tA = s.token(c)
+    tA = aktivirovat_kopiyu(db, 'repeticiya-A')
     with s.tx(db, True) as c:
-        tekst = '\n'.join(sv.sobrat(c, at('2026-12-18T09:02:00+00:00'), md=True))
+        at = den_repeticii(c)
+        tekst = '\n'.join(sv.sobrat(c, at('09:02'), md=True))
 
     # shtatno + dva_signala
     with s.tx(db) as c:
-        n1 = d.observe(c, tA, at('2026-12-18T09:02:00+00:00'), 'timer', facts)
-        n2 = d.observe(c, tA, at('2026-12-18T09:03:00+00:00'), 'watchdog', facts)
-        log('dva_signala', cikl_novyj=[n1, n2], ciklov=c.execute('SELECT count(*) FROM cycles WHERE profile=?', (d.PROFILE,)).fetchone()[0])
-        r1 = d.release(c, tA, at('2026-12-18T09:03:00+00:00'), freeze=freezer(tekst, at('2026-12-18T09:03:00+00:00')))
+        n1 = d.observe(c, tA, at('09:02'), 'timer', facts)
+        n2 = d.observe(c, tA, at('09:03'), 'watchdog', facts)
+        r1 = d.release(c, tA, at('09:03'), freeze=freezer(tekst, at('09:03')))
         s.check(r1, 'нет выпуска 09:02')
-        s.check(d.claim_report(c, tA, r1, at('2026-12-18T09:04:00+00:00')), 'отправка не выдана')
+        s.check(d.claim_report(c, tA, r1, at('09:04')), 'отправка не выдана')
+        r1b = d.release(c, tA, at('09:04'), freeze=freezer(tekst, at('09:04')))            # второй сигнал того же слота
+        log('dva_signala', cikl_novyj=[n1, n2], vtoroj_vypusk=r1b, ciklov=c.execute(
+            'SELECT count(*) FROM cycles WHERE profile=? AND slot_utc=?', (d.PROFILE, r1.split('/')[1])).fetchone()[0],
+            otpravok=c.execute("SELECT count(*) FROM history WHERE kind='sending' AND subject LIKE ?", (f"{d.PROFILE}/{r1.split('/')[1]}/%",)).fetchone()[0])
     with s.tx(db) as c:
         otpr = c.execute('SELECT text FROM reports WHERE id=?', (r1,)).fetchone()[0]
         d.receipt(c, r1, d.TARGET, 'msg-1')
@@ -120,19 +140,19 @@ def repeticiya(ten, vyhod):
     do = dump(db)
     with s.tx(db, True) as c:
         a1, a2 = d.plan(c), d.plan(c)
-        pred = [sv.sobrat(c, at('2026-12-18T09:05:00+00:00')) for _ in range(2)]
+        pred = [sv.sobrat(c, at('09:05')) for _ in range(2)]
     log('plan_chtenie', dump_ne_izmenen=do == dump(db), plan_odinakov=a1 == a2, predprosmotr_odinakov=pred[0] == pred[1])
     s.check(do == dump(db), 'чтение изменило базу')
 
     # poteryan
     with s.tx(db) as c:
-        d.observe(c, tA, at('2026-12-18T09:17:00+00:00'), 'timer', facts)
-        r2 = d.release(c, tA, at('2026-12-18T09:18:00+00:00'), freeze=freezer(tekst, at('2026-12-18T09:18:00+00:00')))
-        s.check(r2 and d.claim_report(c, tA, r2, at('2026-12-18T09:18:00+00:00')))
+        d.observe(c, tA, at('09:17'), 'timer', facts)
+        r2 = d.release(c, tA, at('09:18'), freeze=freezer(tekst, at('09:18')))
+        s.check(r2 and d.claim_report(c, tA, r2, at('09:18')))
         d.lost(c, r2)
     with s.tx(db) as c:
-        d.observe(c, tA, at('2026-12-18T09:32:00+00:00'), 'timer', facts)
-        povtor = d.release(c, tA, at('2026-12-18T09:33:00+00:00'), freeze=freezer(tekst, at('2026-12-18T09:33:00+00:00')))
+        d.observe(c, tA, at('09:32'), 'timer', facts)
+        povtor = d.release(c, tA, at('09:33'), freeze=freezer(tekst, at('09:33')))
         for _ in range(2):
             d.receipt(c, r2, d.TARGET, 'msg-2')
         sost = c.execute('SELECT state,receipt FROM deliveries WHERE report=?', (r2,)).fetchone()
@@ -142,8 +162,8 @@ def repeticiya(ten, vyhod):
 
     # tishina
     with s.tx(db) as c:
-        d.observe(c, tA, at('2026-12-18T21:34:00+00:00'), 'night', facts)
-        r3 = d.release(c, tA, at('2026-12-18T21:35:00+00:00'), freeze=freezer(tekst, at('2026-12-18T21:35:00+00:00')))
+        d.observe(c, tA, at('21:34'), 'night', facts)
+        r3 = d.release(c, tA, at('21:35'), freeze=freezer(tekst, at('21:35')))
         log('tishina', vypusk=r3)
         s.check(r3 is None, 'выпуск в тихие часы')
 
@@ -154,12 +174,12 @@ def repeticiya(ten, vyhod):
     otkaz = None
     try:
         with s.tx(db) as c:
-            d.observe(c, tA, at('2026-12-18T10:02:00+00:00'), 'timer', facts)
+            d.observe(c, tA, at('10:02'), 'timer', facts)
     except s.Conflict as e:
         otkaz = str(e)
     with s.tx(db) as c:
-        d.observe(c, tB, at('2026-12-18T10:02:00+00:00'), 'resume', facts)
-        r4 = d.release(c, tB, at('2026-12-18T10:03:00+00:00'), freeze=freezer(tekst, at('2026-12-18T10:03:00+00:00')))
+        d.observe(c, tB, at('10:02'), 'resume', facts)
+        r4 = d.release(c, tB, at('10:03'), freeze=freezer(tekst, at('10:03')))
         log('smena_roli', staraya_sessiya_otkaz=otkaz, novaya_vypusk=bool(r4), epoch=[tA[1], tB[1]])
         s.check(otkaz and r4, 'смена роли')
     with s.tx(db, True) as c:

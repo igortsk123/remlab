@@ -19,7 +19,6 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,18 +49,17 @@ def repeticiya(ten, papka):
         inst0 = c.execute('SELECT instance FROM project').fetchone()[0]
     rep.bekap(rezerv, rabochaya)
     facts = {k: 'otkat' for k in d.SOURCES}
-    at = lambda iso: datetime.fromisoformat(iso).astimezone(timezone.utc)   # noqa: E731
+    t = rep.aktivirovat_kopiyu(rabochaya, 'novyj-1')
     with s.tx(rabochaya) as c:
-        c.execute("UPDATE project SET mode='active',session='novyj-1',epoch=epoch+1")
-        t = s.token(c)
-        tekst = '\n'.join(sv.sobrat(c, at('2026-12-18T09:02:00+00:00')))
-        d.observe(c, t, at('2026-12-18T09:02:00+00:00'), 'timer', facts)
-        r1 = d.release(c, t, at('2026-12-18T09:03:00+00:00'), freeze=rep.freezer(tekst, at('2026-12-18T09:03:00+00:00')))
-        d.claim_report(c, t, r1, at('2026-12-18T09:03:00+00:00'))                     # отправлено, ответа нет (inflight)
+        at = rep.den_repeticii(c)
+        tekst = '\n'.join(sv.sobrat(c, at('09:02')))
+        d.observe(c, t, at('09:02'), 'timer', facts)
+        r1 = d.release(c, t, at('09:03'), freeze=rep.freezer(tekst, at('09:03')))
+        d.claim_report(c, t, r1, at('09:03'))                     # отправлено, ответа нет (inflight)
     # 2. сбой → заморозка
     with s.tx(rabochaya) as c:
         s.drain(c, t)
-        it['zamorozka'] = dict(vremya='2026-12-18T09:04:00Z', epoch=t[1], instance=t[0][:8],
+        it['zamorozka'] = dict(vremya=at('09:04').isoformat(), epoch=t[1], instance=t[0][:8],
                                poslednyaya_uspeshnaya=c.execute("SELECT subject FROM history WHERE kind='sending' ORDER BY seq DESC LIMIT 1").fetchone()[0][-12:],
                                dostavki=dict(c.execute('SELECT state,count(*) FROM deliveries GROUP BY state').fetchall()))
     # 3. дельта после резерва
