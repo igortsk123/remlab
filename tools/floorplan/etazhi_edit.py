@@ -126,8 +126,12 @@ class EtazhiEdit(conveyor.EditRebuild):
     @staticmethod
     def mebel_komnat(bundle: dict) -> int:
         """Комнат с мебелью в версии: `furniture_outcome == 'furnished'` (нет поля — по `furniture_state == 'ready'`)."""
+        import korobki as K
+        ulica = K.bez_mebeli_na_ulice()
         n = 0
         for r in bundle.get('apartment_rooms') or []:
+            if ulica and K.ulichnaya(r):              # балкон без мебели (TG 3704) — не «потерянная комната»
+                continue
             out = r.get('furniture_outcome')
             if out == 'furnished' or (out is None and r.get('furniture_state') == 'ready'):
                 n += 1

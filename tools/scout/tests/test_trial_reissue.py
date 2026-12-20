@@ -13,7 +13,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 import trial_bundle as TB  # noqa: E402
 import trial_reissue as RI  # noqa: E402
-from test_trial_bundle import CTX, JOB, _names_unique, bedroom_part, flat_with_bedrooms, scene_for  # noqa: E402
+from test_trial_bundle import CTX, JOB, _names_unique, bedroom_part, flat_with_bedrooms, room, scene_for  # noqa: E402
 
 
 def furniture(d):
@@ -358,6 +358,25 @@ def kitchen_furnished(flat=None):
     old["variants"].append(v)
     old["rooms_geo"]["kitchen-1"] = copy.deepcopy(old["rooms_geo"]["bedroom-1"])
     return flat, old
+
+
+def test_balcony_furniture_is_removed_not_refused_as_lost():
+    """TG 3704: в прежней версии мебель на балконе — перевыпуск её не переносит и не считает «потерей»."""
+    flat = flat_with_bedrooms()
+    flat['panels'][0]['rooms'].append(room('o1', 'other', [(0, 800), (300, 800), (300, 950), (0, 950)], name='Balcony', area=4))
+    flat['panels'][0]['rooms'][-1]['flags'] = ['outdoor']
+    flat, old = old_tour(flat)
+    k = next(r for r in old["apartment_rooms"] if r.get("outdoor"))
+    k.update(furniture_state="ready", furniture_outcome="furnished", furniture_code=None, furniture_text="x", contentState="ready")
+    v = copy.deepcopy(next(x for x in old["variants"] if x["room_id"] == "bedroom-1"))
+    v.update(id=k["id"] + "-scandi", room_id=k["id"])
+    old["variants"].append(v)
+    old["rooms_geo"][k["id"]] = copy.deepcopy(old["rooms_geo"]["bedroom-1"])
+    new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
+    assert not [x for x in new["variants"] if x["room_id"] == k["id"]] and k["id"] not in new["rooms_geo"]
+    assert rep["mebel_do"] == 3 == rep["mebel_posle"]
+    e = next(r for r in new["apartment_rooms"] if r["id"] == k["id"])
+    assert e["furniture_state"] == "not_furnished"
 
 
 def test_furniture_carried_by_items_not_by_room_kind():

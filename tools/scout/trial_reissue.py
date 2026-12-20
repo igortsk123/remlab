@@ -285,10 +285,13 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
         old_vars.setdefault(v.get('room_id'), []).append(v)
     carried, report = {}, {'kept_furniture': [], 'kept_outcome': [], 'no_source': [], 'renamed_rooms': {}, 'rebuilt': [
         'план и стены', 'подписи и порядок комнат', 'комнаты без мебели', 'правила страницы и опрос', 'имена товаров и ленты замен']}
+    ulica = {e['id'] for e in new['apartment_rooms'] if TB.korobki().ulichnaya(e)} if TB.korobki().bez_mebeli_na_ulice() else set()   # TG 3704
     for e in new['apartment_rooms']:
         rid = e['id']
         oid = by_key.get(new_keys.get(rid))
         o = old_rooms.get(oid) if oid else None
+        if rid in ulica:
+            continue                                 # балкон и лоджия — без мебели (TG 3704): из прежней версии туда ничего не переносим
         # цель — по виду или по «подбирается» текущего сборщика (гостиная с подписью у комнаты вида `other`); НЕ по прежнему исходу:
         # гостиную без подписи сборщик больше не угадывает (T-20261110-12), и прежний отказ угаданной «гостиной» (FYyX…: ванная без
         # подписи, «гостиная мала») иначе воскресал бы на безымянной комнате
@@ -383,6 +386,8 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     now = {v['room_id'] for v in variants if v.get('items')}
     report['mebel_do'], report['mebel_posle'] = len(was), len(now)
     new_by_key = {k: rid for rid, k in new_keys.items()}
+    was = [oid for oid in was if new_by_key[old_keys[oid]] not in ulica]          # снятое с балкона — не потеря
+    report['mebel_do'] = len(was)
     lost_furn = [oid for oid in was if new_by_key[old_keys[oid]] not in now]
     if lost_furn:
         raise TB.BundleRefused('furniture_lost', f'комнат с мебелью было {len(was)}, стало {len(now)}; пропала мебель у: {", ".join(lost_furn[:8])}')
