@@ -77,8 +77,9 @@ def test_pustaya_komnata_s_korobkoj():
         assert g['w'] > 0 and g['d'] > 0 and len(g['poly']) >= 3 and 'poly_openings' in g
 
 
-def test_pustoj_balkon_bez_korobki(monkeypatch):
-    """Балкон и лоджия — не коробка: их рисует комната с выходом плитой с ограждением."""
+def test_pustoj_balkon_s_korobkoj(monkeypatch):
+    """Пустой балкон и лоджия остаются в 3D: этот сборщик плиту у соседней комнаты не рисует, без коробки балкон пропадал целиком
+    (кадр до/после T-20261220-isklyucheniya: после «без мебели на балконе» из 3D исчезли оба балкона). Живой тур с мебелью — так же."""
     import trial_bundle as TB
     res = json.loads((FX / 'opus-pustye-komnaty-result.json').read_text(encoding='utf-8'))
     plan = json.loads((FX / 'opus-pustye-komnaty-plan.json').read_text(encoding='utf-8'))
@@ -91,7 +92,8 @@ def test_pustoj_balkon_bez_korobki(monkeypatch):
 
     monkeypatch.setattr(TB, 'build', s_balkonom)
     data, _ = T.build('PustyeKomnaty0000000000', res, plan, catalog={})
-    assert 'bathroom-2' not in data['rooms_geo'] and 'bathroom-1' in data['rooms_geo']
+    g = data['rooms_geo']['bathroom-2']
+    assert 'bathroom-1' in data['rooms_geo'] and g['w'] > 0 and g['d'] > 0 and len(g['poly']) >= 3
 
 
 def test_kontrol_staryj_kod_daval_ready_bez_predmetov():

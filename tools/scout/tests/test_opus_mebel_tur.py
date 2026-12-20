@@ -197,6 +197,24 @@ PLAN = {'units': 'm', 'levels': [{'furniture': [
     {'id': 'f3', 'type': 'столик', 'room': 'r1', 'center': [2.5, 2.3], 'size': [0.8, 0.5]}]}]}
 
 
+def test_balkon_i_lodzhiya_bez_mebeli(monkeypatch):
+    """Владелец TG 3704: предмет нейросети на балконе не идёт ни в предметы, ни в значки плана; выключатель — как раньше."""
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    plan = {'units': 'm', 'levels': [{'furniture': [{'id': 'f1', 'type': 'стул', 'room': 'r1', 'center': [6.0, 1.0], 'size': [0.5, 0.5], 'rotation': 0},
+                                                   {'id': 'f2', 'type': 'диван', 'room': 'r0', 'center': [2.5, 3.5], 'size': [2.2, 0.9], 'rotation': 180}]}]}
+    balkon = room('r1', 'balcony', [(510, 0), (700, 0), (700, 400), (510, 400)], name='Балкон')
+    balkon['flags'] = ['outdoor']
+    res = result(panel('p0', [room('r0', 'living', name='Гостиная'), balkon], [WINDOW, DOOR]))
+    for vkl, v_3d in ((True, ['диван']), (False, ['диван', 'стул'])):
+        pravila = {**O.K.rules(), 'bez_mebeli_na_ulice': vkl}
+        monkeypatch.setattr(O.K, 'rules', lambda path=None: pravila)
+        data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+        assert sorted(it['role'] for v in data['variants'] for it in v['items']) == v_3d
+        assert sorted(f['type'] for f in data['trial']['panels'][0]['furniture']) == v_3d
+        # сам балкон из 3D не пропадает — убрана только мебель
+        assert (st['na_ulice'], st['vne_komnat'], len(data['rooms_geo'])) == ((1, 0, 2) if vkl else (0, 0, 2))
+
+
 def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     monkeypatch.setattr(TB, 'scene_live', lambda skus: {})      # подкраска и семьи моделей читаются из банка — в тесте его нет
     res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))

@@ -99,7 +99,7 @@ def fasad_tolshchina(lv, k):
     entr = [i for o in lv.get('openings', []) if o.get('id') == 'd_entrance' and (i := o.get('wall')) in seg]
     outdoor = []
     for r in lv.get('rooms', []):
-        if guess_use(r) in ('balcony', 'outdoor') or r.get('ceiling') is False:
+        if ulichnaya(r):
             pg = Polygon([[x * k, y * k] for x, y in r['polygon']])
             outdoor.append(pg if pg.is_valid else pg.buffer(0))
     sin_max = math.sin(math.radians(FASAD_VHOD_UGOL))
@@ -156,6 +156,12 @@ def guess_use(r):
         if re.search(rx, (r.get('name') or '').lower()):
             return u
     return r.get('use') or 'other'
+
+
+def ulichnaya(r) -> bool:
+    """Комната плана на улице (балкон, лоджия, терраса): назначение/имя ИЛИ признак плана `room.ceiling=false` (БТИ: нейросеть может назвать балкон «7»).
+    Отсюда флаг `outdoor` комнаты итога; по нему же нет мебели на балконе (`korobki.bez_ulicy`)."""
+    return guess_use(r) in ('balcony', 'outdoor') or r.get('ceiling') is False
 
 
 # Заливка внешнего угла в стыках стен — ОДНА на переходник и на тело стен тура (`tools/scout/trial_walls.py` берёт её отсюда: в снимок идёт один этот файл).
@@ -279,7 +285,7 @@ def convert_level(lv, k, pi, notes):
         kind = KIND.get(use, 'other')
         if use == 'living' and re.search(KITCHEN_LIVING, (r.get('name') or '').lower()):
             fl.append('kitchen_zone')      # гостиная с кухонной зоной (имя «кухня-гостиная…»)
-        if use in ('balcony', 'outdoor') or r.get('ceiling') is False:     # балкон: назначение/имя ИЛИ признак плана room.ceiling=false (БТИ: нейросеть может назвать балкон «7»)
+        if ulichnaya(r):
             fl.append('outdoor')
         area_c = round(pg.area / 1e4, 2)
         room = {'id': f'p{pi}-r{j}'[:40], 'name': (r.get('name') or '')[:80], 'kind': kind, 'contour': contour,

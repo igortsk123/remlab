@@ -140,7 +140,7 @@ def proverit(staraya: dict, novaya: dict, komnaty_vne) -> list:
     """Сторож байтов: каждая комната вне зоны в `novaya` равна себе в `staraya` по всем четырём частям. → список нарушений
     {'komnata', 'chast', 'prichina', 'put', 'hesh_staryj', 'hesh_novyj'}; ПУСТО = байты равны. Не пустой — версию не публиковать."""
     bad: list = []
-    kt = karta(komnaty_vne)
+    kt = bez_ulichnyh(karta(komnaty_vne), novaya)
     try:
         zs = znachki_po_komnatam(staraya)
     except OtkazPerenosa as e:
@@ -165,12 +165,20 @@ def proverit(staraya: dict, novaya: dict, komnaty_vne) -> list:
     return bad
 
 
+def bez_ulichnyh(kt: dict, novaya: dict) -> dict:
+    """Балкон и лоджия (владелец TG 3704) из прежней версии не переносятся и не сверяются: мебели там нет — комната как собрана заново."""
+    import korobki as K
+    if not K.bez_mebeli_na_ulice():
+        return kt
+    return {rn: rs for rn, rs in kt.items() if not K.ulichnaya(_zapis(novaya, rn) or {})}
+
+
 def perenesti(staraya: dict, novaya: dict, komnaty_vne) -> dict:
     """Комнаты вне зоны в `novaya` (на месте) — байты `staraya`: варианты, `rooms_geo`, запись комнаты, значки на плане; итоги версии (`furniture_outcome`,
     `trial.goods`, `rooms_enabled`, `room`) пересчитываются по итоговым комнатам. Повторный вызов ничего не меняет. Нельзя (комнаты нет в прежней или
     в новой версии, значки плана не разобрать) — `OtkazPerenosa`, `novaya` при этом не тронута. → {'komnat', 'predmetov', 'komnaty': [...]}."""
     import trial_bundle as TB
-    kt = karta(komnaty_vne)
+    kt = bez_ulichnyh(karta(komnaty_vne), novaya)
     if not kt:
         return {'komnat': 0, 'predmetov': 0, 'komnaty': []}
     for rn, rs in kt.items():

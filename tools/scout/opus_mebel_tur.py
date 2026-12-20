@@ -738,10 +738,7 @@ def assign(levels_items: list, rooms: list) -> dict:
     polys = [(r['id'], Polygon(r['contour']).buffer(0)) for r in rooms]
     out: dict = {}
     for it in levels_items:
-        pt = Point(it['c'])
-        inside = [(P.area, rid) for rid, P in polys if P.contains(pt)]
-        rid = min(inside)[1] if inside else min(polys, key=lambda x: x[1].distance(pt))[0]
-        out.setdefault(rid, []).append(it)
+        out.setdefault(K.komnata_mesta(Point(it['c']), polys), []).append(it)
     return out
 
 
@@ -818,10 +815,10 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     kvne: dict = {}
     if vne and prezhnyaya:
         import dorabotka_storozh as DS
-        kvne = DS.karta(vne)
+        kvne = DS.bez_ulichnyh(DS.karta(vne), data)     # балкон и лоджия из прежней версии не переносятся (TG 3704)
     by_src = {(p['id'], r['src_id']): r['id'] for p in data['trial']['panels'] for r in p['rooms']}
     levels = furniture_of(plan, kcfg)
-    stats = {'rooms': 0, 'items': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0,
+    stats = {'rooms': 0, 'items': 0, 'na_ulice': 0, 'mesh': 0, 'box': 0, 'pochemu_korobka': {}, 'bez_rotation': 0,
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
@@ -838,7 +835,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     for panel in result['panels']:
         pid = str(panel['id'])
         i = int(pid[1:]) if pid[:1] == 'p' and pid[1:].isdigit() else -1
-        items = levels[i] if 0 <= i < len(levels) else []
+        vse = levels[i] if 0 <= i < len(levels) else []
+        items = K.bez_ulicy(vse, K.komnaty_itoga(panel), kcfg)       # балкон и лоджия — без мебели (TG 3704)
+        stats['na_ulice'] += len(vse) - len(items)
         got = assign(items, panel['rooms']) if panel['rooms'] else {}
         for room in panel['rooms']:
             rid = by_src.get((panel['id'], room['id']))
@@ -1042,7 +1041,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 # (`ready_without_items`, 422 на живом листе 16.12 — версия с мебелью не публиковалась вовсе). Как у версии «стены»: цель мебели (гостиная,
                 # спальня) — честный отказ с текстом и пустым видом, прочие комнаты — «не обставляем», без вида. Коробка комнаты есть и у них
                 # (T-20261220-kod-vs-nejroset): без неё на месте коридора или туалета в 3D дыра; голый вид добавляет страница (`trOwnVariants`).
-                # Балкон и лоджия — не коробка: плита с ограждением у комнаты с выходом (`outdoor_of`)
+                # Балкон и лоджия — тоже: плиту балкона у соседней комнаты этот сборщик не рисует, без коробки балкон пропадал из 3D целиком.
                 stats['pustye'].append(rid)
                 entry.pop('approx_consent', None)
                 if entry['kind'] in (TB.LIVING, TB.BEDROOM) and not entry.get('outdoor'):
@@ -1052,8 +1051,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                     variants.append(v)
                     entry.update(TB._outcome('refused', PUSTO), contentState='ready', photo_ok=False)
                 else:
-                    if not entry.get('outdoor'):
-                        rooms_geo[rid] = full
+                    rooms_geo[rid] = full
                     entry.update(TB._outcome('not_furnished', 'room_kind_not_furnished'), contentState='soon', photo_ok=False)
                 continue
             rooms_geo[rid] = full
@@ -1094,7 +1092,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
     if ctx is not None:                                   # ленты замен и кружки цвета — как у сборщика старого пути и перевыпуска (`lenty_tura`)
         stats.update(lenty_tura(data, goods, ctx))
     TB.assert_public(data, [], goods=True)
-    stats['vne_komnat'] = stats['sverka']['razobrano'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] - stats.get('dekor_predmetov', 0) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
+    stats['vne_komnat'] = stats['sverka']['razobrano'] - stats['na_ulice'] - (stats['vne_zony']['predmetov_v_plane'] if kvne else 0) - (stats['items'] - stats.get('dekor_predmetov', 0) - stats['stulya']['dobavleno'])   # этаж или комната без тура — предмет не показан; с двери предметы не убираются
     return stats
 
 

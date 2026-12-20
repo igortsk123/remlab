@@ -287,6 +287,21 @@ def room_titles(name: str | None, kind: str) -> tuple[str, str]:
     return (cap(ru) if ru else fb(base_ru)), src
 
 
+def korobki():
+    """`tools/floorplan/korobki.py` — правила мебели ответа нейросети."""
+    fp = os.path.join(HERE, '..', 'floorplan')
+    if fp not in sys.path:
+        sys.path.append(fp)                                 # в конец: модули scout с теми же именами главнее
+    import korobki as K
+    return K
+
+
+def mebel_plana(p: dict) -> dict:
+    """Значки мебели панели итога для версии; на балконе и лоджии их нет (`korobki.bez_ulicy`, TG 3704)."""
+    got = korobki().bez_ulicy(p['furniture'], korobki().komnaty_itoga(p)) if p.get('furniture') else []
+    return {'furniture': got} if got else {}
+
+
 def _alias_key(name: str) -> str:
     fp = os.path.join(HERE, '..', 'floorplan')
     if fp not in sys.path:
@@ -2491,7 +2506,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                                     **({'edited': r['edited']} if r.get('edited') else {})} for r in p['rooms']],
                          'openings': p.get('openings') or [], 'walls': p.get('walls') or [],
                          # мебель из ответа нейросети коробками (`tools/floorplan/korobki.py`; выключатель try-korobki.json — выкл, поля нет)
-                         **({'furniture': p['furniture']} if p.get('furniture') else {}),
+                         **mebel_plana(p),
                          **({'sheet': p['sheet']} if p.get('sheet') else {})} for i, p in enumerate(panels)],
              **source_meta(result)}
     room = rooms_geo.get(LIVING) or next(iter(rooms_geo.values()))

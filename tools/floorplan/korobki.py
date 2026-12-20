@@ -87,6 +87,48 @@ def vkl(cfg: dict) -> bool:
     return cfg.get('enabled') is True
 
 
+# ── Балкон и лоджия — без мебели (владелец TG 3704, «пока»). ОДНО правило на план 2D, кнопку 3D, тур с мебелью, перевыпуск и доработку ──
+def bez_mebeli_na_ulice(cfg: dict | None = None) -> bool:
+    return (rules() if cfg is None else cfg).get('bez_mebeli_na_ulice') is True
+
+
+def ulichnaya(r: dict) -> bool:
+    """Комната итога (`flags` ∋ `outdoor` — ставит `plan_to_result.ulichnaya`) или запись комнаты версии тура (`outdoor: true`)."""
+    return r.get('outdoor') is True or 'outdoor' in (r.get('flags') or [])
+
+
+def komnaty_itoga(panel: dict) -> list:
+    """[(контур см, уличная)] панели итога."""
+    return [(r.get('contour'), ulichnaya(r)) for r in panel.get('rooms') or []]
+
+
+def komnaty_plana(lv: dict, k: float) -> list:
+    """То же для этажа плана (кнопка 3D идёт от плана, не от итога)."""
+    et = str(Path(__file__).resolve().parent / 'etazhi')
+    if et not in sys.path:
+        sys.path.append(et)
+    import plan_to_result as P2R
+    return [([[x * k, y * k] for x, y in r['polygon']], P2R.ulichnaya(r)) for r in lv.get('rooms') or [] if isinstance(r, dict) and r.get('polygon')]
+
+
+def komnata_mesta(pt, komnaty: list):
+    """Комната предмета: из тех, чей контур содержит точку, — наименьшая; ни одна — ближайшая. `komnaty` — [(ключ, Polygon)] (и `opus_mebel_tur.assign`)."""
+    inside = [(P.area, key) for key, P in komnaty if P.contains(pt)]
+    return min(inside)[1] if inside else min(komnaty, key=lambda x: x[1].distance(pt))[0]
+
+
+def bez_ulicy(items: list, komnaty: list, cfg: dict | None = None) -> list:
+    """Предметы (`c` в см) без тех, чья комната на улице; `komnaty` — [(контур см, уличная)]. Выключено или улицы нет — `items` как есть."""
+    if not items or not any(u for _, u in komnaty) or not bez_mebeli_na_ulice(cfg):
+        return items
+    from shapely.geometry import Point, Polygon
+    polys = [(n, Polygon(c).buffer(0)) for n, (c, _) in enumerate(komnaty) if c and len(c) >= 3]
+    polys = [(n, P) for n, P in polys if not P.is_empty]
+    if not polys:
+        return items
+    return [it for it in items if not komnaty[komnata_mesta(Point(it['c']), polys)][1]]
+
+
 _ROLI: dict = {}                                   # {'t': когда, 'v': роли} — один ответ на процесс воркера на `TTL_S`
 TTL_S = 600
 
@@ -147,7 +189,8 @@ def v_result(res: dict, plan: dict, roli: set, cfg: dict) -> int:
         i = int(pid[1:]) if pid[:1] == 'p' and pid[1:].isdigit() else -1
         if not 0 <= i < len(levels) or not isinstance(levels[i], dict):
             continue
-        got = [x for x in (predmet(f, k, roli, cfg) for f in levels[i].get('furniture') or []) if x][:int(cfg.get('max_na_etazh', 200))]
+        got = [x for x in (predmet(f, k, roli, cfg) for f in levels[i].get('furniture') or []) if x]
+        got = bez_ulicy(got, komnaty_itoga(panel), cfg)[:int(cfg.get('max_na_etazh', 200))]
         if got:
             panel['furniture'] = got
             n += len(got)
@@ -161,10 +204,11 @@ def v_plan(plan: dict, roli: set, cfg: dict) -> dict:
     for lv in out.get('levels') or []:
         if not isinstance(lv, dict) or not lv.get('furniture'):
             continue
+        komnaty = komnaty_plana(lv, k) if bez_mebeli_na_ulice(cfg) else []
         keep = []
         for f in lv['furniture']:
             p = predmet(f, k, roli, cfg)
-            if p is None:
+            if p is None or not bez_ulicy([p], komnaty, cfg):
                 continue
             f['height'] = round(p['h'] / k, 4)
             f[PRIZNAK] = p['goods']
