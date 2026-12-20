@@ -527,10 +527,10 @@ def test_perevypusk_povorachivaet_perenesyonnuyu_krovat_i_2d_kak_3d(monkeypatch)
     res, old = staryj_mebel_tur(monkeypatch)
     assert _krovat(old)[0] == (200, 160, 0.0)                                           # как в туре 18.12: поперёк, подушками вверх листа
     new, rep = RI.reissue(JOB, res, old, ctx=CTX)
-    assert _krovat(new) == ((160, 200, 90.0), (160, 200, 270.0, [160.0, 110.0]))       # вдоль, изголовьем к левой стене; значок — из предмета
+    assert _krovat(new) == ((160, 200, 90.0), (160, 200, 270.0, [100.0, 110.0]))       # вдоль, придвинута изголовьем к левой стене; значок — из предмета
     assert new['trial']['mebel_znachki'] is True
     assert rep['storony']['os'] == 1 and rep['storony']['mimo_korobki'] == []
-    assert rep['storony']['narusheniya'] == [{'room': 'living', 'chto': 'izgolovie', 'cm': 60}]
+    assert rep['storony']['narusheniya'] == [] and rep['storony']['prizhato'] == 1
     assert [f['type'] for f in new['trial']['panels'][0]['furniture']] == [f['type'] for f in old['trial']['panels'][0]['furniture']]
     again, rep2 = RI.reissue(JOB, res, new, ctx=CTX)                                     # второй перевыпуск ничего не крутит
     assert _krovat(again) == _krovat(new) and rep2['storony']['os'] == 0 and rep2['storony']['povernuto'] == 0

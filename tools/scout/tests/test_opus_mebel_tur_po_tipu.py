@@ -146,11 +146,82 @@ def test_perenesennaya_umenshennaya_krovat_i_kovyor_koda():
     otvet = [{'type': 'кровать', 'c': [160, 130], 'w': 200, 'd': 160, 'rot': 0.0}]
     items, rep = O.perenesennaya_komnata([bed, rug], geo, (0, 0), SPALNYA, T, otvet)
     new_bed, new_rug = items
-    assert (new_bed['w'], new_bed['d'], new_bed['rot'], new_bed['x'], new_bed['y']) == (160.0, 175.6, 90.0, 160.0, 130.0)
+    assert (new_bed['w'], new_bed['d'], new_bed['rot'], new_bed['x'], new_bed['y']) == (160.0, 175.6, 90.0, 87.8, 130.0)       # изголовьем придвинута к левой стене
     assert (new_bed['sku']['w'], new_bed['sku']['d']) == (160, 176) and bed['sku'] == {'w': 146, 'd': 160, 'h': 77}        # вход не тронут
     assert rep['os'] == 1 and rep['kovry'] == 1 and new_rug['rot'] == 90.0 and new_rug['x'] > new_bed['x']              # изголовье слева — ковёр к изножью
     _, rep2 = O.perenesennaya_komnata([bed, rug], geo, (0, 0), SPALNYA, T, [*otvet, {'type': 'ковёр', 'c': [160, 170], 'w': 225, 'd': 150, 'rot': 0.0}])
     assert rep2['kovry'] == 0
+
+
+GEO = {'poly': [[0, 0], [350, 0], [350, 400], [0, 400]], 'poly_openings': []}
+DVERI = O.rules()['dveri_ne_zagorazhivat']
+
+
+def komnata(*predmety, openings=()):
+    """Комната 350×400: предметы (вид, центр, w, d, rot) → (предметы комнаты, они же на плане, geo)."""
+    items = [{'role': t, 'x': float(c[0]), 'y': float(c[1]), 'w': w, 'd': d, 'rot': float(r), 'h': 50, 'sku': {}} for t, c, w, d, r in predmety]
+    plan = [{'type': TB._base_role(i['role']), 'c': (i['x'], i['y']), 'w': i['w'], 'd': i['d'], 'rot': i['rot']} for i in items]
+    return items, plan, {**GEO, 'poly_openings': list(openings)}
+
+
+def prizhat(items, plan, geo):
+    return O.prizhat_krovati(items, plan, geo, (0, 0), SPALNYA, T, DVERI)
+
+
+def test_krovat_pridvigaetsya_izgolovem_vmeste_s_tumbami():
+    items, plan, geo = komnata(('кровать', (175, 160), 160, 200, 0), ('тумба прикроватная', (60, 80), 40, 40, 0),
+                               ('тумба прикроватная 2', (290, 80), 40, 40, 0))
+    r = prizhat(items, plan, geo)
+    assert [(z['cm'], z['pochemu_net']) for z in r] == [(60, None)]
+    assert (items[0]['y'], items[1]['y'], items[2]['y']) == (100.0, 20.0, 20.0)          # изголовье и тумбы у стены
+    assert prizhat(items, plan, geo) == []                                               # второй проход ничего не двигает
+    blizko = komnata(('кровать', (175, 130), 160, 200, 0))
+    assert prizhat(*blizko) == [] and blizko[0][0]['y'] == 130.0                          # 30 см — уже «у стены»
+
+
+def test_pod_oknom_ostayotsya_mesto_dlya_radiatora():
+    okno = {'kind': 'window', 'edge': 0, 'offset_cm': 100, 'width_cm': 150}
+    items, plan, geo = komnata(('кровать', (175, 140), 160, 200, 0), openings=[okno])
+    assert prizhat(items, plan, geo)[0]['cm'] == 20 and items[0]['y'] == 120.0
+
+
+def test_krovat_ne_dvigaetsya_v_dver_na_mebel_i_daleko():
+    dver = {'kind': 'door', 'edge': 0, 'offset_cm': 130, 'width_cm': 90}
+    items, plan, geo = komnata(('кровать', (175, 160), 160, 200, 0), openings=[dver])
+    assert prizhat(items, plan, geo)[0]['pochemu_net'] and items[0]['y'] == 160.0
+    items, plan, geo = komnata(('кровать', (175, 170), 160, 200, 0), ('комод', (175, 30), 100, 50, 0))
+    assert prizhat(items, plan, geo)[0]['pochemu_net'] == 'на пути комод' and items[0]['y'] == 170.0
+    items, plan, geo = komnata(('кровать', (175, 270), 140, 200, 0))                      # 170 см до стены за изголовьем
+    assert prizhat(items, plan, geo)[0]['pochemu_net'] == 'далеко' and items[0]['y'] == 270.0
+
+
+def test_os_po_tumbam_u_torcov():
+    """Лист 068: пятно кровати вдоль y, а обе тумбы — у торцов справа: кровать лежит поперёк, изголовьем вправо."""
+    items, plan, geo = komnata(('кровать', (258, 200), 160, 200, 180), ('тумба прикроватная', (320, 75), 44, 40, 0),
+                               ('тумба прикроватная 2', (320, 325), 44, 40, 0))
+    r = prizhat(items, plan, geo)
+    assert r[0]['os'] and items[0]['rot'] == 270.0 and items[0]['x'] == 250.0              # вписана в комнату: изголовье у правой стены
+    assert [i['rot'] for i in items[1:]] == [270.0, 270.0]
+    assert O.proverka_krovatej(plan, SPALNYA, T) == [] and prizhat(items, plan, geo) == []
+    items, _, geo = komnata(('кровать', (258, 200), 160, 200, 180), ('тумба прикроватная', (320, 75), 44, 40, 0),
+                            ('тумба прикроватная 2', (320, 325), 44, 40, 0))
+    otvet = [{'type': 'кровать', 'c': [258, 200], 'w': 160, 'd': 200, 'rot': 0.0}]                      # перевыпуск дважды: ось не откатывается
+    raz, _ = O.perenesennaya_komnata(items, geo, (0, 0), SPALNYA, T, otvet)
+    dva, rep = O.perenesennaya_komnata(raz, geo, (0, 0), SPALNYA, T, otvet)
+    assert raz[0]['rot'] == 270.0 and dva == raz and rep['narusheniya'] == []
+    sboku = komnata(('кровать', (175, 100), 160, 200, 0), ('тумба прикроватная', (60, 20), 40, 40, 0),
+                    ('тумба прикроватная 2', (290, 20), 40, 40, 0))
+    assert prizhat(*sboku) == [] and sboku[0][0]['rot'] == 0.0
+
+
+def test_perenesennaya_pridvinutaya_krovat_s_kovrom_i_povtor():
+    bed = {'role': 'кровать', 'x': 175.0, 'y': 240.0, 'rot': 180.0, 'w': 160.0, 'd': 176.0, 'h': 77.0, 'sku': {}}
+    rug = {'role': 'ковёр', 'x': 175.0, 'y': 200.0, 'rot': 180.0, 'w': 225.0, 'd': 150.0, 'h': 1.0, 'sku': {}, 'strategy': 'procedural_plane'}
+    otvet = [{'type': 'кровать', 'c': [175, 240], 'w': 160, 'd': 200, 'rot': 0.0}]
+    items, rep = O.perenesennaya_komnata([bed, rug], GEO, (0, 0), SPALNYA, T, otvet)
+    assert items[0]['y'] == 312.0 and rep['prizhato'][0]['cm'] == 72 and rep['kovry'] == 1 and items[1]['y'] > 200.0
+    again, rep2 = O.perenesennaya_komnata(items, GEO, (0, 0), SPALNYA, T, otvet)
+    assert again == items and rep2['prizhato'] == [] and rep2['narusheniya'] == []
 
 
 PEREVYORNUTAYA = {'units': 'm', 'levels': [{'furniture': [
@@ -166,5 +237,6 @@ def test_sborka_krovat_vdol_izgolovem_k_stene_2d_kak_3d(monkeypatch):
     bed = next(i for i in data['variants'][0]['items'] if i['role'] == 'кровать')
     z = next(f for f in data['trial']['panels'][0]['furniture'] if f['type'] == 'кровать')
     assert (bed['w'], bed['d'], bed['rot']) == (160, 200, 90.0)          # вдоль пятна, изголовьем к левой стене
-    assert (z['w'], z['d'], z['rot'], z['c']) == (160, 200, 270.0, [160.0, 110.0])
-    assert st['os_popravlena'] == 1 and st['krovat_narusheniya'] == [{'room': 'living', 'chto': 'izgolovie', 'cm': 60}]
+    assert (z['w'], z['d'], z['rot'], z['c']) == (160, 200, 270.0, [100.0, 110.0])     # придвинута на 60 см, значок там же
+    assert st['os_popravlena'] == 1 and st['krovat_narusheniya'] == []
+    assert st['prizhato'] == [{'room': 'living', 'cm': 60, 'os': False, 'pochemu_net': None}]

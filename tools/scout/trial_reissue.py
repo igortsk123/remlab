@@ -193,7 +193,7 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
     import korobki as K
     tcfg, kcfg, tr_cfg = O.rules().get('storona_po_tipu') or {}, K.rules(), TB.TR.rules()
     plan_rooms = {(p['id'], r['id']): (p, r) for p in res['panels'] for r in p['rooms']}
-    itog: dict = {'povernuto': 0, 'os': 0, 'kovry': 0, 'narusheniya': [], 'mimo_korobki': []}
+    itog: dict = {'povernuto': 0, 'os': 0, 'kovry': 0, 'prizhato': 0, 'narusheniya': [], 'mimo_korobki': []}
     for panel in new['trial']['panels']:
         otvet = panel.get('furniture') or []
         ostatok = list(otvet)                              # значки ответа, ещё не заменённые предметом
@@ -220,6 +220,10 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
                 itog['povernuto'] += len(r['povernuto'])
                 itog['os'] += r['os']
                 itog['kovry'] += r['kovry']
+                itog['prizhato'] += sum(1 for z in r['prizhato'] if z['cm'] or z['os'])
+                for z in r['prizhato']:
+                    chto = f'не придвинута — {z["pochemu_net"]}' if z['pochemu_net'] else f'придвинута изголовьем на {z["cm"]} см' + (', ось по тумбам' if z['os'] else '')
+                    print(f'reissue_mebel: кровать в комнате {rid}: {chto}', flush=True)
                 itog['narusheniya'] += [{'room': rid, **x} for x in r['narusheniya']]
                 for x in r['povernuto']:
                     print(f'reissue_mebel: «{x["role"]}» в комнате {rid}: rot={x["bylo"]:g} → {x["stalo"]:g} ({x["pochemu"]})', flush=True)
@@ -232,7 +236,7 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
                     info = {'type': tip, 'h': it['h'], 'ru': (kcfg.get('korotko') or {}).get(tip, tip), 'en': (kcfg.get('en') or {}).get(tip, 'item'),
                             'flat': tip in (kcfg.get('ploskie') or [])}
                     z = O.znachok(it, sdvig, info)
-                    ryadom = [a for a in ostatok if a['type'] == tip and math.dist(a['c'], z['c']) <= 100]
+                    ryadom = [a for a in ostatok if a['type'] == tip and P.distance(O.Point(a['c'])) <= 20]   # по комнате: придвинутая кровать уезжает дальше метра
                     if ryadom:
                         ostatok.remove(min(ryadom, key=lambda a: math.dist(a['c'], z['c'])))
                     znachki.append(z)

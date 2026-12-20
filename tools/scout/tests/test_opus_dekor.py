@@ -95,7 +95,10 @@ def test_kartina_nad_divanom_i_nad_krovatyu_raznye_v_komnatah(monkeypatch):
     bed_at_wall = {'units': 'm', 'levels': [{'furniture': [{**BEDROOM['levels'][0]['furniture'][0], 'center': [2.5, 1.2]}, *BEDROOM['levels'][0]['furniture'][1:]]}]}
     v, _ = tur(monkeypatch, 'bedroom', bed_at_wall, CAT_B, {'картина': [art('b1', 100, 70)]})                # изголовье в 20 см от стены — опора
     assert [x['role'] for x in v['decor']] == ['картина']
-    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})                    # изголовье в 50 см — сцена не вешает (z47-068), в цену не берём
+    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})                    # изголовье в 50 см — придвинута (prizhat), картина есть
+    assert [x['role'] for x in v['decor']] == ['картина']
+    monkeypatch.setattr(O, 'prizhat_krovati', lambda *a: [])                                                 # не придвинуть: изголовье в 50 см — сцена не вешает (z47-068), в цену не берём
+    v, _ = tur(monkeypatch, 'bedroom', BEDROOM, CAT_B, {'картина': [art('b1', 100, 70)]})
     assert not [x for x in v['decor'] if x['role'] == 'картина']
     v, _ = tur(monkeypatch, 'living', LIVING, CAT_L, {'картина': [art('c1', 30, 20)]})       # не в доле ширины опоры (45–85 %) — не вешаем
     assert not v['decor']
@@ -137,7 +140,8 @@ def test_kovyor_pod_divanom_i_krovatyu_ploskost_s_foto(monkeypatch):
     assert abs(r[0]['x'] - 250) < 1 and abs(r[0]['y'] - 280) < 1 and r[0]['dims_src'] == 'каталог' and st['dekor']['ковёр'] == 1   # перед диваном, задним краем под ним
     v, st = tur(monkeypatch, 'bedroom', BEDROOM, {**CAT_B, 'ковёр': [rug()]}, {})
     r = [i for i in v['items'] if i['role'] == 'ковёр'][0]
-    assert (r['w'], r['d']) == (240, 170) and r['y'] > 150 + 40                # от середины кровати к изножью (изголовье у ближней стены y=0)
+    bed = next(i for i in v['items'] if i['role'] == 'кровать')
+    assert (r['w'], r['d']) == (240, 170) and r['y'] > bed['y'] + 40           # от середины кровати к изножью (изголовье у ближней стены y=0)
 
 
 def test_kovyor_ne_dobavlyaem_esli_nejroset_dala_i_net_tovara(monkeypatch):

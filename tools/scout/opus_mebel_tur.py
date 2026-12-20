@@ -185,6 +185,129 @@ def proverka_krovatej(items: list, poly: Polygon, tcfg: dict) -> list:
     return out
 
 
+def os_po_tumbam(bed: dict, tumby: list) -> float | None:
+    """ОСЬ ПО ТУМБАМ (лист 068 сотни): ответ поставил обе тумбы у торцов кровати, а не по бокам — значит кровать лежит поперёк своего пятна и
+    изголовьем к тумбам. Только когда тумб две с разных торцов, обе по одну сторону от середины и после поворота на 90° встают по бокам.
+    → новый rot или None."""
+    if len(tumby) < 2 or bed['rot'] % 90:
+        return None
+    fx, fy = (round(math.sin(math.radians(bed['rot']))), round(math.cos(math.radians(bed['rot']))))
+    tx, ty = -fy, fx
+    dv = [(t['c'][0] - bed['c'][0], t['c'][1] - bed['c'][1]) for t in tumby]
+    vdol = [x * fx + y * fy for x, y in dv]
+    poperek = [x * tx + y * ty for x, y in dv]
+    u_torcov = all(abs(a) > bed['d'] / 2 for a in vdol) and min(vdol) < 0 < max(vdol)
+    sboku = all(abs(a) > bed['w'] / 2 for a in vdol) and all(abs(p) <= bed['d'] / 2 for p in poperek)
+    if not (u_torcov and sboku and (all(p > 0 for p in poperek) or all(p < 0 for p in poperek))):
+        return None
+    s = 1 if poperek[0] > 0 else -1                                  # изголовье — в сторону тумб, лицо — от них
+    return math.degrees(math.atan2(-s * tx, -s * ty)) % 360
+
+
+def prizhat_krovati(items: list, plan: list, geo: dict, sdvig: tuple, poly: Polygon, tcfg: dict, dveri: dict) -> list:
+    """КРОВАТЬ ИЗГОЛОВЬЕМ К СТЕНЕ (T-20261220-krovat-podushki, 2-й круг; правило `prizhat`). Разворот стороны не помог — кровать дальше
+    `v_stenu_cm` от стены (ответ поставил с отступом; уменьшенная модель встала по середине пятна): придвигаем вдоль её оси к стене за
+    изголовьем вместе с тумбами; под окном оставляем `u_okna_cm` (радиатор, шторы). Не двигаем, если дальше `do_cm`, за изголовьем дверь или
+    проём, на пути другая мебель, зона двери или стена. Ось по тумбам — `os_po_tumbam`. `items` — предметы в координатах комнаты, `plan` — те же
+    в координатах листа (тот же порядок); оба меняются на месте. → [{'i', 'bylo_c', 'cm', 'os', 'pochemu_net'}]."""
+    cfg = tcfg.get('prizhat') or {}
+    if not tcfg.get('enabled') or not cfg.get('enabled'):
+        return []
+    okna = proemy_linii(geo, sdvig, ('window',))
+    prohody = proemy_linii(geo, sdvig, ('door', 'opening'))
+    zony = OD.zony([o for o in geo['poly_openings'] if o.get('kind') == 'door'], sdvig, geo['poly'], poly, dveri) if dveri.get('enabled') else []
+    ploskoe = (ODK.RUG_ROLE, ODK.MIRROR_ROLE, 'полка', 'картина')
+    beds = [p for p in plan if p['type'] == 'кровать' and not p['rot'] % 90]
+    out = []
+
+    def lico_vektor(r: float) -> tuple[float, float]:
+        return (round(math.sin(math.radians(r))), round(math.cos(math.radians(r))))
+
+    def do_steny(c: tuple, f: tuple) -> float:                      # от середины предмета назад (против лица) до стены
+        hit = LineString([c, (c[0] - f[0] * 5000, c[1] - f[1] * 5000)]).intersection(poly.exterior)
+        return 1e9 if hit.is_empty else Point(c).distance(hit)
+
+    def mesto(p: dict, c=None) -> Polygon:
+        return OD._rect(c or p['c'], p['w'], p['d'], p['rot'])
+
+    for i, bed in enumerate(plan):
+        if not any(bed is b for b in beds):
+            continue
+        svoi = [j for j, t in enumerate(plan) if t['type'] == 'тумба прикроватная' and krovat_ryadom(t, beds) is bed]
+        zapis = {'i': i, 'bylo_c': tuple(bed['c']), 'cm': 0, 'os': False, 'pochemu_net': None}
+        rot = os_po_tumbam(bed, [plan[j] for j in svoi])
+        if rot is not None:
+            bed['rot'] = items[i]['rot'] = rot
+            zapis['os'] = True
+            for j in svoi:
+                if abs(plan[j]['w'] - plan[j]['d']) <= tcfg['tumba_povorot_do_cm']:
+                    plan[j]['rot'] = items[j]['rot'] = rot
+        f = lico_vektor(bed['rot'])
+        zazor = do_steny(tuple(bed['c']), f) - bed['d'] / 2
+        if zazor <= tcfg['v_stenu_cm'] and not (zapis['os'] and zazor < 0):
+            if zapis['os']:
+                out.append(zapis)
+            continue
+        u_okna = proem_za_spinoj(bed, bed['rot'], poly, okna, tcfg['proem_nahlyost_cm'])
+        delta = zazor - (cfg['u_okna_cm'] if u_okna and zazor > 0 else 0)          # >0 — к изголовью
+        hody = {i: delta}
+        for j in svoi:                                               # тумба идёт за кроватью, но не дальше своей стены
+            t = plan[j]
+            polu = (t['w'] if (t['rot'] - bed['rot']) % 180 else t['d']) / 2
+            hody[j] = max(0.0, min(delta, do_steny(tuple(t['c']), f) - polu))
+        novye = {j: (round(plan[j]['c'][0] - f[0] * h, 1), round(plan[j]['c'][1] - f[1] * h, 1)) for j, h in hody.items()}
+        prochie = [p for j, p in enumerate(plan) if j not in hody and p['type'] not in ploskoe]
+        net = None
+        if abs(delta) > cfg['do_cm']:
+            net = 'далеко'
+        elif delta > 0 and proem_za_spinoj(bed, bed['rot'], poly, prohody, tcfg['proem_nahlyost_cm']):
+            net = 'за изголовьем дверь или проём'
+        for j, c in novye.items():
+            if net or not hody[j]:
+                continue
+            bylo, stalo = mesto(plan[j]), mesto(plan[j], c)
+            put = bylo.union(stalo).convex_hull
+            chuzhoe = next((p['type'] for p in prochie if put.intersection(mesto(p)).area > bylo.intersection(mesto(p)).area + 1), None)
+            if chuzhoe:
+                net = f'на пути {chuzhoe}'
+            elif any(stalo.intersection(z).area > bylo.intersection(z).area + 1 for z in zony):
+                net = 'встанет в зону двери'
+            elif stalo.difference(poly.buffer(1)).area > bylo.difference(poly.buffer(1)).area + 1:
+                net = 'не помещается в комнату'
+        if net:
+            zapis['pochemu_net'] = net
+        else:
+            for j, c in novye.items():
+                if hody[j]:
+                    plan[j]['c'] = c
+                    items[j].update(x=round(c[0] - sdvig[0], 1), y=round(c[1] - sdvig[1], 1))
+            zapis['cm'] = round(delta)
+        out.append(zapis)
+    return out
+
+
+def perelozhit_kovyor(items: list, plan: list, beds: list, sdvig: tuple, poly: Polygon, otvet: list) -> int:
+    """Ковёр кода под кроватью, которую повернули или придвинули, кладём заново тем же `opus_dekor.kovyor_mesto`; ковёр ответа нейросети не
+    трогаем. `beds` — [(кровать плана, где была)]. Не лёг в комнату — сдвигаем вместе с кроватью. → сколько переложено."""
+    x0, y0, n = sdvig[0], sdvig[1], 0
+    for bed, bylo_c in beds:
+        for it, p in zip(items, plan):
+            if p['type'] != ODK.RUG_ROLE or any(a['type'] == ODK.RUG_ROLE and math.dist(a['c'], p['c']) <= 30 for a in otvet) \
+                    or math.dist(p['c'], bylo_c) > max(bed['w'], bed['d']):
+                continue
+            x, _ = ODK.kovyor_mesto('bedroom', [bed], poly, lambda w, d, r=p: {'w': r['w'], 'd': r['d'], 'sid': ''},
+                                    lambda c, w, d, rot: {'x': round(c[0] - x0, 1), 'y': round(c[1] - y0, 1), 'w': round(w, 1), 'd': round(d, 1), 'rot': rot})
+            if not x:
+                c = (round(p['c'][0] + bed['c'][0] - bylo_c[0], 1), round(p['c'][1] + bed['c'][1] - bylo_c[1], 1))
+                if c == tuple(p['c']) or not poly.buffer(2).contains(OD._rect(c, p['w'], p['d'], p['rot'])):
+                    continue
+                x = {'x': round(c[0] - x0, 1), 'y': round(c[1] - y0, 1), 'w': p['w'], 'd': p['d'], 'rot': p['rot']}
+            it.update(x)
+            p.update(c=(x['x'] + x0, x['y'] + y0), w=x['w'], d=x['d'], rot=x['rot'])
+            n += 1
+    return n
+
+
 def znachok(item: dict, sdvig: tuple, info: dict) -> dict:
     """ЗНАЧОК 2D = ПРЕДМЕТ 3D (T-20261220-krovat-podushki: 2D рисовал подушки у стены, а 3D — от стены). Место, размер и сторона берутся из
     предмета тура (`x`, `y`, `w`, `d`, `rot`; `sdvig` — начало комнаты на плане), вид и подписи — из `info`. Одна функция у сборки и перевыпуска.
@@ -194,15 +317,16 @@ def znachok(item: dict, sdvig: tuple, info: dict) -> dict:
             **({'flat': True} if info.get('flat') else {})}
 
 
-def perenesennaya_komnata(items: list, geo: dict, sdvig: tuple, poly: Polygon, tcfg: dict, otvet: list) -> tuple[list, dict]:
+def perenesennaya_komnata(items: list, geo: dict, sdvig: tuple, poly: Polygon, tcfg: dict, otvet: list,
+                          dveri: dict | None = None) -> tuple[list, dict]:
     """ПЕРЕНЕСЁННАЯ МЕБЕЛЬ ГОТОВОГО ТУРА — то же правило стороны, что у сборки (T-20261220-krovat-podushki: перевыпуск переносил мебель 18.12,
     и правило 19.12 до сотни не доходило). `items` — предметы тура (координаты комнаты, `sdvig` — её начало на плане), `geo` — `room_geo` той же
     комнаты, `otvet` — мебель ответа по этому этажу (`trial.panels[].furniture` сборщика: пятно ДО подгонки модели). Место предмета (`x`, `y`)
-    не меняется; у кровати поперёк пятна — поворот оси, уменьшенная модель подгоняется заново (не крупнее пятна), ковёр под кроватью, положенный
+    не меняется, кроме кровати не у стены (`prizhat_krovati`: придвигаем изголовьем); у кровати поперёк пятна — поворот оси, уменьшенная модель подгоняется заново (не крупнее пятна), ковёр под кроватью, положенный
     кодом, переложен тем же `opus_dekor.kovyor_mesto`. → (предметы, {'povernuto': [...], 'os': n, 'kovry': n, 'narusheniya': [...]})."""
     import trial_bundle as TB
     res = [{**it, **({'sku': dict(it['sku'])} if isinstance(it.get('sku'), dict) else {})} for it in items]
-    itog = {'povernuto': [], 'os': 0, 'kovry': 0, 'narusheniya': []}
+    itog = {'povernuto': [], 'os': 0, 'kovry': 0, 'prizhato': [], 'narusheniya': []}
     if not tcfg.get('enabled'):
         return res, itog
     x0, y0 = sdvig
@@ -242,17 +366,12 @@ def perenesennaya_komnata(items: list, geo: dict, sdvig: tuple, poly: Polygon, t
         if why:
             itog['povernuto'].append({'role': it.get('role'), 'bylo': p['rot'], 'stalo': rot, 'pochemu': why})
             it['rot'] = p['rot'] = rot
-    for bed in povorot_osi:                                             # ковёр кода лежал под кроватью поперёк — кладём заново тем же правилом
-        for it, p in zip(res, plan):
-            if p['type'] != ODK.RUG_ROLE or any(a['type'] == ODK.RUG_ROLE and math.dist(a['c'], p['c']) <= 30 for a in otvet) \
-                    or math.dist(p['c'], bed['c']) > max(bed['w'], bed['d']):
-                continue
-            x, _ = ODK.kovyor_mesto('bedroom', [bed], poly, lambda w, d, r=p: {'w': r['w'], 'd': r['d'], 'sid': ''},
-                                    lambda c, w, d, rot: {'x': round(c[0] - x0, 1), 'y': round(c[1] - y0, 1), 'w': round(w, 1), 'd': round(d, 1), 'rot': rot})
-            if x:
-                it.update(x)
-                p.update(c=(x['x'] + x0, x['y'] + y0), w=x['w'], d=x['d'], rot=x['rot'])
-                itog['kovry'] += 1
+    izmeneny = [(p, tuple(p['c'])) for p in povorot_osi]
+    itog['prizhato'] = prizhat_krovati(res, plan, geo, sdvig, poly, tcfg, dveri if dveri is not None else rules().get('dveri_ne_zagorazhivat') or {})
+    for z in itog['prizhato']:
+        if (z['cm'] or z['os']) and not any(p is plan[z['i']] for p, _ in izmeneny):
+            izmeneny.append((plan[z['i']], z['bylo_c']))
+    itog['kovry'] = perelozhit_kovyor(res, plan, izmeneny, sdvig, poly, otvet)
     itog['narusheniya'] = proverka_krovatej(plan, poly, tcfg)
     return res, itog
 
@@ -695,7 +814,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
              'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
-             'os_popravlena': 0, 'krovat_narusheniya': []}
+             'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': []}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
     zanyato: set = set()                            # Z27 (`bez_povtorov`): товары, уже вставшие в предыдущих комнатах квартиры
@@ -775,6 +894,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 here = here + extra
             out_items = []
             vstali: list = []                             # предметы, как они встали (координаты плана) — для автопроверки кроватей
+            znachki_s = len(plan2d.get(panel['id'], []))  # с этого места в плане этажа — значки этой комнаты, в порядке `out_items`
             seen_roles: dict = {}
             room_used: set = set()                        # товары этой комнаты: другим комнатам — после неё (парные предметы внутри комнаты не расходим)
             for it in here:
@@ -848,6 +968,17 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
                 stats['bez_rotation'] += not it['rot_est']
                 plan2d.setdefault(panel['id'], []).append(znachok(item, (x0, y0), it))
                 vstali.append({'type': tip, 'c': it['c'], 'w': item['w'], 'd': item['d'], 'rot': rot})
+            prizhato = prizhat_krovati(out_items, vstali, geo, (x0, y0), P, tcfg, dcfg)
+            sdvinuty = [(vstali[z['i']], z['bylo_c']) for z in prizhato if z['cm'] or z['os']]
+            if sdvinuty:
+                perelozhit_kovyor(out_items, vstali, sdvinuty, (x0, y0), P,
+                                  [a for a in here if not a.get('dekor')])
+                for z2d, item in zip(plan2d.get(panel['id'], [])[znachki_s:], out_items):      # 2D = 3D: значки за предметами
+                    z2d.update(c=[round(item['x'] + x0, 1), round(item['y'] + y0, 1)], w=item['w'], d=item['d'], rot=(-item['rot']) % 360)
+            for z in prizhato:
+                stats['prizhato'].append({'room': rid, 'cm': z['cm'], 'os': z['os'], 'pochemu_net': z['pochemu_net']})
+                print(f'opus_mebel: кровать в комнате {rid}: ' + (f'не придвинута — {z["pochemu_net"]}' if z['pochemu_net'] else
+                      f'придвинута изголовьем на {z["cm"]} см' + (', ось по тумбам' if z['os'] else '')), flush=True)
             for n in proverka_krovatej(vstali, P, tcfg):
                 stats['krovat_narusheniya'].append({'room': rid, **n})
                 chto = f'изголовье в {n["cm"]} см от стены' if n['chto'] == 'izgolovie' else f'тумба не у изголовья ({n["cm"]} см от торца)'
