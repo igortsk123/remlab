@@ -27,7 +27,8 @@ from slipshiesya_dveri import perekrytie
 
 PRAVILA_PATH = Path(__file__).resolve().parent / 'rules' / 'celostnost.json'
 PRAVILA = json.loads(PRAVILA_PATH.read_text(encoding='utf-8'))
-KODY = ('nalozhenie', 'samoperesechenie', 'proyom_za_stenoj', 'dver_v_pustotu', 'proyomy_nalezayut', 'kontur_ne_zamknut')   # = enum контракта contracts/trial.ts
+KODY = ('nalozhenie', 'samoperesechenie', 'proyom_za_stenoj', 'dver_v_pustotu', 'proyomy_nalezayut', 'kontur_ne_zamknut',
+        'komnata_otbroshena', 'proyom_otbroshen')   # = enum контракта contracts/trial.ts; последние два — журнал выбросов (п.2, ADR-0569), только в итоге (`dlya_itoga`), не в `proverit`
 OKONNYE = ('window',)
 
 
@@ -189,6 +190,54 @@ def proverit(plan: dict, ne_legla: bool = False, pravila: dict | None = None) ->
     return out
 
 
+def vybrosy(plan: dict) -> tuple[list, int]:
+    """ЖУРНАЛ ВЫБРОСОВ (п.2 девяти самовольных; советник за владельца 20.12, TG 3709, ADR-0569): что `plan_to_result.convert_level` молча выбрасывает при сборке 3D —
+    комнату без контура (меньше трёх точек, самопересечение не лечится `buffer(0)`, нулевая рамка) и проём без своей стены (стены нет / длина < 1 см). Критерии — те же, что в
+    `convert_level` (тест `test_celostnost_vybrosy` сверяет число с настоящей сборкой на плане); сама сборка и план НЕ меняются — только счёт. Стена короче 1 см — не информация, не считаем.
+    → ([имена выброшенных комнат], число выброшенных проёмов)."""
+    k = {'cm': 1.0, 'm': 100.0, 'mm': 0.1}.get(plan.get('units', 'cm'), 1.0)         # как у `plan_to_result.main`
+    komnaty, proemy = [], 0
+    for lv in (plan.get('levels') or [])[:6]:
+        walls = {w.get('id'): w for w in lv.get('walls') or []}
+        for o in lv.get('openings') or []:
+            w = walls.get(o.get('wall'))
+            if not w or math.hypot((w['to'][0] - w['from'][0]) * k, (w['to'][1] - w['from'][1]) * k) < 1.0:
+                proemy += 1
+        for r in lv.get('rooms') or []:
+            pts = [[x * k, y * k] for x, y in r['polygon']]
+            if len(pts) < 3:
+                komnaty.append(_imya(r))
+                continue
+            pg = Polygon(pts)
+            if not pg.is_valid:
+                pg = pg.buffer(0)
+                if pg.geom_type != 'Polygon' or pg.is_empty:
+                    komnaty.append(_imya(r))
+                    continue
+            xs, ys = [p[0] for p in pg.exterior.coords], [p[1] for p in pg.exterior.coords]
+            if max(xs) - min(xs) <= 0 or max(ys) - min(ys) <= 0:
+                komnaty.append(_imya(r))
+    return komnaty, proemy
+
+
+def zhurnal_vybrosov(plan: dict) -> list:
+    """Строки журнала выбросов для итога: `komnata_otbroshena` (план «частично»: комнаты без контура в 3D не вошли) и `proyom_otbroshen`. Выключатель
+    `try-sovetnik-0569.json:zhurnal_vybrosov` (false — строк нет, итог как до правила). Нет выбросов / сбой — []."""
+    try:
+        import sovetnik_0569 as SV
+        if not SV.vkl('zhurnal_vybrosov'):
+            return []
+        komnaty, proemy = vybrosy(plan)
+        out = []
+        if komnaty:
+            out.append({'kod': 'komnata_otbroshena', 'n': min(len(komnaty), 999), 'komnaty': list(dict.fromkeys(komnaty))[:int(PRAVILA['max_komnat'])]})
+        if proemy:
+            out.append({'kod': 'proyom_otbroshen', 'n': min(proemy, 999)})
+        return out
+    except Exception:  # noqa: BLE001 — служебная строка не должна ронять итог
+        return []
+
+
 def dlya_itoga(plan_path, overlay: dict | None = None) -> list:
     """Для `try_etazhi.build_result`: читает plan-clean.json, лист «не легло» берёт из `overlay_status` overlay.json. Любой сбой (нет файла, битый план) — [] (итог не роняем)."""
     try:
@@ -196,6 +245,6 @@ def dlya_itoga(plan_path, overlay: dict | None = None) -> list:
             return []
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
         ne_legla = (overlay or {}).get('overlay_status') in PRAVILA['ne_legla_statusy']
-        return proverit(plan, ne_legla)
+        return proverit(plan, ne_legla) + zhurnal_vybrosov(plan)
     except Exception:  # noqa: BLE001 — служебная строка не должна ронять итог
         return []

@@ -254,3 +254,57 @@ def test_try_etazhi_vstavka_otdelnoj_strokoj_ne_flag_ne_verdikt():
     assert "res['etazhi']['celostnost'] = cel" in src
     assert 'celostnost' not in src[src.index("res['flags'] = list(dict.fromkeys("):].split('\n', 1)[0]      # не в флагах итога
     assert 'celostnost' not in (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'storozh.py').read_text(encoding='utf-8')   # не в сторожe
+
+
+# ── журнал выбросов (п.2, советник за владельца 20.12, TG 3709, ADR-0569): что сборка 3D молча выбрасывает — строкой в итог ──
+def _s_vybrosami():
+    """mini + комната-«бабочка» (контур из двух кусков — не лечится), комната из двух точек, проём без стены и проём на стене нулевой длины."""
+    p = mini()
+    lv = p['levels'][0]
+    lv['rooms'] += [{'id': 'r_z', 'name': 'Щель', 'polygon': [[0, 0], [1, 1], [1, 0], [0, 1]]}, {'id': 'r_t', 'name': 'Огрызок', 'polygon': [[0, 0], [1, 1]]}]
+    lv['walls'].append({'id': 'w_0', 'kind': 'interior', 'from': [1, 1], 'to': [1, 1], 'thickness': 0.1})
+    lv['openings'] += [{'id': 'd_x', 'wall': 'net_takoj', 'type': 'door', 'offset': 0.0, 'width': 0.9}, {'id': 'd_0', 'wall': 'w_0', 'type': 'door', 'offset': 0.0, 'width': 0.9}]
+    return p
+
+
+def _po_sborke(plan):
+    """Что выбросила настоящая сборка: (комнат выброшено, проёмов выброшено) — сверка с `plan_to_result.convert_level`."""
+    import plan_to_result as P2R
+    k = P2R.UNIT.get(plan.get('units', 'cm'), 1.0)
+    komnat = proemov = 0
+    for i, lv in enumerate(plan['levels'][:6]):
+        panel = P2R.convert_level(lv, k, i, [])
+        komnat += len(lv.get('rooms', [])) - len(panel['rooms'])
+        proemov += len(lv.get('openings', [])) - len(panel['openings'])
+    return komnat, proemov
+
+
+def test_zhurnal_vybrosov_schitaet_kak_sborka():
+    """Журнал выбросов считает то же, что реально выбросила `convert_level` (на рукотворном плане и на реальных фикстурах), и называет комнаты; хороший план молчит."""
+    p = _s_vybrosami()
+    komnaty, proemy = CEL.vybrosy(p)
+    assert (len(komnaty), proemy) == _po_sborke(p) == (1, 2) and komnaty == ['Огрызок']   # «бабочка» buffer(0) лечит одним куском — не выброс
+    s = CEL.zhurnal_vybrosov(p)
+    assert s == [{'kod': 'komnata_otbroshena', 'n': 1, 'komnaty': ['Огрызок']}, {'kod': 'proyom_otbroshen', 'n': 2}]
+    assert CEL.zhurnal_vybrosov(mini()) == []
+    for rel in REAL:
+        plan = json.loads((ROOT / rel).read_text(encoding='utf-8'))
+        assert (len(CEL.vybrosy(plan)[0]), CEL.vybrosy(plan)[1]) == _po_sborke(plan), rel
+
+
+def test_zhurnal_vybrosov_idet_v_itog_a_proverit_ne_trogaet(tmp_path):
+    """Строки выбросов — только в итоге (`dlya_itoga`): `proverit` (им сверяет подтяжка) их не знает."""
+    f = tmp_path / 'plan-clean.json'
+    f.write_text(json.dumps(_s_vybrosami()), encoding='utf-8')
+    kody = [x['kod'] for x in CEL.dlya_itoga(f)]
+    assert kody[-2:] == ['komnata_otbroshena', 'proyom_otbroshen']
+    assert 'komnata_otbroshena' not in [x['kod'] for x in CEL.proverit(_s_vybrosami())]
+
+
+def test_zhurnal_vybrosov_vyklyuchatel(tmp_path, monkeypatch):
+    """−контроль: выключатель `zhurnal_vybrosov` = false — строк нет, итог как до правила."""
+    import sovetnik_0569 as S
+    r = tmp_path / 'sov.json'
+    r.write_text('{"zhurnal_vybrosov": false}', encoding='utf-8')
+    monkeypatch.setattr(S, 'RULES', r)
+    assert CEL.zhurnal_vybrosov(_s_vybrosami()) == []

@@ -143,6 +143,18 @@ describe("строки «Целостность плана» (T-20261130-celostn
     expect(celostnostLines(all, "en").every((t) => t.startsWith("Plan integrity: "))).toBe(true);
     expect(celostnostLines(withC([{ kod: "kontur_ne_zamknut", n: 1 }]))).toEqual(["Целостность плана: наружные стены не замыкают контур"]);
   });
+  it("журнал выбросов сборки (ADR-0569, п.2): «частично» у комнат и строка про проёмы; RU и EN", () => {
+    const b = withC([{ kod: "komnata_otbroshena", n: 2, komnaty: ["Щель", "Огрызок"] }, { kod: "proyom_otbroshen", n: 1 }]);
+    expect(celostnostLines(b)).toEqual([
+      "Целостность плана: частично — комнаты без контура не вошли в 3D: 2 («Щель», «Огрызок»)",
+      "Целостность плана: проёмы без своей стены не вошли в 3D: 1",
+    ]);
+    expect(celostnostLines(b, "en")).toEqual([
+      "Plan integrity: partial — rooms without a usable outline are left out of 3D: 2 (“Щель”, “Огрызок”)",
+      "Plan integrity: openings without their own wall are left out of 3D: 1",
+    ]);
+    expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "komnata_otbroshena", n: 1 }] }).success).toBe(true);
+  });
   it("схема: только известный вид, n ≥ 1, не больше 8 комнат", () => {
     expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "koridor_uzkij", n: 1 }] }).success).toBe(false);
     expect(etazhiBlock.safeParse({ ...BLOCK, celostnost: [{ kod: "nalozhenie", n: 0 }] }).success).toBe(false);
