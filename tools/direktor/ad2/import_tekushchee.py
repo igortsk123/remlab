@@ -60,7 +60,15 @@ def zakryt_sql(l: str = 'l', i: str = 'i') -> str:
     def bot(suf):
         return f"{i}.bot LIKE '%{suf}'" if suf else f"instr({i}.bot, '@') = 0"
     po = ' OR '.join(f"({l}.source='{src}' AND {bot(suf)})" for src, (_, suf) in ZHURNALY.items())
-    return f"({po}) AND {l}.raw LIKE '%\"zakryt\"%' AND {l}.ref={i}.mid"
+    # редакция 2+ (аудит 16 п. 2): закрытие, записанное до неё, её не закрывает — строка закрытия должна быть позже строки сообщения
+    pozzhe = f"({i}.rev=1 OR {l}.line > CAST(substr({i}.body_ref, instr({i}.body_ref,'/')+1) AS INTEGER))"
+    return f"({po}) AND {l}.raw LIKE '%\"zakryt\"%' AND {l}.ref={i}.mid AND {pozzhe}"
+
+
+def stroka_ref(ref: str) -> int:
+    """Номер строки журнала из ссылки «D05/123@abc»; не из журнала — 0."""
+    m = re.match(r'D05p?/(\d+)', ref)
+    return int(m[1]) if m else 0
 
 
 def dela_bloknota(bloknot, glavnye, repo=None):

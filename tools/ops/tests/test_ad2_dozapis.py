@@ -12,7 +12,7 @@ import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_import import REESTR, srez  # noqa: E402  (remlab_tmp.use и путь к ad2 — там)
+from test_ad2_import import REESTR, ZHURNAL, srez  # noqa: E402  (remlab_tmp.use и путь к ad2 — там)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import dozapis as dz  # noqa: E402
 import sqlite_vybor  # noqa: E402
@@ -31,7 +31,7 @@ def dva_sreza(tmp_path):
     shutil.copytree(a, b)
     with open(b / 'journal.jsonl', 'a', encoding='utf-8') as f:
         f.write(json.dumps(dict(MSG, id=7100)) + '\n')
-        f.write(json.dumps(dict(MSG, id=6256)) + '\n')                 # повтор уже принятого номера
+        f.write(json.dumps(dict(MSG, id=6256, tip=ZHURNAL[0]['tip'], nachalo=ZHURNAL[0]['nachalo'])) + '\n')   # повтор уже принятого
         f.write('{"t": "msg", "bot": "tg-remlab", "id": 72')            # недописанная строка — в следующий раз
     (b / 'zadachi.tsv').write_text(REESTR.replace('\t5\tр6', '\t15\tр6').replace(
         'Z4\tПотом\tдиапазон без журнала\t0\tочередь\t100\t-\n', 'Z5\tПотом\tновая\t0\tp2\t7100\t-\n'), encoding='utf-8')
