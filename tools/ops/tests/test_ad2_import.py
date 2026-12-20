@@ -12,6 +12,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..')
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'scout'))
 import remlab_tmp  # noqa: E402
 remlab_tmp.use('test_ad2_import')
+for _k in ('AD2_SBOI', 'AD2_RESHENIYA'):                  # живые журналы pakardev в тесты не подмешиваются
+    os.environ[_k] = '/net-takoj-papki/' + _k
 os.environ['AD2_TRANSPORT'] = '/net-takoj-papki/*.jsonl'   # ответы бота тесты подставляют сами, живые записи разговоров не читают
 os.environ['AD2_BEZ_SETI'] = '1'                       # AD2 в тестах: ни Clore, ни ssh (все тесты AD2 импортируют этот модуль)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))

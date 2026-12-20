@@ -38,7 +38,8 @@ def test_svodka_iz_bazy(tmp_path):
     assert r['state'] == 'degraded' and r['facts']['operations'].startswith('missing:') and r['novyj']
     with s.tx(db, True) as c:
         t = sv.sobrat(c, NOW, md=False)
-    assert t[0] == 'Обход 21:44 чт · открыто задач 2, готовность 2 %'
+    assert t[0] == 'Обход 21:44 чт · принято 0 из 2 по плану дня' and t[1].startswith('📋 открыто 2 · не видно: ')
+    t = [t[0], *t[2:]]
     assert t[1] == '🎨 к5 · 100 товаров под этажи: ступень 10 · сделано 7 · годно 5'
     assert t[2] == '👷 Рабочих 3: algor 1 · pakardev 2 · 🖥 Salad ? машин · Clore ?'
     assert '⏳ 1. покрасить сотню — 5 % · ❗ стоит 5 ч' in t
@@ -61,7 +62,7 @@ def test_okna_offline_i_povtor_slota(tmp_path):
         assert c.execute("SELECT status FROM workers WHERE id='pakardev/рабочий p2'").fetchone() == ('offline',)
         assert c.execute("SELECT status FROM workers WHERE id='algor/рабочий 1'").fetchone() == ('unknown',)   # машина молчала — не трогаем
         t = sv.sobrat(c, NOW, md=False)
-    assert t[2].startswith('👷 Рабочих 1+?: algor ? · pakardev 1')
+    assert t[3].startswith('👷 Рабочих 1+?: algor ? · pakardev 1')
 
 
 def test_sravnenie(tmp_path):
@@ -81,12 +82,12 @@ def test_clore_iz_zakazov(tmp_path):
     r = nab.sobrat(db, NOW, koren=dom, okna={"algor": [], "pakardev": []}, clore=(2, ["11", "12"]))
     assert "Clore заказов 2 [11,12]" in r["facts"]["operations"] and r["state"] == "degraded"   # Salad по-прежнему не читается
     with s.tx(db, True) as c:
-        assert sv.sobrat(c, NOW, md=False)[2].endswith("Clore 2")
+        assert sv.sobrat(c, NOW, md=False)[3].endswith("Clore 2")
     db2, dom2 = mir(tmp_path / "b") if (tmp_path / "b").mkdir() is None else None
     r2 = nab.sobrat(db2, NOW, koren=dom2, okna={"algor": [], "pakardev": []})
     assert "Clore не прочитан" in r2["facts"]["operations"]                                  # AD2_BEZ_SETI: сети нет — «?», не 0
     with s.tx(db2, True) as c:
-        assert sv.sobrat(c, NOW, md=False)[2].endswith("Clore ?")
+        assert sv.sobrat(c, NOW, md=False)[3].endswith("Clore ?")
 
 
 def test_k5_istochnik_iz_reestra_i_vozrast(tmp_path):
@@ -102,4 +103,4 @@ def test_k5_istochnik_iz_reestra_i_vozrast(tmp_path):
     nab.sobrat(db, NOW, koren=dom, okna={"algor": [], "pakardev": []}, clore=False)
     with s.tx(db, True) as c:
         t = sv.sobrat(c, NOW, md=False)
-    assert t[1].startswith("🎨 к5 · 100 товаров под этажи: хода нет с ") and t[1].endswith("(21 ч)")
+    assert t[2].startswith("🎨 к5 · 100 товаров под этажи: хода нет с ") and t[2].endswith("(21 ч)")

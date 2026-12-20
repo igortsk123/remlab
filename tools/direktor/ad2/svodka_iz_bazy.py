@@ -2,7 +2,7 @@
 """AD2 · D: СВОДКА ВЛАДЕЛЬЦУ ИЗ БАЗЫ в формате действующей (T-20261217-ai-director-2 D; директор 17.12 22:35:
 «сводка из базы = моей без ручных строк»).
 
-Те же правила, что `tools/direktor/bin/svodka-zadachi` (шапка «Обход ЧЧ:ММ день · открыто N, готовность P %», 🎨 к5, 👷 рабочие,
+Те же правила, что `tools/direktor/bin/svodka-zadachi` (шапка — plan_dnya и shapka ниже: принятое по плану дня, не среднее; аудит 16 п. 7), 🎨 к5, 👷 рабочие,
 разделы реестра, «⏳/🕓/✅ N. суть — P %», «❗ стоит N ч» при ходе старше 3 ч, ✅ один раз), но каждый факт — из теневой базы:
 реестр и «показанные» — legacy последнего импорта, ход и к5 — observations, рабочие — workers, Salad/Clore — источник operations
 последнего цикла. Нет факта — «?» (как сводка при недоступной машине), не выдумывается.
@@ -39,16 +39,49 @@ def posl_nabl(c, task, metric):
                      (task, metric)).fetchone()
 
 
+def plan_dnya(c, now, zz):
+    """План дня = открытые задачи реестра в первом цикле лондонского дня: днём состав не подгоняется (аудит 16 п. 7).
+    prinyato — из плана дня с записью приёмки (verdict pass, accepted); bez_proverki — 100 % в реестре без такой записи;
+    zhdut — на приёмке; dobavleno/ubrano — задачи, появившиеся и пропавшие с утра; ne_vidno — чего этот обход не прочитал."""
+    den = now.astimezone(LONDON).date()
+    cikly = [(json.loads(x), slot) for x, slot in c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 100')]
+    segodnya = [x['reestr'] for x, slot in cikly if x.get('reestr') is not None and datetime.fromisoformat(slot).astimezone(LONDON).date() == den]
+    tek = {z['id']: z['pr'] for z in zz}
+    utro = segodnya[-1] if segodnya else tek
+    plan = {z for z, pr in utro.items() if pr < 100}
+    sost = {z: st for z, st in c.execute('SELECT id,state FROM tasks')}
+    pass_ = {z for (z,) in c.execute("SELECT v.task FROM verdicts v JOIN tasks t ON t.id=v.task AND t.rev=v.rev WHERE v.result='pass' AND t.state='accepted'")}
+    src = cikly[0][0].get('sources', {}) if cikly else {}
+    ne_vidno = [m for m, _ in MASHINY if f'{m} ?' in src.get('workers', '')]
+    return dict(vsego=len(plan), prinyato=len(plan & pass_), bez_proverki=len({z for z in plan if tek.get(z) == 100} - pass_),
+                zhdut=len([z for z in tek if sost.get(z) == 'review']), dobavleno=len(set(tek) - set(utro)), ubrano=len(set(utro) - set(tek)),
+                otkryto=sum(pr < 100 for pr in tek.values()), zadach=len(tek),
+                ne_vidno=(['рабочие ' + ', '.join(ne_vidno)] if ne_vidno else []) + ['Salad']
+                + ([] if re.search(r'Clore заказов \d', src.get('operations', '')) else ['Clore']))
+
+
+def shapka(p, now):
+    """Две строки: что принято из плана дня; остальное — отдельно и честно."""
+    loc = now.astimezone(LONDON)
+    z0 = f'Обход {loc:%H:%M} {DNI[loc.weekday()]} · '
+    if not p['zadach']:
+        return [z0 + 'реестр задач пуст', '❗ судить о готовности не по чему — проверить реестр']
+    chasti = [f"открыто {p['otkryto']}"]
+    chasti += [f"{imya} {p[k]}" for k, imya in (('bez_proverki', 'на 100 % без проверки'), ('zhdut', 'ждут приёмки')) if p[k]]
+    if p['dobavleno'] or p['ubrano']:
+        chasti.append(f"состав +{p['dobavleno']} −{p['ubrano']}")
+    if p['ne_vidno']:
+        chasti.append('не видно: ' + ', '.join(p['ne_vidno']))
+    return [z0 + (f"принято {p['prinyato']} из {p['vsego']} по плану дня" if p['vsego'] else 'на день открытых задач не было'), '📋 ' + ' · '.join(chasti)]
+
+
 def sobrat(c, now, md=True):
     batch, rows = zadachi(c)
     bp = posl_batch(c, 'D04p')
     pok = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (bp,))}
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
-    nezakr = [z['pr'] for z in zz if z['pr'] < 100]
-    gotov = round(sum(nezakr) / len(nezakr)) if nezakr else 100
-    loc = now.astimezone(LONDON)
-    z0 = f'Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто задач {len(nezakr)}, готовность {gotov} %'
-    out = [('*' + esc(z0, md) + '*') if md else z0]
+    z0, z1 = shapka(plan_dnya(c, now, zz), now)
+    out = [('*' + esc(z0, md) + '*') if md else z0, esc(z1, md)]
     k5p = k5_papka(rows)
     k5n = next((posl_nabl(c, z['id'], 'k5_status') for z in zz if papka(z['gde']) == k5p), None)
     if k5n and k5n[0] and k5n[1]:
@@ -130,15 +163,17 @@ def soobshcheny(c):
     return out
 
 
-def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=(), soobshch=None):
+def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=(), soobshch=None, plan=None):
     """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto}] (% только отсюда); prezhde — % реестра прошлого обхода
     {Z: %} (None — прошлого нет); soobshch — завершения, уже названные владельцу (None — считать по prezhde); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
     Порядок: сначала ИЗМЕНИВШЕЕСЯ за обход — ✅ ставшие 100 %, ⏳ «было → стало %» (больший сдвиг выше), 🆕 новые; затем ❗ застрявшие
     (дольше — выше). Шапка + строки + ❓ ≤ maks; не влезло — «ещё N — в /plan». Меньше minimum — добор открытыми по порядку реестра.
     18.12 07:05 (директор): 5–8 строк, % у каждой, ✅ только 100, ❓ в конце, полное — в /plan."""
-    otkr = [z['pr'] for z in zz if z['pr'] < 100]
     loc = now.astimezone(LONDON)
-    out = [f'*Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто {len(otkr)}, готовность {round(sum(otkr) / len(otkr)) if otkr else 100} %*']
+    if plan:                                                                      # shapka(plan_dnya(…)) — две строки
+        out = ['*' + plan[0] + '*', *plan[1:]]
+    else:
+        out = [f"*Обход {loc:%H:%M} {DNI[loc.weekday()]} · открыто {sum(z['pr'] < 100 for z in zz)}*"]
     po = {z['id']: z for z in zz}
     nom = lambda z: z['id'].lstrip('Zz')                                          # noqa: E731
     izm, zastr = [], []
@@ -171,7 +206,7 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, do
     if zhdut:
         zastr.append(f'⏸ ждут выкладки/владельца: {len(zhdut)} ({", ".join(zhdut)})')
     q = list(dop) + list(voprosy)                                  # dop — строки AD2-5 (❗ сбой шага, 🤖 решений) перед ❓
-    mesto = max(0, maks - 1 - len(q))
+    mesto = max(0, maks - len(out) - len(q))
     stroki = [x[3] for x in izm] + zastr
     if not izm and prezhde is not None:
         stroki = ['за обход без изменений'] + stroki
@@ -220,7 +255,7 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
         dop = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
     except Exception as e:  # noqa: BLE001
         dop = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
-    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c))
+    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c), plan=shapka(plan_dnya(c, now, zz), now))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 
 

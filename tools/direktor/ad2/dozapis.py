@@ -212,6 +212,7 @@ def dozapis(db, vhod):
                     alias(z, 'TG', str(val), ref)
                 for val in sorted(set(re.findall(r'T-\d{8}-[\w-]+', where))):
                     alias(z, 'T', val, ref)
+            s.check(novoe or not staroe, 'реестр в срезе пуст, а в базе задачи есть — файл не прочитан, не «всё готово»')
             stats['ischezli'] = len(set(staroe) - novoe)
 
         # остальные файлы

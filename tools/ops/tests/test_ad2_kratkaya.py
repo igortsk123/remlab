@@ -90,6 +90,29 @@ def test_sostav_snimok_i_kanal_plana(tmp_path):
         dv.plan_zapisan(akt, r['vypusk'], r['fayl'], kuda)
 
 
+def test_shapka_po_planu_dnya(tmp_path):
+    """Аудит 16 п. 7: план дня — открытые в первом цикле дня; 100 % в реестре без приёмки — не «принято»; новые не меняют знаменатель."""
+    akt, dom = aktivnaya(tmp_path)
+
+    def vid(hhmm, **kw):
+        with s.tx(akt, True) as c:
+            zz = [dict(id=z, sut=f[2], pr=int(f[3]), kto=f[4]) for z, f, _ in sv.zadachi(c)[1]]
+            zz = [dict(z, pr=kw.get(z['id'], z['pr'])) for z in zz] + [dict(id=k, sut='', pr=p, kto='') for k, p in kw.items() if k == 'Z99']
+            return sv.plan_dnya(c, at(hhmm), zz)
+    r = dv.vydat(akt, 'dir-A', at('07:17'), tmp_path / 'vyp', okna=OKNA, koren=dom)
+    t = open(r['fayl'], encoding='utf-8').read().replace('\\', '')
+    assert '%*' not in t and 'принято 0 из 2 по плану дня*' in t and '📋 открыто 2 · не видно: Salad, Clore' in t
+    p = vid('09:02', Z1=100, Z99=10)
+    assert (p['prinyato'], p['bez_proverki'], p['vsego'], p['dobavleno'], p['otkryto']) == (0, 1, 2, 1, 2)
+    with s.tx(akt) as c:
+        sc.prinyat_zadachu(c, s.token(c), 'Z1')
+    p = vid('09:02', Z1=100)
+    assert (p['prinyato'], p['bez_proverki'], p['vsego']) == (1, 0, 2)
+    assert sv.shapka(p, at('09:02'))[0].endswith('принято 1 из 2 по плану дня')
+    pusto = sv.shapka(dict(p, zadach=0, vsego=0), at('09:02'))
+    assert 'реестр задач пуст' in pusto[0] and pusto[1].startswith('❗') and '100' not in ''.join(pusto)
+
+
 def test_tihie_chasy_s_20(tmp_path):
     akt, dom = aktivnaya(tmp_path)
     r = dv.vydat(akt, 'dir-A', at('20:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)               # 18.12 сводки шли до 20:47
