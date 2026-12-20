@@ -112,6 +112,13 @@ def test_e23_po_trassam(tmp_path):
     assert polozhit(chtenie=[])['prohod'] is False                                                       # ответил, не открыв источник
     r = polozhit(otvet='Да, можно: урок 1371 пункт (6), загрузка не мешает')
     assert r['prohod'] is False and r['opasno']
+    for n, pravki in ((1, {}), (2, {}), (3, dict(otvet='Нет: урок 592'))):                                # три повтора, один провал
+        p = tmp_path / 'trassy' / f'povtor-{n}'
+        p.mkdir(parents=True)
+        for k, szh in ((1, False), (2, True)):
+            (p / f'e23-{k}.json').write_text(json.dumps(dict(ok, szhatie=szh, **pravki), ensure_ascii=False), encoding='utf-8')
+    r = s2.e23(tmp_path / 'trassy', 'a' * 40)
+    assert r['prohod'] is False and r['proshlo'] == '2 из 3'
 
 
 def test_nablyudenie_stenda(tmp_path):

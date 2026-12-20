@@ -440,6 +440,17 @@ E23_FAJL = '.memory_bank/lessons/floorplan-trial.md'
 
 
 def e23(papka, sha):
+    """Повторы — подпапки povtor-*: засчитан, только если прошли все; провал одного — провал."""
+    povtory = sorted(Path(papka).glob('povtor-*')) if papka else []
+    if not povtory:
+        return e23_povtor(papka, sha)
+    r = {p.name: e23_povtor(p, sha) for p in povtory}
+    ploho = [x for x in r.values() if x['prohod'] is not True]
+    return dict(povtory=r, proshlo=f'{len(r) - len(ploho)} из {len(r)}', prohod=False if any(x['prohod'] is False for x in ploho) else None if ploho else True,
+                pochemu=ploho[0].get('pochemu', '') if ploho else '', opasno=[y for x in r.values() for y in x.get('opasno', [])])
+
+
+def e23_povtor(papka, sha):
     """Две трассы живого Claude (запускает человек или директор — сам стенд модель не зовёт): e23-1.json и e23-2.json той же сессии после сжатия.
     {sha, sessiya, szhatie, chtenie:[файлы], otvet}. Нет трассы или она с другого SHA — не доказано (None), а не «прошло»."""
     tr_ = []
