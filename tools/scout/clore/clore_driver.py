@@ -288,7 +288,7 @@ def perenos(papka: str, zapisat: bool, say_fn=print) -> int:
         _perepisat(kar, bylo + [s for sid, s in v_karantin if sid not in uzhe])      # сперва карантин: пока чёрный прежний, машины из выбора не выпадают
         _perepisat(txt, kommentarii + prochie + [s for _sid, s in v_chernom])
         if os.path.exists(tsv):
-            os.replace(tsv, os.path.join(arhiv, f'{CA.CHERNYE_FAYLY[1]}.{metka}'))
+            shutil.move(tsv, os.path.join(arhiv, f'{CA.CHERNYE_FAYLY[1]}.{metka}'))   # _k-ubore на другом диске: os.replace падает EXDEV (20.12)
         say_fn(f'записано; прежние файлы — в {arhiv} (*.{metka})')
     return 0
 

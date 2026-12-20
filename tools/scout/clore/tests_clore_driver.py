@@ -923,6 +923,25 @@ posle = (chitat(os.path.join(p, 'chernyj-spisok.txt')), chitat(os.path.join(p, '
 D.perenos(p, True, pechat.append)
 ok('второй запуск ничего не меняет', posle == (chitat(os.path.join(p, 'chernyj-spisok.txt')), chitat(os.path.join(p, 'karantin-spisok.txt')), sorted(os.listdir(arhiv))))
 ok('без ключа режима команда ничего не делает', D.main(['perenos']) == 2)
+# _k-ubore на другом диске (живой перенос 20.12 упал EXDEV на .tsv после записи чёрного): переименование между дисками — ошибка
+koren2 = tempfile.mkdtemp(prefix='cd-')
+p2 = os.path.join(koren2, 'clore')
+os.makedirs(p2)
+pisat(p2, 'chernyj-spisok.txt', *txt)
+pisat(p2, 'chernyj-spisok.tsv', *tsv)
+import errno as _errno
+_rename, _replace = os.rename, os.replace
+def _mezhdu_diskami(a, b, *_a, **_k):
+    if '_k-ubore' in str(b):
+        raise OSError(_errno.EXDEV, 'Invalid cross-device link')
+    return _rename(a, b)
+os.rename = os.replace = _mezhdu_diskami
+try:
+    rc2 = D.perenos(p2, True, pechat.append)
+finally:
+    os.rename, os.replace = _rename, _replace
+ok('_k-ubore на другом диске: перенос доходит до конца, .tsv уехал в архив', rc2 == 0 and not os.path.exists(os.path.join(p2, 'chernyj-spisok.tsv'))
+   and any(f.startswith('chernyj-spisok.tsv.do-perenosa') for f in os.listdir(os.path.join(koren2, '_k-ubore'))) and sorted(D.CA.chernyj_spisok(p2)) == [12, 16, 17, 18, 19])
 D.NASTROJKI = nastrojki_s(chernyj_prichiny={'za_predel': [''], 'po_slovu': ['по слову'], 'povtor': 'повтор: '})
 ok('пустая фраза причины (совпала бы со всем) не принимается — действуют прежние', D.nastrojki()['chernyj_prichiny'] == boevye['chernyj_prichiny'])
 D.NASTROJKI = BOEVYE_NASTROJKI
