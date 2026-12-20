@@ -72,6 +72,12 @@ def test_tablica_e2_imya_i_ekran():
     assert [r['metka'] for r in on['rows']] == ['1', '2', '3', '4']                                                     # кружки на листе — номера листа, как были
 
 
+@pytest.fixture(autouse=True)
+def imya_iz_tablicy_vkl(monkeypatch):
+    """Эти проверки — про имя из строки таблицы (выключатель `imya_iz_tablicy`, сейчас выкл: test_imya_nejroseti.py)."""
+    monkeypatch.setattr(KT, 'imya_iz_tablicy', lambda R=None: True)
+
+
 def _kom(imena):
     st = [{'nomer': i, 'nazvanie': n, 'imya_na_liste': n not in ('', 'Помещение') and not n.startswith('Помещение')} for i, n in enumerate(imena)]
     return {'stroki': st, 'nomera': {'nomera': [{'stroka': i, 'metka': str(i + 1), 'pt': [100.0 * (i + 1), 500.0]} for i in range(len(imena))]}}

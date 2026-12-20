@@ -21,6 +21,12 @@ STROKI = [('Общая комната', 19.4), ('Спальня', 11.7), ('Ку�
 KOMNATY = [('Общая комната', 19.4), ('Спальня', 11.7), ('Кухня', 13.4), ('Балкон', 4.1), ('1.5', 1.5), ('2.7', 2.7), ('Прихожая', 13.0)]
 
 
+@pytest.fixture(autouse=True)
+def imya_iz_tablicy_vkl(monkeypatch):
+    """Эти проверки — про имя из строки таблицы (выключатель `imya_iz_tablicy`, сейчас выкл: test_imya_nejroseti.py)."""
+    monkeypatch.setattr(KT, 'imya_iz_tablicy', lambda R=None: True)
+
+
 def _kom(stroki=STROKI):
     st = [{'nomer': i, 'nazvanie': n, 'imya_na_liste': not n.startswith('Помещение'), 'ploshchad': {'znach': a}} for i, (n, a) in enumerate(stroki)]
     return {'stroki': st, 'nomera': {'nomera': [{'stroka': i, 'metka': str(i + 1), 'pt': [100.0 * (i + 1), 500.0]} for i in range(len(stroki))]}}
