@@ -1256,6 +1256,27 @@ def test_goods_check_fields_only_in_place_and_of_right_kind():
         TB.assert_public(ok, [])
 
 
+GOODS_OK_SAMPLE = {'price': 1000, 'img': 'img/0123456789abcdef.jpg', 'url': 'https://x.example/a', 'shop': 'Магазин',
+                   'swatch': '#aabbcc', 'img_art': 'img/0123456789abcdef-art.jpg', 'img_aspect': 1.5}
+
+
+def test_every_product_key_has_valid_shape():
+    """Каждое поле из PRODUCT_KEYS принимает своё настоящее значение: поле добавили в список, а вид не описали → у всех туров с ним
+    отказ `shop_leak`, тур без мебели и без фото (19.12, img_art/img_aspect у картин и ковров)."""
+    assert set(GOODS_OK_SAMPLE) == TB.PRODUCT_KEYS, 'новое поле товара: добавь образец сюда и вид в _goods_ok'
+    for k, v in GOODS_OK_SAMPLE.items():
+        assert TB._goods_ok(k, v), k
+    sku = dict(GOODS_OK_SAMPLE)
+    TB.assert_public({'variants': [{'decor': [{}, {}, {'sku': sku}]}]}, [], goods=True)
+
+
+@pytest.mark.parametrize('k,v', [('img_art', 'img/0123456789abcdef.jpg'), ('img_art', '//x.ru/a-art.jpg'), ('img_art', 5),
+                                 ('img_aspect', 0), ('img_aspect', -1), ('img_aspect', '1.5'), ('img_aspect', True), ('img_aspect', 1e9)])
+def test_art_fields_bad_shape_is_leak(k, v):
+    with pytest.raises(TB.BundleRefused, match='shop_leak'):
+        TB.assert_public({'variants': [{'decor': [{'sku': {k: v}}]}]}, [], goods=True)
+
+
 def test_uk_money_is_demo_twin_rate_and_markup():
     """Английская цена тура — ровно как английское /demo: курс карточки британского двойника × его наценка (`demo-uk.json`)."""
     m = TB.uk_money()

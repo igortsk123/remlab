@@ -322,6 +322,7 @@ NEVER_KEYS = {'sid', 'mid', 'eid', 'probe_url', 'url_direct', 'img_hd', 'brand',
 # где у данных страницы товар: предмет и декор варианта (лампа на комоде, T-20261112-101), строки лент замен (`sofa_feed` — лента дивана)
 GOODS_AT = re.compile(r'\$\.variants\[\d+\]\.(?:items|decor)\[\d+\]\.sku|\$\.feeds\.[^\[\]]+\[\d+\]|\$\.sofa_feed\[\d+\]')
 IMG_RE = re.compile(r'img/[0-9a-f]{16}\.jpg')
+ART_RE = re.compile(r'img/[0-9a-f]{16}-art\.jpg')
 URL_RE = re.compile(r'https://[^\s"\'<>`\\]{4,2000}')
 UK_PARTNER = os.path.join(HERE, '..', '..', 'data', 'partners', 'demo-uk.json')   # британский двойник /demo: курс и наценка
 SHOP_LINKS = re.compile(r'(https?:|//[a-z0-9.-]+\.[a-z]{2,}|gdeslon|\berid=)', re.I)
@@ -1391,6 +1392,10 @@ def _goods_ok(k: str, v) -> bool:
         return isinstance(v, str) and bool(re.fullmatch(r'#[0-9a-f]{6}', v))
     if k == 'shop':
         return isinstance(v, str) and 0 < len(v) <= 80 and not re.search(r'[<>"`\\]', v)
+    if k == 'img_art':                                # срез поля плитки картины/ковра (`showcase_art`) — `img/<16 hex>-art.jpg`
+        return isinstance(v, str) and bool(ART_RE.fullmatch(v))
+    if k == 'img_aspect':                             # пропорция вырезки (`showcase_aspect`) — число > 0
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 100
     return False
 
 
