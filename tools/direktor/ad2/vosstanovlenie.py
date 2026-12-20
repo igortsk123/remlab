@@ -41,6 +41,7 @@ def sboj(shag, kod, hvost='', now=None):
     """Строка о сбое шага — в файл (база может быть недоступна)."""
     f = rs.put('sboi.jsonl', 'AD2_SBOI')
     os.makedirs(os.path.dirname(f), exist_ok=True)
+    hvost = hvost.encode('utf-8', 'replace').decode()              # `tail -c` режет русскую букву пополам — строка о сбое терялась (20.12)
     z = dict(vremya=(now or datetime.now(timezone.utc)).isoformat(timespec='seconds'), shag=shag, kod=int(kod), hvost=hvost[-300:])
     with open(f, 'a', encoding='utf-8') as fh:
         fh.write(json.dumps(z, ensure_ascii=False) + '\n')

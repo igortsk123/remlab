@@ -10,17 +10,90 @@
   zamorozit  БАЗА --sessiya S     active → draining (store.drain; триггер pause_queued снимает очередь выпусков и операций).
   vozvrat    БАЗА                 → recovery: AD2 выключен; снова включить — только новым instance (триггеры комплекта).
   sostoyanie БАЗА                 режим, epoch, сессия, выпуски по состояниям, операции в пути.
+  sverka     БАЗА --sessiya S --poluchatel БОТ/ЧАТ --papka P   ОДИН ИСПОЛНИТЕЛЬ — первый шаг каждого обхода (ad2-obhod.sh, аудит 16
+             п. 1): база active и сессия — та самая; машина в имени сессии = «Директор:» плана (kto.py); место и пробная запись у базы
+             и папки. Не сошлось — обход не начинается (старая сессия не дописывает базу). Предупреждения (не держат): получатель не
+             тот, что у прошлых выпусков; роли лимитов (roli.tsv) называют другого директора. Базу не меняет.
 """
 import argparse
 import json
 import os
+import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
+
+MESTO_MB = 500          # меньше — обход не начинать: оборванный на середине срез хуже пропущенного (20.12: /mnt/hdd занят на 99 %)
+ROLI = '~/.local/state/limity/roli.tsv'
+
+
+def direktor_roli(path):
+    """Машины с ролью «директор» в счёте лимитов; файла нет — None."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return [x.split('\t')[0] for x in f.read().splitlines() if not x.startswith('#') and '\t' in x
+                    and 'директор' in x.split('\t')[1].split(',')]
+    except OSError:
+        return None
+
+
+def mesto(papka, mb=None):
+    """Причина, почему в папку нельзя писать, или None: свободного меньше предела либо пробная запись не прошла."""
+    mb = mb if mb is not None else int(os.environ.get('AD2_MESTO_MB', MESTO_MB))
+    try:
+        svob = shutil.disk_usage(papka).free >> 20
+        if svob < mb:
+            return f'мало места у {papka}: {svob} МБ < {mb}'
+        with tempfile.TemporaryFile(dir=papka) as f:
+            f.write(b'0' * 65536)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        return f'запись в {papka} не прошла: {e}'
+    return None
+
+
+def sverka(db, sessiya, poluchatel, papka, *, plan=None, roli=None):
+    """→ (препятствия, предупреждения, состояние)."""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import kto as KTO
+    bad = [x for x in (mesto(os.path.dirname(os.path.abspath(db))), mesto(papka)) if x]
+    pred = []
+    try:
+        with s.tx(db) as c:                                          # BEGIN IMMEDIATE: запись возможна; сама ничего не пишет
+            mode, epoch, dejstv = c.execute('SELECT mode,epoch,session FROM project').fetchone()
+            v_puti = c.execute("""SELECT (SELECT count(*) FROM deliveries WHERE state IN ('queued','inflight','unknown')),
+                                  (SELECT count(*) FROM operations WHERE status IN ('inflight','unknown'))""").fetchone()
+            prezhnij = c.execute("""SELECT r.recipient FROM reports r JOIN deliveries d ON d.report=r.id WHERE d.state='confirmed'
+                                    ORDER BY r.rowid DESC LIMIT 1""").fetchone()
+    except Exception as e:  # noqa: BLE001 — база занята, порчена или диск полон: обход не начинать
+        return bad + [f'база не пишется: {e}'], pred, {}
+    if mode != 'active':
+        bad.append(f'режим базы {mode}, не active')
+    if dejstv != sessiya:
+        bad.append(f'действующая сессия — {dejstv}, а обход запустила {sessiya}: старая сессия ничего не пишет')
+    mashina = sessiya.split('-', 1)[0]
+    if mashina in KTO.MASHINY:
+        try:
+            po_planu = KTO.iz_plana(plan or os.path.join(os.environ.get('REMLAB_REPO') or os.path.expanduser('~/igor/remlab'),
+                                                         '.memory_bank', 'plan-zadach.md'))
+            if po_planu != mashina:
+                bad.append(f'директор по плану — {po_planu}, а сессия базы — {sessiya}: передача не закончена (pereklyuchenie.py peredat)')
+            r = direktor_roli(os.path.expanduser(roli or ROLI))
+            if r is not None and r != [po_planu]:
+                pred.append(f'роли лимитов (roli.tsv): директор {",".join(r) or "не назван"}, по плану — {po_planu}')
+        except KTO.NeOpredelen as e:
+            bad.append(f'директор по плану не определён: {e}')
+    else:
+        pred.append(f'в имени сессии {sessiya} нет машины — сверить с планом нечем')
+    if prezhnij and prezhnij[0] != poluchatel:
+        pred.append(f'получатель {poluchatel}, прошлые выпуски — {prezhnij[0]}')
+    return bad, pred, dict(mode=mode, epoch=epoch, sessiya=dejstv, vypuskov_v_puti=v_puti[0], operacij_v_puti=v_puti[1])
 
 
 def sostoyanie(db):
@@ -105,7 +178,7 @@ def vozvrat(db):
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     sub = a.add_subparsers(dest='cmd', required=True)
-    for name in ('proverit', 'aktivirovat', 'peredat', 'zamorozit', 'vozvrat', 'sostoyanie'):
+    for name in ('proverit', 'aktivirovat', 'peredat', 'zamorozit', 'vozvrat', 'sostoyanie', 'sverka'):
         p = sub.add_parser(name)
         p.add_argument('db')
         if name == 'peredat':
@@ -115,11 +188,22 @@ if __name__ == '__main__':
             p.add_argument('--prichina', default='owner', choices=['owner', 'limit', 'silence30'])
         if name in ('proverit', 'aktivirovat'):
             p.add_argument('--stend')
-        if name in ('aktivirovat', 'zamorozit'):
+        if name == 'sverka':
+            p.add_argument('--poluchatel', required=True)
+            p.add_argument('--papka', required=True)
+        if name in ('aktivirovat', 'zamorozit', 'sverka'):
             p.add_argument('--sessiya', required=True)
         if name == 'aktivirovat':
             p.add_argument('--osnovanie', required=True)
     x = a.parse_args()
+    if x.cmd == 'sverka':
+        bad, pred, sost = sverka(x.db, x.sessiya, x.poluchatel, x.papka)
+        for p in pred:
+            print('предупреждение: ' + p, file=sys.stderr)
+        for p in bad:
+            print('ОБХОД НЕ НАЧАТ: ' + p, file=sys.stderr)
+        print(json.dumps(dict(prepyatstviya=bad, preduprezhdeniya=pred, **sost), ensure_ascii=False))
+        sys.exit(1 if bad else 0)
     if x.cmd == 'proverit':
         bad = proverit(x.db, x.stend)
         print('можно переключать' if not bad else 'НЕЛЬЗЯ: ' + '; '.join(bad))
