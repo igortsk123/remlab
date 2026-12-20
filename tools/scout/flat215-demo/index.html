@@ -2173,8 +2173,14 @@ const trWalkTxt=()=>TR_EN()?'walk-through room':'комната проходна
 const trFitTxt=(code,walk,short)=>{ const bed=code!=='living_core_small';
   const t=bed?(TR_EN()?'the bed doesn’t fit':'кровать не помещается'):(TR_EN()?'the sofa doesn’t fit':'диван не помещается');
   return short?t:t[0].toUpperCase()+t.slice(1)+(walk?': '+trWalkTxt():''); };
-// на плане у такой проходной комнаты причина идёт второй строкой (в одну не влезает)
-const trFitWalk=id=>{ const r=trRoom(id); return !!r&&TR_FIT.test(r.furniture_code||'')&&roomOutcome(id)==='no_space'&&trWalk(id); };
+// НА ПЛАНЕ фраза шире комнаты и пропадала молча: делим по последнему слову на две строки, вторая с `data-hvost` — `planTypo` ставит обе или ни одной;
+// у проходной — ещё строка «проходная» (если встаёт)
+const trFitPlan=(id,L)=>{ const r=trRoom(id); if(!r||!TR_FIT.test(r.furniture_code||'')||roomOutcome(id)!=='no_space')return L;
+  const t=outcomeTxt(id,true), i=L.findIndex(l=>l&&l.t===t); if(i<0)return L;
+  const j=t.lastIndexOf(' '), a=L[i].a, tail=(text,attr)=>({t:text,k:L[i].k,a:Object.assign({fill:a.fill},attr)});
+  const add=[Object.assign({},L[i],{t:t.slice(0,j)}), tail(t.slice(j+1),{'data-hvost':'1'})];
+  if(trWalk(id))add.push(tail(TR_EN()?'walk-through':'проходная',{'data-walk':'1'}));
+  L.splice(i,1,...add); return L; };
 // ПРИЧИНЫ ОТКАЗА СВОИМИ СЛОВАМИ — один источник (T-try-taimer-2 ч.2в): и строка плана (`refusalShort`), и подпись комнаты с карточкой (`outcomeTxt`) берут тексты отсюда.
 // [коротко RU, коротко EN, длинно RU, длинно EN]. Исход комнаты у этих кодов один — `no_products` (цвет, кнопки, фильтры на нём), меняется только текст по коду
 const TR_WHY={
@@ -6713,7 +6719,8 @@ function planTypo(svg,LBL,env){
     }
     const z=hit?hit.z:{name:11,rest:11,show:false}, at=hit?hit.p:[o.cx,o.cy];
     const rows=hit?rowsOf(z).slice():[];   // не встала никуда — не кладём поверх двери: остаётся подсказкой комнаты
-    t.forEach((x,i)=>{if(z.turn||!i||must.includes(i))return; const more=rows.concat(i).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
+    t.forEach((x,i)=>{if(z.turn||!i||must.includes(i)||x.hasAttribute('data-hvost'))return; const para=t[i+1]&&t[i+1].hasAttribute('data-hvost')?[i,i+1]:[i];   // вторая половина фразы — только вместе с первой
+      const more=rows.concat(para).sort((u,v)=>u-v), b=box(z,more);   // прочие строки — если тоже встают
       if(hit&&hard(rect(at,b.w,b.h))&&hides(rect(at,b.w,b.h))<=most)rows.splice(0,rows.length,...more);});
     const B=box(z,rows)||{w:0,h:0};
     // МАЛЕНЬКОЕ ПОМЕЩЕНИЕ (владелец TG 8003): подпись с зоной правки закрыла бы комнату — остаётся один ✎, название и площадь — в окне и подсказке
@@ -7048,7 +7055,7 @@ function flatPlan(){
         :aw?(planBezIsh()?null:{t:awaitShort(),k:0.85,a:{fill:'#96601F','data-outcome':'awaiting'}}):pend?{t:pendTxt(),k:0.85,a:{fill:'#5C655E'}}:none?{t:varNoneShort(allVariants()[rv.index]),k:0.85,a:{fill:trNoneFill(roomOutcome(roomIdOf(allVariants()[rv.index]))),'data-refused':'1'}}:go?vidOdin()?null:{t:trIconsOn()?'3D →':'Обустроить →',k:0.9,a:{fill:'#3B76A2','font-weight':'600'}}
         :o==='pending'?{t:pendTxt(),k:0.85,a:{fill:'#5C655E','data-outcome':o}}:o&&TR_NONE.test(o)?((o==='not_furnished'||o==='awaiting')&&planBezIsh()?null:{t:outcomeTxt(br.id,true),k:0.85,a:{fill:trNoneFill(o),'data-outcome':o}}):{t:'скоро',k:0.85,a:{fill:'#9AA098'}});
     }
-    if(br&&trFitWalk(br.id))L.push({t:trWalkTxt(),k:0.75,a:{fill:trNoneFill('no_space'),'data-walk':'1'}});
+    if(br)trFitPlan(br.id,L);   // «диван не помещается» — двумя строками (Z94)
     for(let i=L.length-1;i>0;i--)if(!L[i])L.splice(i,1);   // тур одним экраном: «3D →» у комнат нет — открывает сама комната, общая кнопка под планом
     if(r.outdoor&&!f)L.length=Math.min(L.length,2);   // балкон: имя и площадь, без «не обставляется» — и так видно, что он на улице
     // проба, агент с ключом: карандаш у имени (правка комнаты, T-20261110-36); правленая — «✓ скорректировано» под площадью

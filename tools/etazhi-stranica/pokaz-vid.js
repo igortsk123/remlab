@@ -1080,8 +1080,10 @@
       if (i >= 0 && i === cur && items.length) pomnim[r.id] = predmetyIz(vs[i], true);
       // Z30 Ф7: мебель этой комнаты ещё ставится (страница тура сама пишет «подбирается») — оболочка вместо «предметов нет» пишет «Мебель ставим…»
       var stavim = (i >= 0 && typeof varPending === 'function' && !!varPending(vs[i])) || (typeof roomOutcome === 'function' && roomOutcome(r.id) === 'pending');
+      // Z94: мебель не помещается — оболочка вместо «предметов нет» пишет причину тем же текстом, что страница тура
+      var pochemu = typeof roomOutcome === 'function' && roomOutcome(r.id) === 'no_space' ? outcomeTxt(r.id, false) : '';
       return {id: r.id, kind: r.kind, title_ru: r.titleRu || r.titleEn || r.id, title_en: r.titleEn || r.titleRu || r.id, area_m2: +r.areaM2 || 0,
-        predmety: pomnim[r.id] || (i >= 0 ? predmetyIz(vs[i], false) : []), mebel_zhdem: stavim,
+        predmety: pomnim[r.id] || (i >= 0 ? predmetyIz(vs[i], false) : []), mebel_zhdem: stavim, pochemu: pochemu,
         foto_mozhno: typeof trPhotoOk === 'function' && trPhotoOk(r.id)};   // то же правило, что у страницы 3D (`photo_ok`): размерам не верим — кнопки «Сделать фото» нет
     });
     if (!komnaty.length) komnaty = vs.map(function (v) { var id = roomIdOf(v); return {id: id, title_ru: v.title || id, title_en: v.title || id, area_m2: 0, predmety: predmetyIz(v, false)}; });
