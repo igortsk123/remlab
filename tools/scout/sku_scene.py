@@ -122,6 +122,25 @@ def bez_pereda(skus: list) -> list:
     return out
 
 
+def pered_ne_reshen(skus: list, orient: dict | None = None, over: dict | None = None) -> list:
+    """Модели, чей разворот взят из НЕРЕШЁННОЙ записи `orient.json` (источник не `auto_resolved|human_resolved` и не ручное `human:`):
+    фасад по глубине `cabinet_depth`, `review_pending`, `vlm_pending` — поворот случайный, модель может стоять задом или боком
+    (Z95 п.5, TG 5786: комод — 90 вместо 270, ТВ-тумба — 180 вместо 0, обе задом; правило — `orient_policy.pub_trusted`).
+    Ручная поправка снимает; симметричные (источник `symmetric`: столы, торшеры) и запись без строки источника — не судим. → [(msid, название, источник)] без повторов, в журнал сборки."""
+    import orient_policy as OP
+    orient, over = orient_tables(orient, over)
+    out, seen = [], set()
+    for sk in skus:
+        m = sk.get('msid')
+        o = orient.get(m) or {}
+        if not m or m in seen or m in over or o.get('yaw') is None or not o.get('orient'):
+            continue
+        if not OP.pub_trusted(o, False) and not OP.is_symmetric(o["orient"]):      # у симметричных переда нет — поворот безвреден
+            seen.add(m)
+            out.append((m, sk.get('name') or '', str(o['orient'])))
+    return out
+
+
 def strategy(items: list) -> int:
     """Не-меш стратегия `procedural_plane` (зеркало, картина, ковёр) в предмет — мост рисует их плоскостью на стене только по
     этому полю. У остальных данные не меняются. → сколько отмечено."""
