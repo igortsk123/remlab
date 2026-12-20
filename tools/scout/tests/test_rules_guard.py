@@ -71,7 +71,8 @@ def test_overdue_agrees_with_registry_audit_on_real_registry():
         audit_groups = {p['rule_id'] for p in a['problems'] if 'вышел' in p['why'] and p['rule_id'].startswith('группа ')}
         mine = {x['what'] for x in RG.deadlines(real, d) if x['days_left'] < 0 and x['gid']}
         assert audit_groups == mine, (day, audit_groups, mine)
-    assert any(RG.deadlines(real, datetime.date(2027, 1, 15))), 'на 15.01.2027 у боевого реестра должны быть просроченные группы'
+    if any(r.get('state') == 'trial' for r in real.get('rules', [])):                    # нет пробных правил (все группы решены, 20.12) — сравнивать нечего, пусто = пусто честно; сам счёт проверен на синтетике выше
+        assert any(RG.deadlines(real, datetime.date(2027, 1, 15))), 'на 15.01.2027 у боевого реестра должны быть просроченные группы'
 
 
 def test_switches_new_and_unclassified_count_but_legacy_does_not():

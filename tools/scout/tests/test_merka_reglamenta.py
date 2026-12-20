@@ -230,7 +230,8 @@ def test_row1_counts_same_overdue_as_registry_audit_on_real_registry():
         mine = {x['what'] for x in RG.deadlines(real, d) if x['days_left'] < 0}
         assert r['count'] == len(mine) and audit_groups <= mine, (day, r, audit_groups, mine)
         assert r['status'] == (M.NOT_OK if mine else M.OK)
-    assert by(M.measure(ROOT, j, NOW, datetime.date(2027, 1, 15)))[1]['count'] > 0, 'на 15.01.2027 у боевого реестра есть просроченные'
+    if any(r.get('state') == 'trial' for r in real.get('rules', [])):                    # нет пробных правил (все группы решены, 20.12) — просроченных быть не может
+        assert by(M.measure(ROOT, j, NOW, datetime.date(2027, 1, 15)))[1]['count'] > 0, 'на 15.01.2027 у боевого реестра есть просроченные'
 
 
 def test_row2_new_switch_is_counted_and_off_goal_has_deadline():
