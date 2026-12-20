@@ -61,4 +61,4 @@ def test_ad2_ne_deystvuet_po_zhivomu_puti():
         assert not m, f'{name}: «{m and m[0]}» — службы меняет только директор'
     with open(os.path.join(AD2, 'srez.sh'), encoding='utf-8') as f:
         scp = [s for s in f.read().splitlines() if re.search(r'\bscp\b', s) and not s.lstrip().startswith('#')]
-    assert scp and all('"$HOST:$1" "$D/"' in s for s in scp), scp
+    assert scp and all('"$HOST:$1" "$D/' in s for s in scp), scp          # только чтение: с машины в папку среза (20.12 — с именем)

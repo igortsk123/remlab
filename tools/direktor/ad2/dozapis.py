@@ -6,6 +6,8 @@
   • журнал (D05) — только дописанное после сохранённой позиции; позиция = байты и SHA уже принятого начала файла. Начало файла
     не совпало (журнал переписан, а не дописан) — отказ, ничего не записано. msg → inbox (номер уже есть — повтор, пропуск и счёт),
     tekst → attachments, zakryt → legacy;
+  • второй журнал (D05p, journal-pakardev.jsonl — бот pakardev, 20.12) — так же, со СВОЕЙ позицией (нет — с начала файла); его
+    номера пересекаются с algor, поэтому бот в базе — с суффиксом (import_tekushchee.ZHURNALY); файла в срезе нет — не читается;
   • реестр (D03) — изменился → полная новая версия строк в legacy; новая задача → tasks (legacy) + наблюдение + алиасы; у старой —
     новое наблюдение %, новые TG; суть поменялась — наблюдение title (новая редакция — решение директора, не дозаписи);
     задача пропала из реестра — список, ничего не удаляется;
@@ -26,19 +28,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, expand  # noqa: E402
+from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand  # noqa: E402
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
 
 ISTOCHNIKI = {'D02': FAYLY[2], 'D04': FAYLY[4], 'D06': FAYLY[6], 'D08': FAYLY[8], 'D04p': POKAZANO, 'B-scratch': BLOKNOT}
 
 
-def poziciya(c):
-    """(байты, sha) принятого начала журнала: последнее событие ad2.poziciya, иначе — строки D05 первичного импорта."""
-    r = c.execute("SELECT details FROM history WHERE kind='ad2.poziciya' ORDER BY seq DESC LIMIT 1").fetchone()
+def poziciya(c, istochnik='D05'):
+    """(байты, sha, строк) принятого начала журнала источника: последнее событие ad2.poziciya этого источника (у событий до 20.12 поля
+    istochnik нет — это D05); нет события: у D05 — строки первичного импорта, у второго журнала (D05p) — начало файла."""
+    r = c.execute("""SELECT details FROM history WHERE kind='ad2.poziciya' AND coalesce(json_extract(details, '$.istochnik'), 'D05')=?
+                     ORDER BY seq DESC LIMIT 1""", (istochnik,)).fetchone()
     if r:
         p = json.loads(r[0])
         return p['bajty'], p['sha'], p['strok']
+    if istochnik != 'D05':
+        return 0, s.sha(b''), 0
     b0 = c.execute('SELECT digest FROM imports ORDER BY rowid LIMIT 1').fetchone()[0]
     lines = [x for (x,) in c.execute("SELECT raw FROM legacy WHERE batch=? AND source='D05' ORDER BY line", (b0,))]
     t = ''.join(x + '\n' for x in lines).encode()
@@ -61,6 +67,11 @@ def dozapis(db, vhod):
     src = {FAYLY[n]: s.sha(raw[n]) for n in sorted(raw)}
     if pok is not None:
         src[POKAZANO] = s.sha(pok)
+    zhurnaly = {'D05': raw[5]}                                   # D05 = FAYLY[5], обязателен; второй журнал — если есть в срезе
+    for zs, (imya, _) in ZHURNALY.items():
+        if zs != 'D05' and (vhod / imya).exists():
+            zhurnaly[zs] = (vhod / imya).read_bytes()
+            src[imya] = s.sha(zhurnaly[zs])                       # дописка только во второй журнал — тоже новый срез
     batch = s.sha(s.sha(s.encode(src)) + ':' + s.sha(mem))
     b12 = batch[:12]
     stats = collections.Counter()
@@ -77,41 +88,44 @@ def dozapis(db, vhod):
         def alias(job, ns, value, ref):
             c.execute("INSERT INTO aliases VALUES(?,?,?,?,'candidate') ON CONFLICT DO NOTHING", (job, ns, value, ref))
 
-        # журнал по смещению
-        bajty, sha0, strok0 = poziciya(c)
-        zh = raw[5]
-        s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0, 'журнал переписан, а не дописан — сверить вручную')
-        novye = zh[bajty:].decode().splitlines()
-        if zh[bajty:] and not zh.endswith(b'\n'):
-            novye = novye[:-1]                                     # недописанная последняя строка — в следующий раз
-        prinyato = ''.join(x + '\n' for x in novye).encode()
+        # журналы по смещению — у каждого своя позиция (20.12: algor D05 и pakardev D05p; номера пересекаются — у D05p бот с суффиксом)
         est = {(b, int(m)) for b, m in c.execute('SELECT bot,mid FROM inbox')}
         klyuch = {}
-        for k, line in enumerate(novye, strok0 + 1):
-            ev = json.loads(line)
-            ref = f'D05/{k}@{b12}'
-            keep('D05', k, str(ev.get('id', ev.get('t', '?'))), line)   # каждая строка журнала — дословно, в т.ч. napom (поле ids, без id)
-            stats['events_' + str(ev.get('t'))] += 1
-            if ev.get('t') not in ('msg', 'tekst', 'zakryt') or 'id' not in ev:
-                stats['propushcheno_' + str(ev.get('t'))] += 1          # напоминания и прочее: только legacy (18.12 14:08 упал на napom)
-                continue
-            key = (ev['bot'], ev['id'])
-            if ev['t'] == 'msg':
-                if key in est:
-                    stats['msg_povtor'] += 1
+        for zs, zh in zhurnaly.items():
+            suf = '' if zs == 'D05' else '_' + zs                    # имена счёта D05 — как раньше
+            bajty, sha0, strok0 = poziciya(c, zs)
+            s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0,
+                    f'журнал {ZHURNALY[zs][0]} ({zs}) переписан, а не дописан — сверить вручную')
+            novye = zh[bajty:].decode().splitlines()
+            if zh[bajty:] and not zh.endswith(b'\n'):
+                novye = novye[:-1]                                     # недописанная последняя строка — в следующий раз
+            prinyato = ''.join(x + '\n' for x in novye).encode()
+            for k, line in enumerate(novye, strok0 + 1):
+                ev = json.loads(line)
+                ref = f'{zs}/{k}@{b12}'
+                keep(zs, k, str(ev.get('id', ev.get('t', '?'))), line)   # каждая строка журнала — дословно, в т.ч. napom (поле ids, без id)
+                stats['events_' + str(ev.get('t')) + suf] += 1
+                if ev.get('t') not in ('msg', 'tekst', 'zakryt') or 'id' not in ev:
+                    stats['propushcheno_' + str(ev.get('t')) + suf] += 1   # напоминания и прочее: только legacy (18.12 14:08 упал на napom)
                     continue
-                klyuch[key] = s.receive(c, 'legacy', batch + ':' + ref, ev['bot'], str(ev['chat']), str(ev['id']), 1, ev['tip'], ref, ev['ts'])
-                est.add(key)
-            elif ev['t'] == 'tekst':
-                msg = klyuch.get(key) or (c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (key[0], str(key[1]))).fetchone() or [None])[0]
-                if msg:
-                    c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, msg, 'transcript_fragment', ref, s.sha(line)))
-                else:
-                    stats['tekst_bez_soobshcheniya'] += 1
-        for k, v in rz.privyazat_zakrytiya(c, batch).items():           # закрытия этого среза → routing (18.12: привязка старых записей)
+                key = (bot_zhurnala(zs, ev['bot']), ev['id'])
+                if ev['t'] == 'msg':
+                    if key in est:
+                        stats['msg_povtor' + suf] += 1
+                        continue
+                    klyuch[key] = s.receive(c, 'legacy', batch + ':' + ref, key[0], str(ev['chat']), str(ev['id']), 1, ev['tip'], ref, ev['ts'])
+                    est.add(key)
+                elif ev['t'] == 'tekst':
+                    msg = klyuch.get(key) or (c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (key[0], str(key[1]))).fetchone() or [None])[0]
+                    if msg:
+                        c.execute('INSERT INTO attachments(id,msg,kind,ref,digest) VALUES(?,?,?,?,?)', (ref, msg, 'transcript_fragment', ref, s.sha(line)))
+                    else:
+                        stats['tekst_bez_soobshcheniya' + suf] += 1
+            s.audit(c, 'ad2.poziciya', batch, istochnik=zs, bajty=bajty + len(prinyato), sha=s.sha(zh[:bajty + len(prinyato)]),
+                    strok=strok0 + len(novye))
+        for k, v in rz.privyazat_zakrytiya(c, batch).items():           # закрытия этого среза (обоих журналов) → routing (18.12)
             if v:
                 stats['routing_' + k] += v
-        s.audit(c, 'ad2.poziciya', batch, bajty=bajty + len(prinyato), sha=s.sha(zh[:bajty + len(prinyato)]), strok=strok0 + len(novye))
 
         # реестр
         t03 = raw[3].decode()
@@ -187,10 +201,13 @@ def proverit(db, vhod):
         if line.strip() and not line.startswith('#'):
             f = line.split('\t')
             reestr[f[0]] = (f[3], expand(f[5]))
-    zh = (vhod / FAYLY[5]).read_text(encoding='utf-8')
-    stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]   # недописанная строка — как у дозаписи
-    ev = [json.loads(x) for x in stroki]
-    msg = {(e['bot'], str(e['id'])) for e in ev if e['t'] == 'msg'}
+    msg = set()
+    for zs, (imya, _) in ZHURNALY.items():                         # оба журнала: бот второго — с суффиксом, как в базе
+        if not (vhod / imya).exists():
+            continue
+        zh = (vhod / imya).read_text(encoding='utf-8')
+        stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]   # недописанная строка — как у дозаписи
+        msg |= {(bot_zhurnala(zs, e['bot']), str(e['id'])) for e in map(json.loads, stroki) if e['t'] == 'msg'}
     with s.tx(db, True) as c:
         b3 = posl_batch(c, 'D03')
         z = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D03' AND ref GLOB 'Z[0-9]*'", (b3,))}

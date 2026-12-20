@@ -189,8 +189,9 @@ def sobrat(db, now, *, koren=None, okna=None, token=None, clore=None):
                 c.execute("""INSERT INTO workers VALUES(?,?,?,?,'unknown') ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,
                              status='unknown'""", (f'{imya}/{w}', imya, w, t_now))
             c.execute("UPDATE workers SET status='offline' WHERE node=? AND last_seen<>?", (imya, t_now))
-        msg, otkr = c.execute("""SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM legacy l WHERE l.batch=? AND l.source='D05' AND
-                                 l.raw LIKE '%\"zakryt\"%' AND l.ref=i.mid)) FROM inbox i""", (batch,)).fetchone()
+        from import_tekushchee import zakryt_sql                 # закрытие — того же журнала (D05 algor / D05p pakardev, 20.12)
+        msg, otkr = c.execute(f"""SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM legacy l WHERE l.batch=? AND {zakryt_sql()}))
+                                 FROM inbox i""", (batch,)).fetchone()
         facts = dict(
             inbox=f'журнал: сообщений {msg}, без закрытия {otkr}',
             plan=f'реестр: задач {len(rows)}, ход найден {nashel}, нет hod.txt {net}',

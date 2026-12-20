@@ -8,6 +8,7 @@
     python3 tools/direktor/kto.py              машина директора (common)
     python3 tools/direktor/kto.py --okno       окно tmux ведущего remlab на ней (common:tg-remlab)
     python3 tools/direktor/kto.py --ssh        адрес ssh с pakardev (пусто — сама pakardev)
+    python3 tools/direktor/kto.py --ssh-mashiny algor   адрес ssh названной машины (план не читается)
     --plan ФАЙЛ                                другой файл плана (проверки)
 """
 from __future__ import annotations
@@ -69,8 +70,12 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group()
     g.add_argument('--okno', action='store_true')
     g.add_argument('--ssh', action='store_true')
+    g.add_argument('--ssh-mashiny', choices=sorted(MASHINY), help='адрес ssh названной машины (не директора), пусто — pakardev')
     ap.add_argument('--plan', default=PLAN)
     a = ap.parse_args(argv)
+    if a.ssh_mashiny:                                   # srez.sh AD2: журнал бота algor — с algor, где бы ни был директор (20.12)
+        print(MASHINY[a.ssh_mashiny].ssh or '')
+        return 0
     try:
         imya = iz_plana(a.plan)
     except NeOpredelen as e:

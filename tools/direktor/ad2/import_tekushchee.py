@@ -39,6 +39,23 @@ ZAMETKI = r'^- 2026-12-(10 21:13|11 17:12|15 01:51) '    # три открыты
 # Дело закрыто, только если назначение проверено по факту (MIGRATION п. 4; E22 «сохранены либо имеют проверенные назначения»).
 # 18.12 ночной свод убрал их из блокнота: (а) и (б) → glavnye-zadachi.txt (строка «из блокнота памяти»), (в) → файл в git.
 DELA = (('10 21:13', 'glavnye', '5096'), ('11 17:12', 'glavnye', 'OOMScore'), ('15 01:51', 'git', '.memory_bank/plans/pokaz-try-01.md'))
+# ЖУРНАЛЫ ВЛАДЕЛЬЦА (20.12, директор переехал на pakardev): D05 — журнал бота algor (история, бот работает всегда; srez.sh берёт его
+# с algor по ssh, где бы ни был директор), D05p — журнал бота pakardev (необязательный; первичный импорт его не берёт — дозапись
+# читает его со своей позиции, нет позиции — с начала файла). Оба пишутся как бот «tg-remlab», номера сообщений пересекаются — у D05p к боту
+# добавляется суффикс: в базе это другой бот, (бот, номер) не сталкиваются. Источник → (файл среза, суффикс бота).
+ZHURNALY = {'D05': ('journal.jsonl', ''), 'D05p': ('journal-pakardev.jsonl', '@pakardev')}
+
+
+def bot_zhurnala(source: str, bot: str) -> str:
+    return bot + ZHURNALY[source][1]
+
+
+def zakryt_sql(l: str = 'l', i: str = 'i') -> str:
+    """SQL-условие «строка legacy {l} — закрытие сообщения inbox {i}»: тот же номер и бот того же журнала (суффикс источника)."""
+    def bot(suf):
+        return f"{i}.bot LIKE '%{suf}'" if suf else f"instr({i}.bot, '@') = 0"
+    po = ' OR '.join(f"({l}.source='{src}' AND {bot(suf)})" for src, (_, suf) in ZHURNALY.items())
+    return f"({po}) AND {l}.raw LIKE '%\"zakryt\"%' AND {l}.ref={i}.mid"
 
 
 def dela_bloknota(bloknot, glavnye, repo=None):

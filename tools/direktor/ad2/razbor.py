@@ -65,11 +65,13 @@ def privyazat_zakrytiya(c, batch=None):
     batch — только закрытия этого среза (дозапись); None — все (разовая привязка старых записей). Решение уже есть и такое же — пропуск;
     другое — не переписывается (routing комплекта неизменяем), счёт «perekryto». → счётчики."""
     import json
-    q = "SELECT raw, ref, line FROM legacy WHERE source='D05' AND raw LIKE '%\"zakryt\"%'" + (' AND batch=?' if batch else '') + ' ORDER BY rowid'
+    from import_tekushchee import ZHURNALY, bot_zhurnala
+    q = (f"SELECT raw, ref, line, source FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"zakryt\"%'"
+         + (' AND batch=?' if batch else '') + ' ORDER BY rowid')
     posl = {}
-    for raw, ref, line in c.execute(q, (batch,) if batch else ()):
+    for raw, ref, line, src in c.execute(q, (*ZHURNALY, batch) if batch else tuple(ZHURNALY)):
         e = json.loads(raw)
-        posl[(e['bot'], str(e['id']))] = (e.get('adres') or '', f'D05/{line}')
+        posl[(bot_zhurnala(src, e['bot']), str(e['id']))] = (e.get('adres') or '', f'{src}/{line}')   # журнал pakardev — свой бот (20.12)
     sch = dict(privyazano=0, uzhe=0, perekryto=0, net_soobshcheniya=0, task=0, reply=0, clarify=0)
     for (bot, mid), (adres, ref) in posl.items():
         m = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (bot, mid)).fetchone()
@@ -90,8 +92,9 @@ def privyazat_zakrytiya(c, batch=None):
 
 def nerazobrano(c):
     """→ [(msg_id, бот, номер, старое «закрыто» есть?)] слов без решения."""
+    from import_tekushchee import zakryt_sql
     return [(i, b, int(m), bool(z)) for i, b, m, z in c.execute(
-        """SELECT i.id,i.bot,i.mid,EXISTS(SELECT 1 FROM legacy l WHERE l.source='D05' AND l.ref=i.mid AND l.raw LIKE '%"zakryt"%')
+        f"""SELECT i.id,i.bot,i.mid,EXISTS(SELECT 1 FROM legacy l WHERE {zakryt_sql()})
            FROM inbox i WHERE NOT EXISTS(SELECT 1 FROM routing r WHERE r.msg=i.id AND r.disposition<>'clarify')
            ORDER BY CAST(i.mid AS INTEGER)""")]                     # clarify — открыто (kit 04 §5)
 
