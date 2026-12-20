@@ -21,8 +21,8 @@ OKNA = {'algor': [], 'pakardev': ['рабочий p1']}
 at = lambda hhmm: datetime.fromisoformat(f'2026-12-18T{hhmm}:00+00:00').astimezone(timezone.utc)  # noqa: E731
 
 
-def aktivnaya(tmp_path):
-    db, dom = mir(tmp_path)
+def aktivnaya(tmp_path, **kw):
+    db, dom = mir(tmp_path, **kw)
     akt = tmp_path / 'akt.sqlite'
     rep.bekap(db, akt)
     with s.tx(akt) as c:

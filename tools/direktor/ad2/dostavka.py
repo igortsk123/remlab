@@ -14,6 +14,7 @@
         ФАЙЛ — вывод `transport.py sobrat` с машины директора, если сессия не на этой машине.
     dostavka.py popravka   БАЗА ВЫПУСК --poluchatel БОТ/ЧАТ [--transport ФАЙЛ]
         прежняя квитанция с неверным номером: строка доставки остаётся, верный номер — отдельным событием ad2.popravka_kvitancii.
+    dostavka.py plan-zapisan БАЗА ВЫПУСК ФАЙЛ_ПЛАНА КУДА — полный план того же снимка в файл кнопки /plan (свой канал, не уведомление).
     dostavka.py ne-doshlo  БАЗА ВЫПУСК --osnovanie «…» — ответа транспорта так и нет: закрыть НЕподтверждённым (failed), завершения пойдут снова.
     dostavka.py poteryan   БАЗА ВЫПУСК     — отправка была, ответа нет (unknown): новый выпуск не создаётся до квитанции.
     dostavka.py plan       БАЗА            — /plan = текст последнего ПОДТВЕРЖДЁННОГО выпуска (dispatcher.plan).
@@ -32,6 +33,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
+import bulletin  # noqa: E402
 import d_repeticiya as rep  # noqa: E402
 import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
@@ -72,8 +74,13 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
     with s.tx(db) as c:
         token(c, sessiya)
         tekst = '\n'.join(sv.kratkaya_iz_bazy(c, now, list(voprosy)))   # владельцу: 5–8 строк (правило 18.12 07:05)
-        polnyj = '\n'.join(sv.sobrat(c, now, md=True))                                             # полное — в /plan
-        rid = d.release(c, t, now, freeze=rep.freezer(tekst, now))
+        # полное — в /plan: тот же снимок, свой состав и своё подтверждение (plan-zapisan); чтение /plan — не уведомление
+        snimok = s.sha(s.encode([slot, nab.posl_batch(c, 'D03')]))[:8]
+        polnyj = '\n'.join(sv.sobrat(c, now, md=True) + [sv.esc(f'снимок {now.astimezone(sv.LONDON):%d.%m %H:%M} · {snimok}', True)]) + '\n'
+        sostav = dict(snimok=snimok, gotovye=sorted(sv.gotovye_v_tekste(tekst)), plan_sha=s.sha(polnyj), plan_gotovye=sorted(sv.gotovye_v_tekste(polnyj)))
+        if not bulletin.P['resume'] <= f'{now.astimezone(sv.LONDON):%H:%M}' < bulletin.P['quiet_from']:
+            return dict(vypusk=None, pochemu=f"тихие часы с {bulletin.P['quiet_from']} (P-073): обычной сводки нет, аварию директор пишет сам", proshlyj=proshlyj)
+        rid = d.release(c, t, now, freeze=rep.freezer(tekst, now, gotovye=set(sostav['gotovye']), dop=sostav))
         if not rid:
             zhdet = c.execute("""SELECT x.state,r.id FROM deliveries x JOIN reports r ON r.id=x.report WHERE r.recipient=?
                                  AND x.state IN ('queued','inflight','unknown')""", (d.TARGET,)).fetchone()
@@ -84,7 +91,7 @@ def vydat(db, sessiya, now, papka, *, okna=None, koren=None, voprosy=(), zapisi=
         fayl = Path(papka) / (slot.replace(':', '') + '.md')
         fayl.write_text(tekst + '\n', encoding='utf-8')
         fayl_plan = Path(papka) / (slot.replace(':', '') + '-plan.md')
-        fayl_plan.write_text(polnyj + '\n', encoding='utf-8')
+        fayl_plan.write_text(polnyj, encoding='utf-8')
         s.check(d.claim_report(c, t, rid, now), 'выпуск просрочен')
     return dict(vypusk=rid, fayl=str(fayl), strok=len(tekst.splitlines()), fayl_plan=str(fayl_plan), proshlyj=proshlyj)
 
@@ -181,6 +188,22 @@ def tr_nomer(c, rid, receipt):
     return json.loads(p[0])['fakt'] if p else (json.loads(receipt)[1] if receipt else None)
 
 
+def plan_zapisan(db, rid, iz, kuda):
+    """Полный план выпуска — в файл кнопки /plan: только тот, чей отпечаток в снимке. Событие своего канала; уведомлением не считается."""
+    data = Path(iz).read_bytes()
+    with s.tx(db, True) as c:
+        r = c.execute('SELECT snapshot FROM reports WHERE id=?', (rid,)).fetchone()
+        s.check(r, 'нет такого выпуска')
+        sn = json.loads(r[0])[2]
+    s.check(sn.get('plan_sha') == s.sha(data.decode()), 'файл плана не от этого выпуска')
+    vrem = Path(str(kuda) + '.novyj')
+    vrem.write_bytes(data)
+    os.replace(vrem, kuda)
+    with s.tx(db) as c:
+        s.audit(c, 'ad2.plan_zapisan', rid, snimok=sn['snimok'], sha=sn['plan_sha'], put=str(kuda))
+    return dict(snimok=sn['snimok'], put=str(kuda))
+
+
 def ne_doshlo(db, rid, osnovanie):
     s.check(osnovanie.strip(), 'нужно основание')
     with s.tx(db) as c:
@@ -208,6 +231,7 @@ def main(argv=None):
     po = sub.add_parser('popravka'); po.add_argument('db'); po.add_argument('rid')
     for q in (k, po):
         q.add_argument('--poluchatel', required=True); q.add_argument('--transport', help='вывод transport.py sobrat с машины директора')
+    z = sub.add_parser('plan-zapisan'); z.add_argument('db'); z.add_argument('rid'); z.add_argument('fayl_plan'); z.add_argument('kuda')
     n = sub.add_parser('ne-doshlo'); n.add_argument('db'); n.add_argument('rid'); n.add_argument('--osnovanie', required=True)
     p = sub.add_parser('poteryan'); p.add_argument('db'); p.add_argument('rid')
     pl = sub.add_parser('plan'); pl.add_argument('db')
@@ -233,6 +257,8 @@ def main(argv=None):
     elif x.cmd == 'popravka':
         poluchatel(x.poluchatel)
         print(json.dumps(popravka(x.db, x.rid, tr.iz_fajla(x.transport) if x.transport else None), ensure_ascii=False))
+    elif x.cmd == 'plan-zapisan':
+        print(json.dumps(plan_zapisan(x.db, x.rid, x.fayl_plan, x.kuda), ensure_ascii=False))
     elif x.cmd == 'ne-doshlo':
         ne_doshlo(x.db, x.rid, x.osnovanie)
     elif x.cmd == 'poteryan':

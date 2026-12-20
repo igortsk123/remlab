@@ -107,9 +107,32 @@ def kratko(sut):
     return sut if len(sut) <= SUT_ZNAKOV else sut[:sut.rfind(' ', 0, SUT_ZNAKOV - 1)].rstrip(' ,;:—') + ' …'
 
 
-def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=()):
+GOTOVYH_STROK = 3       # завершения с сутью; остальные — номерами одной строкой, чтобы ни одно не пропало в «ещё N»
+ESHCHE_GOTOVY = '✅ ещё готовы: '
+
+
+def gotovye_v_tekste(tekst):
+    """Номера задач, чьё завершение названо в тексте сводки: «✅ 53. …» и «✅ ещё готовы: 39, 40» → {'Z53', 'Z39', 'Z40'}."""
+    out = set()
+    for x in tekst.replace('\\', '').splitlines():
+        m = re.match(r'✅ (\d+[а-я]?)\. ', x)
+        nom = [m[1]] if m else re.findall(r'\d+[а-я]?', x) if x.startswith(ESHCHE_GOTOVY) else []
+        out |= {'Z' + n for n in nom}
+    return out
+
+
+def soobshcheny(c):
+    """Завершения, о которых владелец уже знает: список показанных (D04p) и тексты ПОДТВЕРЖДЁННЫХ выпусков (аудит 16 п. 6: 20.12 из 78
+    готовых 28 ни разу не были названы в сводке — терялись в «ещё N» и в неотправленных выпусках)."""
+    out = {r for (r,) in c.execute("SELECT ref FROM legacy WHERE batch=? AND source='D04p'", (posl_batch(c, 'D04p'),))}
+    for (x,) in c.execute("SELECT r.text FROM reports r JOIN deliveries d ON d.report=r.id WHERE d.state='confirmed'"):
+        out |= gotovye_v_tekste(x)
+    return out
+
+
+def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, dop=(), soobshch=None):
     """Короткая сводка (чистая функция). zz — задачи реестра [{id,sut,pr,kto}] (% только отсюда); prezhde — % реестра прошлого обхода
-    {Z: %} (None — прошлого нет); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
+    {Z: %} (None — прошлого нет); soobshch — завершения, уже названные владельцу (None — считать по prezhde); stoit — {Z: часов без хода > SVEZHO_CH}; voprosy — готовые строки ❓ директора (в конце, как есть).
     Порядок: сначала ИЗМЕНИВШЕЕСЯ за обход — ✅ ставшие 100 %, ⏳ «было → стало %» (больший сдвиг выше), 🆕 новые; затем ❗ застрявшие
     (дольше — выше). Шапка + строки + ❓ ≤ maks; не влезло — «ещё N — в /plan». Меньше minimum — добор открытыми по порядку реестра.
     18.12 07:05 (директор): 5–8 строк, % у каждой, ✅ только 100, ❓ в конце, полное — в /plan."""
@@ -122,14 +145,20 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, do
     if prezhde is not None:
         for z in zz:
             was = prezhde.get(z['id'])
+            if z['pr'] == 100:                                                     # ✅ — ниже: по тому, сообщено ли, а не по прошлому обходу
+                continue
             if was is None:
                 izm.append((2, 0, z['id'], f"🆕 {nom(z)}. {kratko(z['sut'])} — {z['pr']} %"))
-            elif z['pr'] == 100 and was < 100:
-                izm.append((0, 0, z['id'], f"✅ {nom(z)}. {kratko(z['sut'])} — 100 %"))
             elif z['pr'] != was:
                 izm.append((1, -abs(z['pr'] - was), z['id'], f"⏳ {nom(z)}. {kratko(z['sut'])} — {was} → {z['pr']} %"))
+    stali = {z['id'] for z in zz if prezhde and z['pr'] == 100 and prezhde.get(z['id'], 0) < 100}   # в т. ч. переоткрытые и снова готовые
+    gotovy = [z for z in zz if z['pr'] == 100 and (z['id'] in stali or (soobshch is not None and z['id'] not in soobshch))]
+    gotovy.sort(key=lambda z: z['id'] not in stali)                               # свежие — с сутью, прежние несообщённые — номерами
     izm.sort()
-    pokazany = {x[2] for x in izm}
+    izm = [(0, 0, z['id'], f"✅ {nom(z)}. {kratko(z['sut'])} — 100 %") for z in gotovy[:GOTOVYH_STROK]] + izm
+    if len(gotovy) > GOTOVYH_STROK:
+        izm.insert(GOTOVYH_STROK, (0, 1, '', ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy[GOTOVYH_STROK:])))
+    pokazany = {x[2] for x in izm} | {z['id'] for z in gotovy}
     zhdut = []
     for zid, ch in sorted(stoit.items(), key=lambda x: -x[1]):
         z = po.get(zid)
@@ -146,6 +175,8 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, do
     stroki = [x[3] for x in izm] + zastr
     if not izm and prezhde is not None:
         stroki = ['за обход без изменений'] + stroki
+    if len(gotovy) > 1 and len(stroki) > mesto and mesto - 1 < min(len(gotovy), GOTOVYH_STROK + 1):   # тесно (много ❗/❓) — все готовые одной строкой
+        stroki = [ESHCHE_GOTOVY + ', '.join(nom(z) for z in gotovy)] + [x for x in stroki if not x.startswith('✅')]
     if len(stroki) > mesto:
         stroki = stroki[:max(0, mesto - 1)] + [f'… ещё {len(stroki) - max(0, mesto - 1)} — в /plan']
     for z in zz:                                                                  # добор до minimum
@@ -158,13 +189,16 @@ def kratkaya(zz, prezhde, stoit, now, voprosy=(), maks=MAKS_STROK, minimum=5, do
 
 
 def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
-    """voprosy — готовые строки ❓ директора."""
-    """Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
+    """voprosy — готовые строки ❓ директора. Короткая сводка из базы: реестр — последняя версия; прошлый обход — % из предыдущего цикла; застрявшие — ход > SVEZHO_CH."""
     _, rows = zadachi(c)
     zz = [dict(id=z, razdel=f[1], sut=f[2], pr=int(f[3]), kto=f[4], gde=f[6]) for z, f, _ in rows]
     cikly = c.execute('SELECT snapshot,slot_utc FROM cycles ORDER BY slot_utc DESC LIMIT 2').fetchall()
     prezhde = None
-    if len(cikly) == 2:
+    for (rid,) in c.execute("""SELECT d.report FROM deliveries d JOIN history h ON h.subject=d.report AND h.kind='delivered'
+                               WHERE d.state='confirmed' ORDER BY h.seq DESC LIMIT 1""").fetchall():   # «было» — из последней ДОШЕДШЕЙ сводки
+        p = c.execute('SELECT snapshot FROM cycles WHERE slot_utc=?', (rid.split('/')[1],)).fetchone()
+        prezhde = json.loads(p[0]).get('reestr') if p else None
+    if prezhde is None and len(cikly) == 2:
         prezhde = json.loads(cikly[1][0]).get('reestr')
     if prezhde is None and len(cikly) == 2:                        # прошлый цикл старый (до 2e703a7e8, без % реестра) —
         b_now = posl_batch(c, 'D03')                                # «прежде» = предыдущая версия реестра (18.12: первый живой
@@ -184,9 +218,9 @@ def kratkaya_iz_bazy(c, now, voprosy=(), md=True):
     try:                                                           # AD2-5: сводка не падает из-за строк пп. 1–5
         import vosstanovlenie
         dop = vosstanovlenie.stroki_svodki(c, cikly[0][1]) if cikly else []
-    except Exception:  # noqa: BLE001
-        dop = []
-    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop)
+    except Exception as e:  # noqa: BLE001
+        dop = [f'❗ AD2: строки сбоев не собраны ({type(e).__name__})']      # молчать нельзя: так 20.12 потерялся NameError
+    t = kratkaya(zz, prezhde, stoit, now, voprosy, dop=dop, soobshch=soobshcheny(c))
     return [esc(x, md) if not (x.startswith('*') and x.endswith('*')) else ('*' + esc(x[1:-1], md) + '*' if md else x) for x in t]
 
 

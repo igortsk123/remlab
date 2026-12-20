@@ -10,6 +10,9 @@ PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
   exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}
 fi
+if [ "${1:-}" = plan ]; then   # ad2-obhod.sh plan <база> <выпуск> <fayl_plan> <файл кнопки /plan>
+  exec "$PY" -B "$AD2/dostavka.py" plan-zapisan "$2" "$3" "$4" "$5"
+fi
 BAZA="$1"; PAPKA="$2"; SESSIYA="$3"; POLUCHATEL="$4"; shift 4
 E="$PAPKA/ad2-5"; mkdir -p "$E"
 sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводке следующего выпуска (vosstanovlenie.stroki_svodki)
