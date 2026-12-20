@@ -1233,22 +1233,31 @@ def build(trial_id: str, result: dict, sets: list | None = None, solver=run_solv
         drop_gone(sets)
     band, bflags = band_for(ad['candidates'][0]['area_m2'])
     flags = list(ad['flags']) + bflags
-    i_band = [b for b, _ in BANDS].index(band)
+    start = [b for b, _ in BANDS].index(band)
     picked, groups, cands, chosen_sets = [], [], [], {}
-    while i_band >= 0:
-        band = BANDS[i_band][0]
-        picked = pick(sets, band)
-        if picked:
+    # сперва по всем полосам ищем ядро под ВСЕ формы дивана; нигде не нашлось — берём формы, что встают: угловой диван, не влезающий
+    # в комнату, не повод оставить её пустой (T-20261220, Hqr0D3hd 360×300: прямой вставал, а гостиная получала `living_core_small`)
+    for every_shape in (True, False):
+        for i_band in range(start, -1, -1):
+            band = BANDS[i_band][0]
+            picked = pick(sets, band)
+            if not picked:
+                continue
             chosen_sets = {i: usable_set(sets[i - 1], mesh_ok, picker) for i in picked}
             groups = shape_groups([chosen_sets[i] for i in picked], band)
             for g in groups:                                     # номер набора в банке — для отчёта
                 g['styles'] = [(st, next(i for i in picked if chosen_sets[i] is st)) for st, _ in g['styles']]
-            # ядро годно, если обязательная группа влезает реальными товарами КАЖДОЙ геометрии
-            cands = [c for c in ad['candidates'] if all(TR.group_fits(c['w'], c['d'], g['need']) for g in groups)]
+            if not every_shape:
+                groups = next((ok for c in ad['candidates']
+                               if (ok := [g for g in groups if TR.group_fits(c['w'], c['d'], g['need'])])), [])
+                picked = [i for i in picked if any(i == n for g in groups for _, n in g['styles'])]
+            # ядро годно, если обязательная группа влезает реальными товарами КАЖДОЙ взятой геометрии
+            cands = [c for c in ad['candidates'] if groups and all(TR.group_fits(c['w'], c['d'], g['need']) for g in groups)]
             if cands:
                 break
-        i_band -= 1
-        flags.append('band_lowered')
+        if cands:
+            flags += ['band_lowered'] * (start - i_band) + ([] if every_shape else ['sofa_shape_dropped'])
+            break
     tokens = shop_tokens([sets[i - 1] for i in picked]) if picked else []
     if not cands:
         scene.update(status='no_products', refusal={'code': 'living_core_small',

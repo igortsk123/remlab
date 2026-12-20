@@ -137,6 +137,37 @@ def test_target_room_without_old_furniture_is_honest_refusal_not_spinner():
     assert [v['items'] for v in new['variants'] if v['room_id'] == 'bedroom-3'] == [[]]
 
 
+def test_tour_without_selection_waits_for_confirm_not_refusal():
+    """T-20261220: тур пути Этажей, где мебель не подбирали, после перевыпуска ждёт «Подтвердить планировку», а не показывает отказ
+    подбора; прежние `reissue_no_source` таких туров снимаются."""
+    flat = flat_with_bedrooms()
+    flat['flags'] = list(flat.get('flags') or []) + ['etazhi_reader']
+    walls = TB.build(JOB, flat, None, ctx=CTX, walls_only=True)
+    broken = copy.deepcopy(walls)                            # так портил прежний перевыпуск: комнаты — отказ, варианты — failed
+    for r in broken['apartment_rooms']:
+        if r['kind'] in TB.TARGET_KINDS:
+            r.update(TB._outcome('refused', RI.NO_SOURCE))
+    broken['variants'] = [TB._empty_variant(r['id'], broken['rooms_geo'][r['id']], 'failed', {'code': RI.NO_SOURCE})
+                          for r in broken['apartment_rooms'] if r['kind'] in TB.TARGET_KINDS]
+    broken['trial']['furniture'] = 'failed'
+    pending = TB.build(JOB, flat, None, ctx=CTX)              # старая версия «подбирается»: раньше из неё и получался отказ
+    for old in (walls, broken, pending):
+        new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
+        goal = [r for r in new['apartment_rooms'] if r['kind'] in TB.TARGET_KINDS]
+        assert goal and {(r['furniture_state'], r['furniture_code']) for r in goal} == {('awaiting_confirm', None)}
+        assert rep['no_source'] == [] and new['trial']['furniture'] == 'awaiting_confirm'
+        assert new['trial']['furniture_outcome']['state'] == 'awaiting_confirm' and new['trial']['complete'] is True
+        assert not [v for v in new['variants'] if v['furniture_state'] == 'failed']
+
+
+def test_furniture_summary_follows_carried_rooms():
+    """Сводка мебели тура — по комнатам после переноса, не та, что сборщик посчитал до него."""
+    flat, old = old_tour()
+    new, _ = RI.reissue(JOB, flat, old, ctx=CTX)
+    assert new['trial']['furniture_outcome'] == TB.furniture_summary(new['apartment_rooms'])
+    assert new['trial']['furniture_outcome']['state'] == 'ready'
+
+
 def test_living_picked_from_other_room_keeps_its_furniture_and_outcome():
     """Гостиная с подписью, но вида `other` (разбор не узнал вид) — сборщик берёт её гостиной. Её мебель или отказ переносятся, как у
     любой цели; раньше комнату пропускали по виду — сборщик оставлял «подбирается», `complete` становился False (T-20261110-10)."""

@@ -867,6 +867,16 @@ def test_pending_written_before_solver_and_no_products_when_nothing_fits(tmp_pat
     assert s['outcome']['code'] == 'living_core_small' and 'band_lowered' in s.get('flags', []) or s['refusal']['code'] == 'living_core_small'
 
 
+def test_corner_sofa_that_does_not_fit_does_not_empty_the_room(tmp_path, monkeypatch):
+    """T-20261220: угловой диван не влезает в ядро, прямой влезает — комнату обставляем прямыми, не отказ `living_core_small`."""
+    monkeypatch.setattr(TD, 'TRIAL_ROOT', str(tmp_path))
+    no_hard(monkeypatch)
+    sts = bank() + [style('джапанди', it(4, 260, 300, 'Диван угловой'), extra={'столик': it(14, 90, 90)})]
+    s = TD.build('c1', plan(), sets=sts, solver=fake_solver(), pick=lambda sets, band: [1, 2, 3] if band == '17-20' else [])
+    assert s['status'] != 'no_products' and [v['style'] for v in s['variants'] if v['items']] == ['сканди', 'лофт']
+    assert 'sofa_shape_dropped' in s['flags'] and 'band_lowered' not in s['flags']
+
+
 def test_all_styles_rejected_is_no_products(tmp_path, monkeypatch):
     """Расстановка есть, но все стили сняты проверкой — комната пустая, исход `no_products`, не «частично»."""
     monkeypatch.setattr(TD, 'TRIAL_ROOT', str(tmp_path))
