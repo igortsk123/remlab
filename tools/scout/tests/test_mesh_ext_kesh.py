@@ -1,6 +1,7 @@
 """Файловый кэш габаритов мешей декора (`flat215_demo._mesh_extents`, T-20261219-tur-za-11-min): тёплый замер = холодный байт в байт,
-ключ меняется с поворотом и файлом модели, неудачный расчёт в файл не пишется, `MESH_EXT_CACHE=''` — без файла. Модель — настоящий GLB
-(коробка trimesh) в галерее временной домашней папки."""
+ключ меняется с поворотом и файлом модели — и при подмене файла с тем же размером и временем (отпечаток содержимого), битая запись в файле —
+промах, файл не растёт без конца (у модели одна запись, старая версия расчёта уходит, предел числа записей), неудачный расчёт в файл не
+пишется, `MESH_EXT_CACHE=''` — без файла. Модель — настоящий GLB (коробка trimesh) в галерее временной домашней папки."""
 import json
 import os
 import sys
@@ -85,3 +86,90 @@ def test_pustoj_put_bez_fajla(home, monkeypatch):
     _gallery(home)
     assert FD._mesh_extents('S1')
     assert not any(p.name.endswith('.json') and 'kesh' in p.name for p in home.rglob('*'))
+
+
+def _zapisi():
+    with open(os.environ['MESH_EXT_CACHE'], encoding='utf-8') as f:
+        return json.load(f)['v1']
+
+
+def test_podmena_s_tem_zhe_razmerom_i_vremenem(home, monkeypatch):
+    """Codex 1: GLB подменён другим той же длины, время файла возвращено — габариты новые, не из файла."""
+    glb = _gallery(home, yaw=0.0, size=(40.0, 25.0, 60.0))
+    st = os.stat(glb)
+    a = FD._mesh_extents('S1')
+    _fresh_process(monkeypatch)
+    _gallery(home, yaw=0.0, size=(50.0, 25.0, 60.0))
+    os.utime(glb, ns=(st.st_atime_ns, st.st_mtime_ns))
+    st2 = os.stat(glb)
+    assert (st2.st_size, st2.st_mtime_ns) == (st.st_size, st.st_mtime_ns)      # размер и время те же — отличается только содержимое
+    b = FD._mesh_extents('S1')
+    assert a[0] == pytest.approx(40.0, abs=1e-3) and b[0] == pytest.approx(50.0, abs=1e-3)
+
+
+@pytest.mark.parametrize('porcha', [
+    lambda r: r.update(ext=[1]),
+    lambda r: r.update(ext=[float('nan'), 25.0, 60.0]),
+    lambda r: r.update(ext=['40', 25.0, 60.0]),
+    lambda r: r.update(ext=[True, 25.0, 60.0]),
+    lambda r: r.update(base=[float('inf'), 1.0]),
+    lambda r: r.update(front=float('nan')),
+    lambda r: r.pop('base'),
+    lambda r: r.pop('front'),
+], ids=['ext-1', 'ext-nan', 'ext-str', 'ext-bool', 'base-inf', 'front-nan', 'net-base', 'net-front'])
+def test_bitaya_zapis_promah(home, monkeypatch, porcha):
+    """Codex 2: целый JSON, но запись не такая, как даёт расчёт, — промах: считаем заново, ответ как без кэша, в файле — целая запись."""
+    _gallery(home)
+    cold = (FD._mesh_extents('S1'), FD._mesh_base('S1'), FD._mesh_front('S1'))
+    d = _zapisi()
+    (k, rec), = d.items()
+    porcha(rec[0])
+    with open(os.environ['MESH_EXT_CACHE'], 'w', encoding='utf-8') as f:
+        json.dump({'v1': d}, f)
+    _fresh_process(monkeypatch)
+    real, calls = FD._mesh_ext_calc, []
+    monkeypatch.setattr(FD, '_mesh_ext_calc', lambda *a: calls.append(a) or real(*a))
+    warm = (FD._mesh_extents('S1'), FD._mesh_base('S1'), FD._mesh_front('S1'))
+    assert len(calls) == 1 and warm == cold
+    assert FD._mesh_ext_rec_ok(_zapisi()[k][0])                # битая запись переписана целой
+
+
+def test_fajl_ne_rastyot(home, monkeypatch):
+    """Codex 3: у модели одна запись (новая ревизия вытесняет прежнюю), запись старой версии расчёта уходит, всего — не больше предела."""
+    _gallery(home, yaw=0.0)
+    FD._mesh_extents('S1')
+    _fresh_process(monkeypatch)
+    _gallery(home, yaw=90.0, size=(80.0, 25.0, 60.0))     # новая ревизия модели и поворот
+    FD._mesh_extents('S1')
+    assert len(_zapisi()) == 1
+    d = _zapisi()
+    d['S9|00|0.0|staraya-versiya'] = [{'ext': [1.0, 1.0, 1.0], 'base': None, 'front': None}, 1]
+    with open(os.environ['MESH_EXT_CACHE'], 'w', encoding='utf-8') as f:
+        json.dump({'v1': d}, f)
+    monkeypatch.setattr(FD, '_MESH_EXT_MAX', 2)
+    for sid in ('S2', 'S3', 'S4'):
+        _fresh_process(monkeypatch)
+        _gallery(home, sid=sid)
+        FD._mesh_extents(sid)
+    got = _zapisi()
+    assert not any(k.endswith('|staraya-versiya') for k in got)
+    assert [k.split('|', 1)[0] for k in got] == ['S3', 'S4']         # предел 2: вытеснены давние, свежая запись осталась
+
+
+def test_disk_kesh_predel_po_vremeni(tmp_path):
+    """Предел `DiskCache.flush(limit=)`: остаются самые свежие по времени записи; при равном времени — дописанные позже."""
+    import disk_kesh as DK
+    p = str(tmp_path / 'k.json')
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({'v1': {'a': [1, 100], 'b': [1, 300], 'c': [1, 'x'], 'd': [1, 200]}}, f)
+    c = DK.DiskCache(lambda: p)
+    c.put('e', 1)
+    c.flush(limit=3)
+    with open(p, encoding='utf-8') as f:
+        assert list(json.load(f)['v1']) == ['b', 'd', 'e']
+    c = DK.DiskCache(lambda: p)
+    c.put('f', 1)
+    c.put('g', 1)                       # f и g — в одну секунду, обе новее прочих
+    c.flush(limit=2)
+    with open(p, encoding='utf-8') as f:
+        assert list(json.load(f)['v1']) == ['f', 'g']

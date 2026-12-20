@@ -40,7 +40,23 @@ class DiskCache:
     def put(self, key, value) -> None:
         self._new[key] = [value, round(time.time())]
 
-    def flush(self, keep=lambda key, rec: True) -> None:
+    @staticmethod
+    def _limit(cur: dict, limit) -> dict:
+        """Не больше `limit` записей: лишние — самые давние по времени записи (время не число — давнее всех); при равном времени
+        давнее то, что раньше в файле (новое дописывается в конец — только что записанное не вытесняется своими соседями по секунде)."""
+        if not limit or len(cur) <= limit:
+            return cur
+
+        def t(ikv):
+            i, (_k, v) = ikv
+            w = v[1]
+            return (w if isinstance(w, (int, float)) and not isinstance(w, bool) else float('-inf'), i)
+        keep = sorted(enumerate(cur.items()), key=t, reverse=True)[:limit]
+        return dict(kv for _i, kv in sorted(keep))
+
+    def flush(self, keep=lambda key, rec: True, limit: int | None = None) -> None:
+        """Записать новое в файл. `keep(ключ, [значение, время])` — что из файла оставить; `limit` — предел числа записей
+        (вытесняются самые давние), чтобы файл не рос без конца."""
         p = self._path()
         if not p or not self._new:
             return
@@ -52,8 +68,10 @@ class DiskCache:
                 for k, rec in self._new.items():
                     old = cur.get(k)
                     if not (isinstance(old, list) and len(old) == 2 and old[0] and not rec[0]):      # «есть» сильнее «нет»: поздний «нет» чужого задания «есть» не затирает
-                        cur[k] = rec
+                        cur.pop(k, None)
+                        cur[k] = rec        # в конец: свежее — последним (порядок решает при равном времени, `_limit`)
                 cur = {k: v for k, v in cur.items() if isinstance(v, list) and len(v) == 2 and keep(k, v)}
+                cur = self._limit(cur, limit)
                 import trial_bundle as TB
                 TB.write_atomic(p, {'v1': cur})
             self._data, self._new = cur, {}

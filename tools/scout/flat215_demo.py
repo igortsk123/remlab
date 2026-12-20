@@ -527,9 +527,16 @@ _MESH_FRONT_CACHE: dict = {}    # sid → верх у лица долей выс
 
 
 # ГАБАРИТЫ МЕШЕЙ — В ФАЙЛЕ МЕЖДУ ЗАДАНИЯМИ (T-20261219-tur-za-11-min): сборка мебели тура при каждом задании читала с текстурами ~64 модели
-# декора-кандидата (люстры, лампы, вазы) — 26,6 с из 77 с (замер eULbx 20.12). Ключ записи — модель, размер и время файла, поворот из каталога
-# ориентаций и версия расчёта (код трёх замеров, их пороги, версии trimesh/numpy): сменилось что-то из этого — считаем заново. Неудачный расчёт
-# в файл не пишем (сбой мог быть случайным). `MESH_EXT_CACHE=''` — без файла; модуля кэша нет в срезе кода (машина рендера) — тоже без файла.
+# декора-кандидата (люстры, лампы, вазы) — 26,6 с из 77 с (замер eULbx 20.12). Ключ записи — модель, отпечаток СОДЕРЖИМОГО файла (sha256:
+# подмена GLB с тем же размером и временем — другой ключ; 64 модели ≈ 0,2–0,65 с), поворот из каталога ориентаций и версия расчёта (код трёх
+# замеров, их пороги, версии trimesh/numpy): сменилось что-то из этого — считаем заново. Запись из файла берём, только если она целая
+# (`_mesh_ext_rec_ok`: три конечных габарита, основание и верх у лица есть) — иначе промах и пересчёт. Неудачный расчёт в файл не пишем (сбой
+# мог быть случайным). Файл не растёт без конца: у модели — одна запись (новая вытесняет прежние ревизии и повороты), записи старой версии
+# расчёта уходят, всего не больше `_MESH_EXT_MAX` (вытесняются давние). `MESH_EXT_CACHE=''` — без файла; модуля кэша нет в срезе кода
+# (машина рендера) — тоже без файла.
+_MESH_EXT_MAX = 5000            # предел записей файла: галерея 20.12 — 1578 моделей
+
+
 def _mesh_ext_cache_path():
     p = os.environ.get('MESH_EXT_CACHE')
     return os.path.expanduser('~/scout-cache/mesh-ext.json') if p is None else p
@@ -590,11 +597,41 @@ _MESH_EXT_CODE = (_mesh_ext_calc,)     # код замера для версии
 
 
 def _mesh_ext_key(sid: str, path: str, yaw: float) -> str | None:
+    """`модель|sha256 содержимого|поворот|версия расчёта`; файл не читается — None (считаем как раньше, кэш не трогаем)."""
     try:
-        st = os.stat(path)
-        return f'{sid}|{st.st_size}|{st.st_mtime_ns}|{yaw!r}|{_mesh_ext_ver()}'
+        import hashlib
+        with open(path, 'rb') as f:
+            dig = hashlib.file_digest(f, 'sha256').hexdigest()[:32]
+        return f'{sid}|{dig}|{yaw!r}|{_mesh_ext_ver()}'
     except Exception:  # noqa: BLE001 — без ключа считаем как раньше, файл не трогаем
         return None
+
+
+def _mesh_ext_num(x) -> bool:
+    import math
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _mesh_ext_rec_ok(rec) -> bool:
+    """Запись целая, как её даёт удачный `_mesh_ext_calc`: ext — три конечных числа ≥ 0; base — None или два конечных числа ≥ 0;
+    front — None или конечное число; оба ключа есть. Иное (ext [1], NaN, нет base/front) — промах."""
+    if not isinstance(rec, dict) or 'base' not in rec or 'front' not in rec:
+        return False
+    ext, base, front = rec.get('ext'), rec['base'], rec['front']
+    if not (isinstance(ext, (list, tuple)) and len(ext) == 3 and all(_mesh_ext_num(v) and v >= 0 for v in ext)):
+        return False
+    if base is not None and not (isinstance(base, (list, tuple)) and len(base) == 2 and all(_mesh_ext_num(v) and v >= 0 for v in base)):
+        return False
+    return front is None or _mesh_ext_num(front)
+
+
+def _mesh_ext_keep(key: str):
+    """Что оставить в файле при записи `key`: только текущая версия расчёта и у этой модели — только эта запись."""
+    sid, ver = key.split('|', 1)[0], key.rsplit('|', 1)[-1]
+
+    def keep(k, _rec):
+        return k == key or (k.rsplit('|', 1)[-1] == ver and k.split('|', 1)[0] != sid)
+    return keep
 
 
 def _mesh_extents(sid: str | None):
@@ -621,12 +658,12 @@ def _mesh_extents(sid: str | None):
         disk = _mesh_ext_disk()
         key = _mesh_ext_key(sid, path, yaw) if disk is not None else None
         got = disk.get(key) if key else None
-        rec = got[0] if got and isinstance(got[0], dict) and got[0].get('ext') else None
+        rec = got[0] if got and _mesh_ext_rec_ok(got[0]) else None      # битая запись — промах: считаем заново и перепишем
         if rec is None:
             rec = _mesh_ext_calc(path, yaw)
-            if key and rec.get('ext'):
+            if key and rec.get('ext') and _mesh_ext_rec_ok(rec):
                 disk.put(key, rec)
-                disk.flush()
+                disk.flush(_mesh_ext_keep(key), _MESH_EXT_MAX)
         if 'base' in rec:
             _MESH_BASE_CACHE[sid] = tuple(rec['base']) if isinstance(rec['base'], list) else rec['base']
         if 'front' in rec:
