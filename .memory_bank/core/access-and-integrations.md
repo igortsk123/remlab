@@ -3,7 +3,7 @@ tier: 1
 topic: access-and-integrations
 scope: Интеграции, доступы
 tier2: "../domain/integrations.md"
-updated: 2026-12-17
+updated: 2026-12-20
 importance: high
 source: manual
 status: working
