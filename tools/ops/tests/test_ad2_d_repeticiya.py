@@ -35,3 +35,25 @@ def test_repeticiya(tmp_path):
     json.loads((tmp_path / 'rep' / 'zhurnal-imitatora.jsonl').read_text(encoding='utf-8').splitlines()[0])
     with pytest.raises(s.Conflict, match='уже использована'):
         rep.repeticiya(db, tmp_path / 'rep')
+
+
+def test_kopiya_pod_zapisyu(tmp_path):
+    """Обход пишет в базу, пока снимается копия: копия целая и счёт сходится (20.12 17:53 — ложный отказ «счёт строк копии»)."""
+    import threading
+    db, _ = mir(tmp_path)
+    stop, zapisej = threading.Event(), []
+
+    def obhod():
+        while not stop.is_set():
+            with s.tx(db) as c:
+                s.audit(c, 'ad2.proba', f'n{len(zapisej)}')
+            zapisej.append(1)
+    p = threading.Thread(target=obhod)
+    p.start()
+    try:
+        for i in range(25):
+            rep.bekap(db, tmp_path / f'kopiya-{i}.sqlite')
+    finally:
+        stop.set()
+        p.join()
+    assert len(zapisej) > 25

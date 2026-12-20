@@ -58,16 +58,15 @@ def aktivirovat_kopiyu(db, sessiya):
 
 def bekap(src, dst):
     """MIGRATION п. 2: согласованная копия штатным backup, проверка восстановленной."""
-    a = sys.modules['sqlite3'].connect(f'file:{src}?mode=ro', uri=True)
     b = sys.modules['sqlite3'].connect(dst)
-    a.backup(b)
-    a.close()
+    with s.tx(src, True) as a:                                             # счёт и копия — один снимок: обход может писать в базу в это же время
+        schet = {t: a.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TAB}
+        a.backup(b)
     s.check(b.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'integrity_check копии')
     s.check(not b.execute('PRAGMA foreign_key_check').fetchall(), 'foreign_key_check копии')
     s.check(b.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',))
     b.close()
-    with s.tx(src, True) as c1, s.tx(dst, True) as c2:
-        schet = {t: c1.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TAB}
+    with s.tx(dst, True) as c2:
         s.check(schet == {t: c2.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TAB}, 'счёт строк копии')
     return schet
 
