@@ -1546,6 +1546,12 @@ def scene_live(skus: list) -> dict:
             print(f'trial_scene: нет перёда у модели «{name[:60]}» ({m}) — стоит как в файле модели (разворот 0)', flush=True)
         if len(bp) > 30:
             print(f'trial_scene: нет перёда ещё у {len(bp) - 30} моделей', flush=True)
+        nr = SS.pered_ne_reshen(skus)                             # поворот из нерешённой записи — тоже строкой (Z95 п.5, TG 5786)
+        st['pered_ne_reshen'] = len(nr)
+        for m, name, src in nr[:30]:
+            print(f'trial_scene: перед модели «{name[:60]}» ({m}) не решён ({src}) — может стоять задом или боком', flush=True)
+        if len(nr) > 30:
+            print(f'trial_scene: перед не решён ещё у {len(nr) - 30} моделей', flush=True)
         st['tint'] = SS.tint(skus, FD.OUT)
         st['fam'] = SS.family(skus, FD._mesh_rep())
     except Exception as e:  # noqa: BLE001 — без базы/сети тур собирается без подкраски, но громко

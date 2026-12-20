@@ -2280,6 +2280,26 @@ def test_bez_pereda_stroka_ne_molchalivyj_0():
     assert SS.bez_pereda(skus) == [('a', 'Стеллаж Харис')]
 
 
+def test_pered_ne_reshen_stroka_zhurnala():
+    """Z95 п.5 (TG 5786): поворот из нерешённой записи orient.json (cabinet_depth, review_pending) — в список «перед не решён»;
+    решённая, ручная `human:`, ручная поправка и запись без источника — нет."""
+    import sku_scene as SS
+    orient = {'komod': {'yaw': 90.0, 'orient': 'orient-v1:cabinet_depth'},
+              'tumba': {'yaw': 180.0, 'orient': 'orient-v1:review_pending:vlm_disagree'},
+              'divan': {'yaw': 270.0, 'orient': 'orient-v1:auto_resolved:orienter+seat_agree'},
+              'shkaf': {'yaw': 0.0, 'orient': 'human:orient-review:cur'},
+              'stol': {'yaw': 0.0, 'orient': 'orient-v1:auto_resolved:symmetric_by_role:symmetric:zero'},
+              'ruchn': {'yaw': 180.0, 'orient': 'orient-v1:cabinet_depth'},
+              'lampa': {'yaw': 90.0, 'orient': 'orient-v1:symmetric:sync'},
+              'bez': {'yaw': 0.0}}
+    skus = [{'msid': m, 'name': m} for m in ('komod', 'tumba', 'divan', 'shkaf', 'stol', 'ruchn', 'lampa', 'bez', 'komod', 'net')]
+    over = {'ruchn': {'yawDeg': 0}}
+    assert SS.pered_ne_reshen(skus, orient=orient, over=over) == [
+        ('komod', 'komod', 'orient-v1:cabinet_depth'), ('tumba', 'tumba', 'orient-v1:review_pending:vlm_disagree')]
+    orient['komod'] = {'yaw': 270.0, 'orient': 'orient-v1:human_resolved:human:front_90'}      # решение записано — строки нет
+    assert [m for m, _, _ in SS.pered_ne_reshen(skus, orient=orient, over=over)] == ['tumba']
+
+
 # ── T-20261220-kod-vs-nejroset: «только стены» — весь контур нейросети, как в версии с мебелью (`ves_kontur`) ──
 
 KOSAYA = [(0, 0), (503, 0), (452, 397), (0, 397)]          # косая стена, числа не кратны сетке 5 см

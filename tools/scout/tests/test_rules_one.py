@@ -113,7 +113,7 @@ def test_scene_fields_tour_same_as_demo(sources):
 
 def test_scene_fields_reach_page_without_supplier_key(sources):
     d = _tour()
-    assert d['_stats']['scene_fields'] == {'hung': 1, 'strategy': 1, 'yaw': 3, 'bez_pereda': 0, 'tint': 1, 'fam': 1}
+    assert d['_stats']['scene_fields'] == {'hung': 1, 'strategy': 1, 'yaw': 3, 'bez_pereda': 0, 'pered_ne_reshen': 0, 'tint': 1, 'fam': 1}
     for v in d['variants']:
         for it in v['items']:
             assert set(it) <= TB.ITEM_KEYS and set(it['sku']) <= TB.PUBLIC_SKU_KEYS and '_sid' not in it['sku']
