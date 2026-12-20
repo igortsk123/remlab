@@ -172,9 +172,57 @@ def _kartiny(monkeypatch, tmp_path, rows, calls):
             (tmp_path / 'img' / (ph + '.jpg')).write_bytes(b'x')
     monkeypatch.setattr(FD, 'OUT', str(tmp_path))
     monkeypatch.setattr(TB, 'demo_img', lambda url: f'img/{url}.jpg')
-    monkeypatch.setattr(WA, 'art_stats', lambda path, p, r: calls.append(path) or {'p': os.path.basename(path)})
-    monkeypatch.setattr(WA, 'has_content', lambda m, r=None: m['p'] != 'e.jpg')
+    monkeypatch.setattr(WA, 'art_stats', lambda path, p, r: calls.append(path) or {'p': os.path.basename(path), 'w': p['w']})
+    monkeypatch.setattr(WA, 'has_content', lambda m, r=None: m['p'] != 'e.jpg' and m['w'] >= 30)      # узкая картина (< 30 см) — рисунка на полотне нет
     return ODK._kartiny(lambda sql: rows)
+
+
+def test_odna_plitka_raznye_proporcii_raznye_verdikty(seti, monkeypatch, tmp_path):
+    uzkaya_potom_shirokaya = [['9', 'a', 'А', '10', '80', 'a'], ['9', 'b', 'Б', '60', '80', 'a']]
+    calls = []
+    assert [k['eid'] for k in _kartiny(monkeypatch, tmp_path, uzkaya_potom_shirokaya, calls)] == ['b'] and len(calls) == 2
+    monkeypatch.setattr(ODK, '_ART_VERDICT', {})                                 # и в другом порядке — вердикт первого товара не достаётся второму
+    assert [k['eid'] for k in _kartiny(monkeypatch, tmp_path, uzkaya_potom_shirokaya[::-1], calls)] == ['b']
+
+
+def test_klyuch_verdikta_ot_togo_fajla_chto_razbiraet_art_stats(seti, monkeypatch, tmp_path):
+    import wall_art as WA
+    (tmp_path / 'img').mkdir(exist_ok=True)
+    tile, big = tmp_path / 'img' / 'p.jpg', tmp_path / 'img' / 'p-l.jpg'
+    tile.write_bytes(b'x')
+    k0 = ODK._art_key('img/p.jpg', 60, 80, {'a': 1}, str(tile))
+    assert k0 and WA.art_source(str(tile)) == str(tile)
+    big.write_bytes(b'big')                                                  # появилась крупная копия — art_stats берёт её, ключ другой
+    k1 = ODK._art_key('img/p.jpg', 60, 80, {'a': 1}, str(tile))
+    assert WA.art_source(str(tile)) == str(big) and k1 != k0 and 'p-l.jpg' in k1
+    big.write_bytes(b'big2')                                          # крупную подменили (плитка та же) — ключ меняется
+    assert ODK._art_key('img/p.jpg', 60, 80, {'a': 1}, str(tile)) != k1
+    k2 = ODK._art_key('img/p.jpg', 60, 80, {'a': 1}, str(tile))
+    tile.write_bytes(b'xx')                                                      # плитка — запасной разбор, тоже в ключе
+    assert ODK._art_key('img/p.jpg', 60, 80, {'a': 1}, str(tile)) != k2
+
+
+def test_slijanie_est_silnee_net(seti, tmp_path):
+    p = tmp_path / 'sl.json'
+
+    def mk():
+        return ODK._DiskCache(lambda: str(p))
+    a, b = mk(), mk()
+    a.put('k', True), a.put('z', False), b.put('k', False), b.put('z', False)       # два задания, один ключ: «есть» → потом «нет»
+    a.flush()
+    t_z = json.loads(p.read_text())['v1']['z'][1]
+    b.flush()
+    got = json.loads(p.read_text())['v1']
+    assert got['k'][0] is True and got['z'][0] is False                         # «нет» не затёрло «есть»; «нет» по «нет» — обновилось
+    assert b.get('k')[0] is True                                                # и сам процесс видит итог, не свой «нет»
+    c, d = mk(), mk()
+    c.put('n', False), d.put('n', True)                                         # «нет» → потом «есть»: «есть» побеждает
+    c.flush(), d.flush()
+    assert json.loads(p.read_text())['v1']['n'][0] is True
+    e = mk()
+    e.put('n', False)
+    e.flush()
+    assert json.loads(p.read_text())['v1']['n'][0] is True and t_z
 
 
 def test_verdikt_risunka_pomnitsya_v_faile_i_menyaetsya_s_razmerom(seti, monkeypatch, tmp_path):

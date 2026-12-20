@@ -8,6 +8,7 @@
 (`role, strategy, place, sku`); сборщик превращает её в декор варианта (`trial_bundle._decor_item`). Включатель — `opus-mebel-tur.json:dekor`.
 """
 import fcntl
+import functools
 import json
 import os
 import re
@@ -89,7 +90,7 @@ def load_kandidaty(fetch=None, model=None) -> dict:
 
 
 ART_ROLE = 'картина'
-_ART_VERDICT: dict = {}      # фото плитки → есть ли на полотне рисунок (`wall_art.has_content`); считаем раз на процесс — 200+ картин
+_ART_VERDICT: dict = {}      # ключ `_art_key` (плитка, размеры товара, файл, правила) → есть ли на полотне рисунок (`wall_art.has_content`); считаем раз на процесс — 200+ картин
 
 
 _PUBLISHED: dict = {}        # плитка → отдаёт ли её прод; HEAD раз на процесс
@@ -142,7 +143,10 @@ class _DiskCache:
             with open(p + '.lock', 'a') as lk:
                 fcntl.flock(lk, fcntl.LOCK_EX)
                 cur = self._read(p)
-                cur.update(self._new)
+                for k, rec in self._new.items():
+                    old = cur.get(k)
+                    if not (isinstance(old, list) and len(old) == 2 and old[0] and not rec[0]):      # «есть» сильнее «нет»: поздний «нет» чужого задания «есть» не затирает
+                        cur[k] = rec
                 cur = {k: v for k, v in cur.items() if isinstance(v, list) and len(v) == 2 and keep(k, v)}
                 import trial_bundle as TB
                 TB.write_atomic(p, {'v1': cur})
@@ -234,17 +238,31 @@ def na_prode(img: str) -> bool:
     return got
 
 
+@functools.lru_cache(maxsize=8)
+def _code_sha(path: str, mtime_ns: int) -> str:
+    import hashlib
+    with open(path, 'rb') as f:
+        return hashlib.sha1(f.read()).hexdigest()[:12]
+
+
+@functools.lru_cache(maxsize=8)
+def _rules_sha(dumped: str) -> str:
+    import hashlib
+    return hashlib.sha1(dumped.encode()).hexdigest()[:12]
+
+
 def _art_key(img: str, w, h, r, path: str) -> str | None:
     """Ключ вердикта «на полотне есть рисунок»: плитка (имя и файл — размер и время), размеры товара, правила и код `wall_art` — любое поменялось, вердикт считается заново."""
-    import hashlib
     import wall_art as WA
     try:
-        st = os.stat(path)
-        code = hashlib.sha1(open(WA.__file__, 'rb').read()).hexdigest()[:12]
+        big =WA.art_source(path)                  # тот файл, что реально разбирает `art_stats` (крупная копия `-l.jpg`, нет — плитка); плитка — запасной разбор
+        sts = [os.stat(big)] + ([os.stat(path)] if big != path else [])
+        code = _code_sha(WA.__file__, os.stat(WA.__file__).st_mtime_ns)
     except OSError:
         return None
-    rh = hashlib.sha1(json.dumps(r, sort_keys=True, default=str).encode()).hexdigest()[:12]
-    return f'{img}|{w}|{h}|{st.st_size}|{st.st_mtime_ns}|{rh}|{code}'
+    rh = _rules_sha(json.dumps(r, sort_keys=True, default=str))
+    files = '+'.join(f'{os.path.basename(p)}:{s.st_size}:{s.st_mtime_ns}' for p, s in zip([big, path], sts))
+    return f'{img}|{w}|{h}|{files}|{rh}|{code}'
 
 
 def _kartiny(fetch) -> list:
@@ -263,20 +281,21 @@ def _kartiny(fetch) -> list:
         img = TB.demo_img(photo) if photo else None
         if not (w and h and img):
             continue
-        if img not in _ART_VERDICT:
-            src = os.path.join(FD.OUT, img)
-            key = _art_key(img, w, h, r, src)
+        src = os.path.join(FD.OUT, img)
+        key = _art_key(img, w, h, r, src)
+        mkey = key or f'{img}|{w}|{h}|нет файла'          # в памяти — тот же ключ, что в файле: одна плитка у товаров с разными пропорциями — разные вердикты
+        if mkey not in _ART_VERDICT:
             rec = _ART_DISK.get(key) if key else None
             if rec is not None:
-                _ART_VERDICT[img] = bool(rec[0])
+                _ART_VERDICT[mkey] = bool(rec[0])
             else:
                 try:
-                    _ART_VERDICT[img] = WA.has_content(WA.art_stats(src, {'w': w, 'h': h}, r), r)
+                    _ART_VERDICT[mkey] = WA.has_content(WA.art_stats(src, {'w': w, 'h': h}, r), r)
                     if key:
-                        _ART_DISK.put(key, _ART_VERDICT[img])         # сбой (нет файла/не разобрался) в файл не пишем
+                        _ART_DISK.put(key, _ART_VERDICT[mkey])         # сбой (нет файла/не разобрался) в файл не пишем
                 except (OSError, ValueError):
-                    _ART_VERDICT[img] = False
-        if _ART_VERDICT[img]:
+                    _ART_VERDICT[mkey] = False
+        if _ART_VERDICT[mkey]:
             cand.append({'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': w, 'h': h, 'img': img})
     _ART_DISK.flush()
     prefetch([c['img'] for c in cand])
