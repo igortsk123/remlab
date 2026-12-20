@@ -1043,6 +1043,8 @@ def profile_problems(prof: dict) -> list[str]:
         cards = [prof.get('card'), *(prof.get('card_fallbacks') or [])]
         if rule.get('small') not in cards or not rule.get('large') or any(c not in cards for c in rule['large']):
             out.append('card_rule: small и large — только карты из card/card_fallbacks профиля, large не пуст')
+        if prof.get('gruppa_vse_karty'):                     # все карты сразу — малая карта не выбирается, повтор «на большой» терял бы смысл
+            out.append('gruppa_vse_karty вместе с card_rule нельзя: группа с малой и большой картой сразу ломает выбор карты по памяти')
     return out
 
 
@@ -1179,6 +1181,15 @@ def tier_climb_check(MG, card: str, prof: dict, old_name: str, new_name: Callabl
 def card_refusal(prof: dict, card: str) -> str | None:
     cards = [prof['card'], *(prof.get('card_fallbacks') or [])]
     return None if card in cards else f'карта «{card}» вне профиля (разрешены: {", ".join(cards)})'
+
+
+def zapasnye_v_gruppu(prof: dict, card: str) -> list[str]:
+    """Классы, которые группа просит ВМЕСТЕ с основной картой (Salad даёт любую машину из списка): только при `gruppa_vse_karty` профиля и только когда группа идёт
+    на основной карте профиля — названная руками другая карта остаётся одна. Без флага — пусто, как прежде (запасные идут лишь в повтор по памяти, `retry_card`).
+    T-20261220-salad-noch (владелец TG 3698): 5090 на low часами не выдаётся, 5090 D и PRO 5000 — то же поколение и не меньше памяти."""
+    if not prof.get('gruppa_vse_karty') or card != prof.get('card'):
+        return []
+    return [c for c in (prof.get('card_fallbacks') or []) if c and c != card]
 
 
 OOM_MARKERS = ('out of memory', 'cudacachingallocator', 'handles_.at', 'cublas_status_alloc_failed', 'cuda error: out of memory')

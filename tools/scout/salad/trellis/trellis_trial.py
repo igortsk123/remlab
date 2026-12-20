@@ -804,7 +804,7 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
         bad = KD.tier_refusal(prof, tier)
         if bad:
             raise KD.ProfileRefused(bad)
-        res = {**KD.profile_resources(prof), 'gpu_classes': [CARD['class_id']]}
+        res = {**KD.profile_resources(prof), 'gpu_classes': [CARD['class_id'], *[i for _, i in CARD.get('extra') or []]]}
     else:
         bad = KD.tier_forbidden(tier)
         if bad:
@@ -1142,10 +1142,25 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
             say('карта', card, 'не найдена среди классов организации:', str(e)[:200])
             return 2
         CARD.update(class_name=card, class_id=cid)
+    CARD['extra'] = []                                     # запасные классы в ту же группу (`gruppa_vse_karty` профиля); CARD — общий на процесс, сбрасываем на каждый запуск
+    zapas = KD.zapasnye_v_gruppu(prof, CARD['class_name']) if prof_name else []
+    if zapas:                                              # id — из того же живого ответа `gpu-classes`, что и цены; класса там нет (Clore подставляет одну свою карту, API молчит) — без него
+        po_imeni = {c.get('name', '').strip().lower(): c.get('id') for c in (items or []) if c.get('id')}
+        CARD['extra'] = [(n, po_imeni[n.strip().lower()]) for n in zapas if po_imeni.get(n.strip().lower())]
+        net = [n for n in zapas if not po_imeni.get(n.strip().lower())]
+        if net:
+            say('запасные карты профиля без класса в ответе gpu-classes — группа без них:', ', '.join(net))
     price = live_price_usd_h(MG, CARD['class_name'], a.tier, items=items)     # живая цена Salad (единая точка); снимок — только запасной
     price_src = 'живая (Salad gpu-classes)'
     if price is None:
         price, price_src = price_usd_h(a.tier), 'СНИМОК rules/salad-groups.json (живая цена недоступна)'
+    if CARD['extra']:                                      # Salad даст любую из карт — деньги и потолок считаем по самой дорогой (завышает, не занижает)
+        ceny = [price, *(live_price_usd_h(MG, n, a.tier, items=items) for n, _ in CARD['extra'])]
+        if any(c is None for c in ceny):
+            say('нет живой цены одной из карт группы', [n for n, _ in CARD['extra']], '— группа не создаётся (потолок денег не посчитать)')
+            return 2
+        price = max(ceny)
+        say('группа просит любую из карт:', CARD['class_name'], *[n for n, _ in CARD['extra']], f'— цена для потолка по самой дорогой ${price}/ч')
     hf = os.environ.get('HF_TOKEN', '')
     donor = None
     if a.model == 'hunyuan21':                            # контроль: боевой образ и ресурсы берём у боевой группы-образца (в ней нет нашего кода — он едет в command)

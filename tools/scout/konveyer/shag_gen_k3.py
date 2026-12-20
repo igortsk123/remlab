@@ -167,7 +167,10 @@ def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok
     """Один запуск `trellis_trial.py` (или того же на Clore) на пачку + гашение машины в любом случае. → потрачено по сводкам, долл."""
     py = _dop(kontekst).get('gen_python') or sys.executable
     obshchie = [py, '-u', *(G.drajver_trellis(_dop(kontekst)) if clore else [G.TRELLIS]), *klyuchi]
-    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{K.cap_drajveru(potolok):.2f}', '--reuse', '--out', out, '--apply', *_obhod_vorot(kontekst, tovary),
+    # `k3_novye_gruppy` (T-20261220-salad-noch): готовой группы с ресурсами профиля нет (профиль сменился) или машин надо больше, чем готовых групп, — драйвер создаёт свою
+    # (без --reuse он создаёт новую). По умолчанию — как прежде: только готовая stopped-группа (новые группы Salad часами pending, 12.12)
+    novye = not clore and bool(_dop(kontekst).get('k3_novye_gruppy'))
+    cmd = [*obshchie, '--skus', *[x['nomer'] for x in tovary], '--suffix', suf, '--cap', f'{K.cap_drajveru(potolok):.2f}', *([] if novye else ['--reuse']), '--out', out, '--apply', *_obhod_vorot(kontekst, tovary),
            *([] if clore else G.ozhidanie_mashiny(_dop(kontekst)))]
     log = os.path.join(root, f'salad-{suf}.log')
     zapusk = _zapusk(kontekst)
@@ -176,7 +179,8 @@ def _drajver(kontekst, root: str, suf: str, klyuchi: list, tovary: list, potolok
     except Exception:  # noqa: BLE001 — гашение всё равно
         pass
     finally:
-        for hvost in ([[]] if clore else [['--reuse', g] for g in sorted(_vzyatye(log, out))]):      # Clore: заказы прогона находит по суффиксу
+        vzyatye = [['--reuse', g] for g in sorted(_vzyatye(log, out))]
+        for hvost in ([[]] if clore or (novye and not vzyatye) else vzyatye):      # Clore и своя новая группа: гашение по суффиксу запуска
             for _ in range(G.STOP_TRIES):
                 try:
                     if zapusk([*obshchie, '--stop-only', '--suffix', suf, *hvost], log, _env(), G.TRELLIS_DIR) == 0:

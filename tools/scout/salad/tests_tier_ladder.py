@@ -353,11 +353,28 @@ sys.path.insert(0, os.path.join(HERE, 'trellis'))
 import trellis_trial as TT  # noqa: E402
 
 kraska = KD.resource_profile(TT.WORK_TYPES['pixal3d-tex'])
-tolko = ['RTX 5090 (32 GB)']
-check([kraska['card'], *kraska['card_fallbacks']] == tolko == kraska['cards_only'], f'краска pixal3d-tex: в профиле только 5090 ({TT.WORK_TYPES["pixal3d-tex"]})')
-for karta in ('RTX 4090 (24 GB)', 'RTX 5000 Ada (32 GB)'):
+tolko = ['RTX 5090 (32 GB)', 'RTX 5090 D (32 GB)', 'RTX PRO 5000 (48 GB)']     # sm_120 и не меньше 32 ГБ (пик краски 30,6 ГБ) — T-20261220-salad-noch
+check([kraska['card'], *kraska['card_fallbacks']] == tolko == kraska['cards_only'], f'краска pixal3d-tex: в профиле только карты sm_120 от 32 ГБ ({TT.WORK_TYPES["pixal3d-tex"]})')
+check(all(TT.gpu_memory_gb(k) >= 32 for k in kraska['cards_only']), 'краска: ни одной карты меньше 32 ГБ (пик памяти карты 30,6 ГБ)')
+check(kraska['memory_mb'] >= 4 * 1024 * (kraska['expect'] or {}).get('peak_rss_gb', 99), 'краска: ОЗУ группы не меньше 4 пиков замера')
+for karta in ('RTX 4090 (24 GB)', 'RTX 5000 Ada (32 GB)', 'RTX 5080 (16 GB)'):
     check(KD.card_refusal(kraska, karta), f'краска: {karta} — отказ до группы')
     check(any('cards_only' in x for x in KD.profile_problems({**kraska, 'card_fallbacks': [karta]})), f'краска: {karta} запасной в профиле — профиль негоден')
+# все карты в одну группу (gruppa_vse_karty): основная карта профиля — с запасными, названная руками другая — одна, без флага — одна (как прежде)
+check(KD.zapasnye_v_gruppu(kraska, 'RTX 5090 (32 GB)') == ['RTX 5090 D (32 GB)', 'RTX PRO 5000 (48 GB)'], 'краска: группа на 5090 просит и 5090 D, и PRO 5000')
+check(KD.zapasnye_v_gruppu(kraska, 'RTX PRO 5000 (48 GB)') == [], 'краска: названная руками запасная карта идёт одна')
+check(KD.zapasnye_v_gruppu({**kraska, 'gruppa_vse_karty': False}, 'RTX 5090 (32 GB)') == [], 'без флага запасные в группу не идут')
+check(KD.zapasnye_v_gruppu(KD.resource_profile('trellis_shape'), 'RTX 5060 Ti (16 GB)') == [], 'форма trellis_shape (выбор карты по памяти): одна карта, как прежде')
+check(any('gruppa_vse_karty' in x for x in KD.profile_problems({**KD.resource_profile('trellis_shape'), 'gruppa_vse_karty': True})), 'все карты сразу + card_rule — профиль негоден')
+_card0 = dict(TT.CARD)
+TT.CARD.update(class_name='RTX 5090 (32 GB)', class_id='c5090', extra=[('RTX 5090 D (32 GB)', 'c5090d'), ('RTX PRO 5000 (48 GB)', 'cpro5000')])
+telo_k = TT.build_body('trial-x', 'img', 'low', 'pixal3d-tex', '', 'note', {})
+check(telo_k['container']['resources']['gpu_classes'] == ['c5090', 'c5090d', 'cpro5000'], f'краска: тело группы — все три класса ({telo_k["container"]["resources"]["gpu_classes"]})')
+check(telo_k['container']['resources']['memory'] == kraska['memory_mb'], 'краска: ОЗУ тела — из профиля')
+TT.CARD['extra'] = []
+check(TT.build_body('trial-x', 'img', 'low', 'pixal3d-tex', '', 'note', {})['container']['resources']['gpu_classes'] == ['c5090'], 'без запасных — один класс, как прежде')
+TT.CARD.clear()
+TT.CARD.update(_card0)
 gruppa = {'name': 'trial-x', 'current_state': {'status': 'stopped'}, 'container': {'image': 'i', 'resources': {'cpu': 8, 'gpu_classes': ['c5090', 'c4090']}}}
 telo = {'container': {'image': 'i', 'resources': {'cpu': 8, 'gpu_classes': ['c5090']}}}
 check(GR.unsuitable(gruppa, telo, 0.0, named=True) is None, 'прочие пути: названную группу с добавленными классами берём, как раньше')
