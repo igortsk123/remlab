@@ -755,7 +755,7 @@ jobs:
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_opus_dveri.py -q -p no:cacheprovider  # тур этажей: мебель не загораживает двери — зона (полоса 80 см + дуга створки), уменьшить → сдвинуть → убрать с записью, выключатель dveri_ne_zagorazhivat (ночь 09→10.12, Н5)
       - if: matrix.part == 3
-        run: python -m pytest tools/scout/tests/test_opus_dekor.py tools/scout/tests/test_opus_dekor_kesh.py -q -p no:cacheprovider  # + пул и файловый кэш проверки плиток, кэш вердикта картин (T-20261219-tur-za-11-min); тур этажей: декор кодом на типовых местах — люстра, лампа, картина, ваза, ковёр, кашпо, зеркало; выключатель и виды (R-TRY-DEKOR-KODOM, TG 7492/7493)
+        run: python -m pytest tools/scout/tests/test_opus_dekor.py tools/scout/tests/test_opus_dekor_kesh.py tools/scout/tests/test_mesh_ext_kesh.py -q -p no:cacheprovider  # + пул и файловый кэш проверки плиток, кэш вердикта картин (T-20261219-tur-za-11-min), файловый кэш габаритов мешей декора; тур этажей: декор кодом на типовых местах — люстра, лампа, картина, ваза, ковёр, кашпо, зеркало; выключатель и виды (R-TRY-DEKOR-KODOM, TG 7492/7493)
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_trial_walls.py -q -p no:cacheprovider  # толщина стен «как у нейросети» (А3, T-20261130-kosye-steny-3d, R-TRY-TOLSHCHINA-STEN): порядок источников толщины, грань на t/2, площадь = area_flag.net_detail, острый стык без шипа, концы не сошлись → запасной способ, ВЫКЛ — кадр как был, оси стен в результате переходника
       - if: matrix.part == 3

@@ -7,7 +7,6 @@
 нет — берём подходящие по размеру в порядке артикулов (тот же набор у одного листа всегда один и тот же). Строка декора — как у /demo
 (`role, strategy, place, sku`); сборщик превращает её в декор варианта (`trial_bundle._decor_item`). Включатель — `opus-mebel-tur.json:dekor`.
 """
-import fcntl
 import functools
 import json
 import os
@@ -21,6 +20,7 @@ if HERE not in sys.path:
 
 import chandelier as CH  # noqa: E402
 import dependent_decor as DD  # noqa: E402
+import disk_kesh as _DK  # noqa: E402
 
 LAMP_ROOMS = {'living': 'living', 'bedroom': 'bedroom'}    # тип комнаты тура → тип паспорта лампы (`DD.ROOM_DEPS`)
 
@@ -100,59 +100,7 @@ POOL_MAX = 16                # параллельных проверок пли�
 HEAD_TIMEOUT_S = 15
 
 
-class _DiskCache:
-    """Файловый кэш `{ключ: [значение, время]}` между заданиями (T-20261219-tur-za-11-min). Запись — под замком `flock` с подмешиванием того, что успел
-    записать другой процесс, и подменой файла (`trial_bundle.write_atomic`): два задания не теряют записи друг друга и не видят половину файла.
-    Нет файла / не читается / не пишется — как будто кэша нет (проверка идёт по-старому)."""
-
-    def __init__(self, path_fn):
-        self._path_fn = path_fn
-        self._data: dict | None = None
-        self._new: dict = {}
-
-    def _path(self):
-        p = self._path_fn()
-        return p or None
-
-    @staticmethod
-    def _read(path) -> dict:
-        try:
-            with open(path, encoding='utf-8') as f:
-                got = json.load(f)
-        except (OSError, ValueError):
-            return {}
-        return got.get('v1') if isinstance(got, dict) and isinstance(got.get('v1'), dict) else {}
-
-    def get(self, key):
-        """→ (значение, время записи) или None."""
-        if self._data is None:
-            p = self._path()
-            self._data = self._read(p) if p else {}
-        got = self._new.get(key) or self._data.get(key)
-        return tuple(got) if isinstance(got, list) and len(got) == 2 else None
-
-    def put(self, key, value) -> None:
-        self._new[key] = [value, round(time.time())]
-
-    def flush(self, keep=lambda key, rec: True) -> None:
-        p = self._path()
-        if not p or not self._new:
-            return
-        try:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p + '.lock', 'a') as lk:
-                fcntl.flock(lk, fcntl.LOCK_EX)
-                cur = self._read(p)
-                for k, rec in self._new.items():
-                    old = cur.get(k)
-                    if not (isinstance(old, list) and len(old) == 2 and old[0] and not rec[0]):      # «есть» сильнее «нет»: поздний «нет» чужого задания «есть» не затирает
-                        cur[k] = rec
-                cur = {k: v for k, v in cur.items() if isinstance(v, list) and len(v) == 2 and keep(k, v)}
-                import trial_bundle as TB
-                TB.write_atomic(p, {'v1': cur})
-            self._data, self._new = cur, {}
-        except (OSError, ValueError, ImportError):
-            pass
+_DiskCache = _DK.DiskCache      # файловый кэш между заданиями — один класс на все кэши (`disk_kesh.py`)
 
 
 def _prod_cache_path():

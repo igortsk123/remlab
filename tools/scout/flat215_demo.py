@@ -526,11 +526,83 @@ _MESH_BASE_CACHE: dict = {}     # sid → основание модели (Ш, �
 _MESH_FRONT_CACHE: dict = {}    # sid → верх у лица долей высоты модели (кровать — матрас у изножья) или None — `_mesh_front`
 
 
+# ГАБАРИТЫ МЕШЕЙ — В ФАЙЛЕ МЕЖДУ ЗАДАНИЯМИ (T-20261219-tur-za-11-min): сборка мебели тура при каждом задании читала с текстурами ~64 модели
+# декора-кандидата (люстры, лампы, вазы) — 26,6 с из 77 с (замер eULbx 20.12). Ключ записи — модель, размер и время файла, поворот из каталога
+# ориентаций и версия расчёта (код трёх замеров, их пороги, версии trimesh/numpy): сменилось что-то из этого — считаем заново. Неудачный расчёт
+# в файл не пишем (сбой мог быть случайным). `MESH_EXT_CACHE=''` — без файла; модуля кэша нет в срезе кода (машина рендера) — тоже без файла.
+def _mesh_ext_cache_path():
+    p = os.environ.get('MESH_EXT_CACHE')
+    return os.path.expanduser('~/scout-cache/mesh-ext.json') if p is None else p
+
+
+_MESH_EXT_DISK: list = []       # [DiskCache] или [None]; создаётся при первом обращении
+
+
+def _mesh_ext_disk():
+    if not _MESH_EXT_DISK:
+        try:
+            import disk_kesh as DK
+            _MESH_EXT_DISK.append(DK.DiskCache(_mesh_ext_cache_path))
+        except ImportError:
+            _MESH_EXT_DISK.append(None)
+    return _MESH_EXT_DISK[0]
+
+
+@functools.lru_cache(maxsize=1)
+def _mesh_ext_ver() -> str:
+    """Версия расчёта габаритов: код замера и его пороги, trimesh, numpy — часть ключа записи в файле."""
+    import hashlib
+    import inspect
+
+    import numpy as np
+    import trimesh
+    sys.path.insert(0, HERE)
+    import dependent_decor as DD
+    import scene_mesh as SM
+    src = ''.join(inspect.getsource(f) for f in (_MESH_EXT_CODE[0], DD.mesh_base_units, DD.mesh_front_top, SM.ry))
+    src += repr((DD.BASE_SLICE, DD.BASE_MIN_VERTS, DD.FRONT_BAND, DD.FRONT_WIDTH, DD.FRONT_TOP_PCT, trimesh.__version__, np.__version__))
+    return hashlib.sha256(src.encode('utf-8')).hexdigest()[:16]
+
+
+def _mesh_ext_calc(path: str, yaw: float) -> dict:
+    """Замер модели: {'ext': (Ш, В, Г), 'base': основание, 'front': верх у лица}; ключ есть, только если его замер дошёл до конца.
+    Сбой — без 'ext' (основание, посчитанное до сбоя, остаётся — как было)."""
+    out: dict = {}
+    try:
+        import numpy as np
+        import trimesh
+        sys.path.insert(0, HERE)
+        import scene_mesh as SM
+        m = trimesh.load(path, force='mesh')
+        v3 = np.asarray(m.vertices, np.float32) @ SM.ry(-yaw).T
+        e = v3.max(axis=0) - v3.min(axis=0)
+        ext = (float(e[0]), float(e[1]), float(e[2]))
+        import dependent_decor as DD
+        out['base'] = DD.mesh_base_units(v3)     # основание по нижнему срезу — для лампы на комоде (T-20261113-12)
+        out['front'] = DD.mesh_front_top(v3)     # верх у лица — покрывало в ногах кровати (T-20261113-22)
+        out['ext'] = ext
+    except Exception:  # noqa: BLE001 — битый меш не должен ронять сборку демо
+        pass
+    return out
+
+
+_MESH_EXT_CODE = (_mesh_ext_calc,)     # код замера для версии — сам объект, не имя в модуле (подмена имени в тестах версию не меняет)
+
+
+def _mesh_ext_key(sid: str, path: str, yaw: float) -> str | None:
+    try:
+        st = os.stat(path)
+        return f'{sid}|{st.st_size}|{st.st_mtime_ns}|{yaw!r}|{_mesh_ext_ver()}'
+    except Exception:  # noqa: BLE001 — без ключа считаем как раньше, файл не трогаем
+        return None
+
+
 def _mesh_extents(sid: str | None):
     """Габариты меша в канонической ориентации (Ш, В, Г) в его собственных единицах.
 
     Читаем из локальной галереи — тот же файл, что уедет на прод. Ориентация берётся из
     каталога: без неё «ширина» и «глубина» меша могут оказаться переставлены местами.
+    Замер помним в процессе и в файле между заданиями (`_mesh_ext_disk`).
     """
     if not sid:
         return None
@@ -539,27 +611,27 @@ def _mesh_extents(sid: str | None):
     path = os.path.expanduser(f'~/scout-scenes/mesh-pilot-gallery/{sid}/model.glb')
     ext = None
     if os.path.exists(path):
+        yaw = 0.0
         try:
-            import numpy as np
-            import trimesh
-            sys.path.insert(0, HERE)
-            import scene_mesh as SM
-            yaw = 0.0
-            try:
-                o = json.load(open(os.path.expanduser('~/scout-scenes/mesh-topview/topview.json'),
-                                   encoding='utf-8')).get(sid) or {}
-                yaw = float(o.get('yaw') or 0)
-            except Exception:  # noqa: BLE001 — нет каталога ориентаций: считаем как есть
-                pass
-            m = trimesh.load(path, force='mesh')
-            v3 = np.asarray(m.vertices, np.float32) @ SM.ry(-yaw).T
-            e = v3.max(axis=0) - v3.min(axis=0)
-            ext = (float(e[0]), float(e[1]), float(e[2]))
-            import dependent_decor as DD
-            _MESH_BASE_CACHE[sid] = DD.mesh_base_units(v3)     # основание по нижнему срезу — для лампы на комоде (T-20261113-12)
-            _MESH_FRONT_CACHE[sid] = DD.mesh_front_top(v3)     # верх у лица — покрывало в ногах кровати (T-20261113-22)
-        except Exception:  # noqa: BLE001 — битый меш не должен ронять сборку демо
-            ext = None
+            o = json.load(open(os.path.expanduser('~/scout-scenes/mesh-topview/topview.json'),
+                               encoding='utf-8')).get(sid) or {}
+            yaw = float(o.get('yaw') or 0)
+        except Exception:  # noqa: BLE001 — нет каталога ориентаций: считаем как есть
+            pass
+        disk = _mesh_ext_disk()
+        key = _mesh_ext_key(sid, path, yaw) if disk is not None else None
+        got = disk.get(key) if key else None
+        rec = got[0] if got and isinstance(got[0], dict) and got[0].get('ext') else None
+        if rec is None:
+            rec = _mesh_ext_calc(path, yaw)
+            if key and rec.get('ext'):
+                disk.put(key, rec)
+                disk.flush()
+        if 'base' in rec:
+            _MESH_BASE_CACHE[sid] = tuple(rec['base']) if isinstance(rec['base'], list) else rec['base']
+        if 'front' in rec:
+            _MESH_FRONT_CACHE[sid] = rec['front']
+        ext = tuple(rec['ext']) if rec.get('ext') else None
     _MESH_EXT_CACHE[sid] = ext
     return ext
 
