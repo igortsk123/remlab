@@ -14,6 +14,8 @@
     новое наблюдение %, новые TG; суть поменялась — наблюдение title (новая редакция — решение директора, не дозаписи);
     задача пропала из реестра — список, ничего не удаляется;
   • остальные файлы (D02, D04, D04p, D06, D08, блокнот) — изменились → новая версия строк; D04 → наблюдения % для задач (только ⏳).
+Показанные ✅ (D04p) назад не уходят (аудит 16 п. 3): файла нет или из него пропала задача, которая в реестре по-прежнему 100 %, — отказ,
+иначе сводка объявила бы старые завершения заново.
 Тот же срез повторно — already_imported. Позиция пишется событием history `ad2.poziciya`.
 
     python dozapis.py БАЗА ПАПКА_СРЕЗА
@@ -110,6 +112,11 @@ def dozapis(db, vhod):
         prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
         if prev:
             return json.loads(prev[0]), 'already_imported'
+        byli = {x.strip() for x in (versiya(c, 'D04p') or '').splitlines() if x.strip()}
+        sto = {f[0] for f in (x.split('\t') for x in raw[3].decode().splitlines() if x[:1] == 'Z') if len(f) > 3 and f[3] == '100'}
+        propali = sorted((byli & sto) - {x.strip() for x in (pok or b'').decode().splitlines()})
+        s.check(not propali, f'{POKAZANO}: ' + ('файла нет в срезе' if pok is None else f'пропало {len(propali)} показанных ({", ".join(propali[:5])}…)')
+                + ' — завершения ушли бы владельцу повторно; вернуть файл из прошлого среза')
         for zs in ZHURNALY:                                   # был принят, а в срезе нет: дозапись его не читает, proverit не сверяет
             if zs not in zhurnaly and poziciya(c, zs)[0]:
                 stats['net_zhurnala_' + zs] = 1

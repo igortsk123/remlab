@@ -16,6 +16,9 @@ E="$PAPKA/ad2-5"; mkdir -p "$E"
 sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводке следующего выпуска (vosstanovlenie.stroki_svodki)
   "$PY" -B "$AD2/vosstanovlenie.py" sboj "$1" "$2" --hvost "$(tail -c 300 "$E/$1.err" 2>/dev/null)" > /dev/null 2>&1 || true
 }
+# один обход за раз (аудит 16 п. 3): второй запуск той же папки уходит сразу, не дожидаясь и ничего не записав
+exec 9> "$E/obhod.lock"
+flock -n 9 || { echo "ОБХОД НЕ НАЧАТ: идёт другой обход этой папки ($E/obhod.lock)" >&2; exit 75; }
 # один исполнитель (аудит 16 п. 1): не та сессия, машина не по плану, нет места или база не пишется — обход не начинается, база не тронута
 rc=0; "$PY" -B "$AD2/pereklyuchenie.py" sverka "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA" > "$E/sverka.json" 2> "$E/sverka.err" || rc=$?
 cat "$E/sverka.err" >&2

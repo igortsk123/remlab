@@ -4,7 +4,8 @@
 # Журналы владельца (20.12, два бота — номера пересекаются, import_tekushchee.ZHURNALY): journal.jsonl — ВСЕГДА журнал бота algor
 # по ssh (бот algor работает всегда, база помнит его позицию); journal-pakardev.jsonl — журнал бота pakardev (эта машина), если есть.
 # pakardev: plan-zadach.md, последние 300 строк журнала обходов, блокнот. Плюс SHA256SUMS.
-# Запуск (на pakardev): srez.sh <корень> → печатает путь папки <корень>/vhod/<ГГГГММДДTЧЧММZ>
+# Запуск (на pakardev): srez.sh <корень> → печатает путь папки <корень>/vhod/<ГГГГММДДTЧЧММZ>; минута занята другим срезом —
+# своя папка с «-2», «-3»… (аудит 16 п. 3: два запуска 20.12 в 14:40 писали в одну). SHA256SUMS пишется последним: нет его — срез не закончен.
 set -euo pipefail
 KOREN="$1"
 REPO="${REMLAB_REPO:-$HOME/igor/remlab}"
@@ -14,8 +15,12 @@ DIREKTOR=$(python3 "$KTO" --plan "$REPO/.memory_bank/plan-zadach.md" --ssh)
 ALGOR=$(python3 "$KTO" --ssh-mashiny algor)
 ZHURNAL=.local/state/remlab/owner-journal/journal.jsonl
 S=$(date -u +%Y%m%dT%H%MZ)
-D="$KOREN/vhod/$S"
-mkdir -p "$D"
+mkdir -p "$KOREN/vhod"
+D="$KOREN/vhod/$S"; N=1
+until mkdir "$D" 2>/dev/null; do          # mkdir без -p — занять папку может только один
+  N=$((N + 1)); [ "$N" -le 20 ] || { echo "срез: не создать папку $D" >&2; exit 1; }
+  D="$KOREN/vhod/$S-$N"
+done
 # зависший ssh не держит обход (Codex d1c57f5d6): соединение ≤ 15 с, связь пропала — обрыв через 30 с, весь файл ≤ AD2_SCP_TIMEOUT (120 с);
 # сбой scp — срез падает, выпуска нет, позиции базы не трогаются
 SCP_TIMEOUT="${AD2_SCP_TIMEOUT:-120}"
@@ -28,7 +33,13 @@ vzyat() {   # $1 — путь от домашней папки; $2 — ssh-ад�
 vzyat .local/share/remlab/zadachi.tsv "$DIREKTOR"
 vzyat .local/share/remlab/glavnye-zadachi.txt "$DIREKTOR"
 vzyat .local/state/remlab/svodka-obhoda.md "$DIREKTOR"
-vzyat .local/share/remlab/zadachi-pokazano.txt "$DIREKTOR"
+# показанные ✅ (аудит 16 п. 3): без файла сводка объявила бы старые завершения заново — не молчать и не подставлять пустой
+if ! vzyat .local/share/remlab/zadachi-pokazano.txt "$DIREKTOR"; then
+  P=$(ls -1d "$KOREN"/vhod/*/zadachi-pokazano.txt 2>/dev/null | tail -1 || true)
+  echo "СРЕЗ ОСТАНОВЛЕН: ~/.local/share/remlab/zadachi-pokazano.txt на машине директора (${DIREKTOR:-эта}) не взят. Пустой не создавать:" \
+       "вернуть из последнего среза (${P:-срезов с ним нет}) или с машины прежнего директора" >&2
+  exit 3
+fi
 vzyat "$ZHURNAL" "$ALGOR"
 if [ -f "$HOME/$ZHURNAL" ]; then vzyat "$ZHURNAL" "" journal-pakardev.jsonl; fi
 cp -p "$REPO/.memory_bank/plan-zadach.md" "$D/"
