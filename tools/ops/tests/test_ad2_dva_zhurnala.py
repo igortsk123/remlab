@@ -133,8 +133,98 @@ def test_staraya_poziciya_bez_istochnika(tmp_path):
         assert dz.poziciya(c, 'D05') == (10, 'x', 1) and dz.poziciya(c, 'D05p') == (0, s.sha(b''), 0)
 
 
-def test_srez_zhurnal_algor_s_algor(capsys):
+def test_otkat_zhurnala_conflict(tmp_path):
+    """Codex d1c57f5d6: срез A → дописка B → снова A (журнал откатили к принятой версии) — Conflict, а не already_imported; любой журнал."""
+    db, b = baza(tmp_path)
+    dz.dozapis(db, b)                                                            # A
+    c2 = tmp_path / 'c'
+    shutil.copytree(b, c2)
+    pisat(c2 / 'journal.jsonl', dict(MSG, id=7100))
+    pisat(c2 / 'journal-pakardev.jsonl', dict(MSG, id=5600))
+    assert dz.dozapis(db, c2)[1] == 'imported'                                  # B
+    do = dump(db)
+    with pytest.raises(s.Conflict, match='откачен'):
+        dz.dozapis(db, b)                                                        # снова A: оба журнала короче позиций
+    d = tmp_path / 'd'                                                           # откачен только журнал pakardev
+    shutil.copytree(c2, d)
+    shutil.copyfile(b / 'journal-pakardev.jsonl', d / 'journal-pakardev.jsonl')
+    with pytest.raises(s.Conflict, match='D05p'):
+        dz.dozapis(db, d)
+    e = tmp_path / 'e'                                                           # откачен только журнал algor
+    shutil.copytree(c2, e)
+    shutil.copyfile(b / 'journal.jsonl', e / 'journal.jsonl')
+    with pytest.raises(s.Conflict, match=r'journal\.jsonl \(D05\)'):
+        dz.dozapis(db, e)
+    assert dump(db) == do and dz.dozapis(db, c2)[1] == 'already_imported'       # ничего не записано; сам B — по-прежнему повтор
+
+
+def test_d05p_propal_posle_priema(tmp_path):
+    """Codex d1c57f5d6: журнал pakardev принят, в следующем срезе его нет — дозапись его не читает (счёт net_zhurnala_D05p),
+    сверка не выдаёт ложную потерю; вернулся дописанным — читается со своей позиции."""
+    db, b = baza(tmp_path)
+    dz.dozapis(db, b)
+    c2 = tmp_path / 'c'
+    shutil.copytree(b, c2)
+    (c2 / 'journal-pakardev.jsonl').unlink()
+    pisat(c2 / 'journal.jsonl', dict(MSG, id=7100))
+    st, res = dz.dozapis(db, c2)
+    assert res == 'imported' and st['events_msg'] == 1 and st['net_zhurnala_D05p'] == 1
+    assert dz.proverit(db, c2) == []
+    d = tmp_path / 'd'
+    shutil.copytree(c2, d)
+    shutil.copyfile(b / 'journal-pakardev.jsonl', d / 'journal-pakardev.jsonl')
+    pisat(d / 'journal-pakardev.jsonl', dict(MSG, id=5600))
+    st, res = dz.dozapis(db, d)
+    assert res == 'imported' and st['events_msg_D05p'] == 1 and 'net_zhurnala_D05p' not in st and dz.proverit(db, d) == []
+
+
+SREZ = os.path.join(ROOT, 'tools', 'direktor', 'ad2', 'srez.sh')
+# подставной scp: пишет аргументы, «algor@…:путь» берёт из папки FAKE_ALGOR; FAKE_SCP_ZAVIS — висит (exec: сигнал timeout — ему)
+SCP = ('#!/bin/bash\nprintf "%s\\n" "$*" >> "$FAKE_SCP_LOG"\n[ -n "${FAKE_SCP_ZAVIS:-}" ] && exec sleep 60\n'
+       'n=$#; dst="${!n}"; for a in "$@"; do case "$a" in *@*:*) src="$FAKE_ALGOR/${a#*:}";; esac; done\ncp "$src" "$dst"\n')
+
+
+def mir_sreza(tmp_path):
+    home, repo, algor, bin_ = (tmp_path / x for x in ('home', 'repo', 'algor', 'bin'))
+    for p, t in {home / '.local/share/remlab/zadachi.tsv': 'Z1\n', home / '.local/share/remlab/glavnye-zadachi.txt': 'g\n',
+                 home / '.local/share/remlab/zadachi-pokazano.txt': 'p\n', home / '.local/state/remlab/svodka-obhoda.md': 's\n',
+                 home / '.local/state/remlab/obhod-direktora.log': 'o\n',
+                 home / '.local/state/remlab/owner-journal/journal.jsonl': '{"t":"msg","zhurnal":"pakardev"}\n',
+                 algor / '.local/state/remlab/owner-journal/journal.jsonl': '{"t":"msg","zhurnal":"algor"}\n',
+                 repo / '.memory_bank/plan-zadach.md': '# План\nДиректор: pakardev с 20.12\n',
+                 repo / '.memory_bank/_intake/session-scratch.md': '# блокнот\n', bin_ / 'scp': SCP}.items():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(t, encoding='utf-8')
+    os.chmod(bin_ / 'scp', 0o755)
+    env = dict(os.environ, HOME=str(home), REMLAB_REPO=str(repo), PATH=f'{bin_}:{os.environ["PATH"]}', FAKE_ALGOR=str(algor),
+               FAKE_SCP_LOG=str(tmp_path / 'scp.log'))
+    return env
+
+
+def test_srez_zhurnal_algor_s_algor_i_vtoroj(tmp_path):
+    import subprocess
+    env = mir_sreza(tmp_path)
+    r = subprocess.run([SREZ, str(tmp_path / 'koren')], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    v = r.stdout.strip().splitlines()[-1]
+    assert 'algor' in open(os.path.join(v, 'journal.jsonl'), encoding='utf-8').read()               # D05 — с algor по ssh
+    assert 'pakardev' in open(os.path.join(v, 'journal-pakardev.jsonl'), encoding='utf-8').read()   # D05p — с этой машины
+    log = (tmp_path / 'scp.log').read_text(encoding='utf-8')
+    assert f'{kto.MASHINY["algor"].ssh}:.local/state/remlab/owner-journal/journal.jsonl' in log
+    assert all(o in log for o in ('BatchMode=yes', 'ConnectTimeout=15', 'ServerAliveInterval=10', 'ServerAliveCountMax=3'))
+
+
+def test_srez_zavisshij_ssh_ne_derzhit(tmp_path):
+    """Codex d1c57f5d6: зависший ssh к algor — срез падает за предел времени, папки среза без журнала; обход тоже под пределом."""
+    import subprocess
+    import time
+    env = dict(mir_sreza(tmp_path), FAKE_SCP_ZAVIS='1', AD2_SCP_TIMEOUT='2')
+    t0 = time.monotonic()
+    r = subprocess.run([SREZ, str(tmp_path / 'koren')], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and time.monotonic() - t0 < 20 and not r.stdout.strip()
+    with open(os.path.join(ROOT, 'tools', 'direktor', 'ad2', 'ad2-obhod.sh'), encoding='utf-8') as f:
+        assert 'timeout -k 10 "${AD2_SREZ_TIMEOUT:-300}" "$AD2/srez.sh"' in f.read()
+
+
+def test_kto_ssh_mashiny(capsys):
     assert kto.main(['--ssh-mashiny', 'algor']) == 0 and capsys.readouterr().out.strip() == kto.MASHINY['algor'].ssh
-    with open(os.path.join(ROOT, 'tools', 'direktor', 'ad2', 'srez.sh'), encoding='utf-8') as f:
-        t = f.read()
-    assert '--ssh-mashiny algor' in t and 'vzyat "$ZHURNAL" "$ALGOR"' in t and 'journal-pakardev.jsonl' in t

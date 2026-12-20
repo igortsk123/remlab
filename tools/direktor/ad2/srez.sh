@@ -16,9 +16,14 @@ ZHURNAL=.local/state/remlab/owner-journal/journal.jsonl
 S=$(date -u +%Y%m%dT%H%MZ)
 D="$KOREN/vhod/$S"
 mkdir -p "$D"
+# зависший ssh не держит обход (Codex d1c57f5d6): соединение ≤ 15 с, связь пропала — обрыв через 30 с, весь файл ≤ AD2_SCP_TIMEOUT (120 с);
+# сбой scp — срез падает, выпуска нет, позиции базы не трогаются
+SCP_TIMEOUT="${AD2_SCP_TIMEOUT:-120}"
 vzyat() {   # $1 — путь от домашней папки; $2 — ssh-адрес машины (пусто — эта); $3 — имя в срезе (без — то же)
   local HOST="$2" IMYA="${3:-$(basename "$1")}"
-  if [ -n "$HOST" ]; then scp -q -p -o BatchMode=yes "$HOST:$1" "$D/$IMYA"; else cp -p "$HOME/$1" "$D/$IMYA"; fi
+  if [ -n "$HOST" ]; then
+    timeout -k 5 "$SCP_TIMEOUT" scp -q -p -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$HOST:$1" "$D/$IMYA"
+  else cp -p "$HOME/$1" "$D/$IMYA"; fi
 }
 vzyat .local/share/remlab/zadachi.tsv "$DIREKTOR"
 vzyat .local/share/remlab/glavnye-zadachi.txt "$DIREKTOR"

@@ -17,7 +17,8 @@ sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводк
   "$PY" -B "$AD2/vosstanovlenie.py" sboj "$1" "$2" --hvost "$(tail -c 300 "$E/$1.err" 2>/dev/null)" > /dev/null 2>&1 || true
 }
 # срез и дозапись — как раньше: упали или «РАСХОЖДЕНИЙ» — выпуска нет (обход директора: сводку не слать), но сбой записан
-rc=0; V=$("$AD2/srez.sh" "$PAPKA" 2> "$E/srez.err") || rc=$?
+# весь срез — не дольше AD2_SREZ_TIMEOUT (300 с; каждый scp внутри — свой предел): зависший ssh к algor не держит обход (Codex d1c57f5d6)
+rc=0; V=$(timeout -k 10 "${AD2_SREZ_TIMEOUT:-300}" "$AD2/srez.sh" "$PAPKA" 2> "$E/srez.err") || rc=$?
 if [ "$rc" -ne 0 ]; then sboj srez "$rc"; cat "$E/srez.err" >&2; exit "$rc"; fi
 rc=0; "$PY" -B "$AD2/dozapis.py" "$BAZA" "$V" > "$V/dozapis.json" 2> "$E/dozapis.err" || rc=$?
 if [ "$rc" -ne 0 ]; then sboj dozapis "$rc"; cat "$E/dozapis.err" >&2; exit "$rc"; fi

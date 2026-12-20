@@ -50,6 +50,11 @@ def bot_zhurnala(source: str, bot: str) -> str:
     return bot + ZHURNALY[source][1]
 
 
+def istochnik_bota(bot: str) -> str:
+    """Обратное bot_zhurnala: из какого журнала сообщение (бот с суффиксом — второй журнал, без «@» — D05)."""
+    return next((zs for zs, (_, suf) in ZHURNALY.items() if suf and bot.endswith(suf)), 'D05')
+
+
 def zakryt_sql(l: str = 'l', i: str = 'i') -> str:
     """SQL-условие «строка legacy {l} — закрытие сообщения inbox {i}»: тот же номер и бот того же журнала (суффикс источника)."""
     def bot(suf):

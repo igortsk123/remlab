@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import store as s  # noqa: E402
-from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand  # noqa: E402
+from import_tekushchee import BLOKNOT, FAYLY, POKAZANO, ZHURNALY, bot_zhurnala, expand, istochnik_bota  # noqa: E402
 from nablyudeniya import posl_batch  # noqa: E402
 import razbor as rz  # noqa: E402
 
@@ -77,10 +77,19 @@ def dozapis(db, vhod):
     stats = collections.Counter()
     with s.tx(db) as c:
         s.check(c.execute('SELECT mode FROM project').fetchone()[0] in ('shadow', 'active', 'draining'), 'приём событий в recovery — нет')
+        s.check(c.execute('SELECT count(*) FROM imports').fetchone()[0] > 0, 'сначала первичный импорт (import_tekushchee)')
+        # позиции журналов — ДО «уже принято» (Codex d1c57f5d6): срез A → B → снова A (журнал откатили) — это Conflict, не повтор
+        pozicii = {}
+        for zs, zh in zhurnaly.items():
+            bajty, sha0, strok0 = pozicii[zs] = poziciya(c, zs)
+            s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0,
+                    f'журнал {ZHURNALY[zs][0]} ({zs}) переписан или откачен, а не дописан — сверить вручную')
         prev = c.execute('SELECT stats FROM imports WHERE digest=?', (batch,)).fetchone()
         if prev:
             return json.loads(prev[0]), 'already_imported'
-        s.check(c.execute('SELECT count(*) FROM imports').fetchone()[0] > 0, 'сначала первичный импорт (import_tekushchee)')
+        for zs in ZHURNALY:                                   # был принят, а в срезе нет: дозапись его не читает, proverit не сверяет
+            if zs not in zhurnaly and poziciya(c, zs)[0]:
+                stats['net_zhurnala_' + zs] = 1
 
         def keep(name, i, ref, line):
             c.execute('INSERT INTO legacy VALUES(?,?,?,?,?)', (batch, name, i, ref, line))
@@ -93,9 +102,7 @@ def dozapis(db, vhod):
         klyuch = {}
         for zs, zh in zhurnaly.items():
             suf = '' if zs == 'D05' else '_' + zs                    # имена счёта D05 — как раньше
-            bajty, sha0, strok0 = poziciya(c, zs)
-            s.check(len(zh) >= bajty and s.sha(zh[:bajty]) == sha0,
-                    f'журнал {ZHURNALY[zs][0]} ({zs}) переписан, а не дописан — сверить вручную')
+            bajty, sha0, strok0 = pozicii[zs]
             novye = zh[bajty:].decode().splitlines()
             if zh[bajty:] and not zh.endswith(b'\n'):
                 novye = novye[:-1]                                     # недописанная последняя строка — в следующий раз
@@ -201,10 +208,11 @@ def proverit(db, vhod):
         if line.strip() and not line.startswith('#'):
             f = line.split('\t')
             reestr[f[0]] = (f[3], expand(f[5]))
-    msg = set()
+    msg, est = set(), set()
     for zs, (imya, _) in ZHURNALY.items():                         # оба журнала: бот второго — с суффиксом, как в базе
         if not (vhod / imya).exists():
-            continue
+            continue                                                # нет в срезе — его сообщения в базе не сверяем (Codex d1c57f5d6)
+        est.add(zs)
         zh = (vhod / imya).read_text(encoding='utf-8')
         stroki = zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]   # недописанная строка — как у дозаписи
         msg |= {(bot_zhurnala(zs, e['bot']), str(e['id'])) for e in map(json.loads, stroki) if e['t'] == 'msg'}
@@ -221,7 +229,7 @@ def proverit(db, vhod):
             a = {int(x) for (x,) in c.execute("SELECT value FROM aliases WHERE task=? AND namespace='TG'", (k,))}
             if not tg <= a:
                 bad.append(f'{k}: TG нет в базе {sorted(tg - a)[:5]}')
-        inbox = {(b, m) for b, m in c.execute('SELECT bot,mid FROM inbox')}
+        inbox = {(b, m) for b, m in c.execute('SELECT bot,mid FROM inbox') if istochnik_bota(b) in est}
         if inbox != msg:
             bad.append(f'сообщений в журнале {len(msg)}, в базе {len(inbox)}')
     return bad
