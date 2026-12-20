@@ -505,6 +505,16 @@ def test_perevypusk_povorachivaet_perenesyonnuyu_krovat_i_2d_kak_3d(monkeypatch)
     assert _krovat(again) == _krovat(new) and rep2['storony']['os'] == 0 and rep2['storony']['povernuto'] == 0
 
 
+def test_perevypusk_ne_teryaet_znachki_bez_predmeta(monkeypatch):
+    res, old = staryj_mebel_tur(monkeypatch)
+    for v in old['variants']:                                                            # в туре этого предмета в 3D нет (модели не было)
+        v['items'] = [i for i in v['items'] if not i['role'].startswith('тумба')]
+    bylo = sorted(f['type'] for f in res['panels'][0]['furniture'])
+    new, _ = RI.reissue(JOB, res, old, ctx=CTX)
+    stalo = sorted(f['type'] for f in new['trial']['panels'][0]['furniture'])
+    assert stalo == bylo and any(t.startswith('тумба') for t in stalo)
+
+
 def test_perevypusk_ne_mebel_tura_2d_ne_trogaet():
     flat, old = old_tour()
     new, rep = RI.reissue(JOB, flat, old, ctx=CTX)

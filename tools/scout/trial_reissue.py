@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 
@@ -183,7 +184,8 @@ def disowned(new: dict, e: dict, o: dict | None) -> bool:
 def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
     """ТУР С МЕБЕЛЬЮ ПО ОТВЕТУ НЕЙРОСЕТИ (T-20261220-krovat-podushki): мебель переносится из прежней версии, поэтому правило стороны сборщика
     (`storona_po_tipu`: кровать изголовьем к стене) применяем к перенесённым предметам здесь же, а значки 2D-плана (`trial.panels[].furniture`,
-    с кашпо и коврами) делаем из этих же предметов — 2D и 3D показывают одну сторону. До этого в `new` лежат коробки ответа (`korobki`):
+    с кашпо и коврами) делаем из этих же предметов — 2D и 3D показывают одну сторону. Значок из предмета ЗАМЕНЯЕТ значок ответа того же
+    вида рядом; значки без предмета (зеркало, растение, стенка без модели) остаются как были — вид плана страницы не беднеет. До этого в `new` лежат коробки ответа (`korobki`):
     по ним берётся пятно предмета. Меняет `carried` и `new['trial']['panels']` на месте. → отчёт или None (тур не такого рода)."""
     if not any(it.get('dims_src') in MEBEL_TURA_SRC for vs in carried.values() for v in vs for it in v['items']):
         return None
@@ -191,11 +193,10 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
     import opus_mebel_tur as O
     tcfg, kcfg, tr_cfg = O.rules().get('storona_po_tipu') or {}, K.rules(), TB.TR.rules()
     plan_rooms = {(p['id'], r['id']): (p, r) for p in res['panels'] for r in p['rooms']}
-    contours = {p['id']: p['rooms'] for p in res['panels']}
     itog: dict = {'povernuto': 0, 'os': 0, 'kovry': 0, 'narusheniya': [], 'mimo_korobki': []}
     for panel in new['trial']['panels']:
         otvet = panel.get('furniture') or []
-        po_komnatam = O.assign(otvet, contours[panel['id']]) if otvet else {}
+        ostatok = list(otvet)                              # значки ответа, ещё не заменённые предметом
         znachki: list = []
         for q in panel['rooms']:
             rid = q['id']
@@ -208,7 +209,6 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
             box = new['rooms_geo'].get(rid) or {}
             if abs(box.get('w', 0) - geo['w']) > 2 or abs(box.get('d', 0) - geo['d']) > 2:
                 itog['mimo_korobki'].append(rid)           # коробка прежней версии не сходится с планом — координатам не верим, комнату не трогаем
-                znachki += po_komnatam.get(room['id'], [])
                 continue
             P = O.Polygon(room['contour']).buffer(0)
             if P.geom_type == 'MultiPolygon':
@@ -231,9 +231,13 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
                         continue
                     info = {'type': tip, 'h': it['h'], 'ru': (kcfg.get('korotko') or {}).get(tip, tip), 'en': (kcfg.get('en') or {}).get(tip, 'item'),
                             'flat': tip in (kcfg.get('ploskie') or [])}
-                    znachki.append(O.znachok(it, sdvig, info))
+                    z = O.znachok(it, sdvig, info)
+                    ryadom = [a for a in ostatok if a['type'] == tip and math.dist(a['c'], z['c']) <= 100]
+                    if ryadom:
+                        ostatok.remove(min(ryadom, key=lambda a: math.dist(a['c'], z['c'])))
+                    znachki.append(z)
         if znachki:
-            panel['furniture'] = znachki
+            panel['furniture'] = znachki + ostatok
         else:
             panel.pop('furniture', None)
     return itog
