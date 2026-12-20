@@ -761,6 +761,10 @@ jobs:
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_trial_reissue.py -q -p no:cacheprovider  # перевыпуск тура «как есть» (T-20261110-05) и доклейка осей стен старым турам (T-20261201-telo-dokleit-osi, R-TRY-DOKLEIT-OSI): меняется только кадр косых комнат, прямые побайтно прежние и при ВКЛ inner_floor (сторож osi_guard), косая с мебелью — по осям
       - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_demo.py -q -p no:cacheprovider -k does_not_empty_the_room  # угловой диван не влезает — гостиную обставляют прямым, не отказ (T-20261220)
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/tests/test_trial_bedroom.py -q -p no:cacheprovider -k missing_bank  # нет файла наборов спален — ошибка, а не «нет товара» (T-20261220)
+      - if: matrix.part == 3
         run: python tools/scout/product_names.py --selftest   # одно название у товара: единое правило витрина/туры, финальный проход, сторож «витрина = туры» (T-20261119-97, П1.92)
       - if: matrix.part == 3
         run: python -m pytest tools/scout/tests/test_cams_par.py -q -p no:cacheprovider   # пары ракурсов: подбор кусками, перенос из прежней собранной версии не теряет пары и cams_shared (T-20261118-22/1)

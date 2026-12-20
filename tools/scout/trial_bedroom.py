@@ -24,7 +24,7 @@
   ~/venvs/scout/bin/python trial_bedroom.py --bench <trial_id> model-*.json [--frames <папка>] [--brief <файл.json>]
 Кадры: сверху (каждый вариант; пустая комната — с кодом исхода) и от двери (меши). Исход комнаты — код (`ROOM_STATES`), не текст.
   ~/venvs/scout/bin/python trial_bedroom.py --coverage [--out <папка>]    # А: живые готовые кровати по ширине × стилю
-Банк — `TRIAL_BEDROOM_SETS` (по умолчанию `tools/scout/sets-bedroom.json` этой копии). Код выхода: 0 — готово, 3 — частично, 2 — отказ.
+Банк — `TRIAL_BEDROOM_SETS` (по умолчанию `tools/scout/sets-bedroom.json` этой копии). Код выхода: 0 — готово, 3 — частично, 2 — отказ. Нет банка или он пуст — ошибка (код 1).
 """
 from __future__ import annotations
 
@@ -289,8 +289,13 @@ def _bed_ok(it: dict) -> bool:
 
 
 def load_bank() -> list:
+    """Банк наборов спален. Нет файла или в нём ни одного набора — это сбой сборки, а не пустой каталог: шкаф, комод и тумбы берутся
+    только из банка, и подбор отвечал «нет товара» по каждой спальне без единой ошибки (T-20261220). Падаем — стадия пишет `stage_failed`."""
     path = os.environ.get('TRIAL_BEDROOM_SETS') or os.path.join(HERE, 'sets-bedroom.json')
-    return R.load_bank(path)
+    bank = R.load_bank(path)
+    if not bank:
+        raise RuntimeError(f'нет банка наборов спален: {path} — файла нет или в нём ни одного набора')
+    return bank
 
 
 def bank_pool(bank: list, style: str, role: str) -> list:

@@ -243,6 +243,18 @@ def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
     return itog
 
 
+def mebel_ne_podbirali(old: dict) -> bool:
+    """Версия пути Этажей, где мебель ещё не подбирали («стены» до «Подтвердить планировку»): предметов нет, ни одна комната не обставлена
+    и не получила отказ подбора. `reissue_no_source` — не отказ подбора: так прежние перевыпуски метили такую комнату (T-20261220: 9 комнат
+    в 7 турах показывали «подбор не удался», хотя его не было)."""
+    if 'etazhi_reader' not in ((old.get('trial') or {}).get('flags') or []):
+        return False
+    if any(v.get('items') for v in old.get('variants') or []):
+        return False
+    return all(r.get('furniture_state') != 'ready' and (r.get('furniture_state') != 'refused' or r.get('furniture_code') == NO_SOURCE)
+               for r in old.get('apartment_rooms') or [])
+
+
 def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_keys: set | None = None) -> tuple[dict, dict]:
     """→ (новые данные страницы, отчёт). Отказ сборщика (план не собрать текущим кодом) — `BundleRefused` наверх: тур остаётся прежним.
     `osi_keys` — (панель, комната) с доклеенными осями стен (`osi_vkleit`): перенесённая ПУСТАЯ комната, у которой кадр сменился на внутренние грани,
@@ -333,6 +345,18 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     storony = storony_mebeli(new, res, carried)          # сторона мебели и значки 2D — одним правилом со сборкой
     if storony is not None:
         report['storony'] = storony
+    # мебель не подбирали — комната не «отказ», а ждёт «Подтвердить планировку» (и та, что прежний перевыпуск уже пометил отказом). Меняем
+    # только исход и пустой вариант: вторая сборка «только стены» перенумеровала бы комнаты у туров, где чинить нечего (T-20261220)
+    zhdut = [e for e in new['apartment_rooms'] if e.get('furniture_code') == NO_SOURCE] if mebel_ne_podbirali(old) else []
+    for e in zhdut:
+        rid = e['id']
+        e.update(TB._outcome('awaiting_confirm'))
+        if carried.get(rid):
+            carried[rid] = [TB._empty_variant(rid, new['rooms_geo'][rid], 'awaiting_confirm')]
+        for key in ('no_source', 'kept_outcome'):
+            if rid in report[key]:
+                report[key].remove(rid)
+        report.setdefault('zhdet_podtverzhdeniya', []).append(rid)
     # порядок вариантов — как у сборщика (по комнатам), прежние варианты комнаты — в прежнем порядке
     order, variants = [], []
     for v in new['variants']:
@@ -398,7 +422,9 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
     trial = dict(new['trial'])
     if (old.get('trial') or {}).get('mebel_znachki'):    # пометка «значки мебели тура» терялась при перевыпуске (сборщик «стены» её не пишет)
         trial['mebel_znachki'] = True
-    trial['furniture'] =(old.get('trial') or {}).get('furniture') or trial['furniture']
+    trial['furniture'] = 'awaiting_confirm' if zhdut else (old.get('trial') or {}).get('furniture') or trial['furniture']
+    # сводка по комнатам — ПОСЛЕ переноса исходов (сборщик считал её до него: 551 из 626 туров прохода 20.12 расходились с комнатами)
+    trial['furniture_outcome'] = TB.furniture_summary(new['apartment_rooms'])
     trial['flags'] = sorted(set(trial.get('flags') or []) | set((old.get('trial') or {}).get('flags') or []))
     trial['complete'] = all(r['furniture_state'] != 'pending' for r in new['apartment_rooms'])
     trial['refused_rooms'] = [x for x in trial.get('refused_rooms') or [] if x.get('room_id') not in report['kept_furniture']]
