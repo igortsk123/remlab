@@ -37,6 +37,25 @@ def test_e08_e18(tmp_path):
     assert r['E18']['prohod'] and r['E18']['na_15_min']['deystvie'] == 'observe' and r['E18']['posle_sroka']['deystvie'] == 'diagnose'
 
 
+def test_e08_na_baze_gde_uzhe_est_operaciya(tmp_path, monkeypatch):
+    """20.12: E08 требовал пустую таблицу операций и упал на живой базе после первой настоящей выдачи (Z96)."""
+    db = baza(tmp_path, 'a')
+    sc.e15(db)                                                              # оставляет в базе одну операцию
+    r = sc.e08_e18(db, task='Z2')['E08']
+    assert r['prohod'] and r['operacij_do'] == 1
+    zamer = sc.pg.zamer
+
+    def s_zakazom(c, *a):                                                   # прогноз, который сам что-то заказал, не проходит
+        c.execute("INSERT INTO operations SELECT 'lishnyaya','lishnyaya',payload_hash,payload_ref,decision,permit,action,target,units,"
+                  "'queued',created FROM operations LIMIT 1")
+        return zamer(c, *a)
+    db2 = baza(tmp_path, 'b')
+    sc.e15(db2)
+    monkeypatch.setattr(sc.pg, 'zamer', s_zakazom)
+    r2 = sc.e08_e18(db2, task='Z2')['E08']
+    assert not r2['prohod'] and not r2['operacii_te_zhe']
+
+
 def test_e11(tmp_path):
     db = baza(tmp_path, 'a')
     zdorov = dict(mashina='algor', service=True, session=True, signal_file=True, mtime=int(NOW.timestamp()) - 120)

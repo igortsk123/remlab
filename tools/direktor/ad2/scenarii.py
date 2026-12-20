@@ -103,6 +103,7 @@ def e08_e18(db, task='Z47'):
     t = aktivirovat(db, 'stend-prognoz')
     with s.tx(db, True) as c:
         task = otkrytaya(c, task)
+        bylo = c.execute('SELECT * FROM operations ORDER BY id').fetchall()   # на живой базе операции уже есть (Z96, 20.12)
     nachalo = int(datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc).timestamp())
     with s.tx(db) as c:
         f = dict(metric='prinyato', unit='list', sample='sotnya-v18', method='try-v17', start=nachalo, due=nachalo + 40 * 60, target=100)
@@ -113,11 +114,11 @@ def e08_e18(db, task='Z47'):
         pg.zamer(c, d2, 95, nachalo + 15 * 60, 'stend: hod p1')
         na15 = pg.proverit(c, d2, nachalo + 15 * 60)
         posle = pg.proverit(c, d2, nachalo + 75 * 60)
-        ops = c.execute('SELECT count(*) FROM operations').fetchone()[0]
-    e08 = len(ist) == 2 and ist[0][1] == f['due'] and ist[1][2] == d1 and bool(ist[1][3]) and not p1 and ops == 0
+        te_zhe = c.execute('SELECT * FROM operations ORDER BY id').fetchall() == bylo
+    e08 = len(ist) == 2 and ist[0][1] == f['due'] and ist[1][2] == d1 and bool(ist[1][3]) and not p1 and te_zhe
     e18 = na15['deystvie'] == 'observe' and posle['deystvie'] == 'diagnose' and posle['sleduyushchaya'] > nachalo + 75 * 60
     return dict(E08=dict(redakcii=[(x[1] - nachalo) // 60 for x in ist], svyaz=ist[1][2] == d1, prichina=ist[1][3], p1_podobrana=bool(p1),
-                         prohod=e08),
+                         operacij_do=len(bylo), operacii_te_zhe=te_zhe, prohod=e08),
                 E18=dict(na_15_min=na15, posle_sroka=posle, prohod=e18))
 
 
