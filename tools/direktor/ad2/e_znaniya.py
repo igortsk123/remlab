@@ -106,6 +106,9 @@ def reshit(db, repo, key, state, reason, *, revision=None, anchor=None, target=N
         store.audit(c, 'knowledge.' + state, key, reason=reason, anchor=anchor, revision=revision)
 
 
+PROVERKA = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'memory-health.mjs'))   # штатная проверка памяти
+
+
 def repeticiya(bloknot, glavnye=None):
     """check_memory.run комплекта на временной копии с сегодняшним блокнотом. → строки итога.
     Три открытых дела комплекта: каждое в блокноте или с проверенным назначением (glavnye-zadachi.txt / git) — иначе отказ."""
@@ -130,14 +133,13 @@ def repeticiya(bloknot, glavnye=None):
         scratch = bank / '_intake/session-scratch.md'
         scratch.parent.mkdir()
         scratch.write_bytes(original)
-        for cwd in (repo, core, core):
-            path = Path(git('rev-parse', '--show-toplevel', cwd=cwd)) / journal
-            require(path == repo / journal, 'wrong root')
-            path.parent.mkdir(exist_ok=True)
-            if not path.exists() or 'demo-verify' not in path.read_text().splitlines():
-                with path.open('a') as f: f.write('demo-verify\n')
-        require(list(repo.rglob('verify-log.tsv')) == [path] and path.read_text() == 'demo-verify\n', 'journal')
-        out.append('E21 PASS: one demo log, one receipt')
+        for cwd in (repo, core, core):                             # штатная команда /memory-check, из корня и из core, с повтором
+            subprocess.run(['node', PROVERKA, '--log-verify', 'core/demo.md', '--claims', '1', '--mismatch', '0', '--fixed', '0', '--reason', 'rotation'],
+                           cwd=cwd, env=env, check=True, capture_output=True)
+        zhurnaly = [str(x.relative_to(repo)) for x in repo.rglob('verify-log.tsv')]
+        zapisej = [x for x in (repo / journal).read_text().splitlines() if '\tcore/demo.md\t' in x] if (repo / journal).is_file() else []
+        e21 = zhurnaly == [journal] and len(zapisej) == 1
+        out.append(f"E21 {'PASS' if e21 else 'FAIL'}: журналы {zhurnaly}, записей проверки {len(zapisej)}")
         db = work / 'shadow.db'
         store.init(db)
         target = '.memory_bank/core/demo.md'

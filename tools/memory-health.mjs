@@ -15,7 +15,9 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { editLogPath } from "./code-touch-hint.mjs";
 
-const root = process.cwd();
+// Корень — корень git-копии, а не текущая папка: запуск из .memory_bank/core завёл второй журнал в .memory_bank/core/.memory_bank (09.12; E21).
+const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+const root = top.status === 0 ? top.stdout.trim() : process.cwd();
 const CH = join(root, ".memory_bank", "changelog");
 const VLOG = join(CH, "verify-log.tsv");
 const VHEAD = "date\tdoc\treason\tclaims\tmismatch\tfixed\tnote\n";
@@ -43,7 +45,12 @@ if (args[0] === "--log-verify") {
     appendFileSync(VLOG, VHEAD);
   }
   const note = (arg("--note") || "").replace(/[\t\n]/g, " ");
-  appendFileSync(VLOG, [today(), doc, reason, n("--claims"), n("--mismatch"), n("--fixed"), note].join("\t") + "\n");
+  const row = [today(), doc, reason, n("--claims"), n("--mismatch"), n("--fixed"), note].join("\t");
+  if (readFileSync(VLOG, "utf8").split("\n").includes(row)) {
+    console.log(`уже записано: ${doc} (${reason})`); // та же проверка того же дня — одна запись (E21)
+    process.exit(0);
+  }
+  appendFileSync(VLOG, row + "\n");
   console.log(`записано: ${doc} — утверждений ${n("--claims")}, расхождений ${n("--mismatch")}, исправлено ${n("--fixed")} (${reason})`);
   process.exit(0);
 }

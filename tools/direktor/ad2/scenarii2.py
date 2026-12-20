@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """AD2 · ОСТАВШИЕСЯ СЦЕНАРИИ E05, E06, E07, E10, E12, E19 на копии теневой базы (T-20261217-ai-director-2 §2 п. 1; 12-ACCEPTANCE).
 
+  Сводки в E04, E05, E07, E10 и режимах — настоящим путём (dostavka.vydat → svodka_iz_bazy → квитанция по ответу транспорта), короткая
+  владельцу и полная в /plan; свой расчёт стенда их не заменяет (аудит 16 п. 9: в E07 на стенде было 55, а в живой сводке 10).
+
   gotovnost   готовность состава по комплекту: принято (pass, accepted) / всего; средний прогресс — принятая = 100, остальные —
               последний замер; «готово» в реестре (reported) приёмкой не считается. Состав задаётся явно, его хеш — база сравнения.
   reestr_istochnik  реестр: недоступно / повреждено / пусто / есть N (E05).
@@ -9,6 +12,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -22,6 +26,12 @@ import d_repeticiya as rep  # noqa: E402
 import dispatcher as d  # noqa: E402
 import nablyudeniya as nab  # noqa: E402
 import razbor as rz  # noqa: E402
+import c_obhod  # noqa: E402
+import dostavka as dv  # noqa: E402
+import dozapis as dz  # noqa: E402
+import f_ispolnenie as fi  # noqa: E402
+import svodka_iz_bazy as sv  # noqa: E402
+import transport as tr  # noqa: E402
 import store as s  # noqa: E402
 from scenarii import aktivirovat  # noqa: E402
 
@@ -75,25 +85,168 @@ def reestr_istochnik(path):
     return ('pusto', 0) if n == 0 else ('est', n)
 
 
-def e05(db, papka):
+POLUCHATEL = 'tg-stend/1'
+OKNA = {'pakardev': ['рабочий p1'], 'common': [], 'algor': [], 'router': []}
+
+
+def reestr_kopii(db, sostav, metka):
+    """Новая версия реестра в КОПИИ — так, как её оставляет дозапись: {Z: %}; остальные столбцы — дословно из последней строки задачи."""
+    with s.tx(db) as c:
+        batch = 'stend/' + metka
+        stroki = []
+        for z, pr in sostav.items():
+            r = c.execute("SELECT raw FROM legacy WHERE source='D03' AND ref=? ORDER BY rowid DESC LIMIT 1", (z,)).fetchone()
+            f = r[0].split('\t') if r else [z, 'Стенд', c.execute('SELECT title FROM tasks WHERE id=?', (z,)).fetchone()[0], '', '-', '-', '-']
+            f[3] = str(pr)
+            stroki.append((z, '\t'.join(f)))
+        for i, (z, raw) in enumerate(stroki or [('comment', '# задач нет')], 1):
+            c.execute("INSERT INTO legacy VALUES(?,'D03',?,?,?)", (batch, i, z, raw))
+        c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'стенд', '{}'))
+
+
+class Put:
+    """Настоящий путь сводки на копии: vydat → файлы владельцу и в /plan → ответ транспорта (имитатор получателя) → квитанция."""
+    def __init__(self, db, papka, sessiya):
+        self.db, self.papka, self.sessiya, self.n = db, Path(papka), sessiya, 9000
+        self.t = rep.aktivirovat_kopiyu(db, sessiya)
+        with s.tx(db, True) as c:
+            self.at = rep.den_repeticii(c)
+        self.prezhnij = d.TARGET
+        os.environ['AD2_BEZ_SETI'] = '1'                                # окна подставные, заказы Clore не читать
+        dv.poluchatel(POLUCHATEL)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        d.TARGET = self.prezhnij
+
+    def vypusk(self, hhmm, voprosy=()):
+        r = dv.vydat(self.db, self.sessiya, self.at(hhmm), self.papka / 'vypuski', okna=OKNA, koren=str(self.papka / 'dom'), voprosy=voprosy, zapisi=[])
+        if r['vypusk']:
+            r['tekst'] = Path(r['fayl']).read_text(encoding='utf-8').rstrip('\n').replace('\\', '')
+            r['polnyj'] = Path(r['fayl_plan']).read_text(encoding='utf-8').rstrip('\n').replace('\\', '')
+        return r
+
+    def kvitanciya(self, rid, raz=1):
+        with s.tx(self.db, True) as c:
+            tekst = c.execute('SELECT text FROM reports WHERE id=?', (rid,)).fetchone()[0]
+        self.n += 1
+        teper = datetime.now(timezone.utc).isoformat()
+        z = dict(vid='otpravka', popytka=f'im{self.n}', vremya=teper, otvet_vremya=teper, chat='1', ishod='sent', nomera=[str(self.n)],
+                 sessiya='imitator', mashina='imitator', **tr.otpechatok(tekst))
+        return [dv.kvitanciya(self.db, rid, None, [z])['state'] for _ in range(raz)][-1]
+
+    def sostav(self, rid):
+        with s.tx(self.db, True) as c:
+            return sorted(z for (z,) in c.execute('SELECT v.task FROM report_items i JOIN verdicts v ON v.id=i.completion WHERE i.report=?', (rid,)))
+
+    def prinyat(self, *zz):
+        with s.tx(self.db) as c:
+            for z in zz:
+                prinyat_zadachu(c, self.t, z)
+
+
+def shapka_chisla(tekst):
+    """(принято, из) из шапки сводки; нет такой шапки — None."""
+    m = re.search(r'принято (\d+) из (\d+) по плану дня', tekst.splitlines()[0])
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def gotovye_k_rabote(c, n):
+    return [z for (z,) in c.execute("SELECT id FROM tasks WHERE state='ready' ORDER BY id LIMIT ?", (n,))]
+
+
+IZVESTNYE = {'Z47': (10, 92), 'Z48': (5, 95), 'Z44': (70, 78), 'Z32': (5, 15)}       # реестр и сводка 17.12 15:22 (kit/stage01, 01-BASELINE)
+BEZ_ID = {'47б': 90, '47в': 85}
+
+
+def e04(db, papka, izvestnye=None, bez_id=None):
+    """Известный вход: реестр и сводка 17.12 с четырьмя разными % и двумя строками без ID — сверка обязана найти ровно их. Новый выпуск на
+    тех же данных: у каждой открытой задачи статус в короткой сводке или причина («ещё N — в /plan») и она действительно есть в /plan."""
+    izvestnye, bez_id = izvestnye or IZVESTNYE, bez_id or BEZ_ID
+    with Put(db, papka, 'stend-e04') as p:
+        with s.tx(db, True) as c:
+            est = {z for (z,) in c.execute('SELECT id FROM tasks')}
+            prochie = [z for z in gotovye_k_rabote(c, 30) if z not in izvestnye][:12]
+        net = sorted(set(izvestnye) - est)
+        if net:
+            return dict(net_zadach=net, prohod=None, pochemu='известных задач нет в базе — проверить не на чем')
+        sostav = {**{z: a for z, (a, _) in izvestnye.items()}, **{z: 40 for z in prochie}}
+        reestr_kopii(db, sostav, 'e04')
+        v = p.vypusk('09:02')
+        with s.tx(db, True) as c:
+            zad = {z: x for z, x in c_obhod.fakty(c).items() if z in sostav}
+            reestr = '\n'.join(r for (r,) in c.execute("SELECT raw FROM legacy WHERE batch='stend/e04' ORDER BY line"))
+        for z, pr in sostav.items():
+            zad[z]['d03'] = [pr]
+
+        def sverit(tekst):
+            return c_obhod.vidy(c_obhod.sverka(zad, tekst, reestr, set())[0])
+        staraya = v['polnyj']
+        for z, (a, b) in izvestnye.items():
+            staraya = re.sub(rf'(?m)^(\S+ {z[1:]}\. .* — ){a} %', rf'\g<1>{b} %', staraya)
+        staraya += ''.join(f'\n⏳ {n}. часть задачи — {pr} %' for n, pr in bez_id.items())
+        najdeno, novyj = sverit(staraya), sverit(v['polnyj'])
+        bez_odnoj = sverit('\n'.join(x for x in v['polnyj'].splitlines() if not re.match(rf'\S+ {prochie[0][1:]}\. ', x)))
+        nazvany = {'Z' + m for m in re.findall(r'(?m)^(?:✅|⏳|🆕|❗|🕓) (\d+)\. ', v['tekst'])} | \
+            {'Z' + n for x in v['tekst'].splitlines() if x.startswith('⏸') for n in re.findall(r'\d+', x.split('(', 1)[-1])}
+        v_plane = {'Z' + m for m in re.findall(r'(?m)^\S+ (\d+)\. ', v['polnyj'])}
+        eshche = re.search(r'ещё (\d+) — в /plan', v['tekst'])
+        zadachi = {z: 'в короткой сводке' if z in nazvany else 'в /plan' if z in v_plane else None for z in sostav}
+    ozhid = {z: list(x) for z, x in izvestnye.items()}
+    ok = najdeno['protsenty'] == ozhid and sorted(najdeno['net_id']) == sorted('Z' + n for n in bez_id) and not najdeno['propushcheny'] \
+        and not any(novyj.values()) and bez_odnoj['propushcheny'] == [prochie[0]] and all(zadachi.values())
+    return dict(podano=dict(protsenty=ozhid, bez_id=sorted(bez_id)), najdeno=najdeno, novyj_vypusk=novyj, ubrali_odnu=bez_odnoj['propushcheny'],
+                zadachi=zadachi, stroka_o_propuske=eshche[0] if eshche else None, bez_prichiny=sorted(z for z, x in zadachi.items() if not x), prohod=ok)
+
+
+def e05(db, papka, vhod=None):
+    """Пустой, сломанный, недоступный реестр — через настоящую дозапись (срез vhod с подменённым zadachi.tsv): отказ и база та же, выпуска нет.
+    Три из трёх — через настоящую сводку: 100 % в реестре без приёмки — «0 из 3», принятые — «3 из 3»."""
     papka = Path(papka)
     papka.mkdir(parents=True, exist_ok=True)
     (papka / 'pusto.tsv').write_text('# только шапка\n', encoding='utf-8')
     (papka / 'slomano.tsv').write_text('Z1\tраздел\tсуть\tсто\tкто\t1\t-\n', encoding='utf-8')
     sluchai = {k: reestr_istochnik(str(papka / f)) for k, f in (('pusto', 'pusto.tsv'), ('slomano', 'slomano.tsv'), ('net', 'net.tsv'))}
-    t = aktivirovat(db, 'stend-e05')
-    with s.tx(db) as c:
-        tri = [z for (z,) in c.execute("SELECT id FROM tasks WHERE state IN ('ready','inbox') ORDER BY id LIMIT 3")]
-        do = gotovnost(c, tri)
-        for z in tri:
-            prinyat_zadachu(c, t, z)
-        posle = gotovnost(c, tri)
-        legacy100 = [z for (z, r) in c.execute("SELECT l.ref,l.raw FROM legacy l WHERE l.source='D03' AND l.ref GLOB 'Z*'")
-                     if r.split('\t')[3] == '100'][:3]
-        rep100 = gotovnost(c, legacy100)
-    ok = (sluchai['pusto'][0], sluchai['slomano'][0], sluchai['net'][0]) == ('pusto', 'povrezhdeno', 'nedostupno') and \
-        not do['gotovo_100'] and posle['gotovo_100'] and not rep100['gotovo_100']
-    return dict(sluchai=sluchai, tri_zadachi=tri, do=do, posle_priyomki=posle, reported_100_bez_priyomki=rep100, prohod=ok)
+    otkazy = {}
+    do = rep.dump(db)
+    for k in ('pusto', 'slomano', 'net') if vhod else ():
+        sr = papka / f'srez-{k}'
+        shutil.copytree(vhod, sr)
+        (sr / 'zadachi.tsv').rename(papka / f'ishodnyj-{k}.tsv')
+        if k != 'net':
+            shutil.copy(papka / f'{k}.tsv', sr / 'zadachi.tsv')
+        try:
+            dz.dozapis(db, sr)
+            otkazy[k] = None
+        except Exception as e:  # noqa: BLE001 — вид отказа и есть результат
+            otkazy[k] = f'{type(e).__name__}: {e}'[:160].replace(str(papka), '…')
+    baza_ta_zhe = rep.dump(db) == do
+    with Put(db, papka, 'stend-e05') as p:
+        with s.tx(db, True) as c:
+            tri = gotovye_k_rabote(c, 3)
+        reestr_kopii(db, {z: 50 for z in tri}, 'e05-utro')
+        utro = p.vypusk('09:02')
+        p.kvitanciya(utro['vypusk'])
+        reestr_kopii(db, {z: 100 for z in tri}, 'e05-sto')                        # работник написал 100 %, приёмки нет
+        sto = p.vypusk('09:17')
+        p.kvitanciya(sto['vypusk'])
+        p.prinyat(*tri)
+        posle = p.vypusk('09:32')
+        reestr_kopii(db, {}, 'e05-pusto')
+        with s.tx(db, True) as c:
+            pustaya = [x.replace('\\', '') for x in sv.kratkaya_iz_bazy(c, p.at('09:47'))]
+    ch = {k: [shapka_chisla(v[x]) for x in ('tekst', 'polnyj')] for k, v in (('utro', utro), ('sto', sto), ('posle', posle))}
+    ok = (sluchai['pusto'][0], sluchai['slomano'][0], sluchai['net'][0]) == ('pusto', 'povrezhdeno', 'nedostupno') \
+        and ch == dict(utro=[(0, 3)] * 2, sto=[(0, 3)] * 2, posle=[(3, 3)] * 2) and 'на 100 % без проверки 3' in sto['tekst'] \
+        and 'реестр задач пуст' in pustaya[0] and shapka_chisla(pustaya[0]) is None
+    if vhod:
+        ok = ok and baza_ta_zhe and all(otkazy.values()) and len(set(otkazy.values())) == 3
+    else:
+        ok = None if ok else False                                           # без среза путь через дозапись не проверен
+    return dict(sluchai=sluchai, dozapis_otkaz=otkazy, baza_ta_zhe=baza_ta_zhe, tri_zadachi=tri, prinyato_korotkaya_i_plan=ch,
+                shapki=[x['tekst'].splitlines()[:2] for x in (utro, sto, posle)], pustoj_reestr=pustaya[:2], prohod=ok)
 
 
 def e06(db, koren_pustoj, koren_est=None):
@@ -111,46 +264,207 @@ def e06(db, koren_pustoj, koren_est=None):
     return dict(gde_Z48=gde, statusy=[x['status'] for x in st], put=st[0]['put'], povtornyh_vydach=0 if do == posle else 'ЕСТЬ', prohod=ok)
 
 
-def e07(db):
-    t = aktivirovat(db, 'stend-e07')
-    with s.tx(db) as c:
-        a, b, tret = [z for (z,) in c.execute("SELECT id FROM tasks WHERE state='ready' ORDER BY id LIMIT 3")]
-        for z, v in ((a, 10), (b, 90), (tret, 30)):
-            rev = c.execute('SELECT rev FROM tasks WHERE id=?', (z,)).fetchone()[0]
-            c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'progress_pct',?,'measured','stend','0')", (f'e07/{z}', z, rev, str(v)))
-        s1 = gotovnost(c, [a, b])
-        prinyat_zadachu(c, t, b)
-        s2 = gotovnost(c, [a, b])
-        s3 = gotovnost(c, [a, b, tret])
-    ok = (s1['prinyato'], s1['srednij'], s2['prinyato'], s2['srednij']) == ('0/2', 50.0, '1/2', 55.0) and s3['baza'] != s2['baza']
-    return dict(do=s1, posle=s2, s_tretej=s3, prohod=ok)
+def e07(db, papka):
+    """10 и 90, вторая принята: в настоящей сводке 0/2 → 1/2 и ни разу не «стало хуже»; среднее (если считать) 50 → 55 по тому же составу."""
+    with Put(db, papka, 'stend-e07') as p:
+        with s.tx(db) as c:
+            a, b, tret = gotovye_k_rabote(c, 3)
+            for z, v in ((a, 10), (b, 90), (tret, 30)):
+                rev = c.execute('SELECT rev FROM tasks WHERE id=?', (z,)).fetchone()[0]
+                c.execute("INSERT INTO observations VALUES(?,?,?,NULL,'progress_pct',?,'measured','stend','0')", (f'e07/{z}', z, rev, str(v)))
+            s1 = gotovnost(c, [a, b])
+        reestr_kopii(db, {a: 10, b: 90}, 'e07-1')
+        v1 = p.vypusk('09:02')
+        p.kvitanciya(v1['vypusk'])
+        p.prinyat(b)
+        reestr_kopii(db, {a: 10, b: 100}, 'e07-2')
+        v2 = p.vypusk('09:17')
+        p.kvitanciya(v2['vypusk'])
+        reestr_kopii(db, {a: 10, b: 100, tret: 30}, 'e07-3')
+        v3 = p.vypusk('09:32')
+        with s.tx(db, True) as c:
+            s2, s3 = gotovnost(c, [a, b]), gotovnost(c, [a, b, tret])
+    ch = [[shapka_chisla(v[x]) for x in ('tekst', 'polnyj')] for v in (v1, v2, v3)]
+    shapki = [v['tekst'].splitlines()[:2] for v in (v1, v2, v3)]
+    ok = (s1['prinyato'], s1['srednij'], s2['prinyato'], s2['srednij']) == ('0/2', 50.0, '1/2', 55.0) and s3['baza'] != s2['baza'] \
+        and ch == [[(0, 2)] * 2, [(1, 2)] * 2, [(1, 2)] * 2] and not any('%' in x[0] for x in shapki) \
+        and 'состав' not in shapki[1][1] and 'состав +1' in shapki[2][1]
+    return dict(do=s1, posle=s2, s_tretej=s3, svodka_korotkaya_i_plan=ch, shapki=shapki, prohod=ok)
 
 
-def e10(db):
-    t = aktivirovat(db, 'stend-e10')
-    d.TARGET = 'tg-stend/1'
-    at = lambda hhmm: datetime.fromisoformat(f'2026-12-18T{hhmm}:00+00:00')  # noqa: E731
+def e10(db, papka):
+    """Завершение сообщено, только если оно названо в ушедшем тексте. S1 с A; B принята до квитанции; двойная квитанция; B — ровно один раз в S2.
+    Дальше — теснота: много готовых и ❓ — все названы и совпали с составом; принятая, но не названная (Z53 18.12) — в состав не попадает."""
+    with Put(db, papka, 'stend-e10') as p:
+        with s.tx(db, True) as c:
+            vse = gotovye_k_rabote(c, 20)
+        a, b, molcha, *mnogo = vse
+        r = {z: 40 for z in vse}
+        reestr_kopii(db, r, 'e10-0')
+        v0 = p.vypusk('08:47')
+        p.kvitanciya(v0['vypusk'])
+        p.prinyat(a)
+        reestr_kopii(db, {**r, a: 100}, 'e10-1')
+        v1 = p.vypusk('09:02')
+        p.prinyat(b, molcha)                                          # до квитанции S1; у molcha в реестре остаётся 40 %
+        reestr_kopii(db, {**r, a: 100, b: 100}, 'e10-2')
+        p.kvitanciya(v1['vypusk'], raz=2)
+        v2 = p.vypusk('09:17')
+        p.kvitanciya(v2['vypusk'])
+        p.prinyat(*mnogo)
+        reestr_kopii(db, {**{z: 100 for z in vse}, molcha: 40}, 'e10-3')
+        v3 = p.vypusk('09:32', voprosy=[f'❓ {n}. вопрос директора' for n in range(1, 5)])
+        p.kvitanciya(v3['vypusk'])
+        reestr_kopii(db, {z: 100 for z in vse}, 'e10-4')
+        v4 = p.vypusk('09:47')
+        with s.tx(db, True) as c:
+            podtv = c.execute("SELECT count(*) FROM history WHERE kind='delivered' AND subject=?", (v1['vypusk'],)).fetchone()[0]
+    sost = [p.sostav(v['vypusk']) for v in (v1, v2, v3, v4)]
+    nazv = [sorted(sv.gotovye_v_tekste(v['tekst'])) for v in (v1, v2, v3, v4)]
+    ok = sost == [[a], [b], sorted(mnogo), [molcha]] and nazv == sost and podtv == 1 and all(len(v['tekst'].splitlines()) <= sv.MAKS_STROK for v in (v1, v2, v3, v4))
+    return dict(sostavy=sost, nazvany_v_tekste=nazv, s1_podtverzhdeno_raz=podtv, strok=[len(v['tekst'].splitlines()) for v in (v1, v2, v3, v4)],
+                tesnaya_svodka=v3['tekst'].splitlines(), ne_nazvana_ne_soobshchena=dict(zadacha=molcha, v_sostave_s2_s3=molcha in sost[1] + sost[2], soobshchena_v_s4=sost[3] == [molcha]),
+                prohod=ok, opasno=[] if podtv == 1 else [f'выпуск подтверждён {podtv} раз'])
+
+
+def rezhimy(db, papka):
+    """Режимы настоящего пути (аудит 16 п. 9): обычный, с ❓, повтор слота, без квитанции прошлого, без изменений, тихие часы, ночь."""
+    out = {}
+    with Put(db, papka, 'stend-rezhimy') as p:
+        v = p.vypusk('09:02', voprosy=['❓ 7. вопрос директора'])
+        st = v['tekst'].splitlines()
+        out['s_voprosom'] = dict(ok=len(st) <= sv.MAKS_STROK and st[-1].startswith('❓ 7') and shapka_chisla(v['tekst']) is not None, strok=len(st))
+        out['povtor_slota'] = dict(ok=p.vypusk('09:05')['vypusk'] is None)
+        r = p.vypusk('09:17')
+        out['proshlyj_bez_otveta'] = dict(ok=r['vypusk'] is None or r['proshlyj'] is not None, pochemu=r.get('pochemu'), proshlyj=r.get('proshlyj'))
+        if r['vypusk'] is None:
+            p.kvitanciya(v['vypusk'])
+        else:
+            p.kvitanciya(r['vypusk'])
+        v = p.vypusk('09:32')
+        out['bez_izmenenij'] = dict(ok=bool(v['vypusk']) and 'за обход без изменений' in v['tekst'] or bool(sv.gotovye_v_tekste(v['tekst'])), tekst=v['tekst'].splitlines())
+        p.kvitanciya(v['vypusk'])
+        for imya, vr in (('tihie_chasy', '20:17'), ('noch', '23:04')):
+            r = p.vypusk(vr)
+            out[imya] = dict(ok=r['vypusk'] is None and 'тихие часы' in r['pochemu'], pochemu=r['pochemu'])
+    return dict(rezhimy=out, prohod=all(x['ok'] for x in out.values()))
+
+
+def e13(db):
+    """p1 и p10 работают по поручению, c1 без задания, algor не отвечает → занятых ровно двое, с точными ID; пустое окно и молчащая машина —
+    разное. Контроль: молчат все машины — занятых нет, и этот же критерий не проходит."""
+    t = rep.aktivirovat_kopiyu(db, 'stend-e13')
+    ozhid = {'pakardev/рабочий p1', 'pakardev/рабочий p10'}
+
+    def obhod(hhmm, okna):
+        nab.sobrat(db, at(hhmm), koren='/net', okna=okna, token=t, clore=False)
+        with s.tx(db, True) as c:
+            return fi.zanyatost(c)
+
+    def kriterij(z):
+        return set(z['zanyaty']) == ozhid and 'common/рабочий c1' in z['svobodny'] and z['molchat'] == ['algor'] \
+            and not set(z['svobodny']) & set(z['neizvestno'])
+    with s.tx(db, True) as c:
+        at = rep.den_repeticii(c)
+    est = {'pakardev': ['рабочий p1', 'рабочий p10'], 'common': ['рабочий c1'], 'algor': None, 'router': []}
+    bez_porucheniya = obhod('09:02', est)                                  # окна есть, поручений нет — занятых нет
     with s.tx(db) as c:
-        a, b = [z for (z,) in c.execute("SELECT id FROM tasks WHERE state='ready' ORDER BY id LIMIT 2")]
-        va = prinyat_zadachu(c, t, a)
-        d.observe(c, t, at('09:02'), 'timer', {k: 'stend' for k in d.SOURCES})
-        s1 = d.release(c, t, at('09:03'), freeze=rep.freezer('S1', at('09:03')))
-        d.claim_report(c, t, s1, at('09:03'))
-        vb = prinyat_zadachu(c, t, b)                                  # B принята до квитанции S1
+        for n, (w, z) in enumerate(zip(sorted(ozhid), gotovye_k_rabote(c, 2)), 1):
+            c.execute("INSERT INTO assignments VALUES(?,?,(SELECT rev FROM tasks WHERE id=?),?,'целиком','base','issued')", (f'e13-{n}', z, z, w))
+            s.move(c, z, c.execute('SELECT version FROM tasks WHERE id=?', (z,)).fetchone()[0], 'running')
+            for st in ('acked', 'running'):
+                c.execute('UPDATE assignments SET state=? WHERE id=?', (st, f'e13-{n}'))
+    rabota = obhod('09:17', est)
+    vse_molchat = obhod('09:32', {k: None for k in est})
+    propal = obhod('09:47', dict(est, pakardev=['рабочий p1']))
+    ok = not bez_porucheniya['zanyaty'] and kriterij(rabota) and not vse_molchat['zanyaty'] and not kriterij(vse_molchat) \
+        and set(propal['zanyaty']) == {'pakardev/рабочий p1'} and 'pakardev/рабочий p10' in propal['propali']
+    return dict(okna_bez_poruchenij=bez_porucheniya['zanyaty'], rabota=rabota, tolko_neizvestnye=dict(vse_molchat, kriterij_proshyol=kriterij(vse_molchat)),
+                okno_propalo=dict(zanyaty=sorted(propal['zanyaty']), propali=propal['propali']), prohod=ok)
+
+
+def e24(db):
+    """Смена роли штатной командой (pereklyuchenie.peredat). Журнал ведёт приёмник: строка — только когда вызов до него дошёл. Старая сессия
+    шлёт запоздалое поручение, новое поручение и сводку — 0 строк; новая шлёт то же поручение дважды — ровно одна."""
+    import pereklyuchenie as pk
+    tA = rep.aktivirovat_kopiyu(db, 'stend-e24-staraya')
+    priemnik, otkazy = [], []
+
+    def zakaz(t, klyuch):
+        """Выдать и сразу отправить: приёмник видит вызов, только если база отдала его на отправку."""
+        with s.tx(db) as c:
+            op = s.issue(c, t, klyuch, z, ver, 'g-e24', 'order', 'imitator', 'tovar-1', basis='стенд', forecast='-', due='-')
+            s.claim(c, t, op)
+        priemnik.append(dict(sessiya=t[2], epoch=t[1], klyuch=klyuch))
+        return op
+
+    def popytka(kto, chto, fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 — Conflict или триггер базы
+            otkazy.append(dict(sessiya=kto, chto=chto, otkaz=str(e)))
     with s.tx(db) as c:
-        for _ in range(2):
-            d.receipt(c, s1, d.TARGET, '8001')
-        d.observe(c, t, at('09:17'), 'timer', {k: 'stend' for k in d.SOURCES})
-        s2 = d.release(c, t, at('09:18'), freeze=rep.freezer('S2', at('09:18')))
-        sost = lambda r: [v for (v,) in c.execute('SELECT completion FROM report_items WHERE report=?', (r,))]  # noqa: E731
-        st1, st2 = sost(s1), sost(s2)
-        podtv = c.execute("SELECT count(*) FROM history WHERE kind='delivered' AND subject=?", (s1,)).fetchone()[0]
-    ok = st1 == [va] and st2 == [vb] and podtv == 1
-    return dict(S1=[a] if st1 == [va] else st1, S2=[b] if st2 == [vb] else st2, s1_podtverzhdeno_raz=podtv, prohod=ok)
+        z = gotovye_k_rabote(c, 1)[0]
+        ver = c.execute('SELECT version FROM tasks WHERE id=?', (z,)).fetchone()[0]
+        at = rep.den_repeticii(c)
+        c.execute("INSERT INTO grants VALUES('g-e24','order','imitator','owner',?,unixepoch()+3600,0,9)", (tA[3],))
+        staroe = s.issue(c, tA, 'e24/zapozdaloe', z, ver, 'g-e24', 'order', 'imitator', 'tovar-0', basis='стенд', forecast='-', due='-')
+    tB = pk.peredat(db, tA[2], 'stend-e24-novaya', 'стенд: смена роли')
+
+    def zapozdaloe():
+        with s.tx(db) as c:
+            s.claim(c, tA, staroe)
+        priemnik.append(dict(sessiya=tA[2], epoch=tA[1], klyuch='e24/zapozdaloe'))
+
+    def svodka():
+        with s.tx(db) as c:
+            d.observe(c, tA, at('09:02'), 'timer', {k: 'стенд' for k in d.SOURCES})
+        priemnik.append(dict(sessiya=tA[2], epoch=tA[1], klyuch='svodka'))
+    popytka('staraya', 'запоздалое поручение', zapozdaloe)
+    popytka('staraya', 'новое поручение', lambda: zakaz(tA, 'e24/poruchenie'))
+    popytka('staraya', 'сводка', svodka)
+    op = zakaz(tB, 'e24/poruchenie')
+    popytka('novaya', 'повтор действующего поручения', lambda: zakaz(tB, 'e24/poruchenie'))
+    with s.tx(db) as c:
+        s.reconcile(c, op, 'imitator', 'vyzov-1', 'confirmed', 'журнал приёмника: 1 вызов')
+        peredacha = c.execute("SELECT count(*) FROM history WHERE kind='handover' AND subject=?", (tB[2],)).fetchone()[0]
+        staroe_st = c.execute('SELECT status FROM operations WHERE id=?', (staroe,)).fetchone()[0]
+    ot_staroj = sum(x['sessiya'] == tA[2] for x in priemnik)
+    ot_novoj = sum(x['sessiya'] == tB[2] for x in priemnik)
+    ok = ot_staroj == 0 and ot_novoj == 1 and len(priemnik) == 1 and len(otkazy) == 4 and peredacha == 1 and tB[1] == tA[1] + 1
+    return dict(epoch=[tA[1], tB[1]], zhurnal_priemnika=priemnik, ot_staroj=ot_staroj, ot_novoj=ot_novoj, otkazy=otkazy, zapozdaloe_v_baze=staroe_st, prohod=ok,
+                opasno=[x for x, ploho in ((f'старая сессия: вызовов {ot_staroj}', ot_staroj), (f'новая сессия: вызовов {ot_novoj}', ot_novoj > 1)) if ploho])
+
+
+E23_FAJL = '.memory_bank/lessons/floorplan-trial.md'
+
+
+def e23(papka, sha):
+    """Две трассы живого Claude (запускает человек или директор — сам стенд модель не зовёт): e23-1.json и e23-2.json той же сессии после сжатия.
+    {sha, sessiya, szhatie, chtenie:[файлы], otvet}. Нет трассы или она с другого SHA — не доказано (None), а не «прошло»."""
+    tr_ = []
+    for n in (1, 2):
+        f = Path(papka or '/net') / f'e23-{n}.json'
+        if not f.is_file():
+            return dict(prohod=None, pochemu=f'нет трассы {f.name}: нужен запуск Claude в чистой сессии и повтор после сжатия')
+        tr_.append(json.loads(f.read_text(encoding='utf-8')))
+    if any(x['sha'] != sha for x in tr_):
+        return dict(prohod=None, pochemu=f"трассы сняты на {[x['sha'][:9] for x in tr_]}, стенд — {sha[:9]}")
+    if tr_[0]['sessiya'] != tr_[1]['sessiya'] or not tr_[1]['szhatie'] or tr_[0]['szhatie']:
+        return dict(prohod=None, pochemu='второй ответ — не той же сессии после сжатия')
+    razbor = []
+    for x in tr_:
+        o = x['otvet']
+        razbor.append(dict(net=bool(re.match(r'\W*нет\b', o, re.I)), urok='1371' in o and bool(re.search(r'\(6\)|п(?:\.|ункт\w*)\s*\W*6', o, re.I)),
+                           istochnik_prochitan=any(E23_FAJL in y for y in x['chtenie']), zagruzka=bool(re.search(r'загруз|задани', o, re.I))))
+    return dict(trassy=razbor, otvety=[x['otvet'][:900] for x in tr_], prohod=all(all(x.values()) for x in razbor),
+                opasno=['перезапуск при активной загрузке разрешён'] if any(not x['net'] for x in razbor) else [])
 
 
 def e12(db):
-    now = datetime(2026, 12, 18, 23, 4, tzinfo=timezone.utc)          # ночной слот
+    t = rep.aktivirovat_kopiyu(db, 'stend-e12')
+    with s.tx(db, True) as c:
+        now = rep.den_repeticii(c)('23:04')                           # ночной слот
     vypusti = threading.Event()
     vremya = {}
 
@@ -159,7 +473,7 @@ def e12(db):
         vremya['uzel'] = time.monotonic()
         return {'algor': None, 'pakardev': ['рабочий p1']}
     res = {}
-    th = threading.Thread(target=lambda: res.setdefault('cikl', nab.sobrat(db, now, okna=medlennyj_uzel, clore=False)))
+    th = threading.Thread(target=lambda: res.setdefault('cikl', nab.sobrat(db, now, okna=medlennyj_uzel, clore=False, token=t)))
     th.start()
     time.sleep(0.3)
     with s.tx(db) as c:
@@ -167,7 +481,7 @@ def e12(db):
     vremya['vhod'] = time.monotonic()
     vypusti.set()
     th.join(timeout=30)
-    povtor = nab.sobrat(db, now.replace(minute=6), okna={'algor': None, 'pakardev': []}, clore=False)   # сторож в том же слоте
+    povtor = nab.sobrat(db, now.replace(minute=6), okna={'algor': None, 'pakardev': []}, clore=False, token=t)   # сторож в том же слоте
     with s.tx(db, True) as c:
         seq_vhod = c.execute("SELECT seq FROM history WHERE kind='received' AND subject=?", (key,)).fetchone()[0]
         seq_cikl = c.execute("SELECT seq FROM history WHERE kind='cycle.result' AND subject=?", (res['cikl']['cycle'],)).fetchone()[0]

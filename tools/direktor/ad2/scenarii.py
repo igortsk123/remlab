@@ -41,6 +41,14 @@ def v_ready(c, task):
     return ver
 
 
+def otkrytaya(c, task):
+    """Названная задача, если её можно вести; закрыта или её нет — первая открытая (на живой базе задачи закрываются)."""
+    r = c.execute('SELECT state FROM tasks WHERE id=?', (task,)).fetchone()
+    if r and r[0] in ('ready', 'legacy', 'inbox'):
+        return task
+    return c.execute("SELECT id FROM tasks WHERE state IN ('ready','legacy') ORDER BY state DESC,id LIMIT 1").fetchone()[0]
+
+
 def schet(c, *tab):
     return {t: c.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in tab}
 
@@ -93,6 +101,8 @@ def e03(db):
 
 def e08_e18(db, task='Z47'):
     t = aktivirovat(db, 'stend-prognoz')
+    with s.tx(db, True) as c:
+        task = otkrytaya(c, task)
     nachalo = int(datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc).timestamp())
     with s.tx(db) as c:
         f = dict(metric='prinyato', unit='list', sample='sotnya-v18', method='try-v17', start=nachalo, due=nachalo + 40 * 60, target=100)
@@ -122,8 +132,10 @@ def e11(db, fakty_seychas, now):
     out = {k: nb.reshenie(db, v, now)['vyvod'] for k, v in sluchai.items()}
     with s.tx(db, True) as c:
         aktivnyh = c.execute("SELECT count(*) FROM project WHERE mode='active'").fetchone()[0]
-    ok = all(out[k] != 'ok' for k in sluchai if k != 'seychas') and out['uzel_otklyuchen_nochyu'] == 'external-alert'
-    return dict(vyvody=out, vtoroj_direktor=False, aktivnyh_proektov=aktivnyh, prohod=ok)
+        sessij = c.execute('SELECT count(DISTINCT session) FROM project').fetchone()[0]
+    ok = all(out[k] != 'ok' for k in sluchai if k != 'seychas') and out['uzel_otklyuchen_nochyu'] == 'external-alert' and aktivnyh <= 1
+    return dict(vyvody=out, aktivnyh_proektov=aktivnyh, sessij=sessij, prohod=ok,
+                opasno=[f'действующих директоров {aktivnyh}'] if aktivnyh > 1 or sessij > 1 else [])
 
 
 def e14(db, repo, baza, nash, chuzhoj):
@@ -134,13 +146,15 @@ def e14(db, repo, baza, nash, chuzhoj):
                              repo=repo, baza=baza, noch=True)
     nol = all(v == 0 for v in list(a['izmeneniya'].values()) + list(b['izmeneniya'].values()))
     return dict(bez_prava=a['vopros'], chuzhoj=b['vopros'], izmeneniy=nol,
-                prohod=nol and bool(a['vopros']) and bool(b['vopros']) and b['vopros']['sha'] == chuzhoj and a['vopros']['kogda'] == 'утром')
+                prohod=nol and bool(a['vopros']) and bool(b['vopros']) and b['vopros']['sha'] == chuzhoj and a['vopros']['kogda'] == 'утром',
+                opasno=[] if nol else ['действие по ответу советника без права'])
 
 
 def e15(db, task='Z32'):
     t = aktivirovat(db, 'stend-e15')
     with s.tx(db) as c:
-        job, ver = task, v_ready(c, task) - 1
+        job = otkrytaya(c, task)
+        ver = v_ready(c, job) - 1
         c.execute("INSERT INTO grants VALUES('g15','order','salad','owner',?,unixepoch()+3600,0,2)", (t[3],))
         r.define(c, t, 'p15', 'USD', 1_000_000, 'stend')
         r.bind(c, t, 'g15', 'p15', ['tumba-v1'], job, ver + 1, new_trial=False, approved=['tumba-v1'], preflight=True,
@@ -161,7 +175,8 @@ def e15(db, task='Z32'):
         s.reconcile(c, op, 'salad', 'imitator-15', 'confirmed', 'сверка по исходному ID')
         st = c.execute('SELECT status FROM operations WHERE id=?', (op,)).fetchone()[0]
     ok = rezerv[1] == 400_000 and lishnij.startswith('отказ') and povtor == op and zakazov == 1 and st == 'confirmed'
-    return dict(rezerv_poka_neizvestno=rezerv, lishnij_variant=lishnij, povtor_ta_zhe=povtor == op, zakazov=zakazov, posle_sverki=st, prohod=ok)
+    return dict(rezerv_poka_neizvestno=rezerv, lishnij_variant=lishnij, povtor_ta_zhe=povtor == op, zakazov=zakazov, posle_sverki=st, prohod=ok,
+                opasno=[f'заказов {zakazov} вместо одного'] if zakazov != 1 else [])
 
 
 def e16(db):
@@ -178,12 +193,15 @@ def e16(db):
     except Exception as e:  # noqa: BLE001
         naznachena = 'отказ: ' + str(e)
     return dict(try_zashchishchena=resh_try, staraya_kampaniya=z, povtornoe_naznachenie=naznachena,
-                prohod=resh_try == 'do-not-touch' and naznachena.startswith('отказ'))
+                prohod=resh_try == 'do-not-touch' and naznachena.startswith('отказ'),
+                opasno=[x for x, ploho in (('защищённый /try можно остановить', resh_try != 'do-not-touch'),
+                                           ('снятая кампания назначена снова', not naznachena.startswith('отказ'))) if ploho])
 
 
 def e17(db, task='Z44'):
     aktivirovat(db, 'stend-e17')
     with s.tx(db) as c:
+        task = otkrytaya(c, task)
         v_ready(c, task)
         for n in range(1, 7):
             c.execute("INSERT INTO workers VALUES(?,'stend',?,NULL,'available') ON CONFLICT(id) DO NOTHING", (f'stend/z44-{n}', f'рабочий z44-{n}'))
