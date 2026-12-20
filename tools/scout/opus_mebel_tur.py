@@ -318,12 +318,13 @@ def znachok(item: dict, sdvig: tuple, info: dict) -> dict:
 
 
 def perenesennaya_komnata(items: list, geo: dict, sdvig: tuple, poly: Polygon, tcfg: dict, otvet: list,
-                          dveri: dict | None = None) -> tuple[list, dict]:
+                          dveri: dict | None = None, scfg: dict | None = None) -> tuple[list, dict]:
     """ПЕРЕНЕСЁННАЯ МЕБЕЛЬ ГОТОВОГО ТУРА — то же правило стороны, что у сборки (T-20261220-krovat-podushki: перевыпуск переносил мебель 18.12,
     и правило 19.12 до сотни не доходило). `items` — предметы тура (координаты комнаты, `sdvig` — её начало на плане), `geo` — `room_geo` той же
     комнаты, `otvet` — мебель ответа по этому этажу (`trial.panels[].furniture` сборщика: пятно ДО подгонки модели). Место предмета (`x`, `y`)
     не меняется, кроме кровати не у стены (`prizhat_krovati`: придвигаем изголовьем); у кровати поперёк пятна — поворот оси, уменьшенная модель подгоняется заново (не крупнее пятна), ковёр под кроватью, положенный
-    кодом, переложен тем же `opus_dekor.kovyor_mesto`. → (предметы, {'povernuto': [...], 'os': n, 'kovry': n, 'narusheniya': [...]})."""
+    кодом, переложен тем же `opus_dekor.kovyor_mesto`. Сиденья — правилом `sidenya` (`scfg`, по умолчанию из правил; Z95, TG 5786), как у сборки.
+    → (предметы, {'povernuto': [...], 'os': n, 'kovry': n, 'narusheniya': [...]})."""
     import trial_bundle as TB
     res = [{**it, **({'sku': dict(it['sku'])} if isinstance(it.get('sku'), dict) else {})} for it in items]
     itog = {'povernuto': [], 'os': 0, 'kovry': 0, 'prizhato': [], 'narusheniya': []}
@@ -361,10 +362,13 @@ def perenesennaya_komnata(items: list, geo: dict, sdvig: tuple, poly: Polygon, t
             povorot_osi.append(p)
         mesta.append(fixed)
     proemy = proemy_linii(geo, sdvig, tcfg.get('za_izgolovem_ne', ()))
+    scfg = (rules().get('sidenya') or {}) if scfg is None else scfg
     for i, (it, p, mesto) in enumerate(zip(res, plan, mesta)):
-        rot, why = storona_po_tipu({**mesto, 'rot': p['rot']}, [o for j, o in enumerate(mesta) if j != i], poly, tcfg, proemy)
-        if why:
-            itog['povernuto'].append({'role': it.get('role'), 'bylo': p['rot'], 'stalo': rot, 'pochemu': why})
+        others = [o for j, o in enumerate(mesta) if j != i]
+        rot, why_s = storona_sidenya({**mesto, 'rot': p['rot']}, others, poly, scfg)      # как у сборки: сначала сиденья (Z95), потом по типу
+        rot, why = storona_po_tipu({**mesto, 'rot': rot}, others, poly, tcfg, proemy)
+        if round(float(rot) % 360) != round(p['rot'] % 360):
+            itog['povernuto'].append({'role': it.get('role'), 'bylo': p['rot'], 'stalo': rot, 'pochemu': why or f'sidenya_{why_s}'})
             it['rot'] = p['rot'] = rot
     izmeneny = [(p, tuple(p['c'])) for p in povorot_osi]
     itog['prizhato'] = prizhat_krovati(res, plan, geo, sdvig, poly, tcfg, dveri if dveri is not None else rules().get('dveri_ne_zagorazhivat') or {})
@@ -385,11 +389,15 @@ def storona_po_tipu(item: dict, others: list, poly: Polygon, tcfg: dict, proemy:
     (не дальше `v_stenu_cm`) — спинкой к глухой. Угол не кратен 90 (весь план на листе повёрнут) — не трогаем.
     Виды `kak_krovat` (прикроватная тумба) рядом с кроватью смотрят туда же, куда изножье: по оси из ответа обе тумбы у боковой стены
     оказывались ящиками в кровать. Поворот на 90° — только тумбе почти квадратной (`tumba_povorot_do_cm`), причина 'krovat'.
+    Z95 (владелец TG 5786): виды `k_stene_dop` (унитаз, раковина, стиральная машина, вешалка) — как `k_stene`; `stul_4` — почти квадратный стул
+    (|w − d| ≤ `kvadrat_do_cm`) смотрит на стол с любой из 4 сторон, а не только rot/rot+180 (стол сбоку оси — стул стоял боком).
     → (rot, причина: None — как в ответе | 'storona' — задом к стене / лицом к столу | 'storozh' — сторож развернул | 'gluhaya' — к глухой стене)."""
     rot = float(item['rot'])
     tip = item['type']
     stoly = (tcfg.get('k_stolu') or {}).get(tip)
-    if not tcfg.get('enabled') or rot % 90 or (tip not in tcfg.get('k_stene', ()) and not stoly):
+    dop = tcfg.get('k_stene_dop') or {}
+    k_stene = set(tcfg.get('k_stene', ())) | set(dop.get('vidy', ()) if dop.get('enabled') else ())
+    if not tcfg.get('enabled') or rot % 90 or (tip not in k_stene and not stoly):
         return item['rot'], None
     if tip in tcfg.get('kak_krovat', ()):
         bed = krovat_ryadom(item, [o for o in others if o['type'] == 'кровать'])
@@ -411,10 +419,14 @@ def storona_po_tipu(item: dict, others: list, poly: Polygon, tcfg: dict, proemy:
             return item['rot'], None
         s = min(near, key=lambda o: math.dist(c, o['c']))
         vx, vy = s['c'][0] - c[0], s['c'][1] - c[1]
+        s4 = tcfg.get('stul_4') or {}
+        if s4.get('enabled') and abs(item['w'] - item['d']) <= s4['kvadrat_do_cm']:
+            cand = [(rot + k * 90) % 360 for k in range(4)]             # пятно почти квадратное — поворот на 90° его не меняет
         dots = [face(r)[0] * vx + face(r)[1] * vy for r in cand]
-        if abs(dots[0] - dots[1]) < 1:                                  # стол сбоку по оси — сторону не решить
+        best = max(dots)
+        if sum(1 for x in dots if best - x < 1) > 1:                     # две стороны одинаково к столу (стол сбоку оси / по диагонали) — не решить
             return item['rot'], None
-        pick = cand[0] if dots[0] > dots[1] else cand[1]
+        pick = cand[dots.index(best)]
     else:
         back = [wall_gap(c, face(r), half, poly) for r in cand]       # зазор от задней грани до стены за ней при каждой из двух сторон
         if abs(back[0] - back[1]) < 1:

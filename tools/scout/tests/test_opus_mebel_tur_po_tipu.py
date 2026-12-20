@@ -61,7 +61,9 @@ def test_stul_licom_k_stolu():
     assert O.storona_po_tipu(stul, [stol], SPALNYA, T) == (180.0, 'storona')
     assert O.storona_po_tipu(it('стул', (175, 130), 45, 45, 0), [stol], SPALNYA, T) == (0.0, None)
     assert O.storona_po_tipu(stul, [], SPALNYA, T) == (0.0, None)                       # стола нет — как в ответе
-    assert O.storona_po_tipu(it('стул', (175, 270), 45, 45, 90), [stol], SPALNYA, T) == (90.0, None)   # стол сбоку оси
+    bokom = it('стул', (175, 270), 45, 45, 90)                                            # стол сбоку оси: с Z95 — на 4 стороны, лицом к столу
+    assert O.storona_po_tipu(bokom, [stol], SPALNYA, T) == (180.0, 'storona')
+    assert O.storona_po_tipu(bokom, [stol], SPALNYA, {**T, 'stul_4': {**T['stul_4'], 'enabled': 0}}) == (90.0, None)   # выключено — как раньше
 
 
 def test_kosoj_divan_i_chuzhie_ne_trogaem():
