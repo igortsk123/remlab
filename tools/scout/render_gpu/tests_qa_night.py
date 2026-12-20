@@ -201,6 +201,64 @@ sofa_tour['variants'][0]['items'] = [{'role': 'диван', 'x': 200, 'y': 150, 
 okk, badd = N.snaps(sofa_tour, 'tour', 'T')
 ok('тур до `pid`: мебель с меш-ключом, но без `pid` — «не принят» (bad_item): живой дефект виден ночью, а не прячется', not okk and badd and badd[0][2] == 'bad_item')
 
+# ——— 5б. ложные отказы (20.12: 843 пустые комнаты туров и 320 комнат уже снятых туров числились «не принят»)
+def empty(state, problem=None, vid='tv'):
+    d = json.loads(json.dumps(tour))
+    d['variants'] = [{'id': vid, 'room_id': 'living', 'items': [], 'furniture_state': state, **({'furniture_problem': problem} if problem else {})}]
+    return d
+
+
+got = [N.snaps(empty(st, pr), 'tour', 'T')[1][0][2] for st, pr in (('awaiting_confirm', None), ('failed', {'code': 'no_products'}), ('failed', {'codes': ['style_rejected']}))]
+ok(f'пустая комната тура без мебели — не отказ снимка, а «без мебели» с причиной ({got})', got == ['no_furniture:awaiting_confirm', 'no_furniture:failed:no_products', 'no_furniture:failed:style_rejected'])
+ok('пустая комната «ready» в туре и пустая комната /demo — по-прежнему «не принят»', N.snaps(empty('ready'), 'tour', 'T')[1][0][2] == 'bad_snapshot' and N.snaps(empty('awaiting_confirm'), 'demo', 'demo')[1][0][2] == 'bad_snapshot')
+
+import showcase_assets as SA  # noqa: E402
+root = os.path.join(TMP, 'reissue')
+mixed = json.loads(json.dumps(sofa_tour))          # в туре есть и принятая комната, и отказ, и пустая
+mixed['variants'] = [tour['variants'][0], {**sofa_tour['variants'][0], 'id': 'sofa'}, empty('awaiting_check', vid='empty')['variants'][0]]
+for i, (tid, d) in enumerate((('AAAAAAAAlive', mixed), ('BBBBBBBBgone', mixed), ('CCCCCCCCmute', mixed), ('DDDDDDDDmute', mixed), ('EEEEEEEEmute', mixed), ('FFFFFFFFfine', tour))):
+    p = os.path.join(root, 'run', tid)
+    os.makedirs(p)
+    json.dump(d, open(os.path.join(p, 'bundle-new.json'), 'w'))
+    os.utime(os.path.join(p, 'bundle-new.json'), (2_000_000 - i, 2_000_000 - i))          # порядок туров: по свежести
+SA.DEMO_DATA, SA.REISSUE_ROOT = os.path.join(TMP, 'net-demo.json'), root
+asked, said = [], []
+
+
+def fake_gone(tid):
+    asked.append(tid[:1])
+    return {'A': False, 'B': True}.get(tid[:1])
+
+
+okk, badd = N.build_scenes(0, False, said.append, gone=fake_gone)
+codes = {lb: c for _, lb, c in badd}
+ok(f'спрашиваем только про туры с отказом; сайт дважды молчит — больше не спрашиваем ({asked})', asked == ['A', 'B', 'C', 'D'] and any('не отвечает' in x for x in said))
+ok('открытый тур: отказ остаётся отказом, принятая комната проверяется', codes['tour:AAAAAAAA/sofa'] == 'bad_item' and any(lb == 'tour:AAAAAAAA/tv' for _, lb, _ in okk))
+ok('снятый тур: все комнаты «тур снят», в сборку не идут', codes['tour:BBBBBBBB/sofa'] == 'tour_gone:bad_item' and codes['tour:BBBBBBBB/tv'] == 'tour_gone' and not any('BBBBBBBB' in lb for _, lb, _ in okk))
+ok('не узнали, открыт ли тур, — отказ не прячем', codes['tour:CCCCCCCC/sofa'] == codes['tour:EEEEEEEE/sofa'] == 'bad_item')
+
+n10 = night(FakeEx(), os.path.join(TMP, 'o10'))
+s10 = n10.run([], 40, badd)
+buf = io.StringIO()
+N.print_summary(s10, lambda x: buf.write(x + '\n'))
+ok(f'в журнале и сводке «без мебели» и «тур снят» — отдельно от «не принят» ({s10["counts"]})', s10['counts'] == {'не принят': 4, 'без мебели': 5, 'тур снят': 2}
+   and 'снимок не принят 4' in buf.getvalue() and 'без мебели 5 (из них подбор не удался 0), тур снят 2' in buf.getvalue())
+
+
+def answer(code, body):
+    def opener(req, timeout=None):
+        if code == 200:
+            return io.BytesIO(body)
+        if code is None:
+            raise OSError('нет сети')
+        raise N.urllib.error.HTTPError(req.full_url, code, 'x', {}, io.BytesIO(body))
+    return opener
+
+
+got = [N.tour_gone('t', 'http://site', answer(c, b)) for c, b in ((410, b'{"error":"expired"}'), (404, b'{"error":"not_found"}'), (200, b'{}'), (403, b'{"error":"not_active"}'),
+                                                                   (404, b'<html>404</html>'), (429, b''), (500, b''), (None, b''))]
+ok(f'снят — только по ответу самого сервиса; чужая 404, 429, 5xx и нет сети — «не узнали» ({got})', got == [True, True, False, False, None, None, None, None])
+
 # ——— 6. очередь тяжёлых занята (ночь 20.12: чужой держатель, сторож стоял 83 мин и был убит пределом службы): в очереди — не дольше остатка потолка
 import subprocess  # noqa: E402
 import time  # noqa: E402

@@ -4,6 +4,7 @@
 
 Что входит (порядок важности): сперва все варианты /demo (`demo-data.json`, 16 комнат), потом комнаты опубликованных туров — по свежести (последняя `bundle-new.json` каждого тура из
 прохода перевыпуска; тот же список, что у подогрева витрины `showcase_assets.build_scenes`). Одинаковая сцена (тот же `scene_hash`) в туре и в /demo — одна проверка, вторая строка «как <метка>».
+Не отказ: комната тура, где мебели ещё нет или подбор не удался (`furniture_state`, предметов 0) — «без мебели»; тур, который сайт уже не открывает (спрашиваем только про туры с отказами) — «тур снят».
 Как проверяем: снимок комнаты «как заказ без своей расстановки» → `SceneExecutor._prepare` (выгрузка и сборка сцены тем же путём, что у заказа; кэш подготовки переиспользуется — свежая сцена
 считается ≈30–60 с, из кэша — секунды) → `frame_qa.preflight(dump, scene-export.json, scene)`. Сборка идёт под общей очередью тяжёлых прогонов (`tools/ops/heavy_slot.py`, класс «фон» —
 уступает заказам людей). Что уже проверено той же версией сторожа/правил и той же сценой — берём из памяти (`~/scout-cache/qa-night-state.json`), заново не собираем: ночь за ночью охват
@@ -16,11 +17,14 @@
     ~/venvs/scout/bin/python tools/scout/render_gpu/qa_night.py [--list] [--max-min 40] [--tours N] [--demo-only] [--no-state] [--out ПАПКА]
 Юнит и таймер (НЕ включены): `tools/ops/systemd/remlab-qa-night.{service,timer}`. Самопроверка: `render_gpu/tests_qa_night.py`."""
 import argparse
+import http.client
 import json
 import os
 import shutil
 import sys
 import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.abspath(os.path.join(HERE, '..'))
@@ -32,6 +36,18 @@ STATE_FILE = os.environ.get('QA_NIGHT_STATE') or os.path.expanduser('~/scout-cac
 STATE_KEEP = 3000
 EXIT_QUEUE_BLOCKED = 75          # очередь тяжёлых не пустила и ни одна комната не проверена: служба должна упасть, а не молча «пройти»
 COLS = ['время', 'запуск', 'источник', 'метка', 'сцена', 'вердикт', 'сек', 'очередь с', 'сборка', 'брак (класс слот)', 'предупреждения', 'примечание']
+SITE = os.environ.get('QA_NIGHT_SITE', 'https://remont-lab.online').rstrip('/')        # кого спрашивать, открыт ли тур; пусто — не спрашивать
+EMPTY_STATES = ('pending', 'awaiting_confirm', 'awaiting_check', 'failed')             # комната тура без предметов в этих состояниях — не отказ
+SKIPS = {'no_furniture': ('без мебели', 'комната тура без мебели — проверять нечего'), 'tour_gone': ('тур снят', 'сайт этот тур больше не открывает')}
+
+
+def reject_row(code: str) -> tuple:
+    """(вердикт, примечание) для комнаты без снимка: `код` отказа снимка — «не принят»; `no_furniture:…` и `tour_gone:…` — не отказ (`SKIPS`)."""
+    kind, _, detail = code.partition(':')
+    if kind not in SKIPS:
+        return 'не принят', f'снимок комнаты не принят ({code}) — заказать/проверить нельзя'
+    verdict, note = SKIPS[kind]
+    return verdict, note + (f' ({detail})' if detail else '')
 
 
 def london_date(now: float | None = None) -> str:
@@ -76,6 +92,11 @@ def snaps(data: dict, source: str, label: str) -> tuple:
         vid = v.get('id')
         if not vid:
             continue
+        if source != 'demo' and not v.get('items') and v.get('furniture_state') in EMPTY_STATES:
+            fp = v.get('furniture_problem') or {}
+            why = fp.get('code') or ','.join(fp.get('codes') or [])
+            bad.append((source, f'{label}/{vid}', ':'.join(x for x in ('no_furniture', v['furniture_state'], why) if x)))
+            continue
         try:
             ok.append((source, f'{label}/{vid}', RS.canonicalize(data, {'v': RS.SNAPSHOT_VERSION, 'variant_id': vid}, 'demo' if source == 'demo' else 'trial')))
         except RS.SnapshotError as e:
@@ -83,7 +104,31 @@ def snaps(data: dict, source: str, label: str) -> tuple:
     return ok, bad
 
 
-def build_scenes(tours: int, demo_only: bool, log=print) -> tuple:
+def tour_gone(tid: str, site: str | None = None, opener=None) -> bool | None:
+    """Открывает ли сайт этот тур: True — нет (404/410 с кодом самого сервиса: снят по сроку, удалён), False — открывает (в том числе 403 «до подтверждения»), None — не узнали
+    (нет сети, 429, 5xx, чужая страница 404) — тогда отказ остаётся отказом."""
+    site = SITE if site is None else site
+    if not site:
+        return None
+    req = urllib.request.Request(f'{site}/api/trial/{tid}/bundle', headers={'User-Agent': 'remlab-qa-night'})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=10):
+            return False
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            return False
+        if e.code not in (404, 410):
+            return None
+        try:
+            err = json.loads(e.read()).get('error')
+        except (OSError, ValueError, AttributeError):
+            return None
+        return True if err in ('expired', 'not_found', 'not_ready') else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+
+
+def build_scenes(tours: int, demo_only: bool, log=print, gone=tour_gone) -> tuple:
     """→ ([(источник, метка, снимок)], [(источник, метка, код отказа снимка)]): сперва /demo, потом туры по свежести (метка `tour:<8 знаков>/<вариант>`)."""
     import showcase_assets as SA
     ok, bad = [], []
@@ -93,12 +138,22 @@ def build_scenes(tours: int, demo_only: bool, log=print) -> tuple:
     except (OSError, ValueError) as e:
         log(f'нет данных витрины /demo ({SA.DEMO_DATA}): {e}')
     if not demo_only:
+        silent = 0          # сколько раз подряд сайт не ответил; после двух не спрашиваем — ночь не тратим на пустое ожидание
         for label, path in SA.tour_sources(SA.REISSUE_ROOT, tours or None):
             try:
                 o, b = snaps(json.load(open(path, encoding='utf-8')), 'tour', label)
-                ok, bad = ok + o, bad + b
             except (OSError, ValueError) as e:
                 log(f'  {label}: данные не читаются ({e})')
+                continue
+            if silent < 2 and any(reject_row(c)[0] == 'не принят' for _, _, c in b):
+                closed = gone(os.path.basename(os.path.dirname(path)))
+                silent = silent + 1 if closed is None else 0
+                if closed:
+                    b = [(s, lb, f'tour_gone:{c}' if reject_row(c)[0] == 'не принят' else c) for s, lb, c in b] + [(s, lb, 'tour_gone') for s, lb, _ in o]
+                    o = []
+            ok, bad = ok + o, bad + b
+        if silent >= 2:
+            log(f'сайт {SITE} не отвечает, открыты ли туры, не узнали — отказы считаем как есть')
     return ok, bad
 
 
@@ -205,7 +260,8 @@ class Night:
         cut = None
         self.deadline = self.t0 + max_min * 60
         for source, label, code in rejected:
-            self._write(self._row(source, label, {'scene_hash': '-' * 8}, 'не принят', note=f'снимок комнаты не принят ({code}) — заказать/проверить нельзя'))
+            verdict, note = reject_row(code)
+            self._write(self._row(source, label, {'scene_hash': '-' * 8}, verdict, note=note))
         for source, label, snap in scenes:
             h = snap['scene_hash']
             if h in first:
@@ -244,13 +300,16 @@ class Night:
                 brak.append({'label': r['метка'], 'scene': r['сцена'], 'code': f['code'], 'slot': f.get('slot'), 'why': f.get('why', '')})
         done = [r for r in self.rows if r['вердикт'] in ('чисто', 'предупр.', 'БРАК')]
         return {'date': london_date(self.t0), 'run': self.run_id, 'minutes': round((self.now() - self.t0) / 60, 1), 'max_minutes': max_min, 'total': len(self.rows), 'counts': counts,
-                'built': sum(1 for r in self.rows if r['сборка'] in ('новая', 'из кэша')), 'from_memory': sum(1 for r in self.rows if r['сборка'] == 'из памяти'), 'brak': brak, 'by_code': by_code, 'queue_blocked': self.blocked, 'tsv': self.tsv}
+                'furnish_failed': sum(1 for r in self.rows if r['вердикт'] == 'без мебели' and '(failed' in r['примечание']),
+                'built': sum(1 for r in self.rows if r['сборка'] in ('новая', 'из кэша')),'from_memory': sum(1 for r in self.rows if r['сборка'] == 'из памяти'), 'brak': brak, 'by_code': by_code, 'queue_blocked': self.blocked, 'tsv': self.tsv}
 
 
 def print_summary(s: dict, out=print) -> None:
     c = s['counts']
     out(f"qa-night {s['date']} {s['run']}: комнат {s['total']} за {s['minutes']} мин (потолок {s['max_minutes']:g}) — чисто {c.get('чисто', 0)}, предупр. {c.get('предупр.', 0)}, "
         f"БРАК {c.get('БРАК', 0)}, не собрано {c.get('не собрано', 0)}, снимок не принят {c.get('не принят', 0)}, не дошли {c.get('не дошли', 0)}, из памяти {s['from_memory']}")
+    if c.get('без мебели') or c.get('тур снят'):
+        out(f"  не проверяли: без мебели {c.get('без мебели', 0)} (из них подбор не удался {s.get('furnish_failed', 0)}), тур снят {c.get('тур снят', 0)}")
     for code, items in sorted(s['by_code'].items()):
         out(f"  БРАК {code}: {len(items)} — " + '; '.join(items[:8]) + (' …' if len(items) > 8 else ''))
     if s.get('queue_blocked'):
@@ -292,14 +351,15 @@ def main(argv=None, ex=None, scenes_fn=None, qa=None, slot=None) -> int:
         for i, (src, lb, sn) in enumerate(scenes, 1):
             print(f'{i:3d}  {src:5s} {lb}  {sn["scene_hash"][:8]}')
         for src, lb, code in rejected:
-            print(f'  -  {src:5s} {lb}  снимок не принят ({code})')
+            print(f'  -  {src:5s} {lb}  {reject_row(code)[1]}')
         return 0
     if ex is None:
         import render_exec as RX
         ex = RX.LocalCpuExecutor(dict(os.environ))
     state = {} if a.no_state else load_state()
     n = Night(ex, Q, rules, a.out, state, not a.no_state, slot=slot)
-    print(f'qa-night: комнат {len(scenes)} (снимок не принят у {len(rejected)}), потолок {max_min:g} мин, журнал {n.tsv}', flush=True)
+    refused = sum(1 for _, _, c in rejected if reject_row(c)[0] == 'не принят')
+    print(f'qa-night: комнат {len(scenes)} (снимок не принят у {refused}, не проверяем {len(rejected) - refused}), потолок {max_min:g} мин, журнал {n.tsv}', flush=True)
     s = n.run(scenes, max_min, rejected)
     if not a.no_state:
         save_state(state)
