@@ -215,6 +215,32 @@ def test_balkon_i_lodzhiya_bez_mebeli(monkeypatch):
         assert (st['na_ulice'], st['vne_komnat'], len(data['rooms_geo'])) == ((1, 0, 2) if vkl else (0, 0, 2))
 
 
+DVA_KUSKA = [(0, 0), (300, 0), (300, 300), (600, 300), (600, 600), (300, 600), (300, 300), (0, 300)]    # два квадрата, касающиеся углом: buffer(0) → два куска
+
+
+def test_schet_kuskov_kontura():
+    """П.5 (советник за владельца 20.12, TG 3709, ADR-0569): счёт кусков контура — сколько и сколько потеряно (м²); целый контур — один кусок, ничего не потеряно."""
+    assert O.kuski_kontura([list(p) for p in ROOM.exterior.coords][:-1]) == (1, [])
+    n, poteryano = O.kuski_kontura([list(p) for p in DVA_KUSKA])
+    assert n == 2 and poteryano == [9.0]
+
+
+def test_schet_kuskov_vyklyuchatel(monkeypatch, tmp_path):
+    """Выключатель `schet_kuskov` = false — счёта нет, даже для контура из двух кусков; в журнал задания (stats.kuski_poteryany) счёт попадает, сборка прежняя."""
+    import sovetnik_0569 as S
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    plan = {'units': 'm', 'levels': [{'furniture': [{'id': 'f2', 'type': 'диван', 'room': 'r0', 'center': [1.5, 1.5], 'size': [2.2, 0.9], 'rotation': 0}]}]}
+    res = result(panel('p0', [room('r0', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    monkeypatch.setattr(O, 'kuski_kontura', lambda contour: (2, [9.0]))      # настоящий контур из двух кусков сборка не пропускает раньше (convert_level чинит buffer(0))
+    data, st = O.build(JOB, res, plan, catalog={}, ctx=CTX)
+    assert st['kuski_poteryany'] == [{'room': st['kuski_poteryany'][0]['room'], 'kuskov': 2, 'poteryano_m2': [9.0]}] and len(data['rooms_geo']) == 1
+    monkeypatch.undo()
+    off = tmp_path / 'sov.json'
+    off.write_text('{"schet_kuskov": false}', encoding='utf-8')
+    monkeypatch.setattr(S, 'RULES', off)
+    assert O.kuski_kontura([list(p) for p in DVA_KUSKA]) == (1, [])
+
+
 def test_mebel_tura_rovno_mebel_otveta(monkeypatch):
     monkeypatch.setattr(TB, 'scene_live', lambda skus: {})      # подкраска и семьи моделей читаются из банка — в тесте его нет
     res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))

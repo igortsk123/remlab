@@ -700,6 +700,20 @@ def zakaz(catalog: dict, tipichnyj: dict, cfg: dict) -> list:
 
 # ───────────────────────── комната тура ─────────────────────────
 
+def kuski_kontura(contour: list) -> tuple[int, list]:
+    """СЧЁТ КУСКОВ (п.5 девяти самовольных; советник за владельца 20.12, TG 3709, ADR-0569): контур комнаты после `buffer(0)` распался на несколько кусков, берётся
+    наибольший (`room_geo`, ниже, и контур для мебели) — остальные теряются. Здесь ТОЛЬКО счёт: сборка не меняется; выключатель `try-sovetnik-0569.json:schet_kuskov`
+    (false — (1, []), счёта нет). → (число кусков, [площади потерянных, м², по убыванию])."""
+    import trial_bundle as TB
+    if not TB.sovetnik().vkl('schet_kuskov'):
+        return 1, []
+    S = Polygon(contour).buffer(0)
+    if S.geom_type != 'MultiPolygon':
+        return 1, []
+    g = sorted(S.geoms, key=lambda x: x.area, reverse=True)
+    return len(g), [round(x.area / 1e4, 3) for x in g[1:]]
+
+
 def room_geo(panel: dict, room: dict, tr_cfg: dict) -> dict:
     """Комната тура = весь контур: коробка по охвату, `poly` — стены, проёмы листа на их рёбрах. → geo + `_shift` (сдвиг плана в комнату)."""
     import trial_room as TR
@@ -822,7 +836,7 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
              'ploskie': 0, 'ploskie_otlichie': [], 'sverka': sverka(plan, levels, kcfg),
              'pustye': [], 'povtory': [], 'stulya': {'stolov': 0, 'mest': 0, 'bylo': 0, 'dobavleno': 0, 'ne_vlezlo': 0, 'perenesno': 0, 'bez_stula': 0},
              'dveri': {'dverej': 0, 'predmetov': 0, 'zagorozheno_bylo': 0, 'zagorozheno_stalo': 0, 'sdvinuto': 0, 'ne_sdvinuto': 0, 'u_dveri': 0},
-             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'proemy_suzheny': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
+             'dveri_ne_sdvinuto': [], 'u_dveri_mest': [], 'dveri_u_dveri': [], 'zaglushki': {}, 'proemy_poteryany': [], 'proemy_suzheny': [], 'kuski_poteryany': [], 'dekor': {'komnat': 0}, 'sidenya': {'storona': 0, 'storozh': 0}, 'po_tipu': {'storona': 0, 'storozh': 0, 'gluhaya': 0, 'krovat': 0},
              'os_popravlena': 0, 'krovat_narusheniya': [], 'prizhato': []}
     kodom = vidy_kodom()
     art_used: set = set()                             # картины, уже висящие в других комнатах листа: в разных комнатах — разные товары
@@ -1014,6 +1028,9 @@ def sdelat(data: dict, result: dict, plan: dict, catalog: dict, cfg: dict, kcfg:
             suzh = [{'kind': o['kind'], 'bylo_cm': o['suzheno_ot_cm'], 'stalo_cm': o['width_cm']} for o in geo['poly_openings'] if o.get('suzheno_ot_cm')]
             if suzh:                                         # п.3: проём шире стены сужен, а не выброшен — в журнал задания (сколько и чего)
                 stats['proemy_suzheny'].append({'room': rid, 'proemy': suzh})
+            kuskov, poteryano = kuski_kontura(room['contour'])   # п.5: контур распался на куски, взят наибольший — счёт потерянных (сборка не меняется)
+            if kuskov > 1:
+                stats['kuski_poteryany'].append({'room': rid, 'kuskov': kuskov, 'poteryano_m2': poteryano})
             if geo.get('poly_dropped'):
                 full['poly_dropped'] = geo['poly_dropped']
                 stats['proemy_poteryany'].append({'room': rid, 'idx': geo['poly_dropped']})
