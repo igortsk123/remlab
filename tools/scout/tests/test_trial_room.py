@@ -514,6 +514,26 @@ def test_slanted_wall_builds_core_in_true_contour():
     assert 0.5 < fr['control']['core_share'] <= 1.0
 
 
+def test_dalnij_proem_na_blizhajshej_stene_kak_na_2d():
+    """T-20261220-kod-vs-nejroset (владелец TG 8026): проём дальше 60 см от стены не пропадает из 3D; шире стены — по-прежнему не ставится."""
+    cfg = TR.rules()
+    assert cfg['poly']['dalnij_kak_na_2d']['enabled'] is True
+    fr = TR.ortho_frame(CUT_CORNER, _strict_cfg())
+    ring = TR.poly_ring(fr, cfg)
+    niz = min(y for _x, y in ring)
+    far = {'kind': 'window', 'widthCm': 120, 'c': (250, -150), 'exterior': True, '_idx': 8}      # 150 см за прямой стеной
+    ugol = {'kind': 'door', 'widthCm': 90, 'c': (-400, -100), 'exterior': False, '_idx': 9}      # проекция за концом стены — у угла
+    shire = {'kind': 'window', 'widthCm': 2000, 'c': (250, -150), 'exterior': True, '_idx': 5}
+    ops, dropped = TR.poly_openings(fr, ring, [far, ugol, shire], cfg)
+    assert dropped == [5] and [o['kind'] for o in ops] == ['window', 'door']
+    for o in ops:
+        (ax, ay), (bx, by) = ring[o['edge']], ring[(o['edge'] + 1) % len(ring)]
+        L = math.hypot(bx - ax, by - ay)
+        assert o['offset_cm'] >= 1.0 and o['offset_cm'] + o['width_cm'] <= L - 1.0 + 1e-6
+    a, b = ring[ops[0]['edge']], ring[(ops[0]['edge'] + 1) % len(ring)]
+    assert a[1] == b[1] == niz                                                                   # окно — на той стене, за которой оно было
+
+
 def test_slanted_room_opening_on_skew_wall_is_moved_or_dropped_not_refused():
     """Проём на косой части: у ядра (≤ opening_shift_max_cm) переносится на его сторону, далеко — не ставится; комната не отказывает."""
     strict = dict(TR.rules(), ortho_area_change_max=0.001)
@@ -601,7 +621,8 @@ def test_poly_openings_sit_on_their_edges_with_edge_number_and_offset():
     near = {'kind': 'door', 'widthCm': 90, 'c': (525, 425), 'exterior': False, '_idx': 7}
     win = {'kind': 'window', 'widthCm': 120, 'c': (300, 0), 'exterior': True, '_idx': 3}
     far = {'kind': 'door', 'widthCm': 90, 'c': (5000, 5000), 'exterior': False, '_idx': 8}
-    ops, dropped = TR.poly_openings(fr, ring, [near, win, far], cfg)
+    bez = dict(cfg, poly=dict(cfg['poly'], dalnij_kak_na_2d={'enabled': False}))
+    ops, dropped = TR.poly_openings(fr, ring, [near, win, far], bez)
     assert dropped == [8]
     d = next(o for o in ops if o['kind'] == 'door')
     assert d['edge'] == skew
