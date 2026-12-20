@@ -40,6 +40,7 @@ jobs:
         shell: bash
         run: |
           node --test tests/memory-project-audit.test.mjs
+          node --test tests/nightly-verify-fetch.test.mjs   # ночная сверка памяти: нет сети на git fetch — повторы и код 75, а не падение с первой попытки (T-20261220-nochnye-sluzhby)
           node --test tests/session-reminder-role.test.mjs   # Stop-хук: у рабочего (REMLAB_ROLE=рабочий) не требует /memory-check (P-037, T-20261123-23)
           node --test tests/stop-gate-own.test.mjs   # Stop-хук: гейт судит только свои правки сессии (--own-edits), строка стража — только у директора и только по его правкам файлов правил (--strazh); чужие сессии — 0 ложных блокировок (T-20261127-175/5)
           node --test tests/rules-lint.test.mjs   # линтер реестра правил P-NNN: дубль id, active без approval_ref, цикл замен, истёкший trial, P вне индекса, бюджет слоя (T-20261120-148/3)

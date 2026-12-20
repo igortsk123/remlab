@@ -32,7 +32,11 @@
 //   model, max_docs (2), max_claims (60), since_hours (24), remote (origin), branch (main),
 //   label ([nightly-verify]), worktree (.nightly-verify/wt), claude_bin (claude), max_budget_usd (нет),
 //   audit_gate (clean — оба аудита чистые; new — нет проблем сверх тех, что были в копии до сверки).
-// Exit: 0 — коммит в ветке, пустая очередь или сухой прогон; 1 — отмена; 2 — ошибка запуска; 3 — занято (flock).
+// Нет сети на `git fetch` (обрыв, DNS): ждём и повторяем (паузы 1, 2, 4, 8, дальше по 15 мин), всего до `fetch_wait_min`
+// (120; держать заметно меньше TimeoutStartSec юнита — прогону после ожидания тоже нужно время).
+//
+// Exit: 0 — коммит в ветке, пустая очередь или сухой прогон; 1 — отмена; 2 — ошибка запуска; 3 — занято (flock);
+// 75 — сети так и не было, сверка не запускалась (модель не вызвана).
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { join, resolve, dirname, relative, isAbsolute, basename } from "node:path";
@@ -51,8 +55,9 @@ export const DEFAULTS = {
   claude_bin: "claude",
   max_budget_usd: "",
   audit_gate: "clean",
+  fetch_wait_min: 120,
 };
-const NUM = new Set(["max_docs", "max_claims", "since_hours"]);
+const NUM = new Set(["max_docs", "max_claims", "since_hours", "fetch_wait_min"]);
 const REASON = { impact: "code", sym: "drift", drift: "drift", rotation: "rotation" };
 const CLASS_RU = { impact: "код за сутки", sym: "дрейф, задеты названия", drift: "дрейф", rotation: "ротация" };
 
@@ -84,6 +89,29 @@ function git(cwd, args, { ok = false, input } = {}) {
   if (ok) return r;
   if (r.error || r.status !== 0) throw new Error(`git ${args.join(" ")}: ${(r.stderr || String(r.error || "")).trim()}`);
   return r.stdout.trim();
+}
+
+// ---------- fetch с ожиданием сети ----------
+export const EXIT_NO_NET = 75; // EX_TEMPFAIL: повторить позже
+const NET_ERR = /could not resolve host|temporary failure in name resolution|network is unreachable|no route to host|connection (timed out|refused|reset|closed by)|operation timed out|ETIMEDOUT/i;
+export class NoNetwork extends Error {}
+
+export async function fetchWithRetry(root, remote, branch, { waitMin, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, log = console.error } = {}) {
+  const t0 = now();
+  let pause = 60;
+  for (let n = 1; ; n++) {
+    const r = spawnSync("git", ["-C", root, "fetch", "-q", remote, branch], { encoding: "utf8", timeout: 300_000, stdio: ["ignore", "pipe", "pipe"] });
+    if (!r.error && r.status === 0) return n;
+    const why = (r.stderr || "").trim() || String(r.error || "");
+    // не сеть (нет ветки, доступ) — повтор не поможет: сразу ошибка запуска
+    if (!NET_ERR.test(`${why} ${r.error?.code || ""}`)) throw new Error(`git fetch -q ${remote} ${branch}: ${why}`);
+    const left = waitMin * 60 - (now() - t0) / 1000;
+    if (left <= 0) throw new NoNetwork(`git fetch ${remote} ${branch}: сети нет ${waitMin} мин, попыток ${n} (${why.split("\n")[0]})`);
+    const sec = Math.min(pause, left);
+    log(`nightly-verify: нет сети (попытка ${n}): ${why.split("\n")[0]} — повтор через ${Math.ceil(sec / 60)} мин`);
+    await sleep(sec * 1000);
+    pause = Math.min(pause * 2, 900);
+  }
 }
 
 // ---------- очередь ----------
@@ -417,7 +445,7 @@ function excludeWorktree(common, wtRel) {
   }
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), deps = {}) {
   const arg = (k) => {
     const i = argv.indexOf(k);
     return i >= 0 ? argv[i + 1] : undefined;
@@ -455,7 +483,15 @@ export async function main(argv = process.argv.slice(2)) {
     console.error("nightly-verify: копия внутри .claude/ запрещена (хуки и аудит считают такие пути не кодом)");
     return 2;
   }
-  git(root, ["fetch", "-q", cfg.remote, cfg.branch]);
+  try {
+    await fetchWithRetry(root, cfg.remote, cfg.branch, { waitMin: cfg.fetch_wait_min, ...deps });
+  } catch (e) {
+    if (!(e instanceof NoNetwork)) throw e;
+    console.error(`nightly-verify: ${e.message} — сверка этой ночи не запускалась`);
+    mkdirSync(join(common, "memory-bank"), { recursive: true });
+    appendFileSync(join(common, "memory-bank", "nightly-verify.log"), `${now.toISOString()}\tno-network\t-\t0\t${e.message}\n`);
+    return EXIT_NO_NET;
+  }
   if (!isAbsolute(cfg.worktree)) excludeWorktree(common, cfg.worktree);
   if (!existsSync(join(wt, ".git"))) git(root, ["worktree", "add", "-q", "--detach", wt, upstream]);
   else {
@@ -554,7 +590,13 @@ export async function main(argv = process.argv.slice(2)) {
   commitWork("memory(nightly): сверка");
 
   // main уехал за время прогона → rebase и повтор аудитов
-  git(root, ["fetch", "-q", cfg.remote, cfg.branch]);
+  // Сеть пропала уже после модели — сверка оплачена и в коммите: не теряем её из-за fetch, ветку отдаём с пометкой.
+  try {
+    await fetchWithRetry(root, cfg.remote, cfg.branch, { waitMin: Math.min(10, cfg.fetch_wait_min), ...deps });
+  } catch (e) {
+    if (!(e instanceof NoNetwork)) throw e;
+    report.push("", `Свежий ${upstream} не получен (${e.message}) — перед вливом сделать rebase`);
+  }
   const fresh = git(root, ["rev-parse", upstream]);
   if (fresh !== baseSha) {
     const rb = git(wt, ["-c", "user.name=nightly-verify", "-c", "user.email=nightly-verify@localhost", "rebase", "-q", upstream], { ok: true });

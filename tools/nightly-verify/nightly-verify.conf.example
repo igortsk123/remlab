@@ -10,5 +10,6 @@
 # worktree=.nightly-verify/wt # копия ВНЕ .claude/; относительная — от корня проекта, скрыта в .git/info/exclude
 # claude_bin=claude
 # max_budget_usd=             # предохранитель claude -p (--max-budget-usd), пусто — нет
-# audit_gate=clean            # clean — коммит, только если оба аудита чистые; new — если нет проблем сверх тех,
+# fetch_wait_min=120          # нет сети на git fetch — ждать и повторять столько минут, потом код 75
+# audit_gate=clean           # clean — коммит, только если оба аудита чистые; new — если нет проблем сверх тех,
 #                             # что были в чистой копии ДО сверки (ссылки на файлы вне git и т. п.)

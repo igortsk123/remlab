@@ -9,6 +9,7 @@
 уступает заказам людей). Что уже проверено той же версией сторожа/правил и той же сценой — берём из памяти (`~/scout-cache/qa-night-state.json`), заново не собираем: ночь за ночью охват
 сдвигается дальше, если за потолок не успели.
 Потолок времени — ДАННЫЕ: `data/flat3d/frame-qa-rules.json:night.maxMinutes` (40) и `night.toursMax` (0 — все туры). Не успели — строки «не дошли», завтра с них продолжим.
+В потолок входит и ожидание очереди тяжёлых: дольше конца потолка в ней не стоим. Очередь не пустила и ни одна комната не проверена — код 75 (служба видна в `--failed`).
 Результат: журнал `~/remlab-logs/qa-night/<дата по Лондону>.tsv` (строка на комнату — пишется сразу, не в конце), `last.json` с итогом для обхода директора и краткая сводка в stdout
 (чисто / предупреждения / БРАК по классам и слотам). Письма никому и записи в план не пишет: брак доносит директор.
 
@@ -29,6 +30,7 @@ sys.path[:0] = [HERE, SCOUT, PROBE, os.path.join(SCOUT, 'salad')]
 OUT_DIR = os.environ.get('QA_NIGHT_DIR') or os.path.expanduser('~/remlab-logs/qa-night')
 STATE_FILE = os.environ.get('QA_NIGHT_STATE') or os.path.expanduser('~/scout-cache/qa-night-state.json')
 STATE_KEEP = 3000
+EXIT_QUEUE_BLOCKED = 75          # очередь тяжёлых не пустила и ни одна комната не проверена: служба должна упасть, а не молча «пройти»
 COLS = ['время', 'запуск', 'источник', 'метка', 'сцена', 'вердикт', 'сек', 'очередь с', 'сборка', 'брак (класс слот)', 'предупреждения', 'примечание']
 
 
@@ -104,6 +106,24 @@ def fmt(fs: list) -> str:
     return '; '.join(f"{f['code']} {f.get('slot') or ''}".strip() for f in fs)
 
 
+def heavy_slot_module():
+    path = os.path.join(SCOUT, '..', 'ops')
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import heavy_slot as HS
+    return HS
+
+
+def slot_holder() -> str:
+    """Кто держит очередь тяжёлых (первый слот) — для строки «не дождались»; не прочиталось — «неизвестно»."""
+    try:
+        HS = heavy_slot_module()
+        kv = HS._read_kv(HS._holder_file(HS.slot_dir(), 1)) or {}
+        return f"{kv['label']} pid={kv.get('pid', '?')}"
+    except Exception:  # noqa: BLE001 — это только подпись в журнале
+        return 'неизвестно'
+
+
 class Night:
     """Один прогон. Всё внешнее (исполнитель сборки, сторож, правила, часы) — параметры, чтобы проверять без сети, Node и Chromium."""
 
@@ -116,6 +136,8 @@ class Night:
         self.t0 = now()
         self.run_id = london_hm(self.t0)
         self.tsv = os.path.join(out_dir, london_date(self.t0) + '.tsv')
+        self.deadline = None          # конец потолка: дольше него в очереди тяжёлых не стоим (задаёт run)
+        self.blocked = None           # почему прогон упёрся в очередь
 
     # ——— запись строки в журнал сразу (убили посреди ночи — то, что успели, не потеряно)
     def _write(self, row: dict) -> None:
@@ -132,11 +154,9 @@ class Night:
                 'сборка': build, 'брак (класс слот)': fmt(errors), 'предупреждения': fmt(warns), 'примечание': note, '_errors': list(errors), '_warns': list(warns)}
 
     @staticmethod
-    def _heavy_slot(label: str, pr: dict):
-        """Общая очередь тяжёлых прогонов, класс «фон» (0): уступает заказам людей; ядра — по умолчанию очереди (2)."""
-        sys.path.insert(0, os.path.join(SCOUT, '..', 'ops'))
-        import heavy_slot as HS
-        return HS.heavy_slot(label, min_gb=pr['min_gb'], cores=2, prio=0)
+    def _heavy_slot(label: str, pr: dict, timeout: float | None = None):
+        """Общая очередь тяжёлых прогонов, класс «фон» (0): уступает заказам людей; ядра — по умолчанию очереди (2). Не пустили за `timeout` с — SlotTimeout."""
+        return heavy_slot_module().heavy_slot(label, min_gb=pr['min_gb'], cores=2, prio=0, timeout=timeout)
 
     def _state_key(self, snap: dict, pr: dict) -> str | None:
         try:
@@ -155,12 +175,17 @@ class Night:
         shutil.rmtree(job, ignore_errors=True)
         os.makedirs(job)
         wait = 0.0
+        left = None if self.deadline is None else max(0.0, self.deadline - self.now())
+        HS = heavy_slot_module()
         try:
             timing: dict = {}
-            with self.slot('qa-night-' + snap['scene_hash'][:8], pr) as info:
+            with self.slot('qa-night-' + snap['scene_hash'][:8], pr, timeout=left) as info:
                 wait = float((info or {}).get('waited_s') or 0)
                 dump = self.ex._prepare(snap, job, os.path.join(job, 'run.log'), pr, lambda s: None, timing)
             rep = self.Q.preflight(dump, os.path.join(dump, 'scene-export.json'), os.path.join(job, 'scene'), rules=self.rules)
+        except HS.SlotTimeout:
+            self.blocked = f'очередь тяжёлых не пустила за {(left or 0) / 60:.0f} мин (держит {slot_holder()})'
+            return self._row(source, label, snap, 'не дошли', time.time() - t, '-', note=self.blocked, wait=time.time() - t)
         except Exception as e:  # noqa: BLE001 — одна комната не должна ронять ночь; сбой сборки — своя строка, это не «чисто»
             return self._row(source, label, snap, 'не собрано', time.time() - t, '-', note=f'{type(e).__name__}: {str(e)[:160]}', wait=wait)
         finally:
@@ -178,6 +203,7 @@ class Night:
         self.sig = RX.qa_signature()
         first: dict = {}
         cut = None
+        self.deadline = self.t0 + max_min * 60
         for source, label, code in rejected:
             self._write(self._row(source, label, {'scene_hash': '-' * 8}, 'не принят', note=f'снимок комнаты не принят ({code}) — заказать/проверить нельзя'))
         for source, label, snap in scenes:
@@ -191,6 +217,11 @@ class Night:
                 self._write(self._row(source, label, snap, 'не дошли', note=f'потолок {max_min:g} мин'))
                 continue
             row = self.check(source, label, snap, pr)
+            if row['вердикт'] == 'не дошли':            # очередь не пустила до конца потолка — дальше не пробуем
+                cut = label
+                self._write(row)
+                self.log(f"  {label}: не дошли — {row['примечание']}")
+                continue
             if row['вердикт'] != 'не собрано':          # сбой сборки дубль не повторяет: пусть второй раз попробует сам
                 first[h] = row
             self._write(row)
@@ -213,7 +244,7 @@ class Night:
                 brak.append({'label': r['метка'], 'scene': r['сцена'], 'code': f['code'], 'slot': f.get('slot'), 'why': f.get('why', '')})
         done = [r for r in self.rows if r['вердикт'] in ('чисто', 'предупр.', 'БРАК')]
         return {'date': london_date(self.t0), 'run': self.run_id, 'minutes': round((self.now() - self.t0) / 60, 1), 'max_minutes': max_min, 'total': len(self.rows), 'counts': counts,
-                'built': sum(1 for r in self.rows if r['сборка'] in ('новая', 'из кэша')), 'from_memory': sum(1 for r in self.rows if r['сборка'] == 'из памяти'), 'brak': brak, 'by_code': by_code, 'tsv': self.tsv}
+                'built': sum(1 for r in self.rows if r['сборка'] in ('новая', 'из кэша')), 'from_memory': sum(1 for r in self.rows if r['сборка'] == 'из памяти'), 'brak': brak, 'by_code': by_code, 'queue_blocked': self.blocked, 'tsv': self.tsv}
 
 
 def print_summary(s: dict, out=print) -> None:
@@ -222,6 +253,8 @@ def print_summary(s: dict, out=print) -> None:
         f"БРАК {c.get('БРАК', 0)}, не собрано {c.get('не собрано', 0)}, снимок не принят {c.get('не принят', 0)}, не дошли {c.get('не дошли', 0)}, из памяти {s['from_memory']}")
     for code, items in sorted(s['by_code'].items()):
         out(f"  БРАК {code}: {len(items)} — " + '; '.join(items[:8]) + (' …' if len(items) > 8 else ''))
+    if s.get('queue_blocked'):
+        out(f"  ОЧЕРЕДЬ: {s['queue_blocked']}")
     out(f"  журнал: {s['tsv']}")
 
 
@@ -272,6 +305,8 @@ def main(argv=None, ex=None, scenes_fn=None, qa=None, slot=None) -> int:
         save_state(state)
     write_last(s, a.out)
     print_summary(s)
+    if s['queue_blocked'] and not s['built'] and not s['from_memory']:
+        return EXIT_QUEUE_BLOCKED
     return 0
 
 

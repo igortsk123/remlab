@@ -94,7 +94,7 @@ class Clock:
 
 
 @contextlib.contextmanager
-def noslot(label, pr):
+def noslot(label, pr, timeout=None):
     yield {'waited_s': 0}
 
 
@@ -200,6 +200,54 @@ sofa_tour = json.loads(json.dumps(tour))
 sofa_tour['variants'][0]['items'] = [{'role': 'диван', 'x': 200, 'y': 150, 'rot': 0, 'w': 200, 'd': 90, 'h': 80, 'sku': {'name': 'Д', 'msid': 'm1', 'w': 200, 'd': 90, 'h': 80}}]
 okk, badd = N.snaps(sofa_tour, 'tour', 'T')
 ok('тур до `pid`: мебель с меш-ключом, но без `pid` — «не принят» (bad_item): живой дефект виден ночью, а не прячется', not okk and badd and badd[0][2] == 'bad_item')
+
+# ——— 6. очередь тяжёлых занята (ночь 20.12: чужой держатель, сторож стоял 83 мин и был убит пределом службы): в очереди — не дольше остатка потолка
+import subprocess  # noqa: E402
+import time  # noqa: E402
+sys.path.insert(0, os.path.join(SCOUT, "..", "ops"))
+import heavy_slot as HS  # noqa: E402
+left = []
+clk = Clock()
+
+
+@contextlib.contextmanager
+def busy_after_first(label, pr, timeout=None):
+    left.append(timeout)
+    if len(left) > 1:
+        raise HS.SlotTimeout(label)
+    yield {'waited_s': 0}
+
+
+ex8 = FakeEx(clk, 60.0)
+n8 = N.Night(ex8, QS, Q.load_rules(), os.path.join(TMP, 'o8'), {}, True, now=clk, log=lambda *_: None, slot=busy_after_first)
+s8 = n8.run(many, 15)
+R8 = rows(n8.tsv)
+ok('в очередь уходит остаток потолка, а не «ждать без срока»', left == [900.0, 840.0])
+ok('не пустили — «не дошли» с причиной, дальше в очередь не встаём', [r['вердикт'] for r in R8] == ['чисто'] + ['не дошли'] * 5 and 'очередь тяжёлых не пустила' in R8[1]['примечание'] and len(left) == 2)
+ok('сводка называет очередь; сделанное не теряется', 'очередь' in (s8.get("queue_blocked") or "") and s8['built'] == 1 and len(n8.state) == 1)
+
+# настоящая очередь в своей папке: держатель жив, памяти на двоих нет
+for k in ('HEAVY_SLOT_HELD', 'HEAVY_SLOT_NOSLOT', 'HEAVY_SLOT_PRIO'):
+    os.environ.pop(k, None)
+MEM = os.path.join(TMP, 'meminfo')
+open(MEM, 'w').write(f'MemTotal: {20 * 1048576} kB\nMemAvailable: {5 * 1048576} kB\n')
+os.environ.update(HEAVY_SLOT_DIR=os.path.join(TMP, 'hs'), HEAVY_SLOT_LOG=os.path.join(TMP, 'hs.log'), HEAVY_SLOT_MEMINFO=MEM, HEAVY_SLOT_POLL='0.2')
+holder = subprocess.Popen([sys.executable, HS.__file__, 'chuzhoy-progon', '--min-gb', '3', '--', 'sleep', '12'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for _ in range(100):
+    if (HS._read_kv(HS._holder_file(HS.slot_dir(), 1)) or {}).get("label") == "chuzhoy-progon":
+        break
+    time.sleep(0.1)
+out9 = os.path.join(TMP, 'o9')
+N.STATE_FILE = os.path.join(TMP, 'st9.json')
+buf = io.StringIO()
+t9 = time.time()
+with contextlib.redirect_stdout(buf):
+    rc = N.main(['--out', out9, '--max-min', '0.05'], ex=FakeEx(), scenes_fn=lambda: (SC[:2], []), qa=QS)
+took = time.time() - t9
+last9 = json.load(open(os.path.join(out9, 'last.json'), encoding='utf-8'))
+ok(f'настоящая очередь занята: прогон кончается сам у потолка 3 с (занял {took:.1f} с), пока держатель ещё работает', took < 9 and holder.poll() is None)
+ok(f'ничего не проверено — код 75, last.json написан и называет держателя (rc={rc}, {last9["counts"]})', rc == 75 and last9['counts'] == {'не дошли': 2} and 'chuzhoy-progon' in (last9['queue_blocked'] or ''))
+holder.wait(timeout=60)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print('\nВСЕГО провалов:', len(BAD))
