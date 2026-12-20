@@ -1,0 +1,8 @@
+[Unit]
+Description=remlab: внешний сторож директора — нет отметки, обходов или сводок → Telegram владельцу (аудит 16 п. 4)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/remlab/scripts/direktor-deadman.py
+TimeoutStartSec=2min

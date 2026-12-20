@@ -6,6 +6,8 @@ import os
 import sys
 from datetime import datetime, timezone
 
+import pytest
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
 from test_ad2_svodka import mir  # noqa: E402  (remlab_tmp.use и путь к ad2 — в test_ad2_import)
@@ -45,3 +47,30 @@ def test_repeticiya(tmp_path):
     with s.tx(db, True) as c:
         assert c.execute('SELECT mode FROM project').fetchone() == ('shadow',)
         assert c.execute('SELECT count(*) FROM operations').fetchone() == (0,)
+
+
+def test_repeticii_na_vklyuchennoj_baze(tmp_path):
+    """Живая база уже active: репетиции заказа, выпуска и отката берут роль в копии штатной передачей (аудит 16 п. 8)."""
+    import d_repeticiya as rep
+    import g_otkat
+    db, dom = mir(tmp_path)
+    rep.aktivirovat_kopiyu(db, 'dejstvuyushchaya')
+    with s.tx(db, True) as c:
+        t = s.token(c)
+    nab.sobrat(db, datetime(2026, 12, 18, 9, 2, tzinfo=timezone.utc), koren=dom, okna={'algor': [], 'pakardev': []}, token=t)
+    do = rep.dump(db)
+    it = f.repeticiya(db, tmp_path / 'rep')
+    assert it['povtor_zakaza'] == 'та же операция' and it['byudzhet'] == 'отказ: budget'
+    assert it['staraya_sessiya'] == 'отказ: authority rejected' and it['novaya_sessiya_epoch'] == t[1] + 2
+    z = {x['scenariy']: x for x in rep.repeticiya(db, tmp_path / 'd')}
+    assert z['dva_signala'] == {'scenariy': 'dva_signala', 'cikl_novyj': [True, False], 'vtoroj_vypusk': None, 'ciklov': 1, 'otpravok': 1}
+    assert g_otkat.repeticiya(db, tmp_path / 'g')['pereklyuchena_rezhim'] == 'recovery'
+    assert rep.dump(db) == do                                   # исходная база не тронута
+    k = tmp_path / 'v-puti.sqlite'
+    rep.bekap(db, k)
+    with s.tx(k) as c:                                            # копия снята посреди отправки — репетиция отказывается
+        at = rep.den_repeticii(c)
+        rep.d.observe(c, t, at('09:02'), 'timer', {x: 'x' for x in rep.d.SOURCES})
+        rep.d.claim_report(c, t, rep.d.release(c, t, at('09:03'), freeze=rep.freezer('x', at('09:03'))), at('09:03'))
+    with pytest.raises(s.Conflict, match='посреди отправки'):
+        rep.aktivirovat_kopiyu(k, 'novaya')

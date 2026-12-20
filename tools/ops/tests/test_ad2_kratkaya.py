@@ -1,15 +1,20 @@
 """AD2 · короткая сводка владельцу (svodka_iz_bazy.kratkaya; директор 18.12 07:05): 5–8 строк одним сообщением, % у каждой строки
 только из реестра, ✅ только 100 %, сначала изменившееся за обход (✅, ⏳ «было → стало», 🆕), затем ❗ застрявшие, ❓ в конце,
 лишнее — «ещё N — в /plan», меньше пяти — добор открытыми; полное — в /plan (dostavka: fayl_plan)."""
+import json
 import os
 import sys
 from datetime import datetime, timezone
 
+import pytest
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ad2_dostavka import OKNA, aktivnaya, at  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
+from test_ad2_dostavka import OKNA, aktivnaya, at, kvit  # noqa: E402  (remlab_tmp.use, AD2_BEZ_SETI, путь к ad2)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'direktor', 'ad2'))
 import dostavka as dv  # noqa: E402
+import scenarii2 as sc  # noqa: E402
+import store as s  # noqa: E402
 import svodka_iz_bazy as sv  # noqa: E402
 
 NOW = datetime(2026, 12, 18, 6, 38, tzinfo=timezone.utc)
@@ -37,13 +42,92 @@ def test_bez_izmenenij_i_dobor():
     assert sv.kratkaya(ZZ, None, {}, NOW)[0].startswith('*Обход')                                 # первый обход: прошлого нет
 
 
+def test_ni_odno_zavershenie_ne_teryaetsya():
+    """Аудит 16 п. 6: переполнение восьми строк не глотает ✅; названо — то и считается сообщённым; переоткрытая и снова готовая — снова ✅."""
+    zz = [dict(id=f'Z{n}', sut=f'дело {n}', pr=100, kto='') for n in range(30, 45)] + ZZ[5:7]
+    t = sv.kratkaya(zz, {z['id']: z['pr'] for z in zz} | {'Z33': 90}, STOIT, NOW, ['❓ 1'], soobshch={'Z30', 'Z33'})
+    assert len(t) <= 8 and t[1].startswith('✅ 33.') and t[4].startswith('✅ ещё готовы: ')
+    assert sv.gotovye_v_tekste('\n'.join(t)) == {f'Z{n}' for n in range(31, 45)}
+    t = sv.kratkaya(zz, None, {}, NOW, [f'❓ {n}' for n in range(5)], dop=['❗ AD2: сбой'], soobshch={'Z30'})   # место на одну строку
+    assert len(t) <= 8 and sv.gotovye_v_tekste('\n'.join(t)) in ({f'Z{n}' for n in range(31, 45)}, set())
+    assert sv.gotovye_v_tekste('✅ 53\\. дело 7 — 100 %\n⏳ 8\\. ✅ 9 %') == {'Z53'}
+
+
+def test_zavershenie_do_dostavki(tmp_path):
+    """Z2 готова, владельцу не названа → ✅ в выпуске; выпуск не дошёл — ✅ снова в следующем; дошёл — больше нет."""
+    akt, dom = aktivnaya(tmp_path, pokazano='')
+
+    def vyd(hhmm):
+        r = dv.vydat(akt, 'dir-A', at(hhmm), tmp_path / 'vyp', okna=OKNA, koren=dom)
+        return r['vypusk'], sv.gotovye_v_tekste(open(r['fayl'], encoding='utf-8').read())
+    r, g = vyd('09:02')
+    assert g == {'Z2'}
+    with s.tx(akt) as c:
+        dv.d.lost(c, r)
+    dv.ne_doshlo(akt, r, 'проверка')
+    r, g = vyd('09:17')
+    assert g == {'Z2'}
+    kvit(akt, r, '9003')
+    assert vyd('09:32')[1] == set()
+
+
+def test_sostav_snimok_i_kanal_plana(tmp_path):
+    akt, dom = aktivnaya(tmp_path)
+    with s.tx(akt) as c:
+        t = s.token(c)
+        sc.prinyat_zadachu(c, t, 'Z1')                                                            # принята, но в реестре не 100 % — в тексте её нет
+    r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)
+    with s.tx(akt, True) as c:
+        assert c.execute('SELECT count(*) FROM report_items').fetchone()[0] == 0                  # как Z53 18.12: не названа — не сообщена
+        sn = json.loads(c.execute('SELECT snapshot FROM reports').fetchone()[0])[2]
+    plan = open(r['fayl_plan'], encoding='utf-8').read()
+    assert sn['snimok'] in plan and sn['plan_sha'] == s.sha(plan)
+    kuda = tmp_path / 'svodka-obhoda.md'
+    assert dv.plan_zapisan(akt, r['vypusk'], r['fayl_plan'], kuda)['snimok'] == sn['snimok'] and kuda.read_text(encoding='utf-8') == plan
+    with s.tx(akt, True) as c:
+        assert c.execute('SELECT state FROM deliveries').fetchone() == ('inflight',)              # /plan записан — сводка всё равно не доставлена
+    with pytest.raises(s.Conflict, match='не от этого'):
+        dv.plan_zapisan(akt, r['vypusk'], r['fayl'], kuda)
+
+
+def test_shapka_po_planu_dnya(tmp_path):
+    """Аудит 16 п. 7: план дня — открытые в первом цикле дня; 100 % в реестре без приёмки — не «принято»; новые не меняют знаменатель."""
+    akt, dom = aktivnaya(tmp_path)
+
+    def vid(hhmm, **kw):
+        with s.tx(akt, True) as c:
+            zz = [dict(id=z, sut=f[2], pr=int(f[3]), kto=f[4]) for z, f, _ in sv.zadachi(c)[1]]
+            zz = [dict(z, pr=kw.get(z['id'], z['pr'])) for z in zz] + [dict(id=k, sut='', pr=p, kto='') for k, p in kw.items() if k == 'Z99']
+            return sv.plan_dnya(c, at(hhmm), zz)
+    r = dv.vydat(akt, 'dir-A', at('07:17'), tmp_path / 'vyp', okna=OKNA, koren=dom)
+    t = open(r['fayl'], encoding='utf-8').read().replace('\\', '')
+    assert '%*' not in t and 'принято 0 из 2 по плану дня*' in t and '📋 открыто 2 · не видно: Salad, Clore' in t
+    p = vid('09:02', Z1=100, Z99=10)
+    assert (p['prinyato'], p['bez_proverki'], p['vsego'], p['dobavleno'], p['otkryto']) == (0, 1, 2, 1, 2)
+    with s.tx(akt) as c:
+        sc.prinyat_zadachu(c, s.token(c), 'Z1')
+    p = vid('09:02', Z1=100)
+    assert (p['prinyato'], p['bez_proverki'], p['vsego']) == (1, 0, 2)
+    assert sv.shapka(p, at('09:02'))[0].endswith('принято 1 из 2 по плану дня')
+    pusto = sv.shapka(dict(p, zadach=0, vsego=0), at('09:02'))
+    assert 'реестр задач пуст' in pusto[0] and pusto[1].startswith('❗') and '100' not in ''.join(pusto)
+
+
+def test_tihie_chasy_s_20(tmp_path):
+    akt, dom = aktivnaya(tmp_path)
+    r = dv.vydat(akt, 'dir-A', at('20:02'), tmp_path / 'vyp', okna=OKNA, koren=dom)               # 18.12 сводки шли до 20:47
+    assert r['vypusk'] is None and 'с 20:00' in r['pochemu']
+    with s.tx(akt, True) as c:
+        assert c.execute('SELECT count(*) FROM cycles').fetchone()[0] == 1                        # сам обход записан
+
+
 def test_dostavka_korotko_i_plan_polno(tmp_path):
     akt, dom = aktivnaya(tmp_path)
     r = dv.vydat(akt, 'dir-A', at('09:02'), tmp_path / 'vyp', okna=OKNA, koren=dom, voprosy=['❓ 118 — у владельца'])
     korot = open(r['fayl'], encoding='utf-8').read().splitlines()
     poln = open(r['fayl_plan'], encoding='utf-8').read().splitlines()
     assert len(korot) <= 8 and korot[-1] == '❓ 118 — у владельца' and len(poln) > len(korot)   # открытых 2 — пяти строк не набрать
-    dv.kvitanciya(akt, r['vypusk'], '9001')
+    kvit(akt, r['vypusk'], '9001')
     assert dv.plan(akt)[1].splitlines() == korot                                                  # выпуск (квитанция) — короткий текст
 
 

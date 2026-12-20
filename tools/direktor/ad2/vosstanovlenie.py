@@ -12,6 +12,7 @@
 
     python vosstanovlenie.py sboj <шаг> <код> [--hvost ТЕКСТ]      python vosstanovlenie.py obhod <база> [--hod hod.txt]
 """
+import collections
 import glob
 import json
 import os
@@ -41,6 +42,7 @@ def sboj(shag, kod, hvost='', now=None):
     """Строка о сбое шага — в файл (база может быть недоступна)."""
     f = rs.put('sboi.jsonl', 'AD2_SBOI')
     os.makedirs(os.path.dirname(f), exist_ok=True)
+    hvost = hvost.encode('utf-8', 'replace').decode()              # `tail -c` режет русскую букву пополам — строка о сбое терялась (20.12)
     z = dict(vremya=(now or datetime.now(timezone.utc)).isoformat(timespec='seconds'), shag=shag, kod=int(kod), hvost=hvost[-300:])
     with open(f, 'a', encoding='utf-8') as fh:
         fh.write(json.dumps(z, ensure_ascii=False) + '\n')
@@ -56,9 +58,18 @@ def sboi_s(ot):
     return [z for z in zz if datetime.fromisoformat(z['vremya']) >= ot]
 
 
+STOP_SHAGI = ('sverka', 'srez', 'dozapis')          # упал — сводки нет; после остальных шагов обход идёт дальше (аудит 16)
+
+
 def stroki_svodki(c, ot):
     """Строки AD2-5 в короткую сводку: ❗ сбои шагов с ot + «🤖 решений за обход…» (п. 5) + указания (п. 3)."""
-    out = [f"❗ AD2: шаг «{z['shag']}» упал (код {z['kod']}), остальные шаги прошли" for z in sboi_s(ot)]
+    skolko = collections.Counter((z['shag'], z['kod']) for z in sboi_s(ot))
+    out = [(f'❗ AD2: обход прерван на шаге «{shag}» (код {kod})' if shag in STOP_SHAGI else
+            f'❗ AD2: шаг «{shag}» упал (код {kod}), остальные шаги прошли') + (f' ×{n}' if n > 1 else '') for (shag, kod), n in skolko.items()]
+    import otmetka
+    v = otmetka.stroka()                                          # внешний сторож сам замолчал (аудит 16 п. 4)
+    if v:
+        out.append(v)
     r = rs.stroka_svodki(c, ot)
     if r:
         import ukazaniya as uk

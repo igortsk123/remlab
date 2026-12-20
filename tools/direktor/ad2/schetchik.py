@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, 'db'), HERE]
 import sqlite_vybor  # noqa: E402,F401  — до store
 import dispatcher as d  # noqa: E402
+import dostavka  # noqa: E402
 import razbor as rz  # noqa: E402
 import store as s  # noqa: E402
 
@@ -54,7 +55,7 @@ def schitat(db, ot, do, zhurnal_schet=None):
             slot = vremya(rid.split('/')[1])
             if ot <= slot <= do:
                 rep.append(dict(slot=slot.isoformat(timespec='minutes'), state=state, strok=len(text.splitlines()),
-                                kvitanciya=json.loads(receipt)[1] if receipt else None, text=text))
+                                kvitanciya=dostavka.tr_nomer(c, rid, receipt), text=text))
         vypushcheno = {r['slot'] for r in rep}
         propuski = []
         for slot in d.slots(ot, do):

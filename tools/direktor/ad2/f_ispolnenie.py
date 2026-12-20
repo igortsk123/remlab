@@ -32,7 +32,7 @@ import dispatcher as d  # noqa: E402
 import resources as r  # noqa: E402
 from scenarii import v_ready  # noqa: E402
 import store as s  # noqa: E402
-from nablyudeniya import zadachi  # noqa: E402
+from nablyudeniya import MASHINY, zadachi  # noqa: E402
 
 RABOCHIJ = re.compile(r'(?<![\w])[pр](\d{1,2})(?![\w])')
 
@@ -53,6 +53,27 @@ def naznacheniya(c):
         zadacha_bez_okna={w: zs for w, zs in sorted(kto.items()) if w not in okna},
         neskolko_zadach={w: zs for w, zs in sorted(kto.items()) if len(zs) > 1},
         bez_ispolnitelya=sorted((z for z, f, _ in rows if int(f[3]) < 100 and not RABOCHIJ.search(f[4])), key=lambda z: int(z[1:])))
+
+
+def zanyatost(c):
+    """Кто занят — по доказательству (E13): рабочий подтвердил поручение (assignment acked/running) И его окно видел последний обход.
+    Окно без поручения — свободно; машина не ответила — неизвестно, и занятым такого рабочего не считаем; окно пропало — отдельно."""
+    r = c.execute('SELECT snapshot FROM cycles ORDER BY slot_utc DESC LIMIT 1').fetchone()
+    src = json.loads(r[0])['sources'].get('workers', '') if r else ''
+    molchat = sorted(n for n, _ in MASHINY if not src or f'{n} ?' in src)
+    v_rabote = {w: (a, t) for w, a, t in c.execute("SELECT worker,id,task FROM assignments WHERE state IN ('acked','running') ORDER BY id")}
+    out = dict(zanyaty={}, svobodny=[], neizvestno=[], propali=[], molchat=molchat)
+    for w, node, st in c.execute('SELECT id,node,status FROM workers ORDER BY id'):
+        if node in molchat:
+            out['neizvestno'].append(w)
+        elif st == 'offline':
+            if w in v_rabote:
+                out['propali'].append(w)
+        elif w in v_rabote:
+            out['zanyaty'][w] = dict(zip(('poruchenie', 'zadacha'), v_rabote[w]))
+        else:
+            out['svobodny'].append(w)
+    return out
 
 
 def zhiv(rec):
@@ -93,9 +114,8 @@ def repeticiya(ten, vyhod):
     s.check(not db.exists(), 'папка репетиции уже использована')
     d_repeticiya.bekap(ten, db)
     itog = {}
+    t = d_repeticiya.aktivirovat_kopiyu(db, 'repeticiya-F')
     with s.tx(db) as c:
-        c.execute("UPDATE project SET mode='active',session='repeticiya-F',epoch=epoch+1")
-        t = s.token(c)
         _, rows = zadachi(c)
         job = next(z for z, f, _ in rows if int(f[3]) < 100)
         vr = v_ready(c, job)                                       # пересмотр legacy → ready (уже ready — как есть; только копия)
@@ -173,6 +193,6 @@ if __name__ == '__main__':
     a.add_argument('db'); a.add_argument('--repeticiya'); a.add_argument('--derzhateli')
     x = a.parse_args()
     with s.tx(x.db, True) as c:
-        print(json.dumps(dict(naznacheniya=naznacheniya(c), resursy=resursy(c, x.derzhateli)), ensure_ascii=False, indent=1))
+        print(json.dumps(dict(zanyatost=zanyatost(c), naznacheniya=naznacheniya(c), resursy=resursy(c, x.derzhateli)), ensure_ascii=False, indent=1))
     if x.repeticiya:
         print(json.dumps(repeticiya(x.db, x.repeticiya), ensure_ascii=False, indent=1))

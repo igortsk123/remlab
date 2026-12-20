@@ -7,7 +7,9 @@
               («4096 пикселей» не закрывает сообщение 4096, E02). Кандидат — не решение.
   reshit      решение по слову: пункты (disposition task|rule|reply|clarify, задача, основание). task — только на существующую задачу
               (FK; Z99 нет — отказ, ничего не записано); основание обязательно. Повтор того же решения — без изменений.
-  nerazobrano слова без routing: старое «закрыто» (legacy) не считается решением — оно показывается отдельно.
+  nerazobrano слова без routing: старое «закрыто» (legacy) не считается решением — оно показывается отдельно. Считается последняя
+              редакция слова: правка сообщения открывает его заново, прежняя редакция с её решением остаётся в истории.
+  clarify     разбивка «уточнить» по уникальным сообщениям и причинам (аудит 16 п. 2): журнал → причина → сколько.
 
 Решение пишет директор (один писатель, P-074); в тени — только предложения и проверки.
 """
@@ -63,21 +65,26 @@ def punkty_zakrytiya(c, adres, ref):
 def privyazat_zakrytiya(c, batch=None):
     """Привязка закрытий журнала (legacy D05 «zakryt») к сообщениям inbox: по последнему закрытию каждого (бот, номер).
     batch — только закрытия этого среза (дозапись); None — все (разовая привязка старых записей). Решение уже есть и такое же — пропуск;
-    другое — не переписывается (routing комплекта неизменяем), счёт «perekryto». → счётчики."""
+    другое — не переписывается (routing комплекта неизменяем), счёт «perekryto». Чата в строке закрытия нет: номер в нескольких чатах —
+    не привязывается («neodnoznachno»); закрывается последняя редакция, записанная до закрытия. → счётчики."""
     import json
-    from import_tekushchee import ZHURNALY, bot_zhurnala
+    from import_tekushchee import ZHURNALY, bot_zhurnala, stroka_ref
     q = (f"SELECT raw, ref, line, source FROM legacy WHERE source IN ({','.join('?' * len(ZHURNALY))}) AND raw LIKE '%\"zakryt\"%'"
          + (' AND batch=?' if batch else '') + ' ORDER BY rowid')
     posl = {}
     for raw, ref, line, src in c.execute(q, (*ZHURNALY, batch) if batch else tuple(ZHURNALY)):
         e = json.loads(raw)
-        posl[(bot_zhurnala(src, e['bot']), str(e['id']))] = (e.get('adres') or '', f'{src}/{line}')   # журнал pakardev — свой бот (20.12)
-    sch = dict(privyazano=0, uzhe=0, perekryto=0, net_soobshcheniya=0, task=0, reply=0, clarify=0)
-    for (bot, mid), (adres, ref) in posl.items():
-        m = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=?', (bot, mid)).fetchone()
-        if not m:
+        posl[(bot_zhurnala(src, e['bot']), str(e['id']))] = (e.get('adres') or '', f'{src}/{line}', line)   # журнал pakardev — свой бот (20.12)
+    sch = dict(privyazano=0, uzhe=0, perekryto=0, net_soobshcheniya=0, neodnoznachno=0, task=0, reply=0, clarify=0)
+    for (bot, mid), (adres, ref, line) in posl.items():
+        red = [x for x in c.execute('SELECT id,chat,rev,body_ref FROM inbox WHERE bot=? AND mid=? ORDER BY rev DESC', (bot, mid))]
+        if not red:
             sch['net_soobshcheniya'] += 1
             continue
+        if len({x[1] for x in red}) > 1:
+            sch['neodnoznachno'] += 1
+            continue
+        m = next((x for x in red if x[2] == 1 or stroka_ref(x[3]) < line), red[-1])
         punkty = punkty_zakrytiya(c, adres, ref)
         bylo = c.execute('SELECT disposition,task,basis FROM routing WHERE msg=? ORDER BY item', (m[0],)).fetchall()
         if bylo:
@@ -96,16 +103,35 @@ def nerazobrano(c):
     return [(i, b, int(m), bool(z)) for i, b, m, z in c.execute(
         f"""SELECT i.id,i.bot,i.mid,EXISTS(SELECT 1 FROM legacy l WHERE {zakryt_sql()})
            FROM inbox i WHERE NOT EXISTS(SELECT 1 FROM routing r WHERE r.msg=i.id AND r.disposition<>'clarify')
+           AND NOT EXISTS(SELECT 1 FROM inbox n WHERE n.bot=i.bot AND n.chat=i.chat AND n.mid=i.mid AND n.rev>i.rev)
            ORDER BY CAST(i.mid AS INTEGER)""")]                     # clarify — открыто (kit 04 §5)
+
+
+def clarify(c):
+    """→ {soobshchenij: уникальных сообщений, punktov: строк, prichiny: {журнал: {причина: уникальных сообщений}}}."""
+    from import_tekushchee import istochnik_bota
+    vse, prichiny = set(), {}
+    punktov = 0
+    for msg, bot, basis in c.execute("""SELECT i.bot||'/'||i.chat||'/'||i.mid, i.bot, r.basis FROM routing r JOIN inbox i ON i.id=r.msg
+                                        WHERE r.disposition='clarify'"""):
+        punktov += 1
+        vse.add(msg)
+        hvost = basis.rsplit(' — ', 1)[-1]
+        p = hvost if hvost == 'задача не названа' else 'задачи нет в базе' if hvost.endswith('нет в базе') else 'другое'
+        prichiny.setdefault(istochnik_bota(bot), {}).setdefault(p, set()).add(msg)
+    return dict(soobshchenij=len(vse), punktov=punktov, prichiny={k: {p: len(m) for p, m in sorted(v.items())} for k, v in sorted(prichiny.items())})
 
 
 if __name__ == '__main__':
     import argparse
     import json
     a = argparse.ArgumentParser(description="разовая привязка закрытий журнала (старых записей) к routing")
-    a.add_argument('cmd', choices=['privyazat', 'nerazobrano']); a.add_argument('db')
+    a.add_argument('cmd', choices=['privyazat', 'nerazobrano', 'clarify']); a.add_argument('db')
     x = a.parse_args()
-    with s.tx(x.db, x.cmd == 'nerazobrano') as c:
+    with s.tx(x.db, x.cmd != 'privyazat') as c:
+        if x.cmd == 'clarify':
+            print(json.dumps(clarify(c), ensure_ascii=False))
+            sys.exit(0)
         if x.cmd == 'privyazat':
             print(json.dumps(privyazat_zakrytiya(c), ensure_ascii=False))
         n = nerazobrano(c)

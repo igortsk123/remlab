@@ -1,21 +1,30 @@
 #!/bin/bash
 # AD2: один рабочий обход ПОСЛЕ переключения (запускает директор на pakardev, с algor — через r).
 # срез живых файлов → дозапись по смещению со сверкой → выпуск сводки (dostavka vydat: наблюдение слота, freeze, claim) → файл текста.
-# Дальше директор: reply в Telegram этим текстом (markdownv2) → квитанция номером сообщения:
-#   ad2-obhod.sh kvitanciya <выпуск> <номер_сообщения>
+# Дальше директор: reply в Telegram этим текстом без правок (markdownv2) → квитанция:
+#   ad2-obhod.sh kvitanciya <база> <выпуск> <номер|-> <бот/чат>   — номер берётся из ответа бота, переданный только сверяется (аудит 16 п. 5)
 # Использование: ad2-obhod.sh <база> <папка> <сессия> <бот/чат> [--vopros «❓ …»]…   (выпуск: fayl — владельцу, fayl_plan — в /plan)
-#                ad2-obhod.sh kvitanciya <база> <выпуск> <номер> <бот/чат>
 set -uo pipefail   # AD2-5 п. 4: шаги — по отдельности (ниже), срез и дозапись по-прежнему останавливают выпуск
 AD2="$(cd "$(dirname "$0")" && pwd)"
 PY="${AD2_PY:-$HOME/venvs/ci-ops/bin/python}"
 if [ "${1:-}" = kvitanciya ]; then
-  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5"
+  exec "$PY" -B "$AD2/dostavka.py" kvitanciya "$2" "$3" "$4" --poluchatel "$5" ${6:+--transport "$6"}
+fi
+if [ "${1:-}" = plan ]; then   # ad2-obhod.sh plan <база> <выпуск> <fayl_plan> <файл кнопки /plan>
+  exec "$PY" -B "$AD2/dostavka.py" plan-zapisan "$2" "$3" "$4" "$5"
 fi
 BAZA="$1"; PAPKA="$2"; SESSIYA="$3"; POLUCHATEL="$4"; shift 4
 E="$PAPKA/ad2-5"; mkdir -p "$E"
 sboj() {  # AD2-5 п. 4: строка о сбое шага → ❗ в сводке следующего выпуска (vosstanovlenie.stroki_svodki)
   "$PY" -B "$AD2/vosstanovlenie.py" sboj "$1" "$2" --hvost "$(tail -c 300 "$E/$1.err" 2>/dev/null)" > /dev/null 2>&1 || true
 }
+# один обход за раз (аудит 16 п. 3): второй запуск той же папки уходит сразу, не дожидаясь и ничего не записав
+exec 9> "$E/obhod.lock"
+flock -n 9 || { echo "ОБХОД НЕ НАЧАТ: идёт другой обход этой папки ($E/obhod.lock)" >&2; exit 75; }
+# один исполнитель (аудит 16 п. 1): не та сессия, машина не по плану, нет места или база не пишется — обход не начинается, база не тронута
+rc=0; "$PY" -B "$AD2/pereklyuchenie.py" sverka "$BAZA" --sessiya "$SESSIYA" --poluchatel "$POLUCHATEL" --papka "$PAPKA" > "$E/sverka.json" 2> "$E/sverka.err" || rc=$?
+cat "$E/sverka.err" >&2
+if [ "$rc" -ne 0 ]; then sboj sverka "$rc"; exit "$rc"; fi
 # срез и дозапись — как раньше: упали или «РАСХОЖДЕНИЙ» — выпуска нет (обход директора: сводку не слать), но сбой записан
 # весь срез — не дольше AD2_SREZ_TIMEOUT (300 с; каждый scp внутри — свой предел): зависший ssh к algor не держит обход (Codex d1c57f5d6)
 rc=0; V=$(timeout -k 10 "${AD2_SREZ_TIMEOUT:-300}" "$AD2/srez.sh" "$PAPKA" 2> "$E/srez.err") || rc=$?

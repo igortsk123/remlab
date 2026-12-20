@@ -149,13 +149,12 @@ def main(argv):
         return 1 if oshibki else 0
     pok = pokazannye()
     nezakr = [z['pr'] for z in zz if z['pr'] < 100]
-    gotov = round(sum(nezakr) / len(nezakr)) if nezakr else 100
     out = []
     if '--bez-shapki' not in argv:
         os.environ['TZ'] = 'Europe/London'
         time.tzset()
         dni = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
-        z0 = f'Обход {time.strftime("%H:%M")} {dni[time.localtime().tm_wday]} · открыто задач {len(nezakr)}, готовность {gotov} %'
+        z0 = f'Обход {time.strftime("%H:%M")} {dni[time.localtime().tm_wday]} · открыто задач {len(nezakr)}'
         out = [('*' + esc(z0, md) + '*') if md else z0] + shapka(md)
     hod = {} if '--bez-hoda' in argv else hody(zz)
     razdely, novye_gotovye, zhivye = {}, [], []

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""AD2 · ОТВЕТ ТРАНСПОРТА (аудит 16 п. 5): что бот на самом деле отправил и какой номер вернул Telegram.
+
+Источник — запись разговора действующей сессии директора: вызов отправки плагина Telegram и его ответ «sent (id: N)». Номер берётся
+отсюда, а не из рук. Наружу — без текстов: чат, номера, исход, отпечатки строк, попытка (id вызова), сессия, машина.
+
+    transport.py sobrat --ot ISO [--do ISO]      JSONL на машине директора; на другой машине его читает dostavka.py … --transport ФАЙЛ
+
+Исходы попытки: sent (номера есть) · otkaz (Telegram точно отклонил) · neizvestno (сеть, обрыв, часть кусков) · net_otveta.
+Решение по выпуску (`reshit`): confirmed · unknown · drugoj (ушёл другой текст) · otkaz · ne_otpravlen (сессия выпуск видела, отправки нет) ·
+net_dannyh (эта запись разговора выпуск не видела — судить нельзя). AD2_TRANSPORT — шаблон путей к записям."""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+from datetime import datetime, timedelta
+
+SHABLON = '~/.claude/projects/-home-pakar-igor-remlab/*.jsonl'
+VYPUSK = re.compile(r'remlab-p070/[0-9T:+.-]+/[0-9a-f]{64}')
+OTKAZ = re.compile(r"Call to 'send\w+' failed! \(4\d\d|not allowlisted|InputValidationError|No such tool")
+KUSKI = re.compile(r'failed after (\d+) of \d+ chunk')
+
+
+def t(x):
+    return datetime.fromisoformat(x.replace('Z', '+00:00'))
+
+
+def sha(x):
+    return hashlib.sha256(x.encode('utf-8', 'replace')).hexdigest()
+
+
+def otpechatok(tekst):
+    stroki = [x.strip() for x in tekst.strip().splitlines() if x.strip()]
+    return dict(sha=sha(tekst.strip()), stroki=[sha(x)[:16] for x in stroki], shapka=bool(stroki) and 'Обход' in stroki[0][:12])
+
+
+def nachalo(fh, razmer, ot):
+    """Смещение, с которого читать: записи до него старше ot. Файлы по гигабайту — с конца шагами."""
+    shag = 16 << 20
+    while shag < razmer:
+        fh.seek(razmer - shag)
+        fh.readline()
+        mesto = fh.tell()
+        for line in fh:
+            m = re.search(rb'"timestamp":"([^"]+)"', line)
+            if m:
+                if t(m[1].decode()) < ot:
+                    return mesto
+                break
+        shag *= 4
+    return 0
+
+
+def ishod(text, oshibka):
+    if text.startswith('sent') and 'id' in text and not oshibka:
+        n = re.findall(r'\d+', text.split('id', 1)[1])
+        return ('sent', n) if n else ('neizvestno', [])
+    k = KUSKI.search(text)
+    if k and int(k[1]) > 0:
+        return 'neizvestno', []
+    return ('otkaz' if OTKAZ.search(text) else 'neizvestno'), []
+
+
+def sobrat(ot, do=None, shablon=None):
+    """Записи с момента ot: отправки (с исходом) и упоминания выпусков — доказательство, что эта сессия выпуск получила."""
+    ot = ot - timedelta(seconds=1)
+    out = []
+    for f in sorted(glob.glob(os.path.expanduser(shablon or os.environ.get('AD2_TRANSPORT') or SHABLON))):
+        if os.path.getmtime(f) < ot.timestamp():
+            continue
+        otkuda = dict(sessiya=os.path.basename(f)[:8], mashina=socket.gethostname())
+        vyz, videl = {}, set()
+        with open(f, 'rb') as fh:
+            fh.seek(nachalo(fh, os.path.getsize(f), ot))
+            for line in fh:
+                if b'__reply' not in line and b'tool_result' not in line and b'remlab-p070/' not in line:
+                    continue
+                try:
+                    o = json.loads(line)
+                    kogda = t(o['timestamp'])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if kogda < ot or (do and kogda > do):
+                    continue
+                for v in set(VYPUSK.findall(line.decode('utf-8', 'replace'))) - videl:
+                    videl.add(v)
+                    out.append(dict(otkuda, vid='vypusk', vypusk=v, vremya=o['timestamp']))
+                c = (o.get('message') or {}).get('content')
+                for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get('type') == 'tool_use' and re.search(r'telegram.*__reply$', b.get('name', '')):
+                        i = b.get('input') or {}
+                        vyz[b['id']] = dict(otkuda, vid='otpravka', popytka=b['id'], vremya=o['timestamp'], chat=str(i.get('chat_id')),
+                                            ishod='net_otveta', nomera=[], **otpechatok(str(i.get('text') or '')))
+                        out.append(vyz[b['id']])
+                    elif b.get('type') == 'tool_result' and b.get('tool_use_id') in vyz:
+                        x = b.get('content')
+                        x = x if isinstance(x, str) else ' '.join(y.get('text', '') for y in x or [] if isinstance(y, dict))
+                        z = vyz[b['tool_use_id']]
+                        z['ishod'], z['nomera'] = ishod(x, b.get('is_error'))
+                        z['otvet_vremya'] = o['timestamp']
+    return sorted(out, key=lambda z: t(z['vremya']))
+
+
+def iz_fajla(put):
+    with open(put, encoding='utf-8') as fh:
+        return [json.loads(x) for x in fh if x.strip()]
+
+
+def sravnit(nash, z):
+    """Насколько отправленное — этот выпуск: tochno · dobavleno (все строки выпуска есть) · drugoj · None (другое сообщение)."""
+    if z['sha'] == nash['sha']:
+        return 'tochno'
+    est = sum(x in z['stroki'] for x in nash['stroki'])
+    if est == len(nash['stroki']):
+        return 'dobavleno'
+    return 'drugoj' if z['shapka'] or est * 2 >= len(nash['stroki']) else None
+
+
+def reshit(rid, tekst, chat, zapisi, ot, do=None):
+    """→ dict(ishod, zapis, sovpalo, povtory). Время попытки — между выдачей выпуска (ot) и выдачей следующего (do)."""
+    nash = otpechatok(tekst)
+    v_okne = [z for z in zapisi if t(z['vremya']) >= ot and (do is None or t(z['vremya']) < do)]
+    po = [(sravnit(nash, z), z) for z in v_okne if z['vid'] == 'otpravka' and z['chat'] == chat]
+    svoi = [(k, z) for k, z in po if k in ('tochno', 'dobavleno')]
+    ushli = [(k, z) for k, z in svoi if z['ishod'] == 'sent']
+    if ushli:
+        k, z = ushli[0]
+        return dict(ishod='confirmed', sovpalo=k, zapis=z, povtory=[n for _, p in ushli[1:] for n in p['nomera']])
+    neyasno = [(k, z) for k, z in svoi if z['ishod'] in ('neizvestno', 'net_otveta')]
+    if neyasno:
+        return dict(ishod='unknown', sovpalo=neyasno[-1][0], zapis=neyasno[-1][1], povtory=[])
+    drugie = [z for k, z in po if k == 'drugoj' and z['ishod'] == 'sent']
+    if drugie:
+        return dict(ishod='drugoj', sovpalo='drugoj', zapis=drugie[0], povtory=[])
+    if svoi:
+        return dict(ishod='otkaz', sovpalo=svoi[-1][0], zapis=svoi[-1][1], povtory=[])
+    znal = any(z['vid'] == 'vypusk' and z['vypusk'] == rid for z in v_okne)
+    return dict(ishod='ne_otpravlen' if znal else 'net_dannyh', sovpalo=None, zapis=None, povtory=[])
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    a.add_argument('cmd', choices=['sobrat']); a.add_argument('--ot', required=True); a.add_argument('--do')
+    x = a.parse_args()
+    for z in sobrat(t(x.ot), t(x.do) if x.do else None):
+        sys.stdout.write(json.dumps(z, ensure_ascii=False) + '\n')

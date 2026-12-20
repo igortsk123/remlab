@@ -94,8 +94,17 @@ def sverka(zadachi, svodka_text, reestr_text, pokazano):
         if n == 1:
             m = re.search(r'открыто задач (\d+), готовность (\d+) %', t)
             ozh = (len(otkr), round(sum(otkr) / len(otkr)) if otkr else 100)
+            if not m and re.search(r'по плану дня|открытых задач не было', t):
+                continue                                              # шапка с 20.12 (аудит 16 п. 7): «открыто N» — второй строкой, ниже
             if not m or (int(m[1]), int(m[2])) != ozh:
                 bad.append(f'сводка 1: шапка «{t.strip("*")[:70]}», по базе открыто {ozh[0]}, готовность {ozh[1]} %')
+            continue
+        if t.startswith('📋'):
+            m = re.search(r'открыто (\d+)', t)
+            if not m or int(m[1]) != len(otkr):
+                bad.append(f'сводка {n}: «{t[:40]}» — по базе открыто {len(otkr)}')
+            continue
+        if t.startswith('снимок '):
             continue
         if t.startswith(('🎨', '👷')):
             bad.append(f'сводка {n}: «{t[:40]}…» — источника (status.txt к5, окна tmux, Salad, Clore) в базе нет')
@@ -139,6 +148,22 @@ def sverka(zadachi, svodka_text, reestr_text, pokazano):
     for z in sorted(set(zadachi) - set(reestr)):
         bad.append(f'база: {z} нет в реестре')
     return bad, v_svodke
+
+
+def vidy(bad):
+    """Расхождения сверки по видам (E04): у кого разный %, чьего ID нет в реестре, какая задача пропущена и сказано ли почему."""
+    out = dict(protsenty={}, net_id=[], propushcheny=[])
+    for b in bad:
+        m = re.match(r'сводка \d+: (Z\S+) (\d+) % ≠ база/реестр \[(\d*)\]', b)
+        if m:
+            out['protsenty'][m[1]] = [int(m[3]) if m[3] else None, int(m[2])]      # [реестр, сводка]
+        m = re.match(r'сводка \d+: (Z\S+) нет в базе', b)
+        if m:
+            out['net_id'].append(m[1])
+        m = re.match(r'реестр: (Z\S+) \((\d+) %\) нет в сводке', b)
+        if m and int(m[2]) < 100:
+            out['propushcheny'].append(m[1])
+    return out
 
 
 def main(argv=None):

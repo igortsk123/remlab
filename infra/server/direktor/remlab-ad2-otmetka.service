@@ -1,0 +1,8 @@
+# remlab: отметка внешнему сторожу (аудит 16 п. 4) — база только на чтение, сессия директора не участвует. ВКЛЮЧАЕТ ТОЛЬКО ДИРЕКТОР.
+[Unit]
+Description=remlab: отметка обходов на сервер сайта
+
+[Service]
+Type=oneshot
+ExecStart=%h/venvs/ci-ops/bin/python -B /mnt/hdd/remlab-logs/ad2-zhivoy/tools/direktor/ad2/otmetka.py poslat %h/.local/state/remlab/ad2/ad2.sqlite
+TimeoutStartSec=2min

@@ -63,9 +63,9 @@ def test_svodka_vse_mashiny(tmp_path):
     assert r['facts']['workers'].startswith('algor 1 · common 1 · pakardev 0 · router 3')
     with s.tx(db, True) as c:
         t = sv.sobrat(c, NOW, md=False)
-    assert t[2] == '👷 Рабочих 5: algor 1 · common 1 · router 3 · 🖥 Salad ? машин · Clore ?'
+    assert t[3] == '👷 Рабочих 5: algor 1 · common 1 · router 3 · 🖥 Salad ? машин · Clore ?'
     okna['router'] = None
     nab.sobrat(db, NOW.replace(minute=59), koren=dom, okna=okna)
     with s.tx(db, True) as c:
         t = sv.sobrat(c, NOW, md=False)
-    assert t[2].startswith('👷 Рабочих 2+?: algor 1 · common 1 · router ?')
+    assert t[3].startswith('👷 Рабочих 2+?: algor 1 · common 1 · router ?')
