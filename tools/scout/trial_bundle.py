@@ -2248,6 +2248,19 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
     furnished = scene is not None and scene['status'] in SCENE_READY
     idle = 'awaiting_confirm' if walls_only else 'pending'   # состояние комнаты, которой подбор ещё не вернул кусок
     walls_kw = {'walls_only': True} if walls_only else {}   # путь с мебелью зовёт `core_geometry` как раньше (без нового ключа)
+    # «только стены» (путь /try): комната — весь контур, той же функцией, что версия с мебелью (`trial-room.json → ves_kontur`, T-20261220-kod-vs-nejroset)
+    ves_kontur = walls_only and bool((cfg.get('ves_kontur') or {}).get('enabled'))
+
+    def korobka(panel, room):
+        if ves_kontur:
+            import opus_mebel_tur as OM
+            try:
+                geo = OM.room_geo(panel, room, cfg)
+                geo.pop('_shift')
+                return geo
+            except (ValueError, IndexError, TypeError, AttributeError) as e:   # вырожденный контур — прежний путь (он назовёт отказ)
+                print(f"WARN:trial_ves_kontur: {room.get('id')}: {repr(e)[:160]}", flush=True)
+        return core_geometry(panel, room, cfg, **walls_kw)
     geos, refused = {}, []
     for panel, room in livings:
         try:
@@ -2256,7 +2269,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
                 ops = scene['geometries'][first['geometry']]['openings_core'] or scene['openings_core']
                 geos[id(room)] = {'w': _num(scene['core']['w']), 'd': _num(scene['core']['d']), 'openings': _openings_for_page(ops)}
             else:
-                geos[id(room)] = core_geometry(panel, room, cfg, **walls_kw)
+                geos[id(room)] = korobka(panel, room)
         except TR.Refusal as e:
             refused.append({'room': room, 'code': e.code, 'detail': e.detail})
     # ни одна гостиная не построилась (или её нет) — тур всё равно собирается: стены/план и остальные комнаты с честным исходом
@@ -2304,13 +2317,16 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
     def put_geo(panel, room, rid, geo, kind):
         full = {'w': geo['w'], 'd': geo['d'], **_geo_titles(room, geo, kind), 'openings': geo['openings'], 'radiators': [],
                 'approx': _approx(room, geo)}
-        # за порталом-стыком — остаток комнаты с его дверями, а не пустота (T-20261111-08, `annexes_of`)
-        # и балкон за наружной стеной — плитой с ограждением (T-20261111-20/2, `outdoor_of`)
-        # и за порталом наружу — кусок прохода, стык с пристройкой — без перемычки (T-20261112-41, `shell_of`)
-        full['openings'], ax = shell_of(panel, room, full, cfg)
-        ax = with_poly(panel, room, full, cfg, ax)       # косые стены (А2): контур и проёмы на его рёбрах, пристройки-остатки не нужны
-        if ax:
-            full['annexes'] = ax
+        if 'poly' in geo:                                # весь контур (`korobka` → `room_geo`): как в версии с мебелью — ни пристроек, ни `with_poly`
+            full.update({k: geo[k] for k in ('poly', 'poly_openings', 'poly_dropped') if k in geo})
+        else:
+            # за порталом-стыком — остаток комнаты с его дверями, а не пустота (T-20261111-08, `annexes_of`)
+            # и балкон за наружной стеной — плитой с ограждением (T-20261111-20/2, `outdoor_of`)
+            # и за порталом наружу — кусок прохода, стык с пристройкой — без перемычки (T-20261112-41, `shell_of`)
+            full['openings'], ax = shell_of(panel, room, full, cfg)
+            ax = with_poly(panel, room, full, cfg, ax)   # косые стены (А2): контур и проёмы на его рёбрах, пристройки-остатки не нужны
+            if ax:
+                full['annexes'] = ax
         # ВИД КОМНАТЫ — В КОРОБКУ, КАК У /demo (T-20261110-16/3): правила ракурсов (`index.html:camZ`, ими же `demo-cams.mjs` при
         # сборке) берут зону по `kind` коробки, без него — гостиную: у спальни искали диван, и точка 1 смотрела в угол без мебели
         # (yb3_DQp3 «Спальня 2»: покрыто 0 из 5). Гостиной поле не пишем — у /demo его нет, зона по умолчанию та же
@@ -2366,7 +2382,7 @@ def build(job_id: str, result: dict, scene: dict | None = None, ctx: dict | None
             geo, gcode = (got or {}).get('geo'), None
             if not geo:
                 try:
-                    geo = core_geometry(p, r, cfg, **walls_kw)
+                    geo = korobka(p, r)
                 except TR.Refusal as e:
                     gcode = e.code
             if geo:
