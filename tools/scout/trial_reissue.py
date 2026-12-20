@@ -33,6 +33,7 @@ import wall_art as WA
 OUTCOME_KEYS = ('furniture_state', 'furniture_outcome', 'furniture_code', 'furniture_text', 'furniture_text_en')
 GEO_KEEP = ('w', 'd', 'openings', 'radiators')        # коробка под мебелью: предметы стоят в её координатах
 NO_SOURCE = 'reissue_no_source'
+MEBEL_TURA_SRC = ('нейросеть', 'декор кодом')        # `dims_src` предметов тура с мебелью по ответу нейросети (`opus_mebel_tur.sdelat`)
 
 
 def room_keys(bundle: dict) -> dict:
@@ -179,6 +180,65 @@ def disowned(new: dict, e: dict, o: dict | None) -> bool:
     return bool(o) and e['kind'] == 'other' and o.get('kind') == 'other' and 'no_living' in (new['trial'].get('flags') or [])
 
 
+def storony_mebeli(new: dict, res: dict, carried: dict) -> dict | None:
+    """ТУР С МЕБЕЛЬЮ ПО ОТВЕТУ НЕЙРОСЕТИ (T-20261220-krovat-podushki): мебель переносится из прежней версии, поэтому правило стороны сборщика
+    (`storona_po_tipu`: кровать изголовьем к стене) применяем к перенесённым предметам здесь же, а значки 2D-плана (`trial.panels[].furniture`,
+    с кашпо и коврами) делаем из этих же предметов — 2D и 3D показывают одну сторону. До этого в `new` лежат коробки ответа (`korobki`):
+    по ним берётся пятно предмета. Меняет `carried` и `new['trial']['panels']` на месте. → отчёт или None (тур не такого рода)."""
+    if not any(it.get('dims_src') in MEBEL_TURA_SRC for vs in carried.values() for v in vs for it in v['items']):
+        return None
+    import korobki as K
+    import opus_mebel_tur as O
+    tcfg, kcfg, tr_cfg = O.rules().get('storona_po_tipu') or {}, K.rules(), TB.TR.rules()
+    plan_rooms = {(p['id'], r['id']): (p, r) for p in res['panels'] for r in p['rooms']}
+    contours = {p['id']: p['rooms'] for p in res['panels']}
+    itog: dict = {'povernuto': 0, 'os': 0, 'kovry': 0, 'narusheniya': [], 'mimo_korobki': []}
+    for panel in new['trial']['panels']:
+        otvet = panel.get('furniture') or []
+        po_komnatam = O.assign(otvet, contours[panel['id']]) if otvet else {}
+        znachki: list = []
+        for q in panel['rooms']:
+            rid = q['id']
+            vs = carried.get(rid)
+            if not vs:
+                continue
+            p, room = plan_rooms[(panel['id'], q['src_id'])]
+            geo = O.room_geo(p, room, tr_cfg)
+            sdvig = geo.pop('_shift')
+            box = new['rooms_geo'].get(rid) or {}
+            if abs(box.get('w', 0) - geo['w']) > 2 or abs(box.get('d', 0) - geo['d']) > 2:
+                itog['mimo_korobki'].append(rid)           # коробка прежней версии не сходится с планом — координатам не верим, комнату не трогаем
+                znachki += po_komnatam.get(room['id'], [])
+                continue
+            P = O.Polygon(room['contour']).buffer(0)
+            if P.geom_type == 'MultiPolygon':
+                P = max(P.geoms, key=lambda g: g.area)
+            for n, v in enumerate(vs):
+                v['items'], r = O.perenesennaya_komnata(v['items'], geo, sdvig, P, tcfg, otvet)
+                if n:
+                    continue
+                itog['povernuto'] += len(r['povernuto'])
+                itog['os'] += r['os']
+                itog['kovry'] += r['kovry']
+                itog['narusheniya'] += [{'room': rid, **x} for x in r['narusheniya']]
+                for x in r['povernuto']:
+                    print(f'reissue_mebel: «{x["role"]}» в комнате {rid}: rot={x["bylo"]:g} → {x["stalo"]:g} ({x["pochemu"]})', flush=True)
+                for x in r['narusheniya']:
+                    print(f'reissue_mebel: ПРОВЕРКА кровати в комнате {rid}: {x["chto"]}, {x["cm"]} см', flush=True)
+                for it in v['items']:
+                    tip = TB._base_role(it.get('role') or '')
+                    if tip == O.ODK.MIRROR_ROLE:            # настенная плоскость — на плане её нет (как у сборки)
+                        continue
+                    info = {'type': tip, 'h': it['h'], 'ru': (kcfg.get('korotko') or {}).get(tip, tip), 'en': (kcfg.get('en') or {}).get(tip, 'item'),
+                            'flat': tip in (kcfg.get('ploskie') or [])}
+                    znachki.append(O.znachok(it, sdvig, info))
+        if znachki:
+            panel['furniture'] = znachki
+        else:
+            panel.pop('furniture', None)
+    return itog
+
+
 def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_keys: set | None = None) -> tuple[dict, dict]:
     """→ (новые данные страницы, отчёт). Отказ сборщика (план не собрать текущим кодом) — `BundleRefused` наверх: тур остаётся прежним.
     `osi_keys` — (панель, комната) с доклеенными осями стен (`osi_vkleit`): перенесённая ПУСТАЯ комната, у которой кадр сменился на внутренние грани,
@@ -266,6 +326,9 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
         if r is not None:
             consented = TB.APPROX_CONSENT in (r.get('flags') or [])
             e['photo_ok'] = TB.photo_ok(res, r, e['kind'], e['furniture_state'], consented)
+    storony = storony_mebeli(new, res, carried)          # сторона мебели и значки 2D — одним правилом со сборкой
+    if storony is not None:
+        report['storony'] = storony
     # порядок вариантов — как у сборщика (по комнатам), прежние варианты комнаты — в прежнем порядке
     order, variants = [], []
     for v in new['variants']:
@@ -329,7 +392,9 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
         rules['slot_band_cm'] = ctx['slot_band'](new['rooms_geo'][TB.LIVING])
     rules['slot_band_cm'] = {**(rules.get('slot_band_cm') or {}), **bands}
     trial = dict(new['trial'])
-    trial['furniture'] = (old.get('trial') or {}).get('furniture') or trial['furniture']
+    if (old.get('trial') or {}).get('mebel_znachki'):    # пометка «значки мебели тура» терялась при перевыпуске (сборщик «стены» её не пишет)
+        trial['mebel_znachki'] = True
+    trial['furniture'] =(old.get('trial') or {}).get('furniture') or trial['furniture']
     trial['flags'] = sorted(set(trial.get('flags') or []) | set((old.get('trial') or {}).get('flags') or []))
     trial['complete'] = all(r['furniture_state'] != 'pending' for r in new['apartment_rooms'])
     trial['refused_rooms'] = [x for x in trial.get('refused_rooms') or [] if x.get('room_id') not in report['kept_furniture']]

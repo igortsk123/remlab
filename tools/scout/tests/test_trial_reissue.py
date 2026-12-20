@@ -467,3 +467,45 @@ def test_carried_tiles_adds_art_slice_to_existing_pictures(monkeypatch, tmp_path
     vs = [{"decor": [mk({"img": ART_IMG})]}]
     st = TB.carried_tiles(vs, lambda: {}, lambda sid, role: None, lambda img: True)
     assert vs[0]["decor"][0]["sku"] == {"img": ART_IMG} and st["art_set"] == 0 and st["art_off_prod"] == 0
+
+
+# ───────── T-20261220-krovat-podushki: перевыпуск применяет правило стороны к перенесённой мебели, 2D — из предметов 3D ─────────
+def staryj_mebel_tur(monkeypatch):
+    """Тур сборки без правила стороны (как 18.12): кровать 2,0×1,6 поперёк пятна и без поворота; `result` несёт коробки ответа (`korobki`)."""
+    import korobki as K
+    import opus_mebel_tur as O
+    from test_opus_mebel_tur_po_tipu import PEREVYORNUTAYA
+    from test_trial_bundle import DOOR, WINDOW, panel, result, room
+    monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
+    res = result(panel('p0', [room('r1', 'living', name='Гостиная')], [WINDOW, DOOR]))
+    cfg = O.rules()
+    with monkeypatch.context() as m:
+        m.setattr(O, 'rules', lambda: {**cfg, 'storona_po_tipu': {**cfg['storona_po_tipu'], 'enabled': 0}})
+        old, _ = O.build(JOB, res, PEREVYORNUTAYA, catalog={}, ctx=CTX)
+    res['panels'][0]['furniture'] = [{k: v for k, v in x.items() if k != 'rot_est'} for x in O.furniture_of(PEREVYORNUTAYA, K.rules())[0]]
+    return res, old
+
+
+def _krovat(d):
+    item = next(i for v in d['variants'] for i in v['items'] if i['role'] == 'кровать')
+    znak = next(f for f in d['trial']['panels'][0]['furniture'] if f['type'] == 'кровать')
+    return (item['w'], item['d'], item['rot']), (znak['w'], znak['d'], znak['rot'], znak['c'])
+
+
+def test_perevypusk_povorachivaet_perenesyonnuyu_krovat_i_2d_kak_3d(monkeypatch):
+    res, old = staryj_mebel_tur(monkeypatch)
+    assert _krovat(old)[0] == (200, 160, 0.0)                                           # как в туре 18.12: поперёк, подушками вверх листа
+    new, rep = RI.reissue(JOB, res, old, ctx=CTX)
+    assert _krovat(new) == ((160, 200, 90.0), (160, 200, 270.0, [160.0, 110.0]))       # вдоль, изголовьем к левой стене; значок — из предмета
+    assert new['trial']['mebel_znachki'] is True
+    assert rep['storony']['os'] == 1 and rep['storony']['mimo_korobki'] == []
+    assert rep['storony']['narusheniya'] == [{'room': 'living', 'chto': 'izgolovie', 'cm': 60}]
+    assert [f['type'] for f in new['trial']['panels'][0]['furniture']] == [f['type'] for f in old['trial']['panels'][0]['furniture']]
+    again, rep2 = RI.reissue(JOB, res, new, ctx=CTX)                                     # второй перевыпуск ничего не крутит
+    assert _krovat(again) == _krovat(new) and rep2['storony']['os'] == 0 and rep2['storony']['povernuto'] == 0
+
+
+def test_perevypusk_ne_mebel_tura_2d_ne_trogaet():
+    flat, old = old_tour()
+    new, rep = RI.reissue(JOB, flat, old, ctx=CTX)
+    assert 'storony' not in rep and new['trial']['panels'] == old['trial']['panels']
