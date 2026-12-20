@@ -80,6 +80,18 @@ describe("2D тура: балкон без мебели и окон", () => {
     expect(uBalkona.length).toBeGreaterThan(0);
     expect(uBalkona.filter((w) => w.win).length).toBeGreaterThan(0);
   });
+  it("окна балкона и лоджии рисуются по ответу нейросети: окон на плане ровно столько, сколько в ответе; нет окон в ответе — нет и на плане", () => {
+    // ответ нейросети как есть (ADR-0569): правило «окно между балконом/лоджией и улицей не рисуем» (13.12) снято; свои окна балкон не придумывает
+    expect(html, "в странице нет пропуска окон у улицы (na_ulice)").not.toContain("na_ulice");
+    for (const name of Object.keys(DATA)) {
+      const panels = DATA[name]!;
+      const inAnswer = panels.reduce((n, p) => n + (p.openings as { kind: string }[]).filter((o) => o.kind === "window").length, 0);
+      expect(api.trPlanLayout(panels).ops.filter((o) => o.kind === "window"), name).toHaveLength(inAnswer);
+      expect(api.trPlanLayout(panels).ops.filter((o) => o.na_ulice), `${name}: окно помечено «на улицу»`).toHaveLength(0);
+      const bez = panels.map((p) => ({ ...p, openings: (p.openings as { kind: string }[]).filter((o) => o.kind !== "window") }));
+      expect(api.trPlanLayout(bez).ops.filter((o) => o.kind === "window"), `${name} без окон`).toHaveLength(0);
+    }
+  });
   it("e002: мебель на балконе не показывается, остальная — вся", () => {
     const panels = DATA.e002!;
     const table = { type: "table", c: [740, 160], w: 60, d: 60, rot: 0, ru: "стол", en: "table" };   // середина балкона
