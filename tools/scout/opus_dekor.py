@@ -7,8 +7,12 @@
 нет — берём подходящие по размеру в порядке артикулов (тот же набор у одного листа всегда один и тот же). Строка декора — как у /demo
 (`role, strategy, place, sku`); сборщик превращает её в декор варианта (`trial_bundle._decor_item`). Включатель — `opus-mebel-tur.json:dekor`.
 """
+import fcntl
+import json
 import os
+import re
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -78,24 +82,158 @@ _ART_VERDICT: dict = {}      # фото плитки → есть ли на по
 
 
 _PUBLISHED: dict = {}        # плитка → отдаёт ли её прод; HEAD раз на процесс
+_HASH_TILE = re.compile(r'img/[0-9a-f]{16}(?:-art)?\.jpg')   # имя-хеш: плитка с таким именем не меняется, её ответ можно помнить между заданиями
+PROD_NO_TTL_S = 600          # «на проде нет» помним 10 мин (ночная выкладка донесёт плитку)
+POOL_MAX = 16                # параллельных проверок плиток (замер 20.12: 181 запрос подряд = 45 с из 100 с сборки мебели тура)
+HEAD_TIMEOUT_S = 15
+
+
+class _DiskCache:
+    """Файловый кэш `{ключ: [значение, время]}` между заданиями (T-20261219-tur-za-11-min). Запись — под замком `flock` с подмешиванием того, что успел
+    записать другой процесс, и подменой файла (`trial_bundle.write_atomic`): два задания не теряют записи друг друга и не видят половину файла.
+    Нет файла / не читается / не пишется — как будто кэша нет (проверка идёт по-старому)."""
+
+    def __init__(self, path_fn):
+        self._path_fn = path_fn
+        self._data: dict | None = None
+        self._new: dict = {}
+
+    def _path(self):
+        p = self._path_fn()
+        return p or None
+
+    @staticmethod
+    def _read(path) -> dict:
+        try:
+            with open(path, encoding='utf-8') as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return got.get('v1') if isinstance(got, dict) and isinstance(got.get('v1'), dict) else {}
+
+    def get(self, key):
+        """→ (значение, время записи) или None."""
+        if self._data is None:
+            p = self._path()
+            self._data = self._read(p) if p else {}
+        got = self._new.get(key) or self._data.get(key)
+        return tuple(got) if isinstance(got, list) and len(got) == 2 else None
+
+    def put(self, key, value) -> None:
+        self._new[key] = [value, round(time.time())]
+
+    def flush(self, keep=lambda key, rec: True) -> None:
+        p = self._path()
+        if not p or not self._new:
+            return
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + '.lock', 'a') as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                cur = self._read(p)
+                cur.update(self._new)
+                cur = {k: v for k, v in cur.items() if isinstance(v, list) and len(v) == 2 and keep(k, v)}
+                import trial_bundle as TB
+                TB.write_atomic(p, {'v1': cur})
+            self._data, self._new = cur, {}
+        except (OSError, ValueError, ImportError):
+            pass
+
+
+def _prod_cache_path():
+    p = os.environ.get('OPUS_DEKOR_PROD_CACHE')
+    return os.path.expanduser('~/scout-cache/na-prode.json') if p is None else p     # пустая строка — без файла
+
+
+def _art_cache_path():
+    p = os.environ.get('OPUS_DEKOR_ART_CACHE')
+    return os.path.expanduser('~/scout-cache/art-verdict.json') if p is None else p
+
+
+_PROD_DISK = _DiskCache(_prod_cache_path)
+_ART_DISK = _DiskCache(_art_cache_path)
+
+
+def _prod_keep(key, rec) -> bool:
+    return bool(rec[0]) or time.time() - rec[1] < PROD_NO_TTL_S      # «лежит» — навсегда, «нет» — до срока
+
+
+def _head(img: str, base: str):
+    """HEAD плитки на проде → True (200) / False (определённый ответ «нет») / None (сеть, пул или сервер упали — не ответ)."""
+    import urllib.error
+    import urllib.request
+    try:
+        req = urllib.request.Request(base.rstrip('/') + '/' + img, method='HEAD')
+        with urllib.request.urlopen(req, timeout=HEAD_TIMEOUT_S) as resp:
+            return resp.status == 200
+    except urllib.error.HTTPError as e:
+        return False if e.code in (403, 404, 410) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _record(img: str, res) -> None:
+    _PUBLISHED[img] = res is True                    # сеть упала (None) — «нет», как раньше: чёрной картины лучше не ставить совсем
+    if res is not None and _HASH_TILE.fullmatch(img):
+        _PROD_DISK.put(img, res)
+
+
+def _known(img: str):
+    """Ответ из памяти процесса или файла (не просроченный) → True/False, иначе None."""
+    if img in _PUBLISHED:
+        return _PUBLISHED[img]
+    if _HASH_TILE.fullmatch(img):
+        rec = _PROD_DISK.get(img)
+        if rec is not None and _prod_keep(img, rec):
+            _PUBLISHED[img] = bool(rec[0])
+            return _PUBLISHED[img]
+    return None
+
+
+def prefetch(imgs) -> None:
+    """Заранее проверить плитки пулом (до `POOL_MAX` потоков): последующие `na_prode` отвечают из памяти. Ответы — в файловый кэш."""
+    if os.environ.get('OPUS_DEKOR_IMG_CHECK', '1') == '0':
+        return
+    todo = sorted({i for i in imgs if i and _known(i) is None})
+    if len(todo) < 2:
+        return
+    import flat215_demo as FD
+    from concurrent.futures import ThreadPoolExecutor
+    base = FD.IMG_FALLBACK
+    with ThreadPoolExecutor(max_workers=min(POOL_MAX, len(todo))) as ex:
+        res = list(ex.map(lambda i: _head(i, base), todo))
+    for img, r in zip(todo, res):
+        _record(img, r)
+    _PROD_DISK.flush(_prod_keep)
 
 
 def na_prode(img: str) -> bool:
     """Плитка `img/…` витрины лежит на проде (`/demo/img/…`)? Тур берёт картинки оттуда: у плитки, которую ночная выкладка ещё не донесла, картина в 3D
     рисуется сплошным чёрным полотном (кадр z47-040, директор 17.12). Нет ответа сети — считаем, что нет: чёрной картины лучше не ставить совсем.
-    `OPUS_DEKOR_IMG_CHECK=0` — не проверять (тесты, офлайн-сборка)."""
+    Ответ помнится: в памяти процесса и (для имён-хешей `img/<16hex>[-art].jpg`) в файле между заданиями — «лежит» навсегда, «нет» 10 мин; сбой сети в файл не пишется.
+    `OPUS_DEKOR_IMG_CHECK=0` — не проверять (тесты, офлайн-сборка); `OPUS_DEKOR_PROD_CACHE=''` — без файла."""
     if os.environ.get('OPUS_DEKOR_IMG_CHECK', '1') == '0':
         return True
-    if img not in _PUBLISHED:
-        import urllib.request
+    got = _known(img)
+    if got is None:
         import flat215_demo as FD
-        try:
-            req = urllib.request.Request(FD.IMG_FALLBACK.rstrip('/') + '/' + img, method='HEAD')
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                _PUBLISHED[img] = resp.status == 200
-        except OSError:
-            _PUBLISHED[img] = False
-    return _PUBLISHED[img]
+        _record(img, _head(img, FD.IMG_FALLBACK))
+        _PROD_DISK.flush(_prod_keep)
+        got = _PUBLISHED[img]
+    return got
+
+
+def _art_key(img: str, w, h, r, path: str) -> str | None:
+    """Ключ вердикта «на полотне есть рисунок»: плитка (имя и файл — размер и время), размеры товара, правила и код `wall_art` — любое поменялось, вердикт считается заново."""
+    import hashlib
+    import wall_art as WA
+    try:
+        st = os.stat(path)
+        code = hashlib.sha1(open(WA.__file__, 'rb').read()).hexdigest()[:12]
+    except OSError:
+        return None
+    rh = hashlib.sha1(json.dumps(r, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return f'{img}|{w}|{h}|{st.st_size}|{st.st_mtime_ns}|{rh}|{code}'
 
 
 def _kartiny(fetch) -> list:
@@ -108,20 +246,30 @@ def _kartiny(fetch) -> list:
     r = WA.rules()
     rows = fetch(f"select shop_mid, external_id, name, w_cm, h_cm, {MP.photo_sql(None)} from products p "
                  f"where {CR.products_shown_sql()} and cat_role = '{r['role']}' order by shop_mid, external_id")
-    out = []
+    cand = []
     for mid, eid, name, w, h, photo in rows:
         w, h = _f(w), _f(h)
         img = TB.demo_img(photo) if photo else None
         if not (w and h and img):
             continue
         if img not in _ART_VERDICT:
-            try:
-                _ART_VERDICT[img] = WA.has_content(WA.art_stats(os.path.join(FD.OUT, img), {'w': w, 'h': h}, r), r)
-            except (OSError, ValueError):
-                _ART_VERDICT[img] = False
-        if _ART_VERDICT[img] and na_prode(img):
-            out.append({'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': w, 'h': h, 'img': img})
-    return out
+            src = os.path.join(FD.OUT, img)
+            key = _art_key(img, w, h, r, src)
+            rec = _ART_DISK.get(key) if key else None
+            if rec is not None:
+                _ART_VERDICT[img] = bool(rec[0])
+            else:
+                try:
+                    _ART_VERDICT[img] = WA.has_content(WA.art_stats(src, {'w': w, 'h': h}, r), r)
+                    if key:
+                        _ART_DISK.put(key, _ART_VERDICT[img])         # сбой (нет файла/не разобрался) в файл не пишем
+                except (OSError, ValueError):
+                    _ART_VERDICT[img] = False
+        if _ART_VERDICT[img]:
+            cand.append({'sid': f'{mid}_{eid}', 'mid': mid, 'eid': eid, 'name': name, 'w': w, 'h': h, 'img': img})
+    _ART_DISK.flush()
+    prefetch([c['img'] for c in cand])
+    return [c for c in cand if na_prode(c['img'])]
 
 
 def kartiny(objs: list, ceil_cm, kand: list, used: set, room_wd: tuple | None = None) -> tuple:

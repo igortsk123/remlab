@@ -234,14 +234,20 @@ def _ploskie(tip: str, rows: list, cfg: dict, foto=None) -> list:
     import rug_kids
     import unfit
     import trial_bundle as TB
+    own_foto = foto is None
     foto = foto or (lambda sid, url: (lambda f: f if f and ODK.na_prode(f) else None)(TB.demo_img(url)))    # плитка не на проде — ковёр без фото в 3D, товара как будто нет
     ne = [x.lower() for x in cfg['ne_beryom'].get(tip, [])]
-    got = []
+    cand = []
     for (mid, eid, name, w, d, h, img, ln, dia), origin in rows:
         w, d = _f(w) or _f(ln), _f(d) or _f(dia)
         if not (w and d and img) or any(x in str(name).lower() for x in ne) or unfit.unfit(tip, name, None, None, d=d) \
                 or rug_kids.is_kids_rug(img):
             continue
+        cand.append((mid, eid, name, w, d, img, origin))
+    if own_foto:
+        ODK.prefetch([TB.demo_img(c[5]) for c in cand])           # плитки проверяем пулом заранее — ниже `na_prode` отвечает из памяти
+    got = []
+    for mid, eid, name, w, d, img, origin in cand:
         sid = f'{mid}_{eid}'
         f = foto(sid, img)
         if f:
