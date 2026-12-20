@@ -472,8 +472,8 @@ def test_carried_tiles_adds_art_slice_to_existing_pictures(monkeypatch, tmp_path
 # ───────── T-20261220-krovat-podushki: перевыпуск применяет правило стороны к перенесённой мебели, 2D — из предметов 3D ─────────
 def staryj_mebel_tur(monkeypatch):
     """Тур сборки без правила стороны (как 18.12): кровать 2,0×1,6 поперёк пятна и без поворота; `result` несёт коробки ответа (`korobki`)."""
+    import opus_mebel_tur as O      # первым: кладёт tools/floorplan в sys.path (в CI файл гоняется один)
     import korobki as K
-    import opus_mebel_tur as O
     from test_opus_mebel_tur_po_tipu import PEREVYORNUTAYA
     from test_trial_bundle import DOOR, WINDOW, panel, result, room
     monkeypatch.setattr(TB, 'scene_live', lambda skus: {})
