@@ -904,3 +904,16 @@ def test_style_cap_own_per_style_and_exhausted_code(monkeypatch):
     assert outcome['code'] == 'search_exhausted' and calls == sum(per.values())
     styles, fails, per, outcome, calls = _room_run(monkeypatch, solves=0)
     assert not styles and calls == 0 and not per and {c for _, c in fails} == {'search_exhausted'}
+
+
+@pytest.mark.parametrize('soderzhimoe', [None, '{"sets": []}'], ids=['net_fajla', 'net_naborov'])
+def test_missing_bank_is_error_not_no_products(tmp_path, monkeypatch, soderzhimoe):
+    """Нет файла наборов (он не в git) — ошибка, а не «нет товара» по всем спальням (T-20261220)."""
+    path = tmp_path / 'sets-bedroom.json'
+    if soderzhimoe is not None:
+        path.write_text(soderzhimoe, encoding='utf-8')
+    monkeypatch.setenv('TRIAL_BEDROOM_SETS', str(path))
+    with pytest.raises(RuntimeError, match='банка наборов спален'):
+        TB.load_bank()
+    path.write_text(json.dumps({'sets': [{'room_id': 'bedroom-1', 'items': {}}]}), encoding='utf-8')
+    assert len(TB.load_bank()) == 1
