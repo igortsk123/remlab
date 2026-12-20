@@ -65,7 +65,10 @@ describe("полоса и метки «как на этажах»", () => {
     const bar = cut("function troBarKak(n){", "// полоса над планом");
     expect(bar).not.toContain('data-tr-op="del"');   // «Удалить» — плашкой под выбранным элементом (владелец TG 7937)
     for (const m of ["data-tr-add=\"${k}\"", 'data-tr-op="undo"', 'data-tr-op="redo"', 'data-tr-op="cancel"', 'data-tr-op="save"', "↶", "↷"]) expect(bar, m).toContain(m);
-    expect(bar).toContain("TRO.hist.length?'':' disabled'");
+    // ↶ включена, если есть история ИЛИ висящая «+ Стена» (Z81, замечание 3): оба случая в одном правиле troCanUndo
+    expect(bar).toContain("troCanUndo()?'':' disabled'");
+    expect(bar).not.toContain("TRO.hist.length?'':' disabled'");
+    expect(html).toContain("const troCanUndo=()=>!!(TRO.hist.length||troNwLoose());");
     expect(bar).toContain("TRO.redo.length?'':' disabled'");
     expect(html).toMatch(/\.tr-ob\{position:sticky;bottom:0;/);
     expect(html).toMatch(/\.tr-ob \.p\{[^}]*border-radius:999px/);                              // белые пилюли, как «Без мебели»
