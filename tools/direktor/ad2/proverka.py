@@ -228,7 +228,7 @@ def mozhno(c, provajder, cel, summa, valyuta, *, na=None, mashin=1, isklyuchit_o
             why.append(f'общий потолок {min(potolki) / 100:g} {valyuta}: потрачено {pot / 100:g} + в резерве {zar / 100:g} + запрос {summa / 100:g} — больше')
         zan = mashin_zanyato(c, provajder, cel, isklyuchit_op)
         if r.get('mashin') is not None and zan + mashin > r['mashin']:
-            why.append(f'машин по «{cel}» уже {zan}, разрешено {r["mashin"]}')
+            why.append(f'машин по «{cel}»: занято {zan} + запрошено {mashin} больше разрешённых {r["mashin"]}')
         if provajder in PREDEL_MASHIN:
             vsego = mashin_vsego(c, provajder, isklyuchit_op)
             if vsego + mashin > PREDEL_MASHIN[provajder]:

@@ -353,7 +353,7 @@ def razresheno(c, provajder, cel, summa, valyuta, na=None):
     if last['summa'] is not None and valyuta and valyuta != last['valyuta']:
         why.append(f"валюта разрешения {last['valyuta']}, запрос в {valyuta}")
     if last['summa'] is not None and type(summa) is int and summa > last['summa']:
-        why.append(f"сверх разрешённого: потолок {last['summa']} {last['valyuta']} (слово {last['mid']})")
+        why.append(f"сверх разрешённого: потолок {last['summa'] / 100:g} {last['valyuta']} (слово {last['mid']})")
     if u.get('valyuta_konflikt'):
         why.append('ограничения по цели в разных валютах — потолки не сравниваются, платное стоит до ручного разбора')
     elif {'limit_operacii', 'limit_obshchij'} & set(u):                       # валюта проверяется у ОБОИХ потолков (раньше — только у потолка операции)
@@ -704,7 +704,7 @@ def _glavnaya():
                     else:
                         print('слово', w['id'], f"{w['bot']}/{w['chat']}/{w['mid']}/{w['rev']}@{w['otpechatok']}", w['received'], 'ПОХОЖЕ НА ДЕНЬГИ' if w['podskazka'] else '-',
                               w['provajder'] or '?', sep='\t')
-                print('непомеченных слов:', len(ocher), '— платное стоит, пока очередь не пуста')
+                print('непомеченных слов:', len(ocher), '— платное стоит, пока очередь не пуста' if ocher else '— очередь пуста')
     else:
         with s.tx(x.db) as c:
             s.check(x.sessiya, 'запись директора: --sessiya обязательна (сессию действующего директора за вас не подставляем)')
