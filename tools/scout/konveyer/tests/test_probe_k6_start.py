@@ -1,11 +1,9 @@
 """Проба старта к6 без видеокарты (`salad/trellis/probe_k6_start.py`, workflow `probe-k6-start.yml`; Z99, ❓8 директора 21.12):
 генератор отдаёт ТУ ЖЕ команду и ТО ЖЕ окружение, что драйвер кладёт в группу Salad по ключам конвейера 6; заявка Docker = команда Salad; без сети и Docker.
     python3 -m pytest tools/scout/konveyer/tests/test_probe_k6_start.py -q"""
-import base64
 import json
 import os
 import sys
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -55,7 +53,7 @@ def test_gen_fajly(tmp_path):
     v_fajle = {s.split('=', 1)[0] for s in (tmp_path / 'probe.env').read_text(encoding='utf-8').splitlines()}
     assert v_fajle | set(kom['env_dlinnye']) == set(env) and not v_fajle & set(kom['env_dlinnye'])
     assert all(len(s) <= PK.PREDEL_ENV_FAJLA for s in (tmp_path / 'probe.env').read_text(encoding='utf-8').splitlines())
-    assert (tmp_path / 'worker_trellis.py').read_bytes() == zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z'])) == T.worker_source()
+    assert (tmp_path / 'worker_trellis.py').read_bytes() == T.worker_iz_env(env) == T.worker_source()
     assert env['HF_TOKEN'] == '' and PK.sekrety(env) == []
 
 
@@ -68,7 +66,7 @@ def test_zayavka_docker_kak_salad(tmp_path):
     assert 'DeviceRequests' not in z['HostConfig']                       # без видеокарты
     k = PK.zayavka(kom, env, str(tmp_path), kontrol=True)
     assert k['Cmd'][:-1] == z['Cmd'][:-1] and k['Cmd'][-1] == PK.KONTROL_KOD      # подготовка та же, меняется только способ подать код
-    assert not any(e.startswith('TRIAL_WORKER_Z=') for e in k['Env'])
+    assert not any(e.startswith("TRIAL_WORKER_Z") for e in k["Env"]) and any(e.startswith("TRIAL_WORKER_Z0=") for e in z["Env"])
     assert k['HostConfig']['Binds'] == [str(tmp_path / 'worker_trellis.py') + ':/probe/worker_trellis.py:ro']
 
 

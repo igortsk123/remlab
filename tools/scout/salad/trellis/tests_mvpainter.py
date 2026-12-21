@@ -344,7 +344,7 @@ b = T.build_body('trial-mvpainter-x', 'ghcr.io/x/y:t', 'low', 'mvpainter', 'hf_S
 e = b['container']['environment_variables']
 ok('тело группы: MODEL=mvpainter, код воркера в command (python3 -u -c, без pip: версии в образе), приёмника на проде нет, окружение воркера (MVP_CKPT) доехало',
    e['MODEL'] == 'mvpainter' and b['container']['command'][:2] == ['python3', '-u'] and not any(k.startswith('MESH_SINK') for k in e) and e['MVP_CKPT'] == 'ckpt'
-   and __import__('zlib').decompress(__import__('base64').b64decode(e['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+   and T.worker_iz_env(e) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 ok('build_body без выбора класса — 4090 (CARD), диск 80 ГиБ (веса ≈ 28 ГиБ + кэш), образ тот же', b['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and T.CARD['class_name'] == 'RTX 4090 (24 GB)'
    and b['container']['resources']['storage_amount'] == 80 * 2 ** 30 and b['container']['image'] == 'ghcr.io/x/y:t')
 b2 = T.build_body('trial-trellis2-x', 'ghcr.io/x/y:t', 'low', 'trellis2', 'hf_SECRET', 'note', {'basic': {}}, extra_env={'MVP_CKPT': 'ckpt'})

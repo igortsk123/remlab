@@ -405,7 +405,7 @@ e = b['container']['environment_variables']
 ok('тело группы: MODEL=supratex, код воркера в command (python3 -u -c; pip не нужен — всё в образе), приёмника на проде нет, отладочное окружение доехало, память и диск — из профиля (память trellis_shape, 80 ГиБ)',
    e['MODEL'] == 'supratex' and b['container']['command'][:2] == ['python3', '-u'] and 'pip install' not in ' '.join(b['container']['command'][2:3]) and not any(k.startswith('MESH_SINK') for k in e) and e['CUDA_LAUNCH_BLOCKING'] == '1'
    and b['container']['resources']['memory'] == PROF_MEM and b['container']['resources']['storage_amount'] == 80 * 2 ** 30
-   and __import__('zlib').decompress(__import__('base64').b64decode(e['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+   and T.worker_iz_env(e) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 ok('только 4090; веса открытые (проверка закрытых весов не нужна: модели нет в HF_GATED); память группы — только из профиля; 49152 МБ supratex хранится как требование к будущей строке профиля', b['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and 'supratex' not in T.HF_GATED
    and T.MODEL_MEM_MB == {'supratex': 49152} and 'supratex' in T.WENV_MODELS)
 b2 = T.build_body('trial-trellis2-x', 'ghcr.io/x/y:t', 'low', 'trellis2', 'hf_SECRET', 'note', {'basic': {}}, extra_env={'CUDA_LAUNCH_BLOCKING': '1'})

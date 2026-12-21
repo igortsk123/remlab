@@ -4307,13 +4307,15 @@ def child_main() -> None:
 
 # ——— ГЛАВНЫЙ ПРОЦЕСС: лёгкий HTTP-сервер и надзор за ребёнком ———
 def child_script() -> str:
-    """Путь к файлу кода ребёнка. Код, поданный через `python -c` (без `__file__`), — распаковываем из TRIAL_WORKER_Z в /tmp."""
+    """Путь к файлу кода ребёнка. Код, поданный через `python -c` (без `__file__`), — склеиваем из частей TRIAL_WORKER_Z0…(N-1) и распаковываем в /tmp
+    (части — `env_predel`: одна переменная > 128 КиБ не даёт Linux запустить ни одной программы, Z99 к6 21.12)."""
     f = globals().get('__file__')
     if f and os.path.exists(f):
         return f
     import zlib
     p = '/tmp/trial_worker.py'
-    atomic_write(p, zlib.decompress(base64.b64decode(os.environ['TRIAL_WORKER_Z'])))
+    z = ''.join(os.environ['TRIAL_WORKER_Z%d' % i] for i in range(int(os.environ['TRIAL_WORKER_ZN'])))      # та же склейка, что `env_predel.skleika_py`
+    atomic_write(p, zlib.decompress(base64.b64decode(z)))
     return p
 
 

@@ -822,17 +822,24 @@ def worker_source(path: str | None = None, mv: bool = False) -> bytes:
     return src
 
 
-def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], str]:
-    """Код воркера → (command, сжатый код) для боевого образа: `python -u -c "exec(zlib+base64 из env TRIAL_WORKER_Z)"` — как боевые группы
-    несут свой код в `command`; образ не пересобирается. Код едет переменной окружения (≈ 120 КБ после сжатия), а не в аргументе.
+WORKER_Z = 'TRIAL_WORKER_Z'     # код воркера в env — частями `TRIAL_WORKER_Z0`, `TRIAL_WORKER_Z1`, …, число частей `TRIAL_WORKER_ZN` (`env_predel`)
+
+
+def worker_command(path: str | None = None, python: str = 'python', pre: str = '', mv: bool = False) -> tuple[list[str], dict]:
+    """Код воркера → (command, переменные окружения с кодом) для боевого образа: `python -u -c "склеить части, распаковать, exec"` — как боевые группы
+    несут свой код в `command`; образ не пересобирается. Код едет переменными окружения ЧАСТЯМИ по ≤ 100 000 знаков (`env_predel.kod_env`), а не одной:
+    строка окружения длиннее 128 КиБ — и Linux в контейнере не запускает ни одной программы (21.12: 135 576 байт одной переменной → Exited:255 на Salad, к6 v2).
     `mv` — путь «несколько фото»: под `python -c` файла `mv_weights.json` рядом нет, поэтому список весов едет строкой в начале кода (`_MVW_S_KODOM`)."""
-    import zlib
-    src = worker_source(path, mv)
-    z = base64.b64encode(zlib.compress(src, 9)).decode()
-    code = "import base64,os,zlib;exec(zlib.decompress(base64.b64decode(os.environ['TRIAL_WORKER_Z'])).decode())"
+    zenv = KD.EP.kod_env(WORKER_Z, worker_source(path, mv))
+    code = KD.EP.zapusk_py(WORKER_Z)
     if pre:        # сперва подготовка (pip с повторами), затем воркер процессом-заменой (exec), чтобы сигналы и код выхода шли воркеру
-        return ['bash', '-c', f'{pre}\nexec {python} -u -c "$0"', code], z
-    return [python, '-u', '-c', code], z
+        return ['bash', '-c', f'{pre}\nexec {python} -u -c "$0"', code], zenv
+    return [python, '-u', '-c', code], zenv
+
+
+def worker_iz_env(env: dict) -> bytes:
+    """Исходник воркера из переменных тела (та же склейка, что на машине)."""
+    return KD.EP.skleit(env, WORKER_Z)
 
 
 def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_note: str, auth: dict, donor: dict | None = None,
@@ -854,45 +861,46 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
         res = {}
     if storage_gib:                                        # диск машины — параметром прогона (--storage-gib), главнее профиля: к6 v2 (29,8 ГиБ сжато, около 42 распаковано) 21.12 на 80 ГиБ —
         res = {**res, 'storage_amount': int(float(storage_gib) * 2 ** 30)}   # три машины подряд встали на распаковке (creating) после 100 % загрузки
-    command = None
+    command, zenv = None, {}
     if donor is None and model == 'pixal3d' and mv:       # путь «несколько фото» (`mv_driver.py`): образ `Dockerfile.pixal3d-mv` — веса _mv, einops и пин huggingface_hub уже В ОБРАЗЕ; на старте ни pip, ни докачки (ночь 12.12: из 10 запусков упали 7)
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', mv=True)
+        command, zenv = worker_command(python='python3', mv=True)
         env.update(PIXAL3D_MV='1', PYTORCH_CUDA_ALLOC_CONF='expandable_segments:False', HF_HUB_DISABLE_XET='1', HF_HUB_DOWNLOAD_TIMEOUT='60')
         if os.environ.get('MV_ALLOW_DOWNLOAD') == '1':    # проба старым способом: докачка весов на машине (только явным ключом; нужен pip-пин hub и сеть)
             env['MV_ALLOW_DOWNLOAD'] = '1'
     elif donor is None and model in ('pixal3d', 'pixal3d-tex'):        # образ Pixal3D: transformers 4.57.3 требует huggingface-hub <1.0, а в образе оказался 2.4.0 (px0, 19.11: ImportError на прогреве) — пин при старте, пересборка не нужна
         pre = ('for i in 1 2 3; do python3 -m pip install -q "huggingface_hub==0.35.3" && break; echo "[pip] попытка $i не удалась"; sleep 5; done; '
                'python3 -m pip list 2>/dev/null | grep -i -E "^(transformers|huggingface|tokenizers|safetensors|torch|diffusers|natten) " | tr -s " " | tr "\\n" ";"; echo')
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', pre=pre)
+        command, zenv = worker_command(python='python3', pre=pre)
         if model == 'pixal3d':      # px2 (19.11): CUDA out of memory в декодере текстуры на 24 ГБ — меньше фрагментации и меньше токенов
             env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
             env['PIXAL3D_MAX_TOKENS'] = '32768'
     elif donor is None and model == 'mvadapter-i2tex':   # образ MV-Adapter (`Dockerfile.mvadapter`): transformers 4.56.2 и huggingface_hub 0.35.3 уже закреплены в образе — pip на старте не нужен
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
+        command, zenv = worker_command(python='python3')
     elif donor is None and model in ('mvpainter', 'supratex'):        # образы `Dockerfile.mvpainter` / `Dockerfile.supratex`: версии закреплены в образе, pip на старте не нужен; веса докачивает воркер (mvpainter ≈ 28 ГиБ, supratex ≈ 43 ГиБ; открытые, токен не обязателен)
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
+        command, zenv = worker_command(python='python3')
     elif donor is None and model == 'wangp':      # образ ГОТОВЫЙ (Pixal3D), всё своё ставит `boot_wangp.py` на старте: новые образы Salad не доводит (директор 12.12)
         boot = base64.b64encode(zlib.compress(open(os.path.join(HERE, 'boot_wangp.py'), 'rb').read(), 9)).decode()
         pre = ('mkdir -p /opt/wg; python3 -c "import base64,os,zlib;open(\'/opt/wg/boot_wangp.py\',\'wb\').write(zlib.decompress(base64.b64decode(os.environ[\'TRIAL_WANGP_BOOT_Z\'])))"; '
                'python3 /opt/wg/boot_wangp.py boot; PY=python3; if [ -f /opt/wg/ok ]; then PY=/opt/wg/venv/bin/python; unset PYTHONPATH PYTHONHOME; fi')
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='"$PY"', pre=pre)
+        command, zenv = worker_command(python='"$PY"', pre=pre)
         env.update(TRIAL_WANGP_BOOT_Z=boot, WANGP_HOME='/opt/wg', WANGP_ROOT='/opt/wg/WanGP', HF_HUB_OFFLINE='0', HF_HUB_ENABLE_HF_TRANSFER='0')
     elif donor is None and model == 'localmesh':        # образ LocalMesh (py3.12, transformers 5.x, hub 1.x) — свои версии, pip-пины не нужны
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3')
+        command, zenv = worker_command(python='python3')
     elif donor is None:      # TRELLIS.2: образ уже содержит воркер, но актуальный код едет через command — без пересборки образа (python3 в образе, `python` нет)
         pre = (f'for i in 1 2 3; do python3 -m pip install -q "{TRELLIS_PIP_PIN}" && break; echo "[pip] попытка $i не удалась"; sleep 5; done; '
                f'python3 -m pip list 2>/dev/null | grep -i -E "^(transformers|huggingface|tokenizers|safetensors|torch|trimesh|timm|kornia|numpy) " | tr -s " " | tr "\\n" ";"; echo')
-        command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', pre=pre)
+        command, zenv = worker_command(python='python3', pre=pre)
     if extra_env and model in WENV_MODELS:                # только пробам краски: остальные модели эти переменные не получают
         env.update(extra_env)
     if donor is not None:
         denv = (donor.get('container') or {}).get('environment_variables') or {}
         env = {k: v for k, v in denv.items() if not k.startswith(('MESH_SINK', 'QUEUE')) and k not in ('STORAGE_BACKEND', 'DEPLOYMENT_EPOCH')}
         env.update({'MODEL': model, 'IMAGE_NOTE': run_note, 'OUT_DIR': '/tmp/trial-out', 'DEPLOYMENT_EPOCH': f'20261118-{name}'})
-        command, env['TRIAL_WORKER_Z'] = worker_command()
+        command, zenv = worker_command()
         dres = donor['container']['resources']
         res = {'cpu': dres.get('cpu', 8), 'memory': dres.get('memory', 32768), 'gpu_classes': [CARD['class_id']],
                'storage_amount': dres.get('storage_amount', 60 * 2 ** 30), 'shm_size': dres.get('shm_size', 1024)}
+    env.update(zenv)                                       # код воркера частями (Z99 к6): после всех веток, донор тоже
     body = {
         'name': name, 'display_name': name,
         'container': {
@@ -975,7 +983,7 @@ def safe_print(body: dict) -> None:
     for k in list(b['container']['environment_variables']):
         if any(s in k for s in ('TOKEN', 'KEY', 'SECRET', 'PASS')):
             b['container']['environment_variables'][k] = '<скрыто>'
-        elif k == 'TRIAL_WORKER_Z':
+        elif KD.EP.eto_kod(k):
             b['container']['environment_variables'][k] = f'<код воркера, {len(b["container"]["environment_variables"][k])} знаков>'
     print(json.dumps(b, ensure_ascii=False, indent=1))
 
