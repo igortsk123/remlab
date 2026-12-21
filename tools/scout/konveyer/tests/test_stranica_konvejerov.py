@@ -74,6 +74,27 @@ def modeli_ryada(r):
     return [p.split('"')[0] for p in r.split('data-src="')[1:]]
 
 
+def test_brakuet_tolko_chelovek_na_stranice(tmp_path):
+    """Владелец TG 3780–3788: на вкладке с `brak_tolko_chelovek` брак по проверкам программы — «на проверке» с пометкой;
+    запись-пометка (`kontrakt.v_pometku`) видна причиной на любой вкладке."""
+    n = nastrojka(tmp_path)
+    POM = '112923:7777777777777777'
+    papka = pasport(tmp_path / 'progon-1', POM, [('gen', 'proshla', ''), ('forma', 'ne_proshla', 'dyra: в модели провал'), ('cvet', 'proshla', '')], 'ne_provereno')
+    d = json.loads((papka / 'pasport.json').read_text(encoding='utf-8'))
+    d['shagi'][1]['chisla'] = {'polosa': 'glazom', 'polosa_koda': None, 'pometka_koda': True}
+    (papka / 'pasport.json').write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8')
+    os.utime(papka / 'pasport.json', (1_700_000_000, 1_700_000_000))
+    itog, html = sobrat(n, tmp_path)
+    p = ryad(html, POM)
+    assert 'БРАК' not in p and 'НА ПРОВЕРКЕ' in p and 'Пометка программы: форма: dyra' in p, p
+    assert 'БРАК' in ryad(html, BRAK), 'без ключа вкладки прежний брак программы — как было'
+    n['konvejery'][0]['brak_tolko_chelovek'] = True
+    itog, html = sobrat(n, tmp_path)
+    b = ryad(html, BRAK)
+    assert 'БРАК' not in b and 'НА ПРОВЕРКЕ' in b and 'Пометка программы' in b and 'дыра' in b, b
+    assert itog['k1']['brak'] == 0, itog['k1']
+
+
 def test_vse_modeli_i_brak_s_prichinoj(tmp_path):
     itog, html = sobrat(nastrojka(tmp_path), tmp_path)
     assert itog['k1'] == {'ok': 0, 'zhdet_dir': 1, 'proverka': 0, 'brak': 1, 'перепроверяем': 0, '?': 0, 'net': 1, 'всего': 3, 'моделей': 2, 'версий': 2, 'не_сжато': 0}, itog
@@ -278,13 +299,53 @@ def test_tyazhyolaya_model_bez_szhatiya_i_iz_zapasa(tmp_path, monkeypatch):
     assert sobrat(n, tmp_path, szhimat=False)[0]['k1']['не_сжато'] == 1                         # готовая копия взята из запаса
 
 
-def test_publikaciya_nichego_ne_udalyaet(tmp_path):
+def test_publikaciya_udalyaet_tolko_v_modeli_i_posle_stranicy(tmp_path):
     sobrat(nastrojka(tmp_path), tmp_path)
     vyzovy = []
     SK.publikovat(str(tmp_path / 'out'), {'host': 'h', 'papka': '/p'}, run=lambda a, **k: vyzovy.append(a))
-    pervaya, vtoraya = [a for a in vyzovy if a[0] == 'rsync']                                       # страница уходит отдельно и последней
+    pervaya, vtoraya, tretya = [a for a in vyzovy if a[0] == 'rsync']                               # страница уходит отдельно, после моделей
     assert pervaya[-1] == vtoraya[-1] == 'h:/p/' and vtoraya[-2].endswith('index.html') and not any(x.endswith('index.html') for x in pervaya)
-    assert not any('delete' in x for a in vyzovy for x in a) and not any(x.endswith('versii.json') for x in pervaya + vtoraya)
+    assert not any('delete' in x for x in pervaya + vtoraya) and not any(x.endswith('versii.json') for x in pervaya + vtoraya)
+    assert '--delete' in tretya and tretya[-2].endswith('/out/modeli/') and tretya[-1] == 'h:/p/modeli/'   # --delete — только по modeli и последним
+
+
+def test_lishnie_kopii_modelej_uhodyat_nuzhnye_i_zapomnennye_ostayutsya(tmp_path, capsys):
+    n = nastrojka(tmp_path)
+    out = tmp_path / 'out'
+    _, html = sobrat(n, tmp_path)
+    na_stranice = {p.split('/', 1)[1] for p in re.findall(r'data-src="(modeli/[^"]+)"', html)}
+    assert na_stranice and SK.nuzhnye_modeli(str(out)) >= na_stranice
+    staraya = out / 'modeli' / '112923_1111111111111111-000000000000.glb'                      # копия прошлой сборки: ни на странице, ни в памяти
+    staraya.write_bytes(b'x')
+    pamyat = out / 'modeli' / '112923_1111111111111111-pomnim000000.glb'                         # показанная раньше: страница её помнит
+    pamyat.write_bytes(b'x')
+    v = json.loads((out / 'versii.json').read_text(encoding='utf-8'))
+    v['pomnim']['k1'][BRAK]['staraya'] = {'fajl': 'modeli/' + pamyat.name, 'vid': 'brak',
+                                          'krivo_klyuch': f'{out}/modeli/{pamyat.name}|706220|1797467125309328945|1'}   # ключ кэша — тот же файл
+    (out / 'versii.json').write_text(json.dumps(v, ensure_ascii=False), encoding='utf-8')
+    assert SK.lishnie_modeli(str(out)) == [staraya.name]
+    assert SK.ubrat_lishnie_modeli(str(out)) == [staraya.name] and not staraya.exists() and pamyat.exists()
+    assert all((out / 'modeli' / f).is_file() for f in na_stranice)
+    (out / 'modeli' / sorted(na_stranice)[0]).unlink()                                              # страница ссылается на копию, которой нет — не чистить и не зеркалить
+    staraya.write_bytes(b'x')
+    assert SK.lishnie_modeli(str(out)) is None and SK.ubrat_lishnie_modeli(str(out)) == [] and staraya.exists()
+    vyzovy = []
+    SK.publikovat(str(out), {'host': 'h', 'papka': '/p'}, run=lambda a, **k: vyzovy.append(a))
+    assert not any('--delete' in a for a in vyzovy)
+    (out / 'index.html').write_text('<html>пусто</html>', encoding='utf-8')                         # сборка без единой модели — тоже не чистить
+    (out / 'versii.json').write_text('{}', encoding='utf-8')
+    assert SK.lishnie_modeli(str(out)) is None
+
+
+def test_sborka_ubiraet_lishnie_tolko_posle_polnogo_prohoda(tmp_path):
+    n = nastrojka(tmp_path)
+    sobrat(n, tmp_path)
+    staraya = tmp_path / 'out' / 'modeli' / '112923_1111111111111111-000000000000.glb'
+    staraya.write_bytes(b'x')
+    sobrat(n, tmp_path, tolko_novye=True)
+    assert staraya.exists()                                                                        # быстрый проход не чистит
+    sobrat(n, tmp_path)
+    assert not staraya.exists()
 
 
 def test_sledit_sobiraet_pod_slotom_tolko_pri_izmenenii_i_ne_berjot_nedopisannoe(tmp_path):

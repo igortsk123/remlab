@@ -176,8 +176,28 @@ def kover_zhdet_razmera(nomer: str, spisok: list, kart: dict) -> bool:
     return not s_razmerom and any('нет размер' in p for p in prichiny)
 
 
-def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, str]:
-    """Паспорт → (вид, причина, группа)."""
+POMETKA = 'Пометка программы'
+
+
+def pometki_programmy(d: dict) -> str:
+    """Замечания проверок программы, записанные пометкой (`kontrakt.v_pometku`): «шаг: причина; …»."""
+    return '; '.join(f'{S.SHAG_RU.get(z.get("imya"), z.get("imya"))}: {S.chistaya(z.get("prichina") or "", 120)}'
+                     for z in d.get('shagi') or [] if (z.get('chisla') or {}).get('pometka_koda'))
+
+
+def sut_pasporta(nomer: str, d: dict, kart: dict, est: bool, tolko_chelovek: bool = False) -> tuple[str, str, str]:
+    """Паспорт → (вид, причина, группа). `tolko_chelovek` (конвейер: `brak_tolko_chelovek`) — бракует только человек (владелец TG 3780–3788):
+    брак по проверкам программы — «на проверке» с пометкой; решение человека о версии ставится поверх отдельно."""
+    vid, pochemu, g = _sut_pasporta(nomer, d, kart, est)
+    pometki = pometki_programmy(d)
+    if tolko_chelovek and vid == 'brak':
+        return '?', f'{POMETKA}: {pochemu.rstrip(". ")}.', g
+    if pometki and vid != 'ok':
+        pochemu = f'{pochemu.rstrip(". ")}. {POMETKA}: {pometki}.'
+    return vid, pochemu, g
+
+
+def _sut_pasporta(nomer: str, d: dict, kart: dict, est: bool) -> tuple[str, str, str]:
     pr = str(S.shag_stop(d).get('prichina') or '')
     if pr.startswith('не дошёл:') and d['itog']['status'] != 'gotovo':           # отдана модель взамен настоящей (З19): не брак и не «прежняя попытка»
         return ('?' if est else 'net'), ne_doshel_slovami(pr), 'gen'
@@ -308,7 +328,7 @@ def stoit_posle_formy(pasport: dict) -> str:
     return 'следующий'
 
 
-def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True, proekciya: bool | None = None) -> None:
+def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, beret: bool = True, proekciya: bool | None = None, tolko_chelovek: bool = False) -> None:
     vse, bitye = S.chitat_progony(progony)
     if proekciya is not None:                                                  # вкладка «К5.1» (True) берёт паспорта с прошедшей проекцией, «К5» (False) — остальные; по паспорту, не по имени папки
         vse = {n: sp for n, sp in ((n, [(p, d) for p, d in sp if proekciya_proshla(d) == proekciya]) for n, sp in vse.items()) if sp}
@@ -333,7 +353,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
                 if not put:
                     continue
                 v = versiya(t, put, sha(put))
-                vid, pochemu, g = sut_pasporta(nomer, d, kart, True)
+                vid, pochemu, g = sut_pasporta(nomer, d, kart, True, tolko_chelovek)
                 v.update(vid=vid, pochemu=pochemu, gruppa=g, iz_pasporta=True, postavlena=bool(v.get('postavlena')) or postavlena(d, beret))
                 if S.est_zapis_dozalivki(d):
                     v['dozalivka'] = True
@@ -365,7 +385,7 @@ def iz_pasportov(tovary: dict, progony: list[str], kart: dict, sha: Otpechatki, 
                         po = RAZMER_NEIZVESTEN + po.removesuffix(' (без размеров)')
                     versiya(t, put, sha(put)).update(vid='?', pochemu=otkaz_slovami(po, nomer), zapas=True, iz_pasporta=True)   # не дошёл ≠ брак
                     break
-        _, t['pochemu'], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t['versii']))
+        _, t["pochemu"], _ = sut_pasporta(nomer, vybrannyj, kart, bool(t["versii"]), tolko_chelovek)
         if all(v.get('zapas') for v in t['versii'].values()) and kover_zhdet_razmera(nomer, spisok, kart):
             t['pochemu'] = KOVER_BEZ_RAZMERA
             for v in t['versii'].values():
@@ -689,7 +709,7 @@ def chuzhie_resheniya(konvejery: list[dict]) -> dict[str, list[dict]]:
 def tovary_konvejera(k: dict, kart: dict, sha: Otpechatki, byli: dict, privyazki: dict, out: str, chuzhie: list = ()) -> dict:
     """→ {номер: {foto, pochemu, popytki, versii: {sha: …}}} по всем источникам вкладки."""
     tovary = {}
-    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(konvejer_vkladki(k)), k.get('proekciya'))
+    iz_pasportov(tovary, razvernut(k.get('progony')), kart, sha, beret_postavlennuyu(konvejer_vkladki(k)), k.get("proekciya"), bool(k.get("brak_tolko_chelovek")))
     komnatnye = set(povernut_v_komnatu(k['komnata'])) if k.get('komnata') else set()
     fajly = []
     for put in razvernut(k.get('modeli')) + sorted(komnatnye):
@@ -1414,7 +1434,7 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         sekcii.append(f'<section data-k={key}>{telo}</section>')
     now = datetime.now(ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
     html = (f'{S.HEAD}<title>Конвейеры 3D-моделей</title><style>{CSS}</style></head><body><h1>Конвейеры 3D-моделей</h1>'
-            f'<div class=help>Обновлено {now} (Лондон). «Годен» — только решение директора или владельца; где программа ошибок не нашла, а человек не смотрел — «ждёт глаза директора». «Брак» — по проверкам программы, если рядом нет решения человека. '
+            f'<div class=help>Обновлено {now} (Лондон). «Годен» — только решение директора или владельца; где программа ошибок не нашла, а человек не смотрел — «ждёт глаза директора». «Брак» ставит человек; у конвейера 5 замечание программы — пометкой «на проверке», у прежних (1–4) — ещё и по проверкам программы, если рядом нет решения человека. '
             f'На каждый товар — одна последняя модель. Модель крутится сама; пальцем или мышью — повернуть.</div>'
             f'<div class=tabs>{"".join(knopki)}</div>{"".join(sekcii)}{S.VIEWER}{JS}</body></html>')
     zapisat_zamenoj(os.path.join(out, 'versii.json'), json.dumps({'sha': sha.novye, 'pomnim': pomnim, 'privyazki': privyazki}, ensure_ascii=False))
@@ -1423,12 +1443,57 @@ def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = 
         shtatnaya = os.path.expanduser(nastrojka.get('shtatnaya') or '')         # проверочная сборка пишет счёт к себе: обход и прогоны читают только штатный
         svoya = not shtatnaya or os.path.realpath(out) == os.path.realpath(shtatnaya)
         pisat_schet(os.path.expanduser(nastrojka['schet_papka']) if svoya else out, scheta, len(spisok))
+    if not tolko_novye:                          # быстрый первый проход сжал не всё — чистить только после полного
+        ubrat_lishnie_modeli(out)
     return itog
 
 
+SSYLKA_MODELI = re.compile(r'modeli/([^"\'\s<>()?#&|\\]+)')       # «|» — ключи кэша вида «…/modeli/x.glb|размер|время»
+
+
+def nuzhnye_modeli(out: str) -> set[str]:
+    """Имена файлов `modeli/`, на которые ссылается страница (`index.html`) или её память версий (`versii.json`: pomnim, privyazki)."""
+    nuzhno = set()
+    for imya in ('index.html', 'versii.json'):
+        p = os.path.join(out, imya)
+        if os.path.isfile(p):
+            with open(p, encoding='utf-8') as f:
+                nuzhno |= set(SSYLKA_MODELI.findall(f.read()))
+    return nuzhno
+
+
+def lishnie_modeli(out: str) -> list[str] | None:
+    """Копии в `modeli/` без ссылок со страницы и из памяти версий. None — чистить нельзя: страница без единой модели
+    (сборки ещё не было или она сломалась) или страница ссылается на копию, которой нет, — ссылкам тогда не верим."""
+    papka = os.path.join(out, 'modeli')
+    if not os.path.isdir(papka):
+        return None
+    est = {f for f in os.listdir(papka) if os.path.isfile(os.path.join(papka, f))}
+    nuzhno = nuzhnye_modeli(out)
+    if not nuzhno or not nuzhno <= est:
+        return None
+    return sorted(est - nuzhno)
+
+
+def ubrat_lishnie_modeli(out: str) -> list[str]:
+    """Убирает копии моделей прошлых сборок, на которые никто не ссылается (диск прода, директор 21.12): на сайт `modeli` уходит
+    с --delete, и уберётся там тоже. Показанное однажды страница помнит в versii.json — такие копии остаются."""
+    lishnie = lishnie_modeli(out)
+    if lishnie is None:
+        print('modeli: не чищу — ссылок нет или ссылка без файла', flush=True)
+        return []
+    for f in lishnie:
+        os.remove(os.path.join(out, 'modeli', f))
+    if lishnie:
+        print(f'modeli: убрано копий без ссылок {len(lishnie)}', flush=True)
+    return lishnie
+
+
 def publikovat(out: str, sayt: dict, run=subprocess.run) -> None:
-    """Только дописывает и обновляет файлы своей папки на сайте (без --delete). Страница — отдельной передачей после моделей и фото:
-    внутри одной передачи rsync сортирует имена, и index.html ушёл бы раньше моделей, на которые ссылается."""
+    """Дописывает и обновляет файлы своей папки на сайте. Страница — отдельной передачей после моделей и фото:
+    внутри одной передачи rsync сортирует имена, и index.html ушёл бы раньше моделей, на которые ссылается.
+    Последним — `modeli/` с --delete (только эта папка): на сайте уходят копии, убранные здесь; уже после новой страницы,
+    чтобы прежняя страница не осталась без моделей. Чистить нельзя (`lishnie_modeli` → None) — без --delete."""
     host, papka = sayt['host'], sayt['papka']
     ssh = 'ssh -o BatchMode=yes'
     run([*ssh.split(), host, f'mkdir -p {papka}'], check=True)
@@ -1436,6 +1501,8 @@ def publikovat(out: str, sayt: dict, run=subprocess.run) -> None:
         est = [p for p in (os.path.join(out, x) for x in chto) if os.path.exists(p)]
         if est:
             run(['rsync', '-a', '-e', ssh, *est, f'{host}:{papka}/'], check=True)
+    if lishnie_modeli(out) is not None:
+        run(['rsync', '-a', '--delete', '-e', ssh, os.path.join(out, 'modeli') + '/', f'{host}:{papka}/modeli/'], check=True)
     run([*ssh.split(), host, f'chmod -R a+rX {papka}'], check=True)
 
 

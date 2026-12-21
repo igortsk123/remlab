@@ -112,10 +112,11 @@ jobs:
           m = json.load(open('manifest.json'))
           L = m.get('layers', [])
           tot = sum(l['size'] for l in L)
+          lim = json.load(open('tools/scout/rules/salad-image-recipe.json'))['predely']['max_compressed_gib']   # предел — из рецепта (4.6, otvet-308), не числом
           print('### Образ Pixal3D «несколько фото» с весами _mv')
           print(f'- по digest: `{sys.argv[1]}`  → в dop конвейера: `mv_image`')
-          print(f'- слоёв: {len(L)}, сжатый размер: **{tot / 2**30:.2f} ГиБ** (гейт 28, лимит образа 35)')
+          print(f'- слоёв: {len(L)}, сжатый размер: **{tot / 2**30:.2f} ГиБ** (гейт {lim} по рецепту, лимит образа 35)')
           print('- крупнейшие слои, ГиБ:', sorted((round(l["size"] / 2**30, 2) for l in L), reverse=True)[:8])
-          if tot / 2**30 > 28:
-              raise SystemExit('образ больше 28 ГиБ сжатого (рецепт 4.6)')
+          if tot / 2**30 > lim:
+              raise SystemExit(f'образ больше {lim} ГиБ сжатого (рецепт 4.6)')
           PY

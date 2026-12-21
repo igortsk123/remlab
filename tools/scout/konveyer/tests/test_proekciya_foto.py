@@ -204,13 +204,16 @@ def _tovar(d, fayly):
     return K.Tovar(nomer='112923:99', papka=d, fayly=fayly), K
 
 
-def test_shag_vklyuchen_v_pravilah_a_pri_false_ne_pishet_faylov(monkeypatch):
-    """`rules/k5-2.json: proekciya_foto` включён (директор 17.12); при false шаг отвечает ne_primenyaetsya и ничего не кладёт в папку товара."""
+def test_shag_vyklyuchen_v_pravilah_i_ne_pishet_faylov(monkeypatch):
+    """`rules/k5-2.json: proekciya_foto` выключен (владелец 21.12, «перенос пикселей плохо», TG 3780–3788; был включён директором 17.12):
+    шаг отвечает ne_primenyaetsya и ничего не кладёт в папку товара; true в правилах — снова включён."""
     with remlab_tmp.tmpdir('proekciya-run-') as d:
         t, K = _tovar(d, {})
         pr = PF._pravila()
-        assert pr['proekciya_foto'] is True and PF.vklyuchena(K.Kontekst(papka_progona=d)) is True
-        monkeypatch.setattr(PF, '_pravila', lambda: {**pr, 'proekciya_foto': False})
+        assert pr['proekciya_foto'] is False and PF.vklyuchena(K.Kontekst(papka_progona=d)) is False
+        monkeypatch.setattr(PF, '_pravila', lambda: {**pr, 'proekciya_foto': True})
+        assert PF.vklyuchena(K.Kontekst(papka_progona=d)) is True
+        monkeypatch.setattr(PF, '_pravila', lambda: pr)
         r = PF.run(t, K.Kontekst(papka_progona=d))
         assert r.status == 'ne_primenyaetsya' and not r.vyhod, (r.status, r.vyhod)
         assert os.listdir(d) == [], os.listdir(d)

@@ -332,6 +332,46 @@ def test_otkaz_ostanavlivaet_sleduyushchie():
         assert s3['tovary'][N1]['schitano'] == ['forma', 'gen'] and CHISLO['gen'] == 1, s3['tovary'][N1]
 
 
+def test_brakuet_tolko_chelovek_otkaz_formy_pometka_tovar_idyot_dalshe():
+    """Владелец TG 3780–3788: с шага `pometka_vmesto_braka_s` отказ проверки — пометка, товар не останавливается, итог не «не готово»."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        cfg = json.loads(json.dumps(CFG))
+        cfg['poryadok'] = ['put', 'forma', 'gen']
+        cfg['shagi']['forma']['vhod'] = ['rgba']
+        cfg['pometka_vmesto_braka_s'] = 'forma'
+        for k in CHISLO:
+            CHISLO[k] = 0
+        R.vypolnit([N1], kont(d), cfg, mk_shagi(otkaz_forma=True), log=tihij)
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        z = p.zapis('forma')
+        assert z['status'] == 'ne_proshla' and z['prichina'] == 'наклон 13°' and K.na_proverke(z), z
+        assert z['chisla']['pometka_koda'] is True and z['chisla']['polosa'] == 'glazom' and z['chisla']['polosa_koda'] is None
+        assert CHISLO['gen'] == 1 and p.zapis('gen')['status'] == 'proshla', 'пометка не останавливает товар'
+        assert p.d['itog']['status'] != 'ne_gotovo', p.d['itog']
+        n = dict(CHISLO)                                                         # второй запуск: запись из паспорта тоже не держит следующие
+        s2 = R.vypolnit([N1], kont(d), cfg, mk_shagi(otkaz_forma=True), log=tihij)
+        assert CHISLO == n and s2['potracheno_zapusk'] == 0
+
+
+def test_brakuet_tolko_chelovek_novoj_platnoj_popytki_net():
+    """Дефект по проверке программы — пометка; новую генерацию программа сама не заказывает (директор 21.12 11:08, ❓9 — нет)."""
+    with remlab_tmp.tmpdir('konv-') as d:
+        for k in CHISLO:
+            CHISLO[k] = 0
+        vyzvan = []
+        s = R.vypolnit([N1], kont(d), {**CFG, 'pometka_vmesto_braka_s': 'forma'},
+                       {**shagi_peredelki(), '_povtor': lambda pas, k: vyzvan.append(1) or reshit_zerno(pas, k)}, log=tihij)
+        p = P.Pasport.otkryt(K.papka_tovara(d, N1), N1)
+        assert vyzvan == [] and p.d['popytki'] == [] and CHISLO == {'put': 1, 'gen': 1, 'forma': 1}, (CHISLO, p.d['popytki'])
+        assert K.na_proverke(p.zapis('forma')) and s['tovary'][N1]['itog'] != 'ne_gotovo'
+        # без ключа — как было: брак, переделка за деньги
+        with remlab_tmp.tmpdir('konv-') as d2:
+            for k in CHISLO:
+                CHISLO[k] = 0
+            R.vypolnit([N1], kont(d2), CFG, {**shagi_peredelki(), '_povtor': reshit_zerno}, log=tihij)
+            assert CHISLO['gen'] == 2
+
+
 def test_otkaz_put_ne_puskaet_gen_na_povtore():
     """put → ne_proshla, но rgba отдан: повтор не должен вызвать генерацию на Salad."""
     with remlab_tmp.tmpdir('konv-') as d:

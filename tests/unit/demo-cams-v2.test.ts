@@ -52,6 +52,8 @@ const FX = {
   livingSofa: "tests/fixtures/demo-living-sofa-u-dveri-1221.json",
   bathTight: "tests/fixtures/demo-bathroom-tesnaya-1221.json",
   kladovaya: "tests/fixtures/demo-kladovaya-nisha-1221.json",
+  glavnoe007: "tests/fixtures/demo-living-glavnoe-007-1221.json",
+  glavnoe067: "tests/fixtures/demo-living-glavnoe-067-1221.json",
 };
 // вид 1 в проёме входа: глубина от плоскости двери, сдвиг вдоль неё, взгляд внутрь; `band` — полоса у стены двери (ступень
 // `CAM_V2_BAND`, T-73/5): до `band.side` см от края проёма, глубина `band.depth`
@@ -398,6 +400,16 @@ describe("кадр упирается в мебель", () => {
     expect(a.camFrameBlock(cam, at("стул", 100) as never, 300, 300), "стул 30 см").toBe(0);
     expect(a.camFrameBlock(cam, at("шкаф", 100) as never, 300, 300), "шкаф 30 см").toBeGreaterThan(0);
     expect(a.camFrameBlock(cam, at("стул", 120) as never, 300, 300), "стул 10 см").toBeGreaterThan(0);
+  });
+  it("гостиная, главное (диван) в виде 1 < 20 % (007, 067): вид внутри комнаты берётся, пока в паре не меньше 2 обязательных — главное ≥ 2/3, без main_low", () => {
+    for (const f of [FX.glavnoe007, FX.glavnoe067]) {
+      const g = load(f), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
+      const p = a.camPairAll([l], w, d, corners(w, d)), wr = p.warns.join(" ");
+      expect(wr, `${f}: ${p.how}`).not.toMatch(/main_low/);
+      expect(wr, f).toMatch(/main_inside|wide_fov|main_free/);
+      const m = /главное в C1 ([0-9.]+)/.exec(p.how);
+      expect(Number(m![1]), p.how).toBeGreaterThanOrEqual(2 / 3);
+    }
   });
   it("кладовая 191×62 см (018, 1,2 м²): вид 1 не в голую стену — сетка глаз×поворот, угол 100–110°, стеллаж в кадре (доля ≥ 0,15, было 0); WARN tiny_room, упора нет", () => {
     const g = load(FX.kladovaya), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);

@@ -83,6 +83,24 @@ FASAD_BALKON_CM = 40.0          # стена граничит с балконо�
 FASAD_BALKON_DOPUSK_CM = 15.0   # … с таким допуском от оси
 
 
+PARAPET_MIN_CM, PARAPET_MAX_CM = 90.0, 150.0     # Z82 (владелец TG 8013): высота стены у балкона, которую читаем как ограждение; иначе — не читаем
+
+
+def parapet_cm(w, seg, outdoor, k):
+    """Z82: высота `wall.height` (в единицах плана → см) стены, что лежит на границе балкона/лоджии, и только в пределах 0,9–1,5 м; иначе None.
+    Так нейросеть v19 помечает парапет (стена 1,2 м): 3D рисует ограждение этой высоты, а не стену в потолок. Прочие стены высоту не читают."""
+    h = w.get('height')
+    if not isinstance(h, (int, float)) or isinstance(h, bool):
+        return None
+    h = float(h) * k
+    if not PARAPET_MIN_CM <= h <= PARAPET_MAX_CM:
+        return None
+    line = LineString(seg)
+    if not any(line.buffer(FASAD_BALKON_DOPUSK_CM).intersection(pg.boundary).length >= FASAD_BALKON_CM for pg in outdoor):
+        return None
+    return round(h, 1)
+
+
 def _wall_t_cm(w, k):
     """Толщина стены для фасада, см: по пикселям (если ok), иначе агента; нет данных — None."""
     if w.get('thickness_px') is not None and w.get('thickness_px_ok'):
@@ -228,12 +246,20 @@ def convert_level(lv, k, pi, notes):
         notes.append(fasad_note)
     tc = lambda w: fasad.get(w['id'], thick_cm(w, k))
     wall_geo, axes, segs, ts = [], [], [], []
+    outdoor_pg = []
+    for r in lv.get('rooms', []):
+        if ulichnaya(r) and len(r.get('polygon') or []) >= 3:
+            pg = Polygon([[x * k, y * k] for x, y in r['polygon']])
+            outdoor_pg.append(pg if pg.is_valid else pg.buffer(0))
     for w in walls.values():
         a, b = [c * k for c in w['from']], [c * k for c in w['to']]
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1.0:
             continue
         wall_geo.append(LineString([a, b]).buffer(tc(w) / 2, cap_style=2))
         axes.append(wall_axis(w, a, b, k, fasad.get(w['id'])))
+        hp = parapet_cm(w, (a, b), outdoor_pg, k) if outdoor_pg else None
+        if hp:
+            axes[-1]['hp'] = hp          # Z82: парапет балкона по ответу нейросети (см); читает `tools/scout/balkon_kraya.py`
         segs.append((a, b))
         ts.append(tc(w))
     strips = unary_union(wall_geo) if wall_geo else Polygon()

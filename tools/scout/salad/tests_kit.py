@@ -93,7 +93,7 @@ def recipe(getter, mode):
 r = recipe(labelled(SEAL), 'refuse')
 ok(r[0] and 'совпала' in r[1], 'метка = печати рецепта — годится и при отказе')
 for name, getter, word in (('нет метки', labelled(None), 'нет метки'), ('старая печать', labelled('0' * 64), 'старая'),
-                           ('метка не читается', labelled(SEAL, broken=True), 'не прочитал'), ('больше 28 ГиБ', labelled(SEAL, gib=30), '28')):
+                           ('метка не читается', labelled(SEAL, broken=True), 'не прочитал'), ('больше 33 ГиБ', labelled(SEAL, gib=34), '33')):
     refused, warned = recipe(getter, 'refuse'), recipe(getter, 'warn')
     ok(not refused[0] and word in refused[1], f'{name}: при refuse — отказ')
     ok(warned[0] and word in warned[1] and 'ПРЕДУПРЕЖДЕНИЕ' in warned[1], f'{name}: при warn — запуск с предупреждением')

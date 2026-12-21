@@ -201,6 +201,58 @@ def alert_detached(text: str) -> bool:
         return False
 
 
+# ТРЕВОГА СТОРОЖА ПРИЁМНИКА (Z102, владелец TG 3856/3857). `sink_keeper.sh` (крон */15) раньше слал «приёмник красный» на КАЖДОМ
+# тике, пока красный: 3019 сообщений с 24.09, ≈ 68 в сутки (74 % всего потока служебного бота). Теперь — одно при переходе в
+# красное и одно напоминание раз в сутки, пока красное; зелёный сбрасывает состояние.
+KEEPER_STATE = os.path.expanduser(os.environ.get('MESH_KEEPER_ALERT_STATE', '~/scout-scenes/.sink-keeper-alert.json'))
+KEEPER_EVERY_S = float(os.environ.get('MESH_KEEPER_ALERT_EVERY_S', '86400'))
+
+
+def keeper_alert_text(why: str, since: float, now: float, again: bool) -> str:
+    """Простыми словами: что случилось, с какого времени, что это значит, что дальше."""
+    t0 = time.strftime('%d.%m %H:%M', time.localtime(since))
+    why = (why or 'причина не названа').strip()
+    if not again:
+        return (f'Меши: приёмник результатов не в порядке с {t0} — {why}. Автоуборка не помогла, новые меши не принимаются; '
+                f'конвейера сейчас нет, нужен разбор. Пока не починится, напомню раз в сутки.')
+    days = max(1, int((now - since) // 86400))
+    return f'Меши: приёмник результатов всё ещё не в порядке — уже {days} сут. (с {t0}): {why}.'
+
+
+def keeper_alert(r: dict, now=None, state_path=None, send=None) -> str:
+    """r — итог `check()` после уборки. 'first' — тревога при переходе в красное, 'again' — суточное напоминание,
+    'quiet' — красное, но молчим, 'clear' — снова зелёный (состояние сброшено), 'none' — зелёный и так, 'fail' — не ушло
+    (состояние не пишем: следующий тик повторит)."""
+    now = time.time() if now is None else float(now)
+    path = state_path or KEEPER_STATE
+    send = send or alert_detached
+    try:
+        st = json.load(open(path, encoding='utf-8'))
+        since, last = float(st['since']), float(st['last'])
+    except Exception:  # noqa: BLE001 — нет файла/битый: считаем, что красное началось сейчас
+        st, since, last = None, now, 0.0
+    if r.get('ok'):
+        if st is None:
+            return 'none'
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return 'clear'
+    again = st is not None
+    if again and now - last < KEEPER_EVERY_S:
+        return 'quiet'
+    if not send(keeper_alert_text(r.get('why', ''), since, now, again)):
+        return 'fail'
+    try:
+        tmp = path + '.tmp'
+        json.dump({'since': since, 'last': now}, open(tmp, 'w', encoding='utf-8'))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return 'again' if again else 'first'
+
+
 if __name__ == '__main__':
     h = check()
     print('health:', h)
