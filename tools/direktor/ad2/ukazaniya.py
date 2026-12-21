@@ -145,14 +145,15 @@ def razreshenie(c):
     return r[0] if r else None
 
 
-def vypustit(c, klyuch, zadacha, payload, osnovanie, due, *, platnoe=None):
+def vypustit(c, klyuch, zadacha, payload, osnovanie, due, *, platnoe):
     """Операция комплекта на указание (vkl). → id операции или причина отказа строкой (нет разрешения, задача не в работе…).
-    platnoe=(провайдер, цель, сумма_центы, валюта) — указание требует платного действия: сперва общая проверка «можно ли» (`proverka.mozhno`, Astra Б3)."""
-    if platnoe:
-        import proverka
-        r = proverka.mozhno(c, *platnoe)
-        if not r['ok']:
-            return None, 'платное не разрешено: ' + '; '.join(r['prichiny'])
+    platnoe — ОБЯЗАТЕЛЬНО (Astra Б3): (провайдер, цель, сумма_центы, валюта) — общая проверка «можно ли» (`proverka.mozhno`) до выпуска; или `proverka.BEZ_PLATNOGO`
+    («net») — тогда в тексте указания не должно быть слов платных провайдеров."""
+    import proverka
+    try:
+        proverka.proverit_platnoe(c, platnoe, json.dumps(payload, ensure_ascii=False))
+    except s.Conflict as e:
+        return None, f'платное: {e}'
     g = razreshenie(c)
     if not g:
         return None, 'нет разрешения директора ukazanie/rabochie'

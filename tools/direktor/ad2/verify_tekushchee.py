@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'db'
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sqlite_vybor  # noqa: E402,F401  — до store
 from store import Conflict, check, sha, tx  # noqa: E402
-from import_tekushchee import BLOKNOT, FAYLY, ZHURNALY, bot_zhurnala, expand, import_folder  # noqa: E402
+from import_tekushchee import BLOKNOT, FAYLY, ZHURNALY, bot_zhurnala, expand, import_folder, otpechatok  # noqa: E402
 
 
 def iskhodnik(vhod):
@@ -31,7 +31,7 @@ def iskhodnik(vhod):
         if line.strip() and not line.startswith('#'):
             f = line.split('\t')
             reestr[f[0]] = (f[2], f[3], expand(f[5]))
-    msg = set()                                                      # ВСЕ принимающие журналы среза (Astra В4): первичный импорт, дозапись и контроль — один путь
+    msg = {}                                                         # (бот, ЧАТ, номер) → число разных редакций (отпечатков) в журнале: ВСЕ принимающие журналы среза (Astra В4)
     for zs, (imya, _) in ZHURNALY.items():
         if not (vhod / imya).exists() or (vhod / (imya + '.nedostupen')).exists():
             continue
@@ -39,9 +39,9 @@ def iskhodnik(vhod):
         for line in (zh.splitlines() if zh.endswith('\n') or not zh else zh.splitlines()[:-1]):
             ev = json.loads(line)
             if ev['t'] == 'msg':
-                msg.add((bot_zhurnala(zs, ev['bot']), str(ev['id'])))
+                msg.setdefault((bot_zhurnala(zs, ev['bot']), str(ev['chat']), str(ev['id'])), set()).add(otpechatok(ev))
     strok = {('D%02d' % n): len((vhod / FAYLY[n]).read_text(encoding='utf-8').splitlines()) for n in FAYLY}
-    return reestr, msg, strok
+    return reestr, {k: len(v) for k, v in msg.items()}, strok
 
 
 def sverka(p, vhod):
@@ -62,9 +62,11 @@ def sverka(p, vhod):
             a = {int(r[0]) for r in c.execute("SELECT value FROM aliases WHERE task=? AND namespace='TG'", (k,))}
             if a != tg:
                 bad.append(f'{k}: TG расходятся {sorted(a ^ tg)[:5]}')
-        inbox = {(b, m) for b, m in c.execute('SELECT bot,mid FROM inbox')}
+        inbox = {}                                                   # чат и редакции не теряются: (бот, чат, номер) и число редакций у каждого
+        for b, ch, m in c.execute('SELECT bot,chat,mid FROM inbox'):
+            inbox[(b, ch, m)] = inbox.get((b, ch, m), 0) + 1
         if inbox != msg:
-            bad.append(f'сообщений журнала {len(msg)} ≠ в базе {len(inbox)}')
+            bad.append(f'сообщений журнала {len(msg)} ≠ в базе {len(inbox)}; расходятся: {sorted(set(inbox.items()) ^ set(msg.items()))[:5]}')
         for src, n in strok.items():
             m = c.execute("SELECT count(*) FROM legacy WHERE source=?", (src,)).fetchone()[0]
             if m != n:

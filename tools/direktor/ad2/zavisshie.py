@@ -175,7 +175,7 @@ def obhod(db, *, koren=None, okna=None, pane=None, now=None, slot=None, run=subp
                 itog = 'predlozhenie'
             elif rezhim == 'vkl':
                 op, otkaz = uk.vypustit(c, klyuch, p['z'], dict(rab=rab, shablon=shablon, tekst=t), f"зависла: {int(vozrast)} мин без хода",
-                                        (now + timedelta(minutes=uk.K_MIN)).isoformat(timespec='seconds'))
+                                        (now + timedelta(minutes=uk.K_MIN)).isoformat(timespec='seconds'), platnoe='net')       # напоминание зависшему — без платного (проверка текста в vypustit)
                 if otkaz:
                     itog = 'otkaz'
                     stroka_direktoru(c, 'otkaz:' + klyuch, f'{rab}: указание не отправлено — {otkaz}', rezhim, rab)

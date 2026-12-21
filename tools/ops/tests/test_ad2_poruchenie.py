@@ -37,7 +37,7 @@ def mir1(tmp_path):
         z = z[0] if z else c.execute("SELECT id FROM tasks WHERE id GLOB 'Z*' AND state='legacy' ORDER BY id LIMIT 1").fetchone()[0]
         mid = c.execute('SELECT mid FROM inbox GROUP BY mid HAVING count(*)=1 LIMIT 1').fetchone()[0]
         c.execute("INSERT INTO workers VALUES(?,'pakardev','рабочий p1',NULL,'available') ON CONFLICT(id) DO NOTHING", (RAB,))
-    kw = dict(rabochij=RAB, brief=tmp_path / 'brief.md', baza=g(repo, 'rev-parse', 'HEAD'), puti=['mod'], hod=tmp_path / 'hod.txt', osnovanie='TG 1')
+    kw = dict(rabochij=RAB, brief=tmp_path / 'brief.md', baza=g(repo, 'rev-parse', 'HEAD'), puti=['mod'], hod=tmp_path / 'hod.txt', osnovanie='TG 1', platnoe='net')
     return akt, dom, repo, z, mid, kw
 
 

@@ -51,12 +51,17 @@ def zap(c, *a, **k):
     return v.zapisat(c, *a, sessiya=s.token(c)[2], **k)
 
 
-def kontrol_chistyj(c):
+def ne_dengi(c, bot, mid, rev=1):
+    """Директор помечает слово «не деньги» (штатная команда razobrat по полной ссылке бот/чат/номер/редакция)."""
+    v.reshit(c, v.najti_slovo(c, f"{bot}/{CHAT}/{mid}/{rev}"), "не деньги: проверено директором", sessiya=s.token(c)[2])
+
+
+def kontrol_chistyj(c, minut_nazad=5):
     """Свежий чистый контроль журналов — как его пишет дозапись (три журнала приняты, расхождений нет)."""
     zh = [dict(istochnik=i, bot=b, status='ok', strok=1, unikalnyh=1, v_baze=1, propuski=0, propuski_redakcij=0, lishnie_v_baze=0, dubli_v_baze=0,
                prefiks_ok=True, hvost_oborvan=False, poslednij_istochnik=1, poslednij_baza=1)
           for i, b in (('D05', 'tg-remlab'), ('D05p', PAK), ('D05c', COM))]
-    s.audit(c, 'ad2.kontrol', 'srez-testa', 'dozapis', srez='srez-testa', zaversheno=True, prichina='', zhurnaly=zh)
+    s.audit(c, 'ad2.kontrol', 'srez-testa', 'dozapis', srez='srez-testa', snyato=(SEJCHAS - timedelta(minutes=minut_nazad)).isoformat(timespec='seconds'), zaversheno=True, prichina='', zhurnaly=zh)
 
 
 DIREKTOR = 'директор: P-072, только проба к6'
@@ -213,6 +218,7 @@ def test_08_zamena_sobytiya_drugogo_provajdera(c):
     k = zap(c, slovo(c, COM, 4110, T(3)), 'razreshenie', 'salad', summa=500, valyuta='USD', cel='k6', osnovanie='к6')
     with pytest.raises(s.Conflict):
         zap(c, slovo(c, COM, 4111, T(2)), 'otmena', 'clore', zamenyaet=k, osnovanie='ошибочно: заменяет событие salad')
+    ne_dengi(c, COM, 4111)                                                                   # слово без события директор помечает «не деньги» сам (Н2)
     kontrol_chistyj(c)
     assert pv.mozhno(c, 'salad', 'k6', 100, 'USD')['ok']                                     # разрешение salad живо
 

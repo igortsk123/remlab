@@ -144,6 +144,8 @@ def _zamena_ok(z, e, pri_zapisi=False):
     elif e['tip'] == 'otmena':
         if z['tip'] != 'razreshenie':
             p = 'отменой по ссылке снимается только разрешение'
+        elif e.get('cel') and z['cel'] and e['cel'] != z['cel'] and e['cel'] != OTMENA_VSEGO:
+            p = f"отмена по ссылке называет цель «{e['cel']}», а снимаемое разрешение — на «{z['cel']}»"
     elif z['tip'] != e['tip'] or z['cel'] != e['cel']:
         p = 'замена другого типа или другой цели'
     if pri_zapisi and p:
@@ -317,8 +319,11 @@ def razresheno(c, provajder, cel, summa, valyuta, na=None):
         why.append(f"по {provajder} неясно ({x['prichina']}) — платное приостановлено до проверки")
     try:
         import proverka
-        for w in proverka.finansovye_slova(c, provajder):
-            why.append(f"финансовое слово владельца {w['bot']}/{w['mid']} не разобрано — платное по {provajder} стоит, пока директор не разберёт (vladelec.py razobrat)")
+        ocher = proverka.neposmotrennye(c)
+        for w in ocher[:3]:
+            why.append(f"слово владельца {w['bot']}/{w['chat']}/{w['mid']} (ред. {w['rev']}) не помечено директором «деньги»/«не деньги» — платное стоит, пока очередь не разобрана (vladelec.py ochered)")
+        if len(ocher) > 3:
+            why.append(f'и ещё {len(ocher) - 3} непомеченных слов владельца')
     except ImportError:
         pass
     # последнее решение по цели: отмена или разрешение (позднее побеждает, отмена «всё» тоже)
@@ -416,10 +421,12 @@ def kratko(c, na=None):
         ost, old = p['ostatok'], p['ostatok_ustarel']
         ch = [f"остаток {_summa(ost)} на {ost['na_moment'][:16]}" if ost else
               (f"остаток неизвестен (подтверждение {old['na_moment'][:16]} устарело)" if old else 'остаток неизвестен')]
-        usl = {x['cel']: x for x in p['ogranicheniya']}
+        usl = {}                                                      # ВСЕ ограничения цели (слово владельца и потолок директора), не одно — проверка берёт строже из них
+        for x in p['ogranicheniya']:
+            usl.setdefault(x['cel'], []).append(x)
         for x in p['razresheno']:
             ch.append('разрешено «' + x['cel'] + '» до ' + _summa(x) + (' до ' + x['srok'][:16] if x['srok'] else '') +
-                      (' · ' + _usl_tekst(usl[x['cel']]) if x['cel'] in usl else ''))
+                      ''.join(' · ' + _usl_tekst(u) for u in usl.get(x['cel'], [])))
         ch += ['просрочено «' + x['cel'] + '»' for x in p['istekshie']] + ['отменено «' + x['cel'] + '»' for x in p['otmeneno']]
         ch += [f"пополнено со слов {_summa(x)}" for x in p['popolneniya'] if p['statusy'].get(x['klyuch']) == 'dejstvuet']
         ch += ['❗ проверить'] if p['proverit'] else []
@@ -438,35 +445,56 @@ def voprosy_zakrytye(c, na=None):
     return out
 
 
+NOMER_VOPROSA = re.compile(r'❓\s*[№#]?\s*((?:\d+[\s,и\\]*)+)')
+
+
 def otfiltrovat_voprosy(c, voprosy, na=None):
-    """Строки «❓ 118, 163 — …» до сборки текста: закрытые владельцем номера (отмена «vopros-N») выбрасываются, строка из одних закрытых пропадает целиком;
-    остальное не трогается. Фильтр стоит в сборке сводки (`kratkaya_iz_bazy`), поэтому действует и для `dostavka.py --vopros` (Astra Б8, тест 11).
-    → (оставшиеся строки, снятые номера)."""
+    """Строки «❓ 118, 163 — …» до сборки текста: закрытые владельцем номера (отмена «vopros-N») выбрасываются, часть из одних закрытых пропадает целиком;
+    остальное не трогается. Понимает «❓ 163», «❓ №163», «❓ #163» и несколько «❓» в одной строке («❓ 164 — A, ❓ 163 — B» — каждая часть отдельно).
+    Фильтр стоит в сборке сводки (`kratkaya_iz_bazy`), поэтому действует и для `dostavka.py --vopros` (Astra Б8, тест 11). → (оставшиеся строки, снятые номера)."""
     zakryto = voprosy_zakrytye(c, na)
     ostalos, snyato = [], []
     for stroka in voprosy:
-        m = re.search(r'❓\s*((?:\d+[\s,и\\]*)+)', stroka)
-        if not m or not zakryto:
+        if not zakryto:
             ostalos.append(stroka)
             continue
-        nomera = [int(x) for x in re.findall(r'\d+', m[1])]
-        zhivye = [n for n in nomera if n not in zakryto]
-        snyato += [n for n in nomera if n in zakryto]
-        if not zhivye:
+        chasti = re.split(r'(?=❓)', stroka)                          # «до первого ❓», «❓ часть 1», «❓ часть 2»…
+        itog, izmeneno = [], False
+        for ch in chasti:
+            m = NOMER_VOPROSA.match(ch) if ch.startswith('❓') else None
+            if not m:
+                itog.append(ch)
+                continue
+            nomera = [int(x) for x in re.findall(r'\d+', m[1])]
+            zhivye = [n for n in nomera if n not in zakryto]
+            snyato += [n for n in nomera if n in zakryto]
+            if not zhivye:
+                izmeneno = True
+                continue
+            if len(zhivye) != len(nomera):
+                izmeneno = True
+                ch = ch[:m.start(1)] + ', '.join(map(str, zhivye)) + ' ' + ch[m.end(1):].lstrip()
+            itog.append(ch)
+        if izmeneno and not any(x.startswith("❓") for x in itog):     # все вопросы строки закрыты — строка пропадает целиком
             continue
-        ostalos.append(stroka if len(zhivye) == len(nomera) else stroka[:m.start(1)] + ', '.join(map(str, zhivye)) + ' ' + stroka[m.end(1):].lstrip())
+        ostalos.append(re.sub(r'[\s,;·|]+$', '', ''.join(itog)) if izmeneno else stroka)
     return ostalos, snyato
 
 
 # ---------- штатный разбор: финансовые слова, переписанные слова ----------
 
 def reshit(c, msg, osnovanie, *, sessiya, rev=None):
-    """Снять пункт ручной проверки по слову: «не денежное» (без события) или «слово перечитано» (rev — до какой редакции перечитано)."""
+    """Пометка слова «НЕ ДЕНЬГИ» (запись `ad2.vladelec.reshenie`): снимает слово с очереди ручной проверки. Относится к ТОЧНОЙ редакции `msg` (id слова в inbox
+    — это бот+чат+номер+редакция): подтверждение старой редакции на новую НЕ переносится (раньше брался max(rev) и новая правка закрывалась непрочитанной).
+    rev, если указан, должен совпасть с редакцией слова. «Деньги» — событие `zapisat` со ссылкой на слово."""
     _direktor(c, sessiya)
-    s.check(osnovanie and osnovanie.strip() and c.execute('SELECT 1 FROM inbox WHERE id=?', (msg,)).fetchone(), 'основание и слово из inbox обязательны')
-    if rev is None:
-        rev = c.execute('SELECT max(rev) FROM inbox WHERE (bot,chat,mid)=(SELECT bot,chat,mid FROM inbox WHERE id=?)', (msg,)).fetchone()[0]
-    s.audit(c, KIND_RESHENIE, s.sha(s.encode([msg, rev])), sessiya, msg, msg=msg, rev=rev, osnovanie=osnovanie)
+    r = c.execute('SELECT rev FROM inbox WHERE id=?', (msg,)).fetchone()
+    s.check(osnovanie and osnovanie.strip() and r, 'основание и слово из inbox обязательны')
+    s.check(rev is None or rev == r[0], f'пометка относится к редакции {r[0]} этого слова, не к {rev}: у каждой редакции своя пометка')
+    rev = r[0]
+    k = s.sha(s.encode([msg, rev]))
+    if not c.execute('SELECT 1 FROM history WHERE kind=? AND subject=?', (KIND_RESHENIE, k)).fetchone():       # повтор той же пометки базу не меняет
+        s.audit(c, KIND_RESHENIE, k, sessiya, msg, msg=msg, rev=rev, osnovanie=osnovanie)
 
 
 def razobrat(c, msg, osnovanie, *, sessiya):
@@ -474,16 +502,35 @@ def razobrat(c, msg, osnovanie, *, sessiya):
     reshit(c, msg, osnovanie, sessiya=sessiya)
 
 
-def razobrat_do(c, do, osnovanie, *, sessiya):
-    """Пакетно: все финансовые слова с временем ≤ `do` — не денежные решения (первичная разборка накопленного). → сколько снято."""
+def razobrat_do(c, do, osnovanie, *, sessiya, krome=()):
+    """Пакетно: непомеченные слова с временем ≤ `do` — «не деньги» (накопленное за время, пока слова не помечались). Слова, на которые регулярка-подсказка
+    говорит «похоже на деньги», и слова из `krome` («бот/чат/номер») пакетом НЕ снимаются — их директор помечает по одному (`razobrat` / `zapisat`).
+    Пакет — решение директора с основанием, не вывод кода. → сколько помечено."""
     import proverka
     n = 0
     d = vremya(do, 'do')
-    for w in proverka.finansovye_slova(c, None):
-        if vremya(w['received']) <= d:
+    isklyuchit = {tuple(x.split('/')) for x in krome}
+    for w in proverka.neposmotrennye(c):
+        if vremya(w['received']) <= d and not w['podskazka'] and (w['bot'], w['chat'], str(w['mid'])) not in isklyuchit:
             reshit(c, w['id'], osnovanie, sessiya=sessiya)
             n += 1
     return n
+
+
+def najti_slovo(c, ssylka):
+    """Слово владельца по полной ссылке «бот/чат/номер» или «бот/чат/номер/редакция» → id в inbox. Без редакции — ПОСЛЕДНЯЯ. Без чата («бот/номер») —
+    только если у номера один чат, иначе Conflict со списком чатов: чат не угадывается (Astra В)."""
+    p = ssylka.split('/')
+    s.check(2 <= len(p) <= 4 and all(p) and (len(p) < 4 or p[3].isdigit()), f'слово «{ssylka}»: ссылка — бот/чат/номер[/редакция]')
+    if len(p) == 2:                                                  # «бот/номер»: чат не угадывается — один чат у номера → он, несколько → отказ
+        chaty = sorted({ch for (ch,) in c.execute('SELECT DISTINCT chat FROM inbox WHERE bot=? AND mid=?', (p[0], p[1]))})
+        s.check(len(chaty) <= 1, f'слово {ssylka}: номер есть в чатах {", ".join(chaty)} — указать чат: бот/чат/номер')
+        p = [p[0], chaty[0] if chaty else '', p[1]]
+    bot, chat, mid = p[0], p[1], p[2]
+    q = 'SELECT id FROM inbox WHERE bot=? AND chat=? AND mid=?' + (' AND rev=?' if len(p) == 4 else '') + ' ORDER BY rev DESC'
+    r = c.execute(q, (bot, chat, mid) + ((int(p[3]),) if len(p) == 4 else ())).fetchone()
+    s.check(r, f'слова {ssylka} в базе нет — сначала дозапись среза')
+    return r[0]
 
 
 # ---------- экспорт фактов ----------
@@ -524,14 +571,45 @@ def obnovit_fakty(path, c, na=None):
     return blok.count('\n')
 
 
-if __name__ == '__main__':
+
+
+def zapisat_slovom(c, slovo, *, sessiya, **polya):
+    """Штатная транзакционная запись ДЕНЕЖНОГО события по слову владельца (директор, одна команда на событие или пачка в одной транзакции). Слово — полная ссылка
+    «бот/чат/номер[/редакция]» (`najti_slovo`; без редакции — последняя). Событие и есть пометка слова «деньги». Без слова (None) — только потолок директора и
+    подтверждение провайдера. → ключ события."""
+    msg = najti_slovo(c, slovo) if slovo else None
+    return zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, **polya)
+
+
+def _sobrat_argumenty(x):
+    p = {'tip': x.tip, 'provajder': x.provajder, 'summa': x.summa, 'valyuta': x.valyuta, 'cel': x.cel, 'srok': x.srok, 'zamenyaet': x.zamenyaet,
+         'na_moment': x.na_moment, 'usloviya': json.loads(x.usloviya) if x.usloviya else None, 'bez_predela': bool(x.bez_predela), 'istochnik': x.istochnik,
+         'osnovanie': x.osnovanie}
+    return p
+
+
+def _glavnaya():
     import argparse
-    a = argparse.ArgumentParser(description='решения владельца по деньгам: чтение; разбор слов — директором (--sessiya)')
+    a = argparse.ArgumentParser(description='решения владельца по деньгам: чтение; пометка слов («деньги» — zapisat, «не деньги» — razobrat) — директором (--sessiya)')
     a.add_argument('db')
-    a.add_argument('komanda', nargs='?', default='rezyume', choices=['rezyume', 'ochered', 'razobrat', 'vse-do', 'fakty'])
-    a.add_argument('arg', nargs='*', help='razobrat: слова «бот/номер» (например tg-remlab@common/3905) или id, можно несколько; vse-do: время ISO UTC; fakty: файл')
+    a.add_argument('komanda', nargs='?', default='rezyume', choices=['rezyume', 'ochered', 'razobrat', 'vse-do', 'fakty', 'zapisat'])
+    a.add_argument('arg', nargs='*', help='razobrat: слова «бот/чат/номер[/редакция]» (можно несколько); vse-do: время ISO UTC; fakty: файл')
     a.add_argument('--sessiya')
     a.add_argument('--osnovanie')
+    a.add_argument('--krome', action='append', default=[], help='vse-do: слово «бот/чат/номер», которое пакетом не снимать (можно несколько)')
+    g = a.add_argument_group('zapisat — денежное событие по слову владельца (одна транзакция)')
+    g.add_argument('--slovo', help='бот/чат/номер[/редакция]; без слова — только потолок директора (--tip ogranichenie --istochnik директор…) и подтверждение провайдера')
+    g.add_argument('--tip', choices=TIPY)
+    g.add_argument('--provajder')
+    g.add_argument('--summa', type=int, help='целое, центы')
+    g.add_argument('--valyuta')
+    g.add_argument('--cel')
+    g.add_argument('--srok')
+    g.add_argument('--zamenyaet')
+    g.add_argument('--na-moment', dest='na_moment')
+    g.add_argument('--usloviya', help='JSON: {"limit_operacii":200,"limit_obshchij":200,"mashin":2,"balans_pered_zapuskom":true}')
+    g.add_argument('--bez-predela', dest='bez_predela', action='store_true')
+    g.add_argument('--istochnik')
     x = a.parse_args()
     if x.komanda in ('rezyume', 'ochered'):
         import proverka
@@ -539,21 +617,26 @@ if __name__ == '__main__':
             if x.komanda == 'rezyume':
                 print(rezyume(c) or 'событий владельца в базе нет')
             else:
-                for w in proverka.finansovye_slova(c, None):
-                    print(w['id'], w['bot'], w['mid'], w['received'], w['provajder'] or '?', w['nachalo'], sep='\t')
+                ocher = proverka.neposmotrennye(c)
+                for w in ocher:
+                    print(w['id'], f"{w['bot']}/{w['chat']}/{w['mid']}", f"ред.{w['rev']}", w['received'], 'ПОХОЖЕ НА ДЕНЬГИ' if w['podskazka'] else '-', w['provajder'] or '?', w['nachalo'], sep='\t')
+                print('непомеченных слов:', len(ocher), '— платное стоит, пока очередь не пуста')
     else:
         with s.tx(x.db) as c:
             sess = x.sessiya or s.token(c)[2]                       # не указана — действующая сессия директора (команду запускает директор)
             if x.komanda == 'razobrat':
                 for slovo in x.arg:
-                    if '/' in slovo:                                    # «бот/номер» → последняя редакция слова в inbox
-                        bot, mid = slovo.rsplit('/', 1)
-                        r = c.execute('SELECT id FROM inbox WHERE bot=? AND mid=? ORDER BY rev DESC', (bot, mid)).fetchone()
-                        s.check(r, f'слова {slovo} в базе нет — сначала дозапись среза')
-                        slovo = r[0]
-                    razobrat(c, slovo, x.osnovanie, sessiya=sess)
-                print('разобрано слов:', len(x.arg))
+                    reshit(c, najti_slovo(c, slovo), x.osnovanie, sessiya=sess)
+                print('помечено «не деньги»:', len(x.arg))
             elif x.komanda == 'vse-do':
-                print('снято слов:', razobrat_do(c, x.arg[0], x.osnovanie, sessiya=sess))
+                print('помечено «не деньги»:', razobrat_do(c, x.arg[0], x.osnovanie, sessiya=sess, krome=x.krome))
+            elif x.komanda == 'zapisat':
+                s.check(x.tip and x.provajder and x.osnovanie, 'zapisat: нужны --tip, --provajder, --osnovanie')
+                polya = _sobrat_argumenty(x)
+                print('событие:', zapisat_slovom(c, x.slovo, sessiya=sess, **polya))
             else:
                 print('строк в блоке:', obnovit_fakty(x.arg[0], c))
+
+
+if __name__ == '__main__':
+    _glavnaya()

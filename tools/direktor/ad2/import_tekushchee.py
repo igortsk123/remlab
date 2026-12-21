@@ -238,9 +238,12 @@ def import_folder(path, vhod):
         c.execute('INSERT INTO imports(digest,origin,stats) VALUES(?,?,?)', (batch, 'RemLab ' + vhod.name, encode(stats)))
         audit(c, 'snapshot_imported', batch, stats=stats)
         check(not c.execute('PRAGMA foreign_key_check').fetchall())
-    if any((vhod / imya).exists() and not (vhod / (imya + '.nedostupen')).exists() for zs, (imya, _) in ZHURNALY.items() if zs != 'D05'):
-        import dozapis                                                  # Astra В4: первичный импорт, дозапись и контроль — один путь для всех ботов
-        stats['dozapis'] = dozapis.dozapis(path, vhod)[0]
+        # Astra В4 и повторный аудит: первичный импорт, дозапись и контроль — один путь для всех ботов И ОДНА ФИКСАЦИЯ. Раньше дозапись шла второй транзакцией:
+        # сбой между ними оставлял только algor, повтор отвечал «already_imported», а его статистика отличалась от первой (ломало `again == stats`).
+        # Теперь журналы остальных ботов пишутся тут же, на этом соединении; итог дозаписи лежит в её собственной записи imports, в статистику первого импорта не входит.
+        if any((vhod / imya).exists() and not (vhod / (imya + '.nedostupen')).exists() for zs, (imya, _) in ZHURNALY.items() if zs != 'D05'):
+            import dozapis
+            dozapis.dozapis(c, vhod)
     return stats, 'imported'
 
 

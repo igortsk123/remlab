@@ -180,7 +180,8 @@ def kontrol_peredachi(c, srez, svezhest_min=30):
     if not zav:
         why.append(f'срез {os.path.basename(os.path.abspath(srez))} не завершён: {prichina}')
     else:
-        vozrast = (time.time() - os.path.getmtime(os.path.join(srez, 'SHA256SUMS'))) / 60
+        t_snyato = dz.vremya_snyatiya(srez)                      # время СНЯТИЯ (манифест и имя папки — раннее из двух), не время копирования/записи
+        vozrast = (time.time() - t_snyato.timestamp()) / 60 if t_snyato else float('inf')
         if vozrast > svezhest_min:
             why.append(f'срез снят {int(vozrast)} мин назад (> {svezhest_min}) — нужен свежий')
     rows = dz.kontrol(c, srez)

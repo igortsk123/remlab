@@ -22,11 +22,14 @@
 """
 import argparse
 import collections
+import contextlib
 import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -85,6 +88,16 @@ def json_msg(x):
         return False                                              # недописанная последняя строка
 
 
+@contextlib.contextmanager
+def _soedinenie(db):
+    """`db` — путь (своя транзакция) ИЛИ уже открытое соединение внутри чужой транзакции (первичный импорт: журналы всех ботов — одной фиксацией, Astra В4)."""
+    if isinstance(db, sqlite3.Connection):
+        yield db
+    else:
+        with s.tx(db) as c:
+            yield c
+
+
 def dozapis(db, vhod, tolko_zhurnaly=False):
     """tolko_zhurnaly — режим восстановления (Astra 4.1): читаются ТОЛЬКО журналы владельца (сообщения, их правки, закрытия → routing); реестр,
     задачи, наблюдения, блокнот и прочие файлы не трогаются. Свой batch — позже тот же срез полным режимом не считается «уже принятым»."""
@@ -110,7 +123,7 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
         batch = s.sha(batch + ':tolko-zhurnaly')
     b12 = batch[:12]
     stats = collections.Counter()
-    with s.tx(db) as c:
+    with _soedinenie(db) as c:
         s.check(c.execute('SELECT mode FROM project').fetchone()[0] in ('shadow', 'active', 'draining'), 'приём событий в recovery — нет')
         s.check(c.execute('SELECT count(*) FROM imports').fetchone()[0] > 0, 'сначала первичный импорт (import_tekushchee)')
         # позиции журналов — ДО «уже принято» (Codex d1c57f5d6): срез A → B → снова A (журнал откатили) — это Conflict, не повтор
@@ -274,10 +287,11 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
     return stats, 'imported'
 
 
-def proverit(db, vhod):
-    """После дозаписи: база = срез (только чтение, отдельным вызовом; сама дозапись сверяет то же ДО фиксации)."""
+def proverit(db, vhod, tolko_zhurnaly=False):
+    """После дозаписи: база = срез (только чтение, отдельным вызовом; сама дозапись сверяет то же ДО фиксации). tolko_zhurnaly — режим восстановления:
+    сверяются те же журналы, что принимала запись, реестр полной сверкой НЕ трогается (Astra: после `--tolko-zhurnaly` реестр уже не тот, что в срезе)."""
     with s.tx(db, True) as c:
-        return proverit_c(c, Path(vhod))
+        return proverit_c(c, Path(vhod), tolko_zhurnaly)
 
 
 def proverit_c(c, vhod, tolko_zhurnaly=False):
@@ -316,13 +330,18 @@ def proverit_c(c, vhod, tolko_zhurnaly=False):
     return bad
 
 
+OBYAZATELNYE = tuple(FAYLY.values()) + (BLOKNOT,)     # без них срез не срез; журналы common/pakardev — необязательные, но тогда рядом метка .nedostupen
+
+
 def srez_zaversheno(vhod):
-    """Срез снят до конца: SHA256SUMS есть (srez.sh пишет его последним) и каждый перечисленный файл на месте с тем же хешем. → (да|нет, причина)."""
+    """Срез снят до конца (Astra В: неполный манифест = незавершённый срез). SHA256SUMS есть (srez.sh пишет его последним); в нём перечислен КАЖДЫЙ файл папки
+    (кроме него самого) и ничего лишнего; каждая строка — файл на месте с тем же хешем; обязательные файлы (реестр, главные, /plan, журнал algor, блокнот…) есть;
+    у принимающего журнала без файла — метка `.nedostupen`. → (да|нет, причина)."""
     vhod = Path(vhod)
     f = vhod / 'SHA256SUMS'
     if not f.is_file():
         return False, 'нет SHA256SUMS — срез не закончен'
-    n = 0
+    perechisleno = []
     for line in f.read_text(encoding='utf-8').splitlines():
         h, _, name = line.partition('  ')
         p = vhod / name
@@ -330,8 +349,33 @@ def srez_zaversheno(vhod):
             return False, f'в срезе нет файла {name or "?"}'
         if hashlib.sha256(p.read_bytes()).hexdigest() != h:
             return False, f'{name}: хеш не совпал'
-        n += 1
-    return (True, '') if n else (False, 'SHA256SUMS пуст')
+        perechisleno.append(name)
+    if not perechisleno:
+        return False, 'SHA256SUMS пуст'
+    v_papke = {p.name for p in vhod.iterdir() if p.is_file() and p.name != 'SHA256SUMS'}
+    if v_papke - set(perechisleno):
+        return False, 'в SHA256SUMS не перечислено: ' + ', '.join(sorted(v_papke - set(perechisleno))[:4]) + ' — манифест неполный'
+    if len(set(perechisleno)) != len(perechisleno):
+        return False, 'в SHA256SUMS файл перечислен дважды'
+    net = [n for n in OBYAZATELNYE if n not in v_papke]
+    if net:
+        return False, 'в срезе нет обязательного: ' + ', '.join(net)
+    return True, ''                                       # нет файла принимающего журнала без метки — это «нет в срезе», его останавливает `kontrol`
+
+
+def vremya_snyatiya(vhod):
+    """Когда срез СНЯТ (Astra Н1): время манифеста SHA256SUMS (srez.sh пишет его последним; scp -p и copytree его сохраняют) и время в имени папки
+    (ГГГГММДДTЧЧММZ[-N], `srez.sh`) — берётся РАННЕЕ из двух (копия с новым mtime срез не «омолаживает»). Нет ни того, ни другого — None.
+    Время записи контроля в базу сюда не входит: повтор старого среза свежести не возвращает. → datetime UTC | None."""
+    vhod = Path(vhod)
+    ts = []
+    f = vhod / 'SHA256SUMS'
+    if f.is_file():
+        ts.append(datetime.fromtimestamp(f.stat().st_mtime, timezone.utc))
+    m = re.match(r'(\d{8}T\d{4})Z(?:-\d+)?$', vhod.name)
+    if m:
+        ts.append(datetime.strptime(m[1], '%Y%m%dT%H%M').replace(tzinfo=timezone.utc))
+    return min(ts) if ts else None
 
 
 def kontrol(c, vhod, do=None, ot=None):
@@ -391,7 +435,8 @@ def kontrol_zapisat(c, vhod):
     """Записать контроль в базу событием `ad2.kontrol` — это и есть «состояние источников» для проверки «можно ли» (`proverka.py`): платное идёт
     только при свежем и чистом контроле. Пишется на каждом обходе — и при `already_imported`."""
     zav, prichina = srez_zaversheno(vhod)
-    det = dict(srez=Path(vhod).name, zaversheno=zav, prichina=prichina, zhurnaly=kontrol(c, vhod))
+    t = vremya_snyatiya(vhod)                                       # время СНЯТИЯ среза — по нему свежесть (Astra Н1); повтор старого среза её не возвращает
+    det = dict(srez=Path(vhod).name, snyato=t.isoformat(timespec='seconds') if t else None, zaversheno=zav, prichina=prichina, zhurnaly=kontrol(c, vhod))
     posl = c.execute("SELECT details FROM history WHERE kind='ad2.kontrol' ORDER BY seq DESC LIMIT 1").fetchone()
     if posl and json.loads(posl[0]) == det:                         # тот же срез, тот же итог — запись не плодим (повтор не меняет базу)
         return
@@ -413,7 +458,7 @@ if __name__ == '__main__':
     st, status = dozapis(x.db, x.vhod, x.tolko_zhurnaly)
     print(json.dumps({'result': status, 'stats': st, **({'primechanie': 'повтор: stats — статистика ПЕРВОГО импорта этого среза, сейчас ничего не записано'} if status != 'imported' else {})},
                      ensure_ascii=False, indent=1, sort_keys=True))
-    bad = proverit(x.db, x.vhod)
+    bad = proverit(x.db, x.vhod, x.tolko_zhurnaly)
     print('сверка: ' + ('без потерь' if not bad else f'РАСХОЖДЕНИЙ {len(bad)}'))
     for b in bad:
         print('  ❗ ' + b)

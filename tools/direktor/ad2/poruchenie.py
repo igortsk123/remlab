@@ -94,15 +94,16 @@ def stroki(hod, slovo, por):
     return out
 
 
-def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, chasov=24, platnoe=None):
+def vydat(db, z, sessiya, rabochij, brief, baza, puti, hod, osnovanie, *, platnoe, chasov=24):
+    """platnoe — ОБЯЗАТЕЛЬНО (Astra Б3): (провайдер, цель, сумма_центы, валюта) — проверка «можно ли» до выдачи, не разрешено — отказ; или `proverka.BEZ_PLATNOGO`
+    («net») — тогда в брифе не должно быть слов платных провайдеров."""
     s.check(puti and osnovanie and osnovanie.strip() and re.fullmatch(r'[0-9a-f]{40}', baza), 'пути, основание и полный SHA базы обязательны')
-    otp = s.sha(Path(brief).read_bytes())
+    tekst_brifa = Path(brief).read_bytes()
+    otp = s.sha(tekst_brifa)
     with s.tx(db) as c:
         t = token(c, sessiya)
-        if platnoe:                                                  # зависимое поручение, которому нужно платное действие: сперва общая проверка (Astra Б3)
-            import proverka
-            pr = proverka.mozhno(c, *platnoe)
-            s.check(pr['ok'], 'поручение зависит от платного действия, оно не разрешено: ' + '; '.join(pr['prichiny']))
+        import proverka
+        proverka.proverit_platnoe(c, platnoe, tekst_brifa.decode('utf-8', 'replace'))      # платное — до всего остального; без названного платного действия поручение не выдаётся
         r = c.execute('SELECT state,version,rev FROM tasks WHERE id=?', (z,)).fetchone()
         s.check(r and r[0] == 'ready', f'{z}: не ready — сначала otkryt')
         s.check(c.execute('SELECT 1 FROM routing WHERE task=?', (z,)).fetchone(), f'{z}: нет слова владельца')
@@ -237,7 +238,7 @@ def trassa(db, z):
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     sub = a.add_subparsers(dest='cmd', required=True)
-    for k, nado in (('otkryt', ('slova', 'kriterii')), ('vydat', ('rabochij', 'brief', 'baza', 'puti', 'hod', 'osnovanie')), ('podtverdit', ()),
+    for k, nado in (('otkryt', ('slova', 'kriterii')), ('vydat', ('rabochij', 'brief', 'baza', 'puti', 'hod', 'osnovanie', 'platnoe')), ('podtverdit', ()),
                     ('sdano', ('repo',)), ('priyomka', ('repo', 'testy', 'vyvod')), ('trassa', ())):
         p = sub.add_parser(k)
         p.add_argument('db'); p.add_argument('id')
@@ -246,7 +247,7 @@ if __name__ == '__main__':
     x = a.parse_args()
     sp = lambda v: [y.strip() for y in v.split(',') if y.strip()]  # noqa: E731
     r = {'otkryt': lambda: otkryt(x.db, x.id, x.sessiya, sp(x.slova), x.kriterii),
-         'vydat': lambda: vydat(x.db, x.id, x.sessiya, x.rabochij, x.brief, x.baza, sp(x.puti), x.hod, x.osnovanie),
+         'vydat': lambda: vydat(x.db, x.id, x.sessiya, x.rabochij, x.brief, x.baza, sp(x.puti), x.hod, x.osnovanie, platnoe=__import__('proverka').razobrat_platnoe(x.platnoe)),
          'podtverdit': lambda: podtverdit(x.db, x.id, x.sessiya), 'sdano': lambda: sdano(x.db, x.id, x.sessiya, x.repo),
          'priyomka': lambda: priyomka(x.db, x.id, x.sessiya, x.repo, sp(x.testy), x.vyvod), 'trassa': lambda: trassa(x.db, x.id)}[x.cmd]()
     print(json.dumps(r, ensure_ascii=False, indent=1))
