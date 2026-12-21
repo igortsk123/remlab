@@ -136,6 +136,22 @@ def test_itog():
     assert K.schitat_itog({**ok, 'chasti': zap('ne_primenyaetsya', 'цельный')}, ob, 's', 's')['status'] == 'gotovo'
 
 
+def test_pometka_vmesto_braka():
+    """Бракует только человек (владелец TG 3780–3788): с шага `pometka_vmesto_braka_s` отказ проверки — пометка, итог не «не готово»."""
+    cfg = {'poryadok': ['put', 'gen', 'forma', 'cvet', 'list'], K.POMETKA_S: 'forma'}
+    assert [i for i in cfg['poryadok'] if K.pometka_vmesto_braka(i, cfg)] == ['forma', 'cvet', 'list']
+    assert not K.pometka_vmesto_braka('forma', {'poryadok': cfg['poryadok']}), 'без ключа — как было'
+    assert not K.pometka_vmesto_braka('forma', {**cfg, K.POMETKA_S: 'net_takogo'})
+    rez = K.Rezultat('ne_proshla', prichina='proporcii: высота 0,6 от карточки', chisla={'polosa': 'brak', 'iou': 0.5})
+    assert K.v_pometku('cvet', rez, cfg) and rez.prichina == 'proporcii: высота 0,6 от карточки', 'причину не трогаем — коды в её начале'
+    assert rez.chisla == {'polosa': 'glazom', 'polosa_koda': 'brak', 'iou': 0.5, 'pometka_koda': True}
+    z = {'status': rez.status, 'prichina': rez.prichina, 'chisla': rez.chisla, 'vhod_sha': 'a' * 64}
+    assert K.na_proverke(z) and K.schitat_itog({'a': zap('proshla'), 'b': z}, ['a', 'b'], 's', 's')['status'] == 'ne_provereno'
+    for imya, r in (('put', K.Rezultat('ne_proshla', prichina='нет размеров в MCP')),          # до модели — остаётся отказом
+                    ('forma', K.Rezultat('proshla')), ('forma', K.ne_provereno('нет машины'))):
+        assert not K.v_pometku(imya, r, cfg) and 'pometka_koda' not in r.chisla, (imya, r)
+
+
 def rez_fayla(papka, imya, tekst, status='proshla', prichina='', dollary=0.0):
     put = zapisat_fayl(os.path.join(papka, K.IMYA_FAYLA[imya]), tekst)
     return K.Rezultat(status, prichina=prichina, vyhod={imya: put}, dollary=dollary, chisla={'t': tekst})

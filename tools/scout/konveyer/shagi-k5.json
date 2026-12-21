@@ -32,6 +32,8 @@
   "list"
  ],
  "ostanovka_posle_otkaza": true,
+ "pometka_vmesto_braka_s": "forma",
+ "_pometka_vmesto_braka_s": "Бракует только человек (владелец TG 3780–3788, 21.12): с шага forma (модель уже есть) отказ проверки программы — пометка «решает человек» (kontrakt.v_pometku): товар идёт до покраски и на страницу, новой платной попытки нет. До forma (put — нет размеров, forma_t2, gen) — как было: модели нет, это «не дошёл».",
  "posle_otkaza": [
   "upak",
   "list"

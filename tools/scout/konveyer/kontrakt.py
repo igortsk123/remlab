@@ -349,6 +349,31 @@ def na_proverke(z: dict | None) -> bool:
     return bool(z) and z.get('status') == 'ne_proshla' and (z.get('chisla') or {}).get('polosa') in NA_PROVERKE_POLOSY
 
 
+# ---------- бракует только человек (владелец TG 3780–3788) ----------
+POMETKA_S = 'pometka_vmesto_braka_s'      # ключ порядка шагов: с этого шага (модель уже есть) отказ проверки программы — пометка, не брак
+
+
+def pometka_vmesto_braka(imya: str, cfg: dict | None) -> bool:
+    """В этом порядке шагов отказ проверки шага `imya` — пометка: шаг стоит в порядке не раньше `cfg[POMETKA_S]`.
+    Шаги до него (размеры из MCP, генерация) остаются как были: модели ещё нет, там «не дошёл», а не брак."""
+    por = list((cfg or {}).get('poryadok') or [])
+    s = (cfg or {}).get(POMETKA_S)
+    return bool(s) and s in por and imya in por and por.index(imya) >= por.index(s)
+
+
+def v_pometku(imya: str, rez, cfg: dict | None) -> bool:
+    """Отказ проверки программы → пометка «решает человек»: статус остаётся `ne_proshla` (файл шага идёт дальше), полоса — `glazom`
+    (`na_proverke`: итог не «не готово», переделки за деньги нет, товар не останавливается), прежняя полоса — `chisla.polosa_koda`,
+    `chisla.pometka_koda` — для страницы. Причину не трогаем: коды в её начале читают страница и povtor. True — запись стала пометкой."""
+    if rez.status != 'ne_proshla' or not pometka_vmesto_braka(imya, cfg) or na_proverke({'status': rez.status, 'chisla': rez.chisla}):
+        return False
+    rez.chisla = dict(rez.chisla or {})
+    rez.chisla['polosa_koda'] = rez.chisla.get('polosa')
+    rez.chisla['polosa'] = 'glazom'
+    rez.chisla['pometka_koda'] = True
+    return True
+
+
 # ---------- итог товара ----------
 
 def ne_izmereno(z: dict | None) -> list:
