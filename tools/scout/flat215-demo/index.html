@@ -8864,6 +8864,9 @@ function camV2View(raw,S,reqs,lev,cv,why){
 // иначе чем доля больше (ступени по 25 %), тем лучше; потом без упора. Только когда обязательное (`mm`) не хуже и после доводки не видно не больше,
 // чем у прежней пары (отчёт покрытия как в данных: `camV2Out`, `missing`). Нет лучшей — как было, WARN `frame_blocked` / `main_low`
 const CAM_FRAMEBLK={close:50, tallH:100, tallD:100, share:0.3, step:0.1, main:2/3, mainClose:45, inside:0.5, wallBand:70, itemClose:45, passage:30};
+// ЛЁГКАЯ МЕБЕЛЬ: стул у края кадра — не стена перед глазами (директор 21.12 06:54, план п.2: кухни, 8 из 10 «упоров» — стул на 38–48 см, кухонный ряд при этом в кадре).
+// Упор по ней — только вплотную (`softClose` см), «высокое и широкое» (`tallH`) к ней не применяется
+const CAM_BLK_SOFT=['стул','стул 2','банкетка','пуф'], CAM_BLK_SOFT_CLOSE=25;
 // крошечная комната (< `CAM_TINY_M2`, кладовая 62×191 см со стеллажом): всё в ней ближе 50 см к глазу по размеру — «упор» не отличает кадр с полкой от кадра в стену,
 // а правило гнало вид в голую стену (директор 21.12 06:54: 018 «сплошная стена»). Там упор не считаем; вместо него — вещь в кадре (`camCover`, обязательное)
 function camFrameBlock(c,its,W,H){
@@ -8881,7 +8884,8 @@ function camFrameBlock(c,its,W,H){
       const q=Math.max(-half,Math.min(half,g)); a0=Math.min(a0,q); a1=Math.max(a1,q);}
     if(!(dmin<Infinity))continue;
     const sh=a1>a0?(a1-a0)/(2*half):0;
-    if(dmin<G.close||(h>=G.tallH&&dmin<G.tallD&&sh>=G.share))worst=Math.max(worst,Math.max(1,Math.ceil(sh/G.step-1e-9)));}
+    const soft=CAM_BLK_SOFT.includes(camRole(it));
+    if(soft?dmin<CAM_BLK_SOFT_CLOSE:(dmin<G.close||(h>=G.tallH&&dmin<G.tallD&&sh>=G.share)))worst=Math.max(worst,Math.max(1,Math.ceil(sh/G.step-1e-9)));}
   return worst;
 }
 // ближайшая к глазу точка контура главной вещи в кадре, см (Infinity — главной в кадре нет): в «главная вещь не помеха» (прихожая) вешалка
