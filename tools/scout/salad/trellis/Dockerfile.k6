@@ -3,7 +3,8 @@
 # Рецепт tools/scout/rules/salad-image-recipe.json: все веса В ОБРАЗЕ (Р2), на машине ничего не качается (Р3, HF_HUB_OFFLINE=1), слой весов ≤ max_layer_gib (4.3),
 # основа по digest (4.5). Основа ПОХУДЕЛА: вместо образа пробы Direct3D (27,3 ГиБ: в нём TRELLIS.2 int8 4,4, Direct3D 512 и 1536 2,2, VAE текстуры 0,9 — графу
 # не нужны) — образ КОДА pixal3d-bw (9,38 ГиБ: CUDA 12.8, torch 2.8, расширения TRELLIS, воркер; весов нет). Сверху: ComfyUI v0.48.0 и ровно те 12 файлов весов,
-# что грузит граф (= worker_trellis.k6_vesa(); сверяет tests_k6.py), потом код узлов автора.
+# что грузит граф (= worker_trellis.k6_vesa(); сверяет tests_k6.py), потом код узлов автора. Похудение обязательно: с основой 27,3 ГиБ + UltraTex 11,4 ГиБ образ был бы
+# около 38,7 ГиБ — больше предела рецепта (33, владелец TG 3944) и Salad (35); так — около 31.
 ARG BASE=ghcr.io/igortsk123/mesh-pixal3d-trial@sha256:a87e59f44247ab83ced48d512ff97e989abf06ca8ed282178331e056f26692ec
 FROM ${BASE}
 ARG BASE
@@ -25,8 +26,8 @@ RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f,
 RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Pixal3D', 'diffusion_models/pixal3d_int8_convrot.safetensors', '18e1dedea2294d98e81a74897e6e760fb268ac07'),)]"
 # слой 3 (около 2,35 ГиБ): Direct3D-V3 1024 int8 и DINOv3 ViT-H
 RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/Direct3D-v3', 'diffusion_models/direct3d_v3_1024_int8_convrot.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'), ('Comfy-Org/Direct3D-v3', 'clip_vision/dino_v3_vit_h_bf16.safetensors', '8ee89693ed6b3cf6a11f745da03f17706e6c8119'))]"
-# слой 4 (8,79 ГиБ — один файл больше 5,2): FLUX.2-klein 9B int8 UltraTex. ЖДЁТ ОТВЕТА СОВЕТНИКА (vopros-common-3): исключение для одного файла или куски; до ответа не собирать
-RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/UltraTex', 'diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors', '42368baa82740df7888146a94989eb9f566651bd'),)]"
+# слой 4 (8,79 ГиБ): FLUX.2-klein 9B int8 UltraTex — неделимый файл больше 5,2: своим слоем, в слое только он, пометка ODIN_FAJL (рецепт 4.3, советник otvet-common-3 / otvet-308)
+RUN ODIN_FAJL=flux-2-klein-base-9b_int8_convrot.safetensors python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/UltraTex', 'diffusion_models/flux-2-klein-base-9b_int8_convrot.safetensors', '42368baa82740df7888146a94989eb9f566651bd'),)]"
 # слой 5 (около 2,6 ГиБ): две LoRA, VAE и пустой текст UltraTex
 RUN python3 -c "from huggingface_hub import hf_hub_download as d; [print(d(r, f, revision=v)) for r, f, v in (('Comfy-Org/UltraTex', 'loras/flux-2-klein-9b_distill_lora_avg_rank_345_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'loras/ultratex_flux2_klein_9b_albedo_lora_bf16.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'vae/ultratex_flux2_vae_fp32.safetensors', '42368baa82740df7888146a94989eb9f566651bd'), ('Comfy-Org/UltraTex', 'embeddings/flux-2-klein-9b_empty_prompt.safetensors', '42368baa82740df7888146a94989eb9f566651bd'))]"
 # дальше сети за весами нет: ни при проверке ниже, ни на ноде
