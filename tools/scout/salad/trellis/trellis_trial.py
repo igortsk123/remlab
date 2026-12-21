@@ -72,6 +72,12 @@ SHAPE_KINDS = (('clean2', 'clean2 (правило очистки E)'), ('clean',
 GPU_TIERS = ('high', 'medium', 'low', 'batch')        # тарифы Salad от дорогого к дешёвому; запасной порядок выбора класса — по ним
 MVP_DEFAULT_GPU = 'RTX 5090 (32 GB)'                  # mvpainter по умолчанию (директор 19.11): 4090 (24 ГБ) может не вместить; 4090 — только явным `--gpu "RTX 4090 (24 GB)"` / `--card`
 CREATE_WAIT_MIN = 30                                  # сколько минут ждать `stopped` после создания группы (параметр `--create-wait-min`)
+# Новый образ Salad сперва загружает к себе (группа `pending`, описание «Pulling N% complete», нод 0 — денег нет): 21.12 образ 27 ГиБ шёл больше часа, драйвер гасил группу на 30-й мин.
+# После CREATE_WAIT_MIN такую группу НЕ гасим, пока процент растёт (директор 21.12, владелец TG 3946: «смотри состояние группы, не только время»).
+PULL_STALL_MIN = 20                                   # процент загрузки образа не менялся столько минут → гасим
+PULL_MAX_MIN = 240                                    # загрузка образа дольше этого от создания группы → гасим в любом случае
+PULL_CHECK_S = 60                                     # как часто читать процент (отдельный GET группы)
+PULL_RE = re.compile(r'pulling\D{0,20}?(\d+(?:\.\d+)?)\s*%', re.I)
 START_RETRIES = 5                                     # повторов `/start` при коде ≥ 300
 START_RETRY_S = 30                                    # пауза между попытками /start, секунд
 GPU_MIN_GB = 40                                       # запасной путь: классы от 40 ГБ видеопамяти (по умолчанию — 4090; у mvpainter с чекпойнтом на процессор, issue #13)
@@ -1020,6 +1026,37 @@ def zapisat_otkazy(a, otkazy: dict) -> None:
         json.dump(otkazy, f, ensure_ascii=False, indent=1)
 
 
+def obraz_pct(MG, name: str) -> float | None:
+    """Процент загрузки образа в Salad из описания группы («Pulling 58% complete»); нет такой надписи или сбой чтения — None."""
+    try:
+        code, g = MG.api(f'/{name}')
+    except Exception:  # noqa: BLE001 — сбой связи: процента не знаем, решает таймер «не растёт»
+        return None
+    m = PULL_RE.search(str(((g or {}).get('current_state') or {}).get('description') or '')) if code == 200 else None
+    return float(m.group(1)) if m else None
+
+
+def zagruzka_obraza_idet(MG, name: str, st, pull: dict, now: float, t_wait: float, say_fn=say) -> str | None:
+    """После --create-wait-min: None — ждём дальше (группа `pending`, Salad грузит образ и процент растёт; нод нет — денег нет), иначе — причина гасить.
+    `pull` — состояние между вызовами: последний процент, когда он менялся, когда читали."""
+    if st != 'pending':
+        return 'это не загрузка образа'
+    if now - t_wait >= PULL_MAX_MIN * 60:
+        return f'загрузка образа дольше {PULL_MAX_MIN} мин, последний процент {pull["pct"]}'
+    if pull['read'] is None or now - pull['read'] >= PULL_CHECK_S:
+        pull['read'] = now
+        pct = obraz_pct(MG, name)
+        if pct is not None and pct != pull['pct']:
+            if pull['pct'] is None or int(pct // 10) != int(pull['pct'] // 10):
+                say_fn(f'группа {name}: Salad грузит образ — {pct:g} % ({(now - t_wait) / 60:.0f} мин от создания, нод нет — денег нет); жду, пока процент растёт')
+            pull['pct'], pull['t'] = pct, now
+    if pull['pct'] is None:
+        return 'Salad не пишет процент загрузки образа'
+    if now - pull['t'] >= PULL_STALL_MIN * 60:
+        return f'процент загрузки образа {pull["pct"]:g} не менялся {PULL_STALL_MIN} мин'
+    return None
+
+
 def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_head=None, pull_guard=None, image_gib=None, ladder_base: str = '', result: dict | None = None,
         image_check=None, driver_gate=None, oom_gate=None) -> int:
     """Весь замер. `MG` — `migrate_groups` (API Salad), `BR` — `bench_run` (состояние группы, остановка с проверкой). Подмена обоих + `gw_factory`/`sleep`/`clock`/`hf_head` — тесты."""
@@ -1332,15 +1369,22 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     try:
         create_wait_s = float(getattr(a, 'create_wait_min', None) or CREATE_WAIT_MIN) * 60
         t_wait = clock()
+        pull = {'pct': None, 't': None, 'read': None}     # загрузка образа в Salad: последний процент, когда он менялся, когда читали
         while True:                                       # создание группы Salad бывает долгим (живая группа MV-Adapter 19.11 — дольше 10 минут); до `running` деньги не идут
             _, st, _c = BR.group_state(name)
             if st == 'stopped':
                 break
-            if clock() - t_wait >= create_wait_s:
-                say(f'!! группа {name} не дошла до stopped за {create_wait_s / 60:.0f} мин (состояние: {st}) — /start не шлю, гашу')
-                summary['stopped_by'] = 'create_timeout'
-                return 1
+            now = clock()
+            if now - t_wait >= create_wait_s:
+                why = zagruzka_obraza_idet(MG, name, st, pull, now, t_wait, say)
+                if why:
+                    say(f'!! группа {name} не дошла до stopped за {(now - t_wait) / 60:.0f} мин (состояние: {st}; {why}) — /start не шлю, гашу')
+                    summary['stopped_by'] = 'create_timeout'
+                    summary['obraz_v_salad_pct'] = pull['pct']
+                    return 1
             sleep(5)
+        summary['obraz_v_salad_min'] = round((clock() - t_wait) / 60, 1)      # от создания группы до `stopped` (загрузка образа в Salad) — владельцу (TG 3946)
+        say(f'группа {name} готова к /start через {summary["obraz_v_salad_min"]} мин после создания' + (f' (образ Salad грузил, последний процент {pull["pct"]:g})' if pull['pct'] is not None else ''))
         t_start = clock()
         started = False
         for attempt in range(1 + START_RETRIES):          # /start на ещё не созданной группе отвечает 400 — повторяем, а не ждём молча у остановленной группы

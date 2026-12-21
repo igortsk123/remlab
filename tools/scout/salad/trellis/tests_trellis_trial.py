@@ -844,6 +844,52 @@ ok('группа так и не стала stopped за --create-wait-min → /s
 ok('по умолчанию ждём stopped 30 минут', T.CREATE_WAIT_MIN == 30 and T.START_RETRIES == 5 and T.START_RETRY_S == 30)
 
 
+class PullBR(SlowCreateBR):
+    """Группа `pending`, пока Salad грузит образ (до `slow_s`), потом stopped."""
+    def group_state(self, name):
+        self.state_calls += 1
+        return 200, ('pending' if self.stuck or self.cb[0] < self.slow_s else 'stopped'), {}
+
+
+class PullMG(StartCodesMG):
+    """GET группы отдаёт описание «Pulling N% complete»: N = pct(секунды теста); None — без процента."""
+    def __init__(self, cb, pct, **kw):
+        super().__init__([202], **kw)
+        self.cb, self.pct, self.reads = cb, pct, 0
+
+    def api(self, path, method='GET', body=None):
+        code, d = super().api(path, method, body)
+        if method == 'GET' and path.startswith('/trial-') and code == 200:
+            self.reads += 1
+            p = self.pct(self.cb[0])
+            d = {**d, 'current_state': {'status': 'pending', 'description': '' if p is None else f'Pulling {p}% complete'}}
+        return code, d
+
+
+def go_pull(suffix, slow_s, pct, stuck=False):
+    box = {}
+
+    def mkbr(c):
+        box['mg'].cb = c
+        return PullBR(c, slow_s=slow_s, stuck=stuck)
+    box['mg'] = PullMG(None, pct)
+    rc, br, naps, s = go2(d, box['mg'], mkbr, suffix=suffix)
+    return rc, box['mg'], br, s
+
+
+rc, mg, br, s = go_pull('p1', 75 * 60, lambda t: min(99, int(t / 60)))
+ok('Salad грузит образ 75 мин (pending, процент растёт) → не гасим на 30-й мин, ждём stopped, /start и прогон до конца; минуты загрузки — в итог',
+   rc == 0 and s['stopped_by'] == 'done' and mg.starts and 74.5 <= (s.get('obraz_v_salad_min') or 0) <= 75.5, str((rc, s and s['stopped_by'], s and s.get('obraz_v_salad_min'))))
+ok('процент читаем не чаще раза в минуту', 0 < mg.reads <= (75 - 30) + 5, mg.reads)
+rc, mg, br, s = go_pull('p2', 10 ** 9, lambda t: min(40, int(t / 60)), stuck=True)
+ok('процент застыл (40 %) → гасим через 20 мин без роста, stopped_by=create_timeout, процент — в итог', rc == 1 and s['stopped_by'] == 'create_timeout' and s.get('obraz_v_salad_pct') == 40
+   and br.stops == ['trial-trellis2-p2'] and not mg.starts, str((rc, s and s['stopped_by'], s and s.get('obraz_v_salad_pct'))))
+rc, mg, br, s = go_pull('p3', 10 ** 9, lambda t: int(t / 600), stuck=True)
+ok('процент растёт, но загрузка дольше 240 мин → гасим', rc == 1 and s['stopped_by'] == 'create_timeout' and not mg.starts and s.get('obraz_v_salad_pct') >= 23, str((rc, s and s.get('obraz_v_salad_pct'))))
+rc, mg, br, s = go_pull('p4', 10 ** 9, lambda t: None, stuck=True)
+ok('pending без процента загрузки → как раньше: гасим на 30-й мин', rc == 1 and s['stopped_by'] == 'create_timeout' and not mg.starts, str((rc, s and s['stopped_by'])))
+
+
 print('[5] текстурные модели: несколько товаров в одной группе, у каждого своя форма (T-20261119-06/5/2)')
 import base64  # noqa: E402
 cat = tempfile.mkdtemp(prefix='shp-')
