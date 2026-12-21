@@ -92,9 +92,9 @@ henv = hb['container']['environment_variables']
 ok('контроль: приёмник и очередь боевой группы НЕ попадают в пробную (ни URL, ни токен)', not any(k.startswith('MESH_SINK') for k in henv) and 'SINKSECRET' not in json.dumps(hb))
 ok('контроль: боевые ручки образца (STAGED, PIPELINE_VERSION) сохранены, GPU — только 4090, ресурсы образца', henv.get('STAGED') == '1' and henv.get('PIPELINE_VERSION') == 'v2'
    and hb['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and hb['container']['resources']['memory'] == 24576)
-ok('контроль: код воркера едет в command + env TRIAL_WORKER_Z и распаковывается обратно в тот же файл',
-   hb['container']['command'][:3] == ['python', '-u', '-c'] and __import__('zlib').decompress(__import__('base64').b64decode(henv['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
-_src = __import__('zlib').decompress(__import__('base64').b64decode(T.worker_command()[1])).decode()
+ok('контроль: код воркера едет в command + env TRIAL_WORKER_Z0…ZN и распаковывается обратно в тот же файл',
+   hb['container']['command'][:3] == ['python', '-u', '-c'] and T.worker_iz_env(henv) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+_src = T.worker_iz_env(T.worker_command()[1]).decode()
 try:                                # как на сервере: код идёт через `python -c`, `__file__` там нет (13.12: NameError через 2 с после запуска, 4 группы впустую)
     exec(compile(_src, '<string>', 'exec'), {'__name__': 'worker_kak_python_c'}); _oshibka = ''
 except Exception as _e:
@@ -103,7 +103,7 @@ ok('воркер грузится без __file__ (как python -c на сер�
 
 def _bandl(mv):                     # бандл «как на сервере»: без `__file__`; список весов mv едет только с кодом (совет 323)
     g = {'__name__': 'worker_kak_python_c'}
-    exec(compile(__import__('zlib').decompress(__import__('base64').b64decode(T.worker_command(mv=mv)[1])).decode(), '<string>', 'exec'), g)
+    exec(compile(T.worker_iz_env(T.worker_command(mv=mv)[1]).decode(), '<string>', 'exec'), g)
     return g
 
 
@@ -115,10 +115,10 @@ ok('mv под `python -c`: список весов приехал с кодом 
 ok('контроль: без mv список не едет (путь mv на таких группах не выбирается)', _g_bez['MV_CKPTS'] == ())
 _hbm = T.build_body('trial-pixal3d-mv-x', 'img', 'low', 'pixal3d', 'hf', 'n', {}, mv=True)
 _gm = {'__name__': 'worker_kak_python_c'}
-exec(compile(__import__('zlib').decompress(__import__('base64').b64decode(_hbm['container']['environment_variables']['TRIAL_WORKER_Z'])).decode(), '<string>', 'exec'), _gm)
+exec(compile(T.worker_iz_env(_hbm["container"]["environment_variables"]).decode(), '<string>', 'exec'), _gm)
 ok('тело группы mv (build_body mv=True) несёт код со списком весов', len(_gm['MV_CKPTS']) == 7 and _hbm['container']['environment_variables']['PIXAL3D_MV'] == '1')
 ok('TRELLIS.2: воркер едет через command (bash: pip-пин transformers с повторами → exec python3) без пересборки образа',
-   body['container']['command'][:2] == ['bash', '-c'] and 'transformers==4.56' in body['container']['command'][2] and 'exec python3 -u -c' in body['container']['command'][2] and __import__('zlib').decompress(__import__('base64').b64decode(env['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+   body['container']['command'][:2] == ['bash', '-c'] and 'transformers==4.56' in body['container']['command'][2] and 'exec python3 -u -c' in body['container']['command'][2] and T.worker_iz_env(env) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 pb = T.build_body('trial-pixal3d-x', 'ghcr.io/x/y@sha256:' + 'b' * 64, 'low', 'pixal3d', 'hf_SECRET', 'n', {'basic': {}})
 ok('Pixal3D: MODEL=pixal3d, воркер через command (python3), при старте пин huggingface_hub==0.35.3, пина transformers TRELLIS.2 НЕТ (образ с 4.57.3), карта 4090, диск 80 ГиБ',
    pb['container']['environment_variables']['MODEL'] == 'pixal3d' and pb['container']['command'][-1] is not None and 'huggingface_hub==0.35.3' in json.dumps(pb['container']['command']) and T.TRELLIS_PIP_PIN not in json.dumps(pb['container']['command'])

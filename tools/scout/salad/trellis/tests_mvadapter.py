@@ -517,7 +517,7 @@ b = T.build_body('trial-mvadapter-i2tex-x', 'ghcr.io/x/y:t', 'low', 'mvadapter-i
 e = b['container']['environment_variables']
 ok('тело группы: MODEL=mvadapter-i2tex, код воркера в command (python3 -u -c, без pip: версии закреплены в образе), приёмника на проде нет, окружение воркера доехало',
    e['MODEL'] == 'mvadapter-i2tex' and b['container']['command'][:2] == ['python3', '-u'] and not any(k.startswith('MESH_SINK') for k in e) and e['MVTEX_OFFLOAD'] == '0'
-   and __import__('zlib').decompress(__import__('base64').b64decode(e['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+   and T.worker_iz_env(e) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 ok('только 4090, образ тот же, веса открытые (закрытых весов проверять не надо)', b['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and b['container']['image'] == 'ghcr.io/x/y:t' and 'mvadapter-i2tex' not in T.HF_GATED)
 b2 = T.build_body('trial-trellis2-x', 'ghcr.io/x/y:t', 'low', 'trellis2', 'hf_SECRET', 'note', {'basic': {}}, extra_env={'MVTEX_OFFLOAD': '0'})
 ok('окружение воркера чужим моделям не передаётся', 'MVTEX_OFFLOAD' not in b2['container']['environment_variables'])

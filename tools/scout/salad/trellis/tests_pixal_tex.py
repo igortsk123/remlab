@@ -407,7 +407,7 @@ b = T.build_body('trial-pixal3d-tex-x', 'ghcr.io/x/y:t', 'low', 'pixal3d-tex', '
 e = b['container']['environment_variables']
 ok('тело группы: MODEL=pixal3d-tex, код воркера едет в command (как у pixal3d: обёртка bash с пином huggingface_hub, без pip-пина TRELLIS.2), приёмника нет',
    e['MODEL'] == 'pixal3d-tex' and (lambda c: c[:2] == ['bash', '-c'] and 'exec python3 -u -c' in c[2] and T.TRELLIS_PIP_PIN not in c[2])(b['container']['command']) and not any(k.startswith('MESH_SINK') for k in e)
-   and __import__('zlib').decompress(__import__('base64').b64decode(e['TRIAL_WORKER_Z'])) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
+   and T.worker_iz_env(e) == open(os.path.join(HERE, 'worker_trellis.py'), 'rb').read())
 ok('закрытые веса DINOv3 проверяются бесплатно до создания группы (как у pixal3d)', 'pixal3d-tex' in T.HF_GATED and T.HF_GATED['pixal3d-tex'] == T.HF_GATED['pixal3d'])
 ok('только 4090, образ тот же', b['container']['resources']['gpu_classes'] == [T.CARD['class_id']] and b['container']['image'] == 'ghcr.io/x/y:t')
 

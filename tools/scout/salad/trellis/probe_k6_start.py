@@ -9,7 +9,7 @@
   python3 probe_k6_start.py gen --out DIR [--image IMG] [--storage-gib N]   # команда и окружение в DIR (env.json, probe.env, komanda.json), размеры переменных
   python3 probe_k6_start.py run --out DIR [--timeout 900] [--kontrol]        # контейнер по файлам gen через API Docker; печать вывода и кода выхода
 
-`run` идёт через API Docker (сокет), а не `docker run --env-file`: строку env-файла длиннее 64 КиБ docker не читает, а код воркера (TRIAL_WORKER_Z) длиннее.
+`run` идёт через API Docker (сокет), а не `docker run --env-file`: строку env-файла длиннее 64 КиБ docker не читает, а части кода воркера (TRIAL_WORKER_Z0…, по 100 000) длиннее.
 `--kontrol` — вторая проба «что дальше»: код воркера не переменной, а файлом `/probe/worker_trellis.py`; подготовка (pip) и запуск — те же.
 
 Предел Linux: одна строка окружения «ИМЯ=значение» не длиннее MAX_ARG_STRLEN (128 КиБ) — иначе ни одна программа в контейнере не запускается (execve → E2BIG).
@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import http.client
 import json
 import os
@@ -26,7 +25,6 @@ import socket
 import sys
 import time
 import urllib.request
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
@@ -115,9 +113,9 @@ def gen(out: str, image: str | None = None, storage_gib: float | None = None, sa
            'env_dlinnye': dlinnye, 'razmery': rz}
     with open(os.path.join(out, 'komanda.json'), 'w', encoding='utf-8') as f:
         json.dump(kom, f, ensure_ascii=False, indent=1)
-    if 'TRIAL_WORKER_Z' in env:                       # для --kontrol: тот же код воркера файлом
+    if T.KD.EP.est(env, T.WORKER_Z):                  # для --kontrol: тот же код воркера файлом (склейка частей — как на машине)
         with open(os.path.join(out, 'worker_trellis.py'), 'wb') as f:
-            f.write(zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z'])))
+            f.write(T.worker_iz_env(env))
     say('ключи драйвера (как у конвейера 6):', ' '.join(argv[2:]))
     say('образ:', c['image'])
     say('команда группы:', json.dumps([x if len(x) < 300 else x[:120] + f'… ({len(x)} симв.)' for x in (c.get('command') or [])], ensure_ascii=False))
@@ -174,7 +172,8 @@ def zayavka(kom: dict, env: dict, out: str, kontrol: bool = False) -> dict:
     binds = []
     if kontrol:
         cmd[-1] = KONTROL_KOD
-        env.pop('TRIAL_WORKER_Z', None)
+        for k in T.KD.EP.klyuchi(env, T.WORKER_Z):
+            env.pop(k)
         binds = [os.path.abspath(os.path.join(out, 'worker_trellis.py')) + ':/probe/worker_trellis.py:ro']
     host = {'Binds': binds}
     shm = (kom.get('resources') or {}).get('shm_size')

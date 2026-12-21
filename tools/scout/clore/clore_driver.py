@@ -34,7 +34,6 @@
 """
 from __future__ import annotations
 
-import base64
 import contextlib
 import fcntl
 import glob
@@ -49,7 +48,6 @@ import subprocess
 import sys
 import threading
 import time
-import zlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -60,6 +58,7 @@ for _p in (HERE, SALAD, os.path.join(SALAD, 'trellis')):
         sys.path.append(_p)
 import clore_api as CA  # noqa: E402
 from clore_api import vhod_mbit  # noqa: E402
+import env_predel as EP  # noqa: E402 — код воркера частями из тела Salad и сторож размера переменных (Z99 к6)
 
 PORTY = {'22': 'tcp'}                                  # воркер ходит только через ssh-туннель, порт 8000 наружу не открываем
 KLYUCH_SSH = '~/.ssh/clore_ed25519'
@@ -91,7 +90,7 @@ PULS_S = 30.0
 PULS_PROTUH_S = 600.0
 PROSTOJ_ZAPAS_S = 600.0                                 # простой до снятия, если настройки не читаются; боевое число — rules/clore.json
 ENV_MAX_N, ENV_MAX_ODNA, ENV_MAX_VSEGO = 30, 1536, 12288      # пределы env в create_order (docs.clore.ai)
-NE_NUZHNY = ('TRIAL_WORKER_Z', 'NVIDIA_DRIVER_CAPABILITIES', 'DEPLOYMENT_EPOCH')      # из env тела Salad: код едет файлом, остальное — служебное Salad
+NE_NUZHNY = ('TRIAL_WORKER_Z', 'NVIDIA_DRIVER_CAPABILITIES', 'DEPLOYMENT_EPOCH')      # из env тела Salad (по началу имени: и части TRIAL_WORKER_Z0…, ZN): код едет файлом, остальное — служебное Salad
 
 
 class CloreOtkaz(Exception):
@@ -444,12 +443,16 @@ def paket(telo_salad: dict) -> tuple[bytes, str, str]:
     komanda = c.get('command') or []
     if 'KIT_WORKER_Z' in env and komanda[1:-1] == ['-u', '-c']:      # общий набор (`kit_worker.bundle`): код — в env, команда — загрузчик его же
         src, pre, python = komanda[-1].encode(), '', komanda[0]
-    elif 'TRIAL_WORKER_Z' in env:
-        src = zlib.decompress(base64.b64decode(env['TRIAL_WORKER_Z']))
+    elif EP.est(env, 'TRIAL_WORKER_Z'):
+        src = EP.skleit(env, 'TRIAL_WORKER_Z')
         pre, python = razobrat_komandu(komanda)
     else:
-        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z / KIT_WORKER_Z)')
-    env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in env.items() if k not in NE_NUZHNY)
+        raise CloreOtkaz('в теле нет кода воркера (TRIAL_WORKER_Z0…/ZN или KIT_WORKER_Z)')
+    v_ssh = {k: v for k, v in env.items() if not k.startswith(NE_NUZHNY)}
+    bad = EP.otkaz_env(v_ssh)                                         # env.sh экспортирует их на машине: длинная — и воркер не стартует (E2BIG); отказ ДО заказа
+    if bad:
+        raise CloreOtkaz(bad)
+    env_sh = ''.join(f'export {k}={shlex.quote(str(v))}\n' for k, v in v_ssh.items())
     start_sh = ('cd /opt/w || exit 1\n' + OKRUZHENIE_OBRAZA + '. ./env.sh\nmkdir -p "${HF_HOME:-/data/hf}" "${OUT_DIR:-/data/out}"\n' + SVOY_VENV
                 + (pre + '\n' if pre else '') + f'exec {python} -u /opt/w/worker.py\n')
     return src, env_sh, start_sh

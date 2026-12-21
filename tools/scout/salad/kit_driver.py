@@ -34,6 +34,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable
 
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import env_predel as EP  # noqa: E402 — код воркера частями и сторож размера переменных тела (Z99 к6: 135 576 байт одной переменной → E2BIG, Exited:255)
+
 UA = 'remlab-mesh/1.0'                  # без User-Agent API Salad и Cloudflare отвечают 403 (урок 748)
 MAX_IMAGE_GIB = 35.0                    # сжатый размер образа: предел Salad 35 ГБ (https://docs.salad.com/container-engine/explanation/infrastructure-platform/container-registries, «может измениться») и канон ADR-0137 «веса вшиты, лимит 35»; 30 был строже канона без основания (21.11, решение директора). Медленную докачку большого образа ловит PullGuard (норма от размера)
 DIGEST_RE = re.compile(r'^[A-Za-z0-9._\-/:]+@sha256:[0-9a-f]{64}$')
@@ -674,6 +678,11 @@ def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=tim
             if bad:
                 say_fn(f'Salad: группу {name} не создаю — {bad}')
                 return CEILING_REFUSED, {'ceiling_refused': True, 'detail': bad}, 0
+    if is_create:                                             # Z99 к6 (21.12): переменная ≥ 120 000 байт — контейнер не запустит ни одной программы (E2BIG → Exited:255); и Salad, и Clore (CloreMG) — до денег
+        bad = EP.otkaz_tela(body)
+        if bad:
+            say_fn(f'группу {name} не создаю — {bad}')
+            return CEILING_REFUSED, {'ceiling_refused': True, 'env_predel': True, 'detail': bad}, 0
     if not (method == 'GET' or is_create or path.endswith(('/start', '/stop'))):                 # T-20261212-17 п.4: повтор только GET и /start|/stop; создание — с поиском по имени (выше);
         c0, r0 = _api_call(MG, path, method, body)                                               # прочий POST (задание) — один вызов, повтор вслепую = двойная генерация; задание шлёт `post_job`
         return c0, r0, 0
@@ -1350,7 +1359,7 @@ def safe_print(body: dict, z_keys: tuple = ()) -> None:
     b['container'].pop('registry_authentication', None)
     env = b['container'].get('environment_variables', {})
     for k in list(env):
-        if k in z_keys or k.endswith('_Z'):
+        if k in z_keys or EP.eto_kod(k):
             env[k] = f'<код воркера, {len(env[k])} знаков>'
         elif any(s in k for s in ('TOKEN', 'KEY', 'SECRET', 'PASS')):
             env[k] = '<скрыто>'

@@ -35,6 +35,9 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.append(HERE)
+import env_predel as EP  # noqa: E402 — сторож размера переменных тела (Z99 к6): создание группы с переменной ≥ 120 000 байт не уходит
 NET_POPYTOK = 11   # попыток на запрос при сетевой ошибке (не HTTP-ответе)
 NET_PAUZA_S = 30
 API ='https://api.salad.com/api/public/organizations/prodstore/projects/dmodel/containers'
@@ -76,7 +79,9 @@ def zapros_ne_ushel(e: BaseException) -> bool:
 
 
 def api(path: str, method: str = 'GET', body: dict | None = None) -> tuple[int, dict]:
-    data = json.dumps(body).encode() if body is not None else (b'' if method == 'POST' else None)
+    if method == 'POST' and path == '' and EP.otkaz_tela(body):        # создание группы мимо kit_driver.api_retry (recreate_group, queue_setup) — тот же сторож, запрос не уходит
+        return 400, {'detail': EP.otkaz_tela(body), 'env_predel': True}
+    data =json.dumps(body).encode() if body is not None else (b'' if method == 'POST' else None)
     req = urllib.request.Request(f'{API}{path}', data=data, method=method,
                                  headers={'Salad-Api-Key': os.environ['SALAD_API_KEY'],
                                           'User-Agent': 'remlab-mesh/1.0',
