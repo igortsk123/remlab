@@ -255,5 +255,15 @@ ok('ODIN_FAJL — только у flux', df.count('ODIN_FAJL=') == 1)
 ok('код узлов после весов (Р4)', df.index('ComfyUI-3DPrintNodes/archive') > df.rindex('hf_hub_download'))
 ok('в образе нет докачки на ноде (PIXTEX_K6_FETCH)', 'PIXTEX_K6_FETCH' not in df)
 
+print('[9] шаг размера каждой сборки build-*-trial.yml читает предел из рецепта и получает число (сборка 50861918132: KeyError max_compressed_gib после публикации)')
+import glob  # noqa: E402
+import subprocess  # noqa: E402
+KOREN = os.path.dirname(os.path.dirname(SCOUT))
+predel = json.load(open(os.path.join(SCOUT, 'rules', 'salad-image-recipe.json'), encoding='utf-8'))['predely']['max_compressed_gib']
+for wf in sorted(glob.glob(os.path.join(KOREN, '.github', 'workflows', 'build-*-trial.yml'))):
+    for kod in re.findall(r'LIM=\$\(python3 -c "([^"]+)"\)', open(wf, encoding='utf-8').read()):
+        r = subprocess.run([sys.executable, '-c', kod], cwd=KOREN, capture_output=True, text=True, timeout=30)
+        ok(f'{os.path.basename(wf)}: LIM = предел рецепта {predel}', r.returncode == 0 and r.stdout.strip() == str(predel), (r.stdout.strip(), r.stderr.strip()[-200:]))
+
 print('ИТОГ:', 'ошибок 0' if not bad else f'ОШИБОК {bad}')
 sys.exit(1 if bad else 0)
