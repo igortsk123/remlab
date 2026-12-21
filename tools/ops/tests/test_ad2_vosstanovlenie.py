@@ -27,7 +27,7 @@ NOW = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def okr(tmp_path, monkeypatch):
     for k, f in (('AD2_RESHENIYA', 'resheniya.jsonl'), ('AD2_REZHIMY', 'rezhimy.json'), ('AD2_SBOI', 'sboi.jsonl'),
-                 ('AD2_REZERV', 'rezerv'), ('AD2_STROKI', 'stroki.jsonl')):
+                 ('AD2_REZERV', 'rezerv'), ('AD2_STROKI', 'stroki.jsonl'), ('AD2_SCHETCHIKI', 'schetchiki.jsonl')):
         monkeypatch.setenv(k, str(tmp_path / f))
     db, dom = mir_svodki(tmp_path)
     return db, tmp_path
@@ -88,7 +88,7 @@ def test_stroki_v_korotkoj_svodke_pered_voprosami():
 
 
 def test_obhod_sh_shag_upal_vypusk_vyshel(okr):
-    """ad2-obhod.sh на копии папки AD2: srez — подставной (готовый срез), progress.py падает → выпуск есть, в нём ❗ о шаге."""
+    """ad2-obhod.sh на копии папки AD2: srez — подставной (готовый срез), progress.py падает → выпуск есть; ❗ о шаге — директору (stderr, JSON, журнал), не владельцу."""
     db, tmp = okr
     with s.tx(db) as c:
         c.execute("UPDATE project SET mode='active',session='dir-A',epoch=epoch+1")
@@ -106,6 +106,9 @@ def test_obhod_sh_shag_upal_vypusk_vyshel(okr):
     assert r.returncode == 0, r.stderr[-800:]
     out = json.loads(r.stdout.strip().splitlines()[-1])
     tekst = open(out['fayl'], encoding='utf-8').read()
-    assert 'шаг «progress» упал (код 3)' in tekst.replace('\\', '')
+    assert 'шаг «progress» упал' not in tekst.replace('\\', '') and 'AD2' not in tekst
+    assert 'ДИРЕКТОРУ (AD2): ❗ AD2: шаг «progress» упал (код 3)' in r.stderr
+    assert any('шаг «progress» упал (код 3)' in x for x in out['direktoru'])
+    assert 'шаг «progress» упал (код 3)' in open(tmp / 'schetchiki.jsonl', encoding='utf-8').read()
     assert json.load(open(papka / 'ad2-5' / 'zavisshie.json', encoding='utf-8'))['rezhim'] == 'ten'
     assert json.load(open(papka / 'ad2-5' / 'vosstanovlenie.json', encoding='utf-8'))['celaya'] is True

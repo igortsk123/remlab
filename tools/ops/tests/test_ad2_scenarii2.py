@@ -39,7 +39,7 @@ def test_e05_e07_e10(tmp_path):
     db = baza(tmp_path)
     r5 = s2.e05(kopiya(tmp_path, db, 'e05'), tmp_path / 'e05', tmp_path / 'vhod')
     assert r5['prohod'], r5
-    assert r5['prinyato_korotkaya_i_plan'] == dict(utro=[(0, 3)] * 2, sto=[(0, 3)] * 2, posle=[(3, 3)] * 2) and r5['baza_ta_zhe']
+    assert r5['prinyato_korotkaya_i_plan'] == dict(utro=(0, 3), sto=(0, 3), posle=(3, 3)) and r5['baza_ta_zhe']
     assert s2.e05(kopiya(tmp_path, db, 'e05b'), tmp_path / 'e05b')['prohod'] is None                  # без среза дозапись не проверена — не pass
     r7 = s2.e07(kopiya(tmp_path, db, 'e07'), tmp_path / 'e07')
     assert r7['prohod'] and r7['posle']['srednij'] == 55.0, r7
@@ -55,7 +55,7 @@ def test_e07_ne_schitaet_soobshchyonnoe(tmp_path, monkeypatch):
     nast = sv.plan_dnya
     monkeypatch.setattr(sv, 'plan_dnya', lambda c, now, zz: (lambda p: dict(p, prinyato=p['prinyato'] + p['bez_proverki']))(nast(c, now, zz)))
     r = s2.e05(kopiya(tmp_path, baza(tmp_path), 'k'), tmp_path / 'k5', tmp_path / 'vhod')
-    assert r['prohod'] is False and r['prinyato_korotkaya_i_plan']['sto'][0] == (3, 3)
+    assert r['prohod'] is False and r['prinyato_korotkaya_i_plan']['sto'] == (3, 3)
 
 
 IZV = {'Z1': (5, 92), 'Z2': (50, 95), 'Z3': (20, 78), 'Z48': (95, 15)}
