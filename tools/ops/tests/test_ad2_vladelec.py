@@ -130,8 +130,8 @@ def сценарий(c):
         lambda: v.zapisat(c, m[3799], 'namerenie', 'salad', osnovanie=о),
         lambda: v.zapisat(c, m[3801], 'popolnenie', 'salad', summa=1000, valyuta='USD', osnovanie=о),
         lambda: v.zapisat(c, m[3801], 'razreshenie', 'salad', summa=300, valyuta='USD', cel='dozakraska-18', osnovanie=о),   # старое разрешение
-        lambda: v.zapisat(c, m[3804], 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie=о),
-        lambda: v.zapisat(c, m[3805], 'otmena', 'salad', cel='dozakraska-18', osnovanie=о),
+        lambda: v.zapisat(c, m[3804], 'otmena', 'salad', cel='dozakraska-18', osnovanie=о),
+        lambda: v.zapisat(c, m[3805], 'razreshenie', 'salad', summa=1000, valyuta='USD', cel='k6', osnovanie=о),
         lambda: v.zapisat(c, m[4019], 'otmena', 'clore', cel='popolnenie', osnovanie=о),
         lambda: v.zapisat(c, m[4019], 'otmena', 'clore', cel='vopros-163', osnovanie=о),
         lambda: v.zapisat(c, drugoj, 'namerenie', 'hetzner', osnovanie=о),
