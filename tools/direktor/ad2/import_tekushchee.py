@@ -51,10 +51,21 @@ def otpechatok(ev: dict) -> str:
     """Отпечаток СОДЕРЖАНИЯ сообщения журнала (аудит 17, Astra В1; аудит-3 К4): есть `sha` — хеш полного текста (его пишет патч журнала с 21.12) и длина;
     нет (строки до патча) — хеш ВСЕХ полей строки, кроме времени сообщения (вид, начало, длина, автор, чат, если они есть), а не «вид и 80 символов»: совпали все — повтор доставки,
     иначе правка. Полного текста в такой строке нет (только 80 символов) — правка за 80-м символом при том же времени в старой строке невидима; новые строки её видят по `sha`.
-    Совпали отпечатки — то же сообщение, нет — правка."""
+    Совпали отпечатки — то же сообщение, нет — правка.
+    Аудит-4 К4: есть ПОЛНЫЙ текст редакции (поле `tekst`/`polnyj_tekst`) — отпечаток = хеш полного текста и его длина (а не первых 80 знаков); есть `sha` — хеш и длина (оба);
+    нет ни того ни другого, а текст обрезан (начало 80 знаков или длина больше начала) — содержание за 80-м знаком НЕ видно: отпечаток с префиксом «u» (неполный), и повтор такой строки
+    дозапись не считает безобидным повтором, а несёт в очередь ручной проверки (`ad2.proverit`, код `nepolnyj_otpechatok`): правку той же длины после 80-го знака от повтора не отличить."""
+    polnyj = next((ev[k] for k in ('tekst', 'polnyj_tekst') if isinstance(ev.get(k), str)), None)
+    if polnyj is not None:
+        return sha(encode(['f', ev.get('tip'), sha(polnyj), len(polnyj)]))
     if ev.get('sha'):
         return sha(encode(['p', ev.get('tip'), ev['sha'], ev.get('dlina')]))
-    return sha(encode(['s', {k: val for k, val in ev.items() if k != 'ts'}]))              # время сообщения при повторной доставке то же, но в отпечаток не входит: оно не содержание
+    fp = sha(encode(['s', {k: val for k, val in ev.items() if k != 'ts'}]))              # время сообщения при повторной доставке то же, но в отпечаток не входит: оно не содержание
+    nach = ev.get('nachalo') or ''
+    return ('u' + fp) if len(nach) >= NACHALO_MAKS or (isinstance(ev.get('dlina'), int) and ev['dlina'] > len(nach)) else fp
+
+
+NACHALO_MAKS = 80      # журнал владельца хранит начало сообщения не длиннее этого
 
 
 def redakciya(est: dict, key: tuple, fp: str):
@@ -67,7 +78,7 @@ def redakciya(est: dict, key: tuple, fp: str):
     if e['last'] is None:
         return e['rev'] + 1, 'bez_prezhnego'
     if fp == e['last']:
-        return None, 'povtor'
+        return None, ('nepolnyj_povtor' if fp.startswith('u') else 'povtor')      # неполный отпечаток: повтор или правка за 80-м знаком — неизвестно (аудит-4 К4)
     if fp in e['vse']:
         return None, 'staraya'
     return e['rev'] + 1, 'redakciya'
@@ -170,6 +181,8 @@ def import_folder(path, vhod):
                 rev, kod = redakciya(est, (k[0], str(ev['chat']), str(k[1])), otpechatok(ev))   # правка и повтор — как у дозаписи (Astra В4)
                 if kod != 'novoe':
                     redakcii[kod] += 1
+                if kod == 'nepolnyj_povtor':                           # то же начало и та же длина, а полного текста нет — в очередь ручной проверки (аудит-4 К4)
+                    audit(c, 'ad2.proverit', ref, 'import', kod='nepolnyj_otpechatok', bot=k[0], chat=str(ev['chat']), mid=str(k[1]))
                 if rev is None:
                     continue
                 mid = receive(c, 'legacy', batch + ':' + ref, k[0], str(ev['chat']), str(k[1]), rev, ev['tip'], ref, ev['ts'])

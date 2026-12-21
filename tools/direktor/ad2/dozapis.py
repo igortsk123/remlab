@@ -185,6 +185,10 @@ def dozapis(db, vhod, tolko_zhurnaly=False):
                     if kod == 'povtor':
                         stats['msg_povtor' + suf] += 1
                         continue
+                    if kod == 'nepolnyj_povtor':                       # аудит-4 К4: повтор строки с обрезанным текстом — повтор это или правка за 80-м знаком, неизвестно
+                        stats['msg_nepolnyj_otpechatok' + suf] += 1
+                        s.audit(c, 'ad2.proverit', ref, 'dozapis', kod='nepolnyj_otpechatok', bot=bot, chat=key[1], mid=mid)
+                        continue
                     if kod == 'staraya':                               # старая редакция после новой: последней не становится, но и молча не теряется
                         stats['msg_staraya_redakciya' + suf] += 1
                         s.audit(c, 'ad2.proverit', ref, 'dozapis', kod='staraya_redakciya', bot=bot, chat=key[1], mid=mid)

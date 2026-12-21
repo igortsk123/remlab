@@ -33,7 +33,8 @@ PLATNYE = ('salad', 'clore', 'vercel')
 SVEZHEST_KONTROLYA = timedelta(minutes=90)
 MIKRO_V_CENT = 10_000
 KIND_PLAT = 'ad2.plat'
-OPERACII_ZANYATY = ('queued', 'inflight', 'unknown', 'confirmed')     # машина занята до r11.stopped, в том числе после квитанции «confirmed» (Astra Н3)
+KODY_PROVERKI = ('staraya_redakciya', 'nepolnyj_otpechatok')          # записи `ad2.proverit`, которые стоят в очереди ручной проверки до `vozvrat` директора (аудит-4 К4)
+OPERACII_ZANYATY =('queued', 'inflight', 'unknown', 'confirmed')     # машина занята до r11.stopped, в том числе после квитанции «confirmed» (Astra Н3)
 
 
 def stroki_zhurnalov(c):
@@ -80,20 +81,29 @@ def neposmotrennye(c):
     for k, r in v.pometki_reshenij(c).items():                        # «не деньги» — только с отпечатком, равным текущему отпечатку редакции (аудит-3 К1)
         pomecheno.setdefault(k, set()).add(r)
     stroki = stroki_zhurnalov(c)
+    fragmenty = {}                                                    # слово → начала присланных к нему расшифровок (голос): «закину 10 долл.» в голосовом тоже «похоже на деньги»
+    for msg, raw in c.execute("""SELECT a.msg,l.raw FROM attachments a JOIN legacy l ON l.source=substr(a.ref,1,instr(a.ref,'/')-1)
+                                 AND l.line=CAST(substr(a.ref,instr(a.ref,'/')+1) AS INTEGER) WHERE a.kind='transcript_fragment'"""):
+        try:
+            fragmenty.setdefault(msg, []).append(json.loads(raw).get('nachalo') or '')
+        except ValueError:
+            pass
     out = []
-    for i, bot, chat, mid, rev, ref, rec in c.execute("SELECT id,bot,chat,mid,rev,body_ref,received FROM inbox" + (' WHERE rowid>?' if gr else '') + ' ORDER BY rowid',
-                                                      (gr[0],) if gr else ()):
+    for rid, i, bot, chat, mid, rev, ref, rec in c.execute("SELECT rowid,id,bot,chat,mid,rev,body_ref,received FROM inbox ORDER BY rowid"):
         if max(pomecheno.get((bot, chat, mid), (0,))) >= rev:                      # пометка новой редакции покрывает старые, не наоборот
             continue
         import import_tekushchee as imp
         ev = stroki.get((ref.split('/')[0], imp.stroka_ref(ref))) or {}
         txt = ev.get('nachalo') or ''
+        pohozhe = bool(v.DENGI.search(txt + ' ' + ' '.join(fragmenty.get(i, ()))))
+        if gr and rid <= gr[0] and not pohozhe:                                    # аудит-4 К1: архив снимает ТОЛЬКО слова, не похожие на деньги; «похожие» до границы остаются в очереди
+            continue                                                               # до явного razobrat (с отпечатком) или zapisat — как слова после границы
         out.append(dict(vid='slovo', id=i, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, nachalo=txt, otpechatok=otpechatok_slova(c, ref, stroki, i),
-                        podskazka=bool(v.DENGI.search(txt)), provajder=_provajder_slova(txt)))
+                        podskazka=pohozhe, provajder=_provajder_slova(txt)))
     razobrany = {sub for (sub,) in c.execute('SELECT subject FROM history WHERE kind=?', (v.KIND_VOZVRAT_RESHENIE,))}
     for seq, sub, raw in c.execute("SELECT seq,subject,details FROM history WHERE kind='ad2.proverit' ORDER BY seq"):
         d = json.loads(raw)
-        if d.get('kod') == 'staraya_redakciya' and sub not in razobrany and not (gr and seq < gr[1]):
+        if d.get('kod') in KODY_PROVERKI and sub not in razobrany and not (gr and seq < gr[1]):
             out.append(dict(vid='vozvrat', id=sub, bot=d['bot'], chat=d['chat'], mid=int(d['mid']), rev=0, received='', nachalo='', otpechatok='', podskazka=False, provajder=None))
     return out
 
@@ -212,8 +222,10 @@ def kontrol_prichiny(c, na=None, dlya_peredachi=False):
     return why
 
 
-def mozhno(c, provajder, cel, summa, valyuta, *, na=None, mashin=1, isklyuchit_op=None):
-    """ОДНА проверка «можно ли» (см. шапку). summa — центы. Сомнение — стоп с причиной."""
+def mozhno(c, provajder, cel, summa, valyuta, *, na=None, mashin=1, isklyuchit_op=None, vneshnie=0):
+    """ОДНА проверка «можно ли» (см. шапку). summa — центы. vneshnie — машины провайдера ВНЕ этой базы (сверенный внешний парк, `external` комплекта): общий предел
+    машин считается по внешним и внутренним ВМЕСТЕ (аудит-4 п.6). Сомнение — стоп с причиной."""
+    s.check(type(vneshnie) is int and vneshnie >= 0, 'внешний парк: целое неотрицательное число машин')
     r = v.razresheno(c, provajder, cel, summa, valyuta, na)
     why = r['prichiny']
     pot, zar, neizv = raskhod(c, provajder, cel, isklyuchit_op, valyuta)
@@ -230,9 +242,9 @@ def mozhno(c, provajder, cel, summa, valyuta, *, na=None, mashin=1, isklyuchit_o
         if r.get('mashin') is not None and zan + mashin > r['mashin']:
             why.append(f'машин по «{cel}»: занято {zan} + запрошено {mashin} больше разрешённых {r["mashin"]}')
         if provajder in PREDEL_MASHIN:
-            vsego = mashin_vsego(c, provajder, isklyuchit_op)
-            if vsego + mashin > PREDEL_MASHIN[provajder]:
-                why.append(f'общий предел {PREDEL_MASHIN[provajder]} машин {provajder}: занято {vsego} + запрос {mashin} — больше (считаются машины, не операции)')
+            vnutri = mashin_vsego(c, provajder, isklyuchit_op)
+            if vneshnie + vnutri + mashin > PREDEL_MASHIN[provajder]:
+                why.append(f'общий предел {PREDEL_MASHIN[provajder]} машин {provajder}: снаружи {vneshnie} + в базе {vnutri} + запрос {mashin} — больше (считаются машины, не операции)')
         if r.get('balans_pered_zapuskom'):
             o = p['ostatok']
             if not o:
@@ -262,6 +274,9 @@ def razobrat_platnoe(zapis):
 DEKLARACIYA = re.compile(r'^[ \t>*#-]*ПЛАТНОЕ[ \t]*:[ \t]*(\S+)[ \t]*$', re.M | re.I)
 
 
+PRIZNAKI_PLATNOGO = re.compile(r'аренд|машин|долл|\$|€|£|\b(?:usd|eur|gbp)\b|оплат|плат[иь]|заплат|платн|salad|салад|clore|клор|vercel|версел|gpu|гпу', re.I)   # слова платного действия (аудит-4 К3)
+
+
 def deklaraciya_v_tekste(tekst):
     """Объявление платного действия в тексте брифа — ОДНА строка «ПЛАТНОЕ: нет» или «ПЛАТНОЕ: провайдер:цель:центы:валюта[:машин]» (аудит-3 К3). → 'net' | кортеж | None (нет
     строки); больше одной строки — Conflict (какая из них правда, неизвестно)."""
@@ -287,9 +302,12 @@ def proverit_platnoe(c, platnoe, objavleno, *teksty):
     s.check(_norm(objavleno) == platnoe, f'объявленное в тексте платное действие {objavleno!r} не равно проверяемому {platnoe!r} — проверка относится к тому, что на самом деле выдаётся')
     t = ' '.join(str(x) for x in teksty).lower()
     nashli = [p for p, slova in v.SLOVA_PROVAJDEROV.items() if any(x in t for x in slova)]
+    priznaki = sorted({m.group(0).lower() for m in PRIZNAKI_PLATNOGO.finditer(DEKLARACIYA.sub('', ' '.join(str(x) for x in teksty)))})     # сама строка «ПЛАТНОЕ: …» признаком не считается
     if platnoe == BEZ_PLATNOGO:
         s.check(not nashli, f'в тексте упомянут платный провайдер ({", ".join(nashli)}), а платное действие не названо — указать (провайдер, цель, сумма, валюта)')
+        s.check(not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а объявлено «ПЛАТНОЕ: нет» — назвать провайдера, цель, сумму и валюту или убрать платное из текста')
         return None
+    s.check(nashli or not priznaki, f'в тексте признаки платного действия ({", ".join(priznaki)}), а провайдер не назван — платное без провайдера не проверяется')
     s.check(set(nashli) <= {platnoe[0]}, f'объявлен провайдер {platnoe[0]}, а в тексте названы {", ".join(nashli)} — одно действие, один провайдер')
     r = mozhno(c, platnoe[0], platnoe[1], platnoe[2], platnoe[3], mashin=platnoe[4])
     s.check(r['ok'], 'платное действие не разрешено: ' + '; '.join(r['prichiny']))
@@ -343,11 +361,12 @@ def metka_stenda(c):
     """Метка стенда ЭТОЙ базы (аудит-3 К5): запись ad2.stend с id экземпляра базы (project.instance), с записанным режимом базы (`rezhim`) и с ПУТЁМ файла, на котором метка
     поставлена (`put`). Чужая метка, метка без режима и метка, чей путь не равен текущему (действующую базу с меткой перенесли или скопировали в другое место), стендом
     не считаются: стенд — это база, которую пометил стенд там, где она лежит."""
-    inst = c.execute('SELECT instance FROM project').fetchone()[0]
+    inst, rezhim = c.execute('SELECT instance,mode FROM project').fetchone()
     put = put_bazy(c)
     for (raw,) in c.execute('SELECT details FROM history WHERE kind=?', (KIND_STEND,)):
         d = json.loads(raw)
-        if d.get('instance') == inst and d.get('rezhim') and d.get('put') == put:
+        # аудит-4 К5: записанный режим базы должен РАВНЯТЬСЯ действующему project.mode (метку поставили на базе в этом режиме; база переведена дальше — метка не действует)
+        if d.get('instance') == inst and d.get('rezhim') and d['rezhim'] == rezhim and d.get('put') == put:
             return True
     return False
 
@@ -383,7 +402,7 @@ def valyuta_operacii(c, permit):
     return pool['currency']
 
 
-def vhod_order(c, item, permit, provider, cel, upper, mashin=1):
+def vhod_order(c, item, permit, provider, cel, upper, mashin=1, external=None):
     """Вызывается из resources.order до создания операции. Платная операция без проверки не создаётся. → dict для записи `ad2.plat` | None (стенд / повтор)."""
     if _stend(c):
         return None
@@ -394,7 +413,7 @@ def vhod_order(c, item, permit, provider, cel, upper, mashin=1):
     s.check(upper is not None and type(upper) is int and upper >= 0, 'платная операция без верхней границы расхода не создаётся')
     s.check(type(mashin) is int and mashin >= 1, 'платное: число машин — целое от 1')
     valyuta = valyuta_operacii(c, permit)
-    r = mozhno(c, provider, cel, _centy(upper), valyuta, mashin=mashin)
+    r = mozhno(c, provider, cel, _centy(upper), valyuta, mashin=mashin, vneshnie=external if type(external) is int and external >= 0 else 0)
     s.check(r['ok'], 'платное не разрешено: ' + '; '.join(r['prichiny']))
     return dict(provajder=provider, cel=cel, upper=upper, summa=_centy(upper), valyuta=valyuta, mashin=mashin, istochnik=r['istochnik'])      # число машин и валюта — в событии
 
@@ -404,8 +423,8 @@ def posle_order(c, t, op, vh):
         s.audit(c, KIND_PLAT, op, t[2], **vh)
 
 
-def vhod_claim(c, op):
-    """Вызывается из resources.claim до взятия в работу: проверка повторяется В МОМЕНТ взятия (слова владельца и журналы могли измениться)."""
+def vhod_claim(c, op, external=None):
+    """Вызывается из resources.claim до взятия в работу: проверка повторяется В МОМЕНТ взятия (слова владельца и журналы могли измениться; внешний парк — тот же `external`)."""
     if _stend(c):
         return
     row = c.execute('SELECT target FROM operations WHERE id=?', (op,)).fetchone()
@@ -414,7 +433,8 @@ def vhod_claim(c, op):
         e = c.execute('SELECT details FROM history WHERE kind=? AND subject=?', (KIND_PLAT, op)).fetchone()
         s.check(e, 'платная операция создана мимо проверки «можно ли» — не берётся')
         d = json.loads(e[0])
-        r = mozhno(c, d['provajder'], d['cel'], d['summa'], d.get('valyuta', 'USD'), mashin=d.get('mashin', 1), isklyuchit_op=op)    # те же валюта и число машин, что при заказе
+        r = mozhno(c, d['provajder'], d['cel'], d['summa'], d.get('valyuta', 'USD'), mashin=d.get('mashin', 1), isklyuchit_op=op,
+                   vneshnie=external if type(external) is int and external >= 0 else 0)    # те же валюта и число машин, что при заказе
         s.check(r['ok'], 'платное не разрешено сейчас: ' + '; '.join(r['prichiny']))
 
 
@@ -514,8 +534,9 @@ if __name__ == '__main__':
     a.add_argument('--valyuta', default='USD')
     a.add_argument('--na')
     a.add_argument('--mashin', type=int, default=1, help='сколько машин запрашивается (по умолчанию одна)')
+    a.add_argument('--vneshnie', type=int, default=0, help='сколько машин провайдера уже занято вне базы (сверенный внешний парк); предел машин — внешние + внутренние вместе')
     x = a.parse_args()
     with s.tx(x.db, True) as c:
-        r = mozhno(c, x.provajder, x.cel, x.summa, x.valyuta, na=x.na, mashin=x.mashin)
+        r = mozhno(c, x.provajder, x.cel, x.summa, x.valyuta, na=x.na, mashin=x.mashin, vneshnie=x.vneshnie)
         print(tekst(r))
         sys.exit(0 if r['ok'] else 2)

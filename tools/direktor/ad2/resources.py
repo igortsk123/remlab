@@ -50,6 +50,8 @@ def balance(c,pool):
         s.check(all(cur==p['currency'] for cur,_ in bills),'currency mismatch')
         paid=sum(n for _,n in bills)
         booked+=paid
+        if status=='review':          # Z109 аудит-4: операция на ручной проверке (стоп по словам владельца/журналам) резерв пула НЕ держит — освобождается сразу при переводе в review
+            continue
         if not read(c,'final',op):
             if record['upper'] is None:
                 unknown+=1
@@ -60,8 +62,8 @@ def balance(c,pool):
 def capacity(c,external):
     # external excludes machines already matched to this queue.
     s.check(type(external) is int and external>=0,'need reconciled inventory')
-    return external+sum(1 for op,target,_,_ in active(c)
-                        if target=='salad' and not read(c,'stopped',op))
+    return external+sum(1 for op,target,status,_ in active(c)
+                        if target=='salad' and status!='review' and not read(c,'stopped',op))     # review машину не держит (не взята в работу)
 
 def order(c,t,job,version,permit,item,provider,upper,*,external=None,cel=None,mashin=1):
     s.auth(c,t)
@@ -71,7 +73,7 @@ def order(c,t,job,version,permit,item,provider,upper,*,external=None,cel=None,ma
     p=read(c,'pool',pool)
     s.check(upper is None or (type(upper) is int and upper>=0))
     import proverka                          # Z109: проверка «можно ли» (слова владельца, потолки, журналы) — до создания операции; стенд — метка ad2.stend
-    guard=proverka.vhod_order(c,item,permit,provider,cel,upper,mashin)
+    guard=proverka.vhod_order(c,item,permit,provider,cel,upper,mashin,external)
     intent=s.sha(s.encode(['r11',item,permit]))
     payload=s.encode([item,provider,pool,upper])
     previous=c.execute('SELECT id,status FROM operations WHERE intent=?',(intent,)).fetchone()
@@ -92,7 +94,7 @@ def order(c,t,job,version,permit,item,provider,upper,*,external=None,cel=None,ma
 
 def claim(c,t,op,*,external=None):
     import proverka                          # Z109: проверка повторяется в момент взятия в работу
-    proverka.vhod_claim(c,op)
+    proverka.vhod_claim(c,op,external)
     r=read(c,'reserve',op)
     s.check(r)
     p=read(c,'pool',r['pool'])

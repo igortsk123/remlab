@@ -424,7 +424,9 @@ def test_n2_komanda_zapisi_dengi_odnoj_tranzakciej(tmp_path):
 
     def cli(*arg):
         return subprocess.run([sys.executable, '-I', os.path.join(AD2, 'vladelec.py'), str(db), *arg, '--sessiya', sess], capture_output=True, text=True, cwd=AD2)
-    r = cli('zapisat', '--slovo', f'{COM}/{CHAT}/3805/1', '--tip', 'razreshenie', '--provajder', 'salad', '--summa', '1000', '--valyuta', 'USD', '--cel', 'k6',
+    with s.tx(db, True) as c:
+        otp5 = v.otpechatok_inbox(c, v.najti_slovo(c, f'{COM}/{CHAT}/3805/1'))
+    r = cli('zapisat', '--slovo', f'{COM}/{CHAT}/3805/1@{otp5}', '--tip', 'razreshenie', '--provajder', 'salad', '--summa', '1000', '--valyuta', 'USD', '--cel', 'k6',
             '--osnovanie', 'к6 до 10 долл.')
     assert r.returncode == 0 and r.stdout.startswith('событие:'), r.stdout + r.stderr
     with s.tx(db, True) as c:

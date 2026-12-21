@@ -42,7 +42,8 @@ KIND_RESHENIE = 'ad2.vladelec.reshenie'
 KIND_ARKHIV = 'ad2.arkhiv'                          # «архив до среза»: ОДНА запись на базу, граница очереди ручной проверки по порядку поступления (аудит-3 К1/К4)
 KIND_VOZVRAT_RESHENIE = 'ad2.vozvrat.reshenie'      # директор разобрал «возврат прежнего текста» (`ad2.proverit` staraya_redakciya)
 TIPY = ('namerenie', 'popolnenie', 'razreshenie', 'ogranichenie', 'otmena', 'podtverzhdenie')
-OTMENA_VSEGO = '*'                                  # cel отмены «всё по провайдеру»
+KLASS = {'razreshenie': 'reshenie', 'otmena': 'reshenie'}   # решение по новой редакции слова снимает «переписано» только у события того же класса (аудит-4 п.7)
+OTMENA_VSEGO = '*'                                # cel отмены «всё по провайдеру»
 SVEZHEST_BALANSA = timedelta(hours=24)              # подтверждение провайдера старше — остаток неизвестен
 OKNO_PROTIVORECHIYA = timedelta(seconds=60)         # противоположные слова разных ботов в пределах этого окна — ручная проверка
 USLOVIYA = {'limit_operacii': int, 'limit_obshchij': int, 'mashin': int, 'balans_pered_zapuskom': bool}
@@ -165,13 +166,14 @@ def sobytiya(c):
     """Все события в порядке слов владельца: [dict(+ klyuch, bot, chat, mid, rev, received, t, perepisano)]. perepisano — у слова есть более новая
     редакция, которую директор ещё не подтвердил (`podtverdit_redakciyu`). Подтверждение провайдера — со временем `na_moment`."""
     out = []
-    obrabotano = pometki_reshenij(c)                                  # (бот, чат, номер) → самая новая редакция с ДЕЙСТВУЮЩЕЙ пометкой «не деньги» (отпечаток сошёлся)
-    for (raw,) in c.execute("SELECT details FROM history h WHERE kind=?", (KIND,)):     # и редакции, по которым директор записал денежное событие (аудит-3 В: правка денежного слова снимается новым словом)
+    pometki = pometki_reshenij(c)                                     # (бот, чат, номер) → самая новая редакция с ДЕЙСТВУЮЩЕЙ пометкой «не деньги» (отпечаток сошёлся)
+    po_slovu = {}                                                     # (бот, чат, номер, класс) → самая новая редакция, по которой директор записал денежное решение ЭТОГО класса
+    for (raw,) in c.execute("SELECT details FROM history h WHERE kind=?", (KIND,)):
         d = json.loads(raw)
         b = c.execute('SELECT bot,chat,mid,rev FROM inbox WHERE id=?', (d.get('msg'),)).fetchone() if d.get('msg') else None
         if b:
-            kk = (b[0], b[1], str(b[2]))
-            obrabotano[kk] = max(obrabotano.get(kk, 0), b[3])
+            kk = (b[0], b[1], str(b[2]), KLASS.get(d['tip'], d['tip']))
+            po_slovu[kk] = max(po_slovu.get(kk, 0), b[3])
     for seq, k, raw, bot, chat, mid, rev, rec in c.execute(
             """SELECT h.seq,h.subject,h.details,i.bot,i.chat,i.mid,i.rev,i.received FROM history h LEFT JOIN inbox i ON i.id=json_extract(h.details,'$.msg')
                WHERE h.kind=? ORDER BY h.seq""", (KIND,)):
@@ -179,7 +181,10 @@ def sobytiya(c):
         if bot is None:
             bot, chat, mid, rev, rec, nov = ('direktor' if e['tip'] == 'ogranichenie' else 'provajder'), '-', 0, 1, e['na_moment'], False
         else:
-            nov = bool(_est_slovo(c, bot, chat, mid, max(rev, obrabotano.get((bot, chat, str(mid)), 0))))   # есть редакция новее, которой директор не занимался
+            # аудит-4 п.7: признак «переписано» снимает только пометка «не деньги» по новой редакции ИЛИ решение по новой редакции того же класса (разрешение и отмена — один
+            # класс; остальные типы — каждый свой). Намерение или пополнение по новой редакции признак у разрешения НЕ снимает.
+            pokryto = max(rev, pometki.get((bot, chat, str(mid)), 0), po_slovu.get((bot, chat, str(mid), KLASS.get(e['tip'], e['tip'])), 0))
+            nov = bool(_est_slovo(c, bot, chat, mid, pokryto))        # есть редакция новее, которой директор не занимался
         out.append(dict(e, klyuch=k, seq=seq, bot=bot, chat=chat, mid=int(mid), rev=rev, received=rec, t=vremya(rec, 'время слова'), perepisano=nov))
     out.sort(key=lambda e: (e['t'], e['bot'], e['mid'], TIPY.index(e['tip']), e['cel'] or '', e['klyuch']))   # не по порядку записи: итог от него не зависит
     return out
@@ -655,9 +660,15 @@ def obnovit_fakty(path, c, na=None):
 
 def zapisat_slovom(c, slovo, *, sessiya, **polya):
     """Штатная транзакционная запись ДЕНЕЖНОГО события по слову владельца (директор, одна команда на событие или пачка в одной транзакции). Слово — полная ссылка
-    «бот/чат/номер[/редакция]» (`najti_slovo`; без редакции — последняя). Событие и есть пометка слова «деньги». Без слова (None) — только потолок директора и
-    подтверждение провайдера. → ключ события."""
-    msg = najti_slovo(c, slovo) if slovo else None
+    «бот/чат/номер/редакция@отпечаток» (аудит-4 п.8: редакция и отпечаток обязательны — правка слова между чтением и записью решение к себе не привяжет).
+    Событие и есть пометка слова «деньги». Без слова (None) — только потолок директора и подтверждение провайдера. → ключ события."""
+    msg = None
+    if slovo:                                                        # аудит-4 п.8: денежное решение — только по ссылке С РЕДАКЦИЕЙ И ОТПЕЧАТКОМ: «бот/чат/номер/редакция@отпечаток»
+        s.check('@' in slovo, f'{slovo!r}: денежное решение пишется по «бот/чат/номер/редакция@отпечаток» (отпечаток — из ochered); без редакции и отпечатка отказ')
+        ssylka, otp = slovo.rsplit('@', 1)
+        s.check(ssylka.count('/') == 3 and otp, f'{slovo!r}: редакция в ссылке и отпечаток обязательны — бот/чат/номер/редакция@отпечаток')
+        msg = najti_slovo(c, ssylka)
+        s.check(otp == otpechatok_inbox(c, msg), f'отпечаток редакции не сошёлся (дан {otp!r}, у слова {otpechatok_inbox(c, msg)!r}): слово изменилось или не прочитано в этой редакции — взять отпечаток из `ochered`')
     return zapisat(c, msg, polya.pop('tip'), polya.pop('provajder'), sessiya=sessiya, **polya)
 
 
@@ -678,7 +689,7 @@ def _glavnaya():
     a.add_argument('--sessiya', help='сессия действующего директора — ОБЯЗАТЕЛЬНА для записи (молча подставлять действующую нельзя, аудит-3 В17)')
     a.add_argument('--osnovanie')
     g = a.add_argument_group('zapisat — денежное событие по слову владельца (одна транзакция)')
-    g.add_argument('--slovo', help='бот/чат/номер[/редакция]; без слова — только потолок директора (--tip ogranichenie --istochnik директор…) и подтверждение провайдера')
+    g.add_argument('--slovo', help='бот/чат/номер/редакция@отпечаток (отпечаток — из ochered); без слова — только потолок директора (--tip ogranichenie --istochnik директор…) и подтверждение провайдера')
     g.add_argument('--tip', choices=TIPY)
     g.add_argument('--provajder')
     g.add_argument('--summa', type=int, help='целое, центы')

@@ -13,7 +13,7 @@ HESHI = {
     'director.py': '62ba1b00a570426b2e4f1f5e73e7bcf560c99109cb881808386050891bc5e570',
     'bulletin.py': '362e3b58bcc9990d12a3fa265cb99e55e398ea473fe8c8268bd0a1064413355b',
     'profile.json': '9db872f0a0997713841d176981b30a7240c06ce9f62d6454b9562f2117a8bf66',
-    'resources.py': '5c0538fe3b2c6338d72e253d394d2f6716167ebf69cb7208ee7f46187cc6ce61',  # stage11 + проверка «можно ли» внутри order/claim (Z109, слово директора TG 4093 «❓29 да»; было a29c8a71…)
+    'resources.py': 'd115059d20140dc73a559c15798b79af083a892951b37731001b6fa87a594d39',  # stage11 + проверка «можно ли» внутри order/claim (Z109, слово директора TG 4093 «❓29 да»; было a29c8a71…); доработка-4: внешний парк в проверку, review резерва и машин не держит (было 5c0538fe…)
     'check_z44.py': '54775a3b0199f670b176fbc7e0419338485776b842f2fb81cc9d0a622a281760',  # stage05-06
     'dispatcher.py': '2f04e89505079ef1935b556210eee45873e8017742e1fca847fdb9b536ab44d0',  # stage10 e3669b7f… + dispatcher.patch
 }
