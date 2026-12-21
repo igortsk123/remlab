@@ -55,13 +55,21 @@ def say(*a) -> None:
     print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 
+_HR_MOD = None
+
+
 def _hr():
-    """Реестр держателей групп (`holder_registry.py`, T-20261124-42/1, урок 929). Не нашли модуль — None, драйвер идёт без записи (платное не падает из-за учёта)."""
+    """Реестр держателей групп (`holder_registry.py`, T-20261124-42/1, урок 929). Не нашли модуль — None, драйвер идёт без записи (платное не падает из-за учёта).
+    Модуль грузится один раз на процесс: в нём нити пульса аренды (Р11) — второй экземпляр завёл бы вторую нить на ту же группу."""
+    global _HR_MOD
+    if _HR_MOD is not None:
+        return _HR_MOD
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location('holder_registry', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'holder_registry.py'))
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
+        _HR_MOD = m
         return m
     except Exception as e:  # noqa: BLE001
         say(f'!! реестр держателей недоступен ({type(e).__name__}) — идём без записи')
@@ -768,6 +776,19 @@ def stop_abandoned(BR, name: str, say_fn=say, counters: dict | None = None) -> b
 
 
 def api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=time.sleep, rules: dict | None = None, counters: dict | None = None):
+    """Общий вход create/start группы Salad (`_api_retry` ниже) + АРЕНДА (рецепт Р11, otvet-309): группа создана (201) — тем же ходом аренда
+    `~/remlab-logs/salad-arenda/<группа>.json` с пульсом раз в минуту (`holder_registry.write`). Через эту точку создают группу ВСЕ драйверы (kit_driver, trellis_trial,
+    sg_salad, render_machine, bench_run, salad_recount), поэтому аренда — у каждого без своих правок; без аренды сторож групп (`tools/ops/salad_storozh_grupp.py`) группу гасит."""
+    code, resp, n = _api_retry(MG, path, method, body, name, say_fn, sleep, rules, counters)
+    if method == 'POST' and path == '' and code == 201 and not getattr(MG, 'svoy_predel', False):     # Clore (свои ворота) — не Salad, аренда не его
+        image = ((body or {}).get('container') or {}).get('image') if isinstance(body, dict) else None
+        holder_do('write', name, digest=image)
+    elif method == 'POST' and path.endswith('/start') and code == 202 and not getattr(MG, 'svoy_predel', False):
+        holder_do('write', name, zhdat_snova=True)   # новый /start (перезапуск тёплой, пересадка) — машину ждём заново от этого часа
+    return code, resp, n
+
+
+def _api_retry(MG, path: str, method: str, body, name: str, say_fn=say, sleep=time.sleep, rules: dict | None = None, counters: dict | None = None):
     """create/start группы Salad с повтором (T-20261123-03/1; правила — `rules/salad-groups.json` → api_retry). Возвращает (код, ответ, число_повторов); обрыв/таймаут → код 599.
       • 504 / нет ответа: Salad мог выполнить действие. НЕ повторяем вслепую: ищем группу по имени (GET, несколько проб — список отстаёт). Создание — группа есть → подхват (`adopted_after_504`), второй create не шлём;
         старт — состояние не «stopped» → уже стартовала. Не нашли — `timeout_retries` повтор (`retries_create`/`retries_start`). Повтор вернул name_conflict → снова ищем и подхватываем (группа от первого вызова).
@@ -1017,6 +1038,23 @@ def _stop_s_lestnicej(BR, name: str) -> bool:
     return ok and not unknown
 
 
+ZADANIE_EVERY_S = 30.0
+_last_zadanie = [0.0]
+
+
+def mark_zadanie(path: str, now: float | None = None) -> bool:
+    """Р11: обращение к ноде с заданием (всё, кроме /health) — отметка `zadanie_at` в аренде групп этого процесса, не чаще раза в 30 с.
+    По ней сторож групп видит простой «машина работает, а заданий нет дольше idle_min». Опрос /health простоем не считается заданием."""
+    if str(path).startswith('/health'):
+        return False
+    t = time.time() if now is None else now
+    if t - _last_zadanie[0] < ZADANIE_EVERY_S:
+        return False
+    _last_zadanie[0] = t
+    holder_do('zadanie')
+    return True
+
+
 class Gateway:
     """HTTP к ноде через шлюз группы (`https://<dns>`) с ключом Salad; без падения на сетевых сбоях (код -1)."""
 
@@ -1029,6 +1067,7 @@ class Gateway:
         if data is not None:
             h['Content-Type'] = 'application/json'
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
+        mark_zadanie(path)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 b = r.read()

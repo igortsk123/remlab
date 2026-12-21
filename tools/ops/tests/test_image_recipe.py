@@ -13,7 +13,7 @@ def recipe():
 def test_all_points_present_and_complete():
     r = recipe()
     ids = [p['id'] for p in r['punkty']]
-    assert ids == [f'Р{i}' for i in range(1, 11)] + [f'4.{i}' for i in range(1, 9)]
+    assert ids == [f'Р{i}' for i in range(1, 12)] + [f'4.{i}' for i in range(1, 9)]
     for p in r['punkty']:
         assert p['tekst'].strip(), p['id']
         assert isinstance(p['proverka'], list), p['id']

@@ -102,11 +102,15 @@ def report(rows: list[dict], registry: dict[str, dict], now: float, host: str | 
 
 def beat_age(registry_dir: str | None = None, now: float | None = None) -> float | None:
     """Сколько секунд назад сторож брошенных групп отмечался на этой машине; ни разу — None."""
-    try:
-        mtime = os.path.getmtime(os.path.join(HR.holders_dir(registry_dir), BEAT_FILE))
-    except OSError:
+    mtimes = []
+    for folder in [HR.holders_dir(registry_dir)] + ([HR._legacy_dir(registry_dir)] if HR._legacy_dir(registry_dir) else []):   # переход на папку аренды (печать 2): свежая из двух
+        try:
+            mtimes.append(os.path.getmtime(os.path.join(folder, BEAT_FILE)))
+        except OSError:
+            pass
+    if not mtimes:
         return None
-    return (time.time() if now is None else now) - mtime
+    return (time.time() if now is None else now) - max(mtimes)
 
 
 def write_beat(registry_dir: str | None = None) -> None:
@@ -149,7 +153,7 @@ def stop_orphans(listing: dict, registry: dict[str, dict], now: float, stop_fn, 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--groups-file', default='', help='список групп из файла вместо GET (без сети)')
-    ap.add_argument('--registry', default='', help='папка реестра (по умолчанию $SALAD_HOLDERS_DIR или ~/.local/state/remlab/salad-holders)')
+    ap.add_argument('--registry', default='', help='папка реестра (по умолчанию $SALAD_HOLDERS_DIR или ~/remlab-logs/salad-arenda; прежняя ~/.local/state/remlab/salad-holders читается запасной)')
     ap.add_argument('--stop-orphans', action='store_true', help='погасить группы пересчётов без живого держателя и отметиться (для cron)')
     a = ap.parse_args(argv)
     if a.stop_orphans and a.groups_file:

@@ -1,0 +1,13 @@
+[Unit]
+Description=remlab pakardev: сторож групп Salad по аренде — гасит группу без живой аренды (рецепт Р11, otvet-309)
+Documentation=file:%h/igor/remlab/tools/ops/salad_storozh_grupp.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/igor/remlab
+# Ключ Salad — из salad.env, в журнал не печатается. Коды 3/5 — гасил / «стоп» не дошёл: тревога директору шлёт сам сторож.
+ExecStart=/bin/bash -c 'set -a; . "$HOME/scout-scenes/salad.env"; set +a; exec "$HOME/venvs/scout/bin/python" "$HOME/igor/remlab/tools/ops/salad_storozh_grupp.py" --gasit'
+SuccessExitStatus=3
+TimeoutStartSec=15min
+# Включает ТОЛЬКО директор, после приёмки: сперва без --gasit (`… salad_storozh_grupp.py`) — посмотреть, что он погасил бы;
+# потом копия обоих юнитов в ~/.config/systemd/user/, `systemctl --user daemon-reload && systemctl --user enable --now salad-storozh-grupp.timer`.

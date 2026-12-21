@@ -1,7 +1,7 @@
 {
  "_about": "РЕЦЕПТ ОБРАЗА ДЛЯ SALAD — машинный, с печатью (владелец TG 5152/5153/5157, «Ok» TG 5159; T-20261212-14). Текст и пункты — ответ советника 299 § 1 и § 4. Руками не править: дополнить или поправить рецепт может только советник — правка и `python3 tools/ops/recipe_seal.py --otvet otvet-NNN`, иначе conveyor_check краснеет. Приёмка директора: правка рецепта = ссылка на ответ советника. proverka — кто ловит: функция tools/ops/image_recipe_check.py, `модуль.функция` драйвера или скрипт tools/ops; пустой список — кодом не проверяется, сверяет директор на приёмке.",
- "_seal": "d820c68584a22a647993b26a1667cfdcdd7b5ba300ff0c8ca0ef222a50693397",
- "_sovetnik": "otvet-308",
+ "_seal": "c07513f2f1c63acae075acafe66a06341ace62d0793e93f8e632c74a8ea40468",
+ "_sovetnik": "otvet-309",
  "predely": {
   "max_layer_gib": 5.2,
   "max_compressed_gib": 33,
@@ -72,6 +72,13 @@
    "tekst": "Сборка только на Actions; paths workflow покрывают все файлы образа.",
    "proverka": [
     "trial_build_paths_check.py"
+   ]
+  },
+  {
+   "id": "Р11",
+   "tekst": "Каждая группа Salad — по аренде: драйвер при создании пишет ~/remlab-logs/salad-arenda/<группа>.json (драйвер, pid, run_id, zhit_do, zhdat_mashinu_do) и обновляет раз в минуту. Сторож групп (pakardev, раз в 5 мин, без модели) гасит с проверкой stopped любую группу проекта: без аренды; аренда старше 10 мин; вышел zhit_do; машина работает без заданий дольше loop5 idle_min. 0 машин — не трогает до zhdat_mashinu_do (новый digest — 3 ч). Гашение — в журнал и тревогой директору.",
+   "proverka": [
+    "salad_storozh_grupp.py"
    ]
   },
   {
@@ -146,6 +153,7 @@
   "Р8": "51d682ba49b589aa",
   "Р9": "7ac4ed31f451779c",
   "Р10": "3ac3f1a53a3298b2",
+  "Р11": "cec2fcee9174a8e9",
   "4.1": "de77de2e0a9be33c",
   "4.2": "7ea2636711ea5b32",
   "4.3": "59f35bfd932685ec",
@@ -157,6 +165,7 @@
   "predely": "1c52fb078bca8e20"
  },
  "_godnye": [
-  "1d309c9528b33e0685c0de604b24a0ae1f7cc3e7cc7266fa25ee45a2a7aae415"
+  "1d309c9528b33e0685c0de604b24a0ae1f7cc3e7cc7266fa25ee45a2a7aae415",
+  "d820c68584a22a647993b26a1667cfdcdd7b5ba300ff0c8ca0ef222a50693397"
  ]
 }

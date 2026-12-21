@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab pakardev: раз в 5 мин — сторож групп Salad по аренде (Р11)
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=30
+Persistent=false
+
+[Install]
+WantedBy=timers.target
