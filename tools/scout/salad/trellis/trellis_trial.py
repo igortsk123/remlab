@@ -836,7 +836,7 @@ def worker_command(path: str | None = None, python: str = 'python', pre: str = '
 
 
 def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_note: str, auth: dict, donor: dict | None = None,
-               extra_env: dict | None = None, mv: bool = False) -> dict:
+               extra_env: dict | None = None, mv: bool = False, storage_gib: float | None = None) -> dict:
     """Тело группы Salad. `auth` — доступ к приватному реестру (`migrate_groups.ghcr_auth()`); приёмника на проде (`MESH_SINK_*`) в окружении НЕТ.
     `donor` (только hunyuan21) — боевая группа-образец: берём её переменные окружения (STAGED, PIPELINE_VERSION, …) БЕЗ секретов приёмника и очереди."""
     env = {'MODEL': model, 'IMAGE_NOTE': run_note, 'HF_TOKEN': hf_token, 'HF_HOME': '/data/hf', 'OUT_DIR': '/data/out',
@@ -852,6 +852,8 @@ def build_body(name: str, image: str, tier: str, model: str, hf_token: str, run_
         if bad:
             raise KD.ProfileRefused(bad)
         res = {}
+    if storage_gib:                                        # диск машины — параметром прогона (--storage-gib), главнее профиля: к6 v2 (29,8 ГиБ сжато, около 42 распаковано) 21.12 на 80 ГиБ —
+        res = {**res, 'storage_amount': int(float(storage_gib) * 2 ** 30)}   # три машины подряд встали на распаковке (creating) после 100 % загрузки
     command = None
     if donor is None and model == 'pixal3d' and mv:       # путь «несколько фото» (`mv_driver.py`): образ `Dockerfile.pixal3d-mv` — веса _mv, einops и пин huggingface_hub уже В ОБРАЗЕ; на старте ни pip, ни докачки (ночь 12.12: из 10 запусков упали 7)
         command, env['TRIAL_WORKER_Z'] = worker_command(python='python3', mv=True)
@@ -1427,7 +1429,7 @@ def run(a, MG, BR, gw_factory=Gateway, sleep=time.sleep, clock=time.time, hf_hea
     for j in jobs:
         j['role'] = (inputs.get(j['sku']) or {}).get('role') or meta.get(j['sku'], {}).get('role')
         j['dims_cm'] = meta.get(j['sku'], {}).get('dims_cm')
-    body = build_body(name, a.image, a.tier, a.model, hf, a.image.split('@')[-1][:19], MG.ghcr_auth(), donor, extra_env=wenv)
+    body = build_body(name, a.image, a.tier, a.model, hf, a.image.split('@')[-1][:19], MG.ghcr_auth(), donor, extra_env=wenv, storage_gib=getattr(a, 'storage_gib', None))
     if a.model == 'hunyuan21' and getattr(a, 'hy_shape_only', False):
         body['container']['environment_variables']['HY_SHAPE_ONLY'] = '1'
         for j in jobs:
@@ -2063,6 +2065,8 @@ def main() -> int:
     ap.add_argument('--create-wait-min', type=float, default=CREATE_WAIT_MIN, help='сколько минут ждать, пока созданная группа станет stopped, прежде чем слать /start (деньги до running не идут)')
     ap.add_argument('--ready-min', type=int, default=75, help='сколько минут после running ждать прогрева модели (холодный старт с докачкой весов — часть результата пробы)')
     ap.add_argument('--health-min', type=int, default=20, help='сколько минут после running ждать ПЕРВОГО ответа /health, иначе стоп (воркер мёртв)')
+    ap.add_argument('--storage-gib', type=float, default=None, help='диск машины Salad, ГиБ (storage_amount группы); не задан — из профиля типа работы. '
+                    'Сжатые слои образа и распакованный образ должны поместиться вместе (к6 v2, 21.12)')
     ap.add_argument('--disk-min-gb', type=float, default=3.0, help='стоп, если свободного места на диске контейнера меньше, ГиБ')
     ap.add_argument('--no-pull-guard', dest='pull_guard', action='store_false', help='выключить сторож докачки образа до running (по умолчанию включён: медленная докачка → пересадка экземпляра)')
     ap.add_argument('--stall-min', type=int, default=10, help='сколько минут докачка весов может не расти, иначе стоп')
