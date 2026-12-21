@@ -77,7 +77,7 @@ describe("кадр 7: ход пересчёта — прежний", () => {
 });
 
 describe("кадр 7б: подтверждено", () => {
-  it("подтверждено сервером: подпись, ссылка, «Скопировать», «Смотреть в 3D →», «Фото комнат догружаются · N из M»; «Исправить» нет", () => {
+  it("подтверждено сервером: подпись, ссылка, «Скопировать», «Смотреть в 3D →», «Фото комнат догружаются · N из M»; «✎ Исправить» есть (Z105: те же кнопки правки, что до подтверждения и у сотни)", () => {
     const h = env({ confirmedAt: "2026-12-16T23:00:00Z", search: "?k=x&staryj=1&pd=1" }).trpBar();
     expect(h).toContain('data-tr-pd="ok"');
     expect(h).toContain("✓ Планировка подтверждена");
@@ -85,7 +85,8 @@ describe("кадр 7б: подтверждено", () => {
     expect(h).toContain('data-trp="copy">Скопировать<');
     expect(h).toContain('data-trp="v3d">Смотреть в 3D →');
     expect(h).toContain("Фото комнат догружаются · 3 из 8");
-    expect(h).not.toMatch(/data-tr-op="open"|Исправить|Отправить/);
+    expect(h).toContain('<button class="p" type="button" data-tr-op="open">✎ Исправить</button>');   // Z105: кнопка правки есть и на подтверждённой планировке
+    expect(h).not.toMatch(/Отправить/);
   });
   it("EN: «Copy link», «View in 3D», «Layout confirmed»; кириллицы нет", () => {
     const h = env({ en: true, confirmedAt: "x", search: "?pd=1" }).trpBar();
