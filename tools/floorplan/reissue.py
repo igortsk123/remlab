@@ -286,11 +286,11 @@ def _mesto_otlichie(a: dict, b: dict) -> list:
     return out
 
 
-def izmeneniya_mebeli(new: dict, old: dict, rooms=None, mesto: bool = True, propazha: bool = True, objyavleno=()) -> tuple[list, int]:
+def izmeneniya_mebeli(new: dict, old: dict, rooms=None, mesto: bool = True, propazha: bool = True, objyavleno=(), kartiny: bool = False) -> tuple[list, int]:
     """ОБЩАЯ СВЕРКА МЕБЕЛИ (Z95 хвост, директор 21.12 05:10): предмет и декор каждого варианта «было ↔ стало» по ключу (вариант, роль), а не по месту, — подмена
     товара или сдвиг места не прячутся за «предмета не было». Расходится товар (`pid`, `msid`), подкраска или семья (`tint`, `fam`, `SKU_STOREZH` — сверх
     `poteri_sku`: там только потеря), а при `mesto` — ещё и место (x, y, rot, w, d; допуск `MEBEL_DOPUSK`). `propazha` — предмет прежней версии в новой
-    пропал. `objyavleno` — {(комната, роль)}, где сборщик сам объявил замену товара (прежний не подошёл месту или пропал из каталога): их товар не сверяем.
+    пропал; `kartiny` — то же, но только для картин декора (Z94, 21.12: «картина 2» живого тура пропала при перевыпуске «по ответу», а сверка живой версии пропажу не искала). `objyavleno` — {(комната, роль)}, где сборщик сам объявил замену товара (прежний не подошёл месту или пропал из каталога): их товар не сверяем.
     → (['комната/роль: что было → что стало', …], сколько предметов сверено)."""
     was, now = _predmety(old, rooms), _predmety(new, rooms)
     komnata = {v.get('id'): v.get('room_id') for v in (old.get('variants') or []) + (new.get('variants') or [])}
@@ -298,7 +298,7 @@ def izmeneniya_mebeli(new: dict, old: dict, rooms=None, mesto: bool = True, prop
     for k, (sk0, m0) in was.items():
         name = f'{komnata.get(k[0]) or k[0]}/{k[2]}'
         if k not in now:
-            if propazha:
+            if propazha or (kartiny and k[1] == 'decor' and str(k[2]).split(' ')[0] == 'картина' and (komnata.get(k[0]), k[2]) not in objyavleno):
                 bad.append(f'{name}: предмета нет')
             continue
         n += 1
@@ -379,7 +379,7 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
     if otvet:
         zam_p = otvet_p.with_name(otvet_p.name + '.zamena.json')
         zam = {(z['room'], z['role']) for z in json.loads(zam_p.read_text(encoding='utf-8'))} if zam_p.exists() else set()
-        mb2, n2 = izmeneniya_mebeli(new_j, json.loads(src['bundle']), None, mesto=False, propazha=False, objyavleno=zam)
+        mb2, n2 = izmeneniya_mebeli(new_j, json.loads(src['bundle']), None, mesto=False, propazha=False, objyavleno=zam, kartiny=True)   # картина живого тура не пропадает молча
         mb, n_sr = mb + [x for x in mb2 if x not in mb], n_sr + n2
     if mb:
         return {'id': jid, 'status': 'refused', 'why': 'mebel_izmenena', 'from': base, 'old_from': old_from,
