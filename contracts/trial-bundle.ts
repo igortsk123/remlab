@@ -18,6 +18,8 @@ const geo = z.looseObject({
   // `wall_note` — строка для служебного режима (`trial_bundle.with_poly`)
   poly_wall_cm: z.array(z.number().min(0).max(150)).max(60).optional(), wall_mode: z.enum(["body", "strips"]).optional(), wall_cond: z.boolean().optional(),
   wall_note: z.string().max(300).optional(),
+  // Z82: балкон/лоджия по схеме владельца — у каждого ребра `poly` стена дома / ограждение / стекло (`tools/scout/balkon_kraya.py`)
+  poly_edges: z.array(z.looseObject({ kind: z.enum(["wall", "rail", "glass"]), hCm: num.optional() })).max(60).optional(),
   w: num.positive(), d: num.positive(), title: z.string().max(200),
   title_ru: z.string().max(200).optional(), title_en: z.string().max(200).optional(), approx: z.boolean().optional(),
   openings: z.array(opening).max(200),

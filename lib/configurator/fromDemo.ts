@@ -20,7 +20,7 @@ import { maskedName, roleEn, styleEn } from "@/lib/configurator/demo-mask";
 import { finishPassport } from "@/lib/viewer3d/finish-passport";
 import { reconcilePlanDoors, type JointRoom, type PlanFill } from "@/lib/configurator/plan-joints";
 import { accentWallFor, hasTileFloor, texturedFinish, wetFloorMaterial } from "@/lib/viewer3d/finish-textures";
-import { DEFAULT_CEILING_CM, apartment as apartmentSchema, type Annex, type Apartment, type CropWindow, type Opening } from "@/contracts/apartment";
+import { DEFAULT_CEILING_CM, apartment as apartmentSchema, type Annex, type Apartment, type CropWindow, type Opening, type Room } from "@/contracts/apartment";
 import { catalogue as catalogueSchema, type Catalogue, type Configuration } from "@/contracts/configurator";
 import { isTextileDecor, textilePart, type TextileLook, type TextilePlace } from "@/lib/configurator/textile";
 import { CARRIER_STRATEGY, carrierLink, isCarrierDecor, type CarrierPlace } from "@/lib/configurator/carrier-decor";
@@ -244,6 +244,20 @@ export function openings(room: DemoRoom): Opening[] {
     }));
 }
 
+/** Рёбра балкона/лоджии (Z82): по записи на ребро `poly`; число не сошлось или вид неизвестен — поля нет (стены, как были). */
+export function polyEdges(room: DemoRoom): NonNullable<Room["polyEdges"]> | undefined {
+  const n = room.poly?.length ?? 0;
+  const e = room.poly_edges;
+  if (!e || e.length !== n || n < 3) return undefined;
+  const out: NonNullable<Room["polyEdges"]> = [];
+  for (const x of e) {
+    if (x.kind !== "wall" && x.kind !== "rail" && x.kind !== "glass") return undefined;
+    const h = typeof x.hCm === "number" && Number.isFinite(x.hCm) ? Math.min(150, Math.max(50, x.hCm)) : undefined;
+    out.push(h === undefined || x.kind === "wall" ? { kind: x.kind } : { kind: x.kind, hCm: h });
+  }
+  return out;
+}
+
 /** Проёмы на рёбрах контура комнаты с косыми стенами (А2): `edge` + смещение вдоль ребра; прочие поля — как у `openings`. */
 export function polyOpenings(room: DemoRoom): Opening[] {
   const n = room.poly?.length ?? 0;
@@ -430,6 +444,7 @@ export function fromDemoVariant(data: DemoData, variantId: string, ctx: DemoCont
             // толщина стены у ребра (А3): только если по ребру контура (длина совпала) и числа годны
             ...(r.geo.poly_wall_cm && r.geo.poly_wall_cm.length === r.geo.poly.length && r.geo.poly_wall_cm.every((t) => Number.isFinite(t) && t >= 0 && t <= 150)
               ? { polyWallCm: r.geo.poly_wall_cm } : {}),
+            ...(polyEdges(r.geo) ? { polyEdges: polyEdges(r.geo) } : {}),
           }
         : {}),
     }));

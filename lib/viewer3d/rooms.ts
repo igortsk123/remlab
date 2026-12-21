@@ -21,6 +21,7 @@ import { ceilingLampIR, wallFixturesIR } from "@/lib/viewer3d/fixtures-ir";
 import { buildOpenings, meshesFromBoxes, SKIRT_U_CM, viewDepthSpan } from "@/lib/viewer3d/openings";
 import { openingIR, wallRects } from "@/lib/viewer3d/opening-ir";
 import { buildOutdoor, outdoorRects, touchesOutdoor, type Rect } from "@/lib/viewer3d/outdoor";
+import { buildEdgeOpenwork, hasRoof, isOpenwork, parapetOf } from "@/lib/viewer3d/outdoor-edges";
 import { edgeFrames, polyBounds, viewBlockedSpans } from "@/lib/viewer3d/poly-geometry";
 
 const CM = 0.01;
@@ -366,8 +367,13 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
   edgeFrames(poly, INSET_CM).forEach((fr, i) => {
     if (!fr || fr.lengthCm < 1) return;
     const side = `edge${i}`;
-    const wallOpenings: Opening[] = (room.polyOpenings ?? []).filter((o) => o.edge === i)
+    // Z82: балкон по схеме владельца — ребро-ограждение без стены, ребро-стекло — парапет и стекло выше; стена дома и комнаты без схемы — как были
+    const ek = room.polyEdges?.[i];
+    const openwork = ek && ek.kind !== "wall" ? ek : undefined;
+    const wallH = openwork?.kind === "glass" ? parapetOf(openwork) : room.heightCm;
+    const wallOpenings: Opening[] = openwork ? [] : (room.polyOpenings ?? []).filter((o) => o.edge === i)
       .map((o) => ({ ...o, offsetCm: o.offsetCm + fr.shiftCm }));
+    if (openwork) group.add(buildEdgeOpenwork(room, fr, openwork, i));
     // плоскость вида и кайма за окном не заходят туда, где «за стеной» — сама комната (вогнутая вершина контура)
     // толщина этой стены (А3, `polyWallCm`): откосы проёмов глубиной в стену, плоскость вида — за ней (ниже и глубина проверки «за стеной — комната»)
     const wallCm = room.polyWallCm?.[i] ?? 0;
@@ -383,9 +389,9 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
       joinery.name = `joinery:${room.id}:${side}`;
       group.add(joinery);
     }
-    const rects = wallRects(fr.lengthCm, room.heightCm, wallOpenings);
+    const rects = openwork?.kind === "rail" ? [] : wallRects(fr.lengthCm, wallH, wallOpenings);
     // тень стыка на полу и потолке — одним полем по расстоянию до кусков стены (ниже), не прямоугольными полосами: в вершинах контура они расходились клином
-    const joints = jointStrips(fr.lengthCm, room.heightCm, rects, { horizontal: false });
+    const joints = jointStrips(fr.lengthCm, wallH, rects, { horizontal: false });
     joints.position.set(fr.ox * CM, 0, fr.oy * CM);
     joints.rotation.y = fr.rotY;
     joints.name = `joints:${room.id}:${side}`;
@@ -397,7 +403,7 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
     }
     const wins = wallOpenings.flatMap((o) => (o.kind === "window" || o.kind === "balcony")
       ? [{ ...openingIR(o, { wallHeightCm: room.heightCm }).cut, rod: { u0: o.offsetCm, u1: o.offsetCm + o.widthCm } }] : []);
-    const fixtures = meshesFromBoxes(wallFixturesIR(rects, wins, room.heightCm), { skirting: fp.skirting.colorHex });
+    const fixtures = meshesFromBoxes(wallFixturesIR(rects, wins, wallH), { skirting: fp.skirting.colorHex });
     fixtures.position.set(fr.ox * CM, 0, fr.oy * CM);
     fixtures.rotation.y = fr.rotY;
     fixtures.name = `fixtures:${room.id}:${side}`;
@@ -416,6 +422,9 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
     }
   });
 
+  // Z82: открытый балкон — без потолка и люстры (небо); остеклённый — плита сверху (`hasRoof`); комната без схемы рёбер — как была
+  const openAir = isOpenwork(room.polyEdges);
+  const withCeiling = opts.ceiling !== false && (!openAir || hasRoof(room.polyEdges));
   const shade = (segs: [number, number, number, number][], yCm: number, up: boolean, name: string) => {
     const mat = floorShadeMaterial([bx0, by0, bx1, by1], segs);
     if (!mat) return;
@@ -425,16 +434,16 @@ function buildPolyRoom(ctx: MaterialCtx, room: Room, floorMat: Material, wallMat
     group.add(m);
   };
   shade(floorSegs, 0, true, `joint-floor:${room.id}`);
-  if (opts.ceiling !== false) shade(ceilSegs, room.heightCm, false, `joint-ceiling:${room.id}`);
+  if (withCeiling) shade(ceilSegs, room.heightCm, false, `joint-ceiling:${room.id}`);
 
-  if (opts.ceiling !== false) {
+  if (withCeiling) {
     const ceil = new THREE.Mesh(
       polyPlane(poly, room.heightCm, false),
       new THREE.MeshStandardMaterial({ color: fp.ceiling.colorHex, roughness: 1, emissive: fp.ceiling.colorHex, emissiveIntensity: CEILING_EMISSIVE }),
     );
     ceil.name = `ceiling:${room.id}`;
     group.add(ceil);
-    if (opts.lamp !== false) {
+    if (opts.lamp !== false && !openAir) {
       const lamp = meshesFromBoxes(ceilingLampIR(room.w, room.d, room.heightCm));
       lamp.position.set(room.x * CM, 0, room.y * CM);
       lamp.name = `ceiling:${room.id}:lamp`;
