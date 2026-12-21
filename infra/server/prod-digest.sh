@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Дайджест прода раз в сутки (план b2b-09, ADR-0266; remlab-prod-digest.timer 06:00 UTC): одно сообщение в Telegram
+# Дайджест прода (план b2b-09, ADR-0266; remlab-prod-digest.timer 06:00 UTC): одно сообщение в Telegram; без тревог — по понедельникам (Z102)
 # — сайт и база, диск, возраст витрины демо и последнего дампа, ссылки менеджеров и сигналы за сутки, ошибки 5xx
 # по журналу Caddy. Проверка без отправки: DRY=1 prod-digest.sh
 set -uo pipefail
@@ -41,21 +41,31 @@ caddy5=$(docker logs --since 24h remlab-caddy 2>&1 | access_5xx)
 e5=$(printf '%s' "$caddy5" | grep -c . || true)
 top5=$(printf '%s' "$caddy5" | top_uris)
 
-warn=""
-[ "$ok" = "работает" ] || warn+="⚠ сайт не отвечает. "
-[ "${disk:-0}" -ge 80 ] && warn+="⚠ диск ${disk}%. "
-[ "$demo_age" -gt 48 ] && warn+="⚠ витрина демо не обновлялась ${demo_age} ч. "
-[ "$dump_age" = "нет" ] || [ "$dump_age" -gt 30 ] && warn+="⚠ ночного дампа нет или он старый. "
-[ "${e5:-0}" -gt 20 ] && warn+="⚠ много ошибок 5xx. "
+warn=""; urgent=0
+[ "$ok" = "работает" ] || { warn+="⚠ Сайт не отвечает.
+"; urgent=1; }
+[ "${disk:-0}" -ge 80 ] && warn+="⚠ Диск сервера занят на ${disk}% — про это пишу отдельным сообщением раз в сутки.
+"
+[ "$demo_age" -gt 48 ] && { warn+="⚠ Витрина демо не обновлялась ${demo_age} ч.
+"; urgent=1; }
+if [ "$dump_age" = "нет" ] || [ "$dump_age" -gt 30 ]; then warn+="⚠ Ночной копии базы нет или она старая.
+"; urgent=1; fi
+[ "${e5:-0}" -gt 20 ] && { warn+="⚠ Много ошибок на сайте за сутки.
+"; urgent=1; }
 
-msg="📋 remont-lab за сутки
-${warn:+$warn
-}Сайт: $ok${ver:+ (версия $ver)}${checks:+; $checks}
-Диск сервера: ${disk}% · витрина демо: ${demo_age} ч назад · дамп базы: ${dump_age} ч назад
-Ссылки менеджеров: отправлено ${sends:-?}, открыто ${opened:-?}; сигналы: ${sig:-?}; коллекций сохранено: ${cols:-?}
-Ошибки 5xx: ${e5:-0}${top5:+ ($top5)}"
+# Z102 (владелец TG 3856/3857: «сделай читаемым»): простыми словами, без адресов и версий; без тревоги — раз в неделю (по понедельникам),
+# с тревогой по сайту/витрине/копии/ошибкам — каждый день. Диск сюда не считается — он идёт своим сообщением.
+site="работает"; [ "$ok" = "работает" ] || site="не отвечает${checks:+ ($checks)}"
+if [ "$dump_age" = "нет" ]; then dump_txt="не найдена"; else dump_txt="свежая (${dump_age} ч назад)"; fi
+extra=""; { [ -n "$sig" ] && [ "$sig" != "нет" ]; } && extra=" · уведомления менеджерам: ${sig}"
+msg="📋 Сайт за сутки
+${warn}Сайт $site, ошибок за сутки: ${e5:-0}${top5:+ (каких именно — в журнале сервера)}
+Диск сервера занят на ${disk}% · витрина демо обновлялась ${demo_age} ч назад · копия базы $dump_txt
+Ссылок менеджерам отправлено ${sends:-?}, открыто ${opened:-?} · сохранённых коллекций: ${cols:-?}${extra}"
 
-if [ -n "${DRY:-}" ]; then echo "$msg"; exit 0; fi
+quiet=0; [ "$urgent" = 0 ] && [ "${DIGEST_DOW:-$(date -u +%u)}" != 1 ] && quiet=1
+if [ -n "${DRY:-}" ]; then echo "$msg"; [ "$quiet" = 1 ] && echo "DRY QUIET"; exit 0; fi
+[ "$quiet" = 1 ] && { logger -t remlab-digest "digest quiet"; exit 0; }
 logger -t remlab-digest "digest sent"
 [ -f "$ENVF" ] || exit 0
 # shellcheck disable=SC1091

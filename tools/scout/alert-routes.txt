@@ -1,0 +1,8 @@
+# Z102 (владелец TG 3856/3857): кому идёт сообщение alert.sh. Колонки через TAB: адресат · регулярное выражение (ERE bash, по НАЧАЛУ текста) · откуда.
+# `director` — не в Telegram, а строкой в ~/.local/state/remlab/trevogi-direktora.log (читает обход директора). Нет подходящей строки — владельцу, как раньше.
+# Новое внутреннее сообщение — строка сюда (владельцу — только то, что он может решить сам: сайт, деньги Salad, каталог, диск сервера сайта, заявки).
+director	^❗ CI красный|^✅ CI снова зелёный	tools/ops/ci_watch.py
+director	^(❗ )?(WARN:disk_|диск pakardev|перенос логов на HDD)	tools/ops/logs_archive.py, disk_guard.py
+director	^Туры после выкладки демо	tools/ops/tour-reissue.sh
+director	^⚠️ правила: просрочено	tools/ops/rules_guard.py
+director	^(Меши: окно дешёвого тарифа|Пульс мешей)	tools/scout/salad/batch_window.sh, money_guard.py

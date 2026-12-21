@@ -699,6 +699,10 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_alert_retry.py   # alert.sh повторяет отправку в TG (обрывы связи), 4xx без повтора, длинное — частями, токен не в журналах (урок 551, T-20261105-31)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_alert_routes.py   # служебный бот — владельцу, внутреннее (CI, диск pakardev, туры, правила, окна и пульс мешей) — строкой в журнал директора, не в Telegram; журнал не пишется — идёт в Telegram (Z102)
+      - if: matrix.part == 3
+        run: python tools/scout/tests/test_prod_texts.py   # прод-сторожа простыми словами: диск раз в сутки (95 % и больше — раз в 6 ч), дайджест без тревог только по понедельникам, без адресов и версий (Z102)
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_photo_replace.py   # предмет варианта без скачанной картинки → ближайший из ленты с картинкой (тот же стиль/роль/форма, габариты в допуске, ковёр не короче дивана), иначе остаётся плашка (T-20261119-115/3)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_demo_soft.py   # (нужен planner: draft_render) мягкое (подушки, шторы, плед) — в списке и в «Улучшить фото», не в 3D и без мешей (demo-24)
@@ -1262,6 +1266,8 @@ jobs:
         run: python tools/scout/tests/test_room_bank_chain.py   # настоящие шаги спальни: prepare (паспорт, проверки) → promote (manifest, новые в хвост, retired) → писатель add → откат по SHA, hold; витрина без retired (room-bank-01 этап Ж, T-20261107-04/3)
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_sink_gate.py   # ворота приёмника и чистка — одна мера с зазором, счётчик = диск (mesh-12)
+      - if: matrix.part == 1
+        run: python tools/scout/salad/tests_sink_keeper_alert.py   # тревога сторожа приёмника: одно при переходе в красное и раз в сутки, не на каждом тике (было ≈ 68 в сутки), простыми словами (Z102)
       - if: matrix.part == 1
         run: python tools/scout/salad/tests_sink_render_free.py   # резерв места приёмника для рендера: метка машины и кадры фото принимаются при 3,7 ГБ свободных, меши — 507 (T-20261210-p-demofoto)
       - if: matrix.part == 1

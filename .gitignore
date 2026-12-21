@@ -38,6 +38,8 @@ tools/scout/*
 !tools/scout/*.sh
 !tools/scout/*.sql
 !tools/scout/README.md
+# кому идёт сообщение alert.sh (владельцу или директору), Z102
+!tools/scout/alert-routes.txt
 # пробы на RunPod/Salad (образ, воркер, драйвер, веса кусками) — код, T-20261119-90/2, T-20261121-178/1
 !tools/scout/runpod/
 !tools/scout/runpod/**

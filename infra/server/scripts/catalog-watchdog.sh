@@ -51,7 +51,7 @@ main() {
   local today d fin overall started fails deadline t0
   today=$(date -u +%F)
   if [ ! -f "$STATUS" ]; then
-    alarm "remlab каталог: статуса прогона НЕТ вовсе ($STATUS) — DEV-машина не публикует"; return 0
+    alarm "Каталог: файла со статусом обновления нет вовсе ($STATUS) — домашняя машина не публикует итог. Нужно посмотреть, работает ли она."; return 0
   fi
   read -r d fin overall started fails < <(read_status)
   if [ "$d" = "$today" ] && [ "$overall" = "running" ]; then
@@ -62,17 +62,17 @@ main() {
       read -r d fin overall started fails < <(read_status)
     done
     if [ "$overall" = "running" ]; then
-      alarm "remlab каталог: прогон $today начался ${started} и идёт дольше $(( MAX_SEC / 3600 )) ч — завис или DEV-машина выключилась посреди прогона (см. refresh.log на DEV)"
+      alarm "Каталог: обновление за $today началось ${started} и идёт дольше $(( MAX_SEC / 3600 )) ч — завис, или домашний компьютер выключился посреди работы (подробности — refresh.log на нём)."
       return 0
     fi
   fi
   if [ "$d" = "$today" ] && [ "$overall" = "FAIL" ]; then
     # локальная тревога с DEV могла не уйти (нет TG, сеть) — сторож дублирует сбой
-    alarm "remlab каталог: прогон $today завершился С ОШИБКАМИ — FAIL: ${fails} (см. refresh.log на DEV)"
+    alarm "Каталог не обновился полностью за $today: не прошли шаги — ${fails}. Подробности — refresh.log на домашней машине."
   elif [ "$d" = "$today" ] && [ "$fin" != "?" ]; then
     return 0
   else
-    alarm "remlab каталог: утренний прогон $today НЕ СОСТОЯЛСЯ — последний статус: дата ${d:-?}, финиш ${fin:-?}, итог ${overall:-?} (DEV-машина выключена или крон не сработал)"
+    alarm "Каталог сегодня не обновился: утреннего обновления за $today не было (последнее — за ${d:-?}, итог ${overall:-?}). Скорее всего, домашний компьютер выключен или расписание не сработало."
   fi
 }
 
