@@ -242,7 +242,7 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     clore = na_clore(dop)
     ploshchadka = 'clore' if clore else 'salad'
     if clore:                                      # группы, тарифы и ожидания создания — только про Salad (`--tier` без `--reuse` драйвер отвергнет)
-        dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse', 'gen_keep_warm')}
+        dop = {k: v for k, v in dop.items() if k not in ('gen_create_wait_min', 'gen_node_wait_min', 'gen_tier', 'gen_reuse', 'gen_keep_warm', 'gen_storage_gib')}
     tolko_low(dop, 'gen_tier')                                     # после отбора Clore: тариф — только про Salad
     if put == 'mv':
         skript, model = [dop.get('mv_skript') or MV_DRIVER], MV_ARGS
@@ -262,6 +262,8 @@ def komanda(put: str, dop: dict, stage: str, skus, out: str, suf: str, potolok: 
     start += [] if clore else ozhidanie_mashiny(dop)
     if dop.get('gen_reuse'):                                            # Salad 12.12 не поднимает НОВЫЕ группы: берём готовую stopped (тот же образ), под замком; после работы драйвер её гасит
         start += ['--reuse'] if dop['gen_reuse'] is True else ['--reuse', str(dop['gen_reuse'])]
+    if dop.get('gen_storage_gib'):                                     # диск машины Salad, ГиБ (21.12: к6 v2 на 80 ГиБ три машины встали на распаковке) — только Salad, Clore отфильтрован выше
+        start += ['--storage-gib', f'{float(dop["gen_storage_gib"]):g}']
     if dop.get('gen_keep_warm') and put != 'mv':                       # тёплая машина (TG 4144/4145): после «done» группу не гасить — хранитель гасит после N мин простоя; следующая пачка берёт её
         start += ['--keep-warm', f'{float(dop["gen_keep_warm"]):g}']
     for nom, prichina in (obhod or {}).items():                       # обход ворот, принятый шагом put: драйвер проверяет ворота сам и без ключа откажет «в задании одно фото» (р.1, 12.12)
