@@ -388,12 +388,12 @@ describe("кадр упирается в мебель", () => {
     expect(p.cams[0]!.fov).toBeLessThanOrEqual(110);
     expect(wr).toContain("wide_fov");
     expect(m ? Number(m[1]) : 1, p.how).toBeGreaterThanOrEqual(0.3);
-    const e = a.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 90 }, w, d);
+    const e = a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, w, d);
     expect(e, "угол комнаты: глаз в 25 см от обеих стен").toEqual({ x: 25, y: 25 });
   });
   it("не тесная ванная и не ванная: угол ≤ 90°, глаз в 50 см от стены, без WARN wide_fov (спальни, прихожие, гостиные 07.11; ванная 096, увеличенная вдвое)", () => {
     const g0 = load(FX.bathTight), big = { ...g0.room, w: g0.room.w * 2, d: g0.room.d * 2 }, ab = apiOf(big);
-    expect(ab.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 90 }, big.w, big.d), "ванная ≥ 6 м²").toEqual({ x: 50, y: 50 });
+    expect(ab.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, big.w, big.d), "ванная ≥ 6 м²").toEqual({ x: 50, y: 50 });
     const pb = ab.camPairAll([its(g0.variants[0]!)], big.w, big.d, corners(big.w, big.d));
     expect(Math.max(...pb.cams.map((c) => c.fov)), "ванная ≥ 6 м²: " + pb.how).toBeLessThanOrEqual(90);
     expect(pb.warns.join(" ")).not.toContain("wide_fov");
@@ -402,7 +402,7 @@ describe("кадр упирается в мебель", () => {
       for (const v of g.variants) {
         const p = a.camPairAll([its(v)], w, d, corners(w, d));
         expect(Math.max(...p.cams.map((c) => c.fov)), `${f} ${v.id}`).toBeLessThanOrEqual(90);
-        expect(a.camLiveSpot({ x: 3, y: 3, rot: 0, fov: 72 }, w, d)).toEqual({ x: Math.min(50, w / 2), y: Math.min(50, d / 2) });
+        expect(a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 72 }, w, d)).toEqual({ x: Math.min(50, w / 2), y: Math.min(50, d / 2) });
       }
     }
   });
