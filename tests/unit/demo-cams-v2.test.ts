@@ -392,6 +392,13 @@ describe("кадр упирается в мебель", () => {
     const e = a.camLiveSpot({ name: "C1", x: 3, y: 3, rot: 0, fov: 90 }, w, d);
     expect(e, "угол комнаты: глаз в 25 см от обеих стен").toEqual({ x: 25, y: 25 });
   });
+  it("стул у края кадра (30 см от глаза) — не упор, шкаф на том же месте — упор; стул вплотную (20 см) — упор (кухни, 8 из 10 упоров — стул)", () => {
+    const room = { w: 300, d: 300, openings: [], radiators: [], kind: "kitchen", title: "Кухня" } as unknown as Room, a = apiOf(room);
+    const cam = { name: "C1", x: 150, y: 150, rot: 0, fov: 72 }, at = (role: string, y: number) => [{ role, x: 150, y, w: 40, d: 40, h: 90, rot: 0 }] as unknown as It[];
+    expect(a.camFrameBlock(cam, at("стул", 100) as never, 300, 300), "стул 30 см").toBe(0);
+    expect(a.camFrameBlock(cam, at("шкаф", 100) as never, 300, 300), "шкаф 30 см").toBeGreaterThan(0);
+    expect(a.camFrameBlock(cam, at("стул", 120) as never, 300, 300), "стул 10 см").toBeGreaterThan(0);
+  });
   it("кладовая 191×62 см (018, 1,2 м²): вид 1 не в голую стену — сетка глаз×поворот, угол 100–110°, стеллаж в кадре (доля ≥ 0,15, было 0); WARN tiny_room, упора нет", () => {
     const g = load(FX.kladovaya), a = apiOf(g.room), { w, d } = g.room, l = its(g.variants[0]!);
     expect(w * d / 1e4, "крошечная: < 2 м²").toBeLessThan(2);
